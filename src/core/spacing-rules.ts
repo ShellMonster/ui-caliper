@@ -5,6 +5,7 @@ import type {
   CoordUnit,
   FindingAxis,
   FindingRule,
+  LayerKind,
   LayoutFinding,
   PlatformKind,
   ReportLang,
@@ -20,6 +21,8 @@ export interface SpacingRuleOptions {
   readonly unit?: CoordUnit;
   /** Diagnostic message language (`'zh'` default or `'en'`). */
   readonly lang?: ReportLang;
+  /** Active overlay layer kind when analyzing an isolated layer (e.g. `'drawer'`/`'sheet'` are edge-docked by design). */
+  readonly layerKind?: LayerKind;
   /** Hard cap on atoms processed. Default: 1200 */
   readonly maxAtoms?: number;
   /** Minimum deviation from group median gap for `sibling-gap-inconsistent`. Default: 2 */
@@ -320,6 +323,19 @@ export function analyzeSpacingAndGeometry(
     for (let i = 1; i < limit; i++) {
       const cur = sorted[i];
       if (areAncestorRelated(prev, cur, ancestorSets)) continue;
+      // In vertical control stacks (e.g. stacked form inputs above a submit button),
+      // break the run when control subKinds change so input-to-input gaps aren't compared with input-to-button gaps.
+      if (
+        orientation === 'vertical' &&
+        prev.kind === 'control' &&
+        cur.kind === 'control' &&
+        prev.subKind !== cur.subKind
+      ) {
+        if (currentRun.length >= 1) runs.push(currentRun);
+        currentRun = [];
+        prev = cur;
+        continue;
+      }
       const rawGap =
         orientation === 'horizontal'
           ? cur.rect.left - prev.rect.right
@@ -639,17 +655,19 @@ export function analyzeSpacingAndGeometry(
     readonly rightBand: BoxRect;
     readonly topBand: BoxRect;
     readonly bottomBand: BoxRect;
+    readonly stretchMatchedRow: boolean;
   }
   const cardPaddings: CardPaddingStat[] = [];
 
   for (const card of cardAtoms) {
-    const children = cardChildren.get(card.id);
-    if (!children || children.length === 0) continue;
+    const children = cardChildren.get(card.id) ?? [];
+    const cb = card.contentBounds;
+    if (children.length === 0 && !cb) continue;
 
-    let minLeft = Number.POSITIVE_INFINITY;
-    let maxRight = Number.NEGATIVE_INFINITY;
-    let minTop = Number.POSITIVE_INFINITY;
-    let maxBottom = Number.NEGATIVE_INFINITY;
+    let minLeft = cb ? cb.left : Number.POSITIVE_INFINITY;
+    let maxRight = cb ? cb.right : Number.NEGATIVE_INFINITY;
+    let minTop = cb ? cb.top : Number.POSITIVE_INFINITY;
+    let maxBottom = cb ? cb.bottom : Number.NEGATIVE_INFINITY;
 
     for (const ch of children) {
       if (ch.rect.left < minLeft) minLeft = ch.rect.left;
@@ -663,6 +681,20 @@ export function analyzeSpacingAndGeometry(
     const padTop = round2(Math.max(0, minTop - card.rect.top));
     const padBottom = round2(Math.max(0, card.rect.bottom - maxBottom));
 
+    const depth = cardDepthById.get(card.id) ?? 0;
+    // Detect equal-height CSS Grid / Flexbox stretching: either a side-by-side peer sharing exact
+    // top & bottom OR an explicit flex/grid stretched card naturally has extra bottom slack when holding fewer rows.
+    const stretchMatchedRow =
+      card.isFlexStretched === true ||
+      cardAtoms.some(
+        (peer) =>
+          peer.id !== card.id &&
+          (cardDepthById.get(peer.id) ?? 0) === depth &&
+          Math.abs(peer.rect.top - card.rect.top) <= 2 &&
+          Math.abs(peer.rect.bottom - card.rect.bottom) <= 2 &&
+          horizontalOverlap(card, peer) <= 2,
+      );
+
     const leftBand = makeBoxRect(card.rect.left, card.rect.top, minLeft, card.rect.bottom);
     const rightBand = makeBoxRect(maxRight, card.rect.top, card.rect.right, card.rect.bottom);
     const topBand = makeBoxRect(card.rect.left, card.rect.top, card.rect.right, minTop);
@@ -670,7 +702,7 @@ export function analyzeSpacingAndGeometry(
 
     const stat: CardPaddingStat = {
       card,
-      depth: cardDepthById.get(card.id) ?? 0,
+      depth,
       padLeft,
       padRight,
       padTop,
@@ -679,6 +711,7 @@ export function analyzeSpacingAndGeometry(
       rightBand,
       topBand,
       bottomBand,
+      stretchMatchedRow,
     };
     cardPaddings.push(stat);
 
@@ -743,7 +776,9 @@ export function analyzeSpacingAndGeometry(
     }
 
     // Rule 2a-v (P0): Single-card vertical padding asymmetry & cramped top/bottom edge
-    const bothVertInBand = padTop >= 4 && padBottom >= 4 && padTop <= 48 && padBottom <= 48;
+    // Exempt extra bottom space on equal-height stretched grid cards (still catches cramped bottom < padTop!).
+    const isStretchedBottomSpace = stretchMatchedRow && padBottom > padTop && padTop >= 4;
+    const bothVertInBand = padTop >= 4 && padBottom >= 4 && padTop <= 48 && padBottom <= 48 && !isStretchedBottomSpace;
     const oneVertCramped =
       (padTop < 4 && padBottom >= 10 && padBottom <= 48) ||
       (padBottom < 4 && padTop >= 10 && padTop <= 48);
@@ -803,6 +838,9 @@ export function analyzeSpacingAndGeometry(
 
     const byDepth = new Map<number, CardPaddingStat[]>();
     for (const s of cardPaddings) {
+      if (side === 'bottom' && s.stretchMatchedRow && s.padBottom > s.padTop && s.padTop >= 4) {
+        continue;
+      }
       const v = getVal(s);
       if (v < 4 || v > 48) continue;
       const list = byDepth.get(s.depth) ?? [];
@@ -965,15 +1003,21 @@ export function analyzeSpacingAndGeometry(
   // Rule 3b (P0): `viewport-edge-flush` (Content card/table/control touching
   // left or right viewport boundary with 0..1.5px breathing room)
   // =========================================================================
-  if (viewport.width >= 320) {
+  const isEdgeDockedOverlayLayer = userOptions.layerKind === 'drawer' || userOptions.layerKind === 'sheet';
+  if (viewport.width >= 320 && !isEdgeDockedOverlayLayer) {
     for (const atom of atoms) {
       if (findings.length >= MAX_SPACING_FINDINGS) break;
       if (atom.ancestorAtomIds.length > 0) continue;
       if (isInsideNavContainer(atom, atomById)) continue;
       if (atom.kind !== 'card' && atom.kind !== 'table' && atom.kind !== 'control') continue;
-      // Skip full-bleed headers/banners (>= 95% width) and full-height sidebars (>= 65% height)
+      // Skip full-bleed headers/banners (>= 95% width) and narrow full-height sidebars/drawers (>= 65% height & <= 35% width)
       if (atom.rect.width >= viewport.width * 0.95) continue;
-      if (atom.rect.height >= viewport.height * 0.65) continue;
+      if (
+        atom.rect.height >= viewport.height * 0.65 &&
+        atom.rect.width <= Math.min(420, viewport.width * 0.35)
+      ) {
+        continue;
+      }
       if (atom.rect.width < 40 || atom.rect.height < 20) continue;
 
       const leftEdgeDist = round2(atom.rect.left);
@@ -1131,7 +1175,8 @@ export function analyzeSpacingAndGeometry(
               const [leftAtom, rightAtom] =
                 cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
               const gapX = round2(rightAtom.rect.left - leftAtom.rect.right);
-              if (gapX >= 0 && gapX < 2) {
+              // Cover [-1.5, 2) so -1px jammed/border-collapsed buttons that fall below the 2px overlap threshold are still caught as crowded
+              if (gapX >= -1.5 && gapX < 2) {
                 const bandTop = Math.min(leftAtom.rect.top, rightAtom.rect.top);
                 const bandBottom = Math.max(leftAtom.rect.bottom, rightAtom.rect.bottom);
                 pushFinding(
@@ -1489,7 +1534,13 @@ export function analyzeSpacingAndGeometry(
           },
           'head-cramped',
         );
-      } else if (nearestAbove && nearestBelow && nearestBelow.gap >= 8 && nearestAbove.gap <= nearestBelow.gap - 2) {
+      } else if (
+        h.tag !== 'h1' &&
+        nearestAbove &&
+        nearestBelow &&
+        nearestBelow.gap >= 8 &&
+        nearestAbove.gap <= nearestBelow.gap - 2
+      ) {
         const invDelta = round2(nearestBelow.gap - nearestAbove.gap);
         pushFinding(
           'heading-proximity-violation',
@@ -1654,6 +1705,7 @@ export function analyzeSpacingAndGeometry(
     for (const child of children) {
       if (child.kind !== 'heading' && child.kind !== 'control') continue;
       if (child.subKind === 'label') continue;
+      if (child.inTableCell) continue;
       const leftMargin = child.rect.left - parent.rect.left;
       const rightMargin = parent.rect.right - child.rect.right;
       if (leftMargin < 24 || rightMargin < 24) continue;
@@ -1722,10 +1774,12 @@ export function analyzeSpacingAndGeometry(
         const vOv = verticalOverlap(lbl, fld);
         const minH = Math.min(lbl.rect.height, fld.rect.height);
         if (minH <= 0 || vOv < minH * 0.4) continue;
-        const gapX = round2(fld.rect.left - lbl.rect.right);
-        if (gapX < 0 || gapX > 64) continue;
-        if (!bestField || gapX < bestField.gapX) {
-          bestField = { field: fld, gapX };
+        const boxGapX = round2(fld.rect.left - lbl.rect.right);
+        if (boxGapX < 0 || boxGapX > 64) continue;
+        const visualGapX =
+          lbl.textRightPx !== undefined ? round2(fld.rect.left - lbl.textRightPx) : boxGapX;
+        if (!bestField || boxGapX < bestField.gapX) {
+          bestField = { field: fld, gapX: visualGapX };
         }
       }
       if (!bestField) continue;

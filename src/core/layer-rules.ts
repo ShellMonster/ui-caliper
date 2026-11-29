@@ -339,7 +339,9 @@ export function analyzeLayerAnchorRules(
   if (rightOver > opts.overflowTolerancePx) {
     overflowEdges.push({ dir: 'right', cn: '右侧', amount: rightOver });
   }
-  if (bottomOver > opts.overflowTolerancePx) {
+  // Tab panels are in-flow document sections that naturally scroll vertically below the fold;
+  // check horizontal/top clipping on tab-panels while checking all 4 edges on floating overlays.
+  if (layer.kind !== 'tab-panel' && bottomOver > opts.overflowTolerancePx) {
     overflowEdges.push({ dir: 'bottom', cn: '底部', amount: bottomOver });
   }
 

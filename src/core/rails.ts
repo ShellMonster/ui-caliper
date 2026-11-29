@@ -657,6 +657,23 @@ export function analyzeRailGrid(
     }
 
     if (bestAnchor) {
+      // Variable-text-width status pills/badges (e.g. "Active" vs "Invited" in a table column)
+      // are left-aligned; never flag their right edge when their left edge is already snapped onto a rail.
+      if (
+        edge === 'right' &&
+        atom.subKind === 'pill' &&
+        edgeDecisionMap.get(`${atom.id}:left`)?.status === 'aligned'
+      ) {
+        edgeDecisionMap.set(`${atom.id}:${edge}`, {
+          edge,
+          coord: round2(coord),
+          status: 'new_rail',
+          railId: ownRail.id,
+          deltaPx: 0,
+          anchorAtomIds: [],
+        });
+        return;
+      }
       const signedDelta = round2(bestAnchor.signedDelta);
       edgeDecisionMap.set(`${atom.id}:${edge}`, {
         edge,

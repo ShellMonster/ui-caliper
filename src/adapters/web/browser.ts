@@ -419,6 +419,7 @@ interface DiscoveredInitialOverlay {
   readonly zIndex?: number;
   readonly kind: LayerKind;
   readonly label: string;
+  readonly hasBackdropScrim?: boolean;
 }
 
 interface DiscoveredLayerTrigger {
@@ -499,6 +500,32 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     return 'popover';
   };
 
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const hasVisibleFullViewportBackdrop = (el: HTMLElement): boolean => {
+    const isTranslucentBg = (bg: string): boolean => {
+      if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return false;
+      return true;
+    };
+    let p = el.parentElement;
+    let depth = 0;
+    while (p && p !== document.body && p !== document.documentElement && depth < 3) {
+      depth++;
+      const ps = window.getComputedStyle(p);
+      const pr = p.getBoundingClientRect();
+      if (
+        (ps.position === 'fixed' || ps.position === 'absolute') &&
+        pr.width >= vw * 0.85 &&
+        pr.height >= vh * 0.85 &&
+        isTranslucentBg(ps.backgroundColor)
+      ) {
+        return true;
+      }
+      p = p.parentElement;
+    }
+    return false;
+  };
+
   const out: DiscoveredInitialOverlay[] = [];
   for (let i = 0; i < visible.length && out.length < args.maxOverlays; i++) {
     const el = visible[i];
@@ -514,12 +541,17 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       .trim();
     const label = (ariaLabel || labelledText || headingText || kind).slice(0, 40);
     const parsedZ = Number.parseInt(window.getComputedStyle(el).zIndex, 10);
+    const hasBackdropScrim =
+      kind === 'dialog' ||
+      el.getAttribute('aria-modal') === 'true' ||
+      hasVisibleFullViewportBackdrop(el);
     out.push({
       selector: `[data-lrp-initial-overlay-idx="${i}"]`,
       surfaceRect: toBox(el.getBoundingClientRect()),
       zIndex: Number.isFinite(parsedZ) ? parsedZ : undefined,
       kind,
       label,
+      hasBackdropScrim: hasBackdropScrim || undefined,
     });
   }
   return out;
@@ -1130,6 +1162,15 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             ? { id: 'layer-0', kind: 'base', label: '主页面', index: 0 }
             : undefined;
 
+          // Discover any initially visible overlays before base optical analysis so a modal backdrop
+          // scrim covering the viewport doesn't contaminate base-layer pixel contrast/surface readings.
+          const initialOverlays: DiscoveredInitialOverlay[] = multiLayerEnabled
+            ? await page.evaluate(discoverInitialVisibleOverlaysInBrowser, {
+                maxOverlays: maxLayersPerPage,
+              })
+            : [];
+          const baseOccludedByBackdrop = initialOverlays.some((ov) => ov.hasBackdropScrim);
+
           // In multi-layer mode, strictly exclude initially visible overlays from the base layer
           // so underlying main page elements are preserved and overlays are analyzed in isolated layers.
           const extracted = await page.evaluate(extractVisualAtomsInBrowser, {
@@ -1139,11 +1180,12 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               : options.extractOptions?.excludeOverlays,
           });
           const checkPillOptical = options.checkPillOptical ?? true;
+          const runBaseOptical = checkPillOptical && !baseOccludedByBackdrop;
           const { decodedScreenshot, scaleFactor } = await captureDecodedForOpticalIfNeeded(
             page,
             extracted.atoms,
             extracted.viewport.width,
-            checkPillOptical,
+            runBaseOptical,
           );
           let analysis = analyzeAtomsAndOptical({
             atoms: extracted.atoms,
@@ -1157,7 +1199,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             stats: extracted.stats,
             decodedScreenshot,
             analyzerOptions: options.analyzerOptions,
-            checkPillOptical,
+            checkPillOptical: runBaseOptical,
             pillOpticalOptions: options.pillOpticalOptions,
           });
 
@@ -1522,10 +1564,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
 
             try {
               // 1. Scan any overlays that were ALREADY visible on initial page load as isolated layers
-              const initialOverlays = await page.evaluate(
-                discoverInitialVisibleOverlaysInBrowser,
-                { maxOverlays: maxLayersPerPage },
-              );
               for (const ov of initialOverlays) {
                 if (exploredLayers >= maxLayersPerPage) break;
                 try {

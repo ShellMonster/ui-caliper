@@ -101,6 +101,27 @@ export interface VisualAtom {
   readonly clippedFocusContainerRect?: BoxRect;
   /** True when the atom sits inside an intermediate `overflow: auto|scroll` wrapper inside its enclosing card/container (exempts intentional scroll-wrapped tables from geometric parent overflow). */
   readonly insideScrollWrapper?: boolean;
+  /** Semantic element tag/role family (e.g., `'input'`, `'select'`, `'button'`, `'option'`) for grouping comparable controls without false cross-type drift. */
+  readonly controlTag?: string;
+  /** True when an input field has no value and is displaying muted placeholder text. */
+  readonly isPlaceholder?: boolean;
+  /** True when a button/control intentionally left- or right-aligns its inner content (e.g. sidebar nav item) rather than centering it. */
+  readonly isLeftAlignedContent?: boolean;
+  /** True when a button/control arranges icon and text in a vertical column stack (`flex-direction: column`). */
+  readonly isVerticalStackControl?: boolean;
+  /** True when the atom sits inside a table cell or multi-column horizontal row container (not a standalone centered block). */
+  readonly inTableCell?: boolean;
+  /** True when a card's height is stretched by its flex/grid parent (`flex-grow > 0` or `align-items: stretch`), so extra bottom slack is container-driven. */
+  readonly isFlexStretched?: boolean;
+  /** Exact visual right coordinate of rendered label text (Range bounds), used when a fixed-width right-aligned label uses padding-right. */
+  readonly textRightPx?: number;
+  /** Union bounding box of all visible inner content (including plain text/rows) inside a card container, used for accurate 4-side padding measurement. */
+  readonly contentBounds?: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
   readonly rect: BoxRect;
 }
 

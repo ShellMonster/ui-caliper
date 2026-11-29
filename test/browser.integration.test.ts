@@ -770,13 +770,13 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     }
   }, 30_000);
 
-  it('detects P0-P3 rules end-to-end in Chromium (block-gap-collapsed, unexpected wrap, page overflow, stretched image, focus-ring-clipped, low contrast, and English report)', async () => {
+  it('detects layout integrity & optical rules end-to-end in Chromium (block-gap-collapsed, unexpected wrap, page overflow, stretched image, focus-ring-clipped, low contrast, and English report)', async () => {
     const svgSquare = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="#2563eb"/></svg>')}`;
     const p0p3Html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>P0-P3 Integration Fixture</title>
+<title>Layout Integrity Integration Fixture</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; padding: 24px 40px; font-family: Arial, sans-serif; background: #f1f5f9; color: #0f172a; }
@@ -837,7 +837,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     });
     await new Promise<void>((r) => p0p3Server.listen(0, '127.0.0.1', () => r()));
     const addr = p0p3Server.address();
-    if (!addr || typeof addr === 'string') throw new Error('failed to bind p0-p3 server');
+    if (!addr || typeof addr === 'string') throw new Error('failed to bind layout-integrity server');
     const url = `http://127.0.0.1:${addr.port}/`;
     const tmpOut = await mkdtemp(resolve(tmpdir(), 'caliper-p0p3-en-'));
 

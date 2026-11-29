@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeAtomsAndOptical,
   analyzeDomLayoutRules,
+  analyzeLayerAnchorRules,
   analyzePillOpticalAlignment,
   analyzeSpacingAndGeometry,
   buildHtmlReport,
@@ -19,26 +20,15 @@ function makeAtom(
   overrides: Partial<VisualAtom> = {},
 ): VisualAtom {
   return {
+    ...overrides,
     id,
     kind: overrides.kind ?? 'control',
     subKind: overrides.subKind ?? 'button',
     tag: overrides.tag ?? 'button',
     label: overrides.label ?? `el "${id}"`,
-    text: overrides.text,
     selector: overrides.selector ?? `#${id}`,
     regionId: overrides.regionId ?? 'reg-1',
     ancestorAtomIds: overrides.ancestorAtomIds ?? [],
-    inCardHeader: overrides.inCardHeader,
-    inNavContainer: overrides.inNavContainer,
-    isPillCandidate: overrides.isPillCandidate,
-    hasDistinctSurface: overrides.hasDistinctSurface,
-    borderRadiusPx: overrides.borderRadiusPx,
-    isFlushJoined: overrides.isFlushJoined,
-    wrappedLineCount: overrides.wrappedLineCount,
-    fontSizePx: overrides.fontSizePx,
-    fontWeight: overrides.fontWeight,
-    clippedFocusEdge: overrides.clippedFocusEdge,
-    clippedFocusContainerRect: overrides.clippedFocusContainerRect,
     rect: {
       left,
       top,
@@ -75,7 +65,7 @@ function fillRect(
   }
 }
 
-describe('P0 rules: block-gap-collapsed, card vertical padding, heading proximity, block overlap, viewport-edge-flush', () => {
+describe('block spacing, vertical card padding, heading proximity, block overlap & viewport flush rules', () => {
   it('catches top header/card stuck 0px onto card below and side-by-side cards with 0px gap, while exempting flush-joined & full-bleed squared bars', () => {
     const atoms: VisualAtom[] = [
       // Top toolbar card stuck 0px directly onto content card below (user's exact scenario!)
@@ -149,7 +139,7 @@ describe('P0 rules: block-gap-collapsed, card vertical padding, heading proximit
   });
 });
 
-describe('P1 & P3 geometric + DOM rules: grid width, centering, form label, wrap, overflow, table, image, focus-clip, stretch', () => {
+describe('geometric & DOM layout integrity rules: grid width, centering, form label, wrap, overflow, table, image, focus-clip & stretch', () => {
   it('catches grid-column-width-drift, container-center-drift, form-label-control-misalign, and responsive-stretch-overflow', () => {
     const atoms: VisualAtom[] = [
       // 3-column card row with col-3 drifted +10px wider
@@ -257,7 +247,7 @@ describe('P1 & P3 geometric + DOM rules: grid width, centering, form label, wrap
   });
 });
 
-describe('P2 optical rules & bilingual en/zh reporting: low-contrast-text, surface-boundary-invisible, --lang en', () => {
+describe('optical contrast, surface boundary & bilingual en/zh reporting rules', () => {
   it('catches low-contrast-text (WCAG AA) and surface-boundary-invisible on real pixel images', () => {
     const img = createPixelImage(400, 260, [255, 255, 255, 255]);
     // Put a dark header strip at top so screenshot has rendered variance (not a blank mock)
@@ -374,5 +364,114 @@ describe('P2 optical rules & bilingual en/zh reporting: low-contrast-text, surfa
     for (const f of enRes.findings) {
       expect(/[\u4e00-\u9fff]/.test(f.message)).toBe(false);
     }
+  });
+
+  it('exempts equal-height stretched grid cards, left-aligned variable-width pills, and catches wide flush cards', () => {
+    // Two equal-height side-by-side grid cards: card-b has fewer rows so extra bottom space is normal CSS Grid stretch
+    const gridAtoms: VisualAtom[] = [
+      makeAtom('card-a', 40, 80, 420, 260, {
+        kind: 'card',
+        subKind: 'card',
+        contentBounds: { left: 60, top: 100, right: 440, bottom: 320 },
+      }),
+      makeAtom('card-b', 480, 80, 420, 260, {
+        kind: 'card',
+        subKind: 'card',
+        contentBounds: { left: 500, top: 100, right: 880, bottom: 290 },
+      }),
+    ];
+    const gridRes = analyzeSpacingAndGeometry(gridAtoms, { width: 1280, height: 800 });
+    expect(gridRes.findings.some((f) => f.rule === 'card-padding-vertical-asymmetry')).toBe(false);
+    expect(gridRes.findings.some((f) => f.rule === 'card-padding-inconsistent')).toBe(false);
+
+    // Wide tall card flush at x=0 (not a narrow sidebar) MUST trigger viewport-edge-flush
+    const flushWideRes = analyzeSpacingAndGeometry(
+      [makeAtom('wide-card', 0, 40, 900, 620, { kind: 'card', subKind: 'card' })],
+      { width: 1280, height: 800 },
+    );
+    expect(flushWideRes.findings.some((f) => f.rule === 'viewport-edge-flush' && f.subject.id === 'wide-card')).toBe(true);
+
+    // Left-aligned variable-width status pills in table rows MUST NOT trigger x-rail-right-drift
+    const pillsRes = analyzeAtomsAndOptical({
+      atoms: [
+        makeAtom('p1', 500, 100, 60, 24, { subKind: 'pill', regionId: 'r1' }),
+        makeAtom('p2', 500, 144, 60, 24, { subKind: 'pill', regionId: 'r2' }),
+        makeAtom('p3', 500, 188, 64, 24, { subKind: 'pill', regionId: 'r3' }),
+      ],
+      viewport: { width: 1280, height: 800 },
+    });
+    expect(pillsRes.findings.some((f) => f.rule === 'x-rail-right-drift')).toBe(false);
+  });
+
+  it('handles drawer edge-docking, tab-panel vertical flow, table-cell centering exemption, flex-stretched cards, and dark bordered surfaces cleanly', () => {
+    // 1. Tab panel extending below fold is normal vertical scroll (no bottom overflow), while right overflow still triggers
+    const tabScrollRes = analyzeLayerAnchorRules(
+      {
+        id: 'layer-1',
+        kind: 'tab-panel',
+        label: 'Settings',
+        index: 1,
+        anchor: {
+          surfaceRect: { left: 40, top: 120, right: 1240, bottom: 1180, width: 1200, height: 1060, midX: 640, midY: 650 },
+        },
+      },
+      { width: 1280, height: 800 },
+    );
+    expect(tabScrollRes.findings).toHaveLength(0);
+
+    // 2. Drawer layer docked flush to right edge is intentional (exempt from viewport-edge-flush)
+    const drawerRes = analyzeSpacingAndGeometry(
+      [makeAtom('drawer-root', 900, 0, 380, 800, { kind: 'card', subKind: 'card' })],
+      { width: 1280, height: 800 },
+      { layerKind: 'drawer' },
+    );
+    expect(drawerRes.findings.some((f) => f.rule === 'viewport-edge-flush')).toBe(false);
+
+    // 3. Table cell pill & flex-stretched card bottom slack should NOT false-fire
+    const tableAndFlexAtoms: VisualAtom[] = [
+      makeAtom('tbl-card', 40, 40, 1000, 300, {
+        kind: 'card',
+        subKind: 'card',
+        isFlexStretched: true,
+        contentBounds: { left: 64, top: 64, right: 1016, bottom: 300 },
+      }),
+      makeAtom('cell-pill', 475, 140, 90, 26, {
+        subKind: 'pill',
+        inTableCell: true,
+        ancestorAtomIds: ['tbl-card'],
+      }),
+    ];
+    const tfRes = analyzeSpacingAndGeometry(tableAndFlexAtoms, { width: 1280, height: 800 });
+    expect(tfRes.findings.some((f) => f.rule === 'container-center-drift')).toBe(false);
+    expect(tfRes.findings.some((f) => f.rule === 'card-padding-vertical-asymmetry')).toBe(false);
+
+    // 4. Dark-mode bordered card (#1e293b fill + #334155 border on #0f172a bg) is visually distinct,
+    // while borderless dark card (#0e1526 on #0b1120) is caught as surface-boundary-invisible
+    const darkImg = createPixelImage(460, 260, [15, 23, 42, 255]); // #0f172a
+    // Draw visible bordered dark card at (20, 20, 180, 100)
+    fillRect(darkImg, 20, 20, 180, 100, [51, 65, 85]); // #334155 border
+    fillRect(darkImg, 22, 22, 176, 96, [30, 41, 59]);  // #1e293b fill
+    // Draw invisible borderless dark card at (240, 20, 180, 100)
+    fillRect(darkImg, 240, 20, 180, 100, [18, 26, 46]); // almost identical to #0f172a
+    // Draw left-aligned sidebar button & switch control (should skip horizontal pill asymmetry)
+    fillRect(darkImg, 20, 150, 140, 36, [30, 41, 59]);
+    fillRect(darkImg, 32, 162, 40, 12, [248, 250, 252]);
+    fillRect(darkImg, 200, 156, 44, 24, [37, 99, 235]);
+    fillRect(darkImg, 224, 160, 16, 16, [255, 255, 255]);
+
+    const darkRes = analyzePillOpticalAlignment(
+      [
+        makeAtom('dark-bordered', 20, 20, 180, 100, { kind: 'card', subKind: 'card', hasDistinctSurface: true }),
+        makeAtom('dark-ghost', 240, 20, 180, 100, { kind: 'card', subKind: 'card', hasDistinctSurface: true }),
+        makeAtom('nav-btn', 20, 150, 140, 36, { subKind: 'button', text: 'Overview', isPillCandidate: true, isLeftAlignedContent: true }),
+        makeAtom('toggle-sw', 200, 156, 44, 24, { subKind: 'button', controlTag: 'switch' }),
+      ],
+      darkImg,
+      1,
+    );
+    expect(darkRes.findings.some((f) => f.rule === 'surface-boundary-invisible' && f.subject.id === 'dark-bordered')).toBe(false);
+    expect(darkRes.findings.some((f) => f.rule === 'surface-boundary-invisible' && f.subject.id === 'dark-ghost')).toBe(true);
+    expect(darkRes.findings.some((f) => f.rule === 'pill-text-horizontal-asymmetry' && f.subject.id === 'nav-btn')).toBe(false);
+    expect(darkRes.findings.some((f) => f.subject.id === 'toggle-sw')).toBe(false);
   });
 });

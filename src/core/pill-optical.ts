@@ -20,7 +20,7 @@ export interface PillOpticalOptions {
   readonly minAsymmetry?: number;
   /** Relaxed asymmetry threshold when the text contains Latin descenders (g, j, p, q, y). Default: 2.5 */
   readonly minAsymmetryWithDescender?: number;
-  /** Minimum relative asymmetry ratio `|top-bottom| / max(top, bottom)` to avoid flagging tall buttons. Default: 0.2 */
+  /** Minimum relative asymmetry ratio `|top-bottom| / max(top, bottom)` to avoid flagging tall buttons. Default: 0.32 */
   readonly minAsymmetryRatio?: number;
   /** Minimum |leftGap - rightGap| to flag pill horizontal asymmetry. Default: 2.5 */
   readonly minHorizAsymmetry?: number;
@@ -152,6 +152,9 @@ function medianRgb(samples: readonly (readonly [number, number, number])[]): [nu
 }
 
 function isOpticalEligibleAtom(atom: VisualAtom): boolean {
+  if (atom.controlTag === 'switch' || atom.controlTag === 'icon-button') {
+    return false;
+  }
   if (atom.isPillCandidate) {
     return (
       atom.rect.height >= 14 &&
@@ -169,7 +172,7 @@ function isOpticalEligibleAtom(atom: VisualAtom): boolean {
       atom.rect.width <= 960
     );
   }
-  if (atom.subKind !== 'button' && atom.subKind !== 'pill' && atom.subKind !== 'segmented') {
+  if (atom.subKind !== 'button' && atom.subKind !== 'pill') {
     return false;
   }
   // Single-line compact buttons / chips / tags
@@ -413,11 +416,30 @@ export function measurePillOpticalInImage(
   const cornerZonePx = Math.min(Math.floor(pillH * 0.35), Math.round(16 * s));
   const maxCornerWalkPx = Math.min(Math.floor(pillW * 0.25), Math.round(18 * s));
   const hasAnyHorizBorder = borderLeftPx > 0 || borderRightPx > 0 || borderTopPx > 0 || borderBotPx > 0;
+  // Exact analytical circular-arc inset when CSS border-radius is known (handles bordered light pills on white bg and full-stadium dark pills)
+  const effectiveRadiusPx =
+    typeof atom.borderRadiusPx === 'number' && Number.isFinite(atom.borderRadiusPx) && atom.borderRadiusPx > 0
+      ? Math.min(atom.borderRadiusPx * s, pillH / 2, pillW / 2)
+      : 0;
+  const arcBorderPad = Math.max(borderLeftPx, borderRightPx, borderTopPx, borderBotPx, 1) + aaPad;
 
   for (let row = 0; row < scanH; row++) {
     const y = scanTop + row;
     let rLeft = scanLeft;
     let rRight = scanRight;
+    if (effectiveRadiusPx >= 3 * s) {
+      const topCenterY = pillTopPx + effectiveRadiusPx;
+      const botCenterY = pillBottomPx - effectiveRadiusPx;
+      let dy = 0;
+      if (y < topCenterY) dy = topCenterY - y;
+      else if (y > botCenterY) dy = y - botCenterY;
+      if (dy > 0) {
+        const chordHalf = Math.sqrt(Math.max(0, effectiveRadiusPx * effectiveRadiusPx - dy * dy));
+        const arcInset = Math.ceil(effectiveRadiusPx - chordHalf) + arcBorderPad;
+        rLeft = Math.max(rLeft, pillLeftPx + arcInset);
+        rRight = Math.min(rRight, pillRightPx - arcInset);
+      }
+    }
     if (hasDistinctSurface) {
       let foundL = -1;
       for (let x = pillLeftPx; x < pillRightPx; x++) {
@@ -461,22 +483,21 @@ export function measurePillOpticalInImage(
           rowSafeRight[row] = 0;
           continue;
         }
-        rLeft = Math.max(scanLeft, innerL + aaPad);
-        rRight = Math.min(scanRight, innerR - aaPad);
+        rLeft = Math.max(rLeft, innerL + aaPad);
+        rRight = Math.min(rRight, innerR - aaPad);
       } else {
         const isCurvedLeft = foundL > pillLeftPx + Math.ceil(s);
         const isCurvedRight = foundR < pillRightPx - Math.ceil(s);
         const padL = isCurvedLeft ? curvedEdgePad : hInsetLeft;
         const padR = isCurvedRight ? curvedEdgePad : hInsetRight;
-        rLeft = Math.max(scanLeft, foundL + padL);
-        rRight = Math.min(scanRight, foundR - padR);
+        rLeft = Math.max(rLeft, foundL + padL);
+        rRight = Math.min(rRight, foundR - padR);
       }
-
-      if (rRight <= rLeft) {
-        rowSafeLeft[row] = 0;
-        rowSafeRight[row] = 0;
-        continue;
-      }
+    }
+    if (rRight <= rLeft) {
+      rowSafeLeft[row] = 0;
+      rowSafeRight[row] = 0;
+      continue;
     }
     rowSafeLeft[row] = rLeft;
     rowSafeRight[row] = rRight;
@@ -790,7 +811,7 @@ export function analyzePillOpticalAlignment(
   const minAsymmetryRatio = validateFiniteRange(
     'minAsymmetryRatio',
     userOptions.minAsymmetryRatio,
-    0.2,
+    0.32,
     0.05,
     0.9,
   );
@@ -941,9 +962,11 @@ export function analyzePillOpticalAlignment(
 
     // -----------------------------------------------------------------------
     // P2: `low-contrast-text` (Real-pixel WCAG 2.1 contrast ratio check)
+    // Skip muted placeholder hints on empty inputs (WCAG AA 4.5:1 targets actual text/controls)
     // -----------------------------------------------------------------------
     if (
       checkContrast &&
+      !atom.isPlaceholder &&
       metrics.contrastRatio !== undefined &&
       metrics.contrastRatio > 1.05
     ) {
@@ -980,17 +1003,19 @@ export function analyzePillOpticalAlignment(
 
     if (isField) {
       // Rule 6a: `field-text-optical-drift`
+      // Require relative asymmetry ratio >= 0.35 so tall 36-44px inputs with normal system font
+      // baseline offsets (e.g. 16px vs 12px -> ratio 0.25) never false-fire while genuine drift does.
       const fieldThreshold = metrics.hasDescender
         ? minFieldAsymmetryWithDescender
         : minFieldAsymmetry;
-      if (absAsym >= fieldThreshold && vRatio >= 0.22 && !clippedOverflowAtomIds.has(atom.id)) {
+      if (absAsym >= fieldThreshold && vRatio >= 0.35 && !clippedOverflowAtomIds.has(atom.id)) {
         const direction = metrics.asymmetry > 0 ? '偏下' : '偏上';
         const dirEn = metrics.asymmetry > 0 ? 'text sits low' : 'text sits high';
         findings.push({
           id: `OPT-${findings.length + 1}`,
           rule: 'field-text-optical-drift',
           axis: 'optical',
-          severity: absAsym >= 3.5 ? 'error' : 'warn',
+          severity: absAsym >= 5 ? 'error' : 'warn',
           subject: atom,
           anchor: atom,
           deltaPx: metrics.asymmetry,
@@ -1003,14 +1028,14 @@ export function analyzePillOpticalAlignment(
           ),
         });
       }
-    } else {
+    } else if (!atom.isVerticalStackControl) {
       // Existing: `pill-text-vertical-asymmetry`
       const threshold = metrics.hasDescender ? minAsymmetryWithDescender : minAsymmetry;
       if (absAsym >= threshold && vRatio >= minAsymmetryRatio) {
         asymmetricAtomIds.add(atom.id);
         const direction = metrics.asymmetry > 0 ? '偏下' : '偏上';
         const dirEn = metrics.asymmetry > 0 ? 'text sits low' : 'text sits high';
-        const severity: 'error' | 'warn' = absAsym >= 3 ? 'error' : 'warn';
+        const severity: 'error' | 'warn' = absAsym >= 3.5 ? 'error' : 'warn';
         findings.push({
           id: `OPT-${findings.length + 1}`,
           rule: 'pill-text-vertical-asymmetry',
@@ -1030,11 +1055,13 @@ export function analyzePillOpticalAlignment(
       }
 
       // Rule 4: `pill-text-horizontal-asymmetry`
-      // Exclude clipped-overflow cases & wide intentionally left-aligned menu/list-row buttons
+      // Exclude clipped-overflow cases, left-aligned dropdown menu options, explicitly left/right-aligned controls (e.g. sidebar nav buttons), and wide left-aligned list-row buttons
       const isLeftAlignedWideRowBtn =
-        metrics.pillRect.width >= 180 &&
-        metrics.rightGap > metrics.pillRect.width * 0.35 &&
-        metrics.leftGap <= 24;
+        atom.controlTag === 'option' ||
+        atom.isLeftAlignedContent === true ||
+        (metrics.pillRect.width >= 180 &&
+          metrics.rightGap > metrics.pillRect.width * 0.35 &&
+          metrics.leftGap <= 24);
       if (!clippedOverflowAtomIds.has(atom.id) && !isLeftAlignedWideRowBtn) {
         const absH = Math.abs(metrics.horizontalAsymmetry);
         const maxHGap = Math.max(metrics.leftGap, metrics.rightGap, 1);
@@ -1098,7 +1125,7 @@ export function analyzePillOpticalAlignment(
   // -------------------------------------------------------------------------
   const nonFieldByRegion = new Map<string, PillOpticalMeasurement[]>();
   for (const m of measurements) {
-    if (m.atom.subKind === 'field') continue;
+    if (m.atom.subKind === 'field' || m.atom.isVerticalStackControl) continue;
     const list = nonFieldByRegion.get(m.atom.regionId) ?? [];
     list.push(m);
     nonFieldByRegion.set(m.atom.regionId, list);
@@ -1246,9 +1273,12 @@ export function analyzePillOpticalAlignment(
   const fieldsByRegion = new Map<string, PillOpticalMeasurement[]>();
   for (const m of measurements) {
     if (m.atom.subKind !== 'field') continue;
-    const list = fieldsByRegion.get(m.atom.regionId) ?? [];
+    // Separate native <select> from text <input> because OS select chrome has different built-in text padding
+    const tagFamily = m.atom.controlTag ?? 'field';
+    const key = `${m.atom.regionId}|${tagFamily}`;
+    const list = fieldsByRegion.get(key) ?? [];
     list.push(m);
-    fieldsByRegion.set(m.atom.regionId, list);
+    fieldsByRegion.set(key, list);
   }
 
   for (const [, regionFields] of fieldsByRegion) {
@@ -1401,9 +1431,11 @@ export function analyzePillOpticalAlignment(
 
           const sampleEdge = (
             edge: 'top' | 'bottom' | 'left' | 'right',
-          ): { fillDelta: number; borderDelta: number } => {
+          ): { fillDelta: number; borderDelta: number; fillRgbDelta: number; borderRgbDelta: number } => {
             const fillDeltas: number[] = [];
             const borderDeltas: number[] = [];
+            const fillRgbDeltas: number[] = [];
+            const borderRgbDeltas: number[] = [];
             for (let k = 1; k <= 5; k++) {
               const frac = 0.2 + (0.6 * k) / 6;
               let ix = 0;
@@ -1433,22 +1465,34 @@ export function analyzePillOpticalAlignment(
                 bx = rPx - 1; by = y;
                 ox = rPx + outsetPx; oy = y;
               }
-              const lIn = relativeLuminance(rgbAt(screenshot, ix, iy));
-              const lBorder = relativeLuminance(rgbAt(screenshot, bx, by));
-              const lOut = relativeLuminance(rgbAt(screenshot, ox, oy));
+              const rgbIn = rgbAt(screenshot, ix, iy);
+              const rgbBorder = rgbAt(screenshot, bx, by);
+              const rgbOut = rgbAt(screenshot, ox, oy);
+              const lIn = relativeLuminance(rgbIn);
+              const lBorder = relativeLuminance(rgbBorder);
+              const lOut = relativeLuminance(rgbOut);
               fillDeltas.push(Math.abs(lIn - lOut));
               borderDeltas.push(Math.abs(lBorder - lOut));
+              fillRgbDeltas.push(rgbDist(rgbIn, rgbOut));
+              borderRgbDeltas.push(rgbDist(rgbBorder, rgbOut));
             }
-            return { fillDelta: median(fillDeltas), borderDelta: median(borderDeltas) };
+            return {
+              fillDelta: median(fillDeltas),
+              borderDelta: median(borderDeltas),
+              fillRgbDelta: median(fillRgbDeltas),
+              borderRgbDelta: median(borderRgbDeltas),
+            };
           };
 
           const edges: Array<'top' | 'bottom' | 'left' | 'right'> = ['top', 'bottom', 'left', 'right'];
           let invisibleEdges = 0;
           let maxObservedDelta = 0;
           for (const edge of edges) {
-            const { fillDelta, borderDelta } = sampleEdge(edge);
+            const { fillDelta, borderDelta, fillRgbDelta, borderRgbDelta } = sampleEdge(edge);
             maxObservedDelta = Math.max(maxObservedDelta, fillDelta, borderDelta);
-            if (fillDelta < 0.032 && borderDelta < 0.04) {
+            // Require BOTH low linear luminance contrast AND low perceptual sRGB distance so dark-mode
+            // surfaces with clearly visible borders (e.g. #334155 on #1e293b) are never misclassified.
+            if (fillDelta < 0.032 && borderDelta < 0.04 && fillRgbDelta < 18 && borderRgbDelta < 22) {
               invisibleEdges++;
             }
           }
