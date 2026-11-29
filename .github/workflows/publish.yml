@@ -46,7 +46,8 @@ jobs:
           fi
 
       - name: Enforce core zero reverse-dependency boundary
-        run: '! grep -rnE "from ['\''\"]\.\./" src/core/'
+        run: |
+          ! grep -rnE "from ['\"]\.\./" src/core/
 
       - name: Build & run full test suite
         run: rm -rf dist && pnpm typecheck && pnpm build && pnpm test

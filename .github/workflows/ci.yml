@@ -35,7 +35,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Enforce core zero reverse-dependency boundary
-        run: '! grep -rnE "from ['\''\"]\.\./" src/core/'
+        run: |
+          ! grep -rnE "from ['\"]\.\./" src/core/
 
       - name: Typecheck, Build & Test
         run: rm -rf dist && pnpm typecheck && pnpm build && pnpm test
