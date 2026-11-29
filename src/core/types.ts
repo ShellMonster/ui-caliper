@@ -81,6 +81,8 @@ export interface VisualAtom {
   readonly inCardHeader?: boolean;
   /** True when the atom sits inside a native/web navigation container (NavigationBar, TabBar, Toolbar, BottomNavigationView, TabLayout, <nav>). */
   readonly inNavContainer?: boolean;
+  /** True when the atom sits inside a docked sidebar / complementary landmark (`<aside>`, `[role="complementary"]`). */
+  readonly inAsideContainer?: boolean;
   /** True when the extractor recognized a rounded pill / chip / badge / capsule container. */
   readonly isPillCandidate?: boolean;
   /** True when a card/section has distinct visual chrome (border, elevation shadow, rounded corners, or distinct fill). */

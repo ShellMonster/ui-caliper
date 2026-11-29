@@ -19,6 +19,7 @@ function atom(
   overrides: Partial<VisualAtom> = {},
 ): VisualAtom {
   return {
+    ...overrides,
     id,
     kind: overrides.kind ?? 'control',
     subKind: overrides.subKind ?? 'button',
@@ -736,5 +737,73 @@ describe('Astra review P1 & P2 regression suite', () => {
     });
     const iosSafe = iosSpacing.findings.filter((f) => f.rule === 'safe-area-violation');
     expect(iosSafe.map((f) => f.subject.selector)).toEqual(['Button#bodyTopIntruder']);
+  });
+
+  it('exempts borderless transparent nav text buttons from element-crowded and isolates aside mini-cards from main card padding', () => {
+    const atoms: VisualAtom[] = [
+      // Transparent borderless navbar buttons touching at 0px -> exempt
+      atom('nav-a', 100, 12, 92, 36, {
+        subKind: 'button',
+        inNavContainer: true,
+        hasDistinctSurface: false,
+        regionId: 'nav',
+      }),
+      atom('nav-b', 192, 12, 96, 36, {
+        subKind: 'button',
+        inNavContainer: true,
+        hasDistinctSurface: false,
+        regionId: 'nav',
+      }),
+      // Chrome-bearing buttons touching at 0px -> still flagged
+      atom('cta-a', 600, 12, 92, 36, {
+        subKind: 'button',
+        hasDistinctSurface: true,
+        regionId: 'actions',
+      }),
+      atom('cta-b', 692, 12, 92, 36, {
+        subKind: 'button',
+        hasDistinctSurface: true,
+        regionId: 'actions',
+      }),
+      // Aside mini-card (12px padding) vs main cards (24px padding) -> separate tiers, zero FP
+      atom('aside-card', 16, 120, 208, 120, {
+        kind: 'card',
+        subKind: 'card',
+        inAsideContainer: true,
+        regionId: 'aside',
+      }),
+      atom('aside-inner', 28, 132, 184, 96, {
+        subKind: 'button',
+        ancestorAtomIds: ['aside-card'],
+        regionId: 'aside-card',
+      }),
+      atom('main-card-1', 280, 120, 280, 140, {
+        kind: 'card',
+        subKind: 'card',
+        regionId: 'main',
+      }),
+      atom('main-inner-1', 304, 144, 232, 92, {
+        subKind: 'button',
+        ancestorAtomIds: ['main-card-1'],
+        regionId: 'main-card-1',
+      }),
+      atom('main-card-2', 584, 120, 280, 140, {
+        kind: 'card',
+        subKind: 'card',
+        regionId: 'main',
+      }),
+      atom('main-inner-2', 608, 144, 232, 92, {
+        subKind: 'button',
+        ancestorAtomIds: ['main-card-2'],
+        regionId: 'main-card-2',
+      }),
+    ];
+
+    const res = analyzeSpacingAndGeometry(atoms, { width: 1280, height: 800 });
+    const crowdedIds = res.findings
+      .filter((f) => f.rule === 'element-crowded')
+      .map((f) => f.subject.id);
+    expect(crowdedIds).toEqual(['cta-b']);
+    expect(res.findings.filter((f) => f.rule === 'card-padding-inconsistent')).toHaveLength(0);
   });
 });

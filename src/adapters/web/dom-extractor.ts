@@ -259,12 +259,34 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     rect: DOMRect,
     style: CSSStyleDeclaration,
   ): boolean => {
-    if (rect.height < 18 || rect.height > 44 || rect.width < 28 || rect.width > 260) return false;
+    // When a badge/ribbon has a CSS rotation/skew transform, evaluate pill size bounds
+    // using unrotated local dimensions (`offsetWidth × offsetHeight`) so AABB inflation
+    // does not drop a rotated 140×28 corner ribbon.
+    let effW = rect.width;
+    let effH = rect.height;
+    const tf = style.transform;
+    if (tf && tf !== 'none' && tf.startsWith('matrix(')) {
+      const nums = tf
+        .slice(7, -1)
+        .split(',')
+        .map((v) => Number.parseFloat(v.trim()));
+      if (
+        nums.length === 6 &&
+        nums.every((n) => Number.isFinite(n)) &&
+        (Math.abs(nums[1]) > 1e-4 || Math.abs(nums[2]) > 1e-4)
+      ) {
+        if (el.offsetWidth >= 1 && el.offsetHeight >= 1) {
+          effW = el.offsetWidth;
+          effH = el.offsetHeight;
+        }
+      }
+    }
+    if (effH < 18 || effH > 44 || effW < 28 || effW > 260) return false;
     if (el.tagName !== 'SPAN' && el.tagName !== 'DIV' && el.tagName !== 'A' && el.tagName !== 'LABEL') {
       return false;
     }
     const radius = Number.parseFloat(style.borderTopLeftRadius) || 0;
-    if (radius < Math.min(4, rect.height * 0.2)) return false;
+    if (radius < Math.min(4, effH * 0.2)) return false;
     const hasBorder =
       (Number.parseFloat(style.borderTopWidth) || 0) >= 1 &&
       (Number.parseFloat(style.borderBottomWidth) || 0) >= 1 &&
@@ -274,7 +296,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const rawText = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
     if (!rawText || rawText.length > 24) return false;
     // Exclude circular/square 1-2 char avatar or monogram badges (e.g. "AK", "N") from control/pill checks
-    if (Math.abs(rect.width - rect.height) <= 2 && radius >= rect.height * 0.35 && rawText.length <= 2) {
+    if (Math.abs(effW - effH) <= 2 && radius >= effH * 0.35 && rawText.length <= 2) {
       return false;
     }
     // Exclude containers that wrap inputs or multiple nested controls
@@ -425,8 +447,6 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   const candidateElements: Array<{
     el: HTMLElement;
-    focusEl?: HTMLElement;
-    focusRect?: BoxRect;
     kind: AtomKind;
     subKind: VisualAtom['subKind'];
     isPillCandidate?: boolean;
@@ -734,6 +754,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           kind: 'control',
           subKind: 'pill',
           isPillCandidate: true,
+          hasDistinctSurface: true,
           borderRadiusPx: pillRadius || undefined,
           controlTag: 'pill',
           rect: toBoxRect(rect),
@@ -793,7 +814,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    // Climb from borderless inner <input> to its bordered visual wrapper (Combobox / DatePicker / NumberField / Icon Input)
+    // Climb from borderless inner <input> to its visual field wrapper (AntD affix-wrapper,
+    // MUI OutlinedInput, Element Plus el-input__wrapper, Combobox, DatePicker, NumberField).
+    // Supports up to 2 ancestor levels (e.g. `ant-select-selector > ant-select-selection-search > input`)
+    // and recognizes border, filled background, or box-shadow chrome on the wrapper.
     let visualEl: HTMLElement = el;
     let visualRect: DOMRect = rect;
     if (isInput) {
@@ -801,16 +825,52 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         (Number.parseFloat(style.borderTopWidth) || 0) > 0 &&
         (Number.parseFloat(style.borderBottomWidth) || 0) > 0 &&
         style.borderTopStyle !== 'none';
-      if (!hasBorder && el.parentElement) {
-        const ps = getStyle(el.parentElement);
-        const pr = getRect(el.parentElement);
-        const parentHasBorder =
-          (Number.parseFloat(ps.borderTopWidth) || 0) > 0 &&
-          (Number.parseFloat(ps.borderBottomWidth) || 0) > 0 &&
-          ps.borderTopStyle !== 'none';
-        if (parentHasBorder && pr.height >= 24 && pr.height <= 46) {
-          visualEl = el.parentElement;
-          visualRect = pr;
+      const hasInputBg = !isTransparentBg(style.backgroundColor);
+      if (!hasBorder && !hasInputBg) {
+        let anc: HTMLElement | null = el.parentElement;
+        let climbDepth = 0;
+        while (
+          anc &&
+          anc !== rootScope &&
+          anc !== document.body &&
+          anc !== document.documentElement &&
+          climbDepth < 2
+        ) {
+          climbDepth++;
+          if (
+            detectedCardSet.has(anc) ||
+            anc.tagName === 'FORM' ||
+            anc.tagName === 'SECTION' ||
+            anc.tagName === 'MAIN' ||
+            anc.tagName === 'ARTICLE' ||
+            anc.tagName === 'TD' ||
+            anc.tagName === 'TH' ||
+            anc.tagName === 'NAV'
+          ) {
+            break;
+          }
+          const ps = getStyle(anc);
+          const pr = getRect(anc);
+          const ancHasBorder =
+            ((Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 && ps.borderTopStyle !== 'none') ||
+            ((Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 && ps.borderBottomStyle !== 'none');
+          const ancHasBg = !isTransparentBg(ps.backgroundColor);
+          const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
+          const ancHasChrome = ancHasBorder || ancHasBg || ancHasShadow;
+          const fitsFieldSize =
+            pr.height >= 24 &&
+            pr.height <= 56 &&
+            pr.width <= Math.max(rect.width * 2.5, rect.width + 140);
+          if (ancHasChrome && fitsFieldSize) {
+            const nestedInputs = anc.querySelectorAll('input:not([type="hidden"])');
+            const hasBlockContent = Boolean(anc.querySelector('table, h1, h2, h3'));
+            if (nestedInputs.length === 1 && !hasBlockContent) {
+              visualEl = anc;
+              visualRect = pr;
+              break;
+            }
+          }
+          anc = anc.parentElement;
         }
       }
     }
@@ -820,6 +880,18 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
     const btnText = isButton ? (visualEl.textContent ?? '').replace(/\s+/g, ' ').trim() : '';
     const isSwitch = role === 'switch';
+    const ctrlStyle = getStyle(visualEl);
+    const ctrlHasBorder =
+      ((Number.parseFloat(ctrlStyle.borderTopWidth) || 0) >= 0.5 && ctrlStyle.borderTopStyle !== 'none') ||
+      ((Number.parseFloat(ctrlStyle.borderBottomWidth) || 0) >= 0.5 && ctrlStyle.borderBottomStyle !== 'none') ||
+      ((Number.parseFloat(ctrlStyle.borderLeftWidth) || 0) >= 0.5 && ctrlStyle.borderLeftStyle !== 'none') ||
+      ((Number.parseFloat(ctrlStyle.borderRightWidth) || 0) >= 0.5 && ctrlStyle.borderRightStyle !== 'none');
+    const ctrlHasBg =
+      !isTransparentBg(ctrlStyle.backgroundColor) ||
+      (Boolean(ctrlStyle.backgroundImage) && ctrlStyle.backgroundImage !== 'none');
+    const ctrlHasShadow = ctrlStyle.boxShadow !== 'none' && ctrlStyle.boxShadow.length > 4;
+    const ctrlHasVisibleChrome = ctrlHasBorder || ctrlHasBg || ctrlHasShadow;
+
     const isButtonPill =
       isButton &&
       !isSwitch &&
@@ -827,7 +899,6 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       btnText.length <= 32 &&
       visualRect.height <= 52 &&
       visualRect.width <= 320;
-    const ctrlStyle = getStyle(visualEl);
     const ctrlRadius = round2(Number.parseFloat(ctrlStyle.borderTopLeftRadius) || 0);
     const ctrlTag = isSwitch
       ? 'switch'
@@ -846,11 +917,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     seenAtomElements.add(visualEl);
     candidateElements.push({
       el: visualEl,
-      focusEl: visualEl !== el ? el : undefined,
-      focusRect: visualEl !== el ? toBoxRect(rect) : undefined,
       kind: 'control',
       subKind: isButton ? 'button' : 'field',
       isPillCandidate: isButtonPill || undefined,
+      hasDistinctSurface: ctrlHasVisibleChrome,
       borderRadiusPx: ctrlRadius || undefined,
       controlTag: ctrlTag,
       rect: toBoxRect(visualRect),
@@ -1017,14 +1087,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       (item.subKind === 'button' || item.subKind === 'pill') &&
       item.el.tagName !== 'INPUT' &&
       item.el.tagName !== 'SELECT';
-    const focusTargetEl = item.focusEl ?? item.el;
-    const focusTargetRect = item.focusRect ?? item.rect;
     const focusClip =
       item.kind === 'control' && (item.subKind === 'button' || item.subKind === 'field')
-        ? detectClippedFocus(focusTargetEl, focusTargetRect)
+        ? detectClippedFocus(item.el, item.rect)
         : undefined;
 
     // Detect intentional non-centered alignment and vertical icon+text stacking on buttons/controls
+    const inNavContainer = Boolean(item.el.closest('nav, [role="navigation"]'));
+    const inAsideContainer = Boolean(item.el.closest('aside, [role="complementary"]'));
     let isLeftAlignedContent: boolean | undefined;
     let isVerticalStackControl: boolean | undefined;
     if (item.kind === 'control' && item.subKind === 'button') {
@@ -1049,6 +1119,21 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           st.textAlign === 'start' ||
           st.textAlign === 'right' ||
           st.textAlign === 'end')
+      ) {
+        isLeftAlignedContent = true;
+      }
+    } else if (item.kind === 'control' && item.subKind === 'pill') {
+      // Block/flex sidebar or navigation links (`<nav><a>`, `<aside><a>`) intentionally left-align
+      // their label along the sidebar rail; keep inline badges/chips subject to horizontal centering checks.
+      const disp = st.display;
+      const isFlex = disp === 'flex' || disp === 'inline-flex';
+      if (isFlex && st.justifyContent === 'space-between') {
+        isLeftAlignedContent = true;
+      } else if (
+        (inNavContainer || inAsideContainer) &&
+        (disp === 'block' || disp === 'flex') &&
+        st.justifyContent !== 'center' &&
+        st.textAlign !== 'center'
       ) {
         isLeftAlignedContent = true;
       }
@@ -1310,7 +1395,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       regionId: getRegionId(item.el),
       ancestorAtomIds,
       inCardHeader: Boolean(item.el.closest(DEFAULT_HEADER_SELECTOR)),
-      inNavContainer: Boolean(item.el.closest('nav, [role="navigation"]')) || undefined,
+      inNavContainer: inNavContainer || undefined,
+      inAsideContainer: inAsideContainer || undefined,
       isPillCandidate: item.isPillCandidate,
       hasDistinctSurface: item.hasDistinctSurface,
       borderRadiusPx: item.borderRadiusPx,

@@ -657,13 +657,18 @@ export function analyzeRailGrid(
     }
 
     if (bestAnchor) {
-      // Variable-text-width status pills/badges (e.g. "Active" vs "Invited" in a table column)
-      // are left-aligned; never flag their right edge when their left edge is already snapped onto a rail.
-      if (
+      // Variable-text-width status pills/badges (e.g. "Active" vs "Invited" or centered "Healthy" vs "Deploying"
+      // in a table column): exempt right edge when left edge is already snapped onto a rail, and exempt
+      // both left/right edges when paired pills share the same horizontal center (`midX`) within tolerance.
+      const isLeftAlignedPillRight =
         edge === 'right' &&
         atom.subKind === 'pill' &&
-        edgeDecisionMap.get(`${atom.id}:left`)?.status === 'aligned'
-      ) {
+        edgeDecisionMap.get(`${atom.id}:left`)?.status === 'aligned';
+      const isCenterAlignedPillPair =
+        atom.subKind === 'pill' &&
+        bestAnchor.anchorAtom.subKind === 'pill' &&
+        Math.abs(atom.rect.midX - bestAnchor.anchorAtom.rect.midX) <= opts.alignTolerancePx;
+      if (isLeftAlignedPillRight || isCenterAlignedPillPair) {
         edgeDecisionMap.set(`${atom.id}:${edge}`, {
           edge,
           coord: round2(coord),
@@ -824,7 +829,22 @@ export function analyzeRailGrid(
             );
           }
 
+          // Skip height comparison between structurally dissimilar control forms whose widths
+          // diverge sharply: e.g. a square icon toggle (`controlTag === 'icon-button'`) vs a wide
+          // control, or a compact Web chip/link (`controlTag === 'pill'`) vs a wide search button.
+          const widthRatio =
+            Math.max(leftAtom.rect.width, rightAtom.rect.width) /
+            Math.max(1, Math.min(leftAtom.rect.width, rightAtom.rect.width));
+          const isIconVsWide =
+            widthRatio >= 2.2 &&
+            ((leftAtom.controlTag === 'icon-button') !== (rightAtom.controlTag === 'icon-button'));
+          const isWebPillVsWideButton =
+            widthRatio >= 2.5 &&
+            ((leftAtom.controlTag === 'pill' && rightAtom.subKind === 'button') ||
+              (rightAtom.controlTag === 'pill' && leftAtom.subKind === 'button'));
           if (
+            !isIconVsWide &&
+            !isWebPillVsWideButton &&
             heightDiff >= opts.heightNearMissMinPx &&
             heightDiff <= opts.heightNearMissMaxPx &&
             (gapX <= opts.maxHeightCompareGapPx || leftAtom.subKind === rightAtom.subKind)

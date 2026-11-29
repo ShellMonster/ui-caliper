@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**English** | [简体中文](./README.zh-CN.md)
+**English** | [简体中文](./README.zh-CN.md) | [Benchmark & Real-World Audit Report (200+12 Cases & 11 Live Sites)](./docs/BENCHMARK_REPORT.md)
 
 A cross-platform **invisible pixel-rail geometry, pixel-ink optical centering, spacing, and multi-layer layout analyzer** for **Web (React / Vue / native HTML / Electron / Wails), native iOS, and native Android** (CLI · stdio MCP Server · TypeScript SDK).
 

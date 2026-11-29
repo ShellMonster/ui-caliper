@@ -223,6 +223,11 @@ export function measurePillOpticalInImage(
       `scaleFactor must be a finite number in (0, 10], got ${String(scaleFactor)}`,
     );
   }
+  // Skip CSS-rotated/skewed elements (diagonal edges inside AABB invalidate axis-aligned wall scans;
+  // their geometry is handled via OBB+SAT in spacing-rules.ts).
+  if (atom.orientedQuad !== undefined) {
+    return null;
+  }
   const s = scaleFactor;
   // Skip elements partially clipped by the viewport edge so truncated edges never false-flag
   if (
@@ -1011,24 +1016,31 @@ export function analyzePillOpticalAlignment(
     measurements.push({ atom, metrics });
 
     const isField = atom.subKind === 'field';
+    // Transparent, borderless, shadowless ghost buttons (`hasDistinctSurface === false`) have no visible
+    // box wall; skip ink-to-wall centering/clipping checks while still enforcing contrast & icon alignment.
+    const hasVisibleWall = atom.hasDistinctSurface !== false;
 
     // -----------------------------------------------------------------------
     // Pixel-side Rule 8: `content-clipped-or-overflow`
     // Detect text ink touching / clipped against one wall while opposite side has ample space
     // -----------------------------------------------------------------------
     const hClippedRight =
+      hasVisibleWall &&
       metrics.rightGap <= 1.2 &&
       metrics.leftGap >= 5 &&
       metrics.inkRect.width >= metrics.pillRect.width * 0.4;
     const hClippedLeft =
+      hasVisibleWall &&
       metrics.leftGap <= 1.2 &&
       metrics.rightGap >= 5 &&
       metrics.inkRect.width >= metrics.pillRect.width * 0.4;
     const vClippedBottom =
+      hasVisibleWall &&
       metrics.bottomGap <= 1.0 &&
       metrics.topGap >= 5 &&
       metrics.inkRect.height >= metrics.pillRect.height * 0.35;
     const vClippedTop =
+      hasVisibleWall &&
       metrics.topGap <= 1.0 &&
       metrics.bottomGap >= 5 &&
       metrics.inkRect.height >= metrics.pillRect.height * 0.35;
@@ -1135,7 +1147,7 @@ export function analyzePillOpticalAlignment(
           ),
         });
       }
-    } else if (!atom.isVerticalStackControl) {
+    } else if (!atom.isVerticalStackControl && hasVisibleWall) {
       // Existing: `pill-text-vertical-asymmetry`
       // Confirm bounding-box shift via optical ink centroid / dense x-height core band so natural
       // system-font ascender/descender bounding-box offsets (where the core glyph body is still centered) never false-fire.
@@ -1240,7 +1252,13 @@ export function analyzePillOpticalAlignment(
   // -------------------------------------------------------------------------
   const nonFieldByRegion = new Map<string, PillOpticalMeasurement[]>();
   for (const m of measurements) {
-    if (m.atom.subKind === 'field' || m.atom.isVerticalStackControl) continue;
+    if (
+      m.atom.subKind === 'field' ||
+      m.atom.isVerticalStackControl ||
+      m.atom.hasDistinctSurface === false
+    ) {
+      continue;
+    }
     const list = nonFieldByRegion.get(m.atom.regionId) ?? [];
     list.push(m);
     nonFieldByRegion.set(m.atom.regionId, list);
@@ -1258,11 +1276,21 @@ export function analyzePillOpticalAlignment(
     for (const item of sorted) {
       let placed = false;
       for (const group of rowGroups) {
+        const refAtom = group[0].atom;
         const ref = group[0].metrics.pillRect;
         const cur = item.metrics.pillRect;
         const overlap = Math.min(ref.bottom, cur.bottom) - Math.max(ref.top, cur.top);
         const minH = Math.min(ref.height, cur.height);
-        if (overlap >= minH * 0.5 && Math.abs(ref.height - cur.height) <= 4) {
+        const wRatio =
+          Math.max(ref.width, cur.width) / Math.max(1, Math.min(ref.width, cur.width));
+        // Only compare peers of the same control subKind and comparable width (prevents comparing
+        // a 44px `a "New"` chip against a 240px wide search trigger button in the same topbar).
+        if (
+          refAtom.subKind === item.atom.subKind &&
+          wRatio <= 3.0 &&
+          overlap >= minH * 0.5 &&
+          Math.abs(ref.height - cur.height) <= 4
+        ) {
           group.push(item);
           placed = true;
           break;

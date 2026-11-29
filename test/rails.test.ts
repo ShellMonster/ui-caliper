@@ -12,6 +12,7 @@ function makeAtom(
   overrides: Partial<VisualAtom> = {},
 ): VisualAtom {
   return {
+    ...overrides,
     id,
     kind: overrides.kind ?? 'control',
     subKind: overrides.subKind ?? 'button',
@@ -242,5 +243,35 @@ describe('analyzeRailGrid - 3-state evaluation, cross-region precision & edge in
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).not.toContain('onclick="alert(1)"');
     expect(html).toContain('class="tag warn"');
+  });
+
+  it('exempts centered variable-width table pills from X-edge drift and isolates icon/pill triggers from wide search bars in row-height checks', () => {
+    const atoms: VisualAtom[] = [
+      // Topbar: 32px icon-button + 32px compact Web pill + 38px wide search bar
+      makeAtom('icon-theme', 900, 14, 32, 32, {
+        subKind: 'button',
+        controlTag: 'icon-button',
+        regionId: 'header',
+      }),
+      makeAtom('pill-signin', 950, 14, 62, 32, {
+        subKind: 'pill',
+        controlTag: 'pill',
+        regionId: 'header',
+      }),
+      makeAtom('btn-search', 1030, 11, 220, 38, {
+        subKind: 'button',
+        controlTag: 'button',
+        regionId: 'header',
+      }),
+      // Centered variable-width status pills sharing exact midX = 636
+      makeAtom('p1', 604, 160, 64, 24, { subKind: 'pill', regionId: 'row-1' }),
+      makeAtom('p2', 597, 204, 78, 24, { subKind: 'pill', regionId: 'row-2' }),
+      makeAtom('p3', 604, 248, 64, 24, { subKind: 'pill', regionId: 'row-3' }),
+    ];
+    const res = analyzeRailGrid(atoms, { width: 1280, height: 800 });
+    expect(res.findings.filter((f) => f.rule === 'row-height-inconsistent')).toHaveLength(0);
+    expect(
+      res.findings.filter((f) => f.rule === 'x-rail-left-drift' || f.rule === 'x-rail-right-drift'),
+    ).toHaveLength(0);
   });
 });

@@ -151,8 +151,22 @@ function isInsideNavContainer(
   return false;
 }
 
-function isCrowdedCandidatePair(a: VisualAtom, b: VisualAtom): boolean {
+function isCrowdedCandidatePair(
+  a: VisualAtom,
+  b: VisualAtom,
+  atomById: Map<string, VisualAtom>,
+): boolean {
   if (a.subKind === 'segmented' || b.subKind === 'segmented') return false;
+  // Borderless, transparent navigation text buttons (e.g. GitHub/Vite navbar dropdown links)
+  // separate labels via internal padding; touching outer hit-boxes are visually spacious, not crowded.
+  if (
+    a.hasDistinctSurface === false &&
+    b.hasDistinctSurface === false &&
+    isInsideNavContainer(a, atomById) &&
+    isInsideNavContainer(b, atomById)
+  ) {
+    return false;
+  }
   if (a.kind === 'heading' && b.kind === 'control') return true;
   if (a.kind === 'control' && b.kind === 'heading') return true;
   if (a.kind === 'control' && b.kind === 'control') {
@@ -852,22 +866,24 @@ export function analyzeSpacingAndGeometry(
             ? s.rightBand
             : s.bottomBand;
 
-    const byDepth = new Map<number, CardPaddingStat[]>();
+    const byTier = new Map<string, CardPaddingStat[]>();
     for (const s of cardPaddings) {
       if (side === 'bottom' && s.stretchMatchedRow && s.padBottom > s.padTop && s.padTop >= 4) {
         continue;
       }
       const v = getVal(s);
       if (v < 4 || v > 48) continue;
-      const list = byDepth.get(s.depth) ?? [];
+      // Separate docked sidebar/complementary widgets (`<aside>`) from main content cards
+      const tierKey = `${s.depth}|${s.card.inAsideContainer ? 'aside' : 'main'}`;
+      const list = byTier.get(tierKey) ?? [];
       list.push(s);
-      byDepth.set(s.depth, list);
+      byTier.set(tierKey, list);
     }
 
     const sideLabelZh =
       side === 'left' ? '左内边距' : side === 'top' ? '上内边距' : side === 'right' ? '右内边距' : '下内边距';
 
-    for (const [, eligible] of byDepth) {
+    for (const [, eligible] of byTier) {
       if (eligible.length < 2) continue;
 
       const vals = eligible.map(getVal);
@@ -1192,7 +1208,7 @@ export function analyzeSpacingAndGeometry(
         }
 
         // Crowded check: non-overlapping, same visual row, -1.5 <= gapX < 2
-        if (ox <= 0 && isCrowdedCandidatePair(cur, peer)) {
+        if (ox <= 0 && isCrowdedCandidatePair(cur, peer, atomById)) {
           const minH = Math.min(cur.rect.height, peer.rect.height);
           if (minH > 0 && oy >= minH * 0.5) {
             const [leftAtom, rightAtom] =
