@@ -113,6 +113,21 @@ export interface VisualAtom {
   readonly inTableCell?: boolean;
   /** True when a card's height is stretched by its flex/grid parent (`flex-grow > 0` or `align-items: stretch`), so extra bottom slack is container-driven. */
   readonly isFlexStretched?: boolean;
+  /** Explicit DOM/platform hint indicating whether a control contains a visual leading icon before its text (avoids pixel-heuristic splitting first glyphs). */
+  readonly hasLeadingIcon?: boolean;
+  /** Explicit DOM/platform hint indicating whether a control contains a visual trailing icon after its text. */
+  readonly hasTrailingIcon?: boolean;
+  /** Exact 4-vertex 2D oriented quad `[x0,y0, x1,y1, x2,y2, x3,y3]` when an element has CSS rotation/skew (`transform`), enabling narrow-phase OBB+SAT collision tests. */
+  readonly orientedQuad?: readonly [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
   /** Exact visual right coordinate of rendered label text (Range bounds), used when a fixed-width right-aligned label uses padding-right. */
   readonly textRightPx?: number;
   /** Union bounding box of all visible inner content (including plain text/rows) inside a card container, used for accurate 4-side padding measurement. */
@@ -164,6 +179,18 @@ export interface ContainerOverflowSignal {
   readonly overflowPx: number;
 }
 
+export interface OccludedControlSignal {
+  readonly occluderSelector: string;
+  readonly occluderLabel: string;
+  readonly occluderRect: BoxRect;
+  readonly occludedSelector: string;
+  readonly occludedLabel: string;
+  readonly occludedRect: BoxRect;
+  readonly overlapRect: BoxRect;
+  readonly overlapDepthPx: number;
+  readonly reason: 'sticky-header' | 'fixed-overlay' | 'stacking-context';
+}
+
 export interface PageDomMeta {
   /** Excess horizontal scroll width (`documentElement.scrollWidth - window.innerWidth`) when > 0. */
   readonly horizontalOverflowPx?: number;
@@ -171,12 +198,16 @@ export interface PageDomMeta {
   readonly horizontalOverflowSelector?: string;
   readonly horizontalOverflowLabel?: string;
   readonly horizontalOverflowRect?: BoxRect;
+  /** True when the page has a docked full-height left or right navigation sidebar (`<aside>`/`<nav>`), making whole-viewport L/R margin symmetry inapplicable. */
+  readonly hasDockedSidebar?: boolean;
   /** Table header-to-cell column alignment drifts observed in visible tables. */
   readonly tableColumnDrifts?: readonly TableColumnDriftSignal[];
   /** Broken or aspect-ratio-distorted `<img>` elements observed in viewport. */
   readonly distortedImages?: readonly DistortedImageSignal[];
   /** Text, table row, or silently clipped content overflowing its enclosing card/table/cell container. */
   readonly containerOverflows?: readonly ContainerOverflowSignal[];
+  /** Controls or headings visually occluded by a sticky/fixed bar or higher stacking-context element verified via 2D ray-casting (`elementsFromPoint`). */
+  readonly occludedControls?: readonly OccludedControlSignal[];
 }
 
 export interface EdgeBinding {
@@ -309,6 +340,10 @@ export interface OpticalTextMetrics {
   readonly iconTextGap?: number;
   /** Signed vertical center offset between text and icon (`inkRect.midY - iconRect.midY`). */
   readonly iconTextMidYDelta?: number;
+  /** Signed vertical offset (`inkCentroidY - pillMidY`) of the rendered ink center of mass relative to capsule center. */
+  readonly inkCentroidOffsetY?: number;
+  /** Minimum Euclidean signed distance (`-sdRoundedBox`) from rendered ink to the rounded capsule boundary. */
+  readonly minSdfWallDist?: number;
   /** Whether the text contains Latin descender characters (`g, j, p, q, y`). */
   readonly hasDescender: boolean;
   /** Measured WCAG 2.1 contrast ratio between rendered glyph ink and local background (when computed). */

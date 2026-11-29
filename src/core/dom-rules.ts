@@ -452,6 +452,68 @@ export function analyzeDomLayoutRules(
     }
   }
 
+  // 6. `element-overlap` (2D ray-cast verified occlusion by sticky headers, fixed overlays, or stacking contexts)
+  if (pageMeta?.occludedControls && pageMeta.occludedControls.length > 0) {
+    const seenOcc = new Set<string>();
+    for (const occ of pageMeta.occludedControls) {
+      if (findings.length >= MAX_DOM_FINDINGS) break;
+      if (!Number.isFinite(occ.overlapDepthPx) || occ.overlapDepthPx < 2) continue;
+      const key = `${occ.occluderSelector}|${occ.occludedSelector}`;
+      if (seenOcc.has(key)) continue;
+      seenOcc.add(key);
+
+      const occluderAtom = makeSyntheticAtom(
+        `occ-top-${findings.length}`,
+        'overlay',
+        occ.occluderLabel,
+        occ.occluderSelector,
+        occ.occluderRect,
+      );
+      const occludedAtom = makeSyntheticAtom(
+        `occ-sub-${findings.length}`,
+        'control',
+        occ.occludedLabel,
+        occ.occludedSelector,
+        occ.occludedRect,
+      );
+      const depth = round2(occ.overlapDepthPx);
+      const reasonZh =
+        occ.reason === 'sticky-header'
+          ? '吸顶栏遮挡'
+          : occ.reason === 'fixed-overlay'
+            ? '固定定位浮层遮挡'
+            : '层叠上下文遮挡';
+      const reasonEn =
+        occ.reason === 'sticky-header'
+          ? 'sticky header occlusion'
+          : occ.reason === 'fixed-overlay'
+            ? 'fixed bar occlusion'
+            : 'stacking-context occlusion';
+      push({
+        rule: 'element-overlap',
+        axis: 'spacing',
+        severity: 'error',
+        subject: occludedAtom,
+        anchor: occluderAtom,
+        deltaPx: depth,
+        crossRegion: true,
+        message: pickLang(
+          lang,
+          `元素被${reasonZh}：${occ.occluderLabel} 遮盖了 ${occ.occludedLabel}（重叠深度 ${depth}${unit}）`,
+          `Element occluded (${reasonEn}): ${occ.occluderLabel} covers ${occ.occludedLabel} by ${depth}${unit}`,
+        ),
+        spacingMetrics: {
+          kind: 'overlap',
+          measuredPx: round2(occ.overlapRect.width * occ.overlapRect.height),
+          expectedPx: 0,
+          highlightRect: occ.overlapRect,
+          secondaryRect: occ.occluderRect,
+          unit,
+        },
+      });
+    }
+  }
+
   return {
     findings,
     analysisTimeMs: round2(performance.now() - start),

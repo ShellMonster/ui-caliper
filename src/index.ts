@@ -9,6 +9,18 @@ export {
   mergeAdditionalFindings,
   validateViewportDimensions,
 } from './core/rails.js';
+export {
+  buildSpatialIndex,
+  obbIntersects,
+  rectToOrientedQuad,
+  sdRoundedBox,
+} from './core/spatial-index.js';
+export type {
+  ObbIntersectionResult,
+  OrientedQuad,
+  SpatialIndex,
+  SpatialItem,
+} from './core/spatial-index.js';
 export { analyzeSpacingAndGeometry } from './core/spacing-rules.js';
 export type { SpacingAnalysisResult, SpacingRuleOptions } from './core/spacing-rules.js';
 export { analyzeDomLayoutRules } from './core/dom-rules.js';
@@ -35,6 +47,7 @@ export {
 export type { PixelImage } from './core/png-codec.js';
 export {
   analyzePillOpticalAlignment,
+  hasVisualOverlapInk,
   measurePillOpticalInImage,
 } from './core/pill-optical.js';
 export type {

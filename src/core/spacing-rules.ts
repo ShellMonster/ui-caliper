@@ -1,5 +1,6 @@
 import { normalizeReportLang, pickLang } from './i18n.js';
 import { validateViewportDimensions } from './rails.js';
+import { buildSpatialIndex, obbIntersects } from './spatial-index.js';
 import type {
   BoxRect,
   CoordUnit,
@@ -23,6 +24,8 @@ export interface SpacingRuleOptions {
   readonly lang?: ReportLang;
   /** Active overlay layer kind when analyzing an isolated layer (e.g. `'drawer'`/`'sheet'` are edge-docked by design). */
   readonly layerKind?: LayerKind;
+  /** True when the page has a docked full-height left/right navigation sidebar, making whole-viewport L/R margin symmetry inapplicable. */
+  readonly hasDockedSidebar?: boolean;
   /** Hard cap on atoms processed. Default: 1200 */
   readonly maxAtoms?: number;
   /** Minimum deviation from group median gap for `sibling-gap-inconsistent`. Default: 2 */
@@ -323,14 +326,18 @@ export function analyzeSpacingAndGeometry(
     for (let i = 1; i < limit; i++) {
       const cur = sorted[i];
       if (areAncestorRelated(prev, cur, ancestorSets)) continue;
-      // In vertical control stacks (e.g. stacked form inputs above a submit button),
-      // break the run when control subKinds change so input-to-input gaps aren't compared with input-to-button gaps.
-      if (
-        orientation === 'vertical' &&
+      // Break runs when control families change so input-to-input gaps aren't compared with
+      // button-to-button gaps (both vertical form stacks and horizontal filter-input + action-button toolbars).
+      const isControlFamilyChange =
         prev.kind === 'control' &&
         cur.kind === 'control' &&
-        prev.subKind !== cur.subKind
-      ) {
+        prev.subKind !== cur.subKind &&
+        (orientation === 'vertical' ||
+          prev.subKind === 'field' ||
+          cur.subKind === 'field' ||
+          prev.subKind === 'segmented' ||
+          cur.subKind === 'segmented');
+      if (isControlFamilyChange) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
         prev = cur;
@@ -347,7 +354,16 @@ export function analyzeSpacingAndGeometry(
       }
 
       const gap = round2(Math.max(0, rawGap));
-      if (gap >= 0 && gap <= maxGroupGap) {
+      // Gap-ratio logical group break: if a horizontal row jumps >= 3x above the previous gap
+      // (and >= 28px), treat it as a separate toolbar/action cluster rather than one uniform run.
+      const prevGap = currentRun.length > 0 ? currentRun[currentRun.length - 1].gap : null;
+      const isLogicalGroupBreak =
+        orientation === 'horizontal' &&
+        prevGap !== null &&
+        prevGap >= 4 &&
+        gap >= 28 &&
+        gap >= prevGap * 3;
+      if (gap >= 0 && gap <= maxGroupGap && !isLogicalGroupBreak) {
         const highlightRect =
           orientation === 'horizontal'
             ? makeBoxRect(
@@ -856,10 +872,16 @@ export function analyzeSpacingAndGeometry(
 
       const vals = eligible.map(getVal);
       const med = round2(median(vals));
+      const sameScale = (a: CardPaddingStat, b: CardPaddingStat): boolean => {
+        const wMin = Math.min(a.card.rect.width, b.card.rect.width);
+        const wMax = Math.max(a.card.rect.width, b.card.rect.width);
+        // Sidebar mini-widgets (<260px) vs wide main panel cards (>=600px) belong to different card tiers
+        return wMin > 0 && wMax / wMin <= 2.5;
+      };
 
       if (eligible.length === 2) {
         const [a, b] = eligible;
-        if (areAncestorRelated(a.card, b.card, ancestorSets)) continue;
+        if (areAncestorRelated(a.card, b.card, ancestorSets) || !sameScale(a, b)) continue;
         const va = getVal(a);
         const vb = getVal(b);
         const diffFromMed = Math.abs(vb - med);
@@ -901,7 +923,7 @@ export function analyzeSpacingAndGeometry(
 
       for (const cur of eligible) {
         if (cur.card.id === anchorStat.card.id) continue;
-        if (areAncestorRelated(cur.card, anchorStat.card, ancestorSets)) continue;
+        if (areAncestorRelated(cur.card, anchorStat.card, ancestorSets) || !sameScale(cur, anchorStat)) continue;
         const val = getVal(cur);
         const delta = round2(val - med);
         const absDelta = Math.abs(delta);
@@ -941,10 +963,13 @@ export function analyzeSpacingAndGeometry(
 
   // =========================================================================
   // Rule 3: `viewport-margin-asymmetry` (Page left vs right safe margins)
+  // Exempt layouts with a docked full-height sidebar where viewport L/R margins are asymmetric by design.
   // =========================================================================
-  const inViewportX = atoms.filter(
-    (a) => a.rect.left >= 0 && a.rect.right <= viewport.width + 0.5 && a.rect.width >= 20,
-  );
+  const inViewportX = userOptions.hasDockedSidebar
+    ? []
+    : atoms.filter(
+        (a) => a.rect.left >= 0 && a.rect.right <= viewport.width + 0.5 && a.rect.width >= 20,
+      );
   if (inViewportX.length > 0) {
     const wideContainers = inViewportX.filter(
       (a) => (a.kind === 'card' || a.kind === 'table') && a.rect.width >= viewport.width * 0.5,
@@ -1078,9 +1103,10 @@ export function analyzeSpacingAndGeometry(
   }
 
   // =========================================================================
-  // Rule 7: `element-overlap` & `element-crowded` (2D X-bucketed bounded
-  // sweep-line with earliest-ending eviction: catches cross-region collisions
-  // & tall long-span elements while preserving strict O(N log N) budget)
+  // Rule 7: `element-overlap` & `element-crowded`
+  // Two-phase game-engine collision pipeline:
+  //   Broad Phase:  STR-packed static R-Tree (`buildSpatialIndex`, O(N log N), scale-invariant)
+  //   Narrow Phase: Exact OBB + SAT (`obbIntersects`) for CSS rotated/skewed quads + AABB fast path
   // =========================================================================
   const collisionCandidates: VisualAtom[] = [];
   for (const atom of atoms) {
@@ -1090,148 +1116,120 @@ export function analyzeSpacingAndGeometry(
   }
 
   if (collisionCandidates.length >= 2) {
-    const BUCKET_W = 160;
-    const MAX_BUCKETS_PER_ATOM = 48;
-    const MAX_BUCKET_ACTIVE = 64;
     const MAX_COMPARISONS_PER_ATOM = 96;
-
-    const sorted = [...collisionCandidates].sort(
-      (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
+    const collisionIndex = buildSpatialIndex(
+      collisionCandidates.map((atom, idx) => ({
+        minX: atom.rect.left,
+        minY: atom.rect.top,
+        maxX: atom.rect.right,
+        maxY: atom.rect.bottom,
+        value: { atom, idx },
+      })),
     );
-    const xBuckets = new Map<number, VisualAtom[]>();
 
-    for (const cur of sorted) {
-      const bStart = Math.floor((cur.rect.left - 2) / BUCKET_W);
-      const bEnd = Math.min(
-        Math.floor((cur.rect.right + 2) / BUCKET_W),
-        bStart + MAX_BUCKETS_PER_ATOM - 1,
+    for (let curIdx = 0; curIdx < collisionCandidates.length; curIdx++) {
+      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      const cur = collisionCandidates[curIdx];
+      // Expand query by 2px horizontally to capture both overlapping and 0..2px crowded peers
+      const nearby = collisionIndex.queryRect(
+        cur.rect.left - 2,
+        cur.rect.top,
+        cur.rect.right + 2,
+        cur.rect.bottom,
+        MAX_COMPARISONS_PER_ATOM + 1,
       );
-      const seenPeers = bEnd > bStart ? new Set<string>() : null;
-      let comparisons = 0;
 
-      for (let b = bStart; b <= bEnd; b++) {
-        const bucket = xBuckets.get(b);
-        if (!bucket || bucket.length === 0) continue;
+      for (let i = 0; i < nearby.length; i++) {
+        const entry = nearby[i];
+        // Canonical unordered pair ordering prevents duplicate comparisons
+        if (entry.idx <= curIdx) continue;
+        const peer = entry.atom;
 
-        // Compact expired entries (`bottom < cur.top`) in-place
-        let writeIdx = 0;
-        for (let i = 0; i < bucket.length; i++) {
-          const item = bucket[i];
-          if (item.rect.bottom >= cur.rect.top) {
-            bucket[writeIdx++] = item;
-          }
-        }
-        bucket.length = writeIdx;
+        if (areAncestorRelated(cur, peer, ancestorSets)) continue;
+        if (cur.subKind === 'segmented' || peer.subKind === 'segmented') continue;
 
-        for (let i = 0; i < writeIdx; i++) {
-          if (comparisons >= MAX_COMPARISONS_PER_ATOM) break;
-          const peer = bucket[i];
-          if (seenPeers) {
-            if (seenPeers.has(peer.id)) continue;
-            seenPeers.add(peer.id);
-          }
-          comparisons++;
+        const ox = horizontalOverlap(cur, peer);
+        const oy = verticalOverlap(cur, peer);
 
-          if (areAncestorRelated(cur, peer, ancestorSets)) continue;
-          if (cur.subKind === 'segmented' || peer.subKind === 'segmented') continue;
-
-          const ox = horizontalOverlap(cur, peer);
-          const oy = verticalOverlap(cur, peer);
-
-          if (ox >= 2 && oy >= 2 && ox * oy >= 8) {
-            const interLeft = Math.max(cur.rect.left, peer.rect.left);
-            const interTop = Math.max(cur.rect.top, peer.rect.top);
-            const interRight = Math.min(cur.rect.right, peer.rect.right);
-            const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
-            const overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
-            const minOverlapDim = round2(Math.min(ox, oy));
-            pushFinding(
-              'element-overlap',
-              'spacing',
-              'error',
-              cur,
-              peer,
-              minOverlapDim,
-              pickLang(
-                lang,
-                `元素发生重叠碰撞：${cur.label} 与 ${peer.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}（面积 ${round2(ox * oy)}${unit}²）`,
-                `Elements overlap: ${cur.label} collides with ${peer.label} by ${round2(ox)}×${round2(oy)}${unit} (area ${round2(ox * oy)}${unit}²)`,
-              ),
-              {
-                kind: 'overlap',
-                measuredPx: round2(ox * oy),
-                expectedPx: 0,
-                highlightRect: overlapRect,
-                unit,
-              },
-            );
+        if (ox >= 2 && oy >= 2 && ox * oy >= 8) {
+          // Narrow-phase OBB + SAT verification eliminates false collisions on rotated/skewed AABBs
+          const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
+          if (!sat.intersects || sat.penetrationDepth < 2) {
             continue;
           }
-
-          // Crowded check: non-overlapping, same visual row, 0 <= gapX < 2
-          if (ox <= 0 && isCrowdedCandidatePair(cur, peer)) {
-            const minH = Math.min(cur.rect.height, peer.rect.height);
-            if (minH > 0 && oy >= minH * 0.5) {
-              const [leftAtom, rightAtom] =
-                cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
-              const gapX = round2(rightAtom.rect.left - leftAtom.rect.right);
-              // Cover [-1.5, 2) so -1px jammed/border-collapsed buttons that fall below the 2px overlap threshold are still caught as crowded
-              if (gapX >= -1.5 && gapX < 2) {
-                const bandTop = Math.min(leftAtom.rect.top, rightAtom.rect.top);
-                const bandBottom = Math.max(leftAtom.rect.bottom, rightAtom.rect.bottom);
-                pushFinding(
-                  'element-crowded',
-                  'spacing',
-                  'warn',
-                  rightAtom,
-                  leftAtom,
-                  gapX,
-                  pickLang(
-                    lang,
-                    `同行元素异常紧贴：${leftAtom.label} 与 ${rightAtom.label} 水平间距仅 ${gapX}${unit}（建议 >= 4${unit}）`,
-                    `Crowded controls in row: ${leftAtom.label} ↔ ${rightAtom.label} gap is only ${gapX}${unit} (recommended >= 4${unit})`,
-                  ),
-                  {
-                    kind: 'gap',
-                    direction: 'horizontal',
-                    measuredPx: gapX,
-                    expectedPx: 4,
-                    highlightRect: makeBoxRect(
-                      leftAtom.rect.right,
-                      bandTop,
-                      Math.max(leftAtom.rect.right + 2, rightAtom.rect.left),
-                      bandBottom,
-                    ),
-                    unit,
-                  },
-                  'crowded',
-                );
-              }
-            }
-          }
+          const interLeft = Math.max(cur.rect.left, peer.rect.left);
+          const interTop = Math.max(cur.rect.top, peer.rect.top);
+          const interRight = Math.min(cur.rect.right, peer.rect.right);
+          const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
+          const overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
+          const minOverlapDim = round2(sat.penetrationDepth);
+          const [anchorAtom, subjectAtom] =
+            cur.rect.top < peer.rect.top ||
+            (cur.rect.top === peer.rect.top && cur.rect.left <= peer.rect.left)
+              ? [cur, peer]
+              : [peer, cur];
+          pushFinding(
+            'element-overlap',
+            'spacing',
+            'error',
+            subjectAtom,
+            anchorAtom,
+            minOverlapDim,
+            pickLang(
+              lang,
+              `元素发生重叠碰撞：${subjectAtom.label} 与 ${anchorAtom.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}（面积 ${round2(ox * oy)}${unit}²）`,
+              `Elements overlap: ${subjectAtom.label} collides with ${anchorAtom.label} by ${round2(ox)}×${round2(oy)}${unit} (area ${round2(ox * oy)}${unit}²)`,
+            ),
+            {
+              kind: 'overlap',
+              measuredPx: round2(ox * oy),
+              expectedPx: 0,
+              highlightRect: overlapRect,
+              unit,
+            },
+          );
+          continue;
         }
-        if (comparisons >= MAX_COMPARISONS_PER_ATOM) break;
-      }
 
-      // Insert `cur` into covered X buckets; when full, evict the earliest-ending (`min bottom`) item
-      // so tall long-span elements are never pushed out by unrelated shorter active peers.
-      for (let b = bStart; b <= bEnd; b++) {
-        let bucket = xBuckets.get(b);
-        if (!bucket) {
-          bucket = [cur];
-          xBuckets.set(b, bucket);
-        } else if (bucket.length < MAX_BUCKET_ACTIVE) {
-          bucket.push(cur);
-        } else {
-          let minIdx = 0;
-          let minBottom = bucket[0].rect.bottom;
-          for (let i = 1; i < bucket.length; i++) {
-            if (bucket[i].rect.bottom < minBottom) {
-              minBottom = bucket[i].rect.bottom;
-              minIdx = i;
+        // Crowded check: non-overlapping, same visual row, -1.5 <= gapX < 2
+        if (ox <= 0 && isCrowdedCandidatePair(cur, peer)) {
+          const minH = Math.min(cur.rect.height, peer.rect.height);
+          if (minH > 0 && oy >= minH * 0.5) {
+            const [leftAtom, rightAtom] =
+              cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
+            const gapX = round2(rightAtom.rect.left - leftAtom.rect.right);
+            if (gapX >= -1.5 && gapX < 2) {
+              const bandTop = Math.min(leftAtom.rect.top, rightAtom.rect.top);
+              const bandBottom = Math.max(leftAtom.rect.bottom, rightAtom.rect.bottom);
+              pushFinding(
+                'element-crowded',
+                'spacing',
+                'warn',
+                rightAtom,
+                leftAtom,
+                gapX,
+                pickLang(
+                  lang,
+                  `同行元素异常紧贴：${leftAtom.label} 与 ${rightAtom.label} 水平间距仅 ${gapX}${unit}（建议 >= 4${unit}）`,
+                  `Crowded controls in row: ${leftAtom.label} ↔ ${rightAtom.label} gap is only ${gapX}${unit} (recommended >= 4${unit})`,
+                ),
+                {
+                  kind: 'gap',
+                  direction: 'horizontal',
+                  measuredPx: gapX,
+                  expectedPx: 4,
+                  highlightRect: makeBoxRect(
+                    leftAtom.rect.right,
+                    bandTop,
+                    Math.max(leftAtom.rect.right + 2, rightAtom.rect.left),
+                    bandBottom,
+                  ),
+                  unit,
+                },
+                'crowded',
+              );
             }
           }
-          bucket[minIdx] = cur;
         }
       }
     }
@@ -1267,205 +1265,177 @@ export function analyzeSpacingAndGeometry(
   }
 
   if (blockCandidates.length >= 2) {
-    const BLOCK_BUCKET_W = 200;
-    const MAX_BLOCK_BUCKETS = 48;
-    const MAX_BLOCK_ACTIVE = 48;
     const MAX_BLOCK_COMPARISONS = 64;
     const BLOCK_GAP_LOOKBACK = 4;
 
-    const sortedBlocks = [...blockCandidates].sort(
-      (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
+    const blockIndex = buildSpatialIndex(
+      blockCandidates.map((atom, idx) => ({
+        minX: atom.rect.left,
+        minY: atom.rect.top,
+        maxX: atom.rect.right,
+        maxY: atom.rect.bottom,
+        value: { atom, idx },
+      })),
     );
-    const blockBuckets = new Map<number, VisualAtom[]>();
 
-    for (const cur of sortedBlocks) {
+    for (let curIdx = 0; curIdx < blockCandidates.length; curIdx++) {
       if (findings.length >= MAX_SPACING_FINDINGS) break;
-      const bStart = Math.floor((cur.rect.left - BLOCK_GAP_LOOKBACK) / BLOCK_BUCKET_W);
-      const bEnd = Math.min(
-        Math.floor((cur.rect.right + BLOCK_GAP_LOOKBACK) / BLOCK_BUCKET_W),
-        bStart + MAX_BLOCK_BUCKETS - 1,
+      const cur = blockCandidates[curIdx];
+      const nearby = blockIndex.queryRect(
+        cur.rect.left - BLOCK_GAP_LOOKBACK,
+        cur.rect.top - BLOCK_GAP_LOOKBACK,
+        cur.rect.right + BLOCK_GAP_LOOKBACK,
+        cur.rect.bottom + BLOCK_GAP_LOOKBACK,
+        MAX_BLOCK_COMPARISONS + 1,
       );
-      const seenPeers = bEnd > bStart ? new Set<string>() : null;
-      let comparisons = 0;
 
-      for (let b = bStart; b <= bEnd; b++) {
-        const bucket = blockBuckets.get(b);
-        if (!bucket || bucket.length === 0) continue;
+      for (let i = 0; i < nearby.length; i++) {
+        const entry = nearby[i];
+        if (entry.idx <= curIdx) continue;
+        const peer = entry.atom;
 
-        // Keep peers whose bottom is within BLOCK_GAP_LOOKBACK of cur.top so 0..4px vertical sticking is caught
-        let writeIdx = 0;
-        for (let i = 0; i < bucket.length; i++) {
-          const item = bucket[i];
-          if (item.rect.bottom >= cur.rect.top - BLOCK_GAP_LOOKBACK) {
-            bucket[writeIdx++] = item;
+        if (areAncestorRelated(cur, peer, ancestorSets)) continue;
+        const curIsBlock = cur.kind === 'card' || cur.kind === 'table';
+        const peerIsBlock = peer.kind === 'card' || peer.kind === 'table';
+        // At least one side must be a card/table (control-control is already handled by Rule 7)
+        if (!curIsBlock && !peerIsBlock) continue;
+
+        const ox = horizontalOverlap(cur, peer);
+        const oy = verticalOverlap(cur, peer);
+
+        // 1. Block-level overlap check (with narrow-phase OBB+SAT and implicit strict containment guard)
+        if (ox >= 4 && oy >= 4 && ox * oy >= 32) {
+          const contained =
+            isStrictlyContained(cur.rect, peer.rect) || isStrictlyContained(peer.rect, cur.rect);
+          if (!contained) {
+            const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
+            if (!sat.intersects || sat.penetrationDepth < 4) {
+              continue;
+            }
+            const interLeft = Math.max(cur.rect.left, peer.rect.left);
+            const interTop = Math.max(cur.rect.top, peer.rect.top);
+            const interRight = Math.min(cur.rect.right, peer.rect.right);
+            const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
+            const overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
+            const [anchorBlk, subjectBlk] =
+              cur.rect.top < peer.rect.top ||
+              (cur.rect.top === peer.rect.top && cur.rect.left <= peer.rect.left)
+                ? [cur, peer]
+                : [peer, cur];
+            pushFinding(
+              'element-overlap',
+              'spacing',
+              'error',
+              subjectBlk,
+              anchorBlk,
+              round2(sat.penetrationDepth),
+              pickLang(
+                lang,
+                `区块发生重叠遮挡：${subjectBlk.label} 与 ${anchorBlk.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}`,
+                `Blocks overlap: ${subjectBlk.label} overlaps ${anchorBlk.label} by ${round2(ox)}×${round2(oy)}${unit}`,
+              ),
+              {
+                kind: 'overlap',
+                measuredPx: round2(ox * oy),
+                expectedPx: 0,
+                highlightRect: overlapRect,
+                unit,
+              },
+              'block-overlap',
+            );
+            continue;
           }
         }
-        bucket.length = writeIdx;
 
-        for (let i = 0; i < writeIdx; i++) {
-          if (comparisons >= MAX_BLOCK_COMPARISONS) break;
-          const peer = bucket[i];
-          if (seenPeers) {
-            if (seenPeers.has(peer.id)) continue;
-            seenPeers.add(peer.id);
+        // 2. Vertical zero-gap / cramped sticking between blocks (e.g. top bar/card stuck to card below)
+        if (cur.isFlushJoined || peer.isFlushJoined) continue;
+        if (isFullBleedSquaredBar(cur) && isFullBleedSquaredBar(peer)) continue;
+
+        const [upper, lower] = cur.rect.top <= peer.rect.top ? [cur, peer] : [peer, cur];
+        const gapY = round2(lower.rect.top - upper.rect.bottom);
+        const minW = Math.min(upper.rect.width, lower.rect.width);
+        if (gapY >= 0 && gapY < 4 && minW > 0 && ox >= minW * 0.35) {
+          // Avoid flagging heading directly above card here (handled more specifically by `heading-proximity-violation`)
+          if (upper.kind === 'heading' && (lower.kind === 'card' || lower.kind === 'table')) {
+            continue;
           }
-          comparisons++;
-
-          if (areAncestorRelated(cur, peer, ancestorSets)) continue;
-          const curIsBlock = cur.kind === 'card' || cur.kind === 'table';
-          const peerIsBlock = peer.kind === 'card' || peer.kind === 'table';
-          // At least one side must be a card/table (control-control is already handled by Rule 7)
-          if (!curIsBlock && !peerIsBlock) continue;
-
-          const ox = horizontalOverlap(cur, peer);
-          const oy = verticalOverlap(cur, peer);
-
-          // 1. Block-level overlap check (excluding implicit strict containment for synthetic inputs)
-          if (ox >= 4 && oy >= 4 && ox * oy >= 32) {
-            const contained =
-              isStrictlyContained(cur.rect, peer.rect) || isStrictlyContained(peer.rect, cur.rect);
-            if (!contained) {
-              const interLeft = Math.max(cur.rect.left, peer.rect.left);
-              const interTop = Math.max(cur.rect.top, peer.rect.top);
-              const interRight = Math.min(cur.rect.right, peer.rect.right);
-              const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
-              const overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
-              pushFinding(
-                'element-overlap',
-                'spacing',
-                'error',
-                cur,
-                peer,
-                round2(Math.min(ox, oy)),
-                pickLang(
-                  lang,
-                  `区块发生重叠遮挡：${cur.label} 与 ${peer.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}`,
-                  `Blocks overlap: ${cur.label} overlaps ${peer.label} by ${round2(ox)}×${round2(oy)}${unit}`,
+          const lowerIsBlock = lower.kind === 'card' || lower.kind === 'table';
+          const upperIsBlock = upper.kind === 'card' || upper.kind === 'table';
+          if (upperIsBlock || lowerIsBlock) {
+            const bandLeft = Math.max(upper.rect.left, lower.rect.left);
+            const bandRight = Math.min(upper.rect.right, lower.rect.right);
+            pushFinding(
+              'block-gap-collapsed',
+              'spacing',
+              gapY <= 1 ? 'error' : 'warn',
+              lower,
+              upper,
+              gapY,
+              pickLang(
+                lang,
+                `上下区块间无呼吸缝隙（贴死）：${upper.label} 与下方 ${lower.label} 垂直间距仅 ${gapY}${unit}（建议 >= 8${unit}）`,
+                `Collapsed vertical gap between blocks: ${upper.label} sticks to ${lower.label} below with ${gapY}${unit} gap (recommended >= 8${unit})`,
+              ),
+              {
+                kind: 'gap',
+                direction: 'vertical',
+                measuredPx: gapY,
+                expectedPx: 8,
+                highlightRect: makeBoxRect(
+                  bandLeft,
+                  Math.max(0, upper.rect.bottom - 1),
+                  Math.max(bandLeft + 4, bandRight),
+                  Math.max(upper.rect.bottom + 3, lower.rect.top + 1),
                 ),
-                {
-                  kind: 'overlap',
-                  measuredPx: round2(ox * oy),
-                  expectedPx: 0,
-                  highlightRect: overlapRect,
-                  unit,
-                },
-                'block-overlap',
-              );
-              continue;
-            }
-          }
-
-          // 2. Vertical zero-gap / cramped sticking between blocks (e.g. top bar/card stuck to card below)
-          if (cur.isFlushJoined || peer.isFlushJoined) continue;
-          if (isFullBleedSquaredBar(cur) && isFullBleedSquaredBar(peer)) continue;
-
-          const [upper, lower] = cur.rect.top <= peer.rect.top ? [cur, peer] : [peer, cur];
-          const gapY = round2(lower.rect.top - upper.rect.bottom);
-          const minW = Math.min(upper.rect.width, lower.rect.width);
-          if (gapY >= 0 && gapY < 4 && minW > 0 && ox >= minW * 0.35) {
-            // Avoid flagging heading directly above card here (handled more specifically by `heading-proximity-violation`)
-            if (upper.kind === 'heading' && (lower.kind === 'card' || lower.kind === 'table')) {
-              continue;
-            }
-            const lowerIsBlock = lower.kind === 'card' || lower.kind === 'table';
-            const upperIsBlock = upper.kind === 'card' || upper.kind === 'table';
-            if (upperIsBlock || lowerIsBlock) {
-              const bandLeft = Math.max(upper.rect.left, lower.rect.left);
-              const bandRight = Math.min(upper.rect.right, lower.rect.right);
-              pushFinding(
-                'block-gap-collapsed',
-                'spacing',
-                gapY <= 1 ? 'error' : 'warn',
-                lower,
-                upper,
-                gapY,
-                pickLang(
-                  lang,
-                  `上下区块间无呼吸缝隙（贴死）：${upper.label} 与下方 ${lower.label} 垂直间距仅 ${gapY}${unit}（建议 >= 8${unit}）`,
-                  `Collapsed vertical gap between blocks: ${upper.label} sticks to ${lower.label} below with ${gapY}${unit} gap (recommended >= 8${unit})`,
-                ),
-                {
-                  kind: 'gap',
-                  direction: 'vertical',
-                  measuredPx: gapY,
-                  expectedPx: 8,
-                  highlightRect: makeBoxRect(
-                    bandLeft,
-                    Math.max(0, upper.rect.bottom - 1),
-                    Math.max(bandLeft + 4, bandRight),
-                    Math.max(upper.rect.bottom + 3, lower.rect.top + 1),
-                  ),
-                  unit,
-                },
-                'block-gap-v',
-              );
-              continue;
-            }
-          }
-
-          // 3. Horizontal zero-gap / cramped sticking between side-by-side cards/tables
-          if (curIsBlock && peerIsBlock && oy > 0) {
-            const minH = Math.min(cur.rect.height, peer.rect.height);
-            const [leftBlk, rightBlk] = cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
-            const gapX = round2(rightBlk.rect.left - leftBlk.rect.right);
-            const hasCardChrome =
-              (leftBlk.borderRadiusPx ?? 4) >= 4 ||
-              (rightBlk.borderRadiusPx ?? 4) >= 4 ||
-              leftBlk.hasDistinctSurface === true ||
-              rightBlk.hasDistinctSurface === true;
-            if (gapX >= 0 && gapX < 4 && minH > 0 && oy >= minH * 0.45 && hasCardChrome) {
-              const bandTop = Math.max(leftBlk.rect.top, rightBlk.rect.top);
-              const bandBottom = Math.min(leftBlk.rect.bottom, rightBlk.rect.bottom);
-              pushFinding(
-                'block-gap-collapsed',
-                'spacing',
-                gapX <= 1 ? 'error' : 'warn',
-                rightBlk,
-                leftBlk,
-                gapX,
-                pickLang(
-                  lang,
-                  `并排区块间无呼吸缝隙（贴死）：${leftBlk.label} 与右侧 ${rightBlk.label} 水平间距仅 ${gapX}${unit}（建议 >= 8${unit}）`,
-                  `Collapsed horizontal gap between blocks: ${leftBlk.label} sticks to ${rightBlk.label} with ${gapX}${unit} gap (recommended >= 8${unit})`,
-                ),
-                {
-                  kind: 'gap',
-                  direction: 'horizontal',
-                  measuredPx: gapX,
-                  expectedPx: 8,
-                  highlightRect: makeBoxRect(
-                    Math.max(0, leftBlk.rect.right - 1),
-                    bandTop,
-                    Math.max(leftBlk.rect.right + 3, rightBlk.rect.left + 1),
-                    Math.max(bandTop + 4, bandBottom),
-                  ),
-                  unit,
-                },
-                'block-gap-h',
-              );
-            }
+                unit,
+              },
+              'block-gap-v',
+            );
+            continue;
           }
         }
-        if (comparisons >= MAX_BLOCK_COMPARISONS) break;
-      }
 
-      for (let b = bStart; b <= bEnd; b++) {
-        let bucket = blockBuckets.get(b);
-        if (!bucket) {
-          bucket = [cur];
-          blockBuckets.set(b, bucket);
-        } else if (bucket.length < MAX_BLOCK_ACTIVE) {
-          bucket.push(cur);
-        } else {
-          let minIdx = 0;
-          let minBottom = bucket[0].rect.bottom;
-          for (let i = 1; i < bucket.length; i++) {
-            if (bucket[i].rect.bottom < minBottom) {
-              minBottom = bucket[i].rect.bottom;
-              minIdx = i;
-            }
+        // 3. Horizontal zero-gap / cramped sticking between side-by-side cards/tables
+        if (curIsBlock && peerIsBlock && oy > 0) {
+          const minH = Math.min(cur.rect.height, peer.rect.height);
+          const [leftBlk, rightBlk] = cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
+          const gapX = round2(rightBlk.rect.left - leftBlk.rect.right);
+          const hasCardChrome =
+            (leftBlk.borderRadiusPx ?? 4) >= 4 ||
+            (rightBlk.borderRadiusPx ?? 4) >= 4 ||
+            leftBlk.hasDistinctSurface === true ||
+            rightBlk.hasDistinctSurface === true;
+          if (gapX >= 0 && gapX < 4 && minH > 0 && oy >= minH * 0.45 && hasCardChrome) {
+            const bandTop = Math.max(leftBlk.rect.top, rightBlk.rect.top);
+            const bandBottom = Math.min(leftBlk.rect.bottom, rightBlk.rect.bottom);
+            pushFinding(
+              'block-gap-collapsed',
+              'spacing',
+              gapX <= 1 ? 'error' : 'warn',
+              rightBlk,
+              leftBlk,
+              gapX,
+              pickLang(
+                lang,
+                `并排区块间无呼吸缝隙（贴死）：${leftBlk.label} 与右侧 ${rightBlk.label} 水平间距仅 ${gapX}${unit}（建议 >= 8${unit}）`,
+                `Collapsed horizontal gap between blocks: ${leftBlk.label} sticks to ${rightBlk.label} with ${gapX}${unit} gap (recommended >= 8${unit})`,
+              ),
+              {
+                kind: 'gap',
+                direction: 'horizontal',
+                measuredPx: gapX,
+                expectedPx: 8,
+                highlightRect: makeBoxRect(
+                  Math.max(0, leftBlk.rect.right - 1),
+                  bandTop,
+                  Math.max(leftBlk.rect.right + 3, rightBlk.rect.left + 1),
+                  Math.max(bandTop + 4, bandBottom),
+                ),
+                unit,
+              },
+              'block-gap-h',
+            );
           }
-          bucket[minIdx] = cur;
         }
       }
     }
@@ -1473,38 +1443,33 @@ export function analyzeSpacingAndGeometry(
 
   // =========================================================================
   // Rule 7c (P0): `heading-proximity-violation`
-  // Gestalt proximity inversion (heading closer to unrelated block ABOVE than
-  // its own content BELOW) OR heading cramped (< 2px) directly above a block.
+  // Uses R-Tree 4-way nearest visible neighbor lookup (`queryNearestInDirection`)
+  // for Gestalt proximity inversion & cramped heading detection in O(log N).
   // =========================================================================
   const headingAtoms = atoms.filter((a) => a.kind === 'heading');
   if (headingAtoms.length > 0 && atoms.length >= 2) {
-    const byTopAll = [...atoms].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    const allAtomIndex = buildSpatialIndex(
+      atoms.map((atom) => ({
+        minX: atom.rect.left,
+        minY: atom.rect.top,
+        maxX: atom.rect.right,
+        maxY: atom.rect.bottom,
+        value: atom,
+      })),
+    );
     for (const h of headingAtoms) {
       if (findings.length >= MAX_SPACING_FINDINGS) break;
-      let nearestAbove: { atom: VisualAtom; gap: number } | null = null;
-      let nearestBelow: { atom: VisualAtom; gap: number } | null = null;
-
-      let checked = 0;
-      for (const other of byTopAll) {
-        if (other.id === h.id || areAncestorRelated(h, other, ancestorSets)) continue;
-        if (other.regionId !== h.regionId && h.ancestorAtomIds.length > 0) continue;
+      const isValidHeadingPeer = (other: VisualAtom): boolean => {
+        if (other.id === h.id || areAncestorRelated(h, other, ancestorSets)) return false;
+        if (other.regionId !== h.regionId && h.ancestorAtomIds.length > 0) return false;
         const ox = horizontalOverlap(h, other);
         const minW = Math.min(h.rect.width, other.rect.width);
-        if (minW <= 0 || ox < minW * 0.25) continue;
-        if (++checked > MAX_ACTIVE_WINDOW * 2) break;
-
-        if (other.rect.bottom <= h.rect.top + 0.5) {
-          const gap = round2(Math.max(0, h.rect.top - other.rect.bottom));
-          if (gap <= 120 && (!nearestAbove || gap < nearestAbove.gap)) {
-            nearestAbove = { atom: other, gap };
-          }
-        } else if (other.rect.top >= h.rect.bottom - 0.5) {
-          const gap = round2(Math.max(0, other.rect.top - h.rect.bottom));
-          if (gap <= 120 && (!nearestBelow || gap < nearestBelow.gap)) {
-            nearestBelow = { atom: other, gap };
-          }
-        }
-      }
+        return minW > 0 && ox >= minW * 0.25;
+      };
+      const aboveHit = allAtomIndex.queryNearestInDirection(h.rect, 'top', isValidHeadingPeer, 120);
+      const belowHit = allAtomIndex.queryNearestInDirection(h.rect, 'bottom', isValidHeadingPeer, 120);
+      const nearestAbove = aboveHit ? { atom: aboveHit.item, gap: aboveHit.gap } : null;
+      const nearestBelow = belowHit ? { atom: belowHit.item, gap: belowHit.gap } : null;
 
       if (nearestBelow && nearestBelow.gap < 2 && (nearestBelow.atom.kind === 'card' || nearestBelow.atom.kind === 'table' || nearestBelow.atom.kind === 'control')) {
         pushFinding(

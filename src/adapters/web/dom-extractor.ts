@@ -3,6 +3,7 @@ import type {
   BoxRect,
   ContainerOverflowSignal,
   DistortedImageSignal,
+  OccludedControlSignal,
   PageDomMeta,
   TableColumnDriftSignal,
   VisualAtom,
@@ -1198,6 +1199,105 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
+    // Extract DOM icon presence prior for fields & buttons so pixel optical analysis never splits
+    // a plain text control's first glyph into a fake leading icon (`field-group-text-inset-drift`).
+    let hasLeadingIcon: boolean | undefined;
+    let hasTrailingIcon: boolean | undefined;
+    if (item.kind === 'control' && (item.subKind === 'field' || item.subKind === 'button')) {
+      let foundLeftIcon = false;
+      let foundRightIcon = false;
+      const iconSearchRoot =
+        item.subKind === 'field' &&
+        item.el.tagName === 'INPUT' &&
+        item.el.parentElement &&
+        item.el.parentElement !== rootScope &&
+        getRect(item.el.parentElement).width <= item.rect.width + 24 &&
+        getRect(item.el.parentElement).height <= item.rect.height + 16
+          ? item.el.parentElement
+          : item.el;
+      const iconNodes = iconSearchRoot.querySelectorAll<Element>('svg, img, i, [data-icon], span');
+      const maxIconScan = Math.min(iconNodes.length, 8);
+      for (let ii = 0; ii < maxIconScan; ii++) {
+        const ic = iconNodes[ii];
+        if (ic === item.el) continue;
+        const tag = ic.tagName.toUpperCase();
+        if (tag === 'SPAN') {
+          const icText = (ic.textContent ?? '').trim();
+          const icR = getRect(ic);
+          const icS = getStyle(ic);
+          // Only treat small empty/dot/single-symbol decorative spans as icons (not normal text spans)
+          const isDecorSpan =
+            icR.width >= 4 &&
+            icR.width <= 24 &&
+            icR.height >= 4 &&
+            icR.height <= 24 &&
+            (icText.length === 0 || (icText.length === 1 && !/[a-zA-Z0-9\u4e00-\u9fff]/.test(icText))) &&
+            (!isTransparentBg(icS.backgroundColor) ||
+              (Number.parseFloat(icS.borderTopWidth) || 0) >= 1 ||
+              icText.length === 1);
+          if (!isDecorSpan) continue;
+        }
+        const ir = getRect(ic);
+        if (ir.width < 4 || ir.height < 4 || ir.width > 32 || ir.height > 32) continue;
+        const icMidX = ir.left + ir.width / 2;
+        if (icMidX <= item.rect.left + Math.min(44, item.rect.width * 0.35)) {
+          foundLeftIcon = true;
+        } else if (icMidX >= item.rect.right - Math.min(44, item.rect.width * 0.35)) {
+          foundRightIcon = true;
+        }
+      }
+      if (item.subKind === 'field') {
+        const bgImg = st.backgroundImage;
+        if (bgImg && bgImg !== 'none' && bgImg.includes('url(')) {
+          const posX = st.backgroundPositionX ?? '';
+          if (posX.includes('100%') || posX.includes('right') || (Number.parseFloat(posX) > item.rect.width * 0.5)) {
+            foundRightIcon = true;
+          } else {
+            foundLeftIcon = true;
+          }
+        }
+        if (item.controlTag === 'select') {
+          foundRightIcon = true;
+        }
+      }
+      hasLeadingIcon = foundLeftIcon;
+      hasTrailingIcon = foundRightIcon;
+    }
+
+    // Extract exact 4-vertex oriented bounding quad when CSS `transform` introduces rotation or skew,
+    // enabling narrow-phase OBB + SAT collision testing without AABB inflation false positives.
+    let orientedQuad:
+      | readonly [number, number, number, number, number, number, number, number]
+      | undefined;
+    const tf = st.transform;
+    if (tf && tf !== 'none' && tf.startsWith('matrix(')) {
+      const nums = tf
+        .slice(7, -1)
+        .split(',')
+        .map((v) => Number.parseFloat(v.trim()));
+      if (nums.length === 6 && nums.every((n) => Number.isFinite(n))) {
+        const [a, b, c, d] = nums;
+        if (Math.abs(b) > 1e-4 || Math.abs(c) > 1e-4) {
+          const hw = (item.el.offsetWidth || item.rect.width) / 2;
+          const hh = (item.el.offsetHeight || item.rect.height) / 2;
+          if (hw >= 1 && hh >= 1) {
+            const cx = item.rect.midX;
+            const cy = item.rect.midY;
+            orientedQuad = [
+              round2(cx + a * -hw + c * -hh),
+              round2(cy + b * -hw + d * -hh),
+              round2(cx + a * hw + c * -hh),
+              round2(cy + b * hw + d * -hh),
+              round2(cx + a * hw + c * hh),
+              round2(cy + b * hw + d * hh),
+              round2(cx + a * -hw + c * hh),
+              round2(cy + b * -hw + d * hh),
+            ];
+          }
+        }
+      }
+    }
+
     return {
       id: `A-${idx + 1}`,
       kind: item.kind,
@@ -1227,6 +1327,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       isVerticalStackControl,
       inTableCell,
       isFlexStretched,
+      hasLeadingIcon,
+      hasTrailingIcon,
+      orientedQuad,
       textRightPx,
       contentBounds,
       rect: item.rect,
@@ -1411,18 +1514,122 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
+    // Detect docked full-height left/right sidebar (`<aside>`/`<nav>`) so whole-viewport L/R margin
+    // symmetry is not falsely enforced on asymmetric sidebar + main-content app shells.
+    let hasDockedSidebar = false;
+    const sidebarCandidates = Array.from(
+      rootScope.querySelectorAll<HTMLElement>('aside, nav[aria-label], [role="navigation"]'),
+    ).slice(0, 12);
+    for (const sb of sidebarCandidates) {
+      if (sb.hidden || sb.getAttribute('aria-hidden') === 'true') continue;
+      const ss = getStyle(sb);
+      if (ss.display === 'none' || ss.visibility === 'hidden' || Number.parseFloat(ss.opacity) < 0.05) continue;
+      const sr = getRect(sb);
+      if (
+        sr.height >= vh * 0.6 &&
+        sr.width >= 140 &&
+        sr.width <= vw * 0.35 &&
+        (sr.left <= 4 || sr.right >= vw - 4)
+      ) {
+        hasDockedSidebar = true;
+        break;
+      }
+    }
+
+    // 2D Ray-Casting Occlusion Probe (`document.elementsFromPoint`):
+    // Detects visible controls/headings covered by a `position: sticky` or `position: fixed` bar.
+    const occludedControls: OccludedControlSignal[] = [];
+    const stickyFixedBars: Array<{ el: HTMLElement; rect: DOMRect; reason: 'sticky-header' | 'fixed-overlay' }> = [];
+    const barCandidates = Array.from(
+      rootScope.querySelectorAll<HTMLElement>('header, nav, [role="banner"], body > div, main > div'),
+    ).slice(0, 40);
+    for (const bc of barCandidates) {
+      if (stickyFixedBars.length >= 6) break;
+      if (bc.hidden || bc.getAttribute('aria-hidden') === 'true') continue;
+      if (bc.matches(OVERLAY_PRUNE_SELECTOR)) continue;
+      const bs = getStyle(bc);
+      if (bs.position !== 'sticky' && bs.position !== 'fixed') continue;
+      if (bs.display === 'none' || bs.visibility === 'hidden' || bs.pointerEvents === 'none') continue;
+      if (Number.parseFloat(bs.opacity) < 0.2 || isTransparentBg(bs.backgroundColor)) continue;
+      const br = getRect(bc);
+      if (br.width < vw * 0.3 || br.height < 24 || br.height > vh * 0.25) continue;
+      if (br.bottom <= 0 || br.top >= vh) continue;
+      stickyFixedBars.push({
+        el: bc,
+        rect: br,
+        reason: bs.position === 'sticky' ? 'sticky-header' : 'fixed-overlay',
+      });
+    }
+
+    if (stickyFixedBars.length > 0 && typeof document.elementsFromPoint === 'function') {
+      let probed = 0;
+      for (let i = 0; i < candidateElements.length && probed < 30 && occludedControls.length < 12; i++) {
+        const cand = candidateElements[i];
+        if (cand.kind !== 'control' && cand.kind !== 'heading') continue;
+        const r = cand.rect;
+        for (const bar of stickyFixedBars) {
+          if (bar.el === cand.el || bar.el.contains(cand.el) || cand.el.contains(bar.el)) continue;
+          const ox = Math.min(r.right, bar.rect.right) - Math.max(r.left, bar.rect.left);
+          const oy = Math.min(r.bottom, bar.rect.bottom) - Math.max(r.top, bar.rect.top);
+          if (ox < 4 || oy < 4) continue;
+          probed++;
+          const interL = Math.max(r.left, bar.rect.left);
+          const interT = Math.max(r.top, bar.rect.top);
+          const interR = Math.min(r.right, bar.rect.right);
+          const interB = Math.min(r.bottom, bar.rect.bottom);
+          const hitX = Math.max(1, Math.min(vw - 1, (interL + interR) / 2));
+          const hitY = Math.max(1, Math.min(vh - 1, (interT + interB) / 2));
+          const hits = document.elementsFromPoint(hitX, hitY);
+          if (hits.length > 0) {
+            const topHit = hits[0];
+            if (
+              (topHit === bar.el || bar.el.contains(topHit)) &&
+              !cand.el.contains(topHit) &&
+              topHit !== cand.el
+            ) {
+              occludedControls.push({
+                occluderSelector: buildSelector(bar.el),
+                occluderLabel: buildLabel(bar.el),
+                occluderRect: toBoxRect(bar.rect),
+                occludedSelector: buildSelector(cand.el),
+                occludedLabel: buildLabel(cand.el),
+                occludedRect: r,
+                overlapRect: {
+                  left: round2(interL),
+                  top: round2(interT),
+                  right: round2(interR),
+                  bottom: round2(interB),
+                  width: round2(ox),
+                  height: round2(oy),
+                  midX: round2((interL + interR) / 2),
+                  midY: round2((interT + interB) / 2),
+                },
+                overlapDepthPx: round2(Math.min(ox, oy)),
+                reason: bar.reason,
+              });
+            }
+          }
+          break;
+        }
+      }
+    }
+
     if (
       horizontalOverflowPx !== undefined ||
+      hasDockedSidebar ||
       tableColumnDrifts.length > 0 ||
-      distortedImages.length > 0
+      distortedImages.length > 0 ||
+      occludedControls.length > 0
     ) {
       pageMeta = {
         horizontalOverflowPx,
         horizontalOverflowSelector,
         horizontalOverflowLabel,
         horizontalOverflowRect,
+        hasDockedSidebar: hasDockedSidebar || undefined,
         tableColumnDrifts: tableColumnDrifts.length > 0 ? tableColumnDrifts : undefined,
         distortedImages: distortedImages.length > 0 ? distortedImages : undefined,
+        occludedControls: occludedControls.length > 0 ? occludedControls : undefined,
       };
     }
   }

@@ -11,7 +11,11 @@ import {
   drawRedlineOnPixelImage,
   renderFindingCropPngFromImage,
 } from './offscreen-redline.js';
-import { analyzePillOpticalAlignment, type PillOpticalOptions } from './pill-optical.js';
+import {
+  analyzePillOpticalAlignment,
+  hasVisualOverlapInk,
+  type PillOpticalOptions,
+} from './pill-optical.js';
 import { decodePng, encodePng, type PixelImage } from './png-codec.js';
 import {
   analyzeRailGrid,
@@ -105,6 +109,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       unit,
       lang,
       layerKind: input.layer?.kind,
+      hasDockedSidebar: input.pageMeta?.hasDockedSidebar,
       maxAtoms: input.analyzerOptions?.maxAtoms,
       gridStepPx: input.analyzerOptions?.gridStepPx,
       minTouchTargetPx: input.analyzerOptions?.minTouchTargetPx,
@@ -113,7 +118,27 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     });
     totalAnalysisMs = Math.round((totalAnalysisMs + spacingRes.analysisTimeMs) * 100) / 100;
     if (spacingRes.findings.length > 0) {
-      analysis = mergeAdditionalFindings(analysis, spacingRes.findings);
+      // Pixel-perfect narrow-phase confirmation for heading/text overlaps when a screenshot is available:
+      // suppresses empty transparent bounding-box overlaps where zero visible ink collides in the intersection ROI.
+      const filteredSpacing = input.decodedScreenshot
+        ? spacingRes.findings.filter((f) => {
+            if (
+              f.rule === 'element-overlap' &&
+              f.spacingMetrics?.highlightRect &&
+              (f.subject.kind === 'heading' || f.anchor.kind === 'heading')
+            ) {
+              return hasVisualOverlapInk(
+                input.decodedScreenshot!,
+                scaleFactor,
+                f.spacingMetrics.highlightRect,
+              );
+            }
+            return true;
+          })
+        : spacingRes.findings;
+      if (filteredSpacing.length > 0) {
+        analysis = mergeAdditionalFindings(analysis, filteredSpacing);
+      }
     }
 
     const domRes = analyzeDomLayoutRules(input.atoms, input.viewport, input.pageMeta, {

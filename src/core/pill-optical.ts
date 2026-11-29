@@ -1,5 +1,6 @@
 import { normalizeReportLang, pickLang } from './i18n.js';
 import type { PixelImage } from './png-codec.js';
+import { sdRoundedBox } from './spatial-index.js';
 import type {
   BoxRect,
   CoordUnit,
@@ -416,28 +417,51 @@ export function measurePillOpticalInImage(
   const cornerZonePx = Math.min(Math.floor(pillH * 0.35), Math.round(16 * s));
   const maxCornerWalkPx = Math.min(Math.floor(pillW * 0.25), Math.round(18 * s));
   const hasAnyHorizBorder = borderLeftPx > 0 || borderRightPx > 0 || borderTopPx > 0 || borderBotPx > 0;
-  // Exact analytical circular-arc inset when CSS border-radius is known (handles bordered light pills on white bg and full-stadium dark pills)
+  // Exact analytical rounded-box SDF (Inigo Quilez `sdRoundedBox`) when CSS border-radius is known
+  // (handles bordered light pills on white bg, full-stadium dark pills, and corner Euclidean wall distance)
   const effectiveRadiusPx =
     typeof atom.borderRadiusPx === 'number' && Number.isFinite(atom.borderRadiusPx) && atom.borderRadiusPx > 0
       ? Math.min(atom.borderRadiusPx * s, pillH / 2, pillW / 2)
       : 0;
   const arcBorderPad = Math.max(borderLeftPx, borderRightPx, borderTopPx, borderBotPx, 1) + aaPad;
+  const pillCenterXPx = (pillLeftPx + pillRightPx) / 2;
+  const pillCenterYPx = (pillTopPx + pillBottomPx) / 2;
+  const pillHalfWPx = pillW / 2;
+  const pillHalfHPx = pillH / 2;
 
   for (let row = 0; row < scanH; row++) {
     const y = scanTop + row;
     let rLeft = scanLeft;
     let rRight = scanRight;
-    if (effectiveRadiusPx >= 3 * s) {
-      const topCenterY = pillTopPx + effectiveRadiusPx;
-      const botCenterY = pillBottomPx - effectiveRadiusPx;
-      let dy = 0;
-      if (y < topCenterY) dy = topCenterY - y;
-      else if (y > botCenterY) dy = y - botCenterY;
-      if (dy > 0) {
-        const chordHalf = Math.sqrt(Math.max(0, effectiveRadiusPx * effectiveRadiusPx - dy * dy));
-        const arcInset = Math.ceil(effectiveRadiusPx - chordHalf) + arcBorderPad;
-        rLeft = Math.max(rLeft, pillLeftPx + arcInset);
-        rRight = Math.min(rRight, pillRightPx - arcInset);
+    if (effectiveRadiusPx >= 2 * s) {
+      // Advance left/right inward until Euclidean SDF inside the rounded capsule satisfies `-sd >= arcBorderPad`
+      while (
+        rLeft < rRight &&
+        -sdRoundedBox(
+          rLeft + 0.5,
+          y + 0.5,
+          pillCenterXPx,
+          pillCenterYPx,
+          pillHalfWPx,
+          pillHalfHPx,
+          effectiveRadiusPx,
+        ) < arcBorderPad
+      ) {
+        rLeft++;
+      }
+      while (
+        rRight > rLeft &&
+        -sdRoundedBox(
+          rRight - 0.5,
+          y + 0.5,
+          pillCenterXPx,
+          pillCenterYPx,
+          pillHalfWPx,
+          pillHalfHPx,
+          effectiveRadiusPx,
+        ) < arcBorderPad
+      ) {
+        rRight--;
       }
     }
     if (hasDistinctSurface) {
@@ -603,14 +627,20 @@ export function measurePillOpticalInImage(
   let textRuns = groups;
   let detectedIconRun: Run | null = null;
   let iconPosition: 'left' | 'right' | undefined;
+  const allowLeadingIconSplit = atom.hasLeadingIcon !== false;
+  const allowTrailingIconSplit = atom.hasTrailingIcon !== false;
 
   if (groups.length >= 2) {
     const remaining = [...groups];
-    if (remaining.length >= 2 && isLikelyIconRun(remaining[0], remaining)) {
+    if (allowLeadingIconSplit && remaining.length >= 2 && isLikelyIconRun(remaining[0], remaining)) {
       detectedIconRun = remaining.shift()!;
       iconPosition = 'left';
     }
-    if (remaining.length >= 2 && isLikelyIconRun(remaining[remaining.length - 1], remaining)) {
+    if (
+      allowTrailingIconSplit &&
+      remaining.length >= 2 &&
+      isLikelyIconRun(remaining[remaining.length - 1], remaining)
+    ) {
       const trailing = remaining.pop()!;
       if (!detectedIconRun) {
         detectedIconRun = trailing;
@@ -620,7 +650,7 @@ export function measurePillOpticalInImage(
     if (remaining.length > 0) {
       textRuns = remaining;
     }
-  } else if (tightRuns.length >= 2) {
+  } else if (allowLeadingIconSplit && tightRuns.length >= 2) {
     const first = tightRuns[0];
     const restCombined: Run = {
       start: tightRuns[1].start,
@@ -645,6 +675,10 @@ export function measurePillOpticalInImage(
     let topPx = -1;
     let botPx = -1;
     let totalInk = 0;
+    let weightedSumY = 0;
+    let maxRowInk = 0;
+    let minSdfPx = Number.POSITIVE_INFINITY;
+    const rowProfile = new Int32Array(scanH);
     const inkSamples: Array<{ dist: number; rgb: [number, number, number] }> = [];
     for (let row = 0; row < scanH; row++) {
       const y = scanTop + row;
@@ -652,11 +686,15 @@ export function measurePillOpticalInImage(
       const xEnd = Math.min(xRightPx, rowSafeRight[row]);
       if (xEnd <= xStart) continue;
       let rowCount = 0;
+      let rowFirstX = -1;
+      let rowLastX = -1;
       for (let x = xStart; x < xEnd; x++) {
         const pxRgb = rgbAt(img, x, y);
         const dist = rgbDist(pxRgb, pillBg);
         if (dist >= opts.inkDiffThreshold) {
           rowCount++;
+          if (rowFirstX === -1) rowFirstX = x;
+          rowLastX = x;
           if (collectContrast && inkSamples.length < 400) {
             inkSamples.push({ dist, rgb: [pxRgb[0], pxRgb[1], pxRgb[2]] });
           }
@@ -666,8 +704,54 @@ export function measurePillOpticalInImage(
         if (topPx === -1) topPx = y;
         botPx = y + 1;
         totalInk += rowCount;
+        weightedSumY += (y + 0.5) * rowCount;
+        rowProfile[row] = rowCount;
+        if (rowCount > maxRowInk) maxRowInk = rowCount;
+        if (collectContrast && rowFirstX !== -1) {
+          const dL = -sdRoundedBox(
+            rowFirstX + 0.5,
+            y + 0.5,
+            pillCenterXPx,
+            pillCenterYPx,
+            pillHalfWPx,
+            pillHalfHPx,
+            effectiveRadiusPx,
+          );
+          const dR = -sdRoundedBox(
+            rowLastX + 0.5,
+            y + 0.5,
+            pillCenterXPx,
+            pillCenterYPx,
+            pillHalfWPx,
+            pillHalfHPx,
+            effectiveRadiusPx,
+          );
+          if (dL < minSdfPx) minSdfPx = dL;
+          if (dR < minSdfPx) minSdfPx = dR;
+        }
       }
     }
+    // Extract core glyph body band (x-height/cap-height FWHM where row ink >= 35% of peak)
+    // so sparse descender tails (g, j, p, q, y) or thin ascender tips don't skew optical center.
+    let coreTopPx = topPx;
+    let coreBotPx = botPx;
+    if (maxRowInk >= 2 && topPx !== -1) {
+      const coreThresh = Math.max(minRowInkPixels, Math.ceil(maxRowInk * 0.35));
+      let cTop = -1;
+      let cBot = -1;
+      for (let row = 0; row < scanH; row++) {
+        if (rowProfile[row] >= coreThresh) {
+          const y = scanTop + row;
+          if (cTop === -1) cTop = y;
+          cBot = y + 1;
+        }
+      }
+      if (cTop !== -1 && cBot > cTop) {
+        coreTopPx = cTop;
+        coreBotPx = cBot;
+      }
+    }
+    const centroidYPx = totalInk > 0 ? weightedSumY / totalInk : (topPx + botPx) / 2;
     let contrastRatio: number | undefined;
     if (collectContrast && inkSamples.length >= 6) {
       inkSamples.sort((a, b) => b.dist - a.dist);
@@ -679,7 +763,16 @@ export function measurePillOpticalInImage(
       const fgRgb: [number, number, number] = [median(rs), median(gs), median(bs)];
       contrastRatio = wcagContrastRatio(fgRgb, pillBg);
     }
-    return { topPx, botPx, totalInk, contrastRatio };
+    return {
+      topPx,
+      botPx,
+      coreTopPx,
+      coreBotPx,
+      centroidYPx,
+      minSdfPx: Number.isFinite(minSdfPx) ? minSdfPx : undefined,
+      totalInk,
+      contrastRatio,
+    };
   };
 
   const inkLeftPx = scanLeft + textRuns[0].start;
@@ -738,6 +831,18 @@ export function measurePillOpticalInImage(
   const rawText = extractRawText(atom);
   const hasDescender = /[gjpqy]/.test(rawText);
 
+  const coreMidY = (textV.coreTopPx + textV.coreBotPx) / (2 * s);
+  const centroidY = textV.centroidYPx / s;
+  const coreOffsetY = coreMidY - pillRect.midY;
+  const rawCentroidOffsetY = centroidY - pillRect.midY;
+  // Optical vertical center uses the more centered of the dense x-height core band and ink center-of-mass
+  // so sparse descender tails (g, j, p, q, y) or thin ascenders don't pull optical center off-axis.
+  const inkCentroidOffsetY = round2(
+    Math.abs(coreOffsetY) <= Math.abs(rawCentroidOffsetY) ? coreOffsetY : rawCentroidOffsetY,
+  );
+  const minSdfWallDist =
+    textV.minSdfPx !== undefined ? round2(Math.max(0, textV.minSdfPx / s)) : undefined;
+
   return {
     pillRect,
     inkRect,
@@ -752,6 +857,8 @@ export function measurePillOpticalInImage(
     iconPosition: iconRect ? iconPosition : undefined,
     iconTextGap,
     iconTextMidYDelta,
+    inkCentroidOffsetY,
+    minSdfWallDist,
     hasDescender,
     contrastRatio: textV.contrastRatio,
     unit,
@@ -1030,8 +1137,16 @@ export function analyzePillOpticalAlignment(
       }
     } else if (!atom.isVerticalStackControl) {
       // Existing: `pill-text-vertical-asymmetry`
+      // Confirm bounding-box shift via optical ink centroid / dense x-height core band so natural
+      // system-font ascender/descender bounding-box offsets (where the core glyph body is still centered) never false-fire.
       const threshold = metrics.hasDescender ? minAsymmetryWithDescender : minAsymmetry;
-      if (absAsym >= threshold && vRatio >= minAsymmetryRatio) {
+      const minCentroidShift = metrics.hasDescender
+        ? Math.max(1.25, threshold * 0.5)
+        : Math.max(0.75, threshold * 0.45);
+      const centroidConfirmed =
+        metrics.inkCentroidOffsetY === undefined ||
+        Math.abs(metrics.inkCentroidOffsetY) >= minCentroidShift;
+      if (absAsym >= threshold && vRatio >= minAsymmetryRatio && centroidConfirmed) {
         asymmetricAtomIds.add(atom.id);
         const direction = metrics.asymmetry > 0 ? '偏下' : '偏上';
         const dirEn = metrics.asymmetry > 0 ? 'text sits low' : 'text sits high';
@@ -1528,4 +1643,65 @@ export function analyzePillOpticalAlignment(
   }
 
   return { measurements, findings };
+}
+
+/**
+ * Pixel-perfect narrow-phase collision verifier (game-engine bitmask analogy).
+ *
+ * Samples pixels inside an overlapping intersection rectangle (`overlapRect`) against the local
+ * surrounding background color to confirm whether real visible ink/border/fill pixels occupy
+ * the overlap zone (distinguishing true visual collisions from empty transparent DOM padding boxes).
+ */
+export function hasVisualOverlapInk(
+  screenshot: PixelImage,
+  scaleFactor: number,
+  overlapRect: BoxRect,
+  inkDiffThreshold = 20,
+): boolean {
+  if (
+    !Number.isFinite(scaleFactor) ||
+    scaleFactor <= 0 ||
+    screenshot.width < 8 ||
+    screenshot.height < 8
+  ) {
+    return true;
+  }
+  const s = scaleFactor;
+  const x0 = clamp(Math.floor(overlapRect.left * s), 0, screenshot.width - 1);
+  const y0 = clamp(Math.floor(overlapRect.top * s), 0, screenshot.height - 1);
+  const x1 = clamp(Math.ceil(overlapRect.right * s), x0 + 1, screenshot.width);
+  const y1 = clamp(Math.ceil(overlapRect.bottom * s), y0 + 1, screenshot.height);
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w < 2 || h < 2) return true;
+
+  // Estimate surrounding background from 2px outside the overlap perimeter
+  const pad = Math.max(2, Math.round(3 * s));
+  const bgSamples: [number, number, number][] = [];
+  const ox0 = clamp(x0 - pad, 0, screenshot.width - 1);
+  const oy0 = clamp(y0 - pad, 0, screenshot.height - 1);
+  const ox1 = clamp(x1 + pad, 0, screenshot.width - 1);
+  const oy1 = clamp(y1 + pad, 0, screenshot.height - 1);
+  bgSamples.push(rgbAt(screenshot, ox0, oy0));
+  bgSamples.push(rgbAt(screenshot, ox1, oy0));
+  bgSamples.push(rgbAt(screenshot, ox0, oy1));
+  bgSamples.push(rgbAt(screenshot, ox1, oy1));
+  bgSamples.push(rgbAt(screenshot, Math.floor((x0 + x1) / 2), oy0));
+  bgSamples.push(rgbAt(screenshot, Math.floor((x0 + x1) / 2), oy1));
+  const localBg = medianRgb(bgSamples);
+
+  // Bounded sampling stride so large overlaps stay O(1) (< 400 samples)
+  const stepX = Math.max(1, Math.floor(w / 20));
+  const stepY = Math.max(1, Math.floor(h / 20));
+  let nonBg = 0;
+  let total = 0;
+  for (let y = y0; y < y1; y += stepY) {
+    for (let x = x0; x < x1; x += stepX) {
+      total++;
+      if (rgbDist(rgbAt(screenshot, x, y), localBg) >= inkDiffThreshold) {
+        nonBg++;
+      }
+    }
+  }
+  return total === 0 || nonBg >= Math.max(2, Math.ceil(total * 0.03));
 }
