@@ -30,6 +30,19 @@
 
 ---
 
+## 实测基准与真实站点回测
+
+已在 **200 题多视口盲测基准集**、**12 题真实 GitHub Issue 与高难算法专项集** 以及 **11 个主流开源生产站点**（`ui.shadcn.com`、`ant.design`、`mui.com`、`element-plus.org`、`radix-ui.com`、`playwright.dev`、`vite.dev`、`tailwindcss.com`、`github.com/features`）完成系统回测，详细逐站与逐规则数据见 **[评测基准与真实世界回测报告](./docs/BENCHMARK_REPORT.md)**：
+
+| 评测集 | 核心实测结果 |
+| :--- | :--- |
+| **200 题盲测基准集**（140 缺陷页 + 60 干净页，6 视口 + 多图层） | **总召回 95.1%（176/185）** · **干净页零告警 88.3%（53/60）** · **32/38 条规则 0 误报** |
+| └ **Batch 2 未知泛化集**（100 题独立盲写） | **召回 97.5%（77/79）** · **整题全命中 96.9%（63/65）** |
+| **12 题真实 Issue 与高难算法专项集**（固定栏遮挡、45° OBB+SAT、拆分表头、下伸字母） | **Bug 召回 100%（8/8）** · **4 个复杂干净控制台总误报仅 1 条** |
+| **纯 TS 内核计算性能**（80 / 2,000 网格 / 1,200 密集重叠原子） | **0.50ms** / **4.36ms** / **6.34ms**（STR 静态 R-Tree + OBB/SAT） |
+
+---
+
 ## 架构总览
 
 采用严格的**四层单向依赖架构**：`src/core/` 为 100% 平台无关纯计算内核（零 `../` 跨层反向依赖、零原生 C++ 编译依赖），各平台适配器统一产出 `CaptureSnapshot` 交给内核计算。
@@ -53,14 +66,16 @@
                      ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │                 core/ (100% 平台无关纯计算内核 · 零 ../ 跨层导入)                     │
+│  spatial-index.ts  零依赖 STR 静态 R-Tree、4 向最近邻、OBB/SAT 碰撞与解析圆角 SDF     │
 │  rails.ts          稀疏全局隐形像素导轨（O(N log N) 有界聚类 + 三态评估）              │
-│  spacing-rules.ts  间距/边距/二维X分桶碰撞/溢出/移动端安全区与热区/可选网格节奏         │
+│  spacing-rules.ts  间距/边距/R-Tree+OBB碰撞/溢出/移动端安全区与热区/可选网格节奏       │
+│  dom-rules.ts      意外折行、横向滚动、拆分表头、图片变形、焦点环与粘性/固定遮挡        │
 │  layer-rules.ts    跨图层浮层锚点对齐、遮挡/间隙与四边视口溢出                         │
-│  pill-optical.ts   胶囊/按钮/输入框/图标像素墨迹上下左右留白与图文居中                 │
+│  pill-optical.ts   SDF + 墨迹质心光学居中、真实像素 WCAG 对比度与表面边界可见性        │
 │  crops.ts          联合包围盒局部特写规划（留白 + 钳制 + 重叠合并）                    │
 │  png-codec.ts      零依赖 PNG 编解码（node:zlib + CRC32 + tRNS + OOM 防护）          │
 │  offscreen-redline Node 端纯像素离线红线合成与裁剪（1x/2x/3x 通用）                    │
-│  pipeline.ts       统一串联入口 analyzeAtomsAndOptical / analyzeCaptureSnapshot     │
+│  i18n.ts / pipeline.ts  双语（zh/en）文案引擎与统一共享分析流水线                     │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -91,7 +106,7 @@
 | `card-padding-inconsistent` | Web / iOS / Android | 同层级多张卡片之间四边（左/上/右/下）内边距不统一（自动隔离嵌套卡片） |
 | `viewport-margin-asymmetry` | Web / iOS / Android | 主内容区距视口左右边缘留白不对称 |
 | `viewport-edge-flush` | Web / iOS / Android | 非全宽卡片/表格/控件直接 `0~1.5px` 贴死视口左/右边缘 |
-| `element-overlap` | Web / iOS / Android | 非父子控件或区块（`control`/`heading`/`card`/`table`）重叠碰撞（二维 X 分桶扫描线，覆盖跨区碰撞） |
+| `element-overlap` | Web / iOS / Android | 非父子控件或区块（`control`/`heading`/`card`/`table`）重叠碰撞（STR R-Tree 粗筛 + 旋转元素 OBB/SAT 窄相 + 2D `elementsFromPoint` 固定/粘性遮挡探针） |
 | `element-crowded` | Web / iOS / Android | 同行按钮/胶囊/标题之间异常紧贴（`< 2px/pt/dp`） |
 | `content-clipped-or-overflow` | Web / iOS / Android | 子元素越出父容器边界（几何侧）或文字贴边裁切（像素侧） |
 | `grid-column-width-drift` | Web / iOS / Android | 并排看似等宽的卡片列宽微差（`3~24px`，如漏加 `min-w-0` 导致撑宽） |
@@ -104,7 +119,7 @@
 
 ### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐、真实对比度与边界可见性（9 条 · `src/core/pill-optical.ts`）
 
-基于高清截图逐行圆角轮廓裁剪 + 前景字形真实墨迹包围盒，彻底绕过 Android `includeFontPadding`、iOS 44pt 扩大热区和 CSS `line-height` 盒子失真，并针对 `g/j/p/q/y` 下伸字母做抗误报保护：
+基于解析圆角欧氏 SDF（`sdRoundedBox`）、逐行轮廓裁剪、x-height 核心带墨迹质心与 DOM 图标先验，彻底绕过 Android `includeFontPadding`、iOS 44pt 扩大热区和 CSS `line-height` 盒子失真，并针对 `g/j/p/q/y` 下伸字母做抗误报保护：
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |

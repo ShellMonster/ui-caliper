@@ -20,16 +20,16 @@
   - 严禁按屏幕宽/高分配稠密像素数组（如 `2560 × 1440`）；导轨仅针对实际存在的元素边缘按坐标排序生成。
   - `buildSparseRails` 必须保持有界直径（`maxDiameter = alignTolerancePx * 2`）与中位数中心，防止连续漂移链（如 `0, 1.4, 2.8, 4.2`）被串联吞并成单条巨轨。
   - 每个元素边缘必须明确归类为 `aligned`、`off_rail` 或 `new_rail`；X 轴与 Y 轴共用同一套兼容同行资格判定（严格排除祖先-后代包含关系）；`bottom` 与 `midY` 的脱轨归属、目标导轨（`YB-*` vs `YM-*`）与偏差像素必须独立记录与计算。
-  - 跨区域 X 导轨对比必须强制要求相同 `subKind`、采用更紧捕获半径（默认 `crossRegionXCaptureRadiusPx = 8px`），并对非卡片元素要求多区域共识锚点（`>= 2` 兼容成员且分布于 `>= 2` 区域）。
+  - 跨区域 X 导轨对比必须强制要求相同 `subKind`、采用更紧捕获半径（默认 `crossRegionXCaptureRadiusPx = 8px`），并对非卡片元素要求多区域共识锚点（`>= 2` 兼容成员且分布于 `>= 2` 区域）；表格居中列中的变宽胶囊（`midX` 已对齐）豁免左右缘漂移，`row-height-inconsistent` 豁免宽比悬殊的方型 `icon-button` / 紧凑 Web `pill` 与宽体搜索按钮对比。
   - `GridMetrics` 必须同时输出 `railCoverageRatio`、`offRailRatio` 与 `gridScore`，避免零对齐混乱页面显示 100 满分。
-- **间距、边距、碰撞与移动端规则不变量（`src/core/spacing-rules.ts`）**：
-  - **二维 X 空间分桶碰撞检测**：`element-overlap` 与 `element-crowded` 必须采用全局水平分桶（`BUCKET_W = 160`）+ 按 `rect.bottom` 最小值驱逐策略（**严禁仅按 `regionId` 分片漏检跨区重叠，严禁 FIFO `shift()` 挤掉长跨度高大控件**），并配合 `seenPeers` 去重与单元素比较上限保证近线性耗时。
-  - **嵌套卡片隔离**：每个原子仅归属**最近卡片祖先**（最深嵌套、最小面积）；`card-padding-inconsistent` 按卡片嵌套深度分层比较并排除祖先-后代卡片对。
+- **空间索引、间距、碰撞与移动端规则不变量（`src/core/spatial-index.ts`, `src/core/spacing-rules.ts`）**：
+  - **两阶段游戏引擎式碰撞管线（STR R-Tree + OBB/SAT）**：`element-overlap`、`element-crowded` 与区块碰撞必须使用零依赖静态 **STR-packed R-Tree（`buildSpatialIndex`）** 粗筛（跨区全局覆盖，无视口尺度依赖）+ **OBB/SAT 窄相检验（`obbIntersects`）** 处理旋转/斜切元素（`orientedQuad`），配合有序无重复对与单元素比较上限保证近线性耗时；`heading-proximity-violation` 通过 R-Tree 4 向最近可见邻居（`queryNearestInDirection`）实现 `O(log N)` 查询；Web 端额外结合 `elementsFromPoint` 2D 射线探测固定/粘性遮挡（`dom-rules.ts`）并在像素层通过 `hasVisualOverlapInk` 过滤纯透明空盒。
+  - **嵌套与侧栏卡片隔离**：每个原子仅归属**最近卡片祖先**（最深嵌套、最小面积）；`card-padding-inconsistent` 按卡片嵌套深度及 `<aside>` 侧栏归属（`inAsideContainer`）分层比较并排除祖先-后代卡片对；无盒壁透明导航按钮（`hasDistinctSurface === false` 且在导航容器内）豁免 `element-crowded`。
   - **兄弟间距与可选网格**：保留 `gap === 0` 参与 `sibling-gap-inconsistent`；`spacing-off-grid` 默认关闭（显式传 `gridStepPx` 才开启），并覆盖 `>= 2` 元素相邻间距与卡片内边距。
   - **移动端导航栏安全区豁免**：Android（`Toolbar`/`BottomNavigationView`/`TabLayout`/`NavigationBar` 等）、iOS（`NavigationBar`/`TabBar`/`Toolbar`）与 Web（`nav`/`[role="navigation"]`）必须在适配器遍历阶段向下传播 `VisualAtom.inNavContainer`，在 `safe-area-violation` 中豁免导航栏子树。
 - **像素墨迹光学检测不变量（`src/core/pill-optical.ts`）**：
-  - 必须采用**逐行圆角轮廓裁剪**（排除全圆角胶囊四角露白，同时兼容深色底白字胶囊）与**壁厚探测**（支持纯描边白底输入框）；自动精修视觉胶囊边界消除 iOS 44pt 扩大热区干扰。
-  - 被视口边裁断的半截胶囊/按钮/输入框必须跳过，严禁误报；拉丁下伸字母（`g, j, p, q, y`）自动放宽垂直不对称容差；像素侧 `content-clipped-or-overflow` 与水平不对称互斥防重报。
+  - 必须采用**解析圆角欧氏 SDF（`sdRoundedBox`）+ 逐行轮廓裁剪**（排除全圆角胶囊四角露白，同时兼容深色底白字与纯描边白底输入框）与**壁厚探测**；自动精修视觉胶囊边界消除 iOS 44pt 扩大热区干扰。
+  - 垂直居中采用 **x-height 密集核心带 + 墨迹质心（`inkCentroidOffsetY`）** 双重确认，配合拉丁下伸字母（`g, j, p, q, y`）容差与 DOM 图标先验（`hasLeadingIcon`/`hasTrailingIcon`）防误报；被视口边裁断的半截控件、旋转元素（`orientedQuad`）与无可见盒壁的透明幽灵按钮（`hasDistinctSurface === false`）跳过壁面光学检查（幽灵按钮仍保留对比度与图文对齐）；像素侧 `content-clipped-or-overflow` 与水平不对称互斥防重报。
 - **多图层隔离与安全自动展开护栏（`src/core/layer-rules.ts`, `src/adapters/web/browser.ts`, `src/adapters/android/index.ts`, `src/adapters/ios/index.ts`）**：
   - Web 多图层模式下 `base` 层与所有父浮层必须启用 `excludeOverlays: true`（剪枝 `el !== rootScope` 的子孙可见 `dialog`/`alertdialog`/`drawer`/`listbox`/`menu`），确保内外层严格 disjoint、无跨层重叠误报；`includeOverlayOptions` 下记录 `option`/`menuitem` 后跳过其后代内嵌交互控件防重复提取。
   - Web 自动触发器发现仅允许明确只读语义（`combobox`、`listbox`、`menu`、未选中 `tab`、指向菜单/列表框的 `aria-controls`），**禁止自动点击泛化 `[aria-haspopup="true"]` 与危险动作词按钮**；每层结束后必须按 `Escape → toggle → 安全空白点击 → 基线重载` 分级恢复并验证状态。
@@ -42,6 +42,7 @@
 - **单次只读 DOM 提取与子树剪枝（`src/adapters/web/dom-extractor.ts`）**：
   - 提取阶段严禁任何 DOM 写操作（零 Layout Thrashing）；每个节点的 `getBoundingClientRect()` 与 `getComputedStyle()` 必须经 `WeakMap` 缓存复用。
   - 必须使用 `TreeWalker` + `FILTER_REJECT` 在 `O(1)` 剪枝 `hidden`、`display: none`、`visibility: hidden`、`<svg>`/`<script>`/`<style>` 与视口外裁切容器子树；可见性判定必须计算全部 `overflow: auto/scroll/hidden/clip` 祖先交集，并对表格行与 `div` 虚拟列表项执行 `maxRowsPerTable` 采样上限。
+  - 复合包裹输入框（透明无边框 `<input>` 位于带框/底色容器内）支持向上最多 2 层攀爬至视觉外框；旋转/斜切徽标按未旋转 `offsetWidth × offsetHeight` 判定提取尺寸并输出 `orientedQuad`；固定/粘性顶部与底部遮挡通过 `elementsFromPoint` 2D 射线只读探测。
 - **轻量 Overlay 与零原生依赖离线合成（`src/adapters/web/redline-overlay.ts`, `src/core/offscreen-redline.ts`）**：
   - Web 透视层统一使用**单个固定定位 HiDPI `<canvas>` 节点**绘制，传输载荷必须走 `buildOverlayDto(analysis)` 最小化 DTO。
   - Node 端离线红线合成基于纯 TS `png-codec.ts` + `offscreen-redline.ts`，零第三方原生编译依赖，位图字体按 Unicode code points 测宽并按 `focusClip` 宽度自动截断 badge。
@@ -65,19 +66,20 @@
 src/
 ├── core/                         # 100% 平台无关纯计算内核（严禁任何 ../ 跨层导入）
 │   ├── types.ts                  # 核心数据结构（VisualAtom, PixelRail, OpticalTextMetrics, SpacingAnnotation, LayerMeta, CaptureSnapshot, OverlayDto）
+│   ├── spatial-index.ts          # 零依赖 STR 静态 R-Tree 空间索引 + 4 向最近可见邻居 + OBB/SAT 窄相碰撞 + 解析圆角 SDF (`sdRoundedBox`)
 │   ├── rails.ts                  # 纯数学稀疏导轨引擎（O(N log N) 聚类 + 二分查找 + 分片扫描线 + 指标 + 额外规则合并）
-│   ├── spacing-rules.ts          # 纯数学跨端间距/区块零缝隙/标题亲密性/四边边距/二维X分桶碰撞/网格列宽/居中/表单标签/大屏拉伸/移动端安全区与热区引擎
-│   ├── dom-rules.ts              # 纯数学 DOM 排版完整性规则引擎（意外折行、横向滚动溢出、表头列错位、图片拉伸/裂图、焦点环裁切）
+│   ├── spacing-rules.ts          # 纯数学跨端间距/区块零缝隙/标题亲密性/四边边距/R-Tree+OBB碰撞/网格列宽/居中/表单标签/大屏拉伸/移动端安全区与热区引擎
+│   ├── dom-rules.ts              # 纯数学 DOM 排版完整性与遮挡规则引擎（意外折行、横向滚动溢出、拆分表头列错位、图片拉伸/裂图、焦点环裁切、粘性/固定遮挡）
 │   ├── i18n.ts                   # 零依赖中英双语（zh/en）文案选择与参数校验
 │   ├── layer-rules.ts            # 纯数学跨图层浮层锚点对齐、间隙/遮挡与视口溢出检测引擎
-│   ├── pill-optical.ts           # 跨端胶囊/按钮/输入框像素墨迹光学对齐 + 真实像素 WCAG 对比度 + 卡片表面边界可见性引擎
+│   ├── pill-optical.ts           # 跨端胶囊/按钮/输入框 SDF 像素墨迹质心光学对齐 + 像素级重叠墨迹确认 + WCAG 对比度 + 卡片表面边界可见性引擎
 │   ├── crops.ts                  # 问题区域局部裁剪规划器（联合包围盒留白 + 视口钳制 + 高重叠合并 + 上限保护）
 │   ├── png-codec.ts              # 零第三方依赖 PNG 编解码与像素裁剪器（node:zlib + CRC32 + tRNS + OOM/zip-bomb 防护）
 │   ├── offscreen-redline.ts      # 平台无关 Node 端离线红线合成器（蓝/红框、虚线导轨、间距/内边距/光学标尺、重叠红区、安全区线与局部裁剪）
 │   └── pipeline.ts               # 统一平台无关核心分析流水线（analyzeAtomsAndOptical / analyzeCaptureSnapshot）
 ├── adapters/                     # 平台采集适配层（统一产出 CaptureSnapshot 调用 core）
 │   ├── web/
-│   │   ├── dom-extractor.ts      # Web 浏览器运行态只读提取器（WeakMap 缓存 + TreeWalker 剪枝 + 虚拟列表采样 + 胶囊/浮层选项提取）
+│   │   ├── dom-extractor.ts      # Web 浏览器运行态只读提取器（WeakMap 缓存 + TreeWalker 剪枝 + 复合输入框攀爬 + 旋转 quad + 2D 遮挡探针 + 虚拟列表采样）
 │   │   ├── redline-overlay.ts    # Web 单 <canvas> 蓝/红双色全屏与局部聚焦红线渲染器（严格自包含）
 │   │   ├── browser.ts            # Web Playwright 扫描编排器（桌面+移动视口、2x Retina 局部裁剪、安全多图层自动巡检）
 │   │   └── dev-runner.ts         # 一键拉起开发服 -> 等就绪 -> 扫描 -> 自动销毁进程树
@@ -87,24 +89,28 @@ src/
 │   │   └── index.ts              # 原生 iOS 适配器（WDA JSON/XML & idb JSON 有界解析 -> pt + 嵌套浮层拆分 + WDA/idb/simctl 抓取）
 │   └── mobile.ts                 # 移动端统一扫描编排入口（单/多图层隔离分析与离线多帧合并）
 ├── report/
-│   └── html-report.ts            # 自包含交互式中文 HTML 报告生成器与独立落盘（report.json / report.html，含平台/图层徽章、特写并列墙）
+│   └── html-report.ts            # 自包含交互式双语 HTML 报告生成器与独立落盘（report.json / report.html，含平台/图层徽章、特写并列墙）
 ├── interfaces/
 │   ├── cli.ts                    # 全局 CLI 入口（caliper scan / dev / mobile / doctor / init / mcp）
 │   └── mcp.ts                    # 零额外依赖 stdio JSON-RPC MCP Server（Web + Mobile）与跨端 doctor 诊断
 └── index.ts                      # 库公共导出（内核层、报告层、平台适配器层与接口层清晰分层）
+docs/
+└── BENCHMARK_REPORT.md           # 200+12 盲测基准集、11 生产站点实扫与 30 条真实 GitHub Issue 覆盖调研报告
 test/
-├── rails.test.ts                   # 导轨纯数学单测、三态评估、边界校验、2000 网格 + 1200 重叠性能压测、XSS 测试
-├── spacing-and-mobile-rules.test.ts # 间距/边距/二维碰撞/溢出/移动端安全区与热区/网格节奏单测、回归测试与联合性能压测
+├── rails.test.ts                   # 导轨纯数学单测、三态评估、居中胶囊与跨形态隔离、2000 网格 + 1200 重叠性能压测、XSS 测试
+├── spacing-and-mobile-rules.test.ts # 间距/边距/R-Tree碰撞/透明导航与侧栏隔离/移动端安全区与热区/网格节奏单测、回归与联合性能压测
+├── spatial-collision.test.ts       # STR R-Tree、4 向最近邻、OBB/SAT 旋转碰撞、解析圆角 SDF、像素级重叠墨迹与 2D 遮挡射线单测
+├── layout-integrity-rules.test.ts  # 区块零缝隙、标题亲密性、排版折行、拆分表头、图片变形、焦点环裁切与双语规则单测
 ├── crops-cli-mcp.test.ts           # 局部裁剪规划、并列报告墙 XSS 防护、MCP JSON-RPC 协议测试
 ├── mobile-and-optical.test.ts      # PNG 编解码安全边界、胶囊/图标/输入框光学检测、Android/iOS 适配器、离线红线端到端与 MCP 测试
 ├── layers.test.ts                  # 跨图层锚点规则、几何自洽校验、Android/iOS 嵌套浮层与同框壳拆分、移动端多帧合并测试
-└── browser.integration.test.ts     # 真机 Chromium 集成测试（通用卡片、滚动裁剪、虚拟列表、11 项间距光学规则、多图层下拉/Tab/alertdialog/嵌套浮层巡检与容错）
+└── browser.integration.test.ts     # 真机 Chromium 集成测试（通用卡片、滚动裁剪、虚拟列表、间距光学与排版规则、多图层下拉/Tab/alertdialog/嵌套浮层巡检与容错）
 ```
 
 ## 6. 修改后必跑验证命令
 
 ```bash
-# 1. 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部 62 项单元与 Chromium 集成测试（任何源码改动必跑）
+# 1. 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部 82 项单元与 Chromium 集成测试（任何源码改动必跑）
 ! grep -rnE "from ['\"]\.\./" src/core/ && rm -rf dist && pnpm typecheck && pnpm build && pnpm test
 
 # 2. 可选：CLI 帮助与跨端环境体检

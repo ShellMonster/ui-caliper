@@ -30,6 +30,19 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 
 ---
 
+## Benchmark & Real-World Validation
+
+Evaluated across **200 multi-viewport blind benchmark cases**, **12 targeted real-world GitHub Issue & algorithm fixtures**, and **11 live open-source production websites** (`ui.shadcn.com`, `ant.design`, `mui.com`, `element-plus.org`, `radix-ui.com`, `playwright.dev`, `vite.dev`, `tailwindcss.com`, `github.com/features`). See the full breakdown in **[Benchmark & Real-World Audit Report](./docs/BENCHMARK_REPORT.md)**:
+
+| Evaluation Suite | Key Result |
+| :--- | :--- |
+| **200-Case Blind Benchmark** (140 defect + 60 clean, 6 viewports + multi-layer) | **95.1% Recall (176/185)** · **88.3% Clean Zero-Finding (53/60)** · **32/38 rules at 0 FP** |
+| └ **Batch 2 Unseen Generalization** (100 unseen cases) | **97.5% Recall (77/79)** · **96.9% Full-Case Hit (63/65)** |
+| **12 Targeted Real-World & Algorithm Cases** (sticky occlusion, 45° OBB+SAT, split tables, descenders) | **100% Bug Recall (8/8)** · **1 FP across 4 complex clean dashboards** |
+| **Core Pure-TS Engine Speed** (80 / 2,000 grid / 1,200 dense overlap atoms) | **0.50ms** / **4.36ms** / **6.34ms** (STR R-Tree + OBB/SAT) |
+
+---
+
 ## Architecture Overview
 
 UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/core/` is a 100% platform-agnostic pure computation kernel (zero `../` reverse imports, zero native C++ addon dependencies). Every platform adapter normalizes its runtime capture into a shared `CaptureSnapshot` consumed by the core engine.
@@ -53,14 +66,16 @@ UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/co
                      ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │               core/ (100% Platform-Agnostic Kernel · Zero ../ Imports)            │
+│  spatial-index.ts  Zero-dep STR static R-Tree, 4-way nearest, OBB+SAT & SDF       │
 │  rails.ts          Sparse global pixel rails (O(N log N) bounded clustering)      │
-│  spacing-rules.ts  Spacing / padding / 2D X-bucket collisions / mobile safe-area  │
+│  spacing-rules.ts  Spacing / padding / R-Tree+OBB collisions / mobile safe-area   │
+│  dom-rules.ts      DOM wrap, horizontal overflow, split tables, media & occlusion │
 │  layer-rules.ts    Cross-layer popover anchor alignment, gap & viewport overflow  │
-│  pill-optical.ts   Pixel-ink optical centering for pills, buttons, inputs & icons │
+│  pill-optical.ts   SDF + ink-centroid optical centering, WCAG contrast & surface  │
 │  crops.ts          Union-bbox close-up crop planner (padding, clamping, merging)  │
 │  png-codec.ts      Zero-dependency PNG codec (node:zlib + CRC32 + OOM/zip-bomb)   │
 │  offscreen-redline Pure-TS Node offline redline compositor & cropper (1x/2x/3x)   │
-│  pipeline.ts       Unified entry points: analyzeAtomsAndOptical / CaptureSnapshot │
+│  i18n.ts / pipeline.ts  Bilingual (zh/en) formatter & unified analysis pipeline   │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -91,7 +106,7 @@ UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/co
 | `card-padding-inconsistent` | Web / iOS / Android | Inconsistent left/top/right/bottom inner padding across peer cards at the same nesting depth (isolates nested cards) |
 | `viewport-margin-asymmetry` | Web / iOS / Android | Asymmetric left vs. right viewport margins around the main content area |
 | `viewport-edge-flush` | Web / iOS / Android | Non-full-bleed top-level card/table/control sitting flush (`<= 1.5px`) against left or right viewport edge |
-| `element-overlap` | Web / iOS / Android | Non-ancestor elements or blocks (`control`/`heading`/`card`/`table`) overlapping/colliding (2D X-bucket sweep-line, including cross-region collisions) |
+| `element-overlap` | Web / iOS / Android | Non-ancestor elements or blocks (`control`/`heading`/`card`/`table`) overlapping/colliding (STR R-Tree broad phase + OBB/SAT narrow phase for rotated elements + 2D `elementsFromPoint` sticky/fixed occlusion probe) |
 | `element-crowded` | Web / iOS / Android | Controls, pills, or headings in a row packed uncomfortably close (`< 2px/pt/dp`) |
 | `content-clipped-or-overflow` | Web / iOS / Android | Child extends beyond parent bounds (geometry) or glyph ink clips against container edge (pixel) |
 | `grid-column-width-drift` | Web / iOS / Android | Side-by-side equal-width cards drifting `3–24px` in width (e.g. missing `min-w-0`) |
@@ -104,7 +119,7 @@ UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/co
 
 ### 3. Pixel-Ink Optical Centering, Real-Pixel Contrast & Surface Visibility (9 Rules · `src/core/pill-optical.ts`)
 
-Uses per-row rounded-corner contour clipping plus real foreground glyph ink bounding boxes — completely bypassing Android `includeFontPadding`, iOS 44pt expanded hit areas, and CSS `line-height` box distortion, with automatic descender protection for Latin letters (`g`, `j`, `p`, `q`, `y`):
+Uses analytical rounded-box Euclidean SDF (`sdRoundedBox`), per-row contour clipping, x-height core-band ink centroids, and DOM icon priors — completely bypassing Android `includeFontPadding`, iOS 44pt expanded hit areas, and CSS `line-height` box distortion, with automatic descender protection for Latin letters (`g`, `j`, `p`, `q`, `y`):
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
