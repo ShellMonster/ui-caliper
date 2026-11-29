@@ -875,4 +875,101 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       await rm(tmpOut, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it('catches text protruding outside cards/cells, table rows spilling out of cards, and silent hard-clipping while exempting valid ellipsis & scrollable table wrappers', async () => {
+    const overflowHtml = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Container Text & Row Overflow Fixture</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 40px; font-family: Arial, sans-serif; background: #f8fafc; color: #0f172a; }
+  .card {
+    background: #fff; border: 1px solid #cbd5e1; border-radius: 10px;
+    padding: 16px; width: 320px; margin-bottom: 20px;
+  }
+  .protruding-text {
+    white-space: nowrap; font-size: 14px; margin: 0;
+  }
+  .silent-clip-box {
+    width: 120px; overflow: hidden; white-space: nowrap; font-size: 14px;
+  }
+  .valid-ellipsis-box {
+    width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px;
+  }
+  .valid-clamp-box {
+    width: 180px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; line-height: 1.4;
+  }
+  table.wide-spill { width: 460px; border-collapse: collapse; }
+  table.wide-spill td, table.wide-spill th { border: 1px solid #e2e8f0; padding: 6px 10px; white-space: nowrap; }
+  .scroll-wrap { overflow-x: auto; width: 100%; }
+</style>
+</head>
+<body>
+  <main>
+    <section class="card" id="text-spill-card" data-slot="card">
+      <p id="spill-p" class="protruding-text">https://example.com/very-long-unbroken-token-that-protrudes-outside-card-right-edge</p>
+    </section>
+
+    <section class="card" id="table-spill-card" data-slot="card">
+      <table id="spill-table" class="wide-spill">
+        <thead><tr><th>Order ID</th><th>Customer</th><th>Billing Address</th></tr></thead>
+        <tbody><tr><td>ORD-9001</td><td>Alice Johnson</td><td>1234 Market Street Suite 900 San Francisco</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="card" id="clip-card" data-slot="card">
+      <div id="bad-silent-clip" class="silent-clip-box">This text is silently clipped without any ellipsis indicator</div>
+      <div id="ok-ellipsis" class="valid-ellipsis-box">This text properly truncates with CSS text-overflow ellipsis</div>
+      <div id="ok-line-clamp" class="valid-clamp-box">This multi-line paragraph uses standard webkit-line-clamp to truncate cleanly after two lines without triggering silent clip errors.</div>
+    </section>
+
+    <section class="card" id="safe-scroll-card" data-slot="card">
+      <div class="scroll-wrap">
+        <table id="safe-scroll-table" class="wide-spill">
+          <thead><tr><th>ID</th><th>Description</th><th>Extra Column</th></tr></thead>
+          <tbody><tr><td>1</td><td>Intentionally horizontally scrollable table</td><td>OK</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>`;
+
+    const ovServer = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(overflowHtml);
+    });
+    await new Promise<void>((r) => ovServer.listen(0, '127.0.0.1', () => r()));
+    const addr = ovServer.address();
+    if (!addr || typeof addr === 'string') throw new Error('failed to bind overflow server');
+    const url = `http://127.0.0.1:${addr.port}/`;
+
+    try {
+      const { results } = await scanUrls({
+        urls: [url],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        captureScreenshots: 'never',
+        checkPillOptical: false,
+        waitAfterLoadMs: 30,
+      });
+
+      const overflows = results[0].analysis.findings.filter(
+        (f) => f.rule === 'content-clipped-or-overflow',
+      );
+      // 1. Text protruding outside #text-spill-card
+      expect(overflows.some((f) => f.subject.selector === '#spill-p' && f.anchor.selector === '#text-spill-card')).toBe(true);
+      // 2. Wide table spilling out of non-scrolling #table-spill-card
+      expect(overflows.some((f) => f.anchor.selector === '#table-spill-card')).toBe(true);
+      // 3. Silent hard-clipping without ellipsis on #bad-silent-clip
+      expect(overflows.some((f) => f.subject.selector === '#bad-silent-clip')).toBe(true);
+      // 4. Anti-false-positive guards: valid ellipsis, valid line-clamp, and overflow-x:auto table wrapper MUST NOT trigger
+      expect(overflows.some((f) => f.subject.selector === '#ok-ellipsis')).toBe(false);
+      expect(overflows.some((f) => f.subject.selector === '#ok-line-clamp')).toBe(false);
+      expect(overflows.some((f) => f.anchor.selector === '#safe-scroll-card')).toBe(false);
+    } finally {
+      await new Promise<void>((r) => ovServer.close(() => r()));
+    }
+  }, 30_000);
 });

@@ -324,4 +324,55 @@ describe('P2 optical rules & bilingual en/zh reporting: low-contrast-text, surfa
     expect(html).not.toContain('扫描视图数');
     expect(html).not.toContain('元素与诊断说明');
   });
+
+  it('evaluates containerOverflows (text-protrusion, row-protrusion, silent-clip) cleanly in both zh and en', () => {
+    const signals = [
+      {
+        kind: 'text-protrusion' as const,
+        containerSelector: '#info-card',
+        containerLabel: 'div "Info Card"',
+        containerRect: { left: 40, top: 40, right: 340, bottom: 160, width: 300, height: 120, midX: 190, midY: 100 },
+        offenderSelector: '#long-url',
+        offenderLabel: 'p "https://very-long-url..."',
+        offenderRect: { left: 56, top: 70, right: 420, bottom: 90, width: 364, height: 20, midX: 238, midY: 80 },
+        direction: 'right' as const,
+        overflowPx: 80,
+      },
+      {
+        kind: 'row-protrusion' as const,
+        containerSelector: '#table-card',
+        containerLabel: 'section "Orders Card"',
+        containerRect: { left: 40, top: 200, right: 440, bottom: 380, width: 400, height: 180, midX: 240, midY: 290 },
+        offenderSelector: 'table#orders',
+        offenderLabel: 'table "Orders"',
+        offenderRect: { left: 56, top: 220, right: 520, bottom: 350, width: 464, height: 130, midX: 288, midY: 285 },
+        direction: 'right' as const,
+        overflowPx: 80,
+      },
+      {
+        kind: 'silent-clip' as const,
+        containerSelector: '#clip-cell',
+        containerLabel: 'td "TruncatedWithoutEllipsis"',
+        containerRect: { left: 40, top: 400, right: 160, bottom: 432, width: 120, height: 32, midX: 100, midY: 416 },
+        offenderSelector: '#clip-cell',
+        offenderLabel: 'td "TruncatedWithoutEllipsis"',
+        offenderRect: { left: 40, top: 400, right: 160, bottom: 432, width: 120, height: 32, midX: 100, midY: 416 },
+        direction: 'right' as const,
+        overflowPx: 48,
+      },
+    ];
+
+    const zhRes = analyzeDomLayoutRules([], { width: 1280, height: 800 }, { containerOverflows: signals }, { lang: 'zh' });
+    expect(zhRes.findings).toHaveLength(3);
+    expect(zhRes.findings.every((f) => f.rule === 'content-clipped-or-overflow')).toBe(true);
+    expect(zhRes.findings[0].message).toContain('文字伸出容器外');
+    expect(zhRes.findings[1].message).toContain('表格/列表行伸出容器外');
+    expect(zhRes.findings[2].message).toContain('静默硬裁切');
+
+    const enRes = analyzeDomLayoutRules([], { width: 1280, height: 800 }, { containerOverflows: signals }, { lang: 'en' });
+    expect(enRes.findings).toHaveLength(3);
+    for (const f of enRes.findings) {
+      expect(/[\u4e00-\u9fff]/.test(f.message)).toBe(false);
+    }
+  });
 });

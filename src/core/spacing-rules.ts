@@ -556,7 +556,7 @@ export function analyzeSpacingAndGeometry(
       const overTop = round2(parent.rect.top - child.rect.top);
       const maxOver = Math.max(overRight, overLeft, overBottom, overTop);
 
-      if (maxOver > 1.5) {
+      if (maxOver > 1.5 && !child.insideScrollWrapper) {
         if (!overflowReported) {
           overflowReported = true;
           let direction: 'right' | 'left' | 'bottom' | 'top' = 'right';

@@ -1,6 +1,7 @@
 import type {
   AtomKind,
   BoxRect,
+  ContainerOverflowSignal,
   DistortedImageSignal,
   PageDomMeta,
   TableColumnDriftSignal,
@@ -848,10 +849,25 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   const atoms: VisualAtom[] = candidateElements.map((item, idx) => {
     const ancestorAtomIds: string[] = [];
+    let insideScrollWrapper = false;
+    let sawScrollBetween = false;
     let parent = item.el.parentElement;
     while (parent && parent !== document.documentElement) {
       const ancId = elToAtomId.get(parent);
-      if (ancId) ancestorAtomIds.push(ancId);
+      if (ancId) {
+        ancestorAtomIds.push(ancId);
+        if (sawScrollBetween) insideScrollWrapper = true;
+      } else {
+        const ps = getStyle(parent);
+        if (
+          ps.overflowX === 'auto' ||
+          ps.overflowX === 'scroll' ||
+          ps.overflowY === 'auto' ||
+          ps.overflowY === 'scroll'
+        ) {
+          sawScrollBetween = true;
+        }
+      }
       parent = parent.parentElement;
     }
     const rawText = (item.el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
@@ -890,6 +906,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       fontWeight: Number.isFinite(fontWeightNum) ? fontWeightNum : undefined,
       clippedFocusEdge: focusClip?.edge,
       clippedFocusContainerRect: focusClip?.containerRect,
+      insideScrollWrapper: insideScrollWrapper || undefined,
       rect: item.rect,
     };
   });
@@ -1027,6 +1044,317 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         distortedImages: distortedImages.length > 0 ? distortedImages : undefined,
       };
     }
+  }
+
+  // Container text protrusion, table/list row protrusion, and silent hard-clipping (applies to BOTH base page & overlays)
+  const containerOverflows: ContainerOverflowSignal[] = [];
+  const MAX_CONTAINER_OVERFLOWS = 40;
+  const seenOvPair = new Set<string>();
+
+  const hasScrollableAncestorBetween = (
+    el: HTMLElement,
+    stopAt: HTMLElement,
+    axis: 'x' | 'y',
+  ): boolean => {
+    let cur = el.parentElement;
+    while (cur && cur !== stopAt && cur !== document.documentElement) {
+      const s = getStyle(cur);
+      const ov = axis === 'x' ? s.overflowX : s.overflowY;
+      if (ov === 'auto' || ov === 'scroll' || ov === 'hidden' || ov === 'clip') {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
+  const findEnclosingCard = (el: HTMLElement): HTMLElement | null => {
+    let cur = el.parentElement;
+    while (cur && cur !== rootScope && cur !== document.documentElement) {
+      if (detectedCardSet.has(cur)) return cur;
+      cur = cur.parentElement;
+    }
+    return detectedCardSet.has(rootScope) ? rootScope : null;
+  };
+
+  const recordOverflow = (sig: ContainerOverflowSignal) => {
+    if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS) return;
+    const key = `${sig.kind}|${sig.containerSelector}|${sig.offenderSelector}|${sig.direction}`;
+    if (seenOvPair.has(key)) return;
+    seenOvPair.add(key);
+    containerOverflows.push(sig);
+  };
+
+  // Probe A: Table / grid row protrusion past <table> or enclosing non-scrolling card
+  const ovTables = Array.from(rootScope.querySelectorAll<HTMLElement>('table, [role="grid"]')).slice(0, 4);
+  for (const tbl of ovTables) {
+    if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS) break;
+    if (!isVisibleWithinClippingAncestors(tbl)) continue;
+    const tblRect = getRect(tbl);
+    if (tblRect.width < 80 || tblRect.height < 24) continue;
+    const tblStyle = getStyle(tbl);
+    const tblSel = buildSelector(tbl);
+    const tblLabel = buildLabel(tbl);
+
+    const enclosingCard = findEnclosingCard(tbl);
+    const cardScrollBlockedX = enclosingCard
+      ? hasScrollableAncestorBetween(tbl, enclosingCard, 'x') ||
+        getStyle(enclosingCard).overflowX === 'auto' ||
+        getStyle(enclosingCard).overflowX === 'scroll'
+      : true;
+    const cardRect = enclosingCard && !cardScrollBlockedX ? getRect(enclosingCard) : null;
+    const cardSel = enclosingCard && cardRect ? buildSelector(enclosingCard) : '';
+    const cardLabel = enclosingCard && cardRect ? buildLabel(enclosingCard) : '';
+
+    // Check if table itself extends beyond non-scrolling enclosing card
+    if (enclosingCard && cardRect) {
+      const tblOverCard = round2(tblRect.right - cardRect.right);
+      if (tblOverCard > 2.5) {
+        recordOverflow({
+          kind: 'row-protrusion',
+          containerSelector: cardSel,
+          containerLabel: cardLabel,
+          containerRect: toBoxRect(cardRect),
+          offenderSelector: tblSel,
+          offenderLabel: tblLabel,
+          offenderRect: toBoxRect(tblRect),
+          direction: 'right',
+          overflowPx: tblOverCard,
+        });
+      }
+    }
+
+    const rows = Array.from(tbl.querySelectorAll<HTMLElement>('tr, [role="row"]')).slice(0, maxRowsPerTable);
+    for (const row of rows) {
+      if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS) break;
+      const rr = getRect(row);
+      if (rr.width < 10 || rr.height < 10) continue;
+      if (tblStyle.overflowX !== 'auto' && tblStyle.overflowX !== 'scroll') {
+        const rowOverTbl = round2(rr.right - tblRect.right);
+        if (rowOverTbl > 2.5) {
+          recordOverflow({
+            kind: 'row-protrusion',
+            containerSelector: tblSel,
+            containerLabel: tblLabel,
+            containerRect: toBoxRect(tblRect),
+            offenderSelector: buildSelector(row),
+            offenderLabel: buildLabel(row),
+            offenderRect: toBoxRect(rr),
+            direction: 'right',
+            overflowPx: rowOverTbl,
+          });
+        }
+      }
+      if (enclosingCard && cardRect) {
+        const rowOverCard = round2(rr.right - cardRect.right);
+        if (rowOverCard > 2.5 && tblRect.right <= cardRect.right + 2.5) {
+          recordOverflow({
+            kind: 'row-protrusion',
+            containerSelector: cardSel,
+            containerLabel: cardLabel,
+            containerRect: toBoxRect(cardRect),
+            offenderSelector: buildSelector(row),
+            offenderLabel: buildLabel(row),
+            offenderRect: toBoxRect(rr),
+            direction: 'right',
+            overflowPx: rowOverCard,
+          });
+        }
+      }
+    }
+  }
+
+  // Probe B: Plain text nodes visibly protruding outside card, section, or table cell (`overflow: visible`)
+  const textBoxes: HTMLElement[] = [];
+  const textBoxSet = new Set<HTMLElement>();
+  const addTextBox = (el: HTMLElement) => {
+    if (textBoxes.length >= 90 || textBoxSet.has(el)) return;
+    if (!isVisibleWithinClippingAncestors(el)) return;
+    textBoxSet.add(el);
+    textBoxes.push(el);
+  };
+  for (const card of detectedCardSet) {
+    if (textBoxes.length >= 30) break;
+    addTextBox(card);
+  }
+  const semanticBlocks = Array.from(
+    rootScope.querySelectorAll<HTMLElement>(
+      '[data-slot="card"], article, section, [role="region"], .ant-card, .MuiCard-root, .el-card',
+    ),
+  ).slice(0, 30);
+  for (const blk of semanticBlocks) {
+    if (textBoxes.length >= 50) break;
+    const br = getRect(blk);
+    if (br.width >= 80 && br.height >= 24 && br.width < vw * 0.96) {
+      addTextBox(blk);
+    }
+  }
+  for (const tbl of ovTables) {
+    const cells = Array.from(tbl.querySelectorAll<HTMLElement>('td, th, [role="cell"], [role="columnheader"]')).slice(0, 24);
+    for (const cell of cells) {
+      addTextBox(cell);
+    }
+  }
+
+  let totalTextNodesScanned = 0;
+  for (const box of textBoxes) {
+    if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS || totalTextNodesScanned >= 180) break;
+    const bs = getStyle(box);
+    const checkRight = bs.overflowX === 'visible';
+    const checkBottom = bs.overflowY === 'visible';
+    if (!checkRight && !checkBottom) continue;
+
+    const br = getRect(box);
+    if (br.width < 24 || br.height < 14) continue;
+    const boxSel = buildSelector(box);
+    const boxLabel = buildLabel(box);
+    const boxRect = toBoxRect(br);
+
+    const tw = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let tNode = tw.nextNode();
+    let perBoxScanned = 0;
+    const range = document.createRange();
+
+    while (tNode && perBoxScanned < 32 && totalTextNodesScanned < 180) {
+      const val = tNode.nodeValue?.trim() ?? '';
+      if (val.length >= 2) {
+        const parentEl = tNode.parentElement;
+        if (parentEl && !SKIP_TAGS.has(parentEl.tagName)) {
+          const ps = getStyle(parentEl);
+          if (ps.display !== 'none' && ps.visibility !== 'hidden') {
+            perBoxScanned++;
+            totalTextNodesScanned++;
+            try {
+              range.selectNodeContents(tNode);
+              const tr = range.getBoundingClientRect();
+              if (tr.width >= 4 && tr.height >= 4) {
+                const overR = round2(tr.right - br.right);
+                const overB = round2(tr.bottom - br.bottom);
+                if (checkRight && overR > 2.5 && !hasScrollableAncestorBetween(parentEl, box, 'x')) {
+                  // Also check parentEl itself doesn't clip/scroll its own text
+                  if (ps.overflowX === 'visible') {
+                    recordOverflow({
+                      kind: 'text-protrusion',
+                      containerSelector: boxSel,
+                      containerLabel: boxLabel,
+                      containerRect: boxRect,
+                      offenderSelector: buildSelector(parentEl),
+                      offenderLabel: buildLabel(parentEl),
+                      offenderRect: toBoxRect(tr),
+                      direction: 'right',
+                      overflowPx: overR,
+                    });
+                  }
+                } else if (checkBottom && overB > 3 && !hasScrollableAncestorBetween(parentEl, box, 'y')) {
+                  if (ps.overflowY === 'visible') {
+                    recordOverflow({
+                      kind: 'text-protrusion',
+                      containerSelector: boxSel,
+                      containerLabel: boxLabel,
+                      containerRect: boxRect,
+                      offenderSelector: buildSelector(parentEl),
+                      offenderLabel: buildLabel(parentEl),
+                      offenderRect: toBoxRect(tr),
+                      direction: 'bottom',
+                      overflowPx: overB,
+                    });
+                  }
+                }
+              }
+            } catch {
+              // Ignore range errors on detached/special text nodes
+            }
+          }
+        }
+      }
+      tNode = tw.nextNode();
+    }
+  }
+
+  // Probe C: Silent hard-clipping (`overflow: hidden|clip` WITHOUT `text-overflow: ellipsis` or `-webkit-line-clamp`)
+  const clipCandidates = Array.from(
+    rootScope.querySelectorAll<HTMLElement>(
+      'td, th, [role="cell"], [role="columnheader"], p, span, div, li, a, h1, h2, h3',
+    ),
+  );
+  let clipScanned = 0;
+  for (const el of clipCandidates) {
+    if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS || clipScanned >= 120) break;
+    if (SKIP_TAGS.has(el.tagName)) continue;
+    if (el.getAttribute('role') === 'list' || el.getAttribute('role') === 'listbox') continue;
+    const s = getStyle(el);
+    const clipsX = s.overflowX === 'hidden' || s.overflowX === 'clip';
+    const clipsY = s.overflowY === 'hidden' || s.overflowY === 'clip';
+    if (!clipsX && !clipsY) continue;
+    if (s.display === 'none' || s.visibility === 'hidden') continue;
+
+    const r = getRect(el);
+    // Exempt sr-only / collapsed / tiny decorative boxes
+    if (r.width < 24 || r.height < 16) continue;
+    if (!isVisibleWithinClippingAncestors(el)) continue;
+
+    // Only inspect leaf text elements, table cells, or explicit cards (avoids flagging virtual-list/carousel wrappers)
+    const isCell = el.tagName === 'TD' || el.tagName === 'TH' || el.getAttribute('role') === 'cell';
+    const isCard = detectedCardSet.has(el);
+    const isLeafText =
+      el.children.length === 0 ||
+      (el.children.length <= 3 && !el.querySelector('div, section, article, table, ul, ol, button, input'));
+    if (!isCell && !isCard && !isLeafText) continue;
+
+    // Skip elements containing intentional scrollable/virtual list children
+    if (isCard && el.querySelector('[role="list"], [role="listbox"], table')) continue;
+
+    const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (text.length < 2) continue;
+
+    clipScanned++;
+    const lineClampVal = Number.parseInt(
+      (s as unknown as Record<string, string>).webkitLineClamp ?? '0',
+      10,
+    );
+    const hasLineClamp = Number.isFinite(lineClampVal) && lineClampVal > 0;
+    const hasEllipsis = s.textOverflow === 'ellipsis';
+
+    const overW = round2(el.scrollWidth - el.clientWidth);
+    const overH = round2(el.scrollHeight - el.clientHeight);
+    if (clipsX && overW > 2.5 && !hasEllipsis && !hasLineClamp) {
+      const boxRect = toBoxRect(r);
+      const sel = buildSelector(el);
+      const lbl = buildLabel(el);
+      recordOverflow({
+        kind: 'silent-clip',
+        containerSelector: sel,
+        containerLabel: lbl,
+        containerRect: boxRect,
+        offenderSelector: sel,
+        offenderLabel: lbl,
+        offenderRect: boxRect,
+        direction: 'right',
+        overflowPx: overW,
+      });
+    } else if (clipsY && overH > 4.5 && !hasLineClamp && el.tagName !== 'SPAN') {
+      const boxRect = toBoxRect(r);
+      const sel = buildSelector(el);
+      const lbl = buildLabel(el);
+      recordOverflow({
+        kind: 'silent-clip',
+        containerSelector: sel,
+        containerLabel: lbl,
+        containerRect: boxRect,
+        offenderSelector: sel,
+        offenderLabel: lbl,
+        offenderRect: boxRect,
+        direction: 'bottom',
+        overflowPx: overH,
+      });
+    }
+  }
+
+  if (containerOverflows.length > 0) {
+    pageMeta = {
+      ...pageMeta,
+      containerOverflows,
+    };
   }
 
   return {

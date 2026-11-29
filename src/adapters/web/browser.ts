@@ -1248,6 +1248,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 unit: 'px',
                 scaleFactor: layerScale,
                 layer: layerMeta,
+                pageMeta: layerExtract.pageMeta,
                 lang: options.lang ?? options.analyzerOptions?.lang,
                 stats: layerExtract.stats,
                 decodedScreenshot: layerDecoded,

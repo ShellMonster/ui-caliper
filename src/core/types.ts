@@ -99,6 +99,8 @@ export interface VisualAtom {
   readonly clippedFocusEdge?: 'top' | 'bottom' | 'left' | 'right';
   /** Rect of the clipping ancestor when `clippedFocusEdge` is present. */
   readonly clippedFocusContainerRect?: BoxRect;
+  /** True when the atom sits inside an intermediate `overflow: auto|scroll` wrapper inside its enclosing card/container (exempts intentional scroll-wrapped tables from geometric parent overflow). */
+  readonly insideScrollWrapper?: boolean;
   readonly rect: BoxRect;
 }
 
@@ -129,6 +131,18 @@ export interface DistortedImageSignal {
   readonly aspectRatioFactor: number;
 }
 
+export interface ContainerOverflowSignal {
+  readonly kind: 'text-protrusion' | 'row-protrusion' | 'silent-clip';
+  readonly containerSelector: string;
+  readonly containerLabel: string;
+  readonly containerRect: BoxRect;
+  readonly offenderSelector: string;
+  readonly offenderLabel: string;
+  readonly offenderRect: BoxRect;
+  readonly direction: 'right' | 'bottom' | 'left' | 'top';
+  readonly overflowPx: number;
+}
+
 export interface PageDomMeta {
   /** Excess horizontal scroll width (`documentElement.scrollWidth - window.innerWidth`) when > 0. */
   readonly horizontalOverflowPx?: number;
@@ -140,6 +154,8 @@ export interface PageDomMeta {
   readonly tableColumnDrifts?: readonly TableColumnDriftSignal[];
   /** Broken or aspect-ratio-distorted `<img>` elements observed in viewport. */
   readonly distortedImages?: readonly DistortedImageSignal[];
+  /** Text, table row, or silently clipped content overflowing its enclosing card/table/cell container. */
+  readonly containerOverflows?: readonly ContainerOverflowSignal[];
 }
 
 export interface EdgeBinding {

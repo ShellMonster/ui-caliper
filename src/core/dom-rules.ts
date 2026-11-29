@@ -328,6 +328,130 @@ export function analyzeDomLayoutRules(
     }
   }
 
+  // 5. `content-clipped-or-overflow` (DOM text protrusion, table row protrusion, and silent hard-clipping)
+  if (pageMeta?.containerOverflows && pageMeta.containerOverflows.length > 0) {
+    const seenOverflowKeys = new Set<string>();
+    for (const sig of pageMeta.containerOverflows) {
+      if (findings.length >= MAX_DOM_FINDINGS) break;
+      if (!Number.isFinite(sig.overflowPx) || sig.overflowPx <= 1.5) continue;
+      const dedupeKey = `${sig.kind}|${sig.containerSelector}|${sig.offenderSelector}|${sig.direction}`;
+      if (seenOverflowKeys.has(dedupeKey)) continue;
+      seenOverflowKeys.add(dedupeKey);
+
+      const over = round2(sig.overflowPx);
+      const dirZh =
+        sig.direction === 'right'
+          ? '右侧'
+          : sig.direction === 'bottom'
+            ? '底部'
+            : sig.direction === 'left'
+              ? '左侧'
+              : '顶部';
+
+      let highlightRect: BoxRect;
+      if (sig.kind === 'silent-clip') {
+        highlightRect =
+          sig.direction === 'right'
+            ? makeBoxRect(
+                Math.max(sig.offenderRect.left, sig.offenderRect.right - 8),
+                sig.offenderRect.top,
+                sig.offenderRect.right,
+                sig.offenderRect.bottom,
+              )
+            : makeBoxRect(
+                sig.offenderRect.left,
+                Math.max(sig.offenderRect.top, sig.offenderRect.bottom - 8),
+                sig.offenderRect.right,
+                sig.offenderRect.bottom,
+              );
+      } else if (sig.direction === 'right') {
+        highlightRect = makeBoxRect(
+          sig.containerRect.right,
+          sig.offenderRect.top,
+          Math.max(sig.containerRect.right + 4, sig.offenderRect.right),
+          sig.offenderRect.bottom,
+        );
+      } else if (sig.direction === 'bottom') {
+        highlightRect = makeBoxRect(
+          sig.offenderRect.left,
+          sig.containerRect.bottom,
+          sig.offenderRect.right,
+          Math.max(sig.containerRect.bottom + 4, sig.offenderRect.bottom),
+        );
+      } else if (sig.direction === 'left') {
+        highlightRect = makeBoxRect(
+          Math.min(sig.offenderRect.left, sig.containerRect.left - 4),
+          sig.offenderRect.top,
+          sig.containerRect.left,
+          sig.offenderRect.bottom,
+        );
+      } else {
+        highlightRect = makeBoxRect(
+          sig.offenderRect.left,
+          Math.min(sig.offenderRect.top, sig.containerRect.top - 4),
+          sig.offenderRect.right,
+          sig.containerRect.top,
+        );
+      }
+
+      const containerAtom = makeSyntheticAtom(
+        `ov-container-${findings.length}`,
+        'container',
+        sig.containerLabel,
+        sig.containerSelector,
+        sig.containerRect,
+      );
+      const offenderAtom = makeSyntheticAtom(
+        `ov-offender-${findings.length}`,
+        sig.kind === 'row-protrusion' ? 'tr' : 'text',
+        sig.offenderLabel,
+        sig.offenderSelector,
+        sig.offenderRect,
+      );
+
+      let message: string;
+      if (sig.kind === 'text-protrusion') {
+        message = pickLang(
+          lang,
+          `文字伸出容器外：${sig.offenderLabel} 超出 ${sig.containerLabel} ${dirZh} ${over}${unit}（建议换行 break-words 或加宽容器）`,
+          `Text protrudes outside container: ${sig.offenderLabel} extends ${over}${unit} past ${sig.containerLabel} (${sig.direction}; consider word wrapping or widening container)`,
+        );
+      } else if (sig.kind === 'row-protrusion') {
+        message = pickLang(
+          lang,
+          `表格/列表行伸出容器外：${sig.offenderLabel} 超出 ${sig.containerLabel} ${dirZh} ${over}${unit}`,
+          `Table/list row protrudes outside container: ${sig.offenderLabel} extends ${over}${unit} past ${sig.containerLabel} (${sig.direction})`,
+        );
+      } else {
+        message = pickLang(
+          lang,
+          `容器内容被静默硬裁切（无省略号/滚动）：${sig.offenderLabel} 在 ${sig.containerLabel} ${dirZh}被裁掉 ${over}${unit}（建议设置 text-overflow: ellipsis、换行或 overflow: auto）`,
+          `Content silently clipped without ellipsis or scroll: ${sig.offenderLabel} is clipped by ${over}${unit} on ${sig.direction} inside ${sig.containerLabel}`,
+        );
+      }
+
+      push({
+        rule: 'content-clipped-or-overflow',
+        axis: 'spacing',
+        severity: sig.kind === 'silent-clip' && over < 12 ? 'warn' : 'error',
+        subject: offenderAtom,
+        anchor: containerAtom,
+        deltaPx: over,
+        crossRegion: false,
+        message,
+        spacingMetrics: {
+          kind: 'overflow',
+          direction: sig.direction,
+          measuredPx: over,
+          expectedPx: 0,
+          highlightRect,
+          secondaryRect: sig.containerRect,
+          unit,
+        },
+      });
+    }
+  }
+
   return {
     findings,
     analysisTimeMs: round2(performance.now() - start),
