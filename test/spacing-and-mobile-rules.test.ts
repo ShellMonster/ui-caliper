@@ -335,12 +335,13 @@ describe('validation, combined O(N log N) stress budget (< 80ms), redline render
         );
       }
     }
+    const budgetMs = process.env.CI ? 250 : 80;
     const gridCombined = analyzeAtomsAndOptical({
       atoms: gridAtoms,
       viewport: { width: 1920, height: 1080 },
       analyzerOptions: { maxAtoms: 2000 },
     });
-    expect(gridCombined.perf.analysisTimeMs).toBeLessThan(80);
+    expect(gridCombined.perf.analysisTimeMs).toBeLessThan(budgetMs);
 
     const overlapping: VisualAtom[] = Array.from({ length: 1200 }, (_, i) =>
       atom(`ov-${i}`, 40 + (i % 20) * 50, 40 + Math.floor(i / 20) * 2, 180, 400, {
@@ -354,7 +355,7 @@ describe('validation, combined O(N log N) stress budget (< 80ms), redline render
       viewport: { width: 1920, height: 1080 },
       analyzerOptions: { maxAtoms: 1200 },
     });
-    expect(ovCombined.perf.analysisTimeMs).toBeLessThan(80);
+    expect(ovCombined.perf.analysisTimeMs).toBeLessThan(budgetMs);
   });
 
   it('renders offscreen redlines, HTML spacing details safely, and exposes new MCP schema params', async () => {

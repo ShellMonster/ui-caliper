@@ -1,6 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
-import type { PageScanResult } from '../core/types.js';
+import { normalizeReportLang } from '../core/i18n.js';
+import type { PageScanResult, ReportLang } from '../core/types.js';
+
+export interface HtmlReportOptions {
+  readonly lang?: ReportLang;
+}
 
 function escapeHtml(raw: unknown): string {
   return String(raw ?? '')
@@ -46,7 +51,12 @@ function safeLayerClass(kind: unknown): 'layer-base' | 'layer-overlay' {
   return kind === 'base' ? 'layer-base' : 'layer-overlay';
 }
 
-export function buildHtmlReport(results: readonly PageScanResult[]): string {
+export function buildHtmlReport(
+  results: readonly PageScanResult[],
+  options: HtmlReportOptions = {},
+): string {
+  const lang: ReportLang = normalizeReportLang(options.lang);
+  const en = lang === 'en';
   const totalFindings = results.reduce((sum, r) => sum + r.analysis.metrics.findingCount, 0);
   const totalCrops = results.reduce((sum, r) => sum + (r.crops?.length ?? 0), 0);
   const avgScore =
@@ -64,13 +74,17 @@ export function buildHtmlReport(results: readonly PageScanResult[]): string {
       const unit = safeUnitLabel(res.unit);
       const platformBadge = safePlatformLabel(res.platform);
       const errorBanner = res.error
-        ? `<div class="err-box">扫描异常：${escapeHtml(res.error)}</div>`
+        ? `<div class="err-box">${en ? 'Scan Error: ' : '扫描异常：'}${escapeHtml(res.error)}</div>`
         : '';
 
       const cropsHtml =
         res.crops && res.crops.length > 0
           ? `<div class="crop-section">
-              <div class="section-label">问题局部红线特写（并列对比，共 ${res.crops.length} 处，蓝框=参考基准/胶囊外框，红框=偏离元素/文字墨迹，点击可放大）</div>
+              <div class="section-label">${
+                en
+                  ? `Redline Issue Close-Ups (Side-by-Side, ${res.crops.length} crops · Blue = reference/pill bounds, Red = off-rail/glyph ink · Click to zoom)`
+                  : `问题局部红线特写（并列对比，共 ${res.crops.length} 处，蓝框=参考基准/胶囊外框，红框=偏离元素/文字墨迹，点击可放大）`
+              }</div>
               <div class="crop-grid">
                 ${res.crops
                   .map((crop) => {
@@ -99,16 +113,20 @@ export function buildHtmlReport(results: readonly PageScanResult[]): string {
 
       const findingsHtml =
         res.analysis.findings.length === 0 && !res.error
-          ? `<div class="ok-box">未检出脱轨、间距边距异常、图文光学偏位、碰撞溢出或移动端规范问题（主线覆盖率 ${Math.round(m.railCoverageRatio * 100)}%，对齐边 ${m.alignedEdgeCount}，独立新线 ${m.newRailEdgeCount}）</div>`
+          ? `<div class="ok-box">${
+              en
+                ? `No alignment, spacing, optical centering, contrast, collision, overflow, or mobile guideline findings detected (Rail coverage ${Math.round(m.railCoverageRatio * 100)}%, aligned edges ${m.alignedEdgeCount}, standalone edges ${m.newRailEdgeCount})`
+                : `未检出脱轨、间距边距异常、图文光学偏位、碰撞溢出或移动端规范问题（主线覆盖率 ${Math.round(m.railCoverageRatio * 100)}%，对齐边 ${m.alignedEdgeCount}，独立新线 ${m.newRailEdgeCount}）`
+            }</div>`
           : res.analysis.findings.length > 0
             ? `<table>
               <thead>
                 <tr>
                   <th>ID</th>
-                  <th>规则</th>
-                  <th>偏差</th>
-                  <th>跨区域</th>
-                  <th>元素与诊断说明</th>
+                  <th>${en ? 'Rule' : '规则'}</th>
+                  <th>${en ? 'Delta' : '偏差'}</th>
+                  <th>${en ? 'Cross-Region' : '跨区域'}</th>
+                  <th>${en ? 'Element & Diagnosis' : '元素与诊断说明'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -124,18 +142,26 @@ export function buildHtmlReport(results: readonly PageScanResult[]): string {
                       om && om.iconRect
                         ? ` | icon-gap ${om.iconTextGap ?? 0}${fUnit}, icon-ΔY ${om.iconTextMidYDelta ?? 0}${fUnit}`
                         : '';
+                    const contrastPart =
+                      om && typeof om.contrastRatio === 'number'
+                        ? ` | contrast ${om.contrastRatio}:1`
+                        : '';
                     const opticalNote = om
-                      ? `<div class="sub mono">optical: 上留白 ${om.topGap}${fUnit} / 下留白 ${om.bottomGap}${fUnit} | 左留白 ${om.leftGap}${fUnit} / 右留白 ${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart} (墨迹 ${om.inkRect.width}×${om.inkRect.height}${fUnit} / 容器 ${om.pillRect.width}×${om.pillRect.height}${fUnit})</div>`
+                      ? `<div class="sub mono">${
+                          en
+                            ? `optical: T:${om.topGap}${fUnit} / B:${om.bottomGap}${fUnit} | L:${om.leftGap}${fUnit} / R:${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart} (ink ${om.inkRect.width}×${om.inkRect.height}${fUnit} / box ${om.pillRect.width}×${om.pillRect.height}${fUnit})`
+                            : `optical: 上留白 ${om.topGap}${fUnit} / 下留白 ${om.bottomGap}${fUnit} | 左留白 ${om.leftGap}${fUnit} / 右留白 ${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart} (墨迹 ${om.inkRect.width}×${om.inkRect.height}${fUnit} / 容器 ${om.pillRect.width}×${om.pillRect.height}${fUnit})`
+                        }</div>`
                       : '';
                     const sm = f.spacingMetrics;
                     const spacingNote = sm
-                      ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? ` 实测 ${sm.measuredPx}${fUnit}` : ''}${typeof sm.expectedPx === 'number' ? ` / 基准 ${sm.expectedPx}${fUnit}` : ''}</div>`
+                      ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${fUnit}` : ` 实测 ${sm.measuredPx}${fUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${fUnit}` : ` / 基准 ${sm.expectedPx}${fUnit}`) : ''}</div>`
                       : '';
                     return `<tr>
                       <td class="mono">${escapeHtml(f.id)}</td>
                       <td><span class="tag ${safeSeverityClass(f.severity)}">${escapeHtml(f.rule)}</span></td>
                       <td class="mono">${f.deltaPx > 0 ? `+${f.deltaPx}` : f.deltaPx}${fUnit}</td>
-                      <td>${f.crossRegion ? '是' : '否'}</td>
+                      <td>${f.crossRegion ? (en ? 'Yes' : '是') : (en ? 'No' : '否')}</td>
                       <td>
                         <div>${escapeHtml(f.message)}</div>
                         ${opticalNote}
@@ -151,15 +177,16 @@ export function buildHtmlReport(results: readonly PageScanResult[]): string {
 
       const imgHtml = res.screenshotPath
         ? `<details class="full-shot" ${res.crops && res.crops.length > 0 ? '' : 'open'}>
-            <summary>整页蓝/红全局网格透视全览图</summary>
+            <summary>${en ? 'Full-Page Global Rail Overlay (Click to expand)' : '整页蓝/红全局网格透视全览图'}</summary>
             <div class="shot-wrap">
               <img src="screenshots/${escapeHtml(basename(res.screenshotPath))}" alt="grid overlay ${idx + 1}" loading="lazy" />
             </div>
           </details>`
         : '';
 
+      const layerLabelText = en && res.layer?.label === '主页面' ? 'Base Page' : res.layer?.label;
       const layerBadge = res.layer
-        ? `<span class="layer-badge ${safeLayerClass(res.layer.kind)}">Layer ${Number.isFinite(res.layer.index) ? Math.max(0, Math.floor(res.layer.index)) : 0} · ${escapeHtml(safeLayerKindLabel(res.layer.kind))} · ${escapeHtml(res.layer.label)}</span>`
+        ? `<span class="layer-badge ${safeLayerClass(res.layer.kind)}">Layer ${Number.isFinite(res.layer.index) ? Math.max(0, Math.floor(res.layer.index)) : 0} · ${escapeHtml(safeLayerKindLabel(res.layer.kind))} · ${escapeHtml(layerLabelText)}</span>`
         : '';
 
       return `<section class="card">
@@ -188,11 +215,11 @@ export function buildHtmlReport(results: readonly PageScanResult[]): string {
     .join('\n');
 
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${en ? 'en' : 'zh-CN'}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>UI Caliper · 跨端几何导轨与像素光学测量报告</title>
+  <title>${en ? 'UI Caliper · Cross-Platform Pixel-Rail &amp; Optical Layout Report' : 'UI Caliper · 跨端几何导轨与像素光学测量报告'}</title>
   <style>
     :root { color-scheme: light dark; --bg: #f8fafc; --panel: #ffffff; --subpanel: #f1f5f9; --text: #0f172a; --muted: #64748b; --border: #e2e8f0; }
     @media (prefers-color-scheme: dark) {
@@ -244,15 +271,19 @@ export function buildHtmlReport(results: readonly PageScanResult[]): string {
 <body>
   <div class="wrap">
     <header>
-      <h1>UI Caliper · 跨端几何导轨与像素光学布局测量报告</h1>
-      <div class="sub">扫描视图数：${results.length} · 平均网格得分：${avgScore}/100 · 总检出问题：${totalFindings} · 局部红线特写：${totalCrops} 张</div>
+      <h1>${en ? 'UI Caliper · Cross-Platform Pixel-Rail &amp; Optical Layout Report' : 'UI Caliper · 跨端几何导轨与像素光学布局测量报告'}</h1>
+      <div class="sub">${
+        en
+          ? `Scanned Views: ${results.length} · Avg Grid Score: ${avgScore}/100 · Total Findings: ${totalFindings} · Redline Close-Ups: ${totalCrops}`
+          : `扫描视图数：${results.length} · 平均网格得分：${avgScore}/100 · 总检出问题：${totalFindings} · 局部红线特写：${totalCrops} 张`
+      }</div>
     </header>
     ${sections}
   </div>
   <dialog id="zoom-dialog">
     <div class="zoom-head">
       <strong id="zoom-title"></strong>
-      <button type="button" class="zoom-close" id="zoom-close">关闭 (Esc)</button>
+      <button type="button" class="zoom-close" id="zoom-close">${en ? 'Close (Esc)' : '关闭 (Esc)'}</button>
     </div>
     <img id="zoom-img" alt="zoomed crop" />
   </dialog>
@@ -287,6 +318,7 @@ export interface WriteReportResult {
 export async function writeScanReportFiles(
   results: readonly PageScanResult[],
   outDir: string,
+  options: HtmlReportOptions = {},
 ): Promise<WriteReportResult> {
   const absOut = resolve(outDir);
   const errors: string[] = [];
@@ -310,7 +342,7 @@ export async function writeScanReportFiles(
 
   const htmlTarget = resolve(absOut, 'report.html');
   try {
-    await writeFile(htmlTarget, buildHtmlReport(results), 'utf8');
+    await writeFile(htmlTarget, buildHtmlReport(results, options), 'utf8');
     reportHtmlPath = htmlTarget;
   } catch (err) {
     errors.push(`write report.html: ${err instanceof Error ? err.message : String(err)}`);

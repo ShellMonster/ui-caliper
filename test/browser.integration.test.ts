@@ -769,4 +769,110 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       await new Promise<void>((r) => nestedInitialServer.close(() => r()));
     }
   }, 30_000);
+
+  it('detects P0-P3 rules end-to-end in Chromium (block-gap-collapsed, unexpected wrap, page overflow, stretched image, focus-ring-clipped, low contrast, and English report)', async () => {
+    const svgSquare = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="#2563eb"/></svg>')}`;
+    const p0p3Html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>P0-P3 Integration Fixture</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 40px; font-family: Arial, sans-serif; background: #f1f5f9; color: #0f172a; }
+  .top-block {
+    background: #fff; border: 1px solid #cbd5e1; border-radius: 10px;
+    padding: 14px 20px; width: 900px; height: 64px;
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 0; /* BUG: 0px collapsed gap directly onto card below! */
+  }
+  .below-block {
+    background: #fff; border: 1px solid #cbd5e1; border-radius: 10px;
+    padding: 18px 20px; width: 900px; margin-bottom: 24px;
+  }
+  .row { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+  .wrap-btn {
+    width: 66px; height: 42px; padding: 4px 8px;
+    background: #2563eb; color: #fff; border: none; border-radius: 8px;
+    font-size: 13px; line-height: 1.2;
+  }
+  .low-contrast-pill {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 32px; padding: 0 14px; border-radius: 999px;
+    background: #f1f5f9; color: #bcc6d4; font-size: 13px;
+  }
+  .clip-wrap {
+    display: inline-flex; overflow: hidden; padding: 0; border-radius: 6px;
+  }
+  .clip-btn {
+    height: 34px; padding: 0 14px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a;
+  }
+  .stretched-img { width: 180px; height: 60px; display: block; }
+  .overflow-bar { width: 1420px; height: 24px; background: #e2e8f0; margin-top: 16px; }
+</style>
+</head>
+<body>
+  <main>
+    <section class="top-block" data-slot="card">
+      <h2>Top Header Block</h2>
+      <button type="button" class="clip-btn">Action</button>
+    </section>
+    <section class="below-block" data-slot="card">
+      <h3>Main Content Block</h3>
+      <div class="row">
+        <button type="button" class="wrap-btn">Save Profile</button>
+        <span class="low-contrast-pill">Low Contrast</span>
+        <div class="clip-wrap"><button type="button" class="clip-btn">Clipped Focus</button></div>
+        <img class="stretched-img" src="${svgSquare}" alt="Stretched Avatar" />
+      </div>
+    </section>
+    <div class="overflow-bar">Overflow Banner</div>
+  </main>
+</body>
+</html>`;
+
+    const p0p3Server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(p0p3Html);
+    });
+    await new Promise<void>((r) => p0p3Server.listen(0, '127.0.0.1', () => r()));
+    const addr = p0p3Server.address();
+    if (!addr || typeof addr === 'string') throw new Error('failed to bind p0-p3 server');
+    const url = `http://127.0.0.1:${addr.port}/`;
+    const tmpOut = await mkdtemp(resolve(tmpdir(), 'caliper-p0p3-en-'));
+
+    try {
+      const { results, reportHtmlPath } = await scanUrls({
+        urls: [url],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        outDir: tmpOut,
+        lang: 'en',
+        captureScreenshots: 'never',
+        checkPillOptical: true,
+        waitAfterLoadMs: 30,
+      });
+
+      const findings = results[0].analysis.findings;
+      const rules = new Set(findings.map((f) => f.rule));
+      expect(rules.has('block-gap-collapsed')).toBe(true);
+      expect(rules.has('control-unexpected-wrap')).toBe(true);
+      expect(rules.has('horizontal-page-overflow')).toBe(true);
+      expect(rules.has('image-aspect-distortion')).toBe(true);
+      expect(rules.has('focus-ring-clipped')).toBe(true);
+      expect(rules.has('low-contrast-text')).toBe(true);
+
+      // Verify English diagnostic messages & HTML report
+      for (const f of findings) {
+        expect(/[\u4e00-\u9fff]/.test(f.message)).toBe(false);
+      }
+      expect(reportHtmlPath).toBeTruthy();
+      const html = readFileSync(reportHtmlPath!, 'utf8');
+      expect(html).toContain('<html lang="en">');
+      expect(html).toContain('Cross-Platform Pixel-Rail');
+      expect(html).not.toContain('扫描视图数');
+    } finally {
+      await new Promise<void>((r) => p0p3Server.close(() => r()));
+      await rm(tmpOut, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

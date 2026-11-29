@@ -11,6 +11,9 @@ export {
 } from './core/rails.js';
 export { analyzeSpacingAndGeometry } from './core/spacing-rules.js';
 export type { SpacingAnalysisResult, SpacingRuleOptions } from './core/spacing-rules.js';
+export { analyzeDomLayoutRules } from './core/dom-rules.js';
+export type { DomRuleAnalysisResult, DomRuleOptions } from './core/dom-rules.js';
+export { normalizeReportLang } from './core/i18n.js';
 export {
   analyzeLayerAnchorRules,
   validateBoxRect,
@@ -58,7 +61,7 @@ export type {
 // Report Generators
 // ---------------------------------------------------------------------------
 export { buildHtmlReport, writeScanReportFiles } from './report/html-report.js';
-export type { WriteReportResult } from './report/html-report.js';
+export type { HtmlReportOptions, WriteReportResult } from './report/html-report.js';
 
 // ---------------------------------------------------------------------------
 // Platform Adapters (Web / Browser, Native Android, Native iOS)

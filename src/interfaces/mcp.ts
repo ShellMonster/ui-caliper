@@ -166,6 +166,11 @@ const MCP_TOOLS = [
           type: 'number',
           description: 'Extra settle delay in ms after networkidle (default 250).',
         },
+        lang: {
+          type: 'string',
+          enum: ['zh', 'en'],
+          description: 'Report & diagnostic message language: "zh" (default) or "en".',
+        },
       },
       required: ['urls'],
     },
@@ -234,6 +239,11 @@ const MCP_TOOLS = [
         safeAreaBottom: {
           type: 'number',
           description: 'Optional bottom safe-area inset override in pt/dp (0..200).',
+        },
+        lang: {
+          type: 'string',
+          enum: ['zh', 'en'],
+          description: 'Report & diagnostic message language: "zh" (default) or "en".',
         },
       },
       required: ['platform'],
@@ -325,8 +335,18 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
           }
           maxLayersPerPage = args.maxLayersPerPage;
         }
+        const langArg =
+          args.lang === 'zh' || args.lang === 'en'
+            ? args.lang
+            : args.lang !== undefined
+              ? (() => {
+                  throw new RangeError(`lang must be "zh" or "en", got ${String(args.lang)}`);
+                })()
+              : undefined;
         const analyzerOptions: AnalyzerOptions | undefined =
-          args.gridStep !== undefined ? { gridStepPx: args.gridStep as number } : undefined;
+          args.gridStep !== undefined || langArg !== undefined
+            ? { gridStepPx: args.gridStep as number | undefined, lang: langArg }
+            : undefined;
 
         const { results, reportJsonPath, reportHtmlPath } = await scanUrls({
           urls,
@@ -335,6 +355,7 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
           captureScreenshots: outDir ? 'on-finding' : 'never',
           captureCrops: Boolean(outDir) && captureCrops,
           analyzerOptions,
+          lang: langArg,
           checkPillOptical,
           exploreLayers,
           maxLayersPerPage,
@@ -398,14 +419,24 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
             ? args.iosDriver
             : 'auto';
 
+        const langArg =
+          args.lang === 'zh' || args.lang === 'en'
+            ? args.lang
+            : args.lang !== undefined
+              ? (() => {
+                  throw new RangeError(`lang must be "zh" or "en", got ${String(args.lang)}`);
+                })()
+              : undefined;
         const mobileAnalyzerOptions: AnalyzerOptions | undefined =
           args.gridStep !== undefined ||
           args.minTouchTarget !== undefined ||
           args.safeAreaTop !== undefined ||
-          args.safeAreaBottom !== undefined
+          args.safeAreaBottom !== undefined ||
+          langArg !== undefined
             ? {
                 gridStepPx: args.gridStep as number | undefined,
                 minTouchTargetPx: args.minTouchTarget as number | undefined,
+                lang: langArg,
                 safeAreaInsets:
                   args.safeAreaTop !== undefined || args.safeAreaBottom !== undefined
                     ? {
@@ -429,6 +460,7 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
           captureScreenshots: outDir ? 'on-finding' : 'never',
           captureCrops: Boolean(outDir),
           analyzerOptions: mobileAnalyzerOptions,
+          lang: langArg,
           checkPillOptical,
         });
 

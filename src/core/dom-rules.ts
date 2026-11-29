@@ -1,0 +1,335 @@
+import { normalizeReportLang, pickLang } from './i18n.js';
+import { validateViewportDimensions } from './rails.js';
+import type {
+  BoxRect,
+  CoordUnit,
+  LayoutFinding,
+  PageDomMeta,
+  ReportLang,
+  VisualAtom,
+} from './types.js';
+
+export interface DomRuleOptions {
+  readonly unit?: CoordUnit;
+  readonly lang?: ReportLang;
+}
+
+export interface DomRuleAnalysisResult {
+  readonly findings: readonly LayoutFinding[];
+  readonly analysisTimeMs: number;
+}
+
+const MAX_DOM_FINDINGS = 80;
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function makeBoxRect(left: number, top: number, right: number, bottom: number): BoxRect {
+  const l = round2(left);
+  const t = round2(top);
+  const r = round2(Math.max(left, right));
+  const b = round2(Math.max(top, bottom));
+  const w = round2(r - l);
+  const h = round2(b - t);
+  return {
+    left: l,
+    top: t,
+    right: r,
+    bottom: b,
+    width: w,
+    height: h,
+    midX: round2(l + w / 2),
+    midY: round2(t + h / 2),
+  };
+}
+
+function makeSyntheticAtom(
+  id: string,
+  tag: string,
+  label: string,
+  selector: string,
+  rect: BoxRect,
+): VisualAtom {
+  return {
+    id,
+    kind: 'control',
+    tag,
+    label,
+    selector,
+    regionId: 'dom-meta',
+    ancestorAtomIds: [],
+    rect,
+  };
+}
+
+/**
+ * Pure platform-agnostic evaluation of DOM-extracted layout integrity signals:
+ *  - `control-unexpected-wrap`
+ *  - `horizontal-page-overflow`
+ *  - `table-header-cell-misalign`
+ *  - `image-aspect-distortion`
+ *  - `focus-ring-clipped`
+ */
+export function analyzeDomLayoutRules(
+  atoms: readonly VisualAtom[],
+  viewport: { readonly width: number; readonly height: number },
+  pageMeta?: PageDomMeta,
+  options: DomRuleOptions = {},
+): DomRuleAnalysisResult {
+  validateViewportDimensions(viewport);
+  const start = performance.now();
+  const unit: CoordUnit = options.unit ?? 'px';
+  const lang: ReportLang = normalizeReportLang(options.lang);
+
+  const findings: LayoutFinding[] = [];
+  const push = (finding: Omit<LayoutFinding, 'id'>) => {
+    if (findings.length >= MAX_DOM_FINDINGS) return;
+    findings.push({ id: `DM-${findings.length + 1}`, ...finding });
+  };
+
+  // 1. `control-unexpected-wrap`: short single-line controls/pills unexpectedly wrapped to 2+ lines
+  for (const atom of atoms) {
+    if (findings.length >= MAX_DOM_FINDINGS) break;
+    if (atom.kind !== 'control') continue;
+    if (
+      atom.wrappedLineCount !== undefined &&
+      Number.isFinite(atom.wrappedLineCount) &&
+      atom.wrappedLineCount > 1 &&
+      (atom.text?.length ?? 0) <= 32
+    ) {
+      const lines = Math.round(atom.wrappedLineCount);
+      push({
+        rule: 'control-unexpected-wrap',
+        axis: 'size',
+        severity: 'error',
+        subject: atom,
+        anchor: atom,
+        deltaPx: lines - 1,
+        crossRegion: false,
+        message: pickLang(
+          lang,
+          `单行控件文字意外折行：${atom.label} 被折成了 ${lines} 行（建议加宽容器或设置 white-space: nowrap）`,
+          `Unexpected text wrap in control: ${atom.label} wrapped onto ${lines} lines (consider widening or white-space: nowrap)`,
+        ),
+        spacingMetrics: {
+          kind: 'wrap',
+          measuredPx: lines,
+          expectedPx: 1,
+          highlightRect: atom.rect,
+          unit,
+        },
+      });
+    }
+
+    // 5. `focus-ring-clipped`: interactive control flush (<= 2px) against an overflow:hidden/clip ancestor
+    if (
+      (atom.subKind === 'button' || atom.subKind === 'field') &&
+      atom.clippedFocusEdge
+    ) {
+      const edge = atom.clippedFocusEdge;
+      const edgeZh =
+        edge === 'top' ? '顶部' : edge === 'bottom' ? '底部' : edge === 'left' ? '左侧' : '右侧';
+      const anchor = atom.clippedFocusContainerRect
+        ? makeSyntheticAtom(
+            `${atom.id}-clip-anc`,
+            'container',
+            'overflow:hidden container',
+            `${atom.selector}:parent`,
+            atom.clippedFocusContainerRect,
+          )
+        : atom;
+      push({
+        rule: 'focus-ring-clipped',
+        axis: 'spacing',
+        severity: 'warn',
+        subject: atom,
+        anchor,
+        deltaPx: 2,
+        crossRegion: false,
+        message: pickLang(
+          lang,
+          `焦点环可能被裁切：${atom.label} ${edgeZh}紧贴 overflow:hidden 容器边界，获得焦点时外发光/focus-ring 会被切掉`,
+          `Focus ring likely clipped: ${atom.label} sits flush against an overflow:hidden ancestor on its ${edge} edge`,
+        ),
+        spacingMetrics: {
+          kind: 'focus-clip',
+          direction: edge,
+          measuredPx: 0,
+          expectedPx: 3,
+          highlightRect: atom.rect,
+          secondaryRect: atom.clippedFocusContainerRect,
+          unit,
+        },
+      });
+    }
+  }
+
+  // 2. `horizontal-page-overflow`: page scrollWidth exceeds viewport width
+  if (
+    pageMeta?.horizontalOverflowPx !== undefined &&
+    Number.isFinite(pageMeta.horizontalOverflowPx) &&
+    pageMeta.horizontalOverflowPx > 1.5
+  ) {
+    const over = round2(pageMeta.horizontalOverflowPx);
+    const edgeBand = makeBoxRect(
+      Math.max(0, viewport.width - 12),
+      0,
+      viewport.width,
+      Math.min(viewport.height, 240),
+    );
+    const offenderRect = pageMeta.horizontalOverflowRect ?? edgeBand;
+    const subject = makeSyntheticAtom(
+      'page-overflow-subject',
+      'document',
+      pageMeta.horizontalOverflowLabel ?? 'document',
+      pageMeta.horizontalOverflowSelector ?? 'html',
+      offenderRect,
+    );
+    const vpAtom = makeSyntheticAtom(
+      'page-overflow-viewport',
+      'viewport',
+      `viewport (${viewport.width}×${viewport.height}${unit})`,
+      'viewport',
+      makeBoxRect(0, 0, viewport.width, viewport.height),
+    );
+    push({
+      rule: 'horizontal-page-overflow',
+      axis: 'spacing',
+      severity: 'error',
+      subject,
+      anchor: vpAtom,
+      deltaPx: over,
+      crossRegion: false,
+      message: pickLang(
+        lang,
+        `页面发生意外横向溢出滚动：scrollWidth 超出视口宽度 ${over}${unit}${pageMeta.horizontalOverflowLabel ? `（最远越界元素: ${pageMeta.horizontalOverflowLabel}）` : ''}`,
+        `Horizontal page overflow detected: scrollWidth exceeds viewport by ${over}${unit}${pageMeta.horizontalOverflowLabel ? ` (furthest offender: ${pageMeta.horizontalOverflowLabel})` : ''}`,
+      ),
+      spacingMetrics: {
+        kind: 'overflow',
+        direction: 'right',
+        measuredPx: over,
+        expectedPx: 0,
+        highlightRect: offenderRect,
+        unit,
+      },
+    });
+  }
+
+  // 3. `table-header-cell-misalign`: table <th> column edge diverges from first visible <td>
+  if (pageMeta?.tableColumnDrifts && pageMeta.tableColumnDrifts.length > 0) {
+    for (const drift of pageMeta.tableColumnDrifts) {
+      if (findings.length >= MAX_DOM_FINDINGS) break;
+      const absL = Math.abs(drift.leftDeltaPx);
+      const absR = Math.abs(drift.rightDeltaPx);
+      const maxDelta = Math.max(absL, absR);
+      if (!Number.isFinite(maxDelta) || maxDelta < 2) continue;
+
+      const signed = absL >= absR ? round2(drift.leftDeltaPx) : round2(drift.rightDeltaPx);
+      const edgeName = absL >= absR ? 'left' : 'right';
+      const headerAtom = makeSyntheticAtom(
+        `tbl-th-${drift.columnIndex}-${findings.length}`,
+        'th',
+        `th "${drift.headerLabel}"`,
+        `${drift.tableSelector} th:nth-child(${drift.columnIndex + 1})`,
+        drift.headerRect,
+      );
+      const cellAtom = makeSyntheticAtom(
+        `tbl-td-${drift.columnIndex}-${findings.length}`,
+        'td',
+        `td col#${drift.columnIndex + 1}`,
+        `${drift.tableSelector} td:nth-child(${drift.columnIndex + 1})`,
+        drift.cellRect,
+      );
+      push({
+        rule: 'table-header-cell-misalign',
+        axis: 'x',
+        severity: maxDelta >= 4 ? 'error' : 'warn',
+        subject: cellAtom,
+        anchor: headerAtom,
+        deltaPx: signed,
+        crossRegion: false,
+        message: pickLang(
+          lang,
+          `表格列头与数据格错位：${drift.tableLabel} 第 ${drift.columnIndex + 1} 列 ("${drift.headerLabel}") ${edgeName === 'left' ? '左' : '右'}边缘偏差 ${signed > 0 ? `+${signed}` : signed}${unit}`,
+          `Table header/cell misalignment: ${drift.tableLabel} col #${drift.columnIndex + 1} ("${drift.headerLabel}") ${edgeName} edge drifts ${signed > 0 ? `+${signed}` : signed}${unit}`,
+        ),
+        spacingMetrics: {
+          kind: 'gap',
+          direction: 'horizontal',
+          measuredPx: round2(maxDelta),
+          expectedPx: 0,
+          highlightRect: drift.cellRect,
+          secondaryRect: drift.headerRect,
+          unit,
+        },
+      });
+    }
+  }
+
+  // 4. `image-aspect-distortion`: broken images or distorted natural-vs-rendered aspect ratios
+  if (pageMeta?.distortedImages && pageMeta.distortedImages.length > 0) {
+    for (const img of pageMeta.distortedImages) {
+      if (findings.length >= MAX_DOM_FINDINGS) break;
+      const imgAtom = makeSyntheticAtom(
+        `img-distort-${findings.length}`,
+        'img',
+        img.label,
+        img.selector,
+        img.rect,
+      );
+      if (img.broken) {
+        push({
+          rule: 'image-aspect-distortion',
+          axis: 'optical',
+          severity: 'error',
+          subject: imgAtom,
+          anchor: imgAtom,
+          deltaPx: 0,
+          crossRegion: false,
+          message: pickLang(
+            lang,
+            `图片加载失败或裂图：${img.label} 原始尺寸为 0×0（渲染区域 ${round2(img.renderedWidth)}×${round2(img.renderedHeight)}${unit}）`,
+            `Broken image detected: ${img.label} has natural size 0×0 (rendered box ${round2(img.renderedWidth)}×${round2(img.renderedHeight)}${unit})`,
+          ),
+          spacingMetrics: {
+            kind: 'media',
+            measuredPx: 0,
+            expectedPx: 1,
+            highlightRect: img.rect,
+            unit,
+          },
+        });
+      } else if (Number.isFinite(img.aspectRatioFactor) && img.aspectRatioFactor >= 1.18) {
+        const factor = round2(img.aspectRatioFactor);
+        push({
+          rule: 'image-aspect-distortion',
+          axis: 'optical',
+          severity: factor >= 1.35 ? 'error' : 'warn',
+          subject: imgAtom,
+          anchor: imgAtom,
+          deltaPx: round2((factor - 1) * 100),
+          crossRegion: false,
+          message: pickLang(
+            lang,
+            `图片比例拉伸变形：${img.label} 原图 ${img.naturalWidth}×${img.naturalHeight}，渲染 ${round2(img.renderedWidth)}×${round2(img.renderedHeight)}${unit}（宽高比失真 ${factor}×，建议设置 object-fit: cover/contain）`,
+            `Distorted image aspect ratio: ${img.label} natural ${img.naturalWidth}×${img.naturalHeight} rendered at ${round2(img.renderedWidth)}×${round2(img.renderedHeight)}${unit} (${factor}× distortion; consider object-fit: cover/contain)`,
+          ),
+          spacingMetrics: {
+            kind: 'media',
+            measuredPx: factor,
+            expectedPx: 1,
+            highlightRect: img.rect,
+            unit,
+          },
+        });
+      }
+    }
+  }
+
+  return {
+    findings,
+    analysisTimeMs: round2(performance.now() - start),
+  };
+}

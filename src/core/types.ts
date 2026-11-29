@@ -1,5 +1,7 @@
 export type PlatformKind = 'web' | 'ios' | 'android';
 
+export type ReportLang = 'zh' | 'en';
+
 export type CoordUnit = 'px' | 'pt' | 'dp';
 
 export type LayerKind =
@@ -67,7 +69,7 @@ export interface PopoverLayerRuleOptions {
 export interface VisualAtom {
   readonly id: string;
   readonly kind: AtomKind;
-  readonly subKind?: 'button' | 'field' | 'segmented' | 'pill' | 'card' | 'heading' | 'table';
+  readonly subKind?: 'button' | 'field' | 'segmented' | 'pill' | 'card' | 'heading' | 'table' | 'label';
   readonly tag: string;
   readonly label: string;
   /** Raw visible text content (without tag prefix), used for optical descender-aware pill checks. */
@@ -81,7 +83,63 @@ export interface VisualAtom {
   readonly inNavContainer?: boolean;
   /** True when the extractor recognized a rounded pill / chip / badge / capsule container. */
   readonly isPillCandidate?: boolean;
+  /** True when a card/section has distinct visual chrome (border, elevation shadow, rounded corners, or distinct fill). */
+  readonly hasDistinctSurface?: boolean;
+  /** Maximum corner radius (logical units) detected on this element, used to distinguish standalone cards from flush dividers. */
+  readonly borderRadiusPx?: number;
+  /** True when a card/block is intentionally flush-joined (e.g., accordion item / list group sharing 1px divider with squared adjoining edges). */
+  readonly isFlushJoined?: boolean;
+  /** Number of rendered text lines measured inside a single-line control (Web Range.getClientRects). > 1 indicates unexpected wrap. */
+  readonly wrappedLineCount?: number;
+  /** Computed font size in logical units (used for WCAG large-text contrast thresholds). */
+  readonly fontSizePx?: number;
+  /** Computed numeric font weight (e.g., 400, 600, 700). */
+  readonly fontWeight?: number;
+  /** Edge on which an interactive control sits <= 2px from an overflow:hidden/clip ancestor, clipping outward focus rings. */
+  readonly clippedFocusEdge?: 'top' | 'bottom' | 'left' | 'right';
+  /** Rect of the clipping ancestor when `clippedFocusEdge` is present. */
+  readonly clippedFocusContainerRect?: BoxRect;
   readonly rect: BoxRect;
+}
+
+/**
+ * Optional read-only DOM/page-level geometry signals collected in a single pass on Web
+ * and evaluated purely inside `src/core/dom-rules.ts`.
+ */
+export interface TableColumnDriftSignal {
+  readonly tableSelector: string;
+  readonly tableLabel: string;
+  readonly columnIndex: number;
+  readonly headerLabel: string;
+  readonly headerRect: BoxRect;
+  readonly cellRect: BoxRect;
+  readonly leftDeltaPx: number;
+  readonly rightDeltaPx: number;
+}
+
+export interface DistortedImageSignal {
+  readonly selector: string;
+  readonly label: string;
+  readonly rect: BoxRect;
+  readonly naturalWidth: number;
+  readonly naturalHeight: number;
+  readonly renderedWidth: number;
+  readonly renderedHeight: number;
+  readonly broken: boolean;
+  readonly aspectRatioFactor: number;
+}
+
+export interface PageDomMeta {
+  /** Excess horizontal scroll width (`documentElement.scrollWidth - window.innerWidth`) when > 0. */
+  readonly horizontalOverflowPx?: number;
+  /** Offending element selector that protrudes furthest past `window.innerWidth`, when identified. */
+  readonly horizontalOverflowSelector?: string;
+  readonly horizontalOverflowLabel?: string;
+  readonly horizontalOverflowRect?: BoxRect;
+  /** Table header-to-cell column alignment drifts observed in visible tables. */
+  readonly tableColumnDrifts?: readonly TableColumnDriftSignal[];
+  /** Broken or aspect-ratio-distorted `<img>` elements observed in viewport. */
+  readonly distortedImages?: readonly DistortedImageSignal[];
 }
 
 export interface EdgeBinding {
@@ -149,13 +207,28 @@ export type FindingRule =
   | 'pill-group-text-padding-drift'
   | 'sibling-gap-inconsistent'
   | 'card-padding-asymmetry'
+  | 'card-padding-vertical-asymmetry'
   | 'card-padding-inconsistent'
   | 'viewport-margin-asymmetry'
+  | 'viewport-edge-flush'
+  | 'block-gap-collapsed'
+  | 'heading-proximity-violation'
+  | 'grid-column-width-drift'
+  | 'container-center-drift'
+  | 'form-label-control-misalign'
+  | 'responsive-stretch-overflow'
+  | 'control-unexpected-wrap'
+  | 'horizontal-page-overflow'
+  | 'table-header-cell-misalign'
+  | 'image-aspect-distortion'
+  | 'focus-ring-clipped'
   | 'pill-text-horizontal-asymmetry'
   | 'icon-text-misalign'
   | 'icon-text-gap-drift'
   | 'field-text-optical-drift'
   | 'field-group-text-inset-drift'
+  | 'low-contrast-text'
+  | 'surface-boundary-invisible'
   | 'element-overlap'
   | 'element-crowded'
   | 'content-clipped-or-overflow'
@@ -201,6 +274,10 @@ export interface OpticalTextMetrics {
   readonly iconTextMidYDelta?: number;
   /** Whether the text contains Latin descender characters (`g, j, p, q, y`). */
   readonly hasDescender: boolean;
+  /** Measured WCAG 2.1 contrast ratio between rendered glyph ink and local background (when computed). */
+  readonly contrastRatio?: number;
+  /** Measured surface-vs-exterior relative luminance delta for card boundary visibility checks. */
+  readonly surfaceLuminanceDelta?: number;
   readonly unit: CoordUnit;
 }
 
@@ -216,7 +293,12 @@ export interface SpacingAnnotation {
     | 'overlap'
     | 'safe-area'
     | 'touch-target'
-    | 'overflow';
+    | 'overflow'
+    | 'center'
+    | 'width'
+    | 'wrap'
+    | 'media'
+    | 'focus-clip';
   readonly direction?: 'horizontal' | 'vertical' | 'top' | 'bottom' | 'left' | 'right';
   readonly measuredPx?: number;
   readonly expectedPx?: number;
@@ -303,6 +385,8 @@ export interface AnalyzerOptions {
   readonly enableSpacingRules?: boolean;
   /** Threshold overrides for cross-layer popover / dropdown anchor & viewport overflow checks. */
   readonly popoverRules?: PopoverLayerRuleOptions;
+  /** Diagnostic message language (`'zh'` default for backwards compatibility, or `'en'`). */
+  readonly lang?: ReportLang;
 }
 
 export interface PerfStats {
@@ -405,6 +489,7 @@ export interface CaptureSnapshot {
   readonly viewport: ViewportPreset;
   readonly atoms: readonly VisualAtom[];
   readonly layer?: LayerMeta;
+  readonly pageMeta?: PageDomMeta;
   readonly rawScreenshotPng?: Buffer;
   readonly stats?: Partial<PerfStats>;
   readonly deviceInfo?: DeviceInfo;

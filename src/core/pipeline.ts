@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { planFindingCrops, type CropPlanOptions } from './crops.js';
+import { analyzeDomLayoutRules } from './dom-rules.js';
+import { normalizeReportLang } from './i18n.js';
 import {
   analyzeLayerAnchorRules,
   validatePopoverLayerRuleOptions,
@@ -25,10 +27,12 @@ import type {
   FindingCropArtifact,
   LayerMeta,
   LayoutFinding,
+  PageDomMeta,
   PageScanResult,
   PerfStats,
   PlatformKind,
   RailGridAnalysis,
+  ReportLang,
   VisualAtom,
 } from './types.js';
 
@@ -38,6 +42,7 @@ export interface SnapshotAnalyzeOptions {
   /** Run pixel-verified optical text/icon/field centering checks when rawScreenshotPng is present. Default: true */
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
+  readonly lang?: ReportLang;
   readonly outDir?: string;
   readonly filePrefix?: string;
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
@@ -53,6 +58,8 @@ export interface CoreAtomAnalysisInput {
   readonly unit?: CoordUnit;
   readonly scaleFactor?: number;
   readonly layer?: LayerMeta;
+  readonly pageMeta?: PageDomMeta;
+  readonly lang?: ReportLang;
   readonly stats?: Partial<PerfStats>;
   readonly decodedScreenshot?: PixelImage;
   readonly analyzerOptions?: AnalyzerOptions;
@@ -69,12 +76,16 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   validateViewportDimensions(input.viewport);
   const platform: PlatformKind = input.platform ?? 'web';
   const unit = input.unit ?? (platform === 'ios' ? 'pt' : platform === 'android' ? 'dp' : 'px');
+  const lang: ReportLang = normalizeReportLang(input.lang ?? input.analyzerOptions?.lang);
   const scaleFactor = input.scaleFactor ?? 1;
   if (typeof scaleFactor !== 'number' || !Number.isFinite(scaleFactor) || scaleFactor <= 0 || scaleFactor > 10) {
     throw new RangeError(`scaleFactor must be a finite number in (0, 10], got ${String(scaleFactor)}`);
   }
 
-  const rawAnalysis = analyzeRailGrid(input.atoms, input.viewport, input.analyzerOptions);
+  const rawAnalysis = analyzeRailGrid(input.atoms, input.viewport, {
+    ...input.analyzerOptions,
+    lang,
+  });
   let totalAnalysisMs = rawAnalysis.perf.analysisTimeMs;
   let analysis: RailGridAnalysis = {
     ...rawAnalysis,
@@ -92,6 +103,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     const spacingRes = analyzeSpacingAndGeometry(input.atoms, input.viewport, {
       platform,
       unit,
+      lang,
       maxAtoms: input.analyzerOptions?.maxAtoms,
       gridStepPx: input.analyzerOptions?.gridStepPx,
       minTouchTargetPx: input.analyzerOptions?.minTouchTargetPx,
@@ -102,6 +114,16 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     if (spacingRes.findings.length > 0) {
       analysis = mergeAdditionalFindings(analysis, spacingRes.findings);
     }
+
+    const domRes = analyzeDomLayoutRules(input.atoms, input.viewport, input.pageMeta, {
+      unit,
+      lang,
+    });
+    totalAnalysisMs = Math.round((totalAnalysisMs + domRes.analysisTimeMs) * 100) / 100;
+    if (domRes.findings.length > 0) {
+      analysis = mergeAdditionalFindings(analysis, domRes.findings);
+    }
+
     analysis = {
       ...analysis,
       perf: {
@@ -117,7 +139,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       input.decodedScreenshot,
       scaleFactor,
       unit,
-      input.pillOpticalOptions,
+      { lang, ...input.pillOpticalOptions },
     );
     if (optical.findings.length > 0) {
       analysis = mergeAdditionalFindings(analysis, optical.findings);
@@ -131,6 +153,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       input.viewport,
       unit,
       input.analyzerOptions?.popoverRules,
+      lang,
     );
     totalAnalysisMs = Math.round((totalAnalysisMs + layerRes.analysisTimeMs) * 100) / 100;
     if (layerRes.findings.length > 0) {
@@ -194,6 +217,8 @@ export async function analyzeCaptureSnapshot(
     unit: snapshot.unit,
     scaleFactor: snapshot.scaleFactor,
     layer: snapshot.layer,
+    pageMeta: snapshot.pageMeta,
+    lang: options.lang ?? options.analyzerOptions?.lang,
     stats: snapshot.stats,
     decodedScreenshot: decodedImage,
     analyzerOptions: options.analyzerOptions,

@@ -5,7 +5,7 @@
 ## 1. 项目定位与强制工程红线
 
 - **跨端运行态几何 + 像素光学 + 多图层测量，框架无关**：
-  - 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 Android + 原生 iOS**，通过真实屏幕逻辑坐标（Web `px` / iOS `pt` / Android `dp`）与高清截图局部像素墨迹，统一检测 26 条布局、间距、光学对齐、碰撞溢出、移动端规范与多图层规则。
+  - 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 Android + 原生 iOS**，通过真实屏幕逻辑坐标（Web `px` / iOS `pt` / Android `dp`）与高清截图局部像素墨迹，统一检测 41 条布局、区块间距、光学对比度、碰撞溢出、排版媒体、移动端规范与多图层规则，并支持 `--lang zh|en` 双语诊断与报告。
   - **严禁耦合业务项目假设**：`src/adapters/web/dom-extractor.ts` 中禁止写死业务项目的 Tailwind 类名或私有 `data-*` 属性作为唯一识别路径；任何卡片、标题栏、分段控件、胶囊、下拉项与表单控件识别都必须具备跨框架通用启发式（AntD / MUI / Element / Radix / shadcn / 原生 HTML / ARIA role），并支持通过 options 扩展自定义选择器。
 - **四层架构单向依赖铁律（`core / adapters / report / interfaces`）**：
   - **`src/core/` 必须保持 100% 平台无关与零反向依赖**：`src/core/` 下所有文件**只允许导入 `node:*` 与 `./*`**，严禁任何 `../adapters`、`../report`、`../interfaces` 导入！
@@ -66,9 +66,11 @@ src/
 ├── core/                         # 100% 平台无关纯计算内核（严禁任何 ../ 跨层导入）
 │   ├── types.ts                  # 核心数据结构（VisualAtom, PixelRail, OpticalTextMetrics, SpacingAnnotation, LayerMeta, CaptureSnapshot, OverlayDto）
 │   ├── rails.ts                  # 纯数学稀疏导轨引擎（O(N log N) 聚类 + 二分查找 + 分片扫描线 + 指标 + 额外规则合并）
-│   ├── spacing-rules.ts          # 纯数学跨端间距/边距/二维X分桶碰撞/溢出/移动端安全区与热区/可选网格节奏引擎
+│   ├── spacing-rules.ts          # 纯数学跨端间距/区块零缝隙/标题亲密性/四边边距/二维X分桶碰撞/网格列宽/居中/表单标签/大屏拉伸/移动端安全区与热区引擎
+│   ├── dom-rules.ts              # 纯数学 DOM 排版完整性规则引擎（意外折行、横向滚动溢出、表头列错位、图片拉伸/裂图、焦点环裁切）
+│   ├── i18n.ts                   # 零依赖中英双语（zh/en）文案选择与参数校验
 │   ├── layer-rules.ts            # 纯数学跨图层浮层锚点对齐、间隙/遮挡与视口溢出检测引擎
-│   ├── pill-optical.ts           # 跨端胶囊/按钮/输入框文字与图标像素墨迹光学检测引擎（逐行圆角轮廓 + 图标分离 + 纯描边输入框 + 下伸字母保护）
+│   ├── pill-optical.ts           # 跨端胶囊/按钮/输入框像素墨迹光学对齐 + 真实像素 WCAG 对比度 + 卡片表面边界可见性引擎
 │   ├── crops.ts                  # 问题区域局部裁剪规划器（联合包围盒留白 + 视口钳制 + 高重叠合并 + 上限保护）
 │   ├── png-codec.ts              # 零第三方依赖 PNG 编解码与像素裁剪器（node:zlib + CRC32 + tRNS + OOM/zip-bomb 防护）
 │   ├── offscreen-redline.ts      # 平台无关 Node 端离线红线合成器（蓝/红框、虚线导轨、间距/内边距/光学标尺、重叠红区、安全区线与局部裁剪）

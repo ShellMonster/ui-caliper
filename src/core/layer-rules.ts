@@ -1,3 +1,4 @@
+import { normalizeReportLang, pickLang } from './i18n.js';
 import { validateViewportDimensions } from './rails.js';
 import type {
   BoxRect,
@@ -6,6 +7,7 @@ import type {
   LayerMeta,
   LayoutFinding,
   PopoverLayerRuleOptions,
+  ReportLang,
   VisualAtom,
 } from './types.js';
 
@@ -272,9 +274,11 @@ export function analyzeLayerAnchorRules(
   viewport: { readonly width: number; readonly height: number },
   unit: CoordUnit = 'px',
   options?: PopoverLayerRuleOptions,
+  lang?: ReportLang,
 ): LayerRuleAnalysisResult {
   validateViewportDimensions(viewport);
   const opts = validatePopoverLayerRuleOptions(options);
+  const resolvedLang = normalizeReportLang(lang);
   const startTime = performance.now();
 
   if (!layer) {
@@ -379,7 +383,8 @@ export function analyzeLayerAnchorRules(
       );
     }
 
-    const detail = overflowEdges.map((e) => `${e.cn}超出 ${e.amount}${unit}`).join('、');
+    const detailZh = overflowEdges.map((e) => `${e.cn}超出 ${e.amount}${unit}`).join('、');
+    const detailEn = overflowEdges.map((e) => `${e.dir} by ${e.amount}${unit}`).join(', ');
     findings.push({
       id: `L-${nextId++}`,
       rule: 'popover-viewport-overflow',
@@ -389,7 +394,11 @@ export function analyzeLayerAnchorRules(
       anchor: buildViewportAtom(viewport),
       deltaPx: primary.amount,
       crossRegion: false,
-      message: `浮层 "${layer.label}" 超出视口边界：${detail}`,
+      message: pickLang(
+        resolvedLang,
+        `浮层 "${layer.label}" 超出视口边界：${detailZh}`,
+        `Overlay "${layer.label}" overflows viewport: ${detailEn}`,
+      ),
       spacingMetrics: {
         kind: 'overflow',
         direction: primary.dir,
@@ -444,14 +453,14 @@ export function analyzeLayerAnchorRules(
   // Rule 2: `popover-anchor-misalign`
   const alignCandidates = isHorizontalPlacement
     ? [
-        { cn: '顶边', diff: surface.top - trigger.top, railCoord: trigger.top },
-        { cn: '底边', diff: surface.bottom - trigger.bottom, railCoord: trigger.bottom },
-        { cn: '垂直中线', diff: surface.midY - trigger.midY, railCoord: trigger.midY },
+        { cn: '顶边', en: 'top edge', diff: surface.top - trigger.top, railCoord: trigger.top },
+        { cn: '底边', en: 'bottom edge', diff: surface.bottom - trigger.bottom, railCoord: trigger.bottom },
+        { cn: '垂直中线', en: 'vertical center', diff: surface.midY - trigger.midY, railCoord: trigger.midY },
       ]
     : [
-        { cn: '左缘', diff: surface.left - trigger.left, railCoord: trigger.left },
-        { cn: '右缘', diff: surface.right - trigger.right, railCoord: trigger.right },
-        { cn: '水平中线', diff: surface.midX - trigger.midX, railCoord: trigger.midX },
+        { cn: '左缘', en: 'left edge', diff: surface.left - trigger.left, railCoord: trigger.left },
+        { cn: '右缘', en: 'right edge', diff: surface.right - trigger.right, railCoord: trigger.right },
+        { cn: '水平中线', en: 'horizontal center', diff: surface.midX - trigger.midX, railCoord: trigger.midX },
       ];
 
   let bestCandidate = alignCandidates[0];
@@ -478,7 +487,11 @@ export function analyzeLayerAnchorRules(
       railCoord: round2(bestCandidate.railCoord),
       deltaPx: signedDiff,
       crossRegion: true,
-      message: `浮层 "${layer.label}" 与触发器${bestCandidate.cn}差一点对齐：偏差 ${signedDiff > 0 ? `+${signedDiff}` : signedDiff}${unit}（参考线 ${round2(bestCandidate.railCoord)}${unit}）`,
+      message: pickLang(
+        resolvedLang,
+        `浮层 "${layer.label}" 与触发器${bestCandidate.cn}差一点对齐：偏差 ${signedDiff > 0 ? `+${signedDiff}` : signedDiff}${unit}（参考线 ${round2(bestCandidate.railCoord)}${unit}）`,
+        `Popover "${layer.label}" ${bestCandidate.en} drifts ${signedDiff > 0 ? `+${signedDiff}` : signedDiff}${unit} from trigger reference (${round2(bestCandidate.railCoord)}${unit})`,
+      ),
     });
   }
 
@@ -500,7 +513,11 @@ export function analyzeLayerAnchorRules(
       anchor: triggerAtom,
       deltaPx: overlapDepth,
       crossRegion: true,
-      message: `浮层 "${layer.label}" 遮挡触发器：交叠 ${round2(overlapW)}×${round2(overlapH)}${unit}`,
+      message: pickLang(
+        resolvedLang,
+        `浮层 "${layer.label}" 遮挡触发器：交叠 ${round2(overlapW)}×${round2(overlapH)}${unit}`,
+        `Popover "${layer.label}" overlaps its trigger by ${round2(overlapW)}×${round2(overlapH)}${unit}`,
+      ),
       spacingMetrics: {
         kind: 'overlap',
         direction: isHorizontalPlacement ? 'horizontal' : 'vertical',
@@ -552,7 +569,11 @@ export function analyzeLayerAnchorRules(
         anchor: triggerAtom,
         deltaPx: round2(gap - opts.minAnchorGapPx),
         crossRegion: true,
-        message: `浮层 "${layer.label}" 与触发器贴死无呼吸间隙：实测间距 ${gap}${unit} < ${opts.minAnchorGapPx}${unit}`,
+        message: pickLang(
+          resolvedLang,
+          `浮层 "${layer.label}" 与触发器贴死无呼吸间隙：实测间距 ${gap}${unit} < ${opts.minAnchorGapPx}${unit}`,
+          `Popover "${layer.label}" sits flush against trigger: gap ${gap}${unit} < ${opts.minAnchorGapPx}${unit}`,
+        ),
         spacingMetrics: {
           kind: 'gap',
           direction: isHorizontalPlacement ? 'horizontal' : 'vertical',
@@ -572,7 +593,11 @@ export function analyzeLayerAnchorRules(
         anchor: triggerAtom,
         deltaPx: round2(gap - opts.maxAnchorGapPx),
         crossRegion: true,
-        message: `浮层 "${layer.label}" 与触发器间距过大：实测间距 ${gap}${unit} > ${opts.maxAnchorGapPx}${unit}`,
+        message: pickLang(
+          resolvedLang,
+          `浮层 "${layer.label}" 与触发器间距过大：实测间距 ${gap}${unit} > ${opts.maxAnchorGapPx}${unit}`,
+          `Popover "${layer.label}" floats too far from trigger: gap ${gap}${unit} > ${opts.maxAnchorGapPx}${unit}`,
+        ),
         spacingMetrics: {
           kind: 'gap',
           direction: isHorizontalPlacement ? 'horizontal' : 'vertical',

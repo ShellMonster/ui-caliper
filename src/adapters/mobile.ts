@@ -15,6 +15,7 @@ import type {
   LayerKind,
   LayerMeta,
   PageScanResult,
+  ReportLang,
   VisualAtom,
 } from '../core/types.js';
 import {
@@ -64,6 +65,7 @@ export interface MobileScanOptions {
   readonly showGlobalRails?: boolean;
   readonly analyzerOptions?: AnalyzerOptions;
   readonly spacingOptions?: SpacingRuleOptions;
+  readonly lang?: ReportLang;
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
   readonly timeoutMs?: number;
@@ -243,10 +245,12 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const results: PageScanResult[] = [];
+  const resolvedLang = options.lang ?? options.analyzerOptions?.lang;
   for (const snapshot of snapshots) {
     const result = await analyzeCaptureSnapshot(snapshot, {
       analyzerOptions: options.analyzerOptions,
       spacingOptions: options.spacingOptions,
+      lang: resolvedLang,
       checkPillOptical: options.checkPillOptical ?? true,
       pillOpticalOptions: options.pillOpticalOptions,
       outDir,
@@ -262,7 +266,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
   let reportHtmlPath: string | undefined;
   let reportWriteErrors: readonly string[] | undefined;
   if (outDir) {
-    const written = await writeScanReportFiles(results, outDir);
+    const written = await writeScanReportFiles(results, outDir, { lang: resolvedLang });
     reportJsonPath = written.reportJsonPath;
     reportHtmlPath = written.reportHtmlPath;
     if (written.errors.length > 0) {

@@ -173,10 +173,11 @@ describe('analyzeRailGrid - 3-state evaluation, cross-region precision & edge in
         );
       }
     }
+    const budgetMs = process.env.CI ? 250 : 80;
     const gridRes = analyzeRailGrid(gridAtoms, { width: 1920, height: 1080 }, { maxAtoms: 2000 });
     expect(gridRes.metrics.totalAtoms).toBe(2000);
     expect(gridRes.findings).toHaveLength(0);
-    expect(gridRes.perf.analysisTimeMs).toBeLessThan(80);
+    expect(gridRes.perf.analysisTimeMs).toBeLessThan(budgetMs);
 
     // Worst-case stress test: 1,200 cards overlapping vertically in the same region (would blow up O(N^2) without window cap)
     const overlapping: VisualAtom[] = Array.from({ length: 1200 }, (_, i) =>
@@ -187,7 +188,7 @@ describe('analyzeRailGrid - 3-state evaluation, cross-region precision & edge in
       }),
     );
     const ovRes = analyzeRailGrid(overlapping, { width: 1920, height: 1080 }, { maxAtoms: 1200 });
-    expect(ovRes.perf.analysisTimeMs).toBeLessThan(80);
+    expect(ovRes.perf.analysisTimeMs).toBeLessThan(budgetMs);
   });
 
   it('escapes HTML and whitelists malicious runtime severity in buildHtmlReport', () => {

@@ -7,11 +7,12 @@ import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls, VIEWPORT_PRESETS } from '../adapters/web/browser.js';
 import { runDevAndScan } from '../adapters/web/dev-runner.js';
 import { runDoctor, startStdioMcpServer } from './mcp.js';
-import type { AnalyzerOptions, PageScanResult, ViewportPreset } from '../core/types.js';
+import type { AnalyzerOptions, PageScanResult, ReportLang, ViewportPreset } from '../core/types.js';
 
 interface ConfigFile {
   viewports?: string[];
   outDir?: string;
+  lang?: ReportLang;
   screenshots?: 'always' | 'on-finding' | 'never';
   captureCrops?: boolean;
   checkPillOptical?: boolean;
@@ -94,6 +95,7 @@ Common Options:
   --explore-layers       自动安全展开可见下拉选择器、菜单与未激活 Tab 面板做多图层隔离巡检（默认关闭）
   --max-layers <n>       每页最多巡检的浮层/图层数量 1..20（默认: 6）
   --wait <ms>            页面 networkidle 后额外等待毫秒 0..60000（默认: 300）
+  --lang <zh|en>         报告与诊断文案语言：zh | en（默认: zh）
   --json                 以结构化 JSON 输出扫描汇总（适合 CI / AI Agent）
   --open                 扫描完成后自动用浏览器打开 report.html
   --fail-on-finding      检测到任何布局问题或扫描异常时退出码为 1
@@ -274,6 +276,7 @@ async function main() {
   let minTouchTargetPx: number | undefined = fileCfg.minTouchTargetPx;
   let safeAreaTop: number | undefined = fileCfg.safeAreaTop;
   let safeAreaBottom: number | undefined = fileCfg.safeAreaBottom;
+  let lang: ReportLang | undefined = fileCfg.lang;
   let asJson = false;
   let openReport = false;
   let failOnFinding = false;
@@ -401,6 +404,13 @@ async function main() {
         throw new Error('--timeout must be a finite number in [1000, 120000] ms');
       }
       timeoutMs = parsed;
+    } else if (arg === '--lang' && rest[i + 1]) {
+      const val = rest[++i].toLowerCase();
+      if (val === 'zh' || val === 'en') {
+        lang = val;
+      } else {
+        throw new RangeError('--lang must be zh | en');
+      }
     } else if (arg === '--json') {
       asJson = true;
     } else if (arg === '--open') {
@@ -418,10 +428,12 @@ async function main() {
     gridStepPx !== undefined ||
     minTouchTargetPx !== undefined ||
     safeAreaTop !== undefined ||
-    safeAreaBottom !== undefined
+    safeAreaBottom !== undefined ||
+    lang !== undefined
       ? {
           gridStepPx,
           minTouchTargetPx,
+          lang,
           safeAreaInsets:
             safeAreaTop !== undefined || safeAreaBottom !== undefined
               ? { top: safeAreaTop, bottom: safeAreaBottom }

@@ -66,7 +66,7 @@
 
 ---
 
-## 检测规则全景（26 条规则）
+## 检测规则全景（41 条规则）
 
 ### 1. 稀疏导轨与尺寸对齐（6 条 · `src/core/rails.ts`）
 
@@ -79,22 +79,30 @@
 | `y-rail-card-bottom-drift` | Web / iOS / Android | 并排卡片底边差一点对齐 |
 | `row-height-inconsistent` | Web / iOS / Android | 同行控件高度不统一（如 32px 输入框配 28px 按钮） |
 
-### 2. 外部间距、边距、碰撞溢出与移动端规范（10 条 · `src/core/spacing-rules.ts`）
+### 2. 外部间距、区块呼吸感、边距、碰撞溢出、网格与移动端规范（18 条 · `src/core/spacing-rules.ts`）
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
 | `sibling-gap-inconsistent` | Web / iOS / Android | 同行/同列兄弟元素相邻间距不均匀（支持保留 `0` 间距样本） |
+| `block-gap-collapsed` | Web / iOS / Android | 上下或并排独立区块（顶部栏↔下方卡片、卡片↔卡片、卡片↔表格）零缝隙/紧贴（`0~4px`），自动豁免刻意拼接列表与全宽方形顶栏 |
+| `heading-proximity-violation` | Web / iOS / Android | 标题亲密性倒挂（标题距上方无关块比距下方所属内容更近）或紧贴下方区块（`< 2px`） |
 | `card-padding-asymmetry` | Web / iOS / Android | 单张卡片/区块左右内边距不对称 |
-| `card-padding-inconsistent` | Web / iOS / Android | 同层级多张卡片之间内边距不统一（自动隔离嵌套卡片） |
+| `card-padding-vertical-asymmetry` | Web / iOS / Android | 单张卡片/区块上下内边距不对称或某一边内容贴死（`< 4px` vs 对侧 `>= 10px`） |
+| `card-padding-inconsistent` | Web / iOS / Android | 同层级多张卡片之间四边（左/上/右/下）内边距不统一（自动隔离嵌套卡片） |
 | `viewport-margin-asymmetry` | Web / iOS / Android | 主内容区距视口左右边缘留白不对称 |
-| `element-overlap` | Web / iOS / Android | 非父子元素重叠碰撞（二维 X 分桶扫描线，覆盖跨区域碰撞） |
+| `viewport-edge-flush` | Web / iOS / Android | 非全宽卡片/表格/控件直接 `0~1.5px` 贴死视口左/右边缘 |
+| `element-overlap` | Web / iOS / Android | 非父子控件或区块（`control`/`heading`/`card`/`table`）重叠碰撞（二维 X 分桶扫描线，覆盖跨区碰撞） |
 | `element-crowded` | Web / iOS / Android | 同行按钮/胶囊/标题之间异常紧贴（`< 2px/pt/dp`） |
 | `content-clipped-or-overflow` | Web / iOS / Android | 子元素越出父容器边界（几何侧）或文字贴边裁切（像素侧） |
+| `grid-column-width-drift` | Web / iOS / Android | 并排看似等宽的卡片列宽微差（`3~24px`，如漏加 `min-w-0` 导致撑宽） |
+| `container-center-drift` | Web / iOS / Android | 卡片内独占一行的居中标题/按钮相对父容器水平中心偏位（`3~20px`） |
+| `form-label-control-misalign` | Web / iOS / Android | 表单 `<label>` 与右侧输入框垂直中线错位或同列标签-控件水平间距不统一 |
+| `responsive-stretch-overflow` | Web | 超宽屏（`>= 1600px`）下表单输入框无 `max-width` 约束过度拉伸（`>= 1200px` 且占视口 `>= 72%`） |
 | `safe-area-violation` | iOS / Android | 交互控件侵入刘海/灵动岛/Home Indicator/系统导航安全区（自动豁免导航栏子树） |
 | `touch-target-too-small` | iOS / Android | 原始触控热区低于 iOS `44×44pt` / Android `48×48dp` 规范（可自定义覆盖） |
 | `spacing-off-grid` | Web / iOS / Android | **默认关闭**；传入 `--grid-step <n>` 开启后校验间距/内边距是否落在设计网格倍数上 |
 
-### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐（7 条 · `src/core/pill-optical.ts`）
+### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐、真实对比度与边界可见性（9 条 · `src/core/pill-optical.ts`）
 
 基于高清截图逐行圆角轮廓裁剪 + 前景字形真实墨迹包围盒，彻底绕过 Android `includeFontPadding`、iOS 44pt 扩大热区和 CSS `line-height` 盒子失真，并针对 `g/j/p/q/y` 下伸字母做抗误报保护：
 
@@ -107,8 +115,20 @@
 | `icon-text-gap-drift` | Web / iOS / Android | 同区域多个带图标元素的图文间距不统一 |
 | `field-text-optical-drift` | Web / iOS / Android | 输入框/搜索框（含纯描边白底输入框）内文字垂直偏位 |
 | `field-group-text-inset-drift` | Web / iOS / Android | 同列外框左对齐的多个输入框，内部文字左内边距不齐 |
+| `low-contrast-text` | Web / iOS / Android | 基于真实截图前景色 vs 背景色计算 WCAG 2.1 对比度（正文 `< 4.5:1` / 大字 `< 3.0:1`） |
+| `surface-boundary-invisible` | Web / iOS / Android | 浅底卡片与页面背景亮度融化（`>= 3/4` 边无可见边框或底色对比） |
 
-### 4. 多图层 / 下拉选择器与浮层跨层规则（3 条 · `src/core/layer-rules.ts`）
+### 4. Web DOM 排版完整性与媒体规则（5 条 · `src/core/dom-rules.ts`）
+
+| 规则 ID | 适用端 | 检测内容 |
+| :--- | :---: | :--- |
+| `control-unexpected-wrap` | Web | 按钮/胶囊短文案意外折成多行（只读 `Range.getClientRects()` 精准判定） |
+| `horizontal-page-overflow` | Web | 整页 `scrollWidth` 超出视口宽度，产生意外横向滚动条 |
+| `table-header-cell-misalign` | Web | 表格列头 `<th>` 与首行数据格 `<td>` 左右边缘错开（`>= 2px`） |
+| `image-aspect-distortion` | Web | 图片加载裂图（`naturalWidth === 0`）或宽高比拉伸变形（`>= 1.18×` 且未设 `object-fit`） |
+| `focus-ring-clipped` | Web | 交互按钮/输入框紧贴 `overflow: hidden/clip` 容器边界（`<= 2px`），获得焦点时 focus-ring 被切掉 |
+
+### 5. 多图层 / 下拉选择器与浮层跨层规则（3 条 · `src/core/layer-rules.ts`）
 
 开启 `--explore-layers`（Web）或原生浮层拆分（Android/iOS）后，主页面与每一层浮层严格隔离分析，同时额外校验浮层与触发器的跨层关系：
 
@@ -144,6 +164,7 @@ caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings 
   --explore-layers \
   --max-layers 6 \
   --grid-step 8 \
+  --lang zh \
   --out ./reports/web-check \
   --open
 

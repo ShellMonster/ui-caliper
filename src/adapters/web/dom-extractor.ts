@@ -1,4 +1,11 @@
-import type { AtomKind, BoxRect, VisualAtom } from '../../core/types.js';
+import type {
+  AtomKind,
+  BoxRect,
+  DistortedImageSignal,
+  PageDomMeta,
+  TableColumnDriftSignal,
+  VisualAtom,
+} from '../../core/types.js';
 
 export interface DomExtractOptions {
   /** Only extract atoms visible within viewport & clipping scroll ancestors +/- overscanPx. Default: true */
@@ -26,6 +33,7 @@ export interface DomExtractOptions {
 export interface DomExtractResult {
   readonly viewport: { readonly width: number; readonly height: number };
   readonly atoms: VisualAtom[];
+  readonly pageMeta?: PageDomMeta;
   readonly stats: {
     readonly domNodesVisited: number;
     readonly prunedSubtrees: number;
@@ -339,6 +347,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     kind: AtomKind;
     subKind: VisualAtom['subKind'];
     isPillCandidate?: boolean;
+    hasDistinctSurface?: boolean;
+    borderRadiusPx?: number;
+    isFlushJoined?: boolean;
     rect: BoxRect;
   }> = [];
   const seenAtomElements = new Set<HTMLElement>();
@@ -490,7 +501,29 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       detectedCardSet.add(el);
       if (!seenAtomElements.has(el)) {
         seenAtomElements.add(el);
-        candidateElements.push({ el, kind: 'card', subKind: 'card', rect: toBoxRect(rect) });
+        const tlR = Number.parseFloat(style.borderTopLeftRadius) || 0;
+        const trR = Number.parseFloat(style.borderTopRightRadius) || 0;
+        const blR = Number.parseFloat(style.borderBottomLeftRadius) || 0;
+        const brR = Number.parseFloat(style.borderBottomRightRadius) || 0;
+        const maxRadius = round2(Math.max(tlR, trR, blR, brR));
+        const hasVisibleBorder =
+          ((Number.parseFloat(style.borderTopWidth) || 0) >= 1 && style.borderTopStyle !== 'none') ||
+          ((Number.parseFloat(style.borderBottomWidth) || 0) >= 1 && style.borderBottomStyle !== 'none');
+        const hasShadow = style.boxShadow !== 'none' && style.boxShadow.length > 4;
+        const hasDistinctSurface = !isTransparentBg(style.backgroundColor) || hasVisibleBorder || hasShadow;
+        const isFlushJoined =
+          el.getAttribute('data-flush-joined') === 'true' ||
+          ((tlR === 0 && trR === 0 && (blR > 0 || brR > 0)) ||
+            (blR === 0 && brR === 0 && (tlR > 0 || trR > 0)));
+        candidateElements.push({
+          el,
+          kind: 'card',
+          subKind: 'card',
+          hasDistinctSurface,
+          borderRadiusPx: maxRadius,
+          isFlushJoined: isFlushJoined || undefined,
+          rect: toBoxRect(rect),
+        });
       }
       return;
     }
@@ -606,6 +639,28 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           isPillCandidate: true,
           rect: toBoxRect(rect),
         });
+        return;
+      }
+      // Form <label> elements (not wrapping an input/button, single-line height)
+      if (
+        el.tagName === 'LABEL' &&
+        !seenAtomElements.has(el) &&
+        rect.height >= 14 &&
+        rect.height <= 42 &&
+        rect.width >= 16 &&
+        rect.width <= 320 &&
+        !el.querySelector('input, select, textarea, button')
+      ) {
+        const lblText = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (lblText.length >= 1 && lblText.length <= 36) {
+          seenAtomElements.add(el);
+          candidateElements.push({
+            el,
+            kind: 'control',
+            subKind: 'label',
+            rect: toBoxRect(rect),
+          });
+        }
       }
       return;
     }
@@ -723,6 +778,74 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     elToAtomId.set(item.el, `A-${idx + 1}`);
   });
 
+  // Measure rendered text lines inside short single-line controls via read-only Range.getClientRects()
+  const countTextLines = (el: HTMLElement): number | undefined => {
+    const raw = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (!raw || raw.length > 32) return undefined;
+    try {
+      const range = document.createRange();
+      const lineTops: number[] = [];
+      const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node = tw.nextNode();
+      let visited = 0;
+      while (node && visited < 16) {
+        visited++;
+        if (node.nodeValue && node.nodeValue.trim().length > 0) {
+          range.selectNodeContents(node);
+          const rects = range.getClientRects();
+          for (let i = 0; i < rects.length; i++) {
+            const r = rects[i];
+            if (r.width < 2 || r.height < 4) continue;
+            if (!lineTops.some((t) => Math.abs(t - r.top) <= 4)) {
+              lineTops.push(r.top);
+            }
+          }
+        }
+        node = tw.nextNode();
+      }
+      return lineTops.length > 1 ? lineTops.length : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  // Read-only static check for interactive buttons/fields flush (<= 2px) against an overflow:hidden/clip ancestor
+  const detectClippedFocus = (
+    el: HTMLElement,
+    rect: BoxRect,
+  ): { edge: 'top' | 'bottom' | 'left' | 'right'; containerRect: BoxRect } | undefined => {
+    if (el.closest('[role="listbox"], [role="menu"]')) return undefined;
+    let cur = el.parentElement;
+    let depth = 0;
+    while (cur && cur !== document.body && cur !== document.documentElement && depth < 4) {
+      depth++;
+      const ps = getStyle(cur);
+      const clipsX = ps.overflowX === 'hidden' || ps.overflowX === 'clip';
+      const clipsY = ps.overflowY === 'hidden' || ps.overflowY === 'clip';
+      if (clipsX || clipsY) {
+        const pr = getRect(cur);
+        const padTop = rect.top - pr.top;
+        const padBottom = pr.bottom - rect.bottom;
+        const padLeft = rect.left - pr.left;
+        const padRight = pr.right - rect.right;
+        if (clipsY && padTop >= -0.5 && padTop <= 1.5 && pr.height < rect.height + 16) {
+          return { edge: 'top', containerRect: toBoxRect(pr) };
+        }
+        if (clipsY && padBottom >= -0.5 && padBottom <= 1.5 && pr.height < rect.height + 16) {
+          return { edge: 'bottom', containerRect: toBoxRect(pr) };
+        }
+        if (clipsX && padLeft >= -0.5 && padLeft <= 1.5 && pr.width < rect.width + 16) {
+          return { edge: 'left', containerRect: toBoxRect(pr) };
+        }
+        if (clipsX && padRight >= -0.5 && padRight <= 1.5 && pr.width < rect.width + 16) {
+          return { edge: 'right', containerRect: toBoxRect(pr) };
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return undefined;
+  };
+
   const atoms: VisualAtom[] = candidateElements.map((item, idx) => {
     const ancestorAtomIds: string[] = [];
     let parent = item.el.parentElement;
@@ -732,6 +855,19 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       parent = parent.parentElement;
     }
     const rawText = (item.el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
+    const st = getStyle(item.el);
+    const fontSizeNum = Number.parseFloat(st.fontSize);
+    const fontWeightNum = Number.parseInt(st.fontWeight, 10);
+    const checkWrap =
+      item.kind === 'control' &&
+      (item.subKind === 'button' || item.subKind === 'pill') &&
+      item.el.tagName !== 'INPUT' &&
+      item.el.tagName !== 'SELECT';
+    const focusClip =
+      item.kind === 'control' && (item.subKind === 'button' || item.subKind === 'field')
+        ? detectClippedFocus(item.el, item.rect)
+        : undefined;
+
     return {
       id: `A-${idx + 1}`,
       kind: item.kind,
@@ -746,13 +882,157 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       inCardHeader: Boolean(item.el.closest(DEFAULT_HEADER_SELECTOR)),
       inNavContainer: Boolean(item.el.closest('nav, [role="navigation"]')) || undefined,
       isPillCandidate: item.isPillCandidate,
+      hasDistinctSurface: item.hasDistinctSurface,
+      borderRadiusPx: item.borderRadiusPx,
+      isFlushJoined: item.isFlushJoined,
+      wrappedLineCount: checkWrap ? countTextLines(item.el) : undefined,
+      fontSizePx: Number.isFinite(fontSizeNum) ? round2(fontSizeNum) : undefined,
+      fontWeight: Number.isFinite(fontWeightNum) ? fontWeightNum : undefined,
+      clippedFocusEdge: focusClip?.edge,
+      clippedFocusContainerRect: focusClip?.containerRect,
       rect: item.rect,
     };
   });
 
+  // Collect read-only page-level DOM geometry signals (base page only)
+  let pageMeta: PageDomMeta | undefined;
+  if (!hasExplicitRoot) {
+    const scrollW = document.documentElement.scrollWidth;
+    const rawHorizOverflow = round2(Math.max(0, scrollW - vw));
+    let horizontalOverflowPx: number | undefined;
+    let horizontalOverflowSelector: string | undefined;
+    let horizontalOverflowLabel: string | undefined;
+    let horizontalOverflowRect: BoxRect | undefined;
+
+    if (rawHorizOverflow > 1.5) {
+      horizontalOverflowPx = rawHorizOverflow;
+      let maxRight = vw + 1.5;
+      const allEls = document.querySelectorAll<HTMLElement>('body *');
+      const scanCap = Math.min(allEls.length, 250);
+      for (let i = 0; i < scanCap; i++) {
+        const el = allEls[i];
+        if (SKIP_TAGS.has(el.tagName)) continue;
+        const s = getStyle(el);
+        if (s.display === 'none' || s.visibility === 'hidden') continue;
+        const r = getRect(el);
+        if (r.width < 4 || r.height < 4) continue;
+        if (r.right > maxRight && r.top < vh && r.bottom > 0) {
+          maxRight = r.right;
+          horizontalOverflowSelector = buildSelector(el);
+          horizontalOverflowLabel = buildLabel(el);
+          horizontalOverflowRect = toBoxRect(r);
+        }
+      }
+    }
+
+    // Table <th> vs first visible <td> column alignment (up to 4 tables × 12 cols)
+    const tableColumnDrifts: TableColumnDriftSignal[] = [];
+    const tables = Array.from(rootScope.querySelectorAll<HTMLTableElement>('table')).slice(0, 4);
+    for (const tbl of tables) {
+      const tr = getRect(tbl);
+      if (tr.width < 120 || tr.height < 40 || !isVisibleWithinClippingAncestors(tbl)) continue;
+      const headerRow = tbl.querySelector('thead tr') ?? tbl.querySelector('tr');
+      const bodyRow = tbl.querySelector('tbody tr') ?? tbl.querySelectorAll('tr')[1];
+      if (!headerRow || !bodyRow || headerRow === bodyRow) continue;
+      const ths = Array.from(headerRow.children).filter(
+        (c): c is HTMLTableCellElement => c.tagName === 'TH' || c.tagName === 'TD',
+      );
+      const tds = Array.from(bodyRow.children).filter(
+        (c): c is HTMLTableCellElement => c.tagName === 'TD' || c.tagName === 'TH',
+      );
+      if (ths.length === 0 || ths.length !== tds.length || ths.length > 12) continue;
+      if (ths.some((c) => c.colSpan > 1) || tds.some((c) => c.colSpan > 1)) continue;
+
+      const tblSel = buildSelector(tbl);
+      const tblLabel = buildLabel(tbl);
+      for (let ci = 0; ci < ths.length; ci++) {
+        const hr = getRect(ths[ci]);
+        const cr = getRect(tds[ci]);
+        if (hr.width < 8 || cr.width < 8) continue;
+        const leftDeltaPx = round2(cr.left - hr.left);
+        const rightDeltaPx = round2(cr.right - hr.right);
+        if (Math.max(Math.abs(leftDeltaPx), Math.abs(rightDeltaPx)) >= 2) {
+          tableColumnDrifts.push({
+            tableSelector: tblSel,
+            tableLabel: tblLabel,
+            columnIndex: ci,
+            headerLabel: (ths[ci].textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 24) || `col-${ci + 1}`,
+            headerRect: toBoxRect(hr),
+            cellRect: toBoxRect(cr),
+            leftDeltaPx,
+            rightDeltaPx,
+          });
+        }
+      }
+    }
+
+    // Visible <img> broken / aspect-ratio distortion check (up to 40 images)
+    const distortedImages: DistortedImageSignal[] = [];
+    const imgs = Array.from(rootScope.querySelectorAll<HTMLImageElement>('img')).slice(0, 40);
+    for (const imgEl of imgs) {
+      const ir = getRect(imgEl);
+      if (ir.width < 20 || ir.height < 20 || !isVisibleWithinClippingAncestors(imgEl)) continue;
+      const isBroken = imgEl.complete && imgEl.naturalWidth === 0;
+      if (isBroken) {
+        distortedImages.push({
+          selector: buildSelector(imgEl),
+          label: buildLabel(imgEl),
+          rect: toBoxRect(ir),
+          naturalWidth: 0,
+          naturalHeight: 0,
+          renderedWidth: round2(ir.width),
+          renderedHeight: round2(ir.height),
+          broken: true,
+          aspectRatioFactor: 0,
+        });
+        continue;
+      }
+      if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+        const is = getStyle(imgEl);
+        const fit = is.objectFit;
+        // object-fit: cover / contain / scale-down / none preserve aspect ratio
+        if (fit === 'cover' || fit === 'contain' || fit === 'scale-down' || fit === 'none') {
+          continue;
+        }
+        const natRatio = imgEl.naturalWidth / imgEl.naturalHeight;
+        const renRatio = ir.width / ir.height;
+        const factor = round2(Math.max(natRatio / renRatio, renRatio / natRatio));
+        if (factor >= 1.18) {
+          distortedImages.push({
+            selector: buildSelector(imgEl),
+            label: buildLabel(imgEl),
+            rect: toBoxRect(ir),
+            naturalWidth: imgEl.naturalWidth,
+            naturalHeight: imgEl.naturalHeight,
+            renderedWidth: round2(ir.width),
+            renderedHeight: round2(ir.height),
+            broken: false,
+            aspectRatioFactor: factor,
+          });
+        }
+      }
+    }
+
+    if (
+      horizontalOverflowPx !== undefined ||
+      tableColumnDrifts.length > 0 ||
+      distortedImages.length > 0
+    ) {
+      pageMeta = {
+        horizontalOverflowPx,
+        horizontalOverflowSelector,
+        horizontalOverflowLabel,
+        horizontalOverflowRect,
+        tableColumnDrifts: tableColumnDrifts.length > 0 ? tableColumnDrifts : undefined,
+        distortedImages: distortedImages.length > 0 ? distortedImages : undefined,
+      };
+    }
+  }
+
   return {
     viewport: { width: vw, height: vh },
     atoms,
+    pageMeta,
     stats: {
       domNodesVisited,
       prunedSubtrees,

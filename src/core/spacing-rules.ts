@@ -1,3 +1,4 @@
+import { normalizeReportLang, pickLang } from './i18n.js';
 import { validateViewportDimensions } from './rails.js';
 import type {
   BoxRect,
@@ -6,6 +7,7 @@ import type {
   FindingRule,
   LayoutFinding,
   PlatformKind,
+  ReportLang,
   SafeAreaInsets,
   SpacingAnnotation,
   VisualAtom,
@@ -16,6 +18,8 @@ export interface SpacingRuleOptions {
   readonly platform?: PlatformKind;
   /** Logical coordinate unit used in messages & annotations. Default: `'px'` */
   readonly unit?: CoordUnit;
+  /** Diagnostic message language (`'zh'` default or `'en'`). */
+  readonly lang?: ReportLang;
   /** Hard cap on atoms processed. Default: 1200 */
   readonly maxAtoms?: number;
   /** Minimum deviation from group median gap for `sibling-gap-inconsistent`. Default: 2 */
@@ -190,6 +194,7 @@ export function analyzeSpacingAndGeometry(
   const platform: PlatformKind = userOptions.platform ?? 'web';
   const unit: CoordUnit =
     userOptions.unit ?? (platform === 'ios' ? 'pt' : platform === 'android' ? 'dp' : 'px');
+  const lang: ReportLang = normalizeReportLang(userOptions.lang);
   const maxAtoms = Math.floor(
     validateFiniteRange('maxAtoms', userOptions.maxAtoms, 1200, 1, HARD_MAX_ATOMS),
   );
@@ -283,6 +288,7 @@ export function analyzeSpacingAndGeometry(
   const siblingShards = new Map<string, VisualAtom[]>();
   for (const atom of atoms) {
     if (atom.kind !== 'control' && atom.kind !== 'card') continue;
+    if (atom.subKind === 'label') continue;
     const shardKey = `${atom.regionId}|${atom.kind}|${atom.inCardHeader ? 'h' : 'b'}`;
     const list = siblingShards.get(shardKey) ?? [];
     list.push(atom);
@@ -386,7 +392,11 @@ export function analyzeSpacingAndGeometry(
             outlier.next,
             outlier.prev,
             delta,
-            `${dirLabel}兄弟元素间距不均匀：${outlier.prev.label} 与 ${outlier.next.label} 间距 ${outlier.gap}${unit}，偏离同组中位间距 ${med}${unit}（相邻间距序列: ${gapVals.join('/')}${unit}）`,
+            pickLang(
+              lang,
+              `${dirLabel}兄弟元素间距不均匀：${outlier.prev.label} 与 ${outlier.next.label} 间距 ${outlier.gap}${unit}，偏离同组中位间距 ${med}${unit}（相邻间距序列: ${gapVals.join('/')}${unit}）`,
+              `Uneven sibling gap in ${orientation === 'horizontal' ? 'row' : 'column'}: ${outlier.prev.label} ↔ ${outlier.next.label} is ${outlier.gap}${unit} vs median ${med}${unit} (gaps: ${gapVals.join('/')}${unit})`,
+            ),
             {
               kind: 'gap',
               direction: orientation,
@@ -410,7 +420,11 @@ export function analyzeSpacingAndGeometry(
               seg.next,
               seg.prev,
               delta,
-              `${dirLabel}兄弟元素间距不均匀：${seg.prev.label} 与 ${seg.next.label} 间距 ${seg.gap}${unit}，偏离同组中位间距 ${med}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+              pickLang(
+                lang,
+                `${dirLabel}兄弟元素间距不均匀：${seg.prev.label} 与 ${seg.next.label} 间距 ${seg.gap}${unit}，偏离同组中位间距 ${med}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+                `Uneven sibling gap in ${orientation === 'horizontal' ? 'row' : 'column'}: ${seg.prev.label} ↔ ${seg.next.label} is ${seg.gap}${unit} vs median ${med}${unit} (${delta > 0 ? `+${delta}` : delta}${unit})`,
+              ),
               {
                 kind: 'gap',
                 direction: orientation,
@@ -575,7 +589,11 @@ export function analyzeSpacingAndGeometry(
             child,
             parent,
             maxOver,
-            `子元素越界溢出容器：${child.label} 超出父容器 ${parent.label} ${dirText} ${maxOver}${unit}`,
+            pickLang(
+              lang,
+              `子元素越界溢出容器：${child.label} 超出父容器 ${parent.label} ${dirText} ${maxOver}${unit}`,
+              `Child overflows parent bounds: ${child.label} extends ${maxOver}${unit} past ${parent.label} (${direction})`,
+            ),
             {
               kind: 'overflow',
               direction,
@@ -705,7 +723,11 @@ export function analyzeSpacingAndGeometry(
           card,
           card,
           diff,
-          `卡片左右内边距不对称：${card.label} 左内边距 ${padLeft}${unit} vs 右内边距 ${padRight}${unit}（差 ${absDiff}${unit}）`,
+          pickLang(
+            lang,
+            `卡片左右内边距不对称：${card.label} 左内边距 ${padLeft}${unit} vs 右内边距 ${padRight}${unit}（差 ${absDiff}${unit}）`,
+            `Asymmetric card horizontal padding: ${card.label} left ${padLeft}${unit} vs right ${padRight}${unit} (Δ ${absDiff}${unit})`,
+          ),
           {
             kind: 'padding',
             direction: 'horizontal',
@@ -719,32 +741,89 @@ export function analyzeSpacingAndGeometry(
         );
       }
     }
+
+    // Rule 2a-v (P0): Single-card vertical padding asymmetry & cramped top/bottom edge
+    const bothVertInBand = padTop >= 4 && padBottom >= 4 && padTop <= 48 && padBottom <= 48;
+    const oneVertCramped =
+      (padTop < 4 && padBottom >= 10 && padBottom <= 48) ||
+      (padBottom < 4 && padTop >= 10 && padTop <= 48);
+    if (bothVertInBand || oneVertCramped) {
+      const vDiff = round2(padTop - padBottom);
+      const absVDiff = Math.abs(vDiff);
+      if (oneVertCramped || (absVDiff >= 3 && absVDiff <= 24)) {
+        pushFinding(
+          'card-padding-vertical-asymmetry',
+          'spacing',
+          oneVertCramped || absVDiff >= 8 ? 'error' : 'warn',
+          card,
+          card,
+          vDiff,
+          pickLang(
+            lang,
+            oneVertCramped
+              ? `卡片上下内边距失衡（内容贴边）：${card.label} 上内边距 ${padTop}${unit} vs 下内边距 ${padBottom}${unit}（差 ${absVDiff}${unit}）`
+              : `卡片上下内边距不对称：${card.label} 上内边距 ${padTop}${unit} vs 下内边距 ${padBottom}${unit}（差 ${absVDiff}${unit}）`,
+            oneVertCramped
+              ? `Cramped card vertical padding: ${card.label} top ${padTop}${unit} vs bottom ${padBottom}${unit} (Δ ${absVDiff}${unit})`
+              : `Asymmetric card vertical padding: ${card.label} top ${padTop}${unit} vs bottom ${padBottom}${unit} (Δ ${absVDiff}${unit})`,
+          ),
+          {
+            kind: 'padding',
+            direction: 'vertical',
+            measuredPx: padBottom,
+            expectedPx: padTop,
+            highlightRect: padBottom < padTop ? bottomBand : topBand,
+            secondaryRect: padBottom < padTop ? topBand : bottomBand,
+            unit,
+          },
+          'tb',
+        );
+      }
+    }
   }
 
-  // Rule 2b: Cross-card padding inconsistency (`padLeft` & `padTop` across >= 2 peer cards at the same nesting depth)
-  const checkCrossCardPad = (side: 'left' | 'top') => {
+  // Rule 2b: Cross-card padding inconsistency (`left`, `top`, `right`, `bottom` across >= 2 peer cards at same depth)
+  const checkCrossCardPad = (side: 'left' | 'top' | 'right' | 'bottom') => {
+    const getVal = (s: CardPaddingStat): number =>
+      side === 'left'
+        ? s.padLeft
+        : side === 'top'
+          ? s.padTop
+          : side === 'right'
+            ? s.padRight
+            : s.padBottom;
+    const getBand = (s: CardPaddingStat): BoxRect =>
+      side === 'left'
+        ? s.leftBand
+        : side === 'top'
+          ? s.topBand
+          : side === 'right'
+            ? s.rightBand
+            : s.bottomBand;
+
     const byDepth = new Map<number, CardPaddingStat[]>();
     for (const s of cardPaddings) {
-      const v = side === 'left' ? s.padLeft : s.padTop;
+      const v = getVal(s);
       if (v < 4 || v > 48) continue;
       const list = byDepth.get(s.depth) ?? [];
       list.push(s);
       byDepth.set(s.depth, list);
     }
 
-    const sideLabel = side === 'left' ? '左内边距' : '上内边距';
+    const sideLabelZh =
+      side === 'left' ? '左内边距' : side === 'top' ? '上内边距' : side === 'right' ? '右内边距' : '下内边距';
 
     for (const [, eligible] of byDepth) {
       if (eligible.length < 2) continue;
 
-      const vals = eligible.map((s) => (side === 'left' ? s.padLeft : s.padTop));
+      const vals = eligible.map(getVal);
       const med = round2(median(vals));
 
       if (eligible.length === 2) {
         const [a, b] = eligible;
         if (areAncestorRelated(a.card, b.card, ancestorSets)) continue;
-        const va = side === 'left' ? a.padLeft : a.padTop;
-        const vb = side === 'left' ? b.padLeft : b.padTop;
+        const va = getVal(a);
+        const vb = getVal(b);
         const diffFromMed = Math.abs(vb - med);
         if (diffFromMed >= 2.5 && diffFromMed <= 16) {
           const delta = round2(vb - va);
@@ -755,14 +834,18 @@ export function analyzeSpacingAndGeometry(
             b.card,
             a.card,
             delta,
-            `跨卡片${sideLabel}不统一：${b.card.label} (${vb}${unit}) 与 ${a.card.label} (${va}${unit}) 不一致（中位数 ${med}${unit}）`,
+            pickLang(
+              lang,
+              `跨卡片${sideLabelZh}不统一：${b.card.label} (${vb}${unit}) 与 ${a.card.label} (${va}${unit}) 不一致（中位数 ${med}${unit}）`,
+              `Inconsistent cross-card ${side} padding: ${b.card.label} (${vb}${unit}) vs ${a.card.label} (${va}${unit}, median ${med}${unit})`,
+            ),
             {
               kind: 'padding',
               direction: side,
               measuredPx: vb,
               expectedPx: va,
-              highlightRect: side === 'left' ? b.leftBand : b.topBand,
-              secondaryRect: side === 'left' ? a.leftBand : a.topBand,
+              highlightRect: getBand(b),
+              secondaryRect: getBand(a),
               unit,
             },
             side,
@@ -773,15 +856,15 @@ export function analyzeSpacingAndGeometry(
 
       // Pick closest-to-median card as reference anchor
       const anchorStat = [...eligible].sort((a, b) => {
-        const da = Math.abs((side === 'left' ? a.padLeft : a.padTop) - med);
-        const db = Math.abs((side === 'left' ? b.padLeft : b.padTop) - med);
+        const da = Math.abs(getVal(a) - med);
+        const db = Math.abs(getVal(b) - med);
         return da - db;
       })[0];
 
       for (const cur of eligible) {
         if (cur.card.id === anchorStat.card.id) continue;
         if (areAncestorRelated(cur.card, anchorStat.card, ancestorSets)) continue;
-        const val = side === 'left' ? cur.padLeft : cur.padTop;
+        const val = getVal(cur);
         const delta = round2(val - med);
         const absDelta = Math.abs(delta);
         if (absDelta >= 2.5 && absDelta <= 16) {
@@ -792,14 +875,18 @@ export function analyzeSpacingAndGeometry(
             cur.card,
             anchorStat.card,
             delta,
-            `跨卡片${sideLabel}不统一：${cur.card.label} (${val}${unit}) 偏离页面卡片中位${sideLabel} ${med}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+            pickLang(
+              lang,
+              `跨卡片${sideLabelZh}不统一：${cur.card.label} (${val}${unit}) 偏离页面卡片中位${sideLabelZh} ${med}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+              `Inconsistent cross-card ${side} padding: ${cur.card.label} (${val}${unit}) drifts ${delta > 0 ? `+${delta}` : delta}${unit} from median ${med}${unit}`,
+            ),
             {
               kind: 'padding',
               direction: side,
               measuredPx: val,
               expectedPx: med,
-              highlightRect: side === 'left' ? cur.leftBand : cur.topBand,
-              secondaryRect: side === 'left' ? anchorStat.leftBand : anchorStat.topBand,
+              highlightRect: getBand(cur),
+              secondaryRect: getBand(anchorStat),
               unit,
             },
             side,
@@ -811,6 +898,8 @@ export function analyzeSpacingAndGeometry(
 
   checkCrossCardPad('left');
   checkCrossCardPad('top');
+  checkCrossCardPad('right');
+  checkCrossCardPad('bottom');
 
   // =========================================================================
   // Rule 3: `viewport-margin-asymmetry` (Page left vs right safe margins)
@@ -853,7 +942,11 @@ export function analyzeSpacingAndGeometry(
         rightMost,
         leftMost,
         marginDiff,
-        `页面左右安全边距不对称：左边距 ${leftMargin}${unit} vs 右边距 ${rightMargin}${unit}（差 ${absMarginDiff}${unit}）`,
+        pickLang(
+          lang,
+          `页面左右安全边距不对称：左边距 ${leftMargin}${unit} vs 右边距 ${rightMargin}${unit}（差 ${absMarginDiff}${unit}）`,
+          `Asymmetric viewport margins: left ${leftMargin}${unit} vs right ${rightMargin}${unit} (Δ ${absMarginDiff}${unit})`,
+        ),
         {
           kind: 'margin',
           direction: 'horizontal',
@@ -865,6 +958,78 @@ export function analyzeSpacingAndGeometry(
         },
         'viewport-lr',
       );
+    }
+  }
+
+  // =========================================================================
+  // Rule 3b (P0): `viewport-edge-flush` (Content card/table/control touching
+  // left or right viewport boundary with 0..1.5px breathing room)
+  // =========================================================================
+  if (viewport.width >= 320) {
+    for (const atom of atoms) {
+      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (atom.ancestorAtomIds.length > 0) continue;
+      if (isInsideNavContainer(atom, atomById)) continue;
+      if (atom.kind !== 'card' && atom.kind !== 'table' && atom.kind !== 'control') continue;
+      // Skip full-bleed headers/banners (>= 95% width) and full-height sidebars (>= 65% height)
+      if (atom.rect.width >= viewport.width * 0.95) continue;
+      if (atom.rect.height >= viewport.height * 0.65) continue;
+      if (atom.rect.width < 40 || atom.rect.height < 20) continue;
+
+      const leftEdgeDist = round2(atom.rect.left);
+      const rightEdgeDist = round2(viewport.width - atom.rect.right);
+      if (leftEdgeDist >= 0 && leftEdgeDist <= 1.5 && atom.rect.right <= viewport.width + 0.5) {
+        pushFinding(
+          'viewport-edge-flush',
+          'spacing',
+          'warn',
+          atom,
+          atom,
+          leftEdgeDist,
+          pickLang(
+            lang,
+            `元素紧贴视口左边缘无呼吸留白：${atom.label} 距视口左侧仅 ${leftEdgeDist}${unit}（建议 >= 8${unit}）`,
+            `Element flush against left viewport edge: ${atom.label} is only ${leftEdgeDist}${unit} from viewport left (recommended >= 8${unit})`,
+          ),
+          {
+            kind: 'margin',
+            direction: 'left',
+            measuredPx: leftEdgeDist,
+            expectedPx: 8,
+            highlightRect: makeBoxRect(0, atom.rect.top, Math.max(4, atom.rect.left), atom.rect.bottom),
+            unit,
+          },
+          'vp-flush-left',
+        );
+      } else if (rightEdgeDist >= 0 && rightEdgeDist <= 1.5 && atom.rect.left >= -0.5) {
+        pushFinding(
+          'viewport-edge-flush',
+          'spacing',
+          'warn',
+          atom,
+          atom,
+          rightEdgeDist,
+          pickLang(
+            lang,
+            `元素紧贴视口右边缘无呼吸留白：${atom.label} 距视口右侧仅 ${rightEdgeDist}${unit}（建议 >= 8${unit}）`,
+            `Element flush against right viewport edge: ${atom.label} is only ${rightEdgeDist}${unit} from viewport right (recommended >= 8${unit})`,
+          ),
+          {
+            kind: 'margin',
+            direction: 'right',
+            measuredPx: rightEdgeDist,
+            expectedPx: 8,
+            highlightRect: makeBoxRect(
+              Math.min(viewport.width - 4, atom.rect.right),
+              atom.rect.top,
+              viewport.width,
+              atom.rect.bottom,
+            ),
+            unit,
+          },
+          'vp-flush-right',
+        );
+      }
     }
   }
 
@@ -943,7 +1108,11 @@ export function analyzeSpacingAndGeometry(
               cur,
               peer,
               minOverlapDim,
-              `元素发生重叠碰撞：${cur.label} 与 ${peer.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}（面积 ${round2(ox * oy)}${unit}²）`,
+              pickLang(
+                lang,
+                `元素发生重叠碰撞：${cur.label} 与 ${peer.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}（面积 ${round2(ox * oy)}${unit}²）`,
+                `Elements overlap: ${cur.label} collides with ${peer.label} by ${round2(ox)}×${round2(oy)}${unit} (area ${round2(ox * oy)}${unit}²)`,
+              ),
               {
                 kind: 'overlap',
                 measuredPx: round2(ox * oy),
@@ -972,7 +1141,11 @@ export function analyzeSpacingAndGeometry(
                   rightAtom,
                   leftAtom,
                   gapX,
-                  `同行元素异常紧贴：${leftAtom.label} 与 ${rightAtom.label} 水平间距仅 ${gapX}${unit}（建议 >= 4${unit}）`,
+                  pickLang(
+                    lang,
+                    `同行元素异常紧贴：${leftAtom.label} 与 ${rightAtom.label} 水平间距仅 ${gapX}${unit}（建议 >= 4${unit}）`,
+                    `Crowded controls in row: ${leftAtom.label} ↔ ${rightAtom.label} gap is only ${gapX}${unit} (recommended >= 4${unit})`,
+                  ),
                   {
                     kind: 'gap',
                     direction: 'horizontal',
@@ -1020,6 +1193,652 @@ export function analyzeSpacingAndGeometry(
   }
 
   // =========================================================================
+  // Rule 7b (P0): `block-gap-collapsed` & Block-Level `element-overlap`
+  // Detects zero-gap / cramped sticking between adjacent distinct blocks:
+  //   - card ↔ card, card ↔ table, table ↔ table (vertical & horizontal)
+  //   - top header/nav/control bar directly stuck onto a card/table below (0..4px)
+  //   - non-ancestor block-to-block overlap (e.g. sticky bar covering card)
+  // =========================================================================
+  const isFullBleedSquaredBar = (a: VisualAtom): boolean =>
+    a.rect.width >= viewport.width * 0.95 && (a.borderRadiusPx ?? 0) < 2;
+
+  const isStrictlyContained = (inner: BoxRect, outer: BoxRect): boolean =>
+    inner.left >= outer.left - 1 &&
+    inner.right <= outer.right + 1 &&
+    inner.top >= outer.top - 1 &&
+    inner.bottom <= outer.bottom + 1;
+
+  const blockCandidates: VisualAtom[] = [];
+  for (const atom of atoms) {
+    if (atom.kind === 'card' || atom.kind === 'table') {
+      blockCandidates.push(atom);
+    } else if (
+      atom.ancestorAtomIds.length === 0 &&
+      (atom.kind === 'heading' || atom.kind === 'control') &&
+      atom.subKind !== 'segmented'
+    ) {
+      blockCandidates.push(atom);
+    }
+  }
+
+  if (blockCandidates.length >= 2) {
+    const BLOCK_BUCKET_W = 200;
+    const MAX_BLOCK_BUCKETS = 48;
+    const MAX_BLOCK_ACTIVE = 48;
+    const MAX_BLOCK_COMPARISONS = 64;
+    const BLOCK_GAP_LOOKBACK = 4;
+
+    const sortedBlocks = [...blockCandidates].sort(
+      (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
+    );
+    const blockBuckets = new Map<number, VisualAtom[]>();
+
+    for (const cur of sortedBlocks) {
+      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      const bStart = Math.floor((cur.rect.left - BLOCK_GAP_LOOKBACK) / BLOCK_BUCKET_W);
+      const bEnd = Math.min(
+        Math.floor((cur.rect.right + BLOCK_GAP_LOOKBACK) / BLOCK_BUCKET_W),
+        bStart + MAX_BLOCK_BUCKETS - 1,
+      );
+      const seenPeers = bEnd > bStart ? new Set<string>() : null;
+      let comparisons = 0;
+
+      for (let b = bStart; b <= bEnd; b++) {
+        const bucket = blockBuckets.get(b);
+        if (!bucket || bucket.length === 0) continue;
+
+        // Keep peers whose bottom is within BLOCK_GAP_LOOKBACK of cur.top so 0..4px vertical sticking is caught
+        let writeIdx = 0;
+        for (let i = 0; i < bucket.length; i++) {
+          const item = bucket[i];
+          if (item.rect.bottom >= cur.rect.top - BLOCK_GAP_LOOKBACK) {
+            bucket[writeIdx++] = item;
+          }
+        }
+        bucket.length = writeIdx;
+
+        for (let i = 0; i < writeIdx; i++) {
+          if (comparisons >= MAX_BLOCK_COMPARISONS) break;
+          const peer = bucket[i];
+          if (seenPeers) {
+            if (seenPeers.has(peer.id)) continue;
+            seenPeers.add(peer.id);
+          }
+          comparisons++;
+
+          if (areAncestorRelated(cur, peer, ancestorSets)) continue;
+          const curIsBlock = cur.kind === 'card' || cur.kind === 'table';
+          const peerIsBlock = peer.kind === 'card' || peer.kind === 'table';
+          // At least one side must be a card/table (control-control is already handled by Rule 7)
+          if (!curIsBlock && !peerIsBlock) continue;
+
+          const ox = horizontalOverlap(cur, peer);
+          const oy = verticalOverlap(cur, peer);
+
+          // 1. Block-level overlap check (excluding implicit strict containment for synthetic inputs)
+          if (ox >= 4 && oy >= 4 && ox * oy >= 32) {
+            const contained =
+              isStrictlyContained(cur.rect, peer.rect) || isStrictlyContained(peer.rect, cur.rect);
+            if (!contained) {
+              const interLeft = Math.max(cur.rect.left, peer.rect.left);
+              const interTop = Math.max(cur.rect.top, peer.rect.top);
+              const interRight = Math.min(cur.rect.right, peer.rect.right);
+              const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
+              const overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
+              pushFinding(
+                'element-overlap',
+                'spacing',
+                'error',
+                cur,
+                peer,
+                round2(Math.min(ox, oy)),
+                pickLang(
+                  lang,
+                  `区块发生重叠遮挡：${cur.label} 与 ${peer.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}`,
+                  `Blocks overlap: ${cur.label} overlaps ${peer.label} by ${round2(ox)}×${round2(oy)}${unit}`,
+                ),
+                {
+                  kind: 'overlap',
+                  measuredPx: round2(ox * oy),
+                  expectedPx: 0,
+                  highlightRect: overlapRect,
+                  unit,
+                },
+                'block-overlap',
+              );
+              continue;
+            }
+          }
+
+          // 2. Vertical zero-gap / cramped sticking between blocks (e.g. top bar/card stuck to card below)
+          if (cur.isFlushJoined || peer.isFlushJoined) continue;
+          if (isFullBleedSquaredBar(cur) && isFullBleedSquaredBar(peer)) continue;
+
+          const [upper, lower] = cur.rect.top <= peer.rect.top ? [cur, peer] : [peer, cur];
+          const gapY = round2(lower.rect.top - upper.rect.bottom);
+          const minW = Math.min(upper.rect.width, lower.rect.width);
+          if (gapY >= 0 && gapY < 4 && minW > 0 && ox >= minW * 0.35) {
+            // Avoid flagging heading directly above card here (handled more specifically by `heading-proximity-violation`)
+            if (upper.kind === 'heading' && (lower.kind === 'card' || lower.kind === 'table')) {
+              continue;
+            }
+            const lowerIsBlock = lower.kind === 'card' || lower.kind === 'table';
+            const upperIsBlock = upper.kind === 'card' || upper.kind === 'table';
+            if (upperIsBlock || lowerIsBlock) {
+              const bandLeft = Math.max(upper.rect.left, lower.rect.left);
+              const bandRight = Math.min(upper.rect.right, lower.rect.right);
+              pushFinding(
+                'block-gap-collapsed',
+                'spacing',
+                gapY <= 1 ? 'error' : 'warn',
+                lower,
+                upper,
+                gapY,
+                pickLang(
+                  lang,
+                  `上下区块间无呼吸缝隙（贴死）：${upper.label} 与下方 ${lower.label} 垂直间距仅 ${gapY}${unit}（建议 >= 8${unit}）`,
+                  `Collapsed vertical gap between blocks: ${upper.label} sticks to ${lower.label} below with ${gapY}${unit} gap (recommended >= 8${unit})`,
+                ),
+                {
+                  kind: 'gap',
+                  direction: 'vertical',
+                  measuredPx: gapY,
+                  expectedPx: 8,
+                  highlightRect: makeBoxRect(
+                    bandLeft,
+                    Math.max(0, upper.rect.bottom - 1),
+                    Math.max(bandLeft + 4, bandRight),
+                    Math.max(upper.rect.bottom + 3, lower.rect.top + 1),
+                  ),
+                  unit,
+                },
+                'block-gap-v',
+              );
+              continue;
+            }
+          }
+
+          // 3. Horizontal zero-gap / cramped sticking between side-by-side cards/tables
+          if (curIsBlock && peerIsBlock && oy > 0) {
+            const minH = Math.min(cur.rect.height, peer.rect.height);
+            const [leftBlk, rightBlk] = cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
+            const gapX = round2(rightBlk.rect.left - leftBlk.rect.right);
+            const hasCardChrome =
+              (leftBlk.borderRadiusPx ?? 4) >= 4 ||
+              (rightBlk.borderRadiusPx ?? 4) >= 4 ||
+              leftBlk.hasDistinctSurface === true ||
+              rightBlk.hasDistinctSurface === true;
+            if (gapX >= 0 && gapX < 4 && minH > 0 && oy >= minH * 0.45 && hasCardChrome) {
+              const bandTop = Math.max(leftBlk.rect.top, rightBlk.rect.top);
+              const bandBottom = Math.min(leftBlk.rect.bottom, rightBlk.rect.bottom);
+              pushFinding(
+                'block-gap-collapsed',
+                'spacing',
+                gapX <= 1 ? 'error' : 'warn',
+                rightBlk,
+                leftBlk,
+                gapX,
+                pickLang(
+                  lang,
+                  `并排区块间无呼吸缝隙（贴死）：${leftBlk.label} 与右侧 ${rightBlk.label} 水平间距仅 ${gapX}${unit}（建议 >= 8${unit}）`,
+                  `Collapsed horizontal gap between blocks: ${leftBlk.label} sticks to ${rightBlk.label} with ${gapX}${unit} gap (recommended >= 8${unit})`,
+                ),
+                {
+                  kind: 'gap',
+                  direction: 'horizontal',
+                  measuredPx: gapX,
+                  expectedPx: 8,
+                  highlightRect: makeBoxRect(
+                    Math.max(0, leftBlk.rect.right - 1),
+                    bandTop,
+                    Math.max(leftBlk.rect.right + 3, rightBlk.rect.left + 1),
+                    Math.max(bandTop + 4, bandBottom),
+                  ),
+                  unit,
+                },
+                'block-gap-h',
+              );
+            }
+          }
+        }
+        if (comparisons >= MAX_BLOCK_COMPARISONS) break;
+      }
+
+      for (let b = bStart; b <= bEnd; b++) {
+        let bucket = blockBuckets.get(b);
+        if (!bucket) {
+          bucket = [cur];
+          blockBuckets.set(b, bucket);
+        } else if (bucket.length < MAX_BLOCK_ACTIVE) {
+          bucket.push(cur);
+        } else {
+          let minIdx = 0;
+          let minBottom = bucket[0].rect.bottom;
+          for (let i = 1; i < bucket.length; i++) {
+            if (bucket[i].rect.bottom < minBottom) {
+              minBottom = bucket[i].rect.bottom;
+              minIdx = i;
+            }
+          }
+          bucket[minIdx] = cur;
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Rule 7c (P0): `heading-proximity-violation`
+  // Gestalt proximity inversion (heading closer to unrelated block ABOVE than
+  // its own content BELOW) OR heading cramped (< 2px) directly above a block.
+  // =========================================================================
+  const headingAtoms = atoms.filter((a) => a.kind === 'heading');
+  if (headingAtoms.length > 0 && atoms.length >= 2) {
+    const byTopAll = [...atoms].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    for (const h of headingAtoms) {
+      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      let nearestAbove: { atom: VisualAtom; gap: number } | null = null;
+      let nearestBelow: { atom: VisualAtom; gap: number } | null = null;
+
+      let checked = 0;
+      for (const other of byTopAll) {
+        if (other.id === h.id || areAncestorRelated(h, other, ancestorSets)) continue;
+        if (other.regionId !== h.regionId && h.ancestorAtomIds.length > 0) continue;
+        const ox = horizontalOverlap(h, other);
+        const minW = Math.min(h.rect.width, other.rect.width);
+        if (minW <= 0 || ox < minW * 0.25) continue;
+        if (++checked > MAX_ACTIVE_WINDOW * 2) break;
+
+        if (other.rect.bottom <= h.rect.top + 0.5) {
+          const gap = round2(Math.max(0, h.rect.top - other.rect.bottom));
+          if (gap <= 120 && (!nearestAbove || gap < nearestAbove.gap)) {
+            nearestAbove = { atom: other, gap };
+          }
+        } else if (other.rect.top >= h.rect.bottom - 0.5) {
+          const gap = round2(Math.max(0, other.rect.top - h.rect.bottom));
+          if (gap <= 120 && (!nearestBelow || gap < nearestBelow.gap)) {
+            nearestBelow = { atom: other, gap };
+          }
+        }
+      }
+
+      if (nearestBelow && nearestBelow.gap < 2 && (nearestBelow.atom.kind === 'card' || nearestBelow.atom.kind === 'table' || nearestBelow.atom.kind === 'control')) {
+        pushFinding(
+          'heading-proximity-violation',
+          'spacing',
+          'warn',
+          h,
+          nearestBelow.atom,
+          nearestBelow.gap,
+          pickLang(
+            lang,
+            `标题紧贴下方内容无呼吸感：${h.label} 与下方 ${nearestBelow.atom.label} 间距仅 ${nearestBelow.gap}${unit}（建议 >= 6${unit}）`,
+            `Heading cramped against content below: ${h.label} ↔ ${nearestBelow.atom.label} gap is only ${nearestBelow.gap}${unit} (recommended >= 6${unit})`,
+          ),
+          {
+            kind: 'gap',
+            direction: 'vertical',
+            measuredPx: nearestBelow.gap,
+            expectedPx: 6,
+            highlightRect: makeBoxRect(
+              Math.min(h.rect.left, nearestBelow.atom.rect.left),
+              Math.max(0, h.rect.bottom - 1),
+              Math.max(h.rect.right, nearestBelow.atom.rect.right),
+              Math.max(h.rect.bottom + 3, nearestBelow.atom.rect.top + 1),
+            ),
+            unit,
+          },
+          'head-cramped',
+        );
+      } else if (nearestAbove && nearestBelow && nearestBelow.gap >= 8 && nearestAbove.gap <= nearestBelow.gap - 2) {
+        const invDelta = round2(nearestBelow.gap - nearestAbove.gap);
+        pushFinding(
+          'heading-proximity-violation',
+          'spacing',
+          invDelta >= 6 ? 'error' : 'warn',
+          h,
+          nearestBelow.atom,
+          invDelta,
+          pickLang(
+            lang,
+            `标题亲密性倒挂：${h.label} 距上方 ${nearestAbove.atom.label} (${nearestAbove.gap}${unit}) 比距下方所属内容 ${nearestBelow.atom.label} (${nearestBelow.gap}${unit}) 更近`,
+            `Heading proximity inversion: ${h.label} is closer to unrelated upper block ${nearestAbove.atom.label} (${nearestAbove.gap}${unit}) than to its own content ${nearestBelow.atom.label} (${nearestBelow.gap}${unit})`,
+          ),
+          {
+            kind: 'gap',
+            direction: 'vertical',
+            measuredPx: nearestAbove.gap,
+            expectedPx: nearestBelow.gap,
+            highlightRect: makeBoxRect(h.rect.left, nearestAbove.atom.rect.bottom, h.rect.right, h.rect.top),
+            secondaryRect: makeBoxRect(h.rect.left, h.rect.bottom, h.rect.right, nearestBelow.atom.rect.top),
+            unit,
+          },
+          'head-proximity',
+        );
+      }
+    }
+  }
+
+  // =========================================================================
+  // Rule 7d (P1): `grid-column-width-drift` (Side-by-side peer cards with
+  // near-equal widths drifting 3..24px, e.g. missing `min-w-0`)
+  // =========================================================================
+  if (cardAtoms.length >= 2) {
+    const cardsByTop = [...cardAtoms].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    const activeCardRows: Array<{ items: VisualAtom[]; maxBottom: number; ref: VisualAtom }> = [];
+    const completedCardRows: VisualAtom[][] = [];
+
+    for (const c of cardsByTop) {
+      let placed = false;
+      for (let i = activeCardRows.length - 1; i >= 0; i--) {
+        const row = activeCardRows[i];
+        if (row.maxBottom < c.rect.top) {
+          if (row.items.length >= 2) completedCardRows.push(row.items);
+          activeCardRows.splice(i, 1);
+          continue;
+        }
+        const vOv = verticalOverlap(row.ref, c);
+        const minH = Math.min(row.ref.rect.height, c.rect.height);
+        if (
+          minH > 0 &&
+          vOv >= minH * 0.5 &&
+          row.ref.regionId === c.regionId &&
+          (cardDepthById.get(row.ref.id) ?? 0) === (cardDepthById.get(c.id) ?? 0) &&
+          !areAncestorRelated(row.ref, c, ancestorSets)
+        ) {
+          row.items.push(c);
+          if (c.rect.bottom > row.maxBottom) row.maxBottom = c.rect.bottom;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        if (activeCardRows.length >= MAX_ACTIVE_WINDOW) {
+          const evicted = activeCardRows.shift();
+          if (evicted && evicted.items.length >= 2) completedCardRows.push(evicted.items);
+        }
+        activeCardRows.push({ items: [c], maxBottom: c.rect.bottom, ref: c });
+      }
+    }
+    for (const row of activeCardRows) {
+      if (row.items.length >= 2) completedCardRows.push(row.items);
+    }
+
+    for (const row of completedCardRows) {
+      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      const sortedRow = [...row].sort((a, b) => a.rect.left - b.rect.left);
+      const widths = sortedRow.map((c) => c.rect.width);
+      const minW = Math.min(...widths);
+      const maxW = Math.max(...widths);
+      if (minW < 120 || maxW / minW > 1.25) continue;
+
+      const medW = round2(median(widths));
+      if (sortedRow.length === 2) {
+        const [a, b] = sortedRow;
+        const gapX = b.rect.left - a.rect.right;
+        if (gapX < -1 || gapX > 120) continue;
+        const diff = round2(b.rect.width - a.rect.width);
+        const absDiff = Math.abs(diff);
+        if (absDiff >= 3 && absDiff <= 24) {
+          pushFinding(
+            'grid-column-width-drift',
+            'size',
+            absDiff >= 8 ? 'error' : 'warn',
+            b,
+            a,
+            diff,
+            pickLang(
+              lang,
+              `并排等宽卡片列宽微差：${b.label} (${b.rect.width}${unit}) 与 ${a.label} (${a.rect.width}${unit}) 宽度相差 ${absDiff}${unit}`,
+              `Grid column width drift: side-by-side cards ${b.label} (${b.rect.width}${unit}) vs ${a.label} (${a.rect.width}${unit}) differ by ${absDiff}${unit}`,
+            ),
+            {
+              kind: 'width',
+              direction: 'horizontal',
+              measuredPx: b.rect.width,
+              expectedPx: a.rect.width,
+              highlightRect: b.rect,
+              secondaryRect: a.rect,
+              unit,
+            },
+            'col-width',
+          );
+        }
+      } else {
+        const anchorCard = [...sortedRow].sort(
+          (a, b) => Math.abs(a.rect.width - medW) - Math.abs(b.rect.width - medW),
+        )[0];
+        for (const c of sortedRow) {
+          if (c.id === anchorCard.id) continue;
+          const delta = round2(c.rect.width - medW);
+          const absDelta = Math.abs(delta);
+          if (absDelta >= 3 && absDelta <= 24) {
+            pushFinding(
+              'grid-column-width-drift',
+              'size',
+              absDelta >= 8 ? 'error' : 'warn',
+              c,
+              anchorCard,
+              delta,
+              pickLang(
+                lang,
+                `并排等宽卡片列宽微差：${c.label} (${c.rect.width}${unit}) 偏离同行中位宽度 ${medW}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+                `Grid column width drift: ${c.label} (${c.rect.width}${unit}) drifts ${delta > 0 ? `+${delta}` : delta}${unit} from row median width ${medW}${unit}`,
+              ),
+              {
+                kind: 'width',
+                direction: 'horizontal',
+                measuredPx: c.rect.width,
+                expectedPx: medW,
+                highlightRect: c.rect,
+                secondaryRect: anchorCard.rect,
+                unit,
+              },
+              'col-width',
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Rule 7e (P1): `container-center-drift`
+  // Sole child on its visual row inside a parent card with >= 24px L/R margins
+  // (visually meant to be centered) whose midX drifts 3..20px off parent midX.
+  // =========================================================================
+  for (const [cardId, children] of cardChildren) {
+    if (findings.length >= MAX_SPACING_FINDINGS) break;
+    const parent = atomById.get(cardId);
+    if (!parent || parent.rect.width < 200) continue;
+
+    for (const child of children) {
+      if (child.kind !== 'heading' && child.kind !== 'control') continue;
+      if (child.subKind === 'label') continue;
+      const leftMargin = child.rect.left - parent.rect.left;
+      const rightMargin = parent.rect.right - child.rect.right;
+      if (leftMargin < 24 || rightMargin < 24) continue;
+
+      // Ensure child is the sole element on its visual row inside this card
+      let hasRowPeer = false;
+      for (const peer of children) {
+        if (peer.id === child.id || areAncestorRelated(child, peer, ancestorSets)) continue;
+        if (verticalOverlap(child, peer) > 4) {
+          hasRowPeer = true;
+          break;
+        }
+      }
+      if (hasRowPeer) continue;
+
+      const drift = round2(child.rect.midX - parent.rect.midX);
+      const absDrift = Math.abs(drift);
+      if (absDrift >= 3 && absDrift <= 20 && absDrift / parent.rect.width <= 0.08) {
+        pushFinding(
+          'container-center-drift',
+          'x',
+          absDrift >= 6 ? 'error' : 'warn',
+          child,
+          parent,
+          drift,
+          pickLang(
+            lang,
+            `居中元素视觉偏位：${child.label} 相对父容器 ${parent.label} 水平中心偏移 ${drift > 0 ? `+${drift}` : drift}${unit}（左留白 ${round2(leftMargin)}${unit} vs 右留白 ${round2(rightMargin)}${unit}）`,
+            `Centered element off-axis: ${child.label} drifts ${drift > 0 ? `+${drift}` : drift}${unit} from ${parent.label} horizontal center (left ${round2(leftMargin)}${unit} vs right ${round2(rightMargin)}${unit})`,
+          ),
+          {
+            kind: 'center',
+            direction: 'horizontal',
+            measuredPx: round2(leftMargin),
+            expectedPx: round2(rightMargin),
+            highlightRect: child.rect,
+            secondaryRect: parent.rect,
+            unit,
+          },
+          'center-x',
+        );
+      }
+    }
+  }
+
+  // =========================================================================
+  // Rule 7f (P1): `form-label-control-misalign`
+  // Form <label> beside an input field: checks vertical centerline alignment
+  // AND horizontal gap consistency across stacked label-field rows.
+  // =========================================================================
+  const labelAtoms = atoms.filter((a) => a.subKind === 'label');
+  const fieldAtoms = atoms.filter((a) => a.subKind === 'field');
+  if (labelAtoms.length > 0 && fieldAtoms.length > 0) {
+    interface LabelFieldPair {
+      readonly label: VisualAtom;
+      readonly field: VisualAtom;
+      readonly gapX: number;
+    }
+    const pairsByRegion = new Map<string, LabelFieldPair[]>();
+
+    for (const lbl of labelAtoms) {
+      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      let bestField: { field: VisualAtom; gapX: number } | null = null;
+      for (const fld of fieldAtoms) {
+        if (fld.regionId !== lbl.regionId || areAncestorRelated(lbl, fld, ancestorSets)) continue;
+        const vOv = verticalOverlap(lbl, fld);
+        const minH = Math.min(lbl.rect.height, fld.rect.height);
+        if (minH <= 0 || vOv < minH * 0.4) continue;
+        const gapX = round2(fld.rect.left - lbl.rect.right);
+        if (gapX < 0 || gapX > 64) continue;
+        if (!bestField || gapX < bestField.gapX) {
+          bestField = { field: fld, gapX };
+        }
+      }
+      if (!bestField) continue;
+
+      const list = pairsByRegion.get(lbl.regionId) ?? [];
+      list.push({ label: lbl, field: bestField.field, gapX: bestField.gapX });
+      pairsByRegion.set(lbl.regionId, list);
+
+      const midYDelta = round2(lbl.rect.midY - bestField.field.rect.midY);
+      const absMidY = Math.abs(midYDelta);
+      if (absMidY >= 2.5 && absMidY <= 14) {
+        pushFinding(
+          'form-label-control-misalign',
+          'y',
+          absMidY >= 5 ? 'error' : 'warn',
+          lbl,
+          bestField.field,
+          midYDelta,
+          pickLang(
+            lang,
+            `表单标签与输入框垂直未居中对齐：${lbl.label} 与 ${bestField.field.label} 垂直中线偏差 ${midYDelta > 0 ? `+${midYDelta}` : midYDelta}${unit}`,
+            `Form label/field vertical misalignment: ${lbl.label} center drifts ${midYDelta > 0 ? `+${midYDelta}` : midYDelta}${unit} from ${bestField.field.label}`,
+          ),
+          {
+            kind: 'gap',
+            direction: 'vertical',
+            measuredPx: absMidY,
+            expectedPx: 0,
+            highlightRect: lbl.rect,
+            secondaryRect: bestField.field.rect,
+            unit,
+          },
+          'form-midy',
+        );
+      }
+    }
+
+    for (const [, pairs] of pairsByRegion) {
+      if (pairs.length < 3) continue;
+      const medGap = round2(median(pairs.map((p) => p.gapX)));
+      for (const pair of pairs) {
+        const delta = round2(pair.gapX - medGap);
+        const absDelta = Math.abs(delta);
+        if (absDelta >= 2.5 && absDelta <= 16) {
+          pushFinding(
+            'form-label-control-misalign',
+            'spacing',
+            absDelta >= 6 ? 'error' : 'warn',
+            pair.field,
+            pair.label,
+            delta,
+            pickLang(
+              lang,
+              `表单标签与控件水平间距不统一：${pair.label.label} ↔ ${pair.field.label} 间距 ${pair.gapX}${unit}，偏离同组中位间距 ${medGap}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+              `Inconsistent form label-to-field gap: ${pair.label.label} ↔ ${pair.field.label} is ${pair.gapX}${unit} vs group median ${medGap}${unit} (${delta > 0 ? `+${delta}` : delta}${unit})`,
+            ),
+            {
+              kind: 'gap',
+              direction: 'horizontal',
+              measuredPx: pair.gapX,
+              expectedPx: medGap,
+              highlightRect: makeBoxRect(
+                pair.label.rect.right,
+                Math.min(pair.label.rect.top, pair.field.rect.top),
+                pair.field.rect.left,
+                Math.max(pair.label.rect.bottom, pair.field.rect.bottom),
+              ),
+              unit,
+            },
+            'form-gap',
+          );
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Rule 7g (P3): `responsive-stretch-overflow`
+  // Ultra-wide desktop sanity check: unconstrained single-line input fields
+  // stretching >= 1200px and >= 72% of an ultra-wide viewport (>= 1600px).
+  // =========================================================================
+  if (platform === 'web' && viewport.width >= 1600) {
+    for (const fld of fieldAtoms) {
+      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (fld.rect.width >= 1200 && fld.rect.width >= viewport.width * 0.72 && fld.rect.height <= 56) {
+        const excess = round2(fld.rect.width - 960);
+        pushFinding(
+          'responsive-stretch-overflow',
+          'size',
+          'warn',
+          fld,
+          fld,
+          excess,
+          pickLang(
+            lang,
+            `大屏输入框过度拉伸失控：${fld.label} 宽度达 ${fld.rect.width}${unit}（占视口 ${Math.round((fld.rect.width / viewport.width) * 100)}%），建议给表单容器增加 max-width`,
+            `Unconstrained ultra-wide input stretch: ${fld.label} spans ${fld.rect.width}${unit} (${Math.round((fld.rect.width / viewport.width) * 100)}% of viewport); add a max-width container`,
+          ),
+          {
+            kind: 'width',
+            direction: 'horizontal',
+            measuredPx: fld.rect.width,
+            expectedPx: 960,
+            highlightRect: fld.rect,
+            unit,
+          },
+          'stretch',
+        );
+      }
+    }
+  }
+
+  // =========================================================================
   // Rules 9 & 10: Mobile-only (`safe-area-violation` & `touch-target-too-small`)
   // =========================================================================
   if (platform === 'ios' || platform === 'android') {
@@ -1049,7 +1868,11 @@ export function analyzeSpacingAndGeometry(
             atom,
             atom,
             round2(-intrusion),
-            `交互控件侵入顶部安全区：${atom.label} 顶边 ${atom.rect.top}${unit} < 顶部安全区 ${topInset}${unit}（侵入 ${intrusion}${unit}）`,
+            pickLang(
+              lang,
+              `交互控件侵入顶部安全区：${atom.label} 顶边 ${atom.rect.top}${unit} < 顶部安全区 ${topInset}${unit}（侵入 ${intrusion}${unit}）`,
+              `Control intrudes into top safe area: ${atom.label} top ${atom.rect.top}${unit} < safe top ${topInset}${unit} (intrusion ${intrusion}${unit})`,
+            ),
             {
               kind: 'safe-area',
               direction: 'top',
@@ -1072,7 +1895,11 @@ export function analyzeSpacingAndGeometry(
             atom,
             atom,
             intrusion,
-            `交互控件侵入底部安全区：${atom.label} 底边 ${atom.rect.bottom}${unit} > 安全底线 ${safeBottomY}${unit}（底部安全区 ${bottomInset}${unit}，侵入 ${intrusion}${unit}）`,
+            pickLang(
+              lang,
+              `交互控件侵入底部安全区：${atom.label} 底边 ${atom.rect.bottom}${unit} > 安全底线 ${safeBottomY}${unit}（底部安全区 ${bottomInset}${unit}，侵入 ${intrusion}${unit}）`,
+              `Control intrudes into bottom safe area: ${atom.label} bottom ${atom.rect.bottom}${unit} > safe bottom ${safeBottomY}${unit} (intrusion ${intrusion}${unit})`,
+            ),
             {
               kind: 'safe-area',
               direction: 'bottom',
@@ -1099,7 +1926,11 @@ export function analyzeSpacingAndGeometry(
           atom,
           atom,
           round2(-shortfall),
-          `移动端触控热区偏小：${atom.label} 尺寸 ${atom.rect.width}×${atom.rect.height}${unit}，低于 ${specName} 最小触控标准 ${minTouchTarget}×${minTouchTarget}${unit}`,
+          pickLang(
+            lang,
+            `移动端触控热区偏小：${atom.label} 尺寸 ${atom.rect.width}×${atom.rect.height}${unit}，低于 ${specName} 最小触控标准 ${minTouchTarget}×${minTouchTarget}${unit}`,
+            `Touch target too small: ${atom.label} is ${atom.rect.width}×${atom.rect.height}${unit}, below ${specName} minimum ${minTouchTarget}×${minTouchTarget}${unit}`,
+          ),
           {
             kind: 'touch-target',
             measuredPx: round2(Math.min(atom.rect.width, atom.rect.height)),
@@ -1127,7 +1958,11 @@ export function analyzeSpacingAndGeometry(
           item.subject,
           item.anchor,
           delta,
-          `间距偏离 ${gridStepPx}${unit} 网格节奏：${item.desc} 实测 ${item.value}${unit}，最近合法网格值 ${nearest}${unit}（偏离 ${delta > 0 ? `+${delta}` : delta}${unit}）`,
+          pickLang(
+            lang,
+            `间距偏离 ${gridStepPx}${unit} 网格节奏：${item.desc} 实测 ${item.value}${unit}，最近合法网格值 ${nearest}${unit}（偏离 ${delta > 0 ? `+${delta}` : delta}${unit}）`,
+            `Spacing off ${gridStepPx}${unit} grid: ${item.kind}(${item.direction}) measured ${item.value}${unit} vs nearest grid step ${nearest}${unit} (${delta > 0 ? `+${delta}` : delta}${unit})`,
+          ),
           {
             kind: item.kind,
             direction: item.direction,

@@ -560,6 +560,8 @@ export function drawRedlineOnPixelImage(
         label = `${f.id} inset:${om.textLeftInset}${om.unit} (${sign}${om.unit})`;
       } else if (f.rule === 'content-clipped-or-overflow') {
         label = `${f.id} CLIP L:${om.leftGap} R:${om.rightGap} B:${om.bottomGap}${om.unit}`;
+      } else if (f.rule === 'low-contrast-text') {
+        label = `${f.id} contrast:${om.contrastRatio ?? 0}:1`;
       } else {
         label = `${f.id} T:${om.topGap} B:${om.bottomGap}${om.unit} (${sign}${om.unit})`;
       }
@@ -577,6 +579,28 @@ export function drawRedlineOnPixelImage(
           sm.kind === 'overlap'
             ? `${f.id} popover-overlap (${f.deltaPx}${smUnit})`
             : `${f.id} popover-gap:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 1}${smUnit}`;
+      } else if (f.rule === 'block-gap-collapsed') {
+        label = `${f.id} block-gap:${sm.measuredPx ?? 0}${smUnit}`;
+      } else if (f.rule === 'heading-proximity-violation') {
+        label = `${f.id} heading-gap:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 0}${smUnit}`;
+      } else if (f.rule === 'control-unexpected-wrap') {
+        label = `${f.id} wrap:${sm.measuredPx ?? 2}L`;
+      } else if (f.rule === 'container-center-drift') {
+        label = `${f.id} center (${sign}${smUnit})`;
+      } else if (f.rule === 'grid-column-width-drift') {
+        label = `${f.id} W:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 0}${smUnit}`;
+      } else if (f.rule === 'responsive-stretch-overflow') {
+        label = `${f.id} stretch:${sm.measuredPx ?? 0}${smUnit}`;
+      } else if (f.rule === 'image-aspect-distortion') {
+        label = sm.measuredPx === 0 ? `${f.id} img-broken` : `${f.id} img:${sm.measuredPx}x`;
+      } else if (f.rule === 'focus-ring-clipped') {
+        label = `${f.id} focus-clip:${sm.direction ?? ''}`;
+      } else if (f.rule === 'surface-boundary-invisible') {
+        label = `${f.id} low-surface-contrast`;
+      } else if (f.rule === 'horizontal-page-overflow') {
+        label = `${f.id} page-overflow (+${f.deltaPx}${smUnit})`;
+      } else if (f.rule === 'viewport-edge-flush') {
+        label = `${f.id} edge-flush:${sm.measuredPx ?? 0}${smUnit}`;
       } else if (sm.kind === 'overlap') {
         label = `${f.id} overlap (${sign}${smUnit})`;
       } else if (sm.kind === 'overflow') {

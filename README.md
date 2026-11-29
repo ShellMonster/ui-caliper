@@ -66,7 +66,7 @@ UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/co
 
 ---
 
-## Rule Catalog (26 Rules)
+## Rule Catalog (41 Rules)
 
 ### 1. Sparse Pixel Rails & Dimension Alignment (6 Rules · `src/core/rails.ts`)
 
@@ -79,22 +79,30 @@ UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/co
 | `y-rail-card-bottom-drift` | Web / iOS / Android | Side-by-side cards have nearly-aligned but drifted bottom edges |
 | `row-height-inconsistent` | Web / iOS / Android | Controls on the same visual row have inconsistent heights (e.g., 32px input next to 28px button) |
 
-### 2. Spacing, Padding, Collisions, Overflow & Mobile Guidelines (10 Rules · `src/core/spacing-rules.ts`)
+### 2. Spacing, Block Breathing, Padding, Collisions, Grid & Mobile Guidelines (18 Rules · `src/core/spacing-rules.ts`)
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
 | `sibling-gap-inconsistent` | Web / iOS / Android | Uneven adjacent gaps among sibling elements in a row or column (retains `0`-gap samples) |
+| `block-gap-collapsed` | Web / iOS / Android | Adjacent standalone blocks (top bar↔card, card↔card, card↔table) stuck together with `0–4px` collapsed gap (exempts flush-joined lists & full-bleed squared bars) |
+| `heading-proximity-violation` | Web / iOS / Android | Gestalt proximity inversion (heading closer to unrelated upper block than its own content below) or cramped `< 2px` above a block |
 | `card-padding-asymmetry` | Web / iOS / Android | Asymmetric left vs. right inner padding within a single card or section |
-| `card-padding-inconsistent` | Web / iOS / Android | Inconsistent inner padding across peer cards at the same nesting depth (isolates nested cards) |
+| `card-padding-vertical-asymmetry` | Web / iOS / Android | Asymmetric top vs. bottom card inner padding or cramped edge (`< 4px` vs `>= 10px` opposite) |
+| `card-padding-inconsistent` | Web / iOS / Android | Inconsistent left/top/right/bottom inner padding across peer cards at the same nesting depth (isolates nested cards) |
 | `viewport-margin-asymmetry` | Web / iOS / Android | Asymmetric left vs. right viewport margins around the main content area |
-| `element-overlap` | Web / iOS / Android | Non-ancestor elements overlapping/colliding (2D X-bucket sweep-line, including cross-region collisions) |
+| `viewport-edge-flush` | Web / iOS / Android | Non-full-bleed top-level card/table/control sitting flush (`<= 1.5px`) against left or right viewport edge |
+| `element-overlap` | Web / iOS / Android | Non-ancestor elements or blocks (`control`/`heading`/`card`/`table`) overlapping/colliding (2D X-bucket sweep-line, including cross-region collisions) |
 | `element-crowded` | Web / iOS / Android | Controls, pills, or headings in a row packed uncomfortably close (`< 2px/pt/dp`) |
 | `content-clipped-or-overflow` | Web / iOS / Android | Child extends beyond parent bounds (geometry) or glyph ink clips against container edge (pixel) |
+| `grid-column-width-drift` | Web / iOS / Android | Side-by-side equal-width cards drifting `3–24px` in width (e.g. missing `min-w-0`) |
+| `container-center-drift` | Web / iOS / Android | Sole centered heading or control inside a card drifting `3–20px` off its parent horizontal center |
+| `form-label-control-misalign` | Web / iOS / Android | Form `<label>` vertically misaligned with its paired input field or inconsistent horizontal gap across stacked rows |
+| `responsive-stretch-overflow` | Web | Single-line input field unconstrained on ultra-wide screens (`>= 1600px` viewport, input `>= 1200px` & `>= 72%` width) |
 | `safe-area-violation` | iOS / Android | Interactive control intrudes into notch / Dynamic Island / Home Indicator / system bars (exempts navigation bar subtrees) |
 | `touch-target-too-small` | iOS / Android | Raw touch target smaller than iOS `44×44pt` or Android `48×48dp` guidelines (configurable) |
 | `spacing-off-grid` | Web / iOS / Android | **Off by default**; enabled via `--grid-step <n>` to verify spacing and card padding align to the grid step |
 
-### 3. Pixel-Ink Optical Centering for Pills, Buttons & Inputs (7 Rules · `src/core/pill-optical.ts`)
+### 3. Pixel-Ink Optical Centering, Real-Pixel Contrast & Surface Visibility (9 Rules · `src/core/pill-optical.ts`)
 
 Uses per-row rounded-corner contour clipping plus real foreground glyph ink bounding boxes — completely bypassing Android `includeFontPadding`, iOS 44pt expanded hit areas, and CSS `line-height` box distortion, with automatic descender protection for Latin letters (`g`, `j`, `p`, `q`, `y`):
 
@@ -107,8 +115,20 @@ Uses per-row rounded-corner contour clipping plus real foreground glyph ink boun
 | `icon-text-gap-drift` | Web / iOS / Android | Inconsistent icon-to-text spacing across sibling icon+label controls in the same region |
 | `field-text-optical-drift` | Web / iOS / Android | Vertically off-center text inside text inputs / search fields (including border-only white-bg inputs) |
 | `field-group-text-inset-drift` | Web / iOS / Android | Left-aligned stacked input fields with mismatched internal left text insets |
+| `low-contrast-text` | Web / iOS / Android | Real-pixel WCAG 2.1 text contrast ratio below AA (`< 4.5:1` normal / `< 3.0:1` large text) sampled directly from rendered ink vs background |
+| `surface-boundary-invisible` | Web / iOS / Android | Card surface and border melt into surrounding background across `>= 3/4` edges (negligible luminance delta) |
 
-### 4. Multi-Layer Popover & Overlay Rules (3 Rules · `src/core/layer-rules.ts`)
+### 4. Web DOM Layout Integrity & Media Rules (5 Rules · `src/core/dom-rules.ts`)
+
+| Rule ID | Platforms | What It Detects |
+| :--- | :---: | :--- |
+| `control-unexpected-wrap` | Web | Short single-line button/pill text unexpectedly wraps onto 2+ lines (via read-only `Range.getClientRects()`) |
+| `horizontal-page-overflow` | Web | Page `scrollWidth` exceeds viewport width, causing unintended horizontal scrollbars |
+| `table-header-cell-misalign` | Web | Table `<th>` column left/right boundaries diverge `>= 2px` from the first visible `<td>` row |
+| `image-aspect-distortion` | Web | Broken `<img>` (`naturalWidth === 0`) or aspect ratio distortion `>= 1.18×` without `object-fit: cover/contain` |
+| `focus-ring-clipped` | Web | Interactive button/input sits flush (`<= 2px`) inside an `overflow: hidden/clip` ancestor that slices off focus rings |
+
+### 5. Multi-Layer Popover & Overlay Rules (3 Rules · `src/core/layer-rules.ts`)
 
 With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the base page and every overlay layer are analyzed in strict isolation while also checking cross-layer geometry between each overlay and its trigger:
 
@@ -144,6 +164,7 @@ caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings 
   --explore-layers \
   --max-layers 6 \
   --grid-step 8 \
+  --lang en \
   --out ./reports/web-check \
   --open
 

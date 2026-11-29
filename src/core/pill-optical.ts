@@ -1,13 +1,21 @@
+import { normalizeReportLang, pickLang } from './i18n.js';
 import type { PixelImage } from './png-codec.js';
 import type {
   BoxRect,
   CoordUnit,
   LayoutFinding,
   OpticalTextMetrics,
+  ReportLang,
   VisualAtom,
 } from './types.js';
 
 export interface PillOpticalOptions {
+  /** Diagnostic message language (`'zh'` default or `'en'`). */
+  readonly lang?: ReportLang;
+  /** Enable real-pixel WCAG 2.1 text contrast checks (`low-contrast-text`). Default: true */
+  readonly checkContrast?: boolean;
+  /** Enable card surface-vs-background boundary visibility checks (`surface-boundary-invisible`). Default: true */
+  readonly checkSurfaceBoundary?: boolean;
   /** Minimum |topGap - bottomGap| (in logical px/pt/dp) to flag a single pill. Default: 1.5 */
   readonly minAsymmetry?: number;
   /** Relaxed asymmetry threshold when the text contains Latin descenders (g, j, p, q, y). Default: 2.5 */
@@ -96,6 +104,25 @@ function makeBoxRect(left: number, top: number, right: number, bottom: number): 
     midX: round2(l + w / 2),
     midY: round2(t + h / 2),
   };
+}
+
+function relativeLuminance(rgb: readonly [number, number, number]): number {
+  const lin = (c: number): number => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+}
+
+function wcagContrastRatio(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): number {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  const hi = Math.max(la, lb);
+  const lo = Math.min(la, lb);
+  return round2((hi + 0.05) / (lo + 0.05));
 }
 
 function rgbAt(img: PixelImage, x: number, y: number): [number, number, number] {
@@ -592,11 +619,12 @@ export function measurePillOpticalInImage(
     }
   }
 
-  const measureVerticalBounds = (xLeftPx: number, xRightPx: number) => {
+  const measureVerticalBounds = (xLeftPx: number, xRightPx: number, collectContrast = false) => {
     const minRowInkPixels = Math.max(1, Math.round(s));
     let topPx = -1;
     let botPx = -1;
     let totalInk = 0;
+    const inkSamples: Array<{ dist: number; rgb: [number, number, number] }> = [];
     for (let row = 0; row < scanH; row++) {
       const y = scanTop + row;
       const xStart = Math.max(xLeftPx, rowSafeLeft[row]);
@@ -604,8 +632,13 @@ export function measurePillOpticalInImage(
       if (xEnd <= xStart) continue;
       let rowCount = 0;
       for (let x = xStart; x < xEnd; x++) {
-        if (rgbDist(rgbAt(img, x, y), pillBg) >= opts.inkDiffThreshold) {
+        const pxRgb = rgbAt(img, x, y);
+        const dist = rgbDist(pxRgb, pillBg);
+        if (dist >= opts.inkDiffThreshold) {
           rowCount++;
+          if (collectContrast && inkSamples.length < 400) {
+            inkSamples.push({ dist, rgb: [pxRgb[0], pxRgb[1], pxRgb[2]] });
+          }
         }
       }
       if (rowCount >= minRowInkPixels) {
@@ -614,12 +647,23 @@ export function measurePillOpticalInImage(
         totalInk += rowCount;
       }
     }
-    return { topPx, botPx, totalInk };
+    let contrastRatio: number | undefined;
+    if (collectContrast && inkSamples.length >= 6) {
+      inkSamples.sort((a, b) => b.dist - a.dist);
+      // Use top-25% deepest ink pixels (avoids anti-aliased edge pixels diluting glyph foreground color)
+      const topN = Math.max(4, Math.min(32, Math.floor(inkSamples.length * 0.25)));
+      const rs = inkSamples.slice(0, topN).map((item) => item.rgb[0]);
+      const gs = inkSamples.slice(0, topN).map((item) => item.rgb[1]);
+      const bs = inkSamples.slice(0, topN).map((item) => item.rgb[2]);
+      const fgRgb: [number, number, number] = [median(rs), median(gs), median(bs)];
+      contrastRatio = wcagContrastRatio(fgRgb, pillBg);
+    }
+    return { topPx, botPx, totalInk, contrastRatio };
   };
 
   const inkLeftPx = scanLeft + textRuns[0].start;
   const inkRightPx = scanLeft + textRuns[textRuns.length - 1].end;
-  const textV = measureVerticalBounds(inkLeftPx, inkRightPx);
+  const textV = measureVerticalBounds(inkLeftPx, inkRightPx, true);
   if (textV.topPx === -1 || textV.botPx <= textV.topPx) return null;
 
   const inkH = textV.botPx - textV.topPx;
@@ -688,6 +732,7 @@ export function measurePillOpticalInImage(
     iconTextGap,
     iconTextMidYDelta,
     hasDescender,
+    contrastRatio: textV.contrastRatio,
     unit,
   };
 }
@@ -723,6 +768,10 @@ export function analyzePillOpticalAlignment(
       `scaleFactor must be a finite number in (0, 10], got ${String(scaleFactor)}`,
     );
   }
+
+  const lang: ReportLang = normalizeReportLang(userOptions.lang);
+  const checkContrast = userOptions.checkContrast ?? true;
+  const checkSurfaceBoundary = userOptions.checkSurfaceBoundary ?? true;
 
   const minAsymmetry = validateFiniteRange(
     'minAsymmetry',
@@ -882,8 +931,44 @@ export function analyzePillOpticalAlignment(
         deltaPx: round2(minGap),
         crossRegion: false,
         opticalMetrics: metrics,
-        message: `${atom.label} 内部文字疑似被容器裁切或贴边溢出：${sideDesc}`,
+        message: pickLang(
+          lang,
+          `${atom.label} 内部文字疑似被容器裁切或贴边溢出：${sideDesc}`,
+          `Glyph ink clipped or flush against container wall in ${atom.label}: ${sideDesc}`,
+        ),
       });
+    }
+
+    // -----------------------------------------------------------------------
+    // P2: `low-contrast-text` (Real-pixel WCAG 2.1 contrast ratio check)
+    // -----------------------------------------------------------------------
+    if (
+      checkContrast &&
+      metrics.contrastRatio !== undefined &&
+      metrics.contrastRatio > 1.05
+    ) {
+      const fontSize = atom.fontSizePx ?? 14;
+      const fontWeight = atom.fontWeight ?? 400;
+      const isLargeText = fontSize >= 18 || (fontSize >= 14 && fontWeight >= 700);
+      const minWcag = isLargeText ? 3.0 : 4.5;
+      if (metrics.contrastRatio < minWcag) {
+        findings.push({
+          id: `OPT-${findings.length + 1}`,
+          rule: 'low-contrast-text',
+          axis: 'optical',
+          severity: metrics.contrastRatio < 3.0 ? 'error' : 'warn',
+          subject: atom,
+          anchor: atom,
+          deltaPx: round2(metrics.contrastRatio - minWcag),
+          crossRegion: false,
+          opticalMetrics: metrics,
+          message: pickLang(
+            lang,
+            `真实像素文字对比度不足：${atom.label} 实测 WCAG 对比度 ${metrics.contrastRatio}:1，低于 AA 标准 ${minWcag}:1`,
+            `Low pixel text contrast: ${atom.label} measured WCAG ${metrics.contrastRatio}:1, below AA minimum ${minWcag}:1`,
+          ),
+        });
+      }
     }
 
     // -----------------------------------------------------------------------
@@ -900,6 +985,7 @@ export function analyzePillOpticalAlignment(
         : minFieldAsymmetry;
       if (absAsym >= fieldThreshold && vRatio >= 0.22 && !clippedOverflowAtomIds.has(atom.id)) {
         const direction = metrics.asymmetry > 0 ? '偏下' : '偏上';
+        const dirEn = metrics.asymmetry > 0 ? 'text sits low' : 'text sits high';
         findings.push({
           id: `OPT-${findings.length + 1}`,
           rule: 'field-text-optical-drift',
@@ -910,7 +996,11 @@ export function analyzePillOpticalAlignment(
           deltaPx: metrics.asymmetry,
           crossRegion: false,
           opticalMetrics: metrics,
-          message: `输入框内文字视觉上下偏位：${atom.label} 上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}（差 ${round2(absAsym)}${unit}，文字${direction}）`,
+          message: pickLang(
+            lang,
+            `输入框内文字视觉上下偏位：${atom.label} 上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}（差 ${round2(absAsym)}${unit}，文字${direction}）`,
+            `Input field text vertical optical drift: ${atom.label} top ${metrics.topGap}${unit} vs bottom ${metrics.bottomGap}${unit} (Δ ${round2(absAsym)}${unit}, ${dirEn})`,
+          ),
         });
       }
     } else {
@@ -919,6 +1009,7 @@ export function analyzePillOpticalAlignment(
       if (absAsym >= threshold && vRatio >= minAsymmetryRatio) {
         asymmetricAtomIds.add(atom.id);
         const direction = metrics.asymmetry > 0 ? '偏下' : '偏上';
+        const dirEn = metrics.asymmetry > 0 ? 'text sits low' : 'text sits high';
         const severity: 'error' | 'warn' = absAsym >= 3 ? 'error' : 'warn';
         findings.push({
           id: `OPT-${findings.length + 1}`,
@@ -930,7 +1021,11 @@ export function analyzePillOpticalAlignment(
           deltaPx: metrics.asymmetry,
           crossRegion: false,
           opticalMetrics: metrics,
-          message: `${atom.label} 胶囊内文字视觉上下间距不均：上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}（差 ${round2(absAsym)}${unit}，文字${direction}）`,
+          message: pickLang(
+            lang,
+            `${atom.label} 胶囊内文字视觉上下间距不均：上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}（差 ${round2(absAsym)}${unit}，文字${direction}）`,
+            `Pill ${atom.label} vertical optical ink asymmetry: top ${metrics.topGap}${unit} vs bottom ${metrics.bottomGap}${unit} (Δ ${round2(absAsym)}${unit}, ${dirEn})`,
+          ),
         });
       }
 
@@ -946,6 +1041,7 @@ export function analyzePillOpticalAlignment(
         const hRatio = absH / maxHGap;
         if (absH >= minHorizAsymmetry && hRatio >= minHorizAsymmetryRatio) {
           const direction = metrics.horizontalAsymmetry > 0 ? '偏右' : '偏左';
+          const dirEn = metrics.horizontalAsymmetry > 0 ? 'content shifts right' : 'content shifts left';
           findings.push({
             id: `OPT-${findings.length + 1}`,
             rule: 'pill-text-horizontal-asymmetry',
@@ -956,7 +1052,11 @@ export function analyzePillOpticalAlignment(
             deltaPx: metrics.horizontalAsymmetry,
             crossRegion: false,
             opticalMetrics: metrics,
-            message: `${atom.label} 胶囊/按钮左右内边距不对称：左留白 ${metrics.leftGap}${unit} vs 右留白 ${metrics.rightGap}${unit}（差 ${round2(absH)}${unit}，整体内容${direction}）`,
+            message: pickLang(
+              lang,
+              `${atom.label} 胶囊/按钮左右内边距不对称：左留白 ${metrics.leftGap}${unit} vs 右留白 ${metrics.rightGap}${unit}（差 ${round2(absH)}${unit}，整体内容${direction}）`,
+              `Pill/button ${atom.label} horizontal optical asymmetry: left ${metrics.leftGap}${unit} vs right ${metrics.rightGap}${unit} (Δ ${round2(absH)}${unit}, ${dirEn})`,
+            ),
           });
         }
       }
@@ -972,6 +1072,7 @@ export function analyzePillOpticalAlignment(
         : minIconTextMisalign;
       if (absIconDelta >= iconThreshold) {
         const dir = metrics.iconTextMidYDelta > 0 ? '文字偏低' : '文字偏高';
+        const dirEn = metrics.iconTextMidYDelta > 0 ? 'text sits lower' : 'text sits higher';
         findings.push({
           id: `OPT-${findings.length + 1}`,
           rule: 'icon-text-misalign',
@@ -982,7 +1083,11 @@ export function analyzePillOpticalAlignment(
           deltaPx: metrics.iconTextMidYDelta,
           crossRegion: false,
           opticalMetrics: metrics,
-          message: `图标与文字视觉中心未垂直对齐：${atom.label} 图标中心 ${metrics.iconRect.midY}${unit} vs 文字中心 ${metrics.inkRect.midY}${unit}（差 ${round2(absIconDelta)}${unit}，${dir}）`,
+          message: pickLang(
+            lang,
+            `图标与文字视觉中心未垂直对齐：${atom.label} 图标中心 ${metrics.iconRect.midY}${unit} vs 文字中心 ${metrics.inkRect.midY}${unit}（差 ${round2(absIconDelta)}${unit}，${dir}）`,
+            `Icon and text optical centers misaligned in ${atom.label}: icon midY ${metrics.iconRect.midY}${unit} vs text midY ${metrics.inkRect.midY}${unit} (Δ ${round2(absIconDelta)}${unit}, ${dirEn})`,
+          ),
         });
       }
     }
@@ -1048,7 +1153,11 @@ export function analyzePillOpticalAlignment(
             deltaPx: effDelta,
             crossRegion: false,
             opticalMetrics: cur.metrics,
-            message: `同行胶囊内文字上下间距不统一：${cur.atom.label}（上 ${cur.metrics.topGap}${unit} / 下 ${cur.metrics.bottomGap}${unit}）与基准 ${anchorItem.atom.label}（上 ${anchorItem.metrics.topGap}${unit} / 下 ${anchorItem.metrics.bottomGap}${unit}）不一致`,
+            message: pickLang(
+              lang,
+              `同行胶囊内文字上下间距不统一：${cur.atom.label}（上 ${cur.metrics.topGap}${unit} / 下 ${cur.metrics.bottomGap}${unit}）与基准 ${anchorItem.atom.label}（上 ${anchorItem.metrics.topGap}${unit} / 下 ${anchorItem.metrics.bottomGap}${unit}）不一致`,
+              `Inconsistent pill vertical text padding in row: ${cur.atom.label} (T:${cur.metrics.topGap}/B:${cur.metrics.bottomGap}${unit}) vs ${anchorItem.atom.label} (T:${anchorItem.metrics.topGap}/B:${anchorItem.metrics.bottomGap}${unit})`,
+            ),
           });
         }
       }
@@ -1089,7 +1198,11 @@ export function analyzePillOpticalAlignment(
           deltaPx: delta,
           crossRegion: false,
           opticalMetrics: b.metrics,
-          message: `同组元素图文间距不统一：${b.atom.label} 图文间距 ${gb}${unit} vs ${a.atom.label} ${ga}${unit}（中位数 ${medGap}${unit}）`,
+          message: pickLang(
+            lang,
+            `同组元素图文间距不统一：${b.atom.label} 图文间距 ${gb}${unit} vs ${a.atom.label} ${ga}${unit}（中位数 ${medGap}${unit}）`,
+            `Inconsistent icon-text gap: ${b.atom.label} (${gb}${unit}) vs ${a.atom.label} (${ga}${unit}, median ${medGap}${unit})`,
+          ),
         });
       }
       continue;
@@ -1115,7 +1228,11 @@ export function analyzePillOpticalAlignment(
           deltaPx: delta,
           crossRegion: false,
           opticalMetrics: cur.metrics,
-          message: `同组元素图文间距不统一：${cur.atom.label} 图文间距 ${curGap}${unit}，偏离同组中位数 ${medGap}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+          message: pickLang(
+            lang,
+            `同组元素图文间距不统一：${cur.atom.label} 图文间距 ${curGap}${unit}，偏离同组中位数 ${medGap}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+            `Inconsistent icon-text gap: ${cur.atom.label} (${curGap}${unit}) drifts ${delta > 0 ? `+${delta}` : delta}${unit} from median ${medGap}${unit}`,
+          ),
         });
       }
     }
@@ -1189,7 +1306,11 @@ export function analyzePillOpticalAlignment(
             deltaPx: delta,
             crossRegion: false,
             opticalMetrics: b.metrics,
-            message: `同列输入框外框对齐但内部文字左缘不齐：${b.atom.label} 文字左内边距 ${ib}${unit} vs ${a.atom.label} ${ia}${unit}（差 ${delta > 0 ? `+${delta}` : delta}${unit}）`,
+            message: pickLang(
+              lang,
+              `同列输入框外框对齐但内部文字左缘不齐：${b.atom.label} 文字左内边距 ${ib}${unit} vs ${a.atom.label} ${ia}${unit}（差 ${delta > 0 ? `+${delta}` : delta}${unit}）`,
+              `Stacked inputs have misaligned inner text insets: ${b.atom.label} (${ib}${unit}) vs ${a.atom.label} (${ia}${unit}, Δ ${delta > 0 ? `+${delta}` : delta}${unit})`,
+            ),
           });
         }
         continue;
@@ -1217,8 +1338,146 @@ export function analyzePillOpticalAlignment(
             deltaPx: delta,
             crossRegion: false,
             opticalMetrics: cur.metrics,
-            message: `同列输入框外框对齐但内部文字左缘不齐：${cur.atom.label} 文字左内边距 ${curInset}${unit}，偏离同列中位数 ${medInset}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+            message: pickLang(
+              lang,
+              `同列输入框外框对齐但内部文字左缘不齐：${cur.atom.label} 文字左内边距 ${curInset}${unit}，偏离同列中位数 ${medInset}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+              `Stacked inputs have misaligned inner text insets: ${cur.atom.label} (${curInset}${unit}) drifts ${delta > 0 ? `+${delta}` : delta}${unit} from median ${medInset}${unit}`,
+            ),
           });
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // P2: `surface-boundary-invisible`
+  // Detects card containers whose fill & border luminance melt into their
+  // surrounding background across >= 3 of 4 edges (guarded to explicit cards
+  // on non-uniform rendered screenshots to avoid blank-mock false positives).
+  // -------------------------------------------------------------------------
+  if (checkSurfaceBoundary && screenshot.width >= 40 && screenshot.height >= 40) {
+    const cardCandidates = atoms.filter(
+      (a) =>
+        a.kind === 'card' &&
+        a.hasDistinctSurface === true &&
+        a.rect.width >= 120 &&
+        a.rect.height >= 60,
+    );
+    if (cardCandidates.length > 0) {
+      // Quick non-uniformity check on screenshot (skip synthetic 1-color blank test PNGs)
+      const firstRgb = rgbAt(screenshot, 2, 2);
+      let hasRenderedVariance = false;
+      for (let sy = 1; sy <= 5 && !hasRenderedVariance; sy++) {
+        for (let sx = 1; sx <= 5; sx++) {
+          const px = Math.min(screenshot.width - 1, Math.floor((screenshot.width * sx) / 6));
+          const py = Math.min(screenshot.height - 1, Math.floor((screenshot.height * sy) / 6));
+          if (rgbDist(rgbAt(screenshot, px, py), firstRgb) >= 8) {
+            hasRenderedVariance = true;
+            break;
+          }
+        }
+      }
+
+      if (hasRenderedVariance) {
+        const s = scaleFactor;
+        const insetPx = Math.max(2, Math.round(4 * s));
+        const outsetPx = Math.max(3, Math.round(5 * s));
+        const cardLimit = Math.min(cardCandidates.length, 60);
+
+        for (let ci = 0; ci < cardLimit; ci++) {
+          const card = cardCandidates[ci];
+          const lPx = Math.round(card.rect.left * s);
+          const tPx = Math.round(card.rect.top * s);
+          const rPx = Math.round(card.rect.right * s);
+          const bPx = Math.round(card.rect.bottom * s);
+          if (
+            lPx < outsetPx + 1 ||
+            tPx < outsetPx + 1 ||
+            rPx >= screenshot.width - outsetPx - 1 ||
+            bPx >= screenshot.height - outsetPx - 1
+          ) {
+            continue;
+          }
+
+          const sampleEdge = (
+            edge: 'top' | 'bottom' | 'left' | 'right',
+          ): { fillDelta: number; borderDelta: number } => {
+            const fillDeltas: number[] = [];
+            const borderDeltas: number[] = [];
+            for (let k = 1; k <= 5; k++) {
+              const frac = 0.2 + (0.6 * k) / 6;
+              let ix = 0;
+              let iy = 0;
+              let bx = 0;
+              let by = 0;
+              let ox = 0;
+              let oy = 0;
+              if (edge === 'top') {
+                const x = clamp(Math.round(lPx + (rPx - lPx) * frac), 0, screenshot.width - 1);
+                ix = x; iy = tPx + insetPx;
+                bx = x; by = tPx;
+                ox = x; oy = tPx - outsetPx;
+              } else if (edge === 'bottom') {
+                const x = clamp(Math.round(lPx + (rPx - lPx) * frac), 0, screenshot.width - 1);
+                ix = x; iy = bPx - insetPx;
+                bx = x; by = bPx - 1;
+                ox = x; oy = bPx + outsetPx;
+              } else if (edge === 'left') {
+                const y = clamp(Math.round(tPx + (bPx - tPx) * frac), 0, screenshot.height - 1);
+                ix = lPx + insetPx; iy = y;
+                bx = lPx; by = y;
+                ox = lPx - outsetPx; oy = y;
+              } else {
+                const y = clamp(Math.round(tPx + (bPx - tPx) * frac), 0, screenshot.height - 1);
+                ix = rPx - insetPx; iy = y;
+                bx = rPx - 1; by = y;
+                ox = rPx + outsetPx; oy = y;
+              }
+              const lIn = relativeLuminance(rgbAt(screenshot, ix, iy));
+              const lBorder = relativeLuminance(rgbAt(screenshot, bx, by));
+              const lOut = relativeLuminance(rgbAt(screenshot, ox, oy));
+              fillDeltas.push(Math.abs(lIn - lOut));
+              borderDeltas.push(Math.abs(lBorder - lOut));
+            }
+            return { fillDelta: median(fillDeltas), borderDelta: median(borderDeltas) };
+          };
+
+          const edges: Array<'top' | 'bottom' | 'left' | 'right'> = ['top', 'bottom', 'left', 'right'];
+          let invisibleEdges = 0;
+          let maxObservedDelta = 0;
+          for (const edge of edges) {
+            const { fillDelta, borderDelta } = sampleEdge(edge);
+            maxObservedDelta = Math.max(maxObservedDelta, fillDelta, borderDelta);
+            if (fillDelta < 0.032 && borderDelta < 0.04) {
+              invisibleEdges++;
+            }
+          }
+
+          if (invisibleEdges >= 3) {
+            const lumDelta = Math.round(maxObservedDelta * 1000) / 1000;
+            findings.push({
+              id: `OPT-${findings.length + 1}`,
+              rule: 'surface-boundary-invisible',
+              axis: 'optical',
+              severity: 'warn',
+              subject: card,
+              anchor: card,
+              deltaPx: round2(lumDelta * 100),
+              crossRegion: false,
+              message: pickLang(
+                lang,
+                `卡片边界与背景融化难以分辨：${card.label} 边缘内外亮度差仅 ${lumDelta}（${invisibleEdges}/4 边无可见边框或背景对比，建议增加边框、阴影或底色差）`,
+                `Card boundary melts into background: ${card.label} luminance delta is only ${lumDelta} across ${invisibleEdges}/4 edges (add border, shadow, or surface contrast)`,
+              ),
+              spacingMetrics: {
+                kind: 'padding',
+                measuredPx: lumDelta,
+                expectedPx: 0.03,
+                highlightRect: card.rect,
+                unit,
+              },
+            });
+          }
         }
       }
     }

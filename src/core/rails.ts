@@ -1,3 +1,4 @@
+import { normalizeReportLang, pickLang } from './i18n.js';
 import type {
   AlignmentStatus,
   AnalyzerOptions,
@@ -14,6 +15,7 @@ import type {
   OverlayDto,
   PixelRail,
   RailGridAnalysis,
+  ReportLang,
   VisualAtom,
 } from './types.js';
 
@@ -184,6 +186,8 @@ function normalizeOptions(userOptions: AnalyzerOptions = {}) {
     }
   }
 
+  const lang: ReportLang = normalizeReportLang(userOptions?.lang);
+
   return {
     alignTolerancePx,
     nearMissMinPx,
@@ -195,6 +199,7 @@ function normalizeOptions(userOptions: AnalyzerOptions = {}) {
     heightNearMissMinPx,
     heightNearMissMaxPx,
     maxAtoms,
+    lang,
   };
 }
 
@@ -574,6 +579,9 @@ export function analyzeRailGrid(
       const dist = Math.abs(coord - candidateRail.coord);
       if (dist < opts.nearMissMinPx || dist > opts.xCaptureRadiusPx) continue;
 
+      let compatSame: { count: number; distinctRegions: number } | undefined;
+      let compatCross: { count: number; distinctRegions: number } | undefined;
+
       const memberLimit = Math.min(candidateRail.members.length, MAX_RAIL_MEMBERS_CHECKED);
       for (let mIdx = 0; mIdx < memberLimit; mIdx++) {
         const member = candidateRail.members[mIdx];
@@ -587,14 +595,10 @@ export function analyzeRailGrid(
         // Cross-region uses tighter capture radius (default 8px) so standard 12px/16px nested box padding isn't misflagged
         if (!sameRegion && dist > opts.crossRegionXCaptureRadiusPx) continue;
 
-        // Count compatible peers on candidateRail (NOT raw mixed-kind rail weight!)
-        const candCompat = countCompatibleMembers(
-          atom,
-          candidateRail,
-          atomById,
-          ancestorSets,
-          !sameRegion,
-        );
+        // Count compatible peers on candidateRail once per (candidateRail, sameRegion) instead of O(M^2) per member
+        const candCompat = sameRegion
+          ? (compatSame ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, false))
+          : (compatCross ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, true));
         if (candCompat.count === 0) continue;
 
         // Cross-region requires a multi-region consensus anchor rail (>= 2 compatible members across >= 2 regions)
@@ -666,7 +670,8 @@ export function analyzeRailGrid(
       });
 
       const rule: FindingRule = edge === 'left' ? 'x-rail-left-drift' : 'x-rail-right-drift';
-      const dir = signedDelta > 0 ? `+${signedDelta}px (偏右)` : `${signedDelta}px (偏左)`;
+      const dirZh = signedDelta > 0 ? `+${signedDelta}px (偏右)` : `${signedDelta}px (偏左)`;
+      const dirEn = signedDelta > 0 ? `+${signedDelta}px right` : `${signedDelta}px left`;
       const severity: 'error' | 'warn' =
         bestAnchor.sameRegion || (bestAnchor.compatibleWeight >= 2 && bestAnchor.distinctRegions >= 2)
           ? 'error'
@@ -679,7 +684,11 @@ export function analyzeRailGrid(
         atom,
         bestAnchor.anchorAtom,
         signedDelta,
-        `${atom.label} 的${edge === 'left' ? '左' : '右'}边缘 (${round2(coord)}px) 偏离导轨 ${bestAnchor.rail.id} (${bestAnchor.rail.coord}px，参考元素: ${bestAnchor.anchorAtom.label}) ${dir}`,
+        pickLang(
+          opts.lang,
+          `${atom.label} 的${edge === 'left' ? '左' : '右'}边缘 (${round2(coord)}px) 偏离导轨 ${bestAnchor.rail.id} (${bestAnchor.rail.coord}px，参考元素: ${bestAnchor.anchorAtom.label}) ${dirZh}`,
+          `${atom.label} ${edge} edge (${round2(coord)}px) drifts ${dirEn} off rail ${bestAnchor.rail.id} (${bestAnchor.rail.coord}px, ref: ${bestAnchor.anchorAtom.label})`,
+        ),
         bestAnchor.rail,
       );
     } else {
@@ -705,6 +714,7 @@ export function analyzeRailGrid(
   const shards = new Map<string, VisualAtom[]>();
   for (const atom of atoms) {
     if (atom.kind !== 'control' && atom.kind !== 'card') continue;
+    if (atom.subKind === 'label') continue;
     const shardKey = `${atom.regionId}|${atom.kind}|${atom.inCardHeader ? 'h' : 'b'}`;
     const list = shards.get(shardKey) ?? [];
     list.push(atom);
@@ -788,7 +798,11 @@ export function analyzeRailGrid(
               subject,
               anchor,
               bottomDelta,
-              `同一视觉行内 ${subject.label} 与 ${anchor.label} 未共线（底边差 ${round2(bottomDiff)}px，中线差 ${round2(midDiff)}px）`,
+              pickLang(
+                opts.lang,
+                `同一视觉行内 ${subject.label} 与 ${anchor.label} 未共线（底边差 ${round2(bottomDiff)}px，中线差 ${round2(midDiff)}px）`,
+                `Same-row controls ${subject.label} and ${anchor.label} are misaligned (bottom Δ ${round2(bottomDiff)}px, center Δ ${round2(midDiff)}px)`,
+              ),
               anchorBottomRail,
             );
           }
@@ -805,7 +819,11 @@ export function analyzeRailGrid(
               rightAtom,
               leftAtom,
               round2(rightAtom.rect.height - leftAtom.rect.height),
-              `同行控件高度不统一：${leftAtom.label} (${leftAtom.rect.height}px) vs ${rightAtom.label} (${rightAtom.rect.height}px)，差 ${round2(heightDiff)}px`,
+              pickLang(
+                opts.lang,
+                `同行控件高度不统一：${leftAtom.label} (${leftAtom.rect.height}px) vs ${rightAtom.label} (${rightAtom.rect.height}px)，差 ${round2(heightDiff)}px`,
+                `Inconsistent control heights in row: ${leftAtom.label} (${leftAtom.rect.height}px) vs ${rightAtom.label} (${rightAtom.rect.height}px), Δ ${round2(heightDiff)}px`,
+              ),
             );
           }
         } else if (cur.kind === 'card') {
@@ -820,7 +838,11 @@ export function analyzeRailGrid(
               rightAtom,
               leftAtom,
               round2(rightAtom.rect.top - leftAtom.rect.top),
-              `并排卡片顶边未对齐：${rightAtom.label} 与 ${leftAtom.label} 顶边差 ${round2(topDiff)}px`,
+              pickLang(
+                opts.lang,
+                `并排卡片顶边未对齐：${rightAtom.label} 与 ${leftAtom.label} 顶边差 ${round2(topDiff)}px`,
+                `Side-by-side cards top-edge drift: ${rightAtom.label} vs ${leftAtom.label} (Δ ${round2(topDiff)}px)`,
+              ),
               anchorRail,
             );
           }
@@ -833,7 +855,11 @@ export function analyzeRailGrid(
               rightAtom,
               leftAtom,
               round2(rightAtom.rect.bottom - leftAtom.rect.bottom),
-              `并排卡片底边差一点对齐：${rightAtom.label} 与 ${leftAtom.label} 底边差 ${round2(bottomDiff)}px`,
+              pickLang(
+                opts.lang,
+                `并排卡片底边差一点对齐：${rightAtom.label} 与 ${leftAtom.label} 底边差 ${round2(bottomDiff)}px`,
+                `Side-by-side cards bottom-edge drift: ${rightAtom.label} vs ${leftAtom.label} (Δ ${round2(bottomDiff)}px)`,
+              ),
               anchorRail,
             );
           }

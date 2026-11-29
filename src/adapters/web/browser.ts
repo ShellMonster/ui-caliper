@@ -22,6 +22,7 @@ import type {
   LayoutFinding,
   PageScanResult,
   RailGridAnalysis,
+  ReportLang,
   ViewportPreset,
   VisualAtom,
 } from '../../core/types.js';
@@ -56,6 +57,8 @@ export interface ScanTargetOptions {
   readonly localStorageInit?: Record<string, string>;
   readonly extractOptions?: DomExtractOptions;
   readonly analyzerOptions?: AnalyzerOptions;
+  /** Report & diagnostic message language (`'zh'` default or `'en'`). */
+  readonly lang?: ReportLang;
   /** Measure optical vertical text spacing inside pills/chips/buttons via rendered pixels. Default: true */
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
@@ -280,6 +283,7 @@ async function captureDecodedForOpticalIfNeeded(
   const hasCandidates = atoms.some(
     (a) =>
       a.isPillCandidate ||
+      (a.kind === 'card' && a.hasDistinctSurface === true) ||
       (a.kind === 'control' &&
         (a.subKind === 'button' ||
           a.subKind === 'pill' ||
@@ -325,6 +329,8 @@ export async function analyzeOpenPage(
     platform: 'web',
     unit: 'px',
     scaleFactor,
+    pageMeta: extracted.pageMeta,
+    lang: options.analyzerOptions?.lang,
     stats: extracted.stats,
     decodedScreenshot,
     analyzerOptions: options.analyzerOptions,
@@ -1146,6 +1152,8 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             unit: 'px',
             scaleFactor,
             layer: baseLayer,
+            pageMeta: extracted.pageMeta,
+            lang: options.lang ?? options.analyzerOptions?.lang,
             stats: extracted.stats,
             decodedScreenshot,
             analyzerOptions: options.analyzerOptions,
@@ -1240,6 +1248,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 unit: 'px',
                 scaleFactor: layerScale,
                 layer: layerMeta,
+                lang: options.lang ?? options.analyzerOptions?.lang,
                 stats: layerExtract.stats,
                 decodedScreenshot: layerDecoded,
                 analyzerOptions: options.analyzerOptions,
@@ -1594,7 +1603,9 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       // Ignore close error so report persistence still executes
     } finally {
       if (outDir && results.length > 0) {
-        const written = await writeScanReportFiles(results, outDir);
+        const written = await writeScanReportFiles(results, outDir, {
+          lang: options.lang ?? options.analyzerOptions?.lang,
+        });
         reportJsonPath = written.reportJsonPath;
         reportHtmlPath = written.reportHtmlPath;
         if (written.errors.length > 0) {
