@@ -1,0 +1,983 @@
+import type {
+  AlignmentStatus,
+  AnalyzerOptions,
+  AtomDecision,
+  Axis,
+  CoordUnit,
+  EdgeBinding,
+  EdgeEvaluation,
+  EdgeType,
+  FindingRule,
+  GridMetrics,
+  LayerMeta,
+  LayoutFinding,
+  OverlayDto,
+  PixelRail,
+  RailGridAnalysis,
+  VisualAtom,
+} from './types.js';
+
+const DEFAULT_OPTIONS = {
+  alignTolerancePx: 1.5,
+  nearMissMinPx: 2,
+  xCaptureRadiusPx: 10,
+  crossRegionXCaptureRadiusPx: 8,
+  yCaptureRadiusPx: 14,
+  maxVerticalLinkGapPx: 420,
+  maxHeightCompareGapPx: 140,
+  heightNearMissMinPx: 2.5,
+  heightNearMissMaxPx: 10,
+  maxAtoms: 1200,
+} as const;
+
+const HARD_MAX_ATOMS = 5000;
+const MAX_ACTIVE_WINDOW_COMPARE = 64;
+const MAX_RAIL_MEMBERS_CHECKED = 48;
+const MAX_FINDINGS = 300;
+
+export const MIN_VIEWPORT_WIDTH = 200;
+export const MAX_VIEWPORT_WIDTH = 7680;
+export const MIN_VIEWPORT_HEIGHT = 200;
+export const MAX_VIEWPORT_HEIGHT = 4320;
+
+/**
+ * Shared viewport range validation enforced uniformly across all public analysis entrypoints.
+ */
+export function validateViewportDimensions(
+  viewport: { readonly width: number; readonly height: number },
+): void {
+  if (
+    !viewport ||
+    typeof viewport.width !== 'number' ||
+    typeof viewport.height !== 'number' ||
+    !Number.isFinite(viewport.width) ||
+    !Number.isFinite(viewport.height) ||
+    viewport.width < MIN_VIEWPORT_WIDTH ||
+    viewport.width > MAX_VIEWPORT_WIDTH ||
+    viewport.height < MIN_VIEWPORT_HEIGHT ||
+    viewport.height > MAX_VIEWPORT_HEIGHT
+  ) {
+    throw new RangeError(
+      `viewport dimensions must be finite numbers in width [${MIN_VIEWPORT_WIDTH}, ${MAX_VIEWPORT_WIDTH}] and height [${MIN_VIEWPORT_HEIGHT}, ${MAX_VIEWPORT_HEIGHT}], got ${String(viewport?.width)}x${String(viewport?.height)}`,
+    );
+  }
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function validateFiniteRange(
+  name: string,
+  value: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new RangeError(`AnalyzerOptions.${name} must be a finite number in [${min}, ${max}], got ${String(value)}`);
+  }
+  return value;
+}
+
+function normalizeOptions(userOptions: AnalyzerOptions = {}) {
+  const alignTolerancePx = validateFiniteRange(
+    'alignTolerancePx',
+    userOptions.alignTolerancePx,
+    DEFAULT_OPTIONS.alignTolerancePx,
+    0,
+    10,
+  );
+  const nearMissMinPx = validateFiniteRange(
+    'nearMissMinPx',
+    userOptions.nearMissMinPx,
+    DEFAULT_OPTIONS.nearMissMinPx,
+    0.5,
+    30,
+  );
+  const xCaptureRadiusPx = validateFiniteRange(
+    'xCaptureRadiusPx',
+    userOptions.xCaptureRadiusPx,
+    DEFAULT_OPTIONS.xCaptureRadiusPx,
+    nearMissMinPx,
+    60,
+  );
+  const crossRegionXCaptureRadiusPx = validateFiniteRange(
+    'crossRegionXCaptureRadiusPx',
+    userOptions.crossRegionXCaptureRadiusPx,
+    Math.min(DEFAULT_OPTIONS.crossRegionXCaptureRadiusPx, xCaptureRadiusPx),
+    nearMissMinPx,
+    xCaptureRadiusPx,
+  );
+  const yCaptureRadiusPx = validateFiniteRange(
+    'yCaptureRadiusPx',
+    userOptions.yCaptureRadiusPx,
+    DEFAULT_OPTIONS.yCaptureRadiusPx,
+    nearMissMinPx,
+    60,
+  );
+  const maxVerticalLinkGapPx = validateFiniteRange(
+    'maxVerticalLinkGapPx',
+    userOptions.maxVerticalLinkGapPx,
+    DEFAULT_OPTIONS.maxVerticalLinkGapPx,
+    20,
+    4000,
+  );
+  const maxHeightCompareGapPx = validateFiniteRange(
+    'maxHeightCompareGapPx',
+    userOptions.maxHeightCompareGapPx,
+    DEFAULT_OPTIONS.maxHeightCompareGapPx,
+    10,
+    2000,
+  );
+  const heightNearMissMinPx = validateFiniteRange(
+    'heightNearMissMinPx',
+    userOptions.heightNearMissMinPx,
+    DEFAULT_OPTIONS.heightNearMissMinPx,
+    0.5,
+    30,
+  );
+  const heightNearMissMaxPx = validateFiniteRange(
+    'heightNearMissMaxPx',
+    userOptions.heightNearMissMaxPx,
+    DEFAULT_OPTIONS.heightNearMissMaxPx,
+    heightNearMissMinPx,
+    60,
+  );
+  const maxAtoms = Math.floor(
+    validateFiniteRange('maxAtoms', userOptions.maxAtoms, DEFAULT_OPTIONS.maxAtoms, 1, HARD_MAX_ATOMS),
+  );
+  if (userOptions.gridStepPx !== undefined) {
+    validateFiniteRange('gridStepPx', userOptions.gridStepPx, 8, 2, 32);
+  }
+  if (userOptions.minTouchTargetPx !== undefined) {
+    validateFiniteRange('minTouchTargetPx', userOptions.minTouchTargetPx, 44, 16, 96);
+  }
+  if (userOptions.safeAreaInsets?.top !== undefined) {
+    validateFiniteRange('safeAreaInsets.top', userOptions.safeAreaInsets.top, 0, 0, 200);
+  }
+  if (userOptions.safeAreaInsets?.bottom !== undefined) {
+    validateFiniteRange('safeAreaInsets.bottom', userOptions.safeAreaInsets.bottom, 0, 0, 200);
+  }
+  if (userOptions.popoverRules) {
+    const pr = userOptions.popoverRules;
+    if (pr.alignTolerancePx !== undefined) {
+      validateFiniteRange('popoverRules.alignTolerancePx', pr.alignTolerancePx, 1.5, 0, 10);
+    }
+    const popNearMin =
+      pr.nearMissMinPx !== undefined
+        ? validateFiniteRange('popoverRules.nearMissMinPx', pr.nearMissMinPx, 2, 0.5, 30)
+        : 2;
+    if (pr.maxAlignDriftPx !== undefined) {
+      validateFiniteRange('popoverRules.maxAlignDriftPx', pr.maxAlignDriftPx, 16, popNearMin, 80);
+    }
+    const popMinGap =
+      pr.minAnchorGapPx !== undefined
+        ? validateFiniteRange('popoverRules.minAnchorGapPx', pr.minAnchorGapPx, 1, 0, 32)
+        : 1;
+    if (pr.maxAnchorGapPx !== undefined) {
+      validateFiniteRange('popoverRules.maxAnchorGapPx', pr.maxAnchorGapPx, 24, popMinGap, 80);
+    }
+    if (pr.overflowTolerancePx !== undefined) {
+      validateFiniteRange('popoverRules.overflowTolerancePx', pr.overflowTolerancePx, 1.5, 0, 20);
+    }
+  }
+
+  return {
+    alignTolerancePx,
+    nearMissMinPx,
+    xCaptureRadiusPx,
+    crossRegionXCaptureRadiusPx,
+    yCaptureRadiusPx,
+    maxVerticalLinkGapPx,
+    maxHeightCompareGapPx,
+    heightNearMissMinPx,
+    heightNearMissMaxPx,
+    maxAtoms,
+  };
+}
+
+/**
+ * Binary search: first index i where rails[i].coord >= target. O(log R).
+ */
+function lowerBoundRail(rails: readonly PixelRail[], target: number): number {
+  let lo = 0;
+  let hi = rails.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (rails[mid].coord < target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/**
+ * Deterministic complete-linkage sparse 1D coordinate rail builder.
+ *
+ * Every member in a rail is guaranteed to be within `maxSpan = alignTolerancePx * 2`
+ * of every other member in the same rail (bounded diameter, preventing drift chains
+ * like 0, 1.4, 2.8, 4.2 from smearing into a single mega-rail), with median coordinate
+ * as a robust center.
+ */
+export function buildSparseRails(
+  bindings: readonly EdgeBinding[],
+  axis: Axis,
+  edge: EdgeType,
+  alignTolerancePx: number,
+  idPrefix: string,
+): PixelRail[] {
+  if (bindings.length === 0) return [];
+  const sorted = [...bindings].sort((a, b) => a.coord - b.coord || a.atomId.localeCompare(b.atomId));
+  const maxDiameter = alignTolerancePx * 2;
+  const rails: PixelRail[] = [];
+
+  let cluster: EdgeBinding[] = [sorted[0]];
+  let clusterMin = sorted[0].coord;
+
+  const flush = () => {
+    const distinctAtoms = new Set(cluster.map((m) => m.atomId));
+    const distinctRegions = new Set(cluster.map((m) => m.regionId));
+    const midIdx = Math.floor(cluster.length / 2);
+    const medianCoord =
+      cluster.length % 2 === 1
+        ? cluster[midIdx].coord
+        : (cluster[midIdx - 1].coord + cluster[midIdx].coord) / 2;
+
+    rails.push({
+      id: `${idPrefix}-${rails.length + 1}`,
+      axis,
+      edge,
+      coord: round2(medianCoord),
+      minCoord: round2(clusterMin),
+      maxCoord: round2(cluster[cluster.length - 1].coord),
+      weight: distinctAtoms.size,
+      distinctRegionCount: distinctRegions.size,
+      members: cluster,
+    });
+  };
+
+  for (let i = 1; i < sorted.length; i++) {
+    const item = sorted[i];
+    if (item.coord - clusterMin <= maxDiameter) {
+      cluster.push(item);
+    } else {
+      flush();
+      cluster = [item];
+      clusterMin = item.coord;
+    }
+  }
+  flush();
+
+  return rails;
+}
+
+function areAncestorRelated(
+  a: VisualAtom,
+  b: VisualAtom,
+  ancestorSets: Map<string, Set<string>>,
+): boolean {
+  if (a.id === b.id) return true;
+  return (
+    (ancestorSets.get(a.id)?.has(b.id) ?? false) ||
+    (ancestorSets.get(b.id)?.has(a.id) ?? false)
+  );
+}
+
+function isPeerCompatible(a: VisualAtom, b: VisualAtom, requireSameSubKind: boolean): boolean {
+  if (a.kind !== b.kind) return false;
+  if (requireSameSubKind && a.kind === 'control') {
+    return a.subKind === b.subKind;
+  }
+  return true;
+}
+
+function verticalGap(a: VisualAtom, b: VisualAtom): number {
+  if (a.rect.bottom <= b.rect.top) return b.rect.top - a.rect.bottom;
+  if (b.rect.bottom <= a.rect.top) return a.rect.top - b.rect.bottom;
+  return 0;
+}
+
+function horizontalOverlap(a: VisualAtom, b: VisualAtom): number {
+  return Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+}
+
+function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
+  return Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+}
+
+function hasAnyCompatiblePeer(
+  atom: VisualAtom,
+  rail: PixelRail,
+  atomById: Map<string, VisualAtom>,
+  ancestorSets: Map<string, Set<string>>,
+  requireSameSubKind: boolean,
+): boolean {
+  const limit = Math.min(rail.members.length, MAX_RAIL_MEMBERS_CHECKED);
+  for (let i = 0; i < limit; i++) {
+    const m = rail.members[i];
+    if (m.atomId === atom.id) continue;
+    const other = atomById.get(m.atomId);
+    if (!other || areAncestorRelated(atom, other, ancestorSets)) continue;
+    if (isPeerCompatible(atom, other, requireSameSubKind)) return true;
+  }
+  return false;
+}
+
+/**
+ * Counts how many non-ancestor-related, semantically compatible atoms live on `rail`.
+ */
+function countCompatibleMembers(
+  atom: VisualAtom,
+  rail: PixelRail,
+  atomById: Map<string, VisualAtom>,
+  ancestorSets: Map<string, Set<string>>,
+  requireSameSubKind: boolean,
+): { count: number; distinctRegions: number } {
+  const seenAtoms = new Set<string>();
+  const seenRegions = new Set<string>();
+  const limit = Math.min(rail.members.length, MAX_RAIL_MEMBERS_CHECKED);
+  for (let i = 0; i < limit; i++) {
+    const m = rail.members[i];
+    if (m.atomId === atom.id || seenAtoms.has(m.atomId)) continue;
+    const other = atomById.get(m.atomId);
+    if (!other || areAncestorRelated(atom, other, ancestorSets)) continue;
+    if (!isPeerCompatible(atom, other, requireSameSubKind)) continue;
+    seenAtoms.add(other.id);
+    seenRegions.add(other.regionId);
+  }
+  return { count: seenAtoms.size, distinctRegions: seenRegions.size };
+}
+
+/**
+ * Build a minimal DTO suitable for fast IPC transfer to the browser `<canvas>` overlay
+ * or Node offscreen PNG redline renderer.
+ * When `subsetFindings` is provided, only those findings are included (used for focused local crops).
+ */
+export function buildOverlayDto(
+  analysis: RailGridAnalysis,
+  subsetFindings?: readonly LayoutFinding[],
+  unit: CoordUnit = 'px',
+  layer?: LayerMeta,
+): OverlayDto {
+  const sourceFindings = subsetFindings ?? analysis.findings;
+  return {
+    unit,
+    layer: layer
+      ? {
+          kind: layer.kind,
+          label: layer.label,
+          surfaceRect: layer.anchor?.surfaceRect,
+          triggerRect: layer.anchor?.triggerRect,
+        }
+      : undefined,
+    metrics: {
+      gridScore: analysis.metrics.gridScore,
+      strongXRails: analysis.metrics.strongXRails,
+      strongYRails: analysis.metrics.strongYRails,
+      findingCount: analysis.metrics.findingCount,
+    },
+    xRails: subsetFindings
+      ? []
+      : analysis.xRails
+          .filter((r) => r.weight >= 2)
+          .slice(0, 80)
+          .map((r) => ({ coord: r.coord, weight: r.weight })),
+    yRails: subsetFindings
+      ? []
+      : analysis.yRails
+          .filter((r) => r.weight >= 2)
+          .slice(0, 80)
+          .map((r) => ({ coord: r.coord, weight: r.weight })),
+    findings: sourceFindings.slice(0, 40).map((f) => ({
+      id: f.id,
+      rule: f.rule,
+      axis: f.axis,
+      severity: f.severity,
+      deltaPx: f.deltaPx,
+      railCoord: f.railCoord,
+      anchorRect: f.anchor.rect,
+      subjectRect: f.subject.rect,
+      opticalMetrics: f.opticalMetrics,
+      spacingMetrics: f.spacingMetrics,
+    })),
+  };
+}
+
+/**
+ * Pure helper to merge additional plugin findings (such as pixel-level optical pill findings)
+ * into a RailGridAnalysis with sequential IDs and recalculated transparent metrics.
+ */
+export function mergeAdditionalFindings(
+  analysis: RailGridAnalysis,
+  extraFindings: readonly LayoutFinding[],
+): RailGridAnalysis {
+  if (extraFindings.length === 0) return analysis;
+
+  const baseCount = analysis.findings.length;
+  const renumbered: LayoutFinding[] = extraFindings.map((f, idx) => ({
+    ...f,
+    id: `F-${baseCount + idx + 1}`,
+  }));
+  const allFindings = [...analysis.findings, ...renumbered].slice(0, MAX_FINDINGS);
+
+  const m = analysis.metrics;
+  const errorFindings = allFindings.filter((f) => f.severity === 'error').length;
+  const warnFindings = allFindings.filter((f) => f.severity === 'warn').length;
+  const crossRegionFindingCount = allFindings.filter((f) => f.crossRegion).length;
+  const cohesionPenalty =
+    m.totalAtoms >= 6 && m.railCoverageRatio < 0.35 ? (0.35 - m.railCoverageRatio) * 30 : 0;
+  const baseAlignmentScore = 100 - m.offRailRatio * 40 - cohesionPenalty;
+  const findingPenalty = errorFindings * 6 + warnFindings * 2.5;
+  const gridScore = round2(Math.max(0, Math.min(100, baseAlignmentScore - findingPenalty)));
+
+  return {
+    ...analysis,
+    findings: allFindings,
+    metrics: {
+      ...m,
+      findingCount: allFindings.length,
+      crossRegionFindingCount,
+      gridScore,
+    },
+  };
+}
+
+/**
+ * Pure O(N log N) Bounded-Work Global Pixel-Rail Geometric Layout Engine.
+ */
+export function analyzeRailGrid(
+  rawAtoms: readonly VisualAtom[],
+  viewport: { readonly width: number; readonly height: number },
+  userOptions: AnalyzerOptions = {},
+): RailGridAnalysis {
+  validateViewportDimensions(viewport);
+  const startTime = performance.now();
+  const opts = normalizeOptions(userOptions);
+  const atoms = rawAtoms.length > opts.maxAtoms ? rawAtoms.slice(0, opts.maxAtoms) : rawAtoms;
+
+  const atomById = new Map<string, VisualAtom>();
+  const ancestorSets = new Map<string, Set<string>>();
+  for (const atom of atoms) {
+    atomById.set(atom.id, atom);
+    ancestorSets.set(atom.id, new Set(atom.ancestorAtomIds));
+  }
+
+  // -------------------------------------------------------------------------
+  // 1. Build sparse global X-Rails (left & right) and Y-Rails (top, bottom, midY)
+  // -------------------------------------------------------------------------
+  const makeBindings = (edge: EdgeType): EdgeBinding[] =>
+    atoms.map((a) => ({
+      atomId: a.id,
+      atomLabel: a.label,
+      atomKind: a.kind,
+      atomSubKind: a.subKind,
+      edge,
+      coord: a.rect[edge],
+      regionId: a.regionId,
+    }));
+
+  const leftRails = buildSparseRails(makeBindings('left'), 'x', 'left', opts.alignTolerancePx, 'XL');
+  const rightRails = buildSparseRails(makeBindings('right'), 'x', 'right', opts.alignTolerancePx, 'XR');
+  const topRails = buildSparseRails(makeBindings('top'), 'y', 'top', opts.alignTolerancePx, 'YT');
+  const bottomRails = buildSparseRails(makeBindings('bottom'), 'y', 'bottom', opts.alignTolerancePx, 'YB');
+  const midYRails = buildSparseRails(makeBindings('midY'), 'y', 'midY', opts.alignTolerancePx, 'YM');
+
+  const railByAtomEdge = new Map<string, PixelRail>();
+  const indexRails = (rails: readonly PixelRail[]) => {
+    for (const r of rails) {
+      for (const m of r.members) {
+        railByAtomEdge.set(`${m.atomId}:${r.edge}`, r);
+      }
+    }
+  };
+  indexRails(leftRails);
+  indexRails(rightRails);
+  indexRails(topRails);
+  indexRails(bottomRails);
+  indexRails(midYRails);
+
+  const findings: LayoutFinding[] = [];
+  const seenFindingKeys = new Set<string>();
+
+  const addFinding = (
+    rule: FindingRule,
+    axis: Axis | 'size',
+    severity: 'error' | 'warn',
+    subject: VisualAtom,
+    anchor: VisualAtom,
+    deltaPx: number,
+    message: string,
+    rail?: PixelRail,
+  ) => {
+    if (findings.length >= MAX_FINDINGS) return;
+    const pairKey = subject.id < anchor.id ? `${subject.id}|${anchor.id}` : `${anchor.id}|${subject.id}`;
+    const dedupeKey = `${rule}:${pairKey}`;
+    if (seenFindingKeys.has(dedupeKey)) return;
+    seenFindingKeys.add(dedupeKey);
+    findings.push({
+      id: `F-${findings.length + 1}`,
+      rule,
+      axis,
+      severity,
+      subject,
+      anchor,
+      railId: rail?.id,
+      railCoord: rail?.coord,
+      deltaPx: round2(deltaPx),
+      crossRegion: subject.regionId !== anchor.regionId,
+      message,
+    });
+  };
+
+  // -------------------------------------------------------------------------
+  // 2. X-Rail Three-State Evaluation (`aligned` | `off_rail` | `new_rail`)
+  //    Binary search + bounded member scan + strict cross-region subKind & padding guard
+  // -------------------------------------------------------------------------
+  const edgeDecisionMap = new Map<string, EdgeEvaluation>();
+
+  const evaluateXEdge = (atom: VisualAtom, edge: 'left' | 'right', rails: readonly PixelRail[]) => {
+    const ownRail = railByAtomEdge.get(`${atom.id}:${edge}`)!;
+    const coord = atom.rect[edge];
+
+    // Unified peer eligibility: non-ancestor-related compatible peer on own rail (O(1) fast exit)
+    if (hasAnyCompatiblePeer(atom, ownRail, atomById, ancestorSets, false)) {
+      edgeDecisionMap.set(`${atom.id}:${edge}`, {
+        edge,
+        coord: round2(coord),
+        status: 'aligned',
+        railId: ownRail.id,
+        deltaPx: round2(coord - ownRail.coord),
+      });
+      return;
+    }
+
+    const lo = lowerBoundRail(rails, coord - opts.xCaptureRadiusPx);
+    let bestAnchor: {
+      rail: PixelRail;
+      anchorAtom: VisualAtom;
+      dist: number;
+      signedDelta: number;
+      compatibleWeight: number;
+      distinctRegions: number;
+      sameRegion: boolean;
+    } | null = null;
+
+    for (let i = lo; i < rails.length; i++) {
+      const candidateRail = rails[i];
+      if (candidateRail.coord > coord + opts.xCaptureRadiusPx) break;
+      if (candidateRail.id === ownRail.id) continue;
+
+      const dist = Math.abs(coord - candidateRail.coord);
+      if (dist < opts.nearMissMinPx || dist > opts.xCaptureRadiusPx) continue;
+
+      const memberLimit = Math.min(candidateRail.members.length, MAX_RAIL_MEMBERS_CHECKED);
+      for (let mIdx = 0; mIdx < memberLimit; mIdx++) {
+        const member = candidateRail.members[mIdx];
+        const other = atomById.get(member.atomId);
+        if (!other || areAncestorRelated(atom, other, ancestorSets)) continue;
+
+        const sameRegion = atom.regionId === other.regionId;
+        // Cross-region matching MUST strictly match subKind for controls (never match input vs button across cards!)
+        if (!isPeerCompatible(atom, other, !sameRegion)) continue;
+
+        // Cross-region uses tighter capture radius (default 8px) so standard 12px/16px nested box padding isn't misflagged
+        if (!sameRegion && dist > opts.crossRegionXCaptureRadiusPx) continue;
+
+        // Count compatible peers on candidateRail (NOT raw mixed-kind rail weight!)
+        const candCompat = countCompatibleMembers(
+          atom,
+          candidateRail,
+          atomById,
+          ancestorSets,
+          !sameRegion,
+        );
+        if (candCompat.count === 0) continue;
+
+        // Cross-region requires a multi-region consensus anchor rail (>= 2 compatible members across >= 2 regions)
+        // for controls/headings, preventing random 1-vs-1 global coordinate coincidences.
+        if (!sameRegion && atom.kind !== 'card' && (candCompat.count < 2 || candCompat.distinctRegions < 2)) {
+          continue;
+        }
+
+        // Deterministic tie-break when both are singletons in the same region
+        if (sameRegion && candCompat.count === 1) {
+          if (other.rect.top > atom.rect.top) continue;
+          if (other.rect.top === atom.rect.top && other.id > atom.id) continue;
+        }
+
+        // Must be vertically stacked (not side-by-side on the same visual row)
+        if (verticalOverlap(atom, other) > 4) continue;
+        const gapY = verticalGap(atom, other);
+        if (gapY > (sameRegion ? opts.maxVerticalLinkGapPx : Math.min(320, opts.maxVerticalLinkGapPx))) {
+          continue;
+        }
+
+        const minW = Math.min(atom.rect.width, other.rect.width);
+        const hOverlap = horizontalOverlap(atom, other);
+        if (atom.kind === 'control') {
+          if (sameRegion) {
+            if (hOverlap < minW * 0.6) continue;
+            if (edge === 'right' && Math.abs(atom.rect.width - other.rect.width) > opts.xCaptureRadiusPx) {
+              continue;
+            }
+          } else {
+            if (hOverlap < minW * 0.5) continue;
+          }
+        } else if (hOverlap < minW * 0.5) {
+          continue;
+        }
+
+        const isBetter =
+          !bestAnchor ||
+          (sameRegion && !bestAnchor.sameRegion) ||
+          (sameRegion === bestAnchor.sameRegion &&
+            (candCompat.count > bestAnchor.compatibleWeight ||
+              (candCompat.count === bestAnchor.compatibleWeight && dist < bestAnchor.dist)));
+
+        if (isBetter) {
+          bestAnchor = {
+            rail: candidateRail,
+            anchorAtom: other,
+            dist,
+            signedDelta: coord - candidateRail.coord,
+            compatibleWeight: candCompat.count,
+            distinctRegions: candCompat.distinctRegions,
+            sameRegion,
+          };
+        }
+      }
+    }
+
+    if (bestAnchor) {
+      const signedDelta = round2(bestAnchor.signedDelta);
+      edgeDecisionMap.set(`${atom.id}:${edge}`, {
+        edge,
+        coord: round2(coord),
+        status: 'off_rail',
+        railId: ownRail.id,
+        targetRailId: bestAnchor.rail.id,
+        targetCoord: bestAnchor.rail.coord,
+        deltaPx: signedDelta,
+        anchorAtomIds: [bestAnchor.anchorAtom.id],
+      });
+
+      const rule: FindingRule = edge === 'left' ? 'x-rail-left-drift' : 'x-rail-right-drift';
+      const dir = signedDelta > 0 ? `+${signedDelta}px (偏右)` : `${signedDelta}px (偏左)`;
+      const severity: 'error' | 'warn' =
+        bestAnchor.sameRegion || (bestAnchor.compatibleWeight >= 2 && bestAnchor.distinctRegions >= 2)
+          ? 'error'
+          : 'warn';
+
+      addFinding(
+        rule,
+        'x',
+        severity,
+        atom,
+        bestAnchor.anchorAtom,
+        signedDelta,
+        `${atom.label} 的${edge === 'left' ? '左' : '右'}边缘 (${round2(coord)}px) 偏离导轨 ${bestAnchor.rail.id} (${bestAnchor.rail.coord}px，参考元素: ${bestAnchor.anchorAtom.label}) ${dir}`,
+        bestAnchor.rail,
+      );
+    } else {
+      edgeDecisionMap.set(`${atom.id}:${edge}`, {
+        edge,
+        coord: round2(coord),
+        status: 'new_rail',
+        railId: ownRail.id,
+        deltaPx: 0,
+      });
+    }
+  };
+
+  for (const atom of atoms) {
+    evaluateXEdge(atom, 'left', leftRails);
+    evaluateXEdge(atom, 'right', rightRails);
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Sharded Region+Kind Sweep-Line (prevents O(N^2) blowup on dense overlapping nodes)
+  //    Tracks `bottom` and `midY` off-rail findings SEPARATELY per edge!
+  // -------------------------------------------------------------------------
+  const shards = new Map<string, VisualAtom[]>();
+  for (const atom of atoms) {
+    if (atom.kind !== 'control' && atom.kind !== 'card') continue;
+    const shardKey = `${atom.regionId}|${atom.kind}|${atom.inCardHeader ? 'h' : 'b'}`;
+    const list = shards.get(shardKey) ?? [];
+    list.push(atom);
+    shards.set(shardKey, list);
+  }
+
+  const bottomOffRailByAtom = new Map<string, { anchor: VisualAtom; rail: PixelRail; deltaPx: number }>();
+  const midYOffRailByAtom = new Map<string, { anchor: VisualAtom; rail: PixelRail; deltaPx: number }>();
+
+  for (const [, shardAtoms] of shards) {
+    if (shardAtoms.length < 2) continue;
+    const sorted = [...shardAtoms].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    const activeWindow: VisualAtom[] = [];
+
+    for (const cur of sorted) {
+      for (let i = activeWindow.length - 1; i >= 0; i--) {
+        if (activeWindow[i].rect.bottom < cur.rect.top) {
+          activeWindow.splice(i, 1);
+        }
+      }
+
+      // Cap active-window comparisons to guarantee strict linearithmic worst-case runtime
+      const compareLimit = Math.min(activeWindow.length, MAX_ACTIVE_WINDOW_COMPARE);
+      for (let i = 0; i < compareLimit; i++) {
+        const peer = activeWindow[i];
+        if (areAncestorRelated(cur, peer, ancestorSets)) continue;
+
+        const vOverlap = verticalOverlap(cur, peer);
+        const minH = Math.min(cur.rect.height, peer.rect.height);
+        if (vOverlap < minH * 0.45) continue;
+
+        const [leftAtom, rightAtom] = cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
+        const gapX = rightAtom.rect.left - leftAtom.rect.right;
+        if (gapX < -2) continue;
+
+        if (cur.kind === 'control') {
+          const bottomDiff = Math.abs(leftAtom.rect.bottom - rightAtom.rect.bottom);
+          const topDiff = Math.abs(leftAtom.rect.top - rightAtom.rect.top);
+          const midDiff = Math.abs(leftAtom.rect.midY - rightAtom.rect.midY);
+          const heightDiff = Math.abs(leftAtom.rect.height - rightAtom.rect.height);
+
+          const isAligned =
+            midDiff <= opts.alignTolerancePx ||
+            (bottomDiff <= opts.alignTolerancePx && topDiff <= opts.alignTolerancePx);
+
+          if (
+            !isAligned &&
+            midDiff >= opts.nearMissMinPx &&
+            midDiff <= opts.yCaptureRadiusPx &&
+            bottomDiff >= opts.nearMissMinPx &&
+            bottomDiff <= opts.yCaptureRadiusPx &&
+            gapX <= 520
+          ) {
+            const leftBottomRail = railByAtomEdge.get(`${leftAtom.id}:bottom`)!;
+            const rightBottomRail = railByAtomEdge.get(`${rightAtom.id}:bottom`)!;
+            const [anchor, subject, anchorBottomRail] =
+              rightBottomRail.weight > leftBottomRail.weight
+                ? [rightAtom, leftAtom, rightBottomRail]
+                : [leftAtom, rightAtom, leftBottomRail];
+
+            // Record bottom rail drift and midY rail drift INDEPENDENTLY with each edge's own rail & delta
+            const bottomDelta = round2(subject.rect.bottom - anchor.rect.bottom);
+            bottomOffRailByAtom.set(subject.id, {
+              anchor,
+              rail: anchorBottomRail,
+              deltaPx: bottomDelta,
+            });
+
+            const anchorMidRail = railByAtomEdge.get(`${anchor.id}:midY`)!;
+            const midDelta = round2(subject.rect.midY - anchor.rect.midY);
+            midYOffRailByAtom.set(subject.id, {
+              anchor,
+              rail: anchorMidRail,
+              deltaPx: midDelta,
+            });
+
+            addFinding(
+              'y-rail-row-misalign',
+              'y',
+              'error',
+              subject,
+              anchor,
+              bottomDelta,
+              `同一视觉行内 ${subject.label} 与 ${anchor.label} 未共线（底边差 ${round2(bottomDiff)}px，中线差 ${round2(midDiff)}px）`,
+              anchorBottomRail,
+            );
+          }
+
+          if (
+            heightDiff >= opts.heightNearMissMinPx &&
+            heightDiff <= opts.heightNearMissMaxPx &&
+            (gapX <= opts.maxHeightCompareGapPx || leftAtom.subKind === rightAtom.subKind)
+          ) {
+            addFinding(
+              'row-height-inconsistent',
+              'size',
+              'warn',
+              rightAtom,
+              leftAtom,
+              round2(rightAtom.rect.height - leftAtom.rect.height),
+              `同行控件高度不统一：${leftAtom.label} (${leftAtom.rect.height}px) vs ${rightAtom.label} (${rightAtom.rect.height}px)，差 ${round2(heightDiff)}px`,
+            );
+          }
+        } else if (cur.kind === 'card') {
+          const topDiff = Math.abs(leftAtom.rect.top - rightAtom.rect.top);
+          const bottomDiff = Math.abs(leftAtom.rect.bottom - rightAtom.rect.bottom);
+          if (topDiff >= opts.nearMissMinPx && topDiff <= 16) {
+            const anchorRail = railByAtomEdge.get(`${leftAtom.id}:top`)!;
+            addFinding(
+              'y-rail-card-top-drift',
+              'y',
+              'error',
+              rightAtom,
+              leftAtom,
+              round2(rightAtom.rect.top - leftAtom.rect.top),
+              `并排卡片顶边未对齐：${rightAtom.label} 与 ${leftAtom.label} 顶边差 ${round2(topDiff)}px`,
+              anchorRail,
+            );
+          }
+          if (bottomDiff >= opts.nearMissMinPx && bottomDiff <= opts.yCaptureRadiusPx) {
+            const anchorRail = railByAtomEdge.get(`${leftAtom.id}:bottom`)!;
+            addFinding(
+              'y-rail-card-bottom-drift',
+              'y',
+              'warn',
+              rightAtom,
+              leftAtom,
+              round2(rightAtom.rect.bottom - leftAtom.rect.bottom),
+              `并排卡片底边差一点对齐：${rightAtom.label} 与 ${leftAtom.label} 底边差 ${round2(bottomDiff)}px`,
+              anchorRail,
+            );
+          }
+        }
+      }
+
+      if (activeWindow.length >= MAX_ACTIVE_WINDOW_COMPARE) {
+        activeWindow.shift();
+      }
+      activeWindow.push(cur);
+    }
+  }
+
+  // Unified peer-based Y-edge decision builder (same eligibility rules as X-axis, independent per edge!)
+  const buildYDecision = (atom: VisualAtom, edge: 'top' | 'bottom' | 'midY'): EdgeEvaluation => {
+    const rail = railByAtomEdge.get(`${atom.id}:${edge}`)!;
+    const coord = atom.rect[edge];
+
+    if (edge === 'bottom') {
+      const offRail = bottomOffRailByAtom.get(atom.id);
+      if (offRail) {
+        return {
+          edge,
+          coord: round2(coord),
+          status: 'off_rail',
+          railId: rail.id,
+          targetRailId: offRail.rail.id,
+          targetCoord: offRail.rail.coord,
+          deltaPx: offRail.deltaPx,
+          anchorAtomIds: [offRail.anchor.id],
+        };
+      }
+    } else if (edge === 'midY') {
+      const offRail = midYOffRailByAtom.get(atom.id);
+      if (offRail) {
+        return {
+          edge,
+          coord: round2(coord),
+          status: 'off_rail',
+          railId: rail.id,
+          targetRailId: offRail.rail.id,
+          targetCoord: offRail.rail.coord,
+          deltaPx: offRail.deltaPx,
+          anchorAtomIds: [offRail.anchor.id],
+        };
+      }
+    }
+
+    // Unified peer check: excludes ancestor-descendant relationships and cross-kind noise (O(1) fast exit)
+    const status: AlignmentStatus = hasAnyCompatiblePeer(atom, rail, atomById, ancestorSets, false)
+      ? 'aligned'
+      : 'new_rail';
+    return {
+      edge,
+      coord: round2(coord),
+      status,
+      railId: rail.id,
+      deltaPx: round2(coord - rail.coord),
+    };
+  };
+
+  // -------------------------------------------------------------------------
+  // 4. Assemble Atom Decisions & Transparent Global Grid Metrics
+  // -------------------------------------------------------------------------
+  let alignedEdgeCount = 0;
+  let offRailEdgeCount = 0;
+  let newRailEdgeCount = 0;
+
+  const countEdge = (ev: EdgeEvaluation) => {
+    if (ev.status === 'aligned') alignedEdgeCount++;
+    else if (ev.status === 'off_rail') offRailEdgeCount++;
+    else newRailEdgeCount++;
+  };
+
+  const decisions: AtomDecision[] = atoms.map((atom) => {
+    const left = edgeDecisionMap.get(`${atom.id}:left`)!;
+    const right = edgeDecisionMap.get(`${atom.id}:right`)!;
+    const top = buildYDecision(atom, 'top');
+    const bottom = buildYDecision(atom, 'bottom');
+    const midY = buildYDecision(atom, 'midY');
+    countEdge(left);
+    countEdge(right);
+    countEdge(top);
+    countEdge(bottom);
+    return {
+      atomId: atom.id,
+      label: atom.label,
+      kind: atom.kind,
+      selector: atom.selector,
+      rect: atom.rect,
+      edges: { left, right, top, bottom, midY },
+    };
+  });
+
+  const xRails = [...leftRails, ...rightRails];
+  const yRails = [...topRails, ...bottomRails, ...midYRails];
+  const strongXRails = xRails.filter((r) => r.weight >= 2).length;
+  const strongYRails = yRails.filter((r) => r.weight >= 2).length;
+  const crossRegionFindingCount = findings.filter((f) => f.crossRegion).length;
+
+  const totalEdges = alignedEdgeCount + offRailEdgeCount + newRailEdgeCount;
+  const railCoverageRatio = totalEdges > 0 ? round2(alignedEdgeCount / totalEdges) : 1;
+  const offRailRatio = totalEdges > 0 ? round2(offRailEdgeCount / totalEdges) : 0;
+
+  const errorFindings = findings.filter((f) => f.severity === 'error').length;
+  const warnFindings = findings.filter((f) => f.severity === 'warn').length;
+  // Penalize off-rail drift + findings AND gently reflect low rail cohesion when a busy page (>= 6 atoms)
+  // has very few shared rails (so chaotic unaligned layouts don't falsely display 100/100).
+  const cohesionPenalty =
+    atoms.length >= 6 && railCoverageRatio < 0.35 ? (0.35 - railCoverageRatio) * 30 : 0;
+  const baseAlignmentScore = 100 - offRailRatio * 40 - cohesionPenalty;
+  const findingPenalty = errorFindings * 6 + warnFindings * 2.5;
+  const gridScore = round2(Math.max(0, Math.min(100, baseAlignmentScore - findingPenalty)));
+
+  const metrics: GridMetrics = {
+    totalAtoms: atoms.length,
+    totalXRails: xRails.length,
+    totalYRails: yRails.length,
+    strongXRails,
+    strongYRails,
+    alignedEdgeCount,
+    offRailEdgeCount,
+    newRailEdgeCount,
+    railCoverageRatio,
+    offRailRatio,
+    findingCount: findings.length,
+    crossRegionFindingCount,
+    gridScore,
+  };
+
+  const analysisTimeMs = round2(performance.now() - startTime);
+
+  return {
+    viewport,
+    xRails,
+    yRails,
+    decisions,
+    findings,
+    metrics,
+    perf: {
+      atomsExtracted: atoms.length,
+      xRailCount: xRails.length,
+      yRailCount: yRails.length,
+      analysisTimeMs,
+    },
+  };
+}

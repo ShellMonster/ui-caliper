@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import { planFindingCrops } from '../src/core/crops.js';
+import { buildHtmlReport } from '../src/report/html-report.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
+import type { LayoutFinding, PageScanResult, VisualAtom } from '../src/core/types.js';
+
+function atom(id: string, left: number, top: number, width: number, height: number): VisualAtom {
+  return {
+    id,
+    kind: 'control',
+    subKind: 'button',
+    tag: 'button',
+    label: `button "${id}"`,
+    selector: `#${id}`,
+    regionId: 'r1',
+    ancestorAtomIds: [],
+    rect: {
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      midX: left + width / 2,
+      midY: top + height / 2,
+    },
+  };
+}
+
+function makeFinding(
+  id: string,
+  subject: VisualAtom,
+  anchor: VisualAtom,
+  overrides: Partial<LayoutFinding> = {},
+): LayoutFinding {
+  return {
+    id,
+    rule: overrides.rule ?? 'y-rail-row-misalign',
+    axis: overrides.axis ?? 'y',
+    severity: overrides.severity ?? 'error',
+    subject,
+    anchor,
+    railCoord: overrides.railCoord ?? anchor.rect.bottom,
+    deltaPx: overrides.deltaPx ?? -5,
+    crossRegion: overrides.crossRegion ?? false,
+    message: overrides.message ?? `finding ${id}`,
+  };
+}
+
+describe('planFindingCrops', () => {
+  it('computes clamped union clips with min size & merges heavily overlapping findings into one crop', () => {
+    const search = atom('search', 10, 12, 220, 28);
+    const btn = atom('btn', 240, 17, 100, 32);
+    // Two findings on the exact same pair: row misalignment + height inconsistency
+    const f1 = makeFinding('F-1', search, btn, { rule: 'y-rail-row-misalign', severity: 'error', deltaPx: -5 });
+    const f2 = makeFinding('F-2', search, btn, {
+      rule: 'row-height-inconsistent',
+      axis: 'size',
+      severity: 'warn',
+      deltaPx: -4,
+    });
+
+    const crops = planFindingCrops([f1, f2], { width: 1280, height: 800 });
+    expect(crops).toHaveLength(1);
+    expect(crops[0].findings.map((f) => f.id)).toEqual(['F-1', 'F-2']);
+    expect(crops[0].clip.x).toBe(0); // clamped safely at viewport left
+    expect(crops[0].clip.y).toBe(0); // clamped safely at viewport top
+    expect(crops[0].clip.width).toBeGreaterThanOrEqual(320);
+    expect(crops[0].clip.height).toBeGreaterThanOrEqual(140);
+    expect(crops[0].clip.x + crops[0].clip.width).toBeLessThanOrEqual(1280);
+    expect(crops[0].clip.y + crops[0].clip.height).toBeLessThanOrEqual(800);
+  });
+
+  it('focuses on subject when anchor & subject exceed maxWidth and respects maxCropsPerPage', () => {
+    const farFindings: LayoutFinding[] = [];
+    for (let i = 0; i < 6; i++) {
+      const s = atom(`s-${i}`, 60, 60 + i * 110, 100, 32);
+      const a = atom(`a-${i}`, 1140, 65 + i * 110, 100, 32); // 1180px wide union > maxWidth 960
+      farFindings.push(makeFinding(`F-${i + 1}`, s, a, { deltaPx: -5 }));
+    }
+
+    const crops = planFindingCrops(farFindings, { width: 1280, height: 800 }, { maxCropsPerPage: 3 });
+    expect(crops).toHaveLength(3);
+    for (const c of crops) {
+      expect(c.clip.width).toBeLessThanOrEqual(960);
+      expect(c.clip.x).toBeLessThanOrEqual(60);
+    }
+  });
+});
+
+describe('HTML report side-by-side crop wall', () => {
+  it('renders side-by-side crop cards and escapes crop titles safely', () => {
+    const s = atom('s', 100, 100, 200, 32);
+    const a = atom('a', 320, 105, 100, 32);
+    const fake: PageScanResult = {
+      url: 'http://127.0.0.1:4173/',
+      title: 'Demo',
+      viewport: { id: '13inch', label: '13 寸', width: 1280, height: 800 },
+      scannedAt: '2026-11-29T00:00:00Z',
+      crops: [
+        {
+          id: 'CROP-1',
+          findingIds: ['F-1'],
+          rules: ['y-rail-row-misalign'],
+          severity: 'error',
+          clip: { x: 52, y: 36, width: 416, height: 140 },
+          screenshotPath: '/tmp/out/screenshots/crops/13inch_1_crop-1.png',
+          summary: '搜索框 <script>alert(1)</script> 偏高 5px',
+        },
+      ],
+      analysis: {
+        viewport: { width: 1280, height: 800 },
+        xRails: [],
+        yRails: [],
+        decisions: [],
+        findings: [makeFinding('F-1', s, a)],
+        metrics: {
+          totalAtoms: 2,
+          totalXRails: 2,
+          totalYRails: 2,
+          strongXRails: 0,
+          strongYRails: 0,
+          alignedEdgeCount: 0,
+          offRailEdgeCount: 1,
+          newRailEdgeCount: 7,
+          railCoverageRatio: 0,
+          offRailRatio: 0.13,
+          findingCount: 1,
+          crossRegionFindingCount: 0,
+          gridScore: 88,
+        },
+        perf: { atomsExtracted: 2, xRailCount: 2, yRailCount: 2, analysisTimeMs: 0.4 },
+      },
+    };
+    const html = buildHtmlReport([fake]);
+    expect(html).toContain('class="crop-grid"');
+    expect(html).toContain('screenshots/crops/13inch_1_crop-1.png');
+    expect(html).not.toContain('<script>alert(1)</script>');
+  });
+});
+
+describe('MCP stdio JSON-RPC handler', () => {
+  it('responds to initialize, ping, tools/list, and unknown tool gracefully', async () => {
+    const init = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+    expect((init?.result as { serverInfo: { name: string } }).serverInfo.name).toBe('ui-caliper');
+
+    const list = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const tools = (list?.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
+    expect(tools).toContain('layout_probe_scan');
+    expect(tools).toContain('layout_probe_doctor');
+
+    const unknown = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'does_not_exist', arguments: {} },
+    });
+    expect((unknown?.error as { code: number }).code).toBe(-32601);
+
+    // Notification (no id) returns null
+    const notif = await handleMcpJsonRpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    expect(notif).toBeNull();
+  });
+});

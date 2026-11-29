@@ -1,0 +1,69 @@
+{
+  "name": "ui-caliper",
+  "version": "0.2.1",
+  "description": "Cross-platform UI geometric pixel-rail, optical ink centering, spacing & multi-layer layout analyzer for Web, iOS, and Android (CLI + MCP)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ShellMonster/ui-caliper.git"
+  },
+  "homepage": "https://github.com/ShellMonster/ui-caliper#readme",
+  "bugs": {
+    "url": "https://github.com/ShellMonster/ui-caliper/issues"
+  },
+  "type": "module",
+  "bin": {
+    "caliper": "./dist/interfaces/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "ui",
+    "layout",
+    "alignment",
+    "spacing",
+    "redline",
+    "design-qa",
+    "visual-testing",
+    "optical-centering",
+    "playwright",
+    "ios",
+    "android",
+    "mcp",
+    "cli"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "scan": "tsx src/interfaces/cli.ts scan",
+    "doctor": "tsx src/interfaces/cli.ts doctor",
+    "prepublishOnly": "rm -rf dist && pnpm typecheck && pnpm build && pnpm test"
+  },
+  "dependencies": {
+    "playwright": "1.64.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}

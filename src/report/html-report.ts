@@ -1,0 +1,320 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
+import type { PageScanResult } from '../core/types.js';
+
+function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeSeverityClass(severity: unknown): 'error' | 'warn' {
+  return severity === 'error' ? 'error' : 'warn';
+}
+
+function safePlatformLabel(platform: unknown): string {
+  if (platform === 'ios') return 'iOS';
+  if (platform === 'android') return 'Android';
+  return 'Web';
+}
+
+function safeUnitLabel(unit: unknown): string {
+  if (unit === 'pt' || unit === 'dp') return unit;
+  return 'px';
+}
+
+const KNOWN_LAYER_KINDS: ReadonlySet<string> = new Set([
+  'base',
+  'dropdown',
+  'menu',
+  'popover',
+  'dialog',
+  'drawer',
+  'sheet',
+  'tab-panel',
+]);
+
+function safeLayerKindLabel(kind: unknown): string {
+  const s = String(kind ?? '');
+  return KNOWN_LAYER_KINDS.has(s) ? s : 'layer';
+}
+
+function safeLayerClass(kind: unknown): 'layer-base' | 'layer-overlay' {
+  return kind === 'base' ? 'layer-base' : 'layer-overlay';
+}
+
+export function buildHtmlReport(results: readonly PageScanResult[]): string {
+  const totalFindings = results.reduce((sum, r) => sum + r.analysis.metrics.findingCount, 0);
+  const totalCrops = results.reduce((sum, r) => sum + (r.crops?.length ?? 0), 0);
+  const avgScore =
+    results.length > 0
+      ? Math.round(
+          (results.reduce((sum, r) => sum + r.analysis.metrics.gridScore, 0) / results.length) *
+            100,
+        ) / 100
+      : 100;
+
+  const sections = results
+    .map((res, idx) => {
+      const m = res.analysis.metrics;
+      const p = res.analysis.perf;
+      const unit = safeUnitLabel(res.unit);
+      const platformBadge = safePlatformLabel(res.platform);
+      const errorBanner = res.error
+        ? `<div class="err-box">扫描异常：${escapeHtml(res.error)}</div>`
+        : '';
+
+      const cropsHtml =
+        res.crops && res.crops.length > 0
+          ? `<div class="crop-section">
+              <div class="section-label">问题局部红线特写（并列对比，共 ${res.crops.length} 处，蓝框=参考基准/胶囊外框，红框=偏离元素/文字墨迹，点击可放大）</div>
+              <div class="crop-grid">
+                ${res.crops
+                  .map((crop) => {
+                    const relSrc = `screenshots/crops/${escapeHtml(basename(crop.screenshotPath))}`;
+                    const ruleTags = crop.rules
+                      .map((r) => `<span class="tag ${safeSeverityClass(crop.severity)}">${escapeHtml(r)}</span>`)
+                      .join(' ');
+                    return `<figure class="crop-card">
+                      <button type="button" class="crop-zoom" data-zoom-src="${relSrc}" data-zoom-title="${escapeHtml(`${crop.id} · ${crop.summary}`)}">
+                        <img src="${relSrc}" alt="${escapeHtml(crop.id)}" loading="lazy" />
+                      </button>
+                      <figcaption>
+                        <div class="crop-meta">
+                          <span class="mono crop-id">${escapeHtml(crop.id)} (${escapeHtml(crop.findingIds.join(', '))})</span>
+                          <span>${ruleTags}</span>
+                        </div>
+                        <div class="crop-summary">${escapeHtml(crop.summary)}</div>
+                        <div class="sub mono">clip: x=${crop.clip.x}, y=${crop.clip.y}, ${crop.clip.width}×${crop.clip.height}${unit}</div>
+                      </figcaption>
+                    </figure>`;
+                  })
+                  .join('')}
+              </div>
+            </div>`
+          : '';
+
+      const findingsHtml =
+        res.analysis.findings.length === 0 && !res.error
+          ? `<div class="ok-box">未检出脱轨、间距边距异常、图文光学偏位、碰撞溢出或移动端规范问题（主线覆盖率 ${Math.round(m.railCoverageRatio * 100)}%，对齐边 ${m.alignedEdgeCount}，独立新线 ${m.newRailEdgeCount}）</div>`
+          : res.analysis.findings.length > 0
+            ? `<table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>规则</th>
+                  <th>偏差</th>
+                  <th>跨区域</th>
+                  <th>元素与诊断说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${res.analysis.findings
+                  .map((f) => {
+                    const fUnit = f.opticalMetrics
+                      ? safeUnitLabel(f.opticalMetrics.unit)
+                      : f.spacingMetrics?.unit
+                        ? safeUnitLabel(f.spacingMetrics.unit)
+                        : unit;
+                    const om = f.opticalMetrics;
+                    const iconPart =
+                      om && om.iconRect
+                        ? ` | icon-gap ${om.iconTextGap ?? 0}${fUnit}, icon-ΔY ${om.iconTextMidYDelta ?? 0}${fUnit}`
+                        : '';
+                    const opticalNote = om
+                      ? `<div class="sub mono">optical: 上留白 ${om.topGap}${fUnit} / 下留白 ${om.bottomGap}${fUnit} | 左留白 ${om.leftGap}${fUnit} / 右留白 ${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart} (墨迹 ${om.inkRect.width}×${om.inkRect.height}${fUnit} / 容器 ${om.pillRect.width}×${om.pillRect.height}${fUnit})</div>`
+                      : '';
+                    const sm = f.spacingMetrics;
+                    const spacingNote = sm
+                      ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? ` 实测 ${sm.measuredPx}${fUnit}` : ''}${typeof sm.expectedPx === 'number' ? ` / 基准 ${sm.expectedPx}${fUnit}` : ''}</div>`
+                      : '';
+                    return `<tr>
+                      <td class="mono">${escapeHtml(f.id)}</td>
+                      <td><span class="tag ${safeSeverityClass(f.severity)}">${escapeHtml(f.rule)}</span></td>
+                      <td class="mono">${f.deltaPx > 0 ? `+${f.deltaPx}` : f.deltaPx}${fUnit}</td>
+                      <td>${f.crossRegion ? '是' : '否'}</td>
+                      <td>
+                        <div>${escapeHtml(f.message)}</div>
+                        ${opticalNote}
+                        ${spacingNote}
+                        <div class="sub mono">subject: ${escapeHtml(f.subject.selector)} | anchor: ${escapeHtml(f.anchor.selector)}</div>
+                      </td>
+                    </tr>`;
+                  })
+                  .join('')}
+              </tbody>
+            </table>`
+            : '';
+
+      const imgHtml = res.screenshotPath
+        ? `<details class="full-shot" ${res.crops && res.crops.length > 0 ? '' : 'open'}>
+            <summary>整页蓝/红全局网格透视全览图</summary>
+            <div class="shot-wrap">
+              <img src="screenshots/${escapeHtml(basename(res.screenshotPath))}" alt="grid overlay ${idx + 1}" loading="lazy" />
+            </div>
+          </details>`
+        : '';
+
+      const layerBadge = res.layer
+        ? `<span class="layer-badge ${safeLayerClass(res.layer.kind)}">Layer ${Number.isFinite(res.layer.index) ? Math.max(0, Math.floor(res.layer.index)) : 0} · ${escapeHtml(safeLayerKindLabel(res.layer.kind))} · ${escapeHtml(res.layer.label)}</span>`
+        : '';
+
+      return `<section class="card">
+        <div class="card-head">
+          <div>
+            <h2><span class="plat-badge">${platformBadge}</span>${layerBadge} ${escapeHtml(res.viewport.label)} (${res.viewport.width}×${res.viewport.height}${unit}) · ${escapeHtml(res.title || res.url)}</h2>
+            <div class="sub mono">${escapeHtml(res.url)}</div>
+          </div>
+          <div class="score ${m.findingCount === 0 && !res.error ? 'pass' : 'fail'}">Score ${m.gridScore}</div>
+        </div>
+        <div class="kpi-row mono">
+          <span>Atoms: ${m.totalAtoms}</span>
+          <span>X-Rails(strong): ${m.totalXRails}(${m.strongXRails})</span>
+          <span>Y-Rails(strong): ${m.totalYRails}(${m.strongYRails})</span>
+          <span>Coverage: ${Math.round(m.railCoverageRatio * 100)}%</span>
+          <span>Off-Rail: ${Math.round(m.offRailRatio * 100)}%</span>
+          <span>Crops: ${res.crops?.length ?? 0}</span>
+          <span>Extract: ${p.extractTimeMs ?? 0}ms / Analyze: ${p.analysisTimeMs}ms</span>
+        </div>
+        ${errorBanner}
+        ${cropsHtml}
+        ${findingsHtml}
+        ${imgHtml}
+      </section>`;
+    })
+    .join('\n');
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>UI Caliper · 跨端几何导轨与像素光学测量报告</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f8fafc; --panel: #ffffff; --subpanel: #f1f5f9; --text: #0f172a; --muted: #64748b; --border: #e2e8f0; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0f172a; --panel: #1e293b; --subpanel: #0f172a; --text: #f1f5f9; --muted: #94a3b8; --border: #334155; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--text); }
+    .wrap { max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    h1 { margin: 0; font-size: 20px; }
+    h2 { margin: 0; font-size: 15px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .sub { color: var(--muted); margin-top: 2px; word-break: break-all; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .kpi-row { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); }
+    .score { padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; white-space: nowrap; }
+    .score.pass { background: rgba(16, 185, 129, 0.14); color: #059669; }
+    .score.fail { background: rgba(220, 38, 38, 0.14); color: #dc2626; }
+    .ok-box { padding: 10px 12px; border-radius: 6px; background: rgba(16, 185, 129, 0.1); color: #059669; font-weight: 500; }
+    .err-box { padding: 10px 12px; border-radius: 6px; background: rgba(220, 38, 38, 0.12); color: #dc2626; font-weight: 500; }
+    .section-label { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+    .crop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+    .crop-card { margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--subpanel); display: flex; flex-direction: column; }
+    .crop-zoom { all: unset; cursor: zoom-in; display: block; background: var(--panel); border-bottom: 1px solid var(--border); padding: 8px; }
+    .crop-zoom img { width: 100%; max-height: 280px; object-fit: contain; display: block; border-radius: 4px; }
+    .crop-card figcaption { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+    .crop-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .crop-id { font-weight: 600; }
+    .crop-summary { font-size: 13px; line-height: 1.45; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .tag { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .tag.error { background: rgba(220, 38, 38, 0.14); color: #dc2626; }
+    .tag.warn { background: rgba(217, 119, 6, 0.14); color: #d97706; }
+    .plat-badge { display: inline-block; padding: 1px 7px; margin-right: 6px; border-radius: 5px; font-size: 11px; font-weight: 700; background: rgba(37, 99, 235, 0.14); color: #2563eb; vertical-align: middle; }
+    .layer-badge { display: inline-block; padding: 1px 7px; margin-right: 6px; border-radius: 5px; font-size: 11px; font-weight: 600; vertical-align: middle; }
+    .layer-badge.layer-base { background: rgba(100, 116, 139, 0.14); color: #475569; }
+    .layer-badge.layer-overlay { background: rgba(139, 92, 246, 0.16); color: #7c3aed; }
+    .full-shot summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); user-select: none; }
+    .shot-wrap { margin-top: 10px; }
+    .shot-wrap img { width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--border); display: block; }
+    dialog#zoom-dialog { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--panel); color: var(--text); max-width: 92vw; max-height: 92vh; }
+    dialog#zoom-dialog::backdrop { background: rgba(15, 23, 42, 0.65); }
+    .zoom-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .zoom-close { border: 1px solid var(--border); background: var(--subpanel); color: var(--text); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+    #zoom-img { max-width: 88vw; max-height: 78vh; object-fit: contain; display: block; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>UI Caliper · 跨端几何导轨与像素光学布局测量报告</h1>
+      <div class="sub">扫描视图数：${results.length} · 平均网格得分：${avgScore}/100 · 总检出问题：${totalFindings} · 局部红线特写：${totalCrops} 张</div>
+    </header>
+    ${sections}
+  </div>
+  <dialog id="zoom-dialog">
+    <div class="zoom-head">
+      <strong id="zoom-title"></strong>
+      <button type="button" class="zoom-close" id="zoom-close">关闭 (Esc)</button>
+    </div>
+    <img id="zoom-img" alt="zoomed crop" />
+  </dialog>
+  <script>
+    const dlg = document.getElementById('zoom-dialog');
+    const img = document.getElementById('zoom-img');
+    const title = document.getElementById('zoom-title');
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest && e.target.closest('.crop-zoom');
+      if (!btn) return;
+      img.src = btn.getAttribute('data-zoom-src') || '';
+      title.textContent = btn.getAttribute('data-zoom-title') || '';
+      dlg.showModal();
+    });
+    document.getElementById('zoom-close').addEventListener('click', () => dlg.close());
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  </script>
+</body>
+</html>`;
+}
+
+export interface WriteReportResult {
+  readonly reportJsonPath?: string;
+  readonly reportHtmlPath?: string;
+  readonly errors: readonly string[];
+}
+
+/**
+ * Writes `report.json` and `report.html` independently so a failure in HTML generation/writing
+ * never blocks persisting `report.json`, and returns explicit error details instead of swallowing them.
+ */
+export async function writeScanReportFiles(
+  results: readonly PageScanResult[],
+  outDir: string,
+): Promise<WriteReportResult> {
+  const absOut = resolve(outDir);
+  const errors: string[] = [];
+  let reportJsonPath: string | undefined;
+  let reportHtmlPath: string | undefined;
+
+  try {
+    await mkdir(absOut, { recursive: true });
+  } catch (err) {
+    errors.push(`mkdir(${absOut}): ${err instanceof Error ? err.message : String(err)}`);
+    return { errors };
+  }
+
+  const jsonTarget = resolve(absOut, 'report.json');
+  try {
+    await writeFile(jsonTarget, `${JSON.stringify(results, null, 2)}\n`, 'utf8');
+    reportJsonPath = jsonTarget;
+  } catch (err) {
+    errors.push(`write report.json: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const htmlTarget = resolve(absOut, 'report.html');
+  try {
+    await writeFile(htmlTarget, buildHtmlReport(results), 'utf8');
+    reportHtmlPath = htmlTarget;
+  } catch (err) {
+    errors.push(`write report.html: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  return { reportJsonPath, reportHtmlPath, errors };
+}

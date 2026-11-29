@@ -1,0 +1,274 @@
+import { resolve } from 'node:path';
+import type { CropPlanOptions } from '../core/crops.js';
+import {
+  validateBoxRect,
+  validatePopoverLayerRuleOptions,
+} from '../core/layer-rules.js';
+import type { PillOpticalOptions } from '../core/pill-optical.js';
+import { analyzeCaptureSnapshot } from '../core/pipeline.js';
+import { writeScanReportFiles } from '../report/html-report.js';
+import type { SpacingRuleOptions } from '../core/spacing-rules.js';
+import type {
+  AnalyzerOptions,
+  BoxRect,
+  CaptureSnapshot,
+  LayerKind,
+  LayerMeta,
+  PageScanResult,
+  VisualAtom,
+} from '../core/types.js';
+import {
+  captureAndroidDeviceSnapshots,
+  loadAndroidDumpSnapshots,
+} from './android/index.js';
+import {
+  captureIosDeviceSnapshots,
+  loadIosDumpSnapshots,
+} from './ios/index.js';
+
+export interface MobileExtraLayerInput {
+  readonly treePath: string;
+  readonly screenshotPath?: string;
+  readonly label: string;
+  readonly kind: LayerKind;
+  readonly triggerRect?: BoxRect;
+  readonly triggerLabel?: string;
+  readonly triggerSelector?: string;
+}
+
+export interface MobileScanOptions {
+  readonly platform: 'ios' | 'android';
+  /** Live Android ADB device serial. */
+  readonly serial?: string;
+  /** Live iOS simulator UDID or 'booted'. */
+  readonly udid?: string;
+  /** Preferred iOS tree driver: 'auto' | 'wda' | 'idb'. Default: 'auto' */
+  readonly iosDriver?: 'auto' | 'wda' | 'idb';
+  /** WebDriverAgent base URL for iOS. Default: 'http://127.0.0.1:8100' */
+  readonly wdaUrl?: string;
+  /** Offline mode: path to exported UIAutomator XML (Android) or WDA/idb JSON/XML (iOS). */
+  readonly treePath?: string;
+  /** Offline mode: path to matching device screenshot PNG. */
+  readonly screenshotPath?: string;
+  /** Automatically split detected native overlay windows/subtrees into isolated layers. Default: true */
+  readonly splitDetectedLayers?: boolean;
+  /** Additional offline layer frames (e.g. open dropdown/dialog dumps) merged into the same scan report. */
+  readonly extraLayers?: readonly MobileExtraLayerInput[];
+  /** Optional display density override (Android dp divisor) or scaleFactor (iOS pt multiplier). */
+  readonly density?: number;
+  readonly scaleFactor?: number;
+  readonly outDir?: string;
+  readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
+  readonly captureCrops?: boolean;
+  readonly cropOptions?: CropPlanOptions;
+  readonly showGlobalRails?: boolean;
+  readonly analyzerOptions?: AnalyzerOptions;
+  readonly spacingOptions?: SpacingRuleOptions;
+  readonly checkPillOptical?: boolean;
+  readonly pillOpticalOptions?: PillOpticalOptions;
+  readonly timeoutMs?: number;
+}
+
+const VALID_LAYER_KINDS: ReadonlySet<LayerKind> = new Set([
+  'base',
+  'dropdown',
+  'menu',
+  'popover',
+  'dialog',
+  'drawer',
+  'sheet',
+  'tab-panel',
+]);
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function computeAtomsUnionRect(atoms: readonly VisualAtom[]): BoxRect | undefined {
+  if (atoms.length === 0) return undefined;
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const a of atoms) {
+    if (a.rect.left < left) left = a.rect.left;
+    if (a.rect.top < top) top = a.rect.top;
+    if (a.rect.right > right) right = a.rect.right;
+    if (a.rect.bottom > bottom) bottom = a.rect.bottom;
+  }
+  if (!Number.isFinite(left) || right <= left || bottom <= top) return undefined;
+  const w = round2(right - left);
+  const h = round2(bottom - top);
+  return {
+    left: round2(left),
+    top: round2(top),
+    right: round2(right),
+    bottom: round2(bottom),
+    width: w,
+    height: h,
+    midX: round2(left + w / 2),
+    midY: round2(top + h / 2),
+  };
+}
+
+function validateExtraLayers(extraLayers?: readonly MobileExtraLayerInput[]): void {
+  if (!extraLayers) return;
+  for (let i = 0; i < extraLayers.length; i++) {
+    const item = extraLayers[i];
+    if (!item || typeof item.treePath !== 'string' || !item.treePath.trim()) {
+      throw new RangeError(`extraLayers[${i}].treePath must be a non-empty string`);
+    }
+    if (typeof item.label !== 'string' || !item.label.trim()) {
+      throw new RangeError(`extraLayers[${i}].label must be a non-empty string`);
+    }
+    if (!VALID_LAYER_KINDS.has(item.kind)) {
+      throw new RangeError(
+        `extraLayers[${i}].kind must be a valid LayerKind, got ${String(item.kind)}`,
+      );
+    }
+    if (item.triggerRect) {
+      validateBoxRect(`extraLayers[${i}].triggerRect`, item.triggerRect);
+    }
+  }
+}
+
+/**
+ * End-to-end native iOS / Android scan runner backed by the shared platform-agnostic pipeline.
+ * Supports live device/simulator capture, offline tree + screenshot dumps, automatic native overlay
+ * layer splitting, and multi-frame offline extra layers merged into a single report.
+ */
+export async function scanMobileTarget(options: MobileScanOptions): Promise<{
+  results: PageScanResult[];
+  reportJsonPath?: string;
+  reportHtmlPath?: string;
+  reportWriteErrors?: readonly string[];
+}> {
+  validatePopoverLayerRuleOptions(options.analyzerOptions?.popoverRules);
+  validateExtraLayers(options.extraLayers);
+
+  const splitDetectedLayers = options.splitDetectedLayers ?? true;
+  let snapshots: CaptureSnapshot[];
+
+  if (options.treePath) {
+    if (options.platform === 'android') {
+      snapshots = await loadAndroidDumpSnapshots({
+        treePath: resolve(options.treePath),
+        screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
+        density: options.density,
+        splitDetectedLayers,
+      });
+    } else {
+      snapshots = await loadIosDumpSnapshots({
+        treePath: resolve(options.treePath),
+        screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
+        scaleFactor: options.scaleFactor ?? options.density,
+        splitDetectedLayers,
+      });
+    }
+  } else if (options.platform === 'android') {
+    snapshots = await captureAndroidDeviceSnapshots({
+      serial: options.serial,
+      density: options.density,
+      timeoutMs: options.timeoutMs,
+      splitDetectedLayers,
+    });
+  } else {
+    snapshots = await captureIosDeviceSnapshots({
+      udid: options.udid,
+      driver: options.iosDriver,
+      wdaUrl: options.wdaUrl,
+      timeoutMs: options.timeoutMs,
+      splitDetectedLayers,
+    });
+  }
+
+  // If extraLayers are supplied and the base snapshot had no explicit layer tag yet, tag it as layer-0
+  if (options.extraLayers && options.extraLayers.length > 0 && snapshots.length > 0) {
+    if (!snapshots[0].layer) {
+      snapshots[0] = {
+        ...snapshots[0],
+        layer: { id: 'layer-0', kind: 'base', label: '主页面', index: 0 },
+      };
+    }
+
+    const baseSnap = snapshots[0];
+    let nextIndex = snapshots.length;
+    for (const extra of options.extraLayers) {
+      const loaded =
+        options.platform === 'android'
+          ? await loadAndroidDumpSnapshots({
+              treePath: resolve(extra.treePath),
+              screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
+              density: options.density ?? baseSnap.scaleFactor,
+              screenWidthPx: Math.round(baseSnap.viewport.width * baseSnap.scaleFactor),
+              screenHeightPx: Math.round(baseSnap.viewport.height * baseSnap.scaleFactor),
+              splitDetectedLayers: true,
+            })
+          : await loadIosDumpSnapshots({
+              treePath: resolve(extra.treePath),
+              screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
+              scaleFactor: options.scaleFactor ?? options.density ?? baseSnap.scaleFactor,
+              screenWidthPt: baseSnap.viewport.width,
+              screenHeightPt: baseSnap.viewport.height,
+              splitDetectedLayers: true,
+            });
+
+      // Prefer a detected overlay layer inside the extra frame; otherwise treat the whole frame as the target layer
+      const overlaySnap = loaded.length > 1 ? loaded[loaded.length - 1] : loaded[0];
+      if (!overlaySnap) continue;
+
+      const surfaceRect =
+        overlaySnap.layer?.anchor?.surfaceRect ?? computeAtomsUnionRect(overlaySnap.atoms);
+      const layerMeta: LayerMeta = {
+        id: `layer-${nextIndex}`,
+        kind: extra.kind,
+        label: extra.label.trim(),
+        index: nextIndex,
+        anchor: surfaceRect
+          ? {
+              surfaceRect,
+              triggerRect: extra.triggerRect,
+              triggerLabel: extra.triggerLabel ?? extra.label.trim(),
+              triggerSelector: extra.triggerSelector,
+            }
+          : undefined,
+      };
+      nextIndex++;
+      snapshots.push({
+        ...overlaySnap,
+        layer: layerMeta,
+      });
+    }
+  }
+
+  const outDir = options.outDir ? resolve(options.outDir) : undefined;
+  const results: PageScanResult[] = [];
+  for (const snapshot of snapshots) {
+    const result = await analyzeCaptureSnapshot(snapshot, {
+      analyzerOptions: options.analyzerOptions,
+      spacingOptions: options.spacingOptions,
+      checkPillOptical: options.checkPillOptical ?? true,
+      pillOpticalOptions: options.pillOpticalOptions,
+      outDir,
+      captureScreenshots: options.captureScreenshots ?? 'on-finding',
+      captureCrops: options.captureCrops ?? true,
+      cropOptions: options.cropOptions,
+      showGlobalRails: options.showGlobalRails ?? true,
+    });
+    results.push(result);
+  }
+
+  let reportJsonPath: string | undefined;
+  let reportHtmlPath: string | undefined;
+  let reportWriteErrors: readonly string[] | undefined;
+  if (outDir) {
+    const written = await writeScanReportFiles(results, outDir);
+    reportJsonPath = written.reportJsonPath;
+    reportHtmlPath = written.reportHtmlPath;
+    if (written.errors.length > 0) {
+      reportWriteErrors = written.errors;
+    }
+  }
+
+  return { results, reportJsonPath, reportHtmlPath, reportWriteErrors };
+}

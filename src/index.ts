@@ -1,0 +1,113 @@
+// ---------------------------------------------------------------------------
+// Core Platform-Agnostic Engines (zero DOM / browser / mobile SDK dependencies)
+// ---------------------------------------------------------------------------
+export * from './core/types.js';
+export {
+  analyzeRailGrid,
+  buildOverlayDto,
+  buildSparseRails,
+  mergeAdditionalFindings,
+  validateViewportDimensions,
+} from './core/rails.js';
+export { analyzeSpacingAndGeometry } from './core/spacing-rules.js';
+export type { SpacingAnalysisResult, SpacingRuleOptions } from './core/spacing-rules.js';
+export {
+  analyzeLayerAnchorRules,
+  validateBoxRect,
+  validatePopoverLayerRuleOptions,
+} from './core/layer-rules.js';
+export type {
+  LayerRuleAnalysisResult,
+  NormalizedPopoverLayerRuleOptions,
+} from './core/layer-rules.js';
+export { planFindingCrops } from './core/crops.js';
+export type { CropPlanOptions, PlannedFindingCrop } from './core/crops.js';
+export {
+  clonePixelImage,
+  createPixelImage,
+  cropPixelImage,
+  decodePng,
+  encodePng,
+} from './core/png-codec.js';
+export type { PixelImage } from './core/png-codec.js';
+export {
+  analyzePillOpticalAlignment,
+  measurePillOpticalInImage,
+} from './core/pill-optical.js';
+export type {
+  PillOpticalMeasurement,
+  PillOpticalOptions,
+  PillOpticalResult,
+} from './core/pill-optical.js';
+export {
+  drawRedlineOnPixelImage,
+  renderFindingCropPngFromImage,
+  renderRedlinePngBuffer,
+} from './core/offscreen-redline.js';
+export type { OffscreenRedlineOptions } from './core/offscreen-redline.js';
+export {
+  analyzeAtomsAndOptical,
+  analyzeCaptureSnapshot,
+} from './core/pipeline.js';
+export type {
+  CoreAtomAnalysisInput,
+  SnapshotAnalyzeOptions,
+} from './core/pipeline.js';
+
+// ---------------------------------------------------------------------------
+// Report Generators
+// ---------------------------------------------------------------------------
+export { buildHtmlReport, writeScanReportFiles } from './report/html-report.js';
+export type { WriteReportResult } from './report/html-report.js';
+
+// ---------------------------------------------------------------------------
+// Platform Adapters (Web / Browser, Native Android, Native iOS)
+// ---------------------------------------------------------------------------
+export { extractVisualAtomsInBrowser } from './adapters/web/dom-extractor.js';
+export type { DomExtractOptions, DomExtractResult } from './adapters/web/dom-extractor.js';
+export {
+  renderRailCanvasOverlayInBrowser,
+  clearRailCanvasOverlayInBrowser,
+} from './adapters/web/redline-overlay.js';
+export type { OverlayRenderOptions, OverlayRenderPayload } from './adapters/web/redline-overlay.js';
+export { analyzeOpenPage, scanUrls, VIEWPORT_PRESETS } from './adapters/web/browser.js';
+export type { LayerInteractionStep, ScanTargetOptions } from './adapters/web/browser.js';
+export { runDevAndScan } from './adapters/web/dev-runner.js';
+export type { DevScanOptions } from './adapters/web/dev-runner.js';
+
+export {
+  captureAndroidDevice,
+  captureAndroidDeviceSnapshots,
+  loadAndroidDumpSnapshot,
+  loadAndroidDumpSnapshots,
+  parseAndroidLayersFromXml,
+  parseAndroidUiAutomatorXml,
+} from './adapters/android/index.js';
+export type {
+  AndroidCaptureOptions,
+  AndroidLayerParseResult,
+  AndroidParseOptions,
+  AndroidParseResult,
+} from './adapters/android/index.js';
+export {
+  captureIosDevice,
+  captureIosDeviceSnapshots,
+  loadIosDumpSnapshot,
+  loadIosDumpSnapshots,
+  parseIosAccessibilityTree,
+  parseIosLayersFromTree,
+} from './adapters/ios/index.js';
+export type {
+  IosCaptureOptions,
+  IosLayerParseResult,
+  IosParseOptions,
+  IosParseResult,
+} from './adapters/ios/index.js';
+export { scanMobileTarget } from './adapters/mobile.js';
+export type { MobileExtraLayerInput, MobileScanOptions } from './adapters/mobile.js';
+
+// ---------------------------------------------------------------------------
+// Interfaces (MCP & Diagnostics)
+// ---------------------------------------------------------------------------
+export { handleMcpJsonRpc, runDoctor, startStdioMcpServer } from './interfaces/mcp.js';
+export type { DoctorCheckResult, MobileToolchainDiagnostics } from './interfaces/mcp.js';

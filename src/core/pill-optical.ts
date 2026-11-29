@@ -1,0 +1,1228 @@
+import type { PixelImage } from './png-codec.js';
+import type {
+  BoxRect,
+  CoordUnit,
+  LayoutFinding,
+  OpticalTextMetrics,
+  VisualAtom,
+} from './types.js';
+
+export interface PillOpticalOptions {
+  /** Minimum |topGap - bottomGap| (in logical px/pt/dp) to flag a single pill. Default: 1.5 */
+  readonly minAsymmetry?: number;
+  /** Relaxed asymmetry threshold when the text contains Latin descenders (g, j, p, q, y). Default: 2.5 */
+  readonly minAsymmetryWithDescender?: number;
+  /** Minimum relative asymmetry ratio `|top-bottom| / max(top, bottom)` to avoid flagging tall buttons. Default: 0.2 */
+  readonly minAsymmetryRatio?: number;
+  /** Minimum |leftGap - rightGap| to flag pill horizontal asymmetry. Default: 2.5 */
+  readonly minHorizAsymmetry?: number;
+  /** Minimum relative horizontal asymmetry ratio `|left-right| / max(left, right)`. Default: 0.22 */
+  readonly minHorizAsymmetryRatio?: number;
+  /** Minimum |icon.midY - text.midY| to flag icon-text vertical misalignment. Default: 1.8 */
+  readonly minIconTextMisalign?: number;
+  /** Relaxed icon-text vertical misalignment threshold with descenders. Default: 2.6 */
+  readonly minIconTextMisalignWithDescender?: number;
+  /** Minimum icon-text gap drift from group median. Default: 2 */
+  readonly iconGapDriftMin?: number;
+  /** Minimum |topGap - bottomGap| to flag input field text vertical optical drift. Default: 2.0 */
+  readonly minFieldAsymmetry?: number;
+  /** Relaxed input field vertical optical drift threshold with descenders. Default: 2.8 */
+  readonly minFieldAsymmetryWithDescender?: number;
+  /** Minimum topGap/asymmetry delta between sibling pills in the same visual row. Default: 1.5 */
+  readonly groupDriftMin?: number;
+  /** RGB Euclidean threshold separating visual capsule fill/border from outer page background. Default: 16 */
+  readonly bgDiffThreshold?: number;
+  /** RGB Euclidean threshold separating rendered glyph ink from capsule fill color. Default: 28 */
+  readonly inkDiffThreshold?: number;
+  /** Hard cap on optical candidates inspected per frame to keep runtime bounded. Default: 120 */
+  readonly maxPillsChecked?: number;
+}
+
+export interface PillOpticalMeasurement {
+  readonly atom: VisualAtom;
+  readonly metrics: OpticalTextMetrics;
+}
+
+export interface PillOpticalResult {
+  readonly measurements: readonly PillOpticalMeasurement[];
+  readonly findings: readonly LayoutFinding[];
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function validateFiniteRange(
+  name: string,
+  value: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new RangeError(
+      `PillOpticalOptions.${name} must be a finite number in [${min}, ${max}], got ${String(value)}`,
+    );
+  }
+  return value;
+}
+
+function median(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function makeBoxRect(left: number, top: number, right: number, bottom: number): BoxRect {
+  const l = round2(left);
+  const t = round2(top);
+  const r = round2(right);
+  const b = round2(bottom);
+  const w = round2(Math.max(0, r - l));
+  const h = round2(Math.max(0, b - t));
+  return {
+    left: l,
+    top: t,
+    right: r,
+    bottom: b,
+    width: w,
+    height: h,
+    midX: round2(l + w / 2),
+    midY: round2(t + h / 2),
+  };
+}
+
+function rgbAt(img: PixelImage, x: number, y: number): [number, number, number] {
+  const cx = clamp(Math.floor(x), 0, img.width - 1);
+  const cy = clamp(Math.floor(y), 0, img.height - 1);
+  const idx = (cy * img.width + cx) * 4;
+  return [img.data[idx], img.data[idx + 1], img.data[idx + 2]];
+}
+
+function rgbDist(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): number {
+  const dr = a[0] - b[0];
+  const dg = a[1] - b[1];
+  const db = a[2] - b[2];
+  return Math.hypot(dr, dg, db);
+}
+
+function medianRgb(samples: readonly (readonly [number, number, number])[]): [number, number, number] {
+  if (samples.length === 0) return [255, 255, 255];
+  const rs = samples.map((s) => s[0]).sort((a, b) => a - b);
+  const gs = samples.map((s) => s[1]).sort((a, b) => a - b);
+  const bs = samples.map((s) => s[2]).sort((a, b) => a - b);
+  const mid = Math.floor(samples.length / 2);
+  return [rs[mid], gs[mid], bs[mid]];
+}
+
+function isOpticalEligibleAtom(atom: VisualAtom): boolean {
+  if (atom.isPillCandidate) {
+    return (
+      atom.rect.height >= 14 &&
+      atom.rect.height <= 72 &&
+      atom.rect.width >= 20 &&
+      atom.rect.width <= 420
+    );
+  }
+  if (atom.kind !== 'control') return false;
+  if (atom.subKind === 'field') {
+    return (
+      atom.rect.height >= 18 &&
+      atom.rect.height <= 64 &&
+      atom.rect.width >= 40 &&
+      atom.rect.width <= 960
+    );
+  }
+  if (atom.subKind !== 'button' && atom.subKind !== 'pill' && atom.subKind !== 'segmented') {
+    return false;
+  }
+  // Single-line compact buttons / chips / tags
+  return (
+    atom.rect.height >= 16 &&
+    atom.rect.height <= 64 &&
+    atom.rect.width >= 28 &&
+    atom.rect.width <= 360
+  );
+}
+
+function extractRawText(atom: VisualAtom): string {
+  if (typeof atom.text === 'string' && atom.text.trim().length > 0) {
+    return atom.text.trim();
+  }
+  const quoted = /"([^"]+)"/.exec(atom.label);
+  if (quoted) return quoted[1].trim();
+  const bracketed = /\[([^\]]+)\]/.exec(atom.label);
+  return bracketed ? bracketed[1].trim() : '';
+}
+
+/**
+ * Measures the actual rendered visual capsule/field bounds, tight text ink bounds,
+ * horizontal/vertical padding gaps, and optional separated icon geometry using
+ * high-resolution screenshot pixels.
+ *
+ * Solves cross-platform pitfalls:
+ *  1. Expanded touch hit-slop (e.g. iOS 44pt AX frame around a 26pt visual pill).
+ *  2. Font em-box / Android `includeFontPadding` mismatch vs real glyph ink bounds.
+ *  3. Pure-bordered white input fields (`subKind === 'field'`) on white/light backgrounds.
+ *  4. Leading/trailing icon separation while preserving icon-text alignment & gap telemetry.
+ */
+export function measurePillOpticalInImage(
+  atom: VisualAtom,
+  img: PixelImage,
+  scaleFactor: number,
+  unit: CoordUnit,
+  opts: { bgDiffThreshold: number; inkDiffThreshold: number },
+): OpticalTextMetrics | null {
+  if (
+    typeof scaleFactor !== 'number' ||
+    !Number.isFinite(scaleFactor) ||
+    scaleFactor <= 0 ||
+    scaleFactor > 10
+  ) {
+    throw new RangeError(
+      `scaleFactor must be a finite number in (0, 10], got ${String(scaleFactor)}`,
+    );
+  }
+  const s = scaleFactor;
+  // Skip elements partially clipped by the viewport edge so truncated edges never false-flag
+  if (
+    atom.rect.left < 0 ||
+    atom.rect.top < 0 ||
+    atom.rect.right * s > img.width + 0.5 ||
+    atom.rect.bottom * s > img.height + 0.5
+  ) {
+    return null;
+  }
+  const rawX0 = clamp(Math.floor(atom.rect.left * s), 0, img.width - 1);
+  const rawY0 = clamp(Math.floor(atom.rect.top * s), 0, img.height - 1);
+  const rawX1 = clamp(Math.ceil(atom.rect.right * s), rawX0 + 1, img.width);
+  const rawY1 = clamp(Math.ceil(atom.rect.bottom * s), rawY0 + 1, img.height);
+  const rawW = rawX1 - rawX0;
+  const rawH = rawY1 - rawY0;
+  if (rawW < Math.round(20 * s) || rawH < Math.round(12 * s)) return null;
+
+  const isField = atom.subKind === 'field';
+
+  // 1. Estimate page background just outside the candidate (or its 4 extreme outer corners)
+  const outerSamples: [number, number, number][] = [];
+  const stepX = Math.max(1, Math.floor(rawW / 8));
+  const outTopY = rawY0 >= 2 ? rawY0 - 2 : rawY0;
+  const outBotY = rawY1 + 1 < img.height ? rawY1 + 1 : rawY1 - 1;
+  for (let x = rawX0; x < rawX1; x += stepX) {
+    outerSamples.push(rgbAt(img, x, outTopY));
+    outerSamples.push(rgbAt(img, x, outBotY));
+  }
+  outerSamples.push(rgbAt(img, rawX0, rawY0));
+  outerSamples.push(rgbAt(img, rawX1 - 1, rawY0));
+  outerSamples.push(rgbAt(img, rawX0, rawY1 - 1));
+  outerSamples.push(rgbAt(img, rawX1 - 1, rawY1 - 1));
+  const outerBg = medianRgb(outerSamples);
+
+  // 2. Refine visual capsule/field vertical bounds along horizontal center band (avoids rounded corner arcs)
+  const midXStart = rawX0 + Math.floor(rawW * 0.25);
+  const midXEnd = Math.max(midXStart + 1, rawX1 - Math.floor(rawW * 0.25));
+  const midBandW = midXEnd - midXStart;
+
+  let pillTopPx = -1;
+  let pillBottomPx = -1;
+  for (let y = rawY0; y < rawY1; y++) {
+    let diffCount = 0;
+    for (let x = midXStart; x < midXEnd; x++) {
+      if (rgbDist(rgbAt(img, x, y), outerBg) >= opts.bgDiffThreshold) {
+        diffCount++;
+      }
+    }
+    if (diffCount / midBandW >= 0.45) {
+      if (pillTopPx === -1) pillTopPx = y;
+      pillBottomPx = y + 1;
+    }
+  }
+
+  let hasDistinctSurface = pillTopPx !== -1 && pillBottomPx - pillTopPx >= Math.round(12 * s);
+  let pillLeftPx = rawX0;
+  let pillRightPx = rawX1;
+
+  if (hasDistinctSurface) {
+    // Refine horizontal visual edges along vertical center band
+    const midYStart = pillTopPx + Math.floor((pillBottomPx - pillTopPx) * 0.25);
+    const midYEnd = Math.max(
+      midYStart + 1,
+      pillBottomPx - Math.floor((pillBottomPx - pillTopPx) * 0.25),
+    );
+    const midBandH = midYEnd - midYStart;
+    let foundLeft = -1;
+    let foundRight = -1;
+    for (let x = rawX0; x < rawX1; x++) {
+      let diffCount = 0;
+      for (let y = midYStart; y < midYEnd; y++) {
+        if (rgbDist(rgbAt(img, x, y), outerBg) >= opts.bgDiffThreshold) {
+          diffCount++;
+        }
+      }
+      if (diffCount / midBandH >= 0.45) {
+        if (foundLeft === -1) foundLeft = x;
+        foundRight = x + 1;
+      }
+    }
+    if (foundLeft !== -1 && foundRight - foundLeft >= Math.round(18 * s)) {
+      pillLeftPx = foundLeft;
+      pillRightPx = foundRight;
+    } else {
+      hasDistinctSurface = false;
+    }
+  }
+
+  // Require an actual visual container unless explicitly flagged as pill or input field
+  if (!hasDistinctSurface) {
+    if (!atom.isPillCandidate && !isField) return null;
+    pillTopPx = rawY0;
+    pillBottomPx = rawY1;
+    pillLeftPx = rawX0;
+    pillRightPx = rawX1;
+  }
+
+  const pillW = pillRightPx - pillLeftPx;
+  const pillH = pillBottomPx - pillTopPx;
+  if (pillW < Math.round(18 * s) || pillH < Math.round(12 * s)) return null;
+
+  // 3. Estimate interior fill color (`pillBg`) by median-sampling inner top/bottom/side margins
+  const borderInset = Math.max(1, Math.round(1.5 * s));
+  const cornerInset = Math.max(
+    borderInset + 1,
+    Math.round(Math.min(pillH * 0.35, pillW * 0.2, 12 * s)),
+  );
+  const bgSamples: [number, number, number][] = [];
+  const sampleYTop = clamp(pillTopPx + borderInset, pillTopPx, pillBottomPx - 1);
+  const sampleYBot = clamp(pillBottomPx - 1 - borderInset, pillTopPx, pillBottomPx - 1);
+  const bgX0 = clamp(pillLeftPx + cornerInset, pillLeftPx, pillRightPx - 1);
+  const bgX1 = clamp(pillRightPx - cornerInset, bgX0 + 1, pillRightPx);
+  const bgStepX = Math.max(1, Math.floor((bgX1 - bgX0) / 16));
+  for (let x = bgX0; x < bgX1; x += bgStepX) {
+    bgSamples.push(rgbAt(img, x, sampleYTop));
+    bgSamples.push(rgbAt(img, x, sampleYBot));
+  }
+  const innerLeftX = clamp(
+    pillLeftPx + Math.max(borderInset + 1, Math.round(pillH * 0.2)),
+    pillLeftPx,
+    pillRightPx - 1,
+  );
+  const innerRightX = clamp(
+    pillRightPx - 1 - Math.max(borderInset + 1, Math.round(pillH * 0.2)),
+    pillLeftPx,
+    pillRightPx - 1,
+  );
+  for (let y = sampleYTop; y <= sampleYBot; y += Math.max(1, Math.floor(pillH / 6))) {
+    bgSamples.push(rgbAt(img, innerLeftX, y));
+    bgSamples.push(rgbAt(img, innerRightX, y));
+    if (isField) {
+      // Fields are left-aligned; extra right-side interior samples protect median fill color
+      const rightMidX = clamp(
+        pillRightPx - 1 - Math.max(borderInset + 2, Math.round(pillW * 0.12)),
+        pillLeftPx,
+        pillRightPx - 1,
+      );
+      bgSamples.push(rgbAt(img, rightMidX, y));
+    }
+  }
+  const pillBg = medianRgb(bgSamples);
+
+  // Measure actual outer wall border thickness (up to 3 logical units) so both 0px solid fills
+  // and 1px/2px pure-bordered white input fields are scanned accurately without false border ink.
+  const midCenterX = Math.floor((pillLeftPx + pillRightPx) / 2);
+  const midCenterY = Math.floor((pillTopPx + pillBottomPx) / 2);
+  const maxBorderScan = Math.max(2, Math.round(3 * s));
+  const measureWallBorder = (
+    start: number,
+    step: number,
+    isHoriz: boolean,
+    fixedCoord: number,
+  ): number => {
+    let thick = 0;
+    for (let k = 0; k < maxBorderScan; k++) {
+      const p = start + k * step;
+      const px = isHoriz ? p : fixedCoord;
+      const py = isHoriz ? fixedCoord : p;
+      if (rgbDist(rgbAt(img, px, py), pillBg) >= opts.bgDiffThreshold) {
+        thick = k + 1;
+      } else {
+        break;
+      }
+    }
+    return thick;
+  };
+  const borderTopPx = measureWallBorder(pillTopPx, 1, false, midCenterX);
+  const borderBotPx = measureWallBorder(pillBottomPx - 1, -1, false, midCenterX);
+  const borderLeftPx = measureWallBorder(pillLeftPx, 1, true, midCenterY);
+  const borderRightPx = measureWallBorder(pillRightPx - 1, -1, true, midCenterY);
+
+  const minWallInset = Math.max(1, Math.round(0.5 * s));
+  const aaPad = Math.max(1, Math.round(0.5 * s));
+  const vInsetTop = borderTopPx > 0 ? borderTopPx + aaPad : minWallInset;
+  const vInsetBot = borderBotPx > 0 ? borderBotPx + aaPad : minWallInset;
+  const hInsetLeft = borderLeftPx > 0 ? borderLeftPx + aaPad : minWallInset;
+  const hInsetRight = borderRightPx > 0 ? borderRightPx + aaPad : minWallInset;
+
+  // 4. Scan interior pixels using per-row rounded-capsule contour bounds
+  const scanTop = clamp(pillTopPx + vInsetTop, 0, img.height - 1);
+  const scanBottom = clamp(pillBottomPx - vInsetBot, scanTop + 1, img.height);
+  const scanLeft = clamp(pillLeftPx + hInsetLeft, 0, img.width - 1);
+  const scanRight = clamp(pillRightPx - hInsetRight, scanLeft + 1, img.width);
+  const scanW = scanRight - scanLeft;
+  const scanH = scanBottom - scanTop;
+  if (scanW < 4 || scanH < 4) return null;
+
+  const rowSafeLeft = new Int32Array(scanH);
+  const rowSafeRight = new Int32Array(scanH);
+  const curvedEdgePad = Math.max(borderInset + 1, Math.round(2 * s));
+  const cornerZonePx = Math.min(Math.floor(pillH * 0.35), Math.round(16 * s));
+  const maxCornerWalkPx = Math.min(Math.floor(pillW * 0.25), Math.round(18 * s));
+  const hasAnyHorizBorder = borderLeftPx > 0 || borderRightPx > 0 || borderTopPx > 0 || borderBotPx > 0;
+
+  for (let row = 0; row < scanH; row++) {
+    const y = scanTop + row;
+    let rLeft = scanLeft;
+    let rRight = scanRight;
+    if (hasDistinctSurface) {
+      let foundL = -1;
+      for (let x = pillLeftPx; x < pillRightPx; x++) {
+        if (rgbDist(rgbAt(img, x, y), outerBg) >= opts.bgDiffThreshold) {
+          foundL = x;
+          break;
+        }
+      }
+      let foundR = -1;
+      for (let x = pillRightPx - 1; x >= pillLeftPx; x--) {
+        if (rgbDist(rgbAt(img, x, y), outerBg) >= opts.bgDiffThreshold) {
+          foundR = x + 1;
+          break;
+        }
+      }
+      if (foundL === -1 || foundR === -1 || foundR - foundL <= hInsetLeft + hInsetRight + 2) {
+        rowSafeLeft[row] = 0;
+        rowSafeRight[row] = 0;
+        continue;
+      }
+
+      const inCornerZone =
+        y - pillTopPx < cornerZonePx || pillBottomPx - 1 - y < cornerZonePx;
+
+      if (hasAnyHorizBorder && inCornerZone) {
+        // Walk inward past diagonal rounded-corner border strokes until reaching the true interior fill (`pillBg`).
+        // Restricting this walk to the corner zone preserves straight-wall near-edge clipping detection!
+        let innerL = foundL;
+        const limitL = Math.min(foundR, foundL + maxCornerWalkPx);
+        while (innerL < limitL && rgbDist(rgbAt(img, innerL, y), pillBg) >= opts.bgDiffThreshold) {
+          innerL++;
+        }
+        let innerR = foundR;
+        const limitR = Math.max(innerL, foundR - maxCornerWalkPx);
+        while (innerR > limitR && rgbDist(rgbAt(img, innerR - 1, y), pillBg) >= opts.bgDiffThreshold) {
+          innerR--;
+        }
+        if (innerL >= limitL || innerR <= limitR) {
+          // Entire row was still horizontal border stroke
+          rowSafeLeft[row] = 0;
+          rowSafeRight[row] = 0;
+          continue;
+        }
+        rLeft = Math.max(scanLeft, innerL + aaPad);
+        rRight = Math.min(scanRight, innerR - aaPad);
+      } else {
+        const isCurvedLeft = foundL > pillLeftPx + Math.ceil(s);
+        const isCurvedRight = foundR < pillRightPx - Math.ceil(s);
+        const padL = isCurvedLeft ? curvedEdgePad : hInsetLeft;
+        const padR = isCurvedRight ? curvedEdgePad : hInsetRight;
+        rLeft = Math.max(scanLeft, foundL + padL);
+        rRight = Math.min(scanRight, foundR - padR);
+      }
+
+      if (rRight <= rLeft) {
+        rowSafeLeft[row] = 0;
+        rowSafeRight[row] = 0;
+        continue;
+      }
+    }
+    rowSafeLeft[row] = rLeft;
+    rowSafeRight[row] = rRight;
+  }
+
+  const colInkCounts = new Uint16Array(scanW);
+  const colMinY = new Int32Array(scanW).fill(-1);
+  const colMaxY = new Int32Array(scanW).fill(-1);
+  for (let row = 0; row < scanH; row++) {
+    const y = scanTop + row;
+    const rL = rowSafeLeft[row];
+    const rR = rowSafeRight[row];
+    for (let x = rL; x < rR; x++) {
+      if (rgbDist(rgbAt(img, x, y), pillBg) >= opts.inkDiffThreshold) {
+        const idx = x - scanLeft;
+        colInkCounts[idx]++;
+        if (colMinY[idx] === -1) colMinY[idx] = y;
+        colMaxY[idx] = y;
+      }
+    }
+  }
+
+  const tightGap = Math.max(1, Math.round(1.5 * s));
+  interface Run {
+    start: number;
+    end: number;
+    minY: number;
+    maxY: number;
+    inkPixels: number;
+  }
+  const buildRuns = (gapLimit: number): Run[] => {
+    const out: Run[] = [];
+    let start = -1;
+    let lastCol = -1;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = -1;
+    let ink = 0;
+    for (let i = 0; i < scanW; i++) {
+      if (colInkCounts[i] > 0) {
+        if (start === -1) start = i;
+        lastCol = i;
+        if (colMinY[i] >= 0 && colMinY[i] < minY) minY = colMinY[i];
+        if (colMaxY[i] > maxY) maxY = colMaxY[i];
+        ink += colInkCounts[i];
+      } else if (start !== -1 && i - lastCol > gapLimit) {
+        out.push({ start, end: lastCol + 1, minY, maxY, inkPixels: ink });
+        start = -1;
+        minY = Number.POSITIVE_INFINITY;
+        maxY = -1;
+        ink = 0;
+      }
+    }
+    if (start !== -1) {
+      out.push({ start, end: lastCol + 1, minY, maxY, inkPixels: ink });
+    }
+    return out;
+  };
+
+  const tightRuns = buildRuns(tightGap);
+  if (tightRuns.length === 0) return null;
+
+  const wordGap = Math.max(2, Math.round(2.8 * s));
+  const groups: Run[] = [];
+  for (const r of tightRuns) {
+    const prev = groups[groups.length - 1];
+    if (prev && r.start - prev.end <= wordGap) {
+      prev.end = r.end;
+      prev.minY = Math.min(prev.minY, r.minY);
+      prev.maxY = Math.max(prev.maxY, r.maxY);
+      prev.inkPixels += r.inkPixels;
+    } else {
+      groups.push({ ...r });
+    }
+  }
+
+  const isLikelyIconRun = (run: Run, peerRuns: readonly Run[]): boolean => {
+    const rw = run.end - run.start;
+    const rh = Math.max(1, run.maxY - run.minY + 1);
+    const aspect = rw / rh;
+    const fillDensity = run.inkPixels / Math.max(1, rw * rh);
+    const isSquareish = aspect >= 0.65 && aspect <= 1.45 && rw <= pillH * 0.95;
+    if (!isSquareish) return false;
+    const pillCenterY = (pillTopPx + pillBottomPx) / 2;
+    const runCenterY = (run.minY + run.maxY + 1) / 2;
+    const peers = peerRuns.filter((p) => p !== run);
+    if (peers.length === 0) return false;
+    const peerMinY = Math.min(...peers.map((p) => p.minY));
+    const peerMaxY = Math.max(...peers.map((p) => p.maxY));
+    const peerStart = Math.min(...peers.map((p) => p.start));
+    const peerEnd = Math.max(...peers.map((p) => p.end));
+    const peerCenterY = (peerMinY + peerMaxY + 1) / 2;
+    const peerW = peerEnd - peerStart;
+    const isHigherDensityBadgeOrIcon = fillDensity >= 0.55;
+    const hasDistinctBaseline = Math.abs(runCenterY - peerCenterY) >= Math.max(1, 0.8 * s);
+    const isCenteredIcon = Math.abs(runCenterY - pillCenterY) <= Math.max(1.5, 1.2 * s);
+    return (
+      peerW >= rw * 0.85 &&
+      (hasDistinctBaseline ||
+        (isCenteredIcon && (peerW >= rw * 1.25 || isHigherDensityBadgeOrIcon)))
+    );
+  };
+
+  let textRuns = groups;
+  let detectedIconRun: Run | null = null;
+  let iconPosition: 'left' | 'right' | undefined;
+
+  if (groups.length >= 2) {
+    const remaining = [...groups];
+    if (remaining.length >= 2 && isLikelyIconRun(remaining[0], remaining)) {
+      detectedIconRun = remaining.shift()!;
+      iconPosition = 'left';
+    }
+    if (remaining.length >= 2 && isLikelyIconRun(remaining[remaining.length - 1], remaining)) {
+      const trailing = remaining.pop()!;
+      if (!detectedIconRun) {
+        detectedIconRun = trailing;
+        iconPosition = 'right';
+      }
+    }
+    if (remaining.length > 0) {
+      textRuns = remaining;
+    }
+  } else if (tightRuns.length >= 2) {
+    const first = tightRuns[0];
+    const restCombined: Run = {
+      start: tightRuns[1].start,
+      end: tightRuns[tightRuns.length - 1].end,
+      minY: Math.min(...tightRuns.slice(1).map((r) => r.minY)),
+      maxY: Math.max(...tightRuns.slice(1).map((r) => r.maxY)),
+      inkPixels: tightRuns.slice(1).reduce((sum, r) => sum + r.inkPixels, 0),
+    };
+    const gapBetween = restCombined.start - first.end;
+    if (
+      gapBetween >= Math.max(1, Math.round(1.5 * s)) &&
+      isLikelyIconRun(first, [first, restCombined])
+    ) {
+      detectedIconRun = first;
+      iconPosition = 'left';
+      textRuns = [restCombined];
+    }
+  }
+
+  const measureVerticalBounds = (xLeftPx: number, xRightPx: number) => {
+    const minRowInkPixels = Math.max(1, Math.round(s));
+    let topPx = -1;
+    let botPx = -1;
+    let totalInk = 0;
+    for (let row = 0; row < scanH; row++) {
+      const y = scanTop + row;
+      const xStart = Math.max(xLeftPx, rowSafeLeft[row]);
+      const xEnd = Math.min(xRightPx, rowSafeRight[row]);
+      if (xEnd <= xStart) continue;
+      let rowCount = 0;
+      for (let x = xStart; x < xEnd; x++) {
+        if (rgbDist(rgbAt(img, x, y), pillBg) >= opts.inkDiffThreshold) {
+          rowCount++;
+        }
+      }
+      if (rowCount >= minRowInkPixels) {
+        if (topPx === -1) topPx = y;
+        botPx = y + 1;
+        totalInk += rowCount;
+      }
+    }
+    return { topPx, botPx, totalInk };
+  };
+
+  const inkLeftPx = scanLeft + textRuns[0].start;
+  const inkRightPx = scanLeft + textRuns[textRuns.length - 1].end;
+  const textV = measureVerticalBounds(inkLeftPx, inkRightPx);
+  if (textV.topPx === -1 || textV.botPx <= textV.topPx) return null;
+
+  const inkH = textV.botPx - textV.topPx;
+  const inkW = inkRightPx - inkLeftPx;
+  const heightFraction = inkH / pillH;
+  if (
+    heightFraction < 0.16 ||
+    heightFraction > 0.96 ||
+    inkW < Math.round(4 * s) ||
+    textV.totalInk < Math.round(6 * s * s)
+  ) {
+    return null;
+  }
+
+  const pillRect = makeBoxRect(pillLeftPx / s, pillTopPx / s, pillRightPx / s, pillBottomPx / s);
+  const inkRect = makeBoxRect(inkLeftPx / s, textV.topPx / s, inkRightPx / s, textV.botPx / s);
+
+  let iconRect: BoxRect | undefined;
+  let iconTextGap: number | undefined;
+  let iconTextMidYDelta: number | undefined;
+  if (detectedIconRun && iconPosition) {
+    const icLeftPx = scanLeft + detectedIconRun.start;
+    const icRightPx = scanLeft + detectedIconRun.end;
+    const icV = measureVerticalBounds(icLeftPx, icRightPx);
+    if (icV.topPx !== -1 && icV.botPx > icV.topPx) {
+      iconRect = makeBoxRect(icLeftPx / s, icV.topPx / s, icRightPx / s, icV.botPx / s);
+      iconTextGap = round2(
+        Math.max(
+          0,
+          iconPosition === 'left'
+            ? inkRect.left - iconRect.right
+            : iconRect.left - inkRect.right,
+        ),
+      );
+      iconTextMidYDelta = round2(inkRect.midY - iconRect.midY);
+    }
+  }
+
+  const topGap = round2(Math.max(0, inkRect.top - pillRect.top));
+  const bottomGap = round2(Math.max(0, pillRect.bottom - inkRect.bottom));
+  const asymmetry = round2(topGap - bottomGap);
+
+  // Horizontal centering is measured against the combined content box (icon + text)
+  const contentLeft = iconRect ? Math.min(inkRect.left, iconRect.left) : inkRect.left;
+  const contentRight = iconRect ? Math.max(inkRect.right, iconRect.right) : inkRect.right;
+  const leftGap = round2(Math.max(0, contentLeft - pillRect.left));
+  const rightGap = round2(Math.max(0, pillRect.right - contentRight));
+  const horizontalAsymmetry = round2(leftGap - rightGap);
+  const textLeftInset = round2(Math.max(0, inkRect.left - pillRect.left));
+
+  const rawText = extractRawText(atom);
+  const hasDescender = /[gjpqy]/.test(rawText);
+
+  return {
+    pillRect,
+    inkRect,
+    topGap,
+    bottomGap,
+    asymmetry,
+    leftGap,
+    rightGap,
+    horizontalAsymmetry,
+    textLeftInset,
+    iconRect,
+    iconPosition: iconRect ? iconPosition : undefined,
+    iconTextGap,
+    iconTextMidYDelta,
+    hasDescender,
+    unit,
+  };
+}
+
+/**
+ * Pure platform-agnostic optical centering, icon-text alignment, input field text drift,
+ * and pixel-level text clipping/overflow analyzer for pills, chips, buttons, and input fields.
+ *
+ * Produces rules:
+ *  - `pill-text-vertical-asymmetry`
+ *  - `pill-group-text-padding-drift`
+ *  - `pill-text-horizontal-asymmetry`
+ *  - `icon-text-misalign`
+ *  - `icon-text-gap-drift`
+ *  - `field-text-optical-drift`
+ *  - `field-group-text-inset-drift`
+ *  - `content-clipped-or-overflow` (pixel-side near-wall collision)
+ */
+export function analyzePillOpticalAlignment(
+  atoms: readonly VisualAtom[],
+  screenshot: PixelImage,
+  scaleFactor = 1,
+  unit: CoordUnit = 'px',
+  userOptions: PillOpticalOptions = {},
+): PillOpticalResult {
+  if (
+    typeof scaleFactor !== 'number' ||
+    !Number.isFinite(scaleFactor) ||
+    scaleFactor <= 0 ||
+    scaleFactor > 10
+  ) {
+    throw new RangeError(
+      `scaleFactor must be a finite number in (0, 10], got ${String(scaleFactor)}`,
+    );
+  }
+
+  const minAsymmetry = validateFiniteRange(
+    'minAsymmetry',
+    userOptions.minAsymmetry,
+    1.5,
+    0.5,
+    16,
+  );
+  const minAsymmetryWithDescender = validateFiniteRange(
+    'minAsymmetryWithDescender',
+    userOptions.minAsymmetryWithDescender,
+    Math.max(2.5, minAsymmetry + 1),
+    minAsymmetry,
+    20,
+  );
+  const minAsymmetryRatio = validateFiniteRange(
+    'minAsymmetryRatio',
+    userOptions.minAsymmetryRatio,
+    0.2,
+    0.05,
+    0.9,
+  );
+  const minHorizAsymmetry = validateFiniteRange(
+    'minHorizAsymmetry',
+    userOptions.minHorizAsymmetry,
+    2.5,
+    0.5,
+    24,
+  );
+  const minHorizAsymmetryRatio = validateFiniteRange(
+    'minHorizAsymmetryRatio',
+    userOptions.minHorizAsymmetryRatio,
+    0.22,
+    0.05,
+    0.9,
+  );
+  const minIconTextMisalign = validateFiniteRange(
+    'minIconTextMisalign',
+    userOptions.minIconTextMisalign,
+    1.8,
+    0.5,
+    16,
+  );
+  const minIconTextMisalignWithDescender = validateFiniteRange(
+    'minIconTextMisalignWithDescender',
+    userOptions.minIconTextMisalignWithDescender,
+    Math.max(2.6, minIconTextMisalign + 0.8),
+    minIconTextMisalign,
+    20,
+  );
+  const iconGapDriftMin = validateFiniteRange(
+    'iconGapDriftMin',
+    userOptions.iconGapDriftMin,
+    2,
+    0.5,
+    16,
+  );
+  const minFieldAsymmetry = validateFiniteRange(
+    'minFieldAsymmetry',
+    userOptions.minFieldAsymmetry,
+    2.0,
+    0.5,
+    16,
+  );
+  const minFieldAsymmetryWithDescender = validateFiniteRange(
+    'minFieldAsymmetryWithDescender',
+    userOptions.minFieldAsymmetryWithDescender,
+    Math.max(2.8, minFieldAsymmetry + 0.8),
+    minFieldAsymmetry,
+    20,
+  );
+  const groupDriftMin = validateFiniteRange(
+    'groupDriftMin',
+    userOptions.groupDriftMin,
+    1.5,
+    0.5,
+    16,
+  );
+  const bgDiffThreshold = validateFiniteRange(
+    'bgDiffThreshold',
+    userOptions.bgDiffThreshold,
+    16,
+    4,
+    120,
+  );
+  const inkDiffThreshold = validateFiniteRange(
+    'inkDiffThreshold',
+    userOptions.inkDiffThreshold,
+    28,
+    8,
+    180,
+  );
+  const maxPillsChecked = Math.floor(
+    validateFiniteRange('maxPillsChecked', userOptions.maxPillsChecked, 120, 1, 500),
+  );
+
+  const candidates = atoms.filter(isOpticalEligibleAtom).slice(0, maxPillsChecked);
+  const measurements: PillOpticalMeasurement[] = [];
+  const findings: LayoutFinding[] = [];
+  const asymmetricAtomIds = new Set<string>();
+  const clippedOverflowAtomIds = new Set<string>();
+
+  for (const atom of candidates) {
+    const metrics = measurePillOpticalInImage(atom, screenshot, scaleFactor, unit, {
+      bgDiffThreshold,
+      inkDiffThreshold,
+    });
+    if (!metrics) continue;
+    measurements.push({ atom, metrics });
+
+    const isField = atom.subKind === 'field';
+
+    // -----------------------------------------------------------------------
+    // Pixel-side Rule 8: `content-clipped-or-overflow`
+    // Detect text ink touching / clipped against one wall while opposite side has ample space
+    // -----------------------------------------------------------------------
+    const hClippedRight =
+      metrics.rightGap <= 1.2 &&
+      metrics.leftGap >= 5 &&
+      metrics.inkRect.width >= metrics.pillRect.width * 0.4;
+    const hClippedLeft =
+      metrics.leftGap <= 1.2 &&
+      metrics.rightGap >= 5 &&
+      metrics.inkRect.width >= metrics.pillRect.width * 0.4;
+    const vClippedBottom =
+      metrics.bottomGap <= 1.0 &&
+      metrics.topGap >= 5 &&
+      metrics.inkRect.height >= metrics.pillRect.height * 0.35;
+    const vClippedTop =
+      metrics.topGap <= 1.0 &&
+      metrics.bottomGap >= 5 &&
+      metrics.inkRect.height >= metrics.pillRect.height * 0.35;
+
+    if (hClippedRight || hClippedLeft || vClippedBottom || vClippedTop) {
+      clippedOverflowAtomIds.add(atom.id);
+      const sideDesc = hClippedRight
+        ? `右侧贴边裁切（右留白 ${metrics.rightGap}${unit} vs 左留白 ${metrics.leftGap}${unit}）`
+        : hClippedLeft
+          ? `左侧贴边裁切（左留白 ${metrics.leftGap}${unit} vs 右留白 ${metrics.rightGap}${unit}）`
+          : vClippedBottom
+            ? `底部贴边裁切（下留白 ${metrics.bottomGap}${unit} vs 上留白 ${metrics.topGap}${unit}）`
+            : `顶部贴边裁切（上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}）`;
+      const minGap = hClippedRight
+        ? metrics.rightGap
+        : hClippedLeft
+          ? metrics.leftGap
+          : vClippedBottom
+            ? metrics.bottomGap
+            : metrics.topGap;
+      findings.push({
+        id: `OPT-${findings.length + 1}`,
+        rule: 'content-clipped-or-overflow',
+        axis: 'optical',
+        severity: minGap <= 0.6 ? 'error' : 'warn',
+        subject: atom,
+        anchor: atom,
+        deltaPx: round2(minGap),
+        crossRegion: false,
+        opticalMetrics: metrics,
+        message: `${atom.label} 内部文字疑似被容器裁切或贴边溢出：${sideDesc}`,
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // Vertical optical check: pills/buttons vs input fields
+    // -----------------------------------------------------------------------
+    const absAsym = Math.abs(metrics.asymmetry);
+    const maxVGap = Math.max(metrics.topGap, metrics.bottomGap, 1);
+    const vRatio = absAsym / maxVGap;
+
+    if (isField) {
+      // Rule 6a: `field-text-optical-drift`
+      const fieldThreshold = metrics.hasDescender
+        ? minFieldAsymmetryWithDescender
+        : minFieldAsymmetry;
+      if (absAsym >= fieldThreshold && vRatio >= 0.22 && !clippedOverflowAtomIds.has(atom.id)) {
+        const direction = metrics.asymmetry > 0 ? '偏下' : '偏上';
+        findings.push({
+          id: `OPT-${findings.length + 1}`,
+          rule: 'field-text-optical-drift',
+          axis: 'optical',
+          severity: absAsym >= 3.5 ? 'error' : 'warn',
+          subject: atom,
+          anchor: atom,
+          deltaPx: metrics.asymmetry,
+          crossRegion: false,
+          opticalMetrics: metrics,
+          message: `输入框内文字视觉上下偏位：${atom.label} 上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}（差 ${round2(absAsym)}${unit}，文字${direction}）`,
+        });
+      }
+    } else {
+      // Existing: `pill-text-vertical-asymmetry`
+      const threshold = metrics.hasDescender ? minAsymmetryWithDescender : minAsymmetry;
+      if (absAsym >= threshold && vRatio >= minAsymmetryRatio) {
+        asymmetricAtomIds.add(atom.id);
+        const direction = metrics.asymmetry > 0 ? '偏下' : '偏上';
+        const severity: 'error' | 'warn' = absAsym >= 3 ? 'error' : 'warn';
+        findings.push({
+          id: `OPT-${findings.length + 1}`,
+          rule: 'pill-text-vertical-asymmetry',
+          axis: 'optical',
+          severity,
+          subject: atom,
+          anchor: atom,
+          deltaPx: metrics.asymmetry,
+          crossRegion: false,
+          opticalMetrics: metrics,
+          message: `${atom.label} 胶囊内文字视觉上下间距不均：上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}（差 ${round2(absAsym)}${unit}，文字${direction}）`,
+        });
+      }
+
+      // Rule 4: `pill-text-horizontal-asymmetry`
+      // Exclude clipped-overflow cases & wide intentionally left-aligned menu/list-row buttons
+      const isLeftAlignedWideRowBtn =
+        metrics.pillRect.width >= 180 &&
+        metrics.rightGap > metrics.pillRect.width * 0.35 &&
+        metrics.leftGap <= 24;
+      if (!clippedOverflowAtomIds.has(atom.id) && !isLeftAlignedWideRowBtn) {
+        const absH = Math.abs(metrics.horizontalAsymmetry);
+        const maxHGap = Math.max(metrics.leftGap, metrics.rightGap, 1);
+        const hRatio = absH / maxHGap;
+        if (absH >= minHorizAsymmetry && hRatio >= minHorizAsymmetryRatio) {
+          const direction = metrics.horizontalAsymmetry > 0 ? '偏右' : '偏左';
+          findings.push({
+            id: `OPT-${findings.length + 1}`,
+            rule: 'pill-text-horizontal-asymmetry',
+            axis: 'optical',
+            severity: absH >= 5 ? 'error' : 'warn',
+            subject: atom,
+            anchor: atom,
+            deltaPx: metrics.horizontalAsymmetry,
+            crossRegion: false,
+            opticalMetrics: metrics,
+            message: `${atom.label} 胶囊/按钮左右内边距不对称：左留白 ${metrics.leftGap}${unit} vs 右留白 ${metrics.rightGap}${unit}（差 ${round2(absH)}${unit}，整体内容${direction}）`,
+          });
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Rule 5a: `icon-text-misalign` (icon vertical center vs text vertical center)
+    // -----------------------------------------------------------------------
+    if (metrics.iconRect && metrics.iconTextMidYDelta !== undefined) {
+      const absIconDelta = Math.abs(metrics.iconTextMidYDelta);
+      const iconThreshold = metrics.hasDescender
+        ? minIconTextMisalignWithDescender
+        : minIconTextMisalign;
+      if (absIconDelta >= iconThreshold) {
+        const dir = metrics.iconTextMidYDelta > 0 ? '文字偏低' : '文字偏高';
+        findings.push({
+          id: `OPT-${findings.length + 1}`,
+          rule: 'icon-text-misalign',
+          axis: 'optical',
+          severity: absIconDelta >= 3.5 ? 'error' : 'warn',
+          subject: atom,
+          anchor: atom,
+          deltaPx: metrics.iconTextMidYDelta,
+          crossRegion: false,
+          opticalMetrics: metrics,
+          message: `图标与文字视觉中心未垂直对齐：${atom.label} 图标中心 ${metrics.iconRect.midY}${unit} vs 文字中心 ${metrics.inkRect.midY}${unit}（差 ${round2(absIconDelta)}${unit}，${dir}）`,
+        });
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Existing: `pill-group-text-padding-drift` (sibling non-field pills in same visual row)
+  // -------------------------------------------------------------------------
+  const nonFieldByRegion = new Map<string, PillOpticalMeasurement[]>();
+  for (const m of measurements) {
+    if (m.atom.subKind === 'field') continue;
+    const list = nonFieldByRegion.get(m.atom.regionId) ?? [];
+    list.push(m);
+    nonFieldByRegion.set(m.atom.regionId, list);
+  }
+
+  for (const [, regionPills] of nonFieldByRegion) {
+    if (regionPills.length < 2) continue;
+    const sorted = [...regionPills].sort(
+      (a, b) =>
+        a.metrics.pillRect.top - b.metrics.pillRect.top ||
+        a.metrics.pillRect.left - b.metrics.pillRect.left,
+    );
+
+    const rowGroups: PillOpticalMeasurement[][] = [];
+    for (const item of sorted) {
+      let placed = false;
+      for (const group of rowGroups) {
+        const ref = group[0].metrics.pillRect;
+        const cur = item.metrics.pillRect;
+        const overlap = Math.min(ref.bottom, cur.bottom) - Math.max(ref.top, cur.top);
+        const minH = Math.min(ref.height, cur.height);
+        if (overlap >= minH * 0.5 && Math.abs(ref.height - cur.height) <= 4) {
+          group.push(item);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) rowGroups.push([item]);
+    }
+
+    for (const group of rowGroups) {
+      if (group.length < 2) continue;
+      const anchorItem = [...group].sort(
+        (a, b) => Math.abs(a.metrics.asymmetry) - Math.abs(b.metrics.asymmetry),
+      )[0];
+
+      for (const cur of group) {
+        if (cur.atom.id === anchorItem.atom.id) continue;
+        if (asymmetricAtomIds.has(cur.atom.id)) continue;
+
+        const topDelta = round2(cur.metrics.topGap - anchorItem.metrics.topGap);
+        const asymDelta = round2(cur.metrics.asymmetry - anchorItem.metrics.asymmetry);
+        const effDelta = Math.abs(topDelta) >= Math.abs(asymDelta) ? topDelta : asymDelta;
+        if (Math.abs(topDelta) >= groupDriftMin && Math.abs(asymDelta) >= groupDriftMin * 0.9) {
+          findings.push({
+            id: `OPT-${findings.length + 1}`,
+            rule: 'pill-group-text-padding-drift',
+            axis: 'optical',
+            severity: Math.abs(effDelta) >= 3 ? 'error' : 'warn',
+            subject: cur.atom,
+            anchor: anchorItem.atom,
+            deltaPx: effDelta,
+            crossRegion: false,
+            opticalMetrics: cur.metrics,
+            message: `同行胶囊内文字上下间距不统一：${cur.atom.label}（上 ${cur.metrics.topGap}${unit} / 下 ${cur.metrics.bottomGap}${unit}）与基准 ${anchorItem.atom.label}（上 ${anchorItem.metrics.topGap}${unit} / 下 ${anchorItem.metrics.bottomGap}${unit}）不一致`,
+          });
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Rule 5b: `icon-text-gap-drift` (same region + subKind elements with icons)
+  // -------------------------------------------------------------------------
+  const iconGroups = new Map<string, PillOpticalMeasurement[]>();
+  for (const m of measurements) {
+    if (m.metrics.iconTextGap === undefined) continue;
+    const key = `${m.atom.regionId}|${m.atom.subKind ?? m.atom.kind}`;
+    const list = iconGroups.get(key) ?? [];
+    list.push(m);
+    iconGroups.set(key, list);
+  }
+
+  for (const [, group] of iconGroups) {
+    if (group.length < 2) continue;
+    const gaps = group.map((m) => m.metrics.iconTextGap!);
+    const medGap = round2(median(gaps));
+
+    if (group.length === 2) {
+      const [a, b] = group;
+      const ga = a.metrics.iconTextGap!;
+      const gb = b.metrics.iconTextGap!;
+      const diffFromMed = Math.abs(gb - medGap);
+      if (diffFromMed >= iconGapDriftMin && diffFromMed <= 16) {
+        const delta = round2(gb - ga);
+        findings.push({
+          id: `OPT-${findings.length + 1}`,
+          rule: 'icon-text-gap-drift',
+          axis: 'optical',
+          severity: Math.abs(delta) >= 4 ? 'error' : 'warn',
+          subject: b.atom,
+          anchor: a.atom,
+          deltaPx: delta,
+          crossRegion: false,
+          opticalMetrics: b.metrics,
+          message: `同组元素图文间距不统一：${b.atom.label} 图文间距 ${gb}${unit} vs ${a.atom.label} ${ga}${unit}（中位数 ${medGap}${unit}）`,
+        });
+      }
+      continue;
+    }
+
+    const anchorItem = [...group].sort(
+      (a, b) => Math.abs(a.metrics.iconTextGap! - medGap) - Math.abs(b.metrics.iconTextGap! - medGap),
+    )[0];
+
+    for (const cur of group) {
+      if (cur.atom.id === anchorItem.atom.id) continue;
+      const curGap = cur.metrics.iconTextGap!;
+      const delta = round2(curGap - medGap);
+      const absDelta = Math.abs(delta);
+      if (absDelta >= iconGapDriftMin && absDelta <= 16) {
+        findings.push({
+          id: `OPT-${findings.length + 1}`,
+          rule: 'icon-text-gap-drift',
+          axis: 'optical',
+          severity: absDelta >= 4 ? 'error' : 'warn',
+          subject: cur.atom,
+          anchor: anchorItem.atom,
+          deltaPx: delta,
+          crossRegion: false,
+          opticalMetrics: cur.metrics,
+          message: `同组元素图文间距不统一：${cur.atom.label} 图文间距 ${curGap}${unit}，偏离同组中位数 ${medGap}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+        });
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Rule 6b: `field-group-text-inset-drift`
+  // Vertically stacked fields in the same region whose outer left edges align (<= 2)
+  // but whose inner text left insets disagree by [2, 14].
+  // -------------------------------------------------------------------------
+  const fieldsByRegion = new Map<string, PillOpticalMeasurement[]>();
+  for (const m of measurements) {
+    if (m.atom.subKind !== 'field') continue;
+    const list = fieldsByRegion.get(m.atom.regionId) ?? [];
+    list.push(m);
+    fieldsByRegion.set(m.atom.regionId, list);
+  }
+
+  for (const [, regionFields] of fieldsByRegion) {
+    if (regionFields.length < 2) continue;
+    const sorted = [...regionFields].sort(
+      (a, b) =>
+        a.metrics.pillRect.left - b.metrics.pillRect.left ||
+        a.metrics.pillRect.top - b.metrics.pillRect.top,
+    );
+
+    const colClusters: PillOpticalMeasurement[][] = [];
+    for (const item of sorted) {
+      let placed = false;
+      for (const cluster of colClusters) {
+        const ref = cluster[0];
+        if (Math.abs(ref.metrics.pillRect.left - item.metrics.pillRect.left) <= 2) {
+          // Ensure vertically stacked (no significant vertical overlap with existing cluster members)
+          const overlapsVertically = cluster.some(
+            (existing) =>
+              Math.min(existing.metrics.pillRect.bottom, item.metrics.pillRect.bottom) -
+                Math.max(existing.metrics.pillRect.top, item.metrics.pillRect.top) >
+              4,
+          );
+          if (!overlapsVertically) {
+            cluster.push(item);
+            placed = true;
+            break;
+          }
+        }
+      }
+      if (!placed) colClusters.push([item]);
+    }
+
+    for (const cluster of colClusters) {
+      if (cluster.length < 2) continue;
+      cluster.sort((a, b) => a.metrics.pillRect.top - b.metrics.pillRect.top);
+      const insets = cluster.map((m) => m.metrics.textLeftInset);
+      const medInset = round2(median(insets));
+
+      if (cluster.length === 2) {
+        const [a, b] = cluster;
+        const ia = a.metrics.textLeftInset;
+        const ib = b.metrics.textLeftInset;
+        const diffFromMed = Math.abs(ib - medInset);
+        const pairDiff = Math.abs(ib - ia);
+        if ((diffFromMed >= 2 && diffFromMed <= 14) || (pairDiff >= 2.5 && pairDiff <= 14)) {
+          const delta = round2(ib - ia);
+          findings.push({
+            id: `OPT-${findings.length + 1}`,
+            rule: 'field-group-text-inset-drift',
+            axis: 'optical',
+            severity: Math.abs(delta) >= 4 ? 'error' : 'warn',
+            subject: b.atom,
+            anchor: a.atom,
+            deltaPx: delta,
+            crossRegion: false,
+            opticalMetrics: b.metrics,
+            message: `同列输入框外框对齐但内部文字左缘不齐：${b.atom.label} 文字左内边距 ${ib}${unit} vs ${a.atom.label} ${ia}${unit}（差 ${delta > 0 ? `+${delta}` : delta}${unit}）`,
+          });
+        }
+        continue;
+      }
+
+      const anchorField = [...cluster].sort(
+        (a, b) =>
+          Math.abs(a.metrics.textLeftInset - medInset) -
+          Math.abs(b.metrics.textLeftInset - medInset),
+      )[0];
+
+      for (const cur of cluster) {
+        if (cur.atom.id === anchorField.atom.id) continue;
+        const curInset = cur.metrics.textLeftInset;
+        const delta = round2(curInset - medInset);
+        const absDelta = Math.abs(delta);
+        if (absDelta >= 2 && absDelta <= 14) {
+          findings.push({
+            id: `OPT-${findings.length + 1}`,
+            rule: 'field-group-text-inset-drift',
+            axis: 'optical',
+            severity: absDelta >= 4 ? 'error' : 'warn',
+            subject: cur.atom,
+            anchor: anchorField.atom,
+            deltaPx: delta,
+            crossRegion: false,
+            opticalMetrics: cur.metrics,
+            message: `同列输入框外框对齐但内部文字左缘不齐：${cur.atom.label} 文字左内边距 ${curInset}${unit}，偏离同列中位数 ${medInset}${unit}（${delta > 0 ? `+${delta}` : delta}${unit}）`,
+          });
+        }
+      }
+    }
+  }
+
+  return { measurements, findings };
+}
