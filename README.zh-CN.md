@@ -161,7 +161,7 @@
 
 ```bash
 # 方式一：直接从 GitHub Release 安装预构建产物
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.2.1/ui-caliper-0.2.1.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.3.0/ui-caliper-0.3.0.tgz
 
 # 方式二：克隆源码安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link

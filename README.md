@@ -161,7 +161,7 @@ With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the bas
 
 ```bash
 # Option A: Install directly from the latest GitHub Release tarball
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.2.1/ui-caliper-0.2.1.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.3.0/ui-caliper-0.3.0.tgz
 
 # Option B: Clone, build, and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
