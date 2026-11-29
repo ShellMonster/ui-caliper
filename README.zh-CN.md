@@ -1,0 +1,264 @@
+# UI Caliper（`ui-caliper` / `caliper`）
+
+[![CI](https://github.com/ShellMonster/ui-caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/ShellMonster/ui-caliper/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
+[English](./README.md) | **简体中文**
+
+面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 iOS + 原生 Android** 的**全局隐形像素导轨、像素墨迹光学与多图层布局测量工具**（CLI · stdio MCP Server · TypeScript SDK）。
+
+不依赖脆弱的整页像素 diff，直接基于**运行态真实逻辑坐标（`px` / `pt` / `dp`）+ 高清截图局部像素墨迹**，自动捕捉肉眼看着别扭但人工走查耗时的问题：微偏 2~10px 的对齐漂移、兄弟间距不匀、卡片内边距不对称、胶囊/按钮/输入框文字上下或左右偏位、图文不居中、元素碰撞溢出、下拉浮层错位、以及移动端安全区与触控热区违规，并自动生成带**问题局部高清红线特写并列墙**的中文 HTML 报告。
+
+---
+
+## 实测效果展示
+
+### 交互式 HTML 报告 · 问题局部红线特写并列对比墙
+
+![HTML 报告局部红线特写并列对比墙](docs/assets/demo-report-wall.png)
+
+### 典型检测场景局部高清红线特写（均由本工具实测生成）
+
+| 跨卡片隐形 X 导轨漂移（`x-rail-right-drift` / `x-rail-left-drift`） | 同行底边错位 & 高度不统一（`y-rail-row-misalign` / `row-height-inconsistent`） |
+| :---: | :---: |
+| ![跨卡片右边缘漂移](docs/assets/demo-cross-card-drift.png) | ![同行底边错位与高度不一致](docs/assets/demo-row-misalign.png) |
+| **胶囊内文字上下视觉间距不均（`pill-text-vertical-asymmetry`）** | **兄弟元素间距不均匀（`sibling-gap-inconsistent`）** |
+| ![胶囊文字像素墨迹上下留白检测](docs/assets/demo-pill-optical.png) | ![同行兄弟间距不均匀](docs/assets/demo-sibling-gap.png) |
+| **下拉选择器多图层自动展开巡检（`popover-anchor-misalign` + 浮层内选项间距）** | **红线图例说明** |
+| ![下拉选择器浮层错位与内部选项间距](docs/assets/demo-dropdown-layer.png) | <ul><li><strong>蓝色框</strong>：参考基准元素 / 视觉胶囊外框 / 浮层触发器</li><li><strong>红色 / 琥珀框</strong>：偏离脱轨元素 / 真实文字墨迹框 / 错位浮层</li><li><strong>虚线导轨 &amp; 标尺</strong>：隐形像素导轨、上下留白与间隙偏差数值</li></ul> |
+
+---
+
+## 架构总览
+
+采用严格的**四层单向依赖架构**：`src/core/` 为 100% 平台无关纯计算内核（零 `../` 跨层反向依赖、零原生 C++ 编译依赖），各平台适配器统一产出 `CaptureSnapshot` 交给内核计算。
+
+```text
+                      ┌─────────────────────────────────────────┐
+                      │         interfaces/ (外部入口层)          │
+                      │  cli.ts (caliper CLI) |  mcp.ts (MCP)   │
+                      └────────────────────┬────────────────────┘
+                                           │
+                 ┌─────────────────────────┴─────────────────────────┐
+                 ▼                                                   ▼
+┌─────────────────────────────────────────┐       ┌─────────────────────────────────┐
+│          adapters/ (平台采集适配层)        │       │         report/ (报告层)         │
+│  web/     : Playwright DOM + Canvas     │──────▶│ html-report.ts                  │
+│  android/ : UIAutomator XML + ADB (dp)  │ 产出   │ (report.json / report.html 落盘) │
+│  ios/     : WDA / idb + simctl (pt)     │ 报告   └─────────────────────────────────┘
+│  mobile.ts: Android/iOS 统一编排         │
+└────────────────────┬────────────────────┘
+                     │ 统一归一为 CaptureSnapshot（atoms + rawScreenshotPng + layer）
+                     ▼
+┌───────────────────────────────────────────────────────────────────────────────────┐
+│                 core/ (100% 平台无关纯计算内核 · 零 ../ 跨层导入)                     │
+│  rails.ts          稀疏全局隐形像素导轨（O(N log N) 有界聚类 + 三态评估）              │
+│  spacing-rules.ts  间距/边距/二维X分桶碰撞/溢出/移动端安全区与热区/可选网格节奏         │
+│  layer-rules.ts    跨图层浮层锚点对齐、遮挡/间隙与四边视口溢出                         │
+│  pill-optical.ts   胶囊/按钮/输入框/图标像素墨迹上下左右留白与图文居中                 │
+│  crops.ts          联合包围盒局部特写规划（留白 + 钳制 + 重叠合并）                    │
+│  png-codec.ts      零依赖 PNG 编解码（node:zlib + CRC32 + tRNS + OOM 防护）          │
+│  offscreen-redline Node 端纯像素离线红线合成与裁剪（1x/2x/3x 通用）                    │
+│  pipeline.ts       统一串联入口 analyzeAtomsAndOptical / analyzeCaptureSnapshot     │
+└───────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 检测规则全景（26 条规则）
+
+### 1. 稀疏导轨与尺寸对齐（6 条 · `src/core/rails.ts`）
+
+| 规则 ID | 适用端 | 检测内容 |
+| :--- | :---: | :--- |
+| `x-rail-left-drift` | Web / iOS / Android | 同区域或跨卡片左边缘偏离全局 X 导轨（近失 2~10px/pt/dp） |
+| `x-rail-right-drift` | Web / iOS / Android | 同区域或跨卡片右边缘偏离全局 X 导轨 |
+| `y-rail-row-misalign` | Web / iOS / Android | 同一视觉行内控件底边与中线未共线 |
+| `y-rail-card-top-drift` | Web / iOS / Android | 并排卡片顶边轻微错位 |
+| `y-rail-card-bottom-drift` | Web / iOS / Android | 并排卡片底边差一点对齐 |
+| `row-height-inconsistent` | Web / iOS / Android | 同行控件高度不统一（如 32px 输入框配 28px 按钮） |
+
+### 2. 外部间距、边距、碰撞溢出与移动端规范（10 条 · `src/core/spacing-rules.ts`）
+
+| 规则 ID | 适用端 | 检测内容 |
+| :--- | :---: | :--- |
+| `sibling-gap-inconsistent` | Web / iOS / Android | 同行/同列兄弟元素相邻间距不均匀（支持保留 `0` 间距样本） |
+| `card-padding-asymmetry` | Web / iOS / Android | 单张卡片/区块左右内边距不对称 |
+| `card-padding-inconsistent` | Web / iOS / Android | 同层级多张卡片之间内边距不统一（自动隔离嵌套卡片） |
+| `viewport-margin-asymmetry` | Web / iOS / Android | 主内容区距视口左右边缘留白不对称 |
+| `element-overlap` | Web / iOS / Android | 非父子元素重叠碰撞（二维 X 分桶扫描线，覆盖跨区域碰撞） |
+| `element-crowded` | Web / iOS / Android | 同行按钮/胶囊/标题之间异常紧贴（`< 2px/pt/dp`） |
+| `content-clipped-or-overflow` | Web / iOS / Android | 子元素越出父容器边界（几何侧）或文字贴边裁切（像素侧） |
+| `safe-area-violation` | iOS / Android | 交互控件侵入刘海/灵动岛/Home Indicator/系统导航安全区（自动豁免导航栏子树） |
+| `touch-target-too-small` | iOS / Android | 原始触控热区低于 iOS `44×44pt` / Android `48×48dp` 规范（可自定义覆盖） |
+| `spacing-off-grid` | Web / iOS / Android | **默认关闭**；传入 `--grid-step <n>` 开启后校验间距/内边距是否落在设计网格倍数上 |
+
+### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐（7 条 · `src/core/pill-optical.ts`）
+
+基于高清截图逐行圆角轮廓裁剪 + 前景字形真实墨迹包围盒，彻底绕过 Android `includeFontPadding`、iOS 44pt 扩大热区和 CSS `line-height` 盒子失真，并针对 `g/j/p/q/y` 下伸字母做抗误报保护：
+
+| 规则 ID | 适用端 | 检测内容 |
+| :--- | :---: | :--- |
+| `pill-text-vertical-asymmetry` | Web / iOS / Android | 单个胶囊/按钮内文字视觉上下留白不均（肉眼偏上/偏下） |
+| `pill-group-text-padding-drift` | Web / iOS / Android | 同行多个胶囊内文字上下视觉留白不统一 |
+| `pill-text-horizontal-asymmetry` | Web / iOS / Android | 胶囊/按钮内容（图标+文字整框）左右视觉留白不对称 |
+| `icon-text-misalign` | Web / iOS / Android | 胶囊/按钮内图标与文字视觉中心线未垂直对齐 |
+| `icon-text-gap-drift` | Web / iOS / Android | 同区域多个带图标元素的图文间距不统一 |
+| `field-text-optical-drift` | Web / iOS / Android | 输入框/搜索框（含纯描边白底输入框）内文字垂直偏位 |
+| `field-group-text-inset-drift` | Web / iOS / Android | 同列外框左对齐的多个输入框，内部文字左内边距不齐 |
+
+### 4. 多图层 / 下拉选择器与浮层跨层规则（3 条 · `src/core/layer-rules.ts`）
+
+开启 `--explore-layers`（Web）或原生浮层拆分（Android/iOS）后，主页面与每一层浮层严格隔离分析，同时额外校验浮层与触发器的跨层关系：
+
+| 规则 ID | 适用端 | 检测内容 |
+| :--- | :---: | :--- |
+| `popover-anchor-misalign` | Web / iOS / Android | 下拉框/菜单/浮层边缘与触发器左/右/居中参考线近失偏位（2~16px/pt/dp） |
+| `popover-anchor-gap` | Web / iOS / Android | 下拉框/菜单/浮层遮挡触发器、贴死无间隙或间距异常过大 |
+| `popover-viewport-overflow` | Web / iOS / Android | 浮层/弹窗/抽屉/Sheet 展开后超出视口任意四边被截断 |
+
+---
+
+## 快速开始
+
+### 安装与环境体检
+
+```bash
+# 方式一：直接从 GitHub Release 安装预构建产物
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.2.1/ui-caliper-0.2.1.tgz
+
+# 方式二：克隆源码安装依赖、构建并全局链接 `caliper` 命令
+pnpm install && pnpm build && npm link
+
+# 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境
+caliper doctor
+```
+
+### 1. Web 页面扫描（支持多视口、多图层自动展开与严格网格）
+
+```bash
+# 扫描在线页面或本地开发服，自动打开带局部红线特写墙的报告
+caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings \
+  --viewports 13inch,27inch-1080p,iphone-15 \
+  --explore-layers \
+  --max-layers 6 \
+  --grid-step 8 \
+  --out ./reports/web-check \
+  --open
+
+# 一键自动拉起本地前端服务 -> 等待就绪 -> 扫描全部路由 -> 自动关闭进程树
+caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
+  --port 4173 \
+  --routes "#/dashboard,#/settings" \
+  --viewports 13inch,27inch-1080p \
+  --explore-layers \
+  --open
+```
+
+内置视口预设：`13inch`（1280×800）、`14inch`（1440×900）、`27inch-1080p`（1920×1080）、`27inch-2k`（2560×1440）、`iphone-15`（393×852）、`pixel-8`（412×915），也支持任意 `WxH`（如 `1024x768`）。
+
+### 2. 原生 Android / iOS 扫描（在线真机/模拟器 + 离线 Dump）
+
+```bash
+# 原生 Android（在线 ADB 设备或模拟器，自动换算逻辑 dp 并离线合成红线 PNG）
+caliper mobile --platform android --out ./reports/android --open
+
+# 原生 iOS（通过 WebDriverAgent 或 Meta idb + simctl，逻辑 pt）
+caliper mobile --platform ios \
+  --udid booted \
+  --wda-url http://127.0.0.1:8100 \
+  --out ./reports/ios \
+  --open
+
+# 离线模式（直接消费导出的 UIAutomator XML / WDA JSON / idb JSON + 截图 PNG，适合 CI/Appium）
+caliper mobile --platform android \
+  --tree ./window_dump.xml \
+  --screenshot ./screen.png \
+  --density 3 \
+  --min-touch-target 48 \
+  --out ./reports/android-ci
+```
+
+### 3. CI 门禁与初始化配置
+
+```bash
+# 在当前项目生成 caliper.config.json 默认配置
+caliper init
+
+# 机读 JSON 输出 + 检出任意布局问题或扫描异常时退出码为 1
+caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
+```
+
+---
+
+## AI Agent / MCP Server 接入
+
+内置零额外依赖的 stdio JSON-RPC MCP Server（`caliper mcp`），可直接接入 Claude Code、Cursor、Codex、T3 Code 等客户端，让 AI 改完 UI 后自动跑几何与光学自检：
+
+```json
+{
+  "mcpServers": {
+    "ui-caliper": {
+      "command": "caliper",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+暴露的 3 个 MCP 工具：
+- `layout_probe_scan`：扫描一个或多个 Web URL（支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`gridStep`、`outDir`）。
+- `layout_probe_mobile_scan`：扫描原生 iOS / Android 在线设备或离线 `treePath` + `screenshotPath`（支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep`、`checkPillOptical`）。
+- `layout_probe_doctor`：检查 Node、Playwright Chromium 与 `adb`/`simctl`/`idb`/`WDA` 移动端工具链状态。
+
+---
+
+## TypeScript SDK 编程式调用
+
+你可以直接调用高阶扫描器，也可以零浏览器依赖地直接调用 `src/core/` 纯内核引擎接入自定义平台：
+
+```ts
+import {
+  analyzeCaptureSnapshot,
+  scanUrls,
+  scanMobileTarget,
+  VIEWPORT_PRESETS,
+} from 'ui-caliper';
+
+// 1. Web 多图层扫描（支持自定义声明式交互步骤打开业务弹窗/抽屉）
+const webReport = await scanUrls({
+  urls: ['http://127.0.0.1:5173/'],
+  viewports: [VIEWPORT_PRESETS['13inch']],
+  exploreLayers: true,
+  maxLayersPerPage: 6,
+  analyzerOptions: { gridStepPx: 8 },
+  outDir: './reports/web',
+});
+
+// 2. 任意自定义平台直接构造 CaptureSnapshot 走共享内核分析
+const customResult = await analyzeCaptureSnapshot(snapshot, {
+  outDir: './reports/custom',
+  checkPillOptical: true,
+});
+```
+
+---
+
+## 报告产物
+
+- `report.html`：自包含交互式中文报告——顶部为**问题局部高清红线特写并列对比墙**（点击弹窗放大，标注平台徽章与图层徽章），下方附光学留白/间距明细表与可折叠的整页蓝/红全局透视图。
+- `report.json`：完整结构化分析结果（含 `platform`、`unit`、`layer`、`metrics`、`perf`、`crops` 与每条 `finding.opticalMetrics` / `spacingAnnotation` / `cropScreenshotPath`）。
+- `screenshots/crops/*.png`：每处错位、间距不匀、光学偏位或浮层问题的 2x/3x 高清局部红线裁剪图。
+- `screenshots/*.png`：整页全局网格透视全览图。
+
+## 开发与验证
+
+```bash
+# 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部单元测试与 Chromium 集成测试
+! grep -rnE "from ['\"]\.\./" src/core/ && rm -rf dist && pnpm typecheck && pnpm build && pnpm test
+```
+
+## 开源协议
+
+[MIT](./LICENSE) © 2026 ShellMonster

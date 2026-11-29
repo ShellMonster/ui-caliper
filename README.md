@@ -1,135 +1,144 @@
-# UI Caliper（`ui-caliper` / `caliper`）
+# UI Caliper (`ui-caliper` / `caliper`)
 
-面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 iOS + 原生 Android** 的**全局隐形像素导轨、像素墨迹光学与多图层布局测量工具**（CLI · stdio MCP Server · TypeScript SDK）。
+[![CI](https://github.com/ShellMonster/ui-caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/ShellMonster/ui-caliper/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-不依赖脆弱的整页像素 diff，直接基于**运行态真实逻辑坐标（`px` / `pt` / `dp`）+ 高清截图局部像素墨迹**，自动捕捉肉眼看着别扭但人工走查耗时的问题：微偏 2~10px 的对齐漂移、兄弟间距不匀、卡片内边距不对称、胶囊/按钮/输入框文字上下或左右偏位、图文不居中、元素碰撞溢出、下拉浮层错位、以及移动端安全区与触控热区违规，并自动生成带**问题局部高清红线特写并列墙**的中文 HTML 报告。
+**English** | [简体中文](./README.zh-CN.md)
+
+A cross-platform **invisible pixel-rail geometry, pixel-ink optical centering, spacing, and multi-layer layout analyzer** for **Web (React / Vue / native HTML / Electron / Wails), native iOS, and native Android** (CLI · stdio MCP Server · TypeScript SDK).
+
+Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runtime logical coordinates (`px` / `pt` / `dp`) combined with high-DPI local pixel ink** to automatically catch subtle visual defects that look "off" to the human eye yet are tedious to audit manually: 2–10 px near-miss alignment drifts, uneven sibling gaps, asymmetric card padding, vertically or horizontally off-center text inside pills/buttons/inputs, icon-to-text misalignment, element collisions & clipping, misaligned dropdown/popover layers, and mobile safe-area or touch-target violations — and generates an interactive HTML report featuring a **side-by-side high-DPI redline close-up wall**.
 
 ---
 
-## 实测效果展示
+## Visual Showcase
 
-### 交互式 HTML 报告 · 问题局部红线特写并列对比墙
+### Interactive HTML Report · Side-by-Side Redline Close-Up Wall
 
-![HTML 报告局部红线特写并列对比墙](docs/assets/demo-report-wall.png)
+![Interactive HTML report side-by-side redline close-up wall](docs/assets/demo-report-wall.png)
 
-### 典型检测场景局部高清红线特写（均由本工具实测生成）
+### Typical Detection Close-Ups (Captured Directly by UI Caliper)
 
-| 跨卡片隐形 X 导轨漂移（`x-rail-right-drift` / `x-rail-left-drift`） | 同行底边错位 & 高度不统一（`y-rail-row-misalign` / `row-height-inconsistent`） |
+| Cross-Card Invisible X-Rail Drift (`x-rail-right-drift` / `x-rail-left-drift`) | Same-Row Baseline Drift & Height Mismatch (`y-rail-row-misalign` / `row-height-inconsistent`) |
 | :---: | :---: |
-| ![跨卡片右边缘漂移](docs/assets/demo-cross-card-drift.png) | ![同行底边错位与高度不一致](docs/assets/demo-row-misalign.png) |
-| **胶囊内文字上下视觉间距不均（`pill-text-vertical-asymmetry`）** | **兄弟元素间距不均匀（`sibling-gap-inconsistent`）** |
-| ![胶囊文字像素墨迹上下留白检测](docs/assets/demo-pill-optical.png) | ![同行兄弟间距不均匀](docs/assets/demo-sibling-gap.png) |
-| **下拉选择器多图层自动展开巡检（`popover-anchor-misalign` + 浮层内选项间距）** | **红线图例说明** |
-| ![下拉选择器浮层错位与内部选项间距](docs/assets/demo-dropdown-layer.png) | <ul><li><strong>蓝色框</strong>：参考基准元素 / 视觉胶囊外框 / 浮层触发器</li><li><strong>红色 / 琥珀框</strong>：偏离脱轨元素 / 真实文字墨迹框 / 错位浮层</li><li><strong>虚线导轨 & 标尺</strong>：隐形像素导轨、上下留白与间隙偏差数值</li></ul> |
+| ![Cross-card right-edge drift](docs/assets/demo-cross-card-drift.png) | ![Same-row bottom misalignment and height inconsistency](docs/assets/demo-row-misalign.png) |
+| **Pill Text Vertical Optical Asymmetry (`pill-text-vertical-asymmetry`)** | **Uneven Sibling Spacing (`sibling-gap-inconsistent`)** |
+| ![Pill text optical vertical ink padding detection](docs/assets/demo-pill-optical.png) | ![Uneven sibling spacing in a row](docs/assets/demo-sibling-gap.png) |
+| **Multi-Layer Dropdown Auto-Exploration (`popover-anchor-misalign` + option spacing)** | **Redline Legend** |
+| ![Dropdown popover misalignment and internal option spacing](docs/assets/demo-dropdown-layer.png) | <ul><li><strong>Blue Box</strong>: Reference anchor / visual pill boundary / popover trigger</li><li><strong>Red / Amber Box</strong>: Off-rail element / actual ink bounding box / misaligned overlay</li><li><strong>Dashed Rails &amp; Rulers</strong>: Invisible pixel rails, top/bottom optical padding, and gap delta callouts</li></ul> |
 
 ---
 
-## 架构总览
+## Architecture Overview
 
-采用严格的**四层单向依赖架构**：`src/core/` 为 100% 平台无关纯计算内核（零 `../` 跨层反向依赖、零原生 C++ 编译依赖），各平台适配器统一产出 `CaptureSnapshot` 交给内核计算。
+UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/core/` is a 100% platform-agnostic pure computation kernel (zero `../` reverse imports, zero native C++ addon dependencies). Every platform adapter normalizes its runtime capture into a shared `CaptureSnapshot` consumed by the core engine.
 
 ```text
                       ┌─────────────────────────────────────────┐
-                      │         interfaces/ (外部入口层)          │
-                      │    cli.ts (rail CLI)  |  mcp.ts (MCP)   │
+                      │         interfaces/ (Entry Layer)       │
+                      │  cli.ts (caliper CLI) |  mcp.ts (MCP)   │
                       └────────────────────┬────────────────────┘
                                            │
                  ┌─────────────────────────┴─────────────────────────┐
                  ▼                                                   ▼
 ┌─────────────────────────────────────────┐       ┌─────────────────────────────────┐
-│          adapters/ (平台采集适配层)        │       │         report/ (报告层)         │
+│        adapters/ (Platform Capture)     │       │        report/ (Reporting)      │
 │  web/     : Playwright DOM + Canvas     │──────▶│ html-report.ts                  │
-│  android/ : UIAutomator XML + ADB (dp)  │ 产出   │ (report.json / report.html 落盘) │
-│  ios/     : WDA / idb + simctl (pt)     │ 报告   └─────────────────────────────────┘
-│  mobile.ts: Android/iOS 统一编排         │
+│  android/ : UIAutomator XML + ADB (dp)  │ emits │ (writes report.json/report.html)│
+│  ios/     : WDA / idb + simctl (pt)     │report └─────────────────────────────────┘
+│  mobile.ts: Android/iOS orchestrator    │
 └────────────────────┬────────────────────┘
-                     │ 统一归一为 CaptureSnapshot（atoms + rawScreenshotPng + layer）
+                     │ Normalized CaptureSnapshot (atoms + rawScreenshotPng + layer)
                      ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│                 core/ (100% 平台无关纯计算内核 · 零 ../ 跨层导入)                     │
-│  rails.ts          稀疏全局隐形像素导轨（O(N log N) 有界聚类 + 三态评估）              │
-│  spacing-rules.ts  间距/边距/二维X分桶碰撞/溢出/移动端安全区与热区/可选网格节奏         │
-│  layer-rules.ts    跨图层浮层锚点对齐、遮挡/间隙与四边视口溢出                         │
-│  pill-optical.ts   胶囊/按钮/输入框/图标像素墨迹上下左右留白与图文居中                 │
-│  crops.ts          联合包围盒局部特写规划（留白 + 钳制 + 重叠合并）                    │
-│  png-codec.ts      零依赖 PNG 编解码（node:zlib + CRC32 + tRNS + OOM 防护）          │
-│  offscreen-redline Node 端纯像素离线红线合成与裁剪（1x/2x/3x 通用）                    │
-│  pipeline.ts       统一串联入口 analyzeAtomsAndOptical / analyzeCaptureSnapshot     │
+│               core/ (100% Platform-Agnostic Kernel · Zero ../ Imports)            │
+│  rails.ts          Sparse global pixel rails (O(N log N) bounded clustering)      │
+│  spacing-rules.ts  Spacing / padding / 2D X-bucket collisions / mobile safe-area  │
+│  layer-rules.ts    Cross-layer popover anchor alignment, gap & viewport overflow  │
+│  pill-optical.ts   Pixel-ink optical centering for pills, buttons, inputs & icons │
+│  crops.ts          Union-bbox close-up crop planner (padding, clamping, merging)  │
+│  png-codec.ts      Zero-dependency PNG codec (node:zlib + CRC32 + OOM/zip-bomb)   │
+│  offscreen-redline Pure-TS Node offline redline compositor & cropper (1x/2x/3x)   │
+│  pipeline.ts       Unified entry points: analyzeAtomsAndOptical / CaptureSnapshot │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 检测规则全景（26 条规则）
+## Rule Catalog (26 Rules)
 
-### 1. 稀疏导轨与尺寸对齐（6 条 · `src/core/rails.ts`）
+### 1. Sparse Pixel Rails & Dimension Alignment (6 Rules · `src/core/rails.ts`)
 
-| 规则 ID | 适用端 | 检测内容 |
+| Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `x-rail-left-drift` | Web / iOS / Android | 同区域或跨卡片左边缘偏离全局 X 导轨（近失 2~10px/pt/dp） |
-| `x-rail-right-drift` | Web / iOS / Android | 同区域或跨卡片右边缘偏离全局 X 导轨 |
-| `y-rail-row-misalign` | Web / iOS / Android | 同一视觉行内控件底边与中线未共线 |
-| `y-rail-card-top-drift` | Web / iOS / Android | 并排卡片顶边轻微错位 |
-| `y-rail-card-bottom-drift` | Web / iOS / Android | 并排卡片底边差一点对齐 |
-| `row-height-inconsistent` | Web / iOS / Android | 同行控件高度不统一（如 32px 输入框配 28px 按钮） |
+| `x-rail-left-drift` | Web / iOS / Android | Same-region or cross-card left edge drifts off a global X rail (2–10 px/pt/dp near-miss) |
+| `x-rail-right-drift` | Web / iOS / Android | Same-region or cross-card right edge drifts off a global X rail |
+| `y-rail-row-misalign` | Web / iOS / Android | Controls in the same visual row fail to share a bottom edge or vertical centerline |
+| `y-rail-card-top-drift` | Web / iOS / Android | Side-by-side cards have slightly misaligned top edges |
+| `y-rail-card-bottom-drift` | Web / iOS / Android | Side-by-side cards have nearly-aligned but drifted bottom edges |
+| `row-height-inconsistent` | Web / iOS / Android | Controls on the same visual row have inconsistent heights (e.g., 32px input next to 28px button) |
 
-### 2. 外部间距、边距、碰撞溢出与移动端规范（10 条 · `src/core/spacing-rules.ts`）
+### 2. Spacing, Padding, Collisions, Overflow & Mobile Guidelines (10 Rules · `src/core/spacing-rules.ts`)
 
-| 规则 ID | 适用端 | 检测内容 |
+| Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `sibling-gap-inconsistent` | Web / iOS / Android | 同行/同列兄弟元素相邻间距不均匀（支持保留 `0` 间距样本） |
-| `card-padding-asymmetry` | Web / iOS / Android | 单张卡片/区块左右内边距不对称 |
-| `card-padding-inconsistent` | Web / iOS / Android | 同层级多张卡片之间内边距不统一（自动隔离嵌套卡片） |
-| `viewport-margin-asymmetry` | Web / iOS / Android | 主内容区距视口左右边缘留白不对称 |
-| `element-overlap` | Web / iOS / Android | 非父子元素重叠碰撞（二维 X 分桶扫描线，覆盖跨区域碰撞） |
-| `element-crowded` | Web / iOS / Android | 同行按钮/胶囊/标题之间异常紧贴（`< 2px/pt/dp`） |
-| `content-clipped-or-overflow` | Web / iOS / Android | 子元素越出父容器边界（几何侧）或文字贴边裁切（像素侧） |
-| `safe-area-violation` | iOS / Android | 交互控件侵入刘海/灵动岛/Home Indicator/系统导航安全区（自动豁免导航栏子树） |
-| `touch-target-too-small` | iOS / Android | 原始触控热区低于 iOS `44×44pt` / Android `48×48dp` 规范（可自定义覆盖） |
-| `spacing-off-grid` | Web / iOS / Android | **默认关闭**；传入 `--grid-step <n>` 开启后校验间距/内边距是否落在设计网格倍数上 |
+| `sibling-gap-inconsistent` | Web / iOS / Android | Uneven adjacent gaps among sibling elements in a row or column (retains `0`-gap samples) |
+| `card-padding-asymmetry` | Web / iOS / Android | Asymmetric left vs. right inner padding within a single card or section |
+| `card-padding-inconsistent` | Web / iOS / Android | Inconsistent inner padding across peer cards at the same nesting depth (isolates nested cards) |
+| `viewport-margin-asymmetry` | Web / iOS / Android | Asymmetric left vs. right viewport margins around the main content area |
+| `element-overlap` | Web / iOS / Android | Non-ancestor elements overlapping/colliding (2D X-bucket sweep-line, including cross-region collisions) |
+| `element-crowded` | Web / iOS / Android | Controls, pills, or headings in a row packed uncomfortably close (`< 2px/pt/dp`) |
+| `content-clipped-or-overflow` | Web / iOS / Android | Child extends beyond parent bounds (geometry) or glyph ink clips against container edge (pixel) |
+| `safe-area-violation` | iOS / Android | Interactive control intrudes into notch / Dynamic Island / Home Indicator / system bars (exempts navigation bar subtrees) |
+| `touch-target-too-small` | iOS / Android | Raw touch target smaller than iOS `44×44pt` or Android `48×48dp` guidelines (configurable) |
+| `spacing-off-grid` | Web / iOS / Android | **Off by default**; enabled via `--grid-step <n>` to verify spacing and card padding align to the grid step |
 
-### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐（7 条 · `src/core/pill-optical.ts`）
+### 3. Pixel-Ink Optical Centering for Pills, Buttons & Inputs (7 Rules · `src/core/pill-optical.ts`)
 
-基于高清截图逐行圆角轮廓裁剪 + 前景字形真实墨迹包围盒，彻底绕过 Android `includeFontPadding`、iOS 44pt 扩大热区和 CSS `line-height` 盒子失真，并针对 `g/j/p/q/y` 下伸字母做抗误报保护：
+Uses per-row rounded-corner contour clipping plus real foreground glyph ink bounding boxes — completely bypassing Android `includeFontPadding`, iOS 44pt expanded hit areas, and CSS `line-height` box distortion, with automatic descender protection for Latin letters (`g`, `j`, `p`, `q`, `y`):
 
-| 规则 ID | 适用端 | 检测内容 |
+| Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `pill-text-vertical-asymmetry` | Web / iOS / Android | 单个胶囊/按钮内文字视觉上下留白不均（肉眼偏上/偏下） |
-| `pill-group-text-padding-drift` | Web / iOS / Android | 同行多个胶囊内文字上下视觉留白不统一 |
-| `pill-text-horizontal-asymmetry` | Web / iOS / Android | 胶囊/按钮内容（图标+文字整框）左右视觉留白不对称 |
-| `icon-text-misalign` | Web / iOS / Android | 胶囊/按钮内图标与文字视觉中心线未垂直对齐 |
-| `icon-text-gap-drift` | Web / iOS / Android | 同区域多个带图标元素的图文间距不统一 |
-| `field-text-optical-drift` | Web / iOS / Android | 输入框/搜索框（含纯描边白底输入框）内文字垂直偏位 |
-| `field-group-text-inset-drift` | Web / iOS / Android | 同列外框左对齐的多个输入框，内部文字左内边距不齐 |
+| `pill-text-vertical-asymmetry` | Web / iOS / Android | Uneven optical top vs. bottom text padding inside a pill or button (visually shifted up/down) |
+| `pill-group-text-padding-drift` | Web / iOS / Android | Inconsistent vertical optical text padding across multiple pills on the same row |
+| `pill-text-horizontal-asymmetry` | Web / iOS / Android | Asymmetric left vs. right optical padding of content (icon + label) inside a pill or button |
+| `icon-text-misalign` | Web / iOS / Android | Icon and text optical centerlines are not vertically aligned inside a button or pill |
+| `icon-text-gap-drift` | Web / iOS / Android | Inconsistent icon-to-text spacing across sibling icon+label controls in the same region |
+| `field-text-optical-drift` | Web / iOS / Android | Vertically off-center text inside text inputs / search fields (including border-only white-bg inputs) |
+| `field-group-text-inset-drift` | Web / iOS / Android | Left-aligned stacked input fields with mismatched internal left text insets |
 
-### 4. 多图层 / 下拉选择器与浮层跨层规则（3 条 · `src/core/layer-rules.ts`）
+### 4. Multi-Layer Popover & Overlay Rules (3 Rules · `src/core/layer-rules.ts`)
 
-开启 `--explore-layers`（Web）或原生浮层拆分（Android/iOS）后，主页面与每一层浮层严格隔离分析，同时额外校验浮层与触发器的跨层关系：
+With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the base page and every overlay layer are analyzed in strict isolation while also checking cross-layer geometry between each overlay and its trigger:
 
-| 规则 ID | 适用端 | 检测内容 |
+| Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `popover-anchor-misalign` | Web / iOS / Android | 下拉框/菜单/浮层边缘与触发器左/右/居中参考线近失偏位（2~16px/pt/dp） |
-| `popover-anchor-gap` | Web / iOS / Android | 下拉框/菜单/浮层遮挡触发器、贴死无间隙或间距异常过大 |
-| `popover-viewport-overflow` | Web / iOS / Android | 浮层/弹窗/抽屉/Sheet 展开后超出视口任意四边被截断 |
+| `popover-anchor-misalign` | Web / iOS / Android | Dropdown/menu/popover edge misses its trigger's left, right, or center reference line by 2–16 px/pt/dp |
+| `popover-anchor-gap` | Web / iOS / Android | Dropdown/menu/popover overlaps its trigger, sits flush with zero gap, or floats excessively far away |
+| `popover-viewport-overflow` | Web / iOS / Android | Expanded popover, dialog, drawer, or sheet overflows any of the four viewport edges |
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 安装与环境体检
+### Installation & Environment Check
 
 ```bash
-# 克隆后安装依赖、构建并全局链接 `caliper` 命令
+# Option A: Install directly from the latest GitHub Release tarball
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.2.1/ui-caliper-0.2.1.tgz
+
+# Option B: Clone, build, and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
 
-# 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境
+# Verify Node / Playwright Chromium / adb / xcrun simctl / idb / WDA toolchain
 caliper doctor
 ```
 
-### 1. Web 页面扫描（支持多视口、多图层自动展开与严格网格）
+### 1. Web Scanning (Multi-Viewport, Safe Multi-Layer Exploration & Optional Grid)
 
 ```bash
-# 扫描在线页面或本地开发服，自动打开带局部红线特写墙的报告
+# Scan live URLs or a local dev server and open the interactive redline close-up report
 caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings \
   --viewports 13inch,27inch-1080p,iphone-15 \
   --explore-layers \
@@ -138,7 +147,7 @@ caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings 
   --out ./reports/web-check \
   --open
 
-# 一键自动拉起本地前端服务 -> 等待就绪 -> 扫描全部路由 -> 自动关闭进程树
+# One-shot workflow: start dev server -> wait until ready -> scan all routes -> tear down process tree
 caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
   --port 4173 \
   --routes "#/dashboard,#/settings" \
@@ -147,22 +156,22 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
   --open
 ```
 
-内置视口预设：`13inch`（1280×800）、`14inch`（1440×900）、`27inch-1080p`（1920×1080）、`27inch-2k`（2560×1440）、`iphone-15`（393×852）、`pixel-8`（412×915），也支持任意 `WxH`（如 `1024x768`）。
+Built-in viewport presets: `13inch` (1280×800), `14inch` (1440×900), `27inch-1080p` (1920×1080), `27inch-2k` (2560×1440), `iphone-15` (393×852), `pixel-8` (412×915), or any custom `WxH` (e.g., `1024x768`).
 
-### 2. 原生 Android / iOS 扫描（在线真机/模拟器 + 离线 Dump）
+### 2. Native Android / iOS Scanning (Live Device/Simulator + Offline Dump)
 
 ```bash
-# 原生 Android（在线 ADB 设备或模拟器，自动换算逻辑 dp 并离线合成红线 PNG）
+# Native Android (live ADB device or emulator; auto-normalizes to logical dp & renders offline redline PNGs)
 caliper mobile --platform android --out ./reports/android --open
 
-# 原生 iOS（通过 WebDriverAgent 或 Meta idb + simctl，逻辑 pt）
+# Native iOS (via WebDriverAgent or Meta idb + simctl; logical pt)
 caliper mobile --platform ios \
   --udid booted \
   --wda-url http://127.0.0.1:8100 \
   --out ./reports/ios \
   --open
 
-# 离线模式（直接消费导出的 UIAutomator XML / WDA JSON / idb JSON + 截图 PNG，适合 CI/Appium）
+# Offline mode (consumes exported UIAutomator XML / WDA JSON / idb JSON + screenshot PNG; ideal for CI/Appium)
 caliper mobile --platform android \
   --tree ./window_dump.xml \
   --screenshot ./screen.png \
@@ -171,21 +180,21 @@ caliper mobile --platform android \
   --out ./reports/android-ci
 ```
 
-### 3. CI 门禁与初始化配置
+### 3. CI Gate & Config Initialization
 
 ```bash
-# 在当前项目生成 caliper.config.json 默认配置
+# Generate a default caliper.config.json in the current project
 caliper init
 
-# 机读 JSON 输出 + 检出任意布局问题或扫描异常时退出码为 1
+# Machine-readable JSON output; exits with code 1 if any layout finding or scan error occurs
 caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 ```
 
 ---
 
-## AI Agent / MCP Server 接入
+## AI Agent / MCP Server Integration
 
-内置零额外依赖的 stdio JSON-RPC MCP Server（`caliper mcp`），可直接接入 Claude Code、Cursor、Codex、T3 Code 等客户端，让 AI 改完 UI 后自动跑几何与光学自检：
+UI Caliper ships with a zero-extra-dependency stdio JSON-RPC MCP Server (`caliper mcp`) that plugs directly into Claude Code, Cursor, Codex, T3 Code, and other MCP clients so AI agents can automatically run geometric and optical self-checks after editing UI code:
 
 ```json
 {
@@ -198,16 +207,16 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 }
 ```
 
-暴露的 3 个 MCP 工具：
-- `layout_probe_scan`：扫描一个或多个 Web URL（支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`gridStep`、`outDir`）。
-- `layout_probe_mobile_scan`：扫描原生 iOS / Android 在线设备或离线 `treePath` + `screenshotPath`（支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep`、`checkPillOptical`）。
-- `layout_probe_doctor`：检查 Node、Playwright Chromium 与 `adb`/`simctl`/`idb`/`WDA` 移动端工具链状态。
+Exposed MCP tools:
+- `layout_probe_scan`: Scans one or more Web URLs (`viewports`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `gridStep`, `outDir`).
+- `layout_probe_mobile_scan`: Scans live native iOS / Android devices or offline `treePath` + `screenshotPath` artifacts (`density`, `minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `gridStep`, `checkPillOptical`).
+- `layout_probe_doctor`: Checks Node, Playwright Chromium, and `adb` / `simctl` / `idb` / `WDA` mobile toolchain readiness.
 
 ---
 
-## TypeScript SDK 编程式调用
+## TypeScript SDK
 
-你可以直接调用高阶扫描器，也可以零浏览器依赖地直接调用 `src/core/` 纯内核引擎接入自定义平台：
+Use the high-level scanners directly, or feed your own `CaptureSnapshot` into the browser-free `src/core/` engine for custom platforms:
 
 ```ts
 import {
@@ -217,7 +226,7 @@ import {
   VIEWPORT_PRESETS,
 } from 'ui-caliper';
 
-// 1. Web 多图层扫描（支持自定义声明式交互步骤打开业务弹窗/抽屉）
+// 1. Web multi-layer scan (also supports declarative custom layer interactions)
 const webReport = await scanUrls({
   urls: ['http://127.0.0.1:5173/'],
   viewports: [VIEWPORT_PRESETS['13inch']],
@@ -227,7 +236,7 @@ const webReport = await scanUrls({
   outDir: './reports/web',
 });
 
-// 2. 任意自定义平台直接构造 CaptureSnapshot 走共享内核分析
+// 2. Feed any custom platform's CaptureSnapshot directly into the core pipeline
 const customResult = await analyzeCaptureSnapshot(snapshot, {
   outDir: './reports/custom',
   checkPillOptical: true,
@@ -236,16 +245,20 @@ const customResult = await analyzeCaptureSnapshot(snapshot, {
 
 ---
 
-## 报告产物
+## Report Artifacts
 
-- `report.html`：自包含交互式中文报告——顶部为**问题局部高清红线特写并列对比墙**（点击弹窗放大，标注平台徽章与图层徽章），下方附光学留白/间距明细表与可折叠的整页蓝/红全局透视图。
-- `report.json`：完整结构化分析结果（含 `platform`、`unit`、`layer`、`metrics`、`perf`、`crops` 与每条 `finding.opticalMetrics` / `spacingAnnotation` / `cropScreenshotPath`）。
-- `screenshots/crops/*.png`：每处错位、间距不匀、光学偏位或浮层问题的 2x/3x 高清局部红线裁剪图。
-- `screenshots/*.png`：整页全局网格透视全览图。
+- `report.html`: Self-contained interactive HTML report — opens with a **side-by-side high-DPI redline close-up wall** (click to zoom, tagged with platform and layer badges), followed by optical padding/spacing tables and collapsible full-page blue/red global rail overlays.
+- `report.json`: Complete structured analysis output (`platform`, `unit`, `layer`, `metrics`, `perf`, `crops`, and per-finding `opticalMetrics`, `spacingAnnotation`, and `cropScreenshotPath`).
+- `screenshots/crops/*.png`: 2x/3x high-DPI local redline crops for every alignment, spacing, optical, or popover issue.
+- `screenshots/*.png`: Full-page global pixel-rail overview screenshots.
 
-## 开发与验证
+## Development & Verification
 
 ```bash
-# 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部单元测试与 Chromium 集成测试
+# Core zero reverse-dependency check + clean build + typecheck + full unit & Chromium integration test suite
 ! grep -rnE "from ['\"]\.\./" src/core/ && rm -rf dist && pnpm typecheck && pnpm build && pnpm test
 ```
+
+## License
+
+[MIT](./LICENSE) © 2026 ShellMonster
