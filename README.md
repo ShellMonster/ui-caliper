@@ -16,17 +16,17 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 
 ### Interactive HTML Report · Side-by-Side Redline Close-Up Wall
 
-![Interactive HTML report side-by-side redline close-up wall](docs/assets/demo-report-wall.png)
+![Interactive HTML report side-by-side redline close-up wall](docs/assets/en/demo-report-wall.png)
 
 ### Typical Detection Close-Ups (Captured Directly by UI Caliper)
 
 | Cross-Card Invisible X-Rail Drift (`x-rail-right-drift` / `x-rail-left-drift`) | Same-Row Baseline Drift & Height Mismatch (`y-rail-row-misalign` / `row-height-inconsistent`) |
 | :---: | :---: |
-| ![Cross-card right-edge drift](docs/assets/demo-cross-card-drift.png) | ![Same-row bottom misalignment and height inconsistency](docs/assets/demo-row-misalign.png) |
+| ![Cross-card right-edge drift](docs/assets/en/demo-cross-card-drift.png) | ![Same-row bottom misalignment and height inconsistency](docs/assets/en/demo-row-misalign.png) |
 | **Pill Text Vertical Optical Asymmetry (`pill-text-vertical-asymmetry`)** | **Uneven Sibling Spacing (`sibling-gap-inconsistent`)** |
-| ![Pill text optical vertical ink padding detection](docs/assets/demo-pill-optical.png) | ![Uneven sibling spacing in a row](docs/assets/demo-sibling-gap.png) |
+| ![Pill text optical vertical ink padding detection](docs/assets/en/demo-pill-optical.png) | ![Uneven sibling spacing in a row](docs/assets/en/demo-sibling-gap.png) |
 | **Multi-Layer Dropdown Auto-Exploration (`popover-anchor-misalign` + option spacing)** | **Redline Legend** |
-| ![Dropdown popover misalignment and internal option spacing](docs/assets/demo-dropdown-layer.png) | <ul><li><strong>Blue Box</strong>: Reference anchor / visual pill boundary / popover trigger</li><li><strong>Red / Amber Box</strong>: Off-rail element / actual ink bounding box / misaligned overlay</li><li><strong>Dashed Rails &amp; Rulers</strong>: Invisible pixel rails, top/bottom optical padding, and gap delta callouts</li></ul> |
+| ![Dropdown popover misalignment and internal option spacing](docs/assets/en/demo-dropdown-layer.png) | <ul><li><strong>Blue Box</strong>: Reference anchor / visual pill boundary / popover trigger</li><li><strong>Red / Amber Box</strong>: Off-rail element / actual ink bounding box / misaligned overlay</li><li><strong>Dashed Rails &amp; Rulers</strong>: Invisible pixel rails, top/bottom optical padding, and gap delta callouts</li></ul> |
 
 ---
 
