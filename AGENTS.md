@@ -12,7 +12,7 @@
   - Web / Android / iOS 适配器统一将采集结果归一为 `CaptureSnapshot`，调用 `src/core/` 完成分析与离线红线渲染；报告生成与落盘归属 `src/report/`；CLI / MCP 归属 `src/interfaces/`。
 - **零兼容包袱**：修改类型定义、CLI 参数、目录结构、报告结构或数学接口时一步到位，禁止保留废弃旧别名或双轨转发壳。
 - **Playwright 浏览器函数严格自包含**：
-  - 任何传入 `page.evaluate(fn, arg)` 的浏览器执行函数（如 `extractVisualAtomsInBrowser`、`renderRailCanvasOverlayInBrowser`、`clearRailCanvasOverlayInBrowser` 以及 `browser.ts` 中所有辅助探针函数）**严禁引用函数外部的模块导入变量或闭包 helper**，且只接收单个可序列化参数对象，避免序列化后在浏览器报 `ReferenceError`。
+  - 任何传入 `page.evaluate(fn, arg)` 的浏览器执行函数（如 `extractVisualAtomsInBrowser`、`renderRailCanvasOverlayInBrowser`、`clearRailCanvasOverlayInBrowser`、`isolateWatermarkOverlaysInBrowser`、`restoreWatermarkOverlaysInBrowser` 以及 `browser.ts` 中所有辅助探针函数）**严禁引用函数外部的模块导入变量或闭包 helper**，且只接收单个可序列化参数对象，避免序列化后在浏览器报 `ReferenceError`。
 
 ## 2. 数学模型、光学引擎与多图层不变量
 
@@ -24,7 +24,7 @@
   - `GridMetrics` 必须同时输出 `railCoverageRatio`、`offRailRatio` 与 `gridScore`，避免零对齐混乱页面显示 100 满分。
 - **空间索引、间距、碰撞与移动端规则不变量（`src/core/spatial-index.ts`, `src/core/spacing-rules.ts`）**：
   - **两阶段游戏引擎式碰撞管线（STR R-Tree + OBB/SAT）**：`element-overlap`、`element-crowded` 与区块碰撞必须使用零依赖静态 **STR-packed R-Tree（`buildSpatialIndex`）** 粗筛（跨区全局覆盖，无视口尺度依赖）+ **OBB/SAT 窄相检验（`obbIntersects`）** 处理旋转/斜切元素（`orientedQuad`），配合有序无重复对与单元素比较上限保证近线性耗时；`heading-proximity-violation` 通过 R-Tree 4 向最近可见邻居（`queryNearestInDirection`）实现 `O(log N)` 查询；Web 端额外结合 `elementsFromPoint` 2D 射线探测固定/粘性遮挡（`dom-rules.ts`）并在像素层通过 `hasVisualOverlapInk` 过滤纯透明空盒。
-  - **嵌套与侧栏卡片隔离**：每个原子仅归属**最近卡片祖先**（最深嵌套、最小面积）；`card-padding-inconsistent` 按卡片嵌套深度及 `<aside>` 侧栏归属（`inAsideContainer`）分层比较并排除祖先-后代卡片对；无盒壁透明导航按钮（`hasDistinctSurface === false` 且在导航容器内）豁免 `element-crowded`。
+  - **嵌套与侧栏卡片隔离**：每个原子仅归属**最近卡片祖先**（最深嵌套、最小面积）；`card-padding-inconsistent` 按卡片嵌套深度及 `<aside>` 侧栏归属（`inAsideContainer`）分层比较并排除祖先-后代卡片对；无盒壁透明导航按钮（`hasDistinctSurface === false` 且在导航容器内）豁免 `element-crowded`；自动互补无缝拼接卡片（`block-gap-collapsed` 豁免）必须校验同直接父容器（`directParentId`）与上下互补圆角（`topBorderRadiusPx`/`bottomBorderRadiusPx`），严禁仅因单侧圆角放行独立卡片；单元格内多列兄弟间距按 `tableCellId` 隔离，纵向堆叠项通过 `isVerticallyStackedInCell` 防误报，标题下方真实可见视觉间距通过 `visualBelowGapPx`（含 `tablist`/副标题/列表）校验。
   - **兄弟间距与可选网格**：保留 `gap === 0` 参与 `sibling-gap-inconsistent`；`spacing-off-grid` 默认关闭（显式传 `gridStepPx` 才开启），并覆盖 `>= 2` 元素相邻间距与卡片内边距。
   - **移动端导航栏安全区豁免**：Android（`Toolbar`/`BottomNavigationView`/`TabLayout`/`NavigationBar` 等）、iOS（`NavigationBar`/`TabBar`/`Toolbar`）与 Web（`nav`/`[role="navigation"]`）必须在适配器遍历阶段向下传播 `VisualAtom.inNavContainer`，在 `safe-area-violation` 中豁免导航栏子树。
 - **像素墨迹光学检测不变量（`src/core/pill-optical.ts`）**：
@@ -41,8 +41,10 @@
   - `src/core/rails.ts` 与 `src/core/spacing-rules.ts` 必须对活动窗口、单轨成员检查、单元素碰撞比较次数、最大原子数（`HARD_MAX_ATOMS`）与最大 findings 数（`MAX_FINDINGS`）施加硬上限；`test/rails.test.ts` 与 `test/spacing-and-mobile-rules.test.ts` 中的 **2,000 网格原子 + 1,200 密集重叠卡片** 压测必须保持 `< 80ms`。
 - **单次只读 DOM 提取与子树剪枝（`src/adapters/web/dom-extractor.ts`）**：
   - 提取阶段严禁任何 DOM 写操作（零 Layout Thrashing）；每个节点的 `getBoundingClientRect()` 与 `getComputedStyle()` 必须经 `WeakMap` 缓存复用。
-  - 必须使用 `TreeWalker` + `FILTER_REJECT` 在 `O(1)` 剪枝 `hidden`、`display: none`、`visibility: hidden`、`<svg>`/`<script>`/`<style>` 与视口外裁切容器子树；可见性判定必须计算全部 `overflow: auto/scroll/hidden/clip` 祖先交集，并对表格行与 `div` 虚拟列表项执行 `maxRowsPerTable` 采样上限。
-  - 复合包裹输入框（透明无边框 `<input>` 位于带框/底色容器内）支持向上最多 2 层攀爬至视觉外框；旋转/斜切徽标按未旋转 `offsetWidth × offsetHeight` 判定提取尺寸并输出 `orientedQuad`；固定/粘性顶部与底部遮挡通过 `elementsFromPoint` 2D 射线只读探测。
+  - 必须使用 `TreeWalker` + `FILTER_REJECT` 在 `O(1)` 剪枝 `hidden`、`display: none`、`visibility: hidden`、`<svg>`/`<script>`/`<style>` 与视口外裁切容器子树；可见性判定必须计算全部 `overflow: auto/scroll/hidden/clip` 祖先交集，并对表格行与 `div` 虚拟列表项执行 `maxRowsPerTable` 采样上限；仅剪枝瞬态轻量 fixed Toast，**严禁剪枝持久 `role="alert"` 错误横幅或表单/主区/弹窗内提示条**。
+  - 复合包裹输入框（透明无边框 `<input>` 位于带框/底色容器内）支持向上最多 **3 层**攀爬至视觉外框（兼容单输入与 `RangePicker` / `DateRangePicker` / 3 层宽 Select 复合多输入外壳）；跨框架占位符检测覆盖 `RangePicker`、`combobox`、多 `<span>` 与 `data-placeholder`，且绝不误豁免高饱和低对比危险按钮；表格横向固定列遮挡窗口仅扣除 `position: sticky` 且 `left`/`right !== 'auto'` 的列（严禁误扣纯纵向 `top: 0` 粘性表头）；旋转/斜切徽标按未旋转 `offsetWidth × offsetHeight` 判定提取尺寸并输出 `orientedQuad`；固定/粘性顶部与底部遮挡通过 `elementsFromPoint` 2D 射线只读探测。
+- **非侵入式水印隔离盾（`src/adapters/web/browser.ts`）**：
+  - 光学截图阶段默认启用 `isolateWatermarkOverlays`：通过向 `<head>` 及匹配的 `ShadowRoot` 注入结构路径 `<style data-lrp-wm-shield>` 隐藏全屏 `pointer-events: none` 平铺/旋转水印（不修改水印 DOM 节点自身属性/内联样式，绕过防篡改 `MutationObserver`），同时严格保护合法 `<canvas>`/`<svg>` 图表叠加层；清理必须在 `try/finally` 内经 `window.__lrpWmShields` 完成 `O(k)` 精准移除，并记录 `perf.watermarksIsolated`。
 - **轻量 Overlay 与零原生依赖离线合成（`src/adapters/web/redline-overlay.ts`, `src/core/offscreen-redline.ts`）**：
   - Web 透视层统一使用**单个固定定位 HiDPI `<canvas>` 节点**绘制，传输载荷必须走 `buildOverlayDto(analysis)` 最小化 DTO。
   - Node 端离线红线合成基于纯 TS `png-codec.ts` + `offscreen-redline.ts`，零第三方原生编译依赖，位图字体按 Unicode code points 测宽并按 `focusClip` 宽度自动截断 badge。
@@ -79,9 +81,9 @@ src/
 │   └── pipeline.ts               # 统一平台无关核心分析流水线（analyzeAtomsAndOptical / analyzeCaptureSnapshot）
 ├── adapters/                     # 平台采集适配层（统一产出 CaptureSnapshot 调用 core）
 │   ├── web/
-│   │   ├── dom-extractor.ts      # Web 浏览器运行态只读提取器（WeakMap 缓存 + TreeWalker 剪枝 + 复合输入框攀爬 + 旋转 quad + 2D 遮挡探针 + 虚拟列表采样）
+│   │   ├── dom-extractor.ts      # Web 浏览器运行态只读提取器（WeakMap 缓存 + TreeWalker 剪枝 + 3 层单/多输入壳攀爬 + 粘性列窗扣除 + 旋转 quad + 2D 遮挡探针 + 虚拟列表采样）
 │   │   ├── redline-overlay.ts    # Web 单 <canvas> 蓝/红双色全屏与局部聚焦红线渲染器（严格自包含）
-│   │   ├── browser.ts            # Web Playwright 扫描编排器（桌面+移动视口、2x Retina 局部裁剪、安全多图层自动巡检）
+│   │   ├── browser.ts            # Web Playwright 扫描编排器（桌面+移动视口、MutationObserver/ShadowRoot 水印隔离盾、2x Retina 局部裁剪、安全多图层自动巡检）
 │   │   └── dev-runner.ts         # 一键拉起开发服 -> 等就绪 -> 扫描 -> 自动销毁进程树
 │   ├── android/
 │   │   └── index.ts              # 原生 Android 适配器（UIAutomator XML 有界解析 -> dp 归一 + 嵌套浮层拆分 + ADB 在线/离线抓取）

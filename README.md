@@ -59,8 +59,9 @@ UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/co
 ┌─────────────────────────────────────────┐       ┌─────────────────────────────────┐
 │        adapters/ (Platform Capture)     │       │        report/ (Reporting)      │
 │  web/     : Playwright DOM + Canvas     │──────▶│ html-report.ts                  │
-│  android/ : UIAutomator XML + ADB (dp)  │ emits │ (writes report.json/report.html)│
-│  ios/     : WDA / idb + simctl (pt)     │report └─────────────────────────────────┘
+│             + Watermark Shield (Shadow) │ emits │ (writes report.json/report.html)│
+│  android/ : UIAutomator XML + ADB (dp)  │report └─────────────────────────────────┘
+│  ios/     : WDA / idb + simctl (pt)     │
 │  mobile.ts: Android/iOS orchestrator    │
 └────────────────────┬────────────────────┘
                      │ Normalized CaptureSnapshot (atoms + rawScreenshotPng + layer)
@@ -164,7 +165,7 @@ With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the bas
 # Option A: Install globally from npm (recommended)
 npm i -g ui-caliper
 
-# Option B: Install directly from the latest GitHub Release tarball
+# Option B: Install directly from the latest GitHub Release tarball (or GitHub Packages @shellmonster/ui-caliper)
 npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
 
 # Option C: Clone, build, and link the global `caliper` command from source

@@ -59,8 +59,9 @@
 ┌─────────────────────────────────────────┐       ┌─────────────────────────────────┐
 │          adapters/ (平台采集适配层)        │       │         report/ (报告层)         │
 │  web/     : Playwright DOM + Canvas     │──────▶│ html-report.ts                  │
-│  android/ : UIAutomator XML + ADB (dp)  │ 产出   │ (report.json / report.html 落盘) │
-│  ios/     : WDA / idb + simctl (pt)     │ 报告   └─────────────────────────────────┘
+│             + 水印隔离盾 (ShadowRoot)     │ 产出   │ (report.json / report.html 落盘) │
+│  android/ : UIAutomator XML + ADB (dp)  │ 报告   └─────────────────────────────────┘
+│  ios/     : WDA / idb + simctl (pt)     │
 │  mobile.ts: Android/iOS 统一编排         │
 └────────────────────┬────────────────────┘
                      │ 统一归一为 CaptureSnapshot（atoms + rawScreenshotPng + layer）
@@ -164,7 +165,7 @@
 # 方式一：直接从 npm 全局安装（推荐）
 npm i -g ui-caliper
 
-# 方式二：直接从 GitHub Release 安装预构建产物
+# 方式二：直接从 GitHub Release 安装预构建产物（同步发布于 GitHub Packages @shellmonster/ui-caliper）
 npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
 
 # 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
