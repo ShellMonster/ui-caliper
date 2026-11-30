@@ -89,7 +89,13 @@ export interface VisualAtom {
   readonly hasDistinctSurface?: boolean;
   /** Maximum corner radius (logical units) detected on this element, used to distinguish standalone cards from flush dividers. */
   readonly borderRadiusPx?: number;
-  /** True when a card/block is intentionally flush-joined (e.g., accordion item / list group sharing 1px divider with squared adjoining edges). */
+  /** Maximum top corner radius (`max(tl, tr)`) on cards, used to verify complementary flush-joined borders. */
+  readonly topBorderRadiusPx?: number;
+  /** Maximum bottom corner radius (`max(bl, br)`) on cards, used to verify complementary flush-joined borders. */
+  readonly bottomBorderRadiusPx?: number;
+  /** Identifier of the element's direct parent container, used to verify sibling flush-joined blocks share the same parent. */
+  readonly directParentId?: string;
+  /** True when a card/block is explicitly marked flush-joined (`data-flush-joined="true"`). */
   readonly isFlushJoined?: boolean;
   /** Number of rendered text lines measured inside a single-line control (Web Range.getClientRects). > 1 indicates unexpected wrap. */
   readonly wrappedLineCount?: number;
@@ -113,6 +119,20 @@ export interface VisualAtom {
   readonly isVerticalStackControl?: boolean;
   /** True when the atom sits inside a table cell or multi-column horizontal row container (not a standalone centered block). */
   readonly inTableCell?: boolean;
+  /** True when the control is circular/round (e.g. avatar or circular icon trigger: |w - h| <= 3 && r >= 0.45 * min(w, h)). */
+  readonly isCircularControl?: boolean;
+  /** True when strictly inside a real table body/grid cell (`<td>`, `[role="cell"]`, `[role="gridcell"]`), distinct from flex/grid rows. */
+  readonly inTableBodyCell?: boolean;
+  /** True when inside a `position: sticky` pinned table header or column cell. */
+  readonly inStickyTableCell?: boolean;
+  /** Identifier of the enclosing real table cell (`td`/`th`/`[role="cell"]`/`[role="gridcell"]`) to separate sibling runs across columns. */
+  readonly tableCellId?: string;
+  /** True when inside a table body cell that stacks additional text/content vertically overlapping this control (e.g. Name + ID stack). */
+  readonly isVerticallyStackedInCell?: boolean;
+  /** Distance (px) from a heading bottom edge to the nearest real visible visual block below (e.g. tablist, subtitle, content). */
+  readonly visualBelowGapPx?: number;
+  /** True when a text element (e.g. right-aligned form `<label>`) is right-aligned so variable-length left edge drift is exempted. */
+  readonly isRightAlignedText?: boolean;
   /** True when a card's height is stretched by its flex/grid parent (`flex-grow > 0` or `align-items: stretch`), so extra bottom slack is container-driven. */
   readonly isFlexStretched?: boolean;
   /** Explicit DOM/platform hint indicating whether a control contains a visual leading icon before its text (avoids pixel-heuristic splitting first glyphs). */
@@ -210,6 +230,8 @@ export interface PageDomMeta {
   readonly containerOverflows?: readonly ContainerOverflowSignal[];
   /** Controls or headings visually occluded by a sticky/fixed bar or higher stacking-context element verified via 2D ray-casting (`elementsFromPoint`). */
   readonly occludedControls?: readonly OccludedControlSignal[];
+  /** Number of fullscreen tiled watermark overlays temporarily isolated during optical screenshot capture. */
+  readonly watermarksIsolated?: number;
 }
 
 export interface EdgeBinding {
@@ -473,6 +495,8 @@ export interface PerfStats {
   readonly yRailCount: number;
   readonly extractTimeMs?: number;
   readonly analysisTimeMs: number;
+  /** Number of fullscreen tiled/rotated watermark overlays temporarily isolated during optical screenshot capture. */
+  readonly watermarksIsolated?: number;
 }
 
 export interface GridMetrics {

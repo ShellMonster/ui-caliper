@@ -274,4 +274,115 @@ describe('analyzeRailGrid - 3-state evaluation, cross-region precision & edge in
       res.findings.filter((f) => f.rule === 'x-rail-left-drift' || f.rule === 'x-rail-right-drift'),
     ).toHaveLength(0);
   });
+
+  it('W2.1/W3.1/W3.2: suppresses circular avatar/distant topbar height FP, right-aligned label FP, table-cell/pill X-rail FP, and stacked table cell Y-rail FP while preserving TP3 & TP6', () => {
+    // 1. W2.1: Topbar 24px button vs 34x34 circular avatar button (same midY) + distant 420px right button -> 0 row-height FP;
+    //    adjacent rectangular 24px vs 32px buttons -> MUST still fire row-height-inconsistent.
+    const topbarAtoms: VisualAtom[] = [
+      makeAtom('env-btn', 240, 18, 88, 24, { subKind: 'button', regionId: 'topbar', inNavContainer: true }),
+      makeAtom('avatar-btn', 360, 13, 34, 34, {
+        subKind: 'button',
+        controlTag: 'icon-button',
+        isCircularControl: true,
+        regionId: 'topbar',
+        inNavContainer: true,
+      }),
+      makeAtom('far-right-btn', 780, 14, 96, 32, { subKind: 'button', regionId: 'topbar', inNavContainer: true }),
+      // Adjacent rectangular toolbar buttons (gap=12px, 24px vs 32px) -> genuine height mismatch
+      makeAtom('adj-sm', 40, 120, 80, 24, { subKind: 'button', regionId: 'toolbar' }),
+      makeAtom('adj-md', 132, 116, 80, 32, { subKind: 'button', regionId: 'toolbar' }),
+    ];
+    const topbarRes = analyzeRailGrid(topbarAtoms, { width: 1280, height: 800 });
+    const heightFindings = topbarRes.findings.filter((f) => f.rule === 'row-height-inconsistent');
+    expect(heightFindings).toHaveLength(1);
+    expect(heightFindings[0].subject.id).toBe('adj-md');
+
+    // 2. W3.1: Right-aligned form labels (right edge aligned at 180, left differs by 5px) -> 0 x-rail-left-drift
+    const labelAtoms: VisualAtom[] = [
+      makeAtom('lbl-1', 120, 100, 60, 24, {
+        subKind: 'label',
+        tag: 'label',
+        isRightAlignedText: true,
+        regionId: 'form-1',
+      }),
+      makeAtom('lbl-2', 125, 148, 55, 24, {
+        subKind: 'label',
+        tag: 'label',
+        isRightAlignedText: true,
+        regionId: 'form-1',
+      }),
+    ];
+    const labelRes = analyzeRailGrid(labelAtoms, { width: 1280, height: 800 });
+    expect(labelRes.findings.filter((f) => f.rule === 'x-rail-left-drift')).toHaveLength(0);
+
+    // 3. W3.1: Toolbar buttons outside <td> vs inTableBodyCell buttons -> 0 x-rail-left-drift;
+    //    indented pill inside multi-select vs field -> 0 x-rail-left-drift;
+    //    TP6: two rows of 160px left-aligned picker buttons drifting +7px -> MUST hit x-rail-left-drift!
+    const xGuardAtoms: VisualAtom[] = [
+      // Table body cell buttons forming a rail at x=200
+      makeAtom('td-btn-1', 200, 300, 80, 28, { subKind: 'button', regionId: 'tr-1', inTableBodyCell: true }),
+      makeAtom('td-btn-2', 200, 350, 80, 28, { subKind: 'button', regionId: 'tr-2', inTableBodyCell: true }),
+      // Non-table toolbar button at x=205 (5px off table rail) -> must NOT match inTableBodyCell rail
+      makeAtom('toolbar-refresh', 205, 220, 88, 32, { subKind: 'button', regionId: 'toolbar' }),
+      // Multi-select field (x=400) and indented 4px tag pill (x=404) in same region -> must NOT pair pill vs field
+      makeAtom('ms-field', 400, 100, 220, 32, { subKind: 'field', regionId: 'filter-card' }),
+      makeAtom('ms-tag', 404, 148, 72, 22, { subKind: 'pill', regionId: 'filter-card' }),
+      // TP6 regression: two rows of 160px left-aligned picker buttons drifting +7px
+      makeAtom('picker-r1', 700, 100, 160, 32, {
+        subKind: 'button',
+        isLeftAlignedContent: true,
+        regionId: 'filter-card',
+      }),
+      makeAtom('picker-r2-tp6', 707, 148, 160, 32, {
+        subKind: 'button',
+        isLeftAlignedContent: true,
+        regionId: 'filter-card',
+      }),
+    ];
+    const xGuardRes = analyzeRailGrid(xGuardAtoms, { width: 1280, height: 800 });
+    const xLeftDrifts = xGuardRes.findings.filter((f) => f.rule === 'x-rail-left-drift');
+    expect(xLeftDrifts.map((f) => f.subject.id)).toEqual(['picker-r2-tp6']);
+    expect(xLeftDrifts[0].deltaPx).toBe(7);
+
+    // 4. W3.2: Vertically stacked Name+ID primary cell (`isVerticallyStackedInCell: true`) vs single-line pill -> 0 y-rail FP;
+    //    TP3: Horizontal inline-flex Switch top-aligned (+11.39px off midY, `isVerticallyStackedInCell: false`) -> MUST hit!
+    const tableRowAtoms: VisualAtom[] = [
+      // Row 1: stacked Name button in cell-1 vs centered status pill in cell-2
+      makeAtom('r1-name-btn', 40, 200, 120, 22, {
+        subKind: 'button',
+        regionId: 'tr-1',
+        inTableBodyCell: true,
+        tableCellId: 'cell-1-1',
+        isVerticallyStackedInCell: true,
+      }),
+      makeAtom('r1-pill', 260, 210, 64, 22, {
+        subKind: 'pill',
+        regionId: 'tr-1',
+        inTableBodyCell: true,
+        tableCellId: 'cell-1-2',
+      }),
+      // Row 2 (TP3): horizontal Switch top-aligned in cell-2-1 vs centered Edit button in cell-2-2 (midY diff = 11.39px)
+      makeAtom('r2-switch-tp3', 40, 280, 44, 22, {
+        subKind: 'button',
+        controlTag: 'switch',
+        regionId: 'tr-2',
+        inTableBodyCell: true,
+        tableCellId: 'cell-2-1',
+        isVerticallyStackedInCell: false,
+      }),
+      makeAtom('r2-edit-btn', 260, 291.39, 52, 22, {
+        subKind: 'button',
+        regionId: 'tr-2',
+        inTableBodyCell: true,
+        tableCellId: 'cell-2-2',
+      }),
+    ];
+    const rowRes = analyzeRailGrid(tableRowAtoms, { width: 1280, height: 800 });
+    const yMisaligns = rowRes.findings.filter((f) => f.rule === 'y-rail-row-misalign');
+    expect(yMisaligns).toHaveLength(1);
+    expect([yMisaligns[0].subject.id, yMisaligns[0].anchor.id].sort()).toEqual([
+      'r2-edit-btn',
+      'r2-switch-tp3',
+    ]);
+  });
 });

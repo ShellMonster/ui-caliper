@@ -292,8 +292,47 @@ function areAncestorRelated(
   );
 }
 
-function isPeerCompatible(a: VisualAtom, b: VisualAtom, requireSameSubKind: boolean): boolean {
+function isPeerCompatible(
+  a: VisualAtom,
+  b: VisualAtom,
+  requireSameSubKind: boolean,
+  isXAxis = false,
+): boolean {
   if (a.kind !== b.kind) return false;
+  if (isXAxis) {
+    // W3.1: Isolate real table body cells from non-cell toolbar/pagination controls on X-rails
+    if (Boolean(a.inTableBodyCell) !== Boolean(b.inTableBodyCell)) return false;
+    if (a.kind === 'control') {
+      // Never pair variable-width/indented pills (e.g. tags inside multi-select) with fields
+      if (
+        (a.subKind === 'pill' && b.subKind === 'field') ||
+        (a.subKind === 'field' && b.subKind === 'pill')
+      ) {
+        return false;
+      }
+      // Never pair square icon buttons with wide text controls
+      const widthRatio =
+        Math.max(a.rect.width, b.rect.width) /
+        Math.max(1, Math.min(a.rect.width, b.rect.width));
+      if (
+        widthRatio >= 2.2 &&
+        (a.controlTag === 'icon-button') !== (b.controlTag === 'icon-button')
+      ) {
+        return false;
+      }
+      // Never pair fixed-width left-aligned selector/picker buttons with compact centered action buttons
+      const isWidePickerBtn = (x: VisualAtom) =>
+        x.subKind === 'button' && x.isLeftAlignedContent === true && x.rect.width >= 120;
+      const isCompactActionBtn = (x: VisualAtom) =>
+        x.subKind === 'button' && x.isLeftAlignedContent !== true && x.rect.width <= 96;
+      if (
+        (isWidePickerBtn(a) && isCompactActionBtn(b)) ||
+        (isCompactActionBtn(a) && isWidePickerBtn(b))
+      ) {
+        return false;
+      }
+    }
+  }
   if (requireSameSubKind && a.kind === 'control') {
     return a.subKind === b.subKind;
   }
@@ -320,6 +359,7 @@ function hasAnyCompatiblePeer(
   atomById: Map<string, VisualAtom>,
   ancestorSets: Map<string, Set<string>>,
   requireSameSubKind: boolean,
+  isXAxis = false,
 ): boolean {
   const limit = Math.min(rail.members.length, MAX_RAIL_MEMBERS_CHECKED);
   for (let i = 0; i < limit; i++) {
@@ -327,7 +367,7 @@ function hasAnyCompatiblePeer(
     if (m.atomId === atom.id) continue;
     const other = atomById.get(m.atomId);
     if (!other || areAncestorRelated(atom, other, ancestorSets)) continue;
-    if (isPeerCompatible(atom, other, requireSameSubKind)) return true;
+    if (isPeerCompatible(atom, other, requireSameSubKind, isXAxis)) return true;
   }
   return false;
 }
@@ -341,6 +381,7 @@ function countCompatibleMembers(
   atomById: Map<string, VisualAtom>,
   ancestorSets: Map<string, Set<string>>,
   requireSameSubKind: boolean,
+  isXAxis = false,
 ): { count: number; distinctRegions: number } {
   const seenAtoms = new Set<string>();
   const seenRegions = new Set<string>();
@@ -350,7 +391,7 @@ function countCompatibleMembers(
     if (m.atomId === atom.id || seenAtoms.has(m.atomId)) continue;
     const other = atomById.get(m.atomId);
     if (!other || areAncestorRelated(atom, other, ancestorSets)) continue;
-    if (!isPeerCompatible(atom, other, requireSameSubKind)) continue;
+    if (!isPeerCompatible(atom, other, requireSameSubKind, isXAxis)) continue;
     seenAtoms.add(other.id);
     seenRegions.add(other.regionId);
   }
@@ -549,7 +590,7 @@ export function analyzeRailGrid(
     const coord = atom.rect[edge];
 
     // Unified peer eligibility: non-ancestor-related compatible peer on own rail (O(1) fast exit)
-    if (hasAnyCompatiblePeer(atom, ownRail, atomById, ancestorSets, false)) {
+    if (hasAnyCompatiblePeer(atom, ownRail, atomById, ancestorSets, false, true)) {
       edgeDecisionMap.set(`${atom.id}:${edge}`, {
         edge,
         coord: round2(coord),
@@ -590,15 +631,15 @@ export function analyzeRailGrid(
 
         const sameRegion = atom.regionId === other.regionId;
         // Cross-region matching MUST strictly match subKind for controls (never match input vs button across cards!)
-        if (!isPeerCompatible(atom, other, !sameRegion)) continue;
+        if (!isPeerCompatible(atom, other, !sameRegion, true)) continue;
 
         // Cross-region uses tighter capture radius (default 8px) so standard 12px/16px nested box padding isn't misflagged
         if (!sameRegion && dist > opts.crossRegionXCaptureRadiusPx) continue;
 
         // Count compatible peers on candidateRail once per (candidateRail, sameRegion) instead of O(M^2) per member
         const candCompat = sameRegion
-          ? (compatSame ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, false))
-          : (compatCross ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, true));
+          ? (compatSame ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, false, true))
+          : (compatCross ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, true, true));
         if (candCompat.count === 0) continue;
 
         // Cross-region requires a multi-region consensus anchor rail (>= 2 compatible members across >= 2 regions)
@@ -617,6 +658,10 @@ export function analyzeRailGrid(
         if (verticalOverlap(atom, other) > 4) continue;
         const gapY = verticalGap(atom, other);
         if (gapY > (sameRegion ? opts.maxVerticalLinkGapPx : Math.min(320, opts.maxVerticalLinkGapPx))) {
+          continue;
+        }
+        // W3.1: Same-region cross-subKind controls (e.g. field vs button) only link when tightly stacked (<= 64px)
+        if (sameRegion && atom.kind === 'control' && atom.subKind !== other.subKind && gapY > 64) {
           continue;
         }
 
@@ -668,7 +713,33 @@ export function analyzeRailGrid(
         atom.subKind === 'pill' &&
         bestAnchor.anchorAtom.subKind === 'pill' &&
         Math.abs(atom.rect.midX - bestAnchor.anchorAtom.rect.midX) <= opts.alignTolerancePx;
-      if (isLeftAlignedPillRight || isCenterAlignedPillPair) {
+      // W3.1: Variable-length right-aligned form labels align on their right edge (exempt left edge drift);
+      // symmetrically exempt right edge drift on left-aligned variable-length labels.
+      const isRightAlignedLabelLeft =
+        edge === 'left' &&
+        atom.subKind === 'label' &&
+        atom.isRightAlignedText === true &&
+        (Math.abs(atom.rect.right - bestAnchor.anchorAtom.rect.right) <= opts.alignTolerancePx ||
+          hasAnyCompatiblePeer(
+            atom,
+            railByAtomEdge.get(`${atom.id}:right`)!,
+            atomById,
+            ancestorSets,
+            false,
+            true,
+          ));
+      const isLeftAlignedLabelRight =
+        edge === 'right' &&
+        atom.subKind === 'label' &&
+        atom.isRightAlignedText !== true &&
+        (Math.abs(atom.rect.left - bestAnchor.anchorAtom.rect.left) <= opts.alignTolerancePx ||
+          edgeDecisionMap.get(`${atom.id}:left`)?.status === 'aligned');
+      if (
+        isLeftAlignedPillRight ||
+        isCenterAlignedPillPair ||
+        isRightAlignedLabelLeft ||
+        isLeftAlignedLabelRight
+      ) {
         edgeDecisionMap.set(`${atom.id}:${edge}`, {
           edge,
           coord: round2(coord),
@@ -782,8 +853,21 @@ export function analyzeRailGrid(
             midDiff <= opts.alignTolerancePx ||
             (bottomDiff <= opts.alignTolerancePx && topDiff <= opts.alignTolerancePx);
 
+          // W3.2: Exempt cross-cell comparison when either control belongs to a vertically stacked
+          // multi-line primary table cell (e.g. Name button + ID subtitle stacked in one <td>).
+          const isSameTableCell =
+            cur.tableCellId !== undefined && cur.tableCellId === peer.tableCellId;
+          const isCrossCellStacked =
+            !isSameTableCell &&
+            (cur.tableCellId !== undefined ||
+              peer.tableCellId !== undefined ||
+              cur.inTableBodyCell === true ||
+              peer.inTableBodyCell === true) &&
+            (cur.isVerticallyStackedInCell === true || peer.isVerticallyStackedInCell === true);
+
           if (
             !isAligned &&
+            !isCrossCellStacked &&
             midDiff >= opts.nearMissMinPx &&
             midDiff <= opts.yCaptureRadiusPx &&
             bottomDiff >= opts.nearMissMinPx &&
@@ -830,24 +914,36 @@ export function analyzeRailGrid(
           }
 
           // Skip height comparison between structurally dissimilar control forms whose widths
-          // diverge sharply: e.g. a square icon toggle (`controlTag === 'icon-button'`) vs a wide
-          // control, or a compact Web chip/link (`controlTag === 'pill'`) vs a wide search button.
+          // diverge sharply: e.g. circular avatar/icon controls centered on the same midY,
+          // square icon toggles (`controlTag === 'icon-button'`) vs wide/distant controls,
+          // or a compact Web chip/link (`controlTag === 'pill'`) vs a wide search button.
           const widthRatio =
             Math.max(leftAtom.rect.width, rightAtom.rect.width) /
             Math.max(1, Math.min(leftAtom.rect.width, rightAtom.rect.width));
+          const isCircularVsNonCircularCentered =
+            Boolean(leftAtom.isCircularControl) !== Boolean(rightAtom.isCircularControl) &&
+            midDiff <= opts.alignTolerancePx;
           const isIconVsWide =
-            widthRatio >= 2.2 &&
-            ((leftAtom.controlTag === 'icon-button') !== (rightAtom.controlTag === 'icon-button'));
+            (leftAtom.controlTag === 'icon-button') !== (rightAtom.controlTag === 'icon-button') &&
+            (widthRatio >= 2.0 ||
+              (gapX > opts.maxHeightCompareGapPx && midDiff <= opts.alignTolerancePx));
           const isWebPillVsWideButton =
             widthRatio >= 2.5 &&
             ((leftAtom.controlTag === 'pill' && rightAtom.subKind === 'button') ||
               (rightAtom.controlTag === 'pill' && leftAtom.subKind === 'button'));
+          const withinHeightCompareGap =
+            gapX <= opts.maxHeightCompareGapPx ||
+            (leftAtom.subKind === rightAtom.subKind &&
+              (leftAtom.subKind === 'button'
+                ? gapX <= Math.max(opts.maxHeightCompareGapPx, 200)
+                : true));
           if (
+            !isCircularVsNonCircularCentered &&
             !isIconVsWide &&
             !isWebPillVsWideButton &&
             heightDiff >= opts.heightNearMissMinPx &&
             heightDiff <= opts.heightNearMissMaxPx &&
-            (gapX <= opts.maxHeightCompareGapPx || leftAtom.subKind === rightAtom.subKind)
+            withinHeightCompareGap
           ) {
             addFinding(
               'row-height-inconsistent',

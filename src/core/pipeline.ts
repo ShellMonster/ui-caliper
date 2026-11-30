@@ -91,6 +91,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     lang,
   });
   let totalAnalysisMs = rawAnalysis.perf.analysisTimeMs;
+  const resolvedWatermarksIsolated =
+    input.pageMeta?.watermarksIsolated ?? input.stats?.watermarksIsolated;
   let analysis: RailGridAnalysis = {
     ...rawAnalysis,
     perf: {
@@ -100,6 +102,9 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       xRailCount: rawAnalysis.perf.xRailCount,
       yRailCount: rawAnalysis.perf.yRailCount,
       analysisTimeMs: totalAnalysisMs,
+      ...(resolvedWatermarksIsolated !== undefined
+        ? { watermarksIsolated: resolvedWatermarksIsolated }
+        : {}),
     },
   };
 

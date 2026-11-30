@@ -532,24 +532,49 @@ export function measurePillOpticalInImage(
     rowSafeRight[row] = rRight;
   }
 
-  const colInkCounts = new Uint16Array(scanW);
-  const colMinY = new Int32Array(scanW).fill(-1);
-  const colMaxY = new Int32Array(scanW).fill(-1);
-  for (let row = 0; row < scanH; row++) {
-    const y = scanTop + row;
-    const rL = rowSafeLeft[row];
-    const rR = rowSafeRight[row];
-    for (let x = rL; x < rR; x++) {
-      if (rgbDist(rgbAt(img, x, y), pillBg) >= opts.inkDiffThreshold) {
-        const idx = x - scanLeft;
-        colInkCounts[idx]++;
-        if (colMinY[idx] === -1) colMinY[idx] = y;
-        colMaxY[idx] = y;
+  // Dual-pass peak-adaptive ink threshold (W1.2 / M9):
+  // Pass 1 computes the 95th percentile foreground RGB distance so faint diagonal watermark strokes
+  // (e.g. 7% black on white -> dist ~31) are rejected, while per-zone re-estimation below ensures
+  // a high-contrast dark icon never raises the threshold for adjacent low-contrast text (dist ~40).
+  const computeZoneP95Dist = (colStart: number, colEnd: number): { p95: number; count: number } => {
+    const xMin = scanLeft + Math.max(0, colStart);
+    const xMax = scanLeft + Math.min(scanW, colEnd);
+    if (xMax <= xMin) return { p95: opts.inkDiffThreshold, count: 0 };
+    const hist = new Uint32Array(443);
+    let count = 0;
+    for (let row = 0; row < scanH; row++) {
+      const y = scanTop + row;
+      const rL = Math.max(xMin, rowSafeLeft[row]);
+      const rR = Math.min(xMax, rowSafeRight[row]);
+      for (let x = rL; x < rR; x++) {
+        const dist = rgbDist(rgbAt(img, x, y), pillBg);
+        if (dist >= opts.inkDiffThreshold) {
+          hist[Math.min(442, Math.round(dist))]++;
+          count++;
+        }
       }
     }
-  }
+    if (count === 0) return { p95: opts.inkDiffThreshold, count: 0 };
+    const target = Math.max(1, Math.ceil(count * 0.95));
+    let acc = 0;
+    let p95 = opts.inkDiffThreshold;
+    for (let b = 0; b <= 442; b++) {
+      acc += hist[b];
+      if (acc >= target) {
+        p95 = b;
+        break;
+      }
+    }
+    return { p95, count };
+  };
 
-  const tightGap = Math.max(1, Math.round(1.5 * s));
+  const globalZone = computeZoneP95Dist(0, scanW);
+  if (globalZone.count === 0) return null;
+  const geomInkThreshold = Math.max(
+    opts.inkDiffThreshold,
+    Math.min(60, globalZone.p95 * 0.28),
+  );
+
   interface Run {
     start: number;
     end: number;
@@ -557,22 +582,58 @@ export function measurePillOpticalInImage(
     maxY: number;
     inkPixels: number;
   }
-  const buildRuns = (gapLimit: number): Run[] => {
-    const out: Run[] = [];
+
+  const tightGap = Math.max(1, Math.round(1.5 * s));
+  const wordGap = Math.max(2, Math.round(2.8 * s));
+
+  const extractRunsInZone = (
+    colStart: number,
+    colEnd: number,
+    threshold: number,
+  ): { tightRuns: Run[]; groups: Run[] } => {
+    const cStart = Math.max(0, colStart);
+    const cEnd = Math.min(scanW, colEnd);
+    if (cEnd <= cStart) return { tightRuns: [], groups: [] };
+    const xMin = scanLeft + cStart;
+    const xMax = scanLeft + cEnd;
+    const zoneW = cEnd - cStart;
+    const colCounts = new Uint16Array(zoneW);
+    const colMin = new Int32Array(zoneW).fill(-1);
+    const colMax = new Int32Array(zoneW).fill(-1);
+    for (let row = 0; row < scanH; row++) {
+      const y = scanTop + row;
+      const rL = Math.max(xMin, rowSafeLeft[row]);
+      const rR = Math.min(xMax, rowSafeRight[row]);
+      for (let x = rL; x < rR; x++) {
+        if (rgbDist(rgbAt(img, x, y), pillBg) >= threshold) {
+          const idx = x - xMin;
+          colCounts[idx]++;
+          if (colMin[idx] === -1) colMin[idx] = y;
+          colMax[idx] = y;
+        }
+      }
+    }
+    const tightRuns: Run[] = [];
     let start = -1;
     let lastCol = -1;
     let minY = Number.POSITIVE_INFINITY;
     let maxY = -1;
     let ink = 0;
-    for (let i = 0; i < scanW; i++) {
-      if (colInkCounts[i] > 0) {
+    for (let i = 0; i < zoneW; i++) {
+      if (colCounts[i] > 0) {
         if (start === -1) start = i;
         lastCol = i;
-        if (colMinY[i] >= 0 && colMinY[i] < minY) minY = colMinY[i];
-        if (colMaxY[i] > maxY) maxY = colMaxY[i];
-        ink += colInkCounts[i];
-      } else if (start !== -1 && i - lastCol > gapLimit) {
-        out.push({ start, end: lastCol + 1, minY, maxY, inkPixels: ink });
+        if (colMin[i] >= 0 && colMin[i] < minY) minY = colMin[i];
+        if (colMax[i] > maxY) maxY = colMax[i];
+        ink += colCounts[i];
+      } else if (start !== -1 && i - lastCol > tightGap) {
+        tightRuns.push({
+          start: cStart + start,
+          end: cStart + lastCol + 1,
+          minY,
+          maxY,
+          inkPixels: ink,
+        });
         start = -1;
         minY = Number.POSITIVE_INFINITY;
         maxY = -1;
@@ -580,27 +641,32 @@ export function measurePillOpticalInImage(
       }
     }
     if (start !== -1) {
-      out.push({ start, end: lastCol + 1, minY, maxY, inkPixels: ink });
+      tightRuns.push({
+        start: cStart + start,
+        end: cStart + lastCol + 1,
+        minY,
+        maxY,
+        inkPixels: ink,
+      });
     }
-    return out;
+    const groups: Run[] = [];
+    for (const r of tightRuns) {
+      const prev = groups[groups.length - 1];
+      if (prev && r.start - prev.end <= wordGap) {
+        prev.end = r.end;
+        prev.minY = Math.min(prev.minY, r.minY);
+        prev.maxY = Math.max(prev.maxY, r.maxY);
+        prev.inkPixels += r.inkPixels;
+      } else {
+        groups.push({ ...r });
+      }
+    }
+    return { tightRuns, groups };
   };
 
-  const tightRuns = buildRuns(tightGap);
+  // Pass 2 builds column ink projection with peak-adaptive threshold
+  const { tightRuns, groups } = extractRunsInZone(0, scanW, geomInkThreshold);
   if (tightRuns.length === 0) return null;
-
-  const wordGap = Math.max(2, Math.round(2.8 * s));
-  const groups: Run[] = [];
-  for (const r of tightRuns) {
-    const prev = groups[groups.length - 1];
-    if (prev && r.start - prev.end <= wordGap) {
-      prev.end = r.end;
-      prev.minY = Math.min(prev.minY, r.minY);
-      prev.maxY = Math.max(prev.maxY, r.maxY);
-      prev.inkPixels += r.inkPixels;
-    } else {
-      groups.push({ ...r });
-    }
-  }
 
   const isLikelyIconRun = (run: Run, peerRuns: readonly Run[]): boolean => {
     const rw = run.end - run.start;
@@ -632,6 +698,7 @@ export function measurePillOpticalInImage(
   let textRuns = groups;
   let detectedIconRun: Run | null = null;
   let iconPosition: 'left' | 'right' | undefined;
+  let textGeomThreshold = geomInkThreshold;
   const allowLeadingIconSplit = atom.hasLeadingIcon !== false;
   const allowTrailingIconSplit = atom.hasTrailingIcon !== false;
 
@@ -675,7 +742,112 @@ export function measurePillOpticalInImage(
     }
   }
 
-  const measureVerticalBounds = (xLeftPx: number, xRightPx: number, collectContrast = false) => {
+  // M9: Per-zone adaptive ink threshold for mixed-contrast controls (e.g. dark icon dist~400 + low-contrast text dist~40).
+  // 1) If global high threshold erased the low-contrast text completely leaving only a compact icon run,
+  //    probe the remaining horizontal text band with its own local p95Dist.
+  // 2) If an icon was already separated from text, re-estimate textGeomThreshold strictly outside the icon band
+  //    so high-contrast icon pixels never raise the threshold for adjacent lower-contrast text.
+  const isCompactIconCandidate = (run: Run): boolean => {
+    const rw = run.end - run.start;
+    const rh = Math.max(1, run.maxY - run.minY + 1);
+    const aspect = rw / rh;
+    return rw <= pillH * 1.15 && aspect >= 0.45 && aspect <= 1.8;
+  };
+  const tryRecoverLowContrastTextZone = (zoneStart: number, zoneEnd: number): {
+    runs: Run[];
+    threshold: number;
+  } | null => {
+    if (zoneEnd - zoneStart < Math.round(4 * s)) return null;
+    const zStats = computeZoneP95Dist(zoneStart, zoneEnd);
+    if (zStats.count < Math.round(6 * s * s)) return null;
+    const zThresh = Math.max(opts.inkDiffThreshold, Math.min(60, zStats.p95 * 0.28));
+    if (zThresh >= geomInkThreshold - 1) return null;
+    const zExtracted = extractRunsInZone(zoneStart, zoneEnd, zThresh);
+    if (zExtracted.groups.length === 0) return null;
+    const zMinY = Math.min(...zExtracted.groups.map((r) => r.minY));
+    const zMaxY = Math.max(...zExtracted.groups.map((r) => r.maxY));
+    const zInkH = zMaxY - zMinY + 1;
+    const zInkW = zExtracted.groups[zExtracted.groups.length - 1].end - zExtracted.groups[0].start;
+    const zTotalInk = zExtracted.groups.reduce((sum, r) => sum + r.inkPixels, 0);
+    // Reject sparse edge-to-edge full-height watermark noise spanning top-to-bottom of the scan band
+    const zTopMargin = zMinY - scanTop;
+    const zBotMargin = scanTop + scanH - 1 - zMaxY;
+    if (zTopMargin <= Math.ceil(1.5 * s) && zBotMargin <= Math.ceil(1.5 * s) && zInkH >= scanH - Math.ceil(3 * s)) {
+      return null;
+    }
+    if (
+      zInkH / pillH < 0.16 ||
+      zInkH / pillH > 0.92 ||
+      zInkW < Math.round(4 * s) ||
+      zTotalInk < Math.round(6 * s * s)
+    ) {
+      return null;
+    }
+    return { runs: zExtracted.groups, threshold: zThresh };
+  };
+
+  if (geomInkThreshold > opts.inkDiffThreshold + 1) {
+    if (!detectedIconRun && groups.length === 1 && isCompactIconCandidate(groups[0])) {
+      const onlyRun = groups[0];
+      if (allowLeadingIconSplit && onlyRun.end <= scanW * 0.45) {
+        const recovered = tryRecoverLowContrastTextZone(onlyRun.end + tightGap, scanW);
+        if (recovered) {
+          detectedIconRun = onlyRun;
+          iconPosition = 'left';
+          textRuns = recovered.runs;
+          textGeomThreshold = recovered.threshold;
+        }
+      } else if (allowTrailingIconSplit && onlyRun.start >= scanW * 0.55) {
+        const recovered = tryRecoverLowContrastTextZone(0, onlyRun.start - tightGap);
+        if (recovered) {
+          detectedIconRun = onlyRun;
+          iconPosition = 'right';
+          textRuns = recovered.runs;
+          textGeomThreshold = recovered.threshold;
+        }
+      }
+    } else if (
+      groups.length === 2 &&
+      allowLeadingIconSplit &&
+      allowTrailingIconSplit &&
+      isCompactIconCandidate(groups[0]) &&
+      isCompactIconCandidate(groups[1]) &&
+      groups[0].end <= scanW * 0.4 &&
+      groups[1].start >= scanW * 0.6
+    ) {
+      const recovered = tryRecoverLowContrastTextZone(
+        groups[0].end + tightGap,
+        groups[1].start - tightGap,
+      );
+      if (recovered) {
+        detectedIconRun = groups[0];
+        iconPosition = 'left';
+        textRuns = recovered.runs;
+        textGeomThreshold = recovered.threshold;
+      }
+    } else if (detectedIconRun && iconPosition) {
+      const zoneStart = iconPosition === 'left' ? detectedIconRun.end + tightGap : 0;
+      const zoneEnd = iconPosition === 'right' ? detectedIconRun.start - tightGap : scanW;
+      const zStats = computeZoneP95Dist(zoneStart, zoneEnd);
+      if (zStats.count >= Math.round(6 * s * s)) {
+        const zThresh = Math.max(opts.inkDiffThreshold, Math.min(60, zStats.p95 * 0.28));
+        if (zThresh < geomInkThreshold - 1) {
+          const refined = extractRunsInZone(zoneStart, zoneEnd, zThresh);
+          if (refined.groups.length > 0) {
+            textRuns = refined.groups;
+            textGeomThreshold = zThresh;
+          }
+        }
+      }
+    }
+  }
+
+  const measureVerticalBounds = (
+    xLeftPx: number,
+    xRightPx: number,
+    collectContrast = false,
+    inkThreshold = geomInkThreshold,
+  ) => {
     const minRowInkPixels = Math.max(1, Math.round(s));
     let topPx = -1;
     let botPx = -1;
@@ -696,7 +868,7 @@ export function measurePillOpticalInImage(
       for (let x = xStart; x < xEnd; x++) {
         const pxRgb = rgbAt(img, x, y);
         const dist = rgbDist(pxRgb, pillBg);
-        if (dist >= opts.inkDiffThreshold) {
+        if (dist >= inkThreshold) {
           rowCount++;
           if (rowFirstX === -1) rowFirstX = x;
           rowLastX = x;
@@ -782,7 +954,7 @@ export function measurePillOpticalInImage(
 
   const inkLeftPx = scanLeft + textRuns[0].start;
   const inkRightPx = scanLeft + textRuns[textRuns.length - 1].end;
-  const textV = measureVerticalBounds(inkLeftPx, inkRightPx, true);
+  const textV = measureVerticalBounds(inkLeftPx, inkRightPx, true, textGeomThreshold);
   if (textV.topPx === -1 || textV.botPx <= textV.topPx) return null;
 
   const inkH = textV.botPx - textV.topPx;
@@ -1335,12 +1507,18 @@ export function analyzePillOpticalAlignment(
   }
 
   // -------------------------------------------------------------------------
-  // Rule 5b: `icon-text-gap-drift` (same region + subKind elements with icons)
+  // Rule 5b: `icon-text-gap-drift` (same region + subKind + iconPosition elements with icons)
+  // Exempt right-docked suffix icons inside fields or left-aligned controls (elastic whitespace,
+  // not a fixed icon-to-text gap) and cross-platform widely detached trailing icons.
   // -------------------------------------------------------------------------
   const iconGroups = new Map<string, PillOpticalMeasurement[]>();
   for (const m of measurements) {
     if (m.metrics.iconTextGap === undefined) continue;
-    const key = `${m.atom.regionId}|${m.atom.subKind ?? m.atom.kind}`;
+    if (m.metrics.iconPosition === 'right') {
+      if (m.atom.subKind === 'field' || m.atom.isLeftAlignedContent === true) continue;
+      if (m.metrics.iconTextGap > Math.max(24, m.metrics.pillRect.height * 0.85)) continue;
+    }
+    const key = `${m.atom.regionId}|${m.atom.subKind ?? m.atom.kind}|${m.metrics.iconPosition ?? 'left'}`;
     const list = iconGroups.get(key) ?? [];
     list.push(m);
     iconGroups.set(key, list);

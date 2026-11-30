@@ -62,6 +62,8 @@ export interface ScanTargetOptions {
   /** Measure optical vertical text spacing inside pills/chips/buttons via rendered pixels. Default: true */
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
+  /** Temporarily isolate fullscreen `pointer-events: none` tiled watermark overlays during optical screenshot capture via non-mutating `<style>` injection. Default: true */
+  readonly isolateWatermarks?: boolean;
   /** Automatically discover and safely expand visible dropdowns, menus, and inactive tabs as isolated layers. Default: false */
   readonly exploreLayers?: boolean;
   /** Hard cap on explored/interactive layers per page (1..20). Default: 6 */
@@ -273,13 +275,403 @@ function attachCropPathsToAnalysis(
   return { ...analysis, findings: enrichedFindings };
 }
 
+let nextWatermarkShieldSeq = 0;
+
+/**
+ * Strictly self-contained browser helper (W1.2 / H5 / H6 / H7):
+ * Detects fullscreen `pointer-events: none` tiled/rotated watermark overlays without mutating
+ * any attribute or inline style on watermark DOM nodes (defeating anti-tamper `MutationObserver`s),
+ * injects a structural-path `<style data-lrp-wm-shield="<shieldId>">` into `<head>` (and matching
+ * open shadowRoots), and registers every injected `<style>` node reference under
+ * `window.__lrpWmShields[args.shieldId]` for exact O(k) cleanup without a secondary DOM scan.
+ */
+function isolateWatermarkOverlaysInBrowser(args: {
+  readonly shieldId: string;
+}): { readonly isolatedCount: number } {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  if (vw < 100 || vh < 100) return { isolatedCount: 0 };
+
+  const SKIP_TAGS = new Set([
+    'HTML',
+    'HEAD',
+    'BODY',
+    'STYLE',
+    'SCRIPT',
+    'LINK',
+    'META',
+    'NOSCRIPT',
+    'TEMPLATE',
+    'TITLE',
+  ]);
+
+  // Leaf/SVG-internal/table-text tags that never host fullscreen watermark overlays or shadow roots
+  // (custom elements always contain '-' so they are never in this set).
+  const SKIP_LEAF_STYLE_TAGS = new Set([
+    'PATH',
+    'G',
+    'CIRCLE',
+    'ELLIPSE',
+    'RECT',
+    'LINE',
+    'POLYLINE',
+    'POLYGON',
+    'DEFS',
+    'CLIPPATH',
+    'MASK',
+    'USE',
+    'SYMBOL',
+    'LINEARGRADIENT',
+    'RADIALGRADIENT',
+    'STOP',
+    'TEXT',
+    'TSPAN',
+    'OPTION',
+    'OPTGROUP',
+    'COL',
+    'COLGROUP',
+    'BR',
+    'HR',
+    'WBR',
+    'INPUT',
+    'BUTTON',
+    'A',
+    'IMG',
+    'LABEL',
+    'TH',
+    'TD',
+    'TR',
+    'THEAD',
+    'TBODY',
+    'TFOOT',
+    'P',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'H5',
+    'H6',
+    'LI',
+    'UL',
+    'OL',
+    'CODE',
+    'PRE',
+    'B',
+    'I',
+    'EM',
+    'STRONG',
+    'SMALL',
+    'TEXTAREA',
+    'SELECT',
+  ]);
+
+  const WM_SEMANTIC_RE = /(watermark|water[-_]?mark|\bwm[-_]|anti[-_]?leak|水印)/i;
+
+  const isTransparentBg = (bg: string): boolean => {
+    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
+    const m = bg.match(
+      /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i,
+    );
+    if (!m) return false;
+    if (m[1] === undefined) return false;
+    const a = m[1].endsWith('%') ? Number.parseFloat(m[1]) / 100 : Number.parseFloat(m[1]);
+    return Number.isFinite(a) && a < 0.01;
+  };
+
+  const hasRotation = (tf: string): boolean => {
+    if (!tf || tf === 'none' || !tf.startsWith('matrix(')) return false;
+    const nums = tf
+      .slice(7, -1)
+      .split(',')
+      .map((v) => Number.parseFloat(v.trim()));
+    return (
+      nums.length === 6 &&
+      nums.every((n) => Number.isFinite(n)) &&
+      (Math.abs(nums[1]) > 1e-3 || Math.abs(nums[2]) > 1e-3)
+    );
+  };
+
+  const hasWatermarkSemanticClue = (el: Element): boolean => {
+    const checkEl = (node: Element | null): boolean => {
+      if (!node) return false;
+      const cls =
+        typeof (node as HTMLElement).className === 'string'
+          ? (node as HTMLElement).className
+          : node.getAttribute('class') ?? '';
+      const id = node.id ?? '';
+      const aria = node.getAttribute('aria-label') ?? '';
+      if (WM_SEMANTIC_RE.test(`${id} ${cls} ${aria}`)) return true;
+      const attrs = node.attributes;
+      for (let ai = 0; ai < attrs.length; ai++) {
+        const a = attrs[ai];
+        if (a.name.startsWith('data-') && WM_SEMANTIC_RE.test(`${a.name} ${a.value}`)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    return checkEl(el) || checkEl(el.parentElement);
+  };
+
+  const buildStructuralPath = (el: Element, root: Document | ShadowRoot): string => {
+    const parts: string[] = [];
+    let cur: Element | null = el;
+    while (cur && cur !== document.documentElement) {
+      const tag = cur.tagName.toLowerCase();
+      const parent: Element | null = cur.parentElement;
+      if (!parent) {
+        if (cur.parentNode === root && root instanceof ShadowRoot) {
+          const sibs = Array.from(root.children);
+          const idx = sibs.indexOf(cur) + 1;
+          parts.unshift(`:host > ${tag}:nth-child(${idx})`);
+        } else {
+          parts.unshift(tag);
+        }
+        break;
+      }
+      const sibs = Array.from(parent.children);
+      const idx = sibs.indexOf(cur) + 1;
+      parts.unshift(`${tag}:nth-child(${idx})`);
+      cur = parent;
+    }
+    if (root === document && parts.length > 0 && parts[0] !== 'html') {
+      parts.unshift('html');
+    }
+    return parts.join(' > ');
+  };
+
+  const selectorsByRoot = new Map<Document | ShadowRoot, string[]>();
+  const matchedSet = new Set<Element>();
+  let totalScanned = 0;
+  const MAX_SCAN = 30000;
+
+  const scanRoot = (root: Document | ShadowRoot) => {
+    const all = root.querySelectorAll('*');
+    for (let i = 0; i < all.length && totalScanned < MAX_SCAN; i++) {
+      const el = all[i];
+      const upperTag = el.tagName.toUpperCase();
+      if (SKIP_TAGS.has(upperTag)) continue;
+      if (el.hasAttribute('data-spatial-redline-layer')) continue;
+
+      if (el instanceof HTMLElement && el.shadowRoot) {
+        scanRoot(el.shadowRoot);
+      }
+
+      if (SKIP_LEAF_STYLE_TAGS.has(upperTag)) continue;
+      totalScanned++;
+
+      const style = window.getComputedStyle(el);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number.parseFloat(style.opacity) < 0.005
+      ) {
+        continue;
+      }
+      // 1. Must be non-interactive pointer-events: none
+      if (style.pointerEvents !== 'none') continue;
+      // 2. Must be positioned overlay in foreground stacking (never negative z-index page background)
+      if (style.position !== 'fixed' && style.position !== 'absolute') continue;
+      const zVal = Number.parseInt(style.zIndex, 10);
+      if (Number.isFinite(zVal) && zVal < 0) continue;
+      const isForeground =
+        (Number.isFinite(zVal) && zVal >= 1) ||
+        ((style.zIndex === 'auto' || zVal === 0) &&
+          (style.position === 'fixed' || el.previousElementSibling !== null));
+      if (!isForeground) continue;
+
+      // 3. Must cover at least 50% width AND 50% height of viewport
+      const rect = el.getBoundingClientRect();
+      if (rect.width < vw * 0.5 || rect.height < vh * 0.5) continue;
+
+      // 4. Transparent background (alpha === 0; excludes modal scrims & opaque page backdrops)
+      //    and zero interactive/semantic content descendants
+      if (!isTransparentBg(style.backgroundColor)) continue;
+      if (
+        el.querySelector(
+          'a, button, input, select, textarea, table, h1, h2, h3, [role="button"], [role="dialog"]',
+        ) !== null
+      ) {
+        continue;
+      }
+
+      // 5. Watermark carrier signature (H6):
+      //    (a) tiled CSS backgroundImage (e.g. AntD <Watermark> data-URL repeat div),
+      //    (b) <svg> with <pattern> OR >= 6 repeated low-opacity/rotated <text> watermark nodes,
+      //    (c) <canvas> with explicit watermark semantic clue (never hides arbitrary chart/guide canvas!),
+      //    or (d) >= 12 low-opacity rotated repeated DOM nodes.
+      const bgRepTokens = (style.backgroundRepeat || '').split(/[\s,]+/);
+      const isTiledBg =
+        Boolean(style.backgroundImage) &&
+        style.backgroundImage !== 'none' &&
+        bgRepTokens.some((tok) => tok === 'repeat' || tok === 'repeat-x' || tok === 'repeat-y');
+
+      let isWatermarkSvg = false;
+      if (!isTiledBg && upperTag === 'SVG') {
+        if (el.querySelector('pattern') !== null) {
+          isWatermarkSvg = true;
+        } else {
+          const svgTexts = el.querySelectorAll('text');
+          if (svgTexts.length >= 6) {
+            const svgOp = Number.parseFloat(style.opacity);
+            const baseOp = Number.isFinite(svgOp) ? svgOp : 1;
+            const textCounts = new Map<string, number>();
+            let wmTextCount = 0;
+            const cap = Math.min(svgTexts.length, 60);
+            for (let ti = 0; ti < cap; ti++) {
+              const tNode = svgTexts[ti];
+              const ts = window.getComputedStyle(tNode);
+              const tOp = Number.parseFloat(ts.opacity);
+              const fillOp = Number.parseFloat(ts.fillOpacity);
+              const effOp =
+                baseOp *
+                (Number.isFinite(tOp) ? tOp : 1) *
+                (Number.isFinite(fillOp) ? fillOp : 1);
+              const attrTf = tNode.getAttribute('transform') ?? '';
+              const isRotated = hasRotation(ts.transform) || /rotate\s*\(/i.test(attrTf);
+              if (effOp <= 0.35 || isRotated) {
+                wmTextCount++;
+                const txt = (tNode.textContent ?? '').replace(/\s+/g, ' ').trim();
+                if (txt) {
+                  textCounts.set(txt, (textCounts.get(txt) ?? 0) + 1);
+                }
+              }
+            }
+            let maxRepeat = 0;
+            for (const c of textCounts.values()) {
+              if (c > maxRepeat) maxRepeat = c;
+            }
+            if (wmTextCount >= 6 && maxRepeat >= 4) {
+              isWatermarkSvg = true;
+            }
+          }
+        }
+      }
+
+      const isWatermarkCanvas =
+        !isTiledBg &&
+        upperTag === 'CANVAS' &&
+        Number.isFinite(zVal) &&
+        zVal >= 10 &&
+        hasWatermarkSemanticClue(el);
+
+      let isRotatedTextGrid = false;
+      if (
+        !isTiledBg &&
+        !isWatermarkSvg &&
+        !isWatermarkCanvas &&
+        upperTag !== 'SVG' &&
+        el.childElementCount >= 4
+      ) {
+        const containerOp = Number.parseFloat(style.opacity);
+        const candidates = el.querySelectorAll('*');
+        let rotatedLowOpCount = 0;
+        const textCounts = new Map<string, number>();
+        const limit = Math.min(candidates.length, 60);
+        for (let ci = 0; ci < limit; ci++) {
+          const ch = candidates[ci];
+          if (ch.namespaceURI === 'http://www.w3.org/2000/svg') continue;
+          if (ch.childElementCount > 0) continue;
+          const txt = (ch.textContent ?? '').replace(/\s+/g, ' ').trim();
+          if (!txt) continue;
+          const cs = window.getComputedStyle(ch);
+          const chOp = Number.parseFloat(cs.opacity);
+          const effOp =
+            (Number.isFinite(containerOp) ? containerOp : 1) *
+            (Number.isFinite(chOp) ? chOp : 1);
+          if (cs.pointerEvents === 'none' && effOp <= 0.3 && hasRotation(cs.transform)) {
+            rotatedLowOpCount++;
+            const nextCnt = (textCounts.get(txt) ?? 0) + 1;
+            textCounts.set(txt, nextCnt);
+            if (rotatedLowOpCount >= 12 && nextCnt >= 4) {
+              isRotatedTextGrid = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!isTiledBg && !isWatermarkSvg && !isWatermarkCanvas && !isRotatedTextGrid) continue;
+      if (matchedSet.has(el)) continue;
+
+      const selector = buildStructuralPath(el, root);
+      if (!selector) continue;
+      matchedSet.add(el);
+      const list = selectorsByRoot.get(root) ?? [];
+      list.push(selector);
+      selectorsByRoot.set(root, list);
+    }
+  };
+
+  scanRoot(document);
+
+  const injectedStyles: HTMLStyleElement[] = [];
+  const win = window as unknown as {
+    __lrpWmShields?: Record<string, HTMLStyleElement[]>;
+  };
+  let isolatedCount = 0;
+  try {
+    for (const [root, selectors] of selectorsByRoot) {
+      if (selectors.length === 0) continue;
+      if (!win.__lrpWmShields) win.__lrpWmShields = {};
+      if (!win.__lrpWmShields[args.shieldId]) {
+        win.__lrpWmShields[args.shieldId] = injectedStyles;
+      }
+      const styleEl = document.createElement('style');
+      styleEl.setAttribute('data-lrp-wm-shield', args.shieldId);
+      styleEl.textContent = `${selectors.join(',\n')} {\n  opacity: 0 !important;\n  visibility: hidden !important;\n  background-image: none !important;\n}`;
+      if (root === document) {
+        (document.head ?? document.documentElement).appendChild(styleEl);
+      } else {
+        root.appendChild(styleEl);
+      }
+      injectedStyles.push(styleEl);
+      isolatedCount += selectors.length;
+    }
+  } catch (err) {
+    for (const styleEl of injectedStyles) {
+      if (styleEl && styleEl.parentNode) {
+        styleEl.remove();
+      }
+    }
+    if (win.__lrpWmShields) {
+      delete win.__lrpWmShields[args.shieldId];
+    }
+    throw err;
+  }
+
+  return { isolatedCount };
+}
+
+/**
+ * Strictly self-contained browser helper (W1.2 / H5 / H7):
+ * Removes ONLY the exact `<style>` node references registered for `args.shieldId`
+ * (zero DOM tree rescan, handles arbitrarily deep shadowRoots past 5000 nodes,
+ * and never deletes any pre-existing page `<style>` elements).
+ */
+function restoreWatermarkOverlaysInBrowser(args: { readonly shieldId: string }): void {
+  const win = window as unknown as {
+    __lrpWmShields?: Record<string, HTMLStyleElement[]>;
+  };
+  const styles = win.__lrpWmShields?.[args.shieldId];
+  if (Array.isArray(styles)) {
+    for (const styleEl of styles) {
+      if (styleEl && styleEl.parentNode) {
+        styleEl.remove();
+      }
+    }
+    delete win.__lrpWmShields![args.shieldId];
+  }
+}
+
 async function captureDecodedForOpticalIfNeeded(
   page: Page,
   atoms: readonly VisualAtom[],
   viewportWidth: number,
   checkPillOptical: boolean,
-): Promise<{ decodedScreenshot?: PixelImage; scaleFactor: number }> {
-  if (!checkPillOptical) return { scaleFactor: 1 };
+  isolateWatermarks = true,
+): Promise<{ decodedScreenshot?: PixelImage; scaleFactor: number; watermarksIsolated: number }> {
+  if (!checkPillOptical) return { scaleFactor: 1, watermarksIsolated: 0 };
   const hasCandidates = atoms.some(
     (a) =>
       a.isPillCandidate ||
@@ -290,12 +682,34 @@ async function captureDecodedForOpticalIfNeeded(
           a.subKind === 'segmented' ||
           a.subKind === 'field')),
   );
-  if (!hasCandidates) return { scaleFactor: 1 };
+  if (!hasCandidates) return { scaleFactor: 1, watermarksIsolated: 0 };
 
-  const rawPng = await page.screenshot({ type: 'png' });
-  const decodedScreenshot = decodePng(rawPng);
-  const scaleFactor = viewportWidth > 0 ? decodedScreenshot.width / viewportWidth : 1;
-  return { decodedScreenshot, scaleFactor };
+  const shieldId = `lrp-wm-${++nextWatermarkShieldSeq}-${Date.now()}`;
+  let watermarksIsolated = 0;
+  let attemptedIsolation = false;
+  try {
+    if (isolateWatermarks) {
+      attemptedIsolation = true;
+      const res = await page
+        .evaluate(isolateWatermarkOverlaysInBrowser, { shieldId })
+        .catch(() => ({ isolatedCount: 0 }));
+      watermarksIsolated = res.isolatedCount;
+      if (watermarksIsolated > 0) {
+        await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
+      }
+    }
+    const rawPng = await page.screenshot({ type: 'png' });
+    const decodedScreenshot = decodePng(rawPng);
+    const scaleFactor = viewportWidth > 0 ? decodedScreenshot.width / viewportWidth : 1;
+    return { decodedScreenshot, scaleFactor, watermarksIsolated };
+  } finally {
+    if (attemptedIsolation) {
+      await page.evaluate(restoreWatermarkOverlaysInBrowser, { shieldId }).catch(() => {});
+      if (watermarksIsolated > 0) {
+        await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
+      }
+    }
+  }
 }
 
 export async function analyzeOpenPage(
@@ -306,6 +720,7 @@ export async function analyzeOpenPage(
     analyzerOptions?: AnalyzerOptions;
     checkPillOptical?: boolean;
     pillOpticalOptions?: PillOpticalOptions;
+    isolateWatermarks?: boolean;
     screenshotPath?: string;
     cropsDir?: string;
     cropFilePrefix?: string;
@@ -314,24 +729,36 @@ export async function analyzeOpenPage(
   } = {},
 ): Promise<PageScanResult> {
   validateViewport(viewport);
+  if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
+    throw new TypeError(
+      `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
+    );
+  }
 
   const extracted = await page.evaluate(extractVisualAtomsInBrowser, options.extractOptions ?? {});
   const checkPillOptical = options.checkPillOptical ?? true;
-  const { decodedScreenshot, scaleFactor } = await captureDecodedForOpticalIfNeeded(
-    page,
-    extracted.atoms,
-    extracted.viewport.width,
-    checkPillOptical,
-  );
+  const isolateWatermarks = options.isolateWatermarks ?? true;
+  const { decodedScreenshot, scaleFactor, watermarksIsolated } =
+    await captureDecodedForOpticalIfNeeded(
+      page,
+      extracted.atoms,
+      extracted.viewport.width,
+      checkPillOptical,
+      isolateWatermarks,
+    );
+  const pageMeta =
+    watermarksIsolated > 0
+      ? { ...extracted.pageMeta, watermarksIsolated }
+      : extracted.pageMeta;
   let analysis = analyzeAtomsAndOptical({
     atoms: extracted.atoms,
     viewport: extracted.viewport,
     platform: 'web',
     unit: 'px',
     scaleFactor,
-    pageMeta: extracted.pageMeta,
+    pageMeta,
     lang: options.analyzerOptions?.lang,
-    stats: extracted.stats,
+    stats: { ...extracted.stats, watermarksIsolated },
     decodedScreenshot,
     analyzerOptions: options.analyzerOptions,
     checkPillOptical,
@@ -743,13 +1170,194 @@ function discoverSafeLayerTriggersInBrowser(args: {
       }
     }
 
+    // W1.1 / H1: Climb from borderless inner trigger (e.g. `<input role="combobox">`) to its visual shell,
+    // aligned with `dom-extractor.ts`: requires 1 <= visibleInputs <= 4, borderless inputs, same visual row,
+    // no block content or wide action buttons, and no 520px cap on single-input form selects.
+    const resolveVisualTriggerRect = (trigEl: HTMLElement): DOMRect => {
+      const r = trigEl.getBoundingClientRect();
+      const st = window.getComputedStyle(trigEl);
+      const isTransparent = (bg: string): boolean => {
+        if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
+        const m = bg.match(
+          /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i,
+        );
+        if (!m || m[1] === undefined) return false;
+        const a = m[1].endsWith('%') ? Number.parseFloat(m[1]) / 100 : Number.parseFloat(m[1]);
+        return Number.isFinite(a) && a < 0.02;
+      };
+      const hasBorder =
+        (Number.parseFloat(st.borderTopWidth) || 0) >= 0.5 &&
+        (Number.parseFloat(st.borderBottomWidth) || 0) >= 0.5 &&
+        st.borderTopStyle !== 'none' &&
+        st.borderBottomStyle !== 'none';
+      const hasBg = !isTransparent(st.backgroundColor);
+      if (
+        hasBorder ||
+        hasBg ||
+        (trigEl.tagName !== 'INPUT' && trigEl.getAttribute('role') !== 'combobox')
+      ) {
+        return r;
+      }
+      let anc = trigEl.parentElement;
+      let depth = 0;
+      while (anc && anc !== document.body && anc !== document.documentElement && depth < 3) {
+        depth++;
+        const tag = anc.tagName;
+        if (
+          tag === 'FORM' ||
+          tag === 'SECTION' ||
+          tag === 'MAIN' ||
+          tag === 'ARTICLE' ||
+          tag === 'TD' ||
+          tag === 'TH' ||
+          tag === 'NAV' ||
+          tag === 'HEADER' ||
+          tag === 'ASIDE' ||
+          tag === 'FOOTER' ||
+          tag === 'TABLE'
+        ) {
+          break;
+        }
+        const ps = window.getComputedStyle(anc);
+        const pr = anc.getBoundingClientRect();
+        const ancHasBorder =
+          ((Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 && ps.borderTopStyle !== 'none') ||
+          ((Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 && ps.borderBottomStyle !== 'none');
+        const ancHasFourBorders =
+          (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 &&
+          ps.borderTopStyle !== 'none' &&
+          (Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 &&
+          ps.borderBottomStyle !== 'none' &&
+          (Number.parseFloat(ps.borderLeftWidth) || 0) >= 0.5 &&
+          ps.borderLeftStyle !== 'none' &&
+          (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 &&
+          ps.borderRightStyle !== 'none';
+        const ancHasBg = !isTransparent(ps.backgroundColor);
+        const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
+        if (
+          (ancHasBorder || ancHasBg || ancHasShadow) &&
+          pr.height >= 24 &&
+          pr.height <= 56 &&
+          pr.width >= r.width &&
+          r.left >= pr.left - 2 &&
+          r.right <= pr.right + 2 &&
+          r.top >= pr.top - 2 &&
+          r.bottom <= pr.bottom + 2
+        ) {
+          const hasBlockContent = Boolean(
+            anc.querySelector('table, h1, h2, h3, nav, ul, ol, label, p, fieldset'),
+          );
+          const nestedActionControls = Array.from(
+            anc.querySelectorAll<HTMLElement>('button, a, [role="button"], [role="tab"]'),
+          );
+          const hasWideButton = nestedActionControls.some((b) => {
+            if (b === trigEl || b.hidden || b.getAttribute('aria-hidden') === 'true') return false;
+            const bs = window.getComputedStyle(b);
+            if (bs.display === 'none' || bs.visibility === 'hidden') return false;
+            return b.getBoundingClientRect().width > 32;
+          });
+          const visibleInputs = Array.from(
+            anc.querySelectorAll<HTMLInputElement>('input:not([type="hidden"])'),
+          ).filter((inp) => {
+            if (inp.hidden || inp.getAttribute('aria-hidden') === 'true') return false;
+            const is = window.getComputedStyle(inp);
+            return is.display !== 'none' && is.visibility !== 'hidden';
+          });
+          let hasExternalLabelText = false;
+          if (!hasBlockContent && !hasWideButton && visibleInputs.length === 1) {
+            const desc = anc.querySelectorAll<HTMLElement>('*');
+            const cap = Math.min(desc.length, 32);
+            for (let di = 0; di < cap; di++) {
+              const node = desc[di];
+              if (
+                node === trigEl ||
+                node.contains(trigEl) ||
+                trigEl.contains(node) ||
+                node.hidden ||
+                node.getAttribute('aria-hidden') === 'true'
+              ) {
+                continue;
+              }
+              let directText = '';
+              for (const cn of Array.from(node.childNodes)) {
+                if (cn.nodeType === Node.TEXT_NODE && cn.textContent) {
+                  directText += cn.textContent;
+                }
+              }
+              const trimmed = directText.replace(/\s+/g, ' ').trim();
+              if (trimmed.length < 2 || !/[A-Za-z0-9\u4e00-\u9fff]/.test(trimmed)) continue;
+              const ns = window.getComputedStyle(node);
+              if (ns.display === 'none' || ns.visibility === 'hidden') continue;
+              const nr = node.getBoundingClientRect();
+              if (nr.width < 1 || nr.height < 1) continue;
+              const separatedH =
+                (nr.right <= r.left - 4 || nr.left >= r.right + 4) && nr.width >= 24;
+              const separatedV = nr.bottom <= r.top - 2 || nr.top >= r.bottom + 2;
+              if (separatedH || separatedV) {
+                hasExternalLabelText = true;
+                break;
+              }
+            }
+          }
+          if (
+            !hasBlockContent &&
+            !hasWideButton &&
+            !hasExternalLabelText &&
+            visibleInputs.length >= 1 &&
+            visibleInputs.length <= 4
+          ) {
+            let minInpTop = Number.POSITIVE_INFINITY;
+            let maxInpTop = Number.NEGATIVE_INFINITY;
+            let sumInputWidths = 0;
+            let allInputsBorderless = true;
+            for (const inp of visibleInputs) {
+              const is = window.getComputedStyle(inp);
+              const ir = inp.getBoundingClientRect();
+              const hasFourBorders =
+                (Number.parseFloat(is.borderTopWidth) || 0) >= 0.5 &&
+                is.borderTopStyle !== 'none' &&
+                (Number.parseFloat(is.borderBottomWidth) || 0) >= 0.5 &&
+                is.borderBottomStyle !== 'none' &&
+                (Number.parseFloat(is.borderLeftWidth) || 0) >= 0.5 &&
+                is.borderLeftStyle !== 'none' &&
+                (Number.parseFloat(is.borderRightWidth) || 0) >= 0.5 &&
+                is.borderRightStyle !== 'none';
+              if (hasFourBorders) {
+                allInputsBorderless = false;
+                break;
+              }
+              if (ir.top < minInpTop) minInpTop = ir.top;
+              if (ir.top > maxInpTop) maxInpTop = ir.top;
+              sumInputWidths += ir.width;
+            }
+            if (allInputsBorderless) {
+              if (visibleInputs.length === 1) {
+                const singleWidthOk =
+                  pr.width <= Math.max(r.width * 2.5, r.width + 160) ||
+                  (r.width < 40 && ancHasFourBorders && pr.width <= Math.min(window.innerWidth * 0.9, 960));
+                if (singleWidthOk) return pr;
+              } else if (
+                pr.width <= 520 &&
+                maxInpTop - minInpTop <= 6 &&
+                pr.width <= Math.max(sumInputWidths * 1.8, sumInputWidths + 160)
+              ) {
+                return pr;
+              }
+            }
+          }
+        }
+        anc = anc.parentElement;
+      }
+      return r;
+    };
+
     out.push({
       clickSelector: `[data-lrp-trigger-uid="${uid}"]`,
       displaySelector,
       visitKey,
       label,
       kind,
-      triggerRect: toBox(el.getBoundingClientRect()),
+      triggerRect: toBox(resolveVisualTriggerRect(el)),
       origTab,
     });
   }
@@ -815,12 +1423,190 @@ function markPreexistingSurfacesInBrowser(args: {
     }
   }
 
+  const resolveVisualTriggerRect = (trigEl: HTMLElement): DOMRect => {
+    const r = trigEl.getBoundingClientRect();
+    const st = window.getComputedStyle(trigEl);
+    const isTransparent = (bg: string): boolean => {
+      if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
+      const m = bg.match(
+        /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i,
+      );
+      if (!m || m[1] === undefined) return false;
+      const a = m[1].endsWith('%') ? Number.parseFloat(m[1]) / 100 : Number.parseFloat(m[1]);
+      return Number.isFinite(a) && a < 0.02;
+    };
+    const hasBorder =
+      (Number.parseFloat(st.borderTopWidth) || 0) >= 0.5 &&
+      (Number.parseFloat(st.borderBottomWidth) || 0) >= 0.5 &&
+      st.borderTopStyle !== 'none' &&
+      st.borderBottomStyle !== 'none';
+    const hasBg = !isTransparent(st.backgroundColor);
+    if (
+      hasBorder ||
+      hasBg ||
+      (trigEl.tagName !== 'INPUT' && trigEl.getAttribute('role') !== 'combobox')
+    ) {
+      return r;
+    }
+    let anc = trigEl.parentElement;
+    let depth = 0;
+    while (anc && anc !== document.body && anc !== document.documentElement && depth < 3) {
+      depth++;
+      const tag = anc.tagName;
+      if (
+        tag === 'FORM' ||
+        tag === 'SECTION' ||
+        tag === 'MAIN' ||
+        tag === 'ARTICLE' ||
+        tag === 'TD' ||
+        tag === 'TH' ||
+        tag === 'NAV' ||
+        tag === 'HEADER' ||
+        tag === 'ASIDE' ||
+        tag === 'FOOTER' ||
+        tag === 'TABLE'
+      ) {
+        break;
+      }
+      const ps = window.getComputedStyle(anc);
+      const pr = anc.getBoundingClientRect();
+      const ancHasBorder =
+        ((Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 && ps.borderTopStyle !== 'none') ||
+        ((Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 && ps.borderBottomStyle !== 'none');
+      const ancHasFourBorders =
+        (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 &&
+        ps.borderTopStyle !== 'none' &&
+        (Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 &&
+        ps.borderBottomStyle !== 'none' &&
+        (Number.parseFloat(ps.borderLeftWidth) || 0) >= 0.5 &&
+        ps.borderLeftStyle !== 'none' &&
+        (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 &&
+        ps.borderRightStyle !== 'none';
+      const ancHasBg = !isTransparent(ps.backgroundColor);
+      const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
+      if (
+        (ancHasBorder || ancHasBg || ancHasShadow) &&
+        pr.height >= 24 &&
+        pr.height <= 56 &&
+        pr.width >= r.width &&
+        r.left >= pr.left - 2 &&
+        r.right <= pr.right + 2 &&
+        r.top >= pr.top - 2 &&
+        r.bottom <= pr.bottom + 2
+      ) {
+        const hasBlockContent = Boolean(
+          anc.querySelector('table, h1, h2, h3, nav, ul, ol, label, p, fieldset'),
+        );
+        const nestedActionControls = Array.from(
+          anc.querySelectorAll<HTMLElement>('button, a, [role="button"], [role="tab"]'),
+        );
+        const hasWideButton = nestedActionControls.some((b) => {
+          if (b === trigEl || b.hidden || b.getAttribute('aria-hidden') === 'true') return false;
+          const bs = window.getComputedStyle(b);
+          if (bs.display === 'none' || bs.visibility === 'hidden') return false;
+          return b.getBoundingClientRect().width > 32;
+        });
+        const visibleInputs = Array.from(
+          anc.querySelectorAll<HTMLInputElement>('input:not([type="hidden"])'),
+        ).filter((inp) => {
+          if (inp.hidden || inp.getAttribute('aria-hidden') === 'true') return false;
+          const is = window.getComputedStyle(inp);
+          return is.display !== 'none' && is.visibility !== 'hidden';
+        });
+        let hasExternalLabelText = false;
+        if (!hasBlockContent && !hasWideButton && visibleInputs.length === 1) {
+          const desc = anc.querySelectorAll<HTMLElement>('*');
+          const cap = Math.min(desc.length, 32);
+          for (let di = 0; di < cap; di++) {
+            const node = desc[di];
+            if (
+              node === trigEl ||
+              node.contains(trigEl) ||
+              trigEl.contains(node) ||
+              node.hidden ||
+              node.getAttribute('aria-hidden') === 'true'
+            ) {
+              continue;
+            }
+            let directText = '';
+            for (const cn of Array.from(node.childNodes)) {
+              if (cn.nodeType === Node.TEXT_NODE && cn.textContent) {
+                directText += cn.textContent;
+              }
+            }
+            const trimmed = directText.replace(/\s+/g, ' ').trim();
+            if (trimmed.length < 2 || !/[A-Za-z0-9\u4e00-\u9fff]/.test(trimmed)) continue;
+            const ns = window.getComputedStyle(node);
+            if (ns.display === 'none' || ns.visibility === 'hidden') continue;
+            const nr = node.getBoundingClientRect();
+            if (nr.width < 1 || nr.height < 1) continue;
+            const separatedH =
+              (nr.right <= r.left - 4 || nr.left >= r.right + 4) && nr.width >= 24;
+            const separatedV = nr.bottom <= r.top - 2 || nr.top >= r.bottom + 2;
+            if (separatedH || separatedV) {
+              hasExternalLabelText = true;
+              break;
+            }
+          }
+        }
+        if (
+          !hasBlockContent &&
+          !hasWideButton &&
+          !hasExternalLabelText &&
+          visibleInputs.length >= 1 &&
+          visibleInputs.length <= 4
+        ) {
+          let minInpTop = Number.POSITIVE_INFINITY;
+          let maxInpTop = Number.NEGATIVE_INFINITY;
+          let sumInputWidths = 0;
+          let allInputsBorderless = true;
+          for (const inp of visibleInputs) {
+            const is = window.getComputedStyle(inp);
+            const ir = inp.getBoundingClientRect();
+            const hasFourBorders =
+              (Number.parseFloat(is.borderTopWidth) || 0) >= 0.5 &&
+              is.borderTopStyle !== 'none' &&
+              (Number.parseFloat(is.borderBottomWidth) || 0) >= 0.5 &&
+              is.borderBottomStyle !== 'none' &&
+              (Number.parseFloat(is.borderLeftWidth) || 0) >= 0.5 &&
+              is.borderLeftStyle !== 'none' &&
+              (Number.parseFloat(is.borderRightWidth) || 0) >= 0.5 &&
+              is.borderRightStyle !== 'none';
+            if (hasFourBorders) {
+              allInputsBorderless = false;
+              break;
+            }
+            if (ir.top < minInpTop) minInpTop = ir.top;
+            if (ir.top > maxInpTop) maxInpTop = ir.top;
+            sumInputWidths += ir.width;
+          }
+          if (allInputsBorderless) {
+            if (visibleInputs.length === 1) {
+              const singleWidthOk =
+                pr.width <= Math.max(r.width * 2.5, r.width + 160) ||
+                (r.width < 40 && ancHasFourBorders && pr.width <= Math.min(window.innerWidth * 0.9, 960));
+              if (singleWidthOk) return pr;
+            } else if (
+              pr.width <= 520 &&
+              maxInpTop - minInpTop <= 6 &&
+              pr.width <= Math.max(sumInputWidths * 1.8, sumInputWidths + 160)
+            ) {
+              return pr;
+            }
+          }
+        }
+      }
+      anc = anc.parentElement;
+    }
+    return r;
+  };
+
   let triggerRect: BoxRect | undefined;
   try {
     const trig = document.querySelector<HTMLElement>(args.triggerSelector);
     if (trig) {
       trig.setAttribute('data-lrp-visited', '1');
-      const r = trig.getBoundingClientRect();
+      const r = resolveVisualTriggerRect(trig);
       if (r.width > 0 && r.height > 0) triggerRect = toBox(r);
     }
   } catch {
@@ -958,12 +1744,190 @@ function locateOpenedLayerSurfaceInBrowser(args: {
     return { found: false };
   }
 
+  const resolveVisualTriggerRect = (trigEl: HTMLElement): DOMRect => {
+    const r = trigEl.getBoundingClientRect();
+    const st = window.getComputedStyle(trigEl);
+    const isTransparent = (bg: string): boolean => {
+      if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
+      const m = bg.match(
+        /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i,
+      );
+      if (!m || m[1] === undefined) return false;
+      const a = m[1].endsWith('%') ? Number.parseFloat(m[1]) / 100 : Number.parseFloat(m[1]);
+      return Number.isFinite(a) && a < 0.02;
+    };
+    const hasBorder =
+      (Number.parseFloat(st.borderTopWidth) || 0) >= 0.5 &&
+      (Number.parseFloat(st.borderBottomWidth) || 0) >= 0.5 &&
+      st.borderTopStyle !== 'none' &&
+      st.borderBottomStyle !== 'none';
+    const hasBg = !isTransparent(st.backgroundColor);
+    if (
+      hasBorder ||
+      hasBg ||
+      (trigEl.tagName !== 'INPUT' && trigEl.getAttribute('role') !== 'combobox')
+    ) {
+      return r;
+    }
+    let anc = trigEl.parentElement;
+    let depth = 0;
+    while (anc && anc !== document.body && anc !== document.documentElement && depth < 3) {
+      depth++;
+      const tag = anc.tagName;
+      if (
+        tag === 'FORM' ||
+        tag === 'SECTION' ||
+        tag === 'MAIN' ||
+        tag === 'ARTICLE' ||
+        tag === 'TD' ||
+        tag === 'TH' ||
+        tag === 'NAV' ||
+        tag === 'HEADER' ||
+        tag === 'ASIDE' ||
+        tag === 'FOOTER' ||
+        tag === 'TABLE'
+      ) {
+        break;
+      }
+      const ps = window.getComputedStyle(anc);
+      const pr = anc.getBoundingClientRect();
+      const ancHasBorder =
+        ((Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 && ps.borderTopStyle !== 'none') ||
+        ((Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 && ps.borderBottomStyle !== 'none');
+      const ancHasFourBorders =
+        (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 &&
+        ps.borderTopStyle !== 'none' &&
+        (Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 &&
+        ps.borderBottomStyle !== 'none' &&
+        (Number.parseFloat(ps.borderLeftWidth) || 0) >= 0.5 &&
+        ps.borderLeftStyle !== 'none' &&
+        (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 &&
+        ps.borderRightStyle !== 'none';
+      const ancHasBg = !isTransparent(ps.backgroundColor);
+      const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
+      if (
+        (ancHasBorder || ancHasBg || ancHasShadow) &&
+        pr.height >= 24 &&
+        pr.height <= 56 &&
+        pr.width >= r.width &&
+        r.left >= pr.left - 2 &&
+        r.right <= pr.right + 2 &&
+        r.top >= pr.top - 2 &&
+        r.bottom <= pr.bottom + 2
+      ) {
+        const hasBlockContent = Boolean(
+          anc.querySelector('table, h1, h2, h3, nav, ul, ol, label, p, fieldset'),
+        );
+        const nestedActionControls = Array.from(
+          anc.querySelectorAll<HTMLElement>('button, a, [role="button"], [role="tab"]'),
+        );
+        const hasWideButton = nestedActionControls.some((b) => {
+          if (b === trigEl || b.hidden || b.getAttribute('aria-hidden') === 'true') return false;
+          const bs = window.getComputedStyle(b);
+          if (bs.display === 'none' || bs.visibility === 'hidden') return false;
+          return b.getBoundingClientRect().width > 32;
+        });
+        const visibleInputs = Array.from(
+          anc.querySelectorAll<HTMLInputElement>('input:not([type="hidden"])'),
+        ).filter((inp) => {
+          if (inp.hidden || inp.getAttribute('aria-hidden') === 'true') return false;
+          const is = window.getComputedStyle(inp);
+          return is.display !== 'none' && is.visibility !== 'hidden';
+        });
+        let hasExternalLabelText = false;
+        if (!hasBlockContent && !hasWideButton && visibleInputs.length === 1) {
+          const desc = anc.querySelectorAll<HTMLElement>('*');
+          const cap = Math.min(desc.length, 32);
+          for (let di = 0; di < cap; di++) {
+            const node = desc[di];
+            if (
+              node === trigEl ||
+              node.contains(trigEl) ||
+              trigEl.contains(node) ||
+              node.hidden ||
+              node.getAttribute('aria-hidden') === 'true'
+            ) {
+              continue;
+            }
+            let directText = '';
+            for (const cn of Array.from(node.childNodes)) {
+              if (cn.nodeType === Node.TEXT_NODE && cn.textContent) {
+                directText += cn.textContent;
+              }
+            }
+            const trimmed = directText.replace(/\s+/g, ' ').trim();
+            if (trimmed.length < 2 || !/[A-Za-z0-9\u4e00-\u9fff]/.test(trimmed)) continue;
+            const ns = window.getComputedStyle(node);
+            if (ns.display === 'none' || ns.visibility === 'hidden') continue;
+            const nr = node.getBoundingClientRect();
+            if (nr.width < 1 || nr.height < 1) continue;
+            const separatedH =
+              (nr.right <= r.left - 4 || nr.left >= r.right + 4) && nr.width >= 24;
+            const separatedV = nr.bottom <= r.top - 2 || nr.top >= r.bottom + 2;
+            if (separatedH || separatedV) {
+              hasExternalLabelText = true;
+              break;
+            }
+          }
+        }
+        if (
+          !hasBlockContent &&
+          !hasWideButton &&
+          !hasExternalLabelText &&
+          visibleInputs.length >= 1 &&
+          visibleInputs.length <= 4
+        ) {
+          let minInpTop = Number.POSITIVE_INFINITY;
+          let maxInpTop = Number.NEGATIVE_INFINITY;
+          let sumInputWidths = 0;
+          let allInputsBorderless = true;
+          for (const inp of visibleInputs) {
+            const is = window.getComputedStyle(inp);
+            const ir = inp.getBoundingClientRect();
+            const hasFourBorders =
+              (Number.parseFloat(is.borderTopWidth) || 0) >= 0.5 &&
+              is.borderTopStyle !== 'none' &&
+              (Number.parseFloat(is.borderBottomWidth) || 0) >= 0.5 &&
+              is.borderBottomStyle !== 'none' &&
+              (Number.parseFloat(is.borderLeftWidth) || 0) >= 0.5 &&
+              is.borderLeftStyle !== 'none' &&
+              (Number.parseFloat(is.borderRightWidth) || 0) >= 0.5 &&
+              is.borderRightStyle !== 'none';
+            if (hasFourBorders) {
+              allInputsBorderless = false;
+              break;
+            }
+            if (ir.top < minInpTop) minInpTop = ir.top;
+            if (ir.top > maxInpTop) maxInpTop = ir.top;
+            sumInputWidths += ir.width;
+          }
+          if (allInputsBorderless) {
+            if (visibleInputs.length === 1) {
+              const singleWidthOk =
+                pr.width <= Math.max(r.width * 2.5, r.width + 160) ||
+                (r.width < 40 && ancHasFourBorders && pr.width <= Math.min(window.innerWidth * 0.9, 960));
+              if (singleWidthOk) return pr;
+            } else if (
+              pr.width <= 520 &&
+              maxInpTop - minInpTop <= 6 &&
+              pr.width <= Math.max(sumInputWidths * 1.8, sumInputWidths + 160)
+            ) {
+              return pr;
+            }
+          }
+        }
+      }
+      anc = anc.parentElement;
+    }
+    return r;
+  };
+
   matched.setAttribute(surfAttr, '1');
   const style = window.getComputedStyle(matched);
   const parsedZ = Number.parseInt(style.zIndex, 10);
   const triggerRect = triggerEl
     ? (() => {
-        const r = triggerEl.getBoundingClientRect();
+        const r = resolveVisualTriggerRect(triggerEl);
         return r.width > 0 && r.height > 0 ? toBox(r) : undefined;
       })()
     : undefined;
@@ -1085,6 +2049,12 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       `waitAfterLoadMs must be a finite number in [0, 60000], got ${String(waitMs)}`,
     );
   }
+  if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
+    throw new TypeError(
+      `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
+    );
+  }
+  const isolateWatermarks = options.isolateWatermarks ?? true;
   const maxLayersPerPage = validateLayerOptions({
     exploreLayers: options.exploreLayers,
     maxLayersPerPage: options.maxLayersPerPage,
@@ -1181,12 +2151,18 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
           });
           const checkPillOptical = options.checkPillOptical ?? true;
           const runBaseOptical = checkPillOptical && !baseOccludedByBackdrop;
-          const { decodedScreenshot, scaleFactor } = await captureDecodedForOpticalIfNeeded(
-            page,
-            extracted.atoms,
-            extracted.viewport.width,
-            runBaseOptical,
-          );
+          const { decodedScreenshot, scaleFactor, watermarksIsolated } =
+            await captureDecodedForOpticalIfNeeded(
+              page,
+              extracted.atoms,
+              extracted.viewport.width,
+              runBaseOptical,
+              isolateWatermarks,
+            );
+          const basePageMeta =
+            watermarksIsolated > 0
+              ? { ...extracted.pageMeta, watermarksIsolated }
+              : extracted.pageMeta;
           let analysis = analyzeAtomsAndOptical({
             atoms: extracted.atoms,
             viewport: extracted.viewport,
@@ -1194,9 +2170,9 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             unit: 'px',
             scaleFactor,
             layer: baseLayer,
-            pageMeta: extracted.pageMeta,
+            pageMeta: basePageMeta,
             lang: options.lang ?? options.analyzerOptions?.lang,
-            stats: extracted.stats,
+            stats: { ...extracted.stats, watermarksIsolated },
             decodedScreenshot,
             analyzerOptions: options.analyzerOptions,
             checkPillOptical: runBaseOptical,
@@ -1275,13 +2251,21 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 includeOverlayOptions: layerMeta.kind !== 'tab-panel',
               });
 
-              const { decodedScreenshot: layerDecoded, scaleFactor: layerScale } =
-                await captureDecodedForOpticalIfNeeded(
-                  page,
-                  layerExtract.atoms,
-                  layerExtract.viewport.width,
-                  checkPillOptical,
-                );
+              const {
+                decodedScreenshot: layerDecoded,
+                scaleFactor: layerScale,
+                watermarksIsolated: layerWmIsolated,
+              } = await captureDecodedForOpticalIfNeeded(
+                page,
+                layerExtract.atoms,
+                layerExtract.viewport.width,
+                checkPillOptical,
+                isolateWatermarks,
+              );
+              const layerPageMeta =
+                layerWmIsolated > 0
+                  ? { ...layerExtract.pageMeta, watermarksIsolated: layerWmIsolated }
+                  : layerExtract.pageMeta;
 
               let layerAnalysis = analyzeAtomsAndOptical({
                 atoms: layerExtract.atoms,
@@ -1290,9 +2274,9 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 unit: 'px',
                 scaleFactor: layerScale,
                 layer: layerMeta,
-                pageMeta: layerExtract.pageMeta,
+                pageMeta: layerPageMeta,
                 lang: options.lang ?? options.analyzerOptions?.lang,
-                stats: layerExtract.stats,
+                stats: { ...layerExtract.stats, watermarksIsolated: layerWmIsolated },
                 decodedScreenshot: layerDecoded,
                 analyzerOptions: options.analyzerOptions,
                 checkPillOptical,

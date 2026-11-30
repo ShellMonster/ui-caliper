@@ -351,7 +351,10 @@ export function analyzeSpacingAndGeometry(
           cur.subKind === 'field' ||
           prev.subKind === 'segmented' ||
           cur.subKind === 'segmented');
-      if (isControlFamilyChange) {
+      // W3.3: Split horizontal sibling-gap runs across distinct <td> table cells
+      const isTableCellBoundary =
+        orientation === 'horizontal' && prev.tableCellId !== cur.tableCellId;
+      if (isControlFamilyChange || isTableCellBoundary) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
         prev = cur;
@@ -1163,6 +1166,20 @@ export function analyzeSpacingAndGeometry(
 
         if (areAncestorRelated(cur, peer, ancestorSets)) continue;
         if (cur.subKind === 'segmented' || peer.subKind === 'segmented') continue;
+        // W2.2: Exempt sticky vs non-sticky cells scrolling underneath pinned columns in the same table/row
+        if (
+          cur.inTableBodyCell &&
+          peer.inTableBodyCell &&
+          Boolean(cur.inStickyTableCell) !== Boolean(peer.inStickyTableCell)
+        ) {
+          const sameTableOrRow =
+            cur.regionId === peer.regionId ||
+            cur.ancestorAtomIds.some((aid) => {
+              const anc = atomById.get(aid);
+              return anc?.kind === 'table' && ancestorSets.get(peer.id)?.has(aid);
+            });
+          if (sameTableOrRow) continue;
+        }
 
         const ox = horizontalOverlap(cur, peer);
         const oy = verticalOverlap(cur, peer);
@@ -1364,11 +1381,50 @@ export function analyzeSpacingAndGeometry(
         }
 
         // 2. Vertical zero-gap / cramped sticking between blocks (e.g. top bar/card stuck to card below)
-        if (cur.isFlushJoined || peer.isFlushJoined) continue;
         if (isFullBleedSquaredBar(cur) && isFullBleedSquaredBar(peer)) continue;
 
         const [upper, lower] = cur.rect.top <= peer.rect.top ? [cur, peer] : [peer, cur];
         const gapY = round2(lower.rect.top - upper.rect.bottom);
+        // Explicit `data-flush-joined="true"` opt-in requires both adjoining blocks to be marked flush-joined
+        if (upper.isFlushJoined && lower.isFlushJoined) continue;
+        // W2.6: Exempt two flat, surface-less sections separated by a 1px divider inside the same outer card
+        const sharesEnclosingCard = upper.ancestorAtomIds.some((aid) => {
+          const anc = atomById.get(aid);
+          return anc?.kind === 'card' && ancestorSets.get(lower.id)?.has(aid);
+        });
+        if (
+          sharesEnclosingCard &&
+          upper.hasDistinctSurface === false &&
+          lower.hasDistinctSurface === false &&
+          (upper.borderRadiusPx ?? 0) < 2 &&
+          (lower.borderRadiusPx ?? 0) < 2
+        ) {
+          continue;
+        }
+        // M11: Complementary flush-joined vertical stack (e.g. accordion/list-group) MUST share the same
+        // direct parent (or enclosing card), align to the same width, and have complementary squared meeting edges
+        // (upper bottom radius === 0 AND lower top radius === 0). A standalone single-sided rounded card sticking
+        // to an unrelated card is NOT exempted.
+        const sharesSameDirectParent =
+          upper.directParentId !== undefined && lower.directParentId !== undefined
+            ? upper.directParentId === lower.directParentId
+            : sharesEnclosingCard;
+        const sameWidthAligned =
+          Math.abs(upper.rect.left - lower.rect.left) <= 2 &&
+          Math.abs(upper.rect.right - lower.rect.right) <= 2;
+        const hasComplementarySquaredJoin =
+          upper.bottomBorderRadiusPx === 0 &&
+          lower.topBorderRadiusPx === 0 &&
+          ((upper.topBorderRadiusPx ?? 0) > 0 || (lower.bottomBorderRadiusPx ?? 0) > 0);
+        if (
+          sharesSameDirectParent &&
+          sameWidthAligned &&
+          hasComplementarySquaredJoin &&
+          gapY >= 0 &&
+          gapY <= 1.5
+        ) {
+          continue;
+        }
         const minW = Math.min(upper.rect.width, lower.rect.width);
         if (gapY >= 0 && gapY < 4 && minW > 0 && ox >= minW * 0.35) {
           // Avoid flagging heading directly above card here (handled more specifically by `heading-proximity-violation`)
@@ -1415,6 +1471,7 @@ export function analyzeSpacingAndGeometry(
         if (curIsBlock && peerIsBlock && oy > 0) {
           const minH = Math.min(cur.rect.height, peer.rect.height);
           const [leftBlk, rightBlk] = cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
+          if (leftBlk.isFlushJoined && rightBlk.isFlushJoined) continue;
           const gapX = round2(rightBlk.rect.left - leftBlk.rect.right);
           const hasCardChrome =
             (leftBlk.borderRadiusPx ?? 4) >= 4 ||
@@ -1463,6 +1520,7 @@ export function analyzeSpacingAndGeometry(
   // for Gestalt proximity inversion & cramped heading detection in O(log N).
   // =========================================================================
   const headingAtoms = atoms.filter((a) => a.kind === 'heading');
+  const hasH1OnPage = headingAtoms.some((x) => x.tag === 'h1');
   if (headingAtoms.length > 0 && atoms.length >= 2) {
     const allAtomIndex = buildSpatialIndex(
       atoms.map((atom) => ({
@@ -1486,6 +1544,33 @@ export function analyzeSpacingAndGeometry(
       const belowHit = allAtomIndex.queryNearestInDirection(h.rect, 'bottom', isValidHeadingPeer, 120);
       const nearestAbove = aboveHit ? { atom: aboveHit.item, gap: aboveHit.gap } : null;
       const nearestBelow = belowHit ? { atom: belowHit.item, gap: belowHit.gap } : null;
+      const effectiveBelowGap =
+        nearestBelow &&
+        h.visualBelowGapPx !== undefined &&
+        Number.isFinite(h.visualBelowGapPx) &&
+        h.visualBelowGapPx >= 0
+          ? round2(Math.min(nearestBelow.gap, h.visualBelowGapPx))
+          : nearestBelow?.gap;
+      const isTopmostPageHeading =
+        h.tag === 'h1' ||
+        (!hasH1OnPage &&
+          h.tag === 'h2' &&
+          !h.inNavContainer &&
+          !h.inAsideContainer &&
+          h.ancestorAtomIds.length === 0 &&
+          nearestAbove !== null &&
+          (nearestAbove.atom.inNavContainer === true ||
+            nearestAbove.atom.inCardHeader === true ||
+            (nearestAbove.atom.kind === 'control' &&
+              !atoms.some(
+                (other) =>
+                  other.id !== h.id &&
+                  !other.inNavContainer &&
+                  !other.inAsideContainer &&
+                  (other.kind === 'card' || other.kind === 'table' || other.kind === 'heading') &&
+                  other.rect.bottom <= h.rect.top + 2 &&
+                  horizontalOverlap(h, other) >= Math.min(h.rect.width, other.rect.width) * 0.25,
+              ))));
 
       if (nearestBelow && nearestBelow.gap < 2 && (nearestBelow.atom.kind === 'card' || nearestBelow.atom.kind === 'table' || nearestBelow.atom.kind === 'control')) {
         pushFinding(
@@ -1516,13 +1601,14 @@ export function analyzeSpacingAndGeometry(
           'head-cramped',
         );
       } else if (
-        h.tag !== 'h1' &&
+        !isTopmostPageHeading &&
         nearestAbove &&
         nearestBelow &&
-        nearestBelow.gap >= 8 &&
-        nearestAbove.gap <= nearestBelow.gap - 2
+        effectiveBelowGap !== undefined &&
+        effectiveBelowGap >= 8 &&
+        nearestAbove.gap <= effectiveBelowGap - 2
       ) {
-        const invDelta = round2(nearestBelow.gap - nearestAbove.gap);
+        const invDelta = round2(effectiveBelowGap - nearestAbove.gap);
         pushFinding(
           'heading-proximity-violation',
           'spacing',
@@ -1532,14 +1618,14 @@ export function analyzeSpacingAndGeometry(
           invDelta,
           pickLang(
             lang,
-            `标题亲密性倒挂：${h.label} 距上方 ${nearestAbove.atom.label} (${nearestAbove.gap}${unit}) 比距下方所属内容 ${nearestBelow.atom.label} (${nearestBelow.gap}${unit}) 更近`,
-            `Heading proximity inversion: ${h.label} is closer to unrelated upper block ${nearestAbove.atom.label} (${nearestAbove.gap}${unit}) than to its own content ${nearestBelow.atom.label} (${nearestBelow.gap}${unit})`,
+            `标题亲密性倒挂：${h.label} 距上方 ${nearestAbove.atom.label} (${nearestAbove.gap}${unit}) 比距下方所属内容 ${nearestBelow.atom.label} (${effectiveBelowGap}${unit}) 更近`,
+            `Heading proximity inversion: ${h.label} is closer to unrelated upper block ${nearestAbove.atom.label} (${nearestAbove.gap}${unit}) than to its own content ${nearestBelow.atom.label} (${effectiveBelowGap}${unit})`,
           ),
           {
             kind: 'gap',
             direction: 'vertical',
             measuredPx: nearestAbove.gap,
-            expectedPx: nearestBelow.gap,
+            expectedPx: effectiveBelowGap,
             highlightRect: makeBoxRect(h.rect.left, nearestAbove.atom.rect.bottom, h.rect.right, h.rect.top),
             secondaryRect: makeBoxRect(h.rect.left, h.rect.bottom, h.rect.right, nearestBelow.atom.rect.top),
             unit,
@@ -1701,6 +1787,40 @@ export function analyzeSpacingAndGeometry(
         }
       }
       if (hasRowPeer) continue;
+
+      // W3.5 / M10: Exempt form/list controls snapped to a left-aligned column ONLY when backed by
+      // explicit left-aligned column or form/list evidence (a left-side label/heading row peer,
+      // >= 3 vertically stacked left-aligned column items, or explicit form/list parent semantics).
+      // Two label-less controls both shifted left inside a regular card must NOT exempt each other.
+      const alignedColumnPeers = children.filter(
+        (peer) =>
+          peer.id !== child.id &&
+          peer.kind === child.kind &&
+          !areAncestorRelated(child, peer, ancestorSets) &&
+          verticalOverlap(child, peer) <= 4 &&
+          Math.abs(peer.rect.left - child.rect.left) <= 2,
+      );
+      const parentIsFormOrList =
+        parent.tag === 'form' ||
+        parent.tag === 'fieldset' ||
+        parent.tag === 'ul' ||
+        parent.tag === 'ol';
+      const hasLabeledRowPeer = alignedColumnPeers.some((peer) =>
+        children.some(
+          (sib) =>
+            sib.id !== peer.id &&
+            sib.id !== child.id &&
+            !areAncestorRelated(peer, sib, ancestorSets) &&
+            verticalOverlap(peer, sib) > 4 &&
+            sib.rect.right <= peer.rect.left + 4 &&
+            (sib.subKind === 'label' || sib.kind === 'heading' || sib.kind === 'control'),
+        ),
+      );
+      const hasMultiItemColumnSignal = alignedColumnPeers.length >= 2;
+      const belongsToLeftAlignedColumn =
+        alignedColumnPeers.length > 0 &&
+        (hasLabeledRowPeer || hasMultiItemColumnSignal || parentIsFormOrList);
+      if (belongsToLeftAlignedColumn) continue;
 
       const drift = round2(child.rect.midX - parent.rect.midX);
       const absDrift = Math.abs(drift);

@@ -806,4 +806,270 @@ describe('Astra review P1 & P2 regression suite', () => {
     expect(crowdedIds).toEqual(['cta-b']);
     expect(res.findings.filter((f) => f.rule === 'card-padding-inconsistent')).toHaveLength(0);
   });
+
+  it('W2.2/W2.6/W3.3/W3.4/W3.5: suppresses cross-td gap, flat divider sections, sticky-col overlap, tablist heading & form column center FP while preserving TP1 & TP7', () => {
+    // 1. W3.3: Buttons across distinct <td> cells in same <tr> must split sibling-gap runs;
+    //    uneven gaps within the SAME <td> still fire.
+    const crossTdAtoms: VisualAtom[] = [
+      atom('c1-b1', 40, 100, 60, 28, { regionId: 'tr-1', inTableBodyCell: true, tableCellId: 'td-1' }),
+      atom('c2-b1', 150, 100, 60, 28, { regionId: 'tr-1', inTableBodyCell: true, tableCellId: 'td-2' }),
+      atom('c3-b1', 280, 100, 60, 28, { regionId: 'tr-1', inTableBodyCell: true, tableCellId: 'td-3' }),
+      // Same cell (td-4) with uneven gaps: 8px vs 16px
+      atom('c4-b1', 440, 100, 50, 28, { regionId: 'tr-1', inTableBodyCell: true, tableCellId: 'td-4' }),
+      atom('c4-b2', 498, 100, 50, 28, { regionId: 'tr-1', inTableBodyCell: true, tableCellId: 'td-4' }),
+      atom('c4-b3', 564, 100, 50, 28, { regionId: 'tr-1', inTableBodyCell: true, tableCellId: 'td-4' }),
+    ];
+    const tdGapRes = analyzeSpacingAndGeometry(crossTdAtoms, { width: 1280, height: 800 });
+    const tdGapFindings = tdGapRes.findings.filter((f) => f.rule === 'sibling-gap-inconsistent');
+    expect(tdGapFindings).toHaveLength(1);
+    expect(tdGapFindings[0].subject.id).toBe('c4-b3');
+
+    // 2. W2.6: Two flat surface-less sections inside one outer white card (0px divider) -> 0 block-gap-collapsed;
+    //    TP7: flat filter section touching rounded summary card (`hasDistinctSurface: true, borderRadiusPx: 8`) -> MUST hit!
+    const sectionAtoms: VisualAtom[] = [
+      atom('outer-card', 40, 40, 900, 420, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        regionId: 'main',
+      }),
+      atom('flat-top', 41, 41, 898, 120, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: false,
+        borderRadiusPx: 0,
+        ancestorAtomIds: ['outer-card'],
+        regionId: 'outer-card',
+      }),
+      atom('flat-bot', 41, 161, 898, 120, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: false,
+        borderRadiusPx: 0,
+        ancestorAtomIds: ['outer-card'],
+        regionId: 'outer-card',
+      }),
+      // TP7: rounded summary strip card stuck at 0px below flat-bot
+      atom('summary-strip-tp7', 41, 281, 898, 80, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        ancestorAtomIds: ['outer-card'],
+        regionId: 'outer-card',
+      }),
+    ];
+    const secRes = analyzeSpacingAndGeometry(sectionAtoms, { width: 1280, height: 800 });
+    const collapsed = secRes.findings.filter((f) => f.rule === 'block-gap-collapsed');
+    expect(collapsed).toHaveLength(1);
+    expect(collapsed[0].subject.id).toBe('summary-strip-tp7');
+    expect(collapsed[0].anchor.id).toBe('flat-bot');
+
+    // TP7b: 3-section vertical report cards with 24px vs 12px gaps -> sibling-gap-inconsistent MUST hit
+    const threeCards: VisualAtom[] = [
+      atom('rep-1', 40, 40, 800, 100, { kind: 'card', subKind: 'card', borderRadiusPx: 6, hasDistinctSurface: true }),
+      atom('rep-2', 40, 164, 800, 100, { kind: 'card', subKind: 'card', borderRadiusPx: 6, hasDistinctSurface: true }), // gap 24
+      atom('rep-3', 40, 276, 800, 100, { kind: 'card', subKind: 'card', borderRadiusPx: 6, hasDistinctSurface: true }), // gap 12
+    ];
+    expect(
+      analyzeSpacingAndGeometry(threeCards, { width: 1280, height: 800 }).findings.filter(
+        (f) => f.rule === 'sibling-gap-inconsistent',
+      ),
+    ).toHaveLength(1);
+
+    // 3. W2.2: Sticky column cell vs non-sticky cell overlap in same row -> 0 element-overlap;
+    //    TP1: Topbar two buttons colliding (12.5x24px) -> MUST hit element-overlap!
+    const overlapAtoms: VisualAtom[] = [
+      atom('scrolled-pill', 980, 240, 64, 24, {
+        subKind: 'pill',
+        regionId: 'tr-1',
+        inTableBodyCell: true,
+        inStickyTableCell: false,
+      }),
+      atom('sticky-action', 1020, 240, 72, 24, {
+        subKind: 'button',
+        regionId: 'tr-1',
+        inTableBodyCell: true,
+        inStickyTableCell: true,
+      }),
+      // TP1: Topbar buttons overlapping 12.5x24px
+      atom('topbar-mock-tp1', 1100, 16, 92, 24, { subKind: 'button', regionId: 'topbar', inNavContainer: true }),
+      atom('topbar-acct-tp1', 1179.5, 16, 80, 24, { subKind: 'button', regionId: 'topbar', inNavContainer: true }),
+    ];
+    const ovRes = analyzeSpacingAndGeometry(overlapAtoms, { width: 1280, height: 800 });
+    const ovFindings = ovRes.findings.filter((f) => f.rule === 'element-overlap');
+    expect(ovFindings).toHaveLength(1);
+    expect([ovFindings[0].subject.id, ovFindings[0].anchor.id].sort()).toEqual([
+      'topbar-acct-tp1',
+      'topbar-mock-tp1',
+    ]);
+
+    // 4. W3.4: Heading with visualBelowGapPx=16 (Tab bar) -> 0 heading-proximity-violation;
+    //    genuine section h2 closer to upper card (12px) than lower card (28px) -> MUST hit!
+    const headingTestAtoms: VisualAtom[] = [
+      atom('top-card', 40, 40, 600, 80, { kind: 'card', subKind: 'card', regionId: 'main' }),
+      atom('h2-with-tabs', 40, 144, 240, 28, {
+        kind: 'heading',
+        subKind: 'heading',
+        tag: 'h2',
+        regionId: 'main',
+        visualBelowGapPx: 16, // Tab bar sits 16px below, nearest atom is 98px below
+      }),
+      atom('tab-section-below', 40, 270, 600, 120, { kind: 'card', subKind: 'card', regionId: 'main' }),
+      // Genuine inversion below tab-section-below (gap above=10, gap below=28, no intermediate visual block)
+      atom('h2-inverted', 40, 400, 240, 28, {
+        kind: 'heading',
+        subKind: 'heading',
+        tag: 'h2',
+        regionId: 'main',
+      }),
+      atom('lower-card', 40, 456, 600, 100, { kind: 'card', subKind: 'card', regionId: 'main' }),
+    ];
+    const hRes = analyzeSpacingAndGeometry(headingTestAtoms, { width: 1280, height: 800 });
+    const hFindings = hRes.findings.filter((f) => f.rule === 'heading-proximity-violation');
+    expect(hFindings).toHaveLength(1);
+    expect(hFindings[0].subject.id).toBe('h2-inverted');
+
+    // 5. W3.5: Label-less 2nd Select in left-aligned form column -> 0 container-center-drift;
+    //    genuinely centered lone CTA button drifted +8px -> MUST hit!
+    const centerTestAtoms: VisualAtom[] = [
+      atom('form-card', 100, 40, 700, 220, { kind: 'card', subKind: 'card', regionId: 'main' }),
+      atom('form-lbl-1', 140, 70, 180, 32, {
+        subKind: 'label',
+        tag: 'label',
+        ancestorAtomIds: ['form-card'],
+        regionId: 'form-card',
+      }),
+      atom('form-sel-1', 339, 70, 200, 32, {
+        subKind: 'field',
+        ancestorAtomIds: ['form-card'],
+        regionId: 'form-card',
+      }),
+      // Label-less 2nd Select at exact same left=339 (leftMargin=239, rightMargin=261, midX drift=-11) -> MUST exempt
+      atom('form-sel-2', 339, 120, 200, 32, {
+        subKind: 'field',
+        ancestorAtomIds: ['form-card'],
+        regionId: 'form-card',
+      }),
+      // Separate CTA card with genuinely centered lone button drifted +8px -> MUST hit
+      atom('cta-card', 100, 300, 500, 120, { kind: 'card', subKind: 'card', regionId: 'main' }),
+      atom('cta-drifted', 298, 344, 120, 32, {
+        subKind: 'button',
+        ancestorAtomIds: ['cta-card'],
+        regionId: 'cta-card',
+      }),
+    ];
+    const cRes = analyzeSpacingAndGeometry(centerTestAtoms, { width: 1280, height: 800 });
+    const cFindings = cRes.findings.filter((f) => f.rule === 'container-center-drift');
+    expect(cFindings).toHaveLength(1);
+    expect(cFindings[0].subject.id).toBe('cta-drifted');
+  });
+
+  it('M10 & M11 regressions: two label-less left-shifted peers still fire container-center-drift, and standalone single-sided rounded cards still fire block-gap-collapsed', () => {
+    // M10: Two label-less controls inside a plain <div> card sharing left edge:
+    // card width=600 (left=100, right=700, midX=400).
+    // ctrl-a: width=260 at left=256 -> midX=386 (drift -14px, in 3..20)
+    // ctrl-b: width=228 at left=256 -> midX=370 (drift -30px, >20px!)
+    // Without a left-side label/heading peer, >=3 column items, or form/list parent, ctrl-a MUST NOT be exempted!
+    const m10Atoms: VisualAtom[] = [
+      atom('plain-card', 100, 40, 600, 200, { kind: 'card', subKind: 'card', tag: 'div', regionId: 'main' }),
+      atom('ctrl-a', 256, 70, 260, 32, {
+        subKind: 'button',
+        ancestorAtomIds: ['plain-card'],
+        regionId: 'plain-card',
+      }),
+      atom('ctrl-b', 256, 124, 228, 32, {
+        subKind: 'button',
+        ancestorAtomIds: ['plain-card'],
+        regionId: 'plain-card',
+      }),
+    ];
+    const m10Res = analyzeSpacingAndGeometry(m10Atoms, { width: 1280, height: 800 });
+    const m10Drifts = m10Res.findings.filter((f) => f.rule === 'container-center-drift');
+    expect(m10Drifts).toHaveLength(1);
+    expect(m10Drifts[0].subject.id).toBe('ctrl-a');
+
+    // M10b: Three identical-width vertically stacked left-aligned buttons -> explicit 3-item column signal MUST exempt!
+    const m10ThreeButtons: VisualAtom[] = [
+      atom('btn-col-card', 40, 40, 420, 220, { kind: 'card', subKind: 'card', hasDistinctSurface: true }),
+      atom('btn-col-1', 150, 70, 120, 32, { kind: 'control', subKind: 'button', hasDistinctSurface: true }),
+      atom('btn-col-2', 150, 114, 120, 32, { kind: 'control', subKind: 'button', hasDistinctSurface: true }),
+      atom('btn-col-3', 150, 158, 120, 32, { kind: 'control', subKind: 'button', hasDistinctSurface: true }),
+    ];
+    const m10bRes = analyzeSpacingAndGeometry(m10ThreeButtons, { width: 1280, height: 800 });
+    expect(m10bRes.findings.filter((f) => f.rule === 'container-center-drift')).toHaveLength(0);
+
+    // M11a: Standalone card with top-only border-radius (8,0) stuck at 0px above an independent full-rounded card (8,8) -> MUST fire!
+    const m11Standalone: VisualAtom[] = [
+      atom('top-round-only', 40, 40, 400, 80, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        topBorderRadiusPx: 8,
+        bottomBorderRadiusPx: 0,
+        directParentId: 'par-1',
+      }),
+      atom('independent-below', 40, 120, 400, 80, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        topBorderRadiusPx: 8,
+        bottomBorderRadiusPx: 8,
+        directParentId: 'par-1',
+      }),
+    ];
+    const m11aRes = analyzeSpacingAndGeometry(m11Standalone, { width: 1280, height: 800 });
+    expect(m11aRes.findings.filter((f) => f.rule === 'block-gap-collapsed')).toHaveLength(1);
+
+    // M11b: Complementary rounded cards in DIFFERENT direct parents stuck at 0px -> MUST fire!
+    const m11DiffParent: VisualAtom[] = [
+      atom('diff-par-top', 40, 40, 400, 80, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        topBorderRadiusPx: 8,
+        bottomBorderRadiusPx: 0,
+        directParentId: 'par-a',
+      }),
+      atom('diff-par-bot', 40, 120, 400, 80, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        topBorderRadiusPx: 0,
+        bottomBorderRadiusPx: 8,
+        directParentId: 'par-b',
+      }),
+    ];
+    const m11bRes = analyzeSpacingAndGeometry(m11DiffParent, { width: 1280, height: 800 });
+    expect(m11bRes.findings.filter((f) => f.rule === 'block-gap-collapsed')).toHaveLength(1);
+
+    // M11c: Complementary rounded accordion cards in SAME direct parent with matching width at 0px -> MUST exempt!
+    const m11ValidAccordion: VisualAtom[] = [
+      atom('acc-top', 40, 40, 400, 80, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        topBorderRadiusPx: 8,
+        bottomBorderRadiusPx: 0,
+        directParentId: 'par-acc',
+      }),
+      atom('acc-bot', 40, 120, 400, 80, {
+        kind: 'card',
+        subKind: 'card',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        topBorderRadiusPx: 0,
+        bottomBorderRadiusPx: 8,
+        directParentId: 'par-acc',
+      }),
+    ];
+    const m11cRes = analyzeSpacingAndGeometry(m11ValidAccordion, { width: 1280, height: 800 });
+    expect(m11cRes.findings.filter((f) => f.rule === 'block-gap-collapsed')).toHaveLength(0);
+  });
 });

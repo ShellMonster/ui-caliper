@@ -786,4 +786,48 @@ describe('Android & iOS multi-layer isolation & mobile multi-frame merging', () 
     expect(threeLayers[1].atoms.map((a) => a.text)).toEqual(['外层选项']);
     expect(threeLayers[2].atoms.map((a) => a.text)).toEqual(['内层子项']);
   });
+
+  it('W1.1 regression: composite Combobox outer shell triggerRect produces 0 popover-anchor-misalign while genuine 5px drift still flags', () => {
+    const vp = { width: 1280, height: 800 };
+    // Outer Combobox visual shell (160x32 at x=200..360, y=100..132) vs aligned dropdown (160x180 at x=200..360, y=136..316)
+    const outerShellTrigger = box(200, 100, 160, 32);
+    const alignedDropdown = box(200, 136, 160, 180);
+    expect(
+      analyzeLayerAnchorRules(makeLayer('dropdown', alignedDropdown, outerShellTrigger, '状态选择'), vp, 'px')
+        .findings,
+    ).toHaveLength(0);
+
+    // Genuine 5px drift relative to outer shell MUST still flag popover-anchor-misalign
+    const driftedDropdown = box(205, 136, 160, 180);
+    const driftRes = analyzeLayerAnchorRules(
+      makeLayer('dropdown', driftedDropdown, outerShellTrigger, '状态选择'),
+      vp,
+      'px',
+    );
+    expect(driftRes.findings).toHaveLength(1);
+    expect(driftRes.findings[0].rule).toBe('popover-anchor-misalign');
+    expect(driftRes.findings[0].deltaPx).toBe(5);
+  });
+
+  it('H1 regression: wide (>520px) 3-level Select shell triggerRect eliminates +9px suffix midX drift while keeping genuine 6px drift', () => {
+    const vp = { width: 1440, height: 900 };
+    // Wide 620px form Select at x=512..1132 (midX=822), dropdown aligned to outer shell x=512..1132
+    const wideShellTrigger = box(512, 200, 620, 32);
+    const alignedDropdown = box(512, 236, 620, 180);
+    expect(
+      analyzeLayerAnchorRules(makeLayer('dropdown', alignedDropdown, wideShellTrigger, '选择应用'), vp, 'px')
+        .findings,
+    ).toHaveLength(0);
+
+    // Genuine 6px misalignment on the wide dropdown MUST still report popover-anchor-misalign
+    const driftedDropdown = box(518, 236, 620, 180);
+    const driftRes = analyzeLayerAnchorRules(
+      makeLayer('dropdown', driftedDropdown, wideShellTrigger, '选择应用'),
+      vp,
+      'px',
+    );
+    expect(driftRes.findings).toHaveLength(1);
+    expect(driftRes.findings[0].rule).toBe('popover-anchor-misalign');
+    expect(driftRes.findings[0].deltaPx).toBe(6);
+  });
 });
