@@ -13,6 +13,104 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 
 ---
 
+## Quick Start
+
+### Installation & Environment Check
+
+```bash
+# Option A: Install globally from npm (recommended)
+npm i -g ui-caliper
+
+# Option B: Install directly from the latest GitHub Release tarball (or GitHub Packages @shellmonster/ui-caliper)
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
+
+# Option C: Clone, build, and link the global `caliper` command from source
+pnpm install && pnpm build && npm link
+
+# Verify Node / Playwright Chromium / adb / xcrun simctl / idb / WDA toolchain
+caliper doctor
+```
+
+### 1. Web Scanning (Multi-Viewport, Safe Multi-Layer Exploration & Optional Grid)
+
+```bash
+# Scan live URLs or a local dev server and open the interactive redline close-up report
+caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings \
+  --viewports 13inch,27inch-1080p,iphone-15 \
+  --explore-layers \
+  --max-layers 6 \
+  --grid-step 8 \
+  --lang en \
+  --out ./reports/web-check \
+  --open
+
+# One-shot workflow: start dev server -> wait until ready -> scan all routes -> tear down process tree
+caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
+  --port 4173 \
+  --routes "#/dashboard,#/settings" \
+  --viewports 13inch,27inch-1080p \
+  --explore-layers \
+  --open
+```
+
+Built-in viewport presets: `13inch` (1280×800), `14inch` (1440×900), `27inch-1080p` (1920×1080), `27inch-2k` (2560×1440), `iphone-15` (393×852), `pixel-8` (412×915), or any custom `WxH` (e.g., `1024x768`).
+
+### 2. Native Android / iOS Scanning (Live Device/Simulator + Offline Dump)
+
+```bash
+# Native Android (live ADB device or emulator; auto-normalizes to logical dp & renders offline redline PNGs)
+caliper mobile --platform android --out ./reports/android --open
+
+# Native iOS (via WebDriverAgent or Meta idb + simctl; logical pt)
+caliper mobile --platform ios \
+  --udid booted \
+  --wda-url http://127.0.0.1:8100 \
+  --out ./reports/ios \
+  --open
+
+# Offline mode (consumes exported UIAutomator XML / WDA JSON / idb JSON + screenshot PNG; ideal for CI/Appium)
+caliper mobile --platform android \
+  --tree ./window_dump.xml \
+  --screenshot ./screen.png \
+  --density 3 \
+  --min-touch-target 48 \
+  --out ./reports/android-ci
+```
+
+### 3. CI Gate & Config Initialization
+
+```bash
+# Generate a default caliper.config.json in the current project
+caliper init
+
+# Machine-readable JSON output; exits with code 1 if any layout finding or scan error occurs
+caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
+```
+
+---
+
+## AI Agent / MCP Server Integration
+
+UI Caliper ships with a zero-extra-dependency stdio JSON-RPC MCP Server (`caliper mcp`) that plugs directly into Claude Code, Cursor, Codex, T3 Code, and other MCP clients so AI agents can automatically run geometric and optical self-checks after editing UI code:
+
+```json
+{
+  "mcpServers": {
+    "ui-caliper": {
+      "command": "caliper",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Exposed MCP tools:
+- `layout_probe_scan`: Scans one or more Web URLs (`viewports`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `gridStep`, `outDir`).
+- `layout_probe_mobile_scan`: Scans live native iOS / Android devices or offline `treePath` + `screenshotPath` artifacts (`density`, `minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `gridStep`, `checkPillOptical`).
+- `layout_probe_doctor`: Checks Node, Playwright Chromium, and `adb` / `simctl` / `idb` / `WDA` mobile toolchain readiness.
+
+---
+
 ## Visual Showcase
 
 ### Interactive HTML Report · Side-by-Side Redline Close-Up Wall
@@ -154,104 +252,6 @@ With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the bas
 | `popover-anchor-misalign` | Web / iOS / Android | Dropdown/menu/popover edge misses its trigger's left, right, or center reference line by 2–16 px/pt/dp |
 | `popover-anchor-gap` | Web / iOS / Android | Dropdown/menu/popover overlaps its trigger, sits flush with zero gap, or floats excessively far away |
 | `popover-viewport-overflow` | Web / iOS / Android | Expanded popover, dialog, drawer, or sheet overflows any of the four viewport edges |
-
----
-
-## Quick Start
-
-### Installation & Environment Check
-
-```bash
-# Option A: Install globally from npm (recommended)
-npm i -g ui-caliper
-
-# Option B: Install directly from the latest GitHub Release tarball (or GitHub Packages @shellmonster/ui-caliper)
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
-
-# Option C: Clone, build, and link the global `caliper` command from source
-pnpm install && pnpm build && npm link
-
-# Verify Node / Playwright Chromium / adb / xcrun simctl / idb / WDA toolchain
-caliper doctor
-```
-
-### 1. Web Scanning (Multi-Viewport, Safe Multi-Layer Exploration & Optional Grid)
-
-```bash
-# Scan live URLs or a local dev server and open the interactive redline close-up report
-caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings \
-  --viewports 13inch,27inch-1080p,iphone-15 \
-  --explore-layers \
-  --max-layers 6 \
-  --grid-step 8 \
-  --lang en \
-  --out ./reports/web-check \
-  --open
-
-# One-shot workflow: start dev server -> wait until ready -> scan all routes -> tear down process tree
-caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
-  --port 4173 \
-  --routes "#/dashboard,#/settings" \
-  --viewports 13inch,27inch-1080p \
-  --explore-layers \
-  --open
-```
-
-Built-in viewport presets: `13inch` (1280×800), `14inch` (1440×900), `27inch-1080p` (1920×1080), `27inch-2k` (2560×1440), `iphone-15` (393×852), `pixel-8` (412×915), or any custom `WxH` (e.g., `1024x768`).
-
-### 2. Native Android / iOS Scanning (Live Device/Simulator + Offline Dump)
-
-```bash
-# Native Android (live ADB device or emulator; auto-normalizes to logical dp & renders offline redline PNGs)
-caliper mobile --platform android --out ./reports/android --open
-
-# Native iOS (via WebDriverAgent or Meta idb + simctl; logical pt)
-caliper mobile --platform ios \
-  --udid booted \
-  --wda-url http://127.0.0.1:8100 \
-  --out ./reports/ios \
-  --open
-
-# Offline mode (consumes exported UIAutomator XML / WDA JSON / idb JSON + screenshot PNG; ideal for CI/Appium)
-caliper mobile --platform android \
-  --tree ./window_dump.xml \
-  --screenshot ./screen.png \
-  --density 3 \
-  --min-touch-target 48 \
-  --out ./reports/android-ci
-```
-
-### 3. CI Gate & Config Initialization
-
-```bash
-# Generate a default caliper.config.json in the current project
-caliper init
-
-# Machine-readable JSON output; exits with code 1 if any layout finding or scan error occurs
-caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
-```
-
----
-
-## AI Agent / MCP Server Integration
-
-UI Caliper ships with a zero-extra-dependency stdio JSON-RPC MCP Server (`caliper mcp`) that plugs directly into Claude Code, Cursor, Codex, T3 Code, and other MCP clients so AI agents can automatically run geometric and optical self-checks after editing UI code:
-
-```json
-{
-  "mcpServers": {
-    "ui-caliper": {
-      "command": "caliper",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-Exposed MCP tools:
-- `layout_probe_scan`: Scans one or more Web URLs (`viewports`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `gridStep`, `outDir`).
-- `layout_probe_mobile_scan`: Scans live native iOS / Android devices or offline `treePath` + `screenshotPath` artifacts (`density`, `minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `gridStep`, `checkPillOptical`).
-- `layout_probe_doctor`: Checks Node, Playwright Chromium, and `adb` / `simctl` / `idb` / `WDA` mobile toolchain readiness.
 
 ---
 

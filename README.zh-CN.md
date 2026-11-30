@@ -13,6 +13,104 @@
 
 ---
 
+## 快速开始
+
+### 安装与环境体检
+
+```bash
+# 方式一：直接从 npm 全局安装（推荐）
+npm i -g ui-caliper
+
+# 方式二：直接从 GitHub Release 安装预构建产物（同步发布于 GitHub Packages @shellmonster/ui-caliper）
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
+
+# 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
+pnpm install && pnpm build && npm link
+
+# 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境
+caliper doctor
+```
+
+### 1. Web 页面扫描（支持多视口、多图层自动展开与严格网格）
+
+```bash
+# 扫描在线页面或本地开发服，自动打开带局部红线特写墙的报告
+caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings \
+  --viewports 13inch,27inch-1080p,iphone-15 \
+  --explore-layers \
+  --max-layers 6 \
+  --grid-step 8 \
+  --lang zh \
+  --out ./reports/web-check \
+  --open
+
+# 一键自动拉起本地前端服务 -> 等待就绪 -> 扫描全部路由 -> 自动关闭进程树
+caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
+  --port 4173 \
+  --routes "#/dashboard,#/settings" \
+  --viewports 13inch,27inch-1080p \
+  --explore-layers \
+  --open
+```
+
+内置视口预设：`13inch`（1280×800）、`14inch`（1440×900）、`27inch-1080p`（1920×1080）、`27inch-2k`（2560×1440）、`iphone-15`（393×852）、`pixel-8`（412×915），也支持任意 `WxH`（如 `1024x768`）。
+
+### 2. 原生 Android / iOS 扫描（在线真机/模拟器 + 离线 Dump）
+
+```bash
+# 原生 Android（在线 ADB 设备或模拟器，自动换算逻辑 dp 并离线合成红线 PNG）
+caliper mobile --platform android --out ./reports/android --open
+
+# 原生 iOS（通过 WebDriverAgent 或 Meta idb + simctl，逻辑 pt）
+caliper mobile --platform ios \
+  --udid booted \
+  --wda-url http://127.0.0.1:8100 \
+  --out ./reports/ios \
+  --open
+
+# 离线模式（直接消费导出的 UIAutomator XML / WDA JSON / idb JSON + 截图 PNG，适合 CI/Appium）
+caliper mobile --platform android \
+  --tree ./window_dump.xml \
+  --screenshot ./screen.png \
+  --density 3 \
+  --min-touch-target 48 \
+  --out ./reports/android-ci
+```
+
+### 3. CI 门禁与初始化配置
+
+```bash
+# 在当前项目生成 caliper.config.json 默认配置
+caliper init
+
+# 机读 JSON 输出 + 检出任意布局问题或扫描异常时退出码为 1
+caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
+```
+
+---
+
+## AI Agent / MCP Server 接入
+
+内置零额外依赖的 stdio JSON-RPC MCP Server（`caliper mcp`），可直接接入 Claude Code、Cursor、Codex、T3 Code 等客户端，让 AI 改完 UI 后自动跑几何与光学自检：
+
+```json
+{
+  "mcpServers": {
+    "ui-caliper": {
+      "command": "caliper",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+暴露的 3 个 MCP 工具：
+- `layout_probe_scan`：扫描一个或多个 Web URL（支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`gridStep`、`outDir`）。
+- `layout_probe_mobile_scan`：扫描原生 iOS / Android 在线设备或离线 `treePath` + `screenshotPath`（支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep`、`checkPillOptical`）。
+- `layout_probe_doctor`：检查 Node、Playwright Chromium 与 `adb`/`simctl`/`idb`/`WDA` 移动端工具链状态。
+
+---
+
 ## 实测效果展示
 
 ### 交互式 HTML 报告 · 问题局部红线特写并列对比墙
@@ -154,104 +252,6 @@
 | `popover-anchor-misalign` | Web / iOS / Android | 下拉框/菜单/浮层边缘与触发器左/右/居中参考线近失偏位（2~16px/pt/dp） |
 | `popover-anchor-gap` | Web / iOS / Android | 下拉框/菜单/浮层遮挡触发器、贴死无间隙或间距异常过大 |
 | `popover-viewport-overflow` | Web / iOS / Android | 浮层/弹窗/抽屉/Sheet 展开后超出视口任意四边被截断 |
-
----
-
-## 快速开始
-
-### 安装与环境体检
-
-```bash
-# 方式一：直接从 npm 全局安装（推荐）
-npm i -g ui-caliper
-
-# 方式二：直接从 GitHub Release 安装预构建产物（同步发布于 GitHub Packages @shellmonster/ui-caliper）
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
-
-# 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
-pnpm install && pnpm build && npm link
-
-# 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境
-caliper doctor
-```
-
-### 1. Web 页面扫描（支持多视口、多图层自动展开与严格网格）
-
-```bash
-# 扫描在线页面或本地开发服，自动打开带局部红线特写墙的报告
-caliper scan http://127.0.0.1:5173/#/dashboard http://127.0.0.1:5173/#/settings \
-  --viewports 13inch,27inch-1080p,iphone-15 \
-  --explore-layers \
-  --max-layers 6 \
-  --grid-step 8 \
-  --lang zh \
-  --out ./reports/web-check \
-  --open
-
-# 一键自动拉起本地前端服务 -> 等待就绪 -> 扫描全部路由 -> 自动关闭进程树
-caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
-  --port 4173 \
-  --routes "#/dashboard,#/settings" \
-  --viewports 13inch,27inch-1080p \
-  --explore-layers \
-  --open
-```
-
-内置视口预设：`13inch`（1280×800）、`14inch`（1440×900）、`27inch-1080p`（1920×1080）、`27inch-2k`（2560×1440）、`iphone-15`（393×852）、`pixel-8`（412×915），也支持任意 `WxH`（如 `1024x768`）。
-
-### 2. 原生 Android / iOS 扫描（在线真机/模拟器 + 离线 Dump）
-
-```bash
-# 原生 Android（在线 ADB 设备或模拟器，自动换算逻辑 dp 并离线合成红线 PNG）
-caliper mobile --platform android --out ./reports/android --open
-
-# 原生 iOS（通过 WebDriverAgent 或 Meta idb + simctl，逻辑 pt）
-caliper mobile --platform ios \
-  --udid booted \
-  --wda-url http://127.0.0.1:8100 \
-  --out ./reports/ios \
-  --open
-
-# 离线模式（直接消费导出的 UIAutomator XML / WDA JSON / idb JSON + 截图 PNG，适合 CI/Appium）
-caliper mobile --platform android \
-  --tree ./window_dump.xml \
-  --screenshot ./screen.png \
-  --density 3 \
-  --min-touch-target 48 \
-  --out ./reports/android-ci
-```
-
-### 3. CI 门禁与初始化配置
-
-```bash
-# 在当前项目生成 caliper.config.json 默认配置
-caliper init
-
-# 机读 JSON 输出 + 检出任意布局问题或扫描异常时退出码为 1
-caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
-```
-
----
-
-## AI Agent / MCP Server 接入
-
-内置零额外依赖的 stdio JSON-RPC MCP Server（`caliper mcp`），可直接接入 Claude Code、Cursor、Codex、T3 Code 等客户端，让 AI 改完 UI 后自动跑几何与光学自检：
-
-```json
-{
-  "mcpServers": {
-    "ui-caliper": {
-      "command": "caliper",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-暴露的 3 个 MCP 工具：
-- `layout_probe_scan`：扫描一个或多个 Web URL（支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`gridStep`、`outDir`）。
-- `layout_probe_mobile_scan`：扫描原生 iOS / Android 在线设备或离线 `treePath` + `screenshotPath`（支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep`、`checkPillOptical`）。
-- `layout_probe_doctor`：检查 Node、Playwright Chromium 与 `adb`/`simctl`/`idb`/`WDA` 移动端工具链状态。
 
 ---
 
