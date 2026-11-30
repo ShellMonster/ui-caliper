@@ -1,4 +1,4 @@
-name: Publish to npm
+name: Publish & Release
 
 on:
   push:
@@ -7,7 +7,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  packages: write
   id-token: write
 
 jobs:
@@ -56,6 +57,11 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           TRUSTED_PUBLISHING: ${{ vars.NPM_TRUSTED_PUBLISHING }}
         run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if npm view "ui-caliper@${PKG_VERSION}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "ui-caliper@${PKG_VERSION} is already published on npm; skipping."
+            exit 0
+          fi
           if [ -z "$NPM_TOKEN" ] && [ "$TRUSTED_PUBLISHING" != "true" ]; then
             echo "Skipping npm publish: configure vars.NPM_TRUSTED_PUBLISHING=true (OIDC) or secrets.NPM_TOKEN to enable automatic npm publishing."
             exit 0
@@ -67,3 +73,42 @@ jobs:
             npm install -g npm@latest
           fi
           npm publish --provenance --access public --ignore-scripts --registry=https://registry.npmjs.org
+
+      - name: Create or update GitHub Release with tarball
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          TARBALL="ui-caliper-${PKG_VERSION}.tgz"
+          npm pack --ignore-scripts
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${TARBALL}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${TARBALL}" \
+              --title "ui-caliper ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
+          rm -f "${TARBALL}"
+
+      - name: Publish scoped package to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          SCOPE="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          SCOPED_NAME="@${SCOPE}/ui-caliper"
+          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" > ~/.npmrc
+          if npm view "${SCOPED_NAME}@${PKG_VERSION}" version --registry=https://npm.pkg.github.com >/dev/null 2>&1; then
+            echo "${SCOPED_NAME}@${PKG_VERSION} is already published on GitHub Packages; skipping."
+            exit 0
+          fi
+          SCOPED_NAME="${SCOPED_NAME}" node -e "
+            const fs = require('node:fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.name = process.env.SCOPED_NAME;
+            pkg.publishConfig = { registry: 'https://npm.pkg.github.com' };
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+          npm publish --ignore-scripts --registry=https://npm.pkg.github.com
