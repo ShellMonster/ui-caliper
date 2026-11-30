@@ -110,7 +110,7 @@ test/
 ## 6. 修改后必跑验证命令
 
 ```bash
-# 1. 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部 82 项单元与 Chromium 集成测试（任何源码改动必跑）
+# 1. 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部 91 项单元与 Chromium 集成测试（任何源码改动必跑）
 ! grep -rnE "from ['\"]\.\./" src/core/ && rm -rf dist && pnpm typecheck && pnpm build && pnpm test
 
 # 2. 可选：CLI 帮助与跨端环境体检
