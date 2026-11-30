@@ -1,6 +1,7 @@
 # UI Caliper (`ui-caliper` / `caliper`)
 
 [![CI](https://github.com/ShellMonster/ui-caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/ShellMonster/ui-caliper/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/ui-caliper)](https://www.npmjs.com/package/ui-caliper)
 [![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
@@ -160,10 +161,13 @@ With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the bas
 ### Installation & Environment Check
 
 ```bash
-# Option A: Install directly from the latest GitHub Release tarball
+# Option A: Install globally from npm (recommended)
+npm i -g ui-caliper
+
+# Option B: Install directly from the latest GitHub Release tarball
 npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
 
-# Option B: Clone, build, and link the global `caliper` command from source
+# Option C: Clone, build, and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
 
 # Verify Node / Playwright Chromium / adb / xcrun simctl / idb / WDA toolchain

@@ -1,6 +1,7 @@
 # UI Caliper（`ui-caliper` / `caliper`）
 
 [![CI](https://github.com/ShellMonster/ui-caliper/actions/workflows/ci.yml/badge.svg)](https://github.com/ShellMonster/ui-caliper/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/ui-caliper)](https://www.npmjs.com/package/ui-caliper)
 [![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
@@ -160,10 +161,13 @@
 ### 安装与环境体检
 
 ```bash
-# 方式一：直接从 GitHub Release 安装预构建产物
+# 方式一：直接从 npm 全局安装（推荐）
+npm i -g ui-caliper
+
+# 方式二：直接从 GitHub Release 安装预构建产物
 npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
 
-# 方式二：克隆源码安装依赖、构建并全局链接 `caliper` 命令
+# 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link
 
 # 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境

@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ShellMonster/ui-caliper.git"
+    "url": "git+https://github.com/ShellMonster/ui-caliper.git"
   },
   "homepage": "https://github.com/ShellMonster/ui-caliper#readme",
   "bugs": {
@@ -13,7 +13,7 @@
   },
   "type": "module",
   "bin": {
-    "caliper": "./dist/interfaces/cli.js"
+    "caliper": "dist/interfaces/cli.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -26,7 +26,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: 'https://registry.npmjs.org'
           cache: pnpm
 
       - name: Install dependencies
@@ -54,11 +53,17 @@ jobs:
 
       - name: Publish ui-caliper to npm
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           TRUSTED_PUBLISHING: ${{ vars.NPM_TRUSTED_PUBLISHING }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ] && [ "$TRUSTED_PUBLISHING" != "true" ]; then
-            echo "Skipping npm publish: configure secrets.NPM_TOKEN or vars.NPM_TRUSTED_PUBLISHING=true to enable automatic npm publishing."
+          if [ -z "$NPM_TOKEN" ] && [ "$TRUSTED_PUBLISHING" != "true" ]; then
+            echo "Skipping npm publish: configure vars.NPM_TRUSTED_PUBLISHING=true (OIDC) or secrets.NPM_TOKEN to enable automatic npm publishing."
             exit 0
+          fi
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+          else
+            # npm Trusted Publishing (OIDC) requires npm >= 11.5.1 with no empty _authToken in .npmrc
+            npm install -g npm@latest
           fi
           npm publish --provenance --access public --ignore-scripts --registry=https://registry.npmjs.org
