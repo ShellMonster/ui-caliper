@@ -1685,4 +1685,282 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       await new Promise<void>((r) => srv.close(() => r()));
     }
   }, 45_000);
+
+  it('Real-world desktop & Base UI FP reductions (6 fixes) E2E in Chromium: scrolling listbox popup, specular-lip button, floating corner badge, alignItemWithTrigger Select, right-aligned numeric column & frameless titlebar', async () => {
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Desktop Base UI FP Regression Fixture</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    html, body { margin: 0; padding: 0; height: 100%; background: #f3f4f6; color: #0f172a; }
+    .app-shell { display: flex; flex-direction: column; height: 800px; width: 1280px; overflow: hidden; }
+    /* 6. Frameless 30px desktop titlebar right above <main> inset workspace canvas */
+    header.titlebar {
+      display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+      height: 30px; padding: 0 12px; background: #f3f4f6; flex-shrink: 0;
+    }
+    .icon-btn {
+      position: relative; width: 26px; height: 26px; border-radius: 6px;
+      border: 1px solid #e2e8f0; background: #ffffff; color: #334155;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    /* 3. Floating corner counter badge on icon button */
+    .corner-badge {
+      position: absolute; right: -2px; top: -2px; min-width: 14px; height: 14px;
+      padding: 0 3px; border-radius: 999px; background: #dc2626; color: #ffffff;
+      font-size: 9px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+      pointer-events: none;
+    }
+    main { flex: 1; min-height: 0; padding: 0 6px 6px 228px; display: flex; flex-direction: column; }
+    .inset-canvas {
+      flex: 1; min-height: 0; background: #ffffff; border: 1px solid #cbd5e1;
+      border-radius: 8px; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+    /* 2. Primary button with 1px top specular lip (inset 0 1px 0) */
+    .btn-primary-lip {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent;
+      background: #4f46e5; color: #ffffff; font-size: 13px; font-weight: 500;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(20, 30, 60, 0.20);
+      cursor: pointer;
+    }
+    /* Negative 2: genuine low-contrast primary button */
+    .btn-bad-contrast {
+      display: inline-flex; align-items: center; justify-content: center;
+      height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent;
+      background: #4f46e5; color: #7570e8; font-size: 13px; font-weight: 500;
+    }
+    .row-actions { display: flex; align-items: center; gap: 12px; }
+    /* 1 & 4. Dropdown triggers & popups */
+    .trigger-shell {
+      width: 240px; height: 32px; border: 1px solid #cbd5e1; border-radius: 6px;
+      background: #ffffff; display: inline-flex; align-items: center; justify-content: space-between;
+      padding: 0 10px; font-size: 13px; cursor: pointer;
+    }
+    .scroll-popup {
+      display: none; position: fixed; left: 248px; top: 83px; width: 240px;
+      max-height: 220px; overflow-y: auto; padding: 4px;
+      background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14); z-index: 60;
+    }
+    .scroll-popup.open { display: block; }
+    .scroll-empty { padding: 8px 10px; font-size: 12px; color: #64748b; }
+    .scroll-list { display: flex; flex-direction: column; gap: 2px; }
+    .opt-item {
+      height: 32px; padding: 0 10px; border-radius: 4px; display: flex; align-items: center;
+      font-size: 13px; color: #0f172a; background: #ffffff; flex-shrink: 0;
+    }
+    .opt-item[aria-selected="true"] { background: #eef2ff; color: #3730a3; font-weight: 500; }
+    /* 4. alignItemWithTrigger Select popup (2nd option aligned directly over trigger at y=47..79) */
+    .item-aligned-popup {
+      display: none; position: fixed; left: 500px; top: 11px; width: 240px;
+      padding: 4px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14); z-index: 60;
+    }
+    .item-aligned-popup.open { display: block; }
+    /* Negative 4: genuine buggy popup colliding over an <input> combobox (y=47..79 -> partial overlap at y=62) */
+    .bad-overlap-popup {
+      display: none; position: fixed; left: 752px; top: 62px; width: 200px;
+      padding: 4px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14); z-index: 60;
+    }
+    .bad-overlap-popup.open { display: block; }
+    /* 5. Right-aligned numeric table column */
+    .data-table { width: 100%; border-collapse: collapse; }
+    .data-table th, .data-table td { padding: 8px 12px; border-bottom: 1px solid #e2e8f0; font-size: 13px; }
+    .num-cell { text-align: right; }
+    .rate-pill {
+      display: inline-flex; align-items: center; justify-content: center;
+      height: 22px; padding: 0 8px; border-radius: 999px;
+      background: #ecfdf5; color: #065f46; font-size: 12px; font-weight: 500;
+    }
+    /* Negative 6: two real content cards stuck 0px inside <main> */
+    .inner-stuck-wrap { display: flex; flex-direction: column; gap: 0; }
+    .inner-card {
+      background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="titlebar">
+      <button type="button" id="hdr-notices" class="icon-btn" aria-label="提醒中心">
+        <svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="#334155"/></svg>
+        <span aria-hidden="true" class="corner-badge">6</span>
+      </button>
+    </header>
+    <main>
+      <div class="inset-canvas" data-testid="app-inset-canvas">
+        <div class="row-actions">
+          <button type="button" id="city-combo-trigger" class="trigger-shell" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="city-listbox" aria-label="选择参保城市">北京市</button>
+          <button type="button" id="year-select-trigger" class="trigger-shell" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="year-listbox" aria-label="选择年度">2026 年度</button>
+          <input id="bad-combo-input" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="bad-listbox" aria-label="异常遮挡输入" value="上海" style="width:200px;height:32px;border:1px solid #cbd5e1;border-radius:6px;padding:0 10px;background:#fff;" />
+          <button type="button" id="primary-lip-btn" class="btn-primary-lip">保存邮箱配置</button>
+          <button type="button" id="bad-contrast-btn" class="btn-bad-contrast">低对比主按钮</button>
+        </div>
+
+        <table class="data-table">
+          <thead><tr><th>员工</th><th class="num-cell">出勤率</th></tr></thead>
+          <tbody>
+            <tr><td>张明</td><td class="num-cell"><span class="rate-pill" id="rate-100">100.00%</span></td></tr>
+            <tr><td>李华</td><td class="num-cell"><span class="rate-pill" id="rate-97">97.10%</span></td></tr>
+            <tr><td>王芳</td><td class="num-cell"><span class="rate-pill" id="rate-100b">100.00%</span></td></tr>
+          </tbody>
+        </table>
+
+        <div class="inner-stuck-wrap">
+          <section id="real-stuck-top" class="inner-card" data-slot="card">
+            <div style="font-weight:600;">区块一</div>
+            <div style="font-size:12px;color:#64748b;">正文内容 A</div>
+          </section>
+          <section id="real-stuck-bot" class="inner-card" data-slot="card">
+            <div style="font-weight:600;">区块二</div>
+            <div style="font-size:12px;color:#64748b;">正文内容 B</div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 1. Scrolling Popup (220px tall, completely in viewport) wrapping tall unclipped role="listbox" (~700px) -->
+  <div id="city-popup" class="scroll-popup" data-floating-popup="true">
+    <div class="scroll-empty">搜索城市结果</div>
+    <div id="city-listbox" class="scroll-list" role="listbox" aria-label="参保城市列表">
+      ${Array.from({ length: 22 }, (_, i) => `<div role="option" class="opt-item">城市选项 ${i + 1}</div>`).join('')}
+    </div>
+  </div>
+
+  <!-- 4. alignItemWithTrigger Select popup: 2nd option ("2026 年度") sits directly over #year-select-trigger -->
+  <div id="year-popup" class="item-aligned-popup" data-floating-popup="true">
+    <div id="year-listbox" role="listbox" aria-label="年度列表">
+      <div role="option" class="opt-item" aria-selected="false">2025 年度</div>
+      <div role="option" class="opt-item" aria-selected="true" data-selected="">2026 年度</div>
+      <div role="option" class="opt-item" aria-selected="false">2027 年度</div>
+    </div>
+  </div>
+
+  <!-- Negative 4: Buggy popup overlapping half of #bad-combo-input -->
+  <div id="bad-popup" class="bad-overlap-popup" data-floating-popup="true">
+    <div id="bad-listbox" role="listbox" aria-label="异常列表">
+      <div role="option" class="opt-item">上海</div>
+      <div role="option" class="opt-item">杭州</div>
+    </div>
+  </div>
+
+  <script>
+    const wire = (trigId, popId) => {
+      const t = document.getElementById(trigId);
+      const p = document.getElementById(popId);
+      t.addEventListener('click', () => {
+        const next = !p.classList.contains('open');
+        p.classList.toggle('open', next);
+        t.setAttribute('aria-expanded', next ? 'true' : 'false');
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          p.classList.remove('open');
+          t.setAttribute('aria-expanded', 'false');
+        }
+      });
+    };
+    wire('city-combo-trigger', 'city-popup');
+    wire('year-select-trigger', 'year-popup');
+    wire('bad-combo-input', 'bad-popup');
+  </script>
+</body>
+</html>`;
+
+    const srv = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(html);
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const addr = srv.address();
+    if (!addr || typeof addr === 'string') throw new Error('failed to bind server');
+    const url = `http://127.0.0.1:${addr.port}/`;
+
+    try {
+      const { results } = await scanUrls({
+        urls: [url],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        captureScreenshots: 'never',
+        checkPillOptical: true,
+        exploreLayers: true,
+        maxLayersPerPage: 5,
+        waitAfterLoadMs: 50,
+      });
+
+      const base = results.find((r) => r.layer?.kind === 'base');
+      expect(base).toBeDefined();
+      const baseFindings = base!.analysis.findings;
+
+      // Fix 2: Specular-lip primary button (#primary-lip-btn) has ZERO optical/contrast/clipping findings,
+      // while genuine low-contrast button (#bad-contrast-btn) STILL fires low-contrast-text!
+      expect(baseFindings.filter((f) => f.subject.selector === '#primary-lip-btn')).toHaveLength(0);
+      expect(
+        baseFindings.some(
+          (f) => f.subject.selector === '#bad-contrast-btn' && f.rule === 'low-contrast-text',
+        ),
+      ).toBe(true);
+
+      // Fix 3: Icon button with floating corner badge (#hdr-notices) has ZERO optical asymmetry findings!
+      expect(baseFindings.filter((f) => f.subject.selector === '#hdr-notices')).toHaveLength(0);
+
+      // Fix 5: Right-aligned numeric column (#rate-97 vs #rate-100) has ZERO x-rail-left-drift!
+      expect(
+        baseFindings.some(
+          (f) => f.subject.selector === '#rate-97' && f.rule === 'x-rail-left-drift',
+        ),
+      ).toBe(false);
+
+      // Fix 6: Frameless <header> titlebar above <main> inset canvas has ZERO block-gap-collapsed,
+      // while genuine stuck content cards inside <main> (#real-stuck-top / #real-stuck-bot) STILL fire!
+      expect(
+        baseFindings.some(
+          (f) => f.rule === 'block-gap-collapsed' && f.anchor.selector === '#hdr-notices',
+        ),
+      ).toBe(false);
+      expect(
+        baseFindings.some(
+          (f) =>
+            f.rule === 'block-gap-collapsed' &&
+            f.anchor.selector === '#real-stuck-top' &&
+            f.subject.selector === '#real-stuck-bot',
+        ),
+      ).toBe(true);
+
+      // Fix 1: Scrolling listbox inside max-height:220px overflow-y:auto Popup has ZERO
+      // popover-viewport-overflow and ZERO popover-anchor-gap!
+      const cityLayer = results.find((r) => r.layer?.label === '选择参保城市');
+      expect(cityLayer).toBeDefined();
+      expect(cityLayer!.layer!.anchor!.surfaceRect.height).toBeLessThanOrEqual(225);
+      expect(
+        cityLayer!.analysis.findings.filter(
+          (f) => f.rule === 'popover-viewport-overflow' || f.rule === 'popover-anchor-gap',
+        ),
+      ).toHaveLength(0);
+
+      // Fix 4: alignItemWithTrigger Select ("选择年度") has ZERO popover-anchor-gap overlap error,
+      // while buggy colliding popup over <input> ("异常遮挡输入") STILL fires popover-anchor-gap error!
+      const yearLayer = results.find((r) => r.layer?.label === '选择年度');
+      expect(yearLayer).toBeDefined();
+      expect(yearLayer!.layer!.anchor!.alignedWithTriggerItem).toBe(true);
+      expect(
+        yearLayer!.analysis.findings.filter((f) => f.rule === 'popover-anchor-gap'),
+      ).toHaveLength(0);
+
+      const badLayer = results.find((r) => r.layer?.label === '异常遮挡输入');
+      expect(badLayer).toBeDefined();
+      expect(
+        badLayer!.analysis.findings.some(
+          (f) => f.rule === 'popover-anchor-gap' && f.severity === 'error',
+        ),
+      ).toBe(true);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  }, 30_000);
 });

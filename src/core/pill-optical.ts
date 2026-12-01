@@ -330,6 +330,31 @@ export function measurePillOpticalInImage(
   const pillH = pillBottomPx - pillTopPx;
   if (pillW < Math.round(18 * s) || pillH < Math.round(12 * s)) return null;
 
+  // Build physical-pixel exclusion masks for floating corner badges/counters (expanded 1 logical unit
+  // to absorb badge rings & AA halos) so corner counters never skew button fill or optical ink bounds.
+  const badgeMasks: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  if (atom.floatingBadgeRects && atom.floatingBadgeRects.length > 0) {
+    const padPx = Math.ceil(1 * s);
+    for (const b of atom.floatingBadgeRects) {
+      if (b.width > 0 && b.height > 0) {
+        badgeMasks.push({
+          x0: Math.floor(b.left * s) - padPx,
+          y0: Math.floor(b.top * s) - padPx,
+          x1: Math.ceil(b.right * s) + padPx,
+          y1: Math.ceil(b.bottom * s) + padPx,
+        });
+      }
+    }
+  }
+  const hasBadgeMasks = badgeMasks.length > 0;
+  const isInBadgeMask = (px: number, py: number): boolean => {
+    for (let i = 0; i < badgeMasks.length; i++) {
+      const m = badgeMasks[i];
+      if (px >= m.x0 && px < m.x1 && py >= m.y0 && py < m.y1) return true;
+    }
+    return false;
+  };
+
   // 3. Estimate interior fill color (`pillBg`) by median-sampling inner top/bottom/side margins
   const borderInset = Math.max(1, Math.round(1.5 * s));
   const cornerInset = Math.max(
@@ -343,8 +368,8 @@ export function measurePillOpticalInImage(
   const bgX1 = clamp(pillRightPx - cornerInset, bgX0 + 1, pillRightPx);
   const bgStepX = Math.max(1, Math.floor((bgX1 - bgX0) / 16));
   for (let x = bgX0; x < bgX1; x += bgStepX) {
-    bgSamples.push(rgbAt(img, x, sampleYTop));
-    bgSamples.push(rgbAt(img, x, sampleYBot));
+    if (!hasBadgeMasks || !isInBadgeMask(x, sampleYTop)) bgSamples.push(rgbAt(img, x, sampleYTop));
+    if (!hasBadgeMasks || !isInBadgeMask(x, sampleYBot)) bgSamples.push(rgbAt(img, x, sampleYBot));
   }
   const innerLeftX = clamp(
     pillLeftPx + Math.max(borderInset + 1, Math.round(pillH * 0.2)),
@@ -357,8 +382,8 @@ export function measurePillOpticalInImage(
     pillRightPx - 1,
   );
   for (let y = sampleYTop; y <= sampleYBot; y += Math.max(1, Math.floor(pillH / 6))) {
-    bgSamples.push(rgbAt(img, innerLeftX, y));
-    bgSamples.push(rgbAt(img, innerRightX, y));
+    if (!hasBadgeMasks || !isInBadgeMask(innerLeftX, y)) bgSamples.push(rgbAt(img, innerLeftX, y));
+    if (!hasBadgeMasks || !isInBadgeMask(innerRightX, y)) bgSamples.push(rgbAt(img, innerRightX, y));
     if (isField) {
       // Fields are left-aligned; extra right-side interior samples protect median fill color
       const rightMidX = clamp(
@@ -366,7 +391,7 @@ export function measurePillOpticalInImage(
         pillLeftPx,
         pillRightPx - 1,
       );
-      bgSamples.push(rgbAt(img, rightMidX, y));
+      if (!hasBadgeMasks || !isInBadgeMask(rightMidX, y)) bgSamples.push(rgbAt(img, rightMidX, y));
     }
   }
   const pillBg = medianRgb(bgSamples);
@@ -532,6 +557,297 @@ export function measurePillOpticalInImage(
     rowSafeRight[row] = rRight;
   }
 
+  // Strip decorative 1..2.5 logical px inner specular lips / inset bevels / inset rings
+  // (e.g. `box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.22)` or `ring-1 ring-inset`) along the inner
+  // walls of buttons/pills so thin uniform edge-to-edge highlight lines are never misread as clipped
+  // glyph ink or low-contrast text, while real clipped glyphs (non-uniform, discontinuous, extending
+  // deeper into the interior) remain 100% intact.
+  if (pillW >= Math.round(24 * s) && pillH >= Math.round(14 * s)) {
+    const edgeZoneY = Math.min(Math.floor(scanH * 0.25), Math.ceil(3.5 * s));
+    const edgeZoneX = Math.min(Math.floor(scanW * 0.2), Math.ceil(3.5 * s));
+    const maxStripThick = Math.max(2, Math.ceil(2.5 * s));
+
+    // Estimate interior foreground p95 distance strictly away from the outer 3.5px rim
+    const intHist = new Uint32Array(443);
+    let intCount = 0;
+    const intRowStart = Math.min(scanH, edgeZoneY);
+    const intRowEnd = Math.max(intRowStart, scanH - edgeZoneY);
+    for (let row = intRowStart; row < intRowEnd; row++) {
+      const y = scanTop + row;
+      const rL = rowSafeLeft[row] + edgeZoneX;
+      const rR = rowSafeRight[row] - edgeZoneX;
+      for (let x = rL; x < rR; x++) {
+        if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
+        const d = rgbDist(rgbAt(img, x, y), pillBg);
+        if (d >= opts.inkDiffThreshold) {
+          intHist[Math.min(442, Math.round(d))]++;
+          intCount++;
+        }
+      }
+    }
+    let interiorP95 = 0;
+    if (intCount > 0) {
+      const target = Math.max(1, Math.ceil(intCount * 0.95));
+      let acc = 0;
+      for (let b = 0; b <= 442; b++) {
+        acc += intHist[b];
+        if (acc >= target) {
+          interiorP95 = b;
+          break;
+        }
+      }
+    }
+
+    const inspectHorizRow = (row: number) => {
+      if (row < 0 || row >= scanH) {
+        return { safeW: 0, coverage: 0, uniform: false, stripDist: 0, stripContrast: 1 };
+      }
+      const rL = rowSafeLeft[row];
+      const rR = rowSafeRight[row];
+      const safeW = rR - rL;
+      if (safeW < Math.round(10 * s)) {
+        return { safeW, coverage: 0, uniform: false, stripDist: 0, stripContrast: 1 };
+      }
+      const y = scanTop + row;
+      let validW = 0;
+      let inkCount = 0;
+      const samples: [number, number, number][] = [];
+      const sampleStride = Math.max(1, Math.floor(safeW / 32));
+      for (let x = rL; x < rR; x++) {
+        if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
+        validW++;
+        const rgb = rgbAt(img, x, y);
+        const dist = rgbDist(rgb, pillBg);
+        if (dist >= opts.inkDiffThreshold) {
+          inkCount++;
+          if (samples.length < 32 && (x - rL) % sampleStride === 0) {
+            samples.push(rgb);
+          }
+        }
+      }
+      if (validW < Math.round(10 * s) || inkCount === 0) {
+        return { safeW: validW, coverage: 0, uniform: false, stripDist: 0, stripContrast: 1 };
+      }
+      if (samples.length < 4) {
+        // Fallback: collect up to 16 ink pixels directly
+        for (let x = rL; x < rR && samples.length < 16; x++) {
+          if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
+          const rgb = rgbAt(img, x, y);
+          if (rgbDist(rgb, pillBg) >= opts.inkDiffThreshold) samples.push(rgb);
+        }
+      }
+      const medRgb = medianRgb(samples);
+      let nearMed = 0;
+      for (const sr of samples) {
+        if (rgbDist(sr, medRgb) <= 30) nearMed++;
+      }
+      return {
+        safeW: validW,
+        coverage: inkCount / validW,
+        uniform: samples.length >= 4 && nearMed / samples.length >= 0.8,
+        stripDist: rgbDist(medRgb, pillBg),
+        stripContrast: wcagContrastRatio(medRgb, pillBg),
+      };
+    };
+
+    const trimHorizEdge = (fromTop: boolean) => {
+      const step = fromTop ? 1 : -1;
+      const startRow = fromTop ? 0 : scanH - 1;
+      let idx = 0;
+      // Skip initial empty rows (e.g. transparent 1px outer border matching pillBg)
+      while (idx < edgeZoneY) {
+        const info = inspectHorizRow(startRow + idx * step);
+        if (info.coverage >= 0.15) break;
+        idx++;
+      }
+      if (idx >= edgeZoneY) return;
+      const stripRows: number[] = [];
+      let maxStripDist = 0;
+      let maxStripContrast = 1;
+      while (idx < edgeZoneY && stripRows.length <= maxStripThick) {
+        const r = startRow + idx * step;
+        const info = inspectHorizRow(r);
+        if (info.coverage >= 0.72 && info.uniform) {
+          stripRows.push(r);
+          if (info.stripDist > maxStripDist) maxStripDist = info.stripDist;
+          if (info.stripContrast > maxStripContrast) maxStripContrast = info.stripContrast;
+          idx++;
+        } else {
+          break;
+        }
+      }
+      if (stripRows.length === 0 || stripRows.length > maxStripThick) return;
+      const nextRow1 = startRow + idx * step;
+      const nextInfo1 = inspectHorizRow(nextRow1);
+      const nextRow2 = startRow + (idx + 1) * step;
+      const nextInfo2 = inspectHorizRow(nextRow2);
+      const hasCleanGapAfter =
+        nextInfo1.coverage < 0.15 ||
+        (nextInfo1.coverage < 0.45 &&
+          nextInfo1.stripDist < maxStripDist * 0.8 &&
+          nextInfo2.coverage < 0.15);
+      const isWeakLowContrastRim =
+        maxStripContrast < 2.8 && interiorP95 > 0 && maxStripDist < interiorP95 * 0.65;
+      if (hasCleanGapAfter || isWeakLowContrastRim) {
+        for (const r of stripRows) {
+          rowSafeLeft[r] = 0;
+          rowSafeRight[r] = 0;
+        }
+        // Also strip 1-pixel AA fade fringe if immediately followed by a clean background row
+        if (
+          nextInfo1.coverage >= 0.15 &&
+          nextInfo1.coverage < 0.45 &&
+          nextInfo1.stripDist < maxStripDist * 0.8 &&
+          nextInfo2.coverage < 0.15 &&
+          nextRow1 >= 0 &&
+          nextRow1 < scanH
+        ) {
+          rowSafeLeft[nextRow1] = 0;
+          rowSafeRight[nextRow1] = 0;
+        }
+        // On rounded controls (`border-radius > 0`), `box-shadow: inset 0 ±1px 0` wraps downward/upward
+        // around the two curved corner shoulders (`y` within `effectiveRadiusPx` of that edge).
+        // Tighten the corner-zone SDF wall pad ONLY for rows inside that edge's corner arc so residual
+        // curved specular shoulder pixels never stick out as false left/right ink at `gap ≈ 2..3px`.
+        if (effectiveRadiusPx >= 2 * s) {
+          const stripEdgeDepthPx = fromTop
+            ? scanTop + stripRows[stripRows.length - 1] - pillTopPx + 1
+            : pillBottomPx - (scanTop + stripRows[stripRows.length - 1]);
+          const shoulderSdfPad = Math.max(arcBorderPad, stripEdgeDepthPx + Math.ceil(1.5 * s));
+          const cornerArcLimitPx = effectiveRadiusPx + Math.ceil(2 * s);
+          for (let row = 0; row < scanH; row++) {
+            if (rowSafeRight[row] <= rowSafeLeft[row]) continue;
+            const y = scanTop + row;
+            const distFromEdge = fromTop ? y - pillTopPx : pillBottomPx - 1 - y;
+            if (distFromEdge > cornerArcLimitPx) continue;
+            let rl = rowSafeLeft[row];
+            let rr = rowSafeRight[row];
+            while (
+              rl < rr &&
+              -sdRoundedBox(
+                rl + 0.5,
+                y + 0.5,
+                pillCenterXPx,
+                pillCenterYPx,
+                pillHalfWPx,
+                pillHalfHPx,
+                effectiveRadiusPx,
+              ) < shoulderSdfPad
+            ) {
+              rl++;
+            }
+            while (
+              rr > rl &&
+              -sdRoundedBox(
+                rr - 0.5,
+                y + 0.5,
+                pillCenterXPx,
+                pillCenterYPx,
+                pillHalfWPx,
+                pillHalfHPx,
+                effectiveRadiusPx,
+              ) < shoulderSdfPad
+            ) {
+              rr--;
+            }
+            if (rr <= rl) {
+              rowSafeLeft[row] = 0;
+              rowSafeRight[row] = 0;
+            } else {
+              rowSafeLeft[row] = rl;
+              rowSafeRight[row] = rr;
+            }
+          }
+        }
+      }
+    };
+
+    trimHorizEdge(true);
+    trimHorizEdge(false);
+
+    // Symmetric check for thin uniform vertical inner inset rings (left/right edges)
+    const inspectVertCol = (x: number) => {
+      if (x < scanLeft || x >= scanRight) {
+        return { validH: 0, coverage: 0, uniform: false, stripDist: 0, stripContrast: 1 };
+      }
+      let validH = 0;
+      let inkCount = 0;
+      const samples: [number, number, number][] = [];
+      for (let row = 0; row < scanH; row++) {
+        if (x < rowSafeLeft[row] || x >= rowSafeRight[row]) continue;
+        const y = scanTop + row;
+        if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
+        validH++;
+        const rgb = rgbAt(img, x, y);
+        if (rgbDist(rgb, pillBg) >= opts.inkDiffThreshold) {
+          inkCount++;
+          if (samples.length < 24) samples.push(rgb);
+        }
+      }
+      if (validH < Math.round(8 * s) || inkCount === 0) {
+        return { validH, coverage: 0, uniform: false, stripDist: 0, stripContrast: 1 };
+      }
+      const medRgb = medianRgb(samples);
+      let nearMed = 0;
+      for (const sr of samples) {
+        if (rgbDist(sr, medRgb) <= 30) nearMed++;
+      }
+      return {
+        validH,
+        coverage: inkCount / validH,
+        uniform: samples.length >= 4 && nearMed / samples.length >= 0.8,
+        stripDist: rgbDist(medRgb, pillBg),
+        stripContrast: wcagContrastRatio(medRgb, pillBg),
+      };
+    };
+
+    const trimVertEdge = (fromLeft: boolean) => {
+      const step = fromLeft ? 1 : -1;
+      const startX = fromLeft ? scanLeft : scanRight - 1;
+      let idx = 0;
+      while (idx < edgeZoneX) {
+        const info = inspectVertCol(startX + idx * step);
+        if (info.coverage >= 0.15) break;
+        idx++;
+      }
+      if (idx >= edgeZoneX) return;
+      const stripCols: number[] = [];
+      let maxStripDist = 0;
+      let maxStripContrast = 1;
+      while (idx < edgeZoneX && stripCols.length <= maxStripThick) {
+        const cx = startX + idx * step;
+        const info = inspectVertCol(cx);
+        if (info.coverage >= 0.72 && info.uniform) {
+          stripCols.push(cx);
+          if (info.stripDist > maxStripDist) maxStripDist = info.stripDist;
+          if (info.stripContrast > maxStripContrast) maxStripContrast = info.stripContrast;
+          idx++;
+        } else {
+          break;
+        }
+      }
+      if (stripCols.length === 0 || stripCols.length > maxStripThick) return;
+      const nextInfo = inspectVertCol(startX + idx * step);
+      const hasCleanGapAfter = nextInfo.coverage < 0.15;
+      const isWeakLowContrastRim =
+        maxStripContrast < 2.8 && interiorP95 > 0 && maxStripDist < interiorP95 * 0.65;
+      if (hasCleanGapAfter || isWeakLowContrastRim) {
+        const cutX = fromLeft ? stripCols[stripCols.length - 1] + 1 : stripCols[stripCols.length - 1];
+        for (let row = 0; row < scanH; row++) {
+          if (rowSafeRight[row] <= rowSafeLeft[row]) continue;
+          if (fromLeft) {
+            if (rowSafeLeft[row] < cutX) rowSafeLeft[row] = Math.min(cutX, rowSafeRight[row]);
+          } else if (rowSafeRight[row] > cutX) {
+            rowSafeRight[row] = Math.max(cutX, rowSafeLeft[row]);
+          }
+        }
+      }
+    };
+
+    trimVertEdge(true);
+    trimVertEdge(false);
+  }
+
   // Dual-pass peak-adaptive ink threshold (W1.2 / M9):
   // Pass 1 computes the 95th percentile foreground RGB distance so faint diagonal watermark strokes
   // (e.g. 7% black on white -> dist ~31) are rejected, while per-zone re-estimation below ensures
@@ -547,6 +863,7 @@ export function measurePillOpticalInImage(
       const rL = Math.max(xMin, rowSafeLeft[row]);
       const rR = Math.min(xMax, rowSafeRight[row]);
       for (let x = rL; x < rR; x++) {
+        if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
         const dist = rgbDist(rgbAt(img, x, y), pillBg);
         if (dist >= opts.inkDiffThreshold) {
           hist[Math.min(442, Math.round(dist))]++;
@@ -605,6 +922,7 @@ export function measurePillOpticalInImage(
       const rL = Math.max(xMin, rowSafeLeft[row]);
       const rR = Math.min(xMax, rowSafeRight[row]);
       for (let x = rL; x < rR; x++) {
+        if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
         if (rgbDist(rgbAt(img, x, y), pillBg) >= threshold) {
           const idx = x - xMin;
           colCounts[idx]++;
@@ -865,14 +1183,23 @@ export function measurePillOpticalInImage(
       let rowCount = 0;
       let rowFirstX = -1;
       let rowLastX = -1;
+      const rowSampleStride = Math.max(1, Math.floor((xEnd - xStart) / 28));
+      let rowSamplesAdded = 0;
       for (let x = xStart; x < xEnd; x++) {
+        if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
         const pxRgb = rgbAt(img, x, y);
         const dist = rgbDist(pxRgb, pillBg);
         if (dist >= inkThreshold) {
           rowCount++;
           if (rowFirstX === -1) rowFirstX = x;
           rowLastX = x;
-          if (collectContrast && inkSamples.length < 400) {
+          if (
+            collectContrast &&
+            rowSamplesAdded < 28 &&
+            inkSamples.length < 1200 &&
+            (rowCount === 1 || (x - xStart) % rowSampleStride === 0)
+          ) {
+            rowSamplesAdded++;
             inkSamples.push({ dist, rgb: [pxRgb[0], pxRgb[1], pxRgb[2]] });
           }
         }
@@ -932,8 +1259,8 @@ export function measurePillOpticalInImage(
     let contrastRatio: number | undefined;
     if (collectContrast && inkSamples.length >= 6) {
       inkSamples.sort((a, b) => b.dist - a.dist);
-      // Use top-25% deepest ink pixels (avoids anti-aliased edge pixels diluting glyph foreground color)
-      const topN = Math.max(4, Math.min(32, Math.floor(inkSamples.length * 0.25)));
+      // Use top-25% deepest ink pixels across all glyph rows (avoids anti-aliased edge pixels diluting glyph foreground color)
+      const topN = Math.max(4, Math.min(48, Math.floor(inkSamples.length * 0.25)));
       const rs = inkSamples.slice(0, topN).map((item) => item.rgb[0]);
       const gs = inkSamples.slice(0, topN).map((item) => item.rgb[1]);
       const bs = inkSamples.slice(0, topN).map((item) => item.rgb[2]);

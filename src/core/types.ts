@@ -37,6 +37,12 @@ export interface LayerAnchorMeta {
   readonly triggerLabel?: string;
   readonly triggerSelector?: string;
   readonly zIndex?: number;
+  /**
+   * True when an anchored `dropdown` intentionally overlays its non-input Select trigger
+   * with the active/selected option aligned directly over the trigger (`alignItemWithTrigger`,
+   * e.g. Base UI Select, Radix `position="item-aligned"`, macOS `NSPopUpButton`).
+   */
+  readonly alignedWithTriggerItem?: boolean;
 }
 
 export interface LayerMeta {
@@ -83,6 +89,12 @@ export interface VisualAtom {
   readonly inNavContainer?: boolean;
   /** True when the atom sits inside a docked sidebar / complementary landmark (`<aside>`, `[role="complementary"]`). */
   readonly inAsideContainer?: boolean;
+  /** True when the atom is a top-level page/app header or titlebar (`<header>`, `[role="banner"]` outside `<main>`/cards) or sits inside one. */
+  readonly inPageHeader?: boolean;
+  /** True when a card container represents the primary `<main>` / inset app workspace canvas shell. */
+  readonly isMainWorkspaceCanvas?: boolean;
+  /** Absolute-positioned floating corner badges/counters inside a button/pill (excluded from optical ink-centering bounds). */
+  readonly floatingBadgeRects?: readonly BoxRect[];
   /** True when the extractor recognized a rounded pill / chip / badge / capsule container. */
   readonly isPillCandidate?: boolean;
   /** True when a card/section has distinct visual chrome (border, elevation shadow, rounded corners, or distinct fill). */

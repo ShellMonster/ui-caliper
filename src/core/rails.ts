@@ -702,23 +702,24 @@ export function analyzeRailGrid(
     }
 
     if (bestAnchor) {
-      // Variable-text-width status pills/badges (e.g. "Active" vs "Invited" or centered "Healthy" vs "Deploying"
-      // in a table column): exempt right edge when left edge is already snapped onto a rail, and exempt
-      // both left/right edges when paired pills share the same horizontal center (`midX`) within tolerance.
+      // Variable-text-width status pills/badges (e.g. "Active" vs "Invited", centered "Healthy" vs "Deploying",
+      // or right-aligned numeric/percentage columns like "97.10%" vs "100.00%"):
+      //  - Left-aligned pills (`left` aligned) exempt right edge drift.
+      //  - Center-aligned pills (`midX` aligned) exempt both left and right edge drift.
+      //  - Right-aligned pills/labels/controls/columns (`right` aligned) exempt left edge drift.
       const isLeftAlignedPillRight =
         edge === 'right' &&
         atom.subKind === 'pill' &&
+        atom.isRightAlignedText !== true &&
         edgeDecisionMap.get(`${atom.id}:left`)?.status === 'aligned';
       const isCenterAlignedPillPair =
         atom.subKind === 'pill' &&
         bestAnchor.anchorAtom.subKind === 'pill' &&
+        atom.isRightAlignedText !== true &&
+        bestAnchor.anchorAtom.isRightAlignedText !== true &&
         Math.abs(atom.rect.midX - bestAnchor.anchorAtom.rect.midX) <= opts.alignTolerancePx;
-      // W3.1: Variable-length right-aligned form labels align on their right edge (exempt left edge drift);
-      // symmetrically exempt right edge drift on left-aligned variable-length labels.
-      const isRightAlignedLabelLeft =
+      const hasAlignedRightPeer =
         edge === 'left' &&
-        atom.subKind === 'label' &&
-        atom.isRightAlignedText === true &&
         (Math.abs(atom.rect.right - bestAnchor.anchorAtom.rect.right) <= opts.alignTolerancePx ||
           hasAnyCompatiblePeer(
             atom,
@@ -728,6 +729,22 @@ export function analyzeRailGrid(
             false,
             true,
           ));
+      const isRightAlignedPillLeft =
+        edge === 'left' &&
+        atom.subKind === 'pill' &&
+        bestAnchor.anchorAtom.subKind === 'pill' &&
+        hasAlignedRightPeer;
+      // Right-aligned labels, numeric/financial columns, or explicitly right-aligned variable-width controls
+      // align on their right edge (exempt left edge drift while still enforcing right edge alignment).
+      const isRightAlignedColumnLeft =
+        edge === 'left' &&
+        atom.subKind !== 'field' &&
+        hasAlignedRightPeer &&
+        (atom.isRightAlignedText === true ||
+          bestAnchor.anchorAtom.isRightAlignedText === true ||
+          (atom.inTableBodyCell === true &&
+            bestAnchor.anchorAtom.inTableBodyCell === true &&
+            Math.abs(atom.rect.width - bestAnchor.anchorAtom.rect.width) >= opts.nearMissMinPx));
       const isLeftAlignedLabelRight =
         edge === 'right' &&
         atom.subKind === 'label' &&
@@ -737,7 +754,8 @@ export function analyzeRailGrid(
       if (
         isLeftAlignedPillRight ||
         isCenterAlignedPillPair ||
-        isRightAlignedLabelLeft ||
+        isRightAlignedPillLeft ||
+        isRightAlignedColumnLeft ||
         isLeftAlignedLabelRight
       ) {
         edgeDecisionMap.set(`${atom.id}:${edge}`, {

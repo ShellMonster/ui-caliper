@@ -1072,4 +1072,60 @@ describe('Astra review P1 & P2 regression suite', () => {
     const m11cRes = analyzeSpacingAndGeometry(m11ValidAccordion, { width: 1280, height: 800 });
     expect(m11cRes.findings.filter((f) => f.rule === 'block-gap-collapsed')).toHaveLength(0);
   });
+
+  it('exempts frameless desktop top <header> chrome adjacent to <main> inset workspace canvas while still catching stuck content cards inside <main>', () => {
+    const atoms: VisualAtom[] = [
+      // Top-level frameless titlebar buttons inside <header> (y = 2..28, gapY = 2.5px above workspace canvas)
+      atom('hdr-cmd', 460, 2, 320, 26, {
+        kind: 'control',
+        subKind: 'button',
+        regionId: 'reg-header',
+        inPageHeader: true,
+      }),
+      atom('hdr-bell', 1150, 2, 26, 26, {
+        kind: 'control',
+        subKind: 'button',
+        regionId: 'reg-header',
+        inPageHeader: true,
+      }),
+      // Main inset workspace canvas shell below the titlebar (y = 30.5..794, height = 763.5px)
+      atom('workspace-canvas', 228, 30.5, 1046, 763.5, {
+        kind: 'card',
+        subKind: 'card',
+        tag: 'div',
+        regionId: 'reg-main',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+        isMainWorkspaceCanvas: true,
+      }),
+      // Genuine stuck content cards INSIDE the workspace canvas (gapY = 1px -> MUST still flag!)
+      atom('inner-card-1', 250, 60, 960, 120, {
+        kind: 'card',
+        subKind: 'card',
+        tag: 'section',
+        regionId: 'reg-main',
+        ancestorAtomIds: ['workspace-canvas'],
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+      }),
+      atom('inner-card-2', 250, 181, 960, 140, {
+        kind: 'card',
+        subKind: 'card',
+        tag: 'section',
+        regionId: 'reg-main',
+        ancestorAtomIds: ['workspace-canvas'],
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+      }),
+    ];
+
+    const res = analyzeSpacingAndGeometry(atoms, { width: 1280, height: 800 });
+    const collapsed = res.findings.filter((f) => f.rule === 'block-gap-collapsed');
+    // Zero false positives between top titlebar controls and main workspace canvas
+    expect(collapsed.some((f) => f.anchor.id === 'hdr-cmd' || f.anchor.id === 'hdr-bell')).toBe(false);
+    // Real stuck content cards inside <main> MUST still fire block-gap-collapsed!
+    expect(
+      collapsed.some((f) => f.anchor.id === 'inner-card-1' && f.subject.id === 'inner-card-2'),
+    ).toBe(true);
+  });
 });
