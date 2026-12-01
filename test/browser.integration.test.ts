@@ -2009,6 +2009,12 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       background: #e0f2fe; color: #0369a1; border-radius: 999px; font-size: 12px;
       white-space: nowrap;
     }
+    /* 4b. Subtle 4px right overflow (within 1-8px band): box inner width is 94px, pill is 98px -> +4px past inner right */
+    #overflow-right-4px-pill {
+      display: inline-block; width: 98px; height: 24px; line-height: 24px;
+      background: #e0f2fe; color: #0369a1; border-radius: 999px; font-size: 12px;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -2022,6 +2028,9 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
 
     <div class="right-box">
       <span id="overflow-right-pill">超出容器右边界的长文本</span>
+    </div>
+    <div class="right-box">
+      <span id="overflow-right-4px-pill">微溢出四像素</span>
     </div>
   </main>
 
@@ -2103,10 +2112,16 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       expect(iconBtnAtom).toBeDefined();
       expect(iconBtnAtom!.floatingBadgeRects).toBeUndefined();
 
-      // 4. Right-overflowing pill inside a right-aligned parent MUST NOT be marked isRightAlignedText=true!
+      // 4. Right-overflowing pills (both large overflow and subtle 4px overflow in 1-8px band)
+      //    inside a right-aligned parent MUST NOT be marked isRightAlignedText=true!
       const overflowAtom = extractedBaseAtoms.find((a) => a.selector === '#overflow-right-pill');
       expect(overflowAtom).toBeDefined();
       expect(overflowAtom!.isRightAlignedText).not.toBe(true);
+      const overflow4pxAtom = extractedBaseAtoms.find(
+        (a) => a.selector === '#overflow-right-4px-pill',
+      );
+      expect(overflow4pxAtom).toBeDefined();
+      expect(overflow4pxAtom!.isRightAlignedText).not.toBe(true);
     } finally {
       await new Promise<void>((r) => srv.close(() => r()));
     }

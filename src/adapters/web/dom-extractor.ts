@@ -2023,7 +2023,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           ps.display !== 'inline' &&
           ps.display !== 'contents' &&
           pr.width >= 8 &&
-          item.rect.right > parentInnerRight + 8
+          item.rect.right > parentInnerRight + 0.5
         ) {
           overflowsParentRight = true;
           break;
@@ -2046,7 +2046,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           ps.textAlign === 'right' ||
           ps.textAlign === 'end'
         ) {
-          if (Math.abs(parentInnerRight - item.rect.right) <= 8) {
+          const rightGap = parentInnerRight - item.rect.right;
+          if (rightGap >= -0.5 && rightGap <= 8) {
             isParentRightAligned = true;
             break;
           }
