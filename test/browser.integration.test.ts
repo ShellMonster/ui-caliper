@@ -1963,4 +1963,152 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       await new Promise<void>((r) => srv.close(() => r()));
     }
   }, 30_000);
+
+  it('PR #1 review negative regressions in Chromium: shared initial overlay shell dedup, base-layer pruning of card-slotted overlay shells, positioned icon not masked as floatingBadgeRects, and right-overflowing text not marked isRightAlignedText', async () => {
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>PR #1 Review Negative Regressions</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    html, body { margin: 0; padding: 24px; background: #f8fafc; color: #0f172a; }
+    /* 1. Shared 220x80 fixed shell wrapping BOTH role="listbox" and role="menu" */
+    #shared-shell {
+      position: fixed; left: 40px; top: 260px; width: 220px; height: 80px;
+      overflow-y: auto; background: #ffffff; border: 1px solid #cbd5e1;
+      border-radius: 8px; padding: 4px; z-index: 40;
+    }
+    /* 2. 220x80 overflow:hidden data-slot="card" fixed shell wrapping role="listbox" */
+    #card-shell {
+      position: fixed; left: 300px; top: 260px; width: 220px; height: 80px;
+      overflow: hidden; background: #ffffff; border: 1px solid #cbd5e1;
+      border-radius: 8px; padding: 4px; z-index: 40;
+    }
+    .ov-item {
+      height: 28px; padding: 0 8px; display: flex; align-items: center;
+      font-size: 13px; color: #0f172a;
+    }
+    /* 3. 100x32 button with normal absolute left icon (left:-1px, top:6px, 16x16) */
+    #icon-pos-btn {
+      position: relative; width: 100px; height: 32px; padding-left: 22px;
+      border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff;
+      color: #0f172a; font-size: 13px; display: inline-flex; align-items: center;
+    }
+    #normal-abs-icon {
+      position: absolute; left: -1px; top: 6px; width: 16px; height: 16px;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    /* 4. Right-aligned container whose child overflows to the right */
+    .right-box {
+      margin-top: 20px; width: 100px; padding-right: 4px; text-align: right;
+      border: 1px solid #cbd5e1; background: #ffffff;
+    }
+    #overflow-right-pill {
+      display: inline-block; width: 160px; height: 24px; line-height: 24px;
+      background: #e0f2fe; color: #0369a1; border-radius: 999px; font-size: 12px;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <button type="button" id="icon-pos-btn">
+      <span id="normal-abs-icon" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="#334155"/></svg>
+      </span>
+      普通按钮
+    </button>
+
+    <div class="right-box">
+      <span id="overflow-right-pill">超出容器右边界的长文本</span>
+    </div>
+  </main>
+
+  <div id="shared-shell">
+    <div id="shared-listbox" role="listbox" aria-label="共享壳列表">
+      <div role="option" class="ov-item">列表项 A</div>
+      <div role="option" class="ov-item">列表项 B</div>
+      <div role="option" class="ov-item">列表项 C</div>
+    </div>
+    <div id="shared-menu" role="menu" aria-label="共享壳菜单">
+      <div role="menuitem" class="ov-item">菜单项 X</div>
+      <div role="menuitem" class="ov-item">菜单项 Y</div>
+    </div>
+  </div>
+
+  <div id="card-shell" data-slot="card">
+    <div id="card-shell-listbox" role="listbox" aria-label="卡片壳下拉">
+      <div role="option" class="ov-item">选项一</div>
+      <div role="option" class="ov-item">选项二</div>
+      <div role="option" class="ov-item">选项三</div>
+      <div role="option" class="ov-item">选项四</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const srv = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(html);
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const addr = srv.address();
+    if (!addr || typeof addr === 'string') throw new Error('failed to bind server');
+    const url = `http://127.0.0.1:${addr.port}/`;
+
+    try {
+      const { extractVisualAtomsInBrowser } = await import('../src/adapters/web/dom-extractor.js');
+      let extractedBaseAtoms: Awaited<ReturnType<typeof extractVisualAtomsInBrowser>>['atoms'] = [];
+      const { results } = await scanUrls({
+        urls: [url],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        captureScreenshots: 'never',
+        checkPillOptical: false,
+        exploreLayers: true,
+        maxLayersPerPage: 6,
+        waitAfterLoadMs: 50,
+        beforeScan: async (page) => {
+          const ext = await page.evaluate(extractVisualAtomsInBrowser, { excludeOverlays: true });
+          extractedBaseAtoms = ext.atoms;
+        },
+      });
+
+      const base = results.find((r) => r.layer?.kind === 'base');
+      expect(base).toBeDefined();
+      const overlayLayers = results.filter((r) => r.layer && r.layer.kind !== 'base');
+
+      // 1. Shared 220x80 fixed shell (#shared-shell) containing both listbox and menu MUST be
+      //    deduplicated to a single non-empty overlay layer (total 2 overlay layers: #shared-shell + #card-shell).
+      expect(overlayLayers).toHaveLength(2);
+      for (const ov of overlayLayers) {
+        expect(ov.analysis.decisions.length).toBeGreaterThan(0);
+      }
+      const sharedShellLayers = overlayLayers.filter((ov) =>
+        ov.analysis.decisions.some((d) => d.selector === '#shared-shell'),
+      );
+      expect(sharedShellLayers).toHaveLength(1);
+
+      // 2. #card-shell (220x80 overflow:hidden data-slot="card" wrapping listbox) MUST be strictly
+      //    pruned from base layer decisions and appear ONLY in its own overlay layer!
+      expect(base!.analysis.decisions.some((d) => d.selector === '#card-shell')).toBe(false);
+      expect(base!.analysis.decisions.some((d) => d.selector === '#shared-shell')).toBe(false);
+      const cardShellLayers = overlayLayers.filter((ov) =>
+        ov.analysis.decisions.some((d) => d.selector === '#card-shell'),
+      );
+      expect(cardShellLayers).toHaveLength(1);
+
+      // 3. 100x32 button with normal absolute icon (left:-1px, top:6px, 16x16) MUST NOT produce floatingBadgeRects!
+      const iconBtnAtom = extractedBaseAtoms.find((a) => a.selector === '#icon-pos-btn');
+      expect(iconBtnAtom).toBeDefined();
+      expect(iconBtnAtom!.floatingBadgeRects).toBeUndefined();
+
+      // 4. Right-overflowing pill inside a right-aligned parent MUST NOT be marked isRightAlignedText=true!
+      const overflowAtom = extractedBaseAtoms.find((a) => a.selector === '#overflow-right-pill');
+      expect(overflowAtom).toBeDefined();
+      expect(overflowAtom!.isRightAlignedText).not.toBe(true);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  }, 30_000);
 });

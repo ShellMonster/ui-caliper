@@ -443,4 +443,36 @@ describe('analyzeRailGrid - 3-state evaluation, cross-region precision & edge in
     // Genuine right-drifted numeric pill STILL fires x-rail-right-drift (-5px)
     expect(rightDrifts.some((f) => f.subject.id === 'rate-4-bad-right')).toBe(true);
   });
+
+  it('still flags x-rail-left-drift when table-body pills share right=150 coincidentally without explicit right-alignment semantics', () => {
+    const atoms: VisualAtom[] = [
+      makeAtom('tb-pill-1', 100, 100, 50, 22, {
+        subKind: 'pill',
+        tag: 'span',
+        regionId: 'row-1',
+        inTableBodyCell: true,
+        isRightAlignedText: false,
+      }),
+      makeAtom('tb-pill-drifted', 95, 144, 55, 22, {
+        subKind: 'pill',
+        tag: 'span',
+        regionId: 'row-2',
+        inTableBodyCell: true,
+        isRightAlignedText: false,
+      }),
+      makeAtom('tb-pill-3', 100, 188, 50, 22, {
+        subKind: 'pill',
+        tag: 'span',
+        regionId: 'row-3',
+        inTableBodyCell: true,
+        isRightAlignedText: false,
+      }),
+    ];
+
+    const res = analyzeRailGrid(atoms, { width: 1280, height: 800 });
+    const leftDrifts = res.findings.filter((f) => f.rule === 'x-rail-left-drift');
+    expect(
+      leftDrifts.some((f) => f.subject.id === 'tb-pill-drifted' && f.deltaPx === -5),
+    ).toBe(true);
+  });
 });

@@ -1222,4 +1222,90 @@ describe('security, validation & edge-case hardening (Astra review coverage)', (
       ),
     ).toBe(true);
   });
+
+  it('handles 1x and 3x DPR specular-lip stripping without hiding rounded-corner edge clipping, and catches thin-stroke 11-12px low-contrast gray text across 1x/2x/3x DPR', () => {
+    const indigo: readonly [number, number, number, number] = [79, 70, 229, 255];
+    const specularLip: readonly [number, number, number, number] = [118, 111, 235, 255];
+    const white: readonly [number, number, number, number] = [255, 255, 255, 255];
+    const grayLowContrast: readonly [number, number, number, number] = [187, 187, 187, 255]; // #bbbbbb on #ffffff (~1.92:1)
+    const subtleBorder: readonly [number, number, number, number] = [226, 232, 240, 255];
+
+    for (const scale of [1, 3]) {
+      const img = createPixelImage(420 * scale, 120 * scale, [255, 255, 255, 255]);
+
+      // A. Positive: 160x32 rounded (r=6) primary button with 1px specular lip + centered white glyphs
+      fillRect(img, 20 * scale, 20 * scale, 160 * scale, 32 * scale, indigo);
+      fillRect(img, 21 * scale, 21 * scale, 158 * scale, 1 * scale, specularLip);
+      for (let i = 0; i < 6; i++) {
+        fillRect(img, (53 + i * 16) * scale, 30 * scale, 14 * scale, 12 * scale, white);
+      }
+      const specularBtn: VisualAtom = {
+        ...makePillAtom(`spec-${scale}x`, 20, 20, 160, 32, '保存配置', `reg-${scale}`),
+        subKind: 'button',
+        hasDistinctSurface: true,
+        borderRadiusPx: 6,
+      };
+
+      // B. Negative: 160x32 rounded (r=6) primary button with specular lip AND genuine glyph colliding top edge
+      fillRect(img, 210 * scale, 20 * scale, 160 * scale, 32 * scale, indigo);
+      fillRect(img, 211 * scale, 21 * scale, 158 * scale, 1 * scale, specularLip);
+      // Tall/shifted white glyphs pushed up against the top rim (topGap = 1px, bottomGap = 17px)
+      for (let i = 0; i < 5; i++) {
+        fillRect(img, (236 + i * 22) * scale, 21 * scale, 14 * scale, 14 * scale, white);
+      }
+      const clippedRoundedBtn: VisualAtom = {
+        ...makePillAtom(`clipped-${scale}x`, 210, 20, 160, 32, '撞边文字', `reg-${scale}`),
+        subKind: 'button',
+        hasDistinctSurface: true,
+        borderRadiusPx: 6,
+      };
+
+      const res = analyzePillOpticalAlignment(
+        [specularBtn, clippedRoundedBtn],
+        img,
+        scale,
+        'px',
+      );
+      expect(res.findings.filter((f) => f.subject.id === `spec-${scale}x`)).toHaveLength(0);
+      const specM = res.measurements.find((m) => m.atom.id === `spec-${scale}x`)!;
+      expect(specM.metrics.contrastRatio).toBeGreaterThan(5.5);
+      expect(Math.abs(specM.metrics.topGap - specM.metrics.bottomGap)).toBeLessThanOrEqual(1);
+
+      expect(
+        res.findings.some(
+          (f) => f.subject.id === `clipped-${scale}x` && f.rule === 'content-clipped-or-overflow',
+        ),
+      ).toBe(true);
+    }
+
+    // C. Thin-stroke / small-font (11-12px, 1px stroke width) genuinely low-contrast #bbbbbb on #ffffff
+    //    MUST trigger low-contrast-text across 1x, 2x, and 3x DPR!
+    for (const scale of [1, 2, 3]) {
+      const img = createPixelImage(220 * scale, 90 * scale, [248, 250, 252, 255]);
+      // 140x28 white button with 1px subtle border
+      fillRect(img, 20 * scale, 20 * scale, 140 * scale, 28 * scale, subtleBorder);
+      fillRect(img, 21 * scale, 21 * scale, 138 * scale, 26 * scale, white);
+      // Draw 6 thin 1px-stroke letter-like outlines ("H"-style stems + crossbar, 8x10 logical px) centered vertically
+      for (let i = 0; i < 6; i++) {
+        const gx = 54 + i * 12;
+        const gy = 29;
+        // Left & right 1px vertical stems + 1px horizontal crossbar
+        fillRect(img, gx * scale, gy * scale, 1 * scale, 10 * scale, grayLowContrast);
+        fillRect(img, (gx + 6) * scale, gy * scale, 1 * scale, 10 * scale, grayLowContrast);
+        fillRect(img, gx * scale, (gy + 5) * scale, 7 * scale, 1 * scale, grayLowContrast);
+      }
+      const thinGrayBtn: VisualAtom = {
+        ...makePillAtom(`thin-gray-${scale}x`, 20, 20, 140, 28, '浅灰细字', `reg-thin-${scale}`),
+        subKind: 'button',
+        hasDistinctSurface: true,
+        borderRadiusPx: 6,
+      };
+      const res = analyzePillOpticalAlignment([thinGrayBtn], img, scale, 'px');
+      const low = res.findings.find(
+        (f) => f.subject.id === `thin-gray-${scale}x` && f.rule === 'low-contrast-text',
+      );
+      expect(low).toBeDefined();
+      expect(low!.opticalMetrics?.contrastRatio).toBeLessThan(2.5);
+    }
+  });
 });

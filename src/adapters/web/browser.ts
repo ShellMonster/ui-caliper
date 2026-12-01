@@ -975,6 +975,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       while (anc && depth < 4) {
         depth++;
         if (STOP_TAGS.has(anc.tagName)) break;
+        if (anc.matches('[role="dialog"], [role="alertdialog"], dialog[open]')) break;
         const pr = anc.getBoundingClientRect();
         if (pr.width < 16 || pr.height < 16) break;
         if (pr.width >= vw * 0.92 && pr.height >= vh * 0.92) break;
@@ -1084,12 +1085,28 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     return false;
   };
 
+  document
+    .querySelectorAll('[data-lrp-initial-overlay-idx], [data-lrp-overlay-shell]')
+    .forEach((node) => {
+      node.removeAttribute('data-lrp-initial-overlay-idx');
+      node.removeAttribute('data-lrp-overlay-shell');
+    });
+
   const out: DiscoveredInitialOverlay[] = [];
-  for (let i = 0; i < visible.length && out.length < args.maxOverlays; i++) {
+  const seenSurfaceEls = new Set<Element>();
+  let markerIdx = 0;
+  for (let i = 0; i < visible.length; i++) {
     const el = visible[i];
     const kind = inferKind(el);
     const resolvedSurf = resolveClippedPopupSurface(el, kind);
-    resolvedSurf.surfaceEl.setAttribute('data-lrp-initial-overlay-idx', String(i));
+    if (seenSurfaceEls.has(resolvedSurf.surfaceEl)) continue;
+    seenSurfaceEls.add(resolvedSurf.surfaceEl);
+    // Mark every resolved initial overlay shell (even non-role outer wrappers) so base-layer and
+    // parent-layer extraction with `excludeOverlays: true` strictly prunes it for disjoint layers.
+    resolvedSurf.surfaceEl.setAttribute('data-lrp-overlay-shell', '1');
+    if (out.length >= args.maxOverlays) continue;
+    const idx = markerIdx++;
+    resolvedSurf.surfaceEl.setAttribute('data-lrp-initial-overlay-idx', String(idx));
     const ariaLabel = (el.getAttribute('aria-label') ?? '').trim();
     const labelledBy = (el.getAttribute('aria-labelledby') ?? '').trim();
     const labelledText = labelledBy
@@ -1113,7 +1130,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       el.getAttribute('aria-modal') === 'true' ||
       hasVisibleFullViewportBackdrop(resolvedSurf.surfaceEl);
     out.push({
-      selector: `[data-lrp-initial-overlay-idx="${i}"]`,
+      selector: `[data-lrp-initial-overlay-idx="${idx}"]`,
       surfaceRect: resolvedSurf.rect,
       zIndex: effectiveZ,
       kind,
@@ -2134,6 +2151,7 @@ function locateOpenedLayerSurfaceInBrowser(args: {
     while (anc && climbDepth < 4) {
       climbDepth++;
       if (STOP_TAGS.has(anc.tagName)) break;
+      if (anc.matches('[role="dialog"], [role="alertdialog"], dialog[open]')) break;
       if (triggerEl && anc.contains(triggerEl)) break;
       const pr = anc.getBoundingClientRect();
       if (pr.width < 16 || pr.height < 16) break;
@@ -2381,6 +2399,7 @@ function cleanupLayerProbeAttributesInBrowser(args: {
       'data-lrp-orig-tab-uid',
       'data-lrp-visited',
       'data-lrp-initial-overlay-idx',
+      'data-lrp-overlay-shell',
       'data-lrp-preexisting-d0',
       'data-lrp-preexisting-d1',
       'data-lrp-preexisting-d2',

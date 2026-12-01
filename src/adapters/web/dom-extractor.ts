@@ -694,8 +694,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         prunedSubtrees++;
         return NodeFilter.FILTER_REJECT;
       }
-      if (excludeOverlays && el !== rootScope && el.matches(OVERLAY_PRUNE_SELECTOR)) {
+      const isMarkedOverlayShell =
+        el.hasAttribute('data-lrp-overlay-shell') ||
+        el.hasAttribute('data-lrp-initial-overlay-idx');
+      if (
+        excludeOverlays &&
+        el !== rootScope &&
+        (isMarkedOverlayShell || el.matches(OVERLAY_PRUNE_SELECTOR))
+      ) {
         const isOwnInFlowPopupList =
+          !isMarkedOverlayShell &&
           rootIsOuterPopupShell &&
           el.matches('[role="listbox"], [role="menu"]') &&
           (() => {
@@ -1235,14 +1243,49 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         }
         const badgeText = (ch.textContent ?? '').replace(/\s+/g, ' ').trim();
         if (badgeText.length > 4) continue;
-        const nearHorizEdge = br.right >= visualRect.right - 6 || br.left <= visualRect.left + 6;
-        const nearVertEdge = br.top <= visualRect.top + 6 || br.bottom >= visualRect.bottom - 6;
+        const badgeMidX = br.left + br.width / 2;
+        const badgeMidY = br.top + br.height / 2;
+        const nearTopCorner =
+          br.top <= visualRect.top + 4 && badgeMidY <= visualRect.top + visualRect.height * 0.36;
+        const nearBottomCorner =
+          br.bottom >= visualRect.bottom - 4 &&
+          badgeMidY >= visualRect.top + visualRect.height * 0.64;
+        const nearLeftCorner =
+          br.left <= visualRect.left + 4 && badgeMidX <= visualRect.left + visualRect.width * 0.38;
+        const nearRightCorner =
+          br.right >= visualRect.right - 4 &&
+          badgeMidX >= visualRect.left + visualRect.width * 0.62;
+        const isCornerAnchored =
+          (nearTopCorner || nearBottomCorner) && (nearLeftCorner || nearRightCorner);
         const protrudes =
           br.right > visualRect.right + 0.5 ||
           br.left < visualRect.left - 0.5 ||
           br.top < visualRect.top - 0.5 ||
           br.bottom > visualRect.bottom + 0.5;
-        if ((nearHorizEdge && nearVertEdge) || protrudes) {
+        const badgeCls = typeof ch.className === 'string' ? ch.className : '';
+        const badgeDataSlot = ch.getAttribute('data-slot') ?? '';
+        const badgeSemanticTokens = `${ch.id} ${badgeCls} ${badgeDataSlot} ${ch.getAttribute('aria-label') ?? ''}`;
+        const hasExplicitBadgeSemantics =
+          ch.hasAttribute('data-badge') ||
+          /(^|[\s_-])(badge|dot|count|counter|indicator|unread|notif|notification|ping)([\s_-]|$)/i.test(
+            badgeSemanticTokens,
+          );
+        const badgeHasDistinctBg = !isTransparentBg(cs.backgroundColor);
+        const minBadgeDim = Math.min(br.width, br.height);
+        const rawBadgeRadius = cs.borderTopLeftRadius || '';
+        const badgeRadiusPx = Number.parseFloat(rawBadgeRadius) || 0;
+        const badgeIsPillOrDot =
+          badgeRadiusPx >= minBadgeDim * 0.4 ||
+          (rawBadgeRadius.endsWith('%') && badgeRadiusPx >= 45);
+        const badgeIsNumericCount = /^[+]?\d{1,3}\+?$/.test(badgeText);
+        const badgeContainsSvg = ch.querySelector('svg') !== null;
+        const hasBadgeVisualOrContentCue =
+          (badgeIsNumericCount && (badgeHasDistinctBg || badgeIsPillOrDot)) ||
+          (badgeHasDistinctBg && badgeIsPillOrDot && !badgeContainsSvg);
+        if (
+          (hasExplicitBadgeSemantics && (isCornerAnchored || protrudes)) ||
+          (isCornerAnchored && hasBadgeVisualOrContentCue)
+        ) {
           floatingBadgeEls.push(ch);
           floatingBadgeRects.push(toBoxRect(br));
         }
@@ -1962,6 +2005,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           st.justifyContent === 'right');
       const isSelfGridRight = st.justifySelf === 'end' || st.justifySelf === 'right';
       let isParentRightAligned = false;
+      let overflowsParentRight = false;
       let p = item.el.parentElement;
       let pDepth = 0;
       while (p && p !== rootScope && p !== document.body && pDepth < 2) {
@@ -1970,6 +2014,20 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           break;
         }
         const ps = getStyle(p);
+        const pr = getRect(p);
+        const padR =
+          (Number.parseFloat(ps.paddingRight) || 0) +
+          (Number.parseFloat(ps.borderRightWidth) || 0);
+        const parentInnerRight = pr.right - padR;
+        if (
+          ps.display !== 'inline' &&
+          ps.display !== 'contents' &&
+          pr.width >= 8 &&
+          item.rect.right > parentInnerRight + 8
+        ) {
+          overflowsParentRight = true;
+          break;
+        }
         const pIsFlexRow =
           (ps.display === 'flex' || ps.display === 'inline-flex') &&
           ps.flexDirection !== 'column' &&
@@ -1988,11 +2046,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           ps.textAlign === 'right' ||
           ps.textAlign === 'end'
         ) {
-          const pr = getRect(p);
-          const padR =
-            (Number.parseFloat(ps.paddingRight) || 0) +
-            (Number.parseFloat(ps.borderRightWidth) || 0);
-          if (pr.right - padR - item.rect.right <= 8) {
+          if (Math.abs(parentInnerRight - item.rect.right) <= 8) {
             isParentRightAligned = true;
             break;
           }
@@ -2001,11 +2055,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
       const hasExplicitTextAlignRight = st.textAlign === 'right' || st.textAlign === 'end';
       if (
-        isSelfFlexRight ||
-        isSelfGridRight ||
-        isParentRightAligned ||
-        ((item.subKind === 'label' || item.subKind === 'pill' || item.kind === 'heading') &&
-          hasExplicitTextAlignRight)
+        !overflowsParentRight &&
+        (isSelfFlexRight ||
+          isSelfGridRight ||
+          isParentRightAligned ||
+          ((item.subKind === 'label' || item.subKind === 'pill' || item.kind === 'heading') &&
+            hasExplicitTextAlignRight))
       ) {
         isRightAlignedText = true;
       }

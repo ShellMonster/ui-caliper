@@ -1128,4 +1128,32 @@ describe('Astra review P1 & P2 regression suite', () => {
       collapsed.some((f) => f.anchor.id === 'inner-card-1' && f.subject.id === 'inner-card-2'),
     ).toBe(true);
   });
+
+  it('still flags block-gap-collapsed when a top header button sticks at 0px to an ordinary large card without <main> or isMainWorkspaceCanvas semantics', () => {
+    const atoms: VisualAtom[] = [
+      atom('hdr-btn', 120, 0, 180, 30, {
+        kind: 'control',
+        subKind: 'button',
+        tag: 'button',
+        regionId: 'reg-header',
+        inPageHeader: true,
+      }),
+      atom('ordinary-large-card', 100, 30, 700, 470, {
+        kind: 'card',
+        subKind: 'card',
+        tag: 'div',
+        regionId: 'reg-content',
+        hasDistinctSurface: true,
+        borderRadiusPx: 8,
+      }),
+    ];
+
+    const res = analyzeSpacingAndGeometry(atoms, { width: 1280, height: 800 });
+    const collapsed = res.findings.filter((f) => f.rule === 'block-gap-collapsed');
+    expect(
+      collapsed.some(
+        (f) => f.anchor.id === 'hdr-btn' && f.subject.id === 'ordinary-large-card',
+      ),
+    ).toBe(true);
+  });
 });

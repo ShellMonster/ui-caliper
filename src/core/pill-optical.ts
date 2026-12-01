@@ -453,7 +453,9 @@ export function measurePillOpticalInImage(
     typeof atom.borderRadiusPx === 'number' && Number.isFinite(atom.borderRadiusPx) && atom.borderRadiusPx > 0
       ? Math.min(atom.borderRadiusPx * s, pillH / 2, pillW / 2)
       : 0;
-  const arcBorderPad = Math.max(borderLeftPx, borderRightPx, borderTopPx, borderBotPx, 1) + aaPad;
+  const arcBorderPad = hasAnyHorizBorder
+    ? Math.max(borderLeftPx, borderRightPx, borderTopPx, borderBotPx) + aaPad
+    : Math.max(1, Math.round(1 * s));
   const pillCenterXPx = (pillLeftPx + pillRightPx) / 2;
   const pillCenterYPx = (pillTopPx + pillBottomPx) / 2;
   const pillHalfWPx = pillW / 2;
@@ -722,8 +724,9 @@ export function measurePillOpticalInImage(
             if (distFromEdge > cornerArcLimitPx) continue;
             let rl = rowSafeLeft[row];
             let rr = rowSafeRight[row];
+            const leftCornerCap = Math.min(rr, pillLeftPx + cornerArcLimitPx);
             while (
-              rl < rr &&
+              rl < leftCornerCap &&
               -sdRoundedBox(
                 rl + 0.5,
                 y + 0.5,
@@ -736,8 +739,9 @@ export function measurePillOpticalInImage(
             ) {
               rl++;
             }
+            const rightCornerCap = Math.max(rl, pillRightPx - cornerArcLimitPx);
             while (
-              rr > rl &&
+              rr > rightCornerCap &&
               -sdRoundedBox(
                 rr - 0.5,
                 y + 0.5,

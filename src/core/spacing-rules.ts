@@ -1445,20 +1445,12 @@ export function analyzeSpacingAndGeometry(
               upper.rect.top <= 16 &&
               upper.rect.bottom <= 64);
           const lowerIsWorkspaceShell =
-            lower.isMainWorkspaceCanvas === true ||
-            lower.tag === 'main' ||
-            (lower.kind === 'card' &&
-              lower.rect.height >= viewport.height * 0.55 &&
-              lower.rect.width >= viewport.width * 0.5);
+            lower.isMainWorkspaceCanvas === true || lower.tag === 'main';
           if (
             upperIsTopAppChrome &&
             lower.inPageHeader !== true &&
             upper.regionId !== lower.regionId &&
-            (lowerIsWorkspaceShell ||
-              (upper.kind === 'control' &&
-                lower.kind === 'card' &&
-                lower.rect.top <= 96 &&
-                lower.rect.height >= viewport.height * 0.45))
+            lowerIsWorkspaceShell
           ) {
             continue;
           }

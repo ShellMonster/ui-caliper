@@ -360,6 +360,7 @@ function hasAnyCompatiblePeer(
   ancestorSets: Map<string, Set<string>>,
   requireSameSubKind: boolean,
   isXAxis = false,
+  requireRightAlignedPeer = false,
 ): boolean {
   const limit = Math.min(rail.members.length, MAX_RAIL_MEMBERS_CHECKED);
   for (let i = 0; i < limit; i++) {
@@ -367,6 +368,7 @@ function hasAnyCompatiblePeer(
     if (m.atomId === atom.id) continue;
     const other = atomById.get(m.atomId);
     if (!other || areAncestorRelated(atom, other, ancestorSets)) continue;
+    if (requireRightAlignedPeer && other.isRightAlignedText !== true) continue;
     if (isPeerCompatible(atom, other, requireSameSubKind, isXAxis)) return true;
   }
   return false;
@@ -718,33 +720,19 @@ export function analyzeRailGrid(
         atom.isRightAlignedText !== true &&
         bestAnchor.anchorAtom.isRightAlignedText !== true &&
         Math.abs(atom.rect.midX - bestAnchor.anchorAtom.rect.midX) <= opts.alignTolerancePx;
-      const hasAlignedRightPeer =
+      const ownRightRail = railByAtomEdge.get(`${atom.id}:right`);
+      const hasExplicitRightAlignedPeer =
         edge === 'left' &&
-        (Math.abs(atom.rect.right - bestAnchor.anchorAtom.rect.right) <= opts.alignTolerancePx ||
-          hasAnyCompatiblePeer(
-            atom,
-            railByAtomEdge.get(`${atom.id}:right`)!,
-            atomById,
-            ancestorSets,
-            false,
-            true,
-          ));
-      const isRightAlignedPillLeft =
-        edge === 'left' &&
-        atom.subKind === 'pill' &&
-        bestAnchor.anchorAtom.subKind === 'pill' &&
-        hasAlignedRightPeer;
+        atom.isRightAlignedText === true &&
+        ((bestAnchor.anchorAtom.isRightAlignedText === true &&
+          Math.abs(atom.rect.right - bestAnchor.anchorAtom.rect.right) <= opts.alignTolerancePx) ||
+          (ownRightRail !== undefined &&
+            hasAnyCompatiblePeer(atom, ownRightRail, atomById, ancestorSets, false, true, true)));
       // Right-aligned labels, numeric/financial columns, or explicitly right-aligned variable-width controls
-      // align on their right edge (exempt left edge drift while still enforcing right edge alignment).
+      // align on their right edge (exempt left edge drift ONLY with explicit right-alignment semantics
+      // on both the atom and its aligned right-rail peer, while still enforcing right edge alignment).
       const isRightAlignedColumnLeft =
-        edge === 'left' &&
-        atom.subKind !== 'field' &&
-        hasAlignedRightPeer &&
-        (atom.isRightAlignedText === true ||
-          bestAnchor.anchorAtom.isRightAlignedText === true ||
-          (atom.inTableBodyCell === true &&
-            bestAnchor.anchorAtom.inTableBodyCell === true &&
-            Math.abs(atom.rect.width - bestAnchor.anchorAtom.rect.width) >= opts.nearMissMinPx));
+        edge === 'left' && atom.subKind !== 'field' && hasExplicitRightAlignedPeer;
       const isLeftAlignedLabelRight =
         edge === 'right' &&
         atom.subKind === 'label' &&
@@ -754,7 +742,6 @@ export function analyzeRailGrid(
       if (
         isLeftAlignedPillRight ||
         isCenterAlignedPillPair ||
-        isRightAlignedPillLeft ||
         isRightAlignedColumnLeft ||
         isLeftAlignedLabelRight
       ) {
