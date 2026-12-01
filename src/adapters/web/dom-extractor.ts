@@ -605,9 +605,20 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     isFlushJoined?: boolean;
     isCircularControl?: boolean;
     controlTag?: string;
+    floatingBadgeRects?: readonly BoxRect[];
     rect: BoxRect;
   }> = [];
   const seenAtomElements = new Set<HTMLElement>();
+
+  // When `rootScope` is an explicit outer Popup wrapper (e.g. Base UI `<Popup>`, Radix popper
+  // content wrapper, `.ant-select-dropdown`, `.MuiPopover-paper`) rather than `<body>`/dialog/menu/tabpanel,
+  // allow its own in-flow `[role="listbox"]` or `[role="menu"]` child while still pruning nested overlays.
+  const rootIsOuterPopupShell =
+    hasExplicitRoot &&
+    rootScope !== document.body &&
+    rootScope !== document.documentElement &&
+    !rootScope.matches(OVERLAY_PRUNE_SELECTOR) &&
+    rootScope.getAttribute('role') !== 'tabpanel';
 
   // When isolating an explicit overlay container (dropdown/menu/popover/dialog/tab-panel),
   // record the container surface itself as a card ONLY if it has a visible surface (not a transparent layout tabpanel).
@@ -683,9 +694,32 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         prunedSubtrees++;
         return NodeFilter.FILTER_REJECT;
       }
-      if (excludeOverlays && el !== rootScope && el.matches(OVERLAY_PRUNE_SELECTOR)) {
-        prunedSubtrees++;
-        return NodeFilter.FILTER_REJECT;
+      const isMarkedOverlayShell =
+        el.hasAttribute('data-lrp-overlay-shell') ||
+        el.hasAttribute('data-lrp-initial-overlay-idx');
+      if (
+        excludeOverlays &&
+        el !== rootScope &&
+        (isMarkedOverlayShell || el.matches(OVERLAY_PRUNE_SELECTOR))
+      ) {
+        const isOwnInFlowPopupList =
+          !isMarkedOverlayShell &&
+          rootIsOuterPopupShell &&
+          el.matches('[role="listbox"], [role="menu"]') &&
+          (() => {
+            const pos = getStyle(el).position;
+            if (pos !== 'static' && pos !== 'relative') return false;
+            let p = el.parentElement;
+            while (p && p !== rootScope) {
+              if (p.matches('[role="listbox"], [role="menu"]')) return false;
+              p = p.parentElement;
+            }
+            return true;
+          })();
+        if (!isOwnInFlowPopupList) {
+          prunedSubtrees++;
+          return NodeFilter.FILTER_REJECT;
+        }
       }
 
       const rect = getRect(el);
@@ -1179,7 +1213,107 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     if (visualRect.height < 20 || visualRect.height > (isButton ? 88 : 56) || visualRect.width < 24) return;
     if (seenAtomElements.has(visualEl)) return;
 
-    const btnText = isButton ? (visualEl.textContent ?? '').replace(/\s+/g, ' ').trim() : '';
+    // Detect absolute/fixed floating corner badges or counters (e.g. unread count `6` at `-right-0.5 -top-0.5`)
+    // inside buttons so they neither misclassify icon buttons as text pills nor skew optical centering.
+    const floatingBadgeEls: HTMLElement[] = [];
+    const floatingBadgeRects: BoxRect[] = [];
+    if (isButton) {
+      const desc = visualEl.querySelectorAll<HTMLElement>('*');
+      const cap = Math.min(desc.length, 24);
+      const maxBadgeW = Math.min(38, Math.max(20, visualRect.width * 0.72));
+      const maxBadgeH = Math.min(22, Math.max(18, visualRect.height * 0.72));
+      for (let bi = 0; bi < cap; bi++) {
+        const ch = desc[bi];
+        if (SKIP_TAGS.has(ch.tagName) || ch.namespaceURI === 'http://www.w3.org/2000/svg') continue;
+        if (ch.hidden) continue;
+        if (floatingBadgeEls.some((pb) => pb.contains(ch))) continue;
+        const cs = getStyle(ch);
+        if (
+          cs.display === 'none' ||
+          cs.visibility === 'hidden' ||
+          Number.parseFloat(cs.opacity) < 0.05
+        ) {
+          continue;
+        }
+        if (cs.position !== 'absolute' && cs.position !== 'fixed') continue;
+        const br = getRect(ch);
+        if (br.width < 3 || br.height < 3) continue;
+        if (br.width > maxBadgeW || br.height > maxBadgeH || br.height >= visualRect.height - 4) {
+          continue;
+        }
+        const badgeText = (ch.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (badgeText.length > 4) continue;
+        const badgeMidX = br.left + br.width / 2;
+        const badgeMidY = br.top + br.height / 2;
+        const nearTopCorner =
+          br.top <= visualRect.top + 4 && badgeMidY <= visualRect.top + visualRect.height * 0.36;
+        const nearBottomCorner =
+          br.bottom >= visualRect.bottom - 4 &&
+          badgeMidY >= visualRect.top + visualRect.height * 0.64;
+        const nearLeftCorner =
+          br.left <= visualRect.left + 4 && badgeMidX <= visualRect.left + visualRect.width * 0.38;
+        const nearRightCorner =
+          br.right >= visualRect.right - 4 &&
+          badgeMidX >= visualRect.left + visualRect.width * 0.62;
+        const isCornerAnchored =
+          (nearTopCorner || nearBottomCorner) && (nearLeftCorner || nearRightCorner);
+        const protrudes =
+          br.right > visualRect.right + 0.5 ||
+          br.left < visualRect.left - 0.5 ||
+          br.top < visualRect.top - 0.5 ||
+          br.bottom > visualRect.bottom + 0.5;
+        const badgeCls = typeof ch.className === 'string' ? ch.className : '';
+        const badgeDataSlot = ch.getAttribute('data-slot') ?? '';
+        const badgeSemanticTokens = `${ch.id} ${badgeCls} ${badgeDataSlot} ${ch.getAttribute('aria-label') ?? ''}`;
+        const hasExplicitBadgeSemantics =
+          ch.hasAttribute('data-badge') ||
+          /(^|[\s_-])(badge|dot|count|counter|indicator|unread|notif|notification|ping)([\s_-]|$)/i.test(
+            badgeSemanticTokens,
+          );
+        const badgeHasDistinctBg = !isTransparentBg(cs.backgroundColor);
+        const minBadgeDim = Math.min(br.width, br.height);
+        const rawBadgeRadius = cs.borderTopLeftRadius || '';
+        const badgeRadiusPx = Number.parseFloat(rawBadgeRadius) || 0;
+        const badgeIsPillOrDot =
+          badgeRadiusPx >= minBadgeDim * 0.4 ||
+          (rawBadgeRadius.endsWith('%') && badgeRadiusPx >= 45);
+        const badgeIsNumericCount = /^[+]?\d{1,3}\+?$/.test(badgeText);
+        const badgeContainsSvg = ch.querySelector('svg') !== null;
+        const hasBadgeVisualOrContentCue =
+          (badgeIsNumericCount && (badgeHasDistinctBg || badgeIsPillOrDot)) ||
+          (badgeHasDistinctBg && badgeIsPillOrDot && !badgeContainsSvg);
+        if (
+          (hasExplicitBadgeSemantics && (isCornerAnchored || protrudes)) ||
+          (isCornerAnchored && hasBadgeVisualOrContentCue)
+        ) {
+          floatingBadgeEls.push(ch);
+          floatingBadgeRects.push(toBoxRect(br));
+        }
+      }
+    }
+
+    const extractInFlowButtonText = (): string => {
+      if (!isButton) return '';
+      if (floatingBadgeEls.length === 0) {
+        return (visualEl.textContent ?? '').replace(/\s+/g, ' ').trim();
+      }
+      const tw = document.createTreeWalker(visualEl, NodeFilter.SHOW_TEXT);
+      let tn = tw.nextNode();
+      let acc = '';
+      let steps = 0;
+      while (tn && steps < 32) {
+        steps++;
+        const pEl = tn.parentElement;
+        if (pEl && !SKIP_TAGS.has(pEl.tagName)) {
+          const inBadge = floatingBadgeEls.some((ex) => ex === pEl || ex.contains(pEl));
+          if (!inBadge && tn.nodeValue) acc += ` ${tn.nodeValue}`;
+        }
+        tn = tw.nextNode();
+      }
+      return acc.replace(/\s+/g, ' ').trim();
+    };
+
+    const btnText = extractInFlowButtonText();
     const isSwitch = role === 'switch';
     const ctrlStyle = getStyle(visualEl);
     const ctrlHasBorder =
@@ -1233,6 +1367,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       borderRadiusPx: ctrlRadius || undefined,
       isCircularControl: isCircularControl || undefined,
       controlTag: ctrlTag,
+      floatingBadgeRects: floatingBadgeRects.length > 0 ? floatingBadgeRects : undefined,
       rect: toBoxRect(visualRect),
     });
   };
@@ -1503,9 +1638,45 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         ? detectClippedFocus(item.el, item.rect)
         : undefined;
 
-    // Detect intentional non-centered alignment and vertical icon+text stacking on buttons/controls
+    // Detect intentional non-centered alignment, top-level app header chrome, and main workspace canvas
     const inNavContainer = Boolean(item.el.closest('nav, [role="navigation"]'));
     const inAsideContainer = Boolean(item.el.closest('aside, [role="complementary"]'));
+    let inPageHeader: boolean | undefined;
+    const closestPageHeader = item.el.closest('header, [role="banner"]') as HTMLElement | null;
+    if (
+      closestPageHeader &&
+      !closestPageHeader.closest('main, article, section, fieldset, [role="dialog"], [role="alertdialog"]')
+    ) {
+      let headerInsideCard = false;
+      let hp = closestPageHeader.parentElement;
+      while (hp && hp !== rootScope && hp !== document.body && hp !== document.documentElement) {
+        if (detectedCardSet.has(hp)) {
+          headerInsideCard = true;
+          break;
+        }
+        hp = hp.parentElement;
+      }
+      if (!headerInsideCard) {
+        const hr = getRect(closestPageHeader);
+        if (hr.top <= 24 && hr.height <= 96) {
+          inPageHeader = true;
+        }
+      }
+    }
+    let isMainWorkspaceCanvas: boolean | undefined;
+    if (item.kind === 'card' && !inPageHeader && !inAsideContainer) {
+      const isMainEl = item.el.tagName === 'MAIN' || item.el.getAttribute('role') === 'main';
+      const insideOrWrapsMain =
+        isMainEl ||
+        Boolean(item.el.closest('main, [role="main"]')) ||
+        Boolean(item.el.querySelector(':scope > main, :scope > [role="main"]'));
+      if (
+        isMainEl ||
+        (insideOrWrapsMain && item.rect.height >= vh * 0.55 && item.rect.width >= vw * 0.5)
+      ) {
+        isMainWorkspaceCanvas = true;
+      }
+    }
     let isLeftAlignedContent: boolean | undefined;
     let isVerticalStackControl: boolean | undefined;
     if (item.kind === 'control' && item.subKind === 'button') {
@@ -1816,26 +1987,95 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    // Exact visual right edge of rendered text inside right-aligned <label> elements (handles padding-right gap changes)
+    // Detect explicit right-alignment on labels, pills, buttons, and headings (either self or
+    // enclosing cell/flex/grid container) so right-aligned variable-width columns don't false-fire x-rail-left-drift.
+    // Also capture exact visual right edge of rendered text inside right-aligned <label> elements.
     let isRightAlignedText: boolean | undefined;
     let textRightPx: number | undefined;
-    const isFlexRightLabel =
-      (st.display === 'flex' || st.display === 'inline-flex') &&
-      (st.justifyContent === 'flex-end' || st.justifyContent === 'end' || st.justifyContent === 'right');
     if (
-      item.subKind === 'label' &&
-      (st.textAlign === 'right' || st.textAlign === 'end' || isFlexRightLabel)
+      item.subKind === 'label' ||
+      item.subKind === 'pill' ||
+      item.subKind === 'button' ||
+      item.kind === 'heading'
     ) {
-      isRightAlignedText = true;
-      try {
-        const rng = document.createRange();
-        rng.selectNodeContents(item.el);
-        const tr = rng.getBoundingClientRect();
-        if (tr.width > 1 && tr.right <= item.rect.right + 1) {
-          textRightPx = round2(tr.right);
+      const isSelfFlexRight =
+        (st.display === 'flex' || st.display === 'inline-flex') &&
+        (st.justifyContent === 'flex-end' ||
+          st.justifyContent === 'end' ||
+          st.justifyContent === 'right');
+      const isSelfGridRight = st.justifySelf === 'end' || st.justifySelf === 'right';
+      let isParentRightAligned = false;
+      let overflowsParentRight = false;
+      let p = item.el.parentElement;
+      let pDepth = 0;
+      while (p && p !== rootScope && p !== document.body && pDepth < 2) {
+        pDepth++;
+        if (p.tagName === 'TR' || p.getAttribute('role') === 'row' || detectedCardSet.has(p)) {
+          break;
         }
-      } catch {
-        // Ignore range errors
+        const ps = getStyle(p);
+        const pr = getRect(p);
+        const padR =
+          (Number.parseFloat(ps.paddingRight) || 0) +
+          (Number.parseFloat(ps.borderRightWidth) || 0);
+        const parentInnerRight = pr.right - padR;
+        if (
+          ps.display !== 'inline' &&
+          ps.display !== 'contents' &&
+          pr.width >= 8 &&
+          item.rect.right > parentInnerRight + 0.5
+        ) {
+          overflowsParentRight = true;
+          break;
+        }
+        const pIsFlexRow =
+          (ps.display === 'flex' || ps.display === 'inline-flex') &&
+          ps.flexDirection !== 'column' &&
+          ps.flexDirection !== 'column-reverse';
+        const pIsFlexCol =
+          (ps.display === 'flex' || ps.display === 'inline-flex') &&
+          (ps.flexDirection === 'column' || ps.flexDirection === 'column-reverse');
+        const pIsGrid = ps.display === 'grid' || ps.display === 'inline-grid';
+        if (
+          (pIsFlexRow &&
+            (ps.justifyContent === 'flex-end' ||
+              ps.justifyContent === 'end' ||
+              ps.justifyContent === 'right')) ||
+          (pIsFlexCol && (ps.alignItems === 'flex-end' || ps.alignItems === 'end')) ||
+          (pIsGrid && (ps.justifyItems === 'end' || ps.justifyItems === 'right')) ||
+          ps.textAlign === 'right' ||
+          ps.textAlign === 'end'
+        ) {
+          const rightGap = parentInnerRight - item.rect.right;
+          if (rightGap >= -0.5 && rightGap <= 8) {
+            isParentRightAligned = true;
+            break;
+          }
+        }
+        p = p.parentElement;
+      }
+      const hasExplicitTextAlignRight = st.textAlign === 'right' || st.textAlign === 'end';
+      if (
+        !overflowsParentRight &&
+        (isSelfFlexRight ||
+          isSelfGridRight ||
+          isParentRightAligned ||
+          ((item.subKind === 'label' || item.subKind === 'pill' || item.kind === 'heading') &&
+            hasExplicitTextAlignRight))
+      ) {
+        isRightAlignedText = true;
+      }
+      if (item.subKind === 'label' && isRightAlignedText) {
+        try {
+          const rng = document.createRange();
+          rng.selectNodeContents(item.el);
+          const tr = rng.getBoundingClientRect();
+          if (tr.width > 1 && tr.right <= item.rect.right + 1) {
+            textRightPx = round2(tr.right);
+          }
+        } catch {
+          // Ignore range errors
+        }
       }
     }
 
@@ -2077,11 +2317,19 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       for (let ii = 0; ii < maxIconScan; ii++) {
         const ic = iconNodes[ii];
         if (ic === item.el) continue;
+        const icStyle = getStyle(ic);
+        if (
+          (icStyle.position === 'absolute' || icStyle.position === 'fixed') &&
+          item.floatingBadgeRects &&
+          item.floatingBadgeRects.length > 0
+        ) {
+          continue;
+        }
         const tag = ic.tagName.toUpperCase();
         if (tag === 'SPAN') {
           const icText = (ic.textContent ?? '').trim();
           const icR = getRect(ic);
-          const icS = getStyle(ic);
+          const icS = icStyle;
           // Only treat small empty/dot/single-symbol decorative spans as icons (not normal text spans)
           const isDecorSpan =
             icR.width >= 4 &&
@@ -2169,6 +2417,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       inCardHeader: Boolean(item.el.closest(DEFAULT_HEADER_SELECTOR)),
       inNavContainer: inNavContainer || undefined,
       inAsideContainer: inAsideContainer || undefined,
+      inPageHeader: inPageHeader || undefined,
+      isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
+      floatingBadgeRects: item.floatingBadgeRects,
       isPillCandidate: item.isPillCandidate,
       hasDistinctSurface: item.hasDistinctSurface,
       borderRadiusPx: item.borderRadiusPx,

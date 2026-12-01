@@ -1431,6 +1431,29 @@ export function analyzeSpacingAndGeometry(
           if (upper.kind === 'heading' && (lower.kind === 'card' || lower.kind === 'table')) {
             continue;
           }
+          // Exempt desktop/web app shell chrome boundary: a top-level `<header>`/`[role="banner"]`
+          // titlebar (or top-docked `<nav>`) adjacent to a distinct `<main>` / inset app workspace
+          // canvas shell is an intentional chrome-to-canvas boundary, NOT two content blocks sticking.
+          const upperIsTopAppChrome =
+            upper.inPageHeader === true ||
+            (upper.tag === 'header' &&
+              upper.ancestorAtomIds.length === 0 &&
+              upper.rect.top <= 24 &&
+              upper.rect.height <= 96) ||
+            (upper.inNavContainer === true &&
+              upper.ancestorAtomIds.length === 0 &&
+              upper.rect.top <= 16 &&
+              upper.rect.bottom <= 64);
+          const lowerIsWorkspaceShell =
+            lower.isMainWorkspaceCanvas === true || lower.tag === 'main';
+          if (
+            upperIsTopAppChrome &&
+            lower.inPageHeader !== true &&
+            upper.regionId !== lower.regionId &&
+            lowerIsWorkspaceShell
+          ) {
+            continue;
+          }
           const lowerIsBlock = lower.kind === 'card' || lower.kind === 'table';
           const upperIsBlock = upper.kind === 'card' || upper.kind === 'table';
           if (upperIsBlock || lowerIsBlock) {

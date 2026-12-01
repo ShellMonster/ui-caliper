@@ -866,6 +866,7 @@ interface LocatedLayerSurface {
   readonly triggerRect?: BoxRect;
   readonly zIndex?: number;
   readonly detectedKind?: LayerKind;
+  readonly alignedWithTriggerItem?: boolean;
 }
 
 /**
@@ -929,6 +930,137 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  const isTransparentBg = (bg: string): boolean => {
+    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
+    const m = bg.match(
+      /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i,
+    );
+    if (!m || m[1] === undefined) return false;
+    const a = m[1].endsWith('%') ? Number.parseFloat(m[1]) / 100 : Number.parseFloat(m[1]);
+    return Number.isFinite(a) && a < 0.02;
+  };
+  const hasVisualChrome = (node: HTMLElement): boolean => {
+    const ns = window.getComputedStyle(node);
+    const hasBorder =
+      ((Number.parseFloat(ns.borderTopWidth) || 0) >= 0.5 && ns.borderTopStyle !== 'none') ||
+      ((Number.parseFloat(ns.borderBottomWidth) || 0) >= 0.5 && ns.borderBottomStyle !== 'none') ||
+      ((Number.parseFloat(ns.borderLeftWidth) || 0) >= 0.5 && ns.borderLeftStyle !== 'none') ||
+      ((Number.parseFloat(ns.borderRightWidth) || 0) >= 0.5 && ns.borderRightStyle !== 'none');
+    const hasShadow = ns.boxShadow !== 'none' && ns.boxShadow.length > 4;
+    return !isTransparentBg(ns.backgroundColor) || hasBorder || hasShadow;
+  };
+  const resolveClippedPopupSurface = (
+    el: HTMLElement,
+    kind: LayerKind,
+  ): { surfaceEl: HTMLElement; rect: BoxRect } => {
+    let surfaceEl = el;
+    if (kind === 'dropdown' || kind === 'menu' || kind === 'popover') {
+      const STOP_TAGS = new Set([
+        'BODY',
+        'HTML',
+        'MAIN',
+        'SECTION',
+        'ARTICLE',
+        'FORM',
+        'ASIDE',
+        'NAV',
+        'HEADER',
+        'FOOTER',
+        'TABLE',
+        'UL',
+        'OL',
+      ]);
+      let anc = el.parentElement;
+      let depth = 0;
+      while (anc && depth < 4) {
+        depth++;
+        if (STOP_TAGS.has(anc.tagName)) break;
+        if (anc.matches('[role="dialog"], [role="alertdialog"], dialog[open]')) break;
+        const pr = anc.getBoundingClientRect();
+        if (pr.width < 16 || pr.height < 16) break;
+        if (pr.width >= vw * 0.92 && pr.height >= vh * 0.92) break;
+        if (anc.querySelector('main, nav, header, footer, table, [role="tablist"]')) break;
+        const ps = window.getComputedStyle(anc);
+        const curR = surfaceEl.getBoundingClientRect();
+        const clipsY =
+          /(auto|scroll|hidden|clip)/.test(ps.overflowY) && pr.height < curR.height - 2;
+        const clipsX =
+          /(auto|scroll|hidden|clip)/.test(ps.overflowX) && pr.width < curR.width - 2;
+        const tightWidth = pr.width <= Math.max(curR.width + 64, curR.width * 1.35);
+        if ((clipsY || clipsX) && tightWidth) {
+          surfaceEl = anc;
+          if (hasVisualChrome(anc)) break;
+        } else if (
+          !hasVisualChrome(surfaceEl) &&
+          hasVisualChrome(anc) &&
+          tightWidth &&
+          pr.width >= curR.width - 2 &&
+          pr.height <= curR.height + 100
+        ) {
+          const parentPos = anc.parentElement
+            ? window.getComputedStyle(anc.parentElement).position
+            : '';
+          const isFloating =
+            ps.position === 'fixed' ||
+            ps.position === 'absolute' ||
+            parentPos === 'fixed' ||
+            parentPos === 'absolute' ||
+            anc.hasAttribute('data-floating-popup') ||
+            anc.hasAttribute('data-radix-popper-content-wrapper') ||
+            anc.hasAttribute('data-popup-open') ||
+            anc.hasAttribute('data-open');
+          if (isFloating) {
+            surfaceEl = anc;
+            break;
+          }
+        }
+        anc = anc.parentElement;
+      }
+    }
+    const baseR = surfaceEl.getBoundingClientRect();
+    let visL = baseR.left;
+    let visT = baseR.top;
+    let visR = baseR.right;
+    let visB = baseR.bottom;
+    let clipAnc = surfaceEl.parentElement;
+    while (clipAnc && clipAnc !== document.body && clipAnc !== document.documentElement) {
+      const cs = window.getComputedStyle(clipAnc);
+      const clipsX = /(auto|scroll|hidden|clip)/.test(cs.overflowX);
+      const clipsY = /(auto|scroll|hidden|clip)/.test(cs.overflowY);
+      if (clipsX || clipsY) {
+        const cr = clipAnc.getBoundingClientRect();
+        if (cr.width >= 16 && cr.height >= 16 && !(cr.width >= vw * 0.95 && cr.height >= vh * 0.95)) {
+          if (clipsX && cr.width < vw * 0.95) {
+            visL = Math.max(visL, cr.left);
+            visR = Math.min(visR, cr.right);
+          }
+          if (clipsY && cr.height < vh * 0.95) {
+            visT = Math.max(visT, cr.top);
+            visB = Math.min(visB, cr.bottom);
+          }
+        }
+      }
+      clipAnc = clipAnc.parentElement;
+    }
+    if (visR - visL >= 4 && visB - visT >= 4) {
+      const w = visR - visL;
+      const h = visB - visT;
+      return {
+        surfaceEl,
+        rect: {
+          left: round2(visL),
+          top: round2(visT),
+          right: round2(visR),
+          bottom: round2(visB),
+          width: round2(w),
+          height: round2(h),
+          midX: round2(visL + w / 2),
+          midY: round2(visT + h / 2),
+        },
+      };
+    }
+    return { surfaceEl, rect: toBox(baseR) };
+  };
   const hasVisibleFullViewportBackdrop = (el: HTMLElement): boolean => {
     const isTranslucentBg = (bg: string): boolean => {
       if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return false;
@@ -953,11 +1085,28 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     return false;
   };
 
+  document
+    .querySelectorAll('[data-lrp-initial-overlay-idx], [data-lrp-overlay-shell]')
+    .forEach((node) => {
+      node.removeAttribute('data-lrp-initial-overlay-idx');
+      node.removeAttribute('data-lrp-overlay-shell');
+    });
+
   const out: DiscoveredInitialOverlay[] = [];
-  for (let i = 0; i < visible.length && out.length < args.maxOverlays; i++) {
+  const seenSurfaceEls = new Set<Element>();
+  let markerIdx = 0;
+  for (let i = 0; i < visible.length; i++) {
     const el = visible[i];
-    el.setAttribute('data-lrp-initial-overlay-idx', String(i));
     const kind = inferKind(el);
+    const resolvedSurf = resolveClippedPopupSurface(el, kind);
+    if (seenSurfaceEls.has(resolvedSurf.surfaceEl)) continue;
+    seenSurfaceEls.add(resolvedSurf.surfaceEl);
+    // Mark every resolved initial overlay shell (even non-role outer wrappers) so base-layer and
+    // parent-layer extraction with `excludeOverlays: true` strictly prunes it for disjoint layers.
+    resolvedSurf.surfaceEl.setAttribute('data-lrp-overlay-shell', '1');
+    if (out.length >= args.maxOverlays) continue;
+    const idx = markerIdx++;
+    resolvedSurf.surfaceEl.setAttribute('data-lrp-initial-overlay-idx', String(idx));
     const ariaLabel = (el.getAttribute('aria-label') ?? '').trim();
     const labelledBy = (el.getAttribute('aria-labelledby') ?? '').trim();
     const labelledText = labelledBy
@@ -967,15 +1116,23 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       .replace(/\s+/g, ' ')
       .trim();
     const label = (ariaLabel || labelledText || headingText || kind).slice(0, 40);
-    const parsedZ = Number.parseInt(window.getComputedStyle(el).zIndex, 10);
+    const parsedZ = Number.parseInt(window.getComputedStyle(resolvedSurf.surfaceEl).zIndex, 10);
+    const parentZ = resolvedSurf.surfaceEl.parentElement
+      ? Number.parseInt(window.getComputedStyle(resolvedSurf.surfaceEl.parentElement).zIndex, 10)
+      : Number.NaN;
+    const effectiveZ = Number.isFinite(parsedZ)
+      ? parsedZ
+      : Number.isFinite(parentZ)
+        ? parentZ
+        : undefined;
     const hasBackdropScrim =
       kind === 'dialog' ||
       el.getAttribute('aria-modal') === 'true' ||
-      hasVisibleFullViewportBackdrop(el);
+      hasVisibleFullViewportBackdrop(resolvedSurf.surfaceEl);
     out.push({
-      selector: `[data-lrp-initial-overlay-idx="${i}"]`,
-      surfaceRect: toBox(el.getBoundingClientRect()),
-      zIndex: Number.isFinite(parsedZ) ? parsedZ : undefined,
+      selector: `[data-lrp-initial-overlay-idx="${idx}"]`,
+      surfaceRect: resolvedSurf.rect,
+      zIndex: effectiveZ,
       kind,
       label,
       hasBackdropScrim: hasBackdropScrim || undefined,
@@ -1191,10 +1348,16 @@ function discoverSafeLayerTriggersInBrowser(args: {
         st.borderTopStyle !== 'none' &&
         st.borderBottomStyle !== 'none';
       const hasBg = !isTransparent(st.backgroundColor);
+      const isEmbeddedCompactListboxTrigger =
+        trigEl.tagName === 'BUTTON' &&
+        r.width <= 32 &&
+        (trigEl.getAttribute('aria-haspopup') ?? '').toLowerCase() === 'listbox';
       if (
         hasBorder ||
         hasBg ||
-        (trigEl.tagName !== 'INPUT' && trigEl.getAttribute('role') !== 'combobox')
+        (trigEl.tagName !== 'INPUT' &&
+          trigEl.getAttribute('role') !== 'combobox' &&
+          !isEmbeddedCompactListboxTrigger)
       ) {
         return r;
       }
@@ -1441,10 +1604,16 @@ function markPreexistingSurfacesInBrowser(args: {
       st.borderTopStyle !== 'none' &&
       st.borderBottomStyle !== 'none';
     const hasBg = !isTransparent(st.backgroundColor);
+    const isEmbeddedCompactListboxTrigger =
+      trigEl.tagName === 'BUTTON' &&
+      r.width <= 32 &&
+      (trigEl.getAttribute('aria-haspopup') ?? '').toLowerCase() === 'listbox';
     if (
       hasBorder ||
       hasBg ||
-      (trigEl.tagName !== 'INPUT' && trigEl.getAttribute('role') !== 'combobox')
+      (trigEl.tagName !== 'INPUT' &&
+        trigEl.getAttribute('role') !== 'combobox' &&
+        !isEmbeddedCompactListboxTrigger)
     ) {
       return r;
     }
@@ -1762,10 +1931,16 @@ function locateOpenedLayerSurfaceInBrowser(args: {
       st.borderTopStyle !== 'none' &&
       st.borderBottomStyle !== 'none';
     const hasBg = !isTransparent(st.backgroundColor);
+    const isEmbeddedCompactListboxTrigger =
+      trigEl.tagName === 'BUTTON' &&
+      r.width <= 32 &&
+      (trigEl.getAttribute('aria-haspopup') ?? '').toLowerCase() === 'listbox';
     if (
       hasBorder ||
       hasBg ||
-      (trigEl.tagName !== 'INPUT' && trigEl.getAttribute('role') !== 'combobox')
+      (trigEl.tagName !== 'INPUT' &&
+        trigEl.getAttribute('role') !== 'combobox' &&
+        !isEmbeddedCompactListboxTrigger)
     ) {
       return r;
     }
@@ -1922,9 +2097,154 @@ function locateOpenedLayerSurfaceInBrowser(args: {
     return r;
   };
 
-  matched.setAttribute(surfAttr, '1');
-  const style = window.getComputedStyle(matched);
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const isTransparentSurfaceBg = (bg: string): boolean => {
+    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
+    const m = bg.match(
+      /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i,
+    );
+    if (!m || m[1] === undefined) return false;
+    const a = m[1].endsWith('%') ? Number.parseFloat(m[1]) / 100 : Number.parseFloat(m[1]);
+    return Number.isFinite(a) && a < 0.02;
+  };
+  const hasSurfaceChrome = (node: HTMLElement): boolean => {
+    const ns = window.getComputedStyle(node);
+    const hasBorder =
+      ((Number.parseFloat(ns.borderTopWidth) || 0) >= 0.5 && ns.borderTopStyle !== 'none') ||
+      ((Number.parseFloat(ns.borderBottomWidth) || 0) >= 0.5 && ns.borderBottomStyle !== 'none') ||
+      ((Number.parseFloat(ns.borderLeftWidth) || 0) >= 0.5 && ns.borderLeftStyle !== 'none') ||
+      ((Number.parseFloat(ns.borderRightWidth) || 0) >= 0.5 && ns.borderRightStyle !== 'none');
+    const hasShadow = ns.boxShadow !== 'none' && ns.boxShadow.length > 4;
+    return !isTransparentSurfaceBg(ns.backgroundColor) || hasBorder || hasShadow;
+  };
+
+  const detectedKind = inferKind(matched, args.expectedKind);
+
+  // Resolve the actual visible visual popup surface when `matched` is an inner scrolling/chromeless
+  // `role="listbox"` or `role="menu"` wrapped inside a bounded clipping Popup shell (e.g. Base UI
+  // `<Popup class="max-h-64 overflow-y-auto">` or Radix `<Content>`/`<Viewport>`), and intersect
+  // with any intermediate non-viewport clipping scroll ancestors so unclipped scroll content height
+  // never falsely triggers `popover-viewport-overflow` or inflated `popover-anchor-gap`.
+  let surfaceEl: HTMLElement = matched;
+  if (
+    !args.explicitSurfaceSelector &&
+    (detectedKind === 'dropdown' || detectedKind === 'menu' || detectedKind === 'popover')
+  ) {
+    const STOP_TAGS = new Set([
+      'BODY',
+      'HTML',
+      'MAIN',
+      'SECTION',
+      'ARTICLE',
+      'FORM',
+      'ASIDE',
+      'NAV',
+      'HEADER',
+      'FOOTER',
+      'TABLE',
+      'UL',
+      'OL',
+    ]);
+    let anc = matched.parentElement;
+    let climbDepth = 0;
+    while (anc && climbDepth < 4) {
+      climbDepth++;
+      if (STOP_TAGS.has(anc.tagName)) break;
+      if (anc.matches('[role="dialog"], [role="alertdialog"], dialog[open]')) break;
+      if (triggerEl && anc.contains(triggerEl)) break;
+      const pr = anc.getBoundingClientRect();
+      if (pr.width < 16 || pr.height < 16) break;
+      if (pr.width >= vw * 0.92 && pr.height >= vh * 0.92) break;
+      if (anc.querySelector('main, nav, header, footer, table, [role="tablist"]')) break;
+      const ps = window.getComputedStyle(anc);
+      const curR = surfaceEl.getBoundingClientRect();
+      const clipsY =
+        /(auto|scroll|hidden|clip)/.test(ps.overflowY) && pr.height < curR.height - 2;
+      const clipsX =
+        /(auto|scroll|hidden|clip)/.test(ps.overflowX) && pr.width < curR.width - 2;
+      const tightWidth = pr.width <= Math.max(curR.width + 64, curR.width * 1.35);
+      if ((clipsY || clipsX) && tightWidth) {
+        surfaceEl = anc;
+        if (hasSurfaceChrome(anc)) break;
+      } else if (
+        !hasSurfaceChrome(surfaceEl) &&
+        hasSurfaceChrome(anc) &&
+        tightWidth &&
+        pr.width >= curR.width - 2 &&
+        pr.height <= curR.height + 100
+      ) {
+        const parentPos = anc.parentElement
+          ? window.getComputedStyle(anc.parentElement).position
+          : '';
+        const isFloating =
+          ps.position === 'fixed' ||
+          ps.position === 'absolute' ||
+          parentPos === 'fixed' ||
+          parentPos === 'absolute' ||
+          anc.hasAttribute('data-floating-popup') ||
+          anc.hasAttribute('data-radix-popper-content-wrapper') ||
+          anc.hasAttribute('data-popup-open') ||
+          anc.hasAttribute('data-open');
+        if (isFloating) {
+          surfaceEl = anc;
+          break;
+        }
+      }
+      anc = anc.parentElement;
+    }
+  }
+
+  const baseSurfRect = surfaceEl.getBoundingClientRect();
+  let visL = baseSurfRect.left;
+  let visT = baseSurfRect.top;
+  let visR = baseSurfRect.right;
+  let visB = baseSurfRect.bottom;
+  let clipAnc = surfaceEl.parentElement;
+  while (clipAnc && clipAnc !== document.body && clipAnc !== document.documentElement) {
+    const cs = window.getComputedStyle(clipAnc);
+    const clipsX = /(auto|scroll|hidden|clip)/.test(cs.overflowX);
+    const clipsY = /(auto|scroll|hidden|clip)/.test(cs.overflowY);
+    if (clipsX || clipsY) {
+      const cr = clipAnc.getBoundingClientRect();
+      if (cr.width >= 16 && cr.height >= 16 && !(cr.width >= vw * 0.95 && cr.height >= vh * 0.95)) {
+        if (clipsX && cr.width < vw * 0.95) {
+          visL = Math.max(visL, cr.left);
+          visR = Math.min(visR, cr.right);
+        }
+        if (clipsY && cr.height < vh * 0.95) {
+          visT = Math.max(visT, cr.top);
+          visB = Math.min(visB, cr.bottom);
+        }
+      }
+    }
+    clipAnc = clipAnc.parentElement;
+  }
+  const surfaceRect: BoxRect =
+    visR - visL >= 4 && visB - visT >= 4
+      ? {
+          left: round2(visL),
+          top: round2(visT),
+          right: round2(visR),
+          bottom: round2(visB),
+          width: round2(visR - visL),
+          height: round2(visB - visT),
+          midX: round2(visL + (visR - visL) / 2),
+          midY: round2(visT + (visB - visT) / 2),
+        }
+      : toBox(baseSurfRect);
+
+  surfaceEl.setAttribute(surfAttr, '1');
+  const style = window.getComputedStyle(surfaceEl);
   const parsedZ = Number.parseInt(style.zIndex, 10);
+  const parentZ = surfaceEl.parentElement
+    ? Number.parseInt(window.getComputedStyle(surfaceEl.parentElement).zIndex, 10)
+    : Number.NaN;
+  const effectiveZ = Number.isFinite(parsedZ)
+    ? parsedZ
+    : Number.isFinite(parentZ)
+      ? parentZ
+      : undefined;
   const triggerRect = triggerEl
     ? (() => {
         const r = resolveVisualTriggerRect(triggerEl);
@@ -1932,13 +2252,71 @@ function locateOpenedLayerSurfaceInBrowser(args: {
       })()
     : undefined;
 
+  // Detect intentional `alignItemWithTrigger` overlay Select menus (e.g. Base UI Select,
+  // Radix `position="item-aligned"`, macOS NSPopUpButton): non-input Select trigger whose
+  // opened listbox positions its selected/matching option directly over the trigger rect.
+  let alignedWithTriggerItem: boolean | undefined;
+  if (detectedKind === 'dropdown' && triggerEl && triggerRect) {
+    const isInputTrigger =
+      triggerEl.tagName === 'INPUT' ||
+      triggerEl.tagName === 'TEXTAREA' ||
+      Boolean(triggerEl.querySelector('input:not([type="hidden"]), textarea'));
+    const ovW =
+      Math.min(surfaceRect.right, triggerRect.right) - Math.max(surfaceRect.left, triggerRect.left);
+    const ovH =
+      Math.min(surfaceRect.bottom, triggerRect.bottom) - Math.max(surfaceRect.top, triggerRect.top);
+    if (
+      !isInputTrigger &&
+      ovW >= Math.min(surfaceRect.width, triggerRect.width) * 0.8 &&
+      ovH >= triggerRect.height - 6 &&
+      surfaceRect.top <= triggerRect.top + 4 &&
+      surfaceRect.bottom >= triggerRect.bottom - 4
+    ) {
+      const normTxt = (s: string) => s.replace(/\s+/g, ' ').trim();
+      const triggerText = normTxt(triggerEl.textContent ?? '');
+      const options = Array.from(surfaceEl.querySelectorAll<HTMLElement>('[role="option"]')).slice(
+        0,
+        60,
+      );
+      for (const opt of options) {
+        if (opt.hidden || opt.getAttribute('aria-hidden') === 'true') continue;
+        const os = window.getComputedStyle(opt);
+        if (os.display === 'none' || os.visibility === 'hidden') continue;
+        const or = opt.getBoundingClientRect();
+        if (or.width < 12 || or.height < 12) continue;
+        const optMidY = or.top + or.height / 2;
+        const optOvW = Math.min(or.right, triggerRect.right) - Math.max(or.left, triggerRect.left);
+        const verticallyAligned =
+          Math.abs(optMidY - triggerRect.midY) <= 10 &&
+          or.top >= triggerRect.top - 10 &&
+          or.bottom <= triggerRect.bottom + 10;
+        const horizontallyAligned = optOvW >= Math.min(or.width, triggerRect.width) * 0.6;
+        if (!verticallyAligned || !horizontallyAligned) continue;
+        const isSelectedOpt =
+          opt.getAttribute('aria-selected') === 'true' ||
+          opt.hasAttribute('data-selected') ||
+          opt.getAttribute('data-state') === 'checked';
+        const optText = normTxt(opt.textContent ?? '');
+        const textMatches =
+          triggerText.length > 0 &&
+          optText.length > 0 &&
+          (optText === triggerText || optText.startsWith(triggerText) || triggerText.startsWith(optText));
+        if (isSelectedOpt || textMatches) {
+          alignedWithTriggerItem = true;
+          break;
+        }
+      }
+    }
+  }
+
   return {
     found: true,
     surfaceSelector: `[${surfAttr}="1"]`,
-    surfaceRect: toBox(matched.getBoundingClientRect()),
+    surfaceRect,
     triggerRect,
-    zIndex: Number.isFinite(parsedZ) ? parsedZ : undefined,
-    detectedKind: inferKind(matched, args.expectedKind),
+    zIndex: effectiveZ,
+    detectedKind,
+    alignedWithTriggerItem,
   };
 }
 
@@ -2021,6 +2399,7 @@ function cleanupLayerProbeAttributesInBrowser(args: {
       'data-lrp-orig-tab-uid',
       'data-lrp-visited',
       'data-lrp-initial-overlay-idx',
+      'data-lrp-overlay-shell',
       'data-lrp-preexisting-d0',
       'data-lrp-preexisting-d1',
       'data-lrp-preexisting-d2',
@@ -2459,6 +2838,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                       triggerLabel: task.label,
                       triggerSelector: task.displaySelector,
                       zIndex: located.zIndex,
+                      alignedWithTriggerItem: located.alignedWithTriggerItem,
                     },
                   };
                   layerIndex++;

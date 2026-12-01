@@ -830,4 +830,77 @@ describe('Android & iOS multi-layer isolation & mobile multi-frame merging', () 
     expect(driftRes.findings[0].rule).toBe('popover-anchor-misalign');
     expect(driftRes.findings[0].deltaPx).toBe(6);
   });
+
+  it('exempts intentional alignItemWithTrigger Select dropdowns while still flagging non-Select overlaps, partial collisions, and horizontal drift', () => {
+    const vp = { width: 1280, height: 800 };
+    const trigger = box(520, 220, 168, 32); // bottom = 252
+
+    // 1. Positive: Base UI / macOS alignItemWithTrigger Select where 2nd option aligns directly over trigger
+    const itemAlignedSurf = box(520, 188, 168, 140); // covers trigger vertically (188..328) & horizontally (520..688)
+    const alignedLayer: LayerMeta = {
+      id: 'layer-select',
+      kind: 'dropdown',
+      label: '选择假期余额年度',
+      index: 1,
+      anchor: {
+        surfaceRect: itemAlignedSurf,
+        triggerRect: trigger,
+        triggerLabel: '选择假期余额年度',
+        triggerSelector: '#year-select',
+        alignedWithTriggerItem: true,
+      },
+    };
+    expect(analyzeLayerAnchorRules(alignedLayer, vp, 'px').findings).toHaveLength(0);
+
+    // 2. Negative A: Non-Select `popover` overlapping trigger MUST still report error even if flag set
+    const popoverOverlap: LayerMeta = { ...alignedLayer, kind: 'popover', label: '日期弹层' };
+    const popRes = analyzeLayerAnchorRules(popoverOverlap, vp, 'px');
+    expect(popRes.findings.some((f) => f.rule === 'popover-anchor-gap' && f.severity === 'error')).toBe(
+      true,
+    );
+
+    // 3. Negative B: Partial vertical crash (`top = 236`, half-covering trigger) MUST still report overlap error
+    const partialCrash: LayerMeta = {
+      ...alignedLayer,
+      anchor: { ...alignedLayer.anchor!, surfaceRect: box(520, 236, 168, 140) },
+    };
+    const partialRes = analyzeLayerAnchorRules(partialCrash, vp, 'px');
+    expect(
+      partialRes.findings.some((f) => f.rule === 'popover-anchor-gap' && f.severity === 'error'),
+    ).toBe(true);
+
+    // 4. Negative C: Dropdown overlapping trigger WITHOUT `alignedWithTriggerItem` (e.g. accidental top:0 bug) MUST still error
+    const accidentalOverlap: LayerMeta = {
+      ...alignedLayer,
+      anchor: { ...alignedLayer.anchor!, alignedWithTriggerItem: false },
+    };
+    const accRes = analyzeLayerAnchorRules(accidentalOverlap, vp, 'px');
+    expect(accRes.findings.some((f) => f.rule === 'popover-anchor-gap' && f.severity === 'error')).toBe(
+      true,
+    );
+
+    // 5. Negative D: Item-aligned Select with genuine +6px horizontal drift MUST still catch `popover-anchor-misalign`
+    const driftedSelect: LayerMeta = {
+      ...alignedLayer,
+      anchor: { ...alignedLayer.anchor!, surfaceRect: box(526, 188, 168, 140) },
+    };
+    const driftRes = analyzeLayerAnchorRules(driftedSelect, vp, 'px');
+    expect(driftRes.findings.map((f) => f.rule)).toEqual(['popover-anchor-misalign']);
+    expect(driftRes.findings[0].deltaPx).toBe(6);
+
+    // 6. Runtime validation: non-boolean alignedWithTriggerItem throws TypeError
+    expect(() =>
+      analyzeLayerAnchorRules(
+        {
+          ...alignedLayer,
+          anchor: {
+            ...alignedLayer.anchor!,
+            alignedWithTriggerItem: 'yes' as unknown as boolean,
+          },
+        },
+        vp,
+        'px',
+      ),
+    ).toThrow(TypeError);
+  });
 });

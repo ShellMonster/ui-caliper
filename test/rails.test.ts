@@ -385,4 +385,94 @@ describe('analyzeRailGrid - 3-state evaluation, cross-region precision & edge in
       'r2-switch-tp3',
     ]);
   });
+
+  it('exempts right-aligned numeric/financial columns from x-rail-left-drift while still flagging right-edge drift and left-aligned form drift', () => {
+    const atoms: VisualAtom[] = [
+      // 1. Positive: Right-aligned attendance rate pills ("100.00%" vs "97.10%"), right edge strictly aligned at 1240
+      makeAtom('rate-1', 1170.63, 200, 69.43, 20, {
+        subKind: 'pill',
+        tag: 'span',
+        label: 'span "100.00%"',
+        regionId: 'row-1',
+        inTableBodyCell: true,
+        isRightAlignedText: true,
+      }),
+      makeAtom('rate-2', 1178.36, 240, 61.7, 20, {
+        subKind: 'pill',
+        tag: 'span',
+        label: 'span "97.10%"',
+        regionId: 'row-2',
+        inTableBodyCell: true,
+        isRightAlignedText: true,
+      }),
+      makeAtom('rate-3', 1170.63, 280, 69.43, 20, {
+        subKind: 'pill',
+        tag: 'span',
+        label: 'span "100.00%"',
+        regionId: 'row-3',
+        inTableBodyCell: true,
+        isRightAlignedText: true,
+      }),
+      // 2. Negative A: Right-aligned numeric pill whose RIGHT edge drifts -5px off 1240 -> MUST still flag x-rail-right-drift!
+      makeAtom('rate-4-bad-right', 1173.36, 320, 61.7, 20, {
+        subKind: 'pill',
+        tag: 'span',
+        label: 'span "98.50%"',
+        regionId: 'row-4',
+        inTableBodyCell: true,
+        isRightAlignedText: true,
+      }),
+      // 3. Negative B: Left-aligned stacked form inputs where field 3 drifts -4.5px left -> MUST still flag x-rail-left-drift!
+      makeAtom('fld-a', 400, 420, 220, 32, { subKind: 'field', tag: 'input', regionId: 'form-1' }),
+      makeAtom('fld-b', 400, 464, 220, 32, { subKind: 'field', tag: 'input', regionId: 'form-1' }),
+      makeAtom('fld-c-drifted', 395.5, 508, 220, 32, {
+        subKind: 'field',
+        tag: 'input',
+        regionId: 'form-1',
+      }),
+    ];
+
+    const res = analyzeRailGrid(atoms, { width: 1440, height: 900 });
+    const leftDrifts = res.findings.filter((f) => f.rule === 'x-rail-left-drift');
+    const rightDrifts = res.findings.filter((f) => f.rule === 'x-rail-right-drift');
+
+    // Right-aligned "97.10%" (aligned at right=1240.06) MUST NOT false-fire x-rail-left-drift
+    expect(leftDrifts.some((f) => f.subject.id === 'rate-2')).toBe(false);
+    // Genuine left-drifted form field STILL fires x-rail-left-drift (-4.5px)
+    expect(leftDrifts.some((f) => f.subject.id === 'fld-c-drifted' && f.deltaPx === -4.5)).toBe(true);
+    // Genuine right-drifted numeric pill STILL fires x-rail-right-drift (-5px)
+    expect(rightDrifts.some((f) => f.subject.id === 'rate-4-bad-right')).toBe(true);
+  });
+
+  it('still flags x-rail-left-drift when table-body pills share right=150 coincidentally without explicit right-alignment semantics', () => {
+    const atoms: VisualAtom[] = [
+      makeAtom('tb-pill-1', 100, 100, 50, 22, {
+        subKind: 'pill',
+        tag: 'span',
+        regionId: 'row-1',
+        inTableBodyCell: true,
+        isRightAlignedText: false,
+      }),
+      makeAtom('tb-pill-drifted', 95, 144, 55, 22, {
+        subKind: 'pill',
+        tag: 'span',
+        regionId: 'row-2',
+        inTableBodyCell: true,
+        isRightAlignedText: false,
+      }),
+      makeAtom('tb-pill-3', 100, 188, 50, 22, {
+        subKind: 'pill',
+        tag: 'span',
+        regionId: 'row-3',
+        inTableBodyCell: true,
+        isRightAlignedText: false,
+      }),
+    ];
+
+    const res = analyzeRailGrid(atoms, { width: 1280, height: 800 });
+    const leftDrifts = res.findings.filter((f) => f.rule === 'x-rail-left-drift');
+    expect(
+      leftDrifts.some((f) => f.subject.id === 'tb-pill-drifted' && f.deltaPx === -5),
+    ).toBe(true);
+  });
 });

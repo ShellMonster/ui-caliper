@@ -310,6 +310,14 @@ export function analyzeLayerAnchorRules(
   if (anchor.zIndex !== undefined && (typeof anchor.zIndex !== 'number' || !Number.isFinite(anchor.zIndex))) {
     throw new RangeError(`LayerMeta.anchor.zIndex must be a finite number, got ${String(anchor.zIndex)}`);
   }
+  if (
+    anchor.alignedWithTriggerItem !== undefined &&
+    typeof anchor.alignedWithTriggerItem !== 'boolean'
+  ) {
+    throw new TypeError(
+      `LayerMeta.anchor.alignedWithTriggerItem must be a boolean, got ${typeof anchor.alignedWithTriggerItem}`,
+    );
+  }
 
   const findings: LayoutFinding[] = [];
   const surface = anchor.surfaceRect;
@@ -439,8 +447,27 @@ export function analyzeLayerAnchorRules(
         ? trigger.left - surface.right
         : -overlapW;
 
+  // Intentional `alignItemWithTrigger` overlay Select (Base UI Select, Radix `position="item-aligned"`,
+  // macOS `NSPopUpButton`): only applies to `dropdown` layers with explicit item-alignment signal
+  // whose popup cleanly covers the trigger vertically (no partial edge crash) and aligns horizontally.
+  const isIntentionalItemAlignedSelect =
+    layer.kind === 'dropdown' &&
+    anchor.alignedWithTriggerItem === true &&
+    overlapW >= 4 &&
+    overlapH >= 2 &&
+    surface.top <= trigger.top + 4 &&
+    surface.bottom >= trigger.bottom - 4 &&
+    overlapW >= Math.min(surface.width, trigger.width) * 0.85 &&
+    surface.width >= trigger.width * 0.8 &&
+    surface.width <= Math.max(trigger.width * 1.8, trigger.width + 96) &&
+    (Math.abs(surface.left - trigger.left) <= 12 ||
+      Math.abs(surface.right - trigger.right) <= 12 ||
+      Math.abs(surface.midX - trigger.midX) <= 12);
+
   let isHorizontalPlacement: boolean;
-  if (hGapSigned >= 0 && vGapSigned < 0) {
+  if (isIntentionalItemAlignedSelect) {
+    isHorizontalPlacement = false;
+  } else if (hGapSigned >= 0 && vGapSigned < 0) {
     isHorizontalPlacement = true;
   } else if (vGapSigned >= 0 && hGapSigned < 0) {
     isHorizontalPlacement = false;
@@ -499,36 +526,38 @@ export function analyzeLayerAnchorRules(
 
   // Rule 3: `popover-anchor-gap`
   if (overlapW >= 4 && overlapH >= 2) {
-    const interRect = makeBoxRect(
-      Math.max(surface.left, trigger.left),
-      Math.max(surface.top, trigger.top),
-      Math.min(surface.right, trigger.right),
-      Math.min(surface.bottom, trigger.bottom),
-    );
-    const overlapDepth = round2(isHorizontalPlacement ? overlapW : overlapH);
-    findings.push({
-      id: `L-${nextId++}`,
-      rule: 'popover-anchor-gap',
-      axis: 'spacing',
-      severity: 'error',
-      subject: surfaceAtom,
-      anchor: triggerAtom,
-      deltaPx: overlapDepth,
-      crossRegion: true,
-      message: pickLang(
-        resolvedLang,
-        `浮层 "${layer.label}" 遮挡触发器：交叠 ${round2(overlapW)}×${round2(overlapH)}${unit}`,
-        `Popover "${layer.label}" overlaps its trigger by ${round2(overlapW)}×${round2(overlapH)}${unit}`,
-      ),
-      spacingMetrics: {
-        kind: 'overlap',
-        direction: isHorizontalPlacement ? 'horizontal' : 'vertical',
-        measuredPx: overlapDepth,
-        expectedPx: opts.minAnchorGapPx,
-        highlightRect: interRect,
-        unit,
-      },
-    });
+    if (!isIntentionalItemAlignedSelect) {
+      const interRect = makeBoxRect(
+        Math.max(surface.left, trigger.left),
+        Math.max(surface.top, trigger.top),
+        Math.min(surface.right, trigger.right),
+        Math.min(surface.bottom, trigger.bottom),
+      );
+      const overlapDepth = round2(isHorizontalPlacement ? overlapW : overlapH);
+      findings.push({
+        id: `L-${nextId++}`,
+        rule: 'popover-anchor-gap',
+        axis: 'spacing',
+        severity: 'error',
+        subject: surfaceAtom,
+        anchor: triggerAtom,
+        deltaPx: overlapDepth,
+        crossRegion: true,
+        message: pickLang(
+          resolvedLang,
+          `浮层 "${layer.label}" 遮挡触发器：交叠 ${round2(overlapW)}×${round2(overlapH)}${unit}`,
+          `Popover "${layer.label}" overlaps its trigger by ${round2(overlapW)}×${round2(overlapH)}${unit}`,
+        ),
+        spacingMetrics: {
+          kind: 'overlap',
+          direction: isHorizontalPlacement ? 'horizontal' : 'vertical',
+          measuredPx: overlapDepth,
+          expectedPx: opts.minAnchorGapPx,
+          highlightRect: interRect,
+          unit,
+        },
+      });
+    }
   } else {
     const rawGap = isHorizontalPlacement ? hGapSigned : vGapSigned;
     const gap = round2(Math.max(0, rawGap));

@@ -360,6 +360,7 @@ function hasAnyCompatiblePeer(
   ancestorSets: Map<string, Set<string>>,
   requireSameSubKind: boolean,
   isXAxis = false,
+  requireRightAlignedPeer = false,
 ): boolean {
   const limit = Math.min(rail.members.length, MAX_RAIL_MEMBERS_CHECKED);
   for (let i = 0; i < limit; i++) {
@@ -367,6 +368,7 @@ function hasAnyCompatiblePeer(
     if (m.atomId === atom.id) continue;
     const other = atomById.get(m.atomId);
     if (!other || areAncestorRelated(atom, other, ancestorSets)) continue;
+    if (requireRightAlignedPeer && other.isRightAlignedText !== true) continue;
     if (isPeerCompatible(atom, other, requireSameSubKind, isXAxis)) return true;
   }
   return false;
@@ -702,32 +704,35 @@ export function analyzeRailGrid(
     }
 
     if (bestAnchor) {
-      // Variable-text-width status pills/badges (e.g. "Active" vs "Invited" or centered "Healthy" vs "Deploying"
-      // in a table column): exempt right edge when left edge is already snapped onto a rail, and exempt
-      // both left/right edges when paired pills share the same horizontal center (`midX`) within tolerance.
+      // Variable-text-width status pills/badges (e.g. "Active" vs "Invited", centered "Healthy" vs "Deploying",
+      // or right-aligned numeric/percentage columns like "97.10%" vs "100.00%"):
+      //  - Left-aligned pills (`left` aligned) exempt right edge drift.
+      //  - Center-aligned pills (`midX` aligned) exempt both left and right edge drift.
+      //  - Right-aligned pills/labels/controls/columns (`right` aligned) exempt left edge drift.
       const isLeftAlignedPillRight =
         edge === 'right' &&
         atom.subKind === 'pill' &&
+        atom.isRightAlignedText !== true &&
         edgeDecisionMap.get(`${atom.id}:left`)?.status === 'aligned';
       const isCenterAlignedPillPair =
         atom.subKind === 'pill' &&
         bestAnchor.anchorAtom.subKind === 'pill' &&
+        atom.isRightAlignedText !== true &&
+        bestAnchor.anchorAtom.isRightAlignedText !== true &&
         Math.abs(atom.rect.midX - bestAnchor.anchorAtom.rect.midX) <= opts.alignTolerancePx;
-      // W3.1: Variable-length right-aligned form labels align on their right edge (exempt left edge drift);
-      // symmetrically exempt right edge drift on left-aligned variable-length labels.
-      const isRightAlignedLabelLeft =
+      const ownRightRail = railByAtomEdge.get(`${atom.id}:right`);
+      const hasExplicitRightAlignedPeer =
         edge === 'left' &&
-        atom.subKind === 'label' &&
         atom.isRightAlignedText === true &&
-        (Math.abs(atom.rect.right - bestAnchor.anchorAtom.rect.right) <= opts.alignTolerancePx ||
-          hasAnyCompatiblePeer(
-            atom,
-            railByAtomEdge.get(`${atom.id}:right`)!,
-            atomById,
-            ancestorSets,
-            false,
-            true,
-          ));
+        ((bestAnchor.anchorAtom.isRightAlignedText === true &&
+          Math.abs(atom.rect.right - bestAnchor.anchorAtom.rect.right) <= opts.alignTolerancePx) ||
+          (ownRightRail !== undefined &&
+            hasAnyCompatiblePeer(atom, ownRightRail, atomById, ancestorSets, false, true, true)));
+      // Right-aligned labels, numeric/financial columns, or explicitly right-aligned variable-width controls
+      // align on their right edge (exempt left edge drift ONLY with explicit right-alignment semantics
+      // on both the atom and its aligned right-rail peer, while still enforcing right edge alignment).
+      const isRightAlignedColumnLeft =
+        edge === 'left' && atom.subKind !== 'field' && hasExplicitRightAlignedPeer;
       const isLeftAlignedLabelRight =
         edge === 'right' &&
         atom.subKind === 'label' &&
@@ -737,7 +742,7 @@ export function analyzeRailGrid(
       if (
         isLeftAlignedPillRight ||
         isCenterAlignedPillPair ||
-        isRightAlignedLabelLeft ||
+        isRightAlignedColumnLeft ||
         isLeftAlignedLabelRight
       ) {
         edgeDecisionMap.set(`${atom.id}:${edge}`, {
