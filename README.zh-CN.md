@@ -22,7 +22,7 @@
 npm i -g ui-caliper
 
 # 方式二：直接从 GitHub Release 安装预构建产物（同步发布于 GitHub Packages @shellmonster/ui-caliper）
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.1/ui-caliper-0.4.1.tgz
 
 # 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link

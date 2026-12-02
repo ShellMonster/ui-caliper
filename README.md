@@ -22,7 +22,7 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 npm i -g ui-caliper
 
 # Option B: Install directly from the latest GitHub Release tarball (or GitHub Packages @shellmonster/ui-caliper)
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.0/ui-caliper-0.4.0.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.1/ui-caliper-0.4.1.tgz
 
 # Option C: Clone, build, and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
