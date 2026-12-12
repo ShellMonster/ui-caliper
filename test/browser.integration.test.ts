@@ -291,6 +291,90 @@ const MULTI_LAYER_HTML = `<!doctype html>
 </body>
 </html>`;
 
+const PIXEL_LAYER_ISOLATION_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Layer Pixel Isolation Fixture</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, sans-serif; }
+    body { margin: 0; background: #ffffff; color: #111827; }
+    #base-low-contrast, #next-low-contrast {
+      position: fixed;
+      left: 40px;
+      top: 120px;
+      width: 220px;
+      height: 44px;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #b8b8b8;
+      font-size: 14px;
+    }
+    #next-trigger {
+      position: fixed;
+      left: 40px;
+      top: 40px;
+      height: 36px;
+      border: 1px solid #2563eb;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #ffffff;
+    }
+    #initial-cover, #next-layer {
+      position: fixed;
+      left: 40px;
+      top: 110px;
+      width: 240px;
+      height: 110px;
+      padding: 12px;
+      border: 1px solid #0f172a;
+      border-radius: 8px;
+    }
+    #initial-cover {
+      z-index: 40;
+      background: #0f172a;
+      color: #ffffff;
+    }
+    #next-layer {
+      z-index: 30;
+      display: none;
+      background: #ffffff;
+      color: #111827;
+    }
+    #next-layer.open { display: block; }
+  </style>
+</head>
+<body>
+  <button id="next-trigger" type="button" role="combobox" aria-haspopup="listbox"
+    aria-expanded="false" aria-controls="next-layer" aria-label="下一层">Open next layer</button>
+  <button id="base-low-contrast" type="button">Base low contrast</button>
+
+  <div id="initial-cover" role="listbox" aria-label="遮挡层">
+    <div role="option">Initial overlay</div>
+  </div>
+
+  <div id="next-layer" role="listbox" aria-label="下一层">
+    <button id="next-low-contrast" type="button">Next low contrast</button>
+  </div>
+
+  <script>
+    const trigger = document.getElementById('next-trigger');
+    const nextLayer = document.getElementById('next-layer');
+    trigger.addEventListener('click', () => {
+      const open = !nextLayer.classList.contains('open');
+      nextLayer.classList.toggle('open', open);
+      trigger.setAttribute('aria-expanded', String(open));
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      nextLayer.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
+    });
+  </script>
+</body>
+</html>`;
+
 const ADVANCED_LAYERS_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -444,6 +528,8 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         res.end(EXTENDED_RULES_HTML);
       } else if (req.url === '/layers') {
         res.end(MULTI_LAYER_HTML);
+      } else if (req.url === '/layers-pixel-isolation') {
+        res.end(PIXEL_LAYER_ISOLATION_HTML);
       } else if (req.url === '/layers-advanced') {
         res.end(ADVANCED_LAYERS_HTML);
       } else {
@@ -612,6 +698,41 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     expect(html).toContain('Layer 1 · dropdown · 城市选择');
     expect(html).toContain('Layer 2 · tab-panel · 高级参数');
     expect(html).not.toContain('删除账号');
+  }, 30_000);
+
+  it('isolates known overlay pixels for base and opened layers, then restores the page for the next layer', async () => {
+    const { results } = await scanUrls({
+      urls: [`${baseUrl}layers-pixel-isolation`],
+      viewports: [VIEWPORT_PRESETS['13inch']],
+      captureScreenshots: 'never',
+      exploreLayers: true,
+      maxLayersPerPage: 4,
+      isolateWatermarks: false,
+      waitAfterLoadMs: 30,
+    });
+
+    const base = results.find((result) => result.layer?.kind === 'base');
+    const initialOverlay = results.find((result) => result.layer?.label === '遮挡层');
+    const nextLayer = results.find((result) => result.layer?.label === '下一层');
+
+    expect(base).toBeDefined();
+    expect(initialOverlay).toBeDefined();
+    expect(nextLayer).toBeDefined();
+
+    expect(
+      base!.analysis.findings.some(
+        (finding) =>
+          finding.rule === 'low-contrast-text' &&
+          finding.subject.selector === '#base-low-contrast',
+      ),
+    ).toBe(true);
+    expect(
+      nextLayer!.analysis.findings.some(
+        (finding) =>
+          finding.rule === 'low-contrast-text' &&
+          finding.subject.selector === '#next-low-contrast',
+      ),
+    ).toBe(true);
   }, 30_000);
 
   it('handles initial visible dialog isolation, nested submenu LIFO discovery, option>button deduplication, strict trigger filtering, and non-Escape recovery', async () => {

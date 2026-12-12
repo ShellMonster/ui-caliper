@@ -664,12 +664,124 @@ function restoreWatermarkOverlaysInBrowser(args: { readonly shieldId: string }):
   }
 }
 
+let nextLayerPixelShieldSeq = 0;
+
+interface LayerPixelIsolationPlan {
+  readonly knownSurfaceSelectors: readonly string[];
+  readonly currentSurfaceSelector?: string;
+}
+
+/**
+ * Strictly self-contained browser helper:
+ * hides only known overlay surfaces that are outside the current layer ancestry for optical
+ * screenshot capture. It uses structural selectors in a temporary stylesheet so existing DOM
+ * attributes and inline styles remain untouched.
+ */
+function isolateOtherOverlaySurfacesInBrowser(args: {
+  readonly shieldId: string;
+  readonly knownSurfaceSelectors: readonly string[];
+  readonly currentSurfaceSelector?: string;
+}): { readonly isolatedCount: number } {
+  const currentSurface = args.currentSurfaceSelector
+    ? document.querySelector<HTMLElement>(args.currentSurfaceSelector)
+    : null;
+  const SKIP_TAGS = new Set(['HTML', 'HEAD', 'BODY']);
+
+  const buildStructuralPath = (el: Element): string => {
+    const parts: string[] = [];
+    let current: Element | null = el;
+    while (current && current !== document.documentElement) {
+      const parent: Element | null = current.parentElement;
+      const tag = current.tagName.toLowerCase();
+      if (!parent) {
+        parts.unshift(tag);
+        break;
+      }
+      const siblings = Array.from(parent.children);
+      const index = siblings.indexOf(current) + 1;
+      parts.unshift(`${tag}:nth-child(${index})`);
+      current = parent;
+    }
+    if (parts.length > 0 && parts[0] !== 'html') {
+      parts.unshift('html');
+    }
+    return parts.join(' > ');
+  };
+
+  const targets = new Set<Element>();
+  for (const selector of args.knownSurfaceSelectors) {
+    if (!selector || typeof selector !== 'string') continue;
+    let matched: NodeListOf<Element>;
+    try {
+      matched = document.querySelectorAll(selector);
+    } catch {
+      continue;
+    }
+    for (const element of matched) {
+      if (SKIP_TAGS.has(element.tagName)) continue;
+      if (currentSurface && (element === currentSurface || element.contains(currentSurface))) {
+        continue;
+      }
+      targets.add(element);
+    }
+  }
+
+  if (targets.size === 0) return { isolatedCount: 0 };
+
+  const selectors = Array.from(targets, buildStructuralPath).filter(Boolean);
+  const win = window as unknown as {
+    __lrpLayerPixelShields?: Record<string, HTMLStyleElement[]>;
+  };
+  const injectedStyles: HTMLStyleElement[] = [];
+  try {
+    if (!win.__lrpLayerPixelShields) win.__lrpLayerPixelShields = {};
+    win.__lrpLayerPixelShields[args.shieldId] = injectedStyles;
+    const styleEl = document.createElement('style');
+    styleEl.setAttribute('data-lrp-layer-pixel-shield', args.shieldId);
+    styleEl.textContent = `${selectors.join(',\n')} {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}`;
+    (document.head ?? document.documentElement).appendChild(styleEl);
+    injectedStyles.push(styleEl);
+  } catch (err) {
+    for (const styleEl of injectedStyles) {
+      styleEl.remove();
+    }
+    if (win.__lrpLayerPixelShields) {
+      delete win.__lrpLayerPixelShields[args.shieldId];
+    }
+    throw err;
+  }
+
+  return { isolatedCount: targets.size };
+}
+
+/**
+ * Strictly self-contained browser helper:
+ * removes only the exact temporary stylesheet registered for a layer pixel shield.
+ */
+function restoreOtherOverlaySurfacesInBrowser(args: { readonly shieldId: string }): void {
+  const win = window as unknown as {
+    __lrpLayerPixelShields?: Record<string, HTMLStyleElement[]>;
+  };
+  const styles = win.__lrpLayerPixelShields?.[args.shieldId];
+  if (!Array.isArray(styles)) return;
+  for (const styleEl of styles) {
+    if (styleEl && styleEl.parentNode) {
+      styleEl.remove();
+    }
+  }
+  delete win.__lrpLayerPixelShields![args.shieldId];
+}
+
 async function captureDecodedForOpticalIfNeeded(
   page: Page,
   atoms: readonly VisualAtom[],
   viewportWidth: number,
   checkPillOptical: boolean,
   isolateWatermarks = true,
+  layerPixelIsolation?: LayerPixelIsolationPlan,
 ): Promise<{ decodedScreenshot?: PixelImage; scaleFactor: number; watermarksIsolated: number }> {
   if (!checkPillOptical) return { scaleFactor: 1, watermarksIsolated: 0 };
   const hasCandidates = atoms.some(
@@ -685,9 +797,22 @@ async function captureDecodedForOpticalIfNeeded(
   if (!hasCandidates) return { scaleFactor: 1, watermarksIsolated: 0 };
 
   const shieldId = `lrp-wm-${++nextWatermarkShieldSeq}-${Date.now()}`;
+  const layerShieldId = `lrp-layer-pixel-${++nextLayerPixelShieldSeq}-${Date.now()}`;
   let watermarksIsolated = 0;
   let attemptedIsolation = false;
+  let layerPixelIsolationApplied = false;
   try {
+    if (layerPixelIsolation && layerPixelIsolation.knownSurfaceSelectors.length > 0) {
+      const res = await page.evaluate(isolateOtherOverlaySurfacesInBrowser, {
+        shieldId: layerShieldId,
+        knownSurfaceSelectors: layerPixelIsolation.knownSurfaceSelectors,
+        currentSurfaceSelector: layerPixelIsolation.currentSurfaceSelector,
+      });
+      layerPixelIsolationApplied = res.isolatedCount > 0;
+      if (layerPixelIsolationApplied) {
+        await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+      }
+    }
     if (isolateWatermarks) {
       attemptedIsolation = true;
       const res = await page
@@ -708,6 +833,10 @@ async function captureDecodedForOpticalIfNeeded(
       if (watermarksIsolated > 0) {
         await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
       }
+    }
+    if (layerPixelIsolationApplied) {
+      await page.evaluate(restoreOtherOverlaySurfacesInBrowser, { shieldId: layerShieldId });
+      await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
     }
   }
 }
@@ -2518,6 +2647,9 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 maxOverlays: maxLayersPerPage,
               })
             : [];
+          const knownLayerSurfaceSelectors = new Set<string>(
+            initialOverlays.map((overlay) => overlay.selector),
+          );
           const baseOccludedByBackdrop = initialOverlays.some((ov) => ov.hasBackdropScrim);
 
           // In multi-layer mode, strictly exclude initially visible overlays from the base layer
@@ -2537,6 +2669,9 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               extracted.viewport.width,
               runBaseOptical,
               isolateWatermarks,
+              multiLayerEnabled
+                ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) }
+                : undefined,
             );
           const basePageMeta =
             watermarksIsolated > 0
@@ -2640,6 +2775,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 layerExtract.viewport.width,
                 checkPillOptical,
                 isolateWatermarks,
+                {
+                  knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors),
+                  currentSurfaceSelector: surfaceSelector,
+                },
               );
               const layerPageMeta =
                 layerWmIsolated > 0
@@ -2843,6 +2982,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   };
                   layerIndex++;
                   exploredLayers++;
+                  knownLayerSurfaceSelectors.add(located.surfaceSelector);
 
                   await analyzeAndRecordLayer(located.surfaceSelector, layerMeta);
 
