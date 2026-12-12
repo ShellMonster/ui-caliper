@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { parseAndroidUiAutomatorXml } from '../src/adapters/android/index.js';
+import {
+  loadAndroidDumpSnapshot,
+  parseAndroidUiAutomatorXml,
+} from '../src/adapters/android/index.js';
 import {
   captureIosDevice,
   loadIosDumpSnapshot,
@@ -12,6 +15,7 @@ import {
 } from '../src/adapters/ios/index.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
+import { analyzeCaptureSnapshot } from '../src/runtime/node-pipeline.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
 import {
   analyzePillOpticalAlignment,
@@ -560,6 +564,17 @@ describe('end-to-end offline mobile pipeline + offscreen redline PNG + MCP', () 
         </node></hierarchy>`,
         'utf8',
       );
+
+      const normalizedSnapshot = await loadAndroidDumpSnapshot({
+        treePath: xmlPath,
+        screenshotPath: shotPath,
+        density,
+      });
+      const runtimeResult = await analyzeCaptureSnapshot(normalizedSnapshot, {
+        outDir: resolve(dir, 'runtime-out'),
+      });
+      expect(runtimeResult.screenshotPath && existsSync(runtimeResult.screenshotPath)).toBe(true);
+      expect(runtimeResult.crops && runtimeResult.crops.length).toBeGreaterThanOrEqual(1);
 
       const { results, reportJsonPath, reportHtmlPath } = await scanMobileTarget({
         platform: 'android',

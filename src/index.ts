@@ -63,12 +63,16 @@ export {
 export type { OffscreenRedlineOptions } from './core/offscreen-redline.js';
 export {
   analyzeAtomsAndOptical,
-  analyzeCaptureSnapshot,
 } from './core/pipeline.js';
 export type {
   CoreAtomAnalysisInput,
-  SnapshotAnalyzeOptions,
 } from './core/pipeline.js';
+
+// ---------------------------------------------------------------------------
+// Node Runtime Orchestration
+// ---------------------------------------------------------------------------
+export { analyzeCaptureSnapshot } from './runtime/node-pipeline.js';
+export type { SnapshotAnalyzeOptions } from './runtime/node-pipeline.js';
 
 // ---------------------------------------------------------------------------
 // Report Generators

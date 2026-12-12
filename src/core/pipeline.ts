@@ -1,6 +1,3 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { planFindingCrops, type CropPlanOptions } from './crops.js';
 import { analyzeDomLayoutRules } from './dom-rules.js';
 import { normalizeReportLang } from './i18n.js';
 import {
@@ -8,52 +5,28 @@ import {
   validatePopoverLayerRuleOptions,
 } from './layer-rules.js';
 import {
-  drawRedlineOnPixelImage,
-  renderFindingCropPngFromImage,
-} from './offscreen-redline.js';
-import {
   analyzePillOpticalAlignment,
   hasVisualOverlapInk,
   type PillOpticalOptions,
 } from './pill-optical.js';
-import { decodePng, encodePng, type PixelImage } from './png-codec.js';
+import type { PixelImage } from './png-codec.js';
 import {
   analyzeRailGrid,
-  buildOverlayDto,
   mergeAdditionalFindings,
   validateViewportDimensions,
 } from './rails.js';
 import { analyzeSpacingAndGeometry, type SpacingRuleOptions } from './spacing-rules.js';
 import type {
   AnalyzerOptions,
-  CaptureSnapshot,
   CoordUnit,
-  FindingCropArtifact,
   LayerMeta,
-  LayoutFinding,
   PageDomMeta,
-  PageScanResult,
   PerfStats,
   PlatformKind,
   RailGridAnalysis,
   ReportLang,
   VisualAtom,
 } from './types.js';
-
-export interface SnapshotAnalyzeOptions {
-  readonly analyzerOptions?: AnalyzerOptions;
-  readonly spacingOptions?: SpacingRuleOptions;
-  /** Run pixel-verified optical text/icon/field centering checks when rawScreenshotPng is present. Default: true */
-  readonly checkPillOptical?: boolean;
-  readonly pillOpticalOptions?: PillOpticalOptions;
-  readonly lang?: ReportLang;
-  readonly outDir?: string;
-  readonly filePrefix?: string;
-  readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
-  readonly captureCrops?: boolean;
-  readonly cropOptions?: CropPlanOptions;
-  readonly showGlobalRails?: boolean;
-}
 
 export interface CoreAtomAnalysisInput {
   readonly atoms: readonly VisualAtom[];
@@ -200,150 +173,4 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   }
 
   return analysis;
-}
-
-function sanitizeFileSlug(raw: string): string {
-  return (
-    raw
-      .replace(/^https?:\/\//, '')
-      .replace(/[^a-zA-Z0-9_-]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 48) || 'capture'
-  );
-}
-
-function attachCropPathsToAnalysis(
-  analysis: RailGridAnalysis,
-  findingToCropPath: Map<string, string>,
-): RailGridAnalysis {
-  if (findingToCropPath.size === 0) return analysis;
-  const enrichedFindings: LayoutFinding[] = analysis.findings.map((f) => {
-    const cropPath = findingToCropPath.get(f.id);
-    return cropPath ? { ...f, cropScreenshotPath: cropPath } : f;
-  });
-  return { ...analysis, findings: enrichedFindings };
-}
-
-/**
- * Platform-agnostic core layout analysis pipeline.
- *
- * Accepts a `CaptureSnapshot` produced by ANY adapter (Playwright Web, Android UIAutomator,
- * iOS WDA/IDB, or offline tree+screenshot dumps), runs:
- *   1. Sparse 2D Pixel-Rail geometric analysis + optical pill text centering (`analyzeAtomsAndOptical`)
- *   2. Offscreen Node PNG redline rendering + zoomed local finding crops (`offscreen-redline`)
- */
-export async function analyzeCaptureSnapshot(
-  snapshot: CaptureSnapshot,
-  options: SnapshotAnalyzeOptions = {},
-): Promise<PageScanResult> {
-  let decodedImage: PixelImage | undefined;
-  if (snapshot.rawScreenshotPng) {
-    decodedImage = decodePng(snapshot.rawScreenshotPng);
-  }
-
-  let analysis = analyzeAtomsAndOptical({
-    atoms: snapshot.atoms,
-    viewport: { width: snapshot.viewport.width, height: snapshot.viewport.height },
-    platform: snapshot.platform,
-    unit: snapshot.unit,
-    scaleFactor: snapshot.scaleFactor,
-    layer: snapshot.layer,
-    pageMeta: snapshot.pageMeta,
-    lang: options.lang ?? options.analyzerOptions?.lang,
-    stats: snapshot.stats,
-    decodedScreenshot: decodedImage,
-    analyzerOptions: options.analyzerOptions,
-    spacingOptions: options.spacingOptions,
-    checkPillOptical: options.checkPillOptical ?? true,
-    pillOpticalOptions: options.pillOpticalOptions,
-  });
-
-  const outDir = options.outDir ? resolve(options.outDir) : undefined;
-  const captureMode = options.captureScreenshots ?? 'on-finding';
-  const captureCropsEnabled = (options.captureCrops ?? true) && captureMode !== 'never';
-  const layerSuffix = snapshot.layer ? `_${sanitizeFileSlug(snapshot.layer.id)}` : '';
-  const prefix =
-    options.filePrefix ??
-    `${snapshot.platform}_${snapshot.viewport.id}_${sanitizeFileSlug(snapshot.target)}${layerSuffix}`;
-
-  let screenshotPath: string | undefined;
-  let crops: FindingCropArtifact[] | undefined;
-
-  if (outDir && decodedImage && captureMode !== 'never') {
-    const shotsDir = resolve(outDir, 'screenshots');
-    const shouldShoot =
-      captureMode === 'always' ||
-      (captureMode === 'on-finding' && analysis.findings.length > 0);
-
-    if (shouldShoot) {
-      await mkdir(shotsDir, { recursive: true });
-      screenshotPath = resolve(shotsDir, `${prefix}.png`);
-      const fullDto = buildOverlayDto(analysis, undefined, snapshot.unit, snapshot.layer);
-      const painted = drawRedlineOnPixelImage(decodedImage, fullDto, {
-        scaleFactor: snapshot.scaleFactor,
-        showGlobalRails: options.showGlobalRails ?? true,
-        showHud: true,
-      });
-      await writeFile(screenshotPath, encodePng(painted));
-    }
-
-    if (captureCropsEnabled && analysis.findings.length > 0) {
-      const planned = planFindingCrops(analysis.findings, analysis.viewport, options.cropOptions);
-      if (planned.length > 0) {
-        const cropsDir = resolve(shotsDir, 'crops');
-        await mkdir(cropsDir, { recursive: true });
-        const builtCrops: FindingCropArtifact[] = [];
-        const findingToCropPath = new Map<string, string>();
-
-        for (const item of planned) {
-          const primaryRule = item.findings[0]?.rule ?? 'finding';
-          const shotPath = resolve(
-            cropsDir,
-            `${prefix}_${item.id.toLowerCase()}_${primaryRule}.png`,
-          );
-          const cropDto = buildOverlayDto(analysis, item.findings, snapshot.unit, snapshot.layer);
-          const pngBuf = renderFindingCropPngFromImage(
-            decodedImage,
-            cropDto,
-            item.clip,
-            snapshot.scaleFactor,
-          );
-          await writeFile(shotPath, pngBuf);
-
-          const findingIds = item.findings.map((f) => f.id);
-          for (const fid of findingIds) {
-            findingToCropPath.set(fid, shotPath);
-          }
-
-          builtCrops.push({
-            id: item.id,
-            findingIds,
-            rules: Array.from(new Set(item.findings.map((f) => f.rule))),
-            severity: item.severity,
-            clip: item.clip,
-            screenshotPath: shotPath,
-            summary: item.findings.map((f) => f.message).join('；'),
-          });
-        }
-
-        crops = builtCrops;
-        analysis = attachCropPathsToAnalysis(analysis, findingToCropPath);
-      }
-    }
-  }
-
-  return {
-    url: snapshot.target,
-    title: snapshot.title,
-    platform: snapshot.platform,
-    unit: snapshot.unit,
-    scaleFactor: snapshot.scaleFactor,
-    deviceInfo: snapshot.deviceInfo,
-    layer: snapshot.layer,
-    viewport: snapshot.viewport,
-    analysis,
-    screenshotPath,
-    crops,
-    scannedAt: new Date().toISOString(),
-  };
 }
