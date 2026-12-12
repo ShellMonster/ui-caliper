@@ -509,6 +509,25 @@ export interface PerfStats {
   readonly analysisTimeMs: number;
   /** Number of fullscreen tiled/rotated watermark overlays temporarily isolated during optical screenshot capture. */
   readonly watermarksIsolated?: number;
+  readonly truncation?: TruncationDiagnostics;
+}
+
+export interface TruncationDiagnostics {
+  readonly atoms?: {
+    readonly limit: number;
+    readonly total: number;
+    readonly retained: number;
+  };
+  readonly candidates?: {
+    readonly limit: number;
+    readonly truncatedQueries: number;
+    readonly examined: number;
+  };
+  readonly findings?: {
+    readonly limit: number;
+    readonly attempted: number;
+    readonly retained: number;
+  };
 }
 
 export interface GridMetrics {

@@ -217,6 +217,44 @@ describe('Rule 7 & Rule 8 (geometric): element-overlap, element-crowded, content
   });
 });
 
+describe('bounded-work diagnostics and deterministic spacing output', () => {
+  it('keeps finding IDs and ordering stable across atom discovery order', () => {
+    const atoms = [
+      atom('overlap-b', 120, 100, 100, 32),
+      atom('overlap-a', 100, 100, 100, 32),
+      atom('overlap-c', 140, 100, 100, 32),
+    ];
+    const summarize = (input: VisualAtom[]) =>
+      analyzeSpacingAndGeometry(input, { width: 1280, height: 800 }).findings.map((finding) => ({
+        id: finding.id,
+        rule: finding.rule,
+        subject: finding.subject.id,
+        anchor: finding.anchor.id,
+        deltaPx: finding.deltaPx,
+      }));
+
+    expect(summarize(atoms)).toEqual(summarize([...atoms].reverse()));
+  });
+
+  it('reports atom, candidate, and finding truncation when hard bounds are reached', () => {
+    const atomTruncated = analyzeSpacingAndGeometry(
+      [atom('c', 300, 100, 40, 32), atom('a', 100, 100, 40, 32), atom('b', 200, 100, 40, 32)],
+      { width: 1280, height: 800 },
+      { maxAtoms: 2 },
+    );
+    expect(atomTruncated.truncation?.atoms).toEqual({ limit: 2, total: 3, retained: 2 });
+
+    const dense = Array.from({ length: 300 }, (_, index) =>
+      atom(`dense-${String(index).padStart(3, '0')}`, 100, 100, 100, 32),
+    );
+    const denseResult = analyzeSpacingAndGeometry(dense, { width: 1280, height: 800 });
+    expect(denseResult.truncation?.candidates?.truncatedQueries).toBeGreaterThan(0);
+    expect(denseResult.truncation?.findings).toEqual(
+      expect.objectContaining({ limit: 200, retained: 200 }),
+    );
+  });
+});
+
 describe('Rules 9 & 10: mobile safe-area-violation & touch-target-too-small', () => {
   it('enforces iOS & Android safe areas and minimum touch targets only on mobile platforms', () => {
     const mobileAtoms: VisualAtom[] = [

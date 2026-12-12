@@ -19,7 +19,14 @@ export interface SpatialItem<T> {
   readonly minY: number;
   readonly maxX: number;
   readonly maxY: number;
+  readonly orderKey?: string;
   readonly value: T;
+}
+
+export interface SpatialQueryResult<T> {
+  readonly values: T[];
+  readonly truncated: boolean;
+  readonly examined: number;
 }
 
 interface RTreeNode<T> {
@@ -41,6 +48,13 @@ export interface SpatialIndex<T> {
     maxY: number,
     maxResults?: number,
   ): T[];
+  queryRectWithStats(
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    maxResults?: number,
+  ): SpatialQueryResult<T>;
   queryNearestInDirection(
     origin: BoxRect,
     direction: 'left' | 'right' | 'top' | 'bottom',
@@ -102,6 +116,7 @@ export function buildSpatialIndex<T>(
     return {
       size: 0,
       queryRect: () => [],
+      queryRectWithStats: () => ({ values: [], truncated: false, examined: 0 }),
       queryNearestInDirection: () => null,
     };
   }
@@ -111,9 +126,16 @@ export function buildSpatialIndex<T>(
   const sliceCount = Math.max(1, Math.ceil(Math.sqrt(leafCount)));
   const sliceSize = Math.ceil(count / sliceCount);
 
-  const sortedByX = [...rawItems].sort(
-    (a, b) => (a.minX + a.maxX) - (b.minX + b.maxX) || (a.minY + a.maxY) - (b.minY + b.maxY),
-  );
+  const compareSpatialItems = (a: SpatialItem<T>, b: SpatialItem<T>): number =>
+    (a.minX + a.maxX) - (b.minX + b.maxX) ||
+    (a.minY + a.maxY) - (b.minY + b.maxY) ||
+    a.minX - b.minX ||
+    a.minY - b.minY ||
+    a.maxX - b.maxX ||
+    a.maxY - b.maxY ||
+    (a.orderKey ?? '').localeCompare(b.orderKey ?? '');
+
+  const sortedByX = [...rawItems].sort(compareSpatialItems);
 
   let level: RTreeNode<T>[] = [];
   for (let s = 0; s < sortedByX.length; s += sliceSize) {
@@ -162,15 +184,17 @@ export function buildSpatialIndex<T>(
 
   const root = level[0];
 
-  const queryRect = (
+  const queryRectWithStats = (
     minX: number,
     minY: number,
     maxX: number,
     maxY: number,
     maxResults = 128,
-  ): T[] => {
+  ): SpatialQueryResult<T> => {
     const results: T[] = [];
     const stack: RTreeNode<T>[] = [root];
+    let examined = 0;
+    let truncated = false;
     while (stack.length > 0 && results.length < maxResults) {
       const node = stack.pop()!;
       if (node.maxX < minX || node.minX > maxX || node.maxY < minY || node.minY > maxY) {
@@ -179,19 +203,31 @@ export function buildSpatialIndex<T>(
       if (node.leaf && node.items) {
         for (let i = 0; i < node.items.length; i++) {
           const it = node.items[i];
+          examined++;
           if (it.maxX >= minX && it.minX <= maxX && it.maxY >= minY && it.minY <= maxY) {
             results.push(it.value);
-            if (results.length >= maxResults) break;
+            if (results.length >= maxResults) {
+              truncated = i + 1 < node.items.length || stack.length > 0;
+              break;
+            }
           }
         }
       } else if (node.children) {
-        for (let i = 0; i < node.children.length; i++) {
+        for (let i = node.children.length - 1; i >= 0; i--) {
           stack.push(node.children[i]);
         }
       }
     }
-    return results;
+    return { values: results, truncated, examined };
   };
+
+  const queryRect = (
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    maxResults = 128,
+  ): T[] => queryRectWithStats(minX, minY, maxX, maxY, maxResults).values;
 
   const queryNearestInDirection = (
     origin: BoxRect,
@@ -201,6 +237,7 @@ export function buildSpatialIndex<T>(
   ): { readonly item: T; readonly gap: number } | null => {
     let bestItem: T | null = null;
     let bestGap = maxDistance + 0.001;
+    let bestOrderKey = '';
 
     const minX =
       direction === 'left'
@@ -260,13 +297,18 @@ export function buildSpatialIndex<T>(
             if (Math.min(it.maxX, origin.right) - Math.max(it.minX, origin.left) <= 0) continue;
             gap = Math.max(0, origin.top - it.maxY);
           }
-          if (gap < bestGap && predicate(it.value)) {
+          const orderKey = it.orderKey ?? '';
+          if (
+            (gap < bestGap || (gap === bestGap && (bestItem === null || orderKey < bestOrderKey))) &&
+            predicate(it.value)
+          ) {
             bestGap = gap;
             bestItem = it.value;
+            bestOrderKey = orderKey;
           }
         }
       } else if (node.children) {
-        for (let i = 0; i < node.children.length; i++) {
+        for (let i = node.children.length - 1; i >= 0; i--) {
           stack.push(node.children[i]);
         }
       }
@@ -278,6 +320,7 @@ export function buildSpatialIndex<T>(
   return {
     size: count,
     queryRect,
+    queryRectWithStats,
     queryNearestInDirection,
   };
 }

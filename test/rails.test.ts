@@ -55,6 +55,43 @@ describe('buildSparseRails', () => {
 });
 
 describe('analyzeRailGrid - 3-state evaluation, cross-region precision & edge independence', () => {
+  it('keeps findings and retained atoms deterministic when discovery order changes', () => {
+    const atoms = [
+      makeAtom('field-3-drifted', 205, 220, 300, 32, { subKind: 'field', tag: 'input' }),
+      makeAtom('field-1', 200, 100, 300, 32, { subKind: 'field', tag: 'input' }),
+      makeAtom('field-2', 200, 160, 300, 32, { subKind: 'field', tag: 'input' }),
+    ];
+    const summarize = (analysis: ReturnType<typeof analyzeRailGrid>) => ({
+      atoms: analysis.decisions.map((decision) => decision.atomId),
+      findings: analysis.findings.map((finding) => ({
+        id: finding.id,
+        rule: finding.rule,
+        subject: finding.subject.id,
+        anchor: finding.anchor.id,
+        deltaPx: finding.deltaPx,
+      })),
+    });
+
+    expect(summarize(analyzeRailGrid(atoms, { width: 1280, height: 800 }))).toEqual(
+      summarize(analyzeRailGrid([...atoms].reverse(), { width: 1280, height: 800 })),
+    );
+  });
+
+  it('reports atom truncation and keeps the retained set independent of discovery order', () => {
+    const atoms = [
+      makeAtom('c', 300, 100, 100, 32),
+      makeAtom('a', 100, 100, 100, 32),
+      makeAtom('b', 200, 100, 100, 32),
+    ];
+    const first = analyzeRailGrid(atoms, { width: 1280, height: 800 }, { maxAtoms: 2 });
+    const second = analyzeRailGrid([...atoms].reverse(), { width: 1280, height: 800 }, { maxAtoms: 2 });
+
+    expect(first.perf.truncation?.atoms).toEqual({ limit: 2, total: 3, retained: 2 });
+    expect(second.perf.truncation?.atoms).toEqual(first.perf.truncation?.atoms);
+    expect(first.decisions.map((decision) => decision.atomId)).toEqual(['a', 'b']);
+    expect(second.decisions.map((decision) => decision.atomId)).toEqual(['a', 'b']);
+  });
+
   it('classifies aligned edges, near-miss off_rail drift, and intentional new_rail independently', () => {
     const atoms: VisualAtom[] = [
       makeAtom('field-1', 200, 100, 300, 32, { subKind: 'field', tag: 'input' }),

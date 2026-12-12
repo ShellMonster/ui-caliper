@@ -137,6 +137,29 @@ describe('computational geometry & game-engine collision kernel', () => {
     expect(bottomHit?.gap).toBe(38);
   });
 
+  it('keeps capped query candidates deterministic by explicit order key', () => {
+    const items = Array.from({ length: 200 }, (_, index) => {
+      const id = `item-${String(index).padStart(3, '0')}`;
+      return {
+        minX: 100,
+        minY: 100,
+        maxX: 200,
+        maxY: 132,
+        orderKey: id,
+        value: id,
+      };
+    });
+    const query = (input: typeof items) =>
+      buildSpatialIndex(input).queryRectWithStats(100, 100, 200, 132, 5);
+
+    const first = query(items);
+    const second = query([...items].reverse());
+    expect(first.values).toEqual(['item-000', 'item-001', 'item-002', 'item-003', 'item-004']);
+    expect(second.values).toEqual(first.values);
+    expect(first.truncated).toBe(true);
+    expect(first.examined).toBeGreaterThanOrEqual(5);
+  });
+
   it('OBB + SAT separates parallel 45-deg rotated boxes with overlapping AABBs while catching true rotated collisions', () => {
     // Two parallel thin bars rotated 45 deg: their AABBs overlap substantially, yet their true rotated quads are 18px apart!
     const q1 = rotatedQuad(200, 200, 120, 16, 45);

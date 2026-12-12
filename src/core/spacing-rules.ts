@@ -1,4 +1,5 @@
 import { normalizeReportLang, pickLang } from './i18n.js';
+import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
 import { validateViewportDimensions } from './rails.js';
 import { buildSpatialIndex, obbIntersects } from './spatial-index.js';
 import type {
@@ -12,6 +13,7 @@ import type {
   ReportLang,
   SafeAreaInsets,
   SpacingAnnotation,
+  TruncationDiagnostics,
   VisualAtom,
 } from './types.js';
 
@@ -45,12 +47,15 @@ export interface SpacingRuleOptions {
 export interface SpacingAnalysisResult {
   readonly findings: readonly LayoutFinding[];
   readonly analysisTimeMs: number;
+  readonly truncation?: TruncationDiagnostics;
 }
 
 const HARD_MAX_ATOMS = 5000;
 const MAX_ACTIVE_WINDOW = 64;
 const MAX_SPACING_FINDINGS = 200;
 const MAX_GRID_CHECK_ITEMS = 250;
+const MAX_COMPARISONS_PER_ATOM = 96;
+const MAX_BLOCK_COMPARISONS = 64;
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -259,7 +264,13 @@ export function analyzeSpacingAndGeometry(
     200,
   );
 
-  const atoms = rawAtoms.length > maxAtoms ? rawAtoms.slice(0, maxAtoms) : rawAtoms;
+  const atoms = [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
+  const atomTruncated = rawAtoms.length > maxAtoms;
+  let candidateTruncated = false;
+  let candidateTruncatedQueries = 0;
+  let candidateExamined = 0;
+  let findingAttempts = 0;
+  let findingsTruncated = false;
   const atomById = new Map<string, VisualAtom>();
   const ancestorSets = new Map<string, Set<string>>();
   for (const atom of atoms) {
@@ -282,14 +293,18 @@ export function analyzeSpacingAndGeometry(
     spacingMetrics: SpacingAnnotation,
     dedupeSuffix = '',
   ) => {
-    if (findings.length >= MAX_SPACING_FINDINGS) return;
+    findingAttempts++;
+    if (findings.length >= MAX_SPACING_FINDINGS) {
+      findingsTruncated = true;
+      return;
+    }
     const pairKey =
       subject.id < anchor.id ? `${subject.id}|${anchor.id}` : `${anchor.id}|${subject.id}`;
     const key = `${rule}:${pairKey}${dedupeSuffix ? `:${dedupeSuffix}` : ''}`;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
     findings.push({
-      id: `SP-${findings.length + 1}`,
+      id: '',
       rule,
       axis,
       severity,
@@ -337,6 +352,11 @@ export function analyzeSpacingAndGeometry(
     let prev = sorted[0];
 
     const limit = Math.min(sorted.length, MAX_ACTIVE_WINDOW);
+    if (sorted.length > limit) {
+      candidateTruncated = true;
+      candidateTruncatedQueries++;
+      candidateExamined += limit;
+    }
     for (let i = 1; i < limit; i++) {
       const cur = sorted[i];
       if (areAncestorRelated(prev, cur, ancestorSets)) continue;
@@ -518,6 +538,9 @@ export function analyzeSpacingAndGeometry(
       }
       if (!placed) {
         if (activeRows.length >= MAX_ACTIVE_WINDOW) {
+          candidateTruncated = true;
+          candidateTruncatedQueries++;
+          candidateExamined += activeRows.length;
           const evicted = activeRows.shift();
           if (evicted && evicted.items.length >= 2) completedRows.push(evicted.items);
         }
@@ -556,6 +579,9 @@ export function analyzeSpacingAndGeometry(
       }
       if (!placed) {
         if (activeCols.length >= MAX_ACTIVE_WINDOW) {
+          candidateTruncated = true;
+          candidateTruncatedQueries++;
+          candidateExamined += activeCols.length;
           const evicted = activeCols.shift();
           if (evicted && evicted.items.length >= 2) completedCols.push(evicted.items);
         }
@@ -1050,7 +1076,10 @@ export function analyzeSpacingAndGeometry(
   const isEdgeDockedOverlayLayer = userOptions.layerKind === 'drawer' || userOptions.layerKind === 'sheet';
   if (viewport.width >= 320 && !isEdgeDockedOverlayLayer) {
     for (const atom of atoms) {
-      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (findings.length >= MAX_SPACING_FINDINGS) {
+        findingsTruncated = true;
+        break;
+      }
       if (atom.ancestorAtomIds.length > 0) continue;
       if (isInsideNavContainer(atom, atomById)) continue;
       if (atom.kind !== 'card' && atom.kind !== 'table' && atom.kind !== 'control') continue;
@@ -1135,28 +1164,37 @@ export function analyzeSpacingAndGeometry(
   }
 
   if (collisionCandidates.length >= 2) {
-    const MAX_COMPARISONS_PER_ATOM = 96;
     const collisionIndex = buildSpatialIndex(
       collisionCandidates.map((atom, idx) => ({
         minX: atom.rect.left,
         minY: atom.rect.top,
         maxX: atom.rect.right,
         maxY: atom.rect.bottom,
+        orderKey: atom.id,
         value: { atom, idx },
       })),
     );
 
     for (let curIdx = 0; curIdx < collisionCandidates.length; curIdx++) {
-      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (findings.length >= MAX_SPACING_FINDINGS) {
+        findingsTruncated = true;
+        break;
+      }
       const cur = collisionCandidates[curIdx];
       // Expand query by 2px horizontally to capture both overlapping and 0..2px crowded peers
-      const nearby = collisionIndex.queryRect(
+      const nearbyQuery = collisionIndex.queryRectWithStats(
         cur.rect.left - 2,
         cur.rect.top,
         cur.rect.right + 2,
         cur.rect.bottom,
         MAX_COMPARISONS_PER_ATOM + 1,
       );
+      candidateExamined += nearbyQuery.examined;
+      if (nearbyQuery.truncated) {
+        candidateTruncated = true;
+        candidateTruncatedQueries++;
+      }
+      const nearby = nearbyQuery.values;
 
       for (let i = 0; i < nearby.length; i++) {
         const entry = nearby[i];
@@ -1298,7 +1336,6 @@ export function analyzeSpacingAndGeometry(
   }
 
   if (blockCandidates.length >= 2) {
-    const MAX_BLOCK_COMPARISONS = 64;
     const BLOCK_GAP_LOOKBACK = 4;
 
     const blockIndex = buildSpatialIndex(
@@ -1307,20 +1344,30 @@ export function analyzeSpacingAndGeometry(
         minY: atom.rect.top,
         maxX: atom.rect.right,
         maxY: atom.rect.bottom,
+        orderKey: atom.id,
         value: { atom, idx },
       })),
     );
 
     for (let curIdx = 0; curIdx < blockCandidates.length; curIdx++) {
-      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (findings.length >= MAX_SPACING_FINDINGS) {
+        findingsTruncated = true;
+        break;
+      }
       const cur = blockCandidates[curIdx];
-      const nearby = blockIndex.queryRect(
+      const nearbyQuery = blockIndex.queryRectWithStats(
         cur.rect.left - BLOCK_GAP_LOOKBACK,
         cur.rect.top - BLOCK_GAP_LOOKBACK,
         cur.rect.right + BLOCK_GAP_LOOKBACK,
         cur.rect.bottom + BLOCK_GAP_LOOKBACK,
         MAX_BLOCK_COMPARISONS + 1,
       );
+      candidateExamined += nearbyQuery.examined;
+      if (nearbyQuery.truncated) {
+        candidateTruncated = true;
+        candidateTruncatedQueries++;
+      }
+      const nearby = nearbyQuery.values;
 
       for (let i = 0; i < nearby.length; i++) {
         const entry = nearby[i];
@@ -1551,11 +1598,15 @@ export function analyzeSpacingAndGeometry(
         minY: atom.rect.top,
         maxX: atom.rect.right,
         maxY: atom.rect.bottom,
+        orderKey: atom.id,
         value: atom,
       })),
     );
     for (const h of headingAtoms) {
-      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (findings.length >= MAX_SPACING_FINDINGS) {
+        findingsTruncated = true;
+        break;
+      }
       const isValidHeadingPeer = (other: VisualAtom): boolean => {
         if (other.id === h.id || areAncestorRelated(h, other, ancestorSets)) return false;
         if (other.regionId !== h.regionId && h.ancestorAtomIds.length > 0) return false;
@@ -1694,6 +1745,9 @@ export function analyzeSpacingAndGeometry(
       }
       if (!placed) {
         if (activeCardRows.length >= MAX_ACTIVE_WINDOW) {
+          candidateTruncated = true;
+          candidateTruncatedQueries++;
+          candidateExamined += activeCardRows.length;
           const evicted = activeCardRows.shift();
           if (evicted && evicted.items.length >= 2) completedCardRows.push(evicted.items);
         }
@@ -1705,7 +1759,10 @@ export function analyzeSpacingAndGeometry(
     }
 
     for (const row of completedCardRows) {
-      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (findings.length >= MAX_SPACING_FINDINGS) {
+        findingsTruncated = true;
+        break;
+      }
       const sortedRow = [...row].sort((a, b) => a.rect.left - b.rect.left);
       const widths = sortedRow.map((c) => c.rect.width);
       const minW = Math.min(...widths);
@@ -1788,7 +1845,10 @@ export function analyzeSpacingAndGeometry(
   // (visually meant to be centered) whose midX drifts 3..20px off parent midX.
   // =========================================================================
   for (const [cardId, children] of cardChildren) {
-    if (findings.length >= MAX_SPACING_FINDINGS) break;
+    if (findings.length >= MAX_SPACING_FINDINGS) {
+      findingsTruncated = true;
+      break;
+    }
     const parent = atomById.get(cardId);
     if (!parent || parent.rect.width < 200) continue;
 
@@ -1891,7 +1951,10 @@ export function analyzeSpacingAndGeometry(
     const pairsByRegion = new Map<string, LabelFieldPair[]>();
 
     for (const lbl of labelAtoms) {
-      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (findings.length >= MAX_SPACING_FINDINGS) {
+        findingsTruncated = true;
+        break;
+      }
       let bestField: { field: VisualAtom; gapX: number } | null = null;
       for (const fld of fieldAtoms) {
         if (fld.regionId !== lbl.regionId || areAncestorRelated(lbl, fld, ancestorSets)) continue;
@@ -1987,7 +2050,10 @@ export function analyzeSpacingAndGeometry(
   // =========================================================================
   if (platform === 'web' && viewport.width >= 1600) {
     for (const fld of fieldAtoms) {
-      if (findings.length >= MAX_SPACING_FINDINGS) break;
+      if (findings.length >= MAX_SPACING_FINDINGS) {
+        findingsTruncated = true;
+        break;
+      }
       if (fld.rect.width >= 1200 && fld.rect.width >= viewport.width * 0.72 && fld.rect.height <= 56) {
         const excess = round2(fld.rect.width - 960);
         pushFinding(
@@ -2155,8 +2221,43 @@ export function analyzeSpacingAndGeometry(
     }
   }
 
+  const finalizedFindings = finalizeFindings(findings, 'SP');
+  const truncation: TruncationDiagnostics | undefined =
+    atomTruncated || candidateTruncated || findingsTruncated
+      ? {
+          ...(atomTruncated
+            ? {
+                atoms: {
+                  limit: maxAtoms,
+                  total: rawAtoms.length,
+                  retained: atoms.length,
+                },
+              }
+            : {}),
+          ...(candidateTruncated
+            ? {
+                candidates: {
+                  limit: Math.max(MAX_ACTIVE_WINDOW, MAX_COMPARISONS_PER_ATOM, MAX_BLOCK_COMPARISONS),
+                  truncatedQueries: candidateTruncatedQueries,
+                  examined: candidateExamined,
+                },
+              }
+            : {}),
+          ...(findingsTruncated
+            ? {
+                findings: {
+                  limit: MAX_SPACING_FINDINGS,
+                  attempted: findingAttempts,
+                  retained: finalizedFindings.length,
+                },
+              }
+            : {}),
+        }
+      : undefined;
+
   return {
-    findings,
+    findings: finalizedFindings,
     analysisTimeMs: round2(performance.now() - startTime),
+    ...(truncation ? { truncation } : {}),
   };
 }
