@@ -6,7 +6,7 @@ import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls } from '../adapters/web/browser.js';
 import type { AnalyzerOptions } from '../core/types.js';
 import {
-  parseBoundedNumber,
+  parseMobileDensity,
   parseScanRequest,
 } from './request-schema.js';
 
@@ -193,10 +193,6 @@ const MCP_TOOLS = [
           type: 'number',
           description: 'Extra settle delay in ms after networkidle (default 250).',
         },
-        timeoutMs: {
-          type: 'number',
-          description: 'Optional operation timeout in ms (1000..120000, default 30000).',
-        },
         lang: {
           type: 'string',
           enum: ['zh', 'en'],
@@ -249,7 +245,7 @@ const MCP_TOOLS = [
         },
         timeoutMs: {
           type: 'number',
-          description: 'Optional operation timeout in ms (1000..120000, default 30000).',
+          description: 'Optional operation timeout in ms (1000..120000, default 15000).',
         },
         outDir: {
           type: 'string',
@@ -375,16 +371,23 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
             return url;
           });
         });
+        if (args.timeoutMs !== undefined) {
+          throw new McpInvalidParamsError(
+            'timeoutMs is not supported for layout_probe_scan',
+          );
+        }
         const common = withInvalidParams(() =>
           parseScanRequest(
             {
-              viewports: args.viewports,
+              viewports:
+                Array.isArray(args.viewports) && args.viewports.length === 0
+                  ? undefined
+                  : args.viewports,
               outDir: args.outDir,
               captureCrops: args.captureCrops,
               checkPillOptical: args.checkPillOptical,
               maxLayersPerPage: args.maxLayersPerPage,
               waitAfterLoadMs: args.waitAfterLoadMs,
-              timeoutMs: args.timeoutMs,
               exploreLayers: args.exploreLayers,
               gridStepPx: args.gridStep,
               lang: args.lang,
@@ -464,17 +467,20 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           return args.platform;
         });
         const common = withInvalidParams(() =>
-          parseScanRequest({
-            outDir: args.outDir,
-            captureCrops: args.captureCrops,
-            checkPillOptical: args.checkPillOptical,
-            timeoutMs: args.timeoutMs,
-            gridStepPx: args.gridStep,
-            minTouchTargetPx: args.minTouchTarget,
-            safeAreaTop: args.safeAreaTop,
-            safeAreaBottom: args.safeAreaBottom,
-            lang: args.lang,
-          }),
+          parseScanRequest(
+            {
+              outDir: args.outDir,
+              captureCrops: args.captureCrops,
+              checkPillOptical: args.checkPillOptical,
+              timeoutMs: args.timeoutMs,
+              gridStepPx: args.gridStep,
+              minTouchTargetPx: args.minTouchTarget,
+              safeAreaTop: args.safeAreaTop,
+              safeAreaBottom: args.safeAreaBottom,
+              lang: args.lang,
+            },
+            { timeoutMs: 15_000 },
+          ),
         );
         const iosDriver = withInvalidParams(() => {
           if (args.iosDriver === undefined) return 'auto' as const;
@@ -484,7 +490,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           return args.iosDriver;
         });
         const density = withInvalidParams(() =>
-          parseBoundedNumber(args.density, 'density', Number.MIN_VALUE, 10),
+          parseMobileDensity(args.density, platform, 'density'),
         );
         const mobileAnalyzerOptions: AnalyzerOptions | undefined =
           common.gridStepPx !== undefined ||

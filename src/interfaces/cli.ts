@@ -12,6 +12,7 @@ import {
   parseBoundedNumber,
   parseCliNumber,
   parseConfigFile,
+  parseMobileDensity,
   parseScanRequest,
   type ConfigFile,
 } from './request-schema.js';
@@ -352,7 +353,12 @@ async function main() {
     lang,
   });
   const validatedPort = parseBoundedNumber(port, 'port', 1024, 65_535, true);
-  const validatedDensity = parseBoundedNumber(density, 'density', Number.MIN_VALUE, 10);
+  const validatedDensity =
+    mobilePlatform === 'android'
+      ? parseMobileDensity(density, 'android')
+      : mobilePlatform === 'ios'
+        ? parseMobileDensity(density, 'ios')
+        : parseBoundedNumber(density, 'density', Number.MIN_VALUE, 10);
   const {
     viewports,
     outDir: parsedOutDir,

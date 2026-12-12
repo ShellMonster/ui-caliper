@@ -2,6 +2,7 @@ import { VIEWPORT_PRESETS } from '../adapters/web/browser.js';
 import type { ReportLang, ViewportPreset } from '../core/types.js';
 
 export type CaptureScreenshots = 'always' | 'on-finding' | 'never';
+export type MobilePlatform = 'ios' | 'android';
 
 export interface ConfigFile {
   readonly viewports?: string[];
@@ -145,6 +146,19 @@ export function parseBoundedNumber(
     throw new RangeError(`${fieldName} must be in [${min}, ${max}], got ${displayValue(value)}`);
   }
   return value;
+}
+
+export function parseMobileDensity(
+  value: unknown,
+  platform: MobilePlatform,
+  fieldName = 'density',
+): number | undefined {
+  return parseBoundedNumber(
+    value,
+    fieldName,
+    platform === 'android' ? 0.25 : 0.5,
+    platform === 'android' ? 20 : 10,
+  );
 }
 
 export function parseLanguage(value: unknown, fieldName = 'lang'): ReportLang | undefined {
