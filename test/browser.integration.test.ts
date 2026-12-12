@@ -735,6 +735,51 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     ).toBe(true);
   }, 30_000);
 
+  it('falls back to precise layer pixel cleanup when primary restoration fails', async () => {
+    let restoreCalls = 0;
+    let primaryRestoreFailed = false;
+    let stylePresentBeforeNextLayer = false;
+
+    const { results } = await scanUrls({
+      urls: [`${baseUrl}layers-pixel-isolation`],
+      viewports: [VIEWPORT_PRESETS['13inch']],
+      captureScreenshots: 'never',
+      exploreLayers: true,
+      maxLayersPerPage: 4,
+      isolateWatermarks: false,
+      waitAfterLoadMs: 30,
+      beforeScan: async (page) => {
+        const originalEvaluate = page.evaluate.bind(page);
+        page.evaluate = ((pageFunction: unknown, arg?: unknown) => {
+          const functionName =
+            typeof pageFunction === 'function' ? pageFunction.name : '';
+          if (functionName === 'restoreOtherOverlaySurfacesInBrowser') {
+            restoreCalls += 1;
+            if (restoreCalls === 2) {
+              primaryRestoreFailed = true;
+              return Promise.reject(new Error('forced primary layer restore failure')) as never;
+            }
+          }
+
+          const result = originalEvaluate(pageFunction as never, arg as never);
+          if (functionName === 'locateOpenedLayerSurfaceInBrowser' && primaryRestoreFailed) {
+            return result.then(async (value) => {
+              stylePresentBeforeNextLayer =
+                (await page.locator('style[data-lrp-layer-pixel-shield]').count()) > 0;
+              return value;
+            }) as never;
+          }
+          return result;
+        }) as typeof page.evaluate;
+      },
+    });
+
+    expect(restoreCalls).toBeGreaterThanOrEqual(2);
+    expect(primaryRestoreFailed).toBe(true);
+    expect(stylePresentBeforeNextLayer).toBe(false);
+    expect(results.some((result) => result.layer?.label === '下一层')).toBe(true);
+  }, 30_000);
+
   it('handles initial visible dialog isolation, nested submenu LIFO discovery, option>button deduplication, strict trigger filtering, and non-Escape recovery', async () => {
     const advOutDir = resolve(tempOutDir, 'layers-advanced');
     const { results } = await scanUrls({
