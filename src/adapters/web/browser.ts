@@ -2648,7 +2648,12 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               })
             : [];
           const knownLayerSurfaceSelectors = new Set<string>(
-            initialOverlays.map((overlay) => overlay.selector),
+            multiLayerEnabled
+              ? [
+                  '[data-lrp-overlay-shell]',
+                  ...initialOverlays.map((overlay) => overlay.selector),
+                ]
+              : [],
           );
           const baseOccludedByBackdrop = initialOverlays.some((ov) => ov.hasBackdropScrim);
 
