@@ -1,12 +1,22 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 import { scanMobileTarget } from '../adapters/mobile.js';
-import { scanUrls, VIEWPORT_PRESETS } from '../adapters/web/browser.js';
-import type { AnalyzerOptions, ViewportPreset } from '../core/types.js';
+import { scanUrls } from '../adapters/web/browser.js';
+import type { AnalyzerOptions } from '../core/types.js';
+import {
+  parseBoundedNumber,
+  parseScanRequest,
+} from './request-schema.js';
 
 const execFileAsync = promisify(execFile);
+const packageMetadata = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+) as { version?: unknown };
+export const UI_CALIPER_VERSION =
+  typeof packageMetadata.version === 'string' ? packageMetadata.version : 'unknown';
+export const MAX_MCP_REQUEST_BYTES = 1024 * 1024;
 
 export interface MobileToolchainDiagnostics {
   readonly adbAvailable: boolean;
@@ -94,28 +104,45 @@ export async function runDoctor(): Promise<DoctorCheckResult> {
   };
 }
 
-interface JsonRpcRequest {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
+export interface JsonRpcRequest {
+  readonly jsonrpc?: unknown;
+  readonly id?: unknown;
+  readonly method?: unknown;
+  readonly params?: unknown;
 }
 
-function resolveViewportsFromInput(raw: unknown): ViewportPreset[] {
-  if (!Array.isArray(raw) || raw.length === 0) {
-    return [VIEWPORT_PRESETS['13inch'], VIEWPORT_PRESETS['27inch-1080p']];
+class McpInvalidParamsError extends Error {}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requireRecord(value: unknown, fieldName: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new McpInvalidParamsError(`${fieldName} must be an object`);
   }
-  return raw.map((item) => {
-    const token = String(item).trim();
-    if (VIEWPORT_PRESETS[token]) return VIEWPORT_PRESETS[token];
-    const match = /^(\d+)x(\d+)$/i.exec(token);
-    if (match) {
-      const width = Number(match[1]);
-      const height = Number(match[2]);
-      return { id: `${width}x${height}`, label: `${width}×${height}`, width, height };
-    }
-    throw new Error(`Invalid viewport "${token}"`);
-  });
+  return value;
+}
+
+function optionalMcpString(
+  args: Record<string, unknown>,
+  fieldName: string,
+): string | undefined {
+  const value = args[fieldName];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new McpInvalidParamsError(`${fieldName} must be a non-empty string`);
+  }
+  return value;
+}
+
+function withInvalidParams<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (err) {
+    if (err instanceof McpInvalidParamsError) throw err;
+    throw new McpInvalidParamsError(err instanceof Error ? err.message : String(err));
+  }
 }
 
 const MCP_TOOLS = [
@@ -165,6 +192,10 @@ const MCP_TOOLS = [
         waitAfterLoadMs: {
           type: 'number',
           description: 'Extra settle delay in ms after networkidle (default 250).',
+        },
+        timeoutMs: {
+          type: 'number',
+          description: 'Optional operation timeout in ms (1000..120000, default 30000).',
         },
         lang: {
           type: 'string',
@@ -216,6 +247,10 @@ const MCP_TOOLS = [
           type: 'number',
           description: 'Optional Android density multiplier (dp divisor) or iOS scaleFactor.',
         },
+        timeoutMs: {
+          type: 'number',
+          description: 'Optional operation timeout in ms (1000..120000, default 30000).',
+        },
         outDir: {
           type: 'string',
           description: 'Optional output directory for report.json, report.html, and redline PNGs.',
@@ -259,13 +294,32 @@ const MCP_TOOLS = [
   },
 ] as const;
 
-export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<string, unknown> | null> {
-  const id = req.id;
-  const method = req.method ?? '';
+export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unknown> | null> {
+  if (!isRecord(req)) {
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Invalid Request' },
+    };
+  }
+  const request = req as JsonRpcRequest;
+  const id = request.id;
+  const method = typeof request.method === 'string' ? request.method : '';
 
   // Notifications have no id and expect no response
   if (id === undefined) {
     return null;
+  }
+
+  if (
+    (request.jsonrpc !== undefined && request.jsonrpc !== '2.0') ||
+    (id !== null && typeof id !== 'string' && typeof id !== 'number')
+  ) {
+    return {
+      jsonrpc: '2.0',
+      id: id === undefined ? null : id,
+      error: { code: -32600, message: 'Invalid Request' },
+    };
   }
 
   try {
@@ -276,7 +330,7 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'ui-caliper', version: '0.4.1' },
+          serverInfo: { name: 'ui-caliper', version: UI_CALIPER_VERSION },
         },
       };
     }
@@ -290,9 +344,12 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
     }
 
     if (method === 'tools/call') {
-      const params = (req.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
-      const toolName = params.name ?? '';
-      const args = params.arguments ?? {};
+      const params = requireRecord(request.params ?? {}, 'params');
+      const toolName = params.name;
+      if (typeof toolName !== 'string' || !toolName) {
+        throw new McpInvalidParamsError('params.name must be a non-empty string');
+      }
+      const args = requireRecord(params.arguments ?? {}, 'params.arguments');
 
       if (toolName === 'layout_probe_doctor') {
         const diag = await runDoctor();
@@ -307,59 +364,51 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
       }
 
       if (toolName === 'layout_probe_scan') {
-        const urls = Array.isArray(args.urls) ? args.urls.map(String).filter(Boolean) : [];
-        if (urls.length === 0) {
-          throw new Error('urls must be a non-empty string array');
-        }
-        const viewports = resolveViewportsFromInput(args.viewports);
-        const outDir = typeof args.outDir === 'string' && args.outDir.trim() ? args.outDir.trim() : undefined;
-        const captureCrops = typeof args.captureCrops === 'boolean' ? args.captureCrops : true;
-        const checkPillOptical = typeof args.checkPillOptical === 'boolean' ? args.checkPillOptical : true;
-        const waitAfterLoadMs =
-          typeof args.waitAfterLoadMs === 'number' ? args.waitAfterLoadMs : 250;
-        if (args.exploreLayers !== undefined && typeof args.exploreLayers !== 'boolean') {
-          throw new RangeError('exploreLayers must be a boolean');
-        }
-        const exploreLayers = args.exploreLayers === true;
-        let maxLayersPerPage: number | undefined;
-        if (args.maxLayersPerPage !== undefined) {
-          if (
-            typeof args.maxLayersPerPage !== 'number' ||
-            !Number.isInteger(args.maxLayersPerPage) ||
-            args.maxLayersPerPage < 1 ||
-            args.maxLayersPerPage > 20
-          ) {
-            throw new RangeError(
-              `maxLayersPerPage must be an integer in [1, 20], got ${String(args.maxLayersPerPage)}`,
-            );
+        const urls = withInvalidParams(() => {
+          if (!Array.isArray(args.urls) || args.urls.length === 0) {
+            throw new McpInvalidParamsError('urls must be a non-empty string array');
           }
-          maxLayersPerPage = args.maxLayersPerPage;
-        }
-        const langArg =
-          args.lang === 'zh' || args.lang === 'en'
-            ? args.lang
-            : args.lang !== undefined
-              ? (() => {
-                  throw new RangeError(`lang must be "zh" or "en", got ${String(args.lang)}`);
-                })()
-              : undefined;
+          return args.urls.map((url, index) => {
+            if (typeof url !== 'string' || !url.trim()) {
+              throw new McpInvalidParamsError(`urls[${index}] must be a non-empty string`);
+            }
+            return url;
+          });
+        });
+        const common = withInvalidParams(() =>
+          parseScanRequest(
+            {
+              viewports: args.viewports,
+              outDir: args.outDir,
+              captureCrops: args.captureCrops,
+              checkPillOptical: args.checkPillOptical,
+              maxLayersPerPage: args.maxLayersPerPage,
+              waitAfterLoadMs: args.waitAfterLoadMs,
+              timeoutMs: args.timeoutMs,
+              exploreLayers: args.exploreLayers,
+              gridStepPx: args.gridStep,
+              lang: args.lang,
+            },
+            { waitAfterLoadMs: 250 },
+          ),
+        );
         const analyzerOptions: AnalyzerOptions | undefined =
-          args.gridStep !== undefined || langArg !== undefined
-            ? { gridStepPx: args.gridStep as number | undefined, lang: langArg }
+          common.gridStepPx !== undefined || common.lang !== undefined
+            ? { gridStepPx: common.gridStepPx, lang: common.lang }
             : undefined;
 
         const { results, reportJsonPath, reportHtmlPath } = await scanUrls({
           urls,
-          viewports,
-          outDir,
-          captureScreenshots: outDir ? 'on-finding' : 'never',
-          captureCrops: Boolean(outDir) && captureCrops,
+          viewports: common.viewports,
+          outDir: common.outDir,
+          captureScreenshots: common.outDir ? common.screenshots : 'never',
+          captureCrops: Boolean(common.outDir) && common.captureCrops,
           analyzerOptions,
-          lang: langArg,
-          checkPillOptical,
-          exploreLayers,
-          maxLayersPerPage,
-          waitAfterLoadMs,
+          lang: common.lang,
+          checkPillOptical: common.checkPillOptical,
+          exploreLayers: common.exploreLayers,
+          maxLayersPerPage: common.maxLayersPerPage,
+          waitAfterLoadMs: common.waitAfterLoadMs,
         });
 
         const compact = {
@@ -408,40 +457,50 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
       }
 
       if (toolName === 'layout_probe_mobile_scan') {
-        const platform = args.platform === 'ios' || args.platform === 'android' ? args.platform : null;
-        if (!platform) {
-          throw new Error('platform must be "ios" or "android"');
-        }
-        const outDir = typeof args.outDir === 'string' && args.outDir.trim() ? args.outDir.trim() : undefined;
-        const checkPillOptical = typeof args.checkPillOptical === 'boolean' ? args.checkPillOptical : true;
-        const iosDriver =
-          args.iosDriver === 'wda' || args.iosDriver === 'idb' || args.iosDriver === 'auto'
-            ? args.iosDriver
-            : 'auto';
-
-        const langArg =
-          args.lang === 'zh' || args.lang === 'en'
-            ? args.lang
-            : args.lang !== undefined
-              ? (() => {
-                  throw new RangeError(`lang must be "zh" or "en", got ${String(args.lang)}`);
-                })()
-              : undefined;
+        const platform = withInvalidParams(() => {
+          if (args.platform !== 'ios' && args.platform !== 'android') {
+            throw new McpInvalidParamsError('platform must be "ios" or "android"');
+          }
+          return args.platform;
+        });
+        const common = withInvalidParams(() =>
+          parseScanRequest({
+            outDir: args.outDir,
+            captureCrops: args.captureCrops,
+            checkPillOptical: args.checkPillOptical,
+            timeoutMs: args.timeoutMs,
+            gridStepPx: args.gridStep,
+            minTouchTargetPx: args.minTouchTarget,
+            safeAreaTop: args.safeAreaTop,
+            safeAreaBottom: args.safeAreaBottom,
+            lang: args.lang,
+          }),
+        );
+        const iosDriver = withInvalidParams(() => {
+          if (args.iosDriver === undefined) return 'auto' as const;
+          if (args.iosDriver !== 'auto' && args.iosDriver !== 'wda' && args.iosDriver !== 'idb') {
+            throw new McpInvalidParamsError('iosDriver must be "auto", "wda", or "idb"');
+          }
+          return args.iosDriver;
+        });
+        const density = withInvalidParams(() =>
+          parseBoundedNumber(args.density, 'density', Number.MIN_VALUE, 10),
+        );
         const mobileAnalyzerOptions: AnalyzerOptions | undefined =
-          args.gridStep !== undefined ||
-          args.minTouchTarget !== undefined ||
-          args.safeAreaTop !== undefined ||
-          args.safeAreaBottom !== undefined ||
-          langArg !== undefined
+          common.gridStepPx !== undefined ||
+          common.minTouchTargetPx !== undefined ||
+          common.safeAreaTop !== undefined ||
+          common.safeAreaBottom !== undefined ||
+          common.lang !== undefined
             ? {
-                gridStepPx: args.gridStep as number | undefined,
-                minTouchTargetPx: args.minTouchTarget as number | undefined,
-                lang: langArg,
+                gridStepPx: common.gridStepPx,
+                minTouchTargetPx: common.minTouchTargetPx,
+                lang: common.lang,
                 safeAreaInsets:
-                  args.safeAreaTop !== undefined || args.safeAreaBottom !== undefined
+                  common.safeAreaTop !== undefined || common.safeAreaBottom !== undefined
                     ? {
-                        top: args.safeAreaTop as number | undefined,
-                        bottom: args.safeAreaBottom as number | undefined,
+                        top: common.safeAreaTop,
+                        bottom: common.safeAreaBottom,
                       }
                     : undefined,
               }
@@ -449,19 +508,22 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
 
         const { results, reportJsonPath, reportHtmlPath } = await scanMobileTarget({
           platform,
-          serial: typeof args.serial === 'string' ? args.serial : undefined,
-          udid: typeof args.udid === 'string' ? args.udid : undefined,
+          serial: optionalMcpString(args, 'serial'),
+          udid: optionalMcpString(args, 'udid'),
           iosDriver,
-          wdaUrl: typeof args.wdaUrl === 'string' ? args.wdaUrl : undefined,
-          treePath: typeof args.treePath === 'string' ? args.treePath : undefined,
-          screenshotPath: typeof args.screenshotPath === 'string' ? args.screenshotPath : undefined,
-          density: typeof args.density === 'number' ? args.density : undefined,
-          outDir,
-          captureScreenshots: outDir ? 'on-finding' : 'never',
-          captureCrops: Boolean(outDir),
+          wdaUrl: optionalMcpString(args, 'wdaUrl'),
+          treePath: optionalMcpString(args, 'treePath'),
+          screenshotPath: optionalMcpString(args, 'screenshotPath'),
+          density,
+          scaleFactor: density,
+          outDir: common.outDir,
+          captureScreenshots: common.outDir ? common.screenshots : 'never',
+          captureCrops: Boolean(common.outDir) && common.captureCrops,
           analyzerOptions: mobileAnalyzerOptions,
-          lang: langArg,
-          checkPillOptical,
+          lang: common.lang,
+          checkPillOptical: common.checkPillOptical,
+          cropOptions: { maxCropsPerPage: common.maxCropsPerPage },
+          timeoutMs: common.timeoutMs,
         });
 
         const compact = {
@@ -528,7 +590,10 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
     return {
       jsonrpc: '2.0',
       id,
-      error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
+      error: {
+        code: err instanceof McpInvalidParamsError ? -32602 : -32000,
+        message: err instanceof Error ? err.message : String(err),
+      },
     };
   }
 }
@@ -538,7 +603,25 @@ export async function handleMcpJsonRpc(req: JsonRpcRequest): Promise<Record<stri
  */
 export function startStdioMcpServer(): void {
   let buffer = '';
+  let oversizedRequest = false;
   process.stdin.setEncoding('utf8');
+
+  const writeResponse = (response: Record<string, unknown>): void => {
+    process.stdout.write(`${JSON.stringify(response)}\n`);
+  };
+
+  const enqueueOversizedError = (): void => {
+    chain = chain.then(() => {
+      writeResponse({
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32600,
+          message: `Request exceeds the ${MAX_MCP_REQUEST_BYTES}-byte limit`,
+        },
+      });
+    });
+  };
 
   const processLine = async (line: string) => {
     const trimmed = line.trim();
@@ -553,23 +636,47 @@ export function startStdioMcpServer(): void {
       return;
     }
     const response = await handleMcpJsonRpc(parsed);
-    if (response) {
-      process.stdout.write(`${JSON.stringify(response)}\n`);
-    }
+    if (response) writeResponse(response);
   };
 
   let chain = Promise.resolve();
   process.stdin.on('data', (chunk: string) => {
-    buffer += chunk;
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      chain = chain.then(() => processLine(line));
+    let remaining = chunk;
+    while (remaining.length > 0) {
+      if (oversizedRequest) {
+        const newlineIndex = remaining.indexOf('\n');
+        if (newlineIndex < 0) return;
+        oversizedRequest = false;
+        remaining = remaining.slice(newlineIndex + 1);
+        enqueueOversizedError();
+        continue;
+      }
+
+      const newlineIndex = remaining.indexOf('\n');
+      if (newlineIndex < 0) {
+        buffer += remaining;
+        if (Buffer.byteLength(buffer, 'utf8') > MAX_MCP_REQUEST_BYTES) {
+          buffer = '';
+          oversizedRequest = true;
+        }
+        return;
+      }
+
+      const line = buffer + remaining.slice(0, newlineIndex);
+      buffer = '';
+      remaining = remaining.slice(newlineIndex + 1);
+      if (Buffer.byteLength(line, 'utf8') > MAX_MCP_REQUEST_BYTES) {
+        enqueueOversizedError();
+      } else {
+        chain = chain.then(() => processLine(line));
+      }
     }
   });
 
   process.stdin.on('end', () => {
-    if (buffer.trim()) {
+    if (oversizedRequest) {
+      enqueueOversizedError();
+    } else if (buffer.trim()) {
       chain = chain.then(() => processLine(buffer));
     }
   });
