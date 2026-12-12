@@ -19,7 +19,7 @@ export interface SpatialItem<T> {
   readonly minY: number;
   readonly maxX: number;
   readonly maxY: number;
-  readonly orderKey?: string;
+  readonly orderKey?: string | number;
   readonly value: T;
 }
 
@@ -64,6 +64,20 @@ export interface SpatialIndex<T> {
 }
 
 const DEFAULT_NODE_CAPACITY = 16;
+
+function stableValueKey(value: unknown): string {
+  if (value === null || typeof value !== 'object') return `${typeof value}:${String(value)}`;
+  if (Array.isArray(value)) return `[${value.map(stableValueKey).join(',')}]`;
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${key}:${stableValueKey(record[key])}`)
+    .join(',')}}`;
+}
+
+function spatialOrderKey<T>(item: SpatialItem<T>): string {
+  return item.orderKey === undefined ? stableValueKey(item.value) : String(item.orderKey);
+}
 
 function computeNodeBounds<T>(
   nodes: readonly RTreeNode<T>[],
@@ -133,14 +147,18 @@ export function buildSpatialIndex<T>(
     a.minY - b.minY ||
     a.maxX - b.maxX ||
     a.maxY - b.maxY ||
-    (a.orderKey ?? '').localeCompare(b.orderKey ?? '');
+    spatialOrderKey(a).localeCompare(spatialOrderKey(b));
 
   const sortedByX = [...rawItems].sort(compareSpatialItems);
 
   let level: RTreeNode<T>[] = [];
   for (let s = 0; s < sortedByX.length; s += sliceSize) {
     const slice = sortedByX.slice(s, Math.min(s + sliceSize, sortedByX.length));
-    slice.sort((a, b) => (a.minY + a.maxY) - (b.minY + b.maxY));
+    slice.sort(
+      (a, b) =>
+        (a.minY + a.maxY) - (b.minY + b.maxY) ||
+        spatialOrderKey(a).localeCompare(spatialOrderKey(b)),
+    );
     for (let i = 0; i < slice.length; i += cap) {
       const chunk = slice.slice(i, Math.min(i + cap, slice.length));
       const b = computeItemsBounds(chunk);
@@ -297,7 +315,7 @@ export function buildSpatialIndex<T>(
             if (Math.min(it.maxX, origin.right) - Math.max(it.minX, origin.left) <= 0) continue;
             gap = Math.max(0, origin.top - it.maxY);
           }
-          const orderKey = it.orderKey ?? '';
+          const orderKey = spatialOrderKey(it);
           if (
             (gap < bestGap || (gap === bestGap && (bestItem === null || orderKey < bestOrderKey))) &&
             predicate(it.value)

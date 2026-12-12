@@ -39,6 +39,13 @@ const MAX_ACTIVE_WINDOW_COMPARE = 64;
 const MAX_RAIL_MEMBERS_CHECKED = 48;
 const MAX_FINDINGS = 300;
 
+export function retainCanonicalAtoms(
+  rawAtoms: readonly VisualAtom[],
+  maxAtoms: number,
+): VisualAtom[] {
+  return [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
+}
+
 export const MIN_VIEWPORT_WIDTH = 200;
 export const MAX_VIEWPORT_WIDTH = 7680;
 export const MIN_VIEWPORT_HEIGHT = 200;
@@ -519,9 +526,7 @@ export function analyzeRailGrid(
   validateViewportDimensions(viewport);
   const startTime = performance.now();
   const opts = normalizeOptions(userOptions);
-  const atoms = [...rawAtoms]
-    .sort(compareVisualAtoms)
-    .slice(0, opts.maxAtoms);
+  const atoms = retainCanonicalAtoms(rawAtoms, opts.maxAtoms);
   let candidateTruncated = false;
   let candidateTruncatedQueries = 0;
   let candidateExamined = 0;

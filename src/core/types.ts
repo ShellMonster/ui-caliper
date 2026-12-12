@@ -510,6 +510,8 @@ export interface PerfStats {
   /** Number of fullscreen tiled/rotated watermark overlays temporarily isolated during optical screenshot capture. */
   readonly watermarksIsolated?: number;
   readonly truncation?: TruncationDiagnostics;
+  readonly gridCandidates?: number;
+  readonly gridItemsChecked?: number;
 }
 
 export interface TruncationDiagnostics {

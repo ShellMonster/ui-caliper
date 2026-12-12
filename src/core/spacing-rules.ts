@@ -48,6 +48,8 @@ export interface SpacingAnalysisResult {
   readonly findings: readonly LayoutFinding[];
   readonly analysisTimeMs: number;
   readonly truncation?: TruncationDiagnostics;
+  readonly gridCandidates: number;
+  readonly gridItemsChecked: number;
 }
 
 const HARD_MAX_ATOMS = 5000;
@@ -281,6 +283,7 @@ export function analyzeSpacingAndGeometry(
   const findings: LayoutFinding[] = [];
   const seenKeys = new Set<string>();
   const recordedGridItems: RecordedGridMeasurement[] = [];
+  let gridCandidates = 0;
 
   const pushFinding = (
     rule: FindingRule,
@@ -426,8 +429,9 @@ export function analyzeSpacingAndGeometry(
 
     for (const run of runs) {
       // Record gaps for Rule 11 (`spacing-off-grid`) even for 2-element pairs (run.length >= 1)
-      if (gridStepPx !== undefined && recordedGridItems.length < MAX_GRID_CHECK_ITEMS) {
+      if (gridStepPx !== undefined) {
         for (const seg of run) {
+          gridCandidates++;
           if (recordedGridItems.length >= MAX_GRID_CHECK_ITEMS) break;
           recordedGridItems.push({
             kind: 'gap',
@@ -775,7 +779,7 @@ export function analyzeSpacingAndGeometry(
     cardPaddings.push(stat);
 
     // Record card paddings in [4, 48] for Rule 11 (`spacing-off-grid`)
-    if (gridStepPx !== undefined && recordedGridItems.length < MAX_GRID_CHECK_ITEMS) {
+    if (gridStepPx !== undefined) {
       const sides: Array<{
         dir: 'left' | 'right' | 'top' | 'bottom';
         val: number;
@@ -788,6 +792,7 @@ export function analyzeSpacingAndGeometry(
         { dir: 'bottom', val: padBottom, band: bottomBand, cn: '下内边距' },
       ];
       for (const s of sides) {
+        gridCandidates++;
         if (s.val >= 4 && s.val <= 48 && recordedGridItems.length < MAX_GRID_CHECK_ITEMS) {
           recordedGridItems.push({
             kind: 'padding',
@@ -2259,5 +2264,7 @@ export function analyzeSpacingAndGeometry(
     findings: finalizedFindings,
     analysisTimeMs: round2(performance.now() - startTime),
     ...(truncation ? { truncation } : {}),
+    gridCandidates,
+    gridItemsChecked: recordedGridItems.length,
   };
 }

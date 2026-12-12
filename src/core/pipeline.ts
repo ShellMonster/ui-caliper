@@ -21,6 +21,7 @@ import {
   analyzeRailGrid,
   buildOverlayDto,
   mergeAdditionalFindings,
+  retainCanonicalAtoms,
   validateViewportDimensions,
 } from './rails.js';
 import { analyzeSpacingAndGeometry, type SpacingRuleOptions } from './spacing-rules.js';
@@ -90,6 +91,10 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     ...input.analyzerOptions,
     lang,
   });
+  const retainedAtoms = retainCanonicalAtoms(
+    input.atoms,
+    input.analyzerOptions?.maxAtoms ?? 1200,
+  );
   let totalAnalysisMs = rawAnalysis.perf.analysisTimeMs;
   const resolvedWatermarksIsolated =
     input.pageMeta?.watermarksIsolated ?? input.stats?.watermarksIsolated;
@@ -109,7 +114,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   };
 
   if (input.analyzerOptions?.enableSpacingRules ?? true) {
-    const spacingRes = analyzeSpacingAndGeometry(input.atoms, input.viewport, {
+    const spacingRes = analyzeSpacingAndGeometry(retainedAtoms, input.viewport, {
       platform,
       unit,
       lang,
@@ -122,6 +127,18 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       ...input.spacingOptions,
     });
     totalAnalysisMs = Math.round((totalAnalysisMs + spacingRes.analysisTimeMs) * 100) / 100;
+    if (spacingRes.truncation) {
+      analysis = {
+        ...analysis,
+        perf: {
+          ...analysis.perf,
+          truncation: {
+            ...analysis.perf.truncation,
+            ...spacingRes.truncation,
+          },
+        },
+      };
+    }
     if (spacingRes.findings.length > 0) {
       // Pixel-perfect narrow-phase confirmation for heading/text overlaps when a screenshot is available:
       // suppresses empty transparent bounding-box overlaps where zero visible ink collides in the intersection ROI.
@@ -146,7 +163,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       }
     }
 
-    const domRes = analyzeDomLayoutRules(input.atoms, input.viewport, input.pageMeta, {
+    const domRes = analyzeDomLayoutRules(retainedAtoms, input.viewport, input.pageMeta, {
       unit,
       lang,
     });
@@ -160,13 +177,15 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       perf: {
         ...analysis.perf,
         analysisTimeMs: totalAnalysisMs,
+        gridCandidates: spacingRes.gridCandidates,
+        gridItemsChecked: spacingRes.gridItemsChecked,
       },
     };
   }
 
   if ((input.checkPillOptical ?? true) && input.decodedScreenshot) {
     const optical = analyzePillOpticalAlignment(
-      input.atoms,
+      retainedAtoms,
       input.decodedScreenshot,
       scaleFactor,
       unit,
