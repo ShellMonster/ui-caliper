@@ -8,6 +8,7 @@ import type {
   CaptureSnapshot,
   LayerKind,
   LayerMeta,
+  SnapshotSafeArea,
   VisualAtom,
 } from '../../core/types.js';
 import '../native-layer-occlusions.js';
@@ -15,6 +16,17 @@ import {
   computeSharedFrameOpticalOcclusions,
   type NativeLayerOcclusionNode,
 } from '../native-layer-occlusions.js';
+import {
+  applyNativeElementBounds,
+  applyNativeElementBoundsAcrossLayers,
+  computeClippedVisibleRect,
+  intersectClipBounds,
+  isFullyClippedByBounds,
+  normalizeNativeCaptureMeasurements,
+  resolveNativeSafeArea,
+  type ClipBounds,
+  type NativeCaptureMeasurements,
+} from '../native-bounds-evidence.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -33,6 +45,8 @@ export interface AndroidParseOptions {
   readonly maxRowsPerList?: number;
   /** Hard cap on extracted atoms. Default: 1200 */
   readonly maxAtoms?: number;
+  /** Optional caller-supplied native window insets or per-element view bounds measurements. */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }
 
 export interface AndroidParseResult {
@@ -40,6 +54,7 @@ export interface AndroidParseResult {
   readonly screenSizePx: NonNullable<CaptureSnapshot['screenSizePx']>;
   readonly density: number;
   readonly atoms: VisualAtom[];
+  readonly safeArea?: SnapshotSafeArea;
   readonly stats: {
     readonly domNodesVisited: number;
     readonly prunedSubtrees: number;
@@ -61,6 +76,8 @@ export interface AndroidCaptureOptions {
   readonly timeoutMs?: number;
   /** Custom parse options. */
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
+  /** Optional caller-supplied native window insets or per-element view bounds measurements. */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }
 
 interface AndroidXmlNode {
@@ -299,6 +316,184 @@ function isSystemNoiseNode(attrs: Record<string, string>): boolean {
 
 function isListContainerClass(cls: string): boolean {
   return /(RecyclerView|ListView|GridView|AbsListView|LazyColumn|LazyRow|ViewPager)/i.test(cls);
+}
+
+function isAndroidClipContainer(cls: string): boolean {
+  return /(ScrollView|HorizontalScrollView|NestedScrollView|RecyclerView|ListView|GridView|AbsListView|ViewPager|LazyColumn|LazyRow)/i.test(
+    cls,
+  );
+}
+
+function isAndroidKeyboardNode(attrs: Record<string, string>): boolean {
+  const pkg = (attrs.package ?? '').toLowerCase();
+  const resId = (attrs['resource-id'] ?? '').toLowerCase();
+  return (
+    pkg.includes('inputmethod') ||
+    pkg.includes('keyboard') ||
+    pkg.includes('gboard') ||
+    resId.includes('keyboard') ||
+    resId.includes('inputmethod')
+  );
+}
+
+function classifyAndroidSystemBar(
+  attrs: Record<string, string>,
+  isTopLevel: boolean,
+): 'status' | 'navigation' | null {
+  if (attrs['visible-to-user'] === 'false' || isAndroidKeyboardNode(attrs)) {
+    return null;
+  }
+  const pkg = (attrs.package ?? '').toLowerCase();
+  const resId = (attrs['resource-id'] ?? '').toLowerCase();
+  const cls = shortClassName(attrs.class);
+
+  if (
+    resId === 'android:id/statusbarbackground' ||
+    (pkg === 'com.android.systemui' &&
+      /(status_bar_container|status_bar_contents|statusbarbackground|status_bar$)/i.test(resId))
+  ) {
+    return 'status';
+  }
+  if (
+    resId === 'android:id/navigationbarbackground' ||
+    (pkg === 'com.android.systemui' &&
+      /(navigation_bar_frame|navigation_bar_view|navigation_bar_background|navigationbarbackground|nav_bar_frame)/i.test(
+        resId,
+      ))
+  ) {
+    return 'navigation';
+  }
+  if (isTopLevel && pkg === 'com.android.systemui') {
+    if (
+      /(volume|toast|pip|bubble|notification|qs_|quick_settings|keyguard|bouncer|screenshot)/i.test(
+        resId,
+      )
+    ) {
+      return null;
+    }
+    if (/StatusBar/i.test(cls)) return 'status';
+    if (/NavigationBar/i.test(cls)) return 'navigation';
+  }
+  return null;
+}
+
+/**
+ * Extracts verifiable system-bar safe-area insets from raw Android UIAutomator XML nodes
+ * (`android:id/statusBarBackground`, `android:id/navigationBarBackground`, and `com.android.systemui`
+ * status/navigation bar containers). Never infers safe area from keyboards, app toolbars, or floating bars.
+ */
+function extractAndroidSafeAreaFromRoots(
+  roots: readonly AndroidXmlNode[],
+  screenW: number,
+  screenH: number,
+  density: number,
+): SnapshotSafeArea | undefined {
+  if (screenW <= 0 || screenH <= 0 || density <= 0) return undefined;
+  const edgeTolPx = Math.max(2, Math.round(density));
+  const minInsetDp = 4;
+  const maxInsetDp = 200;
+
+  let top: number | undefined;
+  let bottom: number | undefined;
+  let left: number | undefined;
+  let right: number | undefined;
+  let visited = 0;
+
+  const inspect = (node: AndroidXmlNode, isTopLevel: boolean) => {
+    if (visited >= MAX_TREE_NODES) return;
+    visited++;
+    if (node.attrs['visible-to-user'] === 'false' || isAndroidKeyboardNode(node.attrs)) {
+      return;
+    }
+
+    const barKind = classifyAndroidSystemBar(node.attrs, isTopLevel);
+    if (barKind) {
+      const b = parseBounds(node.attrs.bounds);
+      if (b) {
+        const visLeft = Math.max(0, b.left);
+        const visTop = Math.max(0, b.top);
+        const visRight = Math.min(screenW, b.right);
+        const visBottom = Math.min(screenH, b.bottom);
+        const spanW = visRight - visLeft;
+        const spanH = visBottom - visTop;
+        if (spanW > 0 && spanH > 0) {
+          if (barKind === 'status') {
+            if (
+              b.top <= edgeTolPx &&
+              visTop <= edgeTolPx &&
+              spanW >= screenW * 0.6 &&
+              visBottom <= screenH * 0.25
+            ) {
+              const insetDp = round2(visBottom / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                top = top === undefined ? insetDp : Math.max(top, insetDp);
+              }
+            }
+          } else {
+            // Navigation bar may sit at bottom (portrait or gesture landscape) or left/right (3-button landscape).
+            if (
+              b.bottom >= screenH - edgeTolPx &&
+              visBottom >= screenH - edgeTolPx &&
+              spanW >= screenW * 0.6 &&
+              screenH - visTop <= screenH * 0.25
+            ) {
+              const insetDp = round2((screenH - visTop) / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                bottom = bottom === undefined ? insetDp : Math.max(bottom, insetDp);
+              }
+            } else if (
+              b.left <= edgeTolPx &&
+              visLeft <= edgeTolPx &&
+              spanH >= screenH * 0.6 &&
+              visRight <= screenW * 0.25
+            ) {
+              const insetDp = round2(visRight / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                left = left === undefined ? insetDp : Math.max(left, insetDp);
+              }
+            } else if (
+              b.right >= screenW - edgeTolPx &&
+              visRight >= screenW - edgeTolPx &&
+              spanH >= screenH * 0.6 &&
+              screenW - visLeft <= screenW * 0.25
+            ) {
+              const insetDp = round2((screenW - visLeft) / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                right = right === undefined ? insetDp : Math.max(right, insetDp);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const child of node.children) {
+      inspect(child, false);
+    }
+  };
+
+  for (const root of roots) {
+    inspect(root, true);
+  }
+
+  if (
+    top === undefined &&
+    bottom === undefined &&
+    left === undefined &&
+    right === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    insets: {
+      ...(top !== undefined ? { top } : {}),
+      ...(bottom !== undefined ? { bottom } : {}),
+      ...(left !== undefined ? { left } : {}),
+      ...(right !== undefined ? { right } : {}),
+    },
+    source: 'accessibility-tree',
+  };
 }
 
 function isStructuralWrapperClass(cls: string): boolean {
@@ -583,10 +778,15 @@ function extractAndroidSubtreeAtoms(
     inNavContainer: boolean,
     parentIsList: boolean,
     listChildIndex: number,
+    clipBounds: ClipBounds | null,
     isDestination = false,
     inInteractiveControl = false,
   ) => {
     if (atoms.length >= maxAtoms) return;
+    if (!clipBounds) {
+      prunedSubtrees++;
+      return;
+    }
     if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
       prunedSubtrees++;
       return;
@@ -836,36 +1036,48 @@ function extractAndroidSubtreeAtoms(
 
     let nextAncestors = ancestorAtomIds;
     if (kind) {
-      const atomId = `A-${nextAtomId++}`;
-      const selector = resId
-        ? `${cls}#${resId.split('/').pop() ?? resId}`
-        : resolvedText
-          ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
-          : path;
-      const label = resolvedText ? `${cls} "${resolvedText.slice(0, 28)}"` : cls;
+      if (isFullyClippedByBounds(rect, clipBounds)) {
+        prunedSubtrees++;
+      } else {
+        const atomId = `A-${nextAtomId++}`;
+        const selector = resId
+          ? `${cls}#${resId.split('/').pop() ?? resId}`
+          : resolvedText
+            ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
+            : path;
+        const label = resolvedText ? `${cls} "${resolvedText.slice(0, 28)}"` : cls;
+        const visibleRect = computeClippedVisibleRect(rect, clipBounds);
 
-      atoms.push({
-        id: atomId,
-        kind,
-        subKind,
-        controlTag,
-        tag: cls,
-        label,
-        text: resolvedText || undefined,
-        selector,
-        testId: resId || undefined,
-        regionId,
-        ancestorAtomIds: [...ancestorAtomIds],
-        inCardHeader: isHeaderNode,
-        inNavContainer: isNavNode || undefined,
-        isPillCandidate: isPillCandidate || undefined,
-        isWrappedActionLink: isWrappedActionLink || undefined,
-        rect,
-      });
-      nextAncestors = [...ancestorAtomIds, atomId];
+        atoms.push({
+          id: atomId,
+          kind,
+          subKind,
+          controlTag,
+          tag: cls,
+          label,
+          text: resolvedText || undefined,
+          selector,
+          testId: resId || undefined,
+          regionId,
+          ancestorAtomIds: [...ancestorAtomIds],
+          inCardHeader: isHeaderNode,
+          inNavContainer: isNavNode || undefined,
+          isPillCandidate: isPillCandidate || undefined,
+          isWrappedActionLink: isWrappedActionLink || undefined,
+          rect,
+          ...(visibleRect ? { visibleRect } : {}),
+          boundsEvidence: {
+            layout: 'accessibility-tree',
+            ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
+          },
+        });
+        nextAncestors = [...ancestorAtomIds, atomId];
+      }
     }
 
     const thisIsList = isListContainerClass(cls);
+    const childClipBounds =
+      isAndroidClipContainer(cls) && clipBounds ? intersectClipBounds(clipBounds, rect) : clipBounds;
     const nextInInteractiveControl =
       inInteractiveControl ||
       kind === 'control' ||
@@ -888,14 +1100,16 @@ function extractAndroidSubtreeAtoms(
         isNavNode,
         thisIsList,
         i,
+        childClipBounds,
         destinations?.has(node.children[i]),
         nextInInteractiveControl,
       );
     }
   };
 
+  const viewportClip: ClipBounds = { left: 0, top: 0, right: vw, bottom: vh };
   for (let i = 0; i < roots.length; i++) {
-    walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, 0);
+    walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, 0, viewportClip);
   }
 
   return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled };
@@ -917,6 +1131,10 @@ export function parseAndroidUiAutomatorXml(
   );
   const maxAtoms = Math.floor(
     validateOptionalPositive('AndroidParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
+  );
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    options.nativeMeasurements,
+    density,
   );
 
   const roots = parseUiAutomatorXmlTree(xml);
@@ -945,12 +1163,18 @@ export function parseAndroidUiAutomatorXml(
     maxAtoms,
     inOverlayLayer: false,
   });
+  const atoms = applyNativeElementBounds(extracted.atoms, normalizedMeasurements?.elementBounds);
+  const safeArea = resolveNativeSafeArea(
+    normalizedMeasurements?.windowSafeAreaInsets,
+    extractAndroidSafeAreaFromRoots(roots, screenW, screenH, density),
+  );
 
   return {
     viewport: { width: vw, height: vh },
     screenSizePx: { width: screenW, height: screenH },
     density,
-    atoms: extracted.atoms,
+    atoms,
+    ...(safeArea ? { safeArea } : {}),
     stats: {
       domNodesVisited: extracted.domNodesVisited,
       prunedSubtrees: extracted.prunedSubtrees,
@@ -979,8 +1203,13 @@ function parseAndroidLayersWithRelations(
   const maxAtoms = Math.floor(
     validateOptionalPositive('AndroidParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
   );
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    options.nativeMeasurements,
+    density,
+  );
 
-  const roots = parseUiAutomatorXmlTree(xml).filter(
+  const rawRoots = parseUiAutomatorXmlTree(xml);
+  const roots = rawRoots.filter(
     (r) => r.attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(r.attrs),
   );
 
@@ -1108,17 +1337,49 @@ function parseAndroidLayersWithRelations(
   });
 
   const screenSizePx = { width: screenW, height: screenH };
+  const safeArea = resolveNativeSafeArea(
+    normalizedMeasurements?.windowSafeAreaInsets,
+    extractAndroidSafeAreaFromRoots(rawRoots, screenW, screenH, density),
+  );
+  const baseExtractTimeMs = round2(performance.now() - start);
+  const overlayExtractions = overlays.map((ov) => {
+    const ovStart = performance.now();
+    const extracted = extractAndroidSubtreeAtoms([ov.node], {
+      density,
+      screenW,
+      screenH,
+      vw,
+      vh,
+      maxRowsPerList,
+      maxAtoms,
+      inOverlayLayer: true,
+      skipOverlayRoots: overlayNodeSet,
+      allowRootNode: ov.node,
+    });
+    return {
+      ov,
+      extracted,
+      extractTimeMs: round2(performance.now() - ovStart),
+    };
+  });
+
+  const matchedLayerAtoms = applyNativeElementBoundsAcrossLayers(
+    [baseExtracted.atoms, ...overlayExtractions.map((item) => item.extracted.atoms)],
+    normalizedMeasurements?.elementBounds,
+  );
+
   const results: AndroidLayerParseResult[] = [
     {
       viewport: { width: vw, height: vh },
       screenSizePx,
       density,
-      atoms: baseExtracted.atoms,
+      atoms: matchedLayerAtoms[0],
+      ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: baseExtracted.domNodesVisited,
         prunedSubtrees: baseExtracted.prunedSubtrees,
         virtualItemsSampled: baseExtracted.virtualItemsSampled,
-        extractTimeMs: round2(performance.now() - start),
+        extractTimeMs: baseExtractTimeMs,
       },
       layer: {
         id: 'layer-0',
@@ -1138,36 +1399,24 @@ function parseAndroidLayersWithRelations(
     {
       parentLayerIndex: null,
       role: 'base',
-      atoms: baseExtracted.atoms,
+      atoms: matchedLayerAtoms[0],
     },
   ];
 
-  for (let i = 0; i < overlays.length; i++) {
-    const ov = overlays[i];
-    const ovStart = performance.now();
-    const ovExtracted = extractAndroidSubtreeAtoms([ov.node], {
-      density,
-      screenW,
-      screenH,
-      vw,
-      vh,
-      maxRowsPerList,
-      maxAtoms,
-      inOverlayLayer: true,
-      skipOverlayRoots: overlayNodeSet,
-      allowRootNode: ov.node,
-    });
+  for (let i = 0; i < overlayExtractions.length; i++) {
+    const { ov, extracted: ovExtracted, extractTimeMs } = overlayExtractions[i];
     const layerIndex = i + 1;
     results.push({
       viewport: { width: vw, height: vh },
       screenSizePx,
       density,
-      atoms: ovExtracted.atoms,
+      atoms: matchedLayerAtoms[layerIndex],
+      ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: ovExtracted.domNodesVisited,
         prunedSubtrees: ovExtracted.prunedSubtrees,
         virtualItemsSampled: ovExtracted.virtualItemsSampled,
-        extractTimeMs: round2(performance.now() - ovStart),
+        extractTimeMs,
       },
       layer: {
         id: `layer-${layerIndex}`,
@@ -1186,7 +1435,7 @@ function parseAndroidLayersWithRelations(
             : 0,
       role: ov.role,
       surfaceRect: ov.surfaceRect,
-      atoms: ovExtracted.atoms,
+      atoms: matchedLayerAtoms[layerIndex],
     });
   }
 
@@ -1217,6 +1466,7 @@ export async function loadAndroidDumpSnapshot(options: {
   readonly screenHeightPx?: number;
   readonly targetLabel?: string;
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot> {
   const treeStat = await stat(options.treePath);
   if (treeStat.size > MAX_ANDROID_TREE_BYTES) {
@@ -1247,6 +1497,7 @@ export async function loadAndroidDumpSnapshot(options: {
     density: options.density,
     screenWidthPx,
     screenHeightPx,
+    nativeMeasurements: options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements,
   });
 
   const target = options.targetLabel ?? `android://dump/${options.treePath.split('/').pop() ?? 'tree.xml'}`;
@@ -1264,6 +1515,7 @@ export async function loadAndroidDumpSnapshot(options: {
       height: Math.round(parsed.viewport.height),
     },
     atoms: parsed.atoms,
+    ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
     rawScreenshotPng,
     stats: parsed.stats,
     deviceInfo: { driver: 'uiautomator-dump' },
@@ -1282,6 +1534,7 @@ export async function loadAndroidDumpSnapshots(options: {
   readonly targetLabel?: string;
   readonly splitDetectedLayers?: boolean;
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot[]> {
   if (options.splitDetectedLayers === false) {
     return [await loadAndroidDumpSnapshot(options)];
@@ -1315,6 +1568,7 @@ export async function loadAndroidDumpSnapshots(options: {
     density: options.density,
     screenWidthPx,
     screenHeightPx,
+    nativeMeasurements: options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements,
   });
   const target = options.targetLabel ?? `android://dump/${options.treePath.split('/').pop() ?? 'tree.xml'}`;
   const hasMultipleLayers = layers.length > 1;
@@ -1341,6 +1595,7 @@ export async function loadAndroidDumpSnapshots(options: {
       },
       atoms: parsed.atoms,
       layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
       rawScreenshotPng,
       stats: parsed.stats,
@@ -1477,6 +1732,7 @@ export async function captureAndroidDeviceSnapshots(
     density,
     screenWidthPx,
     screenHeightPx,
+    nativeMeasurements: options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements,
   };
 
   if (options.splitDetectedLayers === false) {
@@ -1496,6 +1752,7 @@ export async function captureAndroidDeviceSnapshots(
           height: Math.round(parsed.viewport.height),
         },
         atoms: parsed.atoms,
+        ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
         rawScreenshotPng,
         stats: parsed.stats,
         deviceInfo: {
@@ -1533,6 +1790,7 @@ export async function captureAndroidDeviceSnapshots(
       },
       atoms: parsed.atoms,
       layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
       rawScreenshotPng,
       stats: parsed.stats,
