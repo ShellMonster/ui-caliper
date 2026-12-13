@@ -16,7 +16,8 @@ import {
   validateExplicitMacOSScreenshotPng,
 } from '../src/adapters/macos/index.js';
 import { analyzeDomLayoutRules } from '../src/core/dom-rules.js';
-import { createPixelImage, encodePng } from '../src/core/png-codec.js';
+import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
+import { createPixelImage, decodePng, encodePng } from '../src/core/png-codec.js';
 import { analyzeRailGrid } from '../src/core/rails.js';
 
 const FIXTURE_DIR = resolve(process.cwd(), 'test/fixtures/macos-capture');
@@ -443,6 +444,207 @@ describe('macOS capture adapter — bounded protocol validation & negative cases
         { direction: 'left', overflowPx: 20 },
       ]);
     }
+  });
+
+  it('accepts legitimate 0.05/0.06/0.07pt clipped intersections on both axes without rejecting the window or faking optical ink, while rejecting 0pt, empty, negative, out-of-bounds, and inconsistent rects', async () => {
+    const base = JSON.parse(await readFixtureText('retina-window-full.json')) as {
+      window: {
+        frameGlobalPt: { left: number; top: number; right: number; bottom: number; width: number; height: number };
+        frameLocalPt: { left: number; top: number; right: number; bottom: number; width: number; height: number };
+      };
+      root: { children: Array<Record<string, unknown>> };
+    };
+    const winGlobal = base.window.frameGlobalPt;
+    const winLocal = base.window.frameLocalPt;
+    const png2x = makeSolidPng(1440, 920);
+    const decoded2x = decodePng(png2x);
+
+    const round2 = (n: number): number => {
+      const r = Math.round(n * 100) / 100;
+      return Object.is(r, -0) ? 0 : r;
+    };
+    const makeRect = (left: number, top: number, width: number, height: number) => {
+      const l = round2(left);
+      const t = round2(top);
+      const w = round2(width);
+      const h = round2(height);
+      return {
+        left: l,
+        top: t,
+        right: round2(l + w),
+        bottom: round2(t + h),
+        width: w,
+        height: h,
+        midX: round2(l + w / 2),
+        midY: round2(t + h / 2),
+      };
+    };
+
+    const buildEdgeButtonPayload = (axis: 'x-right' | 'x-left' | 'y-bottom' | 'y-top', visiblePt: number) => {
+      const cloned = structuredClone(base);
+      const btnW = 50;
+      const btnH = 22;
+      const localLeft =
+        axis === 'x-right'
+          ? winLocal.right - visiblePt
+          : axis === 'x-left'
+            ? winLocal.left - (btnW - visiblePt)
+            : 120;
+      const localTop =
+        axis === 'y-bottom'
+          ? winLocal.bottom - visiblePt
+          : axis === 'y-top'
+            ? winLocal.top - (btnH - visiblePt)
+            : 120;
+      const frameLocalPt = makeRect(localLeft, localTop, btnW, btnH);
+      const frameGlobalPt = makeRect(winGlobal.left + localLeft, winGlobal.top + localTop, btnW, btnH);
+      const clipLeft = Math.max(frameLocalPt.left, winLocal.left);
+      const clipTop = Math.max(frameLocalPt.top, winLocal.top);
+      const clipRight = Math.min(frameLocalPt.right, winLocal.right);
+      const clipBottom = Math.min(frameLocalPt.bottom, winLocal.bottom);
+      const clippedLocalPt = makeRect(
+        clipLeft,
+        clipTop,
+        Math.max(0, clipRight - clipLeft),
+        Math.max(0, clipBottom - clipTop),
+      );
+      cloned.root.children.push({
+        id: `ax-sliver-${axis}-${visiblePt}`,
+        parentId: 'ax-1',
+        depth: 1,
+        role: 'AXButton',
+        subrole: null,
+        roleCategory: 'button',
+        title: 'Edge Action',
+        label: 'Edge Action',
+        identifier: `edge-btn-${axis}`,
+        value: null,
+        valueRedacted: false,
+        enabled: true,
+        focused: false,
+        inTitlebar: false,
+        inToolbar: false,
+        inNavigation: false,
+        isClippedByWindow: true,
+        frameGlobalPt,
+        frameLocalPt,
+        clippedLocalPt,
+        children: [],
+      });
+      return cloned;
+    };
+
+    for (const axis of ['x-right', 'x-left', 'y-bottom', 'y-top'] as const) {
+      for (const visiblePt of [0.05, 0.06, 0.07]) {
+        const payload = buildEdgeButtonPayload(axis, visiblePt);
+        const parsed = parseMacOSCaptureResponse(payload);
+        const adapted = adaptMacOSCaptureResponse(payload, { screenshotPng: png2x });
+        expect(adapted.ok, `${axis} ${visiblePt}pt should be accepted`).toBe(true);
+        if (!adapted.ok) continue;
+
+        // Whole window remains intact with existing controls plus the clipped sliver
+        expect(adapted.snapshot.atoms.some((a) => a.text === 'Refresh')).toBe(true);
+        const sliverAtom = adapted.snapshot.atoms.find((a) => a.testId === `edge-btn-${axis}`);
+        expect(sliverAtom).toBeDefined();
+        if (axis === 'x-right' || axis === 'x-left') {
+          expect(sliverAtom?.rect.width).toBeCloseTo(visiblePt, 2);
+          expect(sliverAtom?.rect.height).toBe(22);
+        } else {
+          expect(sliverAtom?.rect.width).toBe(50);
+          expect(sliverAtom?.rect.height).toBeCloseTo(visiblePt, 2);
+        }
+        expect(adapted.snapshot.macos.clippedNodes.some((n) => n.nodeId === `ax-sliver-${axis}-${visiblePt}`)).toBe(true);
+
+        // Direct buildMacOSSnapshot & extractMacOSAtoms stay consistent
+        const directSnapshot = buildMacOSSnapshot(parsed, { screenshotPng: png2x });
+        expect(directSnapshot.atoms.some((a) => a.testId === `edge-btn-${axis}`)).toBe(true);
+
+        // Core optical pipeline must not fabricate visible ink measurements on subpixel slivers
+        const analysis = analyzeAtomsAndOptical({
+          atoms: adapted.snapshot.atoms,
+          viewport: adapted.snapshot.viewport,
+          platform: adapted.snapshot.platform,
+          unit: adapted.snapshot.unit,
+          scaleFactor: adapted.snapshot.scaleFactor,
+          pageMeta: adapted.snapshot.pageMeta,
+          decodedScreenshot: decoded2x,
+          checkPillOptical: true,
+        });
+        expect(
+          analysis.opticalMeasurements?.some((m) => m.atomId === sliverAtom?.id) ?? false,
+        ).toBe(false);
+      }
+
+      // 0pt touching-edge intersection must be rejected on both axes
+      const zeroPayload = buildEdgeButtonPayload(axis, 0);
+      expect(() => parseMacOSCaptureResponse(zeroPayload)).toThrowError(MacOSCaptureAdapterError);
+      const zeroAdapted = adaptMacOSCaptureResponse(zeroPayload);
+      expect(zeroAdapted.ok).toBe(false);
+      if (!zeroAdapted.ok) {
+        expect(zeroAdapted.error.code).toBe('invalid_payload');
+      }
+    }
+
+    // Empty clippedLocalPt even when frameLocalPt has a 0.05pt overlap must be rejected
+    const emptyClip = buildEdgeButtonPayload('x-right', 0.05);
+    const emptyClipNode = emptyClip.root.children[emptyClip.root.children.length - 1]!;
+    emptyClipNode.clippedLocalPt = makeRect(winLocal.right, 120, 0, 22);
+    expect(() => parseMacOSCaptureResponse(emptyClip)).toThrowError(MacOSCaptureAdapterError);
+
+    // Out-of-bounds sliver [720, 720.05] sitting outside the right edge within RECT_EPSILON must be rejected
+    const outsideSliver = buildEdgeButtonPayload('x-right', 0.05);
+    const outsideSliverNode = outsideSliver.root.children[outsideSliver.root.children.length - 1]!;
+    outsideSliverNode.clippedLocalPt = makeRect(winLocal.right, 120, 0.05, 22);
+    expect(() => parseMacOSCaptureResponse(outsideSliver)).toThrowError(MacOSCaptureAdapterError);
+
+    // Negative / inverted clippedLocalPt (right < left even within RECT_EPSILON) must be rejected
+    const inverted = buildEdgeButtonPayload('x-right', 0.05);
+    const invertedNode = inverted.root.children[inverted.root.children.length - 1]!;
+    invertedNode.clippedLocalPt = {
+      left: 720,
+      right: 719.99,
+      width: 0,
+      midX: 720,
+      top: 120,
+      bottom: 142,
+      height: 22,
+      midY: 131,
+    };
+    expect(() => parseMacOSCaptureResponse(inverted)).toThrowError(MacOSCaptureAdapterError);
+
+    // Direct extractMacOSAtoms bypassing JSON parser must also reject empty, negative, and inconsistent rects
+    const validParsed = parseMacOSCaptureResponse(buildEdgeButtonPayload('x-right', 0.05));
+    const targetChild = validParsed.root!.children[validParsed.root!.children.length - 1]!;
+
+    const directNegative = {
+      ...validParsed,
+      root: {
+        ...validParsed.root!,
+        children: [
+          ...validParsed.root!.children.slice(0, -1),
+          {
+            ...targetChild,
+            clippedLocalPt: { ...targetChild.clippedLocalPt, width: -0.05 },
+          },
+        ],
+      },
+    };
+    expect(() => extractMacOSAtoms(directNegative)).toThrowError(MacOSCaptureAdapterError);
+
+    const directInconsistent = {
+      ...validParsed,
+      root: {
+        ...validParsed.root!,
+        children: [
+          ...validParsed.root!.children.slice(0, -1),
+          {
+            ...targetChild,
+            clippedLocalPt: { ...targetChild.clippedLocalPt, midX: 500 },
+          },
+        ],
+      },
+    };
+    expect(() => extractMacOSAtoms(directInconsistent)).toThrowError(MacOSCaptureAdapterError);
   });
 });
 

@@ -32,6 +32,7 @@ import {
 } from './types.js';
 
 const RECT_EPSILON = 0.06;
+const INTERSECTION_POSITIVE_EPSILON = 1e-6;
 const ORIGIN_EPSILON = 0.51;
 const MAX_OBJECT_MEASURE_DEPTH = 512;
 
@@ -139,12 +140,80 @@ export function redactMacOSAXNodeTree(
   };
 }
 
+function assertConsistentRect(rect: BoxRect, path: string): void {
+  const { left, top, right, bottom, width, height, midX, midY } = rect;
+  if (
+    !Number.isFinite(left) ||
+    !Number.isFinite(top) ||
+    !Number.isFinite(right) ||
+    !Number.isFinite(bottom) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    !Number.isFinite(midX) ||
+    !Number.isFinite(midY)
+  ) {
+    invalid(path, 'rectangle coordinates must be finite numbers');
+  }
+  if (width < 0 || height < 0) {
+    invalid(path, `rectangle dimensions must be non-negative (width=${width}, height=${height})`);
+  }
+  if (right < left || bottom < top) {
+    invalid(
+      path,
+      `rectangle bounds are inverted (left=${left}, right=${right}, top=${top}, bottom=${bottom})`,
+    );
+  }
+  if (Math.abs(right - (left + width)) > RECT_EPSILON) {
+    invalid(path, `right (${right}) inconsistent with left + width (${left + width})`);
+  }
+  if (Math.abs(bottom - (top + height)) > RECT_EPSILON) {
+    invalid(path, `bottom (${bottom}) inconsistent with top + height (${top + height})`);
+  }
+  if (Math.abs(midX - (left + width / 2)) > RECT_EPSILON) {
+    invalid(path, `midX (${midX}) inconsistent with left + width/2 (${left + width / 2})`);
+  }
+  if (Math.abs(midY - (top + height / 2)) > RECT_EPSILON) {
+    invalid(path, `midY (${midY}) inconsistent with top + height/2 (${top + height / 2})`);
+  }
+}
+
 export function validateClippedLocalPtAgainstWindow(
   frameLocalPt: BoxRect,
   clippedLocalPt: BoxRect,
   windowFrameLocalPt: BoxRect,
   path: string,
 ): void {
+  assertConsistentRect(frameLocalPt, `${path}.frameLocalPt`);
+  assertConsistentRect(clippedLocalPt, `${path}.clippedLocalPt`);
+  assertConsistentRect(windowFrameLocalPt, 'window.frameLocalPt');
+
+  if (
+    windowFrameLocalPt.width <= INTERSECTION_POSITIVE_EPSILON ||
+    windowFrameLocalPt.height <= INTERSECTION_POSITIVE_EPSILON ||
+    windowFrameLocalPt.right - windowFrameLocalPt.left <= INTERSECTION_POSITIVE_EPSILON ||
+    windowFrameLocalPt.bottom - windowFrameLocalPt.top <= INTERSECTION_POSITIVE_EPSILON
+  ) {
+    invalid('window.frameLocalPt', 'window dimensions must be positive');
+  }
+
+  if (
+    frameLocalPt.width <= INTERSECTION_POSITIVE_EPSILON ||
+    frameLocalPt.height <= INTERSECTION_POSITIVE_EPSILON ||
+    frameLocalPt.right - frameLocalPt.left <= INTERSECTION_POSITIVE_EPSILON ||
+    frameLocalPt.bottom - frameLocalPt.top <= INTERSECTION_POSITIVE_EPSILON
+  ) {
+    invalid(`${path}.frameLocalPt`, 'node frameLocalPt must have positive width and height');
+  }
+
+  if (
+    clippedLocalPt.width <= INTERSECTION_POSITIVE_EPSILON ||
+    clippedLocalPt.height <= INTERSECTION_POSITIVE_EPSILON ||
+    clippedLocalPt.right - clippedLocalPt.left <= INTERSECTION_POSITIVE_EPSILON ||
+    clippedLocalPt.bottom - clippedLocalPt.top <= INTERSECTION_POSITIVE_EPSILON
+  ) {
+    invalid(`${path}.clippedLocalPt`, 'clippedLocalPt must have positive width and height');
+  }
+
   if (
     clippedLocalPt.left < windowFrameLocalPt.left - RECT_EPSILON ||
     clippedLocalPt.top < windowFrameLocalPt.top - RECT_EPSILON ||
@@ -154,12 +223,28 @@ export function validateClippedLocalPtAgainstWindow(
     invalid(`${path}.clippedLocalPt`, 'clippedLocalPt lies outside window bounds');
   }
 
+  const clipWinOverlapW =
+    Math.min(clippedLocalPt.right, windowFrameLocalPt.right) -
+    Math.max(clippedLocalPt.left, windowFrameLocalPt.left);
+  const clipWinOverlapH =
+    Math.min(clippedLocalPt.bottom, windowFrameLocalPt.bottom) -
+    Math.max(clippedLocalPt.top, windowFrameLocalPt.top);
+  if (
+    clipWinOverlapW <= INTERSECTION_POSITIVE_EPSILON ||
+    clipWinOverlapH <= INTERSECTION_POSITIVE_EPSILON
+  ) {
+    invalid(`${path}.clippedLocalPt`, 'clippedLocalPt lies outside window bounds');
+  }
+
   const expLeft = Math.max(frameLocalPt.left, windowFrameLocalPt.left);
   const expTop = Math.max(frameLocalPt.top, windowFrameLocalPt.top);
   const expRight = Math.min(frameLocalPt.right, windowFrameLocalPt.right);
   const expBottom = Math.min(frameLocalPt.bottom, windowFrameLocalPt.bottom);
 
-  if (expRight <= expLeft + RECT_EPSILON || expBottom <= expTop + RECT_EPSILON) {
+  if (
+    expRight - expLeft <= INTERSECTION_POSITIVE_EPSILON ||
+    expBottom - expTop <= INTERSECTION_POSITIVE_EPSILON
+  ) {
     invalid(
       `${path}.clippedLocalPt`,
       'node frameLocalPt has no visible intersection with window bounds',
@@ -594,20 +679,9 @@ function readRectPt(value: unknown, path: string): BoxRect {
   const midX = readFiniteNumber(obj.midX, `${path}.midX`);
   const midY = readFiniteNumber(obj.midY, `${path}.midY`);
 
-  if (Math.abs(right - (left + width)) > RECT_EPSILON) {
-    invalid(path, `right (${right}) inconsistent with left + width (${left + width})`);
-  }
-  if (Math.abs(bottom - (top + height)) > RECT_EPSILON) {
-    invalid(path, `bottom (${bottom}) inconsistent with top + height (${top + height})`);
-  }
-  if (Math.abs(midX - (left + width / 2)) > RECT_EPSILON) {
-    invalid(path, `midX (${midX}) inconsistent with left + width/2 (${left + width / 2})`);
-  }
-  if (Math.abs(midY - (top + height / 2)) > RECT_EPSILON) {
-    invalid(path, `midY (${midY}) inconsistent with top + height/2 (${top + height / 2})`);
-  }
-
-  return { left, top, right, bottom, width, height, midX, midY };
+  const rect: BoxRect = { left, top, right, bottom, width, height, midX, midY };
+  assertConsistentRect(rect, path);
+  return rect;
 }
 
 function readPermissions(value: unknown, path: string): MacOSPermissionStatus {
