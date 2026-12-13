@@ -26,6 +26,7 @@ import {
   captureIosDeviceSnapshots,
   loadIosDumpSnapshots,
 } from './ios/index.js';
+import type { NativeCaptureMeasurements } from './native-bounds-evidence.js';
 
 export interface MobileExtraLayerInput {
   readonly treePath: string;
@@ -33,6 +34,11 @@ export interface MobileExtraLayerInput {
   /** Android only. Without a matching PNG, unspecified axes inherit the base display size. */
   readonly screenWidthPx?: number;
   readonly screenHeightPx?: number;
+  /** iOS only. Overrides the base viewport dimensions when this extra frame has a different orientation/size. */
+  readonly screenWidthPt?: number;
+  readonly screenHeightPt?: number;
+  /** Optional per-frame native window insets and/or element bounds measurements (never inherited from base frame). */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
   readonly label: string;
   readonly kind: LayerKind;
   readonly triggerRect?: BoxRect;
@@ -61,6 +67,8 @@ export interface MobileScanOptions {
   /** Optional display density override (Android dp divisor) or scaleFactor (iOS pt multiplier). */
   readonly density?: number;
   readonly scaleFactor?: number;
+  /** Optional caller-supplied native window insets and/or per-element view bounds measurements for the primary frame. */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
   readonly outDir?: string;
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
@@ -161,6 +169,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
         screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
         density: options.density,
         splitDetectedLayers,
+        nativeMeasurements: options.nativeMeasurements,
       });
     } else {
       snapshots = await loadIosDumpSnapshots({
@@ -168,6 +177,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
         screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
         scaleFactor: options.scaleFactor ?? options.density,
         splitDetectedLayers,
+        nativeMeasurements: options.nativeMeasurements,
       });
     }
   } else if (options.platform === 'android') {
@@ -176,6 +186,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
       density: options.density,
       timeoutMs: options.timeoutMs,
       splitDetectedLayers,
+      nativeMeasurements: options.nativeMeasurements,
     });
   } else {
     snapshots = await captureIosDeviceSnapshots({
@@ -184,6 +195,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
       wdaUrl: options.wdaUrl,
       timeoutMs: options.timeoutMs,
       splitDetectedLayers,
+      nativeMeasurements: options.nativeMeasurements,
     });
   }
 
@@ -208,14 +220,16 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
               screenWidthPx: extra.screenWidthPx ?? baseSnap.screenSizePx?.width,
               screenHeightPx: extra.screenHeightPx ?? baseSnap.screenSizePx?.height,
               splitDetectedLayers: true,
+              nativeMeasurements: extra.nativeMeasurements,
             })
           : await loadIosDumpSnapshots({
               treePath: resolve(extra.treePath),
               screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
               scaleFactor: options.scaleFactor ?? options.density ?? baseSnap.scaleFactor,
-              screenWidthPt: baseSnap.viewport.width,
-              screenHeightPt: baseSnap.viewport.height,
+              screenWidthPt: extra.screenWidthPt ?? baseSnap.viewport.width,
+              screenHeightPt: extra.screenHeightPt ?? baseSnap.viewport.height,
               splitDetectedLayers: true,
+              nativeMeasurements: extra.nativeMeasurements,
             });
 
       // Prefer a detected overlay layer inside the extra frame; otherwise treat the whole frame as the target layer

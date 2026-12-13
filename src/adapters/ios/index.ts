@@ -10,8 +10,18 @@ import type {
   CaptureSnapshot,
   LayerKind,
   LayerMeta,
+  SnapshotSafeArea,
   VisualAtom,
 } from '../../core/types.js';
+import {
+  applyNativeElementBounds,
+  computeClippedVisibleRect,
+  intersectClipBounds,
+  normalizeNativeCaptureMeasurements,
+  resolveNativeSafeArea,
+  type ClipBounds,
+  type NativeCaptureMeasurements,
+} from '../native-bounds-evidence.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -28,11 +38,16 @@ export interface IosParseOptions {
   readonly maxRowsPerList?: number;
   /** Hard cap on extracted atoms. Default: 1200 */
   readonly maxAtoms?: number;
+  /** Optional display scale factor used only when `nativeMeasurements.units === 'physical'`. Default: 3 */
+  readonly scaleFactor?: number;
+  /** Optional caller-supplied native window insets or per-element view bounds measurements. */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }
 
 export interface IosParseResult {
   readonly viewport: { readonly width: number; readonly height: number };
   readonly atoms: VisualAtom[];
+  readonly safeArea?: SnapshotSafeArea;
   readonly stats: {
     readonly domNodesVisited: number;
     readonly prunedSubtrees: number;
@@ -56,6 +71,8 @@ export interface IosCaptureOptions {
   readonly timeoutMs?: number;
   /** Custom parse options. */
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
+  /** Optional caller-supplied native window insets or per-element view bounds measurements. */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
   /** Optional dependency injection hooks for testing screenshot/tree drivers without real hardware. */
   readonly _hooks?: {
     readonly fetchWdaTree?: (wdaUrl: string, timeoutMs: number) => Promise<string>;
@@ -394,6 +411,62 @@ function isIosListContainer(shortType: string): boolean {
   return /^(Table|CollectionView|Outline)$/i.test(shortType);
 }
 
+function isIosClipContainer(shortType: string): boolean {
+  return /^(ScrollView|Table|CollectionView|Outline|WebView)$/i.test(shortType);
+}
+
+/**
+ * Extracts verifiable top safe-area inset from a visible full-width `XCUIElementTypeStatusBar`
+ * anchored at the top edge. Never guesses notches, home indicators, keyboards, NavigationBar,
+ * TabBar, Toolbar, or floating bars.
+ */
+function extractIosSafeAreaFromRoots(
+  roots: readonly NormalizedIosNode[],
+  vw: number,
+  vh: number,
+): SnapshotSafeArea | undefined {
+  if (vw <= 0 || vh <= 0) return undefined;
+  let top: number | undefined;
+  let visited = 0;
+
+  const inspect = (node: NormalizedIosNode) => {
+    if (visited >= MAX_TREE_NODES) return;
+    visited++;
+    if (!node.visible) return;
+
+    const shortType = shortIosType(node.type);
+    if (/^StatusBar$/i.test(shortType) && node.frame) {
+      const f = node.frame;
+      const bottom = round2(f.y + f.height);
+      if (
+        f.y <= 1.5 &&
+        f.width >= vw * 0.6 &&
+        bottom >= 4 &&
+        bottom <= 200 &&
+        bottom <= vh * 0.25
+      ) {
+        top = top === undefined ? bottom : Math.max(top, bottom);
+      }
+      return;
+    }
+    if (isIosNoiseType(shortType)) return;
+
+    for (const child of node.children) {
+      inspect(child);
+    }
+  };
+
+  for (const root of roots) {
+    inspect(root);
+  }
+
+  if (top === undefined) return undefined;
+  return {
+    insets: { top },
+    source: 'accessibility-tree',
+  };
+}
+
 function isIosRegionBoundary(shortType: string): boolean {
   return /^(NavigationBar|TabBar|Toolbar|Sheet|Alert|Popover|Dialog|Cell)$/i.test(shortType);
 }
@@ -456,6 +529,7 @@ function extractIosSubtreeAtoms(
     inNavContainer: boolean,
     parentIsList: boolean,
     listChildIndex: number,
+    clipBounds: ClipBounds | null,
   ) => {
     if (atoms.length >= maxAtoms) return;
     if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
@@ -505,8 +579,10 @@ function extractIosSubtreeAtoms(
     let isPillCandidate = false;
 
     const displayText = node.label || node.value || node.name;
+    let nodeRect: BoxRect | undefined;
     if (frame) {
       const rect = toBoxRect(frame);
+      nodeRect = rect;
       const isSafeAreaSliver = rect.height <= 8 && (rect.top < 20 || rect.bottom > vh - 20);
       if (!isSafeAreaSliver) {
         if (/^SegmentedControl$/i.test(shortType) && rect.height >= 24 && rect.height <= 56) {
@@ -577,6 +653,7 @@ function extractIosSubtreeAtoms(
             ? `${shortType}[label="${displayText.slice(0, 32)}"]`
             : path;
         const label = displayText ? `${shortType} "${displayText.slice(0, 28)}"` : shortType;
+        const visibleRect = computeClippedVisibleRect(rect, clipBounds);
 
         atoms.push({
           id: atomId,
@@ -593,12 +670,21 @@ function extractIosSubtreeAtoms(
           inNavContainer: isNavNode || undefined,
           isPillCandidate: isPillCandidate || undefined,
           rect,
+          ...(visibleRect ? { visibleRect } : {}),
+          boundsEvidence: {
+            layout: 'accessibility-tree',
+            ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
+          },
         });
         ancestorAtomIds = [...ancestorAtomIds, atomId];
       }
     }
 
     const thisIsList = isIosListContainer(shortType);
+    const childClipBounds =
+      nodeRect && isIosClipContainer(shortType) && clipBounds
+        ? intersectClipBounds(clipBounds, nodeRect)
+        : clipBounds;
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) break;
       walk(
@@ -610,12 +696,14 @@ function extractIosSubtreeAtoms(
         isNavNode,
         thisIsList,
         i,
+        childClipBounds,
       );
     }
   };
 
+  const viewportClip: ClipBounds = { left: 0, top: 0, right: vw, bottom: vh };
   for (let i = 0; i < roots.length; i++) {
-    walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, 0);
+    walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, 0, viewportClip);
   }
 
   return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled };
@@ -642,6 +730,19 @@ function inferIosViewportFromBaseRoots(
   return { vw, vh };
 }
 
+function applyIosNativeMeasurements(
+  atoms: readonly VisualAtom[],
+  treeSafeArea: SnapshotSafeArea | undefined,
+  nativeMeasurements: NativeCaptureMeasurements | undefined,
+  scaleFactor: number,
+): { readonly atoms: VisualAtom[]; readonly safeArea?: SnapshotSafeArea } {
+  const normalized = normalizeNativeCaptureMeasurements(nativeMeasurements, scaleFactor);
+  return {
+    atoms: applyNativeElementBounds(atoms, normalized?.elementBounds),
+    safeArea: resolveNativeSafeArea(normalized?.windowSafeAreaInsets, treeSafeArea),
+  };
+}
+
 /**
  * Pure parser converting iOS Accessibility trees (WDA JSON, WDA XML, `idb ui describe-all` JSON,
  * or generic XCUITest JSON snapshots) into logical-pt `VisualAtom[]`.
@@ -659,6 +760,12 @@ export function parseIosAccessibilityTree(
   const maxAtoms = Math.floor(
     validateOptionalPositive('IosParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
   );
+  const scaleFactor =
+    validateOptionalPositive('IosParseOptions.scaleFactor', options.scaleFactor, 0.5, 10) ?? 3;
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    options.nativeMeasurements,
+    scaleFactor,
+  );
 
   const roots = normalizeIosInput(rawTree);
   const inferred = optVw && optVh ? { vw: optVw, vh: optVh } : inferIosViewportFromBaseRoots(roots);
@@ -674,10 +781,16 @@ export function parseIosAccessibilityTree(
     maxAtoms,
     inOverlayLayer: false,
   });
+  const atoms = applyNativeElementBounds(extracted.atoms, normalizedMeasurements?.elementBounds);
+  const safeArea = resolveNativeSafeArea(
+    normalizedMeasurements?.windowSafeAreaInsets,
+    extractIosSafeAreaFromRoots(roots, vw, vh),
+  );
 
   return {
     viewport: { width: round2(vw), height: round2(vh) },
-    atoms: extracted.atoms,
+    atoms,
+    ...(safeArea ? { safeArea } : {}),
     stats: {
       domNodesVisited: extracted.domNodesVisited,
       prunedSubtrees: extracted.prunedSubtrees,
@@ -703,6 +816,12 @@ export function parseIosLayersFromTree(
   );
   const maxAtoms = Math.floor(
     validateOptionalPositive('IosParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
+  );
+  const scaleFactor =
+    validateOptionalPositive('IosParseOptions.scaleFactor', options.scaleFactor, 0.5, 10) ?? 3;
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    options.nativeMeasurements,
+    scaleFactor,
   );
 
   const roots = normalizeIosInput(rawTree);
@@ -783,10 +902,19 @@ export function parseIosLayersFromTree(
     skipOverlayRoots: overlayNodeSet,
   });
 
+  const safeArea = resolveNativeSafeArea(
+    normalizedMeasurements?.windowSafeAreaInsets,
+    extractIosSafeAreaFromRoots(roots, vw, vh),
+  );
+  const baseAtoms = applyNativeElementBounds(
+    baseExtracted.atoms,
+    normalizedMeasurements?.elementBounds,
+  );
   const results: IosLayerParseResult[] = [
     {
       viewport: { width: round2(vw), height: round2(vh) },
-      atoms: baseExtracted.atoms,
+      atoms: baseAtoms,
+      ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: baseExtracted.domNodesVisited,
         prunedSubtrees: baseExtracted.prunedSubtrees,
@@ -815,9 +943,14 @@ export function parseIosLayersFromTree(
       allowRootNode: ov.node,
     });
     const layerIndex = i + 1;
+    const ovAtoms = applyNativeElementBounds(
+      ovExtracted.atoms,
+      normalizedMeasurements?.elementBounds,
+    );
     results.push({
       viewport: { width: round2(vw), height: round2(vh) },
-      atoms: ovExtracted.atoms,
+      atoms: ovAtoms,
+      ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: ovExtracted.domNodesVisited,
         prunedSubtrees: ovExtracted.prunedSubtrees,
@@ -847,6 +980,7 @@ export async function loadIosDumpSnapshot(options: {
   readonly scaleFactor?: number;
   readonly targetLabel?: string;
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot> {
   const validatedScale = validateOptionalPositive(
     'loadIosDumpSnapshot.scaleFactor',
@@ -874,7 +1008,12 @@ export async function loadIosDumpSnapshot(options: {
     rawScreenshotPng = await readFile(options.screenshotPath);
   }
 
-  const parsed = parseIosAccessibilityTree(rawTree, options.parseOptions);
+  const nativeMeasurements =
+    options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
+  const parsed = parseIosAccessibilityTree(rawTree, {
+    ...options.parseOptions,
+    nativeMeasurements: undefined,
+  });
 
   let scaleFactor = validatedScale ?? 3;
   if (rawScreenshotPng && !validatedScale) {
@@ -883,6 +1022,12 @@ export async function loadIosDumpSnapshot(options: {
       scaleFactor = round2(img.width / parsed.viewport.width);
     }
   }
+  const applied = applyIosNativeMeasurements(
+    parsed.atoms,
+    parsed.safeArea,
+    nativeMeasurements,
+    scaleFactor,
+  );
 
   const target = options.targetLabel ?? `ios://dump/${options.treePath.split('/').pop() ?? 'tree.json'}`;
   return {
@@ -897,7 +1042,8 @@ export async function loadIosDumpSnapshot(options: {
       width: Math.round(parsed.viewport.width),
       height: Math.round(parsed.viewport.height),
     },
-    atoms: parsed.atoms,
+    atoms: applied.atoms,
+    ...(applied.safeArea ? { safeArea: applied.safeArea } : {}),
     rawScreenshotPng,
     stats: parsed.stats,
     deviceInfo: { driver: 'ios-dump' },
@@ -916,6 +1062,7 @@ export async function loadIosDumpSnapshots(options: {
   readonly targetLabel?: string;
   readonly splitDetectedLayers?: boolean;
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot[]> {
   if (options.splitDetectedLayers === false) {
     return [await loadIosDumpSnapshot(options)];
@@ -945,10 +1092,13 @@ export async function loadIosDumpSnapshots(options: {
     rawScreenshotPng = await readFile(options.screenshotPath);
   }
 
+  const nativeMeasurements =
+    options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
   const layers = parseIosLayersFromTree(rawTree, {
     ...options.parseOptions,
     screenWidthPt: options.screenWidthPt,
     screenHeightPt: options.screenHeightPt,
+    nativeMeasurements: undefined,
   });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
   let scaleFactor = validatedScale ?? 3;
@@ -958,28 +1108,40 @@ export async function loadIosDumpSnapshots(options: {
       scaleFactor = round2(img.width / baseViewport.width);
     }
   }
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    nativeMeasurements,
+    scaleFactor,
+  );
 
   const target = options.targetLabel ?? `ios://dump/${options.treePath.split('/').pop() ?? 'tree.json'}`;
   const hasMultipleLayers = layers.length > 1;
 
-  return layers.map((parsed) => ({
-    platform: 'ios',
-    unit: 'pt',
-    scaleFactor,
-    target,
-    title: `iOS (${parsed.viewport.width}×${parsed.viewport.height}pt @${scaleFactor}x)`,
-    viewport: {
-      id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    layer: hasMultipleLayers ? parsed.layer : undefined,
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: { driver: 'ios-dump' },
-  }));
+  return layers.map((parsed) => {
+    const atoms = applyNativeElementBounds(parsed.atoms, normalizedMeasurements?.elementBounds);
+    const safeArea = resolveNativeSafeArea(
+      normalizedMeasurements?.windowSafeAreaInsets,
+      parsed.safeArea,
+    );
+    return {
+      platform: 'ios',
+      unit: 'pt',
+      scaleFactor,
+      target,
+      title: `iOS (${parsed.viewport.width}×${parsed.viewport.height}pt @${scaleFactor}x)`,
+      viewport: {
+        id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+        label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
+        width: Math.round(parsed.viewport.width),
+        height: Math.round(parsed.viewport.height),
+      },
+      atoms,
+      layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(safeArea ? { safeArea } : {}),
+      rawScreenshotPng,
+      stats: parsed.stats,
+      deviceInfo: { driver: 'ios-dump' },
+    };
+  });
 }
 
 async function fetchWdaTree(wdaUrl: string, timeoutMs: number): Promise<string> {
@@ -1144,8 +1306,14 @@ export async function captureIosDeviceSnapshots(
     }
   }
 
+  const nativeMeasurements =
+    options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
+
   if (options.splitDetectedLayers === false) {
-    const parsed = parseIosAccessibilityTree(rawTree, options.parseOptions);
+    const parsed = parseIosAccessibilityTree(rawTree, {
+      ...options.parseOptions,
+      nativeMeasurements: undefined,
+    });
     let scaleFactor = 3;
     if (rawScreenshotPng) {
       const img = decodePng(rawScreenshotPng);
@@ -1153,6 +1321,12 @@ export async function captureIosDeviceSnapshots(
         scaleFactor = round2(img.width / parsed.viewport.width);
       }
     }
+    const applied = applyIosNativeMeasurements(
+      parsed.atoms,
+      parsed.safeArea,
+      nativeMeasurements,
+      scaleFactor,
+    );
     return [
       {
         platform: 'ios',
@@ -1166,7 +1340,8 @@ export async function captureIosDeviceSnapshots(
           width: Math.round(parsed.viewport.width),
           height: Math.round(parsed.viewport.height),
         },
-        atoms: parsed.atoms,
+        atoms: applied.atoms,
+        ...(applied.safeArea ? { safeArea: applied.safeArea } : {}),
         rawScreenshotPng,
         stats: parsed.stats,
         deviceInfo: {
@@ -1178,7 +1353,10 @@ export async function captureIosDeviceSnapshots(
     ];
   }
 
-  const layers = parseIosLayersFromTree(rawTree, options.parseOptions);
+  const layers = parseIosLayersFromTree(rawTree, {
+    ...options.parseOptions,
+    nativeMeasurements: undefined,
+  });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
   let scaleFactor = 3;
   if (rawScreenshotPng) {
@@ -1187,28 +1365,40 @@ export async function captureIosDeviceSnapshots(
       scaleFactor = round2(img.width / baseViewport.width);
     }
   }
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    nativeMeasurements,
+    scaleFactor,
+  );
   const hasMultipleLayers = layers.length > 1;
 
-  return layers.map((parsed) => ({
-    platform: 'ios',
-    unit: 'pt',
-    scaleFactor,
-    target: `ios://${udid}`,
-    title: `iOS ${udid} (${parsed.viewport.width}×${parsed.viewport.height}pt)`,
-    viewport: {
-      id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    layer: hasMultipleLayers ? parsed.layer : undefined,
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: {
-      id: udid,
-      driver: usedDriver,
-      screenshotError: !rawScreenshotPng && shotErrors.length > 0 ? shotErrors.join(' | ') : undefined,
-    },
-  }));
+  return layers.map((parsed) => {
+    const atoms = applyNativeElementBounds(parsed.atoms, normalizedMeasurements?.elementBounds);
+    const safeArea = resolveNativeSafeArea(
+      normalizedMeasurements?.windowSafeAreaInsets,
+      parsed.safeArea,
+    );
+    return {
+      platform: 'ios',
+      unit: 'pt',
+      scaleFactor,
+      target: `ios://${udid}`,
+      title: `iOS ${udid} (${parsed.viewport.width}×${parsed.viewport.height}pt)`,
+      viewport: {
+        id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+        label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
+        width: Math.round(parsed.viewport.width),
+        height: Math.round(parsed.viewport.height),
+      },
+      atoms,
+      layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(safeArea ? { safeArea } : {}),
+      rawScreenshotPng,
+      stats: parsed.stats,
+      deviceInfo: {
+        id: udid,
+        driver: usedDriver,
+        screenshotError: !rawScreenshotPng && shotErrors.length > 0 ? shotErrors.join(' | ') : undefined,
+      },
+    };
+  });
 }
