@@ -350,20 +350,13 @@ export function analyzeDomLayoutRules(
 
       let highlightRect: BoxRect;
       if (sig.kind === 'silent-clip') {
-        highlightRect =
-          sig.direction === 'right'
-            ? makeBoxRect(
-                Math.max(sig.offenderRect.left, sig.offenderRect.right - 8),
-                sig.offenderRect.top,
-                sig.offenderRect.right,
-                sig.offenderRect.bottom,
-              )
-            : makeBoxRect(
-                sig.offenderRect.left,
-                Math.max(sig.offenderRect.top, sig.offenderRect.bottom - 8),
-                sig.offenderRect.right,
-                sig.offenderRect.bottom,
-              );
+        const { left, top, right, bottom } = sig.offenderRect;
+        highlightRect = makeBoxRect(
+          sig.direction === 'right' ? Math.max(left, right - 8) : left,
+          sig.direction === 'bottom' ? Math.max(top, bottom - 8) : top,
+          sig.direction === 'left' ? Math.min(right, left + 8) : right,
+          sig.direction === 'top' ? Math.min(bottom, top + 8) : bottom,
+        );
       } else if (sig.direction === 'right') {
         highlightRect = makeBoxRect(
           sig.containerRect.right,

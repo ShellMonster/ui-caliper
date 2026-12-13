@@ -425,6 +425,54 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return text ? `${tag} "${text}"` : tag;
   };
 
+  const pageNotices = new Set<HTMLElement>();
+  const pageWidth = document.documentElement.clientWidth;
+  // A classic scrollbar narrows the layout viewport, but 100vw still reaches innerWidth.
+  const spansPage = (rect: DOMRect): boolean =>
+    Math.abs(rect.left) <= 1 && (Math.abs(rect.right - pageWidth) <= 1 || Math.abs(rect.right - vw) <= 1);
+
+  const isPageNotice = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
+    // A flat region at the document edge can be part of the page header. Keep framed
+    // surfaces, nested content and positioned overlays eligible for card analysis.
+    if (
+      !el.matches('div[role="region"], section[role="region"]') ||
+      Math.abs(rect.top + window.scrollY) > 1 ||
+      !spansPage(rect) ||
+      (style.position !== 'static' && style.position !== 'relative') ||
+      style.borderRadius !== '0px' ||
+      (style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0 && !isTransparentBg(style.outlineColor)) ||
+      (Number.parseFloat(style.borderTopWidth) > 0 && !isTransparentBg(style.borderTopColor)) ||
+      (Number.parseFloat(style.borderBottomWidth) > 0 && !isTransparentBg(style.borderBottomColor)) ||
+      (Number.parseFloat(style.borderLeftWidth) > 0 && !isTransparentBg(style.borderLeftColor)) ||
+      (Number.parseFloat(style.borderRightWidth) > 0 && !isTransparentBg(style.borderRightColor))
+    ) return false;
+    const parent = el.parentElement;
+    if (
+      parent !== document.body &&
+      (!parent?.matches('body > div:not([role])') || detectedCardSet.has(parent))
+    ) return false;
+
+    // Allow visually hidden skip links between the notice and the full-width landmark.
+    let next = el.nextElementSibling;
+    for (let i = 0; next && i < 4; i++, next = next.nextElementSibling) {
+      const bar = getRect(next);
+      if (bar.width <= 1 || bar.height <= 1) continue;
+      if (!next.matches('header, [role="banner"]')) {
+        if (!next.matches('nav, [role="navigation"]')) return false;
+        // Inside a wrapper, a full-width nav can be local pagination. Require a page landmark after it.
+        if (parent !== document.body && !next.nextElementSibling?.matches('main, [role="main"]')) return false;
+      }
+      const barStyle = getStyle(next);
+      return (
+        spansPage(bar) &&
+        Math.abs(bar.top - rect.bottom) <= 1 &&
+        barStyle.visibility === 'visible' &&
+        Number.parseFloat(barStyle.opacity) >= 0.2
+      );
+    }
+    return false;
+  };
+
   const looksLikeVisualCard = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
     if (rect.height < 40 || (rect.width < 160 && !isNarrowGridItem(el, rect))) return false;
     if (rect.width >= vw * 0.96 && rect.height >= vh * 0.9) return false;
@@ -438,6 +486,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     // Semantic <article>/<fieldset>/[role="region"] must carry visible card chrome (bg, border, or shadow)
     // so transparent borderless list rows (e.g. `<ul><li><article class="item">`) aren't misclassified as cards.
     if (el.matches(SEMANTIC_CARD_SELECTOR)) {
+      if (hasBg && !hasShadow && isPageNotice(el, rect, style)) {
+        pageNotices.add(el);
+        return false;
+      }
       return hasBg || hasBorder || hasShadow;
     }
     if (
@@ -675,6 +727,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   }
 
   const detectedCardSet = new Set<HTMLElement>();
+  // Notices bound their contents like cards, but never create card atoms for spacing or padding rules.
+  const isContentContainer = (el: HTMLElement): boolean => detectedCardSet.has(el) || pageNotices.has(el);
   const detectedSegmentedSet = new Set<HTMLElement>();
   const detectedOptionSet = new Set<HTMLElement>();
 
@@ -1087,6 +1141,78 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   }
 
+  // Probe C measures exposed boxes and text in the main walk. Ancestor scroll
+  // extents also include pseudo-elements and virtual spacers, even through cards.
+  const createNoticeScope = () => ({
+    edges: {
+      right: -Infinity,
+      bottom: -Infinity,
+      controls: { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
+      nodeBudget: maxDomNodesVisited,
+      textBudget: 120,
+    },
+    exposeX: true,
+    exposeY: true,
+    measureContent: true,
+  });
+  const noticeContent = new WeakMap<HTMLElement, ReturnType<typeof createNoticeScope>>();
+  const parentNoticeScope = (el: HTMLElement) => {
+    if (getStyle(el).position === 'fixed') return;
+    const parent = clippingParent(el);
+    return parent && noticeContent.get(parent);
+  };
+  const trackNoticeContent = (el: HTMLElement) => {
+    const isNotice = pageNotices.has(el);
+    const scope = isNotice ? createNoticeScope() : parentNoticeScope(el);
+    if (!scope) return;
+    const { edges } = scope;
+    let { exposeX, exposeY } = scope;
+    const style = getStyle(el);
+    if (isNotice) {
+      if (!/(hidden|clip)/.test(`${style.overflowX} ${style.overflowY}`)) return;
+      if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) edges.textBudget = 0;
+    }
+    // Collection membership follows DOM ancestry even when an absolute spacer
+    // escapes its parent's clipping. Only classified controls count inside it.
+    const domParent = el.parentElement && noticeContent.get(el.parentElement);
+    const measureContent = isNotice ||
+      (domParent?.measureContent === true && !el.matches('table, [role="list"], [role="listbox"]'));
+    if (!isNotice && style.display !== 'contents') {
+      // A scrollport exposes its own box, but only passes through descendants
+      // on axes with visible overflow. Tables have their own probe.
+      const visibleX = style.display === 'inline' || style.overflowX === 'visible';
+      const visibleY = style.display === 'inline' || style.overflowY === 'visible';
+      if (measureContent && (seenAtomElements.has(el) || !el.childElementCount || !visibleX || !visibleY)) {
+        const rect = getRect(el);
+        if (exposeX && style.pointerEvents !== 'none') edges.right = Math.max(edges.right, rect.right);
+        if (exposeY) edges.bottom = Math.max(edges.bottom, rect.bottom);
+      }
+      exposeX &&= visibleX;
+      exposeY &&= visibleY;
+      if (!exposeX && !exposeY) return;
+    }
+    noticeContent.set(el, { edges, exposeX, exposeY, measureContent });
+    if (!measureContent) return;
+    for (let node = el.firstChild; node && edges.nodeBudget > 0 && edges.textBudget > 0; node = node.nextSibling) {
+      edges.nodeBudget--;
+      if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue?.trim()) continue;
+      edges.textBudget--;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const lines = range.getClientRects();
+      const lineHeight = Number.parseFloat(style.lineHeight) || 0;
+      // Range measures glyph runs without CSS leading. Start at the final
+      // fragment so a long wrapped paragraph retains its full bottom edge.
+      for (let i = lines.length - 1; i >= 0 && edges.textBudget > 0; i--, edges.textBudget--) {
+        const rect = lines[i];
+        if (rect.width < 1 || rect.height < 1) continue;
+        if (exposeX && style.pointerEvents !== 'none') edges.right = Math.max(edges.right, rect.right);
+        const leading = Math.max(0, lineHeight - rect.height);
+        if (exposeY) edges.bottom = Math.max(edges.bottom, rect.bottom + Math.ceil(leading / 2));
+      }
+    }
+  };
+
   const walker = document.createTreeWalker(rootScope, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node) {
       if (domNodesVisited >= maxDomNodesVisited || candidateElements.length >= maxAtoms) {
@@ -1148,7 +1274,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
 
       if (rect.width < 2 && rect.height < 2) {
-        if (style.display === 'contents') return NodeFilter.FILTER_SKIP;
+        if (style.display === 'contents') {
+          if (pageNotices.size) trackNoticeContent(el);
+          return NodeFilter.FILTER_SKIP;
+        }
         prunedSubtrees++;
         return NodeFilter.FILTER_REJECT;
       }
@@ -1548,7 +1677,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         ) {
           climbDepth++;
           if (
-            detectedCardSet.has(anc) ||
+            isContentContainer(anc) ||
             anc.tagName === 'FORM' ||
             anc.tagName === 'SECTION' ||
             anc.tagName === 'MAIN' ||
@@ -1806,7 +1935,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       let cur = el.parentElement;
       while (cur && cur !== rootScope) {
         if (
-          detectedCardSet.has(cur) ||
+          isContentContainer(cur) ||
           cur.matches(
             '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], section, header, aside, nav',
           )
@@ -2015,6 +2144,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   let current = walker.nextNode();
   while (current && candidateElements.length < maxAtoms) {
     classifyAndRecord(current as HTMLElement);
+    if (pageNotices.size) trackNoticeContent(current as HTMLElement);
     current = walker.nextNode();
   }
 
@@ -2098,16 +2228,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       closestPageHeader &&
       !closestPageHeader.closest('main, article, section, fieldset, [role="dialog"], [role="alertdialog"]')
     ) {
-      let headerInsideCard = false;
+      let headerInsideContainer = false;
       let hp = closestPageHeader.parentElement;
       while (hp && hp !== rootScope && hp !== document.body && hp !== document.documentElement) {
-        if (detectedCardSet.has(hp)) {
-          headerInsideCard = true;
+        if (isContentContainer(hp)) {
+          headerInsideContainer = true;
           break;
         }
         hp = hp.parentElement;
       }
-      if (!headerInsideCard) {
+      if (!headerInsideContainer) {
         const hr = getRect(closestPageHeader);
         if (hr.top <= 24 && hr.height <= 96) {
           inPageHeader = true;
@@ -2305,7 +2435,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     } else if ((item.kind === 'heading' || item.kind === 'control') && ancestorAtomIds.length > 0) {
       let curP = item.el.parentElement;
       let steps = 0;
-      while (curP && curP !== rootScope && !detectedCardSet.has(curP) && steps < 3) {
+      while (curP && curP !== rootScope && !isContentContainer(curP) && steps < 3) {
         steps++;
         const ps = getStyle(curP);
         const isRowLayout =
@@ -2461,7 +2591,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       let pDepth = 0;
       while (p && p !== rootScope && p !== document.body && pDepth < 2) {
         pDepth++;
-        if (p.tagName === 'TR' || p.getAttribute('role') === 'row' || detectedCardSet.has(p)) {
+        if (p.tagName === 'TR' || p.getAttribute('role') === 'row' || isContentContainer(p)) {
           break;
         }
         const ps = getStyle(p);
@@ -3347,13 +3477,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return false;
   };
 
-  const findEnclosingCard = (el: HTMLElement): HTMLElement | null => {
+  const findEnclosingContainer = (el: HTMLElement): HTMLElement | null => {
     let cur = el.parentElement;
     while (cur && cur !== rootScope && cur !== document.documentElement) {
-      if (detectedCardSet.has(cur)) return cur;
+      if (isContentContainer(cur)) return cur;
       cur = cur.parentElement;
     }
-    return detectedCardSet.has(rootScope) ? rootScope : null;
+    return isContentContainer(rootScope) ? rootScope : null;
   };
 
   const recordOverflow = (sig: ContainerOverflowSignal) => {
@@ -3364,7 +3494,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     containerOverflows.push(sig);
   };
 
-  // Probe A: Table / grid row protrusion past <table> or enclosing non-scrolling card
+  // Probe A: Table / grid row protrusion past <table> or enclosing non-scrolling container
+  const reportedTableRight = new WeakMap<Element, number>();
   const ovTables = Array.from(rootScope.querySelectorAll<HTMLElement>('table, [role="grid"]')).slice(0, 4);
   for (const tbl of ovTables) {
     if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS) break;
@@ -3375,30 +3506,31 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const tblSel = buildSelector(tbl);
     const tblLabel = buildLabel(tbl);
 
-    const enclosingCard = findEnclosingCard(tbl);
-    const cardScrollBlockedX = enclosingCard
-      ? hasScrollableAncestorBetween(tbl, enclosingCard, 'x') ||
-        getStyle(enclosingCard).overflowX === 'auto' ||
-        getStyle(enclosingCard).overflowX === 'scroll'
+    const container = findEnclosingContainer(tbl);
+    const scrollBlockedX = container
+      ? hasScrollableAncestorBetween(tbl, container, 'x') ||
+        getStyle(container).overflowX === 'auto' ||
+        getStyle(container).overflowX === 'scroll'
       : true;
-    const cardRect = enclosingCard && !cardScrollBlockedX ? getRect(enclosingCard) : null;
-    const cardSel = enclosingCard && cardRect ? buildSelector(enclosingCard) : '';
-    const cardLabel = enclosingCard && cardRect ? buildLabel(enclosingCard) : '';
+    const bounds = container && !scrollBlockedX ? getRect(container) : null;
+    const containerSelector = container && bounds ? buildSelector(container) : '';
+    const containerLabel = container && bounds ? buildLabel(container) : '';
 
-    // Check if table itself extends beyond non-scrolling enclosing card
-    if (enclosingCard && cardRect) {
-      const tblOverCard = round2(tblRect.right - cardRect.right);
-      if (tblOverCard > 2.5) {
+    // Check if table itself extends beyond non-scrolling container
+    if (container && bounds) {
+      const tblOverflow = round2(tblRect.right - bounds.right);
+      if (tblOverflow > 2.5) {
+        if (pageNotices.has(container)) reportedTableRight.set(tbl, round2(tblRect.right));
         recordOverflow({
           kind: 'row-protrusion',
-          containerSelector: cardSel,
-          containerLabel: cardLabel,
-          containerRect: toBoxRect(cardRect),
+          containerSelector,
+          containerLabel,
+          containerRect: toBoxRect(bounds),
           offenderSelector: tblSel,
           offenderLabel: tblLabel,
           offenderRect: toBoxRect(tblRect),
           direction: 'right',
-          overflowPx: tblOverCard,
+          overflowPx: tblOverflow,
         });
       }
     }
@@ -3424,26 +3556,49 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           });
         }
       }
-      if (enclosingCard && cardRect) {
-        const rowOverCard = round2(rr.right - cardRect.right);
-        if (rowOverCard > 2.5 && tblRect.right <= cardRect.right + 2.5) {
+      if (container && bounds) {
+        const rowOverflow = round2(rr.right - bounds.right);
+        if (rowOverflow > 2.5 && tblRect.right <= bounds.right + 2.5) {
           recordOverflow({
             kind: 'row-protrusion',
-            containerSelector: cardSel,
-            containerLabel: cardLabel,
-            containerRect: toBoxRect(cardRect),
+            containerSelector,
+            containerLabel,
+            containerRect: toBoxRect(bounds),
             offenderSelector: buildSelector(row),
             offenderLabel: buildLabel(row),
             offenderRect: toBoxRect(rr),
             direction: 'right',
-            overflowPx: rowOverCard,
+            overflowPx: rowOverflow,
           });
         }
       }
     }
   }
 
-  // Probe B: Plain text nodes visibly protruding outside card, section, or table cell (`overflow: visible`)
+  // Measure the classified visual controls, including composite field shells.
+  // A control's own overflow only clips its descendants, not its border box.
+  if (pageNotices.size) {
+    for (const { kind, el, rect } of candidateElements) {
+      if (kind !== 'control') continue;
+      const scope = parentNoticeScope(el);
+      if (!scope) continue;
+      const { controls } = scope.edges;
+      if (scope.exposeX) {
+        controls.left = Math.min(controls.left, rect.left);
+        // Probe A already reports a control flush with a protruding table edge.
+        const table = el.closest('table, [role="grid"]');
+        if (!table || reportedTableRight.get(table) !== rect.right) {
+          controls.right = Math.max(controls.right, rect.right);
+        }
+      }
+      if (scope.exposeY) {
+        controls.top = Math.min(controls.top, rect.top);
+        controls.bottom = Math.max(controls.bottom, rect.bottom);
+      }
+    }
+  }
+
+  // Probe B: Plain text nodes visibly protruding outside a content container, section, or table cell
   const textBoxes: HTMLElement[] = [];
   const textBoxSet = new Set<HTMLElement>();
   const addTextBox = (el: HTMLElement) => {
@@ -3452,9 +3607,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     textBoxSet.add(el);
     textBoxes.push(el);
   };
-  for (const card of detectedCardSet) {
-    if (textBoxes.length >= 30) break;
-    addTextBox(card);
+  for (const containers of [pageNotices, detectedCardSet]) {
+    for (const box of containers) {
+      if (textBoxes.length >= 30) break;
+      addTextBox(box);
+    }
   }
   const semanticBlocks = Array.from(
     rootScope.querySelectorAll<HTMLElement>(
@@ -3553,12 +3710,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   // Probe C: Silent hard-clipping (`overflow: hidden|clip` WITHOUT `text-overflow: ellipsis` or `-webkit-line-clamp`)
   const clipCandidates = Array.from(
     rootScope.querySelectorAll<HTMLElement>(
-      'td, th, [role="cell"], [role="columnheader"], p, span, div, li, a, h1, h2, h3',
+      'td, th, [role="cell"], [role="columnheader"], p, span, div, section[role="region"], li, a, h1, h2, h3',
     ),
   );
   let clipScanned = 0;
   for (const el of clipCandidates) {
     if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS || clipScanned >= 120) break;
+    if (el.tagName === 'SECTION' && !pageNotices.has(el)) continue;
     if (SKIP_TAGS.has(el.tagName)) continue;
     if (el.getAttribute('role') === 'list' || el.getAttribute('role') === 'listbox') continue;
     const s = getStyle(el);
@@ -3572,19 +3730,18 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     if (r.width < 24 || r.height < 16) continue;
     if (!isVisibleWithinClippingAncestors(el)) continue;
 
-    // Only inspect leaf text elements, table cells, or explicit cards (avoids flagging virtual-list/carousel wrappers)
+    // Only inspect leaf text elements, table cells, or content containers (avoid virtual-list/carousel wrappers)
     const isCell = el.tagName === 'TD' || el.tagName === 'TH' || el.getAttribute('role') === 'cell';
-    const isCard = detectedCardSet.has(el);
-    const isLeafText =
-      el.children.length === 0 ||
-      (el.children.length <= 3 && !el.querySelector('div, section, article, table, ul, ol, button, input'));
-    if (!isCell && !isCard && !isLeafText) continue;
-
-    // Skip elements containing intentional scrollable/virtual list children
-    if (isCard && el.querySelector('[role="list"], [role="listbox"], table')) continue;
-
-    const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
-    if (text.length < 2) continue;
+    const isNotice = pageNotices.has(el);
+    if (!isNotice) {
+      const isCard = detectedCardSet.has(el);
+      const isLeafText =
+        el.children.length === 0 ||
+        (el.children.length <= 3 && !el.querySelector('div, section, article, table, ul, ol, button, input'));
+      if (!isCell && !isCard && !isLeafText) continue;
+      if (isCard && el.querySelector('[role="list"], [role="listbox"], table')) continue;
+      if ((el.textContent ?? '').replace(/\s+/g, ' ').trim().length < 2) continue;
+    }
 
     clipScanned++;
     const lineClampVal = Number.parseInt(
@@ -3594,9 +3751,56 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const hasLineClamp = Number.isFinite(lineClampVal) && lineClampVal > 0;
     const hasEllipsis = s.textOverflow === 'ellipsis';
 
+    if (hasLineClamp) continue;
+    const recordClip = (direction: ContainerOverflowSignal['direction'], overflowPx: number) => {
+      const boxRect = toBoxRect(r);
+      const sel = buildSelector(el);
+      const lbl = buildLabel(el);
+      recordOverflow({
+        kind: 'silent-clip',
+        containerSelector: sel,
+        containerLabel: lbl,
+        containerRect: boxRect,
+        offenderSelector: sel,
+        offenderLabel: lbl,
+        offenderRect: boxRect,
+        direction,
+        overflowPx,
+      });
+    };
     const overW = round2(el.scrollWidth - el.clientWidth);
     const overH = round2(el.scrollHeight - el.clientHeight);
-    if (clipsX && overW > 2.5 && !hasEllipsis && !hasLineClamp) {
+    if (isNotice) {
+      const edges = noticeContent.get(el)?.edges;
+      if (!edges) continue;
+      // Scroll extents bound text/decorative evidence only. Negative margins
+      // can clip controls without increasing either scroll dimension.
+      const left = r.left + el.clientLeft;
+      const top = r.top + el.clientTop;
+      const right = left + el.clientWidth;
+      const bottom = top + el.clientHeight;
+      const { controls } = edges;
+      const controlRight = round2(controls.right - right);
+      const controlBottom = round2(controls.bottom - bottom);
+      const controlLeft = round2(left - controls.left);
+      const controlTop = round2(top - controls.top);
+      const textRight = Math.min(overW, round2(edges.right - right));
+      const textBottom = Math.min(overH, round2(edges.bottom - bottom));
+      if (clipsX && !hasEllipsis && (controlRight > 1.5 || textRight > 2.5)) {
+        recordClip('right', Math.max(controlRight, textRight));
+      }
+      if (clipsY && (controlBottom > 1.5 || textBottom > 4.5)) {
+        recordClip('bottom', Math.max(controlBottom, textBottom));
+      }
+      if (clipsX && controlLeft > 1.5) recordClip('left', controlLeft);
+      if (clipsY && controlTop > 1.5) recordClip('top', controlTop);
+      continue;
+    }
+    const checkRight = clipsX && overW > 2.5 && !hasEllipsis;
+    const checkBottom = clipsY && overH > 4.5 && el.tagName !== 'SPAN';
+    if (!checkRight && !checkBottom) continue;
+
+    if (checkRight) {
       // W2.5: Confirm true DOM content rightmost boundary & reject false scrollWidth inflation
       // caused by decorative absolute `pointer-events: none` pseudo-elements (e.g. sticky column shadows).
       const borderR = Number.parseFloat(s.borderRightWidth) || 0;
@@ -3672,38 +3876,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       if (!isFalseClip) {
         const reportedOver =
           hasDecorPseudo && measuredAnyContent ? round2(Math.min(overW, realOverflow)) : overW;
-        if (reportedOver > 2.5) {
-          const boxRect = toBoxRect(r);
-          const sel = buildSelector(el);
-          const lbl = buildLabel(el);
-          recordOverflow({
-            kind: 'silent-clip',
-            containerSelector: sel,
-            containerLabel: lbl,
-            containerRect: boxRect,
-            offenderSelector: sel,
-            offenderLabel: lbl,
-            offenderRect: boxRect,
-            direction: 'right',
-            overflowPx: reportedOver,
-          });
-        }
+        if (reportedOver > 2.5) recordClip('right', reportedOver);
       }
-    } else if (clipsY && overH > 4.5 && !hasLineClamp && el.tagName !== 'SPAN') {
-      const boxRect = toBoxRect(r);
-      const sel = buildSelector(el);
-      const lbl = buildLabel(el);
-      recordOverflow({
-        kind: 'silent-clip',
-        containerSelector: sel,
-        containerLabel: lbl,
-        containerRect: boxRect,
-        offenderSelector: sel,
-        offenderLabel: lbl,
-        offenderRect: boxRect,
-        direction: 'bottom',
-        overflowPx: overH,
-      });
+    } else if (checkBottom) {
+      recordClip('bottom', overH);
     }
   }
 
