@@ -1381,10 +1381,20 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     if (!isTransparentBg(style.backgroundColor)) return true;
     const image = style.backgroundImage;
     if (/^none(?:,\s*none)*$/.test(image)) return false;
-    // Chromium serializes transparent RGB gradient stops as rgba(..., 0).
-    // Keep unknown image syntax conservative, including URLs and mixed layers.
-    const normalized = image.replace(/rgba\([^)]+\)/g, color => isTransparentBg(color) ? '_' : color);
-    return !/^(?:repeating-)?(?:linear|radial|conic)-gradient\([_\s,\d.%+-]+\)$/.test(normalized);
+    // Only accept a single gradient with proven zero-alpha stops. The general
+    // background tolerance would also accept faint but visible colors.
+    const gradient = image.match(/^(?:repeating-)?(?:linear|radial|conic)-gradient\((.*)\)$/);
+    if (!gradient) return true;
+    let stops = 0;
+    const geometry = gradient[1].replace(/rgba\(\d+, \d+, \d+, 0\)/g, () => {
+      stops++;
+      return ' ';
+    });
+    // Computed directions, shapes, positions and hints may remain. Any other
+    // color, nested function or additional image layer is still a possible mask.
+    return stops < 2 || geometry.split(/[\s,]+/).some(token => token &&
+      !/^(?:to|from|at|left|right|top|bottom|center|circle|ellipse|(?:closest|farthest)-(?:side|corner))$/.test(token) &&
+      !/^[+-]?\d+(?:\.\d+)?(?:%|px|deg|rad|grad|turn)?$/.test(token));
   };
   // Pseudo-elements have no DOMRect. Only infer coverage from a generated,
   // untransformed fixed box with resolved pixel dimensions and offsets.

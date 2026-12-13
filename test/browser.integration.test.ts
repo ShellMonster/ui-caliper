@@ -532,8 +532,15 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
           [role] {position:fixed;left:80px;top:120px;width:340px;height:120px;background:white;z-index:1}
           #front {left:160px;top:110px;background:red;z-index:3}
           #blue, #base-blue {background:#0052cc;color:white}
-          .scrim {position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:2}
+          .scrim, .pseudo::before {position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:2}
           .gradient, .gradient-parent, .outside {background:linear-gradient(#000b,#0008)}
+          .pseudo {position:static;background:none}
+          .pseudo::before {content:"";background:linear-gradient(90deg,transparent,transparent)}
+          .pseudo.gradient-mixed::before {background:linear-gradient(to right,transparent,#0009,transparent)}
+          .direction {background:linear-gradient(to top right,transparent 4px,#fff0 90%)}
+          .radial {background:repeating-radial-gradient(circle at left top,#fff0 0px,transparent 12px)}
+          .conic {background:conic-gradient(from 30deg at 20% 40%,transparent 0deg,#fff0 1turn)}
+          .gradient-faint {background:linear-gradient(transparent,rgba(0,0,0,.01),transparent)}
           .outside {transform:translateX(100%)}
           .empty {background:none,none}
           .behind {z-index:-1}
@@ -546,7 +553,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         const mode = req.url.slice('/optics/'.length);
         if (mode === 'csp') res.setHeader('Content-Security-Policy', "style-src 'self'");
         const dialogs = mode === 'csp' || mode === 'ordinary';
-        const scrimClass = mode === 'popover' ? 'gradient' : mode;
+        const scrimClass = mode === 'popover' ? 'gradient' : mode === 'gradient-mixed' ? 'gradient-mixed pseudo' : mode;
         const role = mode === 'menu' || mode === 'behind' ? 'menu' : mode === 'listbox' ? 'listbox' : 'dialog';
         const front = `<div id="front" ${mode === 'popover' ? 'popover="manual"' : `role="${role}"`}>
           <button id="details">Details</button></div>`;
@@ -786,6 +793,8 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
 
   it.each([
     ['csp', 1], ['csp', 2], ['ordinary', 1], ['ordinary', 2],
+    ['pseudo', 1], ['pseudo', 2], ['direction', 2], ['radial', 2], ['conic', 2],
+    ['gradient-mixed', 2], ['gradient-faint', 2],
     ['gradient', 1], ['gradient', 2], ['gradient-parent', 2], ['empty', 2], ['outside', 2],
     ['menu', 1], ['menu', 2], ['listbox', 2], ['popover', 2], ['behind', 2], ['stacked', 2], ['uncertain', 1],
     ['parent', 1], ['parent', 2], ['sibling', 1], ['sibling', 2], ['clear', 1],
