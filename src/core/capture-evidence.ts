@@ -6,6 +6,7 @@ import type {
   BoxRect,
   CoordUnit,
   GeometryEvidenceSource,
+  OpticalOcclusionOverflow,
   OpticalOcclusionSkip,
   PlatformKind,
   SafeAreaEdgeCoverage,
@@ -175,6 +176,42 @@ export function validateOpticalOcclusions(
     validateBoxRect(`opticalOcclusions[${i}]`, occlusions[i]);
   }
   return occlusions;
+}
+
+export function validateOpticalOcclusionOverflow(
+  overflow: OpticalOcclusionOverflow | undefined,
+  occlusions?: readonly BoxRect[],
+): OpticalOcclusionOverflow | undefined {
+  if (overflow === undefined) return undefined;
+  if (!overflow || typeof overflow !== 'object' || Array.isArray(overflow)) {
+    throw new TypeError('opticalOcclusionOverflow must be an object');
+  }
+  if (
+    typeof overflow.limit !== 'number' ||
+    !Number.isInteger(overflow.limit) ||
+    overflow.limit < 1 ||
+    overflow.limit > MAX_OPTICAL_OCCLUSIONS
+  ) {
+    throw new RangeError(
+      `opticalOcclusionOverflow.limit must be an integer in [1, ${MAX_OPTICAL_OCCLUSIONS}], got ${String(overflow.limit)}`,
+    );
+  }
+  if (
+    typeof overflow.count !== 'number' ||
+    !Number.isInteger(overflow.count) ||
+    !Number.isSafeInteger(overflow.count) ||
+    overflow.count <= overflow.limit
+  ) {
+    throw new RangeError(
+      `opticalOcclusionOverflow.count must be a safe integer > limit (${overflow.limit}), got ${String(overflow.count)}`,
+    );
+  }
+  if (occlusions !== undefined && occlusions.length > 0) {
+    throw new RangeError(
+      'opticalOcclusionOverflow cannot be combined with non-empty opticalOcclusions',
+    );
+  }
+  return { count: overflow.count, limit: overflow.limit };
 }
 
 export interface ResolvedAtomBound {

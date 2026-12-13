@@ -7,6 +7,7 @@ import {
   isOpticalControlCandidate,
   resolveVisibleRect,
   validateAtomBoundsEvidence,
+  validateOpticalOcclusionOverflow,
   validatePlatformKind,
   validateSafeAreaInsets,
   validateSnapshotSafeArea,
@@ -38,6 +39,8 @@ import type {
   BoxRect,
   CoordUnit,
   LayerMeta,
+  OpticalDisabledReason,
+  OpticalOcclusionOverflow,
   OpticalOcclusionSkip,
   PageDomMeta,
   PerfStats,
@@ -61,6 +64,12 @@ export interface CoreAtomAnalysisInput {
   readonly snapshotSafeArea?: SnapshotSafeArea;
   /** Same-layer viewport logical rects occluding this layer's screenshot pixels. */
   readonly opticalOcclusions?: readonly BoxRect[];
+  /**
+   * Conservative per-layer fallback signal emitted by native adapters when generated occlusion
+   * masks exceed `MAX_OPTICAL_OCCLUSIONS`: skips pixel sampling and pixel overlap suppression
+   * for this layer while preserving geometry checks.
+   */
+  readonly opticalOcclusionOverflow?: OpticalOcclusionOverflow;
   readonly lang?: ReportLang;
   readonly stats?: Partial<PerfStats>;
   readonly decodedScreenshot?: PixelImage;
@@ -121,6 +130,10 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   validateSnapshotSafeArea(input.snapshotSafeArea);
   validateSnapshotSafeArea(input.spacingOptions?.snapshotSafeArea);
   const occlusionIndex = createOpticalOcclusionIndex(input.opticalOcclusions);
+  const opticalOcclusionOverflow = validateOpticalOcclusionOverflow(
+    input.opticalOcclusionOverflow,
+    input.opticalOcclusions,
+  );
   if (!Array.isArray(input.atoms)) {
     throw new TypeError('atoms must be an array of VisualAtom');
   }
@@ -208,10 +221,11 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     if (spacingRes.findings.length > 0) {
       // Pixel-perfect narrow-phase confirmation for heading/text overlaps when a screenshot is available:
       // suppresses empty transparent bounding-box overlaps where zero visible ink collides in the intersection ROI.
-      // When the intersection ROI is occluded by a foreground overlay, skip untrustworthy pixel suppression
-      // and keep the geometric collision finding.
-      const filteredSpacing = input.decodedScreenshot
-        ? spacingRes.findings.filter((f) => {
+      // When the intersection ROI is occluded by a foreground overlay, or when this layer's occlusion mask
+      // count exceeded the hard cap, skip untrustworthy pixel suppression and keep the geometric collision finding.
+      const filteredSpacing =
+        input.decodedScreenshot && !opticalOcclusionOverflow
+          ? spacingRes.findings.filter((f) => {
             if (
               f.rule === 'element-overlap' &&
               f.spacingMetrics?.highlightRect &&
@@ -265,13 +279,15 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   let eligibleOpticalCount = 0;
   const occludedAtoms: OpticalOcclusionSkip[] = [];
   let opticalExecuted = false;
-  let opticalDisabledReason: 'no-screenshot' | 'optical-disabled' | undefined;
+  let opticalDisabledReason: OpticalDisabledReason | undefined;
+  let opticalOcclusionCount: number | undefined;
+  let opticalOcclusionLimit: number | undefined;
   let opticalEvaluable = 0;
   let opticalEvaluated = 0;
   let opticalInsufficientEvidence = 0;
   let opticalSkippedTruncated = 0;
 
-  if (opticalRequested && input.decodedScreenshot) {
+  if (opticalRequested && input.decodedScreenshot && !opticalOcclusionOverflow) {
     opticalExecuted = true;
     const unoccludedAtomsForOptical: VisualAtom[] = [];
     for (const atom of retainedAtoms) {
@@ -309,7 +325,15 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       analysis = mergeAdditionalFindings(analysis, optical.findings);
     }
   } else {
-    opticalDisabledReason = opticalRequested ? 'no-screenshot' : 'optical-disabled';
+    if (!opticalRequested) {
+      opticalDisabledReason = 'optical-disabled';
+    } else if (!input.decodedScreenshot) {
+      opticalDisabledReason = 'no-screenshot';
+    } else {
+      opticalDisabledReason = 'occlusion-limit-exceeded';
+      opticalOcclusionCount = opticalOcclusionOverflow?.count;
+      opticalOcclusionLimit = opticalOcclusionOverflow?.limit;
+    }
     // Skip occlusion evaluation when optical checks do not execute, while still counting
     // eligible atoms and validating malformed snapshot evidence.
     for (const atom of retainedAtoms) {
@@ -379,6 +403,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     optical: {
       executed: opticalExecuted,
       ...(opticalDisabledReason ? { disabledReason: opticalDisabledReason } : {}),
+      ...(opticalOcclusionCount !== undefined ? { occlusionCount: opticalOcclusionCount } : {}),
+      ...(opticalOcclusionLimit !== undefined ? { occlusionLimit: opticalOcclusionLimit } : {}),
       eligible: eligibleOpticalCount,
       skippedOccluded: occludedAtoms.length,
       skippedTruncated: opticalSkippedTruncated,

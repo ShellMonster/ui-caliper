@@ -644,6 +644,18 @@ export interface GridMetrics {
   readonly gridScore: number;
 }
 
+export type OpticalDisabledReason =
+  | 'no-screenshot'
+  | 'optical-disabled'
+  | 'occlusion-limit-exceeded';
+
+export interface OpticalOcclusionOverflow {
+  /** Actual number of occlusion masks generated for this layer (`> limit`). */
+  readonly count: number;
+  /** Enforced occlusion mask cap (`MAX_OPTICAL_OCCLUSIONS`). */
+  readonly limit: number;
+}
+
 export interface OpticalOcclusionSkip {
   readonly atomId: string;
   readonly label: string;
@@ -692,7 +704,11 @@ export interface AnalysisCoverage {
   };
   readonly optical: {
     readonly executed: boolean;
-    readonly disabledReason?: 'no-screenshot' | 'optical-disabled';
+    readonly disabledReason?: OpticalDisabledReason;
+    /** Actual occlusion mask count when `disabledReason === 'occlusion-limit-exceeded'`. */
+    readonly occlusionCount?: number;
+    /** Enforced occlusion mask cap when `disabledReason === 'occlusion-limit-exceeded'`. */
+    readonly occlusionLimit?: number;
     readonly eligible: number;
     readonly skippedOccluded: number;
     readonly skippedTruncated: number;

@@ -10,6 +10,7 @@ import type {
   CaptureSnapshot,
   FindingCropArtifact,
   LayoutFinding,
+  OpticalOcclusionOverflow,
   PageScanResult,
   ReportLang,
   RailGridAnalysis,
@@ -23,6 +24,8 @@ export interface SnapshotAnalyzeOptions {
   /** Run pixel-verified optical text/icon/field centering checks when rawScreenshotPng is present. Default: true */
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
+  /** Conservative per-layer fallback signal when native adapter occlusion masks exceed the hard cap. */
+  readonly opticalOcclusionOverflow?: OpticalOcclusionOverflow;
   readonly lang?: ReportLang;
   readonly outDir?: string;
   readonly filePrefix?: string;
@@ -76,6 +79,7 @@ export async function analyzeCaptureSnapshot(
     pageMeta: snapshot.pageMeta,
     snapshotSafeArea: snapshot.safeArea,
     opticalOcclusions: snapshot.opticalOcclusions,
+    opticalOcclusionOverflow: options.opticalOcclusionOverflow,
     lang: options.lang ?? options.analyzerOptions?.lang,
     stats: snapshot.stats,
     decodedScreenshot: decodedImage,

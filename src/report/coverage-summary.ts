@@ -3,6 +3,7 @@ import type {
   AnalysisCoverage,
   CoordUnit,
   GeometryEvidenceSource,
+  OpticalDisabledReason,
   OpticalOcclusionSkip,
   PageScanResult,
   ReportLang,
@@ -68,7 +69,9 @@ export interface ViewCoverageSummary {
   readonly optical: {
     readonly state: 'measured' | 'not-run' | 'unknown';
     readonly executed: boolean | null;
-    readonly disabledReason?: 'no-screenshot' | 'optical-disabled';
+    readonly disabledReason?: OpticalDisabledReason;
+    readonly occlusionCount?: number;
+    readonly occlusionLimit?: number;
     readonly eligible: number | null;
     readonly evaluable: number | null;
     readonly evaluated: number | null;
@@ -224,16 +227,44 @@ function summarizeOptical(
   const eligible = safeCount(optical.eligible);
 
   if (optical.executed !== true) {
-    const disabledReason =
-      optical.disabledReason === 'no-screenshot' || optical.disabledReason === 'optical-disabled'
+    const disabledReason: OpticalDisabledReason | undefined =
+      optical.disabledReason === 'no-screenshot' ||
+      optical.disabledReason === 'optical-disabled' ||
+      optical.disabledReason === 'occlusion-limit-exceeded'
         ? optical.disabledReason
+        : undefined;
+    const occlusionCount =
+      disabledReason === 'occlusion-limit-exceeded' &&
+      typeof optical.occlusionCount === 'number' &&
+      Number.isInteger(optical.occlusionCount) &&
+      optical.occlusionCount > 0
+        ? optical.occlusionCount
+        : undefined;
+    const occlusionLimit =
+      disabledReason === 'occlusion-limit-exceeded' &&
+      typeof optical.occlusionLimit === 'number' &&
+      Number.isInteger(optical.occlusionLimit) &&
+      optical.occlusionLimit > 0
+        ? optical.occlusionLimit
+        : undefined;
+    const occlusionRatio =
+      occlusionCount !== undefined && occlusionLimit !== undefined
+        ? `${occlusionCount}/${occlusionLimit}`
         : undefined;
     const reasonText =
       disabledReason === 'no-screenshot'
         ? en ? 'no screenshot' : '无截图'
         : disabledReason === 'optical-disabled'
           ? en ? 'optical disabled' : '已关闭光学检测'
-          : en ? 'reason unspecified' : '原因未知';
+          : disabledReason === 'occlusion-limit-exceeded'
+            ? occlusionRatio
+              ? en
+                ? `occlusion mask limit exceeded (${occlusionRatio})`
+                : `遮挡掩码超上限（${occlusionRatio}）`
+              : en
+                ? 'occlusion mask limit exceeded'
+                : '遮挡掩码超上限'
+            : en ? 'reason unspecified' : '原因未知';
     const eligibleSuffix =
       eligible > 0 ? (en ? ` · ${eligible} eligible` : ` · 候选 ${eligible}`) : '';
     const label = en
@@ -243,6 +274,8 @@ function summarizeOptical(
       state: 'not-run',
       executed: false,
       ...(disabledReason ? { disabledReason } : {}),
+      ...(occlusionCount !== undefined ? { occlusionCount } : {}),
+      ...(occlusionLimit !== undefined ? { occlusionLimit } : {}),
       eligible,
       evaluable: null,
       evaluated: null,
@@ -468,11 +501,22 @@ export function summarizeViewCoverage(
     });
   }
   if (optical.state === 'not-run') {
+    const occlusionRatio =
+      optical.disabledReason === 'occlusion-limit-exceeded' &&
+      optical.occlusionCount !== undefined &&
+      optical.occlusionLimit !== undefined
+        ? `${optical.occlusionCount}/${optical.occlusionLimit}`
+        : undefined;
     notes.push({
       kind: 'warn',
-      text: en
-        ? `Pixel optical measurement did not run (${optical.disabledReason ?? 'unspecified'}); optical defects remain unverified.`
-        : `像素光学检测未执行（${optical.disabledReason === 'no-screenshot' ? '无截图' : optical.disabledReason === 'optical-disabled' ? '已关闭' : '原因未知'}）；光学缺陷未验证。`,
+      text:
+        optical.disabledReason === 'occlusion-limit-exceeded'
+          ? en
+            ? `Pixel optical measurement did not run (occlusion-limit-exceeded${occlusionRatio ? `: ${occlusionRatio}` : ''}); geometry checks were preserved while optical defects remain unverified.`
+            : `像素光学检测未执行（遮挡掩码超上限${occlusionRatio ? `：${occlusionRatio}` : ''}）；几何检测已保留，光学缺陷未验证。`
+          : en
+            ? `Pixel optical measurement did not run (${optical.disabledReason ?? 'unspecified'}); optical defects remain unverified.`
+            : `像素光学检测未执行（${optical.disabledReason === 'no-screenshot' ? '无截图' : optical.disabledReason === 'optical-disabled' ? '已关闭' : '原因未知'}）；光学缺陷未验证。`,
     });
   } else {
     if ((optical.skippedOccluded ?? 0) > 0) {

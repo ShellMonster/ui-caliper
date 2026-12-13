@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { MAX_OPTICAL_OCCLUSIONS } from '../core/capture-evidence.js';
 import type { CropPlanOptions } from '../core/crops.js';
 import {
   validateBoxRect,
@@ -234,12 +235,21 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
   const results: PageScanResult[] = [];
   const resolvedLang = options.lang ?? options.analyzerOptions?.lang;
   for (const snapshot of snapshots) {
-    const result = await analyzeCaptureSnapshot(snapshot, {
+    const occlusionCount = snapshot.opticalOcclusions?.length ?? 0;
+    const opticalOcclusionOverflow =
+      occlusionCount > MAX_OPTICAL_OCCLUSIONS
+        ? { count: occlusionCount, limit: MAX_OPTICAL_OCCLUSIONS }
+        : undefined;
+    const snapshotForAnalysis: CaptureSnapshot = opticalOcclusionOverflow
+      ? { ...snapshot, opticalOcclusions: undefined }
+      : snapshot;
+    const result = await analyzeCaptureSnapshot(snapshotForAnalysis, {
       analyzerOptions: options.analyzerOptions,
       spacingOptions: options.spacingOptions,
       lang: resolvedLang,
       checkPillOptical: options.checkPillOptical ?? true,
       pillOpticalOptions: options.pillOpticalOptions,
+      opticalOcclusionOverflow,
       outDir,
       captureScreenshots: options.captureScreenshots ?? 'on-finding',
       captureCrops: options.captureCrops ?? true,
