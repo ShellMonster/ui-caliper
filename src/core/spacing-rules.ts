@@ -333,6 +333,19 @@ export function analyzeSpacingAndGeometry(
     siblingShards.set(shardKey, list);
   }
 
+  // Only structural list paths expose both the group and the item ordinal.
+  // Opaque selectors (IDs, labels, etc.) retain the geometric fallback.
+  const listItemPath =
+    /^((?:[a-z][\w-]* > )?(?:ul|ol)(?::nth-of-type\(\d+\))?) > li:nth-of-type\((\d+)\) > [a-z][\w-]*$/;
+  const breaksNavRun = (a: VisualAtom, b: VisualAtom): boolean => {
+    if (platform !== 'web' || a.kind !== 'control' || !a.inNavContainer || !b.inNavContainer) return false;
+    const first = listItemPath.exec(a.selector);
+    const second = listItemPath.exec(b.selector);
+    if (!first || !second) return false;
+    // A skipped ordinal leaves adjacency unverified. Accept reversed visual order.
+    return first[1] !== second[1] || Math.abs(Number(first[2]) - Number(second[2])) > 1;
+  };
+
   const analyzeGapRuns = (
     items: VisualAtom[],
     orientation: 'horizontal' | 'vertical',
@@ -377,7 +390,8 @@ export function analyzeSpacingAndGeometry(
       // W3.3: Split horizontal sibling-gap runs across distinct <td> table cells
       const isTableCellBoundary =
         orientation === 'horizontal' && prev.tableCellId !== cur.tableCellId;
-      if (isControlFamilyChange || isTableCellBoundary) {
+      const isNavBoundary = orientation === 'horizontal' && breaksNavRun(prev, cur);
+      if (isControlFamilyChange || isTableCellBoundary || isNavBoundary) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
         prev = cur;
@@ -1030,6 +1044,39 @@ export function analyzeSpacingAndGeometry(
     for (const a of pool) {
       if (a.rect.left < leftMost.rect.left) leftMost = a;
       if (a.rect.right > rightMost.rect.right) rightMost = a;
+    }
+    // Independent regions can still describe one layout via wide containers,
+    // a shared parent, a common visual row or recurring outer edges.
+    const edgeRepeats = (atom: VisualAtom, edge: 'left' | 'right') =>
+      pool.some(a => a.regionId !== atom.regionId && Math.abs(a.rect[edge] - atom.rect[edge]) <= 0.5);
+    const sharedLayout =
+      wideContainers.length > 0 ||
+      leftMost.regionId === rightMost.regionId ||
+      (leftMost.directParentId && leftMost.directParentId === rightMost.directParentId) ||
+      verticalOverlap(leftMost, rightMost) >= Math.min(leftMost.rect.height, rightMost.rect.height) * 0.5 ||
+      (edgeRepeats(leftMost, 'left') && edgeRepeats(rightMost, 'right'));
+    if (!sharedLayout) {
+      // A lone outlying action must not supply the opposite edge of the body.
+      // Measure the widest single region, retaining canonical order on ties.
+      const regions = new Map<string, { left: VisualAtom; right: VisualAtom }>();
+      for (const a of pool) {
+        const bounds = regions.get(a.regionId);
+        if (!bounds) {
+          regions.set(a.regionId, { left: a, right: a });
+          continue;
+        }
+        if (a.rect.left < bounds.left.rect.left) bounds.left = a;
+        if (a.rect.right > bounds.right.rect.right) bounds.right = a;
+      }
+      let widest = 0;
+      for (const { left, right } of regions.values()) {
+        const span = right.rect.right - left.rect.left;
+        if (span > widest) {
+          widest = span;
+          leftMost = left;
+          rightMost = right;
+        }
+      }
     }
     const contentSpan = rightMost.rect.right - leftMost.rect.left;
     const leftMargin = round2(Math.max(0, leftMost.rect.left));
