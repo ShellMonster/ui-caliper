@@ -700,7 +700,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       if (
         excludeOverlays &&
         el !== rootScope &&
-        (isMarkedOverlayShell || el.matches(OVERLAY_PRUNE_SELECTOR))
+        (isMarkedOverlayShell ||
+          (el.matches(OVERLAY_PRUNE_SELECTOR) && !el.hasAttribute('data-lrp-inline-list')))
       ) {
         const isOwnInFlowPopupList =
           !isMarkedOverlayShell &&

@@ -1035,27 +1035,16 @@ interface LocatedLayerSurface {
  */
 function discoverInitialVisibleOverlaysInBrowser(args: {
   readonly maxOverlays: number;
+  readonly recheck?: DiscoveredInitialOverlay;
 }): DiscoveredInitialOverlay[] {
   const round2 = (n: number) => Math.round(n * 100) / 100;
-  const toBox = (r: DOMRect): BoxRect => ({
-    left: round2(r.left),
-    top: round2(r.top),
-    right: round2(r.right),
-    bottom: round2(r.bottom),
-    width: round2(r.width),
-    height: round2(r.height),
-    midX: round2(r.left + r.width / 2),
-    midY: round2(r.top + r.height / 2),
-  });
-
-  document.querySelectorAll('[data-lrp-initial-overlay-idx]').forEach((el) => {
-    el.removeAttribute('data-lrp-initial-overlay-idx');
-  });
 
   const OVERLAY_SEL =
     '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], [role="listbox"], [role="menu"]';
 
-  const visible = Array.from(document.querySelectorAll<HTMLElement>(OVERLAY_SEL))
+  const visible = Array.from(
+    document.querySelectorAll<HTMLElement>(args.recheck?.selector ?? OVERLAY_SEL),
+  )
     .filter((el) => {
       if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
       if (el.closest('[hidden], [aria-hidden="true"], [data-layout-ignore]')) return false;
@@ -1090,6 +1079,8 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  const intersectsViewport = (left: number, top: number, right: number, bottom: number): boolean =>
+    Math.min(right, vw) > Math.max(left, 0) && Math.min(bottom, vh) > Math.max(top, 0);
   const isTransparentBg = (bg: string): boolean => {
     if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
     const m = bg.match(
@@ -1112,9 +1103,9 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
   const resolveClippedPopupSurface = (
     el: HTMLElement,
     kind: LayerKind,
-  ): { surfaceEl: HTMLElement; rect: BoxRect } => {
+  ): { surfaceEl: HTMLElement; rect: BoxRect } | null => {
     let surfaceEl = el;
-    if (kind === 'dropdown' || kind === 'menu' || kind === 'popover') {
+    if (!args.recheck && (kind === 'dropdown' || kind === 'menu' || kind === 'popover')) {
       const STOP_TAGS = new Set([
         'BODY',
         'HTML',
@@ -1185,6 +1176,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     let clipAnc = surfaceEl.parentElement;
     while (clipAnc && clipAnc !== document.body && clipAnc !== document.documentElement) {
       const cs = window.getComputedStyle(clipAnc);
+      if (Number.parseFloat(cs.opacity) < 0.05) return null;
       const clipsX = /(auto|scroll|hidden|clip)/.test(cs.overflowX);
       const clipsY = /(auto|scroll|hidden|clip)/.test(cs.overflowY);
       if (clipsX || clipsY) {
@@ -1202,7 +1194,9 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       }
       clipAnc = clipAnc.parentElement;
     }
-    if (visR - visL >= 4 && visB - visT >= 4) {
+    // Test viewport intersection without clamping the measurement: the overhanging
+    // edges are exactly what the core viewport-overflow rule needs.
+    if (intersectsViewport(visL, visT, visR, visB)) {
       const w = visR - visL;
       const h = visB - visT;
       return {
@@ -1219,7 +1213,45 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
         },
       };
     }
-    return { surfaceEl, rect: toBox(baseR) };
+    return null;
+  };
+  if (args.recheck) {
+    const current = visible[0] && resolveClippedPopupSurface(visible[0], args.recheck.kind);
+    return current ? [{ ...args.recheck, surfaceRect: current.rect }] : [];
+  }
+
+  // An ARIA role alone doesn't distinguish a popup from a permanent list.
+  const expandedIds = new Set<string>();
+  for (const trigger of document.querySelectorAll('[aria-expanded="true"][aria-controls]')) {
+    for (const id of trigger.getAttribute('aria-controls')!.split(/\s+/)) {
+      if (id) expandedIds.add(id);
+    }
+  }
+  const popupContext = [
+    '[popover]:popover-open', '[data-state="open"]', '[data-popup-open="true"]',
+    '[data-floating-popup="true"]', '[data-radix-popper-content-wrapper]',
+    '[role="dialog"]', '[role="alertdialog"]', '[data-drawer-stack-layer="true"]',
+  ].join(', ');
+  const isPopupList = (el: HTMLElement): boolean => {
+    // Look through nearby portal wrappers, stopping before a fixed page landmark
+    // can promote its whole navigation tree.
+    let node: HTMLElement | null = el;
+    for (let depth = 0; node && node !== document.body && depth <= 4; depth++) {
+      if (expandedIds.has(node.id) || node.matches(popupContext)) return true;
+      if (node.matches('nav, aside, main, header, footer, [role="navigation"], [role="complementary"]')) break;
+      const pos = window.getComputedStyle(node).position;
+      if (pos === 'fixed' || pos === 'absolute') return true;
+      node = node.parentElement;
+    }
+    // Preserve independent padding checks for standalone command groups in an
+    // in-flow aside. Fixed sidebars and navigation links stay in the page.
+    const parent = el.parentElement;
+    return Boolean(
+      parent?.matches('aside, [role="complementary"]') &&
+      window.getComputedStyle(parent).position === 'static' &&
+      el.querySelector(':scope > [role="menuitem"]') &&
+      !el.querySelector('a[href], [aria-current], [role="link"]'),
+    );
   };
   const hasVisibleFullViewportBackdrop = (el: HTMLElement): boolean => {
     const isTranslucentBg = (bg: string): boolean => {
@@ -1246,10 +1278,11 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
   };
 
   document
-    .querySelectorAll('[data-lrp-initial-overlay-idx], [data-lrp-overlay-shell]')
+    .querySelectorAll('[data-lrp-initial-overlay-idx], [data-lrp-overlay-shell], [data-lrp-inline-list]')
     .forEach((node) => {
       node.removeAttribute('data-lrp-initial-overlay-idx');
       node.removeAttribute('data-lrp-overlay-shell');
+      node.removeAttribute('data-lrp-inline-list');
     });
 
   const out: DiscoveredInitialOverlay[] = [];
@@ -1258,8 +1291,15 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
   for (let i = 0; i < visible.length; i++) {
     const el = visible[i];
     const kind = inferKind(el);
+    if ((kind === 'menu' || kind === 'dropdown') && !isPopupList(el)) {
+      const r = el.getBoundingClientRect();
+      if (intersectsViewport(r.left, r.top, r.right, r.bottom)) {
+        el.setAttribute('data-lrp-inline-list', '1');
+      }
+      continue;
+    }
     const resolvedSurf = resolveClippedPopupSurface(el, kind);
-    if (seenSurfaceEls.has(resolvedSurf.surfaceEl)) continue;
+    if (!resolvedSurf || seenSurfaceEls.has(resolvedSurf.surfaceEl)) continue;
     seenSurfaceEls.add(resolvedSurf.surfaceEl);
     // Mark every resolved initial overlay shell (even non-role outer wrappers) so base-layer and
     // parent-layer extraction with `excludeOverlays: true` strictly prunes it for disjoint layers.
@@ -2560,6 +2600,7 @@ function cleanupLayerProbeAttributesInBrowser(args: {
       'data-lrp-visited',
       'data-lrp-initial-overlay-idx',
       'data-lrp-overlay-shell',
+      'data-lrp-inline-list',
       'data-lrp-preexisting-d0',
       'data-lrp-preexisting-d1',
       'data-lrp-preexisting-d2',
@@ -3104,9 +3145,15 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
 
             try {
               // 1. Scan any overlays that were ALREADY visible on initial page load as isolated layers
-              for (const ov of initialOverlays) {
+              for (const initial of initialOverlays) {
                 if (exploredLayers >= maxLayersPerPage) break;
                 try {
+                  // Earlier exploration may have scrolled, dismissed or moved this shell.
+                  const [ov] = await page.evaluate(discoverInitialVisibleOverlaysInBrowser, {
+                    maxOverlays: maxLayersPerPage,
+                    recheck: initial,
+                  });
+                  if (!ov) continue;
                   const layerId = `layer-${layerIndex}`;
                   const layerMeta: LayerMeta = {
                     id: layerId,
