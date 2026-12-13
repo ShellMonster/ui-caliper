@@ -666,6 +666,12 @@ function restoreWatermarkOverlaysInBrowser(args: { readonly shieldId: string }):
 
 let nextLayerPixelShieldSeq = 0;
 
+interface ScrimCandidate {
+  mask: Element;
+  pseudo?: string;
+  bounds?: DOMRect;
+}
+
 interface LayerPixelIsolationPlan {
   readonly knownSurfaceSelectors: readonly string[];
   readonly currentSurfaceSelector?: string;
@@ -732,33 +738,66 @@ async function isolateOtherOverlaySurfacesInBrowser(args: {
 
   // A shared portal can host surfaces on both sides of the same scrim. Compare
   // actual paint order at this frame's controls, including native top-layer content.
-  const masks = (window as Window & { __lrpScrims?: Set<Element> }).__lrpScrims;
-  if (masks?.size) {
-    if (masks.size > 32) return 'backdrop';
-    const remaining = Array.from(masks).filter(mask => {
+  const masks = (window as Window & { __lrpScrims?: ScrimCandidate[] }).__lrpScrims;
+  if (masks?.length) {
+    if (masks.length > 32) return 'backdrop';
+    const remaining = masks.filter(({ mask, pseudo }) => {
       if (!mask.isConnected) return false;
-      const style = getComputedStyle(mask);
+      const style = getComputedStyle(mask, pseudo);
       if (style.visibility === 'hidden' || style.opacity === '0') return false;
       const shell = mask.closest('[data-lrp-overlay-shell]');
       return !shell || !targets.has(shell);
-    }).map(mask => ({ mask, bounds: mask.getBoundingClientRect() }));
+    }).map(({ mask, pseudo, bounds }) => ({ mask, pseudo, bounds: bounds ?? mask.getBoundingClientRect() }));
     if (remaining.length && args.probes.length > 64) return 'backdrop';
-    for (const { selector, rect } of args.probes) {
-      const overlapping = remaining.filter(({ bounds: r }) =>
-        r.right > rect.left && r.left < rect.right && r.bottom > rect.top && r.top < rect.bottom);
-      if (!overlapping.length) continue;
-      const stack = document.elementsFromPoint(rect.midX, rect.midY);
-      // Missing hits (including pointer-events:none), partial coverage and
-      // ambiguous selectors cannot establish that the pixels are unobscured.
-      if (stack.length > 256) return 'backdrop';
-      const hits = stack.filter(node => node.matches(selector));
-      if (hits.length !== 1) return 'backdrop';
-      const controlIndex = stack.indexOf(hits[0]);
-      for (const { mask } of overlapping) {
-        if (mask.contains(hits[0])) continue;
-        // A missing mask has index -1 and also fails closed.
-        if (stack.indexOf(mask) < controlIndex) return 'backdrop';
+    // Chromium reports both a pseudo-box and its host as the same element.
+    // For the synchronous hit test, exclude a competing host box and enable
+    // click-through scrims. Restore normal hit testing before any screenshot.
+    const rules: string[] = [];
+    const paintedHosts = new Set(remaining.filter(item => !item.pseudo).map(item => item.mask));
+    for (const { mask, pseudo } of remaining) {
+      if (!pseudo) continue;
+      const path = buildStructuralPath(mask);
+      const box = mask.getBoundingClientRect();
+      const competingHost = !paintedHosts.has(mask) && getComputedStyle(mask).pointerEvents !== 'none' &&
+          args.probes.some(({ rect }) => rect.midX >= box.left && rect.midX < box.right &&
+            rect.midY >= box.top && rect.midY < box.bottom);
+      if (competingHost) {
+        rules.push(`${path} { pointer-events: none !important; }`,
+          `${path} > * { pointer-events: auto !important; }`);
       }
+      if (competingHost || getComputedStyle(mask, pseudo).pointerEvents === 'none') {
+        rules.push(`${path}${pseudo} { pointer-events: auto !important; }`);
+      }
+    }
+    const probeStyle = rules.length ? document.createElement('style') : null;
+    try {
+      if (probeStyle) {
+        probeStyle.textContent = rules.join('\n');
+        (document.head ?? document.documentElement).appendChild(probeStyle);
+        if (remaining.some(({ mask, pseudo }) => pseudo &&
+          getComputedStyle(mask, pseudo).pointerEvents === 'none')) return 'backdrop';
+      }
+      for (const { selector, rect } of args.probes) {
+        const overlapping = remaining.filter(({ bounds: r }) =>
+          r.right > rect.left && r.left < rect.right && r.bottom > rect.top && r.top < rect.bottom);
+        if (!overlapping.length) continue;
+        const stack = document.elementsFromPoint(rect.midX, rect.midY);
+        // Missing hits (including pointer-events:none), partial coverage and
+        // ambiguous selectors cannot establish that the pixels are unobscured.
+        if (stack.length > 256) return 'backdrop';
+        const hits = stack.filter(node => node.matches(selector));
+        if (hits.length !== 1) return 'backdrop';
+        const controlIndex = stack.indexOf(hits[0]);
+        for (const { mask, pseudo } of overlapping) {
+          // Chromium returns the originating element at the pseudo-box's paint
+          // position, even for display:contents or a descendant control.
+          if (!pseudo && mask.contains(hits[0])) continue;
+          // A missing mask has index -1 and also fails closed.
+          if (stack.indexOf(mask) < controlIndex) return 'backdrop';
+        }
+      }
+    } finally {
+      probeStyle?.remove();
     }
   }
 
@@ -1338,38 +1377,51 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       !el.querySelector('a[href], [aria-current], [role="link"]'),
     );
   };
+  const paintsBackground = (style: CSSStyleDeclaration): boolean => {
+    if (!isTransparentBg(style.backgroundColor)) return true;
+    const image = style.backgroundImage;
+    if (/^none(?:,\s*none)*$/.test(image)) return false;
+    // Chromium serializes transparent RGB gradient stops as rgba(..., 0).
+    // Keep unknown image syntax conservative, including URLs and mixed layers.
+    const normalized = image.replace(/rgba\([^)]+\)/g, color => isTransparentBg(color) ? '_' : color);
+    return !/^(?:repeating-)?(?:linear|radial|conic)-gradient\([_\s,\d.%+-]+\)$/.test(normalized);
+  };
   // Pseudo-elements have no DOMRect. Only infer coverage from a generated,
   // untransformed fixed box with resolved pixel dimensions and offsets.
-  const hasPseudoBackdrop = (host: Element): boolean => {
+  const scrims: ScrimCandidate[] = [];
+  (window as Window & { __lrpScrims?: ScrimCandidate[] }).__lrpScrims = scrims;
+  const checkedPseudoHosts = new WeakSet<Element>();
+  const collectPseudoBackdrops = (host: Element): void => {
+    if (checkedPseudoHosts.has(host) || scrims.length > 32) return;
+    checkedPseudoHosts.add(host);
     for (const pseudo of ['::before', '::after']) {
       const s = getComputedStyle(host, pseudo);
       if (s.content === 'none' || s.content === 'normal' || s.display === 'none' ||
           s.position !== 'fixed' || s.visibility !== 'visible' || s.opacity === '0' ||
           s.transform !== 'none' || s.translate !== 'none' || s.scale !== 'none' ||
-          (isTransparentBg(s.backgroundColor) && /^none(?:,\s*none)*$/.test(s.backgroundImage))) continue;
+          !paintsBackground(s)) continue;
       const px = (value: string) => value.endsWith('px') ? Number.parseFloat(value) : NaN;
       const x = px(s.left) + px(s.marginLeft);
       const y = px(s.top) + px(s.marginTop);
-      if (Math.min(x + px(s.width), vw) - Math.max(x, 0) >= vw * 0.85 &&
-          Math.min(y + px(s.height), vh) - Math.max(y, 0) >= vh * 0.85 &&
-          host.checkVisibility({ opacityProperty: true })) return true;
+      const bounds = new DOMRect(x, y, px(s.width), px(s.height));
+      if (Math.min(bounds.right, vw) - Math.max(x, 0) >= vw * 0.85 &&
+          Math.min(bounds.bottom, vh) - Math.max(y, 0) >= vh * 0.85 &&
+          (getComputedStyle(host).display === 'contents' || host.checkVisibility({ opacityProperty: true }))) {
+        scrims.push({ mask: host, pseudo, bounds });
+      }
     }
-    return false;
   };
   const isBackdrop = (node: Element): boolean => {
-    if (hasPseudoBackdrop(node)) return true;
     const style = getComputedStyle(node);
     if ((style.position !== 'fixed' && style.position !== 'absolute') ||
         style.visibility !== 'visible' || style.opacity === '0' ||
         // Gradients and other image layers paint independently of background-color.
-        (isTransparentBg(style.backgroundColor) && /^none(?:,\s*none)*$/.test(style.backgroundImage))) return false;
+        !paintsBackground(style)) return false;
     const r = node.getBoundingClientRect();
     return Math.min(r.right, vw) - Math.max(r.left, 0) >= vw * 0.85 &&
       Math.min(r.bottom, vh) - Math.max(r.top, 0) >= vh * 0.85;
   };
   // Do not mutate candidates: a tiled watermark may watch its own attributes.
-  const scrims = new Set<Element>();
-  (window as Window & { __lrpScrims?: Set<Element> }).__lrpScrims = scrims;
   const checkedHosts = new WeakSet<Element>();
   const hasBackdrop = (surface: HTMLElement): boolean => {
     let parent = surface.parentElement;
@@ -1377,9 +1429,12 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       if (parent.childElementCount > 256) return true;
       if (!checkedHosts.has(parent)) {
         checkedHosts.add(parent);
+        collectPseudoBackdrops(parent);
         for (const child of parent.children) {
-          if (scrims.size > 32) break;
-          if (!child.matches(OVERLAY_SEL) && isBackdrop(child)) scrims.add(child);
+          if (scrims.length > 32) break;
+          if (child.matches(OVERLAY_SEL)) continue;
+          collectPseudoBackdrops(child);
+          if (isBackdrop(child)) scrims.push({ mask: child });
         }
       }
       if (parent === document.body || parent === document.documentElement) break;
@@ -2795,7 +2850,7 @@ function cleanupLayerProbeAttributesInBrowser(args: {
     document.querySelectorAll(`[${surfAttr}]`).forEach((el) => el.removeAttribute(surfAttr));
   }
   if (args.clearAll) {
-    delete (window as Window & { __lrpScrims?: Set<Element> }).__lrpScrims;
+    delete (window as Window & { __lrpScrims?: ScrimCandidate[] }).__lrpScrims;
     const attrs = [
       'data-lrp-trigger-uid',
       'data-lrp-visited',
