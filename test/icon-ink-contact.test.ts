@@ -1,4 +1,5 @@
-import { chromium, type Browser } from 'playwright';
+import type { Browser } from 'playwright';
+import { launchScanBrowser, scanUrls } from '../src/adapters/web/browser.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
 import { analyzePillOpticalAlignment, measurePillOpticalInImage } from '../src/core/pill-optical.js';
@@ -8,8 +9,7 @@ import type { VisualAtom } from '../src/core/types.js';
 
 let browser: Browser;
 beforeAll(async () => {
-  // These RGB mixtures require a common glyph coverage across all three channels.
-  browser = await chromium.launch({ args: ['--disable-lcd-text'] });
+  browser = await launchScanBrowser();
 });
 afterAll(async () => { await browser.close(); });
 
@@ -74,7 +74,7 @@ async function scan(controls: string[], css = '', dpr = 2, gaps: number[] = []) 
     const image = decodePng(before);
     const { measurements, findings } = analyzePillOpticalAlignment(buttons, image, dpr);
     const contacts = findings.filter(f => f.rule === 'icon-text-contact');
-    return { buttons, image, measurements, contacts, findings };
+    return { buttons, image, measurements, contacts, findings, html: await page.content() };
   } finally {
     await page.close();
   }
@@ -106,6 +106,29 @@ function reference(image: PixelImage, atom: Pick<VisualAtom, 'rect'>, trailing =
 }
 
 describe('icon and label contact', () => {
+  it('measures separated, touching and overlapping ink through default scanUrls capture', async () => {
+    // Extra padding exposes even the positive reading on an independent asymmetry finding.
+    const { html, buttons, image } = await scan(
+      [-3, -3.5, -6].map(dx => button(dx, square, 'Help', 'padding-right:24px')), '', 2, [0.5, 0, -2.5],
+    );
+    const truth = buttons.map(atom => reference(image, atom));
+    expect(truth.map(t => t.gap)).toEqual([0.5, 0, -2.5]);
+    expect(truth.map(t => t.overlap > 0)).toEqual([false, false, true]);
+
+    const { results: [result] } = await scanUrls({
+      urls: ['data:text/html;charset=utf-8,' + encodeURIComponent(html)],
+      viewports: [{ id: 'fixture', label: 'Fixture', width: 640, height: 480 }],
+    });
+    expect(result.error).toBeUndefined();
+    const findings = result.analysis.findings.filter(f => f.subject.rect.left < 144);
+    const readings = buttons.map(({ rect }) => findings.find(f =>
+      f.rule === 'pill-text-horizontal-asymmetry' && f.subject.rect.top === rect.top,
+    )?.opticalMetrics?.iconTextRowGap);
+    expect(readings).toEqual(truth.map(t => t.gap));
+    expect(findings.filter(f => f.rule === 'icon-text-contact').map(f => [f.subject.rect.top, f.deltaPx]))
+      .toEqual([[buttons[1].rect.top, 0], [buttons[2].rect.top, -2.5]]);
+  });
+
   it.each([false, true])('distinguishes positive gaps, contact and likely overlap (trailing=%s)', async trailing => {
     const control = (dx: number) => button(trailing ? -dx : dx, square, 'Help', trailing ? 'flex-direction:row-reverse' : '');
     const { buttons, image, measurements, contacts, findings } = await scan(

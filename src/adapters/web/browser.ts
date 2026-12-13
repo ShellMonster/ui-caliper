@@ -2740,6 +2740,11 @@ function cleanupLayerProbeAttributesInBrowser(args: {
   }
 }
 
+// Single-frame color separation assumes the same glyph coverage in every RGB channel.
+export function launchScanBrowser(checkPillOptical = true): Promise<Browser> {
+  return chromium.launch({ headless: true, args: checkPillOptical ? ['--disable-lcd-text'] : [] });
+}
+
 export async function scanUrls(options: ScanTargetOptions): Promise<{
   results: PageScanResult[];
   reportJsonPath?: string;
@@ -2797,7 +2802,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   let reportWriteErrors: readonly string[] | undefined;
 
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await launchScanBrowser(options.checkPillOptical);
     const context = await browser.newContext({
       viewport: { width: viewports[0].width, height: viewports[0].height },
       deviceScaleFactor: 2,
