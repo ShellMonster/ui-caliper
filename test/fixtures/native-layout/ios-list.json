@@ -1,0 +1,39 @@
+{
+  "value": {
+    "type": "XCUIElementTypeWindow",
+    "rect": { "x": 0, "y": 0, "width": 402, "height": 874 },
+    "children": [
+      {
+        "type": "XCUIElementTypeNavigationBar",
+        "rect": { "x": 0, "y": 62, "width": 402, "height": 54 },
+        "children": [
+          { "type": "XCUIElementTypeButton", "name": "back", "rect": { "x": 16, "y": 62, "width": 44, "height": 44 } }
+        ]
+      },
+      {
+        "type": "XCUIElementTypeCollectionView",
+        "rect": { "x": 0, "y": 0, "width": 402, "height": 874 },
+        "children": [
+          { "type": "Cell", "rect": { "x": 16, "y": 560.3333, "width": 370, "height": 52.3333 }, "children": [
+            { "type": "Button", "name": "a", "rect": { "x": 16, "y": 560.3333, "width": 370, "height": 52.3333 } }
+          ] },
+          { "type": "Cell", "rect": { "x": 16, "y": 612.6667, "width": 370, "height": 52.3333 }, "children": [
+            { "type": "Button", "name": "b", "rect": { "x": 16, "y": 612.6667, "width": 370, "height": 52.3333 } }
+          ] },
+          { "type": "Cell", "rect": { "x": 16, "y": 665, "width": 370, "height": 52.3333 }, "children": [
+            { "type": "Button", "name": "c", "rect": { "x": 16, "y": 665, "width": 370, "height": 52.3333 } }
+          ] },
+          { "type": "Cell", "rect": { "x": 16, "y": 717.3333, "width": 370, "height": 52.3333 }, "children": [
+            { "type": "Button", "name": "d", "rect": { "x": 16, "y": 717.3333, "width": 370, "height": 52.3333 } }
+          ] },
+          { "type": "Cell", "rect": { "x": 16, "y": 769.6667, "width": 370, "height": 52.3333 }, "children": [
+            { "type": "Button", "name": "e", "rect": { "x": 16, "y": 769.6667, "width": 370, "height": 52.3333 } }
+          ] },
+          { "type": "Cell", "rect": { "x": 16, "y": 822, "width": 370, "height": 52.3333 }, "children": [
+            { "type": "Button", "name": "f", "rect": { "x": 16, "y": 822, "width": 370, "height": 52.3333 } }
+          ] }
+        ]
+      }
+    ]
+  }
+}

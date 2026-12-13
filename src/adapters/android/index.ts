@@ -283,7 +283,8 @@ function isSystemNoiseNode(attrs: Record<string, string>): boolean {
     resId.includes('statusbarbackground') ||
     resId.includes('navigationbarbackground') ||
     resId.includes('status_bar') ||
-    resId.includes('navigation_bar')
+    resId.includes('navigation_bar_background') ||
+    resId.startsWith('android:id/navigation_bar')
   ) {
     return true;
   }
@@ -375,6 +376,34 @@ function detectAndroidOverlayKind(
     return { kind: 'dialog', label: text || 'AlertDialog' };
   }
   return null;
+}
+
+// A foreground hint may be a plain FrameLayout listed before the application.
+// Prefer an enclosing origin-aligned window over an inset root, never the
+// largest right/bottom coordinate (a popup may extend past the display).
+function findMainAndroidRoot(roots: readonly AndroidXmlNode[]): AndroidXmlNode | undefined {
+  let first: AndroidXmlNode | undefined;
+  let firstBounds: ReturnType<typeof parseBounds> = null;
+  for (const root of roots) {
+    if (
+      root.attrs['visible-to-user'] === 'false' ||
+      isSystemNoiseNode(root.attrs) ||
+      detectAndroidOverlayKind(root)
+    ) continue;
+    const bounds = parseBounds(root.attrs.bounds);
+    if (!bounds) continue;
+    if (!firstBounds) {
+      first = root;
+      firstBounds = bounds;
+    }
+    if (
+      bounds.left === 0 && bounds.top === 0 &&
+      bounds.right >= firstBounds.right && bounds.bottom >= firstBounds.bottom
+    ) {
+      return root;
+    }
+  }
+  return first;
 }
 
 function inferWindowOverlayKind(
@@ -510,6 +539,7 @@ function extractAndroidSubtreeAtoms(
     let kind: AtomKind | null = null;
     let subKind: VisualAtom['subKind'];
     let isPillCandidate = false;
+    let hasDistinctSurface: boolean | undefined;
     let resolvedText = text || contentDesc;
 
     const isCardNode =
@@ -544,7 +574,12 @@ function extractAndroidSubtreeAtoms(
       kind = 'control';
       subKind = 'pill';
       isPillCandidate = true;
-    } else if (isButtonNode && rect.height >= 18 && rect.height <= 68 && rect.width >= 24) {
+    } else if (
+      isButtonNode &&
+      rect.height >= 18 &&
+      rect.width >= 24 &&
+      (rect.height <= 68 || (clickable && rect.width === rect.height && rect.height <= 80))
+    ) {
       kind = 'control';
       subKind = 'button';
       if (!resolvedText && node.children.length > 0) {
@@ -575,9 +610,10 @@ function extractAndroidSubtreeAtoms(
       subKind = 'button';
       isPillCandidate = rect.height <= 56;
     } else if (
-      clickable &&
+      // Selected navigation destinations may remain focusable but lose clickability.
+      (clickable || (isNavNode && attrs.selected === 'true' && attrs.focusable === 'true')) &&
       rect.height >= 18 &&
-      rect.height <= 60 &&
+      rect.height <= (isNavNode ? 64 : 60) &&
       rect.width >= 28 &&
       rect.width <= vw * 0.94
     ) {
@@ -591,6 +627,18 @@ function extractAndroidSubtreeAtoms(
           kind = 'control';
           subKind = rect.height <= 40 ? 'pill' : 'button';
           isPillCandidate = rect.height <= 56;
+          // Adjacent navigation hit frames can abut while their content is inset.
+          // Keep the full touch rect for overlap, spacing and safe-area checks.
+          if (isNavNode && cls === 'FrameLayout' && node.children.length === 1) {
+            const inner = parseBounds(node.children[0].attrs.bounds);
+            if (
+              inner && inner.top >= rawBounds.top && inner.bottom <= rawBounds.bottom &&
+              inner.left - rawBounds.left >= 2 * density &&
+              rawBounds.right - inner.right >= 2 * density
+            ) {
+              hasDistinctSurface = false;
+            }
+          }
         }
       }
     } else if (
@@ -641,6 +689,7 @@ function extractAndroidSubtreeAtoms(
         ancestorAtomIds: [...ancestorAtomIds],
         inCardHeader: isHeaderNode,
         inNavContainer: isNavNode || undefined,
+        hasDistinctSurface,
         isPillCandidate: isPillCandidate || undefined,
         rect,
       });
@@ -692,19 +741,10 @@ export function parseAndroidUiAutomatorXml(
   let screenW = optScreenW ?? 0;
   let screenH = optScreenH ?? 0;
   if (screenW <= 0 || screenH <= 0) {
-    const nonOverlayRoots = roots.filter(
-      (r) =>
-        r.attrs['visible-to-user'] !== 'false' &&
-        !isSystemNoiseNode(r.attrs) &&
-        !detectAndroidOverlayKind(r),
-    );
-    const viewportSources = nonOverlayRoots.length > 0 ? [nonOverlayRoots[0]] : roots.slice(0, 1);
-    for (const r of viewportSources) {
-      const b = parseBounds(r.attrs.bounds);
-      if (b) {
-        screenW = Math.max(screenW, b.right);
-        screenH = Math.max(screenH, b.bottom);
-      }
+    const b = parseBounds(findMainAndroidRoot(roots)?.attrs.bounds);
+    if (b) {
+      screenW ||= b.right;
+      screenH ||= b.bottom;
     }
   }
   if (screenW <= 0) screenW = Math.round(390 * density);
@@ -763,17 +803,14 @@ export function parseAndroidLayersFromXml(
 
   // Infer screen dimensions ONLY from the non-overlay main application window root
   // so overflowing PopupWindow / AlertDialog windows never stretch the viewport and hide overflow!
-  const mainRootIndex = roots.findIndex((r) => !detectAndroidOverlayKind(r));
+  const mainRoot = findMainAndroidRoot(roots);
   let screenW = optScreenW ?? 0;
   let screenH = optScreenH ?? 0;
   if (screenW <= 0 || screenH <= 0) {
-    const viewportRoot = mainRootIndex >= 0 ? roots[mainRootIndex] : roots[0];
-    if (viewportRoot) {
-      const b = parseBounds(viewportRoot.attrs.bounds);
-      if (b) {
-        screenW = Math.max(screenW, b.right);
-        screenH = Math.max(screenH, b.bottom);
-      }
+    const b = parseBounds(mainRoot?.attrs.bounds);
+    if (b) {
+      screenW ||= b.right;
+      screenH ||= b.bottom;
     }
   }
   if (screenW <= 0) screenW = Math.round(390 * density);
@@ -837,12 +874,12 @@ export function parseAndroidLayersFromXml(
   };
 
   if (roots.length > 0) {
-    const primaryIdx = mainRootIndex >= 0 ? mainRootIndex : 0;
-    baseRoots.push(roots[primaryIdx]);
-    collectEmbeddedOverlays(roots[primaryIdx], null);
-    for (let i = 0; i < roots.length; i++) {
-      if (i === primaryIdx) continue;
-      const r = roots[i];
+    if (mainRoot) {
+      baseRoots.push(mainRoot);
+      collectEmbeddedOverlays(mainRoot, null);
+    }
+    for (const r of roots) {
+      if (r === mainRoot) continue;
       const b = parseBounds(r.attrs.bounds);
       const info = inferWindowOverlayKind(r);
       overlayNodeSet.add(r);
@@ -1116,7 +1153,8 @@ export async function captureAndroidDeviceSnapshots(
     const overrideMatch = /Override density:\s*(\d+)/i.exec(densityOut);
     const physMatch = /Physical density:\s*(\d+)/i.exec(densityOut);
     const dpi = Number(overrideMatch?.[1] ?? physMatch?.[1] ?? 480);
-    density = round2(dpi / 160);
+    // Keep fractional scales (420 dpi = 2.625) exact until converting the edges.
+    density = dpi / 160;
   }
 
   let screenWidthPx: number | undefined;
