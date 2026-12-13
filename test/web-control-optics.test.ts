@@ -239,6 +239,34 @@ describe('Web button surfaces and rendered text', () => {
     expectSameButtons(await referenced('fill:currentColor', '', 'color="transparent"', true), icon);
   });
 
+  it.each([true, false])('uses the winning SVG declaration for label visibility (%s)', async visible => {
+    const control = await sprite(visible ? label('fill="white"') : circle);
+    const check = async (css: string, attrs = '', property = 'fill') => {
+      const hidden = property === 'fill' ? 'none' : 'transparent';
+      const result = await sprite(
+        `${visible ? '' : circle}<use href="#t" ${property}="${visible ? 'white' : hidden}"/>`,
+        `<style>${css}</style>${label(`id="t" class="label" ${attrs}`)}`,
+        `${property}="${visible ? hidden : 'white'}"`,
+      );
+      expectSameButtons(result, control);
+      const { measurements } = analyzePillOpticalAlignment(result.buttons, decodePng(result.screenshot), 2);
+      expect(measurements.map(m => m.metrics.contrastRatio)).toEqual(visible ? [3.98, 5.22] : []);
+    };
+    await check('text{fill:none}.label{fill:inherit}');
+    await check('.label{fill:inherit}text{fill:none}');
+    await check(`.label{fill:${visible ? 'none' : 'white'}}.label{fill:inherit}`);
+    await check('text{fill:white}.label{fill:currentColor}', 'fill="currentColor"', 'color');
+    await check('#t{fill:inherit}text.label{fill:none}');
+    await check('text.label{fill:inherit!important}.label{fill:none!important}', 'style="fill:white"');
+    await check('text{fill:inherit!important}#t{fill:none}', 'style="fill:white"');
+    await check('#t{fill:none!important}', 'style="fill:inherit!important"');
+    await check('#t{fill:none}', 'style="fill:inherit"');
+    // A fixed winner matching the definition must stay fixed even when use differs.
+    const fixed = visible ? 'white' : 'none';
+    expectSameButtons(await sprite(`${visible ? '' : circle}<use href="#t" fill="${visible ? 'none' : 'white'}"/>`,
+      `<style>.label{fill:${fixed}}text{fill:inherit}</style>${label('id="t" class="label"')}`, `fill="${fixed}"`), control);
+  });
+
   it('clips each referenced label independently of visible shapes and applies use offsets', async () => {
     const icon = await sprite(circle);
     const text = await sprite(label('fill="white"'));

@@ -666,14 +666,20 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   type SvgPaint = Pick<CSSStyleDeclaration,
     'color' | 'visibility' | 'opacity' | 'fill' | 'fillOpacity' | 'stroke' | 'strokeOpacity' | 'strokeWidth'>;
-  // Computed styles cannot distinguish an explicit color equal to the parent's
-  // from inheritance. Consult only a bounded sample of local rules in ambiguous
-  // cases. Let the browser match selectors and keep computed values on conflicts.
-  const svgRuleCache = new WeakMap<SVGElement, CSSStyleDeclaration[]>();
-  const svgRules = (el: SVGElement): CSSStyleDeclaration[] => {
+  // Only rank single compounds of type, ID, class and simple attributes. The
+  // length cap keeps each count below 256, so the three fields cannot overlap.
+  const svgSpecificity = (selector: string): number | null => {
+    if (selector.length > 256 || !/^(?:\*|[\w-]+)?(?:[.#][\w-]+|\[[\w-]+(?:="[\w-]*")?\])*$/.test(selector)) return null;
+    const ids = selector.match(/#/g)?.length ?? 0;
+    const classes = selector.match(/[.\[]/g)?.length ?? 0;
+    return (ids * 256 + classes) * 256 + Number(/^[\w-]/.test(selector));
+  };
+  type SvgRule = { style: CSSStyleDeclaration; specificity: number | null };
+  const svgRuleCache = new WeakMap<SVGElement, SvgRule[]>();
+  const svgRules = (el: SVGElement): SvgRule[] => {
     const cached = svgRuleCache.get(el);
     if (cached) return cached;
-    const matches: CSSStyleDeclaration[] = [];
+    const matches: SvgRule[] = [];
     svgRuleCache.set(el, matches);
     const root = el.getRootNode();
     if (!(root instanceof Document || root instanceof ShadowRoot)) return matches;
@@ -690,7 +696,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           const s = rule.style;
           if (!(s.color || s.fill || s.stroke || s.visibility || s.opacity ||
                 s.fillOpacity || s.strokeOpacity || s.strokeWidth)) continue;
-          if (el.matches(rule.selectorText)) matches.push(s);
+          const selector = rule.selectorText;
+          if (el.matches(selector)) matches.push({ style: s, specificity: svgSpecificity(selector) });
         }
       } catch {
         // Cross-origin rules and namespaced selectors may be inaccessible.
@@ -702,13 +709,25 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   const svgDeclaration = (el: SVGElement, key: keyof SvgPaint, attr: string): string => {
     const inline = el.style[key];
     if (el.style.getPropertyPriority(attr)) return inline;
-    const rules = svgRules(el).filter(rule => rule[key]);
-    const important = rules.filter(rule => rule.getPropertyPriority(attr));
+    const rules = svgRules(el).filter(rule => rule.style[key]);
+    const important = rules.filter(rule => rule.style.getPropertyPriority(attr));
     if (inline && !important.length) return inline;
     const candidates = important.length ? important : rules;
     if (!candidates.length) return el.getAttribute(attr) ?? '';
-    const first = candidates[0][key];
-    return candidates.every(rule => rule[key] === first) ? first : getStyle(el)[key];
+    // Computed values on the definition lose inherit/currentColor. Rules arrive
+    // in reverse source order, so keep the first match on a specificity tie.
+    const first = candidates[0].style[key];
+    if (candidates.every(rule => rule.style[key] === first)) return first;
+    let best = -1;
+    let value = first;
+    for (const { style, specificity } of candidates) {
+      if (specificity === null) return getStyle(el)[key];
+      if (specificity > best) {
+        best = specificity;
+        value = style[key];
+      }
+    }
+    return value;
   };
 
   const svgPaint = (el: SVGElement, style: CSSStyleDeclaration, inherited?: SvgPaint, inInstance = false): SvgPaint => {
