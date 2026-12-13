@@ -18,8 +18,8 @@ const button = (offset: number, shape = square, label = 'Select', style = '') =>
   `<button style="${style}"><svg width="20" height="20" aria-hidden="true">${shape}</svg>` +
   `<span style="left:${offset}px">${label}</span></button>`;
 
-async function scan(controls: string[], css = '') {
-  const page = await browser.newPage({ viewport: { width: 640, height: 480 }, deviceScaleFactor: 2, offline: true });
+async function scan(controls: string[], css = '', dpr = 2) {
+  const page = await browser.newPage({ viewport: { width: 640, height: 480 }, deviceScaleFactor: dpr, offline: true });
   try {
     // Serve an opaque cross-origin stylesheet entirely in memory.
     await page.route('https://styles.invalid/buttons.css', route =>
@@ -47,7 +47,7 @@ async function scan(controls: string[], css = '') {
     const buttons = atoms.filter(a => a.tag === 'button' && a.rect.left < 144);
     expect(buttons).toHaveLength(controls.length);
     const image = decodePng(before);
-    const { measurements, findings } = analyzePillOpticalAlignment(buttons, image, 2);
+    const { measurements, findings } = analyzePillOpticalAlignment(buttons, image, dpr);
     const contacts = findings.filter(f => f.rule === 'icon-text-contact');
     return { buttons, image, measurements, contacts, findings };
   } finally {
@@ -57,16 +57,16 @@ async function scan(controls: string[], css = '') {
 
 // Three static copies share the original's subpixel origin. Compare each layer
 // against the empty control independently of the analyzer's hints and colors.
-function reference(image: PixelImage, atom: VisualAtom, trailing = false) {
+function reference(image: PixelImage, atom: VisualAtom, trailing = false, dpr = 2) {
   const r = atom.rect;
   let gap = Infinity;
   let overlap = 0;
-  for (let y = Math.round(r.top * 2); y < Math.round(r.bottom * 2); y++) {
+  for (let y = Math.round(r.top * dpr); y < Math.round(r.bottom * dpr); y++) {
     let end = -Infinity;
     let first = Infinity;
-    for (let x = Math.round(r.left * 2); x < Math.round(r.right * 2); x++) {
+    for (let x = Math.round(r.left * dpr); x < Math.round(r.right * dpr); x++) {
       const i = (y * image.width + x) * 4;
-      const stride = 144 * 2 * 4;
+      const stride = 144 * dpr * 4;
       const painted = (column: number) => [0, 1, 2].some(c =>
         Math.abs(image.data[i + column * stride + c] - image.data[i + 3 * stride + c]) >= 64);
       const icon = painted(1);
@@ -77,7 +77,7 @@ function reference(image: PixelImage, atom: VisualAtom, trailing = false) {
     }
     gap = Math.min(gap, first - end);
   }
-  return { gap: gap / 2, overlap };
+  return { gap: gap / dpr, overlap };
 }
 
 describe('icon and label contact', () => {
@@ -158,6 +158,35 @@ describe('icon and label contact', () => {
     expect(contacts.map(f => [f.subject.id, f.deltaPx])).toEqual([
       [buttons[1].id, 0], [buttons[2].id, 0], [buttons[3].id, -2.5], [buttons[4].id, -2.5],
     ]);
+  });
+
+  it('does not extend the tips of a concave outline across its recess', async () => {
+    const notch = '<path d="M2 2 H18 V4 H12 V16 H18 V18 H2Z" fill="none" stroke="#0073e6" stroke-width="1"/>';
+    const { buttons, image, contacts } = await scan([button(-9, notch)]);
+    expect(reference(image, buttons[0])).toEqual({ gap: -0.5, overlap: 3 });
+    expect(contacts.map(f => f.deltaPx)).toEqual([0]);
+  });
+
+  it('distinguishes weak fringes from a stroke reappearing inside a glyph at DPR 1', async () => {
+    const { buttons, image, contacts, measurements } = await scan([
+      ...['#777', '#606060', '#1a1e23'].map(color => button(-3, outlineOnly, 'Help', 'color:' + color)),
+      button(-6, outlineOnly),
+    ], '', 1);
+    expect(buttons.map(a => reference(image, a, false, 1))).toEqual([
+      { gap: 1, overlap: 0 }, { gap: 1, overlap: 0 }, { gap: 0, overlap: 0 }, { gap: -3, overlap: 9 },
+    ]);
+    expect(measurements.map(m => m.metrics.iconTextRowGap)).toEqual([1, 1, 0, 0]);
+    expect(contacts.map(f => f.subject.id)).toEqual(buttons.slice(2).map(a => a.id));
+  });
+
+  it('separates the two antialiased contributions at fractional DPR', async () => {
+    const { buttons, image, contacts } = await scan([
+      button(3, square, 'Buy', 'flex-direction:row-reverse'),
+      button(-3.5, outlineOnly, 'Help'),
+    ], '', 1.5);
+    expect(reference(image, buttons[0], true, 1.5)).toEqual({ gap: 1 / 1.5, overlap: 0 });
+    expect(reference(image, buttons[1], false, 1.5).overlap).toBeGreaterThan(0);
+    expect(contacts.map(f => f.subject.id)).toEqual([buttons[1].id]);
   });
 
   it('reports only contact when independent layers overlap by one physical pixel', async () => {
