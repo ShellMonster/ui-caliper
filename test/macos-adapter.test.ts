@@ -1076,4 +1076,71 @@ describe('macOS capture helper client — subprocess boundary', () => {
       expect(validDegraded.snapshot.macos.screenshot.status).toBe('permission_denied');
     }
   });
+
+  it('parses and surfaces structured Swift cancelled error responses instead of invalid_payload', async () => {
+    const cancelledPayload = JSON.stringify({
+      schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,
+      platform: 'macos',
+      unit: 'pt',
+      capturedAt: '2026-12-14T00:00:00Z',
+      status: 'error',
+      request: {
+        pid: 8888,
+        bundleId: null,
+        windowId: null,
+        windowTitle: null,
+        geometryOnly: true,
+        screenshotOutPath: null,
+        maxDepth: 24,
+        maxNodes: 2000,
+        timeoutMs: 10000,
+        redactInputValues: true,
+      },
+      permissions: { accessibility: true, screenRecording: false },
+      displays: [],
+      window: null,
+      screenshot: {
+        status: 'not_attempted',
+        filePath: null,
+        pixelSize: null,
+        scaleFactor: null,
+        failureReason: null,
+      },
+      tree: null,
+      warnings: [{ code: 'caller_cancelled', message: 'Task cancelled prior to commit' }],
+      error: {
+        code: 'cancelled',
+        message: 'Capture cancelled by caller before atomic commit',
+        details: { stage: 'commit' },
+      },
+    });
+
+    const parsed = parseMacOSCaptureResponse(cancelledPayload);
+    expect(parsed.status).toBe('error');
+    expect(parsed.error?.code).toBe('cancelled');
+    expect(parsed.error?.details).toEqual({ stage: 'commit' });
+
+    const adapted = adaptMacOSCaptureResponse(cancelledPayload);
+    expect(adapted.ok).toBe(false);
+    if (!adapted.ok) {
+      expect(adapted.error.code).toBe('cancelled');
+      expect(adapted.error.code).not.toBe('invalid_payload');
+      expect(adapted.error.details).toEqual({ stage: 'commit' });
+      expect(adapted.warnings).toHaveLength(1);
+    }
+
+    const live = await captureMacOSWindow({
+      pid: 8888,
+      geometryOnly: true,
+      _execFile: async () => ({ stdout: cancelledPayload, stderr: '', exitCode: 5 }),
+    });
+    expect(live.ok).toBe(false);
+    if (!live.ok) {
+      expect(live.error.code).toBe('cancelled');
+      expect(live.error.code).not.toBe('invalid_payload');
+      expect(live.error.details).toEqual({ stage: 'commit' });
+      expect(live.permissions).toEqual({ accessibility: true, screenRecording: false });
+      expect(live.warnings).toHaveLength(1);
+    }
+  });
 });

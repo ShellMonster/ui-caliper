@@ -56,6 +56,7 @@ export type MacOSCaptureErrorCode =
   | 'pid_window_mismatch'
   | 'ax_traversal_failed'
   | 'timeout'
+  | 'cancelled'
   | 'internal_error';
 
 export type MacOSAXRoleCategory =

@@ -773,7 +773,9 @@ process.stdout.write(JSON.stringify(fixture));
         expect(callsAfterValid[idx]).not.toContain('--geometry-only');
       }
 
-      // 4. Malformed values, conflicting repeated flags, and unexpected positionals must fail without invoking helper
+      // 4. Malformed values, missing flag values (never swallowing subsequent flags), conflicting repeated flags,
+      // and unexpected positionals must fail without invoking helper or creating any report directory
+      const untouchedOutDir = join(dir, 'must-not-be-created');
       const rejectedCases: ReadonlyArray<{ readonly args: readonly string[]; readonly pattern: RegExp }> = [
         { args: ['macos', '--pid', '8888', '--include-screenshot', 'maybe'], pattern: /--include-screenshot must be true or false/ },
         { args: ['macos', '--pid', '8888', '--include-screenshot=1'], pattern: /--include-screenshot must be true or false/ },
@@ -787,15 +789,59 @@ process.stdout.write(JSON.stringify(fixture));
           pattern: /Conflicting --include-screenshot/,
         },
         {
-          args: ['macos', '--pid', '8888', '--include-screenshot', '--no-include-screenshot'],
+          args: ['macos', '--pid', '8888', '--include-screenshot', '--no-include-screenshot', '--out', untouchedOutDir],
           pattern: /Conflicting --include-screenshot/,
         },
         {
-          args: ['macos', '--pid', '8888', '--include-screenshot=true', '--include-screenshot=false'],
+          args: ['macos', '--pid', '8888', '--include-screenshot=true', '--include-screenshot=false', '--out', untouchedOutDir],
           pattern: /Conflicting --include-screenshot/,
         },
         {
-          args: ['macos', '--pid', '8888', 'unexpected-extra'],
+          args: ['macos', '--pid', '8888', '--include-screenshot=true', '--out', '--no-include-screenshot', '--json'],
+          pattern: /Missing value for --out/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--include-screenshot=true', '--window-title', '--no-include-screenshot', '--out', untouchedOutDir, '--json'],
+          pattern: /Missing value for --window-title/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--out'],
+          pattern: /Missing value for --out/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--window-title'],
+          pattern: /Missing value for --window-title/,
+        },
+        {
+          args: ['macos', '--pid', '--json'],
+          pattern: /Missing value for --pid/,
+        },
+        {
+          args: ['macos', '--bundle-id', '--no-include-screenshot', '--out', untouchedOutDir],
+          pattern: /Missing value for --bundle-id/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--max-depth', '--json'],
+          pattern: /Missing value for --max-depth/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--max-nodes', '--json'],
+          pattern: /Missing value for --max-nodes/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--timeout', '--json'],
+          pattern: /Missing value for --timeout/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--lang', '--json'],
+          pattern: /Missing value for --lang/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--geometry-mode', '--json'],
+          pattern: /Missing value for --geometry-mode/,
+        },
+        {
+          args: ['macos', '--pid', '8888', 'unexpected-extra', '--out', untouchedOutDir],
           pattern: /unexpected positional/,
         },
       ];
@@ -806,8 +852,191 @@ process.stdout.write(JSON.stringify(fixture));
         expect(res.stderr).toMatch(testCase.pattern);
       }
 
-      // Helper call count must remain unchanged (0 new invocations for any invalid/conflicting case)
+      // Helper call count must remain unchanged (0 new invocations) and no report dir created
       expect(await readCalls()).toHaveLength(6);
+      expect(existsSync(untouchedOutDir)).toBe(false);
+      expect(existsSync(resolve('--no-include-screenshot'))).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('maps structured Swift cancelled errors across SDK, CLI (text/JSON), and stdio MCP without treating them as invalid_payload', async () => {
+    const cancelledError = new MacOSCaptureAdapterError(
+      'cancelled',
+      'Capture cancelled by caller before atomic commit',
+      { details: { stage: 'commit' } },
+    );
+    expect(formatMacOSCaptureErrorGuidance(cancelledError, 'en')).toContain('cancelled');
+    expect(formatMacOSCaptureErrorGuidance(cancelledError, 'zh')).toContain('取消');
+
+    mockCaptureMacOSWindow.mockResolvedValueOnce({
+      ok: false,
+      error: cancelledError,
+      warnings: [{ code: 'caller_cancelled', message: 'Task cancelled' }],
+    });
+    await expect(scanMacOSWindow({ pid: 8888, lang: 'en' })).rejects.toMatchObject({
+      code: 'cancelled',
+      message: 'Capture cancelled by caller before atomic commit',
+      details: { stage: 'commit' },
+    });
+
+    const dir = await mkdtemp(join(tmpdir(), 'ui-caliper-macos-cancelled-'));
+    try {
+      const binDir = join(dir, 'bin');
+      const helperPath = join(binDir, 'ui-caliper-macos-capture');
+      const outDir = join(dir, 'never-created-out');
+      const cancelledPayload = {
+        schemaVersion: '1.0.0',
+        platform: 'macos',
+        unit: 'pt',
+        capturedAt: '2026-12-14T00:00:00Z',
+        status: 'error',
+        request: {
+          pid: 8888,
+          bundleId: null,
+          windowId: null,
+          windowTitle: null,
+          geometryOnly: true,
+          screenshotOutPath: null,
+          maxDepth: 24,
+          maxNodes: 2000,
+          timeoutMs: 10000,
+          redactInputValues: true,
+        },
+        permissions: { accessibility: true, screenRecording: false },
+        displays: [],
+        window: null,
+        screenshot: {
+          status: 'not_attempted',
+          filePath: null,
+          pixelSize: null,
+          scaleFactor: null,
+          failureReason: null,
+        },
+        tree: null,
+        warnings: [{ code: 'caller_cancelled', message: 'Task cancelled prior to commit' }],
+        error: {
+          code: 'cancelled',
+          message: 'Capture cancelled by caller before atomic commit',
+          details: { stage: 'commit' },
+        },
+      };
+
+      await mkdir(binDir, { recursive: true });
+      await writeFile(
+        helperPath,
+        `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(JSON.stringify(cancelledPayload))});\nprocess.exit(5);\n`,
+        'utf8',
+      );
+      await chmod(helperPath, 0o755);
+
+      const envWithMock = {
+        PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      };
+
+      const [cliJson, cliText] = await Promise.all([
+        runCliSubprocess(
+          ['macos', '--pid', '8888', '--out', outDir, '--lang', 'en', '--json'],
+          envWithMock,
+        ),
+        runCliSubprocess(
+          ['macos', '--pid', '8888', '--out', outDir, '--lang', 'en'],
+          envWithMock,
+        ),
+      ]);
+
+      expect(cliJson.exitCode).toBe(1);
+      const cliBody = JSON.parse(cliJson.stdout) as {
+        ok: boolean;
+        platform: string;
+        unit: string;
+        error: { code: string; message: string; guidance: string; details?: Record<string, string> };
+        permissions?: { accessibility: boolean; screenRecording: boolean };
+      };
+      expect(cliBody.ok).toBe(false);
+      expect(cliBody.platform).toBe('macos');
+      expect(cliBody.unit).toBe('pt');
+      expect(cliBody.error.code).toBe('cancelled');
+      expect(cliBody.error.code).not.toBe('invalid_payload');
+      expect(cliBody.error.details).toEqual({ stage: 'commit' });
+      expect(cliBody.error.guidance).toContain('cancelled');
+      expect(cliBody.permissions).toEqual({ accessibility: true, screenRecording: false });
+
+      expect(cliText.exitCode).toBe(1);
+      expect(cliText.stderr).toContain('[caliper macos] error (cancelled):');
+      expect(cliText.stderr).toContain('cancelled');
+      expect(existsSync(outDir)).toBe(false);
+
+      // Real stdio MCP subprocess with mock helper returning exit 5 + cancelled JSON
+      const child = spawn(
+        process.execPath,
+        [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), 'mcp'],
+        {
+          cwd: resolve('.'),
+          env: { ...process.env, ...envWithMock },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      );
+      let stdout = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      const mcpReq = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 77,
+        method: 'tools/call',
+        params: {
+          name: 'layout_probe_macos_scan',
+          arguments: {
+            pid: 8888,
+            outDir,
+            lang: 'en',
+          },
+        },
+      });
+      child.stdin.end(`${mcpReq}\n`);
+
+      await new Promise<void>((resolvePromise, reject) => {
+        const timer = setTimeout(() => {
+          child.kill();
+          reject(new Error('MCP stdio cancelled child process timed out'));
+        }, 20_000);
+        child.once('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        child.once('close', () => {
+          clearTimeout(timer);
+          resolvePromise();
+        });
+      });
+
+      const mcpResponses = stdout
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { id: number; result?: Record<string, unknown> });
+
+      expect(mcpResponses).toHaveLength(1);
+      const mcpResult = mcpResponses[0].result as {
+        isError: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(mcpResult.isError).toBe(true);
+      const mcpBody = JSON.parse(mcpResult.content[0].text) as {
+        ok: boolean;
+        error: { code: string; message: string; guidance: string; details?: Record<string, string> };
+        permissions?: { accessibility: boolean; screenRecording: boolean };
+      };
+      expect(mcpBody.ok).toBe(false);
+      expect(mcpBody.error.code).toBe('cancelled');
+      expect(mcpBody.error.code).not.toBe('invalid_payload');
+      expect(mcpBody.error.details).toEqual({ stage: 'commit' });
+      expect(mcpBody.error.guidance).toContain('cancelled');
+      expect(mcpBody.permissions).toEqual({ accessibility: true, screenRecording: false });
+      expect(existsSync(outDir)).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

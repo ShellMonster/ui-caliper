@@ -150,6 +150,10 @@ export function formatMacOSCaptureErrorGuidance(
       return en
         ? 'macOS capture helper `ui-caliper-macos-capture` is unavailable or failed to execute. Live capture requires macOS with the helper on PATH; offline mode (--capture <json>) works on any OS.'
         : '无法执行 macOS 采集助手 `ui-caliper-macos-capture`。在线采集需要在 macOS 上安装并在 PATH 中提供该助手；离线模式（--capture <json>）可在任意系统运行。';
+    case 'cancelled':
+      return en
+        ? 'macOS capture was cancelled before completion. Retry the scan when ready, or use offline mode with --capture <json>.'
+        : 'macOS 采集在完成前被取消。请在准备好后重试扫描，或改用离线模式 --capture <json>。';
     default:
       return error.message;
   }

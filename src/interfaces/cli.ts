@@ -335,69 +335,82 @@ async function main() {
 
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
-    if (arg === '--viewports' && rest[i + 1]) {
-      viewportsRaw = rest[++i];
-    } else if (arg === '--out' && rest[i + 1]) {
-      outDir = rest[++i];
-    } else if (arg === '--screenshots' && rest[i + 1]) {
-      screenshots = rest[++i];
+    const consumeFlagValue = (flag: string): string => {
+      const next = rest[i + 1];
+      if (next === undefined || next.trim().length === 0 || next.startsWith('-')) {
+        throw new RangeError(
+          next === undefined
+            ? `Missing value for ${flag}`
+            : `Missing value for ${flag} (unexpected token "${next}")`,
+        );
+      }
+      i++;
+      return next;
+    };
+
+    if (arg === '--viewports') {
+      viewportsRaw = consumeFlagValue(arg);
+    } else if (arg === '--out') {
+      outDir = consumeFlagValue(arg);
+    } else if (arg === '--screenshots') {
+      screenshots = consumeFlagValue(arg);
     } else if (arg === '--no-crops') {
       captureCrops = false;
     } else if (arg === '--no-pill-optical') {
       checkPillOptical = false;
     } else if (arg === '--explore-layers') {
       exploreLayers = true;
-    } else if (arg === '--max-layers' && rest[i + 1]) {
-      maxLayersPerPage = parseCliNumber(rest[++i]);
-    } else if (arg === '--grid-step' && rest[i + 1]) {
-      gridStepPx = parseCliNumber(rest[++i]);
-    } else if (arg === '--min-touch-target' && rest[i + 1]) {
+    } else if (arg === '--max-layers') {
+      maxLayersPerPage = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--grid-step') {
+      gridStepPx = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--min-touch-target') {
       explicitMobileFlagsUsed = true;
-      minTouchTargetPx = parseCliNumber(rest[++i]);
-    } else if (arg === '--safe-area-top' && rest[i + 1]) {
+      minTouchTargetPx = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--safe-area-top') {
       explicitMobileFlagsUsed = true;
-      safeAreaTop = parseCliNumber(rest[++i]);
-    } else if (arg === '--safe-area-bottom' && rest[i + 1]) {
+      safeAreaTop = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--safe-area-bottom') {
       explicitMobileFlagsUsed = true;
-      safeAreaBottom = parseCliNumber(rest[++i]);
-    } else if (arg === '--platform' && rest[i + 1]) {
+      safeAreaBottom = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--platform') {
       explicitMobileFlagsUsed = true;
-      const val = rest[++i].toLowerCase();
+      const val = consumeFlagValue(arg).toLowerCase();
       if (val === 'ios' || val === 'android') {
         mobilePlatform = val;
       } else {
         throw new Error('--platform must be ios | android');
       }
-    } else if (arg === '--serial' && rest[i + 1]) {
+    } else if (arg === '--serial') {
       explicitMobileFlagsUsed = true;
-      serial = rest[++i];
-    } else if (arg === '--udid' && rest[i + 1]) {
+      serial = consumeFlagValue(arg);
+    } else if (arg === '--udid') {
       explicitMobileFlagsUsed = true;
-      udid = rest[++i];
-    } else if (arg === '--ios-driver' && rest[i + 1]) {
+      udid = consumeFlagValue(arg);
+    } else if (arg === '--ios-driver') {
       explicitMobileFlagsUsed = true;
-      const val = rest[++i].toLowerCase();
+      const val = consumeFlagValue(arg).toLowerCase();
       if (val === 'auto' || val === 'wda' || val === 'idb') {
         iosDriver = val;
       } else {
         throw new Error('--ios-driver must be auto | wda | idb');
       }
-    } else if (arg === '--wda-url' && rest[i + 1]) {
+    } else if (arg === '--wda-url') {
       explicitMobileFlagsUsed = true;
-      wdaUrl = rest[++i];
-    } else if (arg === '--tree' && rest[i + 1]) {
+      wdaUrl = consumeFlagValue(arg);
+    } else if (arg === '--tree') {
       explicitMobileFlagsUsed = true;
-      treePath = rest[++i];
-    } else if (arg === '--capture' && rest[i + 1]) {
-      captureJsonPath = rest[++i];
-    } else if (arg === '--pid' && rest[i + 1]) {
-      macosPid = parseCliNumber(rest[++i]);
-    } else if (arg === '--bundle-id' && rest[i + 1]) {
-      macosBundleId = rest[++i];
-    } else if (arg === '--window-id' && rest[i + 1]) {
-      macosWindowId = parseCliNumber(rest[++i]);
-    } else if (arg === '--window-title' && rest[i + 1]) {
-      macosWindowTitle = rest[++i];
+      treePath = consumeFlagValue(arg);
+    } else if (arg === '--capture') {
+      captureJsonPath = consumeFlagValue(arg);
+    } else if (arg === '--pid') {
+      macosPid = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--bundle-id') {
+      macosBundleId = consumeFlagValue(arg);
+    } else if (arg === '--window-id') {
+      macosWindowId = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--window-title') {
+      macosWindowTitle = consumeFlagValue(arg);
     } else if (arg === '--include-screenshot') {
       const next = rest[i + 1];
       if (next !== undefined && !next.startsWith('-')) {
@@ -411,39 +424,39 @@ async function main() {
       );
     } else if (arg === '--no-include-screenshot') {
       setMacosIncludeScreenshot(false);
-    } else if (arg === '--geometry-mode' && rest[i + 1]) {
-      const val = rest[++i].toLowerCase();
+    } else if (arg === '--geometry-mode') {
+      const val = consumeFlagValue(arg).toLowerCase();
       if (val === 'clipped' || val === 'unclipped') {
         macosGeometryMode = val;
       } else {
         throw new Error('--geometry-mode must be clipped | unclipped');
       }
-    } else if (arg === '--max-depth' && rest[i + 1]) {
-      macosMaxDepth = parseCliNumber(rest[++i]);
-    } else if (arg === '--max-nodes' && rest[i + 1]) {
-      macosMaxNodes = parseCliNumber(rest[++i]);
+    } else if (arg === '--max-depth') {
+      macosMaxDepth = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--max-nodes') {
+      macosMaxNodes = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--no-redact-inputs') {
       macosRedactInputValues = false;
-    } else if (arg === '--screenshot' && rest[i + 1]) {
-      screenshotPath = rest[++i];
-    } else if ((arg === '--density' || arg === '--scale') && rest[i + 1]) {
+    } else if (arg === '--screenshot') {
+      screenshotPath = consumeFlagValue(arg);
+    } else if (arg === '--density' || arg === '--scale') {
       explicitMobileFlagsUsed = true;
-      density = parseCliNumber(rest[++i]);
-    } else if (arg === '--max-crops' && rest[i + 1]) {
-      maxCropsPerPage = parseCliNumber(rest[++i]);
-    } else if (arg === '--wait' && rest[i + 1]) {
-      waitMs = parseCliNumber(rest[++i]);
-    } else if (arg === '--port' && rest[i + 1]) {
-      port = parseCliNumber(rest[++i]);
-    } else if (arg === '--routes' && rest[i + 1]) {
-      routesRaw = rest[++i];
-    } else if (arg === '--cwd' && rest[i + 1]) {
-      devCwd = resolve(rest[++i]);
-    } else if (arg === '--timeout' && rest[i + 1]) {
+      density = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--max-crops') {
+      maxCropsPerPage = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--wait') {
+      waitMs = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--port') {
+      port = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--routes') {
+      routesRaw = consumeFlagValue(arg);
+    } else if (arg === '--cwd') {
+      devCwd = resolve(consumeFlagValue(arg));
+    } else if (arg === '--timeout') {
       explicitTimeout = true;
-      timeoutMs = parseCliNumber(rest[++i]);
-    } else if (arg === '--lang' && rest[i + 1]) {
-      lang = rest[++i].toLowerCase();
+      timeoutMs = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--lang') {
+      lang = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--json') {
       asJson = true;
     } else if (arg === '--open') {

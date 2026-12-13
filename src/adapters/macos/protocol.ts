@@ -526,6 +526,7 @@ const CAPTURE_ERROR_CODES = new Set<MacOSCaptureErrorCode>([
   'pid_window_mismatch',
   'ax_traversal_failed',
   'timeout',
+  'cancelled',
   'internal_error',
 ]);
 
