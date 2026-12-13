@@ -40,6 +40,36 @@ function scan(gap: number, lang: ReportLang): PageScanResult {
 const contact = (f: LayoutFinding | ReportFinding) => f.rule === 'icon-text-contact';
 
 describe('icon contact evidence', () => {
+  it.each([
+    [-2.5, 0, 'pixel-estimate'],
+    [0, -2.5, 'pixels'],
+  ] as const)('uses the same-row gap %s when the SDK supplies a conflicting delta of %s', (gap, deltaPx, measurement) => {
+    const view = scan(gap, 'en');
+    const raw = { ...view.analysis.findings.find(contact)!, deltaPx };
+    const report = toReportFinding(raw, view);
+    const expected = { deltaPx: gap, evidence: { measurement } };
+    expect(report).toMatchObject(expected);
+    expect(summarizeFinding(raw, view)).toMatchObject(expected);
+    expect(describeFinding(report, 'en', 'px')).toMatchObject({
+      basis: expect.stringContaining(`Same-row icon and text gap ${gap}px`), delta: `${gap}px`,
+    });
+    expect(raw.deltaPx).toBe(deltaPx);
+  });
+
+  it('never substitutes a nonzero SDK delta for an absent or non-finite contact gap', () => {
+    const view = scan(-2.5, 'en');
+    const f = view.analysis.findings.find(contact)!;
+    for (const opticalMetrics of [undefined, ...[undefined, NaN, Infinity, -Infinity].map(
+      iconTextRowGap => ({ ...f.opticalMetrics!, iconTextRowGap }),
+    )]) {
+      const report = toReportFinding({ ...f, opticalMetrics }, view);
+      expect(report).toMatchObject({
+        deltaPx: null, evidence: { measurement: 'none', limitations: ['no-saved-screenshot', 'unknown-clearance'] },
+      });
+      expect(describeFinding(report, 'en', 'px').delta).toBe('—');
+    }
+  });
+
   it.each(['zh', 'en'] as const)('keeps estimated overlap separate from touch and unknown in %s', async lang => {
     const overlap = scan(-2.5, lang);
     const touch = scan(0, lang);

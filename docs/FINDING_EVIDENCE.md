@@ -21,7 +21,7 @@
 - `unverified-clipping` 表示几何溢出量无法证明可见文字被硬裁。核对完整截图、末行和隐藏内容后，再判断是否为设计取舍。新证据不会回填原视口的像素。
 - `unverified-icon-overlap` 仅用于 `icon-text-contact` 的负净距。单帧无法还原被遮挡的墨迹，图文实际重叠深度未知。此时 `measurement` 为 `pixel-estimate`，`deltaPx` 保留 `opticalMetrics.iconTextRowGap` 的负号。例如红线 `icon-gap est:-2.5px` 表示疑似重叠约 2.5px。
 
-图文同行净距为 0 时，`pixels` 和红线 `icon-touch:0px` 表示观察到墨迹紧贴。缺少有效读数时，报告显示 `none` 和 `unknown-clearance`，`deltaPx` 为 `null`，红线标记为 `icon-gap unknown`。红线单位跟随控件。其他规则即使共用这份光学数据，也按各自的测量项判断。
+`icon-text-contact` 的报告和摘要以 `opticalMetrics.iconTextRowGap` 为准。即使 SDK 传入的 `deltaPx` 与同行净距冲突，展示的偏差也采用同行净距。净距为 0 时，`pixels` 和红线 `icon-touch:0px` 表示观察到墨迹紧贴。净距缺失或为非有限数时，报告显示 `none` 和 `unknown-clearance`，`deltaPx` 为 `null`，红线标记为 `icon-gap unknown`。红线单位跟随控件。其他规则即使共用这份光学数据，也按各自的测量项判断。
 
 `deltaPx` 沿用各规则的数值定义。对比度从实测 1.57:1 减去阈值 4.5:1 得到偏差 −2.93，SDK 输入省略 `opticalMetrics` 后仍保留该值和原诊断。卡片边界偏差为相对亮度差乘以 100，折行偏差是行数差。请按规则解读，勿统一当作像素距离或置信度。
 

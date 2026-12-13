@@ -57,10 +57,12 @@ export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportF
   else if (!view.screenshotPath && !f.cropScreenshotPath) gaps.push('no-saved-screenshot');
 
   // Other optical findings can share this same metrics object. Only contact uses the row gap.
-  const rowGap = f.opticalMetrics?.iconTextRowGap;
-  const estimatedOverlap = rule === 'icon-text-contact' && typeof rowGap === 'number' && Number.isFinite(rowGap) && rowGap < 0;
-  const unknownClearance = (rule === 'focus-ring-clipped' && !Number.isFinite(spacingMetrics?.measuredPx)) ||
-    (rule === 'icon-text-contact' && !Number.isFinite(rowGap));
+  const contact = rule === 'icon-text-contact';
+  const rowGap = contact ? f.opticalMetrics?.iconTextRowGap : undefined;
+  const contactGap = typeof rowGap === 'number' && Number.isFinite(rowGap) ? rowGap : null;
+  const estimatedOverlap = contactGap !== null && contactGap < 0;
+  const unknownFocus = rule === 'focus-ring-clipped' && !Number.isFinite(spacingMetrics?.measuredPx);
+  const unknownClearance = unknownFocus || (contact && contactGap === null);
   if (rule === 'focus-ring-clipped') gaps.push('static-focus');
   if (estimatedOverlap) gaps.push('unverified-icon-overlap');
   if (unknownClearance) gaps.push('unknown-clearance');
@@ -74,10 +76,10 @@ export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportF
   const missingDetails = unknownClearance || (!pixels && f.axis === 'optical' && rule !== 'image-aspect-distortion');
   // The focus sentinel survives omission of the entire spacing annotation.
   // Missing measurement details alone do not invalidate other deltas.
-  const unknownDelta = unknownClearance && (rule === 'icon-text-contact' || f.deltaPx === 0);
+  const focusPlaceholder = unknownFocus && f.deltaPx === 0;
   return {
     ...f,
-    deltaPx: unknownDelta ? null : f.deltaPx,
+    deltaPx: contact ? contactGap : focusPlaceholder ? null : f.deltaPx,
     evidence: { measurement: missingDetails ? 'none' : pixels ? pixelMeasurement : 'geometry', limitations: gaps },
     reviewStatus: review ? 'reviewed' : 'unreviewed',
   };
