@@ -39,8 +39,9 @@ pnpm exec vitest list --json=test-list.json
 ### 完整性与筛选
 
 - `pnpm test:perf` 固定要求 `round-1` 至 `round-5` 每轮各有五个场景，每个场景恰好一次。即使指定文件、`-t`、`--project` 或更换报告器，缺轮、错轮、漏样、重复或失败都会使进程非零退出。只选 rails 会得到 10/25。
-- `pnpm test` 和 `pnpm exec vitest run` 全量预期 5 个样本。按文件运行只核对所选文件，按 `-t` 运行只核对实际选中的计时用例。单选 rails 计时用例预期 2 个样本，单选普通功能用例无需样本。
-- [用例结束时](../test/performance.ts)核对场景清单，漏样和重复会在 Vitest JSON 中显示为断言失败。[运行结束时](../test/performance-gate.ts)按预期项目和场景逐项核对。Vitest 解析报告器选项后，`configureVitest` 单独注册这项校验，诊断写入 stderr。自动化必须检查命令退出码。若筛选排除了整轮或整个用例，JSON 的 `success` 可能为 `true`，它只反映 Vitest 实际运行的测试结果。
+- `pnpm test` 和 `pnpm exec vitest run` 全量运行时，按[固定清单](../test/performance-gate.ts)核对 5 个唯一场景。即使 Vitest 未发现整份计时文件，分母仍为 5。仅缺 rails 或 spacing 时为 3/5，仅缺 browser 时为 4/5，均非零退出。
+- 显式按文件、`-t` 或 `--project` 定向运行时，仅核对所选范围。单选 rails 计时用例预期 2 个样本，单选普通功能用例无需样本。`vitest list` 只收集清单。文件筛选读取 Vitest 3 运行时的内部字段 `filenamePattern`，升级 Vitest 时可用 `pnpm test test/performance-gate.test.ts` 检查筛选行为和缺文件反证。该[回归测试](../test/performance-gate.test.ts)在临时目录运行真实 Vitest CLI，使用合成样本，不重复压测。
+- [用例结束时](../test/performance.ts)核对场景清单，漏样和重复会在 Vitest JSON 中显示为断言失败。所有项目共用[同一个插件](../test/performance-reporter.ts)，在 Vitest 解析报告器选项后注册一次。运行结束时，默认报告与 JSON 共用同一份校验结果。JSON 模式下，失败汇总和缺失项写入 stderr，stdout 保留原生 JSON。**自动化必须检查命令退出码**。整份文件或整轮未运行时，JSON 的 `success` 可能为 `true`，它只反映 Vitest 实际运行的测试结果。
 
 默认报告中的 `[perf]` 记录 Node、Vitest、Playwright、平台、逻辑 CPU 数和 CI 状态。每个样本含场景、项目、`analysisTimeMs`、`budgetMs`、采样时的一分钟系统负载 `load1m`、原子/判定/问题数及通过状态。负载是系统近期平均值，无法据此推算某个样本被抢占的时间。浏览器另列 DOM 提取耗时、访问、剪枝和虚拟项计数。使用 Vitest JSON reporter 时可从 `assertionResults[].meta.measurements` 读取计时数据，并检查用例最终状态。
 
