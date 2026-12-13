@@ -90,15 +90,15 @@ caliper mobile --platform android \
 # Offline mode (works on Linux / macOS / Windows without Swift; Protocol 1.0.0 JSON + optional explicit PNG)
 caliper macos --capture ./capture.json --screenshot ./window.png --out ./reports/macos-offline --lang en
 
-# Live macOS 14+ single-window scan (geometry-only by default; never enumerates apps or prompts for permissions)
+# Live macOS 14+ single-window scan (captures only the targeted window; geometry-only by default; never prompts for permissions)
 caliper macos --bundle-id com.example.App --window-title "Settings" --out ./reports/macos-live
 
-# Live macOS 14+ scan with explicit screenshot opt-in (opt out via --include-screenshot=false / --no-include-screenshot)
+# Live macOS 14+ scan with explicit screenshot opt-in (opt out via --include-screenshot=false / --no-include-screenshot; --geometry-only is NOT a caliper macos flag)
 caliper macos --pid 12345 --window-id 4096 --include-screenshot --out ./reports/macos-optical
 ```
 
-- **Self-built helper on demand**: Live macOS capture uses the standalone Swift Package in `tools/macos-capture/` (`ui-caliper-macos-capture`, macOS 14.0+, Protocol `1.0.0`, logical `pt`), built separately so default `npm`/`pnpm` installs require no Swift/Xcode toolchain.
-- **Explicit target & privacy boundaries**: Live scans require `--pid`, `--bundle-id`, or `--window-id`, default to `--geometry-only`, and never prompt for or mutate Accessibility or Screen Recording permissions (Screen Recording denial degrades cleanly to geometry-only). Accessibility redaction protects JSON fields and subtrees (`AXSecureTextField` always redacted; editable inputs redacted by default), **not** pixels inside a `ScreenCaptureKit` PNG—keep `--geometry-only` whenever pixel-level screenshot privacy is required. In offline mode, `screenshot.filePath` inside capture JSON is metadata only and is never auto-read from disk. See [macOS usage](./docs/MACOS_USAGE.md) and [macOS capture helper](./docs/MACOS_CAPTURE.md).
+- **Self-built helper on demand (separate defaults from `caliper macos`)**: Live macOS capture uses the standalone Swift Package in `tools/macos-capture/` (`ui-caliper-macos-capture`, macOS 14.0+, Protocol `1.0.0`, logical `pt`), built separately so default `npm`/`pnpm` installs require no Swift/Xcode toolchain. `caliper macos` does **not** accept `--geometry-only`—it is geometry-only by default (opt in with `--include-screenshot`, or explicitly opt out with `--no-include-screenshot` / `--include-screenshot=false`). By contrast, running `ui-caliper-macos-capture capture` directly defaults to attempting a screenshot (`--geometry-only` defaults to `false`), so direct helper runs must pass `--geometry-only` to skip `ScreenCaptureKit`.
+- **Explicit target & privacy boundaries**: Live scans capture only the single explicitly targeted window (`--pid`, `--bundle-id`, or `--window-id`) and never prompt for or mutate Accessibility or Screen Recording permissions (Screen Recording denial degrades cleanly to geometry-only). `--window-id` uses a single-window CoreGraphics lookup; when only `--pid` / `--bundle-id` is supplied without `--window-id`, CoreGraphics reads the on-screen window catalog and filters immediately by target PID before inspecting window details. Accessibility text redaction (`AXSecureTextField` always redacted; editable inputs redacted by default) protects JSON fields and subtrees only and does **not** alter or mask pixels in a `ScreenCaptureKit` PNG—keep `caliper macos` at its geometry-only default / `--no-include-screenshot` (or pass `--geometry-only` when invoking the Swift helper directly) whenever pixel-level screenshot privacy is required. In offline mode, `screenshot.filePath` inside capture JSON is metadata only and is never auto-read from disk. See [macOS usage](./docs/MACOS_USAGE.md) and [macOS capture helper](./docs/MACOS_CAPTURE.md).
 
 ### 3. CI Gate & Config Initialization
 
@@ -185,7 +185,7 @@ Today `pnpm test` runs [offline Web regressions](./docs/REAL_SITE_REGRESSION.md)
 Additional source-candidate (post-`v0.5.0`) validation suites and fixture records:
 - **Cross-platform synthetic evaluation** ([docs/CROSS_PLATFORM_EVALUATION.md](./docs/CROSS_PLATFORM_EVALUATION.md)): Deterministic single-variable fault-injection harness across Web, Android, and iOS (plus opt-in offline macOS Protocol `1.0.0` presets). **Synthetic geometric scores do not represent live-site or real-device accuracy** (geometry-only, single-layer, synthetic trees).
 - **Offline native cross-state matrix** ([docs/NATIVE_STATE_MATRIX.md](./docs/NATIVE_STATE_MATRIX.md)): 23 offline tests across manually reconstructed Android XML and iOS WDA/idb trees covering semantic merging, RTL/large-font controls, scroll recycling, orientations, and non-integer scales.
-- **Native fixture samples**: [iOS SwiftUI simulator validation](./docs/IOS_FIXTURE_VALIDATION.md) ([fixture README](./tools/native-fixtures/ios/README.md)) records live iOS Simulator checks via `agent-device` raw-tree reconstruction in memory (**not** direct live WDA or `idb` capture). [Android View fixture validation](./docs/ANDROID_FIXTURE_VALIDATION.md) ([fixture README](./tools/native-fixtures/android/README.md)) covers offline APK build, manifest, and signature checks only—**neither Android nor physical devices have been verified live**.
+- **Native fixture samples**: [iOS SwiftUI simulator validation](./docs/IOS_FIXTURE_VALIDATION.md) ([fixture README](./tools/native-fixtures/ios/README.md)) records live iOS Simulator checks via `agent-device` raw-tree reconstruction in memory (**not** direct live WDA or `idb` capture). [Android View fixture validation](./docs/ANDROID_FIXTURE_VALIDATION.md) ([fixture README](./tools/native-fixtures/android/README.md)) records a self-built Android View fixture on an Android 14 emulator (18 taps exercised and offline-reviewed via XML reconstructed from the `agent-device` raw tree); **direct UIAutomator dump, Jetpack Compose, and physical devices have not been verified**, and neither sample claims complete touch-target measurement.
 
 ---
 
@@ -348,7 +348,28 @@ Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` e
 
 In `scanUrls`, elements matching `extractOptions.cardSelectors` must still pass the visibility and geometry checks for cards.
 
-Source-candidate (post-`v0.5.0`) SDK additions also export `scanMacOSWindow` (offline Protocol `1.0.0` and live macOS `pt`; see [macOS usage](./docs/MACOS_USAGE.md)), caller-supplied `NativeCaptureMeasurements` for Android/iOS safe-area and view bounds ([native bounds evidence](./docs/NATIVE_BOUNDS.md)), and shared coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`; see [interface coverage contract](./docs/INTERFACE_COVERAGE.md)).
+Source-candidate (post-`v0.5.0`) SDK additions also export `scanMacOSWindow` (offline Protocol `1.0.0` and live macOS `pt`; see [macOS usage](./docs/MACOS_USAGE.md)), caller-supplied native measurements via `MobileScanOptions['nativeMeasurements']` for Android/iOS safe-area and view bounds (`NativeCaptureMeasurements` is not a top-level package export; see [native bounds evidence](./docs/NATIVE_BOUNDS.md)), and shared coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`; see [interface coverage contract](./docs/INTERFACE_COVERAGE.md)). `scanMacOSWindow` returns `MacOSScanOutcome` without a `coverageSummary` field—compute it via `summarizeReportCoverage(result.results)` (only CLI JSON/text and MCP responses embed `coverageSummary` directly):
+
+```ts
+import {
+  scanMacOSWindow,
+  scanMobileTarget,
+  summarizeReportCoverage,
+  type MobileScanOptions,
+} from 'ui-caliper';
+
+const nativeMeasurements: MobileScanOptions['nativeMeasurements'] = {
+  windowSafeAreaInsets: { top: 44, bottom: 34 },
+};
+const mobileResult = await scanMobileTarget({
+  platform: 'ios',
+  treePath: './tree.json',
+  nativeMeasurements,
+});
+const macosResult = await scanMacOSWindow({ captureJsonPath: './capture.json' });
+const coverage = summarizeReportCoverage(macosResult.results);
+console.log(mobileResult.results.length, coverage.completeCoverageClaimed);
+```
 
 ### Upgrade notes (v0.4.3 → v0.5.0)
 
@@ -374,7 +395,7 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 - `report.json` is an array of views. Each view has `analysis.metrics`, `analysis.perf` and `analysis.findings[]`. CLI `--json` and MCP summaries expose `views[].findings[]`. Each finding includes `evidence.measurement`, `evidence.limitations` and `reviewStatus` (initially `unreviewed`). `spacingMetrics`, `opticalMetrics` and a sourced `review` are optional.
 - Report and summary `deltaPx` can be `null` for unknown icon contact or a missing focus clearance with a zero placeholder. For focus, `spacingMetrics.measuredPx` of 0 gives −3 against the recommended 3 px. Contrast deltas are ratio differences. See [finding evidence and review](./docs/FINDING_EVIDENCE.md).
 - Keep `report.html` beside `screenshots/`. Match a view’s `screenshotPath` to its overview and `crops[].findingIds` to findings with `cropScreenshotPath`. Crops can be shared or omitted (default limit 12 per view). The default `--screenshots on-finding` saves images only for views with findings. `--screenshots never` disables saving, while `--no-pill-optical` disables optical checks. A Web view’s `opticalSkipReason` records isolation failures even when geometry is available.
-- **Runtime coverage & safe-area evidence (source candidate, post-`v0.5.0`)**: CLI (`--json` & text), MCP, and SDK surface `coverageSummary` (`completeCoverageClaimed: false`) separating `measured`, `not-run` (`no-screenshot`, `optical-disabled`, `occlusion-limit-exceeded`), and `unknown` (never fabricating `0` for missing/legacy data). Native safe-area provenance follows `explicit-config` > `window-insets` > `accessibility-tree` (edge-flush system bars only; never guesses IME/keyboards, app bars, notches, Dynamic Island, or iOS home indicator) > `heuristic-default` (`inferred-default`, `confirmed: false`); `macos` reports `not-applicable`. See [interface coverage contract](./docs/INTERFACE_COVERAGE.md) and [native bounds evidence](./docs/NATIVE_BOUNDS.md).
+- **Runtime coverage & safe-area evidence (source candidate, post-`v0.5.0`)**: CLI (`--json` & text) and MCP return `coverageSummary` (`completeCoverageClaimed: false`) directly; SDK scan results (such as `scanMacOSWindow`) do not include a `coverageSummary` field—call `summarizeReportCoverage(result.results)` (or `summarizeViewCoverage(view)`). Coverage separates `measured`, `not-run` (`no-screenshot`, `optical-disabled`, `occlusion-limit-exceeded`), and `unknown` (never fabricating `0` for missing/legacy data) and does not claim complete touch-target measurement. Native safe-area provenance follows `explicit-config` > `window-insets` > `accessibility-tree` (edge-flush system bars only; never guesses IME/keyboards, app bars, notches, Dynamic Island, or iOS home indicator) > `heuristic-default` (`inferred-default`, `confirmed: false`); `macos` reports `not-applicable`. See [interface coverage contract](./docs/INTERFACE_COVERAGE.md) and [native bounds evidence](./docs/NATIVE_BOUNDS.md).
 
 ## Development & Verification
 

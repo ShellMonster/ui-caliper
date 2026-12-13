@@ -35,8 +35,8 @@
   - Web 自动触发器发现仅允许明确只读语义（`combobox`、`listbox`、`menu`、未选中 `tab`、指向菜单/列表框的 `aria-controls`），**禁止自动点击泛化 `[aria-haspopup="true"]` 与危险动作词按钮**；每层结束后必须验证恢复状态，浮层按 `Escape 或指定关闭键 → 原触发器切换 → 基线重载` 分级恢复，Tab 优先恢复原选项，禁止按坐标点击空白处。
   - Android / iOS 原生浮层拆分必须递归收集嵌套浮层并过滤同框结构壳（`PopupDecorView > DropDownListView` / 同尺寸嵌套 `XCUIElementTypePopover`），确保每层 `atoms` 严格隔离；`popover-anchor-misalign` 与 `popover-anchor-gap` 仅作用于贴靠型浮层（`dropdown`/`menu`/`popover`），`popover-viewport-overflow` 作用于全部浮层。
 - **覆盖率摘要、原生边界/安全区证据与超限降级（源码候选，`src/core/capture-evidence.ts`, `src/adapters/native-bounds-evidence.ts`, `src/report/coverage-summary.ts`）**：
-  - CLI（`--json` 与文本）、MCP 与 SDK 通过 `summarizeViewCoverage` / `summarizeReportCoverage` 共享覆盖率单源真相（`completeCoverageClaimed: false`），严格区分 `measured`、`not-run`（`no-screenshot` / `optical-disabled` / `occlusion-limit-exceeded`）与 `unknown`（缺失或历史视图绝不伪造 `0`）；未显式指定单位时按平台归一为 `web: px` / `ios: pt` / `android: dp` / `macos: pt`。
-  - 原生安全区来源优先级为 `explicit-config` > `window-insets`（`NativeCaptureMeasurements`）> `accessibility-tree`（仅采信贴边系统栏，严禁将 IME/键盘、应用导航栏、刘海、灵动岛或 iOS Home Indicator 猜为安全区）> `heuristic-default`（`inferred-default`，`confirmed: false`）；`macos` 为 `not-applicable`。
+  - CLI（`--json` 与文本）与 MCP 直接输出 `coverageSummary`，SDK 扫描返回值（如 `scanMacOSWindow`）不含 `coverageSummary` 字段而由调用方经 `summarizeReportCoverage(result.results)` / `summarizeViewCoverage` 计算，三端共享覆盖率单源真相（`completeCoverageClaimed: false`），严格区分 `measured`、`not-run`（`no-screenshot` / `optical-disabled` / `occlusion-limit-exceeded`）与 `unknown`（缺失或历史视图绝不伪造 `0`），不宣称完整热区测定；未显式指定单位时按平台归一为 `web: px` / `ios: pt` / `android: dp` / `macos: pt`。
+  - 原生安全区来源优先级为 `explicit-config` > `window-insets`（通过 `MobileScanOptions['nativeMeasurements']` 传入，候选包顶层未导出 `NativeCaptureMeasurements`）> `accessibility-tree`（仅采信贴边系统栏，严禁将 IME/键盘、应用导航栏、刘海、灵动岛或 iOS Home Indicator 猜为安全区）> `heuristic-default`（`inferred-default`，`confirmed: false`）；`macos` 为 `not-applicable`。
   - 当原生图层生成的遮挡掩码超过 `MAX_OPTICAL_OCCLUSIONS`（256）时，必须保守降级为 `not-run`（`disabledReason: 'occlusion-limit-exceeded'`，保留 `occlusionCount`/`occlusionLimit`），保留几何检测而光学缺陷保持未验证。
 
 ## 3. 性能、虚拟列表与低 CPU/内存硬边界
@@ -61,7 +61,7 @@
   - `src/core/png-codec.ts` 必须执行全 chunk CRC32 校验、chunk 顺序与 `colorType/bitDepth` 合法组合校验、Grayscale/RGB/Indexed `tRNS` 支持、40M 总像素上限、`64MB` 输入 / `48MB` IDAT 上限与 `inflateSync({ maxOutputLength })` 防 zip-bomb。
   - Android / iOS 适配器离线读取前 `stat()` 限制文件大小（树 `<= 20MB`，截图 `<= 64MB`）；XML/JSON 解析阶段即施加最大节点数（`50,000`）与最大嵌套深度（`128`）硬上限，XML 扫描器支持单/双引号属性并在 EOF 校验未闭合标签；**屏幕视口尺寸只能从显式参数、截图或非浮层主应用窗口推断，严禁用越界浮层坐标撑大 viewport**。
   - iOS 在线采集按驱动选择截图途径（`idb` 优先 `idb screenshot`，仅 Simulator 回退 `simctl`），截图失败时保留已获取的控件树继续完成导轨分析并记录 `deviceInfo.screenshotError`。
-  - **macOS 原生窗口采集安全与隐私边界（源码候选，`tools/macos-capture/`, `src/adapters/macos/`）**：独立 Swift Package 按需自建（macOS 14.0+，Protocol `1.0.0`，零默认 `npm`/`pnpm` 安装开销）；在线模式必须显式指定单窗（`--pid`/`--bundle-id`/`--window-id`），默认 `--geometry-only`，严禁枚举个人应用/窗口或弹窗请求/修改辅助功能与录屏权限（录屏拒绝优雅降级为纯几何）；AX 脱敏（`AXSecureTextField` 恒脱敏，可编辑输入框默认脱敏）仅保护 JSON 字段与子树、不遮挡 `ScreenCaptureKit` PNG 像素；离线模式跨平台运行且 `screenshot.filePath` 仅作元数据不自动读盘；MCP `layout_probe_macos_scan` 严格白名单拒绝可执行路径覆写与移动端专属参数。
+  - **macOS 原生窗口采集安全与隐私边界（源码候选，`tools/macos-capture/`, `src/adapters/macos/`）**：独立 Swift Package 按需自建（macOS 14.0+，Protocol `1.0.0`，零默认 `npm`/`pnpm` 安装开销）；在线模式仅采集显式指定的单个目标窗口（`--pid`/`--bundle-id`/`--window-id`；`--window-id` 走单窗查询，仅传 `--pid`/`--bundle-id` 时 CoreGraphics 会读取屏幕窗口目录再按目标 PID 过滤，禁止承诺“绝不枚举”），严禁弹窗请求/修改辅助功能与录屏权限（录屏拒绝优雅降级为纯几何）。`caliper macos` 不支持 `--geometry-only`，默认纯几何（可用 `--include-screenshot` 开启或 `--no-include-screenshot` / `--include-screenshot=false` 显式关闭）；而独立 Swift helper `ui-caliper-macos-capture capture` 直接运行时默认尝试截图（`--geometry-only` 默认为 `false`，纯几何须显式传 `--geometry-only`）。AX 文本脱敏（`AXSecureTextField` 恒脱敏，可编辑输入框默认脱敏）仅保护 JSON 字段与子树、不改变 `ScreenCaptureKit` PNG 像素；离线模式跨平台运行且 `screenshot.filePath` 仅作元数据不自动读盘；MCP `layout_probe_macos_scan` 严格白名单拒绝可执行路径覆写与移动端专属参数。
 - **异常清理与报告落盘保障**：
   - Web `<canvas>` 叠加与截图必须包裹在内层 `try/finally` 中确保移除叠加层；`scanUrls` 的 `browser.close()` 与报告落盘必须采用嵌套 `try/catch/finally` 隔离，关闭失败绝不阻断报告写入；`writeScanReportFiles` 分别写入 `report.json` 与 `report.html` 并显式返回 `errors`（禁止静默吞错）。
 - **HTML 报告防 XSS（`src/report/html-report.ts`）**：
@@ -126,7 +126,7 @@ test/
 ## 6. 修改后必跑验证命令
 
 ```bash
-# 1. 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部 100 项单元与 Chromium 集成测试（任何源码改动必跑）
+# 1. 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部单元与 Chromium 集成测试（任何源码改动必跑）
 ! grep -rnE "from ['\"]\.\./" src/core/ && rm -rf dist && pnpm typecheck && pnpm build && pnpm test
 
 # 2. 可选：CLI 帮助与跨端环境体检

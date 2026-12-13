@@ -90,15 +90,15 @@ caliper mobile --platform android \
 # 离线模式（Linux / macOS / Windows 均可运行，无需 Swift；Protocol 1.0.0 JSON + 可选显式 PNG）
 caliper macos --capture ./capture.json --screenshot ./window.png --out ./reports/macos-offline --lang zh
 
-# 在线 macOS 14+ 单窗扫描（默认纯几何，不枚举应用列表，也不弹窗请求权限）
+# 在线 macOS 14+ 单窗扫描（仅采集目标窗口；默认纯几何，不弹窗请求权限）
 caliper macos --bundle-id com.example.App --window-title "Settings" --out ./reports/macos-live
 
-# 在线 macOS 14+ 显式开启截图光学检查（可用 --include-screenshot=false / --no-include-screenshot 显式关闭）
+# 在线 macOS 14+ 显式开启截图光学检查（可用 --include-screenshot=false / --no-include-screenshot 显式关闭；caliper macos 不支持 --geometry-only）
 caliper macos --pid 12345 --window-id 4096 --include-screenshot --out ./reports/macos-optical
 ```
 
-- **按需自建 Swift Helper**：在线采集依赖 `tools/macos-capture/` 中的独立 Swift Package（`ui-caliper-macos-capture`，macOS 14.0+，Protocol `1.0.0`，逻辑 `pt`），仅需时自行编译，默认 `npm`/`pnpm` 安装不引入 Swift/Xcode 依赖。
-- **显式单窗与隐私边界**：在线模式必须显式指定 `--pid`、`--bundle-id` 或 `--window-id`，默认 `--geometry-only`，绝不主动申请或修改辅助功能/录屏权限（录屏拒绝时自动降级为纯几何结果）。辅助功能脱敏仅保护 JSON 字段与子树（`AXSecureTextField` 恒脱敏，普通输入框默认脱敏），**不会**对 `ScreenCaptureKit` 生成的 PNG 截图像素打码——有像素级隐私要求时请保持默认 `--geometry-only`。离线模式下 JSON 内的 `screenshot.filePath` 仅作元数据，绝不会自动读盘。详见 [macOS 使用说明](./docs/MACOS_USAGE.md) 与 [macOS 采集 Helper 说明](./docs/MACOS_CAPTURE.md)。
+- **按需自建 Swift Helper（与 `caliper macos` 默认行为及参数区分）**：在线采集依赖 `tools/macos-capture/` 中的独立 Swift Package（`ui-caliper-macos-capture`，macOS 14.0+，Protocol `1.0.0`，逻辑 `pt`），仅需时自行编译，默认 `npm`/`pnpm` 安装不引入 Swift/Xcode 依赖。`caliper macos` **不支持** `--geometry-only`，默认即纯几何（显式传入 `--include-screenshot` 才开启截图，或通过 `--no-include-screenshot` / `--include-screenshot=false` 显式关闭）；而直接运行独立 Swift helper `ui-caliper-macos-capture capture` 时默认会尝试截图（`--geometry-only` 默认为 `false`），直接调用 helper 须显式传 `--geometry-only` 才会跳过 `ScreenCaptureKit`。
+- **显式单窗与隐私边界**：在线模式仅采集显式指定的单个目标窗口（`--pid`、`--bundle-id` 或 `--window-id`），绝不主动申请或修改辅助功能/录屏权限（录屏拒绝时自动降级为纯几何结果）。传入 `--window-id` 时走 CoreGraphics 单窗查询；仅传 `--pid` / `--bundle-id`（无 `--window-id`）时，CoreGraphics 会先读取屏幕窗口目录再按目标 PID 过滤，然后仅采集目标窗口。辅助功能文本脱敏（`AXSecureTextField` 恒脱敏，可编辑输入框默认脱敏）仅保护 JSON 字段与子树，**不会**改变或遮挡 `ScreenCaptureKit` 生成的 PNG 截图像素——有像素级隐私要求时请保持 `caliper macos` 默认纯几何 / `--no-include-screenshot`（直接运行 Swift helper 时传 `--geometry-only`）。离线模式下 JSON 内的 `screenshot.filePath` 仅作元数据，绝不会自动读盘。详见 [macOS 使用说明](./docs/MACOS_USAGE.md) 与 [macOS 采集 Helper 说明](./docs/MACOS_CAPTURE.md)。
 
 ### 3. CI 门禁与初始化配置
 
@@ -183,7 +183,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 源码候选（`v0.5.0` 之后）新增评测与原生样例记录：
 - **跨端合成故障注入评测**（[docs/CROSS_PLATFORM_EVALUATION.md](./docs/CROSS_PLATFORM_EVALUATION.md)）：覆盖 Web / Android / iOS 默认三端与可选离线 macOS Protocol `1.0.0` 四端预设的单变量故障注入评测。**合成几何分数不代表实站或真机准确率**（仅测纯几何、单图层、合成控件树）。
 - **原生跨状态离线回归矩阵**（[docs/NATIVE_STATE_MATRIX.md](./docs/NATIVE_STATE_MATRIX.md)）：23 项离线测试，基于手工重建的 Android XML 与 iOS WDA/idb 树覆盖语义合并、RTL/大字号控件、滚动复用、横竖屏与非整数缩放。
-- **原生样例验证记录**：[iOS SwiftUI 模拟器样例验证](./docs/IOS_FIXTURE_VALIDATION.md)（[样例 README](./tools/native-fixtures/ios/README.md)）在 iOS 模拟器上通过 `agent-device` 原始树内存重建完成验证，**并非直接在线 WDA 或 `idb` 采集**；[Android View 样例验证](./docs/ANDROID_FIXTURE_VALIDATION.md)（[样例 README](./tools/native-fixtures/android/README.md)）仅完成了离线 APK 构建、清单与签名校验——**Android 及实体设备均未完成在线真机验证**。
+- **原生样例验证记录**：[iOS SwiftUI 模拟器样例验证](./docs/IOS_FIXTURE_VALIDATION.md)（[样例 README](./tools/native-fixtures/ios/README.md)）在 iOS 模拟器上通过 `agent-device` 原始树内存重建完成验证，**并非直接在线 WDA 或 `idb` 采集**；[Android View 样例验证](./docs/ANDROID_FIXTURE_VALIDATION.md)（[样例 README](./tools/native-fixtures/android/README.md)）已在 Android 14 模拟器上对自建 View 样例完成 18 次点击，并由 `agent-device` 原始树重建 XML 完成离线复核，**未验证直接 UIAutomator dump、Jetpack Compose 或实体设备**，且不宣称完整热区测定。
 
 ---
 
@@ -346,7 +346,28 @@ export function analyzeSnapshot(snapshot: CaptureSnapshot) {
 
 在 `scanUrls` 中，匹配 `extractOptions.cardSelectors` 的元素仍须通过卡片的可见性和几何条件检查。
 
-源码候选（`v0.5.0` 之后）SDK 还额外导出 `scanMacOSWindow`（离线 Protocol `1.0.0` 与在线 macOS `pt`，见 [macOS 使用说明](./docs/MACOS_USAGE.md)）、调用方原生测量输入 `NativeCaptureMeasurements`（Android/iOS 安全区与视图边界，见[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)），以及共享覆盖率辅助函数（`summarizeViewCoverage`、`summarizeReportCoverage`、`safePlatformLabel`、`safeUnitLabel`、`formatEvidenceSource`、`coverageDisclaimer`，见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)）。
+源码候选（`v0.5.0` 之后）SDK 还额外导出 `scanMacOSWindow`（离线 Protocol `1.0.0` 与在线 macOS `pt`，见 [macOS 使用说明](./docs/MACOS_USAGE.md)）、调用方原生测量输入 `MobileScanOptions['nativeMeasurements']`（候选包顶层未导出 `NativeCaptureMeasurements` 类型，用于传入 Android/iOS 安全区与视图边界，见[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)），以及共享覆盖率辅助函数（`summarizeViewCoverage`、`summarizeReportCoverage`、`safePlatformLabel`、`safeUnitLabel`、`formatEvidenceSource`、`coverageDisclaimer`，见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)）。`scanMacOSWindow` 返回值不含 `coverageSummary` 字段，需调用 `summarizeReportCoverage(result.results)` 计算（仅 CLI `--json`/文本与 MCP 直接包含 `coverageSummary`）：
+
+```ts
+import {
+  scanMacOSWindow,
+  scanMobileTarget,
+  summarizeReportCoverage,
+  type MobileScanOptions,
+} from 'ui-caliper';
+
+const nativeMeasurements: MobileScanOptions['nativeMeasurements'] = {
+  windowSafeAreaInsets: { top: 44, bottom: 34 },
+};
+const mobileResult = await scanMobileTarget({
+  platform: 'ios',
+  treePath: './tree.json',
+  nativeMeasurements,
+});
+const macosResult = await scanMacOSWindow({ captureJsonPath: './capture.json' });
+const coverage = summarizeReportCoverage(macosResult.results);
+console.log(mobileResult.results.length, coverage.completeCoverageClaimed);
+```
 
 ### 升级注意（v0.4.3 → v0.5.0）
 
@@ -372,7 +393,7 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 - `report.json` 是视图数组，每个视图含 `analysis.metrics`、`analysis.perf` 和 `analysis.findings[]`。CLI `--json` 与 MCP 摘要使用 `views[].findings[]`。每条告警含 `evidence.measurement`、`evidence.limitations` 和 `reviewStatus`（初始为 `unreviewed`）。`spacingMetrics`、`opticalMetrics` 和带来源的人工复核 `review` 均为可选字段。
 - 报告和摘要的 `deltaPx` 可为 `null`，例如图文接触净距未知，或焦点净距缺失且内核用 0 占位。焦点净距 `spacingMetrics.measuredPx` 实测为 0 时，相对建议值 3 px 的偏差为 −3。对比度偏差则是比值之差。详见[告警证据与人工复核](./docs/FINDING_EVIDENCE.md)。
 - 请将 `report.html` 与 `screenshots/` 一起保留。视图的 `screenshotPath` 指向全览图，通过 `crops[].findingIds` 关联告警及其 `cropScreenshotPath`。多条告警可共用一张裁图，也可能无图（默认每视图最多 12 张裁图）。默认 `--screenshots on-finding` 仅为有告警的视图保存截图。`--screenshots never` 关闭截图保存，`--no-pill-optical` 关闭光学检测。Web 图层隔离失败时保留几何结果，视图的 `opticalSkipReason` 记录跳过原因。
-- **运行时覆盖率与安全区证据（源码候选，`v0.5.0` 之后）**：CLI（`--json` 与文本）、MCP 与 SDK 均输出 `coverageSummary`（`completeCoverageClaimed: false`），明确区分 `measured`、`not-run`（`no-screenshot`、`optical-disabled`、`occlusion-limit-exceeded`）与 `unknown`（缺失或历史数据绝不伪造 `0`）。原生安全区优先级为 `explicit-config` > `window-insets` > `accessibility-tree`（仅采信贴边系统栏，绝不猜测输入法键盘、应用导航栏、刘海、灵动岛或 iOS Home Indicator）> `heuristic-default`（`inferred-default`，`confirmed: false`）；`macos` 为 `not-applicable`。详见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)与[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)。
+- **运行时覆盖率与安全区证据（源码候选，`v0.5.0` 之后）**：CLI（`--json` 与文本）与 MCP 直接输出 `coverageSummary`（`completeCoverageClaimed: false`）；SDK 扫描返回值（如 `scanMacOSWindow`）不含 `coverageSummary` 字段，需调用 `summarizeReportCoverage(result.results)`（或 `summarizeViewCoverage(view)`）。覆盖率明确区分 `measured`、`not-run`（`no-screenshot`、`optical-disabled`、`occlusion-limit-exceeded`）与 `unknown`（缺失或历史数据绝不伪造 `0`），且不宣称完整热区测定。原生安全区优先级为 `explicit-config` > `window-insets` > `accessibility-tree`（仅采信贴边系统栏，绝不猜测输入法键盘、应用导航栏、刘海、灵动岛或 iOS Home Indicator）> `heuristic-default`（`inferred-default`，`confirmed: false`）；`macos` 为 `not-applicable`。详见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)与[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)。
 
 ## 开发与验证
 
