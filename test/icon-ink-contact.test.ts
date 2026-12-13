@@ -109,14 +109,34 @@ describe('icon and label contact', () => {
 
   it('does not assign a text-colored stroke to the label, directly or through use', async () => {
     const { buttons, image, contacts, measurements } = await scan([
-      button(-3, outlined, 'Help'),
+      ...['Help', 'Info', 'Buy'].map(label => button(-3, outlined, label)),
       button(-3, use.replace('#square', '#outlined'), 'Help'),
       button(-3, use.replace('<use', '<use stroke="currentColor" stroke-width="1"'), 'Help'),
     ]);
     for (const atom of buttons) expect(reference(image, atom)).toEqual({ gap: 0.5, overlap: 0 });
-    expect(measurements).toHaveLength(3);
+    expect(measurements).toHaveLength(5);
     expect(contacts).toEqual([]);
     expect(measurements.every(m => m.metrics.iconTextRowGap === undefined)).toBe(true);
+  });
+
+  it('requires continuous ink past the full stroke and never infers its penetration', async () => {
+    const thick = outlined.replace('stroke-width="1"', 'stroke-width="2"');
+    const { buttons, image, contacts, measurements } = await scan([
+      button(-3.5, outlined, 'Help'),
+      button(4, thick, 'Select', 'flex-direction:row-reverse'),
+      button(-6, `<g transform="translate(2 2) scale(.8)">${outlined}</g>`),
+      button(-5, thick, 'Info'), // First glyph hidden in the stroke.
+      button(-6, use.replace('#square', '#outlined')),
+      button(-6, outlined.replace('#0073e6', 'none')),
+      button(-6, outlined.replace('#1a1e23', '#1a1e24')),
+      button(-6, outlined, 'Select', 'color:transparent'),
+    ]);
+    expect(reference(image, buttons[0]).gap).toBe(0);
+    for (const i of [1, 2, 3]) expect(reference(image, buttons[i], i === 1).overlap).toBeGreaterThan(0);
+    expect(buttons[2].iconTextHint?.outlinedRect?.strokeWidthPx).toBeCloseTo(0.8);
+    expect(buttons.slice(4).every(a => !a.iconTextHint)).toBe(true);
+    expect(contacts.map(f => [f.subject.id, f.deltaPx])).toEqual(buttons.slice(0, 3).map(a => [a.id, 0]));
+    expect(measurements.find(m => m.atom === buttons[3])?.metrics.iconTextRowGap).toBeUndefined();
   });
 
   it('requires visible, independently colored stroke ink and only counts painted geometry', async () => {
@@ -175,6 +195,15 @@ describe('icon and label contact', () => {
       for (const color of [null, [], Array(3), [0, 0, 0, 0], [0, '0', 0], [-1, 0, 0], [0, 256, 0], [0, 0, NaN], [0, 1.5, 2]]) {
         verify({ ...hint, [key]: color }, 'iconTextHint.' + key);
       }
+    }
+    const outlinedHint = { ...hint, strokeColor: hint.textColor };
+    const rect = { strokeWidthPx: 1, fillColor: [0, 115, 230] };
+    verify({ ...hint, outlinedRect: rect }, 'outlinedRect');
+    verify({ ...outlinedHint, outlinedRect: null }, 'outlinedRect');
+    verify({ ...outlinedHint, outlinedRect: { ...rect, fillColor: hint.textColor } }, 'outlinedRect.fillColor');
+    verify({ ...outlinedHint, outlinedRect: { ...rect, fillColor: [0, 256, 0] } }, 'outlinedRect.fillColor');
+    for (const strokeWidthPx of [NaN, Infinity, -1, 0, '1', hint.icon.width]) {
+      verify({ ...outlinedHint, outlinedRect: { ...rect, strokeWidthPx } }, 'outlinedRect.strokeWidthPx');
     }
   });
 
