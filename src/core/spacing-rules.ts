@@ -1479,6 +1479,13 @@ export function analyzeSpacingAndGeometry(
         }
         const minW = Math.min(upper.rect.width, lower.rect.width);
         if (gapY >= 0 && gapY < 4 && minW > 0 && ox >= minW * 0.35) {
+          // A floating tool can overlap a block but does not set its vertical spacing.
+          if (
+            (upper.kind === 'control' && upper.isFloatingTool) ||
+            (lower.kind === 'control' && lower.isFloatingTool)
+          ) {
+            continue;
+          }
           // Avoid flagging heading directly above card here (handled more specifically by `heading-proximity-violation`)
           if (upper.kind === 'heading' && (lower.kind === 'card' || lower.kind === 'table')) {
             continue;

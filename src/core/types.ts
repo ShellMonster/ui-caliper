@@ -91,6 +91,8 @@ export interface VisualAtom {
   readonly inAsideContainer?: boolean;
   /** True when the atom is a top-level page/app header or titlebar (`<header>`, `[role="banner"]` outside `<main>`/cards) or sits inside one. */
   readonly inPageHeader?: boolean;
+  /** An independently positioned tool outside the normal flow of stacked content. */
+  readonly isFloatingTool?: boolean;
   /** True when a card container represents the primary `<main>` / inset app workspace canvas shell. */
   readonly isMainWorkspaceCanvas?: boolean;
   /** Absolute-positioned floating corner badges/counters inside a button/pill (excluded from optical ink-centering bounds). */

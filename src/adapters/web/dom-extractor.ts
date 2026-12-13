@@ -2418,6 +2418,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       inNavContainer: inNavContainer || undefined,
       inAsideContainer: inAsideContainer || undefined,
       inPageHeader: inPageHeader || undefined,
+      isFloatingTool:
+        (st.position === 'fixed' && item.controlTag === 'icon-button' && !closestPageHeader && !inNavContainer) ||
+        undefined,
       isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
       floatingBadgeRects: item.floatingBadgeRects,
       isPillCandidate: item.isPillCandidate,
