@@ -147,7 +147,7 @@ describe('computational geometry & game-engine collision kernel', () => {
         maxX: 200,
         maxY: 132,
         orderKey: id,
-        value: id,
+        value: { kind: 'same' },
       };
     });
     const query = (input: typeof items) =>
@@ -155,7 +155,7 @@ describe('computational geometry & game-engine collision kernel', () => {
 
     const first = query(items);
     const second = query([...items].reverse());
-    expect(first.values).toEqual(['item-000', 'item-001', 'item-002', 'item-003', 'item-004']);
+    expect(first.values).toEqual(items.slice(0, 5).map((item) => item.value));
     expect(second.values).toEqual(first.values);
     expect(first.truncated).toBe(true);
     expect(first.examined).toBeGreaterThanOrEqual(5);
