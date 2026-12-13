@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
+import { visibleBounds } from '../core/crops.js';
 import { normalizeReportLang } from '../core/i18n.js';
 import type { PageScanResult, ReportLang } from '../core/types.js';
 
@@ -137,6 +138,11 @@ export function buildHtmlReport(
                       : f.spacingMetrics?.unit
                         ? safeUnitLabel(f.spacingMetrics.unit)
                         : unit;
+                    const offscreenNote = visibleBounds(f.subject.rect, res.analysis.viewport)
+                      ? ''
+                      : `<div class="sub">${en
+                          ? 'Subject outside the viewport. The screenshot cannot confirm this finding.'
+                          : '主体位于视口外，无法通过本次截图核实该告警。'}</div>`;
                     const om = f.opticalMetrics;
                     const iconPart =
                       om && om.iconRect
@@ -164,6 +170,7 @@ export function buildHtmlReport(
                       <td>${f.crossRegion ? (en ? 'Yes' : '是') : (en ? 'No' : '否')}</td>
                       <td>
                         <div>${escapeHtml(f.message)}</div>
+                        ${offscreenNote}
                         ${opticalNote}
                         ${spacingNote}
                         <div class="sub mono">subject: ${escapeHtml(f.subject.selector)} | anchor: ${escapeHtml(f.anchor.selector)}</div>

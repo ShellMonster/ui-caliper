@@ -30,8 +30,26 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+type Bounds = Pick<BoxRect, 'left' | 'top' | 'right' | 'bottom'>;
+
+export function visibleBounds(rect: BoxRect, viewport: { width: number; height: number }): Bounds | null {
+  const left = Math.max(0, rect.left);
+  const top = Math.max(0, rect.top);
+  const right = Math.min(viewport.width, rect.right);
+  const bottom = Math.min(viewport.height, rect.bottom);
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
+}
+
+// Keep the subject inside the crop after rounding. For oversized subjects, show the leading edge.
+function clipStart(padded: number, start: number, end: number, size: number, limit: number): number {
+  const latest = Math.floor(start);
+  const earliest = Math.min(latest, Math.ceil(end - size));
+  return clamp(clamp(Math.round(padded), earliest, latest), 0, limit - size);
+}
+
 function computeClipForBox(
-  union: { left: number; top: number; right: number; bottom: number },
+  union: Bounds,
+  subject: Bounds,
   viewport: { width: number; height: number },
   opts: Required<CropPlanOptions>,
 ): CropRect | null {
@@ -64,23 +82,16 @@ function computeClipForBox(
   const maxW = Math.min(opts.maxWidth, vw);
   const maxH = Math.min(opts.maxHeight, vh);
 
-  let width = Math.min(maxW, Math.round(right - left));
-  let height = Math.min(maxH, Math.round(bottom - top));
-  let x = Math.round(left);
-  let y = Math.round(top);
-
-  if (x < 0) x = 0;
-  if (y < 0) y = 0;
-  if (x + width > vw) x = Math.max(0, vw - width);
-  if (y + height > vh) y = Math.max(0, vh - height);
-  width = Math.min(width, vw - x);
-  height = Math.min(height, vh - y);
-
+  const width = Math.min(maxW, Math.round(right - left));
+  const height = Math.min(maxH, Math.round(bottom - top));
   if (width < 4 || height < 4) return null;
+
+  const x = clipStart(left, subject.left, subject.right, width, viewport.width);
+  const y = clipStart(top, subject.top, subject.bottom, height, viewport.height);
   return { x, y, width, height };
 }
 
-function unionRects(a: BoxRect, b: BoxRect) {
+function unionRects(a: Bounds, b: Bounds) {
   return {
     left: Math.min(a.left, b.left),
     top: Math.min(a.top, b.top),
@@ -130,22 +141,21 @@ export function planFindingCrops(
   const groups: Array<{ findings: LayoutFinding[]; clip: CropRect }> = [];
 
   for (const finding of prioritized) {
-    const rawUnion = unionRects(finding.subject.rect, finding.anchor.rect);
+    // Overscan can yield valid findings with no subject pixels in the screenshot.
+    const subject = visibleBounds(finding.subject.rect, viewport);
+    if (!subject) continue;
+    const anchor = visibleBounds(finding.anchor.rect, viewport);
+    const rawUnion = anchor ? unionRects(subject, anchor) : subject;
     const unionW = rawUnion.right - rawUnion.left;
     const unionH = rawUnion.bottom - rawUnion.top;
 
     // If anchor and subject are extremely far apart (> maxWidth or > maxHeight), focus tightly on subject
     const targetBox =
       unionW + opts.padX * 2 > opts.maxWidth || unionH + opts.padY * 2 > opts.maxHeight
-        ? {
-            left: finding.subject.rect.left,
-            top: finding.subject.rect.top,
-            right: finding.subject.rect.right,
-            bottom: finding.subject.rect.bottom,
-          }
+        ? subject
         : rawUnion;
 
-    const clip = computeClipForBox(targetBox, viewport, opts);
+    const clip = computeClipForBox(targetBox, subject, viewport, opts);
     if (!clip) continue;
 
     // Merge into an existing crop group if overlap >= mergeOverlapRatio and merged stays within max bounds

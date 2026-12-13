@@ -76,6 +76,43 @@ function makeFinding(
 }
 
 describe('planFindingCrops', () => {
+  it('skips offscreen subjects before padding, merging or spending the crop budget', () => {
+    const viewport = { width: 390, height: 844 };
+    const visible = atom('visible', 33, 795.58, 324, 46.08);
+    const below = atom('below', 33, 950.84, 324, 46.08);
+    const offscreen = makeFinding('F-2', below, below, { deltaPx: 61 });
+    const onScreen = makeFinding('F-1', visible, visible, { severity: 'warn' });
+    const touching = makeFinding('F-3', atom('above', 0, -32, 100, 32), visible);
+    const findings = [offscreen, touching, onScreen];
+
+    expect(planFindingCrops([offscreen], viewport)).toEqual([]);
+    expect(planFindingCrops(findings, viewport, { maxCropsPerPage: 1 })).toEqual([
+      { id: 'CROP-1', findings: [onScreen], severity: 'warn', clip: { x: 0, y: 694, width: 390, height: 150 } },
+    ]);
+    expect(findings.map((f) => f.id)).toEqual(['F-2', 'F-3', 'F-1']);
+  });
+
+  it('uses only visible geometry for partial subjects and ignores wholly offscreen anchors', () => {
+    const viewport = { width: 1280, height: 800 };
+    const subject = atom('partial', 1200, 799.5, 200, 200);
+    const visible = atom('visible', 1200, 799.5, 80, 0.5);
+    const outside = atom('outside', 1280, 520, 100, 32);
+    const [crop] = planFindingCrops([makeFinding('F-1', subject, outside)], viewport);
+    expect(crop.clip).toEqual(planFindingCrops([makeFinding('F-1', visible, visible)], viewport)[0].clip);
+    expect(crop.clip).toEqual({ x: 960, y: 660, width: 320, height: 140 });
+    expect(planFindingCrops([makeFinding('F-2', outside, subject)], viewport)).toEqual([]);
+  });
+
+  it('keeps an oversized subject in the image even when padding exceeds the crop limits', () => {
+    const subject = atom('large', 400, 300, 2000, 1000);
+    const [crop] = planFindingCrops(
+      [makeFinding('F-1', subject, subject)],
+      { width: 1280, height: 800 },
+      { padX: 240, padY: 240, maxWidth: 160, maxHeight: 120 },
+    );
+    expect(crop.clip).toEqual({ x: 400, y: 300, width: 160, height: 120 });
+  });
+
   it('computes clamped union clips with min size & merges heavily overlapping findings into one crop', () => {
     const search = atom('search', 10, 12, 220, 28);
     const btn = atom('btn', 240, 17, 100, 32);
@@ -120,6 +157,7 @@ describe('HTML report side-by-side crop wall', () => {
   it('renders side-by-side crop cards and escapes crop titles safely', () => {
     const s = atom('s', 100, 100, 200, 32);
     const a = atom('a', 320, 105, 100, 32);
+    const below = atom('below', 353, 811, 342, 46);
     const fake: PageScanResult = {
       url: 'http://127.0.0.1:4173/',
       title: 'Demo',
@@ -141,7 +179,7 @@ describe('HTML report side-by-side crop wall', () => {
         xRails: [],
         yRails: [],
         decisions: [],
-        findings: [makeFinding('F-1', s, a)],
+        findings: [makeFinding('F-1', s, a), makeFinding('F-2', below, a)],
         metrics: {
           totalAtoms: 2,
           totalXRails: 2,
@@ -153,7 +191,7 @@ describe('HTML report side-by-side crop wall', () => {
           newRailEdgeCount: 7,
           railCoverageRatio: 0,
           offRailRatio: 0.13,
-          findingCount: 1,
+          findingCount: 2,
           crossRegionFindingCount: 0,
           gridScore: 88,
         },
@@ -164,6 +202,9 @@ describe('HTML report side-by-side crop wall', () => {
     expect(html).toContain('class="crop-grid"');
     expect(html).toContain('screenshots/crops/13inch_1_crop-1.png');
     expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('finding F-2');
+    expect(html.match(/主体位于视口外/g)).toHaveLength(1);
+    expect(buildHtmlReport([fake], { lang: 'en' }).match(/Subject outside the viewport/g)).toHaveLength(1);
   });
 });
 
