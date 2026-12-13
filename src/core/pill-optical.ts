@@ -1,4 +1,5 @@
 import { normalizeReportLang, pickLang } from './i18n.js';
+import { validateBoxRect } from './layer-rules.js';
 import type { PixelImage } from './png-codec.js';
 import { sdRoundedBox } from './spatial-index.js';
 import type {
@@ -195,6 +196,129 @@ function extractRawText(atom: VisualAtom): string {
   return bracketed ? bracketed[1].trim() : '';
 }
 
+type Rgb = readonly [number, number, number];
+
+export function validateIconTextHint(hint: VisualAtom['iconTextHint']): void {
+  if (hint === undefined) return;
+  if (!hint || typeof hint !== 'object') throw new TypeError('iconTextHint must be an object');
+  validateBoxRect('iconTextHint.icon', hint.icon);
+  validateBoxRect('iconTextHint.text', hint.text);
+  for (const key of ['textColor', 'strokeColor'] as const) {
+    const color = hint[key];
+    if (key === 'strokeColor' && color === undefined) continue;
+    if (!Array.isArray(color) || color.length !== 3 ||
+        ![0, 1, 2].every(i => Number.isInteger(color[i]) && color[i] >= 0 && color[i] <= 255)) {
+      throw new RangeError(`iconTextHint.${key} must contain three RGB bytes in [0, 255]`);
+    }
+  }
+}
+
+// Fraction of foreground in a pixel along a known color transition. Reject
+// pixels off the segment (e.g. antialiasing against a different background).
+function coverage(pixel: Rgb, base: Rgb, fg: Rgb): number | undefined {
+  const dr = fg[0] - base[0], dg = fg[1] - base[1], db = fg[2] - base[2];
+  const r = pixel[0] - base[0], g = pixel[1] - base[1], b = pixel[2] - base[2];
+  const fraction = (r * dr + g * dg + b * db) / (dr * dr + dg * dg + db * db);
+  if (fraction >= -0.02 && fraction <= 1.02 &&
+      Math.max(Math.abs(r - fraction * dr), Math.abs(g - fraction * dg), Math.abs(b - fraction * db)) <= 6) {
+    return fraction;
+  }
+}
+
+// Examine a small strip from the icon towards the label, mirrored for suffixes.
+// The DOM supplies search windows only. Require both colors in exclusive areas
+// before interpreting adjacent pixels in the shared rows.
+function measureIconTextBoundary(
+  hint: NonNullable<VisualAtom['iconTextHint']>, s: number, bg: Rgb,
+  sample: (x: number, y: number) => Rgb | undefined,
+): number | undefined {
+  const { icon, text, textColor, strokeColor } = hint;
+  if (!(icon.width >= 4 && icon.width <= 32 && text.width >= 4) ||
+      rgbDist(textColor, bg) < 80 || (strokeColor && rgbDist(strokeColor, textColor) < 80)) return;
+  const leading = icon.midX < text.midX;
+  const edge = Math.round((leading ? icon.right : icon.left) * s);
+  const start = (leading ? text.left * s - edge : edge - text.right * s);
+  const top = Math.floor(Math.max(icon.top, text.top) * s);
+  const bottom = Math.ceil(Math.min(icon.bottom, text.bottom) * s);
+  if (!Number.isSafeInteger(edge) || !Number.isSafeInteger(top) || !Number.isSafeInteger(bottom) ||
+      !(bottom - top >= 2 && bottom - top <= 32 * s + 2 && start >= -8 * s && start <= 2 * s + 1)) return;
+  const from = -Math.floor(Math.min(icon.width, 12) * s);
+  const to = Math.min(Math.ceil(10 * s), Math.floor(start + text.width * s));
+  const pixel = (i: number, y: number) => sample(leading ? edge + i : edge - 1 - i, y);
+  const counts = new Map<number, number>();
+  let iconColor: Rgb | undefined;
+  let peak = 0;
+  let labelPixels = 0;
+  for (let y = top; y < bottom; y++) {
+    for (let i = from; i < to; i++) {
+      const p = pixel(i, y);
+      if (!p) continue;
+      if (i >= Math.max(1, start)) {
+        if (rgbDist(p, textColor) <= 12) labelPixels++;
+      } else if (i < Math.min(-1, start - 1) && rgbDist(p, bg) >= 80 && rgbDist(p, textColor) >= 80 &&
+                 (!strokeColor || rgbDist(p, strokeColor) <= 12)) {
+        const key = (p[0] << 16) | (p[1] << 8) | p[2];
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        if (count > peak) {
+          peak = count;
+          iconColor = p;
+        }
+      }
+    }
+  }
+  // Collinear colors make antialiased icon edges indistinguishable from text.
+  if (!iconColor || peak < 6 || labelPixels < 4 ||
+      coverage(iconColor, bg, textColor) !== undefined || coverage(textColor, bg, iconColor) !== undefined ||
+      coverage(bg, iconColor, textColor) !== undefined) return;
+
+  let gap = Infinity;
+  let contacts = 0;
+  let blends = 0;
+  let penetration = 0;
+  // Track the exposed icon contour above and below each transition. Only
+  // infer occlusion across a column with support on both sides of the glyph.
+  const rows: { end: number; first: number; blended: boolean; support: number }[] = [];
+  for (let y = top; y < bottom; y++) {
+    let end = -Infinity;
+    let first = Infinity;
+    let blended = false;
+    let support = -Infinity;
+    for (let i = from; i < to; i++) {
+      const p = pixel(i, y);
+      if (!p) continue;
+      const overIcon = coverage(p, iconColor, textColor);
+      const overBg = coverage(p, bg, textColor);
+      if (i >= Math.floor(start) - 1 && ((overBg ?? 0) >= 0.28 || (overIcon ?? 0) >= 0.28)) {
+        first = i;
+        blended = overIcon !== undefined && overIcon < 0.9 && overBg === undefined;
+        break;
+      }
+      const ink = coverage(p, bg, iconColor) ?? 0;
+      if ((strokeColor || i <= 0) && ((overIcon !== undefined && overIcon < 0.28) || ink >= 0.75)) end = i + 1;
+      // An antialiased corner just inside the shape can corroborate a
+      // solid contour, but cannot establish contact or depth on its own.
+      if (i < 0 && i === end && ink >= 0.28) support = i + 1;
+    }
+    rows.push({ end, first, blended, support: Math.max(end, support) });
+    if (end === first) contacts++;
+    gap = Math.min(gap, first - end);
+  }
+  if (!Number.isFinite(gap) || (gap === 0 && contacts < 2)) return;
+  if (gap > 0) return round2(gap / s);
+  const contour = Math.max(...rows.map(r => r.end));
+  const above = rows.findIndex(r => r.support >= contour);
+  let below = rows.length - 1;
+  while (rows[below].support < contour) below--;
+  for (let i = above + 1; i < below; i++) {
+    const { end, first, blended } = rows[i];
+    if (end !== first || first >= contour) continue;
+    if (blended) blends++;
+    penetration = Math.max(penetration, contour - first);
+  }
+  return blends >= 2 && penetration >= 2 ? round2(-penetration / s) : 0;
+}
+
 /**
  * Measures the actual rendered visual capsule/field bounds, tight text ink bounds,
  * horizontal/vertical padding gaps, and optional separated icon geometry using
@@ -223,6 +347,7 @@ export function measurePillOpticalInImage(
       `scaleFactor must be a finite number in (0, 10], got ${String(scaleFactor)}`,
     );
   }
+  validateIconTextHint(atom.iconTextHint);
   if (atom.isWrappedActionLink) return null;
   // Skip CSS-rotated/skewed elements (diagonal edges inside AABB invalidate axis-aligned wall scans;
   // their geometry is handled via OBB+SAT in spacing-rules.ts).
@@ -1366,6 +1491,14 @@ export function measurePillOpticalInImage(
     iconRect,
     iconPosition: iconRect ? iconPosition : undefined,
     iconTextGap,
+    iconTextRowGap: atom.iconTextHint && !iconRect
+      ? measureIconTextBoundary(atom.iconTextHint, s, pillBg, (x, y) => {
+          const row = y - scanTop;
+          if (row < 0 || row >= scanH || x < rowSafeLeft[row] || x >= rowSafeRight[row] ||
+              (hasBadgeMasks && isInBadgeMask(x, y))) return;
+          return rgbAt(img, x, y);
+        })
+      : undefined,
     iconTextMidYDelta,
     inkCentroidOffsetY,
     minSdfWallDist,
@@ -1506,7 +1639,11 @@ export function analyzePillOpticalAlignment(
     validateFiniteRange('maxPillsChecked', userOptions.maxPillsChecked, 120, 1, 500),
   );
 
-  const candidates = atoms.filter(isOpticalEligibleAtom).slice(0, maxPillsChecked);
+  const candidates: VisualAtom[] = [];
+  for (const atom of atoms) {
+    if (candidates.length < maxPillsChecked && isOpticalEligibleAtom(atom)) candidates.push(atom);
+    else validateIconTextHint(atom.iconTextHint); // Measured candidates are validated at the direct entry point.
+  }
   const measurements: PillOpticalMeasurement[] = [];
   const findings: LayoutFinding[] = [];
   const asymmetricAtomIds = new Set<string>();
@@ -1721,7 +1858,27 @@ export function analyzePillOpticalAlignment(
       }
     }
 
-    // -----------------------------------------------------------------------
+    // Keep contact separate from group gap drift: fused runs are not spacing anchors.
+    const rowGap = metrics.iconTextRowGap;
+    if (rowGap !== undefined && rowGap <= 0) {
+      findings.push({
+        id: `OPT-${findings.length + 1}`,
+        rule: 'icon-text-contact',
+        axis: 'optical',
+        severity: 'warn',
+        subject: atom,
+        anchor: atom,
+        deltaPx: rowGap,
+        crossRegion: false,
+        opticalMetrics: metrics,
+        message: rowGap < 0
+          ? pickLang(lang, `${atom.label} 图标与文字墨迹疑似重叠约 ${-rowGap}${unit}`,
+              `Likely icon and text ink overlap in ${atom.label} by about ${-rowGap}${unit}`)
+          : pickLang(lang, `${atom.label} 图标与文字墨迹紧贴，同一行未见空隙`,
+              `Icon and text ink touch in ${atom.label} with no visible gap on the same row`),
+      });
+    }
+
     // Rule 5a: `icon-text-misalign` (icon vertical center vs text vertical center)
     // -----------------------------------------------------------------------
     if (metrics.iconRect && metrics.iconTextMidYDelta !== undefined) {
