@@ -79,6 +79,8 @@ export type { SnapshotAnalyzeOptions } from './runtime/node-pipeline.js';
 // ---------------------------------------------------------------------------
 export { buildHtmlReport, writeScanReportFiles } from './report/html-report.js';
 export type { HtmlReportOptions, WriteReportResult } from './report/html-report.js';
+export { toReportFinding } from './report/finding-evidence.js';
+export type { FindingEvidence, ReportFinding } from './report/finding-evidence.js';
 
 // ---------------------------------------------------------------------------
 // Platform Adapters (Web / Browser, Native Android, Native iOS)

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
+import { summarizeFinding } from '../report/finding-evidence.js';
 import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls } from '../adapters/web/browser.js';
 import type { AnalyzerOptions } from '../core/types.js';
@@ -433,19 +434,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
               screenshotPath: c.screenshotPath,
               clip: c.clip,
             })),
-            findings: r.analysis.findings.map((f) => ({
-              id: f.id,
-              rule: f.rule,
-              severity: f.severity,
-              deltaPx: f.deltaPx,
-              crossRegion: f.crossRegion,
-              subjectSelector: f.subject.selector,
-              anchorSelector: f.anchor.selector,
-              message: f.message,
-              opticalMetrics: f.opticalMetrics,
-              spacingMetrics: f.spacingMetrics,
-              cropScreenshotPath: f.cropScreenshotPath,
-            })),
+            findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
           })),
         };
 
@@ -554,19 +543,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
               screenshotPath: c.screenshotPath,
               clip: c.clip,
             })),
-            findings: r.analysis.findings.map((f) => ({
-              id: f.id,
-              rule: f.rule,
-              severity: f.severity,
-              deltaPx: f.deltaPx,
-              crossRegion: f.crossRegion,
-              subjectSelector: f.subject.selector,
-              anchorSelector: f.anchor.selector,
-              message: f.message,
-              opticalMetrics: f.opticalMetrics,
-              spacingMetrics: f.spacingMetrics,
-              cropScreenshotPath: f.cropScreenshotPath,
-            })),
+            findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
           })),
         };
 

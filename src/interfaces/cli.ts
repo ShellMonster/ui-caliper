@@ -3,11 +3,12 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { describeFinding, summarizeFinding, toReportFinding } from '../report/finding-evidence.js';
 import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls, VIEWPORT_PRESETS } from '../adapters/web/browser.js';
 import { runDevAndScan } from '../adapters/web/dev-runner.js';
 import { runDoctor, startStdioMcpServer } from './mcp.js';
-import type { AnalyzerOptions, PageScanResult } from '../core/types.js';
+import type { AnalyzerOptions, PageScanResult, ReportLang } from '../core/types.js';
 import {
   parseBoundedNumber,
   parseCliNumber,
@@ -86,6 +87,7 @@ function printScanSummary(
   reportJsonPath: string | undefined,
   reportHtmlPath: string | undefined,
   asJson: boolean,
+  lang: ReportLang = 'zh',
 ): { totalFindings: number; totalErrors: number } {
   let totalFindings = 0;
   let totalErrors = 0;
@@ -114,19 +116,7 @@ function printScanSummary(
             perf: r.analysis.perf,
             screenshotPath: r.screenshotPath,
             crops: r.crops,
-            findings: r.analysis.findings.map((f) => ({
-              id: f.id,
-              rule: f.rule,
-              severity: f.severity,
-              deltaPx: f.deltaPx,
-              crossRegion: f.crossRegion,
-              message: f.message,
-              subjectSelector: f.subject.selector,
-              anchorSelector: f.anchor.selector,
-              opticalMetrics: f.opticalMetrics,
-              spacingMetrics: f.spacingMetrics,
-              cropScreenshotPath: f.cropScreenshotPath,
-            })),
+            findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
           })),
         },
         null,
@@ -149,10 +139,11 @@ function printScanSummary(
       `  [${res.viewport.id}]${layerTag} ${res.url} -> Score ${metrics.gridScore}/100 | cov=${Math.round(metrics.railCoverageRatio * 100)}% | atoms=${metrics.totalAtoms} | X:${metrics.strongXRails} Y:${metrics.strongYRails} | findings=${metrics.findingCount} | crops=${cropCount} | extract=${perf.extractTimeMs ?? 0}ms, math=${perf.analysisTimeMs}ms`,
     );
     for (const f of findings) {
-      const fUnit = f.opticalMetrics?.unit ?? unit;
+      const fUnit = f.opticalMetrics?.unit ?? f.spacingMetrics?.unit ?? unit;
+      const { basis, assessment, delta } = describeFinding(toReportFinding(f, res), lang, fUnit);
       const cropNote = f.cropScreenshotPath ? ` [crop: ${f.cropScreenshotPath}]` : '';
       console.log(
-        `     - [${f.severity.toUpperCase()}] ${f.rule} (${f.deltaPx > 0 ? `+${f.deltaPx}` : f.deltaPx}${fUnit}): ${f.message}${cropNote}`,
+        `     - [${f.severity.toUpperCase()}] ${f.id} ${f.rule} (${delta}) · ${basis} · ${assessment}\n       ${lang === 'en' ? 'Rule inference' : '规则推断'} · ${f.message}${cropNote}`,
       );
     }
   }
@@ -490,6 +481,7 @@ async function main() {
     scanOutcome.reportJsonPath,
     scanOutcome.reportHtmlPath,
     asJson,
+    parsedLang,
   );
 
   if (openReport && scanOutcome.reportHtmlPath) {
