@@ -51,6 +51,7 @@ export {
   measurePillOpticalInImage,
 } from './core/pill-optical.js';
 export type {
+  PillOpticalExecutionStats,
   PillOpticalMeasurement,
   PillOpticalOptions,
   PillOpticalResult,
@@ -67,6 +68,32 @@ export {
 export type {
   CoreAtomAnalysisInput,
 } from './core/pipeline.js';
+export {
+  MAX_OPTICAL_OCCLUSIONS,
+  MAX_SURFACE_CARDS_CHECKED,
+  createOpticalOcclusionIndex,
+  defaultUnitForPlatform,
+  evaluateOpticalOcclusion,
+  isMobilePlatform,
+  isOpticalCardCandidate,
+  isOpticalControlCandidate,
+  resolveHitRect,
+  resolveSafeAreaInsets,
+  resolveSpatialBounds,
+  resolveVisibleRect,
+  resolveVisualRect,
+  validateAtomBoundsEvidence,
+  validateOpticalOcclusions,
+  validatePlatformKind,
+  validateSafeAreaInsets,
+  validateSnapshotSafeArea,
+} from './core/capture-evidence.js';
+export type {
+  OpticalOcclusionCheck,
+  OpticalOcclusionIndex,
+  ResolvedAtomBound,
+  ResolvedSafeArea,
+} from './core/capture-evidence.js';
 
 // ---------------------------------------------------------------------------
 // Node Runtime Orchestration

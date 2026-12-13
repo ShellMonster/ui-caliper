@@ -1,3 +1,8 @@
+import {
+  isOpticalCardCandidate,
+  isOpticalControlCandidate,
+  MAX_SURFACE_CARDS_CHECKED,
+} from './capture-evidence.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
 import { validateBoxRect } from './layer-rules.js';
 import type { PixelImage } from './png-codec.js';
@@ -53,9 +58,18 @@ export interface PillOpticalMeasurement {
   readonly metrics: OpticalTextMetrics;
 }
 
+export interface PillOpticalExecutionStats {
+  readonly eligible: number;
+  readonly evaluable: number;
+  readonly evaluated: number;
+  readonly insufficientEvidence: number;
+  readonly skippedTruncated: number;
+}
+
 export interface PillOpticalResult {
   readonly measurements: readonly PillOpticalMeasurement[];
   readonly findings: readonly LayoutFinding[];
+  readonly execution: PillOpticalExecutionStats;
 }
 
 function round2(n: number): number {
@@ -151,39 +165,6 @@ function medianRgb(samples: readonly (readonly [number, number, number])[]): [nu
   const bs = samples.map((s) => s[2]).sort((a, b) => a - b);
   const mid = Math.floor(samples.length / 2);
   return [rs[mid], gs[mid], bs[mid]];
-}
-
-function isOpticalEligibleAtom(atom: VisualAtom): boolean {
-  if (atom.isWrappedActionLink || atom.controlTag === 'switch' || atom.controlTag === 'icon-button') {
-    return false;
-  }
-  if (atom.isPillCandidate) {
-    return (
-      atom.rect.height >= 14 &&
-      atom.rect.height <= 72 &&
-      atom.rect.width >= 20 &&
-      atom.rect.width <= 420
-    );
-  }
-  if (atom.kind !== 'control') return false;
-  if (atom.subKind === 'field') {
-    return (
-      atom.rect.height >= 18 &&
-      atom.rect.height <= 64 &&
-      atom.rect.width >= 40 &&
-      atom.rect.width <= 960
-    );
-  }
-  if (atom.subKind !== 'button' && atom.subKind !== 'pill') {
-    return false;
-  }
-  // Single-line compact buttons / chips / tags
-  return (
-    atom.rect.height >= 16 &&
-    atom.rect.height <= 64 &&
-    atom.rect.width >= 28 &&
-    atom.rect.width <= 360
-  );
 }
 
 function extractRawText(atom: VisualAtom): string {
@@ -1743,22 +1724,38 @@ export function analyzePillOpticalAlignment(
     validateFiniteRange('maxPillsChecked', userOptions.maxPillsChecked, 120, 1, 500),
   );
 
-  const candidates: VisualAtom[] = [];
-  for (const atom of atoms) {
-    if (candidates.length < maxPillsChecked && isOpticalEligibleAtom(atom)) candidates.push(atom);
-    else validateIconTextHint(atom.iconTextHint); // Measured candidates are validated at the direct entry point.
+  const FLAG_ELIGIBLE = 1;
+  const FLAG_EVALUABLE = 2;
+  const FLAG_EVALUATED = 4;
+  const atomFlags = new Uint8Array(atoms.length);
+
+  const candidates: Array<{ readonly atom: VisualAtom; readonly index: number }> = [];
+  for (let i = 0; i < atoms.length; i++) {
+    const atom = atoms[i];
+    if (isOpticalControlCandidate(atom)) {
+      atomFlags[i] |= FLAG_ELIGIBLE;
+      if (candidates.length < maxPillsChecked) {
+        atomFlags[i] |= FLAG_EVALUABLE;
+        candidates.push({ atom, index: i });
+      } else {
+        validateIconTextHint(atom.iconTextHint);
+      }
+    } else {
+      validateIconTextHint(atom.iconTextHint); // Measured candidates are validated at the direct entry point.
+    }
   }
   const measurements: PillOpticalMeasurement[] = [];
   const findings: LayoutFinding[] = [];
   const asymmetricAtomIds = new Set<string>();
   const clippedOverflowAtomIds = new Set<string>();
 
-  for (const atom of candidates) {
+  for (const { atom, index } of candidates) {
     const metrics = measurePillOpticalInImage(atom, screenshot, scaleFactor, unit, {
       bgDiffThreshold,
       inkDiffThreshold,
     });
     if (!metrics) continue;
+    atomFlags[index] |= FLAG_EVALUATED;
     measurements.push({ atom, metrics });
 
     const isField = atom.subKind === 'field';
@@ -2341,15 +2338,18 @@ export function analyzePillOpticalAlignment(
   // surrounding background across >= 3 of 4 edges (guarded to explicit cards
   // on non-uniform rendered screenshots to avoid blank-mock false positives).
   // -------------------------------------------------------------------------
-  if (checkSurfaceBoundary && screenshot.width >= 40 && screenshot.height >= 40) {
-    const cardCandidates = atoms.filter(
-      (a) =>
-        a.kind === 'card' &&
-        a.hasDistinctSurface === true &&
-        a.rect.width >= 120 &&
-        a.rect.height >= 60,
-    );
-    if (cardCandidates.length > 0) {
+  if (checkSurfaceBoundary) {
+    const cardCandidates: Array<{ readonly atom: VisualAtom; readonly index: number }> = [];
+    for (let i = 0; i < atoms.length; i++) {
+      const atom = atoms[i];
+      if (!isOpticalCardCandidate(atom)) continue;
+      atomFlags[i] |= FLAG_ELIGIBLE;
+      if (cardCandidates.length < MAX_SURFACE_CARDS_CHECKED) {
+        atomFlags[i] |= FLAG_EVALUABLE;
+        cardCandidates.push({ atom, index: i });
+      }
+    }
+    if (cardCandidates.length > 0 && screenshot.width >= 40 && screenshot.height >= 40) {
       // Quick non-uniformity check on screenshot (skip synthetic 1-color blank test PNGs)
       const firstRgb = rgbAt(screenshot, 2, 2);
       let hasRenderedVariance = false;
@@ -2368,10 +2368,9 @@ export function analyzePillOpticalAlignment(
         const s = scaleFactor;
         const insetPx = Math.max(2, Math.round(4 * s));
         const outsetPx = Math.max(3, Math.round(5 * s));
-        const cardLimit = Math.min(cardCandidates.length, 60);
 
-        for (let ci = 0; ci < cardLimit; ci++) {
-          const card = cardCandidates[ci];
+        for (let ci = 0; ci < cardCandidates.length; ci++) {
+          const { atom: card, index: cardIndex } = cardCandidates[ci];
           const lPx = Math.round(card.rect.left * s);
           const tPx = Math.round(card.rect.top * s);
           const rPx = Math.round(card.rect.right * s);
@@ -2384,6 +2383,7 @@ export function analyzePillOpticalAlignment(
           ) {
             continue;
           }
+          atomFlags[cardIndex] |= FLAG_EVALUATED;
 
           const sampleEdge = (
             edge: 'top' | 'bottom' | 'left' | 'right',
@@ -2483,7 +2483,37 @@ export function analyzePillOpticalAlignment(
     }
   }
 
-  return { measurements, findings };
+  let eligible = 0;
+  let evaluable = 0;
+  let evaluated = 0;
+  let insufficientEvidence = 0;
+  let skippedTruncated = 0;
+  for (let i = 0; i < atomFlags.length; i++) {
+    const f = atomFlags[i];
+    if ((f & FLAG_ELIGIBLE) === 0) continue;
+    eligible++;
+    if ((f & FLAG_EVALUATED) !== 0) {
+      evaluable++;
+      evaluated++;
+    } else if ((f & FLAG_EVALUABLE) !== 0) {
+      evaluable++;
+      insufficientEvidence++;
+    } else {
+      skippedTruncated++;
+    }
+  }
+
+  return {
+    measurements,
+    findings,
+    execution: {
+      eligible,
+      evaluable,
+      evaluated,
+      insufficientEvidence,
+      skippedTruncated,
+    },
+  };
 }
 
 /**

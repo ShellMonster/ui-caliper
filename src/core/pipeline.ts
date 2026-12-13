@@ -1,3 +1,17 @@
+import {
+  buildOpticalOcclusionSkip,
+  createOpticalOcclusionIndex,
+  defaultUnitForPlatform,
+  isMobilePlatform,
+  isOpticalCardCandidate,
+  isOpticalControlCandidate,
+  resolveVisibleRect,
+  validateAtomBoundsEvidence,
+  validatePlatformKind,
+  validateSafeAreaInsets,
+  validateSnapshotSafeArea,
+  type ResolvedSafeArea,
+} from './capture-evidence.js';
 import { analyzeDomLayoutRules } from './dom-rules.js';
 import { normalizeReportLang } from './i18n.js';
 import {
@@ -19,14 +33,19 @@ import {
 } from './rails.js';
 import { analyzeSpacingAndGeometry, type SpacingRuleOptions } from './spacing-rules.js';
 import type {
+  AnalysisCoverage,
   AnalyzerOptions,
+  BoxRect,
   CoordUnit,
   LayerMeta,
+  OpticalOcclusionSkip,
   PageDomMeta,
   PerfStats,
   PlatformKind,
   RailGridAnalysis,
   ReportLang,
+  SafeAreaInsets,
+  SnapshotSafeArea,
   VisualAtom,
 } from './types.js';
 
@@ -38,6 +57,10 @@ export interface CoreAtomAnalysisInput {
   readonly scaleFactor?: number;
   readonly layer?: LayerMeta;
   readonly pageMeta?: PageDomMeta;
+  /** Measured or adapter-supplied safe-area insets from `CaptureSnapshot.safeArea` (lower priority than explicit config). */
+  readonly snapshotSafeArea?: SnapshotSafeArea;
+  /** Same-layer viewport logical rects occluding this layer's screenshot pixels. */
+  readonly opticalOcclusions?: readonly BoxRect[];
   readonly lang?: ReportLang;
   readonly stats?: Partial<PerfStats>;
   readonly decodedScreenshot?: PixelImage;
@@ -47,18 +70,62 @@ export interface CoreAtomAnalysisInput {
   readonly pillOpticalOptions?: PillOpticalOptions;
 }
 
+function mergeSafeAreaInsets(
+  base?: SafeAreaInsets,
+  override?: SafeAreaInsets,
+): SafeAreaInsets | undefined {
+  if (!base && !override) return undefined;
+  return {
+    ...(base?.top !== undefined ? { top: base.top } : {}),
+    ...(base?.bottom !== undefined ? { bottom: base.bottom } : {}),
+    ...(base?.left !== undefined ? { left: base.left } : {}),
+    ...(base?.right !== undefined ? { right: base.right } : {}),
+    ...(override?.top !== undefined ? { top: override.top } : {}),
+    ...(override?.bottom !== undefined ? { bottom: override.bottom } : {}),
+    ...(override?.left !== undefined ? { left: override.left } : {}),
+    ...(override?.right !== undefined ? { right: override.right } : {}),
+  };
+}
+
 /**
  * Shared platform-agnostic core analysis helper used by BOTH the Web browser adapter
  * and the native iOS/Android snapshot pipeline so rail + spacing + optical rules stay 100% consistent.
  */
 export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAnalysis {
   validateViewportDimensions(input.viewport);
-  const platform: PlatformKind = input.platform ?? 'web';
-  const unit = input.unit ?? (platform === 'ios' ? 'pt' : platform === 'android' ? 'dp' : 'px');
+  if (input.platform !== undefined) {
+    validatePlatformKind(input.platform);
+  }
+  if (input.spacingOptions?.platform !== undefined) {
+    validatePlatformKind(input.spacingOptions.platform);
+  }
+  if (
+    input.platform !== undefined &&
+    input.spacingOptions?.platform !== undefined &&
+    input.platform !== input.spacingOptions.platform
+  ) {
+    throw new RangeError(
+      `Conflicting platform: input.platform ('${input.platform}') does not match spacingOptions.platform ('${input.spacingOptions.platform}')`,
+    );
+  }
+  const platform: PlatformKind = input.platform ?? input.spacingOptions?.platform ?? 'web';
+  validatePlatformKind(platform);
+  const unit = input.unit ?? defaultUnitForPlatform(platform);
   const lang: ReportLang = normalizeReportLang(input.lang ?? input.analyzerOptions?.lang);
   const scaleFactor = input.scaleFactor ?? 1;
   if (typeof scaleFactor !== 'number' || !Number.isFinite(scaleFactor) || scaleFactor <= 0 || scaleFactor > 10) {
     throw new RangeError(`scaleFactor must be a finite number in (0, 10], got ${String(scaleFactor)}`);
+  }
+  validateSafeAreaInsets('analyzerOptions.safeAreaInsets', input.analyzerOptions?.safeAreaInsets);
+  validateSafeAreaInsets('spacingOptions.safeAreaInsets', input.spacingOptions?.safeAreaInsets);
+  validateSnapshotSafeArea(input.snapshotSafeArea);
+  validateSnapshotSafeArea(input.spacingOptions?.snapshotSafeArea);
+  const occlusionIndex = createOpticalOcclusionIndex(input.opticalOcclusions);
+  if (!Array.isArray(input.atoms)) {
+    throw new TypeError('atoms must be an array of VisualAtom');
+  }
+  for (const atom of input.atoms) {
+    validateAtomBoundsEvidence(atom);
   }
 
   const rawAnalysis = analyzeRailGrid(input.atoms, input.viewport, {
@@ -87,7 +154,17 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     },
   };
 
-  if (input.analyzerOptions?.enableSpacingRules ?? true) {
+  const spacingExecuted = input.analyzerOptions?.enableSpacingRules ?? true;
+  let resolvedSafeArea: ResolvedSafeArea = {
+    applicable: false,
+    status: 'not-applicable',
+  };
+
+  if (spacingExecuted) {
+    const mergedSafeAreaInsets = mergeSafeAreaInsets(
+      input.analyzerOptions?.safeAreaInsets,
+      input.spacingOptions?.safeAreaInsets,
+    );
     const spacingRes = analyzeSpacingAndGeometry(retainedAtoms, input.viewport, {
       platform,
       unit,
@@ -97,9 +174,11 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       maxAtoms: input.analyzerOptions?.maxAtoms,
       gridStepPx: input.analyzerOptions?.gridStepPx,
       minTouchTargetPx: input.analyzerOptions?.minTouchTargetPx,
-      safeAreaInsets: input.analyzerOptions?.safeAreaInsets,
+      snapshotSafeArea: input.snapshotSafeArea,
       ...input.spacingOptions,
+      ...(mergedSafeAreaInsets ? { safeAreaInsets: mergedSafeAreaInsets } : {}),
     });
+    resolvedSafeArea = spacingRes.resolvedSafeArea;
     totalAnalysisMs = Math.round((totalAnalysisMs + spacingRes.analysisTimeMs) * 100) / 100;
     if (spacingRes.truncation) {
       const rail = analysis.perf.truncation?.candidates;
@@ -129,6 +208,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     if (spacingRes.findings.length > 0) {
       // Pixel-perfect narrow-phase confirmation for heading/text overlaps when a screenshot is available:
       // suppresses empty transparent bounding-box overlaps where zero visible ink collides in the intersection ROI.
+      // When the intersection ROI is occluded by a foreground overlay, skip untrustworthy pixel suppression
+      // and keep the geometric collision finding.
       const filteredSpacing = input.decodedScreenshot
         ? spacingRes.findings.filter((f) => {
             if (
@@ -136,6 +217,12 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
               f.spacingMetrics?.highlightRect &&
               (f.subject.kind === 'heading' || f.anchor.kind === 'heading')
             ) {
+              if (
+                occlusionIndex.count > 0 &&
+                occlusionIndex.evaluate(f.spacingMetrics.highlightRect).occluded
+              ) {
+                return true;
+              }
               return hasVisualOverlapInk(
                 input.decodedScreenshot!,
                 scaleFactor,
@@ -170,20 +257,65 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     };
   }
 
-  if ((input.checkPillOptical ?? true) && input.decodedScreenshot) {
+  const opticalRequested = input.checkPillOptical ?? true;
+  const checkSurfaceBoundary = input.pillOpticalOptions?.checkSurfaceBoundary ?? true;
+  const isOpticalCandidate = (atom: VisualAtom): boolean =>
+    isOpticalControlCandidate(atom) || (checkSurfaceBoundary && isOpticalCardCandidate(atom));
+
+  let eligibleOpticalCount = 0;
+  const occludedAtoms: OpticalOcclusionSkip[] = [];
+  let opticalExecuted = false;
+  let opticalDisabledReason: 'no-screenshot' | 'optical-disabled' | undefined;
+  let opticalEvaluable = 0;
+  let opticalEvaluated = 0;
+  let opticalInsufficientEvidence = 0;
+  let opticalSkippedTruncated = 0;
+
+  if (opticalRequested && input.decodedScreenshot) {
+    opticalExecuted = true;
+    const unoccludedAtomsForOptical: VisualAtom[] = [];
+    for (const atom of retainedAtoms) {
+      const isEligible = isOpticalCandidate(atom);
+      if (!isEligible) {
+        validateIconTextHint(atom.iconTextHint);
+        continue;
+      }
+      eligibleOpticalCount++;
+      if (occlusionIndex.count > 0) {
+        const occCheck = occlusionIndex.evaluate(resolveVisibleRect(atom).rect);
+        if (occCheck.occluded) {
+          // Still validate iconTextHint on occluded atoms so malformed evidence is never silently ignored.
+          validateIconTextHint(atom.iconTextHint);
+          const skip = buildOpticalOcclusionSkip(atom, occCheck);
+          if (skip) occludedAtoms.push(skip);
+          continue;
+        }
+      }
+      unoccludedAtomsForOptical.push(atom);
+    }
+
     const optical = analyzePillOpticalAlignment(
-      retainedAtoms,
+      unoccludedAtomsForOptical,
       input.decodedScreenshot,
       scaleFactor,
       unit,
       { lang, ...input.pillOpticalOptions },
     );
+    opticalEvaluable = optical.execution.evaluable;
+    opticalEvaluated = optical.execution.evaluated;
+    opticalInsufficientEvidence = optical.execution.insufficientEvidence;
+    opticalSkippedTruncated = optical.execution.skippedTruncated;
     if (optical.findings.length > 0) {
       analysis = mergeAdditionalFindings(analysis, optical.findings);
     }
   } else {
-    // Reject malformed snapshot evidence even when pixel analysis is disabled.
-    for (const atom of retainedAtoms) validateIconTextHint(atom.iconTextHint);
+    opticalDisabledReason = opticalRequested ? 'no-screenshot' : 'optical-disabled';
+    // Skip occlusion evaluation when optical checks do not execute, while still counting
+    // eligible atoms and validating malformed snapshot evidence.
+    for (const atom of retainedAtoms) {
+      if (isOpticalCandidate(atom)) eligibleOpticalCount++;
+      validateIconTextHint(atom.iconTextHint);
+    }
   }
 
   validatePopoverLayerRuleOptions(input.analyzerOptions?.popoverRules);
@@ -208,5 +340,57 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     };
   }
 
-  return analysis;
+  let withVisualRect = 0;
+  let withHitRect = 0;
+  let withVisibleRect = 0;
+  for (const atom of retainedAtoms) {
+    if (atom.visualRect) withVisualRect++;
+    if (atom.hitRect) withHitRect++;
+    if (atom.visibleRect) withVisibleRect++;
+  }
+
+  const coverage: AnalysisCoverage = {
+    completeCoverageClaimed: false,
+    atoms: {
+      collected: input.atoms.length,
+      retained: retainedAtoms.length,
+      truncated: Math.max(0, input.atoms.length - retainedAtoms.length),
+    },
+    bounds: {
+      withVisualRect,
+      withHitRect,
+      withVisibleRect,
+    },
+    geometry: {
+      railsExecuted: true,
+      spacingExecuted,
+      domRulesExecuted: spacingExecuted,
+      mobileRulesApplicable: spacingExecuted && isMobilePlatform(platform),
+      truncated: Boolean(analysis.perf.truncation),
+    },
+    safeArea: {
+      applicable: resolvedSafeArea.applicable,
+      status: resolvedSafeArea.status,
+      ...(resolvedSafeArea.top ? { top: resolvedSafeArea.top } : {}),
+      ...(resolvedSafeArea.bottom ? { bottom: resolvedSafeArea.bottom } : {}),
+      ...(resolvedSafeArea.left ? { left: resolvedSafeArea.left } : {}),
+      ...(resolvedSafeArea.right ? { right: resolvedSafeArea.right } : {}),
+    },
+    optical: {
+      executed: opticalExecuted,
+      ...(opticalDisabledReason ? { disabledReason: opticalDisabledReason } : {}),
+      eligible: eligibleOpticalCount,
+      skippedOccluded: occludedAtoms.length,
+      skippedTruncated: opticalSkippedTruncated,
+      evaluable: opticalEvaluable,
+      evaluated: opticalEvaluated,
+      insufficientEvidence: opticalInsufficientEvidence,
+      occludedAtoms,
+    },
+  };
+
+  return {
+    ...analysis,
+    coverage,
+  };
 }

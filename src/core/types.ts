@@ -1,4 +1,4 @@
-export type PlatformKind = 'web' | 'ios' | 'android';
+export type PlatformKind = 'web' | 'ios' | 'android' | 'macos';
 
 export type ReportLang = 'zh' | 'en';
 
@@ -15,6 +15,38 @@ export type LayerKind =
   | 'tab-panel';
 
 export type AtomKind = 'control' | 'card' | 'heading' | 'table';
+
+export type GeometryEvidenceSource =
+  | 'dom-layout'
+  | 'dom-paint'
+  | 'accessibility-tree'
+  | 'native-view'
+  | 'window-insets'
+  | 'pixel-refined'
+  | 'explicit-config'
+  | 'heuristic-default';
+
+export type SafeAreaEvidenceSource =
+  | 'explicit-config'
+  | 'window-insets'
+  | 'accessibility-tree'
+  | 'heuristic-default';
+
+export interface AtomBoundsEvidence {
+  /** Source of `atom.rect` (canonical layout bounds). */
+  readonly layout?: GeometryEvidenceSource;
+  /** Source of `atom.visualRect` (painted/rendered visual bounds). */
+  readonly visual?: GeometryEvidenceSource;
+  /** Source of `atom.hitRect` (interactive hit/touch target bounds). */
+  readonly hit?: GeometryEvidenceSource;
+  /** Source of `atom.visibleRect` (clipped visible bounds within viewport/scroll ancestors). */
+  readonly visible?: GeometryEvidenceSource;
+}
+
+export interface SnapshotSafeArea {
+  readonly insets: SafeAreaInsets;
+  readonly source: Exclude<SafeAreaEvidenceSource, 'explicit-config'>;
+}
 
 export type Axis = 'x' | 'y';
 
@@ -192,7 +224,16 @@ export interface VisualAtom {
     readonly right: number;
     readonly bottom: number;
   };
+  /** Canonical layout bounds in viewport logical coordinates (`px` / `pt` / `dp`). */
   readonly rect: BoxRect;
+  /** Optional painted/rendered visual bounds when distinct from layout bounds (e.g. visual pill inside expanded hit-slop). */
+  readonly visualRect?: BoxRect;
+  /** Optional interactive hit/touch target bounds when distinct from layout bounds (e.g. iOS 44pt expanded hit target or Android TouchDelegate). */
+  readonly hitRect?: BoxRect;
+  /** Optional clipped visible bounds within viewport or scroll/clip ancestors. */
+  readonly visibleRect?: BoxRect;
+  /** Provenance of supplied bounds rects so downstream rules and reports distinguish measured bounds from defaults. */
+  readonly boundsEvidence?: AtomBoundsEvidence;
 }
 
 /**
@@ -438,8 +479,14 @@ export interface SpacingAnnotation {
   readonly highlightRect?: BoxRect;
   /** Optional secondary reference band (e.g., opposite padding or viewport margin). */
   readonly secondaryRect?: BoxRect;
-  /** Logical Y coordinate of the mobile safe-area boundary line. */
+  /** Logical Y coordinate of the mobile safe-area boundary line (top/bottom). */
   readonly safeAreaLineY?: number;
+  /** Logical X coordinate of the mobile safe-area boundary line (left/right). */
+  readonly safeAreaLineX?: number;
+  /** Provenance of the geometry or safe-area bound used for this finding. */
+  readonly evidenceSource?: GeometryEvidenceSource | SafeAreaEvidenceSource;
+  /** True when the threshold or bound was inferred from a heuristic default rather than measured or explicitly configured. */
+  readonly isInferred?: boolean;
   readonly unit?: CoordUnit;
 }
 
@@ -477,6 +524,10 @@ export interface SafeAreaInsets {
   readonly top?: number;
   /** Bottom safe-area inset in logical units (0..200). */
   readonly bottom?: number;
+  /** Optional left safe-area inset in logical units (0..200). */
+  readonly left?: number;
+  /** Optional right safe-area inset in logical units (0..200). */
+  readonly right?: number;
 }
 
 export interface CropRect {
@@ -520,7 +571,7 @@ export interface AnalyzerOptions {
   readonly gridStepPx?: number;
   /** Optional mobile minimum touch-target size override (16..96). Default: iOS 44pt, Android 48dp. */
   readonly minTouchTargetPx?: number;
-  /** Optional mobile safe-area inset overrides (top/bottom in 0..200). */
+  /** Optional mobile safe-area inset overrides (top/bottom/left/right in 0..200). */
   readonly safeAreaInsets?: SafeAreaInsets;
   /** Enable cross-platform spacing, padding, margin, overlap, overflow & mobile rules. Default: true */
   readonly enableSpacingRules?: boolean;
@@ -593,6 +644,65 @@ export interface GridMetrics {
   readonly gridScore: number;
 }
 
+export interface OpticalOcclusionSkip {
+  readonly atomId: string;
+  readonly label: string;
+  readonly reason: 'occluded-partial' | 'occluded-full';
+  /** Fraction [0..1] of the atom's visible/visual box covered by `opticalOcclusions`. */
+  readonly occludedRatio: number;
+}
+
+export interface SafeAreaEdgeCoverage {
+  readonly inset: number;
+  readonly source: SafeAreaEvidenceSource;
+  /** True only for explicit config or measured platform evidence; false for heuristic defaults. */
+  readonly confirmed: boolean;
+}
+
+export interface AnalysisCoverage {
+  /**
+   * Runtime coverage reports executed checks only and never claims complete defect coverage
+   * without human ground-truth annotations.
+   */
+  readonly completeCoverageClaimed: false;
+  readonly atoms: {
+    readonly collected: number;
+    readonly retained: number;
+    readonly truncated: number;
+  };
+  readonly bounds: {
+    readonly withVisualRect: number;
+    readonly withHitRect: number;
+    readonly withVisibleRect: number;
+  };
+  readonly geometry: {
+    readonly railsExecuted: boolean;
+    readonly spacingExecuted: boolean;
+    readonly domRulesExecuted: boolean;
+    readonly mobileRulesApplicable: boolean;
+    readonly truncated: boolean;
+  };
+  readonly safeArea: {
+    readonly applicable: boolean;
+    readonly status: 'measured' | 'configured' | 'inferred-default' | 'mixed' | 'not-applicable';
+    readonly top?: SafeAreaEdgeCoverage;
+    readonly bottom?: SafeAreaEdgeCoverage;
+    readonly left?: SafeAreaEdgeCoverage;
+    readonly right?: SafeAreaEdgeCoverage;
+  };
+  readonly optical: {
+    readonly executed: boolean;
+    readonly disabledReason?: 'no-screenshot' | 'optical-disabled';
+    readonly eligible: number;
+    readonly skippedOccluded: number;
+    readonly skippedTruncated: number;
+    readonly evaluable: number;
+    readonly evaluated: number;
+    readonly insufficientEvidence: number;
+    readonly occludedAtoms: readonly OpticalOcclusionSkip[];
+  };
+}
+
 export interface RailGridAnalysis {
   readonly viewport: { readonly width: number; readonly height: number };
   readonly xRails: readonly PixelRail[];
@@ -601,6 +711,8 @@ export interface RailGridAnalysis {
   readonly findings: readonly LayoutFinding[];
   readonly metrics: GridMetrics;
   readonly perf: PerfStats;
+  /** Runtime execution, evidence-source, occlusion-skip, and truncation coverage summary. */
+  readonly coverage?: AnalysisCoverage;
 }
 
 /**
@@ -665,6 +777,14 @@ export interface CaptureSnapshot {
   readonly atoms: readonly VisualAtom[];
   readonly layer?: LayerMeta;
   readonly pageMeta?: PageDomMeta;
+  /** Measured or adapter-supplied safe-area insets in logical units with explicit provenance. */
+  readonly safeArea?: SnapshotSafeArea;
+  /**
+   * Same-layer viewport logical rectangles of foreground overlays/sheets/popovers that occlude
+   * this layer's screenshot pixels. Controls intersecting these rectangles skip untrustworthy
+   * optical judgments while preserving geometry and collision checks.
+   */
+  readonly opticalOcclusions?: readonly BoxRect[];
   readonly rawScreenshotPng?: Buffer;
   readonly stats?: Partial<PerfStats>;
   readonly deviceInfo?: DeviceInfo;
