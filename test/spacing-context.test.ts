@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
+import { analyzeCaptureSnapshot, type CaptureSnapshot } from '../src/index.js';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
 import type { VisualAtom } from '../src/core/types.js';
@@ -178,6 +179,51 @@ describe('rendered navigation groups in Chromium', () => {
     return { gridCandidates, gaps: findings.filter(f => f.rule === 'sibling-gap-inconsistent') };
   };
 
+  async function replay(atoms: VisualAtom[], missing: number[]) {
+    const snapshot: CaptureSnapshot = {
+      platform: 'web', unit: 'px', scaleFactor: 1, target: 'local', title: 'nav',
+      viewport: { ...viewport, id: 'mobile', label: 'mobile' },
+      atoms: atoms.map((a, i) => missing.includes(i) ? { ...a, navGroupId: undefined } : a),
+    };
+    const { analysis } = await analyzeCaptureSnapshot(JSON.parse(JSON.stringify(snapshot)), {
+      spacingOptions: { gridStepPx: 8 },
+    });
+    return {
+      gridCandidates: analysis.perf.gridCandidates,
+      gaps: analysis.findings.filter(f => f.rule === 'sibling-gap-inconsistent'),
+    };
+  }
+
+  it.each([0, 14])('replays a %i px outlier with partial group IDs without joining separate lists', async gap => {
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport });
+      const pair = (id: string, offset = 0) => `<li style="margin-left:${offset}px"><button id="${id}1">A</button></li>
+        <li style="margin-left:8px"><button id="${id}2">B</button></li>`;
+      await page.setContent(style + `<nav><ul>${pair('a')}<li hidden></li>${pair('b', gap)}</ul></nav>`);
+      const { atoms } = await page.evaluate(extractVisualAtomsInBrowser, {});
+      expect(atoms).toHaveLength(4);
+      expect(atoms[0].navGroupId).toBeDefined();
+      expect(new Set(atoms.map(a => a.navGroupId)).size).toBe(1);
+      for (const missing of [[], [1], [2], [0, 3], [0, 1, 2, 3]]) {
+        expect(await replay(atoms, missing), `missing ${missing}`).toMatchObject({
+          gridCandidates: 3,
+          gaps: [{ anchor: { id: atoms[1].id }, subject: { id: atoms[2].id },
+            spacingMetrics: { measuredPx: gap, expectedPx: 8 } }],
+        });
+      }
+
+      await page.setContent(style + `<nav style="gap:${gap}px"><ul>${pair('a')}</ul><ul>${pair('b')}</ul></nav>`);
+      const split = await page.evaluate(extractVisualAtomsInBrowser, {});
+      expect(split.atoms[0].navGroupId).not.toBe(split.atoms[3].navGroupId);
+      for (const missing of [[], [1], [2], [1, 2]]) {
+        expect((await replay(split.atoms, missing)).gaps).toEqual([]);
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+
   it('measures both outliers for all 24 CSS orders with or without hidden siblings and IDs', async () => {
     const browser = await chromium.launch();
     try {
@@ -236,6 +282,9 @@ describe('rendered navigation groups in Chromium', () => {
       const sampled = await page.evaluate(extractVisualAtomsInBrowser, {});
       expect(sampled.atoms.map(a => a.rect.left)).toEqual([8, 144, 288, 334]);
       expect(analyzeRow(sampled.atoms)).toEqual({ gridCandidates: 1, gaps: [] });
+      for (const missing of [[0, 1], [0, 1, 2], [0, 1, 2, 3]]) {
+        expect(await replay(sampled.atoms, missing)).toEqual({ gridCandidates: 1, gaps: [] });
+      }
     } finally {
       await browser.close();
     }

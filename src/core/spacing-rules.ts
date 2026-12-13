@@ -390,16 +390,30 @@ export function analyzeSpacingAndGeometry(
     let prev = sorted[0];
 
     const limit = Math.min(sorted.length, MAX_ACTIVE_WINDOW);
-    // A partial capture may retain navigation context on only one side
-    // of a gap. Require a compact cluster as well as a control-sized void.
-    const ungroupedNavPair = (a: VisualAtom, b: VisualAtom) =>
-      !a.navGroupId && !b.navGroupId && (a.inNavContainer || b.inNavContainer);
+    // Missing IDs alone do not split a row. If the nearest known groups
+    // disagree, keep the intervening unknown stretch separate from both.
+    let navBoundaries: Set<number> | undefined;
+    const horizontalControls = orientation === 'horizontal' && sorted[0].kind === 'control';
+    if (horizontalControls) {
+      let lastKnown = -1;
+      for (let i = 0; i < limit; i++) {
+        if (!sorted[i].navGroupId) continue;
+        if (lastKnown >= 0 && sorted[lastKnown].navGroupId !== sorted[i].navGroupId) {
+          navBoundaries ??= new Set();
+          navBoundaries.add(lastKnown + 1);
+          navBoundaries.add(i);
+        }
+        lastKnown = i;
+      }
+    }
+    const hasNavContext = (a: VisualAtom, b: VisualAtom) =>
+      a.inNavContainer || b.inNavContainer || a.navGroupId || b.navGroupId;
     let tightestNavGap = Infinity;
-    if (platform === 'web' && orientation === 'horizontal' && sorted[0].kind === 'control') {
+    if (platform === 'web' && horizontalControls) {
       for (let i = 1; i < limit; i++) {
         const a = sorted[i - 1];
         const b = sorted[i];
-        if (!ungroupedNavPair(a, b)) continue;
+        if (!hasNavContext(a, b) || navBoundaries?.has(i)) continue;
         const gap = b.rect.left - a.rect.right;
         if (gap >= 0) tightestNavGap = Math.min(tightestNavGap, gap);
       }
@@ -409,8 +423,10 @@ export function analyzeSpacingAndGeometry(
       candidateTruncatedQueries++;
       candidateExamined += limit;
     }
+    let crossedNavBoundary = false;
     for (let i = 1; i < limit; i++) {
       const cur = sorted[i];
+      if (navBoundaries?.has(i)) crossedNavBoundary = true;
       if (areAncestorRelated(prev, cur, ancestorSets)) continue;
       // Break runs when control families change so input-to-input gaps aren't compared with
       // button-to-button gaps (both vertical form stacks and horizontal filter-input + action-button toolbars).
@@ -426,10 +442,10 @@ export function analyzeSpacingAndGeometry(
       // W3.3: Split horizontal sibling-gap runs across distinct <td> table cells
       const isTableCellBoundary =
         orientation === 'horizontal' && prev.tableCellId !== cur.tableCellId;
-      const isNavBoundary = orientation === 'horizontal' && prev.navGroupId !== cur.navGroupId;
-      if (isControlFamilyChange || isTableCellBoundary || isNavBoundary) {
+      if (isControlFamilyChange || isTableCellBoundary || crossedNavBoundary) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
+        crossedNavBoundary = false;
         prev = cur;
         continue;
       }
@@ -444,7 +460,9 @@ export function analyzeSpacingAndGeometry(
       }
 
       const gap = round2(Math.max(0, rawGap));
-      const isNavVoid = tightestNavGap !== Infinity && ungroupedNavPair(prev, cur) &&
+      // Without two explicit IDs, require a compact cluster and a control-sized void.
+      const isNavVoid = tightestNavGap !== Infinity && (!prev.navGroupId || !cur.navGroupId) &&
+        hasNavContext(prev, cur) &&
         gap >= Math.max(28, prev.rect.width, cur.rect.width, tightestNavGap * 3);
       // Gap-ratio logical group break: if a horizontal row jumps >= 3x above the previous gap
       // (and >= 28px), treat it as a separate toolbar/action cluster rather than one uniform run.
