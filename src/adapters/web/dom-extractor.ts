@@ -420,9 +420,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   };
 
   const looksLikeVisualCard = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
-    if (rect.width < 160 || rect.height < 40) return false;
+    if (rect.width < 160) return false;
+    // A scaled-down region may still clip a full-size action in layout space.
+    const short = rect.height < 40;
+    if (short && (el.getAttribute('role') !== 'region' || el.offsetHeight < 40)) return false;
     if (rect.width >= vw * 0.96 && rect.height >= vh * 0.9) return false;
-    if (el.matches(EXPLICIT_CARD_SELECTOR)) return true;
+    if (el.matches(EXPLICIT_CARD_SELECTOR)) return !short;
     const hasBorder =
       (Number.parseFloat(style.borderTopWidth) || 0) >= 1 &&
       (Number.parseFloat(style.borderBottomWidth) || 0) >= 1 &&
@@ -436,7 +439,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         pageNotices.add(el);
         return false;
       }
-      return hasBg || hasBorder || hasShadow;
+      return !short && (hasBg || hasBorder || hasShadow);
     }
     if (
       el.tagName !== 'DIV' &&
@@ -739,18 +742,37 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   // Probe C measures exposed boxes and text in the main walk. Ancestor scroll
   // extents also include pseudo-elements and virtual spacers, even through cards.
-  const createNoticeScope = () => ({
-    edges: {
+  // DOMRect and Range use viewport pixels. client/offset/scroll metrics use
+  // rounded layout pixels, before CSS zoom and ancestor transforms.
+  const noticeAxis = (
+    start: number, end: number, size: number, clientStart: number, clientSize: number,
+    startBorder: string, endBorder: string,
+  ) => {
+    const scale = size > 0 ? (end - start) / size : 1;
+    const before = Number.parseFloat(startBorder) || 0;
+    const after = Number.parseFloat(endBorder) || 0;
+    // Prefer fractional borders unless a scrollbar gutter also takes up space.
+    const gutter = size - clientSize > before + after + 1;
+    return {
+      scale,
+      start: start + (gutter ? clientStart : before) * scale,
+      end: end - (gutter ? size - clientStart - clientSize : after) * scale,
+    };
+  };
+  const createNoticeScope = (el: HTMLElement) => {
+    const r = getRect(el);
+    const s = getStyle(el);
+    const edges = {
+      x: noticeAxis(r.left, r.right, el.offsetWidth, el.clientLeft, el.clientWidth, s.borderLeftWidth, s.borderRightWidth),
+      y: noticeAxis(r.top, r.bottom, el.offsetHeight, el.clientTop, el.clientHeight, s.borderTopWidth, s.borderBottomWidth),
       right: -Infinity,
       bottom: -Infinity,
       controls: { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
       nodeBudget: maxDomNodesVisited,
       textBudget: 120,
-    },
-    exposeX: true,
-    exposeY: true,
-    measureContent: true,
-  });
+    };
+    return { edges, exposeX: true, exposeY: true, measureContent: true };
+  };
   const noticeContent = new WeakMap<HTMLElement, ReturnType<typeof createNoticeScope>>();
   const parentNoticeScope = (el: HTMLElement) => {
     if (getStyle(el).position === 'fixed') return;
@@ -759,7 +781,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   };
   const trackNoticeContent = (el: HTMLElement) => {
     const isNotice = pageNotices.has(el);
-    const scope = isNotice ? createNoticeScope() : parentNoticeScope(el);
+    const scope = isNotice ? createNoticeScope(el) : parentNoticeScope(el);
     if (!scope) return;
     const { edges } = scope;
     let { exposeX, exposeY } = scope;
@@ -796,15 +818,17 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       const range = document.createRange();
       range.selectNodeContents(node);
       const lines = range.getClientRects();
-      const lineHeight = Number.parseFloat(style.lineHeight) || 0;
+      const lineHeight = (Number.parseFloat(style.lineHeight) || 0) * edges.y.scale;
       // Range measures glyph runs without CSS leading. Start at the final
       // fragment so a long wrapped paragraph retains its full bottom edge.
       for (let i = lines.length - 1; i >= 0 && edges.textBudget > 0; i--, edges.textBudget--) {
         const rect = lines[i];
         if (rect.width < 1 || rect.height < 1) continue;
         if (exposeX && style.pointerEvents !== 'none') edges.right = Math.max(edges.right, rect.right);
+        // The first half of the leading rounds down. Keep the fractional
+        // remainder on the bottom edge of a zoomed line.
         const leading = Math.max(0, lineHeight - rect.height);
-        if (exposeY) edges.bottom = Math.max(edges.bottom, rect.bottom + Math.ceil(leading / 2));
+        if (exposeY) edges.bottom = Math.max(edges.bottom, rect.bottom + leading - Math.floor(leading / 2));
       }
     }
   };
@@ -3306,17 +3330,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       if (!edges) continue;
       // Scroll extents bound text/decorative evidence only. Negative margins
       // can clip controls without increasing either scroll dimension.
-      const left = r.left + el.clientLeft;
-      const top = r.top + el.clientTop;
-      const right = left + el.clientWidth;
-      const bottom = top + el.clientHeight;
-      const { controls } = edges;
-      const controlRight = round2(controls.right - right);
-      const controlBottom = round2(controls.bottom - bottom);
-      const controlLeft = round2(left - controls.left);
-      const controlTop = round2(top - controls.top);
-      const textRight = Math.min(overW, round2(edges.right - right));
-      const textBottom = Math.min(overH, round2(edges.bottom - bottom));
+      const { controls, x, y } = edges;
+      const controlRight = round2(controls.right - x.end);
+      const controlBottom = round2(controls.bottom - y.end);
+      const controlLeft = round2(x.start - controls.left);
+      const controlTop = round2(y.start - controls.top);
+      const textRight = round2(Math.min(overW * x.scale, edges.right - x.end));
+      const textBottom = round2(Math.min(overH * y.scale, edges.bottom - y.end));
       if (clipsX && !hasEllipsis && (controlRight > 1.5 || textRight > 2.5)) {
         recordClip('right', Math.max(controlRight, textRight));
       }

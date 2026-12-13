@@ -179,6 +179,47 @@ describe('page-wide notices and independent cards', () => {
     }
   });
 
+  it.each([
+    { viewport: mobile, zoom: 1.25, scaleY: 1, border: 8 },
+    { viewport: desktop, zoom: 0.8, scaleY: 1, border: 0 },
+    { viewport: mobile, zoom: 1, scaleY: 1.25, border: 10 },
+  ])('measures notice clipping in viewport pixels at zoom $zoom and ancestor scaleY($scaleY)', async ({
+    viewport, zoom, scaleY, border,
+  }) => {
+    const y = zoom * scaleY;
+    const button = '<button id="save">Save</button>';
+    const action = '<p>Choose a setting</p>' + button;
+    const heading = '<h2 id="choice">Choose<br>Settings</h2>';
+    for (const [content, height, css, expected] of [
+      [action, 68, 'margin-left:auto;margin-right:8px', []],
+      [action, 48, 'width:calc(100% + 20px)', [['right', 20 * zoom], ['bottom', 20 * y]]],
+      // Neither negative margin increases the scroll extent.
+      [button, 68, 'margin:-10px 0 0 -20px', [['left', 20 * zoom], ['top', 10 * y]]],
+      [heading, 48, '', [['bottom', 12 * y]]],
+      [heading, 60, '', []],
+    ] as const) {
+      const html = clippedNotice('div', content, height + 2 * border) + `<style>
+        body { transform-origin: top left; transform: scaleY(${scaleY}) }
+        #notice { zoom: ${zoom}; border: ${border}px solid transparent }
+        button { ${css} }
+      </style>`;
+      const { atoms, findings } = await analyze(html, viewport);
+      expect(atoms.map(a => a.selector)).toContain(content === heading ? '#choice' : '#save');
+      const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+      expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+        .toEqual(expected.map(([direction, delta]) => ['#notice', direction, expect.closeTo(delta, 1)]));
+    }
+  });
+
+  it('uses the rendered border and scaled horizontal scroll extent of a zoomed notice', async () => {
+    // Chromium paints the 10px transparent border at 12 viewport pixels, not 12.5.
+    const html = clippedNotice('section', '<p>Choose a setting</p><button>Save</button>', 68, 10);
+    const { findings } = await analyze(html + '<style>#notice{zoom:1.25}p{width:calc(100% + 20px)}</style>', mobile);
+    const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+    expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+      .toEqual([['#notice', 'right', 25], ['#notice', 'bottom', 12]]);
+  });
+
   it.each(notices)('uses the absolute control’s containing block in a $tag notice at $viewport.width', async ({ tag, viewport }) => {
     const content = '<div class="wrapper"><p>Choose a setting</p><button id="save">Save</button></div>';
     for (const [position, height, wrapperHeight, delta] of [
