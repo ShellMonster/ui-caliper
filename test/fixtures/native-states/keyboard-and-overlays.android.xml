@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reconstructed anonymous offline fixture: IME soft keyboard + nested BottomSheet/PopupMenu overlays (3 px/dp). -->
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+    <node class="android.widget.EditText" text="Message" bounds="[48,360][1032,504]"/>
+    <node class="android.widget.Button" text="Send" clickable="true" bounds="[48,552][336,696]"/>
+    <node class="android.widget.FrameLayout" resource-id="sample:id/design_bottom_sheet" bounds="[0,1320][1080,2400]">
+      <node class="android.widget.Button" text="Attach Photo" clickable="true" bounds="[48,1440][1032,1584]"/>
+      <node class="android.widget.PopupMenu" bounds="[48,1602][528,1950]">
+        <node class="android.widget.Button" text="Camera" clickable="true" bounds="[60,1626][516,1770]"/>
+        <node class="android.widget.Button" text="Gallery" clickable="true" bounds="[60,1794][516,1938]"/>
+      </node>
+    </node>
+  </node>
+  <node class="android.widget.FrameLayout" package="com.google.android.inputmethod.latin" bounds="[0,1500][1080,2400]">
+    <node class="android.widget.Button" text="Q" package="com.google.android.inputmethod.latin" clickable="true" bounds="[48,1560][180,1704]"/>
+    <node class="android.widget.Button" text="W" package="com.google.android.inputmethod.latin" clickable="true" bounds="[192,1560][324,1704]"/>
+    <node class="android.widget.Button" text="E" package="com.google.android.inputmethod.latin" clickable="true" bounds="[336,1560][468,1704]"/>
+    <node class="android.widget.Button" text="Done" package="com.google.android.inputmethod.latin" clickable="true" bounds="[864,1560][1032,1704]"/>
+  </node>
+</hierarchy>

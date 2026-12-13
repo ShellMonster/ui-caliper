@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reconstructed anonymous offline fixture: clickable parent-child nesting (2.625 px/dp). -->
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+    <node class="androidx.cardview.widget.CardView" clickable="true" resource-id="sample:id/project_card" bounds="[42,315][1038,630]">
+      <node class="android.widget.TextView" text="Project Alpha" clickable="false" bounds="[84,357][504,420]"/>
+      <node class="android.widget.Button" text="Follow" clickable="true" bounds="[84,462][336,588]"/>
+    </node>
+    <node class="android.view.ViewGroup" clickable="true" resource-id="sample:id/permissions_row" bounds="[42,672][1038,819]">
+      <node class="android.widget.TextView" text="Permissions" clickable="false" bounds="[84,693][420,798]"/>
+      <node class="android.widget.Button" text="Edit" clickable="true" bounds="[462,682][714,808]"/>
+      <node class="android.widget.Button" text="Share" clickable="true" bounds="[756,682][1008,808]"/>
+    </node>
+  </node>
+</hierarchy>

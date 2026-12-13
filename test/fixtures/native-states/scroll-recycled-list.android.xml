@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reconstructed anonymous offline fixture: RecyclerView scroll recycling with duplicate resource-ids (2 px/dp). -->
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][1080,2800]">
+    <node class="androidx.recyclerview.widget.RecyclerView" bounds="[0,0][1080,2800]">
+      <node class="android.widget.LinearLayout" bounds="[32,-120][1048,-24]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 0" clickable="true" bounds="[32,-120][1048,-24]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,96][1048,192]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 1" clickable="true" bounds="[32,96][1048,192]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,208][1048,304]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 2" clickable="true" bounds="[32,208][1048,304]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,320][1048,416]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 3" clickable="true" bounds="[32,320][1048,416]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,432][1048,528]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 4" clickable="true" bounds="[32,432][1048,528]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,544][1048,640]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 5" clickable="true" bounds="[32,544][1048,640]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,656][1048,752]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 6" clickable="true" bounds="[32,656][1048,752]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,768][1048,864]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 7" clickable="true" bounds="[32,768][1048,864]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,880][1048,976]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 8" clickable="true" bounds="[32,880][1048,976]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,992][1048,1088]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 9" clickable="true" bounds="[32,992][1048,1088]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,1104][1048,1200]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 10" clickable="true" bounds="[32,1104][1048,1200]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,1216][1048,1312]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 11" clickable="true" bounds="[32,1216][1048,1312]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,1328][1048,1424]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 12" clickable="true" bounds="[32,1328][1048,1424]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,1440][1048,1536]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 13" clickable="true" bounds="[32,1440][1048,1536]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,1552][1048,1648]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 14" clickable="true" bounds="[32,1552][1048,1648]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,1664][1048,1760]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 15" clickable="true" bounds="[32,1664][1048,1760]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,1776][1048,1872]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 16" clickable="true" bounds="[32,1776][1048,1872]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,1888][1048,1984]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 17" clickable="true" bounds="[32,1888][1048,1984]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,2000][1048,2096]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 18" clickable="true" bounds="[32,2000][1048,2096]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,2112][1048,2208]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 19" clickable="true" bounds="[32,2112][1048,2208]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,2224][1048,2320]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 20" clickable="true" bounds="[32,2224][1048,2320]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,2336][1048,2432]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 21" clickable="true" bounds="[32,2336][1048,2432]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,2448][1048,2544]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 22" clickable="true" bounds="[32,2448][1048,2544]"/>
+      </node>
+      <node class="android.widget.LinearLayout" bounds="[32,2840][1048,2936]">
+        <node class="android.widget.Button" resource-id="sample:id/row_btn" text="Row 23" clickable="true" bounds="[32,2840][1048,2936]"/>
+      </node>
+    </node>
+  </node>
+</hierarchy>

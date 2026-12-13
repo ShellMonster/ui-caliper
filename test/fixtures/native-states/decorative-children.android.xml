@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reconstructed anonymous offline fixture: decorative and hidden child nodes (3 px/dp). -->
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+    <node class="androidx.cardview.widget.CardView" resource-id="sample:id/confirm_card" bounds="[48,360][1032,780]">
+      <node class="android.widget.ImageView" clickable="false" bounds="[96,420][192,516]"/>
+      <node class="android.view.View" clickable="false" bounds="[48,540][1032,541]"/>
+      <node class="android.widget.Button" text="Ghost" clickable="true" visible-to-user="false" bounds="[96,576][384,720]"/>
+      <node class="android.widget.Button" text="Cancel" clickable="true" bounds="[96,576][384,720]"/>
+      <node class="android.widget.Button" text="Confirm" clickable="true" bounds="[432,576][720,720]"/>
+    </node>
+  </node>
+</hierarchy>

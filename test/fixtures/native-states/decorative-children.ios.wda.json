@@ -1,0 +1,51 @@
+{
+  "value": {
+    "type": "XCUIElementTypeWindow",
+    "rect": { "x": 0, "y": 0, "width": 393, "height": 852 },
+    "children": [
+      {
+        "type": "XCUIElementTypeCell",
+        "name": "confirm_card",
+        "rect": { "x": 16, "y": 120, "width": 361, "height": 140 },
+        "children": [
+          {
+            "type": "XCUIElementTypeImage",
+            "rect": { "x": 32, "y": 140, "width": 32, "height": 32 }
+          },
+          {
+            "type": "XCUIElementTypeOther",
+            "name": "hairline_divider",
+            "rect": { "x": 16, "y": 180, "width": 361, "height": 1 }
+          },
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Ghost",
+            "visible": false,
+            "rect": { "x": 32, "y": 192, "width": 96, "height": 48 }
+          },
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Locked",
+            "enabled": false,
+            "rect": { "x": 32, "y": 192, "width": 96, "height": 48 }
+          },
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Cancel",
+            "rect": { "x": 32, "y": 192, "width": 96, "height": 48 }
+          },
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Confirm",
+            "rect": { "x": 144, "y": 192, "width": 96, "height": 48 }
+          }
+        ]
+      },
+      {
+        "type": "XCUIElementTypeOther",
+        "name": "home_indicator",
+        "rect": { "x": 128, "y": 842, "width": 137, "height": 5 }
+      }
+    ]
+  }
+}

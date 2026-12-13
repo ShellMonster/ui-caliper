@@ -1,0 +1,46 @@
+{
+  "value": {
+    "type": "XCUIElementTypeWindow",
+    "rect": { "x": 0, "y": 0, "width": 852, "height": 393 },
+    "children": [
+      {
+        "type": "XCUIElementTypeNavigationBar",
+        "rect": { "x": 0, "y": 0, "width": 852, "height": 52 },
+        "children": [
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Back",
+            "rect": { "x": 16, "y": 4, "width": 44, "height": 44 }
+          }
+        ]
+      },
+      {
+        "type": "XCUIElementTypeButton",
+        "label": "Overview",
+        "rect": { "x": 16, "y": 80, "width": 160, "height": 48 }
+      },
+      {
+        "type": "XCUIElementTypeButton",
+        "label": "Details",
+        "rect": { "x": 192, "y": 80, "width": 160, "height": 48 }
+      },
+      {
+        "type": "XCUIElementTypeMenu",
+        "label": "Actions",
+        "rect": { "x": 660, "y": 220, "width": 176, "height": 144 },
+        "children": [
+          {
+            "type": "XCUIElementTypeMenuItem",
+            "label": "Export",
+            "rect": { "x": 668, "y": 232, "width": 160, "height": 48 }
+          },
+          {
+            "type": "XCUIElementTypeMenuItem",
+            "label": "Archive",
+            "rect": { "x": 668, "y": 296, "width": 160, "height": 48 }
+          }
+        ]
+      }
+    ]
+  }
+}
