@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { checkPerformance } from './performance.js';
 import { parseAndroidUiAutomatorXml } from '../src/adapters/android/index.js';
 import { parseIosAccessibilityTree } from '../src/adapters/ios/index.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
@@ -362,7 +363,7 @@ describe('validation, combined O(N log N) stress budget (< 80ms), redline render
     expect(() => analyzeSpacingAndGeometry(a, { width: 1280, height: 800 }, { safeAreaInsets: { bottom: 300 } })).toThrow(RangeError);
   });
 
-  it('keeps combined rail + spacing analysis under 80ms for 2,000 grid atoms AND 1,200 densely overlapping cards', () => {
+  it('keeps combined rail + spacing analysis under 80ms for 2,000 grid atoms AND 1,200 densely overlapping cards', ({ task }) => {
     const gridAtoms: VisualAtom[] = [];
     for (let row = 0; row < 250; row++) {
       for (let col = 0; col < 8; col++) {
@@ -380,7 +381,7 @@ describe('validation, combined O(N log N) stress budget (< 80ms), redline render
       viewport: { width: 1920, height: 1080 },
       analyzerOptions: { maxAtoms: 2000 },
     });
-    expect(gridCombined.perf.analysisTimeMs).toBeLessThan(budgetMs);
+    checkPerformance(task, 'combined.grid', gridCombined, budgetMs);
 
     const overlapping: VisualAtom[] = Array.from({ length: 1200 }, (_, i) =>
       atom(`ov-${i}`, 40 + (i % 20) * 50, 40 + Math.floor(i / 20) * 2, 180, 400, {
@@ -394,7 +395,7 @@ describe('validation, combined O(N log N) stress budget (< 80ms), redline render
       viewport: { width: 1920, height: 1080 },
       analyzerOptions: { maxAtoms: 1200 },
     });
-    expect(ovCombined.perf.analysisTimeMs).toBeLessThan(budgetMs);
+    checkPerformance(task, 'combined.dense', ovCombined, budgetMs);
   });
 
   it('renders offscreen redlines, HTML spacing details safely, and exposes new MCP schema params', async () => {

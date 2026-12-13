@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { checkPerformance } from './performance.js';
 import { scanUrls, VIEWPORT_PRESETS } from '../src/adapters/web/browser.js';
 
 // Intentionally ZERO `data-slot="card"` attributes to prove cross-framework generic card detection!
@@ -547,7 +548,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     await rm(tempOutDir, { recursive: true, force: true });
   });
 
-  it('detects cards without data-slot, rejects overflow-clipped buttons, caps div virtual lists, and preserves partial results on navigation error', async () => {
+  it('detects cards without data-slot, rejects overflow-clipped buttons, caps div virtual lists, and preserves partial results on navigation error', async ({ task }) => {
     const { results, reportJsonPath, reportHtmlPath } = await scanUrls({
       urls: [baseUrl, 'http://127.0.0.1:1/unreachable-port'],
       viewports: [VIEWPORT_PRESETS['13inch']],
@@ -563,6 +564,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     expect(errRes.error).toBeTruthy();
 
     const { analysis, screenshotPath } = okRes;
+    checkPerformance(task, 'browser.virtual', analysis, 50);
     const rules = analysis.findings.map((f) => f.rule);
 
     expect(rules).toContain('y-rail-row-misalign');
@@ -581,7 +583,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     expect(analysis.perf.prunedSubtrees).toBeGreaterThan(0);
     expect(analysis.perf.virtualItemsSampled).toBeLessThanOrEqual(20);
     expect(analysis.perf.atomsExtracted).toBeLessThan(60);
-    expect(analysis.perf.analysisTimeMs).toBeLessThan(50);
+    expect(analysis.perf.virtualItemsSampled).toBeGreaterThan(0);
 
     expect(reportJsonPath && existsSync(reportJsonPath)).toBe(true);
     expect(reportHtmlPath && existsSync(reportHtmlPath)).toBe(true);
