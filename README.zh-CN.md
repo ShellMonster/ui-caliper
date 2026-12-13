@@ -21,8 +21,8 @@
 # 方式一：直接从 npm 全局安装（推荐）
 npm i -g ui-caliper
 
-# 方式二：待 v0.4.3 发布后，从 GitHub Release 安装预构建包
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.3/ui-caliper-0.4.3.tgz
+# 方式二：待 v0.5.0 发布后，从 GitHub Release 安装预构建包
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.5.0/ui-caliper-0.5.0.tgz
 
 # 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link
@@ -294,6 +294,12 @@ const customResult = await analyzeCaptureSnapshot(snapshot, {
 直接调用 `analyzePillOpticalAlignment` 时，按输入顺序取前 `maxPillsChecked` 个合格候选。统一入口 `analyzeAtomsAndOptical` 和 `analyzeCaptureSnapshot` 会先对原子规范排序。
 
 在 `scanUrls` 中，匹配 `extractOptions.cardSelectors` 的元素仍须通过卡片的可见性和几何条件检查。
+
+### 升级注意（v0.4.3 → v0.5.0）
+
+- `report.json` 的 finding 可能包含证据与人工复核元数据；当规则输出置信度或分类而非实测像素偏差时，`deltaPx` 可为空。
+- 新增光学与证据分类（包括图文接触检查）可能让此前看似干净的页面出现新增 finding。
+- 光学指标仍是基于可见墨迹与几何的估计；边界 case 仍应结合截图与局部特写做人工复核。
 
 ### R-Tree 迁移（v0.4.1 → v0.4.3）
 

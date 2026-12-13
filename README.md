@@ -21,8 +21,8 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 # Option A: Install globally from npm (recommended)
 npm i -g ui-caliper
 
-# Option B: Install the GitHub Release tarball once v0.4.3 is available
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.3/ui-caliper-0.4.3.tgz
+# Option B: Install the GitHub Release tarball once v0.5.0 is available
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.5.0/ui-caliper-0.5.0.tgz
 
 # Option C: Clone, build, and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
@@ -294,6 +294,12 @@ const customResult = await analyzeCaptureSnapshot(snapshot, {
 Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` eligible candidates in input order. Both `analyzeAtomsAndOptical` and `analyzeCaptureSnapshot` put atoms in canonical order first.
 
 In `scanUrls`, elements matching `extractOptions.cardSelectors` must still pass the visibility and geometry checks for cards.
+
+### Upgrade notes (v0.4.3 → v0.5.0)
+
+- `report.json` findings may include evidence and review metadata; `deltaPx` can be empty when a rule reports a confidence or classification instead of a measured pixel delta.
+- New optical and evidence categories, including icon-text contact checks, may add findings on pages that previously looked clean.
+- Optical metrics remain estimates based on visible ink and geometry; screenshots and close-up crops should still be reviewed for borderline cases.
 
 ### R-Tree migration (v0.4.1 → v0.4.3)
 
