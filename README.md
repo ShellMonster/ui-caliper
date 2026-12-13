@@ -132,6 +132,18 @@ Exposed MCP tools:
 | **Multi-Layer Dropdown Auto-Exploration (`popover-anchor-misalign` + option spacing)** | **Redline Legend** |
 | ![Dropdown popover misalignment and internal option spacing](docs/assets/en/demo-dropdown-layer.png) | <ul><li><strong>Blue Box</strong>: Reference anchor / visual pill boundary / popover trigger</li><li><strong>Red / Amber Box</strong>: Off-rail element / actual ink bounding box / misaligned overlay</li><li><strong>Dashed Rails &amp; Rulers</strong>: Invisible pixel rails, top/bottom optical padding, and gap delta callouts</li></ul> |
 
+### Native iOS and Android redlines
+
+We recreated [anonymized native layouts](docs/NATIVE_VALIDATION.md) offline and deliberately changed the touch targets. UI Caliper generated these redlines from synthetic screens and matching view trees.
+
+**iOS · Settings rows overlap by 6 pt** (`element-overlap`)
+
+![The red band marks a 6 pt overlap between Notifications and Sounds & Haptics](docs/assets/en/demo-ios-overlap.png)
+
+**Android · Bottom navigation has an 8 dp gap** (`sibling-gap-inconsistent`)
+
+![Timer and Stopwatch touch targets are 8 dp apart while the other targets touch](docs/assets/en/demo-android-gap.png)
+
 ---
 
 ## Benchmark & Real-World Validation
