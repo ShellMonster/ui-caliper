@@ -74,6 +74,8 @@ export async function analyzeCaptureSnapshot(
     scaleFactor: snapshot.scaleFactor,
     layer: snapshot.layer,
     pageMeta: snapshot.pageMeta,
+    snapshotSafeArea: snapshot.safeArea,
+    opticalOcclusions: snapshot.opticalOcclusions,
     lang: options.lang ?? options.analyzerOptions?.lang,
     stats: snapshot.stats,
     decodedScreenshot: decodedImage,
