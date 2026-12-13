@@ -646,6 +646,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   };
 
+  // Chromium only applies overflow-clip-margin when both axes compute to clip.
+  const buttonClipMargin = (style: CSSStyleDeclaration) =>
+    style.overflowX === 'clip' && style.overflowY === 'clip' ? style.overflowClipMargin : '0px';
+
   // Only prune effects that descendants cannot override. In particular, visibility
   // and text fill must be checked on the element actually painting each run.
   const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, inInstance: boolean, opacity: string): boolean => {
@@ -661,7 +665,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     // Definition boxes have no layout of their own, even for a visible <use>.
     if (inInstance || !/hidden|clip/.test(style.overflow)) return false;
     const r = getRect(el);
-    return r.width <= 1 && r.height <= 1;
+    return r.width <= 1 && r.height <= 1 && buttonClipMargin(style) === '0px';
   };
 
   type SvgPaint = Pick<CSSStyleDeclaration,
@@ -822,15 +826,34 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const y = style.overflowY !== 'visible';
     if ((x || y) && style.display !== 'contents' && style.display !== 'inline') {
       const r = getRect(el);
-      const sx = r.width / (el.offsetWidth || 1);
-      const sy = r.height / (el.offsetHeight || 1);
-      const left = r.left + el.clientLeft * sx;
-      const top = r.top + el.clientTop * sy;
+      const { offsetWidth, offsetHeight } = el;
+      const sx = offsetWidth ? r.width / offsetWidth : 1;
+      const sy = offsetHeight ? r.height / offsetHeight : 1;
+      let left: number, right: number, top: number, bottom: number;
+      const margin = buttonClipMargin(style);
+      if (margin && margin !== '0px') {
+        // Computed values are a length, a reference box, or both. Expand
+        // this box in local CSS pixels before intersecting ancestor clips.
+        const [box, length] = margin.split(' ');
+        const outset = Number.parseFloat(length ?? box) || 0;
+        const inset = (side: 'Left' | 'Right' | 'Top' | 'Bottom') =>
+          (box === 'border-box' ? 0 : Number.parseFloat(style[`border${side}Width`])) +
+          (box === 'content-box' ? Number.parseFloat(style[`padding${side}`]) : 0) - outset;
+        left = r.left + inset('Left') * sx;
+        right = r.right - inset('Right') * sx;
+        top = r.top + inset('Top') * sy;
+        bottom = r.bottom - inset('Bottom') * sy;
+      } else {
+        left = r.left + el.clientLeft * sx;
+        top = r.top + el.clientTop * sy;
+        right = left + el.clientWidth * sx;
+        bottom = top + el.clientHeight * sy;
+      }
       clip = {
         left: x ? Math.max(clip.left, left) : clip.left,
-        right: x ? Math.min(clip.right, left + el.clientWidth * sx) : clip.right,
+        right: x ? Math.min(clip.right, right) : clip.right,
         top: y ? Math.max(clip.top, top) : clip.top,
-        bottom: y ? Math.min(clip.bottom, top + el.clientHeight * sy) : clip.bottom,
+        bottom: y ? Math.min(clip.bottom, bottom) : clip.bottom,
       };
     }
     textClips.set(el, clip);

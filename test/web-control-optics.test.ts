@@ -216,6 +216,49 @@ describe('Web button surfaces and rendered text', () => {
       .toEqual(buttons.slice(1).map(b => b.id).sort());
   });
 
+  it('keeps contrast checks for text painted inside the overflow clip margin', async () => {
+    const area = (overflow: string, margin: number) => scan(`
+      <style>
+        button { display:block; text-align:left; width:120px; padding:0; background:#007bff }
+        span { display:block; width:32px; white-space:nowrap; overflow:${overflow}; overflow-clip-margin:${margin}px }
+        em { position:relative; left:42px; font-style:normal }
+      </style>
+      <button><span><em>Area</em></span></button>`, 390);
+    const hidden = await area('clip', 0);
+    expect(hidden.buttons[0].controlTag).toBe('icon-button');
+    expect(hidden.findings.some(f => f.rule === 'low-contrast-text')).toBe(false);
+    expectSameButtons(await area('hidden', 60), hidden);
+    expectSameButtons(await area('clip visible', 60), hidden);
+    const full = await area('clip', 60);
+    expectSameButtons(full, await area('visible', 0));
+    const partial = await area('clip', 32);
+    expect(partial.screenshot.equals(hidden.screenshot)).toBe(false);
+    expect(partial.screenshot.equals(full.screenshot)).toBe(false);
+    for (const result of [partial, full]) {
+      expect(result.buttons[0].text).toBe('Area');
+      expect(result.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.opticalMetrics?.contrastRatio))
+        .toEqual([3.98]);
+    }
+  });
+
+  it('measures clip margins from the scaled reference box before intersecting ancestor clips', async () => {
+    const { buttons } = await scan(`
+      <style>
+        button { display:inline-block; width:140px; height:60px; padding:0; text-align:left }
+        span { display:block; width:32px; overflow:clip; overflow-clip-margin:14px;
+          white-space:nowrap; transform-origin:top left }
+        em { position:relative; left:42px; font-style:normal }
+      </style>
+      <button><span style="transform:scaleX(2)"><em>Area</em></span></button>
+      <button><span style="transform:translateY(-24px) scaleY(2);height:6px"><em style="left:0;top:16px">Area</em></span></button>
+      <button><span style="padding-right:16px;overflow-clip-margin:content-box 6px"><em>Area</em></span></button>
+      <button><span style="border-right:12px solid transparent;overflow-clip-margin:border-box 6px"><em>Area</em></span></button>
+      <button><span style="overflow:hidden"><span><em>Area</em></span></span></button>
+      <button><span style="width:1px;height:1px;overflow-clip-margin:60px"><em>Area</em></span></button>
+      <button><span style="transform:scaleX(.5);overflow-clip-margin:6px"><em>Area</em></span></button>`, 1200);
+    expect(buttons.map(b => b.text)).toEqual(['Area', 'Area', undefined, 'Area', undefined, 'Area', undefined]);
+  });
+
   it('keeps painted SVG labels but skips metadata, definitions and unpainted text', async () => {
     const svg = (fill: string) => `<svg width="80" height="30">
       <title>Chart</title><defs><text>Unused</text></defs>
