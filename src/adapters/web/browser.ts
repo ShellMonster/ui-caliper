@@ -679,6 +679,7 @@ interface LayerPixelIsolationPlan {
  */
 async function isolateOtherOverlaySurfacesInBrowser(args: {
   readonly shieldId: string;
+  readonly probes: readonly Pick<VisualAtom, 'selector' | 'rect'>[];
   readonly knownSurfaceSelectors: readonly string[];
   readonly currentSurfaceSelector?: string;
 }): Promise<'none' | 'isolated' | 'backdrop' | 'layer-isolation-failed'> {
@@ -726,6 +727,38 @@ async function isolateOtherOverlaySurfacesInBrowser(args: {
       // Hiding a shell cannot remove a sibling, ancestor or native ::backdrop.
       if (element.getAttribute('data-lrp-overlay-shell') === 'backdrop') return 'backdrop';
       targets.add(element);
+    }
+  }
+
+  // A shared portal can host surfaces on both sides of the same scrim. Compare
+  // actual paint order at this frame's controls, including native top-layer content.
+  const masks = (window as Window & { __lrpScrims?: Set<Element> }).__lrpScrims;
+  if (masks?.size) {
+    if (masks.size > 32) return 'backdrop';
+    const remaining = Array.from(masks).filter(mask => {
+      if (!mask.isConnected) return false;
+      const style = getComputedStyle(mask);
+      if (style.visibility === 'hidden' || style.opacity === '0') return false;
+      const shell = mask.closest('[data-lrp-overlay-shell]');
+      return !shell || !targets.has(shell);
+    }).map(mask => ({ mask, bounds: mask.getBoundingClientRect() }));
+    if (remaining.length && args.probes.length > 64) return 'backdrop';
+    for (const { selector, rect } of args.probes) {
+      const overlapping = remaining.filter(({ bounds: r }) =>
+        r.right > rect.left && r.left < rect.right && r.bottom > rect.top && r.top < rect.bottom);
+      if (!overlapping.length) continue;
+      const stack = document.elementsFromPoint(rect.midX, rect.midY);
+      // Missing hits (including pointer-events:none), partial coverage and
+      // ambiguous selectors cannot establish that the pixels are unobscured.
+      if (stack.length > 256) return 'backdrop';
+      const hits = stack.filter(node => node.matches(selector));
+      if (hits.length !== 1) return 'backdrop';
+      const controlIndex = stack.indexOf(hits[0]);
+      for (const { mask } of overlapping) {
+        if (mask.contains(hits[0])) continue;
+        // A missing mask has index -1 and also fails closed.
+        if (stack.indexOf(mask) < controlIndex) return 'backdrop';
+      }
     }
   }
 
@@ -831,7 +864,7 @@ async function captureDecodedForOpticalIfNeeded(
   opticalSkipReason?: PageScanResult['opticalSkipReason'];
 }> {
   if (!checkPillOptical) return { scaleFactor: 1, watermarksIsolated: 0 };
-  const hasCandidates = atoms.some(
+  const candidates = atoms.filter(
     (a) =>
       a.isPillCandidate ||
       (a.kind === 'card' && a.hasDistinctSurface === true) ||
@@ -841,7 +874,7 @@ async function captureDecodedForOpticalIfNeeded(
           a.subKind === 'segmented' ||
           a.subKind === 'field')),
   );
-  if (!hasCandidates) return { scaleFactor: 1, watermarksIsolated: 0 };
+  if (!candidates.length) return { scaleFactor: 1, watermarksIsolated: 0 };
 
   const shieldId = `lrp-wm-${++nextWatermarkShieldSeq}-${Date.now()}`;
   const layerShieldId = `lrp-layer-pixel-${++nextLayerPixelShieldSeq}-${Date.now()}`;
@@ -849,17 +882,7 @@ async function captureDecodedForOpticalIfNeeded(
   let attemptedIsolation = false;
   let layerShieldNeedsCleanup = false;
   try {
-    if (layerPixelIsolation && layerPixelIsolation.knownSurfaceSelectors.length > 0) {
-      const outcome = await page.evaluate(isolateOtherOverlaySurfacesInBrowser, {
-        shieldId: layerShieldId,
-        knownSurfaceSelectors: layerPixelIsolation.knownSurfaceSelectors,
-        currentSurfaceSelector: layerPixelIsolation.currentSurfaceSelector,
-      }).catch(() => 'layer-isolation-failed' as const);
-      layerShieldNeedsCleanup = outcome !== 'none' && outcome !== 'backdrop';
-      if (outcome === 'backdrop' || outcome === 'layer-isolation-failed') {
-        return { scaleFactor: 1, watermarksIsolated: 0, opticalSkipReason: outcome };
-      }
-    }
+    // Verify sibling coverage after any watermark shield has taken effect.
     if (isolateWatermarks) {
       attemptedIsolation = true;
       const res = await page
@@ -868,6 +891,18 @@ async function captureDecodedForOpticalIfNeeded(
       watermarksIsolated = res.isolatedCount;
       if (watermarksIsolated > 0) {
         await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
+      }
+    }
+    if (layerPixelIsolation && layerPixelIsolation.knownSurfaceSelectors.length > 0) {
+      const outcome = await page.evaluate(isolateOtherOverlaySurfacesInBrowser, {
+        shieldId: layerShieldId,
+        probes: candidates.slice(0, 65).map(({ selector, rect }) => ({ selector, rect })),
+        knownSurfaceSelectors: layerPixelIsolation.knownSurfaceSelectors,
+        currentSurfaceSelector: layerPixelIsolation.currentSurfaceSelector,
+      }).catch(() => 'layer-isolation-failed' as const);
+      layerShieldNeedsCleanup = outcome !== 'none' && outcome !== 'backdrop';
+      if (outcome === 'backdrop' || outcome === 'layer-isolation-failed') {
+        return { scaleFactor: 1, watermarksIsolated, opticalSkipReason: outcome };
       }
     }
     const rawPng = await page.screenshot({ type: 'png' });
@@ -1313,18 +1348,20 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     return Math.min(r.right, vw) - Math.max(r.left, 0) >= vw * 0.85 &&
       Math.min(r.bottom, vh) - Math.max(r.top, 0) >= vh * 0.85;
   };
-  const siblingRisk = new WeakMap<Element, boolean>();
-  const hasBackdrop = (surface: HTMLElement, checkSiblings: boolean): boolean => {
+  // Do not mutate candidates: a tiled watermark may watch its own attributes.
+  const scrims = new Set<Element>();
+  (window as Window & { __lrpScrims?: Set<Element> }).__lrpScrims = scrims;
+  const checkedHosts = new WeakSet<Element>();
+  const hasBackdrop = (surface: HTMLElement): boolean => {
     let parent = surface.parentElement;
     for (let depth = 0; parent && depth < 3; depth++, parent = parent.parentElement) {
-      if (checkSiblings) {
-        // Portal hosts may contain a separate scrim. Bound work per host and fail
-        // closed if the host is too large to verify.
-        if (!siblingRisk.has(parent)) {
-          siblingRisk.set(parent, parent.childElementCount > 256 ||
-            Array.from(parent.children).some(child => !child.matches(OVERLAY_SEL) && isBackdrop(child)));
+      if (parent.childElementCount > 256) return true;
+      if (!checkedHosts.has(parent)) {
+        checkedHosts.add(parent);
+        for (const child of parent.children) {
+          if (scrims.size > 32) break;
+          if (!child.matches(OVERLAY_SEL) && isBackdrop(child)) scrims.add(child);
         }
-        if (siblingRisk.get(parent)) return true;
       }
       if (parent === document.body || parent === document.documentElement) break;
       if (isBackdrop(parent)) return true;
@@ -1360,8 +1397,8 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     // Mark every resolved initial overlay shell (even non-role outer wrappers) so base-layer and
     // parent-layer extraction with `excludeOverlays: true` strictly prunes it for disjoint layers.
     // Keep risk on every shell, including those beyond the analysis budget.
-    const backdrop = el.matches(':modal') || el.getAttribute('aria-modal') === 'true' ||
-      hasBackdrop(resolvedSurf.surfaceEl, kind === 'dialog' || kind === 'drawer' || kind === 'sheet');
+    const backdrop = hasBackdrop(resolvedSurf.surfaceEl) ||
+      el.matches(':modal') || el.getAttribute('aria-modal') === 'true';
     resolvedSurf.surfaceEl.setAttribute('data-lrp-overlay-shell', backdrop ? 'backdrop' : '1');
     if (out.length >= args.maxOverlays) continue;
     const idx = markerIdx++;
@@ -2739,6 +2776,7 @@ function cleanupLayerProbeAttributesInBrowser(args: {
     document.querySelectorAll(`[${surfAttr}]`).forEach((el) => el.removeAttribute(surfAttr));
   }
   if (args.clearAll) {
+    delete (window as Window & { __lrpScrims?: Set<Element> }).__lrpScrims;
     const attrs = [
       'data-lrp-trigger-uid',
       'data-lrp-visited',

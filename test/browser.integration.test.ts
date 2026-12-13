@@ -536,6 +536,9 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
           .gradient, .gradient-parent, .outside {background:linear-gradient(#000b,#0008)}
           .outside {transform:translateX(100%)}
           .empty {background:none,none}
+          .behind {z-index:-1}
+          .uncertain {pointer-events:none}
+          #front[popover] {position:fixed;inset:110px auto auto 160px;margin:0}
         `);
         return;
       }
@@ -543,14 +546,19 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         const mode = req.url.slice('/optics/'.length);
         if (mode === 'csp') res.setHeader('Content-Security-Policy', "style-src 'self'");
         const dialogs = mode === 'csp' || mode === 'ordinary';
-        const scrimClass = ['gradient', 'gradient-parent', 'outside', 'empty'].find(name => name === mode) ?? '';
-        const front = '<div id="front" role="dialog"><button id="details">Details</button></div>';
+        const scrimClass = mode === 'popover' ? 'gradient' : mode;
+        const role = mode === 'menu' || mode === 'behind' ? 'menu' : mode === 'listbox' ? 'listbox' : 'dialog';
+        const front = `<div id="front" ${mode === 'popover' ? 'popover="manual"' : `role="${role}"`}>
+          <button id="details">Details</button></div>`;
         res.end(`<!doctype html><link rel="stylesheet" href="/optics.css">
+          ${mode === 'stacked' ? '<div style="position:relative;z-index:4">' : ''}
           <button id="page">Account</button><button id="base-blue">Save</button>
           <div role="${dialogs ? 'dialog' : 'menu'}"><button id="blue">Continue</button><button id="weak">Review</button></div>
+          ${mode === 'stacked' ? '</div>' : ''}
           ${mode === 'parent' || mode === 'gradient-parent' ? `<div class="scrim ${scrimClass}">${front}</div>` :
             (dialogs || mode === 'clear' ? '' : `<div class="scrim ${scrimClass}"></div>`) + front}
           <script>
+            document.querySelector('#front[popover]')?.showPopover();
             new MutationObserver(records => {
               for (const record of records) for (const node of record.removedNodes) {
                 if (node.matches?.('[data-lrp-layer-pixel-shield]')) {
@@ -779,6 +787,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
   it.each([
     ['csp', 1], ['csp', 2], ['ordinary', 1], ['ordinary', 2],
     ['gradient', 1], ['gradient', 2], ['gradient-parent', 2], ['empty', 2], ['outside', 2],
+    ['menu', 1], ['menu', 2], ['listbox', 2], ['popover', 2], ['behind', 2], ['stacked', 2], ['uncertain', 1],
     ['parent', 1], ['parent', 2], ['sibling', 1], ['sibling', 2], ['clear', 1],
   ] as const)('checks actual pixel isolation for %s with a budget of %i', async (mode, limit) => {
     const restored: string[] = [];
@@ -796,11 +805,14 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       },
     });
     const dialogs = mode === 'csp' || mode === 'ordinary';
-    const scrim = mode === 'parent' || mode === 'sibling' || mode.startsWith('gradient');
+    const scrim = ['parent', 'sibling', 'menu', 'listbox', 'popover', 'uncertain'].includes(mode) ||
+      mode.startsWith('gradient');
+    const foreground = mode === 'listbox' ? 'dropdown' : mode === 'popover' ? 'popover' :
+      mode === 'menu' || mode === 'behind' ? 'menu' : 'dialog';
     const skip = mode === 'csp' ? 'layer-isolation-failed' : scrim ? 'backdrop' : undefined;
     expect(results.map(r => r.error)).toEqual(Array(limit + 1).fill(undefined));
     expect(results.map(r => r.layer?.kind)).toEqual(
-      ['base', dialogs ? 'dialog' : 'menu', 'dialog'].slice(0, limit + 1));
+      ['base', dialogs ? 'dialog' : 'menu', foreground].slice(0, limit + 1));
     expect(results.map(r => r.opticalSkipReason)).toEqual(
       [skip, skip, mode === 'csp' ? skip : undefined].slice(0, limit + 1));
     expect(results[0].analysis.decisions.map(d => d.selector)).toContain('#base-blue');

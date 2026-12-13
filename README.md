@@ -250,6 +250,8 @@ Uses analytical rounded-box Euclidean SDF (`sdRoundedBox`), per-row contour clip
 
 Web exploration verifies the original control state and reloads the baseline if needed. It never clicks blank areas by coordinates. If a backdrop or style policy prevents reliable isolation, geometry is retained and `opticalSkipReason` explains why optical checks were skipped.
 
+For sibling backdrops, Chromium checks stacking order at the center of each optical candidate. A background behind the controls allows measurement. If a mask covers a control, hit testing is inconclusive, or the bounded scan exceeds its limits (32 masks or 64 controls per frame), the frame keeps geometry and reports `backdrop`.
+
 With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the base page and every overlay layer are analyzed in strict isolation while also checking cross-layer geometry between each overlay and its trigger:
 
 | Rule ID | Platforms | What It Detects |
