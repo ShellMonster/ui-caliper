@@ -9,6 +9,7 @@ import {
   captureAndroidDeviceSnapshots,
   createPixelImage,
   encodePng,
+  loadAndroidDumpSnapshots,
   loadIosDumpSnapshots,
   parseAndroidLayersFromXml,
   parseAndroidUiAutomatorXml,
@@ -53,6 +54,7 @@ describe('Android clock window and navigation geometry', () => {
     expect(flat.viewport).toEqual({ width: 411.43, height: 914.29 });
     expect(flat.atoms.filter(a => a.inNavContainer).map(a => a.text))
       .toEqual(['more', 'a', 'b', 'c', 'd', 'e']);
+    expect(flat.atoms.some(a => a.hasDistinctSurface === false)).toBe(false);
 
     const { results } = await scanMobileTarget({
       platform: 'android', treePath: androidPath, density,
@@ -86,10 +88,150 @@ describe('Android clock window and navigation geometry', () => {
     const xml = clock.replace('[432,2169][648,2337]', `[432,2169][${right},2337]`);
     const [base] = parseAndroidLayersFromXml(xml, { density });
     const { findings } = analyzeAtomsAndOptical({ ...base, platform: 'android' });
+    expect(findings.filter(f => f.rule === 'element-crowded')).toEqual([]);
     expect(findings.filter(f => f.rule === rule)).toMatchObject([{
       anchor: { text: 'c' }, subject: { text: 'd' }, deltaPx: 8,
       spacingMetrics: { unit: 'dp', highlightRect: { width: 8 } },
     }]);
+  });
+});
+
+describe('Android navigation hit frames and optical walls', () => {
+  function row(parent: string, count: number, gap: number, visible: boolean, centered = false) {
+    const width = 96 * count + (count - 1) * gap;
+    const top = parent === 'Toolbar' ? 24 : 420;
+    const image = createPixelImage(width + 32, 480, [255, 255, 255, 255]);
+    const paint = (x: number, y: number, w: number, h: number, color: number[]) => {
+      for (let j = y; j < y + h; j++) {
+        for (let i = x; i < x + w; i++) image.data.set(color, 4 * (j * image.width + i));
+      }
+    };
+    const frames = Array.from({ length: count }, (_, i) => {
+      const x = 16 + i * (96 + gap);
+      paint(x, top, 96, 48, [25, 45, 120, 255]);
+      paint(x + 1, top + 1, 94, 46, [50, 85, 190, 255]);
+      for (let k = 0; k < 4; k++) {
+        paint(x + (centered ? 29 : 16) + k * 10, top + (centered ? 18 : 10), 8, 12, [255, 255, 255, 255]);
+      }
+      return `<node class="FrameLayout" clickable="true" selected="${i === 0}" content-desc="item${i}"
+          bounds="[${x},${top}][${x + 96},${top + 48}]">
+        <node class="ImageView" visible-to-user="${visible}" bounds="[${x + 8},${top + 8}][${x + 88},${top + 40}]"/>
+      </node>`;
+    });
+    const xml = `<hierarchy><node class="FrameLayout" bounds="[0,0][${image.width},480]">
+      <node class="${parent}" bounds="[16,${top}][${width + 16},${top + 48}]">${frames.join('')}</node>
+    </node></hierarchy>`;
+    const [base] = parseAndroidLayersFromXml(xml, { density: 1 });
+    const { findings } = analyzeAtomsAndOptical({ ...base, platform: 'android', decodedScreenshot: image });
+    return {
+      crowded: findings.filter(f => f.rule === 'element-crowded').length,
+      vertical: findings.filter(f => f.rule === 'pill-text-vertical-asymmetry').length,
+      horizontal: findings.filter(f => f.rule === 'pill-text-horizontal-asymmetry').length,
+    };
+  }
+
+  it.each([true, false])('keeps toolbar walls with visible-to-user=%s inset children', visible => {
+    expect(row('Toolbar', 2, 1, visible)).toEqual({ crowded: 1, vertical: 2, horizontal: 2 });
+  });
+
+  it('checks optical walls even on abutting bottom destinations and rejects weak evidence', () => {
+    expect(row('BottomNavigationView', 3, 0, true)).toEqual({ crowded: 0, vertical: 3, horizontal: 3 });
+    expect(row('BottomNavigationView', 3, 0, false)).toEqual({ crowded: 2, vertical: 3, horizontal: 3 });
+    expect(row('BottomNavigationView', 3, 1, true, true)).toEqual({ crowded: 2, vertical: 0, horizontal: 0 });
+  });
+});
+
+describe('Android plain window selection', () => {
+  const app = `<node class="FrameLayout" bounds="[0,24][400,760]">
+    <node class="Button" text="base" bounds="[20,100][120,148]"/></node>`;
+  const popup = `<node class="FrameLayout" bounds="[0,0][420,820]">
+    <node class="Button" text="item" bounds="[20,100][120,148]"/></node>`;
+  const xml = `<hierarchy>${app}${popup}</hierarchy>`;
+
+  it('does not use a matching axis to infer an oversized second axis', () => {
+    const sameWidth = xml.replace('[420,820]', '[400,820]');
+    const options = { density: 1, screenWidthPx: 400 };
+    const [base, overlay] = parseAndroidLayersFromXml(sameWidth, options);
+    expect(base.atoms.map(a => a.text)).toEqual(['base']);
+    expect(overlay.viewport).toEqual({ width: 400, height: 760 });
+    expect(parseAndroidUiAutomatorXml(sameWidth, options).viewport).toEqual(overlay.viewport);
+  });
+
+  it('requires screen or application evidence before replacing a small inset root', () => {
+    const small = app.replace('[0,24][400,760]', '[10,24][240,260]');
+    const tree = `<hierarchy>${small}${popup}</hierarchy>`;
+    expect(parseAndroidUiAutomatorXml(tree, { density: 1 }).viewport).toEqual({ width: 240, height: 260 });
+    const [base] = parseAndroidLayersFromXml(tree, { density: 1, screenWidthPx: 420, screenHeightPx: 820 });
+    expect(base.atoms.map(a => a.text)).toEqual(['item']);
+    const withContent = tree.replace('[0,0][420,820]">', `[0,0][420,820]">
+      <node class="FrameLayout" resource-id="android:id/content" bounds="[0,24][420,800]"/>`);
+    expect(parseAndroidUiAutomatorXml(withContent, { density: 1 }).viewport).toEqual({ width: 420, height: 820 });
+  });
+
+  it.each([
+    [{ screenWidthPx: 400, screenHeightPx: 800 }, 800, 'right', 20],
+    [{ screenWidthPx: 400 }, 760, 'bottom', 60],
+    [{ screenHeightPx: 800 }, 800, 'right', 20],
+    [{}, 760, 'bottom', 60],
+  ] as const)('keeps the inset application with screen bounds %j', (dimensions, height, direction, deltaPx) => {
+    const options = { density: 1, ...dimensions };
+    const flat = parseAndroidUiAutomatorXml(xml, options);
+    expect(flat.viewport).toEqual({ width: 400, height });
+    const layers = parseAndroidLayersFromXml(xml, options);
+    expect(layers.map(l => l.viewport)).toEqual([flat.viewport, flat.viewport]);
+    expect(layers.map(l => l.atoms.map(a => a.text))).toEqual([['base'], ['item']]);
+    const analysis = analyzeAtomsAndOptical({ ...layers[1], platform: 'android' });
+    expect(analysis.findings).toMatchObject([{
+      rule: 'popover-viewport-overflow', deltaPx, spacingMetrics: { direction },
+    }]);
+  });
+
+  it('uses known dimensions even when the overflowing window comes first', async () => {
+    const reversed = `<hierarchy>${popup}${app}</hierarchy>`;
+    for (const dimensions of [{ screenWidthPx: 400 }, { screenHeightPx: 800 }]) {
+      const [base] = parseAndroidLayersFromXml(reversed, { density: 1, ...dimensions });
+      expect(base.atoms.map(a => a.text)).toEqual(['base']);
+    }
+    const dir = await mkdtemp(join(tmpdir(), 'caliper-windows-'));
+    try {
+      const treePath = join(dir, 'windows.xml');
+      const screenshotPath = join(dir, 'screen.png');
+      await writeFile(treePath, reversed);
+      await writeFile(screenshotPath, encodePng(createPixelImage(400, 800)));
+      const [base] = await loadAndroidDumpSnapshots({ treePath, density: 1, screenshotPath });
+      expect(base.atoms.map(a => a.text)).toEqual(['base']);
+      const [flat] = await loadAndroidDumpSnapshots({
+        treePath, density: 1, screenHeightPx: 800, splitDetectedLayers: false,
+      });
+      expect(flat.viewport).toMatchObject({ width: 400, height: 800 });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Android physical button dimensions', () => {
+  function buttons(w: number, h: number) {
+    const nodes = Array.from({ length: 441 }, (_, i) => {
+      const x = 15 + i % 21;
+      const y = 200 + Math.floor(i / 21);
+      return `<node class="Button" clickable="true" bounds="[${x},${y}][${x + w},${y + h}]"/>`;
+    });
+    return parseAndroidUiAutomatorXml(
+      `<hierarchy><node class="FrameLayout" bounds="[0,0][1080,2400]">${nodes.join('')}</node></hierarchy>`,
+      { density },
+    ).atoms;
+  }
+
+  it('keeps all 21 × 21 translations of a 209 px square at 420 dpi', () => {
+    const atoms = buttons(209, 209);
+    expect(atoms).toHaveLength(441);
+    expect(atoms.slice(0, 2).map(a => a.rect.width)).toEqual([79.62, 79.61]);
+  });
+
+  it('rejects non-square and over-80 dp controls at every translation', () => {
+    expect(buttons(210, 209)).toHaveLength(0);
+    expect(buttons(211, 211)).toHaveLength(0);
   });
 });
 

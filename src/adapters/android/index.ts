@@ -311,6 +311,54 @@ function isAndroidNavContainer(cls: string, resId: string): boolean {
   );
 }
 
+// A row of selected/selectable destinations can share hit-frame edges. Require
+// visible inset content and a continuous row, not just padding on one button.
+function bottomNavDestinations(
+  children: readonly AndroidXmlNode[],
+  density: number,
+  screenW: number,
+  screenH: number,
+): Set<AndroidXmlNode> | undefined {
+  if (children.length < 3 || children.length > 12) return;
+  const row = [];
+  let selected = 0;
+  for (const node of children) {
+    const { attrs } = node;
+    if (attrs.selected === 'true') selected++;
+    if (
+      shortClassName(attrs.class) !== 'FrameLayout' || attrs['visible-to-user'] === 'false' ||
+      (attrs.clickable !== 'true' && !(attrs.selected === 'true' && attrs.focusable === 'true')) ||
+      node.children.length !== 1 || node.children[0].attrs['visible-to-user'] === 'false' ||
+      isSystemNoiseNode(attrs) || isSystemNoiseNode(node.children[0].attrs)
+    ) return;
+    const frame = parseBounds(attrs.bounds);
+    const inner = parseBounds(node.children[0].attrs.bounds);
+    if (
+      !frame || !inner || frame.left < 0 || frame.right > screenW ||
+      frame.bottom < screenH - 64 * density || frame.bottom > screenH ||
+      inner.top < frame.top || inner.bottom > frame.bottom ||
+      inner.left - frame.left < 2 * density || frame.right - inner.right < 2 * density
+    ) return;
+    row.push({ node, ...frame });
+  }
+  if (selected !== 1) return;
+  row.sort((a, b) => a.left - b.left);
+  const first = row[0];
+  if (row[row.length - 1].right - first.left < screenW * 0.8) return;
+  // One changed edge must not turn the remaining seams into spurious warnings.
+  // Keep both sides of that edge as ordinary buttons for positive-gap checks.
+  let broken = -1;
+  for (let i = 1; i < row.length; i++) {
+    if (row[i].top !== first.top || row[i].bottom !== first.bottom) return;
+    if (row[i - 1].right !== row[i].left) {
+      const gap = row[i].left - row[i - 1].right;
+      if (broken !== -1 || row.length < 4 || Math.abs(gap) > (first.bottom - first.top) / 2) return;
+      broken = i;
+    }
+  }
+  return new Set(row.filter((_, i) => i !== broken && i !== broken - 1).map(item => item.node));
+}
+
 /**
  * Bounded BFS collector for nested Jetpack Compose / custom Android container labels
  * (e.g. clickable `ViewGroup > Row > TextView`), preventing missed controls and unbounded scans.
@@ -378,10 +426,21 @@ function detectAndroidOverlayKind(
   return null;
 }
 
-// A foreground hint may be a plain FrameLayout listed before the application.
-// Prefer an enclosing origin-aligned window over an inset root, never the
-// largest right/bottom coordinate (a popup may extend past the display).
-function findMainAndroidRoot(roots: readonly AndroidXmlNode[]): AndroidXmlNode | undefined {
+function hasAppStructure(root: AndroidXmlNode): boolean {
+  return root.attrs['resource-id'] === 'android:id/content' ||
+    root.children.slice(0, 24).some(({ attrs }) =>
+      attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(attrs) &&
+      (attrs['resource-id'] === 'android:id/content' ||
+        isAndroidNavContainer(shortClassName(attrs.class), attrs['resource-id'] ?? '')));
+}
+
+// Plain secondary windows have no reliable z-order or role in UIAutomator.
+// Preserve document order unless display bounds or app structure resolve it.
+function findMainAndroidRoot(
+  roots: readonly AndroidXmlNode[],
+  screenW?: number,
+  screenH?: number,
+): AndroidXmlNode | undefined {
   let first: AndroidXmlNode | undefined;
   let firstBounds: ReturnType<typeof parseBounds> = null;
   for (const root of roots) {
@@ -391,14 +450,24 @@ function findMainAndroidRoot(roots: readonly AndroidXmlNode[]): AndroidXmlNode |
       detectAndroidOverlayKind(root)
     ) continue;
     const bounds = parseBounds(root.attrs.bounds);
-    if (!bounds) continue;
+    if (
+      !bounds || bounds.left < 0 || bounds.top < 0 ||
+      (screenW !== undefined && bounds.right > screenW) ||
+      (screenH !== undefined && bounds.bottom > screenH)
+    ) continue;
     if (!firstBounds) {
       first = root;
       firstBounds = bounds;
+      continue;
     }
+    // Only displace a small inset hint. A slightly taller origin-aligned
+    // FrameLayout can itself be an overflowing popup above an inset app.
     if (
       bounds.left === 0 && bounds.top === 0 &&
-      bounds.right >= firstBounds.right && bounds.bottom >= firstBounds.bottom
+      firstBounds.left > 0 && firstBounds.top > 0 &&
+      firstBounds.right < bounds.right && firstBounds.bottom < bounds.bottom &&
+      firstBounds.bottom - firstBounds.top < bounds.bottom / 2 &&
+      ((bounds.right === screenW && bounds.bottom === screenH) || hasAppStructure(root))
     ) {
       return root;
     }
@@ -478,6 +547,7 @@ function extractAndroidSubtreeAtoms(
     inNavContainer: boolean,
     parentIsList: boolean,
     listChildIndex: number,
+    isDestination = false,
   ) => {
     if (atoms.length >= maxAtoms) return;
     if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
@@ -528,6 +598,8 @@ function extractAndroidSubtreeAtoms(
     const text = (attrs.text ?? '').trim();
     const contentDesc = (attrs['content-desc'] ?? '').trim();
     const clickable = attrs.clickable === 'true';
+    const widthPx = rawBounds.right - rawBounds.left;
+    const heightPx = rawBounds.bottom - rawBounds.top;
     const isHeaderNode = inHeader || /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
     const isNavNode = inNavContainer || isAndroidNavContainer(cls, resId);
 
@@ -539,7 +611,6 @@ function extractAndroidSubtreeAtoms(
     let kind: AtomKind | null = null;
     let subKind: VisualAtom['subKind'];
     let isPillCandidate = false;
-    let hasDistinctSurface: boolean | undefined;
     let resolvedText = text || contentDesc;
 
     const isCardNode =
@@ -576,9 +647,9 @@ function extractAndroidSubtreeAtoms(
       isPillCandidate = true;
     } else if (
       isButtonNode &&
-      rect.height >= 18 &&
-      rect.width >= 24 &&
-      (rect.height <= 68 || (clickable && rect.width === rect.height && rect.height <= 80))
+      heightPx >= 18 * density &&
+      widthPx >= 24 * density &&
+      (heightPx <= 68 * density || (clickable && widthPx === heightPx && heightPx <= 80 * density))
     ) {
       kind = 'control';
       subKind = 'button';
@@ -625,20 +696,10 @@ function extractAndroidSubtreeAtoms(
         resolvedText = resolvedText || descInfo.text;
         if (resolvedText) {
           kind = 'control';
-          subKind = rect.height <= 40 ? 'pill' : 'button';
-          isPillCandidate = rect.height <= 56;
-          // Adjacent navigation hit frames can abut while their content is inset.
-          // Keep the full touch rect for overlap, spacing and safe-area checks.
-          if (isNavNode && cls === 'FrameLayout' && node.children.length === 1) {
-            const inner = parseBounds(node.children[0].attrs.bounds);
-            if (
-              inner && inner.top >= rawBounds.top && inner.bottom <= rawBounds.bottom &&
-              inner.left - rawBounds.left >= 2 * density &&
-              rawBounds.right - inner.right >= 2 * density
-            ) {
-              hasDistinctSurface = false;
-            }
-          }
+          // Shared navigation targets are generic controls. Their touch bounds
+          // still participate in collisions, and pixels decide wall visibility.
+          if (!isDestination) subKind = rect.height <= 40 ? 'pill' : 'button';
+          isPillCandidate = isDestination || rect.height <= 56;
         }
       }
     } else if (
@@ -689,7 +750,6 @@ function extractAndroidSubtreeAtoms(
         ancestorAtomIds: [...ancestorAtomIds],
         inCardHeader: isHeaderNode,
         inNavContainer: isNavNode || undefined,
-        hasDistinctSurface,
         isPillCandidate: isPillCandidate || undefined,
         rect,
       });
@@ -697,6 +757,9 @@ function extractAndroidSubtreeAtoms(
     }
 
     const thisIsList = isListContainerClass(cls);
+    const destinations = isNavNode && !isHeaderNode && !inOverlayLayer
+      ? bottomNavDestinations(node.children, density, screenW, screenH)
+      : undefined;
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) break;
       walk(
@@ -708,6 +771,7 @@ function extractAndroidSubtreeAtoms(
         isNavNode,
         thisIsList,
         i,
+        destinations?.has(node.children[i]),
       );
     }
   };
@@ -741,7 +805,7 @@ export function parseAndroidUiAutomatorXml(
   let screenW = optScreenW ?? 0;
   let screenH = optScreenH ?? 0;
   if (screenW <= 0 || screenH <= 0) {
-    const b = parseBounds(findMainAndroidRoot(roots)?.attrs.bounds);
+    const b = parseBounds(findMainAndroidRoot(roots, optScreenW, optScreenH)?.attrs.bounds);
     if (b) {
       screenW ||= b.right;
       screenH ||= b.bottom;
@@ -803,7 +867,7 @@ export function parseAndroidLayersFromXml(
 
   // Infer screen dimensions ONLY from the non-overlay main application window root
   // so overflowing PopupWindow / AlertDialog windows never stretch the viewport and hide overflow!
-  const mainRoot = findMainAndroidRoot(roots);
+  const mainRoot = findMainAndroidRoot(roots, optScreenW, optScreenH);
   let screenW = optScreenW ?? 0;
   let screenH = optScreenH ?? 0;
   if (screenW <= 0 || screenH <= 0) {
@@ -974,6 +1038,8 @@ export async function loadAndroidDumpSnapshot(options: {
   readonly treePath: string;
   readonly screenshotPath?: string;
   readonly density?: number;
+  readonly screenWidthPx?: number;
+  readonly screenHeightPx?: number;
   readonly targetLabel?: string;
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
 }): Promise<CaptureSnapshot> {
@@ -986,8 +1052,8 @@ export async function loadAndroidDumpSnapshot(options: {
   const xml = await readFile(options.treePath, 'utf8');
 
   let rawScreenshotPng: Buffer | undefined;
-  let screenWidthPx: number | undefined;
-  let screenHeightPx: number | undefined;
+  let screenWidthPx = options.screenWidthPx;
+  let screenHeightPx = options.screenHeightPx;
   if (options.screenshotPath) {
     const shotStat = await stat(options.screenshotPath);
     if (shotStat.size > MAX_PNG_INPUT_BYTES) {
