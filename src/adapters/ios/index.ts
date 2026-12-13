@@ -405,29 +405,68 @@ function isIosNavContainer(shortType: string): boolean {
 const IOS_WRAPPED_BUTTON_DISALLOWED_CHILD_RE =
   /^(Button|TextField|SecureTextField|SearchField|SegmentedControl|Switch|Slider|Link|MenuItem|MenuButton|PopUpButton|Stepper|PickerWheel|Cell|Group|Table|CollectionView|Outline)$/i;
 
-function inspectWrappedButtonChildren(node: NormalizedIosNode): {
+const IOS_WIDE_CHAR_RE =
+  /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+
+function estimateWeightedTextLength(text: string): number {
+  let weight = 0;
+  for (const ch of text) {
+    if (/\s/.test(ch)) {
+      weight += 0.5;
+    } else if (IOS_WIDE_CHAR_RE.test(ch)) {
+      weight += 1.7;
+    } else {
+      weight += 1;
+    }
+  }
+  return weight;
+}
+
+function inspectWrappedButtonChildren(
+  node: NormalizedIosNode,
+  parentRect: BoxRect,
+): {
   readonly hasNestedInteractiveOrContainer: boolean;
+  readonly hasLargeImage: boolean;
   readonly visibleStaticTextCount: number;
   readonly soleStaticText: string;
+  readonly soleStaticTextHeight: number | null;
 } {
   let visibleStaticTextCount = 0;
   let soleStaticText = '';
+  let soleStaticTextHeight: number | null = null;
   let hasNestedInteractiveOrContainer = false;
+  let hasLargeImage = false;
 
   const visit = (children: readonly NormalizedIosNode[]) => {
     for (const child of children) {
-      if (hasNestedInteractiveOrContainer) return;
+      if (hasNestedInteractiveOrContainer || hasLargeImage) return;
       const st = shortIosType(child.type);
       if (!child.visible || isIosNoiseType(st)) continue;
       if (IOS_WRAPPED_BUTTON_DISALLOWED_CHILD_RE.test(st)) {
         hasNestedInteractiveOrContainer = true;
         return;
       }
+      if (/^Image$/i.test(st) && child.frame) {
+        const imgW = child.frame.width;
+        const imgH = child.frame.height;
+        if (
+          Math.max(imgW, imgH) > 64 ||
+          imgH > parentRect.height * 0.45 ||
+          imgW * imgH > parentRect.width * parentRect.height * 0.25
+        ) {
+          hasLargeImage = true;
+          return;
+        }
+      }
       if (/^StaticText$/i.test(st)) {
         visibleStaticTextCount++;
         const text = child.label || child.value;
-        if (visibleStaticTextCount === 1 && text) {
-          soleStaticText = text;
+        if (visibleStaticTextCount === 1) {
+          if (text) soleStaticText = text;
+          if (child.frame && child.frame.height > 0) {
+            soleStaticTextHeight = child.frame.height;
+          }
         }
       }
       if (child.children.length > 0) {
@@ -437,24 +476,56 @@ function inspectWrappedButtonChildren(node: NormalizedIosNode): {
   };
 
   visit(node.children);
-  return { hasNestedInteractiveOrContainer, visibleStaticTextCount, soleStaticText };
+  return {
+    hasNestedInteractiveOrContainer,
+    hasLargeImage,
+    visibleStaticTextCount,
+    soleStaticText,
+    soleStaticTextHeight,
+  };
 }
 
 function resolveWrappedDynamicTypeButtonText(
   node: NormalizedIosNode,
   rect: BoxRect,
+  vw: number,
   vh: number,
 ): string | null {
-  const maxWrappedHeightPt = Math.min(160, vh * 0.4);
+  const maxWrappedHeightPt = Math.min(220, vh * 0.35);
   if (rect.height <= 68 || rect.height > maxWrappedHeightPt || rect.width < 48) {
     return null;
   }
-  const childInfo = inspectWrappedButtonChildren(node);
-  if (childInfo.hasNestedInteractiveOrContainer || childInfo.visibleStaticTextCount > 1) {
+  if (rect.width >= vw * 0.95 && rect.height >= vh * 0.25) {
     return null;
   }
-  const visibleText = node.label || node.value || childInfo.soleStaticText;
-  return visibleText.length > 0 ? visibleText : null;
+  const childInfo = inspectWrappedButtonChildren(node, rect);
+  if (
+    childInfo.hasNestedInteractiveOrContainer ||
+    childInfo.hasLargeImage ||
+    childInfo.visibleStaticTextCount > 1
+  ) {
+    return null;
+  }
+  const visibleText = (node.label || node.value || childInfo.soleStaticText).trim();
+  if (visibleText.length === 0) {
+    return null;
+  }
+  if (
+    rect.height > 110 &&
+    childInfo.soleStaticTextHeight !== null &&
+    childInfo.soleStaticTextHeight < rect.height * 0.45
+  ) {
+    return null;
+  }
+  if (rect.height > 120 && !/[\r\n]/.test(visibleText)) {
+    const innerWidth = Math.max(24, rect.width - 28);
+    const minExpectedLines = Math.max(2, Math.ceil((rect.height - 28) / 56));
+    const estimatedWrappedLines = Math.ceil((estimateWeightedTextLength(visibleText) * 28) / innerWidth);
+    if (estimatedWrappedLines < minExpectedLines) {
+      return null;
+    }
+  }
+  return visibleText;
 }
 
 function detectIosOverlayKind(
@@ -549,10 +620,13 @@ function extractIosSubtreeAtoms(
       virtualItemsSampled++;
     }
 
-    const isHeaderNode = inHeader || /^(NavigationBar|Toolbar)$/i.test(shortType);
-    const isNavNode = inNavContainer || isIosNavContainer(shortType);
+    const isFullscreenToolbar =
+      /^Toolbar$/i.test(shortType) &&
+      Boolean(frame && frame.height > Math.min(180, vh * 0.35));
+    const isHeaderNode = inHeader || (/^(NavigationBar|Toolbar)$/i.test(shortType) && !isFullscreenToolbar);
+    const isNavNode = inNavContainer || (isIosNavContainer(shortType) && !isFullscreenToolbar);
     let regionId = currentRegionId;
-    if (parentIsList || isIosRegionBoundary(shortType)) {
+    if (parentIsList || (isIosRegionBoundary(shortType) && !isFullscreenToolbar)) {
       regionId = `reg-${nextRegionId++}`;
     }
 
@@ -595,7 +669,7 @@ function extractIosSubtreeAtoms(
             isPillCandidate = Boolean(displayText) && rect.height <= 56 && !hasExplicitNewline;
             isWrappedActionLink = hasExplicitNewline;
           } else {
-            const wrappedText = resolveWrappedDynamicTypeButtonText(node, rect, vh);
+            const wrappedText = resolveWrappedDynamicTypeButtonText(node, rect, vw, vh);
             if (wrappedText !== null) {
               kind = 'control';
               subKind = 'button';
