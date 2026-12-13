@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeAtomsAndOptical,
   createPixelImage,
-  encodePng,
   parseAndroidUiAutomatorXml,
 } from '../src/index.js';
 import type { PixelImage } from '../src/index.js';
@@ -58,32 +57,75 @@ describe('Android control state recognition — GAP-1: multi-line large-font But
     }]);
   });
 
-  it('keeps multi-line Buttons out of single-line-only optical pill rules', () => {
-    const density = 2;
-    const xml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][720,1280]">
-      <node class="android.widget.Button" text="Wrapped Large Font Action Button Label" clickable="true" bounds="[32,200][688,352]"/>
-      <node class="android.widget.Button" text="Line 1&#10;Line 2" clickable="true" bounds="[32,400][688,512]"/>
+  it('verifies +8 dp vertical asymmetry on single-line Button while exempting multi-line Buttons via decodedScreenshot', () => {
+    const density = 1;
+    const drawButton = (img: PixelImage, yTop: number, height: number, twoBandInk: boolean) => {
+      paintRect(img, 16, yTop, 120, height, [226, 238, 255, 255]);
+      // Paint glyph-like dark ink blocks shifted toward the bottom:
+      // for height=34, ink y=[yTop+14, yTop+28) => topPad=14, bottomPad=6 => +8 dp vertical asymmetry.
+      for (let gx = 32; gx < 104; gx += 18) {
+        paintRect(img, gx, yTop + 14, 12, 14, [15, 23, 42, 255]);
+        if (twoBandInk) {
+          paintRect(img, gx, yTop + 38, 12, 14, [15, 23, 42, 255]);
+        }
+      }
+    };
+
+    // 1. Positive control: single-line Button with off-center ink triggers real +8 dp vertical asymmetry.
+    const singleXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][360,800]">
+      <node class="android.widget.Button" text="Save" clickable="true" bounds="[16,100][136,134]"/>
     </node></hierarchy>`;
-    const parsed = parseAndroidUiAutomatorXml(xml, { density });
-    expect(parsed.atoms).toHaveLength(2);
-    expect(parsed.atoms.every((a) => a.isWrappedActionLink === true && a.isPillCandidate === undefined)).toBe(true);
-
-    // Draw dark button surfaces with intentionally off-center white ink bars.
-    // Single-line pill optical rules must skip both wrapped buttons.
-    const img = createPixelImage(720, 1280, [245, 247, 250, 255]);
-    paintRect(img, 32, 200, 656, 152, [25, 118, 210, 255]);
-    paintRect(img, 60, 216, 420, 24, [255, 255, 255, 255]);
-    paintRect(img, 32, 400, 656, 112, [25, 118, 210, 255]);
-    paintRect(img, 60, 412, 320, 20, [255, 255, 255, 255]);
-
-    const res = analyzeAtomsAndOptical({
-      ...parsed,
+    const singleParsed = parseAndroidUiAutomatorXml(singleXml, { density });
+    expect(singleParsed.atoms).toHaveLength(1);
+    expect(singleParsed.atoms[0]).toMatchObject({
+      kind: 'control',
+      subKind: 'button',
+      isPillCandidate: true,
+      isWrappedActionLink: undefined,
+    });
+    const singleImg = createPixelImage(360, 800, [255, 255, 255, 255]);
+    drawButton(singleImg, 100, 34, false);
+    const singleRes = analyzeAtomsAndOptical({
+      ...singleParsed,
       platform: 'android',
-      rawScreenshotPng: encodePng(img),
+      decodedScreenshot: singleImg,
       scaleFactor: density,
     });
-    const opticalRules = res.findings.filter((f) =>
-      f.rule === 'pill-text-vertical-offcenter' || f.rule === 'pill-text-horizontal-asymmetry',
+    expect(
+      singleRes.findings.filter((f) => f.rule === 'pill-text-vertical-asymmetry'),
+    ).toMatchObject([
+      {
+        rule: 'pill-text-vertical-asymmetry',
+        subject: { text: 'Save' },
+        deltaPx: 8,
+      },
+    ]);
+
+    // 2. Multi-line exemption: 76 dp wrapped Button and explicit-newline Button both skip single-line optical rules.
+    const multiXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][360,800]">
+      <node class="android.widget.Button" text="Wrapped Large Font Action Button Label" clickable="true" bounds="[16,100][136,176]"/>
+      <node class="android.widget.Button" text="Line 1&#10;Line 2" clickable="true" bounds="[16,240][136,274]"/>
+    </node></hierarchy>`;
+    const multiParsed = parseAndroidUiAutomatorXml(multiXml, { density });
+    expect(multiParsed.atoms).toHaveLength(2);
+    expect(
+      multiParsed.atoms.every(
+        (a) => a.isWrappedActionLink === true && a.isPillCandidate === undefined,
+      ),
+    ).toBe(true);
+    const multiImg = createPixelImage(360, 800, [255, 255, 255, 255]);
+    drawButton(multiImg, 100, 76, true);
+    drawButton(multiImg, 240, 34, false);
+    const multiRes = analyzeAtomsAndOptical({
+      ...multiParsed,
+      platform: 'android',
+      decodedScreenshot: multiImg,
+      scaleFactor: density,
+    });
+    const opticalRules = multiRes.findings.filter(
+      (f) =>
+        f.rule === 'pill-text-vertical-asymmetry' ||
+        f.rule === 'pill-text-horizontal-asymmetry',
     );
     expect(opticalRules).toEqual([]);
   });
@@ -194,6 +236,50 @@ describe('Android control state recognition — GAP-3: long localized Toolbar he
     expect(parsed.atoms.map((a) => ({ kind: a.kind, text: a.text }))).toEqual([
       { kind: 'heading', text: exact120 },
       { kind: 'heading', text: 'Short Section Title' },
+    ]);
+  });
+
+  it('keeps package-qualified title resource-ids (e.g. bodyfit:id/title) and detects 10 dp overlap, while rejecting toolbar status text and nested clickable labels', () => {
+    // 1. Package name containing "body" must not exclude entry name "title", preserving 10 dp overlap with Done.
+    const overlapXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][360,800]">
+      <node class="android.widget.Toolbar" bounds="[0,100][360,148]">
+        <node class="android.widget.TextView" resource-id="com.example.bodyfit:id/title" text="Account" bounds="[30,108][200,140]"/>
+        <node class="android.widget.Button" text="Done" clickable="true" bounds="[190,100][245,148]"/>
+      </node>
+    </node></hierarchy>`;
+    const overlapParsed = parseAndroidUiAutomatorXml(overlapXml, { density: 1 });
+    expect(overlapParsed.atoms.map((a) => ({ kind: a.kind, text: a.text }))).toEqual([
+      { kind: 'heading', text: 'Account' },
+      { kind: 'control', text: 'Done' },
+    ]);
+    const overlapAnalysis = analyzeAtomsAndOptical({ ...overlapParsed, platform: 'android' });
+    expect(overlapAnalysis.findings.filter((f) => f.rule === 'element-overlap')).toMatchObject([
+      {
+        subject: { text: 'Account' },
+        deltaPx: 10,
+        spacingMetrics: { unit: 'dp' },
+      },
+    ]);
+
+    // 2. Ordinary long status text in Toolbar (non-title resource-id) must not become a heading.
+    const statusXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][360,800]">
+      <node class="android.widget.Toolbar" bounds="[0,100][360,148]">
+        <node class="android.widget.TextView" resource-id="app:id/last_updated" text="Last updated yesterday by the workspace administrator" bounds="[30,108][300,140]"/>
+      </node>
+    </node></hierarchy>`;
+    expect(parseAndroidUiAutomatorXml(statusXml, { density: 1 }).atoms).toEqual([]);
+
+    // 3. Long TextView inside a clickable control in Toolbar must not also be extracted as a heading.
+    const nestedControlXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][360,800]">
+      <node class="android.widget.Toolbar" bounds="[0,100][360,148]">
+        <node class="android.widget.FrameLayout" clickable="true" bounds="[16,100][344,148]">
+          <node class="android.widget.TextView" text="Click to change your workspace and notification settings" bounds="[30,108][300,140]"/>
+        </node>
+      </node>
+    </node></hierarchy>`;
+    const nestedParsed = parseAndroidUiAutomatorXml(nestedControlXml, { density: 1 });
+    expect(nestedParsed.atoms.map((a) => ({ kind: a.kind, text: a.text }))).toEqual([
+      { kind: 'control', text: 'Click to change your workspace and notification settings' },
     ]);
   });
 });
@@ -325,9 +411,15 @@ describe('Android control state recognition — RTL, fractional density, nesting
         <node class="android.widget.TextView" text="Row With Disabled Icon" clickable="false" bounds="[72,896][540,968]"/>
         <node class="android.widget.ImageView" content-desc="Disabled Info" clickable="true" enabled="false" bounds="[936,902][996,962]"/>
       </node>
+      <node class="android.widget.FrameLayout" clickable="true" bounds="[0,1040][1080,1184]">
+        <node class="android.widget.EditText" text="Email" enabled="false" bounds="[48,1040][1032,1184]"/>
+      </node>
     </node></hierarchy>`;
     const parsed = parseAndroidUiAutomatorXml(xml, { density: 3 });
-    expect(parsed.atoms.map((a) => a.text)).toEqual(['Row With Disabled Icon']);
+    expect(parsed.atoms.map((a) => ({ text: a.text, subKind: a.subKind }))).toEqual([
+      { text: 'Row With Disabled Icon', subKind: 'button' },
+      { text: 'Email', subKind: 'field' },
+    ]);
   });
 
   it('prunes off-screen rows and enforces maxRowsPerList for full-bleed rows inside RecyclerView', () => {

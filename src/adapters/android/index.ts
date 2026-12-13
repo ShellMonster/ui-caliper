@@ -305,8 +305,19 @@ function isStructuralWrapperClass(cls: string): boolean {
   );
 }
 
+function resourceIdEntryName(resId: string): string {
+  const slashIdx = resId.lastIndexOf('/');
+  return slashIdx >= 0 ? resId.slice(slashIdx + 1) : resId;
+}
+
 function isSubtitleOrBodyResId(resId: string): boolean {
-  return /(subtitle|sub_title|desc|description|body|summary|caption)/i.test(resId);
+  const entry = resourceIdEntryName(resId);
+  return /(subtitle|sub_title|desc|description|body|summary|caption)/i.test(entry);
+}
+
+function isTitleResId(resId: string): boolean {
+  const entry = resourceIdEntryName(resId);
+  return /(title|header|heading)/i.test(entry);
 }
 
 function isRegionContainerClass(cls: string, resId: string): boolean {
@@ -395,9 +406,12 @@ function collectDescendantText(
     const attrs = cur.node.attrs;
     if (attrs['visible-to-user'] === 'false') continue;
 
+    const childCls = attrs.class ?? '';
+    const isFieldChild = /(EditText|AutoCompleteTextView|SearchAutoComplete)/i.test(childCls);
     if (
-      attrs.enabled !== 'false' &&
-      (attrs.clickable === 'true' || /(Button|EditText|Chip)/i.test(attrs.class ?? ''))
+      isFieldChild ||
+      (attrs.enabled !== 'false' &&
+        (attrs.clickable === 'true' || /(Button|Chip)/i.test(childCls)))
     ) {
       hasNestedInteractive = true;
     }
@@ -565,6 +579,7 @@ function extractAndroidSubtreeAtoms(
     parentIsList: boolean,
     listChildIndex: number,
     isDestination = false,
+    inInteractiveControl = false,
   ) => {
     if (atoms.length >= maxAtoms) return;
     if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
@@ -612,13 +627,18 @@ function extractAndroidSubtreeAtoms(
     const fullCls = attrs.class ?? '';
     const cls = shortClassName(fullCls);
     const resId = attrs['resource-id'] ?? '';
+    const resIdName = resourceIdEntryName(resId);
     const text = (attrs.text ?? '').trim();
     const contentDesc = (attrs['content-desc'] ?? '').trim();
     const clickable = attrs.clickable === 'true';
     const enabled = attrs.enabled !== 'false';
     const widthPx = rawBounds.right - rawBounds.left;
     const heightPx = rawBounds.bottom - rawBounds.top;
-    const isHeaderNode = inHeader || /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
+    const isHeaderNode =
+      (inHeader &&
+        !isListContainerClass(cls) &&
+        !/(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls)) ||
+      /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
     const isNavNode = inNavContainer || isAndroidNavContainer(cls, resId);
 
     let regionId = currentRegionId;
@@ -737,7 +757,7 @@ function extractAndroidSubtreeAtoms(
       rect.height >= 18 &&
       rect.height <= 68 &&
       rect.width >= 24 &&
-      !/(title|header|heading)/i.test(resId)
+      !isTitleResId(resId)
     ) {
       kind = 'control';
       subKind = 'button';
@@ -791,10 +811,16 @@ function extractAndroidSubtreeAtoms(
       isPillCandidate = true;
     } else if (
       isTextNode &&
+      !inInteractiveControl &&
+      !clickable &&
       text.length > 0 &&
       !isSubtitleOrBodyResId(resId) &&
-      ((isHeaderNode && text.length <= 120 && rect.height >= 18 && rect.height <= 64) ||
-        (/(title|header|heading)/i.test(resId) &&
+      ((isHeaderNode &&
+        (!resIdName || isTitleResId(resId)) &&
+        text.length <= 120 &&
+        rect.height >= 18 &&
+        rect.height <= 64) ||
+        (isTitleResId(resId) &&
           text.length <= 40 &&
           rect.height >= 20 &&
           rect.height <= 48))
@@ -835,6 +861,14 @@ function extractAndroidSubtreeAtoms(
     }
 
     const thisIsList = isListContainerClass(cls);
+    const nextInInteractiveControl =
+      inInteractiveControl ||
+      kind === 'control' ||
+      isButtonNode ||
+      isFieldNode ||
+      isChipNode ||
+      isSegmentedNode ||
+      (clickable && !isStructuralWrapperClass(cls) && !isCardNode);
     const destinations = isNavNode && !isHeaderNode && !inOverlayLayer
       ? bottomNavDestinations(node.children, density, screenW, screenH)
       : undefined;
@@ -850,6 +884,7 @@ function extractAndroidSubtreeAtoms(
         thisIsList,
         i,
         destinations?.has(node.children[i]),
+        nextInInteractiveControl,
       );
     }
   };
