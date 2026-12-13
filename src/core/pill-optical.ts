@@ -203,12 +203,26 @@ export function validateIconTextHint(hint: VisualAtom['iconTextHint']): void {
   if (!hint || typeof hint !== 'object') throw new TypeError('iconTextHint must be an object');
   validateBoxRect('iconTextHint.icon', hint.icon);
   validateBoxRect('iconTextHint.text', hint.text);
-  for (const key of ['textColor', 'strokeColor'] as const) {
-    const color = hint[key];
-    if (key === 'strokeColor' && color === undefined) continue;
+  const validateColor = (key: string, color: Rgb) => {
     if (!Array.isArray(color) || color.length !== 3 ||
         ![0, 1, 2].every(i => Number.isInteger(color[i]) && color[i] >= 0 && color[i] <= 255)) {
       throw new RangeError(`iconTextHint.${key} must contain three RGB bytes in [0, 255]`);
+    }
+  };
+  validateColor('textColor', hint.textColor);
+  if (hint.strokeColor !== undefined) validateColor('strokeColor', hint.strokeColor);
+  const rect = hint.outlinedRect;
+  if (rect !== undefined) {
+    if (!rect || typeof rect !== 'object' || Array.isArray(rect) ||
+        !hint.strokeColor || rgbDist(hint.strokeColor, hint.textColor) !== 0) {
+      throw new TypeError('iconTextHint.outlinedRect requires a text-colored stroke');
+    }
+    validateColor('outlinedRect.fillColor', rect.fillColor);
+    if (rgbDist(rect.fillColor, hint.textColor) < 80) {
+      throw new RangeError('iconTextHint.outlinedRect.fillColor must be distinct from the stroke');
+    }
+    if (!Number.isFinite(rect.strokeWidthPx) || rect.strokeWidthPx <= 0 || rect.strokeWidthPx >= hint.icon.width) {
+      throw new RangeError('iconTextHint.outlinedRect.strokeWidthPx must be positive and less than the icon width');
     }
   }
 }
@@ -232,11 +246,12 @@ function measureIconTextBoundary(
   hint: NonNullable<VisualAtom['iconTextHint']>, s: number, bg: Rgb,
   sample: (x: number, y: number) => Rgb | undefined,
 ): number | undefined {
-  const { icon, text, textColor, strokeColor } = hint;
+  const { icon, text, textColor, strokeColor, outlinedRect } = hint;
   if (!(icon.width >= 4 && icon.width <= 32 && text.width >= 4) ||
-      rgbDist(textColor, bg) < 80 || (strokeColor && rgbDist(strokeColor, textColor) < 80)) return;
+      rgbDist(textColor, bg) < 80 || (!outlinedRect && strokeColor && rgbDist(strokeColor, textColor) < 80)) return;
   const leading = icon.midX < text.midX;
-  const edge = Math.round((leading ? icon.right : icon.left) * s);
+  const boundary = (leading ? icon.right : icon.left) * s;
+  const edge = Math.round(boundary);
   const start = (leading ? text.left * s - edge : edge - text.right * s);
   const top = Math.floor(Math.max(icon.top, text.top) * s);
   const bottom = Math.ceil(Math.min(icon.bottom, text.bottom) * s);
@@ -245,6 +260,13 @@ function measureIconTextBoundary(
   const from = -Math.floor(Math.min(icon.width, 12) * s);
   const to = Math.min(Math.ceil(10 * s), Math.floor(start + text.width * s));
   const pixel = (i: number, y: number) => sample(leading ? edge + i : edge - 1 - i, y);
+  // Reserve the full half-stroke plus half a logical pixel for layout snapping.
+  // Only ink beyond that envelope can independently establish a label.
+  const outside = outlinedRect
+    ? Math.ceil((leading ? boundary - edge : edge - boundary) + (outlinedRect.strokeWidthPx + 1) * s / 2)
+    : 1;
+  const labelStart = Math.max(outside, Math.ceil(start));
+  const paint = outlinedRect?.fillColor ?? strokeColor;
   const counts = new Map<number, number>();
   let iconColor: Rgb | undefined;
   let peak = 0;
@@ -253,10 +275,10 @@ function measureIconTextBoundary(
     for (let i = from; i < to; i++) {
       const p = pixel(i, y);
       if (!p) continue;
-      if (i >= Math.max(1, start)) {
+      if (i >= labelStart) {
         if (rgbDist(p, textColor) <= 12) labelPixels++;
       } else if (i < Math.min(-1, start - 1) && rgbDist(p, bg) >= 80 && rgbDist(p, textColor) >= 80 &&
-                 (!strokeColor || rgbDist(p, strokeColor) <= 12)) {
+                 (!paint || rgbDist(p, paint) <= 12)) {
         const key = (p[0] << 16) | (p[1] << 8) | p[2];
         const count = (counts.get(key) ?? 0) + 1;
         counts.set(key, count);
@@ -271,6 +293,29 @@ function measureIconTextBoundary(
   if (!iconColor || peak < 6 || labelPixels < 4 ||
       coverage(iconColor, bg, textColor) !== undefined || coverage(textColor, bg, iconColor) !== undefined ||
       coverage(bg, iconColor, textColor) !== undefined) return;
+
+  if (outlinedRect) {
+    // The stroke and glyph are indistinguishable. Require a continuous path
+    // from solid fill to independent label ink on two consecutive rows.
+    // Two weak antialiasing fringes (<64 per channel each) cannot span it.
+    let previous = false;
+    for (let y = top; y < bottom; y++) {
+      let connected = false;
+      for (let i = labelStart; i >= from; i--) {
+        const p = pixel(i, y);
+        if (!p || Math.max(Math.abs(p[0] - bg[0]), Math.abs(p[1] - bg[1]), Math.abs(p[2] - bg[2])) < 128) break;
+        if (coverage(p, bg, textColor) === undefined &&
+            (i === labelStart || coverage(p, iconColor, textColor) === undefined)) break;
+        if (i < outside && rgbDist(p, iconColor) <= 12) {
+          connected = true;
+          break;
+        }
+      }
+      if (connected && previous) return 0;
+      previous = connected;
+    }
+    return;
+  }
 
   let gap = Infinity;
   let contacts = 0;

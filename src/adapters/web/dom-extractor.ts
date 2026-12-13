@@ -1054,8 +1054,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       return false;
     };
     if (paint.opacity !== '1' || !intact(shape, mark) || !intact(owner, label)) return;
-    // The use host supplies geometry, but the referenced shape supplies the
-    // paint. A text-colored stroke cannot be separated from the glyph.
+    // The use host supplies geometry, but the referenced shape supplies the paint.
     const { fill, stroke } = svgInk(paint);
     const textColor: [number, number, number] = [color[0], color[1], color[2]];
     const hint = { icon: toBoxRect(mark), text: toBoxRect(label), textColor };
@@ -1064,11 +1063,26 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const outline = parseCssRgba(stroke);
     if (!outline || outline[3] !== 1 || paint.strokeOpacity !== '1') return;
     const strokeColor: [number, number, number] = [outline[0], outline[1], outline[2]];
-    if (rgbColorDist(strokeColor, textColor) < 80) return;
+    const distance = rgbColorDist(strokeColor, textColor);
     if (fill) {
       const interior = parseCssRgba(fill);
-      if (!interior || interior[3] !== 1 || rgbColorDist([interior[0], interior[1], interior[2]], textColor) < 80) return;
+      if (!interior || interior[3] !== 1) return;
+      const fillColor: [number, number, number] = [interior[0], interior[1], interior[2]];
+      if (rgbColorDist(fillColor, textColor) < 80) return;
+      // Only direct rects have a known, bounded horizontal stroke extent.
+      // A use host's transform need not include the symbol's internal scale.
+      if (distance === 0 && shape instanceof SVGRectElement) {
+        const matrix = screenMatrix(shape);
+        const s = getStyle(shape);
+        if (!matrix?.is2D || matrix.b || matrix.c || !paint.strokeWidth.endsWith('px') ||
+            s.vectorEffect !== 'none' || s.strokeDasharray !== 'none' ||
+            s.markerStart !== 'none' || s.markerMid !== 'none' || s.markerEnd !== 'none') return;
+        const strokeWidthPx = Number.parseFloat(paint.strokeWidth) * Math.abs(matrix.a);
+        if (!(strokeWidthPx > 0 && strokeWidthPx < hint.icon.width)) return;
+        return { ...hint, strokeColor, outlinedRect: { strokeWidthPx, fillColor } };
+      }
     }
+    if (distance < 80) return;
     return { ...hint, strokeColor };
   };
 
