@@ -16,7 +16,6 @@ import type {
   LayerMeta,
   PageScanResult,
   ReportLang,
-  VisualAtom,
 } from '../core/types.js';
 import {
   captureAndroidDeviceSnapshots,
@@ -26,6 +25,8 @@ import {
   captureIosDeviceSnapshots,
   loadIosDumpSnapshots,
 } from './ios/index.js';
+import './native-layer-occlusions.js';
+import { computeAtomsUnionRect } from './native-layer-occlusions.js';
 
 export interface MobileExtraLayerInput {
   readonly treePath: string;
@@ -84,37 +85,6 @@ const VALID_LAYER_KINDS: ReadonlySet<LayerKind> = new Set([
   'sheet',
   'tab-panel',
 ]);
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function computeAtomsUnionRect(atoms: readonly VisualAtom[]): BoxRect | undefined {
-  if (atoms.length === 0) return undefined;
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const a of atoms) {
-    if (a.rect.left < left) left = a.rect.left;
-    if (a.rect.top < top) top = a.rect.top;
-    if (a.rect.right > right) right = a.rect.right;
-    if (a.rect.bottom > bottom) bottom = a.rect.bottom;
-  }
-  if (!Number.isFinite(left) || right <= left || bottom <= top) return undefined;
-  const w = round2(right - left);
-  const h = round2(bottom - top);
-  return {
-    left: round2(left),
-    top: round2(top),
-    right: round2(right),
-    bottom: round2(bottom),
-    width: w,
-    height: h,
-    midX: round2(left + w / 2),
-    midY: round2(top + h / 2),
-  };
-}
 
 function validateExtraLayers(extraLayers?: readonly MobileExtraLayerInput[]): void {
   if (!extraLayers) return;

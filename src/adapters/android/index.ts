@@ -10,6 +10,11 @@ import type {
   LayerMeta,
   VisualAtom,
 } from '../../core/types.js';
+import '../native-layer-occlusions.js';
+import {
+  computeSharedFrameOpticalOcclusions,
+  type NativeLayerOcclusionNode,
+} from '../native-layer-occlusions.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -843,15 +848,15 @@ export function parseAndroidUiAutomatorXml(
   };
 }
 
-/**
- * Splits an Android `uiautomator dump` XML into isolated base + overlay layers
- * (`PopupWindow`, `ListPopupWindow`, `DropDownListView`, `AlertDialog`, `BottomSheet`,
- * or secondary top-level window `<node>`s) so overlay controls never collide with base controls.
- */
-export function parseAndroidLayersFromXml(
+interface AndroidParsedLayersBundle {
+  readonly layers: AndroidLayerParseResult[];
+  readonly occlusionNodes: readonly NativeLayerOcclusionNode[];
+}
+
+function parseAndroidLayersWithRelations(
   xml: string,
   options: AndroidParseOptions = {},
-): AndroidLayerParseResult[] {
+): AndroidParsedLayersBundle {
   const start = performance.now();
   const density = validateOptionalPositive('AndroidParseOptions.density', options.density, 0.25, 20) ?? 3;
   const optScreenW = validateOptionalPositive('AndroidParseOptions.screenWidthPx', options.screenWidthPx, 100, 16_384);
@@ -890,6 +895,8 @@ export function parseAndroidLayersFromXml(
     readonly kind: LayerKind;
     readonly label: string;
     readonly surfaceRect?: BoxRect;
+    readonly parentOverlay: AndroidXmlNode | null;
+    readonly role: 'embedded' | 'window' | 'peer-window';
   }
 
   const baseRoots: AndroidXmlNode[] = [];
@@ -917,25 +924,36 @@ export function parseAndroidLayersFromXml(
     );
   };
 
-  const collectEmbeddedOverlays = (node: AndroidXmlNode, enclosingOverlay: AndroidXmlNode | null) => {
+  const collectEmbeddedOverlays = (
+    node: AndroidXmlNode,
+    enclosingOverlay: AndroidXmlNode | null,
+    inSecondaryWindow = false,
+    enclosingHasWindowRole = false,
+  ) => {
     if (node.attrs['visible-to-user'] === 'false' || isSystemNoiseNode(node.attrs)) return;
     let currentEnclosing = enclosingOverlay;
+    let currentHasWindowRole = enclosingHasWindowRole;
     const detected = detectAndroidOverlayKind(node);
     if (detected && !overlayNodeSet.has(node) && !isStructuralPopupBody(enclosingOverlay, node)) {
       const b = parseBounds(node.attrs.bounds);
+      const role: 'embedded' | 'window' =
+        inSecondaryWindow && !enclosingHasWindowRole ? 'window' : 'embedded';
       overlayNodeSet.add(node);
       overlays.push({
         node,
         kind: detected.kind,
         label: detected.label,
         surfaceRect: b ? toDpBoxRect(b, density) : undefined,
+        parentOverlay: enclosingOverlay,
+        role,
       });
       currentEnclosing = node;
+      if (role === 'window') currentHasWindowRole = true;
     }
     // Always recurse so nested overlays (e.g. Dialog > PopupWindow, Sheet > Dropdown, Popup > Submenu)
     // are split into their own isolated layers too!
     for (const child of node.children) {
-      collectEmbeddedOverlays(child, currentEnclosing);
+      collectEmbeddedOverlays(child, currentEnclosing, inSecondaryWindow, currentHasWindowRole);
     }
   };
 
@@ -947,16 +965,20 @@ export function parseAndroidLayersFromXml(
     for (const r of roots) {
       if (r === mainRoot) continue;
       const b = parseBounds(r.attrs.bounds);
-      const info = inferWindowOverlayKind(r);
+      const directOverlay = detectAndroidOverlayKind(r);
+      const info = directOverlay ?? inferWindowOverlayKind(r);
+      const rootRole: 'window' | 'peer-window' = directOverlay ? 'window' : 'peer-window';
       overlayNodeSet.add(r);
       overlays.push({
         node: r,
         kind: info.kind,
         label: info.label,
         surfaceRect: b ? toDpBoxRect(b, density) : undefined,
+        parentOverlay: null,
+        role: rootRole,
       });
       for (const child of r.children) {
-        collectEmbeddedOverlays(child, r);
+        collectEmbeddedOverlays(child, r, true, directOverlay !== null);
       }
     }
   }
@@ -995,6 +1017,19 @@ export function parseAndroidLayersFromXml(
     },
   ];
 
+  const overlayNodeToLayerIndex = new Map<AndroidXmlNode, number>();
+  for (let i = 0; i < overlays.length; i++) {
+    overlayNodeToLayerIndex.set(overlays[i].node, i + 1);
+  }
+
+  const occlusionNodes: NativeLayerOcclusionNode[] = [
+    {
+      parentLayerIndex: null,
+      role: 'base',
+      atoms: baseExtracted.atoms,
+    },
+  ];
+
   for (let i = 0; i < overlays.length; i++) {
     const ov = overlays[i];
     const ovStart = performance.now();
@@ -1030,9 +1065,32 @@ export function parseAndroidLayersFromXml(
         anchor: ov.surfaceRect ? { surfaceRect: ov.surfaceRect } : undefined,
       },
     });
+    occlusionNodes.push({
+      parentLayerIndex:
+        ov.parentOverlay !== null
+          ? (overlayNodeToLayerIndex.get(ov.parentOverlay) ?? 0)
+          : ov.role === 'window' || ov.role === 'peer-window'
+            ? null
+            : 0,
+      role: ov.role,
+      surfaceRect: ov.surfaceRect,
+      atoms: ovExtracted.atoms,
+    });
   }
 
-  return results;
+  return { layers: results, occlusionNodes };
+}
+
+/**
+ * Splits an Android `uiautomator dump` XML into isolated base + overlay layers
+ * (`PopupWindow`, `ListPopupWindow`, `DropDownListView`, `AlertDialog`, `BottomSheet`,
+ * or secondary top-level window `<node>`s) so overlay controls never collide with base controls.
+ */
+export function parseAndroidLayersFromXml(
+  xml: string,
+  options: AndroidParseOptions = {},
+): AndroidLayerParseResult[] {
+  return parseAndroidLayersWithRelations(xml, options).layers;
 }
 
 /**
@@ -1140,7 +1198,7 @@ export async function loadAndroidDumpSnapshots(options: {
     screenHeightPx = img.height;
   }
 
-  const layers = parseAndroidLayersFromXml(xml, {
+  const { layers, occlusionNodes } = parseAndroidLayersWithRelations(xml, {
     ...options.parseOptions,
     density: options.density,
     screenWidthPx,
@@ -1148,26 +1206,35 @@ export async function loadAndroidDumpSnapshots(options: {
   });
   const target = options.targetLabel ?? `android://dump/${options.treePath.split('/').pop() ?? 'tree.xml'}`;
   const hasMultipleLayers = layers.length > 1;
+  const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
+    occlusionNodes,
+    layers[0]?.viewport ?? { width: 390, height: 844 },
+    rawScreenshotPng !== undefined,
+  );
 
-  return layers.map((parsed) => ({
-    platform: 'android',
-    unit: 'dp',
-    scaleFactor: parsed.density,
-    screenSizePx: parsed.screenSizePx,
-    target,
-    title: `Android (${parsed.viewport.width}×${parsed.viewport.height}dp @${parsed.density}x)`,
-    viewport: {
-      id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `Android (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    layer: hasMultipleLayers ? parsed.layer : undefined,
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: { driver: 'uiautomator-dump' },
-  }));
+  return layers.map((parsed, idx) => {
+    const opticalOcclusions = occlusionsByLayer[idx];
+    return {
+      platform: 'android',
+      unit: 'dp',
+      scaleFactor: parsed.density,
+      screenSizePx: parsed.screenSizePx,
+      target,
+      title: `Android (${parsed.viewport.width}×${parsed.viewport.height}dp @${parsed.density}x)`,
+      viewport: {
+        id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+        label: `Android (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
+        width: Math.round(parsed.viewport.width),
+        height: Math.round(parsed.viewport.height),
+      },
+      atoms: parsed.atoms,
+      layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(opticalOcclusions ? { opticalOcclusions } : {}),
+      rawScreenshotPng,
+      stats: parsed.stats,
+      deviceInfo: { driver: 'uiautomator-dump' },
+    };
+  });
 }
 
 function adbArgs(serial: string | undefined, args: string[]): string[] {
@@ -1330,31 +1397,40 @@ export async function captureAndroidDeviceSnapshots(
     ];
   }
 
-  const layers = parseAndroidLayersFromXml(xml, parseOpts);
+  const { layers, occlusionNodes } = parseAndroidLayersWithRelations(xml, parseOpts);
   const hasMultipleLayers = layers.length > 1;
-  return layers.map((parsed) => ({
-    platform: 'android',
-    unit: 'dp',
-    scaleFactor: parsed.density,
-    screenSizePx: parsed.screenSizePx,
-    target: `android://${serial ?? 'default'}`,
-    title: `${model}${osVersion ? ` (Android ${osVersion})` : ''}`,
-    viewport: {
-      id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `${model} (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    layer: hasMultipleLayers ? parsed.layer : undefined,
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: {
-      id: serial,
-      name: model,
-      osVersion: osVersion ? `Android ${osVersion}` : undefined,
-      driver: 'adb-uiautomator',
-      screenshotError,
-    },
-  }));
+  const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
+    occlusionNodes,
+    layers[0]?.viewport ?? { width: 390, height: 844 },
+    rawScreenshotPng !== undefined,
+  );
+  return layers.map((parsed, idx) => {
+    const opticalOcclusions = occlusionsByLayer[idx];
+    return {
+      platform: 'android',
+      unit: 'dp',
+      scaleFactor: parsed.density,
+      screenSizePx: parsed.screenSizePx,
+      target: `android://${serial ?? 'default'}`,
+      title: `${model}${osVersion ? ` (Android ${osVersion})` : ''}`,
+      viewport: {
+        id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+        label: `${model} (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
+        width: Math.round(parsed.viewport.width),
+        height: Math.round(parsed.viewport.height),
+      },
+      atoms: parsed.atoms,
+      layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(opticalOcclusions ? { opticalOcclusions } : {}),
+      rawScreenshotPng,
+      stats: parsed.stats,
+      deviceInfo: {
+        id: serial,
+        name: model,
+        osVersion: osVersion ? `Android ${osVersion}` : undefined,
+        driver: 'adb-uiautomator',
+        screenshotError,
+      },
+    };
+  });
 }
