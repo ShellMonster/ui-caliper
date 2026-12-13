@@ -17,7 +17,7 @@ APP_PATH="$(tools/native-fixtures/ios/build-sim.sh)"
 echo "Built: ${APP_PATH}"
 ```
 
-The script compiles into `${TMPDIR:-/tmp}/ui-caliper-ios-fixture-build` by default so no build artifacts enter the repository.
+The script builds and ad-hoc signs `LayoutLabFixture.app` in an isolated temporary staging directory, fails non-zero if `codesign` or strict signature verification fails, and moves the finished bundle into a fresh `${TMPDIR:-/tmp}/ui-caliper-ios-fixture-build.XXXXXX` directory by default so no build artifacts enter the repository. You may also pass an explicit output directory (`tools/native-fixtures/ios/build-sim.sh "/path/with spaces"`); existing files in that directory are preserved, and the script refuses to overwrite an existing `LayoutLabFixture.app` at the target path.
 
 ## Install on a Booted Simulator
 
@@ -25,4 +25,4 @@ The script compiles into `${TMPDIR:-/tmp}/ui-caliper-ios-fixture-build` by defau
 xcrun simctl install <SIMULATOR_UDID> "${APP_PATH}"
 ```
 
-Use your device automation session (e.g., `agent-device open dev.uicaliper.fixture.layoutlab --relaunch`) to launch, interact, capture snapshots, and take screenshots. See [docs/IOS_FIXTURE_VALIDATION.md](../../../docs/IOS_FIXTURE_VALIDATION.md) for measured geometry and WDA/idb comparison notes.
+Use your device automation session (e.g., `agent-device open dev.uicaliper.fixture.layoutlab --relaunch`) to launch, interact, capture snapshots, and take screenshots. See [docs/IOS_FIXTURE_VALIDATION.md](../../../docs/IOS_FIXTURE_VALIDATION.md) for measured geometry collected from `agent-device` raw accessibility trees reconstructed in memory into WDA-shaped JSON; direct live WDA/`idb` capture has not been verified here.
