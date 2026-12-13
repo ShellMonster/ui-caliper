@@ -1303,7 +1303,26 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       !el.querySelector('a[href], [aria-current], [role="link"]'),
     );
   };
+  // Pseudo-elements have no DOMRect. Only infer coverage from a generated,
+  // untransformed fixed box with resolved pixel dimensions and offsets.
+  const hasPseudoBackdrop = (host: Element): boolean => {
+    for (const pseudo of ['::before', '::after']) {
+      const s = getComputedStyle(host, pseudo);
+      if (s.content === 'none' || s.content === 'normal' || s.display === 'none' ||
+          s.position !== 'fixed' || s.visibility !== 'visible' || s.opacity === '0' ||
+          s.transform !== 'none' || s.translate !== 'none' || s.scale !== 'none' ||
+          (isTransparentBg(s.backgroundColor) && /^none(?:,\s*none)*$/.test(s.backgroundImage))) continue;
+      const px = (value: string) => value.endsWith('px') ? Number.parseFloat(value) : NaN;
+      const x = px(s.left) + px(s.marginLeft);
+      const y = px(s.top) + px(s.marginTop);
+      if (Math.min(x + px(s.width), vw) - Math.max(x, 0) >= vw * 0.85 &&
+          Math.min(y + px(s.height), vh) - Math.max(y, 0) >= vh * 0.85 &&
+          host.checkVisibility({ opacityProperty: true })) return true;
+    }
+    return false;
+  };
   const isBackdrop = (node: Element): boolean => {
+    if (hasPseudoBackdrop(node)) return true;
     const style = getComputedStyle(node);
     if ((style.position !== 'fixed' && style.position !== 'absolute') ||
         style.visibility !== 'visible' || style.opacity === '0' ||
