@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-[English](./README.md) | **简体中文** | [评测基准与真实站点回测报告（200+12 盲测集 & 11 生产站点）](./docs/BENCHMARK_REPORT.md)
+[English](./README.md) | **简体中文** | [历史评测报告（200+12 题与 11 个线上页面）](./docs/BENCHMARK_REPORT.md)
 
 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 iOS + 原生 Android** 的**全局隐形像素导轨、像素墨迹光学与多图层布局测量工具**（CLI · stdio MCP Server · TypeScript SDK）。
 
@@ -107,8 +107,8 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 ```
 
 暴露的 3 个 MCP 工具：
-- `layout_probe_scan`：扫描一个或多个 Web URL（支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`gridStep`、`outDir`）。
-- `layout_probe_mobile_scan`：扫描原生 iOS / Android 在线设备或离线 `treePath` + `screenshotPath`（支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep`、`checkPillOptical`）。
+- `layout_probe_scan`：扫描一个或多个 Web URL（必填 `urls`，支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`gridStep`、`outDir`）。
+- `layout_probe_mobile_scan`：必填 `platform`（`ios` 或 `android`）。离线扫描传入 `treePath`，可选配同帧 `screenshotPath`。支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep` 和 `checkPillOptical`。
 - `layout_probe_doctor`：检查 Node、Playwright Chromium 与 `adb`/`simctl`/`idb`/`WDA` 移动端工具链状态。
 
 ---
@@ -133,7 +133,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 ## 实测基准与真实站点回测
 
-已在 **200 题多视口盲测基准集**、**12 题真实 GitHub Issue 与高难算法专项集** 以及 **11 个主流开源生产站点**（`ui.shadcn.com`、`ant.design`、`mui.com`、`element-plus.org`、`radix-ui.com`、`playwright.dev`、`vite.dev`、`tailwindcss.com`、`github.com/features`）完成系统回测，详细逐站与逐规则数据见 **[评测基准与真实世界回测报告](./docs/BENCHMARK_REPORT.md)**：
+[历史评测](./docs/BENCHMARK_REPORT.md)覆盖 200 题盲测、12 题专项测试及 11 个线上页面。下表数据仅适用于当时的样本与规则集。
 
 | 评测集 | 核心实测结果 |
 | :--- | :--- |
@@ -141,6 +141,8 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | └ **Batch 2 未知泛化集**（100 题独立盲写） | **召回 97.5%（77/79）** · **整题全命中 96.9%（63/65）** |
 | **12 题真实 Issue 与高难算法专项集**（固定栏遮挡、45° OBB+SAT、拆分表头、下伸字母） | **Bug 召回 100%（8/8）** · **4 个复杂干净控制台总误报仅 1 条** |
 | **纯 TS 内核计算性能**（80 / 2,000 网格 / 1,200 密集重叠原子） | **0.50ms** / **4.36ms** / **6.34ms**（STR 静态 R-Tree + OBB/SAT） |
+
+当前 `pnpm test` 包含[实站离线回归](./docs/REAL_SITE_REGRESSION.md)，重建了 7 次真实命中、4 次历史误报和 1 组漏采，另有 1 个合成漏检对照。不能据这些精选样本推算整体准确率或召回率。[原生离线复验](./docs/NATIVE_VALIDATION.md)用模拟器观察结果重建最小控件树，仅核对几何，未验证物理真机或驱动在线采集。
 
 ---
 
@@ -184,7 +186,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 ---
 
-## 检测规则全景（41 条规则）
+## 检测规则全景（42 条规则）
 
 ### 1. 稀疏导轨与尺寸对齐（6 条 · `src/core/rails.ts`）
 
@@ -209,7 +211,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | `card-padding-inconsistent` | Web / iOS / Android | 同层级多张卡片之间四边（左/上/右/下）内边距不统一（自动隔离嵌套卡片） |
 | `viewport-margin-asymmetry` | Web / iOS / Android | 主内容区距视口左右边缘留白不对称 |
 | `viewport-edge-flush` | Web / iOS / Android | 非全宽卡片/表格/控件直接 `0~1.5px` 贴死视口左/右边缘 |
-| `element-overlap` | Web / iOS / Android | 非父子控件或区块（`control`/`heading`/`card`/`table`）重叠碰撞（STR R-Tree 粗筛 + 旋转元素 OBB/SAT 窄相 + 2D `elementsFromPoint` 固定/粘性遮挡探针） |
+| `element-overlap` | Web / iOS / Android | 非父子控件或区块（`control`/`heading`/`card`/`table`）重叠碰撞（STR R-Tree 粗筛 + 旋转元素 OBB/SAT 窄相 + 仅 Web 使用 `elementsFromPoint` 固定/粘性遮挡探针） |
 | `element-crowded` | Web / iOS / Android | 同行按钮/胶囊/标题之间异常紧贴（`< 2px/pt/dp`） |
 | `content-clipped-or-overflow` | Web / iOS / Android | 子元素越出父容器边界（几何侧）或文字贴边裁切（像素侧） |
 | `grid-column-width-drift` | Web / iOS / Android | 并排看似等宽的卡片列宽微差（`3~24px`，如漏加 `min-w-0` 导致撑宽） |
@@ -220,9 +222,9 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | `touch-target-too-small` | iOS / Android | 原始触控热区低于 iOS `44×44pt` / Android `48×48dp` 规范（可自定义覆盖） |
 | `spacing-off-grid` | Web / iOS / Android | **默认关闭**；传入 `--grid-step <n>` 开启后校验间距/内边距是否落在设计网格倍数上 |
 
-### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐、真实对比度与边界可见性（9 条 · `src/core/pill-optical.ts`）
+### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐、真实对比度与边界可见性（10 条 · `src/core/pill-optical.ts`）
 
-基于解析圆角欧氏 SDF（`sdRoundedBox`）、逐行轮廓裁剪、x-height 核心带墨迹质心与 DOM 图标先验，彻底绕过 Android `includeFontPadding`、iOS 44pt 扩大热区和 CSS `line-height` 盒子失真，并针对 `g/j/p/q/y` 下伸字母做抗误报保护：
+圆角 SDF 裁剪与墨迹质心帮助区分可见文字和控件留白。`scanUrls` 默认开启光学检测，通过 Chromium 的 `--disable-lcd-text` 请求灰度文字抗锯齿，报告截图也会受影响。`analyzeOpenPage`、外部截图与原生采集沿用原渲染，LCD 抗锯齿可能导致[图文接触检测](./docs/OPTICAL_CONTACT.md)误报或漏报。
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
@@ -231,9 +233,10 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | `pill-text-horizontal-asymmetry` | Web / iOS / Android | 胶囊/按钮内容（图标+文字整框）左右视觉留白不对称 |
 | `icon-text-misalign` | Web / iOS / Android | 胶囊/按钮内图标与文字视觉中心线未垂直对齐 |
 | `icon-text-gap-drift` | Web / iOS / Android | 同区域多个带图标元素的图文间距不统一 |
+| `icon-text-contact` | Web / 提供 `iconTextHint` 的 SDK 快照 | 检查按钮图标和文字在同一扫描行的墨迹。`opticalMetrics.iconTextRowGap` 为 0 表示实测紧贴，负值估计疑似重叠深度，正值不告警。缺少证据时无法判断接触。 |
 | `field-text-optical-drift` | Web / iOS / Android | 输入框/搜索框（含纯描边白底输入框）内文字垂直偏位 |
 | `field-group-text-inset-drift` | Web / iOS / Android | 同列外框左对齐的多个输入框，内部文字左内边距不齐 |
-| `low-contrast-text` | Web / iOS / Android | 基于真实截图前景色 vs 背景色计算 WCAG 2.1 对比度（正文 `< 4.5:1` / 大字 `< 3.0:1`） |
+| `low-contrast-text` | Web / iOS / Android | 根据文字与背景采样色检查 WCAG AA 对比度（正文 4.5:1，大字 3:1），与图文间距独立判断 |
 | `surface-boundary-invisible` | Web / iOS / Android | 浅底卡片与页面背景亮度融化（`>= 3/4` 边无可见边框或底色对比） |
 
 ### 4. Web DOM 排版完整性与媒体规则（5 条 · `src/core/dom-rules.ts`）
@@ -244,7 +247,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | `horizontal-page-overflow` | Web | 整页 `scrollWidth` 超出视口宽度，产生意外横向滚动条 |
 | `table-header-cell-misalign` | Web | 表格列头 `<th>` 与首行数据格 `<td>` 左右边缘错开（`>= 2px`） |
 | `image-aspect-distortion` | Web | 图片加载裂图（`naturalWidth === 0`）或宽高比拉伸变形（`>= 1.18×` 且未设 `object-fit`） |
-| `focus-ring-clipped` | Web | 交互按钮/输入框紧贴 `overflow: hidden/clip` 容器边界（`<= 2px`），获得焦点时 focus-ring 被切掉 |
+| `focus-ring-clipped` | Web | 控件靠近裁切容器边缘，焦点环有静态裁切风险。需用键盘聚焦控件，确认实际描边是否被裁切。 |
 
 ### 5. 多图层 / 下拉选择器与浮层跨层规则（3 条 · `src/core/layer-rules.ts`）
 
@@ -252,7 +255,7 @@ Web 自动巡检恢复页面时会验证原控件状态，必要时重载基线�
 
 对同级遮罩，Chromium 在光学候选控件中心检查叠放顺序。底图位于控件后方时继续测量。若遮罩覆盖控件、命中结果不足以判断前后关系，或检查超限（每帧最多 32 个候选遮罩、64 个候选控件），该帧保留几何结果并记录 `backdrop`。
 
-开启 `--explore-layers`（Web）或原生浮层拆分（Android/iOS）后，主页面与每一层浮层严格隔离分析，同时额外校验浮层与触发器的跨层关系：
+分层扫描按图层拆分元素并校验浮层几何。原生多层可能共用一张合成截图，被遮挡区域的像素可能来自上层。
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
@@ -264,13 +267,13 @@ Web 自动巡检恢复页面时会验证原控件状态，必要时重载基线�
 
 ## TypeScript SDK 编程式调用
 
-可直接调用高阶扫描器，或在 Node 中传入自定义平台的 `CaptureSnapshot`，无需启动浏览器。
+在项目中安装 `ui-caliper`，使用 Node ESM。Web 示例需要本地服务监听 5173 端口。快照函数无需浏览器，像素检测需要快照包含 `rawScreenshotPng`。
 
 ```ts
 import {
   analyzeCaptureSnapshot,
   scanUrls,
-  scanMobileTarget,
+  type CaptureSnapshot,
   VIEWPORT_PRESETS,
 } from 'ui-caliper';
 
@@ -283,12 +286,15 @@ const webReport = await scanUrls({
   analyzerOptions: { gridStepPx: 8 },
   outDir: './reports/web',
 });
+console.log(webReport.reportHtmlPath, webReport.reportWriteErrors);
 
 // 2. 在 Node 中分析自定义平台快照
-const customResult = await analyzeCaptureSnapshot(snapshot, {
-  outDir: './reports/custom',
-  checkPillOptical: true,
-});
+export function analyzeSnapshot(snapshot: CaptureSnapshot) {
+  return analyzeCaptureSnapshot(snapshot, {
+    outDir: './reports/custom',
+    checkPillOptical: true,
+  });
+}
 ```
 
 直接调用 `analyzePillOpticalAlignment` 时，按输入顺序取前 `maxPillsChecked` 个合格候选。统一入口 `analyzeAtomsAndOptical` 和 `analyzeCaptureSnapshot` 会先对原子规范排序。
@@ -316,17 +322,19 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 
 ## 报告产物
 
-- `report.html`：自包含交互式中文报告——顶部为**问题局部高清红线特写并列对比墙**（点击弹窗放大，标注平台徽章与图层徽章），下方附光学留白/间距明细表与可折叠的整页蓝/红全局透视图。
-- `report.json`：完整结构化分析结果（含 `platform`、`unit`、`layer`、`metrics`、`perf`、`crops` 与每条 `finding.opticalMetrics` / `spacingAnnotation` / `cropScreenshotPath`）。
-- `screenshots/crops/*.png`：每处错位、间距不匀、光学偏位或浮层问题的 2x/3x 高清局部红线裁剪图。
-- `screenshots/*.png`：整页全局网格透视全览图。
+- `report.json` 是视图数组，每个视图含 `analysis.metrics`、`analysis.perf` 和 `analysis.findings[]`。CLI `--json` 与 MCP 摘要使用 `views[].findings[]`。每条告警含 `evidence.measurement`、`evidence.limitations` 和 `reviewStatus`（初始为 `unreviewed`）。`spacingMetrics`、`opticalMetrics` 和带来源的人工复核 `review` 均为可选字段。
+- 报告和摘要的 `deltaPx` 可为 `null`，例如图文接触净距未知，或焦点净距缺失且内核用 0 占位。焦点净距 `spacingMetrics.measuredPx` 实测为 0 时，相对建议值 3 px 的偏差为 −3。对比度偏差则是比值之差。详见[告警证据与人工复核](./docs/FINDING_EVIDENCE.md)。
+- 请将 `report.html` 与 `screenshots/` 一起保留。视图的 `screenshotPath` 指向全览图，通过 `crops[].findingIds` 关联告警及其 `cropScreenshotPath`。多条告警可共用一张裁图，也可能无图（默认每视图最多 12 张裁图）。默认 `--screenshots on-finding` 仅为有告警的视图保存截图。`--screenshots never` 关闭截图保存，`--no-pill-optical` 关闭光学检测。Web 图层隔离失败时保留几何结果，视图的 `opticalSkipReason` 记录跳过原因。
 
 ## 开发与验证
 
 ```bash
 # 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部单元测试与 Chromium 集成测试
 ! grep -rnE "from ['\"]\.\./" src/core/ && rm -rf dist && pnpm typecheck && pnpm build && pnpm test
+pnpm test:perf
 ```
+
+逐条检查**退出码**。全量测试要求 5 个唯一性能样本，`pnpm test:perf` 要求五轮共 25 个样本。漏样、重复或失败都会导致非零退出，即使 Vitest JSON 显示 `success: true` 也应判失败。详见[性能预算与验收](./docs/PERFORMANCE.md)。
 
 ## 开源协议
 

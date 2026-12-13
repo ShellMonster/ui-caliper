@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**English** | [简体中文](./README.zh-CN.md) | [Benchmark & Real-World Audit Report (200+12 Cases & 11 Live Sites)](./docs/BENCHMARK_REPORT.md)
+**English** | [简体中文](./README.zh-CN.md) | [Historical benchmarks (200+12 cases and 11 live pages)](./docs/BENCHMARK_REPORT.md)
 
 A cross-platform **invisible pixel-rail geometry, pixel-ink optical centering, spacing, and multi-layer layout analyzer** for **Web (React / Vue / native HTML / Electron / Wails), native iOS, and native Android** (CLI · stdio MCP Server · TypeScript SDK).
 
@@ -107,8 +107,8 @@ UI Caliper ships with a zero-extra-dependency stdio JSON-RPC MCP Server (`calipe
 ```
 
 Exposed MCP tools:
-- `layout_probe_scan`: Scans one or more Web URLs (`viewports`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `gridStep`, `outDir`).
-- `layout_probe_mobile_scan`: Scans live native iOS / Android devices or offline `treePath` + `screenshotPath` artifacts (`density`, `minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `gridStep`, `checkPillOptical`).
+- `layout_probe_scan`: Scans one or more Web URLs (`urls` required, `viewports`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `gridStep`, `outDir`).
+- `layout_probe_mobile_scan`: Set `platform` to `ios` or `android`. For offline scans, supply `treePath` and optionally a matching `screenshotPath`. Options include `density`, `minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `gridStep` and `checkPillOptical`.
 - `layout_probe_doctor`: Checks Node, Playwright Chromium, and `adb` / `simctl` / `idb` / `WDA` mobile toolchain readiness.
 
 ---
@@ -133,7 +133,7 @@ Exposed MCP tools:
 
 ## Benchmark & Real-World Validation
 
-Evaluated across **200 multi-viewport blind benchmark cases**, **12 targeted real-world GitHub Issue & algorithm fixtures**, and **11 live open-source production websites** (`ui.shadcn.com`, `ant.design`, `mui.com`, `element-plus.org`, `radix-ui.com`, `playwright.dev`, `vite.dev`, `tailwindcss.com`, `github.com/features`). See the full breakdown in **[Benchmark & Real-World Audit Report](./docs/BENCHMARK_REPORT.md)**:
+The [historical benchmark](./docs/BENCHMARK_REPORT.md) covered 200 blind cases, 12 targeted cases and 11 live pages. The figures below describe that run and its rule set.
 
 | Evaluation Suite | Key Result |
 | :--- | :--- |
@@ -141,6 +141,8 @@ Evaluated across **200 multi-viewport blind benchmark cases**, **12 targeted rea
 | └ **Batch 2 Unseen Generalization** (100 unseen cases) | **97.5% Recall (77/79)** · **96.9% Full-Case Hit (63/65)** |
 | **12 Targeted Real-World & Algorithm Cases** (sticky occlusion, 45° OBB+SAT, split tables, descenders) | **100% Bug Recall (8/8)** · **1 FP across 4 complex clean dashboards** |
 | **Core Pure-TS Engine Speed** (80 / 2,000 grid / 1,200 dense overlap atoms) | **0.50ms** / **4.36ms** / **6.34ms** (STR R-Tree + OBB/SAT) |
+
+Today `pnpm test` runs [offline Web regressions](./docs/REAL_SITE_REGRESSION.md) reconstructed from 7 confirmed hits, 4 past false positives and one missed extraction group, plus a synthetic missed detection. These selected cases cannot establish overall accuracy or recall. [Native regressions](./docs/NATIVE_VALIDATION.md) use minimal trees rebuilt from emulator and simulator observations. They cover geometry only, without validating physical devices or live driver capture.
 
 ---
 
@@ -184,7 +186,7 @@ Dependencies flow in one direction. Platforms share the analysis in `src/core/`,
 
 ---
 
-## Rule Catalog (41 Rules)
+## Rule Catalog (42 Rules)
 
 ### 1. Sparse Pixel Rails & Dimension Alignment (6 Rules · `src/core/rails.ts`)
 
@@ -209,7 +211,7 @@ Dependencies flow in one direction. Platforms share the analysis in `src/core/`,
 | `card-padding-inconsistent` | Web / iOS / Android | Inconsistent left/top/right/bottom inner padding across peer cards at the same nesting depth (isolates nested cards) |
 | `viewport-margin-asymmetry` | Web / iOS / Android | Asymmetric left vs. right viewport margins around the main content area |
 | `viewport-edge-flush` | Web / iOS / Android | Non-full-bleed top-level card/table/control sitting flush (`<= 1.5px`) against left or right viewport edge |
-| `element-overlap` | Web / iOS / Android | Non-ancestor elements or blocks (`control`/`heading`/`card`/`table`) overlapping/colliding (STR R-Tree broad phase + OBB/SAT narrow phase for rotated elements + 2D `elementsFromPoint` sticky/fixed occlusion probe) |
+| `element-overlap` | Web / iOS / Android | Non-ancestor elements or blocks (`control`/`heading`/`card`/`table`) overlapping/colliding (STR R-Tree broad phase + OBB/SAT narrow phase for rotated elements + Web-only `elementsFromPoint` sticky/fixed occlusion probe) |
 | `element-crowded` | Web / iOS / Android | Controls, pills, or headings in a row packed uncomfortably close (`< 2px/pt/dp`) |
 | `content-clipped-or-overflow` | Web / iOS / Android | Child extends beyond parent bounds (geometry) or glyph ink clips against container edge (pixel) |
 | `grid-column-width-drift` | Web / iOS / Android | Side-by-side equal-width cards drifting `3–24px` in width (e.g. missing `min-w-0`) |
@@ -220,9 +222,9 @@ Dependencies flow in one direction. Platforms share the analysis in `src/core/`,
 | `touch-target-too-small` | iOS / Android | Raw touch target smaller than iOS `44×44pt` or Android `48×48dp` guidelines (configurable) |
 | `spacing-off-grid` | Web / iOS / Android | **Off by default**; enabled via `--grid-step <n>` to verify spacing and card padding align to the grid step |
 
-### 3. Pixel-Ink Optical Centering, Real-Pixel Contrast & Surface Visibility (9 Rules · `src/core/pill-optical.ts`)
+### 3. Pixel-Ink Optical Centering, Real-Pixel Contrast & Surface Visibility (10 Rules · `src/core/pill-optical.ts`)
 
-Uses analytical rounded-box Euclidean SDF (`sdRoundedBox`), per-row contour clipping, x-height core-band ink centroids, and DOM icon priors — completely bypassing Android `includeFontPadding`, iOS 44pt expanded hit areas, and CSS `line-height` box distortion, with automatic descender protection for Latin letters (`g`, `j`, `p`, `q`, `y`):
+Rounded-box SDF clipping and ink centroids help separate visible text from control padding. With optical checks enabled (the default), `scanUrls` requests grayscale text antialiasing via Chromium’s `--disable-lcd-text`, affecting report images too. `analyzeOpenPage`, external screenshots and native captures retain their original rendering. LCD antialiasing can cause false or missed [icon contact detections](./docs/OPTICAL_CONTACT.md).
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
@@ -231,9 +233,10 @@ Uses analytical rounded-box Euclidean SDF (`sdRoundedBox`), per-row contour clip
 | `pill-text-horizontal-asymmetry` | Web / iOS / Android | Asymmetric left vs. right optical padding of content (icon + label) inside a pill or button |
 | `icon-text-misalign` | Web / iOS / Android | Icon and text optical centerlines are not vertically aligned inside a button or pill |
 | `icon-text-gap-drift` | Web / iOS / Android | Inconsistent icon-to-text spacing across sibling icon+label controls in the same region |
+| `icon-text-contact` | Web / SDK with `iconTextHint` | Checks button icon and text ink on the same scanline. `opticalMetrics.iconTextRowGap` of 0 means observed contact, a negative value estimates overlap, and a positive gap raises no warning. Missing evidence leaves contact unknown. |
 | `field-text-optical-drift` | Web / iOS / Android | Vertically off-center text inside text inputs / search fields (including border-only white-bg inputs) |
 | `field-group-text-inset-drift` | Web / iOS / Android | Left-aligned stacked input fields with mismatched internal left text insets |
-| `low-contrast-text` | Web / iOS / Android | Real-pixel WCAG 2.1 text contrast ratio below AA (`< 4.5:1` normal / `< 3.0:1` large text) sampled directly from rendered ink vs background |
+| `low-contrast-text` | Web / iOS / Android | Compares sampled text and background colors against WCAG AA thresholds (4.5:1 normal, 3:1 large), independently of icon spacing |
 | `surface-boundary-invisible` | Web / iOS / Android | Card surface and border melt into surrounding background across `>= 3/4` edges (negligible luminance delta) |
 
 ### 4. Web DOM Layout Integrity & Media Rules (5 Rules · `src/core/dom-rules.ts`)
@@ -244,7 +247,7 @@ Uses analytical rounded-box Euclidean SDF (`sdRoundedBox`), per-row contour clip
 | `horizontal-page-overflow` | Web | Page `scrollWidth` exceeds viewport width, causing unintended horizontal scrollbars |
 | `table-header-cell-misalign` | Web | Table `<th>` column left/right boundaries diverge `>= 2px` from the first visible `<td>` row |
 | `image-aspect-distortion` | Web | Broken `<img>` (`naturalWidth === 0`) or aspect ratio distortion `>= 1.18×` without `object-fit: cover/contain` |
-| `focus-ring-clipped` | Web | Interactive button/input sits flush (`<= 2px`) inside an `overflow: hidden/clip` ancestor that slices off focus rings |
+| `focus-ring-clipped` | Web | Static clipping risk near a clipping ancestor. Use the keyboard to focus the control and verify the visible ring. |
 
 ### 5. Multi-Layer Popover & Overlay Rules (3 Rules · `src/core/layer-rules.ts`)
 
@@ -252,7 +255,7 @@ Web exploration verifies the original control state and reloads the baseline if 
 
 For sibling backdrops, Chromium checks stacking order at the center of each optical candidate. A background behind the controls allows measurement. If a mask covers a control, hit testing is inconclusive, or the bounded scan exceeds its limits (32 masks or 64 controls per frame), the frame keeps geometry and reports `backdrop`.
 
-With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the base page and every overlay layer are analyzed in strict isolation while also checking cross-layer geometry between each overlay and its trigger:
+Layer exploration separates elements by layer and checks overlay geometry. Native layers may share one composite screenshot, so pixels under an overlay can belong to that overlay.
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
@@ -264,13 +267,13 @@ With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the bas
 
 ## TypeScript SDK
 
-Use the scanners directly or pass a custom `CaptureSnapshot` to the Node runtime without launching a browser.
+Use Node ESM with `ui-caliper` installed in the project. The Web example expects a local server on port 5173. The snapshot helper runs without a browser and needs `rawScreenshotPng` for pixel checks.
 
 ```ts
 import {
   analyzeCaptureSnapshot,
   scanUrls,
-  scanMobileTarget,
+  type CaptureSnapshot,
   VIEWPORT_PRESETS,
 } from 'ui-caliper';
 
@@ -283,12 +286,15 @@ const webReport = await scanUrls({
   analyzerOptions: { gridStepPx: 8 },
   outDir: './reports/web',
 });
+console.log(webReport.reportHtmlPath, webReport.reportWriteErrors);
 
 // 2. Analyze a custom platform snapshot in Node
-const customResult = await analyzeCaptureSnapshot(snapshot, {
-  outDir: './reports/custom',
-  checkPillOptical: true,
-});
+export function analyzeSnapshot(snapshot: CaptureSnapshot) {
+  return analyzeCaptureSnapshot(snapshot, {
+    outDir: './reports/custom',
+    checkPillOptical: true,
+  });
+}
 ```
 
 Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` eligible candidates in input order. Both `analyzeAtomsAndOptical` and `analyzeCaptureSnapshot` put atoms in canonical order first.
@@ -316,17 +322,19 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 
 ## Report Artifacts
 
-- `report.html`: Self-contained interactive HTML report — opens with a **side-by-side high-DPI redline close-up wall** (click to zoom, tagged with platform and layer badges), followed by optical padding/spacing tables and collapsible full-page blue/red global rail overlays.
-- `report.json`: Complete structured analysis output (`platform`, `unit`, `layer`, `metrics`, `perf`, `crops`, and per-finding `opticalMetrics`, `spacingAnnotation`, and `cropScreenshotPath`).
-- `screenshots/crops/*.png`: 2x/3x high-DPI local redline crops for every alignment, spacing, optical, or popover issue.
-- `screenshots/*.png`: Full-page global pixel-rail overview screenshots.
+- `report.json` is an array of views. Each view has `analysis.metrics`, `analysis.perf` and `analysis.findings[]`. CLI `--json` and MCP summaries expose `views[].findings[]`. Each finding includes `evidence.measurement`, `evidence.limitations` and `reviewStatus` (initially `unreviewed`). `spacingMetrics`, `opticalMetrics` and a sourced `review` are optional.
+- Report and summary `deltaPx` can be `null` for unknown icon contact or a missing focus clearance with a zero placeholder. For focus, `spacingMetrics.measuredPx` of 0 gives −3 against the recommended 3 px. Contrast deltas are ratio differences. See [finding evidence and review](./docs/FINDING_EVIDENCE.md).
+- Keep `report.html` beside `screenshots/`. Match a view’s `screenshotPath` to its overview and `crops[].findingIds` to findings with `cropScreenshotPath`. Crops can be shared or omitted (default limit 12 per view). The default `--screenshots on-finding` saves images only for views with findings. `--screenshots never` disables saving, while `--no-pill-optical` disables optical checks. A Web view’s `opticalSkipReason` records isolation failures even when geometry is available.
 
 ## Development & Verification
 
 ```bash
 # Core zero reverse-dependency check + clean build + typecheck + full unit & Chromium integration test suite
 ! grep -rnE "from ['\"]\.\./" src/core/ && rm -rf dist && pnpm typecheck && pnpm build && pnpm test
+pnpm test:perf
 ```
+
+Check the **exit code** of each command. The full suite requires 5 unique performance samples, and `pnpm test:perf` requires all 25 across five rounds. Missing, duplicate or failed samples produce a nonzero exit even if Vitest JSON says `success: true`. See [performance budgets and verification](./docs/PERFORMANCE.md).
 
 ## License
 
