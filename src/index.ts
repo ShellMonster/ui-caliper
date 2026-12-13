@@ -108,6 +108,21 @@ export { buildHtmlReport, writeScanReportFiles } from './report/html-report.js';
 export type { HtmlReportOptions, WriteReportResult } from './report/html-report.js';
 export { toReportFinding } from './report/finding-evidence.js';
 export type { FindingEvidence, ReportFinding } from './report/finding-evidence.js';
+export {
+  coverageDisclaimer,
+  formatEvidenceSource,
+  safePlatformLabel,
+  safeUnitLabel,
+  summarizeReportCoverage,
+  summarizeViewCoverage,
+} from './report/coverage-summary.js';
+export type {
+  CoverageSummaryNote,
+  PlatformDisplayLabel,
+  ReportCoverageSummary,
+  SafeAreaEdgeSummary,
+  ViewCoverageSummary,
+} from './report/coverage-summary.js';
 
 // ---------------------------------------------------------------------------
 // Platform Adapters (Web / Browser, Native Android, Native iOS)

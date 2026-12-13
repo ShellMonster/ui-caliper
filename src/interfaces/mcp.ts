@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { summarizeFinding } from '../report/finding-evidence.js';
 import { MacOSCaptureAdapterError } from '../adapters/macos/index.js';
 import {
   checkMacOSToolchain,
@@ -14,6 +13,7 @@ import {
 import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls } from '../adapters/web/browser.js';
 import type { AnalyzerOptions } from '../core/types.js';
+import { buildCompactMcpScanPayload } from './coverage-output.js';
 import {
   parseBoundedNumber,
   parseMobileDensity,
@@ -545,28 +545,13 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           waitAfterLoadMs: common.waitAfterLoadMs,
         });
 
-        const compact = {
+        const compact = buildCompactMcpScanPayload(results, {
+          fallbackPlatform: 'web',
           reportJsonPath,
           reportHtmlPath,
-          views: results.map((r) => ({
-            url: r.url,
-            platform: r.platform ?? 'web',
-            unit: r.unit ?? 'px',
-            viewport: `${r.viewport.id} (${r.viewport.width}x${r.viewport.height})`,
-            layer: r.layer,
-            error: r.error,
-            metrics: r.analysis.metrics,
-            perf: r.analysis.perf,
-            crops: r.crops?.map((c) => ({
-              id: c.id,
-              findingIds: c.findingIds,
-              severity: c.severity,
-              screenshotPath: c.screenshotPath,
-              clip: c.clip,
-            })),
-            findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
-          })),
-        };
+          lang: common.lang,
+          includeLayer: true,
+        });
 
         return {
           jsonrpc: '2.0',
@@ -651,31 +636,15 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           timeoutMs: common.timeoutMs,
         });
 
-        const compact = {
+        const compact = buildCompactMcpScanPayload(results, {
+          fallbackPlatform: platform,
           reportJsonPath,
           reportHtmlPath,
-          views: results.map((r) => ({
-            url: r.url,
-            platform: r.platform,
-            unit: r.unit,
-            scaleFactor: r.scaleFactor,
-            deviceInfo: r.deviceInfo,
-            viewport: `${r.viewport.id} (${r.viewport.width}x${r.viewport.height})`,
-            layer: r.layer,
-            error: r.error,
-            metrics: r.analysis.metrics,
-            perf: r.analysis.perf,
-            screenshotPath: r.screenshotPath,
-            crops: r.crops?.map((c) => ({
-              id: c.id,
-              findingIds: c.findingIds,
-              severity: c.severity,
-              screenshotPath: c.screenshotPath,
-              clip: c.clip,
-            })),
-            findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
-          })),
-        };
+          lang: common.lang,
+          includeDeviceMeta: true,
+          includeLayer: true,
+          includeScreenshotPath: true,
+        });
 
         return {
           jsonrpc: '2.0',
@@ -799,45 +768,30 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
 
           const reportWriteErrors = outcome.reportWriteErrors ?? [];
           const hasReportWriteErrors = reportWriteErrors.length > 0;
-          const compact = {
-            ok: !hasReportWriteErrors,
-            platform: 'macos',
-            unit: 'pt',
-            degraded: outcome.degraded,
-            macos: summarizeMacOSEvidence(outcome),
+          const compact = buildCompactMcpScanPayload(outcome.results, {
+            fallbackPlatform: 'macos',
             reportJsonPath: outcome.reportJsonPath,
             reportHtmlPath: outcome.reportHtmlPath,
-            ...(hasReportWriteErrors
-              ? {
-                  reportWriteErrors,
-                  error: {
-                    code: 'report_write_failed',
-                    message: reportWriteErrors.join('; '),
-                  },
-                }
-              : {}),
-            views: outcome.results.map((r) => ({
-              url: r.url,
-              platform: r.platform,
-              unit: r.unit,
-              scaleFactor: r.scaleFactor,
-              deviceInfo: r.deviceInfo,
-              viewport: `${r.viewport.id} (${r.viewport.width}x${r.viewport.height})`,
-              error: r.error,
-              metrics: r.analysis.metrics,
-              perf: r.analysis.perf,
-              coverage: r.analysis.coverage,
-              screenshotPath: r.screenshotPath,
-              crops: r.crops?.map((c) => ({
-                id: c.id,
-                findingIds: c.findingIds,
-                severity: c.severity,
-                screenshotPath: c.screenshotPath,
-                clip: c.clip,
-              })),
-              findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
-            })),
-          };
+            lang: parsed.common.lang,
+            includeDeviceMeta: true,
+            includeScreenshotPath: true,
+            extraFields: {
+              ok: !hasReportWriteErrors,
+              platform: 'macos',
+              unit: 'pt',
+              degraded: outcome.degraded,
+              macos: summarizeMacOSEvidence(outcome),
+              ...(hasReportWriteErrors
+                ? {
+                    reportWriteErrors,
+                    error: {
+                      code: 'report_write_failed',
+                      message: reportWriteErrors.join('; '),
+                    },
+                  }
+                : {}),
+            },
+          });
 
           return {
             jsonrpc: '2.0',

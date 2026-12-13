@@ -3,15 +3,20 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { describeFinding, summarizeFinding, toReportFinding } from '../report/finding-evidence.js';
+import { describeFinding, toReportFinding } from '../report/finding-evidence.js';
+import { safeUnitLabel } from '../report/coverage-summary.js';
 import { MacOSCaptureAdapterError } from '../adapters/macos/index.js';
 import {
   formatMacOSCaptureErrorGuidance,
   scanMacOSWindow,
   summarizeMacOSCaptureError,
-  summarizeMacOSEvidence,
   type MacOSScanOutcome,
 } from '../adapters/macos/scan.js';
+import {
+  buildCliSummaryJson,
+  formatCliReportCoverageLines,
+  formatCliViewCoverageLines,
+} from './coverage-output.js';
 import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls, VIEWPORT_PRESETS } from '../adapters/web/browser.js';
 import { runDevAndScan } from '../adapters/web/dev-runner.js';
@@ -126,38 +131,18 @@ function printScanSummary(
   totalErrors += reportWriteErrors.length;
 
   if (asJson) {
-    console.log(
-      JSON.stringify(
-        {
-          ...(macosOutcome ? { ok: !hasReportWriteErrors } : {}),
-          totalFindings,
-          totalErrors,
-          reportJsonPath,
-          reportHtmlPath,
-          ...(hasReportWriteErrors ? { reportWriteErrors } : {}),
-          ...(macosOutcome ? { macos: summarizeMacOSEvidence(macosOutcome) } : {}),
-          views: results.map((r) => ({
-            url: r.url,
-            platform: r.platform ?? 'web',
-            unit: r.unit ?? 'px',
-            scaleFactor: r.scaleFactor,
-            deviceInfo: r.deviceInfo,
-            viewport: r.viewport.id,
-            layer: r.layer,
-            error: r.error,
-            metrics: r.analysis.metrics,
-            perf: r.analysis.perf,
-            coverage: r.analysis.coverage,
-            screenshotPath: r.screenshotPath,
-            crops: r.crops,
-            findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
-          })),
-        },
-        null,
-        2,
-      ),
-    );
-    return { totalFindings, totalErrors, hasReportWriteErrors };
+    const payload = buildCliSummaryJson(results, {
+      reportJsonPath,
+      reportHtmlPath,
+      lang,
+      macosOutcome,
+    });
+    console.log(JSON.stringify(payload, null, 2));
+    return {
+      totalFindings: payload.totalFindings,
+      totalErrors: payload.totalErrors,
+      hasReportWriteErrors,
+    };
   }
 
   for (const res of results) {
@@ -167,11 +152,14 @@ function printScanSummary(
     }
     const { metrics, perf, findings } = res.analysis;
     const cropCount = res.crops?.length ?? 0;
-    const unit = res.unit ?? 'px';
+    const unit = safeUnitLabel(res.unit, res.platform);
     const layerTag = res.layer ? ` [Layer ${res.layer.index} · ${res.layer.kind} · ${res.layer.label}]` : '';
     console.log(
       `  [${res.viewport.id}]${layerTag} ${res.url} -> Score ${metrics.gridScore}/100 | cov=${Math.round(metrics.railCoverageRatio * 100)}% | atoms=${metrics.totalAtoms} | X:${metrics.strongXRails} Y:${metrics.strongYRails} | findings=${metrics.findingCount} | crops=${cropCount} | extract=${perf.extractTimeMs ?? 0}ms, math=${perf.analysisTimeMs}ms`,
     );
+    for (const covLine of formatCliViewCoverageLines(res, lang)) {
+      console.log(covLine);
+    }
     for (const f of findings) {
       const fUnit = f.opticalMetrics?.unit ?? f.spacingMetrics?.unit ?? unit;
       const { basis, assessment, delta } = describeFinding(toReportFinding(f, res), lang, fUnit);
@@ -180,6 +168,10 @@ function printScanSummary(
         `     - [${f.severity.toUpperCase()}] ${f.id} ${f.rule} (${delta}) · ${basis} · ${assessment}\n       ${lang === 'en' ? 'Rule inference' : '规则推断'} · ${f.message}${cropNote}`,
       );
     }
+  }
+
+  for (const summaryLine of formatCliReportCoverageLines(results, lang)) {
+    console.log(summaryLine);
   }
 
   if (macosOutcome) {
