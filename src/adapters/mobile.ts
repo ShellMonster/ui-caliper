@@ -5,7 +5,7 @@ import {
   validatePopoverLayerRuleOptions,
 } from '../core/layer-rules.js';
 import type { PillOpticalOptions } from '../core/pill-optical.js';
-import { analyzeCaptureSnapshot } from '../core/pipeline.js';
+import { analyzeCaptureSnapshot } from '../runtime/node-pipeline.js';
 import { writeScanReportFiles } from '../report/html-report.js';
 import type { SpacingRuleOptions } from '../core/spacing-rules.js';
 import type {
