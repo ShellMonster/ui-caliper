@@ -87,6 +87,8 @@ export interface VisualAtom {
   readonly inCardHeader?: boolean;
   /** True when the atom sits inside a native/web navigation container (NavigationBar, TabBar, Toolbar, BottomNavigationView, TabLayout, <nav>). */
   readonly inNavContainer?: boolean;
+  /** Identity of a horizontal navigation group, split at visible items missing from the capture. */
+  readonly navGroupId?: string;
   /** True when the atom sits inside a docked sidebar / complementary landmark (`<aside>`, `[role="complementary"]`). */
   readonly inAsideContainer?: boolean;
   /** True when the atom is a top-level page/app header or titlebar (`<header>`, `[role="banner"]` outside `<main>`/cards) or sits inside one. */

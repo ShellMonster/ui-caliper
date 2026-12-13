@@ -124,6 +124,41 @@ function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
   return Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
 }
 
+// Half-height overlap holds iff one vertical interval contains the other's
+// midpoint. Sweep both directions so a short item in a tall row also matches.
+function findTiedMarginPair(pool: VisualAtom[], left: number, right: number) {
+  const starts = pool.filter(a => a.rect.left === left);
+  const ends = pool.filter(a => a.rect.right === right);
+  const center = (a: VisualAtom) => (a.rect.top + a.rect.bottom) / 2;
+  const findRow = (boxes: VisualAtom[], points: VisualAtom[]) => {
+    boxes.sort((a, b) => a.rect.top - b.rect.top);
+    points.sort((a, b) => center(a) - center(b));
+    let i = 0;
+    for (const box of boxes) {
+      while (i < points.length && center(points[i]) < box.rect.top) i++;
+      if (i === points.length) break;
+      if (center(points[i]) <= box.rect.bottom) return { box, point: points[i] };
+    }
+  };
+  const forward = findRow(starts, ends);
+  if (forward) return { left: forward.box, right: forward.point };
+  const reverse = findRow(ends, starts);
+  if (reverse) return { left: reverse.point, right: reverse.box };
+
+  for (const key of ['directParentId', 'regionId'] as const) {
+    const groups = new Map<string, VisualAtom>();
+    for (const a of starts) {
+      const id = a[key];
+      if (id && !groups.has(id)) groups.set(id, a);
+    }
+    for (const a of ends) {
+      const id = a[key];
+      const match = id && groups.get(id);
+      if (match) return { left: match, right: a };
+    }
+  }
+}
+
 function horizontalOverlap(a: VisualAtom, b: VisualAtom): number {
   return Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
 }
@@ -333,19 +368,6 @@ export function analyzeSpacingAndGeometry(
     siblingShards.set(shardKey, list);
   }
 
-  // Only structural list paths expose both the group and the item ordinal.
-  // Opaque selectors (IDs, labels, etc.) retain the geometric fallback.
-  const listItemPath =
-    /^((?:[a-z][\w-]* > )?(?:ul|ol)(?::nth-of-type\(\d+\))?) > li:nth-of-type\((\d+)\) > [a-z][\w-]*$/;
-  const breaksNavRun = (a: VisualAtom, b: VisualAtom): boolean => {
-    if (platform !== 'web' || a.kind !== 'control' || !a.inNavContainer || !b.inNavContainer) return false;
-    const first = listItemPath.exec(a.selector);
-    const second = listItemPath.exec(b.selector);
-    if (!first || !second) return false;
-    // A skipped ordinal leaves adjacency unverified. Accept reversed visual order.
-    return first[1] !== second[1] || Math.abs(Number(first[2]) - Number(second[2])) > 1;
-  };
-
   const analyzeGapRuns = (
     items: VisualAtom[],
     orientation: 'horizontal' | 'vertical',
@@ -368,6 +390,20 @@ export function analyzeSpacingAndGeometry(
     let prev = sorted[0];
 
     const limit = Math.min(sorted.length, MAX_ACTIVE_WINDOW);
+    // A partial capture may retain navigation context on only one side
+    // of a gap. Require a compact cluster as well as a control-sized void.
+    const ungroupedNavPair = (a: VisualAtom, b: VisualAtom) =>
+      !a.navGroupId && !b.navGroupId && (a.inNavContainer || b.inNavContainer);
+    let tightestNavGap = Infinity;
+    if (platform === 'web' && orientation === 'horizontal' && sorted[0].kind === 'control') {
+      for (let i = 1; i < limit; i++) {
+        const a = sorted[i - 1];
+        const b = sorted[i];
+        if (!ungroupedNavPair(a, b)) continue;
+        const gap = b.rect.left - a.rect.right;
+        if (gap >= 0) tightestNavGap = Math.min(tightestNavGap, gap);
+      }
+    }
     if (sorted.length > limit) {
       candidateTruncated = true;
       candidateTruncatedQueries++;
@@ -390,7 +426,7 @@ export function analyzeSpacingAndGeometry(
       // W3.3: Split horizontal sibling-gap runs across distinct <td> table cells
       const isTableCellBoundary =
         orientation === 'horizontal' && prev.tableCellId !== cur.tableCellId;
-      const isNavBoundary = orientation === 'horizontal' && breaksNavRun(prev, cur);
+      const isNavBoundary = orientation === 'horizontal' && prev.navGroupId !== cur.navGroupId;
       if (isControlFamilyChange || isTableCellBoundary || isNavBoundary) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
@@ -408,6 +444,8 @@ export function analyzeSpacingAndGeometry(
       }
 
       const gap = round2(Math.max(0, rawGap));
+      const isNavVoid = tightestNavGap !== Infinity && ungroupedNavPair(prev, cur) &&
+        gap >= Math.max(28, prev.rect.width, cur.rect.width, tightestNavGap * 3);
       // Gap-ratio logical group break: if a horizontal row jumps >= 3x above the previous gap
       // (and >= 28px), treat it as a separate toolbar/action cluster rather than one uniform run.
       const prevGap = currentRun.length > 0 ? currentRun[currentRun.length - 1].gap : null;
@@ -417,7 +455,7 @@ export function analyzeSpacingAndGeometry(
         prevGap >= 4 &&
         gap >= 28 &&
         gap >= prevGap * 3;
-      if (gap >= 0 && gap <= maxGroupGap && !isLogicalGroupBreak) {
+      if (gap >= 0 && gap <= maxGroupGap && !isLogicalGroupBreak && !isNavVoid) {
         const highlightRect =
           orientation === 'horizontal'
             ? makeBoxRect(
@@ -1045,15 +1083,19 @@ export function analyzeSpacingAndGeometry(
       if (a.rect.left < leftMost.rect.left) leftMost = a;
       if (a.rect.right > rightMost.rect.right) rightMost = a;
     }
+    const sameRow = verticalOverlap(leftMost, rightMost) >= Math.min(leftMost.rect.height, rightMost.rect.height) * 0.5;
+    const pair = sameRow ? undefined : findTiedMarginPair(pool, leftMost.rect.left, rightMost.rect.right);
+    if (pair) {
+      leftMost = pair.left;
+      rightMost = pair.right;
+    }
     // Independent regions can still describe one layout via wide containers,
     // a shared parent, a common visual row or recurring outer edges.
     const edgeRepeats = (atom: VisualAtom, edge: 'left' | 'right') =>
       pool.some(a => a.regionId !== atom.regionId && Math.abs(a.rect[edge] - atom.rect[edge]) <= 0.5);
     const sharedLayout =
       wideContainers.length > 0 ||
-      leftMost.regionId === rightMost.regionId ||
-      (leftMost.directParentId && leftMost.directParentId === rightMost.directParentId) ||
-      verticalOverlap(leftMost, rightMost) >= Math.min(leftMost.rect.height, rightMost.rect.height) * 0.5 ||
+      sameRow || pair !== undefined ||
       (edgeRepeats(leftMost, 'left') && edgeRepeats(rightMost, 'right'));
     if (!sharedLayout) {
       // A lone outlying action must not supply the opposite edge of the body.
