@@ -1116,12 +1116,12 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     const hasShadow = ns.boxShadow !== 'none' && ns.boxShadow.length > 4;
     return !isTransparentBg(ns.backgroundColor) || hasBorder || hasShadow;
   };
-  const resolveClippedPopupSurface = (
+  const resolveVisibleSurface = (
     el: HTMLElement,
-    kind: LayerKind,
+    findPopupShell: boolean,
   ): { surfaceEl: HTMLElement; rect: BoxRect } | null => {
     let surfaceEl = el;
-    if (!args.recheck && (kind === 'dropdown' || kind === 'menu' || kind === 'popover')) {
+    if (findPopupShell) {
       const STOP_TAGS = new Set([
         'BODY',
         'HTML',
@@ -1234,7 +1234,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     return null;
   };
   if (args.recheck) {
-    const current = visible[0] && resolveClippedPopupSurface(visible[0], args.recheck.kind);
+    const current = visible[0] && resolveVisibleSurface(visible[0], false);
     return current ? [{ ...args.recheck, surfaceRect: current.rect }] : [];
   }
 
@@ -1324,15 +1324,16 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
   for (let i = 0; i < visible.length; i++) {
     const el = visible[i];
     const kind = inferKind(el);
-    if ((kind === 'menu' || kind === 'dropdown') && !isPopupList(el)) {
-      const r = el.getBoundingClientRect();
-      if (intersectsViewport(r.left, r.top, r.right, r.bottom)) {
-        el.setAttribute('data-lrp-inline-list', '1');
-      }
+    const inline = (kind === 'menu' || kind === 'dropdown') && !isPopupList(el);
+    const resolvedSurf = resolveVisibleSurface(
+      el, !inline && (kind === 'dropdown' || kind === 'menu' || kind === 'popover'),
+    );
+    if (!resolvedSurf) continue;
+    if (inline) {
+      el.setAttribute('data-lrp-inline-list', '1');
       continue;
     }
-    const resolvedSurf = resolveClippedPopupSurface(el, kind);
-    if (!resolvedSurf || seenSurfaceEls.has(resolvedSurf.surfaceEl)) continue;
+    if (seenSurfaceEls.has(resolvedSurf.surfaceEl)) continue;
     seenSurfaceEls.add(resolvedSurf.surfaceEl);
     // Mark every resolved initial overlay shell (even non-role outer wrappers) so base-layer and
     // parent-layer extraction with `excludeOverlays: true` strictly prunes it for disjoint layers.

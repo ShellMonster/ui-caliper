@@ -135,6 +135,17 @@ describe('initial web layer discovery', () => {
     expect(overflows(results)).toEqual([40]);
   });
 
+  it('prunes fully clipped inline menus before their descendants exhaust the base scan budget', async () => {
+    const results = await scan(`
+      <nav style="overflow:hidden;height:0">
+        <div role="menu" style="height:40px">${'<span>Hidden</span>'.repeat(120)}</div>
+      </nav>
+      <button id="after">Visible</button>`, { extractOptions: { maxDomNodesVisited: 100 } });
+    expect(results.map(r => r.layer?.kind)).toEqual(['base']);
+    expect(results[0].analysis.perf.domNodesVisited).toBeLessThan(100);
+    expect(results[0].analysis.decisions.map(d => d.selector)).toContain('#after');
+  });
+
   it('measures native top-layer surfaces once and respects clips inside a positioned portal', async () => {
     const results = await scan(`
       <style>
