@@ -402,6 +402,13 @@ function isIosNavContainer(shortType: string): boolean {
   return /^(NavigationBar|TabBar|Toolbar)$/i.test(shortType);
 }
 
+const IOS_CONTROL_NODE_RE =
+  /^(Button|TextField|SecureTextField|SearchField|SegmentedControl|Switch|Slider|Link|MenuItem|MenuButton|PopUpButton|Stepper|PickerWheel)$/i;
+
+function isIosControlNode(shortType: string): boolean {
+  return IOS_CONTROL_NODE_RE.test(shortType);
+}
+
 const IOS_WRAPPED_BUTTON_DISALLOWED_CHILD_RE =
   /^(Button|TextField|SecureTextField|SearchField|SegmentedControl|Switch|Slider|Link|MenuItem|MenuButton|PopUpButton|Stepper|PickerWheel|Cell|Group|Table|CollectionView|Outline)$/i;
 
@@ -430,11 +437,11 @@ function inspectWrappedButtonChildren(
   readonly hasLargeImage: boolean;
   readonly visibleStaticTextCount: number;
   readonly soleStaticText: string;
-  readonly soleStaticTextHeight: number | null;
+  readonly soleStaticTextFrame: { readonly y: number; readonly height: number } | null;
 } {
   let visibleStaticTextCount = 0;
   let soleStaticText = '';
-  let soleStaticTextHeight: number | null = null;
+  let soleStaticTextFrame: { readonly y: number; readonly height: number } | null = null;
   let hasNestedInteractiveOrContainer = false;
   let hasLargeImage = false;
 
@@ -465,7 +472,7 @@ function inspectWrappedButtonChildren(
         if (visibleStaticTextCount === 1) {
           if (text) soleStaticText = text;
           if (child.frame && child.frame.height > 0) {
-            soleStaticTextHeight = child.frame.height;
+            soleStaticTextFrame = { y: child.frame.y, height: child.frame.height };
           }
         }
       }
@@ -481,7 +488,7 @@ function inspectWrappedButtonChildren(
     hasLargeImage,
     visibleStaticTextCount,
     soleStaticText,
-    soleStaticTextHeight,
+    soleStaticTextFrame,
   };
 }
 
@@ -510,12 +517,16 @@ function resolveWrappedDynamicTypeButtonText(
   if (visibleText.length === 0) {
     return null;
   }
-  if (
-    rect.height > 110 &&
-    childInfo.soleStaticTextHeight !== null &&
-    childInfo.soleStaticTextHeight < rect.height * 0.45
-  ) {
-    return null;
+  if (rect.height > 110 && childInfo.soleStaticTextFrame !== null) {
+    const childHeight = childInfo.soleStaticTextFrame.height;
+    const childMidY = childInfo.soleStaticTextFrame.y + childHeight / 2;
+    const centerOffsetRatio = Math.abs(childMidY - rect.midY) / rect.height;
+    if (
+      childHeight < rect.height * 0.25 ||
+      (childHeight < rect.height * 0.45 && centerOffsetRatio > 0.18)
+    ) {
+      return null;
+    }
   }
   if (rect.height > 120 && !/[\r\n]/.test(visibleText)) {
     const innerWidth = Math.max(24, rect.width - 28);
@@ -744,7 +755,7 @@ function extractIosSubtreeAtoms(
     }
 
     const thisIsList = isIosListContainer(shortType);
-    const nextInControl = inControl || kind === 'control';
+    const nextInControl = inControl || kind === 'control' || isIosControlNode(shortType);
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) break;
       walk(
