@@ -159,6 +159,12 @@ export interface VisualAtom {
   readonly hasLeadingIcon?: boolean;
   /** Explicit DOM/platform hint indicating whether a control contains a visual trailing icon after its text. */
   readonly hasTrailingIcon?: boolean;
+  /** Visible shape and single label run in viewport coordinates. Bounds alone do not imply contact. */
+  readonly iconTextHint?: {
+    readonly icon: BoxRect;
+    readonly text: BoxRect;
+    readonly textColor: readonly [number, number, number];
+  };
   /** Exact 4-vertex 2D oriented quad `[x0,y0, x1,y1, x2,y2, x3,y3]` when an element has CSS rotation/skew (`transform`), enabling narrow-phase OBB+SAT collision tests. */
   readonly orientedQuad?: readonly [
     number,
@@ -337,6 +343,7 @@ export type FindingRule =
   | 'pill-text-horizontal-asymmetry'
   | 'icon-text-misalign'
   | 'icon-text-gap-drift'
+  | 'icon-text-contact'
   | 'field-text-optical-drift'
   | 'field-group-text-inset-drift'
   | 'low-contrast-text'
@@ -382,6 +389,8 @@ export interface OpticalTextMetrics {
   readonly iconPosition?: 'left' | 'right';
   /** Horizontal gap between the separated icon and text ink. */
   readonly iconTextGap?: number;
+  /** Same-row ink clearance near a fused boundary. Zero means contact, negative estimates penetration. */
+  readonly iconTextRowGap?: number;
   /** Signed vertical center offset between text and icon (`inkRect.midY - iconRect.midY`). */
   readonly iconTextMidYDelta?: number;
   /** Signed vertical offset (`inkCentroidY - pillMidY`) of the rendered ink center of mass relative to capsule center. */

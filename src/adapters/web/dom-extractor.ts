@@ -837,6 +837,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       const sheet = sheets[i];
       if (sheet.disabled || (sheet.media.length && !matchMedia(sheet.media.mediaText).matches)) continue;
       try {
+        if (sheet.href && new URL(sheet.href, document.baseURI).origin !== location.origin) continue;
         const rules = sheet.cssRules;
         for (let j = rules.length - 1; j >= 0 && remaining-- > 0; j--) {
           const rule = rules[j];
@@ -923,7 +924,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       style.textShadow !== 'none';
   };
 
-  type SvgInstance = { projection: DOMMatrix | null; viewport: SVGSVGElement | null };
+  type SvgInstance = { projection: DOMMatrix | null; viewport: SVGSVGElement | null; host: SVGUseElement };
   const svgMatrices = new WeakMap<SVGGraphicsElement, DOMMatrix | null>();
   const svgTextBoxes = new WeakMap<SVGTextContentElement, DOMRect>();
   const screenMatrix = (el: SVGGraphicsElement): DOMMatrix | null => {
@@ -1003,12 +1004,60 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     textClips.set(el, clip);
     return clip;
   };
+  // Restrict contact checks to one shape and one visible HTML run. Use the
+  // browser's instance bounds for sprites, including viewBox and local scales.
+  const buttonInkHint = (
+    button: HTMLElement, box: DOMRect, shape: SVGGraphicsElement, node: Text,
+  ): VisualAtom['iconTextHint'] => {
+    const owner = node.parentElement;
+    const fragments = buttonTextRects.get(node);
+    if (!(owner instanceof HTMLElement) || fragments?.length !== 1) return;
+    const label = fragments[0];
+    const mark = getRect(shape);
+    if (mark.width < 4 || mark.width > 32 || mark.height < 4 || mark.height > 32 ||
+        label.width < 4 || label.bottom <= mark.top || label.top >= mark.bottom ||
+        label.left > mark.right + 2 || mark.left > label.right + 2) return;
+    const style = getStyle(owner);
+    const color = parseCssRgba(style.webkitTextFillColor || style.color);
+    if (!color || color[3] !== 1 || style.textShadow !== 'none' ||
+        Number.parseFloat(style.webkitTextStrokeWidth) > 0) return;
+
+    // Unknown clipping effects or a partly clipped run can move the visible
+    // boundary away from its geometric edge. Keep ordinary text analysis intact.
+    const intact = (el: Element, r: DOMRect) => {
+      const inside = (c: TextClip) =>
+        r.left >= c.left && r.right <= c.right && r.top >= c.top && r.bottom <= c.bottom;
+      if (!inside(box)) return false;
+      let parent: Element | null = el;
+      let checkedClip = false;
+      for (let depth = 0; parent && depth <= 32; depth++, parent = parent.parentElement) {
+        const s = getStyle(parent);
+        if (s.opacity !== '1' || s.clipPath !== 'none' || s.clip !== 'auto' ||
+            s.maskImage !== 'none' || s.filter !== 'none' || s.mixBlendMode !== 'normal') return false;
+        if (parent instanceof SVGSVGElement && s.overflow !== 'visible' && !inside(getRect(parent))) return false;
+        if (!checkedClip && parent instanceof HTMLElement) {
+          if (!inside(textClip(parent))) return false;
+          checkedClip = true;
+        }
+        if (parent === button) return true;
+      }
+      return false;
+    };
+    const paint = getStyle(shape);
+    if (paint.visibility !== 'visible' || !intact(shape, mark) || !intact(owner, label)) return;
+    if (shape instanceof SVGGeometryElement &&
+        (paint.fill === 'none' || isTransparentBg(paint.fill) || paint.fillOpacity !== '1')) return;
+    return { icon: toBoxRect(mark), text: toBoxRect(label), textColor: [color[0], color[1], color[2]] };
+  };
+
   const readButtonContent = (button: HTMLElement, box: DOMRect, badges: readonly Element[]) => {
     const textNodes: Text[] = [];
     const icons: Element[] = [];
     let text = '';
     let remaining = 256;
     let runs = 0;
+    let shape: SVGGraphicsElement | undefined;
+    let shapes = 0;
     let range: Range | undefined;
     const references = new Set<Element>();
     const overlapsButton = (r: DOMRect) => r.width > 0 && r.height > 0 &&
@@ -1049,6 +1098,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     ): boolean => {
       if (depth > 32) return false;
       if (el instanceof SVGElement) {
+        if (el instanceof SVGGeometryElement) {
+          shape = instance?.host ?? el;
+          shapes++;
+          return true;
+        }
         if (!(el instanceof SVGTextContentElement) && !el.matches('svg, g, a, switch, foreignObject, use') &&
             !(el instanceof SVGSymbolElement && references.has(el))) return true;
       } else if (SKIP_TAGS.has(el.tagName)) return true;
@@ -1068,6 +1122,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         if (--remaining < 0) return false;
         references.add(target);
         const complete = visit(target, depth + 1, clippedBackground, false, paint, {
+          host: instance?.host ?? el,
           projection: useProjection(el, target, instance), viewport: instance ? instance.viewport : el.ownerSVGElement,
         });
         references.delete(target);
@@ -1123,7 +1178,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       return true;
     };
     const complete = visit(button, 0, false);
-    return { text: text.replace(/\s+/g, ' ').trim(), textNodes, icons, complete };
+    const iconTextHint = complete && shapes === 1 && shape && runs === 1 && textNodes.length === 1
+      ? buttonInkHint(button, box, shape, textNodes[0]) : undefined;
+    return { text: text.replace(/\s+/g, ' ').trim(), textNodes, icons, complete, iconTextHint };
   };
 
   const candidateElements: Array<{
@@ -3182,6 +3239,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       isFlexStretched,
       hasLeadingIcon,
       hasTrailingIcon,
+      iconTextHint: item.buttonContent?.iconTextHint,
       orientedQuad,
       textRightPx,
       contentBounds,
