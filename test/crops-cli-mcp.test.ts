@@ -1,7 +1,35 @@
-import { describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/adapters/mobile.js', () => ({
+  scanMobileTarget: vi.fn(async () => ({ results: [] })),
+}));
+
+vi.mock('../src/adapters/web/browser.js', async () => {
+  const actual = await vi.importActual<typeof import('../src/adapters/web/browser.js')>(
+    '../src/adapters/web/browser.js',
+  );
+  return {
+    ...actual,
+    scanUrls: vi.fn(async () => ({ results: [] })),
+  };
+});
+
 import { planFindingCrops } from '../src/core/crops.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
-import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
+import { scanMobileTarget } from '../src/adapters/mobile.js';
+import { scanUrls } from '../src/adapters/web/browser.js';
+import {
+  handleMcpJsonRpc,
+  MAX_MCP_REQUEST_BYTES,
+  UI_CALIPER_VERSION,
+} from '../src/interfaces/mcp.js';
+import {
+  parseConfigFile,
+  parseMobileDensity,
+  parseScanRequest,
+} from '../src/interfaces/request-schema.js';
 import type { LayoutFinding, PageScanResult, VisualAtom } from '../src/core/types.js';
 
 function atom(id: string, left: number, top: number, width: number, height: number): VisualAtom {
@@ -160,5 +188,217 @@ describe('MCP stdio JSON-RPC handler', () => {
     // Notification (no id) returns null
     const notif = await handleMcpJsonRpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
     expect(notif).toBeNull();
+  });
+
+  it('validates config and shared request values at the boundary', () => {
+    expect(() => parseConfigFile({ maxLayersPerPage: 21 })).toThrow(/maxLayersPerPage/);
+    expect(() => parseConfigFile({ viewports: ['9000x800'] })).toThrow(/out of supported bounds/);
+    expect(() => parseConfigFile({ viewports: [] })).toThrow(/cannot be empty/);
+    expect(() => parseConfigFile({ lang: 'fr' })).toThrow(/lang/);
+    expect(() => parseScanRequest({ viewports: [] })).toThrow(/cannot be empty/);
+
+    const parsed = parseScanRequest({
+      viewports: ['1280x800'],
+      waitAfterLoadMs: 600,
+      timeoutMs: 10_000,
+      maxLayersPerPage: 4,
+      lang: 'en',
+    });
+    expect(parsed.viewports[0].id).toBe('1280x800');
+    expect(parsed.waitAfterLoadMs).toBe(600);
+    expect(parsed.timeoutMs).toBe(10_000);
+    expect(parsed.maxLayersPerPage).toBe(4);
+    expect(parsed.lang).toBe('en');
+  });
+
+  it('keeps MCP web compatibility while rejecting its unsupported timeout option', async () => {
+    const webScanMock = vi.mocked(scanUrls);
+    webScanMock.mockClear();
+
+    const list = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 20, method: 'tools/list' });
+    const webTool = (
+      (list?.result as { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> }).tools
+        .find((tool) => tool.name === 'layout_probe_scan')
+    );
+    expect(webTool?.inputSchema.properties).not.toHaveProperty('timeoutMs');
+
+    const emptyViewports = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 21,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_scan',
+        arguments: { urls: ['http://example.test/'], viewports: [] },
+      },
+    });
+    expect(emptyViewports?.error).toBeUndefined();
+    expect(webScanMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        viewports: [
+          expect.objectContaining({ id: '13inch' }),
+          expect.objectContaining({ id: '27inch-1080p' }),
+        ],
+      }),
+    );
+
+    webScanMock.mockClear();
+    const unsupportedTimeout = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 22,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_scan',
+        arguments: { urls: ['http://example.test/'], timeoutMs: 10_000 },
+      },
+    });
+    expect(unsupportedTimeout?.error).toEqual({
+      code: -32602,
+      message: 'timeoutMs is not supported for layout_probe_scan',
+    });
+    expect(webScanMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the MCP mobile timeout default and adapter-specific density ranges', async () => {
+    const mobileScanMock = vi.mocked(scanMobileTarget);
+    mobileScanMock.mockClear();
+
+    const defaultTimeout = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 23,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_mobile_scan',
+        arguments: { platform: 'android' },
+      },
+    });
+    expect(defaultTimeout?.error).toBeUndefined();
+    expect(mobileScanMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ timeoutMs: 15_000 }),
+    );
+
+    const explicitTimeout = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 24,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_mobile_scan',
+        arguments: { platform: 'android', timeoutMs: 22_000 },
+      },
+    });
+    expect(explicitTimeout?.error).toBeUndefined();
+    expect(mobileScanMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ timeoutMs: 22_000 }),
+    );
+
+    const androidDensity = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 25,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_mobile_scan',
+        arguments: { platform: 'android', density: 20 },
+      },
+    });
+    expect(androidDensity?.error).toBeUndefined();
+
+    const iosDensity = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 26,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_mobile_scan',
+        arguments: { platform: 'ios', density: 10 },
+      },
+    });
+    expect(iosDensity?.error).toBeUndefined();
+
+    expect(parseMobileDensity(0.25, 'android')).toBe(0.25);
+    expect(parseMobileDensity(20, 'android')).toBe(20);
+    expect(() => parseMobileDensity(20.01, 'android')).toThrow(/density/);
+    expect(parseMobileDensity(0.5, 'ios')).toBe(0.5);
+    expect(parseMobileDensity(10, 'ios')).toBe(10);
+    expect(() => parseMobileDensity(0.25, 'ios')).toThrow(/density/);
+  });
+
+  it('rejects malformed MCP values before scanning', async () => {
+    const invalidLayerCount = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_scan',
+        arguments: {
+          urls: ['http://127.0.0.1:4173/'],
+          maxLayersPerPage: 21,
+        },
+      },
+    });
+    expect(invalidLayerCount?.error).toEqual({
+      code: -32602,
+      message: expect.stringContaining('maxLayersPerPage'),
+    });
+
+    const invalidLanguage = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_mobile_scan',
+        arguments: { platform: 'ios', lang: 'fr' },
+      },
+    });
+    expect(invalidLanguage?.error).toEqual({
+      code: -32602,
+      message: expect.stringContaining('lang'),
+    });
+  });
+
+  it('rejects oversized newline-delimited MCP requests and keeps later ordering', async () => {
+    const oversized = `{"jsonrpc":"2.0","id":99,"method":"ping","padding":"${'x'.repeat(
+      MAX_MCP_REQUEST_BYTES,
+    )}"}\n`;
+    const valid = '{"jsonrpc":"2.0","id":100,"method":"ping"}\n';
+    const child = spawn(
+      process.execPath,
+      [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), 'mcp'],
+      { cwd: resolve('.'), stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    let stdout = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stdin.end(oversized + valid);
+    await new Promise<void>((resolvePromise, reject) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error('MCP child process timed out'));
+      }, 15_000);
+      child.once('error', (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.once('close', () => {
+        clearTimeout(timer);
+        resolvePromise();
+      });
+    });
+
+    const responses = stdout
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { id: number | null; error?: { code: number } });
+    expect(responses[0]).toMatchObject({ id: null, error: { code: -32600 } });
+    expect(responses[1]).toEqual({ jsonrpc: '2.0', id: 100, result: {} });
+  });
+
+  it('keeps valid MCP protocol compatibility and uses package metadata version', async () => {
+    const init = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 6, method: 'initialize' });
+    expect((init?.result as { serverInfo: { version: string } }).serverInfo.version).toBe(
+      UI_CALIPER_VERSION,
+    );
+    const ping = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 7, method: 'ping' });
+    expect(ping).toEqual({ jsonrpc: '2.0', id: 7, result: {} });
   });
 });
