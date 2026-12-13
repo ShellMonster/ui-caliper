@@ -600,14 +600,29 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   // Only collapse an exact match against a known solid backing. Gradients, compositing
   // and unknown layers cannot establish that the button has no independent surface.
-  const matchesSolidBackdrop = (el: Element, color: string): boolean => {
+  const matchesSolidBackdrop = (el: Element, box: DOMRect, color: string): boolean => {
     if (parseCssRgba(color)?.[3] !== 1) return false;
     let parent = el.parentElement;
     for (let depth = 0; parent && depth < 12; depth++, parent = parent.parentElement) {
       const style = getStyle(parent);
       if (style.display === 'contents') continue;
       if (style.backgroundImage !== 'none') return false;
-      if (!isTransparentBg(style.backgroundColor)) return style.backgroundColor === color;
+      if (isTransparentBg(style.backgroundColor)) continue;
+      if (
+        style.backgroundColor !== color || style.visibility !== 'visible' ||
+        !['border-box', 'padding-box', 'content-box'].includes(style.backgroundClip) ||
+        style.clip !== 'auto' || style.clipPath !== 'none' || style.maskImage !== 'none' ||
+        style.transform !== 'none' || style.rotate !== 'none' || style.scale !== 'none' ||
+        style.borderRadius !== '0px' || style.display === 'inline'
+      ) return false;
+
+      // Stay inside the border even for border-box: the border itself can obscure the fill.
+      const r = getRect(parent);
+      const inset = (side: 'Left' | 'Right' | 'Top' | 'Bottom') =>
+        Number.parseFloat(style[`border${side}Width`]) +
+        (style.backgroundClip === 'content-box' ? Number.parseFloat(style[`padding${side}`]) : 0);
+      return r.left + inset('Left') <= box.left && r.right - inset('Right') >= box.right &&
+        r.top + inset('Top') <= box.top && r.bottom - inset('Bottom') >= box.bottom;
     }
     return false;
   };
@@ -633,7 +648,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   // Only prune effects that descendants cannot override. In particular, visibility
   // and text fill must be checked on the element actually painting each run.
-  const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, box: DOMRect): boolean => {
+  const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, inInstance: boolean): boolean => {
     if (style.display === 'contents') return false;
     if (
       style.display === 'none' ||
@@ -643,23 +658,34 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       style.clipPath === 'inset(50%)' ||
       (style.position === 'absolute' && style.clip === 'rect(0px, 0px, 0px, 0px)')
     ) return true;
-    const positioned = style.position === 'absolute' || style.position === 'fixed';
-    const clips = /hidden|clip/.test(style.overflow);
-    if (!positioned && !clips) return false;
+    // Definition boxes have no layout of their own, even for a visible <use>.
+    if (inInstance || !/hidden|clip/.test(style.overflow)) return false;
     const r = getRect(el);
-    if (clips && r.width <= 1 && r.height <= 1) return true;
-    if (positioned) {
-      return r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom;
-    }
-    return false;
+    return r.width <= 1 && r.height <= 1;
   };
 
-  const paintsGlyphs = (el: Element, style: CSSStyleDeclaration, clippedBackground: boolean): boolean => {
+  type SvgPaint = Pick<CSSStyleDeclaration, 'visibility' | 'fill' | 'fillOpacity' | 'stroke' | 'strokeOpacity' | 'strokeWidth'>;
+  // A use instance inherits paint from its host, not the definition's ancestors.
+  // Keep explicit presentation attributes, inline styles and computed overrides.
+  const instancePaint = (el: SVGElement, style: CSSStyleDeclaration, inherited: SvgPaint): SvgPaint => {
+    const parent = el.parentElement && getStyle(el.parentElement);
+    const value = (key: keyof SvgPaint, attr: string = key) =>
+      el.hasAttribute(attr) || el.style[key] || style[key] !== parent?.[key] ? style[key] : inherited[key];
+    return {
+      visibility: value('visibility'), fill: value('fill'), fillOpacity: value('fillOpacity', 'fill-opacity'),
+      stroke: value('stroke'), strokeOpacity: value('strokeOpacity', 'stroke-opacity'),
+      strokeWidth: value('strokeWidth', 'stroke-width'),
+    };
+  };
+
+  const paintsGlyphs = (
+    el: Element, style: CSSStyleDeclaration, clippedBackground: boolean, paint: SvgPaint,
+  ): boolean => {
     if (el instanceof SVGElement) {
       if (!(el instanceof SVGTextContentElement)) return false;
-      return (style.fill !== 'none' && Number(style.fillOpacity) > 0 && !isTransparentBg(style.fill)) ||
-        (style.stroke !== 'none' && Number(style.strokeOpacity) > 0 &&
-          Number.parseFloat(style.strokeWidth) > 0 && !isTransparentBg(style.stroke));
+      return (paint.fill !== 'none' && Number(paint.fillOpacity) > 0 && !isTransparentBg(paint.fill)) ||
+        (paint.stroke !== 'none' && Number(paint.strokeOpacity) > 0 &&
+          Number.parseFloat(paint.strokeWidth) > 0 && !isTransparentBg(paint.stroke));
     }
     return clippedBackground ||
       parseCssRgba(style.webkitTextFillColor || style.color)?.[3] !== 0 ||
@@ -672,38 +698,73 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const textNodes: Text[] = [];
     const icons: Element[] = [];
     let text = '';
-    let visited = 0;
+    let remaining = 256;
+    let runs = 0;
+    let range: Range | undefined;
+    const references = new Set<Element>();
+    const overlapsButton = (r: DOMRect) => r.width > 0 && r.height > 0 &&
+      r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom;
     // Bound all DOM work separately from the 32 meaningful text runs. Walk direct
     // children so rejected subtrees (including SVG paths and metadata) cost one visit.
-    const visit = (el: Element, depth: number, clippedBackground: boolean): boolean => {
+    const visit = (
+      el: Element, depth: number, clippedBackground: boolean, positioned = false, inherited?: SvgPaint,
+    ): boolean => {
       if (depth > 32) return false;
       if (el instanceof SVGElement) {
-        if (!(el instanceof SVGTextContentElement) && !el.matches('svg, g, a, switch, foreignObject')) return true;
+        if (!(el instanceof SVGTextContentElement) && !el.matches('svg, g, a, switch, foreignObject, use') &&
+            !(el instanceof SVGSymbolElement && references.has(el))) return true;
       } else if (SKIP_TAGS.has(el.tagName)) return true;
       const style = getStyle(el);
-      if (hidesButtonSubtree(el, style, box)) return true;
-      const visible = style.visibility === 'visible';
-      const runsBefore = textNodes.length;
+      if (hidesButtonSubtree(el, style, !!inherited)) return true;
+      const paint = inherited && el instanceof SVGElement ? instancePaint(el, style, inherited) : style;
+      if (el instanceof SVGUseElement) {
+        // Only the outer instance has layout. Resolve fragments in this tree only;
+        // never load external sprites or expand cycles and repeated uses unboundedly.
+        if (!inherited && !overlapsButton(getRect(el))) return true;
+        const href = el.href.animVal;
+        if (!href.startsWith('#')) return false;
+        const root = el.getRootNode();
+        if (!(root instanceof Document || root instanceof ShadowRoot)) return false;
+        const target = root.getElementById(href.slice(1));
+        if (!(target instanceof SVGElement) || references.has(target)) return true;
+        if (--remaining < 0) return false;
+        references.add(target);
+        const complete = visit(target, depth + 1, clippedBackground, false, paint);
+        references.delete(target);
+        return complete;
+      }
+      const visible = paint.visibility === 'visible';
+      const runsBefore = runs;
+      const checkPosition = positioned || (el !== button && (style.position === 'absolute' || style.position === 'fixed'));
       const clipped = clippedBackground || (
         style.display !== 'contents' && style.backgroundClip.includes('text') &&
         (style.backgroundImage !== 'none' || !isTransparentBg(style.backgroundColor))
       );
       for (let node = el.firstChild; node; node = node.nextSibling) {
-        if (++visited > 256) return false;
+        if (--remaining < 0) return false;
         if (node instanceof Element) {
-          if (!badges.includes(node) && !visit(node, depth + 1, clipped)) return false;
-        } else if (node instanceof Text && visible && paintsGlyphs(el, style, clipped)) {
+          if (!badges.includes(node) && !visit(node, depth + 1, clipped, checkPosition, inherited && paint)) return false;
+        } else if (node instanceof Text && visible && paintsGlyphs(el, style, clipped, paint)) {
           if (!node.data.trim()) {
             if (text) text += ' ';
             continue;
           }
-          if (textNodes.length >= 32) return false;
-          textNodes.push(node);
+          // Positioned descendants can paint back into the button even when their
+          // containing block is empty or outside it. Test the run, not its wrapper.
+          if (checkPosition && !inherited) {
+            range ??= document.createRange();
+            range.selectNodeContents(node);
+            if (!overlapsButton(range.getBoundingClientRect())) continue;
+          }
+          if (++runs > 32) return false;
+          // A Range on a definition would measure the source instead of this instance.
+          if (!inherited) textNodes.push(node);
           text += node.data;
         }
       }
-      if (el !== button && visible && icons.length < 8 && el.matches(iconSelector) &&
-          (!(el instanceof SVGSVGElement) || textNodes.length === runsBefore)) icons.push(el);
+      if (el !== button && !inherited && visible && icons.length < 8 && el.matches(iconSelector) &&
+          (!checkPosition || overlapsButton(getRect(el))) &&
+          (!(el instanceof SVGSVGElement) || runs === runsBefore)) icons.push(el);
       return true;
     };
     const complete = visit(button, 0, false);
@@ -1423,7 +1484,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const backgroundIcon = isButton ? buttonBackgroundIcon(ctrlStyle, visualRect) : undefined;
     const ctrlHasBg =
       (!isTransparentBg(ctrlStyle.backgroundColor) &&
-        !(isButton && matchesSolidBackdrop(visualEl, ctrlStyle.backgroundColor))) ||
+        !(isButton && matchesSolidBackdrop(visualEl, visualRect, ctrlStyle.backgroundColor))) ||
       (ctrlStyle.backgroundImage !== 'none' && !backgroundIcon);
     const ctrlHasShadow = ctrlStyle.boxShadow !== 'none' && ctrlStyle.boxShadow.length > 4;
     const ctrlHasVisibleChrome = ctrlHasBorder || ctrlHasBg || ctrlHasShadow;

@@ -36,7 +36,7 @@ const lens = `<svg width="20" height="20" viewBox="0 0 20 20" stroke="currentCol
 describe('Web button surfaces and rendered text', () => {
   it('keeps the same contrast checks through hidden wrappers, whitespace and SVG decoration', async () => {
     const area = (text: string) => scan(`
-      <style>button { width: 120px; background: #007bff } button + button { background: #0069d9 }</style>
+      <style>button { position: relative; width: 120px; background: #007bff } button + button { background: #0069d9 }</style>
       <button>${text}</button> <button>${text}</button>`, 390);
     const plain = await area('Area');
     const { measurements } = analyzePillOpticalAlignment(plain.buttons, decodePng(plain.screenshot), 2);
@@ -44,6 +44,9 @@ describe('Web button surfaces and rendered text', () => {
     for (const result of [
       plain,
       await area('<span style="visibility:hidden"><span style="visibility:visible">Area</span></span>'),
+      await area(`<span style="position:absolute;left:0;top:0">
+        <span style="position:absolute;inset:0 auto auto 0;width:120px;height:37px;display:grid;place-items:center">Area</span>
+      </span>`),
       await area('<span><span style="content-visibility:hidden">Area</span></span>'),
       await area('<span hidden> </span>'.repeat(32) + 'Area'),
       await area(`<svg width="0" height="0">${'<path/>\n'.repeat(32)}</svg>Area`),
@@ -67,24 +70,31 @@ describe('Web button surfaces and rendered text', () => {
     expect(findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id)).toEqual([buttons[0].id]);
   });
 
-  it('ignores the background of a boxless wrapper when measuring navigation buttons', async () => {
+  it('requires a solid backdrop covering the buttons before suppressing navigation diagnostics', async () => {
     const pair = '<button>Area</button><button>Area</button>';
-    const nav = (content: string) => scan(`
+    const nav = (style: string, content = pair) => scan(`
       <style>
-        nav { gap: 1px }
+        nav { gap: 1px; background: transparent }
         button { width: 120px; background: #007bff }
         button:last-child { padding-top: 8px }
       </style>
-      <nav>${content}</nav>`, 390);
-    const plain = await nav(pair);
-    const wrapped = await nav(`<div style="display:contents;background:#007bff">${pair}</div>`);
-    expect(wrapped.screenshot.equals(plain.screenshot)).toBe(true);
-    expect(plain.findings.map(f => f.rule)).toContain('element-crowded');
-    expect(plain.findings.filter(f => f.subject.id === plain.buttons[1].id).map(f => f.rule))
-      .toContain('pill-text-vertical-asymmetry');
-    expect(wrapped.buttons.map(b => b.hasDistinctSurface)).toEqual([true, true]);
+      <nav style="${style}">${content}</nav>`, 390);
+    const plain = await nav('');
     const diagnostics = ({ findings }: typeof plain) => findings.map(f => [f.rule, f.subject.id, f.deltaPx]);
-    expect(diagnostics(wrapped)).toEqual(diagnostics(plain));
+    expect(diagnostics(plain)).toContainEqual(['element-crowded', plain.buttons[1].id, 1]);
+    expect(diagnostics(plain)).toContainEqual(['pill-text-vertical-asymmetry', plain.buttons[1].id, 7.5]);
+    for (const wrapped of [
+      await nav('', `<div style="display:contents;background:#007bff">${pair}</div>`),
+      await nav('background:#007bff;background-clip:text'),
+      await nav('background:#007bff;background-clip:content-box;height:0;padding:16px 0 53px 16px'),
+    ]) {
+      expect(wrapped.screenshot.equals(plain.screenshot)).toBe(true);
+      expect(wrapped.buttons.map(b => b.hasDistinctSurface)).toEqual([true, true]);
+      expect(diagnostics(wrapped)).toEqual(diagnostics(plain));
+    }
+    const partial = await nav('background:#007bff;background-clip:content-box;width:160px',
+      `<div style="display:flex;gap:1px;flex:none">${pair}</div>`);
+    expect(partial.buttons.map(b => b.hasDistinctSurface)).toEqual([false, true]);
   });
 
   it('ignores unpainted names for icon classification and line counting but keeps painted glyphs', async () => {
@@ -120,6 +130,20 @@ describe('Web button surfaces and rendered text', () => {
     expect(buttons[0].wrappedLineCount).toBe(2);
   });
 
+  it('checks positioned text at its rendered location and ignores clipped or offscreen names', async () => {
+    const { buttons } = await scan(`
+      <style>
+        button { position:relative; width:120px }
+        .outside { position:absolute; left:-1000px; top:0 }
+      </style>
+      <button><span class="outside">Hidden<span style="position:absolute;left:1020px">Area</span></span></button>
+      <button>${lens}<span class="outside"><span>Search site</span></span></button>
+      <button>${lens}<span style="position:absolute;overflow:hidden;width:1px;height:1px">Search site</span></button>`);
+    expect(buttons.map(b => [b.text, b.controlTag])).toEqual([
+      ['Area', 'button'], [undefined, 'icon-button'], [undefined, 'icon-button'],
+    ]);
+  });
+
   it('keeps painted SVG labels but skips metadata, definitions and unpainted text', async () => {
     const svg = (fill: string) => `<svg width="80" height="30">
       <title>Chart</title><defs><text>Unused</text></defs>
@@ -131,6 +155,44 @@ describe('Web button surfaces and rendered text', () => {
     expect(buttons.map(b => b.text)).toEqual(['Area', undefined]);
     expect(buttons.map(b => b.controlTag)).toEqual(['button', 'icon-button']);
     expect(findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id)).toEqual([buttons[0].id]);
+  });
+
+  it('checks the same glyphs in direct SVG text and local use instances', async () => {
+    const area = (use: boolean) => scan(`
+      <style>button { width: 120px; background: #007bff } button + button { background: #0069d9 }</style>
+      ${['a', 'b'].map(id => {
+        const text = `<text id="${id}" x="40" y="20" text-anchor="middle" fill="white">Area</text>`;
+        return `<button><svg width="80" height="30">${use ? `<defs>${text}</defs><use href="#${id}"/>` : text}</svg></button>`;
+      }).join('')}`, 390);
+    const direct = await area(false);
+    const referenced = await area(true);
+    expect(referenced.screenshot.equals(direct.screenshot)).toBe(true);
+    for (const result of [direct, referenced]) {
+      expect(result.buttons.map(b => [b.text, b.controlTag])).toEqual([['Area', 'button'], ['Area', 'button']]);
+      const { measurements } = analyzePillOpticalAlignment(result.buttons, decodePng(result.screenshot), 2);
+      expect(measurements.map(m => m.metrics.contrastRatio)).toEqual([3.98, 5.22]);
+      expect(result.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id))
+        .toEqual([result.buttons[0].id]);
+    }
+  });
+
+  it('follows only rendered SVG references and bounds cyclic or repeated references', async () => {
+    const { buttons } = await scan(`
+      <svg width="0" height="0"><defs>
+        <text id="name" x="5" y="16">Area</text>
+        <symbol id="label"><use xlink:href="#name"/></symbol>
+        <g id="icon"><title>Search</title><circle cx="8" cy="8" r="5"/>
+          <text visibility="hidden">Hidden</text><text fill="none">Hidden</text></g>
+        <g id="loop"><circle cx="8" cy="8" r="5"/><use href="#loop"/></g>
+        <g id="many">${'<use href="#icon"/>'.repeat(128)}</g>
+      </defs></svg>
+      ${['href="#label"', 'href="#icon"', 'href="#name" visibility="hidden"', 'href="#name" fill="none"',
+         'href="#loop"', 'href="#many"'].map(attrs => `<button><svg width="80" height="30">
+        <defs><text>Unused</text></defs><use ${attrs}/></svg></button>`).join('')}`);
+    expect(buttons.map(b => b.text)).toEqual(['Area', undefined, undefined, undefined, undefined, undefined]);
+    expect(buttons.map(b => b.controlTag)).toEqual([
+      'button', 'icon-button', 'icon-button', 'icon-button', 'icon-button', 'button',
+    ]);
   });
 
   it('keeps visible border images on otherwise transparent navigation borders', async () => {
