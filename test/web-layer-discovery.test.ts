@@ -168,6 +168,93 @@ describe('web layer recovery', () => {
     }
   });
 
+  it.each([
+    ['fixed', 1, true],
+    ['reordered', 1, true],
+    ['stable ids', 1, true],
+    ['replaced', 2, true],
+    ['reused', 2, true],
+    ['moved buttons', 2, true],
+    ['ambiguous reload', 2, false],
+    ['swapped on reload', 2, false],
+  ] as const)('keeps recovery in the original tab group (%s)', async (mode, expectedLoads, resume) => {
+    const group = (name: string, first: boolean) => `
+      <section ${mode === 'ambiguous reload' ? '' : `id="${name}"`}><h2>${name}</h2>
+        <div role="tablist" ${mode === 'stable ids' ? `id="${name}-tabs"` : ''}>
+          <button role="tab" aria-selected="${first}">Summary</button>
+          <button role="tab" aria-selected="${!first}">Details</button>
+        </div>
+      </section>`;
+    const html = `<main>${group('Orders', true)}
+      <button aria-haspopup="menu" aria-controls="panel">Sort</button>
+      <div id="panel" hidden role="menu" style="width:180px;height:100px">Sort by</div>
+      ${group('Invoices', false)}</main>
+      <div role="tabpanel" id="details" hidden style="height:100px">Order details</div>
+      <script>
+        const mode = ${JSON.stringify(mode)};
+        const main = document.querySelector('main');
+        const [orders, invoices] = document.querySelectorAll('section');
+        const selected = section => section.querySelector('[aria-selected=true]').textContent;
+        document.addEventListener('click', e => {
+          if (!e.isTrusted) return;
+          const section = e.target.closest('section');
+          if (!section) {
+            console.log(e.target.textContent + ' ' + selected(orders) + '/' + selected(invoices));
+            panel.hidden = !panel.hidden;
+            return;
+          }
+          console.log(section.querySelector('h2').textContent + ' ' + e.target.textContent);
+          for (const tab of section.querySelectorAll('button'))
+            tab.setAttribute('aria-selected', String(tab === e.target));
+          if (section !== orders || e.target.textContent !== 'Details' || mode === 'fixed') return;
+          // On remount, count Details against the layer budget so rediscovery
+          // after reload has one slot for Sort and no new Invoices task.
+          if (mode !== 'reordered' && mode !== 'stable ids') details.hidden = false;
+          if (mode === 'moved buttons') {
+            const list = orders.lastElementChild;
+            list.replaceChildren(...invoices.querySelectorAll('button'));
+            invoices.lastElementChild.append(...Array.from(list.children, el => el.cloneNode(true)));
+          } else if (mode === 'reused') {
+            const list = orders.lastElementChild;
+            orders.append(invoices.lastElementChild);
+            invoices.append(list);
+          } else {
+            main.append(orders);
+            if (mode !== 'reordered' && mode !== 'stable ids') {
+              for (const list of main.querySelectorAll('[role=tablist]')) list.replaceWith(list.cloneNode(true));
+            }
+          }
+        });
+      </script>`;
+    const events: string[] = [];
+    let loads = 0;
+    const { results } = await scanUrls({
+      urls: ['data:text/html;charset=utf-8,' + encodeURIComponent(html)],
+      viewports: [VIEWPORT_PRESETS['14inch']], maxLayersPerPage: 2,
+      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0,
+      beforeScan: async page => {
+        await page.context().setOffline(true);
+        if (++loads === 1) page.on('console', message => events.push(message.text()));
+        else if (mode === 'swapped on reload') await page.evaluate(() => {
+          const main = document.querySelector('main')!;
+          main.append(document.querySelector('#Orders')!);
+          for (const tab of document.querySelectorAll('[role=tab]'))
+            tab.setAttribute('aria-selected', String(tab.getAttribute('aria-selected') !== 'true'));
+        });
+      },
+    });
+    expect(events).toEqual([
+      'Orders Details',
+      ...(expectedLoads === 1 ? ['Orders Summary'] : []),
+      ...(resume ? ['Sort Summary/Details', 'Sort Summary/Details'] : []),
+    ]);
+    expect(loads).toBe(expectedLoads);
+    if (resume) expect(results.map(r => r.error || r.layer?.label)).toEqual(
+      expectedLoads === 1 ? ['主页面', 'Sort'] : ['主页面', 'Details', 'Sort'],
+    );
+    else expect(results.at(-1)?.error).toContain('Layer recovery failed');
+  });
+
   it('restores the original group after a re-render drops probe attributes', async () => {
     const events: string[] = [];
     let loads = 0;

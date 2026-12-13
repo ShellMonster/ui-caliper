@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type JSHandle, type Page } from 'playwright';
 import { planFindingCrops, type CropPlanOptions } from '../../core/crops.js';
 import { validatePopoverLayerRuleOptions } from '../../core/layer-rules.js';
 import { extractVisualAtomsInBrowser, type DomExtractOptions } from './dom-extractor.js';
@@ -2532,12 +2532,25 @@ function locateOpenedLayerSurfaceInBrowser(args: {
   };
 }
 
-// Compare site-owned identities only. A probe marker can be lost on re-render or
-// copied onto a different tab. Never compare a truncated prefix as a full state.
+// Kept in the current document by a Playwright handle. Cloned attributes and
+// changes in traversal order cannot transfer a group's identity to another node.
+interface TabProbe {
+  nodes?: Map<Element, number>;
+  original?: {
+    group: Element;
+    key: string;
+    tab: Element;
+    trigger: Element;
+    tabKey: string;
+    triggerKey: string;
+  };
+  restoreTarget?: Element;
+}
+
 function readLayerStateInBrowser(args: {
   readonly explicit: readonly string[];
   readonly tabTrigger?: string;
-  readonly restoreTab?: string;
+  readonly probe?: TabProbe;
 }) {
   const limit = 512;
   const bounded = (value: string | null) => {
@@ -2571,34 +2584,75 @@ function readLayerStateInBrowser(args: {
     if (tabs.length + controls.length + surfaces.size > limit) throw new Error('Layer state limit exceeded');
   }
 
-  const groupOf = (tab: Element) => tab.closest('[role="tablist"]') ?? tab.parentElement!;
+  const { probe } = args;
   const trigger = args.tabTrigger ? document.querySelector(args.tabTrigger) : null;
-  const targetGroup = trigger && groupOf(trigger);
-  const groups = new Map<Element, { index: number; count: number }>();
-  const selected: string[] = [];
-  let originalTab: string | undefined;
-  let restoreSelector: string | undefined;
+  const groups = new Map<Element, Element[]>();
   for (const tab of tabs) {
-    const group = groupOf(tab);
-    let position = groups.get(group);
-    if (!position) {
-      position = { index: groups.size, count: 0 };
-      groups.set(group, position);
-    }
-    const index = position.count++;
-    const active = tab.getAttribute('aria-selected') === 'true';
-    if (!active && !args.restoreTab) continue;
-    const text = bounded(tab.textContent)?.replace(/\s+/g, ' ').trim();
-    const identity = JSON.stringify([position.index, describe(group), index, describe(tab), text]);
-    if (active) {
-      selected.push(identity);
-      if (group === targetGroup && tab !== trigger) {
-        if (originalTab) throw new Error('Ambiguous active tab in target group');
-        originalTab = identity;
+    const group = tab.closest('[role="tablist"]') ?? tab.parentElement!;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group)!.push(tab);
+  }
+
+  const selection: string[] = [];
+  const groupKeys = new Set<string>();
+  let ambiguous = false;
+  if (probe) {
+    probe.restoreTarget = undefined;
+    if (!probe.nodes) {
+      const nodes = new Set<Element>(tabs);
+      for (const group of groups.keys()) {
+        nodes.add(group);
+        if (group.parentElement) nodes.add(group.parentElement);
       }
-    } else if (identity === args.restoreTab) {
-      tab.setAttribute('data-lrp-restore-tab', '1');
-      restoreSelector = '[data-lrp-restore-tab="1"]';
+      probe.nodes = new Map(Array.from(nodes, (node, i) => [node, i]));
+    }
+  }
+  for (const [group, members] of groups) {
+    const owner = group.parentElement?.closest('[id], [aria-label], [aria-labelledby], [data-testid]') ?? null;
+    const keys = members.map(tab => JSON.stringify([
+      describe(tab), bounded(tab.getAttribute('aria-haspopup')),
+      bounded(tab.textContent)?.replace(/\s+/g, ' ').trim(),
+    ]));
+    const key = JSON.stringify([
+      probe?.nodes?.get(group), group.parentElement && probe?.nodes?.get(group.parentElement),
+      owner && describe(owner), describe(group), [...keys].sort(),
+    ]);
+    const active = members.flatMap((tab, i) => tab.getAttribute('aria-selected') === 'true' ? [i] : []);
+    // Only the same document can distinguish otherwise identical groups or
+    // buttons. Never use the selection itself or DOM order to break a tie.
+    const duplicates = new Set(keys).size !== keys.length;
+    if (groupKeys.has(key) || duplicates) ambiguous = true;
+    groupKeys.add(key);
+    selection.push(JSON.stringify([
+      key, active.map(i => [keys[i], duplicates && probe?.nodes?.get(members[i])]),
+    ]));
+
+    if (probe && trigger && members.includes(trigger)) {
+      if (active.length > 1) throw new Error('Ambiguous active tab in target group');
+      if (active.length && members[active[0]] !== trigger) {
+        probe.original = {
+          group, key, tab: members[active[0]], trigger,
+          tabKey: keys[active[0]], triggerKey: keys[members.indexOf(trigger)],
+        };
+      }
+      continue;
+    }
+    const original = probe?.original;
+    if (!probe || !original || original.group !== group || original.key !== key || active.length !== 1) continue;
+    // A framework may replace the buttons inside the surviving list. Only
+    // accept an unambiguous replacement there, never a moved or repurposed node.
+    const resolve = (node: Element, identity: string) => {
+      const index = members.indexOf(node);
+      if (index >= 0) return keys[index] === identity ? node : undefined;
+      const match = keys.indexOf(identity);
+      if (node.isConnected || match < 0 || keys.lastIndexOf(identity) !== match) return;
+      const replacement = members[match];
+      if (!probe.nodes?.has(replacement)) return replacement;
+    };
+    const target = resolve(original.tab, original.tabKey);
+    if (target?.getAttribute('aria-selected') === 'false' &&
+        members[active[0]] === resolve(original.trigger, original.triggerKey)) {
+      probe.restoreTarget = target;
     }
   }
   const visible = Array.from(surfaces).filter(el => {
@@ -2609,14 +2663,15 @@ function readLayerStateInBrowser(args: {
   });
   return {
     url: location.href,
-    selection: JSON.stringify(selected),
+    selection: JSON.stringify(selection.sort()),
+    ambiguous,
     controls: JSON.stringify(Array.from(controls, el => [
       describe(el), el.getAttribute('aria-expanded') === 'true',
       bounded(el.textContent)?.replace(/\s+/g, ' ').trim(),
     ])),
     surfaces: JSON.stringify(visible.map(describe)),
-    originalTab,
-    restoreSelector,
+    hasOriginalTab: Boolean(probe?.original),
+    canRestore: Boolean(probe?.restoreTarget),
   };
 }
 
@@ -2658,9 +2713,6 @@ function cleanupLayerProbeAttributesInBrowser(args: {
     document.querySelectorAll(`[${preAttr}]`).forEach((el) => el.removeAttribute(preAttr));
     document.querySelectorAll(`[${surfAttr}]`).forEach((el) => el.removeAttribute(surfAttr));
   }
-  document.querySelectorAll('[data-lrp-restore-tab]').forEach((el) => {
-    el.removeAttribute('data-lrp-restore-tab');
-  });
   if (args.clearAll) {
     const attrs = [
       'data-lrp-trigger-uid',
@@ -2903,8 +2955,8 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             // A reload loses all probe attributes. Verify page state using the site's own
             // controls and surfaces, then rebuild the initial layer markers before resuming.
             const explicit = layerInteractions.flatMap(step => step.surfaceSelector ? [step.surfaceSelector] : []);
-            const readState = (tabTrigger?: string, restoreTab?: string) =>
-              page.evaluate(readLayerStateInBrowser, { explicit, tabTrigger, restoreTab });
+            const readState = (probe?: JSHandle<TabProbe>, tabTrigger?: string) =>
+              page.evaluate(readLayerStateInBrowser, { explicit, probe, tabTrigger });
             type LayerState = Awaited<ReturnType<typeof readState>>;
             const mismatch = (a: LayerState, b: LayerState) => {
               if (a.url !== b.url) return 'page URL changed';
@@ -2916,8 +2968,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             let baselineVerified = true;
             const reloadAndVerify = async () => {
               await loadBaselinePage();
-              const reason = mismatch(await readState(), baseline);
+              const restored = await readState();
+              const reason = mismatch(restored, baseline);
               if (reason) throw new Error(reason + ' after reload');
+              if (baseline.ambiguous || restored.ambiguous) throw new Error('Ambiguous tab identity after reload');
               await page.evaluate(discoverInitialVisibleOverlaysInBrowser, { maxOverlays: maxLayersPerPage });
             };
 
@@ -3033,22 +3087,30 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               surfaceSelector: string | undefined,
               depth: number,
               before: LayerState,
+              probe: JSHandle<TabProbe>,
             ): Promise<boolean> => {
               // A failed restore must escape every enclosing layer's catch/finally.
               baselineVerified = false;
               try {
-                if (before.originalTab) {
-                  const current = await readState(undefined, before.originalTab);
-                  if (current.url === before.url && current.restoreSelector) {
-                    await page.locator(current.restoreSelector).click({ timeout: 1500 }).catch(() => {});
+                // Navigation invalidates the handle, even for a same-URL replacement.
+                const currentState = () => readState(probe).catch(() => undefined);
+                if (before.hasOriginalTab) {
+                  const current = await currentState();
+                  if (current?.url === before.url && current.canRestore) {
+                    const target = await probe.getProperty('restoreTarget');
+                    try {
+                      await target.asElement()?.click({ timeout: 1500 }).catch(() => {});
+                    } finally {
+                      await target.dispose();
+                    }
                     await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                   }
-                } else if (page.url() === before.url) {
+                } else if (task.expectedKind !== 'tab-panel' && page.url() === before.url) {
                   await page.keyboard.press(task.closeKey).catch(() => {});
                   await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                   if (surfaceSelector && await page.evaluate(isSurfaceVisibleInBrowser, { surfaceSelector })) {
-                    const current = await readState();
-                    if (current.url === before.url && current.selection === before.selection) {
+                    const current = await currentState();
+                    if (current?.url === before.url && current.selection === before.selection) {
                       await page.locator(task.clickSelector).first().click({ timeout: 1500 }).catch(() => {});
                       await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                     }
@@ -3058,7 +3120,8 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 // Never dismiss by coordinates. A vanished surface alone does not
                 // prove the original tab and expanded controls were restored.
                 const stillOpen = surfaceSelector && await page.evaluate(isSurfaceVisibleInBrowser, { surfaceSelector });
-                const reload = Boolean(stillOpen || mismatch(await readState(), before));
+                const restored = await currentState();
+                const reload = Boolean(stillOpen || !restored || mismatch(restored, before));
                 if (reload) await reloadAndVerify();
                 else await page.evaluate(cleanupLayerProbeAttributesInBrowser, { depth });
                 baselineVerified = true;
@@ -3076,8 +3139,21 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               if (task.visitKey) visitedTriggerKeys.add(task.visitKey);
 
               baselineVerified = false;
+              const probe = await page.evaluateHandle((): TabProbe => ({}));
+              try {
+                return await runWithProbe(task, depth, probe);
+              } finally {
+                await probe.dispose();
+              }
+            };
+
+            const runWithProbe = async (
+              task: ResolvedLayerTask,
+              depth: number,
+              probe: JSHandle<TabProbe>,
+            ): Promise<boolean> => {
               const before = await readState(
-                task.visitKey && task.expectedKind === 'tab-panel' ? task.clickSelector : undefined,
+                probe, task.visitKey && task.expectedKind === 'tab-panel' ? task.clickSelector : undefined,
               );
               baselineVerified = true;
               let openedSurfaceSelector: string | undefined;
@@ -3150,6 +3226,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                     openedSurfaceSelector,
                     depth,
                     before,
+                    probe,
                   );
                 }
               }
