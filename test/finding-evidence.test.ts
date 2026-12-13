@@ -58,6 +58,25 @@ function pixelView(lang: ReportLang): PageScanResult {
   return { ...fixture(lang), analysis, screenshotPath: undefined };
 }
 
+// Run the CLI entry point against the same offline SDK results as the MCP tool.
+async function scanCli(results: PageScanResult[], lang: ReportLang, ...flags: string[]) {
+  vi.resetModules();
+  const browser = await import('../src/adapters/web/browser.js');
+  const scan = vi.spyOn(browser, 'scanUrls').mockResolvedValue({ results });
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const argv = process.argv;
+  try {
+    process.argv = [...argv.slice(0, 2), 'scan', 'http://127.0.0.1/', '--lang', lang, ...flags];
+    await import('../src/interfaces/cli.js');
+    expect(scan).toHaveBeenCalledOnce();
+    return log.mock.calls.map(([line]) => line).join('\n');
+  } finally {
+    process.argv = argv;
+    log.mockRestore();
+    scan.mockRestore();
+  }
+}
+
 describe('finding evidence at the report boundary', () => {
   it.each(['zh', 'en'] as const)('preserves facts and separate human decisions in %s files', async lang => {
     const view = fixture(lang);
@@ -139,15 +158,18 @@ describe('finding evidence at the report boundary', () => {
     const findings = analysis.findings.map(({ opticalMetrics, ...finding }) => finding);
     const view: PageScanResult = { ...page, analysis: { ...analysis, findings } };
     const dir = await mkdtemp(join(tmpdir(), 'caliper-sparse-'));
-    const scan = vi.spyOn(web, 'scanUrls').mockResolvedValue({ results: [view, fixture(lang)] });
+    const focus = fixture(lang);
+    const sparse = focus.analysis.findings.map(({ spacingMetrics, ...finding }) => finding);
+    const results = [view, { ...focus, analysis: { ...focus.analysis, findings: sparse } }, focus];
+    const scan = vi.spyOn(web, 'scanUrls').mockResolvedValue({ results });
     try {
       const rawPath = join(dir, 'raw.json');
-      await writeFile(rawPath, JSON.stringify(view));
-      const input: PageScanResult = JSON.parse(await readFile(rawPath, 'utf8'));
-      const files = await writeScanReportFiles([input], dir, { lang });
+      await writeFile(rawPath, JSON.stringify(results));
+      const inputs: PageScanResult[] = JSON.parse(await readFile(rawPath, 'utf8'));
+      const files = await writeScanReportFiles(inputs, dir, { lang });
       expect(files.errors).toEqual([]);
-      expect(input).toEqual(view);
-      const [saved] = JSON.parse(await readFile(files.reportJsonPath!, 'utf8'));
+      expect(inputs).toEqual(results);
+      const [saved, savedFocus] = JSON.parse(await readFile(files.reportJsonPath!, 'utf8'));
       const html = await readFile(files.reportHtmlPath!, 'utf8');
       const contrast = findings.find(f => f.rule === 'low-contrast-text')!;
       const expected = {
@@ -159,16 +181,40 @@ describe('finding evidence at the report boundary', () => {
       expect(html).toContain('<td class="mono">-2.93</td>');
       expect(html).toContain('1.57:1');
       expect(html).toContain(lang === 'zh' ? '缺少实测明细' : 'Measurement details unavailable');
-      expect(summarizeFinding(contrast, input)).toMatchObject(expected);
+      expect(summarizeFinding(contrast, inputs[0])).toMatchObject(expected);
+      const unknown = sparse.find(f => f.subject.id === 'unknown')!;
+      expect(unknown.deltaPx).toBe(0);
+      expect(unknown).not.toHaveProperty('spacingMetrics');
+      const missing = { measurement: 'none', limitations: ['static-focus', 'unknown-clearance'] };
+      expect(toReportFinding(unknown, inputs[1])).toMatchObject({ deltaPx: null, evidence: missing });
+      expect(savedFocus.analysis.findings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ ...unknown, deltaPx: null, evidence: missing }),
+        expect.objectContaining({ deltaPx: -3, evidence: missing }),
+        expect.objectContaining({ rule: 'content-clipped-or-overflow', deltaPx: 15 }),
+      ]));
+      expect(html).toContain(lang === 'zh' ? '净距未知' : 'Clearance unknown');
+      expect(html).toContain('<td class="mono">—</td>');
+      expect(html).toContain('<td class="mono">-3px</td>');
+      expect(html).not.toContain('<td class="mono">0px</td>');
       const reply = await handleMcpJsonRpc({
         jsonrpc: '2.0', method: 'tools/call', id: 1,
         params: { name: 'layout_probe_scan', arguments: { urls: ['https://example.org'], lang } },
       });
       const data = JSON.parse((reply?.result as { content: { text: string }[] }).content[0].text);
       expect(data.views[0].findings).toMatchObject([expected]);
-      expect(data.views[1].findings.find((f: { subjectSelector: string }) => f.subjectSelector === '#unknown')).toMatchObject({
+      expect(data.views[1].findings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ subjectSelector: '#unknown', deltaPx: null, reviewStatus: 'unreviewed', evidence: missing }),
+        expect.objectContaining({ subjectSelector: '#flush', deltaPx: -3, evidence: missing }),
+      ]));
+      expect(data.views[2].findings.find((f: { subjectSelector: string }) => f.subjectSelector === '#unknown')).toMatchObject({
         deltaPx: null, reviewStatus: 'unreviewed', evidence: { measurement: 'none' },
       });
+      const cli = JSON.parse(await scanCli(inputs, lang, '--json'));
+      for (const i of results.keys()) expect(cli.views[i].findings).toEqual(data.views[i].findings);
+      const output = await scanCli(inputs, lang);
+      expect(output).toContain(`${unknown.id} focus-ring-clipped (—)`);
+      expect(output).toContain('focus-ring-clipped (-3px)');
+      expect(output).toContain('low-contrast-text (-2.93)');
     } finally {
       scan.mockRestore();
       await rm(dir, { recursive: true, force: true });
@@ -180,8 +226,12 @@ describe('finding evidence at the report boundary', () => {
     const focus = view.analysis.findings.find(f => f.subject.id === 'flush')!;
     const { spacingMetrics, ...sparse } = focus;
     expect(toReportFinding(sparse, view).deltaPx).toBe(-3);
+    expect(toReportFinding({ ...sparse, deltaPx: 2 }, view).deltaPx).toBe(2);
     const measured = { ...focus, spacingMetrics: { ...spacingMetrics!, measuredPx: 3 }, deltaPx: 0 };
     const optical = { ...sparse, rule: 'content-clipped-or-overflow', axis: 'optical', deltaPx: 0 } as const;
+    expect(toReportFinding({ ...optical, deltaPx: 2 }, view)).toMatchObject({
+      deltaPx: 2, evidence: { measurement: 'none' },
+    });
     const image = { ...optical, rule: 'image-aspect-distortion' } as const;
     const broken = { ...image, spacingMetrics: { kind: 'media', measuredPx: 0, expectedPx: 1 } } as const;
     const surface = { ...optical, rule: 'surface-boundary-invisible' } as const;

@@ -61,9 +61,9 @@ export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportF
   const pixels = !!f.opticalMetrics ||
     (rule === 'surface-boundary-invisible' && Number.isFinite(spacingMetrics?.measuredPx));
   const missingDetails = unknownClearance || (!pixels && f.axis === 'optical' && rule !== 'image-aspect-distortion');
-  // Only the analyzer's focus-clip sentinel denotes an unknown delta. SDK
-  // callers can omit measurement details while retaining a valid delta.
-  const focusPlaceholder = unknownClearance && spacingMetrics?.kind === 'focus-clip' && f.deltaPx === 0;
+  // The focus sentinel survives omission of the entire spacing annotation.
+  // Missing measurement details alone do not invalidate other deltas.
+  const focusPlaceholder = unknownClearance && f.deltaPx === 0;
   return {
     ...f,
     deltaPx: focusPlaceholder ? null : f.deltaPx,
