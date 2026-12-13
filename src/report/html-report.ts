@@ -58,6 +58,14 @@ export function buildHtmlReport(
 ): string {
   const lang: ReportLang = normalizeReportLang(options.lang);
   const en = lang === 'en';
+  const opticalSkipMessages = {
+    backdrop: en
+      ? 'Optical checks skipped because a backdrop may affect the screenshot.'
+      : '遮罩可能影响截图，已跳过光学检测。',
+    'layer-isolation-failed': en
+      ? 'Optical checks skipped because other layers could not be isolated.'
+      : '未能隔离其他图层，已跳过光学检测。',
+  };
   const totalFindings = results.reduce((sum, r) => sum + r.analysis.metrics.findingCount, 0);
   const totalCrops = results.reduce((sum, r) => sum + (r.crops?.length ?? 0), 0);
   const avgScore =
@@ -214,9 +222,7 @@ export function buildHtmlReport(
           <span>Extract: ${p.extractTimeMs ?? 0}ms / Analyze: ${p.analysisTimeMs}ms</span>
         </div>
         ${errorBanner}
-        ${res.opticalSkipReason ? `<div class="sub">${en
-          ? 'Optical checks skipped because another layer may affect the screenshot.'
-          : '其他图层可能影响截图，已跳过光学检测。'}</div>` : ''}
+        ${res.opticalSkipReason ? `<div class="sub">${escapeHtml(opticalSkipMessages[res.opticalSkipReason])}</div>` : ''}
         ${cropsHtml}
         ${findingsHtml}
         ${imgHtml}
