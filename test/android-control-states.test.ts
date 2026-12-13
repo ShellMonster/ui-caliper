@@ -546,10 +546,106 @@ describe('Android ViewGroup top app bar joint-evidence recovery (Fix 1)', () => 
     const { findings } = analyzeAtomsAndOptical({ ...parsed, platform: 'android' });
     expect(findings.filter((f) => f.rule === 'safe-area-violation')).toHaveLength(1);
   });
+
+  it('does not infer nav exemption for promo_header_bar with ordinary non-title IDs across 18/20/24 dp short text', () => {
+    for (const [resId, text, heightPx] of [
+      ['com.demo:id/offer_message', 'Ends today', 56], // 18.67 dp
+      ['com.demo:id/offer_message', 'Ends today', 60], // 20 dp
+      ['com.demo:id/offer_message', 'Ends today', 72], // 24 dp
+      ['com.demo:id/status_message', 'Offline', 56], // 18.67 dp
+      ['com.demo:id/status_message', 'Offline', 72], // 24 dp
+    ] as const) {
+      const xml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+        <node class="android.widget.LinearLayout" bounds="[0,0][1080,2400]">
+          <node class="android.view.ViewGroup" resource-id="com.demo:id/promo_header_bar" bounds="[0,24][1080,192]">
+            <node class="android.widget.TextView" resource-id="${resId}" text="${text}" bounds="[48,48][620,${48 + heightPx}]"/>
+            <node class="android.widget.Button" text="Open" clickable="true" bounds="[700,24][1060,168]"/>
+          </node>
+        </node>
+      </node></hierarchy>`;
+      const parsed = parseAndroidUiAutomatorXml(xml, { density: 3 });
+      expect(parsed.atoms.filter((a) => a.kind === 'heading')).toEqual([]);
+      const openBtn = parsed.atoms.find((a) => a.text === 'Open');
+      expect(openBtn?.inNavContainer).toBeUndefined();
+      const { findings } = analyzeAtomsAndOptical({ ...parsed, platform: 'android' });
+      expect(findings.filter((f) => f.rule === 'safe-area-violation')).toMatchObject([
+        {
+          subject: { text: 'Open' },
+          deltaPx: -16,
+          spacingMetrics: { unit: 'dp' },
+        },
+      ]);
+    }
+  });
+
+  it('does not infer nav exemption under interactive ancestors or when no qualified heading is emitted', () => {
+    // 1. Clickable ancestor wrapping header_bar blocks both inference and heading extraction.
+    const interactiveAncestorXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+      <node class="android.widget.LinearLayout" clickable="true" bounds="[0,0][1080,2400]">
+        <node class="android.view.ViewGroup" resource-id="com.demo:id/header_bar" bounds="[0,24][1080,192]">
+          <node class="android.widget.TextView" text="Account Security Preferences and Regional Compliance Overview" bounds="[48,48][620,120]"/>
+          <node class="android.widget.Button" text="Open" clickable="true" bounds="[700,24][1060,168]"/>
+        </node>
+      </node>
+    </node></hierarchy>`;
+    const ancestorParsed = parseAndroidUiAutomatorXml(interactiveAncestorXml, { density: 3 });
+    expect(ancestorParsed.atoms.filter((a) => a.kind === 'heading')).toEqual([]);
+    expect(ancestorParsed.atoms.find((a) => a.text === 'Open')?.inNavContainer).toBeUndefined();
+    expect(
+      analyzeAtomsAndOptical({ ...ancestorParsed, platform: 'android' }).findings.filter(
+        (f) => f.rule === 'safe-area-violation',
+      ),
+    ).toMatchObject([{ subject: { text: 'Open' }, deltaPx: -16 }]);
+
+    // 2. Pill-classified title_badge emits a control pill instead of a heading -> no inferred nav exemption.
+    const pillTitleXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+      <node class="android.view.ViewGroup" resource-id="com.demo:id/header_bar" bounds="[0,24][1080,192]">
+        <node class="android.widget.TextView" resource-id="com.demo:id/title_badge" text="New" bounds="[48,48][240,120]"/>
+        <node class="android.widget.Button" text="Open" clickable="true" bounds="[700,24][1060,168]"/>
+      </node>
+    </node></hierarchy>`;
+    const pillParsed = parseAndroidUiAutomatorXml(pillTitleXml, { density: 3 });
+    expect(pillParsed.atoms.filter((a) => a.kind === 'heading')).toEqual([]);
+    expect(pillParsed.atoms.find((a) => a.text === 'Open')?.inNavContainer).toBeUndefined();
+    expect(
+      analyzeAtomsAndOptical({ ...pillParsed, platform: 'android' }).findings.filter(
+        (f) => f.rule === 'safe-area-violation' && f.subject.text === 'Open',
+      ),
+    ).toMatchObject([{ deltaPx: -16 }]);
+
+    // 3. Text inside a CardView child inside header_bar stops header propagation -> no heading, no exemption.
+    const cardChildXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+      <node class="android.view.ViewGroup" resource-id="com.demo:id/header_bar" bounds="[0,24][1080,192]">
+        <node class="androidx.cardview.widget.CardView" bounds="[24,36][660,180]">
+          <node class="android.widget.TextView" text="Account Security Preferences and Regional Compliance Overview" bounds="[48,48][620,120]"/>
+        </node>
+        <node class="android.widget.Button" text="Open" clickable="true" bounds="[700,24][1060,168]"/>
+      </node>
+    </node></hierarchy>`;
+    const cardParsed = parseAndroidUiAutomatorXml(cardChildXml, { density: 3 });
+    expect(cardParsed.atoms.filter((a) => a.kind === 'heading')).toEqual([]);
+    expect(cardParsed.atoms.find((a) => a.text === 'Open')?.inNavContainer).toBeUndefined();
+
+    // 4. Truncation before emitting the heading atom revokes inferred nav exemption on prior bar controls.
+    const truncatedXml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+      <node class="android.view.ViewGroup" resource-id="com.demo:id/header_bar" bounds="[0,24][1080,192]">
+        <node class="android.widget.Button" text="Open" clickable="true" bounds="[700,24][1060,168]"/>
+        <node class="android.widget.TextView" text="Account Security Preferences and Regional Compliance Overview" bounds="[48,48][620,120]"/>
+      </node>
+    </node></hierarchy>`;
+    const truncatedParsed = parseAndroidUiAutomatorXml(truncatedXml, { density: 3, maxAtoms: 1 });
+    expect(truncatedParsed.atoms.filter((a) => a.kind === 'heading')).toEqual([]);
+    expect(truncatedParsed.atoms.find((a) => a.text === 'Open')?.inNavContainer).toBeUndefined();
+    expect(
+      analyzeAtomsAndOptical({ ...truncatedParsed, platform: 'android' }).findings.filter(
+        (f) => f.rule === 'safe-area-violation',
+      ),
+    ).toMatchObject([{ subject: { text: 'Open' }, deltaPx: -16 }]);
+  });
 });
 
 describe('Android clickable host row with standalone clickable icon (Fix 2)', () => {
-  const buildColumnXml = (hostShiftPx = 0, parentDelShiftPx = 0) => `<hierarchy rotation="0">
+  const buildColumnXml = (hostShiftPx = 0, parentDelShiftPx = 0, iconClickable = true) => `<hierarchy rotation="0">
     <node class="android.widget.FrameLayout" bounds="[0,0][1125,2436]">
       <node class="android.widget.LinearLayout" bounds="[0,63][1125,2373]">
         <node class="android.view.ViewGroup" resource-id="com.demo.app:id/top_toolbar" bounds="[0,63][1125,210]">
@@ -562,7 +658,7 @@ describe('Android clickable host row with standalone clickable icon (Fix 2)', ()
             </node>
             <node class="android.widget.LinearLayout" resource-id="com.demo.app:id/row_host" clickable="true" bounds="[42,${1228 + hostShiftPx}][1083,${1365 + hostShiftPx}]">
               <node class="android.widget.TextView" text="Host row with standalone small icon" clickable="false" bounds="[79,${1272 + hostShiftPx}][993,${1321 + hostShiftPx}]"/>
-              <node class="android.widget.ImageView" resource-id="com.demo.app:id/row_info_icon" content-desc="Row info" clickable="true" bounds="[993,${1270 + hostShiftPx}][1046,${1323 + hostShiftPx}]"/>
+              <node class="android.widget.ImageView" resource-id="com.demo.app:id/row_info_icon" content-desc="Row info" clickable="${iconClickable}" bounds="[993,${1270 + hostShiftPx}][1046,${1323 + hostShiftPx}]"/>
             </node>
             <node class="android.widget.LinearLayout" resource-id="com.demo.app:id/row_delegated" clickable="true" bounds="[42,${1461 + parentDelShiftPx}][1083,${1598 + parentDelShiftPx}]">
               <node class="android.widget.TextView" text="Parent-delegated row with icon" clickable="false" bounds="[79,${1505 + parentDelShiftPx}][993,${1554 + parentDelShiftPx}]"/>
@@ -644,5 +740,57 @@ describe('Android clickable host row with standalone clickable icon (Fix 2)', ()
     </node></hierarchy>`;
     const parsed = parseAndroidUiAutomatorXml(xml, { density: 3 });
     expect(parsed.atoms.map((a) => a.text)).toEqual(['Wrapped Info', 'Tight Info']);
+  });
+
+  it('preserves exact spacing deltas and -27.81 dp small-icon finding across all 6 clickable toggle x 0/+21/-21 px states without parent-child collision', () => {
+    for (const iconClickable of [true, false]) {
+      for (const shiftPx of [0, 21, -21] as const) {
+        const parsed = parseAndroidUiAutomatorXml(buildColumnXml(shiftPx, 0, iconClickable), {
+          density: 2.625,
+          screenWidthPx: 1125,
+          screenHeightPx: 2436,
+        });
+        const { findings } = analyzeAtomsAndOptical({ ...parsed, platform: 'android' });
+        expect(
+          findings.filter((f) => f.rule === 'element-overlap' || f.rule === 'element-crowded'),
+        ).toEqual([]);
+
+        const gapFindings = findings
+          .filter((f) => f.rule === 'sibling-gap-inconsistent')
+          .map((f) => ({
+            subject: f.subject.selector.split('#').pop(),
+            measuredPx: f.spacingMetrics?.measuredPx,
+            expectedPx: f.spacingMetrics?.expectedPx,
+            deltaPx: f.deltaPx,
+          }));
+        if (shiftPx === 0) {
+          expect(gapFindings).toEqual([]);
+        } else if (shiftPx === 21) {
+          expect(gapFindings).toEqual([
+            { subject: 'row_host', measuredPx: 44.57, expectedPx: 36.57, deltaPx: 8 },
+            { subject: 'row_delegated', measuredPx: 28.57, expectedPx: 36.57, deltaPx: -8 },
+          ]);
+        } else {
+          expect(gapFindings).toEqual([
+            { subject: 'row_host', measuredPx: 28.57, expectedPx: 36.57, deltaPx: -8 },
+            { subject: 'row_delegated', measuredPx: 44.57, expectedPx: 36.57, deltaPx: 8 },
+          ]);
+        }
+
+        const touchFindings = findings
+          .filter((f) => f.rule === 'touch-target-too-small')
+          .map((f) => ({
+            subject: f.subject.selector.split('#').pop(),
+            measuredPx: f.spacingMetrics?.measuredPx,
+            expectedPx: f.spacingMetrics?.expectedPx,
+            deltaPx: f.deltaPx,
+          }));
+        expect(touchFindings).toEqual(
+          iconClickable
+            ? [{ subject: 'row_info_icon', measuredPx: 20.19, expectedPx: 48, deltaPx: -27.81 }]
+            : [],
+        );
+      }
+    }
   });
 });

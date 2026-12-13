@@ -349,10 +349,99 @@ function isTopAppBarResId(resId: string): boolean {
   );
 }
 
+type AndroidHeaderContext = 'none' | 'explicit' | 'inferred';
+
+function isPlainAndroidTextClass(cls: string): boolean {
+  return (
+    /(TextView)/i.test(cls) &&
+    !/(Button|ImageButton|EditText|AutoCompleteTextView|SearchAutoComplete|Chip|CheckedTextView|MenuItemView|ActionMenuItemView)/i.test(
+      cls,
+    )
+  );
+}
+
+function isAndroidTextPillControl(
+  cls: string,
+  resId: string,
+  text: string,
+  rect: BoxRect,
+): boolean {
+  return (
+    isPlainAndroidTextClass(cls) &&
+    text.length > 0 &&
+    text.length <= 24 &&
+    rect.height >= 16 &&
+    rect.height <= 46 &&
+    rect.width >= 24 &&
+    rect.width <= 260 &&
+    /(pill|chip|tag|badge|tab|btn)/i.test(resId)
+  );
+}
+
+function isAndroidInteractiveContainerNode(
+  cls: string,
+  rect: BoxRect,
+  clickable: boolean,
+  isCardNode: boolean,
+): boolean {
+  const isSegmentedNode =
+    /(TabLayout|ChipGroup|MaterialButtonToggleGroup|Segmented)/i.test(cls) &&
+    rect.height >= 24 &&
+    rect.height <= 60;
+  const isFieldNode = /(EditText|AutoCompleteTextView|SearchAutoComplete)/i.test(cls);
+  const isChipNode = /(Chip)/i.test(cls) && !/(ChipGroup)/i.test(cls);
+  const isButtonNode = /(Button|ImageButton)/i.test(cls) && !isSegmentedNode;
+  return (
+    isButtonNode ||
+    isFieldNode ||
+    isChipNode ||
+    isSegmentedNode ||
+    (clickable && !isStructuralWrapperClass(cls) && !isCardNode)
+  );
+}
+
+/**
+ * Single source of truth for Android heading qualification shared by both
+ * atom extraction and degraded-ViewGroup top app bar inference.
+ */
+function isQualifiedAndroidHeading(
+  cls: string,
+  resId: string,
+  text: string,
+  rect: BoxRect,
+  headerContext: AndroidHeaderContext,
+  inInteractiveControl: boolean,
+  clickable: boolean,
+): boolean {
+  if (!isPlainAndroidTextClass(cls)) return false;
+  if (inInteractiveControl || clickable) return false;
+  if (text.length === 0 || isSubtitleOrBodyResId(resId)) return false;
+  if (isAndroidTextPillControl(cls, resId, text, rect)) return false;
+
+  const resIdName = resourceIdEntryName(resId);
+  const hasTitleId = isTitleResId(resId);
+
+  if (headerContext === 'explicit') {
+    if (text.length <= 40 && rect.height >= 20 && rect.height <= 48) {
+      return true;
+    }
+    return (!resIdName || hasTitleId) && text.length <= 120 && rect.height >= 18 && rect.height <= 64;
+  }
+
+  if (headerContext === 'inferred') {
+    return (!resIdName || hasTitleId) && text.length <= 120 && rect.height >= 18 && rect.height <= 64;
+  }
+
+  return hasTitleId && text.length <= 40 && rect.height >= 20 && rect.height <= 48;
+}
+
 function hasToolbarTitleChild(
   root: AndroidXmlNode,
   density: number,
   barRect: BoxRect,
+  screenW: number,
+  screenH: number,
+  skipOverlayRoots?: ReadonlySet<AndroidXmlNode>,
 ): boolean {
   const queue: Array<{ node: AndroidXmlNode; depth: number }> = [];
   for (const child of root.children) queue.push({ node: child, depth: 1 });
@@ -361,41 +450,43 @@ function hasToolbarTitleChild(
   while (queue.length > 0 && visited < 16) {
     const cur = queue.shift()!;
     visited++;
+    if (skipOverlayRoots?.has(cur.node)) continue;
     const attrs = cur.node.attrs;
     if (attrs['visible-to-user'] === 'false' || isSystemNoiseNode(attrs)) continue;
-    if (attrs.clickable === 'true') continue;
+
+    const raw = parseBounds(attrs.bounds);
+    if (!raw) continue;
+    if (raw.right <= 0 || raw.bottom <= 0 || raw.left >= screenW || raw.top >= screenH) continue;
+    const childRect = toDpBoxRect(raw, density);
+    if (childRect.width < 2 || childRect.height < 2) continue;
 
     const cls = shortClassName(attrs.class);
-    const isPlainText =
-      /(TextView)/i.test(cls) &&
-      !/(Button|ImageButton|EditText|AutoCompleteTextView|SearchAutoComplete|Chip|CheckedTextView|MenuItemView|ActionMenuItemView)/i.test(
-        cls,
-      );
-    if (isPlainText) {
-      const text = (attrs.text ?? '').trim();
-      const resId = attrs['resource-id'] ?? '';
-      const resEntry = resourceIdEntryName(resId);
-      if (
-        text.length > 0 &&
-        text.length <= 120 &&
-        !isSubtitleOrBodyResId(resId) &&
-        (!resEntry || isTitleResId(resId) || text.length <= 40)
-      ) {
-        const raw = parseBounds(attrs.bounds);
-        if (raw) {
-          const childRect = toDpBoxRect(raw, density);
-          if (
-            childRect.height >= 18 &&
-            childRect.height <= 64 &&
-            childRect.top >= barRect.top - 2 &&
-            childRect.bottom <= barRect.bottom + 2 &&
-            childRect.left >= barRect.left - 2 &&
-            childRect.right <= barRect.right + 2
-          ) {
-            return true;
-          }
-        }
-      }
+    const resId = attrs['resource-id'] ?? '';
+    const clickable = attrs.clickable === 'true';
+
+    if (
+      isListContainerClass(cls) ||
+      /(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls)
+    ) {
+      continue;
+    }
+
+    const isCardNode =
+      /(CardView|MaterialCardView)/i.test(cls) ||
+      (/card/i.test(resId) && cur.node.children.length >= 2);
+    if (isAndroidInteractiveContainerNode(cls, childRect, clickable, isCardNode)) {
+      continue;
+    }
+
+    const text = (attrs.text ?? '').trim();
+    if (
+      isQualifiedAndroidHeading(cls, resId, text, childRect, 'inferred', false, clickable) &&
+      childRect.top >= barRect.top - 2 &&
+      childRect.bottom <= barRect.bottom + 2 &&
+      childRect.left >= barRect.left - 2 &&
+      childRect.right <= barRect.right + 2
+    ) {
+      return true;
     }
 
     if (cur.depth < 2) {
@@ -415,10 +506,14 @@ function isInferredTopAppBar(
   vw: number,
   vh: number,
   density: number,
+  screenW: number,
+  screenH: number,
   inOverlayLayer: boolean,
   inScrollContainer: boolean,
+  inInteractiveControl: boolean,
+  skipOverlayRoots?: ReadonlySet<AndroidXmlNode>,
 ): boolean {
-  if (inOverlayLayer || inScrollContainer) return false;
+  if (inOverlayLayer || inScrollContainer || inInteractiveControl) return false;
   if (node.attrs.clickable === 'true' || node.children.length === 0) return false;
   if (!/(ViewGroup|LinearLayout|RelativeLayout|FrameLayout|ConstraintLayout)/i.test(cls)) {
     return false;
@@ -434,7 +529,7 @@ function isInferredTopAppBar(
   ) {
     return false;
   }
-  return hasToolbarTitleChild(node, density, rect);
+  return hasToolbarTitleChild(node, density, rect, screenW, screenH, skipOverlayRoots);
 }
 
 // A row of selected/selectable destinations can share hit-frame edges. Require
@@ -738,7 +833,7 @@ function extractAndroidSubtreeAtoms(
     path: string,
     currentRegionId: string,
     ancestorAtomIds: readonly string[],
-    inHeader: boolean,
+    headerContext: AndroidHeaderContext,
     inNavContainer: boolean,
     parentIsList: boolean,
     listChildIndex: number,
@@ -792,15 +887,22 @@ function extractAndroidSubtreeAtoms(
     const fullCls = attrs.class ?? '';
     const cls = shortClassName(fullCls);
     const resId = attrs['resource-id'] ?? '';
-    const resIdName = resourceIdEntryName(resId);
     const text = (attrs.text ?? '').trim();
     const contentDesc = (attrs['content-desc'] ?? '').trim();
     const clickable = attrs.clickable === 'true';
     const enabled = attrs.enabled !== 'false';
     const widthPx = rawBounds.right - rawBounds.left;
     const heightPx = rawBounds.bottom - rawBounds.top;
+    const isExplicitHeaderClass = /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
+    const stopsHeaderPropagation =
+      isListContainerClass(cls) ||
+      /(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls);
+    const inheritedHeaderContext: AndroidHeaderContext = stopsHeaderPropagation
+      ? 'none'
+      : headerContext;
     const isInferredHeaderBar =
-      !inHeader &&
+      inheritedHeaderContext === 'none' &&
+      !isExplicitHeaderClass &&
       isInferredTopAppBar(
         node,
         cls,
@@ -809,15 +911,19 @@ function extractAndroidSubtreeAtoms(
         vw,
         vh,
         density,
+        screenW,
+        screenH,
         inOverlayLayer,
         inScrollContainer,
+        inInteractiveControl,
+        skipOverlayRoots,
       );
-    const isHeaderNode =
-      (inHeader &&
-        !isListContainerClass(cls) &&
-        !/(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls)) ||
-      /(Toolbar|ActionBar|AppBarLayout)/i.test(cls) ||
-      isInferredHeaderBar;
+    const nextHeaderContext: AndroidHeaderContext = isExplicitHeaderClass
+      ? 'explicit'
+      : isInferredHeaderBar
+        ? 'inferred'
+        : inheritedHeaderContext;
+    const isHeaderNode = nextHeaderContext !== 'none';
     const isNavNode = inNavContainer || isAndroidNavContainer(cls, resId) || isInferredHeaderBar;
 
     let regionId = currentRegionId;
@@ -997,34 +1103,20 @@ function extractAndroidSubtreeAtoms(
           }
         }
       }
-    } else if (
-      isTextNode &&
-      text.length > 0 &&
-      text.length <= 24 &&
-      rect.height >= 16 &&
-      rect.height <= 46 &&
-      rect.width >= 24 &&
-      rect.width <= 260 &&
-      /(pill|chip|tag|badge|tab|btn)/i.test(resId)
-    ) {
+    } else if (isAndroidTextPillControl(cls, resId, text, rect)) {
       kind = 'control';
       subKind = 'pill';
       isPillCandidate = true;
     } else if (
-      isTextNode &&
-      !inInteractiveControl &&
-      !clickable &&
-      text.length > 0 &&
-      !isSubtitleOrBodyResId(resId) &&
-      (((isHeaderNode || isTitleResId(resId)) &&
-        text.length <= 40 &&
-        rect.height >= 20 &&
-        rect.height <= 48) ||
-        (isHeaderNode &&
-          (!resIdName || isTitleResId(resId)) &&
-          text.length <= 120 &&
-          rect.height >= 18 &&
-          rect.height <= 64))
+      isQualifiedAndroidHeading(
+        cls,
+        resId,
+        text,
+        rect,
+        nextHeaderContext,
+        inInteractiveControl,
+        clickable,
+      )
     ) {
       kind = 'heading';
       subKind = 'heading';
@@ -1070,14 +1162,13 @@ function extractAndroidSubtreeAtoms(
     const nextInInteractiveControl =
       inInteractiveControl ||
       kind === 'control' ||
-      isButtonNode ||
-      isFieldNode ||
-      isChipNode ||
-      isSegmentedNode ||
-      (clickable && !isStructuralWrapperClass(cls) && !isCardNode);
+      isAndroidInteractiveContainerNode(cls, rect, clickable, isCardNode);
     const destinations = isNavNode && !isHeaderNode && !inOverlayLayer
       ? bottomNavDestinations(node.children, density, screenW, screenH)
       : undefined;
+    const shouldVerifyInferredHeader =
+      isInferredHeaderBar && !inNavContainer && !isAndroidNavContainer(cls, resId);
+    const inferredHeaderAtomStart = shouldVerifyInferredHeader ? atoms.length : -1;
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) break;
       walk(
@@ -1085,7 +1176,7 @@ function extractAndroidSubtreeAtoms(
         `${path}/${cls}[${i}]`,
         childRegionId,
         nextAncestors,
-        isHeaderNode,
+        nextHeaderContext,
         isNavNode,
         thisIsList,
         i,
@@ -1094,10 +1185,31 @@ function extractAndroidSubtreeAtoms(
         nextInScrollContainer,
       );
     }
+    if (inferredHeaderAtomStart >= 0) {
+      let hasQualifiedHeading = false;
+      for (let i = inferredHeaderAtomStart; i < atoms.length; i++) {
+        if (atoms[i].kind === 'heading') {
+          hasQualifiedHeading = true;
+          break;
+        }
+      }
+      if (!hasQualifiedHeading) {
+        for (let i = inferredHeaderAtomStart; i < atoms.length; i++) {
+          const atom = atoms[i];
+          if (atom.inNavContainer || atom.inCardHeader) {
+            atoms[i] = {
+              ...atom,
+              inCardHeader: false,
+              inNavContainer: undefined,
+            };
+          }
+        }
+      }
+    }
   };
 
   for (let i = 0; i < roots.length; i++) {
-    walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, 0);
+    walk(roots[i], `/${i}`, 'reg-root', [], 'none', false, false, 0);
   }
 
   return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled };
