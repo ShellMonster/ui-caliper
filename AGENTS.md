@@ -1,15 +1,15 @@
 # AGENTS.md
 
-本文件为所有参与 **`ui-caliper`**（UI Caliper · 跨端全局隐形像素导轨几何布局、像素墨迹光学与多图层测量引擎 · TypeScript + Playwright + Vitest）开发的 AI 助手与开发者提供强制工程护栏、四层架构单向依赖铁律、算法与性能不变量以及修改后必跑验证命令。产品介绍与使用说明见 `README.md`。
+本文件为所有参与 **`ui-caliper`**（UI Caliper · 跨端全局隐形像素导轨几何布局、像素墨迹光学与多图层测量引擎 · TypeScript + Playwright + Vitest）开发的 AI 助手与开发者提供强制工程护栏、架构单向依赖铁律、算法与性能不变量以及修改后必跑验证命令。产品介绍与使用说明见 `README.md`。
 
 ## 1. 项目定位与强制工程红线
 
 - **跨端运行态几何 + 像素光学 + 多图层测量，框架无关**：
   - 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 Android + 原生 iOS**，通过真实屏幕逻辑坐标（Web `px` / iOS `pt` / Android `dp`）与高清截图局部像素墨迹，统一检测 41 条布局、区块间距、光学对比度、碰撞溢出、排版媒体、移动端规范与多图层规则，并支持 `--lang zh|en` 双语诊断与报告。
   - **严禁耦合业务项目假设**：`src/adapters/web/dom-extractor.ts` 中禁止写死业务项目的 Tailwind 类名或私有 `data-*` 属性作为唯一识别路径；任何卡片、标题栏、分段控件、胶囊、下拉项与表单控件识别都必须具备跨框架通用启发式（AntD / MUI / Element / Radix / shadcn / 原生 HTML / ARIA role），并支持通过 options 扩展自定义选择器。
-- **四层架构单向依赖铁律（`core / adapters / report / interfaces`）**：
+- **架构单向依赖铁律（`core / runtime / adapters / report / interfaces`）**：
   - **`src/core/` 必须保持 100% 平台无关与零反向依赖**：`src/core/` 下所有文件**只允许导入 `node:*` 与 `./*`**，严禁任何 `../adapters`、`../report`、`../interfaces` 导入！
-  - Web / Android / iOS 适配器统一将采集结果归一为 `CaptureSnapshot`，调用 `src/core/` 完成分析与离线红线渲染；报告生成与落盘归属 `src/report/`；CLI / MCP 归属 `src/interfaces/`。
+  - Web / Android / iOS 适配器统一将采集结果归一为 `CaptureSnapshot`，共享 `src/core/` 分析与离线红线渲染；`src/runtime/node-pipeline.ts` 负责 Node 快照编排与图像落盘，内核禁止反向导入运行时；报告生成与落盘归属 `src/report/`；CLI / MCP 归属 `src/interfaces/`。
 - **零兼容包袱**：修改类型定义、CLI 参数、目录结构、报告结构或数学接口时一步到位，禁止保留废弃旧别名或双轨转发壳。
 - **Playwright 浏览器函数严格自包含**：
   - 任何传入 `page.evaluate(fn, arg)` 的浏览器执行函数（如 `extractVisualAtomsInBrowser`、`renderRailCanvasOverlayInBrowser`、`clearRailCanvasOverlayInBrowser`、`isolateWatermarkOverlaysInBrowser`、`restoreWatermarkOverlaysInBrowser` 以及 `browser.ts` 中所有辅助探针函数）**严禁引用函数外部的模块导入变量或闭包 helper**，且只接收单个可序列化参数对象，避免序列化后在浏览器报 `ReferenceError`。
@@ -32,7 +32,7 @@
   - 垂直居中采用 **x-height 密集核心带 + 墨迹质心（`inkCentroidOffsetY`）** 双重确认，配合拉丁下伸字母（`g, j, p, q, y`）容差与 DOM 图标先验（`hasLeadingIcon`/`hasTrailingIcon`）防误报；被视口边裁断的半截控件、旋转元素（`orientedQuad`）与无可见盒壁的透明幽灵按钮（`hasDistinctSurface === false`）跳过壁面光学检查（幽灵按钮仍保留对比度与图文对齐）；像素侧 `content-clipped-or-overflow` 与水平不对称互斥防重报。
 - **多图层隔离与安全自动展开护栏（`src/core/layer-rules.ts`, `src/adapters/web/browser.ts`, `src/adapters/android/index.ts`, `src/adapters/ios/index.ts`）**：
   - Web 多图层模式下 `base` 层与所有父浮层必须启用 `excludeOverlays: true`（剪枝 `el !== rootScope` 的子孙可见 `dialog`/`alertdialog`/`drawer`/`listbox`/`menu`），确保内外层严格 disjoint、无跨层重叠误报；`includeOverlayOptions` 下记录 `option`/`menuitem` 后跳过其后代内嵌交互控件防重复提取。
-  - Web 自动触发器发现仅允许明确只读语义（`combobox`、`listbox`、`menu`、未选中 `tab`、指向菜单/列表框的 `aria-controls`），**禁止自动点击泛化 `[aria-haspopup="true"]` 与危险动作词按钮**；每层结束后必须按 `Escape → toggle → 安全空白点击 → 基线重载` 分级恢复并验证状态。
+  - Web 自动触发器发现仅允许明确只读语义（`combobox`、`listbox`、`menu`、未选中 `tab`、指向菜单/列表框的 `aria-controls`），**禁止自动点击泛化 `[aria-haspopup="true"]` 与危险动作词按钮**；每层结束后必须验证恢复状态，浮层按 `Escape 或指定关闭键 → 原触发器切换 → 基线重载` 分级恢复，Tab 优先恢复原选项，禁止按坐标点击空白处。
   - Android / iOS 原生浮层拆分必须递归收集嵌套浮层并过滤同框结构壳（`PopupDecorView > DropDownListView` / 同尺寸嵌套 `XCUIElementTypePopover`），确保每层 `atoms` 严格隔离；`popover-anchor-misalign` 与 `popover-anchor-gap` 仅作用于贴靠型浮层（`dropdown`/`menu`/`popover`），`popover-viewport-overflow` 作用于全部浮层。
 
 ## 3. 性能、虚拟列表与低 CPU/内存硬边界
@@ -78,7 +78,8 @@ src/
 │   ├── crops.ts                  # 问题区域局部裁剪规划器（联合包围盒留白 + 视口钳制 + 高重叠合并 + 上限保护）
 │   ├── png-codec.ts              # 零第三方依赖 PNG 编解码与像素裁剪器（node:zlib + CRC32 + tRNS + OOM/zip-bomb 防护）
 │   ├── offscreen-redline.ts      # 平台无关 Node 端离线红线合成器（蓝/红框、虚线导轨、间距/内边距/光学标尺、重叠红区、安全区线与局部裁剪）
-│   └── pipeline.ts               # 统一平台无关核心分析流水线（analyzeAtomsAndOptical / analyzeCaptureSnapshot）
+│   └── pipeline.ts               # 统一平台无关核心分析流水线（analyzeAtomsAndOptical）
+├── runtime/node-pipeline.ts       # Node 快照编排与红线图、裁剪图落盘（analyzeCaptureSnapshot）
 ├── adapters/                     # 平台采集适配层（统一产出 CaptureSnapshot 调用 core）
 │   ├── web/
 │   │   ├── dom-extractor.ts      # Web 浏览器运行态只读提取器（WeakMap 缓存 + TreeWalker 剪枝 + 3 层单/多输入壳攀爬 + 粘性列窗扣除 + 旋转 quad + 2D 遮挡探针 + 虚拟列表采样）

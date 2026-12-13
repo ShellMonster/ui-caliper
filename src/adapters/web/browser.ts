@@ -677,14 +677,15 @@ interface LayerPixelIsolationPlan {
  * screenshot capture. It uses structural selectors in a temporary stylesheet so existing DOM
  * attributes and inline styles remain untouched.
  */
-function isolateOtherOverlaySurfacesInBrowser(args: {
+async function isolateOtherOverlaySurfacesInBrowser(args: {
   readonly shieldId: string;
   readonly knownSurfaceSelectors: readonly string[];
   readonly currentSurfaceSelector?: string;
-}): { readonly isolatedCount: number } {
+}): Promise<'none' | 'isolated' | 'backdrop' | 'layer-isolation-failed'> {
   const currentSurface = args.currentSurfaceSelector
     ? document.querySelector<HTMLElement>(args.currentSurfaceSelector)
     : null;
+  if (args.currentSurfaceSelector && !currentSurface) return 'layer-isolation-failed';
   const SKIP_TAGS = new Set(['HTML', 'HEAD', 'BODY']);
 
   const buildStructuralPath = (el: Element): string => {
@@ -722,11 +723,13 @@ function isolateOtherOverlaySurfacesInBrowser(args: {
       if (currentSurface && (element === currentSurface || element.contains(currentSurface))) {
         continue;
       }
+      // Hiding a shell cannot remove a sibling, ancestor or native ::backdrop.
+      if (element.getAttribute('data-lrp-overlay-shell') === 'backdrop') return 'backdrop';
       targets.add(element);
     }
   }
 
-  if (targets.size === 0) return { isolatedCount: 0 };
+  if (targets.size === 0) return 'none';
 
   const selectors = Array.from(targets, buildStructuralPath).filter(Boolean);
   const win = window as unknown as {
@@ -740,6 +743,7 @@ function isolateOtherOverlaySurfacesInBrowser(args: {
     styleEl.setAttribute('data-lrp-layer-pixel-shield', args.shieldId);
     styleEl.textContent = `${selectors.join(',\n')} {
   visibility: hidden !important;
+  opacity: 0 !important;
   pointer-events: none !important;
 }`;
     (document.head ?? document.documentElement).appendChild(styleEl);
@@ -754,7 +758,14 @@ function isolateOtherOverlaySurfacesInBrowser(args: {
     throw err;
   }
 
-  return { isolatedCount: targets.size };
+  // CSP can reject a connected style without throwing. Opacity also covers descendants
+  // that explicitly override inherited visibility.
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  for (const target of targets) {
+    const style = getComputedStyle(target);
+    if (style.visibility !== 'hidden' || style.opacity !== '0') return 'layer-isolation-failed';
+  }
+  return 'isolated';
 }
 
 /**
@@ -813,7 +824,12 @@ async function captureDecodedForOpticalIfNeeded(
   checkPillOptical: boolean,
   isolateWatermarks = true,
   layerPixelIsolation?: LayerPixelIsolationPlan,
-): Promise<{ decodedScreenshot?: PixelImage; scaleFactor: number; watermarksIsolated: number }> {
+): Promise<{
+  decodedScreenshot?: PixelImage;
+  scaleFactor: number;
+  watermarksIsolated: number;
+  opticalSkipReason?: PageScanResult['opticalSkipReason'];
+}> {
   if (!checkPillOptical) return { scaleFactor: 1, watermarksIsolated: 0 };
   const hasCandidates = atoms.some(
     (a) =>
@@ -831,17 +847,17 @@ async function captureDecodedForOpticalIfNeeded(
   const layerShieldId = `lrp-layer-pixel-${++nextLayerPixelShieldSeq}-${Date.now()}`;
   let watermarksIsolated = 0;
   let attemptedIsolation = false;
-  let layerPixelIsolationApplied = false;
+  let layerShieldNeedsCleanup = false;
   try {
     if (layerPixelIsolation && layerPixelIsolation.knownSurfaceSelectors.length > 0) {
-      const res = await page.evaluate(isolateOtherOverlaySurfacesInBrowser, {
+      const outcome = await page.evaluate(isolateOtherOverlaySurfacesInBrowser, {
         shieldId: layerShieldId,
         knownSurfaceSelectors: layerPixelIsolation.knownSurfaceSelectors,
         currentSurfaceSelector: layerPixelIsolation.currentSurfaceSelector,
-      });
-      layerPixelIsolationApplied = res.isolatedCount > 0;
-      if (layerPixelIsolationApplied) {
-        await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+      }).catch(() => 'layer-isolation-failed' as const);
+      layerShieldNeedsCleanup = outcome !== 'none' && outcome !== 'backdrop';
+      if (outcome === 'backdrop' || outcome === 'layer-isolation-failed') {
+        return { scaleFactor: 1, watermarksIsolated: 0, opticalSkipReason: outcome };
       }
     }
     if (isolateWatermarks) {
@@ -865,7 +881,7 @@ async function captureDecodedForOpticalIfNeeded(
         await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
       }
     }
-    if (layerPixelIsolationApplied) {
+    if (layerShieldNeedsCleanup) {
       await restoreLayerPixelShieldBestEffort(page, layerShieldId);
       await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
     }
@@ -999,7 +1015,6 @@ interface DiscoveredInitialOverlay {
   readonly zIndex?: number;
   readonly kind: LayerKind;
   readonly label: string;
-  readonly hasBackdropScrim?: boolean;
 }
 
 interface DiscoveredLayerTrigger {
@@ -1288,26 +1303,30 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       !el.querySelector('a[href], [aria-current], [role="link"]'),
     );
   };
-  const hasVisibleFullViewportBackdrop = (el: HTMLElement): boolean => {
-    const isTranslucentBg = (bg: string): boolean => {
-      if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return false;
-      return true;
-    };
-    let p = el.parentElement;
-    let depth = 0;
-    while (p && p !== document.body && p !== document.documentElement && depth < 3) {
-      depth++;
-      const ps = window.getComputedStyle(p);
-      const pr = p.getBoundingClientRect();
-      if (
-        (ps.position === 'fixed' || ps.position === 'absolute') &&
-        pr.width >= vw * 0.85 &&
-        pr.height >= vh * 0.85 &&
-        isTranslucentBg(ps.backgroundColor)
-      ) {
-        return true;
+  const isBackdrop = (node: Element): boolean => {
+    const style = getComputedStyle(node);
+    if ((style.position !== 'fixed' && style.position !== 'absolute') ||
+        style.visibility !== 'visible' || style.opacity === '0' ||
+        isTransparentBg(style.backgroundColor)) return false;
+    const r = node.getBoundingClientRect();
+    return Math.min(r.right, vw) - Math.max(r.left, 0) >= vw * 0.85 &&
+      Math.min(r.bottom, vh) - Math.max(r.top, 0) >= vh * 0.85;
+  };
+  const siblingRisk = new WeakMap<Element, boolean>();
+  const hasBackdrop = (surface: HTMLElement, checkSiblings: boolean): boolean => {
+    let parent = surface.parentElement;
+    for (let depth = 0; parent && depth < 3; depth++, parent = parent.parentElement) {
+      if (checkSiblings) {
+        // Portal hosts may contain a separate scrim. Bound work per host and fail
+        // closed if the host is too large to verify.
+        if (!siblingRisk.has(parent)) {
+          siblingRisk.set(parent, parent.childElementCount > 256 ||
+            Array.from(parent.children).some(child => !child.matches(OVERLAY_SEL) && isBackdrop(child)));
+        }
+        if (siblingRisk.get(parent)) return true;
       }
-      p = p.parentElement;
+      if (parent === document.body || parent === document.documentElement) break;
+      if (isBackdrop(parent)) return true;
     }
     return false;
   };
@@ -1339,7 +1358,10 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     seenSurfaceEls.add(resolvedSurf.surfaceEl);
     // Mark every resolved initial overlay shell (even non-role outer wrappers) so base-layer and
     // parent-layer extraction with `excludeOverlays: true` strictly prunes it for disjoint layers.
-    resolvedSurf.surfaceEl.setAttribute('data-lrp-overlay-shell', '1');
+    // Keep risk on every shell, including those beyond the analysis budget.
+    const backdrop = el.matches(':modal') || el.getAttribute('aria-modal') === 'true' ||
+      hasBackdrop(resolvedSurf.surfaceEl, kind === 'dialog' || kind === 'drawer' || kind === 'sheet');
+    resolvedSurf.surfaceEl.setAttribute('data-lrp-overlay-shell', backdrop ? 'backdrop' : '1');
     if (out.length >= args.maxOverlays) continue;
     const idx = markerIdx++;
     resolvedSurf.surfaceEl.setAttribute('data-lrp-initial-overlay-idx', String(idx));
@@ -1361,17 +1383,12 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       : Number.isFinite(parentZ)
         ? parentZ
         : undefined;
-    const hasBackdropScrim =
-      (el.tagName === 'DIALOG' ? el.matches(':modal') : kind === 'dialog') ||
-      el.getAttribute('aria-modal') === 'true' ||
-      hasVisibleFullViewportBackdrop(resolvedSurf.surfaceEl);
     out.push({
       selector: `[data-lrp-initial-overlay-idx="${idx}"]`,
       surfaceRect: resolvedSurf.rect,
       zIndex: effectiveZ,
       kind,
       label,
-      hasBackdropScrim: hasBackdropScrim || undefined,
     });
   }
   return out;
@@ -2861,7 +2878,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 ]
               : [],
           );
-          const baseOccludedByBackdrop = initialOverlays.some((ov) => ov.hasBackdropScrim);
 
           // In multi-layer mode, strictly exclude initially visible overlays from the base layer
           // so underlying main page elements are preserved and overlays are analyzed in isolated layers.
@@ -2872,13 +2888,12 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               : options.extractOptions?.excludeOverlays,
           });
           const checkPillOptical = options.checkPillOptical ?? true;
-          const runBaseOptical = checkPillOptical && !baseOccludedByBackdrop;
-          const { decodedScreenshot, scaleFactor, watermarksIsolated } =
+          const { decodedScreenshot, scaleFactor, watermarksIsolated, opticalSkipReason } =
             await captureDecodedForOpticalIfNeeded(
               page,
               extracted.atoms,
               extracted.viewport.width,
-              runBaseOptical,
+              checkPillOptical,
               isolateWatermarks,
               multiLayerEnabled
                 ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) }
@@ -2900,7 +2915,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             stats: { ...extracted.stats, watermarksIsolated },
             decodedScreenshot,
             analyzerOptions: options.analyzerOptions,
-            checkPillOptical: runBaseOptical,
+            checkPillOptical,
             pillOpticalOptions: options.pillOpticalOptions,
           });
 
@@ -2952,6 +2967,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             layer: baseLayer,
             viewport: vp,
             analysis,
+            opticalSkipReason,
             screenshotPath,
             crops,
             scannedAt: new Date().toISOString(),
@@ -3002,6 +3018,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 decodedScreenshot: layerDecoded,
                 scaleFactor: layerScale,
                 watermarksIsolated: layerWmIsolated,
+                opticalSkipReason: layerSkipReason,
               } = await captureDecodedForOpticalIfNeeded(
                 page,
                 layerExtract.atoms,
@@ -3077,6 +3094,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 layer: layerMeta,
                 viewport: vp,
                 analysis: layerAnalysis,
+                opticalSkipReason: layerSkipReason,
                 screenshotPath: layerShotPath,
                 crops: layerCrops,
                 scannedAt: new Date().toISOString(),

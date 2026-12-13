@@ -214,6 +214,9 @@ export function buildHtmlReport(
           <span>Extract: ${p.extractTimeMs ?? 0}ms / Analyze: ${p.analysisTimeMs}ms</span>
         </div>
         ${errorBanner}
+        ${res.opticalSkipReason ? `<div class="sub">${en
+          ? 'Optical checks skipped because another layer may affect the screenshot.'
+          : '其他图层可能影响截图，已跳过光学检测。'}</div>` : ''}
         ${cropsHtml}
         ${findingsHtml}
         ${imgHtml}

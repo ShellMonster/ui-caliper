@@ -680,6 +680,8 @@ export interface PageScanResult {
   readonly layer?: LayerMeta;
   readonly viewport: ViewportPreset;
   readonly analysis: RailGridAnalysis;
+  /** Geometry is available, but other layers could affect the measured pixels. */
+  readonly opticalSkipReason?: 'backdrop' | 'layer-isolation-failed';
   readonly screenshotPath?: string;
   readonly crops?: readonly FindingCropArtifact[];
   readonly error?: string;

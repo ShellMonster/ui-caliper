@@ -146,7 +146,7 @@ Evaluated across **200 multi-viewport blind benchmark cases**, **12 targeted rea
 
 ## Architecture Overview
 
-UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/core/` is a 100% platform-agnostic pure computation kernel (zero `../` reverse imports, zero native C++ addon dependencies). Every platform adapter normalizes its runtime capture into a shared `CaptureSnapshot` consumed by the core engine.
+Dependencies flow in one direction. Platforms share the analysis in `src/core/`, which has no parent imports and uses `node:zlib` for PNGs. The Node entry point `analyzeCaptureSnapshot` in `src/runtime/node-pipeline.ts` orchestrates snapshot analysis and writes redlines and crops.
 
 ```text
                       ┌─────────────────────────────────────────┐
@@ -165,6 +165,7 @@ UI Caliper enforces a strict **four-layer unidirectional architecture**: `src/co
 │  mobile.ts: Android/iOS orchestrator    │
 └────────────────────┬────────────────────┘
                      │ Normalized CaptureSnapshot (atoms + rawScreenshotPng + layer)
+                     │ runtime/node-pipeline.ts (Node snapshot analysis and image output)
                      ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │               core/ (100% Platform-Agnostic Kernel · Zero ../ Imports)            │
@@ -247,6 +248,8 @@ Uses analytical rounded-box Euclidean SDF (`sdRoundedBox`), per-row contour clip
 
 ### 5. Multi-Layer Popover & Overlay Rules (3 Rules · `src/core/layer-rules.ts`)
 
+Web exploration verifies the original control state and reloads the baseline if needed. It never clicks blank areas by coordinates. If a backdrop or style policy prevents reliable isolation, geometry is retained and `opticalSkipReason` explains why optical checks were skipped.
+
 With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the base page and every overlay layer are analyzed in strict isolation while also checking cross-layer geometry between each overlay and its trigger:
 
 | Rule ID | Platforms | What It Detects |
@@ -259,7 +262,7 @@ With `--explore-layers` (Web) or native overlay splitting (Android/iOS), the bas
 
 ## TypeScript SDK
 
-Use the high-level scanners directly, or feed your own `CaptureSnapshot` into the browser-free `src/core/` engine for custom platforms:
+Use the scanners directly or pass a custom `CaptureSnapshot` to the Node runtime without launching a browser.
 
 ```ts
 import {
@@ -279,12 +282,14 @@ const webReport = await scanUrls({
   outDir: './reports/web',
 });
 
-// 2. Feed any custom platform's CaptureSnapshot directly into the core pipeline
+// 2. Analyze a custom platform snapshot in Node
 const customResult = await analyzeCaptureSnapshot(snapshot, {
   outDir: './reports/custom',
   checkPillOptical: true,
 });
 ```
+
+Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` eligible candidates in input order. Both `analyzeAtomsAndOptical` and `analyzeCaptureSnapshot` put atoms in canonical order first.
 
 In `scanUrls`, elements matching `extractOptions.cardSelectors` must still pass the visibility and geometry checks for cards.
 

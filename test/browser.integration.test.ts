@@ -524,6 +524,41 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
   beforeAll(async () => {
     tempOutDir = await mkdtemp(resolve(tmpdir(), 'lrp-test-'));
     server = createServer((req, res) => {
+      if (req.url === '/optics.css') {
+        res.writeHead(200, { 'content-type': 'text/css' });
+        res.end(`
+          body {margin:0}
+          button {font:16px Arial;width:140px;height:40px;border:0;background:white;color:#999}
+          [role] {position:fixed;left:80px;top:120px;width:340px;height:120px;background:white;z-index:1}
+          #front {left:160px;top:110px;background:red;z-index:3}
+          #blue {background:#0052cc;color:white}
+          .scrim {position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:2}
+        `);
+        return;
+      }
+      if (req.url?.startsWith('/optics/')) {
+        const mode = req.url.slice('/optics/'.length);
+        if (mode === 'csp') res.setHeader('Content-Security-Policy', "style-src 'self'");
+        const dialogs = mode === 'csp' || mode === 'ordinary';
+        const front = '<div id="front" role="dialog"><button id="details">Details</button></div>';
+        res.end(`<!doctype html><link rel="stylesheet" href="/optics.css">
+          <button id="page">Account</button>
+          <div role="${dialogs ? 'dialog' : 'menu'}"><button id="blue">Continue</button><button id="weak">Review</button></div>
+          ${mode === 'parent' ? '<div class="scrim">' + front + '</div>' :
+            (mode === 'sibling' ? '<div class="scrim"></div>' : '') + front}
+          <script>
+            new MutationObserver(records => {
+              for (const record of records) for (const node of record.removedNodes) {
+                if (node.matches?.('[data-lrp-layer-pixel-shield]')) {
+                  console.log('restored:' + getComputedStyle(document.querySelector('#front')).opacity +
+                    ':' + document.querySelectorAll('[data-lrp-layer-pixel-shield]').length +
+                    ':' + Object.keys(window.__lrpLayerPixelShields).length);
+                }
+              }
+            }).observe(document.head, {childList:true});
+          </script>`);
+        return;
+      }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       if (req.url === '/extended') {
         res.end(EXTENDED_RULES_HTML);
@@ -736,6 +771,43 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       ),
     ).toBe(true);
   }, 30_000);
+
+  it.each([
+    ['csp', 1], ['csp', 2], ['ordinary', 1], ['ordinary', 2],
+    ['parent', 1], ['parent', 2], ['sibling', 1], ['sibling', 2], ['clear', 1],
+  ] as const)('checks actual pixel isolation for %s with a budget of %i', async (mode, limit) => {
+    const restored: string[] = [];
+    const { results } = await scanUrls({
+      urls: [`${baseUrl}optics/${mode}`],
+      viewports: [VIEWPORT_PRESETS['13inch']],
+      captureScreenshots: 'never',
+      exploreLayers: true,
+      maxLayersPerPage: limit,
+      isolateWatermarks: false,
+      beforeScan: async page => {
+        page.on('console', msg => {
+          if (msg.text().startsWith('restored:')) restored.push(msg.text());
+        });
+      },
+    });
+    const dialogs = mode === 'csp' || mode === 'ordinary';
+    const scrim = mode === 'parent' || mode === 'sibling';
+    const skip = mode === 'csp' ? 'layer-isolation-failed' : scrim ? 'backdrop' : undefined;
+    expect(results.map(r => r.error)).toEqual(Array(limit + 1).fill(undefined));
+    expect(results.map(r => r.layer?.kind)).toEqual(
+      ['base', dialogs ? 'dialog' : 'menu', 'dialog'].slice(0, limit + 1));
+    expect(results.map(r => r.opticalSkipReason)).toEqual(
+      [skip, skip, mode === 'csp' ? skip : undefined].slice(0, limit + 1));
+    expect(results[1].analysis.decisions.map(d => d.selector)).toContain('#blue');
+    expect(results[1].analysis.findings.filter(f => f.subject.selector === '#blue' && f.opticalMetrics)).toEqual([]);
+    const contrast = results.flatMap(r => r.analysis.findings
+      .filter(f => f.rule === 'low-contrast-text').map(f => f.subject.selector));
+    expect(contrast).toEqual([
+      ...(!skip ? ['#page', '#weak'] : []),
+      ...(limit === 2 && mode !== 'csp' ? ['#details'] : []),
+    ]);
+    expect(restored).toEqual(Array(scrim ? limit - 1 : limit + 1).fill('restored:1:0:0'));
+  });
 
   it('falls back to precise layer pixel cleanup when primary restoration fails', async () => {
     let restoreCalls = 0;

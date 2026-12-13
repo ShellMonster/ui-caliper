@@ -146,7 +146,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 ## 架构总览
 
-采用严格的**四层单向依赖架构**：`src/core/` 为 100% 平台无关纯计算内核（零 `../` 跨层反向依赖、零原生 C++ 编译依赖），各平台适配器统一产出 `CaptureSnapshot` 交给内核计算。
+依赖保持单向。各平台共享 `src/core/` 的计算逻辑，内核不跨层导入，PNG 编解码使用 `node:zlib`。Node 运行时入口 `src/runtime/node-pipeline.ts` 提供 `analyzeCaptureSnapshot`，负责快照分析编排与红线图、裁剪图落盘。
 
 ```text
                       ┌─────────────────────────────────────────┐
@@ -165,6 +165,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 │  mobile.ts: Android/iOS 统一编排         │
 └────────────────────┬────────────────────┘
                      │ 统一归一为 CaptureSnapshot（atoms + rawScreenshotPng + layer）
+                     │ runtime/node-pipeline.ts（Node 快照分析与图像落盘）
                      ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │                 core/ (100% 平台无关纯计算内核 · 零 ../ 跨层导入)                     │
@@ -247,6 +248,8 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 ### 5. 多图层 / 下拉选择器与浮层跨层规则（3 条 · `src/core/layer-rules.ts`）
 
+Web 自动巡检恢复页面时会验证原控件状态，必要时重载基线页面，绝不按坐标点击空白处。若遮罩或页面样式限制使图层无法可靠隔离，保留几何结果，并在 `opticalSkipReason` 中记录跳过光学检测的原因。
+
 开启 `--explore-layers`（Web）或原生浮层拆分（Android/iOS）后，主页面与每一层浮层严格隔离分析，同时额外校验浮层与触发器的跨层关系：
 
 | 规则 ID | 适用端 | 检测内容 |
@@ -259,7 +262,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 ## TypeScript SDK 编程式调用
 
-你可以直接调用高阶扫描器，也可以零浏览器依赖地直接调用 `src/core/` 纯内核引擎接入自定义平台：
+可直接调用高阶扫描器，或在 Node 中传入自定义平台的 `CaptureSnapshot`，无需启动浏览器。
 
 ```ts
 import {
@@ -279,12 +282,14 @@ const webReport = await scanUrls({
   outDir: './reports/web',
 });
 
-// 2. 任意自定义平台直接构造 CaptureSnapshot 走共享内核分析
+// 2. 在 Node 中分析自定义平台快照
 const customResult = await analyzeCaptureSnapshot(snapshot, {
   outDir: './reports/custom',
   checkPillOptical: true,
 });
 ```
+
+直接调用 `analyzePillOpticalAlignment` 时，按输入顺序取前 `maxPillsChecked` 个合格候选。统一入口 `analyzeAtomsAndOptical` 和 `analyzeCaptureSnapshot` 会先对原子规范排序。
 
 在 `scanUrls` 中，匹配 `extractOptions.cardSelectors` 的元素仍须通过卡片的可见性和几何条件检查。
 
