@@ -18,12 +18,15 @@ export interface NativeLayerOcclusionNode {
    * Structural stacking role within the captured frame:
    * - `'base'`: main application window (`layer-0`)
    * - `'embedded'`: overlay subtree nested inside its parent layer's window
-   * - `'window'`: separate top-level overlay window above the main application window
+   * - `'window'`: explicit overlay window (or explicit overlay inside a secondary window)
+   *   proven to paint above the main application window
+   * - `'peer-window'`: plain secondary top-level window without explicit overlay semantics
+   *   (no proven z-order above `base`)
    */
-  readonly role: 'base' | 'embedded' | 'window';
+  readonly role: 'base' | 'embedded' | 'window' | 'peer-window';
   /** Overlay painted surface bounds in viewport logical coordinates (`dp` / `pt`), when known. */
   readonly surfaceRect?: BoxRect;
-  /** Extracted atoms for this layer, used only as a fallback when `surfaceRect` is absent. */
+  /** Extracted atoms for this layer, used individually when `surfaceRect` is absent. */
   readonly atoms: readonly VisualAtom[];
 }
 
@@ -159,13 +162,21 @@ export function computeSharedFrameOpticalOcclusions(
     return nodes.map(() => undefined);
   }
 
-  const effectiveRects: Array<BoxRect | undefined> = nodes.map((node, idx) => {
-    if (idx === 0 || node.role === 'base') return undefined;
-    const raw = node.surfaceRect ?? computeAtomsUnionRect(node.atoms);
-    return raw ? clampRectToViewport(raw, viewport) : undefined;
+  const effectiveRects: ReadonlyArray<readonly BoxRect[]> = nodes.map((node, idx) => {
+    if (idx === 0 || node.role === 'base') return [];
+    if (node.surfaceRect) {
+      const clamped = clampRectToViewport(node.surfaceRect, viewport);
+      return clamped ? [clamped] : [];
+    }
+    const atomRects: BoxRect[] = [];
+    for (const atom of node.atoms) {
+      const clamped = clampRectToViewport(atom.rect, viewport);
+      if (clamped) atomRects.push(clamped);
+    }
+    return pruneSubsumedRects(atomRects) ?? [];
   });
 
-  const rootRoleOf = (idx: number): 'base' | 'embedded' | 'window' => {
+  const rootRoleOf = (idx: number): NativeLayerOcclusionNode['role'] => {
     let cur = idx;
     for (let steps = 0; steps < nodes.length; steps++) {
       const parent = nodes[cur].parentLayerIndex;
@@ -175,6 +186,16 @@ export function computeSharedFrameOpticalOcclusions(
       cur = parent;
     }
     return nodes[cur].role;
+  };
+
+  const hasWindowRoleOnChain = (idx: number): boolean => {
+    let cur: number | null = idx;
+    for (let steps = 0; steps < nodes.length && cur !== null; steps++) {
+      if (cur < 0 || cur >= nodes.length) return false;
+      if (nodes[cur].role === 'window') return true;
+      cur = nodes[cur].parentLayerIndex;
+    }
+    return false;
   };
 
   const isAncestor = (ancestorIdx: number, descendantIdx: number): boolean => {
@@ -188,20 +209,21 @@ export function computeSharedFrameOpticalOcclusions(
   };
 
   const rootRoles = nodes.map((_, idx) => rootRoleOf(idx));
+  const hasWindowRole = nodes.map((_, idx) => hasWindowRoleOnChain(idx));
 
   return nodes.map((_, targetIdx) => {
     const occluders: BoxRect[] = [];
     for (let candidateIdx = 1; candidateIdx < nodes.length; candidateIdx++) {
       if (candidateIdx === targetIdx) continue;
-      const rect = effectiveRects[candidateIdx];
-      if (!rect) continue;
+      const rects = effectiveRects[candidateIdx];
+      if (rects.length === 0) continue;
 
       const provenAbove =
         isAncestor(targetIdx, candidateIdx) ||
-        (rootRoles[targetIdx] === 'base' && rootRoles[candidateIdx] === 'window');
+        (rootRoles[targetIdx] === 'base' && hasWindowRole[candidateIdx]);
 
       if (provenAbove) {
-        occluders.push(rect);
+        occluders.push(...rects);
       }
     }
     return pruneSubsumedRects(occluders);

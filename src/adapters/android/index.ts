@@ -10,6 +10,7 @@ import type {
   LayerMeta,
   VisualAtom,
 } from '../../core/types.js';
+import '../native-layer-occlusions.js';
 import {
   computeSharedFrameOpticalOcclusions,
   type NativeLayerOcclusionNode,
@@ -895,7 +896,7 @@ function parseAndroidLayersWithRelations(
     readonly label: string;
     readonly surfaceRect?: BoxRect;
     readonly parentOverlay: AndroidXmlNode | null;
-    readonly role: 'embedded' | 'window';
+    readonly role: 'embedded' | 'window' | 'peer-window';
   }
 
   const baseRoots: AndroidXmlNode[] = [];
@@ -923,12 +924,20 @@ function parseAndroidLayersWithRelations(
     );
   };
 
-  const collectEmbeddedOverlays = (node: AndroidXmlNode, enclosingOverlay: AndroidXmlNode | null) => {
+  const collectEmbeddedOverlays = (
+    node: AndroidXmlNode,
+    enclosingOverlay: AndroidXmlNode | null,
+    inSecondaryWindow = false,
+    enclosingHasWindowRole = false,
+  ) => {
     if (node.attrs['visible-to-user'] === 'false' || isSystemNoiseNode(node.attrs)) return;
     let currentEnclosing = enclosingOverlay;
+    let currentHasWindowRole = enclosingHasWindowRole;
     const detected = detectAndroidOverlayKind(node);
     if (detected && !overlayNodeSet.has(node) && !isStructuralPopupBody(enclosingOverlay, node)) {
       const b = parseBounds(node.attrs.bounds);
+      const role: 'embedded' | 'window' =
+        inSecondaryWindow && !enclosingHasWindowRole ? 'window' : 'embedded';
       overlayNodeSet.add(node);
       overlays.push({
         node,
@@ -936,14 +945,15 @@ function parseAndroidLayersWithRelations(
         label: detected.label,
         surfaceRect: b ? toDpBoxRect(b, density) : undefined,
         parentOverlay: enclosingOverlay,
-        role: 'embedded',
+        role,
       });
       currentEnclosing = node;
+      if (role === 'window') currentHasWindowRole = true;
     }
     // Always recurse so nested overlays (e.g. Dialog > PopupWindow, Sheet > Dropdown, Popup > Submenu)
     // are split into their own isolated layers too!
     for (const child of node.children) {
-      collectEmbeddedOverlays(child, currentEnclosing);
+      collectEmbeddedOverlays(child, currentEnclosing, inSecondaryWindow, currentHasWindowRole);
     }
   };
 
@@ -955,7 +965,9 @@ function parseAndroidLayersWithRelations(
     for (const r of roots) {
       if (r === mainRoot) continue;
       const b = parseBounds(r.attrs.bounds);
-      const info = inferWindowOverlayKind(r);
+      const directOverlay = detectAndroidOverlayKind(r);
+      const info = directOverlay ?? inferWindowOverlayKind(r);
+      const rootRole: 'window' | 'peer-window' = directOverlay ? 'window' : 'peer-window';
       overlayNodeSet.add(r);
       overlays.push({
         node: r,
@@ -963,10 +975,10 @@ function parseAndroidLayersWithRelations(
         label: info.label,
         surfaceRect: b ? toDpBoxRect(b, density) : undefined,
         parentOverlay: null,
-        role: 'window',
+        role: rootRole,
       });
       for (const child of r.children) {
-        collectEmbeddedOverlays(child, r);
+        collectEmbeddedOverlays(child, r, true, directOverlay !== null);
       }
     }
   }
@@ -1055,10 +1067,10 @@ function parseAndroidLayersWithRelations(
     });
     occlusionNodes.push({
       parentLayerIndex:
-        ov.role === 'window'
-          ? null
-          : ov.parentOverlay
-            ? (overlayNodeToLayerIndex.get(ov.parentOverlay) ?? 0)
+        ov.parentOverlay !== null
+          ? (overlayNodeToLayerIndex.get(ov.parentOverlay) ?? 0)
+          : ov.role === 'window' || ov.role === 'peer-window'
+            ? null
             : 0,
       role: ov.role,
       surfaceRect: ov.surfaceRect,

@@ -15,7 +15,7 @@ Offline reproduction in `test/native-layer-evidence.test.ts`:
 
 This adapter increment populates `CaptureSnapshot.opticalOcclusions?: readonly BoxRect[]` in viewport logical coordinates (`dp` for Android, `pt` for iOS) while leaving `src/core/` untouched:
 
-- `src/adapters/native-layer-occlusions.ts` augments `CaptureSnapshot` via TypeScript `declare module '../core/types.js'` without adding parallel public types or `any` casts.
+- `src/adapters/native-layer-occlusions.ts` augments `CaptureSnapshot` via TypeScript `declare module '../core/types.js'` without adding parallel public types or `any` casts, and the mobile/Android/iOS adapter entrypoints keep a side-effect import so `dist/index.d.ts` exposes `CaptureSnapshot['opticalOcclusions']` to external SDK consumers.
 - When the parallel core PR adds the identical `readonly opticalOcclusions?: readonly BoxRect[]` property to `CaptureSnapshot` in `src/core/types.ts`, TypeScript interface merging accepts both declarations without conflict.
 - Original `rawScreenshotPng` buffers are never modified, and no site-specific special cases or geometric rule relaxations are introduced.
 
@@ -24,9 +24,9 @@ This adapter increment populates `CaptureSnapshot.opticalOcclusions?: readonly B
 `computeSharedFrameOpticalOcclusions` only emits an occlusion rect for candidate layer `B` over target layer `A` when the frame has a shared screenshot (`rawScreenshotPng !== undefined`), more than one layer exists, and stacking is structurally proven:
 
 1. **Ancestor-descendant nesting (Android & iOS)**: An overlay nested inside `base` or inside an outer overlay (for example Android `AlertDialog > DropDownListView`, `BottomSheet > DropDownListView`, or iOS `Sheet > Popover > Menu`) paints above all of its ancestor layers.
-2. **Android window elevation (`r !== mainRoot`)**: A secondary top-level overlay window in UIAutomator XML paints above `mainRoot` (`base`) and above any overlay embedded inside `mainRoot` (for example a separate `PopupWindow` floating over an in-window `BottomSheet`).
+2. **Android explicit overlay window elevation**: A secondary top-level Android window with explicit overlay semantics (`PopupWindow`, `PopupDecorView`, `DropDownListView`, `AlertDialog`, `BottomSheet`, or matching overlay `resource-id`)—or an explicit overlay extracted inside a plain secondary container window—paints above `mainRoot` (`base`) and above any overlay embedded inside `mainRoot`. Plain secondary roots (for example two same-size `FrameLayout` roots with no overlay semantics) have no proven z-order and never occlude `base` regardless of XML order.
 3. **Viewport clamping and subsumption**: Occlusion rects are clamped to `[0, viewport.width] × [0, viewport.height]` in logical units (`dp` / `pt`). Offscreen-only overlays contribute no rect. Exact duplicates and rects strictly contained inside another occlusion rect for the same layer are pruned. Unclamped `layer.anchor.surfaceRect` values remain intact for `popover-viewport-overflow`.
-4. **Missing root frame fallback**: If an overlay root omits bounds/frame (for example a frameless iOS `XCUIElementTypePopover`), its occlusion rect falls back to the union of its extracted atoms.
+4. **Missing root frame fallback**: If an overlay root omits bounds/frame (for example a frameless iOS `XCUIElementTypePopover`), its occlusions use only the individual extracted atom rects (clamped and subsumption-pruned), never a union bounding box that would fill unobserved gaps between disjoint controls.
 
 ### Conservative Limitations
 
@@ -48,7 +48,7 @@ This adapter increment populates `CaptureSnapshot.opticalOcclusions?: readonly B
 | Android window elevation vs embedded overlay | Android | Separate `PopupWindow` occludes embedded `BottomSheet`, not vice versa |
 | Unordered sibling overlays | Android, iOS | Base gets all siblings; siblings do not occlude each other (`undefined`) |
 | Fractional scaling & viewport clamping | Android (`2.625x`), iOS (`2.5x`) | Exact `round2` logical coordinates, viewport-clamped occlusions, unclamped `anchor.surfaceRect` preserved |
-| Missing overlay root frame fallback | iOS | Falls back to union of extracted overlay atoms |
+| Missing overlay root frame fallback | iOS, Android | Emits individual observed atom rects without bridging unobserved gaps between disjoint controls |
 | Missing screenshot / failed live shot / `splitDetectedLayers: false` | Android, iOS | `opticalOcclusions` is `undefined` on all snapshots |
 | Multi-frame `extraLayers` (independent PNG & no PNG) | Android, iOS | Zero cross-frame occlusion leakage; `popover-anchor-misalign` preserved without relaxation |
 

@@ -14,6 +14,7 @@ import {
   measurePillOpticalInImage,
 } from '../src/core/pill-optical.js';
 import { createPixelImage, decodePng, encodePng, type PixelImage } from '../src/core/png-codec.js';
+import { computeSharedFrameOpticalOcclusions } from '../src/adapters/native-layer-occlusions.js';
 import type { BoxRect } from '../src/core/types.js';
 
 function box(left: number, top: number, width: number, height: number): BoxRect {
@@ -685,7 +686,7 @@ describe('iOS occlusion geometry: full/partial/disjoint, nesting, siblings, frac
           rect: { x: 20, y: 140, width: 150, height: 44 },
         },
         {
-          // Missing root frame -> falls back to union of child atoms
+          // Missing root frame -> falls back to individual observed child atom rects (never a union bridging gaps)
           type: 'XCUIElementTypePopover',
           name: 'FramelessPopover',
           label: 'Frameless',
@@ -730,7 +731,8 @@ describe('iOS occlusion geometry: full/partial/disjoint, nesting, siblings, frac
     expect(withShot).toHaveLength(3);
     expect(withShot[0].scaleFactor).toBe(2.5);
     expect(withShot[0].opticalOcclusions).toEqual([
-      box(16.5, 120.5, 180.5, 88),
+      box(16.5, 120.5, 180.5, 40),
+      box(16.5, 168.5, 180.5, 40),
       box(300, 600, 93, 200),
     ]);
     expect(withShot[1].opticalOcclusions).toBeUndefined();
@@ -922,5 +924,206 @@ describe('Multi-frame isolation: extraLayers independent screenshots or missing 
         'popover-anchor-misalign',
       );
     });
+  });
+});
+
+describe('Regression guards: plain peer Android windows and frameless overlay gap preservation', () => {
+  it('does not infer occlusion between two same-size plain Android FrameLayouts in either XML order, while protecting explicit overlay windows', async () => {
+    await withTempDir(async (dir) => {
+      const density = 2.625;
+      const frameA = `<node class="android.widget.FrameLayout" bounds="[0,0][1050,1680]" text="" clickable="false"><node class="android.widget.Button" bounds="[105,105][483,210]" text="clear" clickable="true"/></node>`;
+      const frameB = `<node class="android.widget.FrameLayout" bounds="[0,0][1050,1680]" text="" clickable="false"><node class="android.widget.Button" bounds="[105,756][483,861]" text="Other" clickable="true"/></node>`;
+
+      const png = encodePng(createPixelImage(1050, 1680, [255, 255, 255, 255]));
+      const pngPath = resolve(dir, 'peer.png');
+      await writeFile(pngPath, png);
+
+      for (const [name, xml] of [
+        ['a-first', `<hierarchy>${frameA}${frameB}</hierarchy>`],
+        ['b-first', `<hierarchy>${frameB}${frameA}</hierarchy>`],
+      ] as const) {
+        const treePath = resolve(dir, `${name}.xml`);
+        await writeFile(treePath, xml, 'utf8');
+        const snaps = await loadAndroidDumpSnapshots({
+          treePath,
+          screenshotPath: pngPath,
+          density,
+        });
+        expect(snaps).toHaveLength(2);
+        expect(snaps[0].opticalOcclusions).toBeUndefined();
+        expect(snaps[1].opticalOcclusions).toBeUndefined();
+      }
+
+      // Positive: explicit top-level AlertDialog window DOES occlude base
+      const explicitDialogXml = `<hierarchy>${frameA}<node class="androidx.appcompat.app.AlertDialog" bounds="[42,389][620,809]" text="" clickable="false"><node class="android.widget.Button" bounds="[105,420][483,525]" text="Confirm" clickable="true"/></node></hierarchy>`;
+      const dialogPath = resolve(dir, 'explicit-dialog.xml');
+      await writeFile(dialogPath, explicitDialogXml, 'utf8');
+      const dialogSnaps = await loadAndroidDumpSnapshots({
+        treePath: dialogPath,
+        screenshotPath: pngPath,
+        density,
+      });
+      expect(dialogSnaps).toHaveLength(2);
+      expect(dialogSnaps[0].opticalOcclusions).toEqual([box(16, 148.19, 220.19, 160)]);
+      expect(dialogSnaps[1].opticalOcclusions).toBeUndefined();
+
+      // Positive + guard: full-screen plain FrameLayout wrapping an explicit AlertDialog only occludes the dialog's bounds, not the full screen
+      const wrappedDialogXml = `<hierarchy>${frameA}<node class="android.widget.FrameLayout" bounds="[0,0][1050,1680]" text="" clickable="false"><node class="androidx.appcompat.app.AlertDialog" bounds="[42,389][620,809]" text="" clickable="false"><node class="android.widget.Button" bounds="[105,420][483,525]" text="Confirm" clickable="true"/></node></node></hierarchy>`;
+      const wrappedPath = resolve(dir, 'wrapped-dialog.xml');
+      await writeFile(wrappedPath, wrappedDialogXml, 'utf8');
+      const wrappedSnaps = await loadAndroidDumpSnapshots({
+        treePath: wrappedPath,
+        screenshotPath: pngPath,
+        density,
+      });
+      expect(wrappedSnaps).toHaveLength(3);
+      expect(wrappedSnaps[0].opticalOcclusions).toEqual([box(16, 148.19, 220.19, 160)]);
+      expect(wrappedSnaps[1].opticalOcclusions).toEqual([box(16, 148.19, 220.19, 160)]);
+      expect(wrappedSnaps[2].opticalOcclusions).toBeUndefined();
+      // Base "clear" button at y=40..80dp is outside the dialog rect and remains unoccluded
+      const clearAtom = wrappedSnaps[0].atoms.find((a) => a.text === 'clear')!;
+      expect(wrappedSnaps[0].opticalOcclusions!.some((r) => rectsIntersect(r, clearAtom.rect))).toBe(false);
+    });
+  });
+
+  it('preserves base controls in the unobserved gap of a frameless iOS Popover while occluding atoms directly under popover controls', async () => {
+    await withTempDir(async (dir) => {
+      const scaleFactor = 2.5;
+      const baseChildren = [
+        {
+          type: 'XCUIElementTypeButton',
+          frame: { x: 40, y: 40, width: 144, height: 40 },
+          label: 'underTop',
+          children: [],
+        },
+        {
+          type: 'XCUIElementTypeButton',
+          frame: { x: 40, y: 160, width: 144, height: 40 },
+          label: 'behind',
+          children: [],
+        },
+        {
+          type: 'XCUIElementTypeButton',
+          frame: { x: 40, y: 288, width: 144, height: 40 },
+          label: 'underBottom',
+          children: [],
+        },
+      ];
+      const popoverChildren = [
+        {
+          type: 'XCUIElementTypeButton',
+          frame: { x: 40, y: 40, width: 144, height: 40 },
+          label: 'clear',
+          children: [],
+        },
+        {
+          type: 'XCUIElementTypeButton',
+          frame: { x: 40, y: 288, width: 144, height: 40 },
+          label: 'partial',
+          children: [],
+        },
+      ];
+
+      const png = encodePng(createPixelImage(1000, 1600, [255, 255, 255, 255]));
+      const pngPath = resolve(dir, 'gap.png');
+      await writeFile(pngPath, png);
+
+      // Negative (regression): frameless Popover must NOT merge y40-80 and y288-328 into a union box covering y160-200
+      const framelessTree = {
+        type: 'XCUIElementTypeApplication',
+        frame: { x: 0, y: 0, width: 400, height: 640 },
+        label: '',
+        children: [
+          ...baseChildren,
+          {
+            type: 'XCUIElementTypePopover',
+            label: '',
+            children: popoverChildren,
+          },
+        ],
+      };
+      const framelessPath = resolve(dir, 'frameless.json');
+      await writeFile(framelessPath, JSON.stringify(framelessTree), 'utf8');
+      const [framelessBase, framelessPop] = await loadIosDumpSnapshots({
+        treePath: framelessPath,
+        screenshotPath: pngPath,
+        scaleFactor,
+      });
+
+      expect(framelessBase.opticalOcclusions).toEqual([
+        box(40, 40, 144, 40),
+        box(40, 288, 144, 40),
+      ]);
+      expect(framelessPop.opticalOcclusions).toBeUndefined();
+
+      const behindAtom = framelessBase.atoms.find((a) => a.text === 'behind')!;
+      const underTopAtom = framelessBase.atoms.find((a) => a.text === 'underTop')!;
+      const underBottomAtom = framelessBase.atoms.find((a) => a.text === 'underBottom')!;
+      expect(framelessBase.opticalOcclusions!.some((r) => rectsIntersect(r, behindAtom.rect))).toBe(false);
+      expect(framelessBase.opticalOcclusions!.some((r) => rectContains(r, underTopAtom.rect))).toBe(true);
+      expect(framelessBase.opticalOcclusions!.some((r) => rectContains(r, underBottomAtom.rect))).toBe(true);
+
+      // Positive: when Popover DOES report an explicit container frame, the container surfaceRect is respected
+      const framedTree = {
+        type: 'XCUIElementTypeApplication',
+        frame: { x: 0, y: 0, width: 400, height: 640 },
+        label: '',
+        children: [
+          ...baseChildren,
+          {
+            type: 'XCUIElementTypePopover',
+            frame: { x: 24, y: 32, width: 176, height: 304 },
+            label: '',
+            children: popoverChildren,
+          },
+        ],
+      };
+      const framedPath = resolve(dir, 'framed.json');
+      await writeFile(framedPath, JSON.stringify(framedTree), 'utf8');
+      const [framedBase] = await loadIosDumpSnapshots({
+        treePath: framedPath,
+        screenshotPath: pngPath,
+        scaleFactor,
+      });
+      expect(framedBase.opticalOcclusions).toEqual([box(24, 32, 176, 304)]);
+      expect(rectContains(framedBase.opticalOcclusions![0], behindAtom.rect)).toBe(true);
+    });
+  });
+
+  it('keeps individual atom rects without bridging gaps in computeSharedFrameOpticalOcclusions for frameless overlays on any platform', () => {
+    const atomA = {
+      id: 'A-1',
+      kind: 'control' as const,
+      tag: 'Button',
+      label: 'Top',
+      selector: 'Button[text="Top"]',
+      regionId: 'reg-root',
+      ancestorAtomIds: [],
+      inCardHeader: false,
+      rect: box(40, 40, 144, 40),
+    };
+    const atomB = {
+      id: 'A-2',
+      kind: 'control' as const,
+      tag: 'Button',
+      label: 'Bottom',
+      selector: 'Button[text="Bottom"]',
+      regionId: 'reg-root',
+      ancestorAtomIds: [],
+      inCardHeader: false,
+      rect: box(40, 288, 144, 40),
+    };
+
+    const occlusions = computeSharedFrameOpticalOcclusions(
+      [
+        { parentLayerIndex: null, role: 'base', atoms: [] },
+        { parentLayerIndex: null, role: 'window', surfaceRect: undefined, atoms: [atomA, atomB] },
+      ],
+      { width: 400, height: 640 },
+      true,
+    );
+
+    expect(occlusions[0]).toEqual([box(40, 40, 144, 40), box(40, 288, 144, 40)]);
+    expect(occlusions[1]).toBeUndefined();
   });
 });
