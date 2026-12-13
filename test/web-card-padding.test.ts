@@ -36,12 +36,27 @@ describe('visual card padding around positioned controls', () => {
     const card = atoms.find(a => a.selector === '#card');
     expect(card).toMatchObject({ kind: 'card', contentBounds: { top: 25, bottom: 61.5 } });
     expect(atoms.find(a => a.selector === '#corner')).toMatchObject({
-      kind: 'control', ancestorAtomIds: [card!.id], rect: { left: 1, top: 1, width: 32, height: 32 },
+      kind: 'control', isUnpaintedOverlay: true, ancestorAtomIds: [card!.id],
+      rect: { left: 1, top: 1, width: 32, height: 32 },
     });
     expect(padding).toEqual([]);
     const insets = findings.filter(f => f.rule === 'spacing-off-grid' && f.subject.selector === '#card');
     expect(Object.fromEntries(insets.map(f => [f.spacingMetrics?.direction, f.spacingMetrics?.measuredPx])))
       .toEqual({ top: 25, bottom: 25 });
+  });
+
+  it.each([
+    ['native', ''],
+    ['styled', '#corner::-webkit-resizer { background: red }'],
+  ])('counts a %s resize handle in bottom padding', async (_, decoration) => {
+    const { atoms, padding } = await measure('', `
+      #corner { top: auto; bottom: 0; left: 40px; resize: both; overflow: hidden; pointer-events: auto }
+      ${decoration}
+    `);
+    const corner = atoms.find(a => a.selector === '#corner');
+    expect(corner?.kind).toBe('control');
+    expect(corner?.isUnpaintedOverlay).toBeUndefined();
+    expect(padding).toMatchObject([{ deltaPx: 24, spacingMetrics: { expectedPx: 25, measuredPx: 1 } }]);
   });
 
   it.each([

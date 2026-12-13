@@ -3005,10 +3005,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    // Keep empty focus targets as controls. Any child or generated content may paint an icon.
+    // Even an empty button can paint a resize handle without children or generated content.
     const isUnpaintedOverlay =
       (st.position === 'absolute' || st.position === 'fixed') &&
-      item.el.matches('button:empty') &&
+      item.el.matches('button:empty') && st.resize === 'none' &&
       parseCssRgba(st.backgroundColor)?.[3] === 0 &&
       st.backgroundImage === 'none' && st.boxShadow === 'none' &&
       st.borderWidth === '0px' && st.borderImageSource === 'none' &&
