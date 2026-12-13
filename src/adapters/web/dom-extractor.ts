@@ -324,6 +324,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return true;
   };
 
+  const minVisibleOpacity = 0.05;
+  const isVisibleGridNode = (node: HTMLElement): boolean => {
+    const style = getStyle(node);
+    return !node.hidden && node.getAttribute('aria-hidden') !== 'true' &&
+      style.display !== 'none' && style.visibility === 'visible' &&
+      Number.parseFloat(style.opacity) >= minVisibleOpacity;
+  };
+
   // Below the normal card width, require a substantial tile and a same-row peer.
   // Inspect only adjacent columns, either direct grid items or one padded wrapper deep.
   const isNarrowGridItem = (el: HTMLElement, rect: DOMRect): boolean => {
@@ -346,13 +354,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       !((layout.display === 'flex' || layout.display === 'inline-flex') && layout.flexDirection.startsWith('row'))
     ) return false;
     return [column.previousElementSibling, column.nextElementSibling].some((sibling) => {
-      const peer = column === el ? sibling : sibling?.firstElementChild;
-      if (!peer || peer.childElementCount < 2) return false;
+      if (!(sibling instanceof HTMLElement)) return false;
+      const peer = column === el ? sibling : sibling.firstElementChild;
+      if (!(peer instanceof HTMLElement) || peer.childElementCount < 2) return false;
       const other = getRect(peer);
+      // Opacity is not inherited. Check the wrapper too, but clip the tile itself.
       return (
         Math.abs(other.width - rect.width) <= 8 && other.height >= 96 &&
         Math.abs(other.top - rect.top) <= 16 && Math.abs(other.left - rect.left) >= rect.width * 0.75 &&
-        getStyle(peer).visibility === 'visible'
+        isVisibleGridNode(peer) && (peer === sibling || isVisibleGridNode(sibling)) &&
+        isVisibleWithinClippingAncestors(peer)
       );
     });
   };
@@ -791,7 +802,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       if (
         style.display === 'none' ||
         style.visibility === 'hidden' ||
-        Number.parseFloat(style.opacity) < 0.05
+        Number.parseFloat(style.opacity) < minVisibleOpacity
       ) {
         prunedSubtrees++;
         return NodeFilter.FILTER_REJECT;

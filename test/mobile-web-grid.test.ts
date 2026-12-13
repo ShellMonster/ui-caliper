@@ -102,6 +102,43 @@ describe('responsive two-column cards and wrapped actions', () => {
     expect(findings.filter(f => f.rule === 'element-overlap')).toEqual([]);
   });
 
+  const news = ['News', 'Weather'].map(title => `
+    <div class="row">
+      <article><b>${title}</b><p>Latest updates</p></article>
+      <article><b>More</b><p>Next story</p></article>
+    </div>`).join('');
+  const newsStyles = `
+    body { margin: 24px; background: white }
+    .row { display: flex; gap: 16px }
+    article { flex: none; width: 150px; height: 100px; background: white }
+    p { margin: 4px 0 }
+  `;
+
+  it.each([
+    'article + article { display: none }',
+    'article + article { visibility: hidden }',
+    'article + article { opacity: 0 }',
+    'article + article { opacity: 0.01 }',
+    '.row { width: 150px; overflow: hidden }',
+  ])('ignores invisible peers in a narrow list with %s', async css => {
+    const { cards, findings } = await measure(390, news, newsStyles + css);
+    expect(cards).toEqual([]);
+    expect(findings).toEqual([]);
+  });
+
+  it('ignores a product inside a transparent column', async () => {
+    const { cards } = await measure(390, `<main>${panels}</main>`, 'section + section { opacity: 0 }');
+    expect(cards).toEqual([]);
+  });
+
+  it('keeps partially clipped peers at the extraction opacity threshold', async () => {
+    const { cards } = await measure(390, news, newsStyles + `
+      .row { width: 240px; overflow: hidden }
+      article + article { opacity: 0.05 }
+    `);
+    expect(cards).toHaveLength(4);
+  });
+
   it.each([390, 1440])('excludes isolated narrow boxes, badges and prose at %ipx', async width => {
     const { atoms } = await measure(width, `
       <div class="panel" style="width:150px;height:120px"><b>Info</b><p>Description</p></div>
