@@ -1,7 +1,8 @@
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
-import { analyzePillOpticalAlignment } from '../src/core/pill-optical.js';
+import { analyzePillOpticalAlignment, measurePillOpticalInImage } from '../src/core/pill-optical.js';
+import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { decodePng, type PixelImage } from '../src/core/png-codec.js';
 import type { VisualAtom } from '../src/core/types.js';
 
@@ -11,6 +12,8 @@ afterAll(async () => { await browser.close(); });
 
 const square = '<rect x="2.5" y="2.5" width="15" height="15" rx="3" fill="#0073e6"/>';
 const use = '<use href="#square" width="20" height="20"/>';
+const outlined = square.replace('/>', ' stroke="#1a1e23" stroke-width="1"/>');
+const outlineOnly = square.replace('fill="#0073e6"', 'fill="none" stroke="#0073e6" stroke-width="1"');
 const button = (offset: number, shape = square, label = 'Select', style = '') =>
   `<button style="${style}"><svg width="20" height="20" aria-hidden="true">${shape}</svg>` +
   `<span style="left:${offset}px">${label}</span></button>`;
@@ -32,6 +35,9 @@ async function scan(controls: string[], css = '') {
     </style>${css ? '<link rel="stylesheet" href="https://styles.invalid/buttons.css">' : ''}
     <svg width="0" height="0" style="position:absolute"><defs>
       <symbol id="square" viewBox="0 0 40 40"><g transform="scale(2)">${square}</g></symbol>
+      <symbol id="outlined" viewBox="0 0 20 20">${outlined}</symbol>
+      <symbol id="outlineOnly" viewBox="0 0 20 20">${outlineOnly}</symbol>
+      <symbol id="decorated" viewBox="0 0 20 20">${square}<circle cx="10" cy="10" r="4" opacity="0"/></symbol>
     </defs></svg>
     <main>${['both', 'icon', 'text', 'blank'].map(name =>
       `<section class="${name}">${controls.join('')}</section>`).join('')}</main>`);
@@ -51,7 +57,7 @@ async function scan(controls: string[], css = '') {
 
 // Three static copies share the original's subpixel origin. Compare each layer
 // against the empty control independently of the analyzer's hints and colors.
-function reference(image: PixelImage, atom: VisualAtom) {
+function reference(image: PixelImage, atom: VisualAtom, trailing = false) {
   const r = atom.rect;
   let gap = Infinity;
   let overlap = 0;
@@ -65,8 +71,8 @@ function reference(image: PixelImage, atom: VisualAtom) {
         Math.abs(image.data[i + column * stride + c] - image.data[i + 3 * stride + c]) >= 64);
       const icon = painted(1);
       const text = painted(2);
-      if (icon) end = x + 1;
-      if (text) first = Math.min(x, first);
+      if (trailing ? text : icon) end = x + 1;
+      if (trailing ? icon : text) first = Math.min(x, first);
       if (icon && text) overlap++;
     }
     gap = Math.min(gap, first - end);
@@ -75,13 +81,14 @@ function reference(image: PixelImage, atom: VisualAtom) {
 }
 
 describe('icon and label contact', () => {
-  it('distinguishes positive gaps, contact and likely overlap without inventing a group gap', async () => {
+  it.each([false, true])('distinguishes positive gaps, contact and likely overlap (trailing=%s)', async trailing => {
+    const control = (dx: number) => trailing ? button(-dx, square, 'Select', 'flex-direction:row-reverse') : button(dx);
     // Compensate for the installed font's side bearing using only the isolated layers.
-    const calibration = await scan([button(-3.5)]);
-    const bearing = reference(calibration.image, calibration.buttons[0]).gap;
-    const offsets = [-2, -3, -3.5, -6].map(dx => button(dx - bearing));
+    const calibration = await scan([control(-3.5)]);
+    const bearing = reference(calibration.image, calibration.buttons[0], trailing).gap;
+    const offsets = [-2, -3, -3.5, -6].map(dx => control(dx - bearing));
     const { buttons, image, measurements, contacts, findings } = await scan(offsets);
-    const truth = buttons.map(a => reference(image, a));
+    const truth = buttons.map(a => reference(image, a, trailing));
     expect(truth.map(t => t.gap)).toEqual([1.5, 0.5, 0, -2.5]);
     expect(truth.slice(0, 3).every(t => !t.overlap)).toBe(true);
     expect(truth[3].overlap).toBeGreaterThan(0);
@@ -90,12 +97,85 @@ describe('icon and label contact', () => {
     expect(contacts.map(f => [f.subject.id, f.deltaPx])).toEqual([[buttons[2].id, 0], [buttons[3].id, -2.5]]);
     expect(contacts[0].message).not.toContain('重叠');
     expect(contacts[1].message).toContain('疑似重叠');
-    expect(findings.some(f => f.subject === buttons[3] && f.rule === 'pill-text-horizontal-asymmetry')).toBe(true);
+    if (!trailing) {
+      expect(findings.some(f => f.subject === buttons[3] && f.rule === 'pill-text-horizontal-asymmetry')).toBe(true);
+    }
 
     const archived = buttons.map(({ iconTextHint, ...atom }) => atom);
     const legacy = analyzePillOpticalAlignment(archived, image, 2);
     expect(legacy.measurements).toHaveLength(4);
     expect(legacy.findings.some(f => f.rule === 'icon-text-contact')).toBe(false);
+  });
+
+  it('does not assign a text-colored stroke to the label, directly or through use', async () => {
+    const { buttons, image, contacts, measurements } = await scan([
+      button(-3, outlined, 'Help'),
+      button(-3, use.replace('#square', '#outlined'), 'Help'),
+      button(-3, use.replace('<use', '<use stroke="currentColor" stroke-width="1"'), 'Help'),
+    ]);
+    for (const atom of buttons) expect(reference(image, atom)).toEqual({ gap: 0.5, overlap: 0 });
+    expect(measurements).toHaveLength(3);
+    expect(contacts).toEqual([]);
+    expect(measurements.every(m => m.metrics.iconTextRowGap === undefined)).toBe(true);
+  });
+
+  it('requires visible, independently colored stroke ink and only counts painted geometry', async () => {
+    const hidden = '<circle cx="10" cy="10" r="5"';
+    const { buttons, image, contacts } = await scan([
+      button(-2, outlineOnly),
+      button(-3, outlineOnly),
+      button(-3, use.replace('#square', '#outlineOnly')),
+      button(-6, square + hidden + ' visibility="hidden"/>' + hidden + ' opacity="0"/>' +
+        hidden + ' display="none"/>' + hidden + ' fill="none" stroke="transparent"/>'),
+      button(-6, use.replace('#square', '#decorated')),
+      button(-6, square + hidden + ' fill="red"/>'),
+      button(-6, outlineOnly.replace('width="1"', 'width="0"')),
+      button(-6, outlineOnly.replace('#0073e6', 'transparent')),
+      button(-6, outlineOnly.replace('#0073e6', 'currentColor')),
+    ]);
+    expect(buttons.slice(0, 3).map(a => reference(image, a).gap)).toEqual([1, 0, 0]);
+    expect(buttons.slice(5).every(a => !a.iconTextHint)).toBe(true);
+    expect(contacts.map(f => [f.subject.id, f.deltaPx])).toEqual([
+      [buttons[1].id, 0], [buttons[2].id, 0], [buttons[3].id, -2.5], [buttons[4].id, -2.5],
+    ]);
+  });
+
+  it('reports only contact when independent layers overlap by one physical pixel', async () => {
+    const { buttons, contacts, image } = await scan([
+      button(-4), button(4, square, 'Select', 'flex-direction:row-reverse'),
+    ]);
+    for (const [i, atom] of buttons.entries()) {
+      const truth = reference(image, atom, i === 1);
+      expect(truth.gap).toBe(-0.5);
+      expect(truth.overlap).toBeGreaterThan(0);
+    }
+    expect(contacts.map(f => f.deltaPx)).toEqual([0, 0]);
+  });
+
+  it('rejects invalid hint geometry and colors before measuring or reporting contact', async () => {
+    const { buttons: [atom], image } = await scan([button(-6)]);
+    const hint = atom.iconTextHint!;
+    const verify = (invalid: unknown, field: string) => {
+      const bad = { ...atom, iconTextHint: invalid } as VisualAtom;
+      const viewport = { width: image.width / 2, height: image.height / 2 };
+      expect(() => measurePillOpticalInImage(bad, image, 2, 'px', { bgDiffThreshold: 16, inkDiffThreshold: 28 }))
+        .toThrow(field);
+      expect(() => analyzePillOpticalAlignment([bad], image, 2)).toThrow(field);
+      expect(() => analyzePillOpticalAlignment([{ ...bad, controlTag: 'icon-button' }], image, 2)).toThrow(field);
+      expect(() => analyzeAtomsAndOptical({ atoms: [bad], viewport, scaleFactor: 2, decodedScreenshot: image }))
+        .toThrow(field);
+      expect(() => analyzeAtomsAndOptical({ atoms: [bad], viewport })).toThrow(field);
+    };
+    for (const key of ['icon', 'text'] as const) {
+      for (const patch of [{ height: -1 }, { left: NaN }, { midY: Infinity }, { midX: 1 }, { width: 4 }]) {
+        verify({ ...hint, [key]: { ...hint[key], ...patch } }, 'iconTextHint.' + key);
+      }
+    }
+    for (const key of ['textColor', 'strokeColor']) {
+      for (const color of [null, [], Array(3), [0, 0, 0, 0], [0, '0', 0], [-1, 0, 0], [0, 256, 0], [0, 0, NaN], [0, 1.5, 2]]) {
+        verify({ ...hint, [key]: color }, 'iconTextHint.' + key);
+      }
+    }
   });
 
   it('uses rendered sprite and scaled run positions, including a trailing icon', async () => {

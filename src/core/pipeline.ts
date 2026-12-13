@@ -7,6 +7,7 @@ import {
 import {
   analyzePillOpticalAlignment,
   hasVisualOverlapInk,
+  validateIconTextHint,
   type PillOpticalOptions,
 } from './pill-optical.js';
 import type { PixelImage } from './png-codec.js';
@@ -180,6 +181,9 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     if (optical.findings.length > 0) {
       analysis = mergeAdditionalFindings(analysis, optical.findings);
     }
+  } else {
+    // Reject malformed snapshot evidence even when pixel analysis is disabled.
+    for (const atom of retainedAtoms) validateIconTextHint(atom.iconTextHint);
   }
 
   validatePopoverLayerRuleOptions(input.analyzerOptions?.popoverRules);

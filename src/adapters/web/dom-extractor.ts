@@ -908,15 +908,24 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     };
   };
 
+  const svgInk = (paint: SvgPaint) => {
+    const visible = (value: string, opacity: string) => {
+      const color = value === 'currentcolor' ? paint.color : value;
+      return color !== 'none' && Number(opacity) > 0 && !isTransparentBg(color) ? color : undefined;
+    };
+    return {
+      fill: visible(paint.fill, paint.fillOpacity),
+      stroke: Number.parseFloat(paint.strokeWidth) > 0 ? visible(paint.stroke, paint.strokeOpacity) : undefined,
+    };
+  };
+
   const paintsGlyphs = (
     el: Element, style: CSSStyleDeclaration, clippedBackground: boolean, paint: SvgPaint,
   ): boolean => {
     if (el instanceof SVGElement) {
       if (!(el instanceof SVGTextContentElement)) return false;
-      const painted = (value: string, opacity: string) => value !== 'none' && Number(opacity) > 0 &&
-        !isTransparentBg(value === 'currentcolor' ? paint.color : value);
-      return painted(paint.fill, paint.fillOpacity) ||
-        (Number.parseFloat(paint.strokeWidth) > 0 && painted(paint.stroke, paint.strokeOpacity));
+      const { fill, stroke } = svgInk(paint);
+      return !!(fill || stroke);
     }
     return clippedBackground ||
       parseCssRgba(style.webkitTextFillColor || style.color)?.[3] !== 0 ||
@@ -1006,8 +1015,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   };
   // Restrict contact checks to one shape and one visible HTML run. Use the
   // browser's instance bounds for sprites, including viewBox and local scales.
+  type ButtonShape = { host: SVGGraphicsElement; paint: SvgPaint };
   const buttonInkHint = (
-    button: HTMLElement, box: DOMRect, shape: SVGGraphicsElement, node: Text,
+    button: HTMLElement, box: DOMRect, { host: shape, paint }: ButtonShape, node: Text,
   ): VisualAtom['iconTextHint'] => {
     const owner = node.parentElement;
     const fragments = buttonTextRects.get(node);
@@ -1043,11 +1053,23 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
       return false;
     };
-    const paint = getStyle(shape);
-    if (paint.visibility !== 'visible' || !intact(shape, mark) || !intact(owner, label)) return;
-    if (shape instanceof SVGGeometryElement &&
-        (paint.fill === 'none' || isTransparentBg(paint.fill) || paint.fillOpacity !== '1')) return;
-    return { icon: toBoxRect(mark), text: toBoxRect(label), textColor: [color[0], color[1], color[2]] };
+    if (paint.opacity !== '1' || !intact(shape, mark) || !intact(owner, label)) return;
+    // The use host supplies geometry, but the referenced shape supplies the
+    // paint. A text-colored stroke cannot be separated from the glyph.
+    const { fill, stroke } = svgInk(paint);
+    const textColor: [number, number, number] = [color[0], color[1], color[2]];
+    const hint = { icon: toBoxRect(mark), text: toBoxRect(label), textColor };
+    if (fill && paint.fillOpacity !== '1') return;
+    if (!stroke) return hint;
+    const outline = parseCssRgba(stroke);
+    if (!outline || outline[3] !== 1 || paint.strokeOpacity !== '1') return;
+    const strokeColor: [number, number, number] = [outline[0], outline[1], outline[2]];
+    if (rgbColorDist(strokeColor, textColor) < 80) return;
+    if (fill) {
+      const interior = parseCssRgba(fill);
+      if (!interior || interior[3] !== 1 || rgbColorDist([interior[0], interior[1], interior[2]], textColor) < 80) return;
+    }
+    return { ...hint, strokeColor };
   };
 
   const readButtonContent = (button: HTMLElement, box: DOMRect, badges: readonly Element[]) => {
@@ -1056,7 +1078,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     let text = '';
     let remaining = 256;
     let runs = 0;
-    let shape: SVGGraphicsElement | undefined;
+    let shape: ButtonShape | undefined;
     let shapes = 0;
     let range: Range | undefined;
     const references = new Set<Element>();
@@ -1098,17 +1120,21 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     ): boolean => {
       if (depth > 32) return false;
       if (el instanceof SVGElement) {
-        if (el instanceof SVGGeometryElement) {
-          shape = instance?.host ?? el;
-          shapes++;
-          return true;
-        }
-        if (!(el instanceof SVGTextContentElement) && !el.matches('svg, g, a, switch, foreignObject, use') &&
+        if (!(el instanceof SVGGeometryElement) && !(el instanceof SVGTextContentElement) &&
+            !el.matches('svg, g, a, switch, foreignObject, use') &&
             !(el instanceof SVGSymbolElement && references.has(el))) return true;
       } else if (SKIP_TAGS.has(el.tagName)) return true;
       const style = getStyle(el);
       const paint = el instanceof SVGElement ? svgPaint(el, style, inherited, !!instance) : style;
       if (hidesButtonSubtree(el, style, !!instance, paint.opacity)) return true;
+      if (el instanceof SVGGeometryElement) {
+        const { fill, stroke } = svgInk(paint);
+        if (paint.visibility === 'visible' && (fill || stroke)) {
+          shape = { host: instance?.host ?? el, paint };
+          shapes++;
+        }
+        return true;
+      }
       if (el instanceof SVGUseElement) {
         // Only the outer instance has layout. Resolve fragments in this tree only;
         // never load external sprites or expand cycles and repeated uses unboundedly.

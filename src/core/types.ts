@@ -164,6 +164,8 @@ export interface VisualAtom {
     readonly icon: BoxRect;
     readonly text: BoxRect;
     readonly textColor: readonly [number, number, number];
+    /** Visible SVG stroke, which can extend beyond the shape's geometric bounds. */
+    readonly strokeColor?: readonly [number, number, number];
   };
   /** Exact 4-vertex 2D oriented quad `[x0,y0, x1,y1, x2,y2, x3,y3]` when an element has CSS rotation/skew (`transform`), enabling narrow-phase OBB+SAT collision tests. */
   readonly orientedQuad?: readonly [
