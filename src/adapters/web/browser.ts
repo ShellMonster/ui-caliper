@@ -1039,8 +1039,24 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
 }): DiscoveredInitialOverlay[] {
   const round2 = (n: number) => Math.round(n * 100) / 100;
 
-  const OVERLAY_SEL =
-    '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], [role="listbox"], [role="menu"]';
+  const OVERLAY_SEL = [
+    'dialog[open]:not([data-toast-item])',
+    // A native popover may just be the portal for a semantic popup list.
+    '[popover]:popover-open:not(:has([role="menu"], [role="listbox"]))',
+    '[role="dialog"]:not([data-toast-item])', '[role="alertdialog"]:not([data-toast-item])',
+    '[data-drawer-stack-layer="true"]', '[role="listbox"]', '[role="menu"]',
+  ].join(', ');
+
+  const inTopLayer = (node: HTMLElement) => node.matches(':modal, :popover-open');
+  const clippingParent = (node: HTMLElement): HTMLElement | null => {
+    if (inTopLayer(node)) return null;
+    const pos = window.getComputedStyle(node).position;
+    // Chromium resolves the containing block, including transformed fixed ancestors.
+    // Intervening DOM parents can affect opacity but cannot clip out-of-flow boxes.
+    return pos === 'fixed' || pos === 'absolute'
+      ? node.offsetParent as HTMLElement | null
+      : node.parentElement;
+  };
 
   const visible = Array.from(
     document.querySelectorAll<HTMLElement>(args.recheck?.selector ?? OVERLAY_SEL),
@@ -1049,12 +1065,12 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
       if (el.closest('[hidden], [aria-hidden="true"], [data-layout-ignore]')) return false;
       const s = window.getComputedStyle(el);
-      if (
-        s.display === 'none' ||
-        s.visibility === 'hidden' ||
-        Number.parseFloat(s.opacity) < 0.05
-      ) {
-        return false;
+      if (s.display === 'none' || s.visibility === 'hidden') return false;
+      let opacity = 1;
+      for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+        opacity *= Number.parseFloat(window.getComputedStyle(node).opacity);
+        if (opacity < 0.05) return false;
+        if (inTopLayer(node)) break;
       }
       const r = el.getBoundingClientRect();
       return r.width >= 20 && r.height >= 16;
@@ -1073,7 +1089,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     const cls = typeof el.className === 'string' ? el.className : '';
     if (/drawer/i.test(cls)) return 'drawer';
     if (/sheet/i.test(cls)) return 'sheet';
-    if (role === 'dialog' || role === 'alertdialog') return 'dialog';
+    if (role === 'dialog' || role === 'alertdialog' || el.tagName === 'DIALOG') return 'dialog';
     return 'popover';
   };
 
@@ -1121,10 +1137,14 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
         'UL',
         'OL',
       ]);
+      let child = el;
       let anc = el.parentElement;
       let depth = 0;
       while (anc && depth < 4) {
         depth++;
+        // Never replace a positioned surface with an unrelated outer scroll box.
+        const pos = window.getComputedStyle(child).position;
+        if (pos === 'fixed' || pos === 'absolute' || inTopLayer(child)) break;
         if (STOP_TAGS.has(anc.tagName)) break;
         if (anc.matches('[role="dialog"], [role="alertdialog"], dialog[open]')) break;
         const pr = anc.getBoundingClientRect();
@@ -1165,6 +1185,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
             break;
           }
         }
+        child = anc;
         anc = anc.parentElement;
       }
     }
@@ -1173,26 +1194,23 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     let visT = baseR.top;
     let visR = baseR.right;
     let visB = baseR.bottom;
-    let clipAnc = surfaceEl.parentElement;
+    let clipAnc = clippingParent(surfaceEl);
     while (clipAnc && clipAnc !== document.body && clipAnc !== document.documentElement) {
       const cs = window.getComputedStyle(clipAnc);
-      if (Number.parseFloat(cs.opacity) < 0.05) return null;
       const clipsX = /(auto|scroll|hidden|clip)/.test(cs.overflowX);
       const clipsY = /(auto|scroll|hidden|clip)/.test(cs.overflowY);
-      if (clipsX || clipsY) {
+      if ((clipsX || clipsY) && cs.display !== 'contents') {
         const cr = clipAnc.getBoundingClientRect();
-        if (cr.width >= 16 && cr.height >= 16 && !(cr.width >= vw * 0.95 && cr.height >= vh * 0.95)) {
-          if (clipsX && cr.width < vw * 0.95) {
-            visL = Math.max(visL, cr.left);
-            visR = Math.min(visR, cr.right);
-          }
-          if (clipsY && cr.height < vh * 0.95) {
-            visT = Math.max(visT, cr.top);
-            visB = Math.min(visB, cr.bottom);
-          }
+        if (clipsX) {
+          visL = Math.max(visL, cr.left);
+          visR = Math.min(visR, cr.right);
+        }
+        if (clipsY) {
+          visT = Math.max(visT, cr.top);
+          visB = Math.min(visB, cr.bottom);
         }
       }
-      clipAnc = clipAnc.parentElement;
+      clipAnc = clippingParent(clipAnc);
     }
     // Test viewport intersection without clamping the measurement: the overhanging
     // edges are exactly what the core viewport-overflow rule needs.
@@ -1222,9 +1240,13 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
 
   // An ARIA role alone doesn't distinguish a popup from a permanent list.
   const expandedIds = new Set<string>();
-  for (const trigger of document.querySelectorAll('[aria-expanded="true"][aria-controls]')) {
-    for (const id of trigger.getAttribute('aria-controls')!.split(/\s+/)) {
+  const expandedLabels = new Set<string>();
+  for (const trigger of document.querySelectorAll('[aria-expanded="true"]')) {
+    for (const id of (trigger.getAttribute('aria-controls') ?? '').split(/\s+/)) {
       if (id) expandedIds.add(id);
+    }
+    if (trigger.id && trigger.matches('[aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]')) {
+      expandedLabels.add(trigger.id);
     }
   }
   const popupContext = [
@@ -1233,16 +1255,27 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     '[role="dialog"]', '[role="alertdialog"]', '[data-drawer-stack-layer="true"]',
   ].join(', ');
   const isPopupList = (el: HTMLElement): boolean => {
-    // Look through nearby portal wrappers, stopping before a fixed page landmark
-    // can promote its whole navigation tree.
-    let node: HTMLElement | null = el;
-    for (let depth = 0; node && node !== document.body && depth <= 4; depth++) {
+    // Walk through structural portal wrappers, but don't inherit positioning from
+    // a page landmark. An expanded trigger can label either the list or its shell.
+    let positioned = false;
+    let positionedSubmenu = false;
+    for (let node: HTMLElement | null = el; node && node !== document.body; node = node.parentElement) {
       if (expandedIds.has(node.id) || node.matches(popupContext)) return true;
-      if (node.matches('nav, aside, main, header, footer, [role="navigation"], [role="complementary"]')) break;
+      const labels = node.getAttribute('aria-labelledby');
+      if (labels && labels.split(/\s+/).some(id => expandedLabels.has(id))) return true;
+      if (node.matches('nav, [role="navigation"]')) {
+        // Positioning alone on a navigation's main list is common. A submenu
+        // positioned inside a menu item is independent of the navigation bar.
+        return positionedSubmenu;
+      }
+      if (positioned && node.matches('[role="menubar"], [role="menuitem"], [role="menu"]')) {
+        positionedSubmenu = true;
+      }
+      if (node.matches('aside, main, header, footer, [role="complementary"]')) break;
       const pos = window.getComputedStyle(node).position;
-      if (pos === 'fixed' || pos === 'absolute') return true;
-      node = node.parentElement;
+      if (pos === 'fixed' || pos === 'absolute') positioned = true;
     }
+    if (positioned) return true;
     // Preserve independent padding checks for standalone command groups in an
     // in-flow aside. Fixed sidebars and navigation links stay in the page.
     const parent = el.parentElement;

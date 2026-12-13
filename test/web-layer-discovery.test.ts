@@ -88,6 +88,116 @@ describe('initial web layer discovery', () => {
     expect(overflows(results)).toEqual([12]);
   });
 
+  it('follows positioning and top-layer boundaries for both surfaces and controls', async () => {
+    const results = await scan(`
+      <style>
+        .clip {overflow:hidden;width:300px;height:60px}
+        .panel {position:fixed;inset:830px auto auto 100px;width:200px;height:110px;margin:0;padding:0;border:0}
+        .panel button {width:100px}
+      </style>
+      <div class="clip">
+        <div class="panel" role="menu"><button id="item">Edit</button></div>
+        <div class="panel" role="menu" style="position:absolute;left:350px"><button id="abs">Copy</button></div>
+        <dialog open class="panel" style="left:600px"><button id="ok">OK</button></dialog>
+      </div>
+      <div class="clip" style="transform:translateZ(0)">
+        <div class="panel" role="menu" popover id="pop" style="left:850px"><button id="top">Paste</button></div>
+      </div>
+      <script>document.querySelector('#pop').showPopover()</script>`, {
+      beforeScan: async (page) => {
+        expect(await page.evaluate(() =>
+          [130, 380, 630, 880].map(x => document.elementFromPoint(x, 850)?.id),
+        )).toEqual(['item', 'abs', 'ok', 'top']);
+      },
+    });
+    expect(overflows(results)).toEqual([40, 40, 40, 40]);
+    const ids = ['#item', '#abs', '#ok', '#top'];
+    expect(results.map(r => r.analysis.decisions.map(d => d.selector).filter(s => ids.includes(s))))
+      .toEqual([[], ...ids.map(id => [id])]);
+  });
+
+  it('keeps real containing-block clips including zero height, and multiplies opacity up to the root', async () => {
+    const results = await scan(`
+      <style>
+        .clip {overflow:hidden;width:300px;height:60px;transform:translateZ(0)}
+        .panel {position:fixed;top:830px;left:100px;width:200px;height:110px}
+      </style>
+      <div class="clip"><div role="menu" class="panel"></div></div>
+      <div class="clip" style="height:0"><div role="menu" class="panel" style="top:0"></div></div>
+      <div style="position:relative;height:0;overflow:hidden">
+        <div role="menu" class="panel" style="position:absolute;top:0"></div>
+      </div>
+      <div style="opacity:0.2">
+        <div role="menu" class="panel" style="opacity:0.2"></div>
+        <div role="menu" class="panel" aria-label="Visible" style="opacity:0.3;left:400px"></div>
+      </div>`);
+    expect(results.map(r => r.layer?.label)).toEqual(['主页面', 'Visible']);
+    expect(overflows(results)).toEqual([40]);
+  });
+
+  it('measures native top-layer surfaces once and respects clips inside a positioned portal', async () => {
+    const results = await scan(`
+      <style>
+        .surface {position:fixed;inset:830px auto auto 100px;width:200px;height:110px;margin:0;padding:0;border:0}
+      </style>
+      <div style="transform:translateZ(0);overflow:hidden;height:0;opacity:0">
+        <div class="surface" popover="manual" id="plain"><button>Save</button></div>
+        <div class="surface" popover="manual" id="wrapper" style="left:400px">
+          <div role="menu" style="height:110px"><button>Options</button></div>
+        </div>
+      </div>
+      <div class="surface" style="left:700px;overflow:hidden;height:60px">
+        <div role="menu" style="position:absolute;width:200px;height:110px"><button>Open</button></div>
+      </div>
+      <script>document.querySelectorAll('[popover]').forEach(el => el.showPopover())</script>`);
+    expect(results.map(r => r.layer?.kind)).toEqual(['base', 'popover', 'menu', 'menu']);
+    expect(results[3].layer?.anchor?.surfaceRect).toMatchObject({ top: 830, bottom: 890 });
+    expect(overflows(results)).toEqual([40, 40]);
+  });
+
+  it('measures inline ARIA menu items once without swallowing native descendants of plain wrappers', async () => {
+    const results = await scan(`
+      <style>
+        [role=menuitem] {display:block;font:16px/40px Arial;height:40px;width:200px;
+          background:white;color:#999;text-decoration:none;text-align:center}
+      </style>
+      <nav><ul role="menu">
+        <li id="first" tabindex="0" role="menuitem"><span>Account</span></li>
+        <li><a id="second" role="menuitem" href="#">Settings</a></li>
+        <li role="menuitem" tabindex="-1"><button id="nested">Nested</button></li>
+        <li><button id="native">Native</button></li>
+      </ul></nav>`, { checkPillOptical: true });
+    expect(results.map(r => r.layer?.kind)).toEqual(['base']);
+    const base = results[0].analysis;
+    expect(base.decisions.map(d => d.selector)).toEqual(expect.arrayContaining(['#first', '#second', '#native']));
+    expect(base.decisions.map(d => d.selector)).not.toContain('#nested');
+    expect(base.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.selector).sort())
+      .toEqual(['#first', '#second']);
+  });
+
+  it('keeps permanent absolute navigation inline while isolating expanded navs and deep portals', async () => {
+    const results = await scan(`
+      <style>
+        .panel {position:absolute;top:830px;left:100px;width:200px;height:110px}
+      </style>
+      <nav><ul role="menu" class="panel"><li><a role="menuitem" id="home" href="#" style="display:block">Home</a></li></ul></nav>
+      <button id="open" aria-expanded="true" aria-haspopup="menu">Commands</button>
+      <nav role="menu" class="panel" style="left:350px" aria-labelledby="open"><button id="cmd">Edit</button></nav>
+      <nav class="panel" style="left:600px" aria-labelledby="open"><ul role="menu" style="height:110px">
+        <li><button id="wrapped">Copy</button></li>
+      </ul></nav>
+      <div class="panel" style="position:fixed;left:850px"><div><div><div><div>
+        <div role="menu" style="height:110px"><button id="deep">Paste</button></div>
+      </div></div></div></div></div>
+      <nav style="position:fixed;top:0"><ul role="menubar"><li role="menuitem">More
+        <ul role="menu" class="panel" style="left:1100px"><li><button id="sub">More</button></li></ul>
+      </li></ul></nav>`, { maxLayersPerPage: 4 });
+    expect(overflows(results)).toEqual([40, 40, 40, 40]);
+    const ids = ['#home', '#cmd', '#wrapped', '#deep', '#sub'];
+    expect(results.map(r => r.analysis.decisions.map(d => d.selector).filter(s => ids.includes(s))))
+      .toEqual(ids.map(id => [id]));
+  });
+
   it('keeps an expanded menu and remeasures other initial surfaces after nested exploration', async () => {
     const results = await scan(`
       <button disabled aria-controls="commands" aria-expanded="true">Commands</button>

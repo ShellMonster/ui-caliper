@@ -282,6 +282,15 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return bounds;
   };
 
+  // Match initial layer discovery: an out-of-flow surface escapes overflow
+  // between itself and its containing block, including for its in-flow children.
+  const clippingParent = (node: HTMLElement): HTMLElement | null => {
+    const pos = getStyle(node).position;
+    if (pos !== 'fixed' && pos !== 'absolute') return node.parentElement;
+    if (node.matches(':modal, :popover-open')) return null;
+    return node.offsetParent as HTMLElement | null;
+  };
+
   const isVisibleWithinClippingAncestors = (el: HTMLElement): boolean => {
     const r = getRect(el);
     let left = viewportOnly ? Math.max(minX, r.left) : r.left;
@@ -290,10 +299,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     let bottom = viewportOnly ? Math.min(maxY, r.bottom) : r.bottom;
     if (right - left < 2 || bottom - top < 2) return false;
 
-    let parent = el.parentElement;
+    let parent = clippingParent(el);
     while (parent && parent !== document.documentElement) {
       const ps = getStyle(parent);
-      if (/(hidden|clip|auto|scroll)/.test(`${ps.overflowX} ${ps.overflowY}`)) {
+      if (ps.display !== 'contents' && /(hidden|clip|auto|scroll)/.test(`${ps.overflowX} ${ps.overflowY}`)) {
         const pr = getRect(parent);
         if (/(hidden|clip|auto|scroll)/.test(ps.overflowX)) {
           left = Math.max(left, pr.left);
@@ -305,7 +314,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         }
         if (right - left < 2 || bottom - top < 2) return false;
       }
-      parent = parent.parentElement;
+      parent = clippingParent(parent);
     }
 
     // W2.2: Subtract opaque sticky pinned columns from the visible horizontal window of non-sticky cells
@@ -943,16 +952,17 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
 
     const role = el.getAttribute('role');
-    const isOverlayOptionRole =
-      includeOverlayOptions &&
+    const isOptionRole =
       (role === 'option' ||
         role === 'menuitem' ||
         role === 'menuitemradio' ||
-        role === 'menuitemcheckbox');
+        role === 'menuitemcheckbox') &&
+      (includeOverlayOptions ||
+        (el.matches('a[href], button, [tabindex]') && !!el.closest('[data-lrp-inline-list]')));
     const isOverlayMenuLi =
       includeOverlayOptions &&
       el.tagName === 'LI' &&
-      !isOverlayOptionRole &&
+      !isOptionRole &&
       rect.height >= 18 &&
       rect.height <= 64 &&
       rect.width >= 24 &&
@@ -964,7 +974,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         el.hasAttribute('data-value') ||
         Boolean(el.closest('[role="listbox"], [role="menu"], ul, ol')));
 
-    if (isOverlayOptionRole || isOverlayMenuLi) {
+    if (isOptionRole || isOverlayMenuLi) {
       if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') {
         return;
       }
