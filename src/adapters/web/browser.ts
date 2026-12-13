@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type JSHandle, type Page } from 'playwright';
 import { planFindingCrops, type CropPlanOptions } from '../../core/crops.js';
 import { validatePopoverLayerRuleOptions } from '../../core/layer-rules.js';
 import { extractVisualAtomsInBrowser, type DomExtractOptions } from './dom-extractor.js';
@@ -993,13 +993,6 @@ function createEmptyAnalysis(viewport: ViewportPreset): RailGridAnalysis {
   };
 }
 
-interface OrigTabDescriptor {
-  readonly uid: string;
-  readonly stableSelector?: string;
-  readonly text: string;
-  readonly tabIndex: number;
-}
-
 interface DiscoveredInitialOverlay {
   readonly selector: string;
   readonly surfaceRect: BoxRect;
@@ -1016,7 +1009,6 @@ interface DiscoveredLayerTrigger {
   readonly label: string;
   readonly kind: LayerKind;
   readonly triggerRect: BoxRect;
-  readonly origTab?: OrigTabDescriptor;
 }
 
 interface LocatedLayerSurface {
@@ -1035,37 +1027,42 @@ interface LocatedLayerSurface {
  */
 function discoverInitialVisibleOverlaysInBrowser(args: {
   readonly maxOverlays: number;
+  readonly recheck?: DiscoveredInitialOverlay;
 }): DiscoveredInitialOverlay[] {
   const round2 = (n: number) => Math.round(n * 100) / 100;
-  const toBox = (r: DOMRect): BoxRect => ({
-    left: round2(r.left),
-    top: round2(r.top),
-    right: round2(r.right),
-    bottom: round2(r.bottom),
-    width: round2(r.width),
-    height: round2(r.height),
-    midX: round2(r.left + r.width / 2),
-    midY: round2(r.top + r.height / 2),
-  });
 
-  document.querySelectorAll('[data-lrp-initial-overlay-idx]').forEach((el) => {
-    el.removeAttribute('data-lrp-initial-overlay-idx');
-  });
+  const OVERLAY_SEL = [
+    'dialog[open]:not([data-toast-item])',
+    // A native popover may just be the portal for a semantic popup list.
+    '[popover]:popover-open:not(:has([role="menu"], [role="listbox"]))',
+    '[role="dialog"]:not([data-toast-item])', '[role="alertdialog"]:not([data-toast-item])',
+    '[data-drawer-stack-layer="true"]', '[role="listbox"]', '[role="menu"]',
+  ].join(', ');
 
-  const OVERLAY_SEL =
-    '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], [role="listbox"], [role="menu"]';
+  const inTopLayer = (node: HTMLElement) => node.matches(':modal, :popover-open');
+  const clippingParent = (node: HTMLElement): HTMLElement | null => {
+    if (inTopLayer(node)) return null;
+    const pos = window.getComputedStyle(node).position;
+    // Chromium resolves the containing block, including transformed fixed ancestors.
+    // Intervening DOM parents can affect opacity but cannot clip out-of-flow boxes.
+    return pos === 'fixed' || pos === 'absolute'
+      ? node.offsetParent as HTMLElement | null
+      : node.parentElement;
+  };
 
-  const visible = Array.from(document.querySelectorAll<HTMLElement>(OVERLAY_SEL))
+  const visible = Array.from(
+    document.querySelectorAll<HTMLElement>(args.recheck?.selector ?? OVERLAY_SEL),
+  )
     .filter((el) => {
       if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
       if (el.closest('[hidden], [aria-hidden="true"], [data-layout-ignore]')) return false;
       const s = window.getComputedStyle(el);
-      if (
-        s.display === 'none' ||
-        s.visibility === 'hidden' ||
-        Number.parseFloat(s.opacity) < 0.05
-      ) {
-        return false;
+      if (s.display === 'none' || s.visibility === 'hidden') return false;
+      let opacity = 1;
+      for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+        opacity *= Number.parseFloat(window.getComputedStyle(node).opacity);
+        if (opacity < 0.05) return false;
+        if (inTopLayer(node)) break;
       }
       const r = el.getBoundingClientRect();
       return r.width >= 20 && r.height >= 16;
@@ -1084,12 +1081,14 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     const cls = typeof el.className === 'string' ? el.className : '';
     if (/drawer/i.test(cls)) return 'drawer';
     if (/sheet/i.test(cls)) return 'sheet';
-    if (role === 'dialog' || role === 'alertdialog') return 'dialog';
+    if (role === 'dialog' || role === 'alertdialog' || el.tagName === 'DIALOG') return 'dialog';
     return 'popover';
   };
 
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  const intersectsViewport = (left: number, top: number, right: number, bottom: number): boolean =>
+    Math.min(right, vw) > Math.max(left, 0) && Math.min(bottom, vh) > Math.max(top, 0);
   const isTransparentBg = (bg: string): boolean => {
     if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
     const m = bg.match(
@@ -1109,12 +1108,12 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     const hasShadow = ns.boxShadow !== 'none' && ns.boxShadow.length > 4;
     return !isTransparentBg(ns.backgroundColor) || hasBorder || hasShadow;
   };
-  const resolveClippedPopupSurface = (
+  const resolveVisibleSurface = (
     el: HTMLElement,
-    kind: LayerKind,
-  ): { surfaceEl: HTMLElement; rect: BoxRect } => {
+    findPopupShell: boolean,
+  ): { surfaceEl: HTMLElement; rect: BoxRect } | null => {
     let surfaceEl = el;
-    if (kind === 'dropdown' || kind === 'menu' || kind === 'popover') {
+    if (findPopupShell) {
       const STOP_TAGS = new Set([
         'BODY',
         'HTML',
@@ -1130,10 +1129,14 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
         'UL',
         'OL',
       ]);
+      let child = el;
       let anc = el.parentElement;
       let depth = 0;
       while (anc && depth < 4) {
         depth++;
+        // Never replace a positioned surface with an unrelated outer scroll box.
+        const pos = window.getComputedStyle(child).position;
+        if (pos === 'fixed' || pos === 'absolute' || inTopLayer(child)) break;
         if (STOP_TAGS.has(anc.tagName)) break;
         if (anc.matches('[role="dialog"], [role="alertdialog"], dialog[open]')) break;
         const pr = anc.getBoundingClientRect();
@@ -1174,6 +1177,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
             break;
           }
         }
+        child = anc;
         anc = anc.parentElement;
       }
     }
@@ -1182,27 +1186,33 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     let visT = baseR.top;
     let visR = baseR.right;
     let visB = baseR.bottom;
-    let clipAnc = surfaceEl.parentElement;
+    let clipAnc = clippingParent(surfaceEl);
     while (clipAnc && clipAnc !== document.body && clipAnc !== document.documentElement) {
       const cs = window.getComputedStyle(clipAnc);
       const clipsX = /(auto|scroll|hidden|clip)/.test(cs.overflowX);
       const clipsY = /(auto|scroll|hidden|clip)/.test(cs.overflowY);
-      if (clipsX || clipsY) {
+      if ((clipsX || clipsY) && cs.display !== 'contents' && cs.display !== 'inline') {
+        // Overflow clips at the client box. A border can be visible even when
+        // the entire scrollport has collapsed. Keep the bounds in viewport units.
         const cr = clipAnc.getBoundingClientRect();
-        if (cr.width >= 16 && cr.height >= 16 && !(cr.width >= vw * 0.95 && cr.height >= vh * 0.95)) {
-          if (clipsX && cr.width < vw * 0.95) {
-            visL = Math.max(visL, cr.left);
-            visR = Math.min(visR, cr.right);
-          }
-          if (clipsY && cr.height < vh * 0.95) {
-            visT = Math.max(visT, cr.top);
-            visB = Math.min(visB, cr.bottom);
-          }
+        if (clipsX) {
+          const scale = cr.width / (clipAnc.offsetWidth || 1);
+          const left = cr.left + clipAnc.clientLeft * scale;
+          visL = Math.max(visL, left);
+          visR = Math.min(visR, left + clipAnc.clientWidth * scale);
+        }
+        if (clipsY) {
+          const scale = cr.height / (clipAnc.offsetHeight || 1);
+          const top = cr.top + clipAnc.clientTop * scale;
+          visT = Math.max(visT, top);
+          visB = Math.min(visB, top + clipAnc.clientHeight * scale);
         }
       }
-      clipAnc = clipAnc.parentElement;
+      clipAnc = clippingParent(clipAnc);
     }
-    if (visR - visL >= 4 && visB - visT >= 4) {
+    // Test viewport intersection without clamping the measurement: the overhanging
+    // edges are exactly what the core viewport-overflow rule needs.
+    if (intersectsViewport(visL, visT, visR, visB)) {
       const w = visR - visL;
       const h = visB - visT;
       return {
@@ -1219,7 +1229,64 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
         },
       };
     }
-    return { surfaceEl, rect: toBox(baseR) };
+    return null;
+  };
+  if (args.recheck) {
+    const current = visible[0] && resolveVisibleSurface(visible[0], false);
+    return current ? [{ ...args.recheck, surfaceRect: current.rect }] : [];
+  }
+
+  // An ARIA role alone doesn't distinguish a popup from a permanent list.
+  const expandedIds = new Set<string>();
+  const expandedLabels = new Set<string>();
+  for (const trigger of document.querySelectorAll('[aria-expanded="true"]')) {
+    for (const id of (trigger.getAttribute('aria-controls') ?? '').split(/\s+/)) {
+      if (id) expandedIds.add(id);
+    }
+    // ARIA true is a menu hint only for an already expanded, labelled surface.
+    // It never grants permission to click the trigger during exploration.
+    if (trigger.id && trigger.matches(
+      '[aria-haspopup="menu"], [aria-haspopup="true"], [aria-haspopup="listbox"], [role="combobox"]',
+    )) {
+      expandedLabels.add(trigger.id);
+    }
+  }
+  const popupContext = [
+    '[popover]:popover-open', '[data-state="open"]', '[data-popup-open="true"]',
+    '[data-floating-popup="true"]', '[data-radix-popper-content-wrapper]',
+    '[role="dialog"]', '[role="alertdialog"]', '[data-drawer-stack-layer="true"]',
+  ].join(', ');
+  const isPopupList = (el: HTMLElement): boolean => {
+    // Walk through structural portal wrappers, but don't inherit positioning from
+    // a page landmark. An expanded trigger can label either the list or its shell.
+    let positioned = false;
+    let positionedSubmenu = false;
+    for (let node: HTMLElement | null = el; node && node !== document.body; node = node.parentElement) {
+      if (expandedIds.has(node.id) || node.matches(popupContext)) return true;
+      const labels = node.getAttribute('aria-labelledby');
+      if (labels && labels.split(/\s+/).some(id => expandedLabels.has(id))) return true;
+      if (node.matches('nav, [role="navigation"]')) {
+        // Positioning alone on a navigation's main list is common. A submenu
+        // positioned inside a menu item is independent of the navigation bar.
+        return positionedSubmenu;
+      }
+      if (positioned && node.matches('[role="menubar"], [role="menuitem"], [role="menu"]')) {
+        positionedSubmenu = true;
+      }
+      if (node.matches('aside, main, header, footer, [role="complementary"]')) break;
+      const pos = window.getComputedStyle(node).position;
+      if (pos === 'fixed' || pos === 'absolute') positioned = true;
+    }
+    if (positioned) return true;
+    // Preserve independent padding checks for standalone command groups in an
+    // in-flow aside. Fixed sidebars and navigation links stay in the page.
+    const parent = el.parentElement;
+    return Boolean(
+      parent?.matches('aside, [role="complementary"]') &&
+      window.getComputedStyle(parent).position === 'static' &&
+      el.querySelector(':scope > [role="menuitem"]') &&
+      !el.querySelector('a[href], [aria-current], [role="link"]'),
+    );
   };
   const hasVisibleFullViewportBackdrop = (el: HTMLElement): boolean => {
     const isTranslucentBg = (bg: string): boolean => {
@@ -1246,10 +1313,11 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
   };
 
   document
-    .querySelectorAll('[data-lrp-initial-overlay-idx], [data-lrp-overlay-shell]')
+    .querySelectorAll('[data-lrp-initial-overlay-idx], [data-lrp-overlay-shell], [data-lrp-inline-list]')
     .forEach((node) => {
       node.removeAttribute('data-lrp-initial-overlay-idx');
       node.removeAttribute('data-lrp-overlay-shell');
+      node.removeAttribute('data-lrp-inline-list');
     });
 
   const out: DiscoveredInitialOverlay[] = [];
@@ -1258,7 +1326,15 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
   for (let i = 0; i < visible.length; i++) {
     const el = visible[i];
     const kind = inferKind(el);
-    const resolvedSurf = resolveClippedPopupSurface(el, kind);
+    const inline = (kind === 'menu' || kind === 'dropdown') && !isPopupList(el);
+    const resolvedSurf = resolveVisibleSurface(
+      el, !inline && (kind === 'dropdown' || kind === 'menu' || kind === 'popover'),
+    );
+    if (!resolvedSurf) continue;
+    if (inline) {
+      el.setAttribute('data-lrp-inline-list', '1');
+      continue;
+    }
     if (seenSurfaceEls.has(resolvedSurf.surfaceEl)) continue;
     seenSurfaceEls.add(resolvedSurf.surfaceEl);
     // Mark every resolved initial overlay shell (even non-role outer wrappers) so base-layer and
@@ -1286,7 +1362,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
         ? parentZ
         : undefined;
     const hasBackdropScrim =
-      kind === 'dialog' ||
+      (el.tagName === 'DIALOG' ? el.matches(':modal') : kind === 'dialog') ||
       el.getAttribute('aria-modal') === 'true' ||
       hasVisibleFullViewportBackdrop(resolvedSurf.surfaceEl);
     out.push({
@@ -1434,6 +1510,7 @@ function discoverSafeLayerTriggersInBrowser(args: {
 
     const role = (el.getAttribute('role') ?? '').toLowerCase();
     const haspopup = (el.getAttribute('aria-haspopup') ?? '').toLowerCase();
+    if (haspopup === 'true') continue;
     let kind: LayerKind | null = null;
     if (role === 'tab' && el.getAttribute('aria-selected') === 'false') {
       kind = 'tab-panel';
@@ -1444,7 +1521,6 @@ function discoverSafeLayerTriggersInBrowser(args: {
     } else {
       // Only accept `[aria-controls]` without explicit combobox/listbox/menu semantics when it
       // explicitly points to an existing `[role="listbox"]` or `[role="menu"]` (and NOT generic `aria-haspopup="true"`).
-      if (haspopup === 'true') continue;
       kind = controlsListboxOrMenu(el);
     }
     if (!kind) continue;
@@ -1463,29 +1539,6 @@ function discoverSafeLayerTriggersInBrowser(args: {
 
     const uid = `${args.uidPrefix}-${out.length}`;
     el.setAttribute('data-lrp-trigger-uid', uid);
-
-    let origTab: OrigTabDescriptor | undefined;
-    if (role === 'tab') {
-      const tablist = el.closest('[role="tablist"]') ?? el.parentElement;
-      const allTabs = tablist ? Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]')) : [];
-      const activeTab = allTabs.find((t) => t.getAttribute('aria-selected') === 'true' && t !== el);
-      if (activeTab) {
-        const origUid = `tab-${uid}`;
-        activeTab.setAttribute('data-lrp-orig-tab-uid', origUid);
-        const activeTestId = activeTab.getAttribute('data-testid');
-        const stableSelector = activeTestId
-          ? `[data-testid="${activeTestId}"]`
-          : activeTab.id
-            ? `#${activeTab.id}`
-            : undefined;
-        origTab = {
-          uid: origUid,
-          stableSelector,
-          text: (activeTab.textContent ?? '').replace(/\s+/g, ' ').trim(),
-          tabIndex: allTabs.indexOf(activeTab),
-        };
-      }
-    }
 
     // W1.1 / H1: Climb from borderless inner trigger (e.g. `<input role="combobox">`) to its visual shell,
     // aligned with `dom-extractor.ts`: requires 1 <= visibleInputs <= 4, borderless inputs, same visual row,
@@ -1681,7 +1734,6 @@ function discoverSafeLayerTriggersInBrowser(args: {
       label,
       kind,
       triggerRect: toBox(resolveVisualTriggerRect(el)),
-      origTab,
     });
   }
 
@@ -2480,6 +2532,149 @@ function locateOpenedLayerSurfaceInBrowser(args: {
   };
 }
 
+// Kept in the current document by a Playwright handle. Cloned attributes and
+// changes in traversal order cannot transfer a group's identity to another node.
+interface TabProbe {
+  nodes?: Map<Element, number>;
+  original?: {
+    group: Element;
+    key: string;
+    tab: Element;
+    trigger: Element;
+    tabKey: string;
+    triggerKey: string;
+  };
+  restoreTarget?: Element;
+}
+
+function readLayerStateInBrowser(args: {
+  readonly explicit: readonly string[];
+  readonly tabTrigger?: string;
+  readonly probe?: TabProbe;
+}) {
+  const limit = 512;
+  const bounded = (value: string | null) => {
+    if (value && value.length > 1024) throw new Error('Layer state identity too long');
+    return value;
+  };
+  const describe = (el: Element) => [
+    el.tagName, el.id, el.getAttribute('role'), el.getAttribute('aria-label'),
+    el.getAttribute('aria-labelledby'), el.getAttribute('aria-controls'), el.getAttribute('data-testid'),
+  ].map(bounded);
+  const candidates = document.querySelectorAll(
+    '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], ' +
+    'dialog[open], :popover-open, [data-drawer-stack-layer="true"], ' +
+    '[data-radix-popper-content-wrapper], .ant-select-dropdown, .el-select-dropdown, .MuiPopover-paper',
+  );
+  const tabs = document.querySelectorAll('[role="tab"]');
+  const controls = document.querySelectorAll(
+    '[aria-expanded="true"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"], [aria-controls]',
+  );
+  if (tabs.length + controls.length + candidates.length > limit) throw new Error('Layer state limit exceeded');
+  const surfaces = new Set(candidates);
+  for (const selector of args.explicit) {
+    let matches: NodeListOf<Element>;
+    try {
+      matches = document.querySelectorAll(selector);
+    } catch {
+      continue; // Ignore invalid optional selectors just as surface discovery does.
+    }
+    if (matches.length > limit) throw new Error('Layer state limit exceeded');
+    matches.forEach(el => surfaces.add(el));
+    if (tabs.length + controls.length + surfaces.size > limit) throw new Error('Layer state limit exceeded');
+  }
+
+  const { probe } = args;
+  const trigger = args.tabTrigger ? document.querySelector(args.tabTrigger) : null;
+  const groups = new Map<Element, Element[]>();
+  for (const tab of tabs) {
+    const group = tab.closest('[role="tablist"]') ?? tab.parentElement!;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group)!.push(tab);
+  }
+
+  const selection: string[] = [];
+  const groupKeys = new Set<string>();
+  let ambiguous = false;
+  if (probe) {
+    probe.restoreTarget = undefined;
+    if (!probe.nodes) {
+      const nodes = new Set<Element>(tabs);
+      for (const group of groups.keys()) {
+        nodes.add(group);
+        if (group.parentElement) nodes.add(group.parentElement);
+      }
+      probe.nodes = new Map(Array.from(nodes, (node, i) => [node, i]));
+    }
+  }
+  for (const [group, members] of groups) {
+    const owner = group.parentElement?.closest('[id], [aria-label], [aria-labelledby], [data-testid]') ?? null;
+    const keys = members.map(tab => JSON.stringify([
+      describe(tab), bounded(tab.getAttribute('aria-haspopup')),
+      bounded(tab.textContent)?.replace(/\s+/g, ' ').trim(),
+    ]));
+    const key = JSON.stringify([
+      probe?.nodes?.get(group), group.parentElement && probe?.nodes?.get(group.parentElement),
+      owner && describe(owner), describe(group), [...keys].sort(),
+    ]);
+    const active = members.flatMap((tab, i) => tab.getAttribute('aria-selected') === 'true' ? [i] : []);
+    // Only the same document can distinguish otherwise identical groups or
+    // buttons. Never use the selection itself or DOM order to break a tie.
+    const duplicates = new Set(keys).size !== keys.length;
+    if (groupKeys.has(key) || duplicates) ambiguous = true;
+    groupKeys.add(key);
+    selection.push(JSON.stringify([
+      key, active.map(i => [keys[i], duplicates && probe?.nodes?.get(members[i])]),
+    ]));
+
+    if (probe && trigger && members.includes(trigger)) {
+      if (active.length > 1) throw new Error('Ambiguous active tab in target group');
+      if (active.length && members[active[0]] !== trigger) {
+        probe.original = {
+          group, key, tab: members[active[0]], trigger,
+          tabKey: keys[active[0]], triggerKey: keys[members.indexOf(trigger)],
+        };
+      }
+      continue;
+    }
+    const original = probe?.original;
+    if (!probe || !original || original.group !== group || original.key !== key || active.length !== 1) continue;
+    // A framework may replace the buttons inside the surviving list. Only
+    // accept an unambiguous replacement there, never a moved or repurposed node.
+    const resolve = (node: Element, identity: string) => {
+      const index = members.indexOf(node);
+      if (index >= 0) return keys[index] === identity ? node : undefined;
+      const match = keys.indexOf(identity);
+      if (node.isConnected || match < 0 || keys.lastIndexOf(identity) !== match) return;
+      const replacement = members[match];
+      if (!probe.nodes?.has(replacement)) return replacement;
+    };
+    const target = resolve(original.tab, original.tabKey);
+    if (target?.getAttribute('aria-selected') === 'false' &&
+        members[active[0]] === resolve(original.trigger, original.triggerKey)) {
+      probe.restoreTarget = target;
+    }
+  }
+  const visible = Array.from(surfaces).filter(el => {
+    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  });
+  return {
+    url: location.href,
+    selection: JSON.stringify(selection.sort()),
+    ambiguous,
+    controls: JSON.stringify(Array.from(controls, el => [
+      describe(el), el.getAttribute('aria-expanded') === 'true',
+      bounded(el.textContent)?.replace(/\s+/g, ' ').trim(),
+    ])),
+    surfaces: JSON.stringify(visible.map(describe)),
+    hasOriginalTab: Boolean(probe?.original),
+    canRestore: Boolean(probe?.restoreTarget),
+  };
+}
+
 /**
  * Self-contained browser helper: checks whether a previously opened layer surface is still visible.
  */
@@ -2506,38 +2701,6 @@ function isSurfaceVisibleInBrowser(args: { readonly surfaceSelector: string }): 
 }
 
 /**
- * Self-contained browser helper: locates & verifies the original active tab for reliable restoration
- * even if React/Vue re-renders dropped temporary DOM attributes.
- */
-function resolveOrigTabInBrowser(args: {
-  readonly origTab: OrigTabDescriptor;
-}): { readonly found: boolean; readonly selected: boolean; readonly selector?: string } {
-  const { uid, stableSelector, text, tabIndex } = args.origTab;
-  let el: HTMLElement | null = document.querySelector<HTMLElement>(`[data-lrp-orig-tab-uid="${uid}"]`);
-  if (!el && stableSelector) {
-    try {
-      el = document.querySelector<HTMLElement>(stableSelector);
-    } catch {
-      el = null;
-    }
-  }
-  if (!el) {
-    const tabs = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]'));
-    if (text) {
-      el =
-        tabs.find((t) => (t.textContent ?? '').replace(/\s+/g, ' ').trim() === text) ?? null;
-    }
-    if (!el && tabIndex >= 0 && tabIndex < tabs.length) {
-      el = tabs[tabIndex];
-    }
-  }
-  if (!el) return { found: false, selected: false };
-  const selected = el.getAttribute('aria-selected') === 'true';
-  el.setAttribute('data-lrp-restore-tab', '1');
-  return { found: true, selected, selector: '[data-lrp-restore-tab="1"]' };
-}
-
-/**
  * Self-contained browser helper: clears depth-scoped or all temporary layer-exploration DOM attributes.
  */
 function cleanupLayerProbeAttributesInBrowser(args: {
@@ -2550,16 +2713,13 @@ function cleanupLayerProbeAttributesInBrowser(args: {
     document.querySelectorAll(`[${preAttr}]`).forEach((el) => el.removeAttribute(preAttr));
     document.querySelectorAll(`[${surfAttr}]`).forEach((el) => el.removeAttribute(surfAttr));
   }
-  document.querySelectorAll('[data-lrp-restore-tab]').forEach((el) => {
-    el.removeAttribute('data-lrp-restore-tab');
-  });
   if (args.clearAll) {
     const attrs = [
       'data-lrp-trigger-uid',
-      'data-lrp-orig-tab-uid',
       'data-lrp-visited',
       'data-lrp-initial-overlay-idx',
       'data-lrp-overlay-shell',
+      'data-lrp-inline-list',
       'data-lrp-preexisting-d0',
       'data-lrp-preexisting-d1',
       'data-lrp-preexisting-d2',
@@ -2653,7 +2813,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       for (let idx = 0; idx < options.urls.length; idx++) {
         const url = options.urls[idx];
         const loadBaselinePage = async () => {
-          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+          const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+          if (multiLayerEnabled && /^https?:/i.test(url.trim()) && !response?.ok()) {
+            throw new Error(response ? `HTTP ${response.status()} loading page` : 'Missing HTTP response');
+          }
           await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
           if (options.beforeScan) {
             await options.beforeScan(page, url);
@@ -2789,6 +2952,28 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             let exploredLayers = 0;
             let triggerBatchSeq = 0;
             const visitedTriggerKeys = new Set<string>();
+            // A reload loses all probe attributes. Verify page state using the site's own
+            // controls and surfaces, then rebuild the initial layer markers before resuming.
+            const explicit = layerInteractions.flatMap(step => step.surfaceSelector ? [step.surfaceSelector] : []);
+            const readState = (probe?: JSHandle<TabProbe>, tabTrigger?: string) =>
+              page.evaluate(readLayerStateInBrowser, { explicit, probe, tabTrigger });
+            type LayerState = Awaited<ReturnType<typeof readState>>;
+            const mismatch = (a: LayerState, b: LayerState) => {
+              if (a.url !== b.url) return 'page URL changed';
+              if (a.selection !== b.selection) return 'selected tabs changed';
+              if (a.controls !== b.controls) return 'controls or expanded state changed';
+              if (a.surfaces !== b.surfaces) return 'visible surfaces changed';
+            };
+            const baseline = await readState();
+            let baselineVerified = true;
+            const reloadAndVerify = async () => {
+              await loadBaselinePage();
+              const restored = await readState();
+              const reason = mismatch(restored, baseline);
+              if (reason) throw new Error(reason + ' after reload');
+              if (baseline.ambiguous || restored.ambiguous) throw new Error('Ambiguous tab identity after reload');
+              await page.evaluate(discoverInitialVisibleOverlaysInBrowser, { maxOverlays: maxLayersPerPage });
+            };
 
             const analyzeAndRecordLayer = async (
               surfaceSelector: string,
@@ -2894,7 +3079,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               readonly explicitSurfaceSelector?: string;
               readonly expectedKind: LayerKind;
               readonly closeKey: string;
-              readonly origTab?: OrigTabDescriptor;
               readonly initialTriggerRect?: BoxRect;
             };
 
@@ -2902,73 +3086,49 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               task: ResolvedLayerTask,
               surfaceSelector: string | undefined,
               depth: number,
+              before: LayerState,
+              probe: JSHandle<TabProbe>,
             ): Promise<boolean> => {
-              let recoveredBaseline = false;
-
-              if (task.origTab) {
-                let restored = false;
-                const resolved = await page
-                  .evaluate(resolveOrigTabInBrowser, { origTab: task.origTab })
-                  .catch(() => ({ found: false, selected: false, selector: undefined }));
-                if (resolved.found && resolved.selected) {
-                  restored = true;
-                } else if (resolved.found && resolved.selector) {
-                  await page
-                    .locator(resolved.selector)
-                    .first()
-                    .click({ timeout: 1500 })
-                    .catch(() => {});
-                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
-                  const afterCheck = await page
-                    .evaluate(resolveOrigTabInBrowser, { origTab: task.origTab })
-                    .catch(() => ({ found: false, selected: false }));
-                  restored = afterCheck.selected;
-                }
-                if (!restored) {
-                  await loadBaselinePage().catch(() => {});
-                  recoveredBaseline = true;
-                }
-              } else {
-                const checkStillOpen = async (): Promise<boolean> => {
-                  if (!surfaceSelector) return false;
-                  return await page
-                    .evaluate(isSurfaceVisibleInBrowser, { surfaceSelector })
-                    .catch(() => false);
-                };
-
-                // 1) Primary close via closeKey (default Escape)
-                await page.keyboard.press(task.closeKey).catch(() => {});
-                await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
-
-                // 2) Fallback: click trigger again to toggle off
-                if (await checkStillOpen()) {
-                  await page
-                    .locator(task.clickSelector)
-                    .first()
-                    .click({ timeout: 1500 })
-                    .catch(() => {});
-                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
+              // A failed restore must escape every enclosing layer's catch/finally.
+              baselineVerified = false;
+              try {
+                // Navigation invalidates the handle, even for a same-URL replacement.
+                const currentState = () => readState(probe).catch(() => undefined);
+                if (before.hasOriginalTab) {
+                  const current = await currentState();
+                  if (current?.url === before.url && current.canRestore) {
+                    const target = await probe.getProperty('restoreTarget');
+                    try {
+                      await target.asElement()?.click({ timeout: 1500 }).catch(() => {});
+                    } finally {
+                      await target.dispose();
+                    }
+                    await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                  }
+                } else if (task.expectedKind !== 'tab-panel' && page.url() === before.url) {
+                  await page.keyboard.press(task.closeKey).catch(() => {});
+                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                  if (surfaceSelector && await page.evaluate(isSurfaceVisibleInBrowser, { surfaceSelector })) {
+                    const current = await currentState();
+                    if (current?.url === before.url && current.selection === before.selection) {
+                      await page.locator(task.clickSelector).first().click({ timeout: 1500 }).catch(() => {});
+                      await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                    }
+                  }
                 }
 
-                // 3) Fallback: click safe viewport corner (1, 1) for click-outside dismissal
-                if (await checkStillOpen()) {
-                  await page.mouse.click(1, 1).catch(() => {});
-                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
-                }
-
-                // 4) Last resort: reload clean baseline page so stale overlay never pollutes subsequent layers
-                if (await checkStillOpen()) {
-                  await loadBaselinePage().catch(() => {});
-                  recoveredBaseline = true;
-                }
+                // Never dismiss by coordinates. A vanished surface alone does not
+                // prove the original tab and expanded controls were restored.
+                const stillOpen = surfaceSelector && await page.evaluate(isSurfaceVisibleInBrowser, { surfaceSelector });
+                const restored = await currentState();
+                const reload = Boolean(stillOpen || !restored || mismatch(restored, before));
+                if (reload) await reloadAndVerify();
+                else await page.evaluate(cleanupLayerProbeAttributesInBrowser, { depth });
+                baselineVerified = true;
+                return reload;
+              } catch (err) {
+                throw new Error(`Layer recovery failed: ${err instanceof Error ? err.message : String(err)}`);
               }
-
-              if (!recoveredBaseline) {
-                await page
-                  .evaluate(cleanupLayerProbeAttributesInBrowser, { depth })
-                  .catch(() => {});
-              }
-              return recoveredBaseline;
             };
 
             const executeLayerTask = async (
@@ -2978,6 +3138,24 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               if (exploredLayers >= maxLayersPerPage) return false;
               if (task.visitKey) visitedTriggerKeys.add(task.visitKey);
 
+              baselineVerified = false;
+              const probe = await page.evaluateHandle((): TabProbe => ({}));
+              try {
+                return await runWithProbe(task, depth, probe);
+              } finally {
+                await probe.dispose();
+              }
+            };
+
+            const runWithProbe = async (
+              task: ResolvedLayerTask,
+              depth: number,
+              probe: JSHandle<TabProbe>,
+            ): Promise<boolean> => {
+              const before = await readState(
+                probe, task.visitKey && task.expectedKind === 'tab-panel' ? task.clickSelector : undefined,
+              );
+              baselineVerified = true;
               let openedSurfaceSelector: string | undefined;
               let recoveredBaseline = false;
 
@@ -3038,14 +3216,17 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                     }
                   }
                 }
-              } catch {
+              } catch (err) {
+                if (!baselineVerified) throw err;
                 // Single layer failure must not block remaining layers
               } finally {
-                if (!recoveredBaseline) {
+                if (baselineVerified && !recoveredBaseline) {
                   recoveredBaseline = await restoreLayerAndVerify(
                     task,
                     openedSurfaceSelector,
                     depth,
+                    before,
+                    probe,
                   );
                 }
               }
@@ -3082,7 +3263,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                       visitKey: trig.visitKey,
                       expectedKind: trig.kind,
                       closeKey: 'Escape',
-                      origTab: trig.origTab,
                       initialTriggerRect: trig.triggerRect,
                     },
                     depth,
@@ -3104,9 +3284,15 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
 
             try {
               // 1. Scan any overlays that were ALREADY visible on initial page load as isolated layers
-              for (const ov of initialOverlays) {
+              for (const initial of initialOverlays) {
                 if (exploredLayers >= maxLayersPerPage) break;
                 try {
+                  // Earlier exploration may have scrolled, dismissed or moved this shell.
+                  const [ov] = await page.evaluate(discoverInitialVisibleOverlaysInBrowser, {
+                    maxOverlays: maxLayersPerPage,
+                    recheck: initial,
+                  });
+                  if (!ov) continue;
                   const layerId = `layer-${layerIndex}`;
                   const layerMeta: LayerMeta = {
                     id: layerId,
@@ -3125,7 +3311,8 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   if (exploreLayers && exploredLayers < maxLayersPerPage) {
                     await discoverAndExploreInScope(ov.selector, 1);
                   }
-                } catch {
+                } catch (err) {
+                  if (!baselineVerified) throw err;
                   // Continue scanning remaining initial overlays / triggers
                 }
               }
