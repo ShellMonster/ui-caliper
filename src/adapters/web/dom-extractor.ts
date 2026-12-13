@@ -3119,6 +3119,18 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
+    // Keep empty focus targets as controls. Any child or generated content may paint an icon.
+    const isUnpaintedOverlay =
+      (st.position === 'absolute' || st.position === 'fixed') &&
+      item.el.matches('button:empty') &&
+      parseCssRgba(st.backgroundColor)?.[3] === 0 &&
+      st.backgroundImage === 'none' && st.boxShadow === 'none' &&
+      st.borderWidth === '0px' && st.borderImageSource === 'none' &&
+      st.outlineStyle === 'none' && st.filter === 'none' && st.backdropFilter === 'none' &&
+      st.content === 'normal' && !st.display.includes('list-item') &&
+      getStyle(item.el, '::before').content === 'none' &&
+      getStyle(item.el, '::after').content === 'none';
+
     return {
       id: `A-${idx + 1}`,
       kind: item.kind,
@@ -3138,6 +3150,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       isFloatingTool:
         (st.position === 'fixed' && item.controlTag === 'icon-button' && !closestPageHeader && !inNavContainer) ||
         undefined,
+      isUnpaintedOverlay: isUnpaintedOverlay || undefined,
       isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
       floatingBadgeRects: item.floatingBadgeRects,
       isPillCandidate: item.isPillCandidate,
