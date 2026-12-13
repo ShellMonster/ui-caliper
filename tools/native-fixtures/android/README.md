@@ -14,7 +14,22 @@ Minimal, anonymous, offline-buildable **Android View** application (not Jetpack 
 bash tools/native-fixtures/android/build-apk.sh
 ```
 
-By default the script creates an isolated temporary directory via `mktemp -d` and writes all intermediate files, an ephemeral `debug.keystore`, and `layout-validation-fixture-debug.apk` there without modifying the repository. You can also pass an explicit output directory outside the repo as the first argument.
+By default the script creates an isolated temporary output directory via `mktemp -d` without modifying the repository, or you can pass an explicit output directory outside the repo as the first argument.
+
+Build isolation and safety guarantees:
+
+- All intermediate artifacts (`res_compiled`, `gen`, `classes`, `dex`, unsigned APKs) and the ephemeral `debug.keystore` are created inside a separate `mktemp -d` working directory and automatically removed on exit (both on success and failure).
+- Only the final signed `layout-validation-fixture-debug.apk` is written to the output directory; existing files, subdirectories, and symlinks in an explicit output directory are never deleted or modified.
+- If `layout-validation-fixture-debug.apk` already exists (including as a symlink) in the output directory, the script refuses to overwrite it and exits non-zero.
+- On build failure or missing Android SDK, the script cleans up its own temporary artifacts without touching pre-existing files.
+
+## Regression Check
+
+```bash
+bash tools/native-fixtures/android/test-build-apk.sh
+```
+
+Verifies preservation of pre-existing markers, subdirectories, symlinks, and spaces in output paths, refusal on colliding APK files/symlinks, default and explicit signed APK builds without retained intermediates or keystores, and cleanup on missing SDK or mid-build failure.
 
 ## Install (for future device verification)
 
