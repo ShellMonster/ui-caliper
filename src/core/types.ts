@@ -514,16 +514,25 @@ export interface PerfStats {
   readonly gridItemsChecked?: number;
 }
 
+interface CandidateCounts {
+  readonly limit: number;
+  readonly truncatedQueries: number;
+  readonly examined: number;
+}
+
 export interface TruncationDiagnostics {
   readonly atoms?: {
     readonly limit: number;
     readonly total: number;
     readonly retained: number;
   };
-  readonly candidates?: {
-    readonly limit: number;
-    readonly truncatedQueries: number;
-    readonly examined: number;
+  /** Totals over reported stages. The aggregate limit is the largest cap that truncated. */
+  readonly candidates?: CandidateCounts & {
+    /** Bounded member scans, including visits before an early match. */
+    readonly railMembers?: CandidateCounts;
+    /** Candidate comparisons and capacity evictions, excluding geometric expiry. */
+    readonly activeWindow?: CandidateCounts;
+    readonly spacing?: CandidateCounts;
   };
   readonly findings?: {
     readonly limit: number;

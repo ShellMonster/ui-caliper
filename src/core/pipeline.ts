@@ -101,6 +101,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     });
     totalAnalysisMs = Math.round((totalAnalysisMs + spacingRes.analysisTimeMs) * 100) / 100;
     if (spacingRes.truncation) {
+      const rail = analysis.perf.truncation?.candidates;
+      const spacing = spacingRes.truncation.candidates;
       analysis = {
         ...analysis,
         perf: {
@@ -108,6 +110,17 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
           truncation: {
             ...analysis.perf.truncation,
             ...spacingRes.truncation,
+            ...(rail && spacing
+              ? {
+                  candidates: {
+                    ...rail,
+                    spacing,
+                    limit: Math.max(rail.limit, spacing.limit),
+                    truncatedQueries: rail.truncatedQueries + spacing.truncatedQueries,
+                    examined: rail.examined + spacing.examined,
+                  },
+                }
+              : {}),
           },
         },
       };
