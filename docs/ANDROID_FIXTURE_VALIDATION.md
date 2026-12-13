@@ -3,7 +3,7 @@
 ## Status and Scope
 
 - **UI toolkit**: Classic Android View (`Toolbar`, `LinearLayout`, `ScrollView`, `TextView`, `Button`, `ImageView`). This fixture does **not** use Jetpack Compose.
-- **Verification status**: **Offline source, build, manifest, and signature checks only.** No emulator or physical Android device was queried, started, installed to, or interacted with for this delivery. Actual on-device rendering, tap interaction, and accessibility tree extraction remain **unverified** and will be appended separately once a device session is available.
+- **Verification status**: **Offline source, build, manifest, and signature checks only; on-device verification incomplete.** During device validation attempts, the device tooling reported that the APK was installed, but the Android system remained unresponsive even after a data-preserving restart. As a result, interactive launch/tap flows were not completed, and no actual on-device hit-target or rendering conclusions were established. Actual on-device rendering, tap interaction, and accessibility tree extraction remain **unverified** and will be appended separately once a healthy device session is available.
 - **Package**: `io.uicaliper.fixture.layoutvalidation` (`MainActivity`, `minSdkVersion=26`, `targetSdkVersion=35`).
 - **Permissions**: Zero `<uses-permission>` declarations (`allowBackup="false"`, no network, storage, or personal data access).
 - **Build isolation**: [build-apk.sh](../tools/native-fixtures/android/build-apk.sh) compiles resources, Java sources, DEX bytecode, an ephemeral RSA-2048 debug keystore, and the signed APK inside an isolated temporary directory (`mktemp -d` by default). No build artifacts or signing keys are written into the repository.
@@ -57,7 +57,7 @@ Because this fixture uses classic Android View rather than Jetpack Compose, futu
 
 The following checks have **not** been executed and are required before claiming on-device validation:
 
-1. Install the offline-built APK on an Android emulator or physical device and confirm cold launch of `.MainActivity` without crashes.
+1. Confirm cold launch of `.MainActivity` without crashes on a healthy Android emulator or physical device (previous device attempts reported APK installation, but the Android system remained unresponsive even after a data-preserving restart).
 2. Tap each interactive target (`btn_large_wrap_primary`, `btn_large_wrap_secondary`, `full_bleed_action_row`, `small_icon_host_row`, `standalone_small_icon`, `parent_delegate_row`, `baseline_control_button`) and confirm `counter_summary` increments each counter independently (especially `hostRow` vs. `smallIcon`).
 3. Capture a live UIAutomator XML tree and matching screenshot, record exact viewport dimensions and density, and confirm actual bounds (dp) for `toolbar_title`, the wrapped buttons, the full-bleed row, and both 20 dp icons.
 4. Run `ui-caliper` Android adapter analysis against the captured tree and screenshot to record actual extracted atoms and findings for GAP-1 through GAP-4.
