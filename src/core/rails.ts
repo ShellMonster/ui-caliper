@@ -1,3 +1,4 @@
+import { validateAtomBoundsEvidence, validateSafeAreaInsets } from './capture-evidence.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
 import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
 import type {
@@ -173,12 +174,7 @@ function normalizeOptions(userOptions: AnalyzerOptions = {}) {
   if (userOptions.minTouchTargetPx !== undefined) {
     validateFiniteRange('minTouchTargetPx', userOptions.minTouchTargetPx, 44, 16, 96);
   }
-  if (userOptions.safeAreaInsets?.top !== undefined) {
-    validateFiniteRange('safeAreaInsets.top', userOptions.safeAreaInsets.top, 0, 0, 200);
-  }
-  if (userOptions.safeAreaInsets?.bottom !== undefined) {
-    validateFiniteRange('safeAreaInsets.bottom', userOptions.safeAreaInsets.bottom, 0, 0, 200);
-  }
+  validateSafeAreaInsets('AnalyzerOptions.safeAreaInsets', userOptions.safeAreaInsets);
   if (userOptions.popoverRules) {
     const pr = userOptions.popoverRules;
     if (pr.alignTolerancePx !== undefined) {
@@ -553,6 +549,12 @@ export function analyzeRailGrid(
   validateViewportDimensions(viewport);
   const startTime = performance.now();
   const opts = normalizeOptions(userOptions);
+  if (!Array.isArray(rawAtoms)) {
+    throw new TypeError('atoms must be an array of VisualAtom');
+  }
+  for (let i = 0; i < rawAtoms.length; i++) {
+    validateAtomBoundsEvidence(rawAtoms[i]);
+  }
   const atoms = retainCanonicalAtoms(rawAtoms, opts.maxAtoms);
   const railMembers = { limit: MAX_RAIL_MEMBERS_CHECKED, examined: 0, truncatedQueries: 0 };
   const activeWindowStats = { limit: MAX_ACTIVE_WINDOW_COMPARE, examined: 0, truncatedQueries: 0 };

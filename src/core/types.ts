@@ -479,8 +479,10 @@ export interface SpacingAnnotation {
   readonly highlightRect?: BoxRect;
   /** Optional secondary reference band (e.g., opposite padding or viewport margin). */
   readonly secondaryRect?: BoxRect;
-  /** Logical Y coordinate of the mobile safe-area boundary line. */
+  /** Logical Y coordinate of the mobile safe-area boundary line (top/bottom). */
   readonly safeAreaLineY?: number;
+  /** Logical X coordinate of the mobile safe-area boundary line (left/right). */
+  readonly safeAreaLineX?: number;
   /** Provenance of the geometry or safe-area bound used for this finding. */
   readonly evidenceSource?: GeometryEvidenceSource | SafeAreaEvidenceSource;
   /** True when the threshold or bound was inferred from a heuristic default rather than measured or explicitly configured. */
@@ -569,7 +571,7 @@ export interface AnalyzerOptions {
   readonly gridStepPx?: number;
   /** Optional mobile minimum touch-target size override (16..96). Default: iOS 44pt, Android 48dp. */
   readonly minTouchTargetPx?: number;
-  /** Optional mobile safe-area inset overrides (top/bottom in 0..200). */
+  /** Optional mobile safe-area inset overrides (top/bottom/left/right in 0..200). */
   readonly safeAreaInsets?: SafeAreaInsets;
   /** Enable cross-platform spacing, padding, margin, overlap, overflow & mobile rules. Default: true */
   readonly enableSpacingRules?: boolean;
