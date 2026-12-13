@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="fixture_toolbar" type="id" />
+    <item name="toolbar_title" type="id" />
+    <item name="counter_summary" type="id" />
+    <item name="btn_large_wrap_primary" type="id" />
+    <item name="btn_large_wrap_secondary" type="id" />
+    <item name="full_bleed_action_row" type="id" />
+    <item name="full_bleed_action_label" type="id" />
+    <item name="small_icon_host_row" type="id" />
+    <item name="small_icon_host_label" type="id" />
+    <item name="standalone_small_icon" type="id" />
+    <item name="parent_delegate_row" type="id" />
+    <item name="parent_delegate_label" type="id" />
+    <item name="delegated_small_icon" type="id" />
+    <item name="baseline_control_button" type="id" />
+</resources>
