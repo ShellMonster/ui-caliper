@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
 import { buildMacOSSnapshot } from './mapper.js';
-import { parseMacOSCaptureResponse } from './protocol.js';
+import { parseMacOSCaptureResponse, validateMacOSTargetEvidence } from './protocol.js';
 import {
   MACOS_CAPTURE_SCHEMA_VERSION,
   MACOS_PLATFORM,
@@ -283,7 +283,10 @@ export async function captureMacOSWindow(
       };
     }
 
-    const response: MacOSCaptureResponse = parseMacOSCaptureResponse(stdout, options.parseOptions);
+    const response: MacOSCaptureResponse = parseMacOSCaptureResponse(stdout, {
+      ...options.parseOptions,
+      redactInputValues,
+    });
 
     if (response.status === 'error') {
       const err = new MacOSCaptureAdapterError(
@@ -301,6 +304,36 @@ export async function captureMacOSWindow(
         permissions: response.permissions,
         warnings: response.warnings,
       };
+    }
+
+    if (exitCode !== 0) {
+      const err = new MacOSCaptureAdapterError(
+        'helper_execution_failed',
+        `macOS capture helper exited with non-zero code ${exitCode} despite status "${response.status}"${stderr.trim() ? `: ${stderr.trim()}` : ''}`,
+        {
+          details: {
+            exitCode: String(exitCode),
+            status: response.status,
+          },
+          captureResponse: response,
+        },
+      );
+      return {
+        ok: false,
+        error: err,
+        response,
+        permissions: response.permissions,
+        warnings: response.warnings,
+      };
+    }
+
+    if (response.window) {
+      validateMacOSTargetEvidence(
+        { pid, windowId, bundleId, windowTitle },
+        response.window,
+        response.request,
+        response,
+      );
     }
 
     let screenshotPng: Buffer | undefined;

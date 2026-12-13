@@ -22,17 +22,17 @@ src/adapters/macos/
 ## 2. Security, Privacy, and Bounded Parsing Guarantees
 
 1. **Bounded protocol parsing (`parseMacOSCaptureResponse`)**:
-   - Enforces byte size cap (`maxBytes`, default `20 MB`) before `JSON.parse`.
-   - Enforces AX tree `maxDepth` (default `128`) and `maxNodes` (default `50,000`), plus display (`32`) and warning (`256`) limits.
-   - Requires `schemaVersion === '1.0.0'`, `platform === 'macos'`, `unit === 'pt'`, finite numbers, valid enum values, geometrically consistent `RectPt` (`right`, `bottom`, `midX`, `midY`), and `(0, 0)` window-local origin matching `coordinateSpace.globalOriginPt`.
-2. **Untrusted `screenshot.filePath` is metadata only**:
+   - Enforces byte size cap (`maxBytes`, default `20 MB`) consistently for raw strings, `Buffer`s, and pre-parsed JS objects (via a bounded, cycle-safe UTF-8 JSON byte estimator that stops early without allocating a full serialized string).
+   - Enforces AX tree `maxDepth` (default `128`), `maxNodes` (default `50,000`), unique non-empty node `id`s, plus display (`32`) and warning (`256`) limits.
+   - Requires `schemaVersion === '1.0.0'`, `platform === 'macos'`, `unit === 'pt'`, finite numbers, valid enum values, geometrically consistent `RectPt` (`right`, `bottom`, `midX`, `midY`), `(0, 0)` window-local origin matching `coordinateSpace.globalOriginPt`, and `clippedLocalPt` lying inside `window.frameLocalPt` and matching `frameLocalPt ∩ window.frameLocalPt` (while preserving real negative global coordinates and partial clipping).
+2. **Untrusted `screenshot.filePath` is metadata only & strict physical scale verification**:
    - `response.screenshot.filePath` embedded inside JSON is **never** opened or read from disk.
-   - PNG bytes are accepted **only** when explicitly provided by the caller (`options.screenshotPng` Buffer or `loadMacOSOfflineSnapshot({ screenshotPath })`), size-checked (`<= 64 MB`), decoded via `src/core/png-codec.ts` (CRC32 + zip-bomb + 40M pixel caps), and verified against `window.frameLocalPt`, `scaleFactor`, and `screenshot.physicalSizePx`.
-3. **Defense-in-depth input privacy**:
-   - `AXSecureTextField` (by role or subrole) is redacted unconditionally, even if a payload supplies a raw `value` or the caller passes `redactInputValues: false`.
-   - Editable inputs (`AXTextField`, `AXTextArea`, `AXComboBox`, `AXSearchField`) are redacted by default (`redactInputValues: true`).
-4. **Explicit target & read-only OS permissions**:
-   - `captureMacOSWindow` rejects calls without `pid`, `bundleId`, or `windowId` before spawning the helper.
+   - PNG bytes are accepted **only** when explicitly provided by the caller (`options.screenshotPng` Buffer or `loadMacOSOfflineSnapshot({ screenshotPath })`), size-checked (`<= 64 MB`), decoded via `src/core/png-codec.ts` (CRC32 + zip-bomb + 40M pixel caps), and verified against `window.frameLocalPt`, `window.coordinateSpace.scaleFactor`, `screenshot.scaleFactor`, and `screenshot.physicalSizePx` within integer physical-pixel rounding (`±2px`), rejecting mismatched scales (e.g., 1x or 1.9x PNGs on a 2x window).
+3. **Defense-in-depth input privacy (non-mutating, subtree-pruning)**:
+   - `AXSecureTextField` (by role or subrole) is redacted unconditionally across all public parse, mapping, response, atom, and clipped-node diagnostic outputs, even if a tampered payload supplies `title`/`label`/`value` or nested descendants or the caller passes `redactInputValues: false`.
+   - Editable inputs (`AXTextField`, `AXTextArea`, `AXComboBox`, `AXSearchField`) strip `title`, `label`, `value`, and child subtrees by default (`redactInputValues: true`) without mutating the caller's input object.
+4. **Explicit target verification, exit-code integrity, & read-only OS permissions**:
+   - `captureMacOSWindow` rejects calls without `pid`, `bundleId`, or `windowId` before spawning the helper, verifies returned `window` and echoed `request` target evidence (`pid`, `windowId`, `bundleId`, `windowTitle`) against requested parameters, and refuses to mask non-zero helper exit codes with `status: 'ok' | 'degraded'` JSON while preserving structured error responses and valid `exitCode === 0` permission degradation.
    - `checkMacOSCapturePermissions` invokes `check-permissions --compact` and never prompts or mutates Accessibility or Screen Recording permissions.
 
 ## 3. Coordinate Space, Clipping, Multi-Scale, and Evidence Mapping

@@ -33,6 +33,391 @@ import {
 
 const RECT_EPSILON = 0.06;
 const ORIGIN_EPSILON = 0.51;
+const MAX_OBJECT_MEASURE_DEPTH = 512;
+
+const ALWAYS_REDACTED_ROLES = new Set<string>(['AXSecureTextField']);
+
+const EDITABLE_INPUT_ROLES = new Set<string>([
+  'AXTextField',
+  'AXTextArea',
+  'AXComboBox',
+  'AXSearchField',
+  'AXSecureTextField',
+]);
+
+const parserRedactedNodeCounts = new WeakMap<MacOSCaptureResponse, number>();
+
+export function isAlwaysRedactedMacOSNode(node: {
+  readonly role: string;
+  readonly subrole: string | null;
+}): boolean {
+  return (
+    ALWAYS_REDACTED_ROLES.has(node.role) ||
+    (node.subrole !== null && ALWAYS_REDACTED_ROLES.has(node.subrole))
+  );
+}
+
+export function isEditableInputMacOSNode(node: {
+  readonly role: string;
+  readonly subrole: string | null;
+}): boolean {
+  return (
+    EDITABLE_INPUT_ROLES.has(node.role) ||
+    (node.subrole !== null && EDITABLE_INPUT_ROLES.has(node.subrole))
+  );
+}
+
+export function shouldRedactMacOSNode(
+  node: {
+    readonly role: string;
+    readonly subrole: string | null;
+    readonly valueRedacted: boolean;
+  },
+  redactInputValues: boolean,
+): boolean {
+  return (
+    isAlwaysRedactedMacOSNode(node) ||
+    node.valueRedacted ||
+    (isEditableInputMacOSNode(node) && redactInputValues)
+  );
+}
+
+export function hasUnredactedMacOSNodeContent(node: {
+  readonly title: string | null;
+  readonly label: string | null;
+  readonly value: string | null;
+  readonly valueRedacted: boolean;
+  readonly children: readonly unknown[];
+}): boolean {
+  return (
+    !node.valueRedacted ||
+    (node.title !== null && node.title.length > 0) ||
+    (node.label !== null && node.label.length > 0) ||
+    (node.value !== null && node.value.length > 0) ||
+    node.children.length > 0
+  );
+}
+
+export function getParserRedactedNodeCount(response: MacOSCaptureResponse): number {
+  return parserRedactedNodeCounts.get(response) ?? 0;
+}
+
+export function redactMacOSAXNodeTree(
+  node: MacOSAXNodeSnapshot,
+  redactInputValues: boolean,
+): { readonly node: MacOSAXNodeSnapshot; readonly adapterRedactedCount: number } {
+  if (shouldRedactMacOSNode(node, redactInputValues)) {
+    const adapterRedactedCount = hasUnredactedMacOSNodeContent(node) ? 1 : 0;
+    return {
+      node: {
+        ...node,
+        title: null,
+        label: null,
+        value: null,
+        valueRedacted: true,
+        children: [],
+      },
+      adapterRedactedCount,
+    };
+  }
+
+  let adapterRedactedCount = 0;
+  let changed = false;
+  const sanitizedChildren: MacOSAXNodeSnapshot[] = [];
+  for (const child of node.children) {
+    const res = redactMacOSAXNodeTree(child, redactInputValues);
+    adapterRedactedCount += res.adapterRedactedCount;
+    if (res.node !== child) {
+      changed = true;
+    }
+    sanitizedChildren.push(res.node);
+  }
+
+  return {
+    node: changed ? { ...node, children: sanitizedChildren } : node,
+    adapterRedactedCount,
+  };
+}
+
+export function validateClippedLocalPtAgainstWindow(
+  frameLocalPt: BoxRect,
+  clippedLocalPt: BoxRect,
+  windowFrameLocalPt: BoxRect,
+  path: string,
+): void {
+  if (
+    clippedLocalPt.left < windowFrameLocalPt.left - RECT_EPSILON ||
+    clippedLocalPt.top < windowFrameLocalPt.top - RECT_EPSILON ||
+    clippedLocalPt.right > windowFrameLocalPt.right + RECT_EPSILON ||
+    clippedLocalPt.bottom > windowFrameLocalPt.bottom + RECT_EPSILON
+  ) {
+    invalid(`${path}.clippedLocalPt`, 'clippedLocalPt lies outside window bounds');
+  }
+
+  const expLeft = Math.max(frameLocalPt.left, windowFrameLocalPt.left);
+  const expTop = Math.max(frameLocalPt.top, windowFrameLocalPt.top);
+  const expRight = Math.min(frameLocalPt.right, windowFrameLocalPt.right);
+  const expBottom = Math.min(frameLocalPt.bottom, windowFrameLocalPt.bottom);
+
+  if (expRight <= expLeft + RECT_EPSILON || expBottom <= expTop + RECT_EPSILON) {
+    invalid(
+      `${path}.clippedLocalPt`,
+      'node frameLocalPt has no visible intersection with window bounds',
+    );
+  }
+
+  if (
+    Math.abs(clippedLocalPt.left - expLeft) > RECT_EPSILON ||
+    Math.abs(clippedLocalPt.top - expTop) > RECT_EPSILON ||
+    Math.abs(clippedLocalPt.right - expRight) > RECT_EPSILON ||
+    Math.abs(clippedLocalPt.bottom - expBottom) > RECT_EPSILON
+  ) {
+    invalid(
+      `${path}.clippedLocalPt`,
+      'clippedLocalPt is inconsistent with intersection of frameLocalPt and window.frameLocalPt',
+    );
+  }
+}
+
+export function validateMacOSTargetEvidence(
+  expected: {
+    readonly pid?: number | null;
+    readonly windowId?: number | null;
+    readonly bundleId?: string | null;
+    readonly windowTitle?: string | null;
+  },
+  window: MacOSWindowMetadata,
+  echoedRequest?: MacOSCaptureRequest,
+  captureResponse?: MacOSCaptureResponse,
+): void {
+  if (expected.pid !== undefined && expected.pid !== null) {
+    if (window.pid !== expected.pid) {
+      throw new MacOSCaptureAdapterError(
+        'pid_window_mismatch',
+        `Captured window pid ${window.pid} does not match requested pid ${expected.pid}`,
+        {
+          details: { expectedPid: String(expected.pid), actualPid: String(window.pid) },
+          captureResponse,
+        },
+      );
+    }
+    if (echoedRequest && echoedRequest.pid !== expected.pid) {
+      throw new MacOSCaptureAdapterError(
+        'target_mismatch',
+        `Capture response request.pid ${String(echoedRequest.pid)} does not match requested pid ${expected.pid}`,
+        {
+          details: { expectedPid: String(expected.pid), echoedPid: String(echoedRequest.pid) },
+          captureResponse,
+        },
+      );
+    }
+  }
+
+  if (expected.windowId !== undefined && expected.windowId !== null) {
+    if (window.windowId !== expected.windowId) {
+      throw new MacOSCaptureAdapterError(
+        'pid_window_mismatch',
+        `Captured windowId ${window.windowId} does not match requested windowId ${expected.windowId}`,
+        {
+          details: {
+            expectedWindowId: String(expected.windowId),
+            actualWindowId: String(window.windowId),
+          },
+          captureResponse,
+        },
+      );
+    }
+    if (echoedRequest && echoedRequest.windowId !== expected.windowId) {
+      throw new MacOSCaptureAdapterError(
+        'target_mismatch',
+        `Capture response request.windowId ${String(echoedRequest.windowId)} does not match requested windowId ${expected.windowId}`,
+        {
+          details: {
+            expectedWindowId: String(expected.windowId),
+            echoedWindowId: String(echoedRequest.windowId),
+          },
+          captureResponse,
+        },
+      );
+    }
+  }
+
+  if (expected.bundleId !== undefined && expected.bundleId !== null) {
+    if (window.bundleId !== expected.bundleId) {
+      throw new MacOSCaptureAdapterError(
+        'target_mismatch',
+        `Captured window bundleId "${String(window.bundleId)}" does not match requested bundleId "${expected.bundleId}"`,
+        {
+          details: {
+            expectedBundleId: expected.bundleId,
+            actualBundleId: String(window.bundleId),
+          },
+          captureResponse,
+        },
+      );
+    }
+    if (echoedRequest && echoedRequest.bundleId !== expected.bundleId) {
+      throw new MacOSCaptureAdapterError(
+        'target_mismatch',
+        `Capture response request.bundleId "${String(echoedRequest.bundleId)}" does not match requested bundleId "${expected.bundleId}"`,
+        {
+          details: {
+            expectedBundleId: expected.bundleId,
+            echoedBundleId: String(echoedRequest.bundleId),
+          },
+          captureResponse,
+        },
+      );
+    }
+  }
+
+  if (expected.windowTitle !== undefined && expected.windowTitle !== null) {
+    if (window.title !== expected.windowTitle) {
+      throw new MacOSCaptureAdapterError(
+        'target_mismatch',
+        `Captured window title "${window.title}" does not match requested windowTitle "${expected.windowTitle}"`,
+        {
+          details: {
+            expectedWindowTitle: expected.windowTitle,
+            actualWindowTitle: window.title,
+          },
+          captureResponse,
+        },
+      );
+    }
+    if (echoedRequest && echoedRequest.windowTitle !== expected.windowTitle) {
+      throw new MacOSCaptureAdapterError(
+        'target_mismatch',
+        `Capture response request.windowTitle "${String(echoedRequest.windowTitle)}" does not match requested windowTitle "${expected.windowTitle}"`,
+        {
+          details: {
+            expectedWindowTitle: expected.windowTitle,
+            echoedWindowTitle: String(echoedRequest.windowTitle),
+          },
+          captureResponse,
+        },
+      );
+    }
+  }
+}
+
+function measureJsonStringBytesBounded(str: string, remaining: number): number {
+  let bytes = 2; // surrounding quotes
+  if (bytes > remaining) return bytes;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x0c || code === 0x0a || code === 0x0d || code === 0x09) {
+      bytes += 2;
+    } else if (code < 0x20) {
+      bytes += 6; // \u00XX
+    } else if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 6; // lone surrogate escaped as \uXXXX
+      }
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      bytes += 6; // lone surrogate escaped as \uXXXX
+    } else {
+      bytes += 3;
+    }
+    if (bytes > remaining) return bytes;
+  }
+  return bytes;
+}
+
+function assertObjectWithinMaxBytes(value: unknown, maxBytes: number): void {
+  let totalBytes = 0;
+  const ancestors = new Set<object>();
+
+  const addBytes = (delta: number): void => {
+    totalBytes += delta;
+    if (totalBytes > maxBytes) {
+      throw new MacOSCaptureAdapterError(
+        'payload_too_large',
+        `macOS capture payload object size exceeds limit ${maxBytes} bytes`,
+      );
+    }
+  };
+
+  const visit = (val: unknown, depth: number): void => {
+    if (depth > MAX_OBJECT_MEASURE_DEPTH) {
+      throw new MacOSCaptureAdapterError(
+        'tree_limit_exceeded',
+        `macOS capture object nesting depth exceeds limit ${MAX_OBJECT_MEASURE_DEPTH}`,
+      );
+    }
+
+    if (val === null || val === undefined) {
+      addBytes(4); // null
+      return;
+    }
+
+    switch (typeof val) {
+      case 'boolean':
+        addBytes(val ? 4 : 5);
+        return;
+      case 'number':
+        addBytes(Number.isFinite(val) ? String(val).length : 4);
+        return;
+      case 'string':
+        addBytes(measureJsonStringBytesBounded(val, maxBytes - totalBytes));
+        return;
+      case 'bigint':
+        invalid('root', 'bigint values are not valid JSON');
+        return;
+      case 'object':
+        break;
+      default:
+        addBytes(4);
+        return;
+    }
+
+    const obj = val as object;
+    if (ancestors.has(obj)) {
+      invalid('root', 'circular reference in macOS capture payload object');
+    }
+    ancestors.add(obj);
+    try {
+      if (Array.isArray(obj)) {
+        addBytes(2); // []
+        for (let i = 0; i < obj.length; i++) {
+          if (i > 0) addBytes(1); // ,
+          const item = obj[i];
+          if (item === undefined || typeof item === 'function' || typeof item === 'symbol') {
+            addBytes(4); // null
+          } else {
+            visit(item, depth + 1);
+          }
+        }
+      } else {
+        addBytes(2); // {}
+        let first = true;
+        for (const key of Object.keys(obj)) {
+          const propVal = (obj as Record<string, unknown>)[key];
+          if (propVal === undefined || typeof propVal === 'function' || typeof propVal === 'symbol') {
+            continue;
+          }
+          if (!first) addBytes(1); // ,
+          first = false;
+          addBytes(measureJsonStringBytesBounded(key, maxBytes - totalBytes));
+          addBytes(1); // :
+          visit(propVal, depth + 1);
+        }
+      }
+    } finally {
+      ancestors.delete(obj);
+    }
+  };
+
+  visit(value, 0);
+}
 
 const CAPTURE_STATUSES = new Set<MacOSCaptureStatus>(['ok', 'degraded', 'error']);
 
@@ -430,7 +815,11 @@ function readError(value: unknown, path: string): MacOSCaptureError {
 interface TreeParseLimits {
   readonly maxDepth: number;
   readonly maxNodes: number;
+  readonly redactInputValues: boolean;
+  readonly windowFrameLocalPt: BoxRect | null;
+  readonly seenIds: Set<string>;
   count: number;
+  adapterRedactedCount: number;
 }
 
 function readAXNode(
@@ -454,9 +843,37 @@ function readAXNode(
   }
 
   const obj = readRecord(value, path);
+  const id = readString(obj.id, `${path}.id`);
+  if (id.trim().length === 0) {
+    invalid(`${path}.id`, 'AX node id must be non-empty');
+  }
+  if (limits.seenIds.has(id)) {
+    invalid(`${path}.id`, `duplicate AX node id "${id}"`);
+  }
+  limits.seenIds.add(id);
+
   const rawChildren = obj.children;
   if (!Array.isArray(rawChildren)) {
     invalid(`${path}.children`, 'expected array');
+  }
+
+  const role = readString(obj.role, `${path}.role`);
+  const subrole = readOptionalString(obj.subrole, `${path}.subrole`);
+  const title = readOptionalString(obj.title, `${path}.title`);
+  const label = readOptionalString(obj.label, `${path}.label`);
+  const valueStr = readOptionalString(obj.value, `${path}.value`);
+  const valueRedacted = readBoolean(obj.valueRedacted, `${path}.valueRedacted`);
+  const frameGlobalPt = readRectPt(obj.frameGlobalPt, `${path}.frameGlobalPt`);
+  const frameLocalPt = readRectPt(obj.frameLocalPt, `${path}.frameLocalPt`);
+  const clippedLocalPt = readRectPt(obj.clippedLocalPt, `${path}.clippedLocalPt`);
+
+  if (limits.windowFrameLocalPt) {
+    validateClippedLocalPtAgainstWindow(
+      frameLocalPt,
+      clippedLocalPt,
+      limits.windowFrameLocalPt,
+      path,
+    );
   }
 
   const children: MacOSAXNodeSnapshot[] = [];
@@ -464,29 +881,43 @@ function readAXNode(
     children.push(readAXNode(rawChildren[i], `${path}.children[${i}]`, currentDepth + 1, limits));
   }
 
+  const redactNode = shouldRedactMacOSNode({ role, subrole, valueRedacted }, limits.redactInputValues);
+  if (
+    redactNode &&
+    hasUnredactedMacOSNodeContent({
+      title,
+      label,
+      value: valueStr,
+      valueRedacted,
+      children,
+    })
+  ) {
+    limits.adapterRedactedCount += 1;
+  }
+
   return {
-    id: readString(obj.id, `${path}.id`),
+    id,
     parentId: readOptionalString(obj.parentId, `${path}.parentId`),
     depth: readNonNegativeInteger(obj.depth, `${path}.depth`),
-    role: readString(obj.role, `${path}.role`),
-    subrole: readOptionalString(obj.subrole, `${path}.subrole`),
+    role,
+    subrole,
     roleCategory: readEnum(obj.roleCategory, AX_ROLE_CATEGORIES, `${path}.roleCategory`),
-    title: readOptionalString(obj.title, `${path}.title`),
-    label: readOptionalString(obj.label, `${path}.label`),
+    title: redactNode ? null : title,
+    label: redactNode ? null : label,
     identifier: readOptionalString(obj.identifier, `${path}.identifier`),
-    value: readOptionalString(obj.value, `${path}.value`),
-    valueRedacted: readBoolean(obj.valueRedacted, `${path}.valueRedacted`),
+    value: redactNode ? null : valueStr,
+    valueRedacted: redactNode ? true : valueRedacted,
     enabled: readBoolean(obj.enabled, `${path}.enabled`),
     focused: readBoolean(obj.focused, `${path}.focused`),
     selected: readOptionalBoolean(obj.selected, `${path}.selected`),
-    frameGlobalPt: readRectPt(obj.frameGlobalPt, `${path}.frameGlobalPt`),
-    frameLocalPt: readRectPt(obj.frameLocalPt, `${path}.frameLocalPt`),
-    clippedLocalPt: readRectPt(obj.clippedLocalPt, `${path}.clippedLocalPt`),
+    frameGlobalPt,
+    frameLocalPt,
+    clippedLocalPt,
     isClippedByWindow: readBoolean(obj.isClippedByWindow, `${path}.isClippedByWindow`),
     inTitlebar: readBoolean(obj.inTitlebar, `${path}.inTitlebar`),
     inToolbar: readBoolean(obj.inToolbar, `${path}.inToolbar`),
     inNavigation: readBoolean(obj.inNavigation, `${path}.inNavigation`),
-    children,
+    children: redactNode ? [] : children,
   };
 }
 
@@ -534,6 +965,8 @@ export function parseMacOSCaptureResponse(
     MAX_MACOS_TREE_NODES,
   );
 
+  const redactInputValues = options.redactInputValues ?? true;
+
   let parsed: unknown = raw;
   if (Buffer.isBuffer(raw)) {
     if (raw.byteLength > maxBytes) {
@@ -564,6 +997,8 @@ export function parseMacOSCaptureResponse(
         cause: err,
       });
     }
+  } else {
+    assertObjectWithinMaxBytes(raw, maxBytes);
   }
 
   const obj = readRecord(parsed, 'root');
@@ -607,7 +1042,15 @@ export function parseMacOSCaptureResponse(
     obj.window === undefined || obj.window === null ? null : readWindow(obj.window, 'window');
   const screenshot = readScreenshot(obj.screenshot, 'screenshot');
 
-  const limits: TreeParseLimits = { maxDepth, maxNodes, count: 0 };
+  const limits: TreeParseLimits = {
+    maxDepth,
+    maxNodes,
+    redactInputValues,
+    windowFrameLocalPt: window?.frameLocalPt ?? null,
+    seenIds: new Set<string>(),
+    count: 0,
+    adapterRedactedCount: 0,
+  };
   const root =
     obj.root === undefined || obj.root === null
       ? null
@@ -633,9 +1076,10 @@ export function parseMacOSCaptureResponse(
     if (!stats) {
       invalid('stats', `status "${status}" requires capture stats`);
     }
+    validateMacOSTargetEvidence(request, window);
   }
 
-  return {
+  const response: MacOSCaptureResponse = {
     schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,
     platform: MACOS_PLATFORM,
     unit: MACOS_UNIT,
@@ -652,4 +1096,8 @@ export function parseMacOSCaptureResponse(
     warnings,
     error,
   };
+  if (limits.adapterRedactedCount > 0) {
+    parserRedactedNodeCounts.set(response, limits.adapterRedactedCount);
+  }
+  return response;
 }

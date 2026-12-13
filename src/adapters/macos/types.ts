@@ -219,6 +219,7 @@ export type MacOSAdapterErrorCode =
   | 'tree_limit_exceeded'
   | 'invalid_screenshot_png'
   | 'screenshot_dimension_mismatch'
+  | 'target_mismatch'
   | 'capture_error_response'
   | 'helper_execution_failed';
 
@@ -251,6 +252,8 @@ export interface MacOSParseProtocolOptions {
   readonly maxDepth?: number;
   /** Maximum AX nodes allowed during parsing (1..MAX_MACOS_TREE_NODES). Default: 50000. */
   readonly maxNodes?: number;
+  /** Redact non-secure editable input values, titles, labels, and subtrees. Default: `true`. `AXSecureTextField` is always redacted. */
+  readonly redactInputValues?: boolean;
 }
 
 export interface MacOSAdaptOptions {

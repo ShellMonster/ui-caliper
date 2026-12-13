@@ -10,7 +10,14 @@ import type {
   PerfStats,
   VisualAtom,
 } from '../../core/types.js';
-import { parseMacOSCaptureResponse } from './protocol.js';
+import {
+  getParserRedactedNodeCount,
+  hasUnredactedMacOSNodeContent,
+  parseMacOSCaptureResponse,
+  redactMacOSAXNodeTree,
+  shouldRedactMacOSNode,
+  validateClippedLocalPtAgainstWindow,
+} from './protocol.js';
 import {
   MACOS_CAPTURE_SCHEMA_VERSION,
   MACOS_PLATFORM,
@@ -29,18 +36,9 @@ import {
   type MacOSWindowMetadata,
 } from './types.js';
 
-const ALWAYS_REDACTED_ROLES = new Set<string>(['AXSecureTextField']);
-
-const EDITABLE_INPUT_ROLES = new Set<string>([
-  'AXTextField',
-  'AXTextArea',
-  'AXComboBox',
-  'AXSearchField',
-  'AXSecureTextField',
-]);
-
 const CLIP_OVERFLOW_TOLERANCE_PT = 0.5;
-const SCALE_TOLERANCE = 0.15;
+const PHYSICAL_PIXEL_ROUNDING_TOLERANCE_PX = 2;
+const LOGICAL_SIZE_TOLERANCE_PT = 0.5;
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -60,20 +58,6 @@ function validateIntOption(
   return value;
 }
 
-function isAlwaysRedactedNode(node: MacOSAXNodeSnapshot): boolean {
-  return (
-    ALWAYS_REDACTED_ROLES.has(node.role) ||
-    (node.subrole !== null && ALWAYS_REDACTED_ROLES.has(node.subrole))
-  );
-}
-
-function isEditableInputNode(node: MacOSAXNodeSnapshot): boolean {
-  return (
-    EDITABLE_INPUT_ROLES.has(node.role) ||
-    (node.subrole !== null && EDITABLE_INPUT_ROLES.has(node.subrole))
-  );
-}
-
 function shortRole(role: string): string {
   return role.startsWith('AX') && role.length > 2 ? role.slice(2) : role;
 }
@@ -89,27 +73,33 @@ function buildSelector(node: MacOSAXNodeSnapshot): string {
 function resolveSafeNodeText(
   node: MacOSAXNodeSnapshot,
   redactInputValues: boolean,
-): { readonly text: string | undefined; readonly adapterRedacted: boolean } {
-  const alwaysRedacted = isAlwaysRedactedNode(node);
-  const editable = isEditableInputNode(node);
-  const shouldRedactValue =
-    alwaysRedacted || node.valueRedacted || (editable && redactInputValues);
-
-  const rawValue = node.value?.trim() ?? '';
-  const adapterRedacted = shouldRedactValue && rawValue.length > 0;
+): {
+  readonly text: string | undefined;
+  readonly shouldRedact: boolean;
+  readonly adapterRedacted: boolean;
+} {
+  const shouldRedact = shouldRedactMacOSNode(node, redactInputValues);
+  if (shouldRedact) {
+    return {
+      text: undefined,
+      shouldRedact: true,
+      adapterRedacted: hasUnredactedMacOSNodeContent(node),
+    };
+  }
 
   const title = node.title?.trim() ?? '';
   const label = node.label?.trim() ?? '';
   if (title.length > 0) {
-    return { text: title, adapterRedacted };
+    return { text: title, shouldRedact: false, adapterRedacted: false };
   }
   if (label.length > 0) {
-    return { text: label, adapterRedacted };
+    return { text: label, shouldRedact: false, adapterRedacted: false };
   }
-  if (!shouldRedactValue && rawValue.length > 0) {
-    return { text: rawValue, adapterRedacted };
+  const rawValue = node.value?.trim() ?? '';
+  if (rawValue.length > 0) {
+    return { text: rawValue, shouldRedact: false, adapterRedacted: false };
   }
-  return { text: undefined, adapterRedacted };
+  return { text: undefined, shouldRedact: false, adapterRedacted: false };
 }
 
 function buildDisplayLabel(
@@ -317,9 +307,92 @@ export interface ValidatedMacOSScreenshot {
   readonly screenSizePx: { readonly width: number; readonly height: number };
 }
 
+function assertPhysicalPixelsMatchScale(
+  widthPx: number,
+  heightPx: number,
+  window: MacOSWindowMetadata,
+  expectedScale: number,
+  sourceLabel: string,
+  scaleLabel: string,
+): void {
+  const expectedW = window.frameLocalPt.width * expectedScale;
+  const expectedH = window.frameLocalPt.height * expectedScale;
+  if (
+    Math.abs(widthPx - expectedW) > PHYSICAL_PIXEL_ROUNDING_TOLERANCE_PX ||
+    Math.abs(heightPx - expectedH) > PHYSICAL_PIXEL_ROUNDING_TOLERANCE_PX
+  ) {
+    throw new MacOSCaptureAdapterError(
+      'screenshot_dimension_mismatch',
+      `${sourceLabel} dimensions ${widthPx}x${heightPx}px do not match ${scaleLabel} (${expectedScale}x on ${window.frameLocalPt.width}x${window.frameLocalPt.height}pt -> expected ~${Math.round(expectedW)}x${Math.round(expectedH)}px)`,
+      {
+        details: {
+          actualWidth: String(widthPx),
+          actualHeight: String(heightPx),
+          expectedWidth: String(Math.round(expectedW)),
+          expectedHeight: String(Math.round(expectedH)),
+          expectedScale: String(expectedScale),
+        },
+      },
+    );
+  }
+}
+
+function validateScreenshotMetadataAgainstWindow(
+  response: MacOSCaptureResponse,
+  window: MacOSWindowMetadata,
+): void {
+  const windowScale = window.coordinateSpace.scaleFactor;
+  const logicalSize = response.screenshot.logicalSizePt;
+  if (logicalSize) {
+    if (
+      Math.abs(logicalSize.width - window.frameLocalPt.width) > LOGICAL_SIZE_TOLERANCE_PT ||
+      Math.abs(logicalSize.height - window.frameLocalPt.height) > LOGICAL_SIZE_TOLERANCE_PT
+    ) {
+      throw new MacOSCaptureAdapterError(
+        'screenshot_dimension_mismatch',
+        `Screenshot logicalSizePt ${logicalSize.width}x${logicalSize.height}pt does not match window frameLocalPt ${window.frameLocalPt.width}x${window.frameLocalPt.height}pt`,
+        {
+          details: {
+            screenshotWidthPt: String(logicalSize.width),
+            screenshotHeightPt: String(logicalSize.height),
+            windowWidthPt: String(window.frameLocalPt.width),
+            windowHeightPt: String(window.frameLocalPt.height),
+          },
+        },
+      );
+    }
+  }
+
+  const declaredPx = response.screenshot.physicalSizePx;
+  if (declaredPx) {
+    assertPhysicalPixelsMatchScale(
+      declaredPx.width,
+      declaredPx.height,
+      window,
+      windowScale,
+      'Screenshot metadata physicalSizePx',
+      'window coordinateSpace.scaleFactor',
+    );
+  }
+
+  const declaredScale = response.screenshot.scaleFactor;
+  if (declaredScale !== null) {
+    const scaledW = Math.round(window.frameLocalPt.width * declaredScale);
+    const scaledH = Math.round(window.frameLocalPt.height * declaredScale);
+    assertPhysicalPixelsMatchScale(
+      scaledW,
+      scaledH,
+      window,
+      windowScale,
+      'Screenshot metadata scaleFactor',
+      'window coordinateSpace.scaleFactor',
+    );
+  }
+}
+
 /**
- * Validates an explicitly caller-supplied PNG buffer against the macOS window's logical pt bounds
- * and any declared screenshot physical dimensions in the protocol payload.
+ * Validates an explicitly caller-supplied PNG buffer against the macOS window's logical pt bounds,
+ * `window.coordinateSpace.scaleFactor`, and any declared screenshot physical dimensions in the protocol payload.
  */
 export function validateExplicitMacOSScreenshotPng(
   pngBuffer: Buffer,
@@ -357,6 +430,8 @@ export function validateExplicitMacOSScreenshotPng(
     );
   }
 
+  validateScreenshotMetadataAgainstWindow(response, window);
+
   const declaredPx = response.screenshot.physicalSizePx;
   if (
     declaredPx &&
@@ -388,31 +463,24 @@ export function validateExplicitMacOSScreenshotPng(
     );
   }
 
-  if (Math.abs(scaleX - scaleY) > SCALE_TOLERANCE) {
-    throw new MacOSCaptureAdapterError(
-      'screenshot_dimension_mismatch',
-      `Explicit PNG aspect ratio (${decoded.width}x${decoded.height}px) does not match window logical bounds (${logicalW}x${logicalH}pt)`,
-      {
-        details: {
-          scaleX: String(round2(scaleX)),
-          scaleY: String(round2(scaleY)),
-        },
-      },
-    );
-  }
+  const windowScale = window.coordinateSpace.scaleFactor;
+  assertPhysicalPixelsMatchScale(
+    decoded.width,
+    decoded.height,
+    window,
+    windowScale,
+    'Explicit PNG',
+    'window coordinateSpace.scaleFactor',
+  );
 
-  const expectedScale =
-    response.screenshot.scaleFactor ?? window.coordinateSpace.scaleFactor;
-  if (Math.abs(scaleX - expectedScale) > SCALE_TOLERANCE) {
-    throw new MacOSCaptureAdapterError(
-      'screenshot_dimension_mismatch',
-      `Explicit PNG scale ${round2(scaleX)}x does not match declared capture scale ${expectedScale}x`,
-      {
-        details: {
-          measuredScale: String(round2(scaleX)),
-          declaredScale: String(expectedScale),
-        },
-      },
+  if (response.screenshot.scaleFactor !== null) {
+    assertPhysicalPixelsMatchScale(
+      decoded.width,
+      decoded.height,
+      window,
+      response.screenshot.scaleFactor,
+      'Explicit PNG',
+      'screenshot.scaleFactor',
     );
   }
 
@@ -467,7 +535,8 @@ export function extractMacOSAtoms(
   const atoms: VisualAtom[] = [];
   const clippedNodes: MacOSClippedNodeEvidence[] = [];
   const containerOverflows: ContainerOverflowSignal[] = [];
-  let adapterRedactedNodeCount = 0;
+  const seenNodeIds = new Set<string>();
+  let adapterRedactedNodeCount = getParserRedactedNodeCount(response);
   let adapterAtomsTruncated = false;
   let virtualItemsSampled = 0;
   let hasDockedSidebar = false;
@@ -476,6 +545,24 @@ export function extractMacOSAtoms(
   const windowLabel = window.title.trim() || `Window ${window.windowId}`;
 
   const walk = (node: MacOSAXNodeSnapshot, ctx: WalkContext): void => {
+    if (!node.id || node.id.trim().length === 0) {
+      throw new MacOSCaptureAdapterError('invalid_payload', 'AX node id must be non-empty');
+    }
+    if (seenNodeIds.has(node.id)) {
+      throw new MacOSCaptureAdapterError(
+        'invalid_payload',
+        `Duplicate AX node id "${node.id}" in macOS capture tree`,
+      );
+    }
+    seenNodeIds.add(node.id);
+
+    validateClippedLocalPtAgainstWindow(
+      node.frameLocalPt,
+      node.clippedLocalPt,
+      window.frameLocalPt,
+      `root(${node.id})`,
+    );
+
     const isSidebar = isSidebarListContainer(node, window);
     if (isSidebar) {
       hasDockedSidebar = true;
@@ -505,7 +592,11 @@ export function extractMacOSAtoms(
       nextRegionId = `region-overlay-${node.id}`;
     }
 
-    const { text: safeText, adapterRedacted } = resolveSafeNodeText(node, redactInputValues);
+    const {
+      text: safeText,
+      shouldRedact,
+      adapterRedacted,
+    } = resolveSafeNodeText(node, redactInputValues);
     if (adapterRedacted) {
       adapterRedactedNodeCount += 1;
     }
@@ -544,7 +635,11 @@ export function extractMacOSAtoms(
     const hasPositiveArea = rect.width > 0 && rect.height > 0;
     const mapping =
       hasPositiveArea && !(ctx.insideInteractiveOwner && node.roleCategory === 'text')
-        ? classifyAtomMapping(node, ctx.inListContainer, hasDirectInteractiveChild(node))
+        ? classifyAtomMapping(
+            node,
+            ctx.inListContainer,
+            shouldRedact ? false : hasDirectInteractiveChild(node),
+          )
         : null;
 
     let nextAncestors = ctx.ancestorAtomIds;
@@ -583,6 +678,11 @@ export function extractMacOSAtoms(
       } else {
         adapterAtomsTruncated = true;
       }
+    }
+
+    // Never traverse descendants of redacted inputs so child AXStaticText/AXHeading values cannot leak
+    if (shouldRedact) {
+      return;
     }
 
     const childCtx: WalkContext = {
@@ -643,6 +743,13 @@ export function buildMacOSSnapshot(
   response: MacOSCaptureResponse,
   options: MacOSAdaptOptions = {},
 ): MacOSCaptureSnapshot {
+  const redactInputValues = options.redactInputValues ?? true;
+  const sanitizedForError = (): MacOSCaptureResponse => {
+    if (!response.root) return response;
+    const { node } = redactMacOSAXNodeTree(response.root, redactInputValues);
+    return node === response.root ? response : { ...response, root: node };
+  };
+
   if (response.status === 'error') {
     const err = response.error;
     throw new MacOSCaptureAdapterError(
@@ -650,7 +757,7 @@ export function buildMacOSSnapshot(
       err?.message ?? 'macOS capture helper returned error status',
       {
         details: err?.details ?? undefined,
-        captureResponse: response,
+        captureResponse: sanitizedForError(),
       },
     );
   }
@@ -659,7 +766,7 @@ export function buildMacOSSnapshot(
     throw new MacOSCaptureAdapterError(
       'invalid_payload',
       `macOS capture response with status "${response.status}" is missing window, root, or stats`,
-      { captureResponse: response },
+      { captureResponse: sanitizedForError() },
     );
   }
 
@@ -669,6 +776,8 @@ export function buildMacOSSnapshot(
   let validatedPng: ValidatedMacOSScreenshot | undefined;
   if (options.screenshotPng !== undefined) {
     validatedPng = validateExplicitMacOSScreenshotPng(options.screenshotPng, response);
+  } else {
+    validateScreenshotMetadataAgainstWindow(response, window);
   }
 
   const extracted = extractMacOSAtoms(response, options);
@@ -785,12 +894,20 @@ export function buildMacOSSnapshot(
  */
 export function adaptMacOSCaptureResponse(
   input: string | Buffer | MacOSCaptureResponse | unknown,
-  options: MacOSAdaptOptions & { readonly parseOptions?: { readonly maxBytes?: number; readonly maxDepth?: number; readonly maxNodes?: number } } = {},
+  options: MacOSAdaptOptions & { readonly parseOptions?: { readonly maxBytes?: number; readonly maxDepth?: number; readonly maxNodes?: number; readonly redactInputValues?: boolean } } = {},
 ): MacOSAdaptResult {
+  const redactInputValues =
+    options.redactInputValues ?? options.parseOptions?.redactInputValues ?? true;
   let response: MacOSCaptureResponse | undefined;
   try {
-    response = parseMacOSCaptureResponse(input, options.parseOptions);
-    const snapshot = buildMacOSSnapshot(response, options);
+    response = parseMacOSCaptureResponse(input, {
+      ...options.parseOptions,
+      redactInputValues,
+    });
+    const snapshot = buildMacOSSnapshot(response, {
+      ...options,
+      redactInputValues,
+    });
     return {
       ok: true,
       degraded: response.status === 'degraded',
@@ -833,8 +950,13 @@ export async function loadMacOSOfflineSnapshot(
       `macOS capture JSON file size ${jsonStat.size} bytes exceeds limit ${maxBytes} bytes`,
     );
   }
+  const redactInputValues =
+    options.redactInputValues ?? options.parseOptions?.redactInputValues ?? true;
   const rawJson = await readFile(jsonPath, 'utf8');
-  const response = parseMacOSCaptureResponse(rawJson, options.parseOptions);
+  const response = parseMacOSCaptureResponse(rawJson, {
+    ...options.parseOptions,
+    redactInputValues,
+  });
 
   let screenshotPng: Buffer | undefined;
   if (options.screenshotPath !== undefined) {
