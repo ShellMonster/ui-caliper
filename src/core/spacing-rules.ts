@@ -1,3 +1,16 @@
+import {
+  defaultUnitForPlatform,
+  isMobilePlatform,
+  resolveHitRect,
+  resolveSafeAreaInsets,
+  resolveSpatialBounds,
+  resolveVisualRect,
+  validateAtomBoundsEvidence,
+  validatePlatformKind,
+  validateSafeAreaInsets,
+  validateSnapshotSafeArea,
+  type ResolvedSafeArea,
+} from './capture-evidence.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
 import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
 import { validateViewportDimensions } from './rails.js';
@@ -12,15 +25,16 @@ import type {
   PlatformKind,
   ReportLang,
   SafeAreaInsets,
+  SnapshotSafeArea,
   SpacingAnnotation,
   TruncationDiagnostics,
   VisualAtom,
 } from './types.js';
 
 export interface SpacingRuleOptions {
-  /** Target platform. Mobile-only rules (`safe-area-violation`, `touch-target-too-small`) activate only on `'ios'` / `'android'`. Default: `'web'` */
+  /** Target platform. Mobile-only rules (`safe-area-violation`, `touch-target-too-small`) activate only on `'ios'` / `'android'` (never `'web'` or `'macos'`). Default: `'web'` */
   readonly platform?: PlatformKind;
-  /** Logical coordinate unit used in messages & annotations. Default: `'px'` */
+  /** Logical coordinate unit used in messages & annotations. Default: `'px'` (`'pt'` on iOS/macOS, `'dp'` on Android) */
   readonly unit?: CoordUnit;
   /** Diagnostic message language (`'zh'` default or `'en'`). */
   readonly lang?: ReportLang;
@@ -40,8 +54,10 @@ export interface SpacingRuleOptions {
   readonly gridStepPx?: number;
   /** Mobile minimum touch-target size override (16..96). Default: iOS 44pt, Android 48dp. */
   readonly minTouchTargetPx?: number;
-  /** Mobile safe-area inset overrides (top/bottom in 0..200). */
+  /** Explicit mobile safe-area inset overrides (top/bottom/left/right in 0..200). Takes priority over `snapshotSafeArea` and heuristic defaults. */
   readonly safeAreaInsets?: SafeAreaInsets;
+  /** Measured or adapter-supplied snapshot safe-area insets (lower priority than explicit `safeAreaInsets`). */
+  readonly snapshotSafeArea?: SnapshotSafeArea;
 }
 
 export interface SpacingAnalysisResult {
@@ -50,6 +66,7 @@ export interface SpacingAnalysisResult {
   readonly truncation?: TruncationDiagnostics;
   readonly gridCandidates: number;
   readonly gridItemsChecked: number;
+  readonly resolvedSafeArea: ResolvedSafeArea;
 }
 
 const HARD_MAX_ATOMS = 5000;
@@ -254,8 +271,8 @@ export function analyzeSpacingAndGeometry(
 
   const startTime = performance.now();
   const platform: PlatformKind = userOptions.platform ?? 'web';
-  const unit: CoordUnit =
-    userOptions.unit ?? (platform === 'ios' ? 'pt' : platform === 'android' ? 'dp' : 'px');
+  validatePlatformKind(platform);
+  const unit: CoordUnit = userOptions.unit ?? defaultUnitForPlatform(platform);
   const lang: ReportLang = normalizeReportLang(userOptions.lang);
   const maxAtoms = Math.floor(
     validateFiniteRange('maxAtoms', userOptions.maxAtoms, 1200, 1, HARD_MAX_ATOMS),
@@ -288,17 +305,16 @@ export function analyzeSpacingAndGeometry(
     16,
     96,
   );
-  const customSafeTop = validateOptionalRange(
-    'safeAreaInsets.top',
-    userOptions.safeAreaInsets?.top,
-    0,
-    200,
-  );
-  const customSafeBottom = validateOptionalRange(
-    'safeAreaInsets.bottom',
-    userOptions.safeAreaInsets?.bottom,
-    0,
-    200,
+  validateSafeAreaInsets('SpacingRuleOptions.safeAreaInsets', userOptions.safeAreaInsets);
+  validateSnapshotSafeArea(userOptions.snapshotSafeArea);
+  for (const atom of rawAtoms) {
+    validateAtomBoundsEvidence(atom);
+  }
+  const resolvedSafeArea = resolveSafeAreaInsets(
+    platform,
+    viewport,
+    userOptions.safeAreaInsets,
+    userOptions.snapshotSafeArea,
   );
 
   const atoms = [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
@@ -1278,14 +1294,17 @@ export function analyzeSpacingAndGeometry(
 
   if (collisionCandidates.length >= 2) {
     const collisionIndex = buildSpatialIndex(
-      collisionCandidates.map((atom, idx) => ({
-        minX: atom.rect.left,
-        minY: atom.rect.top,
-        maxX: atom.rect.right,
-        maxY: atom.rect.bottom,
-        orderKey: atom.id,
-        value: { atom, idx },
-      })),
+      collisionCandidates.map((atom, idx) => {
+        const bounds = resolveSpatialBounds(atom);
+        return {
+          minX: bounds.minX,
+          minY: bounds.minY,
+          maxX: bounds.maxX,
+          maxY: bounds.maxY,
+          orderKey: atom.id,
+          value: { atom, idx },
+        };
+      }),
     );
 
     for (let curIdx = 0; curIdx < collisionCandidates.length; curIdx++) {
@@ -1294,12 +1313,13 @@ export function analyzeSpacingAndGeometry(
         break;
       }
       const cur = collisionCandidates[curIdx];
+      const curBounds = resolveSpatialBounds(cur);
       // Expand query by 2px horizontally to capture both overlapping and 0..2px crowded peers
       const nearbyQuery = collisionIndex.queryRectWithStats(
-        cur.rect.left - 2,
-        cur.rect.top,
-        cur.rect.right + 2,
-        cur.rect.bottom,
+        curBounds.minX - 2,
+        curBounds.minY,
+        curBounds.maxX + 2,
+        curBounds.maxY,
         MAX_COMPARISONS_PER_ATOM + 1,
       );
       candidateExamined += nearbyQuery.examined;
@@ -1375,16 +1395,26 @@ export function analyzeSpacingAndGeometry(
           continue;
         }
 
-        // Crowded check: non-overlapping, same visual row, -1.5 <= gapX < 2
+        // Crowded check: non-overlapping, same visual row, -1.5 <= gapX < 2.
+        // Uses resolved visual bounds (`visualRect` / `visibleRect` -> `rect`) so expanded
+        // touch hit-slop boxes do not false-flag well-spaced visual controls.
         if (ox <= 0 && isCrowdedCandidatePair(cur, peer, atomById)) {
-          const minH = Math.min(cur.rect.height, peer.rect.height);
-          if (minH > 0 && oy >= minH * 0.5) {
-            const [leftAtom, rightAtom] =
-              cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
-            const gapX = round2(rightAtom.rect.left - leftAtom.rect.right);
+          const curVis = resolveVisualRect(cur);
+          const peerVis = resolveVisualRect(peer);
+          const vOy =
+            Math.min(curVis.rect.bottom, peerVis.rect.bottom) -
+            Math.max(curVis.rect.top, peerVis.rect.top);
+          const minH = Math.min(curVis.rect.height, peerVis.rect.height);
+          if (minH > 0 && vOy >= minH * 0.5) {
+            const [leftAtom, rightAtom, leftVis, rightVis] =
+              curVis.rect.left <= peerVis.rect.left
+                ? [cur, peer, curVis, peerVis]
+                : [peer, cur, peerVis, curVis];
+            const gapX = round2(rightVis.rect.left - leftVis.rect.right);
             if (gapX >= -1.5 && gapX < 2) {
-              const bandTop = Math.min(leftAtom.rect.top, rightAtom.rect.top);
-              const bandBottom = Math.max(leftAtom.rect.bottom, rightAtom.rect.bottom);
+              const bandTop = Math.min(leftVis.rect.top, rightVis.rect.top);
+              const bandBottom = Math.max(leftVis.rect.bottom, rightVis.rect.bottom);
+              const evidenceSource = leftVis.source ?? rightVis.source;
               pushFinding(
                 'element-crowded',
                 'spacing',
@@ -1403,11 +1433,12 @@ export function analyzeSpacingAndGeometry(
                   measuredPx: gapX,
                   expectedPx: 4,
                   highlightRect: makeBoxRect(
-                    leftAtom.rect.right,
+                    leftVis.rect.right,
                     bandTop,
-                    Math.max(leftAtom.rect.right + 2, rightAtom.rect.left),
+                    Math.max(leftVis.rect.right + 2, rightVis.rect.left),
                     bandBottom,
                   ),
+                  ...(evidenceSource ? { evidenceSource } : {}),
                   unit,
                 },
                 'crowded',
@@ -2204,14 +2235,13 @@ export function analyzeSpacingAndGeometry(
 
   // =========================================================================
   // Rules 9 & 10: Mobile-only (`safe-area-violation` & `touch-target-too-small`)
+  // Strictly `'ios'` and `'android'`; `'web'` and `'macos'` do not inherit mobile touch rules.
   // =========================================================================
-  if (platform === 'ios' || platform === 'android') {
-    const defaultTopInset =
-      platform === 'ios' ? (viewport.height >= 780 ? 47 : 20) : 24;
-    const defaultBottomInset =
-      platform === 'ios' ? (viewport.height >= 780 ? 34 : 0) : 16;
-    const topInset = customSafeTop ?? defaultTopInset;
-    const bottomInset = customSafeBottom ?? defaultBottomInset;
+  if (isMobilePlatform(platform)) {
+    const topEdge = resolvedSafeArea.top;
+    const bottomEdge = resolvedSafeArea.bottom;
+    const topInset = topEdge?.inset ?? 0;
+    const bottomInset = bottomEdge?.inset ?? 0;
     const minTouchTarget = customMinTouchTarget ?? (platform === 'ios' ? 44 : 48);
     const specName = platform === 'ios' ? 'iOS HIG' : 'Android Material';
 
@@ -2223,8 +2253,9 @@ export function analyzeSpacingAndGeometry(
 
       // Rule 9: Safe-area intrusion (skip navigation/tab bar shells and their descendant controls)
       if (!inNavSubtree) {
-        if (topInset > 0 && atom.rect.top < topInset - 1) {
+        if (topEdge && topInset > 0 && atom.rect.top < topInset - 1) {
           const intrusion = round2(topInset - atom.rect.top);
+          const topIsInferred = !topEdge.confirmed;
           pushFinding(
             'safe-area-violation',
             'spacing',
@@ -2234,8 +2265,12 @@ export function analyzeSpacingAndGeometry(
             round2(-intrusion),
             pickLang(
               lang,
-              `交互控件侵入顶部安全区：${atom.label} 顶边 ${atom.rect.top}${unit} < 顶部安全区 ${topInset}${unit}（侵入 ${intrusion}${unit}）`,
-              `Control intrudes into top safe area: ${atom.label} top ${atom.rect.top}${unit} < safe top ${topInset}${unit} (intrusion ${intrusion}${unit})`,
+              topIsInferred
+                ? `交互控件侵入估算默认顶部安全区：${atom.label} 顶边 ${atom.rect.top}${unit} < 默认顶部安全区 ${topInset}${unit}（侵入 ${intrusion}${unit}，未提供实测安全区）`
+                : `交互控件侵入顶部安全区：${atom.label} 顶边 ${atom.rect.top}${unit} < 顶部安全区 ${topInset}${unit}（侵入 ${intrusion}${unit}）`,
+              topIsInferred
+                ? `Control intrudes into estimated default top safe area: ${atom.label} top ${atom.rect.top}${unit} < heuristic safe top ${topInset}${unit} (intrusion ${intrusion}${unit}; unmeasured fallback)`
+                : `Control intrudes into top safe area: ${atom.label} top ${atom.rect.top}${unit} < safe top ${topInset}${unit} (intrusion ${intrusion}${unit})`,
             ),
             {
               kind: 'safe-area',
@@ -2244,14 +2279,17 @@ export function analyzeSpacingAndGeometry(
               expectedPx: topInset,
               safeAreaLineY: topInset,
               highlightRect: makeBoxRect(0, 0, viewport.width, topInset),
+              evidenceSource: topEdge.source,
+              isInferred: topIsInferred,
               unit,
             },
             'top',
           );
         }
-        if (bottomInset > 0 && atom.rect.bottom > viewport.height - bottomInset + 1) {
+        if (bottomEdge && bottomInset > 0 && atom.rect.bottom > viewport.height - bottomInset + 1) {
           const safeBottomY = round2(viewport.height - bottomInset);
           const intrusion = round2(atom.rect.bottom - safeBottomY);
+          const bottomIsInferred = !bottomEdge.confirmed;
           pushFinding(
             'safe-area-violation',
             'spacing',
@@ -2261,8 +2299,12 @@ export function analyzeSpacingAndGeometry(
             intrusion,
             pickLang(
               lang,
-              `交互控件侵入底部安全区：${atom.label} 底边 ${atom.rect.bottom}${unit} > 安全底线 ${safeBottomY}${unit}（底部安全区 ${bottomInset}${unit}，侵入 ${intrusion}${unit}）`,
-              `Control intrudes into bottom safe area: ${atom.label} bottom ${atom.rect.bottom}${unit} > safe bottom ${safeBottomY}${unit} (intrusion ${intrusion}${unit})`,
+              bottomIsInferred
+                ? `交互控件侵入估算默认底部安全区：${atom.label} 底边 ${atom.rect.bottom}${unit} > 默认安全底线 ${safeBottomY}${unit}（默认底部安全区 ${bottomInset}${unit}，侵入 ${intrusion}${unit}，未提供实测安全区）`
+                : `交互控件侵入底部安全区：${atom.label} 底边 ${atom.rect.bottom}${unit} > 安全底线 ${safeBottomY}${unit}（底部安全区 ${bottomInset}${unit}，侵入 ${intrusion}${unit}）`,
+              bottomIsInferred
+                ? `Control intrudes into estimated default bottom safe area: ${atom.label} bottom ${atom.rect.bottom}${unit} > heuristic safe bottom ${safeBottomY}${unit} (default safe bottom ${bottomInset}${unit}, intrusion ${intrusion}${unit}; unmeasured fallback)`
+                : `Control intrudes into bottom safe area: ${atom.label} bottom ${atom.rect.bottom}${unit} > safe bottom ${safeBottomY}${unit} (intrusion ${intrusion}${unit})`,
             ),
             {
               kind: 'safe-area',
@@ -2271,6 +2313,8 @@ export function analyzeSpacingAndGeometry(
               expectedPx: bottomInset,
               safeAreaLineY: safeBottomY,
               highlightRect: makeBoxRect(0, safeBottomY, viewport.width, viewport.height),
+              evidenceSource: bottomEdge.source,
+              isInferred: bottomIsInferred,
               unit,
             },
             'bottom',
@@ -2278,10 +2322,11 @@ export function analyzeSpacingAndGeometry(
         }
       }
 
-      // Rule 10: Minimum touch target size (raw hit rect `atom.rect`, NOT refined visual pill box!)
-      if (atom.rect.width < minTouchTarget - 0.5 || atom.rect.height < minTouchTarget - 0.5) {
+      // Rule 10: Minimum touch target size (uses explicit `hitRect` when provided, else layout `rect` — never refined visual pill box)
+      const hit = resolveHitRect(atom);
+      if (hit.rect.width < minTouchTarget - 0.5 || hit.rect.height < minTouchTarget - 0.5) {
         const shortfall = round2(
-          Math.max(0, minTouchTarget - atom.rect.width, minTouchTarget - atom.rect.height),
+          Math.max(0, minTouchTarget - hit.rect.width, minTouchTarget - hit.rect.height),
         );
         pushFinding(
           'touch-target-too-small',
@@ -2292,13 +2337,14 @@ export function analyzeSpacingAndGeometry(
           round2(-shortfall),
           pickLang(
             lang,
-            `移动端触控热区偏小：${atom.label} 尺寸 ${atom.rect.width}×${atom.rect.height}${unit}，低于 ${specName} 最小触控标准 ${minTouchTarget}×${minTouchTarget}${unit}`,
-            `Touch target too small: ${atom.label} is ${atom.rect.width}×${atom.rect.height}${unit}, below ${specName} minimum ${minTouchTarget}×${minTouchTarget}${unit}`,
+            `移动端触控热区偏小：${atom.label} 尺寸 ${hit.rect.width}×${hit.rect.height}${unit}，低于 ${specName} 最小触控标准 ${minTouchTarget}×${minTouchTarget}${unit}`,
+            `Touch target too small: ${atom.label} is ${hit.rect.width}×${hit.rect.height}${unit}, below ${specName} minimum ${minTouchTarget}×${minTouchTarget}${unit}`,
           ),
           {
             kind: 'touch-target',
-            measuredPx: round2(Math.min(atom.rect.width, atom.rect.height)),
+            measuredPx: round2(Math.min(hit.rect.width, hit.rect.height)),
             expectedPx: minTouchTarget,
+            ...(hit.source ? { evidenceSource: hit.source } : {}),
             unit,
           },
           'touch',
@@ -2381,5 +2427,6 @@ export function analyzeSpacingAndGeometry(
     ...(truncation ? { truncation } : {}),
     gridCandidates,
     gridItemsChecked: recordedGridItems.length,
+    resolvedSafeArea,
   };
 }

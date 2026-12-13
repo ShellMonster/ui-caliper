@@ -67,6 +67,27 @@ export {
 export type {
   CoreAtomAnalysisInput,
 } from './core/pipeline.js';
+export {
+  defaultUnitForPlatform,
+  evaluateOpticalOcclusion,
+  isMobilePlatform,
+  isOpticalControlCandidate,
+  resolveHitRect,
+  resolveSafeAreaInsets,
+  resolveSpatialBounds,
+  resolveVisibleRect,
+  resolveVisualRect,
+  validateAtomBoundsEvidence,
+  validateOpticalOcclusions,
+  validatePlatformKind,
+  validateSafeAreaInsets,
+  validateSnapshotSafeArea,
+} from './core/capture-evidence.js';
+export type {
+  OpticalOcclusionCheck,
+  ResolvedAtomBound,
+  ResolvedSafeArea,
+} from './core/capture-evidence.js';
 
 // ---------------------------------------------------------------------------
 // Node Runtime Orchestration
