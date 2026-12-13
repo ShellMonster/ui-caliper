@@ -15,8 +15,10 @@ import type {
 } from '../../core/types.js';
 import {
   applyNativeElementBounds,
+  applyNativeElementBoundsAcrossLayers,
   computeClippedVisibleRect,
   intersectClipBounds,
+  isFullyClippedByBounds,
   normalizeNativeCaptureMeasurements,
   resolveNativeSafeArea,
   type ClipBounds,
@@ -150,6 +152,14 @@ function parseXmlAttrs(raw: string): Record<string, string> {
   return attrs;
 }
 
+function parseXmlBooleanAttr(value: string | undefined, defaultValue: boolean): boolean {
+  if (value === undefined) return defaultValue;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+  if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+  return defaultValue;
+}
+
 /**
  * Bounded XML scanner for WDA / XCUITest XML source.
  * Supports single & double-quoted attributes, validates closing tags, and enforces depth/node caps.
@@ -257,8 +267,10 @@ function parseWdaXml(xml: string): NormalizedIosNode[] {
       name: (attrs.name ?? attrs.identifier ?? '').trim(),
       label: (attrs.label ?? '').trim(),
       value: (attrs.value ?? '').trim(),
-      visible: attrs.visible !== 'false' && attrs.isVisible !== '0',
-      enabled: attrs.enabled !== 'false',
+      visible:
+        parseXmlBooleanAttr(attrs.visible, true) && parseXmlBooleanAttr(attrs.isVisible, true),
+      enabled:
+        parseXmlBooleanAttr(attrs.enabled, true) && parseXmlBooleanAttr(attrs.isEnabled, true),
       frame,
       children: [],
     };
@@ -437,10 +449,19 @@ function extractIosSafeAreaFromRoots(
     const shortType = shortIosType(node.type);
     if (/^StatusBar$/i.test(shortType) && node.frame) {
       const f = node.frame;
-      const bottom = round2(f.y + f.height);
+      const visLeft = Math.max(0, f.x);
+      const visTop = Math.max(0, f.y);
+      const visRight = Math.min(vw, f.x + f.width);
+      const visBottom = Math.min(vh, f.y + f.height);
+      const visibleSpanW = visRight - visLeft;
+      const visibleSpanH = visBottom - visTop;
+      const bottom = round2(visBottom);
       if (
+        visibleSpanW > 0 &&
+        visibleSpanH > 0 &&
         f.y <= 1.5 &&
-        f.width >= vw * 0.6 &&
+        visTop <= 1.5 &&
+        visibleSpanW >= vw * 0.6 &&
         bottom >= 4 &&
         bottom <= 200 &&
         bottom <= vh * 0.25
@@ -532,6 +553,10 @@ function extractIosSubtreeAtoms(
     clipBounds: ClipBounds | null,
   ) => {
     if (atoms.length >= maxAtoms) return;
+    if (!clipBounds) {
+      prunedSubtrees++;
+      return;
+    }
     if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
       prunedSubtrees++;
       return;
@@ -646,37 +671,41 @@ function extractIosSubtreeAtoms(
       }
 
       if (kind) {
-        const atomId = `A-${nextAtomId++}`;
-        const selector = node.name
-          ? `${shortType}#${node.name}`
-          : displayText
-            ? `${shortType}[label="${displayText.slice(0, 32)}"]`
-            : path;
-        const label = displayText ? `${shortType} "${displayText.slice(0, 28)}"` : shortType;
-        const visibleRect = computeClippedVisibleRect(rect, clipBounds);
+        if (isFullyClippedByBounds(rect, clipBounds)) {
+          prunedSubtrees++;
+        } else {
+          const atomId = `A-${nextAtomId++}`;
+          const selector = node.name
+            ? `${shortType}#${node.name}`
+            : displayText
+              ? `${shortType}[label="${displayText.slice(0, 32)}"]`
+              : path;
+          const label = displayText ? `${shortType} "${displayText.slice(0, 28)}"` : shortType;
+          const visibleRect = computeClippedVisibleRect(rect, clipBounds);
 
-        atoms.push({
-          id: atomId,
-          kind,
-          subKind,
-          tag: shortType,
-          label,
-          text: displayText || undefined,
-          selector,
-          testId: node.name || undefined,
-          regionId,
-          ancestorAtomIds: [...ancestorAtomIds],
-          inCardHeader: isHeaderNode,
-          inNavContainer: isNavNode || undefined,
-          isPillCandidate: isPillCandidate || undefined,
-          rect,
-          ...(visibleRect ? { visibleRect } : {}),
-          boundsEvidence: {
-            layout: 'accessibility-tree',
-            ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
-          },
-        });
-        ancestorAtomIds = [...ancestorAtomIds, atomId];
+          atoms.push({
+            id: atomId,
+            kind,
+            subKind,
+            tag: shortType,
+            label,
+            text: displayText || undefined,
+            selector,
+            testId: node.name || undefined,
+            regionId,
+            ancestorAtomIds: [...ancestorAtomIds],
+            inCardHeader: isHeaderNode,
+            inNavContainer: isNavNode || undefined,
+            isPillCandidate: isPillCandidate || undefined,
+            rect,
+            ...(visibleRect ? { visibleRect } : {}),
+            boundsEvidence: {
+              layout: 'accessibility-tree',
+              ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
+            },
+          });
+          ancestorAtomIds = [...ancestorAtomIds, atomId];
+        }
       }
     }
 
@@ -906,20 +935,40 @@ export function parseIosLayersFromTree(
     normalizedMeasurements?.windowSafeAreaInsets,
     extractIosSafeAreaFromRoots(roots, vw, vh),
   );
-  const baseAtoms = applyNativeElementBounds(
-    baseExtracted.atoms,
+  const baseExtractTimeMs = round2(performance.now() - start);
+  const overlayExtractions = overlays.map((ov) => {
+    const ovStart = performance.now();
+    const extracted = extractIosSubtreeAtoms([ov.node], {
+      vw,
+      vh,
+      maxRowsPerList,
+      maxAtoms,
+      inOverlayLayer: true,
+      skipOverlayRoots: overlayNodeSet,
+      allowRootNode: ov.node,
+    });
+    return {
+      ov,
+      extracted,
+      extractTimeMs: round2(performance.now() - ovStart),
+    };
+  });
+
+  const matchedLayerAtoms = applyNativeElementBoundsAcrossLayers(
+    [baseExtracted.atoms, ...overlayExtractions.map((item) => item.extracted.atoms)],
     normalizedMeasurements?.elementBounds,
   );
+
   const results: IosLayerParseResult[] = [
     {
       viewport: { width: round2(vw), height: round2(vh) },
-      atoms: baseAtoms,
+      atoms: matchedLayerAtoms[0],
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: baseExtracted.domNodesVisited,
         prunedSubtrees: baseExtracted.prunedSubtrees,
         virtualItemsSampled: baseExtracted.virtualItemsSampled,
-        extractTimeMs: round2(performance.now() - start),
+        extractTimeMs: baseExtractTimeMs,
       },
       layer: {
         id: 'layer-0',
@@ -930,32 +979,18 @@ export function parseIosLayersFromTree(
     },
   ];
 
-  for (let i = 0; i < overlays.length; i++) {
-    const ov = overlays[i];
-    const ovStart = performance.now();
-    const ovExtracted = extractIosSubtreeAtoms([ov.node], {
-      vw,
-      vh,
-      maxRowsPerList,
-      maxAtoms,
-      inOverlayLayer: true,
-      skipOverlayRoots: overlayNodeSet,
-      allowRootNode: ov.node,
-    });
+  for (let i = 0; i < overlayExtractions.length; i++) {
+    const { ov, extracted: ovExtracted, extractTimeMs } = overlayExtractions[i];
     const layerIndex = i + 1;
-    const ovAtoms = applyNativeElementBounds(
-      ovExtracted.atoms,
-      normalizedMeasurements?.elementBounds,
-    );
     results.push({
       viewport: { width: round2(vw), height: round2(vh) },
-      atoms: ovAtoms,
+      atoms: matchedLayerAtoms[layerIndex],
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: ovExtracted.domNodesVisited,
         prunedSubtrees: ovExtracted.prunedSubtrees,
         virtualItemsSampled: ovExtracted.virtualItemsSampled,
-        extractTimeMs: round2(performance.now() - ovStart),
+        extractTimeMs,
       },
       layer: {
         id: `layer-${layerIndex}`,
@@ -982,12 +1017,19 @@ export async function loadIosDumpSnapshot(options: {
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot> {
-  const validatedScale = validateOptionalPositive(
+  const validatedTopScale = validateOptionalPositive(
     'loadIosDumpSnapshot.scaleFactor',
     options.scaleFactor,
     0.5,
     10,
   );
+  const validatedParseScale = validateOptionalPositive(
+    'IosParseOptions.scaleFactor',
+    options.parseOptions?.scaleFactor,
+    0.5,
+    10,
+  );
+  const explicitScale = validatedTopScale ?? validatedParseScale;
 
   const treeStat = await stat(options.treePath);
   if (treeStat.size > MAX_IOS_TREE_BYTES) {
@@ -1015,8 +1057,8 @@ export async function loadIosDumpSnapshot(options: {
     nativeMeasurements: undefined,
   });
 
-  let scaleFactor = validatedScale ?? 3;
-  if (rawScreenshotPng && !validatedScale) {
+  let scaleFactor = explicitScale ?? 3;
+  if (rawScreenshotPng && !explicitScale) {
     const img = decodePng(rawScreenshotPng);
     if (parsed.viewport.width > 0 && img.width > 0) {
       scaleFactor = round2(img.width / parsed.viewport.width);
@@ -1067,12 +1109,19 @@ export async function loadIosDumpSnapshots(options: {
   if (options.splitDetectedLayers === false) {
     return [await loadIosDumpSnapshot(options)];
   }
-  const validatedScale = validateOptionalPositive(
+  const validatedTopScale = validateOptionalPositive(
     'loadIosDumpSnapshots.scaleFactor',
     options.scaleFactor,
     0.5,
     10,
   );
+  const validatedParseScale = validateOptionalPositive(
+    'IosParseOptions.scaleFactor',
+    options.parseOptions?.scaleFactor,
+    0.5,
+    10,
+  );
+  const explicitScale = validatedTopScale ?? validatedParseScale;
   const treeStat = await stat(options.treePath);
   if (treeStat.size > MAX_IOS_TREE_BYTES) {
     throw new RangeError(
@@ -1101,8 +1150,8 @@ export async function loadIosDumpSnapshots(options: {
     nativeMeasurements: undefined,
   });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
-  let scaleFactor = validatedScale ?? 3;
-  if (rawScreenshotPng && !validatedScale) {
+  let scaleFactor = explicitScale ?? 3;
+  if (rawScreenshotPng && !explicitScale) {
     const img = decodePng(rawScreenshotPng);
     if (baseViewport.width > 0 && img.width > 0) {
       scaleFactor = round2(img.width / baseViewport.width);
@@ -1112,12 +1161,15 @@ export async function loadIosDumpSnapshots(options: {
     nativeMeasurements,
     scaleFactor,
   );
+  const matchedLayerAtoms = applyNativeElementBoundsAcrossLayers(
+    layers.map((layer) => layer.atoms),
+    normalizedMeasurements?.elementBounds,
+  );
 
   const target = options.targetLabel ?? `ios://dump/${options.treePath.split('/').pop() ?? 'tree.json'}`;
   const hasMultipleLayers = layers.length > 1;
 
-  return layers.map((parsed) => {
-    const atoms = applyNativeElementBounds(parsed.atoms, normalizedMeasurements?.elementBounds);
+  return layers.map((parsed, idx) => {
     const safeArea = resolveNativeSafeArea(
       normalizedMeasurements?.windowSafeAreaInsets,
       parsed.safeArea,
@@ -1134,7 +1186,7 @@ export async function loadIosDumpSnapshots(options: {
         width: Math.round(parsed.viewport.width),
         height: Math.round(parsed.viewport.height),
       },
-      atoms,
+      atoms: matchedLayerAtoms[idx],
       layer: hasMultipleLayers ? parsed.layer : undefined,
       ...(safeArea ? { safeArea } : {}),
       rawScreenshotPng,
@@ -1308,14 +1360,20 @@ export async function captureIosDeviceSnapshots(
 
   const nativeMeasurements =
     options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
+  const validatedParseScale = validateOptionalPositive(
+    'IosParseOptions.scaleFactor',
+    options.parseOptions?.scaleFactor,
+    0.5,
+    10,
+  );
 
   if (options.splitDetectedLayers === false) {
     const parsed = parseIosAccessibilityTree(rawTree, {
       ...options.parseOptions,
       nativeMeasurements: undefined,
     });
-    let scaleFactor = 3;
-    if (rawScreenshotPng) {
+    let scaleFactor = validatedParseScale ?? 3;
+    if (rawScreenshotPng && !validatedParseScale) {
       const img = decodePng(rawScreenshotPng);
       if (parsed.viewport.width > 0 && img.width > 0) {
         scaleFactor = round2(img.width / parsed.viewport.width);
@@ -1358,8 +1416,8 @@ export async function captureIosDeviceSnapshots(
     nativeMeasurements: undefined,
   });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
-  let scaleFactor = 3;
-  if (rawScreenshotPng) {
+  let scaleFactor = validatedParseScale ?? 3;
+  if (rawScreenshotPng && !validatedParseScale) {
     const img = decodePng(rawScreenshotPng);
     if (baseViewport.width > 0 && img.width > 0) {
       scaleFactor = round2(img.width / baseViewport.width);
@@ -1369,10 +1427,13 @@ export async function captureIosDeviceSnapshots(
     nativeMeasurements,
     scaleFactor,
   );
+  const matchedLayerAtoms = applyNativeElementBoundsAcrossLayers(
+    layers.map((layer) => layer.atoms),
+    normalizedMeasurements?.elementBounds,
+  );
   const hasMultipleLayers = layers.length > 1;
 
-  return layers.map((parsed) => {
-    const atoms = applyNativeElementBounds(parsed.atoms, normalizedMeasurements?.elementBounds);
+  return layers.map((parsed, idx) => {
     const safeArea = resolveNativeSafeArea(
       normalizedMeasurements?.windowSafeAreaInsets,
       parsed.safeArea,
@@ -1389,7 +1450,7 @@ export async function captureIosDeviceSnapshots(
         width: Math.round(parsed.viewport.width),
         height: Math.round(parsed.viewport.height),
       },
-      atoms,
+      atoms: matchedLayerAtoms[idx],
       layer: hasMultipleLayers ? parsed.layer : undefined,
       ...(safeArea ? { safeArea } : {}),
       rawScreenshotPng,

@@ -73,6 +73,8 @@ export interface NormalizedNativeCaptureMeasurements {
   readonly elementBounds?: readonly NormalizedNativeElementBounds[];
 }
 
+export const MAX_NATIVE_ELEMENT_BOUNDS = 5_000;
+
 const VALID_MEASUREMENT_SOURCES: ReadonlySet<NativeMeasurementSource> = new Set([
   'native-view',
   'pixel-refined',
@@ -81,6 +83,7 @@ const VALID_MEASUREMENT_SOURCES: ReadonlySet<NativeMeasurementSource> = new Set(
 const CLIP_DIFF_EPSILON = 0.5;
 const MIN_VISIBLE_SPAN = 0.5;
 const LAYOUT_RECT_MATCH_TOLERANCE = 2;
+const LAYOUT_BUCKET_SORT_THRESHOLD = 32;
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -150,7 +153,7 @@ export function normalizeNativeCaptureMeasurements(
     throw new RangeError(`nativeMeasurements scale must be a finite number > 0, got ${String(scale)}`);
   }
 
-  const units = measurements.units ?? 'logical';
+  const units = measurements.units === undefined ? 'logical' : measurements.units;
   if (units !== 'logical' && units !== 'physical') {
     throw new RangeError(
       `nativeMeasurements.units must be 'logical' | 'physical', got ${String(units)}`,
@@ -169,14 +172,14 @@ export function normalizeNativeCaptureMeasurements(
       validatePhysicalInsetEdge('nativeMeasurements.windowSafeAreaInsets.bottom', raw.bottom);
       validatePhysicalInsetEdge('nativeMeasurements.windowSafeAreaInsets.left', raw.left);
       validatePhysicalInsetEdge('nativeMeasurements.windowSafeAreaInsets.right', raw.right);
-      const scaled: SafeAreaInsets = {
-        ...(raw.top !== undefined ? { top: round2(raw.top / divisor) } : {}),
-        ...(raw.bottom !== undefined ? { bottom: round2(raw.bottom / divisor) } : {}),
-        ...(raw.left !== undefined ? { left: round2(raw.left / divisor) } : {}),
-        ...(raw.right !== undefined ? { right: round2(raw.right / divisor) } : {}),
+      const unroundedScaled: SafeAreaInsets = {
+        ...(raw.top !== undefined ? { top: raw.top / divisor } : {}),
+        ...(raw.bottom !== undefined ? { bottom: raw.bottom / divisor } : {}),
+        ...(raw.left !== undefined ? { left: raw.left / divisor } : {}),
+        ...(raw.right !== undefined ? { right: raw.right / divisor } : {}),
       };
-      validateSafeAreaInsets('nativeMeasurements.windowSafeAreaInsets', scaled);
-      windowSafeAreaInsets = cleanSafeAreaInsets(scaled);
+      validateSafeAreaInsets('nativeMeasurements.windowSafeAreaInsets', unroundedScaled);
+      windowSafeAreaInsets = cleanSafeAreaInsets(unroundedScaled);
     } else {
       validateSafeAreaInsets('nativeMeasurements.windowSafeAreaInsets', raw);
       windowSafeAreaInsets = cleanSafeAreaInsets(raw);
@@ -187,6 +190,11 @@ export function normalizeNativeCaptureMeasurements(
   if (measurements.elementBounds !== undefined) {
     if (!Array.isArray(measurements.elementBounds)) {
       throw new TypeError('nativeMeasurements.elementBounds must be an array');
+    }
+    if (measurements.elementBounds.length > MAX_NATIVE_ELEMENT_BOUNDS) {
+      throw new RangeError(
+        `nativeMeasurements.elementBounds length (${measurements.elementBounds.length}) exceeds limit ${MAX_NATIVE_ELEMENT_BOUNDS}`,
+      );
     }
     elementBounds = measurements.elementBounds.map((item, i) => {
       const prefix = `nativeMeasurements.elementBounds[${i}]`;
@@ -230,7 +238,7 @@ export function normalizeNativeCaptureMeasurements(
         );
       }
 
-      const rawSource = item.source ?? 'native-view';
+      const rawSource = item.source === undefined ? 'native-view' : item.source;
       if (
         typeof rawSource !== 'string' ||
         !VALID_MEASUREMENT_SOURCES.has(rawSource as NativeMeasurementSource)
@@ -281,6 +289,22 @@ export function intersectClipBounds(a: ClipBounds, b: ClipBounds): ClipBounds | 
   const bottom = Math.min(a.bottom, b.bottom);
   if (right <= left || bottom <= top) return null;
   return { left, top, right, bottom };
+}
+
+/**
+ * Returns `true` when `rect` has no visible intersection (>= 0.5 logical units on both axes)
+ * with `clipBounds`.
+ */
+export function isFullyClippedByBounds(
+  rect: BoxRect,
+  clipBounds: ClipBounds | null,
+): boolean {
+  if (!clipBounds) return true;
+  const left = Math.max(rect.left, clipBounds.left);
+  const top = Math.max(rect.top, clipBounds.top);
+  const right = Math.min(rect.right, clipBounds.right);
+  const bottom = Math.min(rect.bottom, clipBounds.bottom);
+  return right - left < MIN_VISIBLE_SPAN || bottom - top < MIN_VISIBLE_SPAN;
 }
 
 /**
@@ -346,6 +370,165 @@ function matchesLayoutRect(a: BoxRect, b: BoxRect): boolean {
   );
 }
 
+interface IndexedAtomRef {
+  readonly layerIndex: number;
+  readonly atomIndex: number;
+  readonly atom: VisualAtom;
+}
+
+function addIndexedRef(map: Map<string, IndexedAtomRef[]>, key: string, ref: IndexedAtomRef): void {
+  const existing = map.get(key);
+  if (existing) {
+    existing.push(ref);
+  } else {
+    map.set(key, [ref]);
+  }
+}
+
+function lowerBoundByTop(sorted: readonly IndexedAtomRef[], minTop: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid].atom.rect.top < minTop) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/**
+ * Attaches caller-supplied per-element native view measurements (`visualRect`, `hitRect`, `visibleRect`)
+ * onto uniquely matched atoms across all layers of the same capture frame.
+ * Ambiguous matchers (including duplicates split across base and overlay layers) are skipped.
+ */
+export function applyNativeElementBoundsAcrossLayers(
+  layerAtoms: readonly (readonly VisualAtom[])[],
+  elementBounds: readonly NormalizedNativeElementBounds[] | undefined,
+): VisualAtom[][] {
+  const results = layerAtoms.map((atoms) => [...atoms]);
+  if (!elementBounds || elementBounds.length === 0) {
+    return results;
+  }
+
+  const byTestId = new Map<string, IndexedAtomRef[]>();
+  const bySelector = new Map<string, IndexedAtomRef[]>();
+  const byTestIdText = new Map<string, IndexedAtomRef[]>();
+  const bySelectorText = new Map<string, IndexedAtomRef[]>();
+
+  for (let layerIndex = 0; layerIndex < results.length; layerIndex++) {
+    const atoms = results[layerIndex];
+    for (let atomIndex = 0; atomIndex < atoms.length; atomIndex++) {
+      const atom = atoms[atomIndex];
+      const ref: IndexedAtomRef = { layerIndex, atomIndex, atom };
+      if (atom.testId !== undefined) {
+        addIndexedRef(byTestId, atom.testId, ref);
+        if (atom.text !== undefined) {
+          addIndexedRef(byTestIdText, `${atom.testId}\0${atom.text}`, ref);
+        }
+      }
+      if (atom.selector) {
+        addIndexedRef(bySelector, atom.selector, ref);
+        if (atom.text !== undefined) {
+          addIndexedRef(bySelectorText, `${atom.selector}\0${atom.text}`, ref);
+        }
+      }
+    }
+  }
+
+  const sortedByTopCache = new WeakMap<IndexedAtomRef[], IndexedAtomRef[]>();
+
+  for (const item of elementBounds) {
+    const { testId, selector, text, layoutRect } = item.match;
+
+    let candidates: IndexedAtomRef[] | undefined;
+    let bucketMatchesAllKeyFields = false;
+
+    if (testId !== undefined && selector !== undefined) {
+      const testIdBucket =
+        text !== undefined ? byTestIdText.get(`${testId}\0${text}`) : byTestId.get(testId);
+      const selectorBucket =
+        text !== undefined ? bySelectorText.get(`${selector}\0${text}`) : bySelector.get(selector);
+      if (!testIdBucket || !selectorBucket) continue;
+      candidates = testIdBucket.length <= selectorBucket.length ? testIdBucket : selectorBucket;
+    } else if (testId !== undefined) {
+      candidates =
+        text !== undefined ? byTestIdText.get(`${testId}\0${text}`) : byTestId.get(testId);
+      bucketMatchesAllKeyFields = true;
+    } else if (selector !== undefined) {
+      candidates =
+        text !== undefined ? bySelectorText.get(`${selector}\0${text}`) : bySelector.get(selector);
+      bucketMatchesAllKeyFields = true;
+    }
+
+    if (!candidates || candidates.length === 0) continue;
+
+    let uniqueMatch: IndexedAtomRef | null = null;
+    if (bucketMatchesAllKeyFields && !layoutRect) {
+      if (candidates.length !== 1) continue;
+      uniqueMatch = candidates[0];
+    } else if (layoutRect && candidates.length > LAYOUT_BUCKET_SORT_THRESHOLD) {
+      let sorted = sortedByTopCache.get(candidates);
+      if (!sorted) {
+        sorted = [...candidates].sort(
+          (a, b) => a.atom.rect.top - b.atom.rect.top || a.atom.rect.left - b.atom.rect.left,
+        );
+        sortedByTopCache.set(candidates, sorted);
+      }
+      const minTop = layoutRect.top - LAYOUT_RECT_MATCH_TOLERANCE;
+      const maxTop = layoutRect.top + LAYOUT_RECT_MATCH_TOLERANCE;
+      let matchCount = 0;
+      for (let i = lowerBoundByTop(sorted, minTop); i < sorted.length; i++) {
+        const ref = sorted[i];
+        if (ref.atom.rect.top > maxTop) break;
+        if (testId !== undefined && ref.atom.testId !== testId) continue;
+        if (selector !== undefined && ref.atom.selector !== selector) continue;
+        if (text !== undefined && ref.atom.text !== text) continue;
+        if (!matchesLayoutRect(ref.atom.rect, layoutRect)) continue;
+        matchCount++;
+        if (matchCount > 1) break;
+        uniqueMatch = ref;
+      }
+      if (matchCount !== 1) uniqueMatch = null;
+    } else {
+      let matchCount = 0;
+      for (let i = 0; i < candidates.length; i++) {
+        const ref = candidates[i];
+        if (testId !== undefined && ref.atom.testId !== testId) continue;
+        if (selector !== undefined && ref.atom.selector !== selector) continue;
+        if (text !== undefined && ref.atom.text !== text) continue;
+        if (layoutRect && !matchesLayoutRect(ref.atom.rect, layoutRect)) continue;
+        matchCount++;
+        if (matchCount > 1) break;
+        uniqueMatch = ref;
+      }
+      if (matchCount !== 1) uniqueMatch = null;
+    }
+
+    if (!uniqueMatch) continue;
+
+    const currentAtom = results[uniqueMatch.layerIndex][uniqueMatch.atomIndex];
+    const nextEvidence: AtomBoundsEvidence = {
+      ...currentAtom.boundsEvidence,
+      ...(item.visualRect ? { visual: item.source } : {}),
+      ...(item.hitRect ? { hit: item.source } : {}),
+      ...(item.visibleRect ? { visible: item.source } : {}),
+    };
+
+    results[uniqueMatch.layerIndex][uniqueMatch.atomIndex] = {
+      ...currentAtom,
+      ...(item.visualRect ? { visualRect: item.visualRect } : {}),
+      ...(item.hitRect ? { hitRect: item.hitRect } : {}),
+      ...(item.visibleRect ? { visibleRect: item.visibleRect } : {}),
+      boundsEvidence: nextEvidence,
+    };
+  }
+
+  return results;
+}
+
 /**
  * Attaches caller-supplied per-element native view measurements (`visualRect`, `hitRect`, `visibleRect`)
  * onto uniquely matched atoms without mutating the input array or guessing on ambiguous matches.
@@ -354,42 +537,5 @@ export function applyNativeElementBounds(
   atoms: readonly VisualAtom[],
   elementBounds: readonly NormalizedNativeElementBounds[] | undefined,
 ): VisualAtom[] {
-  if (!elementBounds || elementBounds.length === 0) {
-    return [...atoms];
-  }
-
-  const result = [...atoms];
-  for (const item of elementBounds) {
-    const matchingIndices: number[] = [];
-    for (let i = 0; i < result.length; i++) {
-      const atom = result[i];
-      if (item.match.testId !== undefined && atom.testId !== item.match.testId) continue;
-      if (item.match.selector !== undefined && atom.selector !== item.match.selector) continue;
-      if (item.match.text !== undefined && atom.text !== item.match.text) continue;
-      if (item.match.layoutRect && !matchesLayoutRect(atom.rect, item.match.layoutRect)) continue;
-      matchingIndices.push(i);
-    }
-
-    // Require an unambiguous unique match inside this frame.
-    if (matchingIndices.length !== 1) continue;
-
-    const idx = matchingIndices[0];
-    const atom = result[idx];
-    const nextEvidence: AtomBoundsEvidence = {
-      ...atom.boundsEvidence,
-      ...(item.visualRect ? { visual: item.source } : {}),
-      ...(item.hitRect ? { hit: item.source } : {}),
-      ...(item.visibleRect ? { visible: item.source } : {}),
-    };
-
-    result[idx] = {
-      ...atom,
-      ...(item.visualRect ? { visualRect: item.visualRect } : {}),
-      ...(item.hitRect ? { hitRect: item.hitRect } : {}),
-      ...(item.visibleRect ? { visibleRect: item.visibleRect } : {}),
-      boundsEvidence: nextEvidence,
-    };
-  }
-
-  return result;
+  return applyNativeElementBoundsAcrossLayers([atoms], elementBounds)[0] ?? [];
 }

@@ -9,12 +9,18 @@ import {
   parseAndroidUiAutomatorXml,
 } from '../src/adapters/android/index.js';
 import {
+  captureIosDeviceSnapshots,
   loadIosDumpSnapshot,
   loadIosDumpSnapshots,
   parseIosAccessibilityTree,
   parseIosLayersFromTree,
 } from '../src/adapters/ios/index.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
+import {
+  MAX_NATIVE_ELEMENT_BOUNDS,
+  applyNativeElementBoundsAcrossLayers,
+  normalizeNativeCaptureMeasurements,
+} from '../src/adapters/native-bounds-evidence.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage, encodePng } from '../src/core/png-codec.js';
 import type { BoxRect } from '../src/core/types.js';
@@ -640,5 +646,307 @@ describe('Public scanMobileTarget precedence, per-frame isolation, and boundary 
     await writeFile(iosPath, JSON.stringify({ type: 'Application', rect: { x: 0, y: 0, width: 393, height: 852 }, children: [] }), 'utf8');
     const iosSnaps = await loadIosDumpSnapshots({ treePath: iosPath });
     expect(iosSnaps[0].safeArea).toBeUndefined();
+
+    // Reject null units, null source, and pre-rounding out-of-range physical insets
+    expect(() =>
+      parseAndroidUiAutomatorXml(xml, {
+        density: 1,
+        nativeMeasurements: { units: null as unknown as 'logical' },
+      }),
+    ).toThrow(RangeError);
+
+    expect(() =>
+      parseAndroidUiAutomatorXml(xml, {
+        density: 1,
+        nativeMeasurements: {
+          elementBounds: [
+            {
+              match: { testId: 'a' },
+              hitRect: box(0, 0, 44, 44),
+              source: null as unknown as 'native-view',
+            },
+          ],
+        },
+      }),
+    ).toThrow(RangeError);
+
+    expect(() =>
+      parseAndroidUiAutomatorXml(xml, {
+        density: 1,
+        nativeMeasurements: {
+          units: 'physical',
+          windowSafeAreaInsets: { top: 200.004 },
+        },
+      }),
+    ).toThrow(RangeError);
+
+    // Reject elementBounds arrays exceeding MAX_NATIVE_ELEMENT_BOUNDS
+    const oversized = Array.from({ length: MAX_NATIVE_ELEMENT_BOUNDS + 1 }, (_, idx) => ({
+      match: { testId: `item-${idx}` },
+      hitRect: box(0, 0, 44, 44),
+    }));
+    expect(() =>
+      normalizeNativeCaptureMeasurements({ elementBounds: oversized }, 1),
+    ).toThrow(RangeError);
+  });
+
+  it('enforces frame-wide uniqueness across split layers and excludes fully clipped scroll atoms on Android and iOS', async () => {
+    const dir = await makeTempDir();
+    const hitRect = box(10, 110, 70, 170);
+    const nativeMeasurements = {
+      elementBounds: [{ match: { testId: 'dup' }, hitRect }],
+      windowSafeAreaInsets: { bottom: 12 },
+    };
+
+    const androidXml = `
+      <hierarchy>
+        <node class="android.widget.FrameLayout" package="demo" bounds="[0,0][400,800]">
+          <node class="android.view.View" package="demo" resource-id="android:id/statusBarBackground" bounds="[0,0][400,55]" />
+          <node class="android.widget.Button" package="demo" resource-id="dup" text="Go" clickable="true" bounds="[20,120][50,150]" />
+          <node class="android.widget.ScrollView" package="demo" bounds="[0,200][350,300]">
+            <node class="android.widget.Button" package="demo" resource-id="gone" text="Go" clickable="true" bounds="[20,380][50,410]" />
+            <node class="android.widget.Button" package="demo" resource-id="part" text="Go" clickable="true" bounds="[20,285][50,315]" />
+          </node>
+          <node class="android.widget.AlertDialog" package="demo" bounds="[10,450][310,650]">
+            <node class="android.widget.Button" package="demo" resource-id="dup" text="Go" clickable="true" bounds="[20,500][50,530]" />
+          </node>
+        </node>
+      </hierarchy>
+    `;
+    const iosXml = `
+      <XCUIElementTypeApplication x="0" y="0" width="400" height="800">
+        <XCUIElementTypeStatusBar x="0" y="0" width="400" height="55" />
+        <XCUIElementTypeButton x="20" y="120" width="30" height="30" name="dup" label="Go" />
+        <XCUIElementTypeScrollView x="0" y="200" width="350" height="100">
+          <XCUIElementTypeButton x="20" y="380" width="30" height="30" name="gone" label="Go" />
+          <XCUIElementTypeButton x="20" y="285" width="30" height="30" name="part" label="Go" />
+        </XCUIElementTypeScrollView>
+        <XCUIElementTypePopover x="10" y="450" width="300" height="200">
+          <XCUIElementTypeButton x="20" y="500" width="30" height="30" name="dup" label="Go" />
+        </XCUIElementTypePopover>
+      </XCUIElementTypeApplication>
+    `;
+
+    const androidPath = join(dir, 'dup-android.xml');
+    const iosPath = join(dir, 'dup-ios.xml');
+    await writeFile(androidPath, androidXml, 'utf8');
+    await writeFile(iosPath, iosXml, 'utf8');
+
+    for (const [platform, treePath] of [
+      ['android', androidPath],
+      ['ios', iosPath],
+    ] as const) {
+      const load = platform === 'android' ? loadAndroidDumpSnapshots : loadIosDumpSnapshots;
+      for (const splitDetectedLayers of [true, false]) {
+        const layers = await load({
+          treePath,
+          density: 1,
+          scaleFactor: 1,
+          nativeMeasurements,
+          splitDetectedLayers,
+        });
+        const allAtoms = layers.flatMap((l) => l.atoms);
+        expect(allAtoms.filter((a) => a.testId === 'dup')).toHaveLength(2);
+        // Frame-wide duplicate testId must NOT receive hitRect on either layer
+        expect(allAtoms.filter((a) => a.testId === 'dup').every((a) => a.hitRect === undefined)).toBe(true);
+        // Fully clipped atom inside ScrollView must be excluded
+        expect(allAtoms.find((a) => a.testId === 'gone')).toBeUndefined();
+        // Partially clipped atom retains its 15-unit visibleRect
+        const part = allAtoms.find((a) => a.testId === 'part');
+        expect(part?.visibleRect?.height).toBe(15);
+        expect(part?.boundsEvidence?.visible).toBe('accessibility-tree');
+      }
+
+      // Disambiguating with layoutRect attaches hitRect only to the targeted layer's atom
+      const disambiguated = await load({
+        treePath,
+        density: 1,
+        scaleFactor: 1,
+        splitDetectedLayers: true,
+        nativeMeasurements: {
+          elementBounds: [{ match: { testId: 'dup', layoutRect: box(20, 500, 50, 530) }, hitRect }],
+        },
+      });
+      expect(disambiguated).toHaveLength(2);
+      expect(disambiguated[0].atoms.find((a) => a.testId === 'dup')?.hitRect).toBeUndefined();
+      expect(disambiguated[1].atoms.find((a) => a.testId === 'dup')?.hitRect).toEqual(hitRect);
+
+      // End-to-end scan emits no findings for the fully clipped atom and isolates extraLayers
+      const scan = await scanMobileTarget({
+        platform,
+        treePath,
+        density: 1,
+        scaleFactor: 1,
+        nativeMeasurements,
+        captureScreenshots: 'never',
+        extraLayers: [{ treePath, label: 'extra', kind: 'dialog' }],
+      });
+      expect(scan.results.every((r) => !JSON.stringify(r.analysis.findings).includes('gone'))).toBe(true);
+      // Primary frame layers use window-insets; independent extra frame uses tree status bar (55)
+      expect(scan.results[0].analysis.coverage?.safeArea.bottom).toEqual({
+        inset: 12,
+        source: 'window-insets',
+        confirmed: true,
+      });
+      expect(scan.results[scan.results.length - 1].analysis.coverage?.safeArea.top).toEqual({
+        inset: 55,
+        source: 'accessibility-tree',
+        confirmed: true,
+      });
+    }
+  });
+
+  it('rejects offscreen, partially offscreen, and hidden-ancestor/hidden-attribute status bars on Android and iOS', async () => {
+    const dir = await makeTempDir();
+
+    const androidCases = [
+      // Offscreen status bar (x=500, width=400 in 400px viewport)
+      `<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][400,800]">
+        <node class="android.view.View" resource-id="android:id/statusBarBackground" bounds="[500,0][900,55]" />
+        <node class="android.widget.Button" text="Go" clickable="true" bounds="[20,120][80,168]" />
+      </node></hierarchy>`,
+      // Partially offscreen status bar (visible span 100px < 60% of 400px)
+      `<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][400,800]">
+        <node class="android.view.View" resource-id="android:id/statusBarBackground" bounds="[300,0][700,55]" />
+        <node class="android.widget.Button" text="Go" clickable="true" bounds="[20,120][80,168]" />
+      </node></hierarchy>`,
+      // Status bar inside a hidden ancestor container
+      `<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][400,800]">
+        <node class="android.widget.FrameLayout" visible-to-user="false" bounds="[0,0][400,800]">
+          <node class="android.view.View" resource-id="android:id/statusBarBackground" bounds="[0,0][400,55]" />
+        </node>
+        <node class="android.widget.Button" text="Go" clickable="true" bounds="[20,120][80,168]" />
+      </node></hierarchy>`,
+    ];
+    for (const xml of androidCases) {
+      expect(parseAndroidUiAutomatorXml(xml, { density: 1 }).safeArea).toBeUndefined();
+    }
+
+    const iosCases = [
+      // Offscreen status bar (x=500, width=400 in 400pt viewport)
+      `<XCUIElementTypeApplication x="0" y="0" width="400" height="800">
+        <XCUIElementTypeStatusBar x="500" y="0" width="400" height="55" />
+        <XCUIElementTypeButton x="20" y="120" width="60" height="48" name="one" label="Go" />
+      </XCUIElementTypeApplication>`,
+      // Partially offscreen status bar (visible span 100pt < 60% of 400pt)
+      `<XCUIElementTypeApplication x="0" y="0" width="400" height="800">
+        <XCUIElementTypeStatusBar x="300" y="0" width="400" height="55" />
+        <XCUIElementTypeButton x="20" y="120" width="60" height="48" name="one" label="Go" />
+      </XCUIElementTypeApplication>`,
+      // Direct isVisible="false" on XML StatusBar
+      `<XCUIElementTypeApplication x="0" y="0" width="400" height="800">
+        <XCUIElementTypeStatusBar x="0" y="0" width="400" height="55" isVisible="false" />
+        <XCUIElementTypeButton x="20" y="120" width="60" height="48" name="one" label="Go" />
+      </XCUIElementTypeApplication>`,
+      // Direct visible="0" on XML StatusBar
+      `<XCUIElementTypeApplication x="0" y="0" width="400" height="800">
+        <XCUIElementTypeStatusBar x="0" y="0" width="400" height="55" visible="0" />
+        <XCUIElementTypeButton x="20" y="120" width="60" height="48" name="one" label="Go" />
+      </XCUIElementTypeApplication>`,
+      // StatusBar inside a hidden ancestor container
+      `<XCUIElementTypeApplication x="0" y="0" width="400" height="800">
+        <XCUIElementTypeOther x="0" y="0" width="400" height="800" isVisible="false">
+          <XCUIElementTypeStatusBar x="0" y="0" width="400" height="55" />
+        </XCUIElementTypeOther>
+        <XCUIElementTypeButton x="20" y="120" width="60" height="48" name="one" label="Go" />
+      </XCUIElementTypeApplication>`,
+    ];
+    for (let i = 0; i < iosCases.length; i++) {
+      const p = join(dir, `ios-bar-${i}.xml`);
+      await writeFile(p, iosCases[i], 'utf8');
+      const [snap] = await loadIosDumpSnapshots({ treePath: p, scaleFactor: 1 });
+      expect(snap.safeArea).toBeUndefined();
+    }
+  });
+
+  it('honors parseOptions.scaleFactor consistently across all iOS entrypoints', async () => {
+    const dir = await makeTempDir();
+    const iosXml = `
+      <XCUIElementTypeApplication x="0" y="0" width="400" height="800">
+        <XCUIElementTypeButton x="20" y="100" width="60" height="44" name="go" label="Go" />
+      </XCUIElementTypeApplication>
+    `;
+    const treePath = join(dir, 'scale.xml');
+    await writeFile(treePath, iosXml, 'utf8');
+    const physicalMeasurements = {
+      units: 'physical' as const,
+      windowSafeAreaInsets: { top: 100 },
+    };
+
+    const parsedSingle = parseIosAccessibilityTree(iosXml, {
+      scaleFactor: 2.5,
+      nativeMeasurements: physicalMeasurements,
+    });
+    expect(parsedSingle.safeArea?.insets.top).toBe(40);
+
+    const parsedLayers = parseIosLayersFromTree(iosXml, {
+      scaleFactor: 2.5,
+      nativeMeasurements: physicalMeasurements,
+    });
+    expect(parsedLayers[0].safeArea?.insets.top).toBe(40);
+
+    const dumpedSingle = await loadIosDumpSnapshot({
+      treePath,
+      parseOptions: { scaleFactor: 2.5 },
+      nativeMeasurements: physicalMeasurements,
+    });
+    expect(dumpedSingle.scaleFactor).toBe(2.5);
+    expect(dumpedSingle.safeArea?.insets.top).toBe(40);
+
+    const dumpedMulti = await loadIosDumpSnapshots({
+      treePath,
+      parseOptions: { scaleFactor: 2.5 },
+      nativeMeasurements: physicalMeasurements,
+    });
+    expect(dumpedMulti[0].scaleFactor).toBe(2.5);
+    expect(dumpedMulti[0].safeArea?.insets.top).toBe(40);
+
+    const captured = await captureIosDeviceSnapshots({
+      driver: 'wda',
+      parseOptions: { scaleFactor: 2.5 },
+      nativeMeasurements: physicalMeasurements,
+      _hooks: {
+        fetchWdaTree: async () => iosXml,
+        fetchWdaScreenshot: async () => {
+          throw new Error('screenshot unavailable');
+        },
+        isSimulatorUdid: async () => false,
+      },
+    });
+    expect(captured[0].scaleFactor).toBe(2.5);
+    expect(captured[0].safeArea?.insets.top).toBe(40);
+  });
+
+  it('matches indexed native element bounds in near-linear time without M x N blowup', () => {
+    const count = 2_000;
+    const atoms = Array.from({ length: count }, (_, i) => ({
+      id: `A-${i + 1}`,
+      kind: 'control' as const,
+      subKind: 'button' as const,
+      tag: 'Button',
+      label: `Btn ${i}`,
+      text: 'Row',
+      selector: `Button#row`,
+      testId: 'row',
+      regionId: 'reg-root',
+      ancestorAtomIds: [] as string[],
+      rect: box(16, i * 48, 120, i * 48 + 40),
+      boundsEvidence: { layout: 'accessibility-tree' as const },
+    }));
+    const rawMeasurements = Array.from({ length: count }, (_, i) => ({
+      match: { testId: 'row', layoutRect: box(16, i * 48, 120, i * 48 + 40) },
+      hitRect: box(8, i * 48 - 4, 128, i * 48 + 44),
+    }));
+    const normalized = normalizeNativeCaptureMeasurements({ elementBounds: rawMeasurements }, 1);
+    const start = performance.now();
+    const [matched] = applyNativeElementBoundsAcrossLayers([atoms], normalized?.elementBounds);
+    const elapsedMs = performance.now() - start;
+
+    expect(matched).toHaveLength(count);
+    expect(matched[0].hitRect).toEqual(box(8, -4, 128, 44));
+    expect(matched[count - 1].hitRect).toEqual(
+      box(8, (count - 1) * 48 - 4, 128, (count - 1) * 48 + 44),
+    );
+    expect(elapsedMs).toBeLessThan(80);
   });
 });

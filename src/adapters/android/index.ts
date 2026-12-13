@@ -13,8 +13,10 @@ import type {
 } from '../../core/types.js';
 import {
   applyNativeElementBounds,
+  applyNativeElementBoundsAcrossLayers,
   computeClippedVisibleRect,
   intersectClipBounds,
+  isFullyClippedByBounds,
   normalizeNativeCaptureMeasurements,
   resolveNativeSafeArea,
   type ClipBounds,
@@ -403,39 +405,57 @@ function extractAndroidSafeAreaFromRoots(
     if (barKind) {
       const b = parseBounds(node.attrs.bounds);
       if (b) {
-        const spanW = b.right - b.left;
-        const spanH = b.bottom - b.top;
-        if (barKind === 'status') {
-          if (b.top <= edgeTolPx && spanW >= screenW * 0.6 && b.bottom <= screenH * 0.25) {
-            const insetDp = round2(b.bottom / density);
-            if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
-              top = top === undefined ? insetDp : Math.max(top, insetDp);
+        const visLeft = Math.max(0, b.left);
+        const visTop = Math.max(0, b.top);
+        const visRight = Math.min(screenW, b.right);
+        const visBottom = Math.min(screenH, b.bottom);
+        const spanW = visRight - visLeft;
+        const spanH = visBottom - visTop;
+        if (spanW > 0 && spanH > 0) {
+          if (barKind === 'status') {
+            if (
+              b.top <= edgeTolPx &&
+              visTop <= edgeTolPx &&
+              spanW >= screenW * 0.6 &&
+              visBottom <= screenH * 0.25
+            ) {
+              const insetDp = round2(visBottom / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                top = top === undefined ? insetDp : Math.max(top, insetDp);
+              }
             }
-          }
-        } else {
-          // Navigation bar may sit at bottom (portrait or gesture landscape) or left/right (3-button landscape).
-          if (
-            b.bottom >= screenH - edgeTolPx &&
-            spanW >= screenW * 0.6 &&
-            screenH - b.top <= screenH * 0.25
-          ) {
-            const insetDp = round2((screenH - b.top) / density);
-            if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
-              bottom = bottom === undefined ? insetDp : Math.max(bottom, insetDp);
-            }
-          } else if (b.left <= edgeTolPx && spanH >= screenH * 0.6 && b.right <= screenW * 0.25) {
-            const insetDp = round2(b.right / density);
-            if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
-              left = left === undefined ? insetDp : Math.max(left, insetDp);
-            }
-          } else if (
-            b.right >= screenW - edgeTolPx &&
-            spanH >= screenH * 0.6 &&
-            screenW - b.left <= screenW * 0.25
-          ) {
-            const insetDp = round2((screenW - b.left) / density);
-            if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
-              right = right === undefined ? insetDp : Math.max(right, insetDp);
+          } else {
+            // Navigation bar may sit at bottom (portrait or gesture landscape) or left/right (3-button landscape).
+            if (
+              b.bottom >= screenH - edgeTolPx &&
+              visBottom >= screenH - edgeTolPx &&
+              spanW >= screenW * 0.6 &&
+              screenH - visTop <= screenH * 0.25
+            ) {
+              const insetDp = round2((screenH - visTop) / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                bottom = bottom === undefined ? insetDp : Math.max(bottom, insetDp);
+              }
+            } else if (
+              b.left <= edgeTolPx &&
+              visLeft <= edgeTolPx &&
+              spanH >= screenH * 0.6 &&
+              visRight <= screenW * 0.25
+            ) {
+              const insetDp = round2(visRight / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                left = left === undefined ? insetDp : Math.max(left, insetDp);
+              }
+            } else if (
+              b.right >= screenW - edgeTolPx &&
+              visRight >= screenW - edgeTolPx &&
+              spanH >= screenH * 0.6 &&
+              screenW - visLeft <= screenW * 0.25
+            ) {
+              const insetDp = round2((screenW - visLeft) / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                right = right === undefined ? insetDp : Math.max(right, insetDp);
+              }
             }
           }
         }
@@ -727,6 +747,10 @@ function extractAndroidSubtreeAtoms(
     isDestination = false,
   ) => {
     if (atoms.length >= maxAtoms) return;
+    if (!clipBounds) {
+      prunedSubtrees++;
+      return;
+    }
     if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
       prunedSubtrees++;
       return;
@@ -906,37 +930,41 @@ function extractAndroidSubtreeAtoms(
 
     let nextAncestors = ancestorAtomIds;
     if (kind) {
-      const atomId = `A-${nextAtomId++}`;
-      const selector = resId
-        ? `${cls}#${resId.split('/').pop() ?? resId}`
-        : resolvedText
-          ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
-          : path;
-      const label = resolvedText ? `${cls} "${resolvedText.slice(0, 28)}"` : cls;
-      const visibleRect = computeClippedVisibleRect(rect, clipBounds);
+      if (isFullyClippedByBounds(rect, clipBounds)) {
+        prunedSubtrees++;
+      } else {
+        const atomId = `A-${nextAtomId++}`;
+        const selector = resId
+          ? `${cls}#${resId.split('/').pop() ?? resId}`
+          : resolvedText
+            ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
+            : path;
+        const label = resolvedText ? `${cls} "${resolvedText.slice(0, 28)}"` : cls;
+        const visibleRect = computeClippedVisibleRect(rect, clipBounds);
 
-      atoms.push({
-        id: atomId,
-        kind,
-        subKind,
-        tag: cls,
-        label,
-        text: resolvedText || undefined,
-        selector,
-        testId: resId || undefined,
-        regionId,
-        ancestorAtomIds: [...ancestorAtomIds],
-        inCardHeader: isHeaderNode,
-        inNavContainer: isNavNode || undefined,
-        isPillCandidate: isPillCandidate || undefined,
-        rect,
-        ...(visibleRect ? { visibleRect } : {}),
-        boundsEvidence: {
-          layout: 'accessibility-tree',
-          ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
-        },
-      });
-      nextAncestors = [...ancestorAtomIds, atomId];
+        atoms.push({
+          id: atomId,
+          kind,
+          subKind,
+          tag: cls,
+          label,
+          text: resolvedText || undefined,
+          selector,
+          testId: resId || undefined,
+          regionId,
+          ancestorAtomIds: [...ancestorAtomIds],
+          inCardHeader: isHeaderNode,
+          inNavContainer: isNavNode || undefined,
+          isPillCandidate: isPillCandidate || undefined,
+          rect,
+          ...(visibleRect ? { visibleRect } : {}),
+          boundsEvidence: {
+            layout: 'accessibility-tree',
+            ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
+          },
+        });
+        nextAncestors = [...ancestorAtomIds, atomId];
+      }
     }
 
     const thisIsList = isListContainerClass(cls);
@@ -1179,36 +1207,10 @@ export function parseAndroidLayersFromXml(
     normalizedMeasurements?.windowSafeAreaInsets,
     extractAndroidSafeAreaFromRoots(rawRoots, screenW, screenH, density),
   );
-  const baseAtoms = applyNativeElementBounds(
-    baseExtracted.atoms,
-    normalizedMeasurements?.elementBounds,
-  );
-  const results: AndroidLayerParseResult[] = [
-    {
-      viewport: { width: vw, height: vh },
-      screenSizePx,
-      density,
-      atoms: baseAtoms,
-      ...(safeArea ? { safeArea } : {}),
-      stats: {
-        domNodesVisited: baseExtracted.domNodesVisited,
-        prunedSubtrees: baseExtracted.prunedSubtrees,
-        virtualItemsSampled: baseExtracted.virtualItemsSampled,
-        extractTimeMs: round2(performance.now() - start),
-      },
-      layer: {
-        id: 'layer-0',
-        kind: 'base',
-        label: '主页面',
-        index: 0,
-      },
-    },
-  ];
-
-  for (let i = 0; i < overlays.length; i++) {
-    const ov = overlays[i];
+  const baseExtractTimeMs = round2(performance.now() - start);
+  const overlayExtractions = overlays.map((ov) => {
     const ovStart = performance.now();
-    const ovExtracted = extractAndroidSubtreeAtoms([ov.node], {
+    const extracted = extractAndroidSubtreeAtoms([ov.node], {
       density,
       screenW,
       screenH,
@@ -1220,22 +1222,54 @@ export function parseAndroidLayersFromXml(
       skipOverlayRoots: overlayNodeSet,
       allowRootNode: ov.node,
     });
+    return {
+      ov,
+      extracted,
+      extractTimeMs: round2(performance.now() - ovStart),
+    };
+  });
+
+  const matchedLayerAtoms = applyNativeElementBoundsAcrossLayers(
+    [baseExtracted.atoms, ...overlayExtractions.map((item) => item.extracted.atoms)],
+    normalizedMeasurements?.elementBounds,
+  );
+
+  const results: AndroidLayerParseResult[] = [
+    {
+      viewport: { width: vw, height: vh },
+      screenSizePx,
+      density,
+      atoms: matchedLayerAtoms[0],
+      ...(safeArea ? { safeArea } : {}),
+      stats: {
+        domNodesVisited: baseExtracted.domNodesVisited,
+        prunedSubtrees: baseExtracted.prunedSubtrees,
+        virtualItemsSampled: baseExtracted.virtualItemsSampled,
+        extractTimeMs: baseExtractTimeMs,
+      },
+      layer: {
+        id: 'layer-0',
+        kind: 'base',
+        label: '主页面',
+        index: 0,
+      },
+    },
+  ];
+
+  for (let i = 0; i < overlayExtractions.length; i++) {
+    const { ov, extracted: ovExtracted, extractTimeMs } = overlayExtractions[i];
     const layerIndex = i + 1;
-    const ovAtoms = applyNativeElementBounds(
-      ovExtracted.atoms,
-      normalizedMeasurements?.elementBounds,
-    );
     results.push({
       viewport: { width: vw, height: vh },
       screenSizePx,
       density,
-      atoms: ovAtoms,
+      atoms: matchedLayerAtoms[layerIndex],
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: ovExtracted.domNodesVisited,
         prunedSubtrees: ovExtracted.prunedSubtrees,
         virtualItemsSampled: ovExtracted.virtualItemsSampled,
-        extractTimeMs: round2(performance.now() - ovStart),
+        extractTimeMs,
       },
       layer: {
         id: `layer-${layerIndex}`,
