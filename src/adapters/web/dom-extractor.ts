@@ -672,6 +672,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     kind: AtomKind;
     subKind: VisualAtom['subKind'];
     isPillCandidate?: boolean;
+    isWrappedActionLink?: boolean;
     hasDistinctSurface?: boolean;
     borderRadiusPx?: number;
     topBorderRadiusPx?: number;
@@ -1074,11 +1075,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
     if (!isButton && !isInput && !isSelectOrCombo) {
       if (isWrappedActionLink(el, rect, style) && !seenAtomElements.has(el)) {
-        // Geometry only. Both button and pill subKinds imply single-line optical and wrap checks.
+        // Match single-line action peers on rails, but keep the confirmed two-line layout.
         seenAtomElements.add(el);
         if (el.firstElementChild instanceof HTMLElement) seenAtomElements.add(el.firstElementChild);
         candidateElements.push({
-          el, kind: 'control', subKind: undefined, controlTag: 'link',
+          el, kind: 'control', subKind: 'pill', controlTag: 'link', isWrappedActionLink: true,
           hasDistinctSurface: true, rect: toBoxRect(rect),
         });
         return;
@@ -1714,6 +1715,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const fontWeightNum = Number.parseInt(st.fontWeight, 10);
     const checkWrap =
       item.kind === 'control' &&
+      !item.isWrappedActionLink &&
       (item.subKind === 'button' || item.subKind === 'pill') &&
       item.el.tagName !== 'INPUT' &&
       item.el.tagName !== 'SELECT';
@@ -2505,6 +2507,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
       floatingBadgeRects: item.floatingBadgeRects,
       isPillCandidate: item.isPillCandidate,
+      isWrappedActionLink: item.isWrappedActionLink,
       hasDistinctSurface: item.hasDistinctSurface,
       borderRadiusPx: item.borderRadiusPx,
       topBorderRadiusPx: item.topBorderRadiusPx,

@@ -1,6 +1,7 @@
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
+import { analyzePillOpticalAlignment } from '../src/core/pill-optical.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { decodePng } from '../src/core/png-codec.js';
 
@@ -42,6 +43,7 @@ async function measure(width: number, html: string, css = '') {
       cards: extracted.atoms.filter(a => a.kind === 'card'),
       links: extracted.atoms.filter(a => a.kind === 'control' && a.tag === 'a'),
       atoms: extracted.atoms,
+      decodedScreenshot,
       findings,
     };
   } finally {
@@ -63,6 +65,55 @@ describe('responsive two-column cards and wrapped actions', () => {
       expect(links[0].wrappedLineCount).toBeUndefined();
       expect(findings.filter(f => f.rule === 'control-unexpected-wrap' || f.axis === 'optical')).toEqual([]);
     }
+  });
+
+  const single = 'Add to cart';
+  const wrapped = 'View options';
+  async function measureActions(labels: string[], offset: number) {
+    const html = labels.map(label => `<section><a class="action" href="#">${label}</a></section>`).join('');
+    const result = await measure(390, html, `
+      section { width: 100%; padding: 24px 0 0 24px }
+      section:last-child { padding-left: ${24 + offset}px }
+      .action { width: 109px; background: #164391; color: white; border-color: transparent }
+    `);
+    expect(new Set(result.links.map(a => a.regionId)).size).toBe(labels.length);
+    expect(result.links.map(a => a.rect.height)).toEqual(labels.map(label => label === wrapped ? 62 : 38));
+    return result;
+  }
+
+  it.each([
+    [single, single, wrapped], [single, wrapped, single], [wrapped, single, single],
+    [wrapped, wrapped, single], [wrapped, single, wrapped], [single, wrapped, wrapped],
+  ])('detects both drifting edges across regions for %s / %s / %s', async (...labels) => {
+    const { links, findings } = await measureActions(labels, 6);
+    const drifts = findings.filter(f => f.axis === 'x');
+    expect(drifts.map(f => f.rule).sort()).toEqual(['x-rail-left-drift', 'x-rail-right-drift']);
+    for (const drift of drifts) {
+      expect(drift).toMatchObject({ subject: { id: links[2].id }, deltaPx: 6, crossRegion: true });
+    }
+  });
+
+  it.each([
+    { labels: [single, single, wrapped], offset: 0 },
+    { labels: [single, single, wrapped], offset: 9 },
+    { labels: [single, wrapped], offset: 6 },
+  ])('requires two anchors within range for $labels at $offset px', async ({ labels, offset }) => {
+    const { findings } = await measureActions(labels, offset);
+    expect(findings.filter(f => f.axis === 'x')).toEqual([]);
+  });
+
+  it('reserves the optical budget for the single-line peer', async () => {
+    const { links, findings, decodedScreenshot } = await measureActions([wrapped, single], 0);
+    const { measurements } = analyzePillOpticalAlignment(links, decodedScreenshot, 1, 'px', { maxPillsChecked: 1 });
+    expect(measurements.map(m => m.atom.id)).toEqual([links[1].id]);
+    expect(findings.filter(f => f.rule === 'control-unexpected-wrap')).toEqual([]);
+  });
+
+  it('still flags unexpected wrapping in a compact link', async () => {
+    const { links, findings } = await measure(390, '<a class="action" href="#">View options</a>',
+      '.action { width: 109px; line-height: 18px; padding-block: 3px }');
+    expect(links[0].wrappedLineCount).toBe(2);
+    expect(findings.some(f => f.rule === 'control-unexpected-wrap' && f.subject.id === links[0].id)).toBe(true);
   });
 
   it('reports actual collisions between cards and between their actions', async () => {

@@ -97,6 +97,8 @@ export interface VisualAtom {
   readonly floatingBadgeRects?: readonly BoxRect[];
   /** True when the extractor recognized a rounded pill / chip / badge / capsule container. */
   readonly isPillCandidate?: boolean;
+  /** A two-line action link shares pill geometry but is ineligible for single-line checks. */
+  readonly isWrappedActionLink?: boolean;
   /** True when a card/section has distinct visual chrome (border, elevation shadow, rounded corners, or distinct fill). */
   readonly hasDistinctSurface?: boolean;
   /** Maximum corner radius (logical units) detected on this element, used to distinguish standalone cards from flush dividers. */
