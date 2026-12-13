@@ -153,7 +153,7 @@ function medianRgb(samples: readonly (readonly [number, number, number])[]): [nu
 }
 
 function isOpticalEligibleAtom(atom: VisualAtom): boolean {
-  if (atom.controlTag === 'switch' || atom.controlTag === 'icon-button') {
+  if (atom.isWrappedActionLink || atom.controlTag === 'switch' || atom.controlTag === 'icon-button') {
     return false;
   }
   if (atom.isPillCandidate) {
@@ -223,6 +223,7 @@ export function measurePillOpticalInImage(
       `scaleFactor must be a finite number in (0, 10], got ${String(scaleFactor)}`,
     );
   }
+  if (atom.isWrappedActionLink) return null;
   // Skip CSS-rotated/skewed elements (diagonal edges inside AABB invalidate axis-aligned wall scans;
   // their geometry is handled via OBB+SAT in spacing-rules.ts).
   if (atom.orientedQuad !== undefined) {
