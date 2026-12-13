@@ -1,0 +1,124 @@
+import { chromium, type Browser } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
+import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
+import { decodePng } from '../src/core/png-codec.js';
+
+let browser: Browser;
+beforeAll(async () => { browser = await chromium.launch(); });
+afterAll(async () => { await browser?.close(); });
+
+const styles = `
+  * { box-sizing: border-box }
+  body { margin: 0; font: 16px/24px Arial, sans-serif }
+  main { display: flex; flex-wrap: wrap; margin: 0 12px }
+  section { width: 50%; padding: 0 12px }
+  .panel { display: flex; flex-direction: column; height: 345px;
+    background: white; border: 1px solid #aaa; border-radius: 6px }
+  .media { height: 105px; background: #ddd }
+  footer { margin-top: auto; padding: 0 24px 24px; text-align: center }
+  .action { display: inline-block; text-align: center; border: 1px solid;
+    border-radius: 6px; padding: 6px 12px; color: #222; text-decoration: none }
+  @media (min-width: 800px) {
+    main { margin: auto; max-width: 1272px }
+    section { width: 25%; padding: 0 24px }
+  }
+`;
+
+const panels = ['View options', 'Add to cart'].map((text, i) => `
+  <section><div class="panel">
+    <div class="media"></div><h5>Item ${i}</h5>
+    <footer><a class="action" href="#details">${text}</a></footer>
+  </div></section>`).join('');
+
+async function measure(width: number, html: string, css = '') {
+  const page = await browser.newPage({ viewport: { width, height: 844 } });
+  try {
+    await page.setContent(`<!doctype html><style>${styles}${css}</style>${html}`);
+    const extracted = await page.evaluate(extractVisualAtomsInBrowser, {});
+    const decodedScreenshot = decodePng(await page.screenshot());
+    const { findings } = analyzeAtomsAndOptical({ ...extracted, decodedScreenshot });
+    return {
+      cards: extracted.atoms.filter(a => a.kind === 'card'),
+      links: extracted.atoms.filter(a => a.kind === 'control' && a.tag === 'a'),
+      atoms: extracted.atoms,
+      findings,
+    };
+  } finally {
+    await page.close();
+  }
+}
+
+describe('responsive two-column cards and wrapped actions', () => {
+  it.each([390, 1440])('measures the same row at %ipx', async width => {
+    const { cards, links, findings } = await measure(width, `<main>${panels}</main>`);
+    expect({ cards: cards.length, actions: links.length }).toEqual({ cards: 2, actions: 2 });
+    expect(cards.map(a => a.rect.width)).toEqual(width === 390 ? [159, 159] : [270, 270]);
+    expect(links.map(a => a.rect.height)).toEqual(width === 390 ? [62, 38] : [38, 38]);
+    expect(links.map(a => a.ancestorAtomIds)).toEqual(cards.map(a => [a.id]));
+    expect(links[1].isPillCandidate).toBe(true);
+    if (width === 390) {
+      expect(links[0].rect.width).toBe(109);
+      expect(links[0].isPillCandidate).toBeFalsy();
+      expect(links[0].wrappedLineCount).toBeUndefined();
+      expect(findings.filter(f => f.rule === 'control-unexpected-wrap' || f.axis === 'optical')).toEqual([]);
+    }
+  });
+
+  it('reports actual collisions between cards and between their actions', async () => {
+    const { findings, cards, links } = await measure(390, `<main>${panels}</main>`, `
+      section + section { position: relative; left: -36px }
+      section + section a { position: relative; left: -52px }
+    `);
+    const overlaps = findings.filter(f => f.rule === 'element-overlap');
+    for (const pair of [cards, links]) {
+      expect(pair).toHaveLength(2);
+      const [left, right] = pair;
+      const collision = overlaps.find(f => f.anchor.id === left.id && f.subject.id === right.id);
+      expect(collision?.spacingMetrics?.highlightRect?.width).toBeCloseTo(left.rect.right - right.rect.left, 1);
+    }
+  });
+
+  it.each([390, 1440])('keeps a filled, wrapped link outside a grid as one control at %ipx', async width => {
+    const { atoms, findings } = await measure(width, `
+      <div role="link" tabindex="0" class="action"><span>View options</span></div>
+    `, `
+      .action { background:#164391; color:white; border-color:transparent; width:109px; line-height:20px }
+      .action span { display:block; background:#164391; border-radius:5px }
+    `);
+    expect(atoms).toHaveLength(1);
+    expect(atoms[0]).toMatchObject({ kind: 'control', controlTag: 'link', rect: { height: 54 } });
+    expect(findings.some(f => f.rule === 'control-unexpected-wrap' || f.axis === 'optical')).toBe(false);
+  });
+
+  it('recognizes direct grid items below 159px and keeps the parent isolated', async () => {
+    const { cards, findings } = await measure(350, `
+      <article style="background:white;display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:20px">
+        <div class="panel"><b>One</b><p>Details</p></div>
+        <div class="panel"><b>Two</b><p>Details</p></div>
+      </article>`);
+    expect(cards.map(a => a.rect.width)).toEqual([350, 145, 145]);
+    expect(cards.slice(1).map(a => a.ancestorAtomIds)).toEqual([[cards[0].id], [cards[0].id]]);
+    expect(findings.filter(f => f.rule === 'element-overlap')).toEqual([]);
+  });
+
+  it.each([390, 1440])('excludes isolated narrow boxes, badges and prose at %ipx', async width => {
+    const { atoms } = await measure(width, `
+      <div class="panel" style="width:150px;height:120px"><b>Info</b><p>Description</p></div>
+      <main>
+        <div class="panel" style="width:150px;height:64px"><b>2</b><span>New</span></div>
+        <div class="panel" style="width:150px;height:64px"><b>3</b><span>New</span></div>
+      </main>
+      <nav><a href="#" class="action" style="border-color:transparent">View options</a></nav>
+      <nav style="background:#eee"><a href="#" class="action" style="background:#eee;border:0">View options</a></nav>
+      <a href="#">Ordinary text link</a>
+      <a class="action">View options</a>
+      <span class="action">View options</span>
+      <a href="#" class="action" style="height:62px">More</a>
+      <a href="#" class="action"><span>Title</span><span>Subtitle</span></a>
+      <a href="#" class="action" style="text-align:left">View options</a>
+      <a href="#" class="action" aria-disabled="true">View options</a>
+    `, '.action, body > a { display:block; width:109px } .action span { display:block }');
+    expect(atoms).toEqual([]);
+  });
+});

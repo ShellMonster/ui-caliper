@@ -324,6 +324,39 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return true;
   };
 
+  // Below the normal card width, require a substantial tile and a same-row peer.
+  // Inspect only adjacent columns, either direct grid items or one padded wrapper deep.
+  const isNarrowGridItem = (el: HTMLElement, rect: DOMRect): boolean => {
+    if (
+      rect.width < Math.max(100, vw * 0.3) || rect.width > vw * 0.5 ||
+      rect.height < 96 || el.childElementCount < 2 ||
+      el.closest('nav, [role="navigation"]')
+    ) return false;
+
+    let column = el;
+    const parent = el.parentElement;
+    if (parent && parent.childElementCount === 1 && !detectedCardSet.has(parent)) {
+      column = parent;
+    }
+    const row = column.parentElement;
+    if (!row) return false;
+    const layout = getStyle(row);
+    if (
+      layout.display !== 'grid' && layout.display !== 'inline-grid' &&
+      !((layout.display === 'flex' || layout.display === 'inline-flex') && layout.flexDirection.startsWith('row'))
+    ) return false;
+    return [column.previousElementSibling, column.nextElementSibling].some((sibling) => {
+      const peer = column === el ? sibling : sibling?.firstElementChild;
+      if (!peer || peer.childElementCount < 2) return false;
+      const other = getRect(peer);
+      return (
+        Math.abs(other.width - rect.width) <= 8 && other.height >= 96 &&
+        Math.abs(other.top - rect.top) <= 16 && Math.abs(other.left - rect.left) >= rect.width * 0.75 &&
+        getStyle(peer).visibility === 'visible'
+      );
+    });
+  };
+
   const buildSelector = (el: HTMLElement): string => {
     const testId = el.getAttribute('data-testid');
     if (testId) return `[data-testid="${testId}"]`;
@@ -364,7 +397,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   };
 
   const looksLikeVisualCard = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
-    if (rect.width < 160 || rect.height < 40) return false;
+    if (rect.height < 40 || (rect.width < 160 && !isNarrowGridItem(el, rect))) return false;
     if (rect.width >= vw * 0.96 && rect.height >= vh * 0.9) return false;
     if (el.matches(EXPLICIT_CARD_SELECTOR)) return true;
     const hasBorder =
@@ -450,6 +483,36 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     // Exclude containers that wrap inputs or multiple nested controls
     if (el.querySelector('input, select, textarea, button')) return false;
     return true;
+  };
+
+  const isWrappedActionLink = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
+    if (
+      rect.height <= 44 || rect.height > 88 || rect.width < 56 || rect.width > 320 ||
+      !el.matches('a[href]:not([role]), [role="link"]') || el.getAttribute('aria-disabled') === 'true' ||
+      style.display === 'inline' || style.textAlign !== 'center' ||
+      Math.min(Number.parseFloat(style.paddingLeft), Number.parseFloat(style.paddingRight)) < 6 ||
+      Math.min(Number.parseFloat(style.paddingTop), Number.parseFloat(style.paddingBottom)) < 3
+    ) return false;
+
+    // A single short label, not a linked panel or a stack of title and description.
+    const label = el.firstElementChild;
+    if (
+      el.childElementCount > 1 ||
+      (label && (label.childElementCount > 0 || !label.matches('span, strong, em, b'))) ||
+      el.parentElement?.closest('a[href], button, [role="button"], [role="link"]')
+    ) return false;
+
+    const backdrop = resolveEffectiveOpaqueBg(el.parentElement);
+    const visiblePaint = (color: string): boolean => {
+      const rgba = parseCssRgba(color);
+      return !!rgba && rgba[3] * rgbColorDist([rgba[0], rgba[1], rgba[2]], backdrop) >= 6;
+    };
+    const outlined =
+      [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth]
+        .every((w) => Number.parseFloat(w) > 0) &&
+      [style.borderTopColor, style.borderRightColor, style.borderBottomColor, style.borderLeftColor]
+        .every(visiblePaint);
+    return (outlined || visiblePaint(style.backgroundColor)) && countTextLines(el) === 2;
   };
 
   const isSegmentedTrack = (el: HTMLElement, rect: DOMRect): boolean => {
@@ -930,7 +993,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       return;
     }
 
-    // 5. Interactive single-line controls (native + ARIA role controls) & visual pill/badge chips
+    // 5. Interactive controls, wrapped action links and visual pill/badge chips
     // Skip any descendant already covered by a recognized overlay option/menuitem container
     // (prevents duplicate extraction for patterns like `[role="option"] > button` or `[role="menuitem"] > span`).
     if (detectedOptionSet.size > 0) {
@@ -999,6 +1062,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const isSelectOrCombo = el.tagName === 'SELECT' || role === 'combobox';
 
     if (!isButton && !isInput && !isSelectOrCombo) {
+      if (isWrappedActionLink(el, rect, style) && !seenAtomElements.has(el)) {
+        // Geometry only. Both button and pill subKinds imply single-line optical and wrap checks.
+        seenAtomElements.add(el);
+        if (el.firstElementChild instanceof HTMLElement) seenAtomElements.add(el.firstElementChild);
+        candidateElements.push({
+          el, kind: 'control', subKind: undefined, controlTag: 'link',
+          hasDistinctSurface: true, rect: toBoxRect(rect),
+        });
+        return;
+      }
       if (looksLikeVisualPill(el, rect, style) && !seenAtomElements.has(el)) {
         // Avoid duplicating a pill span inside an already-recorded button/segmented/overlay option control
         let p = el.parentElement;
@@ -1372,12 +1445,6 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     });
   };
 
-  let current = walker.nextNode();
-  while (current && candidateElements.length < maxAtoms) {
-    classifyAndRecord(current as HTMLElement);
-    current = walker.nextNode();
-  }
-
   // Assign regionIds using BOTH semantic landmarks and visually-detected cards
   const regionIds = new WeakMap<Element, string>();
   let nextRegionNum = 1;
@@ -1407,12 +1474,6 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
     return id;
   };
-
-  // Assign stable IDs and resolve ancestor atom relationships (so rails.ts ignores container padding!)
-  const elToAtomId = new WeakMap<HTMLElement, string>();
-  candidateElements.forEach((item, idx) => {
-    elToAtomId.set(item.el, `A-${idx + 1}`);
-  });
 
   // Table cell ID cache (W3.3), direct parent ID cache (M11), and body contrast baseline (W1.4)
   const tableCellIds = new WeakMap<Element, string>();
@@ -1601,6 +1662,18 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
     return undefined;
   };
+
+  let current = walker.nextNode();
+  while (current && candidateElements.length < maxAtoms) {
+    classifyAndRecord(current as HTMLElement);
+    current = walker.nextNode();
+  }
+
+  // Assign stable IDs and resolve ancestor atom relationships (so rails.ts ignores container padding!)
+  const elToAtomId = new WeakMap<HTMLElement, string>();
+  candidateElements.forEach((item, idx) => {
+    elToAtomId.set(item.el, `A-${idx + 1}`);
+  });
 
   const atoms: VisualAtom[] = candidateElements.map((item, idx) => {
     const ancestorAtomIds: string[] = [];
