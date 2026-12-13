@@ -641,6 +641,8 @@ export interface CaptureSnapshot {
   readonly platform: PlatformKind;
   readonly unit: CoordUnit;
   readonly scaleFactor: number;
+  /** Physical display bounds before rounding the logical viewport for reporting. */
+  readonly screenSizePx?: { readonly width: number; readonly height: number };
   readonly target: string;
   readonly title: string;
   readonly viewport: ViewportPreset;
