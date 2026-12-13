@@ -21,8 +21,8 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 # Option A: Install globally from npm (recommended)
 npm i -g ui-caliper
 
-# Option B: Install directly from the latest GitHub Release tarball (or GitHub Packages @shellmonster/ui-caliper)
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.1/ui-caliper-0.4.1.tgz
+# Option B: Install the GitHub Release tarball once v0.4.3 is available
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.3/ui-caliper-0.4.3.tgz
 
 # Option C: Clone, build, and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
@@ -54,6 +54,8 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 ```
 
 Built-in viewport presets: `13inch` (1280×800), `14inch` (1440×900), `27inch-1080p` (1920×1080), `27inch-2k` (2560×1440), `iphone-15` (393×852), `pixel-8` (412×915), or any custom `WxH` (e.g., `1024x768`).
+
+After each automatic interaction, `--explore-layers` checks the URL, selected tabs, control states, and visible overlays. If recovery fails, it reloads the page. Exploration stops if the initial state cannot be verified.
 
 ### 2. Native Android / iOS Scanning (Live Device/Simulator + Offline Dump)
 
@@ -282,6 +284,19 @@ const customResult = await analyzeCaptureSnapshot(snapshot, {
   outDir: './reports/custom',
   checkPillOptical: true,
 });
+```
+
+In `scanUrls`, elements matching `extractOptions.cardSelectors` must still pass the visibility and geometry checks for cards.
+
+### R-Tree migration (v0.4.1 → v0.4.3)
+
+**This is a breaking change for direct callers of `buildSpatialIndex`.** Each `SpatialItem` now requires a stable `orderKey` unique within the index. Use a non-empty string or a finite number. Numbers are converted with `String()`, so `1` and `"1"` count as duplicates.
+
+```ts
+import { buildSpatialIndex } from 'ui-caliper';
+
+const item = { minX: 0, minY: 0, maxX: 40, maxY: 20, value: { id: 'save' } };
+const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 ```
 
 ---

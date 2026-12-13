@@ -21,8 +21,8 @@
 # 方式一：直接从 npm 全局安装（推荐）
 npm i -g ui-caliper
 
-# 方式二：直接从 GitHub Release 安装预构建产物（同步发布于 GitHub Packages @shellmonster/ui-caliper）
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.1/ui-caliper-0.4.1.tgz
+# 方式二：待 v0.4.3 发布后，从 GitHub Release 安装预构建包
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.4.3/ui-caliper-0.4.3.tgz
 
 # 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link
@@ -54,6 +54,8 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 ```
 
 内置视口预设：`13inch`（1280×800）、`14inch`（1440×900）、`27inch-1080p`（1920×1080）、`27inch-2k`（2560×1440）、`iphone-15`（393×852）、`pixel-8`（412×915），也支持任意 `WxH`（如 `1024x768`）。
+
+每次自动交互后，`--explore-layers` 会核对网址、选中的标签页、控件状态和可见浮层。若恢复失败，会重新加载页面。若仍无法确认已恢复初始状态，则停止探索。
 
 ### 2. 原生 Android / iOS 扫描（在线真机/模拟器 + 离线 Dump）
 
@@ -282,6 +284,19 @@ const customResult = await analyzeCaptureSnapshot(snapshot, {
   outDir: './reports/custom',
   checkPillOptical: true,
 });
+```
+
+在 `scanUrls` 中，匹配 `extractOptions.cardSelectors` 的元素仍须通过卡片的可见性和几何条件检查。
+
+### R-Tree 迁移（v0.4.1 → v0.4.3）
+
+**直接调用 `buildSpatialIndex` 时有破坏性变更**。每个 `SpatialItem` 现在都必须提供稳定且在同一索引内唯一的 `orderKey`。键可以是非空字符串或有限数值。数值会通过 `String()` 转为字符串，因此 `1` 和 `"1"` 会被判为重复键。
+
+```ts
+import { buildSpatialIndex } from 'ui-caliper';
+
+const item = { minX: 0, minY: 0, maxX: 40, maxY: 20, value: { id: 'save' } };
+const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 ```
 
 ---
