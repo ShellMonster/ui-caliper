@@ -2585,7 +2585,14 @@ function readLayerStateInBrowser(args: {
   }
 
   const { probe } = args;
-  const trigger = args.tabTrigger ? document.querySelector(args.tabTrigger) : null;
+  let trigger: Element | null = null;
+  if (args.tabTrigger) {
+    try {
+      trigger = document.querySelector(args.tabTrigger);
+    } catch {
+      // A non-CSS interaction selector cannot establish a tab identity here.
+    }
+  }
   const groups = new Map<Element, Element[]>();
   for (const tab of tabs) {
     const group = tab.closest('[role="tablist"]') ?? tab.parentElement!;
@@ -2670,8 +2677,8 @@ function readLayerStateInBrowser(args: {
       bounded(el.textContent)?.replace(/\s+/g, ' ').trim(),
     ])),
     surfaces: JSON.stringify(visible.map(describe)),
-    hasOriginalTab: Boolean(probe?.original),
     canRestore: Boolean(probe?.restoreTarget),
+    triggerFocused: probe?.original?.trigger === document.activeElement,
   };
 }
 
@@ -3078,7 +3085,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               readonly visitKey?: string;
               readonly explicitSurfaceSelector?: string;
               readonly expectedKind: LayerKind;
-              readonly closeKey: string;
+              readonly closeKey?: string;
               readonly initialTriggerRect?: BoxRect;
             };
 
@@ -3094,9 +3101,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               try {
                 // Navigation invalidates the handle, even for a same-URL replacement.
                 const currentState = () => readState(probe).catch(() => undefined);
-                if (before.hasOriginalTab) {
-                  const current = await currentState();
-                  if (current?.url === before.url && current.canRestore) {
+                const current = await currentState();
+                if (task.expectedKind === 'tab-panel') {
+                  const canRestore = current?.url === before.url && current.canRestore;
+                  if (canRestore && task.visitKey) {
                     const target = await probe.getProperty('restoreTarget');
                     try {
                       await target.asElement()?.click({ timeout: 1500 }).catch(() => {});
@@ -3104,13 +3112,17 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                       await target.dispose();
                     }
                     await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                  } else if (canRestore && task.closeKey && current.triggerFocused) {
+                    // Only an explicit key may act on the still-focused original trigger.
+                    await page.keyboard.press(task.closeKey).catch(() => {});
+                    await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                   }
-                } else if (task.expectedKind !== 'tab-panel' && page.url() === before.url) {
-                  await page.keyboard.press(task.closeKey).catch(() => {});
+                } else if (current?.url === before.url) {
+                  await page.keyboard.press(task.closeKey ?? 'Escape').catch(() => {});
                   await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                   if (surfaceSelector && await page.evaluate(isSurfaceVisibleInBrowser, { surfaceSelector })) {
-                    const current = await currentState();
-                    if (current?.url === before.url && current.selection === before.selection) {
+                    const afterKey = await currentState();
+                    if (afterKey?.url === before.url && afterKey.selection === before.selection) {
                       await page.locator(task.clickSelector).first().click({ timeout: 1500 }).catch(() => {});
                       await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                     }
@@ -3152,9 +3164,8 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               depth: number,
               probe: JSHandle<TabProbe>,
             ): Promise<boolean> => {
-              const before = await readState(
-                probe, task.visitKey && task.expectedKind === 'tab-panel' ? task.clickSelector : undefined,
-              );
+              const trackTab = task.expectedKind === 'tab-panel' && (task.visitKey || task.closeKey);
+              const before = await readState(probe, trackTab ? task.clickSelector : undefined);
               baselineVerified = true;
               let openedSurfaceSelector: string | undefined;
               let recoveredBaseline = false;
@@ -3262,7 +3273,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                       displaySelector: trig.displaySelector,
                       visitKey: trig.visitKey,
                       expectedKind: trig.kind,
-                      closeKey: 'Escape',
                       initialTriggerRect: trig.triggerRect,
                     },
                     depth,
@@ -3327,7 +3337,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                     displaySelector: step.triggerSelector,
                     explicitSurfaceSelector: step.surfaceSelector,
                     expectedKind: step.kind ?? 'popover',
-                    closeKey: step.closeKey ?? 'Escape',
+                    closeKey: step.closeKey,
                   },
                   0,
                 );

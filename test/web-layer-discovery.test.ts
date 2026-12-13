@@ -169,6 +169,83 @@ describe('web layer recovery', () => {
   });
 
   it.each([
+    'configured', 'ignored', 'omitted', 'automatic', 'focus moved', 'trigger replaced', 'document replaced',
+  ])('recovers a persisted tab selection with the intended interaction only (%s)', async mode => {
+    const dir = await mkdtemp(join(tmpdir(), 'caliper-tab-'));
+    const events: string[] = [];
+    let loads = 0;
+    try {
+      const file = join(dir, 'index.html');
+      await writeFile(file, `<!doctype html>
+        <div role="tablist">
+          <button role="tab" id="summary" aria-selected="true">Summary</button>
+          <button role="tab" id="details" aria-selected="false" aria-controls="panel">Details</button>
+        </div>
+        <div role="tabpanel" id="panel" hidden style="height:120px">Details content</div>
+        <button id="sort" aria-haspopup="menu" aria-controls="menu" onclick="menu.hidden=!menu.hidden">Sort</button>
+        <div role="menu" id="menu" hidden style="height:120px">Sort by</div>
+        <script>
+          const mode = ${JSON.stringify(mode)};
+          function select(id) {
+            sessionStorage.active = id;
+            panel.hidden = id !== 'details';
+            for (const tab of document.querySelectorAll('[role=tab]'))
+              tab.setAttribute('aria-selected', String(tab.id === id));
+            console.log('selected=' + id);
+          }
+          select(sessionStorage.active || 'summary');
+          if (!panel.hidden) details.focus();
+          document.addEventListener('click', e => {
+            console.log('click=' + e.target.id);
+            if (!e.target.matches('[role=tab]')) return;
+            select(e.target.id);
+            if (mode === 'focus moved') sort.focus();
+            if (mode === 'trigger replaced') {
+              details.replaceWith(details.cloneNode(true));
+              details.focus();
+            }
+            if (mode === 'document replaced') location.reload();
+          });
+          document.addEventListener('keydown', e => {
+            console.log(e.key + '@' + e.target.id);
+            if (e.key === 'ArrowLeft' && e.target === details && mode !== 'ignored') {
+              summary.focus();
+              select('summary');
+            }
+          });
+        </script>`);
+      const { results } = await scanUrls({
+        urls: [pathToFileURL(file).href], viewports: [VIEWPORT_PRESETS['14inch']],
+        captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0, maxLayersPerPage: 2,
+        exploreLayers: mode === 'automatic',
+        layerInteractions: mode === 'automatic' ? [] : [
+          { label: 'Details', kind: 'tab-panel', triggerSelector: '#details', surfaceSelector: '#panel',
+            closeKey: mode === 'omitted' ? undefined : 'ArrowLeft' },
+          { label: 'Sort', kind: 'menu', triggerSelector: '#sort', surfaceSelector: '#menu' },
+        ],
+        beforeScan: async page => {
+          await page.context().setOffline(true);
+          if (++loads === 1) page.on('console', msg => { if (msg.type() === 'log') events.push(msg.text()); });
+        },
+      });
+      const opened = ['click=details', 'selected=details'];
+      if (mode === 'configured' || mode === 'automatic') {
+        expect(events).toEqual([...opened, mode === 'automatic' ? 'click=summary' : 'ArrowLeft@details',
+          'selected=summary', 'click=sort', 'Escape@sort', 'click=sort']);
+        expect(loads).toBe(1);
+        expect(results.map(r => r.error || r.layer?.label)).toEqual(['主页面', 'Details', 'Sort']);
+      } else {
+        expect(events).toEqual([...opened, ...(mode === 'ignored' ? ['ArrowLeft@details'] : []),
+          ...(mode === 'document replaced' ? ['selected=details'] : []), 'selected=details']);
+        expect(loads).toBe(2);
+        expect(results.at(-1)?.error).toContain('Layer recovery failed: selected tabs changed after reload');
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
     ['fixed', 1, true],
     ['reordered', 1, true],
     ['stable ids', 1, true],
