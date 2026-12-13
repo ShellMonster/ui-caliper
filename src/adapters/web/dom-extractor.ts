@@ -937,10 +937,18 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     },
   });
 
+  const navLists = new Map<Element, HTMLElement[]>();
+  const navItemSelector = 'li, [role="listitem"]';
   const classifyAndRecord = (el: HTMLElement) => {
     const rect = getRect(el);
     const style = getStyle(el);
     if (!isVisibleWithinClippingAncestors(el)) return;
+
+    if (el.matches(navItemSelector) && el.parentElement && el.closest('nav, [role="navigation"]')) {
+      const siblings = navLists.get(el.parentElement) ?? [];
+      siblings.push(el);
+      navLists.set(el.parentElement, siblings);
+    }
 
     // 1. Segmented control outer track (generic role="group" with pressed buttons or data-segmented-control)
     if (isSegmentedTrack(el, rect)) {
@@ -1681,6 +1689,29 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     current = walker.nextNode();
   }
 
+  // Use rendered order, including visible list items without a control atom.
+  // Only split a single row here. Wrapped lists keep their container identity.
+  const navGroups = new WeakMap<Element, Element>();
+  if (navLists.size) {
+    const represented = new Set(candidateElements.filter(c => c.kind === 'control')
+      .map(c => c.el.closest(navItemSelector)));
+    for (const [list, items] of navLists) {
+      let top = -Infinity;
+      let bottom = Infinity;
+      for (const el of items) {
+        const r = getRect(el);
+        top = Math.max(top, r.top);
+        bottom = Math.min(bottom, r.bottom);
+      }
+      if (top >= bottom) continue;
+      let group = list;
+      for (const el of items.sort((a, b) => getRect(a).left - getRect(b).left)) {
+        if (!represented.has(el)) group = el;
+        else navGroups.set(el, group);
+      }
+    }
+  }
+
   // Assign stable IDs and resolve ancestor atom relationships (so rails.ts ignores container padding!)
   const elToAtomId = new WeakMap<HTMLElement, string>();
   candidateElements.forEach((item, idx) => {
@@ -1725,7 +1756,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         : undefined;
 
     // Detect intentional non-centered alignment, top-level app header chrome, and main workspace canvas
-    const inNavContainer = Boolean(item.el.closest('nav, [role="navigation"]'));
+    const nav = item.el.closest('nav, [role="navigation"]');
+    const inNavContainer = Boolean(nav);
+    const navItem = nav && item.kind === 'control' ? item.el.closest(navItemSelector) : null;
+    const navGroup = navItem && nav?.contains(navItem)
+      ? navGroups.get(navItem) ?? navItem.parentElement
+      : nav;
     const inAsideContainer = Boolean(item.el.closest('aside, [role="complementary"]'));
     let inPageHeader: boolean | undefined;
     const closestPageHeader = item.el.closest('header, [role="banner"]') as HTMLElement | null;
@@ -2502,6 +2538,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       ancestorAtomIds,
       inCardHeader: Boolean(item.el.closest(DEFAULT_HEADER_SELECTOR)),
       inNavContainer: inNavContainer || undefined,
+      navGroupId: item.kind === 'control' ? getDirectParentId(navGroup) : undefined,
       inAsideContainer: inAsideContainer || undefined,
       inPageHeader: inPageHeader || undefined,
       isFloatingTool:
