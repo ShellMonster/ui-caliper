@@ -90,12 +90,33 @@ public struct CaptureEngine: Sendable {
             )
         }
 
-        // Scoped CGWindow lookup: uses single-window .optionIncludingWindow when windowId is set,
-        // or PID-filtered lookup when only PID is known.
-        let cgWindows = windowListProvider.listOnScreenWindows(
-            matchingPid: resolvedProcess?.pid,
-            windowId: request.windowId
-        )
+        // Scoped CGWindow lookup under the shared deadline: uses single-window .optionIncludingWindow
+        // when windowId is set, or PID-filtered lookup when only PID is known.
+        let winListProvider = self.windowListProvider
+        let lookupPid = resolvedProcess?.pid
+        let lookupWindowId = request.windowId
+        let cgLookupResult: Result<[CGWindowCandidate], CaptureError> =
+            await Self.runBlockingWithDeadline(deadline: deadline, stage: "window_lookup") { _ in
+                winListProvider.listOnScreenWindows(
+                    matchingPid: lookupPid,
+                    windowId: lookupWindowId
+                )
+            }
+
+        let cgWindows: [CGWindowCandidate]
+        switch cgLookupResult {
+        case .failure(let err):
+            return CaptureResponse(
+                status: .error,
+                capturedAt: timestamp,
+                permissions: permStatus,
+                request: request,
+                screenshot: ScreenshotInfo(status: .notAttempted),
+                error: err
+            )
+        case .success(let windows):
+            cgWindows = windows
+        }
 
         if resolvedProcess == nil, let windowId = request.windowId {
             if let cgWin = cgWindows.first(where: { $0.windowId == windowId }) {
@@ -191,7 +212,26 @@ public struct CaptureEngine: Sendable {
             )
         }
 
-        let displays = displayProvider.listDisplays()
+        let dispProvider = self.displayProvider
+        let displaysResult: Result<[DisplayMetadata], CaptureError> =
+            await Self.runBlockingWithDeadline(deadline: deadline, stage: "window_lookup") { _ in
+                dispProvider.listDisplays()
+            }
+
+        let displays: [DisplayMetadata]
+        switch displaysResult {
+        case .failure(let err):
+            return CaptureResponse(
+                status: .error,
+                capturedAt: timestamp,
+                permissions: permStatus,
+                request: request,
+                screenshot: ScreenshotInfo(status: .notAttempted),
+                error: err
+            )
+        case .success(let list):
+            displays = list
+        }
         let selectedDisplay = GeometryMath.selectDisplay(
             for: matched.axWindow.frameGlobalPt,
             displays: displays
@@ -368,23 +408,56 @@ public struct CaptureEngine: Sendable {
                 )
             )
         } else {
-            let captured = await screenshotProvider.captureWindow(
+            let expectedLogical = SizePt(width: frameGlobal.width, height: frameGlobal.height)
+            let expectedPhysical = GeometryMath.physicalSize(
+                logicalSizePt: expectedLogical,
+                scaleFactor: scaleFactor
+            )
+            let shotResult = await Self.runScreenshotWithDeadline(
+                deadline: deadline,
+                provider: screenshotProvider,
                 windowId: matched.cgWindow.windowId,
                 pid: matched.cgWindow.pid,
                 windowFrameGlobalPt: frameGlobal,
                 contentRectLocalPt: contentRectLocal,
                 displayScaleFactor: scaleFactor,
-                outputPath: request.screenshotOutPath
+                finalOutputPath: request.screenshotOutPath,
+                expectedLogicalSizePt: expectedLogical,
+                expectedPhysicalSizePx: expectedPhysical
             )
-            screenshotInfo = captured
-            if captured.status == .captured {
-                overallStatus = .ok
-            } else {
-                warnings.append(CaptureWarning(
-                    code: "screenshot_capture_failed",
-                    message: captured.failureReason ?? "Screenshot capture failed; geometry returned."
-                ))
-                overallStatus = .degraded
+            switch shotResult {
+            case .failure(let err):
+                return CaptureResponse(
+                    status: .error,
+                    capturedAt: timestamp,
+                    permissions: permStatus,
+                    request: request,
+                    display: selectedDisplay,
+                    displays: displays,
+                    window: windowMeta,
+                    screenshot: ScreenshotInfo(
+                        status: .notAttempted,
+                        failureReason: "Capture aborted because shared timeoutMs (\(request.timeoutMs)ms) expired during screenshot."
+                    ),
+                    root: traversal.root,
+                    stats: traversal.stats,
+                    warnings: warnings,
+                    error: err
+                )
+            case .success(let captured):
+                screenshotInfo = captured
+                if captured.status == .captured {
+                    overallStatus = .ok
+                } else {
+                    let warningCode = captured.status == .permissionDenied
+                        ? "screenshot_permission_denied"
+                        : "screenshot_capture_failed"
+                    warnings.append(CaptureWarning(
+                        code: warningCode,
+                        message: captured.failureReason ?? "Screenshot capture failed; geometry returned."
+                    ))
+                    overallStatus = .degraded
+                }
             }
         }
 
@@ -493,6 +566,246 @@ public struct CaptureEngine: Sendable {
                     }
                 }
             }
+        }
+    }
+
+    private final class ScreenshotCommitGate: @unchecked Sendable {
+        private enum State {
+            case running
+            case committing
+            case completed
+            case timedOut
+        }
+
+        private let lock = NSLock()
+        private var state: State = .running
+        private var task: Task<Void, Never>?
+
+        func setTask(_ task: Task<Void, Never>) {
+            lock.lock()
+            let shouldCancel = (state == .timedOut)
+            self.task = task
+            lock.unlock()
+            if shouldCancel {
+                task.cancel()
+            }
+        }
+
+        func tryTimeout() -> Bool {
+            lock.lock()
+            guard state == .running else {
+                lock.unlock()
+                return false
+            }
+            state = .timedOut
+            let currentTask = task
+            lock.unlock()
+            currentTask?.cancel()
+            return true
+        }
+
+        func tryBeginCommit() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard state == .running else { return false }
+            state = .committing
+            return true
+        }
+
+        func finishCommit() {
+            lock.lock()
+            state = .completed
+            lock.unlock()
+        }
+    }
+
+    private static func removeFileQuietly(_ url: URL?) {
+        guard let url else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private static func commitStagedFile(from stagingURL: URL, to finalURL: URL) throws {
+        let fm = FileManager.default
+        let parentDir = finalURL.deletingLastPathComponent()
+        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
+
+        if Darwin.rename(stagingURL.path, finalURL.path) == 0 {
+            return
+        }
+
+        let renameErrno = errno
+        if renameErrno == EXDEV {
+            let siblingTemp = parentDir.appendingPathComponent(".ui-caliper-commit-\(UUID().uuidString).tmp")
+            do {
+                try fm.copyItem(at: stagingURL, to: siblingTemp)
+                if Darwin.rename(siblingTemp.path, finalURL.path) != 0 {
+                    let errCode = errno
+                    removeFileQuietly(siblingTemp)
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errCode), userInfo: [
+                        NSLocalizedDescriptionKey: "Failed to atomically move staged screenshot to \(finalURL.path).",
+                    ])
+                }
+                removeFileQuietly(stagingURL)
+                return
+            } catch {
+                removeFileQuietly(siblingTemp)
+                removeFileQuietly(stagingURL)
+                throw error
+            }
+        }
+
+        removeFileQuietly(stagingURL)
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(renameErrno), userInfo: [
+            NSLocalizedDescriptionKey: "Failed to move staged screenshot to \(finalURL.path) (errno \(renameErrno)).",
+        ])
+    }
+
+    /// Runs screenshot capture under the shared monotonic deadline, isolating file writes to a
+    /// temporary staging path and committing atomically to `finalOutputPath` only if capture succeeds
+    /// before timeout. Late completions after timeout never touch `finalOutputPath` and remove their
+    /// temporary staging file.
+    private static func runScreenshotWithDeadline(
+        deadline: CaptureDeadline,
+        provider: any ScreenshotProvider,
+        windowId: UInt32,
+        pid: Int32,
+        windowFrameGlobalPt: RectPt,
+        contentRectLocalPt: RectPt,
+        displayScaleFactor: Double,
+        finalOutputPath: String?,
+        expectedLogicalSizePt: SizePt,
+        expectedPhysicalSizePx: SizePx
+    ) async -> Result<ScreenshotInfo, CaptureError> {
+        if deadline.isExpired {
+            return .failure(CaptureError(
+                code: .timeout,
+                message: "Capture exceeded timeoutMs (\(deadline.timeoutMs)ms) before screenshot.",
+                details: ["stage": "screenshot", "timeoutMs": String(deadline.timeoutMs)]
+            ))
+        }
+
+        let trimmedFinalPath: String? = {
+            guard let finalOutputPath, !finalOutputPath.isEmpty else { return nil }
+            return finalOutputPath
+        }()
+        let finalURL = trimmedFinalPath.map { URL(fileURLWithPath: $0) }
+        let stagingURL: URL? = finalURL.map { _ in
+            FileManager.default.temporaryDirectory
+                .appendingPathComponent("ui-caliper-shot-\(UUID().uuidString).png")
+        }
+
+        let remainingNanos = deadline.remainingNanos
+        let gate = ScreenshotCommitGate()
+        let timerQueue = DispatchQueue.global(qos: .userInitiated)
+
+        return await withCheckedContinuation { continuation in
+            let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+            timer.schedule(deadline: .now() + .nanoseconds(Int(min(remainingNanos, UInt64(Int.max)))))
+            timer.setEventHandler {
+                if gate.tryTimeout() {
+                    timer.cancel()
+                    Self.removeFileQuietly(stagingURL)
+                    continuation.resume(returning: .failure(CaptureError(
+                        code: .timeout,
+                        message: "Capture exceeded timeoutMs (\(deadline.timeoutMs)ms) during screenshot.",
+                        details: ["stage": "screenshot", "timeoutMs": String(deadline.timeoutMs)]
+                    )))
+                }
+            }
+            timer.resume()
+
+            let task = Task.detached(priority: .userInitiated) {
+                let rawCaptured = await provider.captureWindow(
+                    windowId: windowId,
+                    pid: pid,
+                    windowFrameGlobalPt: windowFrameGlobalPt,
+                    contentRectLocalPt: contentRectLocalPt,
+                    displayScaleFactor: displayScaleFactor,
+                    outputPath: stagingURL?.path
+                )
+
+                if deadline.isExpired {
+                    Self.removeFileQuietly(stagingURL)
+                    if gate.tryTimeout() {
+                        timer.cancel()
+                        continuation.resume(returning: .failure(CaptureError(
+                            code: .timeout,
+                            message: "Capture exceeded timeoutMs (\(deadline.timeoutMs)ms) during screenshot.",
+                            details: ["stage": "screenshot", "timeoutMs": String(deadline.timeoutMs)]
+                        )))
+                    }
+                    return
+                }
+
+                guard gate.tryBeginCommit() else {
+                    // Timeout already fired while captureWindow was running; clean up any late staged file.
+                    Self.removeFileQuietly(stagingURL)
+                    return
+                }
+
+                timer.cancel()
+
+                let finalInfo: ScreenshotInfo
+                if rawCaptured.status == .captured {
+                    if let finalURL, let stagingURL {
+                        if FileManager.default.fileExists(atPath: stagingURL.path) {
+                            do {
+                                try Self.commitStagedFile(from: stagingURL, to: finalURL)
+                                finalInfo = ScreenshotInfo(
+                                    status: .captured,
+                                    format: rawCaptured.format,
+                                    filePath: finalURL.path,
+                                    scaleFactor: rawCaptured.scaleFactor,
+                                    logicalSizePt: rawCaptured.logicalSizePt ?? expectedLogicalSizePt,
+                                    physicalSizePx: rawCaptured.physicalSizePx ?? expectedPhysicalSizePx,
+                                    contentRectLocalPt: rawCaptured.contentRectLocalPt ?? contentRectLocalPt,
+                                    failureReason: nil
+                                )
+                            } catch {
+                                Self.removeFileQuietly(stagingURL)
+                                finalInfo = ScreenshotInfo(
+                                    status: .captureFailed,
+                                    logicalSizePt: rawCaptured.logicalSizePt ?? expectedLogicalSizePt,
+                                    physicalSizePx: rawCaptured.physicalSizePx ?? expectedPhysicalSizePx,
+                                    contentRectLocalPt: rawCaptured.contentRectLocalPt ?? contentRectLocalPt,
+                                    failureReason: "Failed to commit screenshot to \(finalURL.path): \(error.localizedDescription)"
+                                )
+                            }
+                        } else {
+                            let resolvedPath = (rawCaptured.filePath == stagingURL.path) ? nil : rawCaptured.filePath
+                            finalInfo = ScreenshotInfo(
+                                status: .captured,
+                                format: rawCaptured.format,
+                                filePath: resolvedPath,
+                                scaleFactor: rawCaptured.scaleFactor,
+                                logicalSizePt: rawCaptured.logicalSizePt,
+                                physicalSizePx: rawCaptured.physicalSizePx,
+                                contentRectLocalPt: rawCaptured.contentRectLocalPt,
+                                failureReason: rawCaptured.failureReason
+                            )
+                        }
+                    } else {
+                        finalInfo = rawCaptured
+                    }
+                } else {
+                    Self.removeFileQuietly(stagingURL)
+                    finalInfo = ScreenshotInfo(
+                        status: rawCaptured.status,
+                        format: rawCaptured.format,
+                        filePath: nil,
+                        scaleFactor: rawCaptured.scaleFactor,
+                        logicalSizePt: rawCaptured.logicalSizePt ?? expectedLogicalSizePt,
+                        physicalSizePx: rawCaptured.physicalSizePx ?? expectedPhysicalSizePx,
+                        contentRectLocalPt: rawCaptured.contentRectLocalPt ?? contentRectLocalPt,
+                        failureReason: rawCaptured.failureReason
+                    )
+                }
+
+                gate.finishCommit()
+                continuation.resume(returning: .success(finalInfo))
+            }
+
+            gate.setTask(task)
         }
     }
 

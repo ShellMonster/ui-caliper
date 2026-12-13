@@ -112,10 +112,20 @@ final class FixtureAppDelegate: NSObject, NSApplicationDelegate, NSToolbarDelega
         NSApp.activate(ignoringOtherApps: true)
         self.window = win
 
+        struct FixtureLaunchInfo: Encodable {
+            let pid: Int32
+            let windowId: UInt32
+            let title: String
+        }
+
         let pid = ProcessInfo.processInfo.processIdentifier
         let windowId = UInt32(win.windowNumber)
-        let info = "{\"pid\":\(pid),\"windowId\":\(windowId),\"title\":\"\(windowTitle)\"}"
-        print(info)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        if let data = try? encoder.encode(FixtureLaunchInfo(pid: pid, windowId: windowId, title: windowTitle)),
+           let info = String(data: data, encoding: .utf8) {
+            print(info)
+        }
         fflush(stdout)
 
         if durationSec > 0 {

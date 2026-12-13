@@ -213,4 +213,105 @@ struct GeometryAndMatchingTests {
             Issue.record("Expected windowAmbiguous error for explicit windowTitle with identical frames and nil CG titles")
         }
     }
+
+    @Test("Rejects combined windowId + windowTitle when same-PID same-frame CG titles are nil or empty in both orderings")
+    func combinedWindowIdAndTitleRejectedWhenSameFrameCGTitleMissing() {
+        let sameFrame = RectPt(left: 50, top: 100, width: 400, height: 300)
+
+        for cgTitle: String? in [nil, ""] {
+            for reversed in [false, true] {
+                let cgIds: [UInt32] = reversed ? [2, 1] : [1, 2]
+                let axIds: [Int] = reversed ? [2, 1] : [1, 2]
+                let cgWindows = cgIds.map {
+                    CGWindowCandidate(windowId: $0, pid: 42, ownerName: nil, title: cgTitle, frameGlobalPt: sameFrame)
+                }
+                let axWindows = axIds.map {
+                    AXWindowCandidate(index: $0, pid: 42, title: $0 == 1 ? "A" : "B", frameGlobalPt: sameFrame)
+                }
+
+                for req in [
+                    CaptureRequest(pid: 42, windowId: 1),
+                    CaptureRequest(pid: 42, windowTitle: "B"),
+                    CaptureRequest(pid: 42, windowId: 1, windowTitle: "B"),
+                    CaptureRequest(pid: 42, windowId: 2, windowTitle: "A"),
+                ] {
+                    let res = WindowMatcher.matchWindow(
+                        request: req,
+                        resolvedPid: 42,
+                        cgWindows: cgWindows,
+                        axWindows: axWindows
+                    )
+                    if case .failure(let err) = res {
+                        #expect(err.code == .windowAmbiguous)
+                    } else {
+                        Issue.record("Expected windowAmbiguous for req=\(req) reversed=\(reversed) cgTitle=\(String(describing: cgTitle))")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Combined windowId + windowTitle succeeds for uniquely matched windows and rejects mismatched titles")
+    func combinedWindowIdAndTitleWorksForUniqueMatches() {
+        let frameA = RectPt(left: 50, top: 100, width: 400, height: 300)
+        let frameB = RectPt(left: 500, top: 100, width: 400, height: 300)
+
+        // Distinct frames with nil CG titles -> uniquely correlated by frame, then validated against requested title.
+        let cgDistinct = [
+            CGWindowCandidate(windowId: 1, pid: 42, ownerName: nil, title: nil, frameGlobalPt: frameA),
+            CGWindowCandidate(windowId: 2, pid: 42, ownerName: nil, title: nil, frameGlobalPt: frameB),
+        ]
+        let axDistinct = [
+            AXWindowCandidate(index: 1, pid: 42, title: "A", frameGlobalPt: frameA),
+            AXWindowCandidate(index: 2, pid: 42, title: "B", frameGlobalPt: frameB),
+        ]
+
+        let okDistinct = WindowMatcher.matchWindow(
+            request: CaptureRequest(pid: 42, windowId: 2, windowTitle: "B"),
+            resolvedPid: 42,
+            cgWindows: cgDistinct,
+            axWindows: axDistinct
+        )
+        if case .success(let pair) = okDistinct {
+            #expect(pair.cgWindow.windowId == 2)
+            #expect(pair.axWindow.title == "B")
+        } else {
+            Issue.record("Expected unique match for distinct frames with matching windowId and windowTitle")
+        }
+
+        let mismatchDistinct = WindowMatcher.matchWindow(
+            request: CaptureRequest(pid: 42, windowId: 1, windowTitle: "B"),
+            resolvedPid: 42,
+            cgWindows: cgDistinct,
+            axWindows: axDistinct
+        )
+        if case .failure(let err) = mismatchDistinct {
+            #expect(err.code == .windowNotFound)
+        } else {
+            Issue.record("Expected windowNotFound when uniquely correlated AX title disagrees with requested windowTitle")
+        }
+
+        // Same frame WITH disambiguating CG titles -> uniquely correlated by CG title.
+        let cgTitled = [
+            CGWindowCandidate(windowId: 1, pid: 42, ownerName: nil, title: "A", frameGlobalPt: frameA),
+            CGWindowCandidate(windowId: 2, pid: 42, ownerName: nil, title: "B", frameGlobalPt: frameA),
+        ]
+        let axSameFrame = [
+            AXWindowCandidate(index: 1, pid: 42, title: "A", frameGlobalPt: frameA),
+            AXWindowCandidate(index: 2, pid: 42, title: "B", frameGlobalPt: frameA),
+        ]
+
+        let okTitled = WindowMatcher.matchWindow(
+            request: CaptureRequest(pid: 42, windowId: 2, windowTitle: "B"),
+            resolvedPid: 42,
+            cgWindows: cgTitled,
+            axWindows: axSameFrame
+        )
+        if case .success(let pair) = okTitled {
+            #expect(pair.cgWindow.windowId == 2)
+            #expect(pair.axWindow.title == "B")
+        } else {
+            Issue.record("Expected unique match when CGWindow titles disambiguate same-frame windows")
+        }
+    }
 }
