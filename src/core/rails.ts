@@ -1,4 +1,5 @@
 import { normalizeReportLang, pickLang } from './i18n.js';
+import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
 import type {
   AlignmentStatus,
   AnalyzerOptions,
@@ -16,6 +17,7 @@ import type {
   PixelRail,
   RailGridAnalysis,
   ReportLang,
+  TruncationDiagnostics,
   VisualAtom,
 } from './types.js';
 
@@ -36,6 +38,13 @@ const HARD_MAX_ATOMS = 5000;
 const MAX_ACTIVE_WINDOW_COMPARE = 64;
 const MAX_RAIL_MEMBERS_CHECKED = 48;
 const MAX_FINDINGS = 300;
+
+export function retainCanonicalAtoms(
+  rawAtoms: readonly VisualAtom[],
+  maxAtoms: number,
+): VisualAtom[] {
+  return [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
+}
 
 export const MIN_VIEWPORT_WIDTH = 200;
 export const MAX_VIEWPORT_WIDTH = 7680;
@@ -465,12 +474,9 @@ export function mergeAdditionalFindings(
 ): RailGridAnalysis {
   if (extraFindings.length === 0) return analysis;
 
-  const baseCount = analysis.findings.length;
-  const renumbered: LayoutFinding[] = extraFindings.map((f, idx) => ({
-    ...f,
-    id: `F-${baseCount + idx + 1}`,
-  }));
-  const allFindings = [...analysis.findings, ...renumbered].slice(0, MAX_FINDINGS);
+  const mergedCandidates = [...analysis.findings, ...extraFindings];
+  const allFindings = finalizeFindings(mergedCandidates, 'F', MAX_FINDINGS);
+  const findingsTruncated = mergedCandidates.length > MAX_FINDINGS;
 
   const m = analysis.metrics;
   const errorFindings = allFindings.filter((f) => f.severity === 'error').length;
@@ -491,6 +497,21 @@ export function mergeAdditionalFindings(
       crossRegionFindingCount,
       gridScore,
     },
+    perf: {
+      ...analysis.perf,
+      ...(findingsTruncated
+        ? {
+            truncation: {
+              ...analysis.perf.truncation,
+              findings: {
+                limit: MAX_FINDINGS,
+                attempted: mergedCandidates.length,
+                retained: allFindings.length,
+              },
+            },
+          }
+        : {}),
+    },
   };
 }
 
@@ -505,7 +526,13 @@ export function analyzeRailGrid(
   validateViewportDimensions(viewport);
   const startTime = performance.now();
   const opts = normalizeOptions(userOptions);
-  const atoms = rawAtoms.length > opts.maxAtoms ? rawAtoms.slice(0, opts.maxAtoms) : rawAtoms;
+  const atoms = retainCanonicalAtoms(rawAtoms, opts.maxAtoms);
+  let candidateTruncated = false;
+  let candidateTruncatedQueries = 0;
+  let candidateExamined = 0;
+  let findingAttempts = 0;
+  let findingsTruncated = false;
+  const atomTruncated = rawAtoms.length > opts.maxAtoms;
 
   const atomById = new Map<string, VisualAtom>();
   const ancestorSets = new Map<string, Set<string>>();
@@ -561,7 +588,11 @@ export function analyzeRailGrid(
     message: string,
     rail?: PixelRail,
   ) => {
-    if (findings.length >= MAX_FINDINGS) return;
+    findingAttempts++;
+    if (findings.length >= MAX_FINDINGS) {
+      findingsTruncated = true;
+      return;
+    }
     const pairKey = subject.id < anchor.id ? `${subject.id}|${anchor.id}` : `${anchor.id}|${subject.id}`;
     const dedupeKey = `${rule}:${pairKey}`;
     if (seenFindingKeys.has(dedupeKey)) return;
@@ -580,6 +611,14 @@ export function analyzeRailGrid(
       message,
     });
   };
+
+  for (const rail of [...leftRails, ...rightRails, ...topRails, ...bottomRails, ...midYRails]) {
+    if (rail.members.length > MAX_RAIL_MEMBERS_CHECKED) {
+      candidateTruncated = true;
+      candidateTruncatedQueries++;
+      candidateExamined += MAX_RAIL_MEMBERS_CHECKED;
+    }
+  }
 
   // -------------------------------------------------------------------------
   // 2. X-Rail Three-State Evaluation (`aligned` | `off_rail` | `new_rail`)
@@ -626,6 +665,11 @@ export function analyzeRailGrid(
       let compatCross: { count: number; distinctRegions: number } | undefined;
 
       const memberLimit = Math.min(candidateRail.members.length, MAX_RAIL_MEMBERS_CHECKED);
+      candidateExamined += memberLimit;
+      if (candidateRail.members.length > memberLimit) {
+        candidateTruncated = true;
+        candidateTruncatedQueries++;
+      }
       for (let mIdx = 0; mIdx < memberLimit; mIdx++) {
         const member = candidateRail.members[mIdx];
         const other = atomById.get(member.atomId);
@@ -836,6 +880,11 @@ export function analyzeRailGrid(
 
       // Cap active-window comparisons to guarantee strict linearithmic worst-case runtime
       const compareLimit = Math.min(activeWindow.length, MAX_ACTIVE_WINDOW_COMPARE);
+      candidateExamined += compareLimit;
+      if (activeWindow.length > compareLimit) {
+        candidateTruncated = true;
+        candidateTruncatedQueries++;
+      }
       for (let i = 0; i < compareLimit; i++) {
         const peer = activeWindow[i];
         if (areAncestorRelated(cur, peer, ancestorSets)) continue;
@@ -1094,16 +1143,17 @@ export function analyzeRailGrid(
 
   const xRails = [...leftRails, ...rightRails];
   const yRails = [...topRails, ...bottomRails, ...midYRails];
+  const finalizedFindings = finalizeFindings(findings, 'F');
   const strongXRails = xRails.filter((r) => r.weight >= 2).length;
   const strongYRails = yRails.filter((r) => r.weight >= 2).length;
-  const crossRegionFindingCount = findings.filter((f) => f.crossRegion).length;
+  const crossRegionFindingCount = finalizedFindings.filter((f) => f.crossRegion).length;
 
   const totalEdges = alignedEdgeCount + offRailEdgeCount + newRailEdgeCount;
   const railCoverageRatio = totalEdges > 0 ? round2(alignedEdgeCount / totalEdges) : 1;
   const offRailRatio = totalEdges > 0 ? round2(offRailEdgeCount / totalEdges) : 0;
 
-  const errorFindings = findings.filter((f) => f.severity === 'error').length;
-  const warnFindings = findings.filter((f) => f.severity === 'warn').length;
+  const errorFindings = finalizedFindings.filter((f) => f.severity === 'error').length;
+  const warnFindings = finalizedFindings.filter((f) => f.severity === 'warn').length;
   // Penalize off-rail drift + findings AND gently reflect low rail cohesion when a busy page (>= 6 atoms)
   // has very few shared rails (so chaotic unaligned layouts don't falsely display 100/100).
   const cohesionPenalty =
@@ -1123,25 +1173,58 @@ export function analyzeRailGrid(
     newRailEdgeCount,
     railCoverageRatio,
     offRailRatio,
-    findingCount: findings.length,
+    findingCount: finalizedFindings.length,
     crossRegionFindingCount,
     gridScore,
   };
 
   const analysisTimeMs = round2(performance.now() - startTime);
+  const truncation: TruncationDiagnostics | undefined =
+    atomTruncated || candidateTruncated || findingsTruncated
+      ? {
+          ...(atomTruncated
+            ? {
+                atoms: {
+                  limit: opts.maxAtoms,
+                  total: rawAtoms.length,
+                  retained: atoms.length,
+                },
+              }
+            : {}),
+          ...(candidateTruncated
+            ? {
+                candidates: {
+                  limit: MAX_RAIL_MEMBERS_CHECKED,
+                  truncatedQueries: candidateTruncatedQueries,
+                  examined: candidateExamined,
+                },
+              }
+            : {}),
+          ...(findingsTruncated
+            ? {
+                findings: {
+                  limit: MAX_FINDINGS,
+                  attempted: findingAttempts,
+                  retained: finalizedFindings.length,
+                },
+              }
+            : {}),
+        }
+      : undefined;
 
   return {
     viewport,
     xRails,
     yRails,
     decisions,
-    findings,
+    findings: finalizedFindings,
     metrics,
     perf: {
       atomsExtracted: atoms.length,
       xRailCount: xRails.length,
       yRailCount: yRails.length,
       analysisTimeMs,
+      ...(truncation ? { truncation } : {}),
     },
   };
 }

@@ -117,6 +117,7 @@ describe('computational geometry & game-engine collision kernel', () => {
         minY: a.rect.top,
         maxX: a.rect.right,
         maxY: a.rect.bottom,
+        orderKey: a.id,
         value: a,
       })),
     );
@@ -135,6 +136,48 @@ describe('computational geometry & game-engine collision kernel', () => {
     const bottomHit = index.queryNearestInDirection(midBtn.rect, 'bottom', (c) => c.id !== midBtn.id);
     expect(bottomHit?.item.id).toBe('below-card');
     expect(bottomHit?.gap).toBe(38);
+  });
+
+  it('keeps capped query candidates deterministic by explicit order key', () => {
+    const items = Array.from({ length: 200 }, (_, index) => {
+      const id = `item-${String(index).padStart(3, '0')}`;
+      return {
+        minX: 100,
+        minY: 100,
+        maxX: 200,
+        maxY: 132,
+        orderKey: id,
+        value: { kind: 'same' },
+      };
+    });
+    const query = (input: typeof items) =>
+      buildSpatialIndex(input).queryRectWithStats(100, 100, 200, 132, 5);
+
+    const first = query(items);
+    const second = query([...items].reverse());
+    expect(first.values).toEqual(items.slice(0, 5).map((item) => item.value));
+    expect(second.values).toEqual(first.values);
+    expect(first.truncated).toBe(true);
+    expect(first.examined).toBeGreaterThanOrEqual(5);
+  });
+
+  it('rejects missing, empty, non-finite, and duplicate order keys', () => {
+    const base = { minX: 0, minY: 0, maxX: 10, maxY: 10, value: 'item' };
+    expect(() => buildSpatialIndex([base as never])).toThrowError(
+      'must have a finite string or number orderKey',
+    );
+    expect(() => buildSpatialIndex([{ ...base, orderKey: '' }])).toThrowError(
+      'empty orderKey',
+    );
+    expect(() => buildSpatialIndex([{ ...base, orderKey: Number.NaN }])).toThrowError(
+      'must have a finite string or number orderKey',
+    );
+    expect(() =>
+      buildSpatialIndex([
+        { ...base, orderKey: 'same', value: 'first' },
+        { ...base, orderKey: 'same', value: 'second' },
+      ]),
+    ).toThrowError('orderKey must be unique');
   });
 
   it('OBB + SAT separates parallel 45-deg rotated boxes with overlapping AABBs while catching true rotated collisions', () => {
