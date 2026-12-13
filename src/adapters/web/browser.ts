@@ -1307,7 +1307,8 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     const style = getComputedStyle(node);
     if ((style.position !== 'fixed' && style.position !== 'absolute') ||
         style.visibility !== 'visible' || style.opacity === '0' ||
-        isTransparentBg(style.backgroundColor)) return false;
+        // Gradients and other image layers paint independently of background-color.
+        (isTransparentBg(style.backgroundColor) && /^none(?:,\s*none)*$/.test(style.backgroundImage))) return false;
     const r = node.getBoundingClientRect();
     return Math.min(r.right, vw) - Math.max(r.left, 0) >= vw * 0.85 &&
       Math.min(r.bottom, vh) - Math.max(r.top, 0) >= vh * 0.85;

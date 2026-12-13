@@ -531,8 +531,11 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
           button {font:16px Arial;width:140px;height:40px;border:0;background:white;color:#999}
           [role] {position:fixed;left:80px;top:120px;width:340px;height:120px;background:white;z-index:1}
           #front {left:160px;top:110px;background:red;z-index:3}
-          #blue {background:#0052cc;color:white}
+          #blue, #base-blue {background:#0052cc;color:white}
           .scrim {position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:2}
+          .gradient, .gradient-parent, .outside {background:linear-gradient(#000b,#0008)}
+          .outside {transform:translateX(100%)}
+          .empty {background:none,none}
         `);
         return;
       }
@@ -540,12 +543,13 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         const mode = req.url.slice('/optics/'.length);
         if (mode === 'csp') res.setHeader('Content-Security-Policy', "style-src 'self'");
         const dialogs = mode === 'csp' || mode === 'ordinary';
+        const scrimClass = ['gradient', 'gradient-parent', 'outside', 'empty'].find(name => name === mode) ?? '';
         const front = '<div id="front" role="dialog"><button id="details">Details</button></div>';
         res.end(`<!doctype html><link rel="stylesheet" href="/optics.css">
-          <button id="page">Account</button>
+          <button id="page">Account</button><button id="base-blue">Save</button>
           <div role="${dialogs ? 'dialog' : 'menu'}"><button id="blue">Continue</button><button id="weak">Review</button></div>
-          ${mode === 'parent' ? '<div class="scrim">' + front + '</div>' :
-            (mode === 'sibling' ? '<div class="scrim"></div>' : '') + front}
+          ${mode === 'parent' || mode === 'gradient-parent' ? `<div class="scrim ${scrimClass}">${front}</div>` :
+            (dialogs || mode === 'clear' ? '' : `<div class="scrim ${scrimClass}"></div>`) + front}
           <script>
             new MutationObserver(records => {
               for (const record of records) for (const node of record.removedNodes) {
@@ -774,6 +778,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
 
   it.each([
     ['csp', 1], ['csp', 2], ['ordinary', 1], ['ordinary', 2],
+    ['gradient', 1], ['gradient', 2], ['gradient-parent', 2], ['empty', 2], ['outside', 2],
     ['parent', 1], ['parent', 2], ['sibling', 1], ['sibling', 2], ['clear', 1],
   ] as const)('checks actual pixel isolation for %s with a budget of %i', async (mode, limit) => {
     const restored: string[] = [];
@@ -791,13 +796,14 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       },
     });
     const dialogs = mode === 'csp' || mode === 'ordinary';
-    const scrim = mode === 'parent' || mode === 'sibling';
+    const scrim = mode === 'parent' || mode === 'sibling' || mode.startsWith('gradient');
     const skip = mode === 'csp' ? 'layer-isolation-failed' : scrim ? 'backdrop' : undefined;
     expect(results.map(r => r.error)).toEqual(Array(limit + 1).fill(undefined));
     expect(results.map(r => r.layer?.kind)).toEqual(
       ['base', dialogs ? 'dialog' : 'menu', 'dialog'].slice(0, limit + 1));
     expect(results.map(r => r.opticalSkipReason)).toEqual(
       [skip, skip, mode === 'csp' ? skip : undefined].slice(0, limit + 1));
+    expect(results[0].analysis.decisions.map(d => d.selector)).toContain('#base-blue');
     expect(results[1].analysis.decisions.map(d => d.selector)).toContain('#blue');
     expect(results[1].analysis.findings.filter(f => f.subject.selector === '#blue' && f.opticalMetrics)).toEqual([]);
     const contrast = results.flatMap(r => r.analysis.findings
