@@ -91,13 +91,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return r;
   };
 
-  const getStyle = (el: Element): CSSStyleDeclaration => {
-    let s = styleCache.get(el);
-    if (!s) {
-      s = window.getComputedStyle(el);
-      styleCache.set(el, s);
+  const beforeCache = new WeakMap<Element, CSSStyleDeclaration>();
+  const afterCache = new WeakMap<Element, CSSStyleDeclaration>();
+  const getStyle = (el: Element, pseudo?: '::before' | '::after'): CSSStyleDeclaration => {
+    const cache = pseudo === '::before' ? beforeCache : pseudo === '::after' ? afterCache : styleCache;
+    let style = cache.get(el);
+    if (!style) {
+      style = window.getComputedStyle(el, pseudo);
+      cache.set(el, style);
     }
-    return s;
+    return style;
   };
 
   const toBoxRect = (r: DOMRect): BoxRect => ({
@@ -397,13 +400,15 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return parts.join(' > ');
   };
 
-  const buildLabel = (el: HTMLElement): string => {
+  const buildLabel = (el: HTMLElement, buttonContent?: { text: string; complete: boolean }): string => {
     const tag = el.tagName.toLowerCase();
     const aria = el.getAttribute('aria-label');
     if (aria) return `${tag} "${aria.slice(0, 32)}"`;
     const placeholder = el.getAttribute('placeholder');
     if (placeholder) return `${tag} [${placeholder.slice(0, 28)}]`;
-    const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 28);
+    // Preserve hidden diagnostic names, but don't rescan the subtree after hitting a limit.
+    const name = buttonContent?.text || (buttonContent?.complete === false ? '' : el.textContent);
+    const text = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 28);
     return text ? `${tag} "${text}"` : tag;
   };
 
@@ -667,6 +672,323 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   const rowGroupCounts = new WeakMap<Element, number>();
   const virtualGroupCounts = new WeakMap<Element, number>();
 
+  // Only collapse an exact match against a known solid backing. Gradients, compositing
+  // and unknown layers cannot establish that the button has no independent surface.
+  const matchesSolidBackdrop = (el: Element, box: DOMRect, color: string): boolean => {
+    if (parseCssRgba(color)?.[3] !== 1) return false;
+    let parent = el.parentElement;
+    for (let depth = 0; parent && depth < 12; depth++, parent = parent.parentElement) {
+      const style = getStyle(parent);
+      if (style.display === 'contents') continue;
+      if (style.backgroundImage !== 'none') return false;
+      if (isTransparentBg(style.backgroundColor)) continue;
+      if (
+        style.backgroundColor !== color || style.visibility !== 'visible' ||
+        !['border-box', 'padding-box', 'content-box'].includes(style.backgroundClip) ||
+        style.clip !== 'auto' || style.clipPath !== 'none' || style.maskImage !== 'none' ||
+        style.transform !== 'none' || style.rotate !== 'none' || style.scale !== 'none' ||
+        style.borderRadius !== '0px' || style.display === 'inline'
+      ) return false;
+
+      // Stay inside the border even for border-box: the border itself can obscure the fill.
+      const r = getRect(parent);
+      const inset = (side: 'Left' | 'Right' | 'Top' | 'Bottom') =>
+        Number.parseFloat(style[`border${side}Width`]) +
+        (style.backgroundClip === 'content-box' ? Number.parseFloat(style[`padding${side}`]) : 0);
+      return r.left + inset('Left') <= box.left && r.right - inset('Right') >= box.right &&
+        r.top + inset('Top') <= box.top && r.bottom - inset('Bottom') >= box.bottom;
+    }
+    return false;
+  };
+
+  // A single, explicitly small, non-repeating edge image can be an arrow or glyph.
+  // Leave full-bleed, tiled, multi-layer and unknown-size images as surface evidence.
+  const buttonBackgroundIcon = (style: CSSStyleDeclaration, rect: DOMRect): 'left' | 'right' | undefined => {
+    if (!style.backgroundImage.startsWith('url(') || style.backgroundRepeat !== 'no-repeat') return;
+    const size = /^(\d+(?:\.\d+)?)px (\d+(?:\.\d+)?)px$/.exec(style.backgroundSize);
+    if (!size) return;
+    const w = Number(size[1]);
+    const h = Number(size[2]);
+    if (w < 4 || h < 4 || w > Math.min(32, rect.width * 0.5) || h > Math.min(32, rect.height * 0.8)) return;
+    const pos = style.backgroundPositionX;
+    if (pos === '100%') return 'right';
+    if (pos === '0%') return 'left';
+    const rightOffset = /^calc\(100% - ([\d.]+)px\)$/.exec(pos);
+    const inset = Number.parseFloat(rightOffset?.[1] ?? pos);
+    if ((rightOffset || pos.endsWith('px')) && inset >= 0 && inset + w / 2 <= rect.width * 0.35) {
+      return rightOffset ? 'right' : 'left';
+    }
+  };
+
+  // Only prune effects that descendants cannot override. In particular, visibility
+  // and text fill must be checked on the element actually painting each run.
+  const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, inInstance: boolean, opacity: string): boolean => {
+    if (style.display === 'contents') return false;
+    if (
+      style.display === 'none' ||
+      // Non-atomic inline boxes do not establish size/layout containment.
+      (style.contentVisibility === 'hidden' && style.display !== 'inline') ||
+      Number(opacity) === 0 ||
+      style.clipPath === 'inset(50%)' ||
+      (style.position === 'absolute' && style.clip === 'rect(0px, 0px, 0px, 0px)')
+    ) return true;
+    // Definition boxes have no layout of their own, even for a visible <use>.
+    if (inInstance || !/hidden|clip/.test(style.overflow)) return false;
+    const r = getRect(el);
+    return r.width <= 1 && r.height <= 1;
+  };
+
+  type SvgPaint = Pick<CSSStyleDeclaration,
+    'color' | 'visibility' | 'opacity' | 'fill' | 'fillOpacity' | 'stroke' | 'strokeOpacity' | 'strokeWidth'>;
+  // Only rank single compounds of type, ID, class and simple attributes. The
+  // length cap keeps each count below 256, so the three fields cannot overlap.
+  const svgSpecificity = (selector: string): number | null => {
+    if (selector.length > 256 || !/^(?:\*|[\w-]+)?(?:[.#][\w-]+|\[[\w-]+(?:="[\w-]*")?\])*$/.test(selector)) return null;
+    const ids = selector.match(/#/g)?.length ?? 0;
+    const classes = selector.match(/[.\[]/g)?.length ?? 0;
+    return (ids * 256 + classes) * 256 + Number(/^[\w-]/.test(selector));
+  };
+  type SvgRule = { style: CSSStyleDeclaration; specificity: number | null };
+  const svgRuleCache = new WeakMap<SVGElement, SvgRule[]>();
+  const svgRules = (el: SVGElement): SvgRule[] => {
+    const cached = svgRuleCache.get(el);
+    if (cached) return cached;
+    const matches: SvgRule[] = [];
+    svgRuleCache.set(el, matches);
+    const root = el.getRootNode();
+    if (!(root instanceof Document || root instanceof ShadowRoot)) return matches;
+    const sheets = root.styleSheets;
+    let remaining = 128;
+    for (let i = sheets.length - 1; i >= Math.max(0, sheets.length - 4) && remaining > 0; i--) {
+      const sheet = sheets[i];
+      if (sheet.disabled || (sheet.media.length && !matchMedia(sheet.media.mediaText).matches)) continue;
+      try {
+        const rules = sheet.cssRules;
+        for (let j = rules.length - 1; j >= 0 && remaining-- > 0; j--) {
+          const rule = rules[j];
+          if (!(rule instanceof CSSStyleRule)) continue;
+          const s = rule.style;
+          if (!(s.color || s.fill || s.stroke || s.visibility || s.opacity ||
+                s.fillOpacity || s.strokeOpacity || s.strokeWidth)) continue;
+          const selector = rule.selectorText;
+          if (el.matches(selector)) matches.push({ style: s, specificity: svgSpecificity(selector) });
+        }
+      } catch {
+        // Cross-origin rules and namespaced selectors may be inaccessible.
+      }
+    }
+    return matches;
+  };
+
+  const svgDeclaration = (el: SVGElement, key: keyof SvgPaint, attr: string): string => {
+    const inline = el.style[key];
+    if (el.style.getPropertyPriority(attr)) return inline;
+    const rules = svgRules(el).filter(rule => rule.style[key]);
+    const important = rules.filter(rule => rule.style.getPropertyPriority(attr));
+    if (inline && !important.length) return inline;
+    const candidates = important.length ? important : rules;
+    if (!candidates.length) return el.getAttribute(attr) ?? '';
+    // Computed values on the definition lose inherit/currentColor. Rules arrive
+    // in reverse source order, so keep the first match on a specificity tie.
+    const first = candidates[0].style[key];
+    if (candidates.every(rule => rule.style[key] === first)) return first;
+    let best = -1;
+    let value = first;
+    for (const { style, specificity } of candidates) {
+      if (specificity === null) return getStyle(el)[key];
+      if (specificity > best) {
+        best = specificity;
+        value = style[key];
+      }
+    }
+    return value;
+  };
+
+  const svgPaint = (el: SVGElement, style: CSSStyleDeclaration, inherited?: SvgPaint, inInstance = false): SvgPaint => {
+    const parent = inInstance && el.parentElement ? getStyle(el.parentElement) : null;
+    const value = (key: keyof SvgPaint, attr: string = key) => {
+      const computed = style[key];
+      const mayUseColor = (key === 'fill' || key === 'stroke') && computed === style.color;
+      const mayInherit = inInstance && inherited && computed === parent?.[key] && computed !== inherited[key];
+      if (!mayUseColor && !mayInherit) return computed;
+
+      const declared = inInstance || el instanceof SVGUseElement
+        ? svgDeclaration(el, key, attr) : el.style[key] || el.getAttribute(attr) || '';
+      const variable = /^var\((--[\w-]+)\)$/.exec(declared);
+      const specified = (variable ? style.getPropertyValue(variable[1]) : declared).trim().toLowerCase();
+      // A presentation attribute or inline keyword can be overridden by CSS.
+      // Rebind it only if the source computation agrees with that keyword.
+      if (mayUseColor && specified === 'currentcolor') return 'currentcolor';
+      const inherits = specified === 'inherit' || (key === 'color' && specified === 'currentcolor') ||
+        (key !== 'opacity' && (!specified || specified === 'unset'));
+      if (!inherits || !inherited) return computed;
+      if (mayUseColor && inherited[key] === 'currentcolor') return 'currentcolor';
+      return mayInherit ? inherited[key] : computed;
+    };
+    return {
+      color: value('color'), opacity: value('opacity'),
+      visibility: value('visibility'), fill: value('fill'), fillOpacity: value('fillOpacity', 'fill-opacity'),
+      stroke: value('stroke'), strokeOpacity: value('strokeOpacity', 'stroke-opacity'),
+      strokeWidth: value('strokeWidth', 'stroke-width'),
+    };
+  };
+
+  const paintsGlyphs = (
+    el: Element, style: CSSStyleDeclaration, clippedBackground: boolean, paint: SvgPaint,
+  ): boolean => {
+    if (el instanceof SVGElement) {
+      if (!(el instanceof SVGTextContentElement)) return false;
+      const painted = (value: string, opacity: string) => value !== 'none' && Number(opacity) > 0 &&
+        !isTransparentBg(value === 'currentcolor' ? paint.color : value);
+      return painted(paint.fill, paint.fillOpacity) ||
+        (Number.parseFloat(paint.strokeWidth) > 0 && painted(paint.stroke, paint.strokeOpacity));
+    }
+    return clippedBackground ||
+      parseCssRgba(style.webkitTextFillColor || style.color)?.[3] !== 0 ||
+      (Number.parseFloat(style.webkitTextStrokeWidth) > 0 && parseCssRgba(style.webkitTextStrokeColor)?.[3] !== 0) ||
+      style.textShadow !== 'none';
+  };
+
+  type SvgInstance = { projection: DOMMatrix | null; viewport: SVGSVGElement | null };
+  const svgMatrices = new WeakMap<SVGGraphicsElement, DOMMatrix | null>();
+  const svgTextBoxes = new WeakMap<SVGTextContentElement, DOMRect>();
+  const screenMatrix = (el: SVGGraphicsElement): DOMMatrix | null => {
+    const cached = svgMatrices.get(el);
+    if (cached !== undefined) return cached;
+    const matrix = el.getScreenCTM();
+    const result = matrix && DOMMatrix.fromMatrix(matrix);
+    svgMatrices.set(el, result);
+    return result;
+  };
+
+  // Replace the definition parent's coordinate system with the host's. The
+  // browser includes transforms in the CTM, but applies use x/y separately.
+  const useProjection = (use: SVGUseElement, target: SVGElement, outer?: SvgInstance): DOMMatrix | null => {
+    if (!(target.parentElement instanceof SVGGraphicsElement) ||
+        (target.matches('symbol, svg') && target.hasAttribute('viewBox'))) return null;
+    const host = screenMatrix(use);
+    const source = screenMatrix(target.parentElement);
+    if (!host || !source || (outer && !outer.projection)) return null;
+    const style = getStyle(use);
+    const offset = (axis: 'x' | 'y') => {
+      const length = style.getPropertyValue(axis);
+      return length.endsWith('px') ? Number.parseFloat(length) : use[axis].animVal.value;
+    };
+    const matrix = outer?.projection ? outer.projection.multiply(host) : host;
+    return matrix.translate(offset('x'), offset('y')).multiply(source.inverse());
+  };
+
+  const iconSelector = 'svg, img, i, [data-icon], span';
+  const readButtonContent = (button: HTMLElement, box: DOMRect, badges: readonly Element[]) => {
+    const textNodes: Text[] = [];
+    const icons: Element[] = [];
+    let text = '';
+    let remaining = 256;
+    let runs = 0;
+    let range: Range | undefined;
+    const references = new Set<Element>();
+    const overlapsButton = (r: DOMRect) => r.width > 0 && r.height > 0 &&
+      r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom;
+    const visibleSvgBox = (r: DOMRect, viewport: SVGSVGElement | null): boolean => {
+      if (!overlapsButton(r)) return false;
+      if (!viewport) return true;
+      const clip = getRect(viewport);
+      const style = getStyle(viewport);
+      return (style.overflowX === 'visible' || (r.right > clip.left && r.left < clip.right)) &&
+        (style.overflowY === 'visible' || (r.bottom > clip.top && r.top < clip.bottom));
+    };
+    const visibleSvgText = (el: SVGTextContentElement, instance?: SvgInstance): boolean => {
+      if (!instance) return visibleSvgBox(getRect(el), el.ownerSVGElement);
+      // A use box can include unrelated visible shapes. Project only this
+      // text's local box, retaining the host evidence if layout is unavailable.
+      const source = screenMatrix(el);
+      if (!source || !instance.projection) return true;
+      const m = instance.projection.multiply(source);
+      if (!Number.isFinite(m.a)) return true;
+      let local = svgTextBoxes.get(el);
+      if (!local) {
+        local = el.getBBox();
+        svgTextBoxes.set(el, local);
+      }
+      if (!local.width || !local.height) return true;
+      const { x, y, width, height } = local;
+      const center = m.transformPoint({ x: x + width / 2, y: y + height / 2 });
+      const w = Math.abs(m.a * width) + Math.abs(m.c * height);
+      const h = Math.abs(m.b * width) + Math.abs(m.d * height);
+      return visibleSvgBox(new DOMRect(center.x - w / 2, center.y - h / 2, w, h), instance.viewport);
+    };
+    // Bound all DOM work separately from the 32 meaningful text runs. Walk direct
+    // children so rejected subtrees (including SVG paths and metadata) cost one visit.
+    const visit = (
+      el: Element, depth: number, clippedBackground: boolean, positioned = false,
+      inherited?: SvgPaint, instance?: SvgInstance,
+    ): boolean => {
+      if (depth > 32) return false;
+      if (el instanceof SVGElement) {
+        if (!(el instanceof SVGTextContentElement) && !el.matches('svg, g, a, switch, foreignObject, use') &&
+            !(el instanceof SVGSymbolElement && references.has(el))) return true;
+      } else if (SKIP_TAGS.has(el.tagName)) return true;
+      const style = getStyle(el);
+      const paint = el instanceof SVGElement ? svgPaint(el, style, inherited, !!instance) : style;
+      if (hidesButtonSubtree(el, style, !!instance, paint.opacity)) return true;
+      if (el instanceof SVGUseElement) {
+        // Only the outer instance has layout. Resolve fragments in this tree only;
+        // never load external sprites or expand cycles and repeated uses unboundedly.
+        if (!instance && !visibleSvgBox(getRect(el), el.ownerSVGElement)) return true;
+        const href = el.href.animVal;
+        if (!href.startsWith('#')) return false;
+        const root = el.getRootNode();
+        if (!(root instanceof Document || root instanceof ShadowRoot)) return false;
+        const target = root.getElementById(href.slice(1));
+        if (!(target instanceof SVGElement) || references.has(target)) return true;
+        if (--remaining < 0) return false;
+        references.add(target);
+        const complete = visit(target, depth + 1, clippedBackground, false, paint, {
+          projection: useProjection(el, target, instance), viewport: instance ? instance.viewport : el.ownerSVGElement,
+        });
+        references.delete(target);
+        return complete;
+      }
+      const visible = paint.visibility === 'visible';
+      const runsBefore = runs;
+      const checkPosition = positioned || (el !== button && (style.position === 'absolute' || style.position === 'fixed'));
+      const clipped = clippedBackground || (
+        style.display !== 'contents' && style.backgroundClip.includes('text') &&
+        (style.backgroundImage !== 'none' || !isTransparentBg(style.backgroundColor))
+      );
+      for (let node = el.firstChild; node; node = node.nextSibling) {
+        if (--remaining < 0) return false;
+        if (node instanceof Element) {
+          if (!badges.includes(node) && !visit(node, depth + 1, clipped, checkPosition, paint, instance)) return false;
+        } else if (node instanceof Text && visible && paintsGlyphs(el, style, clipped, paint)) {
+          if (!node.data.trim()) {
+            if (text) text += ' ';
+            continue;
+          }
+          // Positioned descendants can paint back into the button even when their
+          // containing block is empty or outside it. Test the run, not its wrapper.
+          if (el instanceof SVGTextContentElement) {
+            if (!visibleSvgText(el, instance)) continue;
+          } else if (checkPosition && !instance) {
+            range ??= document.createRange();
+            range.selectNodeContents(node);
+            if (!overlapsButton(range.getBoundingClientRect())) continue;
+          }
+          if (++runs > 32) return false;
+          // A Range on a definition would measure the source instead of this instance.
+          if (!instance) textNodes.push(node);
+          text += node.data;
+        }
+      }
+      if (el !== button && !instance && visible && icons.length < 8 && el.matches(iconSelector) &&
+          (!checkPosition || overlapsButton(getRect(el))) &&
+          (!(el instanceof SVGSVGElement) || runs === runsBefore)) icons.push(el);
+      return true;
+    };
+    const complete = visit(button, 0, false);
+    return { text: text.replace(/\s+/g, ' ').trim(), textNodes, icons, complete };
+  };
+
   const candidateElements: Array<{
     el: HTMLElement;
     kind: AtomKind;
@@ -680,6 +1002,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     isFlushJoined?: boolean;
     isCircularControl?: boolean;
     controlTag?: string;
+    buttonContent?: ReturnType<typeof readButtonContent>;
+    backgroundIcon?: 'left' | 'right';
     floatingBadgeRects?: readonly BoxRect[];
     rect: BoxRect;
   }> = [];
@@ -1311,13 +1635,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const floatingBadgeEls: HTMLElement[] = [];
     const floatingBadgeRects: BoxRect[] = [];
     if (isButton) {
-      const desc = visualEl.querySelectorAll<HTMLElement>('*');
-      const cap = Math.min(desc.length, 24);
+      const desc = document.createTreeWalker(visualEl, NodeFilter.SHOW_ELEMENT);
       const maxBadgeW = Math.min(38, Math.max(20, visualRect.width * 0.72));
       const maxBadgeH = Math.min(22, Math.max(18, visualRect.height * 0.72));
-      for (let bi = 0; bi < cap; bi++) {
-        const ch = desc[bi];
-        if (SKIP_TAGS.has(ch.tagName) || ch.namespaceURI === 'http://www.w3.org/2000/svg') continue;
+      for (let bi = 0; bi < 24; bi++) {
+        const ch = desc.nextNode();
+        if (!ch) break;
+        if (!(ch instanceof HTMLElement) || SKIP_TAGS.has(ch.tagName)) continue;
         if (ch.hidden) continue;
         if (floatingBadgeEls.some((pb) => pb.contains(ch))) continue;
         const cs = getStyle(ch);
@@ -1385,38 +1709,20 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    const extractInFlowButtonText = (): string => {
-      if (!isButton) return '';
-      if (floatingBadgeEls.length === 0) {
-        return (visualEl.textContent ?? '').replace(/\s+/g, ' ').trim();
-      }
-      const tw = document.createTreeWalker(visualEl, NodeFilter.SHOW_TEXT);
-      let tn = tw.nextNode();
-      let acc = '';
-      let steps = 0;
-      while (tn && steps < 32) {
-        steps++;
-        const pEl = tn.parentElement;
-        if (pEl && !SKIP_TAGS.has(pEl.tagName)) {
-          const inBadge = floatingBadgeEls.some((ex) => ex === pEl || ex.contains(pEl));
-          if (!inBadge && tn.nodeValue) acc += ` ${tn.nodeValue}`;
-        }
-        tn = tw.nextNode();
-      }
-      return acc.replace(/\s+/g, ' ').trim();
-    };
-
-    const btnText = extractInFlowButtonText();
+    const buttonContent = isButton ? readButtonContent(visualEl, visualRect, floatingBadgeEls) : undefined;
+    const btnText = buttonContent?.text ?? '';
     const isSwitch = role === 'switch';
     const ctrlStyle = getStyle(visualEl);
-    const ctrlHasBorder =
-      ((Number.parseFloat(ctrlStyle.borderTopWidth) || 0) >= 0.5 && ctrlStyle.borderTopStyle !== 'none') ||
-      ((Number.parseFloat(ctrlStyle.borderBottomWidth) || 0) >= 0.5 && ctrlStyle.borderBottomStyle !== 'none') ||
-      ((Number.parseFloat(ctrlStyle.borderLeftWidth) || 0) >= 0.5 && ctrlStyle.borderLeftStyle !== 'none') ||
-      ((Number.parseFloat(ctrlStyle.borderRightWidth) || 0) >= 0.5 && ctrlStyle.borderRightStyle !== 'none');
+    const ctrlHasBorder = (['Top', 'Bottom', 'Left', 'Right'] as const).some(side =>
+      Number.parseFloat(ctrlStyle[`border${side}Width`]) >= 0.5 &&
+      ctrlStyle[`border${side}Style`] !== 'none' &&
+      (!isButton || ctrlStyle.borderImageSource !== 'none' || !isTransparentBg(ctrlStyle[`border${side}Color`])),
+    );
+    const backgroundIcon = isButton ? buttonBackgroundIcon(ctrlStyle, visualRect) : undefined;
     const ctrlHasBg =
-      !isTransparentBg(ctrlStyle.backgroundColor) ||
-      (Boolean(ctrlStyle.backgroundImage) && ctrlStyle.backgroundImage !== 'none');
+      (!isTransparentBg(ctrlStyle.backgroundColor) &&
+        !(isButton && matchesSolidBackdrop(visualEl, visualRect, ctrlStyle.backgroundColor))) ||
+      (ctrlStyle.backgroundImage !== 'none' && !backgroundIcon);
     const ctrlHasShadow = ctrlStyle.boxShadow !== 'none' && ctrlStyle.boxShadow.length > 4;
     const ctrlHasVisibleChrome = ctrlHasBorder || ctrlHasBg || ctrlHasShadow;
 
@@ -1439,7 +1745,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const ctrlTag = isSwitch
       ? 'switch'
       : isButton
-        ? btnText.length === 0 || (isCircularControl && btnText.length <= 2)
+        ? buttonContent?.complete && (btnText.length === 0 || (isCircularControl && btnText.length <= 2))
           ? 'icon-button'
           : 'button'
         : el.tagName === 'SELECT'
@@ -1460,6 +1766,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       borderRadiusPx: ctrlRadius || undefined,
       isCircularControl: isCircularControl || undefined,
       controlTag: ctrlTag,
+      buttonContent,
+      backgroundIcon,
       floatingBadgeRects: floatingBadgeRects.length > 0 ? floatingBadgeRects : undefined,
       rect: toBoxRect(visualRect),
     });
@@ -1600,18 +1908,17 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   // Groups text rects per nearest block-formatting container so intentional stacked title + subtitle
   // rich options (`<span style="display:block">Title</span><span style="display:block">Meta</span>`)
   // are NOT misclassified as unexpected text wrapping, while any single inline run wrapping onto 2+ lines IS caught.
-  const countTextLines = (el: HTMLElement): number | undefined => {
-    const raw = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const countTextLines = (el: HTMLElement, buttonContent?: ReturnType<typeof readButtonContent>): number | undefined => {
+    const raw = buttonContent?.text ?? (el.textContent ?? '').replace(/\s+/g, ' ').trim();
     if (!raw || raw.length > 32) return undefined;
     try {
       const range = document.createRange();
       const lineTopsByBlock = new Map<Element, number[]>();
-      const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node = tw.nextNode();
-      let visited = 0;
-      while (node && visited < 16) {
-        visited++;
-        if (node.nodeValue && node.nodeValue.trim().length > 0) {
+      const tw = buttonContent ? undefined : document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let i = 0; i < 16; i++) {
+        const node = buttonContent ? buttonContent.textNodes[i] : tw?.nextNode();
+        if (!node) break;
+        if (node.nodeValue?.trim()) {
           let blockOwner: Element = el;
           let cur = node.parentElement;
           while (cur && cur !== el) {
@@ -1634,7 +1941,6 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           }
           lineTopsByBlock.set(blockOwner, lineTops);
         }
-        node = tw.nextNode();
       }
       let maxLines = 1;
       for (const tops of lineTopsByBlock.values()) {
@@ -1740,7 +2046,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
       parent = parent.parentElement;
     }
-    const rawText = (item.el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
+    const rawText = (item.buttonContent?.text ?? (item.el.textContent ?? '').replace(/\s+/g, ' ').trim()).slice(0, 48);
     const st = getStyle(item.el);
     const fontSizeNum = Number.parseFloat(st.fontSize);
     const fontWeightNum = Number.parseInt(st.fontWeight, 10);
@@ -2423,8 +2729,29 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     let hasLeadingIcon: boolean | undefined;
     let hasTrailingIcon: boolean | undefined;
     if (item.kind === 'control' && (item.subKind === 'field' || item.subKind === 'button')) {
-      let foundLeftIcon = false;
-      let foundRightIcon = false;
+      let foundLeftIcon = item.backgroundIcon === 'left';
+      let foundRightIcon = item.backgroundIcon === 'right';
+      if (item.buttonContent?.text && !isVerticalStackControl) {
+        for (const pseudo of ['::before', '::after'] as const) {
+          const ps = getStyle(item.el, pseudo);
+          if (
+            ps.content !== '""' ||
+            ps.display === 'none' ||
+            ps.visibility === 'hidden' ||
+            Number(ps.opacity) === 0 ||
+            (ps.backgroundImage === 'none' && ps.maskImage === 'none')
+          ) continue;
+          const w = Number.parseFloat(ps.width);
+          const h = Number.parseFloat(ps.height);
+          if (!(w >= 4 && w <= 32 && h >= 4 && h <= 32)) continue;
+          const reversed = (st.direction === 'rtl') !== (st.flexDirection === 'row-reverse');
+          const left = ps.position === 'absolute'
+            ? Number.parseFloat(ps.left) + w / 2 < item.rect.width / 2
+            : (pseudo === '::before') !== reversed;
+          if (left) foundLeftIcon = true;
+          else foundRightIcon = true;
+        }
+      }
       const iconSearchRoot =
         item.subKind === 'field' &&
         item.el.tagName === 'INPUT' &&
@@ -2434,7 +2761,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         getRect(item.el.parentElement).height <= item.rect.height + 16
           ? item.el.parentElement
           : item.el;
-      const iconNodes = iconSearchRoot.querySelectorAll<Element>('svg, img, i, [data-icon], span');
+      const iconNodes = item.buttonContent?.icons ?? iconSearchRoot.querySelectorAll<Element>(iconSelector);
       const maxIconScan = Math.min(iconNodes.length, 8);
       for (let ii = 0; ii < maxIconScan; ii++) {
         const ic = iconNodes[ii];
@@ -2530,7 +2857,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       kind: item.kind,
       subKind: item.subKind,
       tag: item.el.tagName.toLowerCase(),
-      label: buildLabel(item.el),
+      label: buildLabel(item.el, item.buttonContent),
       text: rawText || undefined,
       selector: buildSelector(item.el),
       testId: item.el.getAttribute('data-testid') ?? undefined,
@@ -2554,7 +2881,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       bottomBorderRadiusPx: item.bottomBorderRadiusPx,
       directParentId: item.kind === 'card' ? getDirectParentId(item.el.parentElement) : undefined,
       isFlushJoined: item.isFlushJoined,
-      wrappedLineCount: checkWrap ? countTextLines(item.el) : undefined,
+      wrappedLineCount: checkWrap ? countTextLines(item.el, item.buttonContent) : undefined,
       fontSizePx: Number.isFinite(fontSizeNum) ? round2(fontSizeNum) : undefined,
       fontWeight: Number.isFinite(fontWeightNum) ? fontWeightNum : undefined,
       clippedFocusEdge: focusClip?.edge,
@@ -3300,8 +3627,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         }
       }
 
-      const afterStyle = window.getComputedStyle(el, '::after');
-      const beforeStyle = window.getComputedStyle(el, '::before');
+      const afterStyle = getStyle(el, '::after');
+      const beforeStyle = getStyle(el, '::before');
       const hasDecorPseudo =
         (afterStyle.content !== 'none' &&
           afterStyle.content !== 'normal' &&
