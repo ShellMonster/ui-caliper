@@ -296,6 +296,19 @@ function isListContainerClass(cls: string): boolean {
   return /(RecyclerView|ListView|GridView|AbsListView|LazyColumn|LazyRow|ViewPager)/i.test(cls);
 }
 
+function isStructuralWrapperClass(cls: string): boolean {
+  return (
+    isListContainerClass(cls) ||
+    /(ScrollView|NestedScrollView|HorizontalScrollView|CoordinatorLayout|DrawerLayout|Toolbar|ActionBar|AppBarLayout|CardView|MaterialCardView|DecorView)/i.test(
+      cls,
+    )
+  );
+}
+
+function isSubtitleOrBodyResId(resId: string): boolean {
+  return /(subtitle|sub_title|desc|description|body|summary|caption)/i.test(resId);
+}
+
 function isRegionContainerClass(cls: string, resId: string): boolean {
   return (
     /(CardView|MaterialCardView|Toolbar|ActionBar|AppBarLayout|BottomNavigation|NavigationBar|NavigationRailView|TabLayout|DrawerLayout|AlertDialog)/i.test(
@@ -382,7 +395,10 @@ function collectDescendantText(
     const attrs = cur.node.attrs;
     if (attrs['visible-to-user'] === 'false') continue;
 
-    if (attrs.clickable === 'true' || /(Button|EditText|Chip)/i.test(attrs.class ?? '')) {
+    if (
+      attrs.enabled !== 'false' &&
+      (attrs.clickable === 'true' || /(Button|EditText|Chip)/i.test(attrs.class ?? ''))
+    ) {
       hasNestedInteractive = true;
     }
 
@@ -599,6 +615,7 @@ function extractAndroidSubtreeAtoms(
     const text = (attrs.text ?? '').trim();
     const contentDesc = (attrs['content-desc'] ?? '').trim();
     const clickable = attrs.clickable === 'true';
+    const enabled = attrs.enabled !== 'false';
     const widthPx = rawBounds.right - rawBounds.left;
     const heightPx = rawBounds.bottom - rawBounds.top;
     const isHeaderNode = inHeader || /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
@@ -611,7 +628,9 @@ function extractAndroidSubtreeAtoms(
 
     let kind: AtomKind | null = null;
     let subKind: VisualAtom['subKind'];
+    let controlTag: VisualAtom['controlTag'];
     let isPillCandidate = false;
+    let isWrappedActionLink = false;
     let resolvedText = text || contentDesc;
 
     const isCardNode =
@@ -623,7 +642,9 @@ function extractAndroidSubtreeAtoms(
       rect.height <= 60;
     const isFieldNode = /(EditText|AutoCompleteTextView|SearchAutoComplete)/i.test(cls);
     const isChipNode = /(Chip)/i.test(cls) && !/(ChipGroup)/i.test(cls);
+    const isImageButtonNode = /(ImageButton)/i.test(cls) && !isSegmentedNode;
     const isButtonNode = /(Button|ImageButton)/i.test(cls) && !isSegmentedNode;
+    const isImageIconNode = /(ImageView)/i.test(cls) && !isButtonNode;
     const isCheckedTextNode = /(CheckedTextView|MenuItemView|ActionMenuItemView)/i.test(cls);
     const isTextNode =
       /(TextView)/i.test(cls) && !isButtonNode && !isFieldNode && !isChipNode && !isCheckedTextNode;
@@ -642,22 +663,62 @@ function extractAndroidSubtreeAtoms(
     } else if (isFieldNode && rect.height >= 24 && rect.height <= 68 && rect.width >= 48) {
       kind = 'control';
       subKind = 'field';
-    } else if (isChipNode && rect.height >= 16 && rect.height <= 56 && rect.width >= 24) {
+    } else if (isChipNode && enabled && rect.height >= 16 && rect.height <= 56 && rect.width >= 24) {
       kind = 'control';
       subKind = 'pill';
       isPillCandidate = true;
+    } else if (isButtonNode && enabled) {
+      const buttonText =
+        resolvedText || (node.children.length > 0 ? collectDescendantText(node).text : '');
+      const isStandardButton =
+        heightPx >= 18 * density &&
+        widthPx >= 24 * density &&
+        (heightPx <= 68 * density || (clickable && widthPx === heightPx && heightPx <= 80 * density));
+      const isMultilineTextButton =
+        !isImageButtonNode &&
+        Boolean(buttonText) &&
+        widthPx >= 24 * density &&
+        heightPx > 68 * density &&
+        heightPx <= 120 * density &&
+        rect.height <= vh * 0.4;
+      const isSmallIconButton =
+        isImageButtonNode &&
+        clickable &&
+        Boolean(buttonText) &&
+        rect.width >= 12 &&
+        rect.height >= 12 &&
+        rect.width <= 64 &&
+        rect.height <= 64 &&
+        Math.max(rect.width, rect.height) / Math.min(rect.width, rect.height) <= 2.5;
+
+      if (isStandardButton || isMultilineTextButton || isSmallIconButton) {
+        kind = 'control';
+        subKind = 'button';
+        resolvedText = buttonText;
+        if (isSmallIconButton && !isStandardButton) {
+          controlTag = 'icon-button';
+        } else if (isMultilineTextButton || /[\r\n]/.test(resolvedText)) {
+          isWrappedActionLink = true;
+        } else {
+          isPillCandidate = Boolean(resolvedText) && rect.height <= 56;
+        }
+      }
     } else if (
-      isButtonNode &&
-      heightPx >= 18 * density &&
-      widthPx >= 24 * density &&
-      (heightPx <= 68 * density || (clickable && widthPx === heightPx && heightPx <= 80 * density))
+      isImageIconNode &&
+      clickable &&
+      enabled &&
+      resolvedText.length > 0 &&
+      rect.width >= 12 &&
+      rect.height >= 12 &&
+      rect.width <= 64 &&
+      rect.height <= 64 &&
+      Math.max(rect.width, rect.height) / Math.min(rect.width, rect.height) <= 2.5
     ) {
+      // Independent clickable icon ImageView: keep AX bounds for touch-target risk checks
+      // without claiming AX bounds prove runtime TouchDelegate hit expansion.
       kind = 'control';
       subKind = 'button';
-      if (!resolvedText && node.children.length > 0) {
-        resolvedText = collectDescendantText(node).text;
-      }
-      isPillCandidate = Boolean(resolvedText) && rect.height <= 56;
+      controlTag = 'icon-button';
     } else if (
       inOverlayLayer &&
       isCheckedTextNode &&
@@ -682,25 +743,37 @@ function extractAndroidSubtreeAtoms(
       subKind = 'button';
       isPillCandidate = rect.height <= 56;
     } else if (
+      enabled &&
       // Selected navigation destinations may remain focusable but lose clickability.
       (clickable || (isNavNode && attrs.selected === 'true' && attrs.focusable === 'true')) &&
-      rect.height >= 18 &&
-      rect.height <= (isNavNode ? 64 : 60) &&
-      rect.width >= 28 &&
-      rect.width <= vw * 0.94
+      ((rect.height >= 18 &&
+        rect.height <= (isNavNode ? 64 : 60) &&
+        rect.width >= 28 &&
+        rect.width <= vw * 0.94) ||
+        (clickable &&
+          !isStructuralWrapperClass(cls) &&
+          widthPx <= screenW &&
+          rect.width > vw * 0.94 &&
+          rect.height >= 28 &&
+          rect.height <= 64))
     ) {
+      const isFullBleed = rect.width > vw * 0.94;
       const descInfo =
         node.children.length > 0
           ? collectDescendantText(node)
           : { text: '', descendantCount: 0, hasNestedInteractive: false };
-      if (!descInfo.hasNestedInteractive) {
+      if (!descInfo.hasNestedInteractive && (!isFullBleed || descInfo.descendantCount <= 12)) {
         resolvedText = resolvedText || descInfo.text;
         if (resolvedText) {
           kind = 'control';
           // Shared navigation targets are generic controls. Their touch bounds
           // still participate in collisions, and pixels decide wall visibility.
           if (!isDestination) subKind = rect.height <= 40 ? 'pill' : 'button';
-          isPillCandidate = isDestination || rect.height <= 56;
+          if (/[\r\n]/.test(resolvedText)) {
+            isWrappedActionLink = true;
+          } else {
+            isPillCandidate = !isFullBleed && (isDestination || rect.height <= 56);
+          }
         }
       }
     } else if (
@@ -719,10 +792,12 @@ function extractAndroidSubtreeAtoms(
     } else if (
       isTextNode &&
       text.length > 0 &&
-      text.length <= 40 &&
-      rect.height >= 20 &&
-      rect.height <= 48 &&
-      (isHeaderNode || /(title|header|heading)/i.test(resId))
+      !isSubtitleOrBodyResId(resId) &&
+      ((isHeaderNode && text.length <= 120 && rect.height >= 18 && rect.height <= 64) ||
+        (/(title|header|heading)/i.test(resId) &&
+          text.length <= 40 &&
+          rect.height >= 20 &&
+          rect.height <= 48))
     ) {
       kind = 'heading';
       subKind = 'heading';
@@ -742,6 +817,7 @@ function extractAndroidSubtreeAtoms(
         id: atomId,
         kind,
         subKind,
+        controlTag,
         tag: cls,
         label,
         text: resolvedText || undefined,
@@ -752,6 +828,7 @@ function extractAndroidSubtreeAtoms(
         inCardHeader: isHeaderNode,
         inNavContainer: isNavNode || undefined,
         isPillCandidate: isPillCandidate || undefined,
+        isWrappedActionLink: isWrappedActionLink || undefined,
         rect,
       });
       nextAncestors = [...ancestorAtomIds, atomId];
