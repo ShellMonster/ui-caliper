@@ -19,7 +19,7 @@ export interface SpatialItem<T> {
   readonly minY: number;
   readonly maxX: number;
   readonly maxY: number;
-  readonly orderKey?: string | number;
+  readonly orderKey: string | number;
   readonly value: T;
 }
 
@@ -65,18 +65,8 @@ export interface SpatialIndex<T> {
 
 const DEFAULT_NODE_CAPACITY = 16;
 
-function stableValueKey(value: unknown): string {
-  if (value === null || typeof value !== 'object') return `${typeof value}:${String(value)}`;
-  if (Array.isArray(value)) return `[${value.map(stableValueKey).join(',')}]`;
-  const record = value as Record<string, unknown>;
-  return `{${Object.keys(record)
-    .sort()
-    .map((key) => `${key}:${stableValueKey(record[key])}`)
-    .join(',')}}`;
-}
-
 function spatialOrderKey<T>(item: SpatialItem<T>): string {
-  return item.orderKey === undefined ? stableValueKey(item.value) : String(item.orderKey);
+  return typeof item.orderKey === 'number' ? String(item.orderKey) : item.orderKey;
 }
 
 function computeNodeBounds<T>(
@@ -125,6 +115,23 @@ export function buildSpatialIndex<T>(
 ): SpatialIndex<T> {
   const cap = Math.max(4, Math.min(64, Math.floor(nodeCapacity)));
   const count = rawItems.length;
+
+  const orderKeys = new Set<string>();
+  for (let index = 0; index < rawItems.length; index++) {
+    const orderKey = rawItems[index].orderKey;
+    if (typeof orderKey === 'string') {
+      if (orderKey.length === 0) {
+        throw new RangeError(`SpatialItem at index ${index} has an empty orderKey`);
+      }
+    } else if (typeof orderKey !== 'number' || !Number.isFinite(orderKey)) {
+      throw new TypeError(`SpatialItem at index ${index} must have a finite string or number orderKey`);
+    }
+    const normalizedOrderKey = spatialOrderKey(rawItems[index]);
+    if (orderKeys.has(normalizedOrderKey)) {
+      throw new RangeError(`SpatialItem orderKey must be unique: ${normalizedOrderKey}`);
+    }
+    orderKeys.add(normalizedOrderKey);
+  }
 
   if (count === 0) {
     return {

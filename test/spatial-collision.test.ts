@@ -117,6 +117,7 @@ describe('computational geometry & game-engine collision kernel', () => {
         minY: a.rect.top,
         maxX: a.rect.right,
         maxY: a.rect.bottom,
+        orderKey: a.id,
         value: a,
       })),
     );
@@ -158,6 +159,25 @@ describe('computational geometry & game-engine collision kernel', () => {
     expect(second.values).toEqual(first.values);
     expect(first.truncated).toBe(true);
     expect(first.examined).toBeGreaterThanOrEqual(5);
+  });
+
+  it('rejects missing, empty, non-finite, and duplicate order keys', () => {
+    const base = { minX: 0, minY: 0, maxX: 10, maxY: 10, value: 'item' };
+    expect(() => buildSpatialIndex([base as never])).toThrowError(
+      'must have a finite string or number orderKey',
+    );
+    expect(() => buildSpatialIndex([{ ...base, orderKey: '' }])).toThrowError(
+      'empty orderKey',
+    );
+    expect(() => buildSpatialIndex([{ ...base, orderKey: Number.NaN }])).toThrowError(
+      'must have a finite string or number orderKey',
+    );
+    expect(() =>
+      buildSpatialIndex([
+        { ...base, orderKey: 'same', value: 'first' },
+        { ...base, orderKey: 'same', value: 'second' },
+      ]),
+    ).toThrowError('orderKey must be unique');
   });
 
   it('OBB + SAT separates parallel 45-deg rotated boxes with overlapping AABBs while catching true rotated collisions', () => {
