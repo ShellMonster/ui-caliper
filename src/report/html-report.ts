@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
-import { visibleBounds } from '../core/crops.js';
 import { normalizeReportLang } from '../core/i18n.js';
-import type { PageScanResult, ReportLang } from '../core/types.js';
+import type { CoordUnit, PageScanResult, ReportLang } from '../core/types.js';
+import { describeFinding, toReportFinding } from './finding-evidence.js';
 
 export interface HtmlReportOptions {
   readonly lang?: ReportLang;
@@ -27,7 +27,7 @@ function safePlatformLabel(platform: unknown): string {
   return 'Web';
 }
 
-function safeUnitLabel(unit: unknown): string {
+function safeUnitLabel(unit: unknown): CoordUnit {
   if (unit === 'pt' || unit === 'dp') return unit;
   return 'px';
 }
@@ -102,7 +102,7 @@ export function buildHtmlReport(
                           <span class="mono crop-id">${escapeHtml(crop.id)} (${escapeHtml(crop.findingIds.join(', '))})</span>
                           <span>${ruleTags}</span>
                         </div>
-                        <div class="crop-summary">${escapeHtml(crop.summary)}</div>
+                        <div class="crop-summary">${en ? 'Rule inference' : '规则推断'} · ${escapeHtml(crop.summary)}</div>
                         <div class="sub mono">clip: x=${crop.clip.x}, y=${crop.clip.y}, ${crop.clip.width}×${crop.clip.height}${unit}</div>
                       </figcaption>
                     </figure>`;
@@ -138,44 +138,38 @@ export function buildHtmlReport(
                       : f.spacingMetrics?.unit
                         ? safeUnitLabel(f.spacingMetrics.unit)
                         : unit;
-                    const offscreenNote = visibleBounds(f.subject.rect, res.analysis.viewport)
-                      ? ''
-                      : `<div class="sub">${en
-                          ? 'Subject outside the viewport. The screenshot cannot confirm this finding.'
-                          : '主体位于视口外，无法通过本次截图核实该告警。'}</div>`;
+                    const { basis, assessment, delta } = describeFinding(toReportFinding(f, res), lang, fUnit);
                     const om = f.opticalMetrics;
                     const iconPart =
-                      om && om.iconRect
-                        ? ` | icon-gap ${om.iconTextGap ?? 0}${fUnit}, icon-ΔY ${om.iconTextMidYDelta ?? 0}${fUnit}`
+                      om?.iconRect && om.iconTextGap !== undefined && om.iconTextMidYDelta !== undefined
+                        ? ` | icon-gap ${om.iconTextGap}${fUnit}, icon-ΔY ${om.iconTextMidYDelta}${fUnit}`
                         : '';
                     const contrastPart =
                       om && typeof om.contrastRatio === 'number'
                         ? ` | contrast ${om.contrastRatio}:1`
                         : '';
                     const opticalNote = om
-                      ? `<div class="sub mono">${
+                      ? `<div class="sub mono">${escapeHtml(
                           en
                             ? `optical: T:${om.topGap}${fUnit} / B:${om.bottomGap}${fUnit} | L:${om.leftGap}${fUnit} / R:${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart} (ink ${om.inkRect.width}×${om.inkRect.height}${fUnit} / box ${om.pillRect.width}×${om.pillRect.height}${fUnit})`
                             : `optical: 上留白 ${om.topGap}${fUnit} / 下留白 ${om.bottomGap}${fUnit} | 左留白 ${om.leftGap}${fUnit} / 右留白 ${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart} (墨迹 ${om.inkRect.width}×${om.inkRect.height}${fUnit} / 容器 ${om.pillRect.width}×${om.pillRect.height}${fUnit})`
-                        }</div>`
+                        )}</div>`
                       : '';
                     const sm = f.spacingMetrics;
-                    const focusRisk = f.rule === 'focus-ring-clipped';
-                    const delta = focusRisk && sm?.measuredPx === undefined
-                      ? '—'
-                      : `${f.deltaPx > 0 ? `+${f.deltaPx}` : f.deltaPx}${fUnit}`;
-                    // The focus diagnosis already labels the clearance and recommendation.
-                    const spacingNote = sm && !focusRisk
-                      ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${fUnit}` : ` 实测 ${sm.measuredPx}${fUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${fUnit}` : ` / 基准 ${sm.expectedPx}${fUnit}`) : ''}</div>`
+                    const spacingUnit = f.rule === 'element-overlap' ? `${fUnit}²` : fUnit;
+                    // These diagnoses already label clearance, line count, aspect or luminance.
+                    const spacingNote = sm && !['focus-clip', 'wrap', 'media'].includes(sm.kind) && f.rule !== 'surface-boundary-invisible'
+                      ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${spacingUnit}` : ` 实测 ${sm.measuredPx}${spacingUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${spacingUnit}` : ` / 基准 ${sm.expectedPx}${spacingUnit}`) : ''}</div>`
                       : '';
                     return `<tr>
                       <td class="mono">${escapeHtml(f.id)}</td>
                       <td><span class="tag ${safeSeverityClass(f.severity)}">${escapeHtml(f.rule)}</span></td>
-                      <td class="mono">${delta}</td>
+                      <td class="mono">${escapeHtml(delta)}</td>
                       <td>${f.crossRegion ? (en ? 'Yes' : '是') : (en ? 'No' : '否')}</td>
                       <td>
-                        <div>${escapeHtml(f.message)}</div>
-                        ${offscreenNote}
+                        <div>${escapeHtml(basis)}</div>
+                        <div>${en ? 'Rule inference' : '规则推断'} · ${escapeHtml(f.message)}</div>
+                        <div class="review">${escapeHtml(assessment)}</div>
                         ${opticalNote}
                         ${spacingNote}
                         <div class="sub mono">subject: ${escapeHtml(f.subject.selector)} | anchor: ${escapeHtml(f.anchor.selector)}</div>
@@ -244,6 +238,7 @@ export function buildHtmlReport(
     h2 { margin: 0; font-size: 15px; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
     .sub { color: var(--muted); margin-top: 2px; word-break: break-all; }
+    .review { font-weight: 600; overflow-wrap: anywhere; }
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .kpi-row { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); }
@@ -287,8 +282,11 @@ export function buildHtmlReport(
       <div class="sub">${
         en
           ? `Scanned Views: ${results.length} · Avg Grid Score: ${avgScore}/100 · Total Findings: ${totalFindings} · Redline Close-Ups: ${totalCrops}`
-          : `扫描视图数：${results.length} · 平均网格得分：${avgScore}/100 · 总检出问题：${totalFindings} · 局部红线特写：${totalCrops} 张`
+          : `扫描视图数：${results.length} · 平均网格得分：${avgScore}/100 · 告警总数：${totalFindings} · 局部红线特写：${totalCrops} 张`
       }</div>
+      <div class="sub">${en
+        ? 'Counts and severity reflect rule matches. Only human review can confirm a defect.'
+        : '数量和严重度按规则命中统计，只有人工复核才能确认真实缺陷。'}</div>
     </header>
     ${sections}
   </div>
@@ -346,7 +344,14 @@ export async function writeScanReportFiles(
 
   const jsonTarget = resolve(absOut, 'report.json');
   try {
-    await writeFile(jsonTarget, `${JSON.stringify(results, null, 2)}\n`, 'utf8');
+    const report = results.map(view => ({
+      ...view,
+      analysis: {
+        ...view.analysis,
+        findings: view.analysis.findings.map(f => toReportFinding(f, view)),
+      },
+    }));
+    await writeFile(jsonTarget, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     reportJsonPath = jsonTarget;
   } catch (err) {
     errors.push(`write report.json: ${err instanceof Error ? err.message : String(err)}`);

@@ -1,0 +1,51 @@
+# 如何读懂告警证据与人工复核
+
+一次规则命中只计一条告警。先看测量值和证据缺口，再读规则推断，最后查看有来源的人工结论。即使人工判为设计取舍或误报，原始 ID、顺序、规则、严重度、告警数、评分和 `--fail-on-finding` 行为都保持不变。
+
+## 报告字段
+
+在 `report.json` 的每个视图中查看 `analysis.findings[]`。CLI `--json` 和 Web、移动 MCP 摘要在 `views[].findings[]` 提供相同的证据与复核字段。HTML 和 CLI 文本按 `--lang zh|en` 展示。
+
+| 字段 | 含义 |
+| --- | --- |
+| `evidence.measurement` | `geometry` 表示几何或尺寸实测，`pixels` 表示像素实测，`none` 表示缺少对应实测值。 |
+| `evidence.limitations` | 本次采集已知的证据缺口，可同时出现多项。空数组也不能证明产品存在缺陷。 |
+| `rule`、`message`、`severity` | 规则及其诊断和告警等级。对照 `spacingMetrics`、`opticalMetrics` 或导轨数据核查推断。 |
+| `reviewStatus` | 默认 `unreviewed`，待人工复核。记录了人工结论后为 `reviewed`，包括复核后仍证据不足。 |
+| `review` | 仅在人工提供时出现，含分类 `outcome` 和非空来源 `source`。 |
+
+- `offscreen-subject` 表示主体与视口没有面积交集。即使有截图路径，也无法核对该处的原始像素。部分入屏只说明矩形相交。
+- `no-saved-screenshot` 表示报告没有关联整页图或该条裁图。分析阶段可能已读取像素。报告根据路径记录判断，不检查文件是否仍在磁盘。
+- `static-focus` 表示只有静态裁切风险。需实际聚焦核对描边。净距为 0 时，和建议的 3 个逻辑单位相比，偏差为 −3。缺少净距时另有 `unknown-clearance`，报告与摘要的 `deltaPx` 为 `null`，文本显示 `—`。分析内核保留数值接口，原始占位 0 不可用于统计。
+- `unverified-clipping` 表示几何溢出量无法证明可见文字被硬裁。核对完整截图、末行和隐藏内容后，再判断是否为设计取舍。新证据不会回填原视口的像素。
+
+`deltaPx` 沿用各规则的数值定义。例如对比度偏差是与规则阈值的比值差，折行偏差是行数差。请按规则解读，勿统一当作像素距离或置信度。
+
+## 在 SDK 中记录一次人工复核
+
+先按扫描批次、目标、视口和图层选定视图，再按 ID 定位。不同视图可复用同一编号。以下示例假设复核记录已确认某段摘要采用末行渐隐。
+
+```ts
+import { toReportFinding, writeScanReportFiles, type FindingReview, type PageScanResult } from 'ui-caliper';
+
+async function recordReview(view: PageScanResult, id: string, outDir: string) {
+  const finding = view.analysis.findings.find(f => f.id === id);
+  if (!finding) throw new Error('Finding not found in this view');
+
+  const review: FindingReview = {
+    outcome: 'design-tradeoff',
+    source: 'QA-42 · 复核记录第 3 项，完整截图与摘要设计稿一致',
+  };
+  const reviewed = { ...finding, review };
+  const findings = view.analysis.findings.map(f => f === finding ? reviewed : f);
+  const report = await writeScanReportFiles(
+    [{ ...view, analysis: { ...view.analysis, findings } }], outDir, { lang: 'zh' },
+  );
+  if (report.errors.length) throw new Error(report.errors.join('\n'));
+  return toReportFinding(reviewed, view);
+}
+```
+
+`outcome` 可取 `confirmed-defect`（真实缺陷）、`design-tradeoff`（设计取舍）、`false-positive`（误报）、`capture-error`（采集错误）或 `insufficient-evidence`（证据不足）。未知分类、缺失或空白来源会导致报告生成报错。来源由调用方负责核实，HTML 以转义文本展示。
+
+示例只写选定视图。请使用独立输出目录，并保留对应的 `screenshots/` 相对路径。报告写入器不复制图片。扫描 API 返回原始结果，可用 `toReportFinding(finding, view)` 得到与报告一致的单条记录。后续扫描不会自动沿用人工结论。
