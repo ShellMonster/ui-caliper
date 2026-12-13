@@ -466,7 +466,8 @@ function hasToolbarTitleChild(
 
     if (
       isListContainerClass(cls) ||
-      /(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls)
+      /(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls) ||
+      isAndroidNavContainer(cls, resId)
     ) {
       continue;
     }
@@ -828,18 +829,26 @@ function extractAndroidSubtreeAtoms(
   let nextAtomId = 1;
   const atoms: VisualAtom[] = [];
 
+  interface InferredHeaderFrame {
+    hasQualifiedHeading: boolean;
+    readonly inferredHeaderAtomIndices: number[];
+    readonly inferredNavAtomIndices: number[];
+  }
+
   const walk = (
     node: AndroidXmlNode,
     path: string,
     currentRegionId: string,
     ancestorAtomIds: readonly string[],
     headerContext: AndroidHeaderContext,
-    inNavContainer: boolean,
+    inExplicitNav: boolean,
     parentIsList: boolean,
     listChildIndex: number,
     isDestination = false,
     inInteractiveControl = false,
     inScrollContainer = false,
+    activeInferredHeaderFrame?: InferredHeaderFrame,
+    activeInferredNavFrame?: InferredHeaderFrame,
   ) => {
     if (atoms.length >= maxAtoms) return;
     if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
@@ -893,6 +902,8 @@ function extractAndroidSubtreeAtoms(
     const enabled = attrs.enabled !== 'false';
     const widthPx = rawBounds.right - rawBounds.left;
     const heightPx = rawBounds.bottom - rawBounds.top;
+    const isOwnNavContainer = isAndroidNavContainer(cls, resId);
+    const nextInExplicitNav = inExplicitNav || isOwnNavContainer;
     const isExplicitHeaderClass = /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
     const stopsHeaderPropagation =
       isListContainerClass(cls) ||
@@ -924,7 +935,21 @@ function extractAndroidSubtreeAtoms(
         ? 'inferred'
         : inheritedHeaderContext;
     const isHeaderNode = nextHeaderContext !== 'none';
-    const isNavNode = inNavContainer || isAndroidNavContainer(cls, resId) || isInferredHeaderBar;
+    const ownInferredFrame: InferredHeaderFrame | undefined = isInferredHeaderBar
+      ? {
+          hasQualifiedHeading: false,
+          inferredHeaderAtomIndices: [],
+          inferredNavAtomIndices: [],
+        }
+      : undefined;
+    const nextInferredHeaderFrame: InferredHeaderFrame | undefined =
+      nextHeaderContext === 'inferred'
+        ? ownInferredFrame ?? activeInferredHeaderFrame
+        : undefined;
+    const nextInferredNavFrame: InferredHeaderFrame | undefined = nextInExplicitNav
+      ? undefined
+      : ownInferredFrame ?? activeInferredNavFrame;
+    const isNavNode = nextInExplicitNav || nextInferredNavFrame !== undefined;
 
     let regionId = currentRegionId;
     if (parentIsList || isRegionContainerClass(cls, resId) || isInferredHeaderBar) {
@@ -1132,6 +1157,7 @@ function extractAndroidSubtreeAtoms(
           : path;
       const label = resolvedText ? `${cls} "${resolvedText.slice(0, 28)}"` : cls;
 
+      const atomIndex = atoms.length;
       atoms.push({
         id: atomId,
         kind,
@@ -1150,6 +1176,15 @@ function extractAndroidSubtreeAtoms(
         isWrappedActionLink: isWrappedActionLink || undefined,
         rect,
       });
+      if (nextInferredHeaderFrame) {
+        if (kind === 'heading') {
+          nextInferredHeaderFrame.hasQualifiedHeading = true;
+        }
+        nextInferredHeaderFrame.inferredHeaderAtomIndices.push(atomIndex);
+      }
+      if (nextInferredNavFrame) {
+        nextInferredNavFrame.inferredNavAtomIndices.push(atomIndex);
+      }
       nextAncestors = [...ancestorAtomIds, atomId];
     }
 
@@ -1166,9 +1201,6 @@ function extractAndroidSubtreeAtoms(
     const destinations = isNavNode && !isHeaderNode && !inOverlayLayer
       ? bottomNavDestinations(node.children, density, screenW, screenH)
       : undefined;
-    const shouldVerifyInferredHeader =
-      isInferredHeaderBar && !inNavContainer && !isAndroidNavContainer(cls, resId);
-    const inferredHeaderAtomStart = shouldVerifyInferredHeader ? atoms.length : -1;
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) break;
       walk(
@@ -1177,32 +1209,31 @@ function extractAndroidSubtreeAtoms(
         childRegionId,
         nextAncestors,
         nextHeaderContext,
-        isNavNode,
+        nextInExplicitNav,
         thisIsList,
         i,
         destinations?.has(node.children[i]),
         nextInInteractiveControl,
         nextInScrollContainer,
+        nextInferredHeaderFrame,
+        nextInferredNavFrame,
       );
     }
-    if (inferredHeaderAtomStart >= 0) {
-      let hasQualifiedHeading = false;
-      for (let i = inferredHeaderAtomStart; i < atoms.length; i++) {
-        if (atoms[i].kind === 'heading') {
-          hasQualifiedHeading = true;
-          break;
+    if (ownInferredFrame && !ownInferredFrame.hasQualifiedHeading) {
+      for (const idx of ownInferredFrame.inferredHeaderAtomIndices) {
+        if (atoms[idx].inCardHeader) {
+          atoms[idx] = {
+            ...atoms[idx],
+            inCardHeader: false,
+          };
         }
       }
-      if (!hasQualifiedHeading) {
-        for (let i = inferredHeaderAtomStart; i < atoms.length; i++) {
-          const atom = atoms[i];
-          if (atom.inNavContainer || atom.inCardHeader) {
-            atoms[i] = {
-              ...atom,
-              inCardHeader: false,
-              inNavContainer: undefined,
-            };
-          }
+      for (const idx of ownInferredFrame.inferredNavAtomIndices) {
+        if (atoms[idx].inNavContainer) {
+          atoms[idx] = {
+            ...atoms[idx],
+            inNavContainer: undefined,
+          };
         }
       }
     }
