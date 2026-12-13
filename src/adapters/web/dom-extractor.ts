@@ -771,7 +771,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       nodeBudget: maxDomNodesVisited,
       textBudget: 120,
     };
-    return { edges, exposeX: true, exposeY: true, measureContent: true };
+    const zoom = el.currentCSSZoom || 1;
+    return { edges, exposeX: true, exposeY: true, measureContent: true, zoom, transformY: edges.y.scale / zoom };
   };
   const noticeContent = new WeakMap<HTMLElement, ReturnType<typeof createNoticeScope>>();
   const parentNoticeScope = (el: HTMLElement) => {
@@ -809,8 +810,23 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       exposeY &&= visibleY;
       if (!exposeX && !exposeY) return;
     }
-    noticeContent.set(el, { edges, exposeX, exposeY, measureContent });
+    // Zoom affects line layout; transforms apply after the browser splits the
+    // leading. Carry them separately, even through zero-height wrappers.
+    let { zoom, transformY } = scope;
+    if (!isNotice && measureContent && exposeY && edges.textBudget > 0 && style.display !== 'contents') {
+      zoom = el.currentCSSZoom || zoom;
+      // Non-replaced inline boxes do not apply CSS transforms.
+      if (style.display !== 'inline') {
+        if (style.transform !== 'none') transformY *= Math.abs(new DOMMatrixReadOnly(style.transform).m22);
+        if (style.scale && style.scale !== 'none') {
+          const [x, y = x] = style.scale.split(' ');
+          transformY *= Math.abs(Number(y));
+        }
+      }
+    }
+    noticeContent.set(el, { edges, exposeX, exposeY, measureContent, zoom, transformY });
     if (!measureContent) return;
+    let lineHeight: number | undefined;
     for (let node = el.firstChild; node && edges.nodeBudget > 0 && edges.textBudget > 0; node = node.nextSibling) {
       edges.nodeBudget--;
       if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue?.trim()) continue;
@@ -818,17 +834,21 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       const range = document.createRange();
       range.selectNodeContents(node);
       const lines = range.getClientRects();
-      const lineHeight = (Number.parseFloat(style.lineHeight) || 0) * edges.y.scale;
+      // currentCSSZoom can represent 0.7 as 0.699999988. Stabilize the
+      // zoomed line height before rounding down the first half of leading.
+      lineHeight ??= round2((Number.parseFloat(style.lineHeight) || 0) * zoom);
       // Range measures glyph runs without CSS leading. Start at the final
       // fragment so a long wrapped paragraph retains its full bottom edge.
       for (let i = lines.length - 1; i >= 0 && edges.textBudget > 0; i--, edges.textBudget--) {
         const rect = lines[i];
         if (rect.width < 1 || rect.height < 1) continue;
         if (exposeX && style.pointerEvents !== 'none') edges.right = Math.max(edges.right, rect.right);
-        // The first half of the leading rounds down. Keep the fractional
-        // remainder on the bottom edge of a zoomed line.
-        const leading = Math.max(0, lineHeight - rect.height);
-        if (exposeY) edges.bottom = Math.max(edges.bottom, rect.bottom + leading - Math.floor(leading / 2));
+        // Range is already transformed. Split leading in layout pixels and
+        // project only the missing bottom half back into viewport pixels.
+        if (exposeY && transformY > 0) {
+          const leading = Math.max(0, lineHeight - Math.round(rect.height / transformY));
+          edges.bottom = Math.max(edges.bottom, rect.bottom + (leading - Math.floor(leading / 2)) * transformY);
+        }
       }
     }
   };

@@ -211,6 +211,42 @@ describe('page-wide notices and independent cards', () => {
     }
   });
 
+  it.each(notices)('uses the text scale inside a transformed $tag notice at $viewport.width', async ({ tag, viewport }) => {
+    for (const [zoom, ancestor, scale, lineHeight, height, text, delta] of [
+      [0.8, 1, 0.75, 80, 60, 'Choose settings', 0],
+      [0.8, 1, 0.75, 80, 62, 'Choose settings', 0],
+      [1, 0.8, 0.8, 80, 64, 'Choose settings', 0],
+      [0.8, 1, 0.625, 40, 50, 'Choose<br>settings', 0],
+      [0.8, 1, 0.625, 40, 40, 'Choose<br>settings', 8],
+      [0.7, 1, 0.625, 40, 40, 'Choose<br>settings', 7],
+      [0.8, 1, 1, 30, 48, 'Choose<br>settings', 9.6],
+    ] as const) {
+      const html = clippedNotice(tag, `<h2>${text}</h2>`, height) + `<style>
+        body { transform-origin: top left; transform: scaleY(${ancestor}) }
+        #notice { zoom: ${zoom} }
+        h2 { height: auto; line-height: ${lineHeight}px; transform-origin: top left; transform: scale(${scale}) }
+      </style>`;
+      const { findings } = await analyze(html, viewport);
+      const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+      expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+        .toEqual(delta ? [['#notice', 'bottom', expect.closeTo(delta, 1)]] : []);
+    }
+  });
+
+  it('carries the text scale through zero-height and boxless wrappers', async () => {
+    const heading = '<h2><span style="display:contents">Choose<br>settings</span></h2>';
+    for (const height of [40, 50]) {
+      const html = clippedNotice('div', heading, height) + `<style>
+        #notice { zoom: 0.8 }
+        h2 { height: 0; line-height: 40px; transform-origin: top left; scale: 1 0.625 }
+      </style>`;
+      const { findings } = await analyze(html, mobile);
+      const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+      expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+        .toEqual(height === 40 ? [['#notice', 'bottom', 8]] : []);
+    }
+  });
+
   it('uses the rendered border and scaled horizontal scroll extent of a zoomed notice', async () => {
     // Chromium paints the 10px transparent border at 12 viewport pixels, not 12.5.
     const html = clippedNotice('section', '<p>Choose a setting</p><button>Save</button>', 68, 10);
