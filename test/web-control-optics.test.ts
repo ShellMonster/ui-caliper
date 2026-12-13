@@ -88,7 +88,7 @@ describe('Web button surfaces and rendered text', () => {
   });
 
   it('requires a solid backdrop covering the buttons before suppressing navigation diagnostics', async () => {
-    const pair = '<button>Area</button><button>Area</button>';
+    const pair = '<button id="baseline">Area</button><button id="shifted">Area</button>';
     const nav = (style: string, content = pair) => scan(`
       <style>
         nav { gap: 1px; background: transparent }
@@ -97,9 +97,22 @@ describe('Web button surfaces and rendered text', () => {
       </style>
       <nav style="${style}">${content}</nav>`, 390);
     const plain = await nav('');
-    const diagnostics = ({ findings }: typeof plain) => findings.map(f => [f.rule, f.subject.id, f.deltaPx]);
-    expect(diagnostics(plain)).toContainEqual(['element-crowded', plain.buttons[1].id, 1]);
-    expect(diagnostics(plain)).toContainEqual(['pill-text-vertical-asymmetry', plain.buttons[1].id, 7.5]);
+    const [baseline, shifted] = plain.buttons;
+    expect(plain.buttons.map(b => [b.text, b.rect.height])).toEqual([['Area', 37], ['Area', 37]]);
+    expect(plain.findings.filter(f => f.rule === 'element-crowded')).toMatchObject([
+      { subject: { id: shifted.id }, anchor: { id: baseline.id }, deltaPx: 1 },
+    ]);
+
+    // Flex centering with 8px top padding moves the ink down 4px from the local font baseline.
+    const { measurements } = analyzePillOpticalAlignment([baseline], decodePng(plain.screenshot), 2);
+    const { topGap, bottomGap } = measurements[0].metrics;
+    const vertical = plain.findings.filter(f => f.rule === 'pill-text-vertical-asymmetry');
+    expect(vertical).toMatchObject([{
+      subject: { id: shifted.id },
+      deltaPx: topGap - bottomGap + 8,
+      opticalMetrics: { topGap: topGap + 4, bottomGap: bottomGap - 4 },
+    }]);
+    expect(vertical[0].deltaPx).toBeGreaterThan(0);
     for (const wrapped of [
       await nav('', `<div style="display:contents;background:#007bff">${pair}</div>`),
       await nav('background:#007bff;background-clip:text'),
@@ -107,7 +120,7 @@ describe('Web button surfaces and rendered text', () => {
     ]) {
       expect(wrapped.screenshot.equals(plain.screenshot)).toBe(true);
       expect(wrapped.buttons.map(b => b.hasDistinctSurface)).toEqual([true, true]);
-      expect(diagnostics(wrapped)).toEqual(diagnostics(plain));
+      expect(wrapped.findings).toStrictEqual(plain.findings);
     }
     const partial = await nav('background:#007bff;background-clip:content-box;width:160px',
       `<div style="display:flex;gap:1px;flex:none">${pair}</div>`);
