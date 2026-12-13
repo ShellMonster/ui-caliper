@@ -799,6 +799,96 @@ describe('Android ViewGroup top app bar joint-evidence recovery (Fix 1)', () => 
       ),
     ).toEqual([]);
   });
+
+  it('recovers Android 14 ViewGroup top bar titles across toolbar_title, title, and no-id while isolating nested Toolbar and rejecting non-top-bar leaf toolbar IDs', () => {
+    const reconstructedTitle = 'Workspace Security Settings and Bilingual Audit View';
+    expect(reconstructedTitle).toHaveLength(52);
+
+    // 1. Android 14 reconstructed ViewGroup top bar: TextView#toolbar_title, ordinary title, and no-id (exact 52-char text & real bounds).
+    for (const titleResId of [
+      'io.uicaliper.fixture.layoutvalidation:id/toolbar_title',
+      'io.uicaliper.fixture.layoutvalidation:id/title',
+      '',
+    ]) {
+      const xml = `<hierarchy rotation="0">
+        <node class="android.widget.FrameLayout" bounds="[0,0][1125,2436]">
+          <node class="android.widget.LinearLayout" bounds="[0,0][1125,2373]">
+            <node resource-id="android:id/content" class="android.widget.FrameLayout" bounds="[0,63][1125,2373]">
+              <node class="android.widget.LinearLayout" bounds="[0,63][1125,2373]">
+                <node resource-id="io.uicaliper.fixture.layoutvalidation:id/fixture_toolbar" class="android.view.ViewGroup" bounds="[0,63][1125,210]">
+                  <node text="${reconstructedTitle}" resource-id="${titleResId}" class="android.widget.TextView" bounds="[42,112][1041,161]"/>
+                </node>
+                <node class="android.widget.ScrollView" bounds="[0,210][1125,2373]">
+                  <node class="android.widget.Button" text="Continue" clickable="true" bounds="[42,300][1083,426]"/>
+                </node>
+              </node>
+            </node>
+          </node>
+        </node>
+      </hierarchy>`;
+      const parsed = parseAndroidUiAutomatorXml(xml, {
+        density: 2.625,
+        screenWidthPx: 1125,
+        screenHeightPx: 2436,
+      });
+      const headings = parsed.atoms.filter((a) => a.kind === 'heading');
+      expect(headings).toMatchObject([
+        {
+          kind: 'heading',
+          subKind: 'heading',
+          text: reconstructedTitle,
+          inNavContainer: true,
+          inCardHeader: true,
+        },
+      ]);
+      const { findings } = analyzeAtomsAndOptical({ ...parsed, platform: 'android' });
+      expect(findings.filter((f) => f.rule === 'safe-area-violation')).toEqual([]);
+    }
+
+    // 2. Nested explicit Toolbar with TextView#toolbar_title stays isolated from outer inferred header_bar.
+    const nestedExplicitToolbarXml = `<hierarchy rotation="0">
+      <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+        <node class="android.view.ViewGroup" resource-id="com.demo:id/header_bar" bounds="[0,24][1080,192]">
+          <node class="android.widget.Button" text="Ordinary" clickable="true" bounds="[700,24][1060,168]"/>
+          <node class="android.widget.Toolbar" bounds="[0,24][680,192]">
+            <node class="android.widget.TextView" resource-id="com.demo:id/toolbar_title" text="${reconstructedTitle}" bounds="[48,48][620,120]"/>
+          </node>
+        </node>
+      </node>
+    </hierarchy>`;
+    const nestedParsed = parseAndroidUiAutomatorXml(nestedExplicitToolbarXml, { density: 3 });
+    expect(nestedParsed.atoms.map((a) => [a.kind, a.text, a.inNavContainer, a.inCardHeader])).toEqual([
+      ['control', 'Ordinary', undefined, false],
+      ['heading', reconstructedTitle, true, true],
+    ]);
+    expect(
+      analyzeAtomsAndOptical({ ...nestedParsed, platform: 'android' }).findings.filter(
+        (f) => f.rule === 'safe-area-violation',
+      ),
+    ).toMatchObject([{ subject: { text: 'Ordinary' }, deltaPx: -16 }]);
+
+    // 3. Counterexample: non-top-bar ordinary leaf text/button with toolbar-containing ID must NOT get nav exemption or heading promotion.
+    const nonTopBarXml = `<hierarchy rotation="0">
+      <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+        <node class="android.widget.LinearLayout" bounds="[0,0][1080,2400]">
+          <node class="android.widget.TextView" resource-id="com.demo:id/toolbar_title" text="Short Title" bounds="[48,24][420,96]"/>
+          <node class="android.widget.Button" resource-id="com.demo:id/toolbar_action" text="Top Action" clickable="true" bounds="[460,24][760,168]"/>
+          <node class="android.widget.TextView" resource-id="com.demo:id/toolbar_title" text="${reconstructedTitle}" bounds="[48,240][1032,312]"/>
+        </node>
+      </node>
+    </hierarchy>`;
+    const nonTopParsed = parseAndroidUiAutomatorXml(nonTopBarXml, { density: 3 });
+    expect(nonTopParsed.atoms.map((a) => [a.kind, a.text, a.inNavContainer, a.inCardHeader])).toEqual([
+      ['heading', 'Short Title', undefined, false],
+      ['control', 'Top Action', undefined, false],
+    ]);
+    const nonTopSafeFindings = analyzeAtomsAndOptical({ ...nonTopParsed, platform: 'android' }).findings.filter(
+      (f) => f.rule === 'safe-area-violation',
+    );
+    expect(nonTopSafeFindings.map((f) => [f.subject.text, f.deltaPx])).toEqual([
+      ['Top Action', -16],
+    ]);
+  });
 });
 
 describe('Android clickable host row with standalone clickable icon (Fix 2)', () => {

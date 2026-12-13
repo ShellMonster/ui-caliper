@@ -329,13 +329,28 @@ function isRegionContainerClass(cls: string, resId: string): boolean {
   );
 }
 
-function isAndroidNavContainer(cls: string, resId: string): boolean {
-  const entry = resourceIdEntryName(resId);
+function isAndroidLeafWidgetClass(cls: string): boolean {
   return (
+    isPlainAndroidTextClass(cls) ||
+    /(?:Button|ImageButton|ImageView|EditText|AutoCompleteTextView|SearchAutoComplete|CheckBox|RadioButton|Switch|ToggleButton|CompoundButton|CheckedTextView|MenuItemView|ActionMenuItemView|SeekBar|ProgressBar)$/i.test(
+      cls,
+    ) ||
+    (/(Chip)/i.test(cls) && !/(ChipGroup)/i.test(cls))
+  );
+}
+
+function isAndroidNavContainer(cls: string, resId: string, childCount: number): boolean {
+  if (isAndroidLeafWidgetClass(cls)) return false;
+  if (
     /(Toolbar|ActionBar|AppBarLayout|BottomNavigationView|BottomNavigation|NavigationBarView|NavigationRailView|NavigationBar|TabLayout)/i.test(
       cls,
-    ) || /(bottom_nav|tab_bar|toolbar|navigation_bar|nav_bar)/i.test(entry)
-  );
+    )
+  ) {
+    return true;
+  }
+  if (childCount <= 0) return false;
+  const entry = resourceIdEntryName(resId);
+  return /(bottom_nav|tab_bar|toolbar|navigation_bar|nav_bar)/i.test(entry);
 }
 
 function isTopAppBarResId(resId: string): boolean {
@@ -467,7 +482,7 @@ function hasToolbarTitleChild(
     if (
       isListContainerClass(cls) ||
       /(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls) ||
-      isAndroidNavContainer(cls, resId)
+      isAndroidNavContainer(cls, resId, cur.node.children.length)
     ) {
       continue;
     }
@@ -719,10 +734,12 @@ function detectAndroidOverlayKind(
 
 function hasAppStructure(root: AndroidXmlNode): boolean {
   return root.attrs['resource-id'] === 'android:id/content' ||
-    root.children.slice(0, 24).some(({ attrs }) =>
-      attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(attrs) &&
-      (attrs['resource-id'] === 'android:id/content' ||
-        isAndroidNavContainer(shortClassName(attrs.class), attrs['resource-id'] ?? '')));
+    root.children.slice(0, 24).some((child) => {
+      const { attrs } = child;
+      return attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(attrs) &&
+        (attrs['resource-id'] === 'android:id/content' ||
+          isAndroidNavContainer(shortClassName(attrs.class), attrs['resource-id'] ?? '', child.children.length));
+    });
 }
 
 // Plain secondary windows have no reliable z-order or role in UIAutomator.
@@ -902,7 +919,7 @@ function extractAndroidSubtreeAtoms(
     const enabled = attrs.enabled !== 'false';
     const widthPx = rawBounds.right - rawBounds.left;
     const heightPx = rawBounds.bottom - rawBounds.top;
-    const isOwnNavContainer = isAndroidNavContainer(cls, resId);
+    const isOwnNavContainer = isAndroidNavContainer(cls, resId, node.children.length);
     const nextInExplicitNav = inExplicitNav || isOwnNavContainer;
     const isExplicitHeaderClass = /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
     const stopsHeaderPropagation =
