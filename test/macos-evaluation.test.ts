@@ -40,6 +40,8 @@ describe('macOS offline AX Protocol 1.0.0 evaluation driver & 4-platform preset'
     expect(parsed.platform).toBe('macos');
     expect(parsed.unit).toBe('pt');
     expect(parsed.request.geometryOnly).toBe(true);
+    expect(parsed.request.windowTitle).toBe(pair.fault.sceneId);
+    expect(parsed.window?.title).toBe(pair.fault.sceneId);
     expect(parsed.permissions.accessibility).toBe(true);
     expect(parsed.permissions.screenRecording).toBe(false);
     expect(parsed.screenshot.status).toBe('skipped_geometry_only');
@@ -399,5 +401,21 @@ describe('macOS offline AX Protocol 1.0.0 evaluation driver & 4-platform preset'
     expect(fourPlan.length).toBe(1940);
     expect(orderSensitive4.size).toBe(1803);
     expect(sortedById4.size).toBe(1418);
+  });
+
+  it('rejects mismatched request.windowTitle vs window.title under strict target validation', () => {
+    const overlapSpec = SCENARIO_CATALOG.find((s) => s.scenarioId === 'collision-element-overlap')!;
+    const pair = overlapSpec.buildPair('macos', 42);
+    const payload = JSON.parse(emitMacosCaptureProtocolJson(pair.fault)) as {
+      request: { windowTitle: string | null };
+      window: { title: string };
+    };
+    expect(payload.request.windowTitle).toBe(pair.fault.sceneId);
+    expect(payload.window.title).toBe(pair.fault.sceneId);
+
+    payload.request.windowTitle = `Eval ${pair.fault.scenarioId}`;
+    expect(() => parseMacOSCaptureResponse(JSON.stringify(payload))).toThrowError(
+      /does not match requested windowTitle/,
+    );
   });
 });

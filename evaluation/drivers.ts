@@ -679,7 +679,7 @@ export function emitMacosCaptureProtocolJson(
       pid,
       bundleId: 'dev.uic.evaluation-synthetic-macos',
       windowId,
-      windowTitle: `Eval ${scene.scenarioId}`,
+      windowTitle: scene.sceneId,
       geometryOnly: true,
       screenshotOutPath: null,
       maxDepth: 24,
