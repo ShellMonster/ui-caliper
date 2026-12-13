@@ -50,6 +50,10 @@ private final class SpyScreenshotProvider: ScreenshotProvider, @unchecked Sendab
     }
 }
 
+private func probeSemaphore(_ semaphore: DispatchSemaphore) -> Bool {
+    semaphore.wait(timeout: .now()) == .success
+}
+
 @Suite("Permissions and Graceful Degradation")
 struct PermissionAndDegradationTests {
     private func sampleFixture() -> (
@@ -673,5 +677,361 @@ struct PermissionAndDegradationTests {
         for staged in preProvider.stagedPaths + postProvider.stagedPaths {
             #expect(!fm.fileExists(atPath: staged))
         }
+    }
+
+    @Test("Caller task cancellation during screenshot never overwrites existing file and cleans staging temp")
+    func callerCancellationDuringScreenshotPreservesOriginalAndCleansTemp() async throws {
+        final class CancellableBlockingShot: ScreenshotProvider, @unchecked Sendable {
+            let started = DispatchSemaphore(value: 0)
+            let finished = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var _stagedPath: String?
+            private var _observedCancelled = false
+
+            var stagedPath: String? { lock.withLock { _stagedPath } }
+            var observedCancelled: Bool { lock.withLock { _observedCancelled } }
+
+            func captureWindow(
+                windowId: UInt32,
+                pid: Int32,
+                windowFrameGlobalPt: RectPt,
+                contentRectLocalPt: RectPt,
+                displayScaleFactor: Double,
+                outputPath: String?
+            ) async -> ScreenshotInfo {
+                lock.withLock { _stagedPath = outputPath }
+                started.signal()
+                usleep(300_000)
+                if let outputPath {
+                    try? Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A]).write(to: URL(fileURLWithPath: outputPath))
+                }
+                let cancelled = Task.isCancelled
+                lock.withLock { _observedCancelled = cancelled }
+                finished.signal()
+                return ScreenshotInfo(status: .captured, format: "png", filePath: outputPath)
+            }
+        }
+
+        let f = sampleFixture()
+        let fm = FileManager.default
+        let existingURL = fm.temporaryDirectory.appendingPathComponent("ui-caliper-cancel-existing-\(UUID().uuidString).png")
+        let originalData = Data("DO_NOT_OVERWRITE".utf8)
+        try originalData.write(to: existingURL)
+        defer { try? fm.removeItem(at: existingURL) }
+
+        let provider = CancellableBlockingShot()
+        let engine = CaptureEngine(
+            permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+            processResolver: MockProcessResolver(process: f.process),
+            windowListProvider: MockWindowListProvider(windows: f.cgWindows),
+            displayProvider: MockDisplayProvider(displays: f.displays),
+            axWindowProvider: MockAXWindowProvider(pairs: f.axPairs),
+            screenshotProvider: provider
+        )
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        let task = Task {
+            await engine.capture(CaptureRequest(
+                pid: 8888,
+                windowId: 9001,
+                screenshotOutPath: existingURL.path,
+                timeoutMs: 1500
+            ))
+        }
+
+        while !probeSemaphore(provider.started) {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        task.cancel()
+
+        let res = await task.value
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+
+        #expect(res.status == .error)
+        #expect(res.error?.code == .cancelled)
+        #expect(res.error?.details?["stage"] == "screenshot")
+        #expect(res.screenshot.status == .notAttempted)
+        #expect(res.screenshot.filePath == nil)
+        #expect(elapsedMs < 200.0, "Caller cancellation should return promptly (actual: \(elapsedMs)ms)")
+
+        // Wait for blocked detached provider to finish and verify no overwrite and no leftover temp file.
+        try await Task.sleep(nanoseconds: 400_000_000)
+        #expect(probeSemaphore(provider.finished))
+        #expect(provider.observedCancelled == true)
+        #expect(try Data(contentsOf: existingURL) == originalData)
+        if let staged = provider.stagedPath {
+            #expect(staged != existingURL.path)
+            #expect(!fm.fileExists(atPath: staged))
+        }
+    }
+
+    @Test("Caller task cancellation during blocking CG lookup and AX traversal aborts promptly")
+    func callerCancellationDuringBlockingStagesAbortsPromptly() async throws {
+        final class BlockingCGProvider: WindowListProvider, @unchecked Sendable {
+            let started = DispatchSemaphore(value: 0)
+            func listOnScreenWindows() -> [CGWindowCandidate] { [] }
+            func listOnScreenWindows(matchingPid pid: Int32?, windowId: UInt32?) -> [CGWindowCandidate] {
+                started.signal()
+                usleep(400_000)
+                return []
+            }
+        }
+
+        let f = sampleFixture()
+        let cgProvider = BlockingCGProvider()
+        let spyShot = SpyScreenshotProvider(result: ScreenshotInfo(status: .captured))
+        let engine = CaptureEngine(
+            permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+            processResolver: MockProcessResolver(process: f.process),
+            windowListProvider: cgProvider,
+            displayProvider: MockDisplayProvider(displays: f.displays),
+            axWindowProvider: MockAXWindowProvider(pairs: f.axPairs),
+            screenshotProvider: spyShot
+        )
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        let task = Task {
+            await engine.capture(CaptureRequest(pid: 8888, windowId: 9001, timeoutMs: 2000))
+        }
+        while !probeSemaphore(cgProvider.started) {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        task.cancel()
+
+        let res = await task.value
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+
+        #expect(res.status == .error)
+        #expect(res.error?.code == .cancelled)
+        #expect(res.error?.details?["stage"] == "window_lookup")
+        #expect(res.screenshot.status == .notAttempted)
+        #expect(spyShot.callCount == 0)
+        #expect(elapsedMs < 250.0, "Caller cancellation during CG lookup should return promptly (actual: \(elapsedMs)ms)")
+    }
+
+    @Test("Deadline expiry during post-capture preparation and cross-device copy never publishes or overwrites")
+    func deadlineExpiryDuringPostCapturePreparationNeverPublishesOrOverwrites() async throws {
+        final class FastStagingShot: ScreenshotProvider, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _stagedPath: String?
+            var stagedPath: String? { lock.withLock { _stagedPath } }
+
+            func captureWindow(
+                windowId: UInt32,
+                pid: Int32,
+                windowFrameGlobalPt: RectPt,
+                contentRectLocalPt: RectPt,
+                displayScaleFactor: Double,
+                outputPath: String?
+            ) async -> ScreenshotInfo {
+                lock.withLock { _stagedPath = outputPath }
+                if let outputPath {
+                    try? Data([0x89, 0x50, 0x4E, 0x47]).write(to: URL(fileURLWithPath: outputPath))
+                }
+                return ScreenshotInfo(status: .captured, format: "png", filePath: outputPath)
+            }
+        }
+
+        let f = sampleFixture()
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("ui-caliper-prep-timeout-\(UUID().uuidString)")
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        let existingURL = workDir.appendingPathComponent("existing.png")
+        let sentinel = Data("ORIGINAL_FILE".utf8)
+        try sentinel.write(to: existingURL)
+        let missingURL = workDir.appendingPathComponent("nested/a/b/new.png")
+
+        for (targetURL, preExists) in [(existingURL, true), (missingURL, false)] {
+            let shot = FastStagingShot()
+            let hookFinished = DispatchSemaphore(value: 0)
+            let engine = CaptureEngine(
+                permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+                processResolver: MockProcessResolver(process: f.process),
+                windowListProvider: MockWindowListProvider(windows: f.cgWindows),
+                displayProvider: MockDisplayProvider(displays: f.displays),
+                axWindowProvider: MockAXWindowProvider(pairs: f.axPairs),
+                screenshotProvider: shot,
+                forceCrossDeviceCopy: true,
+                commitPrepareHook: {
+                    usleep(250_000)
+                    hookFinished.signal()
+                }
+            )
+
+            let start = DispatchTime.now().uptimeNanoseconds
+            let res = await engine.capture(CaptureRequest(
+                pid: 8888,
+                windowId: 9001,
+                screenshotOutPath: targetURL.path,
+                timeoutMs: 100
+            ))
+            let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+
+            #expect(res.status == .error)
+            #expect(res.error?.code == .timeout)
+            #expect(res.error?.details?["stage"] == "screenshot")
+            #expect(res.screenshot.status == .notAttempted)
+            #expect(res.screenshot.filePath == nil)
+            #expect(elapsedMs < 220.0, "Post-capture preparation timeout should abort promptly (actual: \(elapsedMs)ms)")
+
+            try await Task.sleep(nanoseconds: 350_000_000)
+            #expect(probeSemaphore(hookFinished))
+
+            if preExists {
+                #expect(try Data(contentsOf: targetURL) == sentinel)
+            } else {
+                #expect(!fm.fileExists(atPath: targetURL.path))
+            }
+            if let staged = shot.stagedPath {
+                #expect(!fm.fileExists(atPath: staged))
+            }
+            let parentEntries = (try? fm.contentsOfDirectory(atPath: targetURL.deletingLastPathComponent().path)) ?? []
+            #expect(!parentEntries.contains { $0.hasPrefix(".ui-caliper-commit-") })
+        }
+    }
+
+    @Test("Caller cancellation during cross-device preparation preserves original file and cleans all temp files")
+    func callerCancellationDuringCrossDevicePreparationPreservesOriginal() async throws {
+        final class FastStagingShot: ScreenshotProvider, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _stagedPath: String?
+            var stagedPath: String? { lock.withLock { _stagedPath } }
+
+            func captureWindow(
+                windowId: UInt32,
+                pid: Int32,
+                windowFrameGlobalPt: RectPt,
+                contentRectLocalPt: RectPt,
+                displayScaleFactor: Double,
+                outputPath: String?
+            ) async -> ScreenshotInfo {
+                lock.withLock { _stagedPath = outputPath }
+                if let outputPath {
+                    try? Data([0x89, 0x50, 0x4E, 0x47]).write(to: URL(fileURLWithPath: outputPath))
+                }
+                return ScreenshotInfo(status: .captured, format: "png", filePath: outputPath)
+            }
+        }
+
+        let f = sampleFixture()
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("ui-caliper-prep-cancel-\(UUID().uuidString)")
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        let existingURL = workDir.appendingPathComponent("existing.png")
+        let sentinel = Data("KEEP_INTACT".utf8)
+        try sentinel.write(to: existingURL)
+
+        let shot = FastStagingShot()
+        let prepStarted = DispatchSemaphore(value: 0)
+        let prepFinished = DispatchSemaphore(value: 0)
+        let engine = CaptureEngine(
+            permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+            processResolver: MockProcessResolver(process: f.process),
+            windowListProvider: MockWindowListProvider(windows: f.cgWindows),
+            displayProvider: MockDisplayProvider(displays: f.displays),
+            axWindowProvider: MockAXWindowProvider(pairs: f.axPairs),
+            screenshotProvider: shot,
+            forceCrossDeviceCopy: true,
+            commitPrepareHook: {
+                prepStarted.signal()
+                usleep(250_000)
+                prepFinished.signal()
+            }
+        )
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        let task = Task {
+            await engine.capture(CaptureRequest(
+                pid: 8888,
+                windowId: 9001,
+                screenshotOutPath: existingURL.path,
+                timeoutMs: 1500
+            ))
+        }
+        while !probeSemaphore(prepStarted) {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        task.cancel()
+
+        let res = await task.value
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+
+        #expect(res.status == .error)
+        #expect(res.error?.code == .cancelled)
+        #expect(res.screenshot.status == .notAttempted)
+        #expect(elapsedMs < 200.0)
+
+        try await Task.sleep(nanoseconds: 350_000_000)
+        #expect(probeSemaphore(prepFinished))
+        #expect(try Data(contentsOf: existingURL) == sentinel)
+        if let staged = shot.stagedPath {
+            #expect(!fm.fileExists(atPath: staged))
+        }
+        let parentEntries = try fm.contentsOfDirectory(atPath: workDir.path)
+        #expect(!parentEntries.contains { $0.hasPrefix(".ui-caliper-commit-") })
+    }
+
+    @Test("Cross-device copy path commits atomically on success and cleans all temporary files")
+    func crossDeviceCopyCommitsAtomicallyAndCleansTempFiles() async throws {
+        final class FastStagingShot: ScreenshotProvider, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _stagedPath: String?
+            var stagedPath: String? { lock.withLock { _stagedPath } }
+
+            func captureWindow(
+                windowId: UInt32,
+                pid: Int32,
+                windowFrameGlobalPt: RectPt,
+                contentRectLocalPt: RectPt,
+                displayScaleFactor: Double,
+                outputPath: String?
+            ) async -> ScreenshotInfo {
+                lock.withLock { _stagedPath = outputPath }
+                if let outputPath {
+                    try? Data([0x89, 0x50, 0x4E, 0x47, 0x42]).write(to: URL(fileURLWithPath: outputPath))
+                }
+                return ScreenshotInfo(status: .captured, format: "png", filePath: outputPath)
+            }
+        }
+
+        let f = sampleFixture()
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("ui-caliper-xdev-ok-\(UUID().uuidString)")
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        let targetURL = workDir.appendingPathComponent("sub/final.png")
+        let shot = FastStagingShot()
+        let engine = CaptureEngine(
+            permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+            processResolver: MockProcessResolver(process: f.process),
+            windowListProvider: MockWindowListProvider(windows: f.cgWindows),
+            displayProvider: MockDisplayProvider(displays: f.displays),
+            axWindowProvider: MockAXWindowProvider(pairs: f.axPairs),
+            screenshotProvider: shot,
+            forceCrossDeviceCopy: true
+        )
+
+        let res = await engine.capture(CaptureRequest(
+            pid: 8888,
+            windowId: 9001,
+            screenshotOutPath: targetURL.path,
+            timeoutMs: 2000
+        ))
+
+        #expect(res.status == .ok)
+        #expect(res.error == nil)
+        #expect(res.screenshot.status == .captured)
+        #expect(res.screenshot.filePath == targetURL.path)
+        #expect(try Data(contentsOf: targetURL) == Data([0x89, 0x50, 0x4E, 0x47, 0x42]))
+        if let staged = shot.stagedPath {
+            #expect(!fm.fileExists(atPath: staged))
+        }
+        let parentEntries = try fm.contentsOfDirectory(atPath: targetURL.deletingLastPathComponent().path)
+        #expect(parentEntries == ["final.png"])
     }
 }

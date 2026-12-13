@@ -60,7 +60,7 @@ private func exitCode(for response: CaptureResponse) -> Int32 {
         return 3
     case .appNotFound, .windowNotFound, .windowAmbiguous, .pidWindowMismatch:
         return 4
-    case .axTraversalFailed, .timeout, .internalError:
+    case .axTraversalFailed, .timeout, .cancelled, .internalError:
         return 5
     }
 }

@@ -105,6 +105,7 @@ public enum CaptureErrorCode: String, Codable, Equatable, Sendable {
     case pidWindowMismatch = "pid_window_mismatch"
     case axTraversalFailed = "ax_traversal_failed"
     case timeout
+    case cancelled
     case internalError = "internal_error"
 }
 
