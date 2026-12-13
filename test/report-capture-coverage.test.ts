@@ -648,8 +648,8 @@ describe('report capture evidence, coverage, and macOS/pt mapping', () => {
         analysis: legacyNoCov,
       };
 
-      // Single not-run view preserves raw core coverage, but summary never marks unexecuted as skipped.
-      expect(noShotWithOcc.analysis.coverage?.optical.skippedOccluded).toBe(1);
+      // Single not-run view preserves raw core coverage (0 since optical never ran), and summary keeps skippedOccluded null.
+      expect(noShotWithOcc.analysis.coverage?.optical.skippedOccluded).toBe(0);
       const singleNotRun = summarizeViewCoverage(noShotWithOcc, lang);
       expect(singleNotRun.optical).toMatchObject({
         state: 'not-run',
@@ -738,7 +738,7 @@ describe('report capture evidence, coverage, and macOS/pt mapping', () => {
           opticalSkippedTruncated: 1,
           inferredSafeAreaViews: 1,
         });
-        expect(saved[0].analysis.coverage?.optical.skippedOccluded).toBe(1);
+        expect(saved[0].analysis.coverage?.optical.skippedOccluded).toBe(0);
         expect(saved[0].coverageSummary.optical.skippedOccluded).toBeNull();
         expect(saved[1].coverageSummary.platformLabel).toBe('macOS');
         expect(saved[1].coverageSummary.unit).toBe('pt');
@@ -751,6 +751,149 @@ describe('report capture evidence, coverage, and macOS/pt mapping', () => {
         expect(html).toContain('minmax(min(100%, 240px), 1fr)');
         expect(html).toContain('--warn: #92400e');
         expect(html).toContain('--warn: #fbbf24');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(['zh', 'en'] as const)(
+    'ignores historical unexecuted optical skippedOccluded=1 inputs in view and report summaries in %s',
+    async (lang: ReportLang) => {
+      const viewport = { id: 'v-hist', label: 'Historical', width: 500, height: 844 };
+      const p1 = makeButton('p1', 30, 100, 120, 32, { subKind: 'pill', isPillCandidate: true, text: 'Cancel' });
+      const card: VisualAtom = {
+        id: 'c1',
+        kind: 'card',
+        subKind: 'card',
+        tag: 'section',
+        label: 'Card',
+        selector: '#c1',
+        regionId: 'main',
+        ancestorAtomIds: [],
+        rect: makeRect(24, 40, 240, 120),
+      };
+      const image = makePillImage(500, 844, [p1.rect]);
+
+      const baseNoShot = analyzeAtomsAndOptical({
+        atoms: [p1],
+        viewport,
+        platform: 'web',
+        lang,
+        opticalOcclusions: [p1.rect],
+      });
+      const historicalNotRunWithSkipped: PageScanResult = {
+        url: 'demo://historical-not-run-occ',
+        title: 'Historical Not-Run With SkippedOccluded',
+        platform: 'web',
+        unit: 'px',
+        viewport,
+        scannedAt: '2026-12-14T00:00:00Z',
+        analysis: {
+          ...baseNoShot,
+          coverage: {
+            ...baseNoShot.coverage!,
+            optical: {
+              ...baseNoShot.coverage!.optical,
+              executed: false,
+              disabledReason: 'no-screenshot',
+              eligible: 1,
+              evaluable: 0,
+              evaluated: 0,
+              skippedOccluded: 1,
+              skippedTruncated: 0,
+              insufficientEvidence: 0,
+              occludedAtoms: [
+                {
+                  atomId: p1.id,
+                  label: p1.label,
+                  reason: 'occluded-full',
+                  occludedRatio: 1,
+                },
+              ],
+            },
+          },
+        },
+      };
+      const executedZeroEligible: PageScanResult = {
+        url: 'demo://executed-zero-eligible',
+        title: 'Executed Zero Eligible',
+        platform: 'web',
+        unit: 'px',
+        viewport,
+        scannedAt: '2026-12-14T00:00:00Z',
+        analysis: analyzeAtomsAndOptical({
+          atoms: [card],
+          viewport,
+          platform: 'web',
+          lang,
+          decodedScreenshot: image,
+        }),
+      };
+
+      expect(historicalNotRunWithSkipped.analysis.coverage?.optical.skippedOccluded).toBe(1);
+
+      const singleSummary = summarizeViewCoverage(historicalNotRunWithSkipped, lang);
+      expect(singleSummary.optical).toMatchObject({
+        state: 'not-run',
+        executed: false,
+        disabledReason: 'no-screenshot',
+        eligible: 1,
+        evaluable: null,
+        evaluated: null,
+        skippedOccluded: null,
+        skippedTruncated: null,
+        insufficientEvidence: null,
+        occludedAtoms: [],
+      });
+
+      const historicalOnly = summarizeReportCoverage([historicalNotRunWithSkipped], lang);
+      expect(historicalOnly).toMatchObject({
+        opticalExecutedViews: 0,
+        opticalNotRunViews: 1,
+        opticalUnknownViews: 0,
+        opticalEvaluated: null,
+        opticalEvaluable: null,
+        opticalSkippedOccluded: null,
+        opticalSkippedTruncated: null,
+      });
+      expect(historicalOnly.summaryLine).not.toContain('occluded');
+      expect(historicalOnly.summaryLine).not.toContain('遮挡');
+
+      const mixedWithExecutedZero = summarizeReportCoverage(
+        [historicalNotRunWithSkipped, executedZeroEligible],
+        lang,
+      );
+      expect(mixedWithExecutedZero).toMatchObject({
+        opticalExecutedViews: 1,
+        opticalNotRunViews: 1,
+        opticalUnknownViews: 0,
+        opticalEvaluated: 0,
+        opticalEvaluable: 0,
+        opticalSkippedOccluded: 0,
+        opticalSkippedTruncated: 0,
+      });
+      expect(mixedWithExecutedZero.summaryLine).not.toContain('occluded');
+      expect(mixedWithExecutedZero.summaryLine).not.toContain('遮挡跳过');
+
+      const dir = await mkdtemp(join(tmpdir(), `caliper-hist-opt-${lang}-`));
+      try {
+        const files = await writeScanReportFiles(
+          [historicalNotRunWithSkipped, executedZeroEligible],
+          dir,
+          { lang },
+        );
+        expect(files.errors).toEqual([]);
+        const saved: Array<{
+          analysis: PageScanResult['analysis'];
+          coverageSummary: ViewCoverageSummary;
+        }> = JSON.parse(await readFile(files.reportJsonPath!, 'utf8'));
+        const html = await readFile(files.reportHtmlPath!, 'utf8');
+
+        expect(saved[0].analysis.coverage?.optical.skippedOccluded).toBe(1);
+        expect(saved[0].coverageSummary.optical.skippedOccluded).toBeNull();
+        expect(saved[0].coverageSummary.optical.occludedAtoms).toEqual([]);
+        expect(html).toContain(mixedWithExecutedZero.summaryLine);
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
