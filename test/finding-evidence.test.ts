@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { describeFinding, summarizeFinding } from '../src/report/finding-evidence.js';
 import * as web from '../src/adapters/web/browser.js';
 import {
   analyzeAtomsAndOptical, buildHtmlReport, createPixelImage, handleMcpJsonRpc,
@@ -38,6 +39,23 @@ function fixture(lang: ReportLang): PageScanResult {
     url: 'about:blank', title: 'Example', scannedAt: '2026-12-13T00:00:00Z', viewport, analysis,
     screenshotPath: 'viewport.png',
   };
+}
+
+function pixelView(lang: ReportLang): PageScanResult {
+  const image = createPixelImage(400, 300, [255, 255, 255, 255]);
+  const fill = (x: number, y: number, width: number, height: number, color: number[]) => {
+    for (let row = y; row < y + height; row++) {
+      for (let col = x; col < x + width; col++) image.data.set(color, (row * 400 + col) * 4);
+    }
+  };
+  fill(0, 0, 400, 16, [15, 23, 42]);
+  fill(30, 40, 120, 32, [241, 245, 249]);
+  fill(54, 51, 72, 10, [190, 198, 208]);
+  const analysis = analyzeAtomsAndOptical({
+    viewport, lang, decodedScreenshot: image,
+    atoms: [{ ...button('draft', 40), isPillCandidate: true, subKind: 'pill', text: 'Draft' }],
+  });
+  return { ...fixture(lang), analysis, screenshotPath: undefined };
 }
 
 describe('finding evidence at the report boundary', () => {
@@ -102,44 +120,86 @@ describe('finding evidence at the report boundary', () => {
   });
 
   it.each(['zh', 'en'] as const)('uses real pixel measurements even without saved artifacts in %s', lang => {
-    const image = createPixelImage(400, 300, [255, 255, 255, 255]);
-    const fill = (x: number, y: number, width: number, height: number, color: number[]) => {
-      for (let row = y; row < y + height; row++) {
-        for (let col = x; col < x + width; col++) image.data.set(color, (row * 400 + col) * 4);
-      }
-    };
-    fill(0, 0, 400, 16, [15, 23, 42]);
-    fill(30, 40, 120, 32, [241, 245, 249]);
-    fill(54, 51, 72, 10, [190, 198, 208]);
-    const analysis = analyzeAtomsAndOptical({
-      viewport, lang, decodedScreenshot: image,
-      atoms: [{ ...button('draft', 40), isPillCandidate: true, subKind: 'pill', text: 'Draft' }],
-    });
-    const view = { ...fixture(lang), analysis, screenshotPath: undefined };
-    const contrast = analysis.findings.find(f => f.rule === 'low-contrast-text')!;
-    expect(contrast?.opticalMetrics?.contrastRatio).toBeGreaterThan(1);
+    const view = pixelView(lang);
+    const contrast = view.analysis.findings.find(f => f.rule === 'low-contrast-text')!;
+    expect(contrast.opticalMetrics?.contrastRatio).toBe(1.57);
+    expect(contrast.deltaPx).toBe(-2.93);
     expect(toReportFinding(contrast, view)).toMatchObject({
       evidence: { measurement: 'pixels', limitations: ['no-saved-screenshot'] }, reviewStatus: 'unreviewed',
     });
     const html = buildHtmlReport([view], { lang });
     expect(html).toContain(lang === 'zh' ? '像素实测' : 'Pixels measured');
-    expect(html).toContain(`>${contrast.deltaPx}:1</td>`);
+    expect(html).toContain(`>${contrast.deltaPx}</td>`);
+    expect(html).not.toContain(`>${contrast.deltaPx}:1</td>`);
     expect(html).not.toContain(`>${contrast.deltaPx}px</td>`);
   });
 
-  it('keeps unknown focus deltas out of web MCP summaries', async () => {
-    const scan = vi.spyOn(web, 'scanUrls').mockResolvedValue({ results: [fixture('en')] });
+  it.each(['zh', 'en'] as const)('preserves deltas in %s reports and summaries without optional details', async lang => {
+    const { analysis, ...page } = pixelView(lang);
+    const findings = analysis.findings.map(({ opticalMetrics, ...finding }) => finding);
+    const view: PageScanResult = { ...page, analysis: { ...analysis, findings } };
+    const dir = await mkdtemp(join(tmpdir(), 'caliper-sparse-'));
+    const scan = vi.spyOn(web, 'scanUrls').mockResolvedValue({ results: [view, fixture(lang)] });
     try {
+      const rawPath = join(dir, 'raw.json');
+      await writeFile(rawPath, JSON.stringify(view));
+      const input: PageScanResult = JSON.parse(await readFile(rawPath, 'utf8'));
+      const files = await writeScanReportFiles([input], dir, { lang });
+      expect(files.errors).toEqual([]);
+      expect(input).toEqual(view);
+      const [saved] = JSON.parse(await readFile(files.reportJsonPath!, 'utf8'));
+      const html = await readFile(files.reportHtmlPath!, 'utf8');
+      const contrast = findings.find(f => f.rule === 'low-contrast-text')!;
+      const expected = {
+        deltaPx: -2.93, message: contrast.message, reviewStatus: 'unreviewed',
+        evidence: { measurement: 'none', limitations: ['no-saved-screenshot'] },
+      };
+      expect(saved.analysis.findings).toMatchObject([{ ...contrast, ...expected }]);
+      expect(saved.analysis.findings[0]).not.toHaveProperty('opticalMetrics');
+      expect(html).toContain('<td class="mono">-2.93</td>');
+      expect(html).toContain('1.57:1');
+      expect(html).toContain(lang === 'zh' ? '缺少实测明细' : 'Measurement details unavailable');
+      expect(summarizeFinding(contrast, input)).toMatchObject(expected);
       const reply = await handleMcpJsonRpc({
         jsonrpc: '2.0', method: 'tools/call', id: 1,
-        params: { name: 'layout_probe_scan', arguments: { urls: ['https://example.org'], lang: 'en' } },
+        params: { name: 'layout_probe_scan', arguments: { urls: ['https://example.org'], lang } },
       });
       const data = JSON.parse((reply?.result as { content: { text: string }[] }).content[0].text);
-      expect(data.views[0].findings.find((f: { subjectSelector: string }) => f.subjectSelector === '#unknown')).toMatchObject({
+      expect(data.views[0].findings).toMatchObject([expected]);
+      expect(data.views[1].findings.find((f: { subjectSelector: string }) => f.subjectSelector === '#unknown')).toMatchObject({
         deltaPx: null, reviewStatus: 'unreviewed', evidence: { measurement: 'none' },
       });
     } finally {
       scan.mockRestore();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['zh', 'en'] as const)('keeps real zeros distinct from placeholders in %s', lang => {
+    const view = fixture(lang);
+    const focus = view.analysis.findings.find(f => f.subject.id === 'flush')!;
+    const { spacingMetrics, ...sparse } = focus;
+    expect(toReportFinding(sparse, view).deltaPx).toBe(-3);
+    const measured = { ...focus, spacingMetrics: { ...spacingMetrics!, measuredPx: 3 }, deltaPx: 0 };
+    const optical = { ...sparse, rule: 'content-clipped-or-overflow', axis: 'optical', deltaPx: 0 } as const;
+    const image = { ...optical, rule: 'image-aspect-distortion' } as const;
+    const broken = { ...image, spacingMetrics: { kind: 'media', measuredPx: 0, expectedPx: 1 } } as const;
+    const surface = { ...optical, rule: 'surface-boundary-invisible' } as const;
+    for (const [finding, label] of [
+      [measured, '0px'], [optical, '0px'], [surface, '0 (ΔL × 100)'], [image, '0%'], [broken, '—'],
+    ] as const) {
+      expect(summarizeFinding(finding, view).deltaPx).toBe(0);
+      const html = buildHtmlReport([{ ...view, analysis: { ...view.analysis, findings: [finding] } }], { lang });
+      expect(html).toContain(`<td class="mono">${label}</td>`);
+    }
+  });
+
+  it('uses singular and plural line counts for wrap deltas', () => {
+    const view = fixture('en');
+    for (const [deltaPx, label] of [[1, '+1 line'], [2, '+2 lines']] as const) {
+      const wrap = toReportFinding({ ...view.analysis.findings[0], rule: 'control-unexpected-wrap', deltaPx }, view);
+      expect(describeFinding(wrap, 'en', 'px').delta).toBe(label);
+      expect(describeFinding(wrap, 'zh', 'px').delta).toBe(`+${deltaPx} 行`);
     }
   });
 

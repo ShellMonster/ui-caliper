@@ -12,7 +12,7 @@ const outcomes = {
 const measurements = {
   geometry: { zh: '几何实测', en: 'Geometry measured' },
   pixels: { zh: '像素实测', en: 'Pixels measured' },
-  none: { zh: '缺少实测值', en: 'No measurement' },
+  none: { zh: '缺少实测明细', en: 'Measurement details unavailable' },
 };
 
 const limitations = {
@@ -60,11 +60,14 @@ export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportF
   // but is stored as a spacing annotation, without text ink metrics.
   const pixels = !!f.opticalMetrics ||
     (rule === 'surface-boundary-invisible' && Number.isFinite(spacingMetrics?.measuredPx));
-  const missing = unknownClearance || (!pixels && f.axis === 'optical' && rule !== 'image-aspect-distortion');
+  const missingDetails = unknownClearance || (!pixels && f.axis === 'optical' && rule !== 'image-aspect-distortion');
+  // Only the analyzer's focus-clip sentinel denotes an unknown delta. SDK
+  // callers can omit measurement details while retaining a valid delta.
+  const focusPlaceholder = unknownClearance && spacingMetrics?.kind === 'focus-clip' && f.deltaPx === 0;
   return {
     ...f,
-    deltaPx: missing ? null : f.deltaPx,
-    evidence: { measurement: missing ? 'none' : pixels ? 'pixels' : 'geometry', limitations: gaps },
+    deltaPx: focusPlaceholder ? null : f.deltaPx,
+    evidence: { measurement: missingDetails ? 'none' : pixels ? 'pixels' : 'geometry', limitations: gaps },
     reviewStatus: review ? 'reviewed' : 'unreviewed',
   };
 }
@@ -91,11 +94,14 @@ export function describeFinding(f: ReportFinding, lang: ReportLang, unit: CoordU
     : lang === 'en' ? 'Needs human review' : '待人工复核';
   // Some historical deltaPx values are ratios or counts, not lengths.
   let suffix: string = unit;
-  if (f.rule === 'low-contrast-text') suffix = ':1';
-  if (f.rule === 'control-unexpected-wrap') suffix = lang === 'en' ? ' lines' : ' 行';
+  if (f.rule === 'low-contrast-text') suffix = '';
+  if (f.rule === 'surface-boundary-invisible') suffix = ' (ΔL × 100)';
+  if (f.rule === 'control-unexpected-wrap') {
+    suffix = lang === 'zh' ? ' 行' : deltaPx === 1 || deltaPx === -1 ? ' line' : ' lines';
+  }
   if (f.rule === 'image-aspect-distortion') suffix = '%';
-  const delta = deltaPx === null || f.rule === 'surface-boundary-invisible' ||
-    (f.rule === 'image-aspect-distortion' && deltaPx === 0)
+  const delta = deltaPx === null ||
+    (f.rule === 'image-aspect-distortion' && deltaPx === 0 && f.spacingMetrics?.measuredPx === 0)
     ? '—'
     : `${deltaPx > 0 ? '+' : ''}${deltaPx}${suffix}`;
   return { basis, assessment, delta };
