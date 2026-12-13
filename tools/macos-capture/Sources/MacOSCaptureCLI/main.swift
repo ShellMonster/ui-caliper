@@ -60,12 +60,12 @@ private func exitCode(for response: CaptureResponse) -> Int32 {
         return 3
     case .appNotFound, .windowNotFound, .windowAmbiguous, .pidWindowMismatch:
         return 4
-    case .axTraversalFailed, .timeout, .internalError:
+    case .axTraversalFailed, .timeout, .cancelled, .internalError:
         return 5
     }
 }
 
-private func parseCaptureArgs(_ args: [String]) -> (request: CaptureRequest?, pretty: Bool, error: CaptureError?) {
+private func parseCaptureArgs(_ args: [String]) -> (request: CaptureRequest, pretty: Bool, error: CaptureError?) {
     var pid: Int32?
     var bundleId: String?
     var windowId: UInt32?
@@ -77,6 +77,21 @@ private func parseCaptureArgs(_ args: [String]) -> (request: CaptureRequest?, pr
     var timeoutMs = MacOSCaptureProtocol.defaultTimeoutMs
     var redactInputValues = true
     var pretty = true
+
+    func currentRequest() -> CaptureRequest {
+        CaptureRequest(
+            pid: pid,
+            bundleId: bundleId,
+            windowId: windowId,
+            windowTitle: windowTitle,
+            geometryOnly: geometryOnly,
+            screenshotOutPath: screenshotOut,
+            maxDepth: maxDepth,
+            maxNodes: maxNodes,
+            timeoutMs: timeoutMs,
+            redactInputValues: redactInputValues
+        )
+    }
 
     var idx = 0
     while idx < args.count {
@@ -95,63 +110,63 @@ private func parseCaptureArgs(_ args: [String]) -> (request: CaptureRequest?, pr
         switch arg {
         case "--pid":
             switch nextValue(arg) {
-            case .failure(let e): return (nil, pretty, e)
+            case .failure(let e): return (currentRequest(), pretty, e)
             case .success(let v):
                 guard let parsed = Int32(v) else {
-                    return (nil, pretty, CaptureError(code: .invalidArguments, message: "Invalid integer for --pid: \(v)"))
+                    return (currentRequest(), pretty, CaptureError(code: .invalidArguments, message: "Invalid integer for --pid: \(v)"))
                 }
                 pid = parsed
             }
         case "--bundle-id":
             switch nextValue(arg) {
-            case .failure(let e): return (nil, pretty, e)
+            case .failure(let e): return (currentRequest(), pretty, e)
             case .success(let v): bundleId = v
             }
         case "--window-id":
             switch nextValue(arg) {
-            case .failure(let e): return (nil, pretty, e)
+            case .failure(let e): return (currentRequest(), pretty, e)
             case .success(let v):
                 guard let parsed = UInt32(v) else {
-                    return (nil, pretty, CaptureError(code: .invalidArguments, message: "Invalid unsigned integer for --window-id: \(v)"))
+                    return (currentRequest(), pretty, CaptureError(code: .invalidArguments, message: "Invalid unsigned integer for --window-id: \(v)"))
                 }
                 windowId = parsed
             }
         case "--window-title":
             switch nextValue(arg) {
-            case .failure(let e): return (nil, pretty, e)
+            case .failure(let e): return (currentRequest(), pretty, e)
             case .success(let v): windowTitle = v
             }
         case "--geometry-only":
             geometryOnly = true
         case "--screenshot-out":
             switch nextValue(arg) {
-            case .failure(let e): return (nil, pretty, e)
+            case .failure(let e): return (currentRequest(), pretty, e)
             case .success(let v): screenshotOut = v
             }
         case "--max-depth":
             switch nextValue(arg) {
-            case .failure(let e): return (nil, pretty, e)
+            case .failure(let e): return (currentRequest(), pretty, e)
             case .success(let v):
                 guard let parsed = Int(v) else {
-                    return (nil, pretty, CaptureError(code: .invalidArguments, message: "Invalid integer for --max-depth: \(v)"))
+                    return (currentRequest(), pretty, CaptureError(code: .invalidArguments, message: "Invalid integer for --max-depth: \(v)"))
                 }
                 maxDepth = parsed
             }
         case "--max-nodes":
             switch nextValue(arg) {
-            case .failure(let e): return (nil, pretty, e)
+            case .failure(let e): return (currentRequest(), pretty, e)
             case .success(let v):
                 guard let parsed = Int(v) else {
-                    return (nil, pretty, CaptureError(code: .invalidArguments, message: "Invalid integer for --max-nodes: \(v)"))
+                    return (currentRequest(), pretty, CaptureError(code: .invalidArguments, message: "Invalid integer for --max-nodes: \(v)"))
                 }
                 maxNodes = parsed
             }
         case "--timeout-ms":
             switch nextValue(arg) {
-            case .failure(let e): return (nil, pretty, e)
+            case .failure(let e): return (currentRequest(), pretty, e)
             case .success(let v):
                 guard let parsed = Int(v) else {
-                    return (nil, pretty, CaptureError(code: .invalidArguments, message: "Invalid integer for --timeout-ms: \(v)"))
+                    return (currentRequest(), pretty, CaptureError(code: .invalidArguments, message: "Invalid integer for --timeout-ms: \(v)"))
                 }
                 timeoutMs = parsed
             }
@@ -162,7 +177,7 @@ private func parseCaptureArgs(_ args: [String]) -> (request: CaptureRequest?, pr
         case "--pretty":
             pretty = true
         default:
-            return (nil, pretty, CaptureError(
+            return (currentRequest(), pretty, CaptureError(
                 code: .invalidArguments,
                 message: "Unknown argument: \(arg)"
             ))
@@ -170,19 +185,7 @@ private func parseCaptureArgs(_ args: [String]) -> (request: CaptureRequest?, pr
         idx += 1
     }
 
-    let request = CaptureRequest(
-        pid: pid,
-        bundleId: bundleId,
-        windowId: windowId,
-        windowTitle: windowTitle,
-        geometryOnly: geometryOnly,
-        screenshotOutPath: screenshotOut,
-        maxDepth: maxDepth,
-        maxNodes: maxNodes,
-        timeoutMs: timeoutMs,
-        redactInputValues: redactInputValues
-    )
-    return (request, pretty, nil)
+    return (currentRequest(), pretty, nil)
 }
 
 @main
@@ -237,17 +240,14 @@ struct MacOSCaptureCLI {
                     status: .error,
                     capturedAt: formatter.string(from: Date()),
                     permissions: perms,
-                    request: CaptureRequest(),
+                    request: parsed.request,
                     screenshot: ScreenshotInfo(status: .notAttempted),
                     error: err
                 )
                 printJSON(response, pretty: parsed.pretty)
                 exit(exitCode(for: response))
             }
-            guard let request = parsed.request else {
-                exit(2)
-            }
-            let response = await engine.capture(request)
+            let response = await engine.capture(parsed.request)
             printJSON(response, pretty: parsed.pretty)
             exit(exitCode(for: response))
 

@@ -29,34 +29,49 @@ public struct SystemScreenshotProvider: ScreenshotProvider {
         displayScaleFactor: Double,
         outputPath: String?
     ) async -> ScreenshotInfo {
+        let logicalSize = SizePt(
+            width: windowFrameGlobalPt.width,
+            height: windowFrameGlobalPt.height
+        )
+        let expectedPhysical = GeometryMath.physicalSize(
+            logicalSizePt: logicalSize,
+            scaleFactor: displayScaleFactor
+        )
+
         guard CGPreflightScreenCaptureAccess() else {
             return ScreenshotInfo(
                 status: .permissionDenied,
+                logicalSizePt: logicalSize,
+                physicalSizePx: expectedPhysical,
+                contentRectLocalPt: contentRectLocalPt,
                 failureReason: "Screen Recording permission is not granted (CGPreflightScreenCaptureAccess returned false)."
             )
         }
 
         do {
+            try Task.checkCancellation()
+
             let shareable = try await SCShareableContent.excludingDesktopWindows(
                 true,
                 onScreenWindowsOnly: true
             )
+
+            try Task.checkCancellation()
 
             guard let scWindow = shareable.windows.first(where: { win in
                 win.windowID == windowId && win.owningApplication?.processID == pid
             }) else {
                 return ScreenshotInfo(
                     status: .captureFailed,
+                    logicalSizePt: logicalSize,
+                    physicalSizePx: expectedPhysical,
+                    contentRectLocalPt: contentRectLocalPt,
                     failureReason: "Window \(windowId) for PID \(pid) was not found in SCShareableContent."
                 )
             }
 
             let filter = SCContentFilter(desktopIndependentWindow: scWindow)
             let config = SCStreamConfiguration()
-            let expectedPhysical = GeometryMath.physicalSize(
-                logicalSizePt: SizePt(width: windowFrameGlobalPt.width, height: windowFrameGlobalPt.height),
-                scaleFactor: displayScaleFactor
-            )
             config.width = max(1, expectedPhysical.width)
             config.height = max(1, expectedPhysical.height)
             config.scalesToFit = false
@@ -68,17 +83,16 @@ public struct SystemScreenshotProvider: ScreenshotProvider {
                 configuration: config
             )
 
+            try Task.checkCancellation()
+
             let physicalSize = SizePx(width: cgImage.width, height: cgImage.height)
-            let logicalSize = SizePt(
-                width: windowFrameGlobalPt.width,
-                height: windowFrameGlobalPt.height
-            )
             let actualScale = logicalSize.width > 0
                 ? Double(physicalSize.width) / logicalSize.width
                 : displayScaleFactor
 
             var savedPath: String? = nil
             if let outputPath, !outputPath.isEmpty {
+                try Task.checkCancellation()
                 let fileURL = URL(fileURLWithPath: outputPath)
                 try writePNG(image: cgImage, to: fileURL)
                 savedPath = fileURL.path
@@ -97,6 +111,9 @@ public struct SystemScreenshotProvider: ScreenshotProvider {
         } catch {
             return ScreenshotInfo(
                 status: .captureFailed,
+                logicalSizePt: logicalSize,
+                physicalSizePx: expectedPhysical,
+                contentRectLocalPt: contentRectLocalPt,
                 failureReason: "ScreenCaptureKit capture failed: \(error.localizedDescription)"
             )
         }

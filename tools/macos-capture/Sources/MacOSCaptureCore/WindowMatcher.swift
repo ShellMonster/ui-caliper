@@ -306,14 +306,7 @@ public enum WindowMatcher {
         in axWindows: [AXWindowCandidate],
         requestedTitle: String?
     ) -> Result<AXWindowCandidate, CaptureError> {
-        let filtered: [AXWindowCandidate]
-        if let requestedTitle, !requestedTitle.isEmpty {
-            filtered = axWindows.filter { $0.title == requestedTitle }
-        } else {
-            filtered = axWindows
-        }
-
-        let withinTolerance = filtered.compactMap { ax -> (AXWindowCandidate, Double)? in
+        let withinTolerance = axWindows.compactMap { ax -> (AXWindowCandidate, Double)? in
             let dist = frameDistance(cgWindow.frameGlobalPt, ax.frameGlobalPt)
             return dist <= 8.0 ? (ax, dist) : nil
         }
@@ -326,12 +319,12 @@ public enum WindowMatcher {
             ))
         }
 
+        let matchedAX: AXWindowCandidate
         if let cgTitle = cgWindow.title, !cgTitle.isEmpty {
             let titleMatches = withinTolerance.filter { $0.0.title == cgTitle }
             if titleMatches.count == 1, let only = titleMatches.first {
-                return .success(only.0)
-            }
-            if titleMatches.count > 1 {
+                matchedAX = only.0
+            } else if titleMatches.count > 1 {
                 return .failure(CaptureError(
                     code: .windowAmbiguous,
                     message: "Multiple AX windows for PID \(cgWindow.pid) match CGWindow \(cgWindow.windowId) frame and title '\(cgTitle)'.",
@@ -341,24 +334,47 @@ public enum WindowMatcher {
                         "candidateCount": String(titleMatches.count),
                     ]
                 ))
+            } else if withinTolerance.count == 1, let only = withinTolerance.first {
+                matchedAX = only.0
+            } else {
+                return .failure(CaptureError(
+                    code: .windowAmbiguous,
+                    message: "Multiple AX windows for PID \(cgWindow.pid) share the frame of CGWindow \(cgWindow.windowId) and none uniquely matched CGWindow title '\(cgTitle)'.",
+                    details: [
+                        "windowId": String(cgWindow.windowId),
+                        "pid": String(cgWindow.pid),
+                        "candidateCount": String(withinTolerance.count),
+                    ]
+                ))
             }
+        } else if withinTolerance.count == 1, let only = withinTolerance.first {
+            matchedAX = only.0
+        } else {
+            // Multiple AX windows match this frame and CGWindow has no title to prove which AX window
+            // corresponds to this CGWindowID. Never pre-filter by requestedTitle or guess by order.
+            return .failure(CaptureError(
+                code: .windowAmbiguous,
+                message: "Multiple AX windows for PID \(cgWindow.pid) share the frame of CGWindow \(cgWindow.windowId) without a disambiguating CGWindow title; cannot uniquely confirm mapping.",
+                details: [
+                    "windowId": String(cgWindow.windowId),
+                    "pid": String(cgWindow.pid),
+                    "candidateCount": String(withinTolerance.count),
+                ]
+            ))
         }
 
-        if withinTolerance.count == 1, let only = withinTolerance.first {
-            return .success(only.0)
+        if let requestedTitle, !requestedTitle.isEmpty, matchedAX.title != requestedTitle {
+            return .failure(CaptureError(
+                code: .windowNotFound,
+                message: "Matched AXWindow '\(matchedAX.title)' for CGWindow \(cgWindow.windowId) does not match requested title '\(requestedTitle)'.",
+                details: [
+                    "windowId": String(cgWindow.windowId),
+                    "pid": String(cgWindow.pid),
+                ]
+            ))
         }
 
-        // Multiple AX windows match this frame and cannot be uniquely disambiguated by CGWindow title.
-        // Never guess by array order or isMain.
-        return .failure(CaptureError(
-            code: .windowAmbiguous,
-            message: "Multiple AX windows for PID \(cgWindow.pid) share the frame of CGWindow \(cgWindow.windowId) without a disambiguating CGWindow title. Pass --window-title alongside --window-id.",
-            details: [
-                "windowId": String(cgWindow.windowId),
-                "pid": String(cgWindow.pid),
-                "candidateCount": String(withinTolerance.count),
-            ]
-        ))
+        return .success(matchedAX)
     }
 
     private static func bestCGMatch(
