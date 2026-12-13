@@ -160,13 +160,18 @@ export function buildHtmlReport(
                         }</div>`
                       : '';
                     const sm = f.spacingMetrics;
-                    const spacingNote = sm
+                    const focusRisk = f.rule === 'focus-ring-clipped';
+                    const delta = focusRisk && sm?.measuredPx === undefined
+                      ? '—'
+                      : `${f.deltaPx > 0 ? `+${f.deltaPx}` : f.deltaPx}${fUnit}`;
+                    // The focus diagnosis already labels the clearance and recommendation.
+                    const spacingNote = sm && !focusRisk
                       ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${fUnit}` : ` 实测 ${sm.measuredPx}${fUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${fUnit}` : ` / 基准 ${sm.expectedPx}${fUnit}`) : ''}</div>`
                       : '';
                     return `<tr>
                       <td class="mono">${escapeHtml(f.id)}</td>
                       <td><span class="tag ${safeSeverityClass(f.severity)}">${escapeHtml(f.rule)}</span></td>
-                      <td class="mono">${f.deltaPx > 0 ? `+${f.deltaPx}` : f.deltaPx}${fUnit}</td>
+                      <td class="mono">${delta}</td>
                       <td>${f.crossRegion ? (en ? 'Yes' : '是') : (en ? 'No' : '否')}</td>
                       <td>
                         <div>${escapeHtml(f.message)}</div>

@@ -20,6 +20,7 @@ export interface DomRuleAnalysisResult {
 }
 
 const MAX_DOM_FINDINGS = 80;
+const RECOMMENDED_FOCUS_CLEARANCE = 3;
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -122,7 +123,7 @@ export function analyzeDomLayoutRules(
       });
     }
 
-    // 5. `focus-ring-clipped`: interactive control flush (<= 2px) against an overflow:hidden/clip ancestor
+    // Static geometry can establish clearance, but not where the focus indicator is painted.
     if (
       (atom.subKind === 'button' || atom.subKind === 'field') &&
       atom.clippedFocusEdge
@@ -130,35 +131,53 @@ export function analyzeDomLayoutRules(
       const edge = atom.clippedFocusEdge;
       const edgeZh =
         edge === 'top' ? '顶部' : edge === 'bottom' ? '底部' : edge === 'left' ? '左侧' : '右侧';
-      const anchor = atom.clippedFocusContainerRect
+      const container = atom.clippedFocusContainerRect;
+      let clearance: number | undefined;
+      if (container && Number.isFinite(container[edge]) && Number.isFinite(atom.rect[edge])) {
+        const inset = edge === 'left' || edge === 'top'
+          ? atom.rect[edge] - container[edge]
+          : container[edge] - atom.rect[edge];
+        clearance = round2(inset);
+      }
+      const anchor = container && clearance !== undefined
         ? makeSyntheticAtom(
             `${atom.id}-clip-anc`,
             'container',
-            'overflow:hidden container',
+            'clipping ancestor',
             `${atom.selector}:parent`,
-            atom.clippedFocusContainerRect,
+            container,
           )
         : atom;
+      const gap = clearance === undefined
+        ? pickLang(lang, '净距未知', 'clearance unknown')
+        : pickLang(
+            lang,
+            `与裁切容器的净距为 ${clearance}${unit}（建议留出 ${RECOMMENDED_FOCUS_CLEARANCE}${unit}）`,
+            `clearance to the clipping ancestor is ${clearance}${unit} (recommended ${RECOMMENDED_FOCUS_CLEARANCE}${unit})`,
+          );
       push({
         rule: 'focus-ring-clipped',
         axis: 'spacing',
         severity: 'warn',
         subject: atom,
         anchor,
-        deltaPx: 2,
+        // LayoutFinding requires a numeric delta. Absent metrics mark an unknown clearance.
+        deltaPx: clearance === undefined ? 0 : round2(clearance - RECOMMENDED_FOCUS_CLEARANCE),
         crossRegion: false,
         message: pickLang(
           lang,
-          `焦点环可能被裁切：${atom.label} ${edgeZh}紧贴 overflow:hidden 容器边界，获得焦点时外发光/focus-ring 会被切掉`,
-          `Focus ring likely clipped: ${atom.label} sits flush against an overflow:hidden ancestor on its ${edge} edge`,
+          `${atom.label} ${edgeZh}${gap}。静态几何仅提示焦点环裁切风险。请用键盘聚焦，检查焦点环是否完整，包括内描边或由外壳代绘的情况。`,
+          `Focus ring clipping risk from static geometry. For ${atom.label}, ${edge} ${gap}. Clipping is unconfirmed. Use the keyboard to check the full focus ring, including inset or wrapper-drawn outlines.`,
         ),
         spacingMetrics: {
           kind: 'focus-clip',
           direction: edge,
-          measuredPx: 0,
-          expectedPx: 3,
+          ...(clearance !== undefined && {
+            measuredPx: clearance,
+            expectedPx: RECOMMENDED_FOCUS_CLEARANCE,
+            secondaryRect: container,
+          }),
           highlightRect: atom.rect,
-          secondaryRect: atom.clippedFocusContainerRect,
           unit,
         },
       });
