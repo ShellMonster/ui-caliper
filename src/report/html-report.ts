@@ -148,7 +148,8 @@ export function buildHtmlReport(
                       om && typeof om.contrastRatio === 'number'
                         ? ` | contrast ${om.contrastRatio}:1`
                         : '';
-                    const opticalNote = om
+                    // Contact already reports the same-row gap in its evidence, not padding.
+                    const opticalNote = om && f.rule !== 'icon-text-contact'
                       ? `<div class="sub mono">${escapeHtml(
                           en
                             ? `optical: T:${om.topGap}${fUnit} / B:${om.bottomGap}${fUnit} | L:${om.leftGap}${fUnit} / R:${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart} (ink ${om.inkRect.width}×${om.inkRect.height}${fUnit} / box ${om.pillRect.width}×${om.pillRect.height}${fUnit})`

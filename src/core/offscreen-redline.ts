@@ -414,7 +414,8 @@ export function drawRedlineOnPixelImage(
       }
 
       // Top & bottom optical gap rulers inside the capsule at ink midX
-      if (f.rule !== 'pill-text-horizontal-asymmetry' && f.rule !== 'icon-text-gap-drift' && f.rule !== 'field-group-text-inset-drift') {
+      if (f.rule !== 'pill-text-horizontal-asymmetry' && f.rule !== 'icon-text-gap-drift' &&
+          f.rule !== 'icon-text-contact' && f.rule !== 'field-group-text-inset-drift') {
         const rulerX = Math.round(toPx(ink.midX));
         fillRectPx(img, rulerX - Math.floor(rulerThick / 2), toPx(p.top), rulerThick, Math.max(1, toPx(om.topGap)), cyanColor);
         fillRectPx(img, rulerX - capHalf, toPx(p.top), capHalf * 2, rulerThick, cyanColor);
@@ -548,7 +549,13 @@ export function drawRedlineOnPixelImage(
     // Badge callout (strictly clamped inside focusClip)
     const sign = f.deltaPx > 0 ? `+${f.deltaPx}` : `${f.deltaPx}`;
     let label: string;
-    if (f.axis === 'optical' && f.opticalMetrics) {
+    if (f.rule === 'icon-text-contact') {
+      const gap = f.opticalMetrics?.iconTextRowGap;
+      const gapUnit = f.opticalMetrics?.unit ?? unit;
+      if (gap === undefined || !Number.isFinite(gap)) label = `${f.id} icon-gap unknown`;
+      else if (gap === 0) label = `${f.id} icon-touch:0${gapUnit}`;
+      else label = `${f.id} icon-gap${gap < 0 ? ' est' : ''}:${gap}${gapUnit}`;
+    } else if (f.axis === 'optical' && f.opticalMetrics) {
       const om = f.opticalMetrics;
       if (f.rule === 'pill-text-horizontal-asymmetry') {
         label = `${f.id} L:${om.leftGap} R:${om.rightGap}${om.unit} (${sign}${om.unit})`;
