@@ -16,24 +16,17 @@ import {
   parseIosLayersFromTree,
   scanMobileTarget,
 } from '../src/index.js';
-import type { BoxRect, DriftFinding } from '../src/index.js';
+import type { BoxRect, LayoutFinding } from '../src/index.js';
 
-// Offline anonymous reconstructed fixtures covering 8 cross-state mobile dimensions.
-// Capture boundaries, ground-truth derivations, and unresolved gaps are documented in
-// docs/NATIVE_STATE_MATRIX.md.
+// Offline anonymous reconstructed fixtures covering 8 cross-state mobile dimensions
+// plus integrated adapter regression cases. Capture boundaries and ground-truth
+// derivations are documented in docs/NATIVE_STATE_MATRIX.md.
 const fixturesDir = fileURLToPath(new URL('./fixtures/native-states/', import.meta.url));
 const readFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf8');
 
-// Unresolved adapter gap reproducers stay out of the default pass bar until their
-// corresponding Android/iOS adapter fixes land. Never use `it.fails`, which masks
-// unexpected exceptions. Run explicitly with:
-//   UI_CALIPER_RUN_UNRESOLVED_GAPS=1 pnpm exec vitest run test/native-state-matrix.test.ts -t "Unresolved adapter gaps"
-const RUN_UNRESOLVED_GAPS = process.env.UI_CALIPER_RUN_UNRESOLVED_GAPS === '1';
-const describeUnresolvedGaps = RUN_UNRESOLVED_GAPS ? describe : describe.skip;
-
 interface ExpectedFinding {
-  rule: DriftFinding['rule'];
-  axis?: DriftFinding['axis'];
+  rule: LayoutFinding['rule'];
+  axis?: LayoutFinding['axis'];
   subject?: { text?: string };
   anchor?: { text?: string };
   deltaPx: number;
@@ -121,7 +114,7 @@ function findingSortKey(f: {
 }
 
 function expectExactFindings(
-  findings: readonly DriftFinding[],
+  findings: readonly LayoutFinding[],
   expected: readonly ExpectedFinding[],
 ): void {
   const actualSorted = [...findings].sort((a, b) =>
@@ -1127,10 +1120,7 @@ describe('8. Non-integer densities and scale factors', () => {
   });
 });
 
-describeUnresolvedGaps('Unresolved adapter gaps (pending acceptance; set UI_CALIPER_RUN_UNRESOLVED_GAPS=1 to run)', () => {
-  // Normal assertions gated by UI_CALIPER_RUN_UNRESOLVED_GAPS=1 (never `it.fails`).
-  // When the corresponding Android/iOS adapter fixes land, remove the env gate so all
-  // tests in this block run as default regression tests.
+describe('Integrated adapter regressions (previously gated GAP-1 through GAP-4)', () => {
 
   it('GAP-1 (Android): 76 dp non-square large-font wrapped Button is dropped (> 68 dp cap; square clickable <= 80 dp is exempted), missing a 10 dp overlap', () => {
     const xml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">

@@ -14,19 +14,11 @@ Every scenario pairs a clean baseline (asserting `0` findings across all rules) 
 
 ## Offline Execution
 
-Default regression matrix (16 active paired tests; 7 unresolved gap tests clearly marked skipped/pending acceptance, never `it.fails`):
+Run the full regression matrix (all 23 tests—16 paired cross-state tests and 7 integrated adapter regression tests—run by default as plain `it` cases, with no env gate, `skip`, or `fails`):
 
 ```sh
 pnpm exec vitest run test/native-state-matrix.test.ts
 ```
-
-Run the unresolved adapter gap reproducers as normal assertions (expected to fail on the current baseline until the corresponding adapter fixes land):
-
-```sh
-UI_CALIPER_RUN_UNRESOLVED_GAPS=1 pnpm exec vitest run test/native-state-matrix.test.ts -t "Unresolved adapter gaps"
-```
-
-When the corresponding Android/iOS adapter fixes are integrated, remove the `UI_CALIPER_RUN_UNRESOLVED_GAPS` gate in [test/native-state-matrix.test.ts](../test/native-state-matrix.test.ts) so all 7 gap tests run as default normal tests.
 
 ## Paired State Matrix
 
@@ -46,15 +38,15 @@ When the corresponding Android/iOS adapter fixes are integrated, remove the `UI_
 - **IME / Soft Keyboard**: Both adapters intentionally prune system IME windows (`com.android.inputmethod.*` / `keyboard` / `gboard` on Android; `XCUIElementTypeKeyboard` / `Key` on iOS) so keyboard keys do not generate false-positive overlap or touch-target warnings. Detecting keyboard-over-input occlusion is currently out of scope for the static tree adapters.
 - **Declared Bounds vs. Runtime Touch Area**: Offline UIAutomator XML and WDA/idb trees expose only declared accessibility/layout bounds, not runtime `TouchDelegate` or hit-slop expansions. Touch-target findings derived from offline trees represent declared-bounds risk.
 
-## Unresolved Adapter Gaps (Pending Acceptance)
+## Integrated Adapter Regressions (Previously Gated GAP-1 through GAP-4)
 
-The gaps below are encoded as normal-assertion tests gated behind `UI_CALIPER_RUN_UNRESOLVED_GAPS=1` in [test/native-state-matrix.test.ts](../test/native-state-matrix.test.ts) (never `it.fails`, so unexpected parse or runtime errors cannot pass silently). On the current baseline, running with `UI_CALIPER_RUN_UNRESOLVED_GAPS=1` fails all 7 tests on their expected ground-truth assertions.
+The 7 adapter regression cases below were originally introduced as gated reproducers and now run by default in [test/native-state-matrix.test.ts](../test/native-state-matrix.test.ts) against the integrated Android and iOS adapters.
 
-| ID | Platform | Current Adapter Cause | Observable Miss | Reproducer Case |
+| ID | Platform | Historical Adapter Cause (Now Fixed) | Verified Behavior | Regression Case |
 | --- | --- | --- | --- | --- |
-| `GAP-1` | Android & iOS | Non-square `Button` height is capped at `68 dp` on Android (`src/adapters/android/index.ts:653`, with a square clickable exception `width === height <= 80 dp`) and flat `68 pt` on iOS (`src/adapters/ios/index.ts:537`). | Multi-line wrapped non-square buttons under Android 1.5x–2.0x Font Scale or iOS Dynamic Type AX1–AX5 (e.g. `76 dp/pt` tall) are dropped, so a `10 dp/pt` overlap with a sibling button emits 0 findings. | `GAP-1 (Android)` & `GAP-1 (iOS)` |
-| `GAP-2` | Android | Generic clickable `ViewGroup`/`View` extraction caps width at `vw * 0.94` (`src/adapters/android/index.ts:690`). | Full-bleed Jetpack Compose clickable list rows or full-width CTA bars (`100%` viewport width, `48 dp` height) are dropped, so an `8 dp` vertical overlap between rows emits 0 findings. | `GAP-2 (Android)` |
-| `GAP-3a` | Android | Header `TextView` caps text length at `40` chars (`src/adapters/android/index.ts:722`). | Long localized `Toolbar` titles (`> 40` chars, valid `&amp;`-escaped XML) are dropped from `atoms`, while an otherwise identical `<= 40`-char title extracts as `heading`. | `GAP-3a (Android)` |
-| `GAP-3b` | iOS | Header `StaticText` caps text length at `36` chars (`src/adapters/ios/index.ts:555`). | Long `NavigationBar` titles (`> 36` chars) within legal `<= 260 pt` width are dropped from `atoms`, while an otherwise identical `<= 36`-char title extracts as `heading`. | `GAP-3b (iOS char cap)` |
-| `GAP-3c` | iOS | Header `StaticText` caps width at `260 pt` (`src/adapters/ios/index.ts:559`). | Wide `NavigationBar` titles (`> 260 pt`) within legal `<= 36` chars are dropped from `atoms`, while an otherwise identical `260 pt` title extracts as `heading`. | `GAP-3c (iOS width cap)` |
-| `GAP-4` | Android | Clickable parent `ViewGroup` is skipped when `hasNestedInteractive` is true (`src/adapters/android/index.ts:696`), while a child clickable `ImageView` requires `rect.width >= 28` (`src/adapters/android/index.ts:689`). | Contrasting two XML structures: when the `20 × 20 dp` child `ImageView` is `clickable="false"` (parent-delegated), the `48 dp` parent `ViewGroup` extracts cleanly; when the child is declared `clickable="true"`, **both** parent and child are dropped, missing the `-28 dp` declared-bounds touch-target risk (`20 dp` vs `48 dp` minimum, without claiming runtime `TouchDelegate` hit area). | `GAP-4 (Android)` |
+| `GAP-1` | Android & iOS | Non-square `Button` height was capped at `68 dp` on Android and `68 pt` on iOS. | Multi-line wrapped non-square buttons under Android 1.5x–2.0x Font Scale or iOS Dynamic Type AX1–AX5 (e.g. `76 dp/pt` tall) are extracted, and a `10 dp/pt` overlap with a sibling button emits the exact `element-overlap` finding. | `GAP-1 (Android)` & `GAP-1 (iOS)` |
+| `GAP-2` | Android | Generic clickable `ViewGroup`/`View` extraction capped width at `vw * 0.94`. | Full-bleed Jetpack Compose clickable list rows or full-width CTA bars (`100%` viewport width, `48 dp` height) are extracted, and an `8 dp` vertical overlap between rows emits `element-overlap`. | `GAP-2 (Android)` |
+| `GAP-3a` | Android | Header `TextView` capped text length at `40` chars. | Long localized `Toolbar` titles (`> 40` chars, valid `&amp;`-escaped XML) extract as `heading`, matching the `<= 40`-char control. | `GAP-3a (Android)` |
+| `GAP-3b` | iOS | Header `StaticText` capped text length at `36` chars. | Long `NavigationBar` titles (`> 36` chars) within `<= 260 pt` width extract as `heading`, matching the `<= 36`-char control. | `GAP-3b (iOS char cap)` |
+| `GAP-3c` | iOS | Header `StaticText` capped width at `260 pt`. | Wide `NavigationBar` titles (`> 260 pt`) within `<= 36` chars extract as `heading`, matching the `260 pt` control. | `GAP-3c (iOS width cap)` |
+| `GAP-4` | Android | Clickable parent `ViewGroup` was skipped when `hasNestedInteractive` was true while a child clickable `ImageView` required `rect.width >= 28`. | Contrasting two XML structures: when the `20 × 20 dp` child `ImageView` is `clickable="false"` (parent-delegated), the `48 dp` parent `ViewGroup` extracts cleanly with `[]` findings; when the child is declared `clickable="true"`, the child extracts and emits `touch-target-too-small` (`-28 dp` declared-bounds risk: `20 dp` vs `48 dp` minimum, without claiming runtime `TouchDelegate` hit area). | `GAP-4 (Android)` |
