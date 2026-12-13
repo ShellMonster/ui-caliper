@@ -51,6 +51,48 @@ function expectSameButtons(actual: Awaited<ReturnType<typeof scan>>, direct: typ
 }
 
 describe('Web button surfaces and rendered text', () => {
+  it('warns on flush geometry whether keyboard focus is clipped, inset or painted by the wrapper', async () => {
+    const page = await browser.newPage({ viewport: { width: 360, height: 280 }, offline: true });
+    try {
+      await page.setContent(`<!doctype html><style>
+        div { width: fit-content; overflow: hidden; margin: 16px }
+        button { display: block; width: 200px; height: 36px; border: 0; border-radius: 0;
+                 background: white; color: black; appearance: none; outline: none }
+        button:focus-visible, #wrapper:focus-within { outline: 2px solid blue; outline-offset: 1px }
+        #inset:focus-visible { outline-offset: -2px }
+        #wrapper button:focus-visible { outline: none }
+        #room { padding: 4px }
+      </style>
+      <div><button>Outer</button></div>
+      <div><button id="inset">Inset</button></div>
+      <div id="wrapper"><button>Wrapper</button></div>
+      <div id="room"><button>Room</button></div>`);
+      const extracted = await page.evaluate(extractVisualAtomsInBrowser, {});
+      const risks = analyzeAtomsAndOptical(extracted).findings.filter(f => f.rule === 'focus-ring-clipped');
+      expect(risks.map(f => f.subject.text).sort()).toEqual(['Inset', 'Outer', 'Wrapper']);
+      for (const risk of risks) {
+        expect(risk).toMatchObject({
+          severity: 'warn', deltaPx: -3, spacingMetrics: { direction: 'top', measuredPx: 0 },
+        });
+      }
+
+      // Only this offline fixture exercises real keyboard focus, after the static scan.
+      for (const label of ['Outer', 'Inset', 'Wrapper', 'Room']) {
+        await page.keyboard.press('Tab');
+        expect(await page.locator(':focus').textContent()).toBe(label);
+        const { data } = decodePng(await page.screenshot());
+        let blue = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 255) blue++;
+        }
+        if (label === 'Outer') expect(blue).toBe(0);
+        else expect(blue).toBeGreaterThan(0);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
   it('keeps the same contrast checks through hidden wrappers, whitespace and SVG decoration', async () => {
     const area = (text: string) => scan(`
       <style>button { position: relative; width: 120px; background: #007bff } button + button { background: #0069d9 }</style>

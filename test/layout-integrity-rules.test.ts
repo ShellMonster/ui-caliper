@@ -247,6 +247,57 @@ describe('geometric & DOM layout integrity rules: grid width, centering, form la
   });
 });
 
+describe('static focus ring clearance', () => {
+  const viewport = { id: 'desktop', label: 'Desktop', width: 1440, height: 900 };
+
+  it.each([
+    ['left', 1, 253.95, 388, 85, makeAtom('main', 0, 56, 390, 3259.55).rect, 1, -2],
+    ['top', 937.2, 6, 200, 36, makeAtom('search', 937.2, 6, 200, 36).rect, 0, -3],
+    ['top', 21, 10.7, 92, 35, makeAtom('box', 20, 10.3, 100, 40).rect, 0.4, -2.6],
+    ['right', 21, 12, 97.75, 35, makeAtom('box', 20, 10, 100, 40).rect, 1.25, -1.75],
+    ['bottom', 21, 12, 92, 38.5, makeAtom('box', 20, 10, 100, 40).rect, -0.5, -3.5],
+  ] as const)('measures signed %s clearance at (%s, %s)', (edge, x, y, w, h, container, measuredPx, deltaPx) => {
+    const atom = makeAtom('item', x, y, w, h, {
+      subKind: edge === 'top' ? 'field' : 'button',
+      clippedFocusEdge: edge,
+      clippedFocusContainerRect: container,
+    });
+    const [finding] = analyzeDomLayoutRules([atom], viewport, undefined, { lang: 'en' }).findings;
+    expect(finding).toMatchObject({
+      rule: 'focus-ring-clipped', severity: 'warn', deltaPx,
+      anchor: { rect: container },
+      spacingMetrics: {
+        kind: 'focus-clip', direction: edge, measuredPx, expectedPx: 3,
+        highlightRect: atom.rect, secondaryRect: container,
+      },
+    });
+    expect(finding.message).toContain(`${edge} clearance to the clipping ancestor is ${measuredPx}px`);
+    expect(finding.message).toContain('Clipping is unconfirmed');
+  });
+
+  it.each(['zh', 'en'] as const)('distinguishes missing evidence from zero clearance in %s reports', lang => {
+    const flush = makeAtom('flush', 40, 40, 100, 36, { clippedFocusEdge: 'top' });
+    const unknown = makeAtom('unknown', 40, 120, 100, 36, { clippedFocusEdge: 'left' });
+    const analysis = analyzeAtomsAndOptical({
+      atoms: [{ ...flush, clippedFocusContainerRect: flush.rect }, unknown], viewport, lang,
+    });
+    const finding = analysis.findings.find(f => f.subject.id === 'unknown' && f.rule === 'focus-ring-clipped');
+    expect(finding).toMatchObject({ severity: 'warn', deltaPx: 0, spacingMetrics: { direction: 'left' } });
+    expect(finding?.spacingMetrics?.measuredPx).toBeUndefined();
+    expect(finding?.spacingMetrics?.expectedPx).toBeUndefined();
+    const html = buildHtmlReport([{
+      url: 'about:blank', title: 'Focus', viewport, analysis, scannedAt: new Date().toISOString(),
+    }], { lang });
+    expect(html).toContain('<td class="mono">—</td>');
+    expect(html).toContain('<td class="mono">-3px</td>');
+    expect(html).toContain(lang === 'zh' ? '净距未知' : 'clearance unknown');
+    expect(html).toContain(lang === 'zh' ? '净距为 0px' : 'clearance to the clipping ancestor is 0px');
+    expect(html).toContain(lang === 'zh' ? '键盘聚焦' : 'keyboard');
+    expect(html).toContain(lang === 'zh' ? '内描边或由外壳代绘' : 'inset or wrapper-drawn');
+    expect(html).not.toMatch(/会被切掉|likely clipped|focus-clip\(top\) measured/);
+  });
+});
+
 describe('optical contrast, surface boundary & bilingual en/zh reporting rules', () => {
   it('catches low-contrast-text (WCAG AA) and surface-boundary-invisible on real pixel images', () => {
     const img = createPixelImage(400, 260, [255, 255, 255, 255]);
