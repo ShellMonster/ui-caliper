@@ -8,7 +8,7 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `evidence.measurement` | `geometry` 表示几何或尺寸实测，`pixels` 表示像素实测，`none` 表示缺少对应实测明细，仍可能有有效偏差。 |
+| `evidence.measurement` | `geometry` 表示几何或尺寸实测，`pixels` 表示像素实测，`pixel-estimate` 表示单帧像素估计，`none` 表示缺少对应实测明细，仍可能有有效偏差。 |
 | `evidence.limitations` | 本次采集已知的证据缺口，可同时出现多项。空数组也不能证明产品存在缺陷。 |
 | `rule`、`message`、`severity` | 规则及其诊断和告警等级。对照 `spacingMetrics`、`opticalMetrics` 或导轨数据核查推断。 |
 | `reviewStatus` | 默认 `unreviewed`，待人工复核。记录了人工结论后为 `reviewed`，包括复核后仍证据不足。 |
@@ -19,6 +19,9 @@
 - `static-focus` 表示只有静态裁切风险。需实际聚焦核对描边。建议净距为 3 个逻辑单位，实测 0 时偏差为 −3，实测 3 时偏差为 0。
 - `unknown-clearance` 表示 `focus-ring-clipped` 缺少实测净距 `spacingMetrics.measuredPx`，包括 SDK 省略整个 `spacingMetrics` 的情况。此时内核的 `deltaPx: 0` 是未知占位，报告与摘要写为 `null`，文本显示 `—`。非零偏差仍按原值保留。若要表达实测净距等于建议值，请保留实测明细。
 - `unverified-clipping` 表示几何溢出量无法证明可见文字被硬裁。核对完整截图、末行和隐藏内容后，再判断是否为设计取舍。新证据不会回填原视口的像素。
+- `unverified-icon-overlap` 仅用于 `icon-text-contact` 的负净距。单帧无法还原被遮挡的墨迹，图文实际重叠深度未知。此时 `measurement` 为 `pixel-estimate`，`deltaPx` 保留 `opticalMetrics.iconTextRowGap` 的负号。例如红线 `icon-gap est:-2.5px` 表示疑似重叠约 2.5px。
+
+图文同行净距为 0 时，`pixels` 和红线 `icon-touch:0px` 表示观察到墨迹紧贴。缺少有效读数时，报告显示 `none` 和 `unknown-clearance`，`deltaPx` 为 `null`，红线标记为 `icon-gap unknown`。红线单位跟随控件。其他规则即使共用这份光学数据，也按各自的测量项判断。
 
 `deltaPx` 沿用各规则的数值定义。对比度从实测 1.57:1 减去阈值 4.5:1 得到偏差 −2.93，SDK 输入省略 `opticalMetrics` 后仍保留该值和原诊断。卡片边界偏差为相对亮度差乘以 100，折行偏差是行数差。请按规则解读，勿统一当作像素距离或置信度。
 
