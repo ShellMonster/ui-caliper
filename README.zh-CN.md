@@ -129,6 +129,18 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | **下拉选择器多图层自动展开巡检（`popover-anchor-misalign` + 浮层内选项间距）** | **红线图例说明** |
 | ![下拉选择器浮层错位与内部选项间距](docs/assets/demo-dropdown-layer.png) | <ul><li><strong>蓝色框</strong>：参考基准元素 / 视觉胶囊外框 / 浮层触发器</li><li><strong>红色 / 琥珀框</strong>：偏离脱轨元素 / 真实文字墨迹框 / 错位浮层</li><li><strong>虚线导轨 &amp; 标尺</strong>：隐形像素导轨、上下留白与间隙偏差数值</li></ul> |
 
+### iOS 与 Android 原生布局红线示例
+
+我们根据[匿名原生布局样本](docs/NATIVE_VALIDATION.md)离线重建界面，并刻意调整点击区域。以下红线由 UI Caliper 扫描合成页面及对应控件树生成。
+
+**iOS · 设置列表两行重叠 6 pt**（`element-overlap`）
+
+![红色横带标出“通知”与“声音与触感”两行点击区域重叠的 6 pt](docs/assets/demo-ios-overlap.png)
+
+**Android · 底部导航出现 8 dp 间隙**（`sibling-gap-inconsistent`）
+
+![“计时器”与“秒表”的点击区域相隔 8 dp，其余相邻区域均无间隙](docs/assets/demo-android-gap.png)
+
 ---
 
 ## 实测基准与真实站点回测
