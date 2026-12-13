@@ -453,6 +453,9 @@ export function drawRedlineOnPixelImage(
         if (typeof sm.safeAreaLineY === 'number') {
           drawDashedHLine(img, toPx(sm.safeAreaLineY), clipLeftPx, clipRightPx, Math.max(2, guideThick), dash, gap, strokeRgba);
         }
+        if (typeof sm.safeAreaLineX === 'number') {
+          drawDashedVLine(img, toPx(sm.safeAreaLineX), clipTopPx, clipBottomPx, Math.max(2, guideThick), dash, gap, strokeRgba);
+        }
         fillRectPx(img, toPx(s.left), toPx(s.top), toPx(s.width), toPx(s.height), fillRgba);
         strokeRectPx(img, toPx(s.left), toPx(s.top), toPx(s.width), toPx(s.height), strokeThick, strokeRgba);
       } else if (sm.kind === 'touch-target') {

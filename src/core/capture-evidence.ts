@@ -1,4 +1,6 @@
 import { validateBoxRect } from './layer-rules.js';
+import { validateViewportDimensions } from './rails.js';
+import { buildSpatialIndex, type SpatialIndex } from './spatial-index.js';
 import type {
   AnalysisCoverage,
   BoxRect,
@@ -12,6 +14,12 @@ import type {
   SnapshotSafeArea,
   VisualAtom,
 } from './types.js';
+
+/** Hard cap on same-layer optical occlusion masks to keep union evaluation strictly bounded. */
+export const MAX_OPTICAL_OCCLUSIONS = 256;
+
+/** Independent optical budget for `surface-boundary-invisible` card checks per frame. */
+export const MAX_SURFACE_CARDS_CHECKED = 60;
 
 const VALID_PLATFORMS: ReadonlySet<PlatformKind> = new Set([
   'web',
@@ -121,6 +129,10 @@ export function validateSnapshotSafeArea(safeArea: SnapshotSafeArea | undefined)
 }
 
 export function validateAtomBoundsEvidence(atom: VisualAtom): void {
+  if (!atom || typeof atom !== 'object' || Array.isArray(atom)) {
+    throw new TypeError('atom must be a valid VisualAtom object');
+  }
+  validateBoxRect(`atom(${atom.id}).rect`, atom.rect);
   if (atom.visualRect !== undefined) {
     validateBoxRect(`atom(${atom.id}).visualRect`, atom.visualRect);
   }
@@ -153,6 +165,11 @@ export function validateOpticalOcclusions(
   if (occlusions === undefined) return [];
   if (!Array.isArray(occlusions)) {
     throw new TypeError('opticalOcclusions must be an array of BoxRect');
+  }
+  if (occlusions.length > MAX_OPTICAL_OCCLUSIONS) {
+    throw new RangeError(
+      `opticalOcclusions length must be <= ${MAX_OPTICAL_OCCLUSIONS}, got ${occlusions.length}`,
+    );
   }
   for (let i = 0; i < occlusions.length; i++) {
     validateBoxRect(`opticalOcclusions[${i}]`, occlusions[i]);
@@ -298,6 +315,11 @@ export function resolveSafeAreaInsets(
   explicitInsets?: SafeAreaInsets,
   snapshotSafeArea?: SnapshotSafeArea,
 ): ResolvedSafeArea {
+  validatePlatformKind(platform);
+  validateViewportDimensions(viewport);
+  validateSafeAreaInsets('explicitInsets', explicitInsets);
+  validateSnapshotSafeArea(snapshotSafeArea);
+
   if (!isMobilePlatform(platform)) {
     return {
       applicable: false,
@@ -376,11 +398,24 @@ export interface OpticalOcclusionCheck {
   readonly occludedRatio: number;
 }
 
+function lowerBoundNum(arr: readonly number[], target: number): number {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /**
- * Computes exact union coverage of `targetRect` by axis-aligned `occlusions` using
- * a vertical-strip sweep over clipped intersections.
+ * Computes exact union coverage of `targetRect` by pre-validated axis-aligned `occlusions`
+ * in O(M log M) time via coordinate-compressed sweep-line + segment tree.
+ * Classification (`occluded` and `occluded-full` vs `occluded-partial`) is decided on the
+ * unrounded ratio; only the reported `occludedRatio` is rounded to 4 decimals.
  */
-export function evaluateOpticalOcclusion(
+function evaluateOpticalOcclusionUnchecked(
   targetRect: BoxRect,
   occlusions: readonly BoxRect[],
 ): OpticalOcclusionCheck {
@@ -393,15 +428,26 @@ export function evaluateOpticalOcclusion(
   }
 
   const clipped: Array<{ left: number; top: number; right: number; bottom: number }> = [];
-  const xs: number[] = [];
-  for (const occ of occlusions) {
+  for (let i = 0; i < occlusions.length; i++) {
+    const occ = occlusions[i];
     const left = Math.max(targetRect.left, occ.left);
     const top = Math.max(targetRect.top, occ.top);
     const right = Math.min(targetRect.right, occ.right);
     const bottom = Math.min(targetRect.bottom, occ.bottom);
     if (right - left >= 0.5 && bottom - top >= 0.5) {
+      if (
+        left <= targetRect.left + 1e-6 &&
+        right >= targetRect.right - 1e-6 &&
+        top <= targetRect.top + 1e-6 &&
+        bottom >= targetRect.bottom - 1e-6
+      ) {
+        return {
+          occluded: true,
+          reason: 'occluded-full',
+          occludedRatio: 1,
+        };
+      }
       clipped.push({ left, top, right, bottom });
-      xs.push(left, right);
     }
   }
 
@@ -409,48 +455,170 @@ export function evaluateOpticalOcclusion(
     return { occluded: false, occludedRatio: 0 };
   }
 
-  xs.sort((a, b) => a - b);
   let unionArea = 0;
-  for (let i = 0; i < xs.length - 1; i++) {
-    const x0 = xs[i];
-    const x1 = xs[i + 1];
-    const dx = x1 - x0;
-    if (dx <= 1e-6) continue;
-    const midX = (x0 + x1) / 2;
-    const intervals: Array<[number, number]> = [];
-    for (const r of clipped) {
-      if (r.left <= midX && r.right >= midX) {
-        intervals.push([r.top, r.bottom]);
+  if (clipped.length === 1) {
+    const r = clipped[0];
+    unionArea = (r.right - r.left) * (r.bottom - r.top);
+  } else {
+    const rawYs = new Float64Array(clipped.length * 2);
+    for (let i = 0; i < clipped.length; i++) {
+      rawYs[i * 2] = clipped[i].top;
+      rawYs[i * 2 + 1] = clipped[i].bottom;
+    }
+    rawYs.sort();
+    const uniqueYs: number[] = [rawYs[0]];
+    for (let i = 1; i < rawYs.length; i++) {
+      if (rawYs[i] - uniqueYs[uniqueYs.length - 1] > 1e-9) {
+        uniqueYs.push(rawYs[i]);
       }
     }
-    if (intervals.length === 0) continue;
-    intervals.sort((a, b) => a[0] - b[0]);
-    let coveredY = 0;
-    let curStart = intervals[0][0];
-    let curEnd = intervals[0][1];
-    for (let j = 1; j < intervals.length; j++) {
-      const [s, e] = intervals[j];
-      if (s <= curEnd) {
-        if (e > curEnd) curEnd = e;
-      } else {
-        coveredY += curEnd - curStart;
-        curStart = s;
-        curEnd = e;
+
+    const numSegs = uniqueYs.length - 1;
+    if (numSegs > 0) {
+      const events: Array<{ x: number; y0: number; y1: number; delta: number }> = [];
+      for (let i = 0; i < clipped.length; i++) {
+        const r = clipped[i];
+        const y0 = lowerBoundNum(uniqueYs, r.top - 1e-9);
+        const y1 = lowerBoundNum(uniqueYs, r.bottom - 1e-9);
+        if (y0 < y1) {
+          events.push({ x: r.left, y0, y1, delta: 1 });
+          events.push({ x: r.right, y0, y1, delta: -1 });
+        }
+      }
+      events.sort((a, b) => a.x - b.x || b.delta - a.delta);
+
+      const treeSize = Math.max(4, numSegs * 4);
+      const coverCount = new Int32Array(treeSize);
+      const coveredLen = new Float64Array(treeSize);
+
+      const update = (
+        node: number,
+        start: number,
+        end: number,
+        l: number,
+        r: number,
+        delta: number,
+      ): void => {
+        if (l >= end || r <= start) return;
+        if (l <= start && end <= r) {
+          coverCount[node] += delta;
+        } else {
+          const mid = (start + end) >> 1;
+          update(node * 2, start, mid, l, r, delta);
+          update(node * 2 + 1, mid, end, l, r, delta);
+        }
+        if (coverCount[node] > 0) {
+          coveredLen[node] = uniqueYs[end] - uniqueYs[start];
+        } else if (end - start === 1) {
+          coveredLen[node] = 0;
+        } else {
+          coveredLen[node] = coveredLen[node * 2] + coveredLen[node * 2 + 1];
+        }
+      };
+
+      if (events.length > 0) {
+        let prevX = events[0].x;
+        for (let i = 0; i < events.length; i++) {
+          const ev = events[i];
+          const dx = ev.x - prevX;
+          if (dx > 1e-9) {
+            unionArea += dx * coveredLen[1];
+            prevX = ev.x;
+          }
+          update(1, 0, numSegs, ev.y0, ev.y1, ev.delta);
+        }
       }
     }
-    coveredY += curEnd - curStart;
-    unionArea += dx * coveredY;
   }
 
-  const ratio = Math.min(1, Math.max(0, round4(unionArea / targetArea)));
-  if (ratio <= 0) {
+  const rawRatio = Math.min(1, Math.max(0, unionArea / targetArea));
+  if (rawRatio <= 0) {
     return { occluded: false, occludedRatio: 0 };
   }
   return {
     occluded: true,
-    reason: ratio >= 0.99 ? 'occluded-full' : 'occluded-partial',
-    occludedRatio: ratio,
+    reason: rawRatio >= 0.99 ? 'occluded-full' : 'occluded-partial',
+    occludedRatio: Math.min(1, Math.max(0, round4(rawRatio))),
   };
+}
+
+/**
+ * Computes exact union coverage of `targetRect` by axis-aligned `occlusions` using
+ * an O(M log M) sweep-line with Y-coordinate compression.
+ */
+export function evaluateOpticalOcclusion(
+  targetRect: BoxRect,
+  occlusions: readonly BoxRect[],
+): OpticalOcclusionCheck {
+  validateBoxRect('targetRect', targetRect);
+  const validOcclusions = validateOpticalOcclusions(occlusions);
+  return evaluateOpticalOcclusionUnchecked(targetRect, validOcclusions);
+}
+
+export interface OpticalOcclusionIndex {
+  readonly count: number;
+  evaluate(targetRect: BoxRect): OpticalOcclusionCheck;
+}
+
+/**
+ * Pre-validates and indexes a set of same-layer optical occlusions once so multi-atom
+ * pipelines avoid redundant validation and broad-phase linear scans.
+ */
+export function createOpticalOcclusionIndex(
+  occlusions: readonly BoxRect[] | undefined,
+): OpticalOcclusionIndex {
+  const valid = validateOpticalOcclusions(occlusions);
+  if (valid.length === 0) {
+    return {
+      count: 0,
+      evaluate: () => ({ occluded: false, occludedRatio: 0 }),
+    };
+  }
+  let spatialIndex: SpatialIndex<BoxRect> | null = null;
+  if (valid.length > 8) {
+    spatialIndex = buildSpatialIndex(
+      valid.map((rect, idx) => ({
+        minX: rect.left,
+        minY: rect.top,
+        maxX: rect.right,
+        maxY: rect.bottom,
+        orderKey: String(idx),
+        value: rect,
+      })),
+    );
+  }
+  return {
+    count: valid.length,
+    evaluate(targetRect: BoxRect): OpticalOcclusionCheck {
+      if (!spatialIndex) {
+        return evaluateOpticalOcclusionUnchecked(targetRect, valid);
+      }
+      const hits = spatialIndex.queryRect(
+        targetRect.left,
+        targetRect.top,
+        targetRect.right,
+        targetRect.bottom,
+        valid.length,
+      );
+      if (hits.length === 0) {
+        return { occluded: false, occludedRatio: 0 };
+      }
+      return evaluateOpticalOcclusionUnchecked(targetRect, hits);
+    },
+  };
+}
+
+/**
+ * Mirrors pill-optical card surface-boundary eligibility so runtime coverage counts
+ * match the optical engine's independent 60-card budget.
+ */
+export function isOpticalCardCandidate(atom: VisualAtom): boolean {
+  return (
+    atom.kind === 'card' &&
+    atom.hasDistinctSurface === true &&
+    atom.rect.width >= 120 &&
+    atom.rect.height >= 60
+  );
 }
 
 /**

@@ -307,6 +307,9 @@ export function analyzeSpacingAndGeometry(
   );
   validateSafeAreaInsets('SpacingRuleOptions.safeAreaInsets', userOptions.safeAreaInsets);
   validateSnapshotSafeArea(userOptions.snapshotSafeArea);
+  if (!Array.isArray(rawAtoms)) {
+    throw new TypeError('atoms must be an array of VisualAtom');
+  }
   for (const atom of rawAtoms) {
     validateAtomBoundsEvidence(atom);
   }
@@ -1395,54 +1398,61 @@ export function analyzeSpacingAndGeometry(
           continue;
         }
 
-        // Crowded check: non-overlapping, same visual row, -1.5 <= gapX < 2.
+        // Crowded check: same visual row with tight visual gap.
         // Uses resolved visual bounds (`visualRect` / `visibleRect` -> `rect`) so expanded
-        // touch hit-slop boxes do not false-flag well-spaced visual controls.
-        if (ox <= 0 && isCrowdedCandidatePair(cur, peer, atomById)) {
+        // touch hit-slop boxes do not false-flag well-spaced visual controls, and sub-threshold
+        // layout overlaps (e.g. 1px hit-box overlap) still detect crowded visual gaps (>= 0 && < 2)
+        // when explicit visual bounds are present. Without explicit visual bounds, preserve the
+        // legacy `ox <= 0` guard so non-overlapping pairs behave identically.
+        if (isCrowdedCandidatePair(cur, peer, atomById)) {
           const curVis = resolveVisualRect(cur);
           const peerVis = resolveVisualRect(peer);
-          const vOy =
-            Math.min(curVis.rect.bottom, peerVis.rect.bottom) -
-            Math.max(curVis.rect.top, peerVis.rect.top);
-          const minH = Math.min(curVis.rect.height, peerVis.rect.height);
-          if (minH > 0 && vOy >= minH * 0.5) {
-            const [leftAtom, rightAtom, leftVis, rightVis] =
-              curVis.rect.left <= peerVis.rect.left
-                ? [cur, peer, curVis, peerVis]
-                : [peer, cur, peerVis, curVis];
-            const gapX = round2(rightVis.rect.left - leftVis.rect.right);
-            if (gapX >= -1.5 && gapX < 2) {
-              const bandTop = Math.min(leftVis.rect.top, rightVis.rect.top);
-              const bandBottom = Math.max(leftVis.rect.bottom, rightVis.rect.bottom);
-              const evidenceSource = leftVis.source ?? rightVis.source;
-              pushFinding(
-                'element-crowded',
-                'spacing',
-                'warn',
-                rightAtom,
-                leftAtom,
-                gapX,
-                pickLang(
-                  lang,
-                  `同行元素异常紧贴：${leftAtom.label} 与 ${rightAtom.label} 水平间距仅 ${gapX}${unit}（建议 >= 4${unit}）`,
-                  `Crowded controls in row: ${leftAtom.label} ↔ ${rightAtom.label} gap is only ${gapX}${unit} (recommended >= 4${unit})`,
-                ),
-                {
-                  kind: 'gap',
-                  direction: 'horizontal',
-                  measuredPx: gapX,
-                  expectedPx: 4,
-                  highlightRect: makeBoxRect(
-                    leftVis.rect.right,
-                    bandTop,
-                    Math.max(leftVis.rect.right + 2, rightVis.rect.left),
-                    bandBottom,
+          const hasExplicitVisual = curVis.isExplicit || peerVis.isExplicit;
+          if (ox <= 0 || hasExplicitVisual) {
+            const vOy =
+              Math.min(curVis.rect.bottom, peerVis.rect.bottom) -
+              Math.max(curVis.rect.top, peerVis.rect.top);
+            const minH = Math.min(curVis.rect.height, peerVis.rect.height);
+            if (minH > 0 && vOy >= minH * 0.5) {
+              const [leftAtom, rightAtom, leftVis, rightVis] =
+                curVis.rect.left <= peerVis.rect.left
+                  ? [cur, peer, curVis, peerVis]
+                  : [peer, cur, peerVis, curVis];
+              const gapX = round2(rightVis.rect.left - leftVis.rect.right);
+              const minGapX = ox <= 0 ? -1.5 : 0;
+              if (gapX >= minGapX && gapX < 2) {
+                const bandTop = Math.min(leftVis.rect.top, rightVis.rect.top);
+                const bandBottom = Math.max(leftVis.rect.bottom, rightVis.rect.bottom);
+                const evidenceSource = leftVis.source ?? rightVis.source;
+                pushFinding(
+                  'element-crowded',
+                  'spacing',
+                  'warn',
+                  rightAtom,
+                  leftAtom,
+                  gapX,
+                  pickLang(
+                    lang,
+                    `同行元素异常紧贴：${leftAtom.label} 与 ${rightAtom.label} 水平间距仅 ${gapX}${unit}（建议 >= 4${unit}）`,
+                    `Crowded controls in row: ${leftAtom.label} ↔ ${rightAtom.label} gap is only ${gapX}${unit} (recommended >= 4${unit})`,
                   ),
-                  ...(evidenceSource ? { evidenceSource } : {}),
-                  unit,
-                },
-                'crowded',
-              );
+                  {
+                    kind: 'gap',
+                    direction: 'horizontal',
+                    measuredPx: gapX,
+                    expectedPx: 4,
+                    highlightRect: makeBoxRect(
+                      leftVis.rect.right,
+                      bandTop,
+                      Math.max(leftVis.rect.right + 2, rightVis.rect.left),
+                      bandBottom,
+                    ),
+                    ...(evidenceSource ? { evidenceSource } : {}),
+                    unit,
+                  },
+                  'crowded',
+                );
+              }
             }
           }
         }
@@ -2240,8 +2250,12 @@ export function analyzeSpacingAndGeometry(
   if (isMobilePlatform(platform)) {
     const topEdge = resolvedSafeArea.top;
     const bottomEdge = resolvedSafeArea.bottom;
+    const leftEdge = resolvedSafeArea.left;
+    const rightEdge = resolvedSafeArea.right;
     const topInset = topEdge?.inset ?? 0;
     const bottomInset = bottomEdge?.inset ?? 0;
+    const leftInset = leftEdge?.inset ?? 0;
+    const rightInset = rightEdge?.inset ?? 0;
     const minTouchTarget = customMinTouchTarget ?? (platform === 'ios' ? 44 : 48);
     const specName = platform === 'ios' ? 'iOS HIG' : 'Android Material';
 
@@ -2318,6 +2332,73 @@ export function analyzeSpacingAndGeometry(
               unit,
             },
             'bottom',
+          );
+        }
+        if (leftEdge && leftInset > 0 && atom.rect.left < leftInset - 1) {
+          const intrusion = round2(leftInset - atom.rect.left);
+          const leftIsInferred = !leftEdge.confirmed;
+          pushFinding(
+            'safe-area-violation',
+            'spacing',
+            'error',
+            atom,
+            atom,
+            round2(-intrusion),
+            pickLang(
+              lang,
+              leftIsInferred
+                ? `交互控件侵入估算默认左侧安全区：${atom.label} 左边 ${atom.rect.left}${unit} < 默认左侧安全区 ${leftInset}${unit}（侵入 ${intrusion}${unit}，未提供实测安全区）`
+                : `交互控件侵入左侧安全区：${atom.label} 左边 ${atom.rect.left}${unit} < 左侧安全区 ${leftInset}${unit}（侵入 ${intrusion}${unit}）`,
+              leftIsInferred
+                ? `Control intrudes into estimated default left safe area: ${atom.label} left ${atom.rect.left}${unit} < heuristic safe left ${leftInset}${unit} (intrusion ${intrusion}${unit}; unmeasured fallback)`
+                : `Control intrudes into left safe area: ${atom.label} left ${atom.rect.left}${unit} < safe left ${leftInset}${unit} (intrusion ${intrusion}${unit})`,
+            ),
+            {
+              kind: 'safe-area',
+              direction: 'left',
+              measuredPx: atom.rect.left,
+              expectedPx: leftInset,
+              safeAreaLineX: leftInset,
+              highlightRect: makeBoxRect(0, 0, leftInset, viewport.height),
+              evidenceSource: leftEdge.source,
+              isInferred: leftIsInferred,
+              unit,
+            },
+            'left',
+          );
+        }
+        if (rightEdge && rightInset > 0 && atom.rect.right > viewport.width - rightInset + 1) {
+          const safeRightX = round2(viewport.width - rightInset);
+          const intrusion = round2(atom.rect.right - safeRightX);
+          const rightIsInferred = !rightEdge.confirmed;
+          pushFinding(
+            'safe-area-violation',
+            'spacing',
+            'error',
+            atom,
+            atom,
+            intrusion,
+            pickLang(
+              lang,
+              rightIsInferred
+                ? `交互控件侵入估算默认右侧安全区：${atom.label} 右边 ${atom.rect.right}${unit} > 默认安全右线 ${safeRightX}${unit}（默认右侧安全区 ${rightInset}${unit}，侵入 ${intrusion}${unit}，未提供实测安全区）`
+                : `交互控件侵入右侧安全区：${atom.label} 右边 ${atom.rect.right}${unit} > 安全右线 ${safeRightX}${unit}（右侧安全区 ${rightInset}${unit}，侵入 ${intrusion}${unit}）`,
+              rightIsInferred
+                ? `Control intrudes into estimated default right safe area: ${atom.label} right ${atom.rect.right}${unit} > heuristic safe right ${safeRightX}${unit} (default safe right ${rightInset}${unit}, intrusion ${intrusion}${unit}; unmeasured fallback)`
+                : `Control intrudes into right safe area: ${atom.label} right ${atom.rect.right}${unit} > safe right ${safeRightX}${unit} (intrusion ${intrusion}${unit})`,
+            ),
+            {
+              kind: 'safe-area',
+              direction: 'right',
+              measuredPx: round2(viewport.width - atom.rect.right),
+              expectedPx: rightInset,
+              safeAreaLineX: safeRightX,
+              highlightRect: makeBoxRect(safeRightX, 0, viewport.width, viewport.height),
+              evidenceSource: rightEdge.source,
+              isInferred: rightIsInferred,
+              unit,
+            },
+            'right',
           );
         }
       }
