@@ -363,6 +363,48 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return text ? `${tag} "${text}"` : tag;
   };
 
+  const pageNotices = new WeakSet<HTMLElement>();
+  const pageWidth = document.documentElement.clientWidth;
+  const spansPage = (rect: DOMRect): boolean =>
+    Math.abs(rect.left) <= 1 && Math.abs(rect.right - pageWidth) <= 1;
+
+  const isPageNotice = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
+    // A flat region at the document edge can be part of the page header. Keep framed
+    // surfaces, nested content and positioned overlays eligible for card analysis.
+    if (
+      !el.matches('div[role="region"], section[role="region"]') ||
+      Math.abs(rect.top + window.scrollY) > 1 ||
+      !spansPage(rect) ||
+      (style.position !== 'static' && style.position !== 'relative') ||
+      style.borderRadius !== '0px' ||
+      (Number.parseFloat(style.borderTopWidth) > 0 && !isTransparentBg(style.borderTopColor)) ||
+      (Number.parseFloat(style.borderBottomWidth) > 0 && !isTransparentBg(style.borderBottomColor)) ||
+      (Number.parseFloat(style.borderLeftWidth) > 0 && !isTransparentBg(style.borderLeftColor)) ||
+      (Number.parseFloat(style.borderRightWidth) > 0 && !isTransparentBg(style.borderRightColor))
+    ) return false;
+    const parent = el.parentElement;
+    if (
+      parent !== document.body &&
+      (!parent?.matches('body > div:not([role])') || detectedCardSet.has(parent))
+    ) return false;
+
+    // Allow visually hidden skip links between the notice and the full-width landmark.
+    let next = el.nextElementSibling;
+    for (let i = 0; next && i < 4; i++, next = next.nextElementSibling) {
+      const bar = getRect(next);
+      if (bar.width <= 1 || bar.height <= 1) continue;
+      if (!next.matches('header, nav, [role="banner"], [role="navigation"]')) return false;
+      const barStyle = getStyle(next);
+      return (
+        spansPage(bar) &&
+        Math.abs(bar.top - rect.bottom) <= 1 &&
+        barStyle.visibility === 'visible' &&
+        Number.parseFloat(barStyle.opacity) >= 0.2
+      );
+    }
+    return false;
+  };
+
   const looksLikeVisualCard = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
     if (rect.width < 160 || rect.height < 40) return false;
     if (rect.width >= vw * 0.96 && rect.height >= vh * 0.9) return false;
@@ -376,6 +418,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     // Semantic <article>/<fieldset>/[role="region"] must carry visible card chrome (bg, border, or shadow)
     // so transparent borderless list rows (e.g. `<ul><li><article class="item">`) aren't misclassified as cards.
     if (el.matches(SEMANTIC_CARD_SELECTOR)) {
+      if (hasBg && !hasShadow && isPageNotice(el, rect, style)) {
+        pageNotices.add(el);
+        return false;
+      }
       return hasBg || hasBorder || hasShadow;
     }
     if (
@@ -1389,6 +1435,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       while (cur && cur !== rootScope) {
         if (
           detectedCardSet.has(cur) ||
+          pageNotices.has(cur) ||
           cur.matches(
             '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], section, header, aside, nav',
           )
