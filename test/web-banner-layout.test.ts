@@ -179,6 +179,41 @@ describe('page-wide notices and independent cards', () => {
     expect(findings.filter(f => f.rule === 'content-clipped-or-overflow')).toEqual([]);
   });
 
+  const actions = '<p>Choose a setting</p><button>Save</button>';
+  const wrappedList = `<article style="background:white">
+    <div role="listbox" style="height:30px"><div style="height:3000px"><p role="option">Choice</p></div></div>
+    <button>Save</button></article>`;
+  it.each(notices)('isolates exposed content from decorations and virtual lists in a $tag notice at $viewport.width', async ({ tag, viewport }) => {
+    for (const [content, height, border, inset, bottom] of [
+      [actions, 48, 0, '0 -40px 0 0', 20],
+      [actions, 68, 10, '0 -40px 0 0', 10],
+      ['<h2>Please review cookie preferences before continuing</h2>', 48, 0, '0 -40px 0 0', 12],
+      [actions, 68, 0, '0 0 -20px 0', 0],
+      [wrappedList, 68, 0, '', 0],
+      [wrappedList, 48, 0, '', 20],
+    ] as const) {
+      const decoration = inset ? `<style>
+        #notice { position: relative }
+        #notice::after { content: ""; position: absolute; inset: ${inset}; pointer-events: none }
+      </style>` : '';
+      const { findings } = await analyze(clippedNotice(tag, content, height, border) + decoration, viewport);
+      const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+      expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+        .toEqual(bottom ? [['#notice', 'bottom', bottom]] : []);
+    }
+  });
+
+  it.each(['visible', 'clip'])('checks both notice axes through an overflow-x: %s wrapper', async overflowX => {
+    const html = clippedNotice('div', wrappedList, 48) + `<style>
+      article { overflow-x: ${overflowX} }
+      button { width: calc(100% + 20px) }
+    </style>`;
+    const { findings } = await analyze(html, mobile);
+    const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow' && f.subject.selector === '#notice');
+    expect(clips.map(f => [f.spacingMetrics?.direction, f.deltaPx]).sort())
+      .toEqual(overflowX === 'clip' ? [['bottom', 20]] : [['bottom', 20], ['right', 20]]);
+  });
+
   it.each([desktop, mobile])('measures a nested field separately from intentional truncation at $width', async viewport => {
     const { findings } = await analyze(`<!doctype html>
       <style>
