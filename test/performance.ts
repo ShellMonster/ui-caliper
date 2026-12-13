@@ -1,7 +1,15 @@
 import { loadavg } from 'node:os';
-import { expect, type TestContext } from 'vitest';
+import { afterEach, expect, type TestContext } from 'vitest';
 import type { RailGridAnalysis } from '../src/core/types.js';
-import type { Sample } from './performance-reporter.js';
+import { benchmarks, type Sample } from './performance-gate.js';
+
+// Keep missing or duplicate measurements visible as assertion failures in Vitest JSON.
+afterEach(({ task }) => {
+  const benchmark = benchmarks.find(b => b.pattern.test(task.name));
+  if (!benchmark) return;
+  const { measurements = [] } = task.meta as { measurements?: Sample[] };
+  expect(measurements.map(s => s.scenario).sort()).toEqual([...benchmark.scenarios].sort());
+});
 
 export function checkPerformance(
   task: TestContext['task'],
@@ -28,7 +36,7 @@ export function checkPerformance(
   }
   const record = task.meta as { measurements?: Sample[] };
   const sample = {
-    scenario, analysisTimeMs, budgetMs, load1m: loadavg()[0], atomsExtracted,
+    scenario, project: task.file.projectName ?? '', analysisTimeMs, budgetMs, load1m: loadavg()[0], atomsExtracted,
     decisions: decisions.length, findings: findings.length,
     extractTimeMs, virtualItemsSampled, prunedSubtrees, domNodesVisited,
     passed: (task.result?.errors?.length ?? 0) === priorErrors,
