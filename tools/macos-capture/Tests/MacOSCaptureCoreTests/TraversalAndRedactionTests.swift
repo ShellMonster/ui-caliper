@@ -188,7 +188,10 @@ struct TraversalAndRedactionTests {
         #expect(nodeRes.stats.nodesEmitted == 3)
 
         // Simulated timeout via deterministic clock advancing past deadline on 3rd tick.
-        var tick: UInt64 = 0
+        final class TickCounter: @unchecked Sendable {
+            var value: UInt64 = 0
+        }
+        let tick = TickCounter()
         let timeoutRes = TreeTraverser.traverse(
             rootSource: root,
             windowFrameGlobalPt: windowFrame,
@@ -197,12 +200,269 @@ struct TraversalAndRedactionTests {
             timeoutMs: 100,
             redactInputValues: true,
             nowNanos: {
-                tick += 1
-                if tick <= 2 { return 1_000_000_000 }
+                tick.value += 1
+                if tick.value <= 2 { return 1_000_000_000 }
                 return 1_000_000_000 + 200_000_000
             }
         )
         #expect(timeoutRes.stats.truncated == true)
         #expect(timeoutRes.stats.truncationReason == .timeout)
+    }
+
+    @Test("Redacts AXSecureTextField and editable input descendants and prunes them at read time")
+    func secureAndEditableInputDescendantRedactionAndReadTimePruning() throws {
+        final class SpyAXNode: AXNodeSource, @unchecked Sendable {
+            let role: String
+            let subrole: String?
+            let identifier: String?
+            let isHidden: Bool
+            let isEnabled: Bool
+            let isFocused: Bool
+            let isSelected: Bool?
+            let frameGlobalPt: RectPt?
+            private let _title: String?
+            private let _label: String?
+            private let _value: String?
+            private let _children: [any AXNodeSource]
+
+            var titleReadCount = 0
+            var labelReadCount = 0
+            var valueReadCount = 0
+            var loadChildrenCount = 0
+
+            init(
+                role: String,
+                subrole: String? = nil,
+                title: String? = nil,
+                label: String? = nil,
+                identifier: String? = nil,
+                value: String? = nil,
+                isHidden: Bool = false,
+                frameGlobalPt: RectPt?,
+                children: [any AXNodeSource] = []
+            ) {
+                self.role = role
+                self.subrole = subrole
+                self._title = title
+                self._label = label
+                self.identifier = identifier
+                self._value = value
+                self.isHidden = isHidden
+                self.isEnabled = true
+                self.isFocused = false
+                self.isSelected = nil
+                self.frameGlobalPt = frameGlobalPt
+                self._children = children
+            }
+
+            var title: String? {
+                titleReadCount += 1
+                return _title
+            }
+
+            var label: String? {
+                labelReadCount += 1
+                return _label
+            }
+
+            var value: String? {
+                valueReadCount += 1
+                return _value
+            }
+
+            func loadChildren() -> [any AXNodeSource] {
+                loadChildrenCount += 1
+                return _children
+            }
+        }
+
+        let windowFrame = RectPt(left: 0, top: 0, width: 400, height: 300)
+        let secureChild = StaticAXNode(
+            role: "AXStaticText",
+            title: "CHILD_TITLE",
+            label: "CHILD_LABEL",
+            value: "CHILD",
+            frameGlobalPt: RectPt(left: 24, top: 44, width: 100, height: 16)
+        )
+        let secureField = SpyAXNode(
+            role: "AXSecureTextField",
+            title: "SECRET_TITLE",
+            label: "SECRET_LABEL",
+            identifier: "password-field",
+            value: "TOP_SECRET",
+            frameGlobalPt: RectPt(left: 20, top: 40, width: 200, height: 24),
+            children: [secureChild]
+        )
+        let normalChild = StaticAXNode(
+            role: "AXStaticText",
+            title: "NORMAL_SUBTITLE",
+            label: "NORMAL_SUBLABEL",
+            value: "NORMAL_SUBTEXT",
+            frameGlobalPt: RectPt(left: 24, top: 84, width: 100, height: 16)
+        )
+        let normalField = SpyAXNode(
+            role: "AXTextField",
+            title: "EMAIL_TITLE",
+            label: "EMAIL_LABEL",
+            identifier: "email-field",
+            value: "USER_EMAIL",
+            frameGlobalPt: RectPt(left: 20, top: 80, width: 200, height: 24),
+            children: [normalChild]
+        )
+        let root = SpyAXNode(
+            role: "AXWindow",
+            title: "Fixture",
+            frameGlobalPt: windowFrame,
+            children: [secureField, normalField]
+        )
+
+        let defaultRes = TreeTraverser.traverse(
+            rootSource: root,
+            windowFrameGlobalPt: windowFrame,
+            maxDepth: 8,
+            maxNodes: 100,
+            timeoutMs: 5000,
+            redactInputValues: true
+        )
+        let defaultJSON = String(decoding: try CaptureJSONCodec.encode(defaultRes.root, pretty: false), as: UTF8.self)
+        for forbidden in ["TOP_SECRET", "SECRET_TITLE", "SECRET_LABEL", "CHILD", "CHILD_TITLE", "CHILD_LABEL", "USER_EMAIL", "EMAIL_TITLE", "EMAIL_LABEL", "NORMAL_SUBTEXT", "NORMAL_SUBTITLE", "NORMAL_SUBLABEL"] {
+            #expect(!defaultJSON.contains(forbidden), "Redacted JSON leaked \(forbidden)")
+        }
+        #expect(secureField.valueReadCount == 0)
+        #expect(secureField.titleReadCount == 0)
+        #expect(secureField.labelReadCount == 0)
+        #expect(secureField.loadChildrenCount == 0)
+        #expect(normalField.valueReadCount == 0)
+        #expect(normalField.titleReadCount == 0)
+        #expect(normalField.labelReadCount == 0)
+        #expect(normalField.loadChildrenCount == 0)
+
+        // Even with redactInputValues == false (--no-redact-inputs), AXSecureTextField and its descendants must never leak.
+        let unredactedRes = TreeTraverser.traverse(
+            rootSource: root,
+            windowFrameGlobalPt: windowFrame,
+            maxDepth: 8,
+            maxNodes: 100,
+            timeoutMs: 5000,
+            redactInputValues: false
+        )
+        let unredactedJSON = String(decoding: try CaptureJSONCodec.encode(unredactedRes.root, pretty: false), as: UTF8.self)
+        for forbidden in ["TOP_SECRET", "SECRET_TITLE", "SECRET_LABEL", "CHILD", "CHILD_TITLE", "CHILD_LABEL"] {
+            #expect(!unredactedJSON.contains(forbidden), "Unredacted mode leaked secure field data: \(forbidden)")
+        }
+        #expect(secureField.valueReadCount == 0)
+        #expect(secureField.loadChildrenCount == 0)
+        #expect(unredactedJSON.contains("USER_EMAIL"))
+    }
+
+    @Test("Bounds real visited nodes when maxNodes is small and thousands of hidden children exist")
+    func boundedVisitsWithManyHiddenChildrenAndDepthCap() {
+        final class DepthProbeNode: AXNodeSource, @unchecked Sendable {
+            let role: String = "AXGroup"
+            let subrole: String? = nil
+            let title: String? = nil
+            let label: String? = nil
+            let identifier: String? = nil
+            let value: String? = nil
+            let isHidden: Bool = false
+            let isEnabled: Bool = true
+            let isFocused: Bool = false
+            let isSelected: Bool? = nil
+            let frameGlobalPt: RectPt? = RectPt(left: 10, top: 10, width: 100, height: 40)
+            var loadChildrenCalls = 0
+            private let _children: [any AXNodeSource]
+
+            init(children: [any AXNodeSource]) {
+                self._children = children
+            }
+
+            func childCount() -> Int? {
+                _children.count
+            }
+
+            func loadChildren() -> [any AXNodeSource] {
+                loadChildrenCalls += 1
+                return _children
+            }
+        }
+
+        let windowFrame = RectPt(left: 0, top: 0, width: 400, height: 300)
+        let hiddenChildren = (0..<5000).map { idx in
+            StaticAXNode(
+                role: "AXButton",
+                title: "Hidden-\(idx)",
+                isHidden: true,
+                frameGlobalPt: RectPt(left: 10, top: 10, width: 40, height: 20)
+            )
+        }
+        let hiddenRoot = StaticAXNode(
+            role: "AXWindow",
+            frameGlobalPt: windowFrame,
+            children: hiddenChildren
+        )
+
+        let res = TreeTraverser.traverse(
+            rootSource: hiddenRoot,
+            windowFrameGlobalPt: windowFrame,
+            maxDepth: 10,
+            maxNodes: 2,
+            timeoutMs: 5000,
+            redactInputValues: true
+        )
+        #expect(res.stats.truncated == true)
+        #expect(res.stats.truncationReason == .maxNodes)
+        #expect(res.stats.nodesVisited == TreeTraverser.visitBudget(forMaxNodes: 2))
+        #expect(res.stats.nodesVisited == 18)
+        #expect(res.stats.prunedHiddenCount == 17)
+        #expect(res.stats.prunedNodeCapCount == 4983)
+
+        // Depth cap = 1 should not materialize children at depth 1.
+        let leaf = StaticAXNode(role: "AXStaticText", value: "Leaf", frameGlobalPt: RectPt(left: 12, top: 12, width: 40, height: 16))
+        let probe = DepthProbeNode(children: [leaf])
+        let depthContainer = DepthProbeNode(children: [probe])
+        let depthRes = TreeTraverser.traverse(
+            rootSource: depthContainer,
+            windowFrameGlobalPt: windowFrame,
+            maxDepth: 1,
+            maxNodes: 100,
+            timeoutMs: 5000,
+            redactInputValues: true
+        )
+        #expect(depthRes.stats.truncated == true)
+        #expect(depthRes.stats.truncationReason == .maxDepth)
+        #expect(probe.loadChildrenCalls == 0)
+    }
+
+    @Test("Detects timeout when loadChildren blocks past timeoutMs")
+    func timeoutWhenLoadChildrenBlocks() {
+        final class BlockingNode: AXNodeSource, @unchecked Sendable {
+            let role: String = "AXWindow"
+            let subrole: String? = "AXStandardWindow"
+            let title: String? = "Slow"
+            let label: String? = nil
+            let identifier: String? = nil
+            let value: String? = nil
+            let isHidden: Bool = false
+            let isEnabled: Bool = true
+            let isFocused: Bool = false
+            let isSelected: Bool? = nil
+            let frameGlobalPt: RectPt? = RectPt(left: 0, top: 0, width: 400, height: 300)
+
+            func loadChildren() -> [any AXNodeSource] {
+                usleep(200_000)
+                return []
+            }
+        }
+
+        let res = TreeTraverser.traverse(
+            rootSource: BlockingNode(),
+            windowFrameGlobalPt: RectPt(left: 0, top: 0, width: 400, height: 300),
+            maxDepth: 8,
+            maxNodes: 100,
+            timeoutMs: 100,
+            redactInputValues: true
+        )
+        #expect(res.stats.truncated == true)
+        #expect(res.stats.truncationReason == .timeout)
     }
 }

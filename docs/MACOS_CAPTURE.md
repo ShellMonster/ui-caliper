@@ -10,17 +10,20 @@ Standalone Swift helper for capturing native macOS application window accessibil
 
 ## 1. Security, Privacy, and Permission Boundaries
 
-1. **Explicit target required**: Every capture must specify `--pid`, `--bundle-id`, or `--window-id`. The helper never enumerates or captures the desktop, personal applications, or arbitrary window trees.
-2. **Strict PID and window verification**: When both `--pid` (or `--bundle-id`) and `--window-id` are passed, the helper verifies that the on-screen `CGWindow` owning PID matches the requested PID and rejects mismatches with `pid_window_mismatch`.
+1. **Explicit target required & scoped lookup**: Every capture must specify `--pid`, `--bundle-id`, or `--window-id`. The helper resolves explicit `--pid` / `--bundle-id` targets before touching CoreGraphics window lists, never enumerates arbitrary desktop trees, and narrows CoreGraphics queries to the target:
+   - When `--window-id` is supplied, the helper queries CoreGraphics strictly via `CGWindowListCopyWindowInfo([.optionIncludingWindow], windowId)` (single-window lookup, no global catalog read). If the window belongs to a different PID than requested, foreign `title`/`ownerName` fields are not read.
+   - **OS API boundary (PID-only lookup & ScreenCaptureKit)**: CoreGraphics does not expose a PID-scoped `CGWindowListOption`; when only `--pid` / `--bundle-id` is passed (without `--window-id`), the helper reads the on-screen window catalog and filters immediately on `kCGWindowOwnerPID == targetPid` before reading any `kCGWindowName`, `kCGWindowOwnerName`, or bounds. Likewise, macOS 14 `ScreenCaptureKit` requires `SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)` to obtain an `SCWindow`; the helper selects strictly by `windowID == targetWindowId && owningApplication?.processID == targetPid` without inspecting or retaining metadata for other windows.
+2. **Strict PID and window verification (no order-based guessing)**: When both `--pid` (or `--bundle-id`) and `--window-id` are passed, the helper verifies that the `CGWindow` owning PID matches the requested PID and rejects mismatches with `pid_window_mismatch`. When multiple windows of the same PID share the same frame (within `8pt`) and `CGWindow` titles are unavailable, both `--window-id` and `--window-title` paths refuse to guess by array ordering and fail with `window_ambiguous` (exit code `4`) without taking a screenshot.
 3. **Never prompts or mutates OS permissions**:
    - Accessibility is checked strictly via `AXIsProcessTrusted()` (never `AXIsProcessTrustedWithOptions` with prompt).
    - Screen Recording is checked strictly via `CGPreflightScreenCaptureAccess()` (never `CGRequestScreenCaptureAccess()`). `SCShareableContent` is not called when preflight returns `false`.
 4. **Fail-fast AX, graceful screenshot degradation**:
    - If Accessibility is denied, capture fails immediately with `status: "error"`, `error.code: "ax_permission_denied"`, and exit code `3`.
    - If Accessibility is granted and Screen Recording is denied, capture degrades cleanly to geometry-only (`status: "degraded"`, `screenshot.status: "permission_denied"`, `screenshot.failureReason` populated, exit code `0`).
-5. **Sensitive input redaction**:
-   - `AXSecureTextField` (by role or subrole) is **always** redacted (`value: null`, `valueRedacted: true`).
-   - Editable input controls (`AXTextField`, `AXTextArea`, `AXComboBox`, `AXSearchField`) are redacted by default (`redactInputValues: true`). Passing `--no-redact-inputs` opts in for non-secure inputs only.
+5. **Sensitive input redaction & read-time subtree pruning**:
+   - `AXSecureTextField` (by role or subrole) is **always** redacted regardless of `--no-redact-inputs`: leakable text attributes (`value`, `title`, `label`) are neither read nor emitted (`valueRedacted: true`), and its child subtree (e.g., nested `AXStaticText`) is pruned at read time without calling `loadChildren`.
+   - Editable input controls (`AXTextField`, `AXTextArea`, `AXComboBox`, `AXSearchField`) apply the same read-time attribute redaction and descendant subtree pruning by default (`redactInputValues: true`). Passing `--no-redact-inputs` opts in for non-secure inputs only; `AXSecureTextField` and its descendants remain unconditionally protected.
+   - **Screenshot pixel privacy distinction**: AX redaction protects accessibility JSON fields and subtrees only. It does **not** mask or blur pixels inside a `ScreenCaptureKit` PNG screenshot (while macOS renders `NSSecureTextField` characters as bullets, visible text in ordinary inputs remains visible in PNG captures). Pass `--geometry-only` whenever pixel-level screenshot privacy is required.
 6. **Zero network / upload**: The helper performs local read-only inspection only and writes PNG output only when `--screenshot-out <path>` is explicitly provided.
 
 ## 2. Build, Test, and Run Commands
@@ -87,17 +90,17 @@ cd tools/macos-capture
 | `--window-title <string>` | — | Exact window title match (disambiguates multi-window apps). |
 | `--geometry-only` | `false` | Skips ScreenCaptureKit and returns AX geometry only (`screenshot.status = "skipped_geometry_only"`). |
 | `--screenshot-out <path>` | — | Optional file path to write the captured window PNG. |
-| `--max-depth <int>` | `24` | `1..64`. Deeper children are pruned and `truncationReason = "max_depth"` is recorded. |
-| `--max-nodes <int>` | `2000` | `1..10000`. Traversal stops at cap with `truncationReason = "max_nodes"`. |
-| `--timeout-ms <int>` | `10000` | `100..60000`. Monotonic clock deadline; stops with `truncationReason = "timeout"`. |
-| `--no-redact-inputs` | `false` | Emits non-secure editable field values. `AXSecureTextField` remains unconditionally redacted. |
+| `--max-depth <int>` | `24` | `1..64`. Probes child count via `AXUIElementGetAttributeValueCount` without materializing deeper children; records `truncationReason = "max_depth"`. |
+| `--max-nodes <int>` | `2000` | `1..10000`. Bounds both emitted nodes (`maxNodes`) and real visited nodes (`visitBudget = max(maxNodes * 8, maxNodes + 16)`), reading children in batches of up to 64; stops with `truncationReason = "max_nodes"`. |
+| `--timeout-ms <int>` | `10000` | `100..60000`. Single monotonic deadline shared across AX window lookup, AX traversal (with `AXUIElementSetMessagingTimeout`), and screenshot start; aborts blocking calls with `error.code = "timeout"` (exit code `5`, no screenshot). |
+| `--no-redact-inputs` | `false` | Emits non-secure editable field values and descendants. `AXSecureTextField` and its descendants remain unconditionally redacted and pruned at read time. |
 | `--compact` / `--pretty` | `--pretty` | Minified single-line vs. pretty-printed JSON. |
 
 ### Exit Codes
 
 | Exit Code | Meaning | `error.code` values |
 | --- | --- | --- |
-| `0` | Success (`ok`) or geometry-only degradation (`degraded`) | `null` |
+| `0` | Success (`ok`) or geometry-only degradation (`degraded`) | omitted (`undefined` / `null`) |
 | `2` | Invalid arguments or missing explicit target | `invalid_arguments`, `target_required` |
 | `3` | Accessibility permission denied | `ax_permission_denied` |
 | `4` | Target resolution or window/PID matching failure | `app_not_found`, `window_not_found`, `window_ambiguous`, `pid_window_mismatch` |
@@ -107,25 +110,41 @@ cd tools/macos-capture
 
 All outputs on stdout are valid UTF-8 JSON with deterministic sorted keys.
 
+### Optional / Nullable Key Serialization (`1.0.0` Compatibility Contract)
+
+Swift's `JSONEncoder` encodes `Optional` properties with `encodeIfPresent`, meaning **optional keys whose value is absent (`nil`) are omitted from the serialized JSON object** rather than emitted as `"key": null`. This preserves wire compatibility across all `1.0.0` fixtures and consumers:
+
+- **Producers (`ui-caliper-macos-capture`)**: Omit absent optional keys (`?` below).
+- **Decoders (Swift `CaptureJSONCodec.decode` and downstream TypeScript adapters)**: MUST accept **both** omitted keys and explicit `null` values (e.g., TypeScript `field?: T | null` with `field ?? null`).
+
+Keys omitted when absent by type:
+- `CaptureResponse`: `display`, `window`, `root`, `stats`, `error`
+- `CaptureRequest`: `pid`, `bundleId`, `windowId`, `windowTitle`, `screenshotOutPath`
+- `WindowMetadata`: `bundleId`, `appName`, `subrole`
+- `ScreenshotInfo`: `format`, `filePath`, `scaleFactor`, `logicalSizePt`, `physicalSizePx`, `contentRectLocalPt`, `failureReason`
+- `AXNodeSnapshot`: `parentId`, `subrole`, `title`, `label`, `identifier`, `value`, `selected`
+- `CaptureStats`: `truncationReason` (omitted when `truncated === false`)
+- `CaptureError`: `details`
+
 ### Top-Level `CaptureResponse`
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `schemaVersion` | `"1.0.0"` | Semantic version of this helper protocol. |
-| `platform` | `"macos"` | Constant platform identifier. |
-| `unit` | `"pt"` | All geometry coordinates are in logical points (`pt`). |
-| `status` | `"ok" \| "degraded" \| "error"` | Overall outcome. `degraded` means AX geometry succeeded while screenshot was denied or failed. |
-| `capturedAt` | `string` | ISO-8601 UTC timestamp with fractional seconds. |
-| `permissions` | `{ accessibility: boolean, screenRecording: boolean }` | Read-only permission snapshot at capture time. |
-| `request` | `CaptureRequest` | Echo of normalized request parameters and bounds. |
-| `display` | `DisplayMetadata \| null` | Target display holding the largest intersection area with the window. |
-| `displays` | `DisplayMetadata[]` | Active display geometry list (hardware bounds, visible bounds, `backingScaleFactor`, `physicalSizePx`). |
-| `window` | `WindowMetadata \| null` | Verified window metadata, global/local frames, chrome heights, and coordinate transform. |
-| `screenshot` | `ScreenshotInfo` | Screenshot status, scale factor, logical `pt` size, original `physicalSizePx`, `contentRectLocalPt`, and `failureReason`. |
-| `root` | `AXNodeSnapshot \| null` | Bounded, visible-subtree accessibility tree rooted at the target `AXWindow`. |
-| `stats` | `CaptureStats \| null` | Traversal counts, pruning counts, redaction count, truncation reason, and elapsed time (`ms`). |
-| `warnings` | `CaptureWarning[]` | Non-fatal conditions (`window_clipped_by_display`, `tree_truncated`, `screenshot_permission_denied`, `screenshot_capture_failed`). |
-| `error` | `CaptureError \| null` | Structured error (`code`, `message`, optional `details`) when `status === "error"`. |
+| Field | Type | Presence | Description |
+| --- | --- | --- | --- |
+| `schemaVersion` | `"1.0.0"` | required | Semantic version of this helper protocol. |
+| `platform` | `"macos"` | required | Constant platform identifier. |
+| `unit` | `"pt"` | required | All geometry coordinates are in logical points (`pt`). |
+| `status` | `"ok" \| "degraded" \| "error"` | required | Overall outcome. `degraded` means AX geometry succeeded while screenshot was denied or failed. |
+| `capturedAt` | `string` | required | ISO-8601 UTC timestamp with fractional seconds. |
+| `permissions` | `{ accessibility: boolean, screenRecording: boolean }` | required | Read-only permission snapshot at capture time. |
+| `request` | `CaptureRequest` | required | Echo of normalized request parameters and bounds (absent optional request fields omitted). |
+| `display` | `DisplayMetadata` | optional (omitted when absent) | Target display holding the largest intersection area with the window. |
+| `displays` | `DisplayMetadata[]` | required | Active display geometry list (empty array on early error). |
+| `window` | `WindowMetadata` | optional (omitted when absent) | Verified window metadata, global/local frames, chrome heights, and coordinate transform. |
+| `screenshot` | `ScreenshotInfo` | required | Screenshot status (`status` always present; optional metadata fields omitted when absent). |
+| `root` | `AXNodeSnapshot` | optional (omitted when absent) | Bounded, visible-subtree accessibility tree rooted at the target `AXWindow`. |
+| `stats` | `CaptureStats` | optional (omitted when absent) | Traversal counts, pruning counts, redaction count, optional `truncationReason`, and elapsed time (`ms`). |
+| `warnings` | `CaptureWarning[]` | required | Non-fatal conditions (`window_clipped_by_display`, `tree_truncated`, `screenshot_permission_denied`, `screenshot_capture_failed`). |
+| `error` | `CaptureError` | optional (omitted when `status !== "error"`) | Structured error (`code`, `message`, optional `details`) when `status === "error"`. |
 
 ### Coordinate Space and Multi-Display Scaling
 
@@ -158,24 +177,25 @@ Every rectangle (`frameGlobalPt`, `frameLocalPt`, `clippedLocalPt`, `contentRect
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `id`, `parentId`, `depth` | `string`, `string \| null`, `number` | Deterministic preorder IDs (`ax-1`, `ax-2`, ...). |
-| `role`, `subrole` | `string`, `string \| null` | Raw Apple `AXRole` / `AXSubrole`. |
+| `id`, `parentId?`, `depth` | `string`, `string` (optional), `number` | Deterministic preorder IDs (`ax-1`, `ax-2`, ...). `parentId` omitted on root. |
+| `role`, `subrole?` | `string`, `string` (optional) | Raw Apple `AXRole` / `AXSubrole`. `subrole` omitted when absent. |
 | `roleCategory` | `AXRoleCategory` | Normalized bucket: `window`, `titlebar`, `toolbar`, `navigation`, `list`, `table`, `container`, `card`, `heading`, `button`, `field`, `segmented`, `text`, `image`, `overlay`, `other`. |
-| `title`, `label`, `identifier` | `string \| null` | `kAXTitleAttribute`, `kAXDescriptionAttribute`, `kAXIdentifierAttribute`. |
-| `value`, `valueRedacted` | `string \| null`, `boolean` | Redacted inputs emit `value: null` and `valueRedacted: true`. |
-| `enabled`, `focused`, `selected` | `boolean`, `boolean`, `boolean \| null` | Element interaction state. |
+| `title?`, `label?`, `identifier?` | `string` (optional) | `kAXTitleAttribute`, `kAXDescriptionAttribute`, `kAXIdentifierAttribute` (omitted when absent; `title` and `label` omitted on redacted inputs). |
+| `value?`, `valueRedacted` | `string` (optional), `boolean` | Redacted inputs omit `value` (plus `title` and `label`), set `valueRedacted: true`, and prune descendants (`children: []`). |
+| `enabled`, `focused`, `selected?` | `boolean`, `boolean`, `boolean` (optional) | Element interaction state (`selected` omitted when absent). |
 | `frameGlobalPt`, `frameLocalPt`, `clippedLocalPt` | `RectPt` | Global, window-local, and window-clipped logical `pt` rects. |
 | `isClippedByWindow` | `boolean` | `true` when the node extends past the window frame by `> 0.5pt`. |
 | `inTitlebar`, `inToolbar`, `inNavigation` | `boolean` | Subtree context flags for downstream UI Caliper `inNavContainer` / `inPageHeader` mapping. |
-| `children` | `AXNodeSnapshot[]` | Visible child subtrees within `maxDepth` and `maxNodes`. |
+| `children` | `AXNodeSnapshot[]` | Visible child subtrees within `maxDepth`, `maxNodes`, and `visitBudget`. |
 
 ## 5. TypeScript Adapter Consumption Guide
 
 Downstream TypeScript integration (`src/adapters/macos/`) can spawn `ui-caliper-macos-capture` via `execFile` (with timeout) and map `CaptureResponse` into UI Caliper's `CaptureSnapshot`:
 
+- **Optional-key decoding notice**: Type optional fields as `field?: T | null` and normalize with `?? null` / `?? undefined` (e.g., `response.error ?? null`, `response.root ?? null`, `node.value ?? null`, `stats.truncationReason ?? null`) because Swift omits absent optional keys in `1.0.0` JSON.
 - `platform`: `'macos'` (once `PlatformKind` is extended in the TypeScript integration phase)
 - `unit`: `'pt'`
-- `scaleFactor`: `response.screenshot.scaleFactor ?? response.window.coordinateSpace.scaleFactor`
+- `scaleFactor`: `response.screenshot.scaleFactor ?? response.window?.coordinateSpace.scaleFactor ?? 1`
 - `screenSizePx`: `response.screenshot.physicalSizePx`
 - `viewport`: `{ id: 'macos-window', label: response.window.title, width: Math.round(response.window.frameLocalPt.width), height: Math.round(response.window.frameLocalPt.height) }`
 - `atoms`: Walk `response.root` and map `roleCategory` to `AtomKind` / `subKind`, using `clippedLocalPt` (or `frameLocalPt`) directly as `BoxRect`, propagating `inToolbar || inNavigation` to `inNavContainer` and `inTitlebar` to `inPageHeader`.
@@ -197,9 +217,9 @@ Deterministic, anonymous JSON fixtures live in `test/fixtures/macos-capture/` an
 ## 7. Verification and Known Limits
 
 - **Verified locally**:
-  - `swift build` and `swift test` in `tools/macos-capture/` (18 tests across 4 suites passing: negative-coordinate global-to-local transforms, multi-display scale selection, strict PID/window matching, ambiguity and mismatch rejection, visible subtree pruning, window clipping, `maxDepth`/`maxNodes`/`timeoutMs` truncation, sensitive input redaction, permission denial/degradation paths, and round-trip verification of all 5 fixtures).
-  - Compiled CLI smoke tests (`version`, `check-permissions`, missing-target `target_required` exit 2, non-existent PID `app_not_found` exit 4).
-  - Live end-to-end capture against the disposable synthetic `ui-caliper-macos-fixture-app` window (AX geometry + `ScreenCaptureKit` PNG capture, `--geometry-only` mode, 2 redacted input fields, 34 emitted AX nodes in ~30ms).
+  - `swift build` and `swift test` in `tools/macos-capture/` (27 tests across 4 suites passing: negative-coordinate global-to-local transforms, multi-display scale selection, strict PID/window matching, ambiguity rejection for same-PID/same-frame windows with nil CG titles, mismatch rejection, scoped window lookup, visible subtree pruning, window clipping, bounded visit budget (`maxNodes=2` + 5,000 hidden children -> 18 visits, `max_nodes` truncation), depth-cap count probing without child materialization, shared deadline timeout aborting blocking window lookup and `loadChildren`, read-time input/descendant redaction, protocol JSON key-omission + explicit-null decoding compatibility, permission denial/degradation paths, and round-trip verification of all 5 fixtures).
+  - Compiled CLI smoke tests (`version`, `check-permissions`, missing-target `target_required` exit 2).
+  - Live end-to-end capture against the disposable synthetic `ui-caliper-macos-fixture-app` window (`--geometry-only` default redaction, `--no-redact-inputs` confirming `AXSecureTextField` stays redacted while ordinary input emits, and `--max-nodes 3 --max-depth 2` bounded truncation).
 - **Not verified on live OS hardware in this environment**:
   - Physical multi-display setups with mixed 1x/2x monitors and negative monitor origins (verified via unit tests and `multi-display-negative-coords.json`).
   - Live OS-level denied Accessibility / denied Screen Recording runs (host session had both permissions granted; denial and degradation paths are verified via injected `PermissionProvider` unit tests and fixtures).

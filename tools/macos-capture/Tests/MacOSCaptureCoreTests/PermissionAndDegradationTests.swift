@@ -178,4 +178,144 @@ struct PermissionAndDegradationTests {
         #expect(res.screenshot.status == .skippedGeometryOnly)
         #expect(spy.callCount == 0)
     }
+
+    @Test("Enforces shared deadline when loadChildren blocks past timeoutMs without capturing screenshot")
+    func sharedDeadlineAbortsBlockingTraversal() async {
+        final class SlowRootNode: AXNodeSource, @unchecked Sendable {
+            let role: String = "AXWindow"
+            let subrole: String? = "AXStandardWindow"
+            let title: String? = "Slow Window"
+            let label: String? = nil
+            let identifier: String? = nil
+            let value: String? = nil
+            let isHidden: Bool = false
+            let isEnabled: Bool = true
+            let isFocused: Bool = false
+            let isSelected: Bool? = nil
+            let frameGlobalPt: RectPt? = RectPt(left: 120, top: 80, width: 720, height: 460)
+
+            func loadChildren() -> [any AXNodeSource] {
+                usleep(500_000)
+                return []
+            }
+        }
+
+        struct SlowAXWindowProvider: AXWindowProvider {
+            let candidate: AXWindowCandidate
+            func listAXWindows(for pid: Int32) throws -> [(candidate: AXWindowCandidate, rootNode: any AXNodeSource)] {
+                [(candidate, SlowRootNode())]
+            }
+        }
+
+        let f = sampleFixture()
+        let spy = SpyScreenshotProvider(result: ScreenshotInfo(status: .captured))
+        let engine = CaptureEngine(
+            permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+            processResolver: MockProcessResolver(process: f.process),
+            windowListProvider: MockWindowListProvider(windows: f.cgWindows),
+            displayProvider: MockDisplayProvider(displays: f.displays),
+            axWindowProvider: SlowAXWindowProvider(candidate: f.axPairs[0].0),
+            screenshotProvider: spy
+        )
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        let res = await engine.capture(CaptureRequest(pid: 8888, windowId: 9001, timeoutMs: 100))
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+
+        #expect(res.status == .error)
+        #expect(res.error?.code == .timeout)
+        #expect(res.screenshot.status == .notAttempted)
+        #expect(spy.callCount == 0)
+        #expect(elapsedMs < 350.0, "Timeout should abort promptly instead of waiting 500ms (actual: \(elapsedMs)ms)")
+    }
+
+    @Test("Does not enumerate global window list when explicit PID cannot be resolved")
+    func avoidsGlobalWindowListWhenPidMissing() async {
+        final class SpyWindowListProvider: WindowListProvider, @unchecked Sendable {
+            var callCount = 0
+            func listOnScreenWindows() -> [CGWindowCandidate] {
+                callCount += 1
+                return []
+            }
+        }
+
+        let spyWinList = SpyWindowListProvider()
+        let spyShot = SpyScreenshotProvider(result: ScreenshotInfo(status: .captured))
+        let engine = CaptureEngine(
+            permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+            processResolver: MockProcessResolver(process: nil),
+            windowListProvider: spyWinList,
+            displayProvider: MockDisplayProvider(displays: []),
+            axWindowProvider: MockAXWindowProvider(pairs: []),
+            screenshotProvider: spyShot
+        )
+
+        let res = await engine.capture(CaptureRequest(pid: 999_999))
+        #expect(res.status == .error)
+        #expect(res.error?.code == .appNotFound)
+        #expect(spyWinList.callCount == 0)
+        #expect(spyShot.callCount == 0)
+    }
+
+    @Test("Rejects ambiguous same-PID same-frame mapping without invoking screenshot provider")
+    func ambiguousSameFrameNeverScreenshots() async {
+        let sameFrame = RectPt(left: 120, top: 80, width: 720, height: 460)
+        let process = ResolvedProcess(pid: 8888, bundleId: "dev.uic.fixture", appName: "SyntheticFixture")
+        let cgWindows = [
+            CGWindowCandidate(windowId: 9001, pid: 8888, ownerName: "SyntheticFixture", title: nil, frameGlobalPt: sameFrame),
+            CGWindowCandidate(windowId: 9002, pid: 8888, ownerName: "SyntheticFixture", title: nil, frameGlobalPt: sameFrame),
+        ]
+        let rootA = StaticAXNode(role: "AXWindow", title: "Window A", frameGlobalPt: sameFrame)
+        let rootB = StaticAXNode(role: "AXWindow", title: "Window B", frameGlobalPt: sameFrame)
+        let axPairs = [
+            (AXWindowCandidate(index: 0, pid: 8888, title: "Window A", isMain: false, frameGlobalPt: sameFrame), rootA),
+            (AXWindowCandidate(index: 1, pid: 8888, title: "Window B", isMain: true, frameGlobalPt: sameFrame), rootB),
+        ]
+        let spy = SpyScreenshotProvider(result: ScreenshotInfo(status: .captured))
+        let engine = CaptureEngine(
+            permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+            processResolver: MockProcessResolver(process: process),
+            windowListProvider: MockWindowListProvider(windows: cgWindows),
+            displayProvider: MockDisplayProvider(displays: []),
+            axWindowProvider: MockAXWindowProvider(pairs: axPairs),
+            screenshotProvider: spy
+        )
+
+        let res = await engine.capture(CaptureRequest(pid: 8888, windowId: 9001))
+        #expect(res.status == .error)
+        #expect(res.error?.code == .windowAmbiguous)
+        #expect(res.screenshot.status == .notAttempted)
+        #expect(spy.callCount == 0)
+    }
+
+    @Test("Shared deadline aborts blocking AX window lookup before traversal or screenshot")
+    func sharedDeadlineAbortsSlowWindowLookup() async {
+        struct SlowLookupAXWindowProvider: AXWindowProvider {
+            func listAXWindows(for pid: Int32) throws -> [(candidate: AXWindowCandidate, rootNode: any AXNodeSource)] {
+                usleep(500_000)
+                return []
+            }
+        }
+
+        let f = sampleFixture()
+        let spy = SpyScreenshotProvider(result: ScreenshotInfo(status: .captured))
+        let engine = CaptureEngine(
+            permissions: MockPermissionProvider(status: PermissionStatus(accessibility: true, screenRecording: true)),
+            processResolver: MockProcessResolver(process: f.process),
+            windowListProvider: MockWindowListProvider(windows: f.cgWindows),
+            displayProvider: MockDisplayProvider(displays: f.displays),
+            axWindowProvider: SlowLookupAXWindowProvider(),
+            screenshotProvider: spy
+        )
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        let res = await engine.capture(CaptureRequest(pid: 8888, windowId: 9001, timeoutMs: 100))
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+
+        #expect(res.status == .error)
+        #expect(res.error?.code == .timeout)
+        #expect(res.screenshot.status == .notAttempted)
+        #expect(spy.callCount == 0)
+        #expect(elapsedMs < 350.0, "Window lookup timeout should abort promptly (actual: \(elapsedMs)ms)")
+    }
 }

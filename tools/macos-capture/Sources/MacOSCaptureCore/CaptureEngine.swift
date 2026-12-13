@@ -63,11 +63,41 @@ public struct CaptureEngine: Sendable {
             )
         }
 
-        let cgWindows = windowListProvider.listOnScreenWindows()
+        let deadline = CaptureDeadline(timeoutMs: request.timeoutMs)
 
-        // Resolve process from explicit pid / bundleId, or infer PID from explicit windowId.
-        var resolvedProcess = processResolver.resolve(pid: request.pid, bundleId: request.bundleId)
-        if resolvedProcess == nil, request.pid == nil, request.bundleId == nil, let windowId = request.windowId {
+        // Resolve explicit pid / bundleId BEFORE querying CoreGraphics window lists.
+        let hasExplicitProcessTarget = request.pid != nil || (request.bundleId != nil && request.bundleId?.isEmpty == false)
+        var resolvedProcess = hasExplicitProcessTarget
+            ? processResolver.resolve(pid: request.pid, bundleId: request.bundleId)
+            : nil
+
+        if hasExplicitProcessTarget && resolvedProcess == nil {
+            return CaptureResponse(
+                status: .error,
+                capturedAt: timestamp,
+                permissions: permStatus,
+                request: request,
+                screenshot: ScreenshotInfo(status: .notAttempted),
+                error: CaptureError(
+                    code: .appNotFound,
+                    message: "Target process or application was not found.",
+                    details: [
+                        "pid": request.pid.map(String.init) ?? "",
+                        "bundleId": request.bundleId ?? "",
+                        "windowId": request.windowId.map(String.init) ?? "",
+                    ].filter { !$0.value.isEmpty }
+                )
+            )
+        }
+
+        // Scoped CGWindow lookup: uses single-window .optionIncludingWindow when windowId is set,
+        // or PID-filtered lookup when only PID is known.
+        let cgWindows = windowListProvider.listOnScreenWindows(
+            matchingPid: resolvedProcess?.pid,
+            windowId: request.windowId
+        )
+
+        if resolvedProcess == nil, let windowId = request.windowId {
             if let cgWin = cgWindows.first(where: { $0.windowId == windowId }) {
                 resolvedProcess = processResolver.resolve(pid: cgWin.pid, bundleId: nil)
                     ?? ResolvedProcess(pid: cgWin.pid, bundleId: nil, appName: cgWin.ownerName)
@@ -93,22 +123,36 @@ public struct CaptureEngine: Sendable {
             )
         }
 
+        let axProvider = self.axWindowProvider
+        let targetPid = targetProcess.pid
+        let axLookupResult: Result<[(candidate: AXWindowCandidate, rootNode: any AXNodeSource)], CaptureError> =
+            await Self.runBlockingWithDeadline(deadline: deadline, stage: "window_lookup") { _ in
+                do {
+                    return try axProvider.listAXWindows(for: targetPid, deadline: deadline)
+                } catch let captureErr as CaptureError {
+                    throw captureErr
+                } catch {
+                    throw CaptureError(
+                        code: .axTraversalFailed,
+                        message: "Failed to read AX windows for PID \(targetPid): \(error.localizedDescription)",
+                        details: ["pid": String(targetPid)]
+                    )
+                }
+            }
+
         let axPairs: [(candidate: AXWindowCandidate, rootNode: any AXNodeSource)]
-        do {
-            axPairs = try axWindowProvider.listAXWindows(for: targetProcess.pid)
-        } catch {
+        switch axLookupResult {
+        case .failure(let err):
             return CaptureResponse(
                 status: .error,
                 capturedAt: timestamp,
                 permissions: permStatus,
                 request: request,
                 screenshot: ScreenshotInfo(status: .notAttempted),
-                error: CaptureError(
-                    code: .axTraversalFailed,
-                    message: "Failed to read AX windows for PID \(targetProcess.pid): \(error.localizedDescription)",
-                    details: ["pid": String(targetProcess.pid)]
-                )
+                error: err
             )
+        case .success(let pairs):
+            axPairs = pairs
         }
 
         let matchResult = WindowMatcher.matchWindow(
@@ -169,14 +213,62 @@ public struct CaptureEngine: Sendable {
         }
         let visibleLocal = GeometryMath.globalToLocal(visibleGlobal, windowOrigin: windowOrigin)
 
-        let traversal = TreeTraverser.traverse(
-            rootSource: matchedAXEntry.rootNode,
-            windowFrameGlobalPt: frameGlobal,
-            maxDepth: request.maxDepth,
-            maxNodes: request.maxNodes,
-            timeoutMs: request.timeoutMs,
-            redactInputValues: request.redactInputValues
-        )
+        let rootSourceBox = UncheckedSendableBox(matchedAXEntry.rootNode)
+        let traversalResult: Result<TraversalResult, CaptureError> =
+            await Self.runBlockingWithDeadline(deadline: deadline, stage: "ax_traversal") { isCancelled in
+                TreeTraverser.traverse(
+                    rootSource: rootSourceBox.value,
+                    windowFrameGlobalPt: frameGlobal,
+                    maxDepth: request.maxDepth,
+                    maxNodes: request.maxNodes,
+                    deadline: deadline,
+                    redactInputValues: request.redactInputValues,
+                    isCancelled: isCancelled
+                )
+            }
+
+        let traversal: TraversalResult
+        switch traversalResult {
+        case .failure(let err):
+            return CaptureResponse(
+                status: .error,
+                capturedAt: timestamp,
+                permissions: permStatus,
+                request: request,
+                display: selectedDisplay,
+                displays: displays,
+                screenshot: ScreenshotInfo(
+                    status: .notAttempted,
+                    failureReason: "Capture aborted due to timeout during AX traversal."
+                ),
+                error: err
+            )
+        case .success(let res):
+            if res.stats.truncationReason == .timeout || deadline.isExpired {
+                return CaptureResponse(
+                    status: .error,
+                    capturedAt: timestamp,
+                    permissions: permStatus,
+                    request: request,
+                    display: selectedDisplay,
+                    displays: displays,
+                    screenshot: ScreenshotInfo(
+                        status: .notAttempted,
+                        failureReason: "Capture aborted because shared timeoutMs (\(request.timeoutMs)ms) expired during AX traversal."
+                    ),
+                    stats: res.stats,
+                    error: CaptureError(
+                        code: .timeout,
+                        message: "Capture exceeded timeoutMs (\(request.timeoutMs)ms) during ax_traversal.",
+                        details: [
+                            "stage": "ax_traversal",
+                            "timeoutMs": String(request.timeoutMs),
+                        ]
+                    )
+                )
+            }
+            traversal = res
+        }
 
         let contentRectLocal = GeometryMath.computeContentRectLocal(
             windowSizePt: SizePt(width: frameGlobal.width, height: frameGlobal.height),
@@ -253,6 +345,28 @@ public struct CaptureEngine: Sendable {
                 message: "Screen Recording permission unavailable; degraded to geometry-only capture."
             ))
             overallStatus = .degraded
+        } else if deadline.isExpired {
+            return CaptureResponse(
+                status: .error,
+                capturedAt: timestamp,
+                permissions: permStatus,
+                request: request,
+                display: selectedDisplay,
+                displays: displays,
+                window: windowMeta,
+                screenshot: ScreenshotInfo(
+                    status: .notAttempted,
+                    failureReason: "Capture aborted because shared timeoutMs (\(request.timeoutMs)ms) expired before screenshot."
+                ),
+                root: traversal.root,
+                stats: traversal.stats,
+                warnings: warnings,
+                error: CaptureError(
+                    code: .timeout,
+                    message: "Capture exceeded timeoutMs (\(request.timeoutMs)ms) before screenshot.",
+                    details: ["stage": "screenshot", "timeoutMs": String(request.timeoutMs)]
+                )
+            )
         } else {
             let captured = await screenshotProvider.captureWindow(
                 windowId: matched.cgWindow.windowId,
@@ -288,6 +402,98 @@ public struct CaptureEngine: Sendable {
             warnings: warnings,
             error: nil
         )
+    }
+
+    private final class UncheckedSendableBox<T>: @unchecked Sendable {
+        let value: T
+        init(_ value: T) {
+            self.value = value
+        }
+    }
+
+    private final class DeadlineGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var finished = false
+        private var cancelled = false
+
+        func isCancelled() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func tryComplete(markCancelled: Bool = false) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if finished {
+                return false
+            }
+            finished = true
+            if markCancelled {
+                cancelled = true
+            }
+            return true
+        }
+    }
+
+    /// Runs a synchronous blocking operation on a worker queue raced against the shared `CaptureDeadline`.
+    private static func runBlockingWithDeadline<T>(
+        deadline: CaptureDeadline,
+        stage: String,
+        operation: @escaping @Sendable (@escaping @Sendable () -> Bool) throws -> T
+    ) async -> Result<T, CaptureError> {
+        if deadline.isExpired {
+            return .failure(CaptureError(
+                code: .timeout,
+                message: "Capture exceeded timeoutMs (\(deadline.timeoutMs)ms) before \(stage).",
+                details: ["stage": stage, "timeoutMs": String(deadline.timeoutMs)]
+            ))
+        }
+
+        let remainingNanos = deadline.remainingNanos
+        let gate = DeadlineGate()
+        let timerQueue = DispatchQueue.global(qos: .userInitiated)
+        let workerQueue = DispatchQueue.global(qos: .userInitiated)
+
+        return await withCheckedContinuation { continuation in
+            let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+            timer.schedule(deadline: .now() + .nanoseconds(Int(min(remainingNanos, UInt64(Int.max)))))
+            timer.setEventHandler {
+                if gate.tryComplete(markCancelled: true) {
+                    timer.cancel()
+                    continuation.resume(returning: .failure(CaptureError(
+                        code: .timeout,
+                        message: "Capture exceeded timeoutMs (\(deadline.timeoutMs)ms) during \(stage).",
+                        details: ["stage": stage, "timeoutMs": String(deadline.timeoutMs)]
+                    )))
+                }
+            }
+            timer.resume()
+
+            workerQueue.async {
+                do {
+                    let value = try operation { gate.isCancelled() }
+                    if gate.tryComplete() {
+                        timer.cancel()
+                        continuation.resume(returning: .success(value))
+                    }
+                } catch let captureErr as CaptureError {
+                    if gate.tryComplete() {
+                        timer.cancel()
+                        continuation.resume(returning: .failure(captureErr))
+                    }
+                } catch {
+                    if gate.tryComplete() {
+                        timer.cancel()
+                        continuation.resume(returning: .failure(CaptureError(
+                            code: .internalError,
+                            message: "Unexpected error during \(stage): \(error.localizedDescription)",
+                            details: ["stage": stage]
+                        )))
+                    }
+                }
+            }
+        }
     }
 
     private static func isoTimestamp(_ date: Date) -> String {
