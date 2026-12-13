@@ -795,7 +795,6 @@ export function analyzeSpacingAndGeometry(
   for (const card of cardAtoms) {
     const children = cardChildren.get(card.id) ?? [];
     const cb = card.contentBounds;
-    if (children.length === 0 && !cb) continue;
 
     let minLeft = cb ? cb.left : Number.POSITIVE_INFINITY;
     let maxRight = cb ? cb.right : Number.NEGATIVE_INFINITY;
@@ -803,11 +802,13 @@ export function analyzeSpacingAndGeometry(
     let maxBottom = cb ? cb.bottom : Number.NEGATIVE_INFINITY;
 
     for (const ch of children) {
+      if (ch.isUnpaintedOverlay) continue;
       if (ch.rect.left < minLeft) minLeft = ch.rect.left;
       if (ch.rect.right > maxRight) maxRight = ch.rect.right;
       if (ch.rect.top < minTop) minTop = ch.rect.top;
       if (ch.rect.bottom > maxBottom) maxBottom = ch.rect.bottom;
     }
+    if (!Number.isFinite(minTop)) continue;
 
     const padLeft = round2(Math.max(0, minLeft - card.rect.left));
     const padRight = round2(Math.max(0, card.rect.right - maxRight));

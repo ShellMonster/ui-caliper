@@ -95,6 +95,8 @@ export interface VisualAtom {
   readonly inPageHeader?: boolean;
   /** An independently positioned tool outside the normal flow of stacked content. */
   readonly isFloatingTool?: boolean;
+  /** An out-of-flow hit box with no paint. It contributes no visual card padding bounds. */
+  readonly isUnpaintedOverlay?: boolean;
   /** True when a card container represents the primary `<main>` / inset app workspace canvas shell. */
   readonly isMainWorkspaceCanvas?: boolean;
   /** Absolute-positioned floating corner badges/counters inside a button/pill (excluded from optical ink-centering bounds). */
