@@ -72,6 +72,7 @@ function makeFinding(
     deltaPx: overrides.deltaPx ?? -5,
     crossRegion: overrides.crossRegion ?? false,
     message: overrides.message ?? `finding ${id}`,
+    spacingMetrics: overrides.spacingMetrics,
   };
 }
 
@@ -92,7 +93,7 @@ describe('planFindingCrops', () => {
     expect(findings.map((f) => f.id)).toEqual(['F-2', 'F-3', 'F-1']);
   });
 
-  it('uses only visible geometry for partial subjects and ignores wholly offscreen anchors', () => {
+  it('keeps subpixel geometry without assuming painted pixels and ignores offscreen anchors', () => {
     const viewport = { width: 1280, height: 800 };
     const subject = atom('partial', 1200, 799.5, 200, 200);
     const visible = atom('visible', 1200, 799.5, 80, 0.5);
@@ -111,6 +112,66 @@ describe('planFindingCrops', () => {
       { padX: 240, padY: 240, maxWidth: 160, maxHeight: 120 },
     );
     expect(crop.clip).toEqual({ x: 400, y: 300, width: 160, height: 120 });
+  });
+
+  it('separates the sidebar seam from the opposite viewport edge on a wide header', () => {
+    const header = atom('header', 300, 0, 1140, 57);
+    const sidebar = atom('sidebar', 0, 0, 300, 900);
+    const gap = makeFinding('F-1', header, sidebar, {
+      rule: 'block-gap-collapsed', axis: 'spacing',
+      spacingMetrics: { kind: 'gap', direction: 'horizontal', highlightRect: atom('seam', 299, 0, 4, 57).rect },
+    });
+    const edge = makeFinding('F-7', header, header, {
+      rule: 'viewport-edge-flush', axis: 'spacing', severity: 'warn',
+      spacingMetrics: { kind: 'margin', direction: 'right' },
+    });
+    const viewport = { width: 1440, height: 900 };
+    const crops = planFindingCrops([gap, edge], viewport);
+    expect(crops.map(c => c.findings)).toEqual([[gap], [edge]]);
+    expect(crops[0].clip).toEqual({ x: 252, y: 0, width: 960, height: 161 });
+    expect(crops[1].clip.x + crops[1].clip.width).toBe(1440);
+    expect(planFindingCrops([edge, gap], viewport, { maxCropsPerPage: 1 })).toEqual([crops[0]]);
+  });
+
+  it.each([
+    { direction: 'horizontal', anchor: atom('left', -40, 780, 238, 60) },
+    { direction: 'horizontal', anchor: atom('right', 1402, 780, 238, 60) },
+    { direction: 'vertical', anchor: atom('above', 1290, -40, 70, 138) },
+    { direction: 'vertical', anchor: atom('below', 1290, 902, 70, 138) },
+  ] as const)('shows both sides of a $direction gap with a cropped reference ($anchor.id)', ({ direction, anchor }) => {
+    const subject = atom('large', 200, 100, 1200, 800);
+    const gap = makeFinding('gap', subject, anchor, {
+      rule: 'block-gap-collapsed', axis: 'spacing', spacingMetrics: { kind: 'gap', direction },
+    });
+    const [{ clip }] = planFindingCrops([gap], { width: 1600, height: 1000 }, {
+      maxWidth: 160, maxHeight: 120, padX: 240, padY: 240,
+    });
+    for (const { rect } of [subject, anchor]) {
+      expect(Math.min(clip.x + clip.width, rect.right) - Math.max(clip.x, rect.left)).toBeGreaterThan(0);
+      expect(Math.min(clip.y + clip.height, rect.bottom) - Math.max(clip.y, rect.top)).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the entire subject when there is only a little room left for the reference', () => {
+    const subject = atom('subject', 400, 100, 150, 30);
+    const anchor = atom('anchor', 50, 100, 348, 30);
+    const gap = makeFinding('gap', subject, anchor, {
+      rule: 'sibling-gap-inconsistent', axis: 'spacing', spacingMetrics: { kind: 'gap', direction: 'horizontal' },
+    });
+    const [{ clip }] = planFindingCrops([gap], { width: 1280, height: 800 }, { maxWidth: 160 });
+    expect(clip.x).toBeLessThan(anchor.rect.right);
+    expect(clip.x + clip.width).toBe(subject.rect.right);
+  });
+
+  it.each(['left', 'right', 'top', 'bottom'] as const)('frames the %s edge of a clipped oversized subject', direction => {
+    const subject = atom('large', -200, -100, 2000, 1200);
+    const outside = atom('outside', -240, 30, 240, 60);
+    const edge = makeFinding('edge', subject, outside, {
+      rule: 'focus-ring-clipped', axis: 'spacing', spacingMetrics: { kind: 'focus-clip', direction },
+    });
+    const [{ clip }] = planFindingCrops([edge], { width: 1440, height: 900 });
+    expect(clip.x).toBe(direction === 'right' ? 1440 - clip.width : 0);
+    expect(clip.y).toBe(direction === 'bottom' ? 900 - clip.height : 0);
   });
 
   it('computes clamped union clips with min size & merges heavily overlapping findings into one crop', () => {

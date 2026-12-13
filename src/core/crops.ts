@@ -32,6 +32,7 @@ function clamp(v: number, lo: number, hi: number): number {
 
 type Bounds = Pick<BoxRect, 'left' | 'top' | 'right' | 'bottom'>;
 
+/** Geometric intersection only. A subpixel sliver may produce no painted pixels. */
 export function visibleBounds(rect: BoxRect, viewport: { width: number; height: number }): Bounds | null {
   const left = Math.max(0, rect.left);
   const top = Math.max(0, rect.top);
@@ -40,16 +41,11 @@ export function visibleBounds(rect: BoxRect, viewport: { width: number; height: 
   return right > left && bottom > top ? { left, top, right, bottom } : null;
 }
 
-// Keep the subject inside the crop after rounding. For oversized subjects, show the leading edge.
-function clipStart(padded: number, start: number, end: number, size: number, limit: number): number {
-  const latest = Math.floor(start);
-  const earliest = Math.min(latest, Math.ceil(end - size));
-  return clamp(clamp(Math.round(padded), earliest, latest), 0, limit - size);
-}
-
 function computeClipForBox(
   union: Bounds,
   subject: Bounds,
+  anchor: Bounds | null,
+  finding: LayoutFinding,
   viewport: { width: number; height: number },
   opts: Required<CropPlanOptions>,
 ): CropRect | null {
@@ -86,8 +82,53 @@ function computeClipForBox(
   const height = Math.min(maxH, Math.round(bottom - top));
   if (width < 4 || height < 4) return null;
 
-  const x = clipStart(left, subject.left, subject.right, width, viewport.width);
-  const y = clipStart(top, subject.top, subject.bottom, height, viewport.height);
+  function clipStart(axis: 'x' | 'y', padded: number, size: number, limit: number): number {
+    const start = axis === 'x' ? 'left' : 'top';
+    const end = axis === 'x' ? 'right' : 'bottom';
+    const padBefore = axis === 'x' ? opts.padX : opts.padY + opts.extraTopPad;
+    const padAfter = axis === 'x' ? opts.padX : opts.padY;
+    const metrics = finding.spacingMetrics;
+    const latest = Math.floor(subject[start]);
+    const earliest = Math.ceil(subject[end] - size);
+    // Retain the whole subject whenever possible. Otherwise use the edge being measured.
+    let pos = clamp(Math.round(padded), Math.min(latest, earliest), latest);
+    if (earliest > latest) {
+      const leadingRail = axis === 'x' ? 'x-rail-left-drift' : 'y-rail-card-top-drift';
+      const trailingRail = axis === 'x' ? 'x-rail-right-drift' : 'y-rail-card-bottom-drift';
+      if (metrics?.direction === end || finding.rule === trailingRail) {
+        pos = earliest + Math.min(padAfter, Math.floor(size / 2));
+      } else if (metrics?.direction === start || finding.rule === leadingRail) {
+        pos = latest - Math.min(padBefore, Math.floor(size / 2));
+      }
+    }
+
+    if (anchor && (metrics?.kind === 'gap' || finding.rule === 'block-gap-collapsed')) {
+      const before = anchor[end] <= subject[start];
+      const after = anchor[start] >= subject[end];
+      if (before || after) {
+        // Include both faces of the gap, even when the full pair exceeds the crop.
+        const near = Math.floor(before ? anchor[end] : subject[end]);
+        const far = Math.ceil(before ? subject[start] : anchor[start]);
+        const room = size - (far - near);
+        if (room >= 2) {
+          const spare = room - (Math.ceil(subject[end]) - latest);
+          const padding = Math.max(1, before ? padBefore : padAfter);
+          // Preserve the whole subject if it fits alongside the gap and some reference.
+          const context = Math.min(padding, Math.floor(room / 2), spare > 0 ? spare : room);
+          pos = clamp(pos, far + context - size, near - context);
+        }
+      } else if (earliest > latest) {
+        // On the perpendicular axis the seam may span only one end of a large block.
+        const sharedStart = Math.max(subject[start], anchor[start]);
+        const sharedEnd = Math.min(subject[end], anchor[end]);
+        pos = Math.min(Math.floor(sharedStart), Math.max(pos, Math.ceil(sharedEnd - size)));
+      }
+    }
+    return clamp(Math.round(pos), 0, limit - size);
+  }
+
+  const x = clipStart('x', left, width, viewport.width);
+  const y = clipStart('y', top, height, viewport.height);
   return { x, y, width, height };
 }
 
@@ -155,7 +196,7 @@ export function planFindingCrops(
         ? subject
         : rawUnion;
 
-    const clip = computeClipForBox(targetBox, subject, viewport, opts);
+    const clip = computeClipForBox(targetBox, subject, anchor, finding, viewport, opts);
     if (!clip) continue;
 
     // Merge into an existing crop group if overlap >= mergeOverlapRatio and merged stays within max bounds
