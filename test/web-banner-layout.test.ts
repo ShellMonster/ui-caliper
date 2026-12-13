@@ -137,6 +137,9 @@ describe('page-wide notices and independent cards', () => {
     const spacer = '<div role="list" style="height:1px"><div style="height:3000px"></div></div>';
     for (const [content, height, expected] of [
       [`<h2>${text}</h2>`, 48, [['bottom', 12]]],
+      [`${'<div hidden></div>'.repeat(120)}<h2>${text}</h2>`, 48, [['bottom', 12]]],
+      [`<h2>${'<span hidden></span>'.repeat(120)}${text}</h2>`, 48, [['bottom', 12]]],
+      [`<h2><span style="overflow:hidden">${text}</span></h2>`, 48, [['bottom', 12]]],
       [`<h2><span>${text}</span></h2>${spacer}`, 48, [['bottom', 12]]],
       [`<h2>${text}</h2>`, 60, []],
       [`<h2 style="white-space:nowrap"><span>${text}</span></h2>`, 48, viewport.width === 390 ? [['right', 68]] : []],
@@ -146,6 +149,51 @@ describe('page-wide notices and independent cards', () => {
       const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
       expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
         .toEqual(expected.map(([direction, delta]) => ['#notice', direction, delta]));
+    }
+  });
+
+  it.each(notices)('checks exposed controls on all four edges of a $tag notice at $viewport.width', async ({ tag, viewport }) => {
+    const button = '<button id="save">Save</button>';
+    const intro = '<p>Choose a setting</p>';
+    for (const [content, css, expected] of [
+      [`${intro}<ul role="list"><li>${button}</li></ul>`, 'ul{margin:0;padding-left:12px}', [['bottom', 20]]],
+      [`${intro}<table><tr><td>${button}</td></tr></table>`, 'table{margin-left:12px;border-collapse:collapse}td{padding:0}', [['bottom', 20]]],
+      [button, 'button{margin:-16px 0 0 12px}', [['top', 16]]],
+      [button, 'button{margin:5px 0 0 -32px}', [['left', 32]]],
+      [intro + button, 'button{width:calc(100% + 20px)}', [['right', 20], ['bottom', 20]]],
+      [`<div role="list" style="height:40px;overflow:auto">${intro}${button}</div>`, '', []],
+      [`<div role="list"><div style="position:absolute;height:3000px;width:100%"></div></div>${button}`,
+        '#notice{position:relative}', []],
+    ] as const) {
+      const { atoms, findings } = await analyze(clippedNotice(tag, content, 48) + `<style>${css}</style>`, viewport);
+      expect(atoms.some(a => a.selector === '#notice')).toBe(false);
+      expect(atoms.some(a => a.selector === '#save')).toBe(true);
+      const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+      expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+        .toEqual(expected.map(([direction, delta]) => ['#notice', direction, delta]));
+      for (const clip of clips) {
+        const { direction, highlightRect } = clip.spacingMetrics!;
+        if (direction === 'left') expect(highlightRect).toMatchObject({ left: 0, width: 8 });
+        if (direction === 'top') expect(highlightRect).toMatchObject({ top: 0, height: 8 });
+      }
+    }
+  });
+
+  it.each(notices)('uses the absolute control’s containing block in a $tag notice at $viewport.width', async ({ tag, viewport }) => {
+    const content = '<div class="wrapper"><p>Choose a setting</p><button id="save">Save</button></div>';
+    for (const [position, height, wrapperHeight, delta] of [
+      ['static', 48, 40, 20], ['static', 48, 30, 20], ['static', 68, 40, 0], ['relative', 48, 40, 0],
+    ] as const) {
+      const html = clippedNotice(tag, content, height) + `<style>
+        #notice { position: relative }
+        .wrapper { position: ${position}; overflow: hidden; height: ${wrapperHeight}px }
+        button { position: absolute; top: 30px; left: 12px }
+      </style>`;
+      const { atoms, findings } = await analyze(html, viewport);
+      expect(atoms.find(a => a.selector === '#save')?.rect.bottom).toBe(68);
+      const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+      expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+        .toEqual(delta ? [['#notice', 'bottom', delta]] : []);
     }
   });
 
@@ -165,6 +213,19 @@ describe('page-wide notices and independent cards', () => {
     const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
     expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]).sort())
       .toEqual([['#choices', 'right', 40], ['#notice', 'right', 20]]);
+  });
+
+  it.each(notices)('reports a shared table and control edge once in a $tag notice at $viewport.width', async ({ tag, viewport }) => {
+    const content = '<table id="choices"><tr><td><button id="save">Save</button></td></tr></table>';
+    const { atoms, findings } = await analyze(clippedNotice(tag, content, 48) + `<style>
+      table { width: calc(100% + 40px); border-collapse: collapse }
+      td { padding: 0 }
+      button { margin-left: auto }
+    </style>`, viewport);
+    expect(atoms.find(a => a.selector === '#save')?.rect.right).toBe(viewport.width + 40);
+    const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+    expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+      .toEqual([['#choices', 'right', 40]]);
   });
 
   it('ignores decorative scroll width and text inside a separate scrollport', async () => {

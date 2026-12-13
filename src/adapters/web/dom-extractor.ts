@@ -282,6 +282,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return bounds;
   };
 
+  // Absolute boxes escape overflow between them and their containing block.
+  // Use the same chain for visibility and for attributing clipping to a notice.
+  const clippingParent = (el: HTMLElement): HTMLElement | null => {
+    if (getStyle(el).position !== 'absolute') return el.parentElement;
+    const block = el.offsetParent;
+    return block instanceof HTMLElement ? block : el.parentElement;
+  };
+
   const isVisibleWithinClippingAncestors = (el: HTMLElement): boolean => {
     const r = getRect(el);
     let left = viewportOnly ? Math.max(minX, r.left) : r.left;
@@ -290,7 +298,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     let bottom = viewportOnly ? Math.min(maxY, r.bottom) : r.bottom;
     if (right - left < 2 || bottom - top < 2) return false;
 
-    let parent = el.parentElement;
+    let parent = clippingParent(el);
     while (parent && parent !== document.documentElement) {
       const ps = getStyle(parent);
       if (/(hidden|clip|auto|scroll)/.test(`${ps.overflowX} ${ps.overflowY}`)) {
@@ -305,7 +313,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         }
         if (right - left < 2 || bottom - top < 2) return false;
       }
-      parent = parent.parentElement;
+      parent = clippingParent(parent);
     }
 
     // W2.2: Subtract opaque sticky pinned columns from the visible horizontal window of non-sticky cells
@@ -731,31 +739,46 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   // Probe C measures exposed boxes and text in the main walk. Ancestor scroll
   // extents also include pseudo-elements and virtual spacers, even through cards.
-  const noticeContent = new WeakMap<HTMLElement, {
-    edges: { right: number; bottom: number; textBudget: number };
-    exposeX: boolean;
-    exposeY: boolean;
-  }>();
+  const createNoticeScope = () => ({
+    edges: {
+      right: -Infinity,
+      bottom: -Infinity,
+      controls: { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity },
+      nodeBudget: maxDomNodesVisited,
+      textBudget: 120,
+    },
+    exposeX: true,
+    exposeY: true,
+    measureContent: true,
+  });
+  const noticeContent = new WeakMap<HTMLElement, ReturnType<typeof createNoticeScope>>();
+  const parentNoticeScope = (el: HTMLElement) => {
+    if (getStyle(el).position === 'fixed') return;
+    const parent = clippingParent(el);
+    return parent && noticeContent.get(parent);
+  };
   const trackNoticeContent = (el: HTMLElement) => {
     const isNotice = pageNotices.has(el);
-    const scope = isNotice
-      ? { edges: { right: 0, bottom: 0, textBudget: 120 }, exposeX: true, exposeY: true }
-      : el.parentElement && noticeContent.get(el.parentElement);
+    const scope = isNotice ? createNoticeScope() : parentNoticeScope(el);
     if (!scope) return;
     const { edges } = scope;
     let { exposeX, exposeY } = scope;
     const style = getStyle(el);
     if (isNotice) {
       if (!/(hidden|clip)/.test(`${style.overflowX} ${style.overflowY}`)) return;
-      if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return;
-    } else if (style.position === 'fixed' || el.matches('table, [role="list"], [role="listbox"]')) {
-      return;
-    } else if (style.display !== 'contents') {
+      if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) edges.textBudget = 0;
+    }
+    // Collection membership follows DOM ancestry even when an absolute spacer
+    // escapes its parent's clipping. Only classified controls count inside it.
+    const domParent = el.parentElement && noticeContent.get(el.parentElement);
+    const measureContent = isNotice ||
+      (domParent?.measureContent === true && !el.matches('table, [role="list"], [role="listbox"]'));
+    if (!isNotice && style.display !== 'contents') {
       // A scrollport exposes its own box, but only passes through descendants
       // on axes with visible overflow. Tables have their own probe.
-      const visibleX = style.overflowX === 'visible';
-      const visibleY = style.overflowY === 'visible';
-      if (seenAtomElements.has(el) || !el.childElementCount || !visibleX || !visibleY) {
+      const visibleX = style.display === 'inline' || style.overflowX === 'visible';
+      const visibleY = style.display === 'inline' || style.overflowY === 'visible';
+      if (measureContent && (seenAtomElements.has(el) || !el.childElementCount || !visibleX || !visibleY)) {
         const rect = getRect(el);
         if (exposeX && style.pointerEvents !== 'none') edges.right = Math.max(edges.right, rect.right);
         if (exposeY) edges.bottom = Math.max(edges.bottom, rect.bottom);
@@ -764,10 +787,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       exposeY &&= visibleY;
       if (!exposeX && !exposeY) return;
     }
-    noticeContent.set(el, { edges, exposeX, exposeY });
-    for (let node = el.firstChild; node && edges.textBudget > 0; node = node.nextSibling) {
-      edges.textBudget--;
+    noticeContent.set(el, { edges, exposeX, exposeY, measureContent });
+    if (!measureContent) return;
+    for (let node = el.firstChild; node && edges.nodeBudget > 0 && edges.textBudget > 0; node = node.nextSibling) {
+      edges.nodeBudget--;
       if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue?.trim()) continue;
+      edges.textBudget--;
       const range = document.createRange();
       range.selectNodeContents(node);
       const lines = range.getClientRects();
@@ -3001,6 +3026,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   };
 
   // Probe A: Table / grid row protrusion past <table> or enclosing non-scrolling container
+  const reportedTableRight = new WeakMap<Element, number>();
   const ovTables = Array.from(rootScope.querySelectorAll<HTMLElement>('table, [role="grid"]')).slice(0, 4);
   for (const tbl of ovTables) {
     if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS) break;
@@ -3025,6 +3051,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     if (container && bounds) {
       const tblOverflow = round2(tblRect.right - bounds.right);
       if (tblOverflow > 2.5) {
+        if (pageNotices.has(container)) reportedTableRight.set(tbl, round2(tblRect.right));
         recordOverflow({
           kind: 'row-protrusion',
           containerSelector,
@@ -3075,6 +3102,29 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
             overflowPx: rowOverflow,
           });
         }
+      }
+    }
+  }
+
+  // Measure the classified visual controls, including composite field shells.
+  // A control's own overflow only clips its descendants, not its border box.
+  if (pageNotices.size) {
+    for (const { kind, el, rect } of candidateElements) {
+      if (kind !== 'control') continue;
+      const scope = parentNoticeScope(el);
+      if (!scope) continue;
+      const { controls } = scope.edges;
+      if (scope.exposeX) {
+        controls.left = Math.min(controls.left, rect.left);
+        // Probe A already reports a control flush with a protruding table edge.
+        const table = el.closest('table, [role="grid"]');
+        if (!table || reportedTableRight.get(table) !== rect.right) {
+          controls.right = Math.max(controls.right, rect.right);
+        }
+      }
+      if (scope.exposeY) {
+        controls.top = Math.min(controls.top, rect.top);
+        controls.bottom = Math.max(controls.bottom, rect.bottom);
       }
     }
   }
@@ -3233,7 +3283,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const hasEllipsis = s.textOverflow === 'ellipsis';
 
     if (hasLineClamp) continue;
-    const recordClip = (direction: 'right' | 'bottom', overflowPx: number) => {
+    const recordClip = (direction: ContainerOverflowSignal['direction'], overflowPx: number) => {
       const boxRect = toBoxRect(r);
       const sel = buildSelector(el);
       const lbl = buildLabel(el);
@@ -3249,26 +3299,37 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         overflowPx,
       });
     };
-    let overW = round2(el.scrollWidth - el.clientWidth);
-    let overH = round2(el.scrollHeight - el.clientHeight);
+    const overW = round2(el.scrollWidth - el.clientWidth);
+    const overH = round2(el.scrollHeight - el.clientHeight);
     if (isNotice) {
       const edges = noticeContent.get(el)?.edges;
       if (!edges) continue;
-      // The client box excludes borders (including transparent ones). Native
-      // scroll overflow is an upper bound, never evidence of content by itself.
-      const right = r.left + el.clientLeft + el.clientWidth;
-      const bottom = r.top + el.clientTop + el.clientHeight;
-      overW = Math.min(overW, round2(edges.right - right));
-      overH = Math.min(overH, round2(edges.bottom - bottom));
+      // Scroll extents bound text/decorative evidence only. Negative margins
+      // can clip controls without increasing either scroll dimension.
+      const left = r.left + el.clientLeft;
+      const top = r.top + el.clientTop;
+      const right = left + el.clientWidth;
+      const bottom = top + el.clientHeight;
+      const { controls } = edges;
+      const controlRight = round2(controls.right - right);
+      const controlBottom = round2(controls.bottom - bottom);
+      const controlLeft = round2(left - controls.left);
+      const controlTop = round2(top - controls.top);
+      const textRight = Math.min(overW, round2(edges.right - right));
+      const textBottom = Math.min(overH, round2(edges.bottom - bottom));
+      if (clipsX && !hasEllipsis && (controlRight > 1.5 || textRight > 2.5)) {
+        recordClip('right', Math.max(controlRight, textRight));
+      }
+      if (clipsY && (controlBottom > 1.5 || textBottom > 4.5)) {
+        recordClip('bottom', Math.max(controlBottom, textBottom));
+      }
+      if (clipsX && controlLeft > 1.5) recordClip('left', controlLeft);
+      if (clipsY && controlTop > 1.5) recordClip('top', controlTop);
+      continue;
     }
     const checkRight = clipsX && overW > 2.5 && !hasEllipsis;
     const checkBottom = clipsY && overH > 4.5 && el.tagName !== 'SPAN';
     if (!checkRight && !checkBottom) continue;
-    if (isNotice) {
-      if (checkRight) recordClip('right', overW);
-      if (checkBottom) recordClip('bottom', overH);
-      continue;
-    }
 
     if (checkRight) {
       // W2.5: Confirm true DOM content rightmost boundary & reject false scrollWidth inflation
