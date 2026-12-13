@@ -53,6 +53,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "test:perf": "vitest run --config vitest.perf.config.ts",
     "scan": "tsx src/interfaces/cli.ts scan",
     "doctor": "tsx src/interfaces/cli.ts doctor",
     "prepublishOnly": "rm -rf dist && pnpm typecheck && pnpm build && pnpm test"
