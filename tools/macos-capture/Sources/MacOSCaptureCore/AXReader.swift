@@ -21,6 +21,22 @@ public protocol ProcessResolver: Sendable {
 
 public protocol WindowListProvider: Sendable {
     func listOnScreenWindows() -> [CGWindowCandidate]
+    func listOnScreenWindows(matchingPid pid: Int32?, windowId: UInt32?) -> [CGWindowCandidate]
+}
+
+public extension WindowListProvider {
+    func listOnScreenWindows(matchingPid pid: Int32?, windowId: UInt32?) -> [CGWindowCandidate] {
+        guard pid != nil || windowId != nil else { return [] }
+        return listOnScreenWindows().filter { candidate in
+            if let windowId {
+                return candidate.windowId == windowId
+            }
+            if let pid {
+                return candidate.pid == pid
+            }
+            return false
+        }
+    }
 }
 
 public protocol DisplayProvider: Sendable {
@@ -29,6 +45,20 @@ public protocol DisplayProvider: Sendable {
 
 public protocol AXWindowProvider: Sendable {
     func listAXWindows(for pid: Int32) throws -> [(candidate: AXWindowCandidate, rootNode: any AXNodeSource)]
+    func listAXWindows(for pid: Int32, deadline: CaptureDeadline) throws -> [(candidate: AXWindowCandidate, rootNode: any AXNodeSource)]
+}
+
+public extension AXWindowProvider {
+    func listAXWindows(for pid: Int32, deadline: CaptureDeadline) throws -> [(candidate: AXWindowCandidate, rootNode: any AXNodeSource)] {
+        if deadline.isExpired {
+            throw CaptureError(
+                code: .timeout,
+                message: "Accessibility window lookup timed out after \(deadline.timeoutMs)ms.",
+                details: ["pid": String(pid), "timeoutMs": String(deadline.timeoutMs)]
+            )
+        }
+        return try listAXWindows(for: pid)
+    }
 }
 
 public struct SystemProcessResolver: ProcessResolver {
@@ -76,17 +106,46 @@ public struct SystemWindowListProvider: WindowListProvider {
     public init() {}
 
     public func listOnScreenWindows() -> [CGWindowCandidate] {
+        // Unscoped global enumeration is intentionally disabled; callers must pass matchingPid or windowId.
+        return []
+    }
+
+    public func listOnScreenWindows(matchingPid pid: Int32?, windowId: UInt32?) -> [CGWindowCandidate] {
+        // Fast, strictly single-window lookup when windowId is known: WindowServer returns only that window.
+        if let windowId {
+            guard let rawList = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowId) as? [[String: Any]] else {
+                return []
+            }
+            return parseEntries(rawList, requiredPid: nil, redactForeignMetadataForPid: pid)
+        }
+
+        // CoreGraphics has no PID-scoped CGWindowListOption. When only PID is known, read the on-screen
+        // catalog and filter by kCGWindowOwnerPID before accessing title, ownerName, or bounds.
+        guard let pid else {
+            return []
+        }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
+        return parseEntries(rawList, requiredPid: pid, redactForeignMetadataForPid: nil)
+    }
 
+    private func parseEntries(
+        _ rawList: [[String: Any]],
+        requiredPid: Int32?,
+        redactForeignMetadataForPid: Int32?
+    ) -> [CGWindowCandidate] {
         var result: [CGWindowCandidate] = []
-        result.reserveCapacity(rawList.count)
 
         for entry in rawList {
+            guard let ownerPid = entry[kCGWindowOwnerPID as String] as? Int32 else {
+                continue
+            }
+            if let requiredPid, ownerPid != requiredPid {
+                continue
+            }
             guard let windowNumber = entry[kCGWindowNumber as String] as? UInt32,
-                  let ownerPid = entry[kCGWindowOwnerPID as String] as? Int32,
                   let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary else {
                 continue
             }
@@ -99,8 +158,9 @@ public struct SystemWindowListProvider: WindowListProvider {
             let layer = (entry[kCGWindowLayer as String] as? Int) ?? 0
             let alpha = (entry[kCGWindowAlpha as String] as? Double) ?? 1.0
             let isOnScreen = (entry[kCGWindowIsOnscreen as String] as? Bool) ?? true
-            let ownerName = entry[kCGWindowOwnerName as String] as? String
-            let title = entry[kCGWindowName as String] as? String
+            let isForeignWindow = (redactForeignMetadataForPid != nil && ownerPid != redactForeignMetadataForPid)
+            let ownerName = isForeignWindow ? nil : (entry[kCGWindowOwnerName as String] as? String)
+            let title = isForeignWindow ? nil : (entry[kCGWindowName as String] as? String)
 
             result.append(CGWindowCandidate(
                 windowId: windowNumber,
@@ -200,9 +260,15 @@ public struct SystemDisplayProvider: DisplayProvider {
 
 public final class LiveAXNode: AXNodeSource {
     private let element: AXUIElement
+    private var cachedChildrenAttribute: String?
 
     public init(element: AXUIElement) {
         self.element = element
+    }
+
+    public func applyMessagingTimeout(seconds: Float) {
+        let clamped = max(0.01, seconds)
+        AXUIElementSetMessagingTimeout(element, clamped)
     }
 
     public var role: String {
@@ -249,11 +315,46 @@ public final class LiveAXNode: AXNodeSource {
         AXAttributeHelper.frameGlobalPt(element)
     }
 
+    private func resolveChildrenAttribute() -> (attribute: String, count: Int)? {
+        if let cached = cachedChildrenAttribute {
+            if let count = AXAttributeHelper.attributeValueCount(element, cached) {
+                return (cached, count)
+            }
+            return (cached, 0)
+        }
+        // Prefer kAXVisibleChildrenAttribute when supported for large lists/tables, falling back to kAXChildrenAttribute.
+        if let visibleCount = AXAttributeHelper.attributeValueCount(element, kAXVisibleChildrenAttribute) {
+            cachedChildrenAttribute = kAXVisibleChildrenAttribute
+            return (kAXVisibleChildrenAttribute, visibleCount)
+        }
+        if let totalCount = AXAttributeHelper.attributeValueCount(element, kAXChildrenAttribute) {
+            cachedChildrenAttribute = kAXChildrenAttribute
+            return (kAXChildrenAttribute, totalCount)
+        }
+        return nil
+    }
+
+    public func childCount() -> Int? {
+        resolveChildrenAttribute()?.count ?? 0
+    }
+
+    public func loadChildrenBatch(offset: Int, maxCount: Int) -> [any AXNodeSource] {
+        guard offset >= 0, maxCount > 0 else { return [] }
+        guard let resolved = resolveChildrenAttribute(), offset < resolved.count else {
+            return []
+        }
+        let batch = AXAttributeHelper.elementArrayBatchAttribute(
+            element,
+            resolved.attribute,
+            index: offset,
+            maxValues: maxCount
+        ) ?? []
+        return batch.map { LiveAXNode(element: $0) }
+    }
+
     public func loadChildren() -> [any AXNodeSource] {
-        // Prefer kAXVisibleChildrenAttribute when available for large lists/tables, falling back to kAXChildrenAttribute.
-        let children = AXAttributeHelper.elementArrayAttribute(element, kAXVisibleChildrenAttribute)
-            ?? AXAttributeHelper.elementArrayAttribute(element, kAXChildrenAttribute)
-            ?? []
+        guard let resolved = resolveChildrenAttribute() else { return [] }
+        let children = AXAttributeHelper.elementArrayAttribute(element, resolved.attribute) ?? []
         return children.map { LiveAXNode(element: $0) }
     }
 }
@@ -291,6 +392,31 @@ public enum AXAttributeHelper {
             return num.stringValue
         }
         return nil
+    }
+
+    public static func attributeValueCount(_ element: AXUIElement, _ name: String) -> Int? {
+        var count: CFIndex = 0
+        let err = AXUIElementGetAttributeValueCount(element, name as CFString, &count)
+        guard err == .success else { return nil }
+        return max(0, Int(count))
+    }
+
+    public static func elementArrayBatchAttribute(
+        _ element: AXUIElement,
+        _ name: String,
+        index: Int,
+        maxValues: Int
+    ) -> [AXUIElement]? {
+        var cfArray: CFArray?
+        let err = AXUIElementCopyAttributeValues(
+            element,
+            name as CFString,
+            CFIndex(max(0, index)),
+            CFIndex(max(0, maxValues)),
+            &cfArray
+        )
+        guard err == .success, let arr = cfArray as? [AXUIElement] else { return nil }
+        return arr
     }
 
     public static func elementArrayAttribute(_ element: AXUIElement, _ name: String) -> [AXUIElement]? {
@@ -332,9 +458,30 @@ public struct SystemAXWindowProvider: AXWindowProvider {
     public init() {}
 
     public func listAXWindows(for pid: Int32) throws -> [(candidate: AXWindowCandidate, rootNode: any AXNodeSource)] {
+        try listAXWindows(for: pid, deadline: CaptureDeadline(timeoutMs: MacOSCaptureProtocol.defaultTimeoutMs))
+    }
+
+    public func listAXWindows(for pid: Int32, deadline: CaptureDeadline) throws -> [(candidate: AXWindowCandidate, rootNode: any AXNodeSource)] {
+        if deadline.isExpired {
+            throw CaptureError(
+                code: .timeout,
+                message: "Accessibility window lookup timed out after \(deadline.timeoutMs)ms.",
+                details: ["pid": String(pid), "timeoutMs": String(deadline.timeoutMs)]
+            )
+        }
+
         let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, max(0.01, deadline.remainingSeconds))
+
         var value: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value)
+        if deadline.isExpired {
+            throw CaptureError(
+                code: .timeout,
+                message: "Accessibility window lookup timed out after \(deadline.timeoutMs)ms.",
+                details: ["pid": String(pid), "timeoutMs": String(deadline.timeoutMs)]
+            )
+        }
         if err == .apiDisabled {
             throw NSError(domain: "MacOSCaptureAX", code: Int(err.rawValue), userInfo: [
                 NSLocalizedDescriptionKey: "Accessibility API is disabled for this process.",
@@ -346,6 +493,15 @@ public struct SystemAXWindowProvider: AXWindowProvider {
 
         var results: [(AXWindowCandidate, any AXNodeSource)] = []
         for (idx, winEl) in windowElements.enumerated() {
+            if deadline.isExpired {
+                throw CaptureError(
+                    code: .timeout,
+                    message: "Accessibility window lookup timed out after \(deadline.timeoutMs)ms.",
+                    details: ["pid": String(pid), "timeoutMs": String(deadline.timeoutMs)]
+                )
+            }
+            AXUIElementSetMessagingTimeout(winEl, max(0.01, deadline.remainingSeconds))
+
             guard let frame = AXAttributeHelper.frameGlobalPt(winEl) else {
                 continue
             }

@@ -108,4 +108,119 @@ struct ProtocolAndFixturesTests {
         #expect(res.stats?.nodesEmitted == 3)
         #expect(res.warnings.contains { $0.code == "tree_truncated" })
     }
+
+    @Test("Verifies actual JSON key omission for success, error, and redacted outputs plus explicit-null decoding compatibility")
+    func protocolJsonOmissionAndNullCompatibility() throws {
+        // 1. Success + redacted output
+        let frame = RectPt(left: 0, top: 0, width: 400, height: 300)
+        let root = StaticAXNode(
+            role: "AXWindow",
+            title: "Fixture",
+            frameGlobalPt: frame,
+            children: [
+                StaticAXNode(
+                    role: "AXSecureTextField",
+                    title: "SecretTitle",
+                    label: "SecretLabel",
+                    identifier: "pass-input",
+                    value: "s3cr3t",
+                    frameGlobalPt: RectPt(left: 20, top: 40, width: 200, height: 24),
+                    children: [
+                        StaticAXNode(role: "AXStaticText", value: "CHILD", frameGlobalPt: RectPt(left: 22, top: 42, width: 80, height: 16)),
+                    ]
+                ),
+            ]
+        )
+        let traversal = TreeTraverser.traverse(
+            rootSource: root,
+            windowFrameGlobalPt: frame,
+            maxDepth: 8,
+            maxNodes: 100,
+            timeoutMs: 5000,
+            redactInputValues: true
+        )
+        let okResponse = CaptureResponse(
+            status: .ok,
+            capturedAt: "2026-01-15T10:00:00.000Z",
+            permissions: PermissionStatus(accessibility: true, screenRecording: true),
+            request: CaptureRequest(pid: 8888, geometryOnly: true),
+            display: nil,
+            displays: [],
+            window: nil,
+            screenshot: ScreenshotInfo(status: .skippedGeometryOnly),
+            root: traversal.root,
+            stats: traversal.stats,
+            warnings: [],
+            error: nil
+        )
+        let okData = try CaptureJSONCodec.encode(okResponse, pretty: false)
+        let okObj = try #require(JSONSerialization.jsonObject(with: okData) as? [String: Any])
+        #expect(okObj["status"] as? String == "ok")
+        #expect(okObj["error"] == nil) // Optional nil keys are omitted in 1.0.0 JSON
+        #expect(okObj["display"] == nil)
+        #expect(okObj["window"] == nil)
+        let rootObj = try #require(okObj["root"] as? [String: Any])
+        let childrenArr = try #require(rootObj["children"] as? [[String: Any]])
+        let secureObj = try #require(childrenArr.first)
+        #expect(secureObj["valueRedacted"] as? Bool == true)
+        #expect(secureObj["value"] == nil)
+        #expect(secureObj["title"] == nil)
+        #expect(secureObj["label"] == nil)
+        #expect(secureObj["identifier"] as? String == "pass-input")
+        #expect((secureObj["children"] as? [Any])?.isEmpty == true)
+
+        // 2. Error output
+        let errResponse = CaptureResponse(
+            status: .error,
+            capturedAt: "2026-01-15T10:00:00.000Z",
+            permissions: PermissionStatus(accessibility: false, screenRecording: false),
+            request: CaptureRequest(pid: 8888),
+            screenshot: ScreenshotInfo(status: .notAttempted),
+            error: CaptureError(code: .axPermissionDenied, message: "Denied")
+        )
+        let errData = try CaptureJSONCodec.encode(errResponse, pretty: false)
+        let errObj = try #require(JSONSerialization.jsonObject(with: errData) as? [String: Any])
+        #expect(errObj["status"] as? String == "error")
+        #expect(errObj["display"] == nil)
+        #expect(errObj["window"] == nil)
+        #expect(errObj["root"] == nil)
+        #expect(errObj["stats"] == nil)
+        let errNested = try #require(errObj["error"] as? [String: Any])
+        #expect(errNested["code"] as? String == "ax_permission_denied")
+        #expect(errNested["details"] == nil)
+
+        // 3. Explicit-null JSON payload still decodes identically (downstream compatibility)
+        let explicitNullJSON = """
+        {
+          "schemaVersion": "1.0.0",
+          "platform": "macos",
+          "unit": "pt",
+          "status": "error",
+          "capturedAt": "2026-01-15T10:00:00.000Z",
+          "permissions": { "accessibility": false, "screenRecording": false },
+          "request": {
+            "pid": 8888,
+            "bundleId": null,
+            "windowId": null,
+            "windowTitle": null,
+            "geometryOnly": false,
+            "screenshotOutPath": null,
+            "maxDepth": 24,
+            "maxNodes": 2000,
+            "timeoutMs": 10000,
+            "redactInputValues": true
+          },
+          "display": null,
+          "displays": [],
+          "window": null,
+          "screenshot": { "status": "not_attempted", "failureReason": null },
+          "root": null,
+          "stats": null,
+          "warnings": [],
+          "error": { "code": "ax_permission_denied", "message": "Denied", "details": null }
+        }
+        """
+        let decodedNull = try CaptureJSONCodec.decode(CaptureResponse.self, from: Data(explicitNullJSON.utf8))
+        #expect(decodedNull == errResponse)
+    }
 }

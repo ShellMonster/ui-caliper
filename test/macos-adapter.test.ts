@@ -7,6 +7,7 @@ import {
   buildMacOSSnapshot,
   captureMacOSWindow,
   checkMacOSCapturePermissions,
+  extractMacOSAtoms,
   getMacOSCaptureHelperVersion,
   loadMacOSOfflineSnapshot,
   MACOS_CAPTURE_SCHEMA_VERSION,
@@ -236,7 +237,43 @@ describe('macOS capture adapter — bounded protocol validation & negative cases
     const rawStr = JSON.stringify(base);
     try {
       parseMacOSCaptureResponse(rawStr, { maxBytes: 1024 });
-      expect.unreachable('should reject payload exceeding maxBytes');
+      expect.unreachable('should reject string payload exceeding maxBytes');
+    } catch (err) {
+      expect((err as MacOSCaptureAdapterError).code).toBe('payload_too_large');
+    }
+
+    // Object input enforces the exact same maxBytes cap as string input
+    try {
+      parseMacOSCaptureResponse(base, { maxBytes: 1024 });
+      expect.unreachable('should reject object payload exceeding maxBytes');
+    } catch (err) {
+      expect((err as MacOSCaptureAdapterError).code).toBe('payload_too_large');
+    }
+
+    const adaptedObjCap = adaptMacOSCaptureResponse(base, { parseOptions: { maxBytes: 1024 } });
+    const adaptedStrCap = adaptMacOSCaptureResponse(rawStr, { parseOptions: { maxBytes: 1024 } });
+    expect(adaptedObjCap.ok).toBe(false);
+    expect(adaptedStrCap.ok).toBe(false);
+    if (!adaptedObjCap.ok && !adaptedStrCap.ok) {
+      expect(adaptedObjCap.error.code).toBe('payload_too_large');
+      expect(adaptedStrCap.error.code).toBe('payload_too_large');
+    }
+
+    // Circular object is rejected deterministically without unbounded recursion
+    const cyclic: Record<string, unknown> = { a: 1 };
+    cyclic.self = cyclic;
+    try {
+      parseMacOSCaptureResponse(cyclic, { maxBytes: 1024 });
+      expect.unreachable('should reject circular object');
+    } catch (err) {
+      expect((err as MacOSCaptureAdapterError).code).toBe('invalid_payload');
+    }
+
+    // Huge object fails fast on maxBytes without serializing the entire object
+    const hugeObj = { ...base, padding: 'x'.repeat(2 * 1024 * 1024) };
+    try {
+      parseMacOSCaptureResponse(hugeObj, { maxBytes: 1024 });
+      expect.unreachable('should reject huge object quickly');
     } catch (err) {
       expect((err as MacOSCaptureAdapterError).code).toBe('payload_too_large');
     }
@@ -299,6 +336,114 @@ describe('macOS capture adapter — bounded protocol validation & negative cases
       MacOSCaptureAdapterError,
     );
   });
+
+  it('rejects duplicate AX node IDs and out-of-window or inconsistent clippedLocalPt while preserving negative coords and partial clipping', async () => {
+    const base = JSON.parse(await readFixtureText('retina-window-full.json')) as {
+      window: Record<string, unknown>;
+      root: { children: Array<Record<string, unknown>> };
+    };
+
+    // Duplicate node ID in tree
+    const dup = structuredClone(base);
+    dup.root.children.push(structuredClone(dup.root.children[2]!));
+    expect(() => parseMacOSCaptureResponse(dup)).toThrowError(MacOSCaptureAdapterError);
+    const dupAdapted = adaptMacOSCaptureResponse(dup);
+    expect(dupAdapted.ok).toBe(false);
+    if (!dupAdapted.ok) {
+      expect(dupAdapted.error.code).toBe('invalid_payload');
+    }
+
+    // Direct extractMacOSAtoms also rejects duplicate node IDs
+    const parsedValid = parseMacOSCaptureResponse(base);
+    const craftedDup = {
+      ...parsedValid,
+      root: {
+        ...parsedValid.root!,
+        children: [...parsedValid.root!.children, parsedValid.root!.children[2]!],
+      },
+    };
+    expect(() => extractMacOSAtoms(craftedDup)).toThrowError(MacOSCaptureAdapterError);
+
+    // Out-of-window clippedLocalPt (negative left/right outside [0, 720])
+    const outside = structuredClone(base);
+    outside.root.children[2]!.clippedLocalPt = {
+      left: -90,
+      right: -10,
+      width: 80,
+      midX: -50,
+      top: 20,
+      bottom: 40,
+      height: 20,
+      midY: 30,
+    };
+    const outsideAdapted = adaptMacOSCaptureResponse(outside);
+    expect(outsideAdapted.ok).toBe(false);
+    if (!outsideAdapted.ok) {
+      expect(outsideAdapted.error.code).toBe('invalid_payload');
+    }
+
+    // Inconsistent clippedLocalPt (inside window, but does not match frameLocalPt ∩ window.frameLocalPt)
+    const inconsistent = structuredClone(base);
+    inconsistent.root.children[2]!.clippedLocalPt = {
+      left: 10,
+      right: 90,
+      width: 80,
+      midX: 50,
+      top: 20,
+      bottom: 40,
+      height: 20,
+      midY: 30,
+    };
+    const inconsistentAdapted = adaptMacOSCaptureResponse(inconsistent);
+    expect(inconsistentAdapted.ok).toBe(false);
+    if (!inconsistentAdapted.ok) {
+      expect(inconsistentAdapted.error.code).toBe('invalid_payload');
+    }
+
+    // Legitimate partial clipping across left edge (negative unclipped frameLocalPt.left, valid clippedLocalPt.left = 0)
+    const partialLeft = structuredClone(base);
+    const toolbar = partialLeft.root.children[1] as { children: Array<Record<string, unknown>> };
+    const btn = toolbar.children[0]!;
+    btn.frameGlobalPt = {
+      left: 100,
+      right: 172,
+      width: 72,
+      midX: 136,
+      top: 116,
+      bottom: 144,
+      height: 28,
+      midY: 130,
+    };
+    btn.frameLocalPt = {
+      left: -20,
+      right: 52,
+      width: 72,
+      midX: 16,
+      top: 36,
+      bottom: 64,
+      height: 28,
+      midY: 50,
+    };
+    btn.clippedLocalPt = {
+      left: 0,
+      right: 52,
+      width: 52,
+      midX: 26,
+      top: 36,
+      bottom: 64,
+      height: 28,
+      midY: 50,
+    };
+    btn.isClippedByWindow = true;
+    const partialRes = adaptMacOSCaptureResponse(partialLeft);
+    expect(partialRes.ok).toBe(true);
+    if (partialRes.ok) {
+      expect(partialRes.snapshot.macos.clippedNodes).toHaveLength(1);
+      expect(partialRes.snapshot.macos.clippedNodes[0]?.overflowEdges).toEqual([
+        { direction: 'left', overflowPx: 20 },
+      ]);
+    }
+  });
 });
 
 describe('macOS capture adapter — security & privacy boundaries', () => {
@@ -359,9 +504,82 @@ describe('macOS capture adapter — security & privacy boundaries', () => {
     } catch (err) {
       expect((err as MacOSCaptureAdapterError).code).toBe('screenshot_dimension_mismatch');
     }
+
+    // Window 2x with tampered screenshot metadata claiming 1x (720x460px) must be rejected
+    const base = JSON.parse(await readFixtureText('retina-window-full.json')) as {
+      window: {
+        frameLocalPt: Record<string, number>;
+        frameGlobalPt: Record<string, number>;
+        visibleFrameLocalPt: Record<string, number>;
+        visibleFrameGlobalPt: Record<string, number>;
+        coordinateSpace: { scaleFactor: number };
+      };
+      screenshot: Record<string, unknown>;
+    };
+    const scaleMismatch = structuredClone(base);
+    scaleMismatch.screenshot.physicalSizePx = { width: 720, height: 460 };
+    scaleMismatch.screenshot.scaleFactor = 1;
+    const scaleMismatchRes = adaptMacOSCaptureResponse(scaleMismatch, {
+      screenshotPng: makeSolidPng(720, 460),
+    });
+    expect(scaleMismatchRes.ok).toBe(false);
+    if (!scaleMismatchRes.ok) {
+      expect(scaleMismatchRes.error.code).toBe('screenshot_dimension_mismatch');
+    }
+
+    // Window 2x (720x460pt) with omitted physicalSizePx and 1.9x PNG (1368x874px) must be rejected
+    const omittedPx = structuredClone(base);
+    delete omittedPx.screenshot.physicalSizePx;
+    const omittedPxRes = adaptMacOSCaptureResponse(omittedPx, {
+      screenshotPng: makeSolidPng(1368, 874),
+    });
+    expect(omittedPxRes.ok).toBe(false);
+    if (!omittedPxRes.ok) {
+      expect(omittedPxRes.error.code).toBe('screenshot_dimension_mismatch');
+    }
+
+    // Legitimate physical pixel rounding on fractional logical pt (e.g. 720.4x460.6pt at 2x -> 1441x921px) is allowed
+    const fractional = structuredClone(base);
+    fractional.window.frameLocalPt = {
+      left: 0,
+      top: 0,
+      right: 720.4,
+      bottom: 460.6,
+      width: 720.4,
+      height: 460.6,
+      midX: 360.2,
+      midY: 230.3,
+    };
+    fractional.window.frameGlobalPt = {
+      left: 120,
+      top: 80,
+      right: 840.4,
+      bottom: 540.6,
+      width: 720.4,
+      height: 460.6,
+      midX: 480.2,
+      midY: 310.3,
+    };
+    fractional.window.visibleFrameLocalPt = structuredClone(fractional.window.frameLocalPt);
+    fractional.window.visibleFrameGlobalPt = structuredClone(fractional.window.frameGlobalPt);
+    // Align root node frameLocalPt/clippedLocalPt with fractional window frame
+    const fractionalRoot = (fractional as unknown as { root: Record<string, unknown> }).root;
+    fractionalRoot.frameLocalPt = structuredClone(fractional.window.frameLocalPt);
+    fractionalRoot.clippedLocalPt = structuredClone(fractional.window.frameLocalPt);
+    fractionalRoot.frameGlobalPt = structuredClone(fractional.window.frameGlobalPt);
+    fractional.screenshot.logicalSizePt = { width: 720.4, height: 460.6 };
+    fractional.screenshot.physicalSizePx = { width: 1441, height: 921 };
+    const fractionalRes = adaptMacOSCaptureResponse(fractional, {
+      screenshotPng: makeSolidPng(1441, 921),
+    });
+    expect(fractionalRes.ok).toBe(true);
+    if (fractionalRes.ok) {
+      expect(fractionalRes.snapshot.scaleFactor).toBe(2);
+      expect(fractionalRes.snapshot.screenSizePx).toEqual({ width: 1441, height: 921 });
+    }
   });
 
-  it('redacts AXSecureTextField unconditionally and editable fields by default even on tampered JSON', async () => {
+  it('redacts AXSecureTextField unconditionally and editable fields by default across response, atoms, diagnostics, and subtrees without mutating caller input', async () => {
     const base = JSON.parse(await readFixtureText('retina-window-full.json')) as {
       root: { children: Array<Record<string, unknown>> };
     };
@@ -369,26 +587,177 @@ describe('macOS capture adapter — security & privacy boundaries', () => {
     const secureNode = base.root.children.find((c) => c.identifier === 'fixture-secure-field');
     if (!textNode || !secureNode) throw new Error('Expected fixture input nodes');
 
+    textNode.title = 'DRAFT_TITLE';
+    textNode.label = 'DRAFT_LABEL';
     textNode.value = 'sensitive-draft-text';
     textNode.valueRedacted = false;
+    textNode.isClippedByWindow = true;
+    textNode.frameLocalPt = {
+      left: -10,
+      right: 218,
+      width: 228,
+      midX: 104,
+      top: 116,
+      bottom: 140,
+      height: 24,
+      midY: 128,
+    };
+    textNode.clippedLocalPt = {
+      left: 0,
+      right: 218,
+      width: 218,
+      midX: 109,
+      top: 116,
+      bottom: 140,
+      height: 24,
+      midY: 128,
+    };
+    textNode.children = [
+      {
+        ...textNode,
+        id: 'ax-5-child-text',
+        parentId: textNode.id,
+        depth: 2,
+        role: 'AXStaticText',
+        subrole: null,
+        roleCategory: 'text',
+        title: null,
+        label: null,
+        identifier: null,
+        value: 'DRAFT_CHILD_TEXT',
+        valueRedacted: false,
+        children: [],
+      },
+      {
+        ...textNode,
+        id: 'ax-5-child-heading',
+        parentId: textNode.id,
+        depth: 2,
+        role: 'AXHeading',
+        subrole: null,
+        roleCategory: 'heading',
+        title: 'DRAFT_CHILD_HEADING',
+        label: null,
+        identifier: null,
+        value: null,
+        valueRedacted: false,
+        children: [],
+      },
+    ];
+
+    secureNode.title = 'SECRET_TITLE';
+    secureNode.label = 'SECRET_LABEL';
     secureNode.value = 'top-secret-password';
     secureNode.valueRedacted = false;
+    secureNode.children = [
+      {
+        ...secureNode,
+        id: 'ax-6-child-heading',
+        parentId: secureNode.id,
+        depth: 2,
+        role: 'AXHeading',
+        subrole: null,
+        roleCategory: 'heading',
+        title: null,
+        label: null,
+        identifier: null,
+        value: 'SECRET_CHILD_TEXT',
+        valueRedacted: false,
+        isClippedByWindow: true,
+        frameLocalPt: {
+          left: -5,
+          right: 100,
+          width: 105,
+          midX: 47.5,
+          top: 152,
+          bottom: 176,
+          height: 24,
+          midY: 164,
+        },
+        clippedLocalPt: {
+          left: 0,
+          right: 100,
+          width: 100,
+          midX: 50,
+          top: 152,
+          bottom: 176,
+          height: 24,
+          midY: 164,
+        },
+        children: [],
+      },
+    ];
 
-    // Default mode: both editable text field and secure field are redacted
-    const defaultSnap = buildMacOSSnapshot(parseMacOSCaptureResponse(base));
-    const serializedDefault = JSON.stringify(defaultSnap.atoms);
-    expect(serializedDefault).not.toContain('sensitive-draft-text');
-    expect(serializedDefault).not.toContain('top-secret-password');
-    expect(defaultSnap.macos.privacy.adapterRedactedNodeCount).toBe(2);
+    const callerBefore = structuredClone(base);
 
-    // Opt-in redactInputValues: false: non-secure text allowed, secure field STILL redacted
-    const optInSnap = buildMacOSSnapshot(parseMacOSCaptureResponse(base), {
-      redactInputValues: false,
-    });
-    const serializedOptIn = JSON.stringify(optInSnap.atoms);
-    expect(serializedOptIn).toContain('sensitive-draft-text');
-    expect(serializedOptIn).not.toContain('top-secret-password');
-    expect(optInSnap.macos.privacy.adapterRedactedNodeCount).toBe(1);
+    // Default mode: parse, adapt, and snapshot all strip title/label/value and prune subtrees
+    const parsedDefault = parseMacOSCaptureResponse(base);
+    const serializedParsedDefault = JSON.stringify(parsedDefault);
+    for (const secret of [
+      'DRAFT_TITLE',
+      'DRAFT_LABEL',
+      'sensitive-draft-text',
+      'DRAFT_CHILD_TEXT',
+      'DRAFT_CHILD_HEADING',
+      'SECRET_TITLE',
+      'SECRET_LABEL',
+      'top-secret-password',
+      'SECRET_CHILD_TEXT',
+    ]) {
+      expect(serializedParsedDefault).not.toContain(secret);
+    }
+
+    const adaptedDefault = adaptMacOSCaptureResponse(base);
+    expect(adaptedDefault.ok).toBe(true);
+    if (!adaptedDefault.ok) return;
+    const serializedAdaptedDefault = JSON.stringify(adaptedDefault);
+    for (const secret of [
+      'DRAFT_TITLE',
+      'DRAFT_LABEL',
+      'sensitive-draft-text',
+      'DRAFT_CHILD_TEXT',
+      'DRAFT_CHILD_HEADING',
+      'SECRET_TITLE',
+      'SECRET_LABEL',
+      'top-secret-password',
+      'SECRET_CHILD_TEXT',
+    ]) {
+      expect(serializedAdaptedDefault).not.toContain(secret);
+    }
+    expect(adaptedDefault.snapshot.macos.privacy.adapterRedactedNodeCount).toBe(2);
+
+    // Caller's original object must remain completely unmutated
+    expect(base).toEqual(callerBefore);
+
+    // Opt-in redactInputValues: false allows non-secure input text, but AXSecureTextField & its subtree remain completely redacted
+    const adaptedOptIn = adaptMacOSCaptureResponse(base, { redactInputValues: false });
+    expect(adaptedOptIn.ok).toBe(true);
+    if (!adaptedOptIn.ok) return;
+    const serializedOptIn = JSON.stringify(adaptedOptIn);
+    expect(serializedOptIn).toContain('DRAFT_TITLE');
+    for (const secret of ['SECRET_TITLE', 'SECRET_LABEL', 'top-secret-password', 'SECRET_CHILD_TEXT']) {
+      expect(serializedOptIn).not.toContain(secret);
+    }
+    expect(adaptedOptIn.snapshot.macos.privacy.adapterRedactedNodeCount).toBe(1);
+
+    // Direct buildMacOSSnapshot/extractMacOSAtoms on unparsed response also redacts without mutating caller
+    const directParsedOptIn = parseMacOSCaptureResponse(base, { redactInputValues: false });
+    const directSnapshot = buildMacOSSnapshot(directParsedOptIn, { redactInputValues: true });
+    const serializedDirect = JSON.stringify(directSnapshot);
+    for (const secret of [
+      'DRAFT_TITLE',
+      'DRAFT_LABEL',
+      'sensitive-draft-text',
+      'DRAFT_CHILD_TEXT',
+      'DRAFT_CHILD_HEADING',
+      'SECRET_TITLE',
+      'SECRET_LABEL',
+      'top-secret-password',
+      'SECRET_CHILD_TEXT',
+    ]) {
+      expect(serializedDirect).not.toContain(secret);
+    }
+    expect(base).toEqual(callerBefore);
   });
 });
 
@@ -438,6 +807,71 @@ describe('macOS capture helper client — subprocess boundary', () => {
     if (!denied.ok) {
       expect(denied.error.code).toBe('ax_permission_denied');
       expect(denied.permissions).toEqual({ accessibility: false, screenRecording: false });
+    }
+  });
+
+  it('rejects target mismatches and non-zero exit codes with ok/degraded JSON while preserving valid degraded captures', async () => {
+    const retinaJson = await readFixtureText('retina-window-full.json');
+    const degradedJson = await readFixtureText('permission-degraded-geometry-only.json');
+
+    // Mismatched PID/windowId returned with exitCode 0 must be rejected
+    const wrongTarget = await captureMacOSWindow({
+      pid: 999,
+      windowId: 42,
+      geometryOnly: true,
+      _execFile: async () => ({ stdout: retinaJson, stderr: '', exitCode: 0 }),
+    });
+    expect(wrongTarget.ok).toBe(false);
+    if (!wrongTarget.ok) {
+      expect(wrongTarget.error.code).toBe('pid_window_mismatch');
+    }
+
+    // Mismatched bundleId or windowTitle must be rejected
+    const wrongBundle = await captureMacOSWindow({
+      bundleId: 'com.other.app',
+      geometryOnly: true,
+      _execFile: async () => ({ stdout: retinaJson, stderr: '', exitCode: 0 }),
+    });
+    expect(wrongBundle.ok).toBe(false);
+    if (!wrongBundle.ok) {
+      expect(wrongBundle.error.code).toBe('target_mismatch');
+    }
+
+    const wrongTitle = await captureMacOSWindow({
+      pid: 8888,
+      windowTitle: 'Different Window',
+      geometryOnly: true,
+      _execFile: async () => ({ stdout: retinaJson, stderr: '', exitCode: 0 }),
+    });
+    expect(wrongTitle.ok).toBe(false);
+    if (!wrongTitle.ok) {
+      expect(wrongTitle.error.code).toBe('target_mismatch');
+    }
+
+    // Non-zero exit code cannot be masked by status: "ok" JSON
+    const nonZeroOk = await captureMacOSWindow({
+      pid: 8888,
+      windowId: 9001,
+      geometryOnly: true,
+      _execFile: async () => ({ stdout: retinaJson, stderr: 'helper crashed after flush', exitCode: 7 }),
+    });
+    expect(nonZeroOk.ok).toBe(false);
+    if (!nonZeroOk.ok) {
+      expect(nonZeroOk.error.code).toBe('helper_execution_failed');
+    }
+
+    // Legitimate permission degradation with exitCode 0 and matching target succeeds
+    const validDegraded = await captureMacOSWindow({
+      pid: 8888,
+      windowId: 9001,
+      bundleId: 'dev.uic.synthetic-fixture',
+      geometryOnly: true,
+      _execFile: async () => ({ stdout: degradedJson, stderr: '', exitCode: 0 }),
+    });
+    expect(validDegraded.ok).toBe(true);
+    if (validDegraded.ok) {
+      expect(validDegraded.degraded).toBe(true);
+      expect(validDegraded.snapshot.macos.screenshot.status).toBe('permission_denied');
     }
   });
 });

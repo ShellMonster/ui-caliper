@@ -174,4 +174,43 @@ struct GeometryAndMatchingTests {
             Issue.record("Expected windowAmbiguous error")
         }
     }
+
+    @Test("Rejects ambiguous same-PID same-frame windows when CGWindow titles are nil in both ID and title paths")
+    func ambiguousSamePidSameFrameNilCGTitleRejected() {
+        let sameFrame = RectPt(left: 100, top: 100, width: 720, height: 480)
+        let cgWindows = [
+            CGWindowCandidate(windowId: 801, pid: 4242, ownerName: "FixtureApp", title: nil, frameGlobalPt: sameFrame),
+            CGWindowCandidate(windowId: 802, pid: 4242, ownerName: "FixtureApp", title: nil, frameGlobalPt: sameFrame),
+        ]
+        let axWindows = [
+            AXWindowCandidate(index: 0, pid: 4242, title: "Window A", isMain: false, frameGlobalPt: sameFrame),
+            AXWindowCandidate(index: 1, pid: 4242, title: "Window B", isMain: true, frameGlobalPt: sameFrame),
+        ]
+
+        // Path A: explicit windowId cannot uniquely identify which AXWindow belongs to 801.
+        let byId = WindowMatcher.matchWindow(
+            request: CaptureRequest(pid: 4242, windowId: 801),
+            resolvedPid: 4242,
+            cgWindows: cgWindows,
+            axWindows: axWindows
+        )
+        if case .failure(let err) = byId {
+            #expect(err.code == .windowAmbiguous)
+        } else {
+            Issue.record("Expected windowAmbiguous error for explicit windowId with identical frames and nil CG titles")
+        }
+
+        // Path B: explicit windowTitle cannot uniquely identify which CGWindow belongs to "Window B".
+        let byTitle = WindowMatcher.matchWindow(
+            request: CaptureRequest(pid: 4242, windowTitle: "Window B"),
+            resolvedPid: 4242,
+            cgWindows: cgWindows,
+            axWindows: axWindows
+        )
+        if case .failure(let err) = byTitle {
+            #expect(err.code == .windowAmbiguous)
+        } else {
+            Issue.record("Expected windowAmbiguous error for explicit windowTitle with identical frames and nil CG titles")
+        }
+    }
 }
