@@ -91,6 +91,48 @@ describe('page-wide notices and independent cards', () => {
       .toEqual([]);
   });
 
+  const noticeCases = [desktop, mobile].flatMap(viewport => ['div', 'section'].map(tag => ({ ...viewport, tag })));
+  it.each(noticeCases)('checks clipped actions in a $tag notice at $width', async ({ tag, ...viewport }) => {
+    for (const height of [48, 68]) {
+      const { atoms, findings } = await analyze(`<!doctype html>
+        <style>
+          body, p { margin: 0 }
+          #notice { height: ${height}px; overflow: hidden; background: #eee }
+          p { line-height: 30px }
+          button { display: block; height: 38px }
+          header { height: 60px; background: navy }
+        </style>
+        <${tag} id="notice" role="region" aria-label="Preferences">
+          <p>Save preferences</p><button id="save">Save</button>
+        </${tag}>
+        <header>Site</header>`, viewport);
+      expect(atoms.some(a => a.selector === '#notice')).toBe(false);
+      expect(atoms.find(a => a.selector === '#save')?.rect.bottom).toBe(68);
+      const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+      expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+        .toEqual(height === 48 ? [['#notice', 'bottom', 20]] : []);
+    }
+  });
+
+  it.each([desktop, mobile])('checks visible text and table overflow against the notice at $width', async viewport => {
+    const { atoms, findings } = await analyze(`<!doctype html>
+      <style>
+        body { margin: 0 }
+        #notice { height: 60px; background: #eee }
+        table { width: calc(100% + 20px); height: 40px }
+        #message { line-height: 60px }
+      </style>
+      <div id="notice" role="region" aria-label="Preferences">
+        <table id="options"><tr><td>Options</td></tr></table>
+        <div id="message">Save preferences</div>
+      </div>
+      <header>Site</header>`, viewport);
+    expect(atoms.some(a => a.selector === '#notice')).toBe(false);
+    const spills = findings.filter(f => f.rule === 'content-clipped-or-overflow' && f.anchor.selector === '#notice');
+    expect(spills.some(f => f.subject.selector === '#options' && f.deltaPx === 20)).toBe(true);
+    expect(spills.some(f => f.subject.selector === '#message' && f.spacingMetrics?.direction === 'bottom')).toBe(true);
+  });
+
   it.each([
     '#notice { border-radius: 8px }',
     '#notice { border: 1px solid black }',

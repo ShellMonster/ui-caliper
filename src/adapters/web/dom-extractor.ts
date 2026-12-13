@@ -363,7 +363,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return text ? `${tag} "${text}"` : tag;
   };
 
-  const pageNotices = new WeakSet<HTMLElement>();
+  const pageNotices = new Set<HTMLElement>();
   const pageWidth = document.documentElement.clientWidth;
   // A classic scrollbar narrows the layout viewport, but 100vw still reaches innerWidth.
   const spansPage = (rect: DOMRect): boolean =>
@@ -635,6 +635,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   }
 
   const detectedCardSet = new Set<HTMLElement>();
+  // Notices bound their contents like cards, but never create card atoms for spacing or padding rules.
+  const isContentContainer = (el: HTMLElement): boolean => detectedCardSet.has(el) || pageNotices.has(el);
   const detectedSegmentedSet = new Set<HTMLElement>();
   const detectedOptionSet = new Set<HTMLElement>();
 
@@ -1160,8 +1162,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         ) {
           climbDepth++;
           if (
-            detectedCardSet.has(anc) ||
-            pageNotices.has(anc) ||
+            isContentContainer(anc) ||
             anc.tagName === 'FORM' ||
             anc.tagName === 'SECTION' ||
             anc.tagName === 'MAIN' ||
@@ -1441,8 +1442,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       let cur = el.parentElement;
       while (cur && cur !== rootScope) {
         if (
-          detectedCardSet.has(cur) ||
-          pageNotices.has(cur) ||
+          isContentContainer(cur) ||
           cur.matches(
             '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], section, header, aside, nav',
           )
@@ -1701,16 +1701,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       closestPageHeader &&
       !closestPageHeader.closest('main, article, section, fieldset, [role="dialog"], [role="alertdialog"]')
     ) {
-      let headerInsideCard = false;
+      let headerInsideContainer = false;
       let hp = closestPageHeader.parentElement;
       while (hp && hp !== rootScope && hp !== document.body && hp !== document.documentElement) {
-        if (detectedCardSet.has(hp)) {
-          headerInsideCard = true;
+        if (isContentContainer(hp)) {
+          headerInsideContainer = true;
           break;
         }
         hp = hp.parentElement;
       }
-      if (!headerInsideCard) {
+      if (!headerInsideContainer) {
         const hr = getRect(closestPageHeader);
         if (hr.top <= 24 && hr.height <= 96) {
           inPageHeader = true;
@@ -1908,7 +1908,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     } else if ((item.kind === 'heading' || item.kind === 'control') && ancestorAtomIds.length > 0) {
       let curP = item.el.parentElement;
       let steps = 0;
-      while (curP && curP !== rootScope && !detectedCardSet.has(curP) && steps < 3) {
+      while (curP && curP !== rootScope && !isContentContainer(curP) && steps < 3) {
         steps++;
         const ps = getStyle(curP);
         const isRowLayout =
@@ -2064,7 +2064,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       let pDepth = 0;
       while (p && p !== rootScope && p !== document.body && pDepth < 2) {
         pDepth++;
-        if (p.tagName === 'TR' || p.getAttribute('role') === 'row' || detectedCardSet.has(p)) {
+        if (p.tagName === 'TR' || p.getAttribute('role') === 'row' || isContentContainer(p)) {
           break;
         }
         const ps = getStyle(p);
@@ -2924,13 +2924,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return false;
   };
 
-  const findEnclosingCard = (el: HTMLElement): HTMLElement | null => {
+  const findEnclosingContainer = (el: HTMLElement): HTMLElement | null => {
     let cur = el.parentElement;
     while (cur && cur !== rootScope && cur !== document.documentElement) {
-      if (detectedCardSet.has(cur)) return cur;
+      if (isContentContainer(cur)) return cur;
       cur = cur.parentElement;
     }
-    return detectedCardSet.has(rootScope) ? rootScope : null;
+    return isContentContainer(rootScope) ? rootScope : null;
   };
 
   const recordOverflow = (sig: ContainerOverflowSignal) => {
@@ -2941,7 +2941,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     containerOverflows.push(sig);
   };
 
-  // Probe A: Table / grid row protrusion past <table> or enclosing non-scrolling card
+  // Probe A: Table / grid row protrusion past <table> or enclosing non-scrolling container
   const ovTables = Array.from(rootScope.querySelectorAll<HTMLElement>('table, [role="grid"]')).slice(0, 4);
   for (const tbl of ovTables) {
     if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS) break;
@@ -2952,30 +2952,30 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const tblSel = buildSelector(tbl);
     const tblLabel = buildLabel(tbl);
 
-    const enclosingCard = findEnclosingCard(tbl);
-    const cardScrollBlockedX = enclosingCard
-      ? hasScrollableAncestorBetween(tbl, enclosingCard, 'x') ||
-        getStyle(enclosingCard).overflowX === 'auto' ||
-        getStyle(enclosingCard).overflowX === 'scroll'
+    const container = findEnclosingContainer(tbl);
+    const scrollBlockedX = container
+      ? hasScrollableAncestorBetween(tbl, container, 'x') ||
+        getStyle(container).overflowX === 'auto' ||
+        getStyle(container).overflowX === 'scroll'
       : true;
-    const cardRect = enclosingCard && !cardScrollBlockedX ? getRect(enclosingCard) : null;
-    const cardSel = enclosingCard && cardRect ? buildSelector(enclosingCard) : '';
-    const cardLabel = enclosingCard && cardRect ? buildLabel(enclosingCard) : '';
+    const bounds = container && !scrollBlockedX ? getRect(container) : null;
+    const containerSelector = container && bounds ? buildSelector(container) : '';
+    const containerLabel = container && bounds ? buildLabel(container) : '';
 
-    // Check if table itself extends beyond non-scrolling enclosing card
-    if (enclosingCard && cardRect) {
-      const tblOverCard = round2(tblRect.right - cardRect.right);
-      if (tblOverCard > 2.5) {
+    // Check if table itself extends beyond non-scrolling container
+    if (container && bounds) {
+      const tblOverflow = round2(tblRect.right - bounds.right);
+      if (tblOverflow > 2.5) {
         recordOverflow({
           kind: 'row-protrusion',
-          containerSelector: cardSel,
-          containerLabel: cardLabel,
-          containerRect: toBoxRect(cardRect),
+          containerSelector,
+          containerLabel,
+          containerRect: toBoxRect(bounds),
           offenderSelector: tblSel,
           offenderLabel: tblLabel,
           offenderRect: toBoxRect(tblRect),
           direction: 'right',
-          overflowPx: tblOverCard,
+          overflowPx: tblOverflow,
         });
       }
     }
@@ -3001,26 +3001,26 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           });
         }
       }
-      if (enclosingCard && cardRect) {
-        const rowOverCard = round2(rr.right - cardRect.right);
-        if (rowOverCard > 2.5 && tblRect.right <= cardRect.right + 2.5) {
+      if (container && bounds) {
+        const rowOverflow = round2(rr.right - bounds.right);
+        if (rowOverflow > 2.5 && tblRect.right <= bounds.right + 2.5) {
           recordOverflow({
             kind: 'row-protrusion',
-            containerSelector: cardSel,
-            containerLabel: cardLabel,
-            containerRect: toBoxRect(cardRect),
+            containerSelector,
+            containerLabel,
+            containerRect: toBoxRect(bounds),
             offenderSelector: buildSelector(row),
             offenderLabel: buildLabel(row),
             offenderRect: toBoxRect(rr),
             direction: 'right',
-            overflowPx: rowOverCard,
+            overflowPx: rowOverflow,
           });
         }
       }
     }
   }
 
-  // Probe B: Plain text nodes visibly protruding outside card, section, or table cell (`overflow: visible`)
+  // Probe B: Plain text nodes visibly protruding outside a content container, section, or table cell
   const textBoxes: HTMLElement[] = [];
   const textBoxSet = new Set<HTMLElement>();
   const addTextBox = (el: HTMLElement) => {
@@ -3029,9 +3029,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     textBoxSet.add(el);
     textBoxes.push(el);
   };
-  for (const card of detectedCardSet) {
-    if (textBoxes.length >= 30) break;
-    addTextBox(card);
+  for (const containers of [pageNotices, detectedCardSet]) {
+    for (const box of containers) {
+      if (textBoxes.length >= 30) break;
+      addTextBox(box);
+    }
   }
   const semanticBlocks = Array.from(
     rootScope.querySelectorAll<HTMLElement>(
@@ -3130,12 +3132,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   // Probe C: Silent hard-clipping (`overflow: hidden|clip` WITHOUT `text-overflow: ellipsis` or `-webkit-line-clamp`)
   const clipCandidates = Array.from(
     rootScope.querySelectorAll<HTMLElement>(
-      'td, th, [role="cell"], [role="columnheader"], p, span, div, li, a, h1, h2, h3',
+      'td, th, [role="cell"], [role="columnheader"], p, span, div, section[role="region"], li, a, h1, h2, h3',
     ),
   );
   let clipScanned = 0;
   for (const el of clipCandidates) {
     if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS || clipScanned >= 120) break;
+    if (el.tagName === 'SECTION' && !pageNotices.has(el)) continue;
     if (SKIP_TAGS.has(el.tagName)) continue;
     if (el.getAttribute('role') === 'list' || el.getAttribute('role') === 'listbox') continue;
     const s = getStyle(el);
@@ -3149,16 +3152,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     if (r.width < 24 || r.height < 16) continue;
     if (!isVisibleWithinClippingAncestors(el)) continue;
 
-    // Only inspect leaf text elements, table cells, or explicit cards (avoids flagging virtual-list/carousel wrappers)
+    // Only inspect leaf text elements, table cells, or content containers (avoid virtual-list/carousel wrappers)
     const isCell = el.tagName === 'TD' || el.tagName === 'TH' || el.getAttribute('role') === 'cell';
-    const isCard = detectedCardSet.has(el);
+    const isContainer = isContentContainer(el);
     const isLeafText =
       el.children.length === 0 ||
       (el.children.length <= 3 && !el.querySelector('div, section, article, table, ul, ol, button, input'));
-    if (!isCell && !isCard && !isLeafText) continue;
+    if (!isCell && !isContainer && !isLeafText) continue;
 
     // Skip elements containing intentional scrollable/virtual list children
-    if (isCard && el.querySelector('[role="list"], [role="listbox"], table')) continue;
+    if (isContainer && el.querySelector('[role="list"], [role="listbox"], table')) continue;
 
     const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
     if (text.length < 2) continue;
