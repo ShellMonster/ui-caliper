@@ -174,6 +174,104 @@ describe('Web button surfaces and rendered text', () => {
     ]);
   });
 
+  it.each([390, 1440])('excludes fully clipped direct and nested names from icon contrast at %ipx', async width => {
+    const search = (name: string) => scan(`
+      <style>
+        button { display:inline-block; position:relative; overflow:hidden; white-space:nowrap;
+          width:50px; height:50px; padding:0; background:#d2e2f1; color:#1d70b8; text-align:left }
+        svg { position:absolute; inset:15px }
+        span { display:block; width:24px; overflow:clip; text-indent:26px }
+      </style>
+      <button style="text-indent:-5000px;text-align:center;white-space:normal">${name}${lens}</button>
+      <button><span>${name}</span>${lens}</button>`, width);
+    const clipped = await search('Search site');
+    expectSameButtons(clipped, await search(''));
+    expect(clipped.buttons.map(b => b.controlTag)).toEqual(['icon-button', 'icon-button']);
+    expect(clipped.buttons.every(b => b.label.includes('Search site'))).toBe(true);
+    expect(clipped.findings.some(f => f.rule === 'low-contrast-text')).toBe(false);
+  });
+
+  it('checks individual line fragments and keeps partially visible text and icon labels', async () => {
+    const { buttons, findings } = await scan(`
+      <style>
+        button { position:relative; overflow:hidden; width:120px; height:50px;
+          padding:0; gap:8px; background:#007bff }
+        .lines { position:absolute; left:10px; top:10px; width:90px; height:12px;
+          overflow:hidden; white-space:pre; text-align:left; text-indent:120px }
+      </style>
+      <button>${lens}<span class="lines">First\nSecond</span></button>
+      <button><span class="lines" style="height:32px">First\nSecond</span></button>
+      <button><span id="partial" style="display:block;width:32px;overflow:hidden;white-space:nowrap">Search site</span></button>
+      <button>${lens}Area<span class="lines">Hidden</span></button>
+      <button><span style="width:10px;overflow:hidden"><span style="position:absolute;inset:0;display:grid;place-items:center">Area</span></span></button>`);
+    // In the first button the first line is to the right and the second is below
+    // the clip. Their union overlaps it, but neither fragment does.
+    expect(buttons.map(b => b.text)).toEqual([undefined, 'First Second', 'Search site', 'Area', 'Area']);
+    expect(buttons[0].controlTag).toBe('icon-button');
+    expect(buttons[1].wrappedLineCount).toBe(2);
+    expect(findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id).sort())
+      .toEqual(buttons.slice(1).map(b => b.id).sort());
+    expect(findings.some(f => f.rule === 'content-clipped-or-overflow' && f.subject.selector === '#partial')).toBe(true);
+  });
+
+  it('uses the common clip of the ancestors and keeps partially visible direct text', async () => {
+    const { buttons, findings } = await scan(`
+      <style>
+        button { display:inline-block; width:120px; padding:0; overflow:hidden;
+          text-align:left; white-space:nowrap; background:#007bff }
+        span { display:block; width:40px; overflow-x:clip }
+      </style>
+      <button><span><span style="margin-left:36px;text-indent:8px">Area</span></span></button>
+      <button style="text-indent:92px">Search site</button>
+      <button style="text-indent:-5000px"><span style="text-indent:0">Area</span></button>`);
+    expect(buttons.map(b => b.text)).toEqual([undefined, 'Search site', 'Area']);
+    expect(findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id).sort())
+      .toEqual(buttons.slice(1).map(b => b.id).sort());
+  });
+
+  it('keeps contrast checks for text painted inside the overflow clip margin', async () => {
+    const area = (overflow: string, margin: number) => scan(`
+      <style>
+        button { display:block; text-align:left; width:120px; padding:0; background:#007bff }
+        span { display:block; width:32px; white-space:nowrap; overflow:${overflow}; overflow-clip-margin:${margin}px }
+        em { position:relative; left:42px; font-style:normal }
+      </style>
+      <button><span><em>Area</em></span></button>`, 390);
+    const hidden = await area('clip', 0);
+    expect(hidden.buttons[0].controlTag).toBe('icon-button');
+    expect(hidden.findings.some(f => f.rule === 'low-contrast-text')).toBe(false);
+    expectSameButtons(await area('hidden', 60), hidden);
+    expectSameButtons(await area('clip visible', 60), hidden);
+    const full = await area('clip', 60);
+    expectSameButtons(full, await area('visible', 0));
+    const partial = await area('clip', 32);
+    expect(partial.screenshot.equals(hidden.screenshot)).toBe(false);
+    expect(partial.screenshot.equals(full.screenshot)).toBe(false);
+    for (const result of [partial, full]) {
+      expect(result.buttons[0].text).toBe('Area');
+      expect(result.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.opticalMetrics?.contrastRatio))
+        .toEqual([3.98]);
+    }
+  });
+
+  it('measures clip margins from the scaled reference box before intersecting ancestor clips', async () => {
+    const { buttons } = await scan(`
+      <style>
+        button { display:inline-block; width:140px; height:60px; padding:0; text-align:left }
+        span { display:block; width:32px; overflow:clip; overflow-clip-margin:14px;
+          white-space:nowrap; transform-origin:top left }
+        em { position:relative; left:42px; font-style:normal }
+      </style>
+      <button><span style="transform:scaleX(2)"><em>Area</em></span></button>
+      <button><span style="transform:translateY(-24px) scaleY(2);height:6px"><em style="left:0;top:16px">Area</em></span></button>
+      <button><span style="padding-right:16px;overflow-clip-margin:content-box 6px"><em>Area</em></span></button>
+      <button><span style="border-right:12px solid transparent;overflow-clip-margin:border-box 6px"><em>Area</em></span></button>
+      <button><span style="overflow:hidden"><span><em>Area</em></span></span></button>
+      <button><span style="width:1px;height:1px;overflow-clip-margin:60px"><em>Area</em></span></button>
+      <button><span style="transform:scaleX(.5);overflow-clip-margin:6px"><em>Area</em></span></button>`, 1200);
+    expect(buttons.map(b => b.text)).toEqual(['Area', 'Area', undefined, 'Area', undefined, 'Area', undefined]);
+  });
+
   it('keeps painted SVG labels but skips metadata, definitions and unpainted text', async () => {
     const svg = (fill: string) => `<svg width="80" height="30">
       <title>Chart</title><defs><text>Unused</text></defs>

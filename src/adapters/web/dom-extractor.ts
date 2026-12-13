@@ -790,6 +790,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   };
 
+  // Chromium only applies overflow-clip-margin when both axes compute to clip.
+  const buttonClipMargin = (style: CSSStyleDeclaration) =>
+    style.overflowX === 'clip' && style.overflowY === 'clip' ? style.overflowClipMargin : '0px';
+
   // Only prune effects that descendants cannot override. In particular, visibility
   // and text fill must be checked on the element actually painting each run.
   const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, inInstance: boolean, opacity: string): boolean => {
@@ -805,7 +809,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     // Definition boxes have no layout of their own, even for a visible <use>.
     if (inInstance || !/hidden|clip/.test(style.overflow)) return false;
     const r = getRect(el);
-    return r.width <= 1 && r.height <= 1;
+    return r.width <= 1 && r.height <= 1 && buttonClipMargin(style) === '0px';
   };
 
   type SvgPaint = Pick<CSSStyleDeclaration,
@@ -949,6 +953,56 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   };
 
   const iconSelector = 'svg, img, i, [data-icon], span';
+  type TextClip = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
+  const textClips = new WeakMap<HTMLElement, TextClip>();
+  const buttonTextRects = new WeakMap<Node, DOMRectList>();
+  const unclipped = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+  // Include the text owner itself. Out-of-flow labels can escape clipping
+  // wrappers between them and their containing block.
+  const textClip = (el: HTMLElement, depth = 0): TextClip => {
+    const cached = textClips.get(el);
+    if (cached) return cached;
+    if (depth > 32 || el === document.documentElement) return unclipped;
+    const style = getStyle(el);
+    const parent = style.position === 'absolute' || style.position === 'fixed' ? el.offsetParent : el.parentElement;
+    let clip = parent instanceof HTMLElement ? textClip(parent, depth + 1) : unclipped;
+    const x = style.overflowX !== 'visible';
+    const y = style.overflowY !== 'visible';
+    if ((x || y) && style.display !== 'contents' && style.display !== 'inline') {
+      const r = getRect(el);
+      const { offsetWidth, offsetHeight } = el;
+      const sx = offsetWidth ? r.width / offsetWidth : 1;
+      const sy = offsetHeight ? r.height / offsetHeight : 1;
+      let left: number, right: number, top: number, bottom: number;
+      const margin = buttonClipMargin(style);
+      if (margin && margin !== '0px') {
+        // Computed values are a length, a reference box, or both. Expand
+        // this box in local CSS pixels before intersecting ancestor clips.
+        const [box, length] = margin.split(' ');
+        const outset = Number.parseFloat(length ?? box) || 0;
+        const inset = (side: 'Left' | 'Right' | 'Top' | 'Bottom') =>
+          (box === 'border-box' ? 0 : Number.parseFloat(style[`border${side}Width`])) +
+          (box === 'content-box' ? Number.parseFloat(style[`padding${side}`]) : 0) - outset;
+        left = r.left + inset('Left') * sx;
+        right = r.right - inset('Right') * sx;
+        top = r.top + inset('Top') * sy;
+        bottom = r.bottom - inset('Bottom') * sy;
+      } else {
+        left = r.left + el.clientLeft * sx;
+        top = r.top + el.clientTop * sy;
+        right = left + el.clientWidth * sx;
+        bottom = top + el.clientHeight * sy;
+      }
+      clip = {
+        left: x ? Math.max(clip.left, left) : clip.left,
+        right: x ? Math.min(clip.right, right) : clip.right,
+        top: y ? Math.max(clip.top, top) : clip.top,
+        bottom: y ? Math.min(clip.bottom, bottom) : clip.bottom,
+      };
+    }
+    textClips.set(el, clip);
+    return clip;
+  };
   const readButtonContent = (button: HTMLElement, box: DOMRect, badges: readonly Element[]) => {
     const textNodes: Text[] = [];
     const icons: Element[] = [];
@@ -1035,14 +1089,27 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
             if (text) text += ' ';
             continue;
           }
-          // Positioned descendants can paint back into the button even when their
-          // containing block is empty or outside it. Test the run, not its wrapper.
           if (el instanceof SVGTextContentElement) {
             if (!visibleSvgText(el, instance)) continue;
-          } else if (checkPosition && !instance) {
+          } else if (!instance && el instanceof HTMLElement) {
+            // A union box can bridge two invisible lines. Keep the whole run
+            // for wrap and contrast checks if even one fragment is partly visible.
+            const clip = textClip(el);
             range ??= document.createRange();
             range.selectNodeContents(node);
-            if (!overlapsButton(range.getBoundingClientRect())) continue;
+            const fragments = range.getClientRects();
+            let seen = false;
+            for (let i = 0; i < fragments.length; i++) {
+              if (i >= 32) return false;
+              const r = fragments[i];
+              if (Math.max(box.left, clip.left, r.left) < Math.min(box.right, clip.right, r.right) &&
+                  Math.max(box.top, clip.top, r.top) < Math.min(box.bottom, clip.bottom, r.bottom)) {
+                seen = true;
+                break;
+              }
+            }
+            if (!seen) continue;
+            if (runs < 16 && fragments.length <= 32) buttonTextRects.set(node, fragments);
           }
           if (++runs > 32) return false;
           // A Range on a definition would measure the source instead of this instance.
@@ -2126,8 +2193,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
             cur = cur.parentElement;
           }
           const lineTops = lineTopsByBlock.get(blockOwner) ?? [];
-          range.selectNodeContents(node);
-          const rects = range.getClientRects();
+          let rects = buttonContent ? buttonTextRects.get(node) : undefined;
+          if (!rects) {
+            range.selectNodeContents(node);
+            rects = range.getClientRects();
+          }
           for (let i = 0; i < rects.length; i++) {
             const r = rects[i];
             if (r.width < 2 || r.height < 4) continue;
