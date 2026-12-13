@@ -1,12 +1,12 @@
 import {
   buildOpticalOcclusionSkip,
+  createOpticalOcclusionIndex,
   defaultUnitForPlatform,
-  evaluateOpticalOcclusion,
   isMobilePlatform,
+  isOpticalCardCandidate,
   isOpticalControlCandidate,
   resolveVisibleRect,
   validateAtomBoundsEvidence,
-  validateOpticalOcclusions,
   validatePlatformKind,
   validateSafeAreaInsets,
   validateSnapshotSafeArea,
@@ -93,7 +93,22 @@ function mergeSafeAreaInsets(
  */
 export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAnalysis {
   validateViewportDimensions(input.viewport);
-  const platform: PlatformKind = input.platform ?? 'web';
+  if (input.platform !== undefined) {
+    validatePlatformKind(input.platform);
+  }
+  if (input.spacingOptions?.platform !== undefined) {
+    validatePlatformKind(input.spacingOptions.platform);
+  }
+  if (
+    input.platform !== undefined &&
+    input.spacingOptions?.platform !== undefined &&
+    input.platform !== input.spacingOptions.platform
+  ) {
+    throw new RangeError(
+      `Conflicting platform: input.platform ('${input.platform}') does not match spacingOptions.platform ('${input.spacingOptions.platform}')`,
+    );
+  }
+  const platform: PlatformKind = input.platform ?? input.spacingOptions?.platform ?? 'web';
   validatePlatformKind(platform);
   const unit = input.unit ?? defaultUnitForPlatform(platform);
   const lang: ReportLang = normalizeReportLang(input.lang ?? input.analyzerOptions?.lang);
@@ -105,7 +120,10 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   validateSafeAreaInsets('spacingOptions.safeAreaInsets', input.spacingOptions?.safeAreaInsets);
   validateSnapshotSafeArea(input.snapshotSafeArea);
   validateSnapshotSafeArea(input.spacingOptions?.snapshotSafeArea);
-  const opticalOcclusions = validateOpticalOcclusions(input.opticalOcclusions);
+  const occlusionIndex = createOpticalOcclusionIndex(input.opticalOcclusions);
+  if (!Array.isArray(input.atoms)) {
+    throw new TypeError('atoms must be an array of VisualAtom');
+  }
   for (const atom of input.atoms) {
     validateAtomBoundsEvidence(atom);
   }
@@ -200,8 +218,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
               (f.subject.kind === 'heading' || f.anchor.kind === 'heading')
             ) {
               if (
-                opticalOcclusions.length > 0 &&
-                evaluateOpticalOcclusion(f.spacingMetrics.highlightRect, opticalOcclusions).occluded
+                occlusionIndex.count > 0 &&
+                occlusionIndex.evaluate(f.spacingMetrics.highlightRect).occluded
               ) {
                 return true;
               }
@@ -239,39 +257,43 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     };
   }
 
+  const opticalRequested = input.checkPillOptical ?? true;
+  const checkSurfaceBoundary = input.pillOpticalOptions?.checkSurfaceBoundary ?? true;
+  const isOpticalCandidate = (atom: VisualAtom): boolean =>
+    isOpticalControlCandidate(atom) || (checkSurfaceBoundary && isOpticalCardCandidate(atom));
+
   let eligibleOpticalCount = 0;
   const occludedAtoms: OpticalOcclusionSkip[] = [];
-  const unoccludedAtomsForOptical: VisualAtom[] = [];
-  for (const atom of retainedAtoms) {
-    const isEligible = isOpticalControlCandidate(atom);
-    if (isEligible) eligibleOpticalCount++;
-    if (opticalOcclusions.length > 0) {
-      const occCheck = evaluateOpticalOcclusion(
-        resolveVisibleRect(atom).rect,
-        opticalOcclusions,
-      );
-      if (occCheck.occluded) {
-        // Still validate iconTextHint on occluded atoms so malformed evidence is never silently ignored.
-        validateIconTextHint(atom.iconTextHint);
-        if (isEligible) {
-          const skip = buildOpticalOcclusionSkip(atom, occCheck);
-          if (skip) occludedAtoms.push(skip);
-        }
-        continue;
-      }
-    }
-    unoccludedAtomsForOptical.push(atom);
-  }
-
-  const opticalRequested = input.checkPillOptical ?? true;
   let opticalExecuted = false;
   let opticalDisabledReason: 'no-screenshot' | 'optical-disabled' | undefined;
   let opticalEvaluable = 0;
   let opticalEvaluated = 0;
+  let opticalInsufficientEvidence = 0;
   let opticalSkippedTruncated = 0;
 
   if (opticalRequested && input.decodedScreenshot) {
     opticalExecuted = true;
+    const unoccludedAtomsForOptical: VisualAtom[] = [];
+    for (const atom of retainedAtoms) {
+      const isEligible = isOpticalCandidate(atom);
+      if (!isEligible) {
+        validateIconTextHint(atom.iconTextHint);
+        continue;
+      }
+      eligibleOpticalCount++;
+      if (occlusionIndex.count > 0) {
+        const occCheck = occlusionIndex.evaluate(resolveVisibleRect(atom).rect);
+        if (occCheck.occluded) {
+          // Still validate iconTextHint on occluded atoms so malformed evidence is never silently ignored.
+          validateIconTextHint(atom.iconTextHint);
+          const skip = buildOpticalOcclusionSkip(atom, occCheck);
+          if (skip) occludedAtoms.push(skip);
+          continue;
+        }
+      }
+      unoccludedAtomsForOptical.push(atom);
+    }
+
     const optical = analyzePillOpticalAlignment(
       unoccludedAtomsForOptical,
       input.decodedScreenshot,
@@ -279,18 +301,21 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       unit,
       { lang, ...input.pillOpticalOptions },
     );
-    const maxPillsChecked = Math.floor(input.pillOpticalOptions?.maxPillsChecked ?? 120);
-    const nonOccludedEligible = Math.max(0, eligibleOpticalCount - occludedAtoms.length);
-    opticalEvaluable = Math.min(nonOccludedEligible, maxPillsChecked);
-    opticalSkippedTruncated = Math.max(0, nonOccludedEligible - opticalEvaluable);
-    opticalEvaluated = optical.measurements.length;
+    opticalEvaluable = optical.execution.evaluable;
+    opticalEvaluated = optical.execution.evaluated;
+    opticalInsufficientEvidence = optical.execution.insufficientEvidence;
+    opticalSkippedTruncated = optical.execution.skippedTruncated;
     if (optical.findings.length > 0) {
       analysis = mergeAdditionalFindings(analysis, optical.findings);
     }
   } else {
     opticalDisabledReason = opticalRequested ? 'no-screenshot' : 'optical-disabled';
-    // Reject malformed snapshot evidence even when pixel analysis is disabled.
-    for (const atom of unoccludedAtomsForOptical) validateIconTextHint(atom.iconTextHint);
+    // Skip occlusion evaluation when optical checks do not execute, while still counting
+    // eligible atoms and validating malformed snapshot evidence.
+    for (const atom of retainedAtoms) {
+      if (isOpticalCandidate(atom)) eligibleOpticalCount++;
+      validateIconTextHint(atom.iconTextHint);
+    }
   }
 
   validatePopoverLayerRuleOptions(input.analyzerOptions?.popoverRules);
@@ -359,7 +384,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       skippedTruncated: opticalSkippedTruncated,
       evaluable: opticalEvaluable,
       evaluated: opticalEvaluated,
-      insufficientEvidence: Math.max(0, opticalEvaluable - opticalEvaluated),
+      insufficientEvidence: opticalInsufficientEvidence,
       occludedAtoms,
     },
   };
