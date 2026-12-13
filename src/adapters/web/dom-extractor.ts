@@ -729,6 +729,46 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   }
 
+  // Notices have no card atom to catch a clipped child. Propagate their exposed
+  // content edges through the existing bounded walk, stopping at independent
+  // viewports and virtual collections whose scroll extents can be arbitrarily large.
+  const noticeEdges = new WeakMap<HTMLElement, { right: number; bottom: number; textBudget: number }>();
+  const trackNoticeContent = (el: HTMLElement) => {
+    const isNotice = pageNotices.has(el);
+    const edges = isNotice
+      ? { right: 0, bottom: 0, textBudget: 120 }
+      : el.parentElement && noticeEdges.get(el.parentElement);
+    if (!edges) return;
+    const style = getStyle(el);
+    if (isNotice) {
+      if (!/(hidden|clip)/.test(`${style.overflowX} ${style.overflowY}`)) return;
+      if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return;
+    } else if (style.position === 'fixed' || el.matches('table, [role="list"], [role="listbox"]')) {
+      return;
+    }
+
+    const include = (rect: DOMRect) => {
+      if (rect.width < 1 || rect.height < 1) return;
+      edges.right = Math.max(edges.right, rect.right);
+      edges.bottom = Math.max(edges.bottom, rect.bottom);
+    };
+    // A control or scrollport contributes its outer box only. A layout wrapper
+    // may inherit the height of a virtual spacer, so measure its contents instead.
+    if (!isNotice && (seenAtomElements.has(el) || style.overflowX !== 'visible' || style.overflowY !== 'visible')) {
+      include(getRect(el));
+      return;
+    }
+    noticeEdges.set(el, edges);
+    for (let node = el.firstChild; node && edges.textBudget > 0; node = node.nextSibling) {
+      edges.textBudget--;
+      if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue?.trim()) continue;
+      if (!isNotice && !el.childElementCount) include(getRect(el));
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      include(range.getBoundingClientRect());
+    }
+  };
+
   const walker = document.createTreeWalker(rootScope, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node) {
       if (domNodesVisited >= maxDomNodesVisited || candidateElements.length >= maxAtoms) {
@@ -789,7 +829,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
 
       if (rect.width < 2 && rect.height < 2) {
-        if (style.display === 'contents') return NodeFilter.FILTER_SKIP;
+        if (style.display === 'contents') {
+          if (pageNotices.size) trackNoticeContent(el);
+          return NodeFilter.FILTER_SKIP;
+        }
         prunedSubtrees++;
         return NodeFilter.FILTER_REJECT;
       }
@@ -1429,6 +1472,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   let current = walker.nextNode();
   while (current && candidateElements.length < maxAtoms) {
     classifyAndRecord(current as HTMLElement);
+    if (pageNotices.size) trackNoticeContent(current as HTMLElement);
     current = walker.nextNode();
   }
 
@@ -3154,17 +3198,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
     // Only inspect leaf text elements, table cells, or content containers (avoid virtual-list/carousel wrappers)
     const isCell = el.tagName === 'TD' || el.tagName === 'TH' || el.getAttribute('role') === 'cell';
-    const isContainer = isContentContainer(el);
-    const isLeafText =
-      el.children.length === 0 ||
-      (el.children.length <= 3 && !el.querySelector('div, section, article, table, ul, ol, button, input'));
-    if (!isCell && !isContainer && !isLeafText) continue;
-
-    // Skip elements containing intentional scrollable/virtual list children
-    if (isContainer && el.querySelector('[role="list"], [role="listbox"], table')) continue;
-
-    const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
-    if (text.length < 2) continue;
+    const isNotice = pageNotices.has(el);
+    if (!isNotice) {
+      const isCard = detectedCardSet.has(el);
+      const isLeafText =
+        el.children.length === 0 ||
+        (el.children.length <= 3 && !el.querySelector('div, section, article, table, ul, ol, button, input'));
+      if (!isCell && !isCard && !isLeafText) continue;
+      if (isCard && el.querySelector('[role="list"], [role="listbox"], table')) continue;
+      if ((el.textContent ?? '').replace(/\s+/g, ' ').trim().length < 2) continue;
+    }
 
     clipScanned++;
     const lineClampVal = Number.parseInt(
@@ -3174,9 +3217,39 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const hasLineClamp = Number.isFinite(lineClampVal) && lineClampVal > 0;
     const hasEllipsis = s.textOverflow === 'ellipsis';
 
+    if (hasLineClamp) continue;
+    const recordClip = (direction: 'right' | 'bottom', overflowPx: number) => {
+      const boxRect = toBoxRect(r);
+      const sel = buildSelector(el);
+      const lbl = buildLabel(el);
+      recordOverflow({
+        kind: 'silent-clip',
+        containerSelector: sel,
+        containerLabel: lbl,
+        containerRect: boxRect,
+        offenderSelector: sel,
+        offenderLabel: lbl,
+        offenderRect: boxRect,
+        direction,
+        overflowPx,
+      });
+    };
     const overW = round2(el.scrollWidth - el.clientWidth);
     const overH = round2(el.scrollHeight - el.clientHeight);
-    if (clipsX && overW > 2.5 && !hasEllipsis && !hasLineClamp) {
+    const checkRight = clipsX && overW > 2.5 && !hasEllipsis;
+    const checkBottom = clipsY && overH > 4.5 && el.tagName !== 'SPAN';
+    if (!checkRight && !checkBottom) continue;
+    if (isNotice) {
+      const edges = noticeEdges.get(el);
+      if (!edges) continue;
+      const right = round2(edges.right - r.right);
+      const bottom = round2(edges.bottom - r.bottom);
+      if (checkRight && right > 2.5) recordClip('right', right);
+      else if (checkBottom && bottom > 4.5) recordClip('bottom', bottom);
+      continue;
+    }
+
+    if (checkRight) {
       // W2.5: Confirm true DOM content rightmost boundary & reject false scrollWidth inflation
       // caused by decorative absolute `pointer-events: none` pseudo-elements (e.g. sticky column shadows).
       const borderR = Number.parseFloat(s.borderRightWidth) || 0;
@@ -3252,38 +3325,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       if (!isFalseClip) {
         const reportedOver =
           hasDecorPseudo && measuredAnyContent ? round2(Math.min(overW, realOverflow)) : overW;
-        if (reportedOver > 2.5) {
-          const boxRect = toBoxRect(r);
-          const sel = buildSelector(el);
-          const lbl = buildLabel(el);
-          recordOverflow({
-            kind: 'silent-clip',
-            containerSelector: sel,
-            containerLabel: lbl,
-            containerRect: boxRect,
-            offenderSelector: sel,
-            offenderLabel: lbl,
-            offenderRect: boxRect,
-            direction: 'right',
-            overflowPx: reportedOver,
-          });
-        }
+        if (reportedOver > 2.5) recordClip('right', reportedOver);
       }
-    } else if (clipsY && overH > 4.5 && !hasLineClamp && el.tagName !== 'SPAN') {
-      const boxRect = toBoxRect(r);
-      const sel = buildSelector(el);
-      const lbl = buildLabel(el);
-      recordOverflow({
-        kind: 'silent-clip',
-        containerSelector: sel,
-        containerLabel: lbl,
-        containerRect: boxRect,
-        offenderSelector: sel,
-        offenderLabel: lbl,
-        offenderRect: boxRect,
-        direction: 'bottom',
-        overflowPx: overH,
-      });
+    } else if (checkBottom) {
+      recordClip('bottom', overH);
     }
   }
 

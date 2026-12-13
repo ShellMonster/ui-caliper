@@ -91,8 +91,23 @@ describe('page-wide notices and independent cards', () => {
       .toEqual([]);
   });
 
-  const noticeCases = [desktop, mobile].flatMap(viewport => ['div', 'section'].map(tag => ({ ...viewport, tag })));
-  it.each(noticeCases)('checks clipped actions in a $tag notice at $width', async ({ tag, ...viewport }) => {
+  const noticeContents = {
+    plain: '<p>Save preferences</p>',
+    hidden: '<p>Save preferences</p><table hidden></table>',
+    table: '<table style="height:30px"><tr><td>Save preferences</td></tr></table>',
+    list: '<div role="list"><p role="listitem">Save preferences</p></div>',
+    listbox: '<div role="listbox"><p role="option">Save preferences</p></div>',
+    scroll: `<div style="height:30px;overflow:auto">
+      <button>First choice</button><button>Second choice</button>
+    </div>`,
+    virtual: `<div role="list" style="height:30px">
+      <div style="height:3000px"><p role="listitem">Save preferences</p></div>
+    </div>`,
+  };
+  const noticeCases = [desktop, mobile].flatMap(viewport =>
+    ['div', 'section'].flatMap(tag =>
+      Object.entries(noticeContents).map(([name, content]) => ({ viewport, tag, name, content }))));
+  it.each(noticeCases)('checks clipped actions after $name in a $tag notice at $viewport.width', async ({ tag, content, viewport }) => {
     for (const height of [48, 68]) {
       const { atoms, findings } = await analyze(`<!doctype html>
         <style>
@@ -103,7 +118,7 @@ describe('page-wide notices and independent cards', () => {
           header { height: 60px; background: navy }
         </style>
         <${tag} id="notice" role="region" aria-label="Preferences">
-          <p>Save preferences</p><button id="save">Save</button>
+          ${content}<button id="save">Save</button>
         </${tag}>
         <header>Site</header>`, viewport);
       expect(atoms.some(a => a.selector === '#notice')).toBe(false);
@@ -112,6 +127,46 @@ describe('page-wide notices and independent cards', () => {
       expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
         .toEqual(height === 48 ? [['#notice', 'bottom', 20]] : []);
     }
+  });
+
+  it.each([desktop, mobile])('distinguishes a clipped action from a protruding table at $width', async viewport => {
+    const { findings } = await analyze(`<!doctype html>
+      <style>
+        body { margin: 0 }
+        #notice { height: 68px; overflow: clip; background: #eee }
+        table { height: 30px; width: calc(100% + 40px) }
+        button { display: block; height: 38px; width: calc(100% + 20px) }
+      </style>
+      <div id="notice" role="region" aria-label="Preferences">
+        <table id="choices"><tr><td>Options</td></tr></table>
+        <button>Save</button>
+      </div>
+      <header>Site</header>`, viewport);
+    const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+    expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]).sort())
+      .toEqual([['#choices', 'right', 40], ['#notice', 'right', 20]]);
+  });
+
+  it.each([desktop, mobile])('measures a nested field separately from intentional truncation at $width', async viewport => {
+    const { findings } = await analyze(`<!doctype html>
+      <style>
+        body { margin: 0 }
+        #notice { height: 48px; overflow: hidden; background: #eee }
+        .line { width: 80px; line-height: 15px; overflow: hidden }
+        .short { white-space: nowrap; text-overflow: ellipsis }
+        .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1 }
+        input { display: block; box-sizing: border-box; height: 38px }
+      </style>
+      <section id="notice" role="region" aria-label="Preferences">
+        <div class="line short">A long single line with an ellipsis</div>
+        <div class="line clamp">A long paragraph clamped to the first line</div>
+        ${'<div role="list" hidden></div>'.repeat(150)}
+        <div style="display:contents"><input aria-label="Name"></div>
+      </section>
+      <header>Site</header>`, viewport);
+    const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+    expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+      .toEqual([['#notice', 'bottom', 20]]);
   });
 
   it.each([desktop, mobile])('checks visible text and table overflow against the notice at $width', async viewport => {
