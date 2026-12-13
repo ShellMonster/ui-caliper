@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reconstructed anonymous offline fixture: Compose semantic merging (2.75 px/dp). -->
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+    <node class="android.view.ViewGroup" clickable="true" bounds="[44,330][1034,462]">
+      <node class="android.widget.ImageView" clickable="false" bounds="[66,352][154,440]"/>
+      <node class="android.widget.TextView" text="Account Plan" clickable="false" bounds="[176,363][770,429]"/>
+    </node>
+    <node class="android.view.View" clickable="true" content-desc="Billing History" bounds="[44,506][1034,638]"/>
+    <node class="android.view.ViewGroup" clickable="true" bounds="[44,682][1034,814]">
+      <node class="android.view.View" clickable="false" bounds="[66,704][990,792]">
+        <node class="android.widget.TextView" text="Security Keys" clickable="false" bounds="[88,715][770,781]"/>
+      </node>
+    </node>
+  </node>
+</hierarchy>

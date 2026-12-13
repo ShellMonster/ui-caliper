@@ -1,0 +1,57 @@
+[
+  {
+    "type": "Application",
+    "role": "AXApplication",
+    "AXUniqueId": "app_root",
+    "frame": { "x": 0, "y": 0, "width": 393, "height": 852 },
+    "children": [
+      {
+        "type": "NavigationBar",
+        "role": "AXNavigationBar",
+        "frame": { "x": 0, "y": 54, "width": 393, "height": 44 },
+        "children": [
+          {
+            "type": "StaticText",
+            "role": "AXStaticText",
+            "AXLabel": "Workspace",
+            "frame": { "x": 120, "y": 64, "width": 153, "height": 24 }
+          }
+        ]
+      },
+      {
+        "type": "Button",
+        "role": "AXButton",
+        "AXUniqueId": "row_account",
+        "AXLabel": "Account Plan",
+        "frame": { "x": 16, "y": 120, "width": 361, "height": 48 },
+        "children": [
+          {
+            "type": "Image",
+            "role": "AXImage",
+            "frame": { "x": 24, "y": 128, "width": 32, "height": 32 }
+          },
+          {
+            "type": "StaticText",
+            "role": "AXStaticText",
+            "AXLabel": "Account Plan",
+            "frame": { "x": 64, "y": 132, "width": 200, "height": 24 }
+          }
+        ]
+      },
+      {
+        "type": "Button",
+        "role": "AXButton",
+        "AXUniqueId": "row_billing",
+        "AXLabel": "Billing History",
+        "frame": { "x": 16, "y": 184, "width": 361, "height": 48 }
+      },
+      {
+        "type": "Button",
+        "role": "AXButton",
+        "AXUniqueId": "row_security",
+        "AXLabel": "Security Keys",
+        "frame": { "x": 16, "y": 248, "width": 361, "height": 48 }
+      }
+    ]
+  }
+]

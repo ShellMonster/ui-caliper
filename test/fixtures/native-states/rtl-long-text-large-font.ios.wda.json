@@ -1,0 +1,61 @@
+{
+  "value": {
+    "type": "XCUIElementTypeWindow",
+    "rect": { "x": 0, "y": 0, "width": 393, "height": 852 },
+    "children": [
+      {
+        "type": "XCUIElementTypeNavigationBar",
+        "rect": { "x": 0, "y": 54, "width": 393, "height": 50 },
+        "children": [
+          {
+            "type": "XCUIElementTypeStaticText",
+            "label": "إعدادات الحساب — 账户安全",
+            "rect": { "x": 110, "y": 65, "width": 210, "height": 28 }
+          },
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "رجوع",
+            "rect": { "x": 333, "y": 57, "width": 44, "height": 44 }
+          }
+        ]
+      },
+      {
+        "type": "XCUIElementTypeButton",
+        "label": "确认提交双语长文本订单 Confirm Order Submission",
+        "rect": { "x": 65, "y": 124, "width": 312, "height": 60 }
+      },
+      {
+        "type": "XCUIElementTypeButton",
+        "label": "导出中文与英文混合报表 Export Bilingual Report",
+        "rect": { "x": 89, "y": 200, "width": 288, "height": 60 }
+      },
+      {
+        "type": "XCUIElementTypeTextField",
+        "label": "请输入收件地址 / Shipping Address",
+        "rect": { "x": 65, "y": 276, "width": 312, "height": 60 }
+      },
+      {
+        "type": "XCUIElementTypeButton",
+        "label": "المزيد",
+        "rect": { "x": 16, "y": 352, "width": 96, "height": 48 }
+      },
+      {
+        "type": "XCUIElementTypeMenu",
+        "label": "المزيد",
+        "rect": { "x": 16, "y": 406, "width": 160, "height": 108 },
+        "children": [
+          {
+            "type": "XCUIElementTypeMenuItem",
+            "label": "خيار ١ — 选项一",
+            "rect": { "x": 20, "y": 412, "width": 152, "height": 46 }
+          },
+          {
+            "type": "XCUIElementTypeMenuItem",
+            "label": "خيار ٢ — 选项二",
+            "rect": { "x": 20, "y": 462, "width": 152, "height": 46 }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reconstructed anonymous offline fixture: RTL, CJK+EN long text, and large font (3 px/dp). -->
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+    <node class="androidx.appcompat.widget.Toolbar" resource-id="sample:id/toolbar" bounds="[0,144][1080,312]">
+      <node class="android.widget.TextView" text="إعدادات الحساب — 账户安全" bounds="[168,180][840,276]"/>
+      <node class="android.widget.ImageButton" content-desc="رجوع" clickable="true" bounds="[888,156][1032,300]"/>
+    </node>
+    <node class="android.widget.Button" text="确认提交双语长文本订单 Confirm Order Submission" clickable="true" bounds="[96,360][1032,540]"/>
+    <node class="android.widget.Button" text="导出中文与英文混合报表 Export Bilingual Report" clickable="true" bounds="[168,588][1032,768]"/>
+    <node class="android.widget.EditText" text="请输入收件地址 / Shipping Address" bounds="[96,816][1032,996]"/>
+    <node class="android.widget.Button" text="المزيد" clickable="true" bounds="[48,1044][336,1188]"/>
+    <node class="android.widget.PopupMenu" bounds="[48,1206][528,1530]">
+      <node class="android.widget.Button" text="خيار ١ — 选项一" clickable="true" bounds="[60,1224][516,1368]"/>
+      <node class="android.widget.Button" text="خيار ٢ — 选项二" clickable="true" bounds="[60,1380][516,1524]"/>
+    </node>
+  </node>
+</hierarchy>

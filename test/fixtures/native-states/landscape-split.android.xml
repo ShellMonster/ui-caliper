@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reconstructed anonymous offline fixture: landscape split layout and menu (2.625 px/dp, rotation=1). -->
+<hierarchy rotation="1">
+  <node class="android.widget.FrameLayout" bounds="[0,0][2400,1080]">
+    <node class="androidx.appcompat.widget.Toolbar" resource-id="sample:id/toolbar" bounds="[0,0][2400,147]">
+      <node class="android.widget.ImageButton" content-desc="Back" clickable="true" bounds="[42,10][168,136]"/>
+    </node>
+    <node class="android.widget.Button" text="Overview" clickable="true" bounds="[42,210][462,336]"/>
+    <node class="android.widget.Button" text="Details" clickable="true" bounds="[504,210][924,336]"/>
+    <node class="android.widget.PopupMenu" bounds="[1890,630][2352,1008]">
+      <node class="android.widget.Button" text="Export" clickable="true" bounds="[1911,651][2331,777]"/>
+      <node class="android.widget.Button" text="Archive" clickable="true" bounds="[1911,819][2331,945]"/>
+    </node>
+  </node>
+</hierarchy>

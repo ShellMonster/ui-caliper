@@ -1,0 +1,64 @@
+{
+  "value": {
+    "type": "XCUIElementTypeWindow",
+    "rect": { "x": 0, "y": 0, "width": 393, "height": 852 },
+    "children": [
+      {
+        "type": "XCUIElementTypeTextField",
+        "label": "Message",
+        "rect": { "x": 16, "y": 120, "width": 361, "height": 48 }
+      },
+      {
+        "type": "XCUIElementTypeButton",
+        "label": "Send",
+        "rect": { "x": 16, "y": 184, "width": 96, "height": 48 }
+      },
+      {
+        "type": "XCUIElementTypeSheet",
+        "label": "Attachments",
+        "rect": { "x": 0, "y": 440, "width": 393, "height": 412 },
+        "children": [
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Attach Photo",
+            "rect": { "x": 16, "y": 480, "width": 361, "height": 48 }
+          },
+          {
+            "type": "XCUIElementTypePopover",
+            "label": "Source",
+            "rect": { "x": 16, "y": 534, "width": 160, "height": 116 },
+            "children": [
+              {
+                "type": "XCUIElementTypePopover",
+                "label": "SourceWrapper",
+                "rect": { "x": 17, "y": 535, "width": 158, "height": 114 },
+                "children": [
+                  {
+                    "type": "XCUIElementTypeMenuItem",
+                    "label": "Camera",
+                    "rect": { "x": 20, "y": 542, "width": 152, "height": 48 }
+                  },
+                  {
+                    "type": "XCUIElementTypeMenuItem",
+                    "label": "Gallery",
+                    "rect": { "x": 20, "y": 598, "width": 152, "height": 48 }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "XCUIElementTypeKeyboard",
+        "rect": { "x": 0, "y": 550, "width": 393, "height": 302 },
+        "children": [
+          { "type": "XCUIElementTypeKey", "label": "Q", "rect": { "x": 16, "y": 560, "width": 36, "height": 44 } },
+          { "type": "XCUIElementTypeKey", "label": "W", "rect": { "x": 58, "y": 560, "width": 36, "height": 44 } },
+          { "type": "XCUIElementTypeKey", "label": "E", "rect": { "x": 100, "y": 560, "width": 36, "height": 44 } },
+          { "type": "XCUIElementTypeButton", "label": "Done", "rect": { "x": 310, "y": 560, "width": 67, "height": 44 } }
+        ]
+      }
+    ]
+  }
+}

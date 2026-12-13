@@ -1,0 +1,43 @@
+{
+  "value": {
+    "type": "XCUIElementTypeWindow",
+    "rect": { "x": 0, "y": 0, "width": 393, "height": 852 },
+    "children": [
+      {
+        "type": "XCUIElementTypeCell",
+        "name": "project_card",
+        "rect": { "x": 16, "y": 120, "width": 361, "height": 120 },
+        "children": [
+          {
+            "type": "XCUIElementTypeStaticText",
+            "label": "Project Alpha",
+            "rect": { "x": 32, "y": 136, "width": 160, "height": 24 }
+          },
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Follow",
+            "rect": { "x": 32, "y": 176, "width": 96, "height": 48 }
+          }
+        ]
+      },
+      {
+        "type": "XCUIElementTypeButton",
+        "label": "Permissions Row",
+        "name": "permissions_row",
+        "rect": { "x": 16, "y": 256, "width": 361, "height": 56 },
+        "children": [
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Edit",
+            "rect": { "x": 168, "y": 260, "width": 96, "height": 48 }
+          },
+          {
+            "type": "XCUIElementTypeButton",
+            "label": "Share",
+            "rect": { "x": 280, "y": 260, "width": 96, "height": 48 }
+          }
+        ]
+      }
+    ]
+  }
+}
