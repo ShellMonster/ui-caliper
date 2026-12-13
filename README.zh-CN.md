@@ -21,11 +21,14 @@
 # 方式一：直接从 npm 全局安装（推荐）
 npm i -g ui-caliper
 
-# 方式二：待 v0.5.0 发布后，从 GitHub Release 安装预构建包
+# 方式二：从 GitHub Release 安装指定版本
 npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.5.0/ui-caliper-0.5.0.tgz
 
 # 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link
+
+# 首次使用 UI Caliper v0.5.0 扫描 Web 页面前，安装匹配的 Chromium
+npx playwright@1.64.0 install chromium
 
 # 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境
 caliper doctor
@@ -303,7 +306,7 @@ export function analyzeSnapshot(snapshot: CaptureSnapshot) {
 
 ### 升级注意（v0.4.3 → v0.5.0）
 
-- `report.json` 的 finding 可能包含证据与人工复核元数据；当规则输出置信度或分类而非实测像素偏差时，`deltaPx` 可为空。
+- `report.json` 和 CLI/MCP 摘要中的告警可包含证据与人工复核元数据。`deltaPx: null` 表示未知，应与实测零值区分。例如，焦点净距未知且用 0 占位，或 `icon-text-contact` 缺少净距时，都会返回 `null`。即使缺少可选明细，已有的明确偏差值也可能保留。
 - 新增光学与证据分类（包括图文接触检查）可能让此前看似干净的页面出现新增 finding。
 - 光学指标仍是基于可见墨迹与几何的估计；边界 case 仍应结合截图与局部特写做人工复核。
 

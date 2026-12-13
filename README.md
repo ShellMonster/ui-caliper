@@ -21,11 +21,14 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 # Option A: Install globally from npm (recommended)
 npm i -g ui-caliper
 
-# Option B: Install the GitHub Release tarball once v0.5.0 is available
+# Option B: Install a specific version from GitHub Releases
 npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.5.0/ui-caliper-0.5.0.tgz
 
 # Option C: Clone, build, and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
+
+# Before the first Web scan with UI Caliper v0.5.0, install the matching Chromium build
+npx playwright@1.64.0 install chromium
 
 # Verify Node / Playwright Chromium / adb / xcrun simctl / idb / WDA toolchain
 caliper doctor
@@ -303,7 +306,7 @@ In `scanUrls`, elements matching `extractOptions.cardSelectors` must still pass 
 
 ### Upgrade notes (v0.4.3 → v0.5.0)
 
-- `report.json` findings may include evidence and review metadata; `deltaPx` can be empty when a rule reports a confidence or classification instead of a measured pixel delta.
+- Findings in `report.json` and CLI/MCP summaries may include evidence and review metadata. Treat `deltaPx: null` as unknown, distinct from a measured zero. Examples include a zero placeholder for unknown focus clearance and a missing `icon-text-contact` gap. Reports may retain an explicit delta even when optional details are missing.
 - New optical and evidence categories, including icon-text contact checks, may add findings on pages that previously looked clean.
 - Optical metrics remain estimates based on visible ink and geometry; screenshots and close-up crops should still be reviewed for borderline cases.
 
