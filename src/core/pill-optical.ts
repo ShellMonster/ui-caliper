@@ -239,6 +239,39 @@ function coverage(pixel: Rgb, base: Rgb, fg: Rgb): number | undefined {
   }
 }
 
+type IconInkRow = { end: number; first: number; blended: boolean; inkUntil: number };
+
+// Contact is already established. Return zero when its depth is ambiguous.
+function estimateContactGap(rows: readonly IconInkRow[], observedGap: number): number {
+  // Infer a hidden boundary only between the nearest exposed rows flanking
+  // one continuous run of contact. Never bridge a recessed edge or empty row.
+  let penetration = 0;
+  for (let i = 0; i < rows.length;) {
+    if (rows[i].first > rows[i].end) {
+      i++;
+      continue;
+    }
+    const begin = i;
+    let first = Infinity;
+    let blends = 0;
+    let inkUntil = Infinity;
+    while (i < rows.length && rows[i].first <= rows[i].end) {
+      const row = rows[i++];
+      first = Math.min(first, row.first);
+      inkUntil = Math.min(inkUntil, row.inkUntil);
+      if (row.blended) blends++;
+    }
+    const contour = rows[begin - 1]?.end;
+    if (!blends) continue;
+    if (contour === undefined || contour !== rows[i]?.end) return 0;
+    if (blends >= 2 && inkUntil >= contour) {
+      penetration = Math.max(penetration, contour - first);
+    }
+  }
+  // A shallower estimate than a witnessed crossing is contradictory.
+  return penetration >= 2 && penetration >= -observedGap ? -penetration : 0;
+}
+
 // Examine a small strip from the icon towards the label, mirrored for suffixes.
 // The DOM supplies search windows only. Require both colors in exclusive areas
 // before interpreting adjacent pixels in the shared rows.
@@ -317,51 +350,71 @@ function measureIconTextBoundary(
     return;
   }
 
+  // Pixel - background = textShare * glyph + iconShare * mark. A glyph
+  // over an antialiased stroke need not lie on either two-color segment.
+  const contrast = (p: Rgb) => Math.max(Math.abs(p[0] - bg[0]), Math.abs(p[1] - bg[1]), Math.abs(p[2] - bg[2]));
+  const textContrast = contrast(textColor);
+  const iconContrast = contrast(iconColor);
+  const mark = iconColor.map((value, i) => value - bg[i]);
+  const glyph = textColor.map((value, i) => value - bg[i]);
+  // Solve on the best-separated channel pair. Check the third channel
+  // independently and reject colors closer than twice the residual tolerance.
+  let a = 0, b = 1, det = 0;
+  for (let i = 0; i < 3; i++) {
+    const j = (i + 1) % 3;
+    const d = mark[i] * glyph[j] - mark[j] * glyph[i];
+    if (Math.abs(d) > Math.abs(det)) { a = i; b = j; det = d; }
+  }
+  if (Math.abs(det) < 12 * Math.max(textContrast, iconContrast)) return;
+  const c = 3 - a - b;
+  const minInk = 64;
+  const textStart = Math.floor(start) - 1;
+  // Allow half a logical pixel of layout snapping for unstroked shapes.
+  const iconLimit = strokeColor ? to : Math.floor(s / 2);
   let gap = Infinity;
   let contacts = 0;
-  let blends = 0;
-  let penetration = 0;
-  // Track the exposed icon contour above and below each transition. Only
-  // infer occlusion across a column with support on both sides of the glyph.
-  const rows: { end: number; first: number; blended: boolean; support: number }[] = [];
+  let uncertainGap = false;
+  const rows: IconInkRow[] = [];
   for (let y = top; y < bottom; y++) {
     let end = -Infinity;
     let first = Infinity;
     let blended = false;
-    let support = -Infinity;
+    let inkUntil = Infinity;
+    let unassigned = -Infinity;
+    // A thin outline can reappear inside or beyond the first glyph.
     for (let i = from; i < to; i++) {
       const p = pixel(i, y);
-      if (!p) continue;
-      const overIcon = coverage(p, iconColor, textColor);
-      const overBg = coverage(p, bg, textColor);
-      if (i >= Math.floor(start) - 1 && ((overBg ?? 0) >= 0.28 || (overIcon ?? 0) >= 0.28)) {
-        first = i;
-        blended = overIcon !== undefined && overIcon < 0.9 && overBg === undefined;
-        break;
+      let label = false;
+      let painted = false;
+      if (p && contrast(p) >= minInk) {
+        const u = p[a] - bg[a], v = p[b] - bg[b];
+        const textShare = (mark[a] * v - mark[b] * u) / det;
+        const iconShare = (u * glyph[b] - v * glyph[a]) / det;
+        if (textShare >= -0.02 && iconShare >= -0.02 && textShare + iconShare <= 1.02 &&
+            Math.abs(p[c] - bg[c] - textShare * glyph[c] - iconShare * mark[c]) <= 6) {
+          label = i >= textStart && textShare * textContrast >= minInk;
+          // The glyph attenuates the icon by (1 - textShare). Require a
+          // visible remainder and allow four channel levels for rounding.
+          painted = i <= iconLimit && iconShare >= 0.1 &&
+            iconShare * iconContrast >= (1 - textShare) * (minInk + 4);
+        }
+        if (!label && !painted && i < first) unassigned = i;
       }
-      const ink = coverage(p, bg, iconColor) ?? 0;
-      if ((strokeColor || i <= 0) && ((overIcon !== undefined && overIcon < 0.28) || ink >= 0.75)) end = i + 1;
-      // An antialiased corner just inside the shape can corroborate a
-      // solid contour, but cannot establish contact or depth on its own.
-      if (i < 0 && i === end && ink >= 0.28) support = i + 1;
+      if (label) first = Math.min(first, i);
+      if (painted) end = i + 1;
+      if (label && painted) blended = true;
+      if (!label && !painted && i > first) inkUntil = Math.min(inkUntil, i);
     }
-    rows.push({ end, first, blended, support: Math.max(end, support) });
-    if (end === first) contacts++;
+    rows.push({ end, first, blended, inkUntil });
+    if (first <= end && (blended || inkUntil >= end)) contacts++;
+    // Unclassified foreground between the two inks cannot prove whitespace.
+    if (Number.isFinite(first - end) && unassigned >= end) uncertainGap = true;
     gap = Math.min(gap, first - end);
   }
-  if (!Number.isFinite(gap) || (gap === 0 && contacts < 2)) return;
-  if (gap > 0) return round2(gap / s);
-  const contour = Math.max(...rows.map(r => r.end));
-  const above = rows.findIndex(r => r.support >= contour);
-  let below = rows.length - 1;
-  while (rows[below].support < contour) below--;
-  for (let i = above + 1; i < below; i++) {
-    const { end, first, blended } = rows[i];
-    if (end !== first || first >= contour) continue;
-    if (blended) blends++;
-    penetration = Math.max(penetration, contour - first);
-  }
-  return blends >= 2 && penetration >= 2 ? round2(-penetration / s) : 0;
+  if (!Number.isFinite(gap)) return;
+  if (gap > 0) return uncertainGap ? undefined : round2(gap / s);
+  if (contacts < 2) return;
+  return round2(estimateContactGap(rows, gap) / s);
 }
 
 /**
