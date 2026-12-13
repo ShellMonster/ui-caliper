@@ -666,25 +666,71 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   type SvgPaint = Pick<CSSStyleDeclaration,
     'color' | 'visibility' | 'opacity' | 'fill' | 'fillOpacity' | 'stroke' | 'strokeOpacity' | 'strokeWidth'>;
-  // Computed paint on a definition has already resolved inherit and currentColor
-  // against the source tree. Keep currentColor symbolic until the glyph is painted.
+  // Computed styles cannot distinguish an explicit color equal to the parent's
+  // from inheritance. Consult only a bounded sample of local rules in ambiguous
+  // cases. Let the browser match selectors and keep computed values on conflicts.
+  const svgRuleCache = new WeakMap<SVGElement, CSSStyleDeclaration[]>();
+  const svgRules = (el: SVGElement): CSSStyleDeclaration[] => {
+    const cached = svgRuleCache.get(el);
+    if (cached) return cached;
+    const matches: CSSStyleDeclaration[] = [];
+    svgRuleCache.set(el, matches);
+    const root = el.getRootNode();
+    if (!(root instanceof Document || root instanceof ShadowRoot)) return matches;
+    const sheets = root.styleSheets;
+    let remaining = 128;
+    for (let i = sheets.length - 1; i >= Math.max(0, sheets.length - 4) && remaining > 0; i--) {
+      const sheet = sheets[i];
+      if (sheet.disabled || (sheet.media.length && !matchMedia(sheet.media.mediaText).matches)) continue;
+      try {
+        const rules = sheet.cssRules;
+        for (let j = rules.length - 1; j >= 0 && remaining-- > 0; j--) {
+          const rule = rules[j];
+          if (!(rule instanceof CSSStyleRule)) continue;
+          const s = rule.style;
+          if (!(s.color || s.fill || s.stroke || s.visibility || s.opacity ||
+                s.fillOpacity || s.strokeOpacity || s.strokeWidth)) continue;
+          if (el.matches(rule.selectorText)) matches.push(s);
+        }
+      } catch {
+        // Cross-origin rules and namespaced selectors may be inaccessible.
+      }
+    }
+    return matches;
+  };
+
+  const svgDeclaration = (el: SVGElement, key: keyof SvgPaint, attr: string): string => {
+    const inline = el.style[key];
+    if (el.style.getPropertyPriority(attr)) return inline;
+    const rules = svgRules(el).filter(rule => rule[key]);
+    const important = rules.filter(rule => rule.getPropertyPriority(attr));
+    if (inline && !important.length) return inline;
+    const candidates = important.length ? important : rules;
+    if (!candidates.length) return el.getAttribute(attr) ?? '';
+    const first = candidates[0][key];
+    return candidates.every(rule => rule[key] === first) ? first : getStyle(el)[key];
+  };
+
   const svgPaint = (el: SVGElement, style: CSSStyleDeclaration, inherited?: SvgPaint, inInstance = false): SvgPaint => {
     const parent = inInstance && el.parentElement ? getStyle(el.parentElement) : null;
     const value = (key: keyof SvgPaint, attr: string = key) => {
-      const isPaint = key === 'fill' || key === 'stroke';
-      if (!inInstance && !isPaint) return style[key];
-      const specified = (el.style[key] || el.getAttribute(attr))?.trim().toLowerCase();
-      const inherits = !specified || specified === 'inherit' || specified === 'unset';
-      if (isPaint && style[key] === style.color &&
-          (specified === 'currentcolor' || (inherits && inherited?.[key] === 'currentcolor'))) {
-        return 'currentcolor';
-      }
-      if (!inInstance || !inherited) return style[key];
-      if (specified === 'inherit' || (key === 'color' && specified === 'currentcolor')) return inherited[key];
-      // Opacity applies to the group as a whole and only inherits explicitly.
-      if (key === 'opacity') return style[key];
-      if (specified === 'unset' || (!specified && style[key] === parent?.[key])) return inherited[key];
-      return style[key];
+      const computed = style[key];
+      const mayUseColor = (key === 'fill' || key === 'stroke') && computed === style.color;
+      const mayInherit = inInstance && inherited && computed === parent?.[key] && computed !== inherited[key];
+      if (!mayUseColor && !mayInherit) return computed;
+
+      const declared = inInstance || el instanceof SVGUseElement
+        ? svgDeclaration(el, key, attr) : el.style[key] || el.getAttribute(attr) || '';
+      const variable = /^var\((--[\w-]+)\)$/.exec(declared);
+      const specified = (variable ? style.getPropertyValue(variable[1]) : declared).trim().toLowerCase();
+      // A presentation attribute or inline keyword can be overridden by CSS.
+      // Rebind it only if the source computation agrees with that keyword.
+      if (mayUseColor && specified === 'currentcolor') return 'currentcolor';
+      const inherits = specified === 'inherit' || (key === 'color' && specified === 'currentcolor') ||
+        (key !== 'opacity' && (!specified || specified === 'unset'));
+      if (!inherits || !inherited) return computed;
+      if (mayUseColor && inherited[key] === 'currentcolor') return 'currentcolor';
+      return mayInherit ? inherited[key] : computed;
     };
     return {
       color: value('color'), opacity: value('opacity'),

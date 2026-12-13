@@ -217,6 +217,28 @@ describe('Web button surfaces and rendered text', () => {
       label('id="t" fill="none" stroke="currentColor"')), icon);
   });
 
+  it('honors CSS overrides of SVG paint before inheriting from use', async () => {
+    const text = await sprite(label('fill="white"'));
+    const icon = await sprite(circle);
+    const referenced = (css: string, attrs: string, host: string, hidden = false, defs = '') =>
+      sprite(`${hidden ? circle : ''}<use href="#t" ${host}/>`,
+        `<style>.label { ${css} }</style>${label(`id="t" class="label" ${attrs}`)}`, defs);
+    for (const result of [
+      await referenced('fill:white', 'fill="inherit"', 'fill="none"'),
+      await referenced('fill:white !important', 'style="fill:inherit"', 'fill="none"'),
+      await referenced('color:white', 'fill="currentColor"', 'color="transparent"', false, 'color="white"'),
+      await referenced('fill:currentColor', '', 'color="white"', false, 'color="transparent"'),
+      await referenced('', 'style="--ink:currentColor;fill:var(--ink)"', 'color="white"', false, 'color="transparent"'),
+    ]) {
+      expectSameButtons(result, text);
+      const { measurements } = analyzePillOpticalAlignment(result.buttons, decodePng(result.screenshot), 2);
+      expect(measurements.map(m => m.metrics.contrastRatio)).toEqual([3.98, 5.22]);
+    }
+    expectSameButtons(await referenced('fill:none', 'fill="inherit"', 'fill="white"', true), icon);
+    expectSameButtons(await referenced('fill:none !important', 'style="fill:inherit"', 'fill="white"', true, 'fill="none"'), icon);
+    expectSameButtons(await referenced('fill:currentColor', '', 'color="transparent"', true), icon);
+  });
+
   it('clips each referenced label independently of visible shapes and applies use offsets', async () => {
     const icon = await sprite(circle);
     const text = await sprite(label('fill="white"'));
