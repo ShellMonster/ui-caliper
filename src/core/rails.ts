@@ -303,6 +303,7 @@ function areAncestorRelated(
   ancestorSets: Map<string, Set<string>>,
 ): boolean {
   if (a.id === b.id) return true;
+  if (ancestorSets.size === 0) return false;
   return (
     (ancestorSets.get(a.id)?.has(b.id) ?? false) ||
     (ancestorSets.get(b.id)?.has(a.id) ?? false)
@@ -370,11 +371,24 @@ function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
   return Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
 }
 
+interface MemberScanStats {
+  examined: number;
+  truncatedQueries: number;
+}
+
+function recordFullScan(rail: PixelRail, stats: MemberScanStats): number {
+  const limit = Math.min(rail.members.length, MAX_RAIL_MEMBERS_CHECKED);
+  stats.examined += limit;
+  if (rail.members.length > limit) stats.truncatedQueries++;
+  return limit;
+}
+
 function hasAnyCompatiblePeer(
   atom: VisualAtom,
   rail: PixelRail,
   atomById: Map<string, VisualAtom>,
   ancestorSets: Map<string, Set<string>>,
+  stats: MemberScanStats,
   requireSameSubKind: boolean,
   isXAxis = false,
   requireRightAlignedPeer = false,
@@ -386,8 +400,12 @@ function hasAnyCompatiblePeer(
     const other = atomById.get(m.atomId);
     if (!other || areAncestorRelated(atom, other, ancestorSets)) continue;
     if (requireRightAlignedPeer && other.isRightAlignedText !== true) continue;
-    if (isPeerCompatible(atom, other, requireSameSubKind, isXAxis)) return true;
+    if (isPeerCompatible(atom, other, requireSameSubKind, isXAxis)) {
+      stats.examined += i + 1;
+      return true;
+    }
   }
+  recordFullScan(rail, stats);
   return false;
 }
 
@@ -399,12 +417,13 @@ function countCompatibleMembers(
   rail: PixelRail,
   atomById: Map<string, VisualAtom>,
   ancestorSets: Map<string, Set<string>>,
+  stats: MemberScanStats,
   requireSameSubKind: boolean,
   isXAxis = false,
 ): { count: number; distinctRegions: number } {
   const seenAtoms = new Set<string>();
   const seenRegions = new Set<string>();
-  const limit = Math.min(rail.members.length, MAX_RAIL_MEMBERS_CHECKED);
+  const limit = recordFullScan(rail, stats);
   for (let i = 0; i < limit; i++) {
     const m = rail.members[i];
     if (m.atomId === atom.id || seenAtoms.has(m.atomId)) continue;
@@ -535,18 +554,17 @@ export function analyzeRailGrid(
   const startTime = performance.now();
   const opts = normalizeOptions(userOptions);
   const atoms = retainCanonicalAtoms(rawAtoms, opts.maxAtoms);
-  let candidateTruncated = false;
-  let candidateTruncatedQueries = 0;
-  let candidateExamined = 0;
+  const railMembers = { limit: MAX_RAIL_MEMBERS_CHECKED, examined: 0, truncatedQueries: 0 };
+  const activeWindowStats = { limit: MAX_ACTIVE_WINDOW_COMPARE, examined: 0, truncatedQueries: 0 };
   let findingAttempts = 0;
   let findingsTruncated = false;
   const atomTruncated = rawAtoms.length > opts.maxAtoms;
 
   const atomById = new Map<string, VisualAtom>();
   const ancestorSets = new Map<string, Set<string>>();
-  for (const atom of atoms) {
-    atomById.set(atom.id, atom);
-    ancestorSets.set(atom.id, new Set(atom.ancestorAtomIds));
+  for (const atom of atoms) atomById.set(atom.id, atom);
+  for (const atom of atomById.values()) {
+    if (atom.ancestorAtomIds.length) ancestorSets.set(atom.id, new Set(atom.ancestorAtomIds));
   }
 
   // -------------------------------------------------------------------------
@@ -569,19 +587,21 @@ export function analyzeRailGrid(
   const bottomRails = buildSparseRails(makeBindings('bottom'), 'y', 'bottom', opts.alignTolerancePx, 'YB');
   const midYRails = buildSparseRails(makeBindings('midY'), 'y', 'midY', opts.alignTolerancePx, 'YM');
 
-  const railByAtomEdge = new Map<string, PixelRail>();
+  // Index each edge separately so every lookup can reuse the original atom ID.
   const indexRails = (rails: readonly PixelRail[]) => {
-    for (const r of rails) {
-      for (const m of r.members) {
-        railByAtomEdge.set(`${m.atomId}:${r.edge}`, r);
-      }
+    const byId = new Map<string, PixelRail>();
+    for (const rail of rails) {
+      for (const member of rail.members) byId.set(member.atomId, rail);
     }
+    return byId;
   };
-  indexRails(leftRails);
-  indexRails(rightRails);
-  indexRails(topRails);
-  indexRails(bottomRails);
-  indexRails(midYRails);
+  const railByAtomEdge = {
+    left: indexRails(leftRails),
+    right: indexRails(rightRails),
+    top: indexRails(topRails),
+    bottom: indexRails(bottomRails),
+    midY: indexRails(midYRails),
+  };
 
   const findings: LayoutFinding[] = [];
   const seenFindingKeys = new Set<string>();
@@ -620,27 +640,22 @@ export function analyzeRailGrid(
     });
   };
 
-  for (const rail of [...leftRails, ...rightRails, ...topRails, ...bottomRails, ...midYRails]) {
-    if (rail.members.length > MAX_RAIL_MEMBERS_CHECKED) {
-      candidateTruncated = true;
-      candidateTruncatedQueries++;
-      candidateExamined += MAX_RAIL_MEMBERS_CHECKED;
-    }
-  }
-
   // -------------------------------------------------------------------------
   // 2. X-Rail Three-State Evaluation (`aligned` | `off_rail` | `new_rail`)
   //    Binary search + bounded member scan + strict cross-region subKind & padding guard
   // -------------------------------------------------------------------------
-  const edgeDecisionMap = new Map<string, EdgeEvaluation>();
+  const edgeDecisionMap = {
+    left: new Map<string, EdgeEvaluation>(),
+    right: new Map<string, EdgeEvaluation>(),
+  };
 
   const evaluateXEdge = (atom: VisualAtom, edge: 'left' | 'right', rails: readonly PixelRail[]) => {
-    const ownRail = railByAtomEdge.get(`${atom.id}:${edge}`)!;
+    const ownRail = railByAtomEdge[edge].get(atom.id)!;
     const coord = atom.rect[edge];
 
     // Unified peer eligibility: non-ancestor-related compatible peer on own rail (O(1) fast exit)
-    if (hasAnyCompatiblePeer(atom, ownRail, atomById, ancestorSets, false, true)) {
-      edgeDecisionMap.set(`${atom.id}:${edge}`, {
+    if (hasAnyCompatiblePeer(atom, ownRail, atomById, ancestorSets, railMembers, false, true)) {
+      edgeDecisionMap[edge].set(atom.id, {
         edge,
         coord: round2(coord),
         status: 'aligned',
@@ -672,12 +687,7 @@ export function analyzeRailGrid(
       let compatSame: { count: number; distinctRegions: number } | undefined;
       let compatCross: { count: number; distinctRegions: number } | undefined;
 
-      const memberLimit = Math.min(candidateRail.members.length, MAX_RAIL_MEMBERS_CHECKED);
-      candidateExamined += memberLimit;
-      if (candidateRail.members.length > memberLimit) {
-        candidateTruncated = true;
-        candidateTruncatedQueries++;
-      }
+      const memberLimit = recordFullScan(candidateRail, railMembers);
       for (let mIdx = 0; mIdx < memberLimit; mIdx++) {
         const member = candidateRail.members[mIdx];
         const other = atomById.get(member.atomId);
@@ -692,8 +702,8 @@ export function analyzeRailGrid(
 
         // Count compatible peers on candidateRail once per (candidateRail, sameRegion) instead of O(M^2) per member
         const candCompat = sameRegion
-          ? (compatSame ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, false, true))
-          : (compatCross ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, true, true));
+          ? (compatSame ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, railMembers, false, true))
+          : (compatCross ??= countCompatibleMembers(atom, candidateRail, atomById, ancestorSets, railMembers, true, true));
         if (candCompat.count === 0) continue;
 
         // Cross-region requires a multi-region consensus anchor rail (>= 2 compatible members across >= 2 regions)
@@ -765,21 +775,21 @@ export function analyzeRailGrid(
         edge === 'right' &&
         atom.subKind === 'pill' &&
         atom.isRightAlignedText !== true &&
-        edgeDecisionMap.get(`${atom.id}:left`)?.status === 'aligned';
+        edgeDecisionMap.left.get(atom.id)?.status === 'aligned';
       const isCenterAlignedPillPair =
         atom.subKind === 'pill' &&
         bestAnchor.anchorAtom.subKind === 'pill' &&
         atom.isRightAlignedText !== true &&
         bestAnchor.anchorAtom.isRightAlignedText !== true &&
         Math.abs(atom.rect.midX - bestAnchor.anchorAtom.rect.midX) <= opts.alignTolerancePx;
-      const ownRightRail = railByAtomEdge.get(`${atom.id}:right`);
+      const ownRightRail = railByAtomEdge.right.get(atom.id);
       const hasExplicitRightAlignedPeer =
         edge === 'left' &&
         atom.isRightAlignedText === true &&
         ((bestAnchor.anchorAtom.isRightAlignedText === true &&
           Math.abs(atom.rect.right - bestAnchor.anchorAtom.rect.right) <= opts.alignTolerancePx) ||
           (ownRightRail !== undefined &&
-            hasAnyCompatiblePeer(atom, ownRightRail, atomById, ancestorSets, false, true, true)));
+            hasAnyCompatiblePeer(atom, ownRightRail, atomById, ancestorSets, railMembers, false, true, true)));
       // Right-aligned labels, numeric/financial columns, or explicitly right-aligned variable-width controls
       // align on their right edge (exempt left edge drift ONLY with explicit right-alignment semantics
       // on both the atom and its aligned right-rail peer, while still enforcing right edge alignment).
@@ -790,14 +800,14 @@ export function analyzeRailGrid(
         atom.subKind === 'label' &&
         atom.isRightAlignedText !== true &&
         (Math.abs(atom.rect.left - bestAnchor.anchorAtom.rect.left) <= opts.alignTolerancePx ||
-          edgeDecisionMap.get(`${atom.id}:left`)?.status === 'aligned');
+          edgeDecisionMap.left.get(atom.id)?.status === 'aligned');
       if (
         isLeftAlignedPillRight ||
         isCenterAlignedPillPair ||
         isRightAlignedColumnLeft ||
         isLeftAlignedLabelRight
       ) {
-        edgeDecisionMap.set(`${atom.id}:${edge}`, {
+        edgeDecisionMap[edge].set(atom.id, {
           edge,
           coord: round2(coord),
           status: 'new_rail',
@@ -808,7 +818,7 @@ export function analyzeRailGrid(
         return;
       }
       const signedDelta = round2(bestAnchor.signedDelta);
-      edgeDecisionMap.set(`${atom.id}:${edge}`, {
+      edgeDecisionMap[edge].set(atom.id, {
         edge,
         coord: round2(coord),
         status: 'off_rail',
@@ -842,7 +852,7 @@ export function analyzeRailGrid(
         bestAnchor.rail,
       );
     } else {
-      edgeDecisionMap.set(`${atom.id}:${edge}`, {
+      edgeDecisionMap[edge].set(atom.id, {
         edge,
         coord: round2(coord),
         status: 'new_rail',
@@ -886,14 +896,9 @@ export function analyzeRailGrid(
         }
       }
 
-      // Cap active-window comparisons to guarantee strict linearithmic worst-case runtime
-      const compareLimit = Math.min(activeWindow.length, MAX_ACTIVE_WINDOW_COMPARE);
-      candidateExamined += compareLimit;
-      if (activeWindow.length > compareLimit) {
-        candidateTruncated = true;
-        candidateTruncatedQueries++;
-      }
-      for (let i = 0; i < compareLimit; i++) {
+      // The window is capped on insertion, after naturally expired peers are removed.
+      activeWindowStats.examined += activeWindow.length;
+      for (let i = 0; i < activeWindow.length; i++) {
         const peer = activeWindow[i];
         if (areAncestorRelated(cur, peer, ancestorSets)) continue;
 
@@ -901,7 +906,9 @@ export function analyzeRailGrid(
         const minH = Math.min(cur.rect.height, peer.rect.height);
         if (vOverlap < minH * 0.45) continue;
 
-        const [leftAtom, rightAtom] = cur.rect.left <= peer.rect.left ? [cur, peer] : [peer, cur];
+        const curIsLeft = cur.rect.left <= peer.rect.left;
+        const leftAtom = curIsLeft ? cur : peer;
+        const rightAtom = curIsLeft ? peer : cur;
         const gapX = rightAtom.rect.left - leftAtom.rect.right;
         if (gapX < -2) continue;
 
@@ -936,8 +943,8 @@ export function analyzeRailGrid(
             bottomDiff <= opts.yCaptureRadiusPx &&
             gapX <= 520
           ) {
-            const leftBottomRail = railByAtomEdge.get(`${leftAtom.id}:bottom`)!;
-            const rightBottomRail = railByAtomEdge.get(`${rightAtom.id}:bottom`)!;
+            const leftBottomRail = railByAtomEdge.bottom.get(leftAtom.id)!;
+            const rightBottomRail = railByAtomEdge.bottom.get(rightAtom.id)!;
             const [anchor, subject, anchorBottomRail] =
               rightBottomRail.weight > leftBottomRail.weight
                 ? [rightAtom, leftAtom, rightBottomRail]
@@ -951,7 +958,7 @@ export function analyzeRailGrid(
               deltaPx: bottomDelta,
             });
 
-            const anchorMidRail = railByAtomEdge.get(`${anchor.id}:midY`)!;
+            const anchorMidRail = railByAtomEdge.midY.get(anchor.id)!;
             const midDelta = round2(subject.rect.midY - anchor.rect.midY);
             midYOffRailByAtom.set(subject.id, {
               anchor,
@@ -1024,8 +1031,19 @@ export function analyzeRailGrid(
         } else if (cur.kind === 'card') {
           const topDiff = Math.abs(leftAtom.rect.top - rightAtom.rect.top);
           const bottomDiff = Math.abs(leftAtom.rect.bottom - rightAtom.rect.bottom);
-          if (topDiff >= opts.nearMissMinPx && topDiff <= 16) {
-            const anchorRail = railByAtomEdge.get(`${leftAtom.id}:top`)!;
+          const topDrift = topDiff >= opts.nearMissMinPx && topDiff <= 16;
+          const bottomDrift = bottomDiff >= opts.nearMissMinPx && bottomDiff <= opts.yCaptureRadiusPx;
+          // Keep counting both independent rules after the cap without looking up rails
+          // or formatting bilingual messages for findings that cannot be retained.
+          if (findings.length >= MAX_FINDINGS) {
+            if (topDrift || bottomDrift) {
+              findingsTruncated = true;
+              findingAttempts += Number(topDrift) + Number(bottomDrift);
+            }
+            continue;
+          }
+          if (topDrift) {
+            const anchorRail = railByAtomEdge.top.get(leftAtom.id)!;
             addFinding(
               'y-rail-card-top-drift',
               'y',
@@ -1041,8 +1059,8 @@ export function analyzeRailGrid(
               anchorRail,
             );
           }
-          if (bottomDiff >= opts.nearMissMinPx && bottomDiff <= opts.yCaptureRadiusPx) {
-            const anchorRail = railByAtomEdge.get(`${leftAtom.id}:bottom`)!;
+          if (bottomDrift) {
+            const anchorRail = railByAtomEdge.bottom.get(leftAtom.id)!;
             addFinding(
               'y-rail-card-bottom-drift',
               'y',
@@ -1062,6 +1080,7 @@ export function analyzeRailGrid(
       }
 
       if (activeWindow.length >= MAX_ACTIVE_WINDOW_COMPARE) {
+        activeWindowStats.truncatedQueries++;
         activeWindow.shift();
       }
       activeWindow.push(cur);
@@ -1070,7 +1089,7 @@ export function analyzeRailGrid(
 
   // Unified peer-based Y-edge decision builder (same eligibility rules as X-axis, independent per edge!)
   const buildYDecision = (atom: VisualAtom, edge: 'top' | 'bottom' | 'midY'): EdgeEvaluation => {
-    const rail = railByAtomEdge.get(`${atom.id}:${edge}`)!;
+    const rail = railByAtomEdge[edge].get(atom.id)!;
     const coord = atom.rect[edge];
 
     if (edge === 'bottom') {
@@ -1104,7 +1123,7 @@ export function analyzeRailGrid(
     }
 
     // Unified peer check: excludes ancestor-descendant relationships and cross-kind noise (O(1) fast exit)
-    const status: AlignmentStatus = hasAnyCompatiblePeer(atom, rail, atomById, ancestorSets, false)
+    const status: AlignmentStatus = hasAnyCompatiblePeer(atom, rail, atomById, ancestorSets, railMembers, false)
       ? 'aligned'
       : 'new_rail';
     return {
@@ -1130,8 +1149,8 @@ export function analyzeRailGrid(
   };
 
   const decisions: AtomDecision[] = atoms.map((atom) => {
-    const left = edgeDecisionMap.get(`${atom.id}:left`)!;
-    const right = edgeDecisionMap.get(`${atom.id}:right`)!;
+    const left = edgeDecisionMap.left.get(atom.id)!;
+    const right = edgeDecisionMap.right.get(atom.id)!;
     const top = buildYDecision(atom, 'top');
     const bottom = buildYDecision(atom, 'bottom');
     const midY = buildYDecision(atom, 'midY');
@@ -1187,8 +1206,9 @@ export function analyzeRailGrid(
   };
 
   const analysisTimeMs = round2(performance.now() - startTime);
+  const truncatedQueries = railMembers.truncatedQueries + activeWindowStats.truncatedQueries;
   const truncation: TruncationDiagnostics | undefined =
-    atomTruncated || candidateTruncated || findingsTruncated
+    atomTruncated || truncatedQueries > 0 || findingsTruncated
       ? {
           ...(atomTruncated
             ? {
@@ -1199,12 +1219,14 @@ export function analyzeRailGrid(
                 },
               }
             : {}),
-          ...(candidateTruncated
+          ...(truncatedQueries > 0
             ? {
                 candidates: {
-                  limit: MAX_RAIL_MEMBERS_CHECKED,
-                  truncatedQueries: candidateTruncatedQueries,
-                  examined: candidateExamined,
+                  limit: activeWindowStats.truncatedQueries ? activeWindowStats.limit : railMembers.limit,
+                  truncatedQueries,
+                  examined: railMembers.examined + activeWindowStats.examined,
+                  railMembers,
+                  activeWindow: activeWindowStats,
                 },
               }
             : {}),

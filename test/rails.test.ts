@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
+import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
 import { analyzeRailGrid, buildOverlayDto, buildSparseRails } from '../src/core/rails.js';
 import type { PageScanResult, VisualAtom } from '../src/core/types.js';
@@ -511,5 +513,68 @@ describe('analyzeRailGrid - 3-state evaluation, cross-region precision & edge in
     expect(
       leftDrifts.some((f) => f.subject.id === 'tb-pill-drifted' && f.deltaPx === -5),
     ).toBe(true);
+  });
+});
+
+describe('rail candidate diagnostics', () => {
+  const viewport = { width: 1920, height: 1080 };
+
+  it('counts capacity evictions separately from geometric expiry on distinct rails', () => {
+    // All five edge coordinates differ by more than the 3px rail diameter.
+    const atoms = Array.from({ length: 65 }, (_, i) => makeAtom(String(i), i * 16, i * 4, 1100, 400));
+    expect(analyzeRailGrid(atoms.slice(0, 64), viewport).perf.truncation).toBeUndefined();
+
+    const candidates = analyzeRailGrid(atoms, viewport).perf.truncation?.candidates;
+    expect(candidates?.activeWindow).toEqual({ limit: 64, truncatedQueries: 1, examined: 2080 });
+    expect(candidates?.railMembers).toEqual({ limit: 48, truncatedQueries: 0, examined: 325 });
+    expect(candidates).toMatchObject({ limit: 64, truncatedQueries: 1, examined: 2405 });
+
+    // At the 65th insertion the first item has already expired.
+    atoms[0] = makeAtom('0', 0, 0, 1100, 255);
+    expect(analyzeRailGrid(atoms, viewport).perf.truncation).toBeUndefined();
+  });
+
+  it('counts actual member visits, including early success and exhausted peer searches', () => {
+    const atoms = Array.from({ length: 49 }, (_, i) => makeAtom(String(i).padStart(2, '0'), 40, i * 16, 80, 12));
+    expect(analyzeRailGrid(atoms, viewport).perf.truncation).toBeUndefined();
+
+    // Only the final atom must exhaust both 48-member X scans. Each Y rail is a singleton.
+    atoms[48] = { ...atoms[48], ancestorAtomIds: atoms.slice(0, 48).map((atom) => atom.id) };
+    const candidates = analyzeRailGrid(atoms, viewport).perf.truncation?.candidates;
+    expect(candidates?.railMembers).toEqual({ limit: 48, truncatedQueries: 2, examined: 341 });
+    expect(candidates?.activeWindow).toEqual({ limit: 64, truncatedQueries: 0, examined: 0 });
+    expect(candidates?.limit).toBe(48);
+  });
+
+  it('includes the bounded X anchor search and its compatible-member count on each edge', () => {
+    const atoms = Array.from({ length: 50 }, (_, i) => makeAtom(String(i), i === 49 ? 45 : 40, i * 16, 80, 12));
+    const candidates = analyzeRailGrid(atoms, viewport).perf.truncation?.candidates;
+    expect(candidates?.railMembers).toEqual({ limit: 48, truncatedQueries: 4, examined: 444 });
+  });
+
+  it('preserves rail and spacing counts when both stages truncate', () => {
+    const atoms = Array.from({ length: 120 }, (_, i) => makeAtom(String(i), 100, 100, 100, 32));
+    const rail = analyzeRailGrid(atoms, viewport).perf.truncation!.candidates!;
+    const spacing = analyzeSpacingAndGeometry(atoms, viewport).truncation!.candidates!;
+    const merged = analyzeAtomsAndOptical({ atoms, viewport }).perf.truncation?.candidates;
+    expect(rail.activeWindow?.truncatedQueries).toBe(56);
+    expect(spacing.truncatedQueries).toBeGreaterThan(0);
+    expect(merged).toEqual({
+      ...rail,
+      spacing,
+      limit: Math.max(rail.limit, spacing.limit),
+      examined: rail.examined + spacing.examined,
+      truncatedQueries: rail.truncatedQueries + spacing.truncatedQueries,
+    });
+  });
+
+  it('keeps counting both card drift rules beyond the retained finding limit', () => {
+    const atoms = Array.from({ length: 26 }, (_, i) =>
+      makeAtom(String(i), i * 60, i % 2 ? 104 : 100, 48, 80, { kind: 'card', subKind: 'card' }),
+    );
+    const analysis = analyzeRailGrid(atoms, viewport);
+    // Every pair across the two groups contributes both a top and a bottom drift.
+    expect(analysis.perf.truncation?.findings).toEqual({ limit: 300, attempted: 13 * 13 * 2, retained: 300 });
+    expect(analysis.findings).toEqual(analyzeRailGrid([...atoms].reverse(), viewport).findings);
   });
 });
