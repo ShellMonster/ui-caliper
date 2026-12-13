@@ -282,6 +282,38 @@ describe('Android control state recognition — GAP-3: long localized Toolbar he
       { kind: 'control', text: 'Click to change your workspace and notification settings' },
     ]);
   });
+
+  it('preserves ordinary short Toolbar titles with arbitrary resource-ids and detects 10 dp overlap with Done', () => {
+    for (const resId of [
+      'app:id/screen_name',
+      'app:id/top_label',
+      'app:id/tv_main',
+      'app:id/abc123',
+      'com.example.bodyfit:id/title',
+      '',
+    ]) {
+      const resIdAttr = resId ? ` resource-id="${resId}"` : '';
+      const xml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][360,800]">
+        <node class="android.widget.Toolbar" bounds="[0,100][360,148]">
+          <node class="android.widget.TextView"${resIdAttr} text="Account" bounds="[30,108][200,140]"/>
+          <node class="android.widget.Button" text="Done" clickable="true" bounds="[190,100][245,148]"/>
+        </node>
+      </node></hierarchy>`;
+      const parsed = parseAndroidUiAutomatorXml(xml, { density: 1 });
+      expect(parsed.atoms.map((a) => ({ kind: a.kind, text: a.text }))).toEqual([
+        { kind: 'heading', text: 'Account' },
+        { kind: 'control', text: 'Done' },
+      ]);
+      const { findings } = analyzeAtomsAndOptical({ ...parsed, platform: 'android' });
+      expect(findings.filter((f) => f.rule === 'element-overlap')).toMatchObject([
+        {
+          subject: { text: 'Account' },
+          deltaPx: 10,
+          spacingMetrics: { unit: 'dp' },
+        },
+      ]);
+    }
+  });
 });
 
 describe('Android control state recognition — GAP-4: independently clickable ImageView touch-target risk', () => {

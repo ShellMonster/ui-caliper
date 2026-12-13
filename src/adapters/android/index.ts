@@ -815,15 +815,15 @@ function extractAndroidSubtreeAtoms(
       !clickable &&
       text.length > 0 &&
       !isSubtitleOrBodyResId(resId) &&
-      ((isHeaderNode &&
-        (!resIdName || isTitleResId(resId)) &&
-        text.length <= 120 &&
-        rect.height >= 18 &&
-        rect.height <= 64) ||
-        (isTitleResId(resId) &&
-          text.length <= 40 &&
-          rect.height >= 20 &&
-          rect.height <= 48))
+      (((isHeaderNode || isTitleResId(resId)) &&
+        text.length <= 40 &&
+        rect.height >= 20 &&
+        rect.height <= 48) ||
+        (isHeaderNode &&
+          (!resIdName || isTitleResId(resId)) &&
+          text.length <= 120 &&
+          rect.height >= 18 &&
+          rect.height <= 64))
     ) {
       kind = 'heading';
       subKind = 'heading';
