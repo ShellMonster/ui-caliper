@@ -22,6 +22,59 @@ function overflows(results: Awaited<ReturnType<typeof scan>>) {
     .map((f) => f.deltaPx));
 }
 
+describe('web layer recovery', () => {
+  const stubborn = `
+    <button id="open" style="margin-left:200px" aria-haspopup="menu" aria-controls="panel"
+      onclick="panel.hidden=false;console.log('open')">Options</button>
+    <button aria-haspopup="menu" aria-controls="nextPanel"
+      onclick="console.log('restored='+panel.hidden);nextPanel.hidden=!nextPanel.hidden">Sort</button>
+    <div id="panel" hidden role="menu" style="width:180px;height:100px">Menu</div>
+    <div id="nextPanel" hidden role="menu" style="width:180px;height:100px">Sort by</div>
+    <script>
+      document.addEventListener('pointerdown', e => {
+        if (!e.target.matches('button[aria-haspopup=menu]')) console.log('unexpected pointer');
+      }, true);
+    </script>`;
+
+  it.each([
+    '<button onclick="console.log(1)">Delete</button>',
+    '<a href="#" onclick="console.log(1)"><span>Delete</span></a>',
+    '<iframe srcdoc="<body style=margin:0 onclick=console.log(1)>Delete"></iframe>',
+    '<div onclick="console.log(1)"></div>',
+    '',
+  ])('reloads without clicking through a stubborn menu over %s', async corner => {
+    const events: string[] = [];
+    let loads = 0;
+    const results = await scan(`
+      <style>.corner > * {position:fixed;inset:0 auto auto 0;width:120px;height:60px;padding:0;border:0}
+        .corner span {display:block;height:100%}</style>
+      <div class="corner">${corner}</div>${stubborn}`, {
+      beforeScan: async page => {
+        if (++loads === 1) page.on('console', message => events.push(message.text()));
+      },
+    });
+    expect(loads).toBe(2);
+    expect(events).toEqual(['open', 'open', 'restored=true', 'restored=true']);
+    expect(results.map(r => r.layer?.label)).toEqual(['主页面', 'Options', 'Sort']);
+  });
+
+  it('stops exploration if the reloaded page still has the menu open', async () => {
+    const events: string[] = [];
+    let loads = 0;
+    const { results } = await scanUrls({
+      urls: ['data:text/html;charset=utf-8,' + encodeURIComponent(stubborn)],
+      viewports: [VIEWPORT_PRESETS['14inch']],
+      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false,
+      beforeScan: async page => {
+        if (++loads === 1) page.on('console', message => events.push(message.text()));
+        else await page.locator('#panel').evaluate(el => el.removeAttribute('hidden'));
+      },
+    });
+    expect(results.at(-1)?.error).toContain('Layer recovery failed');
+    expect(events).toEqual(['open', 'open']);
+  });
+});
+
 describe('initial web layer discovery', () => {
   const documentMenu = `
     <main style="padding-top:1200px;height:2000px">

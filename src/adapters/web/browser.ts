@@ -2554,6 +2554,35 @@ function locateOpenedLayerSurfaceInBrowser(args: {
   };
 }
 
+function readLayerStateInBrowser({ explicit }: { readonly explicit: readonly string[] }): string {
+  const surfaces = new Set(document.querySelectorAll(
+    '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], ' +
+    'dialog[open], :popover-open, [data-drawer-stack-layer="true"], ' +
+    '[data-radix-popper-content-wrapper], .ant-select-dropdown, .el-select-dropdown, .MuiPopover-paper',
+  ));
+  for (const selector of explicit) {
+    try {
+      document.querySelectorAll(selector).forEach(el => surfaces.add(el));
+    } catch {
+      // Ignore invalid optional selectors just as surface discovery does.
+    }
+  }
+  const describe = (el: Element) => [
+    el.tagName, el.id, el.getAttribute('role'), el.getAttribute('aria-label'), el.getAttribute('aria-controls'),
+  ];
+  return JSON.stringify({
+    url: location.href,
+    expanded: Array.from(document.querySelectorAll('[aria-expanded="true"]'), describe),
+    selected: Array.from(document.querySelectorAll('[role="tab"][aria-selected="true"]'), describe),
+    visible: Array.from(surfaces).filter(el => {
+      if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    }).map(describe),
+  });
+}
+
 /**
  * Self-contained browser helper: checks whether a previously opened layer surface is still visible.
  */
@@ -2864,6 +2893,22 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             let exploredLayers = 0;
             let triggerBatchSeq = 0;
             const visitedTriggerKeys = new Set<string>();
+            // A reload loses all probe attributes. Verify page state using the site's own
+            // controls and surfaces, then rebuild the initial layer markers before resuming.
+            const readBaseline = () => page.evaluate(readLayerStateInBrowser, {
+              explicit: layerInteractions.flatMap(step => step.surfaceSelector ? [step.surfaceSelector] : []),
+            });
+            const baseline = await readBaseline();
+            let baselineVerified = true;
+            const reloadAndVerify = async () => {
+              baselineVerified = false;
+              await loadBaselinePage();
+              if ((await readBaseline()) !== baseline) {
+                throw new Error('Layer recovery failed: page did not return to its initial state');
+              }
+              await page.evaluate(discoverInitialVisibleOverlaysInBrowser, { maxOverlays: maxLayersPerPage });
+              baselineVerified = true;
+            };
 
             const analyzeAndRecordLayer = async (
               surfaceSelector: string,
@@ -3000,15 +3045,15 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   restored = afterCheck.selected;
                 }
                 if (!restored) {
-                  await loadBaselinePage().catch(() => {});
+                  await reloadAndVerify();
                   recoveredBaseline = true;
                 }
               } else {
-                const checkStillOpen = async (): Promise<boolean> => {
+                const checkStillOpen = async (): Promise<boolean | undefined> => {
                   if (!surfaceSelector) return false;
                   return await page
                     .evaluate(isSurfaceVisibleInBrowser, { surfaceSelector })
-                    .catch(() => false);
+                    .catch(() => undefined);
                 };
 
                 // 1) Primary close via closeKey (default Escape)
@@ -3025,15 +3070,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
                 }
 
-                // 3) Fallback: click safe viewport corner (1, 1) for click-outside dismissal
-                if (await checkStillOpen()) {
-                  await page.mouse.click(1, 1).catch(() => {});
-                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
-                }
-
-                // 4) Last resort: reload clean baseline page so stale overlay never pollutes subsequent layers
-                if (await checkStillOpen()) {
-                  await loadBaselinePage().catch(() => {});
+                // Even an empty hit test cannot rule out delegated handlers or a layout
+                // change before pointerdown. Never send a coordinate click to dismiss.
+                if ((await checkStillOpen()) !== false) {
+                  await reloadAndVerify();
                   recoveredBaseline = true;
                 }
               }
@@ -3113,10 +3153,11 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                     }
                   }
                 }
-              } catch {
+              } catch (err) {
+                if (!baselineVerified) throw err;
                 // Single layer failure must not block remaining layers
               } finally {
-                if (!recoveredBaseline) {
+                if (baselineVerified && !recoveredBaseline) {
                   recoveredBaseline = await restoreLayerAndVerify(
                     task,
                     openedSurfaceSelector,
@@ -3206,7 +3247,8 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   if (exploreLayers && exploredLayers < maxLayersPerPage) {
                     await discoverAndExploreInScope(ov.selector, 1);
                   }
-                } catch {
+                } catch (err) {
+                  if (!baselineVerified) throw err;
                   // Continue scanning remaining initial overlays / triggers
                 }
               }
