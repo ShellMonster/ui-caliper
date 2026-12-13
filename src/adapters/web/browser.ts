@@ -1199,15 +1199,21 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
       const cs = window.getComputedStyle(clipAnc);
       const clipsX = /(auto|scroll|hidden|clip)/.test(cs.overflowX);
       const clipsY = /(auto|scroll|hidden|clip)/.test(cs.overflowY);
-      if ((clipsX || clipsY) && cs.display !== 'contents') {
+      if ((clipsX || clipsY) && cs.display !== 'contents' && cs.display !== 'inline') {
+        // Overflow clips at the client box. A border can be visible even when
+        // the entire scrollport has collapsed. Keep the bounds in viewport units.
         const cr = clipAnc.getBoundingClientRect();
         if (clipsX) {
-          visL = Math.max(visL, cr.left);
-          visR = Math.min(visR, cr.right);
+          const scale = cr.width / (clipAnc.offsetWidth || 1);
+          const left = cr.left + clipAnc.clientLeft * scale;
+          visL = Math.max(visL, left);
+          visR = Math.min(visR, left + clipAnc.clientWidth * scale);
         }
         if (clipsY) {
-          visT = Math.max(visT, cr.top);
-          visB = Math.min(visB, cr.bottom);
+          const scale = cr.height / (clipAnc.offsetHeight || 1);
+          const top = cr.top + clipAnc.clientTop * scale;
+          visT = Math.max(visT, top);
+          visB = Math.min(visB, top + clipAnc.clientHeight * scale);
         }
       }
       clipAnc = clippingParent(clipAnc);
@@ -1245,7 +1251,11 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
     for (const id of (trigger.getAttribute('aria-controls') ?? '').split(/\s+/)) {
       if (id) expandedIds.add(id);
     }
-    if (trigger.id && trigger.matches('[aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]')) {
+    // ARIA true is a menu hint only for an already expanded, labelled surface.
+    // It never grants permission to click the trigger during exploration.
+    if (trigger.id && trigger.matches(
+      '[aria-haspopup="menu"], [aria-haspopup="true"], [aria-haspopup="listbox"], [role="combobox"]',
+    )) {
       expandedLabels.add(trigger.id);
     }
   }
@@ -1360,7 +1370,7 @@ function discoverInitialVisibleOverlaysInBrowser(args: {
         ? parentZ
         : undefined;
     const hasBackdropScrim =
-      kind === 'dialog' ||
+      (el.tagName === 'DIALOG' ? el.matches(':modal') : kind === 'dialog') ||
       el.getAttribute('aria-modal') === 'true' ||
       hasVisibleFullViewportBackdrop(resolvedSurf.surfaceEl);
     out.push({
@@ -1508,6 +1518,7 @@ function discoverSafeLayerTriggersInBrowser(args: {
 
     const role = (el.getAttribute('role') ?? '').toLowerCase();
     const haspopup = (el.getAttribute('aria-haspopup') ?? '').toLowerCase();
+    if (haspopup === 'true') continue;
     let kind: LayerKind | null = null;
     if (role === 'tab' && el.getAttribute('aria-selected') === 'false') {
       kind = 'tab-panel';
@@ -1518,7 +1529,6 @@ function discoverSafeLayerTriggersInBrowser(args: {
     } else {
       // Only accept `[aria-controls]` without explicit combobox/listbox/menu semantics when it
       // explicitly points to an existing `[role="listbox"]` or `[role="menu"]` (and NOT generic `aria-haspopup="true"`).
-      if (haspopup === 'true') continue;
       kind = controlsListboxOrMenu(el);
     }
     if (!kind) continue;

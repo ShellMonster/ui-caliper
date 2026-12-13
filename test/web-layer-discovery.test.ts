@@ -199,6 +199,31 @@ describe('initial web layer discovery', () => {
     expect(results[0].analysis.decisions.map(d => d.selector)).toContain('#after');
   });
 
+  it('uses the inner clip of bordered navigation without losing escaped surfaces', async () => {
+    const results = await scan(`
+      <style>
+        nav {height:0;overflow:hidden;border:1px solid}
+        .panel {position:fixed;inset:830px auto auto 100px;width:200px;height:110px;margin:0;padding:0;border:0}
+      </style>
+      <nav>
+        <ul role="menu" style="height:40px"><li>${'<span>Hidden</span>'.repeat(15050)}</li></ul>
+        <div role="menu" data-state="open" class="panel"><button id="fixed">Fixed</button></div>
+        <div role="menu" data-state="open" class="panel" style="position:absolute;left:350px"><button id="absolute">Absolute</button></div>
+        <button id="escaped" style="position:fixed;left:900px;top:830px">Visible</button>
+      </nav>
+      <nav style="transform:translateZ(0)">
+        <div role="menu" data-state="open" class="panel" style="top:0"><button id="clipped">Clipped</button></div>
+        <div popover="manual" id="pop" class="panel" style="left:600px"><button id="top">Top</button></div>
+      </nav>
+      <button id="after">Visible</button>
+      <script>document.getElementById('pop').showPopover()</script>`);
+    expect(results[0].analysis.perf.domNodesVisited).toBeLessThan(100);
+    expect(results[0].analysis.decisions.map(d => d.selector).sort()).toEqual(['#after', '#escaped']);
+    expect(overflows(results)).toEqual([40, 40, 40]);
+    expect(results.slice(1).map(r => r.analysis.decisions.map(d => d.selector)))
+      .toEqual(['#fixed', '#absolute', '#top'].map(id => expect.arrayContaining([id])));
+  });
+
   it('measures native top-layer surfaces once and respects clips inside a positioned portal', async () => {
     const results = await scan(`
       <style>
@@ -237,6 +262,71 @@ describe('initial web layer discovery', () => {
     expect(base.decisions.map(d => d.selector)).not.toContain('#nested');
     expect(base.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.selector).sort())
       .toEqual(['#first', '#second']);
+  });
+
+  it('measures an active descendant and a native menu link exactly once each', async () => {
+    const results = await scan(`
+      <style>[role=menuitem] {display:block;width:200px;height:40px;text-align:center;
+        font:16px/40px Arial;background:white;color:#999;text-decoration:none}</style>
+      <nav><ul role="menu" tabindex="0" aria-activedescendant="first">
+        <li id="first" role="menuitem">Account</li>
+        <li role="none"><a id="second" role="menuitem" href="#">Settings</a></li>
+      </ul></nav>`, { checkPillOptical: true });
+    expect(results.map(r => r.layer?.kind)).toEqual(['base']);
+    const base = results[0].analysis;
+    expect(base.decisions.map(d => d.selector).sort()).toEqual(['#first', '#second']);
+    expect(base.findings.filter(f => f.rule === 'low-contrast-text')
+      .map(f => [f.subject.selector, f.message.match(/\d+\.\d+:1/)?.[0]]).sort())
+      .toEqual([['#first', '2.85:1'], ['#second', '2.85:1']]);
+  });
+
+  it.each([false, true])('isolates native dialog optics and cleans up the shield (modal=%s)', async modal => {
+    const shields: string[] = [];
+    const results = await scan(`
+      <style>
+        button {width:140px;background:white;color:#999;border:0}
+        dialog {position:fixed;inset:830px auto auto 100px;width:200px;height:110px;margin:0;padding:0;border:0}
+      </style>
+      <button id="page">Account</button>
+      <dialog ${modal ? '' : 'open'}><button id="inside">Details</button></dialog>
+      <script>
+        ${modal ? "document.querySelector('dialog').showModal()" : ''}
+        new MutationObserver(records => {
+          for (const record of records) {
+            for (const el of [...record.addedNodes, ...record.removedNodes]) {
+              if (el.matches?.('style[data-lrp-layer-pixel-shield]')) console.log(el.isConnected ? 'shield' : 'clean');
+            }
+          }
+        }).observe(document.head, {childList:true});
+      </script>`, {
+      checkPillOptical: true,
+      beforeScan: async page => { page.on('console', msg => shields.push(msg.text())); },
+    });
+    expect(results.map(r => r.layer?.kind)).toEqual(['base', 'dialog']);
+    expect(overflows(results)).toEqual([40]);
+    expect(results.map(r => r.analysis.findings.filter(f => f.rule === 'low-contrast-text')
+      .map(f => [f.subject.selector, f.message.match(/\d+\.\d+:1/)?.[0]])))
+      .toEqual([modal ? [] : [['#page', '2.85:1']], [['#inside', '2.85:1']]]);
+    expect(shields).toEqual(modal ? [] : ['shield', 'clean']);
+  });
+
+  it('recognizes an already expanded labelled menu without clicking generic popup triggers', async () => {
+    const clicks: string[] = [];
+    const results = await scan(`
+      <style>nav {position:fixed;top:830px;left:100px;width:200px;height:110px}</style>
+      <button id="tr" aria-expanded="true" aria-haspopup="true">Actions</button>
+      <nav role="menu" aria-labelledby="tr"><button id="item">Open</button></nav>
+      <button id="other" aria-expanded="false" aria-haspopup="true" aria-controls="links">Other</button>
+      <nav role="menu" id="links" aria-labelledby="other" style="left:400px"><button id="home">Home</button></nav>
+      <button role="combobox" aria-haspopup="true">Generic</button>
+      <script>document.addEventListener('click', e => console.log(e.target.textContent))</script>`, {
+      beforeScan: async page => { page.on('console', msg => clicks.push(msg.text())); },
+    });
+    expect(clicks).toEqual([]);
+    expect(results.map(r => r.layer?.label)).toEqual(['主页面', 'Actions']);
+    expect(overflows(results)).toEqual([40]);
+    expect(results.map(r => r.analysis.decisions.map(d => d.selector).filter(s => ['#item', '#home'].includes(s))))
+      .toEqual([['#home'], ['#item']]);
   });
 
   it('keeps permanent absolute navigation inline while isolating expanded navs and deep portals', async () => {
