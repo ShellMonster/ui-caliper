@@ -1,3 +1,4 @@
+import { buildSpatialIndex } from '../core/spatial-index.js';
 import type { BoxRect, VisualAtom } from '../core/types.js';
 
 declare module '../core/types.js' {
@@ -100,6 +101,10 @@ function clampRectToViewport(
   };
 }
 
+const SMALL_PRUNE_EXACT_LIMIT = 32;
+const TOP_CONTAINER_CACHE_LIMIT = 16;
+const MAX_SPATIAL_PROBES_PER_RECT = 64;
+
 function containsRect(outer: BoxRect, inner: BoxRect): boolean {
   return (
     outer.left <= inner.left &&
@@ -109,32 +114,129 @@ function containsRect(outer: BoxRect, inner: BoxRect): boolean {
   );
 }
 
+function appendRects(target: BoxRect[], source: readonly BoxRect[]): void {
+  for (let i = 0; i < source.length; i++) {
+    target.push(source[i]);
+  }
+}
+
+function selectTopContainerIndices(rects: readonly BoxRect[], limit: number): readonly number[] {
+  const topIndices: number[] = [];
+  const topAreas: number[] = [];
+  for (let i = 0; i < rects.length; i++) {
+    const area = rects[i].width * rects[i].height;
+    if (topIndices.length === limit && area <= topAreas[limit - 1]) {
+      continue;
+    }
+    let pos = topIndices.length;
+    while (pos > 0 && area > topAreas[pos - 1]) {
+      pos--;
+    }
+    if (pos < limit) {
+      topIndices.splice(pos, 0, i);
+      topAreas.splice(pos, 0, area);
+      if (topIndices.length > limit) {
+        topIndices.pop();
+        topAreas.pop();
+      }
+    }
+  }
+  return topIndices;
+}
+
+/**
+ * Deduplicates exact rects in O(N) and removes subsumed rects with bounded work per rect.
+ *
+ * Invariants:
+ * - Only observed input rects are emitted (never synthesized bounding boxes that bridge gaps).
+ * - Because exact duplicates are removed first, strict containment is a strict partial order;
+ *   maximal rects are never dropped, and bounded spatial probes keep a candidate when the
+ *   per-rect probe budget is reached, so the union coverage of kept rects always equals the
+ *   union coverage of all input rects.
+ */
 function pruneSubsumedRects(rects: readonly BoxRect[]): readonly BoxRect[] | undefined {
   if (rects.length === 0) return undefined;
-  const kept: BoxRect[] = [];
+
+  const seen = new Set<string>();
+  const unique: BoxRect[] = [];
   for (let i = 0; i < rects.length; i++) {
-    const candidate = rects[i];
-    let subsumed = false;
-    for (let j = 0; j < rects.length; j++) {
-      if (i === j) continue;
-      const other = rects[j];
-      const exactDuplicate =
-        other.left === candidate.left &&
-        other.top === candidate.top &&
-        other.right === candidate.right &&
-        other.bottom === candidate.bottom;
-      if (exactDuplicate) {
-        if (j < i) {
+    const rect = rects[i];
+    const key = `${rect.left},${rect.top},${rect.right},${rect.bottom}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(rect);
+    }
+  }
+
+  if (unique.length <= 1) {
+    return unique.length > 0 ? unique : undefined;
+  }
+
+  if (unique.length <= SMALL_PRUNE_EXACT_LIMIT) {
+    const kept: BoxRect[] = [];
+    for (let i = 0; i < unique.length; i++) {
+      const candidate = unique[i];
+      let subsumed = false;
+      for (let j = 0; j < unique.length; j++) {
+        if (i !== j && containsRect(unique[j], candidate)) {
           subsumed = true;
           break;
         }
-        continue;
       }
-      if (containsRect(other, candidate)) {
+      if (!subsumed) {
+        kept.push(candidate);
+      }
+    }
+    return kept.length > 0 ? kept : undefined;
+  }
+
+  const topContainerIndices = selectTopContainerIndices(unique, TOP_CONTAINER_CACHE_LIMIT);
+  const topContainerAreas = topContainerIndices.map(
+    (idx) => unique[idx].width * unique[idx].height,
+  );
+  const spatialIndex = buildSpatialIndex(
+    unique.map((rect, idx) => ({
+      minX: rect.left,
+      minY: rect.top,
+      maxX: rect.right,
+      maxY: rect.bottom,
+      orderKey: idx,
+      value: idx,
+    })),
+  );
+
+  const kept: BoxRect[] = [];
+  for (let i = 0; i < unique.length; i++) {
+    const candidate = unique[i];
+    const candidateArea = candidate.width * candidate.height;
+    let subsumed = false;
+
+    for (let t = 0; t < topContainerIndices.length; t++) {
+      if (topContainerAreas[t] < candidateArea - 1e-6) break;
+      const containerIdx = topContainerIndices[t];
+      if (containerIdx !== i && containsRect(unique[containerIdx], candidate)) {
         subsumed = true;
         break;
       }
     }
+
+    if (!subsumed) {
+      const nearby = spatialIndex.queryRect(
+        candidate.left,
+        candidate.top,
+        candidate.right,
+        candidate.bottom,
+        MAX_SPATIAL_PROBES_PER_RECT,
+      );
+      for (let k = 0; k < nearby.length; k++) {
+        const otherIdx = nearby[k];
+        if (otherIdx !== i && containsRect(unique[otherIdx], candidate)) {
+          subsumed = true;
+          break;
+        }
+      }
+    }
+
     if (!subsumed) {
       kept.push(candidate);
     }
@@ -162,6 +264,7 @@ export function computeSharedFrameOpticalOcclusions(
     return nodes.map(() => undefined);
   }
 
+  const nodeCount = nodes.length;
   const effectiveRects: ReadonlyArray<readonly BoxRect[]> = nodes.map((node, idx) => {
     if (idx === 0 || node.role === 'base') return [];
     if (node.surfaceRect) {
@@ -176,56 +279,109 @@ export function computeSharedFrameOpticalOcclusions(
     return pruneSubsumedRects(atomRects) ?? [];
   });
 
-  const rootRoleOf = (idx: number): NativeLayerOcclusionNode['role'] => {
-    let cur = idx;
-    for (let steps = 0; steps < nodes.length; steps++) {
+  // Memoize root role and window-chain membership in O(L) with cycle protection.
+  const rootRoles: Array<NativeLayerOcclusionNode['role'] | undefined> = new Array(nodeCount);
+  const hasWindowRole: Array<boolean | undefined> = new Array(nodeCount);
+  const visitEpoch = new Int32Array(nodeCount);
+  let epoch = 0;
+
+  for (let start = 0; start < nodeCount; start++) {
+    if (rootRoles[start] !== undefined) continue;
+    epoch++;
+    const path: number[] = [];
+    let cur = start;
+    let resolvedRootRole: NativeLayerOcclusionNode['role'] = nodes[cur].role;
+    let chainHasWindow = false;
+
+    while (true) {
+      if (rootRoles[cur] !== undefined) {
+        resolvedRootRole = rootRoles[cur]!;
+        chainHasWindow = hasWindowRole[cur] === true;
+        break;
+      }
+      visitEpoch[cur] = epoch;
+      path.push(cur);
       const parent = nodes[cur].parentLayerIndex;
-      if (parent === null || parent < 0 || parent >= nodes.length) {
-        return nodes[cur].role;
+      if (parent === null || parent < 0 || parent >= nodeCount || visitEpoch[parent] === epoch) {
+        resolvedRootRole = nodes[cur].role;
+        chainHasWindow = false;
+        break;
       }
       cur = parent;
     }
-    return nodes[cur].role;
-  };
 
-  const hasWindowRoleOnChain = (idx: number): boolean => {
-    let cur: number | null = idx;
-    for (let steps = 0; steps < nodes.length && cur !== null; steps++) {
-      if (cur < 0 || cur >= nodes.length) return false;
-      if (nodes[cur].role === 'window') return true;
-      cur = nodes[cur].parentLayerIndex;
+    for (let i = path.length - 1; i >= 0; i--) {
+      const idx = path[i];
+      rootRoles[idx] = resolvedRootRole;
+      chainHasWindow = chainHasWindow || nodes[idx].role === 'window';
+      hasWindowRole[idx] = chainHasWindow;
     }
-    return false;
-  };
+  }
 
-  const isAncestor = (ancestorIdx: number, descendantIdx: number): boolean => {
-    let cur = nodes[descendantIdx].parentLayerIndex;
-    for (let steps = 0; steps < nodes.length && cur !== null; steps++) {
-      if (cur === ancestorIdx) return true;
-      if (cur < 0 || cur >= nodes.length) return false;
-      cur = nodes[cur].parentLayerIndex;
+  // Propagate each occluding layer upward to its strict ancestors instead of scanning all sibling pairs.
+  const descendantOccluders: Array<BoxRect[] | undefined> = new Array(nodeCount);
+  const descendantContributorCount = new Int32Array(nodeCount);
+  const windowOverlayRects: BoxRect[] = [];
+  const windowOverlayNodeIndices: number[] = [];
+
+  for (let candidateIdx = 1; candidateIdx < nodeCount; candidateIdx++) {
+    const rects = effectiveRects[candidateIdx];
+    if (rects.length === 0) continue;
+
+    if (hasWindowRole[candidateIdx]) {
+      windowOverlayNodeIndices.push(candidateIdx);
+      appendRects(windowOverlayRects, rects);
     }
-    return false;
-  };
 
-  const rootRoles = nodes.map((_, idx) => rootRoleOf(idx));
-  const hasWindowRole = nodes.map((_, idx) => hasWindowRoleOnChain(idx));
+    epoch++;
+    visitEpoch[candidateIdx] = epoch;
+    let parent = nodes[candidateIdx].parentLayerIndex;
+    while (parent !== null && parent >= 0 && parent < nodeCount && visitEpoch[parent] !== epoch) {
+      visitEpoch[parent] = epoch;
+      let bucket = descendantOccluders[parent];
+      if (!bucket) {
+        bucket = [];
+        descendantOccluders[parent] = bucket;
+      }
+      appendRects(bucket, rects);
+      descendantContributorCount[parent]++;
+      parent = nodes[parent].parentLayerIndex;
+    }
+  }
+
+  const prunedWindowOccluders =
+    windowOverlayNodeIndices.length === 0
+      ? undefined
+      : windowOverlayNodeIndices.length === 1
+        ? effectiveRects[windowOverlayNodeIndices[0]]
+        : pruneSubsumedRects(windowOverlayRects);
 
   return nodes.map((_, targetIdx) => {
-    const occluders: BoxRect[] = [];
-    for (let candidateIdx = 1; candidateIdx < nodes.length; candidateIdx++) {
-      if (candidateIdx === targetIdx) continue;
-      const rects = effectiveRects[candidateIdx];
-      if (rects.length === 0) continue;
+    const desc = descendantOccluders[targetIdx];
+    const hasDesc = desc !== undefined && desc.length > 0;
+    const inheritsWindows = rootRoles[targetIdx] === 'base' && prunedWindowOccluders !== undefined;
 
-      const provenAbove =
-        isAncestor(targetIdx, candidateIdx) ||
-        (rootRoles[targetIdx] === 'base' && hasWindowRole[candidateIdx]);
+    if (!inheritsWindows) {
+      if (!hasDesc) return undefined;
+      return descendantContributorCount[targetIdx] === 1 ? desc : pruneSubsumedRects(desc);
+    }
 
-      if (provenAbove) {
-        occluders.push(...rects);
+    if (!hasWindowRole[targetIdx]) {
+      if (!hasDesc) return prunedWindowOccluders;
+      const combined: BoxRect[] = [];
+      appendRects(combined, desc);
+      appendRects(combined, prunedWindowOccluders);
+      return pruneSubsumedRects(combined);
+    }
+
+    const combined: BoxRect[] = [];
+    if (hasDesc) appendRects(combined, desc);
+    for (let i = 0; i < windowOverlayNodeIndices.length; i++) {
+      const winIdx = windowOverlayNodeIndices[i];
+      if (winIdx !== targetIdx) {
+        appendRects(combined, effectiveRects[winIdx]);
       }
     }
-    return pruneSubsumedRects(occluders);
+    return pruneSubsumedRects(combined);
   });
 }
