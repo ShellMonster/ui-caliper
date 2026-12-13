@@ -4,6 +4,14 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describeFinding, summarizeFinding, toReportFinding } from '../report/finding-evidence.js';
+import { MacOSCaptureAdapterError } from '../adapters/macos/index.js';
+import {
+  formatMacOSCaptureErrorGuidance,
+  scanMacOSWindow,
+  summarizeMacOSCaptureError,
+  summarizeMacOSEvidence,
+  type MacOSScanOutcome,
+} from '../adapters/macos/scan.js';
 import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls, VIEWPORT_PRESETS } from '../adapters/web/browser.js';
 import { runDevAndScan } from '../adapters/web/dev-runner.js';
@@ -36,13 +44,15 @@ function openFileInBrowser(targetPath: string): void {
 }
 
 function printHelp(): void {
-  console.log(`caliper (ui-caliper) - 跨端全局像素导轨几何布局 & 像素墨迹光学测量 CLI (Web / iOS / Android)
+  console.log(`caliper (ui-caliper) - 跨端全局像素导轨几何布局 & 像素墨迹光学测量 CLI (Web / iOS / Android / macOS)
 
 Usage:
   caliper scan <url1> [url2...] [options]     扫描已运行网页或本地服务
   caliper dev "<cmd>" --port <port> [options] 自动拉起开发服 -> 扫描 -> 自动关闭
   caliper mobile --platform <ios|android> ... 扫描原生 iOS / Android 设备、模拟器或离线 dump
-  caliper doctor [--json]                     检测 Node / Playwright / iOS / Android 环境
+  caliper macos (--capture <json> | --pid <n> | --bundle-id <id> | --window-id <n>) [options]
+                                              扫描原生 macOS 单窗口（离线 JSON+可选PNG 或在线纯几何/显式截图）
+  caliper doctor [--json]                     检测 Node / Playwright / iOS / Android / macOS 环境
   caliper init [--force]                      在当前项目生成 caliper.config.json
   caliper mcp                                 以标准 stdio MCP Server 模式启动（供 AI Agent 调用）
 
@@ -79,7 +89,20 @@ Mobile Subcommand Options:
   --density <n>          Android dp 缩放倍率（或 iOS scaleFactor）
   --min-touch-target <n> 移动端最小触控热区标准覆盖 16..96（默认: iOS 44pt / Android 48dp）
   --safe-area-top <n>    移动端顶部安全区高度覆盖 0..200（可选）
-  --safe-area-bottom <n> 移动端底部安全区高度覆盖 0..200（可选）`);
+  --safe-area-bottom <n> 移动端底部安全区高度覆盖 0..200（可选）
+
+macOS Subcommand Options:
+  --capture <file>       离线模式：Protocol 1.0.0 采集 JSON（Linux 无需 Swift 可运行）
+  --screenshot <png>     离线模式：显式提供的配套窗口 PNG（绝不自动读取 JSON 内 screenshot.filePath）
+  --pid <n>              在线模式：显式目标进程 PID（单窗）
+  --bundle-id <id>       在线模式：显式目标应用 Bundle ID（单窗）
+  --window-id <n>        在线模式：显式目标 CGWindowID（单窗）
+  --window-title <str>   在线模式：可选窗口标题过滤，用于消除同应用多窗歧义
+  --include-screenshot   在线模式：显式开启 ScreenCaptureKit 窗口截图（默认纯几何，不请求录屏）
+  --geometry-mode <m>    窗口局部坐标模式：clipped | unclipped（默认: clipped）
+  --max-depth <n>        在线模式：AX 树最大遍历深度 1..64
+  --max-nodes <n>        在线模式：AX 树最大节点数 1..10000
+  --no-redact-inputs     允许非敏感文本框明文进入原子（AXSecureTextField 始终强制脱敏）`);
 }
 
 function printScanSummary(
@@ -88,6 +111,7 @@ function printScanSummary(
   reportHtmlPath: string | undefined,
   asJson: boolean,
   lang: ReportLang = 'zh',
+  macosOutcome?: MacOSScanOutcome,
 ): { totalFindings: number; totalErrors: number } {
   let totalFindings = 0;
   let totalErrors = 0;
@@ -105,15 +129,19 @@ function printScanSummary(
           totalErrors,
           reportJsonPath,
           reportHtmlPath,
+          ...(macosOutcome ? { macos: summarizeMacOSEvidence(macosOutcome) } : {}),
           views: results.map((r) => ({
             url: r.url,
             platform: r.platform ?? 'web',
             unit: r.unit ?? 'px',
+            scaleFactor: r.scaleFactor,
+            deviceInfo: r.deviceInfo,
             viewport: r.viewport.id,
             layer: r.layer,
             error: r.error,
             metrics: r.analysis.metrics,
             perf: r.analysis.perf,
+            coverage: r.analysis.coverage,
             screenshotPath: r.screenshotPath,
             crops: r.crops,
             findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
@@ -148,6 +176,16 @@ function printScanSummary(
     }
   }
 
+  if (macosOutcome) {
+    const m = macosOutcome.macos;
+    const truncNote = m.truncation.truncated
+      ? `truncated(${m.truncation.reason ?? 'unknown'})`
+      : 'complete';
+    console.log(
+      `[caliper macos] status=${m.status} | unit=pt | ax=${m.permissions.accessibility ? 'OK' : 'DENIED'} | screenRecording=${m.permissions.screenRecording ? 'OK' : 'DENIED'} | screenshot=${m.screenshot.status} | tree=${truncNote} | warnings=${m.warnings.length}`,
+    );
+  }
+
   if (reportJsonPath) console.log(`[caliper] JSON report: ${reportJsonPath}`);
   if (reportHtmlPath) console.log(`[caliper] HTML report: ${reportHtmlPath}`);
   return { totalFindings, totalErrors };
@@ -161,7 +199,7 @@ async function main() {
   }
 
   const first = argv[0];
-  const subcommand = ['scan', 'dev', 'mobile', 'doctor', 'init', 'mcp'].includes(first) ? first : 'scan';
+  const subcommand = ['scan', 'dev', 'mobile', 'macos', 'doctor', 'init', 'mcp'].includes(first) ? first : 'scan';
   const rest = subcommand === first ? argv.slice(1) : argv;
 
   if (subcommand === 'mcp') {
@@ -182,6 +220,13 @@ async function main() {
       console.log(`[caliper doctor] Web Chromium launch: ${diag.chromiumLaunchOk ? 'OK' : 'FAILED'}`);
       console.log(
         `[caliper doctor] Mobile toolchains: adb=${diag.mobile.adbAvailable ? 'OK' : 'MISSING'}, simctl=${diag.mobile.simctlAvailable ? 'OK' : 'MISSING'}, idb=${diag.mobile.idbAvailable ? 'OK' : 'MISSING'}, wda=${diag.mobile.wdaReachable ? 'ONLINE' : 'OFFLINE'}`,
+      );
+      const mac = diag.macos;
+      const macPerms = mac.permissions
+        ? `ax=${mac.permissions.accessibility ? 'OK' : 'DENIED'}, screenRecording=${mac.permissions.screenRecording ? 'OK' : 'DENIED'}`
+        : 'permissions=UNKNOWN';
+      console.log(
+        `[caliper doctor] macOS capture: host=${mac.hostPlatform}, live=${mac.liveCaptureSupported ? 'SUPPORTED' : 'UNSUPPORTED'}, offline=OK, helper=${mac.helperAvailable ? `OK(${mac.helperVersion ?? 'unknown'})` : 'MISSING'}, ${macPerms}`,
       );
       if (diag.error) console.log(`[caliper doctor] Error: ${diag.error}`);
     }
@@ -249,6 +294,20 @@ async function main() {
   let screenshotPath: string | undefined;
   let density: number | undefined;
 
+  // macOS-only flags
+  let captureJsonPath: string | undefined;
+  let macosPid: number | undefined;
+  let macosBundleId: string | undefined;
+  let macosWindowId: number | undefined;
+  let macosWindowTitle: string | undefined;
+  let macosIncludeScreenshot: boolean | undefined;
+  let macosGeometryMode: 'clipped' | 'unclipped' | undefined;
+  let macosMaxDepth: number | undefined;
+  let macosMaxNodes: number | undefined;
+  let macosRedactInputValues: boolean | undefined;
+  let explicitTimeout = false;
+  let explicitMobileFlagsUsed = false;
+
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === '--viewports' && rest[i + 1]) {
@@ -268,12 +327,16 @@ async function main() {
     } else if (arg === '--grid-step' && rest[i + 1]) {
       gridStepPx = parseCliNumber(rest[++i]);
     } else if (arg === '--min-touch-target' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       minTouchTargetPx = parseCliNumber(rest[++i]);
     } else if (arg === '--safe-area-top' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       safeAreaTop = parseCliNumber(rest[++i]);
     } else if (arg === '--safe-area-bottom' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       safeAreaBottom = parseCliNumber(rest[++i]);
     } else if (arg === '--platform' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       const val = rest[++i].toLowerCase();
       if (val === 'ios' || val === 'android') {
         mobilePlatform = val;
@@ -281,10 +344,13 @@ async function main() {
         throw new Error('--platform must be ios | android');
       }
     } else if (arg === '--serial' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       serial = rest[++i];
     } else if (arg === '--udid' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       udid = rest[++i];
     } else if (arg === '--ios-driver' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       const val = rest[++i].toLowerCase();
       if (val === 'auto' || val === 'wda' || val === 'idb') {
         iosDriver = val;
@@ -292,12 +358,40 @@ async function main() {
         throw new Error('--ios-driver must be auto | wda | idb');
       }
     } else if (arg === '--wda-url' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       wdaUrl = rest[++i];
     } else if (arg === '--tree' && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       treePath = rest[++i];
+    } else if (arg === '--capture' && rest[i + 1]) {
+      captureJsonPath = rest[++i];
+    } else if (arg === '--pid' && rest[i + 1]) {
+      macosPid = parseCliNumber(rest[++i]);
+    } else if (arg === '--bundle-id' && rest[i + 1]) {
+      macosBundleId = rest[++i];
+    } else if (arg === '--window-id' && rest[i + 1]) {
+      macosWindowId = parseCliNumber(rest[++i]);
+    } else if (arg === '--window-title' && rest[i + 1]) {
+      macosWindowTitle = rest[++i];
+    } else if (arg === '--include-screenshot') {
+      macosIncludeScreenshot = true;
+    } else if (arg === '--geometry-mode' && rest[i + 1]) {
+      const val = rest[++i].toLowerCase();
+      if (val === 'clipped' || val === 'unclipped') {
+        macosGeometryMode = val;
+      } else {
+        throw new Error('--geometry-mode must be clipped | unclipped');
+      }
+    } else if (arg === '--max-depth' && rest[i + 1]) {
+      macosMaxDepth = parseCliNumber(rest[++i]);
+    } else if (arg === '--max-nodes' && rest[i + 1]) {
+      macosMaxNodes = parseCliNumber(rest[++i]);
+    } else if (arg === '--no-redact-inputs') {
+      macosRedactInputValues = false;
     } else if (arg === '--screenshot' && rest[i + 1]) {
       screenshotPath = rest[++i];
     } else if ((arg === '--density' || arg === '--scale') && rest[i + 1]) {
+      explicitMobileFlagsUsed = true;
       density = parseCliNumber(rest[++i]);
     } else if (arg === '--max-crops' && rest[i + 1]) {
       maxCropsPerPage = parseCliNumber(rest[++i]);
@@ -310,6 +404,7 @@ async function main() {
     } else if (arg === '--cwd' && rest[i + 1]) {
       devCwd = resolve(rest[++i]);
     } else if (arg === '--timeout' && rest[i + 1]) {
+      explicitTimeout = true;
       timeoutMs = parseCliNumber(rest[++i]);
     } else if (arg === '--lang' && rest[i + 1]) {
       lang = rest[++i].toLowerCase();
@@ -334,7 +429,7 @@ async function main() {
     checkPillOptical,
     maxCropsPerPage,
     waitAfterLoadMs: waitMs,
-    timeoutMs,
+    timeoutMs: subcommand === 'macos' ? undefined : timeoutMs,
     exploreLayers,
     maxLayersPerPage,
     gridStepPx,
@@ -390,8 +485,69 @@ async function main() {
     reportJsonPath?: string;
     reportHtmlPath?: string;
   };
+  let macosOutcome: MacOSScanOutcome | undefined;
 
-  if (subcommand === 'mobile') {
+  if (subcommand === 'macos') {
+    if (explicitMobileFlagsUsed) {
+      throw new RangeError(
+        'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper macos',
+      );
+    }
+    const validatedPid = parseBoundedNumber(macosPid, 'pid', 1, 2_147_483_647, true);
+    const validatedWindowId = parseBoundedNumber(macosWindowId, 'windowId', 1, 4_294_967_295, true);
+    const validatedMaxDepth = parseBoundedNumber(macosMaxDepth, 'maxDepth', 1, 64, true);
+    const validatedMaxNodes = parseBoundedNumber(macosMaxNodes, 'maxNodes', 1, 10_000, true);
+    const macosTimeoutMs = explicitTimeout
+      ? parseBoundedNumber(timeoutMs, 'timeoutMs', 100, 60_000, true)
+      : undefined;
+
+    if (!asJson) {
+      console.log(
+        `[caliper macos] scanning (${captureJsonPath ? `offline capture: ${captureJsonPath}` : 'live window'})...`,
+      );
+    }
+    try {
+      macosOutcome = await scanMacOSWindow({
+        captureJsonPath,
+        screenshotPath,
+        pid: validatedPid,
+        bundleId: macosBundleId,
+        windowId: validatedWindowId,
+        windowTitle: macosWindowTitle,
+        includeScreenshot: macosIncludeScreenshot,
+        geometryRectMode: macosGeometryMode,
+        maxDepth: validatedMaxDepth,
+        maxNodes: validatedMaxNodes,
+        redactInputValues: macosRedactInputValues,
+        timeoutMs: macosTimeoutMs,
+        outDir: parsedOutDir,
+        captureScreenshots: parsedScreenshots,
+        captureCrops: parsedCaptureCrops,
+        cropOptions: { maxCropsPerPage: parsedMaxCropsPerPage },
+        analyzerOptions:
+          parsedGridStepPx !== undefined || parsedLang !== undefined
+            ? { gridStepPx: parsedGridStepPx, lang: parsedLang }
+            : undefined,
+        lang: parsedLang,
+        checkPillOptical: parsedCheckPillOptical,
+      });
+      scanOutcome = macosOutcome;
+    } catch (err) {
+      if (err instanceof MacOSCaptureAdapterError) {
+        if (asJson) {
+          console.log(JSON.stringify(summarizeMacOSCaptureError(err, parsedLang), null, 2));
+        } else {
+          console.error(`[caliper macos] error (${err.code}): ${err.message}`);
+          console.error(
+            `[caliper macos] guidance: ${formatMacOSCaptureErrorGuidance(err, parsedLang)}`,
+          );
+        }
+        process.exitCode = 1;
+        return;
+      }
+      throw err;
+    }
+  } else if (subcommand === 'mobile') {
     if (!mobilePlatform) {
       throw new Error('caliper mobile requires --platform ios | android');
     }
@@ -482,6 +638,7 @@ async function main() {
     scanOutcome.reportHtmlPath,
     asJson,
     parsedLang,
+    macosOutcome,
   );
 
   if (openReport && scanOutcome.reportHtmlPath) {
