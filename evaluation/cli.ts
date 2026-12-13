@@ -4,17 +4,26 @@ import {
   DEFAULT_INVARIANTS,
   DEFAULT_PLATFORMS,
   DEFAULT_SEEDS,
+  FOUR_PLATFORMS,
   runCrossPlatformEvaluation,
   SCALED_SEEDS,
 } from './runner.js';
 import type {
   AggregatedMetrics,
   EvaluationPlatform,
+  EvaluationPreset,
   EvaluationReport,
   InvariantKind,
 } from './types.js';
 
 const VALID_PLATFORMS = new Set<EvaluationPlatform>(['web', 'android', 'ios', 'macos']);
+const VALID_PRESETS = new Set<EvaluationPreset>([
+  'default',
+  'scaled',
+  'four-platform',
+  'four-platform-scaled',
+  'custom',
+]);
 const VALID_INVARIANTS = new Set<InvariantKind>([
   'base',
   'translation',
@@ -101,6 +110,25 @@ export function formatReportSummary(report: EvaluationReport): string {
     formatMetricsTable('By Rule', Object.entries(report.byRule)),
   ];
 
+  if (report.evidenceSummary) {
+    const ev = report.evidenceSummary;
+    const sourcesText = Object.entries(ev.sourcesByPlatform)
+      .map(([p, srcs]) => `${p}=${srcs.join('+')}`)
+      .join(', ');
+    const excludedText = Object.entries(ev.excludedRulesByPlatform)
+      .map(([p, rules]) => `${p}=[${rules.join(',')}]`)
+      .join(', ');
+    sections.push(
+      [
+        '=== Evidence Scope ===',
+        `syntheticOnly=${ev.syntheticOnly} liveCaptureCases=${ev.liveDeviceOrWindowCaptureCases} geometryOnlyCases=${ev.geometryOnlyCases} opticalCheckedCases=${ev.opticalCheckedCases} negativeGlobalCoordCases=${ev.negativeGlobalCoordCases}`,
+        `uncapturedPositives=${ev.uncapturedPositives} falsePositives=${ev.falsePositives} unknownCases=${ev.unknownCases} skippedCases=${ev.skippedCases} errorCases=${ev.errorCases}`,
+        ...(sourcesText ? [`sources: ${sourcesText}`] : []),
+        ...(excludedText ? [`excludedInapplicableRules: ${excludedText}`] : []),
+      ].join('\n'),
+    );
+  }
+
   const failures = report.cases.filter(
     (c) =>
       c.unmatchedFindings.length > 0 ||
@@ -127,31 +155,35 @@ export function formatReportSummary(report: EvaluationReport): string {
 }
 
 function parseArgs(argv: readonly string[]): {
-  preset: 'default' | 'scaled' | 'custom';
+  preset: EvaluationPreset;
   seeds: number[];
   platforms: EvaluationPlatform[];
   invariants: InvariantKind[];
   scenarioIds?: string[];
+  enableMacosOfflineDriver?: boolean;
   outPath?: string;
   json: boolean;
 } {
-  let preset: 'default' | 'scaled' | 'custom' = 'default';
+  let preset: EvaluationPreset = 'default';
   let seeds: number[] | undefined;
   let seedCount: number | undefined;
-  let platforms: EvaluationPlatform[] = [...DEFAULT_PLATFORMS];
+  let platforms: EvaluationPlatform[] | undefined;
   let invariants: InvariantKind[] = [...DEFAULT_INVARIANTS];
   let scenarioIds: string[] | undefined;
+  let enableMacosOfflineDriver: boolean | undefined;
   let outPath: string | undefined;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === '--preset' && argv[i + 1]) {
-      const val = argv[++i]!;
-      if (val !== 'default' && val !== 'scaled' && val !== 'custom') {
+      const val = argv[++i]! as EvaluationPreset;
+      if (!VALID_PRESETS.has(val)) {
         throw new RangeError(`Invalid --preset value: ${val}`);
       }
       preset = val;
+    } else if (arg === '--with-macos-offline') {
+      enableMacosOfflineDriver = true;
     } else if (arg === '--seed' && argv[i + 1]) {
       const n = Number(argv[++i]!);
       if (!Number.isInteger(n)) throw new RangeError(`Invalid --seed value`);
@@ -199,10 +231,12 @@ function parseArgs(argv: readonly string[]): {
           'Usage: pnpm exec tsx evaluation/cli.ts [options]',
           '',
           'Options:',
-          '  --preset default|scaled|custom    Suite preset (default: default)',
+          '  --preset default|scaled|four-platform|four-platform-scaled|custom',
+          '                                    Suite preset (default: default)',
+          '  --with-macos-offline              Explicitly enable the offline macOS AX Protocol 1.0.0 driver',
           '  --seed <int>                      Single deterministic seed',
           '  --seeds <n|s1,s2,...>             Number of generated seeds or explicit comma list',
-          '  --platforms web,android,ios       Target platforms (comma-separated)',
+          '  --platforms web,android,ios,macos Target platforms (comma-separated)',
           '  --invariants base,translation,... Invariants to apply (comma-separated)',
           '  --scenarios id1,id2               Filter specific scenario ids',
           '  --out <path.json>                 Write full JSON report to file',
@@ -213,15 +247,32 @@ function parseArgs(argv: readonly string[]): {
     }
   }
 
+  const isFourPlatformPreset = preset === 'four-platform' || preset === 'four-platform-scaled';
+  if (!platforms) {
+    platforms = isFourPlatformPreset ? [...FOUR_PLATFORMS] : [...DEFAULT_PLATFORMS];
+  }
+
   if (!seeds) {
     if (seedCount !== undefined) {
       seeds = Array.from({ length: seedCount }, (_, idx) => 1001 + idx * 97);
     } else {
-      seeds = preset === 'scaled' ? [...SCALED_SEEDS] : [...DEFAULT_SEEDS];
+      seeds =
+        preset === 'scaled' || preset === 'four-platform-scaled'
+          ? [...SCALED_SEEDS]
+          : [...DEFAULT_SEEDS];
     }
   }
 
-  return { preset, seeds, platforms, invariants, scenarioIds, outPath, json };
+  return {
+    preset,
+    seeds,
+    platforms,
+    invariants,
+    scenarioIds,
+    enableMacosOfflineDriver,
+    outPath,
+    json,
+  };
 }
 
 async function main() {
@@ -232,6 +283,7 @@ async function main() {
     platforms: args.platforms,
     invariants: args.invariants,
     scenarioIds: args.scenarioIds,
+    enableMacosOfflineDriver: args.enableMacosOfflineDriver,
   });
 
   if (args.outPath) {

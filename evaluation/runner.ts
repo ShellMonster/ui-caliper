@@ -4,9 +4,11 @@ import { applyInvariantTransformPair } from './invariants.js';
 import { evaluateCaseResult } from './matcher.js';
 import { aggregateByCaseKey, aggregateByRule, aggregateCases } from './metrics.js';
 import { SCENARIO_CATALOG } from './scenarios.js';
+import type { FindingRule } from '../src/index.js';
 import type {
   CaseEvaluationResult,
   DriverExecutionResult,
+  EvaluationEvidenceSummary,
   EvaluationPlatform,
   EvaluationReport,
   EvaluationRunOptions,
@@ -16,6 +18,7 @@ import type {
 } from './types.js';
 
 export const DEFAULT_PLATFORMS: readonly EvaluationPlatform[] = ['web', 'android', 'ios'];
+export const FOUR_PLATFORMS: readonly EvaluationPlatform[] = ['web', 'android', 'ios', 'macos'];
 export const DEFAULT_INVARIANTS: readonly InvariantKind[] = [
   'base',
   'translation',
@@ -25,6 +28,70 @@ export const DEFAULT_INVARIANTS: readonly InvariantKind[] = [
 ];
 export const DEFAULT_SEEDS: readonly number[] = [42];
 export const SCALED_SEEDS: readonly number[] = [101, 202, 303, 404, 505];
+
+function buildEvidenceSummary(
+  platforms: readonly EvaluationPlatform[],
+  cases: readonly CaseEvaluationResult[],
+  overall: EvaluationReport['overall'],
+): EvaluationEvidenceSummary {
+  let liveDeviceOrWindowCaptureCases = 0;
+  let geometryOnlyCases = 0;
+  let opticalCheckedCases = 0;
+  let negativeGlobalCoordCases = 0;
+  const sourcesByPlatformSets = new Map<string, Set<string>>();
+
+  for (const c of cases) {
+    const scope = c.evidenceScope;
+    if (scope) {
+      if (scope.liveDeviceOrWindowCapture) liveDeviceOrWindowCaptureCases += 1;
+      if (scope.geometryOnly) geometryOnlyCases += 1;
+      if (scope.opticalChecked) opticalCheckedCases += 1;
+      if (
+        scope.globalOriginPt &&
+        (scope.globalOriginPt.x < 0 || scope.globalOriginPt.y < 0)
+      ) {
+        negativeGlobalCoordCases += 1;
+      }
+      const set = sourcesByPlatformSets.get(c.platform) ?? new Set<string>();
+      set.add(scope.source);
+      sourcesByPlatformSets.set(c.platform, set);
+    } else if (c.driverStatus !== 'ok') {
+      const set = sourcesByPlatformSets.get(c.platform) ?? new Set<string>();
+      set.add(`driver-${c.driverStatus}`);
+      sourcesByPlatformSets.set(c.platform, set);
+    }
+  }
+
+  const sourcesByPlatform: Record<string, readonly string[]> = {};
+  for (const key of [...sourcesByPlatformSets.keys()].sort()) {
+    sourcesByPlatform[key] = [...sourcesByPlatformSets.get(key)!].sort();
+  }
+
+  const excludedRulesByPlatform: Record<string, readonly FindingRule[]> = {};
+  for (const platform of platforms) {
+    const excluded = SCENARIO_CATALOG.filter((s) => !s.applicablePlatforms.includes(platform)).map(
+      (s) => s.targetRule,
+    );
+    if (excluded.length > 0) {
+      excludedRulesByPlatform[platform] = [...new Set(excluded)].sort();
+    }
+  }
+
+  return {
+    syntheticOnly: liveDeviceOrWindowCaptureCases === 0,
+    liveDeviceOrWindowCaptureCases,
+    geometryOnlyCases,
+    opticalCheckedCases,
+    negativeGlobalCoordCases,
+    sourcesByPlatform,
+    excludedRulesByPlatform,
+    uncapturedPositives: overall.uncapturedPositives,
+    falsePositives: overall.falsePositives,
+    unknownCases: overall.driverUnknownCases,
+    skippedCases: overall.driverSkippedCases,
+    errorCases: overall.driverErrorCases,
+  };
+}
 
 export function buildEvaluationScenes(options: {
   readonly seeds: readonly number[];
@@ -73,18 +140,26 @@ export async function runCrossPlatformEvaluation(
 ): Promise<EvaluationReport> {
   const t0 = performance.now();
   const preset = options.preset ?? 'default';
+  const isFourPlatformPreset = preset === 'four-platform' || preset === 'four-platform-scaled';
   const seeds =
     options.seeds && options.seeds.length > 0
       ? options.seeds
-      : preset === 'scaled'
+      : preset === 'scaled' || preset === 'four-platform-scaled'
         ? SCALED_SEEDS
         : DEFAULT_SEEDS;
   const platforms =
-    options.platforms && options.platforms.length > 0 ? options.platforms : DEFAULT_PLATFORMS;
+    options.platforms && options.platforms.length > 0
+      ? options.platforms
+      : isFourPlatformPreset
+        ? FOUR_PLATFORMS
+        : DEFAULT_PLATFORMS;
   const invariants =
     options.invariants && options.invariants.length > 0 ? options.invariants : DEFAULT_INVARIANTS;
+  const includeMacosOffline = options.enableMacosOfflineDriver ?? isFourPlatformPreset;
 
-  const drivers = createDefaultDriverRegistry(options.drivers);
+  const drivers = createDefaultDriverRegistry(options.drivers, {
+    includeMacosOffline,
+  });
   const plan = buildEvaluationScenes({
     seeds,
     platforms,
@@ -183,6 +258,7 @@ export async function runCrossPlatformEvaluation(
   }
 
   const totalDurationMs = Math.round((performance.now() - t0) * 100) / 100;
+  const overall = aggregateCases(cases);
 
   return {
     generatedAt: new Date().toISOString(),
@@ -191,12 +267,13 @@ export async function runCrossPlatformEvaluation(
     platforms: [...platforms],
     invariants: [...invariants],
     totalDurationMs,
-    overall: aggregateCases(cases),
+    overall,
     byPlatform: aggregateByCaseKey(cases, (c) => c.platform),
     byUnit: aggregateByCaseKey(cases, (c) => c.unit),
     byScenario: aggregateByCaseKey(cases, (c) => c.scenarioId),
     byRule: aggregateByRule(cases),
     byInvariant: aggregateByCaseKey(cases, (c) => c.invariant),
+    evidenceSummary: buildEvidenceSummary(platforms, cases, overall),
     cases,
   };
 }

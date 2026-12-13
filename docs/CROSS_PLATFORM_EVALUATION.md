@@ -1,10 +1,10 @@
 # Cross-Platform UI Evaluation & Fault-Injection Framework
 
-This document describes the reproducible cross-platform evaluation and single-variable fault-injection harness in `evaluation/` and `test/cross-platform-evaluation.test.ts`.
+This document describes the reproducible cross-platform evaluation and single-variable fault-injection harness in `evaluation/`, `test/cross-platform-evaluation.test.ts`, and `test/macos-evaluation.test.ts`.
 
 ## 1. Purpose and Non-Negotiable Rules
 
-The harness measures how reliably `ui-caliper`'s public adapters and core analyzers detect known layout defects across **Web**, **Android**, and **iOS**, while providing a typed driver extension slot for **macOS**.
+The harness measures how reliably `ui-caliper`'s public adapters and core analyzers detect known layout defects across **Web**, **Android**, and **iOS** (default 3-platform gate), plus an explicit opt-in offline **macOS** driver backed by Protocol 1.0.0 AX capture parsing (`--preset four-platform`, `--preset four-platform-scaled`, or `--with-macos-offline`).
 
 Five strict evaluation invariants govern the harness:
 
@@ -24,7 +24,7 @@ Five strict evaluation invariants govern the harness:
   - `web`: emits HTML/CSS with `data-testid`, renders in headless Chromium via Playwright, and calls `analyzeOpenPage(..., { checkPillOptical: false })`.
   - `android`: emits UIAutomator XML (`resource-id="eval:id/..."`, physical integer pixel bounds scaled by `density`) and calls `parseAndroidUiAutomatorXml` + `analyzeAtomsAndOptical`.
   - `ios`: emits Accessibility JSON (`name`, `rect` in `pt`) and calls `parseIosAccessibilityTree` + `analyzeAtomsAndOptical`.
-  - `macos`: first-class `EvaluationPlatform` extension slot in `createDefaultDriverRegistry`. Unregistered runs record `driverStatus: 'skipped'` and count labeled positives as `undecidable` in `endToEndRecall`; registering a custom `PlatformEvaluationDriver` runs all applicable scenarios with zero framework changes.
+  - `macos`: offline Protocol 1.0.0 AX driver (`emitMacosCaptureProtocolJson` + `createMacosEvaluationDriver`) exercising `parseMacOSCaptureResponse` + `buildMacOSSnapshot` + `analyzeAtomsAndOptical` (never fabricating `VisualAtom` directly and never invoking live macOS window capture). Covers `2x` Retina main-display and `1x` external secondary-display scale factors, negative multi-display global coordinates (`globalOriginPt`), and all 9 desktop-applicable scenarios while excluding mobile-only rules (`safe-area-violation`, `touch-target-too-small`). Enabled only via explicit opt-in (`--preset four-platform`, `--preset four-platform-scaled`, `--with-macos-offline`, `enableMacosOfflineDriver: true`, or custom `drivers`); unopted `macos` runs continue to record `driverStatus: 'skipped'` and count labeled positives as `undecidable` in `endToEndRecall`, keeping the original 3-platform default gate unchanged.
 - `evaluation/matcher.ts`: Semantic ID resolver, rule-contract axis/direction/signed-delta/rect validator, and unit-aware quantization tolerance calculator (`computeQuantizationTolerance`).
 - `evaluation/metrics.ts`: Aggregation by `overall`, `byUnit`, `byPlatform`, `byScenario`, `byRule`, and `byInvariant`, with `deviationByUnit` separating `px`, `dp`, and `pt` P95/max/mean errors so units are never conflated.
 - `evaluation/runner.ts` & `evaluation/cli.ts`: Programmatic runner with isolated per-driver setup error handling and offline CLI (`pnpm exec tsx evaluation/cli.ts`).
@@ -51,22 +51,29 @@ Five strict evaluation invariants govern the harness:
 
 - **`translation`**: Shifts every element by a pair-shared `(+dx, +dy)` and expands `viewport.width` by `+2*dx` so horizontal viewport margin symmetry is preserved. Excluded from `mobile-safe-area-violation` because shifting Y changes distance to the viewport safe-area boundary.
 - **`enumeration-order`**: Deterministically shuffles sibling emission order within each parent container using a variant-independent PRNG key without altering visual coordinates.
-- **`density-scale`**: Varies physical scale factor (`web`: `1x` -> `2x`, `android`: `3x` -> `2x` / `2.625x`, `ios`: `3x` -> `2x`) while keeping logical coordinates invariant.
+- **`density-scale`**: Varies physical scale factor (`web`: `1x` -> `2x`, `android`: `3x` -> `2x` / `2.625x`, `ios`: `3x` -> `2x`, `macos`: `2x` -> `1x` with negative secondary-display global coordinates) while keeping logical coordinates invariant.
 - **`mirror-x`**: Reflects all coordinates horizontally across `viewport.width` and updates directional ground truth (`left` <-> `right`, signed horizontal `deltaPx` negated). Excluded from `geom-x-rail-left-drift` on variable-width controls because `src/core/rails.ts` intentionally skips right-edge rail drift checks when `|w1 - w2| > xCaptureRadiusPx`.
 
 ## 4. Commands
 
 ```bash
 # 1. Default regression + counterexample falsification tests (Vitest)
-pnpm exec vitest run test/cross-platform-evaluation.test.ts
+pnpm exec vitest run test/cross-platform-evaluation.test.ts test/macos-evaluation.test.ts
 
-# 2. Default CLI summary (1 seed, 300 paired cases across web/android/ios)
+# 2. Default 3-platform CLI summary (1 seed, 300 paired cases across web/android/ios)
 pnpm exec tsx evaluation/cli.ts --preset default
 
-# 3. Scaled offline evaluation (5 seeds, 1,500 paired cases)
+# 3. Scaled 3-platform offline evaluation (5 seeds, 1,500 paired cases)
 pnpm exec tsx evaluation/cli.ts --preset scaled
 
-# 4. Custom offline sweep with JSON report output
+# 4. Explicit 4-platform offline evaluation including macOS AX Protocol 1.0.0 driver
+pnpm exec tsx evaluation/cli.ts --preset four-platform
+pnpm exec tsx evaluation/cli.ts --preset four-platform-scaled
+
+# 5. Standalone macOS offline sweep (requires explicit --with-macos-offline opt-in)
+pnpm exec tsx evaluation/cli.ts --platforms macos --with-macos-offline
+
+# 6. Custom offline sweep with JSON report output
 pnpm exec tsx evaluation/cli.ts --seeds 10 --platforms web,android,ios --out /tmp/eval-report.json
 ```
 
@@ -87,6 +94,26 @@ pnpm exec tsx evaluation/cli.ts --seeds 10 --platforms web,android,ios --out /tm
 | `dp` (`android`) | 530 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.15 dp | 0.29 dp | 0 |
 | `pt` (`ios`) | 530 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 pt | 0.00 pt | 0 |
 | `px` (`web`) | 440 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 px | 0.00 px | 0 |
+
+### Explicit Four-Platform Preset (`--preset four-platform`, `seed=42`, 388 cases, ~1.4 s)
+
+| Unit / Platform | Cases | Capture% | Precision | E2E Recall | FP | Loc% | P95 Δ | Max Δ | Undecidable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dp` (`android`) | 106 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 dp | 0.00 dp | 0 |
+| `pt` (`ios`) | 106 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 pt | 0.00 pt | 0 |
+| `pt` (`macos`) | 88 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 pt | 0.00 pt | 0 |
+| `px` (`web`) | 88 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 px | 0.00 px | 0 |
+
+### Explicit Four-Platform Scaled Preset (`--preset four-platform-scaled`, `seeds=[101, 202, 303, 404, 505]`, 1,940 cases, ~2.8 s)
+
+| Unit / Platform | Cases | Capture% | Precision | E2E Recall | FP | Loc% | P95 Δ | Max Δ | Undecidable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dp` (`android`) | 530 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.15 dp | 0.29 dp | 0 |
+| `pt` (`ios`) | 530 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 pt | 0.00 pt | 0 |
+| `pt` (`macos`) | 440 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 pt | 0.00 pt | 0 |
+| `px` (`web`) | 440 | 100.0% | 100.0% | 100.0% | 0 | 100.0% | 0.00 px | 0.00 px | 0 |
+
+*Evidence scope*: Every report includes an `evidenceSummary` (printed under `=== Evidence Scope ===`) explicitly reporting `syntheticOnly=true`, `liveCaptureCases=0`, `geometryOnlyCases`, `opticalCheckedCases=0`, `negativeGlobalCoordCases` (36 in `four-platform`, 180 in `four-platform-scaled`), `excludedInapplicableRules` (`web` and `macos` exclude `safe-area-violation` and `touch-target-too-small`), and raw counts of `uncapturedPositives`, `falsePositives`, `unknownCases`, `skippedCases`, and `errorCases`.
 
 ### Android `2.625` Quantization Error Bound
 
@@ -114,8 +141,13 @@ Android UIAutomator XML encodes each rectangle edge as an integer physical pixel
 
 **Do not treat synthetic evaluation numbers as real-world device or production accuracy.**
 
-- **Parameterized templates vs. unique scenes**: The 1,500 scaled cases are generated from **11 parameterized scenario templates** across 5 seeds × 3 platforms × 5 invariants. Deduplicating by `(platform, viewport, element rects, scaleFactor)` yields **1,391** unique geometric tuples (because `enumeration-order` intentionally reuses identical coordinates in a different tree order, and `density-scale` reuses logical coordinates at an alternate physical scale factor).
-- **Synthetic native trees**: Android XML and iOS Accessibility JSON are generated deterministically from ground-truth rectangles, not captured from live ADB / WDA / `idb` sessions. Real OS accessibility drivers introduce hierarchy noise, clipped scroll views, custom canvas controls, and platform-specific accessibility tree omissions that are not modeled here.
-- **No optical pixel checks**: Drivers run with `checkPillOptical: false`; pixel-level ink centering, icon-text contact, WCAG contrast, and watermark isolation are outside this geometric evaluation harness.
+- **Parameterized templates vs. unique scenes (order-sensitive vs. ID-sorted deduplication)**:
+  - **3-platform scaled (`1,500` cases)** from 11 parameterized scenario templates across 5 seeds × 3 platforms × 5 invariants:
+    - Deduplicating by `[platform, viewport, scaleFactor, orderedElements]` (**preserving element emission order**) yields **1,391** unique tuples, because `enumeration-order` emits the same element rectangles in a different sibling order.
+    - Deduplicating by `[platform, viewport, scaleFactor, idSortedElements]` (**sorting elements by `id`**) yields **1,094** unique tuples, because `enumeration-order` collapses into `base` while `density-scale` remains distinct by `scaleFactor`.
+    - Deduplicating by `[platform, viewport, idSortedElements]` (also ignoring `scaleFactor`) yields **794** unique geometric layouts.
+  - **4-platform scaled (`1,940` cases)** adding 440 macOS desktop cases yields **1,803** order-sensitive tuples and **1,418** ID-sorted tuples (of which `macos` accounts for 412 order-sensitive / 324 ID-sorted tuples).
+- **Synthetic native trees & Protocol 1.0.0 payloads**: Android XML, iOS Accessibility JSON, and macOS AX Protocol 1.0.0 JSON are generated deterministically offline from ground-truth rectangles, not captured from live ADB / WDA / `idb` / macOS Accessibility / ScreenCaptureKit sessions. Real OS accessibility drivers introduce hierarchy noise, dynamic titlebars/toolbars, clipped scroll views, custom canvas controls, AX truncation, and platform-specific accessibility tree omissions that are not modeled here.
+- **No optical pixel checks**: All four drivers run geometry-only (`checkPillOptical: false`, macOS `request.geometryOnly: true`, `screenshot.status: 'skipped_geometry_only'`); pixel-level ink centering, icon-text contact, WCAG contrast, and watermark isolation are outside this geometric evaluation harness.
 - **Single-layer base scenes**: Multi-layer popover/dropdown/dialog isolation and interaction recovery (`exploreLayers`) are not included in this suite.
 - **Single-variable faults**: Each fault scene injects one isolated geometric defect; compound multi-fault interactions and production site layout complexity require separate real-site and device regression testing (see `docs/BENCHMARK_REPORT.md`).
