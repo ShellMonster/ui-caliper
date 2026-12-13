@@ -2,6 +2,7 @@ import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
+import { analyzePillOpticalAlignment } from '../src/core/pill-optical.js';
 import { decodePng } from '../src/core/png-codec.js';
 
 let browser: Browser;
@@ -18,10 +19,11 @@ async function scan(html: string, width = 1024) {
                height: 37px; padding: 0 12px; font: 16px/1 Arial; background: #202020; color: white }
     </style>${html}`);
     const extracted = await page.evaluate(extractVisualAtomsInBrowser, {});
-    const decodedScreenshot = decodePng(await page.screenshot());
+    const screenshot = await page.screenshot();
+    const decodedScreenshot = decodePng(screenshot);
     const { findings } = analyzeAtomsAndOptical({ ...extracted, decodedScreenshot, scaleFactor: 2 });
     const buttons = extracted.atoms.filter(a => a.subKind === 'button');
-    return { buttons, findings };
+    return { buttons, findings, screenshot };
   } finally {
     await page.close();
   }
@@ -32,6 +34,117 @@ const lens = `<svg width="20" height="20" viewBox="0 0 20 20" stroke="currentCol
   <circle cx="8" cy="8" r="6"/><path d="M12 12L19 19"/></svg>`;
 
 describe('Web button surfaces and rendered text', () => {
+  it('keeps the same contrast checks through hidden wrappers, whitespace and SVG decoration', async () => {
+    const area = (text: string) => scan(`
+      <style>button { width: 120px; background: #007bff } button + button { background: #0069d9 }</style>
+      <button>${text}</button> <button>${text}</button>`, 390);
+    const plain = await area('Area');
+    const { measurements } = analyzePillOpticalAlignment(plain.buttons, decodePng(plain.screenshot), 2);
+    expect(measurements.map(m => m.metrics.contrastRatio)).toEqual([3.98, 5.22]);
+    for (const result of [
+      plain,
+      await area('<span style="visibility:hidden"><span style="visibility:visible">Area</span></span>'),
+      await area('<span><span style="content-visibility:hidden">Area</span></span>'),
+      await area('<span hidden> </span>'.repeat(32) + 'Area'),
+      await area(`<svg width="0" height="0">${'<path/>\n'.repeat(32)}</svg>Area`),
+    ]) {
+      expect(result.screenshot.equals(plain.screenshot)).toBe(true);
+      expect(result.buttons.map(b => b.text)).toEqual(['Area', 'Area']);
+      expect(result.buttons.map(b => b.controlTag)).toEqual(['button', 'button']);
+      const warnings = result.findings.filter(f => f.rule === 'low-contrast-text');
+      expect(warnings.map(f => f.subject.id)).toEqual([result.buttons[0].id]);
+      expect(warnings[0].opticalMetrics?.contrastRatio).toBe(3.98);
+    }
+  });
+
+  it('does not infer an icon-only control when the inspection budget runs out', async () => {
+    const { buttons, findings } = await scan(`
+      <button style="background:#007bff;width:120px">${'<span hidden> </span>'.repeat(1024)}Area</button>
+      <button><span hidden>${'<span>Area</span>'.repeat(1024)}</span>${lens}</button>
+      <button>${lens.replace('<circle', '<defs>' + '<path/>\n'.repeat(1024) + '</defs><circle')}</button>`);
+    expect(buttons[0].controlTag).toBe('button');
+    expect(buttons.slice(1).map(b => b.controlTag)).toEqual(['icon-button', 'icon-button']);
+    expect(findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id)).toEqual([buttons[0].id]);
+  });
+
+  it('ignores the background of a boxless wrapper when measuring navigation buttons', async () => {
+    const pair = '<button>Area</button><button>Area</button>';
+    const nav = (content: string) => scan(`
+      <style>
+        nav { gap: 1px }
+        button { width: 120px; background: #007bff }
+        button:last-child { padding-top: 8px }
+      </style>
+      <nav>${content}</nav>`, 390);
+    const plain = await nav(pair);
+    const wrapped = await nav(`<div style="display:contents;background:#007bff">${pair}</div>`);
+    expect(wrapped.screenshot.equals(plain.screenshot)).toBe(true);
+    expect(plain.findings.map(f => f.rule)).toContain('element-crowded');
+    expect(plain.findings.filter(f => f.subject.id === plain.buttons[1].id).map(f => f.rule))
+      .toContain('pill-text-vertical-asymmetry');
+    expect(wrapped.buttons.map(b => b.hasDistinctSurface)).toEqual([true, true]);
+    const diagnostics = ({ findings }: typeof plain) => findings.map(f => [f.rule, f.subject.id, f.deltaPx]);
+    expect(diagnostics(wrapped)).toEqual(diagnostics(plain));
+  });
+
+  it('ignores unpainted names for icon classification and line counting but keeps painted glyphs', async () => {
+    const { buttons, findings } = await scan(`
+      <style>
+        button { position: relative; width: 80px; height: 50px; background: #d2e3f1; color: #1c70b8 }
+        .name { position: absolute; width: 50px; display: block }
+      </style>
+      <button>${lens}<span class="name" style="color:transparent">Search site</span></button>
+      <button>${lens}<span class="name" style="-webkit-text-fill-color:transparent">Search site</span></button>
+      <button>${lens}<span class="name" style="content-visibility:hidden">Search site</span></button>
+      <button><span style="color:transparent;background:#1c70b8;background-clip:text">Find</span></button>
+      <button><span style="color:transparent;-webkit-text-fill-color:#1c70b8">Find</span></button>
+      <button><span style="color:transparent;-webkit-text-stroke:1px #1c70b8">Find</span></button>
+      <button style="color:transparent">Search site</button>
+      <button>Find<span class="name" style="color:transparent">Search site</span></button>`);
+    for (const b of [...buttons.slice(0, 3), buttons[6]]) {
+      expect(b.label).toContain('Search site');
+      expect(b.controlTag).toBe('icon-button');
+      expect(b.text).toBeUndefined();
+    }
+    expect(buttons.every(b => b.wrappedLineCount === undefined)).toBe(true);
+    const painted = [...buttons.slice(3, 6), buttons[7]];
+    expect(painted.map(b => b.text)).toEqual(Array(4).fill('Find'));
+    expect(findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id).sort())
+      .toEqual(painted.map(b => b.id).sort());
+  });
+
+  it('counts wrapped visible runs after skipped nodes', async () => {
+    const { buttons } = await scan(`
+      <button>${'<span hidden> </span>'.repeat(32)}<span style="width:50px">Search site</span></button>`);
+    expect(buttons[0].text).toBe('Search site');
+    expect(buttons[0].wrappedLineCount).toBe(2);
+  });
+
+  it('keeps painted SVG labels but skips metadata, definitions and unpainted text', async () => {
+    const svg = (fill: string) => `<svg width="80" height="30">
+      <title>Chart</title><defs><text>Unused</text></defs>
+      <g><text x="40" y="20" text-anchor="middle" fill="${fill}"><tspan>Area</tspan></text></g>
+    </svg>`;
+    const { buttons, findings } = await scan(`
+      <style>button { background: #007bff }</style>
+      <button>${svg('white')}</button><button>${svg('none')}</button>`);
+    expect(buttons.map(b => b.text)).toEqual(['Area', undefined]);
+    expect(buttons.map(b => b.controlTag)).toEqual(['button', 'icon-button']);
+    expect(findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id)).toEqual([buttons[0].id]);
+  });
+
+  it('keeps visible border images on otherwise transparent navigation borders', async () => {
+    const { buttons, findings } = await scan(`
+      <style>
+        nav { gap: 1px }
+        button { border: 2px solid transparent; border-image: linear-gradient(red, yellow) 1 }
+        button:last-child { border-image: none }
+      </style>
+      <nav><button>File</button><button>Edit</button><button>View</button></nav>`);
+    expect(buttons.map(b => b.hasDistinctSurface)).toEqual([true, true, false]);
+    expect(findings.map(f => f.rule)).toContain('element-crowded');
+  });
+
   it('separates adjoining navigation hit areas from their visible labels and decorations', async () => {
     const { buttons, findings } = await scan(`
       <style>

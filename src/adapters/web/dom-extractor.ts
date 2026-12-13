@@ -356,13 +356,15 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return parts.join(' > ');
   };
 
-  const buildLabel = (el: HTMLElement, visibleText?: string): string => {
+  const buildLabel = (el: HTMLElement, buttonContent?: { text: string; complete: boolean }): string => {
     const tag = el.tagName.toLowerCase();
     const aria = el.getAttribute('aria-label');
     if (aria) return `${tag} "${aria.slice(0, 32)}"`;
     const placeholder = el.getAttribute('placeholder');
     if (placeholder) return `${tag} [${placeholder.slice(0, 28)}]`;
-    const text = (visibleText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 28);
+    // Preserve hidden diagnostic names, but don't rescan the subtree after hitting a limit.
+    const name = buttonContent?.text || (buttonContent?.complete === false ? '' : el.textContent);
+    const text = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 28);
     return text ? `${tag} "${text}"` : tag;
   };
 
@@ -603,6 +605,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     let parent = el.parentElement;
     for (let depth = 0; parent && depth < 12; depth++, parent = parent.parentElement) {
       const style = getStyle(parent);
+      if (style.display === 'contents') continue;
       if (style.backgroundImage !== 'none') return false;
       if (!isTransparentBg(style.backgroundColor)) return style.backgroundColor === color;
     }
@@ -628,32 +631,85 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   };
 
-  // Exclude non-painting descendants from both button text and icon priors. An
-  // aria-hidden label can still be visible, so only use rendering evidence here.
-  const isHiddenButtonPart = (part: Element, button: HTMLElement): boolean => {
-    let el: Element | null = part;
-    for (let depth = 0; el && el !== button && depth < 32; depth++, el = el.parentElement) {
-      if (SKIP_TAGS.has(el.tagName) || el.matches('svg title, svg desc')) return true;
-      const style = getStyle(el);
-      if (
-        style.display === 'none' ||
-        style.visibility === 'hidden' ||
-        Number(style.opacity) === 0 ||
-        style.clipPath === 'inset(50%)' ||
-        (style.position === 'absolute' && style.clip === 'rect(0px, 0px, 0px, 0px)')
-      ) return true;
-      if (style.display === 'contents') continue;
-      const r = getRect(el);
-      if (r.width <= 1 && r.height <= 1 && /hidden|clip/.test(style.overflow)) return true;
-      if (style.position === 'absolute' || style.position === 'fixed') {
-        const box = getRect(button);
-        if (r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom) return true;
-      }
+  // Only prune effects that descendants cannot override. In particular, visibility
+  // and text fill must be checked on the element actually painting each run.
+  const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, box: DOMRect): boolean => {
+    if (style.display === 'contents') return false;
+    if (
+      style.display === 'none' ||
+      // Non-atomic inline boxes do not establish size/layout containment.
+      (style.contentVisibility === 'hidden' && style.display !== 'inline') ||
+      Number(style.opacity) === 0 ||
+      style.clipPath === 'inset(50%)' ||
+      (style.position === 'absolute' && style.clip === 'rect(0px, 0px, 0px, 0px)')
+    ) return true;
+    const positioned = style.position === 'absolute' || style.position === 'fixed';
+    const clips = /hidden|clip/.test(style.overflow);
+    if (!positioned && !clips) return false;
+    const r = getRect(el);
+    if (clips && r.width <= 1 && r.height <= 1) return true;
+    if (positioned) {
+      return r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom;
     }
     return false;
   };
 
-  const hiddenButtonText = new WeakSet<Node>();
+  const paintsGlyphs = (el: Element, style: CSSStyleDeclaration, clippedBackground: boolean): boolean => {
+    if (el instanceof SVGElement) {
+      if (!(el instanceof SVGTextContentElement)) return false;
+      return (style.fill !== 'none' && Number(style.fillOpacity) > 0 && !isTransparentBg(style.fill)) ||
+        (style.stroke !== 'none' && Number(style.strokeOpacity) > 0 &&
+          Number.parseFloat(style.strokeWidth) > 0 && !isTransparentBg(style.stroke));
+    }
+    return clippedBackground ||
+      parseCssRgba(style.webkitTextFillColor || style.color)?.[3] !== 0 ||
+      (Number.parseFloat(style.webkitTextStrokeWidth) > 0 && parseCssRgba(style.webkitTextStrokeColor)?.[3] !== 0) ||
+      style.textShadow !== 'none';
+  };
+
+  const iconSelector = 'svg, img, i, [data-icon], span';
+  const readButtonContent = (button: HTMLElement, box: DOMRect, badges: readonly Element[]) => {
+    const textNodes: Text[] = [];
+    const icons: Element[] = [];
+    let text = '';
+    let visited = 0;
+    // Bound all DOM work separately from the 32 meaningful text runs. Walk direct
+    // children so rejected subtrees (including SVG paths and metadata) cost one visit.
+    const visit = (el: Element, depth: number, clippedBackground: boolean): boolean => {
+      if (depth > 32) return false;
+      if (el instanceof SVGElement) {
+        if (!(el instanceof SVGTextContentElement) && !el.matches('svg, g, a, switch, foreignObject')) return true;
+      } else if (SKIP_TAGS.has(el.tagName)) return true;
+      const style = getStyle(el);
+      if (hidesButtonSubtree(el, style, box)) return true;
+      const visible = style.visibility === 'visible';
+      const runsBefore = textNodes.length;
+      const clipped = clippedBackground || (
+        style.display !== 'contents' && style.backgroundClip.includes('text') &&
+        (style.backgroundImage !== 'none' || !isTransparentBg(style.backgroundColor))
+      );
+      for (let node = el.firstChild; node; node = node.nextSibling) {
+        if (++visited > 256) return false;
+        if (node instanceof Element) {
+          if (!badges.includes(node) && !visit(node, depth + 1, clipped)) return false;
+        } else if (node instanceof Text && visible && paintsGlyphs(el, style, clipped)) {
+          if (!node.data.trim()) {
+            if (text) text += ' ';
+            continue;
+          }
+          if (textNodes.length >= 32) return false;
+          textNodes.push(node);
+          text += node.data;
+        }
+      }
+      if (el !== button && visible && icons.length < 8 && el.matches(iconSelector) &&
+          (!(el instanceof SVGSVGElement) || textNodes.length === runsBefore)) icons.push(el);
+      return true;
+    };
+    const complete = visit(button, 0, false);
+    return { text: text.replace(/\s+/g, ' ').trim(), textNodes, icons, complete };
+  };
+
   const candidateElements: Array<{
     el: HTMLElement;
     kind: AtomKind;
@@ -666,7 +722,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     isFlushJoined?: boolean;
     isCircularControl?: boolean;
     controlTag?: string;
-    buttonText?: string;
+    buttonContent?: ReturnType<typeof readButtonContent>;
     backgroundIcon?: 'left' | 'right';
     floatingBadgeRects?: readonly BoxRect[];
     rect: BoxRect;
@@ -1281,13 +1337,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const floatingBadgeEls: HTMLElement[] = [];
     const floatingBadgeRects: BoxRect[] = [];
     if (isButton) {
-      const desc = visualEl.querySelectorAll<HTMLElement>('*');
-      const cap = Math.min(desc.length, 24);
+      const desc = document.createTreeWalker(visualEl, NodeFilter.SHOW_ELEMENT);
       const maxBadgeW = Math.min(38, Math.max(20, visualRect.width * 0.72));
       const maxBadgeH = Math.min(22, Math.max(18, visualRect.height * 0.72));
-      for (let bi = 0; bi < cap; bi++) {
-        const ch = desc[bi];
-        if (SKIP_TAGS.has(ch.tagName) || ch.namespaceURI === 'http://www.w3.org/2000/svg') continue;
+      for (let bi = 0; bi < 24; bi++) {
+        const ch = desc.nextNode();
+        if (!ch) break;
+        if (!(ch instanceof HTMLElement) || SKIP_TAGS.has(ch.tagName)) continue;
         if (ch.hidden) continue;
         if (floatingBadgeEls.some((pb) => pb.contains(ch))) continue;
         const cs = getStyle(ch);
@@ -1355,34 +1411,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    const extractInFlowButtonText = (): string => {
-      if (!isButton) return '';
-      // Preserve the name of an icon-only button in its diagnostic label.
-      if (!visualEl.firstElementChild) return (visualEl.textContent ?? '').replace(/\s+/g, ' ').trim();
-      const tw = document.createTreeWalker(visualEl, NodeFilter.SHOW_TEXT);
-      let tn = tw.nextNode();
-      let acc = '';
-      let steps = 0;
-      while (tn && steps < 32) {
-        steps++;
-        const parent = tn.parentElement;
-        if (parent && (floatingBadgeEls.some(badge => badge.contains(parent)) || isHiddenButtonPart(parent, visualEl))) {
-          hiddenButtonText.add(tn);
-        } else {
-          acc += tn.nodeValue;
-        }
-        tn = tw.nextNode();
-      }
-      return acc.replace(/\s+/g, ' ').trim();
-    };
-
-    const btnText = extractInFlowButtonText();
+    const buttonContent = isButton ? readButtonContent(visualEl, visualRect, floatingBadgeEls) : undefined;
+    const btnText = buttonContent?.text ?? '';
     const isSwitch = role === 'switch';
     const ctrlStyle = getStyle(visualEl);
     const ctrlHasBorder = (['Top', 'Bottom', 'Left', 'Right'] as const).some(side =>
       Number.parseFloat(ctrlStyle[`border${side}Width`]) >= 0.5 &&
       ctrlStyle[`border${side}Style`] !== 'none' &&
-      (!isButton || !isTransparentBg(ctrlStyle[`border${side}Color`])),
+      (!isButton || ctrlStyle.borderImageSource !== 'none' || !isTransparentBg(ctrlStyle[`border${side}Color`])),
     );
     const backgroundIcon = isButton ? buttonBackgroundIcon(ctrlStyle, visualRect) : undefined;
     const ctrlHasBg =
@@ -1411,7 +1447,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const ctrlTag = isSwitch
       ? 'switch'
       : isButton
-        ? btnText.length === 0 || (isCircularControl && btnText.length <= 2)
+        ? buttonContent?.complete && (btnText.length === 0 || (isCircularControl && btnText.length <= 2))
           ? 'icon-button'
           : 'button'
         : el.tagName === 'SELECT'
@@ -1432,7 +1468,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       borderRadiusPx: ctrlRadius || undefined,
       isCircularControl: isCircularControl || undefined,
       controlTag: ctrlTag,
-      buttonText: isButton ? btnText : undefined,
+      buttonContent,
       backgroundIcon,
       floatingBadgeRects: floatingBadgeRects.length > 0 ? floatingBadgeRects : undefined,
       rect: toBoxRect(visualRect),
@@ -1586,18 +1622,17 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   // Groups text rects per nearest block-formatting container so intentional stacked title + subtitle
   // rich options (`<span style="display:block">Title</span><span style="display:block">Meta</span>`)
   // are NOT misclassified as unexpected text wrapping, while any single inline run wrapping onto 2+ lines IS caught.
-  const countTextLines = (el: HTMLElement, buttonText?: string): number | undefined => {
-    const raw = buttonText ?? (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const countTextLines = (el: HTMLElement, buttonContent?: ReturnType<typeof readButtonContent>): number | undefined => {
+    const raw = buttonContent?.text ?? (el.textContent ?? '').replace(/\s+/g, ' ').trim();
     if (!raw || raw.length > 32) return undefined;
     try {
       const range = document.createRange();
       const lineTopsByBlock = new Map<Element, number[]>();
-      const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node = tw.nextNode();
-      let visited = 0;
-      while (node && visited < 16) {
-        visited++;
-        if (!hiddenButtonText.has(node) && node.nodeValue && node.nodeValue.trim().length > 0) {
+      const tw = buttonContent ? undefined : document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let i = 0; i < 16; i++) {
+        const node = buttonContent ? buttonContent.textNodes[i] : tw?.nextNode();
+        if (!node) break;
+        if (node.nodeValue?.trim()) {
           let blockOwner: Element = el;
           let cur = node.parentElement;
           while (cur && cur !== el) {
@@ -1620,7 +1655,6 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           }
           lineTopsByBlock.set(blockOwner, lineTops);
         }
-        node = tw.nextNode();
       }
       let maxLines = 1;
       for (const tops of lineTopsByBlock.values()) {
@@ -1691,7 +1725,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
       parent = parent.parentElement;
     }
-    const rawText = (item.buttonText ?? (item.el.textContent ?? '').replace(/\s+/g, ' ').trim()).slice(0, 48);
+    const rawText = (item.buttonContent?.text ?? (item.el.textContent ?? '').replace(/\s+/g, ' ').trim()).slice(0, 48);
     const st = getStyle(item.el);
     const fontSizeNum = Number.parseFloat(st.fontSize);
     const fontWeightNum = Number.parseInt(st.fontWeight, 10);
@@ -2370,7 +2404,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     if (item.kind === 'control' && (item.subKind === 'field' || item.subKind === 'button')) {
       let foundLeftIcon = item.backgroundIcon === 'left';
       let foundRightIcon = item.backgroundIcon === 'right';
-      if (item.buttonText && !isVerticalStackControl) {
+      if (item.buttonContent?.text && !isVerticalStackControl) {
         for (const pseudo of ['::before', '::after'] as const) {
           const ps = getStyle(item.el, pseudo);
           if (
@@ -2400,11 +2434,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         getRect(item.el.parentElement).height <= item.rect.height + 16
           ? item.el.parentElement
           : item.el;
-      const iconNodes = iconSearchRoot.querySelectorAll<Element>('svg, img, i, [data-icon], span');
+      const iconNodes = item.buttonContent?.icons ?? iconSearchRoot.querySelectorAll<Element>(iconSelector);
       const maxIconScan = Math.min(iconNodes.length, 8);
       for (let ii = 0; ii < maxIconScan; ii++) {
         const ic = iconNodes[ii];
-        if (ic === item.el || (item.buttonText !== undefined && isHiddenButtonPart(ic, item.el))) continue;
+        if (ic === item.el) continue;
         const icStyle = getStyle(ic);
         if (
           (icStyle.position === 'absolute' || icStyle.position === 'fixed') &&
@@ -2496,7 +2530,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       kind: item.kind,
       subKind: item.subKind,
       tag: item.el.tagName.toLowerCase(),
-      label: buildLabel(item.el, item.buttonText),
+      label: buildLabel(item.el, item.buttonContent),
       text: rawText || undefined,
       selector: buildSelector(item.el),
       testId: item.el.getAttribute('data-testid') ?? undefined,
@@ -2515,7 +2549,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       bottomBorderRadiusPx: item.bottomBorderRadiusPx,
       directParentId: item.kind === 'card' ? getDirectParentId(item.el.parentElement) : undefined,
       isFlushJoined: item.isFlushJoined,
-      wrappedLineCount: checkWrap ? countTextLines(item.el, item.buttonText) : undefined,
+      wrappedLineCount: checkWrap ? countTextLines(item.el, item.buttonContent) : undefined,
       fontSizePx: Number.isFinite(fontSizeNum) ? round2(fontSizeNum) : undefined,
       fontWeight: Number.isFinite(fontWeightNum) ? fontWeightNum : undefined,
       clippedFocusEdge: focusClip?.edge,
