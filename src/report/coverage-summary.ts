@@ -222,18 +222,6 @@ function summarizeOptical(
 ): ViewCoverageSummary['optical'] {
   const en = lang === 'en';
   const eligible = safeCount(optical.eligible);
-  const skippedOccluded = safeCount(optical.skippedOccluded);
-  const occludedAtoms: OpticalOcclusionSkip[] = Array.isArray(optical.occludedAtoms)
-    ? optical.occludedAtoms.map((item) => ({
-        atomId: String(item?.atomId ?? ''),
-        label: String(item?.label ?? ''),
-        reason: item?.reason === 'occluded-full' ? 'occluded-full' : 'occluded-partial',
-        occludedRatio:
-          typeof item?.occludedRatio === 'number' && Number.isFinite(item.occludedRatio)
-            ? Math.max(0, Math.min(1, Math.round(item.occludedRatio * 10000) / 10000))
-            : 0,
-      }))
-    : [];
 
   if (optical.executed !== true) {
     const disabledReason =
@@ -246,12 +234,11 @@ function summarizeOptical(
         : disabledReason === 'optical-disabled'
           ? en ? 'optical disabled' : '已关闭光学检测'
           : en ? 'reason unspecified' : '原因未知';
-    const extras: string[] = [];
-    if (eligible > 0) extras.push(en ? `${eligible} eligible` : `候选 ${eligible}`);
-    if (skippedOccluded > 0) extras.push(en ? `${skippedOccluded} occluded` : `遮挡 ${skippedOccluded}`);
+    const eligibleSuffix =
+      eligible > 0 ? (en ? ` · ${eligible} eligible` : ` · 候选 ${eligible}`) : '';
     const label = en
-      ? `Not run (${reasonText})${extras.length > 0 ? ` · ${extras.join(', ')}` : ''}`
-      : `未执行（${reasonText}）${extras.length > 0 ? ` · ${extras.join('，')}` : ''}`;
+      ? `Not run (${reasonText})${eligibleSuffix}`
+      : `未执行（${reasonText}）${eligibleSuffix}`;
     return {
       state: 'not-run',
       executed: false,
@@ -259,13 +246,26 @@ function summarizeOptical(
       eligible,
       evaluable: null,
       evaluated: null,
-      skippedOccluded,
+      skippedOccluded: null,
       skippedTruncated: null,
       insufficientEvidence: null,
-      occludedAtoms,
+      occludedAtoms: [],
       label,
     };
   }
+
+  const skippedOccluded = safeCount(optical.skippedOccluded);
+  const occludedAtoms: OpticalOcclusionSkip[] = Array.isArray(optical.occludedAtoms)
+    ? optical.occludedAtoms.map((item) => ({
+        atomId: String(item?.atomId ?? ''),
+        label: String(item?.label ?? ''),
+        reason: item?.reason === 'occluded-full' ? 'occluded-full' : 'occluded-partial',
+        occludedRatio:
+          typeof item?.occludedRatio === 'number' && Number.isFinite(item.occludedRatio)
+            ? Math.max(0, Math.min(1, Math.round(item.occludedRatio * 10000) / 10000))
+            : 0,
+      }))
+    : [];
 
   const evaluable = safeCount(optical.evaluable);
   const evaluated = safeCount(optical.evaluated);
@@ -589,11 +589,11 @@ export function summarizeReportCoverage(
     if (summary.safeArea.hasInferredRisk) {
       inferredSafeAreaViews++;
     }
-    opticalSkippedOccluded += summary.optical.skippedOccluded ?? 0;
     if (summary.optical.state === 'measured') {
       opticalExecutedViews++;
       opticalEvaluated += summary.optical.evaluated ?? 0;
       opticalEvaluable += summary.optical.evaluable ?? 0;
+      opticalSkippedOccluded += summary.optical.skippedOccluded ?? 0;
       opticalSkippedTruncated += summary.optical.skippedTruncated ?? 0;
     } else if (summary.optical.state === 'not-run') {
       opticalNotRunViews++;
@@ -658,8 +658,8 @@ export function summarizeReportCoverage(
   } else {
     parts.push(
       en
-        ? `Optical: not run on ${opticalNotRunViews} view(s)${opticalSkippedOccluded > 0 ? ` (${opticalSkippedOccluded} occluded)` : ''}`
-        : `光学检测：${opticalNotRunViews} 个视图未执行${opticalSkippedOccluded > 0 ? `（遮挡 ${opticalSkippedOccluded}）` : ''}`,
+        ? `Optical: not run on ${opticalNotRunViews} view(s)`
+        : `光学检测：${opticalNotRunViews} 个视图未执行`,
     );
   }
   if (inferredSafeAreaViews > 0) {
@@ -686,7 +686,7 @@ export function summarizeReportCoverage(
     opticalUnknownViews,
     opticalEvaluated: opticalExecutedViews > 0 ? opticalEvaluated : null,
     opticalEvaluable: opticalExecutedViews > 0 ? opticalEvaluable : null,
-    opticalSkippedOccluded,
+    opticalSkippedOccluded: opticalExecutedViews > 0 ? opticalSkippedOccluded : null,
     opticalSkippedTruncated: opticalExecutedViews > 0 ? opticalSkippedTruncated : null,
     inferredSafeAreaViews,
     summaryLine: parts.join(' · '),

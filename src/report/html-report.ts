@@ -316,9 +316,9 @@ export function buildHtmlReport(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${en ? 'UI Caliper · Cross-Platform Pixel-Rail &amp; Optical Layout Report' : 'UI Caliper · 跨端几何导轨与像素光学测量报告'}</title>
   <style>
-    :root { color-scheme: light dark; --bg: #f8fafc; --panel: #ffffff; --subpanel: #f1f5f9; --text: #0f172a; --muted: #64748b; --border: #e2e8f0; }
+    :root { color-scheme: light dark; --bg: #f8fafc; --panel: #ffffff; --subpanel: #f1f5f9; --text: #0f172a; --muted: #475569; --border: #e2e8f0; --warn: #92400e; --warn-bg: rgba(217, 119, 6, 0.14); }
     @media (prefers-color-scheme: dark) {
-      :root { --bg: #0f172a; --panel: #1e293b; --subpanel: #0f172a; --text: #f1f5f9; --muted: #94a3b8; --border: #334155; }
+      :root { --bg: #0f172a; --panel: #1e293b; --subpanel: #0f172a; --text: #f1f5f9; --muted: #94a3b8; --border: #334155; --warn: #fbbf24; --warn-bg: rgba(245, 158, 11, 0.18); }
     }
     * { box-sizing: border-box; }
     body { margin: 0; padding: 24px; font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--text); }
@@ -331,16 +331,17 @@ export function buildHtmlReport(
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .kpi-row { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); }
-    .cov-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--subpanel); }
+    .cov-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--subpanel); min-width: 0; }
     .cov-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; }
-    .cov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px 12px; }
-    .cov-item { color: var(--text); }
+    .cov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 6px 12px; }
+    .cov-item { color: var(--text); min-width: 0; overflow-wrap: anywhere; }
     .cov-item span { color: var(--muted); font-weight: 600; }
-    .cov-item.cov-warn { color: #b45309; }
+    .cov-item.cov-warn { color: var(--warn); }
     .cov-pill { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
-    .cov-pill.warn { background: rgba(217, 119, 6, 0.14); color: #b45309; }
+    .cov-pill.warn { background: var(--warn-bg); color: var(--warn); }
     .cov-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
-    .cov-note.warn { color: #b45309; }
+    .cov-note { overflow-wrap: anywhere; }
+    .cov-note.warn { color: var(--warn); }
     .cov-note.info { color: var(--muted); }
     .score { padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; white-space: nowrap; }
     .score.pass { background: rgba(16, 185, 129, 0.14); color: #059669; }

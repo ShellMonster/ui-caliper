@@ -31,7 +31,7 @@ This document describes how `src/report/` projects PR #25 (`core-capture-evidenc
 | Scenario | JSON `coverageSummary` | HTML Rendering |
 | --- | --- | --- |
 | Legacy result (`analysis.coverage` absent) | `available: false`, numeric counts `null`, `safeArea.status: 'unknown'`, `optical.state: 'unknown'` | `Unknown (Legacy)` badge; never renders `0` as measured coverage |
-| Optical not executed (`no-screenshot` / `optical-disabled`) | `optical.state: 'not-run'`, `executed: false`, `evaluable/evaluated/skippedTruncated/insufficientEvidence: null` | `Not run (no screenshot)` / `未执行（无截图）` (distinct from `opticalSkipReason`) |
+| Optical not executed (`no-screenshot` / `optical-disabled`) | `optical.state: 'not-run'`, `executed: false`, `evaluable/evaluated/skippedOccluded/skippedTruncated/insufficientEvidence: null`, `occludedAtoms: []` (excluded from executed report-level optical totals) | `Not run (no screenshot)` / `未执行（无截图）` (distinct from `opticalSkipReason`) |
 | Optical executed with `0` eligible controls | `optical.state: 'measured'`, `executed: true`, `eligible: 0`, `evaluable: 0`, `evaluated: 0` | `Executed · 0 eligible controls` / `已执行 · 0 个光学候选控件` |
 | Safe-area heuristic fallback (`isInferred: true` / `heuristic-default`) | `safeArea.hasInferredRisk: true`; finding `evidence.limitations` includes `'inferred-safe-area'` | Warning highlight in coverage panel and finding evidence basis |
 

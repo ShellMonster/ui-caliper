@@ -554,4 +554,206 @@ describe('report capture evidence, coverage, and macOS/pt mapping', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it.each(['zh', 'en'] as const)(
+    'excludes unexecuted optical occlusions from executed totals across mixed, all-not-run, legacy, and real-zero views in %s',
+    async (lang: ReportLang) => {
+      const viewport = { id: 'v-mix', label: 'Mixed', width: 500, height: 844 };
+      const p0 = makeButton('p0', 30, 40, 120, 32, { subKind: 'pill', isPillCandidate: true, text: 'Save' });
+      const p1 = makeButton('p1', 30, 100, 120, 32, { subKind: 'pill', isPillCandidate: true, text: 'Cancel' });
+      const p2 = makeButton('p2', 30, 160, 120, 32, { subKind: 'pill', isPillCandidate: true, text: 'Delete' });
+      const card: VisualAtom = {
+        id: 'c1',
+        kind: 'card',
+        subKind: 'card',
+        tag: 'section',
+        label: 'Card',
+        selector: '#c1',
+        regionId: 'main',
+        ancestorAtomIds: [],
+        rect: makeRect(24, 40, 240, 120),
+      };
+      const image = makePillImage(500, 844, [p0.rect, p1.rect, p2.rect]);
+
+      const noShotWithOcc: PageScanResult = {
+        url: 'demo://no-shot-occ',
+        title: 'No Screenshot Occluded',
+        platform: 'web',
+        unit: 'px',
+        viewport,
+        scannedAt: '2026-12-14T00:00:00Z',
+        analysis: analyzeAtomsAndOptical({
+          atoms: [p1],
+          viewport,
+          platform: 'web',
+          lang,
+          opticalOcclusions: [p1.rect],
+        }),
+      };
+      const disabledWithOcc: PageScanResult = {
+        url: 'demo://disabled-occ',
+        title: 'Optical Disabled Occluded',
+        platform: 'web',
+        unit: 'px',
+        viewport,
+        scannedAt: '2026-12-14T00:00:00Z',
+        analysis: analyzeAtomsAndOptical({
+          atoms: [p1],
+          viewport,
+          platform: 'web',
+          lang,
+          decodedScreenshot: image,
+          checkPillOptical: false,
+          opticalOcclusions: [p1.rect],
+        }),
+      };
+      const executedZeroEligible: PageScanResult = {
+        url: 'demo://mac-zero-eligible',
+        title: 'macOS Zero Eligible',
+        platform: 'macos',
+        viewport,
+        scannedAt: '2026-12-14T00:00:00Z',
+        analysis: analyzeAtomsAndOptical({
+          atoms: [card],
+          viewport,
+          platform: 'macos',
+          lang,
+          decodedScreenshot: image,
+        }),
+      };
+      const executedCapped: PageScanResult = {
+        url: 'demo://ios-capped',
+        title: 'iOS Capped With Safe Area',
+        platform: 'ios',
+        unit: 'pt',
+        viewport,
+        scannedAt: '2026-12-14T00:00:00Z',
+        analysis: analyzeAtomsAndOptical({
+          atoms: [p0, p1, p2],
+          viewport,
+          platform: 'ios',
+          unit: 'pt',
+          lang,
+          decodedScreenshot: image,
+          opticalOcclusions: [p1.rect],
+          pillOpticalOptions: { maxPillsChecked: 1 },
+          snapshotSafeArea: { source: 'window-insets', insets: { top: 47 } },
+        }),
+      };
+      const { coverage: _drop, ...legacyNoCov } = noShotWithOcc.analysis;
+      const legacyView: PageScanResult = {
+        ...noShotWithOcc,
+        url: 'demo://legacy',
+        title: 'Legacy',
+        analysis: legacyNoCov,
+      };
+
+      // Single not-run view preserves raw core coverage, but summary never marks unexecuted as skipped.
+      expect(noShotWithOcc.analysis.coverage?.optical.skippedOccluded).toBe(1);
+      const singleNotRun = summarizeViewCoverage(noShotWithOcc, lang);
+      expect(singleNotRun.optical).toMatchObject({
+        state: 'not-run',
+        executed: false,
+        disabledReason: 'no-screenshot',
+        eligible: 1,
+        evaluable: null,
+        evaluated: null,
+        skippedOccluded: null,
+        skippedTruncated: null,
+        insufficientEvidence: null,
+        occludedAtoms: [],
+      });
+
+      // All-not-run report keeps every optical aggregate counter null (never 0 or unexecuted occlusion).
+      const allNotRun = summarizeReportCoverage([noShotWithOcc, disabledWithOcc], lang);
+      expect(allNotRun).toMatchObject({
+        opticalExecutedViews: 0,
+        opticalNotRunViews: 2,
+        opticalUnknownViews: 0,
+        opticalEvaluated: null,
+        opticalEvaluable: null,
+        opticalSkippedOccluded: null,
+        opticalSkippedTruncated: null,
+      });
+      expect(allNotRun.summaryLine).not.toContain('occluded');
+      expect(allNotRun.summaryLine).not.toContain('遮挡');
+
+      // Legacy-only report keeps every optical aggregate counter null.
+      const legacyOnly = summarizeReportCoverage([legacyView], lang);
+      expect(legacyOnly).toMatchObject({
+        opticalExecutedViews: 0,
+        opticalNotRunViews: 0,
+        opticalUnknownViews: 1,
+        opticalEvaluated: null,
+        opticalEvaluable: null,
+        opticalSkippedOccluded: null,
+        opticalSkippedTruncated: null,
+      });
+
+      // Real-zero executed view reports numeric 0s, distinct from null.
+      const realZero = summarizeReportCoverage([executedZeroEligible], lang);
+      expect(realZero).toMatchObject({
+        opticalExecutedViews: 1,
+        opticalNotRunViews: 0,
+        opticalEvaluated: 0,
+        opticalEvaluable: 0,
+        opticalSkippedOccluded: 0,
+        opticalSkippedTruncated: 0,
+      });
+
+      // Mixed no-screenshot (with occlusion) + executed zero-eligible: executed totals stay 0, not 1.
+      const mixedZero = summarizeReportCoverage([noShotWithOcc, executedZeroEligible], lang);
+      expect(mixedZero).toMatchObject({
+        opticalExecutedViews: 1,
+        opticalNotRunViews: 1,
+        opticalEvaluated: 0,
+        opticalEvaluable: 0,
+        opticalSkippedOccluded: 0,
+        opticalSkippedTruncated: 0,
+      });
+      expect(mixedZero.summaryLine).not.toContain('occluded');
+      expect(mixedZero.summaryLine).not.toContain('遮挡跳过');
+
+      // Full mix with real disk HTML/JSON: only executedCapped's 1 occlusion/1 truncation is counted,
+      // while macOS keeps pt unit and iOS preserves mixed safe-area risk.
+      const dir = await mkdtemp(join(tmpdir(), `caliper-mixed-opt-${lang}-`));
+      try {
+        const rows = [noShotWithOcc, executedZeroEligible, executedCapped, legacyView];
+        const files = await writeScanReportFiles(rows, dir, { lang });
+        expect(files.errors).toEqual([]);
+        const saved: Array<{
+          analysis: PageScanResult['analysis'];
+          coverageSummary: ViewCoverageSummary;
+        }> = JSON.parse(await readFile(files.reportJsonPath!, 'utf8'));
+        const html = await readFile(files.reportHtmlPath!, 'utf8');
+
+        const mixedFull = summarizeReportCoverage(rows, lang);
+        expect(mixedFull).toMatchObject({
+          opticalExecutedViews: 2,
+          opticalNotRunViews: 1,
+          opticalUnknownViews: 1,
+          opticalEvaluated: 1,
+          opticalEvaluable: 1,
+          opticalSkippedOccluded: 1,
+          opticalSkippedTruncated: 1,
+          inferredSafeAreaViews: 1,
+        });
+        expect(saved[0].analysis.coverage?.optical.skippedOccluded).toBe(1);
+        expect(saved[0].coverageSummary.optical.skippedOccluded).toBeNull();
+        expect(saved[1].coverageSummary.platformLabel).toBe('macOS');
+        expect(saved[1].coverageSummary.unit).toBe('pt');
+        expect(saved[2].coverageSummary.safeArea.status).toBe('mixed');
+        expect(saved[2].coverageSummary.safeArea.hasInferredRisk).toBe(true);
+        expect(saved[3].coverageSummary.optical.state).toBe('unknown');
+
+        expect(html).toContain(mixedFull.summaryLine);
+        expect(html).toContain('(500×844pt)');
+        expect(html).toContain('minmax(min(100%, 240px), 1fr)');
+        expect(html).toContain('--warn: #92400e');
+        expect(html).toContain('--warn: #fbbf24');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
