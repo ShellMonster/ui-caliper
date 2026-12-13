@@ -1044,24 +1044,25 @@ export function measurePillOpticalInImage(
     if (remaining.length > 0) {
       textRuns = remaining;
     }
-  } else if (allowLeadingIconSplit && tightRuns.length >= 2) {
-    const first = tightRuns[0];
-    const restCombined: Run = {
-      start: tightRuns[1].start,
-      end: tightRuns[tightRuns.length - 1].end,
-      minY: Math.min(...tightRuns.slice(1).map((r) => r.minY)),
-      maxY: Math.max(...tightRuns.slice(1).map((r) => r.maxY)),
-      inkPixels: tightRuns.slice(1).reduce((sum, r) => sum + r.inkPixels, 0),
-    };
-    const gapBetween = restCombined.start - first.end;
-    if (
-      gapBetween >= Math.max(1, Math.round(1.5 * s)) &&
-      isLikelyIconRun(first, [first, restCombined])
-    ) {
-      detectedIconRun = first;
-      iconPosition = 'left';
-      textRuns = [restCombined];
-    }
+  }
+
+  // A narrow gap can merge the icon with the first word even when a later
+  // space creates a second group. For multi-word labels without a positive
+  // prior, require an oversized mark to avoid peeling off ordinary initials.
+  const first = tightRuns[0];
+  const firstHeight = first.maxY - first.minY + 1;
+  if (
+    !detectedIconRun &&
+    allowLeadingIconSplit &&
+    first.end < groups[0].end &&
+    (groups.length === 1 ||
+      atom.hasLeadingIcon ||
+      (atom.fontSizePx !== undefined && firstHeight > atom.fontSizePx * s)) &&
+    isLikelyIconRun(first, tightRuns)
+  ) {
+    detectedIconRun = first;
+    iconPosition = 'left';
+    textRuns = tightRuns.slice(1);
   }
 
   // M9: Per-zone adaptive ink threshold for mixed-contrast controls (e.g. dark icon dist~400 + low-contrast text dist~40).
@@ -1758,6 +1759,8 @@ export function analyzePillOpticalAlignment(
     if (
       m.atom.subKind === 'field' ||
       m.atom.isVerticalStackControl ||
+      // Unseparated icon + label bounds cannot serve as a text baseline.
+      ((m.atom.hasLeadingIcon || m.atom.hasTrailingIcon) && !m.metrics.iconRect) ||
       m.atom.hasDistinctSurface === false
     ) {
       continue;
@@ -1814,6 +1817,18 @@ export function analyzePillOpticalAlignment(
 
         const topDelta = round2(cur.metrics.topGap - anchorItem.metrics.topGap);
         const asymDelta = round2(cur.metrics.asymmetry - anchorItem.metrics.asymmetry);
+        // When glyph height contributes more than translation to the top gap,
+        // require the dense ink center to confirm the shift in the same direction.
+        const heightDelta = cur.metrics.inkRect.height - anchorItem.metrics.inkRect.height;
+        const center = cur.metrics.inkCentroidOffsetY;
+        const refCenter = anchorItem.metrics.inkCentroidOffsetY;
+        if (
+          Math.abs(heightDelta) > Math.abs(asymDelta) &&
+          center !== undefined && refCenter !== undefined &&
+          Math.sign(asymDelta) * (center - refCenter) < groupDriftMin
+        ) {
+          continue;
+        }
         const effDelta = Math.abs(topDelta) >= Math.abs(asymDelta) ? topDelta : asymDelta;
         if (Math.abs(topDelta) >= groupDriftMin && Math.abs(asymDelta) >= groupDriftMin * 0.9) {
           findings.push({
@@ -1855,6 +1870,33 @@ export function analyzePillOpticalAlignment(
     iconGroups.set(key, list);
   }
 
+  // Compare insets relative to each control, including peers on wrapped lines.
+  // A narrower silhouette in a fixed slot increases the raw gap by half the
+  // width difference. Keep that reading, but verify the center-to-text span.
+  const sharesIconSlot = (a: PillOpticalMeasurement, b: PillOpticalMeasurement): boolean => {
+    const x = a.metrics;
+    const y = b.metrics;
+    if (
+      !x.iconRect || !y.iconRect ||
+      x.iconRect.width === y.iconRect.width ||
+      a.atom.fontSizePx === undefined ||
+      a.atom.fontSizePx !== b.atom.fontSizePx ||
+      Math.abs(x.pillRect.height - y.pillRect.height) > 1
+    ) return false;
+    const insetDelta = x.iconPosition === 'left'
+      ? x.textLeftInset - y.textLeftInset
+      : (x.pillRect.right - x.inkRect.right) - (y.pillRect.right - y.inkRect.right);
+    const centerDelta = x.iconPosition === 'left'
+      ? (x.iconRect.midX - x.pillRect.left) - (y.iconRect.midX - y.pillRect.left)
+      : (x.pillRect.right - x.iconRect.midX) - (y.pillRect.right - y.iconRect.midX);
+    const spanDrift = Math.abs(insetDelta - centerDelta);
+    return (
+      Math.abs(centerDelta) <= 0.5 &&
+      Math.abs(insetDelta) <= 1 &&
+      spanDrift <= 1 && spanDrift < iconGapDriftMin
+    );
+  };
+
   for (const [, group] of iconGroups) {
     if (group.length < 2) continue;
     const gaps = group.map((m) => m.metrics.iconTextGap!);
@@ -1865,7 +1907,7 @@ export function analyzePillOpticalAlignment(
       const ga = a.metrics.iconTextGap!;
       const gb = b.metrics.iconTextGap!;
       const diffFromMed = Math.abs(gb - medGap);
-      if (diffFromMed >= iconGapDriftMin && diffFromMed <= 16) {
+      if (diffFromMed >= iconGapDriftMin && diffFromMed <= 16 && !sharesIconSlot(a, b)) {
         const delta = round2(gb - ga);
         findings.push({
           id: `OPT-${findings.length + 1}`,
@@ -1896,7 +1938,7 @@ export function analyzePillOpticalAlignment(
       const curGap = cur.metrics.iconTextGap!;
       const delta = round2(curGap - medGap);
       const absDelta = Math.abs(delta);
-      if (absDelta >= iconGapDriftMin && absDelta <= 16) {
+      if (absDelta >= iconGapDriftMin && absDelta <= 16 && !sharesIconSlot(anchorItem, cur)) {
         findings.push({
           id: `OPT-${findings.length + 1}`,
           rule: 'icon-text-gap-drift',
