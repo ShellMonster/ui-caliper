@@ -24,45 +24,63 @@ function mirrorDirection(direction: FaultDirection): FaultDirection {
   return direction;
 }
 
+function computeSharedTranslationOffset(
+  scenes: readonly GroundTruthScene[],
+): { readonly dx: number; readonly dy: number } {
+  const ref = scenes[0]!;
+  // Never mix `scene.variant` into the PRNG key so clean/fault pairs share identical parameters.
+  const rng = createSeededRng(ref.seed, `${ref.scenarioId}:translation`);
+
+  let minY = Infinity;
+  let maxBottom = -Infinity;
+  let safeTop = 16;
+  let safeBottom = 16;
+  let minViewportHeight = Infinity;
+
+  for (const scene of scenes) {
+    if (scene.viewport.height < minViewportHeight) {
+      minViewportHeight = scene.viewport.height;
+    }
+    safeTop = Math.max(safeTop, (scene.safeAreaInsets?.top ?? 0) + 16);
+    safeBottom = Math.max(safeBottom, (scene.safeAreaInsets?.bottom ?? 0) + 16);
+    for (const el of scene.elements) {
+      if (el.rect.y < minY) minY = el.rect.y;
+      if (el.rect.y + el.rect.height > maxBottom) maxBottom = el.rect.y + el.rect.height;
+    }
+  }
+
+  const availDown = Math.floor(minViewportHeight - safeBottom - maxBottom);
+  const availUp = Math.floor(minY - safeTop);
+
+  const dx = rng.int(7, 19);
+  const maxDyPos = Math.min(24, Math.max(0, availDown));
+  const maxDyNeg = Math.min(24, Math.max(0, availUp));
+  const dy = maxDyPos >= 8 ? rng.int(8, maxDyPos) : maxDyNeg >= 8 ? -rng.int(8, maxDyNeg) : 0;
+
+  return { dx, dy };
+}
+
+export interface InvariantTransformOptions {
+  readonly alternateScaleFactor?: number;
+  readonly sharedTranslation?: { readonly dx: number; readonly dy: number };
+}
+
 /**
  * Pure mathematical invariant transform applied to an independent GroundTruthScene.
- * Updates both element geometry/order and ground-truth fault annotations without ever
- * inspecting engine output.
+ * Random parameters depend ONLY on `(seed, scenarioId, invariant)` — never on `variant` —
+ * so paired clean/fault scenes receive identical translation, viewport, ordering, and scale.
  */
 export function applyInvariantTransform(
   scene: GroundTruthScene,
   invariant: InvariantKind,
-  options: { readonly alternateScaleFactor?: number } = {},
+  options: InvariantTransformOptions = {},
 ): GroundTruthScene {
   if (invariant === 'base') {
     return scene;
   }
 
-  const rng = createSeededRng(scene.seed, `${scene.scenarioId}:${scene.variant}:${invariant}`);
-
   if (invariant === 'translation') {
-    // Compute safe translation bounds so all elements stay comfortably inside the viewport
-    // (preserving >= 16 units margin from viewport edges so translation never introduces
-    // spurious viewport-edge-flush or safe-area violations).
-    let minY = Infinity;
-    let maxBottom = -Infinity;
-    for (const el of scene.elements) {
-      if (el.rect.y < minY) minY = el.rect.y;
-      if (el.rect.y + el.rect.height > maxBottom) maxBottom = el.rect.y + el.rect.height;
-    }
-
-    const safeTop = (scene.safeAreaInsets?.top ?? 0) + 16;
-    const safeBottom = (scene.safeAreaInsets?.bottom ?? 0) + 16;
-    const availDown = Math.floor(scene.viewport.height - safeBottom - maxBottom);
-    const availUp = Math.floor(minY - safeTop);
-
-    // Translate every element by (+dx, +dy) while expanding viewport.width by +2*dx
-    // so horizontal viewport margin symmetry is mathematically preserved and no
-    // spurious viewport-margin-asymmetry is introduced.
-    const dx = rng.int(7, 19);
-    const maxDyPos = Math.min(24, Math.max(0, availDown));
-    const maxDyNeg = Math.min(24, Math.max(0, availUp));
-    const dy = maxDyPos >= 8 ? rng.int(8, maxDyPos) : maxDyNeg >= 8 ? -rng.int(8, maxDyNeg) : 0;
+    const { dx, dy } = options.sharedTranslation ?? computeSharedTranslationOffset([scene]);
 
     return {
       ...scene,
@@ -85,8 +103,9 @@ export function applyInvariantTransform(
   }
 
   if (invariant === 'enumeration-order') {
-    // Deterministically permute sibling order within each parent group (keeping parents
-    // before children in the flat list while reversing/shuffling sibling order).
+    // Variant-independent PRNG key guarantees identical sibling permutation for clean and fault pairs.
+    const rng = createSeededRng(scene.seed, `${scene.scenarioId}:enumeration-order`);
+
     const byParent = new Map<string, GroundTruthElement[]>();
     const roots: GroundTruthElement[] = [];
     for (const el of scene.elements) {
@@ -165,6 +184,7 @@ export function applyInvariantTransform(
     return {
       ...scene,
       sceneId: `${scene.sceneId}__inv_mirror_x`,
+      targetRule: mirrorRule(scene.targetRule),
       invariant: 'mirror-x',
       elements: mirroredElements,
       expectedFaults: mirroredFaults,
@@ -172,4 +192,30 @@ export function applyInvariantTransform(
   }
 
   return scene;
+}
+
+/**
+ * Transform a paired `(clean, fault)` scene together so both share identical invariant parameters
+ * (same translation `(dx, dy)` and viewport bounds, same sibling permutation, same scale factor).
+ */
+export function applyInvariantTransformPair(
+  pair: { readonly clean: GroundTruthScene; readonly fault: GroundTruthScene },
+  invariant: InvariantKind,
+  options: { readonly alternateScaleFactor?: number } = {},
+): { readonly clean: GroundTruthScene; readonly fault: GroundTruthScene } {
+  if (invariant === 'base') {
+    return pair;
+  }
+  const sharedTranslation =
+    invariant === 'translation'
+      ? computeSharedTranslationOffset([pair.clean, pair.fault])
+      : undefined;
+  const transformOptions: InvariantTransformOptions = {
+    alternateScaleFactor: options.alternateScaleFactor,
+    sharedTranslation,
+  };
+  return {
+    clean: applyInvariantTransform(pair.clean, invariant, transformOptions),
+    fault: applyInvariantTransform(pair.fault, invariant, transformOptions),
+  };
 }

@@ -14,12 +14,37 @@ import type {
   InvariantKind,
 } from './types.js';
 
+const VALID_PLATFORMS = new Set<EvaluationPlatform>(['web', 'android', 'ios', 'macos']);
+const VALID_INVARIANTS = new Set<InvariantKind>([
+  'base',
+  'translation',
+  'enumeration-order',
+  'density-scale',
+  'mirror-x',
+]);
+
 function formatPct(val: number | null): string {
   return val === null ? 'n/a' : `${(val * 100).toFixed(1)}%`;
 }
 
 function formatNum(val: number | null): string {
   return val === null ? 'n/a' : val.toFixed(2);
+}
+
+/**
+ * Determine whether an evaluation run must fail with a non-zero CLI exit code.
+ * Never allows driver errors/skips, false negatives, false positives, or empty suites
+ * to exit 0 as a false success.
+ */
+export function shouldEvaluationFail(report: EvaluationReport): boolean {
+  const m = report.overall;
+  if (m.totalCases === 0) return true;
+  if (m.driverErrorCases > 0 || m.driverSkippedCases > 0 || m.driverUnknownCases > 0) {
+    return true;
+  }
+  if (m.falseNegatives > 0 || m.falsePositives > 0) return true;
+  if (m.uncapturedPositives > 0 || m.undecidablePositives > 0) return true;
+  return false;
 }
 
 export function formatMetricsTable(
@@ -30,7 +55,7 @@ export function formatMetricsTable(
   lines.push(`=== ${title} ===`);
   lines.push(
     [
-      'Key'.padEnd(36),
+      'Key'.padEnd(34),
       'Cases'.padStart(6),
       'Cap%'.padStart(7),
       'Prec'.padStart(7),
@@ -38,20 +63,26 @@ export function formatMetricsTable(
       'FP'.padStart(4),
       'Loc%'.padStart(7),
       'P95Δ'.padStart(7),
+      'MaxΔ'.padStart(7),
       'Undec'.padStart(6),
     ].join(' '),
   );
   for (const [key, m] of rows) {
+    const unitKeys = Object.keys(m.deviationByUnit);
+    const mixedUnits = unitKeys.length > 1;
+    const p95Cell = mixedUnits ? 'per-u' : formatNum(m.p95DeviationPx);
+    const maxCell = mixedUnits ? 'per-u' : formatNum(m.maxDeviationPx);
     lines.push(
       [
-        key.slice(0, 36).padEnd(36),
+        key.slice(0, 34).padEnd(34),
         String(m.totalCases).padStart(6),
         formatPct(m.captureRate).padStart(7),
         formatPct(m.precision).padStart(7),
         formatPct(m.endToEndRecall).padStart(8),
         String(m.falsePositives).padStart(4),
         formatPct(m.objectLocalizationRate).padStart(7),
-        formatNum(m.p95DeviationPx).padStart(7),
+        p95Cell.padStart(7),
+        maxCell.padStart(7),
         String(m.uncapturedPositives + m.undecidablePositives).padStart(6),
       ].join(' '),
     );
@@ -63,6 +94,7 @@ export function formatReportSummary(report: EvaluationReport): string {
   const sections: string[] = [
     `Cross-Platform UI Evaluation (preset=${report.preset}, seeds=[${report.seeds.join(',')}], platforms=[${report.platforms.join(',')}], duration=${report.totalDurationMs}ms)`,
     formatMetricsTable('Overall', [['overall', report.overall]]),
+    formatMetricsTable('By Unit (separated px / dp / pt)', Object.entries(report.byUnit)),
     formatMetricsTable('By Platform', Object.entries(report.byPlatform)),
     formatMetricsTable('By Invariant', Object.entries(report.byInvariant)),
     formatMetricsTable('By Scenario', Object.entries(report.byScenario)),
@@ -79,6 +111,7 @@ export function formatReportSummary(report: EvaluationReport): string {
     sections.push(`=== Non-Perfect Cases (${failures.length}) ===`);
     for (const f of failures.slice(0, 30)) {
       const notes = [
+        ...(f.driverStatus !== 'ok' && f.driverReason ? [`driver:${f.driverReason}`] : []),
         ...f.faultDetails
           .filter((fd) => fd.status !== 'matched')
           .map((fd) => `${fd.expected.rule}:${fd.status}(${fd.note ?? ''})`),
@@ -139,9 +172,21 @@ function parseArgs(argv: readonly string[]): {
         seedCount = count;
       }
     } else if (arg === '--platforms' && argv[i + 1]) {
-      platforms = argv[++i]!.split(',').map((s) => s.trim() as EvaluationPlatform);
+      platforms = argv[++i]!.split(',').map((s) => {
+        const p = s.trim() as EvaluationPlatform;
+        if (!VALID_PLATFORMS.has(p)) {
+          throw new RangeError(`Invalid platform in --platforms: ${s}`);
+        }
+        return p;
+      });
     } else if (arg === '--invariants' && argv[i + 1]) {
-      invariants = argv[++i]!.split(',').map((s) => s.trim() as InvariantKind);
+      invariants = argv[++i]!.split(',').map((s) => {
+        const inv = s.trim() as InvariantKind;
+        if (!VALID_INVARIANTS.has(inv)) {
+          throw new RangeError(`Invalid invariant in --invariants: ${s}`);
+        }
+        return inv;
+      });
     } else if (arg === '--scenarios' && argv[i + 1]) {
       scenarioIds = argv[++i]!.split(',').map((s) => s.trim());
     } else if (arg === '--out' && argv[i + 1]) {
@@ -199,6 +244,10 @@ async function main() {
     console.log(JSON.stringify(report, null, 2));
   } else {
     console.log(formatReportSummary(report));
+  }
+
+  if (shouldEvaluationFail(report)) {
+    process.exitCode = 1;
   }
 }
 

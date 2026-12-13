@@ -1,7 +1,9 @@
+import type { CoordUnit } from '../src/index.js';
 import type {
   AggregatedMetrics,
   CaseEvaluationResult,
   FaultMatchDetail,
+  UnitDeviationMetrics,
   UnmatchedFindingDetail,
 } from './types.js';
 
@@ -23,14 +25,40 @@ export function computeP95(values: readonly number[]): number | null {
   return round2(sorted[idx]!);
 }
 
+function summarizeDeviations(
+  unit: CoordUnit,
+  values: readonly number[],
+): UnitDeviationMetrics {
+  if (values.length === 0) {
+    return {
+      unit,
+      sampleCount: 0,
+      p95Deviation: null,
+      maxDeviation: null,
+      meanDeviation: null,
+    };
+  }
+  const sum = values.reduce((acc, v) => acc + v, 0);
+  return {
+    unit,
+    sampleCount: values.length,
+    p95Deviation: computeP95(values),
+    maxDeviation: round2(Math.max(...values)),
+    meanDeviation: round2(sum / values.length),
+  };
+}
+
 /**
  * Aggregate metrics over a slice of CaseEvaluationResult.
- * End-to-end denominator guarantee: uncaptured, skipped, and undecidable labeled positives
- * are ALWAYS included in `totalLabeledPositives` and therefore in `endToEndRecall`.
+ * End-to-end denominator guarantee: uncaptured, skipped, errored, and undecidable labeled
+ * positives are ALWAYS included in `totalLabeledPositives` and therefore in `endToEndRecall`.
  */
 export function aggregateCases(cases: readonly CaseEvaluationResult[]): AggregatedMetrics {
   let cleanCases = 0;
   let faultCases = 0;
+  let driverErrorCases = 0;
+  let driverSkippedCases = 0;
+  let driverUnknownCases = 0;
   let expectedElements = 0;
   let capturedElements = 0;
 
@@ -46,9 +74,19 @@ export function aggregateCases(cases: readonly CaseEvaluationResult[]): Aggregat
   let ruleMatchAttempts = 0;
   let localizationErrors = 0;
   let directionErrors = 0;
+  let deltaErrors = 0;
   const deviations: number[] = [];
+  const deviationsByUnit = new Map<CoordUnit, number[]>();
 
   for (const c of cases) {
+    if (c.driverStatus === 'error') driverErrorCases++;
+    else if (c.driverStatus === 'skipped') driverSkippedCases++;
+    else if (c.driverStatus === 'unknown') driverUnknownCases++;
+
+    if (!deviationsByUnit.has(c.unit)) {
+      deviationsByUnit.set(c.unit, []);
+    }
+
     if (c.variant === 'clean') {
       cleanCases++;
       if (c.unmatchedFindings.length > 0) {
@@ -70,6 +108,9 @@ export function aggregateCases(cases: readonly CaseEvaluationResult[]): Aggregat
         ruleMatchAttempts++;
         if (fd.absDeviationPx !== undefined) {
           deviations.push(fd.absDeviationPx);
+          const list = deviationsByUnit.get(fd.unit) ?? [];
+          list.push(fd.absDeviationPx);
+          deviationsByUnit.set(fd.unit, list);
         }
       } else if (fd.status === 'wrong-object') {
         capturedLabeledPositives++;
@@ -81,6 +122,11 @@ export function aggregateCases(cases: readonly CaseEvaluationResult[]): Aggregat
         falseNegatives++;
         ruleMatchAttempts++;
         directionErrors++;
+      } else if (fd.status === 'wrong-delta') {
+        capturedLabeledPositives++;
+        falseNegatives++;
+        ruleMatchAttempts++;
+        deltaErrors++;
       } else if (fd.status === 'missed') {
         capturedLabeledPositives++;
         falseNegatives++;
@@ -100,10 +146,18 @@ export function aggregateCases(cases: readonly CaseEvaluationResult[]): Aggregat
       ? round2(deviations.reduce((acc, v) => acc + v, 0) / deviations.length)
       : null;
 
+  const deviationByUnit: Record<string, UnitDeviationMetrics> = {};
+  for (const unit of [...deviationsByUnit.keys()].sort()) {
+    deviationByUnit[unit] = summarizeDeviations(unit, deviationsByUnit.get(unit)!);
+  }
+
   return {
     totalCases: cases.length,
     cleanCases,
     faultCases,
+    driverErrorCases,
+    driverSkippedCases,
+    driverUnknownCases,
     expectedElements,
     capturedElements,
     captureRate: expectedElements > 0 ? round4(capturedElements / expectedElements) : null,
@@ -124,17 +178,19 @@ export function aggregateCases(cases: readonly CaseEvaluationResult[]): Aggregat
     ruleMatchAttempts,
     localizationErrors,
     directionErrors,
+    deltaErrors,
     objectLocalizationRate:
       ruleMatchAttempts > 0 ? round4(truePositives / ruleMatchAttempts) : null,
     deviationSampleCount: deviations.length,
     p95DeviationPx: computeP95(deviations),
     maxDeviationPx: deviations.length > 0 ? round2(Math.max(...deviations)) : null,
     meanDeviationPx,
+    deviationByUnit,
   };
 }
 
 /**
- * Aggregate metrics grouped by an arbitrary case-level key (platform, scenarioId, invariant).
+ * Aggregate metrics grouped by an arbitrary case-level key (platform, unit, scenarioId, invariant).
  */
 export function aggregateByCaseKey(
   cases: readonly CaseEvaluationResult[],
@@ -155,14 +211,16 @@ export function aggregateByCaseKey(
 }
 
 /**
- * Aggregate metrics by FindingRule across both expected faults and unmatched findings.
- * Each rule slice sees every expected fault for that rule AND every unmatched finding of that rule.
+ * Aggregate metrics by FindingRule across expected faults, unmatched findings, AND
+ * applicable clean cases (`c.variant === 'clean' && c.targetRule === rule`) so clean
+ * samples with zero alarms are preserved in `cleanCases` and `cleanFalsePositiveRate`.
  */
 export function aggregateByRule(
   cases: readonly CaseEvaluationResult[],
 ): Record<string, AggregatedMetrics> {
   const ruleNames = new Set<string>();
   for (const c of cases) {
+    if (c.targetRule) ruleNames.add(c.targetRule);
     for (const fd of c.faultDetails) ruleNames.add(fd.expected.rule);
     for (const uf of c.unmatchedFindings) ruleNames.add(uf.rule);
   }
@@ -177,7 +235,10 @@ export function aggregateByRule(
       const ruleUnmatched: UnmatchedFindingDetail[] = c.unmatchedFindings.filter(
         (uf) => uf.rule === rule,
       );
-      if (ruleFaults.length === 0 && ruleUnmatched.length === 0) continue;
+      const applicableClean = c.variant === 'clean' && c.targetRule === rule;
+      if (!applicableClean && ruleFaults.length === 0 && ruleUnmatched.length === 0) {
+        continue;
+      }
       projected.push({
         ...c,
         faultDetails: ruleFaults,

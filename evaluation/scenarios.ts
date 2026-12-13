@@ -137,6 +137,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'geom-x-rail-left-drift',
         category: 'geometry' as const,
+        targetRule: 'x-rail-left-drift' as const,
         invariant: 'base' as const,
         seed,
         viewport: layout.viewport,
@@ -223,6 +224,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'geom-y-rail-row-misalign',
         category: 'geometry' as const,
+        targetRule: 'y-rail-row-misalign' as const,
         invariant: 'base' as const,
         seed,
         viewport: { width: vp.width, height: vp.height },
@@ -319,6 +321,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'geom-row-height-inconsistent',
         category: 'geometry' as const,
+        targetRule: 'row-height-inconsistent' as const,
         invariant: 'base' as const,
         seed,
         viewport: layout.viewport,
@@ -431,6 +434,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'spacing-sibling-gap-inconsistent',
         category: 'spacing' as const,
+        targetRule: 'sibling-gap-inconsistent' as const,
         invariant: 'base' as const,
         seed,
         viewport: layout.viewport,
@@ -531,6 +535,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'spacing-card-padding-asymmetry',
         category: 'spacing' as const,
+        targetRule: 'card-padding-asymmetry' as const,
         invariant: 'base' as const,
         seed,
         viewport: layout.viewport,
@@ -645,6 +650,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'spacing-block-gap-collapsed',
         category: 'spacing' as const,
+        targetRule: 'block-gap-collapsed' as const,
         invariant: 'base' as const,
         seed,
         viewport: layout.viewport,
@@ -741,6 +747,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'collision-element-overlap',
         category: 'collision' as const,
+        targetRule: 'element-overlap' as const,
         invariant: 'base' as const,
         seed,
         viewport: layout.viewport,
@@ -835,6 +842,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'collision-element-crowded',
         category: 'collision' as const,
+        targetRule: 'element-crowded' as const,
         invariant: 'base' as const,
         seed,
         viewport: { width: vp.width, height: vp.height },
@@ -928,6 +936,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'collision-content-overflow',
         category: 'collision' as const,
+        targetRule: 'content-clipped-or-overflow' as const,
         invariant: 'base' as const,
         seed,
         viewport: layout.viewport,
@@ -1015,6 +1024,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'mobile-safe-area-violation',
         category: 'mobile-safe-area' as const,
+        targetRule: 'safe-area-violation' as const,
         invariant: 'base' as const,
         seed,
         viewport: { width: vp.width, height: vp.height },
@@ -1116,6 +1126,7 @@ export const SCENARIO_CATALOG: readonly ScenarioPairSpec[] = [
       const baseScene = {
         scenarioId: 'mobile-touch-target-too-small',
         category: 'mobile-safe-area' as const,
+        targetRule: 'touch-target-too-small' as const,
         invariant: 'base' as const,
         seed,
         viewport: layout.viewport,

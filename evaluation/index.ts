@@ -1,7 +1,11 @@
 export * from './types.js';
 export { createSeededRng, hashSeedKey } from './prng.js';
 export type { SeededRng } from './prng.js';
-export { applyInvariantTransform } from './invariants.js';
+export {
+  applyInvariantTransform,
+  applyInvariantTransformPair,
+} from './invariants.js';
+export type { InvariantTransformOptions } from './invariants.js';
 export { SCENARIO_CATALOG } from './scenarios.js';
 export {
   createAndroidEvaluationDriver,
@@ -13,7 +17,9 @@ export {
   emitWebSceneHtml,
 } from './drivers.js';
 export {
+  computeQuantizationTolerance,
   evaluateCaseResult,
+  expectedAxisForRule,
   resolveAtomElementId,
   resolveFindingDirection,
 } from './matcher.js';
@@ -31,4 +37,4 @@ export {
   runCrossPlatformEvaluation,
   SCALED_SEEDS,
 } from './runner.js';
-export { formatMetricsTable, formatReportSummary } from './cli.js';
+export { formatMetricsTable, formatReportSummary, shouldEvaluationFail } from './cli.js';

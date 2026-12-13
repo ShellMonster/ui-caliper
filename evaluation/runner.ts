@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { createDefaultDriverRegistry } from './drivers.js';
-import { applyInvariantTransform } from './invariants.js';
+import { applyInvariantTransformPair } from './invariants.js';
 import { evaluateCaseResult } from './matcher.js';
 import { aggregateByCaseKey, aggregateByRule, aggregateCases } from './metrics.js';
 import { SCENARIO_CATALOG } from './scenarios.js';
@@ -50,10 +50,11 @@ export function buildEvaluationScenes(options: {
           if (!spec.applicableInvariants.includes(invariant)) continue;
           const altScales = driver?.alternateScaleFactors ?? [2];
           const alternateScaleFactor = altScales[Math.abs(seed) % altScales.length] ?? 2;
-          const clean = applyInvariantTransform(pair.clean, invariant, { alternateScaleFactor });
-          const fault = applyInvariantTransform(pair.fault, invariant, { alternateScaleFactor });
-          plan.push({ platform, scene: clean });
-          plan.push({ platform, scene: fault });
+          const transformed = applyInvariantTransformPair(pair, invariant, {
+            alternateScaleFactor,
+          });
+          plan.push({ platform, scene: transformed.clean });
+          plan.push({ platform, scene: transformed.fault });
         }
       }
     }
@@ -64,7 +65,8 @@ export function buildEvaluationScenes(options: {
 
 /**
  * Execute the cross-platform UI evaluation & fault-injection suite.
- * Never feeds engine output into ground truth; manages driver setup/teardown safely.
+ * Never feeds engine output into ground truth; isolates per-driver setup failures so
+ * failing platforms are recorded as `error` without discarding other platforms' results.
  */
 export async function runCrossPlatformEvaluation(
   options: EvaluationRunOptions = {},
@@ -97,11 +99,19 @@ export async function runCrossPlatformEvaluation(
     if (d) activeDrivers.add(d);
   }
 
+  const setupErrors = new Map<EvaluationPlatform, string>();
   const cases: CaseEvaluationResult[] = [];
   try {
     for (const driver of activeDrivers) {
       if (driver.setup) {
-        await driver.setup();
+        try {
+          await driver.setup();
+        } catch (err) {
+          setupErrors.set(
+            driver.platform,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       }
     }
 
@@ -112,12 +122,28 @@ export async function runCrossPlatformEvaluation(
         execution = {
           status: 'skipped',
           platform,
-          unit: platform === 'ios' || platform === 'macos' ? 'pt' : platform === 'android' ? 'dp' : 'px',
+          unit:
+            platform === 'ios' || platform === 'macos'
+              ? 'pt'
+              : platform === 'android'
+                ? 'dp'
+                : 'px',
           scaleFactor: scene.scaleFactor,
           atoms: [],
           findings: [],
           durationMs: 0,
           reason: `No evaluation driver registered for platform "${platform}"`,
+        };
+      } else if (setupErrors.has(platform)) {
+        execution = {
+          status: 'error',
+          platform,
+          unit: driver.unit,
+          scaleFactor: scene.scaleFactor,
+          atoms: [],
+          findings: [],
+          durationMs: 0,
+          reason: `Driver setup failed: ${setupErrors.get(platform)}`,
         };
       } else if (!driver.supportedInvariants.includes(scene.invariant)) {
         execution = {
@@ -167,6 +193,7 @@ export async function runCrossPlatformEvaluation(
     totalDurationMs,
     overall: aggregateCases(cases),
     byPlatform: aggregateByCaseKey(cases, (c) => c.platform),
+    byUnit: aggregateByCaseKey(cases, (c) => c.unit),
     byScenario: aggregateByCaseKey(cases, (c) => c.scenarioId),
     byRule: aggregateByRule(cases),
     byInvariant: aggregateByCaseKey(cases, (c) => c.invariant),

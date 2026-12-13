@@ -104,6 +104,8 @@ export interface GroundTruthScene {
   readonly sceneId: string;
   readonly scenarioId: string;
   readonly category: FaultCategory;
+  /** Primary target rule for this scenario (used so clean cases remain in `byRule` denominators). */
+  readonly targetRule: FindingRule;
   readonly variant: 'clean' | 'fault';
   readonly invariant: InvariantKind;
   readonly seed: number;
@@ -160,17 +162,22 @@ export type FaultOutcomeStatus =
   | 'missed'
   | 'wrong-object'
   | 'wrong-direction'
+  | 'wrong-delta'
   | 'uncaptured'
   | 'undecidable';
 
 export interface FaultMatchDetail {
   readonly expected: GroundTruthFault;
   readonly status: FaultOutcomeStatus;
+  readonly unit: CoordUnit;
   readonly matchedFindingId?: string;
   readonly measuredDeltaPx?: number;
   readonly absDeviationPx?: number;
+  readonly tolerancePx?: number;
+  readonly toleranceReason?: string;
   readonly observedSubjectId?: string;
   readonly observedAnchorId?: string;
+  readonly observedAxis?: string;
   readonly observedDirection?: string;
   readonly missingCapturedIds?: readonly string[];
   readonly note?: string;
@@ -182,14 +189,21 @@ export interface UnmatchedFindingDetail {
   readonly subjectId?: string;
   readonly anchorId?: string;
   readonly deltaPx: number;
-  readonly reason: 'clean-false-positive' | 'extra-finding' | 'wrong-object' | 'wrong-direction';
+  readonly reason:
+    | 'clean-false-positive'
+    | 'extra-finding'
+    | 'wrong-object'
+    | 'wrong-direction'
+    | 'wrong-delta';
 }
 
 export interface CaseEvaluationResult {
   readonly caseKey: string;
   readonly platform: EvaluationPlatform;
+  readonly unit: CoordUnit;
   readonly scenarioId: string;
   readonly category: FaultCategory;
+  readonly targetRule: FindingRule;
   readonly variant: 'clean' | 'fault';
   readonly invariant: InvariantKind;
   readonly seed: number;
@@ -205,10 +219,21 @@ export interface CaseEvaluationResult {
   readonly unmatchedFindings: readonly UnmatchedFindingDetail[];
 }
 
+export interface UnitDeviationMetrics {
+  readonly unit: CoordUnit;
+  readonly sampleCount: number;
+  readonly p95Deviation: number | null;
+  readonly maxDeviation: number | null;
+  readonly meanDeviation: number | null;
+}
+
 export interface AggregatedMetrics {
   readonly totalCases: number;
   readonly cleanCases: number;
   readonly faultCases: number;
+  readonly driverErrorCases: number;
+  readonly driverSkippedCases: number;
+  readonly driverUnknownCases: number;
   /** Element-level capture ratio: capturedExpectedElements / totalExpectedElements. */
   readonly expectedElements: number;
   readonly capturedElements: number;
@@ -233,12 +258,15 @@ export interface AggregatedMetrics {
   readonly ruleMatchAttempts: number;
   readonly localizationErrors: number;
   readonly directionErrors: number;
+  readonly deltaErrors: number;
   readonly objectLocalizationRate: number | null;
   /** Deviation statistics across matched True Positives (|measuredDeltaPx - expectedDeltaPx|). */
   readonly deviationSampleCount: number;
   readonly p95DeviationPx: number | null;
   readonly maxDeviationPx: number | null;
   readonly meanDeviationPx: number | null;
+  /** Per-unit deviation statistics so px / dp / pt are never conflated. */
+  readonly deviationByUnit: Record<string, UnitDeviationMetrics>;
 }
 
 export interface EvaluationReport {
@@ -250,6 +278,7 @@ export interface EvaluationReport {
   readonly totalDurationMs: number;
   readonly overall: AggregatedMetrics;
   readonly byPlatform: Record<string, AggregatedMetrics>;
+  readonly byUnit: Record<string, AggregatedMetrics>;
   readonly byScenario: Record<string, AggregatedMetrics>;
   readonly byRule: Record<string, AggregatedMetrics>;
   readonly byInvariant: Record<string, AggregatedMetrics>;
