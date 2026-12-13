@@ -66,14 +66,14 @@ caliper macos --capture ./capture.json --screenshot ./window.png --out ./reports
 # Live macOS single window (geometry-only default)
 caliper macos --bundle-id com.example.App --window-title "Settings" --out ./reports/macos
 
-# Live macOS single window with explicit screenshot opt-in
+# Live macOS single window with explicit screenshot opt-in (or explicit opt-out via --include-screenshot=false / --no-include-screenshot)
 caliper macos --pid 12345 --window-id 4096 --include-screenshot --out ./reports/macos
 
 # Check Node / Chromium / Mobile / macOS capture toolchain & read-only permissions
 caliper doctor --json
 ```
 
-Mobile-only flags (`--platform`, `--min-touch-target`, `--safe-area-top`, `--safe-area-bottom`, `--density`, `--tree`, etc.) are rejected by `caliper macos`.
+Mobile-only flags (`--platform`, `--min-touch-target`, `--safe-area-top`, `--safe-area-bottom`, `--density`, `--tree`, etc.), unexpected positional arguments, malformed `--include-screenshot` values, and conflicting screenshot flags are rejected by `caliper macos`. If writing report files fails (for example, `--out` points to an existing regular file with `EEXIST`), `caliper macos` preserves partial analysis output, reports the write errors explicitly in text/JSON output, and exits non-zero.
 
 ## MCP Usage (`caliper mcp`)
 
@@ -107,6 +107,7 @@ Example JSON-RPC `tools/call` for offline mode:
 - Executable overrides (`binaryPath`, `helperPath`, `executablePath`) and internal execution hooks (`_execFile`) are **rejected** with JSON-RPC `-32602`.
 - Mobile-only parameters (`minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `density`) and mixed offline+live parameters are rejected with `-32602`.
 - Live calls default to `includeScreenshot: false` (geometry-only).
+- If `outDir` report persistence fails (e.g. `EEXIST` on an existing regular file), `layout_probe_macos_scan` returns `isError: true` with `ok: false`, `error.code: "report_write_failed"`, and `reportWriteErrors` while preserving partial scan results.
 
 ## Stacked Dependencies & Known Limitations
 

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -48,12 +48,17 @@ function makeSolidPng(width: number, height: number): Buffer {
 
 async function runCliSubprocess(
   args: readonly string[],
+  envOverrides?: NodeJS.ProcessEnv,
 ): Promise<{ readonly stdout: string; readonly stderr: string; readonly exitCode: number }> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(
       process.execPath,
       [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), ...args],
-      { cwd: resolve('.'), stdio: ['pipe', 'pipe', 'pipe'] },
+      {
+        cwd: resolve('.'),
+        env: envOverrides ? { ...process.env, ...envOverrides } : process.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
     );
     let stdout = '';
     let stderr = '';
@@ -226,6 +231,43 @@ describe('SDK scanMacOSWindow — offline mode', () => {
       expect(guidanceEn).toContain('never auto-prompts');
       return true;
     });
+  });
+
+  it('preserves partial results and surfaces EEXIST reportWriteErrors when outDir is an existing regular file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ui-caliper-macos-eexist-sdk-'));
+    try {
+      const blockingFile = join(dir, 'existing-file.png');
+      const pngPath = join(dir, 'retina-2x.png');
+      await writeFile(blockingFile, 'not a directory');
+      await writeFile(pngPath, makeSolidPng(1440, 920));
+
+      const geomOutcome = await scanMacOSWindow({
+        captureJsonPath: fixturePath('retina-window-full.json'),
+        outDir: blockingFile,
+        lang: 'en',
+      });
+      expect(geomOutcome.results).toHaveLength(1);
+      expect(geomOutcome.results[0].platform).toBe('macos');
+      expect(geomOutcome.macos.window.windowId).toBe(9001);
+      expect(geomOutcome.reportJsonPath).toBeUndefined();
+      expect(geomOutcome.reportHtmlPath).toBeUndefined();
+      expect(geomOutcome.reportWriteErrors?.some((e) => e.includes('EEXIST'))).toBe(true);
+
+      const opticalOutcome = await scanMacOSWindow({
+        captureJsonPath: fixturePath('retina-window-full.json'),
+        screenshotPath: pngPath,
+        outDir: blockingFile,
+        captureScreenshots: 'always',
+        lang: 'en',
+      });
+      expect(opticalOutcome.results).toHaveLength(1);
+      expect(opticalOutcome.results[0].analysis.coverage?.optical.executed).toBe(true);
+      expect(opticalOutcome.reportJsonPath).toBeUndefined();
+      expect(opticalOutcome.reportHtmlPath).toBeUndefined();
+      expect(opticalOutcome.reportWriteErrors?.some((e) => e.includes('EEXIST'))).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -590,4 +632,322 @@ describe('Real CLI & stdio MCP subprocess verification', () => {
     expect(body.unit).toBe('pt');
     expect(body.degraded).toBe(true);
   }, 20_000);
+
+  it('enforces --include-screenshot parsing and rejects false/malformed/conflicting/extra args before invoking mock helper', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ui-caliper-macos-mock-helper-'));
+    try {
+      const binDir = join(dir, 'bin');
+      const helperPath = join(binDir, 'ui-caliper-macos-capture');
+      const callsLogPath = join(dir, 'helper-calls.jsonl');
+      const pngSourcePath = join(dir, 'solid-2x.png');
+      const outDir = join(dir, 'out');
+      await writeFile(pngSourcePath, makeSolidPng(1440, 920));
+      await writeFile(callsLogPath, '');
+
+      const mockHelperScript = `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callsLogPath)}, JSON.stringify(args) + '\\n');
+const fixture = JSON.parse(fs.readFileSync(${JSON.stringify(fixturePath('retina-window-full.json'))}, 'utf8'));
+const geometryOnly = args.includes('--geometry-only');
+const shotIdx = args.indexOf('--screenshot-out');
+const shotOut = shotIdx >= 0 ? args[shotIdx + 1] : null;
+fixture.request.geometryOnly = geometryOnly;
+fixture.request.screenshotOutPath = shotOut;
+if (geometryOnly) {
+  fixture.screenshot = {
+    status: 'skipped_geometry_only',
+    filePath: null,
+    pixelSize: null,
+    scaleFactor: 2,
+    failureReason: null,
+  };
+} else if (shotOut) {
+  fs.copyFileSync(${JSON.stringify(pngSourcePath)}, shotOut);
+  fixture.screenshot = {
+    status: 'captured',
+    filePath: shotOut,
+    pixelSize: { width: 1440, height: 920 },
+    scaleFactor: 2,
+    failureReason: null,
+  };
+}
+process.stdout.write(JSON.stringify(fixture));
+`;
+      await mkdir(binDir, { recursive: true });
+      await writeFile(helperPath, mockHelperScript, 'utf8');
+      await chmod(helperPath, 0o755);
+
+      const envWithMock = {
+        PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      };
+
+      const readCalls = async (): Promise<string[][]> => {
+        const raw = await readFile(callsLogPath, 'utf8');
+        return raw
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as string[]);
+      };
+
+      // 1. Bare --include-screenshot opts in to screenshot capture
+      const bareTrue = await runCliSubprocess(
+        ['macos', '--pid', '8888', '--include-screenshot', '--out', outDir, '--json'],
+        envWithMock,
+      );
+      expect(bareTrue.exitCode).toBe(0);
+      const bareTrueJson = JSON.parse(bareTrue.stdout) as {
+        ok: boolean;
+        macos: { screenshot: { status: string; validated: boolean } };
+      };
+      expect(bareTrueJson.ok).toBe(true);
+      expect(bareTrueJson.macos.screenshot.status).toBe('captured');
+      expect(bareTrueJson.macos.screenshot.validated).toBe(true);
+
+      // 2. Explicit false forms (--include-screenshot false, =false, --no-include-screenshot) stay geometry-only
+      const falseSpace = await runCliSubprocess(
+        ['macos', '--pid', '8888', '--include-screenshot', 'false', '--out', outDir, '--json'],
+        envWithMock,
+      );
+      expect(falseSpace.exitCode).toBe(0);
+      expect(
+        (JSON.parse(falseSpace.stdout) as { macos: { screenshot: { status: string } } }).macos
+          .screenshot.status,
+      ).toBe('skipped_geometry_only');
+
+      const falseEq = await runCliSubprocess(
+        ['macos', '--pid', '8888', '--include-screenshot=false', '--out', outDir, '--json'],
+        envWithMock,
+      );
+      expect(falseEq.exitCode).toBe(0);
+      expect(
+        (JSON.parse(falseEq.stdout) as { macos: { screenshot: { status: string } } }).macos
+          .screenshot.status,
+      ).toBe('skipped_geometry_only');
+
+      const noFlag = await runCliSubprocess(
+        ['macos', '--pid', '8888', '--no-include-screenshot', '--out', outDir, '--json'],
+        envWithMock,
+      );
+      expect(noFlag.exitCode).toBe(0);
+      expect(
+        (JSON.parse(noFlag.stdout) as { macos: { screenshot: { status: string } } }).macos
+          .screenshot.status,
+      ).toBe('skipped_geometry_only');
+
+      // 3. Explicit true forms opt in to screenshot capture
+      const trueSpace = await runCliSubprocess(
+        ['macos', '--pid', '8888', '--include-screenshot', 'true', '--out', outDir, '--json'],
+        envWithMock,
+      );
+      expect(trueSpace.exitCode).toBe(0);
+      expect(
+        (JSON.parse(trueSpace.stdout) as { macos: { screenshot: { status: string } } }).macos
+          .screenshot.status,
+      ).toBe('captured');
+
+      const trueEq = await runCliSubprocess(
+        ['macos', '--pid', '8888', '--include-screenshot=true', '--out', outDir, '--json'],
+        envWithMock,
+      );
+      expect(trueEq.exitCode).toBe(0);
+      expect(
+        (JSON.parse(trueEq.stdout) as { macos: { screenshot: { status: string } } }).macos
+          .screenshot.status,
+      ).toBe('captured');
+
+      const callsAfterValid = await readCalls();
+      expect(callsAfterValid).toHaveLength(6);
+      // Bare --include-screenshot
+      expect(callsAfterValid[0]).toContain('--screenshot-out');
+      expect(callsAfterValid[0]).not.toContain('--geometry-only');
+      // --include-screenshot false / =false / --no-include-screenshot
+      for (const idx of [1, 2, 3]) {
+        expect(callsAfterValid[idx]).toContain('--geometry-only');
+        expect(callsAfterValid[idx]).not.toContain('--screenshot-out');
+      }
+      // --include-screenshot true / =true
+      for (const idx of [4, 5]) {
+        expect(callsAfterValid[idx]).toContain('--screenshot-out');
+        expect(callsAfterValid[idx]).not.toContain('--geometry-only');
+      }
+
+      // 4. Malformed values, conflicting repeated flags, and unexpected positionals must fail without invoking helper
+      const rejectedCases: ReadonlyArray<{ readonly args: readonly string[]; readonly pattern: RegExp }> = [
+        { args: ['macos', '--pid', '8888', '--include-screenshot', 'maybe'], pattern: /--include-screenshot must be true or false/ },
+        { args: ['macos', '--pid', '8888', '--include-screenshot=1'], pattern: /--include-screenshot must be true or false/ },
+        { args: ['macos', '--pid', '8888', '--include-screenshot='], pattern: /--include-screenshot must be true or false/ },
+        {
+          args: ['macos', '--pid', '8888', '--include-screenshot', '--include-screenshot', 'false'],
+          pattern: /Conflicting --include-screenshot/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--include-screenshot=false', '--include-screenshot'],
+          pattern: /Conflicting --include-screenshot/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--include-screenshot', '--no-include-screenshot'],
+          pattern: /Conflicting --include-screenshot/,
+        },
+        {
+          args: ['macos', '--pid', '8888', '--include-screenshot=true', '--include-screenshot=false'],
+          pattern: /Conflicting --include-screenshot/,
+        },
+        {
+          args: ['macos', '--pid', '8888', 'unexpected-extra'],
+          pattern: /unexpected positional/,
+        },
+      ];
+
+      for (const testCase of rejectedCases) {
+        const res = await runCliSubprocess(testCase.args, envWithMock);
+        expect(res.exitCode).toBe(1);
+        expect(res.stderr).toMatch(testCase.pattern);
+      }
+
+      // Helper call count must remain unchanged (0 new invocations for any invalid/conflicting case)
+      expect(await readCalls()).toHaveLength(6);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('reports EEXIST report write failure as non-zero in CLI text/JSON and isError (ok:false) in stdio MCP while preserving partial results', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ui-caliper-macos-eexist-subproc-'));
+    try {
+      const blockingFile = join(dir, 'existing-file.png');
+      const pngPath = join(dir, 'retina-2x.png');
+      await writeFile(blockingFile, 'regular file blocking mkdir');
+      await writeFile(pngPath, makeSolidPng(1440, 920));
+
+      const [cliText, cliJson] = await Promise.all([
+        runCliSubprocess([
+          'macos',
+          '--capture',
+          fixturePath('retina-window-full.json'),
+          '--out',
+          blockingFile,
+          '--lang',
+          'en',
+        ]),
+        runCliSubprocess([
+          'macos',
+          '--capture',
+          fixturePath('retina-window-full.json'),
+          '--screenshot',
+          pngPath,
+          '--out',
+          blockingFile,
+          '--lang',
+          'en',
+          '--json',
+        ]),
+      ]);
+
+      // CLI text mode: non-zero exit, partial summary on stdout, explicit EEXIST error on stderr
+      expect(cliText.exitCode).toBe(1);
+      expect(cliText.stdout).toContain('[caliper macos] status=ok');
+      expect(cliText.stderr).toContain('report write error');
+      expect(cliText.stderr).toContain('EEXIST');
+
+      // CLI JSON mode: non-zero exit, valid JSON with ok:false, totalErrors>=1, reportWriteErrors, and preserved views/macos
+      expect(cliJson.exitCode).toBe(1);
+      const cliJsonBody = JSON.parse(cliJson.stdout) as {
+        ok: boolean;
+        totalErrors: number;
+        reportJsonPath?: string;
+        reportHtmlPath?: string;
+        reportWriteErrors?: string[];
+        macos: { window: { windowId: number } };
+        views: Array<{ platform: string; unit: string }>;
+      };
+      expect(cliJsonBody.ok).toBe(false);
+      expect(cliJsonBody.totalErrors).toBeGreaterThanOrEqual(1);
+      expect(cliJsonBody.reportJsonPath).toBeUndefined();
+      expect(cliJsonBody.reportHtmlPath).toBeUndefined();
+      expect(cliJsonBody.reportWriteErrors?.some((e) => e.includes('EEXIST'))).toBe(true);
+      expect(cliJsonBody.macos.window.windowId).toBe(9001);
+      expect(cliJsonBody.views).toHaveLength(1);
+      expect(cliJsonBody.views[0].platform).toBe('macos');
+      expect(cliJsonBody.views[0].unit).toBe('pt');
+
+      // Real stdio MCP subprocess: isError: true, ok: false, reportWriteErrors + partial results preserved
+      const child = spawn(
+        process.execPath,
+        [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), 'mcp'],
+        { cwd: resolve('.'), stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+      let stdout = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+
+      const mcpReq = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 42,
+        method: 'tools/call',
+        params: {
+          name: 'layout_probe_macos_scan',
+          arguments: {
+            captureJsonPath: fixturePath('retina-window-full.json'),
+            screenshotPath: pngPath,
+            outDir: blockingFile,
+            lang: 'en',
+          },
+        },
+      });
+      child.stdin.end(`${mcpReq}\n`);
+
+      await new Promise<void>((resolvePromise, reject) => {
+        const timer = setTimeout(() => {
+          child.kill();
+          reject(new Error('MCP stdio EEXIST child process timed out'));
+        }, 20_000);
+        child.once('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        child.once('close', () => {
+          clearTimeout(timer);
+          resolvePromise();
+        });
+      });
+
+      const mcpResponses = stdout
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { id: number; result?: Record<string, unknown> });
+
+      expect(mcpResponses).toHaveLength(1);
+      const mcpResult = mcpResponses[0].result as {
+        isError: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(mcpResult.isError).toBe(true);
+      const mcpBody = JSON.parse(mcpResult.content[0].text) as {
+        ok: boolean;
+        error?: { code: string; message: string };
+        reportWriteErrors?: string[];
+        reportJsonPath?: string;
+        reportHtmlPath?: string;
+        macos: { window: { windowId: number } };
+        views: Array<{ platform: string; unit: string }>;
+      };
+      expect(mcpBody.ok).toBe(false);
+      expect(mcpBody.error?.code).toBe('report_write_failed');
+      expect(mcpBody.error?.message).toContain('EEXIST');
+      expect(mcpBody.reportWriteErrors?.some((e) => e.includes('EEXIST'))).toBe(true);
+      expect(mcpBody.reportJsonPath).toBeUndefined();
+      expect(mcpBody.reportHtmlPath).toBeUndefined();
+      expect(mcpBody.macos.window.windowId).toBe(9001);
+      expect(mcpBody.views).toHaveLength(1);
+      expect(mcpBody.views[0].platform).toBe('macos');
+      expect(mcpBody.views[0].unit).toBe('pt');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 25_000);
 });

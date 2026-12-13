@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { CropPlanOptions } from '../../core/crops.js';
 import type { PillOpticalOptions } from '../../core/pill-optical.js';
@@ -295,6 +296,20 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const resolvedLang = options.lang ?? options.analyzerOptions?.lang;
 
+  let artifactOutDir = outDir;
+  if (outDir) {
+    try {
+      const existing = await stat(outDir);
+      if (!existing.isDirectory()) {
+        artifactOutDir = undefined;
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOTDIR') {
+        artifactOutDir = undefined;
+      }
+    }
+  }
+
   const pageResult = await analyzeCaptureSnapshot(snapshot, {
     analyzerOptions: options.analyzerOptions,
     spacingOptions: options.spacingOptions
@@ -307,7 +322,7 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
     lang: resolvedLang,
     checkPillOptical: options.checkPillOptical ?? true,
     pillOpticalOptions: options.pillOpticalOptions,
-    outDir,
+    outDir: artifactOutDir,
     captureScreenshots: options.captureScreenshots ?? 'on-finding',
     captureCrops: options.captureCrops ?? true,
     cropOptions: options.cropOptions,

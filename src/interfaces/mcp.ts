@@ -797,14 +797,25 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
             cropOptions: { maxCropsPerPage: parsed.common.maxCropsPerPage },
           });
 
+          const reportWriteErrors = outcome.reportWriteErrors ?? [];
+          const hasReportWriteErrors = reportWriteErrors.length > 0;
           const compact = {
-            ok: true,
+            ok: !hasReportWriteErrors,
             platform: 'macos',
             unit: 'pt',
             degraded: outcome.degraded,
             macos: summarizeMacOSEvidence(outcome),
             reportJsonPath: outcome.reportJsonPath,
             reportHtmlPath: outcome.reportHtmlPath,
+            ...(hasReportWriteErrors
+              ? {
+                  reportWriteErrors,
+                  error: {
+                    code: 'report_write_failed',
+                    message: reportWriteErrors.join('; '),
+                  },
+                }
+              : {}),
             views: outcome.results.map((r) => ({
               url: r.url,
               platform: r.platform,
@@ -833,7 +844,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
             id,
             result: {
               content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }],
-              isError: false,
+              isError: hasReportWriteErrors,
             },
           };
         } catch (err) {

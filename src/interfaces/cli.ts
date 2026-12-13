@@ -98,7 +98,7 @@ macOS Subcommand Options:
   --bundle-id <id>       在线模式：显式目标应用 Bundle ID（单窗）
   --window-id <n>        在线模式：显式目标 CGWindowID（单窗）
   --window-title <str>   在线模式：可选窗口标题过滤，用于消除同应用多窗歧义
-  --include-screenshot   在线模式：显式开启 ScreenCaptureKit 窗口截图（默认纯几何，不请求录屏）
+  --include-screenshot   在线模式：显式开启 ScreenCaptureKit 窗口截图（支持 --include-screenshot[=true|false] / --no-include-screenshot，默认纯几何）
   --geometry-mode <m>    窗口局部坐标模式：clipped | unclipped（默认: clipped）
   --max-depth <n>        在线模式：AX 树最大遍历深度 1..64
   --max-nodes <n>        在线模式：AX 树最大节点数 1..10000
@@ -112,7 +112,7 @@ function printScanSummary(
   asJson: boolean,
   lang: ReportLang = 'zh',
   macosOutcome?: MacOSScanOutcome,
-): { totalFindings: number; totalErrors: number } {
+): { totalFindings: number; totalErrors: number; hasReportWriteErrors: boolean } {
   let totalFindings = 0;
   let totalErrors = 0;
 
@@ -121,14 +121,20 @@ function printScanSummary(
     else totalFindings += res.analysis.metrics.findingCount;
   }
 
+  const reportWriteErrors = macosOutcome?.reportWriteErrors ?? [];
+  const hasReportWriteErrors = reportWriteErrors.length > 0;
+  totalErrors += reportWriteErrors.length;
+
   if (asJson) {
     console.log(
       JSON.stringify(
         {
+          ...(macosOutcome ? { ok: !hasReportWriteErrors } : {}),
           totalFindings,
           totalErrors,
           reportJsonPath,
           reportHtmlPath,
+          ...(hasReportWriteErrors ? { reportWriteErrors } : {}),
           ...(macosOutcome ? { macos: summarizeMacOSEvidence(macosOutcome) } : {}),
           views: results.map((r) => ({
             url: r.url,
@@ -151,7 +157,7 @@ function printScanSummary(
         2,
       ),
     );
-    return { totalFindings, totalErrors };
+    return { totalFindings, totalErrors, hasReportWriteErrors };
   }
 
   for (const res of results) {
@@ -188,7 +194,10 @@ function printScanSummary(
 
   if (reportJsonPath) console.log(`[caliper] JSON report: ${reportJsonPath}`);
   if (reportHtmlPath) console.log(`[caliper] HTML report: ${reportHtmlPath}`);
-  return { totalFindings, totalErrors };
+  for (const writeErr of reportWriteErrors) {
+    console.error(`[caliper macos] report write error: ${writeErr}`);
+  }
+  return { totalFindings, totalErrors, hasReportWriteErrors };
 }
 
 async function main() {
@@ -308,6 +317,22 @@ async function main() {
   let explicitTimeout = false;
   let explicitMobileFlagsUsed = false;
 
+  const setMacosIncludeScreenshot = (nextValue: boolean): void => {
+    if (macosIncludeScreenshot !== undefined && macosIncludeScreenshot !== nextValue) {
+      throw new RangeError(
+        'Conflicting --include-screenshot flags: cannot specify both true and false',
+      );
+    }
+    macosIncludeScreenshot = nextValue;
+  };
+
+  const parseIncludeScreenshotValue = (raw: string): boolean => {
+    const lowered = raw.toLowerCase();
+    if (lowered === 'true') return true;
+    if (lowered === 'false') return false;
+    throw new RangeError(`--include-screenshot must be true or false (got "${raw}")`);
+  };
+
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === '--viewports' && rest[i + 1]) {
@@ -374,7 +399,18 @@ async function main() {
     } else if (arg === '--window-title' && rest[i + 1]) {
       macosWindowTitle = rest[++i];
     } else if (arg === '--include-screenshot') {
-      macosIncludeScreenshot = true;
+      const next = rest[i + 1];
+      if (next !== undefined && !next.startsWith('-')) {
+        setMacosIncludeScreenshot(parseIncludeScreenshotValue(rest[++i]));
+      } else {
+        setMacosIncludeScreenshot(true);
+      }
+    } else if (arg.startsWith('--include-screenshot=')) {
+      setMacosIncludeScreenshot(
+        parseIncludeScreenshotValue(arg.slice('--include-screenshot='.length)),
+      );
+    } else if (arg === '--no-include-screenshot') {
+      setMacosIncludeScreenshot(false);
     } else if (arg === '--geometry-mode' && rest[i + 1]) {
       const val = rest[++i].toLowerCase();
       if (val === 'clipped' || val === 'unclipped') {
@@ -488,6 +524,11 @@ async function main() {
   let macosOutcome: MacOSScanOutcome | undefined;
 
   if (subcommand === 'macos') {
+    if (positionals.length > 0) {
+      throw new RangeError(
+        `caliper macos does not accept unexpected positional arguments: ${positionals.join(' ')}`,
+      );
+    }
     if (explicitMobileFlagsUsed) {
       throw new RangeError(
         'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper macos',
@@ -632,7 +673,7 @@ async function main() {
     });
   }
 
-  const { totalFindings, totalErrors } = printScanSummary(
+  const { totalFindings, totalErrors, hasReportWriteErrors } = printScanSummary(
     scanOutcome.results,
     scanOutcome.reportJsonPath,
     scanOutcome.reportHtmlPath,
@@ -645,7 +686,7 @@ async function main() {
     openFileInBrowser(scanOutcome.reportHtmlPath);
   }
 
-  if (failOnFinding && (totalFindings > 0 || totalErrors > 0)) {
+  if (hasReportWriteErrors || (failOnFinding && (totalFindings > 0 || totalErrors > 0))) {
     process.exitCode = 1;
   }
 }
