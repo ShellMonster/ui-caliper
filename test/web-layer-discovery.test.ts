@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { scanUrls, VIEWPORT_PRESETS, type ScanTargetOptions } from '../src/adapters/web/browser.js';
 
@@ -72,6 +76,125 @@ describe('web layer recovery', () => {
     });
     expect(results.at(-1)?.error).toContain('Layer recovery failed');
     expect(events).toEqual(['open', 'open']);
+  });
+
+  it.each(['503', 'abort', 'replaced'])('stops on an unsuccessful or mismatched reload (%s)', async failure => {
+    const url = 'http://recovery.invalid/index.html';
+    const events: string[] = [];
+    let loads = 0;
+    let hooks = 0;
+    const { results } = await scanUrls({
+      urls: ['data:text/html,<p>offline</p>', url],
+      viewports: [VIEWPORT_PRESETS['14inch']],
+      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0,
+      beforeScan: async (page, current) => {
+        if (current === url) { hooks++; return; }
+        await page.context().setOffline(true);
+        page.on('console', msg => { if (msg.type() === 'log') events.push(msg.text()); });
+        await page.route('**/*', route => {
+          if (route.request().url() !== url) return route.abort();
+          if (++loads === 1) return route.fulfill({ contentType: 'text/html', body: stubborn });
+          if (failure === 'abort') return route.abort('failed');
+          return route.fulfill({
+            status: failure === '503' ? 503 : 200, contentType: 'text/html',
+            body: '<button aria-haspopup="menu" onclick="console.log(1)">Help</button>',
+          });
+        });
+      },
+    });
+    expect(loads).toBe(2);
+    expect(hooks).toBe(failure === 'replaced' ? 2 : 1);
+    expect(events).toEqual(['open', 'open']);
+    expect(results.at(-1)?.error).toContain('Layer recovery failed');
+    const reason = failure === '503' ? 'HTTP 503' : failure === 'abort' ? 'net::ERR_FAILED' : 'controls';
+    expect(results.at(-1)?.error).toContain(reason);
+  });
+
+  const tabs = (first = 'Summary', second = 'Details') => `
+    <section role="tablist"><button role="tab" aria-selected="true">${first}</button>
+      <button role="tab" aria-selected="false">${second}</button></section>`;
+
+  it.each([
+    ['anonymous tab', tabs(), () => {
+      document.querySelectorAll('[role=tab]').forEach((el, i) => el.setAttribute('aria-selected', String(i === 1)));
+    }],
+    ['tab text at the same position', tabs(), () => {
+      document.querySelector('[role=tab]')!.textContent = 'Details';
+    }],
+    ['same name at another position', tabs('Summary', 'Summary'), () => {
+      document.querySelectorAll('[role=tab]').forEach((el, i) => el.setAttribute('aria-selected', String(i === 1)));
+    }],
+    ['same name in another group', tabs() + tabs().replace('true', 'false'), () => {
+      document.querySelectorAll('[role=tab]').forEach((el, i) => el.setAttribute('aria-selected', String(i === 2)));
+    }],
+    ['expanded control', tabs(), () => {
+      document.querySelector('#open')!.setAttribute('aria-expanded', 'true');
+    }],
+  ] as const)('stops when the reload changes the %s', async (_, html, change) => {
+    const events: string[] = [];
+    let loads = 0;
+    const { results } = await scanUrls({
+      urls: ['data:text/html;charset=utf-8,' + encodeURIComponent(stubborn + html)],
+      viewports: [VIEWPORT_PRESETS['14inch']], maxLayersPerPage: 2,
+      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0,
+      beforeScan: async page => {
+        if (++loads === 1) page.on('console', message => events.push(message.text()));
+        else await page.evaluate(change);
+      },
+    });
+    expect(loads).toBe(2);
+    expect(results.at(-1)?.error).toContain('Layer recovery failed');
+    expect(events).toEqual(['open', 'open']);
+  });
+
+  it('continues after a file reload restores the same anonymous selection', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'caliper-recovery-'));
+    const events: string[] = [];
+    let loads = 0;
+    try {
+      const file = join(dir, 'index.html');
+      await writeFile(file, stubborn + tabs());
+      const results = await scan('', {
+        urls: [pathToFileURL(file).href], maxLayersPerPage: 2,
+        beforeScan: async page => {
+          if (++loads === 1) page.on('console', message => events.push(message.text()));
+        },
+      });
+      expect(loads).toBe(2);
+      expect(events).toEqual(['open', 'open', 'restored=true', 'restored=true']);
+      expect(results.map(r => r.layer?.label)).toEqual(['主页面', 'Options', 'Sort']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('restores the original group after a re-render drops probe attributes', async () => {
+    const events: string[] = [];
+    let loads = 0;
+    await scan(`
+      <section role="tablist"><button role="tab" aria-selected="true"
+        onclick="console.log('wrong group')">Summary</button></section>
+      ${tabs()}
+      <div role="tabpanel" hidden style="width:200px;height:100px">Details</div>
+      <button aria-haspopup="menu" onclick="console.log('sort')">Sort</button>
+      <script>
+        const group = document.querySelectorAll('section')[1];
+        const original = group.innerHTML;
+        group.onclick = e => {
+          const details = e.target.textContent === 'Details';
+          console.log(e.target.textContent);
+          group.innerHTML = original;
+          group.firstElementChild.setAttribute('aria-selected', String(!details));
+          group.lastElementChild.setAttribute('aria-selected', String(details));
+          document.querySelector('[role=tabpanel]').hidden = !details;
+        };
+      </script>`, {
+      beforeScan: async page => {
+        if (++loads === 1) page.on('console', msg => events.push(msg.text()));
+      },
+    });
+    expect(loads).toBe(1);
+    expect(events).toEqual(['Details', 'Summary', 'sort']);
   });
 });
 

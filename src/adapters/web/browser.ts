@@ -993,13 +993,6 @@ function createEmptyAnalysis(viewport: ViewportPreset): RailGridAnalysis {
   };
 }
 
-interface OrigTabDescriptor {
-  readonly uid: string;
-  readonly stableSelector?: string;
-  readonly text: string;
-  readonly tabIndex: number;
-}
-
 interface DiscoveredInitialOverlay {
   readonly selector: string;
   readonly surfaceRect: BoxRect;
@@ -1016,7 +1009,6 @@ interface DiscoveredLayerTrigger {
   readonly label: string;
   readonly kind: LayerKind;
   readonly triggerRect: BoxRect;
-  readonly origTab?: OrigTabDescriptor;
 }
 
 interface LocatedLayerSurface {
@@ -1548,29 +1540,6 @@ function discoverSafeLayerTriggersInBrowser(args: {
     const uid = `${args.uidPrefix}-${out.length}`;
     el.setAttribute('data-lrp-trigger-uid', uid);
 
-    let origTab: OrigTabDescriptor | undefined;
-    if (role === 'tab') {
-      const tablist = el.closest('[role="tablist"]') ?? el.parentElement;
-      const allTabs = tablist ? Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]')) : [];
-      const activeTab = allTabs.find((t) => t.getAttribute('aria-selected') === 'true' && t !== el);
-      if (activeTab) {
-        const origUid = `tab-${uid}`;
-        activeTab.setAttribute('data-lrp-orig-tab-uid', origUid);
-        const activeTestId = activeTab.getAttribute('data-testid');
-        const stableSelector = activeTestId
-          ? `[data-testid="${activeTestId}"]`
-          : activeTab.id
-            ? `#${activeTab.id}`
-            : undefined;
-        origTab = {
-          uid: origUid,
-          stableSelector,
-          text: (activeTab.textContent ?? '').replace(/\s+/g, ' ').trim(),
-          tabIndex: allTabs.indexOf(activeTab),
-        };
-      }
-    }
-
     // W1.1 / H1: Climb from borderless inner trigger (e.g. `<input role="combobox">`) to its visual shell,
     // aligned with `dom-extractor.ts`: requires 1 <= visibleInputs <= 4, borderless inputs, same visual row,
     // no block content or wide action buttons, and no 520px cap on single-input form selects.
@@ -1765,7 +1734,6 @@ function discoverSafeLayerTriggersInBrowser(args: {
       label,
       kind,
       triggerRect: toBox(resolveVisualTriggerRect(el)),
-      origTab,
     });
   }
 
@@ -2564,33 +2532,92 @@ function locateOpenedLayerSurfaceInBrowser(args: {
   };
 }
 
-function readLayerStateInBrowser({ explicit }: { readonly explicit: readonly string[] }): string {
-  const surfaces = new Set(document.querySelectorAll(
+// Compare site-owned identities only. A probe marker can be lost on re-render or
+// copied onto a different tab. Never compare a truncated prefix as a full state.
+function readLayerStateInBrowser(args: {
+  readonly explicit: readonly string[];
+  readonly tabTrigger?: string;
+  readonly restoreTab?: string;
+}) {
+  const limit = 512;
+  const bounded = (value: string | null) => {
+    if (value && value.length > 1024) throw new Error('Layer state identity too long');
+    return value;
+  };
+  const describe = (el: Element) => [
+    el.tagName, el.id, el.getAttribute('role'), el.getAttribute('aria-label'),
+    el.getAttribute('aria-labelledby'), el.getAttribute('aria-controls'), el.getAttribute('data-testid'),
+  ].map(bounded);
+  const candidates = document.querySelectorAll(
     '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], ' +
     'dialog[open], :popover-open, [data-drawer-stack-layer="true"], ' +
     '[data-radix-popper-content-wrapper], .ant-select-dropdown, .el-select-dropdown, .MuiPopover-paper',
-  ));
-  for (const selector of explicit) {
+  );
+  const tabs = document.querySelectorAll('[role="tab"]');
+  const controls = document.querySelectorAll(
+    '[aria-expanded="true"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"], [aria-controls]',
+  );
+  if (tabs.length + controls.length + candidates.length > limit) throw new Error('Layer state limit exceeded');
+  const surfaces = new Set(candidates);
+  for (const selector of args.explicit) {
+    let matches: NodeListOf<Element>;
     try {
-      document.querySelectorAll(selector).forEach(el => surfaces.add(el));
+      matches = document.querySelectorAll(selector);
     } catch {
-      // Ignore invalid optional selectors just as surface discovery does.
+      continue; // Ignore invalid optional selectors just as surface discovery does.
+    }
+    if (matches.length > limit) throw new Error('Layer state limit exceeded');
+    matches.forEach(el => surfaces.add(el));
+    if (tabs.length + controls.length + surfaces.size > limit) throw new Error('Layer state limit exceeded');
+  }
+
+  const groupOf = (tab: Element) => tab.closest('[role="tablist"]') ?? tab.parentElement!;
+  const trigger = args.tabTrigger ? document.querySelector(args.tabTrigger) : null;
+  const targetGroup = trigger && groupOf(trigger);
+  const groups = new Map<Element, { index: number; count: number }>();
+  const selected: string[] = [];
+  let originalTab: string | undefined;
+  let restoreSelector: string | undefined;
+  for (const tab of tabs) {
+    const group = groupOf(tab);
+    let position = groups.get(group);
+    if (!position) {
+      position = { index: groups.size, count: 0 };
+      groups.set(group, position);
+    }
+    const index = position.count++;
+    const active = tab.getAttribute('aria-selected') === 'true';
+    if (!active && !args.restoreTab) continue;
+    const text = bounded(tab.textContent)?.replace(/\s+/g, ' ').trim();
+    const identity = JSON.stringify([position.index, describe(group), index, describe(tab), text]);
+    if (active) {
+      selected.push(identity);
+      if (group === targetGroup && tab !== trigger) {
+        if (originalTab) throw new Error('Ambiguous active tab in target group');
+        originalTab = identity;
+      }
+    } else if (identity === args.restoreTab) {
+      tab.setAttribute('data-lrp-restore-tab', '1');
+      restoreSelector = '[data-lrp-restore-tab="1"]';
     }
   }
-  const describe = (el: Element) => [
-    el.tagName, el.id, el.getAttribute('role'), el.getAttribute('aria-label'), el.getAttribute('aria-controls'),
-  ];
-  return JSON.stringify({
-    url: location.href,
-    expanded: Array.from(document.querySelectorAll('[aria-expanded="true"]'), describe),
-    selected: Array.from(document.querySelectorAll('[role="tab"][aria-selected="true"]'), describe),
-    visible: Array.from(surfaces).filter(el => {
-      if (el.closest('[hidden], [aria-hidden="true"]')) return false;
-      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-      const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
-    }).map(describe),
+  const visible = Array.from(surfaces).filter(el => {
+    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
   });
+  return {
+    url: location.href,
+    selection: JSON.stringify(selected),
+    controls: JSON.stringify(Array.from(controls, el => [
+      describe(el), el.getAttribute('aria-expanded') === 'true',
+      bounded(el.textContent)?.replace(/\s+/g, ' ').trim(),
+    ])),
+    surfaces: JSON.stringify(visible.map(describe)),
+    originalTab,
+    restoreSelector,
+  };
 }
 
 /**
@@ -2619,38 +2646,6 @@ function isSurfaceVisibleInBrowser(args: { readonly surfaceSelector: string }): 
 }
 
 /**
- * Self-contained browser helper: locates & verifies the original active tab for reliable restoration
- * even if React/Vue re-renders dropped temporary DOM attributes.
- */
-function resolveOrigTabInBrowser(args: {
-  readonly origTab: OrigTabDescriptor;
-}): { readonly found: boolean; readonly selected: boolean; readonly selector?: string } {
-  const { uid, stableSelector, text, tabIndex } = args.origTab;
-  let el: HTMLElement | null = document.querySelector<HTMLElement>(`[data-lrp-orig-tab-uid="${uid}"]`);
-  if (!el && stableSelector) {
-    try {
-      el = document.querySelector<HTMLElement>(stableSelector);
-    } catch {
-      el = null;
-    }
-  }
-  if (!el) {
-    const tabs = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]'));
-    if (text) {
-      el =
-        tabs.find((t) => (t.textContent ?? '').replace(/\s+/g, ' ').trim() === text) ?? null;
-    }
-    if (!el && tabIndex >= 0 && tabIndex < tabs.length) {
-      el = tabs[tabIndex];
-    }
-  }
-  if (!el) return { found: false, selected: false };
-  const selected = el.getAttribute('aria-selected') === 'true';
-  el.setAttribute('data-lrp-restore-tab', '1');
-  return { found: true, selected, selector: '[data-lrp-restore-tab="1"]' };
-}
-
-/**
  * Self-contained browser helper: clears depth-scoped or all temporary layer-exploration DOM attributes.
  */
 function cleanupLayerProbeAttributesInBrowser(args: {
@@ -2669,7 +2664,6 @@ function cleanupLayerProbeAttributesInBrowser(args: {
   if (args.clearAll) {
     const attrs = [
       'data-lrp-trigger-uid',
-      'data-lrp-orig-tab-uid',
       'data-lrp-visited',
       'data-lrp-initial-overlay-idx',
       'data-lrp-overlay-shell',
@@ -2767,7 +2761,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       for (let idx = 0; idx < options.urls.length; idx++) {
         const url = options.urls[idx];
         const loadBaselinePage = async () => {
-          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+          const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+          if (multiLayerEnabled && /^https?:/i.test(url.trim()) && !response?.ok()) {
+            throw new Error(response ? `HTTP ${response.status()} loading page` : 'Missing HTTP response');
+          }
           await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
           if (options.beforeScan) {
             await options.beforeScan(page, url);
@@ -2905,19 +2902,23 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             const visitedTriggerKeys = new Set<string>();
             // A reload loses all probe attributes. Verify page state using the site's own
             // controls and surfaces, then rebuild the initial layer markers before resuming.
-            const readBaseline = () => page.evaluate(readLayerStateInBrowser, {
-              explicit: layerInteractions.flatMap(step => step.surfaceSelector ? [step.surfaceSelector] : []),
-            });
-            const baseline = await readBaseline();
+            const explicit = layerInteractions.flatMap(step => step.surfaceSelector ? [step.surfaceSelector] : []);
+            const readState = (tabTrigger?: string, restoreTab?: string) =>
+              page.evaluate(readLayerStateInBrowser, { explicit, tabTrigger, restoreTab });
+            type LayerState = Awaited<ReturnType<typeof readState>>;
+            const mismatch = (a: LayerState, b: LayerState) => {
+              if (a.url !== b.url) return 'page URL changed';
+              if (a.selection !== b.selection) return 'selected tabs changed';
+              if (a.controls !== b.controls) return 'controls or expanded state changed';
+              if (a.surfaces !== b.surfaces) return 'visible surfaces changed';
+            };
+            const baseline = await readState();
             let baselineVerified = true;
             const reloadAndVerify = async () => {
-              baselineVerified = false;
               await loadBaselinePage();
-              if ((await readBaseline()) !== baseline) {
-                throw new Error('Layer recovery failed: page did not return to its initial state');
-              }
+              const reason = mismatch(await readState(), baseline);
+              if (reason) throw new Error(reason + ' after reload');
               await page.evaluate(discoverInitialVisibleOverlaysInBrowser, { maxOverlays: maxLayersPerPage });
-              baselineVerified = true;
             };
 
             const analyzeAndRecordLayer = async (
@@ -3024,7 +3025,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               readonly explicitSurfaceSelector?: string;
               readonly expectedKind: LayerKind;
               readonly closeKey: string;
-              readonly origTab?: OrigTabDescriptor;
               readonly initialTriggerRect?: BoxRect;
             };
 
@@ -3032,68 +3032,40 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               task: ResolvedLayerTask,
               surfaceSelector: string | undefined,
               depth: number,
+              before: LayerState,
             ): Promise<boolean> => {
-              let recoveredBaseline = false;
-
-              if (task.origTab) {
-                let restored = false;
-                const resolved = await page
-                  .evaluate(resolveOrigTabInBrowser, { origTab: task.origTab })
-                  .catch(() => ({ found: false, selected: false, selector: undefined }));
-                if (resolved.found && resolved.selected) {
-                  restored = true;
-                } else if (resolved.found && resolved.selector) {
-                  await page
-                    .locator(resolved.selector)
-                    .first()
-                    .click({ timeout: 1500 })
-                    .catch(() => {});
-                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
-                  const afterCheck = await page
-                    .evaluate(resolveOrigTabInBrowser, { origTab: task.origTab })
-                    .catch(() => ({ found: false, selected: false }));
-                  restored = afterCheck.selected;
-                }
-                if (!restored) {
-                  await reloadAndVerify();
-                  recoveredBaseline = true;
-                }
-              } else {
-                const checkStillOpen = async (): Promise<boolean | undefined> => {
-                  if (!surfaceSelector) return false;
-                  return await page
-                    .evaluate(isSurfaceVisibleInBrowser, { surfaceSelector })
-                    .catch(() => undefined);
-                };
-
-                // 1) Primary close via closeKey (default Escape)
-                await page.keyboard.press(task.closeKey).catch(() => {});
-                await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
-
-                // 2) Fallback: click trigger again to toggle off
-                if (await checkStillOpen()) {
-                  await page
-                    .locator(task.clickSelector)
-                    .first()
-                    .click({ timeout: 1500 })
-                    .catch(() => {});
-                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
+              // A failed restore must escape every enclosing layer's catch/finally.
+              baselineVerified = false;
+              try {
+                if (before.originalTab) {
+                  const current = await readState(undefined, before.originalTab);
+                  if (current.url === before.url && current.restoreSelector) {
+                    await page.locator(current.restoreSelector).click({ timeout: 1500 }).catch(() => {});
+                    await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                  }
+                } else if (page.url() === before.url) {
+                  await page.keyboard.press(task.closeKey).catch(() => {});
+                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                  if (surfaceSelector && await page.evaluate(isSurfaceVisibleInBrowser, { surfaceSelector })) {
+                    const current = await readState();
+                    if (current.url === before.url && current.selection === before.selection) {
+                      await page.locator(task.clickSelector).first().click({ timeout: 1500 }).catch(() => {});
+                      await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                    }
+                  }
                 }
 
-                // Even an empty hit test cannot rule out delegated handlers or a layout
-                // change before pointerdown. Never send a coordinate click to dismiss.
-                if ((await checkStillOpen()) !== false) {
-                  await reloadAndVerify();
-                  recoveredBaseline = true;
-                }
+                // Never dismiss by coordinates. A vanished surface alone does not
+                // prove the original tab and expanded controls were restored.
+                const stillOpen = surfaceSelector && await page.evaluate(isSurfaceVisibleInBrowser, { surfaceSelector });
+                const reload = Boolean(stillOpen || mismatch(await readState(), before));
+                if (reload) await reloadAndVerify();
+                else await page.evaluate(cleanupLayerProbeAttributesInBrowser, { depth });
+                baselineVerified = true;
+                return reload;
+              } catch (err) {
+                throw new Error(`Layer recovery failed: ${err instanceof Error ? err.message : String(err)}`);
               }
-
-              if (!recoveredBaseline) {
-                await page
-                  .evaluate(cleanupLayerProbeAttributesInBrowser, { depth })
-                  .catch(() => {});
-              }
-              return recoveredBaseline;
             };
 
             const executeLayerTask = async (
@@ -3103,6 +3075,11 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               if (exploredLayers >= maxLayersPerPage) return false;
               if (task.visitKey) visitedTriggerKeys.add(task.visitKey);
 
+              baselineVerified = false;
+              const before = await readState(
+                task.visitKey && task.expectedKind === 'tab-panel' ? task.clickSelector : undefined,
+              );
+              baselineVerified = true;
               let openedSurfaceSelector: string | undefined;
               let recoveredBaseline = false;
 
@@ -3172,6 +3149,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                     task,
                     openedSurfaceSelector,
                     depth,
+                    before,
                   );
                 }
               }
@@ -3208,7 +3186,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                       visitKey: trig.visitKey,
                       expectedKind: trig.kind,
                       closeKey: 'Escape',
-                      origTab: trig.origTab,
                       initialTriggerRect: trig.triggerRect,
                     },
                     depth,
