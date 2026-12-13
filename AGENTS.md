@@ -5,11 +5,11 @@
 ## 1. 项目定位与强制工程红线
 
 - **跨端运行态几何 + 像素光学 + 多图层测量，框架无关**：
-  - 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 Android + 原生 iOS**，通过真实屏幕逻辑坐标（Web `px` / iOS `pt` / Android `dp`）与高清截图局部像素墨迹，统一检测 41 条布局、区块间距、光学对比度、碰撞溢出、排版媒体、移动端规范与多图层规则，并支持 `--lang zh|en` 双语诊断与报告。
+  - 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 Android + 原生 iOS**（已发布 `v0.5.0`）以及**源码候选原生 macOS 14+ 窗口**，通过真实屏幕逻辑坐标（Web `px` / iOS `pt` / Android `dp` / macOS `pt`）与高清截图局部像素墨迹，统一检测 42 条布局、区块间距、光学对比度、碰撞溢出、排版媒体、移动端规范与多图层规则（`macos` 禁用 Web 专属与移动端专属规则），并支持 `--lang zh|en` 双语诊断与报告。
   - **严禁耦合业务项目假设**：`src/adapters/web/dom-extractor.ts` 中禁止写死业务项目的 Tailwind 类名或私有 `data-*` 属性作为唯一识别路径；任何卡片、标题栏、分段控件、胶囊、下拉项与表单控件识别都必须具备跨框架通用启发式（AntD / MUI / Element / Radix / shadcn / 原生 HTML / ARIA role），并支持通过 options 扩展自定义选择器。
 - **架构单向依赖铁律（`core / runtime / adapters / report / interfaces`）**：
   - **`src/core/` 必须保持 100% 平台无关与零反向依赖**：`src/core/` 下所有文件**只允许导入 `node:*` 与 `./*`**，严禁任何 `../adapters`、`../report`、`../interfaces` 导入！
-  - Web / Android / iOS 适配器统一将采集结果归一为 `CaptureSnapshot`，共享 `src/core/` 分析与离线红线渲染；`src/runtime/node-pipeline.ts` 负责 Node 快照编排与图像落盘，内核禁止反向导入运行时；报告生成与落盘归属 `src/report/`；CLI / MCP 归属 `src/interfaces/`。
+  - Web / Android / iOS（及源码候选 macOS）适配器统一将采集结果归一为 `CaptureSnapshot`，共享 `src/core/` 分析与离线红线渲染；`src/runtime/node-pipeline.ts` 负责 Node 快照编排与图像落盘，内核禁止反向导入运行时；报告生成、覆盖率摘要与落盘归属 `src/report/`；CLI / MCP 归属 `src/interfaces/`。
 - **零兼容包袱**：修改类型定义、CLI 参数、目录结构、报告结构或数学接口时一步到位，禁止保留废弃旧别名或双轨转发壳。
 - **Playwright 浏览器函数严格自包含**：
   - 任何传入 `page.evaluate(fn, arg)` 的浏览器执行函数（如 `extractVisualAtomsInBrowser`、`renderRailCanvasOverlayInBrowser`、`clearRailCanvasOverlayInBrowser`、`isolateWatermarkOverlaysInBrowser`、`restoreWatermarkOverlaysInBrowser` 以及 `browser.ts` 中所有辅助探针函数）**严禁引用函数外部的模块导入变量或闭包 helper**，且只接收单个可序列化参数对象，避免序列化后在浏览器报 `ReferenceError`。
@@ -34,6 +34,10 @@
   - Web 多图层模式下 `base` 层与所有父浮层必须启用 `excludeOverlays: true`（剪枝 `el !== rootScope` 的子孙可见 `dialog`/`alertdialog`/`drawer`/`listbox`/`menu`），确保内外层严格 disjoint、无跨层重叠误报；`includeOverlayOptions` 下记录 `option`/`menuitem` 后跳过其后代内嵌交互控件防重复提取。
   - Web 自动触发器发现仅允许明确只读语义（`combobox`、`listbox`、`menu`、未选中 `tab`、指向菜单/列表框的 `aria-controls`），**禁止自动点击泛化 `[aria-haspopup="true"]` 与危险动作词按钮**；每层结束后必须验证恢复状态，浮层按 `Escape 或指定关闭键 → 原触发器切换 → 基线重载` 分级恢复，Tab 优先恢复原选项，禁止按坐标点击空白处。
   - Android / iOS 原生浮层拆分必须递归收集嵌套浮层并过滤同框结构壳（`PopupDecorView > DropDownListView` / 同尺寸嵌套 `XCUIElementTypePopover`），确保每层 `atoms` 严格隔离；`popover-anchor-misalign` 与 `popover-anchor-gap` 仅作用于贴靠型浮层（`dropdown`/`menu`/`popover`），`popover-viewport-overflow` 作用于全部浮层。
+- **覆盖率摘要、原生边界/安全区证据与超限降级（源码候选，`src/core/capture-evidence.ts`, `src/adapters/native-bounds-evidence.ts`, `src/report/coverage-summary.ts`）**：
+  - CLI（`--json` 与文本）、MCP 与 SDK 通过 `summarizeViewCoverage` / `summarizeReportCoverage` 共享覆盖率单源真相（`completeCoverageClaimed: false`），严格区分 `measured`、`not-run`（`no-screenshot` / `optical-disabled` / `occlusion-limit-exceeded`）与 `unknown`（缺失或历史视图绝不伪造 `0`）；未显式指定单位时按平台归一为 `web: px` / `ios: pt` / `android: dp` / `macos: pt`。
+  - 原生安全区来源优先级为 `explicit-config` > `window-insets`（`NativeCaptureMeasurements`）> `accessibility-tree`（仅采信贴边系统栏，严禁将 IME/键盘、应用导航栏、刘海、灵动岛或 iOS Home Indicator 猜为安全区）> `heuristic-default`（`inferred-default`，`confirmed: false`）；`macos` 为 `not-applicable`。
+  - 当原生图层生成的遮挡掩码超过 `MAX_OPTICAL_OCCLUSIONS`（256）时，必须保守降级为 `not-run`（`disabledReason: 'occlusion-limit-exceeded'`，保留 `occlusionCount`/`occlusionLimit`），保留几何检测而光学缺陷保持未验证。
 
 ## 3. 性能、虚拟列表与低 CPU/内存硬边界
 
@@ -57,6 +61,7 @@
   - `src/core/png-codec.ts` 必须执行全 chunk CRC32 校验、chunk 顺序与 `colorType/bitDepth` 合法组合校验、Grayscale/RGB/Indexed `tRNS` 支持、40M 总像素上限、`64MB` 输入 / `48MB` IDAT 上限与 `inflateSync({ maxOutputLength })` 防 zip-bomb。
   - Android / iOS 适配器离线读取前 `stat()` 限制文件大小（树 `<= 20MB`，截图 `<= 64MB`）；XML/JSON 解析阶段即施加最大节点数（`50,000`）与最大嵌套深度（`128`）硬上限，XML 扫描器支持单/双引号属性并在 EOF 校验未闭合标签；**屏幕视口尺寸只能从显式参数、截图或非浮层主应用窗口推断，严禁用越界浮层坐标撑大 viewport**。
   - iOS 在线采集按驱动选择截图途径（`idb` 优先 `idb screenshot`，仅 Simulator 回退 `simctl`），截图失败时保留已获取的控件树继续完成导轨分析并记录 `deviceInfo.screenshotError`。
+  - **macOS 原生窗口采集安全与隐私边界（源码候选，`tools/macos-capture/`, `src/adapters/macos/`）**：独立 Swift Package 按需自建（macOS 14.0+，Protocol `1.0.0`，零默认 `npm`/`pnpm` 安装开销）；在线模式必须显式指定单窗（`--pid`/`--bundle-id`/`--window-id`），默认 `--geometry-only`，严禁枚举个人应用/窗口或弹窗请求/修改辅助功能与录屏权限（录屏拒绝优雅降级为纯几何）；AX 脱敏（`AXSecureTextField` 恒脱敏，可编辑输入框默认脱敏）仅保护 JSON 字段与子树、不遮挡 `ScreenCaptureKit` PNG 像素；离线模式跨平台运行且 `screenshot.filePath` 仅作元数据不自动读盘；MCP `layout_probe_macos_scan` 严格白名单拒绝可执行路径覆写与移动端专属参数。
 - **异常清理与报告落盘保障**：
   - Web `<canvas>` 叠加与截图必须包裹在内层 `try/finally` 中确保移除叠加层；`scanUrls` 的 `browser.close()` 与报告落盘必须采用嵌套 `try/catch/finally` 隔离，关闭失败绝不阻断报告写入；`writeScanReportFiles` 分别写入 `report.json` 与 `report.html` 并显式返回 `errors`（禁止静默吞错）。
 - **HTML 报告防 XSS（`src/report/html-report.ts`）**：
@@ -75,6 +80,7 @@ src/
 │   ├── i18n.ts                   # 零依赖中英双语（zh/en）文案选择与参数校验
 │   ├── layer-rules.ts            # 纯数学跨图层浮层锚点对齐、间隙/遮挡与视口溢出检测引擎
 │   ├── pill-optical.ts           # 跨端胶囊/按钮/输入框 SDF 像素墨迹质心光学对齐 + 像素级重叠墨迹确认 + WCAG 对比度 + 卡片表面边界可见性引擎
+│   ├── capture-evidence.ts       # （源码候选）原生边界/安全区来源证据与遮挡上限（MAX_OPTICAL_OCCLUSIONS=256）校验
 │   ├── crops.ts                  # 问题区域局部裁剪规划器（联合包围盒留白 + 视口钳制 + 高重叠合并 + 上限保护）
 │   ├── png-codec.ts              # 零第三方依赖 PNG 编解码与像素裁剪器（node:zlib + CRC32 + tRNS + OOM/zip-bomb 防护）
 │   ├── offscreen-redline.ts      # 平台无关 Node 端离线红线合成器（蓝/红框、虚线导轨、间距/内边距/光学标尺、重叠红区、安全区线与局部裁剪）
@@ -90,15 +96,22 @@ src/
 │   │   └── index.ts              # 原生 Android 适配器（UIAutomator XML 有界解析 -> dp 归一 + 嵌套浮层拆分 + ADB 在线/离线抓取）
 │   ├── ios/
 │   │   └── index.ts              # 原生 iOS 适配器（WDA JSON/XML & idb JSON 有界解析 -> pt + 嵌套浮层拆分 + WDA/idb/simctl 抓取）
+│   ├── macos/                    # （源码候选）原生 macOS 适配器（Protocol 1.0.0 有界解析 -> pt + 单窗 helper 客户端 + scanMacOSWindow）
+│   ├── native-bounds-evidence.ts # （源码候选）Android/iOS 原生安全区与视图边界证据提取与校验
 │   └── mobile.ts                 # 移动端统一扫描编排入口（单/多图层隔离分析与离线多帧合并）
 ├── report/
-│   └── html-report.ts            # 自包含交互式双语 HTML 报告生成器与独立落盘（report.json / report.html，含平台/图层徽章、特写并列墙）
+│   ├── html-report.ts            # 自包含交互式双语 HTML 报告生成器与独立落盘（report.json / report.html，含平台/图层徽章、特写并列墙）
+│   └── coverage-summary.ts       # （源码候选）跨端运行时覆盖率、单位与安全区证据单源摘要
 ├── interfaces/
-│   ├── cli.ts                    # 全局 CLI 入口（caliper scan / dev / mobile / doctor / init / mcp）
-│   └── mcp.ts                    # 零额外依赖 stdio JSON-RPC MCP Server（Web + Mobile）与跨端 doctor 诊断
+│   ├── cli.ts                    # 全局 CLI 入口（caliper scan / dev / mobile / macos[候选] / doctor / init / mcp）
+│   ├── coverage-output.ts        # （源码候选）CLI / MCP 紧凑覆盖率与单位输出投影
+│   └── mcp.ts                    # 零额外依赖 stdio JSON-RPC MCP Server（Web + Mobile + macOS[候选]）与跨端 doctor 诊断
 └── index.ts                      # 库公共导出（内核层、报告层、平台适配器层与接口层清晰分层）
+tools/                            # （源码候选）按需自建的 macOS 14+ Swift 采集 helper（macos-capture/）与原生验证样例（native-fixtures/）
+evaluation/                       # （源码候选）确定性跨端单变量故障注入合成评测（3 端默认 + 可选离线 macOS 4 端预设；合成几何分数不代表实站准确率）
 docs/
-└── BENCHMARK_REPORT.md           # 200+12 盲测基准集、11 生产站点实扫与 30 条真实 GitHub Issue 覆盖调研报告
+├── BENCHMARK_REPORT.md           # 200+12 盲测基准集、11 生产站点实扫与 30 条真实 GitHub Issue 覆盖调研报告
+└── ...                           # 证据/性能/实站回归/原生验证文档（含源码候选 MACOS_USAGE、MACOS_CAPTURE、INTERFACE_COVERAGE、NATIVE_BOUNDS、CROSS_PLATFORM_EVALUATION、NATIVE_STATE_MATRIX、IOS/ANDROID_FIXTURE_VALIDATION）
 test/
 ├── rails.test.ts                   # 导轨纯数学单测、三态评估、居中胶囊与跨形态隔离、2000 网格 + 1200 重叠性能压测、XSS 测试
 ├── spacing-and-mobile-rules.test.ts # 间距/边距/R-Tree碰撞/透明导航与侧栏隔离/移动端安全区与热区/网格节奏单测、回归与联合性能压测
