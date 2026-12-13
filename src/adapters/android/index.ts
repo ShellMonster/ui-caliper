@@ -32,6 +32,7 @@ export interface AndroidParseOptions {
 
 export interface AndroidParseResult {
   readonly viewport: { readonly width: number; readonly height: number };
+  readonly screenSizePx: NonNullable<CaptureSnapshot['screenSizePx']>;
   readonly density: number;
   readonly atoms: VisualAtom[];
   readonly stats: {
@@ -830,6 +831,7 @@ export function parseAndroidUiAutomatorXml(
 
   return {
     viewport: { width: vw, height: vh },
+    screenSizePx: { width: screenW, height: screenH },
     density,
     atoms: extracted.atoms,
     stats: {
@@ -971,9 +973,11 @@ export function parseAndroidLayersFromXml(
     skipOverlayRoots: overlayNodeSet,
   });
 
+  const screenSizePx = { width: screenW, height: screenH };
   const results: AndroidLayerParseResult[] = [
     {
       viewport: { width: vw, height: vh },
+      screenSizePx,
       density,
       atoms: baseExtracted.atoms,
       stats: {
@@ -1009,6 +1013,7 @@ export function parseAndroidLayersFromXml(
     const layerIndex = i + 1;
     results.push({
       viewport: { width: vw, height: vh },
+      screenSizePx,
       density,
       atoms: ovExtracted.atoms,
       stats: {
@@ -1079,6 +1084,7 @@ export async function loadAndroidDumpSnapshot(options: {
     platform: 'android',
     unit: 'dp',
     scaleFactor: parsed.density,
+    screenSizePx: parsed.screenSizePx,
     target,
     title: `Android (${parsed.viewport.width}×${parsed.viewport.height}dp @${parsed.density}x)`,
     viewport: {
@@ -1147,6 +1153,7 @@ export async function loadAndroidDumpSnapshots(options: {
     platform: 'android',
     unit: 'dp',
     scaleFactor: parsed.density,
+    screenSizePx: parsed.screenSizePx,
     target,
     title: `Android (${parsed.viewport.width}×${parsed.viewport.height}dp @${parsed.density}x)`,
     viewport: {
@@ -1300,6 +1307,7 @@ export async function captureAndroidDeviceSnapshots(
         platform: 'android',
         unit: 'dp',
         scaleFactor: parsed.density,
+        screenSizePx: parsed.screenSizePx,
         target: `android://${serial ?? 'default'}`,
         title: `${model}${osVersion ? ` (Android ${osVersion})` : ''}`,
         viewport: {
@@ -1328,6 +1336,7 @@ export async function captureAndroidDeviceSnapshots(
     platform: 'android',
     unit: 'dp',
     scaleFactor: parsed.density,
+    screenSizePx: parsed.screenSizePx,
     target: `android://${serial ?? 'default'}`,
     title: `${model}${osVersion ? ` (Android ${osVersion})` : ''}`,
     viewport: {

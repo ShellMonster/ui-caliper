@@ -45,6 +45,7 @@ describe('Android clock window and navigation geometry', () => {
   it('retains the full dpi divisor when replaying driver responses without a screenshot', async () => {
     const [base] = await captureAndroidDeviceSnapshots();
     expect(base.scaleFactor).toBe(2.625);
+    expect(base.screenSizePx).toEqual({ width: 1080, height: 2400 });
     expect(base.rawScreenshotPng).toBeUndefined();
     expect(base.atoms.find(a => a.text === 'e')?.rect.bottom).toBe(890.29);
   });
@@ -93,6 +94,75 @@ describe('Android clock window and navigation geometry', () => {
       anchor: { text: 'c' }, subject: { text: 'd' }, deltaPx: 8,
       spacingMetrics: { unit: 'dp', highlightRect: { width: 8 } },
     }]);
+  });
+});
+
+describe('Android extra frame display bounds', () => {
+  const app = `<node class="FrameLayout" bounds="[0,0][1080,2400]">
+    <node class="Button" text="main" bounds="[45,190][340,316]"/></node>`;
+  const popup = `<node class="PopupWindow" bounds="[435,32][1048,348]">
+    <node class="Button" text="action" bounds="[488,187][616,313]"/></node>`;
+
+  it.each([true, false])('inherits exact px bounds without screenshots (split=%s)', async splitDetectedLayers => {
+    const dir = await mkdtemp(join(tmpdir(), 'caliper-frames-'));
+    try {
+      const base = join(dir, 'base.xml');
+      const first = join(dir, 'first.xml');
+      const last = join(dir, 'last.xml');
+      const wider = join(dir, 'wider.xml');
+      await writeFile(base, `<hierarchy>${app}</hierarchy>`);
+      await writeFile(first, `<hierarchy>${popup}${app}</hierarchy>`);
+      await writeFile(last, `<hierarchy>${app}${popup}</hierarchy>`);
+      // A plain window one pixel too wide must still be rejected as the main window.
+      const oversized = popup.replace('PopupWindow', 'FrameLayout').replace('[435,32][1048,348]', '[0,0][1081,2400]');
+      await writeFile(wider, `<hierarchy>${oversized}${app}</hierarchy>`);
+      const { results } = await scanMobileTarget({
+        platform: 'android', treePath: splitDetectedLayers ? androidPath : base, density, splitDetectedLayers,
+        extraLayers: [first, last, wider, androidPath].map(treePath => ({ treePath, kind: 'popover', label: 'menu' })),
+      });
+      expect(results).toHaveLength(splitDetectedLayers ? 6 : 5);
+      const extras = results.slice(-4);
+      for (const frame of extras) {
+        expect(frame.viewport).toMatchObject({ width: 411, height: 914 });
+        expect(frame.analysis.findings.filter(f => f.rule === 'element-crowded')).toEqual([]);
+      }
+      expect(extras.map(r => r.analysis.decisions.map(d => d.selector))).toEqual([
+        ['Button[text="action"]'], ['Button[text="action"]'], ['Button[text="action"]'],
+        ['TextView[text="hint"]', 'TextView[text="action"]'],
+      ]);
+      expect(extras[0].layer?.anchor?.surfaceRect).toMatchObject({ left: 165.71, top: 12.19, right: 399.24 });
+      expect(extras[1].layer?.anchor).toEqual(extras[0].layer?.anchor);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers the frame PNG over explicit dimensions and inherits missing axes from the base PNG', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'caliper-frame-png-'));
+    try {
+      const treePath = join(dir, 'base.xml');
+      const framePath = join(dir, 'frame.xml');
+      const screenshotPath = join(dir, 'base.png');
+      const extraPng = join(dir, 'extra.png');
+      await writeFile(treePath, `<hierarchy>${app.replace('2400', '2300')}</hierarchy>`);
+      await writeFile(framePath, `<hierarchy>${popup}${app}</hierarchy>`);
+      await writeFile(screenshotPath, encodePng(createPixelImage(1080, 2400)));
+      await writeFile(extraPng, encodePng(createPixelImage(1200, 2500)));
+      const frame = { treePath: framePath, kind: 'dropdown', label: 'menu' } as const;
+      const sized = { ...frame, screenWidthPx: 1150, screenHeightPx: 2450 };
+      const { results } = await scanMobileTarget({
+        platform: 'android', treePath, screenshotPath, density: 2.8125, splitDetectedLayers: false,
+        extraLayers: [{ ...sized, screenshotPath: extraPng }, sized, { ...frame, screenWidthPx: 1150 }, frame],
+      });
+      expect(results.map(r => [r.viewport.width, r.viewport.height])).toEqual([
+        [384, 853], [427, 889], [409, 871], [409, 853], [384, 853],
+      ]);
+      for (const extra of results.slice(1)) {
+        expect(extra.analysis.decisions.map(d => d.selector)).toEqual(['Button[text="action"]']);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -237,11 +307,14 @@ describe('Android physical button dimensions', () => {
 
 describe('iOS fractional list geometry', () => {
   it('preserves point coordinates across a 3x scan and a synthetic 2x PNG', async () => {
-    const { results: [page] } = await scanMobileTarget({
+    const { results: [page, extra] } = await scanMobileTarget({
       platform: 'ios', treePath: iosPath, scaleFactor: 3,
+      extraLayers: [{ treePath: iosPath, kind: 'tab-panel', label: 'list' }],
       spacingOptions: { safeAreaInsets: { top: 80, bottom: 34 } },
     });
     expect(page).toMatchObject({ unit: 'pt', scaleFactor: 3, viewport: { width: 402, height: 874 } });
+    expect(extra).toMatchObject({ unit: 'pt', scaleFactor: 3, viewport: page.viewport });
+    expect(extra.analysis.decisions.map(d => d.rect)).toEqual(page.analysis.decisions.map(d => d.rect));
     expect(page.analysis.decisions.map(d => d.rect.top))
       .toEqual([62, 560.33, 612.67, 665, 717.33, 769.67, 822]);
     expect(page.analysis.findings.filter(f => f.rule === 'element-overlap')).toEqual([]);

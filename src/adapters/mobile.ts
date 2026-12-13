@@ -30,6 +30,9 @@ import {
 export interface MobileExtraLayerInput {
   readonly treePath: string;
   readonly screenshotPath?: string;
+  /** Android only. Without a matching PNG, unspecified axes inherit the base display size. */
+  readonly screenWidthPx?: number;
+  readonly screenHeightPx?: number;
   readonly label: string;
   readonly kind: LayerKind;
   readonly triggerRect?: BoxRect;
@@ -202,8 +205,8 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
               treePath: resolve(extra.treePath),
               screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
               density: options.density ?? baseSnap.scaleFactor,
-              screenWidthPx: Math.round(baseSnap.viewport.width * baseSnap.scaleFactor),
-              screenHeightPx: Math.round(baseSnap.viewport.height * baseSnap.scaleFactor),
+              screenWidthPx: extra.screenWidthPx ?? baseSnap.screenSizePx?.width,
+              screenHeightPx: extra.screenHeightPx ?? baseSnap.screenSizePx?.height,
               splitDetectedLayers: true,
             })
           : await loadIosDumpSnapshots({
