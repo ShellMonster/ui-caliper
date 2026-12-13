@@ -3,7 +3,7 @@
 ## Status and Scope
 
 - **UI toolkit**: Classic Android View (`Toolbar`, `LinearLayout`, `ScrollView`, `TextView`, `Button`, `ImageView`). This fixture does **not** use Jetpack Compose.
-- **Verification status**: **Offline build/manifest/signature verified + live Android 14 emulator (`kook_debug`, `emulator-5556`) verification completed** for cold launch, visual layout, coordinates/density, tap & boundary hit-testing, accessibility tree differences, and temporary offline cross-check against PR #34 (`d840799`). Direct `adb uiautomator dump` XML capture, Jetpack Compose, landscape/font-scale variations, and physical hardware remain unverified (see [Unverified Items and Limitations](#unverified-items-and-limitations)).
+- **Verification status**: **Offline build/manifest/signature verified + live Android 14 emulator (`kook_debug`, `emulator-5556`) verification completed** for cold launch, visual line counts, coordinates/density, discrete-point tap probing, accessibility tree differences, and temporary offline cross-check against PR #34 (`d840799`) and `6d14e16`. Observations come from a single `kook_debug` emulator session via `agent-device` (`android-helper`) and cannot be extrapolated to direct `adb uiautomator dump` XML, Jetpack Compose, or all Android 14 devices/configurations (see [Unverified Items and Limitations](#unverified-items-and-limitations)).
 - **Package**: `io.uicaliper.fixture.layoutvalidation` (`MainActivity`, `minSdkVersion=26`, `targetSdkVersion=35`).
 - **Permissions**: Zero `<uses-permission>` declarations (`allowBackup="false"`, no network, storage, or personal data access).
 - **Build isolation**: [build-apk.sh](../tools/native-fixtures/android/build-apk.sh) compiles resources, Java sources, DEX bytecode, an ephemeral RSA-2048 debug keystore, and the signed APK inside an isolated temporary directory (`mktemp -d` by default). No build artifacts or signing keys are written into the repository.
@@ -65,7 +65,7 @@ Because this fixture uses classic Android View rather than Jetpack Compose, futu
   - `full_bleed_action_row` / `small_icon_host_row` / `parent_delegate_row`: `dp(52)` -> `137 px` (`52.19 dp`)
   - `standalone_small_icon` / `delegated_small_icon`: `dp(20) x dp(20)` -> `53 x 53 px` (`20.19 x 20.19 dp`)
   - Standard `16 dp` horizontal margins: `42 px` (`x = 42`, `width = 1125 - 84 = 1041 px = 396.57 dp`)
-- **Visual rendering**: Cold launch of `.MainActivity` succeeded without crashes. `toolbar_title` (52 chars) rendered on a single line at `14 sp` on the `428.57 dp` viewport; both `btn_large_wrap_primary` and `btn_large_wrap_secondary` (`22 sp`) wrapped to two lines (`209 px = 79.62 dp`).
+- **Visual rendering**: Cold launch of `.MainActivity` succeeded without crashes. In `MainActivity.java`, `toolbar_title` (52 chars) is configured at `14 sp` and `btn_large_wrap_primary` / `btn_large_wrap_secondary` are configured at `22 sp`; the live screenshots only confirm rendered line counts (1 line for `toolbar_title`; 2 lines for both wrapped buttons at `209 px = 79.62 dp`), not the device's system `fontScale` setting.
 
 ### 2. Observed Coordinates, Dimensions, and Raw Accessibility Attributes
 
@@ -74,20 +74,25 @@ Captured via `snapshot --raw --json` (`android-helper` backend, `captureMode=int
 | Resource ID (`io.uicaliper.fixture.layoutvalidation:id/...`) | Observed Raw `type` | `clickable` / `hittable` | Pixel Rect `[x, y, w, h]` | Logical Size (`dp`) | Notable Observation |
 | --- | --- | --- | --- | --- | --- |
 | `fixture_toolbar` | `android.view.ViewGroup` | `false` / omitted | `[0, 63, 1125, 147]` | `428.57 x 56.00` | Instantiated as `android.widget.Toolbar`, but exposed as `android.view.ViewGroup` in AccessibilityNodeInfo |
-| `toolbar_title` | `android.widget.TextView` | `false` / omitted | `[42, 112, 999, 49]` | `380.57 x 18.67` | 52 chars (`> 40` char threshold); rendered on 1 line at `14 sp` |
+| `toolbar_title` | `android.widget.TextView` | `false` / omitted | `[42, 112, 999, 49]` | `380.57 x 18.67` | 52 chars (`> 40` char threshold); configured at `14 sp` in code, rendered on 1 line in screenshot |
 | `counter_summary` | `android.widget.TextView` | `false` / omitted | `[42, 242, 1041, 122]` | `396.57 x 46.48` | Live counter readout updated synchronously on every tap |
 | `btn_large_wrap_primary` | `android.widget.Button` | `true` / `true` | `[42, 455, 1041, 209]` | `396.57 x 79.62` | Wrapped to 2 lines; exceeds `68 dp` button height cap (GAP-1) |
 | `btn_large_wrap_secondary` | `android.widget.Button` | `true` / `true` | `[42, 690, 1041, 209]` | `396.57 x 79.62` | Wrapped to 2 lines; exceeds `68 dp` button height cap (GAP-1) |
 | `full_bleed_action_row` | `android.widget.LinearLayout` | `true` / `true` | `[0, 995, 1125, 137]` | `428.57 x 52.19` | `100.0%` viewport width (`> 0.94 vw`, GAP-2); child label `[42, 1037, 1041, 53]` |
 | `small_icon_host_row` | `android.widget.LinearLayout` | `true` / `true` | `[42, 1228, 1041, 137]` | `396.57 x 52.19` | Clickable host row containing separately clickable 20 dp icon (GAP-4) |
-| `standalone_small_icon` | `android.widget.ImageView` | `true` / `true` | `[993, 1270, 53, 53]` | `20.19 x 20.19` | Distinct interactive child (`content-desc="Standalone small info icon"`) |
+| `standalone_small_icon` | `android.widget.ImageView` | `true` / `true` | `[993, 1270, 53, 53]` | `20.19 x 20.19` | Distinct interactive child (helper JSON `label="Standalone small info icon"`, `text=""`) |
 | `parent_delegate_row` | `android.widget.LinearLayout` | `true` / `true` | `[42, 1461, 1041, 137]` | `396.57 x 52.19` | Clickable host row with non-clickable 20 dp icon (GAP-4 contrast) |
-| `delegated_small_icon` | `android.widget.ImageView` | `false` / omitted | `[993, 1503, 53, 53]` | `20.19 x 20.19` | Non-clickable child (`content-desc="Delegated small icon"`) |
+| `delegated_small_icon` | `android.widget.ImageView` | `false` / omitted | `[993, 1503, 53, 53]` | `20.19 x 20.19` | Non-clickable child (helper JSON `label="Delegated small icon"`, `text=""`) |
 | `baseline_control_button` | `android.widget.Button` | `true` / `true` | `[42, 1694, 1041, 126]` | `396.57 x 48.00` | Standard `48 dp` control baseline |
 
-### 3. Live Tap and Inside/Outside Boundary Verification
+### 3. Live Tap Probing (18 Discrete Points)
 
 Each tap was dispatched via bound `agent-device press <x> <y>` and verified by reading `counter_summary` from `snapshot --raw --json` immediately before and after the tap. Starting state: `Counts: wrap1=0 wrap2=0 full=0 hostRow=0 smallIcon=0 parentDel=0 base=0`.
+
+Across **18 taps**, **12 produced counter increments** and **6 produced no change**:
+- On the standalone-icon row, the **2 probed points inside `standalone_small_icon`** (`#8`, `#12`) incremented `smallIcon` only, while the **3 probed surrounding points inside `small_icon_host_row`** (`#9`, `#10`, `#11`) incremented `hostRow` only.
+- On the parent-delegated row, tapping both **`delegated_small_icon`** (`#14`) and the **row label area** (`#15`) incremented `parentDel`.
+- **Boundary limitation**: These 18 discrete point probes only confirm hit routing at the tested coordinates; they cannot be used to infer complete hit-target boundaries or exact touch-slop perimeters for any view.
 
 | # | Test Case | Tap `(x, y)` px | Position Relative to Target Bounds | Expected Delta | Observed Counter Change |
 | --- | --- | --- | --- | --- | --- |
@@ -95,7 +100,7 @@ Each tap was dispatched via bound `agent-device press <x> <y>` and verified by r
 | 2 | `btn_large_wrap_primary` center | `(562, 559)` | Inside `[42..1083, 455..664]` | `wrap1 +1` | `wrap1: 0 -> 1` |
 | 3 | `btn_large_wrap_primary` left margin | `(20, 559)` | Outside left edge (`x < 42`) | None | No change |
 | 4 | `btn_large_wrap_secondary` center | `(562, 794)` | Inside `[42..1083, 690..899]` | `wrap2 +1` | `wrap2: 0 -> 1` |
-| 5 | `full_bleed_action_row` left edge | `(10, 1063)` | Inside edge-to-edge `[0..1125, 995..1132]` | `full +1` | `full: 0 -> 1` (confirms edge hit inside `0..42 px`) |
+| 5 | `full_bleed_action_row` left edge | `(10, 1063)` | Inside edge-to-edge `[0..1125, 995..1132]` | `full +1` | `full: 0 -> 1` (hit at `x = 10 px`, left of the `42 px` margin line) |
 | 6 | `full_bleed_action_row` center | `(562, 1063)` | Inside `[0..1125, 995..1132]` | `full +1` | `full: 1 -> 2` |
 | 7 | `full_bleed_action_row` below gap | `(562, 1145)` | Outside bottom edge (`y > 1132`) | None | No change |
 | 8 | `standalone_small_icon` center | `(1019, 1296)` | Inside icon `[993..1046, 1270..1323]` | `smallIcon +1` | `smallIcon: 0 -> 1` (`hostRow` stayed `0`) |
@@ -112,27 +117,37 @@ Each tap was dispatched via bound `agent-device press <x> <y>` and verified by r
 
 Final verified counter readout (confirmed in both `snapshot --raw --json` and `device_screenshot`): `Counts: wrap1=1 wrap2=1 full=2 hostRow=3 smallIcon=2 parentDel=2 base=1`.
 
-### 4. Raw Accessibility Tree vs. Interactive / Visible Snapshot Differences
+### 4. Raw Accessibility Tree vs. Interactive Snapshot Differences
 
-Comparing `snapshot --raw --json` against `snapshot -i --json` and the default collapsed agent-facing text tree on the same frame revealed concrete visibility differences:
+Comparing `snapshot --raw --json` against `snapshot -i --json` on the same frame revealed concrete differences:
 
-- **Node counts**: `snapshot --raw --json` emitted **50 nodes** (23 SystemUI status-bar nodes + 27 fixture app-window nodes including `fixture_toolbar`, `toolbar_title`, `statusBarBackground`, and `navigationBarBackground`). `snapshot -i --json` emitted **18 nodes** (all under `ScrollView`), and the default text snapshot collapsed 10 helper nodes to **8 visible interactive nodes**.
-- **Toolbar omission in interactive tree**: Both `fixture_toolbar` and `toolbar_title` were **completely absent** from `snapshot -i --json` because neither is clickable/hittable and both sit outside the scrollable `ScrollView`.
-- **Standalone vs. delegated icon representation**: In the collapsed text view, `standalone_small_icon` (`clickable=true`) remained an independent interactive node (`@e12 [image] "Standalone small info icon"`), while `delegated_small_icon` (`clickable=false`) was merged into its parent row label (`@e14 [group] "Parent-delegated row with 20dp icon, Delegated small icon"`).
+- **Node counts**: `snapshot --raw --json` emitted **50 nodes** (23 `com.android.systemui` nodes + **27** `io.uicaliper.fixture.layoutvalidation` app-window nodes, including `fixture_toolbar`, `toolbar_title`, `statusBarBackground`, and `navigationBarBackground`). `snapshot -i --json` emitted **18 nodes** (all under `ScrollView` in `io.uicaliper.fixture.layoutvalidation`), of which **8 had `hittable=true`** (`ScrollView`, `btn_large_wrap_primary`, `btn_large_wrap_secondary`, `full_bleed_action_row`, `small_icon_host_row`, `standalone_small_icon`, `parent_delegate_row`, and `baseline_control_button`).
+- **Toolbar absence in interactive tree (observation only)**: Both `fixture_toolbar` and `toolbar_title` were absent from `snapshot -i --json`. This report records the observed absence only and does not speculate on the helper's filtering or collapsing criteria.
+- **Standalone vs. delegated icon attributes**: In `snapshot --raw --json`, `standalone_small_icon` reported `clickable=true` and `hittable=true`, while `delegated_small_icon` reported `clickable=false` and omitted `hittable`. In `snapshot -i --json`, `standalone_small_icon` remained `hittable=true` while `delegated_small_icon` omitted `hittable`.
 
-### 5. Temporary Offline Cross-Check Against PR #34 (`d840799`)
+### 5. Temporary Offline Cross-Check Against PR #34 (`d840799`) and `6d14e16`
 
-Using an ephemeral copy outside the repository, the fixture app window nodes from the live `snapshot --raw --json` (SystemUI stripped, exact observed `parentIndex` hierarchy, bounds, `clickable`, and `resource-id` preserved, paired with the live `1125x2436` PNG at `density=2.625`) were converted into an anonymized XML and analyzed offline against both baseline `b9e4fd1` and PR #34 (`d840799`). **Important caveat**: this reconstructed XML is derived from `agent-device` (`android-helper`) snapshot JSON and must **not** be treated as a direct raw `adb uiautomator dump` XML or a Jetpack Compose semantics tree.
+Using an ephemeral copy outside the repository, the 27 app-window nodes from the live `snapshot --raw --json` (SystemUI stripped, observed `parentIndex` hierarchy, bounds, `clickable`, `focusable`, and `resource-id` preserved, paired with the live `1125x2436` PNG at `density=2.625`) were converted into a reconstructed XML and analyzed offline against baseline `b9e4fd1`, PR #34 (`d840799`), and `6d14e16`. **Important reconstruction caveats**:
+- This XML was **reconstructed from `agent-device` (`android-helper`) snapshot JSON**, not captured via `adb uiautomator dump`.
+- Because `android-helper` JSON exposes `label` (with `text=""`) rather than a separate `content-desc` field on `ImageView` nodes, `content-desc` for `standalone_small_icon` and `delegated_small_icon` in the reconstructed XML was **mapped from `label`**.
+- Results from this reconstructed XML **cannot be extrapolated** to direct `adb uiautomator dump` output, Jetpack Compose trees, or all Android 14 devices/configurations.
 
 | Parser Revision & Input Variant | Extracted Atoms | Extracted Targets & Findings Summary |
 | --- | --- | --- |
 | Baseline `b9e4fd1` (observed `fixture_toolbar` = `android.view.ViewGroup`) | **2** | Only `parent_delegate_row` (`396.57x52.19 dp`) and `baseline_control_button` (`396.57x48.00 dp`); **0 findings**. Misses GAP-1 wrapped buttons, GAP-2 full-bleed row, GAP-3 toolbar title, and GAP-4 standalone 20 dp icon. |
-| PR #34 `d840799` (observed `fixture_toolbar` = `android.view.ViewGroup`) | **6** | Extracts `btn_large_wrap_primary` (`79.62 dp`), `btn_large_wrap_secondary` (`79.62 dp`), `full_bleed_action_row` (`428.57 dp`), `standalone_small_icon` (`20.19x20.19 dp`, suppressing `small_icon_host_row`), `parent_delegate_row`, and `baseline_control_button`. Emits **3 findings**: `touch-target-too-small` warning on `standalone_small_icon` (`20.19x20.19 dp < 48x48 dp`) and 2 `sibling-gap-inconsistent` errors (`52.57 dp` vs `36.57 dp`, caused by the vertically centered `20.19 dp` icon replacing the `52.19 dp` host row in the sibling column). Still misses `toolbar_title` because `fixture_toolbar` reported `android.view.ViewGroup`. |
-| PR #34 `d840799` counterfactual (`fixture_toolbar` class overridden to `android.widget.Toolbar`) | **7** | Additionally extracts `toolbar_title` (`heading/heading`, `inNav=true`, `380.57x18.66 dp`, 52 chars) alongside the same 6 controls and 3 findings—confirming GAP-3 logic succeeds when the toolbar node reports `android.widget.Toolbar`, while exposing a real Android 14 accessibility class-name gap (`android.view.ViewGroup`) under `android-helper`. |
+| PR #34 `d840799` and `6d14e16` (observed `fixture_toolbar` = `android.view.ViewGroup`) | **6** | Identical results on both revisions: extracts `btn_large_wrap_primary` (`79.62 dp`), `btn_large_wrap_secondary` (`79.62 dp`), `full_bleed_action_row` (`428.57 dp`), `standalone_small_icon` (`20.19x20.19 dp`, suppressing `small_icon_host_row`), `parent_delegate_row`, and `baseline_control_button`. Emits **3 findings**: **1 true-positive `touch-target-too-small` warning** on `standalone_small_icon` (`20.19x20.19 dp < 48x48 dp`, retained) and **2 false-positive `sibling-gap-inconsistent` errors** (`52.57 dp` vs `36.57 dp` median; see breakdown below). Still misses `toolbar_title` because `fixture_toolbar` reported `android.view.ViewGroup`. |
+| PR #34 `d840799` and `6d14e16` counterfactual (`fixture_toolbar` class overridden to `android.widget.Toolbar`) | **7** | Additionally extracts `toolbar_title` (`heading/heading`, `inNav=true`, `380.57x18.66 dp`, 52 chars) alongside the same 6 controls and 3 findings (1 `touch-target-too-small` warning + 2 false-positive `sibling-gap-inconsistent` errors), confirming GAP-3 extraction triggers when `android.widget.Toolbar` is present, whereas this `kook_debug` `android-helper` snapshot reported `android.view.ViewGroup`. |
+
+#### False-Positive `sibling-gap-inconsistent` Breakdown and Counterfactual Controls (`d840799` and `6d14e16`)
+
+- **Why the 2 `sibling-gap-inconsistent` errors are false positives**: In the actual layout, `small_icon_host_row` (`y = 1228..1365 px`) has an even **`96 px = 36.57 dp`** gap on both sides (`1228 - 1132 = 96 px` below `full_bleed_action_row` and `1461 - 1365 = 96 px` above `parent_delegate_row`), matching the `96 px = 36.57 dp` gap between `parent_delegate_row` and `baseline_control_button`. Because both `d840799` and `6d14e16` suppress `small_icon_host_row` and keep only the vertically centered `standalone_small_icon` (`y = 1270..1323 px`), the icon's **`42 px = 16.00 dp`** vertical inset inside the host row (`1270 - 1228 = 42 px` top; `1365 - 1323 = 42 px` bottom) is added to both adjacent gaps, inflating them to **`96 + 42 = 138 px = 52.57 dp`** (`+16.00 dp` vs the `36.57 dp` median). The **`touch-target-too-small` warning** on `standalone_small_icon` (`20.19x20.19 dp < 48x48 dp`) remains valid and should be retained.
+- **Control 1 — disabling `clickable` on `standalone_small_icon`**: Setting `clickable="false"` on `standalone_small_icon` in the reconstructed XML (verified identically on both `d840799` and `6d14e16`, both when `focusable="true"` is left unchanged and when `focusable="false"` is also set) causes the adapter to extract `small_icon_host_row` instead of `standalone_small_icon` (still 6 atoms) and clears both false-positive `sibling-gap-inconsistent` errors (along with the `touch-target-too-small` warning, yielding `0 findings`).
+- **Control 2 — `±21 px` (`±8.00 dp`) host-row vertical shift**: Under the `standalone_small_icon` `clickable="false"` control (where `small_icon_host_row` is extracted), shifting `small_icon_host_row` and its children by `+21 px` (`+8.00 dp`) produces neighbor gaps of `44.57 dp` (`+8 dp`) above and `28.57 dp` (`-8 dp`) below vs the `36.57 dp` median; shifting by `-21 px` (`-8.00 dp`) produces `28.57 dp` (`-8 dp`) above and `44.57 dp` (`+8 dp`) below. Both `d840799` and `6d14e16` emit the two expected `±8 dp` `sibling-gap-inconsistent` errors when this real row-spacing offset is introduced.
 
 ## Unverified Items and Limitations
 
-1. **Direct raw `adb uiautomator dump` XML**: Not executed (device rules restrict UI/screen reads to the bound `agent-device` session). Whether direct `uiautomator dump` on Android 14 emits `android.widget.Toolbar` or `android.view.ViewGroup` for `fixture_toolbar` remains unverified.
+1. **Direct raw `adb uiautomator dump` XML and Android 14 generality**: Direct `adb uiautomator dump` was not executed (device rules restrict UI/screen reads to the bound `agent-device` session). The offline cross-check used XML reconstructed from `agent-device` (`android-helper`) JSON with icon `content-desc` mapped from `label`; whether direct `uiautomator dump` or other Android 14 devices/builds emit `android.widget.Toolbar` or `android.view.ViewGroup` for `fixture_toolbar` remains unverified and cannot be extrapolated from this session.
 2. **Jetpack Compose**: Out of scope for this classic Android View fixture; Compose semantics merging (`Modifier.clickable`, `mergeDescendants`) and `TopAppBar` behavior remain unverified.
-3. **Orientation, font scaling, and physical devices**: Only portrait `1125x2436` (`density=2.625`, default font scale) on Android 14 emulator `kook_debug` was tested. Landscape layout, `fontScale > 1.0` (which would force `toolbar_title` to wrap to 2 lines), and physical Android hardware remain unverified.
-4. **Repository hygiene**: Screenshots, temporary APKs, raw snapshot JSONs, and reconstructed XMLs were kept in ephemeral/scratch locations outside the repository and are intentionally not committed.
+3. **Orientation, system `fontScale`, and physical devices**: Only portrait `1125x2436` (`density=2.625`) on Android 14 emulator `kook_debug` was tested. The emulator's system `fontScale` setting was not directly queried or verified (`14 sp` and `22 sp` are source-code configurations in `MainActivity.java`, and screenshots only confirm rendered line counts). Landscape layout, font-scale variations, and physical Android hardware remain unverified.
+4. **Hit-target boundary completeness**: The 18 live taps probed discrete coordinates only and do not establish complete hit-target boundaries or touch-slop edges for any view.
+5. **Repository hygiene**: Screenshots, temporary APKs, raw snapshot JSONs, and reconstructed XMLs were kept in ephemeral/scratch locations outside the repository and are intentionally not committed.
