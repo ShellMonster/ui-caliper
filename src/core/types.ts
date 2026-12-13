@@ -427,6 +427,13 @@ export interface SpacingAnnotation {
   readonly unit?: CoordUnit;
 }
 
+/** A human assessment of one occurrence. Never inferred from rule severity or measurements. */
+export interface FindingReview {
+  readonly outcome: 'confirmed-defect' | 'design-tradeoff' | 'false-positive' | 'capture-error' | 'insufficient-evidence';
+  /** Non-empty attribution, e.g. a review record or reviewer and evidence reference. */
+  readonly source: string;
+}
+
 export interface LayoutFinding {
   readonly id: string;
   readonly rule: FindingRule;
@@ -445,6 +452,8 @@ export interface LayoutFinding {
   readonly spacingMetrics?: SpacingAnnotation;
   /** Local cropped redline screenshot path populated during capture (when available). */
   readonly cropScreenshotPath?: string;
+  /** Supplied by the report author after review. */
+  readonly review?: FindingReview;
 }
 
 export interface SafeAreaInsets {
