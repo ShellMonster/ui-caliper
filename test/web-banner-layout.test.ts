@@ -87,8 +87,7 @@ describe('page-wide notices and independent cards', () => {
     expect(selectors).not.toContain('#notice');
     expect(atoms.find(a => a.selector === '#title')!.regionId)
       .not.toBe(atoms.find(a => a.selector === '#outside')!.regionId);
-    expect(findings.filter(f => f.rule === 'block-gap-collapsed' || f.rule === 'card-padding-vertical-asymmetry'))
-      .toEqual([]);
+    expect(findings).toEqual([]);
   });
 
   const noticeContents = {
@@ -104,28 +103,49 @@ describe('page-wide notices and independent cards', () => {
       <div style="height:3000px"><p role="listitem">Save preferences</p></div>
     </div>`,
   };
-  const noticeCases = [desktop, mobile].flatMap(viewport =>
-    ['div', 'section'].flatMap(tag =>
-      Object.entries(noticeContents).map(([name, content]) => ({ viewport, tag, name, content }))));
-  it.each(noticeCases)('checks clipped actions after $name in a $tag notice at $viewport.width', async ({ tag, content, viewport }) => {
-    for (const height of [48, 68]) {
-      const { atoms, findings } = await analyze(`<!doctype html>
-        <style>
-          body, p { margin: 0 }
-          #notice { height: ${height}px; overflow: hidden; background: #eee }
-          p { line-height: 30px }
-          button { display: block; height: 38px }
-          header { height: 60px; background: navy }
-        </style>
-        <${tag} id="notice" role="region" aria-label="Preferences">
-          ${content}<button id="save">Save</button>
-        </${tag}>
-        <header>Site</header>`, viewport);
+  const notices = [desktop, mobile].flatMap(viewport => ['div', 'section'].map(tag => ({ viewport, tag })));
+  const clippedNotice = (tag: string, content: string, height: number, border = 0) => `<!doctype html>
+    <style>
+      body, p, h2 { margin: 0 }
+      #notice { box-sizing: border-box; height: ${height}px; border-bottom: ${border}px solid transparent;
+                overflow: hidden; background: #eee }
+      p { line-height: 30px }
+      h2 { width: 280px; height: 30px; font: 20px/30px Arial }
+      button { display: block; height: 38px }
+      header { height: 60px; background: navy }
+    </style>
+    <${tag} id="notice" role="region" aria-label="Preferences">${content}</${tag}>
+    <header>Site</header>`;
+  const noticeCases = notices.flatMap(test =>
+    Object.entries(noticeContents).map(([name, content]) => ({ ...test, name, content })));
+  it.each(noticeCases)('checks clipped actions after $name in a $tag notice at $viewport.width', async ({ tag, content, viewport, name }) => {
+    const cases = [[48, 0, 20], [68, 0, 0]];
+    if (name === 'plain' || name === 'virtual') cases.push([68, 10, 10], [58, 10, 20], [78, 10, 0]);
+    for (const [height, border, delta] of cases) {
+      const html = clippedNotice(tag, content + '<button id="save">Save</button>', height, border);
+      const { atoms, findings } = await analyze(html, viewport);
       expect(atoms.some(a => a.selector === '#notice')).toBe(false);
       expect(atoms.find(a => a.selector === '#save')?.rect.bottom).toBe(68);
       const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
       expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
-        .toEqual(height === 48 ? [['#notice', 'bottom', 20]] : []);
+        .toEqual(delta ? [['#notice', 'bottom', delta]] : []);
+    }
+  });
+
+  it.each(notices)('measures text beyond a visible-overflow heading in a $tag notice at $viewport.width', async ({ tag, viewport }) => {
+    const text = 'Please review cookie preferences before continuing';
+    const spacer = '<div role="list" style="height:1px"><div style="height:3000px"></div></div>';
+    for (const [content, height, expected] of [
+      [`<h2>${text}</h2>`, 48, [['bottom', 12]]],
+      [`<h2><span>${text}</span></h2>${spacer}`, 48, [['bottom', 12]]],
+      [`<h2>${text}</h2>`, 60, []],
+      [`<h2 style="white-space:nowrap"><span>${text}</span></h2>`, 48, viewport.width === 390 ? [['right', 68]] : []],
+      [`<h2 style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${text}</h2>`, 48, []],
+    ] as const) {
+      const { findings } = await analyze(clippedNotice(tag, content, height), viewport);
+      const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
+      expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]))
+        .toEqual(expected.map(([direction, delta]) => ['#notice', direction, delta]));
     }
   });
 
@@ -145,6 +165,18 @@ describe('page-wide notices and independent cards', () => {
     const clips = findings.filter(f => f.rule === 'content-clipped-or-overflow');
     expect(clips.map(f => [f.subject.selector, f.spacingMetrics?.direction, f.deltaPx]).sort())
       .toEqual([['#choices', 'right', 40], ['#notice', 'right', 20]]);
+  });
+
+  it('ignores decorative scroll width and text inside a separate scrollport', async () => {
+    const html = clippedNotice('div', `
+      <div style="overflow:auto;height:30px"><h2 style="white-space:nowrap">
+        Please review cookie preferences before continuing
+      </h2></div>`, 48);
+    const { findings } = await analyze(html + `<style>
+      #notice { position: relative }
+      #notice::after { content: ""; position: absolute; inset: 0 -40px 0 0; pointer-events: none }
+    </style>`, mobile);
+    expect(findings.filter(f => f.rule === 'content-clipped-or-overflow')).toEqual([]);
   });
 
   it.each([desktop, mobile])('measures a nested field separately from intentional truncation at $width', async viewport => {

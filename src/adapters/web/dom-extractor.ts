@@ -729,43 +729,59 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   }
 
-  // Notices have no card atom to catch a clipped child. Propagate their exposed
-  // content edges through the existing bounded walk, stopping at independent
-  // viewports and virtual collections whose scroll extents can be arbitrarily large.
-  const noticeEdges = new WeakMap<HTMLElement, { right: number; bottom: number; textBudget: number }>();
+  // Probe C uses native scroll extents unless a table (handled by Probe A) or a
+  // virtual collection can inflate them. Accumulate a cap from the other content
+  // in the same bounded walk, including nodes that did not produce an atom.
+  const noticeEdges = new WeakMap<HTMLElement, {
+    right: number;
+    bottom: number;
+    collectionRight: number;
+    collectionBottom: number;
+    textBudget: number;
+  }>();
   const trackNoticeContent = (el: HTMLElement) => {
     const isNotice = pageNotices.has(el);
     const edges = isNotice
-      ? { right: 0, bottom: 0, textBudget: 120 }
+      ? { right: 0, bottom: 0, collectionRight: 0, collectionBottom: 0, textBudget: 120 }
       : el.parentElement && noticeEdges.get(el.parentElement);
     if (!edges) return;
     const style = getStyle(el);
     if (isNotice) {
       if (!/(hidden|clip)/.test(`${style.overflowX} ${style.overflowY}`)) return;
       if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return;
-    } else if (style.position === 'fixed' || el.matches('table, [role="list"], [role="listbox"]')) {
-      return;
-    }
-
-    const include = (rect: DOMRect) => {
-      if (rect.width < 1 || rect.height < 1) return;
-      edges.right = Math.max(edges.right, rect.right);
-      edges.bottom = Math.max(edges.bottom, rect.bottom);
-    };
-    // A control or scrollport contributes its outer box only. A layout wrapper
-    // may inherit the height of a virtual spacer, so measure its contents instead.
-    if (!isNotice && (seenAtomElements.has(el) || style.overflowX !== 'visible' || style.overflowY !== 'visible')) {
-      include(getRect(el));
-      return;
+    } else if (style.display !== 'contents') {
+      if (style.position === 'fixed') return;
+      const collection = el.matches('table, [role="list"], [role="listbox"]');
+      const viewport = style.overflowX !== 'visible' || style.overflowY !== 'visible';
+      if (collection || viewport || seenAtomElements.has(el) || !el.childElementCount) {
+        const rect = getRect(el);
+        // A scrollport exposes its box only. Visible overflow includes the full
+        // line boxes of wrapped text, even when a heading has a fixed height.
+        const right = style.overflowX === 'visible'
+          ? Math.max(rect.right, rect.left + el.clientLeft + el.scrollWidth) : rect.right;
+        const bottom = style.overflowY === 'visible'
+          ? Math.max(rect.bottom, rect.top + el.clientTop + el.scrollHeight) : rect.bottom;
+        if (collection) {
+          edges.collectionRight = Math.max(edges.collectionRight, right);
+          edges.collectionBottom = Math.max(edges.collectionBottom, bottom);
+          return;
+        }
+        if (style.pointerEvents !== 'none') edges.right = Math.max(edges.right, right);
+        edges.bottom = Math.max(edges.bottom, bottom);
+        if (viewport || !el.childElementCount) return;
+      }
     }
     noticeEdges.set(el, edges);
+    // Direct text beside a collection cannot use the wrapper's scroll extent.
     for (let node = el.firstChild; node && edges.textBudget > 0; node = node.nextSibling) {
       edges.textBudget--;
       if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue?.trim()) continue;
-      if (!isNotice && !el.childElementCount) include(getRect(el));
       const range = document.createRange();
       range.selectNodeContents(node);
-      include(range.getBoundingClientRect());
+      const rect = range.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) continue;
+      if (style.pointerEvents !== 'none') edges.right = Math.max(edges.right, rect.right);
+      edges.bottom = Math.max(edges.bottom, rect.bottom);
     }
   };
 
@@ -3234,20 +3250,18 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         overflowPx,
       });
     };
-    const overW = round2(el.scrollWidth - el.clientWidth);
-    const overH = round2(el.scrollHeight - el.clientHeight);
+    let overW = round2(el.scrollWidth - el.clientWidth);
+    let overH = round2(el.scrollHeight - el.clientHeight);
+    const edges = isNotice ? noticeEdges.get(el) : undefined;
+    if (edges) {
+      const right = r.left + el.clientLeft + el.clientWidth;
+      const bottom = r.top + el.clientTop + el.clientHeight;
+      if (edges.collectionRight > right) overW = Math.min(overW, round2(edges.right - right));
+      if (edges.collectionBottom > bottom) overH = Math.min(overH, round2(edges.bottom - bottom));
+    }
     const checkRight = clipsX && overW > 2.5 && !hasEllipsis;
     const checkBottom = clipsY && overH > 4.5 && el.tagName !== 'SPAN';
     if (!checkRight && !checkBottom) continue;
-    if (isNotice) {
-      const edges = noticeEdges.get(el);
-      if (!edges) continue;
-      const right = round2(edges.right - r.right);
-      const bottom = round2(edges.bottom - r.bottom);
-      if (checkRight && right > 2.5) recordClip('right', right);
-      else if (checkBottom && bottom > 4.5) recordClip('bottom', bottom);
-      continue;
-    }
 
     if (checkRight) {
       // W2.5: Confirm true DOM content rightmost boundary & reject false scrollWidth inflation
@@ -3255,12 +3269,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       const borderR = Number.parseFloat(s.borderRightWidth) || 0;
       const padR = Number.parseFloat(s.paddingRight) || 0;
       const innerRightLimit = r.right - borderR - padR;
-      let maxContentRight = Number.NEGATIVE_INFINITY;
-      let measuredAnyContent = false;
+      // Notice content was already sampled by the main walker. Do not walk
+      // through excluded collections again to confirm the right edge.
+      let maxContentRight = edges?.right ?? Number.NEGATIVE_INFINITY;
+      let measuredAnyContent = maxContentRight > 0;
       try {
-        const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const tw = edges ? null : document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
         const rng = document.createRange();
-        let tn = tw.nextNode();
+        let tn = tw?.nextNode();
         let tCount = 0;
         while (tn && tCount < 12) {
           if (tn.nodeValue && tn.nodeValue.trim().length > 0) {
@@ -3278,12 +3294,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
               }
             }
           }
-          tn = tw.nextNode();
+          tn = tw?.nextNode();
         }
       } catch {
         // Ignore range errors
       }
-      const maxDirectCh = Math.min(el.children.length, 12);
+      const maxDirectCh = edges ? 0 : Math.min(el.children.length, 12);
       for (let ci = 0; ci < maxDirectCh; ci++) {
         const ch = el.children[ci] as HTMLElement;
         if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
