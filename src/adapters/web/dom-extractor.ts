@@ -365,8 +365,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   const pageNotices = new WeakSet<HTMLElement>();
   const pageWidth = document.documentElement.clientWidth;
+  // A classic scrollbar narrows the layout viewport, but 100vw still reaches innerWidth.
   const spansPage = (rect: DOMRect): boolean =>
-    Math.abs(rect.left) <= 1 && Math.abs(rect.right - pageWidth) <= 1;
+    Math.abs(rect.left) <= 1 && (Math.abs(rect.right - pageWidth) <= 1 || Math.abs(rect.right - vw) <= 1);
 
   const isPageNotice = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
     // A flat region at the document edge can be part of the page header. Keep framed
@@ -377,6 +378,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       !spansPage(rect) ||
       (style.position !== 'static' && style.position !== 'relative') ||
       style.borderRadius !== '0px' ||
+      (style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0 && !isTransparentBg(style.outlineColor)) ||
       (Number.parseFloat(style.borderTopWidth) > 0 && !isTransparentBg(style.borderTopColor)) ||
       (Number.parseFloat(style.borderBottomWidth) > 0 && !isTransparentBg(style.borderBottomColor)) ||
       (Number.parseFloat(style.borderLeftWidth) > 0 && !isTransparentBg(style.borderLeftColor)) ||
@@ -393,7 +395,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     for (let i = 0; next && i < 4; i++, next = next.nextElementSibling) {
       const bar = getRect(next);
       if (bar.width <= 1 || bar.height <= 1) continue;
-      if (!next.matches('header, nav, [role="banner"], [role="navigation"]')) return false;
+      if (!next.matches('header, [role="banner"]')) {
+        if (!next.matches('nav, [role="navigation"]')) return false;
+        // Inside a wrapper, a full-width nav can be local pagination. Require a page landmark after it.
+        if (parent !== document.body && !next.nextElementSibling?.matches('main, [role="main"]')) return false;
+      }
       const barStyle = getStyle(next);
       return (
         spansPage(bar) &&
@@ -1155,6 +1161,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           climbDepth++;
           if (
             detectedCardSet.has(anc) ||
+            pageNotices.has(anc) ||
             anc.tagName === 'FORM' ||
             anc.tagName === 'SECTION' ||
             anc.tagName === 'MAIN' ||

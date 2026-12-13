@@ -35,9 +35,38 @@ const layout = `<!doctype html>
   </header>
   <main id="content"><h2 id="outside">News</h2></main>`;
 
+const inputs = '<input id="start" value="Start"><input id="end" value="End">';
+const fields = (height: number, composite = false) => `<!doctype html>
+  <style>
+    body { margin: 0 }
+    #notice { display: flex; align-items: center; padding-inline: 12px; height: ${height}px; background: #eee }
+    input { box-sizing: border-box; width: 160px; height: 32px; background: transparent; border: 0 }
+    #notice > #end { margin-left: -26px }
+    #range { border: 1px solid black }
+    header { height: 60px; background: navy }
+  </style>
+  <div id="notice" role="region" aria-label="Dates">
+    ${composite ? `<div id="range">${inputs}</div>` : inputs}
+  </div>
+  <header>Site</header>`;
+
+const navigation = '<nav><button id="prev">Previous</button><button id="next">Next</button></nav>';
+const panel = (following: string, outline = 'none') => `<!doctype html>
+  <style>
+    body, p { margin: 0 }
+    #panel { background: #eee; padding: 20px 16px 0; outline: ${outline}; outline-offset: -3px }
+    p { line-height: 40px }
+    nav { display: flex; gap: 12px }
+    button { height: 40px; width: 100px }
+  </style>
+  <div>
+    <section id="panel" role="region" aria-label="Summary"><p>Summary</p></section>
+    ${following}
+  </div>`;
+
 describe('page-wide notices and independent cards', () => {
   let browser: Browser;
-  beforeAll(async () => { browser = await chromium.launch(); });
+  beforeAll(async () => { browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] }); });
   afterAll(async () => { await browser.close(); });
 
   async function analyze(html: string, viewport = desktop, options: DomExtractOptions = {}) {
@@ -71,6 +100,47 @@ describe('page-wide notices and independent cards', () => {
   ])('retains card classification with %s', async css => {
     const { atoms } = await analyze(layout + `<style>${css}</style>`);
     expect(atoms).toContainEqual(expect.objectContaining({ selector: '#notice', kind: 'card' }));
+  });
+
+  it.each([48, 57])('keeps overlapping fields separate in a %ipx notice', async height => {
+    const { atoms, findings } = await analyze(fields(height), mobile);
+    expect(atoms.filter(a => a.subKind === 'field').map(a => a.selector)).toEqual(['#start', '#end']);
+    expect(atoms.some(a => a.selector === '#notice')).toBe(false);
+    expect(findings.some(f => f.rule === 'element-overlap' && f.anchor.selector === '#start' &&
+      f.subject.selector === '#end' && f.deltaPx === 26)).toBe(true);
+  });
+
+  it('still groups inputs inside a distinct composite field within a notice', async () => {
+    const { atoms } = await analyze(fields(48, true), mobile);
+    expect(atoms.filter(a => a.subKind === 'field').map(a => a.selector)).toEqual(['#range']);
+  });
+
+  it.each([
+    ['outlined panel beside local navigation', panel(navigation, '3px solid black')],
+    ['outlined panel beside a page banner', panel(`<header>${navigation}</header>`, '3px solid black')],
+    ['flat panel beside local navigation', panel(navigation)],
+  ])('preserves padding and both zero gaps for %s', async (_, html) => {
+    const { atoms, findings } = await analyze(html, mobile);
+    expect(atoms).toContainEqual(expect.objectContaining({ selector: '#panel', kind: 'card' }));
+    expect(findings.some(f => f.rule === 'card-padding-vertical-asymmetry' &&
+      f.subject.selector === '#panel' && f.deltaPx === 20)).toBe(true);
+    expect(findings.filter(f => f.rule === 'block-gap-collapsed' && f.anchor.selector === '#panel' && f.deltaPx === 0)
+      .map(f => f.subject.selector).sort()).toEqual(['#next', '#prev']);
+  });
+
+  it('recognizes navigation before main content inside a page wrapper and ignores transparent outlines', async () => {
+    const html = panel(`${navigation}<main>Content</main>`, '3px solid transparent');
+    const { atoms } = await analyze(html, mobile);
+    expect(atoms.some(a => a.selector === '#panel')).toBe(false);
+  });
+
+  it('accepts 100vw notices and headers beside a classic scrollbar', async () => {
+    const { atoms } = await analyze(layout + `<style>
+      html::-webkit-scrollbar { width: 16px }
+      body { height: 200vh }
+      #notice, header { width: 100vw }
+    </style>`);
+    expect(atoms.some(a => a.selector === '#notice')).toBe(false);
   });
 
   it('keeps a full-width content region followed by a local header inside an article', async () => {
