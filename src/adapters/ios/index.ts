@@ -12,6 +12,10 @@ import type {
   LayerMeta,
   VisualAtom,
 } from '../../core/types.js';
+import {
+  computeSharedFrameOpticalOcclusions,
+  type NativeLayerOcclusionNode,
+} from '../native-layer-occlusions.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -687,14 +691,15 @@ export function parseIosAccessibilityTree(
   };
 }
 
-/**
- * Splits an iOS Accessibility tree into isolated base + overlay layers
- * (`XCUIElementTypePopover`, `Menu`, `Sheet`, `Alert`) so overlay items never collide with base controls.
- */
-export function parseIosLayersFromTree(
+interface IosParsedLayersBundle {
+  readonly layers: IosLayerParseResult[];
+  readonly occlusionNodes: readonly NativeLayerOcclusionNode[];
+}
+
+function parseIosLayersWithRelations(
   rawTree: unknown,
   options: IosParseOptions = {},
-): IosLayerParseResult[] {
+): IosParsedLayersBundle {
   const start = performance.now();
   const optVw = validateOptionalPositive('IosParseOptions.screenWidthPt', options.screenWidthPt, 100, 16_384);
   const optVh = validateOptionalPositive('IosParseOptions.screenHeightPt', options.screenHeightPt, 100, 16_384);
@@ -717,6 +722,7 @@ export function parseIosLayersFromTree(
     readonly kind: LayerKind;
     readonly label: string;
     readonly surfaceRect?: BoxRect;
+    readonly parentOverlay: NormalizedIosNode | null;
   }
 
   const overlays: FoundOverlay[] = [];
@@ -761,6 +767,7 @@ export function parseIosLayersFromTree(
         kind: detected.kind,
         label: detected.label,
         surfaceRect: node.frame ? toBoxRect(node.frame) : undefined,
+        parentOverlay: enclosingOverlay,
       });
       currentEnclosing = node;
     }
@@ -802,6 +809,19 @@ export function parseIosLayersFromTree(
     },
   ];
 
+  const overlayNodeToLayerIndex = new Map<NormalizedIosNode, number>();
+  for (let i = 0; i < overlays.length; i++) {
+    overlayNodeToLayerIndex.set(overlays[i].node, i + 1);
+  }
+
+  const occlusionNodes: NativeLayerOcclusionNode[] = [
+    {
+      parentLayerIndex: null,
+      role: 'base',
+      atoms: baseExtracted.atoms,
+    },
+  ];
+
   for (let i = 0; i < overlays.length; i++) {
     const ov = overlays[i];
     const ovStart = performance.now();
@@ -832,9 +852,28 @@ export function parseIosLayersFromTree(
         anchor: ov.surfaceRect ? { surfaceRect: ov.surfaceRect } : undefined,
       },
     });
+    occlusionNodes.push({
+      parentLayerIndex: ov.parentOverlay
+        ? (overlayNodeToLayerIndex.get(ov.parentOverlay) ?? 0)
+        : 0,
+      role: 'embedded',
+      surfaceRect: ov.surfaceRect,
+      atoms: ovExtracted.atoms,
+    });
   }
 
-  return results;
+  return { layers: results, occlusionNodes };
+}
+
+/**
+ * Splits an iOS Accessibility tree into isolated base + overlay layers
+ * (`XCUIElementTypePopover`, `Menu`, `Sheet`, `Alert`) so overlay items never collide with base controls.
+ */
+export function parseIosLayersFromTree(
+  rawTree: unknown,
+  options: IosParseOptions = {},
+): IosLayerParseResult[] {
+  return parseIosLayersWithRelations(rawTree, options).layers;
 }
 
 /**
@@ -945,7 +984,7 @@ export async function loadIosDumpSnapshots(options: {
     rawScreenshotPng = await readFile(options.screenshotPath);
   }
 
-  const layers = parseIosLayersFromTree(rawTree, {
+  const { layers, occlusionNodes } = parseIosLayersWithRelations(rawTree, {
     ...options.parseOptions,
     screenWidthPt: options.screenWidthPt,
     screenHeightPt: options.screenHeightPt,
@@ -961,25 +1000,34 @@ export async function loadIosDumpSnapshots(options: {
 
   const target = options.targetLabel ?? `ios://dump/${options.treePath.split('/').pop() ?? 'tree.json'}`;
   const hasMultipleLayers = layers.length > 1;
+  const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
+    occlusionNodes,
+    baseViewport,
+    rawScreenshotPng !== undefined,
+  );
 
-  return layers.map((parsed) => ({
-    platform: 'ios',
-    unit: 'pt',
-    scaleFactor,
-    target,
-    title: `iOS (${parsed.viewport.width}×${parsed.viewport.height}pt @${scaleFactor}x)`,
-    viewport: {
-      id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    layer: hasMultipleLayers ? parsed.layer : undefined,
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: { driver: 'ios-dump' },
-  }));
+  return layers.map((parsed, idx) => {
+    const opticalOcclusions = occlusionsByLayer[idx];
+    return {
+      platform: 'ios',
+      unit: 'pt',
+      scaleFactor,
+      target,
+      title: `iOS (${parsed.viewport.width}×${parsed.viewport.height}pt @${scaleFactor}x)`,
+      viewport: {
+        id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+        label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
+        width: Math.round(parsed.viewport.width),
+        height: Math.round(parsed.viewport.height),
+      },
+      atoms: parsed.atoms,
+      layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(opticalOcclusions ? { opticalOcclusions } : {}),
+      rawScreenshotPng,
+      stats: parsed.stats,
+      deviceInfo: { driver: 'ios-dump' },
+    };
+  });
 }
 
 async function fetchWdaTree(wdaUrl: string, timeoutMs: number): Promise<string> {
@@ -1178,7 +1226,7 @@ export async function captureIosDeviceSnapshots(
     ];
   }
 
-  const layers = parseIosLayersFromTree(rawTree, options.parseOptions);
+  const { layers, occlusionNodes } = parseIosLayersWithRelations(rawTree, options.parseOptions);
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
   let scaleFactor = 3;
   if (rawScreenshotPng) {
@@ -1188,27 +1236,36 @@ export async function captureIosDeviceSnapshots(
     }
   }
   const hasMultipleLayers = layers.length > 1;
+  const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
+    occlusionNodes,
+    baseViewport,
+    rawScreenshotPng !== undefined,
+  );
 
-  return layers.map((parsed) => ({
-    platform: 'ios',
-    unit: 'pt',
-    scaleFactor,
-    target: `ios://${udid}`,
-    title: `iOS ${udid} (${parsed.viewport.width}×${parsed.viewport.height}pt)`,
-    viewport: {
-      id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    layer: hasMultipleLayers ? parsed.layer : undefined,
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: {
-      id: udid,
-      driver: usedDriver,
-      screenshotError: !rawScreenshotPng && shotErrors.length > 0 ? shotErrors.join(' | ') : undefined,
-    },
-  }));
+  return layers.map((parsed, idx) => {
+    const opticalOcclusions = occlusionsByLayer[idx];
+    return {
+      platform: 'ios',
+      unit: 'pt',
+      scaleFactor,
+      target: `ios://${udid}`,
+      title: `iOS ${udid} (${parsed.viewport.width}×${parsed.viewport.height}pt)`,
+      viewport: {
+        id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+        label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
+        width: Math.round(parsed.viewport.width),
+        height: Math.round(parsed.viewport.height),
+      },
+      atoms: parsed.atoms,
+      layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(opticalOcclusions ? { opticalOcclusions } : {}),
+      rawScreenshotPng,
+      stats: parsed.stats,
+      deviceInfo: {
+        id: udid,
+        driver: usedDriver,
+        screenshotError: !rawScreenshotPng && shotErrors.length > 0 ? shotErrors.join(' | ') : undefined,
+      },
+    };
+  });
 }
