@@ -10,7 +10,7 @@ beforeAll(async () => { browser = await chromium.launch(); });
 afterAll(async () => { await browser.close(); });
 
 async function scan(html: string, width = 1024) {
-  const page = await browser.newPage({ viewport: { width, height: 240 }, deviceScaleFactor: 2 });
+  const page = await browser.newPage({ viewport: { width, height: 240 }, deviceScaleFactor: 2, offline: true });
   try {
     await page.setContent(`<!doctype html><style>
       body { margin: 24px }
@@ -32,6 +32,23 @@ async function scan(html: string, width = 1024) {
 const arrow = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath fill='white' d='M0 2h10L5 8Z'/%3E%3C/svg%3E")`;
 const lens = `<svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="3" fill="none">
   <circle cx="8" cy="8" r="6"/><path d="M12 12L19 19"/></svg>`;
+
+const circle = '<circle cx="40" cy="15" r="8" fill="white"/>';
+const label = (attrs: string, x = 40) =>
+  `<text x="${x}" y="20" text-anchor="middle" ${attrs}>Area</text>`;
+const sprite = (content: string, defs = '', attrs = '') => scan(`
+  <style>button { width: 120px; padding: 0; background: #007bff } button + button { background: #0069d9 }</style>
+  ${`<button><svg width="80" height="30">${content}</svg></button>`.repeat(2)}
+  <svg width="0" height="0" style="position:absolute"><defs ${attrs}>${defs}</defs></svg>`, 390);
+
+function expectSameButtons(actual: Awaited<ReturnType<typeof scan>>, direct: typeof actual) {
+  expect(actual.screenshot.equals(direct.screenshot)).toBe(true);
+  const results = ({ buttons, findings }: typeof actual) => ({
+    labels: buttons.map(b => [b.text, b.controlTag]),
+    warnings: findings.filter(f => f.rule === 'low-contrast-text').map(f => [f.subject.id, f.opticalMetrics?.contrastRatio]),
+  });
+  expect(results(actual)).toEqual(results(direct));
+}
 
 describe('Web button surfaces and rendered text', () => {
   it('keeps the same contrast checks through hidden wrappers, whitespace and SVG decoration', async () => {
@@ -174,6 +191,48 @@ describe('Web button surfaces and rendered text', () => {
       expect(result.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.id))
         .toEqual([result.buttons[0].id]);
     }
+  });
+
+  it('resolves inherited paint and currentColor in the use instance, including nested overrides', async () => {
+    const icon = await sprite(circle);
+    const text = await sprite(label('fill="white"'));
+    expect(icon.buttons.map(b => b.controlTag)).toEqual(['icon-button', 'icon-button']);
+    expect(icon.findings.filter(f => f.rule === 'low-contrast-text')).toHaveLength(0);
+    expect(text.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.opticalMetrics?.contrastRatio))
+      .toEqual([3.98]);
+    for (const [paint, property] of [['fill="currentColor"', 'color'], ['style="fill:inherit"', 'fill']]) {
+      const defs = label(`id="t" ${paint}`);
+      expectSameButtons(await sprite(`${circle}<use href="#t" ${property}="transparent"/>`, defs), icon);
+      expectSameButtons(await sprite(`<use href="#t" ${property}="white"/>`, defs, `${property}="transparent"`), text);
+    }
+    const nested = `<g id="g" style="fill:currentColor"><use href="#t"/></g>
+      <text id="t" x="40" y="20" text-anchor="middle" fill="inherit"><tspan color="white">Area</tspan></text>`;
+    expectSameButtons(await sprite('<use href="#g" color="transparent"/>', nested), text);
+    expectSameButtons(await sprite(`${circle}<use href="#g" fill-opacity="0"/>`, nested), icon);
+    expectSameButtons(await sprite('<g fill="currentColor"><use href="#t" color="transparent"/></g>',
+      label('id="t" color="white"')), text);
+    expectSameButtons(await sprite('<use href="#t" fill-opacity="0"/>',
+      label('id="t" fill="white" fill-opacity="1" opacity="inherit"'), 'opacity="0"'), text);
+    expectSameButtons(await sprite(`${circle}<use href="#t" color="transparent"/>`,
+      label('id="t" fill="none" stroke="currentColor"')), icon);
+  });
+
+  it('clips each referenced label independently of visible shapes and applies use offsets', async () => {
+    const icon = await sprite(circle);
+    const text = await sprite(label('fill="white"'));
+    const defs = `<g id="mixed">${circle}${label('fill="white"', 200)}</g>`;
+    expectSameButtons(await sprite(circle + label('fill="white"', 200)), icon);
+    expectSameButtons(await sprite('<use href="#mixed"/>', defs), icon);
+    expectSameButtons(await sprite('<use href="#mixed" x="-160"/>', defs), text);
+    expectSameButtons(await sprite('<use href="#nested" x="-60"/>',
+      defs + '<g id="nested" transform="translate(-80 0)"><use href="#mixed" x="-20"/></g>'), text);
+    const mixed = circle.replace('cx="40"', 'cx="10"') + label('fill="white"');
+    const direct = await sprite(mixed);
+    expect(direct.buttons.map(b => b.text)).toEqual(['Area', 'Area']);
+    expectSameButtons(await sprite('<use href="#both"/>', `<g id="both">${mixed}</g>`), direct);
+    // The label fits inside the wider button, but starts beyond the SVG viewport.
+    expectSameButtons(await sprite('<use href="#edge"/>',
+      `<g id="edge">${circle}<text x="82" y="20" fill="white">Area</text></g>`), icon);
   });
 
   it('follows only rendered SVG references and bounds cyclic or repeated references', async () => {

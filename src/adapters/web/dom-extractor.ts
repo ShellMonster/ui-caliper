@@ -648,13 +648,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   // Only prune effects that descendants cannot override. In particular, visibility
   // and text fill must be checked on the element actually painting each run.
-  const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, inInstance: boolean): boolean => {
+  const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, inInstance: boolean, opacity: string): boolean => {
     if (style.display === 'contents') return false;
     if (
       style.display === 'none' ||
       // Non-atomic inline boxes do not establish size/layout containment.
       (style.contentVisibility === 'hidden' && style.display !== 'inline') ||
-      Number(style.opacity) === 0 ||
+      Number(opacity) === 0 ||
       style.clipPath === 'inset(50%)' ||
       (style.position === 'absolute' && style.clip === 'rect(0px, 0px, 0px, 0px)')
     ) return true;
@@ -664,14 +664,30 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return r.width <= 1 && r.height <= 1;
   };
 
-  type SvgPaint = Pick<CSSStyleDeclaration, 'visibility' | 'fill' | 'fillOpacity' | 'stroke' | 'strokeOpacity' | 'strokeWidth'>;
-  // A use instance inherits paint from its host, not the definition's ancestors.
-  // Keep explicit presentation attributes, inline styles and computed overrides.
-  const instancePaint = (el: SVGElement, style: CSSStyleDeclaration, inherited: SvgPaint): SvgPaint => {
-    const parent = el.parentElement && getStyle(el.parentElement);
-    const value = (key: keyof SvgPaint, attr: string = key) =>
-      el.hasAttribute(attr) || el.style[key] || style[key] !== parent?.[key] ? style[key] : inherited[key];
+  type SvgPaint = Pick<CSSStyleDeclaration,
+    'color' | 'visibility' | 'opacity' | 'fill' | 'fillOpacity' | 'stroke' | 'strokeOpacity' | 'strokeWidth'>;
+  // Computed paint on a definition has already resolved inherit and currentColor
+  // against the source tree. Keep currentColor symbolic until the glyph is painted.
+  const svgPaint = (el: SVGElement, style: CSSStyleDeclaration, inherited?: SvgPaint, inInstance = false): SvgPaint => {
+    const parent = inInstance && el.parentElement ? getStyle(el.parentElement) : null;
+    const value = (key: keyof SvgPaint, attr: string = key) => {
+      const isPaint = key === 'fill' || key === 'stroke';
+      if (!inInstance && !isPaint) return style[key];
+      const specified = (el.style[key] || el.getAttribute(attr))?.trim().toLowerCase();
+      const inherits = !specified || specified === 'inherit' || specified === 'unset';
+      if (isPaint && style[key] === style.color &&
+          (specified === 'currentcolor' || (inherits && inherited?.[key] === 'currentcolor'))) {
+        return 'currentcolor';
+      }
+      if (!inInstance || !inherited) return style[key];
+      if (specified === 'inherit' || (key === 'color' && specified === 'currentcolor')) return inherited[key];
+      // Opacity applies to the group as a whole and only inherits explicitly.
+      if (key === 'opacity') return style[key];
+      if (specified === 'unset' || (!specified && style[key] === parent?.[key])) return inherited[key];
+      return style[key];
+    };
     return {
+      color: value('color'), opacity: value('opacity'),
       visibility: value('visibility'), fill: value('fill'), fillOpacity: value('fillOpacity', 'fill-opacity'),
       stroke: value('stroke'), strokeOpacity: value('strokeOpacity', 'stroke-opacity'),
       strokeWidth: value('strokeWidth', 'stroke-width'),
@@ -683,14 +699,44 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   ): boolean => {
     if (el instanceof SVGElement) {
       if (!(el instanceof SVGTextContentElement)) return false;
-      return (paint.fill !== 'none' && Number(paint.fillOpacity) > 0 && !isTransparentBg(paint.fill)) ||
-        (paint.stroke !== 'none' && Number(paint.strokeOpacity) > 0 &&
-          Number.parseFloat(paint.strokeWidth) > 0 && !isTransparentBg(paint.stroke));
+      const painted = (value: string, opacity: string) => value !== 'none' && Number(opacity) > 0 &&
+        !isTransparentBg(value === 'currentcolor' ? paint.color : value);
+      return painted(paint.fill, paint.fillOpacity) ||
+        (Number.parseFloat(paint.strokeWidth) > 0 && painted(paint.stroke, paint.strokeOpacity));
     }
     return clippedBackground ||
       parseCssRgba(style.webkitTextFillColor || style.color)?.[3] !== 0 ||
       (Number.parseFloat(style.webkitTextStrokeWidth) > 0 && parseCssRgba(style.webkitTextStrokeColor)?.[3] !== 0) ||
       style.textShadow !== 'none';
+  };
+
+  type SvgInstance = { projection: DOMMatrix | null; viewport: SVGSVGElement | null };
+  const svgMatrices = new WeakMap<SVGGraphicsElement, DOMMatrix | null>();
+  const svgTextBoxes = new WeakMap<SVGTextContentElement, DOMRect>();
+  const screenMatrix = (el: SVGGraphicsElement): DOMMatrix | null => {
+    const cached = svgMatrices.get(el);
+    if (cached !== undefined) return cached;
+    const matrix = el.getScreenCTM();
+    const result = matrix && DOMMatrix.fromMatrix(matrix);
+    svgMatrices.set(el, result);
+    return result;
+  };
+
+  // Replace the definition parent's coordinate system with the host's. The
+  // browser includes transforms in the CTM, but applies use x/y separately.
+  const useProjection = (use: SVGUseElement, target: SVGElement, outer?: SvgInstance): DOMMatrix | null => {
+    if (!(target.parentElement instanceof SVGGraphicsElement) ||
+        (target.matches('symbol, svg') && target.hasAttribute('viewBox'))) return null;
+    const host = screenMatrix(use);
+    const source = screenMatrix(target.parentElement);
+    if (!host || !source || (outer && !outer.projection)) return null;
+    const style = getStyle(use);
+    const offset = (axis: 'x' | 'y') => {
+      const length = style.getPropertyValue(axis);
+      return length.endsWith('px') ? Number.parseFloat(length) : use[axis].animVal.value;
+    };
+    const matrix = outer?.projection ? outer.projection.multiply(host) : host;
+    return matrix.translate(offset('x'), offset('y')).multiply(source.inverse());
   };
 
   const iconSelector = 'svg, img, i, [data-icon], span';
@@ -704,10 +750,39 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const references = new Set<Element>();
     const overlapsButton = (r: DOMRect) => r.width > 0 && r.height > 0 &&
       r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom;
+    const visibleSvgBox = (r: DOMRect, viewport: SVGSVGElement | null): boolean => {
+      if (!overlapsButton(r)) return false;
+      if (!viewport) return true;
+      const clip = getRect(viewport);
+      const style = getStyle(viewport);
+      return (style.overflowX === 'visible' || (r.right > clip.left && r.left < clip.right)) &&
+        (style.overflowY === 'visible' || (r.bottom > clip.top && r.top < clip.bottom));
+    };
+    const visibleSvgText = (el: SVGTextContentElement, instance?: SvgInstance): boolean => {
+      if (!instance) return visibleSvgBox(getRect(el), el.ownerSVGElement);
+      // A use box can include unrelated visible shapes. Project only this
+      // text's local box, retaining the host evidence if layout is unavailable.
+      const source = screenMatrix(el);
+      if (!source || !instance.projection) return true;
+      const m = instance.projection.multiply(source);
+      if (!Number.isFinite(m.a)) return true;
+      let local = svgTextBoxes.get(el);
+      if (!local) {
+        local = el.getBBox();
+        svgTextBoxes.set(el, local);
+      }
+      if (!local.width || !local.height) return true;
+      const { x, y, width, height } = local;
+      const center = m.transformPoint({ x: x + width / 2, y: y + height / 2 });
+      const w = Math.abs(m.a * width) + Math.abs(m.c * height);
+      const h = Math.abs(m.b * width) + Math.abs(m.d * height);
+      return visibleSvgBox(new DOMRect(center.x - w / 2, center.y - h / 2, w, h), instance.viewport);
+    };
     // Bound all DOM work separately from the 32 meaningful text runs. Walk direct
     // children so rejected subtrees (including SVG paths and metadata) cost one visit.
     const visit = (
-      el: Element, depth: number, clippedBackground: boolean, positioned = false, inherited?: SvgPaint,
+      el: Element, depth: number, clippedBackground: boolean, positioned = false,
+      inherited?: SvgPaint, instance?: SvgInstance,
     ): boolean => {
       if (depth > 32) return false;
       if (el instanceof SVGElement) {
@@ -715,12 +790,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
             !(el instanceof SVGSymbolElement && references.has(el))) return true;
       } else if (SKIP_TAGS.has(el.tagName)) return true;
       const style = getStyle(el);
-      if (hidesButtonSubtree(el, style, !!inherited)) return true;
-      const paint = inherited && el instanceof SVGElement ? instancePaint(el, style, inherited) : style;
+      const paint = el instanceof SVGElement ? svgPaint(el, style, inherited, !!instance) : style;
+      if (hidesButtonSubtree(el, style, !!instance, paint.opacity)) return true;
       if (el instanceof SVGUseElement) {
         // Only the outer instance has layout. Resolve fragments in this tree only;
         // never load external sprites or expand cycles and repeated uses unboundedly.
-        if (!inherited && !overlapsButton(getRect(el))) return true;
+        if (!instance && !visibleSvgBox(getRect(el), el.ownerSVGElement)) return true;
         const href = el.href.animVal;
         if (!href.startsWith('#')) return false;
         const root = el.getRootNode();
@@ -729,7 +804,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         if (!(target instanceof SVGElement) || references.has(target)) return true;
         if (--remaining < 0) return false;
         references.add(target);
-        const complete = visit(target, depth + 1, clippedBackground, false, paint);
+        const complete = visit(target, depth + 1, clippedBackground, false, paint, {
+          projection: useProjection(el, target, instance), viewport: instance ? instance.viewport : el.ownerSVGElement,
+        });
         references.delete(target);
         return complete;
       }
@@ -743,7 +820,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       for (let node = el.firstChild; node; node = node.nextSibling) {
         if (--remaining < 0) return false;
         if (node instanceof Element) {
-          if (!badges.includes(node) && !visit(node, depth + 1, clipped, checkPosition, inherited && paint)) return false;
+          if (!badges.includes(node) && !visit(node, depth + 1, clipped, checkPosition, paint, instance)) return false;
         } else if (node instanceof Text && visible && paintsGlyphs(el, style, clipped, paint)) {
           if (!node.data.trim()) {
             if (text) text += ' ';
@@ -751,18 +828,20 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           }
           // Positioned descendants can paint back into the button even when their
           // containing block is empty or outside it. Test the run, not its wrapper.
-          if (checkPosition && !inherited) {
+          if (el instanceof SVGTextContentElement) {
+            if (!visibleSvgText(el, instance)) continue;
+          } else if (checkPosition && !instance) {
             range ??= document.createRange();
             range.selectNodeContents(node);
             if (!overlapsButton(range.getBoundingClientRect())) continue;
           }
           if (++runs > 32) return false;
           // A Range on a definition would measure the source instead of this instance.
-          if (!inherited) textNodes.push(node);
+          if (!instance) textNodes.push(node);
           text += node.data;
         }
       }
-      if (el !== button && !inherited && visible && icons.length < 8 && el.matches(iconSelector) &&
+      if (el !== button && !instance && visible && icons.length < 8 && el.matches(iconSelector) &&
           (!checkPosition || overlapsButton(getRect(el))) &&
           (!(el instanceof SVGSVGElement) || runs === runsBefore)) icons.push(el);
       return true;
