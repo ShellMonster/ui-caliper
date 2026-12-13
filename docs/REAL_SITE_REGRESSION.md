@@ -2,7 +2,7 @@
 
 `pnpm test`、发布工作流和 `prepublishOnly` 都会运行 [这组 Vitest 测试](../test/real-site-regression.test.ts)。只跑本组可用 `pnpm exec vitest run test/real-site-regression.test.ts`。使用项目已有的 Playwright Chromium，浏览器上下文离线，页面由 `setContent` 在内存中创建。
 
-本组锁定 **7 次真实命中、4 次历史误报和 1 组漏采**，另有 1 个合成漏检对照。6 条未决只作记录。原批 58 条与补测 11 条的页面和图层策略不同，样本经过挑选，不能据此估算整站准确率或召回率。
+本组锁定 **7 次真实命中、4 次历史误报和 1 组漏采**，另有 1 个合成漏检对照。4 次误报分别来自 DataTables 分页和 GOV.UK 搜索，各 2 次。原批 58 条与补测 11 条的页面和图层策略不同，样本经过挑选，不能据此估算整站准确率或召回率。
 
 ## 证据和输入的边界
 
@@ -38,14 +38,14 @@ AdminLTE 原截图有标线，三处均从另一层同坐标无遮挡区域核�
 |shop-row-small|漏采，Start Bootstrap M，原提取为首排卡片 0/2、操作 1/2|两张 159 px 宽卡片均保留，间隔 24。两行和单行操作高 62、38，各归属对应卡片。核对四个对象的位置，不把零告警当成覆盖|
 |probe-words-down|合成漏检，源自 MUI 图标复核的本地 words-down 探针，650×200|两项图文净距 2.5、2。仅首项触发 `pill-text-vertical-asymmetry`，差值 +7.5，第二项不应被指为组内偏移。此例不计入实站结果|
 
-## 未决记录
+## 历史未决记录与补证
 
-以下只有几何观察值，证据不足以给出应报或免报的预期。不要作为通过条件或统计真值。
+原批 58 条和补测 11 条在核账时各有 3 条未决。下表保留这 6 条的历史编号，前三条来自原批，后三条来自补测。补证后，MUI 桌面 F-2 已确认为算法误报，由独立测试覆盖，不计入本组的 4 次误报。其余 5 条仍缺完整实站证据，不作为回归判据。
 
-|稳定 ID|历史对象与规则|观察与缺口|
+|稳定 ID|历史对象与规则|补证结论与缺口|
 |---|---|---|
-|github-focus-small|GitHub Docs M F-1 A-4 · focus-ring-clipped|左侧净距 1，缺实际键盘聚焦对照|
-|mui-card-wide|MUI D F-2 A-22 · card-padding-vertical-asymmetry|上、下内距 1、25，卡片从 y=935 起，缺完整入屏证据|
+|github-focus-small|GitHub Docs M F-1 A-4 · focus-ring-clipped|左侧净距 1。离线模拟 `:focus-visible` 时，2 px 内描边（偏移 −2 px）四边完整。仅能判定模拟状态下误报，未验证实站键盘聚焦路径|
+|mui-card-wide|MUI D F-2 A-22 · card-padding-vertical-asymmetry|算法误报。加高视口后可见从 y=935 开始的完整卡片。绝对定位的辅助按钮 A-23 占有布局框，但无可见绘制。离线回放时，仅从内距计算中排除该框，上下内距就从 1 / 25 恢复为 25 / 25，告警消失。v0.4.3 已修复，见[卡片内距回归测试](../test/web-card-padding.test.ts)|
 |webdev-focus-wide|web.dev D F-1 A-3 · focus-ring-clipped|顶部净距 0，缺聚焦后轮廓|
 |table-header-wide|DataTables D F-5 A-2 / A-1 · y-rail-row-misalign|同顶 15，底差 5、中线差 2.5，缺底对齐设计依据|
 |table-header-small|DataTables M F-3 A-2 / A-1 · y-rail-row-misalign|同顶 81.17，底差 5、中线差 2.5，缺底对齐设计依据|
