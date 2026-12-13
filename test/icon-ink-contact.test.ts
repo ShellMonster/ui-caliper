@@ -7,7 +7,10 @@ import { decodePng, type PixelImage } from '../src/core/png-codec.js';
 import type { VisualAtom } from '../src/core/types.js';
 
 let browser: Browser;
-beforeAll(async () => { browser = await chromium.launch(); });
+beforeAll(async () => {
+  // These RGB mixtures require a common glyph coverage across all three channels.
+  browser = await chromium.launch({ args: ['--disable-lcd-text'] });
+});
 afterAll(async () => { await browser.close(); });
 
 const square = '<rect x="2.5" y="2.5" width="15" height="15" rx="3" fill="#0073e6"/>';
@@ -18,7 +21,7 @@ const button = (offset: number, shape = square, label = 'Select', style = '') =>
   `<button style="${style}"><svg width="20" height="20" aria-hidden="true">${shape}</svg>` +
   `<span style="left:${offset}px">${label}</span></button>`;
 
-async function scan(controls: string[], css = '', dpr = 2) {
+async function scan(controls: string[], css = '', dpr = 2, gaps: number[] = []) {
   const page = await browser.newPage({ viewport: { width: 640, height: 480 }, deviceScaleFactor: dpr, offline: true });
   try {
     // Serve an opaque cross-origin stylesheet entirely in memory.
@@ -41,6 +44,28 @@ async function scan(controls: string[], css = '', dpr = 2) {
     </defs></svg>
     <main>${['both', 'icon', 'text', 'blank'].map(name =>
       `<section class="${name}">${controls.join('')}</section>`).join('')}</main>`);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    if (gaps.length) {
+      // Shift all four copies by whole physical pixels. Derive the correction
+      // from the isolated ink only, before extracting any analyzer hints.
+      const image = decodePng(await page.screenshot());
+      const boxes = await page.locator('.both button').evaluateAll(nodes => nodes.map(node => ({
+        rect: node.getBoundingClientRect().toJSON(), trailing: getComputedStyle(node).flexDirection === 'row-reverse',
+      })));
+      const shifts = gaps.map((gap, i) => {
+        const { trailing } = boxes[i];
+        const actual = reference(image, boxes[i], trailing, dpr).gap;
+        expect(Number.isFinite(actual)).toBe(true);
+        return (trailing ? -1 : 1) * Math.round((gap - actual) * dpr) / dpr;
+      });
+      await page.evaluate(offsets => {
+        for (const section of document.querySelectorAll('main section')) {
+          section.querySelectorAll('button > span').forEach((span, i) => {
+            if (span instanceof HTMLElement && offsets[i]) span.style.left = (parseFloat(span.style.left) + offsets[i]) + 'px';
+          });
+        }
+      }, shifts);
+    }
     const before = await page.screenshot();
     const { atoms } = await page.evaluate(extractVisualAtomsInBrowser, {});
     expect((await page.screenshot()).equals(before)).toBe(true);
@@ -57,7 +82,7 @@ async function scan(controls: string[], css = '', dpr = 2) {
 
 // Three static copies share the original's subpixel origin. Compare each layer
 // against the empty control independently of the analyzer's hints and colors.
-function reference(image: PixelImage, atom: VisualAtom, trailing = false, dpr = 2) {
+function reference(image: PixelImage, atom: Pick<VisualAtom, 'rect'>, trailing = false, dpr = 2) {
   const r = atom.rect;
   let gap = Infinity;
   let overlap = 0;
@@ -82,12 +107,10 @@ function reference(image: PixelImage, atom: VisualAtom, trailing = false, dpr = 
 
 describe('icon and label contact', () => {
   it.each([false, true])('distinguishes positive gaps, contact and likely overlap (trailing=%s)', async trailing => {
-    const control = (dx: number) => trailing ? button(-dx, square, 'Select', 'flex-direction:row-reverse') : button(dx);
-    // Compensate for the installed font's side bearing using only the isolated layers.
-    const calibration = await scan([control(-3.5)]);
-    const bearing = reference(calibration.image, calibration.buttons[0], trailing).gap;
-    const offsets = [-2, -3, -3.5, -6].map(dx => control(dx - bearing));
-    const { buttons, image, measurements, contacts, findings } = await scan(offsets);
+    const control = (dx: number) => button(trailing ? -dx : dx, square, 'Help', trailing ? 'flex-direction:row-reverse' : '');
+    const { buttons, image, measurements, contacts, findings } = await scan(
+      [-2, -3, -3.5, -6].map(control), '', 2, [1.5, 0.5, 0, -2.5],
+    );
     const truth = buttons.map(a => reference(image, a, trailing));
     expect(truth.map(t => t.gap)).toEqual([1.5, 0.5, 0, -2.5]);
     expect(truth.slice(0, 3).every(t => !t.overlap)).toBe(true);
@@ -112,7 +135,7 @@ describe('icon and label contact', () => {
       ...['Help', 'Info', 'Buy'].map(label => button(-3, outlined, label)),
       button(-3, use.replace('#square', '#outlined'), 'Help'),
       button(-3, use.replace('<use', '<use stroke="currentColor" stroke-width="1"'), 'Help'),
-    ]);
+    ], '', 2, [0.5, 0.5, 0.5, 0.5, 0.5]);
     for (const atom of buttons) expect(reference(image, atom)).toEqual({ gap: 0.5, overlap: 0 });
     expect(measurements).toHaveLength(5);
     expect(contacts).toEqual([]);
@@ -122,15 +145,15 @@ describe('icon and label contact', () => {
   it('requires continuous ink past the full stroke and never infers its penetration', async () => {
     const thick = outlined.replace('stroke-width="1"', 'stroke-width="2"');
     const { buttons, image, contacts, measurements } = await scan([
-      button(-3.5, outlined, 'Help'),
+      button(-3.5, outlined, 'Help', 'font-size:15px'),
       button(4, thick, 'Select', 'flex-direction:row-reverse'),
       button(-6, `<g transform="translate(2 2) scale(.8)">${outlined}</g>`),
-      button(-5, thick, 'Info'), // First glyph hidden in the stroke.
+      button(-5, thick, 'Info', 'font-size:11px;letter-spacing:3px'), // First glyph hidden in the stroke.
       button(-6, use.replace('#square', '#outlined')),
       button(-6, outlined.replace('#0073e6', 'none')),
       button(-6, outlined.replace('#1a1e23', '#1a1e24')),
       button(-6, outlined, 'Select', 'color:transparent'),
-    ]);
+    ], '', 2, [0]);
     expect(reference(image, buttons[0]).gap).toBe(0);
     for (const i of [1, 2, 3]) expect(reference(image, buttons[i], i === 1).overlap).toBeGreaterThan(0);
     expect(buttons[2].iconTextHint?.outlinedRect?.strokeWidthPx).toBeCloseTo(0.8);
@@ -142,17 +165,22 @@ describe('icon and label contact', () => {
   it('requires visible, independently colored stroke ink and only counts painted geometry', async () => {
     const hidden = '<circle cx="10" cy="10" r="5"';
     const { buttons, image, contacts } = await scan([
-      button(-2, outlineOnly),
-      button(-3, outlineOnly),
-      button(-3, use.replace('#square', '#outlineOnly')),
+      button(-2, outlineOnly, 'Help'),
+      button(-3, outlineOnly, 'Help'),
+      button(-3, use.replace('#square', '#outlineOnly'), 'Help'),
       button(-6, square + hidden + ' visibility="hidden"/>' + hidden + ' opacity="0"/>' +
-        hidden + ' display="none"/>' + hidden + ' fill="none" stroke="transparent"/>'),
-      button(-6, use.replace('#square', '#decorated')),
+        hidden + ' display="none"/>' + hidden + ' fill="none" stroke="transparent"/>', 'Help'),
+      button(-6, use.replace('#square', '#decorated'), 'Help'),
       button(-6, square + hidden + ' fill="red"/>'),
       button(-6, outlineOnly.replace('width="1"', 'width="0"')),
       button(-6, outlineOnly.replace('#0073e6', 'transparent')),
       button(-6, outlineOnly.replace('#0073e6', 'currentColor')),
-    ]);
+    ], '', 2, [1, 0, 0, -2.5, -2.5]);
+    for (const atom of buttons.slice(3, 5)) {
+      const truth = reference(image, atom);
+      expect(truth.gap).toBe(-2.5);
+      expect(truth.overlap).toBeGreaterThan(0);
+    }
     expect(buttons.slice(0, 3).map(a => reference(image, a).gap)).toEqual([1, 0, 0]);
     expect(buttons.slice(5).every(a => !a.iconTextHint)).toBe(true);
     expect(contacts.map(f => [f.subject.id, f.deltaPx])).toEqual([
@@ -161,38 +189,78 @@ describe('icon and label contact', () => {
   });
 
   it('does not extend the tips of a concave outline across its recess', async () => {
-    const notch = '<path d="M2 2 H18 V4 H12 V16 H18 V18 H2Z" fill="none" stroke="#0073e6" stroke-width="1"/>';
-    const { buttons, image, contacts } = await scan([button(-9, notch)]);
-    expect(reference(image, buttons[0])).toEqual({ gap: -0.5, overlap: 3 });
+    const notch = '<path d="M2 2 H18 V3.5 H12 V16.5 H18 V18 H2Z" fill="none" stroke="#0073e6" stroke-width="1"/>';
+    const { buttons, image, contacts } = await scan([button(-9, notch)], '', 2, [-0.5]);
+    const truth = reference(image, buttons[0]);
+    expect(truth.gap).toBe(-0.5);
+    expect(truth.overlap).toBeGreaterThan(0);
     expect(contacts.map(f => f.deltaPx)).toEqual([0]);
   });
 
   it('distinguishes weak fringes from a stroke reappearing inside a glyph at DPR 1', async () => {
     const { buttons, image, contacts, measurements } = await scan([
+      button(-3, outlineOnly, 'Help', 'font-size:15px;color:#777'),
       ...['#777', '#606060', '#1a1e23'].map(color => button(-3, outlineOnly, 'Help', 'color:' + color)),
       button(-6, outlineOnly),
-    ], '', 1);
-    expect(buttons.map(a => reference(image, a, false, 1))).toEqual([
-      { gap: 1, overlap: 0 }, { gap: 1, overlap: 0 }, { gap: 0, overlap: 0 }, { gap: -3, overlap: 9 },
-    ]);
-    expect(measurements.map(m => m.metrics.iconTextRowGap)).toEqual([1, 1, 0, 0]);
-    expect(contacts.map(f => f.subject.id)).toEqual(buttons.slice(2).map(a => a.id));
+    ], '', 1, [1, 1, 1, 0, -3]);
+    const truth = buttons.map(a => reference(image, a, false, 1));
+    expect(truth.map(t => t.gap)).toEqual([1, 1, 1, 0, -3]);
+    expect(truth.slice(0, 4).every(t => !t.overlap)).toBe(true);
+    expect(truth[4].overlap).toBeGreaterThan(0);
+    expect(measurements.map(m => m.metrics.iconTextRowGap)).toEqual([1, 1, 1, 0, 0]);
+    expect(contacts.map(f => f.subject.id)).toEqual(buttons.slice(3).map(a => a.id));
+  });
+
+  it('distinguishes a quantized gray stem from a weak stem over a faint blue edge', async () => {
+    // Reproduce the nine-row leading edge of Liberation Sans Bold Help at DPR 1.
+    // Paint the first two columns explicitly so the installed font cannot change
+    // the coverage. The last control adds a faint icon fringe under the stem.
+    const { buttons, image, measurements, contacts } = await scan(
+      ['79', '7b', '7d', '79'].map(alpha => button(-2, outlineOnly, 'Help', 'color:#777;--edge:#777777' + alpha)),
+      `span::before { content:""; position:absolute; left:-1px; top:5px; width:1px; height:9px;
+         background:var(--edge); box-shadow:1px 0 #777 }
+       button:last-child svg { box-shadow:inset -2px 0 #0073e606 }`, 1,
+    );
+    const rgb = (control: number, column: number, y: number) => {
+      const { left, top } = buttons[control].rect;
+      const i = ((top + 8 + y) * image.width + column * 144 + Math.round(left + 28)) * 4;
+      return Array.from(image.data.subarray(i, i + 3));
+    };
+    for (let y = 0; y < 9; y++) {
+      expect(rgb(0, 3, y)).toEqual([250, 251, 251]);
+      expect(rgb(0, 1, y)).toEqual(rgb(0, 3, y));
+      expect(rgb(0, 2, y)).toEqual([187, 188, 188]); // 63
+      expect(rgb(1, 2, y)).toEqual([186, 187, 187]); // 64
+      expect(rgb(2, 2, y)).toEqual([185, 186, 186]); // 65
+      expect(rgb(1, 0, y)).toEqual(rgb(1, 2, y));
+      expect(rgb(1, 1, y)).toEqual(rgb(1, 3, y));
+      expect(rgb(3, 2, y)).toEqual(rgb(0, 2, y));
+      expect(rgb(3, 1, y)).toEqual([244, 248, 250]);
+      expect(rgb(3, 0, y)).toEqual([184, 186, 187]); // mixed, solved text ≈ 63.77
+    }
+    const truth = buttons.map(a => reference(image, a, false, 1));
+    expect(truth.map(t => t.gap)).toEqual([1, 0, 0, 1]);
+    expect(truth.every(t => t.overlap === 0)).toBe(true);
+    expect(measurements.map(m => m.metrics.iconTextRowGap)).toEqual([1, 0, 0, undefined]);
+    expect(contacts.map(f => f.subject.id)).toEqual([buttons[1].id, buttons[2].id]);
   });
 
   it('separates the two antialiased contributions at fractional DPR', async () => {
     const { buttons, image, contacts } = await scan([
       button(3, square, 'Buy', 'flex-direction:row-reverse'),
       button(-3.5, outlineOnly, 'Help'),
-    ], '', 1.5);
+    ], '', 1.5, [1 / 1.5, -1 / 1.5]);
     expect(reference(image, buttons[0], true, 1.5)).toEqual({ gap: 1 / 1.5, overlap: 0 });
-    expect(reference(image, buttons[1], false, 1.5).overlap).toBeGreaterThan(0);
+    const covered = reference(image, buttons[1], false, 1.5);
+    expect(covered.gap).toBe(-1 / 1.5);
+    expect(covered.overlap).toBeGreaterThan(0);
     expect(contacts.map(f => f.subject.id)).toEqual([buttons[1].id]);
   });
 
   it('reports only contact when independent layers overlap by one physical pixel', async () => {
     const { buttons, contacts, image } = await scan([
-      button(-4), button(4, square, 'Select', 'flex-direction:row-reverse'),
-    ]);
+      button(-4, square, 'Help'), button(4, square, 'Help', 'flex-direction:row-reverse'),
+    ], '', 2, [-0.5, -0.5]);
     for (const [i, atom] of buttons.entries()) {
       const truth = reference(image, atom, i === 1);
       expect(truth.gap).toBe(-0.5);
@@ -247,13 +315,13 @@ describe('icon and label contact', () => {
     expect(buttons.map(b => b.iconTextHint?.icon.width)).toEqual([15, 12, 15, 18.75, 15]);
     expect(buttons[2].iconTextHint!.text.width).toBeLessThan(buttons[0].iconTextHint!.text.width);
     expect(contacts.map(f => f.subject.id)).toEqual(buttons.map(b => b.id));
-    for (const button of buttons.slice(0, 4)) expect(reference(image, button).overlap).toBeGreaterThan(0);
+    for (const [i, atom] of buttons.entries()) expect(reference(image, atom, i === 4).overlap).toBeGreaterThan(0);
     const en = analyzePillOpticalAlignment(buttons, image, 2, 'px', { lang: 'en' });
     expect(en.findings.some(f => f.rule === 'icon-text-contact' && /likely.*overlap/i.test(f.message))).toBe(true);
   });
 
   it('rejects hidden or clipped labels, transparent decoration and ambiguous ink', async () => {
-    const { buttons, measurements, contacts } = await scan([
+    const { buttons, image, measurements, contacts } = await scan([
       button(-6, square, '<b style="visibility:hidden">Select</b>'),
       button(-6, square, '<b style="opacity:0">Select</b>'),
       button(-6, square, '<b style="display:block;overflow:hidden;width:38px;text-indent:42px">Select</b>'),
@@ -270,6 +338,7 @@ describe('icon and label contact', () => {
     expect(buttons[3].text).toBe('Select');
     expect(measurements.some(m => m.atom === buttons[3])).toBe(true);
     expect(buttons[8].iconTextHint!.icon.right).toBeGreaterThan(buttons[8].iconTextHint!.text.left);
+    expect(reference(image, buttons[8]).gap).toBeGreaterThan(0);
     expect(contacts).toEqual([]);
   });
 });

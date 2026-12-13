@@ -368,6 +368,10 @@ function measureIconTextBoundary(
   if (Math.abs(det) < 12 * Math.max(textContrast, iconContrast)) return;
   const c = 3 - a - b;
   const minInk = 64;
+  // A pure glyph right at the cutoff can acquire a tiny apparent icon share
+  // when its three channels round independently. Only accept that exact RGB
+  // triplet. Rounding every solved share would also promote mixed fringes.
+  const thresholdGlyph = glyph.map((delta, i) => Math.round(bg[i] + delta * minInk / textContrast));
   const textStart = Math.floor(start) - 1;
   // Allow half a logical pixel of layout snapping for unstroked shapes.
   const iconLimit = strokeColor ? to : Math.floor(s / 2);
@@ -392,7 +396,9 @@ function measureIconTextBoundary(
         const iconShare = (u * glyph[b] - v * glyph[a]) / det;
         if (textShare >= -0.02 && iconShare >= -0.02 && textShare + iconShare <= 1.02 &&
             Math.abs(p[c] - bg[c] - textShare * glyph[c] - iconShare * mark[c]) <= 6) {
-          label = i >= textStart && textShare * textContrast >= minInk;
+          const textInk = textShare * textContrast;
+          label = i >= textStart && (textInk >= minInk ||
+            (Math.round(textInk) === minInk && thresholdGlyph.every((value, k) => value === p[k])));
           // The glyph attenuates the icon by (1 - textShare). Require a
           // visible remainder and allow four channel levels for rounding.
           painted = i <= iconLimit && iconShare >= 0.1 &&
