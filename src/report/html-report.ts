@@ -1,7 +1,15 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { normalizeReportLang } from '../core/i18n.js';
-import type { CoordUnit, PageScanResult, ReportLang } from '../core/types.js';
+import type { PageScanResult, ReportLang } from '../core/types.js';
+import {
+  formatEvidenceSource,
+  safePlatformLabel,
+  safeUnitLabel,
+  summarizeReportCoverage,
+  summarizeViewCoverage,
+  type ViewCoverageSummary,
+} from './coverage-summary.js';
 import { describeFinding, toReportFinding } from './finding-evidence.js';
 
 export interface HtmlReportOptions {
@@ -21,15 +29,69 @@ function safeSeverityClass(severity: unknown): 'error' | 'warn' {
   return severity === 'error' ? 'error' : 'warn';
 }
 
-function safePlatformLabel(platform: unknown): string {
-  if (platform === 'ios') return 'iOS';
-  if (platform === 'android') return 'Android';
-  return 'Web';
-}
+function renderCoveragePanel(summary: ViewCoverageSummary, lang: ReportLang): string {
+  const en = lang === 'en';
+  if (!summary.available) {
+    return `<div class="cov-panel cov-legacy">
+      <div class="cov-head">
+        <strong>${en ? 'Runtime Coverage' : '运行时覆盖率'}</strong>
+        <span class="cov-pill warn">${en ? 'Unknown (Legacy)' : '未知（旧版）'}</span>
+      </div>
+      <div class="sub">${escapeHtml(summary.notes[0]?.text ?? summary.atoms.label)}</div>
+    </div>`;
+  }
 
-function safeUnitLabel(unit: unknown): CoordUnit {
-  if (unit === 'pt' || unit === 'dp') return unit;
-  return 'px';
+  const maxOccludedShown = 12;
+  const occludedItems = summary.optical.occludedAtoms.slice(0, maxOccludedShown);
+  const hiddenOccluded = Math.max(0, summary.optical.occludedAtoms.length - occludedItems.length);
+  const occludedHtml =
+    occludedItems.length > 0
+      ? `<div class="sub mono">${en ? 'Occluded controls: ' : '被遮挡跳过控件：'}${occludedItems
+          .map((item) => {
+            const reasonText =
+              item.reason === 'occluded-full'
+                ? en ? 'full' : '全遮挡'
+                : en ? 'partial' : '部分遮挡';
+            const pct = Math.round(item.occludedRatio * 100);
+            const display = item.label ? `${item.label} (${item.atomId})` : item.atomId;
+            return `${escapeHtml(display)} [${reasonText} ${pct}%]`;
+          })
+          .join(', ')}${hiddenOccluded > 0 ? (en ? `, +${hiddenOccluded} more` : `，另 ${hiddenOccluded} 项`) : ''}</div>`
+      : '';
+
+  const notesHtml =
+    summary.notes.length > 0
+      ? `<ul class="cov-notes">${summary.notes
+          .map(
+            (n) =>
+              `<li class="cov-note ${n.kind === 'warn' ? 'warn' : 'info'}">${escapeHtml(n.text)}</li>`,
+          )
+          .join('')}</ul>`
+      : '';
+
+  const atomsWarn = (summary.atoms.truncated ?? 0) > 0;
+  const geoWarn = summary.geometry.spacingExecuted === false || summary.geometry.truncated === true;
+  const safeAreaWarn = summary.safeArea.hasInferredRisk;
+  const opticalWarn =
+    summary.optical.state !== 'measured' ||
+    (summary.optical.skippedOccluded ?? 0) > 0 ||
+    (summary.optical.skippedTruncated ?? 0) > 0;
+
+  return `<div class="cov-panel">
+    <div class="cov-head">
+      <strong>${en ? 'Runtime Coverage &amp; Evidence' : '运行时覆盖率与证据来源'}</strong>
+      <span class="sub">${escapeHtml(summary.disclaimer)}</span>
+    </div>
+    <div class="cov-grid mono">
+      <div class="cov-item ${atomsWarn ? 'cov-warn' : ''}"><span>${en ? 'Atoms' : '采集元素'}:</span> ${escapeHtml(summary.atoms.label)}</div>
+      <div class="cov-item"><span>${en ? 'Bounds' : '边界证据'}:</span> ${escapeHtml(summary.bounds.label)}</div>
+      <div class="cov-item ${geoWarn ? 'cov-warn' : ''}"><span>${en ? 'Geometry' : '几何检测'}:</span> ${escapeHtml(summary.geometry.label)}</div>
+      <div class="cov-item ${safeAreaWarn ? 'cov-warn' : ''}"><span>${en ? 'Safe Area' : '安全区'}:</span> ${escapeHtml(summary.safeArea.label)}</div>
+      <div class="cov-item ${opticalWarn ? 'cov-warn' : ''}"><span>${en ? 'Optical' : '光学检测'}:</span> ${escapeHtml(summary.optical.label)}</div>
+    </div>
+    ${occludedHtml}
+    ${notesHtml}
+  </div>`;
 }
 
 const KNOWN_LAYER_KINDS: ReadonlySet<string> = new Set([
@@ -68,6 +130,7 @@ export function buildHtmlReport(
   };
   const totalFindings = results.reduce((sum, r) => sum + r.analysis.metrics.findingCount, 0);
   const totalCrops = results.reduce((sum, r) => sum + (r.crops?.length ?? 0), 0);
+  const reportCoverage = summarizeReportCoverage(results, lang);
   const avgScore =
     results.length > 0
       ? Math.round(
@@ -80,8 +143,9 @@ export function buildHtmlReport(
     .map((res, idx) => {
       const m = res.analysis.metrics;
       const p = res.analysis.perf;
-      const unit = safeUnitLabel(res.unit);
-      const platformBadge = safePlatformLabel(res.platform);
+      const viewCoverage = summarizeViewCoverage(res, lang);
+      const unit = viewCoverage.unit;
+      const platformBadge = viewCoverage.platformLabel;
       const errorBanner = res.error
         ? `<div class="err-box">${en ? 'Scan Error: ' : '扫描异常：'}${escapeHtml(res.error)}</div>`
         : '';
@@ -120,12 +184,18 @@ export function buildHtmlReport(
             </div>`
           : '';
 
+      const zeroFindingsCaveat = viewCoverage.hasLimitations
+        ? en
+          ? ' (Executed checks only; unexecuted, occluded, truncated, or unrecorded stages were not verified.)'
+          : '（仅代表已执行检测未命中；未执行、被遮挡、被截断或未记录阶段未验证。）'
+        : '';
+
       const findingsHtml =
         res.analysis.findings.length === 0 && !res.error
           ? `<div class="ok-box">${
               en
-                ? `No alignment, spacing, optical centering, contrast, collision, overflow, or mobile guideline findings detected (Rail coverage ${Math.round(m.railCoverageRatio * 100)}%, aligned edges ${m.alignedEdgeCount}, standalone edges ${m.newRailEdgeCount})`
-                : `未检出脱轨、间距边距异常、图文光学偏位、碰撞溢出或移动端规范问题（主线覆盖率 ${Math.round(m.railCoverageRatio * 100)}%，对齐边 ${m.alignedEdgeCount}，独立新线 ${m.newRailEdgeCount}）`
+                ? `No alignment, spacing, optical centering, contrast, collision, overflow, or mobile guideline findings detected (Rail coverage ${Math.round(m.railCoverageRatio * 100)}%, aligned edges ${m.alignedEdgeCount}, standalone edges ${m.newRailEdgeCount})${zeroFindingsCaveat}`
+                : `未检出脱轨、间距边距异常、图文光学偏位、碰撞溢出或移动端规范问题（主线覆盖率 ${Math.round(m.railCoverageRatio * 100)}%，对齐边 ${m.alignedEdgeCount}，独立新线 ${m.newRailEdgeCount}）${zeroFindingsCaveat}`
             }</div>`
           : res.analysis.findings.length > 0
             ? `<table>
@@ -142,9 +212,9 @@ export function buildHtmlReport(
                 ${res.analysis.findings
                   .map((f) => {
                     const fUnit = f.opticalMetrics
-                      ? safeUnitLabel(f.opticalMetrics.unit)
+                      ? safeUnitLabel(f.opticalMetrics.unit, res.platform)
                       : f.spacingMetrics?.unit
-                        ? safeUnitLabel(f.spacingMetrics.unit)
+                        ? safeUnitLabel(f.spacingMetrics.unit, res.platform)
                         : unit;
                     const { basis, assessment, delta } = describeFinding(toReportFinding(f, res), lang, fUnit);
                     const om = f.opticalMetrics;
@@ -166,9 +236,17 @@ export function buildHtmlReport(
                       : '';
                     const sm = f.spacingMetrics;
                     const spacingUnit = f.rule === 'element-overlap' ? `${fUnit}²` : fUnit;
+                    const smSource = formatEvidenceSource(sm?.evidenceSource, lang);
+                    const smSourcePart = smSource
+                      ? en
+                        ? ` | source: ${smSource}${sm?.isInferred ? ' (inferred default)' : ''}`
+                        : ` | 来源：${smSource}${sm?.isInferred ? '（默认推断）' : ''}`
+                      : sm?.isInferred
+                        ? en ? ' | inferred default' : ' | 默认推断'
+                        : '';
                     // These diagnoses already label clearance, line count, aspect or luminance.
                     const spacingNote = sm && !['focus-clip', 'wrap', 'media'].includes(sm.kind) && f.rule !== 'surface-boundary-invisible'
-                      ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${spacingUnit}` : ` 实测 ${sm.measuredPx}${spacingUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${spacingUnit}` : ` / 基准 ${sm.expectedPx}${spacingUnit}`) : ''}</div>`
+                      ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${spacingUnit}` : ` 实测 ${sm.measuredPx}${spacingUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${spacingUnit}` : ` / 基准 ${sm.expectedPx}${spacingUnit}`) : ''}${escapeHtml(smSourcePart)}</div>`
                       : '';
                     return `<tr>
                       <td class="mono">${escapeHtml(f.id)}</td>
@@ -222,6 +300,7 @@ export function buildHtmlReport(
           <span>Extract: ${p.extractTimeMs ?? 0}ms / Analyze: ${p.analysisTimeMs}ms</span>
         </div>
         ${errorBanner}
+        ${renderCoveragePanel(viewCoverage, lang)}
         ${res.opticalSkipReason ? `<div class="sub">${escapeHtml(opticalSkipMessages[res.opticalSkipReason])}</div>` : ''}
         ${cropsHtml}
         ${findingsHtml}
@@ -237,9 +316,9 @@ export function buildHtmlReport(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${en ? 'UI Caliper · Cross-Platform Pixel-Rail &amp; Optical Layout Report' : 'UI Caliper · 跨端几何导轨与像素光学测量报告'}</title>
   <style>
-    :root { color-scheme: light dark; --bg: #f8fafc; --panel: #ffffff; --subpanel: #f1f5f9; --text: #0f172a; --muted: #64748b; --border: #e2e8f0; }
+    :root { color-scheme: light dark; --bg: #f8fafc; --panel: #ffffff; --subpanel: #f1f5f9; --text: #0f172a; --muted: #475569; --border: #e2e8f0; --warn: #92400e; --warn-bg: rgba(217, 119, 6, 0.14); }
     @media (prefers-color-scheme: dark) {
-      :root { --bg: #0f172a; --panel: #1e293b; --subpanel: #0f172a; --text: #f1f5f9; --muted: #94a3b8; --border: #334155; }
+      :root { --bg: #0f172a; --panel: #1e293b; --subpanel: #0f172a; --text: #f1f5f9; --muted: #94a3b8; --border: #334155; --warn: #fbbf24; --warn-bg: rgba(245, 158, 11, 0.18); }
     }
     * { box-sizing: border-box; }
     body { margin: 0; padding: 24px; font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif; background: var(--bg); color: var(--text); }
@@ -252,6 +331,18 @@ export function buildHtmlReport(
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .kpi-row { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); }
+    .cov-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--subpanel); min-width: 0; }
+    .cov-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+    .cov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 6px 12px; }
+    .cov-item { color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+    .cov-item span { color: var(--muted); font-weight: 600; }
+    .cov-item.cov-warn { color: var(--warn); }
+    .cov-pill { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .cov-pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .cov-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+    .cov-note { overflow-wrap: anywhere; }
+    .cov-note.warn { color: var(--warn); }
+    .cov-note.info { color: var(--muted); }
     .score { padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; white-space: nowrap; }
     .score.pass { background: rgba(16, 185, 129, 0.14); color: #059669; }
     .score.fail { background: rgba(220, 38, 38, 0.14); color: #dc2626; }
@@ -297,6 +388,8 @@ export function buildHtmlReport(
       <div class="sub">${en
         ? 'Counts and severity reflect rule matches. Only human review can confirm a defect.'
         : '数量和严重度按规则命中统计，只有人工复核才能确认真实缺陷。'}</div>
+      <div class="sub">${escapeHtml(reportCoverage.summaryLine)}</div>
+      <div class="sub">${escapeHtml(reportCoverage.disclaimer)}</div>
     </header>
     ${sections}
   </div>
@@ -352,6 +445,7 @@ export async function writeScanReportFiles(
     return { errors };
   }
 
+  const lang: ReportLang = normalizeReportLang(options.lang);
   const jsonTarget = resolve(absOut, 'report.json');
   try {
     const report = results.map(view => ({
@@ -360,6 +454,7 @@ export async function writeScanReportFiles(
         ...view.analysis,
         findings: view.analysis.findings.map(f => toReportFinding(f, view)),
       },
+      coverageSummary: summarizeViewCoverage(view, lang),
     }));
     await writeFile(jsonTarget, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     reportJsonPath = jsonTarget;

@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { MAX_OPTICAL_OCCLUSIONS } from '../core/capture-evidence.js';
 import type { CropPlanOptions } from '../core/crops.js';
 import {
   validateBoxRect,
@@ -16,7 +17,6 @@ import type {
   LayerMeta,
   PageScanResult,
   ReportLang,
-  VisualAtom,
 } from '../core/types.js';
 import {
   captureAndroidDeviceSnapshots,
@@ -26,6 +26,9 @@ import {
   captureIosDeviceSnapshots,
   loadIosDumpSnapshots,
 } from './ios/index.js';
+import './native-layer-occlusions.js';
+import { computeAtomsUnionRect } from './native-layer-occlusions.js';
+import type { NativeCaptureMeasurements } from './native-bounds-evidence.js';
 
 export interface MobileExtraLayerInput {
   readonly treePath: string;
@@ -33,6 +36,11 @@ export interface MobileExtraLayerInput {
   /** Android only. Without a matching PNG, unspecified axes inherit the base display size. */
   readonly screenWidthPx?: number;
   readonly screenHeightPx?: number;
+  /** iOS only. Overrides the base viewport dimensions when this extra frame has a different orientation/size. */
+  readonly screenWidthPt?: number;
+  readonly screenHeightPt?: number;
+  /** Optional per-frame native window insets and/or element bounds measurements (never inherited from base frame). */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
   readonly label: string;
   readonly kind: LayerKind;
   readonly triggerRect?: BoxRect;
@@ -61,6 +69,8 @@ export interface MobileScanOptions {
   /** Optional display density override (Android dp divisor) or scaleFactor (iOS pt multiplier). */
   readonly density?: number;
   readonly scaleFactor?: number;
+  /** Optional caller-supplied native window insets and/or per-element view bounds measurements for the primary frame. */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
   readonly outDir?: string;
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
@@ -84,37 +94,6 @@ const VALID_LAYER_KINDS: ReadonlySet<LayerKind> = new Set([
   'sheet',
   'tab-panel',
 ]);
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function computeAtomsUnionRect(atoms: readonly VisualAtom[]): BoxRect | undefined {
-  if (atoms.length === 0) return undefined;
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const a of atoms) {
-    if (a.rect.left < left) left = a.rect.left;
-    if (a.rect.top < top) top = a.rect.top;
-    if (a.rect.right > right) right = a.rect.right;
-    if (a.rect.bottom > bottom) bottom = a.rect.bottom;
-  }
-  if (!Number.isFinite(left) || right <= left || bottom <= top) return undefined;
-  const w = round2(right - left);
-  const h = round2(bottom - top);
-  return {
-    left: round2(left),
-    top: round2(top),
-    right: round2(right),
-    bottom: round2(bottom),
-    width: w,
-    height: h,
-    midX: round2(left + w / 2),
-    midY: round2(top + h / 2),
-  };
-}
 
 function validateExtraLayers(extraLayers?: readonly MobileExtraLayerInput[]): void {
   if (!extraLayers) return;
@@ -161,6 +140,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
         screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
         density: options.density,
         splitDetectedLayers,
+        nativeMeasurements: options.nativeMeasurements,
       });
     } else {
       snapshots = await loadIosDumpSnapshots({
@@ -168,6 +148,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
         screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
         scaleFactor: options.scaleFactor ?? options.density,
         splitDetectedLayers,
+        nativeMeasurements: options.nativeMeasurements,
       });
     }
   } else if (options.platform === 'android') {
@@ -176,6 +157,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
       density: options.density,
       timeoutMs: options.timeoutMs,
       splitDetectedLayers,
+      nativeMeasurements: options.nativeMeasurements,
     });
   } else {
     snapshots = await captureIosDeviceSnapshots({
@@ -184,6 +166,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
       wdaUrl: options.wdaUrl,
       timeoutMs: options.timeoutMs,
       splitDetectedLayers,
+      nativeMeasurements: options.nativeMeasurements,
     });
   }
 
@@ -208,14 +191,16 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
               screenWidthPx: extra.screenWidthPx ?? baseSnap.screenSizePx?.width,
               screenHeightPx: extra.screenHeightPx ?? baseSnap.screenSizePx?.height,
               splitDetectedLayers: true,
+              nativeMeasurements: extra.nativeMeasurements,
             })
           : await loadIosDumpSnapshots({
               treePath: resolve(extra.treePath),
               screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
               scaleFactor: options.scaleFactor ?? options.density ?? baseSnap.scaleFactor,
-              screenWidthPt: baseSnap.viewport.width,
-              screenHeightPt: baseSnap.viewport.height,
+              screenWidthPt: extra.screenWidthPt ?? baseSnap.viewport.width,
+              screenHeightPt: extra.screenHeightPt ?? baseSnap.viewport.height,
               splitDetectedLayers: true,
+              nativeMeasurements: extra.nativeMeasurements,
             });
 
       // Prefer a detected overlay layer inside the extra frame; otherwise treat the whole frame as the target layer
@@ -250,12 +235,21 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
   const results: PageScanResult[] = [];
   const resolvedLang = options.lang ?? options.analyzerOptions?.lang;
   for (const snapshot of snapshots) {
-    const result = await analyzeCaptureSnapshot(snapshot, {
+    const occlusionCount = snapshot.opticalOcclusions?.length ?? 0;
+    const opticalOcclusionOverflow =
+      occlusionCount > MAX_OPTICAL_OCCLUSIONS
+        ? { count: occlusionCount, limit: MAX_OPTICAL_OCCLUSIONS }
+        : undefined;
+    const snapshotForAnalysis: CaptureSnapshot = opticalOcclusionOverflow
+      ? { ...snapshot, opticalOcclusions: undefined }
+      : snapshot;
+    const result = await analyzeCaptureSnapshot(snapshotForAnalysis, {
       analyzerOptions: options.analyzerOptions,
       spacingOptions: options.spacingOptions,
       lang: resolvedLang,
       checkPillOptical: options.checkPillOptical ?? true,
       pillOpticalOptions: options.pillOpticalOptions,
+      opticalOcclusionOverflow,
       outDir,
       captureScreenshots: options.captureScreenshots ?? 'on-finding',
       captureCrops: options.captureCrops ?? true,

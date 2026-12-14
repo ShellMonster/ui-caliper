@@ -1,0 +1,23 @@
+[
+  {
+    "type": "Application",
+    "role": "AXApplication",
+    "frame": { "x": 0, "y": 0, "width": 414, "height": 736 },
+    "children": [
+      {
+        "type": "Button",
+        "role": "AXButton",
+        "AXUniqueId": "btn_primary",
+        "AXLabel": "Primary",
+        "frame": { "x": 16.3333, "y": 120.6667, "width": 120, "height": 44 }
+      },
+      {
+        "type": "Button",
+        "role": "AXButton",
+        "AXUniqueId": "btn_secondary",
+        "AXLabel": "Secondary",
+        "frame": { "x": 152.3333, "y": 120.6667, "width": 120, "height": 44 }
+      }
+    ]
+  }
+]

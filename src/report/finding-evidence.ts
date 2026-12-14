@@ -1,5 +1,6 @@
 import { visibleBounds } from '../core/crops.js';
 import type { CoordUnit, FindingReview, LayoutFinding, PageScanResult, ReportLang } from '../core/types.js';
+import { formatEvidenceSource } from './coverage-summary.js';
 
 const outcomes = {
   'confirmed-defect': { zh: '真实缺陷', en: 'Confirmed defect' },
@@ -29,6 +30,10 @@ const limitations = {
     en: 'A single frame cannot reveal hidden ink. The actual icon and text overlap depth is unknown.',
   },
   'unverified-clipping': { zh: '溢出量不能证明可见内容被裁切', en: 'Overflow alone does not prove visible clipping' },
+  'inferred-safe-area': {
+    zh: '安全区阈值来自平台默认推断，未实测设备安全区',
+    en: 'Safe-area threshold inferred from platform default, not measured from device insets',
+  },
 };
 
 export interface FindingEvidence {
@@ -67,6 +72,12 @@ export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportF
   if (estimatedOverlap) gaps.push('unverified-icon-overlap');
   if (unknownClearance) gaps.push('unknown-clearance');
   if (rule === 'content-clipped-or-overflow' && !f.opticalMetrics) gaps.push('unverified-clipping');
+  if (
+    spacingMetrics?.isInferred === true ||
+    (rule === 'safe-area-violation' && spacingMetrics?.evidenceSource === 'heuristic-default')
+  ) {
+    gaps.push('inferred-safe-area');
+  }
 
   // Image aspect ratios come from dimensions. Surface luminance comes from pixels
   // but is stored as a spacing annotation, without text ink metrics.
@@ -99,6 +110,10 @@ export function summarizeFinding(finding: LayoutFinding, view: PageScanResult) {
 export function describeFinding(f: ReportFinding, lang: ReportLang, unit: CoordUnit) {
   const { evidence, review, deltaPx } = f;
   const basis = [measurements[evidence.measurement][lang]];
+  const sourceLabel = formatEvidenceSource(f.spacingMetrics?.evidenceSource, lang);
+  if (sourceLabel) {
+    basis.push(lang === 'en' ? `Source: ${sourceLabel}` : `证据来源：${sourceLabel}`);
+  }
   if (f.rule === 'icon-text-contact' && evidence.measurement !== 'none') {
     const label = lang === 'en' ? 'Same-row icon and text gap' : '图文同行净距';
     basis.push(`${label} ${f.opticalMetrics?.iconTextRowGap}${unit}`);

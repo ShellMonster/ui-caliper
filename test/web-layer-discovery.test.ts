@@ -187,13 +187,12 @@ describe('web layer recovery', () => {
         <script>
           const mode = ${JSON.stringify(mode)};
           function select(id) {
-            sessionStorage.active = id;
             panel.hidden = id !== 'details';
             for (const tab of document.querySelectorAll('[role=tab]'))
               tab.setAttribute('aria-selected', String(tab.id === id));
             console.log('selected=' + id);
           }
-          select(sessionStorage.active || 'summary');
+          select(window.initialTab || 'summary');
           if (!panel.hidden) details.focus();
           document.addEventListener('click', e => {
             console.log('click=' + e.target.id);
@@ -214,6 +213,7 @@ describe('web layer recovery', () => {
             }
           });
         </script>`);
+      const persistDetails = mode !== 'configured' && mode !== 'automatic';
       const { results } = await scanUrls({
         urls: [pathToFileURL(file).href], viewports: [VIEWPORT_PRESETS['14inch']],
         captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0, maxLayersPerPage: 2,
@@ -225,7 +225,10 @@ describe('web layer recovery', () => {
         ],
         beforeScan: async page => {
           await page.context().setOffline(true);
-          if (++loads === 1) page.on('console', msg => { if (msg.type() === 'log') events.push(msg.text()); });
+          if (++loads === 1) {
+            page.on('console', msg => { if (msg.type() === 'log') events.push(msg.text()); });
+            if (persistDetails) await page.addInitScript(() => Reflect.set(window, 'initialTab', 'details'));
+          }
         },
       });
       const opened = ['click=details', 'selected=details'];

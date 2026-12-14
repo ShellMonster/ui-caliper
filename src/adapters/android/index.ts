@@ -8,8 +8,25 @@ import type {
   CaptureSnapshot,
   LayerKind,
   LayerMeta,
+  SnapshotSafeArea,
   VisualAtom,
 } from '../../core/types.js';
+import '../native-layer-occlusions.js';
+import {
+  computeSharedFrameOpticalOcclusions,
+  type NativeLayerOcclusionNode,
+} from '../native-layer-occlusions.js';
+import {
+  applyNativeElementBounds,
+  applyNativeElementBoundsAcrossLayers,
+  computeClippedVisibleRect,
+  intersectClipBounds,
+  isFullyClippedByBounds,
+  normalizeNativeCaptureMeasurements,
+  resolveNativeSafeArea,
+  type ClipBounds,
+  type NativeCaptureMeasurements,
+} from '../native-bounds-evidence.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -28,6 +45,8 @@ export interface AndroidParseOptions {
   readonly maxRowsPerList?: number;
   /** Hard cap on extracted atoms. Default: 1200 */
   readonly maxAtoms?: number;
+  /** Optional caller-supplied native window insets or per-element view bounds measurements. */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }
 
 export interface AndroidParseResult {
@@ -35,6 +54,7 @@ export interface AndroidParseResult {
   readonly screenSizePx: NonNullable<CaptureSnapshot['screenSizePx']>;
   readonly density: number;
   readonly atoms: VisualAtom[];
+  readonly safeArea?: SnapshotSafeArea;
   readonly stats: {
     readonly domNodesVisited: number;
     readonly prunedSubtrees: number;
@@ -56,6 +76,8 @@ export interface AndroidCaptureOptions {
   readonly timeoutMs?: number;
   /** Custom parse options. */
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
+  /** Optional caller-supplied native window insets or per-element view bounds measurements. */
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }
 
 interface AndroidXmlNode {
@@ -296,20 +318,434 @@ function isListContainerClass(cls: string): boolean {
   return /(RecyclerView|ListView|GridView|AbsListView|LazyColumn|LazyRow|ViewPager)/i.test(cls);
 }
 
-function isRegionContainerClass(cls: string, resId: string): boolean {
-  return (
-    /(CardView|MaterialCardView|Toolbar|ActionBar|AppBarLayout|BottomNavigation|NavigationBar|NavigationRailView|TabLayout|DrawerLayout|AlertDialog)/i.test(
-      cls,
-    ) || /(card|toolbar|header|bottom_nav|tab_bar|dialog|sheet)/i.test(resId)
+function isAndroidClipContainer(cls: string): boolean {
+  return /(ScrollView|HorizontalScrollView|NestedScrollView|RecyclerView|ListView|GridView|AbsListView|ViewPager|LazyColumn|LazyRow)/i.test(
+    cls,
   );
 }
 
-function isAndroidNavContainer(cls: string, resId: string): boolean {
+function isAndroidKeyboardNode(attrs: Record<string, string>): boolean {
+  const pkg = (attrs.package ?? '').toLowerCase();
+  const resId = (attrs['resource-id'] ?? '').toLowerCase();
   return (
+    pkg.includes('inputmethod') ||
+    pkg.includes('keyboard') ||
+    pkg.includes('gboard') ||
+    resId.includes('keyboard') ||
+    resId.includes('inputmethod')
+  );
+}
+
+function classifyAndroidSystemBar(
+  attrs: Record<string, string>,
+  isTopLevel: boolean,
+): 'status' | 'navigation' | null {
+  if (attrs['visible-to-user'] === 'false' || isAndroidKeyboardNode(attrs)) {
+    return null;
+  }
+  const pkg = (attrs.package ?? '').toLowerCase();
+  const resId = (attrs['resource-id'] ?? '').toLowerCase();
+  const cls = shortClassName(attrs.class);
+
+  if (
+    resId === 'android:id/statusbarbackground' ||
+    (pkg === 'com.android.systemui' &&
+      /(status_bar_container|status_bar_contents|statusbarbackground|status_bar$)/i.test(resId))
+  ) {
+    return 'status';
+  }
+  if (
+    resId === 'android:id/navigationbarbackground' ||
+    (pkg === 'com.android.systemui' &&
+      /(navigation_bar_frame|navigation_bar_view|navigation_bar_background|navigationbarbackground|nav_bar_frame)/i.test(
+        resId,
+      ))
+  ) {
+    return 'navigation';
+  }
+  if (isTopLevel && pkg === 'com.android.systemui') {
+    if (
+      /(volume|toast|pip|bubble|notification|qs_|quick_settings|keyguard|bouncer|screenshot)/i.test(
+        resId,
+      )
+    ) {
+      return null;
+    }
+    if (/StatusBar/i.test(cls)) return 'status';
+    if (/NavigationBar/i.test(cls)) return 'navigation';
+  }
+  return null;
+}
+
+/**
+ * Extracts verifiable system-bar safe-area insets from raw Android UIAutomator XML nodes
+ * (`android:id/statusBarBackground`, `android:id/navigationBarBackground`, and `com.android.systemui`
+ * status/navigation bar containers). Never infers safe area from keyboards, app toolbars, or floating bars.
+ */
+function extractAndroidSafeAreaFromRoots(
+  roots: readonly AndroidXmlNode[],
+  screenW: number,
+  screenH: number,
+  density: number,
+): SnapshotSafeArea | undefined {
+  if (screenW <= 0 || screenH <= 0 || density <= 0) return undefined;
+  const edgeTolPx = Math.max(2, Math.round(density));
+  const minInsetDp = 4;
+  const maxInsetDp = 200;
+
+  let top: number | undefined;
+  let bottom: number | undefined;
+  let left: number | undefined;
+  let right: number | undefined;
+  let visited = 0;
+
+  const inspect = (node: AndroidXmlNode, isTopLevel: boolean) => {
+    if (visited >= MAX_TREE_NODES) return;
+    visited++;
+    if (node.attrs['visible-to-user'] === 'false' || isAndroidKeyboardNode(node.attrs)) {
+      return;
+    }
+
+    const barKind = classifyAndroidSystemBar(node.attrs, isTopLevel);
+    if (barKind) {
+      const b = parseBounds(node.attrs.bounds);
+      if (b) {
+        const visLeft = Math.max(0, b.left);
+        const visTop = Math.max(0, b.top);
+        const visRight = Math.min(screenW, b.right);
+        const visBottom = Math.min(screenH, b.bottom);
+        const spanW = visRight - visLeft;
+        const spanH = visBottom - visTop;
+        if (spanW > 0 && spanH > 0) {
+          if (barKind === 'status') {
+            if (
+              b.top <= edgeTolPx &&
+              visTop <= edgeTolPx &&
+              spanW >= screenW * 0.6 &&
+              visBottom <= screenH * 0.25
+            ) {
+              const insetDp = round2(visBottom / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                top = top === undefined ? insetDp : Math.max(top, insetDp);
+              }
+            }
+          } else {
+            // Navigation bar may sit at bottom (portrait or gesture landscape) or left/right (3-button landscape).
+            if (
+              b.bottom >= screenH - edgeTolPx &&
+              visBottom >= screenH - edgeTolPx &&
+              spanW >= screenW * 0.6 &&
+              screenH - visTop <= screenH * 0.25
+            ) {
+              const insetDp = round2((screenH - visTop) / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                bottom = bottom === undefined ? insetDp : Math.max(bottom, insetDp);
+              }
+            } else if (
+              b.left <= edgeTolPx &&
+              visLeft <= edgeTolPx &&
+              spanH >= screenH * 0.6 &&
+              visRight <= screenW * 0.25
+            ) {
+              const insetDp = round2(visRight / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                left = left === undefined ? insetDp : Math.max(left, insetDp);
+              }
+            } else if (
+              b.right >= screenW - edgeTolPx &&
+              visRight >= screenW - edgeTolPx &&
+              spanH >= screenH * 0.6 &&
+              screenW - visLeft <= screenW * 0.25
+            ) {
+              const insetDp = round2((screenW - visLeft) / density);
+              if (insetDp >= minInsetDp && insetDp <= maxInsetDp) {
+                right = right === undefined ? insetDp : Math.max(right, insetDp);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (const child of node.children) {
+      inspect(child, false);
+    }
+  };
+
+  for (const root of roots) {
+    inspect(root, true);
+  }
+
+  if (
+    top === undefined &&
+    bottom === undefined &&
+    left === undefined &&
+    right === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    insets: {
+      ...(top !== undefined ? { top } : {}),
+      ...(bottom !== undefined ? { bottom } : {}),
+      ...(left !== undefined ? { left } : {}),
+      ...(right !== undefined ? { right } : {}),
+    },
+    source: 'accessibility-tree',
+  };
+}
+
+function isStructuralWrapperClass(cls: string): boolean {
+  return (
+    isListContainerClass(cls) ||
+    /(ScrollView|NestedScrollView|HorizontalScrollView|CoordinatorLayout|DrawerLayout|Toolbar|ActionBar|AppBarLayout|CardView|MaterialCardView|DecorView)/i.test(
+      cls,
+    )
+  );
+}
+
+function resourceIdEntryName(resId: string): string {
+  const slashIdx = resId.lastIndexOf('/');
+  return slashIdx >= 0 ? resId.slice(slashIdx + 1) : resId;
+}
+
+function isSubtitleOrBodyResId(resId: string): boolean {
+  const entry = resourceIdEntryName(resId);
+  return /(subtitle|sub_title|desc|description|body|summary|caption)/i.test(entry);
+}
+
+function isTitleResId(resId: string): boolean {
+  const entry = resourceIdEntryName(resId);
+  return /(title|header|heading)/i.test(entry);
+}
+
+function isRegionContainerClass(cls: string, resId: string): boolean {
+  const entry = resourceIdEntryName(resId);
+  return (
+    /(CardView|MaterialCardView|Toolbar|ActionBar|AppBarLayout|BottomNavigation|NavigationBar|NavigationRailView|TabLayout|DrawerLayout|AlertDialog)/i.test(
+      cls,
+    ) || /(card|toolbar|header|bottom_nav|tab_bar|dialog|sheet)/i.test(entry)
+  );
+}
+
+function isAndroidLeafWidgetClass(cls: string): boolean {
+  return (
+    isPlainAndroidTextClass(cls) ||
+    /(?:Button|ImageButton|ImageView|EditText|AutoCompleteTextView|SearchAutoComplete|CheckBox|RadioButton|Switch|ToggleButton|CompoundButton|CheckedTextView|MenuItemView|ActionMenuItemView|SeekBar|ProgressBar)$/i.test(
+      cls,
+    ) ||
+    (/(Chip)/i.test(cls) && !/(ChipGroup)/i.test(cls))
+  );
+}
+
+function isAndroidNavContainer(cls: string, resId: string, childCount: number): boolean {
+  if (isAndroidLeafWidgetClass(cls)) return false;
+  if (
     /(Toolbar|ActionBar|AppBarLayout|BottomNavigationView|BottomNavigation|NavigationBarView|NavigationRailView|NavigationBar|TabLayout)/i.test(
       cls,
-    ) || /(bottom_nav|tab_bar|toolbar|navigation_bar|nav_bar)/i.test(resId)
+    )
+  ) {
+    return true;
+  }
+  if (childCount <= 0) return false;
+  const entry = resourceIdEntryName(resId);
+  return /(bottom_nav|tab_bar|toolbar|navigation_bar|nav_bar)/i.test(entry);
+}
+
+function isTopAppBarResId(resId: string): boolean {
+  const entry = resourceIdEntryName(resId);
+  if (!entry) return false;
+  if (/(?:^|[_-])(bottom|footer|tab)(?:$|[_-])/i.test(entry)) return false;
+  return (
+    /(?:^|[_-])(toolbar|action_?bar|app_?bar|top_?bar|top_?app_?bar|nav_?bar|navigation_?bar|header_?bar)(?:$|[_-])/i.test(
+      entry,
+    ) || /(?:Toolbar|ActionBar|AppBar|TopBar|TopAppBar|NavBar|NavigationBar|HeaderBar)$/.test(entry)
   );
+}
+
+type AndroidHeaderContext = 'none' | 'explicit' | 'inferred';
+
+function isPlainAndroidTextClass(cls: string): boolean {
+  return (
+    /(TextView)/i.test(cls) &&
+    !/(Button|ImageButton|EditText|AutoCompleteTextView|SearchAutoComplete|Chip|CheckedTextView|MenuItemView|ActionMenuItemView)/i.test(
+      cls,
+    )
+  );
+}
+
+function isAndroidTextPillControl(
+  cls: string,
+  resId: string,
+  text: string,
+  rect: BoxRect,
+): boolean {
+  return (
+    isPlainAndroidTextClass(cls) &&
+    text.length > 0 &&
+    text.length <= 24 &&
+    rect.height >= 16 &&
+    rect.height <= 46 &&
+    rect.width >= 24 &&
+    rect.width <= 260 &&
+    /(pill|chip|tag|badge|tab|btn)/i.test(resId)
+  );
+}
+
+function isAndroidInteractiveContainerNode(
+  cls: string,
+  rect: BoxRect,
+  clickable: boolean,
+  isCardNode: boolean,
+): boolean {
+  const isSegmentedNode =
+    /(TabLayout|ChipGroup|MaterialButtonToggleGroup|Segmented)/i.test(cls) &&
+    rect.height >= 24 &&
+    rect.height <= 60;
+  const isFieldNode = /(EditText|AutoCompleteTextView|SearchAutoComplete)/i.test(cls);
+  const isChipNode = /(Chip)/i.test(cls) && !/(ChipGroup)/i.test(cls);
+  const isButtonNode = /(Button|ImageButton)/i.test(cls) && !isSegmentedNode;
+  return (
+    isButtonNode ||
+    isFieldNode ||
+    isChipNode ||
+    isSegmentedNode ||
+    (clickable && !isStructuralWrapperClass(cls) && !isCardNode)
+  );
+}
+
+/**
+ * Single source of truth for Android heading qualification shared by both
+ * atom extraction and degraded-ViewGroup top app bar inference.
+ */
+function isQualifiedAndroidHeading(
+  cls: string,
+  resId: string,
+  text: string,
+  rect: BoxRect,
+  headerContext: AndroidHeaderContext,
+  inInteractiveControl: boolean,
+  clickable: boolean,
+): boolean {
+  if (!isPlainAndroidTextClass(cls)) return false;
+  if (inInteractiveControl || clickable) return false;
+  if (text.length === 0 || isSubtitleOrBodyResId(resId)) return false;
+  if (isAndroidTextPillControl(cls, resId, text, rect)) return false;
+
+  const resIdName = resourceIdEntryName(resId);
+  const hasTitleId = isTitleResId(resId);
+
+  if (headerContext === 'explicit') {
+    if (text.length <= 40 && rect.height >= 20 && rect.height <= 48) {
+      return true;
+    }
+    return (!resIdName || hasTitleId) && text.length <= 120 && rect.height >= 18 && rect.height <= 64;
+  }
+
+  if (headerContext === 'inferred') {
+    return (!resIdName || hasTitleId) && text.length <= 120 && rect.height >= 18 && rect.height <= 64;
+  }
+
+  return hasTitleId && text.length <= 40 && rect.height >= 20 && rect.height <= 48;
+}
+
+function hasToolbarTitleChild(
+  root: AndroidXmlNode,
+  density: number,
+  barRect: BoxRect,
+  screenW: number,
+  screenH: number,
+  skipOverlayRoots?: ReadonlySet<AndroidXmlNode>,
+): boolean {
+  const queue: Array<{ node: AndroidXmlNode; depth: number }> = [];
+  for (const child of root.children) queue.push({ node: child, depth: 1 });
+  let visited = 0;
+
+  while (queue.length > 0 && visited < 16) {
+    const cur = queue.shift()!;
+    visited++;
+    if (skipOverlayRoots?.has(cur.node)) continue;
+    const attrs = cur.node.attrs;
+    if (attrs['visible-to-user'] === 'false' || isSystemNoiseNode(attrs)) continue;
+
+    const raw = parseBounds(attrs.bounds);
+    if (!raw) continue;
+    if (raw.right <= 0 || raw.bottom <= 0 || raw.left >= screenW || raw.top >= screenH) continue;
+    const childRect = toDpBoxRect(raw, density);
+    if (childRect.width < 2 || childRect.height < 2) continue;
+
+    const cls = shortClassName(attrs.class);
+    const resId = attrs['resource-id'] ?? '';
+    const clickable = attrs.clickable === 'true';
+
+    if (
+      isListContainerClass(cls) ||
+      /(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls) ||
+      isAndroidNavContainer(cls, resId, cur.node.children.length)
+    ) {
+      continue;
+    }
+
+    const isCardNode =
+      /(CardView|MaterialCardView)/i.test(cls) ||
+      (/card/i.test(resId) && cur.node.children.length >= 2);
+    if (isAndroidInteractiveContainerNode(cls, childRect, clickable, isCardNode)) {
+      continue;
+    }
+
+    const text = (attrs.text ?? '').trim();
+    if (
+      isQualifiedAndroidHeading(cls, resId, text, childRect, 'inferred', false, clickable) &&
+      childRect.top >= barRect.top - 2 &&
+      childRect.bottom <= barRect.bottom + 2 &&
+      childRect.left >= barRect.left - 2 &&
+      childRect.right <= barRect.right + 2
+    ) {
+      return true;
+    }
+
+    if (cur.depth < 2) {
+      for (const child of cur.node.children) {
+        queue.push({ node: child, depth: cur.depth + 1 });
+      }
+    }
+  }
+  return false;
+}
+
+function isInferredTopAppBar(
+  node: AndroidXmlNode,
+  cls: string,
+  resId: string,
+  rect: BoxRect,
+  vw: number,
+  vh: number,
+  density: number,
+  screenW: number,
+  screenH: number,
+  inOverlayLayer: boolean,
+  inScrollContainer: boolean,
+  inInteractiveControl: boolean,
+  skipOverlayRoots?: ReadonlySet<AndroidXmlNode>,
+): boolean {
+  if (inOverlayLayer || inScrollContainer || inInteractiveControl) return false;
+  if (node.attrs.clickable === 'true' || node.children.length === 0) return false;
+  if (!/(ViewGroup|LinearLayout|RelativeLayout|FrameLayout|ConstraintLayout)/i.test(cls)) {
+    return false;
+  }
+  if (!isTopAppBarResId(resId)) return false;
+  if (
+    rect.top < 0 ||
+    rect.top > Math.min(80, vh * 0.18) ||
+    rect.bottom > Math.min(180, vh * 0.35) ||
+    rect.width < vw * 0.85 ||
+    rect.height < 36 ||
+    rect.height > 120
+  ) {
+    return false;
+  }
+  return hasToolbarTitleChild(node, density, rect, screenW, screenH, skipOverlayRoots);
 }
 
 // A row of selected/selectable destinations can share hit-frame edges. Require
@@ -360,21 +796,63 @@ function bottomNavDestinations(
   return new Set(row.filter((_, i) => i !== broken && i !== broken - 1).map(item => item.node));
 }
 
+function isCompactClickableIcon(
+  attrs: Record<string, string>,
+  density: number,
+): { readonly match: boolean; readonly widthDp: number; readonly heightDp: number } {
+  const cls = shortClassName(attrs.class);
+  if (
+    !/(ImageView|ImageButton)/i.test(cls) ||
+    attrs.clickable !== 'true' ||
+    attrs.enabled === 'false'
+  ) {
+    return { match: false, widthDp: 0, heightDp: 0 };
+  }
+  const label = (attrs.text ?? '').trim() || (attrs['content-desc'] ?? '').trim();
+  if (!label) return { match: false, widthDp: 0, heightDp: 0 };
+  const raw = parseBounds(attrs.bounds);
+  if (!raw) return { match: false, widthDp: 0, heightDp: 0 };
+  const widthDp = round2((raw.right - raw.left) / density);
+  const heightDp = round2((raw.bottom - raw.top) / density);
+  if (
+    widthDp < 12 ||
+    heightDp < 12 ||
+    widthDp > 64 ||
+    heightDp > 64 ||
+    Math.max(widthDp, heightDp) / Math.min(widthDp, heightDp) > 2.5
+  ) {
+    return { match: false, widthDp, heightDp };
+  }
+  return { match: true, widthDp, heightDp };
+}
+
 /**
  * Bounded BFS collector for nested Jetpack Compose / custom Android container labels
  * (e.g. clickable `ViewGroup > Row > TextView`), preventing missed controls and unbounded scans.
  */
 function collectDescendantText(
   root: AndroidXmlNode,
+  density = 3,
+  hostRect?: BoxRect,
   maxDepth = 6,
   maxNodes = 24,
-): { text: string; descendantCount: number; hasNestedInteractive: boolean } {
-  const queue: Array<{ node: AndroidXmlNode; depth: number }> = [];
-  for (const c of root.children) queue.push({ node: c, depth: 1 });
+): {
+  text: string;
+  ownText: string;
+  descendantCount: number;
+  hasNestedInteractive: boolean;
+  hasNestedNonIconInteractive: boolean;
+  nestedCompactIconCount: number;
+} {
+  const queue: Array<{ node: AndroidXmlNode; depth: number; underInteractive: boolean }> = [];
+  for (const c of root.children) queue.push({ node: c, depth: 1, underInteractive: false });
 
   let visited = 0;
   let foundText = '';
+  let ownText = '';
   let hasNestedInteractive = false;
+  let hasNestedNonIconInteractive = false;
+  let nestedCompactIconCount = 0;
 
   while (queue.length > 0 && visited < maxNodes) {
     const cur = queue.shift()!;
@@ -382,23 +860,50 @@ function collectDescendantText(
     const attrs = cur.node.attrs;
     if (attrs['visible-to-user'] === 'false') continue;
 
-    if (attrs.clickable === 'true' || /(Button|EditText|Chip)/i.test(attrs.class ?? '')) {
+    const childCls = attrs.class ?? '';
+    const isFieldChild = /(EditText|AutoCompleteTextView|SearchAutoComplete)/i.test(childCls);
+    const isInteractiveChild =
+      isFieldChild ||
+      (attrs.enabled !== 'false' &&
+        (attrs.clickable === 'true' || /(Button|Chip)/i.test(childCls)));
+    const nextUnderInteractive = cur.underInteractive || isInteractiveChild;
+
+    if (isInteractiveChild) {
       hasNestedInteractive = true;
+      const compactIcon = isCompactClickableIcon(attrs, density);
+      const isAccessoryWithinHost =
+        compactIcon.match &&
+        hostRect !== undefined &&
+        compactIcon.widthDp <= hostRect.width * 0.4 &&
+        hostRect.width - compactIcon.widthDp >= 48;
+      if (isAccessoryWithinHost) {
+        nestedCompactIconCount++;
+      } else {
+        hasNestedNonIconInteractive = true;
+      }
     }
 
-    if (!foundText) {
-      const candidate = (attrs.text ?? '').trim() || (attrs['content-desc'] ?? '').trim();
-      if (candidate) foundText = candidate;
+    const candidate = (attrs.text ?? '').trim() || (attrs['content-desc'] ?? '').trim();
+    if (candidate) {
+      if (!foundText) foundText = candidate;
+      if (!ownText && !nextUnderInteractive) ownText = candidate;
     }
 
     if (cur.depth < maxDepth) {
       for (const child of cur.node.children) {
-        queue.push({ node: child, depth: cur.depth + 1 });
+        queue.push({ node: child, depth: cur.depth + 1, underInteractive: nextUnderInteractive });
       }
     }
   }
 
-  return { text: foundText, descendantCount: visited, hasNestedInteractive };
+  return {
+    text: foundText,
+    ownText,
+    descendantCount: visited,
+    hasNestedInteractive,
+    hasNestedNonIconInteractive,
+    nestedCompactIconCount,
+  };
 }
 
 function detectAndroidOverlayKind(
@@ -429,10 +934,12 @@ function detectAndroidOverlayKind(
 
 function hasAppStructure(root: AndroidXmlNode): boolean {
   return root.attrs['resource-id'] === 'android:id/content' ||
-    root.children.slice(0, 24).some(({ attrs }) =>
-      attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(attrs) &&
-      (attrs['resource-id'] === 'android:id/content' ||
-        isAndroidNavContainer(shortClassName(attrs.class), attrs['resource-id'] ?? '')));
+    root.children.slice(0, 24).some((child) => {
+      const { attrs } = child;
+      return attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(attrs) &&
+        (attrs['resource-id'] === 'android:id/content' ||
+          isAndroidNavContainer(shortClassName(attrs.class), attrs['resource-id'] ?? '', child.children.length));
+    });
 }
 
 // Plain secondary windows have no reliable z-order or role in UIAutomator.
@@ -539,18 +1046,33 @@ function extractAndroidSubtreeAtoms(
   let nextAtomId = 1;
   const atoms: VisualAtom[] = [];
 
+  interface InferredHeaderFrame {
+    hasQualifiedHeading: boolean;
+    readonly inferredHeaderAtomIndices: number[];
+    readonly inferredNavAtomIndices: number[];
+  }
+
   const walk = (
     node: AndroidXmlNode,
     path: string,
     currentRegionId: string,
     ancestorAtomIds: readonly string[],
-    inHeader: boolean,
-    inNavContainer: boolean,
+    headerContext: AndroidHeaderContext,
+    inExplicitNav: boolean,
     parentIsList: boolean,
     listChildIndex: number,
+    clipBounds: ClipBounds | null,
     isDestination = false,
+    inInteractiveControl = false,
+    inScrollContainer = false,
+    activeInferredHeaderFrame?: InferredHeaderFrame,
+    activeInferredNavFrame?: InferredHeaderFrame,
   ) => {
     if (atoms.length >= maxAtoms) return;
+    if (!clipBounds) {
+      prunedSubtrees++;
+      return;
+    }
     if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
       prunedSubtrees++;
       return;
@@ -599,19 +1121,69 @@ function extractAndroidSubtreeAtoms(
     const text = (attrs.text ?? '').trim();
     const contentDesc = (attrs['content-desc'] ?? '').trim();
     const clickable = attrs.clickable === 'true';
+    const enabled = attrs.enabled !== 'false';
     const widthPx = rawBounds.right - rawBounds.left;
     const heightPx = rawBounds.bottom - rawBounds.top;
-    const isHeaderNode = inHeader || /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
-    const isNavNode = inNavContainer || isAndroidNavContainer(cls, resId);
+    const isOwnNavContainer = isAndroidNavContainer(cls, resId, node.children.length);
+    const nextInExplicitNav = inExplicitNav || isOwnNavContainer;
+    const isExplicitHeaderClass = /(Toolbar|ActionBar|AppBarLayout)/i.test(cls);
+    const stopsHeaderPropagation =
+      isListContainerClass(cls) ||
+      /(ScrollView|NestedScrollView|CardView|MaterialCardView)/i.test(cls);
+    const inheritedHeaderContext: AndroidHeaderContext = stopsHeaderPropagation
+      ? 'none'
+      : headerContext;
+    const isInferredHeaderBar =
+      inheritedHeaderContext === 'none' &&
+      !isExplicitHeaderClass &&
+      isInferredTopAppBar(
+        node,
+        cls,
+        resId,
+        rect,
+        vw,
+        vh,
+        density,
+        screenW,
+        screenH,
+        inOverlayLayer,
+        inScrollContainer,
+        inInteractiveControl,
+        skipOverlayRoots,
+      );
+    const nextHeaderContext: AndroidHeaderContext = isExplicitHeaderClass
+      ? 'explicit'
+      : isInferredHeaderBar
+        ? 'inferred'
+        : inheritedHeaderContext;
+    const isHeaderNode = nextHeaderContext !== 'none';
+    const ownInferredFrame: InferredHeaderFrame | undefined = isInferredHeaderBar
+      ? {
+          hasQualifiedHeading: false,
+          inferredHeaderAtomIndices: [],
+          inferredNavAtomIndices: [],
+        }
+      : undefined;
+    const nextInferredHeaderFrame: InferredHeaderFrame | undefined =
+      nextHeaderContext === 'inferred'
+        ? ownInferredFrame ?? activeInferredHeaderFrame
+        : undefined;
+    const nextInferredNavFrame: InferredHeaderFrame | undefined = nextInExplicitNav
+      ? undefined
+      : ownInferredFrame ?? activeInferredNavFrame;
+    const isNavNode = nextInExplicitNav || nextInferredNavFrame !== undefined;
 
     let regionId = currentRegionId;
-    if (parentIsList || isRegionContainerClass(cls, resId)) {
+    if (parentIsList || isRegionContainerClass(cls, resId) || isInferredHeaderBar) {
       regionId = `reg-${nextRegionId++}`;
     }
 
     let kind: AtomKind | null = null;
     let subKind: VisualAtom['subKind'];
+    let controlTag: VisualAtom['controlTag'];
     let isPillCandidate = false;
+    let isWrappedActionLink = false;
+    let isolateChildRegion = false;
     let resolvedText = text || contentDesc;
 
     const isCardNode =
@@ -623,7 +1195,9 @@ function extractAndroidSubtreeAtoms(
       rect.height <= 60;
     const isFieldNode = /(EditText|AutoCompleteTextView|SearchAutoComplete)/i.test(cls);
     const isChipNode = /(Chip)/i.test(cls) && !/(ChipGroup)/i.test(cls);
+    const isImageButtonNode = /(ImageButton)/i.test(cls) && !isSegmentedNode;
     const isButtonNode = /(Button|ImageButton)/i.test(cls) && !isSegmentedNode;
+    const isImageIconNode = /(ImageView)/i.test(cls) && !isButtonNode;
     const isCheckedTextNode = /(CheckedTextView|MenuItemView|ActionMenuItemView)/i.test(cls);
     const isTextNode =
       /(TextView)/i.test(cls) && !isButtonNode && !isFieldNode && !isChipNode && !isCheckedTextNode;
@@ -642,22 +1216,62 @@ function extractAndroidSubtreeAtoms(
     } else if (isFieldNode && rect.height >= 24 && rect.height <= 68 && rect.width >= 48) {
       kind = 'control';
       subKind = 'field';
-    } else if (isChipNode && rect.height >= 16 && rect.height <= 56 && rect.width >= 24) {
+    } else if (isChipNode && enabled && rect.height >= 16 && rect.height <= 56 && rect.width >= 24) {
       kind = 'control';
       subKind = 'pill';
       isPillCandidate = true;
+    } else if (isButtonNode && enabled) {
+      const buttonText =
+        resolvedText || (node.children.length > 0 ? collectDescendantText(node).text : '');
+      const isStandardButton =
+        heightPx >= 18 * density &&
+        widthPx >= 24 * density &&
+        (heightPx <= 68 * density || (clickable && widthPx === heightPx && heightPx <= 80 * density));
+      const isMultilineTextButton =
+        !isImageButtonNode &&
+        Boolean(buttonText) &&
+        widthPx >= 24 * density &&
+        heightPx > 68 * density &&
+        heightPx <= 120 * density &&
+        rect.height <= vh * 0.4;
+      const isSmallIconButton =
+        isImageButtonNode &&
+        clickable &&
+        Boolean(buttonText) &&
+        rect.width >= 12 &&
+        rect.height >= 12 &&
+        rect.width <= 64 &&
+        rect.height <= 64 &&
+        Math.max(rect.width, rect.height) / Math.min(rect.width, rect.height) <= 2.5;
+
+      if (isStandardButton || isMultilineTextButton || isSmallIconButton) {
+        kind = 'control';
+        subKind = 'button';
+        resolvedText = buttonText;
+        if (isSmallIconButton && !isStandardButton) {
+          controlTag = 'icon-button';
+        } else if (isMultilineTextButton || /[\r\n]/.test(resolvedText)) {
+          isWrappedActionLink = true;
+        } else {
+          isPillCandidate = Boolean(resolvedText) && rect.height <= 56;
+        }
+      }
     } else if (
-      isButtonNode &&
-      heightPx >= 18 * density &&
-      widthPx >= 24 * density &&
-      (heightPx <= 68 * density || (clickable && widthPx === heightPx && heightPx <= 80 * density))
+      isImageIconNode &&
+      clickable &&
+      enabled &&
+      resolvedText.length > 0 &&
+      rect.width >= 12 &&
+      rect.height >= 12 &&
+      rect.width <= 64 &&
+      rect.height <= 64 &&
+      Math.max(rect.width, rect.height) / Math.min(rect.width, rect.height) <= 2.5
     ) {
+      // Independent clickable icon ImageView: keep AX bounds for touch-target risk checks
+      // without claiming AX bounds prove runtime TouchDelegate hit expansion.
       kind = 'control';
       subKind = 'button';
-      if (!resolvedText && node.children.length > 0) {
-        resolvedText = collectDescendantText(node).text;
-      }
-      isPillCandidate = Boolean(resolvedText) && rect.height <= 56;
+      controlTag = 'icon-button';
     } else if (
       inOverlayLayer &&
       isCheckedTextNode &&
@@ -676,53 +1290,80 @@ function extractAndroidSubtreeAtoms(
       rect.height >= 18 &&
       rect.height <= 68 &&
       rect.width >= 24 &&
-      !/(title|header|heading)/i.test(resId)
+      !isTitleResId(resId)
     ) {
       kind = 'control';
       subKind = 'button';
       isPillCandidate = rect.height <= 56;
     } else if (
+      enabled &&
       // Selected navigation destinations may remain focusable but lose clickability.
       (clickable || (isNavNode && attrs.selected === 'true' && attrs.focusable === 'true')) &&
-      rect.height >= 18 &&
-      rect.height <= (isNavNode ? 64 : 60) &&
-      rect.width >= 28 &&
-      rect.width <= vw * 0.94
+      ((rect.height >= 18 &&
+        rect.height <= (isNavNode ? 64 : 60) &&
+        rect.width >= 28 &&
+        rect.width <= vw * 0.94) ||
+        (clickable &&
+          !isStructuralWrapperClass(cls) &&
+          widthPx <= screenW &&
+          rect.width > vw * 0.94 &&
+          rect.height >= 28 &&
+          rect.height <= 64))
     ) {
+      const isFullBleed = rect.width > vw * 0.94;
       const descInfo =
         node.children.length > 0
-          ? collectDescendantText(node)
-          : { text: '', descendantCount: 0, hasNestedInteractive: false };
-      if (!descInfo.hasNestedInteractive) {
-        resolvedText = resolvedText || descInfo.text;
+          ? collectDescendantText(node, density, rect)
+          : {
+              text: '',
+              ownText: '',
+              descendantCount: 0,
+              hasNestedInteractive: false,
+              hasNestedNonIconInteractive: false,
+              nestedCompactIconCount: 0,
+            };
+      const isHostWithStandaloneIcons =
+        clickable &&
+        !isStructuralWrapperClass(cls) &&
+        !isCardNode &&
+        descInfo.hasNestedInteractive &&
+        !descInfo.hasNestedNonIconInteractive &&
+        descInfo.nestedCompactIconCount > 0 &&
+        Boolean(resolvedText || descInfo.ownText);
+      if (
+        (!descInfo.hasNestedInteractive || isHostWithStandaloneIcons) &&
+        (!isFullBleed || descInfo.descendantCount <= 12)
+      ) {
+        resolvedText =
+          resolvedText || (isHostWithStandaloneIcons ? descInfo.ownText : descInfo.text);
         if (resolvedText) {
           kind = 'control';
+          isolateChildRegion = isHostWithStandaloneIcons;
           // Shared navigation targets are generic controls. Their touch bounds
           // still participate in collisions, and pixels decide wall visibility.
           if (!isDestination) subKind = rect.height <= 40 ? 'pill' : 'button';
-          isPillCandidate = isDestination || rect.height <= 56;
+          if (/[\r\n]/.test(resolvedText)) {
+            isWrappedActionLink = true;
+          } else {
+            isPillCandidate =
+              !isFullBleed && !isHostWithStandaloneIcons && (isDestination || rect.height <= 56);
+          }
         }
       }
-    } else if (
-      isTextNode &&
-      text.length > 0 &&
-      text.length <= 24 &&
-      rect.height >= 16 &&
-      rect.height <= 46 &&
-      rect.width >= 24 &&
-      rect.width <= 260 &&
-      /(pill|chip|tag|badge|tab|btn)/i.test(resId)
-    ) {
+    } else if (isAndroidTextPillControl(cls, resId, text, rect)) {
       kind = 'control';
       subKind = 'pill';
       isPillCandidate = true;
     } else if (
-      isTextNode &&
-      text.length > 0 &&
-      text.length <= 40 &&
-      rect.height >= 20 &&
-      rect.height <= 48 &&
-      (isHeaderNode || /(title|header|heading)/i.test(resId))
+      isQualifiedAndroidHeading(
+        cls,
+        resId,
+        text,
+        rect,
+        nextHeaderContext,
+        inInteractiveControl,
+        clickable,
+      )
     ) {
       kind = 'heading';
       subKind = 'heading';
@@ -730,34 +1371,67 @@ function extractAndroidSubtreeAtoms(
 
     let nextAncestors = ancestorAtomIds;
     if (kind) {
-      const atomId = `A-${nextAtomId++}`;
-      const selector = resId
-        ? `${cls}#${resId.split('/').pop() ?? resId}`
-        : resolvedText
-          ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
-          : path;
-      const label = resolvedText ? `${cls} "${resolvedText.slice(0, 28)}"` : cls;
+      if (isFullyClippedByBounds(rect, clipBounds)) {
+        prunedSubtrees++;
+      } else {
+        const atomId = `A-${nextAtomId++}`;
+        const selector = resId
+          ? `${cls}#${resId.split('/').pop() ?? resId}`
+          : resolvedText
+            ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
+            : path;
+        const label = resolvedText ? `${cls} "${resolvedText.slice(0, 28)}"` : cls;
+        const visibleRect = computeClippedVisibleRect(rect, clipBounds);
 
-      atoms.push({
-        id: atomId,
-        kind,
-        subKind,
-        tag: cls,
-        label,
-        text: resolvedText || undefined,
-        selector,
-        testId: resId || undefined,
-        regionId,
-        ancestorAtomIds: [...ancestorAtomIds],
-        inCardHeader: isHeaderNode,
-        inNavContainer: isNavNode || undefined,
-        isPillCandidate: isPillCandidate || undefined,
-        rect,
-      });
-      nextAncestors = [...ancestorAtomIds, atomId];
+        const atomIndex = atoms.length;
+        atoms.push({
+          id: atomId,
+          kind,
+          subKind,
+          controlTag,
+          tag: cls,
+          label,
+          text: resolvedText || undefined,
+          selector,
+          testId: resId || undefined,
+          regionId,
+          ancestorAtomIds: [...ancestorAtomIds],
+          inCardHeader: isHeaderNode,
+          inNavContainer: isNavNode || undefined,
+          isPillCandidate: isPillCandidate || undefined,
+          isWrappedActionLink: isWrappedActionLink || undefined,
+          rect,
+          ...(visibleRect ? { visibleRect } : {}),
+          boundsEvidence: {
+            layout: 'accessibility-tree',
+            ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
+          },
+        });
+        if (nextInferredHeaderFrame) {
+          if (kind === 'heading') {
+            nextInferredHeaderFrame.hasQualifiedHeading = true;
+          }
+          nextInferredHeaderFrame.inferredHeaderAtomIndices.push(atomIndex);
+        }
+        if (nextInferredNavFrame) {
+          nextInferredNavFrame.inferredNavAtomIndices.push(atomIndex);
+        }
+        nextAncestors = [...ancestorAtomIds, atomId];
+      }
     }
 
     const thisIsList = isListContainerClass(cls);
+    const childClipBounds =
+      isAndroidClipContainer(cls) && clipBounds ? intersectClipBounds(clipBounds, rect) : clipBounds;
+    const nextInScrollContainer =
+      inScrollContainer ||
+      thisIsList ||
+      /(ScrollView|NestedScrollView|HorizontalScrollView)/i.test(cls);
+    const childRegionId = isolateChildRegion ? `reg-${nextRegionId++}` : regionId;
+    const nextInInteractiveControl =
+      inInteractiveControl ||
+      kind === 'control' ||
+      isAndroidInteractiveContainerNode(cls, rect, clickable, isCardNode);
     const destinations = isNavNode && !isHeaderNode && !inOverlayLayer
       ? bottomNavDestinations(node.children, density, screenW, screenH)
       : undefined;
@@ -766,19 +1440,43 @@ function extractAndroidSubtreeAtoms(
       walk(
         node.children[i],
         `${path}/${cls}[${i}]`,
-        regionId,
+        childRegionId,
         nextAncestors,
-        isHeaderNode,
-        isNavNode,
+        nextHeaderContext,
+        nextInExplicitNav,
         thisIsList,
         i,
+        childClipBounds,
         destinations?.has(node.children[i]),
+        nextInInteractiveControl,
+        nextInScrollContainer,
+        nextInferredHeaderFrame,
+        nextInferredNavFrame,
       );
+    }
+    if (ownInferredFrame && !ownInferredFrame.hasQualifiedHeading) {
+      for (const idx of ownInferredFrame.inferredHeaderAtomIndices) {
+        if (atoms[idx].inCardHeader) {
+          atoms[idx] = {
+            ...atoms[idx],
+            inCardHeader: false,
+          };
+        }
+      }
+      for (const idx of ownInferredFrame.inferredNavAtomIndices) {
+        if (atoms[idx].inNavContainer) {
+          atoms[idx] = {
+            ...atoms[idx],
+            inNavContainer: undefined,
+          };
+        }
+      }
     }
   };
 
+  const viewportClip: ClipBounds = { left: 0, top: 0, right: vw, bottom: vh };
   for (let i = 0; i < roots.length; i++) {
-    walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, 0);
+    walk(roots[i], `/${i}`, 'reg-root', [], 'none', false, false, 0, viewportClip);
   }
 
   return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled };
@@ -800,6 +1498,10 @@ export function parseAndroidUiAutomatorXml(
   );
   const maxAtoms = Math.floor(
     validateOptionalPositive('AndroidParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
+  );
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    options.nativeMeasurements,
+    density,
   );
 
   const roots = parseUiAutomatorXmlTree(xml);
@@ -828,12 +1530,18 @@ export function parseAndroidUiAutomatorXml(
     maxAtoms,
     inOverlayLayer: false,
   });
+  const atoms = applyNativeElementBounds(extracted.atoms, normalizedMeasurements?.elementBounds);
+  const safeArea = resolveNativeSafeArea(
+    normalizedMeasurements?.windowSafeAreaInsets,
+    extractAndroidSafeAreaFromRoots(roots, screenW, screenH, density),
+  );
 
   return {
     viewport: { width: vw, height: vh },
     screenSizePx: { width: screenW, height: screenH },
     density,
-    atoms: extracted.atoms,
+    atoms,
+    ...(safeArea ? { safeArea } : {}),
     stats: {
       domNodesVisited: extracted.domNodesVisited,
       prunedSubtrees: extracted.prunedSubtrees,
@@ -843,15 +1551,15 @@ export function parseAndroidUiAutomatorXml(
   };
 }
 
-/**
- * Splits an Android `uiautomator dump` XML into isolated base + overlay layers
- * (`PopupWindow`, `ListPopupWindow`, `DropDownListView`, `AlertDialog`, `BottomSheet`,
- * or secondary top-level window `<node>`s) so overlay controls never collide with base controls.
- */
-export function parseAndroidLayersFromXml(
+interface AndroidParsedLayersBundle {
+  readonly layers: AndroidLayerParseResult[];
+  readonly occlusionNodes: readonly NativeLayerOcclusionNode[];
+}
+
+function parseAndroidLayersWithRelations(
   xml: string,
   options: AndroidParseOptions = {},
-): AndroidLayerParseResult[] {
+): AndroidParsedLayersBundle {
   const start = performance.now();
   const density = validateOptionalPositive('AndroidParseOptions.density', options.density, 0.25, 20) ?? 3;
   const optScreenW = validateOptionalPositive('AndroidParseOptions.screenWidthPx', options.screenWidthPx, 100, 16_384);
@@ -862,8 +1570,13 @@ export function parseAndroidLayersFromXml(
   const maxAtoms = Math.floor(
     validateOptionalPositive('AndroidParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
   );
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    options.nativeMeasurements,
+    density,
+  );
 
-  const roots = parseUiAutomatorXmlTree(xml).filter(
+  const rawRoots = parseUiAutomatorXmlTree(xml);
+  const roots = rawRoots.filter(
     (r) => r.attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(r.attrs),
   );
 
@@ -890,6 +1603,8 @@ export function parseAndroidLayersFromXml(
     readonly kind: LayerKind;
     readonly label: string;
     readonly surfaceRect?: BoxRect;
+    readonly parentOverlay: AndroidXmlNode | null;
+    readonly role: 'embedded' | 'window' | 'peer-window';
   }
 
   const baseRoots: AndroidXmlNode[] = [];
@@ -917,25 +1632,36 @@ export function parseAndroidLayersFromXml(
     );
   };
 
-  const collectEmbeddedOverlays = (node: AndroidXmlNode, enclosingOverlay: AndroidXmlNode | null) => {
+  const collectEmbeddedOverlays = (
+    node: AndroidXmlNode,
+    enclosingOverlay: AndroidXmlNode | null,
+    inSecondaryWindow = false,
+    enclosingHasWindowRole = false,
+  ) => {
     if (node.attrs['visible-to-user'] === 'false' || isSystemNoiseNode(node.attrs)) return;
     let currentEnclosing = enclosingOverlay;
+    let currentHasWindowRole = enclosingHasWindowRole;
     const detected = detectAndroidOverlayKind(node);
     if (detected && !overlayNodeSet.has(node) && !isStructuralPopupBody(enclosingOverlay, node)) {
       const b = parseBounds(node.attrs.bounds);
+      const role: 'embedded' | 'window' =
+        inSecondaryWindow && !enclosingHasWindowRole ? 'window' : 'embedded';
       overlayNodeSet.add(node);
       overlays.push({
         node,
         kind: detected.kind,
         label: detected.label,
         surfaceRect: b ? toDpBoxRect(b, density) : undefined,
+        parentOverlay: enclosingOverlay,
+        role,
       });
       currentEnclosing = node;
+      if (role === 'window') currentHasWindowRole = true;
     }
     // Always recurse so nested overlays (e.g. Dialog > PopupWindow, Sheet > Dropdown, Popup > Submenu)
     // are split into their own isolated layers too!
     for (const child of node.children) {
-      collectEmbeddedOverlays(child, currentEnclosing);
+      collectEmbeddedOverlays(child, currentEnclosing, inSecondaryWindow, currentHasWindowRole);
     }
   };
 
@@ -947,16 +1673,20 @@ export function parseAndroidLayersFromXml(
     for (const r of roots) {
       if (r === mainRoot) continue;
       const b = parseBounds(r.attrs.bounds);
-      const info = inferWindowOverlayKind(r);
+      const directOverlay = detectAndroidOverlayKind(r);
+      const info = directOverlay ?? inferWindowOverlayKind(r);
+      const rootRole: 'window' | 'peer-window' = directOverlay ? 'window' : 'peer-window';
       overlayNodeSet.add(r);
       overlays.push({
         node: r,
         kind: info.kind,
         label: info.label,
         surfaceRect: b ? toDpBoxRect(b, density) : undefined,
+        parentOverlay: null,
+        role: rootRole,
       });
       for (const child of r.children) {
-        collectEmbeddedOverlays(child, r);
+        collectEmbeddedOverlays(child, r, true, directOverlay !== null);
       }
     }
   }
@@ -974,31 +1704,14 @@ export function parseAndroidLayersFromXml(
   });
 
   const screenSizePx = { width: screenW, height: screenH };
-  const results: AndroidLayerParseResult[] = [
-    {
-      viewport: { width: vw, height: vh },
-      screenSizePx,
-      density,
-      atoms: baseExtracted.atoms,
-      stats: {
-        domNodesVisited: baseExtracted.domNodesVisited,
-        prunedSubtrees: baseExtracted.prunedSubtrees,
-        virtualItemsSampled: baseExtracted.virtualItemsSampled,
-        extractTimeMs: round2(performance.now() - start),
-      },
-      layer: {
-        id: 'layer-0',
-        kind: 'base',
-        label: '主页面',
-        index: 0,
-      },
-    },
-  ];
-
-  for (let i = 0; i < overlays.length; i++) {
-    const ov = overlays[i];
+  const safeArea = resolveNativeSafeArea(
+    normalizedMeasurements?.windowSafeAreaInsets,
+    extractAndroidSafeAreaFromRoots(rawRoots, screenW, screenH, density),
+  );
+  const baseExtractTimeMs = round2(performance.now() - start);
+  const overlayExtractions = overlays.map((ov) => {
     const ovStart = performance.now();
-    const ovExtracted = extractAndroidSubtreeAtoms([ov.node], {
+    const extracted = extractAndroidSubtreeAtoms([ov.node], {
       density,
       screenW,
       screenH,
@@ -1010,17 +1723,67 @@ export function parseAndroidLayersFromXml(
       skipOverlayRoots: overlayNodeSet,
       allowRootNode: ov.node,
     });
+    return {
+      ov,
+      extracted,
+      extractTimeMs: round2(performance.now() - ovStart),
+    };
+  });
+
+  const matchedLayerAtoms = applyNativeElementBoundsAcrossLayers(
+    [baseExtracted.atoms, ...overlayExtractions.map((item) => item.extracted.atoms)],
+    normalizedMeasurements?.elementBounds,
+  );
+
+  const results: AndroidLayerParseResult[] = [
+    {
+      viewport: { width: vw, height: vh },
+      screenSizePx,
+      density,
+      atoms: matchedLayerAtoms[0],
+      ...(safeArea ? { safeArea } : {}),
+      stats: {
+        domNodesVisited: baseExtracted.domNodesVisited,
+        prunedSubtrees: baseExtracted.prunedSubtrees,
+        virtualItemsSampled: baseExtracted.virtualItemsSampled,
+        extractTimeMs: baseExtractTimeMs,
+      },
+      layer: {
+        id: 'layer-0',
+        kind: 'base',
+        label: '主页面',
+        index: 0,
+      },
+    },
+  ];
+
+  const overlayNodeToLayerIndex = new Map<AndroidXmlNode, number>();
+  for (let i = 0; i < overlays.length; i++) {
+    overlayNodeToLayerIndex.set(overlays[i].node, i + 1);
+  }
+
+  const occlusionNodes: NativeLayerOcclusionNode[] = [
+    {
+      parentLayerIndex: null,
+      role: 'base',
+      atoms: matchedLayerAtoms[0],
+    },
+  ];
+
+  for (let i = 0; i < overlayExtractions.length; i++) {
+    const { ov, extracted: ovExtracted, extractTimeMs } = overlayExtractions[i];
     const layerIndex = i + 1;
     results.push({
       viewport: { width: vw, height: vh },
       screenSizePx,
       density,
-      atoms: ovExtracted.atoms,
+      atoms: matchedLayerAtoms[layerIndex],
+      ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: ovExtracted.domNodesVisited,
         prunedSubtrees: ovExtracted.prunedSubtrees,
         virtualItemsSampled: ovExtracted.virtualItemsSampled,
-        extractTimeMs: round2(performance.now() - ovStart),
+        extractTimeMs,
       },
       layer: {
         id: `layer-${layerIndex}`,
@@ -1030,9 +1793,32 @@ export function parseAndroidLayersFromXml(
         anchor: ov.surfaceRect ? { surfaceRect: ov.surfaceRect } : undefined,
       },
     });
+    occlusionNodes.push({
+      parentLayerIndex:
+        ov.parentOverlay !== null
+          ? (overlayNodeToLayerIndex.get(ov.parentOverlay) ?? 0)
+          : ov.role === 'window' || ov.role === 'peer-window'
+            ? null
+            : 0,
+      role: ov.role,
+      surfaceRect: ov.surfaceRect,
+      atoms: matchedLayerAtoms[layerIndex],
+    });
   }
 
-  return results;
+  return { layers: results, occlusionNodes };
+}
+
+/**
+ * Splits an Android `uiautomator dump` XML into isolated base + overlay layers
+ * (`PopupWindow`, `ListPopupWindow`, `DropDownListView`, `AlertDialog`, `BottomSheet`,
+ * or secondary top-level window `<node>`s) so overlay controls never collide with base controls.
+ */
+export function parseAndroidLayersFromXml(
+  xml: string,
+  options: AndroidParseOptions = {},
+): AndroidLayerParseResult[] {
+  return parseAndroidLayersWithRelations(xml, options).layers;
 }
 
 /**
@@ -1047,6 +1833,7 @@ export async function loadAndroidDumpSnapshot(options: {
   readonly screenHeightPx?: number;
   readonly targetLabel?: string;
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot> {
   const treeStat = await stat(options.treePath);
   if (treeStat.size > MAX_ANDROID_TREE_BYTES) {
@@ -1077,6 +1864,7 @@ export async function loadAndroidDumpSnapshot(options: {
     density: options.density,
     screenWidthPx,
     screenHeightPx,
+    nativeMeasurements: options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements,
   });
 
   const target = options.targetLabel ?? `android://dump/${options.treePath.split('/').pop() ?? 'tree.xml'}`;
@@ -1094,6 +1882,7 @@ export async function loadAndroidDumpSnapshot(options: {
       height: Math.round(parsed.viewport.height),
     },
     atoms: parsed.atoms,
+    ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
     rawScreenshotPng,
     stats: parsed.stats,
     deviceInfo: { driver: 'uiautomator-dump' },
@@ -1112,6 +1901,7 @@ export async function loadAndroidDumpSnapshots(options: {
   readonly targetLabel?: string;
   readonly splitDetectedLayers?: boolean;
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
+  readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot[]> {
   if (options.splitDetectedLayers === false) {
     return [await loadAndroidDumpSnapshot(options)];
@@ -1140,34 +1930,45 @@ export async function loadAndroidDumpSnapshots(options: {
     screenHeightPx = img.height;
   }
 
-  const layers = parseAndroidLayersFromXml(xml, {
+  const { layers, occlusionNodes } = parseAndroidLayersWithRelations(xml, {
     ...options.parseOptions,
     density: options.density,
     screenWidthPx,
     screenHeightPx,
+    nativeMeasurements: options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements,
   });
   const target = options.targetLabel ?? `android://dump/${options.treePath.split('/').pop() ?? 'tree.xml'}`;
   const hasMultipleLayers = layers.length > 1;
+  const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
+    occlusionNodes,
+    layers[0]?.viewport ?? { width: 390, height: 844 },
+    rawScreenshotPng !== undefined,
+  );
 
-  return layers.map((parsed) => ({
-    platform: 'android',
-    unit: 'dp',
-    scaleFactor: parsed.density,
-    screenSizePx: parsed.screenSizePx,
-    target,
-    title: `Android (${parsed.viewport.width}×${parsed.viewport.height}dp @${parsed.density}x)`,
-    viewport: {
-      id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `Android (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    layer: hasMultipleLayers ? parsed.layer : undefined,
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: { driver: 'uiautomator-dump' },
-  }));
+  return layers.map((parsed, idx) => {
+    const opticalOcclusions = occlusionsByLayer[idx];
+    return {
+      platform: 'android',
+      unit: 'dp',
+      scaleFactor: parsed.density,
+      screenSizePx: parsed.screenSizePx,
+      target,
+      title: `Android (${parsed.viewport.width}×${parsed.viewport.height}dp @${parsed.density}x)`,
+      viewport: {
+        id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+        label: `Android (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
+        width: Math.round(parsed.viewport.width),
+        height: Math.round(parsed.viewport.height),
+      },
+      atoms: parsed.atoms,
+      layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
+      ...(opticalOcclusions ? { opticalOcclusions } : {}),
+      rawScreenshotPng,
+      stats: parsed.stats,
+      deviceInfo: { driver: 'uiautomator-dump' },
+    };
+  });
 }
 
 function adbArgs(serial: string | undefined, args: string[]): string[] {
@@ -1298,6 +2099,7 @@ export async function captureAndroidDeviceSnapshots(
     density,
     screenWidthPx,
     screenHeightPx,
+    nativeMeasurements: options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements,
   };
 
   if (options.splitDetectedLayers === false) {
@@ -1317,6 +2119,7 @@ export async function captureAndroidDeviceSnapshots(
           height: Math.round(parsed.viewport.height),
         },
         atoms: parsed.atoms,
+        ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
         rawScreenshotPng,
         stats: parsed.stats,
         deviceInfo: {
@@ -1330,31 +2133,41 @@ export async function captureAndroidDeviceSnapshots(
     ];
   }
 
-  const layers = parseAndroidLayersFromXml(xml, parseOpts);
+  const { layers, occlusionNodes } = parseAndroidLayersWithRelations(xml, parseOpts);
   const hasMultipleLayers = layers.length > 1;
-  return layers.map((parsed) => ({
-    platform: 'android',
-    unit: 'dp',
-    scaleFactor: parsed.density,
-    screenSizePx: parsed.screenSizePx,
-    target: `android://${serial ?? 'default'}`,
-    title: `${model}${osVersion ? ` (Android ${osVersion})` : ''}`,
-    viewport: {
-      id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `${model} (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    layer: hasMultipleLayers ? parsed.layer : undefined,
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: {
-      id: serial,
-      name: model,
-      osVersion: osVersion ? `Android ${osVersion}` : undefined,
-      driver: 'adb-uiautomator',
-      screenshotError,
-    },
-  }));
+  const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
+    occlusionNodes,
+    layers[0]?.viewport ?? { width: 390, height: 844 },
+    rawScreenshotPng !== undefined,
+  );
+  return layers.map((parsed, idx) => {
+    const opticalOcclusions = occlusionsByLayer[idx];
+    return {
+      platform: 'android',
+      unit: 'dp',
+      scaleFactor: parsed.density,
+      screenSizePx: parsed.screenSizePx,
+      target: `android://${serial ?? 'default'}`,
+      title: `${model}${osVersion ? ` (Android ${osVersion})` : ''}`,
+      viewport: {
+        id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+        label: `${model} (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
+        width: Math.round(parsed.viewport.width),
+        height: Math.round(parsed.viewport.height),
+      },
+      atoms: parsed.atoms,
+      layer: hasMultipleLayers ? parsed.layer : undefined,
+      ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
+      ...(opticalOcclusions ? { opticalOcclusions } : {}),
+      rawScreenshotPng,
+      stats: parsed.stats,
+      deviceInfo: {
+        id: serial,
+        name: model,
+        osVersion: osVersion ? `Android ${osVersion}` : undefined,
+        driver: 'adb-uiautomator',
+        screenshotError,
+      },
+    };
+  });
 }

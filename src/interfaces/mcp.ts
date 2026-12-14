@@ -2,11 +2,20 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { summarizeFinding } from '../report/finding-evidence.js';
+import { MacOSCaptureAdapterError } from '../adapters/macos/index.js';
+import {
+  checkMacOSToolchain,
+  scanMacOSWindow,
+  summarizeMacOSCaptureError,
+  summarizeMacOSEvidence,
+  type MacOSToolchainDiagnostics,
+} from '../adapters/macos/scan.js';
 import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls } from '../adapters/web/browser.js';
 import type { AnalyzerOptions } from '../core/types.js';
+import { buildCompactMcpScanPayload } from './coverage-output.js';
 import {
+  parseBoundedNumber,
   parseMobileDensity,
   parseScanRequest,
 } from './request-schema.js';
@@ -33,6 +42,7 @@ export interface DoctorCheckResult {
   readonly chromiumExists: boolean;
   readonly chromiumLaunchOk: boolean;
   readonly mobile: MobileToolchainDiagnostics;
+  readonly macos: MacOSToolchainDiagnostics;
   readonly error?: string;
 }
 
@@ -74,6 +84,7 @@ export async function runDoctor(): Promise<DoctorCheckResult> {
     idbAvailable,
     wdaReachable,
   }));
+  const macosPromise = checkMacOSToolchain();
 
   try {
     chromiumExecutable = chromium.executablePath();
@@ -92,7 +103,7 @@ export async function runDoctor(): Promise<DoctorCheckResult> {
     error = err instanceof Error ? err.message : String(err);
   }
 
-  const mobile = await mobilePromise;
+  const [mobile, macos] = await Promise.all([mobilePromise, macosPromise]);
 
   return {
     ok: chromiumExists && chromiumLaunchOk,
@@ -101,6 +112,7 @@ export async function runDoctor(): Promise<DoctorCheckResult> {
     chromiumExists,
     chromiumLaunchOk,
     mobile,
+    macos,
     error,
   };
 }
@@ -136,6 +148,38 @@ function optionalMcpString(
   }
   return value;
 }
+
+function optionalMcpBoolean(
+  args: Record<string, unknown>,
+  fieldName: string,
+): boolean | undefined {
+  const value = args[fieldName];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') {
+    throw new McpInvalidParamsError(`${fieldName} must be a boolean`);
+  }
+  return value;
+}
+
+const MACOS_MCP_ALLOWED_KEYS = new Set([
+  'captureJsonPath',
+  'screenshotPath',
+  'pid',
+  'bundleId',
+  'windowId',
+  'windowTitle',
+  'includeScreenshot',
+  'geometryRectMode',
+  'maxDepth',
+  'maxNodes',
+  'redactInputValues',
+  'timeoutMs',
+  'outDir',
+  'captureCrops',
+  'checkPillOptical',
+  'gridStep',
+  'lang',
+]);
 
 function withInvalidParams<T>(parse: () => T): T {
   try {
@@ -282,8 +326,94 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'layout_probe_macos_scan',
+    description:
+      'Scan a native macOS window in offline mode (explicit Protocol 1.0.0 capture JSON + optional explicit PNG, works on Linux without Swift) or live macOS mode (explicit single-window target via pid/bundleId/windowId, geometry-only by default unless includeScreenshot is true). Uses logical pt units without mobile touch/safe-area rules.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        captureJsonPath: {
+          type: 'string',
+          description:
+            'Offline mode: path to a Protocol 1.0.0 capture JSON file (works on any OS without Swift).',
+        },
+        screenshotPath: {
+          type: 'string',
+          description:
+            'Offline mode: optional explicit PNG path matching captureJsonPath (JSON screenshot.filePath is never auto-read).',
+        },
+        pid: {
+          type: 'number',
+          description: 'Live macOS mode: explicit target process ID.',
+        },
+        bundleId: {
+          type: 'string',
+          description: 'Live macOS mode: explicit target bundle identifier (e.g. "com.apple.TextEdit").',
+        },
+        windowId: {
+          type: 'number',
+          description: 'Live macOS mode: explicit target CGWindowID.',
+        },
+        windowTitle: {
+          type: 'string',
+          description: 'Live macOS mode: optional window title filter to disambiguate a single window.',
+        },
+        includeScreenshot: {
+          type: 'boolean',
+          description:
+            'Live macOS mode: explicitly opt in to ScreenCaptureKit window screenshot (default false, geometry-only).',
+        },
+        geometryRectMode: {
+          type: 'string',
+          enum: ['clipped', 'unclipped'],
+          description: 'Window-local atom geometry mode: "clipped" (default) or "unclipped".',
+        },
+        maxDepth: {
+          type: 'number',
+          description: 'Live macOS mode: bounded AX tree depth (integer 1..64).',
+        },
+        maxNodes: {
+          type: 'number',
+          description: 'Live macOS mode: bounded AX node cap (integer 1..10000).',
+        },
+        redactInputValues: {
+          type: 'boolean',
+          description:
+            'Redact non-secure editable input values in atoms (default true; AXSecureTextField is always redacted).',
+        },
+        timeoutMs: {
+          type: 'number',
+          description: 'Live macOS mode: capture helper timeout in ms (integer 100..60000, default 10000).',
+        },
+        outDir: {
+          type: 'string',
+          description: 'Optional output directory for report.json, report.html, and optional redline PNGs.',
+        },
+        captureCrops: {
+          type: 'boolean',
+          description: 'Capture zoomed redline crops around findings when a screenshot is available (default true).',
+        },
+        checkPillOptical: {
+          type: 'boolean',
+          description: 'Measure optical alignment inside pills/buttons/inputs when a screenshot is available (default true).',
+        },
+        gridStep: {
+          type: 'number',
+          description: 'Optional strict spacing grid step in pt (2..32, e.g. 4 or 8). Disabled when omitted.',
+        },
+        lang: {
+          type: 'string',
+          enum: ['zh', 'en'],
+          description: 'Report & diagnostic message language: "zh" (default) or "en".',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'layout_probe_doctor',
-    description: 'Check Node.js, Playwright Chromium, and native iOS/Android toolchain availability.',
+    description:
+      'Check Node.js, Playwright Chromium, native iOS/Android, and macOS capture toolchain availability.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -415,28 +545,13 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           waitAfterLoadMs: common.waitAfterLoadMs,
         });
 
-        const compact = {
+        const compact = buildCompactMcpScanPayload(results, {
+          fallbackPlatform: 'web',
           reportJsonPath,
           reportHtmlPath,
-          views: results.map((r) => ({
-            url: r.url,
-            platform: r.platform ?? 'web',
-            unit: r.unit ?? 'px',
-            viewport: `${r.viewport.id} (${r.viewport.width}x${r.viewport.height})`,
-            layer: r.layer,
-            error: r.error,
-            metrics: r.analysis.metrics,
-            perf: r.analysis.perf,
-            crops: r.crops?.map((c) => ({
-              id: c.id,
-              findingIds: c.findingIds,
-              severity: c.severity,
-              screenshotPath: c.screenshotPath,
-              clip: c.clip,
-            })),
-            findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
-          })),
-        };
+          lang: common.lang,
+          includeLayer: true,
+        });
 
         return {
           jsonrpc: '2.0',
@@ -521,31 +636,15 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           timeoutMs: common.timeoutMs,
         });
 
-        const compact = {
+        const compact = buildCompactMcpScanPayload(results, {
+          fallbackPlatform: platform,
           reportJsonPath,
           reportHtmlPath,
-          views: results.map((r) => ({
-            url: r.url,
-            platform: r.platform,
-            unit: r.unit,
-            scaleFactor: r.scaleFactor,
-            deviceInfo: r.deviceInfo,
-            viewport: `${r.viewport.id} (${r.viewport.width}x${r.viewport.height})`,
-            layer: r.layer,
-            error: r.error,
-            metrics: r.analysis.metrics,
-            perf: r.analysis.perf,
-            screenshotPath: r.screenshotPath,
-            crops: r.crops?.map((c) => ({
-              id: c.id,
-              findingIds: c.findingIds,
-              severity: c.severity,
-              screenshotPath: c.screenshotPath,
-              clip: c.clip,
-            })),
-            findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
-          })),
-        };
+          lang: common.lang,
+          includeDeviceMeta: true,
+          includeLayer: true,
+          includeScreenshotPath: true,
+        });
 
         return {
           jsonrpc: '2.0',
@@ -555,6 +654,175 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
             isError: false,
           },
         };
+      }
+
+      if (toolName === 'layout_probe_macos_scan') {
+        const parsed = withInvalidParams(() => {
+          for (const key of Object.keys(args)) {
+            if (!MACOS_MCP_ALLOWED_KEYS.has(key)) {
+              throw new McpInvalidParamsError(
+                `Unsupported or disallowed parameter "${key}" for layout_probe_macos_scan`,
+              );
+            }
+          }
+
+          const captureJsonPath = optionalMcpString(args, 'captureJsonPath');
+          const screenshotPath = optionalMcpString(args, 'screenshotPath');
+          const pid = parseBoundedNumber(args.pid, 'pid', 1, 2_147_483_647, true);
+          const bundleId = optionalMcpString(args, 'bundleId');
+          const windowId = parseBoundedNumber(args.windowId, 'windowId', 1, 4_294_967_295, true);
+          const windowTitle = optionalMcpString(args, 'windowTitle');
+          const includeScreenshot = optionalMcpBoolean(args, 'includeScreenshot');
+          const maxDepth = parseBoundedNumber(args.maxDepth, 'maxDepth', 1, 64, true);
+          const maxNodes = parseBoundedNumber(args.maxNodes, 'maxNodes', 1, 10_000, true);
+          const redactInputValues = optionalMcpBoolean(args, 'redactInputValues');
+          const timeoutMs = parseBoundedNumber(args.timeoutMs, 'timeoutMs', 100, 60_000, true);
+
+          const geometryRectMode = ((): 'clipped' | 'unclipped' | undefined => {
+            if (args.geometryRectMode === undefined) return undefined;
+            if (args.geometryRectMode !== 'clipped' && args.geometryRectMode !== 'unclipped') {
+              throw new McpInvalidParamsError(
+                'geometryRectMode must be "clipped" or "unclipped"',
+              );
+            }
+            return args.geometryRectMode;
+          })();
+
+          const hasLiveTarget = pid !== undefined || bundleId !== undefined || windowId !== undefined;
+          const hasLiveOnly =
+            hasLiveTarget ||
+            windowTitle !== undefined ||
+            includeScreenshot !== undefined ||
+            maxDepth !== undefined ||
+            maxNodes !== undefined;
+
+          if (captureJsonPath !== undefined && hasLiveOnly) {
+            throw new McpInvalidParamsError(
+              'Cannot combine offline captureJsonPath with live target options (pid, bundleId, windowId, windowTitle, includeScreenshot, maxDepth, maxNodes)',
+            );
+          }
+          if (screenshotPath !== undefined && captureJsonPath === undefined) {
+            throw new McpInvalidParamsError('screenshotPath requires captureJsonPath in offline mode');
+          }
+          if (captureJsonPath === undefined && !hasLiveTarget) {
+            throw new McpInvalidParamsError(
+              'Provide either captureJsonPath (offline) or an explicit live target (pid, bundleId, or windowId)',
+            );
+          }
+
+          const common = parseScanRequest(
+            {
+              outDir: args.outDir,
+              captureCrops: args.captureCrops,
+              checkPillOptical: args.checkPillOptical,
+              gridStepPx: args.gridStep,
+              lang: args.lang,
+            },
+            {},
+          );
+
+          return {
+            captureJsonPath,
+            screenshotPath,
+            pid,
+            bundleId,
+            windowId,
+            windowTitle,
+            includeScreenshot,
+            geometryRectMode,
+            maxDepth,
+            maxNodes,
+            redactInputValues,
+            timeoutMs,
+            common,
+          };
+        });
+
+        const macosAnalyzerOptions =
+          parsed.common.gridStepPx !== undefined || parsed.common.lang !== undefined
+            ? { gridStepPx: parsed.common.gridStepPx, lang: parsed.common.lang }
+            : undefined;
+
+        try {
+          const outcome = await scanMacOSWindow({
+            captureJsonPath: parsed.captureJsonPath,
+            screenshotPath: parsed.screenshotPath,
+            pid: parsed.pid,
+            bundleId: parsed.bundleId,
+            windowId: parsed.windowId,
+            windowTitle: parsed.windowTitle,
+            includeScreenshot: parsed.includeScreenshot,
+            geometryRectMode: parsed.geometryRectMode,
+            maxDepth: parsed.maxDepth,
+            maxNodes: parsed.maxNodes,
+            redactInputValues: parsed.redactInputValues,
+            timeoutMs: parsed.timeoutMs,
+            outDir: parsed.common.outDir,
+            captureScreenshots: parsed.common.outDir ? parsed.common.screenshots : 'never',
+            captureCrops: Boolean(parsed.common.outDir) && parsed.common.captureCrops,
+            analyzerOptions: macosAnalyzerOptions,
+            lang: parsed.common.lang,
+            checkPillOptical: parsed.common.checkPillOptical,
+            cropOptions: { maxCropsPerPage: parsed.common.maxCropsPerPage },
+          });
+
+          const reportWriteErrors = outcome.reportWriteErrors ?? [];
+          const hasReportWriteErrors = reportWriteErrors.length > 0;
+          const compact = buildCompactMcpScanPayload(outcome.results, {
+            fallbackPlatform: 'macos',
+            reportJsonPath: outcome.reportJsonPath,
+            reportHtmlPath: outcome.reportHtmlPath,
+            lang: parsed.common.lang,
+            includeDeviceMeta: true,
+            includeScreenshotPath: true,
+            extraFields: {
+              ok: !hasReportWriteErrors,
+              platform: 'macos',
+              unit: 'pt',
+              degraded: outcome.degraded,
+              macos: summarizeMacOSEvidence(outcome),
+              ...(hasReportWriteErrors
+                ? {
+                    reportWriteErrors,
+                    error: {
+                      code: 'report_write_failed',
+                      message: reportWriteErrors.join('; '),
+                    },
+                  }
+                : {}),
+            },
+          });
+
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }],
+              isError: hasReportWriteErrors,
+            },
+          };
+        } catch (err) {
+          if (err instanceof MacOSCaptureAdapterError) {
+            return {
+              jsonrpc: '2.0',
+              id,
+              result: {
+                content: [
+                  {
+                    type: 'text',
+                    text: JSON.stringify(
+                      summarizeMacOSCaptureError(err, parsed.common.lang),
+                      null,
+                      2,
+                    ),
+                  },
+                ],
+                isError: true,
+              },
+            };
+          }
+          throw err;
+        }
       }
 
       return {

@@ -7,7 +7,7 @@ import { describeFinding, summarizeFinding } from '../src/report/finding-evidenc
 import * as web from '../src/adapters/web/browser.js';
 import {
   analyzeAtomsAndOptical, buildHtmlReport, createPixelImage, handleMcpJsonRpc,
-  toReportFinding, writeScanReportFiles,
+  scanMobileTarget, toReportFinding, writeScanReportFiles,
   type FindingReview, type PageScanResult, type ReportFinding, type ReportLang, type VisualAtom,
 } from '../src/index.js';
 
@@ -263,6 +263,7 @@ describe('finding evidence at the report boundary', () => {
       const args = [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), 'mobile',
         '--tree', treePath, '--platform', 'android', '--density', '1', '--out', dir];
       const cli = (...extra: string[]) => execFileSync(process.execPath, [...args, ...extra], { cwd: dir, encoding: 'utf8' });
+      const sdk = await scanMobileTarget({ platform: 'android', treePath, density: 1, lang: 'en' });
       const summary = JSON.parse(cli('--json', '--lang', 'en'));
       const [saved] = JSON.parse(await readFile(join(dir, 'report.json'), 'utf8'));
       const reply = await handleMcpJsonRpc({
@@ -270,14 +271,39 @@ describe('finding evidence at the report boundary', () => {
         params: { name: 'layout_probe_mobile_scan', arguments: { platform: 'android', treePath, density: 1, lang: 'en' } },
       });
       const mobile = JSON.parse((reply?.result as { content: { text: string }[] }).content[0].text);
+      const expectedFinding = {
+        rule: 'touch-target-too-small',
+        deltaPx: -20,
+        spacingMetrics: expect.objectContaining({
+          kind: 'touch-target',
+          measuredPx: 28,
+          expectedPx: 48,
+          evidenceSource: 'accessibility-tree',
+          unit: 'dp',
+        }),
+      };
+      const expectedReportFinding = {
+        ...expectedFinding,
+        evidence: { measurement: 'geometry', limitations: ['no-saved-screenshot'] },
+        reviewStatus: 'unreviewed',
+      };
+      expect(sdk.results[0].analysis.findings).toHaveLength(1);
+      expect(sdk.results[0].analysis.findings[0].subject.hitRect).toBeUndefined();
+      expect(sdk.results[0].analysis.findings[0].subject.boundsEvidence).toEqual({ layout: 'accessibility-tree' });
+      expect(saved.analysis.findings[0].subject.hitRect).toBeUndefined();
+      expect(saved.analysis.findings[0].subject.boundsEvidence).toEqual({ layout: 'accessibility-tree' });
+      expect(sdk.results[0].analysis.findings[0]).toMatchObject(expectedFinding);
+      expect(toReportFinding(sdk.results[0].analysis.findings[0], sdk.results[0])).toMatchObject(expectedReportFinding);
       expect(summary.totalFindings).toBeGreaterThan(0);
       expect(summary.totalFindings).toBe(saved.analysis.metrics.findingCount);
       expect(mobile.views[0].findings).toEqual(summary.views[0].findings);
-      expect(summary.views[0].findings[0]).toMatchObject({
-        evidence: { measurement: 'geometry', limitations: ['no-saved-screenshot'] }, reviewStatus: 'unreviewed',
-      });
-      expect(cli('--lang', 'zh')).toContain('几何实测 · 未保存对应截图 · 待人工复核');
-      expect(cli('--lang', 'en')).toContain('Geometry measured · No screenshot saved for this finding · Needs human review');
+      expect(summary.views[0].findings[0]).toMatchObject(expectedReportFinding);
+      expect(saved.analysis.findings[0]).toMatchObject(expectedReportFinding);
+      expect(mobile.views[0].findings[0]).toMatchObject(expectedReportFinding);
+      expect(cli('--lang', 'zh')).toContain('几何实测 · 证据来源：无障碍树 · 未保存对应截图 · 待人工复核');
+      expect(cli('--lang', 'en')).toContain(
+        'Geometry measured · Source: Accessibility tree · No screenshot saved for this finding · Needs human review',
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

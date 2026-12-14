@@ -51,6 +51,7 @@ export {
   measurePillOpticalInImage,
 } from './core/pill-optical.js';
 export type {
+  PillOpticalExecutionStats,
   PillOpticalMeasurement,
   PillOpticalOptions,
   PillOpticalResult,
@@ -67,6 +68,32 @@ export {
 export type {
   CoreAtomAnalysisInput,
 } from './core/pipeline.js';
+export {
+  MAX_OPTICAL_OCCLUSIONS,
+  MAX_SURFACE_CARDS_CHECKED,
+  createOpticalOcclusionIndex,
+  defaultUnitForPlatform,
+  evaluateOpticalOcclusion,
+  isMobilePlatform,
+  isOpticalCardCandidate,
+  isOpticalControlCandidate,
+  resolveHitRect,
+  resolveSafeAreaInsets,
+  resolveSpatialBounds,
+  resolveVisibleRect,
+  resolveVisualRect,
+  validateAtomBoundsEvidence,
+  validateOpticalOcclusions,
+  validatePlatformKind,
+  validateSafeAreaInsets,
+  validateSnapshotSafeArea,
+} from './core/capture-evidence.js';
+export type {
+  OpticalOcclusionCheck,
+  OpticalOcclusionIndex,
+  ResolvedAtomBound,
+  ResolvedSafeArea,
+} from './core/capture-evidence.js';
 
 // ---------------------------------------------------------------------------
 // Node Runtime Orchestration
@@ -81,6 +108,21 @@ export { buildHtmlReport, writeScanReportFiles } from './report/html-report.js';
 export type { HtmlReportOptions, WriteReportResult } from './report/html-report.js';
 export { toReportFinding } from './report/finding-evidence.js';
 export type { FindingEvidence, ReportFinding } from './report/finding-evidence.js';
+export {
+  coverageDisclaimer,
+  formatEvidenceSource,
+  safePlatformLabel,
+  safeUnitLabel,
+  summarizeReportCoverage,
+  summarizeViewCoverage,
+} from './report/coverage-summary.js';
+export type {
+  CoverageSummaryNote,
+  PlatformDisplayLabel,
+  ReportCoverageSummary,
+  SafeAreaEdgeSummary,
+  ViewCoverageSummary,
+} from './report/coverage-summary.js';
 
 // ---------------------------------------------------------------------------
 // Platform Adapters (Web / Browser, Native Android, Native iOS)
@@ -127,6 +169,46 @@ export type {
 } from './adapters/ios/index.js';
 export { scanMobileTarget } from './adapters/mobile.js';
 export type { MobileExtraLayerInput, MobileScanOptions } from './adapters/mobile.js';
+export {
+  MACOS_CAPTURE_SCHEMA_VERSION,
+  MACOS_PLATFORM,
+  MACOS_UNIT,
+  MacOSCaptureAdapterError,
+  adaptMacOSCaptureResponse,
+  buildMacOSSnapshot,
+  extractMacOSAtoms,
+  loadMacOSOfflineSnapshot,
+  parseMacOSCaptureResponse,
+  validateExplicitMacOSScreenshotPng,
+} from './adapters/macos/index.js';
+export type {
+  MacOSAdaptOptions,
+  MacOSAdaptResult,
+  MacOSAdapterErrorCode,
+  MacOSCaptureError,
+  MacOSCaptureErrorCode,
+  MacOSCaptureResponse,
+  MacOSCaptureSnapshot,
+  MacOSCaptureWarning,
+  MacOSOfflineLoadOptions,
+  MacOSParseProtocolOptions,
+  MacOSPermissionStatus,
+  MacOSSnapshotEvidence,
+  MacOSTruncationEvidence,
+  ValidatedMacOSScreenshot,
+} from './adapters/macos/index.js';
+export {
+  checkMacOSToolchain,
+  formatMacOSCaptureErrorGuidance,
+  scanMacOSWindow,
+} from './adapters/macos/scan.js';
+export type {
+  MacOSAnalyzerOptions,
+  MacOSScanOptions,
+  MacOSScanOutcome,
+  MacOSSpacingOptions,
+  MacOSToolchainDiagnostics,
+} from './adapters/macos/scan.js';
 
 // ---------------------------------------------------------------------------
 // Interfaces (MCP & Diagnostics)
