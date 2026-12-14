@@ -10,12 +10,17 @@ export { SCENARIO_CATALOG } from './scenarios.js';
 export {
   createAndroidEvaluationDriver,
   createDefaultDriverRegistry,
+  createFourPlatformDriverRegistry,
   createIosEvaluationDriver,
+  createMacosEvaluationDriver,
   createWebEvaluationDriver,
   emitAndroidUiAutomatorXml,
   emitIosAccessibilityJson,
+  emitMacosCaptureProtocolJson,
   emitWebSceneHtml,
+  resolveMacosGlobalOrigin,
 } from './drivers.js';
+export type { MacosProtocolEmitOptions } from './drivers.js';
 export {
   computeQuantizationTolerance,
   evaluateCaseResult,
@@ -34,6 +39,7 @@ export {
   DEFAULT_INVARIANTS,
   DEFAULT_PLATFORMS,
   DEFAULT_SEEDS,
+  FOUR_PLATFORMS,
   runCrossPlatformEvaluation,
   SCALED_SEEDS,
 } from './runner.js';

@@ -1,4 +1,5 @@
 import type {
+  AnalysisCoverage,
   AnalyzerOptions,
   CoordUnit,
   FindingRule,
@@ -9,11 +10,19 @@ import type {
 
 /**
  * Supported evaluation platforms.
- * `macos` is a first-class typed extension slot for future native macOS driver registration.
+ * `macos` can run offline via Protocol 1.0.0 AX capture parsing when explicitly enabled
+ * (e.g. `preset: 'four-platform'`, `enableMacosOfflineDriver: true`, or custom `drivers`).
  */
 export type EvaluationPlatform = 'web' | 'android' | 'ios' | 'macos';
 
 export type ActiveEvaluationPlatform = 'web' | 'android' | 'ios';
+
+export type EvaluationPreset =
+  | 'default'
+  | 'scaled'
+  | 'four-platform'
+  | 'four-platform-scaled'
+  | 'custom';
 
 export type FaultCategory = 'geometry' | 'spacing' | 'collision' | 'mobile-safe-area';
 
@@ -135,6 +144,24 @@ export interface ScenarioPairSpec {
 
 export type DriverExecutionStatus = 'ok' | 'skipped' | 'unknown' | 'error';
 
+export type DriverEvidenceSource =
+  | 'synthetic-dom-chromium'
+  | 'synthetic-android-xml'
+  | 'synthetic-ios-json'
+  | 'synthetic-macos-ax-protocol'
+  | 'custom';
+
+export interface DriverEvidenceScope {
+  readonly source: DriverEvidenceSource;
+  readonly geometryOnly: boolean;
+  readonly opticalChecked: boolean;
+  readonly liveDeviceOrWindowCapture: boolean;
+  readonly coordinateSpace?: 'viewport-local' | 'window-local-from-global';
+  readonly globalOriginPt?: { readonly x: number; readonly y: number };
+  readonly protocolSchemaVersion?: string;
+  readonly coverage?: AnalysisCoverage;
+}
+
 export interface DriverExecutionResult {
   readonly status: DriverExecutionStatus;
   readonly platform: EvaluationPlatform;
@@ -144,6 +171,7 @@ export interface DriverExecutionResult {
   readonly findings: readonly LayoutFinding[];
   readonly durationMs: number;
   readonly reason?: string;
+  readonly evidenceScope?: DriverEvidenceScope;
 }
 
 export interface PlatformEvaluationDriver {
@@ -217,6 +245,7 @@ export interface CaseEvaluationResult {
   readonly totalCapturedAtoms: number;
   readonly faultDetails: readonly FaultMatchDetail[];
   readonly unmatchedFindings: readonly UnmatchedFindingDetail[];
+  readonly evidenceScope?: DriverEvidenceScope;
 }
 
 export interface UnitDeviationMetrics {
@@ -269,9 +298,24 @@ export interface AggregatedMetrics {
   readonly deviationByUnit: Record<string, UnitDeviationMetrics>;
 }
 
+export interface EvaluationEvidenceSummary {
+  readonly syntheticOnly: boolean;
+  readonly liveDeviceOrWindowCaptureCases: number;
+  readonly geometryOnlyCases: number;
+  readonly opticalCheckedCases: number;
+  readonly negativeGlobalCoordCases: number;
+  readonly sourcesByPlatform: Record<string, readonly string[]>;
+  readonly excludedRulesByPlatform: Record<string, readonly FindingRule[]>;
+  readonly uncapturedPositives: number;
+  readonly falsePositives: number;
+  readonly unknownCases: number;
+  readonly skippedCases: number;
+  readonly errorCases: number;
+}
+
 export interface EvaluationReport {
   readonly generatedAt: string;
-  readonly preset: 'default' | 'scaled' | 'custom';
+  readonly preset: EvaluationPreset;
   readonly seeds: readonly number[];
   readonly platforms: readonly EvaluationPlatform[];
   readonly invariants: readonly InvariantKind[];
@@ -282,15 +326,23 @@ export interface EvaluationReport {
   readonly byScenario: Record<string, AggregatedMetrics>;
   readonly byRule: Record<string, AggregatedMetrics>;
   readonly byInvariant: Record<string, AggregatedMetrics>;
+  readonly evidenceSummary?: EvaluationEvidenceSummary;
   readonly cases: readonly CaseEvaluationResult[];
 }
 
 export interface EvaluationRunOptions {
-  readonly preset?: 'default' | 'scaled' | 'custom';
+  readonly preset?: EvaluationPreset;
   readonly seeds?: readonly number[];
   readonly platforms?: readonly EvaluationPlatform[];
   readonly scenarioIds?: readonly string[];
   readonly invariants?: readonly InvariantKind[];
-  /** Custom driver overrides (e.g. registering a future macos driver or test double). */
+  /**
+   * Explicitly enable the built-in offline macOS AX Protocol 1.0.0 driver.
+   * Defaults to `false` for `default`/`scaled`/`custom` presets so the original 3-platform
+   * gate and unregistered-extension-slot behavior remain unchanged unless explicitly opted in.
+   * Automatically `true` for `four-platform` and `four-platform-scaled` presets.
+   */
+  readonly enableMacosOfflineDriver?: boolean;
+  /** Custom driver overrides (e.g. registering a custom macos driver or test double). */
   readonly drivers?: readonly PlatformEvaluationDriver[];
 }

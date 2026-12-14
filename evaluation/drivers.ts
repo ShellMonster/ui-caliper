@@ -1,10 +1,20 @@
 import { performance } from 'node:perf_hooks';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import {
+  buildMacOSSnapshot,
+  MACOS_CAPTURE_SCHEMA_VERSION,
+  parseMacOSCaptureResponse,
+  type MacOSAXNodeSnapshot,
+  type MacOSAXRoleCategory,
+  type MacOSCaptureResponse,
+  type MacOSDisplayMetadata,
+} from '../src/adapters/macos/index.js';
+import {
   analyzeAtomsAndOptical,
   analyzeOpenPage,
   parseAndroidUiAutomatorXml,
   parseIosAccessibilityTree,
+  type BoxRect,
 } from '../src/index.js';
 import type {
   DriverExecutionResult,
@@ -153,6 +163,14 @@ export function createAndroidEvaluationDriver(): PlatformEvaluationDriver {
         atoms: parsed.atoms,
         findings: analysis.findings,
         durationMs: Math.round((performance.now() - t0) * 100) / 100,
+        evidenceScope: {
+          source: 'synthetic-android-xml',
+          geometryOnly: true,
+          opticalChecked: false,
+          liveDeviceOrWindowCapture: false,
+          coordinateSpace: 'viewport-local',
+          coverage: analysis.coverage,
+        },
       };
     },
   };
@@ -257,6 +275,14 @@ export function createIosEvaluationDriver(): PlatformEvaluationDriver {
         atoms: parsed.atoms,
         findings: analysis.findings,
         durationMs: Math.round((performance.now() - t0) * 100) / 100,
+        evidenceScope: {
+          source: 'synthetic-ios-json',
+          geometryOnly: true,
+          opticalChecked: false,
+          liveDeviceOrWindowCapture: false,
+          coordinateSpace: 'viewport-local',
+          coverage: analysis.coverage,
+        },
       };
     },
   };
@@ -408,25 +434,401 @@ export function createWebEvaluationDriver(): PlatformEvaluationDriver {
         atoms,
         findings: scan.analysis.findings,
         durationMs: Math.round((performance.now() - t0) * 100) / 100,
+        evidenceScope: {
+          source: 'synthetic-dom-chromium',
+          geometryOnly: true,
+          opticalChecked: false,
+          liveDeviceOrWindowCapture: false,
+          coordinateSpace: 'viewport-local',
+          coverage: scan.analysis.coverage,
+        },
       };
     },
   };
 }
 
 // ---------------------------------------------------------------------------
-// Driver Registry (extensible for future macOS driver)
+// macOS AX Protocol 1.0.0 Offline Emitter & Driver
+// (uses #28 public parseMacOSCaptureResponse + buildMacOSSnapshot + analyzeAtomsAndOptical)
+// ---------------------------------------------------------------------------
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function makeBoxRect(x: number, y: number, w: number, h: number): BoxRect {
+  const left = round2(x);
+  const top = round2(y);
+  const width = round2(Math.max(0, w));
+  const height = round2(Math.max(0, h));
+  const right = round2(left + width);
+  const bottom = round2(top + height);
+  const midX = round2(left + width / 2);
+  const midY = round2(top + height / 2);
+  return { left, top, right, bottom, width, height, midX, midY };
+}
+
+function clipRectToWindow(
+  frameLocalPt: BoxRect,
+  windowRect: BoxRect,
+): { readonly clippedLocalPt: BoxRect; readonly isClippedByWindow: boolean } {
+  const left = Math.max(windowRect.left, frameLocalPt.left);
+  const top = Math.max(windowRect.top, frameLocalPt.top);
+  const right = Math.min(windowRect.right, frameLocalPt.right);
+  const bottom = Math.min(windowRect.bottom, frameLocalPt.bottom);
+  const clippedLocalPt = makeBoxRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+  const isClippedByWindow =
+    frameLocalPt.left < windowRect.left - 0.01 ||
+    frameLocalPt.top < windowRect.top - 0.01 ||
+    frameLocalPt.right > windowRect.right + 0.01 ||
+    frameLocalPt.bottom > windowRect.bottom + 0.01;
+  return { clippedLocalPt, isClippedByWindow };
+}
+
+function macosRoleSpec(role: GroundTruthElement['role']): {
+  readonly role: string;
+  readonly subrole: string | null;
+  readonly roleCategory: MacOSAXRoleCategory;
+  readonly inNavigation: boolean;
+} {
+  switch (role) {
+    case 'card':
+      return { role: 'AXGroup', subrole: 'AXCard', roleCategory: 'card', inNavigation: false };
+    case 'button':
+      return { role: 'AXButton', subrole: null, roleCategory: 'button', inNavigation: false };
+    case 'pill':
+      return { role: 'AXButton', subrole: 'AXToggle', roleCategory: 'button', inNavigation: false };
+    case 'field':
+      return { role: 'AXTextField', subrole: null, roleCategory: 'field', inNavigation: false };
+    case 'heading':
+      return { role: 'AXStaticText', subrole: 'AXHeading', roleCategory: 'heading', inNavigation: false };
+    case 'nav':
+      return { role: 'AXGroup', subrole: 'AXLandmarkNavigation', roleCategory: 'navigation', inNavigation: true };
+  }
+}
+
+export interface MacosProtocolEmitOptions {
+  /** Override the window's global top-left origin in macOS global pt coordinates (may be negative on secondary displays). */
+  readonly globalOriginPt?: { readonly x: number; readonly y: number };
+  readonly windowId?: number;
+  readonly pid?: number;
+}
+
+/**
+ * Deterministically resolve a window's macOS global origin in pt.
+ * Exercises negative multi-display global coordinates on 1x secondary displays and translated scenes,
+ * and positive main-display coordinates on 2x Retina scenes (unless explicitly overridden).
+ */
+export function resolveMacosGlobalOrigin(
+  scene: GroundTruthScene,
+  explicitOrigin?: { readonly x: number; readonly y: number },
+): { readonly x: number; readonly y: number } {
+  if (explicitOrigin) {
+    return { x: round2(explicitOrigin.x), y: round2(explicitOrigin.y) };
+  }
+  if (scene.scaleFactor === 1 || scene.invariant === 'translation') {
+    return {
+      x: -Math.max(1600, Math.ceil(scene.viewport.width) + 80),
+      y: -120,
+    };
+  }
+  return { x: 80, y: 60 };
+}
+
+/**
+ * Emit a Protocol 1.0.0 `MacOSCaptureResponse` JSON payload purely from a `GroundTruthScene`.
+ * Used strictly for offline protocol-parsing evaluation (never invokes live macOS window capture).
+ */
+export function emitMacosCaptureProtocolJson(
+  scene: GroundTruthScene,
+  options: MacosProtocolEmitOptions = {},
+): string {
+  const vw = round2(scene.viewport.width);
+  const vh = round2(scene.viewport.height);
+  const scaleFactor = scene.scaleFactor;
+  const origin = resolveMacosGlobalOrigin(scene, options.globalOriginPt);
+  const windowId = options.windowId ?? 9001;
+  const pid = options.pid ?? 4242;
+
+  const isNegativeDisplay = origin.x < 0 || origin.y < 0;
+  const mainW = Math.max(1512, Math.ceil(Math.max(0, origin.x) + vw + 160));
+  const mainH = Math.max(982, Math.ceil(Math.max(0, origin.y) + vh + 120));
+  const mainScale = isNegativeDisplay ? 2 : scaleFactor;
+  const mainDisplay: MacOSDisplayMetadata = {
+    displayId: 1,
+    boundsGlobalPt: makeBoxRect(0, 0, mainW, mainH),
+    visibleBoundsGlobalPt: makeBoxRect(0, 37, mainW, Math.max(100, mainH - 82)),
+    backingScaleFactor: mainScale,
+    isMain: true,
+    physicalSizePx: {
+      width: Math.round(mainW * mainScale),
+      height: Math.round(mainH * mainScale),
+    },
+  };
+
+  const secLeft = Math.min(-1920, Math.floor(origin.x - 80));
+  const secTop = Math.min(-240, Math.floor(origin.y - 80));
+  const secRight = Math.max(0, Math.ceil(origin.x + vw + 80));
+  const secBottom = Math.max(840, Math.ceil(origin.y + vh + 80));
+  const secW = secRight - secLeft;
+  const secH = secBottom - secTop;
+  const secScale = isNegativeDisplay ? scaleFactor : 1;
+  const secondaryDisplay: MacOSDisplayMetadata = {
+    displayId: 2,
+    boundsGlobalPt: makeBoxRect(secLeft, secTop, secW, secH),
+    visibleBoundsGlobalPt: makeBoxRect(secLeft, secTop + 25, secW, Math.max(100, secH - 25)),
+    backingScaleFactor: secScale,
+    isMain: false,
+    physicalSizePx: {
+      width: Math.round(secW * secScale),
+      height: Math.round(secH * secScale),
+    },
+  };
+
+  const activeDisplay = isNegativeDisplay ? secondaryDisplay : mainDisplay;
+  const windowFrameLocalPt = makeBoxRect(0, 0, vw, vh);
+  const windowFrameGlobalPt = makeBoxRect(origin.x, origin.y, vw, vh);
+
+  const roots = buildElementTree(scene.elements);
+  let nodeCounter = 1;
+  let maxDepthReached = 0;
+
+  const toAxNode = (
+    treeNode: TreeNode,
+    parentNodeId: string,
+    depth: number,
+    parentInNav: boolean,
+  ): MacOSAXNodeSnapshot => {
+    nodeCounter += 1;
+    if (depth > maxDepthReached) maxDepthReached = depth;
+    const el = treeNode.element;
+    const spec = macosRoleSpec(el.role);
+    const nodeId = `ax-${el.id}`;
+    const inNavigation = parentInNav || spec.inNavigation;
+    const frameLocalPt = makeBoxRect(el.rect.x, el.rect.y, el.rect.width, el.rect.height);
+    const frameGlobalPt = makeBoxRect(
+      origin.x + el.rect.x,
+      origin.y + el.rect.y,
+      el.rect.width,
+      el.rect.height,
+    );
+    const { clippedLocalPt, isClippedByWindow } = clipRectToWindow(frameLocalPt, windowFrameLocalPt);
+
+    return {
+      id: nodeId,
+      parentId: parentNodeId,
+      depth,
+      role: spec.role,
+      subrole: spec.subrole,
+      roleCategory: spec.roleCategory,
+      title: el.label,
+      label: el.label,
+      identifier: el.id,
+      value: null,
+      valueRedacted: false,
+      enabled: true,
+      focused: false,
+      selected: null,
+      frameGlobalPt,
+      frameLocalPt,
+      clippedLocalPt,
+      isClippedByWindow,
+      inTitlebar: false,
+      inToolbar: false,
+      inNavigation,
+      children: treeNode.children.map((child) => toAxNode(child, nodeId, depth + 1, inNavigation)),
+    };
+  };
+
+  const rootNode: MacOSAXNodeSnapshot = {
+    id: 'ax-window',
+    parentId: null,
+    depth: 0,
+    role: 'AXWindow',
+    subrole: 'AXStandardWindow',
+    roleCategory: 'window',
+    title: scene.sceneId,
+    label: scene.sceneId,
+    identifier: 'eval-window',
+    value: null,
+    valueRedacted: false,
+    enabled: true,
+    focused: true,
+    selected: null,
+    frameGlobalPt: windowFrameGlobalPt,
+    frameLocalPt: windowFrameLocalPt,
+    clippedLocalPt: windowFrameLocalPt,
+    isClippedByWindow: false,
+    inTitlebar: false,
+    inToolbar: false,
+    inNavigation: false,
+    children: roots.map((child) => toAxNode(child, 'ax-window', 1, false)),
+  };
+
+  const response: MacOSCaptureResponse = {
+    schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,
+    platform: 'macos',
+    unit: 'pt',
+    status: 'ok',
+    capturedAt: '2026-01-15T10:00:00.000Z',
+    permissions: {
+      accessibility: true,
+      screenRecording: false,
+    },
+    request: {
+      pid,
+      bundleId: 'dev.uic.evaluation-synthetic-macos',
+      windowId,
+      windowTitle: scene.sceneId,
+      geometryOnly: true,
+      screenshotOutPath: null,
+      maxDepth: 24,
+      maxNodes: 2000,
+      timeoutMs: 10000,
+      redactInputValues: true,
+    },
+    display: activeDisplay,
+    displays: [mainDisplay, secondaryDisplay],
+    window: {
+      windowId,
+      pid,
+      bundleId: 'dev.uic.evaluation-synthetic-macos',
+      appName: 'EvalMacOSApp',
+      title: scene.sceneId,
+      role: 'AXWindow',
+      subrole: 'AXStandardWindow',
+      isMain: true,
+      isFocused: true,
+      frameGlobalPt: windowFrameGlobalPt,
+      frameLocalPt: windowFrameLocalPt,
+      visibleFrameGlobalPt: windowFrameGlobalPt,
+      visibleFrameLocalPt: windowFrameLocalPt,
+      isClippedByDisplay: false,
+      contentRectLocalPt: windowFrameLocalPt,
+      titlebarHeightPt: 0,
+      toolbarHeightPt: 0,
+      coordinateSpace: {
+        globalOriginPt: origin,
+        localOriginPt: { x: 0, y: 0 },
+        globalYAxis: 'down',
+        scaleFactor,
+      },
+    },
+    screenshot: {
+      status: 'skipped_geometry_only',
+      format: null,
+      filePath: null,
+      scaleFactor,
+      logicalSizePt: { width: vw, height: vh },
+      physicalSizePx: null,
+      contentRectLocalPt: windowFrameLocalPt,
+      failureReason: null,
+    },
+    root: rootNode,
+    stats: {
+      nodesVisited: nodeCounter,
+      nodesEmitted: nodeCounter,
+      prunedHiddenCount: 0,
+      prunedOffscreenCount: 0,
+      prunedDepthCount: 0,
+      prunedNodeCapCount: 0,
+      redactedValueCount: 0,
+      maxDepthReached,
+      truncated: false,
+      truncationReason: null,
+      elapsedMs: 0,
+    },
+    warnings: [],
+    error: null,
+  };
+
+  return JSON.stringify(response);
+}
+
+/**
+ * Offline macOS evaluation driver backed by #28's Protocol 1.0.0 parser (`parseMacOSCaptureResponse`),
+ * snapshot builder (`buildMacOSSnapshot`), and core analyzer (`analyzeAtomsAndOptical`).
+ * Never invokes live window capture or fabricates VisualAtoms directly.
+ */
+export function createMacosEvaluationDriver(
+  options: MacosProtocolEmitOptions = {},
+): PlatformEvaluationDriver {
+  return {
+    platform: 'macos',
+    unit: 'pt',
+    defaultScaleFactor: 2,
+    alternateScaleFactors: [1],
+    supportedInvariants: ['base', 'translation', 'enumeration-order', 'density-scale', 'mirror-x'],
+    async execute(scene: GroundTruthScene): Promise<DriverExecutionResult> {
+      const t0 = performance.now();
+      const globalOriginPt = resolveMacosGlobalOrigin(scene, options.globalOriginPt);
+      const protocolJson = emitMacosCaptureProtocolJson(scene, {
+        ...options,
+        globalOriginPt,
+      });
+      const parsedResponse = parseMacOSCaptureResponse(protocolJson);
+      const snapshot = buildMacOSSnapshot(parsedResponse);
+      const analysis = analyzeAtomsAndOptical({
+        atoms: snapshot.atoms,
+        viewport: snapshot.viewport,
+        platform: snapshot.platform,
+        unit: snapshot.unit,
+        scaleFactor: snapshot.scaleFactor,
+        pageMeta: snapshot.pageMeta,
+        stats: snapshot.stats,
+        analyzerOptions: {
+          ...scene.analyzerOptions,
+          lang: 'en',
+        },
+        checkPillOptical: false,
+      });
+      return {
+        status: 'ok',
+        platform: 'macos',
+        unit: snapshot.unit,
+        scaleFactor: snapshot.scaleFactor,
+        atoms: snapshot.atoms,
+        findings: analysis.findings,
+        durationMs: Math.round((performance.now() - t0) * 100) / 100,
+        evidenceScope: {
+          source: 'synthetic-macos-ax-protocol',
+          geometryOnly: true,
+          opticalChecked: false,
+          liveDeviceOrWindowCapture: false,
+          coordinateSpace: 'window-local-from-global',
+          globalOriginPt,
+          protocolSchemaVersion: parsedResponse.schemaVersion,
+          coverage: analysis.coverage,
+        },
+      };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Driver Registry (3-platform default + explicit 4-platform opt-in)
 // ---------------------------------------------------------------------------
 
 export function createDefaultDriverRegistry(
   overrides: readonly PlatformEvaluationDriver[] = [],
+  options: { readonly includeMacosOffline?: boolean } = {},
 ): Map<EvaluationPlatform, PlatformEvaluationDriver> {
   const registry = new Map<EvaluationPlatform, PlatformEvaluationDriver>([
     ['web', createWebEvaluationDriver()],
     ['android', createAndroidEvaluationDriver()],
     ['ios', createIosEvaluationDriver()],
   ]);
+  if (options.includeMacosOffline) {
+    registry.set('macos', createMacosEvaluationDriver());
+  }
   for (const driver of overrides) {
     registry.set(driver.platform, driver);
   }
   return registry;
+}
+
+export function createFourPlatformDriverRegistry(
+  overrides: readonly PlatformEvaluationDriver[] = [],
+): Map<EvaluationPlatform, PlatformEvaluationDriver> {
+  return createDefaultDriverRegistry(overrides, { includeMacosOffline: true });
 }

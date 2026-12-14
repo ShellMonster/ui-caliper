@@ -1,0 +1,651 @@
+{
+  "capturedAt" : "2026-01-15T10:00:00.000Z",
+  "display" : {
+    "backingScaleFactor" : 1,
+    "boundsGlobalPt" : {
+      "bottom" : 980,
+      "height" : 1080,
+      "left" : -1920,
+      "midX" : -960,
+      "midY" : 440,
+      "right" : 0,
+      "top" : -100,
+      "width" : 1920
+    },
+    "displayId" : 2,
+    "isMain" : false,
+    "physicalSizePx" : {
+      "height" : 1080,
+      "width" : 1920
+    },
+    "visibleBoundsGlobalPt" : {
+      "bottom" : 980,
+      "height" : 1055,
+      "left" : -1920,
+      "midX" : -960,
+      "midY" : 452.5,
+      "right" : 0,
+      "top" : -75,
+      "width" : 1920
+    }
+  },
+  "displays" : [
+    {
+      "backingScaleFactor" : 2,
+      "boundsGlobalPt" : {
+        "bottom" : 982,
+        "height" : 982,
+        "left" : 0,
+        "midX" : 756,
+        "midY" : 491,
+        "right" : 1512,
+        "top" : 0,
+        "width" : 1512
+      },
+      "displayId" : 1,
+      "isMain" : true,
+      "physicalSizePx" : {
+        "height" : 1964,
+        "width" : 3024
+      },
+      "visibleBoundsGlobalPt" : {
+        "bottom" : 937,
+        "height" : 900,
+        "left" : 0,
+        "midX" : 756,
+        "midY" : 487,
+        "right" : 1512,
+        "top" : 37,
+        "width" : 1512
+      }
+    },
+    {
+      "backingScaleFactor" : 1,
+      "boundsGlobalPt" : {
+        "bottom" : 980,
+        "height" : 1080,
+        "left" : -1920,
+        "midX" : -960,
+        "midY" : 440,
+        "right" : 0,
+        "top" : -100,
+        "width" : 1920
+      },
+      "displayId" : 2,
+      "isMain" : false,
+      "physicalSizePx" : {
+        "height" : 1080,
+        "width" : 1920
+      },
+      "visibleBoundsGlobalPt" : {
+        "bottom" : 980,
+        "height" : 1055,
+        "left" : -1920,
+        "midX" : -960,
+        "midY" : 452.5,
+        "right" : 0,
+        "top" : -75,
+        "width" : 1920
+      }
+    }
+  ],
+  "permissions" : {
+    "accessibility" : true,
+    "screenRecording" : true
+  },
+  "platform" : "macos",
+  "request" : {
+    "bundleId" : "dev.uic.synthetic-fixture",
+    "geometryOnly" : false,
+    "maxDepth" : 24,
+    "maxNodes" : 2000,
+    "pid" : 4242,
+    "redactInputValues" : true,
+    "timeoutMs" : 10000,
+    "windowId" : 701,
+    "windowTitle" : "UI Caliper Synthetic Fixture"
+  },
+  "root" : {
+    "children" : [
+      {
+        "children" : [
+          {
+            "children" : [],
+            "clippedLocalPt" : {
+              "bottom" : 21,
+              "height" : 14,
+              "left" : 8,
+              "midX" : 15,
+              "midY" : 14,
+              "right" : 22,
+              "top" : 7,
+              "width" : 14
+            },
+            "depth" : 2,
+            "enabled" : true,
+            "focused" : false,
+            "frameGlobalPt" : {
+              "bottom" : -29,
+              "height" : 14,
+              "left" : -812,
+              "midX" : -805,
+              "midY" : -36,
+              "right" : -798,
+              "top" : -43,
+              "width" : 14
+            },
+            "frameLocalPt" : {
+              "bottom" : 21,
+              "height" : 14,
+              "left" : 8,
+              "midX" : 15,
+              "midY" : 14,
+              "right" : 22,
+              "top" : 7,
+              "width" : 14
+            },
+            "id" : "ax-3",
+            "inNavigation" : false,
+            "inTitlebar" : true,
+            "inToolbar" : false,
+            "isClippedByWindow" : false,
+            "parentId" : "ax-2",
+            "role" : "AXButton",
+            "roleCategory" : "button",
+            "subrole" : "AXCloseButton",
+            "title" : "Close",
+            "valueRedacted" : false
+          }
+        ],
+        "clippedLocalPt" : {
+          "bottom" : 28,
+          "height" : 28,
+          "left" : 0,
+          "midX" : 450,
+          "midY" : 14,
+          "right" : 900,
+          "top" : 0,
+          "width" : 900
+        },
+        "depth" : 1,
+        "enabled" : true,
+        "focused" : false,
+        "frameGlobalPt" : {
+          "bottom" : -22,
+          "height" : 28,
+          "left" : -820,
+          "midX" : -370,
+          "midY" : -36,
+          "right" : 80,
+          "top" : -50,
+          "width" : 900
+        },
+        "frameLocalPt" : {
+          "bottom" : 28,
+          "height" : 28,
+          "left" : 0,
+          "midX" : 450,
+          "midY" : 14,
+          "right" : 900,
+          "top" : 0,
+          "width" : 900
+        },
+        "id" : "ax-2",
+        "inNavigation" : false,
+        "inTitlebar" : true,
+        "inToolbar" : false,
+        "isClippedByWindow" : false,
+        "parentId" : "ax-1",
+        "role" : "AXTitleBar",
+        "roleCategory" : "titlebar",
+        "valueRedacted" : false
+      },
+      {
+        "children" : [
+          {
+            "children" : [],
+            "clippedLocalPt" : {
+              "bottom" : 64,
+              "height" : 28,
+              "left" : 16,
+              "midX" : 52,
+              "midY" : 50,
+              "right" : 88,
+              "top" : 36,
+              "width" : 72
+            },
+            "depth" : 2,
+            "enabled" : true,
+            "focused" : false,
+            "frameGlobalPt" : {
+              "bottom" : 14,
+              "height" : 28,
+              "left" : -804,
+              "midX" : -768,
+              "midY" : 0,
+              "right" : -732,
+              "top" : -14,
+              "width" : 72
+            },
+            "frameLocalPt" : {
+              "bottom" : 64,
+              "height" : 28,
+              "left" : 16,
+              "midX" : 52,
+              "midY" : 50,
+              "right" : 88,
+              "top" : 36,
+              "width" : 72
+            },
+            "id" : "ax-5",
+            "identifier" : "toolbar-refresh",
+            "inNavigation" : true,
+            "inTitlebar" : false,
+            "inToolbar" : true,
+            "isClippedByWindow" : false,
+            "parentId" : "ax-4",
+            "role" : "AXButton",
+            "roleCategory" : "button",
+            "title" : "Refresh",
+            "valueRedacted" : false
+          }
+        ],
+        "clippedLocalPt" : {
+          "bottom" : 72,
+          "height" : 44,
+          "left" : 0,
+          "midX" : 450,
+          "midY" : 50,
+          "right" : 900,
+          "top" : 28,
+          "width" : 900
+        },
+        "depth" : 1,
+        "enabled" : true,
+        "focused" : false,
+        "frameGlobalPt" : {
+          "bottom" : 22,
+          "height" : 44,
+          "left" : -820,
+          "midX" : -370,
+          "midY" : 0,
+          "right" : 80,
+          "top" : -22,
+          "width" : 900
+        },
+        "frameLocalPt" : {
+          "bottom" : 72,
+          "height" : 44,
+          "left" : 0,
+          "midX" : 450,
+          "midY" : 50,
+          "right" : 900,
+          "top" : 28,
+          "width" : 900
+        },
+        "id" : "ax-4",
+        "inNavigation" : true,
+        "inTitlebar" : false,
+        "inToolbar" : true,
+        "isClippedByWindow" : false,
+        "parentId" : "ax-1",
+        "role" : "AXToolbar",
+        "roleCategory" : "toolbar",
+        "valueRedacted" : false
+      },
+      {
+        "children" : [
+          {
+            "children" : [],
+            "clippedLocalPt" : {
+              "bottom" : 116,
+              "height" : 28,
+              "left" : 16,
+              "midX" : 106,
+              "midY" : 102,
+              "right" : 196,
+              "top" : 88,
+              "width" : 180
+            },
+            "depth" : 2,
+            "enabled" : true,
+            "focused" : false,
+            "frameGlobalPt" : {
+              "bottom" : 66,
+              "height" : 28,
+              "left" : -804,
+              "midX" : -714,
+              "midY" : 52,
+              "right" : -624,
+              "top" : 38,
+              "width" : 180
+            },
+            "frameLocalPt" : {
+              "bottom" : 116,
+              "height" : 28,
+              "left" : 16,
+              "midX" : 106,
+              "midY" : 102,
+              "right" : 196,
+              "top" : 88,
+              "width" : 180
+            },
+            "id" : "ax-7",
+            "identifier" : "sidebar-row-0",
+            "inNavigation" : false,
+            "inTitlebar" : false,
+            "inToolbar" : false,
+            "isClippedByWindow" : false,
+            "parentId" : "ax-6",
+            "role" : "AXRow",
+            "roleCategory" : "container",
+            "selected" : true,
+            "title" : "Overview",
+            "valueRedacted" : false
+          },
+          {
+            "children" : [],
+            "clippedLocalPt" : {
+              "bottom" : 148,
+              "height" : 28,
+              "left" : 16,
+              "midX" : 106,
+              "midY" : 134,
+              "right" : 196,
+              "top" : 120,
+              "width" : 180
+            },
+            "depth" : 2,
+            "enabled" : true,
+            "focused" : false,
+            "frameGlobalPt" : {
+              "bottom" : 98,
+              "height" : 28,
+              "left" : -804,
+              "midX" : -714,
+              "midY" : 84,
+              "right" : -624,
+              "top" : 70,
+              "width" : 180
+            },
+            "frameLocalPt" : {
+              "bottom" : 148,
+              "height" : 28,
+              "left" : 16,
+              "midX" : 106,
+              "midY" : 134,
+              "right" : 196,
+              "top" : 120,
+              "width" : 180
+            },
+            "id" : "ax-8",
+            "identifier" : "sidebar-row-1",
+            "inNavigation" : false,
+            "inTitlebar" : false,
+            "inToolbar" : false,
+            "isClippedByWindow" : false,
+            "parentId" : "ax-6",
+            "role" : "AXRow",
+            "roleCategory" : "container",
+            "selected" : false,
+            "title" : "Typography",
+            "valueRedacted" : false
+          }
+        ],
+        "clippedLocalPt" : {
+          "bottom" : 584,
+          "height" : 496,
+          "left" : 16,
+          "midX" : 106,
+          "midY" : 336,
+          "right" : 196,
+          "top" : 88,
+          "width" : 180
+        },
+        "depth" : 1,
+        "enabled" : true,
+        "focused" : false,
+        "frameGlobalPt" : {
+          "bottom" : 534,
+          "height" : 496,
+          "left" : -804,
+          "midX" : -714,
+          "midY" : 286,
+          "right" : -624,
+          "top" : 38,
+          "width" : 180
+        },
+        "frameLocalPt" : {
+          "bottom" : 584,
+          "height" : 496,
+          "left" : 16,
+          "midX" : 106,
+          "midY" : 336,
+          "right" : 196,
+          "top" : 88,
+          "width" : 180
+        },
+        "id" : "ax-6",
+        "identifier" : "fixture-sidebar-list",
+        "inNavigation" : false,
+        "inTitlebar" : false,
+        "inToolbar" : false,
+        "isClippedByWindow" : false,
+        "parentId" : "ax-1",
+        "role" : "AXList",
+        "roleCategory" : "list",
+        "valueRedacted" : false
+      },
+      {
+        "children" : [],
+        "clippedLocalPt" : {
+          "bottom" : 576,
+          "height" : 32,
+          "left" : 840,
+          "midX" : 870,
+          "midY" : 560,
+          "right" : 900,
+          "top" : 544,
+          "width" : 60
+        },
+        "depth" : 1,
+        "enabled" : true,
+        "focused" : false,
+        "frameGlobalPt" : {
+          "bottom" : 526,
+          "height" : 32,
+          "left" : 20,
+          "midX" : 80,
+          "midY" : 510,
+          "right" : 140,
+          "top" : 494,
+          "width" : 120
+        },
+        "frameLocalPt" : {
+          "bottom" : 576,
+          "height" : 32,
+          "left" : 840,
+          "midX" : 900,
+          "midY" : 560,
+          "right" : 960,
+          "top" : 544,
+          "width" : 120
+        },
+        "id" : "ax-9",
+        "identifier" : "fixture-btn-clipped",
+        "inNavigation" : false,
+        "inTitlebar" : false,
+        "inToolbar" : false,
+        "isClippedByWindow" : true,
+        "parentId" : "ax-1",
+        "role" : "AXButton",
+        "roleCategory" : "button",
+        "title" : "Overflow Edge",
+        "valueRedacted" : false
+      }
+    ],
+    "clippedLocalPt" : {
+      "bottom" : 600,
+      "height" : 600,
+      "left" : 0,
+      "midX" : 450,
+      "midY" : 300,
+      "right" : 900,
+      "top" : 0,
+      "width" : 900
+    },
+    "depth" : 0,
+    "enabled" : true,
+    "focused" : true,
+    "frameGlobalPt" : {
+      "bottom" : 550,
+      "height" : 600,
+      "left" : -820,
+      "midX" : -370,
+      "midY" : 250,
+      "right" : 80,
+      "top" : -50,
+      "width" : 900
+    },
+    "frameLocalPt" : {
+      "bottom" : 600,
+      "height" : 600,
+      "left" : 0,
+      "midX" : 450,
+      "midY" : 300,
+      "right" : 900,
+      "top" : 0,
+      "width" : 900
+    },
+    "id" : "ax-1",
+    "inNavigation" : false,
+    "inTitlebar" : false,
+    "inToolbar" : false,
+    "isClippedByWindow" : false,
+    "role" : "AXWindow",
+    "roleCategory" : "window",
+    "subrole" : "AXStandardWindow",
+    "title" : "UI Caliper Synthetic Fixture",
+    "valueRedacted" : false
+  },
+  "schemaVersion" : "1.0.0",
+  "screenshot" : {
+    "contentRectLocalPt" : {
+      "bottom" : 600,
+      "height" : 528,
+      "left" : 0,
+      "midX" : 450,
+      "midY" : 336,
+      "right" : 900,
+      "top" : 72,
+      "width" : 900
+    },
+    "format" : "png",
+    "logicalSizePt" : {
+      "height" : 600,
+      "width" : 900
+    },
+    "physicalSizePx" : {
+      "height" : 600,
+      "width" : 900
+    },
+    "scaleFactor" : 1,
+    "status" : "captured"
+  },
+  "stats" : {
+    "elapsedMs" : 12.4,
+    "maxDepthReached" : 2,
+    "nodesEmitted" : 9,
+    "nodesVisited" : 10,
+    "prunedDepthCount" : 0,
+    "prunedHiddenCount" : 0,
+    "prunedNodeCapCount" : 0,
+    "prunedOffscreenCount" : 1,
+    "redactedValueCount" : 0,
+    "truncated" : false
+  },
+  "status" : "ok",
+  "unit" : "pt",
+  "warnings" : [
+    {
+      "code" : "window_clipped_by_display",
+      "message" : "Target window extends beyond its primary display bounds."
+    }
+  ],
+  "window" : {
+    "appName" : "SyntheticFixture",
+    "bundleId" : "dev.uic.synthetic-fixture",
+    "contentRectLocalPt" : {
+      "bottom" : 600,
+      "height" : 528,
+      "left" : 0,
+      "midX" : 450,
+      "midY" : 336,
+      "right" : 900,
+      "top" : 72,
+      "width" : 900
+    },
+    "coordinateSpace" : {
+      "globalOriginPt" : {
+        "x" : -820,
+        "y" : -50
+      },
+      "globalYAxis" : "down",
+      "localOriginPt" : {
+        "x" : 0,
+        "y" : 0
+      },
+      "scaleFactor" : 1
+    },
+    "frameGlobalPt" : {
+      "bottom" : 550,
+      "height" : 600,
+      "left" : -820,
+      "midX" : -370,
+      "midY" : 250,
+      "right" : 80,
+      "top" : -50,
+      "width" : 900
+    },
+    "frameLocalPt" : {
+      "bottom" : 600,
+      "height" : 600,
+      "left" : 0,
+      "midX" : 450,
+      "midY" : 300,
+      "right" : 900,
+      "top" : 0,
+      "width" : 900
+    },
+    "isClippedByDisplay" : true,
+    "isFocused" : true,
+    "isMain" : true,
+    "pid" : 4242,
+    "role" : "AXWindow",
+    "subrole" : "AXStandardWindow",
+    "title" : "UI Caliper Synthetic Fixture",
+    "titlebarHeightPt" : 28,
+    "toolbarHeightPt" : 44,
+    "visibleFrameGlobalPt" : {
+      "bottom" : 550,
+      "height" : 600,
+      "left" : -820,
+      "midX" : -410,
+      "midY" : 250,
+      "right" : 0,
+      "top" : -50,
+      "width" : 820
+    },
+    "visibleFrameLocalPt" : {
+      "bottom" : 600,
+      "height" : 600,
+      "left" : 0,
+      "midX" : 410,
+      "midY" : 300,
+      "right" : 820,
+      "top" : 0,
+      "width" : 820
+    },
+    "windowId" : 701
+  }
+}

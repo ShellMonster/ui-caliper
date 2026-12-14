@@ -1,0 +1,29 @@
+{
+  "capturedAt" : "2026-01-15T10:15:00.000Z",
+  "displays" : [],
+  "error" : {
+    "code" : "ax_permission_denied",
+    "message" : "Accessibility permission is required (AXIsProcessTrusted returned false). Grant access in System Settings > Privacy & Security > Accessibility."
+  },
+  "permissions" : {
+    "accessibility" : false,
+    "screenRecording" : false
+  },
+  "platform" : "macos",
+  "request" : {
+    "geometryOnly" : false,
+    "maxDepth" : 24,
+    "maxNodes" : 2000,
+    "pid" : 8888,
+    "redactInputValues" : true,
+    "timeoutMs" : 10000
+  },
+  "schemaVersion" : "1.0.0",
+  "screenshot" : {
+    "failureReason" : "Capture aborted before screenshot because Accessibility permission is denied.",
+    "status" : "not_attempted"
+  },
+  "status" : "error",
+  "unit" : "pt",
+  "warnings" : []
+}

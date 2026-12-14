@@ -609,6 +609,7 @@ export function evaluateCaseResult(
       totalCapturedAtoms: execution.atoms.length,
       faultDetails,
       unmatchedFindings: [],
+      ...(execution.evidenceScope ? { evidenceScope: execution.evidenceScope } : {}),
     };
   }
 
@@ -809,5 +810,6 @@ export function evaluateCaseResult(
     totalCapturedAtoms: execution.atoms.length,
     faultDetails,
     unmatchedFindings,
+    ...(execution.evidenceScope ? { evidenceScope: execution.evidenceScope } : {}),
   };
 }
