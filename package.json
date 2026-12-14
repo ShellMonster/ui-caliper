@@ -1,7 +1,7 @@
 {
   "name": "ui-caliper",
-  "version": "0.5.0",
-  "description": "Cross-platform UI geometric pixel-rail, optical ink centering, spacing & multi-layer layout analyzer for Web, iOS, and Android (CLI + MCP)",
+  "version": "0.6.0",
+  "description": "Cross-platform UI geometric pixel-rail, optical ink centering, spacing & multi-layer layout analyzer for Web, iOS, Android, and macOS (CLI + MCP)",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -43,6 +43,7 @@
     "playwright",
     "ios",
     "android",
+    "macos",
     "mcp",
     "cli"
   ],

@@ -9,7 +9,7 @@
 
 A cross-platform **invisible pixel-rail geometry, pixel-ink optical centering, spacing, and multi-layer layout analyzer** for **Web (React / Vue / native HTML / Electron / Wails), native iOS, native Android, and native macOS 14+ windows** (CLI · stdio MCP Server · TypeScript SDK).
 
-> **Release scope (`v0.5.0` vs. source candidate)**: Published `ui-caliper@0.5.0` ships Web (`px`), iOS (`pt`), and Android (`dp`). Capabilities marked **source candidate (post-`v0.5.0`)** below—native macOS window scanning (`pt`), runtime coverage & native safe-area evidence summaries, occlusion-cap degradation, and the four-platform synthetic evaluation harness—are staged in source for the next integration release.
+> **Release scope (`v0.6.0`)**: Published `ui-caliper@0.6.0` ships Web (`px`), iOS (`pt`), Android (`dp`), and native macOS 14+ window scanning (`pt`), plus runtime coverage & native safe-area evidence summaries, occlusion-cap degradation, and the four-platform synthetic evaluation harness.
 
 Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runtime logical coordinates (`px` / `pt` / `dp`) combined with high-DPI local pixel ink** to automatically catch subtle visual defects that look "off" to the human eye yet are tedious to audit manually: 2–10 px near-miss alignment drifts, uneven sibling gaps, asymmetric card padding, vertically or horizontally off-center text inside pills/buttons/inputs, icon-to-text misalignment, element collisions & clipping, misaligned dropdown/popover layers, and mobile safe-area or touch-target violations — and generates an interactive HTML report featuring a **side-by-side high-DPI redline close-up wall**.
 
@@ -24,12 +24,12 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 npm i -g ui-caliper
 
 # Option B: Install a specific version from GitHub Releases
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.5.0/ui-caliper-0.5.0.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.6.0/ui-caliper-0.6.0.tgz
 
 # Option C: Clone, build, and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
 
-# Before the first Web scan with UI Caliper v0.5.0, install the matching Chromium build
+# Before the first Web scan with UI Caliper v0.6.0, install the matching Chromium build
 npx playwright@1.64.0 install chromium
 
 # Verify Node / Playwright Chromium / adb / xcrun simctl / idb / WDA toolchain
@@ -84,7 +84,7 @@ caliper mobile --platform android \
   --out ./reports/android-ci
 ```
 
-### 2b. Native macOS Window Scanning (Source Candidate · Post-`v0.5.0`)
+### 2b. Native macOS Window Scanning
 
 ```bash
 # Offline mode (works on Linux / macOS / Windows without Swift; Protocol 1.0.0 JSON + optional explicit PNG)
@@ -130,10 +130,10 @@ UI Caliper ships with a zero-extra-dependency stdio JSON-RPC MCP Server (`calipe
 Exposed MCP tools:
 - `layout_probe_scan`: Scans one or more Web URLs (`urls` required, `viewports`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `gridStep`, `outDir`).
 - `layout_probe_mobile_scan`: Set `platform` to `ios` or `android`. For offline scans, supply `treePath` and optionally a matching `screenshotPath`. Options include `density`, `minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `gridStep` and `checkPillOptical`.
-- `layout_probe_macos_scan` *(source candidate, post-`v0.5.0`)*: Scans a macOS Protocol `1.0.0` offline capture (`captureJsonPath`, optional explicit `screenshotPath`) or one explicit live window (`pid` / `bundleId` / `windowId`, optional `windowTitle`, `includeScreenshot: false` by default). Enforces a strict parameter allowlist and rejects executable overrides and mobile-only parameters.
-- `layout_probe_doctor`: Checks Node, Playwright Chromium, and `adb` / `simctl` / `idb` / `WDA` mobile toolchain readiness (plus macOS capture helper & read-only permission status in the source candidate).
+- `layout_probe_macos_scan`: Scans a macOS Protocol `1.0.0` offline capture (`captureJsonPath`, optional explicit `screenshotPath`) or one explicit live window (`pid` / `bundleId` / `windowId`, optional `windowTitle`, `includeScreenshot: false` by default). Enforces a strict parameter allowlist and rejects executable overrides and mobile-only parameters.
+- `layout_probe_doctor`: Checks Node, Playwright Chromium, and `adb` / `simctl` / `idb` / `WDA` mobile toolchain readiness (plus macOS capture helper & read-only permission status).
 
-In the source candidate, all three scan tools also return compact per-view and top-level `coverageSummary` metadata (defaulting units to `px` / `pt` / `dp` / `pt` for `web` / `ios` / `android` / `macos`). See [interface coverage contract](./docs/INTERFACE_COVERAGE.md).
+All three scan tools also return compact per-view and top-level `coverageSummary` metadata (defaulting units to `px` / `pt` / `dp` / `pt` for `web` / `ios` / `android` / `macos`). See [interface coverage contract](./docs/INTERFACE_COVERAGE.md).
 
 [![MCP Server](https://glama.ai/mcp/servers/badge/ShellMonster/ui-caliper)](https://glama.ai/mcp/servers/ShellMonster/ui-caliper)
 
@@ -182,7 +182,7 @@ The [historical benchmark](./docs/BENCHMARK_REPORT.md) covered 200 blind cases, 
 
 Today `pnpm test` runs [offline Web regressions](./docs/REAL_SITE_REGRESSION.md) reconstructed from 7 confirmed hits, 4 past false positives and one missed extraction group, plus a synthetic missed detection. These selected cases cannot establish overall accuracy or recall. [Native regressions](./docs/NATIVE_VALIDATION.md) use minimal trees rebuilt from emulator and simulator observations. They cover geometry only, without validating physical devices or live driver capture.
 
-Additional source-candidate (post-`v0.5.0`) validation suites and fixture records:
+Additional validation suites and fixture records:
 - **Cross-platform synthetic evaluation** ([docs/CROSS_PLATFORM_EVALUATION.md](./docs/CROSS_PLATFORM_EVALUATION.md)): Deterministic single-variable fault-injection harness across Web, Android, and iOS (plus opt-in offline macOS Protocol `1.0.0` presets). **Synthetic geometric scores do not represent live-site or real-device accuracy** (geometry-only, single-layer, synthetic trees).
 - **Offline native cross-state matrix** ([docs/NATIVE_STATE_MATRIX.md](./docs/NATIVE_STATE_MATRIX.md)): 23 offline tests across manually reconstructed Android XML and iOS WDA/idb trees covering semantic merging, RTL/large-font controls, scroll recycling, orientations, and non-integer scales.
 - **Native fixture samples**: [iOS SwiftUI simulator validation](./docs/IOS_FIXTURE_VALIDATION.md) ([fixture README](./tools/native-fixtures/ios/README.md)) records live iOS Simulator checks via `agent-device` raw-tree reconstruction in memory (**not** direct live WDA or `idb` capture). [Android View fixture validation](./docs/ANDROID_FIXTURE_VALIDATION.md) ([fixture README](./tools/native-fixtures/android/README.md)) records a self-built Android View fixture on an Android 14 emulator (18 taps exercised and offline-reviewed via XML reconstructed from the `agent-device` raw tree); **direct UIAutomator dump, Jetpack Compose, and physical devices have not been verified**, and neither sample claims complete touch-target measurement.
@@ -221,7 +221,7 @@ Dependencies flow in one direction. Platforms share the analysis in `src/core/`,
 │  dom-rules.ts      DOM wrap, horizontal overflow, split tables, media & occlusion │
 │  layer-rules.ts    Cross-layer popover anchor alignment, gap & viewport overflow  │
 │  pill-optical.ts   SDF + ink-centroid optical centering, WCAG contrast & surface  │
-│  capture-evidence  Bounds/safe-area provenance & occlusion cap (source candidate) │
+│  capture-evidence  Bounds/safe-area provenance & occlusion cap                    │
 │  crops.ts          Union-bbox close-up crop planner (padding, clamping, merging)  │
 │  png-codec.ts      Zero-dependency PNG codec (node:zlib + CRC32 + OOM/zip-bomb)   │
 │  offscreen-redline Pure-TS Node offline redline compositor & cropper (1x/2x/3x)   │
@@ -233,7 +233,7 @@ Dependencies flow in one direction. Platforms share the analysis in `src/core/`,
 
 ## Rule Catalog (42 Rules)
 
-In the source candidate, desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when an explicit screenshot is provided), and layer rules while disabling Web-only DOM rules and mobile-only `safe-area-violation` / `touch-target-too-small`.
+Desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when an explicit screenshot is provided), and layer rules while disabling Web-only DOM rules and mobile-only `safe-area-violation` / `touch-target-too-small`.
 
 ### 1. Sparse Pixel Rails & Dimension Alignment (6 Rules · `src/core/rails.ts`)
 
@@ -302,7 +302,7 @@ Web exploration verifies the original control state and reloads the baseline if 
 
 For sibling backdrops, Chromium checks stacking order at the center of each optical candidate. A background behind the controls allows measurement. If a mask covers a control, hit testing is inconclusive, or the bounded scan exceeds its limits (32 masks or 64 controls per frame), the frame keeps geometry and reports `backdrop`.
 
-Layer exploration separates elements by layer and checks overlay geometry. Native layers may share one composite screenshot, so pixels under an overlay can belong to that overlay. In the source candidate, when generated native layer occlusion masks exceed `MAX_OPTICAL_OCCLUSIONS` (256), optical checks conservatively degrade to `not-run` with `disabledReason: 'occlusion-limit-exceeded'` (`occlusionCount` / `occlusionLimit`), preserving geometry checks while leaving optical defects unverified.
+Layer exploration separates elements by layer and checks overlay geometry. Native layers may share one composite screenshot, so pixels under an overlay can belong to that overlay. When generated native layer occlusion masks exceed `MAX_OPTICAL_OCCLUSIONS` (256), optical checks conservatively degrade to `not-run` with `disabledReason: 'occlusion-limit-exceeded'` (`occlusionCount` / `occlusionLimit`), preserving geometry checks while leaving optical defects unverified.
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
@@ -348,7 +348,7 @@ Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` e
 
 In `scanUrls`, elements matching `extractOptions.cardSelectors` must still pass the visibility and geometry checks for cards.
 
-Source-candidate (post-`v0.5.0`) SDK additions also export `scanMacOSWindow` (offline Protocol `1.0.0` and live macOS `pt`; see [macOS usage](./docs/MACOS_USAGE.md)), caller-supplied native measurements via `MobileScanOptions['nativeMeasurements']` for Android/iOS safe-area and view bounds (`NativeCaptureMeasurements` is not a top-level package export; see [native bounds evidence](./docs/NATIVE_BOUNDS.md)), and shared coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`; see [interface coverage contract](./docs/INTERFACE_COVERAGE.md)). `scanMacOSWindow` returns `MacOSScanOutcome` without a `coverageSummary` field—compute it via `summarizeReportCoverage(result.results)` (only CLI JSON/text and MCP responses embed `coverageSummary` directly):
+The SDK also exports `scanMacOSWindow` (offline Protocol `1.0.0` and live macOS `pt`; see [macOS usage](./docs/MACOS_USAGE.md)), caller-supplied native measurements via `MobileScanOptions['nativeMeasurements']` for Android/iOS safe-area and view bounds (`NativeCaptureMeasurements` is not a top-level package export; see [native bounds evidence](./docs/NATIVE_BOUNDS.md)), and shared coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`; see [interface coverage contract](./docs/INTERFACE_COVERAGE.md)). `scanMacOSWindow` returns `MacOSScanOutcome` without a `coverageSummary` field—compute it via `summarizeReportCoverage(result.results)` (only CLI JSON/text and MCP responses embed `coverageSummary` directly):
 
 ```ts
 import {
@@ -370,6 +370,11 @@ const macosResult = await scanMacOSWindow({ captureJsonPath: './capture.json' })
 const coverage = summarizeReportCoverage(macosResult.results);
 console.log(mobileResult.results.length, coverage.completeCoverageClaimed);
 ```
+
+### Upgrade notes (v0.5.0 → v0.6.0)
+
+- New `macos` platform, `caliper macos` command, `layout_probe_macos_scan` MCP tool, and `scanMacOSWindow` SDK API. Live capture targets a single explicit window only and never prompts for permissions.
+- CLI (`--json` & text) and MCP scan responses now include a `coverageSummary` (`completeCoverageClaimed: false`); SDK scan results expose it via `summarizeReportCoverage(result.results)`.
 
 ### Upgrade notes (v0.4.3 → v0.5.0)
 
@@ -395,7 +400,7 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 - `report.json` is an array of views. Each view has `analysis.metrics`, `analysis.perf` and `analysis.findings[]`. CLI `--json` and MCP summaries expose `views[].findings[]`. Each finding includes `evidence.measurement`, `evidence.limitations` and `reviewStatus` (initially `unreviewed`). `spacingMetrics`, `opticalMetrics` and a sourced `review` are optional.
 - Report and summary `deltaPx` can be `null` for unknown icon contact or a missing focus clearance with a zero placeholder. For focus, `spacingMetrics.measuredPx` of 0 gives −3 against the recommended 3 px. Contrast deltas are ratio differences. See [finding evidence and review](./docs/FINDING_EVIDENCE.md).
 - Keep `report.html` beside `screenshots/`. Match a view’s `screenshotPath` to its overview and `crops[].findingIds` to findings with `cropScreenshotPath`. Crops can be shared or omitted (default limit 12 per view). The default `--screenshots on-finding` saves images only for views with findings. `--screenshots never` disables saving, while `--no-pill-optical` disables optical checks. A Web view’s `opticalSkipReason` records isolation failures even when geometry is available.
-- **Runtime coverage & safe-area evidence (source candidate, post-`v0.5.0`)**: CLI (`--json` & text) and MCP return `coverageSummary` (`completeCoverageClaimed: false`) directly; SDK scan results (such as `scanMacOSWindow`) do not include a `coverageSummary` field—call `summarizeReportCoverage(result.results)` (or `summarizeViewCoverage(view)`). Coverage separates `measured`, `not-run` (`no-screenshot`, `optical-disabled`, `occlusion-limit-exceeded`), and `unknown` (never fabricating `0` for missing/legacy data) and does not claim complete touch-target measurement. Native safe-area provenance follows `explicit-config` > `window-insets` > `accessibility-tree` (edge-flush system bars only; never guesses IME/keyboards, app bars, notches, Dynamic Island, or iOS home indicator) > `heuristic-default` (`inferred-default`, `confirmed: false`); `macos` reports `not-applicable`. See [interface coverage contract](./docs/INTERFACE_COVERAGE.md) and [native bounds evidence](./docs/NATIVE_BOUNDS.md).
+- **Runtime coverage & safe-area evidence**: CLI (`--json` & text) and MCP return `coverageSummary` (`completeCoverageClaimed: false`) directly; SDK scan results (such as `scanMacOSWindow`) do not include a `coverageSummary` field—call `summarizeReportCoverage(result.results)` (or `summarizeViewCoverage(view)`). Coverage separates `measured`, `not-run` (`no-screenshot`, `optical-disabled`, `occlusion-limit-exceeded`), and `unknown` (never fabricating `0` for missing/legacy data) and does not claim complete touch-target measurement. Native safe-area provenance follows `explicit-config` > `window-insets` > `accessibility-tree` (edge-flush system bars only; never guesses IME/keyboards, app bars, notches, Dynamic Island, or iOS home indicator) > `heuristic-default` (`inferred-default`, `confirmed: false`); `macos` reports `not-applicable`. See [interface coverage contract](./docs/INTERFACE_COVERAGE.md) and [native bounds evidence](./docs/NATIVE_BOUNDS.md).
 
 ## Development & Verification
 
