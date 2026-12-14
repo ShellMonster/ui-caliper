@@ -224,4 +224,3 @@ Deterministic, anonymous JSON fixtures live in `test/fixtures/macos-capture/` an
   - Physical multi-display setups with mixed 1x/2x monitors and negative monitor origins (verified via unit tests and `multi-display-negative-coords.json`).
   - Live OS-level denied Accessibility / denied Screen Recording runs (host session had both permissions granted; denial and degradation paths are verified via injected `PermissionProvider` unit tests and fixtures).
   - macOS versions older than 14.0 (package targets `.macOS(.v14)` for `SCScreenshotManager`).
-
