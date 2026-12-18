@@ -1,44 +1,47 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "updatedAt": "2026-12-19",
   "stats": {
-    "totalSites": 189,
-    "activeSites": 176,
+    "totalSites": 249,
+    "activeSites": 236,
     "blockedWafSites": 13,
     "rateLimitedSites": 0,
     "rtlSites": 5,
-    "rejectedCandidates": 26,
+    "rejectedCandidates": 66,
     "byStatus": {
-      "active": 176,
+      "active": 236,
       "blocked-waf": 13
     },
     "byTier": {
-      "tier0-golden": 5,
-      "tier1-structured": 35,
-      "tier2-wild": 119,
-      "tier3-stress": 30
+      "tier0-golden": 10,
+      "tier1-structured": 39,
+      "tier2-wild": 165,
+      "tier3-stress": 35
     },
     "byCategory": {
       "design-system": 29,
       "admin-dashboard": 14,
-      "devtools-opensource": 29,
-      "saas-pricing": 9,
+      "devtools-opensource": 41,
+      "saas-pricing": 15,
+      "auth-forms": 6,
       "enterprise-tech": 19,
-      "retail-commerce": 6,
-      "finance-travel": 11,
+      "retail-commerce": 10,
+      "finance-travel": 17,
       "university": 23,
-      "gov-public-research": 22,
+      "healthcare": 6,
+      "education-learning": 6,
+      "gov-public-research": 33,
       "news-media": 16,
-      "knowledge-community": 11
+      "knowledge-community": 14
     },
     "byLang": {
-      "en": 134,
-      "zh": 37,
+      "en": 183,
+      "zh": 46,
       "de": 4,
       "ko": 4,
+      "mixed": 4,
       "ar": 3,
       "ja": 2,
-      "mixed": 2,
       "fa": 1,
       "fr": 1,
       "he": 1
@@ -49,7 +52,9 @@
       "hunter-a-cn": 30,
       "hunter-b-biz": 30,
       "hunter-c-apps": 32,
-      "hunter-d-global": 53
+      "hunter-d-global": 53,
+      "hunter-e-niches": 30,
+      "hunter-f-subpages": 30
     }
   },
   "sites": [
@@ -670,6 +675,34 @@
       "notes": "GitHub Docs English portal clean baseline [R1: D 13a/1f, M 6a/2f]"
     },
     {
+      "id": "pkg-go-search",
+      "url": "https://pkg.go.dev/search?q=http",
+      "domain": "pkg.go.dev",
+      "category": "devtools-opensource",
+      "subcategory": "package-search",
+      "lang": "en",
+      "tier": "tier0-golden",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "http - Search Results - Go Packages (filter-tabs, result-list, pagination) [R2: D 20a/0f, M 14a/0f]"
+    },
+    {
+      "id": "postgres-datatypes",
+      "url": "https://www.postgresql.org/docs/current/datatype.html",
+      "domain": "www.postgresql.org",
+      "category": "devtools-opensource",
+      "subcategory": "db-spec-table",
+      "lang": "en",
+      "tier": "tier0-golden",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "PostgreSQL: Documentation: 19: Chapter 8. Data Types (spec-table, docs-nav) [R2: D 20a/0f, M 8a/0f]"
+    },
+    {
       "id": "devdocs",
       "url": "https://devdocs.io/css/grid",
       "domain": "devdocs.io",
@@ -710,6 +743,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "crates.io Rust package registry [R1: D 9a/1f, M 6a/1f]"
+    },
+    {
+      "id": "crates-search",
+      "url": "https://crates.io/search?q=serde",
+      "domain": "crates.io",
+      "category": "devtools-opensource",
+      "subcategory": "package-search",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Search Results for 'serde' - crates.io: Rust Package Registry (sort-dropdown, result-cards, badges, pagination) [R2: D 9a/0f, M 9a/0f]"
     },
     {
       "id": "freebsd",
@@ -782,6 +829,20 @@
       "notes": "Homebrew; simple portal [R1: D 6a/2f, M 6a/1f]"
     },
     {
+      "id": "homebrew-formulae",
+      "url": "https://formulae.brew.sh/formula/",
+      "domain": "formulae.brew.sh",
+      "category": "devtools-opensource",
+      "subcategory": "directory-list",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Homebrew Formulae: homebrew-core (search-bar, dense-table, directory) [R2: D 4a/1f, M 4a/0f]"
+    },
+    {
       "id": "mdn",
       "url": "https://developer.mozilla.org/en-US",
       "domain": "developer.mozilla.org",
@@ -794,6 +855,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "MDN docs portal [R1: D 13a/2f, M 6a/2f]"
+    },
+    {
+      "id": "mdn-search",
+      "url": "https://developer.mozilla.org/en-US/search?q=grid",
+      "domain": "developer.mozilla.org",
+      "category": "devtools-opensource",
+      "subcategory": "docs-search",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Search | MDN (search-bar, result-list, pagination) [R2: D 11a/0f, M 3a/0f]"
     },
     {
       "id": "metacpan",
@@ -852,6 +927,20 @@
       "notes": "Playwright testing framework landing page [R1: D 7a/0f, M 6a/0f]"
     },
     {
+      "id": "playwright-api-page",
+      "url": "https://playwright.dev/docs/api/class-page",
+      "domain": "playwright.dev",
+      "category": "devtools-opensource",
+      "subcategory": "api-reference",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Page | Playwright (three-col-docs, sidebar-tree, toc-right, code-blocks) [R2: D 14a/1f, M 8a/0f]"
+    },
+    {
       "id": "pypi",
       "url": "https://pypi.org/",
       "domain": "pypi.org",
@@ -894,6 +983,20 @@
       "notes": "Qwen [R1: D 9a/1f, M 8a/2f]"
     },
     {
+      "id": "react-ref-useeffect",
+      "url": "https://react.dev/reference/react/useEffect",
+      "domain": "react.dev",
+      "category": "devtools-opensource",
+      "subcategory": "framework-reference",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "useEffect – React (three-col-docs, sidebar-tree, toc-right, callouts) [R2: D 12a/2f, M 8a/1f]"
+    },
+    {
       "id": "rubygems",
       "url": "https://rubygems.org/",
       "domain": "rubygems.org",
@@ -922,6 +1025,20 @@
       "notes": "Rust language portal [R1: D 5a/0f, M 5a/0f]"
     },
     {
+      "id": "stripe-api-charges",
+      "url": "https://docs.stripe.com/api/charges",
+      "domain": "docs.stripe.com",
+      "category": "devtools-opensource",
+      "subcategory": "rest-api-docs",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Charges | Stripe API Reference (three-col-api, param-list, code-panel) [R2: D 10a/2f, M 4a/4f]"
+    },
+    {
       "id": "tidb-docs",
       "url": "https://docs.pingcap.com/zh/tidb/stable",
       "domain": "docs.pingcap.com",
@@ -934,6 +1051,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "TiDB 产品文档 / TiDB 文档中心 [R1: D 6a/1f, M 7a/0f]"
+    },
+    {
+      "id": "ts-tsconfig-ref",
+      "url": "https://www.typescriptlang.org/tsconfig/",
+      "domain": "www.typescriptlang.org",
+      "category": "devtools-opensource",
+      "subcategory": "config-reference",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "TypeScript: TSConfig Reference - Docs on every TSConfig option (mega-index, dense-params, code-blocks) [R2: D 17a/1f, M 9a/0f]"
     },
     {
       "id": "vite",
@@ -1020,6 +1151,20 @@
       "notes": "CanIUse 特性支持表 [R1: D 1a/0f, M 2a/0f]"
     },
     {
+      "id": "caniuse-flexbox",
+      "url": "https://caniuse.com/flexbox",
+      "domain": "caniuse.com",
+      "category": "devtools-opensource",
+      "subcategory": "compat-matrix",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "CSS Flexible Box Layout Module | Can I use... Support tables for HTML5, CSS3, etc (browser-matrix, dense-table, status-badges) [R2: D 7a/1f, M 7a/0f]"
+    },
+    {
       "id": "debian",
       "url": "https://www.debian.org/",
       "domain": "www.debian.org",
@@ -1032,6 +1177,34 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "Debian classic dense OS homepage [R1: D 12a/6f, M 8a/4f]"
+    },
+    {
+      "id": "github-ts-issues",
+      "url": "https://github.com/microsoft/TypeScript/issues",
+      "domain": "github.com",
+      "category": "devtools-opensource",
+      "subcategory": "issue-tracker-list",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Issues · microsoft/TypeScript · GitHub (filter-bar, issue-rows, label-pills, pagination) [R2: D 44a/12f, M 23a/7f]"
+    },
+    {
+      "id": "huggingface-models",
+      "url": "https://huggingface.co/models?sort=trending",
+      "domain": "huggingface.co",
+      "category": "devtools-opensource",
+      "subcategory": "ai-hub-filter",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Models – Hugging Face (filter-sidebar, sort-dropdown, two-col-cards, tag-pills) [R2: D 69a/11f, M 17a/1f]"
     },
     {
       "id": "infoq-cn",
@@ -1062,6 +1235,34 @@
       "notes": "Regex101 正则交互工具 [R1: D 1a/0f, M 1a/1f]"
     },
     {
+      "id": "github-pricing",
+      "url": "https://github.com/pricing",
+      "domain": "github.com",
+      "category": "saas-pricing",
+      "subcategory": "dev-platform-pricing",
+      "lang": "en",
+      "tier": "tier0-golden",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "GitHub plans and pricing · GitHub (pricing-cards, comparison-matrix, billing-toggle) [R2: D 14a/0f, M 7a/0f]"
+    },
+    {
+      "id": "linear-pricing",
+      "url": "https://linear.app/pricing",
+      "domain": "linear.app",
+      "category": "saas-pricing",
+      "subcategory": "saas-dark-pricing",
+      "lang": "en",
+      "tier": "tier0-golden",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Pricing – Linear (dark-mode, pricing-cards, comparison-matrix) [R2: D 20a/0f, M 7a/0f]"
+    },
+    {
       "id": "datadog-pricing",
       "url": "https://www.datadoghq.com/pricing",
       "domain": "www.datadoghq.com",
@@ -1074,6 +1275,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "Datadog multi-product pricing page [R1: D 5a/1f, M 12a/1f]"
+    },
+    {
+      "id": "digitalocean-pricing",
+      "url": "https://www.digitalocean.com/pricing",
+      "domain": "www.digitalocean.com",
+      "category": "saas-pricing",
+      "subcategory": "cloud-iaas-pricing",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Budget-Friendly Cloud Server Pricing | DigitalOcean (pricing-tabs, pricing-table) [R2: D 19a/0f, M 6a/0f]"
     },
     {
       "id": "figma-pricing",
@@ -1118,6 +1333,20 @@
       "notes": "Linear; modern SaaS landing [R1: D 9a/0f, M 4a/1f]"
     },
     {
+      "id": "netlify-pricing",
+      "url": "https://www.netlify.com/pricing/",
+      "domain": "www.netlify.com",
+      "category": "saas-pricing",
+      "subcategory": "cloud-pricing",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Pricing and Plans | Netlify (pricing-cards, comparison-matrix, accordion) [R2: D 2a/0f, M 2a/0f]"
+    },
+    {
       "id": "notion-pricing",
       "url": "https://www.notion.com/pricing",
       "domain": "www.notion.com",
@@ -1160,6 +1389,20 @@
       "notes": "Resend email API pricing page [R1: D 8a/5f, M 1a/0f]"
     },
     {
+      "id": "stripe-pricing",
+      "url": "https://stripe.com/pricing",
+      "domain": "stripe.com",
+      "category": "saas-pricing",
+      "subcategory": "fintech-pricing",
+      "lang": "mixed",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Stripe の料金と手数料 | シンプルで透明性の高い料金体系 (pricing-cards, fee-table); geo-redirects to /jp [R2: D 17a/0f, M 9a/2f]"
+    },
+    {
       "id": "supabase-pricing",
       "url": "https://supabase.com/pricing",
       "domain": "supabase.com",
@@ -1186,6 +1429,104 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "Vercel dark marketing page [R1: D 8a/3f, M 2a/0f]"
+    },
+    {
+      "id": "vercel-pricing",
+      "url": "https://vercel.com/pricing",
+      "domain": "vercel.com",
+      "category": "saas-pricing",
+      "subcategory": "cloud-pricing",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Vercel Pricing: Hobby, Pro, and Enterprise plans (pricing-cards, comparison-matrix) [R2: D 11a/0f, M 3a/0f]"
+    },
+    {
+      "id": "bootstrap-checkout",
+      "url": "https://getbootstrap.com/docs/5.3/examples/checkout/",
+      "domain": "getbootstrap.com",
+      "category": "auth-forms",
+      "subcategory": "checkout-form",
+      "lang": "en",
+      "tier": "tier1-structured",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Checkout example · Bootstrap v5.3 (multi-column-form, radio-group, cart-summary) [R2: D 24a/2f, M 8a/2f]"
+    },
+    {
+      "id": "github-login",
+      "url": "https://github.com/login",
+      "domain": "github.com",
+      "category": "auth-forms",
+      "subcategory": "login-form",
+      "lang": "en",
+      "tier": "tier1-structured",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Sign in to GitHub · GitHub (auth-card, form-inputs, oauth-buttons) [R2: D 7a/1f, M 7a/1f]"
+    },
+    {
+      "id": "supabase-signin",
+      "url": "https://supabase.com/dashboard/sign-in",
+      "domain": "supabase.com",
+      "category": "auth-forms",
+      "subcategory": "login-form",
+      "lang": "en",
+      "tier": "tier1-structured",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Sign in | Supabase Dashboard (dark-mode, split-auth, oauth-buttons) [R2: D 12a/1f, M 11a/1f]"
+    },
+    {
+      "id": "stripe-contact-sales",
+      "url": "https://stripe.com/contact/sales",
+      "domain": "stripe.com",
+      "category": "auth-forms",
+      "subcategory": "enterprise-contact-form",
+      "lang": "mixed",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Stripe | 営業チームへのお問い合わせ (split-form, multi-input, select-control); geo-redirects to /jp [R2: D 8a/1f, M 7a/0f]"
+    },
+    {
+      "id": "vercel-contact-sales",
+      "url": "https://vercel.com/contact/sales",
+      "domain": "vercel.com",
+      "category": "auth-forms",
+      "subcategory": "enterprise-contact-form",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Contact Sales - Vercel (split-form, multi-input, select-control) [R2: D 19a/3f, M 10a/3f]"
+    },
+    {
+      "id": "wikipedia-login",
+      "url": "https://en.wikipedia.org/w/index.php?title=Special:UserLogin",
+      "domain": "en.wikipedia.org",
+      "category": "auth-forms",
+      "subcategory": "login-form",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Log in - Wikipedia (form-inputs, checkbox, classic-layout) [R2: D 16a/3f, M 4a/3f]"
     },
     {
       "id": "aliyun",
@@ -1454,6 +1795,34 @@
       "notes": "小米官网; CN e-commerce company [R1: D 0a/0f, M 0a/0f]"
     },
     {
+      "id": "books-toscrape-cat",
+      "url": "https://books.toscrape.com/catalogue/category/books/science-fiction_16/index.html",
+      "domain": "books.toscrape.com",
+      "category": "retail-commerce",
+      "subcategory": "ecommerce-category",
+      "lang": "en",
+      "tier": "tier1-structured",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Science Fiction | Books to Scrape - Sandbox (category-sidebar, product-grid, cta-buttons) [R2: D 11a/5f, M 2a/0f]"
+    },
+    {
+      "id": "apple-buy-macbook",
+      "url": "https://www.apple.com/shop/buy-mac/macbook-air",
+      "domain": "www.apple.com",
+      "category": "retail-commerce",
+      "subcategory": "ecommerce-pdp",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Buy MacBook Air - Apple (product-configurator, variant-cards, sticky-summary) [R2: D 20a/0f, M 8a/1f]"
+    },
+    {
       "id": "gap",
       "url": "https://www.gap.com/",
       "domain": "www.gap.com",
@@ -1524,6 +1893,34 @@
       "notes": "Samsung US consumer electronics homepage [R1: D 3a/2f, M 2a/2f]"
     },
     {
+      "id": "shopify-themes",
+      "url": "https://themes.shopify.com/themes",
+      "domain": "themes.shopify.com",
+      "category": "retail-commerce",
+      "subcategory": "marketplace-category",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Ecommerce Website Templates - Free and Premium Themes for Your Online Store. (filter-sidebar, theme-grid, price-badges) [R2: D 32a/0f, M 10a/1f]"
+    },
+    {
+      "id": "steam-portal2-pdp",
+      "url": "https://store.steampowered.com/app/620/Portal_2/",
+      "domain": "store.steampowered.com",
+      "category": "retail-commerce",
+      "subcategory": "ecommerce-pdp",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Save 80% on Portal 2 on Steam (media-gallery, price-box, tag-pills, review-sidebar) [R2: D 14a/15f, M 11a/4f]"
+    },
+    {
       "id": "toyota-us",
       "url": "https://www.toyota.com/",
       "domain": "www.toyota.com",
@@ -1580,6 +1977,20 @@
       "notes": "一网通主页 -- 招商银行官方网站 [R1: D 1a/1f, M 0a/1f]"
     },
     {
+      "id": "csair",
+      "url": "https://www.csair.com/cn/",
+      "domain": "www.csair.com",
+      "category": "finance-travel",
+      "subcategory": "cn-aviation-transit",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "中国南方航空官网 - 南航机票预订_飞机票查询_航班查询_特价机票 [R2: D 18a/6f, M 16a/5f]"
+    },
+    {
       "id": "fedex",
       "url": "https://www.fedex.com/en-us/home.html",
       "domain": "www.fedex.com",
@@ -1592,6 +2003,48 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "FedEx US logistics portal [R1: D 2a/5f, M 2a/3f]"
+    },
+    {
+      "id": "flightaware",
+      "url": "https://www.flightaware.com/",
+      "domain": "www.flightaware.com",
+      "category": "finance-travel",
+      "subcategory": "global-aviation-transit",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "FlightAware - Flight Tracker / Flight Status [R2: D 3a/0f, M 3a/0f]"
+    },
+    {
+      "id": "japan-guide",
+      "url": "https://www.japan-guide.com/",
+      "domain": "www.japan-guide.com",
+      "category": "finance-travel",
+      "subcategory": "travel-guide",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Japan Guide — japan-guide.com - Japan Travel and Living Guide [R2: D 11a/1f, M 5a/1f]"
+    },
+    {
+      "id": "japan-travel",
+      "url": "https://www.japan.travel/en/",
+      "domain": "www.japan.travel",
+      "category": "finance-travel",
+      "subcategory": "travel-guide",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Visit Japan (JNTO) — Travel Japan - Japan National Tourism Organization (Official Site) [R2: D 7a/0f, M 1a/0f]"
     },
     {
       "id": "plaid",
@@ -1634,6 +2087,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "Stripe; geo-redirects to /jp from this network (locale variant sample) [R1: D 7a/1f, M 4a/0f]"
+    },
+    {
+      "id": "tfl-gov-uk",
+      "url": "https://tfl.gov.uk/",
+      "domain": "tfl.gov.uk",
+      "category": "finance-travel",
+      "subcategory": "global-aviation-transit",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Keeping London moving - Transport for London [R2: D 18a/4f, M 8a/1f]"
     },
     {
       "id": "toss",
@@ -1690,6 +2157,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "SBB Swiss Federal Railways (0 atoms & empty title in R1; verify hydration) [R1: D 0a/0f, M 0a/0f]"
+    },
+    {
+      "id": "shmetro",
+      "url": "https://www.shmetro.com/",
+      "domain": "www.shmetro.com",
+      "category": "finance-travel",
+      "subcategory": "cn-aviation-transit",
+      "lang": "zh",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "首页-上海地铁 [R2: D 15a/52f, M 4a/4f]"
     },
     {
       "id": "berkeley",
@@ -2014,6 +2495,174 @@
       "notes": "上海交通大学中文主页门户网站; 0 atoms in R1 (hero/banner or dynamic DOM stress) [R1: D 0a/0f, M 0a/0f]"
     },
     {
+      "id": "clevelandclinic",
+      "url": "https://my.clevelandclinic.org/",
+      "domain": "my.clevelandclinic.org",
+      "category": "healthcare",
+      "subcategory": "hospital-portal",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Cleveland Clinic: Every Life Deserves World Class Care [R2: D 20a/4f, M 14a/6f]"
+    },
+    {
+      "id": "medlineplus",
+      "url": "https://medlineplus.gov/",
+      "domain": "medlineplus.gov",
+      "category": "healthcare",
+      "subcategory": "medical-reference",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "MedlinePlus (NIH) — MedlinePlus - Health Information from the National Library of Medicine [R2: D 14a/0f, M 6a/1f]"
+    },
+    {
+      "id": "msdmanuals-cn",
+      "url": "https://www.msdmanuals.cn/",
+      "domain": "www.msdmanuals.cn",
+      "category": "healthcare",
+      "subcategory": "medical-reference",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "默沙东诊疗手册 — 自 1899 年起成为可信的医学信息提供者 [R2: D 20a/10f, M 13a/6f]"
+    },
+    {
+      "id": "nhs-uk",
+      "url": "https://www.nhs.uk/",
+      "domain": "www.nhs.uk",
+      "category": "healthcare",
+      "subcategory": "public-health",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "NHS England — NHS website for England - NHS [R2: D 10a/0f, M 8a/1f]"
+    },
+    {
+      "id": "pumch",
+      "url": "https://www.pumch.cn/",
+      "domain": "www.pumch.cn",
+      "category": "healthcare",
+      "subcategory": "hospital-portal",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "北京协和医院; mobile 0 atoms in R2 [R2: D 6a/5f, M 0a/0f]"
+    },
+    {
+      "id": "roche",
+      "url": "https://www.roche.com/",
+      "domain": "www.roche.com",
+      "category": "healthcare",
+      "subcategory": "pharma-enterprise",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Roche - Doing now what patients need next [R2: D 5a/0f, M 5a/0f]"
+    },
+    {
+      "id": "freecodecamp",
+      "url": "https://www.freecodecamp.org/",
+      "domain": "www.freecodecamp.org",
+      "category": "education-learning",
+      "subcategory": "coding-platform",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Learn to Code for Free. Coding Courses & Certifications | freeCodeCamp [R2: D 6a/0f, M 3a/0f]"
+    },
+    {
+      "id": "gutenberg",
+      "url": "https://www.gutenberg.org/",
+      "domain": "www.gutenberg.org",
+      "category": "education-learning",
+      "subcategory": "digital-library",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Free eBooks | Project Gutenberg [R2: D 11a/0f, M 9a/2f]"
+    },
+    {
+      "id": "icourse163",
+      "url": "https://www.icourse163.org/",
+      "domain": "www.icourse163.org",
+      "category": "education-learning",
+      "subcategory": "cn-mooc",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "中国大学 MOOC — 网易icourse163_大学MOOC_优质在线课程学习平台; mobile 0 atoms in R2 [R2: D 9a/3f, M 0a/1f]"
+    },
+    {
+      "id": "loc-gov",
+      "url": "https://www.loc.gov/",
+      "domain": "www.loc.gov",
+      "category": "education-learning",
+      "subcategory": "digital-library",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Home | Library of Congress [R2: D 1a/0f, M 1a/0f]"
+    },
+    {
+      "id": "ocw-mit",
+      "url": "https://ocw.mit.edu/",
+      "domain": "ocw.mit.edu",
+      "category": "education-learning",
+      "subcategory": "open-courseware",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "MIT OpenCourseWare | Free Online Course Materials [R2: D 18a/6f, M 11a/0f]"
+    },
+    {
+      "id": "smartedu",
+      "url": "https://www.smartedu.cn/",
+      "domain": "www.smartedu.cn",
+      "category": "education-learning",
+      "subcategory": "cn-mooc",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "国家智慧教育公共服务平台 [R2: D 3a/0f, M 11a/5f]"
+    },
+    {
       "id": "gov-uk",
       "url": "https://www.gov.uk/",
       "domain": "www.gov.uk",
@@ -2026,6 +2675,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "GOV.UK national portal clean baseline [R1: D 8a/0f, M 8a/0f]"
+    },
+    {
+      "id": "usajobs",
+      "url": "https://www.usajobs.gov/",
+      "domain": "www.usajobs.gov",
+      "category": "gov-public-research",
+      "subcategory": "civic-jobs",
+      "lang": "en",
+      "tier": "tier0-golden",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "USAJOBS - The Federal Government's official employment site [R2: D 15a/0f, M 7a/0f]"
     },
     {
       "id": "arxiv",
@@ -2084,6 +2747,20 @@
       "notes": "CERN particle physics organization homepage [R1: D 7a/2f, M 0a/0f]"
     },
     {
+      "id": "court-gov-cn",
+      "url": "https://www.court.gov.cn/",
+      "domain": "www.court.gov.cn",
+      "category": "gov-public-research",
+      "subcategory": "cn-legal-civic",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "首页 - 中华人民共和国最高人民法院; mobile 0 atoms in R2 [R2: D 1a/1f, M 0a/1f]"
+    },
+    {
       "id": "dpm",
       "url": "https://www.dpm.org.cn/",
       "domain": "www.dpm.org.cn",
@@ -2138,6 +2815,34 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "中国政府网_中央人民政府门户网站 [R1: D 6a/2f, M 0a/1f]"
+    },
+    {
+      "id": "irs-gov",
+      "url": "https://www.irs.gov/",
+      "domain": "www.irs.gov",
+      "category": "gov-public-research",
+      "subcategory": "gov-public",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "IRS — Internal Revenue Service | An official website of the United States government [R2: D 18a/1f, M 6a/1f]"
+    },
+    {
+      "id": "law-cornell",
+      "url": "https://www.law.cornell.edu/",
+      "domain": "www.law.cornell.edu",
+      "category": "gov-public-research",
+      "subcategory": "legal-reference",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Cornell LII — Welcome to LII | Legal Information Institute [R2: D 8a/1f, M 5a/2f]"
     },
     {
       "id": "louvre",
@@ -2210,6 +2915,20 @@
       "notes": "中国国家图书馆 · 中国国家数字图书馆 · 国家典籍博物馆 [R1: D 3a/4f, M 2a/1f]"
     },
     {
+      "id": "nmc-cn",
+      "url": "https://www.nmc.cn/",
+      "domain": "www.nmc.cn",
+      "category": "gov-public-research",
+      "subcategory": "cn-weather-public",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "中央气象台 — 关注阴晴冷暖，守望四时安康 [R2: D 16a/9f, M 2a/2f]"
+    },
+    {
       "id": "noaa",
       "url": "https://www.noaa.gov/",
       "domain": "www.noaa.gov",
@@ -2238,6 +2957,34 @@
       "notes": "NCBI PubMed; HTTP 403 in headless Chromium"
     },
     {
+      "id": "rijksmuseum",
+      "url": "https://www.rijksmuseum.nl/en",
+      "domain": "www.rijksmuseum.nl",
+      "category": "gov-public-research",
+      "subcategory": "research-museum",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Rijksmuseum Amsterdam, home of Dutch master pieces [R2: D 3a/1f, M 3a/1f]"
+    },
+    {
+      "id": "shanghaimuseum",
+      "url": "https://www.shanghaimuseum.net/",
+      "domain": "www.shanghaimuseum.net",
+      "category": "gov-public-research",
+      "subcategory": "cn-museum",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "上海博物馆 [R2: D 2a/0f, M 1a/1f]"
+    },
+    {
       "id": "stats",
       "url": "https://www.stats.gov.cn/",
       "domain": "www.stats.gov.cn",
@@ -2250,6 +2997,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "国家统计局 [R1: D 2a/1f, M 0a/1f]"
+    },
+    {
+      "id": "tate",
+      "url": "https://www.tate.org.uk/",
+      "domain": "www.tate.org.uk",
+      "category": "gov-public-research",
+      "subcategory": "research-museum",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Tate [R2: D 14a/1f, M 3a/1f]"
     },
     {
       "id": "un",
@@ -2266,6 +3027,20 @@
       "notes": "HTTP 403 Forbidden in headless Chromium"
     },
     {
+      "id": "usa-gov",
+      "url": "https://www.usa.gov/",
+      "domain": "www.usa.gov",
+      "category": "gov-public-research",
+      "subcategory": "gov-public",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "USA.gov — Making government services easier to find | USAGov [R2: D 14a/0f, M 5a/0f]"
+    },
+    {
       "id": "usgs",
       "url": "https://www.usgs.gov/",
       "domain": "www.usgs.gov",
@@ -2280,6 +3055,20 @@
       "notes": "CloudFront 403 (\"ERROR: The request could not be satisfied\")"
     },
     {
+      "id": "weather-gov",
+      "url": "https://www.weather.gov/",
+      "domain": "www.weather.gov",
+      "category": "gov-public-research",
+      "subcategory": "weather-public",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "National Weather Service [R2: D 5a/3f, M 5a/4f]"
+    },
+    {
       "id": "who",
       "url": "https://www.who.int/",
       "domain": "www.who.int",
@@ -2292,6 +3081,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "World Health Organization homepage [R1: D 2a/0f, M 8a/1f]"
+    },
+    {
+      "id": "wikimediafoundation",
+      "url": "https://wikimediafoundation.org/",
+      "domain": "wikimediafoundation.org",
+      "category": "gov-public-research",
+      "subcategory": "nonprofit",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Home – Wikimedia Foundation [R2: D 13a/0f, M 9a/2f]"
     },
     {
       "id": "chnmuseum",
@@ -2644,6 +3447,34 @@
       "notes": "Wikipedia main page; dense link layout [R1: D 17a/2f, M 3a/0f]"
     },
     {
+      "id": "wikipedia-search",
+      "url": "https://en.wikipedia.org/w/index.php?search=TypeScript&title=Special:Search&fulltext=1",
+      "domain": "en.wikipedia.org",
+      "category": "knowledge-community",
+      "subcategory": "wiki-search",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "TypeScript - Search results - Wikipedia (search-tabs, filter-panel, result-list) [R2: D 25a/1f, M 12a/0f]"
+    },
+    {
+      "id": "wikipedia-typescript",
+      "url": "https://en.wikipedia.org/wiki/TypeScript",
+      "domain": "en.wikipedia.org",
+      "category": "knowledge-community",
+      "subcategory": "encyclopedia-detail",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-f-subpages",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "TypeScript - Wikipedia (left-toc, infobox-table, long-article) [R2: D 29a/2f, M 7a/2f]"
+    },
+    {
       "id": "ar-wikipedia",
       "url": "https://ar.wikipedia.org/",
       "domain": "ar.wikipedia.org",
@@ -2698,6 +3529,20 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "Hebrew Wikipedia main page (RTL) [R1: D 16a/2f, M 2a/0f]"
+    },
+    {
+      "id": "remoteok",
+      "url": "https://remoteok.com/",
+      "domain": "remoteok.com",
+      "category": "knowledge-community",
+      "subcategory": "job-board-dense",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-e-niches",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "RemoteOK — Remote Jobs in Programming, Design, Sales and more #OpenSalaries [R2: D 44a/10f, M 38a/15f]"
     }
   ],
   "rejectedCandidates": [
@@ -2732,6 +3577,12 @@
       "discoveredAt": "2026-12-19"
     },
     {
+      "url": "https://crates.io/crates/serde",
+      "reason": "http-404 (extra candidate precheck)",
+      "category": "devtools-opensource",
+      "discoveredAt": "2026-12-19"
+    },
+    {
       "url": "https://hub.docker.com/",
       "reason": "curl timeout",
       "category": "devtools-opensource",
@@ -2740,6 +3591,12 @@
     {
       "url": "https://mvnrepository.com/",
       "reason": "curl 403",
+      "category": "devtools-opensource",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://pypi.org/search/?q=http",
+      "reason": "waf-or-challenge:Fastly/PyPI Client Challenge (skipped without bypass) (\"Client Challenge\")",
       "category": "devtools-opensource",
       "discoveredAt": "2026-12-19"
     },
@@ -2756,9 +3613,57 @@
       "discoveredAt": "2026-12-19"
     },
     {
+      "url": "https://www.npmjs.com/package/playwright",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "devtools-opensource",
+      "discoveredAt": "2026-12-19"
+    },
+    {
       "url": "https://www.oschina.net/",
       "reason": "timeout",
       "category": "devtools-opensource",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://about.gitlab.com/pricing/",
+      "reason": "fetch-error:TypeError fetch failed",
+      "category": "saas-pricing",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://sentry.io/pricing/",
+      "reason": "fetch-error:TypeError fetch failed",
+      "category": "saas-pricing",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://github.com/signup",
+      "reason": "http-403 (\"github.com\")",
+      "category": "auth-forms",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://gitlab.com/users/sign_in",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "auth-forms",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://huggingface.co/join",
+      "reason": "waf-or-challenge:HTTP 202 empty 2KB challenge response (skipped without bypass)",
+      "category": "auth-forms",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://pypi.org/account/register/",
+      "reason": "waf-or-captcha:hcaptcha (\"Create an account · PyPI\")",
+      "category": "auth-forms",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.npmjs.com/login",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "auth-forms",
       "discoveredAt": "2026-12-19"
     },
     {
@@ -2786,9 +3691,117 @@
       "discoveredAt": "2026-12-19"
     },
     {
+      "url": "https://demo.vercel.store/product/acme-geometric-circles-t-shirt",
+      "reason": "http-404 (\"404: NOT_FOUND\")",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://demo.vercel.store/search",
+      "reason": "http-404 (\"404: NOT_FOUND\")",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
       "url": "https://pages.ctrip.com/commerce/promote/2018/brand/brandstory",
       "reason": "404",
       "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.amtrak.com/",
+      "reason": "http-403 (\"Amtrak\")",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.bahn.de/",
+      "reason": "waf-page-title: Fehler beim Zugriff",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.eurostar.com/",
+      "reason": "http-403",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.ke.com/",
+      "reason": "waf-page-title: Forbidden",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.mtr.com.hk/ch/customer/main/index.html",
+      "reason": "waf-page-title: Access Denied",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.rome2rio.com/",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.visitnorway.com/",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.cdc.gov/",
+      "reason": "http-403 (\"Access Denied\")",
+      "category": "healthcare",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.hopkinsmedicine.org/",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "healthcare",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.mayoclinic.org/",
+      "reason": "http-403 (\"Access Denied\")",
+      "category": "healthcare",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.pfizer.com/",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "healthcare",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://openlibrary.org/",
+      "reason": "fetch failed",
+      "category": "education-learning",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://openlibrary.org/search?q=javascript",
+      "reason": "fetch-error:TypeError fetch failed",
+      "category": "education-learning",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://press.princeton.edu/",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "education-learning",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.khanacademy.org/",
+      "reason": "waf-page-title: Client Challenge (\"Client Challenge\")",
+      "category": "education-learning",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.xuetangx.com/",
+      "reason": "waf-or-challenge:captcha (\"学堂在线 - 精品在线课程学习平台\")",
+      "category": "education-learning",
       "discoveredAt": "2026-12-19"
     },
     {
@@ -2804,8 +3817,62 @@
       "discoveredAt": "2026-12-19"
     },
     {
+      "url": "https://www.consumerfinance.gov/",
+      "reason": "http-403 (\"Access Denied\")",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.consumerreports.org/",
+      "reason": "waf-or-error-title: Service Unavailable",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.ftc.gov/",
+      "reason": "http-404",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
       "url": "https://www.gugong.org.cn/",
       "reason": "timeout",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.moj.gov.cn/",
+      "reason": "fetch failed",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.moma.org/",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.olympics.com/en/",
+      "reason": "fetch failed",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.pkulaw.com/",
+      "reason": "waf-page-title: 访问安全验证",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.redcross.org/",
+      "reason": "waf-page-title: Access Denied",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.si.edu/",
+      "reason": "http-403 (\"Smithsonian request verification\")",
       "category": "gov-public-research",
       "discoveredAt": "2026-12-19"
     },
@@ -2818,6 +3885,12 @@
     {
       "url": "https://www.wchscu.cn/",
       "reason": "timeout",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.worldwildlife.org/",
+      "reason": "http-403 (\"Just a moment...\")",
       "category": "gov-public-research",
       "discoveredAt": "2026-12-19"
     },
@@ -2842,6 +3915,18 @@
     {
       "url": "https://stackoverflow.com/",
       "reason": "curl 403",
+      "category": "knowledge-community",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://stackoverflow.com/questions/tagged/typescript",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "knowledge-community",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://weworkremotely.com/",
+      "reason": "waf-page-title: Just a moment...",
       "category": "knowledge-community",
       "discoveredAt": "2026-12-19"
     },

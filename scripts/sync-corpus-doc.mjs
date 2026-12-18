@@ -43,6 +43,10 @@ export const CATEGORY_META = {
     label: 'SaaS 官网与定价页 (SaaS Landings & Pricing Pages)',
     description: '高复杂度 B2B SaaS 落地页与多档位定价对比表',
   },
+  'auth-forms': {
+    label: '登录认证、表单与结账页 (Auth, Contact & Checkout Forms)',
+    description: '登录认证页、多栏结账表单与企业联系表单等强交互功能内页',
+  },
   'enterprise-tech': {
     label: '科技大厂与企业官网 (Tech Giants & Enterprise Portals)',
     description: '全球及中国科技、消费电子与企业软件官网',
@@ -58,6 +62,14 @@ export const CATEGORY_META = {
   'university': {
     label: '国内外高校门户 (Universities)',
     description: '全球与中国重点高校官方网站',
+  },
+  'healthcare': {
+    label: '医疗健康与生命科学 (Healthcare, Hospitals & Medical Portals)',
+    description: '综合医院、公共卫生机构、医学诊疗手册与制药企业门户',
+  },
+  'education-learning': {
+    label: '在线教育与数字馆藏 (Online Education, MOOCs & Digital Libraries)',
+    description: 'MOOC 课程平台、开放课程、编程学习站与公共数字图书馆',
   },
   'gov-public-research': {
     label: '政务、博物馆与科研机构 (Gov, Public & Research Institutions)',
@@ -102,11 +114,13 @@ const DISCOVERED_BY_LABELS = {
   'hunter-b-biz': 'Hunter B · 全球商业/SaaS/零售 (`hunter-b-biz`)',
   'hunter-c-apps': 'Hunter C · 开源后台/设计系统/WC (`hunter-c-apps`)',
   'hunter-d-global': 'Hunter D · 全球高校/科研/媒体/RTL (`hunter-d-global`)',
+  'hunter-e-niches': 'Hunter E · 垂直行业 (医疗/教育/航旅/法治/文化) (`hunter-e-niches`)',
+  'hunter-f-subpages': 'Hunter F · 深度功能内页 (定价/表单/搜索/文档/详情) (`hunter-f-subpages`)',
 };
 
 const LOCAL_PATH_PATTERNS = [
-  /\/Users\//i,
-  /\/home\/[a-z0-9._-]+\//i,
+  /(?:^|[\s"'(\[=:])\/Users\/[a-zA-Z0-9._-]+\//,
+  /(?:^|[\s"'(\[=:])\/home\/[a-z0-9._-]+\//i,
   /chat-scratch/i,
   /file:\/\//i,
   /[A-Z]:\\Users\\/i,
