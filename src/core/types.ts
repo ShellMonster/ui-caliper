@@ -165,6 +165,8 @@ export interface VisualAtom {
   readonly controlTag?: string;
   /** True when an input field has no value and is displaying muted placeholder text. */
   readonly isPlaceholder?: boolean;
+  /** True when a control is disabled (`disabled`, `aria-disabled="true"`, or disabled fieldset), exempting it from WCAG 1.4.3 contrast checks. */
+  readonly isDisabled?: boolean;
   /** True when a button/control intentionally left- or right-aligns its inner content (e.g. sidebar nav item) rather than centering it. */
   readonly isLeftAlignedContent?: boolean;
   /** True when a button/control arranges icon and text in a vertical column stack (`flex-direction: column`). */
@@ -306,6 +308,8 @@ export interface PageDomMeta {
   readonly occludedControls?: readonly OccludedControlSignal[];
   /** Number of fullscreen tiled watermark overlays temporarily isolated during optical screenshot capture. */
   readonly watermarksIsolated?: number;
+  /** Visible visual separator/divider rects (`<hr>`, `[role="separator"]`, or thin 1-4px divider lines) used to split sibling gap groups. */
+  readonly separatorRects?: readonly BoxRect[];
 }
 
 export interface EdgeBinding {

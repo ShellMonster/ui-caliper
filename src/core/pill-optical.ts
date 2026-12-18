@@ -1452,23 +1452,34 @@ export function measurePillOpticalInImage(
       }
     }
     // Extract core glyph body band (x-height/cap-height FWHM where row ink >= 35% of peak)
-    // so sparse descender tails (g, j, p, q, y) or thin ascender tips don't skew optical center.
+    // and a tighter baseline lower bound (>= 45% of peak) so multi-descender words like "Sign up"
+    // don't pull optical vertical center downward into the descender zone.
     let coreTopPx = topPx;
     let coreBotPx = botPx;
+    let baselineBotPx = botPx;
     if (maxRowInk >= 2 && topPx !== -1) {
       const coreThresh = Math.max(minRowInkPixels, Math.ceil(maxRowInk * 0.35));
+      const baseThresh = Math.max(minRowInkPixels, Math.ceil(maxRowInk * 0.45));
       let cTop = -1;
       let cBot = -1;
+      let bBot = -1;
       for (let row = 0; row < scanH; row++) {
-        if (rowProfile[row] >= coreThresh) {
+        const rc = rowProfile[row];
+        if (rc >= coreThresh) {
           const y = scanTop + row;
           if (cTop === -1) cTop = y;
           cBot = y + 1;
+        }
+        if (rc >= baseThresh) {
+          bBot = scanTop + row + 1;
         }
       }
       if (cTop !== -1 && cBot > cTop) {
         coreTopPx = cTop;
         coreBotPx = cBot;
+      }
+      if (bBot > topPx) {
+        baselineBotPx = bBot;
       }
     }
     const centroidYPx = totalInk > 0 ? weightedSumY / totalInk : (topPx + botPx) / 2;
@@ -1488,6 +1499,7 @@ export function measurePillOpticalInImage(
       botPx,
       coreTopPx,
       coreBotPx,
+      baselineBotPx,
       centroidYPx,
       minSdfPx: Number.isFinite(minSdfPx) ? minSdfPx : undefined,
       totalInk,
@@ -1555,11 +1567,20 @@ export function measurePillOpticalInImage(
   const centroidY = textV.centroidYPx / s;
   const coreOffsetY = coreMidY - pillRect.midY;
   const rawCentroidOffsetY = centroidY - pillRect.midY;
-  // Optical vertical center uses the more centered of the dense x-height core band and ink center-of-mass
-  // so sparse descender tails (g, j, p, q, y) or thin ascenders don't pull optical center off-axis.
-  const inkCentroidOffsetY = round2(
-    Math.abs(coreOffsetY) <= Math.abs(rawCentroidOffsetY) ? coreOffsetY : rawCentroidOffsetY,
-  );
+  // Optical vertical center uses the more centered of the dense x-height core band and ink center-of-mass.
+  // For Latin descenders (g, j, p, q, y) biasing positive asymmetry (`topGap > bottomGap`), also check the
+  // cap-to-baseline optical body `[topPx, baselineBotPx]` so a single capital + lowercase descenders (e.g. "Sign up")
+  // centered by line-height is not falsely flagged while genuinely shifted text still triggers.
+  let bestOffsetY =
+    Math.abs(coreOffsetY) <= Math.abs(rawCentroidOffsetY) ? coreOffsetY : rawCentroidOffsetY;
+  if (hasDescender && asymmetry > 0 && textV.baselineBotPx > textV.topPx) {
+    const capToBaselineMidY = (textV.topPx + textV.baselineBotPx) / (2 * s);
+    const capToBaselineOffsetY = capToBaselineMidY - pillRect.midY;
+    if (Math.abs(capToBaselineOffsetY) < Math.abs(bestOffsetY)) {
+      bestOffsetY = capToBaselineOffsetY;
+    }
+  }
+  const inkCentroidOffsetY = round2(bestOffsetY);
   const minSdfWallDist =
     textV.minSdfPx !== undefined ? round2(Math.max(0, textV.minSdfPx / s)) : undefined;
 
@@ -1824,11 +1845,12 @@ export function analyzePillOpticalAlignment(
 
     // -----------------------------------------------------------------------
     // P2: `low-contrast-text` (Real-pixel WCAG 2.1 contrast ratio check)
-    // Skip muted placeholder hints on empty inputs (WCAG AA 4.5:1 targets actual text/controls)
+    // Skip muted placeholder hints on empty inputs and disabled controls (WCAG 1.4.3 inactive UI exemption)
     // -----------------------------------------------------------------------
     if (
       checkContrast &&
       !atom.isPlaceholder &&
+      !atom.isDisabled &&
       metrics.contrastRatio !== undefined &&
       metrics.contrastRatio > 1.05
     ) {
@@ -1863,7 +1885,7 @@ export function analyzePillOpticalAlignment(
     const maxVGap = Math.max(metrics.topGap, metrics.bottomGap, 1);
     const vRatio = absAsym / maxVGap;
 
-    if (isField) {
+    if (isField && hasVisibleWall) {
       // Rule 6a: `field-text-optical-drift`
       // Require relative asymmetry ratio >= 0.35 so tall 36-44px inputs with normal system font
       // baseline offsets (e.g. 16px vs 12px -> ratio 0.25) never false-fire while genuine drift does.
@@ -1935,8 +1957,30 @@ export function analyzePillOpticalAlignment(
       if (!clippedOverflowAtomIds.has(atom.id) && !isLeftAlignedWideRowBtn) {
         const absH = Math.abs(metrics.horizontalAsymmetry);
         const maxHGap = Math.max(metrics.leftGap, metrics.rightGap, 1);
+        const minHGap = Math.min(metrics.leftGap, metrics.rightGap);
         const hRatio = absH / maxHGap;
-        if (absH >= minHorizAsymmetry && hRatio >= minHorizAsymmetryRatio) {
+        // Single-sided icon chips/buttons (Material, AntD, Tailwind) intentionally tighten padding
+        // on the icon side by ~3-5px for optical balance. Allow this optical compensation ONLY when
+        // the shift is toward the icon side AND the icon-side gap remains healthy (>= 5px),
+        // preserving severe jammed-edge defects (e.g. -18.5px with 2.5px left gap).
+        const singleLeadingIcon =
+          (atom.hasLeadingIcon === true && atom.hasTrailingIcon !== true) ||
+          (atom.hasLeadingIcon === undefined &&
+            atom.hasTrailingIcon === undefined &&
+            metrics.iconPosition === 'left');
+        const singleTrailingIcon =
+          (atom.hasTrailingIcon === true && atom.hasLeadingIcon !== true) ||
+          (atom.hasLeadingIcon === undefined &&
+            atom.hasTrailingIcon === undefined &&
+            metrics.iconPosition === 'right');
+        const isIconSideOpticalCompensation =
+          minHGap >= 5 &&
+          ((singleLeadingIcon && metrics.horizontalAsymmetry < 0) ||
+            (singleTrailingIcon && metrics.horizontalAsymmetry > 0));
+        const effectiveMinHorizAsymmetry = isIconSideOpticalCompensation
+          ? Math.max(minHorizAsymmetry + 2.5, 5.5)
+          : minHorizAsymmetry;
+        if (absH >= effectiveMinHorizAsymmetry && hRatio >= minHorizAsymmetryRatio) {
           const direction = metrics.horizontalAsymmetry > 0 ? '偏右' : '偏左';
           const dirEn = metrics.horizontalAsymmetry > 0 ? 'content shifts right' : 'content shifts left';
           findings.push({
@@ -2385,6 +2429,8 @@ export function analyzePillOpticalAlignment(
           }
           atomFlags[cardIndex] |= FLAG_EVALUATED;
 
+          const bandOutMax = Math.max(2, Math.round(3 * s));
+          const bandInMax = Math.max(1, Math.round(1 * s));
           const sampleEdge = (
             edge: 'top' | 'bottom' | 'left' | 'right',
           ): { fillDelta: number; borderDelta: number; fillRgbDelta: number; borderRgbDelta: number } => {
@@ -2400,37 +2446,57 @@ export function analyzePillOpticalAlignment(
               let by = 0;
               let ox = 0;
               let oy = 0;
+              // Unit outward normal (nx, ny) pointing from card edge into surrounding background
+              let nx = 0;
+              let ny = 0;
               if (edge === 'top') {
                 const x = clamp(Math.round(lPx + (rPx - lPx) * frac), 0, screenshot.width - 1);
                 ix = x; iy = tPx + insetPx;
                 bx = x; by = tPx;
                 ox = x; oy = tPx - outsetPx;
+                ny = -1;
               } else if (edge === 'bottom') {
                 const x = clamp(Math.round(lPx + (rPx - lPx) * frac), 0, screenshot.width - 1);
                 ix = x; iy = bPx - insetPx;
                 bx = x; by = bPx - 1;
                 ox = x; oy = bPx + outsetPx;
+                ny = 1;
               } else if (edge === 'left') {
                 const y = clamp(Math.round(tPx + (bPx - tPx) * frac), 0, screenshot.height - 1);
                 ix = lPx + insetPx; iy = y;
                 bx = lPx; by = y;
                 ox = lPx - outsetPx; oy = y;
+                nx = -1;
               } else {
                 const y = clamp(Math.round(tPx + (bPx - tPx) * frac), 0, screenshot.height - 1);
                 ix = rPx - insetPx; iy = y;
                 bx = rPx - 1; by = y;
                 ox = rPx + outsetPx; oy = y;
+                nx = 1;
               }
               const rgbIn = rgbAt(screenshot, ix, iy);
-              const rgbBorder = rgbAt(screenshot, bx, by);
               const rgbOut = rgbAt(screenshot, ox, oy);
               const lIn = relativeLuminance(rgbIn);
-              const lBorder = relativeLuminance(rgbBorder);
               const lOut = relativeLuminance(rgbOut);
               fillDeltas.push(Math.abs(lIn - lOut));
-              borderDeltas.push(Math.abs(lBorder - lOut));
               fillRgbDeltas.push(rgbDist(rgbIn, rgbOut));
-              borderRgbDeltas.push(rgbDist(rgbBorder, rgbOut));
+
+              // Scan a narrow [-1dp .. +3dp] boundary band across the edge to capture both inner
+              // borders and outer CSS `ring-1` / soft `box-shadow` elevation boundaries.
+              let maxBandLum = 0;
+              let maxBandRgb = 0;
+              for (let d = -bandInMax; d <= bandOutMax; d++) {
+                const px = clamp(bx + nx * d, 0, screenshot.width - 1);
+                const py = clamp(by + ny * d, 0, screenshot.height - 1);
+                const rgbBand = rgbAt(screenshot, px, py);
+                const lBand = relativeLuminance(rgbBand);
+                const lumDiff = Math.max(Math.abs(lBand - lOut), Math.abs(lBand - lIn));
+                const rgbDiff = Math.max(rgbDist(rgbBand, rgbOut), rgbDist(rgbBand, rgbIn));
+                if (lumDiff > maxBandLum) maxBandLum = lumDiff;
+                if (rgbDiff > maxBandRgb) maxBandRgb = rgbDiff;
+              }
+              borderDeltas.push(maxBandLum);
+              borderRgbDeltas.push(maxBandRgb);
             }
             return {
               fillDelta: median(fillDeltas),

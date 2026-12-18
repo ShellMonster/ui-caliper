@@ -25,7 +25,7 @@ describe('floating controls and block spacing in Chromium', () => {
     return { ...extracted, findings, gaps: findings.filter(f => f.rule === 'block-gap-collapsed') };
   }
 
-  it('keeps a fixed tool and its 40×32 overlap without mistaking the 8px card gap for zero', async () => {
+  it('exempts a fixed corner FAB from block overlap and vertical card gaps without mistaking the 8px card gap for zero', async () => {
     const { atoms, findings, gaps } = await measure(`
       <article class="card" id="first" style="margin-top:606px">First</article>
       <article class="card" id="next" style="margin-top:8px">Next</article>
@@ -34,12 +34,9 @@ describe('floating controls and block spacing in Chromium', () => {
     expect(atoms.find(a => a.selector === '#first')?.rect.bottom).toBe(820);
     expect(atoms.find(a => a.selector === '#next')?.rect.top).toBe(828);
     expect(atoms.find(a => a.selector === '#tool')).toMatchObject({
-      kind: 'control', rect: { left: 334, top: 788, bottom: 828 },
+      kind: 'control', isFloatingTool: true, rect: { left: 334, top: 788, bottom: 828 },
     });
-    expect(findings.find(f => f.rule === 'element-overlap')).toMatchObject({
-      anchor: { selector: '#first' }, subject: { selector: '#tool' },
-      spacingMetrics: { highlightRect: { width: 40, height: 32 } },
-    });
+    expect(findings.filter(f => f.rule === 'element-overlap')).toHaveLength(0);
     expect(gaps).toHaveLength(0);
   });
 

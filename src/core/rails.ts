@@ -487,6 +487,44 @@ export function buildOverlayDto(
   };
 }
 
+const MAX_LOW_CONTRAST_SCORE_PENALTY = 18;
+
+/**
+ * Computes transparent score penalty from finalized findings.
+ * Keeps full per-finding weight (error: 6, warn: 2.5) for all geometric/spacing/layout rules,
+ * while deduplicating same-color-cluster `low-contrast-text` repeats and capping the single-rule
+ * contrast penalty so repeated brand-color showcase buttons do not collapse geometric `gridScore` to 0.
+ */
+function computeFindingPenalty(findings: readonly LayoutFinding[]): number {
+  let penalty = 0;
+  let lowContrastPenalty = 0;
+  const contrastClusterTail = new Map<string, number>();
+
+  for (const f of findings) {
+    const baseWeight = f.severity === 'error' ? 6 : 2.5;
+    if (f.rule !== 'low-contrast-text') {
+      penalty += baseWeight;
+      continue;
+    }
+    const ratioBucket =
+      f.opticalMetrics?.contrastRatio !== undefined
+        ? Math.round(f.opticalMetrics.contrastRatio * 4)
+        : -1;
+    const clusterKey = `${f.severity}|${ratioBucket}`;
+    const prevTail = contrastClusterTail.get(clusterKey);
+    if (prevTail === undefined) {
+      lowContrastPenalty += baseWeight;
+      contrastClusterTail.set(clusterKey, 0);
+    } else if (prevTail < 2) {
+      const add = Math.min(0.5, 2 - prevTail);
+      lowContrastPenalty += add;
+      contrastClusterTail.set(clusterKey, prevTail + add);
+    }
+  }
+
+  return penalty + Math.min(MAX_LOW_CONTRAST_SCORE_PENALTY, lowContrastPenalty);
+}
+
 /**
  * Pure helper to merge additional plugin findings (such as pixel-level optical pill findings)
  * into a RailGridAnalysis with sequential IDs and recalculated transparent metrics.
@@ -502,13 +540,11 @@ export function mergeAdditionalFindings(
   const findingsTruncated = mergedCandidates.length > MAX_FINDINGS;
 
   const m = analysis.metrics;
-  const errorFindings = allFindings.filter((f) => f.severity === 'error').length;
-  const warnFindings = allFindings.filter((f) => f.severity === 'warn').length;
   const crossRegionFindingCount = allFindings.filter((f) => f.crossRegion).length;
   const cohesionPenalty =
     m.totalAtoms >= 6 && m.railCoverageRatio < 0.35 ? (0.35 - m.railCoverageRatio) * 30 : 0;
   const baseAlignmentScore = 100 - m.offRailRatio * 40 - cohesionPenalty;
-  const findingPenalty = errorFindings * 6 + warnFindings * 2.5;
+  const findingPenalty = computeFindingPenalty(allFindings);
   const gridScore = round2(Math.max(0, Math.min(100, baseAlignmentScore - findingPenalty)));
 
   return {
@@ -799,15 +835,36 @@ export function analyzeRailGrid(
         edge === 'left' && atom.subKind !== 'field' && hasExplicitRightAlignedPeer;
       const isLeftAlignedLabelRight =
         edge === 'right' &&
-        atom.subKind === 'label' &&
+        (atom.subKind === 'label' ||
+          (atom.kind === 'heading' && atom.hasDistinctSurface !== true)) &&
         atom.isRightAlignedText !== true &&
         (Math.abs(atom.rect.left - bestAnchor.anchorAtom.rect.left) <= opts.alignTolerancePx ||
           edgeDecisionMap.left.get(atom.id)?.status === 'aligned');
+      const atomFlow = flowRunByAtomId.get(atom.id);
+      const anchorFlow = flowRunByAtomId.get(bestAnchor.anchorAtom.id);
+      const isLeftAlignedFlowButtonRight =
+        edge === 'right' &&
+        atomFlow !== undefined &&
+        atom.isRightAlignedText !== true &&
+        Math.abs(atom.rect.width - bestAnchor.anchorAtom.rect.width) >= 4 &&
+        (Math.abs(atom.rect.left - bestAnchor.anchorAtom.rect.left) <= opts.alignTolerancePx ||
+          edgeDecisionMap.left.get(atom.id)?.status === 'aligned');
+      const isChainedFlowButton =
+        atomFlow !== undefined &&
+        atomFlow.runIndex >= 1 &&
+        atomFlow.prevAtom !== undefined &&
+        atomFlow.isEvenGap &&
+        (atomFlow.hasVariableWidths ||
+          !anchorFlow?.prevAtom ||
+          Math.abs(atomFlow.prevAtom.rect.right - anchorFlow.prevAtom.rect.right) >
+            opts.alignTolerancePx);
       if (
         isLeftAlignedPillRight ||
         isCenterAlignedPillPair ||
         isRightAlignedColumnLeft ||
-        isLeftAlignedLabelRight
+        isLeftAlignedLabelRight ||
+        isLeftAlignedFlowButtonRight ||
+        isChainedFlowButton
       ) {
         edgeDecisionMap[edge].set(atom.id, {
           edge,
@@ -863,6 +920,120 @@ export function analyzeRailGrid(
       });
     }
   };
+
+  // Precompute horizontal sequential flow runs of variable-width buttons/pills per region
+  // (non-table-cell, tightly chained on the same visual row with gap in [0, 28px]).
+  // Row-start items (runIndex === 0) remain strictly governed by left X-rails, while non-first
+  // chained items whose horizontal positions accumulate variable upstream widths are not forced
+  // onto cross-row vertical column rails.
+  interface FlowRunInfo {
+    readonly runIndex: number;
+    readonly runLength: number;
+    readonly prevAtom?: VisualAtom;
+    readonly hasVariableWidths: boolean;
+    readonly isEvenGap: boolean;
+  }
+  const flowRunByAtomId = new Map<string, FlowRunInfo>();
+  {
+    const flowByRegion = new Map<string, VisualAtom[]>();
+    for (const atom of atoms) {
+      if (
+        atom.kind === 'control' &&
+        (atom.subKind === 'button' || atom.subKind === 'pill') &&
+        !atom.inTableBodyCell &&
+        !atom.tableCellId
+      ) {
+        const list = flowByRegion.get(atom.regionId) ?? [];
+        list.push(atom);
+        flowByRegion.set(atom.regionId, list);
+      }
+    }
+    for (const [, regionControls] of flowByRegion) {
+      if (regionControls.length < 2) continue;
+      const byTop = [...regionControls].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+      const rows: VisualAtom[][] = [];
+      for (const atom of byTop) {
+        let placed = false;
+        for (let ri = rows.length - 1; ri >= 0; ri--) {
+          const row = rows[ri];
+          const ref = row[0];
+          const minH = Math.min(ref.rect.height, atom.rect.height);
+          if (minH > 0 && verticalOverlap(ref, atom) >= minH * 0.45) {
+            row.push(atom);
+            placed = true;
+            break;
+          }
+          if (atom.rect.top - ref.rect.bottom > 40) break;
+        }
+        if (!placed) rows.push([atom]);
+      }
+
+      // Compute region-wide width spread across multi-item horizontal rows (for 2-item rows whose
+      // cross-row variation comes from row-to-row first-button width differences, e.g. Default vs Plain).
+      let regionMinW = Number.POSITIVE_INFINITY;
+      let regionMaxW = Number.NEGATIVE_INFINITY;
+      let multiItemRowCount = 0;
+      for (const row of rows) {
+        if (row.length < 2) continue;
+        multiItemRowCount++;
+        for (const item of row) {
+          if (item.rect.width < regionMinW) regionMinW = item.rect.width;
+          if (item.rect.width > regionMaxW) regionMaxW = item.rect.width;
+        }
+      }
+      const regionHasVariableFlowWidths =
+        multiItemRowCount >= 2 && regionMaxW - regionMinW >= 4;
+
+      for (const row of rows) {
+        if (row.length < 2) continue;
+        row.sort((a, b) => a.rect.left - b.rect.left);
+        const runs: VisualAtom[][] = [];
+        let curRun: VisualAtom[] = [row[0]];
+        for (let i = 1; i < row.length; i++) {
+          const prev = curRun[curRun.length - 1];
+          const cur = row[i];
+          const gap = cur.rect.left - prev.rect.right;
+          if (!areAncestorRelated(prev, cur, ancestorSets) && gap >= -0.5 && gap <= 28) {
+            curRun.push(cur);
+          } else {
+            if (curRun.length >= 2) runs.push(curRun);
+            curRun = [cur];
+          }
+        }
+        if (curRun.length >= 2) runs.push(curRun);
+
+        for (const run of runs) {
+          let minW = Number.POSITIVE_INFINITY;
+          let maxW = Number.NEGATIVE_INFINITY;
+          const gaps: number[] = [];
+          for (let i = 0; i < run.length; i++) {
+            const w = run[i].rect.width;
+            if (w < minW) minW = w;
+            if (w > maxW) maxW = w;
+            if (i > 0) gaps.push(Math.max(0, run[i].rect.left - run[i - 1].rect.right));
+          }
+          const runHasVariableWidths = maxW - minW >= 4 || regionHasVariableFlowWidths;
+          const sortedGaps = [...gaps].sort((a, b) => a - b);
+          const medGap =
+            sortedGaps.length > 0
+              ? sortedGaps[Math.floor(sortedGaps.length / 2)]
+              : 0;
+          for (let i = 0; i < run.length; i++) {
+            const prevAtom = i > 0 ? run[i - 1] : undefined;
+            const gapFromPrev = i > 0 ? gaps[i - 1] : 0;
+            const isEvenGap = run.length < 3 || Math.abs(gapFromPrev - medGap) <= 2.5;
+            flowRunByAtomId.set(run[i].id, {
+              runIndex: i,
+              runLength: run.length,
+              prevAtom,
+              hasVariableWidths: runHasVariableWidths,
+              isEvenGap,
+            });
+          }
+        }
+      }
+    }
+  }
 
   for (const atom of atoms) {
     evaluateXEdge(atom, 'left', leftRails);
@@ -1002,6 +1173,12 @@ export function analyzeRailGrid(
             widthRatio >= 2.5 &&
             ((leftAtom.controlTag === 'pill' && rightAtom.subKind === 'button') ||
               (rightAtom.controlTag === 'pill' && leftAtom.subKind === 'button'));
+          const isBorderlessHeaderChromeControls =
+            leftAtom.hasDistinctSurface === false &&
+            rightAtom.hasDistinctSurface === false &&
+            (leftAtom.inNavContainer === true || leftAtom.inPageHeader === true) &&
+            (rightAtom.inNavContainer === true || rightAtom.inPageHeader === true) &&
+            midDiff <= opts.alignTolerancePx;
           const withinHeightCompareGap =
             gapX <= opts.maxHeightCompareGapPx ||
             (leftAtom.subKind === rightAtom.subKind &&
@@ -1012,6 +1189,7 @@ export function analyzeRailGrid(
             !isCircularVsNonCircularCentered &&
             !isIconVsWide &&
             !isWebPillVsWideButton &&
+            !isBorderlessHeaderChromeControls &&
             heightDiff >= opts.heightNearMissMinPx &&
             heightDiff <= opts.heightNearMissMaxPx &&
             withinHeightCompareGap
@@ -1181,14 +1359,12 @@ export function analyzeRailGrid(
   const railCoverageRatio = totalEdges > 0 ? round2(alignedEdgeCount / totalEdges) : 1;
   const offRailRatio = totalEdges > 0 ? round2(offRailEdgeCount / totalEdges) : 0;
 
-  const errorFindings = finalizedFindings.filter((f) => f.severity === 'error').length;
-  const warnFindings = finalizedFindings.filter((f) => f.severity === 'warn').length;
   // Penalize off-rail drift + findings AND gently reflect low rail cohesion when a busy page (>= 6 atoms)
   // has very few shared rails (so chaotic unaligned layouts don't falsely display 100/100).
   const cohesionPenalty =
     atoms.length >= 6 && railCoverageRatio < 0.35 ? (0.35 - railCoverageRatio) * 30 : 0;
   const baseAlignmentScore = 100 - offRailRatio * 40 - cohesionPenalty;
-  const findingPenalty = errorFindings * 6 + warnFindings * 2.5;
+  const findingPenalty = computeFindingPenalty(finalizedFindings);
   const gridScore = round2(Math.max(0, Math.min(100, baseAlignmentScore - findingPenalty)));
 
   const metrics: GridMetrics = {

@@ -184,6 +184,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       lang,
       layerKind: input.layer?.kind,
       hasDockedSidebar: input.pageMeta?.hasDockedSidebar,
+      separators: input.pageMeta?.separatorRects,
       maxAtoms: input.analyzerOptions?.maxAtoms,
       gridStepPx: input.analyzerOptions?.gridStepPx,
       minTouchTargetPx: input.analyzerOptions?.minTouchTargetPx,

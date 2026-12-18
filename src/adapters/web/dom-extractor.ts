@@ -287,12 +287,20 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
   // Match initial layer discovery: an out-of-flow surface escapes overflow
   // between itself and its containing block, including for its in-flow children.
+  // Note: CSSOM `offsetParent` returns static `document.body` as a legacy fallback
+  // even when the true containing block is the initial containing block (viewport).
   const clippingParent = (node: HTMLElement): HTMLElement | null => {
     if (node.matches(':modal, :popover-open')) return null;
     const pos = getStyle(node).position;
     if (pos !== 'fixed' && pos !== 'absolute') return node.parentElement;
-    return node.offsetParent as HTMLElement | null;
+    const op = node.offsetParent as HTMLElement | null;
+    if (op === document.body && getStyle(op).position === 'static') return null;
+    return op;
   };
+
+  const rootDocStyle = getStyle(document.documentElement);
+  const bodyOverflowPropagatesToViewport =
+    rootDocStyle.overflowX === 'visible' && rootDocStyle.overflowY === 'visible';
 
   const isVisibleWithinClippingAncestors = (el: HTMLElement): boolean => {
     const r = getRect(el);
@@ -304,6 +312,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
 
     let parent = clippingParent(el);
     while (parent && parent !== document.documentElement) {
+      if (parent === document.body && bodyOverflowPropagatesToViewport) {
+        parent = clippingParent(parent);
+        continue;
+      }
       const ps = getStyle(parent);
       if (ps.display !== 'contents' && ps.display !== 'inline' && /(hidden|clip|auto|scroll)/.test(`${ps.overflowX} ${ps.overflowY}`)) {
         const pr = getRect(parent);
@@ -1242,6 +1254,56 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     rect: BoxRect;
   }> = [];
   const seenAtomElements = new Set<HTMLElement>();
+  const separatorRects: BoxRect[] = [];
+  const MAX_SEPARATORS = 64;
+
+  const maybeRecordSeparator = (el: HTMLElement): boolean => {
+    if (separatorRects.length >= MAX_SEPARATORS) return false;
+    const isSemanticSep = el.tagName === 'HR' || el.getAttribute('role') === 'separator';
+    if (!isSemanticSep && el.children.length > 0) return false;
+    if (!isSemanticSep) {
+      const txt = el.textContent;
+      if (txt && txt.trim().length > 0) return false;
+    }
+    const style = getStyle(el);
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      Number.parseFloat(style.opacity) < minVisibleOpacity
+    ) {
+      return false;
+    }
+    const rect = getRect(el);
+    if (viewportOnly && (rect.bottom < minY || rect.top > maxY || rect.right < minX || rect.left > maxX)) {
+      return false;
+    }
+    const parentVisible =
+      !el.parentElement ||
+      el.parentElement === document.documentElement ||
+      el.parentElement === document.body ||
+      isVisibleWithinClippingAncestors(el.parentElement);
+    if (!parentVisible) return false;
+    const isHorizLine = rect.height >= 0.5 && rect.height <= 4 && rect.width >= 20;
+    const isVertLine = rect.width >= 0.5 && rect.width <= 4 && rect.height >= 10 && rect.height <= 72;
+    if (isSemanticSep) {
+      if ((rect.width >= 1 && rect.height >= 0.5) && (isHorizLine || isVertLine || (rect.width >= 20 && rect.height <= 16) || (rect.height >= 10 && rect.width <= 16))) {
+        separatorRects.push(toBoxRect(rect));
+        return true;
+      }
+      return false;
+    }
+    if (!isHorizLine && !isVertLine) return false;
+    const hasBg = !isTransparentBg(style.backgroundColor);
+    const hasBorder = (['Top', 'Bottom', 'Left', 'Right'] as const).some(
+      (side) =>
+        (Number.parseFloat(style[`border${side}Width`]) || 0) >= 0.5 &&
+        style[`border${side}Style`] !== 'none' &&
+        !isTransparentBg(style[`border${side}Color`]),
+    );
+    if (!hasBg && !hasBorder) return false;
+    separatorRects.push(toBoxRect(rect));
+    return true;
+  };
 
   // When `rootScope` is an explicit outer Popup wrapper (e.g. Base UI `<Popup>`, Radix popper
   // content wrapper, `.ant-select-dropdown`, `.MuiPopover-paper`) rather than `<body>`/dialog/menu/tabpanel,
@@ -1433,6 +1495,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         return NodeFilter.FILTER_REJECT;
       }
       if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+        if (!el.hidden) maybeRecordSeparator(el);
         prunedSubtrees++;
         return NodeFilter.FILTER_REJECT;
       }
@@ -1624,6 +1687,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   };
 
   const classifyAndRecord = (el: HTMLElement) => {
+    if (maybeRecordSeparator(el)) return;
     const rect = getRect(el);
     const style = getStyle(el);
     if (!isVisibleWithinClippingAncestors(el)) return;
@@ -2073,15 +2137,17 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const btnText = buttonContent?.text ?? '';
     const isSwitch = role === 'switch';
     const ctrlStyle = getStyle(visualEl);
-    const ctrlHasBorder = (['Top', 'Bottom', 'Left', 'Right'] as const).some(side =>
+    const hasSideBorder = (side: 'Top' | 'Bottom' | 'Left' | 'Right'): boolean =>
       Number.parseFloat(ctrlStyle[`border${side}Width`]) >= 0.5 &&
       ctrlStyle[`border${side}Style`] !== 'none' &&
-      (!isButton || ctrlStyle.borderImageSource !== 'none' || !isTransparentBg(ctrlStyle[`border${side}Color`])),
-    );
+      (!isButton || ctrlStyle.borderImageSource !== 'none' || !isTransparentBg(ctrlStyle[`border${side}Color`]));
+    const ctrlHasBorder = isButton
+      ? (['Top', 'Bottom', 'Left', 'Right'] as const).some(hasSideBorder)
+      : hasSideBorder('Top') && hasSideBorder('Bottom');
     const backgroundIcon = isButton ? buttonBackgroundIcon(ctrlStyle, visualRect) : undefined;
     const ctrlHasBg =
       (!isTransparentBg(ctrlStyle.backgroundColor) &&
-        !(isButton && matchesSolidBackdrop(visualEl, visualRect, ctrlStyle.backgroundColor))) ||
+        !matchesSolidBackdrop(visualEl, visualRect, ctrlStyle.backgroundColor)) ||
       (ctrlStyle.backgroundImage !== 'none' && !backgroundIcon);
     const ctrlHasShadow = ctrlStyle.boxShadow !== 'none' && ctrlStyle.boxShadow.length > 4;
     const ctrlHasVisibleChrome = ctrlHasBorder || ctrlHasBg || ctrlHasShadow;
@@ -2359,6 +2425,113 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     current = walker.nextNode();
   }
 
+  // Backface occlusion culling: drop candidates completely hidden behind an opaque higher-stacking
+  // foreground surface (e.g. a `position: fixed; z-index: 0` reveal footer covered by an opaque `<main>`).
+  // Preserves narrow sticky/fixed header occlusions, translucent scrims, sibling control overlaps,
+  // and base elements underneath separately-scanned multi-layer overlays.
+  if (typeof document.elementsFromPoint === 'function' && candidateElements.length > 0 && vw > 0 && vh > 0) {
+    const isPointBackfaceOccluded = (
+      candEl: HTMLElement,
+      candArea: number,
+      visL: number,
+      visT: number,
+      visR: number,
+      visB: number,
+      px: number,
+      py: number,
+    ): boolean => {
+      const hits = document.elementsFromPoint(px, py);
+      if (hits.length === 0) return false;
+      for (let hi = 0; hi < hits.length; hi++) {
+        const h = hits[hi];
+        if (h === candEl || candEl.contains(h) || h.contains(candEl)) return false;
+        if (hasExplicitRoot && !rootScope.contains(h)) continue;
+        if (excludeOverlays && h.closest(OVERLAY_PRUNE_SELECTOR)) continue;
+        const hs = getStyle(h);
+        if (hs.display === 'none' || hs.visibility === 'hidden') continue;
+        if (Number.parseFloat(hs.opacity) < 0.9) continue;
+        const bg = parseCssRgba(hs.backgroundColor);
+        const isOpaqueSurface = Boolean(
+          (bg && bg[3] >= 0.9) ||
+            h.tagName === 'IMG' ||
+            h.tagName === 'VIDEO' ||
+            h.tagName === 'CANVAS',
+        );
+        if (!isOpaqueSurface) continue;
+        const hr = getRect(h);
+        if ((hs.position === 'sticky' || hs.position === 'fixed') && hr.height <= vh * 0.25) {
+          continue;
+        }
+        if (hr.width < 160 || hr.height < 120) continue;
+        const coversVisibleBox =
+          hr.left <= visL + 1 &&
+          hr.right >= visR - 1 &&
+          hr.top <= visT + 1 &&
+          hr.bottom >= visB - 1;
+        if (!coversVisibleBox) continue;
+        const hitArea = hr.width * hr.height;
+        if (hitArea < candArea * 1.4 && !(hr.width >= vw * 0.5 && hr.height >= vh * 0.4)) {
+          continue;
+        }
+        let translucentAnc = false;
+        let anc = h.parentElement;
+        let depth = 0;
+        while (anc && anc !== document.documentElement && depth < 6) {
+          if (Number.parseFloat(getStyle(anc).opacity) < 0.9) {
+            translucentAnc = true;
+            break;
+          }
+          anc = anc.parentElement;
+          depth++;
+        }
+        if (translucentAnc) continue;
+        return true;
+      }
+      return false;
+    };
+
+    const visibleCandidates: typeof candidateElements = [];
+    for (let ci = 0; ci < candidateElements.length; ci++) {
+      const cand = candidateElements[ci];
+      const visL = Math.max(0, cand.rect.left);
+      const visT = Math.max(0, cand.rect.top);
+      const visR = Math.min(vw, cand.rect.right);
+      const visB = Math.min(vh, cand.rect.bottom);
+      const visW = visR - visL;
+      const visH = visB - visT;
+      if (visW < 4 || visH < 4) {
+        visibleCandidates.push(cand);
+        continue;
+      }
+      const candArea = Math.max(1, cand.rect.width * cand.rect.height);
+      const midX = Math.max(1, Math.min(vw - 1, (visL + visR) / 2));
+      const midY = Math.max(1, Math.min(vh - 1, (visT + visB) / 2));
+      if (!isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, midX, midY)) {
+        visibleCandidates.push(cand);
+        continue;
+      }
+      const leftX = Math.max(1, Math.min(vw - 1, visL + Math.min(8, visW * 0.2)));
+      const rightX = Math.max(1, Math.min(vw - 1, visR - Math.min(8, visW * 0.2)));
+      let fullyOccluded =
+        isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, leftX, midY) &&
+        isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, rightX, midY);
+      if (fullyOccluded && visH >= 48) {
+        const topY = Math.max(1, Math.min(vh - 1, visT + Math.min(8, visH * 0.2)));
+        const botY = Math.max(1, Math.min(vh - 1, visB - Math.min(8, visH * 0.2)));
+        fullyOccluded =
+          isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, midX, topY) &&
+          isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, midX, botY);
+      }
+      if (!fullyOccluded) {
+        visibleCandidates.push(cand);
+      }
+    }
+    candidateElements.length = 0;
+    for (let ci = 0; ci < visibleCandidates.length; ci++) {
+      candidateElements.push(visibleCandidates[ci]);
+    }
+  }
+
   // Use rendered order, including visible list items without a control atom.
   // Only split a single row here. Wrapped lists keep their container identity.
   const navGroups = new WeakMap<Element, Element>();
@@ -2566,12 +2739,97 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           // Ignore range errors
         }
       }
+      // Split/shortcut trigger controls (e.g. search bar buttons with `<kbd>⌘K</kbd>`, `/` keycap,
+      // or a flex child pushed right via `margin-left: auto`) intentionally separate left text and
+      // right shortcut badge rather than centering a single label.
+      const hasVisibleKbd = (() => {
+        const kbd = item.el.querySelector<HTMLElement>('kbd');
+        if (!kbd || kbd.hidden || kbd.getAttribute('aria-hidden') === 'true') return false;
+        const ks = getStyle(kbd);
+        if (ks.display === 'none' || ks.visibility === 'hidden' || Number.parseFloat(ks.opacity) < 0.05) {
+          return false;
+        }
+        const kr = getRect(kbd);
+        return kr.width >= 6 && kr.height >= 8;
+      })();
+      if (!isLeftAlignedContent && !isVerticalStackControl && hasVisibleKbd) {
+        isLeftAlignedContent = true;
+      }
+      if (!isLeftAlignedContent && !isVerticalStackControl) {
+        // Check direct children (or 1-level inner wrapper span/div, e.g. Primer/MUI/AntD button wrappers)
+        // for split left-label + right-badge/keycap flex layouts (`justify-content: space-between` or >=16px split gap).
+        const splitHosts: HTMLElement[] = [item.el];
+        if (item.el.children.length === 1) {
+          const onlyChild = item.el.children[0] as HTMLElement;
+          if (!SKIP_TAGS.has(onlyChild.tagName) && !onlyChild.hidden) {
+            splitHosts.push(onlyChild);
+            if (onlyChild.children.length === 1) {
+              const grand = onlyChild.children[0] as HTMLElement;
+              if (!SKIP_TAGS.has(grand.tagName) && !grand.hidden) {
+                splitHosts.push(grand);
+              }
+            }
+          }
+        }
+        for (const host of splitHosts) {
+          const hs = getStyle(host);
+          const hostFlex = hs.display === 'flex' || hs.display === 'inline-flex';
+          if (hostFlex && hs.justifyContent === 'space-between') {
+            isLeftAlignedContent = true;
+            break;
+          }
+          if (host.children.length >= 2) {
+            let prevRight = Number.NEGATIVE_INFINITY;
+            for (let ci = 0; ci < Math.min(host.children.length, 6); ci++) {
+              const ch = host.children[ci] as HTMLElement;
+              if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
+              const cs = getStyle(ch);
+              if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+              const cr = getRect(ch);
+              if (cr.width < 2 || cr.height < 2) continue;
+              if (
+                Number.isFinite(prevRight) &&
+                cr.left - prevRight >= 16 &&
+                cr.right >= item.rect.right - 20
+              ) {
+                isLeftAlignedContent = true;
+                break;
+              }
+              prevRight = Math.max(prevRight, cr.right);
+            }
+            if (isLeftAlignedContent) break;
+          }
+        }
+        // Also recognize wide search-bar trigger buttons (`Search...` + `/` or shortcut hint) as non-centered
+        if (
+          !isLeftAlignedContent &&
+          item.hasDistinctSurface === true &&
+          item.rect.width >= 140 &&
+          item.rect.height <= 48 &&
+          /^(search|quick search|open search|find|搜索|查找)/i.test(
+            `${rawText} ${item.el.getAttribute('aria-label') ?? ''}`.trim(),
+          )
+        ) {
+          isLeftAlignedContent = true;
+        }
+      }
     } else if (item.kind === 'control' && item.subKind === 'pill') {
       // Block/flex sidebar or navigation links (`<nav><a>`, `<aside><a>`) intentionally left-align
       // their label along the sidebar rail; keep inline badges/chips subject to horizontal centering checks.
       const disp = st.display;
       const isFlex = disp === 'flex' || disp === 'inline-flex';
       if (isFlex && st.justifyContent === 'space-between') {
+        isLeftAlignedContent = true;
+      } else if (
+        Boolean(item.el.querySelector('kbd')) &&
+        (() => {
+          const kbd = item.el.querySelector<HTMLElement>('kbd');
+          if (!kbd || kbd.hidden) return false;
+          const ks = getStyle(kbd);
+          const kr = getRect(kbd);
+          return ks.display !== 'none' && ks.visibility !== 'hidden' && kr.width >= 6 && kr.height >= 8;
+        })()
+      ) {
         isLeftAlignedContent = true;
       } else if (
         (inNavContainer || inAsideContainer) &&
@@ -2758,7 +3016,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           isPlaceholder = true;
         }
       }
-    } else if (item.subKind === 'button') {
+    } else if (item.subKind === 'button' || item.subKind === 'pill') {
       const hp = (item.el.getAttribute('aria-haspopup') ?? '').toLowerCase();
       const hasPopupSelectSemantics =
         hp === 'dialog' ||
@@ -2766,6 +3024,21 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         hp === 'tree' ||
         hp === 'grid' ||
         item.el.getAttribute('role') === 'combobox';
+      const hasVisibleKbdTrigger = (() => {
+        const kbd = item.el.querySelector<HTMLElement>('kbd');
+        if (!kbd || kbd.hidden) return false;
+        const ks = getStyle(kbd);
+        const kr = getRect(kbd);
+        return ks.display !== 'none' && ks.visibility !== 'hidden' && kr.width >= 6 && kr.height >= 8;
+      })();
+      const searchHintText = `${rawText} ${item.el.getAttribute('aria-label') ?? ''}`.trim();
+      const isSearchBarTrigger =
+        item.hasDistinctSurface === true &&
+        item.rect.width >= 100 &&
+        item.rect.height >= 24 &&
+        item.rect.height <= 48 &&
+        (hasVisibleKbdTrigger ||
+          /^(search|quick search|open search|find|type\s+\/|搜索|查找)/i.test(searchHintText));
       if (
         hasPopupSelectSemantics &&
         item.hasDistinctSurface === true &&
@@ -2776,6 +3049,61 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         hasMutedPlaceholderText(item.el)
       ) {
         isPlaceholder = true;
+      } else if (isSearchBarTrigger) {
+        // Search-modal / command-palette trigger buttons visually mimic an empty search input with
+        // muted gray placeholder text (e.g. "Quick search ⌘K", "Open Search Modal"). Inspect visible
+        // text nodes inside the trigger (including CSS Color 4 `/ alpha` syntax like `oklab(... / 0.5)`)
+        // and only exempt achromatic muted placeholder copy on neutral surfaces, never colored action buttons.
+        const bgRgb = resolveEffectiveOpaqueBg(item.el);
+        const bgChroma = Math.max(bgRgb[0], bgRgb[1], bgRgb[2]) - Math.min(bgRgb[0], bgRgb[1], bgRgb[2]);
+        let isMutedSearchPrompt = hasMutedPlaceholderText(item.el);
+        if (!isMutedSearchPrompt && bgChroma <= 28) {
+          const parseCssColorAlpha = (colorStr: string): number | null => {
+            const rgba = parseCssRgba(colorStr);
+            if (rgba) return rgba[3];
+            const m = /\/\s*(0?\.\d+|1(?:\.0+)?|\d+(?:\.\d+)?%)\s*\)/.exec(colorStr);
+            if (!m) return null;
+            const raw = m[1];
+            return raw.endsWith('%') ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
+          };
+          const checkMutedColor = (colorStr: string): boolean => {
+            const alpha = parseCssColorAlpha(colorStr);
+            if (alpha !== null && alpha <= 0.72) return true;
+            const fgRgba = parseCssRgba(colorStr);
+            if (!fgRgba) return false;
+            const a = fgRgba[3];
+            const effR = fgRgba[0] * a + bgRgb[0] * (1 - a);
+            const effG = fgRgba[1] * a + bgRgb[1] * (1 - a);
+            const effB = fgRgba[2] * a + bgRgb[2] * (1 - a);
+            const chroma = Math.max(effR, effG, effB) - Math.min(effR, effG, effB);
+            const contrast = cssContrast([effR, effG, effB], bgRgb);
+            return chroma <= 28 && contrast < 4.5 && contrast < bodyTextContrast * 0.85;
+          };
+          if (checkMutedColor(st.color)) {
+            isMutedSearchPrompt = true;
+          } else {
+            const tw = document.createTreeWalker(item.el, NodeFilter.SHOW_TEXT);
+            let tn = tw.nextNode();
+            let scanned = 0;
+            while (tn && scanned < 8) {
+              const val = tn.nodeValue?.trim() ?? '';
+              if (val.length > 0 && /[a-zA-Z0-9\u4e00-\u9fff]/.test(val)) {
+                const pEl = tn.parentElement;
+                if (pEl && !SKIP_TAGS.has(pEl.tagName) && !pEl.closest('kbd')) {
+                  scanned++;
+                  if (checkMutedColor(getStyle(pEl).color)) {
+                    isMutedSearchPrompt = true;
+                    break;
+                  }
+                }
+              }
+              tn = tw.nextNode();
+            }
+          }
+        }
+        if (isMutedSearchPrompt) {
+          isPlaceholder = true;
+        }
       }
     }
 
@@ -3088,11 +3416,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    // Extract DOM icon presence prior for fields & buttons so pixel optical analysis never splits
-    // a plain text control's first glyph into a fake leading icon (`field-group-text-inset-drift`).
+    // Extract DOM icon presence prior for fields, buttons & pills so pixel optical analysis never splits
+    // a plain text control's first glyph into a fake leading icon and recognizes single-sided icon chips.
     let hasLeadingIcon: boolean | undefined;
     let hasTrailingIcon: boolean | undefined;
-    if (item.kind === 'control' && (item.subKind === 'field' || item.subKind === 'button')) {
+    if (
+      item.kind === 'control' &&
+      (item.subKind === 'field' || item.subKind === 'button' || item.subKind === 'pill')
+    ) {
       let foundLeftIcon = item.backgroundIcon === 'left';
       let foundRightIcon = item.backgroundIcon === 'right';
       if (item.buttonContent?.text && !isVerticalStackControl) {
@@ -3228,6 +3559,73 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       getStyle(item.el, '::before').content === 'none' &&
       getStyle(item.el, '::after').content === 'none';
 
+    // Detect disabled controls (native `disabled`, `aria-disabled="true"`, disabled `<fieldset>`,
+    // or non-interactive reduced-opacity disabled chips/buttons) per WCAG 1.4.3 inactive UI exemption.
+    let isDisabled: boolean | undefined;
+    if (item.kind === 'control') {
+      if (
+        item.el.hasAttribute('disabled') ||
+        item.el.getAttribute('aria-disabled') === 'true' ||
+        Boolean(item.el.closest('[aria-disabled="true"], fieldset[disabled]'))
+      ) {
+        isDisabled = true;
+      } else if (st.pointerEvents === 'none') {
+        let effOp = 1;
+        let curOpEl: HTMLElement | null = item.el;
+        for (let oi = 0; oi < 4 && curOpEl && curOpEl !== document.documentElement; oi++) {
+          const opVal = Number.parseFloat(getStyle(curOpEl).opacity);
+          if (Number.isFinite(opVal)) effOp *= opVal;
+          curOpEl = curOpEl.parentElement;
+        }
+        if (effOp <= 0.6) {
+          isDisabled = true;
+        }
+      }
+    }
+
+    // Detect compact fixed-position floating tools / FABs (either directly `position: fixed` or
+    // inside a compact `position: fixed` ancestor <= 4 levels up, excluding headers, navs, and overlays).
+    let isFloatingTool: boolean | undefined;
+    if (
+      item.kind === 'control' &&
+      !closestPageHeader &&
+      !inPageHeader &&
+      !inNavContainer &&
+      item.rect.width <= 200 &&
+      item.rect.height <= 88
+    ) {
+      let curFixed: HTMLElement | null = item.el;
+      let fixedDepth = 0;
+      while (
+        curFixed &&
+        curFixed !== rootScope &&
+        curFixed !== document.body &&
+        curFixed !== document.documentElement &&
+        fixedDepth <= 4
+      ) {
+        const fs = getStyle(curFixed);
+        if (fs.position === 'fixed') {
+          if (
+            !curFixed.matches(OVERLAY_PRUNE_SELECTOR) &&
+            !curFixed.matches(
+              'header, nav, footer, aside, [role="banner"], [role="navigation"], [role="contentinfo"]',
+            )
+          ) {
+            const fr = getRect(curFixed);
+            if (
+              fr.width <= Math.min(260, vw * 0.45) &&
+              fr.height <= Math.min(260, vh * 0.45)
+            ) {
+              isFloatingTool = true;
+            }
+          }
+          break;
+        }
+        curFixed = curFixed.parentElement;
+        fixedDepth++;
+      }
+    }
+
     return {
       id: `A-${idx + 1}`,
       kind: item.kind,
@@ -3244,9 +3642,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       navGroupId: item.kind === 'control' ? getDirectParentId(navGroup) : undefined,
       inAsideContainer: inAsideContainer || undefined,
       inPageHeader: inPageHeader || undefined,
-      isFloatingTool:
-        (st.position === 'fixed' && item.controlTag === 'icon-button' && !closestPageHeader && !inNavContainer) ||
-        undefined,
+      isFloatingTool,
       isUnpaintedOverlay: isUnpaintedOverlay || undefined,
       isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
       floatingBadgeRects: item.floatingBadgeRects,
@@ -3266,6 +3662,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       insideScrollWrapper: insideScrollWrapper || undefined,
       controlTag: item.controlTag,
       isPlaceholder,
+      isDisabled,
       isLeftAlignedContent,
       isVerticalStackControl,
       inTableCell,
@@ -4104,10 +4501,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   }
 
-  if (containerOverflows.length > 0) {
+  if (containerOverflows.length > 0 || separatorRects.length > 0) {
     pageMeta = {
       ...pageMeta,
-      containerOverflows,
+      ...(containerOverflows.length > 0 ? { containerOverflows } : {}),
+      ...(separatorRects.length > 0 ? { separatorRects } : {}),
     };
   }
 

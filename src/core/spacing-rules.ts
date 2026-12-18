@@ -58,6 +58,8 @@ export interface SpacingRuleOptions {
   readonly safeAreaInsets?: SafeAreaInsets;
   /** Measured or adapter-supplied snapshot safe-area insets (lower priority than explicit `safeAreaInsets`). */
   readonly snapshotSafeArea?: SnapshotSafeArea;
+  /** Visible visual separator/divider rects (`<hr>`, `[role="separator"]`, thin lines) used to split sibling gap groups. */
+  readonly separators?: readonly BoxRect[];
 }
 
 export interface SpacingAnalysisResult {
@@ -216,13 +218,15 @@ function isCrowdedCandidatePair(
   atomById: Map<string, VisualAtom>,
 ): boolean {
   if (a.subKind === 'segmented' || b.subKind === 'segmented') return false;
-  // Borderless, transparent navigation text buttons (e.g. GitHub/Vite navbar dropdown links)
-  // separate labels via internal padding; touching outer hit-boxes are visually spacious, not crowded.
+  // Borderless, transparent navigation or top-header buttons (e.g. navbar dropdown links / icon buttons)
+  // separate labels/icons via internal padding; touching outer hit-boxes are visually spacious, not crowded.
+  const inNavOrHeader = (atom: VisualAtom) =>
+    isInsideNavContainer(atom, atomById) || atom.inPageHeader === true;
   if (
     a.hasDistinctSurface === false &&
     b.hasDistinctSurface === false &&
-    isInsideNavContainer(a, atomById) &&
-    isInsideNavContainer(b, atomById)
+    inNavOrHeader(a) &&
+    inNavOrHeader(b)
   ) {
     return false;
   }
@@ -387,6 +391,39 @@ export function analyzeSpacingAndGeometry(
     siblingShards.set(shardKey, list);
   }
 
+  const separators = userOptions.separators ?? [];
+  const hasSeparatorBetween = (
+    prevRect: BoxRect,
+    nextRect: BoxRect,
+    orientation: 'horizontal' | 'vertical',
+  ): boolean => {
+    if (separators.length === 0) return false;
+    if (orientation === 'horizontal') {
+      const bandTop = Math.min(prevRect.top, nextRect.top);
+      const bandBot = Math.max(prevRect.bottom, nextRect.bottom);
+      const minH = Math.min(prevRect.height, nextRect.height);
+      for (let i = 0; i < separators.length; i++) {
+        const sep = separators[i];
+        if (sep.left >= prevRect.right - 2 && sep.right <= nextRect.left + 2) {
+          const vOv = Math.min(bandBot, sep.bottom) - Math.max(bandTop, sep.top);
+          if (vOv >= Math.min(6, Math.max(2, minH * 0.4))) return true;
+        }
+      }
+      return false;
+    }
+    const bandLeft = Math.min(prevRect.left, nextRect.left);
+    const bandRight = Math.max(prevRect.right, nextRect.right);
+    const minW = Math.min(prevRect.width, nextRect.width);
+    for (let i = 0; i < separators.length; i++) {
+      const sep = separators[i];
+      if (sep.top >= prevRect.bottom - 2 && sep.bottom <= nextRect.top + 2) {
+        const hOv = Math.min(bandRight, sep.right) - Math.max(bandLeft, sep.left);
+        if (hOv >= Math.min(12, Math.max(4, minW * 0.4))) return true;
+      }
+    }
+    return false;
+  };
+
   const analyzeGapRuns = (
     items: VisualAtom[],
     orientation: 'horizontal' | 'vertical',
@@ -461,7 +498,8 @@ export function analyzeSpacingAndGeometry(
       // W3.3: Split horizontal sibling-gap runs across distinct <td> table cells
       const isTableCellBoundary =
         orientation === 'horizontal' && prev.tableCellId !== cur.tableCellId;
-      if (isControlFamilyChange || isTableCellBoundary || crossedNavBoundary) {
+      const hasVisualSeparator = hasSeparatorBetween(prev.rect, cur.rect, orientation);
+      if (isControlFamilyChange || isTableCellBoundary || crossedNavBoundary || hasVisualSeparator) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
         crossedNavBoundary = false;
@@ -1214,6 +1252,17 @@ export function analyzeSpacingAndGeometry(
       }
       if (atom.ancestorAtomIds.length > 0) continue;
       if (isInsideNavContainer(atom, atomById)) continue;
+      if (atom.inPageHeader === true && atom.kind === 'control') continue;
+      // Top-bar corner menu/drawer icon slot (e.g. 48x48 flush corner button in a non-semantic <div> top bar)
+      if (
+        atom.kind === 'control' &&
+        atom.rect.top <= 16 &&
+        atom.rect.bottom <= 72 &&
+        atom.rect.width <= 64 &&
+        atom.rect.height <= 64
+      ) {
+        continue;
+      }
       if (atom.kind !== 'card' && atom.kind !== 'table' && atom.kind !== 'control') continue;
       // Skip full-bleed headers/banners (>= 95% width) and narrow full-height sidebars/drawers (>= 65% height & <= 35% width)
       if (atom.rect.width >= viewport.width * 0.95) continue;
@@ -1339,6 +1388,7 @@ export function analyzeSpacingAndGeometry(
         const peer = entry.atom;
 
         if (areAncestorRelated(cur, peer, ancestorSets)) continue;
+        if (cur.isFloatingTool || peer.isFloatingTool) continue;
         if (cur.subKind === 'segmented' || peer.subKind === 'segmented') continue;
         // W2.2: Exempt sticky vs non-sticky cells scrolling underneath pinned columns in the same table/row
         if (
@@ -1538,6 +1588,8 @@ export function analyzeSpacingAndGeometry(
         const oy = verticalOverlap(cur, peer);
 
         // 1. Block-level overlap check (with narrow-phase OBB+SAT and implicit strict containment guard)
+        // Floating tools (FABs) sit above normal-flow blocks by design and do not collide with cards/tables.
+        if (cur.isFloatingTool || peer.isFloatingTool) continue;
         if (ox >= 4 && oy >= 4 && ox * oy >= 32) {
           const contained =
             isStrictlyContained(cur.rect, peer.rect) || isStrictlyContained(peer.rect, cur.rect);

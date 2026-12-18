@@ -184,6 +184,16 @@ function waitAnimationFramesInBrowser(args: { readonly frames: number }): Promis
   });
 }
 
+// Compatibility shim for tsx / esbuild `keepNames: true` injecting `__name(fn, "name")`
+// inside functions serialized into Chromium via `page.evaluate(...)`.
+// Passed as a raw string so bundlers/transpilers never rewrite the shim itself.
+const BROWSER_EVAL_SHIM =
+  'if (typeof globalThis.__name !== "function") { globalThis.__name = function(target, value) { try { Object.defineProperty(target, "name", { value: value, configurable: true }); } catch {} return target; }; }';
+
+async function ensureBrowserEvalShim(page: Page): Promise<void> {
+  await page.evaluate(BROWSER_EVAL_SHIM);
+}
+
 async function captureOverlayScreenshot(
   page: Page,
   analysis: RailGridAnalysis,
@@ -191,6 +201,7 @@ async function captureOverlayScreenshot(
   showGlobalRails: boolean,
   layer?: LayerMeta,
 ): Promise<void> {
+  await ensureBrowserEvalShim(page);
   const dto = buildOverlayDto(analysis, undefined, 'px', layer);
   try {
     await page.evaluate(renderRailCanvasOverlayInBrowser, {
@@ -985,6 +996,7 @@ export async function analyzeOpenPage(
     );
   }
 
+  await ensureBrowserEvalShim(page);
   const extracted = await page.evaluate(extractVisualAtomsInBrowser, options.extractOptions ?? {});
   const checkPillOptical = options.checkPillOptical ?? true;
   const isolateWatermarks = options.isolateWatermarks ?? true;
@@ -1672,8 +1684,16 @@ function discoverSafeLayerTriggersInBrowser(args: {
     if (DANGEROUS_RE.test(combined)) continue;
 
     const displaySelector = buildDisplaySelector(el);
+    const normalizedVisitSelector = displaySelector
+      .replace(/:r[0-9a-z]+:/gi, ':r<id>:')
+      .replace(/(^|[-_:#])([a-z0-9]{7,12})(?=$|[-_:.#[\]])/gi, (full, sep, token) =>
+        (/[a-z]/i.test(token) && /\d/.test(token)) ||
+        (token.length >= 8 && /^[a-z]+$/.test(token) && /[bcdfghjklmnpqrstvwxz]{4,}/.test(token))
+          ? `${sep}<dyn-id>`
+          : full,
+      );
     const label = (ariaLabel || text || el.getAttribute('placeholder') || el.tagName.toLowerCase()).slice(0, 40);
-    const visitKey = `${displaySelector}::${label}`;
+    const visitKey = `${normalizedVisitSelector}::${label}`;
     if (visitedSet.has(visitKey)) continue;
 
     const uid = `${args.uidPrefix}-${out.length}`;
@@ -2696,9 +2716,30 @@ function readLayerStateInBrowser(args: {
     if (value && value.length > 1024) throw new Error('Layer state identity too long');
     return value;
   };
+  const normalizeDynamicId = (value: string | null): string | null => {
+    if (!value) return value;
+    // Normalize per-mount ephemeral framework IDs (e.g. React `:r0:`, Radix `radix-:r1a:`,
+    // Mantine `mantine-xcr5ndlru-tab-docs`) while preserving static semantic IDs (`Orders`, `panel`, `summary`).
+    return value
+      .replace(/:r[0-9a-z]+:/gi, ':r<id>:')
+      .replace(/(^|[-_:])([a-z0-9]{7,12})(?=$|[-_:])/gi, (full, sep, token) => {
+        if (
+          (/[a-z]/i.test(token) && /\d/.test(token)) ||
+          (token.length >= 8 && /^[a-z]+$/.test(token) && /[bcdfghjklmnpqrstvwxz]{4,}/.test(token))
+        ) {
+          return `${sep}<dyn-id>`;
+        }
+        return full;
+      });
+  };
   const describe = (el: Element) => [
-    el.tagName, el.id, el.getAttribute('role'), el.getAttribute('aria-label'),
-    el.getAttribute('aria-labelledby'), el.getAttribute('aria-controls'), el.getAttribute('data-testid'),
+    el.tagName,
+    normalizeDynamicId(el.id || null),
+    el.getAttribute('role'),
+    el.getAttribute('aria-label'),
+    normalizeDynamicId(el.getAttribute('aria-labelledby')),
+    normalizeDynamicId(el.getAttribute('aria-controls')),
+    el.getAttribute('data-testid'),
   ].map(bounded);
   const candidates = document.querySelectorAll(
     '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], ' +
@@ -2949,6 +2990,8 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       serviceWorkers: 'block',
     });
 
+    await context.addInitScript(BROWSER_EVAL_SHIM);
+
     if (options.localStorageInit && Object.keys(options.localStorageInit).length > 0) {
       await context.addInitScript((entries: Record<string, string>) => {
         for (const [k, v] of Object.entries(entries)) {
@@ -2976,6 +3019,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
           if (waitMs > 0) {
             await page.waitForTimeout(waitMs);
           }
+          await ensureBrowserEvalShim(page);
           await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
         };
 
@@ -2988,7 +3032,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
 
           // Discover any initially visible overlays before base optical analysis so a modal backdrop
           // scrim covering the viewport doesn't contaminate base-layer pixel contrast/surface readings.
-          const initialOverlays: DiscoveredInitialOverlay[] = multiLayerEnabled
+          let initialOverlays: DiscoveredInitialOverlay[] = multiLayerEnabled
             ? await page.evaluate(discoverInitialVisibleOverlaysInBrowser, {
                 maxOverlays: maxLayersPerPage,
               })
@@ -3004,12 +3048,41 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
 
           // In multi-layer mode, strictly exclude initially visible overlays from the base layer
           // so underlying main page elements are preserved and overlays are analyzed in isolated layers.
-          const extracted = await page.evaluate(extractVisualAtomsInBrowser, {
+          const baseExtractOptions: DomExtractOptions = {
             ...options.extractOptions,
             excludeOverlays: multiLayerEnabled
               ? true
               : options.extractOptions?.excludeOverlays,
-          });
+          };
+          let extracted = await page.evaluate(extractVisualAtomsInBrowser, baseExtractOptions);
+
+          // SPA cold-start hydration guard: when the initial pass yields 0 atoms on a scripted
+          // page (e.g. CSR Vue/React app still mounting after networkidle), retry with bounded
+          // stepped backoff (<= ~2.2s total) so an unhydrated shell isn't falsely scored 100/100.
+          if (extracted.atoms.length === 0) {
+            const hasScripts = await page
+              .evaluate('document.scripts.length > 0')
+              .catch(() => false);
+            if (hasScripts) {
+              for (const delayMs of [400, 700, 1100]) {
+                await page.waitForTimeout(delayMs);
+                await ensureBrowserEvalShim(page);
+                await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                extracted = await page.evaluate(extractVisualAtomsInBrowser, baseExtractOptions);
+                if (extracted.atoms.length > 0) {
+                  if (multiLayerEnabled && initialOverlays.length === 0) {
+                    initialOverlays = await page.evaluate(discoverInitialVisibleOverlaysInBrowser, {
+                      maxOverlays: maxLayersPerPage,
+                    });
+                    for (const overlay of initialOverlays) {
+                      knownLayerSurfaceSelectors.add(overlay.selector);
+                    }
+                  }
+                  break;
+                }
+              }
+            }
+          }
           const checkPillOptical = options.checkPillOptical ?? true;
           const { decodedScreenshot, scaleFactor, watermarksIsolated, opticalSkipReason } =
             await captureDecodedForOpticalIfNeeded(
