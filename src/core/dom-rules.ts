@@ -1,5 +1,5 @@
+import { makeBoxRect, round2, validateViewportDimensions } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import { validateViewportDimensions } from './rails.js';
 import type {
   BoxRect,
   CoordUnit,
@@ -21,29 +21,6 @@ export interface DomRuleAnalysisResult {
 
 const MAX_DOM_FINDINGS = 80;
 const RECOMMENDED_FOCUS_CLEARANCE = 3;
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function makeBoxRect(left: number, top: number, right: number, bottom: number): BoxRect {
-  const l = round2(left);
-  const t = round2(top);
-  const r = round2(Math.max(left, right));
-  const b = round2(Math.max(top, bottom));
-  const w = round2(r - l);
-  const h = round2(b - t);
-  return {
-    left: l,
-    top: t,
-    right: r,
-    bottom: b,
-    width: w,
-    height: h,
-    midX: round2(l + w / 2),
-    midY: round2(t + h / 2),
-  };
-}
 
 function makeSyntheticAtom(
   id: string,

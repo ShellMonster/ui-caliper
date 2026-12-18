@@ -33,7 +33,11 @@ import {
   retainCanonicalAtoms,
   validateViewportDimensions,
 } from './rails.js';
-import { analyzeSpacingAndGeometry, type SpacingRuleOptions } from './spacing-rules.js';
+import {
+  analyzeSpacingAndGeometry,
+  buildFrameAtomSpatialIndex,
+  type SpacingRuleOptions,
+} from './spacing-rules.js';
 import type {
   AnalysisCoverage,
   AnalyzerOptions,
@@ -143,14 +147,27 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     validateAtomBoundsEvidence(atom);
   }
 
-  const rawAnalysis = analyzeRailGrid(input.atoms, input.viewport, {
-    ...input.analyzerOptions,
-    lang,
-  });
-  const retainedAtoms = retainCanonicalAtoms(
+  const rawMaxAtoms = input.analyzerOptions?.maxAtoms ?? 1200;
+  const preRetainedAtoms =
+    typeof rawMaxAtoms === 'number' &&
+    Number.isFinite(rawMaxAtoms) &&
+    rawMaxAtoms >= 1 &&
+    rawMaxAtoms <= 5000
+      ? retainCanonicalAtoms(input.atoms, Math.floor(rawMaxAtoms))
+      : undefined;
+  const rawAnalysis = analyzeRailGrid(
     input.atoms,
-    input.analyzerOptions?.maxAtoms ?? 1200,
+    input.viewport,
+    {
+      ...input.analyzerOptions,
+      lang,
+    },
+    {
+      prevalidated: true,
+      ...(preRetainedAtoms ? { canonicalAtoms: preRetainedAtoms, rawAtomCount: input.atoms.length } : {}),
+    },
   );
+  const retainedAtoms = preRetainedAtoms ?? retainCanonicalAtoms(input.atoms, 1200);
   let totalAnalysisMs = rawAnalysis.perf.analysisTimeMs;
   const resolvedWatermarksIsolated =
     input.pageMeta?.watermarksIsolated ?? input.stats?.watermarksIsolated;
@@ -180,20 +197,35 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       input.analyzerOptions?.safeAreaInsets,
       input.spacingOptions?.safeAreaInsets,
     );
-    const spacingRes = analyzeSpacingAndGeometry(retainedAtoms, input.viewport, {
-      platform,
-      unit,
-      lang,
-      layerKind: input.layer?.kind,
-      hasDockedSidebar: input.pageMeta?.hasDockedSidebar,
-      separators: input.pageMeta?.separatorRects,
-      maxAtoms: input.analyzerOptions?.maxAtoms,
-      gridStepPx: input.analyzerOptions?.gridStepPx,
-      minTouchTargetPx: input.analyzerOptions?.minTouchTargetPx,
-      snapshotSafeArea: input.snapshotSafeArea,
-      ...input.spacingOptions,
-      ...(mergedSafeAreaInsets ? { safeAreaInsets: mergedSafeAreaInsets } : {}),
-    });
+    const effectiveSpacingMaxAtoms =
+      input.spacingOptions?.maxAtoms ?? input.analyzerOptions?.maxAtoms ?? 1200;
+    const reuseCanonicalForSpacing = retainedAtoms.length <= effectiveSpacingMaxAtoms;
+    const sharedAtomIndex =
+      reuseCanonicalForSpacing && retainedAtoms.length >= 2
+        ? buildFrameAtomSpatialIndex(retainedAtoms)
+        : undefined;
+    const spacingRes = analyzeSpacingAndGeometry(
+      retainedAtoms,
+      input.viewport,
+      {
+        platform,
+        unit,
+        lang,
+        layerKind: input.layer?.kind,
+        hasDockedSidebar: input.pageMeta?.hasDockedSidebar,
+        separators: input.pageMeta?.separatorRects,
+        maxAtoms: input.analyzerOptions?.maxAtoms,
+        gridStepPx: input.analyzerOptions?.gridStepPx,
+        minTouchTargetPx: input.analyzerOptions?.minTouchTargetPx,
+        snapshotSafeArea: input.snapshotSafeArea,
+        ...input.spacingOptions,
+        ...(mergedSafeAreaInsets ? { safeAreaInsets: mergedSafeAreaInsets } : {}),
+      },
+      {
+        prevalidated: true,
+        ...(reuseCanonicalForSpacing ? { canonicalAtoms: retainedAtoms, sharedAtomIndex } : {}),
+      },
+    );
     resolvedSafeArea = spacingRes.resolvedSafeArea;
     totalAnalysisMs = Math.round((totalAnalysisMs + spacingRes.analysisTimeMs) * 100) / 100;
     if (spacingRes.truncation) {

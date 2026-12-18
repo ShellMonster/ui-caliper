@@ -179,7 +179,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   const relLum = (r: number, g: number, b: number): number => {
     const ch = (v: number) => {
       const s = v / 255;
-      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
     };
     return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
   };
@@ -2738,6 +2738,20 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   // foreground surface (e.g. a `position: fixed; z-index: 0` reveal footer covered by an opaque `<main>`).
   // Preserves narrow sticky/fixed header occlusions, translucent scrims, sibling control overlaps,
   // and base elements underneath separately-scanned multi-layer overlays.
+  // Shared quantized ray-cast cache across backface culling, W2-F4 optical occlusion, and fixed-bar occlusion probes.
+  const hitElementsCache = new Map<string, Element[]>();
+  const getHitElementsAt = (x: number, y: number): Element[] => {
+    if (typeof document.elementsFromPoint !== 'function') return [];
+    const qx = Math.round(x);
+    const qy = Math.round(y);
+    const key = `${qx},${qy}`;
+    const cached = hitElementsCache.get(key);
+    if (cached) return cached;
+    const hits = document.elementsFromPoint(qx, qy);
+    hitElementsCache.set(key, hits);
+    return hits;
+  };
+
   if (typeof document.elementsFromPoint === 'function' && candidateElements.length > 0 && vw > 0 && vh > 0) {
     const isPointBackfaceOccluded = (
       candEl: HTMLElement,
@@ -2749,7 +2763,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       px: number,
       py: number,
     ): boolean => {
-      const hits = document.elementsFromPoint(px, py);
+      const hits = getHitElementsAt(px, py);
       if (hits.length === 0) return false;
       for (let hi = 0; hi < hits.length; hi++) {
         const h = hits[hi];
@@ -2898,19 +2912,50 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     vw > 0 &&
     vh > 0
   ) {
-    const isCandidateOpticalProbe = (c: (typeof candidateElements)[number]): boolean =>
-      Boolean(
-        c.isPillCandidate ||
-          (c.kind === 'card' && c.hasDistinctSurface === true && c.rect.width >= 120 && c.rect.height >= 60) ||
-          (c.kind === 'control' &&
-            c.controlTag !== 'switch' &&
-            c.controlTag !== 'icon-button' &&
-            !c.isWrappedActionLink &&
-            (c.subKind === 'button' ||
-              c.subKind === 'pill' ||
-              c.subKind === 'field' ||
-              c.subKind === 'nav-link')),
+    const isCandidateOpticalProbe = (c: (typeof candidateElements)[number]): boolean => {
+      if (c.kind === 'card') {
+        return c.hasDistinctSurface === true && c.rect.width >= 120 && c.rect.height >= 60;
+      }
+      if (
+        c.isWrappedActionLink ||
+        c.controlTag === 'switch' ||
+        c.controlTag === 'icon-button'
+      ) {
+        return false;
+      }
+      if (c.isPillCandidate) {
+        return (
+          c.rect.height >= 14 &&
+          c.rect.height <= 72 &&
+          c.rect.width >= 20 &&
+          c.rect.width <= 420
+        );
+      }
+      if (c.kind !== 'control') return false;
+      if (c.subKind === 'field') {
+        return (
+          c.rect.height >= 18 &&
+          c.rect.height <= 72 &&
+          c.rect.width >= 40 &&
+          c.rect.width <= 960
+        );
+      }
+      if (c.subKind === 'nav-link') {
+        return (
+          c.rect.height >= 12 &&
+          c.rect.height <= 90 &&
+          c.rect.width >= 16 &&
+          c.rect.width <= 260
+        );
+      }
+      if (c.subKind !== 'button' && c.subKind !== 'pill') return false;
+      return (
+        c.rect.height >= 16 &&
+        c.rect.height <= 64 &&
+        c.rect.width >= 28 &&
+        c.rect.width <= 360
       );
+    };
     const opticalCandidates = candidateElements.filter(isCandidateOpticalProbe);
     const seenOccKeys = new Set<string>();
     const probeLimit = Math.min(opticalCandidates.length, 120);
@@ -2920,7 +2965,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       px: number,
       py: number,
     ): { el: HTMLElement; rect: DOMRect } | null => {
-      const hits = document.elementsFromPoint(px, py);
+      const hits = getHitElementsAt(px, py);
       if (hits.length === 0) return null;
       for (let hi = 0; hi < hits.length; hi++) {
         const h = hits[hi];
@@ -3045,6 +3090,27 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   }
 
   const atoms: VisualAtom[] = candidateElements.map((item, idx) => {
+    let cachedHasVisibleKbd: boolean | undefined;
+    const getHasVisibleKbd = (): boolean => {
+      if (cachedHasVisibleKbd !== undefined) return cachedHasVisibleKbd;
+      const kbd = item.el.querySelector<HTMLElement>('kbd');
+      if (!kbd || kbd.hidden) {
+        cachedHasVisibleKbd = false;
+        return false;
+      }
+      const ks = getStyle(kbd);
+      if (
+        ks.display === 'none' ||
+        ks.visibility === 'hidden' ||
+        Number.parseFloat(ks.opacity) < 0.05
+      ) {
+        cachedHasVisibleKbd = false;
+        return false;
+      }
+      const kr = getRect(kbd);
+      cachedHasVisibleKbd = kr.width >= 6 && kr.height >= 8;
+      return cachedHasVisibleKbd;
+    };
     const ancestorAtomIds: string[] = [];
     let insideScrollWrapper = false;
     let sawScrollBetween = false;
@@ -3234,17 +3300,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       // Split/shortcut trigger controls (e.g. search bar buttons with `<kbd>⌘K</kbd>`, `/` keycap,
       // or a flex child pushed right via `margin-left: auto`) intentionally separate left text and
       // right shortcut badge rather than centering a single label.
-      const hasVisibleKbd = (() => {
-        const kbd = item.el.querySelector<HTMLElement>('kbd');
-        if (!kbd || kbd.hidden || kbd.getAttribute('aria-hidden') === 'true') return false;
-        const ks = getStyle(kbd);
-        if (ks.display === 'none' || ks.visibility === 'hidden' || Number.parseFloat(ks.opacity) < 0.05) {
-          return false;
-        }
-        const kr = getRect(kbd);
-        return kr.width >= 6 && kr.height >= 8;
-      })();
-      if (!isLeftAlignedContent && !isVerticalStackControl && hasVisibleKbd) {
+      if (!isLeftAlignedContent && !isVerticalStackControl && getHasVisibleKbd()) {
         isLeftAlignedContent = true;
       }
       if (!isLeftAlignedContent && !isVerticalStackControl) {
@@ -3312,16 +3368,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       const isFlex = disp === 'flex' || disp === 'inline-flex';
       if (isFlex && st.justifyContent === 'space-between') {
         isLeftAlignedContent = true;
-      } else if (
-        Boolean(item.el.querySelector('kbd')) &&
-        (() => {
-          const kbd = item.el.querySelector<HTMLElement>('kbd');
-          if (!kbd || kbd.hidden) return false;
-          const ks = getStyle(kbd);
-          const kr = getRect(kbd);
-          return ks.display !== 'none' && ks.visibility !== 'hidden' && kr.width >= 6 && kr.height >= 8;
-        })()
-      ) {
+      } else if (getHasVisibleKbd()) {
         isLeftAlignedContent = true;
       } else if (
         (inNavContainer || inAsideContainer) &&
@@ -3516,20 +3563,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         hp === 'tree' ||
         hp === 'grid' ||
         item.el.getAttribute('role') === 'combobox';
-      const hasVisibleKbdTrigger = (() => {
-        const kbd = item.el.querySelector<HTMLElement>('kbd');
-        if (!kbd || kbd.hidden) return false;
-        const ks = getStyle(kbd);
-        const kr = getRect(kbd);
-        return ks.display !== 'none' && ks.visibility !== 'hidden' && kr.width >= 6 && kr.height >= 8;
-      })();
       const searchHintText = `${rawText} ${item.el.getAttribute('aria-label') ?? ''}`.trim();
       const isSearchBarTrigger =
         item.hasDistinctSurface === true &&
         item.rect.width >= 100 &&
         item.rect.height >= 24 &&
         item.rect.height <= 48 &&
-        (hasVisibleKbdTrigger ||
+        (getHasVisibleKbd() ||
           /^(search|quick search|open search|find|type\s+\/|搜索|查找)/i.test(searchHintText));
       if (
         hasPopupSelectSemantics &&
@@ -4674,7 +4714,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           const interB = Math.min(r.bottom, bar.rect.bottom);
           const hitX = Math.max(1, Math.min(vw - 1, (interL + interR) / 2));
           const hitY = Math.max(1, Math.min(vh - 1, (interT + interB) / 2));
-          const hits = document.elementsFromPoint(hitX, hitY);
+          const hits = getHitElementsAt(hitX, hitY);
           if (hits.length > 0) {
             const topHit = hits[0];
             if (
@@ -5219,9 +5259,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   // Probe D (W2-F0 B2): Top-bar navigation links partially clipped past their enclosing header/nav
   // container right edge (`overflow-x: hidden|clip`, or tiny accidental `overflow-x: auto` overflow
   // <= 24px that silently slices the last nav item like "Login" -> "Logi" without a carousel).
-  for (const item of candidateElements) {
+  // Viewport-edge clipping of non-scrollable nav links is reported once by spacing-rules.ts Rule 3c.
+  for (let i = 0; i < candidateElements.length; i++) {
     if (containerOverflows.length >= MAX_CONTAINER_OVERFLOWS) break;
+    const item = candidateElements[i];
     if (item.subKind !== 'nav-link') continue;
+    const isScrollableNav = atoms[i]?.insideScrollWrapper === true;
     let anc = item.el.parentElement;
     let depth = 0;
     while (anc && anc !== document.documentElement && depth < 6) {
@@ -5237,6 +5280,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         const scale = ar.width / (anc.offsetWidth || 1);
         const clipRight = ar.left + anc.clientLeft * scale + anc.clientWidth * scale;
         if (item.rect.left < clipRight - 4 && item.rect.right > clipRight + 2) {
+          // Avoid duplicate reporting with spacing-rules.ts Rule 3c when clipping occurs at viewport right edge.
+          if (!isTinyAccidentalAutoOverflow && !isScrollableNav && clipRight >= vw - 1) {
+            break;
+          }
           recordOverflow({
             kind: 'silent-clip',
             containerSelector: buildSelector(anc),

@@ -1,5 +1,10 @@
-import { validateBoxRect } from './layer-rules.js';
-import { validateViewportDimensions } from './rails.js';
+import {
+  intersectBoxRects,
+  makeBoxRect,
+  round2,
+  validateBoxRect,
+  validateViewportDimensions,
+} from './geometry.js';
 import { buildSpatialIndex, type SpatialIndex } from './spatial-index.js';
 import type {
   AnalysisCoverage,
@@ -46,31 +51,8 @@ const VALID_SNAPSHOT_SAFE_AREA_SOURCES: ReadonlySet<
   Exclude<SafeAreaEvidenceSource, 'explicit-config'>
 > = new Set(['window-insets', 'accessibility-tree', 'heuristic-default']);
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
 function round4(n: number): number {
   return Math.round(n * 10000) / 10000;
-}
-
-function makeBoxRect(left: number, top: number, right: number, bottom: number): BoxRect {
-  const l = round2(left);
-  const t = round2(top);
-  const r = round2(Math.max(left, right));
-  const b = round2(Math.max(top, bottom));
-  const w = round2(r - l);
-  const h = round2(b - t);
-  return {
-    left: l,
-    top: t,
-    right: r,
-    bottom: b,
-    width: w,
-    height: h,
-    midX: round2(l + w / 2),
-    midY: round2(t + h / 2),
-  };
 }
 
 export function defaultUnitForPlatform(platform: PlatformKind): CoordUnit {
@@ -270,15 +252,6 @@ export interface ResolvedAtomBound {
   readonly rect: BoxRect;
   readonly source?: GeometryEvidenceSource;
   readonly isExplicit: boolean;
-}
-
-function intersectBoxRects(a: BoxRect, b: BoxRect): BoxRect | null {
-  const left = Math.max(a.left, b.left);
-  const top = Math.max(a.top, b.top);
-  const right = Math.min(a.right, b.right);
-  const bottom = Math.min(a.bottom, b.bottom);
-  if (right <= left || bottom <= top) return null;
-  return makeBoxRect(left, top, right, bottom);
 }
 
 /**

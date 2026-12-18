@@ -1,6 +1,7 @@
-import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { round2 } from '../../core/geometry.js';
 import { decodePng, MAX_PNG_INPUT_BYTES, type PixelImage } from '../../core/png-codec.js';
+import { readBoundedFileBuffer } from '../native-xml-scanner.js';
 import type {
   AtomKind,
   BoxRect,
@@ -39,10 +40,6 @@ import {
 const CLIP_OVERFLOW_TOLERANCE_PT = 0.5;
 const PHYSICAL_PIXEL_ROUNDING_TOLERANCE_PX = 2;
 const LOGICAL_SIZE_TOLERANCE_PT = 0.5;
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
 
 function validateIntOption(
   name: string,
@@ -943,17 +940,22 @@ export async function loadMacOSOfflineSnapshot(
   options: MacOSOfflineLoadOptions,
 ): Promise<MacOSCaptureSnapshot> {
   const jsonPath = resolve(options.captureJsonPath);
-  const jsonStat = await stat(jsonPath);
   const maxBytes = options.parseOptions?.maxBytes ?? MAX_MACOS_CAPTURE_BYTES;
-  if (jsonStat.size > maxBytes) {
-    throw new MacOSCaptureAdapterError(
-      'payload_too_large',
-      `macOS capture JSON file size ${jsonStat.size} bytes exceeds limit ${maxBytes} bytes`,
-    );
+  let rawJson: string;
+  try {
+    rawJson = (
+      await readBoundedFileBuffer(jsonPath, maxBytes, 'macOS capture JSON file', {
+        allowEmpty: true,
+      })
+    ).toString('utf8');
+  } catch (err) {
+    if (err instanceof RangeError) {
+      throw new MacOSCaptureAdapterError('payload_too_large', err.message);
+    }
+    throw err;
   }
   const redactInputValues =
     options.redactInputValues ?? options.parseOptions?.redactInputValues ?? true;
-  const rawJson = await readFile(jsonPath, 'utf8');
   const response = parseMacOSCaptureResponse(rawJson, {
     ...options.parseOptions,
     redactInputValues,
@@ -962,14 +964,18 @@ export async function loadMacOSOfflineSnapshot(
   let screenshotPng: Buffer | undefined;
   if (options.screenshotPath !== undefined) {
     const pngPath = resolve(options.screenshotPath);
-    const pngStat = await stat(pngPath);
-    if (pngStat.size === 0 || pngStat.size > MAX_PNG_INPUT_BYTES) {
-      throw new MacOSCaptureAdapterError(
-        'invalid_screenshot_png',
-        `Explicit screenshot PNG file size ${pngStat.size} bytes is outside (0, ${MAX_PNG_INPUT_BYTES}]`,
+    try {
+      screenshotPng = await readBoundedFileBuffer(
+        pngPath,
+        MAX_PNG_INPUT_BYTES,
+        'Explicit screenshot PNG file',
       );
+    } catch (err) {
+      if (err instanceof RangeError) {
+        throw new MacOSCaptureAdapterError('invalid_screenshot_png', err.message);
+      }
+      throw err;
     }
-    screenshotPng = await readFile(pngPath);
   }
 
   return buildMacOSSnapshot(response, {

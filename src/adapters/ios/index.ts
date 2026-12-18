@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { round2 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { decodePng, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
 import type {
@@ -32,11 +33,20 @@ import {
   type NativeCaptureMeasurements,
 } from '../native-bounds-evidence.js';
 
+import {
+  DEFAULT_MAX_NATIVE_TREE_BYTES,
+  DEFAULT_MAX_NATIVE_TREE_DEPTH,
+  DEFAULT_MAX_NATIVE_TREE_NODES,
+  readBoundedFileBuffer,
+  scanBoundedXmlTree,
+  type BoundedXmlNode,
+} from '../native-xml-scanner.js';
+
 const execFileAsync = promisify(execFile);
 
-export const MAX_IOS_TREE_BYTES = 20 * 1024 * 1024;
-const MAX_TREE_DEPTH = 128;
-const MAX_TREE_NODES = 50_000;
+export const MAX_IOS_TREE_BYTES = DEFAULT_MAX_NATIVE_TREE_BYTES;
+const MAX_TREE_DEPTH = DEFAULT_MAX_NATIVE_TREE_DEPTH;
+const MAX_TREE_NODES = DEFAULT_MAX_NATIVE_TREE_NODES;
 
 export interface IosParseOptions {
   /** Logical screen width in pt (inferred from root/Application node if omitted). */
@@ -106,10 +116,6 @@ interface NormalizedIosNode {
   readonly children: NormalizedIosNode[];
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
 function validateOptionalPositive(
   name: string,
   val: number | undefined,
@@ -140,27 +146,6 @@ function toBoxRect(f: { x: number; y: number; width: number; height: number }): 
   };
 }
 
-function decodeXmlEntities(raw: string): string {
-  return raw
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)));
-}
-
-function parseXmlAttrs(raw: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  const re = /([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(raw)) !== null) {
-    attrs[m[1]] = decodeXmlEntities(m[2] ?? m[3] ?? '');
-  }
-  return attrs;
-}
-
 function parseXmlBooleanAttr(value: string | undefined, defaultValue: boolean): boolean {
   if (value === undefined) return defaultValue;
   const normalized = value.trim().toLowerCase();
@@ -169,138 +154,50 @@ function parseXmlBooleanAttr(value: string | undefined, defaultValue: boolean): 
   return defaultValue;
 }
 
+const IOS_XML_WRAPPERS = new Set(['AppiumAUT']);
+
+function mapXmlNodeToIos(xmlNode: BoundedXmlNode): NormalizedIosNode {
+  const attrs = xmlNode.attrs;
+  const x = Number(attrs.x);
+  const y = Number(attrs.y);
+  const w = Number(attrs.width);
+  const h = Number(attrs.height);
+  const frame =
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    Number.isFinite(w) &&
+    Number.isFinite(h) &&
+    w > 0 &&
+    h > 0
+      ? { x, y, width: w, height: h }
+      : null;
+
+  return {
+    type: attrs.type ?? xmlNode.tag,
+    name: (attrs.name ?? attrs.identifier ?? '').trim(),
+    label: (attrs.label ?? '').trim(),
+    value: (attrs.value ?? '').trim(),
+    visible:
+      parseXmlBooleanAttr(attrs.visible, true) && parseXmlBooleanAttr(attrs.isVisible, true),
+    enabled:
+      parseXmlBooleanAttr(attrs.enabled, true) && parseXmlBooleanAttr(attrs.isEnabled, true),
+    frame,
+    children: xmlNode.children.map(mapXmlNodeToIos),
+  };
+}
+
 /**
  * Bounded XML scanner for WDA / XCUITest XML source.
- * Supports single & double-quoted attributes, validates closing tags, and enforces depth/node caps.
+ * Delegates to the shared bounded XML scanner (`scanBoundedXmlTree`).
  */
 function parseWdaXml(xml: string): NormalizedIosNode[] {
-  if (Buffer.byteLength(xml, 'utf8') > MAX_IOS_TREE_BYTES) {
-    throw new RangeError(`iOS XML tree exceeds size limit ${MAX_IOS_TREE_BYTES} bytes`);
-  }
-
-  const roots: NormalizedIosNode[] = [];
-  const stack: Array<{ tag: string; node: NormalizedIosNode | null }> = [];
-  let parsedNodes = 0;
-  let truncatedByLimit = false;
-
-  let i = 0;
-  const len = xml.length;
-  while (i < len) {
-    const lt = xml.indexOf('<', i);
-    if (lt < 0) break;
-
-    if (xml.startsWith('<!--', lt)) {
-      const end = xml.indexOf('-->', lt + 4);
-      if (end < 0) throw new Error('Malformed iOS XML: unterminated comment');
-      i = end + 3;
-      continue;
-    }
-    if (xml.startsWith('<?', lt)) {
-      const end = xml.indexOf('?>', lt + 2);
-      if (end < 0) throw new Error('Malformed iOS XML: unterminated processing instruction');
-      i = end + 2;
-      continue;
-    }
-    if (xml.startsWith('<!', lt)) {
-      const end = xml.indexOf('>', lt + 2);
-      if (end < 0) throw new Error('Malformed iOS XML: unterminated declaration');
-      i = end + 1;
-      continue;
-    }
-
-    let quote: '"' | "'" | null = null;
-    let gt = -1;
-    for (let j = lt + 1; j < len; j++) {
-      const ch = xml[j];
-      if (quote) {
-        if (ch === quote) quote = null;
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === '>') {
-        gt = j;
-        break;
-      }
-    }
-    if (gt < 0) throw new Error('Malformed iOS XML: unterminated tag');
-
-    const rawTag = xml.slice(lt + 1, gt).trim();
-    i = gt + 1;
-    if (!rawTag) continue;
-
-    if (rawTag.startsWith('/')) {
-      const closeName = rawTag.slice(1).trim();
-      if (closeName === 'AppiumAUT') continue;
-      if (stack.length === 0) {
-        throw new Error(`Malformed iOS XML: unexpected closing tag </${closeName}>`);
-      }
-      const top = stack[stack.length - 1];
-      if (top.tag !== closeName) {
-        throw new Error(
-          `Malformed iOS XML: mismatched closing tag </${closeName}>, expected </${top.tag}>`,
-        );
-      }
-      stack.pop();
-      continue;
-    }
-
-    const isSelfClosing = rawTag.endsWith('/');
-    const body = isSelfClosing ? rawTag.slice(0, -1).trim() : rawTag;
-    const spaceIdx = body.search(/\s/);
-    const tag = spaceIdx >= 0 ? body.slice(0, spaceIdx) : body;
-    const attrPart = spaceIdx >= 0 ? body.slice(spaceIdx + 1) : '';
-
-    if (tag === 'AppiumAUT') continue;
-    if (parsedNodes >= MAX_TREE_NODES) {
-      truncatedByLimit = true;
-      break;
-    }
-
-    if (stack.length >= MAX_TREE_DEPTH) {
-      if (!isSelfClosing) stack.push({ tag, node: null });
-      continue;
-    }
-
-    parsedNodes++;
-    const attrs = parseXmlAttrs(attrPart);
-    const x = Number(attrs.x);
-    const y = Number(attrs.y);
-    const w = Number(attrs.width);
-    const h = Number(attrs.height);
-    const frame =
-      Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0
-        ? { x, y, width: w, height: h }
-        : null;
-
-    const node: NormalizedIosNode = {
-      type: attrs.type ?? tag,
-      name: (attrs.name ?? attrs.identifier ?? '').trim(),
-      label: (attrs.label ?? '').trim(),
-      value: (attrs.value ?? '').trim(),
-      visible:
-        parseXmlBooleanAttr(attrs.visible, true) && parseXmlBooleanAttr(attrs.isVisible, true),
-      enabled:
-        parseXmlBooleanAttr(attrs.enabled, true) && parseXmlBooleanAttr(attrs.isEnabled, true),
-      frame,
-      children: [],
-    };
-
-    const parentEntry = stack.length > 0 ? stack[stack.length - 1] : null;
-    if (parentEntry?.node) {
-      parentEntry.node.children.push(node);
-    } else if (!parentEntry) {
-      roots.push(node);
-    }
-    if (!isSelfClosing) {
-      stack.push({ tag, node });
-    }
-  }
-
-  if (!truncatedByLimit && stack.length > 0) {
-    const unclosed = stack[stack.length - 1];
-    throw new Error(`Malformed iOS XML: unclosed tag <${unclosed.tag}>`);
-  }
-
-  return roots;
+  return scanBoundedXmlTree(xml, {
+    label: 'iOS',
+    maxBytes: MAX_IOS_TREE_BYTES,
+    maxNodes: MAX_TREE_NODES,
+    maxDepth: MAX_TREE_DEPTH,
+    wrapperTags: IOS_XML_WRAPPERS,
+  }).map(mapXmlNodeToIos);
 }
 
 function extractFrameFromJson(
@@ -1220,79 +1117,11 @@ export async function loadIosDumpSnapshot(options: {
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot> {
-  const validatedTopScale = validateOptionalPositive(
-    'loadIosDumpSnapshot.scaleFactor',
-    options.scaleFactor,
-    0.5,
-    10,
-  );
-  const validatedParseScale = validateOptionalPositive(
-    'IosParseOptions.scaleFactor',
-    options.parseOptions?.scaleFactor,
-    0.5,
-    10,
-  );
-  const explicitScale = validatedTopScale ?? validatedParseScale;
-
-  const treeStat = await stat(options.treePath);
-  if (treeStat.size > MAX_IOS_TREE_BYTES) {
-    throw new RangeError(
-      `iOS tree file "${options.treePath}" (${treeStat.size} bytes) exceeds limit ${MAX_IOS_TREE_BYTES}`,
-    );
-  }
-  const rawTree = await readFile(options.treePath, 'utf8');
-
-  let rawScreenshotPng: Buffer | undefined;
-  if (options.screenshotPath) {
-    const shotStat = await stat(options.screenshotPath);
-    if (shotStat.size > MAX_PNG_INPUT_BYTES) {
-      throw new RangeError(
-        `iOS screenshot file "${options.screenshotPath}" (${shotStat.size} bytes) exceeds limit ${MAX_PNG_INPUT_BYTES}`,
-      );
-    }
-    rawScreenshotPng = await readFile(options.screenshotPath);
-  }
-
-  const nativeMeasurements =
-    options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
-  const parsed = parseIosAccessibilityTree(rawTree, {
-    ...options.parseOptions,
-    nativeMeasurements: undefined,
+  const [snapshot] = await loadIosDumpSnapshots({
+    ...options,
+    splitDetectedLayers: false,
   });
-
-  let scaleFactor = explicitScale ?? 3;
-  if (rawScreenshotPng && !explicitScale) {
-    const img = decodePng(rawScreenshotPng);
-    if (parsed.viewport.width > 0 && img.width > 0) {
-      scaleFactor = round2(img.width / parsed.viewport.width);
-    }
-  }
-  const applied = applyIosNativeMeasurements(
-    parsed.atoms,
-    parsed.safeArea,
-    nativeMeasurements,
-    scaleFactor,
-  );
-
-  const target = options.targetLabel ?? `ios://dump/${options.treePath.split('/').pop() ?? 'tree.json'}`;
-  return {
-    platform: 'ios',
-    unit: 'pt',
-    scaleFactor,
-    target,
-    title: `iOS (${parsed.viewport.width}×${parsed.viewport.height}pt @${scaleFactor}x)`,
-    viewport: {
-      id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: applied.atoms,
-    ...(applied.safeArea ? { safeArea: applied.safeArea } : {}),
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: { driver: 'ios-dump' },
-  };
+  return snapshot;
 }
 
 /**
@@ -1309,11 +1138,10 @@ export async function loadIosDumpSnapshots(options: {
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot[]> {
-  if (options.splitDetectedLayers === false) {
-    return [await loadIosDumpSnapshot(options)];
-  }
   const validatedTopScale = validateOptionalPositive(
-    'loadIosDumpSnapshots.scaleFactor',
+    options.splitDetectedLayers === false
+      ? 'loadIosDumpSnapshot.scaleFactor'
+      : 'loadIosDumpSnapshots.scaleFactor',
     options.scaleFactor,
     0.5,
     10,
@@ -1325,27 +1153,68 @@ export async function loadIosDumpSnapshots(options: {
     10,
   );
   const explicitScale = validatedTopScale ?? validatedParseScale;
-  const treeStat = await stat(options.treePath);
-  if (treeStat.size > MAX_IOS_TREE_BYTES) {
-    throw new RangeError(
-      `iOS tree file "${options.treePath}" (${treeStat.size} bytes) exceeds limit ${MAX_IOS_TREE_BYTES}`,
-    );
-  }
-  const rawTree = await readFile(options.treePath, 'utf8');
+
+  const rawTree = (
+    await readBoundedFileBuffer(options.treePath, MAX_IOS_TREE_BYTES, 'iOS tree file')
+  ).toString('utf8');
 
   let rawScreenshotPng: Buffer | undefined;
   if (options.screenshotPath) {
-    const shotStat = await stat(options.screenshotPath);
-    if (shotStat.size > MAX_PNG_INPUT_BYTES) {
-      throw new RangeError(
-        `iOS screenshot file "${options.screenshotPath}" (${shotStat.size} bytes) exceeds limit ${MAX_PNG_INPUT_BYTES}`,
-      );
-    }
-    rawScreenshotPng = await readFile(options.screenshotPath);
+    rawScreenshotPng = await readBoundedFileBuffer(
+      options.screenshotPath,
+      MAX_PNG_INPUT_BYTES,
+      'iOS screenshot file',
+    );
   }
 
   const nativeMeasurements =
     options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
+  const target = options.targetLabel ?? `ios://dump/${options.treePath.split('/').pop() ?? 'tree.json'}`;
+
+  if (options.splitDetectedLayers === false) {
+    const parsed = parseIosAccessibilityTree(rawTree, {
+      ...options.parseOptions,
+      screenWidthPt: options.screenWidthPt,
+      screenHeightPt: options.screenHeightPt,
+      nativeMeasurements: undefined,
+    });
+
+    let scaleFactor = explicitScale ?? 3;
+    if (rawScreenshotPng && !explicitScale) {
+      const img = decodePng(rawScreenshotPng);
+      if (parsed.viewport.width > 0 && img.width > 0) {
+        scaleFactor = round2(img.width / parsed.viewport.width);
+      }
+    }
+    const applied = applyIosNativeMeasurements(
+      parsed.atoms,
+      parsed.safeArea,
+      nativeMeasurements,
+      scaleFactor,
+    );
+
+    return [
+      {
+        platform: 'ios',
+        unit: 'pt',
+        scaleFactor,
+        target,
+        title: `iOS (${parsed.viewport.width}×${parsed.viewport.height}pt @${scaleFactor}x)`,
+        viewport: {
+          id: `ios-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+          label: `iOS (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}pt)`,
+          width: Math.round(parsed.viewport.width),
+          height: Math.round(parsed.viewport.height),
+        },
+        atoms: applied.atoms,
+        ...(applied.safeArea ? { safeArea: applied.safeArea } : {}),
+        rawScreenshotPng,
+        stats: parsed.stats,
+        deviceInfo: { driver: 'ios-dump' },
+      },
+    ];
+  }
+
   const { layers, occlusionNodes } = parseIosLayersWithRelations(rawTree, {
     ...options.parseOptions,
     screenWidthPt: options.screenWidthPt,
@@ -1369,7 +1238,6 @@ export async function loadIosDumpSnapshots(options: {
     normalizedMeasurements?.elementBounds,
   );
 
-  const target = options.targetLabel ?? `ios://dump/${options.treePath.split('/').pop() ?? 'tree.json'}`;
   const hasMultipleLayers = layers.length > 1;
   const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
     occlusionNodes.map((node, idx) => ({

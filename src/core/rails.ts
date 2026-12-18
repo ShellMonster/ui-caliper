@@ -688,6 +688,12 @@ export function mergeAdditionalFindings(
   };
 }
 
+export interface RailGridInternalContext {
+  readonly prevalidated?: boolean;
+  readonly canonicalAtoms?: readonly VisualAtom[];
+  readonly rawAtomCount?: number;
+}
+
 /**
  * Pure O(N log N) Bounded-Work Global Pixel-Rail Geometric Layout Engine.
  */
@@ -695,6 +701,7 @@ export function analyzeRailGrid(
   rawAtoms: readonly VisualAtom[],
   viewport: { readonly width: number; readonly height: number },
   userOptions: AnalyzerOptions = {},
+  internalContext?: RailGridInternalContext,
 ): RailGridAnalysis {
   validateViewportDimensions(viewport);
   const startTime = performance.now();
@@ -702,15 +709,20 @@ export function analyzeRailGrid(
   if (!Array.isArray(rawAtoms)) {
     throw new TypeError('atoms must be an array of VisualAtom');
   }
-  for (let i = 0; i < rawAtoms.length; i++) {
-    validateAtomBoundsEvidence(rawAtoms[i]);
+  if (!internalContext?.prevalidated) {
+    for (let i = 0; i < rawAtoms.length; i++) {
+      validateAtomBoundsEvidence(rawAtoms[i]);
+    }
   }
-  const atoms = retainCanonicalAtoms(rawAtoms, opts.maxAtoms);
+  const atoms = internalContext?.canonicalAtoms
+    ? internalContext.canonicalAtoms
+    : retainCanonicalAtoms(rawAtoms, opts.maxAtoms);
+  const rawAtomCount = internalContext?.rawAtomCount ?? rawAtoms.length;
   const railMembers = { limit: MAX_RAIL_MEMBERS_CHECKED, examined: 0, truncatedQueries: 0 };
   const activeWindowStats = { limit: MAX_ACTIVE_WINDOW_COMPARE, examined: 0, truncatedQueries: 0 };
   let findingAttempts = 0;
   let findingsTruncated = false;
-  const atomTruncated = rawAtoms.length > opts.maxAtoms;
+  const atomTruncated = rawAtomCount > opts.maxAtoms;
 
   const atomById = new Map<string, VisualAtom>();
   const ancestorSets = new Map<string, Set<string>>();
@@ -1522,7 +1534,7 @@ export function analyzeRailGrid(
             ? {
                 atoms: {
                   limit: opts.maxAtoms,
-                  total: rawAtoms.length,
+                  total: rawAtomCount,
                   retained: atoms.length,
                 },
               }

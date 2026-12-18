@@ -1,5 +1,11 @@
+import {
+  clamp,
+  makeBoxRect,
+  round2,
+  validateBoxRect,
+  validateViewportDimensions,
+} from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import { validateViewportDimensions } from './rails.js';
 import {
   VALID_LAYER_KINDS,
   type BoxRect,
@@ -37,36 +43,13 @@ const DEFAULT_POPOVER_OPTIONS: NormalizedPopoverLayerRuleOptions = {
 
 const MAX_DETACHED_GAP_CHECK_PX = 80;
 
+export { validateBoxRect };
+
 const ANCHORED_LAYER_KINDS: ReadonlySet<LayerKind> = new Set([
   'dropdown',
   'menu',
   'popover',
 ]);
-
-const BOX_GEOMETRY_TOLERANCE = 0.25;
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function makeBoxRect(left: number, top: number, right: number, bottom: number): BoxRect {
-  const l = round2(left);
-  const t = round2(top);
-  const r = round2(Math.max(left, right));
-  const b = round2(Math.max(top, bottom));
-  const w = round2(r - l);
-  const h = round2(b - t);
-  return {
-    left: l,
-    top: t,
-    right: r,
-    bottom: b,
-    width: w,
-    height: h,
-    midX: round2(l + w / 2),
-    midY: round2(t + h / 2),
-  };
-}
 
 function validateRange(
   name: string,
@@ -82,65 +65,6 @@ function validateRange(
     );
   }
   return value;
-}
-
-/**
- * Validates that a `BoxRect` contains finite, geometrically consistent coordinates.
- */
-export function validateBoxRect(name: string, rect: BoxRect): void {
-  if (!rect || typeof rect !== 'object') {
-    throw new RangeError(`${name} must be a valid BoxRect object`);
-  }
-  const fields: ReadonlyArray<keyof BoxRect> = [
-    'left',
-    'top',
-    'right',
-    'bottom',
-    'width',
-    'height',
-    'midX',
-    'midY',
-  ];
-  for (const key of fields) {
-    const val = rect[key];
-    if (typeof val !== 'number' || !Number.isFinite(val)) {
-      throw new RangeError(`${name}.${key} must be a finite number, got ${String(val)}`);
-    }
-  }
-  if (rect.width < 0 || rect.height < 0) {
-    throw new RangeError(
-      `${name} width and height must be non-negative, got ${rect.width}x${rect.height}`,
-    );
-  }
-  if (rect.right < rect.left - 0.01 || rect.bottom < rect.top - 0.01) {
-    throw new RangeError(
-      `${name} has inverted bounds: left=${rect.left}, right=${rect.right}, top=${rect.top}, bottom=${rect.bottom}`,
-    );
-  }
-  const expectedWidth = rect.right - rect.left;
-  const expectedHeight = rect.bottom - rect.top;
-  const expectedMidX = rect.left + rect.width / 2;
-  const expectedMidY = rect.top + rect.height / 2;
-  if (Math.abs(rect.width - expectedWidth) > BOX_GEOMETRY_TOLERANCE) {
-    throw new RangeError(
-      `${name} width (${rect.width}) is inconsistent with right - left (${round2(expectedWidth)})`,
-    );
-  }
-  if (Math.abs(rect.height - expectedHeight) > BOX_GEOMETRY_TOLERANCE) {
-    throw new RangeError(
-      `${name} height (${rect.height}) is inconsistent with bottom - top (${round2(expectedHeight)})`,
-    );
-  }
-  if (Math.abs(rect.midX - expectedMidX) > BOX_GEOMETRY_TOLERANCE) {
-    throw new RangeError(
-      `${name} midX (${rect.midX}) is inconsistent with left + width / 2 (${round2(expectedMidX)})`,
-    );
-  }
-  if (Math.abs(rect.midY - expectedMidY) > BOX_GEOMETRY_TOLERANCE) {
-    throw new RangeError(
-      `${name} midY (${rect.midY}) is inconsistent with top + height / 2 (${round2(expectedMidY)})`,
-    );
-  }
 }
 
 /**
@@ -245,10 +169,6 @@ function buildViewportAtom(viewport: { readonly width: number; readonly height: 
     ancestorAtomIds: [],
     rect: makeBoxRect(0, 0, viewport.width, viewport.height),
   };
-}
-
-function clamp(val: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, val));
 }
 
 /**

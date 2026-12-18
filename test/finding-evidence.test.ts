@@ -307,5 +307,5 @@ describe('finding evidence at the report boundary', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 });

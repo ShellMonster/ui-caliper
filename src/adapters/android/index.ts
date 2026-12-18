@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { round2 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { decodePng, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
 import type {
@@ -30,11 +30,20 @@ import {
   type NativeCaptureMeasurements,
 } from '../native-bounds-evidence.js';
 
+import {
+  DEFAULT_MAX_NATIVE_TREE_BYTES,
+  DEFAULT_MAX_NATIVE_TREE_DEPTH,
+  DEFAULT_MAX_NATIVE_TREE_NODES,
+  readBoundedFileBuffer,
+  scanBoundedXmlTree,
+  type BoundedXmlNode,
+} from '../native-xml-scanner.js';
+
 const execFileAsync = promisify(execFile);
 
-export const MAX_ANDROID_TREE_BYTES = 20 * 1024 * 1024;
-const MAX_TREE_DEPTH = 128;
-const MAX_TREE_NODES = 50_000;
+export const MAX_ANDROID_TREE_BYTES = DEFAULT_MAX_NATIVE_TREE_BYTES;
+const MAX_TREE_DEPTH = DEFAULT_MAX_NATIVE_TREE_DEPTH;
+const MAX_TREE_NODES = DEFAULT_MAX_NATIVE_TREE_NODES;
 
 export interface AndroidParseOptions {
   /** Display density multiplier (e.g. 2.625 for 420dpi, 3 for xxhdpi). Default: 3 */
@@ -84,15 +93,7 @@ export interface AndroidCaptureOptions {
   readonly nativeMeasurements?: NativeCaptureMeasurements;
 }
 
-interface AndroidXmlNode {
-  readonly tag: string;
-  readonly attrs: Record<string, string>;
-  readonly children: AndroidXmlNode[];
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
+type AndroidXmlNode = BoundedXmlNode;
 
 function validateOptionalPositive(
   name: string,
@@ -107,150 +108,17 @@ function validateOptionalPositive(
   return val;
 }
 
-function decodeXmlEntities(raw: string): string {
-  return raw
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)));
-}
+const ANDROID_XML_WRAPPERS = new Set(['hierarchy']);
 
-function parseXmlAttributes(attrStr: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  // Supports both double-quoted and single-quoted XML attributes
-  const re = /([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(attrStr)) !== null) {
-    attrs[m[1]] = decodeXmlEntities(m[2] ?? m[3] ?? '');
-  }
-  return attrs;
-}
-
-/**
- * Bounded, zero-dependency XML tree scanner for Android `uiautomator dump`.
- * Supports single & double-quoted attributes, verifies closing tag balance, and enforces
- * hard node-count and nesting-depth caps before building an unbounded DOM in memory.
- */
 function parseUiAutomatorXmlTree(xml: string): AndroidXmlNode[] {
-  if (Buffer.byteLength(xml, 'utf8') > MAX_ANDROID_TREE_BYTES) {
-    throw new RangeError(
-      `Android UIAutomator XML exceeds size limit ${MAX_ANDROID_TREE_BYTES} bytes`,
-    );
-  }
-
-  const roots: AndroidXmlNode[] = [];
-  const stack: AndroidXmlNode[] = [];
-  let parsedNodes = 0;
-  let truncatedByLimit = false;
-
-  let i = 0;
-  const len = xml.length;
-  while (i < len) {
-    const lt = xml.indexOf('<', i);
-    if (lt < 0) break;
-
-    // Skip comments, processing instructions, DOCTYPE/CDATA
-    if (xml.startsWith('<!--', lt)) {
-      const end = xml.indexOf('-->', lt + 4);
-      if (end < 0) throw new Error('Malformed Android XML: unterminated comment');
-      i = end + 3;
-      continue;
-    }
-    if (xml.startsWith('<?', lt)) {
-      const end = xml.indexOf('?>', lt + 2);
-      if (end < 0) throw new Error('Malformed Android XML: unterminated processing instruction');
-      i = end + 2;
-      continue;
-    }
-    if (xml.startsWith('<!', lt)) {
-      const end = xml.indexOf('>', lt + 2);
-      if (end < 0) throw new Error('Malformed Android XML: unterminated declaration');
-      i = end + 1;
-      continue;
-    }
-
-    // Find closing '>' outside quoted attribute values
-    let quote: '"' | "'" | null = null;
-    let gt = -1;
-    for (let j = lt + 1; j < len; j++) {
-      const ch = xml[j];
-      if (quote) {
-        if (ch === quote) quote = null;
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === '>') {
-        gt = j;
-        break;
-      }
-    }
-    if (gt < 0) throw new Error('Malformed Android XML: unterminated tag');
-
-    const rawTag = xml.slice(lt + 1, gt).trim();
-    i = gt + 1;
-    if (!rawTag) continue;
-
-    if (rawTag.startsWith('/')) {
-      const closeName = rawTag.slice(1).trim();
-      if (closeName === 'hierarchy') continue;
-      if (stack.length === 0) {
-        throw new Error(`Malformed Android XML: unexpected closing tag </${closeName}>`);
-      }
-      const top = stack[stack.length - 1];
-      if (top.tag !== closeName) {
-        throw new Error(
-          `Malformed Android XML: mismatched closing tag </${closeName}>, expected </${top.tag}>`,
-        );
-      }
-      stack.pop();
-      continue;
-    }
-
-    const isSelfClosing = rawTag.endsWith('/');
-    const body = isSelfClosing ? rawTag.slice(0, -1).trim() : rawTag;
-    const spaceIdx = body.search(/\s/);
-    const tagName = spaceIdx >= 0 ? body.slice(0, spaceIdx) : body;
-    const attrPart = spaceIdx >= 0 ? body.slice(spaceIdx + 1) : '';
-
-    if (tagName === 'hierarchy') continue;
-    if (tagName !== 'node') continue;
-
-    if (parsedNodes >= MAX_TREE_NODES) {
-      truncatedByLimit = true;
-      break;
-    }
-    if (stack.length >= MAX_TREE_DEPTH) {
-      // Skip overly deep subtrees safely while maintaining tag stack consistency
-      if (!isSelfClosing) {
-        stack.push({ tag: tagName, attrs: {}, children: [] });
-      }
-      continue;
-    }
-
-    parsedNodes++;
-    const node: AndroidXmlNode = {
-      tag: tagName,
-      attrs: parseXmlAttributes(attrPart),
-      children: [],
-    };
-    if (stack.length > 0) {
-      stack[stack.length - 1].children.push(node);
-    } else {
-      roots.push(node);
-    }
-    if (!isSelfClosing) {
-      stack.push(node);
-    }
-  }
-
-  if (!truncatedByLimit && stack.length > 0) {
-    const unclosed = stack[stack.length - 1];
-    throw new Error(`Malformed Android XML: unclosed tag <${unclosed.tag}>`);
-  }
-
-  return roots;
+  return scanBoundedXmlTree(xml, {
+    label: 'Android',
+    maxBytes: MAX_ANDROID_TREE_BYTES,
+    maxNodes: MAX_TREE_NODES,
+    maxDepth: MAX_TREE_DEPTH,
+    wrapperTags: ANDROID_XML_WRAPPERS,
+    acceptTag: (tagName) => tagName === 'node',
+  });
 }
 
 function parseBounds(
@@ -1840,58 +1708,11 @@ export async function loadAndroidDumpSnapshot(options: {
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot> {
-  const treeStat = await stat(options.treePath);
-  if (treeStat.size > MAX_ANDROID_TREE_BYTES) {
-    throw new RangeError(
-      `Android tree file "${options.treePath}" (${treeStat.size} bytes) exceeds limit ${MAX_ANDROID_TREE_BYTES}`,
-    );
-  }
-  const xml = await readFile(options.treePath, 'utf8');
-
-  let rawScreenshotPng: Buffer | undefined;
-  let screenWidthPx = options.screenWidthPx;
-  let screenHeightPx = options.screenHeightPx;
-  if (options.screenshotPath) {
-    const shotStat = await stat(options.screenshotPath);
-    if (shotStat.size > MAX_PNG_INPUT_BYTES) {
-      throw new RangeError(
-        `Android screenshot file "${options.screenshotPath}" (${shotStat.size} bytes) exceeds limit ${MAX_PNG_INPUT_BYTES}`,
-      );
-    }
-    rawScreenshotPng = await readFile(options.screenshotPath);
-    const img = decodePng(rawScreenshotPng);
-    screenWidthPx = img.width;
-    screenHeightPx = img.height;
-  }
-
-  const parsed = parseAndroidUiAutomatorXml(xml, {
-    ...options.parseOptions,
-    density: options.density,
-    screenWidthPx,
-    screenHeightPx,
-    nativeMeasurements: options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements,
+  const [snapshot] = await loadAndroidDumpSnapshots({
+    ...options,
+    splitDetectedLayers: false,
   });
-
-  const target = options.targetLabel ?? `android://dump/${options.treePath.split('/').pop() ?? 'tree.xml'}`;
-  return {
-    platform: 'android',
-    unit: 'dp',
-    scaleFactor: parsed.density,
-    screenSizePx: parsed.screenSizePx,
-    target,
-    title: `Android (${parsed.viewport.width}×${parsed.viewport.height}dp @${parsed.density}x)`,
-    viewport: {
-      id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
-      label: `Android (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
-      width: Math.round(parsed.viewport.width),
-      height: Math.round(parsed.viewport.height),
-    },
-    atoms: parsed.atoms,
-    ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
-    rawScreenshotPng,
-    stats: parsed.stats,
-    deviceInfo: { driver: 'uiautomator-dump' },
-  };
+  return snapshot;
 }
 
 /**
@@ -1908,41 +1729,59 @@ export async function loadAndroidDumpSnapshots(options: {
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
 }): Promise<CaptureSnapshot[]> {
-  if (options.splitDetectedLayers === false) {
-    return [await loadAndroidDumpSnapshot(options)];
-  }
-  const treeStat = await stat(options.treePath);
-  if (treeStat.size > MAX_ANDROID_TREE_BYTES) {
-    throw new RangeError(
-      `Android tree file "${options.treePath}" (${treeStat.size} bytes) exceeds limit ${MAX_ANDROID_TREE_BYTES}`,
-    );
-  }
-  const xml = await readFile(options.treePath, 'utf8');
+  const xml = (
+    await readBoundedFileBuffer(options.treePath, MAX_ANDROID_TREE_BYTES, 'Android tree file')
+  ).toString('utf8');
 
   let rawScreenshotPng: Buffer | undefined;
   let screenWidthPx: number | undefined = options.screenWidthPx;
   let screenHeightPx: number | undefined = options.screenHeightPx;
   if (options.screenshotPath) {
-    const shotStat = await stat(options.screenshotPath);
-    if (shotStat.size > MAX_PNG_INPUT_BYTES) {
-      throw new RangeError(
-        `Android screenshot file "${options.screenshotPath}" (${shotStat.size} bytes) exceeds limit ${MAX_PNG_INPUT_BYTES}`,
-      );
-    }
-    rawScreenshotPng = await readFile(options.screenshotPath);
+    rawScreenshotPng = await readBoundedFileBuffer(
+      options.screenshotPath,
+      MAX_PNG_INPUT_BYTES,
+      'Android screenshot file',
+    );
     const img = decodePng(rawScreenshotPng);
     screenWidthPx = img.width;
     screenHeightPx = img.height;
   }
 
-  const { layers, occlusionNodes } = parseAndroidLayersWithRelations(xml, {
+  const target = options.targetLabel ?? `android://dump/${options.treePath.split('/').pop() ?? 'tree.xml'}`;
+  const effectiveParseOptions = {
     ...options.parseOptions,
     density: options.density,
     screenWidthPx,
     screenHeightPx,
     nativeMeasurements: options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements,
-  });
-  const target = options.targetLabel ?? `android://dump/${options.treePath.split('/').pop() ?? 'tree.xml'}`;
+  };
+
+  if (options.splitDetectedLayers === false) {
+    const parsed = parseAndroidUiAutomatorXml(xml, effectiveParseOptions);
+    return [
+      {
+        platform: 'android',
+        unit: 'dp',
+        scaleFactor: parsed.density,
+        screenSizePx: parsed.screenSizePx,
+        target,
+        title: `Android (${parsed.viewport.width}×${parsed.viewport.height}dp @${parsed.density}x)`,
+        viewport: {
+          id: `android-${Math.round(parsed.viewport.width)}x${Math.round(parsed.viewport.height)}`,
+          label: `Android (${Math.round(parsed.viewport.width)}×${Math.round(parsed.viewport.height)}dp)`,
+          width: Math.round(parsed.viewport.width),
+          height: Math.round(parsed.viewport.height),
+        },
+        atoms: parsed.atoms,
+        ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
+        rawScreenshotPng,
+        stats: parsed.stats,
+        deviceInfo: { driver: 'uiautomator-dump' },
+      },
+    ];
+  }
+
+  const { layers, occlusionNodes } = parseAndroidLayersWithRelations(xml, effectiveParseOptions);
   const hasMultipleLayers = layers.length > 1;
   const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
     occlusionNodes,

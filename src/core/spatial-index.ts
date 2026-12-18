@@ -47,6 +47,7 @@ export interface SpatialIndex<T> {
     maxX: number,
     maxY: number,
     maxResults?: number,
+    predicate?: (candidate: T) => boolean,
   ): T[];
   queryRectWithStats(
     minX: number,
@@ -54,6 +55,7 @@ export interface SpatialIndex<T> {
     maxX: number,
     maxY: number,
     maxResults?: number,
+    predicate?: (candidate: T) => boolean,
   ): SpatialQueryResult<T>;
   queryNearestInDirection(
     origin: BoxRect,
@@ -215,6 +217,7 @@ export function buildSpatialIndex<T>(
     maxX: number,
     maxY: number,
     maxResults = 128,
+    predicate?: (candidate: T) => boolean,
   ): SpatialQueryResult<T> => {
     const results: T[] = [];
     const stack: RTreeNode<T>[] = [root];
@@ -228,6 +231,7 @@ export function buildSpatialIndex<T>(
       if (node.leaf && node.items) {
         for (let i = 0; i < node.items.length; i++) {
           const it = node.items[i];
+          if (predicate && !predicate(it.value)) continue;
           examined++;
           if (it.maxX >= minX && it.minX <= maxX && it.maxY >= minY && it.minY <= maxY) {
             results.push(it.value);
@@ -252,7 +256,8 @@ export function buildSpatialIndex<T>(
     maxX: number,
     maxY: number,
     maxResults = 128,
-  ): T[] => queryRectWithStats(minX, minY, maxX, maxY, maxResults).values;
+    predicate?: (candidate: T) => boolean,
+  ): T[] => queryRectWithStats(minX, minY, maxX, maxY, maxResults, predicate).values;
 
   const queryNearestInDirection = (
     origin: BoxRect,

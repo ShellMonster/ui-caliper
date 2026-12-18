@@ -1,3 +1,4 @@
+import { clamp, round2 } from '../core/geometry.js';
 import { buildSpatialIndex } from '../core/spatial-index.js';
 import type { BoxRect, VisualAtom } from '../core/types.js';
 
@@ -29,14 +30,6 @@ export interface NativeLayerOcclusionNode {
   readonly surfaceRect?: BoxRect;
   /** Extracted atoms for this layer, used individually when `surfaceRect` is absent. */
   readonly atoms: readonly VisualAtom[];
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
 }
 
 export function computeAtomsUnionRect(atoms: readonly VisualAtom[]): BoxRect | undefined {

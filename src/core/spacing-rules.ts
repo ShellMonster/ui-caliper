@@ -11,10 +11,16 @@ import {
   validateSnapshotSafeArea,
   type ResolvedSafeArea,
 } from './capture-evidence.js';
+import {
+  makeBoxRect,
+  median,
+  round2,
+  validateViewportDimensions,
+} from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
-import { validateViewportDimensions } from './rails.js';
-import { buildSpatialIndex, obbIntersects } from './spatial-index.js';
+import { finalizeFindings } from './finding-collector.js';
+import { retainCanonicalAtoms } from './rails.js';
+import { buildSpatialIndex, obbIntersects, type SpatialIndex } from './spatial-index.js';
 import type {
   BoxRect,
   CoordUnit,
@@ -71,35 +77,54 @@ export interface SpacingAnalysisResult {
   readonly resolvedSafeArea: ResolvedSafeArea;
 }
 
+export interface FrameAtomIndexEntry {
+  readonly atom: VisualAtom;
+  readonly idx: number;
+  readonly isCollision: boolean;
+  readonly isBlock: boolean;
+}
+
+export interface SpacingInternalContext {
+  readonly prevalidated?: boolean;
+  readonly canonicalAtoms?: readonly VisualAtom[];
+  readonly sharedAtomIndex?: SpatialIndex<FrameAtomIndexEntry>;
+}
+
+/**
+ * Builds a single frame-level STR R-Tree over all canonical atoms so collision,
+ * block-gap, and heading-proximity rules share one spatial index without rebuilding.
+ */
+export function buildFrameAtomSpatialIndex(
+  atoms: readonly VisualAtom[],
+): SpatialIndex<FrameAtomIndexEntry> {
+  return buildSpatialIndex(
+    atoms.map((atom, idx) => {
+      const bounds = resolveSpatialBounds(atom);
+      const isCollision = atom.kind === 'control' || atom.kind === 'heading';
+      const isBlock =
+        atom.kind === 'card' ||
+        atom.kind === 'table' ||
+        (atom.ancestorAtomIds.length === 0 &&
+          (atom.kind === 'heading' || atom.kind === 'control') &&
+          atom.subKind !== 'segmented');
+      return {
+        minX: bounds.minX,
+        minY: bounds.minY,
+        maxX: bounds.maxX,
+        maxY: bounds.maxY,
+        orderKey: atom.id,
+        value: { atom, idx, isCollision, isBlock },
+      };
+    }),
+  );
+}
+
 const HARD_MAX_ATOMS = 5000;
 const MAX_ACTIVE_WINDOW = 64;
 const MAX_SPACING_FINDINGS = 200;
 const MAX_GRID_CHECK_ITEMS = 250;
 const MAX_COMPARISONS_PER_ATOM = 96;
 const MAX_BLOCK_COMPARISONS = 64;
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function makeBoxRect(left: number, top: number, right: number, bottom: number): BoxRect {
-  const l = round2(left);
-  const t = round2(top);
-  const r = round2(Math.max(left, right));
-  const b = round2(Math.max(top, bottom));
-  const w = round2(r - l);
-  const h = round2(b - t);
-  return {
-    left: l,
-    top: t,
-    right: r,
-    bottom: b,
-    width: w,
-    height: h,
-    midX: round2(l + w / 2),
-    midY: round2(t + h / 2),
-  };
-}
 
 function validateFiniteRange(
   name: string,
@@ -130,13 +155,6 @@ function validateOptionalRange(
     );
   }
   return value;
-}
-
-function median(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
@@ -291,6 +309,7 @@ export function analyzeSpacingAndGeometry(
   rawAtoms: readonly VisualAtom[],
   viewport: { readonly width: number; readonly height: number },
   userOptions: SpacingRuleOptions = {},
+  internalContext?: SpacingInternalContext,
 ): SpacingAnalysisResult {
   validateViewportDimensions(viewport);
 
@@ -335,8 +354,10 @@ export function analyzeSpacingAndGeometry(
   if (!Array.isArray(rawAtoms)) {
     throw new TypeError('atoms must be an array of VisualAtom');
   }
-  for (const atom of rawAtoms) {
-    validateAtomBoundsEvidence(atom);
+  if (!internalContext?.prevalidated) {
+    for (const atom of rawAtoms) {
+      validateAtomBoundsEvidence(atom);
+    }
   }
   const resolvedSafeArea = resolveSafeAreaInsets(
     platform,
@@ -345,7 +366,10 @@ export function analyzeSpacingAndGeometry(
     userOptions.snapshotSafeArea,
   );
 
-  const atoms = [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
+  const atoms =
+    internalContext?.canonicalAtoms && internalContext.canonicalAtoms.length <= maxAtoms
+      ? internalContext.canonicalAtoms
+      : retainCanonicalAtoms(rawAtoms, maxAtoms);
   const atomTruncated = rawAtoms.length > maxAtoms;
   let candidateTruncated = false;
   let candidateTruncatedQueries = 0;
@@ -1455,47 +1479,47 @@ export function analyzeSpacingAndGeometry(
     }
   }
   // =========================================================================
+  // Shared frame-level STR R-Tree (`buildFrameAtomSpatialIndex`)
+  // Built once per frame (or reused from pipeline) and queried with role predicates
+  // across collision, block-gap, and heading-proximity rules.
+  // =========================================================================
+  const frameAtomIndex =
+    atoms.length >= 2
+      ? (internalContext?.sharedAtomIndex ?? buildFrameAtomSpatialIndex(atoms))
+      : null;
+
+  // =========================================================================
   // Rule 7: `element-overlap` & `element-crowded`
   // Two-phase game-engine collision pipeline:
   //   Broad Phase:  STR-packed static R-Tree (`buildSpatialIndex`, O(N log N), scale-invariant)
   //   Narrow Phase: Exact OBB + SAT (`obbIntersects`) for CSS rotated/skewed quads + AABB fast path
   // =========================================================================
-  const collisionCandidates: VisualAtom[] = [];
-  for (const atom of atoms) {
+  const collisionCandidates: Array<{ readonly atom: VisualAtom; readonly idx: number }> = [];
+  for (let idx = 0; idx < atoms.length; idx++) {
+    const atom = atoms[idx];
     if (atom.kind === 'control' || atom.kind === 'heading') {
-      collisionCandidates.push(atom);
+      collisionCandidates.push({ atom, idx });
     }
   }
 
-  if (collisionCandidates.length >= 2) {
-    const collisionIndex = buildSpatialIndex(
-      collisionCandidates.map((atom, idx) => {
-        const bounds = resolveSpatialBounds(atom);
-        return {
-          minX: bounds.minX,
-          minY: bounds.minY,
-          maxX: bounds.maxX,
-          maxY: bounds.maxY,
-          orderKey: atom.id,
-          value: { atom, idx },
-        };
-      }),
-    );
+  if (collisionCandidates.length >= 2 && frameAtomIndex) {
+    const isCollisionEntry = (entry: FrameAtomIndexEntry): boolean => entry.isCollision;
 
-    for (let curIdx = 0; curIdx < collisionCandidates.length; curIdx++) {
+    for (let c = 0; c < collisionCandidates.length; c++) {
       if (findings.length >= MAX_SPACING_FINDINGS) {
         findingsTruncated = true;
         break;
       }
-      const cur = collisionCandidates[curIdx];
+      const { atom: cur, idx: curIdx } = collisionCandidates[c];
       const curBounds = resolveSpatialBounds(cur);
       // Expand query by 2px horizontally to capture both overlapping and 0..2px crowded peers
-      const nearbyQuery = collisionIndex.queryRectWithStats(
+      const nearbyQuery = frameAtomIndex.queryRectWithStats(
         curBounds.minX - 2,
         curBounds.minY,
         curBounds.maxX + 2,
         curBounds.maxY,
         MAX_COMPARISONS_PER_ATOM + 1,
+        isCollisionEntry,
       );
       candidateExamined += nearbyQuery.examined;
       if (nearbyQuery.truncated) {
@@ -1706,45 +1730,37 @@ export function analyzeSpacingAndGeometry(
     inner.top >= outer.top - 1 &&
     inner.bottom <= outer.bottom + 1;
 
-  const blockCandidates: VisualAtom[] = [];
-  for (const atom of atoms) {
+  const blockCandidates: Array<{ readonly atom: VisualAtom; readonly idx: number }> = [];
+  for (let idx = 0; idx < atoms.length; idx++) {
+    const atom = atoms[idx];
     if (atom.kind === 'card' || atom.kind === 'table') {
-      blockCandidates.push(atom);
+      blockCandidates.push({ atom, idx });
     } else if (
       atom.ancestorAtomIds.length === 0 &&
       (atom.kind === 'heading' || atom.kind === 'control') &&
       atom.subKind !== 'segmented'
     ) {
-      blockCandidates.push(atom);
+      blockCandidates.push({ atom, idx });
     }
   }
 
-  if (blockCandidates.length >= 2) {
+  if (blockCandidates.length >= 2 && frameAtomIndex) {
     const BLOCK_GAP_LOOKBACK = 4;
+    const isBlockEntry = (entry: FrameAtomIndexEntry): boolean => entry.isBlock;
 
-    const blockIndex = buildSpatialIndex(
-      blockCandidates.map((atom, idx) => ({
-        minX: atom.rect.left,
-        minY: atom.rect.top,
-        maxX: atom.rect.right,
-        maxY: atom.rect.bottom,
-        orderKey: atom.id,
-        value: { atom, idx },
-      })),
-    );
-
-    for (let curIdx = 0; curIdx < blockCandidates.length; curIdx++) {
+    for (let b = 0; b < blockCandidates.length; b++) {
       if (findings.length >= MAX_SPACING_FINDINGS) {
         findingsTruncated = true;
         break;
       }
-      const cur = blockCandidates[curIdx];
-      const nearbyQuery = blockIndex.queryRectWithStats(
+      const { atom: cur, idx: curIdx } = blockCandidates[b];
+      const nearbyQuery = frameAtomIndex.queryRectWithStats(
         cur.rect.left - BLOCK_GAP_LOOKBACK,
         cur.rect.top - BLOCK_GAP_LOOKBACK,
         cur.rect.right + BLOCK_GAP_LOOKBACK,
         cur.rect.bottom + BLOCK_GAP_LOOKBACK,
         MAX_BLOCK_COMPARISONS + 1,
+        isBlockEntry,
       );
       candidateExamined += nearbyQuery.examined;
       if (nearbyQuery.truncated) {
@@ -1985,33 +2001,24 @@ export function analyzeSpacingAndGeometry(
   // =========================================================================
   const headingAtoms = atoms.filter((a) => a.kind === 'heading');
   const hasH1OnPage = headingAtoms.some((x) => x.tag === 'h1');
-  if (headingAtoms.length > 0 && atoms.length >= 2) {
-    const allAtomIndex = buildSpatialIndex(
-      atoms.map((atom) => ({
-        minX: atom.rect.left,
-        minY: atom.rect.top,
-        maxX: atom.rect.right,
-        maxY: atom.rect.bottom,
-        orderKey: atom.id,
-        value: atom,
-      })),
-    );
+  if (headingAtoms.length > 0 && frameAtomIndex) {
     for (const h of headingAtoms) {
       if (findings.length >= MAX_SPACING_FINDINGS) {
         findingsTruncated = true;
         break;
       }
-      const isValidHeadingPeer = (other: VisualAtom): boolean => {
+      const isValidHeadingPeer = (entry: FrameAtomIndexEntry): boolean => {
+        const other = entry.atom;
         if (other.id === h.id || areAncestorRelated(h, other, ancestorSets)) return false;
         if (other.regionId !== h.regionId && h.ancestorAtomIds.length > 0) return false;
         const ox = horizontalOverlap(h, other);
         const minW = Math.min(h.rect.width, other.rect.width);
         return minW > 0 && ox >= minW * 0.25;
       };
-      const aboveHit = allAtomIndex.queryNearestInDirection(h.rect, 'top', isValidHeadingPeer, 120);
-      const belowHit = allAtomIndex.queryNearestInDirection(h.rect, 'bottom', isValidHeadingPeer, 120);
-      const nearestAbove = aboveHit ? { atom: aboveHit.item, gap: aboveHit.gap } : null;
-      const nearestBelow = belowHit ? { atom: belowHit.item, gap: belowHit.gap } : null;
+      const aboveHit = frameAtomIndex.queryNearestInDirection(h.rect, 'top', isValidHeadingPeer, 120);
+      const belowHit = frameAtomIndex.queryNearestInDirection(h.rect, 'bottom', isValidHeadingPeer, 120);
+      const nearestAbove = aboveHit ? { atom: aboveHit.item.atom, gap: aboveHit.gap } : null;
+      const nearestBelow = belowHit ? { atom: belowHit.item.atom, gap: belowHit.gap } : null;
       const effectiveBelowGap =
         nearestBelow &&
         h.visualBelowGapPx !== undefined &&

@@ -1,5 +1,5 @@
 import { validateSafeAreaInsets } from '../core/capture-evidence.js';
-import { validateBoxRect } from '../core/layer-rules.js';
+import { round2, validateBoxRect } from '../core/geometry.js';
 import type {
   AtomBoundsEvidence,
   BoxRect,
@@ -84,10 +84,6 @@ const CLIP_DIFF_EPSILON = 0.5;
 const MIN_VISIBLE_SPAN = 0.5;
 const LAYOUT_RECT_MATCH_TOLERANCE = 2;
 const LAYOUT_BUCKET_SORT_THRESHOLD = 32;
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
 
 export function makeLogicalBoxRect(
   left: number,

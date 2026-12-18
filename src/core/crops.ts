@@ -1,3 +1,4 @@
+import { clamp } from './geometry.js';
 import type { BoxRect, CropRect, LayoutFinding } from './types.js';
 
 export interface CropPlanOptions {
@@ -24,10 +25,6 @@ export interface PlannedFindingCrop {
   readonly findings: readonly LayoutFinding[];
   readonly clip: CropRect;
   readonly severity: 'error' | 'warn';
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
 }
 
 type Bounds = Pick<BoxRect, 'left' | 'top' | 'right' | 'bottom'>;

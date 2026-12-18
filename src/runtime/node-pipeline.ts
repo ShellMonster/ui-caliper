@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { planFindingCrops, type CropPlanOptions } from '../core/crops.js';
+import { planFindingCrops, type CropPlanOptions, type PlannedFindingCrop } from '../core/crops.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../core/offscreen-redline.js';
 import { normalizeReportLang } from '../core/i18n.js';
 import { analyzeAtomsAndOptical } from '../core/pipeline.js';
@@ -36,7 +36,7 @@ export interface SnapshotAnalyzeOptions {
   readonly showGlobalRails?: boolean;
 }
 
-function sanitizeFileSlug(raw: string): string {
+export function sanitizeArtifactSlug(raw: string): string {
   return (
     raw
       .replace(/^https?:\/\//, '')
@@ -46,7 +46,24 @@ function sanitizeFileSlug(raw: string): string {
   );
 }
 
-function attachCropPathsToAnalysis(
+export function buildCropArtifact(
+  item: PlannedFindingCrop,
+  screenshotPath: string,
+  lang: ReportLang = 'zh',
+): FindingCropArtifact {
+  const delimiter = lang === 'en' ? '; ' : '；';
+  return {
+    id: item.id,
+    findingIds: item.findings.map((finding) => finding.id),
+    rules: Array.from(new Set(item.findings.map((finding) => finding.rule))),
+    severity: item.severity,
+    clip: item.clip,
+    screenshotPath,
+    summary: item.findings.map((finding) => finding.message).join(delimiter),
+  };
+}
+
+export function attachCropPathsToAnalysis(
   analysis: RailGridAnalysis,
   findingToCropPath: Map<string, string>,
 ): RailGridAnalysis {
@@ -94,10 +111,10 @@ export async function analyzeCaptureSnapshot(
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const captureMode = options.captureScreenshots ?? 'on-finding';
   const captureCropsEnabled = (options.captureCrops ?? true) && captureMode !== 'never';
-  const layerSuffix = snapshot.layer ? `_${sanitizeFileSlug(snapshot.layer.id)}` : '';
+  const layerSuffix = snapshot.layer ? `_${sanitizeArtifactSlug(snapshot.layer.id)}` : '';
   const prefix =
     options.filePrefix ??
-    `${snapshot.platform}_${snapshot.viewport.id}_${sanitizeFileSlug(snapshot.target)}${layerSuffix}`;
+    `${snapshot.platform}_${snapshot.viewport.id}_${sanitizeArtifactSlug(snapshot.target)}${layerSuffix}`;
 
   let screenshotPath: string | undefined;
   let crops: FindingCropArtifact[] | undefined;
@@ -143,22 +160,12 @@ export async function analyzeCaptureSnapshot(
           );
           await writeFile(shotPath, pngBuf);
 
-          const findingIds = item.findings.map((finding) => finding.id);
-          for (const findingId of findingIds) {
+          const artifact = buildCropArtifact(item, shotPath, resolvedLang);
+          for (const findingId of artifact.findingIds) {
             findingToCropPath.set(findingId, shotPath);
           }
 
-          builtCrops.push({
-            id: item.id,
-            findingIds,
-            rules: Array.from(new Set(item.findings.map((finding) => finding.rule))),
-            severity: item.severity,
-            clip: item.clip,
-            screenshotPath: shotPath,
-            summary: item.findings
-              .map((finding) => finding.message)
-              .join(resolvedLang === 'en' ? '; ' : '；'),
-          });
+          builtCrops.push(artifact);
         }
 
         crops = builtCrops;

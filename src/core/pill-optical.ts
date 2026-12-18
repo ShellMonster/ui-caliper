@@ -3,8 +3,16 @@ import {
   isOpticalControlCandidate,
   MAX_SURFACE_CARDS_CHECKED,
 } from './capture-evidence.js';
+import {
+  clamp,
+  makeBoxRect,
+  median,
+  relativeLuminance,
+  round2,
+  validateBoxRect,
+  wcagContrastRatio,
+} from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import { validateBoxRect } from './layer-rules.js';
 import type { PixelImage } from './png-codec.js';
 import { sdRoundedBox } from './spatial-index.js';
 import type {
@@ -72,14 +80,6 @@ export interface PillOpticalResult {
   readonly execution: PillOpticalExecutionStats;
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
-}
-
 function validateFiniteRange(
   name: string,
   value: number | undefined,
@@ -94,51 +94,6 @@ function validateFiniteRange(
     );
   }
   return value;
-}
-
-function median(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-function makeBoxRect(left: number, top: number, right: number, bottom: number): BoxRect {
-  const l = round2(left);
-  const t = round2(top);
-  const r = round2(right);
-  const b = round2(bottom);
-  const w = round2(Math.max(0, r - l));
-  const h = round2(Math.max(0, b - t));
-  return {
-    left: l,
-    top: t,
-    right: r,
-    bottom: b,
-    width: w,
-    height: h,
-    midX: round2(l + w / 2),
-    midY: round2(t + h / 2),
-  };
-}
-
-function relativeLuminance(rgb: readonly [number, number, number]): number {
-  const lin = (c: number): number => {
-    const v = c / 255;
-    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
-}
-
-function wcagContrastRatio(
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-): number {
-  const la = relativeLuminance(a);
-  const lb = relativeLuminance(b);
-  const hi = Math.max(la, lb);
-  const lo = Math.min(la, lb);
-  return round2((hi + 0.05) / (lo + 0.05));
 }
 
 function rgbAt(img: PixelImage, x: number, y: number): [number, number, number] {
@@ -2567,8 +2522,8 @@ export function analyzePillOpticalAlignment(
               }
               const rgbIn = rgbAt(screenshot, ix, iy);
               const rgbOut = rgbAt(screenshot, ox, oy);
-              const lIn = relativeLuminance(rgbIn);
-              const lOut = relativeLuminance(rgbOut);
+              const lIn = relativeLuminance(rgbIn[0], rgbIn[1], rgbIn[2]);
+              const lOut = relativeLuminance(rgbOut[0], rgbOut[1], rgbOut[2]);
               fillDeltas.push(Math.abs(lIn - lOut));
               fillRgbDeltas.push(rgbDist(rgbIn, rgbOut));
 
@@ -2580,7 +2535,7 @@ export function analyzePillOpticalAlignment(
                 const px = clamp(bx + nx * d, 0, screenshot.width - 1);
                 const py = clamp(by + ny * d, 0, screenshot.height - 1);
                 const rgbBand = rgbAt(screenshot, px, py);
-                const lBand = relativeLuminance(rgbBand);
+                const lBand = relativeLuminance(rgbBand[0], rgbBand[1], rgbBand[2]);
                 const lumDiff = Math.max(Math.abs(lBand - lOut), Math.abs(lBand - lIn));
                 const rgbDiff = Math.max(rgbDist(rgbBand, rgbOut), rgbDist(rgbBand, rgbIn));
                 if (lumDiff > maxBandLum) maxBandLum = lumDiff;
