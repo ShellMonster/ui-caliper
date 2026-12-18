@@ -1,3 +1,8 @@
+import {
+  defaultUnitForPlatform,
+  deriveExtractionConfidence,
+  formatConfidenceScoreLabel,
+} from '../core/capture-evidence.js';
 import { normalizeReportLang } from '../core/i18n.js';
 import type {
   AnalysisCoverage,
@@ -7,10 +12,13 @@ import type {
   OpticalDisabledReason,
   OpticalOcclusionSkip,
   PageScanResult,
+  PlatformKind,
   ReportLang,
   SafeAreaEdgeCoverage,
   SafeAreaEvidenceSource,
 } from '../core/types.js';
+
+export { formatConfidenceScoreLabel };
 
 export type PlatformDisplayLabel = 'Web' | 'iOS' | 'Android' | 'macOS';
 
@@ -154,9 +162,9 @@ export function safePlatformLabel(platform: unknown): PlatformDisplayLabel {
 
 export function safeUnitLabel(unit: unknown, platform?: unknown): CoordUnit {
   if (unit === 'px' || unit === 'pt' || unit === 'dp') return unit;
-  if (platform === 'ios' || platform === 'macos') return 'pt';
-  if (platform === 'android') return 'dp';
-  return 'px';
+  const plat: PlatformKind =
+    platform === 'ios' || platform === 'android' || platform === 'macos' ? platform : 'web';
+  return defaultUnitForPlatform(plat);
 }
 
 export function formatEvidenceSource(source: unknown, lang: ReportLang): string | undefined {
@@ -418,11 +426,7 @@ export function summarizeViewCoverage(
     cov.extractionConfidence === 'low-coverage' ||
     cov.extractionConfidence === 'normal'
       ? cov.extractionConfidence
-      : retained === 0 && domNodesVisited >= 40
-        ? 'unscorable'
-        : retained < 6
-          ? 'low-coverage'
-          : 'normal';
+      : deriveExtractionConfidence(retained, domNodesVisited);
   const atomsLabel = en
     ? `${retained}/${collected} retained${truncated > 0 ? ` (${truncated} truncated)` : ''}`
     : `保留 ${retained}/${collected}${truncated > 0 ? `（截断 ${truncated}）` : ''}`;

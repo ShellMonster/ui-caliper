@@ -3,11 +3,28 @@
 // ---------------------------------------------------------------------------
 export * from './core/types.js';
 export {
+  FINDING_RULES,
+  RULE_CATALOG,
+} from './core/rule-catalog.js';
+export type {
+  RuleDeltaKind,
+  RuleDescriptor,
+  RuleEvidenceMeasurement,
+  RuleLimitationKey,
+} from './core/rule-catalog.js';
+export {
+  VIEWPORT_PRESETS,
+  parseViewportSpec,
+  validateViewportDimensions,
+} from './core/geometry.js';
+export {
   analyzeRailGrid,
   buildOverlayDto,
   buildSparseRails,
+  computeGridScore,
+  formatOverlayFindingBadge,
+  formatOverlayHudTitle,
   mergeAdditionalFindings,
-  validateViewportDimensions,
 } from './core/rails.js';
 export {
   buildSpatialIndex,
@@ -73,7 +90,9 @@ export {
   MAX_SURFACE_CARDS_CHECKED,
   createOpticalOcclusionIndex,
   defaultUnitForPlatform,
+  deriveExtractionConfidence,
   evaluateOpticalOcclusion,
+  formatConfidenceScoreLabel,
   isMobilePlatform,
   isOpticalCardCandidate,
   isOpticalControlCandidate,
@@ -106,7 +125,12 @@ export type { SnapshotAnalyzeOptions } from './runtime/node-pipeline.js';
 // ---------------------------------------------------------------------------
 export { buildHtmlReport, writeScanReportFiles } from './report/html-report.js';
 export type { HtmlReportOptions, WriteReportResult } from './report/html-report.js';
-export { toReportFinding } from './report/finding-evidence.js';
+export {
+  describeFinding,
+  formatFindingDelta,
+  formatSpacingMeasuredUnit,
+  toReportFinding,
+} from './report/finding-evidence.js';
 export type { FindingEvidence, ReportFinding } from './report/finding-evidence.js';
 export {
   coverageDisclaimer,
@@ -134,7 +158,7 @@ export {
   clearRailCanvasOverlayInBrowser,
 } from './adapters/web/redline-overlay.js';
 export type { OverlayRenderOptions, OverlayRenderPayload } from './adapters/web/redline-overlay.js';
-export { analyzeOpenPage, scanUrls, VIEWPORT_PRESETS } from './adapters/web/browser.js';
+export { analyzeOpenPage, scanUrls } from './adapters/web/browser.js';
 export type { LayerInteractionStep, ScanTargetOptions } from './adapters/web/browser.js';
 export { runDevAndScan } from './adapters/web/dev-runner.js';
 export type { DevScanOptions } from './adapters/web/dev-runner.js';

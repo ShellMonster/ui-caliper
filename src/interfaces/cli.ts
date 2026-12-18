@@ -4,7 +4,11 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describeFinding, toReportFinding } from '../report/finding-evidence.js';
-import { safeUnitLabel } from '../report/coverage-summary.js';
+import {
+  formatConfidenceScoreLabel,
+  safeUnitLabel,
+  summarizeViewCoverage,
+} from '../report/coverage-summary.js';
 import { MacOSCaptureAdapterError } from '../adapters/macos/index.js';
 import {
   formatMacOSCaptureErrorGuidance,
@@ -18,11 +22,15 @@ import {
   formatCliViewCoverageLines,
 } from './coverage-output.js';
 import { scanMobileTarget } from '../adapters/mobile.js';
-import { scanUrls, VIEWPORT_PRESETS } from '../adapters/web/browser.js';
+import { scanUrls } from '../adapters/web/browser.js';
 import { runDevAndScan } from '../adapters/web/dev-runner.js';
 import { runDoctor, startStdioMcpServer } from './mcp.js';
-import type { AnalyzerOptions, PageScanResult, ReportLang } from '../core/types.js';
+import { VIEWPORT_PRESETS } from '../core/geometry.js';
+import type { PageScanResult, ReportLang } from '../core/types.js';
 import {
+  buildAnalyzerOptionsFromInput,
+  DEFAULT_WEB_NAV_TIMEOUT_MS,
+  DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
   parseBoundedNumber,
   parseCliNumber,
   parseConfigFile,
@@ -72,6 +80,7 @@ Common Options:
   --explore-layers       自动安全展开可见下拉选择器、菜单与未激活 Tab 面板做多图层隔离巡检（默认关闭）
   --max-layers <n>       每页最多巡检的浮层/图层数量 1..20（默认: 6）
   --wait <ms>            页面 networkidle 后额外等待毫秒 0..60000（默认: 300）
+  --timeout <ms>         页面导航 / 移动端采集超时毫秒 1000..120000（Web 默认: 25000，dev 默认: 30000）
   --lang <zh|en>         报告与诊断文案语言：zh | en（默认: zh）
   --json                 以结构化 JSON 输出扫描汇总（适合 CI / AI Agent）
   --open                 扫描完成后自动用浏览器打开 report.html
@@ -114,6 +123,7 @@ function printScanSummary(
   results: readonly PageScanResult[],
   reportJsonPath: string | undefined,
   reportHtmlPath: string | undefined,
+  reportWriteErrors: readonly string[] | undefined,
   asJson: boolean,
   lang: ReportLang = 'zh',
   macosOutcome?: MacOSScanOutcome,
@@ -126,14 +136,15 @@ function printScanSummary(
     else totalFindings += res.analysis.metrics.findingCount;
   }
 
-  const reportWriteErrors = macosOutcome?.reportWriteErrors ?? [];
-  const hasReportWriteErrors = reportWriteErrors.length > 0;
-  totalErrors += reportWriteErrors.length;
+  const effectiveWriteErrors = reportWriteErrors ?? macosOutcome?.reportWriteErrors ?? [];
+  const hasReportWriteErrors = effectiveWriteErrors.length > 0;
+  totalErrors += effectiveWriteErrors.length;
 
   if (asJson) {
     const payload = buildCliSummaryJson(results, {
       reportJsonPath,
       reportHtmlPath,
+      reportWriteErrors: hasReportWriteErrors ? effectiveWriteErrors : undefined,
       lang,
       macosOutcome,
     });
@@ -154,13 +165,14 @@ function printScanSummary(
     const cropCount = res.crops?.length ?? 0;
     const unit = safeUnitLabel(res.unit, res.platform);
     const layerTag = res.layer ? ` [Layer ${res.layer.index} · ${res.layer.kind} · ${res.layer.label}]` : '';
-    const confidence = res.analysis.coverage?.extractionConfidence;
-    const scorePart =
-      confidence === 'unscorable'
-        ? `Unscorable (${metrics.totalAtoms} atoms)`
-        : confidence === 'low-coverage'
-          ? `Low coverage (${metrics.totalAtoms} atoms, Score ${metrics.gridScore}/100)`
-          : `Score ${metrics.gridScore}/100`;
+    const viewCoverage = summarizeViewCoverage(res, lang);
+    const scorePart = formatConfidenceScoreLabel(
+      metrics.gridScore,
+      viewCoverage.extractionConfidence,
+      metrics.totalAtoms,
+      lang,
+      'cli',
+    );
     console.log(
       `  [${res.viewport.id}]${layerTag} ${res.url} -> ${scorePart} | cov=${Math.round(metrics.railCoverageRatio * 100)}% | atoms=${metrics.totalAtoms} | X:${metrics.strongXRails} Y:${metrics.strongYRails} | findings=${metrics.findingCount} | crops=${cropCount} | extract=${perf.extractTimeMs ?? 0}ms, math=${perf.analysisTimeMs}ms`,
     );
@@ -193,8 +205,9 @@ function printScanSummary(
 
   if (reportJsonPath) console.log(`[caliper] JSON report: ${reportJsonPath}`);
   if (reportHtmlPath) console.log(`[caliper] HTML report: ${reportHtmlPath}`);
-  for (const writeErr of reportWriteErrors) {
-    console.error(`[caliper macos] report write error: ${writeErr}`);
+  const errPrefix = macosOutcome ? '[caliper macos]' : '[caliper]';
+  for (const writeErr of effectiveWriteErrors) {
+    console.error(`${errPrefix} report write error: ${writeErr}`);
   }
   return { totalFindings, totalErrors, hasReportWriteErrors };
 }
@@ -274,7 +287,7 @@ async function main() {
   let captureCrops = fileCfg.captureCrops ?? true;
   let checkPillOptical = fileCfg.checkPillOptical ?? true;
   let maxCropsPerPage = fileCfg.maxCropsPerPage ?? 12;
-  let waitMs = fileCfg.waitMs ?? 300;
+  let waitMs = fileCfg.waitMs ?? DEFAULT_WEB_WAIT_AFTER_LOAD_MS;
   let exploreLayers = fileCfg.exploreLayers ?? false;
   let maxLayersPerPage = fileCfg.maxLayersPerPage ?? 6;
   let gridStepPx: number | undefined = fileCfg.gridStepPx;
@@ -290,7 +303,8 @@ async function main() {
   let port = fileCfg.port;
   let routesRaw = fileCfg.routes?.join(',') ?? '/';
   let devCwd = process.cwd();
-  let timeoutMs = fileCfg.timeoutMs ?? 30_000;
+  let timeoutMs =
+    fileCfg.timeoutMs ?? (subcommand === 'scan' ? DEFAULT_WEB_NAV_TIMEOUT_MS : 30_000);
 
   // Mobile-only flags
   let mobilePlatform: 'ios' | 'android' | undefined;
@@ -511,27 +525,15 @@ async function main() {
     lang: parsedLang,
   } = parsedRequest;
 
-  const analyzerOptions: AnalyzerOptions | undefined =
-    parsedGridStepPx !== undefined ||
-    parsedMinTouchTargetPx !== undefined ||
-    parsedSafeAreaTop !== undefined ||
-    parsedSafeAreaBottom !== undefined ||
-    parsedLang !== undefined
-      ? {
-          gridStepPx: parsedGridStepPx,
-          minTouchTargetPx: parsedMinTouchTargetPx,
-          lang: parsedLang,
-          safeAreaInsets:
-            parsedSafeAreaTop !== undefined || parsedSafeAreaBottom !== undefined
-              ? { top: parsedSafeAreaTop, bottom: parsedSafeAreaBottom }
-              : undefined,
-        }
-      : undefined;
+  const analyzerOptions = buildAnalyzerOptionsFromInput(parsedRequest, {
+    includeMobile: subcommand !== 'macos',
+  });
 
   let scanOutcome: {
     results: PageScanResult[];
     reportJsonPath?: string;
     reportHtmlPath?: string;
+    reportWriteErrors?: readonly string[];
   };
   let macosOutcome: MacOSScanOutcome | undefined;
 
@@ -577,10 +579,7 @@ async function main() {
         captureScreenshots: parsedScreenshots,
         captureCrops: parsedCaptureCrops,
         cropOptions: { maxCropsPerPage: parsedMaxCropsPerPage },
-        analyzerOptions:
-          parsedGridStepPx !== undefined || parsedLang !== undefined
-            ? { gridStepPx: parsedGridStepPx, lang: parsedLang }
-            : undefined,
+        analyzerOptions,
         lang: parsedLang,
         checkPillOptical: parsedCheckPillOptical,
       });
@@ -682,6 +681,7 @@ async function main() {
       maxLayersPerPage: parsedMaxLayersPerPage,
       cropOptions: { maxCropsPerPage: parsedMaxCropsPerPage },
       waitAfterLoadMs,
+      timeoutMs: parsedTimeoutMs,
     });
   }
 
@@ -689,6 +689,7 @@ async function main() {
     scanOutcome.results,
     scanOutcome.reportJsonPath,
     scanOutcome.reportHtmlPath,
+    scanOutcome.reportWriteErrors,
     asJson,
     parsedLang,
     macosOutcome,

@@ -400,11 +400,12 @@ describe('3. Decorative, hidden, and disabled child nodes', () => {
     ]);
   });
 
-  it('iOS ignores decorative images, hairlines, hidden/disabled buttons, and safe-area slivers', () => {
+  it('iOS ignores decorative images, hairlines, hidden buttons, and safe-area slivers while retaining visible disabled buttons with isDisabled=true', () => {
     const raw = readFixture('decorative-children.ios.wda.json');
     const parsed = parseIosAccessibilityTree(raw);
 
-    expect(parsed.atoms.map(a => a.text)).toEqual(['confirm_card', 'Cancel', 'Confirm']);
+    expect(parsed.atoms.map(a => a.text)).toEqual(['confirm_card', 'Locked', 'Cancel', 'Confirm']);
+    expect(parsed.atoms.find(a => a.text === 'Locked')?.isDisabled).toBe(true);
 
     const clean = analyzeAtomsAndOptical({
       ...parsed,

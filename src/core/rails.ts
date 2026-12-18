@@ -1,4 +1,16 @@
-import { validateAtomBoundsEvidence, validateSafeAreaInsets } from './capture-evidence.js';
+import {
+  formatConfidenceScoreLabel,
+  validateAtomBoundsEvidence,
+  validateSafeAreaInsets,
+} from './capture-evidence.js';
+import {
+  MAX_VIEWPORT_HEIGHT,
+  MAX_VIEWPORT_WIDTH,
+  MIN_VIEWPORT_HEIGHT,
+  MIN_VIEWPORT_WIDTH,
+  round2,
+  validateViewportDimensions,
+} from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
 import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
 import type {
@@ -21,6 +33,14 @@ import type {
   TruncationDiagnostics,
   VisualAtom,
 } from './types.js';
+
+export {
+  MAX_VIEWPORT_HEIGHT,
+  MAX_VIEWPORT_WIDTH,
+  MIN_VIEWPORT_HEIGHT,
+  MIN_VIEWPORT_WIDTH,
+  validateViewportDimensions,
+};
 
 const DEFAULT_OPTIONS = {
   alignTolerancePx: 1.5,
@@ -53,38 +73,6 @@ export function retainCanonicalAtoms(
   }
   if (alreadyCanonical) return rawAtoms.slice(0, maxAtoms);
   return [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
-}
-
-export const MIN_VIEWPORT_WIDTH = 200;
-export const MAX_VIEWPORT_WIDTH = 7680;
-export const MIN_VIEWPORT_HEIGHT = 200;
-export const MAX_VIEWPORT_HEIGHT = 4320;
-
-/**
- * Shared viewport range validation enforced uniformly across all public analysis entrypoints.
- */
-export function validateViewportDimensions(
-  viewport: { readonly width: number; readonly height: number },
-): void {
-  if (
-    !viewport ||
-    typeof viewport.width !== 'number' ||
-    typeof viewport.height !== 'number' ||
-    !Number.isFinite(viewport.width) ||
-    !Number.isFinite(viewport.height) ||
-    viewport.width < MIN_VIEWPORT_WIDTH ||
-    viewport.width > MAX_VIEWPORT_WIDTH ||
-    viewport.height < MIN_VIEWPORT_HEIGHT ||
-    viewport.height > MAX_VIEWPORT_HEIGHT
-  ) {
-    throw new RangeError(
-      `viewport dimensions must be finite numbers in width [${MIN_VIEWPORT_WIDTH}, ${MAX_VIEWPORT_WIDTH}] and height [${MIN_VIEWPORT_HEIGHT}, ${MAX_VIEWPORT_HEIGHT}], got ${String(viewport?.width)}x${String(viewport?.height)}`,
-    );
-  }
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
 }
 
 function validateFiniteRange(
@@ -175,29 +163,6 @@ function normalizeOptions(userOptions: AnalyzerOptions = {}) {
     validateFiniteRange('minTouchTargetPx', userOptions.minTouchTargetPx, 44, 16, 96);
   }
   validateSafeAreaInsets('AnalyzerOptions.safeAreaInsets', userOptions.safeAreaInsets);
-  if (userOptions.popoverRules) {
-    const pr = userOptions.popoverRules;
-    if (pr.alignTolerancePx !== undefined) {
-      validateFiniteRange('popoverRules.alignTolerancePx', pr.alignTolerancePx, 1.5, 0, 10);
-    }
-    const popNearMin =
-      pr.nearMissMinPx !== undefined
-        ? validateFiniteRange('popoverRules.nearMissMinPx', pr.nearMissMinPx, 2, 0.5, 30)
-        : 2;
-    if (pr.maxAlignDriftPx !== undefined) {
-      validateFiniteRange('popoverRules.maxAlignDriftPx', pr.maxAlignDriftPx, 16, popNearMin, 80);
-    }
-    const popMinGap =
-      pr.minAnchorGapPx !== undefined
-        ? validateFiniteRange('popoverRules.minAnchorGapPx', pr.minAnchorGapPx, 1, 0, 32)
-        : 1;
-    if (pr.maxAnchorGapPx !== undefined) {
-      validateFiniteRange('popoverRules.maxAnchorGapPx', pr.maxAnchorGapPx, 24, popMinGap, 80);
-    }
-    if (pr.overflowTolerancePx !== undefined) {
-      validateFiniteRange('popoverRules.overflowTolerancePx', pr.overflowTolerancePx, 1.5, 0, 20);
-    }
-  }
 
   const lang: ReportLang = normalizeReportLang(userOptions?.lang);
 
@@ -437,6 +402,129 @@ function countCompatibleMembers(
 }
 
 /**
+ * Single source of truth for redline finding badge text shared by Web Canvas and Node offscreen PNG renderers.
+ */
+export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): string {
+  const sign = f.deltaPx > 0 ? `+${f.deltaPx}` : `${f.deltaPx}`;
+  if (f.rule === 'icon-text-contact') {
+    const gap = f.opticalMetrics?.iconTextRowGap;
+    const gapUnit = f.opticalMetrics?.unit ?? unit;
+    if (gap === undefined || !Number.isFinite(gap)) return `${f.id} icon-gap unknown`;
+    if (gap === 0) return `${f.id} icon-touch:0${gapUnit}`;
+    return `${f.id} icon-gap${gap < 0 ? ' est' : ''}:${gap}${gapUnit}`;
+  }
+  if (f.axis === 'optical' && f.opticalMetrics) {
+    const om = f.opticalMetrics;
+    if (f.rule === 'pill-text-horizontal-asymmetry') {
+      return `${f.id} L:${om.leftGap} R:${om.rightGap}${om.unit} (${sign}${om.unit})`;
+    }
+    if (f.rule === 'icon-text-misalign') {
+      return `${f.id} icon-Y (${sign}${om.unit})`;
+    }
+    if (f.rule === 'icon-text-gap-drift') {
+      return `${f.id} icon-gap:${om.iconTextGap ?? 0}${om.unit} (${sign}${om.unit})`;
+    }
+    if (f.rule === 'field-group-text-inset-drift') {
+      return `${f.id} inset:${om.textLeftInset}${om.unit} (${sign}${om.unit})`;
+    }
+    if (f.rule === 'content-clipped-or-overflow') {
+      return `${f.id} CLIP L:${om.leftGap} R:${om.rightGap} B:${om.bottomGap}${om.unit}`;
+    }
+    if (f.rule === 'low-contrast-text') {
+      return `${f.id} contrast:${om.contrastRatio ?? 0}:1`;
+    }
+    return `${f.id} T:${om.topGap} B:${om.bottomGap}${om.unit} (${sign}${om.unit})`;
+  }
+  if (f.spacingMetrics) {
+    const sm = f.spacingMetrics;
+    const smUnit = sm.unit ?? unit;
+    if (sm.kind === 'touch-target') {
+      return `${f.id} ${Math.round(f.subject.rect.width)}x${Math.round(f.subject.rect.height)}<${sm.expectedPx ?? 44}${smUnit}`;
+    }
+    if (sm.kind === 'safe-area') {
+      return `${f.id} safe-area ${sm.direction ?? ''} (${sign}${smUnit})`;
+    }
+    if (f.rule === 'popover-viewport-overflow') {
+      return `${f.id} popover-overflow ${sm.direction ?? ''} (+${f.deltaPx}${smUnit})`;
+    }
+    if (f.rule === 'popover-anchor-gap') {
+      return sm.kind === 'overlap'
+        ? `${f.id} popover-overlap (${f.deltaPx}${smUnit})`
+        : `${f.id} popover-gap:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 1}${smUnit}`;
+    }
+    if (f.rule === 'block-gap-collapsed') {
+      return `${f.id} block-gap:${sm.measuredPx ?? 0}${smUnit}`;
+    }
+    if (f.rule === 'heading-proximity-violation') {
+      return `${f.id} heading-gap:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 0}${smUnit}`;
+    }
+    if (f.rule === 'control-unexpected-wrap') {
+      return `${f.id} wrap:${sm.measuredPx ?? 2}L`;
+    }
+    if (f.rule === 'container-center-drift') {
+      return `${f.id} center (${sign}${smUnit})`;
+    }
+    if (f.rule === 'grid-column-width-drift') {
+      return `${f.id} W:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 0}${smUnit}`;
+    }
+    if (f.rule === 'responsive-stretch-overflow') {
+      return `${f.id} stretch:${sm.measuredPx ?? 0}${smUnit}`;
+    }
+    if (f.rule === 'image-aspect-distortion') {
+      return sm.measuredPx === 0 ? `${f.id} img-broken` : `${f.id} img:${sm.measuredPx}x`;
+    }
+    if (f.rule === 'focus-ring-clipped') {
+      return `${f.id} focus-clip:${sm.direction ?? ''}`;
+    }
+    if (f.rule === 'surface-boundary-invisible') {
+      return `${f.id} low-surface-contrast`;
+    }
+    if (f.rule === 'horizontal-page-overflow') {
+      return `${f.id} page-overflow (+${f.deltaPx}${smUnit})`;
+    }
+    if (f.rule === 'viewport-edge-flush') {
+      return `${f.id} edge-flush:${sm.measuredPx ?? 0}${smUnit}`;
+    }
+    if (sm.kind === 'overlap') {
+      return `${f.id} overlap (${sign}${smUnit})`;
+    }
+    if (sm.kind === 'overflow') {
+      return `${f.id} overflow ${sm.direction ?? ''} (+${f.deltaPx}${smUnit})`;
+    }
+    if (typeof sm.measuredPx === 'number' && typeof sm.expectedPx === 'number') {
+      return `${f.id} ${sm.kind}:${sm.measuredPx} vs ${sm.expectedPx}${smUnit}`;
+    }
+    return `${f.id} ${f.rule} (${sign}${smUnit})`;
+  }
+  if (f.rule === 'popover-anchor-misalign') {
+    return `${f.id} popover-align (${sign}${unit})`;
+  }
+  if (f.axis === 'size') {
+    return `${f.id} H:${Math.round(f.anchor.rect.height)}${unit} vs ${Math.round(f.subject.rect.height)}${unit} (${sign}${unit})`;
+  }
+  return `${f.id} ${f.rule} (${sign}${unit})`;
+}
+
+/**
+ * Single source of truth for the redline HUD telemetry bar shared by Web Canvas and Node offscreen PNG renderers.
+ */
+export function formatOverlayHudTitle(
+  metrics: OverlayDto['metrics'],
+  layer?: OverlayDto['layer'],
+): string {
+  const layerLabel = layer?.label ? ` (${layer.label.slice(0, 20)})` : '';
+  const layerTag = layer ? ` | Layer:${layer.kind}${layerLabel}` : '';
+  const scoreLabel = formatConfidenceScoreLabel(
+    metrics.gridScore,
+    metrics.extractionConfidence,
+    metrics.totalAtoms,
+    'en',
+    'hud',
+  );
+  return `UI Caliper${layerTag} | ${scoreLabel} | X:${metrics.strongXRails} Y:${metrics.strongYRails} | Findings:${metrics.findingCount}`;
+}
+
+/**
  * Build a minimal DTO suitable for fast IPC transfer to the browser `<canvas>` overlay
  * or Node offscreen PNG redline renderer.
  * When `subsetFindings` is provided, only those findings are included (used for focused local crops).
@@ -448,26 +536,29 @@ export function buildOverlayDto(
   layer?: LayerMeta,
 ): OverlayDto {
   const sourceFindings = subsetFindings ?? analysis.findings;
+  const dtoLayer: OverlayDto['layer'] = layer
+    ? {
+        kind: layer.kind,
+        label: layer.label,
+        surfaceRect: layer.anchor?.surfaceRect,
+        triggerRect: layer.anchor?.triggerRect,
+      }
+    : undefined;
+  const dtoMetrics: OverlayDto['metrics'] = {
+    gridScore: analysis.metrics.gridScore,
+    strongXRails: analysis.metrics.strongXRails,
+    strongYRails: analysis.metrics.strongYRails,
+    findingCount: analysis.metrics.findingCount,
+    totalAtoms: analysis.metrics.totalAtoms,
+    ...(analysis.coverage?.extractionConfidence
+      ? { extractionConfidence: analysis.coverage.extractionConfidence }
+      : {}),
+  };
   return {
     unit,
-    layer: layer
-      ? {
-          kind: layer.kind,
-          label: layer.label,
-          surfaceRect: layer.anchor?.surfaceRect,
-          triggerRect: layer.anchor?.triggerRect,
-        }
-      : undefined,
-    metrics: {
-      gridScore: analysis.metrics.gridScore,
-      strongXRails: analysis.metrics.strongXRails,
-      strongYRails: analysis.metrics.strongYRails,
-      findingCount: analysis.metrics.findingCount,
-      totalAtoms: analysis.metrics.totalAtoms,
-      ...(analysis.coverage?.extractionConfidence
-        ? { extractionConfidence: analysis.coverage.extractionConfidence }
-        : {}),
-    },
+    hudTitle: formatOverlayHudTitle(dtoMetrics, dtoLayer),
+    layer: dtoLayer,
+    metrics: dtoMetrics,
     xRails: subsetFindings
       ? []
       : analysis.xRails
@@ -486,6 +577,7 @@ export function buildOverlayDto(
       axis: f.axis,
       severity: f.severity,
       deltaPx: f.deltaPx,
+      badgeText: formatOverlayFindingBadge(f, unit),
       railCoord: f.railCoord,
       anchorRect: f.anchor.rect,
       subjectRect: f.subject.rect,
@@ -534,6 +626,24 @@ function computeFindingPenalty(findings: readonly LayoutFinding[]): number {
 }
 
 /**
+ * Single source of truth for transparent 0..100 `gridScore` computation across initial rail
+ * analysis and post-merge stages. Zero-atom frames return 0 (unscorable/empty).
+ */
+export function computeGridScore(
+  metrics: Pick<GridMetrics, 'totalAtoms' | 'railCoverageRatio' | 'offRailRatio'>,
+  findings: readonly LayoutFinding[],
+): number {
+  if (metrics.totalAtoms === 0) return 0;
+  const cohesionPenalty =
+    metrics.totalAtoms >= 6 && metrics.railCoverageRatio < 0.35
+      ? (0.35 - metrics.railCoverageRatio) * 30
+      : 0;
+  const baseAlignmentScore = 100 - metrics.offRailRatio * 40 - cohesionPenalty;
+  const findingPenalty = computeFindingPenalty(findings);
+  return round2(Math.max(0, Math.min(100, baseAlignmentScore - findingPenalty)));
+}
+
+/**
  * Pure helper to merge additional plugin findings (such as pixel-level optical pill findings)
  * into a RailGridAnalysis with sequential IDs and recalculated transparent metrics.
  */
@@ -549,11 +659,7 @@ export function mergeAdditionalFindings(
 
   const m = analysis.metrics;
   const crossRegionFindingCount = allFindings.filter((f) => f.crossRegion).length;
-  const cohesionPenalty =
-    m.totalAtoms >= 6 && m.railCoverageRatio < 0.35 ? (0.35 - m.railCoverageRatio) * 30 : 0;
-  const baseAlignmentScore = 100 - m.offRailRatio * 40 - cohesionPenalty;
-  const findingPenalty = computeFindingPenalty(allFindings);
-  const gridScore = round2(Math.max(0, Math.min(100, baseAlignmentScore - findingPenalty)));
+  const gridScore = computeGridScore(m, allFindings);
 
   return {
     ...analysis,
@@ -1386,11 +1492,10 @@ export function analyzeRailGrid(
 
   // Penalize off-rail drift + findings AND gently reflect low rail cohesion when a busy page (>= 6 atoms)
   // has very few shared rails (so chaotic unaligned layouts don't falsely display 100/100).
-  const cohesionPenalty =
-    atoms.length >= 6 && railCoverageRatio < 0.35 ? (0.35 - railCoverageRatio) * 30 : 0;
-  const baseAlignmentScore = 100 - offRailRatio * 40 - cohesionPenalty;
-  const findingPenalty = computeFindingPenalty(finalizedFindings);
-  const gridScore = round2(Math.max(0, Math.min(100, baseAlignmentScore - findingPenalty)));
+  const gridScore = computeGridScore(
+    { totalAtoms: atoms.length, railCoverageRatio, offRailRatio },
+    finalizedFindings,
+  );
 
   const metrics: GridMetrics = {
     totalAtoms: atoms.length,

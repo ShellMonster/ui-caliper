@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { planFindingCrops, type CropPlanOptions } from '../core/crops.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../core/offscreen-redline.js';
+import { normalizeReportLang } from '../core/i18n.js';
 import { analyzeAtomsAndOptical } from '../core/pipeline.js';
 import { decodePng, encodePng } from '../core/png-codec.js';
 import { buildOverlayDto } from '../core/rails.js';
@@ -68,6 +69,7 @@ export async function analyzeCaptureSnapshot(
   options: SnapshotAnalyzeOptions = {},
 ): Promise<PageScanResult> {
   const decodedImage = snapshot.rawScreenshotPng ? decodePng(snapshot.rawScreenshotPng) : undefined;
+  const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
 
   let analysis = analyzeAtomsAndOptical({
     atoms: snapshot.atoms,
@@ -80,7 +82,7 @@ export async function analyzeCaptureSnapshot(
     snapshotSafeArea: snapshot.safeArea,
     opticalOcclusions: snapshot.opticalOcclusions,
     opticalOcclusionOverflow: options.opticalOcclusionOverflow,
-    lang: options.lang ?? options.analyzerOptions?.lang,
+    lang: resolvedLang,
     stats: snapshot.stats,
     decodedScreenshot: decodedImage,
     analyzerOptions: options.analyzerOptions,
@@ -153,7 +155,9 @@ export async function analyzeCaptureSnapshot(
             severity: item.severity,
             clip: item.clip,
             screenshotPath: shotPath,
-            summary: item.findings.map((finding) => finding.message).join('；'),
+            summary: item.findings
+              .map((finding) => finding.message)
+              .join(resolvedLang === 'en' ? '; ' : '；'),
           });
         }
 

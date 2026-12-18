@@ -1961,9 +1961,6 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         Boolean(el.closest('[role="listbox"], [role="menu"], ul, ol')));
 
     if (isOptionRole || isOverlayMenuLi) {
-      if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') {
-        return;
-      }
       if (rect.height < 18 || rect.height > 64 || rect.width < 24 || seenAtomElements.has(el)) {
         return;
       }
@@ -2164,9 +2161,6 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           });
         }
       }
-      return;
-    }
-    if ((el as HTMLButtonElement | HTMLInputElement).disabled || el.getAttribute('aria-disabled') === 'true') {
       return;
     }
 
@@ -4078,6 +4072,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     let isDisabled: boolean | undefined;
     if (item.kind === 'control') {
       if (
+        Boolean((item.el as HTMLButtonElement | HTMLInputElement).disabled) ||
         item.el.hasAttribute('disabled') ||
         item.el.getAttribute('aria-disabled') === 'true' ||
         Boolean(item.el.closest('[aria-disabled="true"], fieldset[disabled]'))
@@ -5101,162 +5096,121 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const checkBottom = clipsY && overH > 4.5 && el.tagName !== 'SPAN';
     if (!checkRight && !checkBottom) continue;
 
-    if (checkRight) {
-      // W2.5: Confirm true DOM content rightmost boundary & reject false scrollWidth inflation
-      // caused by decorative absolute `pointer-events: none` pseudo-elements (e.g. sticky column shadows).
-      const borderR = Number.parseFloat(s.borderRightWidth) || 0;
-      const padR = Number.parseFloat(s.paddingRight) || 0;
-      const innerRightLimit = r.right - borderR - padR;
-      let maxContentRight = Number.NEGATIVE_INFINITY;
-      let measuredAnyContent = false;
-      try {
-        const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        const rng = document.createRange();
-        let tn = tw.nextNode();
-        let tCount = 0;
-        while (tn && tCount < 12) {
-          if (tn.nodeValue && tn.nodeValue.trim().length > 0) {
-            const pEl = tn.parentElement;
-            if (pEl && !SKIP_TAGS.has(pEl.tagName)) {
-              const ps = getStyle(pEl);
-              if (ps.display !== 'none' && ps.visibility !== 'hidden' && ps.pointerEvents !== 'none') {
-                tCount++;
-                rng.selectNodeContents(tn);
+    // Shared real text/child Range measurement for both horizontal & vertical clip verification
+    // so a false-positive right decorative pseudo-element never shadows a genuine bottom text clip.
+    let maxContentRight = Number.NEGATIVE_INFINITY;
+    let maxContentBottom = Number.NEGATIVE_INFINITY;
+    let measuredRight = false;
+    let measuredBottom = false;
+    try {
+      const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const rng = document.createRange();
+      let tn = tw.nextNode();
+      let tCount = 0;
+      while (tn && tCount < 12) {
+        if (tn.nodeValue && tn.nodeValue.trim().length > 0) {
+          const pEl = tn.parentElement;
+          if (pEl && !SKIP_TAGS.has(pEl.tagName)) {
+            const ps = getStyle(pEl);
+            if (ps.display !== 'none' && ps.visibility !== 'hidden' && ps.pointerEvents !== 'none') {
+              tCount++;
+              rng.selectNodeContents(tn);
+              if (checkRight) {
                 const tr = rng.getBoundingClientRect();
                 if (tr.width >= 1 && tr.height >= 1) {
                   if (tr.right > maxContentRight) maxContentRight = tr.right;
-                  measuredAnyContent = true;
+                  measuredRight = true;
                 }
               }
-            }
-          }
-          tn = tw.nextNode();
-        }
-      } catch {
-        // Ignore range errors
-      }
-      const maxDirectCh = Math.min(el.children.length, 12);
-      for (let ci = 0; ci < maxDirectCh; ci++) {
-        const ch = el.children[ci] as HTMLElement;
-        if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
-        const cs = getStyle(ch);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none') {
-          continue;
-        }
-        const cr = getRect(ch);
-        if (cr.width >= 1 && cr.height >= 1) {
-          const allowChildScrollRight =
-            cs.textOverflow !== 'ellipsis' && cs.overflowX !== 'auto' && cs.overflowX !== 'scroll';
-          const chRight = allowChildScrollRight
-            ? Math.max(cr.right, cr.left + ch.scrollWidth)
-            : cr.right;
-          if (chRight > maxContentRight) maxContentRight = chRight;
-          measuredAnyContent = true;
-        }
-      }
-
-      const afterStyle = getStyle(el, '::after');
-      const beforeStyle = getStyle(el, '::before');
-      const hasDecorPseudo =
-        (afterStyle.content !== 'none' &&
-          afterStyle.content !== 'normal' &&
-          afterStyle.content !== '' &&
-          afterStyle.position === 'absolute' &&
-          afterStyle.pointerEvents === 'none') ||
-        (beforeStyle.content !== 'none' &&
-          beforeStyle.content !== 'normal' &&
-          beforeStyle.content !== '' &&
-          beforeStyle.position === 'absolute' &&
-          beforeStyle.pointerEvents === 'none');
-
-      const realOverflow = measuredAnyContent ? round2(maxContentRight - innerRightLimit) : overW;
-      const isFalseClip =
-        (measuredAnyContent && realOverflow <= 1.5) ||
-        (hasDecorPseudo && (!measuredAnyContent || realOverflow <= 1.5));
-
-      if (!isFalseClip) {
-        const reportedOver =
-          hasDecorPseudo && measuredAnyContent ? round2(Math.min(overW, realOverflow)) : overW;
-        if (reportedOver > 2.5) recordClip('right', reportedOver);
-      }
-    } else if (checkBottom) {
-      // W2-F2a: Mirror checkRight by measuring actual visible text/child bottom bounds via
-      // `Range.getClientRects()` so single-line CSS `line-height` trailing whitespace exceeding
-      // container height does not false-flag `content-clipped-or-overflow` when zero glyphs are cut.
-      const borderB = Number.parseFloat(s.borderBottomWidth) || 0;
-      const innerBottomLimit = r.bottom - borderB;
-      let maxContentBottom = Number.NEGATIVE_INFINITY;
-      let measuredAnyContent = false;
-      try {
-        const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        const rng = document.createRange();
-        let tn = tw.nextNode();
-        let tCount = 0;
-        while (tn && tCount < 12) {
-          if (tn.nodeValue && tn.nodeValue.trim().length > 0) {
-            const pEl = tn.parentElement;
-            if (pEl && !SKIP_TAGS.has(pEl.tagName)) {
-              const ps = getStyle(pEl);
-              if (ps.display !== 'none' && ps.visibility !== 'hidden' && ps.pointerEvents !== 'none') {
-                tCount++;
-                rng.selectNodeContents(tn);
+              if (checkBottom) {
                 const rects = rng.getClientRects();
                 const maxRects = Math.min(rects.length, 24);
                 for (let ri = 0; ri < maxRects; ri++) {
                   const tr = rects[ri];
                   if (tr.width >= 1 && tr.height >= 1) {
                     if (tr.bottom > maxContentBottom) maxContentBottom = tr.bottom;
-                    measuredAnyContent = true;
+                    measuredBottom = true;
                   }
                 }
               }
             }
           }
-          tn = tw.nextNode();
         }
-      } catch {
-        // Ignore range errors
+        tn = tw.nextNode();
       }
-      const maxDirectCh = Math.min(el.children.length, 12);
-      for (let ci = 0; ci < maxDirectCh; ci++) {
-        const ch = el.children[ci] as HTMLElement;
-        if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
-        const cs = getStyle(ch);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none') {
-          continue;
+    } catch {
+      // Ignore range errors
+    }
+    const maxDirectCh = Math.min(el.children.length, 12);
+    for (let ci = 0; ci < maxDirectCh; ci++) {
+      const ch = el.children[ci] as HTMLElement;
+      if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
+      const cs = getStyle(ch);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none') {
+        continue;
+      }
+      const cr = getRect(ch);
+      if (cr.width >= 1 && cr.height >= 1) {
+        if (checkRight) {
+          const allowChildScrollRight =
+            cs.textOverflow !== 'ellipsis' && cs.overflowX !== 'auto' && cs.overflowX !== 'scroll';
+          const chRight = allowChildScrollRight
+            ? Math.max(cr.right, cr.left + ch.scrollWidth)
+            : cr.right;
+          if (chRight > maxContentRight) maxContentRight = chRight;
+          measuredRight = true;
         }
-        const cr = getRect(ch);
-        if (cr.width >= 1 && cr.height >= 1) {
-          // Only use a child's own scroll/box bottom if it contains non-text media or wraps content beyond text ranges
-          if (ch.matches('img, svg, canvas, video, button, input, select')) {
-            if (cr.bottom > maxContentBottom) maxContentBottom = cr.bottom;
-            measuredAnyContent = true;
-          }
+        if (checkBottom && ch.matches('img, svg, canvas, video, button, input, select')) {
+          if (cr.bottom > maxContentBottom) maxContentBottom = cr.bottom;
+          measuredBottom = true;
         }
       }
+    }
 
-      const afterStyle = getStyle(el, '::after');
-      const beforeStyle = getStyle(el, '::before');
-      const hasDecorPseudo =
-        (afterStyle.content !== 'none' &&
-          afterStyle.content !== 'normal' &&
-          afterStyle.content !== '' &&
-          afterStyle.position === 'absolute' &&
-          afterStyle.pointerEvents === 'none') ||
-        (beforeStyle.content !== 'none' &&
-          beforeStyle.content !== 'normal' &&
-          beforeStyle.content !== '' &&
-          beforeStyle.position === 'absolute' &&
-          beforeStyle.pointerEvents === 'none');
+    const afterStyle = getStyle(el, '::after');
+    const beforeStyle = getStyle(el, '::before');
+    const hasDecorPseudo =
+      (afterStyle.content !== 'none' &&
+        afterStyle.content !== 'normal' &&
+        afterStyle.content !== '' &&
+        afterStyle.position === 'absolute' &&
+        afterStyle.pointerEvents === 'none') ||
+      (beforeStyle.content !== 'none' &&
+        beforeStyle.content !== 'normal' &&
+        beforeStyle.content !== '' &&
+        beforeStyle.position === 'absolute' &&
+        beforeStyle.pointerEvents === 'none');
 
-      const realOverflow = measuredAnyContent ? round2(maxContentBottom - innerBottomLimit) : overH;
+    let recordedRightClip = false;
+    if (checkRight) {
+      const borderR = Number.parseFloat(s.borderRightWidth) || 0;
+      const padR = Number.parseFloat(s.paddingRight) || 0;
+      const innerRightLimit = r.right - borderR - padR;
+      const realOverflow = measuredRight ? round2(maxContentRight - innerRightLimit) : overW;
       const isFalseClip =
-        (measuredAnyContent && realOverflow <= 1.5) ||
-        (hasDecorPseudo && (!measuredAnyContent || realOverflow <= 1.5));
+        (measuredRight && realOverflow <= 1.5) ||
+        (hasDecorPseudo && (!measuredRight || realOverflow <= 1.5));
 
       if (!isFalseClip) {
         const reportedOver =
-          hasDecorPseudo && measuredAnyContent ? round2(Math.min(overH, realOverflow)) : overH;
+          hasDecorPseudo && measuredRight ? round2(Math.min(overW, realOverflow)) : overW;
+        if (reportedOver > 2.5) {
+          recordClip('right', reportedOver);
+          recordedRightClip = true;
+        }
+      }
+    }
+    if (!recordedRightClip && checkBottom) {
+      const borderB = Number.parseFloat(s.borderBottomWidth) || 0;
+      const innerBottomLimit = r.bottom - borderB;
+      const realOverflow = measuredBottom ? round2(maxContentBottom - innerBottomLimit) : overH;
+      const isFalseClip =
+        (measuredBottom && realOverflow <= 1.5) ||
+        (hasDecorPseudo && (!measuredBottom || realOverflow <= 1.5));
+
+      if (!isFalseClip) {
+        const reportedOver =
+          hasDecorPseudo && measuredBottom ? round2(Math.min(overH, realOverflow)) : overH;
         if (reportedOver > 2.5) recordClip('bottom', reportedOver);
       }
     }

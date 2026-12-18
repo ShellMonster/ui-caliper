@@ -241,35 +241,35 @@ Desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `x-rail-left-drift` | Web / iOS / Android | Same-region or cross-card left edge drifts off a global X rail (2–10 px/pt/dp near-miss) |
-| `x-rail-right-drift` | Web / iOS / Android | Same-region or cross-card right edge drifts off a global X rail |
-| `y-rail-row-misalign` | Web / iOS / Android | Controls in the same visual row fail to share a bottom edge or vertical centerline |
-| `y-rail-card-top-drift` | Web / iOS / Android | Side-by-side cards have slightly misaligned top edges |
-| `y-rail-card-bottom-drift` | Web / iOS / Android | Side-by-side cards have nearly-aligned but drifted bottom edges |
-| `row-height-inconsistent` | Web / iOS / Android | Controls on the same visual row have inconsistent heights (e.g., 32px input next to 28px button) |
+| `x-rail-left-drift` | Web / iOS / Android / macOS | Same-region or cross-card left edge drifts off a global X rail (2–10 px/pt/dp near-miss) |
+| `x-rail-right-drift` | Web / iOS / Android / macOS | Same-region or cross-card right edge drifts off a global X rail |
+| `y-rail-row-misalign` | Web / iOS / Android / macOS | Controls in the same visual row fail to share a bottom edge or vertical centerline |
+| `y-rail-card-top-drift` | Web / iOS / Android / macOS | Side-by-side cards have slightly misaligned top edges |
+| `y-rail-card-bottom-drift` | Web / iOS / Android / macOS | Side-by-side cards have nearly-aligned but drifted bottom edges |
+| `row-height-inconsistent` | Web / iOS / Android / macOS | Controls on the same visual row have inconsistent heights (e.g., 32px input next to 28px button) |
 
 ### 2. Spacing, Block Breathing, Padding, Collisions, Grid & Mobile Guidelines (18 Rules · `src/core/spacing-rules.ts`)
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `sibling-gap-inconsistent` | Web / iOS / Android | Uneven adjacent gaps among sibling elements in a row or column (retains `0`-gap samples) |
-| `block-gap-collapsed` | Web / iOS / Android | Adjacent standalone blocks (top bar↔card, card↔card, card↔table) stuck together with `0–4px` collapsed gap (exempts flush-joined lists & full-bleed squared bars) |
-| `heading-proximity-violation` | Web / iOS / Android | Gestalt proximity inversion (heading closer to unrelated upper block than its own content below) or cramped `< 2px` above a block |
-| `card-padding-asymmetry` | Web / iOS / Android | Asymmetric left vs. right inner padding within a single card or section |
-| `card-padding-vertical-asymmetry` | Web / iOS / Android | Asymmetric top vs. bottom card inner padding or cramped edge (`< 4px` vs `>= 10px` opposite) |
-| `card-padding-inconsistent` | Web / iOS / Android | Inconsistent left/top/right/bottom inner padding across peer cards at the same nesting depth (isolates nested cards) |
-| `viewport-margin-asymmetry` | Web / iOS / Android | Asymmetric left vs. right viewport margins around the main content area |
-| `viewport-edge-flush` | Web / iOS / Android | Non-full-bleed top-level card/table/control sitting flush (`<= 1.5px`) against left or right viewport edge |
-| `element-overlap` | Web / iOS / Android | Non-ancestor elements or blocks (`control`/`heading`/`card`/`table`) overlapping/colliding (STR R-Tree broad phase + OBB/SAT narrow phase for rotated elements + Web-only `elementsFromPoint` sticky/fixed occlusion probe) |
-| `element-crowded` | Web / iOS / Android | Controls, pills, or headings in a row packed uncomfortably close (`< 2px/pt/dp`) |
-| `content-clipped-or-overflow` | Web / iOS / Android | Child extends beyond parent bounds (geometry) or glyph ink clips against container edge (pixel) |
-| `grid-column-width-drift` | Web / iOS / Android | Side-by-side equal-width cards drifting `3–24px` in width (e.g. missing `min-w-0`) |
-| `container-center-drift` | Web / iOS / Android | Sole centered heading or control inside a card drifting `3–20px` off its parent horizontal center |
-| `form-label-control-misalign` | Web / iOS / Android | Form `<label>` vertically misaligned with its paired input field or inconsistent horizontal gap across stacked rows |
-| `responsive-stretch-overflow` | Web | Single-line input field unconstrained on ultra-wide screens (`>= 1600px` viewport, input `>= 1200px` & `>= 72%` width) |
+| `sibling-gap-inconsistent` | Web / iOS / Android / macOS | Uneven adjacent gaps among sibling elements in a row or column (retains `0`-gap samples) |
+| `block-gap-collapsed` | Web / iOS / Android / macOS | Adjacent standalone blocks (top bar↔card, card↔card, card↔table) stuck together with `0–4px` collapsed gap (exempts flush-joined lists & full-bleed squared bars) |
+| `heading-proximity-violation` | Web / iOS / Android / macOS | Gestalt proximity inversion (heading closer to unrelated upper block than its own content below) or cramped `< 2px` above a block |
+| `card-padding-asymmetry` | Web / iOS / Android / macOS | Asymmetric left vs. right inner padding within a single card or section |
+| `card-padding-vertical-asymmetry` | Web / iOS / Android / macOS | Asymmetric top vs. bottom card inner padding or cramped edge (`< 4px` vs `>= 10px` opposite) |
+| `card-padding-inconsistent` | Web / iOS / Android / macOS | Inconsistent left/top/right/bottom inner padding across peer cards at the same nesting depth (isolates nested cards) |
+| `viewport-margin-asymmetry` | Web / iOS / Android / macOS | Asymmetric left vs. right viewport margins around the main content area |
+| `viewport-edge-flush` | Web / iOS / Android / macOS | Non-full-bleed top-level card/table/control sitting flush (`<= 1.5px`) against left or right viewport edge |
+| `element-overlap` | Web / iOS / Android / macOS | Non-ancestor elements or blocks (`control`/`heading`/`card`/`table`) overlapping/colliding (STR R-Tree broad phase + OBB/SAT narrow phase for rotated elements + Web-only `elementsFromPoint` sticky/fixed occlusion probe) |
+| `element-crowded` | Web / iOS / Android / macOS | Controls, pills, or headings in a row packed uncomfortably close (`< 2px/pt/dp`) |
+| `content-clipped-or-overflow` | Web / iOS / Android / macOS | Child extends beyond parent bounds (geometry) or glyph ink clips against container edge (pixel) |
+| `grid-column-width-drift` | Web / iOS / Android / macOS | Side-by-side equal-width cards drifting `3–24px` in width (e.g. missing `min-w-0`) |
+| `container-center-drift` | Web / iOS / Android / macOS | Sole centered heading or control inside a card drifting `3–20px` off its parent horizontal center |
+| `form-label-control-misalign` | Web / iOS / Android / macOS | Form `<label>` vertically misaligned with its paired input field or inconsistent horizontal gap across stacked rows |
+| `responsive-stretch-overflow` | Web / macOS | Single-line input field unconstrained on ultra-wide screens (`>= 1600px/pt` viewport, input `>= 1200px/pt` & `>= 72%` width) |
 | `safe-area-violation` | iOS / Android | Interactive control intrudes into notch / Dynamic Island / Home Indicator / system bars (exempts navigation bar subtrees) |
 | `touch-target-too-small` | iOS / Android | Raw touch target smaller than iOS `44×44pt` or Android `48×48dp` guidelines (configurable) |
-| `spacing-off-grid` | Web / iOS / Android | **Off by default**; enabled via `--grid-step <n>` to verify spacing and card padding align to the grid step |
+| `spacing-off-grid` | Web / iOS / Android / macOS | **Off by default**; enabled via `--grid-step <n>` to verify spacing and card padding align to the grid step |
 
 ### 3. Pixel-Ink Optical Centering, Real-Pixel Contrast & Surface Visibility (10 Rules · `src/core/pill-optical.ts`)
 
@@ -277,16 +277,16 @@ Rounded-box SDF clipping and ink centroids help separate visible text from contr
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `pill-text-vertical-asymmetry` | Web / iOS / Android | Uneven optical top vs. bottom text padding inside a pill or button (visually shifted up/down) |
-| `pill-group-text-padding-drift` | Web / iOS / Android | Inconsistent vertical optical text padding across multiple pills on the same row |
-| `pill-text-horizontal-asymmetry` | Web / iOS / Android | Asymmetric left vs. right optical padding of content (icon + label) inside a pill or button |
-| `icon-text-misalign` | Web / iOS / Android | Icon and text optical centerlines are not vertically aligned inside a button or pill |
-| `icon-text-gap-drift` | Web / iOS / Android | Inconsistent icon-to-text spacing across sibling icon+label controls in the same region |
+| `pill-text-vertical-asymmetry` | Web / iOS / Android / macOS | Uneven optical top vs. bottom text padding inside a pill or button (visually shifted up/down) |
+| `pill-group-text-padding-drift` | Web / iOS / Android / macOS | Inconsistent vertical optical text padding across multiple pills on the same row |
+| `pill-text-horizontal-asymmetry` | Web / iOS / Android / macOS | Asymmetric left vs. right optical padding of content (icon + label) inside a pill or button |
+| `icon-text-misalign` | Web / iOS / Android / macOS | Icon and text optical centerlines are not vertically aligned inside a button or pill |
+| `icon-text-gap-drift` | Web / iOS / Android / macOS | Inconsistent icon-to-text spacing across sibling icon+label controls in the same region |
 | `icon-text-contact` | Web / SDK with `iconTextHint` | Checks button icon and text ink on the same scanline. `opticalMetrics.iconTextRowGap` of 0 means observed contact, a negative value estimates overlap, and a positive gap raises no warning. Missing evidence leaves contact unknown. |
-| `field-text-optical-drift` | Web / iOS / Android | Vertically off-center text inside text inputs / search fields (including border-only white-bg inputs) |
-| `field-group-text-inset-drift` | Web / iOS / Android | Left-aligned stacked input fields with mismatched internal left text insets |
-| `low-contrast-text` | Web / iOS / Android | Compares sampled text and background colors against WCAG AA thresholds (4.5:1 normal, 3:1 large), independently of icon spacing |
-| `surface-boundary-invisible` | Web / iOS / Android | Card surface and border melt into surrounding background across `>= 3/4` edges (negligible luminance delta) |
+| `field-text-optical-drift` | Web / iOS / Android / macOS | Vertically off-center text inside text inputs / search fields (including border-only white-bg inputs) |
+| `field-group-text-inset-drift` | Web / iOS / Android / macOS | Left-aligned stacked input fields with mismatched internal left text insets |
+| `low-contrast-text` | Web / iOS / Android / macOS | Compares sampled text and background colors against WCAG AA thresholds (4.5:1 normal, 3:1 large), independently of icon spacing |
+| `surface-boundary-invisible` | Web / iOS / Android / macOS | Card surface and border melt into surrounding background across `>= 3/4` edges (negligible luminance delta) |
 
 ### 4. Web DOM Layout Integrity & Media Rules (5 Rules · `src/core/dom-rules.ts`)
 
@@ -308,9 +308,9 @@ Layer exploration separates elements by layer and checks overlay geometry. Nativ
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `popover-anchor-misalign` | Web / iOS / Android | Dropdown/menu/popover edge misses its trigger's left, right, or center reference line by 2–16 px/pt/dp |
-| `popover-anchor-gap` | Web / iOS / Android | Dropdown/menu/popover overlaps its trigger, sits flush with zero gap, or floats excessively far away |
-| `popover-viewport-overflow` | Web / iOS / Android | Expanded popover, dialog, drawer, or sheet overflows any of the four viewport edges |
+| `popover-anchor-misalign` | Web / iOS / Android / macOS | Dropdown/menu/popover edge misses its trigger's left, right, or center reference line by 2–16 px/pt/dp |
+| `popover-anchor-gap` | Web / iOS / Android / macOS | Dropdown/menu/popover overlaps its trigger, sits flush with zero gap, or floats excessively far away |
+| `popover-viewport-overflow` | Web / iOS / Android / macOS | Expanded popover, dialog, drawer, or sheet overflows any of the four viewport edges |
 
 ---
 

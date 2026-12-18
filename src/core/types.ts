@@ -1,18 +1,31 @@
+import type {
+  FindingRule,
+  RuleEvidenceMeasurement,
+  RuleLimitationKey,
+} from './rule-catalog.js';
+
+export type { FindingRule };
+
 export type PlatformKind = 'web' | 'ios' | 'android' | 'macos';
 
 export type ReportLang = 'zh' | 'en';
 
 export type CoordUnit = 'px' | 'pt' | 'dp';
 
-export type LayerKind =
-  | 'base'
-  | 'dropdown'
-  | 'menu'
-  | 'popover'
-  | 'dialog'
-  | 'drawer'
-  | 'sheet'
-  | 'tab-panel';
+export const LAYER_KINDS = [
+  'base',
+  'dropdown',
+  'menu',
+  'popover',
+  'dialog',
+  'drawer',
+  'sheet',
+  'tab-panel',
+] as const;
+
+export type LayerKind = (typeof LAYER_KINDS)[number];
+
+export const VALID_LAYER_KINDS: ReadonlySet<LayerKind> = new Set(LAYER_KINDS);
 
 export type AtomKind = 'control' | 'card' | 'heading' | 'table';
 
@@ -389,50 +402,6 @@ export interface AtomDecision {
   };
 }
 
-export type FindingRule =
-  | 'x-rail-left-drift'
-  | 'x-rail-right-drift'
-  | 'y-rail-row-misalign'
-  | 'y-rail-card-top-drift'
-  | 'y-rail-card-bottom-drift'
-  | 'row-height-inconsistent'
-  | 'pill-text-vertical-asymmetry'
-  | 'pill-group-text-padding-drift'
-  | 'sibling-gap-inconsistent'
-  | 'card-padding-asymmetry'
-  | 'card-padding-vertical-asymmetry'
-  | 'card-padding-inconsistent'
-  | 'viewport-margin-asymmetry'
-  | 'viewport-edge-flush'
-  | 'block-gap-collapsed'
-  | 'heading-proximity-violation'
-  | 'grid-column-width-drift'
-  | 'container-center-drift'
-  | 'form-label-control-misalign'
-  | 'responsive-stretch-overflow'
-  | 'control-unexpected-wrap'
-  | 'horizontal-page-overflow'
-  | 'table-header-cell-misalign'
-  | 'image-aspect-distortion'
-  | 'focus-ring-clipped'
-  | 'pill-text-horizontal-asymmetry'
-  | 'icon-text-misalign'
-  | 'icon-text-gap-drift'
-  | 'icon-text-contact'
-  | 'field-text-optical-drift'
-  | 'field-group-text-inset-drift'
-  | 'low-contrast-text'
-  | 'surface-boundary-invisible'
-  | 'element-overlap'
-  | 'element-crowded'
-  | 'content-clipped-or-overflow'
-  | 'safe-area-violation'
-  | 'touch-target-too-small'
-  | 'spacing-off-grid'
-  | 'popover-anchor-misalign'
-  | 'popover-anchor-gap'
-  | 'popover-viewport-overflow';
-
 export type FindingAxis = Axis | 'size' | 'optical' | 'spacing';
 
 /**
@@ -526,6 +495,11 @@ export interface FindingReview {
   readonly source: string;
 }
 
+export interface FindingEvidenceHint {
+  readonly measurement?: RuleEvidenceMeasurement;
+  readonly limitations?: readonly RuleLimitationKey[];
+}
+
 export interface LayoutFinding {
   readonly id: string;
   readonly rule: FindingRule;
@@ -538,6 +512,8 @@ export interface LayoutFinding {
   readonly deltaPx: number;
   readonly crossRegion: boolean;
   readonly message: string;
+  /** Optional explicit measurement/limitation evidence emitted directly by a detector. */
+  readonly evidence?: FindingEvidenceHint;
   /** Optical ink-bounds measurements populated for pill/button/field optical findings. */
   readonly opticalMetrics?: OpticalTextMetrics;
   /** Geometric spacing/padding/overlap/safe-area metadata for redline rendering & reporting. */
@@ -768,6 +744,8 @@ export interface RailGridAnalysis {
  */
 export interface OverlayDto {
   readonly unit?: CoordUnit;
+  /** Precomputed single-source telemetry HUD line shared by Web Canvas and Node offscreen renderers. */
+  readonly hudTitle: string;
   readonly layer?: {
     readonly kind: LayerKind;
     readonly label: string;
@@ -789,6 +767,8 @@ export interface OverlayDto {
     readonly axis: FindingAxis;
     readonly severity: 'error' | 'warn';
     readonly deltaPx: number;
+    /** Precomputed single-source callout badge shared by Web Canvas and Node offscreen renderers. */
+    readonly badgeText: string;
     readonly railCoord?: number;
     readonly anchorRect: BoxRect;
     readonly subjectRect: BoxRect;

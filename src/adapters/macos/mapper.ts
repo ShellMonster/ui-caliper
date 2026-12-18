@@ -668,6 +668,7 @@ export function extractMacOSAtoms(
             ? { hasDistinctSurface: mapping.hasDistinctSurface }
             : {}),
           ...(mapping.isLeftAlignedContent ? { isLeftAlignedContent: true } : {}),
+          ...(mapping.kind === 'control' && !node.enabled ? { isDisabled: true } : {}),
           rect,
         };
         atoms.push(atom);

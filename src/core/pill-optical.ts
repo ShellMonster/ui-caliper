@@ -1887,12 +1887,28 @@ export function analyzePillOpticalAlignment(
     if (hClippedRight || hClippedLeft || vClippedBottom || vClippedTop) {
       clippedOverflowAtomIds.add(atom.id);
       const sideDesc = hClippedRight
-        ? `右侧贴边裁切（右留白 ${metrics.rightGap}${unit} vs 左留白 ${metrics.leftGap}${unit}）`
+        ? pickLang(
+            lang,
+            `右侧贴边裁切（右留白 ${metrics.rightGap}${unit} vs 左留白 ${metrics.leftGap}${unit}）`,
+            `right edge flush/clipped (right gap ${metrics.rightGap}${unit} vs left gap ${metrics.leftGap}${unit})`,
+          )
         : hClippedLeft
-          ? `左侧贴边裁切（左留白 ${metrics.leftGap}${unit} vs 右留白 ${metrics.rightGap}${unit}）`
+          ? pickLang(
+              lang,
+              `左侧贴边裁切（左留白 ${metrics.leftGap}${unit} vs 右留白 ${metrics.rightGap}${unit}）`,
+              `left edge flush/clipped (left gap ${metrics.leftGap}${unit} vs right gap ${metrics.rightGap}${unit})`,
+            )
           : vClippedBottom
-            ? `底部贴边裁切（下留白 ${metrics.bottomGap}${unit} vs 上留白 ${metrics.topGap}${unit}）`
-            : `顶部贴边裁切（上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}）`;
+            ? pickLang(
+                lang,
+                `底部贴边裁切（下留白 ${metrics.bottomGap}${unit} vs 上留白 ${metrics.topGap}${unit}）`,
+                `bottom edge flush/clipped (bottom gap ${metrics.bottomGap}${unit} vs top gap ${metrics.topGap}${unit})`,
+              )
+            : pickLang(
+                lang,
+                `顶部贴边裁切（上留白 ${metrics.topGap}${unit} vs 下留白 ${metrics.bottomGap}${unit}）`,
+                `top edge flush/clipped (top gap ${metrics.topGap}${unit} vs bottom gap ${metrics.bottomGap}${unit})`,
+              );
       const minGap = hClippedRight
         ? metrics.rightGap
         : hClippedLeft

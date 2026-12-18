@@ -313,16 +313,18 @@ describe('MCP stdio JSON-RPC handler', () => {
     expect(parsed.lang).toBe('en');
   });
 
-  it('keeps MCP web compatibility while rejecting its unsupported timeout option', async () => {
+  it('wires timeoutMs, captureCrops schema, and unknown-key rejection consistently across MCP tools', async () => {
     const webScanMock = vi.mocked(scanUrls);
     webScanMock.mockClear();
 
     const list = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 20, method: 'tools/list' });
-    const webTool = (
-      (list?.result as { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> }).tools
-        .find((tool) => tool.name === 'layout_probe_scan')
-    );
-    expect(webTool?.inputSchema.properties).not.toHaveProperty('timeoutMs');
+    const tools = (
+      list?.result as { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> }
+    ).tools;
+    const webTool = tools.find((tool) => tool.name === 'layout_probe_scan');
+    const mobileTool = tools.find((tool) => tool.name === 'layout_probe_mobile_scan');
+    expect(webTool?.inputSchema.properties).toHaveProperty('timeoutMs');
+    expect(mobileTool?.inputSchema.properties).toHaveProperty('captureCrops');
 
     const emptyViewports = await handleMcpJsonRpc({
       jsonrpc: '2.0',
@@ -340,22 +342,38 @@ describe('MCP stdio JSON-RPC handler', () => {
           expect.objectContaining({ id: '13inch' }),
           expect.objectContaining({ id: '27inch-1080p' }),
         ],
+        timeoutMs: 25_000,
       }),
     );
 
     webScanMock.mockClear();
-    const unsupportedTimeout = await handleMcpJsonRpc({
+    const customTimeout = await handleMcpJsonRpc({
       jsonrpc: '2.0',
       id: 22,
       method: 'tools/call',
       params: {
         name: 'layout_probe_scan',
-        arguments: { urls: ['http://example.test/'], timeoutMs: 10_000 },
+        arguments: { urls: ['http://example.test/'], timeoutMs: 12_000 },
       },
     });
-    expect(unsupportedTimeout?.error).toEqual({
+    expect(customTimeout?.error).toBeUndefined();
+    expect(webScanMock).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: 12_000 }),
+    );
+
+    webScanMock.mockClear();
+    const unknownKey = await handleMcpJsonRpc({
+      jsonrpc: '2.0',
+      id: 220,
+      method: 'tools/call',
+      params: {
+        name: 'layout_probe_scan',
+        arguments: { urls: ['http://example.test/'], bogusParam: true },
+      },
+    });
+    expect(unknownKey?.error).toEqual({
       code: -32602,
-      message: 'timeoutMs is not supported for layout_probe_scan',
+      message: 'Unsupported or disallowed parameter "bogusParam" for layout_probe_scan',
     });
     expect(webScanMock).not.toHaveBeenCalled();
   });

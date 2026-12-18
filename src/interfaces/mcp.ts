@@ -12,9 +12,11 @@ import {
 } from '../adapters/macos/scan.js';
 import { scanMobileTarget } from '../adapters/mobile.js';
 import { scanUrls } from '../adapters/web/browser.js';
-import type { AnalyzerOptions } from '../core/types.js';
 import { buildCompactMcpScanPayload } from './coverage-output.js';
 import {
+  buildAnalyzerOptionsFromInput,
+  DEFAULT_WEB_NAV_TIMEOUT_MS,
+  DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
   parseBoundedNumber,
   parseMobileDensity,
   parseScanRequest,
@@ -161,26 +163,6 @@ function optionalMcpBoolean(
   return value;
 }
 
-const MACOS_MCP_ALLOWED_KEYS = new Set([
-  'captureJsonPath',
-  'screenshotPath',
-  'pid',
-  'bundleId',
-  'windowId',
-  'windowTitle',
-  'includeScreenshot',
-  'geometryRectMode',
-  'maxDepth',
-  'maxNodes',
-  'redactInputValues',
-  'timeoutMs',
-  'outDir',
-  'captureCrops',
-  'checkPillOptical',
-  'gridStep',
-  'lang',
-]);
-
 function withInvalidParams<T>(parse: () => T): T {
   try {
     return parse();
@@ -194,7 +176,7 @@ const MCP_TOOLS = [
   {
     name: 'layout_probe_scan',
     description:
-      'Scan one or more web URLs with the global 2D pixel-rail geometric layout analyzer. Detects off-rail misalignments, cross-card edge drift, and same-row control height inconsistencies, and captures zoomed redline crops + HTML/JSON reports.',
+      'Scan one or more web URLs with UI Caliper (42 rules across global 2D pixel-rails, spacing/padding/collision/overflow, DOM integrity, pixel-ink optical centering/contrast, and multi-layer popover checks), capturing zoomed redline crops + HTML/JSON reports.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -207,7 +189,7 @@ const MCP_TOOLS = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Viewport presets (13inch, 14inch, 27inch-1080p, 27inch-2k) or WxH (e.g. "1280x800"). Default: ["13inch", "27inch-1080p"].',
+            'Viewport presets (13inch, 14inch, 27inch-1080p, 27inch-2k, iphone-15, pixel-8) or WxH (e.g. "1280x800"). Default: ["13inch", "27inch-1080p"].',
         },
         outDir: {
           type: 'string',
@@ -236,7 +218,11 @@ const MCP_TOOLS = [
         },
         waitAfterLoadMs: {
           type: 'number',
-          description: 'Extra settle delay in ms after networkidle (default 250).',
+          description: `Extra settle delay in ms after networkidle (default ${DEFAULT_WEB_WAIT_AFTER_LOAD_MS}).`,
+        },
+        timeoutMs: {
+          type: 'number',
+          description: `Page navigation timeout in ms (1000..120000, default ${DEFAULT_WEB_NAV_TIMEOUT_MS}).`,
         },
         lang: {
           type: 'string',
@@ -245,6 +231,7 @@ const MCP_TOOLS = [
         },
       },
       required: ['urls'],
+      additionalProperties: false,
     },
   },
   {
@@ -296,6 +283,10 @@ const MCP_TOOLS = [
           type: 'string',
           description: 'Optional output directory for report.json, report.html, and redline PNGs.',
         },
+        captureCrops: {
+          type: 'boolean',
+          description: 'Capture zoomed redline crops around every finding when a screenshot is available (default true).',
+        },
         checkPillOptical: {
           type: 'boolean',
           description: 'Measure optical text/icon/field alignment inside pills, buttons & input fields (default true).',
@@ -323,6 +314,7 @@ const MCP_TOOLS = [
         },
       },
       required: ['platform'],
+      additionalProperties: false,
     },
   },
   {
@@ -421,6 +413,22 @@ const MCP_TOOLS = [
   },
 ] as const;
 
+const MCP_ALLOWED_KEYS_BY_TOOL = new Map<string, ReadonlySet<string>>(
+  MCP_TOOLS.map((tool) => [tool.name, new Set(Object.keys(tool.inputSchema.properties))]),
+);
+
+function assertAllowedMcpKeys(toolName: string, args: Record<string, unknown>): void {
+  const allowed = MCP_ALLOWED_KEYS_BY_TOOL.get(toolName);
+  if (!allowed) return;
+  for (const key of Object.keys(args)) {
+    if (!allowed.has(key)) {
+      throw new McpInvalidParamsError(
+        `Unsupported or disallowed parameter "${key}" for ${toolName}`,
+      );
+    }
+  }
+}
+
 export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unknown> | null> {
   if (!isRecord(req)) {
     return {
@@ -491,6 +499,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
       }
 
       if (toolName === 'layout_probe_scan') {
+        withInvalidParams(() => assertAllowedMcpKeys(toolName, args));
         const urls = withInvalidParams(() => {
           if (!Array.isArray(args.urls) || args.urls.length === 0) {
             throw new McpInvalidParamsError('urls must be a non-empty string array');
@@ -502,11 +511,6 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
             return url;
           });
         });
-        if (args.timeoutMs !== undefined) {
-          throw new McpInvalidParamsError(
-            'timeoutMs is not supported for layout_probe_scan',
-          );
-        }
         const common = withInvalidParams(() =>
           parseScanRequest(
             {
@@ -519,19 +523,20 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
               checkPillOptical: args.checkPillOptical,
               maxLayersPerPage: args.maxLayersPerPage,
               waitAfterLoadMs: args.waitAfterLoadMs,
+              timeoutMs: args.timeoutMs,
               exploreLayers: args.exploreLayers,
               gridStepPx: args.gridStep,
               lang: args.lang,
             },
-            { waitAfterLoadMs: 250 },
+            {
+              waitAfterLoadMs: DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
+              timeoutMs: DEFAULT_WEB_NAV_TIMEOUT_MS,
+            },
           ),
         );
-        const analyzerOptions: AnalyzerOptions | undefined =
-          common.gridStepPx !== undefined || common.lang !== undefined
-            ? { gridStepPx: common.gridStepPx, lang: common.lang }
-            : undefined;
+        const analyzerOptions = buildAnalyzerOptionsFromInput(common, { includeMobile: false });
 
-        const { results, reportJsonPath, reportHtmlPath } = await scanUrls({
+        const { results, reportJsonPath, reportHtmlPath, reportWriteErrors } = await scanUrls({
           urls,
           viewports: common.viewports,
           outDir: common.outDir,
@@ -543,14 +548,28 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           exploreLayers: common.exploreLayers,
           maxLayersPerPage: common.maxLayersPerPage,
           waitAfterLoadMs: common.waitAfterLoadMs,
+          timeoutMs: common.timeoutMs,
         });
 
+        const writeErrors = reportWriteErrors ?? [];
+        const hasReportWriteErrors = writeErrors.length > 0;
         const compact = buildCompactMcpScanPayload(results, {
           fallbackPlatform: 'web',
           reportJsonPath,
           reportHtmlPath,
           lang: common.lang,
           includeLayer: true,
+          ...(hasReportWriteErrors
+            ? {
+                extraFields: {
+                  reportWriteErrors: writeErrors,
+                  error: {
+                    code: 'report_write_failed',
+                    message: writeErrors.join('; '),
+                  },
+                },
+              }
+            : {}),
         });
 
         return {
@@ -558,12 +577,13 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           id,
           result: {
             content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }],
-            isError: false,
+            isError: hasReportWriteErrors,
           },
         };
       }
 
       if (toolName === 'layout_probe_mobile_scan') {
+        withInvalidParams(() => assertAllowedMcpKeys(toolName, args));
         const platform = withInvalidParams(() => {
           if (args.platform !== 'ios' && args.platform !== 'android') {
             throw new McpInvalidParamsError('platform must be "ios" or "android"');
@@ -596,46 +616,33 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
         const density = withInvalidParams(() =>
           parseMobileDensity(args.density, platform, 'density'),
         );
-        const mobileAnalyzerOptions: AnalyzerOptions | undefined =
-          common.gridStepPx !== undefined ||
-          common.minTouchTargetPx !== undefined ||
-          common.safeAreaTop !== undefined ||
-          common.safeAreaBottom !== undefined ||
-          common.lang !== undefined
-            ? {
-                gridStepPx: common.gridStepPx,
-                minTouchTargetPx: common.minTouchTargetPx,
-                lang: common.lang,
-                safeAreaInsets:
-                  common.safeAreaTop !== undefined || common.safeAreaBottom !== undefined
-                    ? {
-                        top: common.safeAreaTop,
-                        bottom: common.safeAreaBottom,
-                      }
-                    : undefined,
-              }
-            : undefined;
-
-        const { results, reportJsonPath, reportHtmlPath } = await scanMobileTarget({
-          platform,
-          serial: optionalMcpString(args, 'serial'),
-          udid: optionalMcpString(args, 'udid'),
-          iosDriver,
-          wdaUrl: optionalMcpString(args, 'wdaUrl'),
-          treePath: optionalMcpString(args, 'treePath'),
-          screenshotPath: optionalMcpString(args, 'screenshotPath'),
-          density,
-          scaleFactor: density,
-          outDir: common.outDir,
-          captureScreenshots: common.outDir ? common.screenshots : 'never',
-          captureCrops: Boolean(common.outDir) && common.captureCrops,
-          analyzerOptions: mobileAnalyzerOptions,
-          lang: common.lang,
-          checkPillOptical: common.checkPillOptical,
-          cropOptions: { maxCropsPerPage: common.maxCropsPerPage },
-          timeoutMs: common.timeoutMs,
+        const mobileAnalyzerOptions = buildAnalyzerOptionsFromInput(common, {
+          includeMobile: true,
         });
 
+        const { results, reportJsonPath, reportHtmlPath, reportWriteErrors } =
+          await scanMobileTarget({
+            platform,
+            serial: optionalMcpString(args, 'serial'),
+            udid: optionalMcpString(args, 'udid'),
+            iosDriver,
+            wdaUrl: optionalMcpString(args, 'wdaUrl'),
+            treePath: optionalMcpString(args, 'treePath'),
+            screenshotPath: optionalMcpString(args, 'screenshotPath'),
+            density,
+            scaleFactor: density,
+            outDir: common.outDir,
+            captureScreenshots: common.outDir ? common.screenshots : 'never',
+            captureCrops: Boolean(common.outDir) && common.captureCrops,
+            analyzerOptions: mobileAnalyzerOptions,
+            lang: common.lang,
+            checkPillOptical: common.checkPillOptical,
+            cropOptions: { maxCropsPerPage: common.maxCropsPerPage },
+            timeoutMs: common.timeoutMs,
+          });
+
+        const writeErrors = reportWriteErrors ?? [];
+        const hasReportWriteErrors = writeErrors.length > 0;
         const compact = buildCompactMcpScanPayload(results, {
           fallbackPlatform: platform,
           reportJsonPath,
@@ -644,6 +651,17 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           includeDeviceMeta: true,
           includeLayer: true,
           includeScreenshotPath: true,
+          ...(hasReportWriteErrors
+            ? {
+                extraFields: {
+                  reportWriteErrors: writeErrors,
+                  error: {
+                    code: 'report_write_failed',
+                    message: writeErrors.join('; '),
+                  },
+                },
+              }
+            : {}),
         });
 
         return {
@@ -651,20 +669,14 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           id,
           result: {
             content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }],
-            isError: false,
+            isError: hasReportWriteErrors,
           },
         };
       }
 
       if (toolName === 'layout_probe_macos_scan') {
         const parsed = withInvalidParams(() => {
-          for (const key of Object.keys(args)) {
-            if (!MACOS_MCP_ALLOWED_KEYS.has(key)) {
-              throw new McpInvalidParamsError(
-                `Unsupported or disallowed parameter "${key}" for layout_probe_macos_scan`,
-              );
-            }
-          }
+          assertAllowedMcpKeys(toolName, args);
 
           const captureJsonPath = optionalMcpString(args, 'captureJsonPath');
           const screenshotPath = optionalMcpString(args, 'screenshotPath');
@@ -738,10 +750,9 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           };
         });
 
-        const macosAnalyzerOptions =
-          parsed.common.gridStepPx !== undefined || parsed.common.lang !== undefined
-            ? { gridStepPx: parsed.common.gridStepPx, lang: parsed.common.lang }
-            : undefined;
+        const macosAnalyzerOptions = buildAnalyzerOptionsFromInput(parsed.common, {
+          includeMobile: false,
+        });
 
         try {
           const outcome = await scanMacOSWindow({

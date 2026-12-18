@@ -1,4 +1,12 @@
-import type { BoxRect, CoordUnit, FindingAxis, FindingRule, LayoutFinding, VisualAtom } from '../src/index.js';
+import {
+  RULE_CATALOG,
+  type BoxRect,
+  type CoordUnit,
+  type FindingAxis,
+  type FindingRule,
+  type LayoutFinding,
+  type VisualAtom,
+} from '../src/index.js';
 import type {
   CaseEvaluationResult,
   DriverExecutionResult,
@@ -54,33 +62,10 @@ function isFiniteRect(rect: BoxRect | undefined): rect is BoxRect {
 }
 
 /**
- * Expected `LayoutFinding.axis` for each evaluated rule.
+ * Expected `LayoutFinding.axis` for each rule, sourced directly from `RULE_CATALOG`.
  */
 export function expectedAxisForRule(rule: FindingRule): FindingAxis | undefined {
-  switch (rule) {
-    case 'x-rail-left-drift':
-    case 'x-rail-right-drift':
-      return 'x';
-    case 'y-rail-row-misalign':
-    case 'y-rail-card-top-drift':
-    case 'y-rail-card-bottom-drift':
-      return 'y';
-    case 'row-height-inconsistent':
-    case 'touch-target-too-small':
-      return 'size';
-    case 'sibling-gap-inconsistent':
-    case 'card-padding-asymmetry':
-    case 'card-padding-vertical-asymmetry':
-    case 'viewport-margin-asymmetry':
-    case 'block-gap-collapsed':
-    case 'element-overlap':
-    case 'element-crowded':
-    case 'content-clipped-or-overflow':
-    case 'safe-area-violation':
-      return 'spacing';
-    default:
-      return undefined;
-  }
+  return RULE_CATALOG[rule]?.axis;
 }
 
 /**

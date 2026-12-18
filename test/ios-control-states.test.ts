@@ -306,7 +306,7 @@ describe('iOS control recognition: Dynamic Type wrapped buttons & long Navigatio
             value: '',
             rect: { x: 16, y: 470, width: 361, height: 96 },
           },
-          // Disabled tall Button -> must NOT be extracted
+          // Disabled tall Button -> extracted as control with isDisabled: true for geometry coverage
           {
             type: 'XCUIElementTypeButton',
             label: 'Disabled Wrapped Action Button',
@@ -339,7 +339,10 @@ describe('iOS control recognition: Dynamic Type wrapped buttons & long Navigatio
     };
 
     const parsed = parseIosAccessibilityTree(tree);
-    expect(parsed.atoms.map((a) => [a.kind, a.text])).toEqual([['control', 'Edit']]);
+    expect(parsed.atoms.map((a) => [a.kind, a.text, a.isDisabled])).toEqual([
+      ['control', 'Disabled Wrapped Action Button', true],
+      ['control', 'Edit', undefined],
+    ]);
   });
 
   it('supports RTL layouts and fractional @3x logical coordinates', () => {
@@ -826,7 +829,13 @@ describe('iOS control recognition: Dynamic Type wrapped buttons & long Navigatio
         };
 
         const parsed = parseIosAccessibilityTree(tree);
-        expect(parsed.atoms).toEqual([]);
+        if (!enabled) {
+          expect(parsed.atoms.map((a) => [a.kind, a.text, a.isDisabled])).toEqual([
+            ['control', 'Back', true],
+          ]);
+        } else {
+          expect(parsed.atoms).toEqual([]);
+        }
       }
     }
 
@@ -886,9 +895,10 @@ describe('iOS control recognition: Dynamic Type wrapped buttons & long Navigatio
     });
 
     const cleanMixed = parseIosAccessibilityTree(buildMixedNavTree(322));
-    expect(cleanMixed.atoms.map((a) => [a.kind, a.text])).toEqual([
-      ['heading', navTitle],
-      ['control', 'Done'],
+    expect(cleanMixed.atoms.map((a) => [a.kind, a.text, a.isDisabled])).toEqual([
+      ['control', 'Back', true],
+      ['heading', navTitle, undefined],
+      ['control', 'Done', undefined],
     ]);
     expect(
       analyzeAtomsAndOptical({ ...cleanMixed, platform: 'ios', unit: 'pt' }).findings.filter(

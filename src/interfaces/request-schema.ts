@@ -1,5 +1,7 @@
-import { VIEWPORT_PRESETS } from '../adapters/web/browser.js';
-import type { ReportLang, ViewportPreset } from '../core/types.js';
+import { parseViewportSpec, VIEWPORT_PRESETS } from '../core/geometry.js';
+import type { AnalyzerOptions, ReportLang, ViewportPreset } from '../core/types.js';
+
+export { parseViewportSpec, VIEWPORT_PRESETS };
 
 export type CaptureScreenshots = 'always' | 'on-finding' | 'never';
 export type MobilePlatform = 'ios' | 'android';
@@ -61,9 +63,12 @@ export interface ScanRequestInput {
   readonly lang?: unknown;
 }
 
+export const DEFAULT_WEB_WAIT_AFTER_LOAD_MS = 300;
+export const DEFAULT_WEB_NAV_TIMEOUT_MS = 25_000;
+
 const DEFAULT_VIEWPORTS = ['13inch', '27inch-1080p'];
 const DEFAULT_MAX_CROPS_PER_PAGE = 12;
-const DEFAULT_WAIT_AFTER_LOAD_MS = 300;
+const DEFAULT_WAIT_AFTER_LOAD_MS = DEFAULT_WEB_WAIT_AFTER_LOAD_MS;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_LAYERS_PER_PAGE = 6;
 
@@ -169,48 +174,41 @@ export function parseLanguage(value: unknown, fieldName = 'lang'): ReportLang | 
   return value;
 }
 
-export function parseViewportSpec(raw: unknown, fieldName = 'viewports'): ViewportPreset[] {
-  let tokens: string[];
-  if (typeof raw === 'string') {
-    tokens = raw
-      .split(',')
-      .map((token) => token.trim())
-      .filter(Boolean);
-  } else if (Array.isArray(raw)) {
-    tokens = raw.map((item, index) => {
-      if (typeof item !== 'string' || !item.trim()) {
-        throw new TypeError(`${fieldName}[${index}] must be a non-empty string`);
-      }
-      return item.trim();
-    });
-  } else {
-    throw new TypeError(`${fieldName} must be a comma-separated string or string array`);
+export function buildAnalyzerOptionsFromInput(
+  input: Pick<
+    ParsedScanRequest,
+    'gridStepPx' | 'minTouchTargetPx' | 'safeAreaTop' | 'safeAreaBottom' | 'lang'
+  >,
+  options: { readonly includeMobile?: boolean } = {},
+): AnalyzerOptions | undefined {
+  const includeMobile = options.includeMobile ?? true;
+  const gridStepPx = input.gridStepPx;
+  const lang = input.lang;
+  const minTouchTargetPx = includeMobile ? input.minTouchTargetPx : undefined;
+  const safeAreaTop = includeMobile ? input.safeAreaTop : undefined;
+  const safeAreaBottom = includeMobile ? input.safeAreaBottom : undefined;
+  if (
+    gridStepPx === undefined &&
+    minTouchTargetPx === undefined &&
+    safeAreaTop === undefined &&
+    safeAreaBottom === undefined &&
+    lang === undefined
+  ) {
+    return undefined;
   }
-
-  if (tokens.length === 0) {
-    throw new RangeError(`${fieldName} cannot be empty`);
-  }
-
-  return tokens.map((token) => {
-    const preset = VIEWPORT_PRESETS[token];
-    if (preset) return preset;
-
-    const match = /^(\d+)x(\d+)$/i.exec(token);
-    if (!match) {
-      throw new RangeError(
-        `Unknown viewport preset "${token}". Use presets (${Object.keys(VIEWPORT_PRESETS).join(', ')}) or WxH (e.g. 1280x800).`,
-      );
-    }
-
-    const width = Number(match[1]);
-    const height = Number(match[2]);
-    if (width < 200 || width > 7680 || height < 200 || height > 4320) {
-      throw new RangeError(
-        `Viewport "${token}" out of supported bounds (width 200..7680, height 200..4320).`,
-      );
-    }
-    return { id: `${width}x${height}`, label: `${width}×${height}`, width, height };
-  });
+  return {
+    ...(gridStepPx !== undefined ? { gridStepPx } : {}),
+    ...(minTouchTargetPx !== undefined ? { minTouchTargetPx } : {}),
+    ...(lang !== undefined ? { lang } : {}),
+    ...(safeAreaTop !== undefined || safeAreaBottom !== undefined
+      ? {
+          safeAreaInsets: {
+            ...(safeAreaTop !== undefined ? { top: safeAreaTop } : {}),
+            ...(safeAreaBottom !== undefined ? { bottom: safeAreaBottom } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 export function parseConfigFile(raw: unknown): ConfigFile {

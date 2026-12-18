@@ -1,16 +1,26 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { normalizeReportLang } from '../core/i18n.js';
-import type { PageScanResult, ReportLang } from '../core/types.js';
+import { RULE_CATALOG } from '../core/rule-catalog.js';
 import {
+  VALID_LAYER_KINDS,
+  type LayerKind,
+  type PageScanResult,
+  type ReportLang,
+} from '../core/types.js';
+import {
+  formatConfidenceScoreLabel,
   formatEvidenceSource,
-  safePlatformLabel,
   safeUnitLabel,
   summarizeReportCoverage,
   summarizeViewCoverage,
   type ViewCoverageSummary,
 } from './coverage-summary.js';
-import { describeFinding, toReportFinding } from './finding-evidence.js';
+import {
+  describeFinding,
+  formatSpacingMeasuredUnit,
+  toReportFinding,
+} from './finding-evidence.js';
 
 export interface HtmlReportOptions {
   readonly lang?: ReportLang;
@@ -97,20 +107,9 @@ function renderCoveragePanel(summary: ViewCoverageSummary, lang: ReportLang): st
   </div>`;
 }
 
-const KNOWN_LAYER_KINDS: ReadonlySet<string> = new Set([
-  'base',
-  'dropdown',
-  'menu',
-  'popover',
-  'dialog',
-  'drawer',
-  'sheet',
-  'tab-panel',
-]);
-
 function safeLayerKindLabel(kind: unknown): string {
   const s = String(kind ?? '');
-  return KNOWN_LAYER_KINDS.has(s) ? s : 'layer';
+  return VALID_LAYER_KINDS.has(s as LayerKind) ? s : 'layer';
 }
 
 function safeLayerClass(kind: unknown): 'layer-base' | 'layer-overlay' {
@@ -134,19 +133,24 @@ export function buildHtmlReport(
   const totalFindings = results.reduce((sum, r) => sum + r.analysis.metrics.findingCount, 0);
   const totalCrops = results.reduce((sum, r) => sum + (r.crops?.length ?? 0), 0);
   const reportCoverage = summarizeReportCoverage(results, lang);
-  const avgScore =
-    results.length > 0
-      ? Math.round(
-          (results.reduce((sum, r) => sum + r.analysis.metrics.gridScore, 0) / results.length) *
-            100,
-        ) / 100
-      : 100;
+  const viewCoverages = results.map((r) => summarizeViewCoverage(r, lang));
+  const scorableScores: number[] = [];
+  for (let i = 0; i < results.length; i++) {
+    const res = results[i];
+    if (res.error) continue;
+    if (viewCoverages[i].extractionConfidence === 'unscorable') continue;
+    scorableScores.push(res.analysis.metrics.gridScore);
+  }
+  const avgScoreDisplay =
+    scorableScores.length > 0
+      ? `${Math.round((scorableScores.reduce((sum, s) => sum + s, 0) / scorableScores.length) * 100) / 100}/100`
+      : 'N/A';
 
   const sections = results
     .map((res, idx) => {
       const m = res.analysis.metrics;
       const p = res.analysis.perf;
-      const viewCoverage = summarizeViewCoverage(res, lang);
+      const viewCoverage = viewCoverages[idx];
       const unit = viewCoverage.unit;
       const platformBadge = viewCoverage.platformLabel;
       const errorBanner = res.error
@@ -238,7 +242,7 @@ export function buildHtmlReport(
                         )}</div>`
                       : '';
                     const sm = f.spacingMetrics;
-                    const spacingUnit = f.rule === 'element-overlap' ? `${fUnit}²` : fUnit;
+                    const spacingUnit = formatSpacingMeasuredUnit(f.rule, fUnit);
                     const smSource = formatEvidenceSource(sm?.evidenceSource, lang);
                     const smSourcePart = smSource
                       ? en
@@ -248,7 +252,8 @@ export function buildHtmlReport(
                         ? en ? ' | inferred default' : ' | 默认推断'
                         : '';
                     // These diagnoses already label clearance, line count, aspect or luminance.
-                    const spacingNote = sm && !['focus-clip', 'wrap', 'media'].includes(sm.kind) && f.rule !== 'surface-boundary-invisible'
+                    const hideSpacingNote = RULE_CATALOG[f.rule]?.hideSpacingNoteInHtml === true;
+                    const spacingNote = sm && !hideSpacingNote
                       ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${spacingUnit}` : ` 实测 ${sm.measuredPx}${spacingUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${spacingUnit}` : ` / 基准 ${sm.expectedPx}${spacingUnit}`) : ''}${escapeHtml(smSourcePart)}</div>`
                       : '';
                     return `<tr>
@@ -292,16 +297,13 @@ export function buildHtmlReport(
               viewCoverage.extractionConfidence === 'low-coverage'
             ? 'warn'
             : 'pass';
-      const scoreBadgeText =
-        viewCoverage.extractionConfidence === 'unscorable'
-          ? en
-            ? `Unscorable (${m.totalAtoms} atoms)`
-            : `不可评分 (${m.totalAtoms} 原子)`
-          : viewCoverage.extractionConfidence === 'low-coverage'
-            ? en
-              ? `Low coverage (${m.totalAtoms} atoms) · ${m.gridScore}`
-              : `低覆盖 (${m.totalAtoms} 原子) · ${m.gridScore}`
-            : `Score ${m.gridScore}`;
+      const scoreBadgeText = formatConfidenceScoreLabel(
+        m.gridScore,
+        viewCoverage.extractionConfidence,
+        m.totalAtoms,
+        lang,
+        'badge',
+      );
 
       return `<section class="card">
         <div class="card-head">
@@ -404,8 +406,8 @@ export function buildHtmlReport(
       <h1>${en ? 'UI Caliper · Cross-Platform Pixel-Rail &amp; Optical Layout Report' : 'UI Caliper · 跨端几何导轨与像素光学布局测量报告'}</h1>
       <div class="sub">${
         en
-          ? `Scanned Views: ${results.length} · Avg Grid Score: ${avgScore}/100 · Total Findings: ${totalFindings} · Redline Close-Ups: ${totalCrops}`
-          : `扫描视图数：${results.length} · 平均网格得分：${avgScore}/100 · 告警总数：${totalFindings} · 局部红线特写：${totalCrops} 张`
+          ? `Scanned Views: ${results.length} · Avg Grid Score: ${avgScoreDisplay} · Total Findings: ${totalFindings} · Redline Close-Ups: ${totalCrops}`
+          : `扫描视图数：${results.length} · 平均网格得分：${avgScoreDisplay} · 告警总数：${totalFindings} · 局部红线特写：${totalCrops} 张`
       }</div>
       <div class="sub">${en
         ? 'Counts and severity reflect rule matches. Only human review can confirm a defect.'

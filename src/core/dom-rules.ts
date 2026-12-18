@@ -451,6 +451,10 @@ export function analyzeDomLayoutRules(
         deltaPx: over,
         crossRegion: false,
         message,
+        evidence: {
+          measurement: 'geometry',
+          limitations: ['unverified-clipping'],
+        },
         spacingMetrics: {
           kind: 'overflow',
           direction: sig.direction,
@@ -514,6 +518,10 @@ export function analyzeDomLayoutRules(
           `元素被${reasonZh}：${occ.occluderLabel} 遮盖了 ${occ.occludedLabel}（重叠深度 ${depth}${unit}）`,
           `Element occluded (${reasonEn}): ${occ.occluderLabel} covers ${occ.occludedLabel} by ${depth}${unit}`,
         ),
+        evidence: {
+          measurement: 'geometry',
+          limitations: [],
+        },
         spacingMetrics: {
           kind: 'overlap',
           measuredPx: round2(occ.overlapRect.width * occ.overlapRect.height),

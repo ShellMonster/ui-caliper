@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { MAX_OPTICAL_OCCLUSIONS } from '../core/capture-evidence.js';
 import type { CropPlanOptions } from '../core/crops.js';
+import { normalizeReportLang, pickLang } from '../core/i18n.js';
 import {
   validateBoxRect,
   validatePopoverLayerRuleOptions,
@@ -9,14 +10,15 @@ import type { PillOpticalOptions } from '../core/pill-optical.js';
 import { analyzeCaptureSnapshot } from '../runtime/node-pipeline.js';
 import { writeScanReportFiles } from '../report/html-report.js';
 import type { SpacingRuleOptions } from '../core/spacing-rules.js';
-import type {
-  AnalyzerOptions,
-  BoxRect,
-  CaptureSnapshot,
-  LayerKind,
-  LayerMeta,
-  PageScanResult,
-  ReportLang,
+import {
+  VALID_LAYER_KINDS,
+  type AnalyzerOptions,
+  type BoxRect,
+  type CaptureSnapshot,
+  type LayerKind,
+  type LayerMeta,
+  type PageScanResult,
+  type ReportLang,
 } from '../core/types.js';
 import {
   captureAndroidDeviceSnapshots,
@@ -84,17 +86,6 @@ export interface MobileScanOptions {
   readonly timeoutMs?: number;
 }
 
-const VALID_LAYER_KINDS: ReadonlySet<LayerKind> = new Set([
-  'base',
-  'dropdown',
-  'menu',
-  'popover',
-  'dialog',
-  'drawer',
-  'sheet',
-  'tab-panel',
-]);
-
 function validateExtraLayers(extraLayers?: readonly MobileExtraLayerInput[]): void {
   if (!extraLayers) return;
   for (let i = 0; i < extraLayers.length; i++) {
@@ -131,6 +122,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
   validateExtraLayers(options.extraLayers);
 
   const splitDetectedLayers = options.splitDetectedLayers ?? true;
+  const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
   let snapshots: CaptureSnapshot[];
 
   if (options.treePath) {
@@ -140,6 +132,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
         screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
         density: options.density,
         splitDetectedLayers,
+        parseOptions: { lang: resolvedLang },
         nativeMeasurements: options.nativeMeasurements,
       });
     } else {
@@ -148,6 +141,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
         screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
         scaleFactor: options.scaleFactor ?? options.density,
         splitDetectedLayers,
+        parseOptions: { lang: resolvedLang },
         nativeMeasurements: options.nativeMeasurements,
       });
     }
@@ -157,6 +151,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
       density: options.density,
       timeoutMs: options.timeoutMs,
       splitDetectedLayers,
+      parseOptions: { lang: resolvedLang },
       nativeMeasurements: options.nativeMeasurements,
     });
   } else {
@@ -166,6 +161,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
       wdaUrl: options.wdaUrl,
       timeoutMs: options.timeoutMs,
       splitDetectedLayers,
+      parseOptions: { lang: resolvedLang },
       nativeMeasurements: options.nativeMeasurements,
     });
   }
@@ -175,7 +171,12 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
     if (!snapshots[0].layer) {
       snapshots[0] = {
         ...snapshots[0],
-        layer: { id: 'layer-0', kind: 'base', label: '主页面', index: 0 },
+        layer: {
+          id: 'layer-0',
+          kind: 'base',
+          label: pickLang(resolvedLang, '主页面', 'Base Page'),
+          index: 0,
+        },
       };
     }
 
@@ -233,7 +234,6 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const results: PageScanResult[] = [];
-  const resolvedLang = options.lang ?? options.analyzerOptions?.lang;
   for (const snapshot of snapshots) {
     const occlusionCount = snapshot.opticalOcclusions?.length ?? 0;
     const opticalOcclusionOverflow =

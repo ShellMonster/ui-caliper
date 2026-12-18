@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { decodePng, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
 import type {
   AtomKind,
@@ -8,6 +9,7 @@ import type {
   CaptureSnapshot,
   LayerKind,
   LayerMeta,
+  ReportLang,
   SnapshotSafeArea,
   VisualAtom,
 } from '../../core/types.js';
@@ -45,6 +47,8 @@ export interface AndroidParseOptions {
   readonly maxRowsPerList?: number;
   /** Hard cap on extracted atoms. Default: 1200 */
   readonly maxAtoms?: number;
+  /** Report language for generated base layer labels (`'zh'` default or `'en'`). */
+  readonly lang?: ReportLang;
   /** Optional caller-supplied native window insets or per-element view bounds measurements. */
   readonly nativeMeasurements?: NativeCaptureMeasurements;
 }
@@ -1216,11 +1220,11 @@ function extractAndroidSubtreeAtoms(
     } else if (isFieldNode && rect.height >= 24 && rect.height <= 68 && rect.width >= 48) {
       kind = 'control';
       subKind = 'field';
-    } else if (isChipNode && enabled && rect.height >= 16 && rect.height <= 56 && rect.width >= 24) {
+    } else if (isChipNode && rect.height >= 16 && rect.height <= 56 && rect.width >= 24) {
       kind = 'control';
       subKind = 'pill';
       isPillCandidate = true;
-    } else if (isButtonNode && enabled) {
+    } else if (isButtonNode) {
       const buttonText =
         resolvedText || (node.children.length > 0 ? collectDescendantText(node).text : '');
       const isStandardButton =
@@ -1400,6 +1404,7 @@ function extractAndroidSubtreeAtoms(
           inNavContainer: isNavNode || undefined,
           isPillCandidate: isPillCandidate || undefined,
           isWrappedActionLink: isWrappedActionLink || undefined,
+          ...(kind === 'control' && !enabled ? { isDisabled: true } : {}),
           rect,
           ...(visibleRect ? { visibleRect } : {}),
           boundsEvidence: {
@@ -1751,7 +1756,7 @@ function parseAndroidLayersWithRelations(
       layer: {
         id: 'layer-0',
         kind: 'base',
-        label: '主页面',
+        label: pickLang(normalizeReportLang(options.lang), '主页面', 'Base Page'),
         index: 0,
       },
     },

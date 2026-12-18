@@ -111,8 +111,6 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
   const clipRight = focusClip ? focusClip.x + focusClip.width : vw;
   const clipBottom = focusClip ? focusClip.y + focusClip.height : vh;
 
-  const unit = dto.unit ?? 'px';
-
   for (let i = 0; i < maxFindingsDrawn; i++) {
     const f = dto.findings[i];
     const isErr = f.severity === 'error';
@@ -214,7 +212,7 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
         ctx.strokeStyle = '#0ea5e9';
         ctx.beginPath();
         ctx.moveTo(rx, p.top);
-        ctx.lineTo(rx, ink.top);
+        ctx.lineTo(rx, p.top + om.topGap);
         ctx.moveTo(rx - 4, p.top + 0.5);
         ctx.lineTo(rx + 4, p.top + 0.5);
         ctx.stroke();
@@ -232,7 +230,9 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
       const a = f.anchorRect;
       if (
         Math.abs(a.left - f.subjectRect.left) > 1 ||
-        Math.abs(a.top - f.subjectRect.top) > 1
+        Math.abs(a.top - f.subjectRect.top) > 1 ||
+        Math.abs(a.width - f.subjectRect.width) > 1 ||
+        Math.abs(a.height - f.subjectRect.height) > 1
       ) {
         ctx.strokeStyle = 'rgba(37, 99, 235, 0.9)';
         ctx.fillStyle = 'rgba(37, 99, 235, 0.07)';
@@ -256,6 +256,16 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
           ctx.beginPath();
           ctx.moveTo(clipLeft, Math.round(sm.safeAreaLineY) + 0.5);
           ctx.lineTo(clipRight, Math.round(sm.safeAreaLineY) + 0.5);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        if (typeof sm.safeAreaLineX === 'number') {
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(Math.round(sm.safeAreaLineX) + 0.5, clipTop);
+          ctx.lineTo(Math.round(sm.safeAreaLineX) + 0.5, clipBottom);
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -396,85 +406,9 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
       }
     }
 
-    // Monospace pixel delta badge (kept strictly inside focusClip if cropping!)
+    // Monospace pixel delta badge (kept strictly inside focusClip; precomputed in buildOverlayDto)
     ctx.setLineDash([]);
-    const sign = f.deltaPx > 0 ? `+${f.deltaPx}` : `${f.deltaPx}`;
-    let label: string;
-    if (f.rule === 'icon-text-contact') {
-      const gap = f.opticalMetrics?.iconTextRowGap;
-      const gapUnit = f.opticalMetrics?.unit ?? unit;
-      if (gap === undefined || !Number.isFinite(gap)) label = `${f.id} icon-gap unknown`;
-      else if (gap === 0) label = `${f.id} icon-touch:0${gapUnit}`;
-      else label = `${f.id} icon-gap${gap < 0 ? ' est' : ''}:${gap}${gapUnit}`;
-    } else if (f.axis === 'optical' && f.opticalMetrics) {
-      const om = f.opticalMetrics;
-      if (f.rule === 'pill-text-horizontal-asymmetry') {
-        label = `${f.id} L:${om.leftGap} R:${om.rightGap}${om.unit} (${sign}${om.unit})`;
-      } else if (f.rule === 'icon-text-misalign') {
-        label = `${f.id} icon-Y (${sign}${om.unit})`;
-      } else if (f.rule === 'icon-text-gap-drift') {
-        label = `${f.id} icon-gap:${om.iconTextGap ?? 0}${om.unit} (${sign}${om.unit})`;
-      } else if (f.rule === 'field-group-text-inset-drift') {
-        label = `${f.id} inset:${om.textLeftInset}${om.unit} (${sign}${om.unit})`;
-      } else if (f.rule === 'content-clipped-or-overflow') {
-        label = `${f.id} CLIP L:${om.leftGap} R:${om.rightGap} B:${om.bottomGap}${om.unit}`;
-      } else if (f.rule === 'low-contrast-text') {
-        label = `${f.id} contrast:${om.contrastRatio ?? 0}:1`;
-      } else {
-        label = `${f.id} T:${om.topGap} B:${om.bottomGap}${om.unit} (${sign}${om.unit})`;
-      }
-    } else if (f.spacingMetrics) {
-      const sm = f.spacingMetrics;
-      const smUnit = sm.unit ?? unit;
-      if (sm.kind === 'touch-target') {
-        label = `${f.id} ${Math.round(f.subjectRect.width)}x${Math.round(f.subjectRect.height)}<${sm.expectedPx ?? 44}${smUnit}`;
-      } else if (sm.kind === 'safe-area') {
-        label = `${f.id} safe-area ${sm.direction ?? ''} (${sign}${smUnit})`;
-      } else if (f.rule === 'popover-viewport-overflow') {
-        label = `${f.id} popover-overflow ${sm.direction ?? ''} (+${f.deltaPx}${smUnit})`;
-      } else if (f.rule === 'popover-anchor-gap') {
-        label =
-          sm.kind === 'overlap'
-            ? `${f.id} popover-overlap (${f.deltaPx}${smUnit})`
-            : `${f.id} popover-gap:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 1}${smUnit}`;
-      } else if (f.rule === 'block-gap-collapsed') {
-        label = `${f.id} block-gap:${sm.measuredPx ?? 0}${smUnit}`;
-      } else if (f.rule === 'heading-proximity-violation') {
-        label = `${f.id} heading-gap:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 0}${smUnit}`;
-      } else if (f.rule === 'control-unexpected-wrap') {
-        label = `${f.id} wrap:${sm.measuredPx ?? 2}L`;
-      } else if (f.rule === 'container-center-drift') {
-        label = `${f.id} center (${sign}${smUnit})`;
-      } else if (f.rule === 'grid-column-width-drift') {
-        label = `${f.id} W:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 0}${smUnit}`;
-      } else if (f.rule === 'responsive-stretch-overflow') {
-        label = `${f.id} stretch:${sm.measuredPx ?? 0}${smUnit}`;
-      } else if (f.rule === 'image-aspect-distortion') {
-        label = sm.measuredPx === 0 ? `${f.id} img-broken` : `${f.id} img:${sm.measuredPx}x`;
-      } else if (f.rule === 'focus-ring-clipped') {
-        label = `${f.id} focus-clip:${sm.direction ?? ''}`;
-      } else if (f.rule === 'surface-boundary-invisible') {
-        label = `${f.id} low-surface-contrast`;
-      } else if (f.rule === 'horizontal-page-overflow') {
-        label = `${f.id} page-overflow (+${f.deltaPx}${smUnit})`;
-      } else if (f.rule === 'viewport-edge-flush') {
-        label = `${f.id} edge-flush:${sm.measuredPx ?? 0}${smUnit}`;
-      } else if (sm.kind === 'overlap') {
-        label = `${f.id} overlap (${sign}${smUnit})`;
-      } else if (sm.kind === 'overflow') {
-        label = `${f.id} overflow ${sm.direction ?? ''} (+${f.deltaPx}${smUnit})`;
-      } else if (typeof sm.measuredPx === 'number' && typeof sm.expectedPx === 'number') {
-        label = `${f.id} ${sm.kind}:${sm.measuredPx} vs ${sm.expectedPx}${smUnit}`;
-      } else {
-        label = `${f.id} ${f.rule} (${sign}${smUnit})`;
-      }
-    } else if (f.rule === 'popover-anchor-misalign') {
-      label = `${f.id} popover-align (${sign}${unit})`;
-    } else if (f.axis === 'size') {
-      label = `${f.id} H:${Math.round(f.anchorRect.height)}${unit} vs ${Math.round(f.subjectRect.height)}${unit} (${sign}${unit})`;
-    } else {
-      label = `${f.id} ${f.rule} (${sign}${unit})`;
-    }
+    const label = f.badgeText;
     ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     const textW = ctx.measureText(label).width;
     const padX = 6;
@@ -493,18 +427,10 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
     ctx.restore();
   }
 
-  // 3. Bottom-right compact telemetry HUD (full-page overview only)
+  // 3. Bottom-right compact telemetry HUD (full-page overview only; precomputed in buildOverlayDto)
   if (showHud) {
     ctx.save();
-    const layerTag = dto.layer ? ` | Layer:${dto.layer.kind} (${dto.layer.label.slice(0, 20)})` : '';
-    const conf = dto.metrics.extractionConfidence;
-    const scoreLabel =
-      conf === 'unscorable'
-        ? `Unscorable (${dto.metrics.totalAtoms ?? 0} atoms)`
-        : conf === 'low-coverage'
-          ? `Low coverage (${dto.metrics.totalAtoms ?? 0} atoms) | Score ${dto.metrics.gridScore}/100`
-          : `Score ${dto.metrics.gridScore}/100`;
-    const hud = `UI Caliper${layerTag} | ${scoreLabel} | X:${dto.metrics.strongXRails} Y:${dto.metrics.strongYRails} | Findings:${dto.metrics.findingCount}`;
+    const hud = dto.hudTitle;
     ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     const hudW = ctx.measureText(hud).width + 16;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';

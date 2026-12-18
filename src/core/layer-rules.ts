@@ -1,14 +1,15 @@
 import { normalizeReportLang, pickLang } from './i18n.js';
 import { validateViewportDimensions } from './rails.js';
-import type {
-  BoxRect,
-  CoordUnit,
-  LayerKind,
-  LayerMeta,
-  LayoutFinding,
-  PopoverLayerRuleOptions,
-  ReportLang,
-  VisualAtom,
+import {
+  VALID_LAYER_KINDS,
+  type BoxRect,
+  type CoordUnit,
+  type LayerKind,
+  type LayerMeta,
+  type LayoutFinding,
+  type PopoverLayerRuleOptions,
+  type ReportLang,
+  type VisualAtom,
 } from './types.js';
 
 export interface NormalizedPopoverLayerRuleOptions {
@@ -40,17 +41,6 @@ const ANCHORED_LAYER_KINDS: ReadonlySet<LayerKind> = new Set([
   'dropdown',
   'menu',
   'popover',
-]);
-
-const VALID_LAYER_KINDS: ReadonlySet<LayerKind> = new Set([
-  'base',
-  'dropdown',
-  'menu',
-  'popover',
-  'dialog',
-  'drawer',
-  'sheet',
-  'tab-panel',
 ]);
 
 const BOX_GEOMETRY_TOLERANCE = 0.25;

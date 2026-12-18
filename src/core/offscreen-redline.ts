@@ -279,7 +279,6 @@ export function drawRedlineOnPixelImage(
   const minWeight = options.minGlobalRailWeight ?? 2;
   const showHud = options.showHud ?? true;
   const focusClip = options.focusClip;
-  const unit = dto.unit ?? 'px';
 
   const toPx = (logical: number) => logical * scale;
   const clipLeftPx = focusClip ? toPx(focusClip.x) : 0;
@@ -549,84 +548,8 @@ export function drawRedlineOnPixelImage(
       }
     }
 
-    // Badge callout (strictly clamped inside focusClip)
-    const sign = f.deltaPx > 0 ? `+${f.deltaPx}` : `${f.deltaPx}`;
-    let label: string;
-    if (f.rule === 'icon-text-contact') {
-      const gap = f.opticalMetrics?.iconTextRowGap;
-      const gapUnit = f.opticalMetrics?.unit ?? unit;
-      if (gap === undefined || !Number.isFinite(gap)) label = `${f.id} icon-gap unknown`;
-      else if (gap === 0) label = `${f.id} icon-touch:0${gapUnit}`;
-      else label = `${f.id} icon-gap${gap < 0 ? ' est' : ''}:${gap}${gapUnit}`;
-    } else if (f.axis === 'optical' && f.opticalMetrics) {
-      const om = f.opticalMetrics;
-      if (f.rule === 'pill-text-horizontal-asymmetry') {
-        label = `${f.id} L:${om.leftGap} R:${om.rightGap}${om.unit} (${sign}${om.unit})`;
-      } else if (f.rule === 'icon-text-misalign') {
-        label = `${f.id} icon-Y (${sign}${om.unit})`;
-      } else if (f.rule === 'icon-text-gap-drift') {
-        label = `${f.id} icon-gap:${om.iconTextGap ?? 0}${om.unit} (${sign}${om.unit})`;
-      } else if (f.rule === 'field-group-text-inset-drift') {
-        label = `${f.id} inset:${om.textLeftInset}${om.unit} (${sign}${om.unit})`;
-      } else if (f.rule === 'content-clipped-or-overflow') {
-        label = `${f.id} CLIP L:${om.leftGap} R:${om.rightGap} B:${om.bottomGap}${om.unit}`;
-      } else if (f.rule === 'low-contrast-text') {
-        label = `${f.id} contrast:${om.contrastRatio ?? 0}:1`;
-      } else {
-        label = `${f.id} T:${om.topGap} B:${om.bottomGap}${om.unit} (${sign}${om.unit})`;
-      }
-    } else if (f.spacingMetrics) {
-      const sm = f.spacingMetrics;
-      const smUnit = sm.unit ?? unit;
-      if (sm.kind === 'touch-target') {
-        label = `${f.id} ${Math.round(f.subjectRect.width)}x${Math.round(f.subjectRect.height)}<${sm.expectedPx ?? 44}${smUnit}`;
-      } else if (sm.kind === 'safe-area') {
-        label = `${f.id} safe-area ${sm.direction ?? ''} (${sign}${smUnit})`;
-      } else if (f.rule === 'popover-viewport-overflow') {
-        label = `${f.id} popover-overflow ${sm.direction ?? ''} (+${f.deltaPx}${smUnit})`;
-      } else if (f.rule === 'popover-anchor-gap') {
-        label =
-          sm.kind === 'overlap'
-            ? `${f.id} popover-overlap (${f.deltaPx}${smUnit})`
-            : `${f.id} popover-gap:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 1}${smUnit}`;
-      } else if (f.rule === 'block-gap-collapsed') {
-        label = `${f.id} block-gap:${sm.measuredPx ?? 0}${smUnit}`;
-      } else if (f.rule === 'heading-proximity-violation') {
-        label = `${f.id} heading-gap:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 0}${smUnit}`;
-      } else if (f.rule === 'control-unexpected-wrap') {
-        label = `${f.id} wrap:${sm.measuredPx ?? 2}L`;
-      } else if (f.rule === 'container-center-drift') {
-        label = `${f.id} center (${sign}${smUnit})`;
-      } else if (f.rule === 'grid-column-width-drift') {
-        label = `${f.id} W:${sm.measuredPx ?? 0} vs ${sm.expectedPx ?? 0}${smUnit}`;
-      } else if (f.rule === 'responsive-stretch-overflow') {
-        label = `${f.id} stretch:${sm.measuredPx ?? 0}${smUnit}`;
-      } else if (f.rule === 'image-aspect-distortion') {
-        label = sm.measuredPx === 0 ? `${f.id} img-broken` : `${f.id} img:${sm.measuredPx}x`;
-      } else if (f.rule === 'focus-ring-clipped') {
-        label = `${f.id} focus-clip:${sm.direction ?? ''}`;
-      } else if (f.rule === 'surface-boundary-invisible') {
-        label = `${f.id} low-surface-contrast`;
-      } else if (f.rule === 'horizontal-page-overflow') {
-        label = `${f.id} page-overflow (+${f.deltaPx}${smUnit})`;
-      } else if (f.rule === 'viewport-edge-flush') {
-        label = `${f.id} edge-flush:${sm.measuredPx ?? 0}${smUnit}`;
-      } else if (sm.kind === 'overlap') {
-        label = `${f.id} overlap (${sign}${smUnit})`;
-      } else if (sm.kind === 'overflow') {
-        label = `${f.id} overflow ${sm.direction ?? ''} (+${f.deltaPx}${smUnit})`;
-      } else if (typeof sm.measuredPx === 'number' && typeof sm.expectedPx === 'number') {
-        label = `${f.id} ${sm.kind}:${sm.measuredPx} vs ${sm.expectedPx}${smUnit}`;
-      } else {
-        label = `${f.id} ${f.rule} (${sign}${smUnit})`;
-      }
-    } else if (f.rule === 'popover-anchor-misalign') {
-      label = `${f.id} popover-align (${sign}${unit})`;
-    } else if (f.axis === 'size') {
-      label = `${f.id} H:${Math.round(f.anchorRect.height)} vs ${Math.round(f.subjectRect.height)}${unit} (${sign}${unit})`;
-    } else {
-      label = `${f.id} ${f.rule} (${sign}${unit})`;
-    }
+    // Badge callout (strictly clamped inside focusClip; precomputed in buildOverlayDto)
+    const label = f.badgeText;
 
     const margin = Math.round(6 * scale);
     const maxBadgeW = Math.max(48, Math.floor(clipRightPx - clipLeftPx - margin * 2));
@@ -650,17 +573,9 @@ export function drawRedlineOnPixelImage(
     drawBitmapText(img, fittedLabel, bx + padX, by + padY, fontScale, [255, 255, 255, 255]);
   }
 
-  // 3. Compact bottom-right telemetry HUD (full-page overview only)
+  // 3. Compact bottom-right telemetry HUD (full-page overview only; precomputed in buildOverlayDto)
   if (showHud) {
-    const layerTag = dto.layer ? ` | Layer:${dto.layer.kind}` : '';
-    const conf = dto.metrics.extractionConfidence;
-    const scoreLabel =
-      conf === 'unscorable'
-        ? `Unscorable (${dto.metrics.totalAtoms ?? 0} atoms)`
-        : conf === 'low-coverage'
-          ? `Low coverage (${dto.metrics.totalAtoms ?? 0} atoms) | Score ${dto.metrics.gridScore}/100`
-          : `Score ${dto.metrics.gridScore}/100`;
-    const hud = `UI Caliper${layerTag} | ${scoreLabel} | X:${dto.metrics.strongXRails} Y:${dto.metrics.strongYRails} | Findings:${dto.metrics.findingCount}`;
+    const hud = dto.hudTitle;
     const dim = measureBitmapText(hud, fontScale);
     const hudW = dim.width + padX * 2;
     const hudH = dim.height + padY * 2;

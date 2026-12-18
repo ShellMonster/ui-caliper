@@ -435,7 +435,7 @@ describe('Android control state recognition — RTL, fractional density, nesting
     ]);
   });
 
-  it('excludes hidden and disabled controls and keeps parent row when nested icon is disabled', () => {
+  it('excludes hidden and inert disabled container controls, retains semantic disabled buttons/fields with isDisabled=true, and keeps parent row when nested icon is disabled', () => {
     const xml = `<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
       <node class="android.widget.Button" text="Hidden Wrapped" clickable="true" visible-to-user="false" bounds="[48,120][1032,348]"/>
       <node class="android.widget.Button" text="Disabled Wrapped" clickable="true" enabled="false" bounds="[48,360][1032,588]"/>
@@ -452,9 +452,10 @@ describe('Android control state recognition — RTL, fractional density, nesting
       </node>
     </node></hierarchy>`;
     const parsed = parseAndroidUiAutomatorXml(xml, { density: 3 });
-    expect(parsed.atoms.map((a) => ({ text: a.text, subKind: a.subKind }))).toEqual([
-      { text: 'Row With Disabled Icon', subKind: 'button' },
-      { text: 'Email', subKind: 'field' },
+    expect(parsed.atoms.map((a) => ({ text: a.text, subKind: a.subKind, isDisabled: a.isDisabled }))).toEqual([
+      { text: 'Disabled Wrapped', subKind: 'button', isDisabled: true },
+      { text: 'Row With Disabled Icon', subKind: 'button', isDisabled: undefined },
+      { text: 'Email', subKind: 'field', isDisabled: true },
     ]);
   });
 

@@ -32,6 +32,7 @@ export function buildCliSummaryJson(
   options: {
     readonly reportJsonPath?: string;
     readonly reportHtmlPath?: string;
+    readonly reportWriteErrors?: readonly string[];
     readonly lang?: ReportLang;
     readonly macosOutcome?: MacOSScanOutcome;
   } = {},
@@ -56,7 +57,8 @@ export function buildCliSummaryJson(
     else totalFindings += res.analysis.metrics.findingCount;
   }
 
-  const reportWriteErrors = options.macosOutcome?.reportWriteErrors ?? [];
+  const reportWriteErrors =
+    options.reportWriteErrors ?? options.macosOutcome?.reportWriteErrors ?? [];
   const hasReportWriteErrors = reportWriteErrors.length > 0;
   totalErrors += reportWriteErrors.length;
 

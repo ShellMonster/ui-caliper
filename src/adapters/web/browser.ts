@@ -2,6 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium, type Browser, type JSHandle, type Page } from 'playwright';
 import { planFindingCrops, type CropPlanOptions } from '../../core/crops.js';
+import { VIEWPORT_PRESETS } from '../../core/geometry.js';
+import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../core/layer-rules.js';
 import { extractVisualAtomsInBrowser, type DomExtractOptions } from './dom-extractor.js';
 import type { PillOpticalOptions } from '../../core/pill-optical.js';
@@ -13,28 +15,22 @@ import {
   clearRailCanvasOverlayInBrowser,
   renderRailCanvasOverlayInBrowser,
 } from './redline-overlay.js';
-import type {
-  AnalyzerOptions,
-  BoxRect,
-  FindingCropArtifact,
-  LayerKind,
-  LayerMeta,
-  LayoutFinding,
-  PageScanResult,
-  RailGridAnalysis,
-  ReportLang,
-  ViewportPreset,
-  VisualAtom,
+import {
+  VALID_LAYER_KINDS,
+  type AnalyzerOptions,
+  type BoxRect,
+  type FindingCropArtifact,
+  type LayerKind,
+  type LayerMeta,
+  type LayoutFinding,
+  type PageScanResult,
+  type RailGridAnalysis,
+  type ReportLang,
+  type ViewportPreset,
+  type VisualAtom,
 } from '../../core/types.js';
 
-export const VIEWPORT_PRESETS: Record<string, ViewportPreset> = {
-  '13inch': { id: '13inch', label: '13 寸笔记本', width: 1280, height: 800 },
-  '14inch': { id: '14inch', label: '14 寸办公本', width: 1440, height: 900 },
-  '27inch-1080p': { id: '27inch-1080p', label: '27 寸 1080p', width: 1920, height: 1080 },
-  '27inch-2k': { id: '27inch-2k', label: '27 寸 2K', width: 2560, height: 1440 },
-  'iphone-15': { id: 'iphone-15', label: 'iPhone 15 (Web)', width: 393, height: 852 },
-  'pixel-8': { id: 'pixel-8', label: 'Pixel 8 (Web)', width: 412, height: 915 },
-};
+export { VIEWPORT_PRESETS };
 
 export interface LayerInteractionStep {
   readonly label: string;
@@ -54,6 +50,8 @@ export interface ScanTargetOptions {
   readonly cropOptions?: CropPlanOptions;
   readonly showGlobalRails?: boolean;
   readonly waitAfterLoadMs?: number;
+  /** Navigation timeout in ms (1000..120000). Default: 25000 */
+  readonly timeoutMs?: number;
   readonly localStorageInit?: Record<string, string>;
   readonly extractOptions?: DomExtractOptions;
   readonly analyzerOptions?: AnalyzerOptions;
@@ -72,17 +70,6 @@ export interface ScanTargetOptions {
   readonly layerInteractions?: readonly LayerInteractionStep[];
   readonly beforeScan?: (page: Page, url: string) => Promise<void>;
 }
-
-const VALID_LAYER_KINDS: ReadonlySet<LayerKind> = new Set([
-  'base',
-  'dropdown',
-  'menu',
-  'popover',
-  'dialog',
-  'drawer',
-  'sheet',
-  'tab-panel',
-]);
 
 function validateLayerOptions(options: {
   readonly exploreLayers?: boolean;
@@ -222,6 +209,7 @@ async function captureFindingCrops(
   filePrefix: string,
   cropOptions?: CropPlanOptions,
   layer?: LayerMeta,
+  lang: ReportLang = 'zh',
 ): Promise<{ crops: FindingCropArtifact[]; findingToCropPath: Map<string, string> }> {
   const planned = planFindingCrops(analysis.findings, analysis.viewport, cropOptions);
   if (planned.length === 0) {
@@ -267,7 +255,7 @@ async function captureFindingCrops(
       severity: item.severity,
       clip: item.clip,
       screenshotPath: shotPath,
-      summary: item.findings.map((f) => f.message).join('；'),
+      summary: item.findings.map((f) => f.message).join(lang === 'en' ? '; ' : '；'),
     });
   }
 
@@ -1048,6 +1036,8 @@ export async function analyzeOpenPage(
       options.cropsDir,
       options.cropFilePrefix ?? viewport.id,
       options.cropOptions,
+      undefined,
+      normalizeReportLang(options.analyzerOptions?.lang),
     );
     crops = captured.crops;
     analysis = attachCropPathsToAnalysis(analysis, captured.findingToCropPath);
@@ -2943,6 +2933,18 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       `waitAfterLoadMs must be a finite number in [0, 60000], got ${String(waitMs)}`,
     );
   }
+  const navTimeoutMs = options.timeoutMs ?? 25_000;
+  if (
+    typeof navTimeoutMs !== 'number' ||
+    !Number.isFinite(navTimeoutMs) ||
+    navTimeoutMs < 1_000 ||
+    navTimeoutMs > 120_000
+  ) {
+    throw new RangeError(
+      `timeoutMs must be a finite number in [1000, 120000], got ${String(navTimeoutMs)}`,
+    );
+  }
+  const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
   if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
     throw new TypeError(
       `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
@@ -3010,7 +3012,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       for (let idx = 0; idx < options.urls.length; idx++) {
         const url = options.urls[idx];
         const loadBaselinePage = async () => {
-          const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+          const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: navTimeoutMs });
           if (multiLayerEnabled && /^https?:/i.test(url.trim()) && !response?.ok()) {
             throw new Error(response ? `HTTP ${response.status()} loading page` : 'Missing HTTP response');
           }
@@ -3029,7 +3031,12 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
           await loadBaselinePage();
 
           const baseLayer: LayerMeta | undefined = multiLayerEnabled
-            ? { id: 'layer-0', kind: 'base', label: '主页面', index: 0 }
+            ? {
+                id: 'layer-0',
+                kind: 'base',
+                label: pickLang(resolvedLang, '主页面', 'Base Page'),
+                index: 0,
+              }
             : undefined;
 
           // Discover any initially visible overlays before base optical analysis so a modal backdrop
@@ -3152,6 +3159,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               filePrefix,
               options.cropOptions,
               baseLayer,
+              resolvedLang,
             );
             crops = captured.crops;
             analysis = attachCropPathsToAnalysis(analysis, captured.findingToCropPath);
@@ -3277,6 +3285,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   layerPrefix,
                   options.cropOptions,
                   layerMeta,
+                  resolvedLang,
                 );
                 layerCrops = captured.crops;
                 layerAnalysis = attachCropPathsToAnalysis(

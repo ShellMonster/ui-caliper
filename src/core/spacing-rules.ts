@@ -2637,6 +2637,8 @@ export function analyzeSpacingAndGeometry(
       }
 
       // Rule 10: Minimum touch target size (uses explicit `hitRect` when provided, else layout `rect` — never refined visual pill box)
+      // Inactive disabled controls are non-interactive and exempt from touch-target enforcement.
+      if (atom.isDisabled) continue;
       const hit = resolveHitRect(atom);
       if (hit.rect.width < minTouchTarget - 0.5 || hit.rect.height < minTouchTarget - 0.5) {
         const shortfall = round2(

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { decodePng, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
 import type {
   AtomKind,
@@ -10,6 +11,7 @@ import type {
   CaptureSnapshot,
   LayerKind,
   LayerMeta,
+  ReportLang,
   SnapshotSafeArea,
   VisualAtom,
 } from '../../core/types.js';
@@ -47,6 +49,8 @@ export interface IosParseOptions {
   readonly maxAtoms?: number;
   /** Optional display scale factor used only when `nativeMeasurements.units === 'physical'`. Default: 3 */
   readonly scaleFactor?: number;
+  /** Report language for generated base layer labels (`'zh'` default or `'en'`). */
+  readonly lang?: ReportLang;
   /** Optional caller-supplied native window insets or per-element view bounds measurements. */
   readonly nativeMeasurements?: NativeCaptureMeasurements;
 }
@@ -778,7 +782,7 @@ function extractIosSubtreeAtoms(
           kind = 'control';
           subKind = 'button';
           isPillCandidate = Boolean(displayText) && rect.height <= 56;
-        } else if (/^Button$/i.test(shortType) && node.enabled) {
+        } else if (/^Button$/i.test(shortType)) {
           if (rect.height >= 16 && rect.height <= 68 && rect.width >= 24) {
             const hasExplicitNewline = /[\r\n]/.test(displayText);
             kind = 'control';
@@ -858,6 +862,7 @@ function extractIosSubtreeAtoms(
             inNavContainer: isNavNode || undefined,
             isPillCandidate: isPillCandidate || undefined,
             isWrappedActionLink: isWrappedActionLink || undefined,
+            ...(kind === 'control' && !node.enabled ? { isDisabled: true } : {}),
             rect,
             ...(visibleRect ? { visibleRect } : {}),
             boundsEvidence: {
@@ -1139,7 +1144,7 @@ function parseIosLayersWithRelations(
       layer: {
         id: 'layer-0',
         kind: 'base',
-        label: '主页面',
+        label: pickLang(normalizeReportLang(options.lang), '主页面', 'Base Page'),
         index: 0,
       },
     },

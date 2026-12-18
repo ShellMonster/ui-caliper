@@ -524,12 +524,13 @@ describe('Wave 1 P0 Chromium regressions (Packs 1, 2, 3, 4)', () => {
     const extracted = await page.evaluate(extractVisualAtomsInBrowser, {});
     const searchBtn = extracted.atoms.find((a) => a.selector === '#kbd-search');
     const borderless = extracted.atoms.find((a) => a.selector === '#borderless-in');
+    const disabledBtn = extracted.atoms.find((a) => a.selector === '#disabled-btn');
     const disabledChip = extracted.atoms.find((a) => a.selector === '#disabled-chip');
 
     expect(searchBtn?.isLeftAlignedContent).toBe(true);
     expect(searchBtn?.isPlaceholder).toBe(true);
     expect(borderless?.hasDistinctSurface).toBe(false);
-    expect(extracted.atoms.find((a) => a.selector === '#disabled-btn')).toBeUndefined();
+    expect(disabledBtn?.isDisabled).toBe(true);
     expect(disabledChip?.isDisabled).toBe(true);
 
     const decodedScreenshot = decodePng(await page.screenshot());

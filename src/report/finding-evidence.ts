@@ -1,5 +1,17 @@
 import { visibleBounds } from '../core/crops.js';
-import type { CoordUnit, FindingReview, LayoutFinding, PageScanResult, ReportLang } from '../core/types.js';
+import {
+  RULE_CATALOG,
+  type RuleEvidenceMeasurement,
+  type RuleLimitationKey,
+} from '../core/rule-catalog.js';
+import type {
+  CoordUnit,
+  FindingReview,
+  FindingRule,
+  LayoutFinding,
+  PageScanResult,
+  ReportLang,
+} from '../core/types.js';
 import { formatEvidenceSource } from './coverage-summary.js';
 
 const outcomes = {
@@ -37,15 +49,45 @@ const limitations = {
 };
 
 export interface FindingEvidence {
-  readonly measurement: keyof typeof measurements;
-  readonly limitations: readonly (keyof typeof limitations)[];
+  readonly measurement: RuleEvidenceMeasurement;
+  readonly limitations: readonly RuleLimitationKey[];
 }
 
-export type ReportFinding = Omit<LayoutFinding, 'deltaPx'> & {
+export type ReportFinding = Omit<LayoutFinding, 'deltaPx' | 'evidence'> & {
   readonly deltaPx: number | null;
   readonly evidence: FindingEvidence;
   readonly reviewStatus: 'unreviewed' | 'reviewed';
 };
+
+export function formatSpacingMeasuredUnit(rule: FindingRule, unit: CoordUnit): string {
+  const descriptor = RULE_CATALOG[rule];
+  return descriptor?.spacingMeasuredUnitKind === 'area-unit' ? `${unit}²` : unit;
+}
+
+export function formatFindingDelta(
+  f: Pick<ReportFinding, 'rule' | 'deltaPx' | 'spacingMetrics'>,
+  lang: ReportLang,
+  unit: CoordUnit,
+): string {
+  const { deltaPx } = f;
+  if (
+    deltaPx === null ||
+    (f.rule === 'image-aspect-distortion' && deltaPx === 0 && f.spacingMetrics?.measuredPx === 0)
+  ) {
+    return '—';
+  }
+  const deltaKind = RULE_CATALOG[f.rule]?.deltaKind ?? 'unit';
+  let suffix: string = unit;
+  if (deltaKind === 'area-unit') suffix = `${unit}²`;
+  else if (deltaKind === 'contrast-ratio') suffix = '';
+  else if (deltaKind === 'surface-luminance') suffix = ' (ΔL × 100)';
+  else if (deltaKind === 'line-count') {
+    suffix = lang === 'zh' ? ' 行' : deltaPx === 1 || deltaPx === -1 ? ' line' : ' lines';
+  } else if (deltaKind === 'aspect-ratio') {
+    suffix = '%';
+  }
+  return `${deltaPx > 0 ? '+' : ''}${deltaPx}${suffix}`;
+}
 
 /** Project a scan occurrence without changing the analyzer's numeric contract or ranking. */
 export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportFinding {
@@ -57,9 +99,13 @@ export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportF
     throw new TypeError('Finding review requires a known outcome and a non-empty source');
   }
 
-  const gaps: (keyof typeof limitations)[] = [];
-  if (!visibleBounds(f.subject.rect, view.analysis.viewport)) gaps.push('offscreen-subject');
-  else if (!view.screenshotPath && !f.cropScreenshotPath) gaps.push('no-saved-screenshot');
+  const descriptor = RULE_CATALOG[rule];
+  const gaps: RuleLimitationKey[] = [];
+  const pushGap = (gap: RuleLimitationKey) => {
+    if (!gaps.includes(gap)) gaps.push(gap);
+  };
+  if (!visibleBounds(f.subject.rect, view.analysis.viewport)) pushGap('offscreen-subject');
+  else if (!view.screenshotPath && !f.cropScreenshotPath) pushGap('no-saved-screenshot');
 
   // Other optical findings can share this same metrics object. Only contact uses the row gap.
   const contact = rule === 'icon-text-contact';
@@ -68,30 +114,41 @@ export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportF
   const estimatedOverlap = contactGap !== null && contactGap < 0;
   const unknownFocus = rule === 'focus-ring-clipped' && !Number.isFinite(spacingMetrics?.measuredPx);
   const unknownClearance = unknownFocus || (contact && contactGap === null);
-  if (rule === 'focus-ring-clipped') gaps.push('static-focus');
-  if (estimatedOverlap) gaps.push('unverified-icon-overlap');
-  if (unknownClearance) gaps.push('unknown-clearance');
-  if (rule === 'content-clipped-or-overflow' && !f.opticalMetrics) gaps.push('unverified-clipping');
+
+  if (f.evidence?.limitations) {
+    for (const lim of f.evidence.limitations) pushGap(lim);
+  } else if (descriptor) {
+    for (const lim of descriptor.defaultLimitations) {
+      // Pixel-verified optical wall-clip findings do not carry geometric unverified-clipping caveats.
+      if (lim === 'unverified-clipping' && f.opticalMetrics) continue;
+      pushGap(lim);
+    }
+  }
+  if (estimatedOverlap) pushGap('unverified-icon-overlap');
+  if (unknownClearance) pushGap('unknown-clearance');
   if (
     spacingMetrics?.isInferred === true ||
     (rule === 'safe-area-violation' && spacingMetrics?.evidenceSource === 'heuristic-default')
   ) {
-    gaps.push('inferred-safe-area');
+    pushGap('inferred-safe-area');
   }
 
   // Image aspect ratios come from dimensions. Surface luminance comes from pixels
   // but is stored as a spacing annotation, without text ink metrics.
   const pixels = !!f.opticalMetrics ||
     (rule === 'surface-boundary-invisible' && Number.isFinite(spacingMetrics?.measuredPx));
-  const pixelMeasurement = estimatedOverlap ? 'pixel-estimate' : 'pixels';
+  const pixelMeasurement: RuleEvidenceMeasurement = estimatedOverlap ? 'pixel-estimate' : 'pixels';
   const missingDetails = unknownClearance || (!pixels && f.axis === 'optical' && rule !== 'image-aspect-distortion');
+  const measurement: RuleEvidenceMeasurement = missingDetails
+    ? 'none'
+    : f.evidence?.measurement ?? (pixels ? pixelMeasurement : descriptor?.defaultMeasurement === 'pixels' ? 'none' : 'geometry');
   // The focus sentinel survives omission of the entire spacing annotation.
   // Missing measurement details alone do not invalidate other deltas.
   const focusPlaceholder = unknownFocus && f.deltaPx === 0;
   return {
     ...f,
     deltaPx: contact ? contactGap : focusPlaceholder ? null : f.deltaPx,
-    evidence: { measurement: missingDetails ? 'none' : pixels ? pixelMeasurement : 'geometry', limitations: gaps },
+    evidence: { measurement, limitations: gaps },
     reviewStatus: review ? 'reviewed' : 'unreviewed',
   };
 }
@@ -108,7 +165,7 @@ export function summarizeFinding(finding: LayoutFinding, view: PageScanResult) {
 }
 
 export function describeFinding(f: ReportFinding, lang: ReportLang, unit: CoordUnit) {
-  const { evidence, review, deltaPx } = f;
+  const { evidence, review } = f;
   const basis = [measurements[evidence.measurement][lang]];
   const sourceLabel = formatEvidenceSource(f.spacingMetrics?.evidenceSource, lang);
   if (sourceLabel) {
@@ -122,17 +179,6 @@ export function describeFinding(f: ReportFinding, lang: ReportLang, unit: CoordU
   const assessment = review
     ? `${lang === 'en' ? 'Human review' : '人工复核'} · ${outcomes[review.outcome][lang]} · ${review.source}`
     : lang === 'en' ? 'Needs human review' : '待人工复核';
-  // Some historical deltaPx values are ratios or counts, not lengths.
-  let suffix: string = unit;
-  if (f.rule === 'low-contrast-text') suffix = '';
-  if (f.rule === 'surface-boundary-invisible') suffix = ' (ΔL × 100)';
-  if (f.rule === 'control-unexpected-wrap') {
-    suffix = lang === 'zh' ? ' 行' : deltaPx === 1 || deltaPx === -1 ? ' line' : ' lines';
-  }
-  if (f.rule === 'image-aspect-distortion') suffix = '%';
-  const delta = deltaPx === null ||
-    (f.rule === 'image-aspect-distortion' && deltaPx === 0 && f.spacingMetrics?.measuredPx === 0)
-    ? '—'
-    : `${deltaPx > 0 ? '+' : ''}${deltaPx}${suffix}`;
+  const delta = formatFindingDelta(f, lang, unit);
   return { basis: basis.join(' · '), assessment, delta };
 }

@@ -2,6 +2,7 @@ import {
   buildOpticalOcclusionSkip,
   createOpticalOcclusionIndex,
   defaultUnitForPlatform,
+  deriveExtractionConfidence,
   isMobilePlatform,
   isOpticalCardCandidate,
   isOpticalControlCandidate,
@@ -391,12 +392,10 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   }
 
   const domNodesVisited = analysis.perf.domNodesVisited ?? input.stats?.domNodesVisited;
-  const extractionConfidence: ExtractionConfidence =
-    retainedAtoms.length === 0 && (domNodesVisited ?? 0) >= 40
-      ? 'unscorable'
-      : retainedAtoms.length < 6
-        ? 'low-coverage'
-        : 'normal';
+  const extractionConfidence: ExtractionConfidence = deriveExtractionConfidence(
+    retainedAtoms.length,
+    domNodesVisited ?? 0,
+  );
 
   const coverage: AnalysisCoverage = {
     completeCoverageClaimed: false,
