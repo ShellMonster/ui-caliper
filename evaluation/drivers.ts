@@ -408,24 +408,18 @@ export function createWebEvaluationDriver(): PlatformEvaluationDriver {
           },
         },
       );
-      // Extract the atoms from decisions/findings? Wait: analyzeOpenPage returns decisions & findings,
-      // and we can map decisions back to VisualAtom-like objects or also check extracted atoms directly.
-      // Even better: PageScanResult.analysis.decisions has one AtomDecision per extracted atom with
-      // { atomId, label, kind, selector, rect }, AND we can resolve testId from selector `[data-testid="..."]`!
-      const atoms = scan.analysis.decisions.map((d) => {
-        const testIdMatch = /data-testid="([^"]+)"/.exec(d.selector);
-        return {
-          id: d.atomId,
-          kind: d.kind,
-          tag: d.kind,
-          label: d.label,
-          selector: d.selector,
-          testId: testIdMatch?.[1],
-          regionId: 'web',
-          ancestorAtomIds: [],
-          rect: d.rect,
-        };
-      });
+      // Map AtomDecision directly to VisualAtom-like objects using structured `testId`.
+      const atoms = scan.analysis.decisions.map((d) => ({
+        id: d.atomId,
+        kind: d.kind,
+        tag: d.kind,
+        label: d.label,
+        selector: d.selector,
+        testId: d.testId,
+        regionId: 'web',
+        ancestorAtomIds: [],
+        rect: d.rect,
+      }));
       return {
         status: 'ok',
         platform: 'web',

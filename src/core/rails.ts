@@ -1486,6 +1486,7 @@ export function analyzeRailGrid(
       label: atom.label,
       kind: atom.kind,
       selector: atom.selector,
+      ...(atom.testId ? { testId: atom.testId } : {}),
       rect: atom.rect,
       edges: { left, right, top, bottom, midY },
     };

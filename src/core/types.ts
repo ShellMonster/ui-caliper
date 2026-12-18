@@ -392,6 +392,7 @@ export interface AtomDecision {
   readonly label: string;
   readonly kind: AtomKind;
   readonly selector: string;
+  readonly testId?: string;
   readonly rect: BoxRect;
   readonly edges: {
     readonly left?: EdgeEvaluation;
