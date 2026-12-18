@@ -2,6 +2,7 @@ import { normalizeReportLang } from '../core/i18n.js';
 import type {
   AnalysisCoverage,
   CoordUnit,
+  ExtractionConfidence,
   GeometryEvidenceSource,
   OpticalDisabledReason,
   OpticalOcclusionSkip,
@@ -32,6 +33,7 @@ export interface ViewCoverageSummary {
   readonly unit: CoordUnit;
   readonly available: boolean;
   readonly completeCoverageClaimed: false;
+  readonly extractionConfidence: ExtractionConfidence | 'unknown';
   readonly disclaimer: string;
   readonly atoms: {
     readonly collected: number | null;
@@ -104,6 +106,8 @@ export interface ReportCoverageSummary {
   readonly opticalSkippedOccluded: number | null;
   readonly opticalSkippedTruncated: number | null;
   readonly inferredSafeAreaViews: number;
+  readonly lowCoverageViews: number;
+  readonly unscorableViews: number;
   readonly summaryLine: string;
 }
 
@@ -352,6 +356,7 @@ export function summarizeViewCoverage(
       unit,
       available: false,
       completeCoverageClaimed: false,
+      extractionConfidence: 'unknown',
       disclaimer,
       atoms: {
         collected: null,
@@ -407,6 +412,17 @@ export function summarizeViewCoverage(
   const collected = safeCount(cov.atoms?.collected);
   const retained = safeCount(cov.atoms?.retained);
   const truncated = safeCount(cov.atoms?.truncated);
+  const domNodesVisited = safeCount(view.analysis.perf?.domNodesVisited);
+  const extractionConfidence: ExtractionConfidence =
+    cov.extractionConfidence === 'unscorable' ||
+    cov.extractionConfidence === 'low-coverage' ||
+    cov.extractionConfidence === 'normal'
+      ? cov.extractionConfidence
+      : retained === 0 && domNodesVisited >= 40
+        ? 'unscorable'
+        : retained < 6
+          ? 'low-coverage'
+          : 'normal';
   const atomsLabel = en
     ? `${retained}/${collected} retained${truncated > 0 ? ` (${truncated} truncated)` : ''}`
     : `保留 ${retained}/${collected}${truncated > 0 ? `（截断 ${truncated}）` : ''}`;
@@ -461,6 +477,21 @@ export function summarizeViewCoverage(
   const optical = summarizeOptical(cov.optical, lang);
 
   const notes: CoverageSummaryNote[] = [];
+  if (extractionConfidence === 'unscorable') {
+    notes.push({
+      kind: 'warn',
+      text: en
+        ? `Unscorable view: 0 atoms retained from ${domNodesVisited} visited DOM nodes; layout score is not meaningful.`
+        : `视图不可评分：遍历 ${domNodesVisited} 个 DOM 节点但仅保留 0 个原子，布局评分无实际意义。`,
+    });
+  } else if (extractionConfidence === 'low-coverage') {
+    notes.push({
+      kind: 'warn',
+      text: en
+        ? `Low extraction coverage (${retained} atom(s) retained); layout score is low-confidence.`
+        : `提取覆盖率偏低（仅保留 ${retained} 个原子），布局评分仅供参考。`,
+    });
+  }
   if (truncated > 0 || geometryTruncated) {
     const trunc = view.analysis.perf.truncation;
     const extraParts: string[] = [];
@@ -559,6 +590,7 @@ export function summarizeViewCoverage(
     unit,
     available: true,
     completeCoverageClaimed: false,
+    extractionConfidence,
     disclaimer,
     atoms: {
       collected,
@@ -616,6 +648,8 @@ export function summarizeReportCoverage(
   let opticalSkippedOccluded = 0;
   let opticalSkippedTruncated = 0;
   let inferredSafeAreaViews = 0;
+  let lowCoverageViews = 0;
+  let unscorableViews = 0;
 
   for (const summary of viewSummaries) {
     if (!summary.available) {
@@ -624,6 +658,8 @@ export function summarizeReportCoverage(
       continue;
     }
     viewsWithCoverage++;
+    if (summary.extractionConfidence === 'unscorable') unscorableViews++;
+    else if (summary.extractionConfidence === 'low-coverage') lowCoverageViews++;
     atomsCollected += summary.atoms.collected ?? 0;
     atomsRetained += summary.atoms.retained ?? 0;
     atomsTruncated += summary.atoms.truncated ?? 0;
@@ -666,6 +702,8 @@ export function summarizeReportCoverage(
       opticalSkippedOccluded: null,
       opticalSkippedTruncated: null,
       inferredSafeAreaViews: 0,
+      lowCoverageViews: 0,
+      unscorableViews: 0,
       summaryLine: en
         ? results.length === 0
           ? 'Runtime coverage: no views scanned.'
@@ -713,6 +751,16 @@ export function summarizeReportCoverage(
         : `安全区默认推断风险：${inferredSafeAreaViews} 个视图`,
     );
   }
+  if (unscorableViews > 0 || lowCoverageViews > 0) {
+    const covParts: string[] = [];
+    if (unscorableViews > 0) covParts.push(en ? `${unscorableViews} unscorable` : `${unscorableViews} 个不可评分`);
+    if (lowCoverageViews > 0) covParts.push(en ? `${lowCoverageViews} low-coverage` : `${lowCoverageViews} 个低覆盖`);
+    parts.push(
+      en
+        ? `Extraction confidence: ${covParts.join(', ')}`
+        : `提取覆盖度：${covParts.join('，')}`,
+    );
+  }
 
   return {
     lang,
@@ -733,6 +781,8 @@ export function summarizeReportCoverage(
     opticalSkippedOccluded: opticalExecutedViews > 0 ? opticalSkippedOccluded : null,
     opticalSkippedTruncated: opticalExecutedViews > 0 ? opticalSkippedTruncated : null,
     inferredSafeAreaViews,
+    lowCoverageViews,
+    unscorableViews,
     summaryLine: parts.join(' · '),
   };
 }

@@ -455,7 +455,9 @@ export function measurePillOpticalInImage(
   const rawY1 = clamp(Math.ceil(atom.rect.bottom * s), rawY0 + 1, img.height);
   const rawW = rawX1 - rawX0;
   const rawH = rawY1 - rawY0;
-  if (rawW < Math.round(20 * s) || rawH < Math.round(12 * s)) return null;
+  const isNavLink = atom.subKind === 'nav-link';
+  const minBoxW = isNavLink ? Math.round(14 * s) : Math.round(20 * s);
+  if (rawW < minBoxW || rawH < Math.round(12 * s)) return null;
 
   const isField = atom.subKind === 'field';
 
@@ -528,18 +530,51 @@ export function measurePillOpticalInImage(
     }
   }
 
-  // Require an actual visual container unless explicitly flagged as pill or input field
+  // W2-F3: If pixel boundary refinement collapsed a transparent (`hasDistinctSurface === false`)
+  // icon/button box down to < 35% of the DOM area (shrinking onto an inner SVG icon stroke rather
+  // than a real container wall), do not treat that inner icon outline as a text pill surface.
+  if (hasDistinctSurface && atom.hasDistinctSurface === false) {
+    const refinedArea = (pillRightPx - pillLeftPx) * (pillBottomPx - pillTopPx);
+    const rawArea = Math.max(1, rawW * rawH);
+    if (refinedArea < rawArea * 0.35) {
+      hasDistinctSurface = false;
+    }
+  }
+
+  // Require an actual visual container unless explicitly flagged as pill, input field, or nav-link
   if (!hasDistinctSurface) {
-    if (!atom.isPillCandidate && !isField) return null;
+    if (!atom.isPillCandidate && !isField && !isNavLink) return null;
+    // Never measure a surfaceless, text-less icon control as a text pill
+    if (
+      atom.hasDistinctSurface === false &&
+      !isField &&
+      atom.isGraphicControl !== true &&
+      (!atom.text || atom.text.trim().length === 0)
+    ) {
+      return null;
+    }
     pillTopPx = rawY0;
     pillBottomPx = rawY1;
     pillLeftPx = rawX0;
     pillRightPx = rawX1;
+    // For tall full-height single-line header nav links (e.g. 65-84px tall navbar links with 14px text
+    // vertically centered), focus background & ink sampling tightly around the vertical text band so
+    // distant hero-banner pixels above/below the link text do not pollute local backdrop estimation.
+    if (isNavLink) {
+      const textHalfBand = Math.round(Math.max(12, (atom.fontSizePx ?? 14) * 1.15) * s);
+      if (rawH > textHalfBand * 2 + Math.round(8 * s)) {
+        const midY = Math.floor((rawY0 + rawY1) / 2);
+        pillTopPx = Math.max(rawY0, midY - textHalfBand);
+        pillBottomPx = Math.min(rawY1, midY + textHalfBand);
+      }
+    }
   }
 
   const pillW = pillRightPx - pillLeftPx;
   const pillH = pillBottomPx - pillTopPx;
-  if (pillW < Math.round(18 * s) || pillH < Math.round(12 * s)) return null;
+  if (pillW < (isNavLink ? Math.round(14 * s) : Math.round(18 * s)) || pillH < Math.round(12 * s)) {
+    return null;
+  }
 
   // Build physical-pixel exclusion masks for floating corner badges/counters (expanded 1 logical unit
   // to absorb badge rings & AA halos) so corner counters never skew button fill or optical ink bounds.
@@ -606,6 +641,18 @@ export function measurePillOpticalInImage(
     }
   }
   const pillBg = medianRgb(bgSamples);
+  // Transparent nav links sitting directly over busy photographs / high-variance textures cannot
+  // be evaluated reliably against a single median background RGB; skip non-uniform photo backdrops
+  // while preserving uniform and smooth-gradient headers (e.g. white text on pale white/gray topbar).
+  if (isNavLink && !hasDistinctSurface && bgSamples.length >= 6) {
+    let outlierCount = 0;
+    for (let bi = 0; bi < bgSamples.length; bi++) {
+      if (rgbDist(bgSamples[bi], pillBg) >= 35) outlierCount++;
+    }
+    if (outlierCount / bgSamples.length >= 0.3) {
+      return null;
+    }
+  }
 
   // Measure actual outer wall border thickness (up to 3 logical units) so both 0px solid fills
   // and 1px/2px pure-bordered white input fields are scanned accurately without false border ink.
@@ -1067,10 +1114,14 @@ export function measurePillOpticalInImage(
   // Pass 1 computes the 95th percentile foreground RGB distance so faint diagonal watermark strokes
   // (e.g. 7% black on white -> dist ~31) are rejected, while per-zone re-estimation below ensures
   // a high-contrast dark icon never raises the threshold for adjacent low-contrast text (dist ~40).
-  const computeZoneP95Dist = (colStart: number, colEnd: number): { p95: number; count: number } => {
+  const computeZoneP95Dist = (
+    colStart: number,
+    colEnd: number,
+    minDist = opts.inkDiffThreshold,
+  ): { p95: number; count: number } => {
     const xMin = scanLeft + Math.max(0, colStart);
     const xMax = scanLeft + Math.min(scanW, colEnd);
-    if (xMax <= xMin) return { p95: opts.inkDiffThreshold, count: 0 };
+    if (xMax <= xMin) return { p95: minDist, count: 0 };
     const hist = new Uint32Array(443);
     let count = 0;
     for (let row = 0; row < scanH; row++) {
@@ -1080,16 +1131,16 @@ export function measurePillOpticalInImage(
       for (let x = rL; x < rR; x++) {
         if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
         const dist = rgbDist(rgbAt(img, x, y), pillBg);
-        if (dist >= opts.inkDiffThreshold) {
+        if (dist >= minDist) {
           hist[Math.min(442, Math.round(dist))]++;
           count++;
         }
       }
     }
-    if (count === 0) return { p95: opts.inkDiffThreshold, count: 0 };
+    if (count === 0) return { p95: minDist, count: 0 };
     const target = Math.max(1, Math.ceil(count * 0.95));
     let acc = 0;
-    let p95 = opts.inkDiffThreshold;
+    let p95 = minDist;
     for (let b = 0; b <= 442; b++) {
       acc += hist[b];
       if (acc >= target) {
@@ -1100,10 +1151,27 @@ export function measurePillOpticalInImage(
     return { p95, count };
   };
 
-  const globalZone = computeZoneP95Dist(0, scanW);
+  let globalZone = computeZoneP95Dist(0, scanW);
+  let effectiveMinInkDist = opts.inkDiffThreshold;
+  // Ultra-low-contrast fallback: when a control has confirmed visible text (non-placeholder,
+  // non-disabled) yet zero pixels reach the default `inkDiffThreshold` (e.g. `#fefefe` on `#f2f2f2`,
+  // rgbDist ~20.8, contrast ~1.09:1), probe down to `minDist = 8` so catastrophic contrast bugs are caught.
+  if (
+    globalZone.count === 0 &&
+    Boolean(atom.text && atom.text.trim().length > 0) &&
+    !atom.isPlaceholder &&
+    !atom.isDisabled
+  ) {
+    const lowFloor = Math.min(opts.inkDiffThreshold, 8);
+    const lowZone = computeZoneP95Dist(0, scanW, lowFloor);
+    if (lowZone.count >= Math.round(6 * s * s) && lowZone.p95 >= lowFloor) {
+      globalZone = lowZone;
+      effectiveMinInkDist = lowFloor;
+    }
+  }
   if (globalZone.count === 0) return null;
   const geomInkThreshold = Math.max(
-    opts.inkDiffThreshold,
+    effectiveMinInkDist,
     Math.min(60, globalZone.p95 * 0.28),
   );
 
@@ -1610,6 +1678,7 @@ export function measurePillOpticalInImage(
     minSdfWallDist,
     hasDescender,
     contrastRatio: textV.contrastRatio,
+    hasPixelSurface: hasDistinctSurface,
     unit,
   };
 }
@@ -1780,9 +1849,15 @@ export function analyzePillOpticalAlignment(
     measurements.push({ atom, metrics });
 
     const isField = atom.subKind === 'field';
-    // Transparent, borderless, shadowless ghost buttons (`hasDistinctSurface === false`) have no visible
-    // box wall; skip ink-to-wall centering/clipping checks while still enforcing contrast & icon alignment.
-    const hasVisibleWall = atom.hasDistinctSurface !== false;
+    // Transparent, borderless, shadowless ghost buttons (`hasDistinctSurface === false`),
+    // borderless nav links, or elements with no pixel-confirmed surface (`hasPixelSurface === false`)
+    // have no visible box wall; skip ink-to-wall centering/clipping checks while still enforcing
+    // contrast & icon alignment.
+    const hasVisibleWall =
+      atom.hasDistinctSurface !== false &&
+      metrics.hasPixelSurface !== false &&
+      atom.subKind !== 'nav-link' &&
+      atom.isGraphicControl !== true;
 
     // -----------------------------------------------------------------------
     // Pixel-side Rule 8: `content-clipped-or-overflow`
@@ -1857,7 +1932,7 @@ export function analyzePillOpticalAlignment(
       const fontSize = atom.fontSizePx ?? 14;
       const fontWeight = atom.fontWeight ?? 400;
       const isLargeText = fontSize >= 18 || (fontSize >= 14 && fontWeight >= 700);
-      const minWcag = isLargeText ? 3.0 : 4.5;
+      const minWcag = isLargeText || atom.isGraphicControl === true ? 3.0 : 4.5;
       if (metrics.contrastRatio < minWcag) {
         findings.push({
           id: `OPT-${findings.length + 1}`,

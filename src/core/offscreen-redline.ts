@@ -653,7 +653,14 @@ export function drawRedlineOnPixelImage(
   // 3. Compact bottom-right telemetry HUD (full-page overview only)
   if (showHud) {
     const layerTag = dto.layer ? ` | Layer:${dto.layer.kind}` : '';
-    const hud = `UI Caliper${layerTag} | Score ${dto.metrics.gridScore}/100 | X:${dto.metrics.strongXRails} Y:${dto.metrics.strongYRails} | Findings:${dto.metrics.findingCount}`;
+    const conf = dto.metrics.extractionConfidence;
+    const scoreLabel =
+      conf === 'unscorable'
+        ? `Unscorable (${dto.metrics.totalAtoms ?? 0} atoms)`
+        : conf === 'low-coverage'
+          ? `Low coverage (${dto.metrics.totalAtoms ?? 0} atoms) | Score ${dto.metrics.gridScore}/100`
+          : `Score ${dto.metrics.gridScore}/100`;
+    const hud = `UI Caliper${layerTag} | ${scoreLabel} | X:${dto.metrics.strongXRails} Y:${dto.metrics.strongYRails} | Findings:${dto.metrics.findingCount}`;
     const dim = measureBitmapText(hud, fontScale);
     const hudW = dim.width + padX * 2;
     const hudH = dim.height + padY * 2;

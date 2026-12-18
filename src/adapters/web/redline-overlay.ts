@@ -497,7 +497,14 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
   if (showHud) {
     ctx.save();
     const layerTag = dto.layer ? ` | Layer:${dto.layer.kind} (${dto.layer.label.slice(0, 20)})` : '';
-    const hud = `UI Caliper${layerTag} | Score ${dto.metrics.gridScore}/100 | X:${dto.metrics.strongXRails} Y:${dto.metrics.strongYRails} | Findings:${dto.metrics.findingCount}`;
+    const conf = dto.metrics.extractionConfidence;
+    const scoreLabel =
+      conf === 'unscorable'
+        ? `Unscorable (${dto.metrics.totalAtoms ?? 0} atoms)`
+        : conf === 'low-coverage'
+          ? `Low coverage (${dto.metrics.totalAtoms ?? 0} atoms) | Score ${dto.metrics.gridScore}/100`
+          : `Score ${dto.metrics.gridScore}/100`;
+    const hud = `UI Caliper${layerTag} | ${scoreLabel} | X:${dto.metrics.strongXRails} Y:${dto.metrics.strongYRails} | Findings:${dto.metrics.findingCount}`;
     ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
     const hudW = ctx.measureText(hud).width + 16;
     ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';

@@ -145,7 +145,7 @@ function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
 
 // Half-height overlap holds iff one vertical interval contains the other's
 // midpoint. Sweep both directions so a short item in a tall row also matches.
-function findTiedMarginPair(pool: VisualAtom[], left: number, right: number) {
+function findTiedMarginPair(pool: readonly VisualAtom[], left: number, right: number) {
   const starts = pool.filter(a => a.rect.left === left);
   const ends = pool.filter(a => a.rect.right === right);
   const center = (a: VisualAtom) => (a.rect.top + a.rect.bottom) / 2;
@@ -227,6 +227,27 @@ function isCrowdedCandidatePair(
     b.hasDistinctSurface === false &&
     inNavOrHeader(a) &&
     inNavOrHeader(b)
+  ) {
+    return false;
+  }
+  // W2-F9a: One-sided borderless large-hit-target icon button (e.g. 64x64 transparent hamburger menu
+  // beside a solid CTA button) carries generous invisible padding around its icon glyph.
+  const isBorderlessIconHitTarget = (atom: VisualAtom): boolean =>
+    atom.hasDistinctSurface === false &&
+    atom.controlTag === 'icon-button' &&
+    (inNavOrHeader(atom) || atom.rect.width >= 36 || atom.rect.height >= 36);
+  if (isBorderlessIconHitTarget(a) || isBorderlessIconHitTarget(b)) {
+    return false;
+  }
+  // W2-F9b: Unified same-form / same-parent flush prefix/suffix compound input group
+  // (e.g. category selector + <input> separated by a 1px divider at matching height).
+  const sameFormOrParent =
+    (a.formId !== undefined && a.formId === b.formId) ||
+    (a.directParentId !== undefined && a.directParentId === b.directParentId);
+  if (
+    sameFormOrParent &&
+    (a.subKind === 'field' || b.subKind === 'field') &&
+    Math.abs(a.rect.height - b.rect.height) <= 4
   ) {
     return false;
   }
@@ -384,7 +405,7 @@ export function analyzeSpacingAndGeometry(
   const siblingShards = new Map<string, VisualAtom[]>();
   for (const atom of atoms) {
     if (atom.kind !== 'control' && atom.kind !== 'card') continue;
-    if (atom.subKind === 'label') continue;
+    if (atom.subKind === 'label' || atom.subKind === 'nav-link') continue;
     const shardKey = `${atom.regionId}|${atom.kind}|${atom.inCardHeader ? 'h' : 'b'}`;
     const list = siblingShards.get(shardKey) ?? [];
     list.push(atom);
@@ -494,7 +515,9 @@ export function analyzeSpacingAndGeometry(
           prev.subKind === 'field' ||
           cur.subKind === 'field' ||
           prev.subKind === 'segmented' ||
-          cur.subKind === 'segmented');
+          cur.subKind === 'segmented' ||
+          prev.subKind === 'nav-link' ||
+          cur.subKind === 'nav-link');
       // W3.3: Split horizontal sibling-gap runs across distinct <td> table cells
       const isTableCellBoundary =
         orientation === 'horizontal' && prev.tableCellId !== cur.tableCellId;
@@ -974,7 +997,7 @@ export function analyzeSpacingAndGeometry(
     const oneVertCramped =
       (padTop < 4 && padBottom >= 10 && padBottom <= 48) ||
       (padBottom < 4 && padTop >= 10 && padTop <= 48);
-    if (bothVertInBand || oneVertCramped) {
+    if (!card.hasFlushTopMedia && (bothVertInBand || oneVertCramped)) {
       const vDiff = round2(padTop - padBottom);
       const absVDiff = Math.abs(vDiff);
       if (oneVertCramped || (absVDiff >= 3 && absVDiff <= 24)) {
@@ -1142,25 +1165,43 @@ export function analyzeSpacingAndGeometry(
   // =========================================================================
   // Rule 3: `viewport-margin-asymmetry` (Page left vs right safe margins)
   // Exempt layouts with a docked full-height sidebar where viewport L/R margins are asymmetric by design.
+  // W2-F7: Never mix page-header atoms with body atoms, exclude borderless small corner icon hit targets,
+  // sidebar (`inAsideContainer`) / form labels / nav links, and guard sparse heading-only multi-column feeds.
   // =========================================================================
-  const inViewportX = userOptions.hasDockedSidebar
-    ? []
-    : atoms.filter(
-        (a) => a.rect.left >= 0 && a.rect.right <= viewport.width + 0.5 && a.rect.width >= 20,
-      );
-  if (inViewportX.length > 0) {
-    const wideContainers = inViewportX.filter(
+  const isViewportMarginCandidate = (a: VisualAtom): boolean => {
+    if (a.rect.left < 0 || a.rect.right > viewport.width + 0.5 || a.rect.width < 20) return false;
+    if (a.inAsideContainer === true) return false;
+    if (a.subKind === 'label' || a.subKind === 'nav-link') return false;
+    if (
+      a.kind === 'control' &&
+      a.hasDistinctSurface === false &&
+      (a.controlTag === 'icon-button' || (a.rect.width <= 44 && a.rect.height <= 44))
+    ) {
+      return false;
+    }
+    return true;
+  };
+  const allViewportX = userOptions.hasDockedSidebar ? [] : atoms.filter(isViewportMarginCandidate);
+  const bodyViewportX = allViewportX.filter((a) => a.inPageHeader !== true);
+  const headerViewportX = allViewportX.filter((a) => a.inPageHeader === true);
+  const evaluateMarginBand = (bandAtoms: readonly VisualAtom[]): boolean => {
+    if (bandAtoms.length === 0) return false;
+    const wideContainers = bandAtoms.filter(
       (a) => (a.kind === 'card' || a.kind === 'table') && a.rect.width >= viewport.width * 0.5,
     );
-    const pool = wideContainers.length > 0 ? wideContainers : inViewportX;
+    const pool = wideContainers.length > 0 ? wideContainers : bandAtoms;
     let leftMost = pool[0];
     let rightMost = pool[0];
     for (const a of pool) {
       if (a.rect.left < leftMost.rect.left) leftMost = a;
       if (a.rect.right > rightMost.rect.right) rightMost = a;
     }
-    const sameRow = verticalOverlap(leftMost, rightMost) >= Math.min(leftMost.rect.height, rightMost.rect.height) * 0.5;
-    const pair = sameRow ? undefined : findTiedMarginPair(pool, leftMost.rect.left, rightMost.rect.right);
+    const sameRow =
+      verticalOverlap(leftMost, rightMost) >=
+      Math.min(leftMost.rect.height, rightMost.rect.height) * 0.5;
+    const pair = sameRow
+      ? undefined
+      : findTiedMarginPair(pool, leftMost.rect.left, rightMost.rect.right);
     if (pair) {
       leftMost = pair.left;
       rightMost = pair.right;
@@ -1168,10 +1209,13 @@ export function analyzeSpacingAndGeometry(
     // Independent regions can still describe one layout via wide containers,
     // a shared parent, a common visual row or recurring outer edges.
     const edgeRepeats = (atom: VisualAtom, edge: 'left' | 'right') =>
-      pool.some(a => a.regionId !== atom.regionId && Math.abs(a.rect[edge] - atom.rect[edge]) <= 0.5);
+      pool.some(
+        (a) => a.regionId !== atom.regionId && Math.abs(a.rect[edge] - atom.rect[edge]) <= 0.5,
+      );
     const sharedLayout =
       wideContainers.length > 0 ||
-      sameRow || pair !== undefined ||
+      sameRow ||
+      pair !== undefined ||
       (edgeRepeats(leftMost, 'left') && edgeRepeats(rightMost, 'right'));
     if (!sharedLayout) {
       // A lone outlying action must not supply the opposite edge of the body.
@@ -1196,11 +1240,32 @@ export function analyzeSpacingAndGeometry(
         }
       }
     }
+    if (Boolean(leftMost.inPageHeader) !== Boolean(rightMost.inPageHeader)) {
+      return false;
+    }
     const contentSpan = rightMost.rect.right - leftMost.rect.left;
     const leftMargin = round2(Math.max(0, leftMost.rect.left));
     const rightMargin = round2(Math.max(0, viewport.width - rightMost.rect.right));
     const marginDiff = round2(leftMargin - rightMargin);
     const absMarginDiff = Math.abs(marginDiff);
+
+    // Multi-column / sparse middle-column guard: when no wide container exists and measured outer
+    // margins are wide (>= 32px, typical of unextracted left vote/nav or right meta columns),
+    // require either >= 10 body atoms with mixed-kind edge support or non-heading multi-kind support
+    // on both edges so a middle column of headings isn't mistaken for viewport margins.
+    if (wideContainers.length === 0 && (leftMargin >= 32 || rightMargin >= 32)) {
+      const leftKinds = new Set<string>();
+      const rightKinds = new Set<string>();
+      for (const a of pool) {
+        if (Math.abs(a.rect.left - leftMost.rect.left) <= 2) leftKinds.add(a.kind);
+        if (Math.abs(a.rect.right - rightMost.rect.right) <= 2) rightKinds.add(a.kind);
+      }
+      const sparseOrHeadingOnly =
+        pool.length < 10 || (leftMost.kind === 'heading' && rightMost.kind === 'heading');
+      if (sparseOrHeadingOnly && (leftKinds.size < 2 || rightKinds.size < 2)) {
+        return false;
+      }
+    }
 
     if (
       contentSpan >= viewport.width * 0.5 &&
@@ -1236,7 +1301,18 @@ export function analyzeSpacingAndGeometry(
         },
         'viewport-lr',
       );
+      return true;
     }
+    return contentSpan >= viewport.width * 0.5;
+  };
+
+  if (bodyViewportX.length > 0) {
+    const bodyEvaluated = evaluateMarginBand(bodyViewportX);
+    if (!bodyEvaluated && headerViewportX.length >= 2) {
+      evaluateMarginBand(headerViewportX);
+    }
+  } else if (headerViewportX.length >= 2) {
+    evaluateMarginBand(headerViewportX);
   }
 
   // =========================================================================
@@ -1251,6 +1327,8 @@ export function analyzeSpacingAndGeometry(
         break;
       }
       if (atom.ancestorAtomIds.length > 0) continue;
+      if (atom.isMainWorkspaceCanvas) continue;
+      if (atom.subKind === 'nav-link') continue;
       if (isInsideNavContainer(atom, atomById)) continue;
       if (atom.inPageHeader === true && atom.kind === 'control') continue;
       // Top-bar corner menu/drawer icon slot (e.g. 48x48 flush corner button in a non-semantic <div> top bar)
@@ -1332,6 +1410,51 @@ export function analyzeSpacingAndGeometry(
   }
 
   // =========================================================================
+  // Rule 3c (W2-F0): Right-edge viewport clipping for non-scrollable navigation links
+  // Catches top-bar nav items (e.g. mobile "Login" -> "Logi") extending past viewport right edge
+  // even when header/body hides overflow so `horizontal-page-overflow` does not fire.
+  // =========================================================================
+  if (viewport.width >= 200 && !isEdgeDockedOverlayLayer) {
+    for (const atom of atoms) {
+      if (findings.length >= MAX_SPACING_FINDINGS) {
+        findingsTruncated = true;
+        break;
+      }
+      if (atom.subKind !== 'nav-link' || atom.insideScrollWrapper) continue;
+      if (atom.rect.top < -1 || atom.rect.bottom > viewport.height + 1) continue;
+      if (atom.rect.left >= 0 && atom.rect.left < viewport.width - 4 && atom.rect.right > viewport.width + 2) {
+        const overflowPx = round2(atom.rect.right - viewport.width);
+        pushFinding(
+          'content-clipped-or-overflow',
+          'spacing',
+          overflowPx >= 4 ? 'error' : 'warn',
+          atom,
+          atom,
+          overflowPx,
+          pickLang(
+            lang,
+            `导航链接超出视口右边缘被裁切：${atom.label} 右缘超出视口 ${overflowPx}${unit}`,
+            `Navigation link clipped past right viewport edge: ${atom.label} protrudes ${overflowPx}${unit} beyond viewport`,
+          ),
+          {
+            kind: 'overflow',
+            direction: 'right',
+            measuredPx: overflowPx,
+            expectedPx: 0,
+            highlightRect: makeBoxRect(
+              Math.max(atom.rect.left, viewport.width - 8),
+              atom.rect.top,
+              viewport.width,
+              atom.rect.bottom,
+            ),
+            unit,
+          },
+          'nav-vp-clip-r',
+        );
+      }
+    }
+  }
+  // =========================================================================
   // Rule 7: `element-overlap` & `element-crowded`
   // Two-phase game-engine collision pipeline:
   //   Broad Phase:  STR-packed static R-Tree (`buildSpatialIndex`, O(N log N), scale-invariant)
@@ -1390,6 +1513,13 @@ export function analyzeSpacingAndGeometry(
         if (areAncestorRelated(cur, peer, ancestorSets)) continue;
         if (cur.isFloatingTool || peer.isFloatingTool) continue;
         if (cur.subKind === 'segmented' || peer.subKind === 'segmented') continue;
+        // W2-F1a: Exempt compact icon submit/clear buttons cleanly embedded inside an input's reserved padding zone
+        if (
+          (cur.embeddedInFieldId !== undefined && cur.embeddedInFieldId === peer.id) ||
+          (peer.embeddedInFieldId !== undefined && peer.embeddedInFieldId === cur.id)
+        ) {
+          continue;
+        }
         // W2.2: Exempt sticky vs non-sticky cells scrolling underneath pinned columns in the same table/row
         if (
           cur.inTableBodyCell &&
@@ -1410,16 +1540,66 @@ export function analyzeSpacingAndGeometry(
 
         if (ox >= 2 && oy >= 2 && ox * oy >= 8) {
           // Narrow-phase OBB + SAT verification eliminates false collisions on rotated/skewed AABBs
-          const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
-          if (!sat.intersects || sat.penetrationDepth < 2) {
-            continue;
+          // W2-F1b: For headings with extracted visible text line rects (`textLineRects`), verify
+          // actual collision against rendered text lines rather than empty block trailing whitespace.
+          const curHasLines =
+            cur.kind === 'heading' && cur.textLineRects !== undefined && cur.textLineRects.length > 0;
+          const peerHasLines =
+            peer.kind === 'heading' && peer.textLineRects !== undefined && peer.textLineRects.length > 0;
+
+          let hitOx = ox;
+          let hitOy = oy;
+          let hitPenetration = 0;
+          let overlapRect: BoxRect | null = null;
+
+          if (curHasLines || peerHasLines) {
+            const curRects = curHasLines ? cur.textLineRects! : [cur.rect];
+            const peerRects = peerHasLines ? peer.textLineRects! : [peer.rect];
+            let bestArea = 0;
+            for (let ai = 0; ai < curRects.length; ai++) {
+              const ra = curRects[ai];
+              for (let bi = 0; bi < peerRects.length; bi++) {
+                const rb = peerRects[bi];
+                const lOx = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+                const lOy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+                if (lOx >= 2 && lOy >= 2 && lOx * lOy >= 8) {
+                  const sat = obbIntersects(
+                    ra,
+                    curHasLines ? undefined : cur.orientedQuad,
+                    rb,
+                    peerHasLines ? undefined : peer.orientedQuad,
+                  );
+                  if (sat.intersects && sat.penetrationDepth >= 2 && lOx * lOy > bestArea) {
+                    bestArea = lOx * lOy;
+                    hitOx = lOx;
+                    hitOy = lOy;
+                    hitPenetration = sat.penetrationDepth;
+                    overlapRect = makeBoxRect(
+                      Math.max(ra.left, rb.left),
+                      Math.max(ra.top, rb.top),
+                      Math.min(ra.right, rb.right),
+                      Math.min(ra.bottom, rb.bottom),
+                    );
+                  }
+                }
+              }
+            }
+            if (!overlapRect) {
+              continue;
+            }
+          } else {
+            const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
+            if (!sat.intersects || sat.penetrationDepth < 2) {
+              continue;
+            }
+            hitPenetration = sat.penetrationDepth;
+            const interLeft = Math.max(cur.rect.left, peer.rect.left);
+            const interTop = Math.max(cur.rect.top, peer.rect.top);
+            const interRight = Math.min(cur.rect.right, peer.rect.right);
+            const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
+            overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
           }
-          const interLeft = Math.max(cur.rect.left, peer.rect.left);
-          const interTop = Math.max(cur.rect.top, peer.rect.top);
-          const interRight = Math.min(cur.rect.right, peer.rect.right);
-          const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
-          const overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
-          const minOverlapDim = round2(sat.penetrationDepth);
+          const minOverlapDim = round2(hitPenetration);
           const [anchorAtom, subjectAtom] =
             cur.rect.top < peer.rect.top ||
             (cur.rect.top === peer.rect.top && cur.rect.left <= peer.rect.left)
@@ -1434,12 +1614,12 @@ export function analyzeSpacingAndGeometry(
             minOverlapDim,
             pickLang(
               lang,
-              `元素发生重叠碰撞：${subjectAtom.label} 与 ${anchorAtom.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}（面积 ${round2(ox * oy)}${unit}²）`,
-              `Elements overlap: ${subjectAtom.label} collides with ${anchorAtom.label} by ${round2(ox)}×${round2(oy)}${unit} (area ${round2(ox * oy)}${unit}²)`,
+              `元素发生重叠碰撞：${subjectAtom.label} 与 ${anchorAtom.label} 重叠 ${round2(hitOx)}×${round2(hitOy)}${unit}（面积 ${round2(hitOx * hitOy)}${unit}²）`,
+              `Elements overlap: ${subjectAtom.label} collides with ${anchorAtom.label} by ${round2(hitOx)}×${round2(hitOy)}${unit} (area ${round2(hitOx * hitOy)}${unit}²)`,
             ),
             {
               kind: 'overlap',
-              measuredPx: round2(ox * oy),
+              measuredPx: round2(hitOx * hitOy),
               expectedPx: 0,
               highlightRect: overlapRect,
               unit,
@@ -1696,6 +1876,7 @@ export function analyzeSpacingAndGeometry(
           // canvas shell is an intentional chrome-to-canvas boundary, NOT two content blocks sticking.
           const upperIsTopAppChrome =
             upper.inPageHeader === true ||
+            upper.subKind === 'nav-link' ||
             (upper.tag === 'header' &&
               upper.ancestorAtomIds.length === 0 &&
               upper.rect.top <= 24 &&
@@ -1703,7 +1884,7 @@ export function analyzeSpacingAndGeometry(
             (upper.inNavContainer === true &&
               upper.ancestorAtomIds.length === 0 &&
               upper.rect.top <= 16 &&
-              upper.rect.bottom <= 64);
+              upper.rect.bottom <= 96);
           const lowerIsWorkspaceShell =
             lower.isMainWorkspaceCanvas === true || lower.tag === 'main';
           if (

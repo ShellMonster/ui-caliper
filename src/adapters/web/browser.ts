@@ -922,7 +922,8 @@ async function captureDecodedForOpticalIfNeeded(
         (a.subKind === 'button' ||
           a.subKind === 'pill' ||
           a.subKind === 'segmented' ||
-          a.subKind === 'field')),
+          a.subKind === 'field' ||
+          a.subKind === 'nav-link')),
   );
   if (!candidates.length) return { scaleFactor: 1, watermarksIsolated: 0 };
 
@@ -1019,6 +1020,7 @@ export async function analyzeOpenPage(
     unit: 'px',
     scaleFactor,
     pageMeta,
+    opticalOcclusions: extracted.opticalOcclusions,
     lang: options.analyzerOptions?.lang,
     stats: { ...extracted.stats, watermarksIsolated },
     decodedScreenshot,
@@ -3107,6 +3109,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             scaleFactor,
             layer: baseLayer,
             pageMeta: basePageMeta,
+            opticalOcclusions: extracted.opticalOcclusions,
             lang: options.lang ?? options.analyzerOptions?.lang,
             stats: { ...extracted.stats, watermarksIsolated },
             decodedScreenshot,
@@ -3239,6 +3242,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 scaleFactor: layerScale,
                 layer: layerMeta,
                 pageMeta: layerPageMeta,
+                opticalOcclusions: layerExtract.opticalOcclusions,
                 lang: options.lang ?? options.analyzerOptions?.lang,
                 stats: { ...layerExtract.stats, watermarksIsolated: layerWmIsolated },
                 decodedScreenshot: layerDecoded,

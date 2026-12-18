@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkPerformance } from './performance.js';
 import { scanUrls, VIEWPORT_PRESETS } from '../src/adapters/web/browser.js';
+import { createPixelImage, encodePng } from '../src/core/png-codec.js';
 
 // Intentionally ZERO `data-slot="card"` attributes to prove cross-framework generic card detection!
 const FIXTURE_HTML = `<!doctype html>
@@ -1038,7 +1039,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
   }, 30_000);
 
   it('detects layout integrity & optical rules end-to-end in Chromium (block-gap-collapsed, unexpected wrap, page overflow, stretched image, focus-ring-clipped, low contrast, and English report)', async () => {
-    const svgSquare = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="#2563eb"/></svg>')}`;
+    const pngSquare = `data:image/png;base64,${encodePng(createPixelImage(120, 120, [37, 99, 235, 255])).toString('base64')}`;
     const p0p3Html = `<!doctype html>
 <html lang="en">
 <head>
@@ -1090,7 +1091,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         <button type="button" class="wrap-btn">Save Profile</button>
         <span class="low-contrast-pill">Low Contrast</span>
         <div class="clip-wrap"><button type="button" class="clip-btn">Clipped Focus</button></div>
-        <img class="stretched-img" src="${svgSquare}" alt="Stretched Avatar" />
+        <img class="stretched-img" src="${pngSquare}" alt="Stretched Avatar" />
       </div>
     </section>
     <div class="overflow-bar">Overflow Banner</div>

@@ -154,8 +154,15 @@ function printScanSummary(
     const cropCount = res.crops?.length ?? 0;
     const unit = safeUnitLabel(res.unit, res.platform);
     const layerTag = res.layer ? ` [Layer ${res.layer.index} · ${res.layer.kind} · ${res.layer.label}]` : '';
+    const confidence = res.analysis.coverage?.extractionConfidence;
+    const scorePart =
+      confidence === 'unscorable'
+        ? `Unscorable (${metrics.totalAtoms} atoms)`
+        : confidence === 'low-coverage'
+          ? `Low coverage (${metrics.totalAtoms} atoms, Score ${metrics.gridScore}/100)`
+          : `Score ${metrics.gridScore}/100`;
     console.log(
-      `  [${res.viewport.id}]${layerTag} ${res.url} -> Score ${metrics.gridScore}/100 | cov=${Math.round(metrics.railCoverageRatio * 100)}% | atoms=${metrics.totalAtoms} | X:${metrics.strongXRails} Y:${metrics.strongYRails} | findings=${metrics.findingCount} | crops=${cropCount} | extract=${perf.extractTimeMs ?? 0}ms, math=${perf.analysisTimeMs}ms`,
+      `  [${res.viewport.id}]${layerTag} ${res.url} -> ${scorePart} | cov=${Math.round(metrics.railCoverageRatio * 100)}% | atoms=${metrics.totalAtoms} | X:${metrics.strongXRails} Y:${metrics.strongYRails} | findings=${metrics.findingCount} | crops=${cropCount} | extract=${perf.extractTimeMs ?? 0}ms, math=${perf.analysisTimeMs}ms`,
     );
     for (const covLine of formatCliViewCoverageLines(res, lang)) {
       console.log(covLine);

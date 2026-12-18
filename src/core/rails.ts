@@ -317,6 +317,10 @@ function isPeerCompatible(
     // W3.1: Isolate real table body cells from non-cell toolbar/pagination controls on X-rails
     if (Boolean(a.inTableBodyCell) !== Boolean(b.inTableBodyCell)) return false;
     if (a.kind === 'control') {
+      // Never pair borderless horizontal navigation links on vertical X-rails
+      if (a.subKind === 'nav-link' || b.subKind === 'nav-link') {
+        return false;
+      }
       // Never pair variable-width/indented pills (e.g. tags inside multi-select) with fields
       if (
         (a.subKind === 'pill' && b.subKind === 'field') ||
@@ -459,6 +463,10 @@ export function buildOverlayDto(
       strongXRails: analysis.metrics.strongXRails,
       strongYRails: analysis.metrics.strongYRails,
       findingCount: analysis.metrics.findingCount,
+      totalAtoms: analysis.metrics.totalAtoms,
+      ...(analysis.coverage?.extractionConfidence
+        ? { extractionConfidence: analysis.coverage.extractionConfidence }
+        : {}),
     },
     xRails: subsetFindings
       ? []
@@ -690,6 +698,19 @@ export function analyzeRailGrid(
   const evaluateXEdge = (atom: VisualAtom, edge: 'left' | 'right', rails: readonly PixelRail[]) => {
     const ownRail = railByAtomEdge[edge].get(atom.id)!;
     const coord = atom.rect[edge];
+
+    // Borderless horizontal navigation links participate in same-row Y-alignment, viewport clip,
+    // and pixel contrast checks, but skip X-rail drift evaluation.
+    if (atom.subKind === 'nav-link') {
+      edgeDecisionMap[edge].set(atom.id, {
+        edge,
+        coord: round2(coord),
+        status: 'new_rail',
+        railId: ownRail.id,
+        deltaPx: 0,
+      });
+      return;
+    }
 
     // Unified peer eligibility: non-ancestor-related compatible peer on own rail (O(1) fast exit)
     if (hasAnyCompatiblePeer(atom, ownRail, atomById, ancestorSets, railMembers, false, true)) {
@@ -1107,9 +1128,12 @@ export function analyzeRailGrid(
               peer.inTableBodyCell === true) &&
             (cur.isVerticallyStackedInCell === true || peer.isVerticallyStackedInCell === true);
 
+          const isNavLinkCrossForm =
+            (leftAtom.subKind === 'nav-link') !== (rightAtom.subKind === 'nav-link');
           if (
             !isAligned &&
             !isCrossCellStacked &&
+            !isNavLinkCrossForm &&
             midDiff >= opts.nearMissMinPx &&
             midDiff <= opts.yCaptureRadiusPx &&
             bottomDiff >= opts.nearMissMinPx &&
@@ -1190,6 +1214,7 @@ export function analyzeRailGrid(
             !isIconVsWide &&
             !isWebPillVsWideButton &&
             !isBorderlessHeaderChromeControls &&
+            !isNavLinkCrossForm &&
             heightDiff >= opts.heightNearMissMinPx &&
             heightDiff <= opts.heightNearMissMaxPx &&
             withinHeightCompareGap
@@ -1356,7 +1381,7 @@ export function analyzeRailGrid(
   const crossRegionFindingCount = finalizedFindings.filter((f) => f.crossRegion).length;
 
   const totalEdges = alignedEdgeCount + offRailEdgeCount + newRailEdgeCount;
-  const railCoverageRatio = totalEdges > 0 ? round2(alignedEdgeCount / totalEdges) : 1;
+  const railCoverageRatio = totalEdges > 0 ? round2(alignedEdgeCount / totalEdges) : 0;
   const offRailRatio = totalEdges > 0 ? round2(offRailEdgeCount / totalEdges) : 0;
 
   // Penalize off-rail drift + findings AND gently reflect low rail cohesion when a busy page (>= 6 atoms)

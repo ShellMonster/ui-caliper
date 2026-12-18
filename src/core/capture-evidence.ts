@@ -681,9 +681,17 @@ export function isOpticalControlCandidate(atom: VisualAtom): boolean {
   if (atom.subKind === 'field') {
     return (
       atom.rect.height >= 18 &&
-      atom.rect.height <= 64 &&
+      atom.rect.height <= 72 &&
       atom.rect.width >= 40 &&
       atom.rect.width <= 960
+    );
+  }
+  if (atom.subKind === 'nav-link') {
+    return (
+      atom.rect.height >= 12 &&
+      atom.rect.height <= 90 &&
+      atom.rect.width >= 16 &&
+      atom.rect.width <= 260
     );
   }
   if (atom.subKind !== 'button' && atom.subKind !== 'pill') {

@@ -38,6 +38,7 @@ import type {
   AnalyzerOptions,
   BoxRect,
   CoordUnit,
+  ExtractionConfidence,
   LayerMeta,
   OpticalDisabledReason,
   OpticalOcclusionOverflow,
@@ -308,6 +309,21 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
           continue;
         }
       }
+      if (
+        typeof atom.opticalOccludedRatio === 'number' &&
+        Number.isFinite(atom.opticalOccludedRatio) &&
+        atom.opticalOccludedRatio >= 0.05
+      ) {
+        validateIconTextHint(atom.iconTextHint);
+        const clampedRatio = Math.max(0, Math.min(1, Math.round(atom.opticalOccludedRatio * 10000) / 10000));
+        occludedAtoms.push({
+          atomId: atom.id,
+          label: atom.label,
+          reason: clampedRatio >= 0.9 ? 'occluded-full' : 'occluded-partial',
+          occludedRatio: clampedRatio,
+        });
+        continue;
+      }
       unoccludedAtomsForOptical.push(atom);
     }
 
@@ -374,8 +390,17 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     if (atom.visibleRect) withVisibleRect++;
   }
 
+  const domNodesVisited = analysis.perf.domNodesVisited ?? input.stats?.domNodesVisited;
+  const extractionConfidence: ExtractionConfidence =
+    retainedAtoms.length === 0 && (domNodesVisited ?? 0) >= 40
+      ? 'unscorable'
+      : retainedAtoms.length < 6
+        ? 'low-coverage'
+        : 'normal';
+
   const coverage: AnalysisCoverage = {
     completeCoverageClaimed: false,
+    extractionConfidence,
     atoms: {
       collected: input.atoms.length,
       retained: retainedAtoms.length,

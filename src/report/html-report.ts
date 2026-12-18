@@ -69,7 +69,10 @@ function renderCoveragePanel(summary: ViewCoverageSummary, lang: ReportLang): st
           .join('')}</ul>`
       : '';
 
-  const atomsWarn = (summary.atoms.truncated ?? 0) > 0;
+  const atomsWarn =
+    (summary.atoms.truncated ?? 0) > 0 ||
+    summary.extractionConfidence === 'unscorable' ||
+    summary.extractionConfidence === 'low-coverage';
   const geoWarn = summary.geometry.spacingExecuted === false || summary.geometry.truncated === true;
   const safeAreaWarn = summary.safeArea.hasInferredRisk;
   const opticalWarn =
@@ -282,13 +285,31 @@ export function buildHtmlReport(
         ? `<span class="layer-badge ${safeLayerClass(res.layer.kind)}">Layer ${Number.isFinite(res.layer.index) ? Math.max(0, Math.floor(res.layer.index)) : 0} · ${escapeHtml(safeLayerKindLabel(res.layer.kind))} · ${escapeHtml(layerLabelText)}</span>`
         : '';
 
+      const scoreClass =
+        res.error || m.findingCount > 0
+          ? 'fail'
+          : viewCoverage.extractionConfidence === 'unscorable' ||
+              viewCoverage.extractionConfidence === 'low-coverage'
+            ? 'warn'
+            : 'pass';
+      const scoreBadgeText =
+        viewCoverage.extractionConfidence === 'unscorable'
+          ? en
+            ? `Unscorable (${m.totalAtoms} atoms)`
+            : `不可评分 (${m.totalAtoms} 原子)`
+          : viewCoverage.extractionConfidence === 'low-coverage'
+            ? en
+              ? `Low coverage (${m.totalAtoms} atoms) · ${m.gridScore}`
+              : `低覆盖 (${m.totalAtoms} 原子) · ${m.gridScore}`
+            : `Score ${m.gridScore}`;
+
       return `<section class="card">
         <div class="card-head">
           <div>
             <h2><span class="plat-badge">${platformBadge}</span>${layerBadge} ${escapeHtml(res.viewport.label)} (${res.viewport.width}×${res.viewport.height}${unit}) · ${escapeHtml(res.title || res.url)}</h2>
             <div class="sub mono">${escapeHtml(res.url)}</div>
           </div>
-          <div class="score ${m.findingCount === 0 && !res.error ? 'pass' : 'fail'}">Score ${m.gridScore}</div>
+          <div class="score ${scoreClass}">${escapeHtml(scoreBadgeText)}</div>
         </div>
         <div class="kpi-row mono">
           <span>Atoms: ${m.totalAtoms}</span>
@@ -345,6 +366,7 @@ export function buildHtmlReport(
     .cov-note.info { color: var(--muted); }
     .score { padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; white-space: nowrap; }
     .score.pass { background: rgba(16, 185, 129, 0.14); color: #059669; }
+    .score.warn { background: var(--warn-bg); color: var(--warn); }
     .score.fail { background: rgba(220, 38, 38, 0.14); color: #dc2626; }
     .ok-box { padding: 10px 12px; border-radius: 6px; background: rgba(16, 185, 129, 0.1); color: #059669; font-weight: 500; }
     .err-box { padding: 10px 12px; border-radius: 6px; background: rgba(220, 38, 38, 0.12); color: #dc2626; font-weight: 500; }

@@ -16,6 +16,8 @@ export type LayerKind =
 
 export type AtomKind = 'control' | 'card' | 'heading' | 'table';
 
+export type ExtractionConfidence = 'normal' | 'low-coverage' | 'unscorable';
+
 export type GeometryEvidenceSource =
   | 'dom-layout'
   | 'dom-paint'
@@ -107,7 +109,16 @@ export interface PopoverLayerRuleOptions {
 export interface VisualAtom {
   readonly id: string;
   readonly kind: AtomKind;
-  readonly subKind?: 'button' | 'field' | 'segmented' | 'pill' | 'card' | 'heading' | 'table' | 'label';
+  readonly subKind?:
+    | 'button'
+    | 'field'
+    | 'segmented'
+    | 'pill'
+    | 'card'
+    | 'heading'
+    | 'table'
+    | 'label'
+    | 'nav-link';
   readonly tag: string;
   readonly label: string;
   /** Raw visible text content (without tag prefix), used for optical descender-aware pill checks. */
@@ -147,6 +158,18 @@ export interface VisualAtom {
   readonly bottomBorderRadiusPx?: number;
   /** Identifier of the element's direct parent container, used to verify sibling flush-joined blocks share the same parent. */
   readonly directParentId?: string;
+  /** Identifier of the enclosing `<form>` container, used to identify compound input-prefix/suffix search groups. */
+  readonly formId?: string;
+  /** Atom ID of the `<input>`/`searchbox` whose reserved padding zone embeds this compact icon submit/clear button. */
+  readonly embeddedInFieldId?: string;
+  /** Tight rendered visible text line rectangles (e.g. from `Range.getClientRects()`) for narrow-phase heading overlap checks. */
+  readonly textLineRects?: readonly BoxRect[];
+  /** True when a button/submit control renders only an icon/background-image graphic with no visible text (3.0:1 UI graphics contrast floor). */
+  readonly isGraphicControl?: boolean;
+  /** Per-atom foreground occlusion ratio fallback when an overlay covers this atom while also hosting foreground controls in the same area. */
+  readonly opticalOccludedRatio?: number;
+  /** True when a card's topmost child is a full-bleed flush media/cover image (`topPadding <= 2px`), exempting top-vs-bottom vertical padding asymmetry. */
+  readonly hasFlushTopMedia?: boolean;
   /** True when a card/block is explicitly marked flush-joined (`data-flush-joined="true"`). */
   readonly isFlushJoined?: boolean;
   /** Number of rendered text lines measured inside a single-line control (Web Range.getClientRects). > 1 indicates unexpected wrap. */
@@ -455,6 +478,8 @@ export interface OpticalTextMetrics {
   readonly contrastRatio?: number;
   /** Measured surface-vs-exterior relative luminance delta for card boundary visibility checks. */
   readonly surfaceLuminanceDelta?: number;
+  /** True when pixel boundary refinement confirmed a distinct painted container surface against outer background. */
+  readonly hasPixelSurface?: boolean;
   readonly unit: CoordUnit;
 }
 
@@ -681,6 +706,8 @@ export interface AnalysisCoverage {
    * without human ground-truth annotations.
    */
   readonly completeCoverageClaimed: false;
+  /** Confidence tier of atom extraction relative to page DOM density (`normal` | `low-coverage` | `unscorable`). */
+  readonly extractionConfidence?: ExtractionConfidence;
   readonly atoms: {
     readonly collected: number;
     readonly retained: number;
@@ -750,7 +777,10 @@ export interface OverlayDto {
   readonly metrics: Pick<
     GridMetrics,
     'gridScore' | 'strongXRails' | 'strongYRails' | 'findingCount'
-  >;
+  > & {
+    readonly totalAtoms?: number;
+    readonly extractionConfidence?: ExtractionConfidence;
+  };
   readonly xRails: ReadonlyArray<{ readonly coord: number; readonly weight: number }>;
   readonly yRails: ReadonlyArray<{ readonly coord: number; readonly weight: number }>;
   readonly findings: ReadonlyArray<{
