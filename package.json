@@ -57,6 +57,8 @@
     "test:perf": "vitest run --config vitest.perf.config.ts",
     "scan": "tsx src/interfaces/cli.ts scan",
     "doctor": "tsx src/interfaces/cli.ts doctor",
+    "corpus:sync": "node scripts/sync-corpus-doc.mjs --update-stats",
+    "corpus:check": "node scripts/sync-corpus-doc.mjs --check",
     "prepublishOnly": "rm -rf dist && pnpm typecheck && pnpm build && pnpm test"
   },
   "dependencies": {
