@@ -766,8 +766,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     if (Math.abs(effW - effH) <= 2 && radius >= effH * 0.35 && rawText.length <= 2) {
       return false;
     }
-    // Exclude containers that wrap inputs or multiple nested controls
+    // Exclude containers that wrap inputs or multiple nested controls (including segmented link/tab toggles)
     if (el.querySelector('input, select, textarea, button')) return false;
+    if (el.querySelectorAll('a[href], [role="tab"], [role="radio"]').length >= 2) return false;
     return true;
   };
 
@@ -871,6 +872,41 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         ((children[1].textContent ?? '').trim().length <= 6)
       ) {
         return true;
+      }
+    }
+
+    // 4. W4-7: Rounded segmented link/button toggle capsule (e.g. `MEN / WOMEN` switch where an outer
+    // pill track holds 2..5 tight horizontal `<a>`/`<button>` options and one active option carries a distinct pill fill).
+    if (
+      (hasBorder || hasBg) &&
+      radius >= 6 &&
+      rect.width <= 320 &&
+      children.length >= 2 &&
+      children.length <= 5 &&
+      !el.closest('header, nav, [role="navigation"]') &&
+      children.every((c) => c.tagName === 'A' || c.tagName === 'BUTTON')
+    ) {
+      const sortedRects = children.map((c) => getRect(c)).sort((a, b) => a.left - b.left);
+      let allTight = true;
+      for (let i = 1; i < sortedRects.length; i++) {
+        const gapX = sortedRects[i].left - sortedRects[i - 1].right;
+        const vDiff = Math.abs(sortedRects[i].top - sortedRects[0].top);
+        if (gapX < -2 || gapX > 12 || vDiff > 6) {
+          allTight = false;
+          break;
+        }
+      }
+      if (allTight) {
+        let distinctActive = 0;
+        let inactive = 0;
+        for (const ch of children) {
+          const cs = getStyle(ch);
+          const chBg = !isTransparentBg(cs.backgroundColor) && cs.backgroundColor !== style.backgroundColor;
+          const chRad = Number.parseFloat(cs.borderTopLeftRadius) || 0;
+          if (chBg && chRad >= 4) distinctActive++;
+          else inactive++;
+        }
+        if (distinctActive >= 1 && inactive >= 1) return true;
       }
     }
 
@@ -1029,8 +1065,21 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   const buttonClipMargin = (style: CSSStyleDeclaration) =>
     style.overflowX === 'clip' && style.overflowY === 'clip' ? style.overflowClipMargin : '0px';
 
-  // Unified visually-hidden / screen-reader-only (`sr-only`) element detector (W3-2).
+  // Unified visually-hidden / screen-reader-only (`sr-only`) element detector (W3-2 / W4-5).
   // Does not check `visibility: hidden` so callers can handle inheritable visibility overrides per CSS spec.
+  const isZeroClipRect = (clipStr: string): boolean => {
+    if (!clipStr || clipStr === 'auto') return false;
+    const m = /^rect\(\s*([\d.-]+)(?:px)?\s*,\s*([\d.-]+)(?:px)?\s*,\s*([\d.-]+)(?:px)?\s*,\s*([\d.-]+)(?:px)?\s*\)$/i.exec(
+      clipStr.trim(),
+    );
+    if (!m) return false;
+    const t = Number.parseFloat(m[1]);
+    const r = Number.parseFloat(m[2]);
+    const b = Number.parseFloat(m[3]);
+    const l = Number.parseFloat(m[4]);
+    return [t, r, b, l].every(Number.isFinite) && (r - l <= 2 || b - t <= 2);
+  };
+
   const isSrOnlyHidden = (
     el: Element,
     style: CSSStyleDeclaration = getStyle(el),
@@ -1044,16 +1093,71 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       style.display === 'none' ||
       (style.contentVisibility === 'hidden' && style.display !== 'inline') ||
       Number.parseFloat(opStr) < minVisibleOpacity ||
-      style.clipPath === 'inset(50%)' ||
-      style.clipPath === 'inset(100%)' ||
-      ((style.position === 'absolute' || style.position === 'fixed') &&
-        /rect\(\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*\)/.test(style.clip))
+      /^inset\(\s*(?:50|100)%/.test(style.clipPath.trim()) ||
+      ((style.position === 'absolute' || style.position === 'fixed') && isZeroClipRect(style.clip))
     ) {
       return true;
     }
     if (inInstance || !/hidden|clip/.test(`${style.overflowX} ${style.overflowY}`)) return false;
     const r = getRect(el);
     return r.width <= 1.5 && r.height <= 1.5 && buttonClipMargin(style) === '0px';
+  };
+
+  // W4-5: Detect visually hidden or unexpanded/collapsed panel ancestors (aria-hidden, inert,
+  // max-height: 0, zero-size clipping wrapper, scale(0), or sr-only) for Probes B & C.
+  const isHiddenOrInCollapsedAncestor = (el: HTMLElement): boolean => {
+    let cur: HTMLElement | null = el;
+    let depth = 0;
+    while (cur && cur !== document.documentElement && depth < 16) {
+      if (
+        cur.hidden ||
+        cur.getAttribute('aria-hidden') === 'true' ||
+        cur.hasAttribute('inert')
+      ) {
+        return true;
+      }
+      const cs = getStyle(cur);
+      if (
+        cs.display === 'none' ||
+        cs.visibility === 'hidden' ||
+        Number.parseFloat(cs.opacity) < minVisibleOpacity ||
+        isSrOnlyHidden(cur, cs)
+      ) {
+        return true;
+      }
+      if (cs.maxHeight && cs.maxHeight !== 'none' && cs.maxHeight.endsWith('px')) {
+        const mh = Number.parseFloat(cs.maxHeight);
+        if (Number.isFinite(mh) && mh <= 1) return true;
+      }
+      const tf = cs.transform;
+      if (tf && tf !== 'none' && tf.startsWith('matrix(')) {
+        const nums = tf
+          .slice(7, -1)
+          .split(',')
+          .map((v) => Number.parseFloat(v.trim()));
+        if (
+          nums.length === 6 &&
+          nums.every(Number.isFinite) &&
+          ((Math.abs(nums[0]) < 1e-4 && Math.abs(nums[1]) < 1e-4) ||
+            (Math.abs(nums[2]) < 1e-4 && Math.abs(nums[3]) < 1e-4))
+        ) {
+          return true;
+        }
+      }
+      if (cur !== el && cs.display !== 'contents' && cs.display !== 'inline') {
+        const cr = getRect(cur);
+        if (
+          (/(hidden|clip)/.test(cs.overflowY) && cr.height <= 2) ||
+          (/(hidden|clip)/.test(cs.overflowX) && cr.width <= 2)
+        ) {
+          return true;
+        }
+      }
+      if (cur === rootScope || cur === document.body) break;
+      cur = getComposedParent(cur);
+      depth++;
+    }
+    return false;
   };
 
   const isTextNodeVisuallyHidden = (node: Node, stopAt: Element): boolean => {
@@ -3422,18 +3526,195 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   // W3-5: Capture currently focused element (piercing open ShadowRoots) for `isActiveElement`.
   const deepActiveEl = getDeepActiveElement();
 
-  // W3-7: Detect dismissible notification pills/banners with a trailing embedded close (`×`) sibling button
-  // so the close button is exempted from `element-overlap` with its host pill and the host pill receives
-  // trailing-action-slot / right-icon optical priors.
+  // W4-2: Detect non-`<dialog>` fixed overlay banners (Cookie/Consent top/bottom bars) and
+  // fullscreen onboarding/modal overlays so their subtree is isolated from base-page collisions,
+  // Y-rails, and main card padding comparisons without exempting corner chat launchers or FAB collisions.
+  const fixedOverlayRootCache = new WeakMap<Element, HTMLElement | null>();
+  const fixedOverlayGroupIds = new WeakMap<HTMLElement, string>();
+  const fixedOverlayRootSet = new Set<HTMLElement>();
+  let nextFixedOverlayNum = 1;
+  let hasFullscreenFixedScrim = false;
+  let minFullscreenScrimZ = Number.POSITIVE_INFINITY;
+
+  if (!hasExplicitRoot && vw > 0 && vh > 0) {
+    const scrimProbe = Array.from(
+      document.querySelectorAll<HTMLElement>('body > div, body > section, body > aside, [style*="fixed"]'),
+    ).slice(0, 64);
+    for (const el of scrimProbe) {
+      if (el.hidden || el.getAttribute('aria-hidden') === 'true') continue;
+      if (el.matches('header, nav, main, [role="banner"], [role="navigation"], [role="main"]')) continue;
+      const s = getStyle(el);
+      if (s.position !== 'fixed' || s.display === 'none' || s.visibility === 'hidden') continue;
+      if (Number.parseFloat(s.opacity) < 0.1) continue;
+      const r = getRect(el);
+      if (r.width >= vw * 0.85 && r.height >= vh * 0.85 && r.left <= vw * 0.08 && r.top <= vh * 0.08) {
+        const bg = parseCssRgba(s.backgroundColor);
+        const hasScrimPaint = (bg !== null && bg[3] >= 0.15) || (s.backdropFilter !== 'none' && s.backdropFilter !== '');
+        if (hasScrimPaint && !el.querySelector('main, [role="main"]')) {
+          hasFullscreenFixedScrim = true;
+          const z = Number.parseInt(s.zIndex, 10) || 0;
+          if (z < minFullscreenScrimZ) minFullscreenScrimZ = z;
+        }
+      }
+    }
+  }
+
+  const hasOpaqueSelfOrInnerSurface = (el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean => {
+    const bg = parseCssRgba(style.backgroundColor);
+    if (bg && bg[3] >= 0.7) return true;
+    if (style.backgroundImage !== 'none' && style.backgroundImage.includes('gradient(')) return true;
+    const kids = el.children;
+    const limit = Math.min(kids.length, 4);
+    for (let i = 0; i < limit; i++) {
+      const ch = kids[i] as HTMLElement;
+      if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
+      const cs = getStyle(ch);
+      const cbg = parseCssRgba(cs.backgroundColor);
+      if (cbg && cbg[3] >= 0.7) {
+        const cr = getRect(ch);
+        if (cr.width >= rect.width * 0.8 && cr.height >= rect.height * 0.7) return true;
+      }
+    }
+    return false;
+  };
+
+  const isNonDialogFixedOverlayRoot = (el: HTMLElement): boolean => {
+    if (hasExplicitRoot || el === rootScope || el === document.body || el === document.documentElement) {
+      return false;
+    }
+    if (
+      el.matches(
+        'header, nav, main, article, button, a, input, select, textarea, [role="banner"], [role="navigation"], [role="main"], [role="button"]',
+      )
+    ) {
+      return false;
+    }
+    if (el.matches(OVERLAY_PRUNE_SELECTOR)) return false;
+    const s = getStyle(el);
+    if (
+      s.position !== 'fixed' ||
+      s.display === 'none' ||
+      s.visibility === 'hidden' ||
+      Number.parseFloat(s.opacity) < 0.1
+    ) {
+      return false;
+    }
+    const r = getRect(el);
+    if (r.width < 120 || r.height < 32) return false;
+    const z = Number.parseInt(s.zIndex, 10) || 0;
+    const primaryNav = el.querySelector('nav, [role="navigation"]');
+    if (primaryNav && primaryNav.querySelectorAll('a[href]').length >= 4) return false;
+    const interactiveCount = el.querySelectorAll('button, a[href], [role="button"], input').length;
+    if (interactiveCount === 0) return false;
+    const textLen = (el.textContent ?? '').replace(/\s+/g, ' ').trim().length;
+
+    // Pattern A: Top/bottom non-nav fixed banner (e.g. Cookie / Consent / Privacy bar)
+    const nearBottom = r.bottom >= vh - 48 && r.top >= vh * 0.45;
+    const nearTop = r.top <= 48 && r.bottom <= vh * 0.45;
+    const horizCenteredOrSpanning =
+      Math.abs(r.left - (vw - r.right)) <= Math.max(48, vw * 0.12);
+    if (
+      !el.querySelector('main, [role="main"]') &&
+      (nearBottom || nearTop) &&
+      (z >= 10 || (nearBottom && z >= 1)) &&
+      r.width >= vw * 0.6 &&
+      r.width >= 280 &&
+      horizCenteredOrSpanning &&
+      r.height <= vh * 0.45 &&
+      (interactiveCount >= 2 || textLen >= 24) &&
+      hasOpaqueSelfOrInnerSurface(el, r, s)
+    ) {
+      return true;
+    }
+
+    // Pattern B1: Fullscreen onboarding / announcement backdrop overlay without role="dialog"
+    // Allow splash overlays that nest an internal `<main>` when `z >= 10` and real page content exists outside `el`.
+    const isFullscreenCover =
+      r.width >= vw * 0.85 && r.height >= vh * 0.85 && r.left <= vw * 0.08 && r.top <= vh * 0.08;
+    const isRealPageRootMain =
+      Boolean(el.querySelector('main, [role="main"]')) &&
+      !(z >= 10 && document.body.children.length >= 2 && document.documentElement.scrollHeight > vh * 1.2);
+    if (isFullscreenCover && z >= 1 && !isRealPageRootMain) {
+      const bg = parseCssRgba(s.backgroundColor);
+      const hasBackdrop =
+        (bg !== null && bg[3] >= 0.2) ||
+        (s.backdropFilter !== 'none' && s.backdropFilter !== '') ||
+        hasOpaqueSelfOrInnerSurface(el, r, s);
+      if (hasBackdrop) return true;
+    }
+
+    // Pattern B2: Centered modal card paired with a separate fullscreen fixed scrim
+    if (
+      !el.querySelector('main, [role="main"]') &&
+      hasFullscreenFixedScrim &&
+      z >= minFullscreenScrimZ &&
+      r.width >= 200 &&
+      r.height >= 120 &&
+      r.width <= vw * 0.96 &&
+      r.height <= vh * 0.92 &&
+      Math.abs(r.left - (vw - r.right)) <= Math.max(48, vw * 0.15) &&
+      hasOpaqueSelfOrInnerSurface(el, r, s)
+    ) {
+      return true;
+    }
+
+    return false;
+  };
+
+  const getFixedOverlayRoot = (el: HTMLElement): HTMLElement | null => {
+    if (hasExplicitRoot) return null;
+    const cached = fixedOverlayRootCache.get(el);
+    if (cached !== undefined) return cached;
+    let cur: HTMLElement | null = el;
+    const chain: HTMLElement[] = [];
+    let found: HTMLElement | null = null;
+    let depth = 0;
+    while (cur && cur !== document.body && cur !== document.documentElement && depth < 16) {
+      const c = fixedOverlayRootCache.get(cur);
+      if (c !== undefined) {
+        found = c;
+        break;
+      }
+      chain.push(cur);
+      if (isNonDialogFixedOverlayRoot(cur)) {
+        found = cur;
+        fixedOverlayRootSet.add(cur);
+        break;
+      }
+      cur = getComposedParent(cur);
+      depth++;
+    }
+    for (const node of chain) {
+      fixedOverlayRootCache.set(node, found);
+    }
+    return found;
+  };
+
+  const getFixedOverlayGroupId = (el: HTMLElement): string | undefined => {
+    const root = getFixedOverlayRoot(el);
+    if (!root) return undefined;
+    let id = fixedOverlayGroupIds.get(root);
+    if (!id) {
+      id = `fov-${nextFixedOverlayNum++}`;
+      fixedOverlayGroupIds.set(root, id);
+    }
+    return id;
+  };
+
+  // W3-7 / W4-3: Detect (1) trailing embedded close/stepper buttons inside wide pill/date controls,
+  // (2) compact `⇄` swap buttons centered on the seam between two adjacent wide form fields/triggers,
+  // and (3) `<label>` elements bound to a control via `for`/wrapping or floating-label top-border straddle.
   const embeddedInControlIdByEl = new WeakMap<HTMLElement, string>();
   const hasEmbeddedCloseBtnSet = new WeakSet<HTMLElement>();
+  const compoundExemptIdsByEl = new WeakMap<HTMLElement, string[]>();
+  const associatedControlIdByEl = new WeakMap<HTMLElement, string>();
   {
-    const sharesCloseAncestor = (a: HTMLElement, b: HTMLElement): boolean => {
+    const sharesCloseAncestor = (a: HTMLElement, b: HTMLElement, maxDepth = 3): boolean => {
       const aAncs = new Set<HTMLElement>();
       let ca = getComposedParent(a);
-      for (let d = 0; ca && d < 3; d++, ca = getComposedParent(ca)) aAncs.add(ca);
+      for (let d = 0; ca && d < maxDepth; d++, ca = getComposedParent(ca)) aAncs.add(ca);
       let cb = getComposedParent(b);
-      for (let d = 0; cb && d < 3; d++, cb = getComposedParent(cb)) {
+      for (let d = 0; cb && d < maxDepth; d++, cb = getComposedParent(cb)) {
         if (aAncs.has(cb)) return true;
       }
       return false;
@@ -3444,6 +3725,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         (c.subKind === 'button' || c.subKind === 'pill') &&
         c.rect.width >= 96 &&
         c.rect.height <= 64,
+    );
+    const wideFormPeers = candidateElements.filter(
+      (c) =>
+        c.kind === 'control' &&
+        (c.subKind === 'field' || c.subKind === 'button') &&
+        c.rect.width >= 100 &&
+        c.rect.height <= 72,
     );
     if (widePillHosts.length > 0) {
       for (const item of candidateElements) {
@@ -3463,8 +3751,11 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         const closeMeta = `${item.el.getAttribute('aria-label') ?? ''} ${item.el.getAttribute('title') ?? ''} ${closeText}`;
         const hasCloseSemantics =
           /\b(close|dismiss|hide|clear|remove)\b/i.test(closeMeta) || /^[×✕✖xX]$/.test(closeText);
-        const isCompactIconBtn = item.controlTag === 'icon-button' || closeText.length <= 1;
-        if (!hasCloseSemantics && !isCompactIconBtn) continue;
+        const hasStepperSemantics =
+          /\b(prev|previous|next|decrement|increment|earlier|later|day)\b/i.test(closeMeta) ||
+          /^[<>‹›←→+\-−]$/.test(closeText);
+        const isCompactIconBtn = item.controlTag === 'icon-button' || closeText.length <= 2;
+        if (!hasCloseSemantics && !hasStepperSemantics && !isCompactIconBtn) continue;
 
         for (const host of widePillHosts) {
           if (host.el === item.el) continue;
@@ -3476,15 +3767,136 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
             item.rect.top >= host.rect.top - 2 &&
             item.rect.bottom <= host.rect.bottom + 2;
           if (!insideHost) continue;
+          const trailingReach = hasStepperSemantics || (isCompactIconBtn && item.rect.width <= 32) ? 84 : 24;
           const nearTrailingEdge =
-            item.rect.right >= host.rect.right - 24 && item.rect.left >= host.rect.midX;
+            item.rect.right >= host.rect.right - trailingReach && item.rect.left >= host.rect.midX;
           if (!nearTrailingEdge) continue;
-          if (!sharesCloseAncestor(item.el, host.el)) continue;
+          if (!sharesCloseAncestor(item.el, host.el, hasStepperSemantics ? 6 : 3)) continue;
           const hostId = elToAtomId.get(host.el);
           if (hostId) {
             embeddedInControlIdByEl.set(item.el, hostId);
-            hasEmbeddedCloseBtnSet.add(host.el);
+            if (hasCloseSemantics) hasEmbeddedCloseBtnSet.add(host.el);
             break;
+          }
+        }
+      }
+    }
+
+    // W4-3: Compact `⇄` swap button bridging the seam between two adjacent wide origin/destination controls
+    if (wideFormPeers.length >= 2) {
+      for (const item of candidateElements) {
+        if (
+          item.kind !== 'control' ||
+          item.subKind !== 'button' ||
+          item.rect.width > 44 ||
+          item.rect.height > 44
+        ) {
+          continue;
+        }
+        const btnText = (
+          item.inputBtnText ??
+          item.buttonContent?.text ??
+          (item.el.textContent ?? '').replace(/\s+/g, ' ').trim()
+        ).trim();
+        const isCompactSwapShape =
+          item.controlTag === 'icon-button' || item.isCircularControl === true || btnText.length <= 2;
+        if (!isCompactSwapShape) continue;
+
+        const overlappingPeers: Array<(typeof wideFormPeers)[number]> = [];
+        for (const peer of wideFormPeers) {
+          if (peer.el === item.el) continue;
+          const ox = Math.min(item.rect.right, peer.rect.right) - Math.max(item.rect.left, peer.rect.left);
+          const oy = Math.min(item.rect.bottom, peer.rect.bottom) - Math.max(item.rect.top, peer.rect.top);
+          if (ox < 2 || oy < 2) continue;
+          const sameForm =
+            item.el.closest('form') !== null && item.el.closest('form') === peer.el.closest('form');
+          if (!sameForm && !sharesCloseAncestor(item.el, peer.el, 6)) continue;
+          overlappingPeers.push(peer);
+        }
+        if (overlappingPeers.length >= 2) {
+          const exemptSet = new Set<string>();
+          for (let a = 0; a < overlappingPeers.length; a++) {
+            for (let b = a + 1; b < overlappingPeers.length; b++) {
+              const pa = overlappingPeers[a];
+              const pb = overlappingPeers[b];
+              const [leftP, rightP] = pa.rect.left <= pb.rect.left ? [pa, pb] : [pb, pa];
+              const hSeamGap = rightP.rect.left - leftP.rect.right;
+              const isHorizSeam =
+                Math.abs(leftP.rect.top - rightP.rect.top) <= 8 &&
+                hSeamGap >= -4 &&
+                hSeamGap <= 28 &&
+                Math.abs(item.rect.midX - (leftP.rect.right + rightP.rect.left) / 2) <= 18;
+              const [topP, botP] = pa.rect.top <= pb.rect.top ? [pa, pb] : [pb, pa];
+              const vSeamGap = botP.rect.top - topP.rect.bottom;
+              const isVertSeam =
+                Math.abs(topP.rect.left - botP.rect.left) <= 12 &&
+                vSeamGap >= -4 &&
+                vSeamGap <= 28 &&
+                Math.abs(item.rect.midY - (topP.rect.bottom + botP.rect.top) / 2) <= 18;
+              if (isHorizSeam || isVertSeam) {
+                const idA = elToAtomId.get(pa.el);
+                const idB = elToAtomId.get(pb.el);
+                if (idA) exemptSet.add(idA);
+                if (idB) exemptSet.add(idB);
+              }
+            }
+          }
+          if (exemptSet.size >= 2) {
+            compoundExemptIdsByEl.set(item.el, Array.from(exemptSet));
+          }
+        }
+      }
+    }
+
+    // W4-3: Resolve associated control for `<label>` via `for`/`.control` or Material floating-label notch
+    for (const item of candidateElements) {
+      if (item.subKind !== 'label' || item.el.tagName !== 'LABEL') continue;
+      const lblEl = item.el as HTMLLabelElement;
+      let targetEl: Element | null = lblEl.control;
+      if (!targetEl) {
+        const forId = lblEl.getAttribute('for');
+        if (forId) {
+          const root = lblEl.getRootNode();
+          if (root instanceof Document || root instanceof ShadowRoot) {
+            targetEl = root.getElementById(forId);
+          }
+        }
+      }
+      if (targetEl instanceof HTMLElement) {
+        let cur: HTMLElement | null = targetEl;
+        for (let d = 0; cur && d < 4; d++, cur = getComposedParent(cur)) {
+          const tid = elToAtomId.get(cur);
+          if (tid && cur !== item.el) {
+            associatedControlIdByEl.set(item.el, tid);
+            break;
+          }
+        }
+      }
+      if (!associatedControlIdByEl.has(item.el)) {
+        for (const peer of candidateElements) {
+          if (peer.el === item.el) continue;
+          if (peer.kind !== 'control' || (peer.subKind !== 'field' && peer.subKind !== 'button')) continue;
+          const ox = Math.min(item.rect.right, peer.rect.right) - Math.max(item.rect.left, peer.rect.left);
+          const oy = Math.min(item.rect.bottom, peer.rect.bottom) - Math.max(item.rect.top, peer.rect.top);
+          if (ox < 2 || oy < 2) continue;
+          if (!sharesCloseAncestor(item.el, peer.el, 6)) continue;
+          const interArea = ox * oy;
+          const unionArea =
+            item.rect.width * item.rect.height + peer.rect.width * peer.rect.height - interArea;
+          const isHighIoUOverlay = unionArea > 0 && interArea / unionArea >= 0.7;
+          const isFloatingTopBorderLabel =
+            item.rect.height <= 28 &&
+            item.rect.top < peer.rect.top + 4 &&
+            item.rect.bottom > peer.rect.top &&
+            item.rect.bottom <= peer.rect.top + 20 &&
+            item.rect.left >= peer.rect.left - 2 &&
+            item.rect.right <= peer.rect.right + 2;
+          if (isHighIoUOverlay || isFloatingTopBorderLabel) {
+            const pid = elToAtomId.get(peer.el);
+            if (pid) {
+              associatedControlIdByEl.set(item.el, pid);
+              break;
+            }
           }
         }
       }
@@ -3659,12 +4071,18 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           }
         }
       }
-      // W1.6: Selector/picker trigger button (`aria-haspopup`) whose rendered text hugs left padding
+      // W1.6 / W4-7: Selector/picker/dropdown trigger button (`aria-haspopup` / `aria-expanded` / `combobox`)
+      // whose rendered text hugs left padding (including `display: flex; justify-content: normal` where CSS
+      // Flexbox packs items to flex-start even though `<button>` UA default has `text-align: center`).
       if (
         !isLeftAlignedContent &&
         !isVerticalStackControl &&
-        item.el.hasAttribute('aria-haspopup') &&
-        (st.textAlign === 'left' || st.textAlign === 'start')
+        (item.el.hasAttribute('aria-haspopup') ||
+          item.el.hasAttribute('aria-expanded') ||
+          item.el.getAttribute('role') === 'combobox') &&
+        (st.textAlign === 'left' ||
+          st.textAlign === 'start' ||
+          (isFlex && st.justifyContent === 'normal'))
       ) {
         const padL = Number.parseFloat(st.paddingLeft) || 0;
         const padR = Number.parseFloat(st.paddingRight) || 0;
@@ -3677,7 +4095,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           let visited = 0;
           while (tn && visited < 8) {
             visited++;
-            if (tn.nodeValue && tn.nodeValue.trim().length > 0) {
+            if (tn.nodeValue && tn.nodeValue.trim().length > 0 && !isTextNodeVisuallyHidden(tn, item.el)) {
               rng.selectNodeContents(tn);
               const tr = rng.getBoundingClientRect();
               if (tr.width > 0 && tr.height > 0) {
@@ -3690,7 +4108,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           if (
             Number.isFinite(tLeft) &&
             Number.isFinite(tRight) &&
-            tLeft - item.rect.left <= padL + 3 &&
+            tLeft - item.rect.left <= padL + 28 &&
             item.rect.right - tRight >= padR + 16
           ) {
             isLeftAlignedContent = true;
@@ -4133,15 +4551,37 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    // W3.4 / W3-3: Measure nearest visible visual block or non-atom metadata directly below a heading
-    // (covering tablists, subtitles, navs, and non-atom metadata lines inside list rows such as GitHub issues).
+    // W3.4 / W3-3 / W4-8: Measure nearest visible visual block, non-atom metadata, or SVG/color-bar
+    // status strip directly below a heading.
     let visualBelowGapPx: number | undefined;
     if (item.kind === 'heading') {
       let curNode: HTMLElement | null = item.el;
       let climb = 0;
       let bestGap = Number.POSITIVE_INFINITY;
-      const checkCandidateBelow = (cand: HTMLElement) => {
-        if (SKIP_TAGS.has(cand.tagName) || cand.hidden || cand.getAttribute('aria-hidden') === 'true') {
+      const NON_VISUAL_SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'META', 'LINK', 'HEAD']);
+      const hasPaintedChildStrip = (container: Element): boolean => {
+        if (container.children.length < 2) return false;
+        const scan = Math.min(container.children.length, 16);
+        let paintedBars = 0;
+        for (let bi = 0; bi < scan; bi++) {
+          const ch = container.children[bi];
+          const tagU = ch.tagName.toUpperCase();
+          if (NON_VISUAL_SKIP.has(tagU)) continue;
+          const cs = getStyle(ch);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || Number.parseFloat(cs.opacity) < 0.05) {
+            continue;
+          }
+          const cr = getRect(ch);
+          if (cr.width >= 2 && cr.height >= 6 && (!isTransparentBg(cs.backgroundColor) || tagU === 'SVG' || tagU === 'CANVAS')) {
+            paintedBars++;
+            if (paintedBars >= 2) return true;
+          }
+        }
+        return false;
+      };
+      const checkCandidateBelow = (cand: Element) => {
+        const tagU = cand.tagName.toUpperCase();
+        if (NON_VISUAL_SKIP.has(tagU) || (cand instanceof HTMLElement && cand.hidden) || cand.getAttribute('aria-hidden') === 'true') {
           return false;
         }
         const ss = getStyle(cand);
@@ -4156,7 +4596,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         if (sr.width < 6 || sr.height < 6) return false;
         const hOv = Math.min(item.rect.right, sr.right) - Math.max(item.rect.left, sr.left);
         const minW = Math.min(item.rect.width, sr.width);
+        const isGraphicStrip = tagU === 'SVG' || tagU === 'CANVAS' || tagU === 'IMG';
         const hasVisualSubstance =
+          isGraphicStrip ||
           cand.matches(
             '[role="tablist"], nav, p, ul, ol, table, form, section, article, button, input, time, small, span',
           ) ||
@@ -4164,7 +4606,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           (Number.parseFloat(ss.borderTopWidth) || 0) >= 1 ||
           (Number.parseFloat(ss.borderBottomWidth) || 0) >= 1 ||
           (cand.textContent ?? '').trim().length > 0 ||
-          cand.querySelector('img, svg, canvas, input, button, [role="tab"]') !== null;
+          cand.querySelector('img, svg, canvas, input, button, [role="tab"]') !== null ||
+          hasPaintedChildStrip(cand);
         if (hasVisualSubstance && minW > 0 && hOv >= minW * 0.25) {
           if (sr.top >= item.rect.bottom - 4) {
             const gap = round2(Math.max(0, sr.top - item.rect.bottom));
@@ -4175,8 +4618,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           if (sr.bottom > item.rect.bottom + 6 && cand.children.length > 0) {
             const cLimit = Math.min(cand.children.length, 6);
             for (let ci = 0; ci < cLimit; ci++) {
-              const ch = cand.children[ci] as HTMLElement;
-              if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
+              const ch = cand.children[ci];
+              const chTag = ch.tagName.toUpperCase();
+              if (NON_VISUAL_SKIP.has(chTag) || (ch instanceof HTMLElement && ch.hidden)) continue;
               const cs = getStyle(ch);
               if (cs.display === 'none' || cs.visibility === 'hidden' || Number.parseFloat(cs.opacity) < 0.05) {
                 continue;
@@ -4190,8 +4634,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
                 chMinW > 0 &&
                 chOv >= chMinW * 0.25 &&
                 cr.top >= item.rect.bottom - 4 &&
-                ((ch.textContent ?? '').trim().length > 0 ||
-                  ch.querySelector('img, svg, button, input') !== null)
+                (chTag === 'SVG' ||
+                  chTag === 'CANVAS' ||
+                  chTag === 'IMG' ||
+                  (ch.textContent ?? '').trim().length > 0 ||
+                  ch.querySelector('img, svg, canvas, button, input') !== null ||
+                  hasPaintedChildStrip(ch))
               ) {
                 const gap = round2(Math.max(0, cr.top - item.rect.bottom));
                 if (gap < bestGap) bestGap = gap;
@@ -4207,7 +4655,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         let scanned = 0;
         while (sibNode && scanned < 10) {
           scanned++;
-          if (sibNode instanceof HTMLElement) {
+          if (sibNode instanceof Element) {
             if (checkCandidateBelow(sibNode)) break;
           } else if (sibNode.nodeType === Node.TEXT_NODE && sibNode.nodeValue?.trim()) {
             try {
@@ -4740,16 +5188,20 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    // W2-F1a: Recognize compact icon/submit buttons cleanly inset inside a same-form or same-parent
-    // <input>/searchbox reserved padding zone (without colliding with input text) so compound search bars
-    // do not false-flag `element-overlap`, while preserving real text-covering collisions.
+    // W2-F1a / W4-3: Recognize compact icon/submit/clear/stepper buttons cleanly inset inside a
+    // same-form or same-parent `<input>`/searchbox left/right inner edge zone (without colliding with
+    // center input text) so compound search bars do not false-flag `element-overlap`.
     let embeddedInFieldId: string | undefined;
     if (
       item.kind === 'control' &&
       item.subKind === 'button' &&
       item.rect.width <= 60 &&
       item.rect.height <= 56 &&
-      (item.controlTag === 'icon-button' || rawText.length <= 3)
+      (item.controlTag === 'icon-button' ||
+        item.isGraphicControl === true ||
+        item.el.tagName === 'INPUT' ||
+        rawText.length <= 3 ||
+        (item.rect.width <= 44 && item.rect.height <= 44))
     ) {
       const formEl = item.el.closest('form');
       const peerFields: Array<(typeof candidateElements)[number]> = [];
@@ -4761,6 +5213,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         const pl = fieldCandidatesByParent.get(item.el.parentElement);
         if (pl) {
           for (const pf of pl) {
+            if (!peerFields.includes(pf)) peerFields.push(pf);
+          }
+        }
+      }
+      if (item.el.parentElement?.parentElement) {
+        const gpl = fieldCandidatesByParent.get(item.el.parentElement.parentElement);
+        if (gpl) {
+          for (const pf of gpl) {
             if (!peerFields.includes(pf)) peerFields.push(pf);
           }
         }
@@ -4790,17 +5250,30 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         const outsideInnerInput =
           inputEl !== fieldCand.el &&
           (item.rect.left >= inpRect.right - 2 || item.rect.right <= inpRect.left + 2);
-        if (inRightPadding || inLeftPadding || outsideInnerInput) {
+        const inputVal =
+          inputEl instanceof HTMLInputElement || inputEl instanceof HTMLTextAreaElement
+            ? (inputEl.value ?? '').trim()
+            : '';
+        const hugsFieldEdgeZone =
+          inputVal.length === 0 &&
+          item.rect.width <= 48 &&
+          item.rect.width <= fr.width * 0.28 &&
+          ((item.rect.right >= fr.right - 16 && item.rect.left >= fr.right - 64) ||
+            (item.rect.left <= fr.left + 16 && item.rect.right <= fr.left + 64));
+        if (inRightPadding || inLeftPadding || outsideInnerInput || hugsFieldEdgeZone) {
           embeddedInFieldId = elToAtomId.get(fieldCand.el);
           break;
         }
       }
     }
 
-    // W2-F1b: Extract tight visible text line rects for headings so narrow-phase `element-overlap`
-    // only flags true text collisions rather than empty block-box trailing whitespace overlapping corner buttons.
+    // W2-F1b / W4-3: Extract tight visible text line rects for headings AND surfaceless two-row
+    // nav-links so narrow-phase `element-overlap` only flags true glyph collisions rather than empty padding boxes.
     let textLineRects: BoxRect[] | undefined;
-    if (item.kind === 'heading') {
+    if (
+      item.kind === 'heading' ||
+      (item.subKind === 'nav-link' && item.hasDistinctSurface === false)
+    ) {
       try {
         const lines: Array<{ left: number; top: number; right: number; bottom: number }> = [];
         const tw = document.createTreeWalker(item.el, NodeFilter.SHOW_TEXT);
@@ -4901,6 +5374,350 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       (item.el === deepActiveEl || isComposedDescendantOrSame(item.el, deepActiveEl))
         ? true
         : undefined;
+    const isRtl = st.direction === 'rtl' ? true : undefined;
+    const fixedOverlayGroupId = getFixedOverlayGroupId(item.el);
+    const associatedControlId = associatedControlIdByEl.get(item.el);
+    const compoundExemptIds = compoundExemptIdsByEl.get(item.el);
+
+    // W4-6: Detect full-height docked workbench side panel items (with >= 8px inner edge padding)
+    // and side-fixed/sticky vertical quick-access edge tabs.
+    let inDockedSidePanel: boolean | undefined;
+    let isSideFixedEdgeTab: boolean | undefined;
+    const isFlushLeftEdge = item.rect.left >= 0 && item.rect.left <= 2;
+    const isFlushRightEdge = vw - item.rect.right >= 0 && vw - item.rect.right <= 2;
+    if (isFlushLeftEdge || isFlushRightEdge) {
+      const innerEdgePad = isFlushLeftEdge
+        ? Number.parseFloat(st.paddingLeft) || 0
+        : Number.parseFloat(st.paddingRight) || 0;
+      let hasSafeInnerEdgePad = innerEdgePad >= 8;
+      if (!hasSafeInnerEdgePad && item.kind === 'control' && item.el.tagName !== 'INPUT') {
+        try {
+          const rng = document.createRange();
+          rng.selectNodeContents(item.el);
+          const tr = rng.getBoundingClientRect();
+          if (tr.width >= 4 && tr.height >= 4) {
+            const textDist = isFlushLeftEdge ? tr.left - item.rect.left : item.rect.right - tr.right;
+            if (textDist >= 8) hasSafeInnerEdgePad = true;
+          }
+        } catch {
+          // Ignore range errors
+        }
+      }
+      if (hasSafeInnerEdgePad) {
+        let curPane = getComposedParent(item.el);
+        for (let pd = 0; curPane && curPane !== document.body && curPane !== document.documentElement && pd < 6; pd++) {
+          const pr = getRect(curPane);
+          const dockedSameSide = isFlushLeftEdge ? pr.left <= 2 : vw - pr.right <= 2;
+          if (
+            dockedSameSide &&
+            pr.height >= vh * 0.55 &&
+            pr.width <= Math.min(420, vw * 0.72) &&
+            pr.width < vw - 80
+          ) {
+            const ps = getStyle(curPane);
+            const isSemanticAside =
+              curPane.tagName === 'ASIDE' || curPane.getAttribute('role') === 'complementary';
+            const isFixedOrScrollPane =
+              ps.position === 'fixed' ||
+              ps.position === 'sticky' ||
+              /(auto|scroll|hidden|clip)/.test(ps.overflowY);
+            let hasSideBySideTallSibling = false;
+            const paneParent = getComposedParent(curPane);
+            if (paneParent && paneParent.children.length >= 2) {
+              const lim = Math.min(paneParent.children.length, 8);
+              for (let si = 0; si < lim; si++) {
+                const sib = paneParent.children[si] as HTMLElement;
+                if (sib === curPane || SKIP_TAGS.has(sib.tagName) || sib.hidden) continue;
+                const sr = getRect(sib);
+                const hOv = Math.min(pr.right, sr.right) - Math.max(pr.left, sr.left);
+                if (sr.height >= vh * 0.45 && sr.width >= 100 && hOv <= 8) {
+                  hasSideBySideTallSibling = true;
+                  break;
+                }
+              }
+            }
+            if (isSemanticAside || hasSideBySideTallSibling || isFixedOrScrollPane) {
+              inDockedSidePanel = true;
+              break;
+            }
+          }
+          curPane = getComposedParent(curPane);
+        }
+      }
+      if (
+        item.kind === 'control' &&
+        item.subKind !== 'field' &&
+        !inPageHeader &&
+        item.rect.width <= 180 &&
+        item.rect.height <= 120
+      ) {
+        let curFix: HTMLElement | null = item.el;
+        for (let fd = 0; curFix && curFix !== document.body && curFix !== document.documentElement && fd <= 8; fd++) {
+          if (curFix.matches('header, [role="banner"]')) break;
+          const fs = getStyle(curFix);
+          const fz = Number.parseInt(fs.zIndex, 10) || 0;
+          const fr = getRect(curFix);
+          const isElevatedSideDock =
+            fs.position === 'absolute' &&
+            fz >= 10 &&
+            fr.width <= 180 &&
+            (isFlushLeftEdge ? fr.left <= 2 : vw - fr.right <= 2);
+          if (fs.position === 'fixed' || fs.position === 'sticky' || isElevatedSideDock) {
+            isSideFixedEdgeTab = true;
+            break;
+          }
+          curFix = getComposedParent(curFix);
+        }
+      }
+    }
+
+    // W4-7: Detect flush zero-gap horizontal Tab / segmented button groups with squared meeting seams,
+    // and thick decorative bottom accent indicator bars (`border-bottom >= 3px`).
+    let isFlushTabSegment: boolean | undefined;
+    let bottomIndicatorPx: number | undefined;
+    if (item.kind === 'control' && (item.subKind === 'button' || item.subKind === 'pill')) {
+      const elRole = item.el.getAttribute('role');
+      if (
+        elRole === 'tab' ||
+        Boolean(item.el.closest('[role="tablist"], [role="radiogroup"]'))
+      ) {
+        isFlushTabSegment = true;
+      } else {
+        const tlR = Number.parseFloat(st.borderTopLeftRadius) || 0;
+        const trR = Number.parseFloat(st.borderTopRightRadius) || 0;
+        const blR = Number.parseFloat(st.borderBottomLeftRadius) || 0;
+        const brR = Number.parseFloat(st.borderBottomRightRadius) || 0;
+        const leftSquared = tlR < 1 && blR < 1;
+        const rightSquared = trR < 1 && brR < 1;
+        if (leftSquared || rightSquared) {
+          let touchCount = 0;
+          let joinedOuterRounded = false;
+          let hasActiveHint =
+            item.el.hasAttribute('aria-pressed') ||
+            item.el.hasAttribute('aria-selected') ||
+            item.el.hasAttribute('aria-current');
+          for (let pi = 0; pi < candidateElements.length; pi++) {
+            const peer = candidateElements[pi];
+            if (peer.el === item.el || peer.kind !== 'control') continue;
+            if (peer.subKind !== 'button' && peer.subKind !== 'pill') continue;
+            if (
+              Math.abs(peer.rect.top - item.rect.top) > 2 ||
+              Math.abs(peer.rect.height - item.rect.height) > 2
+            ) {
+              continue;
+            }
+            const gapRight = peer.rect.left - item.rect.right;
+            const gapLeft = item.rect.left - peer.rect.right;
+            // Require true 0px flush seam (`<= 0.5px`), preserving 1px crowded-button gaps as real defects.
+            const touchesOnRight = rightSquared && gapRight >= -1.5 && gapRight <= 0.5;
+            const touchesOnLeft = leftSquared && gapLeft >= -1.5 && gapLeft <= 0.5;
+            if (!touchesOnRight && !touchesOnLeft) continue;
+            const ps = getStyle(peer.el);
+            const pTl = Number.parseFloat(ps.borderTopLeftRadius) || 0;
+            const pTr = Number.parseFloat(ps.borderTopRightRadius) || 0;
+            const pBl = Number.parseFloat(ps.borderBottomLeftRadius) || 0;
+            const pBr = Number.parseFloat(ps.borderBottomRightRadius) || 0;
+            const peerMeetingSquared = touchesOnRight ? pTl < 1 && pBl < 1 : pTr < 1 && pBr < 1;
+            if (!peerMeetingSquared) continue;
+            // Verify shared parent within 2 levels (e.g. `div > div > button` or `nav > button`)
+            const p1 = getComposedParent(item.el);
+            const p2 = getComposedParent(peer.el);
+            const gp1 = p1 ? getComposedParent(p1) : null;
+            const gp2 = p2 ? getComposedParent(p2) : null;
+            if (p1 !== p2 && gp1 !== gp2 && p1 !== gp2 && gp1 !== p2) continue;
+            touchCount++;
+            if (
+              (touchesOnRight && (tlR >= 2 || blR >= 2 || pTr >= 2 || pBr >= 2)) ||
+              (touchesOnLeft && (trR >= 2 || brR >= 2 || pTl >= 2 || pBl >= 2))
+            ) {
+              joinedOuterRounded = true;
+            }
+            if (
+              peer.el.hasAttribute('aria-pressed') ||
+              peer.el.hasAttribute('aria-selected') ||
+              peer.el.hasAttribute('aria-current')
+            ) {
+              hasActiveHint = true;
+            }
+          }
+          // Flush tab bar (`>= 3` flush-touching items) OR joined rounded segmented toggle (`Standard | Expanded`)
+          // OR explicit active-tab semantics on a 0px-flush pair
+          if (touchCount >= 2 || joinedOuterRounded || (touchCount >= 1 && hasActiveHint)) {
+            isFlushTabSegment = true;
+          } else if (touchCount === 1 && leftSquared && rightSquared) {
+            // End tab of a >= 3-item 0px-flush squared tab strip: verify a chain of >= 3 flush items
+            const rowPeers = candidateElements
+              .filter(
+                (peer) =>
+                  peer.kind === 'control' &&
+                  (peer.subKind === 'button' || peer.subKind === 'pill') &&
+                  Math.abs(peer.rect.top - item.rect.top) <= 2 &&
+                  Math.abs(peer.rect.height - item.rect.height) <= 2,
+              )
+              .sort((a, b) => a.rect.left - b.rect.left);
+            if (rowPeers.length >= 3) {
+              let flushLinks = 0;
+              for (let ri = 1; ri < rowPeers.length; ri++) {
+                const g = rowPeers[ri].rect.left - rowPeers[ri - 1].rect.right;
+                if (g >= -1.5 && g <= 0.5) flushLinks++;
+              }
+              if (flushLinks >= 2) isFlushTabSegment = true;
+            }
+          }
+        }
+      }
+
+      const bbw = Number.parseFloat(st.borderBottomWidth) || 0;
+      const btw = Number.parseFloat(st.borderTopWidth) || 0;
+      if (
+        bbw >= 3 &&
+        bbw <= 10 &&
+        st.borderBottomStyle !== 'none' &&
+        !isTransparentBg(st.borderBottomColor) &&
+        bbw - btw >= 2
+      ) {
+        bottomIndicatorPx = round2(bbw);
+      } else {
+        // Also detect absolute ::after/::before or empty bottom child color indicator bar (3..8px tall)
+        for (const pseudo of ['::after', '::before'] as const) {
+          const ps = getStyle(item.el, pseudo);
+          if (ps.content === 'none' || ps.content === 'normal') continue;
+          const ph = Number.parseFloat(ps.height) || 0;
+          const pw = Number.parseFloat(ps.width) || 0;
+          if (
+            ps.position === 'absolute' &&
+            ph >= 3 &&
+            ph <= 8 &&
+            (pw >= item.rect.width * 0.65 || (ps.left === '0px' && ps.right === '0px')) &&
+            ps.bottom === '0px' &&
+            !isTransparentBg(ps.backgroundColor)
+          ) {
+            bottomIndicatorPx = round2(ph);
+            break;
+          }
+        }
+        if (bottomIndicatorPx === undefined && item.el.lastElementChild instanceof HTMLElement) {
+          const lc = item.el.lastElementChild;
+          const lcs = getStyle(lc);
+          const lcr = getRect(lc);
+          if (
+            lcr.height >= 3 &&
+            lcr.height <= 8 &&
+            lcr.width >= item.rect.width * 0.65 &&
+            Math.abs(lcr.bottom - item.rect.bottom) <= 2 &&
+            (lc.textContent ?? '').trim().length === 0 &&
+            !isTransparentBg(lcs.backgroundColor)
+          ) {
+            bottomIndicatorPx = round2(lcr.height);
+          }
+        }
+      }
+    }
+
+    // W4-9: Detect star-rating badges (`>= 3` repeated compact SVGs, multi-star SVG, or `>= 3` star glyphs)
+    // and semi-transparent controls overlaid directly on `<canvas>` / map / media backdrops.
+    let isRatingBadge: boolean | undefined;
+    if (item.kind === 'control' && (item.subKind === 'button' || item.subKind === 'pill')) {
+      const starGlyphCount = ((item.el.textContent ?? '').match(/[★☆⭐✭✮✯✰]/g) ?? []).length;
+      if (starGlyphCount >= 3) {
+        isRatingBadge = true;
+      } else {
+        const svgs = Array.from(item.el.querySelectorAll('svg')).slice(0, 12);
+        const compactSvgs: DOMRect[] = [];
+        for (const svg of svgs) {
+          const sr = getRect(svg);
+          if (sr.width >= 6 && sr.width <= 28 && sr.height >= 6 && sr.height <= 28) {
+            compactSvgs.push(sr);
+          } else if (sr.height >= 8 && sr.height <= 28 && sr.width >= sr.height * 2.5) {
+            const shapes = Array.from(svg.querySelectorAll('path, polygon, use'));
+            if (shapes.length >= 3) {
+              isRatingBadge = true;
+              break;
+            }
+            // Single-path multi-star rating SVG (e.g. 5 star subpaths in one `<path d="m... m... m...">`)
+            let subpathCount = 0;
+            for (const sh of shapes) {
+              const d = sh.getAttribute('d');
+              if (d) {
+                const mCount = (d.match(/[Mm]/g) ?? []).length;
+                if (mCount > subpathCount) subpathCount = mCount;
+              }
+            }
+            if (subpathCount >= 3) {
+              isRatingBadge = true;
+              break;
+            }
+          }
+        }
+        if (!isRatingBadge && compactSvgs.length >= 3) {
+          let minW = Number.POSITIVE_INFINITY;
+          let maxW = 0;
+          let minH = Number.POSITIVE_INFINITY;
+          let maxH = 0;
+          let minT = Number.POSITIVE_INFINITY;
+          let maxT = 0;
+          for (const sr of compactSvgs) {
+            if (sr.width < minW) minW = sr.width;
+            if (sr.width > maxW) maxW = sr.width;
+            if (sr.height < minH) minH = sr.height;
+            if (sr.height > maxH) maxH = sr.height;
+            if (sr.top < minT) minT = sr.top;
+            if (sr.top > maxT) maxT = sr.top;
+          }
+          if (maxW - minW <= 3 && maxH - minH <= 3 && maxT - minT <= 4) {
+            isRatingBadge = true;
+          }
+        }
+      }
+    }
+
+    let isTranslucentOverMedia: boolean | undefined;
+    if (
+      item.kind === 'control' &&
+      (item.subKind === 'button' || item.subKind === 'pill' || item.subKind === 'field') &&
+      typeof document.elementsFromPoint === 'function'
+    ) {
+      const bgRgba = parseCssRgba(st.backgroundColor);
+      const selfOp = Number.parseFloat(st.opacity);
+      const isSemiTransparent =
+        (bgRgba !== null && bgRgba[3] < 0.85) || (Number.isFinite(selfOp) && selfOp < 0.85);
+      if (isSemiTransparent) {
+        const hitX = Math.max(1, Math.min(vw - 1, item.rect.midX));
+        const hitY = Math.max(1, Math.min(vh - 1, item.rect.midY));
+        const hits = getHitElementsAt(hitX, hitY);
+        let passedSelf = false;
+        for (let hi = 0; hi < hits.length; hi++) {
+          const h = hits[hi];
+          if (isComposedDescendantOrSame(item.el, h)) {
+            passedSelf = true;
+            continue;
+          }
+          if (!passedSelf) continue;
+          if (h === document.body || h === document.documentElement) break;
+          const tagU = h.tagName.toUpperCase();
+          if (tagU === 'CANVAS' || tagU === 'VIDEO') {
+            isTranslucentOverMedia = true;
+            break;
+          }
+          const hr = getRect(h);
+          if (tagU === 'IMG' && hr.width >= 120 && hr.height >= 120) {
+            isTranslucentOverMedia = true;
+            break;
+          }
+          const hs = getStyle(h);
+          if (hr.width >= 160 && hr.height >= 160 && hs.backgroundImage.includes('url(')) {
+            isTranslucentOverMedia = true;
+            break;
+          }
+          // Stop if an opaque solid ancestor sits between the translucent control and any background media
+          const hbg = parseCssRgba(hs.backgroundColor);
+          if (hbg && hbg[3] >= 0.85 && !hs.backgroundImage.includes('url(')) {
+            break;
+          }
+        }
+      }
+    }
+
     const controlGroupId = item.kind === 'control' ? getControlGroupId(item.el) : undefined;
     const columnGroupId = item.kind === 'control' ? getColumnGroupId(item.el) : undefined;
     const formId =
@@ -4943,6 +5760,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       formId,
       embeddedInFieldId,
       embeddedInControlId,
+      associatedControlId,
+      compoundExemptIds,
+      isRtl,
+      fixedOverlayGroupId,
+      inDockedSidePanel,
+      isSideFixedEdgeTab,
+      isFlushTabSegment,
+      bottomIndicatorPx,
+      isRatingBadge,
+      isTranslucentOverMedia,
       textLineRects,
       isGraphicControl: item.isGraphicControl,
       isBrandLogo,
@@ -5108,6 +5935,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         : 0;
       const tblSel = buildSelector(tbl);
       const tblLabel = buildLabel(tbl);
+      const pendingPaddingDrifts: Array<{
+        readonly signal: TableColumnDriftSignal;
+        readonly signedDelta: number;
+      }> = [];
       for (let ci = 0; ci < ths.length; ci++) {
         const hr = getRect(ths[ci]);
         const cr = getRect(tds[ci]);
@@ -5137,12 +5968,32 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           continue;
         }
 
-        let leftDeltaPx = round2(cr.left - hr.left);
-        let rightDeltaPx = round2(cr.right - hr.right);
-        let maxDelta = Math.max(Math.abs(leftDeltaPx), Math.abs(rightDeltaPx));
+        const leftDeltaPx = round2(cr.left - hr.left);
+        const rightDeltaPx = round2(cr.right - hr.right);
+        const boxMaxDelta = Math.max(Math.abs(leftDeltaPx), Math.abs(rightDeltaPx));
+        const headerLabel =
+          (ths[ci].textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 24) || `col-${ci + 1}`;
 
-        // If cell boxes align, also compare inner content edges when th & td share the same text-align
-        if (maxDelta < 2) {
+        if (boxMaxDelta >= 2) {
+          // Real border-box column misalignment (split header / colgroup / sticky drift) always reports.
+          tableColumnDrifts.push({
+            tableSelector: tblSel,
+            tableLabel: tblLabel,
+            columnIndex: ci,
+            headerLabel,
+            headerRect: toBoxRect(hr),
+            cellRect: toBoxRect(cr),
+            leftDeltaPx,
+            rightDeltaPx,
+          });
+          continue;
+        }
+
+        // W4-4: When border-boxes align (`<= 1.5px`), skip cells containing `<svg>`/`<canvas>` sparkline charts
+        // and defer inner-padding checks so uniform table-wide `th` vs `td` padding offsets are filtered out
+        // while preserving genuine single-column padding anomalies.
+        if (Math.abs(leftDeltaPx) <= 1.5 && Math.abs(rightDeltaPx) <= 1.5) {
+          if (tds[ci].querySelector('svg, canvas') !== null) continue;
           const hAlign = normAlign(hs.textAlign);
           const cAlign = normAlign(cs.textAlign);
           if (hAlign === cAlign && hAlign === 'left') {
@@ -5150,33 +6001,55 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
             const cPadL = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.borderLeftWidth) || 0);
             const innerLeftDelta = round2((cr.left + cPadL) - (hr.left + hPadL));
             if (Math.abs(innerLeftDelta) >= 3) {
-              leftDeltaPx = innerLeftDelta;
-              rightDeltaPx = 0;
-              maxDelta = Math.abs(innerLeftDelta);
+              pendingPaddingDrifts.push({
+                signedDelta: innerLeftDelta,
+                signal: {
+                  tableSelector: tblSel,
+                  tableLabel: tblLabel,
+                  columnIndex: ci,
+                  headerLabel,
+                  headerRect: toBoxRect(hr),
+                  cellRect: toBoxRect(cr),
+                  leftDeltaPx: innerLeftDelta,
+                  rightDeltaPx: 0,
+                },
+              });
             }
           } else if (hAlign === cAlign && hAlign === 'right') {
             const hPadR = (Number.parseFloat(hs.paddingRight) || 0) + (Number.parseFloat(hs.borderRightWidth) || 0);
             const cPadR = (Number.parseFloat(cs.paddingRight) || 0) + (Number.parseFloat(cs.borderRightWidth) || 0);
             const innerRightDelta = round2((cr.right - cPadR) - (hr.right - hPadR));
             if (Math.abs(innerRightDelta) >= 3) {
-              leftDeltaPx = 0;
-              rightDeltaPx = innerRightDelta;
-              maxDelta = Math.abs(innerRightDelta);
+              pendingPaddingDrifts.push({
+                signedDelta: innerRightDelta,
+                signal: {
+                  tableSelector: tblSel,
+                  tableLabel: tblLabel,
+                  columnIndex: ci,
+                  headerLabel,
+                  headerRect: toBoxRect(hr),
+                  cellRect: toBoxRect(cr),
+                  leftDeltaPx: 0,
+                  rightDeltaPx: innerRightDelta,
+                },
+              });
             }
           }
         }
+      }
 
-        if (maxDelta >= 2) {
-          tableColumnDrifts.push({
-            tableSelector: tblSel,
-            tableLabel: tblLabel,
-            columnIndex: ci,
-            headerLabel: (ths[ci].textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 24) || `col-${ci + 1}`,
-            headerRect: toBoxRect(hr),
-            cellRect: toBoxRect(cr),
-            leftDeltaPx,
-            rightDeltaPx,
-          });
+      if (pendingPaddingDrifts.length > 0) {
+        for (let pi = 0; pi < pendingPaddingDrifts.length; pi++) {
+          const item = pendingPaddingDrifts[pi];
+          let matchingCols = 0;
+          for (let pj = 0; pj < pendingPaddingDrifts.length; pj++) {
+            if (Math.abs(pendingPaddingDrifts[pj].signedDelta - item.signedDelta) <= 1) {
+              matchingCols++;
+            }
+          }
+          // Uniform table-wide constant padding offset across >= 2 columns is intentional styling, not column drift
+          if (matchingCols >= 2) continue;
+          tableColumnDrifts.push(item.signal);
         }
       }
     };
@@ -5360,6 +6233,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       if (stickyFixedBars.length >= 6) break;
       if (bc.hidden || bc.getAttribute('aria-hidden') === 'true') continue;
       if (bc.matches(OVERLAY_PRUNE_SELECTOR)) continue;
+      // W4-2: Do not treat isolated non-dialog fixed Cookie/Consent banners or fullscreen onboarding
+      // overlays as sticky-header occluders of underlying base-page controls.
+      if (fixedOverlayRootSet.has(bc) || getFixedOverlayGroupId(bc) !== undefined) continue;
       const bs = getStyle(bc);
       if (bs.position !== 'sticky' && bs.position !== 'fixed') continue;
       if (bs.display === 'none' || bs.visibility === 'hidden' || bs.pointerEvents === 'none') continue;
@@ -5379,7 +6255,38 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       for (let i = 0; i < candidateElements.length && probed < 30 && occludedControls.length < 12; i++) {
         const cand = candidateElements[i];
         if (cand.kind !== 'control' && cand.kind !== 'heading') continue;
-        const r = cand.rect;
+        // W4-8: For headings (e.g. VuePress `#hash` anchor headings with large transparent `padding-top`
+        // and negative `margin-top`), compare occlusion against the actual rendered `textLineRects` union
+        // instead of the transparent border-box.
+        let r = cand.rect;
+        const candAtomLines = cand.kind === 'heading' ? atoms[i]?.textLineRects : undefined;
+        if (candAtomLines && candAtomLines.length > 0) {
+          let tL = Number.POSITIVE_INFINITY;
+          let tT = Number.POSITIVE_INFINITY;
+          let tR = Number.NEGATIVE_INFINITY;
+          let tB = Number.NEGATIVE_INFINITY;
+          for (let li = 0; li < candAtomLines.length; li++) {
+            const ln = candAtomLines[li];
+            if (ln.left < tL) tL = ln.left;
+            if (ln.top < tT) tT = ln.top;
+            if (ln.right > tR) tR = ln.right;
+            if (ln.bottom > tB) tB = ln.bottom;
+          }
+          if (tR > tL && tB > tT) {
+            const w = round2(tR - tL);
+            const h = round2(tB - tT);
+            r = {
+              left: round2(tL),
+              top: round2(tT),
+              right: round2(tR),
+              bottom: round2(tB),
+              width: w,
+              height: h,
+              midX: round2(tL + w / 2),
+              midY: round2(tT + h / 2),
+            };
+          }
+        }
         for (const bar of stickyFixedBars) {
           if (isComposedDescendantOrSame(bar.el, cand.el) || isComposedDescendantOrSame(cand.el, bar.el)) continue;
           const ox = Math.min(r.right, bar.rect.right) - Math.max(r.left, bar.rect.left);
@@ -5646,7 +6553,12 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       const val = tNode.nodeValue?.trim() ?? '';
       if (val.length >= 2) {
         const parentEl = tNode.parentElement;
-        if (parentEl && !SKIP_TAGS.has(parentEl.tagName)) {
+        if (
+          parentEl &&
+          !SKIP_TAGS.has(parentEl.tagName) &&
+          !isHiddenOrInCollapsedAncestor(parentEl) &&
+          isVisibleWithinClippingAncestors(parentEl)
+        ) {
           const ps = getStyle(parentEl);
           if (ps.display !== 'none' && ps.visibility !== 'hidden') {
             perBoxScanned++;
@@ -5714,7 +6626,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const clipsX = s.overflowX === 'hidden' || s.overflowX === 'clip';
     const clipsY = s.overflowY === 'hidden' || s.overflowY === 'clip';
     if (!clipsX && !clipsY) continue;
-    if (s.display === 'none' || s.visibility === 'hidden') continue;
+    // W4-5: Reuse unified `isSrOnlyHidden` / `isHiddenOrInCollapsedAncestor` so screen-reader-only
+    // skip links and collapsed hidden accordion/dropdown panels are pruned before silent-clip checks.
+    if (isHiddenOrInCollapsedAncestor(el)) continue;
 
     const r = getRect(el);
     // Exempt sr-only / collapsed / tiny decorative boxes
@@ -5723,6 +6637,33 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     // so below-the-fold overscan nodes do not leak uncroppable (`crop: null`) silent-clip findings.
     if (viewportOnly && (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw)) continue;
     if (!isVisibleWithinClippingAncestors(el)) continue;
+    // W4-5: Prune out-of-flow visually hidden skip links parked behind opaque content (`z-index < 0`
+    // or completely occluded in `elementsFromPoint` at center).
+    if (el.tagName === 'A' && (s.position === 'absolute' || s.position === 'fixed')) {
+      const z = Number.parseInt(s.zIndex, 10);
+      if (Number.isFinite(z) && z < 0) continue;
+      if (typeof document.elementsFromPoint === 'function') {
+        const cx = Math.max(1, Math.min(vw - 1, r.left + r.width / 2));
+        const cy = Math.max(1, Math.min(vh - 1, r.top + r.height / 2));
+        const hits = getHitElementsAt(cx, cy);
+        if (
+          hits.length > 0 &&
+          !isComposedDescendantOrSame(el, hits[0]) &&
+          !isComposedDescendantOrSame(hits[0], el)
+        ) {
+          const topS = getStyle(hits[0]);
+          const topBg = parseCssRgba(topS.backgroundColor);
+          if (
+            (topBg && topBg[3] >= 0.85) ||
+            hits[0].tagName === 'IMG' ||
+            hits[0].tagName === 'CANVAS' ||
+            hits[0].closest('table, [role="grid"], header, nav') !== null
+          ) {
+            continue;
+          }
+        }
+      }
+    }
 
     // Only inspect leaf text elements, table cells, or content containers (avoid virtual-list/carousel wrappers)
     const isCell = el.tagName === 'TD' || el.tagName === 'TH' || el.getAttribute('role') === 'cell';

@@ -269,6 +269,22 @@ function isCrowdedCandidatePair(
   ) {
     return false;
   }
+  // W4-7: Flush zero-gap horizontal Tab / segmented button groups with squared meeting seams
+  if (
+    a.kind === 'control' &&
+    b.kind === 'control' &&
+    Math.abs(a.rect.height - b.rect.height) <= 2 &&
+    Math.abs(a.rect.top - b.rect.top) <= 2 &&
+    ((a.isFlushTabSegment === true && b.isFlushTabSegment === true) ||
+      (a.directParentId !== undefined &&
+        a.directParentId === b.directParentId &&
+        a.borderRadiusPx === 0 &&
+        b.borderRadiusPx === 0 &&
+        a.isFlushJoined === true &&
+        b.isFlushJoined === true))
+  ) {
+    return false;
+  }
   if (a.kind === 'heading' && b.kind === 'control') return true;
   if (a.kind === 'control' && b.kind === 'heading') return true;
   if (a.kind === 'control' && b.kind === 'control') {
@@ -430,7 +446,7 @@ export function analyzeSpacingAndGeometry(
   for (const atom of atoms) {
     if (atom.kind !== 'control' && atom.kind !== 'card') continue;
     if (atom.subKind === 'label' || atom.subKind === 'nav-link') continue;
-    const shardKey = `${atom.regionId}|${atom.kind}|${atom.inCardHeader ? 'h' : 'b'}`;
+    const shardKey = `${atom.regionId}|${atom.kind}|${atom.inCardHeader ? 'h' : 'b'}|${atom.fixedOverlayGroupId ?? ''}`;
     const list = siblingShards.get(shardKey) ?? [];
     list.push(atom);
     siblingShards.set(shardKey, list);
@@ -1082,8 +1098,8 @@ export function analyzeSpacingAndGeometry(
       }
       const v = getVal(s);
       if (v < 4 || v > 48) continue;
-      // Separate docked sidebar/complementary widgets (`<aside>`) from main content cards
-      const tierKey = `${s.depth}|${s.card.inAsideContainer ? 'aside' : 'main'}`;
+      // Separate docked sidebar/complementary widgets (`<aside>`) and fixed overlay banners from main content cards
+      const tierKey = `${s.depth}|${s.card.inAsideContainer ? 'aside' : 'main'}|${s.card.fixedOverlayGroupId ?? ''}`;
       const list = byTier.get(tierKey) ?? [];
       list.push(s);
       byTier.set(tierKey, list);
@@ -1195,6 +1211,7 @@ export function analyzeSpacingAndGeometry(
   const isViewportMarginCandidate = (a: VisualAtom): boolean => {
     if (a.rect.left < 0 || a.rect.right > viewport.width + 0.5 || a.rect.width < 20) return false;
     if (a.inAsideContainer === true) return false;
+    if (a.fixedOverlayGroupId !== undefined) return false;
     if (a.subKind === 'label' || a.subKind === 'nav-link') return false;
     if (
       a.kind === 'control' &&
@@ -1352,9 +1369,37 @@ export function analyzeSpacingAndGeometry(
       }
       if (atom.ancestorAtomIds.length > 0) continue;
       if (atom.isMainWorkspaceCanvas) continue;
+      if (atom.fixedOverlayGroupId !== undefined) continue;
+      if (atom.inDockedSidePanel === true) continue;
       if (atom.subKind === 'nav-link') continue;
       if (isInsideNavContainer(atom, atomById)) continue;
       if (atom.inPageHeader === true && atom.kind === 'control') continue;
+      // W4-6: Side-fixed/sticky vertical quick-tab dock (`>= 2` vertically stacked non-field controls
+      // flush against the same left/right viewport edge, e.g. university/portal quick-access tabs).
+      if (
+        atom.isSideFixedEdgeTab === true &&
+        atom.kind === 'control' &&
+        atom.subKind !== 'field'
+      ) {
+        const isFlushLeft = atom.rect.left >= 0 && atom.rect.left <= 1.5;
+        const isFlushRight =
+          viewport.width - atom.rect.right >= 0 && viewport.width - atom.rect.right <= 1.5;
+        const hasVerticalEdgeTabPeer =
+          (isFlushLeft || isFlushRight) &&
+          atoms.some(
+            (peer) =>
+              peer.id !== atom.id &&
+              peer.isSideFixedEdgeTab === true &&
+              peer.kind === 'control' &&
+              peer.subKind !== 'field' &&
+              verticalOverlap(peer, atom) <= 4 &&
+              (isFlushLeft
+                ? peer.rect.left >= 0 && peer.rect.left <= 1.5
+                : viewport.width - peer.rect.right >= 0 &&
+                  viewport.width - peer.rect.right <= 1.5),
+          );
+        if (hasVerticalEdgeTabPeer) continue;
+      }
       // Top-bar corner menu/drawer icon slot (e.g. 48x48 flush corner button in a non-semantic <div> top bar)
       if (
         atom.kind === 'control' &&
@@ -1574,15 +1619,30 @@ export function analyzeSpacingAndGeometry(
         const peer = entry.atom;
 
         if (areAncestorRelated(cur, peer, ancestorSets)) continue;
-        if (cur.isFloatingTool || peer.isFloatingTool) continue;
+        // W4-2: Isolate non-dialog fixed overlay banners / onboarding backdrops from base page flow,
+        // while preserving collisions between floating widgets (e.g. FAB vs Cookie CTA or two overlays).
+        const curOverlay = cur.fixedOverlayGroupId ?? '';
+        const peerOverlay = peer.fixedOverlayGroupId ?? '';
+        const diffFixedOverlay = curOverlay !== peerOverlay;
+        const isFloatingPairCollision =
+          (cur.isFloatingTool && peer.isFloatingTool) ||
+          (cur.isFloatingTool && peerOverlay !== '') ||
+          (peer.isFloatingTool && curOverlay !== '') ||
+          (diffFixedOverlay && curOverlay !== '' && peerOverlay !== '');
+        if ((cur.isFloatingTool || peer.isFloatingTool) && !isFloatingPairCollision) continue;
+        if (diffFixedOverlay && !isFloatingPairCollision) continue;
         if (cur.subKind === 'segmented' || peer.subKind === 'segmented') continue;
-        // W2-F1a / W3-7: Exempt compact icon submit/clear buttons cleanly embedded inside an input's
-        // reserved padding zone, and trailing close/dismiss buttons embedded inside a dismissible pill/banner.
+        // W2-F1a / W3-7 / W4-3: Exempt embedded form adornments/steppers, dismissible close buttons,
+        // associated `<label>`/`<input>` pairs, and compound seam swap (`⇄`) buttons.
         if (
           (cur.embeddedInFieldId !== undefined && cur.embeddedInFieldId === peer.id) ||
           (peer.embeddedInFieldId !== undefined && peer.embeddedInFieldId === cur.id) ||
           (cur.embeddedInControlId !== undefined && cur.embeddedInControlId === peer.id) ||
-          (peer.embeddedInControlId !== undefined && peer.embeddedInControlId === cur.id)
+          (peer.embeddedInControlId !== undefined && peer.embeddedInControlId === cur.id) ||
+          (cur.associatedControlId !== undefined && cur.associatedControlId === peer.id) ||
+          (peer.associatedControlId !== undefined && peer.associatedControlId === cur.id) ||
+          cur.compoundExemptIds?.includes(peer.id) ||
+          peer.compoundExemptIds?.includes(cur.id)
         ) {
           continue;
         }
@@ -1606,12 +1666,21 @@ export function analyzeSpacingAndGeometry(
 
         if (ox >= 2 && oy >= 2 && ox * oy >= 8) {
           // Narrow-phase OBB + SAT verification eliminates false collisions on rotated/skewed AABBs
-          // W2-F1b: For headings with extracted visible text line rects (`textLineRects`), verify
-          // actual collision against rendered text lines rather than empty block trailing whitespace.
+          // W2-F1b / W4-3: For headings and surfaceless two-row nav-link pairs with extracted visible
+          // `textLineRects`, verify actual collision against rendered text lines rather than empty padding boxes.
+          const bothSurfacelessNavLinks =
+            cur.subKind === 'nav-link' &&
+            cur.hasDistinctSurface === false &&
+            peer.subKind === 'nav-link' &&
+            peer.hasDistinctSurface === false;
           const curHasLines =
-            cur.kind === 'heading' && cur.textLineRects !== undefined && cur.textLineRects.length > 0;
+            (cur.kind === 'heading' || bothSurfacelessNavLinks) &&
+            cur.textLineRects !== undefined &&
+            cur.textLineRects.length > 0;
           const peerHasLines =
-            peer.kind === 'heading' && peer.textLineRects !== undefined && peer.textLineRects.length > 0;
+            (peer.kind === 'heading' || bothSurfacelessNavLinks) &&
+            peer.textLineRects !== undefined &&
+            peer.textLineRects.length > 0;
 
           let hitOx = ox;
           let hitOy = oy;
@@ -1700,7 +1769,7 @@ export function analyzeSpacingAndGeometry(
         // layout overlaps (e.g. 1px hit-box overlap) still detect crowded visual gaps (>= 0 && < 2)
         // when explicit visual bounds are present. Without explicit visual bounds, preserve the
         // legacy `ox <= 0` guard so non-overlapping pairs behave identically.
-        if (isCrowdedCandidatePair(cur, peer, atomById)) {
+        if (!isFloatingPairCollision && isCrowdedCandidatePair(cur, peer, atomById)) {
           const curVis = resolveVisualRect(cur);
           const peerVis = resolveVisualRect(peer);
           const hasExplicitVisual = curVis.isExplicit || peerVis.isExplicit;
@@ -1847,6 +1916,41 @@ export function analyzeSpacingAndGeometry(
         const peer = entry.atom;
 
         if (areAncestorRelated(cur, peer, ancestorSets)) continue;
+        // W4-2: Isolate non-dialog fixed overlay banners / onboarding backdrops from base page blocks
+        if ((cur.fixedOverlayGroupId ?? '') !== (peer.fixedOverlayGroupId ?? '')) continue;
+        // W4-3: Exempt floating `<label>` straddling the top border of a wrapper card enclosing its bound control
+        if (
+          (cur.subKind === 'label' &&
+            cur.associatedControlId !== undefined &&
+            (cur.associatedControlId === peer.id ||
+              ancestorSets.get(cur.associatedControlId)?.has(peer.id) ||
+              (() => {
+                const bound = atomById.get(cur.associatedControlId!);
+                return (
+                  bound !== undefined &&
+                  cur.rect.height <= 28 &&
+                  cur.rect.top < bound.rect.top + 4 &&
+                  cur.rect.bottom > bound.rect.top &&
+                  Math.abs(peer.rect.bottom - bound.rect.top) <= 4
+                );
+              })())) ||
+          (peer.subKind === 'label' &&
+            peer.associatedControlId !== undefined &&
+            (peer.associatedControlId === cur.id ||
+              ancestorSets.get(peer.associatedControlId)?.has(cur.id) ||
+              (() => {
+                const bound = atomById.get(peer.associatedControlId!);
+                return (
+                  bound !== undefined &&
+                  peer.rect.height <= 28 &&
+                  peer.rect.top < bound.rect.top + 4 &&
+                  peer.rect.bottom > bound.rect.top &&
+                  Math.abs(cur.rect.bottom - bound.rect.top) <= 4
+                );
+              })()))
+        ) {
+          continue;
+        }
         const curIsBlock = cur.kind === 'card' || cur.kind === 'table';
         const peerIsBlock = peer.kind === 'card' || peer.kind === 'table';
         // At least one side must be a card/table (control-control is already handled by Rule 7)
@@ -1983,6 +2087,39 @@ export function analyzeSpacingAndGeometry(
           ) {
             continue;
           }
+          // W4-7: Folder-style horizontal Tab bar (`>= 2` adjacent same-row compact non-header/non-floating
+          // tabs/nav-links/buttons resting flush at 0..1.5px along the top edge of its content card/table panel).
+          if (
+            gapY <= 1.5 &&
+            upper.kind === 'control' &&
+            !upper.inPageHeader &&
+            !upper.isFloatingTool &&
+            (lower.kind === 'card' || lower.kind === 'table') &&
+            upper.rect.width < lower.rect.width * 0.65 &&
+            upper.rect.left >= lower.rect.left - 8 &&
+            upper.rect.right <= lower.rect.right + 8
+          ) {
+            const hasFlushFolderTabPeer =
+              upper.isFlushTabSegment === true ||
+              atoms.some(
+                (tabPeer) =>
+                  tabPeer.id !== upper.id &&
+                  tabPeer.kind === 'control' &&
+                  tabPeer.subKind === upper.subKind &&
+                  !tabPeer.inPageHeader &&
+                  !tabPeer.isFloatingTool &&
+                  Math.abs(tabPeer.rect.top - upper.rect.top) <= 2 &&
+                  Math.abs(tabPeer.rect.height - upper.rect.height) <= 2 &&
+                  Math.abs(lower.rect.top - tabPeer.rect.bottom) <= 1.5 &&
+                  tabPeer.rect.left >= lower.rect.left - 8 &&
+                  tabPeer.rect.right <= lower.rect.right + 8 &&
+                  ((tabPeer.rect.left - upper.rect.right >= -2 &&
+                    tabPeer.rect.left - upper.rect.right <= 16) ||
+                    (upper.rect.left - tabPeer.rect.right >= -2 &&
+                      upper.rect.left - tabPeer.rect.right <= 16)),
+              );
+            if (hasFlushFolderTabPeer) continue;
+          }
           const lowerIsBlock = lower.kind === 'card' || lower.kind === 'table';
           const upperIsBlock = upper.kind === 'card' || upper.kind === 'table';
           if (upperIsBlock || lowerIsBlock) {
@@ -2082,6 +2219,7 @@ export function analyzeSpacingAndGeometry(
       const isValidHeadingPeer = (entry: FrameAtomIndexEntry): boolean => {
         const other = entry.atom;
         if (other.id === h.id || areAncestorRelated(h, other, ancestorSets)) return false;
+        if ((h.fixedOverlayGroupId ?? '') !== (other.fixedOverlayGroupId ?? '')) return false;
         if (other.regionId !== h.regionId && h.ancestorAtomIds.length > 0) return false;
         const ox = horizontalOverlap(h, other);
         const minW = Math.min(h.rect.width, other.rect.width);
@@ -2244,6 +2382,7 @@ export function analyzeSpacingAndGeometry(
           minH > 0 &&
           vOv >= minH * 0.5 &&
           row.ref.regionId === c.regionId &&
+          (row.ref.fixedOverlayGroupId ?? '') === (c.fixedOverlayGroupId ?? '') &&
           (cardDepthById.get(row.ref.id) ?? 0) === (cardDepthById.get(c.id) ?? 0) &&
           !areAncestorRelated(row.ref, c, ancestorSets)
         ) {

@@ -132,6 +132,19 @@ function extractRawText(atom: VisualAtom): string {
   return bracketed ? bracketed[1].trim() : '';
 }
 
+function classifyTextDescenders(rawText: string): {
+  readonly hasDescender: boolean;
+  readonly hasArabicPersian: boolean;
+  readonly isAllDescenderShort: boolean;
+} {
+  const hasArabicPersian = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(rawText);
+  const alphaOnly = rawText.replace(/[^a-zA-Z]/g, '');
+  const isAllDescenderShort =
+    alphaOnly.length >= 2 && alphaOnly.length <= 8 && /^[gjpqy]+$/.test(alphaOnly);
+  const hasDescender = /[gjpqy]/.test(rawText) || hasArabicPersian;
+  return { hasDescender, hasArabicPersian, isAllDescenderShort };
+}
+
 type Rgb = readonly [number, number, number];
 
 export function validateIconTextHint(hint: VisualAtom['iconTextHint']): void {
@@ -522,6 +535,19 @@ export function measurePillOpticalInImage(
         pillTopPx = Math.max(rawY0, midY - textHalfBand);
         pillBottomPx = Math.min(rawY1, midY + textHalfBand);
       }
+    }
+  }
+
+  // W4-7: Deduct thick decorative bottom accent indicator bars (border-bottom >= 3px) before
+  // sampling interior fill and scanning glyph ink so indicator thickness never biases vertical centering.
+  if (
+    typeof atom.bottomIndicatorPx === 'number' &&
+    Number.isFinite(atom.bottomIndicatorPx) &&
+    atom.bottomIndicatorPx >= 3
+  ) {
+    const cutPx = Math.round(atom.bottomIndicatorPx * s);
+    if (pillBottomPx - cutPx - pillTopPx >= Math.round(12 * s)) {
+      pillBottomPx -= cutPx;
     }
   }
 
@@ -1549,6 +1575,9 @@ export function measurePillOpticalInImage(
 
   const pillRect = makeBoxRect(pillLeftPx / s, pillTopPx / s, pillRightPx / s, pillBottomPx / s);
   const inkRect = makeBoxRect(inkLeftPx / s, textV.topPx / s, inkRightPx / s, textV.botPx / s);
+  const rawText = extractRawText(atom);
+  const { hasDescender, hasArabicPersian } = classifyTextDescenders(rawText);
+  const coreMidY = (textV.coreTopPx + textV.coreBotPx) / (2 * s);
 
   let iconRect: BoxRect | undefined;
   let iconTextGap: number | undefined;
@@ -1567,7 +1596,16 @@ export function measurePillOpticalInImage(
             : iconRect.left - inkRect.right,
         ),
       );
-      iconTextMidYDelta = round2(inkRect.midY - iconRect.midY);
+      const rawIconDelta = round2(inkRect.midY - iconRect.midY);
+      // W4-1: For Arabic/Persian script whose below-dots and deep descenders pull outer inkRect.midY
+      // downward, prefer the dense core glyph band center when it sits closer to the icon center.
+      if (hasArabicPersian && rawIconDelta > 0) {
+        const coreIconDelta = round2(coreMidY - iconRect.midY);
+        iconTextMidYDelta =
+          Math.abs(coreIconDelta) < Math.abs(rawIconDelta) ? coreIconDelta : rawIconDelta;
+      } else {
+        iconTextMidYDelta = rawIconDelta;
+      }
     }
   }
 
@@ -1583,10 +1621,6 @@ export function measurePillOpticalInImage(
   const horizontalAsymmetry = round2(leftGap - rightGap);
   const textLeftInset = round2(Math.max(0, inkRect.left - pillRect.left));
 
-  const rawText = extractRawText(atom);
-  const hasDescender = /[gjpqy]/.test(rawText);
-
-  const coreMidY = (textV.coreTopPx + textV.coreBotPx) / (2 * s);
   const centroidY = textV.centroidYPx / s;
   const coreOffsetY = coreMidY - pillRect.midY;
   const rawCentroidOffsetY = centroidY - pillRect.midY;
@@ -1804,13 +1838,16 @@ export function analyzePillOpticalAlignment(
     measurements.push({ atom, metrics });
 
     const isField = atom.subKind === 'field';
+    const textDescInfo = classifyTextDescenders(extractRawText(atom));
     // Transparent, borderless, shadowless ghost buttons (`hasDistinctSurface === false`),
-    // borderless nav links, or elements with no pixel-confirmed surface (`hasPixelSurface === false`)
-    // have no visible box wall; skip ink-to-wall centering/clipping checks while still enforcing
+    // borderless nav links, semi-transparent controls over `<canvas>`/map media (`isTranslucentOverMedia`),
+    // or elements with no pixel-confirmed surface (`hasPixelSurface === false`)
+    // have no reliable solid box wall; skip ink-to-wall centering/clipping checks while still enforcing
     // contrast & icon alignment.
     const hasVisibleWall =
       atom.hasDistinctSurface !== false &&
       metrics.hasPixelSurface !== false &&
+      atom.isTranslucentOverMedia !== true &&
       atom.subKind !== 'nav-link' &&
       atom.isGraphicControl !== true;
 
@@ -1899,6 +1936,7 @@ export function analyzePillOpticalAlignment(
       !atom.isPlaceholder &&
       !atom.isDisabled &&
       !atom.isBrandLogo &&
+      !atom.isRatingBadge &&
       metrics.contrastRatio !== undefined &&
       metrics.contrastRatio > 1.05
     ) {
@@ -1937,9 +1975,17 @@ export function analyzePillOpticalAlignment(
       // Rule 6a: `field-text-optical-drift`
       // Require relative asymmetry ratio >= 0.35 so tall 36-44px inputs with normal system font
       // baseline offsets (e.g. 16px vs 12px -> ratio 0.25) never false-fire while genuine drift does.
-      const fieldThreshold = metrics.hasDescender
-        ? minFieldAsymmetryWithDescender
-        : minFieldAsymmetry;
+      // W4-1: Account for all-descender short placeholders (e.g. "yyyy", "gggg", "pp") that lack
+      // ascenders and naturally sit below vertical box center, plus Arabic/Persian deep descenders.
+      const allDescenderFieldExtra =
+        textDescInfo.isAllDescenderShort && metrics.asymmetry > 0 && metrics.bottomGap >= 2
+          ? Math.min(7.5, Math.max(4.0, (atom.fontSizePx ?? 14) * 0.45))
+          : 0;
+      const arabicFieldExtra =
+        textDescInfo.hasArabicPersian && metrics.asymmetry > 0 ? 1.2 : 0;
+      const fieldThreshold =
+        (metrics.hasDescender ? minFieldAsymmetryWithDescender : minFieldAsymmetry) +
+        Math.max(allDescenderFieldExtra, arabicFieldExtra);
       if (absAsym >= fieldThreshold && vRatio >= 0.35 && !clippedOverflowAtomIds.has(atom.id)) {
         const direction = metrics.asymmetry > 0 ? '偏下' : '偏上';
         const dirEn = metrics.asymmetry > 0 ? 'text sits low' : 'text sits high';
@@ -1964,7 +2010,15 @@ export function analyzePillOpticalAlignment(
       // Existing: `pill-text-vertical-asymmetry`
       // Confirm bounding-box shift via optical ink centroid / dense x-height core band so natural
       // system-font ascender/descender bounding-box offsets (where the core glyph body is still centered) never false-fire.
-      const threshold = metrics.hasDescender ? minAsymmetryWithDescender : minAsymmetry;
+      const allDescenderPillExtra =
+        textDescInfo.isAllDescenderShort && metrics.asymmetry > 0 && metrics.bottomGap >= 2
+          ? Math.min(6.5, Math.max(3.5, (atom.fontSizePx ?? 14) * 0.4))
+          : 0;
+      const arabicPillExtra =
+        textDescInfo.hasArabicPersian && metrics.asymmetry > 0 ? 1.2 : 0;
+      const threshold =
+        (metrics.hasDescender ? minAsymmetryWithDescender : minAsymmetry) +
+        Math.max(allDescenderPillExtra, arabicPillExtra);
       const minCentroidShift = metrics.hasDescender
         ? Math.max(1.25, threshold * 0.5)
         : Math.max(0.75, threshold * 0.45);
@@ -2002,7 +2056,7 @@ export function analyzePillOpticalAlignment(
         (metrics.pillRect.width >= 180 &&
           metrics.rightGap > metrics.pillRect.width * 0.35 &&
           metrics.leftGap <= 24);
-      if (!clippedOverflowAtomIds.has(atom.id) && !isLeftAlignedWideRowBtn) {
+      if (!clippedOverflowAtomIds.has(atom.id) && !isLeftAlignedWideRowBtn && !atom.isRatingBadge) {
         const absH = Math.abs(metrics.horizontalAsymmetry);
         const maxHGap = Math.max(metrics.leftGap, metrics.rightGap, 1);
         const minHGap = Math.min(metrics.leftGap, metrics.rightGap);
@@ -2076,9 +2130,11 @@ export function analyzePillOpticalAlignment(
     // -----------------------------------------------------------------------
     if (metrics.iconRect && metrics.iconTextMidYDelta !== undefined) {
       const absIconDelta = Math.abs(metrics.iconTextMidYDelta);
-      const iconThreshold = metrics.hasDescender
-        ? minIconTextMisalignWithDescender
-        : minIconTextMisalign;
+      const arabicIconExtra =
+        textDescInfo.hasArabicPersian && metrics.iconTextMidYDelta > 0 ? 1.4 : 0;
+      const iconThreshold =
+        (metrics.hasDescender ? minIconTextMisalignWithDescender : minIconTextMisalign) +
+        arabicIconExtra;
       if (absIconDelta >= iconThreshold) {
         const dir = metrics.iconTextMidYDelta > 0 ? '文字偏低' : '文字偏高';
         const dirEn = metrics.iconTextMidYDelta > 0 ? 'text sits lower' : 'text sits higher';
@@ -2112,7 +2168,8 @@ export function analyzePillOpticalAlignment(
       m.atom.isVerticalStackControl ||
       // Unseparated icon + label bounds cannot serve as a text baseline.
       ((m.atom.hasLeadingIcon || m.atom.hasTrailingIcon) && !m.metrics.iconRect) ||
-      m.atom.hasDistinctSurface === false
+      m.atom.hasDistinctSurface === false ||
+      m.atom.isTranslucentOverMedia === true
     ) {
       continue;
     }
@@ -2181,7 +2238,13 @@ export function analyzePillOpticalAlignment(
           continue;
         }
         const effDelta = Math.abs(topDelta) >= Math.abs(asymDelta) ? topDelta : asymDelta;
-        if (Math.abs(topDelta) >= groupDriftMin && Math.abs(asymDelta) >= groupDriftMin * 0.9) {
+        // W4-1: Arabic/Persian word shapes vary significantly in ascender/hamza/descender vertical span
+        // across sibling labels at identical CSS padding; require a larger drift floor before flagging.
+        const isArabicPair =
+          classifyTextDescenders(extractRawText(cur.atom)).hasArabicPersian ||
+          classifyTextDescenders(extractRawText(anchorItem.atom)).hasArabicPersian;
+        const effGroupDriftMin = isArabicPair ? Math.max(groupDriftMin + 2.1, 3.6) : groupDriftMin;
+        if (Math.abs(topDelta) >= effGroupDriftMin && Math.abs(asymDelta) >= effGroupDriftMin * 0.9) {
           findings.push({
             id: `OPT-${findings.length + 1}`,
             rule: 'pill-group-text-padding-drift',

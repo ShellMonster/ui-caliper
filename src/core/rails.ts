@@ -278,6 +278,8 @@ function isPeerCompatible(
   isXAxis = false,
 ): boolean {
   if (a.kind !== b.kind) return false;
+  // W4-2: Isolate non-dialog fixed overlay banners / onboarding backdrops from base page rails.
+  if ((a.fixedOverlayGroupId ?? '') !== (b.fixedOverlayGroupId ?? '')) return false;
   if (isXAxis) {
     // W3.1: Isolate real table body cells from non-cell toolbar/pagination controls on X-rails
     if (Boolean(a.inTableBodyCell) !== Boolean(b.inTableBodyCell)) return false;
@@ -1012,6 +1014,28 @@ export function analyzeRailGrid(
         Math.abs(atom.rect.width - bestAnchor.anchorAtom.rect.width) >= 4 &&
         (Math.abs(atom.rect.left - bestAnchor.anchorAtom.rect.left) <= opts.alignTolerancePx ||
           edgeDecisionMap.left.get(atom.id)?.status === 'aligned');
+      // W4-1: RTL mirror semantics — under `dir="rtl"`, vertically stacked variable-width pills,
+      // auto-width buttons, labels, and surfaceless headings anchor on their right edge, so exempt
+      // `x-rail-left-drift` when their right edges are strictly co-rail and width is non-full-width.
+      const isRtlRightAnchoredCoRail =
+        edge === 'left' &&
+        atom.isRtl === true &&
+        bestAnchor.anchorAtom.isRtl === true &&
+        (Math.abs(atom.rect.right - bestAnchor.anchorAtom.rect.right) <= opts.alignTolerancePx ||
+          (ownRightRail !== undefined &&
+            hasAnyCompatiblePeer(atom, ownRightRail, atomById, ancestorSets, railMembers, false, true)));
+      const isRtlRightAnchoredVariableLeft =
+        isRtlRightAnchoredCoRail &&
+        ((atom.subKind === 'pill' &&
+          Math.max(atom.rect.width, bestAnchor.anchorAtom.rect.width) < sharedContainerWidth * 0.85) ||
+          (atom.subKind === 'button' &&
+            bestAnchor.anchorAtom.subKind === 'button' &&
+            Math.max(atom.rect.width, bestAnchor.anchorAtom.rect.width) < sharedContainerWidth * 0.85 &&
+            (atom.text === undefined ||
+              bestAnchor.anchorAtom.text === undefined ||
+              atom.text !== bestAnchor.anchorAtom.text)) ||
+          atom.subKind === 'label' ||
+          (atom.kind === 'heading' && atom.hasDistinctSurface !== true));
       const isChainedFlowButton =
         atomFlow !== undefined &&
         atomFlow.runIndex >= 1 &&
@@ -1028,6 +1052,7 @@ export function analyzeRailGrid(
         isLeftAlignedLabelRight ||
         isLeftAlignedStackedAutoWidthButtonRight ||
         isLeftAlignedFlowButtonRight ||
+        isRtlRightAnchoredVariableLeft ||
         isChainedFlowButton
       ) {
         edgeDecisionMap[edge].set(atom.id, {
@@ -1212,7 +1237,7 @@ export function analyzeRailGrid(
   for (const atom of atoms) {
     if (atom.kind !== 'control' && atom.kind !== 'card') continue;
     if (atom.subKind === 'label') continue;
-    const shardKey = `${atom.regionId}|${atom.kind}|${atom.inCardHeader ? 'h' : 'b'}`;
+    const shardKey = `${atom.regionId}|${atom.kind}|${atom.inCardHeader ? 'h' : 'b'}|${atom.fixedOverlayGroupId ?? ''}`;
     const list = shards.get(shardKey) ?? [];
     list.push(atom);
     shards.set(shardKey, list);

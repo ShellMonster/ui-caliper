@@ -77,27 +77,45 @@ export function analyzeDomLayoutRules(
       (atom.text?.length ?? 0) <= 32
     ) {
       const lines = Math.round(atom.wrappedLineCount);
-      push({
-        rule: 'control-unexpected-wrap',
-        axis: 'size',
-        severity: 'error',
-        subject: atom,
-        anchor: atom,
-        deltaPx: lines - 1,
-        crossRegion: false,
-        message: pickLang(
-          lang,
-          `单行控件文字意外折行：${atom.label} 被折成了 ${lines} 行（建议加宽容器或设置 white-space: nowrap）`,
-          `Unexpected text wrap in control: ${atom.label} wrapped onto ${lines} lines (consider widening or white-space: nowrap)`,
-        ),
-        spacingMetrics: {
-          kind: 'wrap',
-          measuredPx: lines,
-          expectedPx: 1,
-          highlightRect: atom.rect,
-          unit,
-        },
-      });
+      // W4-8: Exempt uniform 2-line equal-height navigation/header button rows (e.g. French DSFR
+      // multi-word top navigation) while strictly preserving single-button or 3+ line wraps.
+      const isUniformTwoLineNavRow =
+        lines === 2 &&
+        (atom.inNavContainer === true || atom.inPageHeader === true) &&
+        atoms.some(
+          (peer) =>
+            peer.id !== atom.id &&
+            peer.kind === 'control' &&
+            peer.subKind === atom.subKind &&
+            (peer.inNavContainer === true || peer.inPageHeader === true) &&
+            peer.wrappedLineCount !== undefined &&
+            Math.round(peer.wrappedLineCount) === 2 &&
+            Math.abs(peer.rect.top - atom.rect.top) <= 4 &&
+            Math.abs(peer.rect.height - atom.rect.height) <= 2,
+        );
+      if (!isUniformTwoLineNavRow) {
+        push({
+          rule: 'control-unexpected-wrap',
+          axis: 'size',
+          severity: 'error',
+          subject: atom,
+          anchor: atom,
+          deltaPx: lines - 1,
+          crossRegion: false,
+          message: pickLang(
+            lang,
+            `单行控件文字意外折行：${atom.label} 被折成了 ${lines} 行（建议加宽容器或设置 white-space: nowrap）`,
+            `Unexpected text wrap in control: ${atom.label} wrapped onto ${lines} lines (consider widening or white-space: nowrap)`,
+          ),
+          spacingMetrics: {
+            kind: 'wrap',
+            measuredPx: lines,
+            expectedPx: 1,
+            highlightRect: atom.rect,
+            unit,
+          },
+        });
+      }
     }
 
     // Static geometry can establish clearance, but not where the focus indicator is painted.

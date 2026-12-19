@@ -181,7 +181,27 @@ export interface VisualAtom {
   readonly embeddedInFieldId?: string;
   /** Atom ID of the dismissible banner/pill control that embeds this trailing close/dismiss icon button. */
   readonly embeddedInControlId?: string;
-  /** Tight rendered visible text line rectangles (e.g. from `Range.getClientRects()`) for narrow-phase heading overlap/crowding checks. */
+  /** Atom ID of the form control explicitly bound to this `<label>` via `for`/wrapping or floating-label notch. */
+  readonly associatedControlId?: string;
+  /** Atom IDs of peer form controls bridged by a compound seam button (e.g. origin/destination `⇄` swap trigger). */
+  readonly compoundExemptIds?: readonly string[];
+  /** Computed writing direction is RTL (`direction: rtl`), enabling right-anchored mirror X-rail semantics. */
+  readonly isRtl?: boolean;
+  /** Identifier of a non-`<dialog>` fixed overlay banner or fullscreen onboarding backdrop isolating its subtree from base page flow. */
+  readonly fixedOverlayGroupId?: string;
+  /** True when the atom sits inside a tall viewport-edge-docked app-shell sidebar pane with inner edge padding >= 8px. */
+  readonly inDockedSidePanel?: boolean;
+  /** True when a non-field control sits inside a `position: fixed`/`sticky` side-edge vertical quick-tab dock. */
+  readonly isSideFixedEdgeTab?: boolean;
+  /** True when a control belongs to a flush zero-gap horizontal tab or segmented button bar with squared meeting seams. */
+  readonly isFlushTabSegment?: boolean;
+  /** Thickness (logical units) of a decorative bottom accent indicator bar (`>= 3px`) deducted from optical vertical centering. */
+  readonly bottomIndicatorPx?: number;
+  /** True when a badge/pill renders repeated decorative rating icons (e.g. `>= 3` star SVGs) exempt from 4.5:1 text contrast. */
+  readonly isRatingBadge?: boolean;
+  /** True when a semi-transparent (`alpha < 0.85`) control overlays a `<canvas>`/map/media backdrop whose lines can bleed into pixel wall scans. */
+  readonly isTranslucentOverMedia?: boolean;
+  /** Tight rendered visible text line rectangles (e.g. from `Range.getClientRects()`) for narrow-phase heading/nav-link overlap/crowding checks. */
   readonly textLineRects?: readonly BoxRect[];
   /** True when a button/submit control renders only an icon/background-image graphic with no visible text (3.0:1 UI graphics contrast floor). */
   readonly isGraphicControl?: boolean;
