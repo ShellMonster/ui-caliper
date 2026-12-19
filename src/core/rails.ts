@@ -981,6 +981,30 @@ export function analyzeRailGrid(
           edgeDecisionMap.left.get(atom.id)?.status === 'aligned');
       const atomFlow = flowRunByAtomId.get(atom.id);
       const anchorFlow = flowRunByAtomId.get(bestAnchor.anchorAtom.id);
+      let sharedContainerWidth = viewport.width;
+      if (atom.ancestorAtomIds.length > 0 && bestAnchor.anchorAtom.ancestorAtomIds.length > 0) {
+        const anchorAncs = ancestorSets.get(bestAnchor.anchorAtom.id);
+        for (const aid of atom.ancestorAtomIds) {
+          if (anchorAncs?.has(aid)) {
+            const anc = atomById.get(aid);
+            if (anc && anc.kind === 'card' && anc.rect.width < sharedContainerWidth) {
+              sharedContainerWidth = anc.rect.width;
+            }
+          }
+        }
+      }
+      const isLeftAlignedStackedAutoWidthButtonRight =
+        edge === 'right' &&
+        atom.subKind === 'button' &&
+        bestAnchor.anchorAtom.subKind === 'button' &&
+        atom.isRightAlignedText !== true &&
+        bestAnchor.anchorAtom.isRightAlignedText !== true &&
+        Math.max(atom.rect.width, bestAnchor.anchorAtom.rect.width) < sharedContainerWidth * 0.85 &&
+        (Math.abs(atom.rect.left - bestAnchor.anchorAtom.rect.left) <= opts.alignTolerancePx ||
+          edgeDecisionMap.left.get(atom.id)?.status === 'aligned') &&
+        (atom.text === undefined ||
+          bestAnchor.anchorAtom.text === undefined ||
+          atom.text !== bestAnchor.anchorAtom.text);
       const isLeftAlignedFlowButtonRight =
         edge === 'right' &&
         atomFlow !== undefined &&
@@ -1002,6 +1026,7 @@ export function analyzeRailGrid(
         isCenterAlignedPillPair ||
         isRightAlignedColumnLeft ||
         isLeftAlignedLabelRight ||
+        isLeftAlignedStackedAutoWidthButtonRight ||
         isLeftAlignedFlowButtonRight ||
         isChainedFlowButton
       ) {
@@ -1196,10 +1221,232 @@ export function analyzeRailGrid(
   const bottomOffRailByAtom = new Map<string, { anchor: VisualAtom; rail: PixelRail; deltaPx: number }>();
   const midYOffRailByAtom = new Map<string, { anchor: VisualAtom; rail: PixelRail; deltaPx: number }>();
 
+  const nearestCardId = (a: VisualAtom): string | undefined => {
+    let bestId: string | undefined;
+    let bestArea = Number.POSITIVE_INFINITY;
+    for (const aid of a.ancestorAtomIds) {
+      const anc = atomById.get(aid);
+      if (anc && anc.kind === 'card') {
+        const area = anc.rect.width * anc.rect.height;
+        if (area < bestArea) {
+          bestArea = area;
+          bestId = aid;
+        }
+      }
+    }
+    return bestId;
+  };
+
+  const isIndependentMultiColumnPair = (a: VisualAtom, b: VisualAtom, gapX: number): boolean => {
+    if (
+      a.columnGroupId !== undefined &&
+      b.columnGroupId !== undefined &&
+      a.columnGroupId !== b.columnGroupId
+    ) {
+      return true;
+    }
+    if (a.formId !== undefined && b.formId !== undefined && a.formId !== b.formId && gapX >= 24) {
+      return true;
+    }
+    const cardA = nearestCardId(a);
+    const cardB = nearestCardId(b);
+    if (cardA !== cardB) return true;
+    return false;
+  };
+
+  const isDistinctHeaderNavTier = (a: VisualAtom, b: VisualAtom): boolean => {
+    const bothNavOrHeader =
+      (a.subKind === 'nav-link' && b.subKind === 'nav-link') ||
+      ((a.inPageHeader === true || a.inNavContainer === true) &&
+        (b.inPageHeader === true || b.inNavContainer === true) &&
+        a.subKind === b.subKind);
+    if (!bothNavOrHeader) return false;
+    const diffGroup =
+      (a.controlGroupId !== undefined &&
+        b.controlGroupId !== undefined &&
+        a.controlGroupId !== b.controlGroupId) ||
+      (a.navGroupId !== undefined && b.navGroupId !== undefined && a.navGroupId !== b.navGroupId);
+    if (!diffGroup) return false;
+    if (
+      a.fontSizePx !== undefined &&
+      b.fontSizePx !== undefined &&
+      a.fontSizePx > 0 &&
+      b.fontSizePx > 0
+    ) {
+      const ratio = Math.max(a.fontSizePx, b.fontSizePx) / Math.min(a.fontSizePx, b.fontSizePx);
+      if (ratio >= 1.08 || Math.abs(a.fontSizePx - b.fontSizePx) >= 1) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  interface YRowConflict {
+    readonly left: VisualAtom;
+    readonly right: VisualAtom;
+    readonly bottomDiff: number;
+    readonly midDiff: number;
+    readonly gapX: number;
+  }
+  interface HeightConflict {
+    readonly left: VisualAtom;
+    readonly right: VisualAtom;
+    readonly heightDiff: number;
+    readonly gapX: number;
+  }
+
+  const MAX_ROW_CONFLICTS_PER_SHARD = MAX_FINDINGS * 4;
+
+  const resolveRowConflicts = <T extends { readonly left: VisualAtom; readonly right: VisualAtom; readonly gapX: number }>(
+    conflicts: readonly T[],
+    sameCluster: (a: VisualAtom, b: VisualAtom) => boolean,
+    preferRightWeight: boolean,
+    emitPair: (subject: VisualAtom, anchor: VisualAtom, conflict: T) => void,
+  ) => {
+    if (conflicts.length === 0) return;
+    const adj = new Map<string, Array<{ peer: VisualAtom; conflict: T }>>();
+    const nodes = new Map<string, VisualAtom>();
+    for (const c of conflicts) {
+      nodes.set(c.left.id, c.left);
+      nodes.set(c.right.id, c.right);
+      let listL = adj.get(c.left.id);
+      if (!listL) {
+        listL = [];
+        adj.set(c.left.id, listL);
+      }
+      listL.push({ peer: c.right, conflict: c });
+      let listR = adj.get(c.right.id);
+      if (!listR) {
+        listR = [];
+        adj.set(c.right.id, listR);
+      }
+      listR.push({ peer: c.left, conflict: c });
+    }
+
+    const visited = new Set<string>();
+    const orderedIds = Array.from(nodes.keys()).sort((a, b) => {
+      const na = nodes.get(a)!;
+      const nb = nodes.get(b)!;
+      return na.rect.top - nb.rect.top || na.rect.left - nb.rect.left || a.localeCompare(b);
+    });
+
+    for (const startId of orderedIds) {
+      if (visited.has(startId)) continue;
+      const comp: VisualAtom[] = [];
+      const queue = [startId];
+      visited.add(startId);
+      for (let qi = 0; qi < queue.length; qi++) {
+        const id = queue[qi];
+        comp.push(nodes.get(id)!);
+        for (const edge of adj.get(id) ?? []) {
+          if (!visited.has(edge.peer.id)) {
+            visited.add(edge.peer.id);
+            queue.push(edge.peer.id);
+          }
+        }
+      }
+
+      if (comp.length === 2) {
+        const edge = adj.get(comp[0].id)?.[0];
+        if (!edge) continue;
+        const c = edge.conflict;
+        if (preferRightWeight) {
+          const leftW = railByAtomEdge.bottom.get(c.left.id)?.weight ?? 1;
+          const rightW = railByAtomEdge.bottom.get(c.right.id)?.weight ?? 1;
+          const [anchor, subject] = rightW > leftW ? [c.right, c.left] : [c.left, c.right];
+          emitPair(subject, anchor, c);
+        } else {
+          emitPair(c.right, c.left, c);
+        }
+        continue;
+      }
+
+      // Partition connected component into internally consistent agreement clusters
+      const compSorted = [...comp].sort(
+        (a, b) => a.rect.left - b.rect.left || a.rect.top - b.rect.top || a.id.localeCompare(b.id),
+      );
+      const clusters: VisualAtom[][] = [];
+      const clusterIndexById = new Map<string, number>();
+      for (const atom of compSorted) {
+        let placedIdx = -1;
+        for (let ci = 0; ci < clusters.length; ci++) {
+          const cluster = clusters[ci];
+          const conflictsWithCluster = (adj.get(atom.id) ?? []).some(
+            (e) => clusterIndexById.get(e.peer.id) === ci,
+          );
+          if (!conflictsWithCluster && sameCluster(cluster[0], atom)) {
+            cluster.push(atom);
+            placedIdx = ci;
+            break;
+          }
+        }
+        if (placedIdx === -1) {
+          placedIdx = clusters.length;
+          clusters.push([atom]);
+        }
+        clusterIndexById.set(atom.id, placedIdx);
+      }
+
+      const clusterMeta = clusters.map((members, idx) => {
+        let maxRailW = 0;
+        let minLeft = Number.POSITIVE_INFINITY;
+        for (const m of members) {
+          const w = railByAtomEdge.bottom.get(m.id)?.weight ?? 1;
+          if (w > maxRailW) maxRailW = w;
+          if (m.rect.left < minLeft) minLeft = m.rect.left;
+        }
+        return { idx, members, size: members.length, maxRailW, minLeft };
+      });
+      clusterMeta.sort(
+        (a, b) =>
+          b.size - a.size ||
+          (preferRightWeight ? b.maxRailW - a.maxRailW : 0) ||
+          a.minLeft - b.minLeft ||
+          a.members[0].id.localeCompare(b.members[0].id),
+      );
+      const baselineClusterIdx = clusterMeta[0].idx;
+      const clusterSizeByIdx = new Map(clusterMeta.map((cm) => [cm.idx, cm.size]));
+
+      // Emit at most 1 finding per outlier atom against its nearest conflicting peer in the baseline cluster
+      for (const cm of clusterMeta) {
+        if (cm.idx === baselineClusterIdx) continue;
+        for (const outlier of cm.members) {
+          const edges = adj.get(outlier.id);
+          if (!edges || edges.length === 0) continue;
+          let bestEdge = edges[0];
+          let bestInBase = clusterIndexById.get(bestEdge.peer.id) === baselineClusterIdx;
+          let bestPeerClusterSize = clusterSizeByIdx.get(clusterIndexById.get(bestEdge.peer.id) ?? -1) ?? 0;
+          for (let ei = 1; ei < edges.length; ei++) {
+            const cand = edges[ei];
+            const candClusterIdx = clusterIndexById.get(cand.peer.id) ?? -1;
+            const candInBase = candClusterIdx === baselineClusterIdx;
+            const candClusterSize = clusterSizeByIdx.get(candClusterIdx) ?? 0;
+            const better =
+              (candInBase && !bestInBase) ||
+              (candInBase === bestInBase &&
+                (candClusterSize > bestPeerClusterSize ||
+                  (candClusterSize === bestPeerClusterSize &&
+                    (cand.conflict.gapX < bestEdge.conflict.gapX ||
+                      (cand.conflict.gapX === bestEdge.conflict.gapX &&
+                        cand.peer.rect.left < bestEdge.peer.rect.left)))));
+            if (better) {
+              bestEdge = cand;
+              bestInBase = candInBase;
+              bestPeerClusterSize = candClusterSize;
+            }
+          }
+          emitPair(outlier, bestEdge.peer, bestEdge.conflict);
+        }
+      }
+    }
+  };
+
   for (const [, shardAtoms] of shards) {
     if (shardAtoms.length < 2) continue;
     const sorted = [...shardAtoms].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
     const activeWindow: VisualAtom[] = [];
+    const yRowConflicts: YRowConflict[] = [];
+    const heightConflicts: HeightConflict[] = [];
 
     for (const cur of sorted) {
       for (let i = activeWindow.length - 1; i >= 0; i--) {
@@ -1225,6 +1472,9 @@ export function analyzeRailGrid(
         if (gapX < -2) continue;
 
         if (cur.kind === 'control') {
+          if (isIndependentMultiColumnPair(leftAtom, rightAtom, gapX)) continue;
+          if (isDistinctHeaderNavTier(leftAtom, rightAtom)) continue;
+
           const bottomDiff = Math.abs(leftAtom.rect.bottom - rightAtom.rect.bottom);
           const topDiff = Math.abs(leftAtom.rect.top - rightAtom.rect.top);
           const midDiff = Math.abs(leftAtom.rect.midY - rightAtom.rect.midY);
@@ -1258,43 +1508,9 @@ export function analyzeRailGrid(
             bottomDiff <= opts.yCaptureRadiusPx &&
             gapX <= 520
           ) {
-            const leftBottomRail = railByAtomEdge.bottom.get(leftAtom.id)!;
-            const rightBottomRail = railByAtomEdge.bottom.get(rightAtom.id)!;
-            const [anchor, subject, anchorBottomRail] =
-              rightBottomRail.weight > leftBottomRail.weight
-                ? [rightAtom, leftAtom, rightBottomRail]
-                : [leftAtom, rightAtom, leftBottomRail];
-
-            // Record bottom rail drift and midY rail drift INDEPENDENTLY with each edge's own rail & delta
-            const bottomDelta = round2(subject.rect.bottom - anchor.rect.bottom);
-            bottomOffRailByAtom.set(subject.id, {
-              anchor,
-              rail: anchorBottomRail,
-              deltaPx: bottomDelta,
-            });
-
-            const anchorMidRail = railByAtomEdge.midY.get(anchor.id)!;
-            const midDelta = round2(subject.rect.midY - anchor.rect.midY);
-            midYOffRailByAtom.set(subject.id, {
-              anchor,
-              rail: anchorMidRail,
-              deltaPx: midDelta,
-            });
-
-            addFinding(
-              'y-rail-row-misalign',
-              'y',
-              'error',
-              subject,
-              anchor,
-              bottomDelta,
-              pickLang(
-                opts.lang,
-                `同一视觉行内 ${subject.label} 与 ${anchor.label} 未共线（底边差 ${round2(bottomDiff)}px，中线差 ${round2(midDiff)}px）`,
-                `Same-row controls ${subject.label} and ${anchor.label} are misaligned (bottom Δ ${round2(bottomDiff)}px, center Δ ${round2(midDiff)}px)`,
-              ),
-              anchorBottomRail,
-            );
+            if (yRowConflicts.length < MAX_ROW_CONFLICTS_PER_SHARD) {
+              yRowConflicts.push({ left: leftAtom, right: rightAtom, bottomDiff, midDiff, gapX });
+            }
           }
 
           // Skip height comparison between structurally dissimilar control forms whose widths
@@ -1337,19 +1553,9 @@ export function analyzeRailGrid(
             heightDiff <= opts.heightNearMissMaxPx &&
             withinHeightCompareGap
           ) {
-            addFinding(
-              'row-height-inconsistent',
-              'size',
-              'warn',
-              rightAtom,
-              leftAtom,
-              round2(rightAtom.rect.height - leftAtom.rect.height),
-              pickLang(
-                opts.lang,
-                `同行控件高度不统一：${leftAtom.label} (${leftAtom.rect.height}px) vs ${rightAtom.label} (${rightAtom.rect.height}px)，差 ${round2(heightDiff)}px`,
-                `Inconsistent control heights in row: ${leftAtom.label} (${leftAtom.rect.height}px) vs ${rightAtom.label} (${rightAtom.rect.height}px), Δ ${round2(heightDiff)}px`,
-              ),
-            );
+            if (heightConflicts.length < MAX_ROW_CONFLICTS_PER_SHARD) {
+              heightConflicts.push({ left: leftAtom, right: rightAtom, heightDiff, gapX });
+            }
           }
         } else if (cur.kind === 'card') {
           const topDiff = Math.abs(leftAtom.rect.top - rightAtom.rect.top);
@@ -1408,6 +1614,69 @@ export function analyzeRailGrid(
       }
       activeWindow.push(cur);
     }
+
+    // Resolve shard-level row conflicts with per-outlier deduplication (eliminates N*M Cartesian explosions)
+    resolveRowConflicts(
+      yRowConflicts,
+      (a, b) =>
+        Math.abs(a.rect.midY - b.rect.midY) <= opts.alignTolerancePx ||
+        (Math.abs(a.rect.bottom - b.rect.bottom) <= opts.alignTolerancePx &&
+          Math.abs(a.rect.top - b.rect.top) <= opts.alignTolerancePx),
+      true,
+      (subject, anchor, c) => {
+        const anchorBottomRail = railByAtomEdge.bottom.get(anchor.id)!;
+        const bottomDelta = round2(subject.rect.bottom - anchor.rect.bottom);
+        bottomOffRailByAtom.set(subject.id, {
+          anchor,
+          rail: anchorBottomRail,
+          deltaPx: bottomDelta,
+        });
+
+        const anchorMidRail = railByAtomEdge.midY.get(anchor.id)!;
+        const midDelta = round2(subject.rect.midY - anchor.rect.midY);
+        midYOffRailByAtom.set(subject.id, {
+          anchor,
+          rail: anchorMidRail,
+          deltaPx: midDelta,
+        });
+
+        addFinding(
+          'y-rail-row-misalign',
+          'y',
+          'error',
+          subject,
+          anchor,
+          bottomDelta,
+          pickLang(
+            opts.lang,
+            `同一视觉行内 ${subject.label} 与 ${anchor.label} 未共线（底边差 ${round2(c.bottomDiff)}px，中线差 ${round2(c.midDiff)}px）`,
+            `Same-row controls ${subject.label} and ${anchor.label} are misaligned (bottom Δ ${round2(c.bottomDiff)}px, center Δ ${round2(c.midDiff)}px)`,
+          ),
+          anchorBottomRail,
+        );
+      },
+    );
+
+    resolveRowConflicts(
+      heightConflicts,
+      (a, b) => Math.abs(a.rect.height - b.rect.height) < opts.heightNearMissMinPx,
+      false,
+      (subject, anchor, c) => {
+        addFinding(
+          'row-height-inconsistent',
+          'size',
+          'warn',
+          subject,
+          anchor,
+          round2(subject.rect.height - anchor.rect.height),
+          pickLang(
+            opts.lang,
+            `同行控件高度不统一：${anchor.label} (${anchor.rect.height}px) vs ${subject.label} (${subject.rect.height}px)，差 ${round2(c.heightDiff)}px`,
+            `Inconsistent control heights in row: ${anchor.label} (${anchor.rect.height}px) vs ${subject.label} (${subject.rect.height}px), Δ ${round2(c.heightDiff)}px`,
+          ),
+        );
+      },
+    );
   }
 
   // Unified peer-based Y-edge decision builder (same eligibility rules as X-axis, independent per edge!)

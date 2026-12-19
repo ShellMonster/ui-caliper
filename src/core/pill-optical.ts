@@ -1891,12 +1891,14 @@ export function analyzePillOpticalAlignment(
 
     // -----------------------------------------------------------------------
     // P2: `low-contrast-text` (Real-pixel WCAG 2.1 contrast ratio check)
-    // Skip muted placeholder hints on empty inputs and disabled controls (WCAG 1.4.3 inactive UI exemption)
+    // Skip muted placeholder hints on empty inputs, disabled controls (WCAG 1.4.3 inactive UI exemption),
+    // and top-bar pure-SVG brand logo links (WCAG 1.4.3 logotype exemption).
     // -----------------------------------------------------------------------
     if (
       checkContrast &&
       !atom.isPlaceholder &&
       !atom.isDisabled &&
+      !atom.isBrandLogo &&
       metrics.contrastRatio !== undefined &&
       metrics.contrastRatio > 1.05
     ) {
@@ -2213,7 +2215,14 @@ export function analyzePillOpticalAlignment(
       if (m.atom.subKind === 'field' || m.atom.isLeftAlignedContent === true) continue;
       if (m.metrics.iconTextGap > Math.max(24, m.metrics.pillRect.height * 0.85)) continue;
     }
-    const key = `${m.atom.regionId}|${m.atom.subKind ?? m.atom.kind}|${m.metrics.iconPosition ?? 'left'}`;
+    // W3-6: Bucket by semantic/structural peer group container so heterogeneous icon styles
+    // (e.g. boxed-icon filter chips vs bare-icon filter chips in adjacent sections) are never mixed.
+    const groupScope =
+      m.atom.controlGroupId ??
+      m.atom.directParentId ??
+      (m.atom.ancestorAtomIds.length > 0 ? m.atom.ancestorAtomIds[0] : undefined) ??
+      m.atom.regionId;
+    const key = `${m.atom.regionId}|${groupScope}|${m.atom.subKind ?? m.atom.kind}|${m.metrics.iconPosition ?? 'left'}`;
     const list = iconGroups.get(key) ?? [];
     list.push(m);
     iconGroups.set(key, list);
@@ -2316,6 +2325,9 @@ export function analyzePillOpticalAlignment(
   const fieldsByRegion = new Map<string, PillOpticalMeasurement[]>();
   for (const m of measurements) {
     if (m.atom.subKind !== 'field') continue;
+    // W3-5: Exclude currently focused field (`document.activeElement`, e.g. HTML `autofocus`)
+    // so browser/CSS inner focus rings (`box-shadow: inset`) are never misread as shifted text inset.
+    if (m.atom.isActiveElement === true) continue;
     // Separate native <select> from text <input> because OS select chrome has different built-in text padding
     const tagFamily = m.atom.controlTag ?? 'field';
     const key = `${m.atom.regionId}|${tagFamily}`;

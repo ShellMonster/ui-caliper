@@ -171,14 +171,24 @@ export interface VisualAtom {
   readonly bottomBorderRadiusPx?: number;
   /** Identifier of the element's direct parent container, used to verify sibling flush-joined blocks share the same parent. */
   readonly directParentId?: string;
+  /** Semantic/structural peer group container ID for controls (e.g. a shared filter list, nav `<ul>`, or toolbar group). */
+  readonly controlGroupId?: string;
+  /** Independent multi-column layout branch ID for controls inside side-by-side vertical flex/grid columns. */
+  readonly columnGroupId?: string;
   /** Identifier of the enclosing `<form>` container, used to identify compound input-prefix/suffix search groups. */
   readonly formId?: string;
   /** Atom ID of the `<input>`/`searchbox` whose reserved padding zone embeds this compact icon submit/clear button. */
   readonly embeddedInFieldId?: string;
-  /** Tight rendered visible text line rectangles (e.g. from `Range.getClientRects()`) for narrow-phase heading overlap checks. */
+  /** Atom ID of the dismissible banner/pill control that embeds this trailing close/dismiss icon button. */
+  readonly embeddedInControlId?: string;
+  /** Tight rendered visible text line rectangles (e.g. from `Range.getClientRects()`) for narrow-phase heading overlap/crowding checks. */
   readonly textLineRects?: readonly BoxRect[];
   /** True when a button/submit control renders only an icon/background-image graphic with no visible text (3.0:1 UI graphics contrast floor). */
   readonly isGraphicControl?: boolean;
+  /** True when a top-bar `<header>`/`<nav>` link renders only a pure `<svg>` brand logo (exempt from WCAG 4.5:1 body text contrast per SC 1.4.3). */
+  readonly isBrandLogo?: boolean;
+  /** True when the element (or its inner `<input>`) is currently focused (`document.activeElement`, e.g. HTML `autofocus`). */
+  readonly isActiveElement?: boolean;
   /** Per-atom foreground occlusion ratio fallback when an overlay covers this atom while also hosting foreground controls in the same area. */
   readonly opticalOccludedRatio?: number;
   /** True when a card's topmost child is a full-bleed flush media/cover image (`topPadding <= 2px`), exempting top-vs-bottom vertical padding asymmetry. */

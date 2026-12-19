@@ -190,12 +190,65 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
   };
 
+  const MAX_SHADOW_DEPTH = 6;
+  const getComposedParent = (el: Element): HTMLElement | null => {
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode();
+    if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
+      return root.host;
+    }
+    return null;
+  };
+  const getComposedClosest = (el: Element, selector: string): HTMLElement | null => {
+    const local = el.closest(selector);
+    if (local instanceof HTMLElement) return local;
+    let cur: HTMLElement | null = getComposedParent(el);
+    let hops = 0;
+    while (cur && hops < 24) {
+      if (cur.matches(selector)) return cur;
+      const nextLocal = cur.closest(selector);
+      if (nextLocal instanceof HTMLElement) return nextLocal;
+      const root = cur.getRootNode();
+      if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
+        cur = root.host;
+        hops++;
+      } else {
+        break;
+      }
+    }
+    return null;
+  };
+  const isComposedDescendantOrSame = (ancestor: Element, node: Element): boolean => {
+    if (ancestor === node) return true;
+    if (ancestor.contains(node)) return true;
+    let cur: Element | null = node;
+    let hops = 0;
+    while (cur && hops < 32) {
+      const root: Node = cur.getRootNode();
+      if (!(root instanceof ShadowRoot)) return false;
+      const host: Element = root.host;
+      if (host === ancestor || ancestor.contains(host)) return true;
+      cur = host;
+      hops++;
+    }
+    return false;
+  };
+  const getDeepActiveElement = (): Element | null => {
+    let active: Element | null = document.activeElement;
+    let depth = 0;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement && depth < MAX_SHADOW_DEPTH) {
+      active = active.shadowRoot.activeElement;
+      depth++;
+    }
+    return active;
+  };
+
   const resolveEffectiveOpaqueBg = (el: Element | null): [number, number, number] => {
     let cur: Element | null = el;
     while (cur && cur !== document.documentElement) {
       const rgba = parseCssRgba(getStyle(cur).backgroundColor);
       if (rgba && rgba[3] >= 0.85) return [rgba[0], rgba[1], rgba[2]];
-      cur = cur.parentElement;
+      cur = getComposedParent(cur);
     }
     const docRgba = parseCssRgba(getStyle(document.documentElement).backgroundColor);
     if (docRgba && docRgba[3] >= 0.85) return [docRgba[0], docRgba[1], docRgba[2]];
@@ -294,7 +347,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   const clippingParent = (node: HTMLElement): HTMLElement | null => {
     if (node.matches(':modal, :popover-open')) return null;
     const pos = getStyle(node).position;
-    if (pos !== 'fixed' && pos !== 'absolute') return node.parentElement;
+    if (pos !== 'fixed' && pos !== 'absolute') return getComposedParent(node);
     const op = node.offsetParent as HTMLElement | null;
     if (op === document.body && getStyle(op).position === 'static') return null;
     return op;
@@ -411,6 +464,13 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       const tag = cur.tagName.toLowerCase();
       const parent: HTMLElement | null = cur.parentElement;
       if (!parent) {
+        const root = cur.getRootNode();
+        if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
+          parts.unshift(`>>> ${tag}`);
+          cur = root.host;
+          depth++;
+          continue;
+        }
         parts.unshift(tag);
         break;
       }
@@ -855,14 +915,22 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         ),
       )
         .filter((el) => {
+          if (el.hidden || el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('inert')) {
+            return false;
+          }
           const r = getRect(el);
           if (r.width < 10 || r.height < 10) return false;
+          // Reject off-screen closed drawers/dialogs (e.g. translateX(100%) parked at left >= vw)
+          const visW = Math.min(vw, r.right) - Math.max(0, r.left);
+          const visH = Math.min(vh, r.bottom) - Math.max(0, r.top);
+          if (visW < 10 || visH < 10) return false;
           const s = getStyle(el);
           return (
             s.display !== 'none' &&
             s.visibility !== 'hidden' &&
             s.pointerEvents !== 'none' &&
-            Number.parseFloat(s.opacity) >= 0.05
+            Number.parseFloat(s.opacity) >= 0.05 &&
+            isVisibleWithinClippingAncestors(el)
           );
         })
         .sort((a, b) => {
@@ -961,22 +1029,50 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   const buttonClipMargin = (style: CSSStyleDeclaration) =>
     style.overflowX === 'clip' && style.overflowY === 'clip' ? style.overflowClipMargin : '0px';
 
+  // Unified visually-hidden / screen-reader-only (`sr-only`) element detector (W3-2).
+  // Does not check `visibility: hidden` so callers can handle inheritable visibility overrides per CSS spec.
+  const isSrOnlyHidden = (
+    el: Element,
+    style: CSSStyleDeclaration = getStyle(el),
+    inInstance = false,
+    effectiveOpacity?: string,
+  ): boolean => {
+    if (style.display === 'contents') return false;
+    const opStr = effectiveOpacity ?? style.opacity;
+    if (
+      (el instanceof HTMLElement && el.hidden) ||
+      style.display === 'none' ||
+      (style.contentVisibility === 'hidden' && style.display !== 'inline') ||
+      Number.parseFloat(opStr) < minVisibleOpacity ||
+      style.clipPath === 'inset(50%)' ||
+      style.clipPath === 'inset(100%)' ||
+      ((style.position === 'absolute' || style.position === 'fixed') &&
+        /rect\(\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*,\s*0(?:px)?\s*\)/.test(style.clip))
+    ) {
+      return true;
+    }
+    if (inInstance || !/hidden|clip/.test(`${style.overflowX} ${style.overflowY}`)) return false;
+    const r = getRect(el);
+    return r.width <= 1.5 && r.height <= 1.5 && buttonClipMargin(style) === '0px';
+  };
+
+  const isTextNodeVisuallyHidden = (node: Node, stopAt: Element): boolean => {
+    let cur = node.parentElement;
+    if (!cur) return true;
+    if (getStyle(cur).visibility === 'hidden') return true;
+    while (cur && cur !== stopAt) {
+      if (isSrOnlyHidden(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
   // Only prune effects that descendants cannot override. In particular, visibility
   // and text fill must be checked on the element actually painting each run.
   const hidesButtonSubtree = (el: Element, style: CSSStyleDeclaration, inInstance: boolean, opacity: string): boolean => {
     if (style.display === 'contents') return false;
-    if (
-      style.display === 'none' ||
-      // Non-atomic inline boxes do not establish size/layout containment.
-      (style.contentVisibility === 'hidden' && style.display !== 'inline') ||
-      Number(opacity) === 0 ||
-      style.clipPath === 'inset(50%)' ||
-      (style.position === 'absolute' && style.clip === 'rect(0px, 0px, 0px, 0px)')
-    ) return true;
-    // Definition boxes have no layout of their own, even for a visible <use>.
-    if (inInstance || !/hidden|clip/.test(style.overflow)) return false;
-    const r = getRect(el);
-    return r.width <= 1 && r.height <= 1 && buttonClipMargin(style) === '0px';
+    if (Number(opacity) === 0) return true;
+    return isSrOnlyHidden(el, style, inInstance, opacity);
   };
 
   type SvgPaint = Pick<CSSStyleDeclaration,
@@ -1417,10 +1513,18 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   const maybeRecordSeparator = (el: HTMLElement): boolean => {
     if (separatorRects.length >= MAX_SEPARATORS) return false;
     const isSemanticSep = el.tagName === 'HR' || el.getAttribute('role') === 'separator';
-    if (!isSemanticSep && el.children.length > 0) return false;
-    if (!isSemanticSep) {
-      const txt = el.textContent;
-      if (txt && txt.trim().length > 0) return false;
+    const rawTxt = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const isInteractiveTag = el.matches('a, button, input, select, textarea, label, h1, h2, h3, h4, h5, h6');
+    const isCandidateLabeledDivider =
+      !isSemanticSep &&
+      !isInteractiveTag &&
+      rawTxt.length > 0 &&
+      rawTxt.length <= 12 &&
+      el.children.length <= 3 &&
+      !el.querySelector('a, button, input, select, textarea');
+
+    if (!isSemanticSep && !isCandidateLabeledDivider) {
+      if (el.children.length > 0 || rawTxt.length > 0) return false;
     }
     const style = getStyle(el);
     if (
@@ -1434,12 +1538,82 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     if (viewportOnly && (rect.bottom < minY || rect.top > maxY || rect.right < minX || rect.left > maxX)) {
       return false;
     }
+    const parentEl = getComposedParent(el);
     const parentVisible =
-      !el.parentElement ||
-      el.parentElement === document.documentElement ||
-      el.parentElement === document.body ||
-      isVisibleWithinClippingAncestors(el.parentElement);
+      !parentEl ||
+      parentEl === document.documentElement ||
+      parentEl === document.body ||
+      isVisibleWithinClippingAncestors(parentEl);
     if (!parentVisible) return false;
+
+    // W3-5: Detect labeled horizontal text dividers such as `─── or ───` (flex + ::before/::after
+    // horizontal rules, child thin bars/<hr>, or centered border-top/border-bottom divider wrappers).
+    if (isCandidateLabeledDivider) {
+      if (rect.width < 60 || rect.height < 8 || rect.height > 40) return false;
+      const isHorizPseudoRule = (target: Element, pseudo: '::before' | '::after', minW = 12): boolean => {
+        const ps = getStyle(target, pseudo);
+        if (ps.content === 'none' || ps.content === 'normal') return false;
+        const ph = Number.parseFloat(ps.height) || 0;
+        const pw = Number.parseFloat(ps.width) || 0;
+        const hasLineBorder =
+          ((Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 &&
+            ps.borderTopStyle !== 'none' &&
+            !isTransparentBg(ps.borderTopColor)) ||
+          ((Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 &&
+            ps.borderBottomStyle !== 'none' &&
+            !isTransparentBg(ps.borderBottomColor));
+        const hasLineBg = !isTransparentBg(ps.backgroundColor) && ph >= 0.5 && ph <= 4;
+        return (hasLineBg || (hasLineBorder && ph <= 4)) && (pw >= minW || (minW <= 12 && (Number.parseFloat(ps.flexGrow) || 0) > 0));
+      };
+      const fullSpanW = Math.max(48, rect.width * 0.7);
+      const hasPseudoPair =
+        (isHorizPseudoRule(el, '::before') && isHorizPseudoRule(el, '::after')) ||
+        isHorizPseudoRule(el, '::before', fullSpanW) ||
+        isHorizPseudoRule(el, '::after', fullSpanW) ||
+        (el.children.length === 1 &&
+          ((isHorizPseudoRule(el.children[0], '::before') && isHorizPseudoRule(el.children[0], '::after')) ||
+            isHorizPseudoRule(el.children[0], '::before', fullSpanW) ||
+            isHorizPseudoRule(el.children[0], '::after', fullSpanW)));
+      let childThinLines = 0;
+      for (let ci = 0; ci < el.children.length; ci++) {
+        const ch = el.children[ci] as HTMLElement;
+        if (ch.tagName === 'HR' || ch.getAttribute('role') === 'separator') {
+          childThinLines += 2;
+          break;
+        }
+        const cs = getStyle(ch);
+        const cr = getRect(ch);
+        if (cr.height >= 0.5 && cr.height <= 4 && cr.width >= 16) {
+          const chHasBg = !isTransparentBg(cs.backgroundColor);
+          const chHasBorder =
+            ((Number.parseFloat(cs.borderTopWidth) || 0) >= 0.5 &&
+              cs.borderTopStyle !== 'none' &&
+              !isTransparentBg(cs.borderTopColor)) ||
+            ((Number.parseFloat(cs.borderBottomWidth) || 0) >= 0.5 &&
+              cs.borderBottomStyle !== 'none' &&
+              !isTransparentBg(cs.borderBottomColor));
+          if (chHasBg || chHasBorder) childThinLines++;
+        }
+      }
+      const hasSingleEdgeBorder =
+        el.children.length <= 1 &&
+        (style.textAlign === 'center' ||
+          style.justifyContent === 'center' ||
+          style.display === 'flex' ||
+          style.display === 'inline-flex') &&
+        (((Number.parseFloat(style.borderTopWidth) || 0) >= 0.5 &&
+          style.borderTopStyle !== 'none' &&
+          !isTransparentBg(style.borderTopColor)) !==
+          ((Number.parseFloat(style.borderBottomWidth) || 0) >= 0.5 &&
+            style.borderBottomStyle !== 'none' &&
+            !isTransparentBg(style.borderBottomColor)));
+      if (hasPseudoPair || childThinLines >= 2 || hasSingleEdgeBorder) {
+        separatorRects.push(toBoxRect(rect));
+        return true;
+      }
+      return false;
+    }
+
     const isHorizLine = rect.height >= 0.5 && rect.height <= 4 && rect.width >= 20;
     const isVertLine = rect.width >= 0.5 && rect.width <= 4 && rect.height >= 10 && rect.height <= 72;
     if (isSemanticSep) {
@@ -1640,75 +1814,78 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   };
 
-  const walker = document.createTreeWalker(rootScope, NodeFilter.SHOW_ELEMENT, {
-    acceptNode(node) {
-      if (domNodesVisited >= maxDomNodesVisited || candidateElements.length >= maxAtoms) {
-        return NodeFilter.FILTER_REJECT;
-      }
-      domNodesVisited++;
-      const el = node as HTMLElement;
-      if (SKIP_TAGS.has(el.tagName)) {
-        prunedSubtrees++;
-        return NodeFilter.FILTER_REJECT;
-      }
-      if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
-        if (!el.hidden) maybeRecordSeparator(el);
-        prunedSubtrees++;
-        return NodeFilter.FILTER_REJECT;
-      }
-      if (el.hasAttribute('data-spatial-redline-layer') || el.hasAttribute('data-layout-ignore')) {
-        prunedSubtrees++;
-        return NodeFilter.FILTER_REJECT;
-      }
-      const isMarkedOverlayShell =
-        el.hasAttribute('data-lrp-overlay-shell') ||
-        el.hasAttribute('data-lrp-initial-overlay-idx');
-      if (
-        excludeOverlays &&
-        el !== rootScope &&
-        (isMarkedOverlayShell ||
-          (el.matches(OVERLAY_PRUNE_SELECTOR) && !el.hasAttribute('data-lrp-inline-list')))
-      ) {
-        const isOwnInFlowPopupList =
-          !isMarkedOverlayShell &&
-          rootIsOuterPopupShell &&
-          el.matches('[role="listbox"], [role="menu"]') &&
-          (() => {
-            const pos = getStyle(el).position;
-            if (pos !== 'static' && pos !== 'relative') return false;
-            let p = el.parentElement;
-            while (p && p !== rootScope) {
-              if (p.matches('[role="listbox"], [role="menu"]')) return false;
-              p = p.parentElement;
-            }
-            return true;
-          })();
-        if (!isOwnInFlowPopupList) {
+  const createElementWalker = (scopeRoot: Node) =>
+    document.createTreeWalker(scopeRoot, NodeFilter.SHOW_ELEMENT, {
+      acceptNode(node) {
+        if (domNodesVisited >= maxDomNodesVisited || candidateElements.length >= maxAtoms) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        domNodesVisited++;
+        const el = node as HTMLElement;
+        if (SKIP_TAGS.has(el.tagName)) {
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
         }
-      }
-
-      const rect = getRect(el);
-      const style = getStyle(el);
-
-      if (
-        style.display === 'none' ||
-        style.visibility === 'hidden' ||
-        Number.parseFloat(style.opacity) < minVisibleOpacity
-      ) {
-        prunedSubtrees++;
-        return NodeFilter.FILTER_REJECT;
-      }
-
-      if (rect.width < 2 && rect.height < 2) {
-        if (style.display === 'contents') {
-          if (pageNotices.size) trackNoticeContent(el);
-          return NodeFilter.FILTER_SKIP;
+        if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+          if (!el.hidden) maybeRecordSeparator(el);
+          prunedSubtrees++;
+          return NodeFilter.FILTER_REJECT;
         }
-        prunedSubtrees++;
-        return NodeFilter.FILTER_REJECT;
-      }
+        if (el.hasAttribute('data-spatial-redline-layer') || el.hasAttribute('data-layout-ignore')) {
+          prunedSubtrees++;
+          return NodeFilter.FILTER_REJECT;
+        }
+        const isMarkedOverlayShell =
+          el.hasAttribute('data-lrp-overlay-shell') ||
+          el.hasAttribute('data-lrp-initial-overlay-idx');
+        if (
+          excludeOverlays &&
+          el !== rootScope &&
+          (isMarkedOverlayShell ||
+            (el.matches(OVERLAY_PRUNE_SELECTOR) && !el.hasAttribute('data-lrp-inline-list')))
+        ) {
+          const isOwnInFlowPopupList =
+            !isMarkedOverlayShell &&
+            rootIsOuterPopupShell &&
+            el.matches('[role="listbox"], [role="menu"]') &&
+            (() => {
+              const pos = getStyle(el).position;
+              if (pos !== 'static' && pos !== 'relative') return false;
+              let p = getComposedParent(el);
+              while (p && p !== rootScope) {
+                if (p.matches('[role="listbox"], [role="menu"]')) return false;
+                p = getComposedParent(p);
+              }
+              return true;
+            })();
+          if (!isOwnInFlowPopupList) {
+            prunedSubtrees++;
+            return NodeFilter.FILTER_REJECT;
+          }
+        }
+
+        const rect = getRect(el);
+        const style = getStyle(el);
+
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          Number.parseFloat(style.opacity) < minVisibleOpacity
+        ) {
+          prunedSubtrees++;
+          return NodeFilter.FILTER_REJECT;
+        }
+
+        if (rect.width < 2 && rect.height < 2) {
+          if (style.display === 'contents') {
+            if (pageNotices.size) trackNoticeContent(el);
+            // Still accept shadow hosts with `display: contents` so walkRoot can descend into their open shadowRoot
+            if (el.shadowRoot) return NodeFilter.FILTER_ACCEPT;
+            return NodeFilter.FILTER_SKIP;
+          }
+          prunedSubtrees++;
+          return NodeFilter.FILTER_REJECT;
+        }
 
       // W2.2 / H4: Prune ONLY transient fixed-position lightweight toast bubbles;
       // NEVER prune persistent fixed error banners or permission bars inside <form>/<main>/dialog/error-summary
@@ -2430,6 +2607,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const ctrlHasShadow = ctrlStyle.boxShadow !== 'none' && ctrlStyle.boxShadow.length > 4;
     const ctrlHasVisibleChrome = ctrlHasBorder || ctrlHasBg || ctrlHasShadow;
 
+    // W3-2: Skip visually invisible native overlay controls (`opacity < 0.05`, or `<select>` / `<input type="file">`
+    // with completely transparent background, no border/shadow, and transparent text painted as an invisible hit layer over a custom <label>).
+    const isNativeOverlayControl =
+      el.tagName === 'SELECT' || (el.tagName === 'INPUT' && inputType === 'file');
+    if (isNativeOverlayControl) {
+      if (Number.parseFloat(ctrlStyle.opacity) < minVisibleOpacity) return;
+      const textAlpha = parseCssRgba(ctrlStyle.color)?.[3] ?? 1;
+      if (!ctrlHasVisibleChrome && textAlpha < minVisibleOpacity) return;
+    }
+
     // W2-F10: Empty-value <input type="submit"|"image"> painted with a graphic/background icon
     // on a visible surface is evaluated as a graphical button against WCAG 3.0:1 UI contrast.
     const isGraphicInputButton =
@@ -2496,14 +2683,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     });
   };
 
-  // Assign regionIds using BOTH semantic landmarks and visually-detected cards
+  // Assign regionIds using BOTH semantic landmarks and visually-detected cards (Shadow DOM composed)
   const regionIds = new WeakMap<Element, string>();
   let nextRegionNum = 1;
   const getRegionId = (el: HTMLElement): string => {
-    const tableRow = el.closest('tr, [role="row"]');
+    const tableRow = getComposedClosest(el, 'tr, [role="row"]');
     let regionEl: Element | null = tableRow;
     if (!regionEl) {
-      let cur = el.parentElement;
+      let cur = getComposedParent(el);
       while (cur && cur !== rootScope) {
         if (
           isContentContainer(cur) ||
@@ -2514,7 +2701,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           regionEl = cur;
           break;
         }
-        cur = cur.parentElement;
+        cur = getComposedParent(cur);
       }
     }
     const resolved = regionEl ?? rootScope;
@@ -2526,7 +2713,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return id;
   };
 
-  // Table cell ID cache (W3.3), direct parent ID cache (M11), and body contrast baseline (W1.4)
+  // Table cell ID cache (W3.3), direct parent ID cache (M11), control group ID (W3-1/W3-6),
+  // multi-column layout branch ID (W3-5), and body contrast baseline (W1.4)
   const tableCellIds = new WeakMap<Element, string>();
   let nextTableCellNum = 1;
   const getTableCellId = (cell: Element): string => {
@@ -2548,10 +2736,110 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
     return pid;
   };
+  const controlGroupIds = new WeakMap<Element, string>();
+  let nextControlGroupNum = 1;
+  const assignControlGroupId = (container: Element | null): string | undefined => {
+    if (!container) return undefined;
+    let gid = controlGroupIds.get(container);
+    if (!gid) {
+      gid = `grp-${nextControlGroupNum++}`;
+      controlGroupIds.set(container, gid);
+    }
+    return gid;
+  };
+  const getControlGroupId = (el: HTMLElement): string | undefined => {
+    let cur = getComposedParent(el);
+    let depth = 0;
+    while (cur && cur !== rootScope && cur !== document.body && cur !== document.documentElement && depth < 4) {
+      if (getStyle(cur).display === 'contents') {
+        cur = getComposedParent(cur);
+        depth++;
+        continue;
+      }
+      if (
+        cur.children.length >= 2 ||
+        cur.tagName === 'UL' ||
+        cur.tagName === 'OL' ||
+        cur.tagName === 'NAV' ||
+        cur.tagName === 'FIELDSET' ||
+        cur.tagName === 'FORM' ||
+        isContentContainer(cur)
+      ) {
+        return assignControlGroupId(cur);
+      }
+      cur = getComposedParent(cur);
+      depth++;
+    }
+    return assignControlGroupId(cur ?? el.parentElement);
+  };
+  const columnGroupIds = new WeakMap<Element, string>();
+  let nextColumnGroupNum = 1;
+  const assignColumnGroupId = (col: Element): string => {
+    let cid = columnGroupIds.get(col);
+    if (!cid) {
+      cid = `col-${nextColumnGroupNum++}`;
+      columnGroupIds.set(col, cid);
+    }
+    return cid;
+  };
+  const columnGroupCache = new WeakMap<Element, Element | null>();
+  const getColumnGroupId = (el: HTMLElement): string | undefined => {
+    if (getComposedClosest(el, 'header, nav, [role="banner"], [role="navigation"]')) return undefined;
+    let cur = getComposedParent(el);
+    let depth = 0;
+    while (cur && cur !== rootScope && cur !== document.body && cur !== document.documentElement && depth < 6) {
+      const cached = columnGroupCache.get(cur);
+      if (cached !== undefined) {
+        return cached ? assignColumnGroupId(cached) : undefined;
+      }
+      const parent = getComposedParent(cur);
+      if (parent && parent !== document.documentElement && parent.children.length >= 2) {
+        const ps = getStyle(parent);
+        const isMultiColParent =
+          ps.display === 'grid' ||
+          ps.display === 'inline-grid' ||
+          ((ps.display === 'flex' || ps.display === 'inline-flex') &&
+            ps.flexDirection !== 'column' &&
+            ps.flexDirection !== 'column-reverse');
+        if (isMultiColParent) {
+          const cr = getRect(cur);
+          if (cr.height >= 160 && cr.width >= 160 && cr.width < vw * 0.85) {
+            let sideBySideTallCols = 0;
+            const kids = parent.children;
+            const limit = Math.min(kids.length, 8);
+            for (let ki = 0; ki < limit; ki++) {
+              const sib = kids[ki] as HTMLElement;
+              if (sib === cur || SKIP_TAGS.has(sib.tagName) || sib.hidden) continue;
+              const ss = getStyle(sib);
+              if (ss.display === 'none' || ss.visibility === 'hidden' || Number.parseFloat(ss.opacity) < minVisibleOpacity) {
+                continue;
+              }
+              const sr = getRect(sib);
+              if (sr.height >= 160 && sr.width >= 160) {
+                const vOv = Math.min(cr.bottom, sr.bottom) - Math.max(cr.top, sr.top);
+                const hOv = Math.min(cr.right, sr.right) - Math.max(cr.left, sr.left);
+                if (vOv >= 80 && hOv <= 8) {
+                  sideBySideTallCols++;
+                  break;
+                }
+              }
+            }
+            if (sideBySideTallCols >= 1) {
+              columnGroupCache.set(cur, cur);
+              return assignColumnGroupId(cur);
+            }
+          }
+        }
+      }
+      cur = parent;
+      depth++;
+    }
+    return undefined;
+  };
   const formIds = new WeakMap<Element, string>();
   let nextFormNum = 1;
   const getFormId = (el: HTMLElement): string | undefined => {
-    const form = el.closest('form');
+    const form = getComposedClosest(el, 'form');
     if (!form) return undefined;
     let fid = formIds.get(form);
     if (!fid) {
@@ -2654,6 +2942,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         const node = buttonContent ? buttonContent.textNodes[i] : tw?.nextNode();
         if (!node) break;
         if (node.nodeValue?.trim()) {
+          // W3-2: Filter visually hidden `sr-only` / `clip: rect(0,0,0,0)` / `1px×1px overflow:hidden`
+          // text nodes so screen-reader-only descriptions never cause false `control-unexpected-wrap`.
+          if (!buttonContent && isTextNodeVisuallyHidden(node, el)) continue;
           let blockOwner: Element = el;
           let cur = node.parentElement;
           while (cur && cur !== el) {
@@ -2670,8 +2961,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
             range.selectNodeContents(node);
             rects = range.getClientRects();
           }
-          for (let i = 0; i < rects.length; i++) {
-            const r = rects[i];
+          for (let j = 0; j < rects.length; j++) {
+            const r = rects[j];
             if (r.width < 2 || r.height < 4) continue;
             if (!lineTops.some((t) => Math.abs(t - r.top) <= 4)) {
               lineTops.push(r.top);
@@ -2727,18 +3018,38 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return undefined;
   };
 
-  let current = walker.nextNode();
-  while (current && candidateElements.length < maxAtoms) {
-    classifyAndRecord(current as HTMLElement);
-    if (pageNotices.size) trackNoticeContent(current as HTMLElement);
-    current = walker.nextNode();
+  // W3-8: Bounded recursive open ShadowRoot traversal sharing `maxDomNodesVisited` and `maxAtoms`.
+  const visitedRoots = new WeakSet<Node>();
+  const walkRoot = (scopeRoot: Node, shadowDepth: number) => {
+    if (visitedRoots.has(scopeRoot)) return;
+    visitedRoots.add(scopeRoot);
+    const w = createElementWalker(scopeRoot);
+    let current = w.nextNode();
+    while (current && candidateElements.length < maxAtoms && domNodesVisited < maxDomNodesVisited) {
+      const el = current as HTMLElement;
+      const st = getStyle(el);
+      if (st.display !== 'contents') {
+        classifyAndRecord(el);
+        if (pageNotices.size) trackNoticeContent(el);
+      }
+      if (el.shadowRoot && shadowDepth < MAX_SHADOW_DEPTH && candidateElements.length < maxAtoms) {
+        walkRoot(el.shadowRoot, shadowDepth + 1);
+      }
+      current = w.nextNode();
+    }
+  };
+  if (rootScope instanceof HTMLElement && rootScope.shadowRoot) {
+    walkRoot(rootScope.shadowRoot, 1);
   }
+  walkRoot(rootScope, 0);
 
   // Backface occlusion culling: drop candidates completely hidden behind an opaque higher-stacking
   // foreground surface (e.g. a `position: fixed; z-index: 0` reveal footer covered by an opaque `<main>`).
   // Preserves narrow sticky/fixed header occlusions, translucent scrims, sibling control overlaps,
   // and base elements underneath separately-scanned multi-layer overlays.
   // Shared quantized ray-cast cache across backface culling, W2-F4 optical occlusion, and fixed-bar occlusion probes.
+  // W3-8: Pierces open ShadowRoots via `shadowRoot.elementsFromPoint` (bounded depth <= 6) so
+  // Shadow DOM hosts are never misclassified as external occluders of their own Shadow children.
   const hitElementsCache = new Map<string, Element[]>();
   const getHitElementsAt = (x: number, y: number): Element[] => {
     if (typeof document.elementsFromPoint !== 'function') return [];
@@ -2747,7 +3058,26 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     const key = `${qx},${qy}`;
     const cached = hitElementsCache.get(key);
     if (cached) return cached;
-    const hits = document.elementsFromPoint(qx, qy);
+    const rawHits = document.elementsFromPoint(qx, qy);
+    const hits: Element[] = [];
+    const seenHits = new Set<Element>();
+    const appendHits = (list: readonly Element[], depth: number) => {
+      for (let i = 0; i < list.length; i++) {
+        const h = list[i];
+        if (seenHits.has(h)) continue;
+        seenHits.add(h);
+        if (
+          depth < MAX_SHADOW_DEPTH &&
+          h.shadowRoot &&
+          typeof h.shadowRoot.elementsFromPoint === 'function'
+        ) {
+          const innerHits = h.shadowRoot.elementsFromPoint(qx, qy);
+          appendHits(innerHits, depth + 1);
+        }
+        hits.push(h);
+      }
+    };
+    appendHits(rawHits, 0);
     hitElementsCache.set(key, hits);
     return hits;
   };
@@ -2767,9 +3097,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       if (hits.length === 0) return false;
       for (let hi = 0; hi < hits.length; hi++) {
         const h = hits[hi];
-        if (h === candEl || candEl.contains(h) || h.contains(candEl)) return false;
-        if (hasExplicitRoot && !rootScope.contains(h)) continue;
-        if (excludeOverlays && h.closest(OVERLAY_PRUNE_SELECTOR)) continue;
+        if (isComposedDescendantOrSame(candEl, h) || isComposedDescendantOrSame(h, candEl)) return false;
+        if (hasExplicitRoot && !isComposedDescendantOrSame(rootScope, h)) continue;
+        if (excludeOverlays && getComposedClosest(h, OVERLAY_PRUNE_SELECTOR)) continue;
         const hs = getStyle(h);
         if (hs.display === 'none' || hs.visibility === 'hidden') continue;
         if (Number.parseFloat(hs.opacity) < 0.9) continue;
@@ -2969,9 +3299,9 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       if (hits.length === 0) return null;
       for (let hi = 0; hi < hits.length; hi++) {
         const h = hits[hi];
-        if (h === candEl || candEl.contains(h) || h.contains(candEl)) return null;
-        if (hasExplicitRoot && !rootScope.contains(h)) continue;
-        if (excludeOverlays && h.closest(OVERLAY_PRUNE_SELECTOR)) continue;
+        if (isComposedDescendantOrSame(candEl, h) || isComposedDescendantOrSame(h, candEl)) return null;
+        if (hasExplicitRoot && !isComposedDescendantOrSame(rootScope, h)) continue;
+        if (excludeOverlays && getComposedClosest(h, OVERLAY_PRUNE_SELECTOR)) continue;
         if (!(h instanceof HTMLElement)) continue;
         const hs = getStyle(h);
         if (hs.display === 'none' || hs.visibility === 'hidden' || hs.pointerEvents === 'none') continue;
@@ -2996,7 +3326,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           return false;
         };
         while (occ && occ !== document.body && occ !== document.documentElement && depth < 10) {
-          if (occ === candEl || occ.contains(candEl) || candEl.contains(occ)) break;
+          if (isComposedDescendantOrSame(occ, candEl) || isComposedDescendantOrSame(candEl, occ)) break;
           const os = getStyle(occ);
           const hasOpaquePaint =
             !isTransparentBg(os.backgroundColor) ||
@@ -3013,7 +3343,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           if (!bestPanel && hasOpaquePaint && os.zIndex !== 'auto' && (Number.parseInt(os.zIndex, 10) || 0) > 0) {
             bestPanel = occ;
           }
-          occ = occ.parentElement;
+          occ = getComposedParent(occ);
           depth++;
         }
         if (bestPanel) {
@@ -3089,6 +3419,78 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
   }
 
+  // W3-5: Capture currently focused element (piercing open ShadowRoots) for `isActiveElement`.
+  const deepActiveEl = getDeepActiveElement();
+
+  // W3-7: Detect dismissible notification pills/banners with a trailing embedded close (`×`) sibling button
+  // so the close button is exempted from `element-overlap` with its host pill and the host pill receives
+  // trailing-action-slot / right-icon optical priors.
+  const embeddedInControlIdByEl = new WeakMap<HTMLElement, string>();
+  const hasEmbeddedCloseBtnSet = new WeakSet<HTMLElement>();
+  {
+    const sharesCloseAncestor = (a: HTMLElement, b: HTMLElement): boolean => {
+      const aAncs = new Set<HTMLElement>();
+      let ca = getComposedParent(a);
+      for (let d = 0; ca && d < 3; d++, ca = getComposedParent(ca)) aAncs.add(ca);
+      let cb = getComposedParent(b);
+      for (let d = 0; cb && d < 3; d++, cb = getComposedParent(cb)) {
+        if (aAncs.has(cb)) return true;
+      }
+      return false;
+    };
+    const widePillHosts = candidateElements.filter(
+      (c) =>
+        c.kind === 'control' &&
+        (c.subKind === 'button' || c.subKind === 'pill') &&
+        c.rect.width >= 96 &&
+        c.rect.height <= 64,
+    );
+    if (widePillHosts.length > 0) {
+      for (const item of candidateElements) {
+        if (
+          item.kind !== 'control' ||
+          item.subKind !== 'button' ||
+          item.rect.width > 40 ||
+          item.rect.height > 40
+        ) {
+          continue;
+        }
+        const closeText = (
+          item.inputBtnText ??
+          item.buttonContent?.text ??
+          (item.el.textContent ?? '').replace(/\s+/g, ' ').trim()
+        ).trim();
+        const closeMeta = `${item.el.getAttribute('aria-label') ?? ''} ${item.el.getAttribute('title') ?? ''} ${closeText}`;
+        const hasCloseSemantics =
+          /\b(close|dismiss|hide|clear|remove)\b/i.test(closeMeta) || /^[×✕✖xX]$/.test(closeText);
+        const isCompactIconBtn = item.controlTag === 'icon-button' || closeText.length <= 1;
+        if (!hasCloseSemantics && !isCompactIconBtn) continue;
+
+        for (const host of widePillHosts) {
+          if (host.el === item.el) continue;
+          if (host.rect.width < item.rect.width * 3) continue;
+          if (item.rect.height > host.rect.height + 2) continue;
+          const insideHost =
+            item.rect.left >= host.rect.left - 2 &&
+            item.rect.right <= host.rect.right + 2 &&
+            item.rect.top >= host.rect.top - 2 &&
+            item.rect.bottom <= host.rect.bottom + 2;
+          if (!insideHost) continue;
+          const nearTrailingEdge =
+            item.rect.right >= host.rect.right - 24 && item.rect.left >= host.rect.midX;
+          if (!nearTrailingEdge) continue;
+          if (!sharesCloseAncestor(item.el, host.el)) continue;
+          const hostId = elToAtomId.get(host.el);
+          if (hostId) {
+            embeddedInControlIdByEl.set(item.el, hostId);
+            hasEmbeddedCloseBtnSet.add(host.el);
+            break;
+          }
+        }
+      }
+    }
+  }
+
   const atoms: VisualAtom[] = candidateElements.map((item, idx) => {
     let cachedHasVisibleKbd: boolean | undefined;
     const getHasVisibleKbd = (): boolean => {
@@ -3115,7 +3517,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     let insideScrollWrapper = false;
     let sawScrollBetween = false;
     let sawHorizScroll = false;
-    let parent = item.el.parentElement;
+    let parent = getComposedParent(item.el);
     while (parent && parent !== document.documentElement) {
       const ps = getStyle(parent);
       const isHorizScrollable = ps.overflowX === 'auto' || ps.overflowX === 'scroll';
@@ -3132,7 +3534,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         ancestorAtomIds.push(ancId);
         if (sawScrollBetween) insideScrollWrapper = true;
       }
-      parent = parent.parentElement;
+      parent = getComposedParent(parent);
     }
     if (item.subKind === 'nav-link' && sawHorizScroll) {
       insideScrollWrapper = true;
@@ -3157,15 +3559,15 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         : undefined;
 
     // Detect intentional non-centered alignment, top-level app header chrome, and main workspace canvas
-    const nav = item.el.closest('nav, [role="navigation"]');
+    const nav = getComposedClosest(item.el, 'nav, [role="navigation"]');
     const inNavContainer = Boolean(nav);
     const navItem = nav && item.kind === 'control' ? item.el.closest(navItemSelector) : null;
     const navGroup = navItem && nav?.contains(navItem)
       ? navGroups.get(navItem) ?? navItem.parentElement
       : nav;
-    const inAsideContainer = Boolean(item.el.closest('aside, [role="complementary"]'));
+    const inAsideContainer = Boolean(getComposedClosest(item.el, 'aside, [role="complementary"]'));
     let inPageHeader: boolean | undefined;
-    const closestPageHeader = item.el.closest('header, [role="banner"]') as HTMLElement | null;
+    const closestPageHeader = getComposedClosest(item.el, 'header, [role="banner"]');
     if (
       closestPageHeader &&
       !closestPageHeader.closest('main, article, section, fieldset, [role="dialog"], [role="alertdialog"]')
@@ -3731,54 +4133,110 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    // W3.4: Measure nearest visible visual block directly below a heading (covering tablists, subtitles, navs)
+    // W3.4 / W3-3: Measure nearest visible visual block or non-atom metadata directly below a heading
+    // (covering tablists, subtitles, navs, and non-atom metadata lines inside list rows such as GitHub issues).
     let visualBelowGapPx: number | undefined;
     if (item.kind === 'heading') {
       let curNode: HTMLElement | null = item.el;
       let climb = 0;
       let bestGap = Number.POSITIVE_INFINITY;
-      while (curNode && curNode !== rootScope && curNode !== document.body && climb <= 2) {
-        let sib = curNode.nextElementSibling as HTMLElement | null;
-        let scanned = 0;
-        while (sib && scanned < 8) {
-          scanned++;
-          if (
-            !SKIP_TAGS.has(sib.tagName) &&
-            !sib.hidden &&
-            sib.getAttribute('aria-hidden') !== 'true'
-          ) {
-            const ss = getStyle(sib);
-            if (
-              ss.display !== 'none' &&
-              ss.visibility !== 'hidden' &&
-              Number.parseFloat(ss.opacity) >= 0.05
-            ) {
-              const sr = getRect(sib);
-              if (sr.width >= 8 && sr.height >= 8) {
-                const hOv =
-                  Math.min(item.rect.right, sr.right) - Math.max(item.rect.left, sr.left);
-                const minW = Math.min(item.rect.width, sr.width);
-                const hasVisualSubstance =
-                  sib.matches(
-                    '[role="tablist"], nav, p, ul, ol, table, form, section, article, button, input',
-                  ) ||
-                  !isTransparentBg(ss.backgroundColor) ||
-                  (Number.parseFloat(ss.borderTopWidth) || 0) >= 1 ||
-                  (Number.parseFloat(ss.borderBottomWidth) || 0) >= 1 ||
-                  (sib.textContent ?? '').trim().length > 0 ||
-                  sib.querySelector('img, svg, canvas, input, button, [role="tab"]') !== null;
-                if (hasVisualSubstance && minW > 0 && hOv >= minW * 0.25 && sr.top >= item.rect.bottom - 1) {
-                  const gap = round2(Math.max(0, sr.top - item.rect.bottom));
-                  if (gap < bestGap) bestGap = gap;
-                  break;
-                }
+      const checkCandidateBelow = (cand: HTMLElement) => {
+        if (SKIP_TAGS.has(cand.tagName) || cand.hidden || cand.getAttribute('aria-hidden') === 'true') {
+          return false;
+        }
+        const ss = getStyle(cand);
+        if (
+          ss.display === 'none' ||
+          ss.visibility === 'hidden' ||
+          Number.parseFloat(ss.opacity) < 0.05
+        ) {
+          return false;
+        }
+        const sr = getRect(cand);
+        if (sr.width < 6 || sr.height < 6) return false;
+        const hOv = Math.min(item.rect.right, sr.right) - Math.max(item.rect.left, sr.left);
+        const minW = Math.min(item.rect.width, sr.width);
+        const hasVisualSubstance =
+          cand.matches(
+            '[role="tablist"], nav, p, ul, ol, table, form, section, article, button, input, time, small, span',
+          ) ||
+          !isTransparentBg(ss.backgroundColor) ||
+          (Number.parseFloat(ss.borderTopWidth) || 0) >= 1 ||
+          (Number.parseFloat(ss.borderBottomWidth) || 0) >= 1 ||
+          (cand.textContent ?? '').trim().length > 0 ||
+          cand.querySelector('img, svg, canvas, input, button, [role="tab"]') !== null;
+        if (hasVisualSubstance && minW > 0 && hOv >= minW * 0.25) {
+          if (sr.top >= item.rect.bottom - 4) {
+            const gap = round2(Math.max(0, sr.top - item.rect.bottom));
+            if (gap < bestGap) bestGap = gap;
+            return true;
+          }
+          // If a sibling wrapper spans both alongside and below the heading, check its direct visible children
+          if (sr.bottom > item.rect.bottom + 6 && cand.children.length > 0) {
+            const cLimit = Math.min(cand.children.length, 6);
+            for (let ci = 0; ci < cLimit; ci++) {
+              const ch = cand.children[ci] as HTMLElement;
+              if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
+              const cs = getStyle(ch);
+              if (cs.display === 'none' || cs.visibility === 'hidden' || Number.parseFloat(cs.opacity) < 0.05) {
+                continue;
+              }
+              const cr = getRect(ch);
+              const chOv = Math.min(item.rect.right, cr.right) - Math.max(item.rect.left, cr.left);
+              const chMinW = Math.min(item.rect.width, cr.width);
+              if (
+                cr.width >= 6 &&
+                cr.height >= 6 &&
+                chMinW > 0 &&
+                chOv >= chMinW * 0.25 &&
+                cr.top >= item.rect.bottom - 4 &&
+                ((ch.textContent ?? '').trim().length > 0 ||
+                  ch.querySelector('img, svg, button, input') !== null)
+              ) {
+                const gap = round2(Math.max(0, cr.top - item.rect.bottom));
+                if (gap < bestGap) bestGap = gap;
+                return true;
               }
             }
           }
-          sib = sib.nextElementSibling as HTMLElement | null;
+        }
+        return false;
+      };
+      while (curNode && curNode !== rootScope && curNode !== document.body && climb <= 3) {
+        let sibNode: ChildNode | null = curNode.nextSibling;
+        let scanned = 0;
+        while (sibNode && scanned < 10) {
+          scanned++;
+          if (sibNode instanceof HTMLElement) {
+            if (checkCandidateBelow(sibNode)) break;
+          } else if (sibNode.nodeType === Node.TEXT_NODE && sibNode.nodeValue?.trim()) {
+            try {
+              const rng = document.createRange();
+              rng.selectNodeContents(sibNode);
+              const tr = rng.getBoundingClientRect();
+              const hOv = Math.min(item.rect.right, tr.right) - Math.max(item.rect.left, tr.left);
+              const minW = Math.min(item.rect.width, tr.width);
+              if (tr.width >= 6 && tr.height >= 6 && minW > 0 && hOv >= minW * 0.25 && tr.top >= item.rect.bottom - 4) {
+                const gap = round2(Math.max(0, tr.top - item.rect.bottom));
+                if (gap < bestGap) bestGap = gap;
+                break;
+              }
+            } catch {
+              // Ignore range errors
+            }
+          }
+          sibNode = sibNode.nextSibling;
         }
         if (Number.isFinite(bestGap)) break;
-        curNode = curNode.parentElement;
+        if (
+          curNode.tagName === 'LI' ||
+          curNode.tagName === 'TR' ||
+          curNode.tagName === 'ARTICLE' ||
+          isContentContainer(curNode)
+        ) {
+          break;
+        }
+        curNode = getComposedParent(curNode);
         climb++;
       }
       if (Number.isFinite(bestGap)) {
@@ -3786,13 +4244,15 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
-    // True inner content bounding box inside a card (includes non-atom paragraphs/rows/lists)
+    // True inner content bounding box inside a card (includes non-atom paragraphs/rows/lists & bare text nodes)
     // W2.4: Penetrates flush full-width Header Bar / Footer Bar padding so styled strip headers don't report 1px top padding.
+    // W3-4: Detects full-bleed top cover media (>= 85% card width, top <= 2px), accounts for `ul`/`ol` outside
+    // list-marker indent, and covers multi-line bare text nodes via `Range.getClientRects()`.
     let contentBounds:
       | { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
       | undefined;
     let hasFlushTopMedia = false;
-    if (item.kind === 'card' && item.el.children.length > 0) {
+    if (item.kind === 'card' && (item.el.children.length > 0 || (item.el.textContent ?? '').trim().length > 0)) {
       const cardBorderL = Number.parseFloat(st.borderLeftWidth) || 0;
       const cardBorderR = Number.parseFloat(st.borderRightWidth) || 0;
       const cardBorderT = Number.parseFloat(st.borderTopWidth) || 0;
@@ -3868,12 +4328,80 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       const rawPadTop = Number.isFinite(rawMinT) ? rawMinT - item.rect.top : 0;
       const rawPadBottom = Number.isFinite(rawMaxB) ? item.rect.bottom - rawMaxB : 0;
 
+      // W3-4a: Check for full-bleed top cover media (`img`/`picture`/`video` or background-image cover
+      // spanning >= 85% of card width and flush within <= 2px of card top border), even when wrapped in <figure>/<a>.
+      const topMediaCandidates = item.el.querySelectorAll<HTMLElement>('img, picture, video');
+      const maxMediaProbe = Math.min(topMediaCandidates.length, 4);
+      for (let mi = 0; mi < maxMediaProbe; mi++) {
+        const med = topMediaCandidates[mi];
+        if (med.hidden) continue;
+        const ms = getStyle(med);
+        if (ms.display === 'none' || ms.visibility === 'hidden' || Number.parseFloat(ms.opacity) < minVisibleOpacity) {
+          continue;
+        }
+        const mr = getRect(med);
+        if (
+          mr.height >= 36 &&
+          mr.width >= item.rect.width * 0.85 &&
+          mr.top - item.rect.top >= -2 &&
+          mr.top - item.rect.top <= cardBorderT + 2
+        ) {
+          hasFlushTopMedia = true;
+          break;
+        }
+      }
+
       for (let vi = 0; vi < validDirectChildren.length; vi++) {
         const { el: ch, rect: cr, style: cs } = validDirectChildren[vi];
         let effL = cr.left;
         let effT = cr.top;
         let effR = cr.right;
         let effB = cr.bottom;
+
+        // W3-4b: Account for outside list markers (`ul`/`ol` with `list-style-position: outside` and visible
+        // marker) which reserve ~1em on the start side of the list without disturbing symmetric cards.
+        // Unwrap up to 3 single-child wrapper containers (e.g. card > div > div > ul).
+        let listEl: HTMLElement | null = ch;
+        for (let uw = 0; uw < 3 && listEl && listEl.tagName !== 'UL' && listEl.tagName !== 'OL'; uw++) {
+          listEl =
+            listEl.children.length === 1 && listEl.firstElementChild instanceof HTMLElement
+              ? listEl.firstElementChild
+              : null;
+        }
+        if (listEl && listEl.tagName !== 'UL' && listEl.tagName !== 'OL') {
+          listEl = null;
+        }
+        if (listEl) {
+          const firstLi = listEl.querySelector<HTMLElement>(':scope > li');
+          if (firstLi && !firstLi.hidden) {
+            const liStyle = getStyle(firstLi);
+            if (
+              liStyle.display !== 'none' &&
+              liStyle.visibility !== 'hidden' &&
+              liStyle.listStyleType !== 'none' &&
+              liStyle.listStylePosition === 'outside'
+            ) {
+              const liRect = getRect(firstLi);
+              if (liRect.width >= 4 && liRect.height >= 4) {
+                const liFont = Number.parseFloat(liStyle.fontSize) || 14;
+                const markerSlot = Math.min(20, Math.max(12, liFont * 1.15));
+                if (liStyle.direction === 'rtl') {
+                  const rawStartPad = item.rect.right - cardBorderR - effR;
+                  const rawEndPad = effL - (item.rect.left + cardBorderL);
+                  const excess = Math.max(0, rawStartPad - rawEndPad);
+                  const shift = Math.min(excess, markerSlot);
+                  effR = Math.min(item.rect.right - cardBorderR, Math.max(effR + shift, liRect.right + markerSlot));
+                } else {
+                  const rawStartPad = effL - (item.rect.left + cardBorderL);
+                  const rawEndPad = item.rect.right - cardBorderR - effR;
+                  const excess = Math.max(0, rawStartPad - rawEndPad);
+                  const shift = Math.min(excess, markerSlot);
+                  effL = Math.max(item.rect.left + cardBorderL, Math.min(effL - shift, liRect.left - markerSlot));
+                }
+              }
+            }
+          }
+        }
 
         const isFullWidthBar =
           cr.left <= item.rect.left + cardBorderL + 2 &&
@@ -3893,7 +4421,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         if (
           vi === 0 &&
           rawPadBottom >= 8 &&
-          isFullWidthBar &&
+          (isFullWidthBar || cr.width >= item.rect.width * 0.85) &&
           cr.top - item.rect.top <= cardBorderT + 2
         ) {
           const isTopCoverMedia =
@@ -3901,17 +4429,17 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
               ch.tagName === 'PICTURE' ||
               ch.tagName === 'VIDEO' ||
               ch.tagName === 'FIGURE' ||
-              ((ch.querySelector('img, picture, video') !== null ||
-                cs.backgroundImage.includes('url(')) &&
+              cs.backgroundImage.includes('url(') ||
+              ((ch.querySelector('img, picture, video') !== null) &&
                 (ch.textContent ?? '').replace(/\s+/g, ' ').trim().length === 0)) &&
-            cr.height >= 40;
+            cr.height >= 36;
           if (isTopCoverMedia) {
             hasFlushTopMedia = true;
           }
           const hasBottomDivider =
             (Number.parseFloat(cs.borderBottomWidth) || 0) >= 1 && cs.borderBottomStyle !== 'none';
           const isFlushHeader =
-            ch.matches(DEFAULT_HEADER_SELECTOR) || hasDistinctBarBg || hasBottomDivider;
+            isFullWidthBar && (ch.matches(DEFAULT_HEADER_SELECTOR) || hasDistinctBarBg || hasBottomDivider);
           if (isFlushHeader) {
             const padT = Number.parseFloat(cs.paddingTop) || 0;
             const padL = Number.parseFloat(cs.paddingLeft) || 0;
@@ -3951,6 +4479,43 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         if (effB > cMaxB) cMaxB = effB;
         foundChild = true;
       }
+
+      // W3-4c: Cover visible direct-child bare text nodes inside the card via `Range.getClientRects()` so
+      // multi-line callouts (e.g. `<div><strong>Warning!</strong> bare second line...</div>`) accurately
+      // include their bottom-most text line without distorting nested block-child form cards.
+      try {
+        let rng: Range | undefined;
+        let tScanned = 0;
+        for (let node = item.el.firstChild; node && tScanned < 16; node = node.nextSibling) {
+          if (node.nodeType === Node.TEXT_NODE && node.nodeValue && node.nodeValue.trim().length > 0) {
+            tScanned++;
+            rng ??= document.createRange();
+            rng.selectNodeContents(node);
+            const rects = rng.getClientRects();
+            const maxRects = Math.min(rects.length, 16);
+            for (let ri = 0; ri < maxRects; ri++) {
+              const tr = rects[ri];
+              if (tr.width < 2 || tr.height < 4) continue;
+              if (
+                tr.left < item.rect.left - 2 ||
+                tr.right > item.rect.right + 2 ||
+                tr.top < item.rect.top - 2 ||
+                tr.bottom > item.rect.bottom + 2
+              ) {
+                continue;
+              }
+              if (tr.left < cMinL) cMinL = tr.left;
+              if (tr.top < cMinT) cMinT = tr.top;
+              if (tr.right > cMaxR) cMaxR = tr.right;
+              if (tr.bottom > cMaxB) cMaxB = tr.bottom;
+              foundChild = true;
+            }
+          }
+        }
+      } catch {
+        // Ignore range errors
+      }
+
       if (foundChild && cMaxR > cMinL && cMaxB > cMinT) {
         contentBounds = {
           left: round2(cMinL),
@@ -4245,7 +4810,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         while (tn && tnCount < 16) {
           if (tn.nodeValue && tn.nodeValue.trim().length > 0) {
             const pEl = tn.parentElement;
-            if (pEl && !SKIP_TAGS.has(pEl.tagName)) {
+            if (pEl && !SKIP_TAGS.has(pEl.tagName) && !isTextNodeVisuallyHidden(tn, item.el)) {
               const ps = getStyle(pEl);
               if (ps.display !== 'none' && ps.visibility !== 'hidden') {
                 tnCount++;
@@ -4297,6 +4862,47 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       }
     }
 
+    // W3-7: Apply trailing-action-slot & trailing-icon priors for dismissible notification pills hosting
+    // an embedded sibling close button, and detect pure-SVG brand logo links inside `<header>`/`<nav>`.
+    const embeddedInControlId = embeddedInControlIdByEl.get(item.el);
+    if (hasEmbeddedCloseBtnSet.has(item.el)) {
+      hasTrailingIcon = true;
+      isLeftAlignedContent = true;
+    }
+    let isBrandLogo: boolean | undefined;
+    if (
+      item.el.tagName === 'A' &&
+      (inNavContainer || inPageHeader || Boolean(getComposedClosest(item.el, 'header, nav, [role="banner"], [role="navigation"]'))) &&
+      item.el.querySelector('svg') !== null
+    ) {
+      let hasVisibleHtmlText = false;
+      const tw = document.createTreeWalker(item.el, NodeFilter.SHOW_TEXT);
+      let tn = tw.nextNode();
+      let scanned = 0;
+      while (tn && scanned < 16) {
+        if (tn.nodeValue && tn.nodeValue.trim().length > 0) {
+          const pEl = tn.parentElement;
+          if (pEl && !(pEl instanceof SVGElement) && !pEl.closest('svg') && !isTextNodeVisuallyHidden(tn, item.el)) {
+            hasVisibleHtmlText = true;
+            break;
+          }
+        }
+        scanned++;
+        tn = tw.nextNode();
+      }
+      if (!hasVisibleHtmlText) {
+        isBrandLogo = true;
+      }
+    }
+
+    const isActiveElement =
+      item.kind === 'control' &&
+      deepActiveEl !== null &&
+      (item.el === deepActiveEl || isComposedDescendantOrSame(item.el, deepActiveEl))
+        ? true
+        : undefined;
+    const controlGroupId = item.kind === 'control' ? getControlGroupId(item.el) : undefined;
+    const columnGroupId = item.kind === 'control' ? getColumnGroupId(item.el) : undefined;
     const formId =
       item.kind === 'control' || item.kind === 'heading' ? getFormId(item.el) : undefined;
     const opticalOccludedRatio = opticalOccludedRatioByEl.get(item.el);
@@ -4316,7 +4922,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       testId: item.el.getAttribute('data-testid') ?? undefined,
       regionId: getRegionId(item.el),
       ancestorAtomIds,
-      inCardHeader: Boolean(item.el.closest(DEFAULT_HEADER_SELECTOR)),
+      inCardHeader: Boolean(getComposedClosest(item.el, DEFAULT_HEADER_SELECTOR)),
       inNavContainer: inNavContainer || undefined,
       navGroupId: item.kind === 'control' ? getDirectParentId(navGroup) : undefined,
       inAsideContainer: inAsideContainer || undefined,
@@ -4331,11 +4937,16 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       borderRadiusPx: item.borderRadiusPx,
       topBorderRadiusPx: item.topBorderRadiusPx,
       bottomBorderRadiusPx: item.bottomBorderRadiusPx,
-      directParentId: item.kind === 'card' ? getDirectParentId(item.el.parentElement) : undefined,
+      directParentId: item.kind === 'card' ? getDirectParentId(getComposedParent(item.el)) : undefined,
+      controlGroupId,
+      columnGroupId,
       formId,
       embeddedInFieldId,
+      embeddedInControlId,
       textLineRects,
       isGraphicControl: item.isGraphicControl,
+      isBrandLogo,
+      isActiveElement,
       opticalOccludedRatio,
       hasFlushTopMedia: hasFlushTopMedia || undefined,
       isFlushJoined: item.isFlushJoined,
@@ -4596,13 +5207,80 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     }
 
     // Visible <img> broken / aspect-ratio distortion check (up to 40 images)
+    // W3-7: Verify style/ancestor opacity, real viewport intersection, non-lazy offscreen guard,
+    // and top-layer opaque occlusion before flagging `0×0` broken images (eliminates phantom broken
+    // hero/carousel fallback images while preserving real distortion & visible broken images).
     const distortedImages: DistortedImageSignal[] = [];
     const imgs = Array.from(rootScope.querySelectorAll<HTMLImageElement>('img')).slice(0, 40);
     for (const imgEl of imgs) {
+      if (imgEl.hidden || imgEl.getAttribute('aria-hidden') === 'true') continue;
+      let imgHiddenByStyle = false;
+      let curImgAnc: HTMLElement | null = imgEl;
+      for (let d = 0; curImgAnc && curImgAnc !== document.documentElement && d < 6; d++) {
+        if (curImgAnc.hidden) {
+          imgHiddenByStyle = true;
+          break;
+        }
+        const cs = getStyle(curImgAnc);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number.parseFloat(cs.opacity) < minVisibleOpacity) {
+          imgHiddenByStyle = true;
+          break;
+        }
+        curImgAnc = getComposedParent(curImgAnc);
+      }
+      if (imgHiddenByStyle) continue;
       const ir = getRect(imgEl);
       if (ir.width < 20 || ir.height < 20 || !isVisibleWithinClippingAncestors(imgEl)) continue;
       const isBroken = imgEl.complete && imgEl.naturalWidth === 0;
       if (isBroken) {
+        const rawImgSrc = (imgEl.currentSrc || imgEl.getAttribute('src') || '').trim();
+        if (!rawImgSrc) continue;
+        const visL = Math.max(0, ir.left);
+        const visT = Math.max(0, ir.top);
+        const visR = Math.min(vw, ir.right);
+        const visB = Math.min(vh, ir.bottom);
+        const visW = visR - visL;
+        const visH = visB - visT;
+        if (visW < 8 || visH < 8) continue;
+        const imgMidX = ir.left + ir.width / 2;
+        const imgMidY = ir.top + ir.height / 2;
+        if (
+          imgEl.loading === 'lazy' &&
+          (visW < 24 || visH < 24 || imgMidX < 0 || imgMidX > vw || imgMidY < 0 || imgMidY > vh)
+        ) {
+          continue;
+        }
+        // Check if an opaque loaded image / video / canvas / surface completely occludes this 0x0 <img>
+        if (typeof document.elementsFromPoint === 'function') {
+          const isPointCoveredByOpaque = (px: number, py: number): boolean => {
+            const hits = getHitElementsAt(px, py);
+            for (let hi = 0; hi < hits.length; hi++) {
+              const h = hits[hi];
+              if (isComposedDescendantOrSame(imgEl, h) || isComposedDescendantOrSame(h, imgEl)) {
+                return false;
+              }
+              const hs = getStyle(h);
+              if (hs.display === 'none' || hs.visibility === 'hidden' || Number.parseFloat(hs.opacity) < 0.85) {
+                continue;
+              }
+              if (h.tagName === 'IMG' && (h as HTMLImageElement).naturalWidth > 0) return true;
+              if (h.tagName === 'VIDEO' || h.tagName === 'CANVAS') return true;
+              const bg = parseCssRgba(hs.backgroundColor);
+              if ((bg && bg[3] >= 0.85) || hs.backgroundImage.includes('url(')) return true;
+            }
+            return false;
+          };
+          const cx = Math.max(1, Math.min(vw - 1, (visL + visR) / 2));
+          const cy = Math.max(1, Math.min(vh - 1, (visT + visB) / 2));
+          const dx = Math.min(16, visW * 0.25);
+          if (
+            isPointCoveredByOpaque(cx, cy) &&
+            isPointCoveredByOpaque(Math.max(1, Math.min(vw - 1, visL + dx)), cy) &&
+            isPointCoveredByOpaque(Math.max(1, Math.min(vw - 1, visR - dx)), cy)
+          ) {
+            continue;
+          }
+        }
         distortedImages.push({
           selector: buildSelector(imgEl),
           label: buildLabel(imgEl),
@@ -4703,7 +5381,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
         if (cand.kind !== 'control' && cand.kind !== 'heading') continue;
         const r = cand.rect;
         for (const bar of stickyFixedBars) {
-          if (bar.el === cand.el || bar.el.contains(cand.el) || cand.el.contains(bar.el)) continue;
+          if (isComposedDescendantOrSame(bar.el, cand.el) || isComposedDescendantOrSame(cand.el, bar.el)) continue;
           const ox = Math.min(r.right, bar.rect.right) - Math.max(r.left, bar.rect.left);
           const oy = Math.min(r.bottom, bar.rect.bottom) - Math.max(r.top, bar.rect.top);
           if (ox < 4 || oy < 4) continue;
@@ -4718,9 +5396,8 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           if (hits.length > 0) {
             const topHit = hits[0];
             if (
-              (topHit === bar.el || bar.el.contains(topHit)) &&
-              !cand.el.contains(topHit) &&
-              topHit !== cand.el
+              isComposedDescendantOrSame(bar.el, topHit) &&
+              !isComposedDescendantOrSame(cand.el, topHit)
             ) {
               occludedControls.push({
                 occluderSelector: buildSelector(bar.el),

@@ -1365,6 +1365,45 @@ export function analyzeSpacingAndGeometry(
       ) {
         continue;
       }
+      // W3-6: Edge-docked carousel navigation arrows (`prev`/`next`/arrow icon controls or symmetric
+      // left+right compact edge buttons positioned below the top bar) are intentionally flush to viewport edges.
+      // Strictly excludes `field` (preserving topbar search box TP-6) and wide/non-carousel buttons.
+      if (
+        atom.kind === 'control' &&
+        (atom.subKind === 'button' || atom.subKind === 'pill') &&
+        atom.rect.top >= 100 &&
+        atom.rect.width <= 72 &&
+        atom.rect.height <= 96
+      ) {
+        const edgeMeta = `${atom.label} ${atom.text ?? ''} ${atom.selector}`.trim();
+        const trimmedText = (atom.text ?? '').trim();
+        const isArrowControl =
+          /\b(prev|previous|next|arrow|chevron|carousel|slide|slick|swiper|keyboard_arrow|navigate_before|navigate_next)\b/i.test(
+            edgeMeta,
+          ) || /^[‹›«»←→◀▶<>]$/.test(trimmedText);
+        const isOnLeft = atom.rect.left >= 0 && atom.rect.left <= 1.5;
+        const isOnRight =
+          viewport.width - atom.rect.right >= 0 && viewport.width - atom.rect.right <= 1.5;
+        const hasSymmetricEdgePartner =
+          (isOnLeft || isOnRight) &&
+          (atom.controlTag === 'icon-button' || (atom.rect.width <= 64 && atom.rect.height <= 80)) &&
+          atoms.some(
+            (peer) =>
+              peer.id !== atom.id &&
+              peer.kind === 'control' &&
+              (peer.subKind === 'button' || peer.subKind === 'pill') &&
+              peer.rect.width <= 72 &&
+              peer.rect.height <= 96 &&
+              Math.abs(peer.rect.top - atom.rect.top) <= 8 &&
+              Math.abs(peer.rect.height - atom.rect.height) <= 8 &&
+              (isOnLeft
+                ? viewport.width - peer.rect.right >= 0 && viewport.width - peer.rect.right <= 1.5
+                : peer.rect.left >= 0 && peer.rect.left <= 1.5),
+          );
+        if (isArrowControl || hasSymmetricEdgePartner) {
+          continue;
+        }
+      }
       if (atom.kind !== 'card' && atom.kind !== 'table' && atom.kind !== 'control') continue;
       // Skip full-bleed headers/banners (>= 95% width) and narrow full-height sidebars/drawers (>= 65% height & <= 35% width)
       if (atom.rect.width >= viewport.width * 0.95) continue;
@@ -1537,10 +1576,13 @@ export function analyzeSpacingAndGeometry(
         if (areAncestorRelated(cur, peer, ancestorSets)) continue;
         if (cur.isFloatingTool || peer.isFloatingTool) continue;
         if (cur.subKind === 'segmented' || peer.subKind === 'segmented') continue;
-        // W2-F1a: Exempt compact icon submit/clear buttons cleanly embedded inside an input's reserved padding zone
+        // W2-F1a / W3-7: Exempt compact icon submit/clear buttons cleanly embedded inside an input's
+        // reserved padding zone, and trailing close/dismiss buttons embedded inside a dismissible pill/banner.
         if (
           (cur.embeddedInFieldId !== undefined && cur.embeddedInFieldId === peer.id) ||
-          (peer.embeddedInFieldId !== undefined && peer.embeddedInFieldId === cur.id)
+          (peer.embeddedInFieldId !== undefined && peer.embeddedInFieldId === cur.id) ||
+          (cur.embeddedInControlId !== undefined && cur.embeddedInControlId === peer.id) ||
+          (peer.embeddedInControlId !== undefined && peer.embeddedInControlId === cur.id)
         ) {
           continue;
         }
@@ -1672,7 +1714,37 @@ export function analyzeSpacingAndGeometry(
                 curVis.rect.left <= peerVis.rect.left
                   ? [cur, peer, curVis, peerVis]
                   : [peer, cur, peerVis, curVis];
-              const gapX = round2(rightVis.rect.left - leftVis.rect.right);
+              // W3-3: Reuse heading `textLineRects` for `element-crowded` so `flex: 1` heading
+              // trailing whitespace does not false-flag a 0px gap against an adjacent control.
+              const resolveTightTextEdge = (
+                atom: VisualAtom,
+                fallbackRect: BoxRect,
+                peerRect: BoxRect,
+                side: 'left' | 'right',
+              ): number => {
+                if (atom.kind !== 'heading' || !atom.textLineRects || atom.textLineRects.length === 0) {
+                  return fallbackRect[side];
+                }
+                const overlapping = atom.textLineRects.filter(
+                  (ln) => Math.min(ln.bottom, peerRect.bottom) - Math.max(ln.top, peerRect.top) > 0,
+                );
+                const pool = overlapping.length > 0 ? overlapping : atom.textLineRects;
+                if (side === 'right') {
+                  let maxR = Number.NEGATIVE_INFINITY;
+                  for (let li = 0; li < pool.length; li++) {
+                    if (pool[li].right > maxR) maxR = pool[li].right;
+                  }
+                  return Number.isFinite(maxR) ? Math.min(fallbackRect.right, maxR) : fallbackRect.right;
+                }
+                let minL = Number.POSITIVE_INFINITY;
+                for (let li = 0; li < pool.length; li++) {
+                  if (pool[li].left < minL) minL = pool[li].left;
+                }
+                return Number.isFinite(minL) ? Math.max(fallbackRect.left, minL) : fallbackRect.left;
+              };
+              const effLeftRight = resolveTightTextEdge(leftAtom, leftVis.rect, rightVis.rect, 'right');
+              const effRightLeft = resolveTightTextEdge(rightAtom, rightVis.rect, leftVis.rect, 'left');
+              const gapX = round2(effRightLeft - effLeftRight);
               const minGapX = ox <= 0 ? -1.5 : 0;
               if (gapX >= minGapX && gapX < 2) {
                 const bandTop = Math.min(leftVis.rect.top, rightVis.rect.top);
@@ -1696,9 +1768,9 @@ export function analyzeSpacingAndGeometry(
                     measuredPx: gapX,
                     expectedPx: 4,
                     highlightRect: makeBoxRect(
-                      leftVis.rect.right,
+                      effLeftRight,
                       bandTop,
-                      Math.max(leftVis.rect.right + 2, rightVis.rect.left),
+                      Math.max(effLeftRight + 2, effRightLeft),
                       bandBottom,
                     ),
                     ...(evidenceSource ? { evidenceSource } : {}),
@@ -2047,6 +2119,42 @@ export function analyzeSpacingAndGeometry(
                   horizontalOverlap(h, other) >= Math.min(h.rect.width, other.rect.width) * 0.25,
               ))));
 
+      // W3-3: Exempt tight primary + subtitle heading lockups (e.g. h1+h2, h2+h3, or stacked h3+h3
+      // title/subtitle pairs with no intervening container barrier) from proximity inversion.
+      const parseHeadingLevel = (tag: string): number | null => {
+        const m = /^h([1-6])$/i.exec(tag);
+        return m ? Number.parseInt(m[1], 10) : null;
+      };
+      const nearestCardAnc = (a: VisualAtom): string | undefined => {
+        let best: string | undefined;
+        let bestArea = Number.POSITIVE_INFINITY;
+        for (const aid of a.ancestorAtomIds) {
+          const anc = atomById.get(aid);
+          if (anc && anc.kind === 'card') {
+            const area = anc.rect.width * anc.rect.height;
+            if (area < bestArea) {
+              bestArea = area;
+              best = aid;
+            }
+          }
+        }
+        return best;
+      };
+      const curHeadingLevel = parseHeadingLevel(h.tag);
+      const aboveHeadingLevel =
+        nearestAbove && nearestAbove.atom.kind === 'heading'
+          ? parseHeadingLevel(nearestAbove.atom.tag)
+          : null;
+      const isTightSubtitlePair =
+        nearestAbove !== null &&
+        nearestAbove.atom.kind === 'heading' &&
+        nearestAbove.gap <= 16 &&
+        nearestAbove.atom.regionId === h.regionId &&
+        nearestCardAnc(nearestAbove.atom) === nearestCardAnc(h) &&
+        aboveHeadingLevel !== null &&
+        curHeadingLevel !== null &&
+        aboveHeadingLevel <= curHeadingLevel;
+
       if (nearestBelow && nearestBelow.gap < 2 && (nearestBelow.atom.kind === 'card' || nearestBelow.atom.kind === 'table' || nearestBelow.atom.kind === 'control')) {
         pushFinding(
           'heading-proximity-violation',
@@ -2077,6 +2185,7 @@ export function analyzeSpacingAndGeometry(
         );
       } else if (
         !isTopmostPageHeading &&
+        !isTightSubtitlePair &&
         nearestAbove &&
         nearestBelow &&
         effectiveBelowGap !== undefined &&
