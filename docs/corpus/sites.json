@@ -1,50 +1,61 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "updatedAt": "2026-12-19",
   "stats": {
-    "totalSites": 249,
-    "activeSites": 236,
+    "totalSites": 339,
+    "activeSites": 326,
     "blockedWafSites": 13,
     "rateLimitedSites": 0,
-    "rtlSites": 5,
-    "rejectedCandidates": 66,
+    "rtlSites": 8,
+    "rejectedCandidates": 160,
     "byStatus": {
-      "active": 236,
+      "active": 326,
       "blocked-waf": 13
     },
     "byTier": {
       "tier0-golden": 10,
-      "tier1-structured": 39,
-      "tier2-wild": 165,
-      "tier3-stress": 35
+      "tier1-structured": 41,
+      "tier2-wild": 239,
+      "tier3-stress": 49
     },
     "byCategory": {
-      "design-system": 29,
-      "admin-dashboard": 14,
-      "devtools-opensource": 41,
+      "design-system": 30,
+      "admin-dashboard": 19,
+      "devtools-opensource": 47,
+      "status-monitoring": 6,
+      "data-leaderboards": 12,
       "saas-pricing": 15,
-      "auth-forms": 6,
-      "enterprise-tech": 19,
-      "retail-commerce": 10,
-      "finance-travel": 17,
-      "university": 23,
+      "auth-forms": 12,
+      "calculators-tools": 6,
+      "enterprise-tech": 20,
+      "retail-commerce": 17,
+      "real-estate-local": 6,
+      "finance-travel": 23,
+      "university": 33,
       "healthcare": 6,
       "education-learning": 6,
-      "gov-public-research": 33,
-      "news-media": 16,
-      "knowledge-community": 14
+      "gov-public-research": 41,
+      "news-media": 22,
+      "knowledge-community": 18
     },
     "byLang": {
-      "en": 183,
-      "zh": 46,
-      "de": 4,
-      "ko": 4,
+      "en": 238,
+      "zh": 48,
+      "ko": 10,
+      "ja": 9,
+      "de": 8,
+      "zh-Hant": 6,
+      "ar": 4,
       "mixed": 4,
-      "ar": 3,
-      "ja": 2,
-      "fa": 1,
-      "fr": 1,
-      "he": 1
+      "fa": 2,
+      "fr": 2,
+      "he": 2,
+      "es": 1,
+      "hi": 1,
+      "it": 1,
+      "pt": 1,
+      "th": 1,
+      "vi": 1
     },
     "byDiscoveredBy": {
       "baseline-2026-12-19": 20,
@@ -54,7 +65,10 @@
       "hunter-c-apps": 32,
       "hunter-d-global": 53,
       "hunter-e-niches": 30,
-      "hunter-f-subpages": 30
+      "hunter-f-subpages": 30,
+      "hunter-g-commerce": 30,
+      "hunter-h-multilingual": 30,
+      "hunter-i-dense-apps": 30
     }
   },
   "sites": [
@@ -465,6 +479,20 @@
       "notes": "Web Awesome Dialog 文档 [R1: D 13a/4f, M 8a/3f]"
     },
     {
+      "id": "storybook-showcase",
+      "url": "https://storybook.js.org/showcase",
+      "domain": "storybook.js.org",
+      "category": "design-system",
+      "subcategory": "component-showcase",
+      "lang": "en",
+      "tier": "tier1-structured",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Storybook Component Showcase [R3: D 27a/5f, M 10a/0f]"
+    },
+    {
       "id": "shadcn-dashboard",
       "url": "https://ui.shadcn.com/examples/dashboard",
       "domain": "ui.shadcn.com",
@@ -659,6 +687,76 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "Vue Vben Admin 公开预览 [R1: D 9a/1f, M 9a/8f]"
+    },
+    {
+      "id": "ag-grid-demo",
+      "url": "https://www.ag-grid.com/example/",
+      "domain": "www.ag-grid.com",
+      "category": "admin-dashboard",
+      "subcategory": "enterprise-datagrid",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "AG Grid 100k+ Rows Live Finance Grid Demo [R3: D 33a/8f, M 17a/7f]"
+    },
+    {
+      "id": "handsontable-demo",
+      "url": "https://handsontable.com/demo",
+      "domain": "handsontable.com",
+      "category": "admin-dashboard",
+      "subcategory": "spreadsheet-grid",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Handsontable Data Grid Demo [R3: D 9a/8f, M 9a/6f]"
+    },
+    {
+      "id": "echarts-examples",
+      "url": "https://echarts.apache.org/examples/en/index.html",
+      "domain": "echarts.apache.org",
+      "category": "admin-dashboard",
+      "subcategory": "chart-gallery",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Apache ECharts Examples Gallery [R3: D 9a/1f, M 2a/1f]"
+    },
+    {
+      "id": "tabulator-examples",
+      "url": "https://tabulator.info/examples/6.3",
+      "domain": "tabulator.info",
+      "category": "admin-dashboard",
+      "subcategory": "js-table-library",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Tabulator JS Table Examples [R3: D 20a/2f, M 5a/0f]"
+    },
+    {
+      "id": "chartjs-samples",
+      "url": "https://www.chartjs.org/docs/latest/samples/information.html",
+      "domain": "www.chartjs.org",
+      "category": "admin-dashboard",
+      "subcategory": "chart-library",
+      "lang": "en",
+      "tier": "tier1-structured",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Chart.js Live Samples [R3: D 11a/6f, M 6a/2f]"
     },
     {
       "id": "github-docs",
@@ -1235,6 +1333,342 @@
       "notes": "Regex101 正则交互工具 [R1: D 1a/0f, M 1a/1f]"
     },
     {
+      "id": "jwt-io",
+      "url": "https://jwt.io/",
+      "domain": "jwt.io",
+      "category": "devtools-opensource",
+      "subcategory": "dev-debugger",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "JWT.io Debugger [R3: D 31a/18f, M 13a/9f]"
+    },
+    {
+      "id": "cyberchef",
+      "url": "https://gchq.github.io/CyberChef/",
+      "domain": "gchq.github.io",
+      "category": "devtools-opensource",
+      "subcategory": "crypto-workbench",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "GCHQ CyberChef Workbench [R3: D 30a/14f, M 23a/16f]"
+    },
+    {
+      "id": "svgomg",
+      "url": "https://jakearchibald.github.io/svgomg/",
+      "domain": "jakearchibald.github.io",
+      "category": "devtools-opensource",
+      "subcategory": "asset-optimizer",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "SVGOMG SVG Optimizer [R3: D 3a/2f, M 3a/2f]"
+    },
+    {
+      "id": "carbon-now",
+      "url": "https://carbon.now.sh/",
+      "domain": "carbon.now.sh",
+      "category": "devtools-opensource",
+      "subcategory": "code-studio",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Carbon Code Image Studio [R3: D 16a/3f, M 14a/0f]"
+    },
+    {
+      "id": "mermaid-live",
+      "url": "https://mermaid.live/",
+      "domain": "mermaid.live",
+      "category": "devtools-opensource",
+      "subcategory": "diagram-editor",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Mermaid Live Editor [R3: D 10a/3f, M 10a/1f]"
+    },
+    {
+      "id": "tailwind-play",
+      "url": "https://play.tailwindcss.com/",
+      "domain": "play.tailwindcss.com",
+      "category": "devtools-opensource",
+      "subcategory": "css-playground",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Tailwind Play Live Editor [R3: D 10a/7f, M 6a/3f]"
+    },
+    {
+      "id": "github-status",
+      "url": "https://www.githubstatus.com/",
+      "domain": "www.githubstatus.com",
+      "category": "status-monitoring",
+      "subcategory": "cloud-status",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "GitHub Status [R3: D 13a/0f, M 6a/0f]"
+    },
+    {
+      "id": "cloudflare-status",
+      "url": "https://www.cloudflarestatus.com/",
+      "domain": "www.cloudflarestatus.com",
+      "category": "status-monitoring",
+      "subcategory": "cloud-status",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Cloudflare Status [R3: D 13a/1f, M 9a/1f]"
+    },
+    {
+      "id": "vercel-status",
+      "url": "https://www.vercel-status.com/",
+      "domain": "www.vercel-status.com",
+      "category": "status-monitoring",
+      "subcategory": "cloud-status",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Vercel Status [R3: D 3a/0f, M 3a/0f]"
+    },
+    {
+      "id": "openai-status",
+      "url": "https://status.openai.com/",
+      "domain": "status.openai.com",
+      "category": "status-monitoring",
+      "subcategory": "cloud-status",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "OpenAI Status [R3: D 15a/4f, M 10a/2f]"
+    },
+    {
+      "id": "gcp-status",
+      "url": "https://status.cloud.google.com/",
+      "domain": "status.cloud.google.com",
+      "category": "status-monitoring",
+      "subcategory": "cloud-status",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Google Cloud Service Health [R3: D 6a/1f, M 5a/1f]"
+    },
+    {
+      "id": "anthropic-status",
+      "url": "https://status.anthropic.com/",
+      "domain": "status.anthropic.com",
+      "category": "status-monitoring",
+      "subcategory": "cloud-status",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Anthropic Claude Status [R3: D 10a/1f, M 9a/0f]"
+    },
+    {
+      "id": "companiesmarketcap",
+      "url": "https://companiesmarketcap.com/",
+      "domain": "companiesmarketcap.com",
+      "category": "data-leaderboards",
+      "subcategory": "market-cap-table",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "CompaniesMarketCap Global Table [R3: D 22a/6f, M 12a/2f]"
+    },
+    {
+      "id": "ecb-fx-rates",
+      "url": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html",
+      "domain": "www.ecb.europa.eu",
+      "category": "data-leaderboards",
+      "subcategory": "fx-table",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "ECB Euro Reference Exchange Rates [R3: D 17a/4f, M 10a/3f]"
+    },
+    {
+      "id": "owid-life-expectancy",
+      "url": "https://ourworldindata.org/grapher/life-expectancy",
+      "domain": "ourworldindata.org",
+      "category": "data-leaderboards",
+      "subcategory": "macro-data-explorer",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Our World in Data Grapher [R3: D 31a/16f, M 17a/0f]"
+    },
+    {
+      "id": "eastmoney-hs-a",
+      "url": "https://quote.eastmoney.com/center/gridlist.html#hs_a_board",
+      "domain": "quote.eastmoney.com",
+      "category": "data-leaderboards",
+      "subcategory": "cn-stock-quotes",
+      "lang": "zh",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "东方财富 A股行情中心 [R3: D 35a/4f, M 15a/6f]"
+    },
+    {
+      "id": "x-rates-usd",
+      "url": "https://www.x-rates.com/table/?from=USD&amount=1",
+      "domain": "www.x-rates.com",
+      "category": "data-leaderboards",
+      "subcategory": "fx-table",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "X-Rates Currency Exchange Table [R3: D 23a/4f, M 12a/8f]"
+    },
+    {
+      "id": "fed-h15-rates",
+      "url": "https://www.federalreserve.gov/releases/h15/",
+      "domain": "www.federalreserve.gov",
+      "category": "data-leaderboards",
+      "subcategory": "macro-rates",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Federal Reserve H.15 Selected Interest Rates [R3: D 22a/10f, M 8a/5f]"
+    },
+    {
+      "id": "techempower-benchmarks",
+      "url": "https://www.techempower.com/benchmarks/",
+      "domain": "www.techempower.com",
+      "category": "data-leaderboards",
+      "subcategory": "benchmark-table",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "TechEmpower Framework Benchmarks [R3: D 27a/18f, M 18a/12f]"
+    },
+    {
+      "id": "httparchive-state",
+      "url": "https://httparchive.org/reports/state-of-the-web",
+      "domain": "httparchive.org",
+      "category": "data-leaderboards",
+      "subcategory": "web-metrics-report",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "HTTP Archive State of the Web [R3: D 17a/0f, M 7a/0f]"
+    },
+    {
+      "id": "artificialanalysis-models",
+      "url": "https://artificialanalysis.ai/models",
+      "domain": "artificialanalysis.ai",
+      "category": "data-leaderboards",
+      "subcategory": "ai-leaderboard",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Artificial Analysis LLM Leaderboard [R3: D 24a/2f, M 7a/2f]"
+    },
+    {
+      "id": "mlb-standings",
+      "url": "https://www.mlb.com/standings",
+      "domain": "www.mlb.com",
+      "category": "data-leaderboards",
+      "subcategory": "sports-standings",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "MLB Official Standings [R3: D 19a/12f, M 15a/3f]"
+    },
+    {
+      "id": "vlr-rankings",
+      "url": "https://www.vlr.gg/rankings",
+      "domain": "www.vlr.gg",
+      "category": "data-leaderboards",
+      "subcategory": "esports-rankings",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "VLR.gg Valorant Team Rankings [R3: D 26a/2f, M 13a/2f]"
+    },
+    {
+      "id": "passmark-cpu",
+      "url": "https://www.cpubenchmark.net/high_end_cpus.html",
+      "domain": "www.cpubenchmark.net",
+      "category": "data-leaderboards",
+      "subcategory": "hardware-benchmark",
+      "lang": "en",
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-i-dense-apps",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "PassMark High End CPU Benchmarks [R3: D 11a/1f, M 5a/3f]"
+    },
+    {
       "id": "github-pricing",
       "url": "https://github.com/pricing",
       "domain": "github.com",
@@ -1529,6 +1963,174 @@
       "notes": "Log in - Wikipedia (form-inputs, checkbox, classic-layout) [R2: D 16a/3f, M 4a/3f]"
     },
     {
+      "id": "mongodb-contact",
+      "url": "https://www.mongodb.com/contact",
+      "domain": "www.mongodb.com",
+      "category": "auth-forms",
+      "subcategory": "enterprise-contact-form",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Contact Us | MongoDB [R3: D 10a/4f, M 9a/11f]"
+    },
+    {
+      "id": "cal-com-sales",
+      "url": "https://cal.com/sales",
+      "domain": "cal.com",
+      "category": "auth-forms",
+      "subcategory": "meeting-scheduler",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Talk to Sales | Cal.com [R3: D 21a/0f, M 9a/0f]"
+    },
+    {
+      "id": "tally-templates",
+      "url": "https://tally.so/templates",
+      "domain": "tally.so",
+      "category": "auth-forms",
+      "subcategory": "form-template-gallery",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "100+ Free Online Form Templates | Fully Customizable | Tally [R3: D 14a/1f, M 12a/1f]"
+    },
+    {
+      "id": "jotform-order-templates",
+      "url": "https://www.jotform.com/form-templates/category/order-form",
+      "domain": "www.jotform.com",
+      "category": "auth-forms",
+      "subcategory": "order-form-templates",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "5100+ Order Forms | Jotform [R3: D 42a/14f, M 12a/3f]"
+    },
+    {
+      "id": "azure-pricing-calc",
+      "url": "https://azure.microsoft.com/en-us/pricing/calculator/",
+      "domain": "azure.microsoft.com",
+      "category": "auth-forms",
+      "subcategory": "cloud-quote-configurator",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Pricing Calculator | Microsoft Azure [R3: D 38a/8f, M 15a/6f]"
+    },
+    {
+      "id": "gcp-pricing-calc",
+      "url": "https://cloud.google.com/products/calculator",
+      "domain": "cloud.google.com",
+      "category": "auth-forms",
+      "subcategory": "cloud-quote-configurator",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Google Cloud Pricing Calculator [R3: D 20a/10f, M 8a/4f]"
+    },
+    {
+      "id": "calculator-net-mortgage",
+      "url": "https://www.calculator.net/mortgage-calculator.html",
+      "domain": "www.calculator.net",
+      "category": "calculators-tools",
+      "subcategory": "mortgage-calculator",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Mortgage Calculator [R3: D 32a/6f, M 25a/3f]"
+    },
+    {
+      "id": "omnicalculator-mortgage",
+      "url": "https://www.omnicalculator.com/finance/mortgage",
+      "domain": "www.omnicalculator.com",
+      "category": "calculators-tools",
+      "subcategory": "interactive-calculator",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Mortgage Calculator [R3: D 41a/2f, M 21a/4f]"
+    },
+    {
+      "id": "timeanddate-duration",
+      "url": "https://www.timeanddate.com/date/duration.html",
+      "domain": "www.timeanddate.com",
+      "category": "calculators-tools",
+      "subcategory": "date-duration-calc",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Date Duration Calculator: Days Between Dates [R3: D 37a/6f, M 24a/15f]"
+    },
+    {
+      "id": "gov-uk-income-tax",
+      "url": "https://www.tax.service.gov.uk/estimate-paye-take-home-pay/your-pay",
+      "domain": "www.tax.service.gov.uk",
+      "category": "calculators-tools",
+      "subcategory": "uk-gov-tax-calc",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "How much are you paid? - PAYE Tax Calculator - GOV.UK [R3: D 9a/0f, M 8a/1f]"
+    },
+    {
+      "id": "unitconverters-main",
+      "url": "https://www.unitconverters.net/",
+      "domain": "www.unitconverters.net",
+      "category": "calculators-tools",
+      "subcategory": "unit-converter",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Unit Converter [R3: D 16a/1f, M 20a/7f]"
+    },
+    {
+      "id": "smartasset-income-tax",
+      "url": "https://smartasset.com/taxes/income-taxes",
+      "domain": "smartasset.com",
+      "category": "calculators-tools",
+      "subcategory": "us-tax-calculator",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Federal Income Tax Calculator (2026-2027) [R3: D 31a/13f, M 10a/6f]"
+    },
+    {
       "id": "aliyun",
       "url": "https://www.aliyun.com/",
       "domain": "www.aliyun.com",
@@ -1795,6 +2397,20 @@
       "notes": "小米官网; CN e-commerce company [R1: D 0a/0f, M 0a/0f]"
     },
     {
+      "id": "hitachi-jp",
+      "url": "https://www.hitachi.co.jp/",
+      "domain": "www.hitachi.co.jp",
+      "category": "enterprise-tech",
+      "subcategory": "jp-enterprise",
+      "lang": "ja",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "日立 (Hitachi Japan) [R3: D 14a/1f, M 9a/1f]"
+    },
+    {
       "id": "books-toscrape-cat",
       "url": "https://books.toscrape.com/catalogue/category/books/science-fiction_16/index.html",
       "domain": "books.toscrape.com",
@@ -1933,6 +2549,189 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "Toyota US automotive homepage [R1: D 6a/1f, M 3a/1f]"
+    },
+    {
+      "id": "adafruit-cat",
+      "url": "https://www.adafruit.com/category/17",
+      "domain": "www.adafruit.com",
+      "category": "retail-commerce",
+      "subcategory": "electronics-store",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Arduino Products Category on Adafruit Industries [R3: D 27a/1f, M 7a/1f]"
+    },
+    {
+      "id": "keychron-keyboards",
+      "url": "https://www.keychron.com/collections/all-keyboards",
+      "domain": "www.keychron.com",
+      "category": "retail-commerce",
+      "subcategory": "shopify-brand-store",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "All Keyboards [R3: D 11a/3f, M 1a/1f]"
+    },
+    {
+      "id": "pimoroni-rpi",
+      "url": "https://shop.pimoroni.com/collections/raspberry-pi",
+      "domain": "shop.pimoroni.com",
+      "category": "retail-commerce",
+      "subcategory": "maker-electronics-store",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Raspberry Pi Computers, Kits & Accessories - Pimoroni [R3: D 50a/55f, M 18a/13f]"
+    },
+    {
+      "id": "saleor-demo",
+      "url": "https://storefront.saleor.io/",
+      "domain": "storefront.saleor.io",
+      "category": "retail-commerce",
+      "subcategory": "opensource-saleor-demo",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Saleor Store | Saleor Store [R3: D 10a/0f, M 7a/0f]"
+    },
+    {
+      "id": "allbirds-mens",
+      "url": "https://www.allbirds.com/collections/mens",
+      "domain": "www.allbirds.com",
+      "category": "retail-commerce",
+      "subcategory": "shopify-apparel-store",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Allbirds: Sustainable Men’s Shoes, Wear-All-Day Comfort [R3: D 32a/3f, M 25a/13f]"
+    },
+    {
+      "id": "google-store-phones",
+      "url": "https://store.google.com/category/phones",
+      "domain": "store.google.com",
+      "category": "retail-commerce",
+      "subcategory": "brand-hardware-store",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Google Pixel 11 シリーズ - Pixel で、もっと。 [R3: D 14a/0f, M 9a/0f]"
+    },
+    {
+      "id": "digikala-fa",
+      "url": "https://www.digikala.com/",
+      "domain": "www.digikala.com",
+      "category": "retail-commerce",
+      "subcategory": "ir-commerce-rtl",
+      "lang": "fa",
+      "rtl": true,
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Digikala (FA) (RTL) [R3: D 10a/2f, M 2a/0f]"
+    },
+    {
+      "id": "willhaben-vienna",
+      "url": "https://www.willhaben.at/iad/immobilien/mietwohnungen/wien",
+      "domain": "www.willhaben.at",
+      "category": "real-estate-local",
+      "subcategory": "at-real-estate-classifieds",
+      "lang": "de",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Wohnung mieten in Wien - willhaben [R3: D 32a/14f, M 11a/6f]"
+    },
+    {
+      "id": "immowelt-berlin",
+      "url": "https://www.immowelt.de/suche/berlin/wohnungen/mieten",
+      "domain": "www.immowelt.de",
+      "category": "real-estate-local",
+      "subcategory": "de-rental-portal",
+      "lang": "de",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Wohnung mieten in Berlin | immowelt - 8.191 Angebote [R3: D 29a/4f, M 19a/3f]"
+    },
+    {
+      "id": "onthemarket-london",
+      "url": "https://www.onthemarket.com/for-sale/property/london/",
+      "domain": "www.onthemarket.com",
+      "category": "real-estate-local",
+      "subcategory": "uk-real-estate",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Houses for sale in London | OnTheMarket [R3: D 20a/11f, M 16a/10f]"
+    },
+    {
+      "id": "chintai-tokyo",
+      "url": "https://www.chintai.net/tokyo/",
+      "domain": "www.chintai.net",
+      "category": "real-estate-local",
+      "subcategory": "jp-rental-portal",
+      "lang": "ja",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "【CHINTAI】東京都の賃貸マンション・賃貸アパートのお部屋探し・賃貸住宅情報 [R3: D 20a/6f, M 13a/4f]"
+    },
+    {
+      "id": "tw591-rent",
+      "url": "https://rent.591.com.tw/",
+      "domain": "rent.591.com.tw",
+      "category": "real-estate-local",
+      "subcategory": "tw-rental-portal",
+      "lang": "zh",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "台北市租屋 | 房屋出租 - 591租屋網 [R3: D 36a/17f, M 9a/5f]"
+    },
+    {
+      "id": "kijiji-toronto-apt",
+      "url": "https://www.kijiji.ca/b-apartments-condos/city-of-toronto/c37l1700273",
+      "domain": "www.kijiji.ca",
+      "category": "real-estate-local",
+      "subcategory": "ca-classifieds-rental",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "7177 Apartments, Condos & Houses For Rent in City of Toronto | Free Local Classifieds - Kijiji [R3: D 13a/1f, M 13a/0f]"
     },
     {
       "id": "adyen",
@@ -2171,6 +2970,90 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "首页-上海地铁 [R2: D 15a/52f, M 4a/4f]"
+    },
+    {
+      "id": "nationalrail-uk",
+      "url": "https://www.nationalrail.co.uk/",
+      "domain": "www.nationalrail.co.uk",
+      "category": "finance-travel",
+      "subcategory": "uk-rail-planner",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "The official source for trains in Great Britain | National Rail [R3: D 15a/1f, M 13a/6f]"
+    },
+    {
+      "id": "mbta-schedules",
+      "url": "https://www.mbta.com/schedules",
+      "domain": "www.mbta.com",
+      "category": "finance-travel",
+      "subcategory": "boston-transit-schedules",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Schedules & Maps | MBTA [R3: D 22a/5f, M 5a/0f]"
+    },
+    {
+      "id": "sydney-opera-whatson",
+      "url": "https://www.sydneyoperahouse.com/whats-on",
+      "domain": "www.sydneyoperahouse.com",
+      "category": "finance-travel",
+      "subcategory": "performing-arts-tickets",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "What’s On – find shows and book tickets | Sydney Opera House [R3: D 13a/0f, M 11a/0f]"
+    },
+    {
+      "id": "flixbus-search",
+      "url": "https://www.flixbus.com/",
+      "domain": "www.flixbus.com",
+      "category": "finance-travel",
+      "subcategory": "intercity-bus-booking",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "FlixBus: Convenient and affordable bus travel in the US [R3: D 28a/10f, M 24a/21f]"
+    },
+    {
+      "id": "vr-fi-rail",
+      "url": "https://www.vr.fi/en",
+      "domain": "www.vr.fi",
+      "category": "finance-travel",
+      "subcategory": "fi-rail-booking",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Welcome on a journey together with us – make a low-emission choice - VR [R3: D 19a/12f, M 13a/5f]"
+    },
+    {
+      "id": "ferryhopper-search",
+      "url": "https://www.ferryhopper.com/en/",
+      "domain": "www.ferryhopper.com",
+      "category": "finance-travel",
+      "subcategory": "ferry-booking-search",
+      "lang": "en",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-g-commerce",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Ferryhopper: Your Ferry Travel Companion | Book Ferry Tickets [R3: D 18a/4f, M 12a/4f]"
     },
     {
       "id": "berkeley",
@@ -2493,6 +3376,147 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "上海交通大学中文主页门户网站; 0 atoms in R1 (hero/banner or dynamic DOM stress) [R1: D 0a/0f, M 0a/0f]"
+    },
+    {
+      "id": "ntu-tw",
+      "url": "https://www.ntu.edu.tw/",
+      "domain": "www.ntu.edu.tw",
+      "category": "university",
+      "subcategory": "tw-university",
+      "lang": "zh-Hant",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "國立臺灣大學 (NTU) [R3: D 12a/2f, M 3a/2f]"
+    },
+    {
+      "id": "hku-tc",
+      "url": "https://www.hku.hk/c_index.html",
+      "domain": "www.hku.hk",
+      "category": "university",
+      "subcategory": "hk-university",
+      "lang": "zh-Hant",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "香港大學 (HKU) [R3: D 6a/0f, M 7a/0f]"
+    },
+    {
+      "id": "cuhk-tc",
+      "url": "https://www.cuhk.edu.hk/chinese/index.html",
+      "domain": "www.cuhk.edu.hk",
+      "category": "university",
+      "subcategory": "hk-university",
+      "lang": "zh-Hant",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "香港中文大學 (CUHK) [R3: D 20a/2f, M 1a/0f]"
+    },
+    {
+      "id": "waseda-ja",
+      "url": "https://www.waseda.jp/top/",
+      "domain": "www.waseda.jp",
+      "category": "university",
+      "subcategory": "jp-university",
+      "lang": "ja",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "早稲田大学 [R3: D 13a/10f, M 2a/5f]"
+    },
+    {
+      "id": "snu-main-kr",
+      "url": "https://www.snu.ac.kr/index.html",
+      "domain": "www.snu.ac.kr",
+      "category": "university",
+      "subcategory": "kr-university",
+      "lang": "ko",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "서울대학교 (SNU) [R3: D 6a/5f, M 4a/2f]"
+    },
+    {
+      "id": "kaist-kr",
+      "url": "https://www.kaist.ac.kr/kr/",
+      "domain": "www.kaist.ac.kr",
+      "category": "university",
+      "subcategory": "kr-university",
+      "lang": "ko",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "KAIST [R3: D 11a/1f, M 3a/1f]"
+    },
+    {
+      "id": "polimi-it",
+      "url": "https://www.polimi.it/",
+      "domain": "www.polimi.it",
+      "category": "university",
+      "subcategory": "it-university",
+      "lang": "it",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Politecnico di Milano (IT) [R3: D 21a/8f, M 8a/5f]"
+    },
+    {
+      "id": "tau-he",
+      "url": "https://www.tau.ac.il/",
+      "domain": "www.tau.ac.il",
+      "category": "university",
+      "subcategory": "il-university-rtl",
+      "lang": "he",
+      "rtl": true,
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Tel Aviv University (HE) (RTL) [R3: D 23a/11f, M 8a/1f]"
+    },
+    {
+      "id": "chula-th",
+      "url": "https://www.chula.ac.th/",
+      "domain": "www.chula.ac.th",
+      "category": "university",
+      "subcategory": "th-university",
+      "lang": "th",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Chulalongkorn University (TH) [R3: D 17a/2f, M 11a/1f]"
+    },
+    {
+      "id": "vnu-vi",
+      "url": "https://vnu.edu.vn/",
+      "domain": "vnu.edu.vn",
+      "category": "university",
+      "subcategory": "vi-university",
+      "lang": "vi",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "VNU Hanoi (VI) [R3: D 17a/9f, M 5a/1f]"
     },
     {
       "id": "clevelandclinic",
@@ -3122,7 +4146,120 @@
       "discoveredBy": "hunter-d-global",
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
+      "rtl": true,
       "notes": "Arabic UN portal; HTTP 403 Forbidden in headless Chromium"
+    },
+    {
+      "id": "gov-hk-tc",
+      "url": "https://www.gov.hk/tc/residents/",
+      "domain": "www.gov.hk",
+      "category": "gov-public-research",
+      "subcategory": "hk-gov-portal",
+      "lang": "zh-Hant",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "GovHK 香港政府一站通 [R3: D 7a/0f, M 8a/5f]"
+    },
+    {
+      "id": "digital-go-jp",
+      "url": "https://www.digital.go.jp/",
+      "domain": "www.digital.go.jp",
+      "category": "gov-public-research",
+      "subcategory": "jp-gov-portal",
+      "lang": "ja",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "デジタル庁 (Digital Agency Japan) [R3: D 9a/0f, M 3a/0f]"
+    },
+    {
+      "id": "jma-go-jp",
+      "url": "https://www.jma.go.jp/jma/index.html",
+      "domain": "www.jma.go.jp",
+      "category": "gov-public-research",
+      "subcategory": "jp-weather",
+      "lang": "ja",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "気象庁 (JMA) [R3: D 14a/1f, M 4a/0f]"
+    },
+    {
+      "id": "kma-go-kr",
+      "url": "https://www.weather.go.kr/w/index.do",
+      "domain": "www.weather.go.kr",
+      "category": "gov-public-research",
+      "subcategory": "kr-weather",
+      "lang": "ko",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "기상청 날씨누리 (KMA) [R3: D 31a/16f, M 28a/6f]"
+    },
+    {
+      "id": "mpg-de",
+      "url": "https://www.mpg.de/de",
+      "domain": "www.mpg.de",
+      "category": "gov-public-research",
+      "subcategory": "de-research",
+      "lang": "de",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Max-Planck-Gesellschaft (DE) [R3: D 13a/1f, M 5a/1f]"
+    },
+    {
+      "id": "fraunhofer-de",
+      "url": "https://www.fraunhofer.de/",
+      "domain": "www.fraunhofer.de",
+      "category": "gov-public-research",
+      "subcategory": "de-research",
+      "lang": "de",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Fraunhofer-Gesellschaft (DE) [R3: D 11a/7f, M 5a/0f]"
+    },
+    {
+      "id": "service-public-fr",
+      "url": "https://www.service-public.fr/",
+      "domain": "www.service-public.fr",
+      "category": "gov-public-research",
+      "subcategory": "fr-gov-portal",
+      "lang": "fr",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Service-Public.fr (FR) [R3: D 16a/3f, M 8a/3f]"
+    },
+    {
+      "id": "gov-br-pt",
+      "url": "https://www.gov.br/pt-br",
+      "domain": "www.gov.br",
+      "category": "gov-public-research",
+      "subcategory": "br-gov-portal",
+      "lang": "pt",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "GOV.BR Brasil (PT) [R3: D 9a/1f, M 8a/2f]"
     },
     {
       "id": "apnews",
@@ -3318,6 +4455,7 @@
       "discoveredBy": "hunter-d-global",
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
+      "rtl": true,
       "notes": "Al Jazeera Arabic news portal (RTL) [R1: D 3a/0f, M 3a/0f]"
     },
     {
@@ -3347,6 +4485,91 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "新浪门户; dense CN link farm [R1: D 5a/11f, M 5a/2f]"
+    },
+    {
+      "id": "ithome-tw",
+      "url": "https://www.ithome.com.tw/",
+      "domain": "www.ithome.com.tw",
+      "category": "news-media",
+      "subcategory": "tw-tech-media",
+      "lang": "zh-Hant",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "iThome 臺灣 [R3: D 20a/16f, M 2a/1f]"
+    },
+    {
+      "id": "cna-tw",
+      "url": "https://www.cna.com.tw/",
+      "domain": "www.cna.com.tw",
+      "category": "news-media",
+      "subcategory": "tw-news",
+      "lang": "zh-Hant",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "中央社 CNA [R3: D 31a/1f, M 9a/0f]"
+    },
+    {
+      "id": "yna-kr",
+      "url": "https://www.yna.co.kr/",
+      "domain": "www.yna.co.kr",
+      "category": "news-media",
+      "subcategory": "kr-news",
+      "lang": "ko",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "연합뉴스 (Yonhap News) [R3: D 26a/7f, M 11a/1f]"
+    },
+    {
+      "id": "rtve-es",
+      "url": "https://www.rtve.es/",
+      "domain": "www.rtve.es",
+      "category": "news-media",
+      "subcategory": "es-public-media",
+      "lang": "es",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "RTVE España (ES) [R3: D 35a/3f, M 21a/10f]"
+    },
+    {
+      "id": "skynewsarabia-ar",
+      "url": "https://www.skynewsarabia.com/",
+      "domain": "www.skynewsarabia.com",
+      "category": "news-media",
+      "subcategory": "ar-news-rtl",
+      "lang": "ar",
+      "rtl": true,
+      "tier": "tier3-stress",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Sky News Arabia (AR) (RTL) [R3: D 30a/3f, M 14a/1f]"
+    },
+    {
+      "id": "navbharattimes-hi",
+      "url": "https://navbharattimes.indiatimes.com/",
+      "domain": "navbharattimes.indiatimes.com",
+      "category": "news-media",
+      "subcategory": "hi-news",
+      "lang": "hi",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Navbharat Times (HI) [R3: D 27a/1f, M 19a/3f]"
     },
     {
       "id": "commons",
@@ -3486,6 +4709,7 @@
       "discoveredBy": "hunter-d-global",
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
+      "rtl": true,
       "notes": "Arabic Wikipedia main page (RTL) [R1: D 17a/5f, M 5a/0f]"
     },
     {
@@ -3514,6 +4738,7 @@
       "discoveredBy": "hunter-d-global",
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
+      "rtl": true,
       "notes": "Persian Wikipedia main page (RTL) [R1: D 11a/1f, M 0a/0f]"
     },
     {
@@ -3528,6 +4753,7 @@
       "discoveredBy": "hunter-d-global",
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
+      "rtl": true,
       "notes": "Hebrew Wikipedia main page (RTL) [R1: D 16a/2f, M 2a/0f]"
     },
     {
@@ -3543,6 +4769,62 @@
       "discoveredAt": "2026-12-19",
       "lastScannedAt": "2026-12-19",
       "notes": "RemoteOK — Remote Jobs in Programming, Design, Sales and more #OpenSalaries [R2: D 44a/10f, M 38a/15f]"
+    },
+    {
+      "id": "qiita-ja",
+      "url": "https://qiita.com/",
+      "domain": "qiita.com",
+      "category": "knowledge-community",
+      "subcategory": "jp-dev-community",
+      "lang": "ja",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Qiita [R3: D 33a/9f, M 26a/5f]"
+    },
+    {
+      "id": "zenn-ja",
+      "url": "https://zenn.dev/",
+      "domain": "zenn.dev",
+      "category": "knowledge-community",
+      "subcategory": "jp-dev-community",
+      "lang": "ja",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Zenn [R3: D 18a/3f, M 14a/2f]"
+    },
+    {
+      "id": "velog-kr",
+      "url": "https://velog.io/",
+      "domain": "velog.io",
+      "category": "knowledge-community",
+      "subcategory": "kr-dev-community",
+      "lang": "ko",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "Velog [R3: D 6a/0f, M 6a/3f]"
+    },
+    {
+      "id": "okky-kr",
+      "url": "https://okky.kr/",
+      "domain": "okky.kr",
+      "category": "knowledge-community",
+      "subcategory": "kr-dev-community",
+      "lang": "ko",
+      "tier": "tier2-wild",
+      "status": "active",
+      "discoveredBy": "hunter-h-multilingual",
+      "discoveredAt": "2026-12-19",
+      "lastScannedAt": "2026-12-19",
+      "notes": "OKKY [R3: D 43a/9f, M 20a/5f]"
     }
   ],
   "rejectedCandidates": [
@@ -3940,6 +5222,570 @@
       "url": "https://www.wikiwand.com/",
       "reason": "curl SSL error",
       "category": "knowledge-community",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://frame.work/marketplace",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://magento.softwaretestingboard.com/women/tops-women/jackets-women.html",
+      "reason": "http-526 (\"softwaretestingboard.com | 526: Invalid SSL certificate\")",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://themes.woocommerce.com/storefront/shop/",
+      "reason": "fetch-error:fetch failed",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://demo.vendure.io/",
+      "reason": "http-503",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://bandcamp.com/discover",
+      "reason": "waf-or-challenge:client challenge (\"Client Challenge\")",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://bookshop.org/categories/m/fiction",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.rightmove.co.uk/property-for-sale/London.html",
+      "reason": "http-403 (\"403 Forbidden\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.redfin.com/city/30818/TX/Austin",
+      "reason": "http-405 (\"Human Verification\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.apartments.com/austin-tx/",
+      "reason": "http-403 (\"Access Denied\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.wg-gesucht.de/wg-zimmer-in-Berlin.8.0.1.0.html",
+      "reason": "waf-or-challenge:captcha (\"WG-Zimmer mieten in Berlin - Neue WG-Angebote & Mitbewoh\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.trademe.co.nz/a/property/residential/rent",
+      "reason": "http-406",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.cars.com/shopping/results/",
+      "reason": "http-403 (\"Attention Required! | Cloudflare\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.bankrate.com/mortgages/mortgage-calculator/",
+      "reason": "http-405 (\"Human Verification\")",
+      "category": "calculators-tools",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.thecalculatorsite.com/finance/calculators/compoundinterestcalculator.php",
+      "reason": "waf-or-challenge:captcha (\"Compound Interest Calculator - Daily, Monthly, Yearly Compou\")",
+      "category": "calculators-tools",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.bart.gov/schedules",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.mta.info/",
+      "reason": "http-403 (\"Access Denied\")",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.kennedy-center.org/whats-on/calendar/",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.twilio.com/en-us/help/sales",
+      "reason": "fetch-error:fetch failed",
+      "category": "auth-forms",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://tally.so/templates/contact-form/w2a49L",
+      "reason": "http-404 (\"Tally - Create Beautiful Forms for Free | Unlimited Forms &a\")",
+      "category": "auth-forms",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.dhl.com/us-en/home/get-a-quote.html",
+      "reason": "http-403 (\"Embed Iframe\")",
+      "category": "auth-forms",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.pararius.com/apartments/amsterdam",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.propertypal.com/property-for-sale/belfast",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.hemnet.se/bostader?location_ids%5B%5D=17744",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.yellowpages.com/search?search_terms=coffee&geo_location_terms=San+Francisco%2C+CA",
+      "reason": "http-403 (\"Attention Required! | Cloudflare\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.zumper.com/apartments-for-rent/austin-tx",
+      "reason": "waf-or-challenge:client challenge (\"Client Challenge\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.olx.pl/nieruchomosci/mieszkania/wynajem/warszawa/",
+      "reason": "http-403 (\"ERROR: The request could not be satisfied\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.padmapper.com/apartments/austin-tx",
+      "reason": "waf-or-challenge:client challenge (\"Client Challenge\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.realestate.co.nz/residential/rental",
+      "reason": "http-202",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.carousell.sg/categories/electronics-7/",
+      "reason": "http-403 (\"Just a moment...\")",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://demo.spreecommerce.org/",
+      "reason": "runtime-waf-403 (\"403: Forbidden\", skipped without bypass)",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.lego.com/en-us/themes/technic",
+      "reason": "runtime-waf-cloudflare (\"Attention Required! | Cloudflare\", skipped without bypass)",
+      "category": "retail-commerce",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.homes.co.jp/chintai/tokyo/list/",
+      "reason": "runtime-waf-cloudfront (\"ERROR: The request could not be satisfied\", skipped without bypass)",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.daft.ie/property-for-rent/dublin",
+      "reason": "runtime-waf-cloudflare (\"Just a moment...\", skipped without bypass)",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.investor.gov/financial-tools-calculators/calculators/compound-interest-calculator",
+      "reason": "runtime-waf-akamai (\"Access Denied\", skipped without bypass)",
+      "category": "calculators-tools",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.nationaltheatre.org.uk/whats-on/",
+      "reason": "runtime-waf-cloudfront (\"ERROR: The request could not be satisfied\", skipped without bypass)",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.finn.no/realestate/homes/search.html",
+      "reason": "runtime-zero-atoms-both-viewports (GDPR consent wall / 0a D & 0a M)",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.blocket.se/annonser/hela_sverige/fordon/bilar",
+      "reason": "runtime-zero-atoms-both-viewports (GDPR consent wall / 0a D & 0a M)",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.ns.nl/en",
+      "reason": "runtime-zero-atoms-desktop (GDPR cookie wall blocking desktop extraction)",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.nerdwallet.com/mortgages/mortgage-calculator",
+      "reason": "runtime-zero-atoms-desktop (desktop 0a / overlay blocking)",
+      "category": "calculators-tools",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.spareroom.co.uk/flatshare/london",
+      "reason": "runtime-cookie-modal-only (4a GDPR cookie dialog only)",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.gumtree.com/cars-vans-motorbikes/cars/london",
+      "reason": "runtime-cookie-modal-only (4a GDPR cookie dialog only)",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://housinganywhere.com/s/Amsterdam--Netherlands",
+      "reason": "runtime-cookie-modal-only (4a GDPR cookie dialog only)",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.rent.com/texas/austin-apartments",
+      "reason": "preflight-http-202-empty-challenge (skipped without bypass)",
+      "category": "real-estate-local",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://surveyjs.io/form-library/examples/multi-page-form/reactjs",
+      "reason": "preflight-missing-example (\"SurveyJS: Couldn't find the requested example\")",
+      "category": "auth-forms",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://elpais.com/",
+      "reason": "ECONNRESET",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.heise.de/",
+      "reason": "UND_ERR_CONNECT_TIMEOUT",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.inria.fr/fr",
+      "reason": "waf-or-challenge-title (\"Making sure you're not a bot!\")",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.tagesschau.de/",
+      "reason": "UND_ERR_CONNECT_TIMEOUT",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www5.usp.br/",
+      "reason": "waf-or-captcha (HTTP 200, \"USP - Universidade de São Paulo - Universidade pública, autarquia li\")",
+      "category": "university",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.asahi.com/",
+      "reason": "ENOTFOUND",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.kakaocorp.com/page/",
+      "reason": "ECONNRESET",
+      "category": "enterprise-tech",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.korea.kr/",
+      "reason": "UND_ERR_CONNECT_TIMEOUT",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.yonsei.ac.kr/sc/",
+      "reason": "http-404",
+      "category": "university",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.dw.com/ar/",
+      "reason": "ECONNRESET",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.dw.com/fa-ir/",
+      "reason": "timeout",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.france24.com/ar/",
+      "reason": "http-403,waf-or-captcha (HTTP 403)",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://ndtv.in/",
+      "reason": "http-403,waf-or-captcha (HTTP 403, \"Access Denied\")",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://u.ae/ar-ae",
+      "reason": "http-404",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.cwa.gov.tw/V8/C/",
+      "reason": "UND_ERR_CONNECT_TIMEOUT",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.npm.gov.tw/",
+      "reason": "http-403,waf-or-captcha (HTTP 403, \"Access Denied\")",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://news.pts.org.tw/",
+      "reason": "UND_ERR_CONNECT_TIMEOUT",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.sinica.edu.tw/",
+      "reason": "ECONNRESET",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.thsrc.com.tw/",
+      "reason": "UND_ERR_CONNECT_TIMEOUT",
+      "category": "finance-travel",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.zdf.de/",
+      "reason": "ECONNRESET",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://asharq.com/",
+      "reason": "ECONNRESET",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.alarabiya.net/",
+      "reason": "http-403 (HTTP 403, \"خطوة إضافية واحدة\")",
+      "category": "news-media",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://hukoomi.gov.qa/ar",
+      "reason": "http-403,waf-or-captcha (HTTP 403, \"Just a moment...\")",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://ut.ac.ir/fa",
+      "reason": "http-403,waf-or-captcha (HTTP 403)",
+      "category": "university",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://mahidol.ac.th/th/",
+      "reason": "http-403,waf-or-captcha (HTTP 403, \"Access Denied\")",
+      "category": "university",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.woowahan.com/",
+      "reason": "waf-block-page (\"보안 위배 접근 제한 페이지 1\", 0 atoms)",
+      "category": "enterprise-tech",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.rae.es/",
+      "reason": "waf-or-challenge-title (\"Just a moment...\")",
+      "category": "gov-public-research",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.unam.mx/",
+      "reason": "waf-or-challenge-title (\"Attention Required! | Cloudflare\")",
+      "category": "university",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://hkust.edu.hk/zh-hant",
+      "reason": "desktop-redirected-to-en-with-0-atoms (replaced by hku-tc)",
+      "category": "university",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://status.stripe.com/",
+      "reason": "empty-csr-shell: Playwright extracted 0 atoms (domNodesVisited=4)",
+      "category": "status-monitoring",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://status.slack.com/",
+      "reason": "waf-or-challenge: precheck detected challenge/captcha marker in HTML",
+      "category": "status-monitoring",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://status.sentry.io/",
+      "reason": "fetch-error: precheck network fetch failed",
+      "category": "status-monitoring",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.coingecko.com/",
+      "reason": "waf-or-challenge: precheck detected Cloudflare Turnstile/challenge marker",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://coinmarketcap.com/",
+      "reason": "empty-csr-shell: Playwright extracted 0 atoms (domNodesVisited=11)",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://defillama.com/",
+      "reason": "waf-or-challenge: Playwright rendered Cloudflare \"Just a moment...\" (skipped without bypass)",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://fred.stlouisfed.org/series/GDP",
+      "reason": "fetch-error: precheck network fetch failed",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://data.worldbank.org/indicator/NY.GDP.MKTP.CD",
+      "reason": "waf-or-challenge: HTTP 403 (\"Just a moment...\")",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.espn.com/nba/standings",
+      "reason": "waf-or-challenge: HTTP 202 empty 1.9KB Akamai challenge shell",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://openbenchmarking.org/",
+      "reason": "waf-or-challenge: HTTP 403 (\"Just a moment...\")",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://lichess.org/player",
+      "reason": "waf-or-challenge: Playwright rendered Cloudflare \"Just a moment...\" (skipped without bypass)",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.formula1.com/en/results/2025/drivers",
+      "reason": "empty-csr-shell: Playwright extracted 0 atoms (domNodesVisited=1)",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.nba.com/standings",
+      "reason": "waf-or-challenge: Playwright rendered \"Access Denied\" (skipped without bypass)",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.chess.com/leaderboard/live",
+      "reason": "waf-or-challenge: Playwright rendered Cloudflare \"Just a moment...\" (skipped without bypass)",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://db-engines.com/en/ranking",
+      "reason": "fetch-error: precheck network fetch failed",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://www.bbc.com/sport/football/premier-league/table",
+      "reason": "fetch-error: precheck network fetch failed",
+      "category": "data-leaderboards",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://regexr.com/",
+      "reason": "service-offline: page title \"RegExr: Temporarily Offline\"",
+      "category": "devtools-opensource",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://tanstack.com/table/latest/docs/framework/react/examples/basic",
+      "reason": "http-404: route moved/not found",
+      "category": "admin-dashboard",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://observablehq.com/@d3/gallery",
+      "reason": "waf-or-challenge: HTTP 429 (\"Vercel Security Checkpoint\")",
+      "category": "admin-dashboard",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://recharts.org/en-US/examples",
+      "reason": "http-404: GitHub Pages SPA 404 shell",
+      "category": "admin-dashboard",
+      "discoveredAt": "2026-12-19"
+    },
+    {
+      "url": "https://mui.com/x/react-data-grid/",
+      "reason": "minimal-csr-shell: Playwright domNodesVisited=10, 3 atoms only",
+      "category": "admin-dashboard",
       "discoveredAt": "2026-12-19"
     }
   ]

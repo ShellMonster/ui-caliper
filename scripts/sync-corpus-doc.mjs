@@ -32,28 +32,44 @@ export const CATEGORY_META = {
     description: '主流组件库文档、企业设计系统、Web Components 与 Storybook 示例',
   },
   'admin-dashboard': {
-    label: '后台管理与 BI 看板 (Admin Panels & BI Dashboards)',
-    description: '开源后台模板、数据表格与分析仪表盘',
+    label: '后台管理与 BI 看板 (Admin Panels, Data Grids & BI Dashboards)',
+    description: '开源后台模板、企业级数据表格、图表库示例与分析仪表盘',
   },
   'devtools-opensource': {
     label: '开发工具与开源生态 (DevTools, Docs & Open-Source Portals)',
     description: '编程语言官网、开发文档、包注册表与在线交互开发工具',
+  },
+  'status-monitoring': {
+    label: '服务状态与可观测性看板 (Status Pages & Monitoring)',
+    description: '云服务与 AI 平台实时状态页、组件可用性矩阵与运维监控面板',
+  },
+  'data-leaderboards': {
+    label: '行情数据、基准评测与排行榜 (Market Data, Benchmarks & Leaderboards)',
+    description: '金融行情汇率表、宏观数据探索器、硬件/模型基准测试与体育电竞榜单',
   },
   'saas-pricing': {
     label: 'SaaS 官网与定价页 (SaaS Landings & Pricing Pages)',
     description: '高复杂度 B2B SaaS 落地页与多档位定价对比表',
   },
   'auth-forms': {
-    label: '登录认证、表单与结账页 (Auth, Contact & Checkout Forms)',
-    description: '登录认证页、多栏结账表单与企业联系表单等强交互功能内页',
+    label: '登录认证、表单与配置器 (Auth, Contact, Configurators & Checkout Forms)',
+    description: '登录认证页、多栏结账表单、企业联系表单、预约与云定价配置器等强交互功能内页',
+  },
+  'calculators-tools': {
+    label: '交互式计算器与实用工具 (Interactive Calculators & Utility Tools)',
+    description: '房贷/税费/日期/单位换算等高密度输入与实时反馈表单工具页',
   },
   'enterprise-tech': {
     label: '科技大厂与企业官网 (Tech Giants & Enterprise Portals)',
     description: '全球及中国科技、消费电子与企业软件官网',
   },
   'retail-commerce': {
-    label: '消费零售与品牌电商 (Retail & Consumer Brands)',
-    description: '跨国零售、汽车与消费品品牌主页',
+    label: '消费零售与品牌电商 (Retail, Catalogs & Consumer Brands)',
+    description: '跨国零售、商品类目筛选网格、汽车与消费品品牌商店',
+  },
+  'real-estate-local': {
+    label: '房产租售与本地分类信息 (Real Estate & Local Classifieds)',
+    description: '跨国租房买房筛选列表、房源卡片流与本地分类信息门户',
   },
   'finance-travel': {
     label: '金融支付与航旅物流 (Finance, Logistics & Travel)',
@@ -96,7 +112,8 @@ const TIER_LABELS = {
 
 const LANG_LABELS = {
   en: 'English (`en`)',
-  zh: '中文 (`zh`)',
+  zh: '简体中文 (`zh`)',
+  'zh-Hant': '繁體中文 (`zh-Hant`)',
   ar: 'العربية (`ar`, RTL)',
   he: 'עברית (`he`, RTL)',
   fa: 'فارسی (`fa`, RTL)',
@@ -104,6 +121,12 @@ const LANG_LABELS = {
   ja: '日本語 (`ja`)',
   ko: '한국어 (`ko`)',
   fr: 'Français (`fr`)',
+  es: 'Español (`es`)',
+  pt: 'Português (`pt`)',
+  it: 'Italiano (`it`)',
+  th: 'ไทย (`th`)',
+  vi: 'Tiếng Việt (`vi`)',
+  hi: 'हिन्दी (`hi`)',
   mixed: '多语/地理定向 (`mixed`)',
 };
 
@@ -116,6 +139,9 @@ const DISCOVERED_BY_LABELS = {
   'hunter-d-global': 'Hunter D · 全球高校/科研/媒体/RTL (`hunter-d-global`)',
   'hunter-e-niches': 'Hunter E · 垂直行业 (医疗/教育/航旅/法治/文化) (`hunter-e-niches`)',
   'hunter-f-subpages': 'Hunter F · 深度功能内页 (定价/表单/搜索/文档/详情) (`hunter-f-subpages`)',
+  'hunter-g-commerce': 'Hunter G · 电商类目/房产/计算器/航旅/B2B 表单 (`hunter-g-commerce`)',
+  'hunter-h-multilingual': 'Hunter H · 14 语种国际化与 RTL (`hunter-h-multilingual`)',
+  'hunter-i-dense-apps': 'Hunter I · 状态监控/行情数据/排行榜/高密度 Web 应用 (`hunter-i-dense-apps`)',
 };
 
 const LOCAL_PATH_PATTERNS = [
@@ -183,7 +209,7 @@ export function computeStats(sites, rejectedCandidates) {
     sites.map((s) => s.discoveredBy),
     Object.keys(DISCOVERED_BY_LABELS),
   );
-  const rtlSites = sites.filter((s) => RTL_LANGS.has(s.lang)).length;
+  const rtlSites = sites.filter((s) => s.rtl === true || RTL_LANGS.has(s.lang)).length;
 
   return {
     totalSites: sites.length,
@@ -308,6 +334,13 @@ export function validateCorpus(data, rawText) {
     }
     if (typeof s.lastScannedAt === 'string' && !ISO_DATE_RE.test(s.lastScannedAt)) {
       errors.push(`${prefix}: lastScannedAt "${s.lastScannedAt}" must be YYYY-MM-DD`);
+    }
+    if (s.rtl !== undefined) {
+      if (typeof s.rtl !== 'boolean') {
+        errors.push(`${prefix}: optional "rtl" field must be a boolean`);
+      } else if (s.rtl !== RTL_LANGS.has(s.lang)) {
+        errors.push(`${prefix}: "rtl" (${s.rtl}) conflicts with lang "${s.lang}"`);
+      }
     }
   }
 
@@ -479,7 +512,7 @@ export function generateMarkdown(data) {
     lines.push('| ID | URL | 子类 | 语言 | Tier | 状态 | 来源 | 备注 |');
     lines.push('|---|---|---|---|---|---|---|---|');
     for (const s of catSites) {
-      const langDisplay = RTL_LANGS.has(s.lang) ? `\`${s.lang}\` (RTL)` : `\`${s.lang}\``;
+      const langDisplay = s.rtl === true || RTL_LANGS.has(s.lang) ? `\`${s.lang}\` (RTL)` : `\`${s.lang}\``;
       lines.push(
         `| \`${escapeCell(s.id)}\` | [${escapeCell(s.domain)}](${s.url}) | \`${escapeCell(s.subcategory)}\` | ${langDisplay} | \`${escapeCell(s.tier)}\` | ${formatStatusBadge(s.status)} | \`${escapeCell(s.discoveredBy)}\` | ${escapeCell(s.notes)} |`,
       );
