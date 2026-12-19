@@ -177,6 +177,44 @@ export function validateAtomBoundsEvidence(atom: VisualAtom): void {
       validateBoxRect(`atom(${atom.id}).textLineRects[${i}]`, atom.textLineRects[i]);
     }
   }
+  if (atom.floatingBadgeRects !== undefined) {
+    if (!Array.isArray(atom.floatingBadgeRects)) {
+      throw new TypeError(`atom(${atom.id}).floatingBadgeRects must be an array of BoxRect`);
+    }
+    for (let i = 0; i < atom.floatingBadgeRects.length; i++) {
+      validateBoxRect(`atom(${atom.id}).floatingBadgeRects[${i}]`, atom.floatingBadgeRects[i]);
+    }
+  }
+  if (atom.clippedFocusContainerRect !== undefined) {
+    validateBoxRect(
+      `atom(${atom.id}).clippedFocusContainerRect`,
+      atom.clippedFocusContainerRect,
+    );
+  }
+  if (atom.bottomIndicatorPx !== undefined) {
+    if (
+      typeof atom.bottomIndicatorPx !== 'number' ||
+      !Number.isFinite(atom.bottomIndicatorPx) ||
+      atom.bottomIndicatorPx < 0 ||
+      atom.bottomIndicatorPx > 200
+    ) {
+      throw new RangeError(
+        `atom(${atom.id}).bottomIndicatorPx must be a finite number in [0, 200], got ${String(atom.bottomIndicatorPx)}`,
+      );
+    }
+  }
+  if (atom.opticalOccludedRatio !== undefined) {
+    if (
+      typeof atom.opticalOccludedRatio !== 'number' ||
+      !Number.isFinite(atom.opticalOccludedRatio) ||
+      atom.opticalOccludedRatio < 0 ||
+      atom.opticalOccludedRatio > 1
+    ) {
+      throw new RangeError(
+        `atom(${atom.id}).opticalOccludedRatio must be a finite number in [0, 1], got ${String(atom.opticalOccludedRatio)}`,
+      );
+    }
+  }
   if (atom.boundsEvidence !== undefined) {
     const ev = atom.boundsEvidence;
     if (!ev || typeof ev !== 'object' || Array.isArray(ev)) {

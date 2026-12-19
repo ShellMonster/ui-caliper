@@ -1175,10 +1175,46 @@ describe('PR #25 review hardening: all 7 independent review items', () => {
       evaluateOpticalOcclusion(validAtom.rect, 'invalid' as never),
     ).toThrow(TypeError);
 
-    // analyzeAtomsAndOptical & analyzeCaptureSnapshot: malformed layout rect
+    // analyzeAtomsAndOptical & analyzeCaptureSnapshot: malformed layout rect & optional bounds/optical fields (MF-4)
     expect(() =>
       analyzeAtomsAndOptical({
         atoms: [{ ...validAtom, rect: { ...validAtom.rect, width: Number.NaN } }],
+        viewport: vp,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      analyzeAtomsAndOptical({
+        atoms: [{ ...validAtom, floatingBadgeRects: 'bad' as unknown as BoxRect[] }],
+        viewport: vp,
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      analyzeAtomsAndOptical({
+        atoms: [{ ...validAtom, floatingBadgeRects: [{ ...validAtom.rect, width: Number.NaN }] }],
+        viewport: vp,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      analyzeAtomsAndOptical({
+        atoms: [{ ...validAtom, clippedFocusContainerRect: { ...validAtom.rect, midX: 999 } }],
+        viewport: vp,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      analyzeAtomsAndOptical({
+        atoms: [{ ...validAtom, bottomIndicatorPx: Number.NaN }],
+        viewport: vp,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      analyzeAtomsAndOptical({
+        atoms: [{ ...validAtom, bottomIndicatorPx: 250 }],
+        viewport: vp,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      analyzeAtomsAndOptical({
+        atoms: [{ ...validAtom, opticalOccludedRatio: 1.5 }],
         viewport: vp,
       }),
     ).toThrow(RangeError);

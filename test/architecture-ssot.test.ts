@@ -82,20 +82,21 @@ function makeSyntheticFinding(rule: FindingRule): LayoutFinding {
             },
             topGap: 8,
             bottomGap: 10,
+            asymmetry: 2,
             leftGap: 10,
             rightGap: 10,
-            verticalAsymmetry: 2,
             horizontalAsymmetry: 0,
-            inkPixelCount: 400,
+            textLeftInset: 10,
+            hasDescender: false,
             contrastRatio: 3.1,
-            requiredContrastRatio: 4.5,
+            unit: 'px',
           },
         }
       : {}),
     ...(entry.axis === 'spacing'
       ? {
           spacingMetrics: {
-            kind: 'sibling-gap',
+            kind: 'gap',
             direction: 'horizontal',
             measuredPx: 14,
             expectedPx: 12,
@@ -196,7 +197,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
     }
 
     for (const conf of ['normal', 'low-coverage', 'unscorable'] as const) {
-      for (const style of ['summary', 'hud'] as const) {
+      for (const style of ['badge', 'hud', 'cli'] as const) {
         const label = formatConfidenceScoreLabel(88, conf, conf === 'unscorable' ? 0 : 12, 'en', style);
         if (CJK_RE.test(label)) {
           leaks.push(`formatConfidenceScoreLabel(${conf}, en, ${style}) leaked CJK: "${label}"`);
@@ -216,6 +217,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
 
   it('keeps docs/corpus/sites.json valid and byte-for-byte synchronized with docs/ONLINE_SITE_CORPUS.md', async () => {
     const { validateCorpus, generateMarkdown } = (await import(
+      // @ts-expect-error -- untyped ESM helper script
       '../scripts/sync-corpus-doc.mjs'
     )) as {
       validateCorpus: (data: unknown, rawText: string) => string[];

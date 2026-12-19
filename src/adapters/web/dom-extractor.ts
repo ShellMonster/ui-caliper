@@ -191,7 +191,10 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
   };
 
   const MAX_SHADOW_DEPTH = 6;
+  const MAX_COMPOSED_HOPS = 48;
   const getComposedParent = (el: Element): HTMLElement | null => {
+    const assignedSlot = (el as HTMLElement & { assignedSlot?: HTMLSlotElement | null }).assignedSlot;
+    if (assignedSlot instanceof HTMLElement) return assignedSlot;
     if (el.parentElement) return el.parentElement;
     const root = el.getRootNode();
     if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
@@ -200,38 +203,29 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
     return null;
   };
   const getComposedClosest = (el: Element, selector: string): HTMLElement | null => {
-    const local = el.closest(selector);
-    if (local instanceof HTMLElement) return local;
-    let cur: HTMLElement | null = getComposedParent(el);
+    let cur: Element | null = el;
     let hops = 0;
-    while (cur && hops < 24) {
-      if (cur.matches(selector)) return cur;
-      const nextLocal = cur.closest(selector);
-      if (nextLocal instanceof HTMLElement) return nextLocal;
-      const root = cur.getRootNode();
-      if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
-        cur = root.host;
-        hops++;
-      } else {
-        break;
-      }
+    while (cur && hops < MAX_COMPOSED_HOPS) {
+      if (cur instanceof HTMLElement && cur.matches(selector)) return cur;
+      cur = getComposedParent(cur);
+      hops++;
+    }
+    if (cur) {
+      const fallback = cur.closest(selector);
+      if (fallback instanceof HTMLElement) return fallback;
     }
     return null;
   };
   const isComposedDescendantOrSame = (ancestor: Element, node: Element): boolean => {
     if (ancestor === node) return true;
-    if (ancestor.contains(node)) return true;
     let cur: Element | null = node;
     let hops = 0;
-    while (cur && hops < 32) {
-      const root: Node = cur.getRootNode();
-      if (!(root instanceof ShadowRoot)) return false;
-      const host: Element = root.host;
-      if (host === ancestor || ancestor.contains(host)) return true;
-      cur = host;
+    while (cur && hops < MAX_COMPOSED_HOPS) {
+      if (cur === ancestor) return true;
+      cur = getComposedParent(cur);
       hops++;
     }
-    return false;
+    return cur ? ancestor.contains(cur) : false;
   };
   const getDeepActiveElement = (): Element | null => {
     let active: Element | null = document.activeElement;
@@ -1939,6 +1933,14 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
         }
+        if (
+          el !== rootScope &&
+          el.parentElement?.shadowRoot &&
+          !(el as HTMLElement & { assignedSlot?: HTMLSlotElement | null }).assignedSlot
+        ) {
+          prunedSubtrees++;
+          return NodeFilter.FILTER_REJECT;
+        }
         const isMarkedOverlayShell =
           el.hasAttribute('data-lrp-overlay-shell') ||
           el.hasAttribute('data-lrp-initial-overlay-idx');
@@ -3493,7 +3495,7 @@ export function extractVisualAtomsInBrowser(options: DomExtractOptions = {}): Do
       // Check whether pushing `interRect` into shared `opticalOcclusions` would collaterally mask
       // a foreground optical candidate sitting INSIDE `hitOcc.el`.
       const hasCollateralForeground = opticalCandidates.some((other) => {
-        if (other === cand || !hitOcc!.el.contains(other.el)) return false;
+        if (other === cand || !isComposedDescendantOrSame(hitOcc!.el, other.el)) return false;
         const ox = Math.min(other.rect.right, interR) - Math.max(other.rect.left, interL);
         const oy = Math.min(other.rect.bottom, interB) - Math.max(other.rect.top, interT);
         if (ox <= 0 || oy <= 0) return false;

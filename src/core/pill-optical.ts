@@ -2173,9 +2173,10 @@ export function analyzePillOpticalAlignment(
     ) {
       continue;
     }
-    const list = nonFieldByRegion.get(m.atom.regionId) ?? [];
+    const regionKey = `${m.atom.regionId}|${m.atom.fixedOverlayGroupId ?? ''}`;
+    const list = nonFieldByRegion.get(regionKey) ?? [];
     list.push(m);
-    nonFieldByRegion.set(m.atom.regionId, list);
+    nonFieldByRegion.set(regionKey, list);
   }
 
   for (const [, regionPills] of nonFieldByRegion) {
@@ -2285,7 +2286,7 @@ export function analyzePillOpticalAlignment(
       m.atom.directParentId ??
       (m.atom.ancestorAtomIds.length > 0 ? m.atom.ancestorAtomIds[0] : undefined) ??
       m.atom.regionId;
-    const key = `${m.atom.regionId}|${groupScope}|${m.atom.subKind ?? m.atom.kind}|${m.metrics.iconPosition ?? 'left'}`;
+    const key = `${m.atom.regionId}|${groupScope}|${m.atom.subKind ?? m.atom.kind}|${m.metrics.iconPosition ?? 'left'}|${m.atom.fixedOverlayGroupId ?? ''}`;
     const list = iconGroups.get(key) ?? [];
     list.push(m);
     iconGroups.set(key, list);
@@ -2393,7 +2394,7 @@ export function analyzePillOpticalAlignment(
     if (m.atom.isActiveElement === true) continue;
     // Separate native <select> from text <input> because OS select chrome has different built-in text padding
     const tagFamily = m.atom.controlTag ?? 'field';
-    const key = `${m.atom.regionId}|${tagFamily}`;
+    const key = `${m.atom.regionId}|${tagFamily}|${m.atom.fixedOverlayGroupId ?? ''}`;
     const list = fieldsByRegion.get(key) ?? [];
     list.push(m);
     fieldsByRegion.set(key, list);

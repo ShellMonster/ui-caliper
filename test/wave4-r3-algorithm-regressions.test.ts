@@ -427,6 +427,104 @@ describe('Wave 4 pure core regressions (W4-1..W4-9)', () => {
       ),
     ).toHaveLength(0);
   });
+
+  it('MF-2: isolates fixedOverlayGroupId across pill/icon/field optical groups and supports RTL + associatedControlId in form-label-control-misalign', () => {
+    // 1) Optical group isolation: base-page button/field and fixedOverlayGroupId='fov-1' button/field
+    // share the exact same regionId (`root`), row Y, and left X, yet have intentionally different inner text padding.
+    const img = createPixelImage(460, 220, [255, 255, 255, 255]);
+    // Base pill at (20, 20, 120, 32): text centered (topGap=10, bottomGap=10)
+    fillPixelRect(img, 20, 20, 120, 32, [30, 41, 59, 255]);
+    fillPixelRect(img, 42, 30, 76, 12, [255, 255, 255, 255]);
+    // Overlay pill on same row at (160, 20, 120, 32): text shifted lower (topGap=13, bottomGap=7)
+    fillPixelRect(img, 160, 20, 120, 32, [30, 41, 59, 255]);
+    fillPixelRect(img, 182, 33, 76, 12, [255, 255, 255, 255]);
+
+    // Base field at (20, 80, 200, 36): left text inset = 12
+    fillPixelRect(img, 20, 80, 200, 36, [241, 245, 249, 255]);
+    fillPixelRect(img, 32, 92, 80, 12, [15, 23, 42, 255]);
+    // Overlay field aligned at left=20, top=130: left text inset = 22 (10px difference)
+    fillPixelRect(img, 20, 130, 200, 36, [241, 245, 249, 255]);
+    fillPixelRect(img, 42, 142, 80, 12, [15, 23, 42, 255]);
+
+    const basePill = makeAtom('base-pill', 20, 20, 120, 32, {
+      regionId: 'root',
+      isPillCandidate: true,
+      hasDistinctSurface: true,
+      text: 'Learn More',
+    });
+    const overlayPill = makeAtom('ov-pill', 160, 20, 120, 32, {
+      regionId: 'root',
+      fixedOverlayGroupId: 'fov-1',
+      isPillCandidate: true,
+      hasDistinctSurface: true,
+      text: 'Accept All',
+    });
+    const baseField = makeAtom('base-field', 20, 80, 200, 36, {
+      regionId: 'root',
+      subKind: 'field',
+      controlTag: 'input',
+      isPillCandidate: true,
+      hasDistinctSurface: true,
+      text: 'Email',
+    });
+    const overlayField = makeAtom('ov-field', 20, 130, 200, 36, {
+      regionId: 'root',
+      fixedOverlayGroupId: 'fov-1',
+      subKind: 'field',
+      controlTag: 'input',
+      isPillCandidate: true,
+      hasDistinctSurface: true,
+      text: 'Promo code',
+    });
+
+    const opt = analyzePillOpticalAlignment(
+      [basePill, overlayPill, baseField, overlayField],
+      img,
+      1,
+    );
+    expect(opt.findings.filter((f) => f.rule === 'pill-group-text-padding-drift')).toHaveLength(0);
+    expect(opt.findings.filter((f) => f.rule === 'field-group-text-inset-drift')).toHaveLength(0);
+
+    // 2) RTL 2-column horizontal form: [Field2][Label2]   [Field1][Label1] -> 0 false mispairings!
+    const rtlTwoCol = [
+      makeAtom('f2', 100, 40, 160, 36, { subKind: 'field', isRtl: true }),
+      makeAtom('l2', 272, 48, 70, 20, { subKind: 'label', isRtl: true, associatedControlId: 'f2' }),
+      makeAtom('f1', 390, 40, 160, 36, { subKind: 'field', isRtl: true }),
+      makeAtom('l1', 562, 48, 70, 20, { subKind: 'label', isRtl: true, associatedControlId: 'f1' }),
+    ];
+    const rtlTwoColRes = analyzeSpacingAndGeometry(rtlTwoCol, { width: 1280, height: 800 });
+    expect(
+      rtlTwoColRes.findings.filter((f) => f.rule === 'form-label-control-misalign'),
+    ).toHaveLength(0);
+
+    // 3) RTL single-column form with vertical drift + horizontal gap drift -> catches both with valid highlightRect
+    const rtlDrifted = [
+      makeAtom('rf1', 200, 40, 180, 36, { subKind: 'field', isRtl: true }),
+      makeAtom('rl1', 392, 48, 80, 20, { subKind: 'label', isRtl: true }), // gap=12, midY=58 vs 58
+      makeAtom('rf2', 200, 96, 180, 36, { subKind: 'field', isRtl: true }),
+      makeAtom('rl2', 392, 104, 80, 20, { subKind: 'label', isRtl: true }), // gap=12, midY=114 vs 114
+      makeAtom('rf3', 200, 152, 180, 36, { subKind: 'field', isRtl: true }),
+      makeAtom('rl3', 402, 165, 80, 20, { subKind: 'label', isRtl: true }), // gap=22 (+10), midY=175 vs 170 (+5)
+      // Fixed overlay label right next to base field rf1 must NOT cross-pair!
+      makeAtom('ov-lbl', 392, 54, 80, 20, {
+        subKind: 'label',
+        isRtl: true,
+        fixedOverlayGroupId: 'fov-1',
+      }),
+    ];
+    const rtlDriftRes = analyzeSpacingAndGeometry(rtlDrifted, { width: 1280, height: 800 });
+    const formFindings = rtlDriftRes.findings.filter(
+      (f) => f.rule === 'form-label-control-misalign',
+    );
+    expect(formFindings.some((f) => f.axis === 'y' && f.subject.id === 'rl3')).toBe(true);
+    const gapFinding = formFindings.find((f) => f.axis === 'spacing' && f.subject.id === 'rf3');
+    expect(gapFinding).toBeDefined();
+    expect(gapFinding!.spacingMetrics?.highlightRect?.left).toBe(380);
+    expect(gapFinding!.spacingMetrics?.highlightRect?.right).toBe(402);
+    expect(formFindings.some((f) => f.subject.id === 'ov-lbl' || f.anchor.id === 'ov-lbl')).toBe(
+      false,
+    );
+  });
 });
 
 describe('Wave 4 Chromium DOM & pixel regressions (W4-1..W4-9)', () => {

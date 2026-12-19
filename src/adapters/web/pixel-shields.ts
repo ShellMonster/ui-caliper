@@ -496,6 +496,80 @@ export async function isolateOtherOverlaySurfacesInBrowser(args: {
           return 'backdrop';
         }
       }
+      const MAX_SHADOW_DEPTH = 6;
+      const MAX_COMPOSED_HOPS = 48;
+      const getComposedParent = (el: Element): Element | null => {
+        const assignedSlot = (el as HTMLElement & { assignedSlot?: HTMLSlotElement | null })
+          .assignedSlot;
+        if (assignedSlot instanceof Element) return assignedSlot;
+        if (el.parentElement) return el.parentElement;
+        const root = el.getRootNode();
+        if (root instanceof ShadowRoot) return root.host;
+        return null;
+      };
+      const isComposedDescendantOrSame = (ancestor: Element, node: Element): boolean => {
+        if (ancestor === node) return true;
+        let cur: Element | null = node;
+        let hops = 0;
+        while (cur && hops < MAX_COMPOSED_HOPS) {
+          if (cur === ancestor) return true;
+          cur = getComposedParent(cur);
+          hops++;
+        }
+        return cur ? ancestor.contains(cur) : false;
+      };
+      const getPiercedStackAt = (x: number, y: number): Element[] => {
+        const raw = document.elementsFromPoint(x, y);
+        const seen = new Set<Element>();
+        const out: Element[] = [];
+        const pushWithShadow = (el: Element, depth: number) => {
+          if (
+            el.shadowRoot &&
+            typeof el.shadowRoot.elementsFromPoint === 'function' &&
+            depth < MAX_SHADOW_DEPTH
+          ) {
+            const innerHits = el.shadowRoot.elementsFromPoint(x, y);
+            for (const inner of innerHits) {
+              if (inner !== el) pushWithShadow(inner, depth + 1);
+            }
+          }
+          if (!seen.has(el)) {
+            seen.add(el);
+            out.push(el);
+          }
+        };
+        for (const el of raw) {
+          pushWithShadow(el, 0);
+        }
+        return out;
+      };
+      const safeMatches = (el: Element, cssSelector: string): boolean => {
+        if (!cssSelector) return false;
+        try {
+          return el.matches(cssSelector);
+        } catch {
+          return false;
+        }
+      };
+      const matchesPiercedSelector = (node: Element, rawSelector: string): boolean => {
+        if (!rawSelector.includes('>>>')) {
+          return safeMatches(node, rawSelector);
+        }
+        const segments = rawSelector
+          .split('>>>')
+          .map((seg) => seg.trim().replace(/^>\s*/, '').replace(/\s*>$/, '').trim());
+        const leafSelector = segments[segments.length - 1];
+        if (!leafSelector || !safeMatches(node, leafSelector)) return false;
+        let curRoot: Node = node.getRootNode();
+        for (let i = segments.length - 2; i >= 0; i--) {
+          if (!(curRoot instanceof ShadowRoot)) return false;
+          const host = curRoot.host;
+          const seg = segments[i];
+          if (seg && !safeMatches(host, seg)) return false;
+          curRoot = host.getRootNode();
+        }
+        return true;
+      };
       for (const { selector, rect } of args.probes) {
         const overlapping = remaining.filter(
           ({ bounds: r }) =>
@@ -505,13 +579,13 @@ export async function isolateOtherOverlaySurfacesInBrowser(args: {
             r.top < rect.bottom,
         );
         if (!overlapping.length) continue;
-        const stack = document.elementsFromPoint(rect.midX, rect.midY);
+        const stack = getPiercedStackAt(rect.midX, rect.midY);
         if (stack.length > 256) return 'backdrop';
-        const hits = stack.filter((node) => node.matches(selector));
+        const hits = stack.filter((node) => matchesPiercedSelector(node, selector));
         if (hits.length !== 1) return 'backdrop';
         const controlIndex = stack.indexOf(hits[0]);
         for (const { mask, pseudo } of overlapping) {
-          if (!pseudo && mask.contains(hits[0])) continue;
+          if (!pseudo && isComposedDescendantOrSame(mask, hits[0])) continue;
           if (stack.indexOf(mask) < controlIndex) return 'backdrop';
         }
       }

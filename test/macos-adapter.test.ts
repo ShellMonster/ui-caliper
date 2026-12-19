@@ -16,6 +16,7 @@ import {
   validateExplicitMacOSScreenshotPng,
 } from '../src/adapters/macos/index.js';
 import { analyzeDomLayoutRules } from '../src/core/dom-rules.js';
+import { analyzePillOpticalAlignment } from '../src/core/pill-optical.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage, decodePng, encodePng } from '../src/core/png-codec.js';
 import { analyzeRailGrid } from '../src/core/rails.js';
@@ -571,8 +572,15 @@ describe('macOS capture adapter — bounded protocol validation & negative cases
           checkPillOptical: true,
         });
         expect(
-          analysis.opticalMeasurements?.some((m) => m.atomId === sliverAtom?.id) ?? false,
+          analysis.findings.some((f) => f.axis === 'optical' && f.subject.id === sliverAtom?.id),
         ).toBe(false);
+        const directOptical = analyzePillOpticalAlignment(
+          [sliverAtom!],
+          decoded2x,
+          adapted.snapshot.scaleFactor,
+          adapted.snapshot.unit,
+        );
+        expect(directOptical.measurements).toHaveLength(0);
       }
 
       // 0pt touching-edge intersection must be rejected on both axes

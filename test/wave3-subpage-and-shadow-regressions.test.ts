@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
+import { isolateOtherOverlaySurfacesInBrowser } from '../src/adapters/web/pixel-shields.js';
 import {
   analyzeAtomsAndOptical,
   analyzePillOpticalAlignment,
@@ -9,6 +10,7 @@ import {
   createPixelImage,
   decodePng,
   encodePng,
+  scanUrls,
   type BoxRect,
   type VisualAtom,
 } from '../src/index.js';
@@ -326,10 +328,14 @@ describe('Wave 3 Chromium DOM & Shadow DOM integration regressions (W3-2, W3-3, 
     await browser?.close();
   });
 
-  async function extractAndAnalyze(html: string, viewport = { width: 1280, height: 800 }) {
+  async function extractAndAnalyze(
+    html: string,
+    viewport = { width: 1280, height: 800 },
+    extractOptions: { excludeOverlays?: boolean } = {},
+  ) {
     await page.setViewportSize(viewport);
     await page.setContent(html, { waitUntil: 'load' });
-    const extracted = await page.evaluate(extractVisualAtomsInBrowser, {});
+    const extracted = await page.evaluate(extractVisualAtomsInBrowser, extractOptions);
     const shotBuf = await page.screenshot({ type: 'png' });
     const decoded = decodePng(shotBuf);
     const analysis = analyzeAtomsAndOptical({
@@ -549,5 +555,123 @@ describe('Wave 3 Chromium DOM & Shadow DOM integration regressions (W3-2, W3-3, 
     // Shadow host was NOT mistaken for an external occluder, AND real 6px misalignment inside Shadow DOM IS caught!
     expect(analysis.findings.some((f) => f.rule === 'element-overlap')).toBe(false);
     expect(analysis.findings.some((f) => f.rule === 'y-rail-row-misalign')).toBe(true);
+  });
+
+  it('MF-1: preserves flat-tree slot ancestry for Shadow cards/clipping, prunes unslotted children, and guards >>> selectors in multi-layer pixel isolation', async () => {
+    const html = `<!doctype html><html><head><style>
+      * { box-sizing: border-box; margin: 0; font-family: Arial, sans-serif; }
+      body { padding: 24px; background: #f8fafc; }
+      .scrim { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.25); z-index: 10; }
+      .dialog-box { position: fixed; top: 80px; left: 540px; width: 320px; padding: 20px; background: #fff; border: 1px solid #cbd5e1; z-index: 20; }
+      my-card { display: block; width: 320px; position: relative; z-index: 15; }
+    </style></head><body>
+      <my-card>
+        <button style="display: block; height: 34px; padding: 0 12px;">Slotted CTA</button>
+        <button style="display: block; margin-top: 220px; height: 34px; padding: 0 12px;">Clipped Slotted CTA</button>
+        <span slot="unassigned">Unslotted Hidden Child</span>
+      </my-card>
+      <div class="scrim" id="bg-scrim"></div>
+      <div role="dialog" aria-modal="true" class="dialog-box">
+        <h2>Confirm</h2>
+        <button>Close</button>
+      </div>
+      <script>
+        class MyCard extends HTMLElement {
+          constructor() {
+            super();
+            const root = this.attachShadow({ mode: 'open' });
+            root.innerHTML = \`
+              <style>
+                .card-box {
+                  width: 300px;
+                  height: 170px;
+                  padding: 16px;
+                  overflow: hidden;
+                  background: #ffffff;
+                  border: 1px solid #cbd5e1;
+                  border-radius: 10px;
+                }
+                .slot-clip {
+                  height: 44px;
+                  overflow: hidden;
+                  margin-top: 10px;
+                }
+                .shadow-actions { margin-top: 12px; }
+                button {
+                  height: 36px;
+                  padding: 0 14px;
+                  border-radius: 6px;
+                  border: 1px solid #1e293b;
+                  background: #0f172a;
+                  color: #ffffff;
+                }
+              </style>
+              <div class="card-box">
+                <h3>Slotted Card Title</h3>
+                <div class="slot-clip">
+                  <slot></slot>
+                </div>
+                <div class="shadow-actions">
+                  <button>Shadow No-ID Action</button>
+                </div>
+              </div>
+            \`;
+          }
+        }
+        customElements.define('my-card', MyCard);
+      </script>
+    </body></html>`;
+
+    const { extracted, analysis } = await extractAndAnalyze(
+      html,
+      { width: 1280, height: 800 },
+      { excludeOverlays: true },
+    );
+    // 1) Slotted visible CTA extracted, clipped slotted CTA & unslotted child pruned
+    const slottedBtn = extracted.atoms.find((a) => a.text === 'Slotted CTA');
+    const cardAtom = extracted.atoms.find((a) => a.kind === 'card');
+    expect(slottedBtn).toBeDefined();
+    expect(cardAtom).toBeDefined();
+    expect(slottedBtn!.ancestorAtomIds).toContain(cardAtom!.id);
+    expect(extracted.atoms.some((a) => a.text === 'Clipped Slotted CTA')).toBe(false);
+    expect(extracted.atoms.some((a) => a.text === 'Unslotted Hidden Child')).toBe(false);
+    // Flat-tree ancestry prevents false element-overlap between Shadow .card-box and slotted Light DOM button
+    expect(analysis.findings.some((f) => f.rule === 'element-overlap')).toBe(false);
+
+    // 2) Shadow button without ID produces a `>>>` selector; multi-layer pixel isolation must pierce open ShadowRoot without DOMException
+    const shadowNoIdBtn = extracted.atoms.find((a) => a.text === 'Shadow No-ID Action');
+    expect(shadowNoIdBtn).toBeDefined();
+    expect(shadowNoIdBtn!.selector).toContain('>>>');
+
+    const isolationOutcome = await page.evaluate(
+      (probe) => {
+        const scrim = document.getElementById('bg-scrim');
+        (window as unknown as { __lrpScrims?: Array<{ mask: Element; pseudo: null }> }).__lrpScrims =
+          scrim ? [{ mask: scrim, pseudo: null }] : [];
+        return ({ probeSelector: probe.selector, probeRect: probe.rect });
+      },
+      { selector: shadowNoIdBtn!.selector, rect: shadowNoIdBtn!.rect },
+    );
+    const shieldOutcome = await page.evaluate(isolateOtherOverlaySurfacesInBrowser, {
+      shieldId: 'mf1-test-shield',
+      probes: [{ selector: isolationOutcome.probeSelector, rect: isolationOutcome.probeRect }],
+      knownSurfaceSelectors: ['[role="dialog"]'],
+    });
+    expect(shieldOutcome).not.toBe('layer-isolation-failed');
+    expect(shieldOutcome).not.toBe('backdrop');
+
+    // 3) End-to-end scanUrls with exploreLayers: true must not degrade optical checks via layer-isolation-failed
+    const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+    const report = await scanUrls({
+      urls: [dataUrl],
+      viewports: [{ id: 'desk', label: 'Desktop', width: 1280, height: 800 }],
+      exploreLayers: true,
+      captureScreenshots: 'never',
+      lang: 'en',
+    });
+    expect(report.results.length).toBeGreaterThanOrEqual(1);
+    for (const view of report.results) {
+      expect(view.opticalSkipReason).not.toBe('layer-isolation-failed');
+    }
   });
 });

@@ -81,13 +81,15 @@ function makePageScanResult(options: {
   withRawAtoms?: boolean;
 }): PageScanResult {
   const atoms = options.withRawAtoms ? [makeAtom('secret-btn-1')] : [];
-  return {
+  const result: PageScanResult & { atoms?: readonly VisualAtom[] } = {
     url: options.url ?? 'https://example.test/page',
+    title: 'Test Page',
+    scannedAt: '2026-12-19T00:00:00.000Z',
     platform: options.platform,
     unit: options.unit,
-    viewport: { id: 'default', width: 390, height: 844 },
+    viewport: { id: 'default', label: 'Default', width: 390, height: 844 },
     error: options.error,
-    atoms,
+    ...(options.withRawAtoms ? { atoms } : {}),
     analysis: {
       viewport: { width: 390, height: 844 },
       xRails: [],
@@ -96,22 +98,29 @@ function makePageScanResult(options: {
       findings: [],
       metrics: {
         totalAtoms: atoms.length,
+        totalXRails: 0,
+        totalYRails: 0,
         strongXRails: 0,
         strongYRails: 0,
-        alignedEdges: 0,
-        offRailEdges: 0,
-        newRailEdges: 0,
+        alignedEdgeCount: 0,
+        offRailEdgeCount: 0,
+        newRailEdgeCount: 0,
         railCoverageRatio: 1,
         offRailRatio: 0,
         findingCount: 0,
-        errorCount: 0,
-        warnCount: 0,
+        crossRegionFindingCount: 0,
         gridScore: 100,
       },
-      perf: { analysisTimeMs: 1.5, atomCount: atoms.length },
+      perf: {
+        atomsExtracted: atoms.length,
+        xRailCount: 0,
+        yRailCount: 0,
+        analysisTimeMs: 1.5,
+      },
       coverage: options.coverage,
     },
   };
+  return result;
 }
 
 function makeCoverage(overrides: {

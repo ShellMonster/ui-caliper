@@ -45,7 +45,7 @@ function makeAtom(
 }
 
 function createCanvas(width: number, height: number, bg: [number, number, number]): PixelImage {
-  const data = new Uint8Array(width * height * 4);
+  const data = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < width * height; i++) {
     data[i * 4] = bg[0];
     data[i * 4 + 1] = bg[1];

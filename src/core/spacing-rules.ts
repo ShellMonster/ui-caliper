@@ -2604,25 +2604,34 @@ export function analyzeSpacingAndGeometry(
         findingsTruncated = true;
         break;
       }
-      let bestField: { field: VisualAtom; gapX: number } | null = null;
+      let bestField: { field: VisualAtom; boxGapX: number; gapX: number; isRtl: boolean } | null = null;
       for (const fld of fieldAtoms) {
         if (fld.regionId !== lbl.regionId || areAncestorRelated(lbl, fld, ancestorSets)) continue;
+        if ((fld.fixedOverlayGroupId ?? '') !== (lbl.fixedOverlayGroupId ?? '')) continue;
+        if (lbl.associatedControlId !== undefined && fld.id !== lbl.associatedControlId) continue;
         const vOv = verticalOverlap(lbl, fld);
         const minH = Math.min(lbl.rect.height, fld.rect.height);
         if (minH <= 0 || vOv < minH * 0.4) continue;
-        const boxGapX = round2(fld.rect.left - lbl.rect.right);
+        const isRtlPair = lbl.isRtl === true && fld.isRtl === true;
+        const boxGapX = isRtlPair
+          ? round2(lbl.rect.left - fld.rect.right)
+          : round2(fld.rect.left - lbl.rect.right);
         if (boxGapX < 0 || boxGapX > 64) continue;
-        const visualGapX =
-          lbl.textRightPx !== undefined ? round2(fld.rect.left - lbl.textRightPx) : boxGapX;
-        if (!bestField || boxGapX < bestField.gapX) {
-          bestField = { field: fld, gapX: visualGapX };
+        const visualGapX = isRtlPair
+          ? boxGapX
+          : lbl.textRightPx !== undefined
+            ? round2(fld.rect.left - lbl.textRightPx)
+            : boxGapX;
+        if (!bestField || boxGapX < bestField.boxGapX) {
+          bestField = { field: fld, boxGapX, gapX: visualGapX, isRtl: isRtlPair };
         }
       }
       if (!bestField) continue;
 
-      const list = pairsByRegion.get(lbl.regionId) ?? [];
+      const groupKey = `${lbl.regionId}|${lbl.fixedOverlayGroupId ?? ''}|${bestField.isRtl ? 'rtl' : 'ltr'}`;
+      const list = pairsByRegion.get(groupKey) ?? [];
       list.push({ label: lbl, field: bestField.field, gapX: bestField.gapX });
-      pairsByRegion.set(lbl.regionId, list);
+      pairsByRegion.set(groupKey, list);
 
       const midYDelta = round2(lbl.rect.midY - bestField.field.rect.midY);
       const absMidY = Math.abs(midYDelta);
@@ -2678,9 +2687,9 @@ export function analyzeSpacingAndGeometry(
               measuredPx: pair.gapX,
               expectedPx: medGap,
               highlightRect: makeBoxRect(
-                pair.label.rect.right,
+                Math.min(pair.label.rect.right, pair.field.rect.right),
                 Math.min(pair.label.rect.top, pair.field.rect.top),
-                pair.field.rect.left,
+                Math.max(pair.label.rect.left, pair.field.rect.left),
                 Math.max(pair.label.rect.bottom, pair.field.rect.bottom),
               ),
               unit,
