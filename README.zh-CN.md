@@ -5,13 +5,13 @@
 [![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-[English](./README.md) | **简体中文** | [历史评测报告（200+12 题与 11 个线上页面）](./docs/BENCHMARK_REPORT.md)
+[English](./README.md) | **简体中文** | [339 站线上站点语料库](./docs/ONLINE_SITE_CORPUS.md) | [跨端合成评测](./docs/CROSS_PLATFORM_EVALUATION.md) | [历史评测报告（200+12 题与 11 个线上页面）](./docs/BENCHMARK_REPORT.md)
 
 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 iOS + 原生 Android + 原生 macOS 14+ 窗口** 的**全局隐形像素导轨、像素墨迹光学与多图层布局测量工具**（CLI · stdio MCP Server · TypeScript SDK）。
 
-> **版本范围（`v0.6.0`）**：已发布的 `ui-caliper@0.6.0` 包含 Web（`px`）、iOS（`pt`）、Android（`dp`）与原生 macOS 14+ 窗口扫描（`pt`），以及运行时覆盖率与原生安全区/边界证据摘要和遮挡超限降级。
+> **版本范围（`v0.7.0`）**：`ui-caliper@0.7.0` 包含 Web（`px`）、iOS（`pt`）、Android（`dp`）与原生 macOS 14+ 窗口扫描（`pt`）、运行时覆盖率与原生安全区/边界证据摘要、遮挡超限降级，以及 Wave 1–4 实站精度治理（开放 Shadow DOM 有界穿透、多语种/RTL 镜像导轨与光学补偿、非 `<dialog>` 固定浮层隔离、`extractionConfidence` 覆盖置信度与 42 规则单一真源 `RULE_CATALOG`）。
 
-> **npm 包内容说明**：npm tarball 仅包含 `dist/`（四端编译产物：`caliper` CLI、stdio MCP Server 与 SDK 的 JS/TS 入口）、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 tarball 未附带的内容：[`tools/macos-capture/`](./tools/macos-capture/) 下按需自建的 Swift 采集 helper（在线 macOS 窗口采集必需；离线 `caliper macos --capture` 不依赖它）、[`tools/native-fixtures/`](./tools/native-fixtures/) 下的原生样例、[`evaluation/`](./evaluation/) 下的确定性四端合成评测框架（[文档](./docs/CROSS_PLATFORM_EVALUATION.md)）以及完整测试套件。获取 `v0.6.0` 对应源码：`git clone --depth 1 --branch v0.6.0 https://github.com/ShellMonster/ui-caliper.git` 或下载 [v0.6.0.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.6.0.tar.gz)；`npm pack ui-caliper@0.6.0` 与 Release 附件 `ui-caliper-0.6.0.tgz` 仅为安装包，不包含源码树。
+> **npm 包内容说明**：npm tarball 仅包含 `dist/`（四端编译产物：`caliper` CLI、stdio MCP Server 与 SDK 的 JS/TS 入口）、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 tarball 未附带的内容：[`tools/macos-capture/`](./tools/macos-capture/) 下按需自建的 Swift 采集 helper（在线 macOS 窗口采集必需；离线 `caliper macos --capture` 不依赖它）、[`tools/native-fixtures/`](./tools/native-fixtures/) 下的原生样例、[`evaluation/`](./evaluation/) 下的确定性四端合成评测框架（[文档](./docs/CROSS_PLATFORM_EVALUATION.md)）、339 站线上语料库（[`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)）、[`scripts/`](./scripts/) 下的语料批跑与同步脚本以及完整测试套件。获取 `v0.7.0` 对应源码：`git clone --depth 1 --branch v0.7.0 https://github.com/ShellMonster/ui-caliper.git` 或下载 [v0.7.0.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.7.0.tar.gz)；`npm pack ui-caliper@0.7.0` 与 Release 附件 `ui-caliper-0.7.0.tgz` 仅为安装包，不包含源码树（不含 `docs/corpus/` 与 `scripts/`）。
 
 不依赖脆弱的整页像素 diff，直接基于**运行态真实逻辑坐标（`px` / `pt` / `dp`）+ 高清截图局部像素墨迹**，自动捕捉肉眼看着别扭但人工走查耗时的问题：微偏 2~10px 的对齐漂移、兄弟间距不匀、卡片内边距不对称、胶囊/按钮/输入框文字上下或左右偏位、图文不居中、元素碰撞溢出、下拉浮层错位、以及移动端安全区与触控热区违规，并自动生成带**问题局部高清红线特写并列墙**的中文 HTML 报告。
 
@@ -26,12 +26,12 @@
 npm i -g ui-caliper
 
 # 方式二：从 GitHub Release 安装指定版本
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.6.0/ui-caliper-0.6.0.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.7.0/ui-caliper-0.7.0.tgz
 
 # 方式三：克隆源码安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link
 
-# 首次使用 UI Caliper v0.6.0 扫描 Web 页面前，安装匹配的 Chromium
+# 首次使用 UI Caliper v0.7.0 扫描 Web 页面前，安装匹配的 Chromium
 npx playwright@1.64.0 install chromium
 
 # 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境
@@ -63,6 +63,13 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 内置视口预设：`13inch`（1280×800）、`14inch`（1440×900）、`27inch-1080p`（1920×1080）、`27inch-2k`（2560×1440）、`iphone-15`（393×852）、`pixel-8`（412×915），也支持任意 `WxH`（如 `1024x768`）。
 
 每次自动交互后，`--explore-layers` 会核对网址、选中的标签页、控件状态和可见浮层。若恢复失败，会重新加载页面。若仍无法确认已恢复初始状态，则停止探索。
+
+`v0.7.0` 实站 Web 扫描核心增强：
+- **开放 `ShadowRoot` 有界穿透**：支持递归穿透开放 Web Components（深度 `<= 6`），完整保留 `<slot>` 扁平树父链与滚动裁切，支持跨 Shadow 遮挡探测与多图层像素隔离。
+- **多语种与 RTL（`dir="rtl"`）精度增强**：RTL 容器自动切换右锚定镜像 X 导轨与右置表单标签配对，并对阿拉伯/波斯文及全下伸短词增加光学质心补偿。
+- **非 `<dialog>` 固定浮层隔离与遮挡剔除**：自动将固定 Cookie/Consent 横幅与全屏引导遮罩按 `fixedOverlayGroupId` 子树隔离，避免与底页跨层碰撞或光学混组；同时执行背面隐藏剔除与前景遮挡掩码记录（`opticalOcclusions`）。
+- **覆盖置信度、SPA 冷启动重试与 `tsx` 兼容**：输出 `extractionConfidence`（`'normal' | 'low-coverage' | 'unscorable'`）分层，首次提取 0 原子时自动重试 SPA 水合，并完整兼容 `tsx` 直接执行。
+- **超时透传与落盘故障保障**：支持 `--timeout <ms>` 导航超时透传；报告文件写入失败时显式上报 `reportWriteErrors`（CLI 返回非零退出码，MCP 标记 `isError: true`）。
 
 ### 2. 原生 Android / iOS 扫描（在线真机/模拟器 + 离线 Dump）
 
@@ -130,12 +137,12 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 ```
 
 暴露的 MCP 工具：
-- `layout_probe_scan`：扫描一个或多个 Web URL（必填 `urls`，支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`gridStep`、`outDir`）。
-- `layout_probe_mobile_scan`：必填 `platform`（`ios` 或 `android`）。离线扫描传入 `treePath`，可选配同帧 `screenshotPath`。支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep` 和 `checkPillOptical`。
-- `layout_probe_macos_scan`：扫描 macOS Protocol `1.0.0` 离线采集文件（`captureJsonPath`，可选显式 `screenshotPath`）或显式单窗在线采集（`pid` / `bundleId` / `windowId`，可选 `windowTitle`，默认 `includeScreenshot: false`）。执行严格参数白名单，拒绝可执行路径覆写及移动端专属参数。
+- `layout_probe_scan`：扫描一个或多个 Web URL（必填 `urls`，支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`captureCrops`、`waitAfterLoadMs`、`timeoutMs`、`gridStep`、`outDir`、`lang`）。
+- `layout_probe_mobile_scan`：必填 `platform`（`ios` 或 `android`）。离线扫描传入 `treePath`，可选配同帧 `screenshotPath`。支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep`、`checkPillOptical`、`captureCrops`、`timeoutMs`、`outDir` 和 `lang`。
+- `layout_probe_macos_scan`：扫描 macOS Protocol `1.0.0` 离线采集文件（`captureJsonPath`，可选显式 `screenshotPath`）或显式单窗在线采集（`pid` / `bundleId` / `windowId`，可选 `windowTitle`，默认 `includeScreenshot: false`），拒绝可执行路径覆写及移动端专属参数。
 - `layout_probe_doctor`：检查 Node、Playwright Chromium 与 `adb`/`simctl`/`idb`/`WDA` 移动端工具链状态（并包含 macOS 采集 Helper 与只读权限诊断）。
 
-三个扫描工具均返回紧凑的视图级与顶层 `coverageSummary`（`web` / `ios` / `android` / `macos` 默认单位分别为 `px` / `pt` / `dp` / `pt`）。详见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)。
+全部扫描工具均执行严格参数白名单校验，返回紧凑的视图级与顶层 `coverageSummary`（`web` / `ios` / `android` / `macos` 默认单位分别为 `px` / `pt` / `dp` / `pt`），并在报告落盘失败时透传 `reportWriteErrors` 与 `isError: true`。详见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)。
 
 ---
 
@@ -180,10 +187,11 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | **12 题真实 Issue 与高难算法专项集**（固定栏遮挡、45° OBB+SAT、拆分表头、下伸字母） | **Bug 召回 100%（8/8）** · **4 个复杂干净控制台总误报仅 1 条** |
 | **纯 TS 内核计算性能**（80 / 2,000 网格 / 1,200 密集重叠原子） | **0.50ms** / **4.36ms** / **6.34ms**（STR 静态 R-Tree + OBB/SAT） |
 
-当前 `pnpm test` 包含[实站离线回归](./docs/REAL_SITE_REGRESSION.md)，重建了 7 次真实命中、4 次历史误报和 1 组漏采，另有 1 个合成漏检对照。不能据这些精选样本推算整体准确率或召回率。[原生离线复验](./docs/NATIVE_VALIDATION.md)用模拟器观察结果重建最小控件树，仅核对几何，未验证物理真机或驱动在线采集。
+当前 `pnpm test` 覆盖 **44 个测试文件 / 756 条测试用例**（`pnpm test:perf` 连续五轮 **25/25 性能样本 `< 80ms`**，浏览器虚拟列表场景 `< 50ms`），包含[实站离线回归](./docs/REAL_SITE_REGRESSION.md)，重建了 7 次真实命中、4 次历史误报和 1 组漏采，另有 1 个合成漏检对照。不能据这些精选样本推算整体准确率或召回率。[原生离线复验](./docs/NATIVE_VALIDATION.md)用模拟器观察结果重建最小控件树，仅核对几何，未验证物理真机或驱动在线采集。
 
 新增评测与原生样例记录：
-- **跨端合成故障注入评测**（[docs/CROSS_PLATFORM_EVALUATION.md](./docs/CROSS_PLATFORM_EVALUATION.md)）：覆盖 Web / Android / iOS 默认三端与可选离线 macOS Protocol `1.0.0` 四端预设的单变量故障注入评测。**合成几何分数不代表实站或真机准确率**（仅测纯几何、单图层、合成控件树）。
+- **339 站线上语料库与 Wave 1–4 实站精度治理**（[docs/ONLINE_SITE_CORPUS.md](./docs/ONLINE_SITE_CORPUS.md)）：以单一真源清单 [`docs/corpus/sites.json`](./docs/corpus/sites.json) 驱动（**339 站 = 326 `active` + 13 `blocked-waf` + 160 条预检避坑记录**，覆盖 18 个行业分类、17 种语言标识含 8 个 `ar`/`he`/`fa` RTL 站点及 Tier 0–3 分层）。经 Wave 1–4 四轮线上盲扫沉淀为 `test/wave1-p0-regressions.test.ts` 至 `test/wave4-r3-algorithm-regressions.test.ts` 回归集，并附零依赖批跑脚本 `node scripts/run-corpus-benchmark.mjs`。
+- **跨端合成故障注入评测**（[docs/CROSS_PLATFORM_EVALUATION.md](./docs/CROSS_PLATFORM_EVALUATION.md)）：覆盖 Web / Android / iOS 默认三端（`300` / 扩展 `1,500` 用例）与四端扩展预设（`--preset four-platform-scaled`，含离线 macOS Protocol `1.0.0`，实测 **`1,940/1,940` 用例 100.0% 捕获率 / 精确率 / 端到端召回率，0 误报**）。**合成几何分数不代表实站或真机准确率**（仅测纯几何、单图层、合成控件树）。
 - **原生跨状态离线回归矩阵**（[docs/NATIVE_STATE_MATRIX.md](./docs/NATIVE_STATE_MATRIX.md)）：23 项离线测试，基于手工重建的 Android XML 与 iOS WDA/idb 树覆盖语义合并、RTL/大字号控件、滚动复用、横竖屏与非整数缩放。
 - **原生样例验证记录**：[iOS SwiftUI 模拟器样例验证](./docs/IOS_FIXTURE_VALIDATION.md)（[样例 README](./tools/native-fixtures/ios/README.md)）在 iOS 模拟器上通过 `agent-device` 原始树内存重建完成验证，**并非直接在线 WDA 或 `idb` 采集**；[Android View 样例验证](./docs/ANDROID_FIXTURE_VALIDATION.md)（[样例 README](./tools/native-fixtures/android/README.md)）已在 Android 14 模拟器上对自建 View 样例完成 18 次点击，并由 `agent-device` 原始树重建 XML 完成离线复核，**未验证直接 UIAutomator dump、Jetpack Compose 或实体设备**，且不宣称完整热区测定。
 
@@ -194,34 +202,37 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 依赖保持单向。各平台共享 `src/core/` 的计算逻辑，内核不跨层导入，PNG 编解码使用 `node:zlib`。Node 运行时入口 `src/runtime/node-pipeline.ts` 提供 `analyzeCaptureSnapshot`，负责快照分析编排与红线图、裁剪图落盘。
 
 ```text
-                      ┌─────────────────────────────────────────┐
-                      │         interfaces/ (外部入口层)          │
-                      │  cli.ts (caliper CLI) |  mcp.ts (MCP)   │
-                      └────────────────────┬────────────────────┘
-                                           │
-                 ┌─────────────────────────┴─────────────────────────┐
-                 ▼                                                   ▼
-┌─────────────────────────────────────────┐       ┌─────────────────────────────────┐
-│          adapters/ (平台采集适配层)        │       │         report/ (报告层)         │
-│  web/     : Playwright DOM + Canvas     │──────▶│ html-report.ts                  │
-│             + 水印隔离盾 (ShadowRoot)     │ 产出   │ coverage-summary.ts             │
-│  android/ : UIAutomator XML + ADB (dp)  │ 报告   │ (report.json / report.html 落盘) │
-│  ios/     : WDA / idb + simctl (pt)     │       └─────────────────────────────────┘
-│  macos/   : AX Protocol 1.0.0 (pt, 候选) │
-│  mobile.ts: Android/iOS 统一编排         │
-└────────────────────┬────────────────────┘
+                      ┌──────────────────────────────────────────────────┐
+                      │              interfaces/ (外部入口层)              │
+                      │  cli.ts | mcp.ts | request-schema.ts (白名单校验) │
+                      └───────────────────────┬──────────────────────────┘
+                                              │
+                 ┌────────────────────────────┴────────────────────────────┐
+                 ▼                                                         ▼
+┌─────────────────────────────────────────────┐       ┌─────────────────────────────────┐
+│            adapters/ (平台采集适配层)          │       │         report/ (报告层)         │
+│  web/     : Playwright DOM (开放 ShadowRoot) │──────▶│ html-report.ts                  │
+│             + Canvas + layer-browser-probe  │ 产出   │ coverage-summary.ts             │
+│             + pixel-shields.ts (水印/浮层盾)  │ 报告   │ (report.json / report.html 落盘) │
+│  android/ : UIAutomator XML + ADB (dp)      │       └─────────────────────────────────┘
+│  ios/     : WDA / idb + simctl (pt)         │
+│  macos/   : AX Protocol 1.0.0 (pt)          │
+│  shared   : native-xml-scanner.ts, mobile.ts│
+└────────────────────┬────────────────────────┘
                      │ 统一归一为 CaptureSnapshot（atoms + rawScreenshotPng + layer）
                      │ runtime/node-pipeline.ts（Node 快照分析与图像落盘）
                      ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │                 core/ (100% 平台无关纯计算内核 · 零 ../ 跨层导入)                     │
+│  rule-catalog.ts   42 条规则运行时单一真源元数据目录                                 │
+│  geometry.ts       基础几何、BoxRect 校验、视口预设与 IEC WCAG 亮度单一真源          │
 │  spatial-index.ts  零依赖 STR 静态 R-Tree、4 向最近邻、OBB/SAT 碰撞与解析圆角 SDF     │
 │  rails.ts          稀疏全局隐形像素导轨（O(N log N) 有界聚类 + 三态评估）              │
 │  spacing-rules.ts  间距/边距/R-Tree+OBB碰撞/溢出/移动端安全区与热区/可选网格节奏       │
 │  dom-rules.ts      意外折行、横向滚动、拆分表头、图片变形、焦点环与粘性/固定遮挡        │
 │  layer-rules.ts    跨图层浮层锚点对齐、遮挡/间隙与四边视口溢出                         │
 │  pill-optical.ts   SDF + 墨迹质心光学居中、真实像素 WCAG 对比度与表面边界可见性        │
-│  capture-evidence  边界/安全区来源证据与遮挡上限降级                                │
+│  capture-evidence  边界/安全区来源证据、extractionConfidence 与遮挡上限降级           │
 │  crops.ts          联合包围盒局部特写规划（留白 + 钳制 + 重叠合并）                    │
 │  png-codec.ts      零依赖 PNG 编解码（node:zlib + CRC32 + tRNS + OOM 防护）          │
 │  offscreen-redline Node 端纯像素离线红线合成与裁剪（1x/2x/3x 通用）                    │
@@ -239,8 +250,8 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
-| `x-rail-left-drift` | Web / iOS / Android / macOS | 同区域或跨卡片左边缘偏离全局 X 导轨（近失 2~10px/pt/dp） |
-| `x-rail-right-drift` | Web / iOS / Android / macOS | 同区域或跨卡片右边缘偏离全局 X 导轨 |
+| `x-rail-left-drift` | Web / iOS / Android / macOS | 同区域或跨卡片左边缘偏离全局 X 导轨（近失 2~10px/pt/dp；RTL 容器自动镜像至右锚定对齐） |
+| `x-rail-right-drift` | Web / iOS / Android / macOS | 同区域或跨卡片右边缘偏离全局 X 导轨（支持 RTL 右锚定镜像对齐） |
 | `y-rail-row-misalign` | Web / iOS / Android / macOS | 同一视觉行内控件底边与中线未共线 |
 | `y-rail-card-top-drift` | Web / iOS / Android / macOS | 并排卡片顶边轻微错位 |
 | `y-rail-card-bottom-drift` | Web / iOS / Android / macOS | 并排卡片底边差一点对齐 |
@@ -260,10 +271,10 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | `viewport-edge-flush` | Web / iOS / Android / macOS | 非全宽卡片/表格/控件直接 `0~1.5px` 贴死视口左/右边缘 |
 | `element-overlap` | Web / iOS / Android / macOS | 非父子控件或区块（`control`/`heading`/`card`/`table`）重叠碰撞（STR R-Tree 粗筛 + 旋转元素 OBB/SAT 窄相 + 仅 Web 使用 `elementsFromPoint` 固定/粘性遮挡探针） |
 | `element-crowded` | Web / iOS / Android / macOS | 同行按钮/胶囊/标题之间异常紧贴（`< 2px/pt/dp`） |
-| `content-clipped-or-overflow` | Web / iOS / Android / macOS | 子元素越出父容器边界（几何侧）或文字贴边裁切（像素侧） |
+| `content-clipped-or-overflow` | Web / iOS / Android / macOS | 子元素越出父容器边界（几何侧）、Web DOM 文本/表格伸出与静默硬裁切（`Range` 测量）或文字贴边裁切（像素侧） |
 | `grid-column-width-drift` | Web / iOS / Android / macOS | 并排看似等宽的卡片列宽微差（`3~24px`，如漏加 `min-w-0` 导致撑宽） |
 | `container-center-drift` | Web / iOS / Android / macOS | 卡片内独占一行的居中标题/按钮相对父容器水平中心偏位（`3~20px`） |
-| `form-label-control-misalign` | Web / iOS / Android / macOS | 表单 `<label>` 与右侧输入框垂直中线错位或同列标签-控件水平间距不统一 |
+| `form-label-control-misalign` | Web / iOS / Android / macOS | 表单 `<label>` 与配对输入框（支持 LTR/RTL）垂直中线错位或同列标签-控件水平间距不统一 |
 | `responsive-stretch-overflow` | Web / macOS | 超宽屏（`>= 1600px/pt`）下表单输入框无 `max-width` 约束过度拉伸（`>= 1200px/pt` 且占视口 `>= 72%`） |
 | `safe-area-violation` | iOS / Android | 交互控件侵入刘海/灵动岛/Home Indicator/系统导航安全区（自动豁免导航栏子树） |
 | `touch-target-too-small` | iOS / Android | 原始触控热区低于 iOS `44×44pt` / Android `48×48dp` 规范（可自定义覆盖） |
@@ -348,7 +359,7 @@ export function analyzeSnapshot(snapshot: CaptureSnapshot) {
 
 在 `scanUrls` 中，匹配 `extractOptions.cardSelectors` 的元素仍须通过卡片的可见性和几何条件检查。
 
-SDK 还导出 `scanMacOSWindow`（离线 Protocol `1.0.0` 与在线 macOS `pt`，见 [macOS 使用说明](./docs/MACOS_USAGE.md)）、调用方原生测量输入 `MobileScanOptions['nativeMeasurements']`（包顶层未导出 `NativeCaptureMeasurements` 类型，用于传入 Android/iOS 安全区与视图边界，见[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)），以及共享覆盖率辅助函数（`summarizeViewCoverage`、`summarizeReportCoverage`、`safePlatformLabel`、`safeUnitLabel`、`formatEvidenceSource`、`coverageDisclaimer`，见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)）。`scanMacOSWindow` 返回值不含 `coverageSummary` 字段，需调用 `summarizeReportCoverage(result.results)` 计算（仅 CLI `--json`/文本与 MCP 直接包含 `coverageSummary`）：
+SDK 还导出 42 条规则运行时目录与共享辅助函数（`FINDING_RULES`、`RULE_CATALOG`、`deriveExtractionConfidence`、`formatConfidenceScoreLabel`、`parseViewportSpec`）、`scanMacOSWindow`（离线 Protocol `1.0.0` 与在线 macOS `pt`，见 [macOS 使用说明](./docs/MACOS_USAGE.md)）、调用方原生测量输入 `MobileScanOptions['nativeMeasurements']`（包顶层未导出 `NativeCaptureMeasurements` 类型，用于传入 Android/iOS 安全区与视图边界，见[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)），以及共享覆盖率辅助函数（`summarizeViewCoverage`、`summarizeReportCoverage`、`safePlatformLabel`、`safeUnitLabel`、`formatEvidenceSource`、`coverageDisclaimer`，见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)）。`scanMacOSWindow` 返回值不含 `coverageSummary` 字段，需调用 `summarizeReportCoverage(result.results)` 计算（仅 CLI `--json`/文本与 MCP 直接包含 `coverageSummary`）：
 
 ```ts
 import {
@@ -370,6 +381,12 @@ const macosResult = await scanMacOSWindow({ captureJsonPath: './capture.json' })
 const coverage = summarizeReportCoverage(macosResult.results);
 console.log(mobileResult.results.length, coverage.completeCoverageClaimed);
 ```
+
+### 升级注意（v0.6.0 → v0.7.0）
+
+- **Web 实站提取与精度升级**：新增开放 `ShadowRoot` 有界穿透（深度 `<= 6`、`<slot>` 扁平树父链）、RTL（`dir="rtl"`）右锚定镜像 X 导轨与表单标签配对、阿拉伯/波斯文及全下伸短词光学补偿、非 `<dialog>` 固定 Cookie/遮罩子树隔离（`fixedOverlayGroupId`）、`extractionConfidence` 分层、SPA 冷启动水合重试以及 `tsx` 直跑兼容。
+- **单一真源与严格接口契约**：SDK 新增导出 `FINDING_RULES`、`RULE_CATALOG`、`deriveExtractionConfidence`、`formatConfidenceScoreLabel` 与 `parseViewportSpec`；全部 MCP 扫描工具执行严格参数白名单校验，`caliper scan --timeout` 正确透传，`reportWriteErrors` 在 CLI 触发非零退出并在 MCP 返回 `isError: true`。
+- **四端禁用控件统一口径**：可见禁用控件现在四端统一保留几何对齐与间距检测，同时豁免 `low-contrast-text` 与移动端 `touch-target-too-small`。
 
 ### 升级注意（v0.5.0 → v0.6.0）
 
@@ -405,10 +422,19 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 ## 开发与验证
 
 ```bash
-# 核心层零反向依赖检查 + 干净构建 + 类型检查 + 全部单元测试与 Chromium 集成测试
+# 核心层零反向依赖检查 + 干净构建 + 全仓类型检查（src + evaluation + test）+ 全部单元测试与 Chromium 集成测试
 ! grep -rnE "from ['\"]\.\./" src/core/ && rm -rf dist && pnpm typecheck && pnpm build && pnpm test
 pnpm test:perf
+
+# 校验 339 站线上语料库 JSON 与 Markdown 逐字节同步（或重新生成统计与文档）
+pnpm corpus:check
+pnpm corpus:sync
+
+# 针对 Tier 0 黄金站点运行有界线上冒烟基准
+node scripts/run-corpus-benchmark.mjs --tier tier0-golden --limit 5
 ```
+
+`test/architecture-ssot.test.ts` 已在 `pnpm test` 中自动运行，持续守护 `src/core/` 零反向依赖、42 条规则 `RULE_CATALOG` 100% 对齐、`--lang en` 零中文泄漏以及 `docs/corpus/sites.json` 与 `docs/ONLINE_SITE_CORPUS.md` 同步一致。
 
 逐条检查**退出码**。全量测试要求 5 个唯一性能样本，`pnpm test:perf` 要求五轮共 25 个样本。漏样、重复或失败都会导致非零退出，即使 Vitest JSON 显示 `success: true` 也应判失败。详见[性能预算与验收](./docs/PERFORMANCE.md)。
 

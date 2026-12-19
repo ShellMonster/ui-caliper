@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Zero-dependency 189-site online corpus benchmark runner.
+ * Zero-dependency 339-site online corpus benchmark runner.
  *
  * Reads `docs/corpus/sites.json`, filters to `status === 'active'` only, runs
  * `caliper scan` in isolated worker processes with bounded concurrency, and
