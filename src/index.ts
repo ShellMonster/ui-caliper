@@ -1,8 +1,6 @@
-import {
-  analyzeRailGrid as analyzeRailGridCore,
-  buildOverlayDto as buildOverlayDtoCore,
-  mergeAdditionalFindings as mergeAdditionalFindingsCore,
-} from './core/rails.js';
+import { analyzeRailGrid as analyzeRailGridCore } from './core/rails/analyze.js';
+import { buildOverlayDto as buildOverlayDtoCore } from './core/rails/overlay-dto.js';
+import { mergeAdditionalFindings as mergeAdditionalFindingsCore } from './core/rails/score.js';
 import type { RailGridAnalysis } from './core/types/analysis.js';
 import type { VisualAtom } from './core/types/atom.js';
 import type { CoordUnit } from './core/types/base.js';
@@ -66,12 +64,12 @@ export {
   parseViewportSpec,
   validateViewportDimensions,
 } from './core/geometry.js';
+export { buildSparseRails } from './core/rails/cluster.js';
+export { computeGridScore } from './core/rails/score.js';
 export {
-  buildSparseRails,
-  computeGridScore,
   formatOverlayFindingBadge,
   formatOverlayHudTitle,
-} from './core/rails.js';
+} from './core/rails/overlay-dto.js';
 
 export function analyzeRailGrid(
   rawAtoms: readonly VisualAtom[],
@@ -109,8 +107,8 @@ export type {
   SpatialIndex,
   SpatialItem,
 } from './core/spatial-index.js';
-export { analyzeSpacingAndGeometry } from './core/spacing-rules.js';
-export type { SpacingAnalysisResult, SpacingRuleOptions } from './core/spacing-rules.js';
+export { analyzeSpacingAndGeometry } from './core/rules/spacing/analyze.js';
+export type { SpacingAnalysisResult, SpacingRuleOptions } from './core/rules/spacing/context.js';
 export { analyzeDomLayoutRules } from './core/dom-rules.js';
 export type { DomRuleAnalysisResult, DomRuleOptions } from './core/dom-rules.js';
 export { normalizeReportLang } from './core/i18n.js';
@@ -133,17 +131,15 @@ export {
   encodePng,
 } from './core/png-codec.js';
 export type { PixelImage } from './core/png-codec.js';
-export {
-  analyzePillOpticalAlignment,
-  hasVisualOverlapInk,
-  measurePillOpticalInImage,
-} from './core/pill-optical.js';
+export { analyzePillOpticalAlignment } from './core/optical/analyze.js';
+export { hasVisualOverlapInk } from './core/optical/overlap.js';
+export { measurePillOpticalInImage } from './core/optical/measure-pill.js';
 export type {
   PillOpticalExecutionStats,
   PillOpticalMeasurement,
   PillOpticalOptions,
   PillOpticalResult,
-} from './core/pill-optical.js';
+} from './core/optical/primitives.js';
 export {
   drawRedlineOnPixelImage,
   renderFindingCropPngFromImage,
@@ -157,33 +153,38 @@ export type {
   CoreAtomAnalysisInput,
 } from './core/pipeline.js';
 export {
-  MAX_OPTICAL_OCCLUSIONS,
-  MAX_SURFACE_CARDS_CHECKED,
-  createOpticalOcclusionIndex,
-  defaultUnitForPlatform,
-  deriveExtractionConfidence,
-  evaluateOpticalOcclusion,
-  formatConfidenceScoreLabel,
-  isMobilePlatform,
-  isOpticalCardCandidate,
-  isOpticalControlCandidate,
   resolveHitRect,
-  resolveSafeAreaInsets,
   resolveSpatialBounds,
   resolveVisibleRect,
   resolveVisualRect,
   validateAtomBoundsEvidence,
-  validateOpticalOcclusions,
+} from './core/evidence/bounds.js';
+export type { ResolvedAtomBound } from './core/evidence/bounds.js';
+export {
+  defaultUnitForPlatform,
+  deriveExtractionConfidence,
+  formatConfidenceScoreLabel,
+  isMobilePlatform,
   validatePlatformKind,
+} from './core/evidence/confidence.js';
+export {
+  MAX_SURFACE_CARDS_CHECKED,
+  isOpticalCardCandidate,
+  isOpticalControlCandidate,
+} from './core/evidence/eligibility.js';
+export {
+  MAX_OPTICAL_OCCLUSIONS,
+  createOpticalOcclusionIndex,
+  evaluateOpticalOcclusion,
+  validateOpticalOcclusions,
+} from './core/evidence/occlusion.js';
+export type { OpticalOcclusionCheck, OpticalOcclusionIndex } from './core/evidence/occlusion.js';
+export {
+  resolveSafeAreaInsets,
   validateSafeAreaInsets,
   validateSnapshotSafeArea,
-} from './core/capture-evidence.js';
-export type {
-  OpticalOcclusionCheck,
-  OpticalOcclusionIndex,
-  ResolvedAtomBound,
-  ResolvedSafeArea,
-} from './core/capture-evidence.js';
+} from './core/evidence/safe-area.js';
+export type { ResolvedSafeArea } from './core/evidence/safe-area.js';
 
 // ---------------------------------------------------------------------------
 // Node Runtime Orchestration

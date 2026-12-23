@@ -13,7 +13,7 @@ import { launchScanBrowser, scanUrls } from '../src/adapters/web/browser.js';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { relativeLuminance, wcagContrastRatio } from '../src/core/geometry.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
-import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { Browser } from 'playwright';
 

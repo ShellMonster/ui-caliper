@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { analyzePillOpticalAlignment, type PillOpticalOptions } from '../src/core/pill-optical.js';
+import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';
+import type { PillOpticalOptions } from '../src/core/optical/primitives.js';
 import { createPixelImage } from '../src/core/png-codec.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 

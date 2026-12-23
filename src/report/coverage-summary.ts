@@ -2,7 +2,7 @@ import {
   defaultUnitForPlatform,
   deriveExtractionConfidence,
   formatConfidenceScoreLabel,
-} from '../core/capture-evidence.js';
+} from '../core/evidence/confidence.js';
 import { normalizeReportLang } from '../core/i18n.js';
 import type { CoordUnit, ExtractionConfidence, PlatformKind, ReportLang } from '../core/types/base.js';
 import type { GeometryEvidenceSource, SafeAreaEdgeCoverage, SafeAreaEvidenceSource } from '../core/types/bounds.js';

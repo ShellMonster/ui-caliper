@@ -4,8 +4,9 @@ import { analyzeDomLayoutRules } from '../src/core/dom-rules.js';
 import { compareVisualAtoms } from '../src/core/order.js';
 import { makeBoxRect, median, round2 } from '../src/core/geometry.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
-import { analyzeRailGrid, mergeAdditionalFindings } from '../src/core/rails.js';
-import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
+import { analyzeRailGrid } from '../src/core/rails/analyze.js';
+import { mergeAdditionalFindings } from '../src/core/rails/score.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import { buildSpatialIndex } from '../src/core/spatial-index.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 

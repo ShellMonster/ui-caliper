@@ -1,4 +1,4 @@
-import { resolveFindingRect } from './capture-evidence.js';
+import { resolveFindingRect } from './evidence/bounds.js';
 import { clamp } from './geometry.js';
 import type { BoxRect, CropRect } from './types/bounds.js';
 import type { LayoutFinding } from './types/l0/finding.js';

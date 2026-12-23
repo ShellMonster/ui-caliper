@@ -1,4 +1,4 @@
-import { hitBoundsKind, resolveHitRect } from './capture-evidence.js';
+import { hitBoundsKind, resolveHitRect } from './evidence/bounds.js';
 import { GUIDELINE_CATALOG } from './guideline-catalog.js';
 import { buildSpatialIndex } from './spatial-index.js';
 import type { VisualAtom } from './types/atom.js';

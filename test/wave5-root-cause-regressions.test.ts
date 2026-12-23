@@ -15,14 +15,12 @@ import {
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { makeBoxRect } from '../src/core/geometry.js';
-import {
-  analyzePillOpticalAlignment,
-  measurePillOpticalInImage,
-} from '../src/core/pill-optical.js';
+import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';
+import { measurePillOpticalInImage } from '../src/core/optical/measure-pill.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { decodePng, type PixelImage } from '../src/core/png-codec.js';
-import { analyzeRailGrid } from '../src/core/rails.js';
-import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
+import { analyzeRailGrid } from '../src/core/rails/analyze.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
 import { buildHtmlReport } from '../src/report/html-report.js';

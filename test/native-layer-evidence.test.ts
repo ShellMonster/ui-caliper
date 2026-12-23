@@ -9,10 +9,8 @@ import {
 } from '../src/adapters/ios/index.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { validateBoxRect } from '../src/core/layer-rules.js';
-import {
-  analyzePillOpticalAlignment,
-  measurePillOpticalInImage,
-} from '../src/core/pill-optical.js';
+import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';
+import { measurePillOpticalInImage } from '../src/core/optical/measure-pill.js';
 import { createPixelImage, decodePng, encodePng, type PixelImage } from '../src/core/png-codec.js';
 import { computeSharedFrameOpticalOcclusions } from '../src/adapters/native-layer-occlusions.js';
 import type { BoxRect } from '../src/core/types/bounds.js';

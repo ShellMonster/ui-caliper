@@ -2,7 +2,7 @@ import { loadavg } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
 import { makeBoxRect, median, round2 } from '../src/core/geometry.js';
-import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { Sample } from './performance-gate.js';
 

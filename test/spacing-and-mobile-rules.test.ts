@@ -8,8 +8,10 @@ import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage } from '../src/core/png-codec.js';
-import { buildOverlayDto, analyzeRailGrid, computeGridScore } from '../src/core/rails.js';
-import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
+import { analyzeRailGrid } from '../src/core/rails/analyze.js';
+import { buildOverlayDto } from '../src/core/rails/overlay-dto.js';
+import { computeGridScore } from '../src/core/rails/score.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { PageScanResult } from '../src/core/types/scan.js';
 

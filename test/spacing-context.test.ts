@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { analyzeCaptureSnapshot, type CaptureSnapshot } from '../src/index.js';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
-import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 
 const viewport = { width: 390, height: 844 };

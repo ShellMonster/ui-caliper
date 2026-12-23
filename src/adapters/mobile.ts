@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { MAX_OPTICAL_OCCLUSIONS } from '../core/capture-evidence.js';
+import { MAX_OPTICAL_OCCLUSIONS } from '../core/evidence/occlusion.js';
 import { createPngFrame } from '../core/png-codec.js';
 import type { CropPlanOptions } from '../core/crops.js';
 import { normalizeReportLang, pickLang } from '../core/i18n.js';
@@ -7,9 +7,9 @@ import {
   validateBoxRect,
   validatePopoverLayerRuleOptions,
 } from '../core/layer-rules.js';
-import type { PillOpticalOptions } from '../core/pill-optical.js';
+import type { PillOpticalOptions } from '../core/optical/primitives.js';
 import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../runtime/node-pipeline.js';
-import type { SpacingRuleOptions } from '../core/spacing-rules.js';
+import type { SpacingRuleOptions } from '../core/rules/spacing/context.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang } from '../core/types/base.js';
 import type { BoxRect } from '../core/types/bounds.js';
 import type { AnalyzerOptions } from '../core/types/config.js';

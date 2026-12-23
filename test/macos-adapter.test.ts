@@ -16,10 +16,10 @@ import {
   validateExplicitMacOSScreenshotPng,
 } from '../src/adapters/macos/index.js';
 import { analyzeDomLayoutRules } from '../src/core/dom-rules.js';
-import { analyzePillOpticalAlignment } from '../src/core/pill-optical.js';
+import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage, decodePng, encodePng } from '../src/core/png-codec.js';
-import { analyzeRailGrid } from '../src/core/rails.js';
+import { analyzeRailGrid } from '../src/core/rails/analyze.js';
 
 const FIXTURE_DIR = resolve(process.cwd(), 'test/fixtures/macos-capture');
 

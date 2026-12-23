@@ -11,7 +11,7 @@ import { analyzeLayerAnchorRules } from '../src/core/layer-rules.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage, encodePng } from '../src/core/png-codec.js';
-import { buildOverlayDto } from '../src/core/rails.js';
+import { buildOverlayDto } from '../src/core/rails/overlay-dto.js';
 import type { LayerKind } from '../src/core/types/base.js';
 import type { BoxRect } from '../src/core/types/bounds.js';
 import type { PageScanResult } from '../src/core/types/scan.js';

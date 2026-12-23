@@ -1,4 +1,4 @@
-import { HIT_BOUNDS_LABELS, hitBoundsKind, resolveFindingRect, resolveHitRect } from '../core/capture-evidence.js';
+import { HIT_BOUNDS_LABELS, hitBoundsKind, resolveFindingRect, resolveHitRect } from '../core/evidence/bounds.js';
 import { visibleBounds } from '../core/crops.js';
 import {
   RULE_CATALOG,

@@ -1,4 +1,4 @@
-import { validateSafeAreaInsets } from '../core/capture-evidence.js';
+import { validateSafeAreaInsets } from '../core/evidence/safe-area.js';
 import { round2, validateBoxRect } from '../core/geometry.js';
 import type { VisualAtom } from '../core/types/atom.js';
 import type { AtomBoundsEvidence, BoxRect, SafeAreaInsets, SnapshotSafeArea } from '../core/types/bounds.js';

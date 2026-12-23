@@ -1,11 +1,11 @@
 import { chromium } from 'playwright';
 import { expect, it } from 'vitest';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
-import { analyzePillOpticalAlignment } from '../src/core/pill-optical.js';
+import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { diffScanFindings } from '../src/report/finding-evidence.js';
 import { decodePng } from '../src/core/png-codec.js';
-import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 
 it('keeps monospace contrast stable across consecutive DPR 2 widths and detects faint ink', async () => {
   const browser = await chromium.launch();

@@ -17,10 +17,8 @@ import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
 import { analyzeCaptureSnapshot } from '../src/runtime/node-pipeline.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
-import {
-  analyzePillOpticalAlignment,
-  measurePillOpticalInImage,
-} from '../src/core/pill-optical.js';
+import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';
+import { measurePillOpticalInImage } from '../src/core/optical/measure-pill.js';
 import { writeScanReportFiles } from '../src/runtime/report-writer.js';
 import {
   createPixelImage,
@@ -29,7 +27,8 @@ import {
   encodePng,
   type PixelImage,
 } from '../src/core/png-codec.js';
-import { analyzeRailGrid, buildOverlayDto } from '../src/core/rails.js';
+import { analyzeRailGrid } from '../src/core/rails/analyze.js';
+import { buildOverlayDto } from '../src/core/rails/overlay-dto.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 
 function fillRect(

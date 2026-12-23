@@ -1,4 +1,5 @@
-import { defaultUnitForPlatform, validateAtomBoundsEvidence } from './capture-evidence.js';
+import { validateAtomBoundsEvidence } from './evidence/bounds.js';
+import { defaultUnitForPlatform } from './evidence/confidence.js';
 import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
 import { evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';

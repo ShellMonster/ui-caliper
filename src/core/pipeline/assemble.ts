@@ -1,0 +1,139 @@
+import { deriveExtractionConfidence, isMobilePlatform } from '../evidence/confidence.js';
+import type { RailGridAnalysis } from '../types/analysis.js';
+import type { VisualAtom } from '../types/atom.js';
+import type { ExtractionConfidence } from '../types/base.js';
+import type { AnalysisCoverage } from '../types/evidence.js';
+import type { PreparedPipelineContext } from './prepare.js';
+import type { L0StageResult } from './run-l0.js';
+import type { StandardsStageResult } from './standards.js';
+
+/**
+ * Builds the `AnalysisCoverage` structure for the completed L0 stages.
+ */
+export function buildAnalysisCoverage(
+  ctx: PreparedPipelineContext,
+  l0: L0StageResult,
+): AnalysisCoverage {
+  const { input, platform } = ctx;
+  const {
+    rawAnalysis,
+    analysis,
+    retainedAtoms,
+    spacingExecuted,
+    spacingTruncation,
+    domRulesApplicable,
+    domRulesExecuted,
+    domTruncation,
+    mergedFindingsDropped,
+    resolvedSafeArea,
+    optical,
+  } = l0;
+
+  let withVisualRect = 0;
+  let withHitRect = 0;
+  let withVisibleRect = 0;
+  for (const atom of retainedAtoms) {
+    if (atom.visualRect) withVisualRect++;
+    if (atom.hitRect) withHitRect++;
+    if (atom.visibleRect) withVisibleRect++;
+  }
+
+  const domNodesVisited = analysis.perf.domNodesVisited ?? input.stats?.domNodesVisited;
+  const confidence = deriveExtractionConfidence(retainedAtoms.length, domNodesVisited ?? 0);
+  const extractionConfidence: ExtractionConfidence =
+    confidence === 'normal' && input.stats?.budgetReached ? 'low-coverage' : confidence;
+
+  return {
+    completeCoverageClaimed: false,
+    extractionConfidence,
+    atoms: {
+      ...(input.stats?.stopReason !== undefined ? { stopReason: input.stats.stopReason } : {}),
+      ...(input.stats?.budgetReached !== undefined
+        ? { budgetReached: input.stats.budgetReached }
+        : {}),
+      collected: input.atoms.length,
+      retained: retainedAtoms.length,
+      truncated: Math.max(0, input.atoms.length - retainedAtoms.length),
+    },
+    bounds: {
+      withVisualRect,
+      withHitRect,
+      withVisibleRect,
+    },
+    geometry: {
+      railsExecuted: true,
+      spacingExecuted,
+      domRulesApplicable,
+      domRulesExecuted,
+      mobileRulesApplicable: spacingExecuted && isMobilePlatform(platform),
+      truncated: Boolean(analysis.perf.truncation || input.stats?.budgetReached),
+      ...(analysis.perf.truncation
+        ? {
+            truncation: {
+              ...(rawAnalysis.perf.truncation ? { rails: rawAnalysis.perf.truncation } : {}),
+              ...(spacingTruncation ? { spacing: spacingTruncation } : {}),
+              ...(domTruncation ? { dom: domTruncation } : {}),
+              ...(mergedFindingsDropped ? { mergedFindingsDropped } : {}),
+            },
+          }
+        : {}),
+    },
+    safeArea: {
+      applicable: resolvedSafeArea.applicable,
+      status: resolvedSafeArea.status,
+      ...(resolvedSafeArea.top ? { top: resolvedSafeArea.top } : {}),
+      ...(resolvedSafeArea.bottom ? { bottom: resolvedSafeArea.bottom } : {}),
+      ...(resolvedSafeArea.left ? { left: resolvedSafeArea.left } : {}),
+      ...(resolvedSafeArea.right ? { right: resolvedSafeArea.right } : {}),
+    },
+    optical: {
+      executed: optical.executed,
+      ...(optical.disabledReason ? { disabledReason: optical.disabledReason } : {}),
+      ...(optical.occlusionCount !== undefined ? { occlusionCount: optical.occlusionCount } : {}),
+      ...(optical.occlusionLimit !== undefined ? { occlusionLimit: optical.occlusionLimit } : {}),
+      eligible: optical.eligible,
+      skippedOccluded: optical.occludedAtoms.length,
+      skippedTruncated: optical.skippedTruncated,
+      evaluable: optical.evaluable,
+      evaluated: optical.evaluated,
+      insufficientEvidence: optical.insufficientEvidence,
+      occludedAtoms: optical.occludedAtoms,
+      ...(optical.probedOpticalAtomIds && {
+        probedOpticalAtomIds: optical.probedOpticalAtomIds,
+        contrastPassedAtomIds: optical.contrastPassedAtomIds,
+      }),
+    },
+  };
+}
+
+/**
+ * Assembles the final `RailGridAnalysis` from L0 output, coverage, and optional L1/L2 standards.
+ */
+export function assemblePipelineAnalysis(
+  ctx: PreparedPipelineContext,
+  l0: L0StageResult,
+  coverage: AnalysisCoverage,
+  standards?: StandardsStageResult,
+): RailGridAnalysis {
+  const { analysis, totalAnalysisMs } = l0;
+  // Findings embed full atom objects. Keep new adapter hints out of existing
+  // T0 payloads while retaining the original atoms for the independent checks.
+  const findingAtom = (atom: VisualAtom): VisualAtom => {
+    if (atom.role === undefined && atom.horizontalScroll === undefined) return atom;
+    const { role, horizontalScroll, ...geometry } = atom;
+    return geometry;
+  };
+  const result: RailGridAnalysis = {
+    ...analysis,
+    ...(ctx.hasLayoutHints && {
+      findings: analysis.findings.map((f) => ({
+        ...f,
+        subject: findingAtom(f.subject),
+        anchor: findingAtom(f.anchor),
+      })),
+    }),
+    perf: { ...analysis.perf, analysisTimeMs: totalAnalysisMs },
+    coverage,
+  };
+  return standards ? { ...result, ...standards } : result;
+}

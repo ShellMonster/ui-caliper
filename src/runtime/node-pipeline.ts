@@ -4,7 +4,7 @@ import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../core/
 import { normalizeReportLang } from '../core/i18n.js';
 import { analyzeAtomsAndOptical } from '../core/pipeline.js';
 import { decodePng, encodePng, framePixels } from '../core/png-codec.js';
-import { buildOverlayDto } from '../core/rails.js';
+import { buildOverlayDto } from '../core/rails/overlay-dto.js';
 import type { RailGridAnalysis } from '../core/types/analysis.js';
 import type { ReportLang } from '../core/types/base.js';
 import type { AnalyzerOptions } from '../core/types/config.js';
@@ -12,8 +12,8 @@ import type { FindingCropArtifact, LayoutFinding } from '../core/types/l0/findin
 import type { CaptureSnapshot } from '../core/types/observation.js';
 import type { OpticalOcclusionOverflow } from '../core/types/paint.js';
 import type { PageScanResult } from '../core/types/scan.js';
-import type { PillOpticalOptions } from '../core/pill-optical.js';
-import type { SpacingRuleOptions } from '../core/spacing-rules.js';
+import type { PillOpticalOptions } from '../core/optical/primitives.js';
+import type { SpacingRuleOptions } from '../core/rules/spacing/context.js';
 import {
   nativeArtifactWriter,
   protectNativeInputs,

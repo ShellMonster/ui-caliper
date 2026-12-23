@@ -5,7 +5,7 @@ import { chromium, devices, type Browser, type BrowserContext, type JSHandle, ty
 import {
   isOpticalCardCandidate,
   isOpticalControlCandidate,
-} from '../../core/capture-evidence.js';
+} from '../../core/evidence/eligibility.js';
 import { planFindingCrops, type CropPlanOptions } from '../../core/crops.js';
 import {
   MAX_VIEWPORT_HEIGHT,
@@ -31,10 +31,10 @@ import { isolateOtherOverlaySurfacesInBrowser } from './programs/isolateOtherOve
 import { isolateWatermarkOverlaysInBrowser } from './programs/isolateWatermarkOverlaysInBrowser.js';
 import { restoreWatermarkOverlaysInBrowser } from './programs/restoreWatermarkOverlaysInBrowser.js';
 import { restoreLayerPixelShieldBestEffort, type LayerPixelIsolationPlan } from './pixel-shields.js';
-import type { PillOpticalOptions } from '../../core/pill-optical.js';
+import type { PillOpticalOptions } from '../../core/optical/primitives.js';
 import { analyzeAtomsAndOptical } from '../../core/pipeline.js';
 import { MAX_PNG_PIXELS, MAX_PNG_DIMENSION, decodePng, type PixelImage } from '../../core/png-codec.js';
-import { buildOverlayDto } from '../../core/rails.js';
+import { buildOverlayDto } from '../../core/rails/overlay-dto.js';
 import {
   attachCropPathsToAnalysis,
   buildCropArtifact,

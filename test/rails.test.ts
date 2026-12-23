@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { checkPerformance } from './performance.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
-import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
-import { analyzeRailGrid, buildOverlayDto, buildSparseRails } from '../src/core/rails.js';
+import { analyzeRailGrid } from '../src/core/rails/analyze.js';
+import { buildSparseRails } from '../src/core/rails/cluster.js';
+import { buildOverlayDto } from '../src/core/rails/overlay-dto.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { PageScanResult } from '../src/core/types/scan.js';
 

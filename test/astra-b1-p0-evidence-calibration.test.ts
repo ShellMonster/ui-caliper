@@ -4,7 +4,7 @@ import { makeBoxRect } from '../src/core/geometry.js';
 import { renderFindingCropPngFromImage } from '../src/core/offscreen-redline.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage, decodePng } from '../src/core/png-codec.js';
-import { buildOverlayDto, formatOverlayFindingBadge } from '../src/core/rails.js';
+import { buildOverlayDto, formatOverlayFindingBadge } from '../src/core/rails/overlay-dto.js';
 import { RULE_CATALOG } from '../src/core/rule-catalog.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { PageScanResult } from '../src/core/types/scan.js';

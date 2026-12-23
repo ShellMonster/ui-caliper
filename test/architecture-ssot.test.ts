@@ -16,8 +16,9 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { formatConfidenceScoreLabel } from '../src/core/capture-evidence.js';
-import { analyzeRailGrid, formatOverlayFindingBadge } from '../src/core/rails.js';
+import { formatConfidenceScoreLabel } from '../src/core/evidence/confidence.js';
+import { analyzeRailGrid } from '../src/core/rails/analyze.js';
+import { formatOverlayFindingBadge } from '../src/core/rails/overlay-dto.js';
 import { FINDING_RULES, RULE_CATALOG } from '../src/core/rule-catalog.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { FindingRule, LayoutFinding } from '../src/core/types/l0/finding.js';
@@ -38,10 +39,6 @@ const TRANSITIONAL_ARCHITECTURE_VIOLATIONS: readonly string[] = [
   'adapters/macos/mapper.ts lines 987',
   'adapters/macos/protocol.ts lines 1178',
   'adapters/web/browser.ts lines 1434',
-  'core/capture-evidence.ts lines 803',
-  'core/pill-optical.ts lines 2925',
-  'core/rails.ts lines 1899',
-  'core/spacing-rules.ts lines 3330',
   'interfaces/mcp.ts lines 1050',
 ];
 
@@ -390,8 +387,9 @@ describe('Architecture & SSOT Permanent Guards', () => {
       write('src/index.ts', 'export const ok = 1;\n');
       write('src/core/types/l1/guideline.ts', 'export type GuidelineProfile = "off";\n');
       write('src/core/dom-rules.ts', "export * from './types/l1/guideline.js';\n");
-      write('src/core/rails.ts', "export * from './types/l1/guideline.js';\n");
-      write('src/core/spacing-rules.ts', "export { type GuidelineProfile } from './types/l1/guideline.js';\n");
+      write('src/core/rails/analyze.ts', "export * from '../types/l1/guideline.js';\n");
+      write('src/core/rules/spacing/analyze.ts', "export { type GuidelineProfile } from '../../types/l1/guideline.js';\n");
+      write('src/core/optical/analyze.ts', "export * from '../types/l1/guideline.js';\n");
       write('src/report/ok.ts', "import { basename } from 'node:path';\nexport const b = basename('a/b');\n");
       write('src/report/bad-fs.ts', "import { readFileSync } from 'node:fs';\nexport const r = readFileSync;\n");
       write('src/report/bad-reexport.ts', "export { readFileSync } from 'node:fs';\n");
@@ -420,8 +418,9 @@ describe('Architecture & SSOT Permanent Guards', () => {
 
       const found = violations(tmpRoot);
       expect(found).toContain('core/dom-rules.ts tier -> core/types/l1/guideline.ts');
-      expect(found).toContain('core/rails.ts tier -> core/types/l1/guideline.ts');
-      expect(found).toContain('core/spacing-rules.ts tier -> core/types/l1/guideline.ts');
+      expect(found).toContain('core/rails/analyze.ts tier -> core/types/l1/guideline.ts');
+      expect(found).toContain('core/rules/spacing/analyze.ts tier -> core/types/l1/guideline.ts');
+      expect(found).toContain('core/optical/analyze.ts tier -> core/types/l1/guideline.ts');
       expect(found).toContain('report/bad-fs.ts report external node:fs');
       expect(found).toContain('report/bad-reexport.ts report external node:fs');
       expect(found).toContain('report/bad-os.ts report external node:os');
@@ -494,7 +493,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
     const listeners: Array<(file: string) => void> = [];
     const invalidated: string[] = [];
     const programId = join(REPO_ROOT, 'src/adapters/web/programs/extractVisualAtomsInBrowser.ts');
-    const otherId = join(REPO_ROOT, 'src/core/rails.ts');
+    const otherId = join(REPO_ROOT, 'src/core/rails/analyze.ts');
     const mockModProgram = { id: programId };
     const mockModOther = { id: otherId };
     plugin!.configureServer!({
@@ -508,7 +507,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
       },
     });
     expect(listeners).toHaveLength(1);
-    listeners[0](join(REPO_ROOT, 'src/core/rails.ts'));
+    listeners[0](join(REPO_ROOT, 'src/core/rails/analyze.ts'));
     expect(invalidated).toEqual([]);
     listeners[0](join(REPO_ROOT, 'src/adapters/web/page-shared/trigger-shell.ts'));
     expect(invalidated).toEqual([programId]);
