@@ -51,6 +51,7 @@ import {
   buildCropArtifact,
   sanitizeArtifactSlug,
   protectNativeInputs,
+  type ProtectedInput,
   writeNativeReports,
 } from '../../runtime/node-pipeline.js';
 import {
@@ -85,7 +86,7 @@ export interface ScanTargetOptions {
   readonly viewports?: readonly ViewportPreset[];
   readonly outDir?: string;
   /** Additional read-only inputs (such as the CLI layout spec), including filesystem aliases. */
-  readonly protectedInputPaths?: readonly string[];
+  readonly protectedInputPaths?: readonly ProtectedInput[];
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   /** Capture zoomed local redline crops around each finding. Default: true (when captureScreenshots !== 'never') */
   readonly captureCrops?: boolean;

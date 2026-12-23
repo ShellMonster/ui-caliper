@@ -8,7 +8,7 @@ import {
   validatePopoverLayerRuleOptions,
 } from '../core/layer-rules.js';
 import type { PillOpticalOptions } from '../core/pill-optical.js';
-import { analyzeCaptureSnapshot, protectNativeInputs, writeNativeReports } from '../runtime/node-pipeline.js';
+import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../runtime/node-pipeline.js';
 import type { SpacingRuleOptions } from '../core/spacing-rules.js';
 import {
   VALID_LAYER_KINDS,
@@ -74,7 +74,7 @@ export interface MobileScanOptions {
   readonly nativeMeasurements?: NativeCaptureMeasurements;
   readonly outDir?: string;
   /** Additional read-only inputs (such as the CLI layout spec), including filesystem aliases. */
-  readonly protectedInputPaths?: readonly string[];
+  readonly protectedInputPaths?: readonly ProtectedInput[];
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;

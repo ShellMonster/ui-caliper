@@ -9,7 +9,7 @@ import type {
   PageScanResult,
   ReportLang,
 } from '../../core/types.js';
-import { analyzeCaptureSnapshot, protectNativeInputs, writeNativeReports } from '../../runtime/node-pipeline.js';
+import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../../runtime/node-pipeline.js';
 import {
   captureMacOSWindow,
   checkMacOSCapturePermissions,
@@ -62,7 +62,7 @@ export interface MacOSScanOptions extends Omit<MacOSAdaptOptions, 'screenshotPng
   /** Optional output directory for `report.json`, `report.html`, and optional redline PNGs. */
   readonly outDir?: string;
   /** Additional read-only inputs (such as the CLI layout spec), including filesystem aliases. */
-  readonly protectedInputPaths?: readonly string[];
+  readonly protectedInputPaths?: readonly ProtectedInput[];
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;

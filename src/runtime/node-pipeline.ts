@@ -42,15 +42,24 @@ export interface SnapshotAnalyzeOptions {
   readonly showGlobalRails?: boolean;
 }
 
-function identity({ dev, ino }: BigIntStats): string {
+type FileIdentity = Pick<BigIntStats, 'dev' | 'ino'>;
+
+/** A path can change between reading a CLI input and starting a scan. */
+export type ProtectedInput = string | (FileIdentity & { readonly path: string });
+
+function identity({ dev, ino }: FileIdentity): string {
   return `${dev}:${ino}`;
 }
 
 /** Index every explicit input before writing, including later frames and aliases. */
-export async function protectNativeInputs(paths: readonly (string | undefined)[]) {
+export async function protectNativeInputs(paths: readonly (ProtectedInput | undefined)[]) {
   const inputs = new Map<string, string>();
-  for (const path of paths) {
-    if (path) inputs.set(identity(await stat(resolve(path), { bigint: true })), path);
+  for (const entry of paths) {
+    if (!entry) continue;
+    const path = typeof entry === 'string' ? entry : entry.path;
+    // Protect both the file actually read and any replacement at the same path.
+    if (typeof entry !== 'string') inputs.set(identity(entry), path);
+    inputs.set(identity(await stat(resolve(path), { bigint: true })), path);
   }
   return (target: string, file: BigIntStats) => {
     const input = inputs.get(identity(file));

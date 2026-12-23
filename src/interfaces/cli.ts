@@ -3,8 +3,9 @@ import { validateGuidelineProfile, validateLayoutSpec } from '../core/guidelines
 import type { GuidelineProfile, LayoutSpec } from '../core/types.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import type { ProtectedInput } from '../runtime/node-pipeline.js';
 import { type ScanView, describeFinding, toReportFinding } from '../report/finding-evidence.js';
 import {
   formatConfidenceScoreLabel,
@@ -313,7 +314,7 @@ async function main() {
   let maxLayersPerPage = fileCfg.maxLayersPerPage ?? 6;
   let guidelines: GuidelineProfile | undefined;
   let layoutSpec: LayoutSpec | undefined;
-  const protectedInputPaths: string[] = [];
+  const protectedInputPaths: ProtectedInput[] = [];
   let gridStepPx: number | undefined = fileCfg.gridStepPx;
   let minTouchTargetPx: number | undefined = fileCfg.minTouchTargetPx;
   let safeAreaTop: number | undefined = fileCfg.safeAreaTop;
@@ -405,10 +406,16 @@ async function main() {
       guidelines = profile;
     } else if (arg === '--layout-spec') {
       const path = await realpath(consumeFlagValue(arg));
-      protectedInputPaths.push(path);
-      const spec: unknown = JSON.parse(await readFile(path, 'utf8'));
-      validateLayoutSpec(spec);
-      layoutSpec = spec;
+      const file = await open(path, 'r');
+      try {
+        const { dev, ino } = await file.stat({ bigint: true });
+        const spec: unknown = JSON.parse(await file.readFile('utf8'));
+        validateLayoutSpec(spec);
+        protectedInputPaths.push({ path, dev, ino });
+        layoutSpec = spec;
+      } finally {
+        await file.close();
+      }
     } else if (arg === '--grid-step') {
       gridStepPx = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--min-touch-target') {

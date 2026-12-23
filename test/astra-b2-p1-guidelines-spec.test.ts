@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -381,6 +382,51 @@ describe('adapter evidence completeness', () => {
     }
   }, 30000);
 });
+
+it('protects both the spec read by the CLI and its replacement during dev startup', async () => {
+  const listener = createServer();
+  await new Promise<void>((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const address = listener.address();
+  await new Promise<void>(resolve => listener.close(() => resolve()));
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP port');
+
+  const dir = mkdtempSync(join(tmpdir(), 'caliper-spec-rotation-'));
+  try {
+    const input = join(dir, 'spec.json');
+    const original = JSON.stringify(spec({}, {
+      platform: 'web', scope: 'save', pageMargin: { exact: 80, unit: 'px' },
+    }));
+    const replacement = JSON.stringify({ version: 1, rules: [] });
+    writeFileSync(input, original);
+    linkSync(input, join(dir, 'report.json'));
+    writeFileSync(join(dir, 'serve.cjs'), `
+      const fs = require('node:fs');
+      fs.renameSync('spec.json', 'backup.json');
+      fs.writeFileSync('spec.json', ${JSON.stringify(replacement)});
+      fs.linkSync('spec.json', 'report.html');
+      require('node:http').createServer((req, res) => {
+        res.setHeader('Content-Type', 'text/html');
+        res.end('<button data-testid="save">Save</button>');
+      }).listen(${address.port}, '127.0.0.1');
+    `);
+    const result = spawnSync(process.execPath, [
+      '--import', 'tsx', 'src/interfaces/cli.ts', 'dev', `"${process.execPath}" serve.cjs`,
+      '--cwd', dir, '--port', String(address.port), '--viewports', '13inch', '--screenshots', 'never',
+      '--layout-spec', input, '--out', dir, '--json',
+    ], { encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(1);
+    const payload = JSON.parse(result.stdout);
+    expect(payload.views[0].specViolations).toMatchObject([{ ruleId: 'orders' }]);
+    expect(readFileSync(join(dir, 'backup.json'), 'utf8')).toBe(original);
+    expect(readFileSync(input, 'utf8')).toBe(replacement);
+    expect(payload.reportWriteErrors).toEqual([
+      expect.stringMatching(/report\.json.*conflicts with scan input/),
+      expect.stringMatching(/report\.html.*conflicts with scan input/),
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);
 
 it('protects layout spec inputs from native and Web reports and native PNG aliases', () => {
   const dir = mkdtempSync(join(tmpdir(), 'caliper-spec-paths-'));
