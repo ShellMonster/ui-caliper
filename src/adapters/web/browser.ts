@@ -769,6 +769,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
     const scanTarget = async (vp: ViewportPreset, url: string, ordinal: number) => {
       const results: ScanView[] = [];
       const attempts: LayerAttempt[] = [];
+      const initialFailures: LayerAttempt[] = [];
       const timings = newTimings();
       const started = performance.now();
       const mobile = !!options.mobileEmulation && (vp.id === 'iphone-15' || vp.id === 'pixel-8');
@@ -950,7 +951,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         const base = await measureView(page, vp, extracted, viewOptions(filePrefix), timings, 2, baseLayer,
           multiLayerEnabled ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) } : undefined, budget);
         if (!expired && !page.isClosed()) verifyDocument();
-        results.push({ ...base, url: main.url, httpStatus: main.httpStatus, layerAttempts: layerInteractions.length ? attempts : undefined });
+        results.push({ ...base, url: main.url, httpStatus: main.httpStatus });
         if (expired) return results;
         phase = 'layers';
 
@@ -1285,7 +1286,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 }
               } catch (err) {
                 if (expired || !baselineVerified) throw err;
-                // Continue scanning remaining initial overlays / triggers
+                initialFailures.push({
+                  label: initial.label, triggerSelector: initial.selector, status: 'failed',
+                  error: `Initial ${initial.kind} layer failed: ${errorText(err)}`,
+                });
               }
             }
 
@@ -1332,7 +1336,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         results.push({
           url: current?.url ?? url, title: '', platform: 'web', unit: 'px', viewport: vp,
           phase, httpStatus: current?.httpStatus, timings,
-          layerAttempts: !results.length && layerInteractions.length ? attempts : undefined,
           analysis: createEmptyAnalysis(vp),
           error: failure && !message.includes(failure) ? `${failure}. ${message}` : message,
           scannedAt: new Date().toISOString(),
@@ -1341,6 +1344,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         clearTimeout(deadline);
         for (const { label, triggerSelector } of layerInteractions.slice(attempts.length)) {
           attempts.push({ label, triggerSelector, status: 'skipped', error: 'Scan stopped before interaction' });
+        }
+        // Initial surfaces do not consume explicit interaction slots.
+        if (initialFailures.length || attempts.length) {
+          results[0] = { ...results[0], layerAttempts: [...initialFailures, ...attempts] };
         }
         if (expired) sessions.delete(mobile);
         if (!shared || !sessions.has(mobile)) await context?.close().catch(() => {});

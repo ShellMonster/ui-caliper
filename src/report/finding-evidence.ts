@@ -5,6 +5,7 @@ import {
   type RuleLimitationKey,
 } from '../core/rule-catalog.js';
 import type {
+  AtomDecision,
   CoordUnit,
   FindingReview,
   FindingRule,
@@ -231,6 +232,15 @@ function semanticTarget(atom: { testId?: string; selector: string }): string {
   return atom.testId ? `test:${atom.testId}` : `selector:${atom.selector}`;
 }
 
+function sameTarget(before?: AtomDecision | null, after?: AtomDecision | null): boolean {
+  if (!before || !after) return false;
+  // A selector path can be reused by a different control after insertion or reordering.
+  if (before.testId?.trim() || /^#[^\s>+~:]+$/.test(before.selector)) return true;
+  const normalize = (label: string) => label?.trim().replace(/\s+/g, ' ');
+  const label = normalize(before.label);
+  return !!before.kind && before.kind === after.kind && !!label && label === normalize(after.label);
+}
+
 function indexViews(views: readonly ScanView[]) {
   const groups = new Map<string, ScanView[]>();
   for (const view of views) {
@@ -248,7 +258,8 @@ function indexViews(views: readonly ScanView[]) {
 }
 
 function indexFindings(views: readonly ScanView[]) {
-  const targets = new Map<string, number>();
+  // A missing key is unverified, a repeated key is ambiguous.
+  const targets = new Map<string, AtomDecision | null>();
   const probed = new Set<string>();
   const contrastPassed = new Set<string>();
   const findings = new Map<string, LayoutFinding[]>();
@@ -258,7 +269,7 @@ function indexFindings(views: readonly ScanView[]) {
     const passed = new Set(optical?.contrastPassedAtomIds);
     for (const decision of analysis.decisions) {
       const key = semanticTarget(decision);
-      targets.set(key, (targets.get(key) ?? 0) + 1);
+      targets.set(key, targets.has(key) ? null : decision);
       if (optical?.executed && probes.has(decision.atomId)) {
         probed.add(key);
         if (passed.has(decision.atomId)) contrastPassed.add(key);
@@ -308,7 +319,7 @@ export function diffScanFindings(
       const f = old[0] ?? next[0];
       const targets = [semanticTarget(f.subject), semanticTarget(f.anchor)];
       const ambiguous = left.length > 1 || right.length > 1 || old.length > 1 || next.length > 1 ||
-        targets.some(t => (a.targets.get(t) ?? 0) > 1 || (b.targets.get(t) ?? 0) > 1);
+        targets.some(t => a.targets.get(t) === null || b.targets.get(t) === null);
       if (ambiguous) {
         for (const before of old) changes.push({ url, viewport, layer, status: 'ambiguous', before });
         for (const after of next) changes.push({ url, viewport, layer, status: 'ambiguous', after });
@@ -321,7 +332,7 @@ export function diffScanFindings(
       const needsPixels = RULE_CATALOG[f.rule]?.defaultMeasurement === 'pixels' ||
         [...old, ...next].some(item => item.opticalMetrics || item.evidence?.measurement === 'pixels' ||
           item.evidence?.measurement === 'pixel-estimate');
-      const verified = comparable && targets.every(t => a.targets.has(t) && b.targets.has(t)) &&
+      const verified = comparable && targets.every(t => sameTarget(a.targets.get(t), b.targets.get(t))) &&
         (!needsPixels || contrastFixed || (old.length && next.length && right[0].analysis.coverage?.optical.executed));
       const status = !verified ? 'unverified' : !old.length ? 'new' : next.length ? 'persisting' : 'resolved';
       changes.push({ url, viewport, layer, status, before: old[0], after: next[0] });

@@ -9,6 +9,7 @@ import {
   type PageScanResult, type ScanView, type VisualAtom,
 } from '../src/index.js';
 import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/dom-extractor.js';
+import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
 import { writeNativeReports } from '../src/runtime/node-pipeline.js';
 
 vi.mock(import('../src/adapters/web/dom-extractor.js'), async original => {
@@ -17,6 +18,7 @@ vi.mock(import('../src/adapters/web/dom-extractor.js'), async original => {
 });
 
 it('uses JSON IPC for base and overlay, records budgets and verifies contrast per semantic target', async () => {
+  vi.mocked(unpackExtractedVisualAtomsResult).mockClear();
   const buttons = Array.from({ length: 10 }, (_, i) => `<button data-testid="b${i}">Button ${i}</button>`).join('');
   const server = createServer((_, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -85,6 +87,68 @@ it('uses JSON IPC for base and overlay, records budgets and verifies contrast pe
     server.closeAllConnections();
   }
 }, 20000);
+
+const webFixture = (html: string) => ({
+  urls: [`data:text/html;charset=utf-8,${encodeURIComponent('<!doctype html>' + html)}`],
+  viewports: [VIEWPORT_PRESETS['13inch']], captureScreenshots: 'never', readySelector: 'button', waitAfterLoadMs: 0,
+} as const);
+
+it('does not borrow passing contrast from a different button at the same position', async () => {
+  const opts = webFixture(`<style>button{width:104px;height:38px;background:white;color:black;margin:10px}</style>
+    <button style="color:#ccc">Pay now</button><button>Cancel</button>
+    <button style="color:#ccc">Save draft</button>
+    ${Array.from({ length: 6 }, (_, i) => `<button>Option ${i}</button>`).join('')}`);
+  const { results: before } = await scanUrls(opts);
+  const { results: [after] } = await scanUrls({ ...opts, beforeScan: async page => {
+    await page.evaluate(() => {
+      const [pay, cancel, save] = document.querySelectorAll('button');
+      pay.style.width = '600px';
+      pay.before(cancel);
+      save.style.color = 'black';
+    });
+  } });
+  const finding = before[0].analysis.findings.find(f => f.rule === 'low-contrast-text' && f.subject.label.includes('Pay now'))!;
+  expect(finding.subject).toMatchObject({ selector: 'button:nth-of-type(1)', label: 'button "Pay now"' });
+  const decisions = after.analysis.decisions;
+  const cancel = decisions.find(d => d.selector === finding.subject.selector)!;
+  const pay = decisions.find(d => d.label === finding.subject.label)!;
+  expect(cancel.label).toBe('button "Cancel"');
+  const optical = after.analysis.coverage!.optical;
+  expect(optical.probedOpticalAtomIds).not.toContain(pay.atomId);
+  expect(optical.contrastPassedAtomIds).toContain(cancel.atomId);
+  const change = (view: ScanView, text: string) => diffScanFindings(before, [view], { sameConfiguration: true })
+    .find(c => c.before?.rule === 'low-contrast-text' && c.before.subject.label.includes(text))?.status;
+  expect(change(after, 'Pay now')).toBe('unverified');
+  expect(change(after, 'Save draft')).toBe('resolved');
+  const save = decisions.find(d => d.label.includes('Save draft'))!;
+  const withIdentity = (label: string, kind = save.kind) => change({ ...after, analysis: {
+    ...after.analysis, decisions: decisions.map(d => d === save ? { ...d, label, kind } : d),
+  } }, 'Save draft');
+  expect(withIdentity('  ')).toBe('unverified');
+  expect(withIdentity(save.label, 'heading')).toBe('unverified');
+  expect(withIdentity('  button "Save   draft"  ')).toBe('resolved');
+}, 15000);
+
+it('reports malformed initial dialog JSON as a partial scan and continues with other layers', async () => {
+  const opts = webFixture(`<button>Base</button>
+    <div role="dialog" aria-label="Broken" style="position:fixed;top:100px;background:white">
+      <button data-testid="broken">First</button></div>
+    <div role="dialog" aria-label="Healthy" style="position:fixed;top:300px;background:white">
+      <button>Second</button></div>
+    <script>
+      const stringify = JSON.stringify;
+      JSON.stringify = (value, ...args) => value?.stats && value.atoms?.some(a => a.testId === 'broken')
+        ? '{' : stringify(value, ...args);
+    </script>`);
+  const { results } = await scanUrls({ ...opts, exploreLayers: true, checkPillOptical: false });
+  expect(results.map(v => v.layer?.label)).toEqual(['主页面', 'Healthy']);
+  expect(results[0].layerAttempts).toMatchObject([{
+    label: 'Broken', status: 'failed', error: expect.stringMatching(/initial dialog.*JSON/i),
+  }]);
+  expect(buildCliSummaryJson(results)).toMatchObject({
+    partial: true, allFailed: false, totalErrors: 1, failures: [{ phase: 'layers' }],
+  });
+}, 15000);
 
 const viewport = { width: 400, height: 800 };
 const button: VisualAtom = {
