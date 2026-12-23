@@ -6,7 +6,13 @@ import type { BoxRect, GuidelineItem, ReportLang, VisualAtom } from './types.js'
 export const MAX_GUIDELINE_ITEMS = 20;
 
 type TargetRule = typeof GUIDELINE_CATALOG['web-target-size-minimum' | 'android-touch-target-spacing' | 'macos-pointer-target-size'];
-type Target = { atom: VisualAtom; rect: BoxRect; bounds: 'measured' | 'layout' | 'estimated' };
+type Target = {
+  atom: VisualAtom;
+  rect: BoxRect;
+  hitRect: BoxRect;
+  bounds: 'measured' | 'layout' | 'estimated';
+  skipSubject: boolean;
+};
 
 const interactiveRole = /^(button|link|checkbox|radio|switch|tab|option|menuitem(?:checkbox|radio)?|combobox|textbox|searchbox|slider|spinbutton|listbox|treeitem|scrollbar)$/i;
 
@@ -58,10 +64,12 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
     if (android && bounds !== 'measured') continue;
     const rect = web ? webTargetRect(hit.rect, viewport, atom.visibleRect) : hit.rect;
     if (!rect || !visible(rect)) continue;
+    let skipSubject = false;
     if (web) {
-      // Do not evaluate a partially off-screen viewport/scroll sliver as an undersized target when
+      // Do not evaluate a partially off-screen viewport/scroll sliver as an undersized subject when
       // the control's unclipped layout box is substantially larger (e.g. a 32px tree row showing 1px
       // at the viewport bottom edge or a 20px command row showing 2px at a scroll container edge).
+      // Keep the clipped target in `targets` so it remains in the neighbor geometry set!
       const isClippedSliver =
         (rect.height < 6 && hit.rect.height >= 16 && rect.height < hit.rect.height * 0.35) ||
         (rect.width < 6 && hit.rect.width >= 16 && rect.width < hit.rect.width * 0.35);
@@ -69,12 +77,13 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
         hit.rect.width >= limit &&
         hit.rect.height >= limit &&
         rect.height < limit &&
-        (hit.rect.bottom > viewport.bottom || hit.rect.top < viewport.top) &&
-        (!atom.visibleRect ||
-          (atom.visibleRect.top <= viewport.top + 0.5 && atom.visibleRect.bottom >= viewport.bottom - 0.5));
-      if (isClippedSliver || isViewportVerticalClip) continue;
+        ((hit.rect.bottom > viewport.bottom && Math.abs(rect.bottom - viewport.bottom) <= 0.5) ||
+          (hit.rect.top < viewport.top && Math.abs(rect.top - viewport.top) <= 0.5)) &&
+        Math.abs(rect.left - Math.max(viewport.left, hit.rect.left)) <= 0.5 &&
+        Math.abs(rect.right - Math.min(viewport.right, hit.rect.right)) <= 0.5;
+      skipSubject = isClippedSliver || isViewportVerticalClip;
     }
-    targets.push({ atom, rect, bounds });
+    targets.push({ atom, rect, hitRect: hit.rect, bounds, skipSubject });
   }
   if (!controls) return { skipReason: 'no-applicable-rules' };
   if (android && targets.length < 2) return { skipReason: targets.length ? 'insufficient-hit-rects' : 'missing-measured-hit-rect' };
@@ -106,6 +115,7 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
   // pathological STR bounding boxes that visit many nodes but yield few hits.
   let budget = 512 * targets.length;
   for (const a of targets) {
+    if (a.skipSubject) continue;
     const r = a.rect;
     if (web && !small(r)) continue;
     const query = web
@@ -125,8 +135,12 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
       } else {
         const rectangleDistance = Math.hypot(Math.max(0, s.left - r.midX, r.midX - s.right),
           Math.max(0, s.top - r.midY, r.midY - s.bottom));
-        const centerDistance = Math.hypot(r.midX - s.midX, r.midY - s.midY);
-        if (rectangleDistance < limit / 2 - eps || (small(s) && centerDistance < limit - eps)) {
+        // For a viewport/scroll-clipped neighbor `b`, its visible box `s` still blocks `a`'s 24px
+        // spacing circle (`rectangleDistance`), while its unclipped `hitRect` gives its true center
+        // so edge-clipping cannot artificially pull a neighbor's center closer to `a`.
+        const peerForCenter = b.skipSubject ? b.hitRect : s;
+        const centerDistance = Math.hypot(r.midX - peerForCenter.midX, r.midY - peerForCenter.midY);
+        if (rectangleDistance < limit / 2 - eps || (small(peerForCenter) && centerDistance < limit - eps)) {
           emit(a, b, { centerDistance, rectangleDistance });
           break; // one witness per undersized target
         }

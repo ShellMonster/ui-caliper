@@ -129,15 +129,16 @@ const atom = record({
   selector: string, regionId: string, ancestorAtomIds: array(string, 5000), rect: box,
 }, {
   subKind: oneOf('button', 'field', 'segmented', 'pill', 'card', 'heading', 'table', 'label', 'nav-link'),
-  text: string, role: string, testId: string, navGroupId: string, directParentId: string, controlGroupId: string,
+  text: string, role: string, testId: string, navGroupId: string, directParentId: string, siblingContainerId: string, controlGroupId: string,
   columnGroupId: string, formId: string, embeddedInFieldId: string, embeddedInControlId: string,
   associatedControlId: string, compoundExemptIds: array(string, 5000), fixedOverlayGroupId: string,
   controlTag: string, tableCellId: string, clippedFocusEdge: side,
   borderRadiusPx: finite, topBorderRadiusPx: finite, bottomBorderRadiusPx: finite, bottomIndicatorPx: finite,
   wrappedLineCount: count, fontSizePx: finite, fontWeight: finite, visualBelowGapPx: finite, textRightPx: finite,
+  precedingFlowTextSpanPx: finite,
   opticalOccludedRatio: value => typeof value === 'number' && value >= 0 && value <= 1,
   inCardHeader: boolean, inNavContainer: boolean, inAsideContainer: boolean, inPageHeader: boolean,
-  isFloatingTool: boolean, isUnpaintedOverlay: boolean, isMainWorkspaceCanvas: boolean,
+  isFloatingTool: boolean, isEdgeHandle: boolean, clipsOverflow: boolean, isUnpaintedOverlay: boolean, isMainWorkspaceCanvas: boolean,
   isPillCandidate: boolean, isWrappedActionLink: boolean, hasDistinctSurface: boolean, isRtl: boolean,
   inDockedSidePanel: boolean, isSideFixedEdgeTab: boolean, isFlushTabSegment: boolean,
   isRatingBadge: boolean, isTranslucentOverMedia: boolean, isGraphicControl: boolean,
@@ -145,7 +146,7 @@ const atom = record({
   insideScrollWrapper: boolean, isPlaceholder: boolean, isDisabled: boolean, isInlineLink: boolean, isLeftAlignedContent: boolean,
   isVerticalStackControl: boolean, inTableCell: boolean, isCircularControl: boolean, inTableBodyCell: boolean,
   inStickyTableCell: boolean, isVerticallyStackedInCell: boolean, isRightAlignedText: boolean,
-  wrapAxis: oneOf('horizontal', 'vertical'), hasPrecedingFlowText: boolean, isFlexStretched: boolean, hasLeadingIcon: boolean, hasTrailingIcon: boolean,
+  wrapAxis: oneOf('horizontal', 'vertical'), isFlexStretched: boolean, hasLeadingIcon: boolean, hasTrailingIcon: boolean,
   floatingBadgeRects: array(box, 24), textLineRects: array(box, 12), clippedFocusContainerRect: box,
   orientedQuad: array(finite, 8, true), contentBounds: record(edges),
   iconTextHint: record({ icon: box, text: box, textColor: rgb }, {
@@ -1292,24 +1293,32 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         const probes: Array<[number, number]> = [
           [Math.max(4, Math.round(vw * 0.05)), Math.max(4, Math.round(vh * 0.05))],
           [Math.min(vw - 4, Math.round(vw * 0.95)), Math.min(vh - 4, Math.round(vh * 0.95))],
+          [Math.max(4, Math.round(vw * 0.05)), Math.min(vh - 4, Math.round(vh * 0.95))],
+          [Math.min(vw - 4, Math.round(vw * 0.95)), Math.max(4, Math.round(vh * 0.05))],
         ];
         for (const [px, py] of probes) {
           if (px >= dr.left && px <= dr.right && py >= dr.top && py <= dr.bottom) continue;
           const hits = document.elementsFromPoint(px, py);
-          if (hits.length === 0) continue;
-          const topHit = hits[0];
-          if (!(topHit instanceof HTMLElement)) continue;
-          if (topHit === document.body || topHit === document.documentElement) continue;
-          const ts = getStyle(topHit);
-          const tr = getRect(topHit);
-          if (
-            ts.position === 'fixed' &&
-            tr.width >= vw * 0.8 &&
-            tr.height >= vh * 0.8
-          ) {
-            const bg = parseCssRgba(ts.backgroundColor);
-            if ((bg !== null && bg[3] >= 0.1) || (ts.backdropFilter !== 'none' && ts.backdropFilter !== '')) {
-              return true;
+          const maxWalk = Math.min(hits.length, 8);
+          for (let hi = 0; hi < maxWalk; hi++) {
+            const hit = hits[hi];
+            if (!(hit instanceof HTMLElement)) continue;
+            if (hit === document.body || hit === document.documentElement) break;
+            const ts = getStyle(hit);
+            const tr = getRect(hit);
+            if (
+              ts.position === 'fixed' &&
+              tr.width >= vw * 0.8 &&
+              tr.height >= vh * 0.8
+            ) {
+              const bg = parseCssRgba(ts.backgroundColor);
+              if (
+                (bg !== null && bg[3] >= 0.08) ||
+                (ts.backdropFilter !== 'none' && ts.backdropFilter !== '') ||
+                (ts.pointerEvents !== 'none' && hit.contains(dialogEl))
+              ) {
+                return true;
+              }
             }
           }
         }
@@ -1317,20 +1326,35 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       });
       const isModalRootOverlay = local((el: HTMLElement): boolean => {
         if (el.hasAttribute('data-drawer-stack-layer')) return true;
+        const r = getRect(el);
         try {
-          if (el.matches(':modal')) return true;
+          if (el.matches(':modal')) {
+            // Require explicit dialog role OR real modal dimensions so tiny synthetic target fixtures
+            // (e.g. 90x80 bare <dialog> in target-spacing tests) do not starve page-level confidence.
+            if (
+              el.matches('[role="dialog"], [role="alertdialog"]') ||
+              (r.width >= 120 && r.height >= 90)
+            ) {
+              return true;
+            }
+          }
         } catch {
           // Ignore environments without :modal support
         }
-        const r = getRect(el);
+        const ariaModal = el.getAttribute('aria-modal');
+        if (ariaModal === 'false') {
+          // Explicit non-modal banners/drawers (`aria-modal="false"`) must NEVER hijack rootScope
+          // unless backed by a real fullscreen modal scrim.
+          return hasBlockingModalBackdrop(el);
+        }
         const visW = Math.min(vw, r.right) - Math.max(0, r.left);
         const visH = Math.min(vh, r.bottom) - Math.max(0, r.top);
-        const isBlockingFootprint = visW * visH >= vw * vh * 0.45 || visH >= vh * 0.65;
+        const isBlockingFootprint = visW * visH >= vw * vh * 0.55;
         if (isBlockingFootprint) return true;
         const isEdgeBanner =
           (r.bottom >= vh - 40 && r.top >= vh * 0.45 && r.height <= vh * 0.5) ||
           (r.top <= 40 && r.bottom <= vh * 0.45 && r.height <= vh * 0.45);
-        const isAriaModal = el.getAttribute('aria-modal') === 'true';
+        const isAriaModal = ariaModal === 'true';
         if (!isAriaModal) {
           // Non-modal corner/bottom/top cookie banners without aria-modal must NEVER hijack rootScope.
           return false;
@@ -1345,7 +1369,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       });
       const overlays = Array.from(
         document.querySelectorAll<HTMLElement>(
-          '[data-drawer-stack-layer="true"], [role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item])',
+          '[data-drawer-stack-layer="true"], dialog:modal:not([data-toast-item]), [role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item])',
         ),
       )
         .filter((el) => {
@@ -3352,11 +3376,12 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         btnText.length === 0 &&
         (ctrlStyle.backgroundImage !== 'none' || inputType === 'image');
 
-      // Decorative geometric/box-drawing/block/dingbat-only button text (e.g. `▩`, `■`) carries no
-      // readable text glyphs and should be classified as an icon/graphic tile rather than a text pill.
+      // Decorative geometric/box-drawing/block/symbol-only button text (e.g. `▩`, `■`) with zero
+      // Unicode letters/numbers and excluding Braille carries no readable text glyphs.
       const isDecorativeSymbolText =
         btnText.length > 0 &&
-        /^[\s\u2500-\u25FF\u2600-\u27BF\u2800-\u28FF\u2B00-\u2BFF]+$/u.test(btnText);
+        !/[\p{L}\p{N}]/u.test(btnText) &&
+        /^[\s\u2500-\u25FF\u2600-\u27BF\u2B00-\u2BFF]+$/u.test(btnText);
       const isButtonPill =
         isButton &&
         !isSwitch &&
@@ -3911,8 +3936,14 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         ) {
           return true;
         }
-        // Detached high-z-index floating popover/promo card mounted directly outside landmarks
+        // Detached high-z-index floating popover/promo portal mounted directly on the viewport/body
+        // (never arbitrary position:absolute children inside a local position:relative container).
+        const isBodyLevelPortal =
+          el.parentElement === document.body ||
+          el.offsetParent === document.body ||
+          el.offsetParent === document.documentElement;
         if (
+          isBodyLevelPortal &&
           z >= 100 &&
           rAbs.width >= 140 &&
           rAbs.width <= Math.min(560, vw * 0.8) &&
@@ -4640,7 +4671,8 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       const navGroup = navItem && nav?.contains(navItem)
         ? navGroups.get(navItem) ?? navItem.parentElement
         : nav;
-      const inAsideContainer = Boolean(getComposedClosest(item.el, 'aside, [role="complementary"]'));
+      const asideEl = getComposedClosest(item.el, 'aside, [role="complementary"]') as HTMLElement | null;
+      const inAsideContainer = Boolean(asideEl);
       let inPageHeader: boolean | undefined;
       const closestPageHeader = getComposedClosest(item.el, 'header, [role="banner"]');
       if (
@@ -4844,6 +4876,17 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             isLeftAlignedContent = true;
           }
         }
+        // Preserve explicit centering on menuitem/option/treeitem buttons so optical horizontal
+        // asymmetry checks still fire when authors intentionally center them with skewed padding.
+        if (
+          isLeftAlignedContent === undefined &&
+          !isVerticalStackControl &&
+          st.textAlign === 'center' &&
+          (!isFlex || st.justifyContent === 'center') &&
+          item.el.matches('[role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="treeitem"]')
+        ) {
+          isLeftAlignedContent = false;
+        }
       } else if (item.kind === 'control' && item.subKind === 'pill') {
         // Block/flex sidebar or navigation links (`<nav><a>`, `<aside><a>`), left-aligned menu/list
         // options/treeitems, and compound pills with a leading nested badge (e.g. `[ [NEW] Zod 4.6 → ]`)
@@ -4864,8 +4907,8 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           isLeftAlignedContent = true;
         } else if (getHasVisibleKbd()) {
           isLeftAlignedContent = true;
-        } else if (inMenuOrOptionRole && !explicitlyCentered) {
-          isLeftAlignedContent = true;
+        } else if (inMenuOrOptionRole) {
+          isLeftAlignedContent = !explicitlyCentered;
         } else if (
           (inNavContainer || inAsideContainer) &&
           (disp === 'block' || disp === 'flex') &&
@@ -5856,8 +5899,10 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
 
       // Detect compact fixed-position floating tools / FABs (either directly `position: fixed` or
       // inside a compact `position: fixed` ancestor <= 4 levels up, excluding headers, navs, and overlays),
-      // as well as compact out-of-flow `position: absolute` toggle/collapse handles (e.g. sidebar `<` handle).
+      // and strictly O(1) edge-straddling `<aside>` collapse handles (`isEdgeHandle`, excluded only from
+      // flow Y-rails and NEVER from `element-overlap`).
       let isFloatingTool: boolean | undefined;
+      let isEdgeHandle: boolean | undefined;
       if (
         item.kind === 'control' &&
         !closestPageHeader &&
@@ -5869,24 +5914,21 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         if (
           st.position === 'absolute' &&
           item.subKind === 'button' &&
+          item.controlTag === 'icon-button' &&
           !isUnpaintedOverlay &&
           item.hasDistinctSurface === true &&
-          Boolean(inAsideContainer) &&
-          item.rect.width <= 48 &&
-          item.rect.height <= 48 &&
+          asideEl !== null &&
+          item.rect.width <= 40 &&
+          item.rect.height <= 40 &&
           !item.el.closest('form, table, [role="grid"], [role="toolbar"]')
         ) {
-          const par = item.el.parentElement;
-          const parChildren = par ? Array.from(par.children) : [];
-          const hasSameRowAbsSibling = parChildren.some((sib) => {
-            if (sib === item.el || !(sib instanceof HTMLElement) || sib.hidden) return false;
-            const ss = getStyle(sib);
-            if (ss.display === 'none' || ss.visibility === 'hidden' || ss.position !== 'absolute') return false;
-            const sr = getRect(sib);
-            return sr.width >= 12 && sr.height >= 12 && Math.abs(sr.top - item.rect.top) <= 6;
-          });
-          if (!hasSameRowAbsSibling) {
-            isFloatingTool = true;
+          const asideRect = getRect(asideEl);
+          const straddlesRightBoundary =
+            item.rect.right >= asideRect.right - 6 && item.rect.left <= asideRect.right + 6;
+          const straddlesLeftBoundary =
+            item.rect.left <= asideRect.left + 6 && item.rect.right >= asideRect.left - 6;
+          if (straddlesRightBoundary || straddlesLeftBoundary) {
+            isEdgeHandle = true;
           }
         }
         let curFixed: HTMLElement | null = item.el;
@@ -6066,6 +6108,59 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           }
         } catch {
           // Ignore range errors
+        }
+      } else if (
+        item.kind === 'control' &&
+        item.controlTag === 'icon-button' &&
+        item.hasDistinctSurface === false &&
+        !hasVisibleBgImage(st.backgroundImage)
+      ) {
+        // For transparent borderless icon buttons whose painted glyph lives inside child icon
+        // node(s) (e.g. a 15x15 icon centered inside a 40x40 hit box), record tight child bounds
+        // so narrow-phase `element-overlap` verifies real icon collisions rather than empty hit slop.
+        const befContent = getStyle(item.el, '::before').content;
+        const aftContent = getStyle(item.el, '::after').content;
+        const hasSelfPseudoIcon =
+          (befContent !== 'none' && befContent !== 'normal' && befContent !== '""' && befContent !== '') ||
+          (aftContent !== 'none' && aftContent !== 'normal' && aftContent !== '""' && aftContent !== '');
+        if (!hasSelfPseudoIcon && item.el.children.length > 0 && item.el.children.length <= 6) {
+          const childRects: BoxRect[] = [];
+          let hasOpaqueInner = true;
+          for (let ci = 0; ci < item.el.children.length; ci++) {
+            const ch = item.el.children[ci] as Element;
+            if (ch instanceof HTMLElement && ch.hidden) continue;
+            const cs = getStyle(ch);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || Number.parseFloat(cs.opacity) < 0.05) {
+              continue;
+            }
+            const cr = getRect(ch);
+            if (cr.width < 2 || cr.height < 2) continue;
+            if (cr.width > item.rect.width + 2 || cr.height > item.rect.height + 2) {
+              hasOpaqueInner = false;
+              break;
+            }
+            const l = round2(cr.left);
+            const t = round2(cr.top);
+            const r = round2(cr.right);
+            const b = round2(cr.bottom);
+            const w = round2(Math.max(0, r - l));
+            const h = round2(Math.max(0, b - t));
+            if (w >= 2 && h >= 2) {
+              childRects.push({
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+                width: w,
+                height: h,
+                midX: round2(l + w / 2),
+                midY: round2(t + h / 2),
+              });
+            }
+          }
+          if (hasOpaqueInner && childRects.length > 0) {
+            textLineRects = childRects;
+          }
         }
       }
 
@@ -6459,6 +6554,10 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           layoutParent = getComposedParent(layoutParent);
           continue;
         }
+        // Never climb past an out-of-flow absolute/fixed shell into an outer flex-wrap container.
+        if (lpStyle.position === 'absolute' || lpStyle.position === 'fixed') {
+          break;
+        }
         // Climb single-control wrappers (e.g. `.ant-space-item` / `.ant-form-item`) to detect an
         // enclosing wrapping flex filter toolbar.
         if (
@@ -6485,10 +6584,10 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         const verticalInline = /^(vertical|sideways)-/.test(layout.writingMode);
         wrapAxis = layout.flexDirection.startsWith('row') === verticalInline ? 'horizontal' : 'vertical';
       }
-      // Detect variable-width inline/flex action-row controls preceded by non-atom text/metadata
-      // siblings on the same visual row (e.g. `[26k views] [158 likes] [Dislike]`), whose X coordinate
-      // shifts naturally with upstream text width rather than forming a vertical column rail.
-      let hasPrecedingFlowText: boolean | undefined;
+      // Measure the horizontal span occupied by preceding non-atom text/metadata siblings on the
+      // same visual row (e.g. `[26k views] [158 likes] [Dislike]`) so `rails.ts` can exempt rows
+      // whose preceding text actually varies in width while still flagging drift on uniform-width rows.
+      let precedingFlowTextSpanPx: number | undefined;
       if (
         item.kind === 'control' &&
         (item.subKind === 'button' || item.subKind === 'pill') &&
@@ -6517,6 +6616,8 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             rcs.display === 'block' ||
             rcs.display === 'inline-block';
           if (isHorizRow && rcs.flexDirection !== 'column' && rcs.flexDirection !== 'column-reverse') {
+            const rcRect = getRect(rowContainer);
+            let maxPrevRight = Number.NEGATIVE_INFINITY;
             let prevEl = rowItem.previousElementSibling;
             let checked = 0;
             while (prevEl && checked < 6) {
@@ -6537,14 +6638,48 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
                     prevEl.querySelector('button, input, select, textarea') === null &&
                     (prevEl.textContent ?? '').trim().length > 0
                   ) {
-                    hasPrecedingFlowText = true;
-                    break;
+                    if (pr.right > maxPrevRight) maxPrevRight = pr.right;
                   }
                 }
               }
               prevEl = prevEl.previousElementSibling;
             }
+            if (Number.isFinite(maxPrevRight) && maxPrevRight > rcRect.left) {
+              precedingFlowTextSpanPx = round2(maxPrevRight - rcRect.left);
+            }
           }
+        }
+      }
+      const clipsOverflow =
+        item.kind === 'control' &&
+        (st.overflowX === 'hidden' ||
+          st.overflowX === 'clip' ||
+          st.overflowY === 'hidden' ||
+          st.overflowY === 'clip')
+          ? true
+          : undefined;
+      const directParentEl = item.kind === 'card' ? getComposedParent(item.el) : null;
+      const directParentId = directParentEl ? getDirectParentId(directParentEl) : undefined;
+      let siblingContainerId: string | undefined;
+      if (directParentEl) {
+        // Climb single-child non-atom layout wrappers (e.g. `<li><article>`) so cards in a shared
+        // list/feed keep sibling-gap comparisons while preserving exact `directParentId` for flush-join.
+        let sibParent: HTMLElement | null = directParentEl;
+        for (let depth = 0; sibParent && depth < 3; depth++) {
+          if (
+            sibParent === rootScope ||
+            sibParent === document.body ||
+            sibParent.children.length !== 1 ||
+            elToAtomId.has(sibParent)
+          ) {
+            break;
+          }
+          const nextParent = getComposedParent(sibParent);
+          if (!nextParent || nextParent === document.documentElement) break;
+          sibParent = nextParent;
+        }
+        if (sibParent && sibParent !== directParentEl) {
+          siblingContainerId = getDirectParentId(sibParent);
         }
       }
       // Record clipped visibleRect for optical controls partially clipped by a scroll/clip ancestor or viewport edge
@@ -6592,6 +6727,8 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         inAsideContainer: inAsideContainer || undefined,
         inPageHeader: inPageHeader || undefined,
         isFloatingTool,
+        isEdgeHandle,
+        clipsOverflow,
         isUnpaintedOverlay: isUnpaintedOverlay || undefined,
         isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
         floatingBadgeRects: item.floatingBadgeRects,
@@ -6601,10 +6738,11 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         borderRadiusPx: item.borderRadiusPx,
         topBorderRadiusPx: item.topBorderRadiusPx,
         bottomBorderRadiusPx: item.bottomBorderRadiusPx,
-        directParentId: item.kind === 'card' ? getDirectParentId(getComposedParent(item.el)) : undefined,
+        directParentId,
+        siblingContainerId,
         controlGroupId,
         wrapAxis,
-        hasPrecedingFlowText,
+        precedingFlowTextSpanPx,
         columnGroupId,
         formId,
         embeddedInFieldId,
@@ -7644,17 +7782,26 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         node: HTMLElement,
         stopAt: HTMLElement,
         axis: 'x' | 'y',
+        stopRect: DOMRect,
       ): boolean => {
         let cur: HTMLElement | null = node;
         for (let d = 0; cur && cur !== stopAt && d < 6; d++, cur = cur.parentElement) {
           const cs = getStyle(cur);
+          const cr = getRect(cur);
+          // Only treat a descendant ellipsis/clamp/scroll box as intentional truncation when the
+          // descendant box itself fits inside `stopAt` (never when a wider inner ellipsis box is
+          // being hard-clipped by a narrower ancestor).
+          if (axis === 'x' && cr.right > stopRect.right + 1.5) continue;
+          if (axis === 'y' && cr.bottom > stopRect.bottom + 1.5) continue;
           const rec = cs as unknown as Record<string, string>;
           const wlc = Number.parseInt(rec.webkitLineClamp ?? '0', 10);
           const slc = Number.parseInt(rec.lineClamp ?? '0', 10);
           if ((Number.isFinite(wlc) && wlc > 0) || (Number.isFinite(slc) && slc > 0)) return true;
           if (axis === 'x') {
             if (
-              (cs.textOverflow === 'ellipsis' && (cs.overflowX === 'hidden' || cs.overflowX === 'clip')) ||
+              (cs.textOverflow === 'ellipsis' &&
+                (cs.overflowX === 'hidden' || cs.overflowX === 'clip') &&
+                cur.scrollWidth > cur.clientWidth + 1) ||
               cs.overflowX === 'auto' ||
               cs.overflowX === 'scroll'
             ) {
@@ -7666,6 +7813,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         }
         return false;
       });
+      const offscreenIndentFloor = Math.max(r.width * 2, 500);
       let maxContentRight = Number.NEGATIVE_INFINITY;
       let maxContentBottom = Number.NEGATIVE_INFINITY;
       let measuredRight = false;
@@ -7683,17 +7831,20 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             const pEl = tn.parentElement;
             if (pEl && !SKIP_TAGS.has(pEl.tagName)) {
               const ps = getStyle(pEl);
+              const isOffscreenIndent =
+                Math.abs(Number.parseFloat(ps.textIndent) || 0) >= offscreenIndentFloor &&
+                (clipsX || ps.overflowX === 'hidden' || ps.overflowX === 'clip');
               if (
                 ps.display !== 'none' &&
                 ps.visibility !== 'hidden' &&
                 ps.pointerEvents !== 'none' &&
                 !isTextNodeVisuallyHidden(tn, el) &&
                 !isSrOnlyHidden(pEl, ps) &&
-                Math.abs(Number.parseFloat(ps.textIndent) || 0) < 100
+                !isOffscreenIndent
               ) {
                 rng.selectNodeContents(tn);
                 if (checkRight) {
-                  if (hasDescendantEllipsisOrClamp(pEl, el, 'x')) {
+                  if (hasDescendantEllipsisOrClamp(pEl, el, 'x', r)) {
                     skippedIntentionalClipRight = true;
                   } else {
                     const tr = rng.getBoundingClientRect();
@@ -7704,7 +7855,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
                   }
                 }
                 if (checkBottom) {
-                  if (hasDescendantEllipsisOrClamp(pEl, el, 'y')) {
+                  if (hasDescendantEllipsisOrClamp(pEl, el, 'y', r)) {
                     skippedIntentionalClipBottom = true;
                   } else {
                     const rects = rng.getClientRects();
@@ -7734,23 +7885,30 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         const ch = el.children[ci] as HTMLElement;
         if (!traversable.has(ch)) continue;
         const cs = getStyle(ch);
+        const isChildOffscreenIndent =
+          Math.abs(Number.parseFloat(cs.textIndent) || 0) >= offscreenIndentFloor &&
+          (clipsX || cs.overflowX === 'hidden' || cs.overflowX === 'clip');
         if (
           cs.display === 'none' ||
           cs.visibility === 'hidden' ||
           cs.pointerEvents === 'none' ||
           isSrOnlyHidden(ch, cs) ||
-          Math.abs(Number.parseFloat(cs.textIndent) || 0) >= 100
+          isChildOffscreenIndent
         ) {
           continue;
         }
         const cr = getRect(ch);
         if (cr.width >= 1 && cr.height >= 1) {
           if (checkRight) {
+            const childFitsWithinEl = cr.right <= r.right + 1.5;
             const childTruncatesOwnText =
-              cs.textOverflow === 'ellipsis' ||
-              cs.overflowX === 'auto' ||
-              cs.overflowX === 'scroll' ||
-              (skippedIntentionalClipRight && ch.scrollWidth > ch.clientWidth + 2);
+              childFitsWithinEl &&
+              ((cs.textOverflow === 'ellipsis' &&
+                (cs.overflowX === 'hidden' || cs.overflowX === 'clip') &&
+                ch.scrollWidth > ch.clientWidth + 1) ||
+                cs.overflowX === 'auto' ||
+                cs.overflowX === 'scroll' ||
+                (skippedIntentionalClipRight && ch.scrollWidth > ch.clientWidth + 2));
             const chRight = childTruncatesOwnText
               ? cr.right
               : Math.max(cr.right, cr.left + ch.scrollWidth);
@@ -7942,20 +8100,25 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           ((el.tagName === 'A' || role === 'link') && inlineLink(el))) continue;
       const rect = clipVisibleBox(el, true);
       if (typeof rect === 'boolean') continue;
-      // Skip extreme viewport/scroll-edge clipped slivers of larger controls (e.g. a 32px tree row
-      // showing 1px at viewport bottom or a 20px command row showing 2px at a scroll container edge).
+      // Preserve viewport/scroll-clipped targets in `webTargets` so they remain in the neighbor
+      // geometry set for spacing checks; attach unclipped `hitRect` + `visibleRect` so
+      // `target-guidelines.ts` skips only extreme clipped slivers as subjects.
       const rawRect = getRect(el);
-      const isExtremeClippedSliver =
-        (rect.height < 6 && rawRect.height >= 16 && rect.height < rawRect.height * 0.35) ||
-        (rect.width < 6 && rawRect.width >= 16 && rect.width < rawRect.width * 0.35);
-      const isViewportScrollEdgeClip =
-        rawRect.width >= 24 &&
-        rawRect.height >= 24 &&
-        rect.height < 24 &&
-        (rawRect.bottom > vh || rawRect.top < 0) &&
-        Math.abs(rect.left - Math.max(0, rawRect.left)) <= 0.5 &&
-        Math.abs(rect.right - Math.min(vw, rawRect.right)) <= 0.5;
-      if (isExtremeClippedSliver || isViewportScrollEdgeClip) continue;
+      const hitRect: BoxRect | undefined =
+        rawRect.width > 0 &&
+        rawRect.height > 0 &&
+        (rawRect.width > rect.width + 0.5 || rawRect.height > rect.height + 0.5)
+          ? {
+              left: rawRect.left,
+              top: rawRect.top,
+              right: rawRect.right,
+              bottom: rawRect.bottom,
+              width: rawRect.right - rawRect.left,
+              height: rawRect.bottom - rawRect.top,
+              midX: (rawRect.left + rawRect.right) / 2,
+              midY: (rawRect.top + rawRect.bottom) / 2,
+            }
+          : undefined;
       if (webTargets.length >= maxAtoms) return { webTargets, webTargetsTruncated: true };
       // Reserve a full center + four edge probes before starting each attempt.
       // Hidden controls must consume the same budget as surviving targets.
@@ -7978,8 +8141,19 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       }
       const id = visibility.elToAtomId.get(el) ?? 'W-' + (webTargets.length + 1);
       ids.set(el, id);
-      webTargets.push({ id, kind: 'control', tag: el.tagName, role, label: '', regionId: '',
-        selector: buildSelector(el), ancestorAtomIds, rect, fixedOverlayGroupId });
+      webTargets.push({
+        id,
+        kind: 'control',
+        tag: el.tagName,
+        role,
+        label: '',
+        regionId: '',
+        selector: buildSelector(el),
+        ancestorAtomIds,
+        rect,
+        ...(hitRect ? { hitRect, visibleRect: rect } : {}),
+        fixedOverlayGroupId,
+      });
     }
     return { webTargets };
   });

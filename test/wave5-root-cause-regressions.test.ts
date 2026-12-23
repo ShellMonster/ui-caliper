@@ -217,12 +217,23 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
 
   it('B6, B8, B9: exempts transparent icon hit-slop overlap, borderless heading empty-box overlap/right-rail, wrapped filter X-rails, floating handles, and cross-parent card sibling-gap while preserving real TPs', () => {
     const vp = { width: 1280, height: 800 };
-    // B6: transparent 40x40 icon buttons overlapping 4px -> 0 overlap; opaque solid buttons overlapping 5px -> MUST fire!
+    // B6: transparent 40x40 icon buttons with non-colliding centered icons -> 0 overlap under screenshot;
+    // opaque solid buttons overlapping -> MUST fire!
+    const swatchImg = makeImage(520, 200, [255, 255, 255]);
+    paintRect(swatchImg, 112, 112, 128, 128, [30, 30, 30]);
+    paintRect(swatchImg, 148, 112, 164, 128, [30, 30, 30]);
+    paintRect(swatchImg, 300, 100, 420, 136, [37, 99, 235]);
+    paintRect(swatchImg, 390, 130, 450, 166, [220, 38, 38]);
     const swatchA = makeAtom('swatch-a', 100, 100, 40, 40, { controlTag: 'icon-button', hasDistinctSurface: false });
     const swatchB = makeAtom('swatch-b', 136, 100, 40, 40, { controlTag: 'icon-button', hasDistinctSurface: false });
     const solidA = makeAtom('solid-a', 300, 100, 120, 36, { controlTag: 'button', hasDistinctSurface: true });
     const solidB = makeAtom('solid-b', 390, 130, 60, 36, { controlTag: 'button', hasDistinctSurface: true });
-    const sp6 = analyzeSpacingAndGeometry([swatchA, swatchB, solidA, solidB], vp);
+    const sp6 = analyzeAtomsAndOptical({
+      atoms: [swatchA, swatchB, solidA, solidB],
+      viewport: vp,
+      decodedScreenshot: swatchImg,
+      scaleFactor: 1,
+    });
     expect(sp6.findings.filter((f) => f.rule === 'element-overlap').map((f) => [f.anchor.id, f.subject.id])).toEqual([
       ['solid-a', 'solid-b'],
     ]);
@@ -339,6 +350,163 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
         'en',
       ),
     ).toBeUndefined();
+    expect(
+      detectAuthRedirect(
+        'https://example.test/docs/getting-started',
+        'https://example.test/docs/auth/config',
+        'en',
+      ),
+    ).toBeUndefined();
+  });
+
+  it('Codex #1, #5, #6a/b, #7c, #8a/b/c/e: unit regressions for adversarial review counterexamples', () => {
+    // #1 SDK: 1024x768 with 6 h2s + full 12x12 at (40,744) + clipped 32x32 at (30,757) with visibleRect
+    const h2s = Array.from({ length: 6 }, (_, i) =>
+      makeAtom(`r1-h-${i}`, 20, 20 + i * 50, 200, 24, { kind: 'heading', subKind: 'heading', tag: 'h2' }),
+    );
+    const full12 = makeAtom('full-12', 40, 744, 12, 12, { tag: 'button' });
+    const clipped32 = makeAtom('clipped-32', 30, 757, 32, 32, {
+      tag: 'button',
+      visibleRect: makeBoxRect(30, 757, 62, 768),
+    });
+    const r1 = analyzeAtomsAndOptical({
+      viewport: { width: 1024, height: 768 },
+      platform: 'web',
+      atoms: [...h2s, full12, clipped32],
+      webTargets: [full12, clipped32],
+      analyzerOptions: { guidelines: 'web-wcag' },
+    });
+    expect(
+      r1.guidelines?.items.map((it) => ('selectors' in it ? it.selectors[0] : undefined)),
+    ).toEqual(['#full-12']);
+
+    // #5: 160x44pt native AX frame (hasDistinctSurface unset) containing centered 96x24 blue pill & left-shifted 48x10 white text -> MUST refine & report 16pt asymmetry!
+    const axImg = makeImage(240, 100, [255, 255, 255]);
+    // Centered 96x24 blue pill inside [20..180, 20..64]: x=52..148, y=30..54
+    paintRect(axImg, 52, 30, 148, 54, [37, 99, 235]);
+    // Left-shifted 48x10 white text: L=16 (x=68..116), R=32 (148-116=32) -> Δ=16pt
+    paintRect(axImg, 68, 37, 116, 47, [255, 255, 255]);
+    const nativeAxAtom = makeAtom('ios-ax-pill', 20, 20, 160, 44, {
+      subKind: 'pill',
+      controlTag: 'pill',
+      isPillCandidate: true,
+      text: 'Action',
+    });
+    const r5 = analyzePillOpticalAlignment([nativeAxAtom], axImg, 1, 'pt');
+    expect(r5.measurements).toHaveLength(1);
+    expect(r5.measurements[0].metrics.pillRect.width).toBe(96);
+    expect(
+      r5.findings.some((f) => f.rule === 'pill-text-horizontal-asymmetry' && f.subject.id === 'ios-ax-pill'),
+    ).toBe(true);
+
+    // #6a: two 48x48 transparent buttons with 12px 1px-stroke plus icons 5px apart (43px overlap) -> MUST fire element-overlap!
+    const plusImg = makeImage(240, 200, [255, 255, 255]);
+    // Plus 1 centered at (44, 44) inside [20..68, 20..68]
+    paintRect(plusImg, 38, 44, 50, 45, [20, 20, 20]);
+    paintRect(plusImg, 44, 38, 45, 50, [20, 20, 20]);
+    // Plus 2 centered at (49, 44) inside [25..73, 20..68]
+    paintRect(plusImg, 43, 44, 55, 45, [20, 20, 20]);
+    paintRect(plusImg, 49, 38, 50, 50, [20, 20, 20]);
+    const plusA = makeAtom('plus-a', 20, 20, 48, 48, { controlTag: 'icon-button', hasDistinctSurface: false });
+    const plusB = makeAtom('plus-b', 25, 20, 48, 48, { controlTag: 'icon-button', hasDistinctSurface: false });
+    const r6a = analyzeAtomsAndOptical({
+      atoms: [plusA, plusB],
+      viewport: { width: 240, height: 200 },
+      decodedScreenshot: plusImg,
+      scaleFactor: 1,
+    });
+    expect(r6a.findings.some((f) => f.rule === 'element-overlap')).toBe(true);
+
+    // #6b: two 40x40 transparent buttons with 38x38 solid SVGs and -6px margin (4px real ink overlap) -> MUST fire element-overlap!
+    const solidSvgImg = makeImage(240, 200, [255, 255, 255]);
+    paintRect(solidSvgImg, 21, 21, 59, 59, [30, 41, 59]);
+    paintRect(solidSvgImg, 55, 21, 93, 59, [30, 41, 59]);
+    const svgA = makeAtom('svg-a', 20, 20, 40, 40, { controlTag: 'icon-button', hasDistinctSurface: false });
+    const svgB = makeAtom('svg-b', 54, 20, 40, 40, { controlTag: 'icon-button', hasDistinctSurface: false });
+    const r6b = analyzeAtomsAndOptical({
+      atoms: [svgA, svgB],
+      viewport: { width: 240, height: 200 },
+      decodedScreenshot: solidSvgImg,
+      scaleFactor: 1,
+    });
+    expect(r6b.findings.some((f) => f.rule === 'element-overlap')).toBe(true);
+
+    // #7c: 4 uniform rows (fixed 120px span + button with 12/12/18/12 left offsets) -> MUST fire 6px x-rail-left-drift!
+    const uniformRows = [
+      makeAtom('u-1', 152, 40, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+      makeAtom('u-2', 152, 90, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+      makeAtom('u-3', 158, 140, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+      makeAtom('u-4', 152, 190, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+    ];
+    const r7cUniform = analyzeRailGrid(uniformRows, { width: 800, height: 600 });
+    expect(
+      r7cUniform.findings.some((f) => f.rule === 'x-rail-left-drift' && f.subject.id === 'u-3'),
+    ).toBe(true);
+    // Variable-width preceding flow text (juejin pattern) -> MUST NOT fire x-rail-left-drift!
+    const varRows = [
+      makeAtom('v-1', 152, 40, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+      makeAtom('v-2', 152, 90, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+      makeAtom('v-3', 158, 140, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 126 }),
+      makeAtom('v-4', 152, 190, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+    ];
+    const r7cVar = analyzeRailGrid(varRows, { width: 800, height: 600 });
+    expect(r7cVar.findings.filter((f) => f.rule === 'x-rail-left-drift')).toHaveLength(0);
+
+    // #8a: 8x8 icon at (8, 6) inside radius-20 160x40 pill -> MUST NOT be rejected as corner AA, MUST fire icon-text-misalign!
+    const pill8a = makeImage(260, 100, [255, 255, 255]);
+    paintRect(pill8a, 40, 20, 200, 60, [30, 41, 59]);
+    // 8x8 icon at (40+8, 20+6) = [48..56, 26..34] (centerY=30), text at [68..148, 34..46] (centerY=40) -> 10px vertical misalign!
+    paintRect(pill8a, 48, 26, 56, 34, [255, 255, 255]);
+    paintRect(pill8a, 68, 34, 148, 46, [255, 255, 255]);
+    const atom8a = makeAtom('pill-8a', 40, 20, 160, 40, {
+      subKind: 'pill',
+      controlTag: 'pill',
+      isPillCandidate: true,
+      hasDistinctSurface: true,
+      hasLeadingIcon: true,
+      borderRadiusPx: 20,
+      text: 'Settings',
+    });
+    const r8a = analyzePillOpticalAlignment([atom8a], pill8a, 1, 'px');
+    expect(r8a.findings.some((f) => f.rule === 'icon-text-misalign')).toBe(true);
+
+    // #8b: explicitly centered menuitem (`isLeftAlignedContent: false`) with skewed padding -> MUST fire horizontal asymmetry!
+    const menuImg = makeImage(260, 80, [255, 255, 255]);
+    paintRect(menuImg, 20, 20, 200, 56, [241, 245, 249]);
+    paintRect(menuImg, 100, 32, 160, 44, [17, 24, 39]); // L=80, R=40 -> Δ=40px
+    const centeredMenuItem = makeAtom('centered-mi', 20, 20, 180, 36, {
+      subKind: 'button',
+      role: 'menuitem',
+      isPillCandidate: true,
+      hasDistinctSurface: true,
+      isLeftAlignedContent: false,
+      text: 'Menu Item',
+    });
+    const r8b = analyzePillOpticalAlignment([centeredMenuItem], menuImg, 1, 'px');
+    expect(r8b.findings.some((f) => f.rule === 'pill-text-horizontal-asymmetry')).toBe(true);
+
+    // #8c: Braille and circled digits (`➊`) MUST NOT be treated as decorative-symbol-only -> MUST fire low-contrast-text!
+    const symImg = makeImage(260, 80, [255, 255, 255]);
+    paintRect(symImg, 20, 20, 100, 52, [245, 245, 245]);
+    paintRect(symImg, 36, 30, 84, 42, [190, 190, 190]);
+    paintRect(symImg, 120, 20, 200, 52, [245, 245, 245]);
+    paintRect(symImg, 146, 30, 174, 42, [190, 190, 190]);
+    const brailleAtom = makeAtom('braille-btn', 20, 20, 80, 32, {
+      subKind: 'button',
+      isPillCandidate: true,
+      hasDistinctSurface: true,
+      text: '⠓⠑⠇⠇⠕',
+    });
+    const circledAtom = makeAtom('circled-btn', 120, 20, 80, 32, {
+      subKind: 'button',
+      isPillCandidate: true,
+      hasDistinctSurface: true,
+      text: '➊',
+    });
+    const r8c = analyzePillOpticalAlignment([brailleAtom, circledAtom], symImg, 1, 'px');
+    expect(
+      r8c.findings.filter((f) => f.rule === 'low-contrast-text').map((f) => f.subject.id),
+    ).toEqual(['braille-btn', 'circled-btn']);
   });
 
   it('preserves old 5-field IPC backward compatibility in unpackExtractedVisualAtomsResult', () => {
@@ -372,13 +540,20 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
     expect(typeof distFn).toBe('function');
   });
 
-  it('C13 CLI: -V and --version print package.json version cleanly with exit 0', () => {
+  it('C13 CLI: -V and --version print package.json version only at top level (not inside subcommands)', () => {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as {
       version: string;
     };
     const cliPath = resolve(__dirname, '../dist/interfaces/cli.js');
     expect(execFileSync(process.execPath, [cliPath, '-V'], { encoding: 'utf8' }).trim()).toBe(pkg.version);
     expect(execFileSync(process.execPath, [cliPath, '--version'], { encoding: 'utf8' }).trim()).toBe(pkg.version);
+    // #8e: `caliper scan --json --version` must NOT hijack to print version with exit 0
+    expect(() =>
+      execFileSync(process.execPath, [cliPath, 'scan', '--json', '--version'], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      }),
+    ).toThrow();
   });
 });
 
@@ -573,6 +748,253 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
     } finally {
       server.close();
       server.closeAllConnections();
+    }
+  });
+
+  it('Codex #1, #2a/b/c, #3, #4a/b/c, #6c, #7a/b, #8b: real Chromium counterexample regressions', async () => {
+    // #1: 1024x768 with 6 h2s + full 12x12 at (40,744) + clipped 32x32 at (30,757) -> full warns, clipped does not
+    const p1 = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await p1.setContent(`<!doctype html><style>
+        body, button { margin: 0; border: 0; padding: 0; }
+        h2 { margin: 16px; }
+        #full { position: fixed; left: 40px; top: 744px; width: 12px; height: 12px; background: #111; }
+        #clipped { position: fixed; left: 30px; top: 757px; width: 32px; height: 32px; background: #2563eb; }
+      </style>${'<h2>Heading</h2>'.repeat(6)}<button id="full"></button><button id="clipped"></button>`);
+      const ex1 = unpackExtractedVisualAtomsResult(
+        await p1.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
+      );
+      expect(ex1.webTargets?.map((t) => t.selector)).toEqual(['#full', '#clipped']);
+      const res1 = analyzeAtomsAndOptical({
+        ...ex1,
+        platform: 'web',
+        analyzerOptions: { guidelines: 'web-wcag' },
+      });
+      expect(res1.guidelines?.state).toBe('measured');
+      expect(
+        res1.guidelines?.items.map((it) => ('selectors' in it ? it.selectors[0] : undefined)),
+      ).toEqual(['#full']);
+    } finally {
+      await p1.close();
+    }
+
+    // #2a (wider inner ellipsis span clipped by 130px ancestor), #2b (105px text-indent in 260px box),
+    // #2c (overflow:hidden parent clipping -11px transparent icon), #3 (<aside> 400 items + interior Edit overlap + edge handle),
+    // #6c (plain position:absolute z-index:100 inside position:relative parent), #7a (5 <li><article> cards),
+    // #7b (button inside position:absolute shell inside flex-wrap), #8b (centered menuitem)
+    const p2 = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+    try {
+      await p2.setContent(`<!doctype html><style>
+        * { box-sizing: border-box; margin: 0; font-family: Arial, sans-serif; }
+        body { padding: 16px; background: #fff; color: #111; }
+        #outer-130 { width: 130px; overflow: hidden; margin-bottom: 12px; border: 1px solid #cbd5e1; }
+        #inner-320 { display: block; width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #indent-260 { width: 260px; overflow: hidden; text-indent: 105px; white-space: nowrap; margin-bottom: 12px; border: 1px solid #cbd5e1; }
+        #clip-parent { position: relative; display: inline-flex; align-items: center; width: 120px; height: 36px; overflow: hidden; background: transparent; border: 0; margin-bottom: 12px; }
+        #clip-icon { position: absolute; right: -11px; top: 0; width: 36px; height: 36px; border: 0; background: transparent; padding: 2px; }
+        #rel-box { position: relative; width: 360px; height: 80px; margin-bottom: 16px; border: 1px solid #e2e8f0; }
+        #rel-sib { position: absolute; left: 20px; top: 12px; width: 120px; height: 36px; background: #2563eb; color: #fff; border: 0; border-radius: 6px; }
+        #rel-abs { position: absolute; left: 104px; top: 8px; width: 160px; height: 56px; z-index: 100; background: #f8fafc; border: 1px solid #94a3b8; display: flex; align-items: center; justify-content: flex-start; padding: 0; }
+        #rel-abs-btn { width: 120px; height: 36px; background: #1e293b; color: #fff; border: 0; }
+        #wrap-host { display: flex; flex-wrap: wrap; position: relative; width: 300px; height: 48px; margin-bottom: 16px; }
+        #abs-shell { position: absolute; left: 0; top: 0; width: 120px; height: 36px; }
+        #abs-shell-btn { width: 100px; height: 32px; background: #e2e8f0; border: 1px solid #94a3b8; }
+        aside { position: fixed; right: 16px; top: 16px; width: 220px; height: 300px; background: #f8fafc; border: 1px solid #e2e8f0; }
+        #aside-flow { position: relative; left: 0; top: 6px; width: 110px; height: 36px; background: #1e293b; color: #fff; border: 0; }
+        #aside-edit { position: absolute; left: 85px; top: 6px; width: 40px; height: 32px; background: #ef4444; color: #fff; border: 0; }
+        #aside-edge { position: absolute; left: -12px; top: 140px; width: 24px; height: 24px; border-radius: 12px; background: #fff; border: 1px solid #cbd5e1; padding: 0; }
+        #card-list { list-style: none; padding: 0; margin: 0; width: 380px; }
+        #card-list li { margin: 0; padding: 0; }
+        #card-list article { width: 380px; height: 56px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; }
+        #centered-mi { margin-top: 12px; width: 180px; height: 36px; text-align: center; padding-left: 48px; padding-right: 8px; background: #e2e8f0; border: 1px solid #94a3b8; border-radius: 6px; }
+      </style>
+      <div id="outer-130"><span id="inner-320">Hello world fits inside 320px</span><span>Second</span></div>
+      <div id="indent-260">Indented paragraph text truncated by 260px box</div>
+      <div id="clip-parent" role="button"><span>Parent</span><button id="clip-icon" aria-label="Expand"><svg width="32" height="32"><rect width="32" height="32" fill="#0f172a"/></svg></button></div>
+      <div id="rel-box">
+        <button id="rel-sib">Action</button>
+        <div id="rel-abs"><button id="rel-abs-btn">Inside Abs</button></div>
+      </div>
+      <div id="wrap-host"><div id="abs-shell"><button id="abs-shell-btn">Shell</button></div></div>
+      <ul id="card-list">
+        <li style="margin-bottom:12px"><article id="c1">Card 1</article></li>
+        <li style="margin-bottom:12px"><article id="c2">Card 2</article></li>
+        <li style="margin-bottom:28px"><article id="c3">Card 3</article></li>
+        <li style="margin-bottom:12px"><article id="c4">Card 4</article></li>
+        <li><article id="c5">Card 5</article></li>
+      </ul>
+      <button id="centered-mi" role="menuitem">Centered</button>
+      <aside>
+        <button id="aside-flow">Primary Nav</button>
+        <button id="aside-edit">Edit</button>
+        <button id="aside-edge" aria-label="Collapse"><svg width="12" height="12"><path d="M8 2L4 6l4 4" stroke="#334155" fill="none"/></svg></button>
+      </aside>`);
+
+      const ex2 = unpackExtractedVisualAtomsResult(
+        await p2.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const res2 = analyzeAtomsAndOptical({
+        atoms: ex2.atoms,
+        viewport: ex2.viewport,
+        pageMeta: ex2.pageMeta,
+        opticalOcclusions: ex2.opticalOcclusions,
+        decodedScreenshot: decodePng(await p2.screenshot()),
+        scaleFactor: 2,
+      });
+
+      const ovSelectors = res2.findings
+        .filter((f) => f.rule === 'content-clipped-or-overflow')
+        .map((f) => f.subject.selector);
+      expect(ovSelectors).toContain('#outer-130');
+      expect(ovSelectors).toContain('#indent-260');
+      expect(ovSelectors).toContain('#clip-icon');
+
+      // #3: interior Edit button is NOT isFloatingTool/isEdgeHandle and overlaps #aside-flow
+      const asideEdit = ex2.atoms.find((a) => a.selector === '#aside-edit')!;
+      const asideEdge = ex2.atoms.find((a) => a.selector === '#aside-edge')!;
+      expect(asideEdit.isFloatingTool).toBeUndefined();
+      expect(asideEdit.isEdgeHandle).toBeUndefined();
+      expect(asideEdge.isEdgeHandle).toBe(true);
+      expect(
+        res2.findings.some(
+          (f) =>
+            f.rule === 'element-overlap' &&
+            [f.subject.selector, f.anchor.selector].includes('#aside-edit') &&
+            [f.subject.selector, f.anchor.selector].includes('#aside-flow'),
+        ),
+      ).toBe(true);
+
+      // #6c: plain position:absolute z-index:100 inside position:relative is NOT isolated -> overlap fires!
+      const relAbsBtn = ex2.atoms.find((a) => a.selector === '#rel-abs-btn');
+      expect(relAbsBtn?.fixedOverlayGroupId).toBeUndefined();
+      expect(
+        res2.findings.some(
+          (f) =>
+            f.rule === 'element-overlap' &&
+            [f.subject.selector, f.anchor.selector].includes('#rel-sib'),
+        ),
+      ).toBe(true);
+
+      // #7a: 5 <li><article> cards with 12/12/28/12 gaps fire sibling-gap-inconsistent!
+      expect(res2.findings.some((f) => f.rule === 'sibling-gap-inconsistent')).toBe(true);
+
+      // #7b: button inside position:absolute shell inside flex-wrap does NOT inherit wrapAxis!
+      const absShellBtn = ex2.atoms.find((a) => a.selector === '#abs-shell-btn')!;
+      expect(absShellBtn.wrapAxis).toBeUndefined();
+
+      // #8b: centered menuitem with padding-left:48px fires pill-text-horizontal-asymmetry!
+      expect(
+        res2.findings.some(
+          (f) => f.rule === 'pill-text-horizontal-asymmetry' && f.subject.selector === '#centered-mi',
+        ),
+      ).toBe(true);
+    } finally {
+      await p2.close();
+    }
+
+    // #6a & #6b real Chromium SVG icon collisions + tldraw-style 15x15 child icon separation
+    const p6 = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });
+    try {
+      await p6.setContent(`<!doctype html><style>
+        * { box-sizing: border-box; margin: 0; }
+        body { background: #fff; }
+        .t-icon { position: absolute; border: 0; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; }
+        #plus-1 { left: 20px; top: 20px; width: 48px; height: 48px; }
+        #plus-2 { left: 25px; top: 20px; width: 48px; height: 48px; }
+        #solid-1 { left: 20px; top: 120px; width: 40px; height: 40px; }
+        #solid-2 { left: 54px; top: 120px; width: 40px; height: 40px; }
+        #tldraw-bar { position: absolute; left: 20px; top: 220px; width: 120px; height: 44px; background: #edf0f2; }
+        #td-1 { left: 22px; top: 222px; width: 40px; height: 40px; }
+        #td-2 { left: 58px; top: 222px; width: 40px; height: 40px; }
+      </style>
+      <button id="plus-1" class="t-icon" aria-label="Add A"><svg width="12" height="12"><path d="M6 0v12M0 6h12" stroke="#111" stroke-width="1"/></svg></button>
+      <button id="plus-2" class="t-icon" aria-label="Add B"><svg width="12" height="12"><path d="M6 0v12M0 6h12" stroke="#111" stroke-width="1"/></svg></button>
+      <button id="solid-1" class="t-icon" aria-label="Solid A"><svg width="38" height="38"><rect width="38" height="38" fill="#0f172a"/></svg></button>
+      <button id="solid-2" class="t-icon" aria-label="Solid B"><svg width="38" height="38"><rect width="38" height="38" fill="#0f172a"/></svg></button>
+      <div id="tldraw-bar"></div>
+      <button id="td-1" class="t-icon" aria-label="Undo"><div style="width:15px;height:15px;background:#111"></div></button>
+      <button id="td-2" class="t-icon" aria-label="Redo"><div style="width:15px;height:15px;background:#111"></div></button>`);
+      const ex6 = unpackExtractedVisualAtomsResult(
+        await p6.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const res6 = analyzeAtomsAndOptical({
+        atoms: ex6.atoms,
+        viewport: ex6.viewport,
+        pageMeta: ex6.pageMeta,
+        opticalOcclusions: ex6.opticalOcclusions,
+        decodedScreenshot: decodePng(await p6.screenshot()),
+        scaleFactor: 2,
+      });
+      const ovPairs = res6.findings
+        .filter((f) => f.rule === 'element-overlap')
+        .map((f) => [f.anchor.selector, f.subject.selector].sort().join('+'));
+      expect(ovPairs).toContain('#plus-1+#plus-2');
+      expect(ovPairs).toContain('#solid-1+#solid-2');
+      expect(ovPairs).not.toContain('#td-1+#td-2');
+    } finally {
+      await p6.close();
+    }
+
+    // #4a (fullscreen scrim + transparent wrapper + bottom-right 350x120 aria-modal=true),
+    // #4b (1024x768 with 280x510 aria-modal=false corner banner must NOT hijack rootScope),
+    // #4c (native dialog.showModal() without role="dialog" scopes to modal dialog)
+    const p4a = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await p4a.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        #bg-btn { margin: 40px; width: 120px; height: 36px; }
+        #scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 40; }
+        #wrapper { position: fixed; inset: 0; background: transparent; z-index: 50; }
+        #modal-br { position: fixed; right: 16px; bottom: 16px; width: 350px; height: 120px; background: #fff; border-radius: 8px; padding: 16px; }
+      </style>
+      <main><button id="bg-btn">Background</button></main>
+      <div id="scrim"></div>
+      <div id="wrapper">
+        <div id="modal-br" role="dialog" aria-modal="true"><button id="modal-ok">Confirm</button></div>
+      </div>`);
+      const ex4a = unpackExtractedVisualAtomsResult(
+        await p4a.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(ex4a.atoms.some((a) => a.selector === '#modal-ok')).toBe(true);
+      expect(ex4a.atoms.some((a) => a.selector === '#bg-btn')).toBe(false);
+    } finally {
+      await p4a.close();
+    }
+
+    const p4b = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await p4b.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        #main-cta { margin: 40px; width: 140px; height: 36px; }
+        #corner-banner { position: fixed; right: 16px; bottom: 16px; width: 280px; height: 510px; background: #fff; border: 1px solid #cbd5e1; z-index: 40; }
+      </style>
+      <main><button id="main-cta">Main CTA</button></main>
+      <div id="corner-banner" role="dialog" aria-modal="false"><button id="banner-ok">Got it</button></div>`);
+      const ex4b = unpackExtractedVisualAtomsResult(
+        await p4b.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(ex4b.atoms.some((a) => a.selector === '#main-cta')).toBe(true);
+    } finally {
+      await p4b.close();
+    }
+
+    const p4c = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await p4c.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        #page-btn { margin: 40px; width: 140px; height: 36px; }
+        dialog { width: 320px; height: 180px; padding: 20px; }
+      </style>
+      <main><button id="page-btn">Behind Modal</button></main>
+      <dialog id="native-dlg"><button id="dlg-btn">Inside Native Dialog</button></dialog>
+      <script>document.getElementById('native-dlg').showModal();</script>`);
+      const ex4c = unpackExtractedVisualAtomsResult(
+        await p4c.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(ex4c.atoms.some((a) => a.selector === '#dlg-btn')).toBe(true);
+      expect(ex4c.atoms.some((a) => a.selector === '#page-btn')).toBe(false);
+    } finally {
+      await p4c.close();
     }
   });
 });

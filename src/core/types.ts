@@ -157,6 +157,10 @@ export interface VisualAtom {
   readonly inPageHeader?: boolean;
   /** An independently positioned tool outside the normal flow of stacked content. */
   readonly isFloatingTool?: boolean;
+  /** An out-of-flow sidebar boundary collapse handle excluded from flow Y-rails (never suppresses overlap). */
+  readonly isEdgeHandle?: boolean;
+  /** True when this container/control clips overflow via overflow:hidden|clip. */
+  readonly clipsOverflow?: boolean;
   /** An out-of-flow hit box with no paint. It contributes no visual card padding bounds. */
   readonly isUnpaintedOverlay?: boolean;
   /** True when a card container represents the primary `<main>` / inset app workspace canvas shell. */
@@ -177,12 +181,14 @@ export interface VisualAtom {
   readonly bottomBorderRadiusPx?: number;
   /** Identifier of the element's direct parent container, used to verify sibling flush-joined blocks share the same parent. */
   readonly directParentId?: string;
+  /** Effective shared list/container parent ID for cards after climbing single-child transparent wrappers (e.g. `<li><article>`). */
+  readonly siblingContainerId?: string;
   /** Semantic/structural peer group container ID for controls (e.g. a shared filter list, nav `<ul>`, or toolbar group). */
   readonly controlGroupId?: string;
   /** Cross axis of a wrapping flex parent. Items on separate lines are not a stack. */
   readonly wrapAxis?: 'horizontal' | 'vertical';
-  /** True when a non-table button/pill follows non-atom variable-width text/metadata siblings on the same horizontal flow row. */
-  readonly hasPrecedingFlowText?: boolean;
+  /** Horizontal span (logical units) occupied by preceding non-atom text/metadata siblings on the same flow row. */
+  readonly precedingFlowTextSpanPx?: number;
   /** Independent multi-column layout branch ID for controls inside side-by-side vertical flex/grid columns. */
   readonly columnGroupId?: string;
   /** Identifier of the enclosing `<form>` container, used to identify compound input-prefix/suffix search groups. */

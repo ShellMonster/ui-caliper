@@ -696,8 +696,10 @@ function documentFailure(document: MainDocument, allowHttpErrorStatus?: boolean)
   if (!allowHttpErrorStatus && (code < 200 || code >= 400)) return `HTTP ${code} loading page`;
 }
 
+const DOCS_OR_CONTENT_PREFIX_RE =
+  /^\/(?:docs?|documentation|guide|guides|blog|reference|learn|tutorial|tutorials|examples|changelog|wiki|help|faq)(?:\/|$)/i;
 const AUTH_REDIRECT_PATH_RE =
-  /(?:^|\/)(?:login|log-in|signin|sign-in|auth|authenticate|sso|oauth|authorize)(?:\/|$)/i;
+  /(?:(?:^|\/)(?:login|log-in|log_in|signin|sign-in|sign_in)(?:\/[^/]*)?$|(?:^|\/)(?:auth|sso|oauth2?)\/(?:login|log-in|signin|sign-in|authorize|authenticate|saml|oidc|callback)\/?$|^\/(?:auth|authenticate|sso|oauth2?)\/?$)/i;
 
 export function detectAuthRedirect(
   requestedUrl: string,
@@ -715,6 +717,7 @@ export function detectAuthRedirect(
   const reqTarget = `${req.pathname}${req.hash.startsWith('#/') ? req.hash.slice(1).split('?')[0] : ''}`;
   const finTarget = `${fin.pathname}${fin.hash.startsWith('#/') ? fin.hash.slice(1).split('?')[0] : ''}`;
   if (reqTarget === finTarget) return undefined;
+  if (DOCS_OR_CONTENT_PREFIX_RE.test(finTarget)) return undefined;
   if (AUTH_REDIRECT_PATH_RE.test(reqTarget)) return undefined;
   if (!AUTH_REDIRECT_PATH_RE.test(finTarget)) return undefined;
   const authRedirectWarning = pickLang(

@@ -1052,8 +1052,13 @@ export function analyzeRailGrid(
               atom.text !== bestAnchor.anchorAtom.text)) ||
           atom.subKind === 'label' ||
           (atom.kind === 'heading' && atom.hasDistinctSurface !== true));
+      const hasVariablePrecedingFlowText =
+        atom.precedingFlowTextSpanPx !== undefined &&
+        (bestAnchor.anchorAtom.precedingFlowTextSpanPx === undefined ||
+          Math.abs(atom.precedingFlowTextSpanPx - bestAnchor.anchorAtom.precedingFlowTextSpanPx) >
+            opts.alignTolerancePx);
       const isChainedFlowButton =
-        atom.hasPrecedingFlowText === true ||
+        hasVariablePrecedingFlowText ||
         (atomFlow !== undefined &&
           atomFlow.runIndex >= 1 &&
           atomFlow.prevAtom !== undefined &&
@@ -1517,7 +1522,14 @@ export function analyzeRailGrid(
         if (gapX < -2) continue;
 
         if (cur.kind === 'control') {
-          if (leftAtom.isFloatingTool === true || rightAtom.isFloatingTool === true) continue;
+          if (
+            leftAtom.isFloatingTool === true ||
+            rightAtom.isFloatingTool === true ||
+            leftAtom.isEdgeHandle === true ||
+            rightAtom.isEdgeHandle === true
+          ) {
+            continue;
+          }
           if (isIndependentMultiColumnPair(leftAtom, rightAtom, gapX)) continue;
           if (isDistinctHeaderNavTier(leftAtom, rightAtom)) continue;
 

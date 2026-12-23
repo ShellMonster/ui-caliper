@@ -722,12 +722,14 @@ export function analyzeSpacingAndGeometry(
       const controls = prev.kind === 'control' && cur.kind === 'control';
       const groupBoundary = controls && prev.controlGroupId && cur.controlGroupId &&
         prev.controlGroupId !== cur.controlGroupId;
+      const prevCardParent = prev.siblingContainerId ?? prev.directParentId;
+      const curCardParent = cur.siblingContainerId ?? cur.directParentId;
       const cardParentBoundary =
         prev.kind === 'card' &&
         cur.kind === 'card' &&
-        prev.directParentId !== undefined &&
-        cur.directParentId !== undefined &&
-        prev.directParentId !== cur.directParentId;
+        prevCardParent !== undefined &&
+        curCardParent !== undefined &&
+        prevCardParent !== curCardParent;
       const acrossLines = controls && (prev.wrapAxis === orientation || cur.wrapAxis === orientation);
       const splitGroup =
         groupBoundary ||
@@ -1009,13 +1011,22 @@ export function analyzeSpacingAndGeometry(
       const maxOver = Math.max(overRight, overLeft, overBottom, overTop);
 
       if (maxOver > 1.5 && !child.insideScrollWrapper) {
-        // Exempt small negative-margin transparent icon hit-target extensions inside a borderless
-        // parent control (e.g. sidebar collapse chevron protruding slightly into open gutter).
+        // Exempt small negative-margin transparent icon hit-target extensions inside a borderless,
+        // non-clipping parent control (e.g. sidebar collapse chevron protruding into an open gutter).
+        // Never exempt when the parent clips overflow or the child's visibleRect is actually clipped.
+        const childActuallyClipped =
+          child.visibleRect !== undefined &&
+          ((overRight > 1.5 && child.rect.right - child.visibleRect.right > 1.5) ||
+            (overLeft > 1.5 && child.visibleRect.left - child.rect.left > 1.5) ||
+            (overBottom > 1.5 && child.rect.bottom - child.visibleRect.bottom > 1.5) ||
+            (overTop > 1.5 && child.visibleRect.top - child.rect.top > 1.5));
         const isTransparentIconHitExtension =
           child.hasDistinctSurface === false &&
           child.controlTag === 'icon-button' &&
           parent.kind === 'control' &&
           parent.hasDistinctSurface === false &&
+          parent.clipsOverflow !== true &&
+          !childActuallyClipped &&
           maxOver <= 12;
         if (!overflowReported && !isTransparentIconHitExtension) {
           overflowReported = true;
@@ -1881,12 +1892,17 @@ export function analyzeSpacingAndGeometry(
             cur.hasDistinctSurface === false &&
             peer.subKind === 'nav-link' &&
             peer.hasDistinctSurface === false;
+          const bothSurfacelessIconButtons =
+            cur.controlTag === 'icon-button' &&
+            cur.hasDistinctSurface === false &&
+            peer.controlTag === 'icon-button' &&
+            peer.hasDistinctSurface === false;
           const curHasLines =
-            (cur.kind === 'heading' || bothSurfacelessNavLinks) &&
+            (cur.kind === 'heading' || bothSurfacelessNavLinks || bothSurfacelessIconButtons) &&
             cur.textLineRects !== undefined &&
             cur.textLineRects.length > 0;
           const peerHasLines =
-            (peer.kind === 'heading' || bothSurfacelessNavLinks) &&
+            (peer.kind === 'heading' || bothSurfacelessNavLinks || bothSurfacelessIconButtons) &&
             peer.textLineRects !== undefined &&
             peer.textLineRects.length > 0;
 
@@ -1943,19 +1959,6 @@ export function analyzeSpacingAndGeometry(
             overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
           }
           const minOverlapDim = round2(hitPenetration);
-          // Borderless transparent icon buttons (e.g. canvas swatch / tool strips with negative margin hit-slop)
-          // do not collide visually when only their outer transparent hit edges overlap slightly.
-          if (
-            cur.hasDistinctSurface === false &&
-            peer.hasDistinctSurface === false &&
-            cur.controlTag === 'icon-button' &&
-            peer.controlTag === 'icon-button' &&
-            hitPenetration <= 8 &&
-            hitPenetration <=
-              Math.min(cur.rect.width, peer.rect.width, cur.rect.height, peer.rect.height) * 0.25
-          ) {
-            continue;
-          }
           const [anchorAtom, subjectAtom] =
             cur.rect.top < peer.rect.top ||
             (cur.rect.top === peer.rect.top && cur.rect.left <= peer.rect.left)

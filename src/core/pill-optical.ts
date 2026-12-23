@@ -134,7 +134,11 @@ function extractRawText(atom: VisualAtom): string {
 }
 
 function isDecorativeSymbolOnly(rawText: string): boolean {
-  return /^[\s\u2500-\u25FF\u2600-\u27BF\u2800-\u28FF\u2B00-\u2BFF]+$/u.test(rawText);
+  return (
+    rawText.length > 0 &&
+    !/[\p{L}\p{N}]/u.test(rawText) &&
+    /^[\s\u2500-\u25FF\u2600-\u27BF\u2B00-\u2BFF]+$/u.test(rawText)
+  );
 }
 
 function classifyTextDescenders(rawText: string): {
@@ -547,9 +551,8 @@ export function measurePillOpticalInImage(
         hasDistinctSurface = false;
       }
     } else if (
-      refinedArea < rawArea * 0.4 ||
-      (atom.hasDistinctSurface === true &&
-        (refinedW < rawW * 0.65 || refinedH < rawH * 0.55))
+      atom.hasDistinctSurface === true &&
+      (refinedArea < rawArea * 0.4 || refinedW < rawW * 0.65 || refinedH < rawH * 0.55)
     ) {
       pillTopPx = rawY0;
       pillBottomPx = rawY1;
@@ -1313,8 +1316,8 @@ export function measurePillOpticalInImage(
         : pillH * 0.95;
     const isSquareish = aspect >= 0.65 && aspect <= 1.45 && rw <= maxIconWidth;
     if (!isSquareish) return false;
-    // Reject rounded-corner anti-aliasing / exterior corner bleed fragments hugging BOTH a horizontal
-    // outer wall and a vertical outer wall while spanning < 60% of capsule height.
+    // Reject rounded-corner anti-aliasing / exterior corner bleed fragments hugging the outer corner
+    // perimeter curve, without rejecting legitimate interior icons positioned inside the capsule.
     const runLeftPx = scanLeft + run.start;
     const runRightPx = scanLeft + run.end;
     const cornerWallTol = Math.ceil(2.5 * s);
@@ -1322,19 +1325,24 @@ export function measurePillOpticalInImage(
       runLeftPx - pillLeftPx <= cornerWallTol || pillRightPx - runRightPx <= cornerWallTol;
     const touchesVertWall =
       run.minY - pillTopPx <= cornerWallTol || pillBottomPx - (run.maxY + 1) <= cornerWallTol;
-    if (touchesHorizWall && touchesVertWall && rh < pillH * 0.6) {
+    if (touchesHorizWall && touchesVertWall && rh < pillH * 0.55) {
       return false;
     }
-    if (effectiveRadiusPx >= 4 * s) {
+    if (effectiveRadiusPx >= 4 * s && rh < pillH * 0.55) {
       const runCenterX = (runLeftPx + runRightPx) / 2;
-      const inHorizCornerCap =
-        runCenterX - pillLeftPx < effectiveRadiusPx * 0.65 ||
-        pillRightPx - runCenterX < effectiveRadiusPx * 0.65;
-      const inVertCornerCap =
-        run.minY - pillTopPx < effectiveRadiusPx * 0.4 ||
-        pillBottomPx - (run.maxY + 1) < effectiveRadiusPx * 0.4;
-      if (inHorizCornerCap && inVertCornerCap && rh < pillH * 0.6) {
-        return false;
+      const runCenterY = (run.minY + run.maxY + 1) / 2;
+      const inLeftQuad = runCenterX - pillLeftPx < effectiveRadiusPx;
+      const inRightQuad = pillRightPx - runCenterX < effectiveRadiusPx;
+      const inTopQuad = runCenterY - pillTopPx < effectiveRadiusPx;
+      const inBottomQuad = pillBottomPx - runCenterY < effectiveRadiusPx;
+      if ((inLeftQuad || inRightQuad) && (inTopQuad || inBottomQuad)) {
+        const arcCx = inLeftQuad ? pillLeftPx + effectiveRadiusPx : pillRightPx - effectiveRadiusPx;
+        const arcCy = inTopQuad ? pillTopPx + effectiveRadiusPx : pillBottomPx - effectiveRadiusPx;
+        const distFromArcCenter = Math.hypot(runCenterX - arcCx, runCenterY - arcCy);
+        const arcBandInner = effectiveRadiusPx - Math.max(3.5 * s, effectiveRadiusPx * 0.18);
+        if (distFromArcCenter >= arcBandInner) {
+          return false;
+        }
       }
     }
     // When exact DOM icon geometry is available, require the candidate run to overlap the DOM icon band.
@@ -2182,13 +2190,16 @@ export function analyzePillOpticalAlignment(
 
       // Rule 4: `pill-text-horizontal-asymmetry`
       // Exclude clipped-overflow cases, left-aligned menu/list option/treeitem rows, explicitly left/right-aligned controls (e.g. sidebar nav buttons), and wide left-aligned list-row buttons
+      const isLeftAlignedRole =
+        atom.isLeftAlignedContent !== false &&
+        (atom.controlTag === 'option' ||
+          atom.role === 'option' ||
+          atom.role === 'menuitem' ||
+          atom.role === 'menuitemradio' ||
+          atom.role === 'menuitemcheckbox' ||
+          atom.role === 'treeitem');
       const isLeftAlignedWideRowBtn =
-        atom.controlTag === 'option' ||
-        atom.role === 'option' ||
-        atom.role === 'menuitem' ||
-        atom.role === 'menuitemradio' ||
-        atom.role === 'menuitemcheckbox' ||
-        atom.role === 'treeitem' ||
+        isLeftAlignedRole ||
         atom.isLeftAlignedContent === true ||
         (metrics.pillRect.width >= 180 &&
           metrics.rightGap > metrics.pillRect.width * 0.35 &&
@@ -2893,18 +2904,25 @@ export function hasVisualOverlapInk(
   bgSamples.push(rgbAt(screenshot, Math.floor((x0 + x1) / 2), oy1));
   const localBg = medianRgb(bgSamples);
 
-  // Bounded sampling stride so large overlaps stay O(1) (< 400 samples)
-  const stepX = Math.max(1, Math.floor(w / 20));
-  const stepY = Math.max(1, Math.floor(h / 20));
+  // Full-resolution scan for icon/control ROIs up to 128x128px so 1px SVG strokes are never skipped;
+  // bounded stride (~4096 samples) for huge overlaps so performance stays O(1).
+  const area = w * h;
+  const stride = area <= 16_384 ? 1 : Math.max(1, Math.floor(Math.sqrt(area / 4096)));
   let nonBg = 0;
   let total = 0;
-  for (let y = y0; y < y1; y += stepY) {
-    for (let x = x0; x < x1; x += stepX) {
+  for (let y = y0; y < y1; y += stride) {
+    for (let x = x0; x < x1; x += stride) {
       total++;
       if (rgbDist(rgbAt(screenshot, x, y), localBg) >= inkDiffThreshold) {
         nonBg++;
       }
     }
   }
-  return total === 0 || nonBg >= Math.max(2, Math.ceil(total * 0.03));
+  // Cap the minimum non-bg pixel threshold for full-res scans so 12px 1px-stroke icons (~23px at 1x)
+  // inside larger transparent overlap boxes are never misclassified as empty ink.
+  const minInkPixels =
+    stride === 1
+      ? Math.max(4, Math.min(Math.ceil(total * 0.03), Math.ceil(6 * scaleFactor * scaleFactor)))
+      : Math.max(2, Math.ceil(total * 0.03));
+  return total === 0 || nonBg >= minInkPixels;
 }
