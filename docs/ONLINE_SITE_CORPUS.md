@@ -6,10 +6,10 @@
 
 > 本文件由 [`scripts/sync-corpus-doc.mjs`](../scripts/sync-corpus-doc.mjs) 从单一真源 [`docs/corpus/sites.json`](./corpus/sites.json) 自动生成，请勿直接手工修改。
 
-- **语料版本**：`v1.2.0` · **更新日期**：`2026-12-19`
-- **已入库站点**：**339** 站（其中可正常扫描 `active`：**326** 站；已记录 WAF/拦截边界样本 `blocked-waf`：**13** 站；限流 `rate-limited`：**0** 站）
+- **语料版本**：`v1.3.0` · **更新日期**：`2026-12-23`
+- **已入库站点**：**487** 站（其中可正常扫描 `active`：**474** 站；已记录 WAF/拦截边界样本 `blocked-waf`：**13** 站；限流 `rate-limited`：**0** 站）
 - **语言与脚本覆盖**：**17** 类语言标识（含 **8** 个 RTL 从右向左布局站点：`ar` / `he` / `fa`）
-- **预检避坑清单**：**160** 个未入库被拦截/超时候选 URL（与已入库站点严格去重隔离）
+- **预检避坑清单**：**244** 个未入库被拦截/超时候选 URL（与已入库站点严格去重隔离）
 
 ## 1. 语料总览统计
 
@@ -17,55 +17,55 @@
 
 | 分类 ID | 说明 | 总站点数 | Active | Blocked/Limited | 占比 |
 |---|---|---:|---:|---:|---:|
-| [`design-system`](#category-design-system) | 设计系统与组件库 (Design Systems & Component Libraries) | 30 | 30 | 0 | 8.8% |
-| [`admin-dashboard`](#category-admin-dashboard) | 后台管理与 BI 看板 (Admin Panels, Data Grids & BI Dashboards) | 19 | 19 | 0 | 5.6% |
-| [`devtools-opensource`](#category-devtools-opensource) | 开发工具与开源生态 (DevTools, Docs & Open-Source Portals) | 47 | 46 | 1 | 13.9% |
-| [`status-monitoring`](#category-status-monitoring) | 服务状态与可观测性看板 (Status Pages & Monitoring) | 6 | 6 | 0 | 1.8% |
-| [`data-leaderboards`](#category-data-leaderboards) | 行情数据、基准评测与排行榜 (Market Data, Benchmarks & Leaderboards) | 12 | 12 | 0 | 3.5% |
-| [`saas-pricing`](#category-saas-pricing) | SaaS 官网与定价页 (SaaS Landings & Pricing Pages) | 15 | 15 | 0 | 4.4% |
-| [`auth-forms`](#category-auth-forms) | 登录认证、表单与配置器 (Auth, Contact, Configurators & Checkout Forms) | 12 | 12 | 0 | 3.5% |
-| [`calculators-tools`](#category-calculators-tools) | 交互式计算器与实用工具 (Interactive Calculators & Utility Tools) | 6 | 6 | 0 | 1.8% |
-| [`enterprise-tech`](#category-enterprise-tech) | 科技大厂与企业官网 (Tech Giants & Enterprise Portals) | 20 | 18 | 2 | 5.9% |
-| [`retail-commerce`](#category-retail-commerce) | 消费零售与品牌电商 (Retail, Catalogs & Consumer Brands) | 17 | 17 | 0 | 5.0% |
-| [`real-estate-local`](#category-real-estate-local) | 房产租售与本地分类信息 (Real Estate & Local Classifieds) | 6 | 6 | 0 | 1.8% |
-| [`finance-travel`](#category-finance-travel) | 金融支付与航旅物流 (Finance, Logistics & Travel) | 23 | 23 | 0 | 6.8% |
-| [`university`](#category-university) | 国内外高校门户 (Universities) | 33 | 30 | 3 | 9.7% |
-| [`healthcare`](#category-healthcare) | 医疗健康与生命科学 (Healthcare, Hospitals & Medical Portals) | 6 | 6 | 0 | 1.8% |
-| [`education-learning`](#category-education-learning) | 在线教育与数字馆藏 (Online Education, MOOCs & Digital Libraries) | 6 | 6 | 0 | 1.8% |
-| [`gov-public-research`](#category-gov-public-research) | 政务、博物馆与科研机构 (Gov, Public & Research Institutions) | 41 | 35 | 6 | 12.1% |
-| [`news-media`](#category-news-media) | 新闻媒体与科技资讯 (News & Tech Media) | 22 | 21 | 1 | 6.5% |
-| [`knowledge-community`](#category-knowledge-community) | 百科、社区与高密度分类站 (Encyclopedias, Communities & Classifieds) | 18 | 18 | 0 | 5.3% |
+| [`design-system`](#category-design-system) | 设计系统与组件库 (Design Systems & Component Libraries) | 45 | 45 | 0 | 9.2% |
+| [`admin-dashboard`](#category-admin-dashboard) | 后台管理与 BI 看板 (Admin Panels, Data Grids & BI Dashboards) | 21 | 21 | 0 | 4.3% |
+| [`devtools-opensource`](#category-devtools-opensource) | 开发工具与开源生态 (DevTools, Docs & Open-Source Portals) | 96 | 95 | 1 | 19.7% |
+| [`status-monitoring`](#category-status-monitoring) | 服务状态与可观测性看板 (Status Pages & Monitoring) | 7 | 7 | 0 | 1.4% |
+| [`data-leaderboards`](#category-data-leaderboards) | 行情数据、基准评测与排行榜 (Market Data, Benchmarks & Leaderboards) | 13 | 13 | 0 | 2.7% |
+| [`saas-pricing`](#category-saas-pricing) | SaaS 官网与定价页 (SaaS Landings & Pricing Pages) | 30 | 30 | 0 | 6.2% |
+| [`auth-forms`](#category-auth-forms) | 登录认证、表单与配置器 (Auth, Contact, Configurators & Checkout Forms) | 15 | 15 | 0 | 3.1% |
+| [`calculators-tools`](#category-calculators-tools) | 交互式计算器与实用工具 (Interactive Calculators & Utility Tools) | 14 | 14 | 0 | 2.9% |
+| [`enterprise-tech`](#category-enterprise-tech) | 科技大厂与企业官网 (Tech Giants & Enterprise Portals) | 29 | 27 | 2 | 6.0% |
+| [`retail-commerce`](#category-retail-commerce) | 消费零售与品牌电商 (Retail, Catalogs & Consumer Brands) | 19 | 19 | 0 | 3.9% |
+| [`real-estate-local`](#category-real-estate-local) | 房产租售与本地分类信息 (Real Estate & Local Classifieds) | 7 | 7 | 0 | 1.4% |
+| [`finance-travel`](#category-finance-travel) | 金融支付与航旅物流 (Finance, Logistics & Travel) | 25 | 25 | 0 | 5.1% |
+| [`university`](#category-university) | 国内外高校门户 (Universities) | 33 | 30 | 3 | 6.8% |
+| [`healthcare`](#category-healthcare) | 医疗健康与生命科学 (Healthcare, Hospitals & Medical Portals) | 6 | 6 | 0 | 1.2% |
+| [`education-learning`](#category-education-learning) | 在线教育与数字馆藏 (Online Education, MOOCs & Digital Libraries) | 7 | 7 | 0 | 1.4% |
+| [`gov-public-research`](#category-gov-public-research) | 政务、博物馆与科研机构 (Gov, Public & Research Institutions) | 49 | 43 | 6 | 10.1% |
+| [`news-media`](#category-news-media) | 新闻媒体与科技资讯 (News & Tech Media) | 23 | 22 | 1 | 4.7% |
+| [`knowledge-community`](#category-knowledge-community) | 百科、社区与高密度分类站 (Encyclopedias, Communities & Classifieds) | 48 | 48 | 0 | 9.9% |
 
 ### 1.2 按语言与书写方向分布（Language & RTL）
 
 | 语言 | 书写方向 | 站点数 | Active | 占比 |
 |---|---|---:|---:|---:|
-| English (`en`) | LTR | 238 | 227 | 70.2% |
-| 简体中文 (`zh`) | LTR | 48 | 48 | 14.2% |
-| 한국어 (`ko`) | LTR | 10 | 10 | 2.9% |
-| 日本語 (`ja`) | LTR | 9 | 9 | 2.7% |
-| Deutsch (`de`) | LTR | 8 | 7 | 2.4% |
-| 繁體中文 (`zh-Hant`) | LTR | 6 | 6 | 1.8% |
-| العربية (`ar`, RTL) | **RTL** | 4 | 3 | 1.2% |
-| 多语/地理定向 (`mixed`) | LTR | 4 | 4 | 1.2% |
-| فارسی (`fa`, RTL) | **RTL** | 2 | 2 | 0.6% |
-| Français (`fr`) | LTR | 2 | 2 | 0.6% |
-| עברית (`he`, RTL) | **RTL** | 2 | 2 | 0.6% |
-| Español (`es`) | LTR | 1 | 1 | 0.3% |
-| हिन्दी (`hi`) | LTR | 1 | 1 | 0.3% |
-| Italiano (`it`) | LTR | 1 | 1 | 0.3% |
-| Português (`pt`) | LTR | 1 | 1 | 0.3% |
-| ไทย (`th`) | LTR | 1 | 1 | 0.3% |
-| Tiếng Việt (`vi`) | LTR | 1 | 1 | 0.3% |
+| English (`en`) | LTR | 342 | 331 | 70.2% |
+| 简体中文 (`zh`) | LTR | 92 | 92 | 18.9% |
+| 한국어 (`ko`) | LTR | 10 | 10 | 2.1% |
+| 日本語 (`ja`) | LTR | 9 | 9 | 1.8% |
+| Deutsch (`de`) | LTR | 8 | 7 | 1.6% |
+| 繁體中文 (`zh-Hant`) | LTR | 6 | 6 | 1.2% |
+| العربية (`ar`, RTL) | **RTL** | 4 | 3 | 0.8% |
+| 多语/地理定向 (`mixed`) | LTR | 4 | 4 | 0.8% |
+| فارسی (`fa`, RTL) | **RTL** | 2 | 2 | 0.4% |
+| Français (`fr`) | LTR | 2 | 2 | 0.4% |
+| עברית (`he`, RTL) | **RTL** | 2 | 2 | 0.4% |
+| Español (`es`) | LTR | 1 | 1 | 0.2% |
+| हिन्दी (`hi`) | LTR | 1 | 1 | 0.2% |
+| Italiano (`it`) | LTR | 1 | 1 | 0.2% |
+| Português (`pt`) | LTR | 1 | 1 | 0.2% |
+| ไทย (`th`) | LTR | 1 | 1 | 0.2% |
+| Tiếng Việt (`vi`) | LTR | 1 | 1 | 0.2% |
 
 ### 1.3 按分层分布（Tier）
 
 | Tier | 说明 | 站点数 | Active | 占比 |
 |---|---|---:|---:|---:|
-| `tier0-golden` | Tier 0 · 黄金基线 (Golden Baseline) | 10 | 10 | 2.9% |
-| `tier1-structured` | Tier 1 · 结构化应用与组件 (Structured Apps & UI Kits) | 41 | 41 | 12.1% |
-| `tier2-wild` | Tier 2 · 真实公网站点 (Wild Production Sites) | 239 | 227 | 70.5% |
-| `tier3-stress` | Tier 3 · 压力与边界样本 (Stress: Shadow DOM / RTL / Dense) | 49 | 48 | 14.5% |
+| `tier0-golden` | Tier 0 · 黄金基线 (Golden Baseline) | 12 | 12 | 2.5% |
+| `tier1-structured` | Tier 1 · 结构化应用与组件 (Structured Apps & UI Kits) | 60 | 60 | 12.3% |
+| `tier2-wild` | Tier 2 · 真实公网站点 (Wild Production Sites) | 358 | 346 | 73.5% |
+| `tier3-stress` | Tier 3 · 压力与边界样本 (Stress: Shadow DOM / RTL / Dense) | 57 | 56 | 11.7% |
 
 ### 1.4 按采集来源批次分布（Discovery Batch）
 
@@ -82,12 +82,17 @@
 | `hunter-g-commerce` | Hunter G · 电商类目/房产/计算器/航旅/B2B 表单 (`hunter-g-commerce`) | 30 | 30 |
 | `hunter-h-multilingual` | Hunter H · 14 语种国际化与 RTL (`hunter-h-multilingual`) | 30 | 30 |
 | `hunter-i-dense-apps` | Hunter I · 状态监控/行情数据/排行榜/高密度 Web 应用 (`hunter-i-dense-apps`) | 30 | 30 |
+| `hunter-j-github` | `hunter-j-github` | 30 | 30 |
+| `hunter-k-baidu-cn` | `hunter-k-baidu-cn` | 30 | 30 |
+| `hunter-l-forums` | `hunter-l-forums` | 30 | 30 |
+| `hunter-n-npm-homepages` | `hunter-n-npm-homepages` | 30 | 30 |
+| `hunter-m-indie-tools` | `hunter-m-indie-tools` | 28 | 28 |
 
 ## 2. 分目录站点清单
 
 <a id="category-design-system"></a>
 
-### 设计系统与组件库 (Design Systems & Component Libraries)（30）
+### 设计系统与组件库 (Design Systems & Component Libraries)（45）
 
 主流组件库文档、企业设计系统、Web Components 与 Storybook 示例。
 
@@ -123,10 +128,25 @@
 | `vaadin` | [vaadin.com](https://vaadin.com/docs/latest/components/grid) | `web-components` | `en` | `tier3-stress` | `active` | `hunter-c-apps` | Vaadin Grid 组件文档 [R1: D 23a/13f, M 8a/1f] |
 | `webawesome` | [webawesome.com](https://webawesome.com/docs/components/dialog) | `web-components` | `en` | `tier3-stress` | `active` | `hunter-c-apps` | Web Awesome Dialog 文档 [R1: D 13a/4f, M 8a/3f] |
 | `storybook-showcase` | [storybook.js.org](https://storybook.js.org/showcase) | `component-showcase` | `en` | `tier1-structured` | `active` | `hunter-i-dense-apps` | Storybook Component Showcase [R3: D 27a/5f, M 10a/0f] |
+| `98css-ghp` | [jdan.github.io](https://jdan.github.io/98.css/) | `retro-css-ghp` | `en` | `tier3-stress` | `active` | `hunter-j-github` | gh:jdan/98.css (GitHub Pages) \| R4 caliper@0.8.1: D 5a/100s/0f/0g (low-coverage), M 4a/100s/0f/0g (low-coverage) |
+| `react95` | [react95.io](https://react95.io/) | `retro-component-lib` | `en` | `tier3-stress` | `active` | `hunter-j-github` | gh:react95-io/React95 \| R4 caliper@0.8.1: D 0a/0s/0f/0g (unscorable), M 0a/0s/0f/0g (unscorable) |
+| `semi-design` | [semi.design](https://semi.design/) | `component-library` | `zh` | `tier1-structured` | `active` | `hunter-j-github` | gh:DouyinFE/semi-design \| R4 caliper@0.8.1: D 10a/89s/3f/0g (normal), M 4a/100s/0f/0g (low-coverage) |
+| `base-ui` | [base-ui.com](https://base-ui.com/) | `component-library` | `en` | `tier1-structured` | `active` | `hunter-j-github` | gh:mui/base-ui \| R4 caliper@0.8.1: D 6a/91.9s/0f/0g (normal), M 4a/100s/0f/0g (low-coverage) |
+| `hyperui` | [hyperui.dev](https://hyperui.dev/) | `component-showcase` | `en` | `tier1-structured` | `active` | `hunter-j-github` | gh:markmead/hyperui \| R4 caliper@0.8.1: D 14a/88s/2f/0g (normal), M 10a/84.4s/2f/0g (normal) |
+| `reactbits` | [reactbits.dev](https://reactbits.dev/) | `component-showcase` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:DavidHDev/react-bits \| R4 caliper@0.8.1: D 20a/100s/0f/0g (normal), M 12a/97s/0f/0g (normal) |
+| `shadcn-vue` | [shadcn-vue.com](https://shadcn-vue.com/) | `component-library` | `en` | `tier1-structured` | `active` | `hunter-j-github` | gh:unovue/shadcn-vue \| R4 caliper@0.8.1: D 39a/77.2s/7f/0g (normal), M 6a/96.4s/2f/0g (normal) |
+| `mudblazor` | [mudblazor.com](https://mudblazor.com/) | `component-library` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:MudBlazor/MudBlazor \| R4 caliper@0.8.1: D 52a/55.7s/9f/4g (normal), M 11a/100s/0f/0g (normal) |
+| `bootstrap-vue-next` | [bootstrap-vue-next.github.io](https://bootstrap-vue-next.github.io/bootstrap-vue-next/) | `github-pages-ui` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:bootstrap-vue/bootstrap-vue (GitHub Pages) \| R4 caliper@0.8.1: D 0a/0s/0f/0g (low-coverage), M 10a/86.3s/3f/0g (normal) |
+| `baidu-amis-ghp` | [baidu.github.io](https://baidu.github.io/amis/) | `low-code-ghp` | `zh` | `tier2-wild` | `active` | `hunter-j-github` | gh:baidu/amis (GitHub Pages) \| R4 caliper@0.8.1: D 32a/87.6s/2f/0g (normal), M 3a/100s/0f/0g (low-coverage) |
+| `oat-ink` | [oat.ink](https://oat.ink/) | `minimal-css` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:knadh/oat \| R4 caliper@0.8.1: D 20a/100s/0f/0g (normal), M 9a/97.9s/0f/0g (normal) |
+| `lucide-icons` | [lucide.dev](https://lucide.dev/icons/) | `icon-explorer` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 高密度图标浏览工具；卡片上下留白与标题亲密性告警 |
+| `godly` | [recent.design](https://recent.design/?ref=godly) | `inspiration-grid` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 设计画廊（godly.website 跳转至 recent.design）；筛选胶囊 3.68:1 真实低对比度 |
+| `rauno` | [rauno.me](https://rauno.me/) | `design-engineer` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 极简设计工程师作品集；桌面 0 原子(gridScore=0)，双端报告横向滚动溢出(+5208/+2624px) |
+| `emilkowalski` | [emilkowal.ski](https://emilkowal.ski/) | `design-engineer` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 极简设计工程师个人站；双端 100 分基线 |
 
 <a id="category-admin-dashboard"></a>
 
-### 后台管理与 BI 看板 (Admin Panels, Data Grids & BI Dashboards)（19）
+### 后台管理与 BI 看板 (Admin Panels, Data Grids & BI Dashboards)（21）
 
 开源后台模板、企业级数据表格、图表库示例与分析仪表盘。
 
@@ -151,10 +171,12 @@
 | `echarts-examples` | [echarts.apache.org](https://echarts.apache.org/examples/en/index.html) | `chart-gallery` | `en` | `tier2-wild` | `active` | `hunter-i-dense-apps` | Apache ECharts Examples Gallery [R3: D 9a/1f, M 2a/1f] |
 | `tabulator-examples` | [tabulator.info](https://tabulator.info/examples/6.3) | `js-table-library` | `en` | `tier2-wild` | `active` | `hunter-i-dense-apps` | Tabulator JS Table Examples [R3: D 20a/2f, M 5a/0f] |
 | `chartjs-samples` | [www.chartjs.org](https://www.chartjs.org/docs/latest/samples/information.html) | `chart-library` | `en` | `tier1-structured` | `active` | `hunter-i-dense-apps` | Chart.js Live Samples [R3: D 11a/6f, M 6a/2f] |
+| `homer-demo` | [homer-demo.netlify.app](https://homer-demo.netlify.app/) | `self-hosted-demo` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:homer-dashboard/homer (Netlify Demo) \| R4 caliper@0.8.1: D 22a/85s/7f/0g (normal), M 9a/91.9s/1f/0g (normal) |
+| `dashy` | [dashy.to](https://dashy.to/) | `self-hosted-landing` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:lissy93/dashy \| R4 caliper@0.8.1: D 11a/97.5s/1f/0g (normal), M 5a/100s/0f/0g (low-coverage) |
 
 <a id="category-devtools-opensource"></a>
 
-### 开发工具与开源生态 (DevTools, Docs & Open-Source Portals)（47）
+### 开发工具与开源生态 (DevTools, Docs & Open-Source Portals)（96）
 
 编程语言官网、开发文档、包注册表与在线交互开发工具。
 
@@ -207,10 +229,59 @@
 | `carbon-now` | [carbon.now.sh](https://carbon.now.sh/) | `code-studio` | `en` | `tier2-wild` | `active` | `hunter-i-dense-apps` | Carbon Code Image Studio [R3: D 16a/3f, M 14a/0f] |
 | `mermaid-live` | [mermaid.live](https://mermaid.live/) | `diagram-editor` | `en` | `tier3-stress` | `active` | `hunter-i-dense-apps` | Mermaid Live Editor [R3: D 10a/3f, M 10a/1f] |
 | `tailwind-play` | [play.tailwindcss.com](https://play.tailwindcss.com/) | `css-playground` | `en` | `tier2-wild` | `active` | `hunter-i-dense-apps` | Tailwind Play Live Editor [R3: D 10a/7f, M 6a/3f] |
+| `excalidraw` | [excalidraw.com](https://excalidraw.com/) | `web-app-whiteboard` | `en` | `tier3-stress` | `active` | `hunter-j-github` | gh:excalidraw/excalidraw (Live App) \| R4 caliper@0.8.1: D 25a/51s/10f/0g (normal), M 17a/93s/3f/0g (normal) |
+| `drawnix` | [drawnix.com](https://drawnix.com/) | `web-app-whiteboard` | `zh` | `tier2-wild` | `active` | `hunter-j-github` | gh:plait-board/drawnix (Live App) \| R4 caliper@0.8.1: D 10a/100s/0f/0g (normal), M 11a/91s/2f/0g (normal) |
+| `wbo-whiteboard` | [wbo.ophir.dev](https://wbo.ophir.dev/) | `web-app-whiteboard` | `en` | `tier3-stress` | `active` | `hunter-j-github` | gh:lovasoa/whitebophir (Live App) \| R4 caliper@0.8.1: D 4a/100s/0f/0g (low-coverage), M 2a/100s/0f/0g (low-coverage) |
+| `hoppscotch` | [hoppscotch.io](https://hoppscotch.io/) | `web-app-api-client` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:hoppscotch/hoppscotch (Live App) \| R4 caliper@0.8.1: D 54a/16.97s/33f/0g (normal), M 33a/32.6s/25f/0g (normal) |
+| `webmaker` | [webmaker.app](https://webmaker.app/) | `playground` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:chinchang/web-maker (Live App) \| R4 caliper@0.8.1: D 8a/98.8s/0f/0g (normal), M 7a/100s/0f/0g (normal) |
+| `takenote` | [takenote.dev](https://takenote.dev/) | `web-app-notes` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:taniarascia/takenote (Live App) \| R4 caliper@0.8.1: D 3a/91.5s/2f/0g (low-coverage), M 4a/91.5s/2f/0g (low-coverage) |
+| `jantt-ghp` | [ahmadhassan-bted.github.io](https://ahmadhassan-bted.github.io/Jantt/) | `github-pages-kanban` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:AhmadHassan-BTed/Jantt (GitHub Pages) \| R4 caliper@0.8.1: D 9a/99.4s/0f/0g (normal), M 39a/53.6s/20f/1g (normal) |
+| `sandpack` | [sandpack.codesandbox.io](https://sandpack.codesandbox.io/) | `playground` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:codesandbox/sandpack \| R4 caliper@0.8.1: D 1a/94s/1f/0g (low-coverage), M 2a/100s/0f/0g (low-coverage) |
+| `dbgate` | [www.dbgate.io](https://www.dbgate.io/) | `database-gui` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:dbgate/dbgate \| R4 caliper@0.8.1: D 10a/95s/2f/0g (normal), M 4a/100s/0f/0g (low-coverage) |
+| `onlinedown` | [www.onlinedown.net](https://www.onlinedown.net/) | `software-download` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 华军软件园 [R4: D 42a/10f/s59.1(normal), M 2a/2f/s88(low-coverage), g=0+0] |
+| `z01-cms` | [www.z01.com](https://www.z01.com/) | `cms-vendor` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 逐浪CMS [R4: D 36a/17f/s56.35(normal), M 10a/1f/s88.3(normal), g=7+11] |
+| `tldraw` | [www.tldraw.com](https://www.tldraw.com/) | `whiteboard-playground` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 无限画布；53D+13M element-overlap 全系 hasDistinctSurface=false 透明热区重叠误报，评分被压至 2.52 |
+| `svg-path-editor` | [yqnn.github.io](https://yqnn.github.io/svg-path-editor/) | `svg-editor` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 暗黑风 SVG 路径编辑器；2+1+2 按钮无分隔线间距告警 + 移动端 T1 12 项（桌面裁切行 38×2px） |
+| `svgviewer` | [www.svgviewer.dev](https://www.svgviewer.dev/) | `svg-editor` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | SVG 预览编辑器；Search SVGs 放大镜 icon-text-misalign(-3px) 真缺陷 + 顶栏 0px 紧贴 |
+| `cursor` | [www.cursor.com](https://www.cursor.com/) | `dark-saas-landing` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | AI 编辑器暗黑官网；双端各 1 个 element-overlap |
+| `warp` | [www.warp.dev](https://www.warp.dev/) | `dark-bento-landing` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 暗黑 Bento AI 平台官网；插画网格 80 个无文字 button 触发 low-contrast-text 误报风暴 + 20 T1(截断8) |
+| `zed` | [zed.dev](https://zed.dev/) | `dev-editor-landing` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 现代编辑器官网；T0 双端 100 分，桌面 T1 20 项(截断18) |
+| `trigger-dev` | [trigger.dev](https://trigger.dev/) | `dark-bento-devtools` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 暗黑 Bento DevTools；Start building now 尾随 chevron 导致 L:16.5/R:21.5px(-5px) 水平不对称 |
+| `roadmap-sh` | [roadmap.sh](https://roadmap.sh/) | `interactive-roadmap` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 交互式开发者路线图看板；桌面 4 个 element-overlap + 2 T1 |
+| `hono` | [hono.dev](https://hono.dev/) | `web-framework` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: hono@5.0.5 (Hono - Web framework built on Web Standards) [R4: D 20a/2f/0g, M 13a/1f/0g] |
+| `biome` | [biomejs.dev](https://biomejs.dev/) | `toolchain-linter` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: @biomejs/biome@2.6.12 (Biome, toolchain of the web) [R4: D 10a/1f/0g, M 7a/0f/0g] |
+| `rsbuild` | [rsbuild.rs](https://rsbuild.rs/) | `build-tool` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: @rsbuild/core@2.3.10 (Rsbuild - Rspack based build tool) [R4: D 15a/2f/0g, M 8a/1f/0g] |
+| `rolldown` | [rolldown.rs](https://rolldown.rs/) | `bundler` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: rolldown@1.5.1 (Rolldown) [R4: D 11a/0f/0g, M 5a/0f/0g] |
+| `oxlint` | [oxc.rs](https://oxc.rs/docs/guide/usage/linter) | `docs-linter` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: oxlint@1.99.0 (Oxlint \| The JavaScript Oxidation Compiler) [R4: D 22a/1f/1g, M 7a/2f/0g] |
+| `qwik` | [qwik.dev](https://qwik.dev/) | `web-framework` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: @builder.io/qwik@1.20.5 (Framework reimagined for the edge! 📚 Qwik Documentation) [R4: D 11a/1f/0g, M 3a/2f/0g] |
+| `astro` | [astro.build](https://astro.build/) | `web-framework` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: astro@7.5.3 (Astro) [R4: D 6a/0f/0g, M 6a/0f/0g] |
+| `floating-ui` | [floating-ui.com](https://floating-ui.com/) | `ui-positioning-demo` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: @floating-ui/dom@1.8.1 (Floating UI - Create tooltips, popovers, dropdowns, and more) [R4: D 3a/0f/0g, M 1a/1f/0g] |
+| `sonner` | [sonner.emilkowal.ski](https://sonner.emilkowal.ski/) | `ui-toast-demo` | `en` | `tier0-golden` | `active` | `hunter-n-npm-homepages` | npm: sonner@2.0.8 (Sonner) [R4: D 6a/2f/0g, M 6a/2f/0g] |
+| `vaul` | [vaul.emilkowal.ski](https://vaul.emilkowal.ski/) | `ui-drawer-demo` | `en` | `tier0-golden` | `active` | `hunter-n-npm-homepages` | npm: vaul@1.1.2 (Vaul) [R4: D 2a/0f/0g, M 2a/0f/0g] |
+| `tiptap` | [tiptap.dev](https://tiptap.dev/) | `rich-text-editor` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: @tiptap/core@3.35.3 (Tiptap: Rich text editor and document infrastructure) [R4: D 10a/0f/0g, M 4a/0f/0g] |
+| `plate` | [platejs.org](https://platejs.org/) | `rich-text-editor` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: @udecode/plate@49.0.0 (Build your rich-text editor - Plate) [R4: D 50a/15f/4g, M 19a/1f/0g] |
+| `gsap` | [gsap.com](https://gsap.com/) | `animation-engine` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: gsap@3.15.1 (Homepage \| GSAP) [R4: D 10a/0f/0g, M 4a/0f/0g] |
+| `antv-g6` | [g6.antv.antgroup.com](https://g6.antv.antgroup.com/) | `graph-viz` | `zh` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: @antv/g6@5.1.1 (G6 图可视化引擎) [R4: D 19a/7f/0g, M 14a/9f/0g] |
+| `reactflow` | [reactflow.dev](https://reactflow.dev/) | `node-graph-demo` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: @xyflow/react@13.1.0 (Node-Based UIs in React - React Flow) [R4: D 23a/5f/0g, M 14a/3f/2g] |
+| `pixijs` | [pixijs.com](https://pixijs.com/) | `webgl-2d-engine` | `en` | `tier3-stress` | `active` | `hunter-n-npm-homepages` | npm: pixi.js@8.24.0 (PixiJS \| The HTML5 Creation Engine, now in 2D and 3D) [R4: D 20a/2f/0g, M 4a/0f/0g] |
+| `zod` | [zod.dev](https://zod.dev/) | `schema-validation` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: zod@4.6.7 (Intro \| Zod) [R4: D 11a/3f/1g, M 8a/3f/0g] |
+| `valibot` | [valibot.dev](https://valibot.dev/) | `schema-validation` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: valibot@1.6.0 (Valibot: The modular and type safe schema library) [R4: D 9a/0f/0g, M 9a/2f/0g] |
+| `arktype` | [arktype.io](https://arktype.io/) | `schema-validation` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: arktype@3.0.11 (ArkType · TypeScript's smallest, fastest validator) [R4: D 12a/0f/0g, M 10a/2f/0g] |
+| `effect` | [effect.website](https://effect.website/) | `ts-runtime-platform` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: effect@4.2.1 (Effect \| TypeScript for the AI Era) [R4: D 20a/0f/0g, M 14a/2f/5g] |
+| `drizzle-orm` | [orm.drizzle.team](https://orm.drizzle.team/) | `orm-database` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: drizzle-orm@0.45.4 (Drizzle ORM - next gen TypeScript ORM.) [R4: D 14a/0f/0g, M 5a/0f/0g] |
+| `better-auth` | [better-auth.com](https://better-auth.com/) | `auth-framework` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: better-auth@1.7.31 (Better Auth) [R4: D 11a/3f/0g, M 10a/4f/0g] |
+| `kysely` | [kysely.dev](https://kysely.dev/) | `sql-query-builder` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: kysely@0.29.10 (Kysely — Type-safe SQL query builder for TypeScript) [R4: D 20a/1f/0g, M 9a/0f/0g] |
+| `vitest` | [vitest.dev](https://vitest.dev/) | `testing-framework` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: vitest@5.1.2 (Vitest \| Next Generation testing framework) [R4: D 9a/1f/0g, M 4a/0f/0g] |
+| `msw` | [mswjs.io](https://mswjs.io/) | `api-mocking` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: msw@3.0.13 (Mock Service Worker - API mocking library for browser and Node.js) [R4: D 8a/0f/0g, M 3a/0f/0g] |
+| `fakerjs` | [fakerjs.dev](https://fakerjs.dev/) | `testing-data-docs` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: @faker-js/faker@10.6.0 (Faker) [R4: D 25a/1f/0g, M 11a/1f/0g] |
+| `ai-sdk` | [ai-sdk.dev](https://ai-sdk.dev/docs) | `ai-sdk-docs` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: ai@7.1.18 (AI SDK by Vercel \| AI SDK) [R4: D 24a/2f/1g, M 7a/1f/0g] |
+| `mastra` | [mastra.ai](https://mastra.ai/) | `ai-agent-framework` | `en` | `tier2-wild` | `active` | `hunter-n-npm-homepages` | npm: mastra@1.44.1 (TypeScript AI Framework for Agents and Apps \| Mastra) [R4: D 12a/1f/4g, M 2a/0f/0g] |
+| `knip` | [knip.dev](https://knip.dev/) | `cli-code-quality` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: knip@6.57.0 (Declutter your JavaScript & TypeScript projects \| Knip) [R4: D 9a/0f/0g, M 4a/3f/0g] |
+| `pnpm` | [pnpm.io](https://pnpm.io/) | `package-manager` | `en` | `tier1-structured` | `active` | `hunter-n-npm-homepages` | npm: pnpm@12.30.1 (Fast, disk space efficient package manager \| pnpm) [R4: D 17a/5f/0g, M 11a/4f/0g] |
 
 <a id="category-status-monitoring"></a>
 
-### 服务状态与可观测性看板 (Status Pages & Monitoring)（6）
+### 服务状态与可观测性看板 (Status Pages & Monitoring)（7）
 
 云服务与 AI 平台实时状态页、组件可用性矩阵与运维监控面板。
 
@@ -222,10 +293,11 @@
 | `openai-status` | [status.openai.com](https://status.openai.com/) | `cloud-status` | `en` | `tier2-wild` | `active` | `hunter-i-dense-apps` | OpenAI Status [R3: D 15a/4f, M 10a/2f] |
 | `gcp-status` | [status.cloud.google.com](https://status.cloud.google.com/) | `cloud-status` | `en` | `tier3-stress` | `active` | `hunter-i-dense-apps` | Google Cloud Service Health [R3: D 6a/1f, M 5a/1f] |
 | `anthropic-status` | [status.anthropic.com](https://status.anthropic.com/) | `cloud-status` | `en` | `tier2-wild` | `active` | `hunter-i-dense-apps` | Anthropic Claude Status [R3: D 10a/1f, M 9a/0f] |
+| `linux-dash-ghp` | [afaqurk.github.io](https://afaqurk.github.io/linux-dash/) | `github-pages-demo` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:tariqbuilds/linux-dash (GitHub Pages) \| R4 caliper@0.8.1: D 21a/74s/11f/0g (normal), M 5a/100s/0f/0g (low-coverage) |
 
 <a id="category-data-leaderboards"></a>
 
-### 行情数据、基准评测与排行榜 (Market Data, Benchmarks & Leaderboards)（12）
+### 行情数据、基准评测与排行榜 (Market Data, Benchmarks & Leaderboards)（13）
 
 金融行情汇率表、宏观数据探索器、硬件/模型基准测试与体育电竞榜单。
 
@@ -243,10 +315,11 @@
 | `mlb-standings` | [www.mlb.com](https://www.mlb.com/standings) | `sports-standings` | `en` | `tier3-stress` | `active` | `hunter-i-dense-apps` | MLB Official Standings [R3: D 19a/12f, M 15a/3f] |
 | `vlr-rankings` | [www.vlr.gg](https://www.vlr.gg/rankings) | `esports-rankings` | `en` | `tier2-wild` | `active` | `hunter-i-dense-apps` | VLR.gg Valorant Team Rankings [R3: D 26a/2f, M 13a/2f] |
 | `passmark-cpu` | [www.cpubenchmark.net](https://www.cpubenchmark.net/high_end_cpus.html) | `hardware-benchmark` | `en` | `tier3-stress` | `active` | `hunter-i-dense-apps` | PassMark High End CPU Benchmarks [R3: D 11a/1f, M 5a/3f] |
+| `perspective-ghp` | [perspective-dev.github.io](https://perspective-dev.github.io/) | `github-pages-bi` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:perspective-dev/perspective (GitHub Pages) \| R4 caliper@0.8.1: D 3a/100s/0f/0g (low-coverage), M 3a/100s/0f/0g (low-coverage) |
 
 <a id="category-saas-pricing"></a>
 
-### SaaS 官网与定价页 (SaaS Landings & Pricing Pages)（15）
+### SaaS 官网与定价页 (SaaS Landings & Pricing Pages)（30）
 
 高复杂度 B2B SaaS 落地页与多档位定价对比表。
 
@@ -267,10 +340,25 @@
 | `supabase-pricing` | [supabase.com](https://supabase.com/pricing) | `saas-pricing` | `en` | `tier2-wild` | `active` | `hunter-b-biz` | Supabase pricing page [R1: D 21a/4f, M 5a/0f] |
 | `vercel` | [vercel.com](https://vercel.com/) | `saas-landing` | `en` | `tier2-wild` | `active` | `swe2-wild-2026-12-19` | Vercel dark marketing page [R1: D 8a/3f, M 2a/0f] |
 | `vercel-pricing` | [vercel.com](https://vercel.com/pricing) | `cloud-pricing` | `en` | `tier2-wild` | `active` | `hunter-f-subpages` | Vercel Pricing: Hobby, Pro, and Enterprise plans (pricing-cards, comparison-matrix) [R2: D 11a/0f, M 3a/0f] |
+| `plane-oss` | [plane.so](https://plane.so/) | `oss-saas-landing` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:makeplane/plane \| R4 caliper@0.8.1: D 14a/100s/0f/0g (normal), M 7a/93.7s/0f/0g (normal) |
+| `planka` | [planka.app](https://planka.app/) | `oss-kanban` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:plankanban/planka \| R4 caliper@0.8.1: D 2a/100s/0f/0g (low-coverage), M 2a/100s/0f/0g (low-coverage) |
+| `nocodb` | [nocodb.com](https://nocodb.com/) | `oss-low-code` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:nocodb/nocodb \| R4 caliper@0.8.1: D 2a/100s/0f/0g (low-coverage), M 2a/100s/0f/0g (low-coverage) |
+| `zhidieyun-price` | [www.zhidieyun.com](https://www.zhidieyun.com/price) | `oa-crm-pricing` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 织蝶云定价 [R4: D 12a/4f/s80.7(normal), M 2a/1f/s94(low-coverage), g=0+0] |
+| `seeyon` | [www.seeyon.com](https://www.seeyon.com/) | `oa-platform` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 致远互联 [R4: D 14a/0f/s100(normal), M 0a/0f/s0(unscorable), g=0+0] |
+| `jiandaoyun` | [www.jiandaoyun.com](https://www.jiandaoyun.com/) | `nocode-saas` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 简道云 [R4: D 24a/5f/s82(normal), M 17a/5f/s86.5(normal), g=0+0] |
+| `fxiaoke` | [www.fxiaoke.com](https://www.fxiaoke.com/) | `crm-saas` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 纷享销客 [R4: D 12a/2f/s93.5(normal), M 3a/1f/s94(low-coverage), g=0+0] |
+| `jackyun` | [www.jackyun.com](https://www.jackyun.com/) | `erp-saas` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 吉客云 [R4: D 16a/4f/s88.5(normal), M 10a/2f/s86.5(normal), g=0+0] |
+| `suda3000` | [www.suda3000.net.cn](https://www.suda3000.net.cn/) | `legacy-erp` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 速达软件 [R4: D 18a/13f/s69.05(normal), M 8a/0f/s100(normal), g=0+0] |
+| `weaver-oa` | [www.weaver.com.cn](https://www.weaver.com.cn/) | `oa-platform` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 泛微OA [R4: D 16a/2f/s95(normal), M 4a/0f/s100(low-coverage), g=0+0] |
+| `raycast` | [www.raycast.com](https://www.raycast.com/) | `dark-bento-landing` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 暗黑风独立开发工具官网；桌面 100 分，移动端 1 个裁切告警 |
+| `framer` | [www.framer.com](https://www.framer.com/) | `dark-bento-landing` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 现代建站工具暗黑官网；双端 100 分干净基线 |
+| `midday` | [midday.ai](https://midday.ai/) | `dark-minimal-saas` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 极简暗黑独立财务 SaaS；双端近满分基线 |
+| `modal` | [modal.com](https://modal.com/) | `dark-neon-infra` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 暗黑霓虹 AI 云平台；双端 100 分干净基线 |
+| `elevenlabs` | [elevenlabs.io](https://elevenlabs.io/) | `dark-ai-landing` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | AI 语音暗黑官网；移动端 1 个 horizontal-page-overflow |
 
 <a id="category-auth-forms"></a>
 
-### 登录认证、表单与配置器 (Auth, Contact, Configurators & Checkout Forms)（12）
+### 登录认证、表单与配置器 (Auth, Contact, Configurators & Checkout Forms)（15）
 
 登录认证页、多栏结账表单、企业联系表单、预约与云定价配置器等强交互功能内页。
 
@@ -288,10 +376,13 @@
 | `jotform-order-templates` | [www.jotform.com](https://www.jotform.com/form-templates/category/order-form) | `order-form-templates` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | 5100+ Order Forms \| Jotform [R3: D 42a/14f, M 12a/3f] |
 | `azure-pricing-calc` | [azure.microsoft.com](https://azure.microsoft.com/en-us/pricing/calculator/) | `cloud-quote-configurator` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | Pricing Calculator \| Microsoft Azure [R3: D 38a/8f, M 15a/6f] |
 | `gcp-pricing-calc` | [cloud.google.com](https://cloud.google.com/products/calculator) | `cloud-quote-configurator` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | Google Cloud Pricing Calculator [R3: D 20a/10f, M 8a/4f] |
+| `formbuilder` | [formbuilder.online](https://formbuilder.online/) | `form-builder-demo` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:kevinchappell/formBuilder (Live Demo) \| R4 caliper@0.8.1: D 9a/94s/1f/0g (normal), M 6a/43.5s/10f/0g (normal) |
+| `opnform` | [opnform.com](https://opnform.com/) | `oss-form-builder` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:OpnForm/OpnForm \| R4 caliper@0.8.1: D 13a/97.5s/1f/0g (normal), M 9a/95.4s/1f/0g (normal) |
+| `formbricks` | [formbricks.com](https://formbricks.com/) | `survey-platform` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 开源表单/问卷平台（替补 savvycal）；双端高分干净基线 |
 
 <a id="category-calculators-tools"></a>
 
-### 交互式计算器与实用工具 (Interactive Calculators & Utility Tools)（6）
+### 交互式计算器与实用工具 (Interactive Calculators & Utility Tools)（14）
 
 房贷/税费/日期/单位换算等高密度输入与实时反馈表单工具页。
 
@@ -303,10 +394,18 @@
 | `gov-uk-income-tax` | [www.tax.service.gov.uk](https://www.tax.service.gov.uk/estimate-paye-take-home-pay/your-pay) | `uk-gov-tax-calc` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | How much are you paid? - PAYE Tax Calculator - GOV.UK [R3: D 9a/0f, M 8a/1f] |
 | `unitconverters-main` | [www.unitconverters.net](https://www.unitconverters.net/) | `unit-converter` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | Unit Converter [R3: D 16a/1f, M 20a/7f] |
 | `smartasset-income-tax` | [smartasset.com](https://smartasset.com/taxes/income-taxes) | `us-tax-calculator` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | Federal Income Tax Calculator (2026-2027) [R3: D 31a/13f, M 10a/6f] |
+| `rrule-ghp` | [jkbrzt.github.io](https://jkbrzt.github.io/rrule/) | `github-pages-demo` | `en` | `tier2-wild` | `active` | `hunter-j-github` | gh:jkbrzt/rrule (GitHub Pages) \| R4 caliper@0.8.1: D 11a/100s/0f/0g (normal), M 10a/88s/2f/0g (normal) |
+| `tool-chinaz` | [tool.chinaz.com](https://tool.chinaz.com/) | `webmaster-tools` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 站长工具 [R4: D 20a/10f/s95.5(normal), M 24a/9f/s69.5(normal), g=0+1] |
+| `diffchecker` | [www.diffchecker.com](https://www.diffchecker.com/) | `diff-tool` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 文本 Diff 工具；少量胶囊留白与对比度告警 |
+| `cssgradient` | [cssgradient.io](https://cssgradient.io/) | `css-generator` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | CSS 渐变生成器；少量对比度/布局提示 |
+| `neumorphism` | [neumorphism.io](https://neumorphism.io/) | `css-generator` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 新拟态阴影生成器；低缺陷基线 |
+| `realtimecolors` | [www.realtimecolors.com](https://www.realtimecolors.com/) | `color-preview` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 实时配色预览器；双端 100 分干净基线 |
+| `uicolors` | [uicolors.app](https://uicolors.app/generate) | `palette-configurator` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | Tailwind 调色板配置器；移动端 +103px 真实横向溢出 + teal 500/600 真实低对比度 + focus-clip 警示 |
+| `shadow-palette` | [www.joshwcomeau.com](https://www.joshwcomeau.com/shadow-palette/) | `interactive-shadow-tool` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 交互式阴影配置器；桌面 98.2 分，移动端 2 项提示 |
 
 <a id="category-enterprise-tech"></a>
 
-### 科技大厂与企业官网 (Tech Giants & Enterprise Portals)（20）
+### 科技大厂与企业官网 (Tech Giants & Enterprise Portals)（29）
 
 全球及中国科技、消费电子与企业软件官网。
 
@@ -332,10 +431,19 @@
 | `sony-jp` | [www.sony.jp](https://www.sony.jp/) | `global-tech` | `ja` | `tier3-stress` | `active` | `hunter-b-biz` | Sony Japan product & store portal (dense grid/overlap stress) [R1: D 14a/19f, M 12a/2f] |
 | `xiaomi` | [www.mi.com](https://www.mi.com/) | `cn-company` | `zh` | `tier3-stress` | `active` | `swe2-wild-2026-12-19` | 小米官网; CN e-commerce company [R1: D 0a/0f, M 0a/0f] |
 | `hitachi-jp` | [www.hitachi.co.jp](https://www.hitachi.co.jp/) | `jp-enterprise` | `ja` | `tier2-wild` | `active` | `hunter-h-multilingual` | 日立 (Hitachi Japan) [R3: D 14a/1f, M 9a/1f] |
+| `sigenergy` | [www.sigenergy.com](https://www.sigenergy.com/) | `new-energy-storage` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 思格新能源 [R4: D 12a/2f/s91.5(normal), M 3a/1f/s94(low-coverage), g=1+0] |
+| `adtechcn` | [www.adtechcn.com](https://www.adtechcn.com/) | `industrial-robotics` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 众为兴机器人 [R4: D 0a/0f/s0(unscorable), M 0a/1f/s0(unscorable), g=0+0] |
+| `pylontech` | [www.pylontech.com.cn](https://www.pylontech.com.cn/) | `new-energy-storage` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 派能科技 [R4: D 3a/3f/s93(low-coverage), M 3a/3f/s93(low-coverage), g=0+0] |
+| `growatt` | [www.growatt.com](https://www.growatt.com/) | `solar-inverter` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 古瑞瓦特 [R4: D 4a/6f/s78.75(low-coverage), M 2a/2f/s91.5(low-coverage), g=0+0] |
+| `knd-cnc` | [www.knd.com.cn](https://www.knd.com.cn/) | `cnc-automation` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 凯恩帝数控 [R4: D 2a/2f/s88(low-coverage), M 1a/4f/s76(low-coverage), g=0+0] |
+| `ctb-servo` | [www.ctb.com.cn](https://www.ctb.com.cn/) | `servo-motor` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 超同步股份 [R4: D 7a/0f/s100(normal), M 0a/0f/s0(unscorable), g=0+0] |
+| `linyang` | [www.linyang.com](https://www.linyang.com/) | `new-energy-storage` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 林洋能源 [R4: D 11a/9f/s82(normal), M 3a/0f/s100(low-coverage), g=0+0] |
+| `snohetta` | [www.snohetta.com](https://www.snohetta.com/) | `editorial-portfolio` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 建筑事务所作品集；移动端浮动图标真实碰撞 Latest News 标题(+8.38px) |
+| `studiofeixen` | [studiofeixen.ch](https://studiofeixen.ch/) | `experimental-typography` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 瑞士实验性排版工作室；#mce-EMAIL 暗色输入框 2.07:1 低对比度 + 移动端横向溢出 |
 
 <a id="category-retail-commerce"></a>
 
-### 消费零售与品牌电商 (Retail, Catalogs & Consumer Brands)（17）
+### 消费零售与品牌电商 (Retail, Catalogs & Consumer Brands)（19）
 
 跨国零售、商品类目筛选网格、汽车与消费品品牌商店。
 
@@ -358,10 +466,12 @@
 | `allbirds-mens` | [www.allbirds.com](https://www.allbirds.com/collections/mens) | `shopify-apparel-store` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | Allbirds: Sustainable Men’s Shoes, Wear-All-Day Comfort [R3: D 32a/3f, M 25a/13f] |
 | `google-store-phones` | [store.google.com](https://store.google.com/category/phones) | `brand-hardware-store` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | Google Pixel 11 シリーズ - Pixel で、もっと。 [R3: D 14a/0f, M 9a/0f] |
 | `digikala-fa` | [www.digikala.com](https://www.digikala.com/) | `ir-commerce-rtl` | `fa` (RTL) | `tier3-stress` | `active` | `hunter-h-multilingual` | Digikala (FA) (RTL) [R3: D 10a/2f, M 2a/0f] |
+| `teenage-engineering` | [teenage.engineering](https://teenage.engineering/) | `asymmetric-industrial` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 独立工业设计非对称线框官网；创意排版导致 y-rail-row-misalign 与 focus-ring-clipped |
+| `nothing` | [nothing.tech](https://nothing.tech/) | `editorial-hardware` | `en` | `tier2-wild` | `active` | `hunter-m-indie-tools` | 独立硬件品牌（替补 land-book）；双端 100 分干净基线 |
 
 <a id="category-real-estate-local"></a>
 
-### 房产租售与本地分类信息 (Real Estate & Local Classifieds)（6）
+### 房产租售与本地分类信息 (Real Estate & Local Classifieds)（7）
 
 跨国租房买房筛选列表、房源卡片流与本地分类信息门户。
 
@@ -373,10 +483,11 @@
 | `chintai-tokyo` | [www.chintai.net](https://www.chintai.net/tokyo/) | `jp-rental-portal` | `ja` | `tier2-wild` | `active` | `hunter-g-commerce` | 【CHINTAI】東京都の賃貸マンション・賃貸アパートのお部屋探し・賃貸住宅情報 [R3: D 20a/6f, M 13a/4f] |
 | `tw591-rent` | [rent.591.com.tw](https://rent.591.com.tw/) | `tw-rental-portal` | `zh` | `tier2-wild` | `active` | `hunter-g-commerce` | 台北市租屋 \| 房屋出租 - 591租屋網 [R3: D 36a/17f, M 9a/5f] |
 | `kijiji-toronto-apt` | [www.kijiji.ca](https://www.kijiji.ca/b-apartments-condos/city-of-toronto/c37l1700273) | `ca-classifieds-rental` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | 7177 Apartments, Condos & Houses For Rent in City of Toronto \| Free Local Classifieds - Kijiji [R3: D 13a/1f, M 13a/0f] |
+| `to8to` | [www.to8to.com](https://www.to8to.com/) | `home-renovation` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 土巴兔装修网 [R4: D 24a/8f/s77.5(normal), M 7a/3f/s79.2(normal), g=4+4] |
 
 <a id="category-finance-travel"></a>
 
-### 金融支付与航旅物流 (Finance, Logistics & Travel)（23）
+### 金融支付与航旅物流 (Finance, Logistics & Travel)（25）
 
 跨境支付、银行、铁路/航空与物流服务网站。
 
@@ -405,6 +516,8 @@
 | `flixbus-search` | [www.flixbus.com](https://www.flixbus.com/) | `intercity-bus-booking` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | FlixBus: Convenient and affordable bus travel in the US [R3: D 28a/10f, M 24a/21f] |
 | `vr-fi-rail` | [www.vr.fi](https://www.vr.fi/en) | `fi-rail-booking` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | Welcome on a journey together with us – make a low-emission choice - VR [R3: D 19a/12f, M 13a/5f] |
 | `ferryhopper-search` | [www.ferryhopper.com](https://www.ferryhopper.com/en/) | `ferry-booking-search` | `en` | `tier2-wild` | `active` | `hunter-g-commerce` | Ferryhopper: Your Ferry Travel Companion \| Book Ferry Tickets [R3: D 18a/4f, M 12a/4f] |
+| `sxjdfreight` | [www.sxjdfreight.com](https://www.sxjdfreight.com/) | `logistics` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 顺心快运 [R4: D 4a/1f/s97.5(low-coverage), M 4a/2f/s91.5(low-coverage), g=0+0] |
+| `lecong56` | [www.lecong56.com](https://www.lecong56.com/) | `legacy-discuz-logistics` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 乐从物流网 [R4: D 14a/18f/s17(normal), M 13a/21f/s13.5(normal), g=20+10] |
 
 <a id="category-university"></a>
 
@@ -465,7 +578,7 @@
 
 <a id="category-education-learning"></a>
 
-### 在线教育与数字馆藏 (Online Education, MOOCs & Digital Libraries)（6）
+### 在线教育与数字馆藏 (Online Education, MOOCs & Digital Libraries)（7）
 
 MOOC 课程平台、开放课程、编程学习站与公共数字图书馆。
 
@@ -477,10 +590,11 @@ MOOC 课程平台、开放课程、编程学习站与公共数字图书馆。
 | `loc-gov` | [www.loc.gov](https://www.loc.gov/) | `digital-library` | `en` | `tier2-wild` | `active` | `hunter-e-niches` | Home \| Library of Congress [R2: D 1a/0f, M 1a/0f] |
 | `ocw-mit` | [ocw.mit.edu](https://ocw.mit.edu/) | `open-courseware` | `en` | `tier2-wild` | `active` | `hunter-e-niches` | MIT OpenCourseWare \| Free Online Course Materials [R2: D 18a/6f, M 11a/0f] |
 | `smartedu` | [www.smartedu.cn](https://www.smartedu.cn/) | `cn-mooc` | `zh` | `tier2-wild` | `active` | `hunter-e-niches` | 国家智慧教育公共服务平台 [R2: D 3a/0f, M 11a/5f] |
+| `shifaedu` | [www.shifaedu.com](https://www.shifaedu.com/) | `exam-training` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 师法教育 [R4: D 1a/0f/s100(low-coverage), M 1a/0f/s100(low-coverage), g=0+0] |
 
 <a id="category-gov-public-research"></a>
 
-### 政务、博物馆与科研机构 (Gov, Public & Research Institutions)（41）
+### 政务、博物馆与科研机构 (Gov, Public & Research Institutions)（49）
 
 政府门户、国际组织、博物馆、图书馆与科研机构官网。
 
@@ -527,10 +641,18 @@ MOOC 课程平台、开放课程、编程学习站与公共数字图书馆。
 | `fraunhofer-de` | [www.fraunhofer.de](https://www.fraunhofer.de/) | `de-research` | `de` | `tier2-wild` | `active` | `hunter-h-multilingual` | Fraunhofer-Gesellschaft (DE) [R3: D 11a/7f, M 5a/0f] |
 | `service-public-fr` | [www.service-public.fr](https://www.service-public.fr/) | `fr-gov-portal` | `fr` | `tier2-wild` | `active` | `hunter-h-multilingual` | Service-Public.fr (FR) [R3: D 16a/3f, M 8a/3f] |
 | `gov-br-pt` | [www.gov.br](https://www.gov.br/pt-br) | `br-gov-portal` | `pt` | `tier2-wild` | `active` | `hunter-h-multilingual` | GOV.BR Brasil (PT) [R3: D 9a/1f, M 8a/2f] |
+| `mei-net` | [www.mei.net.cn](https://www.mei.net.cn/) | `industry-association` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 机经网 [R4: D 4a/2f/s95(low-coverage), M 3a/1f/s97.5(low-coverage), g=0+0] |
+| `iachina` | [www.iachina.cn](https://www.iachina.cn/) | `industry-association` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 中国保险行业协会 [R4: D 2a/1f/s94(low-coverage), M 1a/1f/s94(low-coverage), g=0+0] |
+| `ciaps` | [www.ciaps.org.cn](https://www.ciaps.org.cn/) | `industry-association` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 中国化学与物理电源行业协会 [R4: D 14a/42f/s0(normal), M 7a/3f/s79.2(normal), g=20+1] |
+| `cmes` | [www.cmes.org](https://www.cmes.org/) | `scientific-society` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 中国机械工程学会 [R4: D 22a/2f/s95(normal), M 12a/4f/s88.5(normal), g=1+1] |
+| `ces-org` | [www.ces.org.cn](https://www.ces.org.cn/) | `scientific-society` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 中国电工技术学会 [R4: D 18a/4f/s86.5(normal), M 7a/2f/s88(normal), g=1+0] |
+| `acla` | [www.acla.org.cn](https://www.acla.org.cn/) | `legal-association` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 中国律师网 [R4: D 14a/3f/s85.5(normal), M 4a/3f/s85.5(low-coverage), g=0+0] |
+| `yingkelawyer` | [www.yingkelawyer.com](https://www.yingkelawyer.com/) | `law-firm` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 盈科律师事务所 [R4: D 12a/0f/s100(normal), M 2a/0f/s100(low-coverage), g=18+0] |
+| `chncpa` | [www.chncpa.org](https://www.chncpa.org/) | `ticketing-culture` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 国家大剧院 [R4: D 10a/0f/s100(normal), M 5a/2f/s88(low-coverage), g=0+0] |
 
 <a id="category-news-media"></a>
 
-### 新闻媒体与科技资讯 (News & Tech Media)（22）
+### 新闻媒体与科技资讯 (News & Tech Media)（23）
 
 全球与中国新闻门户、科技媒体与出版物。
 
@@ -558,10 +680,11 @@ MOOC 课程平台、开放课程、编程学习站与公共数字图书馆。
 | `rtve-es` | [www.rtve.es](https://www.rtve.es/) | `es-public-media` | `es` | `tier2-wild` | `active` | `hunter-h-multilingual` | RTVE España (ES) [R3: D 35a/3f, M 21a/10f] |
 | `skynewsarabia-ar` | [www.skynewsarabia.com](https://www.skynewsarabia.com/) | `ar-news-rtl` | `ar` (RTL) | `tier3-stress` | `active` | `hunter-h-multilingual` | Sky News Arabia (AR) (RTL) [R3: D 30a/3f, M 14a/1f] |
 | `navbharattimes-hi` | [navbharattimes.indiatimes.com](https://navbharattimes.indiatimes.com/) | `hi-news` | `hi` | `tier2-wild` | `active` | `hunter-h-multilingual` | Navbharat Times (HI) [R3: D 27a/1f, M 19a/3f] |
+| `cmpbook` | [www.cmpbook.com](https://www.cmpbook.com/) | `publisher` | `zh` | `tier2-wild` | `active` | `hunter-k-baidu-cn` | 机械工业出版社 [R4: D 10a/0f/s100(normal), M 2a/1f/s94(low-coverage), g=0+0] |
 
 <a id="category-knowledge-community"></a>
 
-### 百科、社区与高密度分类站 (Encyclopedias, Communities & Classifieds)（18）
+### 百科、社区与高密度分类站 (Encyclopedias, Communities & Classifieds)（48）
 
 多语言/RTL 维基百科、技术社区与极简高密度信息站。
 
@@ -585,6 +708,36 @@ MOOC 课程平台、开放课程、编程学习站与公共数字图书馆。
 | `zenn-ja` | [zenn.dev](https://zenn.dev/) | `jp-dev-community` | `ja` | `tier2-wild` | `active` | `hunter-h-multilingual` | Zenn [R3: D 18a/3f, M 14a/2f] |
 | `velog-kr` | [velog.io](https://velog.io/) | `kr-dev-community` | `ko` | `tier2-wild` | `active` | `hunter-h-multilingual` | Velog [R3: D 6a/0f, M 6a/3f] |
 | `okky-kr` | [okky.kr](https://okky.kr/) | `kr-dev-community` | `ko` | `tier2-wild` | `active` | `hunter-h-multilingual` | OKKY [R3: D 43a/9f, M 20a/5f] |
+| `godot-forum` | [forum.godotengine.org](https://forum.godotengine.org/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 11a/2f/s97/gl0, M 5a/2f/s95/gl0] |
+| `julia-discourse` | [discourse.julialang.org](https://discourse.julialang.org/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 15a/5f/s88/gl13, M 10a/4f/s83/gl0] |
+| `rust-users-topic` | [users.rust-lang.org](https://users.rust-lang.org/t/would-you-like-rust-to-support-per-type-statics-in-generic-functions/144654) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-detail [R4: D 7a/3f/s94.5/gl1, M 8a/2f/s95/gl0] |
+| `python-discuss` | [discuss.python.org](https://discuss.python.org/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 20a/6f/s90.25/gl0, M 11a/4f/s87.75/gl0] |
+| `swift-forums` | [forums.swift.org](https://forums.swift.org/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 15a/3f/s91/gl20, M 10a/4f/s83/gl4] |
+| `typst-forum` | [forum.typst.app](https://forum.typst.app/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 14a/5f/s72.7/gl0, M 6a/2f/s85.7/gl0] |
+| `openwrt-forum` | [forum.openwrt.org](https://forum.openwrt.org/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 15a/3f/s94.5/gl20, M 11a/6f/s74.95/gl0] |
+| `kde-discuss-topic` | [discuss.kde.org](https://discuss.kde.org/t/is-there-a-global-setting-to-enable-menu-bars-in-all-apps-that-support-it/38214) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-detail [R4: D 8a/3f/s88/gl2, M 5a/3f/s89/gl0] |
+| `freecad-forum` | [forum.freecad.org](https://forum.freecad.org/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / forum-index [R4: D 18a/1f/s96.3/gl0, M 12a/5f/s78.5/gl0] |
+| `obsidian-forum` | [forum.obsidian.md](https://forum.obsidian.md/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 11a/2f/s91.5/gl8, M 8a/2f/s91.5/gl0] |
+| `forum-threejs` | [discourse.threejs.org](https://discourse.threejs.org/) | `forum-discourse` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 8a/4f/s94/gl0, M 5a/2f/s95/gl0] |
+| `archlinuxcn-bbs` | [forum.archlinuxcn.org](https://forum.archlinuxcn.org/?redirected_from=https%3A%2F%2Fbbs.archlinuxcn.org%2F) | `forum-zh-discourse` | `zh` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / forum-index [R4: D 20a/4f/s88.5/gl15, M 8a/5f/s77/gl7] |
+| `cocos-forum` | [forum.cocos.org](https://forum.cocos.org/) | `forum-zh-discourse` | `zh` | `tier2-wild` | `active` | `hunter-l-forums` | discourse / topic-list [R4: D 3a/1f/s97.5/gl0, M 3a/2f/s91.5/gl0] |
+| `elixirforum` | [elixirforum.com](https://elixirforum.com/) | `forum-discourse` | `en` | `tier3-stress` | `active` | `hunter-l-forums` | custom-phoenix / topic-list [R4: D 25a/23f/s52.28/gl1, M 8a/2f/s90.3/gl0] |
+| `qt-forum` | [forum.qt.io](https://forum.qt.io/) | `forum-nodebb` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | nodebb / category-index [R4: D 11a/0f/s96.4/gl2, M 10a/1f/s94/gl0] |
+| `netgate-forum` | [forum.netgate.com](https://forum.netgate.com/) | `forum-nodebb` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | nodebb / category-index [R4: D 4a/2f/s91.5/gl0, M 3a/3f/s91/gl0] |
+| `freebsd-forums` | [forums.freebsd.org](https://forums.freebsd.org/) | `forum-xenforo` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | xenforo / forum-index [R4: D 31a/0f/s100/gl5, M 19a/5f/s68.8/gl5] |
+| `servethehome-forums` | [forums.servethehome.com](https://forums.servethehome.com/index.php) | `forum-xenforo` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | xenforo / forum-index [R4: D 30a/3f/s91/gl6, M 14a/3f/s89.3/gl6] |
+| `archlinux-bbs-list` | [bbs.archlinux.org](https://bbs.archlinux.org/viewforum.php?id=23) | `forum-fluxbb` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | fluxbb / topic-list [R4: D 15a/7f/s95.5/gl4, M 13a/7f/s83.5/gl7] |
+| `gentoo-forums` | [forums.gentoo.org](https://forums.gentoo.org/) | `forum-phpbb` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | phpbb / forum-index [R4: D 11a/2f/s86/gl6, M 11a/2f/s86/gl0] |
+| `ubuntu-cn-forum` | [forum.ubuntu.org.cn](https://forum.ubuntu.org.cn/) | `forum-zh-phpbb` | `zh` | `tier2-wild` | `active` | `hunter-l-forums` | phpbb / forum-index [R4: D 8a/3f/s82/gl19, M 4a/4f/s76/gl0] |
+| `testerhome-topic` | [testerhome.com](https://testerhome.com/topics/45306) | `forum-zh` | `zh` | `tier2-wild` | `active` | `hunter-l-forums` | homeland / topic-detail [R4: D 12a/0f/s100/gl4, M 2a/0f/s100/gl0] |
+| `learnku` | [learnku.com](https://learnku.com/) | `forum-zh` | `zh` | `tier2-wild` | `active` | `hunter-l-forums` | custom-laravel / topic-list [R4: D 17a/14f/s71.63/gl0, M 5a/4f/s86/gl0] |
+| `cnblogs` | [www.cnblogs.com](https://www.cnblogs.com/) | `community-zh` | `zh` | `tier2-wild` | `active` | `hunter-l-forums` | custom-blog-agg / feed-list [R4: D 12a/2f/s91.5/gl4, M 11a/11f/s63/gl3] |
+| `deepin-bbs` | [bbs.deepin.org](https://bbs.deepin.org/en) | `forum-zh` | `zh` | `tier3-stress` | `active` | `hunter-l-forums` | custom-zh-bbs / topic-list [R4: D 4a/1f/s94/gl0, M 0a/1f/s0/gl0] |
+| `juejin` | [juejin.cn](https://juejin.cn/) | `community-zh` | `zh` | `tier3-stress` | `active` | `hunter-l-forums` | custom-zh-agg / feed-list [R4: D 27a/16f/s60.8/gl5, M 19a/12f/s60.5/gl0] |
+| `dgtle` | [www.dgtle.com](https://www.dgtle.com/) | `community-zh` | `zh` | `tier2-wild` | `active` | `hunter-l-forums` | custom-zh / feed-list [R4: D 9a/0f/s100/gl9, M 6a/2f/s88/gl1] |
+| `csdn-bbs` | [bbs.csdn.net](https://bbs.csdn.net/) | `forum-zh` | `zh` | `tier2-wild` | `active` | `hunter-l-forums` | custom-zh-bbs / topic-list [R4: D 20a/9f/s64.6/gl0, M 4a/3f/s85.5/gl0] |
+| `tildes` | [tildes.net](https://tildes.net/) | `aggregator-dense` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | tildes / topic-list [R4: D 13a/0f/s95.8/gl1, M 11a/0f/s98.5/gl2] |
+| `freebsd-lists` | [lists.freebsd.org](https://lists.freebsd.org/archives/freebsd-current/) | `mailing-list-archive` | `en` | `tier2-wild` | `active` | `hunter-l-forums` | mailing-list-archive / archive-index [R4: D 3a/0f/s100/gl0, M 3a/1f/s94/gl0] |
 
 ## 3. 被拦截 / 限流避坑清单
 
@@ -608,7 +761,7 @@ MOOC 课程平台、开放课程、编程学习站与公共数字图书馆。
 | `un-ar` | https://www.un.org/ar | `gov-public-research` | `ar` | `blocked-waf` | Arabic UN portal; HTTP 403 Forbidden in headless Chromium |
 | `apnews` | https://apnews.com/ | `news-media` | `en` | `blocked-waf` | Cloudflare challenge ("Just a moment...") |
 
-### 3.2 预检淘汰候选清单（`rejectedCandidates`，160）
+### 3.2 预检淘汰候选清单（`rejectedCandidates`，244）
 
 | URL | 分类 | 淘汰原因 | 记录日期 |
 |---|---|---|---|
@@ -772,6 +925,90 @@ MOOC 课程平台、开放课程、编程学习站与公共数字图书馆。
 | https://observablehq.com/@d3/gallery | `admin-dashboard` | waf-or-challenge: HTTP 429 ("Vercel Security Checkpoint") | `2026-12-19` |
 | https://recharts.org/en-US/examples | `admin-dashboard` | http-404: GitHub Pages SPA 404 shell | `2026-12-19` |
 | https://mui.com/x/react-data-grid/ | `admin-dashboard` | minimal-csr-shell: Playwright domNodesVisited=10, 3 atoms only | `2026-12-19` |
+| https://demo.karma-dashboard.io/ | `status-monitoring` | HTTP 预检超时或不可达 (000 curl: (28) Connection timed out after 8005 milliseconds) | `2026-12-23` |
+| https://www.worldmonitor.app/ | `status-monitoring` | HTTP 预检超时或不可达 (000 curl: (28) Connection timed out after 8010 milliseconds) | `2026-12-23` |
+| https://kanban-boards-seven.vercel.app/ | `devtools-opensource` | HTTP 预检超时或不可达 (000 curl: (28) Connection timed out after 8003 milliseconds) | `2026-12-23` |
+| https://www.hsrobotics.cn/ | `enterprise-tech` | browser-waf: HTTP 探活 200 但 Playwright 真实浏览器加载返回 HTTP 403 | `2026-12-23` |
+| https://www.siasun.com/ | `enterprise-tech` | probe-waf-flag: 探活命中 WAF/验证关键词特征（保守跳过） | `2026-12-23` |
+| https://www.gsk.com.cn/ | `enterprise-tech` | probe-timeout: 预检连接超时 (10s TIMEOUT) | `2026-12-23` |
+| https://www.landray.com.cn/ | `saas-pricing` | probe-fetch-failed: 预检 fetch failed | `2026-12-23` |
+| https://www.zto.com/ | `finance-travel` | probe-waf-flag: 探活命中 WAF/验证关键词特征（保守跳过） | `2026-12-23` |
+| https://www.eastmoney.com/ | `data-leaderboards` | overlap-with-existing-corpus: 与已有 quote.eastmoney.com 根域名重叠 | `2026-12-23` |
+| https://7rossdh.lol/ | `devtools-opensource` | baidu-seo-spam: 非正规软件下载聚合/SEO 垃圾站 | `2026-12-23` |
+| https://www.0kft4bo.lol/ | `devtools-opensource` | baidu-seo-spam: 非正规软件下载聚合/SEO 垃圾站 | `2026-12-23` |
+| https://jen3zu.yachts/ | `devtools-opensource` | baidu-seo-spam: 非正规软件下载聚合/SEO 垃圾站 | `2026-12-23` |
+| https://www.bly886.cn/ | `enterprise-tech` | baidu-seo-hijack: 标题含异常博彩/头号玩家关键词，与工业自动化无关 | `2026-12-23` |
+| https://community.openstreetmap.org/ | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12011 milliseconds | `2026-12-23` |
+| https://meta.discourse.org/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://community.home-assistant.io/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://community.letsencrypt.org/ | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12010 milliseconds | `2026-12-23` |
+| https://discuss.flarum.org/ | `knowledge-community` | waf-or-challenge | `2026-12-23` |
+| https://community.nodebb.org/ | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12001 milliseconds | `2026-12-23` |
+| https://forums.debian.net/ | `knowledge-community` | waf-or-challenge | `2026-12-23` |
+| https://forums.raspberrypi.com/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://forums.macrumors.com/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://www.phoronix.com/forums/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://lemmy.world/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://programming.dev/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://lemmy.ml/ | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12010 milliseconds | `2026-12-23` |
+| https://beehaw.org/ | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12008 milliseconds | `2026-12-23` |
+| https://www.v2ex.com/ | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12010 milliseconds | `2026-12-23` |
+| https://ruby-china.org/ | `knowledge-community` | waf-or-challenge | `2026-12-23` |
+| https://cnodejs.org/ | `knowledge-community` | waf-or-challenge | `2026-12-23` |
+| https://meta.appinn.net/ | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12009 milliseconds | `2026-12-23` |
+| https://segmentfault.com/questions | `knowledge-community` | curl-error: curl: (28) Operation timed out after 12006 milliseconds with 69176 out of 133122 bytes received | `2026-12-23` |
+| https://www.chiphell.com/forum.php | `knowledge-community` | http-567 | `2026-12-23` |
+| https://linux.do/ | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12010 milliseconds | `2026-12-23` |
+| https://tex.stackexchange.com/questions | `knowledge-community` | http-403 | `2026-12-23` |
+| https://unix.stackexchange.com/questions | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12007 milliseconds | `2026-12-23` |
+| https://superuser.com/questions | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12010 milliseconds | `2026-12-23` |
+| https://serverfault.com/questions | `knowledge-community` | http-403 | `2026-12-23` |
+| https://emacs.stackexchange.com/questions | `knowledge-community` | curl-error: curl: (28) Connection timed out after 12010 milliseconds | `2026-12-23` |
+| https://slashdot.org/ | `knowledge-community` | waf-or-challenge | `2026-12-23` |
+| https://lore.kernel.org/lkml/ | `knowledge-community` | waf-or-challenge | `2026-12-23` |
+| https://bearblog.dev/discover/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://forum.videolan.org/ | `knowledge-community` | binary-or-empty-response-without-html-title | `2026-12-23` |
+| https://lists.debian.org/debian-devel/ | `knowledge-community` | waf-challenge (One moment, please) | `2026-12-23` |
+| https://forum.xfce.org/ | `knowledge-community` | curl-error: curl: (6) Could not resolve host: forum.xfce.org | `2026-12-23` |
+| https://www.audiosciencereview.com/forum/index.php | `knowledge-community` | waf/challenge (just a moment,challenge-platform) | `2026-12-23` |
+| https://www.head-fi.org/forums/ | `knowledge-community` | waf/challenge (turnstile) | `2026-12-23` |
+| https://geekhack.org/ | `knowledge-community` | http-403 | `2026-12-23` |
+| https://lists.fedoraproject.org/archives/ | `knowledge-community` | waf/challenge (anubis) | `2026-12-23` |
+| https://www.drupal.org/forum | `knowledge-community` | http-406 | `2026-12-23` |
+| https://askubuntu.com/questions | `knowledge-community` | waf/challenge (just a moment,challenge-platform) | `2026-12-23` |
+| https://bbs.huaweicloud.com/forum/ | `knowledge-community` | empty-or-no-title | `2026-12-23` |
+| https://www.linuxquestions.org/questions/ | `knowledge-community` | waf/challenge (just a moment,challenge-platform) | `2026-12-23` |
+| https://forum.vuejs.org/ | `knowledge-community` | curl-error: curl: (28) Operation timed out after 9197 milliseconds with 0 bytes received | `2026-12-23` |
+| https://lemmy.dbzer0.com/ | `knowledge-community` | curl-error: curl: (28) Operation timed out after 10001 milliseconds with 0 bytes received | `2026-12-23` |
+| https://discuss.tchncs.de/ | `knowledge-community` | waf/challenge (anubis,captcha) | `2026-12-23` |
+| https://lemmy.zip/ | `knowledge-community` | waf/challenge (just a moment,challenge-platform) | `2026-12-23` |
+| https://sh.itjust.works/ | `knowledge-community` | waf/challenge (just a moment,challenge-platform) | `2026-12-23` |
+| https://www.linux.org/forums/ | `knowledge-community` | waf/challenge (just a moment,challenge-platform) | `2026-12-23` |
+| https://eleduck.com/ | `knowledge-community` | playwright-nav-error: net::ERR_EMPTY_RESPONSE | `2026-12-23` |
+| https://lists.gnu.org/archive/html/emacs-devel/ | `knowledge-community` | playwright-nav-error on iphone-15 (net::ERR_CONNECTION_RESET/partial) | `2026-12-23` |
+| https://jsoncrack.com/editor | `devtools-opensource` | 探活失败 (0 ECONNRESET) | `2026-12-23` |
+| https://coolors.co/ | `calculators-tools` | WAF/Bot 拦截 (403 Just a moment...) | `2026-12-23` |
+| https://www.siteinspire.com/ | `design-system` | WAF/Bot 拦截 (429 Vercel Security Checkpoint) | `2026-12-23` |
+| https://ui.glass/generator/ | `calculators-tools` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://www.awwwards.com/ | `design-system` | WAF/Bot 拦截 (403 challenge) | `2026-12-23` |
+| https://mintlify.com/ | `saas-pricing` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://dub.co/ | `saas-pricing` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://neon.tech/ | `saas-pricing` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://clerk.com/ | `saas-pricing` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://www.inngest.com/ | `saas-pricing` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://minimal.gallery/ | `design-system` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://www.fillout.com/ | `auth-forms` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://ray.so/ | `calculators-tools` | 探活失败 (0 TIMEOUT) | `2026-12-23` |
+| https://land-book.com/ | `design-system` | Playwright 浏览器扫描返回 HTTP 403 WAF 拦截（预检 Node fetch 虽为 200，已合规跳过） | `2026-12-23` |
+| https://savvycal.com/ | `auth-forms` | Playwright 扫描 iPhone 15 视口超时（45000ms navigation timeout），已用 formbricks 替补 | `2026-12-23` |
+| https://waku.gg | `devtools-opensource` | fetch-error: timeout | `2026-12-23` |
+| https://swc.rs | `devtools-opensource` | fetch-error: timeout | `2026-12-23` |
+| https://ark-ui.com | `devtools-opensource` | fetch-error: timeout | `2026-12-23` |
+| https://swr.vercel.app | `devtools-opensource` | fetch-error: fetch failed | `2026-12-23` |
+| https://edge-runtime.vercel.app/packages/vm | `devtools-opensource` | fetch-error: fetch failed | `2026-12-23` |
+| https://x6.antv.antgroup.com/tutorial/about | `devtools-opensource` | http-404: 出错了-404 | `2026-12-23` |
+| http://www.highcharts.com | `devtools-opensource` | http-403: Just a moment... | `2026-12-23` |
+| https://opensource.google/projects/schema-dts | `devtools-opensource` | fetch-error: fetch failed | `2026-12-23` |
 
 ## 4. 新增站点与同步维护流程
 
