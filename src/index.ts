@@ -1,3 +1,16 @@
+import {
+  analyzeRailGrid as analyzeRailGridCore,
+  buildOverlayDto as buildOverlayDtoCore,
+  mergeAdditionalFindings as mergeAdditionalFindingsCore,
+} from './core/rails.js';
+import type { RailGridAnalysis } from './core/types/analysis.js';
+import type { VisualAtom } from './core/types/atom.js';
+import type { CoordUnit } from './core/types/base.js';
+import type { AnalyzerOptions } from './core/types/config.js';
+import type { LayoutFinding } from './core/types/l0/finding.js';
+import type { OverlayDto } from './core/types/l0/overlay.js';
+import type { LayerMeta } from './core/types/scope.js';
+
 // ---------------------------------------------------------------------------
 // Core Platform-Agnostic Engines (zero DOM / browser / mobile SDK dependencies)
 // ---------------------------------------------------------------------------
@@ -24,7 +37,13 @@ export * from './core/types/config.js';
 export * from './core/types/analysis.js';
 export * from './core/types/scan.js';
 export * from './core/types/l0/finding.js';
-export * from './core/types/l0/rail.js';
+export type {
+  AlignmentStatus,
+  AtomDecision,
+  EdgeBinding,
+  EdgeEvaluation,
+  PixelRail,
+} from './core/types/l0/rail.js';
 export type { GridMetrics, PerfStats, TruncationDiagnostics } from './core/types/l0/metrics.js';
 export type { PopoverLayerRuleOptions } from './core/types/l0/options.js';
 export * from './core/types/l0/overlay.js';
@@ -48,14 +67,35 @@ export {
   validateViewportDimensions,
 } from './core/geometry.js';
 export {
-  analyzeRailGrid,
-  buildOverlayDto,
   buildSparseRails,
   computeGridScore,
   formatOverlayFindingBadge,
   formatOverlayHudTitle,
-  mergeAdditionalFindings,
 } from './core/rails.js';
+
+export function analyzeRailGrid(
+  rawAtoms: readonly VisualAtom[],
+  viewport: { readonly width: number; readonly height: number },
+  userOptions: AnalyzerOptions = {},
+): RailGridAnalysis {
+  return analyzeRailGridCore(rawAtoms, viewport, userOptions);
+}
+
+export function buildOverlayDto(
+  analysis: RailGridAnalysis,
+  subsetFindings?: readonly LayoutFinding[],
+  unit: CoordUnit = 'px',
+  layer?: LayerMeta,
+): OverlayDto {
+  return buildOverlayDtoCore(analysis, subsetFindings, unit, layer);
+}
+
+export function mergeAdditionalFindings(
+  analysis: RailGridAnalysis,
+  extraFindings: readonly LayoutFinding[],
+): RailGridAnalysis {
+  return mergeAdditionalFindingsCore(analysis, extraFindings);
+}
 export {
   buildSpatialIndex,
   obbIntersects,
