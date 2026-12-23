@@ -21,7 +21,8 @@ const groups = {
     'icon-contact-report', 'icon-ink-contact', 'mobile-web-grid'],
 };
 
-const [shard, total] = process.argv.slice(2);
+// A local one-shard run can omit the matrix size. Actions supplies strategy.job-total.
+const [shard, total = Object.keys(groups).length] = process.argv.slice(2);
 assert.equal(Number(total), Object.keys(groups).length, 'Update the CI test matrix and groups together');
 const local = path => relative(process.cwd(), path);
 const all = JSON.parse(execFileSync('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--json'],

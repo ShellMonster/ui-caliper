@@ -130,6 +130,12 @@ function makeSyntheticFinding(rule: FindingRule): LayoutFinding {
 }
 
 describe('Architecture & SSOT Permanent Guards', () => {
+  it('keeps AGENTS.md within 28 KiB to reserve 4 KiB for global instructions', () => {
+    const bytes = Buffer.byteLength(readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8'), 'utf8');
+    expect(bytes, 'AGENTS.md exceeds 28 KiB. Move detailed guidance to docs/ and link it from AGENTS.md.')
+      .toBeLessThanOrEqual(28 * 1024);
+  });
+
   it('checks core dependencies recursively and rejects cross-layer module augmentation', () => {
     const src = join(REPO_ROOT, 'src');
     const layer = (file: string) => relative(src, file).split(sep)[0];

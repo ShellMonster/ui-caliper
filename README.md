@@ -355,6 +355,8 @@ Web calls `analyzeAtomsAndOptical` directly. Native adapters pass `CaptureSnapsh
 
 Desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when an explicit screenshot is provided), and layer rules while disabling Web-only DOM rules and mobile-only `safe-area-violation` / `touch-target-too-small`.
 
+**Comparing scores.** For findings other than text contrast, `gridScore` halves the penalty on each repeat (full, ½, ¼, …) with the same rule, severity, region, overlay, subject kind and group (`controlGroupId`, falling back to `directParentId`). Ungrouped findings retain full weight. Text contrast uses separate severity and ratio buckets with a total penalty capped at 18. Compare scores from the same analyzer version and configuration. Discounts leave individual findings intact.
+
 ### 1. Sparse Pixel Rails & Dimension Alignment (6 Rules · `src/core/rails.ts`)
 
 | Rule ID | Platforms | What It Detects |
@@ -364,18 +366,18 @@ Desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when
 | `y-rail-row-misalign` | Web / iOS / Android / macOS | Controls in the same visual row fail to share a bottom edge or vertical centerline |
 | `y-rail-card-top-drift` | Web / iOS / Android / macOS | Side-by-side cards have slightly misaligned top edges |
 | `y-rail-card-bottom-drift` | Web / iOS / Android / macOS | Side-by-side cards have nearly-aligned but drifted bottom edges |
-| `row-height-inconsistent` | Web / iOS / Android / macOS | Controls on the same visual row have inconsistent heights (e.g., 32px input next to 28px button) |
+| `row-height-inconsistent` | Web / iOS / Android / macOS | Compares same-row heights, including inputs beside buttons. Segmented tracks and pills each compare only with their own kind. Buttons in different known groups are excluded when either has a wrap axis. |
 
 ### 2. Spacing, Block Breathing, Padding, Collisions, Grid & Mobile Guidelines (18 Rules · `src/core/spacing-rules.ts`)
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `sibling-gap-inconsistent` | Web / iOS / Android / macOS | Uneven adjacent gaps among sibling elements in a row or column (retains `0`-gap samples) |
+| `sibling-gap-inconsistent` | Web / iOS / Android / macOS | Compares adjacent gaps, including zero, within a row or column. Distinct control groups, visible separators and the cross axis of wrapping flex containers split the sequence. Web uses writing mode and flex direction for in-flow items. |
 | `block-gap-collapsed` | Web / iOS / Android / macOS | Adjacent standalone blocks (top bar↔card, card↔card, card↔table) separated by less than 4 logical units (`0 ≤ gap < 4`) (exempts flush-joined lists & full-bleed squared bars) |
 | `heading-proximity-violation` | Web / iOS / Android / macOS | Gestalt proximity inversion (heading closer to unrelated upper block than its own content below) or cramped `< 2px` above a block |
 | `card-padding-asymmetry` | Web / iOS / Android / macOS | Asymmetric left vs. right inner padding within a single card or section |
 | `card-padding-vertical-asymmetry` | Web / iOS / Android / macOS | Asymmetric top vs. bottom card inner padding or cramped edge (`< 4px` vs `>= 10px` opposite) |
-| `card-padding-inconsistent` | Web / iOS / Android / macOS | Inconsistent left/top/right/bottom inner padding across peer cards at the same nesting depth (isolates nested cards) |
+| `card-padding-inconsistent` | Web / iOS / Android / macOS | Compares each side by nesting depth, sidebar, overlay and presence of controls other than labels or pills. Equal signed deviations merge only for the same subject and anchor, in that order. |
 | `viewport-margin-asymmetry` | Web / iOS / Android / macOS | Asymmetric left vs. right viewport margins around the main content area |
 | `viewport-edge-flush` | Web / iOS / Android / macOS | Non-full-bleed top-level card/table/control sitting flush (`0–1.5px`) against left or right viewport edge |
 | `element-overlap` | Web / iOS / Android / macOS | Non-ancestor elements or blocks (`control`/`heading`/`card`/`table`) overlapping/colliding (STR R-Tree broad phase + OBB/SAT narrow phase for rotated elements + Web-only `elementsFromPoint` sticky/fixed occlusion probe) |
@@ -387,7 +389,7 @@ Desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when
 | `responsive-stretch-overflow` | Web / macOS | Field width ≥1200 and ≥72% of viewport width, height ≤56, viewport width ≥1600 (Web px or macOS pt). |
 | `safe-area-violation` | iOS / Android | Control crosses a safe edge by more than one logical unit, excluding navigation subtrees. Check each edge’s source and confirmation before acting on an estimate. |
 | `touch-target-too-small` | iOS / Android | Effective bounds (`hitRect`, else layout `rect`) fall short on either axis by more than 0.5 units. Defaults use the iOS recommendation `44×44pt` (Apple HIG minimum `28×28pt`) and Android recommendation `48×48dp`. Override with `--min-touch-target` (16–96). |
-| `spacing-off-grid` | Web / iOS / Android / macOS | **Off by default**; enabled via `--grid-step <n>` to verify spacing and card padding align to the grid step |
+| `spacing-off-grid` | Web / iOS / Android / macOS | **Off by default.** `--grid-step <n>` checks card padding and adjacent gaps, even for two items. Valid gaps between wrapped lines in the same group remain eligible unless separated by a visible divider. |
 
 For touch findings, only measured hit bounds populate `spacingMetrics.measuredPx`. A `hitRect` with `boundsEvidence.hit` set to `heuristic-default` is estimated (`isInferred: true`). With only layout bounds, the actual touch area is unknown. Redlines and crops use the same effective bounds.
 
@@ -399,15 +401,15 @@ Rounded-box SDF clipping and ink centroids help separate visible text from contr
 
 | Rule ID | Platforms | What It Detects |
 | :--- | :---: | :--- |
-| `pill-text-vertical-asymmetry` | Web / iOS / Android / macOS | Uneven optical top vs. bottom text padding inside a pill or button (visually shifted up/down) |
-| `pill-group-text-padding-drift` | Web / iOS / Android / macOS | Inconsistent vertical optical text padding across multiple pills on the same row |
+| `pill-text-vertical-asymmetry` | Web / iOS / Android / macOS | Checks vertical text balance. For pills of 2–5 ASCII letters, digits or periods containing a digit, with at least 3 units of space above and below, the minimum centroid shift is the larger of the normal threshold and 1.5 units. |
+| `pill-group-text-padding-drift` | Web / iOS / Android / macOS | Compares vertical text padding within one region and overlay for matching subtype, control tag and group. Width ratio must be ≤3, height difference ≤4 units and vertical overlap ≥50% of the shorter height. |
 | `pill-text-horizontal-asymmetry` | Web / iOS / Android / macOS | Asymmetric left vs. right optical padding of content (icon + label) inside a pill or button |
 | `icon-text-misalign` | Web / iOS / Android / macOS | Icon and text optical centerlines are not vertically aligned inside a button or pill |
 | `icon-text-gap-drift` | Web / iOS / Android / macOS | Inconsistent icon-to-text spacing across sibling icon+label controls in the same region |
 | `icon-text-contact` | Web / iOS / Android / macOS | Requires `iconTextHint`. Checks button icon and text ink on the same scanline. `opticalMetrics.iconTextRowGap` of 0 means observed contact, a negative value estimates overlap, and a positive gap raises no warning. Missing evidence leaves contact unknown. |
 | `field-text-optical-drift` | Web / iOS / Android / macOS | Vertically off-center text inside text inputs / search fields (including border-only white-bg inputs) |
 | `field-group-text-inset-drift` | Web / iOS / Android / macOS | Left-aligned stacked input fields with mismatched internal left text insets |
-| `low-contrast-text` | Web / iOS / Android / macOS | For eligible text samples with contrast >1.05:1, checks 4.5:1 for normal text or 3:1 for large text. WCAG 2.2 SC 1.4.3 large text on Web starts at 24 CSS px regular or 14 × 96/72 ≈ 18.67 CSS px bold (weight ≥700). Native thresholds are 18 pt/sp regular or 14 pt/sp bold. |
+| `low-contrast-text` | Web / iOS / Android / macOS | For eligible text samples with contrast >1.05:1, checks 4.5:1 for normal text or 3:1 for large text. WCAG 2.2 SC 1.4.3 large text on Web starts at 24 CSS px regular or 14 × 96/72 ≈ 18.67 CSS px bold (weight ≥700). Native thresholds are 18 pt/sp regular or 14 pt/sp bold. Each occupied horizontal bin contributes one peak ink color. Without a common foreground across at least two thirds of the bins, the scan records no contrast pass. |
 | `surface-boundary-invisible` | Web / iOS / Android / macOS | Card surface and border melt into surrounding background across `>= 3/4` edges (negligible luminance delta) |
 
 ### 4. Web DOM Layout Integrity & Media Rules (5 Rules · `src/core/dom-rules.ts`)

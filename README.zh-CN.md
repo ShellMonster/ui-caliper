@@ -355,6 +355,8 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 
 桌面端 `macos`（`pt`）复用平台无关的导轨、间距、光学（提供显式截图时）与浮层规则，并禁用 Web 专属 DOM 规则以及移动端专属的 `safe-area-violation` 与 `touch-target-too-small`。
 
+**分数比较。** 除文字对比度外，`gridScore` 对规则、严重度、区域、浮层、主体类型和分组均相同的告警依次按全额、½、¼ 等比例扣分。分组优先使用 `controlGroupId`，缺失时使用 `directParentId`，两者均缺失时每条全额扣分。文字对比度按严重度和对比度区间单独分组，累计最多扣 18 分。折扣保留每条告警，历史分数宜在相同分析器版本和配置下比较。
+
 ### 1. 稀疏导轨与尺寸对齐（6 条 · `src/core/rails.ts`）
 
 | 规则 ID | 适用端 | 检测内容 |
@@ -364,18 +366,18 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 | `y-rail-row-misalign` | Web / iOS / Android / macOS | 同一视觉行内控件底边与中线未共线 |
 | `y-rail-card-top-drift` | Web / iOS / Android / macOS | 并排卡片顶边轻微错位 |
 | `y-rail-card-bottom-drift` | Web / iOS / Android / macOS | 并排卡片底边差一点对齐 |
-| `row-height-inconsistent` | Web / iOS / Android / macOS | 同行控件高度不统一（如 32px 输入框配 28px 按钮） |
+| `row-height-inconsistent` | Web / iOS / Android / macOS | 比较同行控件高度，包含输入框与按钮。分段控件、胶囊各自只与同类比较。两按钮分属不同已知组且任一带换行轴时跳过。 |
 
 ### 2. 外部间距、区块呼吸感、边距、碰撞溢出、网格与移动端规范（18 条 · `src/core/spacing-rules.ts`）
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
-| `sibling-gap-inconsistent` | Web / iOS / Android / macOS | 同行/同列兄弟元素相邻间距不均匀（支持保留 `0` 间距样本） |
+| `sibling-gap-inconsistent` | Web / iOS / Android / macOS | 比较同行或同列相邻间距，保留零间距。不同控件组、可见分隔线和可换行 flex 容器的交叉轴会切断序列。Web 仅对流内子项按书写模式和 flex 方向推断交叉轴。 |
 | `block-gap-collapsed` | Web / iOS / Android / macOS | 上下或并排独立区块（顶部栏↔下方卡片、卡片↔卡片、卡片↔表格）零缝隙/紧贴（`0 ≤ gap < 4` 个逻辑单位），自动豁免刻意拼接列表与全宽方形顶栏 |
 | `heading-proximity-violation` | Web / iOS / Android / macOS | 标题亲密性倒挂（标题距上方无关块比距下方所属内容更近）或紧贴下方区块（`< 2px`） |
 | `card-padding-asymmetry` | Web / iOS / Android / macOS | 单张卡片/区块左右内边距不对称 |
 | `card-padding-vertical-asymmetry` | Web / iOS / Android / macOS | 单张卡片/区块上下内边距不对称或某一边内容贴死（`< 4px` vs 对侧 `>= 10px`） |
-| `card-padding-inconsistent` | Web / iOS / Android / macOS | 同层级多张卡片之间四边（左/上/右/下）内边距不统一（自动隔离嵌套卡片） |
+| `card-padding-inconsistent` | Web / iOS / Android / macOS | 按嵌套深度、侧栏、浮层及是否含标签和胶囊以外的控件分层，逐边比较。仅当主体、锚点及带符号偏差都相同时合并，互换主体与锚点分开报告。 |
 | `viewport-margin-asymmetry` | Web / iOS / Android / macOS | 主内容区距视口左右边缘留白不对称 |
 | `viewport-edge-flush` | Web / iOS / Android / macOS | 非全宽卡片/表格/控件直接 `0–1.5px` 贴死视口左/右边缘 |
 | `element-overlap` | Web / iOS / Android / macOS | 非父子控件或区块（`control`/`heading`/`card`/`table`）重叠碰撞（STR R-Tree 粗筛 + 旋转元素 OBB/SAT 窄相 + 仅 Web 使用 `elementsFromPoint` 固定/粘性遮挡探针） |
@@ -387,7 +389,7 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 | `responsive-stretch-overflow` | Web / macOS | 视口宽 ≥1600，输入框宽 ≥1200 且占视口宽度 ≥72%，高 ≤56（Web px 或 macOS pt）。 |
 | `safe-area-violation` | iOS / Android | 控件侵入安全区超过 1 个逻辑单位，豁免导航栏子树。请逐边核对来源与确认状态，复核估算值。 |
 | `touch-target-too-small` | iOS / Android | 有效命中框（优先 `hitRect`，缺失时回退布局框 `rect`）任一维度比阈值小超过 0.5 个逻辑单位。默认采用 iOS 推荐 `44×44pt`（Apple HIG 最小 `28×28pt`）和 Android 建议 `48×48dp`，可用 `--min-touch-target`（16–96）覆盖。 |
-| `spacing-off-grid` | Web / iOS / Android / macOS | **默认关闭**；传入 `--grid-step <n>` 开启后校验间距/内边距是否落在设计网格倍数上 |
+| `spacing-off-grid` | Web / iOS / Android / macOS | **默认关闭。** `--grid-step <n>` 检查卡片内边距和相邻间距，两个元素即可检查。同组跨行的有效间距仍参与检查，可见分隔线会切断该间距。 |
 
 触控告警仅在命中框实测时填写 `spacingMetrics.measuredPx`。若 `hitRect` 的 `boundsEvidence.hit` 为 `heuristic-default`，则标记为估算（`isInferred: true`）。仅有布局框时实际热区未知。红线和裁图使用相同的有效边界。
 
@@ -399,15 +401,15 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
-| `pill-text-vertical-asymmetry` | Web / iOS / Android / macOS | 单个胶囊/按钮内文字视觉上下留白不均（肉眼偏上/偏下） |
-| `pill-group-text-padding-drift` | Web / iOS / Android / macOS | 同行多个胶囊内文字上下视觉留白不统一 |
+| `pill-text-vertical-asymmetry` | Web / iOS / Android / macOS | 检查文字上下留白。由 2–5 个 ASCII 字母、数字或句点组成且含数字的胶囊，上下留白均至少为 3 个单位时，质心偏移阈值取常规阈值与 1.5 个单位中的较大值。 |
+| `pill-group-text-padding-drift` | Web / iOS / Android / macOS | 在同区域、同浮层内比较子类型、控件标签和分组相同的同行文字留白。宽度比 ≤3，高度差 ≤4 个单位，纵向重叠至少为较矮控件高度的一半。 |
 | `pill-text-horizontal-asymmetry` | Web / iOS / Android / macOS | 胶囊/按钮内容（图标+文字整框）左右视觉留白不对称 |
 | `icon-text-misalign` | Web / iOS / Android / macOS | 胶囊/按钮内图标与文字视觉中心线未垂直对齐 |
 | `icon-text-gap-drift` | Web / iOS / Android / macOS | 同区域多个带图标元素的图文间距不统一 |
 | `icon-text-contact` | Web / iOS / Android / macOS | 需要 `iconTextHint`。检查按钮图标和文字在同一扫描行的墨迹。`opticalMetrics.iconTextRowGap` 为 0 表示实测紧贴，负值估计疑似重叠深度，正值不告警。缺少证据时无法判断接触。 |
 | `field-text-optical-drift` | Web / iOS / Android / macOS | 输入框/搜索框（含纯描边白底输入框）内文字垂直偏位 |
 | `field-group-text-inset-drift` | Web / iOS / Android / macOS | 同列外框左对齐的多个输入框，内部文字左内边距不齐 |
-| `low-contrast-text` | Web / iOS / Android / macOS | 对比度 >1.05:1 的合格文字样本按正文 4.5:1、大字 3:1 检查。按 WCAG 2.2 1.4.3 换算，Web 大字为常规 ≥24 CSS px，粗体（字重 ≥700）≥14 × 96/72 ≈ 18.67 CSS px。原生端常规 ≥18 pt/sp，粗体 ≥14 pt/sp。 |
+| `low-contrast-text` | Web / iOS / Android / macOS | 对比度 >1.05:1 的合格文字样本按正文 4.5:1、大字 3:1 检查。按 WCAG 2.2 1.4.3 换算，Web 大字为常规 ≥24 CSS px，粗体（字重 ≥700）≥14 × 96/72 ≈ 18.67 CSS px。原生端常规 ≥18 pt/sp，粗体 ≥14 pt/sp。 每个有墨迹的横向分箱只取一个峰值颜色。若支持同一前景色的分箱不足三分之二，复扫不记录对比度通过证据。 |
 | `surface-boundary-invisible` | Web / iOS / Android / macOS | 浅底卡片与页面背景亮度融化（`>= 3/4` 边无可见边框或底色对比） |
 
 ### 4. Web DOM 排版完整性与媒体规则（5 条 · `src/core/dom-rules.ts`）

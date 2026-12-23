@@ -584,7 +584,9 @@ export function measurePillOpticalInImage(
   };
 
   // 3. Estimate interior fill color (`pillBg`) by median-sampling inner top/bottom/side margins
-  const borderInset = Math.max(1, Math.round(1.5 * s));
+  // Sample past a 2px outline even at high DPR. Sampling the wall itself
+  // makes blank interior columns look like a second foreground color.
+  const borderInset = Math.max(1, Math.round(2 * s));
   const cornerInset = Math.max(
     borderInset + 1,
     Math.round(Math.min(pillH * 0.35, pillW * 0.2, 12 * s)),
@@ -1440,7 +1442,8 @@ export function measurePillOpticalInImage(
     let maxRowInk = 0;
     let minSdfPx = Number.POSITIVE_INFINITY;
     const rowProfile = new Int32Array(scanH);
-    const inkSamples: Array<{ dist: number; rgb: [number, number, number] }> = [];
+    const inkBins: Array<{ dist: number; rgb: Rgb }> = [];
+    let sampleCount = 0;
     for (let row = 0; row < scanH; row++) {
       const y = scanTop + row;
       const xStart = Math.max(xLeftPx, rowSafeLeft[row]);
@@ -1449,8 +1452,9 @@ export function measurePillOpticalInImage(
       let rowCount = 0;
       let rowFirstX = -1;
       let rowLastX = -1;
-      // One strongest ink sample per horizontal bin. A fixed stride can lock
-      // onto the same antialiased column of every monospace glyph.
+      // Keep one peak per horizontal bin across all rows. A fixed stride can
+      // alias monospace stems, and repeated rows of a dark counter must not
+      // outvote the rest of the label. Keep bin positions fixed across SDF clips.
       let lastBin = -1;
       for (let x = xStart; x < xEnd; x++) {
         if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
@@ -1461,13 +1465,12 @@ export function measurePillOpticalInImage(
           if (rowFirstX === -1) rowFirstX = x;
           rowLastX = x;
           if (collectContrast) {
-            const bin = Math.floor((x - xStart) * 28 / (xEnd - xStart));
-            if (bin !== lastBin && inkSamples.length < 1200) {
-              inkSamples.push({ dist, rgb: pxRgb });
+            const bin = Math.floor((x - xLeftPx) * 28 / (xRightPx - xLeftPx));
+            if (bin !== lastBin) {
+              sampleCount++;
               lastBin = bin;
-            } else if (bin === lastBin && dist > inkSamples[inkSamples.length - 1].dist) {
-              inkSamples[inkSamples.length - 1] = { dist, rgb: pxRgb };
             }
+            if (!inkBins[bin] || dist > inkBins[bin].dist) inkBins[bin] = { dist, rgb: pxRgb };
           }
         }
       }
@@ -1535,15 +1538,15 @@ export function measurePillOpticalInImage(
     }
     const centroidYPx = totalInk > 0 ? weightedSumY / totalInk : (topPx + botPx) / 2;
     let contrastRatio: number | undefined;
-    if (collectContrast && inkSamples.length >= 6) {
-      inkSamples.sort((a, b) => b.dist - a.dist);
-      // Use top-25% deepest ink pixels across all glyph rows (avoids anti-aliased edge pixels diluting glyph foreground color)
-      const topN = Math.max(4, Math.min(48, Math.floor(inkSamples.length * 0.25)));
-      const rs = inkSamples.slice(0, topN).map((item) => item.rgb[0]);
-      const gs = inkSamples.slice(0, topN).map((item) => item.rgb[1]);
-      const bs = inkSamples.slice(0, topN).map((item) => item.rgb[2]);
-      const fgRgb: [number, number, number] = [median(rs), median(gs), median(bs)];
-      contrastRatio = wcagContrastRatio(fgRgb, pillBg);
+    if (collectContrast && sampleCount >= 6) {
+      const peaks = inkBins.filter(Boolean);
+      const fg = medianRgb(peaks.map(p => p.rgb));
+      // Allow slight raster variation, but require a common foreground over
+      // two thirds of occupied bins before asserting either a pass or a failure.
+      const supported = peaks.filter(p => rgbDist(p.rgb, fg) <= 32);
+      if (supported.length * 3 >= peaks.length * 2) {
+        contrastRatio = wcagContrastRatio(medianRgb(supported.map(p => p.rgb)), pillBg);
+      }
     }
     return {
       topPx,
@@ -2028,9 +2031,10 @@ export function analyzePillOpticalAlignment(
         Math.max(allDescenderPillExtra, arabicPillExtra);
       const shortNumericBadge = atom.controlTag === 'pill' && atom.text &&
         /^(?=.*[0-9])[a-z0-9.]{2,5}$/i.test(atom.text) && Math.min(metrics.topGap, metrics.bottomGap) >= 3;
-      const minCentroidShift = shortNumericBadge ? 1.5 : metrics.hasDescender
+      const baseCentroidShift = metrics.hasDescender
         ? Math.max(1.25, threshold * 0.5)
         : Math.max(0.75, threshold * 0.45);
+      const minCentroidShift = shortNumericBadge ? Math.max(baseCentroidShift, 1.5) : baseCentroidShift;
       const centroidConfirmed =
         metrics.inkCentroidOffsetY === undefined ||
         Math.abs(metrics.inkCentroidOffsetY) >= minCentroidShift;

@@ -595,9 +595,10 @@ const MAX_LOW_CONTRAST_SCORE_PENALTY = 18;
 
 /**
  * Computes transparent score penalty from finalized findings.
- * Keeps full per-finding weight (error: 6, warn: 2.5) for all geometric/spacing/layout rules,
- * while deduplicating same-color-cluster `low-contrast-text` repeats and capping the single-rule
- * contrast penalty so repeated brand-color showcase buttons do not collapse geometric `gridScore` to 0.
+ * Non-contrast penalties (error: 6, warn: 2.5) halve with each repeat in
+ * the same rule, severity, region, overlay, subject kind and peer group.
+ * Ungrouped findings keep full weight. Contrast uses separate severity
+ * and ratio buckets with a cap on the total contrast penalty.
  */
 function computeFindingPenalty(findings: readonly LayoutFinding[]): number {
   let penalty = 0;
@@ -613,7 +614,7 @@ function computeFindingPenalty(findings: readonly LayoutFinding[]): number {
         penalty += baseWeight;
         continue;
       }
-      const key = JSON.stringify([f.rule, f.severity, f.subject.regionId, f.subject.kind, group]);
+      const key = JSON.stringify([f.rule, f.severity, f.subject.regionId, f.subject.fixedOverlayGroupId, f.subject.kind, group]);
       const count = repetitions.get(key) ?? 0;
       repetitions.set(key, count + 1);
       penalty += baseWeight * 0.5 ** count;

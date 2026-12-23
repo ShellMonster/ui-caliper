@@ -451,11 +451,15 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     return [r, g, b, Math.max(0, Math.min(1, a))];
   });
 
-  const isTransparentBg = local((bg: string): boolean => {
-    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
-    const rgba = parseCssRgba(bg);
-    return rgba !== null && rgba[3] < 0.02;
+  // CSS Color 4 exposes slash alpha even when RGB conversion is unavailable.
+  const parseCssColorAlpha = local((color: string): number => {
+    const rgba = parseCssRgba(color);
+    if (rgba) return rgba[3];
+    const slash = color.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+    return slash ? Number(slash[1]) / (slash[2] ? 100 : 1) : 1;
   });
+
+  const isTransparentBg = local((bg: string): boolean => parseCssColorAlpha(bg) < 0.02);
 
   const rgbColorDist = local((a: [number, number, number], b: [number, number, number]): number =>
     Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
@@ -635,15 +639,14 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
   const bodyOverflowPropagatesToViewport =
     rootDocStyle.overflowX === 'visible' && rootDocStyle.overflowY === 'visible';
 
-  // Visual atoms keep their overscan and 2px threshold. Pointer targets use
-  // the actual viewport and need the positive-area intersection itself.
-  const clipVisibleBox = local((el: HTMLElement, pointer: boolean): boolean | BoxRect => {
-    const r = getRect(el);
-    let left = pointer ? Math.max(0, r.left) : viewportOnly ? Math.max(minX, r.left) : r.left;
-    let top = pointer ? Math.max(0, r.top) : viewportOnly ? Math.max(minY, r.top) : r.top;
-    let right = pointer ? Math.min(vw, r.right) : viewportOnly ? Math.min(maxX, r.right) : r.right;
-    let bottom = pointer ? Math.min(vh, r.bottom) : viewportOnly ? Math.min(maxY, r.bottom) : r.bottom;
-    const minSize = pointer ? Number.MIN_VALUE : 2; // Smallest positive number for pointer targets.
+  // Visual atoms keep their overscan and 2px threshold. Pointer targets and
+  // thin painted edges need the positive-area intersection with the viewport.
+  const clipVisibleBox = local((el: HTMLElement, exact: boolean, r = getRect(el)): boolean | BoxRect => {
+    let left = exact ? Math.max(0, r.left) : viewportOnly ? Math.max(minX, r.left) : r.left;
+    let top = exact ? Math.max(0, r.top) : viewportOnly ? Math.max(minY, r.top) : r.top;
+    let right = exact ? Math.min(vw, r.right) : viewportOnly ? Math.min(maxX, r.right) : r.right;
+    let bottom = exact ? Math.min(vh, r.bottom) : viewportOnly ? Math.min(maxY, r.bottom) : r.bottom;
+    const minSize = exact ? Number.MIN_VALUE : 2;
     if (right - left < minSize || bottom - top < minSize) return false;
 
     let parent = clippingParent(el);
@@ -689,7 +692,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         }
       }
     }
-    if (!pointer) return true;
+    if (!exact) return true;
     return { left, top, right, bottom, width: right - left, height: bottom - top,
       midX: (left + right) / 2, midY: (top + bottom) / 2 };
   });
@@ -1122,6 +1125,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
 
   const isSegmentedTrack = local((el: HTMLElement, rect: DOMRect): boolean => {
     if (rect.height < 24 || rect.height > 46 || rect.width < 48) return false;
+    if (el.matches('[role="toolbar"], [role="menubar"]')) return false;
     if (el.getAttribute('data-segmented-control') === 'true') return true;
     const style = getStyle(el);
     const hasBorder =
@@ -1156,6 +1160,21 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       }
     }
 
+    // Tiling alone also matches independent commands. Require a selection
+    // relationship or one filled option against an otherwise bare track.
+    const hasSelection = local((rounded: boolean) => {
+      if (el.matches('[role="tablist"], [role="radiogroup"]')) return true;
+      if (children.every(c => c.matches('[aria-pressed], [aria-selected], [aria-checked]'))) return true;
+      let active = false;
+      for (const child of children) {
+        const cs = getStyle(child);
+        if (isTransparentBg(cs.backgroundColor) || cs.backgroundColor === style.backgroundColor) continue;
+        if (active || (rounded && Number.parseFloat(cs.borderTopLeftRadius) < 4)) return false;
+        active = true;
+      }
+      return active;
+    });
+
     // Wide tracks need evidence that the options tile the surface, unlike a toolbar.
     const tilesTrack = local(() => {
       if (children.length > 12 || el.closest('header, nav, [role="navigation"]')) return false;
@@ -1183,7 +1202,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             break;
           }
         }
-        if (allSameRowTight) return true;
+        if (allSameRowTight && hasSelection(false)) return true;
       }
 
       // 3. Compact bordered quantity stepper (`- 1 +`: button + short value + button inside bordered pill/box)
@@ -1222,18 +1241,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           break;
         }
       }
-      if (allTight) {
-        let distinctActive = 0;
-        let inactive = 0;
-        for (const ch of children) {
-          const cs = getStyle(ch);
-          const chBg = !isTransparentBg(cs.backgroundColor) && cs.backgroundColor !== style.backgroundColor;
-          const chRad = Number.parseFloat(cs.borderTopLeftRadius) || 0;
-          if (chBg && chRad >= 4) distinctActive++;
-          else inactive++;
-        }
-        if (distinctActive >= 1 && inactive >= 1) return true;
-      }
+      if (allTight && hasSelection(true)) return true;
     }
 
     return false;
@@ -2033,9 +2041,18 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             css.borderRightStyle === 'none' && !isTransparentBg(css.borderBottomColor) &&
             css.visibility === 'visible' && Number(css.opacity) >= minVisibleOpacity) {
           const box = getRect(el);
-          if (box.width >= 60 && (!viewportOnly || (box.bottom >= minY && box.bottom <= maxY &&
-              box.right >= minX && box.left <= maxX)) && isVisibleWithinClippingAncestors(el)) {
-            separatorRects.push(toBoxRect(new DOMRect(box.left, box.bottom - thickness, box.width, thickness)));
+          if (box.width >= 60) {
+            // A transformed bounding box need not end at the painted bottom edge.
+            let node: HTMLElement | null = el;
+            for (let depth = 0; node && depth < MAX_COMPOSED_HOPS; depth++) {
+              const cs = getStyle(node);
+              if (cs.transform !== 'none' || cs.rotate !== 'none' || cs.scale !== 'none') return false;
+              node = getComposedParent(node);
+            }
+            if (node) return false;
+            const edge = new DOMRect(box.left, box.bottom - thickness, box.width, thickness);
+            const visible = clipVisibleBox(el, true, edge);
+            if (typeof visible === 'object') separatorRects.push(visible);
             return false;
           }
         }
@@ -4902,17 +4919,9 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           const bgChroma = Math.max(bgRgb[0], bgRgb[1], bgRgb[2]) - Math.min(bgRgb[0], bgRgb[1], bgRgb[2]);
           let isMutedSearchPrompt = hasMutedPlaceholderText(item.el);
           if (!isMutedSearchPrompt && bgChroma <= 28) {
-            const parseCssColorAlpha = local((colorStr: string): number | null => {
-              const rgba = parseCssRgba(colorStr);
-              if (rgba) return rgba[3];
-              const m = /\/\s*(0?\.\d+|1(?:\.0+)?|\d+(?:\.\d+)?%)\s*\)/.exec(colorStr);
-              if (!m) return null;
-              const raw = m[1];
-              return raw.endsWith('%') ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
-            });
             const checkMutedColor = local((colorStr: string): boolean => {
               const alpha = parseCssColorAlpha(colorStr);
-              if (alpha !== null && alpha <= 0.72) return true;
+              if (alpha <= 0.72) return true;
               const fgRgba = parseCssRgba(colorStr);
               if (!fgRgba) return false;
               const a = fgRgba[3];
@@ -6169,11 +6178,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         (item.subKind === 'button' || item.subKind === 'pill' || item.subKind === 'field') &&
         typeof document.elementsFromPoint === 'function'
       ) {
-        // CSS Color 4 computed colors (oklab, color(display-p3 ...), etc.)
-        // expose alpha after a slash even when RGB conversion is unavailable.
-        const slashAlpha = st.backgroundColor.match(/\/\s*([\d.]+)(%?)\s*\)$/);
-        const alpha = slashAlpha ? Number(slashAlpha[1]) / (slashAlpha[2] ? 100 : 1)
-          : parseCssRgba(st.backgroundColor)?.[3] ?? 1;
+        const alpha = parseCssColorAlpha(st.backgroundColor);
         const selfOp = Number.parseFloat(st.opacity);
         const isSemiTransparent =
           alpha < 0.85 || (Number.isFinite(selfOp) && selfOp < 0.85);
@@ -6219,9 +6224,13 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         layoutParent = getComposedParent(layoutParent);
       }
       const layout = layoutParent && getStyle(layoutParent);
-      const wrapAxis = layout?.display.endsWith('flex') && layout.flexWrap !== 'nowrap'
-        ? layout.flexDirection.startsWith('row') ? 'vertical' : 'horizontal'
-        : undefined;
+      // A row follows the inline axis. Direction and reverse change ordering only.
+      let wrapAxis: VisualAtom['wrapAxis'];
+      if (layout?.display.endsWith('flex') && layout.flexWrap !== 'nowrap' &&
+          st.position !== 'absolute' && st.position !== 'fixed') {
+        const verticalInline = /^(vertical|sideways)-/.test(layout.writingMode);
+        wrapAxis = layout.flexDirection.startsWith('row') === verticalInline ? 'horizontal' : 'vertical';
+      }
       const controlGroupId = item.kind === 'control' ? getControlGroupId(item.el) : undefined;
       const columnGroupId = item.kind === 'control' ? getColumnGroupId(item.el) : undefined;
       const formId =

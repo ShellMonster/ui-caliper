@@ -559,9 +559,11 @@ export function analyzeSpacingAndGeometry(
   ) => {
     const a = canonicalIndex.get(subject)!;
     const b = canonicalIndex.get(anchor)!;
-    // Equal signed deviations on multiple sides describe one padding change.
-    if (rule === 'card-padding-inconsistent') dedupeSuffix = String(round2(deltaPx));
-    const key = `${rule}:${Math.min(a, b)}|${Math.max(a, b)}:${dedupeSuffix}`;
+    // Cards can anchor each other on different axes. Only merge equal signed
+    // deviations for the same subject and reference, regardless of side.
+    const key = rule === 'card-padding-inconsistent'
+      ? `${rule}:${a}|${b}:${round2(deltaPx)}`
+      : `${rule}:${Math.min(a, b)}|${Math.max(a, b)}:${dedupeSuffix}`;
     if (seenKeys.has(key)) return;
     findingAttempts++;
     if (findings.length >= MAX_SPACING_FINDINGS) {
@@ -706,15 +708,19 @@ export function analyzeSpacingAndGeometry(
       const isTableCellBoundary =
         orientation === 'horizontal' && prev.tableCellId !== cur.tableCellId;
       const hasVisualSeparator = hasSeparatorBetween(prev.rect, cur.rect, orientation);
-      const layoutBoundary = prev.kind === 'control' && cur.kind === 'control' &&
-        (prev.wrapAxis === orientation || cur.wrapAxis === orientation ||
-          (prev.controlGroupId && cur.controlGroupId && prev.controlGroupId !== cur.controlGroupId));
-      if (layoutBoundary || isControlFamilyChange || isTableCellBoundary || crossedNavBoundary || hasVisualSeparator) {
+      const controls = prev.kind === 'control' && cur.kind === 'control';
+      const groupBoundary = controls && prev.controlGroupId && cur.controlGroupId &&
+        prev.controlGroupId !== cur.controlGroupId;
+      const acrossLines = controls && (prev.wrapAxis === orientation || cur.wrapAxis === orientation);
+      const splitGroup = groupBoundary || isControlFamilyChange || isTableCellBoundary || crossedNavBoundary || hasVisualSeparator;
+      if (acrossLines || splitGroup) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
         crossedNavBoundary = false;
-        prev = cur;
-        continue;
+        if (splitGroup || gridStepPx === undefined || !prev.controlGroupId || !cur.controlGroupId) {
+          prev = cur;
+          continue;
+        }
       }
       const rawGap =
         orientation === 'horizontal'
@@ -722,7 +728,8 @@ export function analyzeSpacingAndGeometry(
           : cur.rect.top - prev.rect.bottom;
 
       if (rawGap < -0.5) {
-        // Overlapping items: skip cur from gap chain (handled by Rule 7)
+        // Overlapping items do not form a gap. A line boundary still ends the chain.
+        if (acrossLines) prev = cur;
         continue;
       }
 
@@ -755,7 +762,10 @@ export function analyzeSpacingAndGeometry(
                 Math.max(prev.rect.right, cur.rect.right),
                 Math.max(prev.rect.bottom, cur.rect.top),
               );
-        currentRun.push({ prev, next: cur, gap, highlightRect });
+        const segment = { prev, next: cur, gap, highlightRect };
+        // A singleton contributes to the bounded grid check but never to a peer median.
+        if (acrossLines) runs.push([segment]);
+        else currentRun.push(segment);
       } else {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];

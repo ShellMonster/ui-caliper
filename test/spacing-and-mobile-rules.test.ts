@@ -3,6 +3,7 @@ import { checkPerformance } from './performance.js';
 import { parseAndroidUiAutomatorXml } from '../src/adapters/android/index.js';
 import { parseIosAccessibilityTree } from '../src/adapters/ios/index.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
+import { diffScanFindings } from '../src/report/finding-evidence.js';
 import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
@@ -1209,6 +1210,17 @@ describe('layout peer boundaries', () => {
     expect(gaps(stack.map(a => ({ ...a, wrapAxis: 'vertical' })))).toHaveLength(0);
   });
 
+  it('keeps grid checks inside a wrapped container and respects visible dividers', () => {
+    const pair = [20, 63].map(y => atom('btn' + y, 100, y, 100, 32,
+      { controlGroupId: 'wrap', wrapAxis: 'vertical' }));
+    const grid = (items: VisualAtom[], separators: VisualAtom['rect'][] = []) =>
+      analyzeSpacingAndGeometry(items, viewport, { gridStepPx: 8, separators }).findings
+        .filter(f => f.rule === 'spacing-off-grid');
+    expect(grid(pair)).toHaveLength(1);
+    expect(grid(pair, [atom('line', 100, 58, 100, 1).rect])).toHaveLength(0);
+    expect(grid([pair[0], { ...pair[1], controlGroupId: 'other' }])).toHaveLength(0);
+  });
+
   it('separates passive cards and reports a uniform four-side padding change once', () => {
     const cards = [16, 16, 28].map((pad, i) => {
       const x = i * 320 + 20;
@@ -1226,6 +1238,29 @@ describe('layout peer boundaries', () => {
     expect(check(3)[0].deltaPx).toBe(12);
   });
 
+  it('keeps both padding subjects when horizontal and vertical outliers anchor each other', () => {
+    const scan = (firstInset: number): PageScanResult => {
+      const cards = [[firstInset, 16], [16, 28], [16, 16]].map(([h, v], i) => {
+        const x = 20 + 320 * i;
+        return atom('ABC'[i], x, 40, 300, 160, {
+          kind: 'card', subKind: 'card', contentBounds: atom('body', x + h, 40 + v, 300 - 2 * h, 160 - 2 * v).rect,
+        });
+      });
+      const atoms = [...cards, ...[20, 140, 260].map(x => atom('action' + x, x, 340, 100, 32))];
+      return {
+        url: 'https://example.test', title: '', scannedAt: '', viewport: { ...viewport, id: 'desktop', label: 'Desktop' },
+        analysis: analyzeAtomsAndOptical({ atoms, viewport }),
+      };
+    };
+    const before = scan(16);
+    const after = scan(28);
+    expect(after.analysis.findings.filter(f => f.rule === 'card-padding-inconsistent')
+      .map(f => [f.subject.id, f.anchor.id, f.deltaPx])).toEqual([['A', 'B', 12], ['B', 'A', 12]]);
+    expect(diffScanFindings([before], [after], { sameConfiguration: true })
+      .find(c => c.before?.rule === 'card-padding-inconsistent' && c.before.subject.id === 'B')?.status)
+      .toBe('persisting');
+  });
+
   it('preserves input/button height errors and discounts only repeated peers', () => {
     const field = atom('field', 30, 30, 160, 32, { subKind: 'field', controlTag: 'input' });
     const button = atom('action', 198, 34, 80, 24, { controlGroupId: 'actions' });
@@ -1237,5 +1272,9 @@ describe('layout peer boundaries', () => {
     const metrics = { totalAtoms: 10, railCoverageRatio: 1, offRailRatio: 0 };
     expect(computeGridScore(metrics, [f, f, f])).toBe(89.5);
     expect(computeGridScore(metrics, [f, { ...f, subject: { ...button, controlGroupId: 'other' } }])).toBe(88);
+    const peer = { ...f, subject: { ...button, id: 'peer' } };
+    expect(computeGridScore(metrics, [f, peer])).toBe(91);
+    expect(computeGridScore(metrics, [f, { ...peer, severity: 'warn' }])).toBe(91.5);
+    expect(computeGridScore(metrics, [f, { ...peer, subject: { ...peer.subject, fixedOverlayGroupId: 'modal' } }])).toBe(88);
   });
 });

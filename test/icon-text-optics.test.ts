@@ -5,6 +5,7 @@ import type { VisualAtom } from '../src/core/types.js';
 
 interface Button {
   badge?: string;
+  ascender?: boolean;
   iconWidth?: number;
   iconX?: number;
   leading?: boolean;
@@ -41,6 +42,7 @@ function measure(buttons: Button[], options: PillOpticalOptions = {}) {
     if (iconWidth) block(iconX - iconWidth / 2, 0, iconWidth, iconWidth);
     block(textX, textY, words ? 26 : 56, textHeight);
     if (words) block(textX + 31, textY, 25, textHeight);
+    if (button.ascender) block(textX, textY - textHeight / 2 - 1, 2, 2);
     const id = String(index + 1);
     const text = button.badge ?? (words ? 'Open Menu' : 'Select');
     return {
@@ -104,6 +106,15 @@ describe('icon and text ink in compact controls', () => {
     const badge = { badge: '74ms', textHeight: 14, leading: false };
     expect(measure([{ ...badge, textY: -1 }]).subjects('pill-text-vertical-asymmetry')).toEqual([]);
     expect(measure([{ ...badge, textY: -3 }]).subjects('pill-text-vertical-asymmetry')).toEqual(['1']);
+  });
+
+  it('never lowers the configured centroid threshold for a short numeric badge', () => {
+    const badge = { badge: '74ms', textY: -2, textHeight: 14, leading: false, ascender: true };
+    const rule = 'pill-text-vertical-asymmetry';
+    const result = measure([badge], { minAsymmetry: 5 });
+    expect(result.metrics[0]).toMatchObject({ asymmetry: -6, inkCentroidOffsetY: -2 });
+    expect(result.subjects(rule)).toEqual([]);
+    expect(measure([badge]).subjects(rule)).toEqual(['1']);
   });
 
   it('allows a one-pixel contour shift only with fixed outer edges and labels', () => {

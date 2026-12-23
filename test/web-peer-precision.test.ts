@@ -2,6 +2,8 @@ import { chromium } from 'playwright';
 import { expect, it } from 'vitest';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
 import { analyzePillOpticalAlignment } from '../src/core/pill-optical.js';
+import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
+import { diffScanFindings } from '../src/report/finding-evidence.js';
 import { decodePng } from '../src/core/png-codec.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
 
@@ -31,6 +33,16 @@ it('keeps monospace contrast stable across consecutive DPR 2 widths and detects 
     }
     const periodic = analyzePillOpticalAlignment([field], image, 2);
     expect(periodic.measurements[0].metrics.contrastRatio).toBeCloseTo(17.74, 1);
+    expect(periodic.contrastPassedAtomIds).toEqual([field.id]);
+    // Equally wide dark and faint runs have no single reliable foreground.
+    for (let y = field.rect.midY * 2 - 9; y <= field.rect.midY * 2 + 9; y++) {
+      for (let x = 0; x < 630; x++) {
+        if (x % 15 < 5) image.data.set([170, 170, 170], (y * image.width + x0 + x) * 4);
+      }
+    }
+    const mixed = analyzePillOpticalAlignment([field], image, 2);
+    expect(mixed.measurements[0].metrics.contrastRatio).toBeUndefined();
+    expect(mixed.contrastPassedAtomIds).toEqual([]);
     for (const { atom, metrics } of result.measurements) {
       if (atom.selector !== '#faint') expect(metrics.contrastRatio).toBeGreaterThan(15);
     }
@@ -64,7 +76,138 @@ it('extracts wrapped peers, section edges, translucent media and full-width trac
     expect(atoms.find(a => a.selector === '#first')?.wrapAxis).toBe('vertical');
     expect(atoms.find(a => a.selector === '#badge')?.isTranslucentOverMedia).toBe(true);
     expect(pageMeta?.separatorRects?.some(r => r.height === 1 && r.width > 600)).toBe(true);
-    expect(analyzeSpacingAndGeometry(atoms, viewport).findings.some(f => f.rule === 'element-crowded')).toBe(false);
+    expect(analyzeSpacingAndGeometry(atoms, viewport, { separators: pageMeta?.separatorRects }).findings.some(f => f.rule === 'element-crowded')).toBe(false);
+  } finally {
+    await browser.close();
+  }
+});
+
+it('keeps low-contrast body text unresolved when only a trailing counter turns dark', async () => {
+  const browser = await chromium.launch();
+  try {
+    const viewport = { width: 920, height: 640, id: 'desktop', label: 'Desktop' };
+    const page = await browser.newPage({ viewport, deviceScaleFactor: 2 });
+    await page.setContent(`<style>button{background:white;box-sizing:border-box;height:38px;width:300px;
+      border:1px solid #888;border-radius:6px;font:16px Arial;margin:8px;display:block}
+      #inbox{color:#aaa}</style><button id="inbox">View unread messages <span>7</span></button>
+      ${Array.from({ length: 5 }, (_, i) => `<button id="b${i}">Normal button</button>`).join('')}`);
+    const scan = async () => {
+      const result = await page.evaluate(extractVisualAtomsInBrowser, {});
+      const analysis = analyzeAtomsAndOptical({ ...result, scaleFactor: 2, decodedScreenshot: decodePng(await page.screenshot()) });
+      expect(analysis.coverage?.optical.evaluated).toBe(6);
+      return { url: 'https://example.test', title: '', scannedAt: '', viewport, analysis };
+    };
+    const before = await scan();
+    await page.locator('span').evaluate(el => { el.style.color = '#111'; });
+    const after = await scan();
+    for (const { analysis } of [before, after]) {
+      const inbox = analysis.decisions.find(d => d.selector === '#inbox')!;
+      expect(analysis.coverage?.optical.contrastPassedAtomIds).not.toContain(inbox.atomId);
+      expect(analysis.findings.find(f => f.rule === 'low-contrast-text' && f.subject.id === inbox.atomId)
+        ?.opticalMetrics?.contrastRatio).toBeCloseTo(2.32, 1);
+    }
+    expect(diffScanFindings([before], [after], { sameConfiguration: true })
+      .find(c => c.before?.rule === 'low-contrast-text' && c.before.subject.selector === '#inbox')?.status)
+      .toBe('persisting');
+  } finally {
+    await browser.close();
+  }
+});
+
+it('keeps toolbar and plain action buttons measurable beside a wide selection group', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ deviceScaleFactor: 2 });
+    await page.setContent(`<style>div{width:600px;display:flex;overflow:hidden;background:#ddd;
+      border-radius:8px;border:1px solid #888;margin:8px}
+      button{flex:1;display:block;box-sizing:border-box;width:100px;height:32px;
+      border:1px solid #ddd;background:white;color:black;font:16px Arial} button:first-child{color:#aaa}</style>
+      <div role="toolbar"><button id="save">Save changes</button><button id="del">Delete file</button></div>
+      <div><button id="copy">Copy file</button><button id="paste">Paste file</button></div>
+      <div id="switch"><button aria-pressed="true">Month</button><button aria-pressed="false">Year</button></div>`);
+    const { atoms } = await page.evaluate(extractVisualAtomsInBrowser, {});
+    expect(atoms.filter(a => a.subKind === 'segmented').map(a => a.selector)).toEqual(['#switch']);
+    const result = analyzePillOpticalAlignment(atoms, decodePng(await page.screenshot()), 2);
+    expect(result.measurements.map(m => m.atom.selector)).toEqual(['#save', '#del', '#copy', '#paste']);
+    expect(result.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.subject.selector))
+      .toEqual(['#save', '#copy']);
+  } finally {
+    await browser.close();
+  }
+});
+
+const stackStyle = `<style>main{display:grid;width:100px;gap:8px}
+  button{width:100px;height:32px;padding:0;border:1px solid;background:white}
+  button:first-child{margin-bottom:16px}</style>`;
+const stackItems = [0, 56, 96, 136].map((top, i) => `<button style="top:${top}px">Item ${i}</button>`).join('');
+
+it('splits a real gap outlier only at a visible section edge clipped to its ancestors', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const check = async (height: number, color: string, transform = 'none') => {
+      await page.setContent(`${stackStyle}
+        <div style="position:absolute;left:8px;top:8px;width:70px;height:${height}px;overflow:hidden">
+          <div style="position:absolute;width:100px;height:44px;pointer-events:none;transform:${transform};
+            border-bottom:1px solid ${color}"><span></span></div>
+        </div><main>${stackItems}</main>`);
+      const { atoms, viewport, pageMeta } = await page.evaluate(extractVisualAtomsInBrowser, {});
+      const separators = pageMeta?.separatorRects ?? [];
+      const gaps = analyzeSpacingAndGeometry(atoms, viewport, { separators }).findings
+        .filter(f => f.rule === 'sibling-gap-inconsistent').map(f => f.deltaPx);
+      return { separators, gaps };
+    };
+    const intact = { separators: [], gaps: [16] };
+    expect(await check(6, 'black')).toEqual(intact);
+    expect(await check(60, 'oklab(0 0 0 / 0)')).toEqual(intact);
+    expect(await check(60, 'black', 'rotate(4deg)')).toEqual(intact);
+    expect(await check(60, 'black', 'scaleY(-1)')).toEqual(intact);
+    expect(await check(60, 'black')).toMatchObject({ separators: [{ left: 8, top: 52, width: 70, height: 1 }], gaps: [] });
+  } finally {
+    await browser.close();
+  }
+});
+
+it('maps logical flex directions to physical wrap axes only for in-flow items', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const check = async (layout: string, position = 'static') => {
+      await page.setContent(`${stackStyle}<style>main{display:flex;flex-wrap:wrap;height:300px;position:relative;${layout}}
+        button{position:${position}}</style><main>${stackItems}</main>`);
+      const { atoms, viewport } = await page.evaluate(extractVisualAtomsInBrowser, {});
+      const gaps = analyzeSpacingAndGeometry(atoms, viewport).findings
+        .filter(f => f.rule === 'sibling-gap-inconsistent').map(f => f.deltaPx);
+      expect(atoms).toHaveLength(4);
+      return { axes: [...new Set(atoms.map(a => a.wrapAxis))], gaps };
+    };
+    expect(await check('writing-mode:vertical-rl')).toEqual({ axes: ['horizontal'], gaps: [16] });
+    expect(await check('', 'absolute')).toEqual({ axes: [undefined], gaps: [16] });
+    expect(await check('', 'fixed')).toEqual({ axes: [undefined], gaps: [16] });
+    expect(await check('flex-direction:column;direction:rtl')).toEqual({ axes: ['horizontal'], gaps: [16] });
+    expect((await check('flex-direction:row-reverse')).axes).toEqual(['vertical']);
+    expect((await check('flex-direction:column-reverse')).axes).toEqual(['horizontal']);
+    expect((await check('writing-mode:vertical-lr;flex-direction:column-reverse')).axes).toEqual(['vertical']);
+  } finally {
+    await browser.close();
+  }
+});
+
+it('checks explicit grid rhythm across wrapped rows independently of sibling medians', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const grid = async (gap: number, gridStepPx?: number) => {
+      await page.setContent(`${stackStyle}<main style="display:flex;flex-wrap:wrap;gap:${gap}px">
+        <button style="margin:0">First</button><button>Last</button></main>`);
+      const { atoms, viewport } = await page.evaluate(extractVisualAtomsInBrowser, {});
+      expect(atoms.map(a => a.wrapAxis)).toEqual(['vertical', 'vertical']);
+      return analyzeSpacingAndGeometry(atoms, viewport, { gridStepPx }).findings
+        .filter(f => f.rule === 'spacing-off-grid').map(f => f.deltaPx);
+    };
+    expect(await grid(11, 8)).toEqual([3]);
+    expect(await grid(8, 8)).toEqual([]);
+    expect(await grid(11)).toEqual([]);
   } finally {
     await browser.close();
   }
