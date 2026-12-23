@@ -116,6 +116,39 @@ describe('single-evaluate DOM transport and sampling', () => {
     expect(result.pageMeta?.containerOverflows?.[0].kind).toBe('silent-clip');
   });
 
+  it('does not charge the clip budget for text hidden by a collapsed ancestor', async () => {
+    const span = '<span style="display:inline-block;width:32px;height:20px;overflow:hidden">ab</span>';
+    await page.setContent(`<div style="height:0;overflow:hidden">${span.repeat(120)}</div>${clipped}`);
+    const result = unpack(await page.evaluate(extract, {}));
+    expect(result.stats.clipScanned).toBe(1);
+    expect(result.pageMeta?.containerOverflows).toMatchObject([{ kind: 'silent-clip', offenderSelector: 'p' }]);
+  });
+
+  it('finds HTML in SVG foreignObject without visiting graphical siblings', async () => {
+    const html = button + clipped + '<img src="data:image/png;base64,aaa" width="90" height="40">';
+    await page.setContent(`<svg width="300" height="300">
+      ${'<rect/>'.repeat(15000)}
+      <g><foreignObject width="200" height="250">${html}<div style="margin-top:260px">${html}</div></foreignObject></g>
+      <g aria-hidden="true"><foreignObject width="200" height="250">${button}</foreignObject></g>
+    </svg>`);
+    const result = unpack(await page.evaluate(extract<true>, { returnJsonString: true as const }));
+    expect(result.stats.domNodesVisited).toBe(10); // SVG + two foreignObjects + seven HTML nodes.
+    expect(result.stats.stopReason).toBe('complete');
+    expect(result.atoms.filter(item => item.tag === 'button')).toHaveLength(1);
+    expect(result.pageMeta?.containerOverflows).toMatchObject([{ kind: 'silent-clip' }]);
+    expect(result.pageMeta?.distortedImages).toMatchObject([{ broken: true }]);
+  });
+
+  it('defers hidden foreignObject content while preserving visible overrides', async () => {
+    await page.setContent(`<svg width="300" height="300" style="visibility:hidden">
+      <foreignObject width="200" height="250">${clipped}${'<span>hidden</span>'.repeat(15000)}</foreignObject>
+    </svg>${button.repeat(60)}`);
+    const result = unpack(await page.evaluate(extract, {}));
+    expect(result.stats.stopReason).toBe('max-visibility-nodes');
+    expect(result.atoms.filter(item => item.tag === 'button')).toHaveLength(60);
+    expect(result.pageMeta?.containerOverflows).toMatchObject([{ kind: 'silent-clip' }]);
+  });
+
   it('keeps visible overrides and type ordinals through zero-size shadow hosts', async () => {
     await page.setContent(`<main style="visibility:hidden"><div id="host" style="width:0;height:0;visibility:visible"></div></main>`);
     await page.evaluate(html => {
@@ -209,6 +242,25 @@ describe('single-evaluate DOM transport and sampling', () => {
       { extractTimeMs: null }, { domNodesVisited: '1' }]) {
       expect(() => unpack(JSON.stringify({ ...legacy, stats: { ...stats, ...patch } }))).toThrow(/stats/);
     }
+  });
+
+  it('rejects stop reasons unsupported by the sampling counters', async () => {
+    const empty = await page.evaluate(extract, {});
+    expect(empty.stats.domNodesVisited).toBe(0);
+    const { stats } = empty;
+    for (const stopReason of ['max-atoms', 'max-dom-nodes', 'max-visibility-nodes'] as const) {
+      expect(() => unpack({ ...empty, stats: { ...stats, stopReason, budgetReached: true } }))
+        .toThrow(/stopReason.*(candidatesSampled|domNodesVisited)/);
+    }
+    for (const [stopReason, domNodesVisited] of [['max-dom-nodes', 99], ['max-visibility-nodes', 256]] as const) {
+      expect(() => unpack({ ...empty, stats: { ...stats, stopReason, domNodesVisited, budgetReached: true } }))
+        .toThrow(/stopReason.*domNodesVisited/);
+    }
+    expect(() => unpack({ ...empty, stats: { ...stats, budgetReached: true } })).toThrow(/budgetReached/);
+    await page.setContent('<span></span>'.repeat(100));
+    const capped = await page.evaluate(extract, { maxDomNodesVisited: 100 });
+    expect(unpack(capped).stats.stopReason).toBe('max-dom-nodes');
+    expect(() => unpack({ ...capped, stats: { ...capped.stats, budgetReached: false } })).toThrow(/budgetReached/);
   });
 
   it('rejects inconsistent geometry, counters and oversized collections by field name', async () => {

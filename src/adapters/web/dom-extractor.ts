@@ -227,6 +227,22 @@ export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult
       (!stats.budgetReached && stats.supplementalNodesVisited > 0)) {
     throw new TypeError('Inconsistent stats.budgetReached, stats.stopReason or stats.supplementalNodesVisited');
   }
+  // The caller's configured limits are not on the wire. Enforce the minimum
+  // possible trigger for each reason and the priority of the hard limits.
+  if ((stats.stopReason === 'max-atoms' && stats.candidatesSampled === 0) ||
+      (stats.stopReason !== 'max-atoms' && stats.candidatesSampled === 5000)) {
+    throw new TypeError('Inconsistent stats.stopReason and stats.candidatesSampled');
+  }
+  if ((stats.stopReason === 'max-dom-nodes' && stats.domNodesVisited < 100) ||
+      (stats.domNodesVisited === 100000 && stats.stopReason !== 'max-dom-nodes' && stats.stopReason !== 'max-atoms')) {
+    throw new TypeError('Inconsistent stats.stopReason and stats.domNodesVisited');
+  }
+  // At least one deferred parent and 256 descendant visits must have occurred
+  // before the visibility cap can win over the main atom/node budgets.
+  if (stats.stopReason === 'max-visibility-nodes' &&
+      (stats.domNodesVisited < 257 || stats.supplementalNodesVisited !== 0)) {
+    throw new TypeError('Inconsistent stats.stopReason, stats.domNodesVisited or stats.supplementalNodesVisited');
+  }
   if (stats.supplementalBudgetReached && stats.supplementalNodesVisited !== 512) {
     throw new TypeError('Inconsistent stats.supplementalBudgetReached');
   }
@@ -584,19 +600,23 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         continue;
       }
       const ps = getStyle(parent);
-      if (ps.display !== 'contents' && ps.display !== 'inline' && /(hidden|clip|auto|scroll)/.test(`${ps.overflowX} ${ps.overflowY}`)) {
+      // SVG viewports can be inline and have no HTML offsetWidth/offsetHeight.
+      // Clip foreignObject content in viewport pixels using the rendered box.
+      const svgViewport = parent instanceof SVGSVGElement || parent instanceof SVGForeignObjectElement;
+      if ((svgViewport || (ps.display !== 'contents' && ps.display !== 'inline')) &&
+          /(hidden|clip|auto|scroll)/.test(`${ps.overflowX} ${ps.overflowY}`)) {
         const pr = getRect(parent);
         if (/(hidden|clip|auto|scroll)/.test(ps.overflowX)) {
           const scale = pr.width / (parent.offsetWidth || 1);
-          const clipLeft = pr.left + parent.clientLeft * scale;
+          const clipLeft = svgViewport ? pr.left : pr.left + parent.clientLeft * scale;
           left = Math.max(left, clipLeft);
-          right = Math.min(right, clipLeft + parent.clientWidth * scale);
+          right = Math.min(right, svgViewport ? pr.right : clipLeft + parent.clientWidth * scale);
         }
         if (/(hidden|clip|auto|scroll)/.test(ps.overflowY)) {
           const scale = pr.height / (parent.offsetHeight || 1);
-          const clipTop = pr.top + parent.clientTop * scale;
+          const clipTop = svgViewport ? pr.top : pr.top + parent.clientTop * scale;
           top = Math.max(top, clipTop);
-          bottom = Math.min(bottom, clipTop + parent.clientHeight * scale);
+          bottom = Math.min(bottom, svgViewport ? pr.bottom : clipTop + parent.clientHeight * scale);
         }
         if (right - left < 2 || bottom - top < 2) return false;
       }
@@ -2230,7 +2250,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
 
     // Reversible visibility is lower priority than visible siblings. Revisit
     // these branches once, within both the shared caps and a small sub-budget.
-    const deferred: Array<{ el: HTMLElement; shadowDepth: number }> = [];
+    const deferred: Array<{ el: Element; shadowDepth: number }> = [];
     const visibilityLimit = 256;
     let checkingVisibility = false;
     let visibilityNodes = 0;
@@ -2240,33 +2260,70 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       domNodesVisited >= maxDomNodesVisited ? 'max-dom-nodes' :
       visibilityBudgetReached ? 'max-visibility-nodes' : 'complete');
     let supplementing = false;
+    const claimVisit = local(() => {
+      if (checkingVisibility && visibilityNodes >= visibilityLimit) {
+        visibilityBudgetReached = true;
+        return false;
+      }
+      if (checkingVisibility) visibilityNodes++;
+      supplementing = stopReason() !== 'complete';
+      if (supplementing) {
+        // FILTER_REJECT would still visit every remaining sibling in nextNode().
+        if (supplementalNodesVisited >= supplementalLimit) {
+          supplementalBudgetReached = true;
+          return false;
+        }
+        supplementalNodesVisited++;
+      } else {
+        domNodesVisited++;
+      }
+      return true;
+    });
+
+    // A lazy namespace collection jumps directly to HTML islands. Never
+    // materialize the SVG descendants or run the walker over graphical nodes.
+    let svgDepth = 0;
+    const visitSvgHtml = local((svg: SVGSVGElement, shadowDepth: number): void => {
+      if (svgDepth >= MAX_SHADOW_DEPTH) return;
+      const islands = svg.getElementsByTagNameNS(svg.namespaceURI, 'foreignObject');
+      for (let i = 0; !supplementalBudgetReached && !visibilityBudgetReached; i++) {
+        const island = islands.item(i);
+        if (!island || !claimVisit()) break;
+        if (!island.firstElementChild) continue;
+        // Respect wrappers skipped by the namespace lookup. A nested island
+        // is handled by its own SVG inside the outer island's HTML walk.
+        let ancestor: Element | null = island;
+        for (let depth = 0; ancestor && depth < MAX_COMPOSED_HOPS; depth++) {
+          if (ancestor !== island && ancestor instanceof SVGForeignObjectElement) break;
+          if (ancestor.matches('[hidden], [aria-hidden="true"], [data-spatial-redline-layer], [data-layout-ignore]')) break;
+          const style = getStyle(ancestor);
+          if (style.display === 'none' || Number.parseFloat(style.opacity) < minVisibleOpacity) break;
+          if (ancestor === svg) {
+            if (!checkingVisibility && getStyle(island).visibility === 'hidden') {
+              deferred.push({ el: island, shadowDepth });
+            } else {
+              svgDepth++;
+              walkRoot(island, shadowDepth);
+              svgDepth--;
+            }
+            break;
+          }
+          ancestor = ancestor.parentElement;
+        }
+      }
+    });
     const createElementWalker = local((scopeRoot: Node, shadowDepth: number) =>
       document.createTreeWalker(scopeRoot, NodeFilter.SHOW_ELEMENT, {
         acceptNode(node) {
-          if (checkingVisibility && visibilityNodes >= visibilityLimit) {
-            visibilityBudgetReached = true;
-            return NodeFilter.FILTER_ACCEPT;
-          }
-          if (checkingVisibility) visibilityNodes++;
-          supplementing = stopReason() !== 'complete';
-          if (supplementing) {
-            // FILTER_REJECT would still visit every remaining sibling in nextNode().
-            if (supplementalNodesVisited >= supplementalLimit) {
-              supplementalBudgetReached = true;
-              return NodeFilter.FILTER_ACCEPT;
-            }
-            supplementalNodesVisited++;
-          } else {
-            domNodesVisited++;
-          }
+          if (!claimVisit()) return NodeFilter.FILTER_ACCEPT;
           const el = node as HTMLElement;
           indexSibling(el);
-          if (SKIP_TAGS.has(el.localName.toUpperCase())) {
+          if (SKIP_TAGS.has(el.localName.toUpperCase()) && !(el instanceof SVGSVGElement)) {
             prunedSubtrees++;
             return NodeFilter.FILTER_REJECT;
           }
           if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
-            if (!supplementing && !el.hidden) maybeRecordSeparator(el);
+            if (!supplementing && !el.hidden && el instanceof HTMLElement) maybeRecordSeparator(el);
             prunedSubtrees++;
             return NodeFilter.FILTER_REJECT;
           }
@@ -2279,6 +2336,11 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             el.parentElement?.shadowRoot &&
             !(el as HTMLElement & { assignedSlot?: HTMLSlotElement | null }).assignedSlot
           ) {
+            prunedSubtrees++;
+            return NodeFilter.FILTER_REJECT;
+          }
+          if (el instanceof SVGSVGElement) {
+            visitSvgHtml(el, shadowDepth);
             prunedSubtrees++;
             return NodeFilter.FILTER_REJECT;
           }
@@ -3143,7 +3205,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
 
     // W3-8: Bounded recursive open ShadowRoot traversal sharing `maxDomNodesVisited` and `maxAtoms`.
     const visitedRoots = new WeakSet<Node>();
-    const walkRoot = local((scopeRoot: Node, shadowDepth: number) => {
+    const walkRoot = local((scopeRoot: Node, shadowDepth: number): void => {
       if (visitedRoots.has(scopeRoot)) return;
       visitedRoots.add(scopeRoot);
       const w = createElementWalker(scopeRoot, shadowDepth);
@@ -6992,7 +7054,6 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         if ((el.textContent ?? '').replace(/\s+/g, ' ').trim().length < 2) continue;
       }
 
-      clipScanned++;
       // W4-5: Reuse unified `isSrOnlyHidden` / `isHiddenOrInCollapsedAncestor` so screen-reader-only
       // skip links and collapsed hidden accordion/dropdown panels are pruned before silent-clip checks.
       if (isHiddenOrInCollapsedAncestor(el)) continue;
@@ -7026,6 +7087,8 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         }
       }
 
+      // Charge only visible boxes that reach the actual clip probe.
+      clipScanned++;
       const styleRecord = s as unknown as Record<string, string>;
       const webkitLineClampVal = Number.parseInt(styleRecord.webkitLineClamp ?? '0', 10);
       const stdLineClampVal = Number.parseInt(styleRecord.lineClamp ?? '0', 10);
