@@ -122,6 +122,10 @@ export interface PopoverLayerRuleOptions {
  * decoupled from intermediate wrapper nesting and UI framework classes.
  */
 export interface VisualAtom {
+  readonly role?: string;
+  readonly fullBleed?: boolean;
+  readonly carousel?: boolean;
+  readonly horizontalScroll?: boolean;
   readonly id: string;
   readonly kind: AtomKind;
   readonly subKind?:
@@ -358,6 +362,8 @@ export interface OccludedControlSignal {
 }
 
 export interface PageDomMeta {
+  readonly direction?: LayoutDirection;
+  readonly contentPane?: BoxRect;
   /** Excess horizontal scroll width (`documentElement.scrollWidth - window.innerWidth`) when > 0. */
   readonly horizontalOverflowPx?: number;
   /** Offending element selector that protrudes furthest past `window.innerWidth`, when identified. */
@@ -585,7 +591,98 @@ export interface FindingCropArtifact {
   readonly summary: string;
 }
 
+export type GuidelineProfile = 'off' | 'auto' | 'material3' | 'ios-hig' | 'web-wcag' | 'macos-hig';
+export type LayoutDirection = 'ltr' | 'rtl';
+export type LayoutReference = 'viewport' | 'contentPane' | 'safeContentPane';
+/** Exact metadata match only. Selectors are never executed. */
+export type LayoutScope = string | { readonly testId: string } | { readonly regionId: string } | { readonly selector: string };
+
+export interface PageMarginSpec {
+  readonly unit: CoordUnit;
+  readonly startMin?: number;
+  readonly startMax?: number;
+  readonly endMin?: number;
+  readonly endMax?: number;
+  readonly exact?: number;
+  readonly tolerance?: number;
+}
+
+export interface LayoutSpecRule {
+  readonly id: string;
+  readonly platform: PlatformKind;
+  readonly scope: LayoutScope;
+  readonly reference: LayoutReference;
+  readonly direction?: LayoutDirection;
+  /** Window width in platform logical units. */
+  readonly width?: { readonly min?: number; readonly maxExclusive?: number };
+  readonly pageMargin: PageMarginSpec;
+  readonly excludeRoles?: readonly string[];
+}
+
+export interface LayoutSpec {
+  readonly version: 1;
+  readonly rules: readonly LayoutSpecRule[];
+}
+
+export interface BodyMargins {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface SpecViolation {
+  readonly basis: 'project-spec';
+  readonly ruleId: string;
+  readonly scope: LayoutScope;
+  readonly reference: LayoutReference;
+  readonly direction: LayoutDirection;
+  readonly measured: BodyMargins;
+  readonly expected: PageMarginSpec;
+  /** Signed departure from the bound, before tolerance. Zero for in-range sides. */
+  readonly delta: BodyMargins;
+  readonly unit: CoordUnit;
+  readonly atomIds: readonly string[];
+}
+
+export interface GuidelineItem {
+  readonly id: string;
+  readonly level: 'info';
+  readonly basis: 'platform-recommendation';
+  readonly action: 'review';
+  readonly autoFix: false;
+  readonly affectsScore: false;
+  readonly affectsGate: false;
+  readonly scope: string;
+  readonly reference: LayoutReference;
+  readonly direction: LayoutDirection;
+  readonly unit: CoordUnit;
+  readonly measured: BodyMargins;
+  readonly referenceValue: number;
+  readonly source: string;
+  readonly message: string;
+  readonly exceptions: string;
+  readonly atomIds: readonly string[];
+}
+
+export interface GuidelineAnalysis {
+  readonly version: 1;
+  readonly profile: Exclude<GuidelineProfile, 'off' | 'auto'>;
+  readonly state: 'measured' | 'skipped';
+  readonly skipReason?: string;
+  readonly items: readonly GuidelineItem[];
+  readonly coverage: {
+    readonly eligible: number;
+    readonly evaluated: number;
+    readonly skipped: number;
+    readonly truncated: number;
+  };
+}
+
 export interface AnalyzerOptions {
+  readonly guidelines?: GuidelineProfile;
+  readonly layoutSpec?: LayoutSpec;
+  readonly direction?: LayoutDirection;
+  /** Explicit logical pane in the same coordinate space as atom.rect. */
+  readonly contentPane?: BoxRect;
   /** Edges within this tolerance (px) merge onto the same invisible pixel rail. Default: 1.5 */
   readonly alignTolerancePx?: number;
   /** Minimum pixel deviation to consider a near-miss misalignment. Default: 2 */
@@ -790,6 +887,9 @@ export interface AnalysisCoverage {
 }
 
 export interface RailGridAnalysis {
+  readonly guidelines?: GuidelineAnalysis;
+  readonly specViolations?: readonly SpecViolation[];
+  readonly specSkips?: readonly { readonly ruleId: string; readonly skipReason: string }[];
   readonly viewport: { readonly width: number; readonly height: number };
   readonly xRails: readonly PixelRail[];
   readonly yRails: readonly PixelRail[];

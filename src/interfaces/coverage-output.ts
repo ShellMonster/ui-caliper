@@ -27,6 +27,15 @@ export function normalizeViewPlatformAndUnit(
   };
 }
 
+function layoutResults({ analysis }: ScanView) {
+  const { guidelines, specViolations, specSkips } = analysis;
+  return {
+    ...(guidelines && { guidelines }),
+    ...(specViolations && { specViolations }),
+    ...(specSkips && { specSkips }),
+  };
+}
+
 function diagnostics(view: ScanView) {
   const { httpStatus, phase, layerAttempts, opticalSkipReason, timings, imageErrors } = view;
   return { httpStatus, phase, layerAttempts, opticalSkipReason, timings, imageErrors };
@@ -104,6 +113,7 @@ export function buildCliSummaryJson(
       viewport: r.viewport.id,
       layer: r.layer,
       ...diagnostics(r),
+      ...layoutResults(r),
       error: r.error,
       metrics: r.analysis.metrics,
       perf: r.analysis.perf,
@@ -145,6 +155,24 @@ export function formatCliViewCoverageLines(
     lines.push(`     ${tag} ${note.text}`);
   }
 
+  const { guidelines, specViolations, specSkips, metrics } = view.analysis;
+  if (guidelines || specViolations) {
+    const counts = [en ? `Layout findings ${metrics.findingCount}` : `布局问题 ${metrics.findingCount}`];
+    if (guidelines) {
+      const count = guidelines.state === 'skipped'
+        ? `${en ? 'skipped' : '已跳过'} (${guidelines.skipReason})` : guidelines.items.length;
+      counts.push(en ? `Platform guidelines ${count} (unscored)` : `平台参考 ${count}（不计分）`);
+    }
+    if (specViolations) counts.push(en ? `Project deviations ${specViolations.length}` : `项目偏差 ${specViolations.length}`);
+    lines.push('     ' + counts.join(' | '));
+    for (const item of guidelines?.items ?? []) {
+      lines.push(`     ${item.scope} · ${item.measured.start}/${item.measured.end}${item.unit} · ${item.message}`);
+    }
+    for (const v of specViolations ?? []) {
+      lines.push(`     ${v.ruleId} · ${v.measured.start}/${v.measured.end}${v.unit} · ${JSON.stringify(v.expected)}`);
+    }
+    for (const skip of specSkips ?? []) lines.push(`     ${skip.ruleId} · ${en ? 'skipped' : '已跳过'} (${skip.skipReason})`);
+  }
   return lines;
 }
 
@@ -177,6 +205,7 @@ export function buildCompactMcpView(
   const r = normalizeViewPlatformAndUnit(view, options.fallbackPlatform);
   return {
     ...diagnostics(r),
+    ...layoutResults(r),
     url: r.url,
     platform: r.platform,
     unit: r.unit,

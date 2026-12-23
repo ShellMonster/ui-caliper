@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { normalizeReportLang } from '../core/i18n.js';
+import { GUIDELINE_CATALOG } from '../core/guideline-catalog.js';
 import { RULE_CATALOG } from '../core/rule-catalog.js';
 import {
   VALID_LAYER_KINDS,
@@ -32,6 +33,52 @@ function escapeHtml(raw: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function renderStandards({ analysis }: ScanView, en: boolean): string {
+  const { guidelines, specViolations, specSkips } = analysis;
+  if (!guidelines && !specViolations) return '';
+  const decisions = new Map(analysis.decisions.map(d => [d.atomId, d]));
+  const evidence = (ids: readonly string[]) => {
+    const rows = ids.map(id => {
+      const atom = decisions.get(id);
+      if (!atom) return escapeHtml(id);
+      const r = atom.rect;
+      return escapeHtml(`${id} · ${atom.selector} [${r.left}, ${r.top}] – [${r.right}, ${r.bottom}]`);
+    });
+    return `<details class="sub"><summary>${en ? 'Layout boxes' : '布局框定位'} (${ids.length})</summary>${rows.join('<br>')}</details>`;
+  };
+  const panel = (title: string, contents: string) =>
+    `<details style="background:var(--subpanel);padding:10px;overflow-wrap:anywhere"><summary>${title}</summary>${contents}</details>`;
+  let html = '';
+  if (guidelines) {
+    const rule = GUIDELINE_CATALOG['compact-body-margin'];
+    const rows = guidelines.items.map(item => {
+      const source = item.id === rule.id && rule.source.startsWith('https://')
+        ? `<a href="${escapeHtml(rule.source)}" rel="noopener noreferrer">${en ? 'Source' : '参考文档'}</a>` : '';
+      return `<p>${escapeHtml(item.scope)} · ${escapeHtml(item.reference)} · ${escapeHtml(item.direction)} ·
+        ${en ? 'Start / end' : '起止距'} ${escapeHtml(item.measured.start)} / ${escapeHtml(item.measured.end)}${escapeHtml(item.unit)}
+        · ${en ? 'Reference' : '参考值'} ${escapeHtml(item.referenceValue)}${escapeHtml(item.unit)}
+        · ${escapeHtml(item.message)} ${escapeHtml(item.exceptions)} ${source}</p>${evidence(item.atomIds)}`;
+    });
+    const count = guidelines.state === 'skipped'
+      ? `${en ? 'Skipped' : '已跳过'} · ${escapeHtml(guidelines.skipReason)}` : guidelines.items.length;
+    html += panel(`${en ? 'Platform Guidelines (unscored)' : '平台参考（不计分）'} · ${escapeHtml(guidelines.profile)} · ${count}`,
+      `<div class="sub">${en ? 'Extraction confidence' : '采集置信度'} · ${escapeHtml(analysis.coverage?.extractionConfidence)}</div>${rows.join('')}`);
+  }
+  if (specViolations) {
+    const rows = specViolations.map(v => `<p>${escapeHtml(v.ruleId)} · ${escapeHtml(typeof v.scope === 'string' ? v.scope : JSON.stringify(v.scope))}
+      · ${escapeHtml(v.reference)} · ${escapeHtml(v.direction)} · ${en ? 'Start / end' : '起止距'}
+      ${escapeHtml(v.measured.start)} / ${escapeHtml(v.measured.end)}${escapeHtml(v.unit)}
+      · ${en ? 'Expected' : '约定'} <code>${escapeHtml(JSON.stringify(v.expected))}</code>
+      · Δ ${escapeHtml(v.delta.start)} / ${escapeHtml(v.delta.end)}${escapeHtml(v.unit)}</p>${evidence(v.atomIds)}`);
+    for (const skip of specSkips ?? []) {
+      rows.push(`<div class="sub">${escapeHtml(skip.ruleId)} · ${en ? 'Skipped' : '已跳过'} · ${escapeHtml(skip.skipReason)}</div>`);
+    }
+    html += panel(`${en ? 'Project Spec · deviations' : '项目规格 · 偏差'} ${specViolations.length}
+      · ${en ? 'skipped' : '跳过'} ${specSkips?.length ?? 0}`, rows.join(''));
+  }
+  return html;
 }
 
 function safeSeverityClass(severity: unknown): 'error' | 'warn' {
@@ -324,7 +371,7 @@ export function buildHtmlReport(
           <span>Extract: ${p.extractTimeMs ?? 0}ms / Analyze: ${p.analysisTimeMs}ms</span>
         </div>
         ${errorBanner}
-        ${renderCoveragePanel(viewCoverage, lang)}
+        ${renderCoveragePanel(viewCoverage, lang)}${renderStandards(res, en)}
         ${res.httpStatus !== undefined ? `<div class="sub">HTTP ${escapeHtml(res.httpStatus)}</div>` : ''}
         ${(res.imageErrors ?? []).map(error => `<div class="err-box">${escapeHtml(error)}</div>`).join('')}
         ${(res.layerAttempts ?? []).filter(a => a.error).map(a => `<div class="err-box">${escapeHtml(a.label)} · ${escapeHtml(a.triggerSelector)} · ${escapeHtml(a.error)}</div>`).join('')}

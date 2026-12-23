@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { validateGuidelineProfile, validateLayoutSpec } from '../core/guidelines.js';
+import type { GuidelineProfile, LayoutSpec } from '../core/types.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -75,6 +77,8 @@ Common Options:
   --screenshots <mode>   always | on-finding | never（默认: on-finding）
   --no-crops             关闭问题区域局部高清红线裁剪（默认开启）
   --no-pill-optical      关闭胶囊/按钮/输入框内文字像素墨迹光学检测（默认开启）
+  --guidelines <off|auto|material3|ios-hig|web-wcag|macos-hig>  平台参考（默认 off，不计分）
+  --layout-spec <path>   项目布局规格 JSON（version 1）
   --grid-step <n>        开启严格间距网格节奏校验（如 4 或 8，范围 2..32，默认关闭）
   --max-crops <n>        每页最多截取的局部红线特写数 1..50（默认: 12）
   --explore-layers       自动安全展开可见下拉选择器、菜单与未激活 Tab 面板做多图层隔离巡检（默认关闭）
@@ -307,6 +311,8 @@ async function main() {
   let waitMs = fileCfg.waitMs ?? DEFAULT_WEB_WAIT_AFTER_LOAD_MS;
   let exploreLayers = fileCfg.exploreLayers ?? false;
   let maxLayersPerPage = fileCfg.maxLayersPerPage ?? 6;
+  let guidelines: GuidelineProfile | undefined;
+  let layoutSpec: LayoutSpec | undefined;
   let gridStepPx: number | undefined = fileCfg.gridStepPx;
   let minTouchTargetPx: number | undefined = fileCfg.minTouchTargetPx;
   let safeAreaTop: number | undefined = fileCfg.safeAreaTop;
@@ -392,6 +398,15 @@ async function main() {
       exploreLayers = true;
     } else if (arg === '--max-layers') {
       maxLayersPerPage = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--guidelines') {
+      const profile = consumeFlagValue(arg);
+      validateGuidelineProfile(profile);
+      guidelines = profile;
+    } else if (arg === '--layout-spec') {
+      const path = consumeFlagValue(arg);
+      const spec: unknown = JSON.parse(await readFile(path, 'utf8'));
+      validateLayoutSpec(spec);
+      layoutSpec = spec;
     } else if (arg === '--grid-step') {
       gridStepPx = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--min-touch-target') {
@@ -556,9 +571,11 @@ async function main() {
     lang: parsedLang,
   } = parsedRequest;
 
-  const analyzerOptions = buildAnalyzerOptionsFromInput(parsedRequest, {
+  const baseOptions = buildAnalyzerOptionsFromInput(parsedRequest, {
     includeMobile: subcommand !== 'macos',
   });
+
+  const analyzerOptions = guidelines || layoutSpec ? { ...baseOptions, guidelines, layoutSpec } : baseOptions;
 
   let scanOutcome: {
     results: ScanView[];

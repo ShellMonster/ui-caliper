@@ -14,6 +14,7 @@ import {
   validateSnapshotSafeArea,
   type ResolvedSafeArea,
 } from './capture-evidence.js';
+import { analyzeLayoutStandards } from './guidelines.js';
 import { analyzeDomLayoutRules } from './dom-rules.js';
 import { normalizeReportLang } from './i18n.js';
 import {
@@ -510,9 +511,23 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     },
   };
 
-  return {
+  const result = {
     ...analysis,
     perf: { ...analysis.perf, analysisTimeMs: totalAnalysisMs },
     coverage,
   };
+  const options = input.analyzerOptions;
+  if (!options || (options.layoutSpec === undefined && (options.guidelines === undefined || options.guidelines === 'off'))) {
+    return result;
+  }
+  const snapshot = input.spacingOptions?.snapshotSafeArea ?? input.snapshotSafeArea;
+  const standards = analyzeLayoutStandards({
+    atoms: retainedAtoms, viewport: input.viewport, platform, unit, lang, pageMeta: input.pageMeta,
+    options, coverage, findings: analysis.findings, overlay: !!input.layer && input.layer.kind !== 'base',
+    safeInsets: mergeSafeAreaInsets(
+      snapshot?.source === 'heuristic-default' ? undefined : snapshot?.insets,
+      mergeSafeAreaInsets(options.safeAreaInsets, input.spacingOptions?.safeAreaInsets),
+    ),
+  });
+  return { ...result, ...standards };
 }

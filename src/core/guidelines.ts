@@ -1,0 +1,343 @@
+import { defaultUnitForPlatform } from './capture-evidence.js';
+import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
+import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
+import type {
+  AnalysisCoverage, AnalyzerOptions, BodyMargins, BoxRect, CoordUnit, GuidelineAnalysis,
+  GuidelineItem, GuidelineProfile, LayoutDirection, LayoutFinding, LayoutScope, LayoutSpec,
+  PageDomMeta, PlatformKind, RailGridAnalysis, ReportLang, SafeAreaInsets, SpecViolation, VisualAtom,
+} from './types.js';
+
+function record(value: unknown, path: string, keys: readonly string[]): asserts value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+    throw new TypeError(`${path} must be an object`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) throw new TypeError(`Unknown field ${path}.${key}`);
+  }
+}
+
+function name(value: unknown, path: string): asserts value is string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 1024) {
+    throw new TypeError(`${path} must be a non-empty string of at most 1024 characters`);
+  }
+}
+
+function numbers(obj: Record<string, unknown>, path: string) {
+  for (const [key, value] of Object.entries(obj)) {
+    if (key !== 'unit' && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+      throw new RangeError(`${path}.${key} must be a finite non-negative number`);
+    }
+  }
+}
+
+function validateDirection(value: unknown, path: string) {
+  if (value !== undefined && value !== 'ltr' && value !== 'rtl') throw new TypeError(`${path} must be ltr or rtl`);
+}
+
+export function validateGuidelineProfile(value: unknown): asserts value is GuidelineProfile {
+  if (!GUIDELINE_PROFILES.some(p => p === value)) {
+    throw new RangeError(`guidelines must be one of ${GUIDELINE_PROFILES.join(', ')}`);
+  }
+}
+
+const scopeKeys = ['testId', 'regionId', 'selector'] as const;
+const bounds = ['startMin', 'startMax', 'endMin', 'endMax'] as const;
+
+export function validateLayoutSpec(value: unknown): asserts value is LayoutSpec {
+  record(value, 'layoutSpec', ['version', 'rules']);
+  if (value.version !== 1) throw new RangeError('layoutSpec.version must be 1');
+  if (!Array.isArray(value.rules) || value.rules.length > 256) throw new TypeError('layoutSpec.rules must be an array of at most 256 rules');
+  const ids = new Set<string>();
+  const ranges = new Map<string, { min: number; max: number; path: string }[]>();
+  for (const [index, entry] of value.rules.entries()) {
+    const path = `layoutSpec.rules[${index}]`;
+    const rule: unknown = entry;
+    record(rule, path, ['id', 'platform', 'scope', 'reference', 'direction', 'width', 'pageMargin', 'excludeRoles']);
+    name(rule.id, path + '.id');
+    if (ids.has(rule.id)) throw new RangeError(`${path}.id is duplicated`);
+    ids.add(rule.id);
+    if (typeof rule.platform !== 'string' || !Object.hasOwn(PLATFORM_PROFILES, rule.platform)) {
+      throw new TypeError(`${path}.platform must be web, android, ios or macos`);
+    }
+    if (typeof rule.scope === 'string') name(rule.scope, path + '.scope');
+    else {
+      record(rule.scope, path + '.scope', scopeKeys);
+      if (Object.keys(rule.scope).length !== 1) throw new TypeError(`${path}.scope needs exactly one match key`);
+      name(Object.values(rule.scope)[0], path + '.scope');
+    }
+    if (!['viewport', 'contentPane', 'safeContentPane'].some(ref => ref === rule.reference)) {
+      throw new TypeError(`${path}.reference must be viewport, contentPane or safeContentPane`);
+    }
+    validateDirection(rule.direction, path + '.direction');
+    if (rule.excludeRoles !== undefined) {
+      if (!Array.isArray(rule.excludeRoles) || rule.excludeRoles.length > 64) throw new TypeError(`${path}.excludeRoles must be an array of at most 64 roles`);
+      for (const role of rule.excludeRoles) name(role, path + '.excludeRoles');
+    }
+    const width = rule.width === undefined ? {} : rule.width;
+    record(width, path + '.width', ['min', 'maxExclusive']);
+    numbers(width, path + '.width');
+    const min = (width.min as number | undefined) ?? 0;
+    const max = (width.maxExclusive as number | undefined) ?? Infinity;
+    if (min >= max) throw new RangeError(`${path}.width.min must be less than width.maxExclusive`);
+    const key = JSON.stringify([rule.platform, rule.scope]);
+    const group = ranges.get(key) ?? [];
+    group.push({ min, max, path });
+    ranges.set(key, group);
+
+    const margin = rule.pageMargin;
+    record(margin, path + '.pageMargin', ['unit', 'exact', 'tolerance', ...bounds]);
+    const unit = defaultUnitForPlatform(rule.platform as PlatformKind);
+    if (margin.unit !== unit) throw new RangeError(`${path}.pageMargin.unit must be ${unit} for ${rule.platform}`);
+    numbers(margin, path + '.pageMargin');
+    if ((margin.exact !== undefined) === bounds.some(b => margin[b] !== undefined)) {
+      throw new RangeError(`${path}.pageMargin requires either exact or min/max bounds`);
+    }
+    for (const side of ['start', 'end']) {
+      const low = margin[side + 'Min'] as number | undefined;
+      const high = margin[side + 'Max'] as number | undefined;
+      if (low !== undefined && high !== undefined && low > high) {
+        throw new RangeError(`${path}.pageMargin.${side}Min must not exceed ${side}Max`);
+      }
+    }
+  }
+  for (const group of ranges.values()) {
+    group.sort((a, b) => a.min - b.min);
+    for (let i = 1; i < group.length; i++) {
+      if (group[i].min < group[i - 1].max) throw new RangeError(`${group[i].path}.width overlaps ${group[i - 1].path}.width`);
+    }
+  }
+}
+
+export function measureBodyMargins(
+  content: Pick<BoxRect, 'left' | 'right'>,
+  reference: Pick<BoxRect, 'left' | 'right'>,
+  direction: LayoutDirection = 'ltr',
+): BodyMargins {
+  const left = content.left - reference.left;
+  const right = reference.right - content.right;
+  return direction === 'rtl' ? { start: right, end: left } : { start: left, end: right };
+}
+
+interface Context {
+  readonly atoms: readonly VisualAtom[];
+  readonly viewport: { width: number; height: number };
+  readonly platform: PlatformKind;
+  readonly unit: CoordUnit;
+  readonly lang: ReportLang;
+  readonly pageMeta?: PageDomMeta;
+  readonly options: AnalyzerOptions;
+  readonly coverage: AnalysisCoverage;
+  readonly findings: readonly LayoutFinding[];
+  readonly overlay: boolean;
+  readonly safeInsets?: SafeAreaInsets;
+}
+
+function isFullBleed(a: VisualAtom, width: number) {
+  return a.fullBleed || a.role === 'fullBleed' || a.rect.width >= width ||
+    (a.rect.width >= width * 0.95 && (a.isGraphicControl || a.role === 'media' || /image|video|^img$/i.test(a.tag)));
+}
+
+function excluded(a: VisualAtom, roles: readonly string[] | undefined, width: number) {
+  return roles?.some(role => role === a.role || role === a.kind || role === a.subKind || role === a.controlTag ||
+    (role === 'fullBleed' && isFullBleed(a, width)) || (role === 'carousel' && a.carousel));
+}
+
+function isMain(a: VisualAtom) {
+  return a.role === 'main' || a.tag.toLowerCase() === 'main' || a.controlTag === 'main' || a.testId === 'main' || a.selector === 'main';
+}
+
+type Body = { atoms: readonly VisualAtom[]; rect: BoxRect } | { skipReason: string };
+
+function evidenceGap(ctx: Context): string | undefined {
+  if (ctx.coverage.geometry.truncated || ctx.coverage.atoms.truncated) return 'candidates-truncated';
+  if (ctx.coverage.extractionConfidence !== 'normal') return ctx.coverage.extractionConfidence ?? 'unknown-coverage';
+}
+
+function inferMain(ctx: Context, pane: BoxRect): Body {
+  if (ctx.overlay) return { skipReason: 'non-base-layer' };
+  if (ctx.pageMeta?.hasDockedSidebar || ctx.atoms.some(a => a.inDockedSidePanel || a.inAsideContainer)) {
+    return { skipReason: 'docked-sidebar' };
+  }
+  const candidates: VisualAtom[] = [];
+  let fullBleed = false;
+  for (const a of ctx.atoms) {
+    if (a.ancestorAtomIds.length || a.inNavContainer || a.navGroupId || a.inPageHeader || a.inCardHeader ||
+        a.isFloatingTool || a.isUnpaintedOverlay || a.fixedOverlayGroupId || a.isSideFixedEdgeTab ||
+        a.insideScrollWrapper || a.carousel || a.horizontalScroll || a.inTableCell || a.inTableBodyCell ||
+        a.inStickyTableCell || a.tableCellId || a.orientedQuad || a.subKind === 'nav-link' ||
+        ['navigation', 'banner', 'header', 'carousel', 'overlay', 'dialog', 'sidebar'].includes(a.role ?? '') ||
+        /carousel|horizontalscroll|toolbar|^nav$|^header$/i.test(a.tag)) continue;
+    if (isFullBleed(a, pane.width)) { fullBleed = true; continue; }
+    if (a.rect.width <= 0 || a.rect.height <= 0 ||
+        (a.visibleRect && (a.visibleRect.left > a.rect.left || a.visibleRect.right < a.rect.right))) continue;
+    candidates.push(a);
+  }
+  // Never infer a body from the union of sparse controls. Use a declared main
+  // container or repeated full-column layout boxes in independent regions.
+  const main = candidates.filter(isMain);
+  if (main.length > 1) return { skipReason: 'ambiguous-main' };
+  const columns = candidates.filter(a => a.kind === 'card' || a.kind === 'table' || isMain(a));
+  if (columns.some(a => a.rect.width <= pane.width / 2)) return { skipReason: 'ambiguous-columns' };
+  const rows = columns.length ? columns : candidates.filter(a => a.rect.width > pane.width / 2);
+  if (!rows.length) return { skipReason: fullBleed ? 'full-bleed' : 'insufficient-evidence' };
+  const rect = (main[0] ?? rows[0]).rect;
+  let left = rect.left, right = rect.right, maxLeft = left, minRight = right;
+  for (const a of rows) {
+    left = Math.min(left, a.rect.left);
+    right = Math.max(right, a.rect.right);
+    maxLeft = Math.max(maxLeft, a.rect.left);
+    minRight = Math.min(minRight, a.rect.right);
+  }
+  if (maxLeft - left > 1 || right - minRight > 1) return { skipReason: 'conflicting-edges' };
+  if (!main.length && new Set(rows.map(a => a.regionId).filter(Boolean)).size < 2) {
+    return { skipReason: 'insufficient-evidence' };
+  }
+  return { atoms: main.length ? main : rows, rect };
+}
+
+function indexScopes(atoms: readonly VisualAtom[]) {
+  const index = new Map<string, VisualAtom | null>();
+  for (const atom of atoms) {
+    for (const key of scopeKeys) {
+      const value = atom[key];
+      if (!value) continue;
+      for (const token of [key + ':' + value, '*' + value]) {
+        const prior = index.get(token);
+        index.set(token, prior === undefined || prior === atom ? atom : null);
+      }
+    }
+  }
+  return (scope: LayoutScope): Body => {
+    const token = typeof scope === 'string' ? '*' + scope : Object.entries(scope)[0].join(':');
+    const atom = index.get(token);
+    if (!atom) return { skipReason: atom === null ? 'ambiguous-scope' : 'scope-not-found' };
+    if (atom.orientedQuad || atom.rect.width <= 0 || atom.rect.height <= 0) return { skipReason: 'invalid-layout-box' };
+    return { atoms: [atom], rect: atom.rect };
+  };
+}
+
+function departure(value: number, min?: number, max?: number) {
+  if (min !== undefined && value < min) return value - min;
+  if (max !== undefined && value > max) return value - max;
+  return 0;
+}
+
+type Results = Pick<RailGridAnalysis, 'guidelines' | 'specViolations' | 'specSkips'>;
+
+function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport: BoxRect, pane: BoxRect,
+  covered: Set<string>): Results {
+  validateLayoutSpec(spec);
+  const specViolations: SpecViolation[] = [];
+  const specSkips: { ruleId: string; skipReason: string }[] = [];
+  const lookup = indexScopes(ctx.atoms);
+  // A directly identified layout box is measurable even on a sparse page.
+  // Only the fallback to inferred repeated edges needs T1-quality coverage.
+  const explicit = ctx.atoms.filter(isMain);
+  const resolveMain = (): Body => {
+    if (explicit.length > 1) return { skipReason: 'ambiguous-main' };
+    const atom = explicit[0];
+    if (atom) {
+      if (atom.orientedQuad || atom.rect.width <= 0 || atom.rect.height <= 0) return { skipReason: 'invalid-layout-box' };
+      return { atoms: [atom], rect: atom.rect };
+    }
+    const gap = evidenceGap(ctx);
+    return gap ? { skipReason: gap } : main();
+  };
+  for (const rule of spec.rules) {
+    const skip = (skipReason: string) => specSkips.push({ ruleId: rule.id, skipReason });
+    if (rule.platform !== ctx.platform || viewport.width < (rule.width?.min ?? 0) ||
+        viewport.width >= (rule.width?.maxExclusive ?? Infinity)) {
+      skip('not-applicable');
+      continue;
+    }
+    const expected = rule.pageMargin;
+    if (expected.unit !== ctx.unit) { skip('unit-mismatch'); continue; }
+    const body = rule.scope === 'main' ? resolveMain() : lookup(rule.scope);
+    if ('skipReason' in body) { skip(body.skipReason); continue; }
+    let reference = rule.reference === 'viewport' ? viewport : pane;
+    if (body.atoms.some(a => excluded(a, rule.excludeRoles, reference.width))) {
+      skip('excluded-role');
+      continue;
+    }
+    if (rule.reference === 'safeContentPane') {
+      const s = ctx.safeInsets;
+      if (!s || (s.left === undefined && s.right === undefined)) { skip('unknown-safe-area'); continue; }
+      const safe = makeBoxRect(s.left ?? 0, s.top ?? 0, viewport.right - (s.right ?? 0), viewport.bottom - (s.bottom ?? 0));
+      const intersection = intersectBoxRects(pane, safe);
+      if (!intersection) { skip('empty-safe-pane'); continue; }
+      reference = intersection;
+    }
+    const direction = rule.direction ?? ctx.options.direction ?? ctx.pageMeta?.direction ?? (body.atoms[0].isRtl ? 'rtl' : 'ltr');
+    const measured = measureBodyMargins(body.rect, reference, direction);
+    const delta = {
+      start: departure(measured.start, expected.exact ?? expected.startMin, expected.exact ?? expected.startMax),
+      end: departure(measured.end, expected.exact ?? expected.endMin, expected.exact ?? expected.endMax),
+    };
+    for (const atom of body.atoms) covered.add(atom.id);
+    if (Math.max(Math.abs(delta.start), Math.abs(delta.end)) > (expected.tolerance ?? 0)) {
+      specViolations.push({
+        basis: 'project-spec', ruleId: rule.id, scope: rule.scope, reference: rule.reference,
+        unit: ctx.unit, measured, expected, delta, direction, atomIds: body.atoms.map(a => a.id),
+      });
+    }
+  }
+  return { specViolations, ...(specSkips.length ? { specSkips } : {}) };
+}
+
+function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, 'off'>,
+  main: () => Body, pane: BoxRect, covered: Set<string>): GuidelineAnalysis {
+  const actual = PLATFORM_PROFILES[ctx.platform];
+  const profile = requested === 'auto' ? actual : requested;
+  const { version, 'compact-body-margin': rule } = GUIDELINE_CATALOG;
+  // v1 admits exactly one group (base/main), well below the 20-group view cap.
+  const skip = (skipReason: string, truncated = 0): GuidelineAnalysis => ({
+    version, profile, state: 'skipped', skipReason, items: [],
+    coverage: { eligible: 1, evaluated: 0, skipped: 1, truncated },
+  });
+  if (actual !== profile) return skip('profile-mismatch');
+  if (profile !== rule.profile) return skip('no-applicable-rules');
+  if (ctx.unit !== rule.unit) return skip('unit-mismatch');
+  if (ctx.viewport.width >= rule.widthMaxExclusive) return skip('non-compact-width');
+  if (ctx.overlay) return skip('non-base-layer');
+  const gap = evidenceGap(ctx);
+  if (gap) return skip(gap, gap === 'candidates-truncated' ? 1 : 0);
+  const body = main();
+  if ('skipReason' in body) return skip(body.skipReason);
+  const direction = ctx.options.direction ?? ctx.pageMeta?.direction ?? (body.atoms[0].isRtl ? 'rtl' : 'ltr');
+  if (!ctx.options.direction && !ctx.pageMeta?.direction && body.atoms.some(a => !!a.isRtl !== (direction === 'rtl'))) {
+    return skip('conflicting-directions');
+  }
+  const measured = measureBodyMargins(body.rect, pane, direction);
+  if (Math.min(measured.start, measured.end) < 0) return skip('content-overflow');
+  if (body.atoms.every(a => covered.has(a.id))) return skip('project-spec');
+  const atomIds = body.atoms.map(a => a.id);
+  const ids = new Set(atomIds);
+  if (ctx.findings.some(f => f.rule === 'viewport-edge-flush' && ids.has(f.subject.id))) return skip('viewport-edge-flush');
+  const items: GuidelineItem[] = [];
+  if (Math.min(measured.start, measured.end) < rule.referenceValue) {
+    const { platform, profile, widthMaxExclusive, message, exceptions, ...metadata } = rule;
+    items.push({ ...metadata, scope: 'main', direction, measured, atomIds,
+      message: message[ctx.lang], exceptions: exceptions[ctx.lang] });
+  }
+  return { version, profile, state: 'measured', items, coverage: { eligible: 1, evaluated: 1, skipped: 0, truncated: 0 } };
+}
+
+export function analyzeLayoutStandards(ctx: Context): Results {
+  const { guidelines, layoutSpec, direction } = ctx.options;
+  if (guidelines !== undefined) validateGuidelineProfile(guidelines);
+  validateDirection(direction, 'direction');
+  validateDirection(ctx.pageMeta?.direction, 'pageMeta.direction');
+  const viewport = makeBoxRect(0, 0, ctx.viewport.width, ctx.viewport.height);
+  const pane = ctx.options.contentPane ?? ctx.pageMeta?.contentPane ?? viewport;
+  if (pane !== viewport) {
+    validateBoxRect('contentPane', pane);
+    if (pane.width <= 0 || pane.height <= 0) throw new RangeError('contentPane must have positive dimensions');
+  }
+  let inferred: Body | undefined;
+  const main = () => inferred ??= inferMain(ctx, pane);
+  const covered = new Set<string>();
+  const spec = layoutSpec === undefined ? {} : evaluateSpec(ctx, layoutSpec, main, viewport, pane, covered);
+  if (!guidelines || guidelines === 'off') return spec;
+  return { ...spec, guidelines: evaluateGuidelines(ctx, guidelines, main, pane, covered) };
+}

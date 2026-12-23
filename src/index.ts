@@ -2,6 +2,8 @@
 // Core Platform-Agnostic Engines (zero DOM / browser / mobile SDK dependencies)
 // ---------------------------------------------------------------------------
 export * from './core/types.js';
+export { GUIDELINE_CATALOG, GUIDELINE_PROFILES } from './core/guideline-catalog.js';
+export { measureBodyMargins, validateGuidelineProfile, validateLayoutSpec } from './core/guidelines.js';
 export {
   FINDING_RULES,
   RULE_CATALOG,

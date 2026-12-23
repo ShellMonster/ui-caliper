@@ -1,3 +1,5 @@
+import { GUIDELINE_PROFILES } from '../core/guideline-catalog.js';
+import { validateGuidelineProfile, validateLayoutSpec } from '../core/guidelines.js';
 import type { Readable, Writable } from 'node:stream';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -173,6 +175,45 @@ function withInvalidParams<T>(parse: () => T): T {
   }
 }
 
+const nonNegative = { type: 'number', minimum: 0 };
+const standardProperties = {
+  guidelines: { type: 'string', enum: GUIDELINE_PROFILES, description: 'Optional platform references (off by default). Never scored.' },
+  layoutSpec: {
+    type: 'object', additionalProperties: false, required: ['version', 'rules'],
+    properties: {
+      version: { const: 1 },
+      rules: {
+        type: 'array', maxItems: 256, items: {
+          type: 'object', additionalProperties: false,
+          required: ['id', 'platform', 'scope', 'reference', 'pageMargin'],
+          properties: {
+            id: { type: 'string', minLength: 1 },
+            platform: { enum: ['web', 'android', 'ios', 'macos'] },
+            scope: { oneOf: [
+              { type: 'string', description: 'main or exact testId, regionId or selector' },
+              ...['testId', 'regionId', 'selector'].map(key => ({
+                type: 'object', additionalProperties: false, required: [key], properties: { [key]: { type: 'string' } },
+              })),
+            ] },
+            reference: { enum: ['viewport', 'contentPane', 'safeContentPane'] },
+            direction: { enum: ['ltr', 'rtl'] },
+            excludeRoles: { type: 'array', maxItems: 64, items: { type: 'string' } },
+            width: { type: 'object', additionalProperties: false, properties: { min: nonNegative, maxExclusive: nonNegative } },
+            pageMargin: {
+              type: 'object', additionalProperties: false, required: ['unit'],
+              description: 'Specify exact or one or more min/max bounds, in platform units.',
+              properties: {
+                unit: { enum: ['px', 'dp', 'pt'] }, exact: nonNegative, tolerance: nonNegative,
+                startMin: nonNegative, startMax: nonNegative, endMin: nonNegative, endMax: nonNegative,
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
 const paginationProperties = {
   maxFindings: { type: 'integer', minimum: 1, maximum: 10000,
     description: 'Maximum findings across views. Set outDir to retain the full report.' },
@@ -189,6 +230,7 @@ const MCP_TOOLS = [
       type: 'object',
       properties: {
         ...paginationProperties,
+        ...standardProperties,
         readySelector: { type: 'string', description: 'Wait for this visible selector instead of network idle.' },
         waitForFonts: { type: 'boolean', description: 'Wait up to 1500ms for document fonts.' },
         allowHttpErrorStatus: { type: 'boolean', description: 'Measure HTTP error pages intentionally.' },
@@ -257,6 +299,7 @@ const MCP_TOOLS = [
       type: 'object',
       properties: {
         ...paginationProperties,
+        ...standardProperties,
         platform: {
           type: 'string',
           enum: ['ios', 'android'],
@@ -341,6 +384,7 @@ const MCP_TOOLS = [
       type: 'object',
       properties: {
         ...paginationProperties,
+        ...standardProperties,
         captureJsonPath: {
           type: 'string',
           description:
@@ -515,6 +559,12 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
         };
       }
 
+      const standards = withInvalidParams(() => {
+        const { guidelines, layoutSpec } = args;
+        if (guidelines !== undefined) validateGuidelineProfile(guidelines);
+        if (layoutSpec !== undefined) validateLayoutSpec(layoutSpec);
+        return { guidelines, layoutSpec };
+      });
       const pagination = withInvalidParams(() => ({
         maxFindings: parseBoundedNumber(args.maxFindings, 'maxFindings', 1, 10000, true),
         findingOffset: parseBoundedNumber(args.findingOffset, 'findingOffset', 0, Number.MAX_SAFE_INTEGER, true),
@@ -561,7 +611,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
             },
           ),
         );
-        const analyzerOptions = buildAnalyzerOptionsFromInput(common, { includeMobile: false });
+        const analyzerOptions = { ...buildAnalyzerOptionsFromInput(common, { includeMobile: false }), ...standards };
 
         const { results, reportJsonPath, reportHtmlPath, reportWriteErrors } = await scanUrls({
           urls,
@@ -651,9 +701,9 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
         const density = withInvalidParams(() =>
           parseMobileDensity(args.density, platform, 'density'),
         );
-        const mobileAnalyzerOptions = buildAnalyzerOptionsFromInput(common, {
+        const mobileAnalyzerOptions = { ...buildAnalyzerOptionsFromInput(common, {
           includeMobile: true,
-        });
+        }), ...standards };
 
         const { results, reportJsonPath, reportHtmlPath, reportWriteErrors } =
           await scanMobileTarget({
@@ -786,9 +836,9 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           };
         });
 
-        const macosAnalyzerOptions = buildAnalyzerOptionsFromInput(parsed.common, {
+        const macosAnalyzerOptions = { ...buildAnalyzerOptionsFromInput(parsed.common, {
           includeMobile: false,
-        });
+        }), ...standards };
 
         try {
           const outcome = await scanMacOSWindow({
