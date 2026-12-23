@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { decodePng, framePixels } from '../../core/png-codec.js';
-import type { CaptureSnapshot } from '../../core/types/observation.js';
+import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import { computeSharedFrameOpticalOcclusions } from '../native-layer-occlusions.js';
 import { parseAndroidUiAutomatorXml } from './extract.js';
 import { parseAndroidLayersWithRelations } from './layers.js';

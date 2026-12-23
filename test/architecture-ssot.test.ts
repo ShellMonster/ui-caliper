@@ -470,6 +470,30 @@ describe('Architecture & SSOT Permanent Guards', () => {
     }
   });
 
+  it('rejects nested stray coverage directories like dist/report/coverage/coverage/stray.js in scripts/check-product.mjs', () => {
+    const distDir = join(REPO_ROOT, 'dist');
+    if (!existsSync(distDir)) return;
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'caliper-stray-cov-'));
+    try {
+      for (const entry of ['src', 'scripts', 'node_modules', 'package.json', 'LICENSE', 'README.md', 'README.zh-CN.md']) {
+        const srcEntry = join(REPO_ROOT, entry);
+        if (existsSync(srcEntry)) symlinkSync(srcEntry, join(tmpRoot, entry));
+      }
+      cpSync(distDir, join(tmpRoot, 'dist'), { recursive: true });
+      const stray = join(tmpRoot, 'dist/report/coverage/coverage/stray.js');
+      mkdirSync(dirname(stray), { recursive: true });
+      writeFileSync(stray, 'export const stray = 1;\n');
+      expect(() =>
+        execFileSync(process.execPath, ['scripts/check-product.mjs'], {
+          cwd: tmpRoot,
+          stdio: 'pipe',
+        }),
+      ).toThrow(/dist\/report\/coverage\/coverage\/stray\.js/);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('configures Vitest watch invalidation and forceRerunTriggers for browser page leaf files', async () => {
     const cfgMod = await import('../vitest.config.js');
     const cfg = cfgMod.default as {
@@ -560,7 +584,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
       writeFileSync(
         join(tmpDir, 'consumer.ts'),
         [
-          `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, type LayoutFinding } from ${JSON.stringify(entrySpec)};`,
+          `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, type CaptureSnapshot, type CoreAtomAnalysisInput, type FindingRule, type LayoutFinding } from ${JSON.stringify(entrySpec)};`,
           'const g = analyzeRailGrid([], { width: 1024, height: 768 });',
           'const { guidelines, specViolations, specSkips } = g;',
           'void guidelines; void specViolations; void specSkips;',
@@ -575,6 +599,22 @@ describe('Architecture & SSOT Permanent Guards', () => {
           '// @ts-expect-error findings.length must be widened number, not literal 0',
           'const literalZero: 0 = merged.findings.length;',
           'void literalZero;',
+          'type SnapDropped = NonNullable<NonNullable<NonNullable<CaptureSnapshot["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
+          'type InputDropped = NonNullable<NonNullable<NonNullable<CoreAtomAnalysisInput["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
+          'const snapRuleKey: FindingRule = "" as keyof NonNullable<SnapDropped>;',
+          'const inputRuleKey: FindingRule = "" as keyof NonNullable<InputDropped>;',
+          'void snapRuleKey; void inputRuleKey;',
+          'const badSnapStats: CaptureSnapshot["stats"] = {',
+          '  truncation: { findings: { limit: 80, attempted: 81, retained: 80,',
+          '    // @ts-expect-error invalid FindingRule key must fail',
+          '    droppedByRule: { "invalid-rule-id": 1 } } },',
+          '};',
+          'const badInputStats: CoreAtomAnalysisInput["stats"] = {',
+          '  truncation: { findings: { limit: 80, attempted: 81, retained: 80,',
+          '    // @ts-expect-error invalid FindingRule key must fail',
+          '    droppedByRule: { "invalid-rule-id": 1 } } },',
+          '};',
+          'void badSnapStats; void badInputStats;',
           '',
         ].join('\n'),
       );

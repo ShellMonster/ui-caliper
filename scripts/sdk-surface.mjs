@@ -47,7 +47,7 @@ else {
     writeFileSync(join(tmp,'package.json'),'{"type":"module"}')
     const distSpec=join(base,'dist/index.js').replace(/\\/g,'/')
     writeFileSync(join(tmp,'consumer.ts'),[
-      `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, type LayoutFinding } from ${JSON.stringify(distSpec)};`,
+      `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, type CaptureSnapshot, type CoreAtomAnalysisInput, type FindingRule, type LayoutFinding } from ${JSON.stringify(distSpec)};`,
       'const g = analyzeRailGrid([], { width: 1024, height: 768 });',
       'const { guidelines, specViolations, specSkips } = g;',
       'void guidelines; void specViolations; void specSkips;',
@@ -62,6 +62,22 @@ else {
       '// @ts-expect-error findings.length must be widened number, not literal 0',
       'const literalZero: 0 = merged.findings.length;',
       'void literalZero;',
+      'type SnapDropped = NonNullable<NonNullable<NonNullable<CaptureSnapshot["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
+      'type InputDropped = NonNullable<NonNullable<NonNullable<CoreAtomAnalysisInput["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
+      'const snapRuleKey: FindingRule = "" as keyof NonNullable<SnapDropped>;',
+      'const inputRuleKey: FindingRule = "" as keyof NonNullable<InputDropped>;',
+      'void snapRuleKey; void inputRuleKey;',
+      'const badSnapStats: CaptureSnapshot["stats"] = {',
+      '  truncation: { findings: { limit: 80, attempted: 81, retained: 80,',
+      '    // @ts-expect-error invalid FindingRule key must fail',
+      '    droppedByRule: { "invalid-rule-id": 1 } } },',
+      '};',
+      'const badInputStats: CoreAtomAnalysisInput["stats"] = {',
+      '  truncation: { findings: { limit: 80, attempted: 81, retained: 80,',
+      '    // @ts-expect-error invalid FindingRule key must fail',
+      '    droppedByRule: { "invalid-rule-id": 1 } } },',
+      '};',
+      'void badSnapStats; void badInputStats;',
       '',
     ].join('\n'))
     writeFileSync(join(tmp,'tsconfig.json'),JSON.stringify({

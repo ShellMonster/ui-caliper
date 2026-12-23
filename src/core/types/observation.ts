@@ -1,5 +1,5 @@
 import type { VisualAtom } from './atom.js';
-import type { CoordUnit, DeviceInfo, PlatformKind, ViewportPreset } from './base.js';
+import type { CoordUnit, PlatformKind } from './base.js';
 import type { BoxRect, LayoutMargins, SnapshotSafeArea } from './bounds.js';
 import type { Witness } from './paint.js';
 import type { LayerMeta, ObservationScope } from './scope.js';
@@ -69,35 +69,6 @@ export interface ObservationStats extends ExtractionBudget {
   readonly truncation?: ObservationTruncationDiagnostics;
   readonly gridCandidates?: number;
   readonly gridItemsChecked?: number;
-}
-
-/**
- * Platform-agnostic raw snapshot produced by any Web / iOS / Android / macOS capture adapter.
- */
-export interface CaptureSnapshot {
-  readonly layoutMargins?: LayoutMargins;
-  readonly platform: PlatformKind;
-  readonly unit: CoordUnit;
-  readonly scaleFactor: number;
-  /** Physical display bounds before rounding the logical viewport for reporting. */
-  readonly screenSizePx?: { readonly width: number; readonly height: number };
-  readonly target: string;
-  readonly title: string;
-  readonly viewport: ViewportPreset;
-  readonly atoms: readonly VisualAtom[];
-  readonly layer?: LayerMeta;
-  readonly pageMeta?: PageDomMeta;
-  /** Measured or adapter-supplied safe-area insets in logical units with explicit provenance. */
-  readonly safeArea?: SnapshotSafeArea;
-  /**
-   * Same-layer viewport logical rectangles of foreground overlays/sheets/popovers that occlude
-   * this layer's screenshot pixels. Controls intersecting these rectangles skip untrustworthy
-   * optical judgments while preserving geometry and collision checks.
-   */
-  readonly opticalOcclusions?: readonly BoxRect[];
-  readonly rawScreenshotPng?: Buffer;
-  readonly stats?: Partial<ObservationStats>;
-  readonly deviceInfo?: DeviceInfo;
 }
 
 /** Private Step B tri-state observation wrapper (not re-exported from root SDK until Step C). */

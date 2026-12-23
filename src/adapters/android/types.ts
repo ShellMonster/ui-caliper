@@ -1,7 +1,7 @@
 import type { ReportLang } from '../../core/types/base.js';
 import type { SnapshotSafeArea } from '../../core/types/bounds.js';
 import type { VisualAtom } from '../../core/types/atom.js';
-import type { CaptureSnapshot } from '../../core/types/observation.js';
+import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import type { LayerMeta } from '../../core/types/scope.js';
 import type { NativeCaptureMeasurements } from '../native-bounds-evidence.js';
 import {

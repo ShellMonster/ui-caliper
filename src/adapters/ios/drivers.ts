@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { decodePng, framePixels, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
-import type { CaptureSnapshot } from '../../core/types/observation.js';
+import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import {
   applyNativeElementBoundsAcrossLayers,
   normalizeNativeCaptureMeasurements,

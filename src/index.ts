@@ -28,7 +28,6 @@ export type {
 export type { LayerAnchorMeta, LayerMeta } from './core/types/scope.js';
 export * from './core/types/atom.js';
 export * from './core/types/signals.js';
-export type { CaptureSnapshot } from './core/types/observation.js';
 export type {
   OpticalDisabledReason,
   OpticalOcclusionOverflow,

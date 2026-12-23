@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -19,6 +20,7 @@ assert(
   typeof expectedVersion === 'string' && expectedVersion.length > 0,
   'invalid package.json version',
 );
+assert.deepEqual(Object.keys(pkg.dependencies ?? {}), ['playwright']);
 
 const tmp = mkdtempSync(join(tmpdir(), 'caliper-smoke-pack-'));
 const cleanEnv = { ...process.env };
@@ -33,7 +35,45 @@ const run = (cmd, args, cwd, input) =>
     maxBuffer: 16 * 1024 * 1024,
   });
 
+function collectProdDepDirs(rootPkgDir) {
+  const visited = new Map();
+  const walk = (pkgDir, isRoot) => {
+    const pkgJsonPath = join(pkgDir, 'package.json');
+    const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+    if (!isRoot) {
+      if (visited.has(meta.name)) return;
+      visited.set(meta.name, pkgDir);
+    }
+    const req = createRequire(pkgJsonPath);
+    for (const depName of Object.keys(meta.dependencies ?? {})) {
+      const depPkgJson = req.resolve(`${depName}/package.json`);
+      walk(dirname(depPkgJson), false);
+    }
+  };
+  walk(rootPkgDir, true);
+  return visited;
+}
+
 try {
+  const depsDir = join(tmp, 'deps');
+  mkdirSync(depsDir, { recursive: true });
+
+  // Pack installed production dependencies locally so consumer install is 100% offline.
+  const prodDepDirs = collectProdDepDirs(repoRoot);
+  const overrides = {};
+  for (const [depName, depDir] of prodDepDirs) {
+    const depPackRaw = run(
+      'npm',
+      ['pack', '--ignore-scripts', '--pack-destination', depsDir, '--json'],
+      depDir,
+    );
+    const [depPack] = JSON.parse(depPackRaw);
+    assert(depPack?.filename, `npm pack failed for production dependency ${depName}`);
+    const depTgz = join(depsDir, depPack.filename);
+    assert(existsSync(depTgz), `missing packed dependency tarball: ${depTgz}`);
+    overrides[depName] = `file:${depTgz}`;
+  }
+
   const manifestRaw = run(
     'npm',
     ['pack', '--ignore-scripts', '--pack-destination', tmp, '--json'],
@@ -48,14 +88,29 @@ try {
   mkdirSync(consumerDir, { recursive: true });
   writeFileSync(
     join(consumerDir, 'package.json'),
-    `${JSON.stringify({ name: 'caliper-test-consumer', private: true, type: 'module' })}\n`,
+    `${JSON.stringify(
+      {
+        name: 'caliper-test-consumer',
+        private: true,
+        type: 'module',
+        overrides,
+      },
+      null,
+      2,
+    )}\n`,
   );
 
   run(
     'npm',
-    ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', tgzPath],
+    ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--omit=dev', tgzPath],
     consumerDir,
   );
+
+  // Verify only production dependencies were installed (zero devDependencies leaked).
+  assert(existsSync(join(consumerDir, 'node_modules/playwright')), 'playwright missing in consumer');
+  assert(!existsSync(join(consumerDir, 'node_modules/esbuild')), 'esbuild leaked into prod install');
+  assert(!existsSync(join(consumerDir, 'node_modules/typescript')), 'typescript leaked into prod install');
+  assert(!existsSync(join(consumerDir, 'node_modules/vitest')), 'vitest leaked into prod install');
 
   const caliperBin = join(consumerDir, 'node_modules/.bin/caliper');
   const helpOut = run(caliperBin, ['--help'], consumerDir);
@@ -118,6 +173,8 @@ try {
       "  extractVisualAtomsInBrowser,",
       "  mergeAdditionalFindings,",
       "  validateLayoutSpec,",
+      "  type CaptureSnapshot,",
+      "  type CoreAtomAnalysisInput,",
       "  type FindingRule,",
       "  type LayoutFinding,",
       "  type LayoutSpec,",
@@ -144,6 +201,30 @@ try {
       "declare const v: SpecViolation;",
       "const s: number | undefined = v.measured.start;",
       "void s;",
+      "type SnapDropped = NonNullable<NonNullable<NonNullable<CaptureSnapshot['stats']>['truncation']>['findings']>['droppedByRule'];",
+      "type InputDropped = NonNullable<NonNullable<NonNullable<CoreAtomAnalysisInput['stats']>['truncation']>['findings']>['droppedByRule'];",
+      "const snapRuleKey: FindingRule = '' as keyof NonNullable<SnapDropped>;",
+      "const inputRuleKey: FindingRule = '' as keyof NonNullable<InputDropped>;",
+      "void snapRuleKey; void inputRuleKey;",
+      "const badSnapStats: CaptureSnapshot['stats'] = {",
+      "  truncation: {",
+      "    findings: {",
+      "      limit: 80, attempted: 81, retained: 80,",
+      "      // @ts-expect-error invalid FindingRule key must fail",
+      "      droppedByRule: { 'invalid-rule-id': 1 },",
+      "    },",
+      "  },",
+      "};",
+      "const badInputStats: CoreAtomAnalysisInput['stats'] = {",
+      "  truncation: {",
+      "    findings: {",
+      "      limit: 80, attempted: 81, retained: 80,",
+      "      // @ts-expect-error invalid FindingRule key must fail",
+      "      droppedByRule: { 'invalid-rule-id': 1 },",
+      "    },",
+      "  },",
+      "};",
+      "void badSnapStats; void badInputStats;",
       "const evalFn = extractVisualAtomsInBrowser;",
       "void evalFn;",
       "",
@@ -169,7 +250,7 @@ try {
     consumerDir,
   );
 
-  console.log(`smoke-pack OK: ${packInfo.filename} (version ${expectedVersion})`);
+  console.log(`smoke-pack OK (offline): ${packInfo.filename} (version ${expectedVersion})`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

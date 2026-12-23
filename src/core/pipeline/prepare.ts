@@ -17,7 +17,7 @@ import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit, PlatformKind, ReportLang } from '../types/base.js';
 import type { BoxRect, LayoutMargins, SafeAreaInsets, SnapshotSafeArea } from '../types/bounds.js';
 import type { AnalyzerOptions } from '../types/config.js';
-import type { ObservationStats } from '../types/observation.js';
+import type { PerfStats } from '../types/l0/metrics.js';
 import type { OpticalOcclusionOverflow } from '../types/paint.js';
 import type { LayerMeta } from '../types/scope.js';
 import type { PageDomMeta } from '../types/signals.js';
@@ -45,7 +45,7 @@ export interface CoreAtomAnalysisInput {
    */
   readonly opticalOcclusionOverflow?: OpticalOcclusionOverflow;
   readonly lang?: ReportLang;
-  readonly stats?: Partial<ObservationStats>;
+  readonly stats?: Partial<PerfStats>;
   readonly decodedScreenshot?: PixelImage;
   readonly analyzerOptions?: AnalyzerOptions;
   readonly spacingOptions?: SpacingRuleOptions;
@@ -80,7 +80,7 @@ export interface PreparedPipelineContext {
   readonly opticalOcclusionOverflow?: OpticalOcclusionOverflow;
   readonly hasLayoutHints: boolean;
   readonly samplingTruncated?: boolean;
-  readonly stats: Omit<Partial<ObservationStats>, 'samplingTruncated'>;
+  readonly stats: Omit<Partial<PerfStats>, 'samplingTruncated'>;
   readonly preRetainedAtoms?: readonly VisualAtom[];
 }
 

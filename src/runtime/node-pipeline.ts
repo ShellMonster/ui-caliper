@@ -9,7 +9,7 @@ import type { RailGridAnalysis } from '../core/types/analysis.js';
 import type { ReportLang } from '../core/types/base.js';
 import type { AnalyzerOptions } from '../core/types/config.js';
 import type { FindingCropArtifact, LayoutFinding } from '../core/types/l0/finding.js';
-import type { CaptureSnapshot } from '../core/types/observation.js';
+import type { CaptureSnapshot } from '../core/types/analysis.js';
 import type { OpticalOcclusionOverflow } from '../core/types/paint.js';
 import type { PageScanResult } from '../core/types/scan.js';
 import type { PillOpticalOptions } from '../core/optical/primitives.js';

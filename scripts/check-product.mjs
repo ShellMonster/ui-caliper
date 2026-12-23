@@ -73,7 +73,7 @@ for (const [file,body] of programs) {
 const [pack]=JSON.parse(read('npm',['pack','--dry-run','--ignore-scripts','--json']))
 const paths=new Set(pack.files.map(f=>f.path))
 const top=['LICENSE','README.md','README.zh-CN.md','package.json']
-const allowedDistCoverage = /^dist\/(?:report|core|core\/rules|adapters\/web|adapters\/web\/extractor\/wire|interfaces\/requests)\/coverage\//
+const allowedDistCoverage = /^dist\/(?:report|core|core\/rules|adapters\/web|adapters\/web\/extractor\/wire|interfaces\/requests)\/coverage\/[^/]+\.(?:js|js\.map|d\.ts)$/
 for (const file of paths) {
   assert(top.includes(file)||/^dist\/(?:[\w-]+\/)*[\w-]+\.(?:js|js\.map|d\.ts)$/.test(file),file)
   assert(!/(^|\/)(test|tests|fixtures|node_modules|scripts|page|page-shared|\.\.)\//.test(file),file)

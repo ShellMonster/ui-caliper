@@ -1,6 +1,6 @@
 import { decodePng, framePixels, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
 import type { LayoutMargins } from '../../core/types/bounds.js';
-import type { CaptureSnapshot } from '../../core/types/observation.js';
+import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import {
   applyNativeElementBoundsAcrossLayers,
   normalizeNativeCaptureMeasurements,

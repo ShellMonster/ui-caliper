@@ -2,7 +2,7 @@ import type { VisualAtom } from '../../core/types/atom.js';
 import type { DeviceInfo, ViewportPreset } from '../../core/types/base.js';
 import type { BoxRect } from '../../core/types/bounds.js';
 import type { PerfStats } from '../../core/types/l0/metrics.js';
-import type { CaptureSnapshot } from '../../core/types/observation.js';
+import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import type { LayerMeta } from '../../core/types/scope.js';
 import type { PageDomMeta } from '../../core/types/signals.js';
 

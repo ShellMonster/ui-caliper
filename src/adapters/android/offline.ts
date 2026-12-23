@@ -1,5 +1,5 @@
 import { decodePng, framePixels, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
-import type { CaptureSnapshot } from '../../core/types/observation.js';
+import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import type { NativeCaptureMeasurements } from '../native-bounds-evidence.js';
 import { computeSharedFrameOpticalOcclusions } from '../native-layer-occlusions.js';
 import { readBoundedFileBuffer } from '../native-xml-scanner.js';
