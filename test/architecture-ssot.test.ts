@@ -1,6 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -26,10 +37,10 @@ const TRANSITIONAL_ARCHITECTURE_VIOLATIONS: readonly string[] = [
   'adapters/ios/index.ts lines 1619',
   'adapters/macos/mapper.ts lines 987',
   'adapters/macos/protocol.ts lines 1178',
-  'adapters/web/browser.ts lines 1451',
+  'adapters/web/browser.ts lines 1434',
   'core/capture-evidence.ts lines 803',
   'core/pill-optical.ts lines 2925',
-  'core/rails.ts lines 1915',
+  'core/rails.ts lines 1900',
   'core/spacing-rules.ts lines 3330',
   'interfaces/mcp.ts lines 1050',
 ];
@@ -356,5 +367,148 @@ describe('Architecture & SSOT Permanent Guards', () => {
     const currentMd = readFileSync(mdPath, 'utf8');
     const expectedMd = generateMarkdown(data);
     expect(currentMd).toBe(expectedMd);
+  });
+
+  it('rejects report node:* builtins (except node:path), non-web playwright, tier re-exports, and unauthorized createRequire', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'caliper-arch-guard-'));
+    try {
+      const write = (relPath: string, content: string) => {
+        const full = join(tmpRoot, relPath);
+        mkdirSync(dirname(full), { recursive: true });
+        writeFileSync(full, content);
+      };
+      write('AGENTS.md', '# tiny\n');
+      write('tsconfig.json', JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          strict: true,
+        },
+      }));
+      write('scripts/link-browser.cjs', "module.exports = { names: ['extractVisualAtomsInBrowser'] };\n");
+      write('src/index.ts', 'export const ok = 1;\n');
+      write('src/core/types/l1/guideline.ts', 'export type GuidelineProfile = "off";\n');
+      write('src/core/dom-rules.ts', "export * from './types/l1/guideline.js';\n");
+      write('src/core/spacing-rules.ts', "export { type GuidelineProfile } from './types/l1/guideline.js';\n");
+      write('src/report/ok.ts', "import { basename } from 'node:path';\nexport const b = basename('a/b');\n");
+      write('src/report/bad-fs.ts', "import { readFileSync } from 'node:fs';\nexport const r = readFileSync;\n");
+      write('src/report/bad-reexport.ts', "export { readFileSync } from 'node:fs';\n");
+      write('src/report/bad-os.ts', "import { tmpdir } from 'node:os';\nexport const t = tmpdir;\n");
+      write('src/interfaces/requests/bad.ts', "import { readFileSync } from 'node:fs';\nexport const r = readFileSync;\n");
+      write('src/adapters/android/bad.ts', "import { chromium } from 'playwright';\nexport const c = chromium;\n");
+      write('src/adapters/ios/bad.ts', "import { chromium } from 'playwright';\nexport const c = chromium;\n");
+      write('src/adapters/macos/bad.ts', "import { chromium } from 'playwright';\nexport const c = chromium;\n");
+      write('src/adapters/web/ok-pw.ts', "import type { Page } from 'playwright';\nexport type P = Page;\n");
+      write(
+        'src/adapters/web/programs/extractVisualAtomsInBrowser.ts',
+        "import { createRequire } from 'node:module';\nconst { load } = createRequire(import.meta.url)('../../../../scripts/link-browser.cjs');\nexport const extractVisualAtomsInBrowser = load('extractVisualAtomsInBrowser');\n",
+      );
+      write(
+        'src/adapters/web/programs/rogue.ts',
+        "import { createRequire } from 'node:module';\nexport const x = createRequire(import.meta.url)('../../../../scripts/link-browser.cjs');\n",
+      );
+      write(
+        'src/runtime/aliased-require.ts',
+        "import { createRequire as cr } from 'node:module';\nexport const x = cr(import.meta.url);\n",
+      );
+      write(
+        'src/runtime/bracket-require.ts',
+        "import * as mod from 'node:module';\nexport const x = mod['createRequire'];\n",
+      );
+
+      const found = violations(tmpRoot);
+      expect(found).toContain('core/dom-rules.ts tier -> core/types/l1/guideline.ts');
+      expect(found).toContain('core/spacing-rules.ts tier -> core/types/l1/guideline.ts');
+      expect(found).toContain('report/bad-fs.ts report external node:fs');
+      expect(found).toContain('report/bad-reexport.ts report external node:fs');
+      expect(found).toContain('report/bad-os.ts report external node:os');
+      expect(found).toContain('interfaces/requests/bad.ts request external node:fs');
+      expect(found).toContain('adapters/android/bad.ts external playwright');
+      expect(found).toContain('adapters/ios/bad.ts external playwright');
+      expect(found).toContain('adapters/macos/bad.ts external playwright');
+      expect(found).toContain('adapters/web/programs/rogue.ts dynamic loader createRequire');
+      expect(found).toContain('runtime/aliased-require.ts dynamic loader createRequire');
+      expect(found).toContain('runtime/bracket-require.ts dynamic loader createRequire');
+      expect(found.some((v) => v.startsWith('report/ok.ts'))).toBe(false);
+      expect(found.some((v) => v.startsWith('adapters/web/ok-pw.ts'))).toBe(false);
+      expect(found.some((v) => v.startsWith('adapters/web/programs/extractVisualAtomsInBrowser.ts'))).toBe(false);
+
+      // Even a registered program file cannot use createRequire for anything other than scripts/link-browser.cjs
+      write(
+        'src/adapters/web/programs/extractVisualAtomsInBrowser.ts',
+        "import { createRequire } from 'node:module';\nexport const bad = createRequire(import.meta.url)('node:fs');\n",
+      );
+      expect(violations(tmpRoot)).toContain(
+        'adapters/web/programs/extractVisualAtomsInBrowser.ts dynamic loader createRequire',
+      );
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a stale linked program source map in scripts/check-product.mjs', () => {
+    const distDir = join(REPO_ROOT, 'dist');
+    if (!existsSync(distDir)) return;
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'caliper-stale-map-'));
+    try {
+      for (const entry of ['src', 'scripts', 'node_modules', 'package.json', 'LICENSE', 'README.md', 'README.zh-CN.md']) {
+        const srcEntry = join(REPO_ROOT, entry);
+        if (existsSync(srcEntry)) symlinkSync(srcEntry, join(tmpRoot, entry));
+      }
+      cpSync(distDir, join(tmpRoot, 'dist'), { recursive: true });
+      writeFileSync(
+        join(tmpRoot, 'dist/adapters/web/programs/extractVisualAtomsInBrowser.js.map'),
+        '{"version":3,"sources":["stale.ts"],"names":[],"mappings":""}',
+      );
+      expect(() =>
+        execFileSync(process.execPath, ['scripts/check-product.mjs'], {
+          cwd: tmpRoot,
+          stdio: 'pipe',
+        }),
+      ).toThrow(/stale map/);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('configures Vitest watch invalidation and forceRerunTriggers for browser page leaf files', async () => {
+    const cfgMod = await import('../vitest.config.js');
+    const cfg = cfgMod.default as {
+      plugins?: Array<{ name?: string; configureServer?: (server: unknown) => void }>;
+      test?: { forceRerunTriggers?: string[] };
+    };
+    expect(cfg.test?.forceRerunTriggers).toEqual(
+      expect.arrayContaining([
+        'src/adapters/web/**/page/**/*.ts',
+        'src/adapters/web/page-shared/**/*.ts',
+        'src/adapters/web/extractor/wire/limits.ts',
+        'scripts/link-browser.cjs',
+      ]),
+    );
+    const plugin = cfg.plugins?.find((p) => p?.name === 'caliper-browser-program-watch-invalidation');
+    expect(plugin?.configureServer).toBeTypeOf('function');
+
+    const listeners: Array<(file: string) => void> = [];
+    const invalidated: string[] = [];
+    const programId = join(REPO_ROOT, 'src/adapters/web/programs/extractVisualAtomsInBrowser.ts');
+    const otherId = join(REPO_ROOT, 'src/core/rails.ts');
+    const mockModProgram = { id: programId };
+    const mockModOther = { id: otherId };
+    plugin!.configureServer!({
+      watcher: { on: (_event: string, fn: (file: string) => void) => listeners.push(fn) },
+      moduleGraph: {
+        idToModuleMap: new Map([
+          [programId, mockModProgram],
+          [otherId, mockModOther],
+        ]),
+        invalidateModule: (mod: { id: string }) => invalidated.push(mod.id),
+      },
+    });
+    expect(listeners).toHaveLength(1);
+    listeners[0](join(REPO_ROOT, 'src/core/rails.ts'));
+    expect(invalidated).toEqual([]);
+    listeners[0](join(REPO_ROOT, 'src/adapters/web/page-shared/trigger-shell.ts'));
+    expect(invalidated).toEqual([programId]);
   });
 });

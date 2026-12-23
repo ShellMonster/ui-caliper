@@ -27,12 +27,12 @@ import {
   validateIconTextHint,
   type PillOpticalOptions,
 } from './pill-optical.js';
+import { retainCanonicalAtoms } from './order.js';
 import { RULE_CATALOG } from './rule-catalog.js';
 import type { PixelImage } from './png-codec.js';
 import {
   analyzeRailGrid,
   mergeAdditionalFindings,
-  retainCanonicalAtoms,
   validateViewportDimensions,
 } from './rails.js';
 import {

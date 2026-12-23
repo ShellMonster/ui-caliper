@@ -1,6 +1,6 @@
 import { isTransparentBg } from './paint.js';
 
-/** Single-source visual trigger shell climber (height <= 72). */
+/** Single-source visual trigger shell climber (aligned with dom-extractor height <= 72). */
 export function resolveVisualTriggerRect(trigEl: HTMLElement, vw = window.innerWidth): DOMRect {
   const r = trigEl.getBoundingClientRect();
   const st = window.getComputedStyle(trigEl);
@@ -12,59 +12,78 @@ export function resolveVisualTriggerRect(trigEl: HTMLElement, vw = window.innerW
   const hasBg = !isTransparentBg(st.backgroundColor);
   const isEmbeddedCompactListboxTrigger =
     trigEl.tagName === 'BUTTON' &&
-    r.width <= 44 &&
-    r.height <= 44 &&
-    (trigEl.getAttribute('aria-haspopup') === 'listbox' ||
-      trigEl.getAttribute('aria-haspopup') === 'dialog' ||
-      trigEl.getAttribute('role') === 'combobox');
-  if ((hasBorder || hasBg) && !isEmbeddedCompactListboxTrigger) return r;
+    r.width <= 32 &&
+    (trigEl.getAttribute('aria-haspopup') ?? '').toLowerCase() === 'listbox';
+  if (
+    hasBorder ||
+    hasBg ||
+    (trigEl.tagName !== 'INPUT' &&
+      trigEl.getAttribute('role') !== 'combobox' &&
+      !isEmbeddedCompactListboxTrigger)
+  ) {
+    return r;
+  }
 
   let anc = trigEl.parentElement;
   let depth = 0;
-  while (anc && anc !== document.body && depth < 3) {
+  while (anc && anc !== document.body && anc !== document.documentElement && depth < 3) {
     depth++;
     const tag = anc.tagName;
     if (
       tag === 'FORM' ||
-      tag === 'TABLE' ||
+      tag === 'SECTION' ||
+      tag === 'MAIN' ||
+      tag === 'ARTICLE' ||
+      tag === 'TD' ||
+      tag === 'TH' ||
       tag === 'NAV' ||
       tag === 'HEADER' ||
-      tag === 'MAIN' ||
-      tag === 'SECTION'
+      tag === 'ASIDE' ||
+      tag === 'FOOTER' ||
+      tag === 'TABLE'
     ) {
       break;
     }
-    const pr = anc.getBoundingClientRect();
     const ps = window.getComputedStyle(anc);
+    const pr = anc.getBoundingClientRect();
     const ancHasBorder =
-      (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 &&
-      (Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 &&
-      ps.borderTopStyle !== 'none' &&
-      ps.borderBottomStyle !== 'none';
+      ((Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 && ps.borderTopStyle !== 'none') ||
+      ((Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 && ps.borderBottomStyle !== 'none');
     const ancHasFourBorders =
-      ancHasBorder &&
+      (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 &&
+      ps.borderTopStyle !== 'none' &&
+      (Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 &&
+      ps.borderBottomStyle !== 'none' &&
       (Number.parseFloat(ps.borderLeftWidth) || 0) >= 0.5 &&
-      (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 &&
       ps.borderLeftStyle !== 'none' &&
+      (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 &&
       ps.borderRightStyle !== 'none';
     const ancHasBg = !isTransparentBg(ps.backgroundColor);
     const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
-    if ((ancHasBorder || ancHasBg || ancHasShadow) && pr.height >= 24 && pr.height <= 72) {
+    if (
+      (ancHasBorder || ancHasBg || ancHasShadow) &&
+      pr.height >= 24 &&
+      pr.height <= 72 &&
+      pr.width >= r.width &&
+      r.left >= pr.left - 2 &&
+      r.right <= pr.right + 2 &&
+      r.top >= pr.top - 2 &&
+      r.bottom <= pr.bottom + 2
+    ) {
       const hasBlockContent = Boolean(
-        anc.querySelector('h1, h2, h3, h4, h5, h6, p, table, nav, form, article, section'),
+        anc.querySelector('table, h1, h2, h3, nav, ul, ol, label, p, fieldset'),
       );
-      const hasWideButton = Array.from(
-        anc.querySelectorAll<HTMLElement>('button, a, [role="button"]'),
-      ).some((b) => {
-        if (b === trigEl || b.contains(trigEl) || trigEl.contains(b)) return false;
+      const nestedActionControls = Array.from(
+        anc.querySelectorAll<HTMLElement>('button, a, [role="button"], [role="tab"]'),
+      );
+      const hasWideButton = nestedActionControls.some((b) => {
+        if (b === trigEl || b.hidden || b.getAttribute('aria-hidden') === 'true') return false;
         const bs = window.getComputedStyle(b);
         if (bs.display === 'none' || bs.visibility === 'hidden') return false;
-        return b.getBoundingClientRect().width >= 56;
+        return b.getBoundingClientRect().width > 32;
       });
       const visibleInputs = Array.from(
-        anc.querySelectorAll<HTMLElement>(
-          'input:not([type="hidden"]), [role="combobox"], [role="textbox"], [role="searchbox"]',
-        ),
+        anc.querySelectorAll<HTMLInputElement>('input:not([type="hidden"])'),
       ).filter((inp) => {
         if (inp.hidden || inp.getAttribute('aria-hidden') === 'true') return false;
         const is = window.getComputedStyle(inp);

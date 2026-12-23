@@ -47,7 +47,7 @@ export function extractVisualAtomsInBrowser(
       prunedSubtrees: sample.stats.prunedSubtrees,
       tableRowsSampled: sample.stats.tableRowsSampled,
       virtualItemsSampled: sample.stats.virtualItemsSampled,
-      ...(sample.stats.samplingTruncated ? { samplingTruncated: true } : {}),
+      samplingTruncated: sample.stats.samplingTruncated,
       stopReason: sample.stats.stopReason,
       budgetReached: sample.stats.budgetReached,
       probedOpticalAtomIds: visibility.probedOpticalAtomIds,

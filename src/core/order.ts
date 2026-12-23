@@ -22,3 +22,18 @@ export function compareVisualAtoms(a: VisualAtom, b: VisualAtom): number {
     compareCanonicalStrings(a.clippedFocusEdge ?? '', b.clippedFocusEdge ?? '')
   );
 }
+
+export function retainCanonicalAtoms(
+  rawAtoms: readonly VisualAtom[],
+  maxAtoms: number,
+): VisualAtom[] {
+  let alreadyCanonical = true;
+  for (let index = 1; index < rawAtoms.length; index++) {
+    if (compareVisualAtoms(rawAtoms[index - 1], rawAtoms[index]) > 0) {
+      alreadyCanonical = false;
+      break;
+    }
+  }
+  if (alreadyCanonical) return rawAtoms.slice(0, maxAtoms);
+  return [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
+}

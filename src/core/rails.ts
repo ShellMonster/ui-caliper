@@ -14,7 +14,7 @@ import {
 } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
 import { finalizeFindings } from './finding-collector.js';
-import { compareCanonicalStrings, compareVisualAtoms } from './order.js';
+import { compareCanonicalStrings, retainCanonicalAtoms } from './order.js';
 import type { RailGridAnalysis } from './types/analysis.js';
 import type { VisualAtom } from './types/atom.js';
 import type { Axis, CoordUnit, EdgeType, ReportLang } from './types/base.js';
@@ -50,21 +50,6 @@ const HARD_MAX_ATOMS = 5000;
 const MAX_ACTIVE_WINDOW_COMPARE = 64;
 const MAX_RAIL_MEMBERS_CHECKED = 48;
 const MAX_FINDINGS = 300;
-
-export function retainCanonicalAtoms(
-  rawAtoms: readonly VisualAtom[],
-  maxAtoms: number,
-): VisualAtom[] {
-  let alreadyCanonical = true;
-  for (let index = 1; index < rawAtoms.length; index++) {
-    if (compareVisualAtoms(rawAtoms[index - 1], rawAtoms[index]) > 0) {
-      alreadyCanonical = false;
-      break;
-    }
-  }
-  if (alreadyCanonical) return rawAtoms.slice(0, maxAtoms);
-  return [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
-}
 
 function validateFiniteRange(
   name: string,

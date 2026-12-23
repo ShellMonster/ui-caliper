@@ -1,4 +1,5 @@
-import { realpathSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, realpathSync, readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve, relative, sep } from 'node:path'
 import ts from 'typescript'
 
@@ -8,6 +9,54 @@ const allowed:Record<string,readonly string[]> = {
   interfaces:['interfaces','adapters','runtime','report','core'],
   'index.ts':['interfaces','adapters','runtime','report','core']
 }
+
+const LINKER_SPEC = '../../../../scripts/link-browser.cjs'
+const FORBIDDEN_LOADERS = new Set(['require', 'createRequire', 'eval'])
+
+function loadRegisteredPrograms(root: string): Set<string> {
+  const linkerPath = join(root, 'scripts', 'link-browser.cjs')
+  if (!existsSync(linkerPath)) return new Set()
+  try {
+    const mod = createRequire(import.meta.url)(linkerPath) as { names?: readonly string[] }
+    return new Set((mod.names ?? []).map((name) => `adapters/web/programs/${name}.ts`))
+  } catch {
+    return new Set()
+  }
+}
+
+function isAllowedProgramCreateRequire(node: ts.Node): boolean {
+  // Allow only `import { createRequire } from 'node:module'`
+  if (ts.isImportSpecifier(node.parent) && node.parent.name === node) {
+    const decl = node.parent.parent?.parent?.parent
+    return (
+      Boolean(decl) &&
+      ts.isImportDeclaration(decl) &&
+      ts.isStringLiteralLike(decl.moduleSpecifier) &&
+      decl.moduleSpecifier.text === 'node:module'
+    )
+  }
+  // Allow only `createRequire(import.meta.url)('../../../../scripts/link-browser.cjs')`
+  const call = node.parent
+  if (
+    !ts.isCallExpression(call) ||
+    call.expression !== node ||
+    call.arguments.length !== 1 ||
+    !ts.isPropertyAccessExpression(call.arguments[0]) ||
+    call.arguments[0].name.text !== 'url' ||
+    !ts.isMetaProperty(call.arguments[0].expression)
+  ) {
+    return false
+  }
+  const outer = call.parent
+  return (
+    ts.isCallExpression(outer) &&
+    outer.expression === call &&
+    outer.arguments.length === 1 &&
+    ts.isStringLiteralLike(outer.arguments[0]) &&
+    outer.arguments[0].text === LINKER_SPEC
+  )
+}
+
 export function violations(root:string) {
   const src=realpathSync(join(root,'src'))
   const fail:string[]=[]
@@ -16,6 +65,7 @@ export function violations(root:string) {
   const config=ts.readConfigFile(join(root,'tsconfig.json'),ts.sys.readFile)
   if (config.error) throw Error('invalid tsconfig')
   const opts=ts.parseJsonConfigFileContent(config.config,ts.sys,root).options
+  const registeredPrograms = loadRegisteredPrograms(root)
   const graph=new Map<string,Set<string>>()
   function scan(dir:string) {
     for (const d of readdirSync(dir,{withFileTypes:true})) {
@@ -40,12 +90,29 @@ export function violations(root:string) {
     const sf=ts.createSourceFile(path,code,ts.ScriptTarget.Latest,true)
     if (sf.referencedFiles.length || sf.typeReferenceDirectives.length || sf.libReferenceDirectives.length)
       report('triple slash reference')
-    const dev=/^adapters\/web\/programs\/\w+\.ts$/.test(id)
+    const isRegisteredProgram = registeredPrograms.has(id)
+    const isRequestModule = /^interfaces\/(requests\/|request-schema\.ts$)/.test(id)
     function edge(spec:string, erased=false) {
       if (!/^\.{1,2}\//.test(spec)) {
         if (browser.test(id)) {report('browser external '+spec);return}
-        if (spec.startsWith('node:') && (layer!=='core' || spec==='node:zlib')) return
-        if (spec==='playwright' && (layer==='adapters'||layer==='interfaces')) return
+        if (spec.startsWith('node:')) {
+          if (layer === 'core') {
+            if (spec === 'node:zlib') return
+            report('external ' + spec); return
+          }
+          if (layer === 'report') {
+            if (spec === 'node:path') return
+            report('report external ' + spec); return
+          }
+          if (isRequestModule && (spec === 'node:fs' || spec.startsWith('node:fs/'))) {
+            report('request external ' + spec); return
+          }
+          return
+        }
+        if (spec==='playwright') {
+          if (/^adapters\/web\//.test(id) || layer==='interfaces') return
+          report('external playwright'); return
+        }
         report('external '+spec);return
       }
       const found=ts.resolveModuleName(spec,path,opts,ts.sys).resolvedModule
@@ -73,8 +140,18 @@ export function violations(root:string) {
         if (!spec||!ts.isStringLiteralLike(spec)||browser.test(id)) report('dynamic import')
         else edge(spec.text)
       }
-      if (ts.isIdentifier(n)&&['require','createRequire','eval'].includes(n.text)&&!dev)
-        report('dynamic loader '+n.text)
+      if (ts.isIdentifier(n) && FORBIDDEN_LOADERS.has(n.text)) {
+        if (!(isRegisteredProgram && n.text === 'createRequire' && isAllowedProgramCreateRequire(n))) {
+          report('dynamic loader ' + n.text)
+        }
+      }
+      if (
+        ts.isElementAccessExpression(n) &&
+        ts.isStringLiteralLike(n.argumentExpression) &&
+        FORBIDDEN_LOADERS.has(n.argumentExpression.text)
+      ) {
+        report('dynamic loader ' + n.argumentExpression.text)
+      }
       if ((ts.isNewExpression(n)||ts.isCallExpression(n)) && ts.isIdentifier(n.expression)&&n.expression.text==='Function')
         report('Function constructor')
       if (ts.isMetaProperty(n)&&browser.test(id)) report('import.meta')
@@ -91,7 +168,7 @@ export function violations(root:string) {
     active.delete(f);done.add(f)
   }
   const tier=(id:string)=>{
-    if (/^core\/(rails\/|rules\/|optical\/|dynamic\/|attribution\/|types\/l0\/|(?:rule-catalog|finding-collector|crops|offscreen-redline|pixel-fallback)\.ts$)/.test(id)) return 0
+    if (/^core\/(rails\/|rules\/|optical\/|dynamic\/|attribution\/|types\/l0\/|(?:rule-catalog|finding-collector|crops|offscreen-redline|pixel-fallback|spacing-rules|dom-rules|layer-rules|pill-optical)\.ts$)/.test(id)) return 0
     if (/^core\/(guidelines\/|types\/l1\/|(?:guideline-catalog|target-guidelines)\.ts$)/.test(id)) return 1
     if (/^core\/(tokens\/|types\/l2\/)/.test(id)) return 2
     if (/^core\/(advisories\/|types\/l3\/)/.test(id)) return 3

@@ -14,11 +14,24 @@ export const boundedCount = (max: number): Check => (value, path) =>
 export const oneOf = (...values: string[]): Check => (value) =>
   typeof value === 'string' && values.includes(value);
 
+function assertNoOwnSymbolsOrAccessors(obj: object, path: string): void {
+  if (Object.getOwnPropertySymbols(obj).length > 0) {
+    throw new TypeError(`Unexpected symbol property in ${path}`);
+  }
+  for (const key of Object.getOwnPropertyNames(obj)) {
+    const desc = Object.getOwnPropertyDescriptor(obj, key);
+    if (!desc || typeof desc.get === 'function' || typeof desc.set === 'function') {
+      throw new TypeError(`Accessor property not allowed at ${path}.${key}`);
+    }
+  }
+}
+
 export const array = (check: Check, max: number, exact = false): Check => (value, path) => {
   if (!Array.isArray(value)) return false;
   if (value.length > max || (exact && value.length !== max)) {
     throw new RangeError(`${path}.length must be ${exact ? '' : 'at most '}${max}`);
   }
+  assertNoOwnSymbolsOrAccessors(value, path);
   for (let i = 0; i < value.length; i++) {
     if (!check(value[i], `${path}[${i}]`)) throw new TypeError(`Invalid ${path}[${i}]`);
   }
@@ -35,6 +48,7 @@ export const record = (
     if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
       return false;
     }
+    assertNoOwnSymbolsOrAccessors(value, path);
     const obj = value as Record<string, unknown>;
     for (const key of keys) {
       if (!Object.hasOwn(obj, key) || !required[key](obj[key], `${path}.${key}`)) {

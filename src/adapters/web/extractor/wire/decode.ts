@@ -34,19 +34,16 @@ export function unpackExtractedVisualAtomsResult(
   raw: ExtractedVisualAtomsResult | string,
 ): ExtractedVisualAtomsResult {
   const result: ExtractedVisualAtomsResult = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (!result || !Array.isArray(result.atoms)) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
     throw new TypeError('Invalid DOM extraction atoms');
   }
-  if (result.atoms.length > HARD_MAX_ATOMS) {
-    throw new RangeError(`atoms.length exceeds ${HARD_MAX_ATOMS}`);
-  }
-  const stats = result.stats;
-  if (stats?.candidatesSampled !== undefined && stats.candidatesSampled < result.atoms.length) {
-    throw new RangeError('stats.candidatesSampled is less than atoms.length');
-  }
-  validateViewportDimensions(result.viewport);
   if (!extractedResult(result, 'result')) {
     throw new TypeError('Invalid DOM extraction result');
+  }
+  validateViewportDimensions(result.viewport);
+  const stats = result.stats;
+  if (stats.candidatesSampled !== undefined && stats.candidatesSampled < result.atoms.length) {
+    throw new RangeError('stats.candidatesSampled is less than atoms.length');
   }
   const visited = stats.domNodesVisited + (stats.supplementalNodesVisited ?? 0);
   if (stats.prunedSubtrees > visited) {

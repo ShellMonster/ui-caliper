@@ -21,13 +21,10 @@ import { validatePopoverLayerRuleOptions } from '../../core/layer-rules.js';
 import { extractVisualAtomsInBrowser } from './programs/extractVisualAtomsInBrowser.js';
 import { unpackExtractedVisualAtomsResult } from './extractor/wire/decode.js';
 import type { DomExtractResult, DomExtractOptions } from './extractor/wire/types.js';
-import { runLayerBrowserProbe } from './programs/runLayerBrowserProbe.js';
+import { evalLayerProbe } from './layer-probe/invoke.js';
 import type {
   DiscoveredInitialOverlay,
-  DiscoveredLayerTrigger,
-  LayerProbeCommand,
   LayerStateSnapshot,
-  LocatedLayerSurface,
   TabProbe,
 } from './layer-probe/types.js';
 import { isolateOtherOverlaySurfacesInBrowser } from './programs/isolateOtherOverlaySurfacesInBrowser.js';
@@ -576,20 +573,6 @@ function createEmptyAnalysis(viewport: ViewportPreset): RailGridAnalysis {
   };
 }
 
-type NodeLayerProbeCommand =
-  | Exclude<LayerProbeCommand, { readonly op: 'read-state' }>
-  | {
-      readonly op: 'read-state';
-      readonly explicit: readonly string[];
-      readonly tabTrigger?: string;
-      readonly probe?: JSHandle<TabProbe>;
-    };
-
-function evalLayerProbe<T>(page: Page, cmd: NodeLayerProbeCommand): Promise<T> {
-  // Playwright unwraps nested JSHandles inside plain object arguments automatically.
-  return page.evaluate(runLayerBrowserProbe as (arg: unknown) => T, cmd as unknown);
-}
-
 // Single-frame color separation assumes the same glyph coverage in every RGB channel.
 export function launchScanBrowser(checkPillOptical = true): Promise<Browser> {
   return chromium.launch({ headless: true, args: checkPillOptical ? ['--disable-lcd-text'] : [] });
@@ -925,7 +908,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         // Discover any initially visible overlays before base optical analysis so a modal backdrop
         // scrim covering the viewport doesn't contaminate base-layer pixel contrast/surface readings.
         let initialOverlays: DiscoveredInitialOverlay[] = multiLayerEnabled
-          ? await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
+          ? await evalLayerProbe(page, {
               op: 'discover-initial-overlays',
               maxOverlays: maxLayersPerPage,
             })
@@ -967,7 +950,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               extracted = await extractBase();
               if (extracted.atoms.length > 0) {
                 if (multiLayerEnabled && initialOverlays.length === 0) {
-                  initialOverlays = await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
+                  initialOverlays = await evalLayerProbe(page, {
                     op: 'discover-initial-overlays',
                     maxOverlays: maxLayersPerPage,
                   });
@@ -1012,7 +995,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             probe?: JSHandle<TabProbe>,
             tabTrigger?: string,
           ): Promise<LayerStateSnapshot> =>
-            evalLayerProbe<LayerStateSnapshot>(page, {
+            evalLayerProbe(page, {
               op: 'read-state',
               explicit,
               probe,
@@ -1036,7 +1019,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             const reason = mismatch(restored, baseline);
             if (reason) throw new Error(reason + ' after reload');
             if (baseline.ambiguous || restored.ambiguous) throw new Error('Ambiguous tab identity after reload');
-            await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
+            await evalLayerProbe(page, {
               op: 'discover-initial-overlays',
               maxOverlays: maxLayersPerPage,
             });
@@ -1108,7 +1091,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                 if (
                   surfaceSelector &&
-                  (await evalLayerProbe<boolean>(page, {
+                  (await evalLayerProbe(page, {
                     op: 'is-surface-visible',
                     surfaceSelector,
                   }))
@@ -1125,14 +1108,14 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               // prove the original tab and expanded controls were restored.
               const stillOpen =
                 surfaceSelector &&
-                (await evalLayerProbe<boolean>(page, {
+                (await evalLayerProbe(page, {
                   op: 'is-surface-visible',
                   surfaceSelector,
                 }));
               const restored = await currentState();
               const reload = Boolean(stillOpen || !restored || mismatch(restored, before));
               if (reload) await reloadAndVerify();
-              else await evalLayerProbe<void>(page, { op: 'cleanup', depth });
+              else await evalLayerProbe(page, { op: 'cleanup', depth });
               baselineVerified = true;
               return reload;
             } catch (err) {
@@ -1168,7 +1151,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             let recoveredBaseline = false;
 
             try {
-              const pre = await evalLayerProbe<{ triggerRect?: BoxRect }>(page, {
+              const pre = await evalLayerProbe(page, {
                 op: 'mark-preexisting',
                 triggerSelector: task.clickSelector,
                 depth,
@@ -1177,7 +1160,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               await page.waitForTimeout(100);
               await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
 
-              const located = await evalLayerProbe<LocatedLayerSurface>(page, {
+              const located = await evalLayerProbe(page, {
                 op: 'locate-surface',
                 triggerSelector: task.clickSelector,
                 explicitSurfaceSelector: task.explicitSurfaceSelector,
@@ -1258,7 +1241,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             while (exploredLayers < maxLayersPerPage && depth < MAX_NESTING_DEPTH) {
               const remaining = maxLayersPerPage - exploredLayers;
               const uidPrefix = `d${depth}b${triggerBatchSeq++}`;
-              const discovered = await evalLayerProbe<DiscoveredLayerTrigger[]>(page, {
+              const discovered = await evalLayerProbe(page, {
                 op: 'discover-safe-triggers',
                 maxTriggers: remaining,
                 scopeSelector,
@@ -1303,7 +1286,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               if (exploredLayers >= maxLayersPerPage) break;
               try {
                 // Earlier exploration may have scrolled, dismissed or moved this shell.
-                const [ov] = await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
+                const [ov] = await evalLayerProbe(page, {
                   op: 'discover-initial-overlays',
                   maxOverlays: maxLayersPerPage,
                   recheck: initial,
@@ -1369,7 +1352,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               );
             }
           } finally {
-            await evalLayerProbe<void>(page, { op: 'cleanup', clearAll: true }).catch(() => {});
+            await evalLayerProbe(page, { op: 'cleanup', clearAll: true }).catch(() => {});
           }
         }
       } catch (err) {

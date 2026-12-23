@@ -14,7 +14,9 @@ for (const name of compiler.names) {
   const dev=read(process.execPath,['--import','tsx','--input-type=module','-e',expr('./src'+rel+'.ts',name)])
   const built=read(process.execPath,['--input-type=module','-e',expr('./dist'+rel+'.js',name)])
   assert.equal(built,dev,name+' development/production')
-  assert.equal(built,compiler.link(name).source,name+' stale')
+  const linked=compiler.link(name)
+  assert.equal(built,linked.source,name+' stale')
+  assert.equal(readFileSync('dist'+rel+'.js.map','utf8'),linked.map,name+' stale map')
   const options={timeout:1500,contextCodeGeneration:{strings:false,wasm:false}}
   for (const s of [dev,built]) {
     const text='('+s+')'
