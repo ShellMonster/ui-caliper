@@ -105,7 +105,16 @@ const FONT_5X7: Record<string, readonly string[]> = {
   Δ: ['00100', '00100', '01010', '01010', '10001', '10001', '11111'],
 };
 
-function blendPixel(img: PixelImage, x: number, y: number, color: RGBA): void {
+// Keep all geometry and dash origins in full-frame pixels. Translate only at
+// rasterization, after rounding, so fractional scales cannot shift a stroke.
+interface Raster extends PixelImage {
+  readonly x: number;
+  readonly y: number;
+}
+
+function blendPixel(img: Raster, x: number, y: number, color: RGBA): void {
+  x -= img.x;
+  y -= img.y;
   if (x < 0 || y < 0 || x >= img.width || y >= img.height) return;
   const idx = (y * img.width + x) * 4;
   const sa = color[3] / 255;
@@ -125,17 +134,17 @@ function blendPixel(img: PixelImage, x: number, y: number, color: RGBA): void {
 }
 
 function fillRectPx(
-  img: PixelImage,
+  img: Raster,
   x: number,
   y: number,
   w: number,
   h: number,
   color: RGBA,
 ): void {
-  const x0 = Math.max(0, Math.round(x));
-  const y0 = Math.max(0, Math.round(y));
-  const x1 = Math.min(img.width, Math.round(x + w));
-  const y1 = Math.min(img.height, Math.round(y + h));
+  const x0 = Math.max(img.x, Math.round(x));
+  const y0 = Math.max(img.y, Math.round(y));
+  const x1 = Math.min(img.x + img.width, Math.round(x + w));
+  const y1 = Math.min(img.y + img.height, Math.round(y + h));
   if (x1 <= x0 || y1 <= y0) return;
   for (let py = y0; py < y1; py++) {
     for (let px = x0; px < x1; px++) {
@@ -145,7 +154,7 @@ function fillRectPx(
 }
 
 function strokeRectPx(
-  img: PixelImage,
+  img: Raster,
   x: number,
   y: number,
   w: number,
@@ -161,7 +170,7 @@ function strokeRectPx(
 }
 
 function drawDashedVLine(
-  img: PixelImage,
+  img: Raster,
   x: number,
   y1: number,
   y2: number,
@@ -171,12 +180,12 @@ function drawDashedVLine(
   color: RGBA,
 ): void {
   const startY = Math.max(0, Math.round(Math.min(y1, y2)));
-  const endY = Math.min(img.height, Math.round(Math.max(y1, y2)));
+  const endY = Math.min(img.y + img.height, Math.round(Math.max(y1, y2)));
   const t = Math.max(1, Math.round(thickness));
   const rx = Math.round(x - t / 2);
   const period = Math.max(2, Math.round(dashPx + gapPx));
   const dash = Math.max(1, Math.round(dashPx));
-  for (let py = startY; py < endY; py++) {
+  for (let py = Math.max(img.y, startY); py < endY; py++) {
     if ((py - startY) % period < dash) {
       for (let dx = 0; dx < t; dx++) {
         blendPixel(img, rx + dx, py, color);
@@ -186,7 +195,7 @@ function drawDashedVLine(
 }
 
 function drawDashedHLine(
-  img: PixelImage,
+  img: Raster,
   y: number,
   x1: number,
   x2: number,
@@ -196,12 +205,12 @@ function drawDashedHLine(
   color: RGBA,
 ): void {
   const startX = Math.max(0, Math.round(Math.min(x1, x2)));
-  const endX = Math.min(img.width, Math.round(Math.max(x1, x2)));
+  const endX = Math.min(img.x + img.width, Math.round(Math.max(x1, x2)));
   const t = Math.max(1, Math.round(thickness));
   const ry = Math.round(y - t / 2);
   const period = Math.max(2, Math.round(dashPx + gapPx));
   const dash = Math.max(1, Math.round(dashPx));
-  for (let px = startX; px < endX; px++) {
+  for (let px = Math.max(img.x, startX); px < endX; px++) {
     if ((px - startX) % period < dash) {
       for (let dy = 0; dy < t; dy++) {
         blendPixel(img, px, ry + dy, color);
@@ -240,7 +249,7 @@ function truncateBitmapText(text: string, maxWidthPx: number, fontScale: number)
 }
 
 function drawBitmapText(
-  img: PixelImage,
+  img: Raster,
   text: string,
   x: number,
   y: number,
@@ -274,6 +283,16 @@ export function drawRedlineOnPixelImage(
   options: OffscreenRedlineOptions = {},
 ): PixelImage {
   const img = clonePixelImage(source);
+  paintRedline({ ...img, x: 0, y: 0 }, source, dto, options);
+  return img;
+}
+
+function paintRedline(
+  img: Raster,
+  frame: PixelImage,
+  dto: OverlayDto,
+  options: OffscreenRedlineOptions,
+): void {
   const scale = Math.max(0.5, options.scaleFactor ?? 1);
   const showGlobalRails = options.showGlobalRails ?? true;
   const minWeight = options.minGlobalRailWeight ?? 2;
@@ -283,8 +302,8 @@ export function drawRedlineOnPixelImage(
   const toPx = (logical: number) => logical * scale;
   const clipLeftPx = focusClip ? toPx(focusClip.x) : 0;
   const clipTopPx = focusClip ? toPx(focusClip.y) : 0;
-  const clipRightPx = focusClip ? toPx(focusClip.x + focusClip.width) : img.width;
-  const clipBottomPx = focusClip ? toPx(focusClip.y + focusClip.height) : img.height;
+  const clipRightPx = focusClip ? toPx(focusClip.x + focusClip.width) : frame.width;
+  const clipBottomPx = focusClip ? toPx(focusClip.y + focusClip.height) : frame.height;
 
   // 1. Global subtle blue dashed rails
   if (showGlobalRails) {
@@ -296,7 +315,7 @@ export function drawRedlineOnPixelImage(
       const rx = Math.round(toPx(rail.coord));
       if (drawnX.has(rx)) continue;
       drawnX.add(rx);
-      drawDashedVLine(img, rx, 0, img.height, Math.max(1, scale * 0.8), dash, dash, railColor);
+      drawDashedVLine(img, rx, 0, frame.height, Math.max(1, scale * 0.8), dash, dash, railColor);
     }
 
     const drawnY = new Set<number>();
@@ -305,7 +324,7 @@ export function drawRedlineOnPixelImage(
       const ry = Math.round(toPx(rail.coord));
       if (drawnY.has(ry)) continue;
       drawnY.add(ry);
-      drawDashedHLine(img, ry, 0, img.width, Math.max(1, scale * 0.8), dash, dash, railColor);
+      drawDashedHLine(img, ry, 0, frame.width, Math.max(1, scale * 0.8), dash, dash, railColor);
     }
   }
 
@@ -478,10 +497,10 @@ export function drawRedlineOnPixelImage(
           strokeRectPx(img, toPx(hr.left), toPx(hr.top), toPx(hr.width), toPx(hr.height), Math.max(2, guideThick), strokeRgba);
         }
         if (sm.direction === 'left' || sm.direction === 'right') {
-          const edgeX = sm.direction === 'left' ? 1 : img.width - 2;
+          const edgeX = sm.direction === 'left' ? 1 : frame.width - 2;
           drawDashedVLine(img, edgeX, clipTopPx, clipBottomPx, Math.max(2, guideThick), dash, gap, strokeRgba);
         } else if (sm.direction === 'top' || sm.direction === 'bottom') {
-          const edgeY = sm.direction === 'top' ? 1 : img.height - 2;
+          const edgeY = sm.direction === 'top' ? 1 : frame.height - 2;
           drawDashedHLine(img, edgeY, clipLeftPx, clipRightPx, Math.max(2, guideThick), dash, gap, strokeRgba);
         }
       } else {
@@ -532,17 +551,17 @@ export function drawRedlineOnPixelImage(
         if (f.axis === 'x') {
           const rx = toPx(f.railCoord);
           const y1 = focusClip ? clipTopPx : Math.max(0, toPx(Math.min(a.top, s.top) - 16));
-          const y2 = focusClip ? clipBottomPx : Math.min(img.height, toPx(Math.max(a.bottom, s.bottom) + 16));
+          const y2 = focusClip ? clipBottomPx : Math.min(frame.height, toPx(Math.max(a.bottom, s.bottom) + 16));
           drawDashedVLine(img, rx, y1, y2, guideThick, dash, gap, strokeRgba);
         } else {
           const ry = toPx(f.railCoord);
           const x1 = focusClip ? clipLeftPx : Math.max(0, toPx(Math.min(a.left, s.left) - 16));
-          const x2 = focusClip ? clipRightPx : Math.min(img.width, toPx(Math.max(a.right, s.right) + 16));
+          const x2 = focusClip ? clipRightPx : Math.min(frame.width, toPx(Math.max(a.right, s.right) + 16));
           drawDashedHLine(img, ry, x1, x2, guideThick, dash, gap, strokeRgba);
         }
       } else if (f.axis === 'size') {
         const x1 = focusClip ? clipLeftPx : Math.max(0, toPx(Math.min(a.left, s.left) - 12));
-        const x2 = focusClip ? clipRightPx : Math.min(img.width, toPx(Math.max(a.right, s.right) + 12));
+        const x2 = focusClip ? clipRightPx : Math.min(frame.width, toPx(Math.max(a.right, s.right) + 12));
         drawDashedHLine(img, toPx(a.top), x1, x2, guideThick, dash, gap, strokeRgba);
         drawDashedHLine(img, toPx(a.bottom), x1, x2, guideThick, dash, gap, strokeRgba);
       }
@@ -580,13 +599,11 @@ export function drawRedlineOnPixelImage(
     const hudW = dim.width + padX * 2;
     const hudH = dim.height + padY * 2;
     const margin = Math.round(10 * scale);
-    const hx = Math.max(margin, img.width - hudW - margin);
-    const hy = Math.max(margin, img.height - hudH - margin);
+    const hx = Math.max(margin, frame.width - hudW - margin);
+    const hy = Math.max(margin, frame.height - hudH - margin);
     fillRectPx(img, hx, hy, hudW, hudH, [15, 23, 42, 224]);
     drawBitmapText(img, hud, hx + padX, hy + padY, fontScale, [248, 250, 252, 255]);
   }
-
-  return img;
 }
 
 /**
@@ -611,18 +628,24 @@ export function renderFindingCropPngFromImage(
   clip: CropRect,
   scaleFactor = 1,
 ): Buffer {
-  const painted = drawRedlineOnPixelImage(source, dto, {
+  const x = Math.max(0, Math.min(source.width - 1, Math.round(clip.x * scaleFactor)));
+  const y = Math.max(0, Math.min(source.height - 1, Math.round(clip.y * scaleFactor)));
+  const width = Math.max(1, Math.min(source.width - x, Math.round(clip.width * scaleFactor)));
+  const height = Math.max(1, Math.min(source.height - y, Math.round(clip.height * scaleFactor)));
+  const margin = Math.ceil(2 * scaleFactor);
+  const left = Math.max(0, x - margin);
+  const top = Math.max(0, y - margin);
+  const local = cropPixelImage(source, {
+    x: left,
+    y: top,
+    width: x + width + margin - left,
+    height: y + height + margin - top,
+  });
+  paintRedline({ ...local, x: left, y: top }, source, dto, {
     scaleFactor,
     showGlobalRails: false,
     showHud: false,
     focusClip: clip,
   });
-  const physClip: CropRect = {
-    x: Math.round(clip.x * scaleFactor),
-    y: Math.round(clip.y * scaleFactor),
-    width: Math.round(clip.width * scaleFactor),
-    height: Math.round(clip.height * scaleFactor),
-  };
-  const cropped = cropPixelImage(painted, physClip);
-  return encodePng(cropped);
+  return encodePng(cropPixelImage(local, { x: x - left, y: y - top, width, height }));
 }

@@ -60,6 +60,8 @@ export interface AtomBoundsEvidence {
 
 export interface SnapshotSafeArea {
   readonly insets: SafeAreaInsets;
+  /** Measured provenance for each present edge when a frame combines sources. */
+  readonly edgeSources?: Readonly<Partial<Record<keyof SafeAreaInsets, 'window-insets' | 'accessibility-tree'>>>;
   readonly source: Exclude<SafeAreaEvidenceSource, 'explicit-config'>;
 }
 

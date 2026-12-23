@@ -328,33 +328,29 @@ export function computeClippedVisibleRect(
   return makeLogicalBoxRect(left, top, right, bottom);
 }
 
-/**
- * Resolves `CaptureSnapshot.safeArea` from caller-measured window insets or accessibility-tree system bars.
- * Never mixes unmeasured or different-provenance edges into one `SnapshotSafeArea`.
- */
+/** Prefer window evidence per edge, including explicit zero insets. */
 export function resolveNativeSafeArea(
   windowSafeAreaInsets?: SafeAreaInsets,
   treeSafeArea?: SnapshotSafeArea,
 ): SnapshotSafeArea | undefined {
-  if (windowSafeAreaInsets) {
-    const cleaned = cleanSafeAreaInsets(windowSafeAreaInsets);
-    if (cleaned) {
-      return {
-        insets: cleaned,
-        source: 'window-insets',
-      };
+  const window = windowSafeAreaInsets && cleanSafeAreaInsets(windowSafeAreaInsets);
+  const tree = treeSafeArea && cleanSafeAreaInsets(treeSafeArea.insets);
+  if (!window) return tree && treeSafeArea ? { ...treeSafeArea, insets: tree } : undefined;
+  if (!tree || treeSafeArea?.source !== 'accessibility-tree') {
+    return { source: 'window-insets', insets: window };
+  }
+
+  const insets = { ...tree, ...window };
+  const edgeSources: Partial<Record<keyof SafeAreaInsets, 'window-insets' | 'accessibility-tree'>> = {};
+  let mixed = false;
+  for (const edge of ['top', 'bottom', 'left', 'right'] as const) {
+    if (window[edge] !== undefined) edgeSources[edge] = 'window-insets';
+    else if (tree[edge] !== undefined) {
+      edgeSources[edge] = 'accessibility-tree';
+      mixed = true;
     }
   }
-  if (treeSafeArea) {
-    const cleaned = cleanSafeAreaInsets(treeSafeArea.insets);
-    if (cleaned) {
-      return {
-        insets: cleaned,
-        source: treeSafeArea.source,
-      };
-    }
-  }
-  return undefined;
+  return { source: 'window-insets', insets, ...(mixed ? { edgeSources } : {}) };
 }
 
 function matchesLayoutRect(a: BoxRect, b: BoxRect): boolean {

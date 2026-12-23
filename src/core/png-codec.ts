@@ -8,6 +8,19 @@ export interface PixelImage {
   readonly data: Uint8ClampedArray;
 }
 
+// Private symbol travels through the native adapters' option spreads only during
+// a scan. Public snapshots never retain decoded pixels or trust caller-supplied RGBA.
+const frameKey = Symbol('validated PNG frame');
+
+export function createPngFrame() {
+  const pixels = new Map<Buffer, PixelImage>();
+  return { options: { [frameKey]: pixels }, release: () => pixels.clear() };
+}
+
+export function framePixels(options: object): Map<Buffer, PixelImage> | undefined {
+  return (options as { [frameKey]?: Map<Buffer, PixelImage> })[frameKey];
+}
+
 export const MAX_PNG_DIMENSION = 16_384;
 export const MAX_PNG_PIXELS = 40_000_000; // ~160 MB RGBA cap (covers 8K / 3x tall captures while preventing OOM)
 export const MAX_PNG_INPUT_BYTES = 64 * 1024 * 1024;
@@ -266,100 +279,95 @@ export function decodePng(buffer: Buffer): PixelImage {
     throw new Error(`PNG IDAT too short: expected ${expectedLen} bytes, got ${inflated.length}`);
   }
 
-  const rawRows = new Uint8Array(height * stride);
-  for (let y = 0; y < height; y++) {
-    const srcRowStart = y * (stride + 1);
-    const filterType = inflated[srcRowStart];
-    const dstRowStart = y * stride;
-    const prevRowStart = (y - 1) * stride;
-
-    for (let i = 0; i < stride; i++) {
-      const raw = inflated[srcRowStart + 1 + i];
-      const left = i >= bpp ? rawRows[dstRowStart + i - bpp] : 0;
-      const up = y > 0 ? rawRows[prevRowStart + i] : 0;
-      const upLeft = y > 0 && i >= bpp ? rawRows[prevRowStart + i - bpp] : 0;
-
-      let recon: number;
-      if (filterType === 0) {
-        recon = raw;
-      } else if (filterType === 1) {
-        recon = (raw + left) & 0xff;
-      } else if (filterType === 2) {
-        recon = (raw + up) & 0xff;
-      } else if (filterType === 3) {
-        recon = (raw + ((left + up) >>> 1)) & 0xff;
-      } else if (filterType === 4) {
-        recon = (raw + paethPredictor(left, up, upLeft)) & 0xff;
-      } else {
-        throw new Error(`Unsupported PNG scanline filter type: ${filterType}`);
-      }
-      rawRows[dstRowStart + i] = recon;
-    }
-  }
-
   const out = new Uint8ClampedArray(width * height * 4);
-  if (colorType === 6 && bitDepth === 8) {
-    out.set(rawRows);
-    return { width, height, data: out };
-  }
-
+  let prevRow = new Uint8Array(stride);
+  let currRow = new Uint8Array(stride);
   const trnsGray = colorType === 0 && trns ? trns.readUInt16BE(0) : -1;
   const trnsR = colorType === 2 && trns ? trns.readUInt16BE(0) : -1;
   const trnsG = colorType === 2 && trns ? trns.readUInt16BE(2) : -1;
   const trnsB = colorType === 2 && trns ? trns.readUInt16BE(4) : -1;
 
   const step = bytesPerSample;
-  const readSample16 = (off: number) => (rawRows[off] << 8) | rawRows[off + 1];
+  const readSample16 = (off: number) => (currRow[off] << 8) | currRow[off + 1];
 
   for (let y = 0; y < height; y++) {
-    const rowOff = y * stride;
+    const start = y * (stride + 1) + 1;
+    const filter = inflated[start - 1];
+    if (filter === 0) {
+      currRow.set(inflated.subarray(start, start + stride));
+    } else if (filter === 1) {
+      for (let i = 0; i < stride; i++) {
+        currRow[i] = inflated[start + i] + (i >= bpp ? currRow[i - bpp] : 0);
+      }
+    } else if (filter === 2) {
+      for (let i = 0; i < stride; i++) currRow[i] = inflated[start + i] + prevRow[i];
+    } else if (filter === 3 || filter === 4) {
+      for (let i = 0; i < stride; i++) {
+        const left = i >= bpp ? currRow[i - bpp] : 0;
+        const up = prevRow[i];
+        const predictor = filter === 3
+          ? (left + up) >>> 1
+          : paethPredictor(left, up, i >= bpp ? prevRow[i - bpp] : 0);
+        currRow[i] = inflated[start + i] + predictor;
+      }
+    } else {
+      throw new Error(`Unsupported PNG scanline filter type: ${filter}`);
+    }
+
     const outRowOff = y * width * 4;
-    for (let x = 0; x < width; x++) {
-      const src = rowOff + x * bpp;
-      const dst = outRowOff + x * 4;
-      if (colorType === 6) {
-        out[dst] = rawRows[src];
-        out[dst + 1] = rawRows[src + step];
-        out[dst + 2] = rawRows[src + step * 2];
-        out[dst + 3] = rawRows[src + step * 3];
-      } else if (colorType === 2) {
-        out[dst] = rawRows[src];
-        out[dst + 1] = rawRows[src + step];
-        out[dst + 2] = rawRows[src + step * 2];
-        const isTransparent =
-          trns !== undefined &&
-          (bitDepth === 16
-            ? readSample16(src) === trnsR &&
-              readSample16(src + 2) === trnsG &&
-              readSample16(src + 4) === trnsB
-            : rawRows[src] === (trnsR & 0xff) &&
-              rawRows[src + 1] === (trnsG & 0xff) &&
-              rawRows[src + 2] === (trnsB & 0xff));
-        out[dst + 3] = isTransparent ? 0 : 255;
-      } else if (colorType === 0) {
-        const v = rawRows[src];
-        out[dst] = v;
-        out[dst + 1] = v;
-        out[dst + 2] = v;
-        const isTransparent =
-          trns !== undefined &&
-          (bitDepth === 16 ? readSample16(src) === trnsGray : v === (trnsGray & 0xff));
-        out[dst + 3] = isTransparent ? 0 : 255;
-      } else if (colorType === 4) {
-        const v = rawRows[src];
-        out[dst] = v;
-        out[dst + 1] = v;
-        out[dst + 2] = v;
-        out[dst + 3] = rawRows[src + step];
-      } else if (colorType === 3) {
-        const idx = rawRows[src];
-        const pOff = idx * 3;
-        out[dst] = palette![pOff] ?? 0;
-        out[dst + 1] = palette![pOff + 1] ?? 0;
-        out[dst + 2] = palette![pOff + 2] ?? 0;
-        out[dst + 3] = trns && idx < trns.length ? trns[idx] : 255;
+    if (colorType === 6 && bitDepth === 8) {
+      out.set(currRow, outRowOff);
+    } else {
+      for (let x = 0; x < width; x++) {
+        const src = x * bpp;
+        const dst = outRowOff + x * 4;
+        if (colorType === 6) {
+          out[dst] = currRow[src];
+          out[dst + 1] = currRow[src + step];
+          out[dst + 2] = currRow[src + step * 2];
+          out[dst + 3] = currRow[src + step * 3];
+        } else if (colorType === 2) {
+          out[dst] = currRow[src];
+          out[dst + 1] = currRow[src + step];
+          out[dst + 2] = currRow[src + step * 2];
+          const isTransparent =
+            trns !== undefined &&
+            (bitDepth === 16
+              ? readSample16(src) === trnsR &&
+                readSample16(src + 2) === trnsG &&
+                readSample16(src + 4) === trnsB
+              : currRow[src] === (trnsR & 0xff) &&
+                currRow[src + 1] === (trnsG & 0xff) &&
+                currRow[src + 2] === (trnsB & 0xff));
+          out[dst + 3] = isTransparent ? 0 : 255;
+        } else if (colorType === 0) {
+          const v = currRow[src];
+          out[dst] = v;
+          out[dst + 1] = v;
+          out[dst + 2] = v;
+          const isTransparent =
+            trns !== undefined &&
+            (bitDepth === 16 ? readSample16(src) === trnsGray : v === (trnsGray & 0xff));
+          out[dst + 3] = isTransparent ? 0 : 255;
+        } else if (colorType === 4) {
+          const v = currRow[src];
+          out[dst] = v;
+          out[dst + 1] = v;
+          out[dst + 2] = v;
+          out[dst + 3] = currRow[src + step];
+        } else if (colorType === 3) {
+          const idx = currRow[src];
+          const pOff = idx * 3;
+          out[dst] = palette![pOff] ?? 0;
+          out[dst + 1] = palette![pOff + 1] ?? 0;
+          out[dst + 2] = palette![pOff + 2] ?? 0;
+          out[dst + 3] = trns && idx < trns.length ? trns[idx] : 255;
+        }
       }
     }
+    const spare = prevRow;
+    prevRow = currRow;
+    currRow = spare;
   }
 
   return { width, height, data: out };

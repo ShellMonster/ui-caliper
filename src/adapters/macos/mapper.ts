@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { round2 } from '../../core/geometry.js';
-import { decodePng, MAX_PNG_INPUT_BYTES, type PixelImage } from '../../core/png-codec.js';
+import { decodePng, framePixels, MAX_PNG_INPUT_BYTES, type PixelImage } from '../../core/png-codec.js';
 import { readBoundedFileBuffer } from '../native-xml-scanner.js';
 import type {
   AtomKind,
@@ -774,6 +774,7 @@ export function buildMacOSSnapshot(
   let validatedPng: ValidatedMacOSScreenshot | undefined;
   if (options.screenshotPng !== undefined) {
     validatedPng = validateExplicitMacOSScreenshotPng(options.screenshotPng, response);
+    framePixels(options)?.set(options.screenshotPng, validatedPng.decoded);
   } else {
     validateScreenshotMetadataAgainstWindow(response, window);
   }

@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { round2 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
-import { decodePng, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
+import { decodePng, framePixels, MAX_PNG_INPUT_BYTES, type PixelImage } from '../../core/png-codec.js';
 import type {
   AtomKind,
   BoxRect,
@@ -1167,6 +1168,9 @@ export async function loadIosDumpSnapshots(options: {
     );
   }
 
+  const img = rawScreenshotPng ? decodePng(rawScreenshotPng) : undefined;
+  if (rawScreenshotPng && img) framePixels(options)?.set(rawScreenshotPng, img);
+
   const nativeMeasurements =
     options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
   const target = options.targetLabel ?? `ios://dump/${options.treePath.split('/').pop() ?? 'tree.json'}`;
@@ -1180,8 +1184,7 @@ export async function loadIosDumpSnapshots(options: {
     });
 
     let scaleFactor = explicitScale ?? 3;
-    if (rawScreenshotPng && !explicitScale) {
-      const img = decodePng(rawScreenshotPng);
+    if (img && !explicitScale) {
       if (parsed.viewport.width > 0 && img.width > 0) {
         scaleFactor = round2(img.width / parsed.viewport.width);
       }
@@ -1223,8 +1226,7 @@ export async function loadIosDumpSnapshots(options: {
   });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
   let scaleFactor = explicitScale ?? 3;
-  if (rawScreenshotPng && !explicitScale) {
-    const img = decodePng(rawScreenshotPng);
+  if (img && !explicitScale) {
     if (baseViewport.width > 0 && img.width > 0) {
       scaleFactor = round2(img.width / baseViewport.width);
     }
@@ -1277,28 +1279,71 @@ export async function loadIosDumpSnapshots(options: {
   });
 }
 
+async function readBoundedStream(
+  chunks: AsyncIterable<Uint8Array>,
+  limit: number,
+  label: string,
+): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  // Coalesce tiny network chunks so even one-byte chunks keep bounded metadata.
+  const blockSize = 256 * 1024;
+  for await (const chunk of chunks) {
+    if (chunk.length > limit - size) throw new RangeError(`${label} exceeds limit ${limit} bytes`);
+    let offset = 0;
+    while (offset < chunk.length) {
+      const used = size % blockSize;
+      if (used === 0) parts.push(Buffer.allocUnsafe(Math.min(blockSize, limit - size)));
+      const count = Math.min(blockSize - used, chunk.length - offset);
+      parts[parts.length - 1].set(chunk.subarray(offset, offset + count), used);
+      size += count;
+      offset += count;
+    }
+  }
+  return Buffer.concat(parts, size);
+}
+
+async function readWdaResponse(url: string, timeoutMs: number, limit: number, label: string) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok || !res.body || Number(res.headers.get('content-length')) > limit) {
+    await res.body?.cancel().catch(() => {});
+    if (!res.ok) throw new Error(`${label} HTTP ${res.status}`);
+    if (!res.body) throw new Error(`${label} empty response`);
+    throw new RangeError(`${label} exceeds limit ${limit} bytes`);
+  }
+  const reader = res.body.getReader();
+  async function* chunks() {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  }
+  try {
+    return await readBoundedStream(chunks(), limit, label);
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 async function fetchWdaTree(wdaUrl: string, timeoutMs: number): Promise<string> {
   const base = wdaUrl.replace(/\/+$/, '');
-  const res = await fetch(`${base}/source?format=json`, {
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) {
-    throw new Error(`WDA /source returned HTTP ${res.status}`);
-  }
-  return await res.text();
+  const tree = await readWdaResponse(`${base}/source?format=json`, timeoutMs, MAX_IOS_TREE_BYTES, 'WDA /source');
+  return tree.toString('utf8');
 }
 
 async function fetchWdaScreenshot(wdaUrl: string, timeoutMs: number): Promise<Buffer> {
   const base = wdaUrl.replace(/\/+$/, '');
-  const res = await fetch(`${base}/screenshot`, {
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) {
-    throw new Error(`WDA /screenshot returned HTTP ${res.status}`);
+  const maxBase64 = 4 * Math.ceil(MAX_PNG_INPUT_BYTES / 3);
+  // Allow bounded JSON envelope metadata independently of the decoded PNG limit.
+  const body = await readWdaResponse(`${base}/screenshot`, timeoutMs, maxBase64 + 65536, 'WDA /screenshot');
+  const payload = JSON.parse(body.toString('utf8')) as { value?: string };
+  if (typeof payload?.value !== 'string' || !payload.value) {
+    throw new Error('WDA /screenshot empty base64 payload');
   }
-  const payload = (await res.json()) as { value?: string };
-  if (!payload.value) {
-    throw new Error('WDA /screenshot returned empty base64 payload');
+  if (payload.value.length > maxBase64 || Buffer.byteLength(payload.value, 'base64') > MAX_PNG_INPUT_BYTES) {
+    throw new RangeError(`WDA /screenshot exceeds limit ${MAX_PNG_INPUT_BYTES} bytes`);
   }
   return Buffer.from(payload.value, 'base64');
 }
@@ -1335,7 +1380,11 @@ async function captureIdbScreenshot(udid: string, timeoutMs: number): Promise<Bu
         ? ['screenshot', '--udid', udid, outFile]
         : ['screenshot', outFile];
     await execFileAsync('idb', args, { timeout: timeoutMs });
-    return await readFile(outFile);
+    const { size } = await stat(outFile);
+    if (size > MAX_PNG_INPUT_BYTES) {
+      throw new RangeError(`idb screenshot exceeds limit ${MAX_PNG_INPUT_BYTES} bytes`);
+    }
+    return await readBoundedStream(createReadStream(outFile), MAX_PNG_INPUT_BYTES, 'idb screenshot');
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -1348,10 +1397,10 @@ async function fetchIdbTree(udid: string, timeoutMs: number): Promise<string> {
       : ['ui', 'describe-all'];
   const { stdout } = await execFileAsync('idb', args, {
     timeout: timeoutMs,
-    maxBuffer: 20 * 1024 * 1024,
-    encoding: 'utf8',
+    maxBuffer: MAX_IOS_TREE_BYTES,
+    encoding: 'buffer',
   });
-  return stdout;
+  return stdout.toString('utf8');
 }
 
 /**
@@ -1417,6 +1466,7 @@ export async function captureIosDeviceSnapshots(
   }
 
   let rawScreenshotPng: Buffer | undefined;
+  let img: PixelImage | undefined;
   const shotErrors: string[] = [];
   try {
     if (usedDriver === 'wda') {
@@ -1424,7 +1474,9 @@ export async function captureIosDeviceSnapshots(
     } else {
       rawScreenshotPng = await getIdbShot(udid, timeoutMs);
     }
+    img = decodePng(rawScreenshotPng);
   } catch (err) {
+    rawScreenshotPng = undefined;
     shotErrors.push(`${usedDriver} screenshot: ${err instanceof Error ? err.message : String(err)}`);
   }
 
@@ -1433,12 +1485,15 @@ export async function captureIosDeviceSnapshots(
     if (isSim) {
       try {
         rawScreenshotPng = await getSimctlShot(udid, timeoutMs);
+        img = decodePng(rawScreenshotPng);
       } catch (err) {
+        rawScreenshotPng = undefined;
         shotErrors.push(`simctl screenshot: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }
 
+  if (rawScreenshotPng && img) framePixels(options)?.set(rawScreenshotPng, img);
   const nativeMeasurements =
     options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
   const validatedParseScale = validateOptionalPositive(
@@ -1454,8 +1509,7 @@ export async function captureIosDeviceSnapshots(
       nativeMeasurements: undefined,
     });
     let scaleFactor = validatedParseScale ?? 3;
-    if (rawScreenshotPng && !validatedParseScale) {
-      const img = decodePng(rawScreenshotPng);
+    if (img && !validatedParseScale) {
       if (parsed.viewport.width > 0 && img.width > 0) {
         scaleFactor = round2(img.width / parsed.viewport.width);
       }
@@ -1498,8 +1552,7 @@ export async function captureIosDeviceSnapshots(
   });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
   let scaleFactor = validatedParseScale ?? 3;
-  if (rawScreenshotPng && !validatedParseScale) {
-    const img = decodePng(rawScreenshotPng);
+  if (img && !validatedParseScale) {
     if (baseViewport.width > 0 && img.width > 0) {
       scaleFactor = round2(img.width / baseViewport.width);
     }

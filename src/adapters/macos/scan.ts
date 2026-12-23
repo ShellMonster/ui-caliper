@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { createPngFrame } from '../../core/png-codec.js';
 import type { CropPlanOptions } from '../../core/crops.js';
 import type { PillOpticalOptions } from '../../core/pill-optical.js';
 import type { SpacingRuleOptions } from '../../core/spacing-rules.js';
@@ -256,11 +257,13 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
     );
   }
 
+  const frame = createPngFrame();
   let snapshot: MacOSCaptureSnapshot;
   let degraded: boolean;
 
   if (captureJsonPath !== undefined) {
     snapshot = await loadMacOSOfflineSnapshot({
+      ...frame.options,
       captureJsonPath: resolve(captureJsonPath),
       screenshotPath: screenshotPath ? resolve(screenshotPath) : undefined,
       parseOptions: options.parseOptions,
@@ -273,6 +276,7 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
     degraded = snapshot.macos.status === 'degraded';
   } else {
     const captureResult = await captureMacOSWindow({
+      ...frame.options,
       binaryPath,
       pid: options.pid,
       bundleId,
@@ -315,6 +319,7 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
   }
 
   const pageResult = await analyzeCaptureSnapshot(snapshot, {
+    ...frame.options,
     analyzerOptions: options.analyzerOptions,
     spacingOptions: options.spacingOptions
       ? {
@@ -333,6 +338,7 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
     showGlobalRails: options.showGlobalRails ?? true,
   });
 
+  frame.release();
   const results: PageScanResult[] = [pageResult];
 
   let reportJsonPath: string | undefined;

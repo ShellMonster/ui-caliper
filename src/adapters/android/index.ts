@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { round2 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
-import { decodePng, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
+import { decodePng, framePixels, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
 import type {
   AtomKind,
   BoxRect,
@@ -1743,6 +1743,7 @@ export async function loadAndroidDumpSnapshots(options: {
       'Android screenshot file',
     );
     const img = decodePng(rawScreenshotPng);
+    framePixels(options)?.set(rawScreenshotPng, img);
     screenWidthPx = img.width;
     screenHeightPx = img.height;
   }
@@ -1895,6 +1896,7 @@ export async function captureAndroidDeviceSnapshots(
   try {
     rawScreenshotPng = await execAdbBinary(serial, ['exec-out', 'screencap', '-p'], timeoutMs);
     const decoded = decodePng(rawScreenshotPng);
+    framePixels(options)?.set(rawScreenshotPng, decoded);
     if (decoded.width > 0 && decoded.height > 0) {
       screenWidthPx = decoded.width;
       screenHeightPx = decoded.height;

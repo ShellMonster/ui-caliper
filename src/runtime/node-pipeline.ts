@@ -4,7 +4,7 @@ import { planFindingCrops, type CropPlanOptions, type PlannedFindingCrop } from 
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../core/offscreen-redline.js';
 import { normalizeReportLang } from '../core/i18n.js';
 import { analyzeAtomsAndOptical } from '../core/pipeline.js';
-import { decodePng, encodePng } from '../core/png-codec.js';
+import { decodePng, encodePng, framePixels } from '../core/png-codec.js';
 import { buildOverlayDto } from '../core/rails.js';
 import type {
   AnalyzerOptions,
@@ -75,6 +75,33 @@ export function attachCropPathsToAnalysis(
   return { ...analysis, findings: enrichedFindings };
 }
 
+/** Project measured edge provenance onto both coverage and the associated rulers.
+ * Explicit overrides and inferred defaults are already resolved by the core. */
+function applyMeasuredEdgeSources(
+  analysis: RailGridAnalysis,
+  sources: NonNullable<CaptureSnapshot['safeArea']>['edgeSources'],
+): RailGridAnalysis {
+  if (!sources || !analysis.coverage) return analysis;
+  const safeArea = { ...analysis.coverage.safeArea };
+  for (const edge of ['top', 'right', 'bottom', 'left'] as const) {
+    const source = sources[edge];
+    const current = safeArea[edge];
+    if (source !== 'window-insets' && source !== 'accessibility-tree') continue;
+    if (current?.source === 'window-insets' || current?.source === 'accessibility-tree') {
+      safeArea[edge] = { ...current, source };
+    }
+  }
+  const findings = analysis.findings.map(finding => {
+    const metrics = finding.spacingMetrics;
+    const edge = metrics?.direction;
+    if (metrics?.kind !== 'safe-area' || !edge || edge === 'horizontal' || edge === 'vertical') return finding;
+    const source = safeArea[edge]?.source;
+    if (!source || source === metrics.evidenceSource) return finding;
+    return { ...finding, spacingMetrics: { ...metrics, evidenceSource: source } };
+  });
+  return { ...analysis, findings, coverage: { ...analysis.coverage, safeArea } };
+}
+
 /**
  * Node runtime orchestration for a normalized native or offline capture snapshot.
  *
@@ -85,7 +112,8 @@ export async function analyzeCaptureSnapshot(
   snapshot: CaptureSnapshot,
   options: SnapshotAnalyzeOptions = {},
 ): Promise<PageScanResult> {
-  const decodedImage = snapshot.rawScreenshotPng ? decodePng(snapshot.rawScreenshotPng) : undefined;
+  const png = snapshot.rawScreenshotPng;
+  const decodedImage = png ? framePixels(options)?.get(png) ?? decodePng(png) : undefined;
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
 
   let analysis = analyzeAtomsAndOptical({
@@ -107,6 +135,8 @@ export async function analyzeCaptureSnapshot(
     checkPillOptical: options.checkPillOptical ?? true,
     pillOpticalOptions: options.pillOpticalOptions,
   });
+
+  analysis = applyMeasuredEdgeSources(analysis, snapshot.safeArea?.edgeSources);
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const captureMode = options.captureScreenshots ?? 'on-finding';
