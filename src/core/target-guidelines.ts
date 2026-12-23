@@ -1,6 +1,6 @@
 import { hitBoundsKind, resolveHitRect } from './evidence/bounds.js';
 import { GUIDELINE_CATALOG } from './guideline-catalog.js';
-import { buildSpatialIndex } from './spatial-index.js';
+import { buildBoundedSpatialIndex, type SpatialQueryBudget } from './spatial-index.js';
 import type { VisualAtom } from './types/atom.js';
 import type { ReportLang } from './types/base.js';
 import type { BoxRect } from './types/bounds.js';
@@ -110,23 +110,33 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
     return { items, truncated };
   }
 
-  const index = buildSpatialIndex(targets.map(value => ({
+  const index = buildBoundedSpatialIndex(targets.map(value => ({
     minX: value.rect.left, maxX: value.rect.right, minY: value.rect.top, maxY: value.rect.bottom,
     orderKey: value.atom.id, value,
   })));
-  // Cap raw hits before exclusions. Abandon incomplete neighborhoods, including
-  // pathological STR bounding boxes that visit many nodes but yield few hits.
-  let budget = 512 * targets.length;
+  // Cap raw hits and node/entry visits before exclusions. Abandon incomplete
+  // neighborhoods cleanly rather than fabricating a pass on pathological layouts.
+  const ruleCap = Math.min(512 * targets.length, 262_144);
+  const budget: SpatialQueryBudget = {
+    nodesRemaining: ruleCap,
+    entriesRemaining: ruleCap,
+    predicateCallsRemaining: ruleCap,
+  };
   for (const a of targets) {
     if (a.skipSubject) continue;
     const r = a.rect;
     if (web && !small(r)) continue;
     const query = web
-      ? index.queryRectWithStats(r.midX - limit, r.midY - limit, r.midX + limit, r.midY + limit, 128)
-      : index.queryRectWithStats(r.left - limit, r.top - limit, r.right + limit, r.bottom + limit, 128);
-    budget -= query.examined + query.nodesVisited;
-    if (query.truncated || budget < 0) return { skipReason: 'candidates-truncated' };
-    for (const b of query.values) {
+      ? index.queryBounded(r.midX - limit, r.midY - limit, r.midX + limit, r.midY + limit, {
+          maxResults: 128,
+          budget,
+        })
+      : index.queryBounded(r.left - limit, r.top - limit, r.right + limit, r.bottom + limit, {
+          maxResults: 128,
+          budget,
+        });
+    if (!query.complete) return { skipReason: 'candidates-truncated' };
+    for (const b of query.items) {
       if (a.atom.id === b.atom.id || a.atom.fixedOverlayGroupId !== b.atom.fixedOverlayGroupId ||
           a.atom.ancestorAtomIds.includes(b.atom.id) || b.atom.ancestorAtomIds.includes(a.atom.id)) continue;
       const s = b.rect;

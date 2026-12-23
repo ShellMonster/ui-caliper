@@ -1,5 +1,6 @@
 import { makeBoxRect, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
+import { DEFAULT_SPATIAL_MAX_ENTRIES } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import {
   areAncestorRelated,
@@ -39,6 +40,13 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
     return best;
   };
 
+  const ruleBudget = session.createRuleSpatialBudget();
+  const initialBudget = {
+    nodes: ruleBudget.nodesRemaining,
+    entries: ruleBudget.entriesRemaining,
+    predicateCalls: ruleBudget.predicateCallsRemaining,
+  };
+
   for (const h of headingAtoms) {
     if (session.isFindingsFull()) break;
     const isValidHeadingPeer = (entry: FrameAtomIndexEntry): boolean => {
@@ -50,15 +58,33 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
       const minW = Math.min(h.rect.width, other.rect.width);
       return minW > 0 && ox >= minW * 0.25;
     };
-    const aboveHit = sharedAtomIndex.queryNearestInDirection(h.rect, 'top', isValidHeadingPeer, 120);
-    const belowHit = sharedAtomIndex.queryNearestInDirection(
-      h.rect,
-      'bottom',
-      isValidHeadingPeer,
-      120,
+    const aboveHit = sharedAtomIndex.nearestBounded(h.rect, 'top', isValidHeadingPeer, {
+      maxDistance: 120,
+      budget: ruleBudget,
+    });
+    const belowHit = sharedAtomIndex.nearestBounded(h.rect, 'bottom', isValidHeadingPeer, {
+      maxDistance: 120,
+      budget: ruleBudget,
+    });
+    session.consumeCandidateStats(
+      aboveHit.entriesVisited,
+      !aboveHit.complete,
+      DEFAULT_SPATIAL_MAX_ENTRIES,
     );
-    const nearestAbove = aboveHit ? { atom: aboveHit.item.atom, gap: aboveHit.gap } : null;
-    const nearestBelow = belowHit ? { atom: belowHit.item.atom, gap: belowHit.gap } : null;
+    session.consumeCandidateStats(
+      belowHit.entriesVisited,
+      !belowHit.complete,
+      DEFAULT_SPATIAL_MAX_ENTRIES,
+    );
+    // Never treat an incomplete nearest search as a proven null or true nearest neighbor.
+    const nearestAbove =
+      aboveHit.complete && aboveHit.best
+        ? { atom: aboveHit.best.item.atom, gap: aboveHit.best.gap }
+        : null;
+    const nearestBelow =
+      belowHit.complete && belowHit.best
+        ? { atom: belowHit.best.item.atom, gap: belowHit.best.gap }
+        : null;
     const effectiveBelowGap =
       nearestBelow &&
       h.visualBelowGapPx !== undefined &&
@@ -181,4 +207,5 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
       );
     }
   }
+  session.commitRuleSpatialBudget(initialBudget, ruleBudget);
 }

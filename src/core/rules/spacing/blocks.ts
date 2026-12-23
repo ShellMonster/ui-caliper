@@ -44,24 +44,33 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
   if (blockCandidates.length < 2 || !sharedAtomIndex) return;
   const BLOCK_GAP_LOOKBACK = 4;
   const isBlockEntry = (entry: FrameAtomIndexEntry): boolean => entry.isBlock;
+  const ruleBudget = session.createRuleSpatialBudget();
+  const initialBudget = {
+    nodes: ruleBudget.nodesRemaining,
+    entries: ruleBudget.entriesRemaining,
+    predicateCalls: ruleBudget.predicateCallsRemaining,
+  };
 
   for (let b = 0; b < blockCandidates.length; b++) {
     if (session.isFindingsFull()) break;
     const { atom: cur, idx: curIdx } = blockCandidates[b];
-    const nearbyQuery = sharedAtomIndex.queryRectWithStats(
+    const nearbyQuery = sharedAtomIndex.queryBounded(
       cur.rect.left - BLOCK_GAP_LOOKBACK,
       cur.rect.top - BLOCK_GAP_LOOKBACK,
       cur.rect.right + BLOCK_GAP_LOOKBACK,
       cur.rect.bottom + BLOCK_GAP_LOOKBACK,
-      MAX_BLOCK_COMPARISONS + 1,
-      isBlockEntry,
+      {
+        maxResults: MAX_BLOCK_COMPARISONS + 1,
+        predicate: isBlockEntry,
+        budget: ruleBudget,
+      },
     );
     session.consumeCandidateStats(
-      nearbyQuery.examined,
-      nearbyQuery.truncated,
+      nearbyQuery.entriesVisited,
+      !nearbyQuery.complete,
       MAX_BLOCK_COMPARISONS,
     );
-    const nearby = nearbyQuery.values;
+    const nearby = nearbyQuery.items;
 
     for (let i = 0; i < nearby.length; i++) {
       const entry = nearby[i];
@@ -385,4 +394,5 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
       }
     }
   }
+  session.commitRuleSpatialBudget(initialBudget, ruleBudget);
 }

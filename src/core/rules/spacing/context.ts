@@ -10,7 +10,11 @@ import { finalizeFindings } from '../../finding-collector.js';
 import { round2, validateViewportDimensions } from '../../geometry.js';
 import { normalizeReportLang } from '../../i18n.js';
 import { retainCanonicalAtoms } from '../../order.js';
-import { buildSpatialIndex, type SpatialIndex } from '../../spatial-index.js';
+import {
+  buildBoundedSpatialIndex,
+  type BoundedSpatialIndex,
+  type SpatialQueryBudget,
+} from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { CoordUnit, FindingAxis, LayerKind, PlatformKind, ReportLang } from '../../types/base.js';
 import type { BoxRect, SafeAreaInsets, SnapshotSafeArea } from '../../types/bounds.js';
@@ -67,7 +71,7 @@ export interface FrameAtomIndexEntry {
 export interface SpacingInternalContext {
   readonly prevalidated?: boolean;
   readonly canonicalAtoms?: readonly VisualAtom[];
-  readonly sharedAtomIndex?: SpatialIndex<FrameAtomIndexEntry>;
+  readonly sharedAtomIndex?: BoundedSpatialIndex<FrameAtomIndexEntry>;
 }
 
 /**
@@ -76,8 +80,8 @@ export interface SpacingInternalContext {
  */
 export function buildFrameAtomSpatialIndex(
   atoms: readonly VisualAtom[],
-): SpatialIndex<FrameAtomIndexEntry> {
-  return buildSpatialIndex(
+): BoundedSpatialIndex<FrameAtomIndexEntry> {
+  return buildBoundedSpatialIndex(
     atoms.map((atom, idx) => {
       const bounds = resolveSpatialBounds(atom);
       const isCollision = atom.kind === 'control' || atom.kind === 'heading';
@@ -108,6 +112,8 @@ export const MAX_COMPARISONS_PER_ATOM = 96;
 export const MAX_BLOCK_COMPARISONS = 64;
 export const MAX_FORM_CANDIDATES = 96;
 export const MAX_FORM_NODES = 512;
+export const MAX_RULE_SPATIAL_BUDGET = 262_144;
+export const MAX_FRAME_SPATIAL_BUDGET = 524_288;
 
 function validateFiniteRange(
   name: string,
@@ -217,8 +223,13 @@ export class SpacingEvalSession {
   readonly canonicalIndex: ReadonlyMap<VisualAtom, number>;
   readonly atomById: ReadonlyMap<string, VisualAtom>;
   readonly ancestorSets: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly sharedAtomIndex: SpatialIndex<FrameAtomIndexEntry> | null;
+  readonly sharedAtomIndex: BoundedSpatialIndex<FrameAtomIndexEntry> | null;
 
+  private readonly frameSpatialBudget: SpatialQueryBudget = {
+    nodesRemaining: MAX_FRAME_SPATIAL_BUDGET,
+    entriesRemaining: MAX_FRAME_SPATIAL_BUDGET,
+    predicateCallsRemaining: MAX_FRAME_SPATIAL_BUDGET,
+  };
   private readonly findings: LayoutFinding[] = [];
   private readonly seenKeys = new Set<string>();
   private readonly recordedGridItems: RecordedGridMeasurement[] = [];
@@ -385,6 +396,34 @@ export class SpacingEvalSession {
 
   getRecordedGridItems(): readonly RecordedGridMeasurement[] {
     return this.recordedGridItems;
+  }
+
+  createRuleSpatialBudget(ruleCap = MAX_RULE_SPATIAL_BUDGET): SpatialQueryBudget {
+    return {
+      nodesRemaining: Math.min(ruleCap, this.frameSpatialBudget.nodesRemaining),
+      entriesRemaining: Math.min(ruleCap, this.frameSpatialBudget.entriesRemaining),
+      predicateCallsRemaining: Math.min(ruleCap, this.frameSpatialBudget.predicateCallsRemaining),
+    };
+  }
+
+  commitRuleSpatialBudget(
+    allocated: { readonly nodes: number; readonly entries: number; readonly predicateCalls: number },
+    remaining: SpatialQueryBudget,
+  ): void {
+    this.frameSpatialBudget.nodesRemaining = Math.max(
+      0,
+      this.frameSpatialBudget.nodesRemaining - Math.max(0, allocated.nodes - remaining.nodesRemaining),
+    );
+    this.frameSpatialBudget.entriesRemaining = Math.max(
+      0,
+      this.frameSpatialBudget.entriesRemaining -
+        Math.max(0, allocated.entries - remaining.entriesRemaining),
+    );
+    this.frameSpatialBudget.predicateCallsRemaining = Math.max(
+      0,
+      this.frameSpatialBudget.predicateCallsRemaining -
+        Math.max(0, allocated.predicateCalls - remaining.predicateCallsRemaining),
+    );
   }
 
   consumeCandidateStats(examined: number, truncated: boolean, limit: number): void {

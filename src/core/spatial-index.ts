@@ -1,5 +1,18 @@
 import { compareCanonicalStrings } from './order.js';
+import {
+  computeDirectionalCorridor,
+  directionalItemGap,
+  directionalNodeLowerBound,
+  runBoundedTraversal,
+  type RTreeNode,
+  type SearchDirection,
+  type SpatialItem,
+  type SpatialQueryBudget,
+  type SpatialStopReason,
+} from './spatial-traversal.js';
 import type { BoxRect } from './types/bounds.js';
+
+export type { SpatialItem, SpatialQueryBudget, SpatialStopReason };
 
 /**
  * 4-vertex 2D oriented bounding quad: `[x0, y0, x1, y1, x2, y2, x3, y3]` in clockwise or counter-clockwise order.
@@ -15,15 +28,6 @@ export type OrientedQuad = readonly [
   number,
 ];
 
-export interface SpatialItem<T> {
-  readonly minX: number;
-  readonly minY: number;
-  readonly maxX: number;
-  readonly maxY: number;
-  readonly orderKey: string | number;
-  readonly value: T;
-}
-
 export interface SpatialQueryResult<T> {
   readonly values: T[];
   readonly truncated: boolean;
@@ -33,15 +37,51 @@ export interface SpatialQueryResult<T> {
   readonly nodesVisited: number;
 }
 
-interface RTreeNode<T> {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-  readonly leaf: boolean;
-  readonly children?: readonly RTreeNode<T>[];
-  readonly items?: readonly SpatialItem<T>[];
+export interface BoundedQueryOptions<T> {
+  readonly maxResults?: number;
+  readonly maxNodesVisited?: number;
+  readonly maxEntriesVisited?: number;
+  readonly maxPredicateCalls?: number;
+  readonly predicate?: (candidate: T) => boolean;
+  readonly budget?: SpatialQueryBudget;
 }
+
+export interface BoundedRectQueryResult<T> {
+  readonly items: T[];
+  readonly complete: boolean;
+  readonly reason?: SpatialStopReason;
+  readonly nodesVisited: number;
+  readonly entriesVisited: number;
+  readonly predicateCalls: number;
+}
+
+export interface BoundedNearestOptions {
+  readonly maxDistance?: number;
+  readonly maxNodesVisited?: number;
+  readonly maxEntriesVisited?: number;
+  readonly maxPredicateCalls?: number;
+  readonly budget?: SpatialQueryBudget;
+}
+
+export interface BoundedNearestHit<T> {
+  readonly item: T;
+  readonly gap: number;
+}
+
+export interface BoundedNearestQueryResult<T> {
+  readonly items: readonly BoundedNearestHit<T>[];
+  readonly best: BoundedNearestHit<T> | null;
+  readonly complete: boolean;
+  readonly reason?: Exclude<SpatialStopReason, 'max-results'>;
+  readonly nodesVisited: number;
+  readonly entriesVisited: number;
+  readonly predicateCalls: number;
+}
+
+export const DEFAULT_SPATIAL_MAX_RESULTS = 128;
+export const DEFAULT_SPATIAL_MAX_NODES = 256;
+export const DEFAULT_SPATIAL_MAX_ENTRIES = 384;
+export const DEFAULT_SPATIAL_MAX_PREDICATE_CALLS = 384;
 
 export interface SpatialIndex<T> {
   readonly size: number;
@@ -63,10 +103,30 @@ export interface SpatialIndex<T> {
   ): SpatialQueryResult<T>;
   queryNearestInDirection(
     origin: BoxRect,
-    direction: 'left' | 'right' | 'top' | 'bottom',
+    direction: SearchDirection,
     predicate: (candidate: T) => boolean,
     maxDistance?: number,
   ): { readonly item: T; readonly gap: number } | null;
+}
+
+/**
+ * Internal extended spatial index exposing visit-bounded rect and directional
+ * nearest queries without altering the public `SpatialIndex<T>` SDK contract.
+ */
+export interface BoundedSpatialIndex<T> extends SpatialIndex<T> {
+  queryBounded(
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    options?: BoundedQueryOptions<T>,
+  ): BoundedRectQueryResult<T>;
+  nearestBounded(
+    origin: BoxRect,
+    direction: SearchDirection,
+    predicate: (candidate: T) => boolean,
+    options?: BoundedNearestOptions,
+  ): BoundedNearestQueryResult<T>;
 }
 
 const DEFAULT_NODE_CAPACITY = 16;
@@ -75,50 +135,72 @@ function spatialOrderKey<T>(item: SpatialItem<T>): string {
   return typeof item.orderKey === 'number' ? String(item.orderKey) : item.orderKey;
 }
 
+function normalizeCap(value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (value === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.floor(value);
+}
+
 function computeNodeBounds<T>(
   nodes: readonly RTreeNode<T>[],
-): { minX: number; minY: number; maxX: number; maxY: number } {
+): { minX: number; minY: number; maxX: number; maxY: number; minOrderKey: string } {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
+  let minOrderKey = nodes[0].minOrderKey;
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
     if (n.minX < minX) minX = n.minX;
     if (n.minY < minY) minY = n.minY;
     if (n.maxX > maxX) maxX = n.maxX;
     if (n.maxY > maxY) maxY = n.maxY;
+    if (compareCanonicalStrings(n.minOrderKey, minOrderKey) < 0) {
+      minOrderKey = n.minOrderKey;
+    }
   }
-  return { minX, minY, maxX, maxY };
+  return { minX, minY, maxX, maxY, minOrderKey };
 }
 
 function computeItemsBounds<T>(
   items: readonly SpatialItem<T>[],
-): { minX: number; minY: number; maxX: number; maxY: number } {
+): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  orderKeys: string[];
+  minOrderKey: string;
+} {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
+  const orderKeys: string[] = new Array(items.length);
+  let minOrderKey = spatialOrderKey(items[0]);
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     if (it.minX < minX) minX = it.minX;
     if (it.minY < minY) minY = it.minY;
     if (it.maxX > maxX) maxX = it.maxX;
     if (it.maxY > maxY) maxY = it.maxY;
+    const key = spatialOrderKey(it);
+    orderKeys[i] = key;
+    if (compareCanonicalStrings(key, minOrderKey) < 0) {
+      minOrderKey = key;
+    }
   }
-  return { minX, minY, maxX, maxY };
+  return { minX, minY, maxX, maxY, orderKeys, minOrderKey };
 }
 
 /**
- * Builds a zero-dependency Sort-Tile-Recursive (STR) packed static R-Tree in O(N log N).
- * Handles extreme UI scale disparities (16px icons alongside 2560px full-bleed headers)
- * without any fixed grid bucket-width tuning, supporting both fast overlap broad-phase
- * queries and 4-way nearest visible neighbor lookups.
+ * Builds an internal visit-bounded Sort-Tile-Recursive (STR) packed static R-Tree in O(N log N).
  */
-export function buildSpatialIndex<T>(
+export function buildBoundedSpatialIndex<T>(
   rawItems: readonly SpatialItem<T>[],
   nodeCapacity = DEFAULT_NODE_CAPACITY,
-): SpatialIndex<T> {
+): BoundedSpatialIndex<T> {
   const cap = Math.max(4, Math.min(64, Math.floor(nodeCapacity)));
   const count = rawItems.length;
 
@@ -145,6 +227,21 @@ export function buildSpatialIndex<T>(
       queryRect: () => [],
       queryRectWithStats: () => ({ values: [], truncated: false, examined: 0, predicateCalls: 0, nodesVisited: 0 }),
       queryNearestInDirection: () => null,
+      queryBounded: () => ({
+        items: [],
+        complete: true,
+        nodesVisited: 0,
+        entriesVisited: 0,
+        predicateCalls: 0,
+      }),
+      nearestBounded: () => ({
+        items: [],
+        best: null,
+        complete: true,
+        nodesVisited: 0,
+        entriesVisited: 0,
+        predicateCalls: 0,
+      }),
     };
   }
 
@@ -180,8 +277,10 @@ export function buildSpatialIndex<T>(
         minY: b.minY,
         maxX: b.maxX,
         maxY: b.maxY,
+        minOrderKey: b.minOrderKey,
         leaf: true,
         items: chunk,
+        orderKeys: b.orderKeys,
       });
     }
   }
@@ -205,6 +304,7 @@ export function buildSpatialIndex<T>(
           minY: b.minY,
           maxX: b.maxX,
           maxY: b.maxY,
+          minOrderKey: b.minOrderKey,
           leaf: false,
           children: chunk,
         });
@@ -215,6 +315,137 @@ export function buildSpatialIndex<T>(
 
   const root = level[0];
 
+  const queryBounded = (
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    options: BoundedQueryOptions<T> = {},
+  ): BoundedRectQueryResult<T> => {
+    const maxResults = normalizeCap(options.maxResults, DEFAULT_SPATIAL_MAX_RESULTS);
+    if (maxResults <= 0) {
+      return {
+        items: [],
+        complete: false,
+        reason: 'max-results',
+        nodesVisited: 0,
+        entriesVisited: 0,
+        predicateCalls: 0,
+      };
+    }
+    const results: T[] = [];
+    const summary = runBoundedTraversal(root, {
+      frontierMode: 'stack',
+      minX,
+      minY,
+      maxX,
+      maxY,
+      filterChildrenOnPush: true,
+      maxNodes: normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
+      maxEntries: normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
+      maxPredicateCalls: normalizeCap(
+        options.maxPredicateCalls,
+        DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
+      ),
+      budget: options.budget,
+      testGeometry: (it) =>
+        it.maxX >= minX && it.minX <= maxX && it.maxY >= minY && it.minY <= maxY,
+      predicate: options.predicate,
+      onAccept: (it) => {
+        results.push(it.value);
+        return results.length >= maxResults;
+      },
+    });
+    return {
+      items: results,
+      complete: summary.reason === undefined,
+      ...(summary.reason ? { reason: summary.reason } : {}),
+      nodesVisited: summary.nodesVisited,
+      entriesVisited: summary.entriesVisited,
+      predicateCalls: summary.predicateCalls,
+    };
+  };
+
+  const nearestBounded = (
+    origin: BoxRect,
+    direction: SearchDirection,
+    predicate: (candidate: T) => boolean,
+    options: BoundedNearestOptions = {},
+  ): BoundedNearestQueryResult<T> => {
+    const maxDistance = options.maxDistance ?? 160;
+    const { minX, minY, maxX, maxY } = computeDirectionalCorridor(origin, direction, maxDistance);
+    const nodeLowerBound = (node: RTreeNode<T>): number =>
+      directionalNodeLowerBound(node, origin, direction);
+
+    let bestItem: T | null = null;
+    let bestGap = Number.POSITIVE_INFINITY;
+    let bestOrderKey = '';
+    let pendingGap = 0;
+
+    const summary = runBoundedTraversal(root, {
+      frontierMode: 'min-heap',
+      minX,
+      minY,
+      maxX,
+      maxY,
+      filterChildrenOnPush: true,
+      maxNodes: normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
+      maxEntries: normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
+      maxPredicateCalls: normalizeCap(
+        options.maxPredicateCalls,
+        DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
+      ),
+      budget: options.budget,
+      nodeLowerBound,
+      canStopOptimally: (top) =>
+        top.lb > maxDistance ||
+        (bestItem !== null &&
+          (top.lb > bestGap ||
+            (top.lb === bestGap &&
+              compareCanonicalStrings(top.node.minOrderKey, bestOrderKey) > 0))),
+      shouldPushChild: (child, lb) =>
+        lb <= maxDistance &&
+        (bestItem === null ||
+          lb < bestGap ||
+          (lb === bestGap && compareCanonicalStrings(child.minOrderKey, bestOrderKey) <= 0)),
+      testGeometry: (it, orderKey) => {
+        const gap = directionalItemGap(it, origin, direction);
+        if (gap < 0 || gap > maxDistance) return false;
+        if (
+          bestItem !== null &&
+          (gap > bestGap ||
+            (gap === bestGap && compareCanonicalStrings(orderKey, bestOrderKey) >= 0))
+        ) {
+          return false;
+        }
+        pendingGap = gap;
+        return true;
+      },
+      predicate,
+      onAccept: (it, orderKey) => {
+        bestGap = pendingGap;
+        bestItem = it.value;
+        bestOrderKey = orderKey;
+        return false;
+      },
+    });
+
+    const complete = summary.reason === undefined;
+    const best =
+      complete && bestItem !== null
+        ? { item: bestItem, gap: Math.round(bestGap * 100) / 100 }
+        : null;
+    return {
+      items: best ? [best] : [],
+      best,
+      complete,
+      ...(summary.reason && summary.reason !== 'max-results' ? { reason: summary.reason } : {}),
+      nodesVisited: summary.nodesVisited,
+      entriesVisited: summary.entriesVisited,
+      predicateCalls: summary.predicateCalls,
+    };
+  };
+
   const queryRectWithStats = (
     minX: number,
     minY: number,
@@ -223,41 +454,35 @@ export function buildSpatialIndex<T>(
     maxResults = 128,
     predicate?: (candidate: T) => boolean,
   ): SpatialQueryResult<T> => {
-    const results: T[] = [];
-    const stack: RTreeNode<T>[] = [root];
-    let examined = 0;
-    let predicateCalls = 0;
-    let nodesVisited = 0;
-    let truncated = false;
-    while (stack.length > 0 && results.length < maxResults) {
-      const node = stack.pop()!;
-      nodesVisited++;
-      if (node.maxX < minX || node.minX > maxX || node.maxY < minY || node.minY > maxY) {
-        continue;
-      }
-      if (node.leaf && node.items) {
-        for (let i = 0; i < node.items.length; i++) {
-          const it = node.items[i];
-          examined++;
-          if (it.maxX >= minX && it.minX <= maxX && it.maxY >= minY && it.minY <= maxY) {
-            if (predicate) {
-              predicateCalls++;
-              if (!predicate(it.value)) continue;
-            }
-            results.push(it.value);
-            if (results.length >= maxResults) {
-              truncated = i + 1 < node.items.length || stack.length > 0;
-              break;
-            }
-          }
-        }
-      } else if (node.children) {
-        for (let i = node.children.length - 1; i >= 0; i--) {
-          stack.push(node.children[i]);
-        }
-      }
+    if (maxResults <= 0) {
+      return { values: [], truncated: false, examined: 0, predicateCalls: 0, nodesVisited: 0 };
     }
-    return { values: results, truncated, examined, predicateCalls, nodesVisited };
+    const results: T[] = [];
+    const summary = runBoundedTraversal(root, {
+      frontierMode: 'stack',
+      minX,
+      minY,
+      maxX,
+      maxY,
+      filterChildrenOnPush: false,
+      maxNodes: Number.POSITIVE_INFINITY,
+      maxEntries: Number.POSITIVE_INFINITY,
+      maxPredicateCalls: Number.POSITIVE_INFINITY,
+      testGeometry: (it) =>
+        it.maxX >= minX && it.minX <= maxX && it.maxY >= minY && it.minY <= maxY,
+      predicate,
+      onAccept: (it) => {
+        results.push(it.value);
+        return results.length >= maxResults;
+      },
+    });
+    return {
+      values: results,
+      truncated: summary.reason === 'max-results',
+      examined: summary.entriesVisited,
+      predicateCalls: summary.predicateCalls,
+      nodesVisited: summary.nodesVisited,
+    };
   };
 
   const queryRect = (
@@ -271,75 +496,31 @@ export function buildSpatialIndex<T>(
 
   const queryNearestInDirection = (
     origin: BoxRect,
-    direction: 'left' | 'right' | 'top' | 'bottom',
+    direction: SearchDirection,
     predicate: (candidate: T) => boolean,
     maxDistance = 160,
   ): { readonly item: T; readonly gap: number } | null => {
     let bestItem: T | null = null;
     let bestGap = maxDistance + 0.001;
     let bestOrderKey = '';
-
-    const minX =
-      direction === 'left'
-        ? origin.left - maxDistance
-        : direction === 'right'
-          ? origin.right - 0.5
-          : origin.left;
-    const maxX =
-      direction === 'right'
-        ? origin.right + maxDistance
-        : direction === 'left'
-          ? origin.left + 0.5
-          : origin.right;
-    const minY =
-      direction === 'top'
-        ? origin.top - maxDistance
-        : direction === 'bottom'
-          ? origin.bottom - 0.5
-          : origin.top;
-    const maxY =
-      direction === 'bottom'
-        ? origin.bottom + maxDistance
-        : direction === 'top'
-          ? origin.top + 0.5
-          : origin.bottom;
+    const { minX, minY, maxX, maxY } = computeDirectionalCorridor(origin, direction, maxDistance);
 
     const stack: RTreeNode<T>[] = [root];
     while (stack.length > 0) {
       const node = stack.pop()!;
-      if (node.maxX < minX || node.minX > maxX || node.maxY < minY || node.minY > maxY) {
-        continue;
-      }
-      // Best-so-far distance pruning on node bounds
-      if (direction === 'right' && node.minX - origin.right > bestGap) continue;
-      if (direction === 'left' && origin.left - node.maxX > bestGap) continue;
-      if (direction === 'bottom' && node.minY - origin.bottom > bestGap) continue;
-      if (direction === 'top' && origin.top - node.maxY > bestGap) continue;
-
+      if (node.maxX < minX || node.minX > maxX || node.maxY < minY || node.minY > maxY) continue;
+      if (directionalNodeLowerBound(node, origin, direction) > bestGap) continue;
       if (node.leaf && node.items) {
+        const keys = node.orderKeys!;
         for (let i = 0; i < node.items.length; i++) {
           const it = node.items[i];
-          let gap: number;
-          if (direction === 'right') {
-            if (it.minX < origin.right - 0.5) continue;
-            if (Math.min(it.maxY, origin.bottom) - Math.max(it.minY, origin.top) <= 0) continue;
-            gap = Math.max(0, it.minX - origin.right);
-          } else if (direction === 'left') {
-            if (it.maxX > origin.left + 0.5) continue;
-            if (Math.min(it.maxY, origin.bottom) - Math.max(it.minY, origin.top) <= 0) continue;
-            gap = Math.max(0, origin.left - it.maxX);
-          } else if (direction === 'bottom') {
-            if (it.minY < origin.bottom - 0.5) continue;
-            if (Math.min(it.maxX, origin.right) - Math.max(it.minX, origin.left) <= 0) continue;
-            gap = Math.max(0, it.minY - origin.bottom);
-          } else {
-            if (it.maxY > origin.top + 0.5) continue;
-            if (Math.min(it.maxX, origin.right) - Math.max(it.minX, origin.left) <= 0) continue;
-            gap = Math.max(0, origin.top - it.maxY);
-          }
-          const orderKey = spatialOrderKey(it);
+          const gap = directionalItemGap(it, origin, direction);
+          if (gap < 0) continue;
+          const orderKey = keys[i];
           if (
-            (gap < bestGap || (gap === bestGap && (bestItem === null || compareCanonicalStrings(orderKey, bestOrderKey) < 0))) &&
+            (gap < bestGap ||
+              (gap === bestGap &&
+                (bestItem === null || compareCanonicalStrings(orderKey, bestOrderKey) < 0))) &&
             predicate(it.value)
           ) {
             bestGap = gap;
@@ -348,9 +529,7 @@ export function buildSpatialIndex<T>(
           }
         }
       } else if (node.children) {
-        for (let i = node.children.length - 1; i >= 0; i--) {
-          stack.push(node.children[i]);
-        }
+        for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
       }
     }
 
@@ -362,6 +541,27 @@ export function buildSpatialIndex<T>(
     queryRect,
     queryRectWithStats,
     queryNearestInDirection,
+    queryBounded,
+    nearestBounded,
+  };
+}
+
+/**
+ * Builds a zero-dependency Sort-Tile-Recursive (STR) packed static R-Tree in O(N log N).
+ * Handles extreme UI scale disparities (16px icons alongside 2560px full-bleed headers)
+ * without any fixed grid bucket-width tuning, supporting both fast overlap broad-phase
+ * queries and 4-way nearest visible neighbor lookups.
+ */
+export function buildSpatialIndex<T>(
+  rawItems: readonly SpatialItem<T>[],
+  nodeCapacity = DEFAULT_NODE_CAPACITY,
+): SpatialIndex<T> {
+  const idx = buildBoundedSpatialIndex(rawItems, nodeCapacity);
+  return {
+    size: idx.size,
+    queryRect: idx.queryRect,
+    queryRectWithStats: idx.queryRectWithStats,
+    queryNearestInDirection: idx.queryNearestInDirection,
   };
 }
 

@@ -1,5 +1,5 @@
 import { validateBoxRect } from '../geometry.js';
-import { buildSpatialIndex, type SpatialIndex } from '../spatial-index.js';
+import { buildBoundedSpatialIndex, type BoundedSpatialIndex } from '../spatial-index.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { BoxRect } from '../types/bounds.js';
 import type { OpticalOcclusionOverflow, OpticalOcclusionSkip } from '../types/paint.js';
@@ -247,9 +247,9 @@ export function createOpticalOcclusionIndex(
       evaluate: () => ({ occluded: false, occludedRatio: 0 }),
     };
   }
-  let spatialIndex: SpatialIndex<BoxRect> | null = null;
+  let spatialIndex: BoundedSpatialIndex<BoxRect> | null = null;
   if (valid.length > 8) {
-    spatialIndex = buildSpatialIndex(
+    spatialIndex = buildBoundedSpatialIndex(
       valid.map((rect, idx) => ({
         minX: rect.left,
         minY: rect.top,
@@ -266,13 +266,18 @@ export function createOpticalOcclusionIndex(
       if (!spatialIndex) {
         return evaluateOpticalOcclusionUnchecked(targetRect, valid);
       }
-      const hits = spatialIndex.queryRect(
+      const hits = spatialIndex.queryBounded(
         targetRect.left,
         targetRect.top,
         targetRect.right,
         targetRect.bottom,
-        valid.length,
-      );
+        {
+          maxResults: valid.length,
+          maxNodesVisited: Math.max(256, valid.length * 2),
+          maxEntriesVisited: Math.max(384, valid.length),
+          maxPredicateCalls: Math.max(384, valid.length),
+        },
+      ).items;
       if (hits.length === 0) {
         return { occluded: false, occludedRatio: 0 };
       }

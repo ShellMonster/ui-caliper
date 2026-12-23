@@ -99,25 +99,34 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
 
   if (collisionCandidates.length < 2 || !sharedAtomIndex) return;
   const isCollisionEntry = (entry: FrameAtomIndexEntry): boolean => entry.isCollision;
+  const ruleBudget = session.createRuleSpatialBudget();
+  const initialBudget = {
+    nodes: ruleBudget.nodesRemaining,
+    entries: ruleBudget.entriesRemaining,
+    predicateCalls: ruleBudget.predicateCallsRemaining,
+  };
 
   for (let c = 0; c < collisionCandidates.length; c++) {
     if (session.isFindingsFull()) break;
     const { atom: cur, idx: curIdx } = collisionCandidates[c];
     const curBounds = resolveSpatialBounds(cur);
-    const nearbyQuery = sharedAtomIndex.queryRectWithStats(
+    const nearbyQuery = sharedAtomIndex.queryBounded(
       curBounds.minX - 2,
       curBounds.minY,
       curBounds.maxX + 2,
       curBounds.maxY,
-      MAX_COMPARISONS_PER_ATOM + 1,
-      isCollisionEntry,
+      {
+        maxResults: MAX_COMPARISONS_PER_ATOM + 1,
+        predicate: isCollisionEntry,
+        budget: ruleBudget,
+      },
     );
     session.consumeCandidateStats(
-      nearbyQuery.examined,
-      nearbyQuery.truncated,
+      nearbyQuery.entriesVisited,
+      !nearbyQuery.complete,
       MAX_COMPARISONS_PER_ATOM,
     );
-    const nearby = nearbyQuery.values;
+    const nearby = nearbyQuery.items;
 
     for (let i = 0; i < nearby.length; i++) {
       const entry = nearby[i];
@@ -360,4 +369,5 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
       }
     }
   }
+  session.commitRuleSpatialBudget(initialBudget, ruleBudget);
 }

@@ -1,5 +1,5 @@
 import { clamp, round2 } from '../core/geometry.js';
-import { buildSpatialIndex } from '../core/spatial-index.js';
+import { buildBoundedSpatialIndex } from '../core/spatial-index.js';
 import type { VisualAtom } from '../core/types/atom.js';
 import type { BoxRect } from '../core/types/bounds.js';
 
@@ -177,7 +177,7 @@ function pruneSubsumedRects(rects: readonly BoxRect[]): readonly BoxRect[] | und
   const topContainerAreas = topContainerIndices.map(
     (idx) => unique[idx].width * unique[idx].height,
   );
-  const spatialIndex = buildSpatialIndex(
+  const spatialIndex = buildBoundedSpatialIndex(
     unique.map((rect, idx) => ({
       minX: rect.left,
       minY: rect.top,
@@ -204,13 +204,13 @@ function pruneSubsumedRects(rects: readonly BoxRect[]): readonly BoxRect[] | und
     }
 
     if (!subsumed) {
-      const nearby = spatialIndex.queryRect(
+      const nearby = spatialIndex.queryBounded(
         candidate.left,
         candidate.top,
         candidate.right,
         candidate.bottom,
-        MAX_SPATIAL_PROBES_PER_RECT,
-      );
+        { maxResults: MAX_SPATIAL_PROBES_PER_RECT },
+      ).items;
       for (let k = 0; k < nearby.length; k++) {
         const otherIdx = nearby[k];
         if (otherIdx !== i && containsRect(unique[otherIdx], candidate)) {
