@@ -5,7 +5,6 @@ import { RULE_CATALOG } from '../core/rule-catalog.js';
 import {
   VALID_LAYER_KINDS,
   type LayerKind,
-  type PageScanResult,
   type ReportLang,
 } from '../core/types.js';
 import {
@@ -17,7 +16,7 @@ import {
   type ViewCoverageSummary,
 } from './coverage-summary.js';
 import {
-  describeFinding,
+  describeFinding, coverageView, type ScanView,
   formatSpacingMeasuredUnit,
   toReportFinding,
 } from './finding-evidence.js';
@@ -117,12 +116,14 @@ function safeLayerClass(kind: unknown): 'layer-base' | 'layer-overlay' {
 }
 
 export function buildHtmlReport(
-  results: readonly PageScanResult[],
+  results: readonly ScanView[],
   options: HtmlReportOptions = {},
 ): string {
   const lang: ReportLang = normalizeReportLang(options.lang);
   const en = lang === 'en';
   const opticalSkipMessages = {
+    'pixel-limit-exceeded': en ? 'Optical checks skipped due to image size.' : '图片尺寸超限，已跳过光学检测。',
+    'screenshot-failed': en ? 'Optical checks skipped due to screenshot failure.' : '截图失败，已跳过光学检测。',
     backdrop: en
       ? 'Optical checks skipped because a backdrop may affect the screenshot.'
       : '遮罩可能影响截图，已跳过光学检测。',
@@ -132,8 +133,8 @@ export function buildHtmlReport(
   };
   const totalFindings = results.reduce((sum, r) => sum + r.analysis.metrics.findingCount, 0);
   const totalCrops = results.reduce((sum, r) => sum + (r.crops?.length ?? 0), 0);
-  const reportCoverage = summarizeReportCoverage(results, lang);
-  const viewCoverages = results.map((r) => summarizeViewCoverage(r, lang));
+  const reportCoverage = summarizeReportCoverage(results.map(coverageView), lang);
+  const viewCoverages = results.map((r) => summarizeViewCoverage(coverageView(r), lang));
   const scorableScores: number[] = [];
   for (let i = 0; i < results.length; i++) {
     const res = results[i];
@@ -324,6 +325,9 @@ export function buildHtmlReport(
         </div>
         ${errorBanner}
         ${renderCoveragePanel(viewCoverage, lang)}
+        ${res.httpStatus !== undefined ? `<div class="sub">HTTP ${escapeHtml(res.httpStatus)}</div>` : ''}
+        ${(res.imageErrors ?? []).map(error => `<div class="err-box">${escapeHtml(error)}</div>`).join('')}
+        ${(res.layerAttempts ?? []).filter(a => a.error).map(a => `<div class="err-box">${escapeHtml(a.label)} · ${escapeHtml(a.triggerSelector)} · ${escapeHtml(a.error)}</div>`).join('')}
         ${res.opticalSkipReason ? `<div class="sub">${escapeHtml(opticalSkipMessages[res.opticalSkipReason])}</div>` : ''}
         ${cropsHtml}
         ${findingsHtml}
@@ -453,7 +457,7 @@ export interface WriteReportResult {
  * never blocks persisting `report.json`, and returns explicit error details instead of swallowing them.
  */
 export async function writeScanReportFiles(
-  results: readonly PageScanResult[],
+  results: readonly ScanView[],
   outDir: string,
   options: HtmlReportOptions = {},
 ): Promise<WriteReportResult> {
@@ -478,7 +482,7 @@ export async function writeScanReportFiles(
         ...view.analysis,
         findings: view.analysis.findings.map(f => toReportFinding(f, view)),
       },
-      coverageSummary: summarizeViewCoverage(view, lang),
+      coverageSummary: summarizeViewCoverage(coverageView(view), lang),
     }));
     await writeFile(jsonTarget, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     reportJsonPath = jsonTarget;

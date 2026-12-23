@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium, type Browser, type JSHandle, type Page } from 'playwright';
+import { chromium, devices, type Browser, type BrowserContext, type JSHandle, type Page } from 'playwright';
 import {
   isOpticalCardCandidate,
   isOpticalControlCandidate,
@@ -17,7 +17,7 @@ import {
 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../core/layer-rules.js';
-import { extractVisualAtomsInBrowser, type DomExtractOptions } from './dom-extractor.js';
+import { extractVisualAtomsInBrowser, type DomExtractResult, type DomExtractOptions } from './dom-extractor.js';
 import {
   runLayerBrowserProbe,
   type DiscoveredInitialOverlay,
@@ -37,7 +37,8 @@ import {
 import type { PillOpticalOptions } from '../../core/pill-optical.js';
 import { analyzeAtomsAndOptical } from '../../core/pipeline.js';
 import { writeScanReportFiles } from '../../report/html-report.js';
-import { decodePng, type PixelImage } from '../../core/png-codec.js';
+import type { LayerAttempt, ScanView, WebScanTimings } from '../../report/finding-evidence.js';
+import { MAX_PNG_PIXELS, MAX_PNG_DIMENSION, decodePng, type PixelImage } from '../../core/png-codec.js';
 import { buildOverlayDto } from '../../core/rails.js';
 import {
   attachCropPathsToAnalysis,
@@ -55,7 +56,7 @@ import {
   type FindingCropArtifact,
   type LayerKind,
   type LayerMeta,
-  type PageScanResult,
+
   type RailGridAnalysis,
   type ReportLang,
   type ViewportPreset,
@@ -82,7 +83,17 @@ export interface ScanTargetOptions {
   readonly cropOptions?: CropPlanOptions;
   readonly showGlobalRails?: boolean;
   readonly waitAfterLoadMs?: number;
-  /** Navigation timeout in ms (1000..120000). Default: 25000 */
+  readonly readySelector?: string;
+  readonly waitForReady?: (page: Page, url: string) => Promise<void>;
+  readonly waitForFonts?: boolean;
+  readonly allowHttpErrorStatus?: boolean;
+  /** Reuse a page serially. Defaults to true when localStorageInit is supplied. */
+  readonly sharedSession?: boolean;
+  /** Maximum independent pages in flight (1..4). */
+  readonly concurrency?: number;
+  /** Enable touch, mobile layout and mobile Chromium UA on phone presets. */
+  readonly mobileEmulation?: boolean;
+  /** Per URL and viewport deadline in ms (1000..120000). Default: 25000 */
   readonly timeoutMs?: number;
   readonly localStorageInit?: Record<string, string>;
   readonly extractOptions?: DomExtractOptions;
@@ -239,6 +250,7 @@ async function captureFindingCrops(
   analysis: RailGridAnalysis,
   cropsDir: string,
   filePrefix: string,
+  imageErrors: string[],
   cropOptions?: CropPlanOptions,
   layer?: LayerMeta,
   lang: ReportLang = 'zh',
@@ -271,6 +283,9 @@ async function captureFindingCrops(
         path: shotPath,
         clip: item.clip,
       });
+    } catch (err) {
+      imageErrors.push(`crop ${item.id}: ${errorText(err)}`);
+      continue;
     } finally {
       await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
     }
@@ -293,33 +308,6 @@ function hasOpticalTargets(atoms: readonly VisualAtom[]): VisualAtom[] {
   return atoms.filter((a) => isOpticalControlCandidate(a) || isOpticalCardCandidate(a));
 }
 
-function buildWebPageScanResult(params: {
-  readonly url: string;
-  readonly title: string;
-  readonly scaleFactor: number;
-  readonly viewport: ViewportPreset;
-  readonly analysis: RailGridAnalysis;
-  readonly layer?: LayerMeta;
-  readonly opticalSkipReason?: PageScanResult['opticalSkipReason'];
-  readonly screenshotPath?: string;
-  readonly crops?: readonly FindingCropArtifact[];
-}): PageScanResult {
-  return {
-    url: params.url,
-    title: params.title,
-    platform: 'web',
-    unit: 'px',
-    scaleFactor: params.scaleFactor,
-    ...(params.layer ? { layer: params.layer } : {}),
-    viewport: params.viewport,
-    analysis: params.analysis,
-    ...(params.opticalSkipReason ? { opticalSkipReason: params.opticalSkipReason } : {}),
-    screenshotPath: params.screenshotPath,
-    crops: params.crops,
-    scannedAt: new Date().toISOString(),
-  };
-}
-
 async function captureDecodedForOpticalIfNeeded(
   page: Page,
   atoms: readonly VisualAtom[],
@@ -332,7 +320,7 @@ async function captureDecodedForOpticalIfNeeded(
   decodedScreenshot?: PixelImage;
   scaleFactor: number;
   watermarksIsolated: number;
-  opticalSkipReason?: PageScanResult['opticalSkipReason'];
+  opticalSkipReason?: ScanView['opticalSkipReason'];
 }> {
   if (!checkPillOptical) return { scaleFactor: fallbackScaleFactor, watermarksIsolated: 0 };
   const candidates = hasOpticalTargets(atoms);
@@ -388,101 +376,137 @@ async function captureDecodedForOpticalIfNeeded(
   }
 }
 
-export async function analyzeOpenPage(
+function newTimings(): WebScanTimings {
+  return { navigationMs: 0, waitMs: 0, extractionMs: 0, imageMs: 0, coreMs: 0, renderSaveMs: 0, reloadCount: 0, totalMs: 0 };
+}
+
+async function timed<T>(timings: WebScanTimings, key: Exclude<keyof WebScanTimings, 'reloadCount' | 'totalMs'>, run: () => T | Promise<T>): Promise<T> {
+  const start = performance.now();
+  try {
+    return await run();
+  } finally {
+    timings[key] += performance.now() - start;
+  }
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+interface OpenPageOptions extends Pick<ScanTargetOptions,
+  'extractOptions' | 'analyzerOptions' | 'checkPillOptical' | 'pillOpticalOptions' |
+  'isolateWatermarks' | 'cropOptions' | 'showGlobalRails' | 'lang' | 'captureScreenshots'> {
+  screenshotPath?: string;
+  cropsDir?: string;
+  cropFilePrefix?: string;
+}
+
+async function measureView(
   page: Page,
   viewport: ViewportPreset,
-  options: {
-    extractOptions?: DomExtractOptions;
-    analyzerOptions?: AnalyzerOptions;
-    checkPillOptical?: boolean;
-    pillOpticalOptions?: PillOpticalOptions;
-    isolateWatermarks?: boolean;
-    screenshotPath?: string;
-    cropsDir?: string;
-    cropFilePrefix?: string;
-    cropOptions?: CropPlanOptions;
-    showGlobalRails?: boolean;
-  } = {},
-): Promise<PageScanResult> {
-  validateViewport(viewport);
-  if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
-    throw new TypeError(
-      `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
-    );
-  }
-
-  await ensureBrowserEvalShim(page);
-  const extracted = await page.evaluate(extractVisualAtomsInBrowser, options.extractOptions ?? {});
+  extracted: DomExtractResult,
+  options: OpenPageOptions,
+  timings: WebScanTimings,
+  dpr: number,
+  layer?: LayerMeta,
+  isolation?: LayerPixelIsolationPlan,
+): Promise<ScanView> {
+  const { width, height } = extracted.viewport;
+  const physicalWidth = Math.ceil(width * dpr);
+  const physicalHeight = Math.ceil(height * dpr);
+  const tooLarge = physicalWidth * physicalHeight > MAX_PNG_PIXELS ||
+    Math.max(physicalWidth, physicalHeight) > MAX_PNG_DIMENSION;
   const checkPillOptical = options.checkPillOptical ?? true;
-  const isolateWatermarks = options.isolateWatermarks ?? true;
-  const fallbackScale = await page
-    .evaluate(() => window.devicePixelRatio || 1)
-    .catch(() => 1);
-  const { decodedScreenshot, scaleFactor, watermarksIsolated } =
-    await captureDecodedForOpticalIfNeeded(
-      page,
-      extracted.atoms,
-      extracted.viewport.width,
-      checkPillOptical,
-      isolateWatermarks,
-      undefined,
-      fallbackScale,
-    );
-  const pageMeta =
-    watermarksIsolated > 0
-      ? { ...extracted.pageMeta, watermarksIsolated }
-      : extracted.pageMeta;
-  let analysis = analyzeAtomsAndOptical({
+  const imageErrors: string[] = [];
+  const lang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
+  const { decodedScreenshot, scaleFactor, watermarksIsolated, opticalSkipReason } =
+    await timed(timings, 'imageMs', async (): Promise<Awaited<ReturnType<typeof captureDecodedForOpticalIfNeeded>>> => {
+      if (tooLarge) {
+        return { scaleFactor: dpr, watermarksIsolated: 0,
+          opticalSkipReason: checkPillOptical ? 'pixel-limit-exceeded' : undefined };
+      }
+      try {
+        return await captureDecodedForOpticalIfNeeded(page, extracted.atoms, width,
+          checkPillOptical, options.isolateWatermarks, isolation, dpr);
+      } catch (err) {
+        imageErrors.push(`optical: ${errorText(err)}`);
+        return { scaleFactor: dpr, watermarksIsolated: 0, opticalSkipReason: 'screenshot-failed' };
+      }
+    });
+
+  let analysis = await timed(timings, 'coreMs', () => analyzeAtomsAndOptical({
     atoms: extracted.atoms,
     viewport: extracted.viewport,
     platform: 'web',
     unit: 'px',
     scaleFactor,
-    pageMeta,
+    layer,
+    pageMeta: watermarksIsolated ? { ...extracted.pageMeta, watermarksIsolated } : extracted.pageMeta,
     opticalOcclusions: extracted.opticalOcclusions,
-    lang: options.analyzerOptions?.lang,
+    lang,
     stats: { ...extracted.stats, watermarksIsolated },
     decodedScreenshot,
     analyzerOptions: options.analyzerOptions,
     checkPillOptical,
     pillOpticalOptions: options.pillOpticalOptions,
-  });
+  }));
 
-  let savedShot: string | undefined;
-  if (options.screenshotPath) {
-    await captureOverlayScreenshot(
-      page,
-      analysis,
-      options.screenshotPath,
-      options.showGlobalRails ?? true,
-    );
-    savedShot = options.screenshotPath;
-  }
-
+  let screenshotPath: string | undefined;
   let crops: FindingCropArtifact[] | undefined;
-  if (options.cropsDir && analysis.findings.length > 0) {
-    const captured = await captureFindingCrops(
-      page,
-      analysis,
-      options.cropsDir,
-      options.cropFilePrefix ?? viewport.id,
-      options.cropOptions,
-      undefined,
-      normalizeReportLang(options.analyzerOptions?.lang),
-    );
-    crops = captured.crops;
-    analysis = attachCropPathsToAnalysis(analysis, captured.findingToCropPath);
-  }
-
-  return buildWebPageScanResult({
-    url: page.url(),
-    title: await page.title(),
-    scaleFactor,
-    viewport,
-    analysis,
-    screenshotPath: savedShot,
-    crops,
+  const hasFindings = analysis.findings.length > 0;
+  await timed(timings, 'renderSaveMs', async () => {
+    const saveOverview = options.screenshotPath && (options.captureScreenshots !== 'on-finding' || hasFindings);
+    if (tooLarge) {
+      if (saveOverview || (options.cropsDir && hasFindings)) {
+        imageErrors.push(`image size exceeds capture limit: ${physicalWidth}x${physicalHeight}`);
+      }
+      return;
+    }
+    if (saveOverview && options.screenshotPath) {
+      try {
+        await captureOverlayScreenshot(page, analysis, options.screenshotPath, options.showGlobalRails ?? true, layer);
+        screenshotPath = options.screenshotPath;
+      } catch (err) {
+        imageErrors.push(`overview: ${errorText(err)}`);
+      }
+    }
+    if (options.cropsDir && hasFindings) {
+      try {
+        const captured = await captureFindingCrops(page, analysis, options.cropsDir,
+          options.cropFilePrefix ?? viewport.id, imageErrors, options.cropOptions, layer, lang);
+        crops = captured.crops;
+        analysis = attachCropPathsToAnalysis(analysis, captured.findingToCropPath);
+      } catch (err) {
+        imageErrors.push(`crops: ${errorText(err)}`);
+      }
+    }
   });
+  return {
+    url: page.url(), title: await page.title().catch(() => ''), platform: 'web', unit: 'px',
+    phase: 'complete', timings, scaleFactor, viewport, analysis, layer, opticalSkipReason,
+    screenshotPath, crops, scannedAt: new Date().toISOString(),
+    ...(imageErrors.length ? { imageErrors } : {}),
+  };
+}
+
+export async function analyzeOpenPage(
+  page: Page,
+  viewport: ViewportPreset,
+  options: OpenPageOptions = {},
+): Promise<ScanView> {
+  validateViewport(viewport);
+  if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
+    throw new TypeError(`isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`);
+  }
+  const start = performance.now();
+  const timings = newTimings();
+  await ensureBrowserEvalShim(page);
+  const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
+  const extracted = await timed(timings, 'extractionMs', () =>
+    page.evaluate(extractVisualAtomsInBrowser, options.extractOptions ?? {}));
+  const view = await measureView(page, viewport, extracted, options, timings, dpr);
+  timings.totalMs = performance.now() - start;
+  return view;
 }
 
 function createEmptyAnalysis(viewport: ViewportPreset): RailGridAnalysis {
@@ -536,7 +560,7 @@ export function launchScanBrowser(checkPillOptical = true): Promise<Browser> {
 }
 
 export async function scanUrls(options: ScanTargetOptions): Promise<{
-  results: PageScanResult[];
+  results: ScanView[];
   reportJsonPath?: string;
   reportHtmlPath?: string;
   reportWriteErrors?: readonly string[];
@@ -567,7 +591,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
     );
   }
-  const isolateWatermarks = options.isolateWatermarks ?? true;
   const maxLayersPerPage = validateLayerOptions({
     exploreLayers: options.exploreLayers,
     maxLayersPerPage: options.maxLayersPerPage,
@@ -590,659 +613,613 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const shotsDir = outDir ? resolve(outDir, 'screenshots') : undefined;
   const cropsDir = shotsDir ? resolve(shotsDir, 'crops') : undefined;
-  if (outDir) {
-    await mkdir(outDir, { recursive: true });
-    if (captureMode !== 'never' && shotsDir) {
-      await mkdir(shotsDir, { recursive: true });
+  const concurrency = options.concurrency === undefined ? 1 : options.concurrency;
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
+    throw new RangeError('concurrency must be an integer in [1, 4]');
+  }
+  for (const key of ['allowHttpErrorStatus', 'waitForFonts', 'sharedSession', 'mobileEmulation'] as const) {
+    if (options[key] !== undefined && typeof options[key] !== 'boolean') {
+      throw new TypeError(`${key} must be a boolean`);
     }
   }
-
-  let browser: Browser | undefined;
-  const results: PageScanResult[] = [];
+  if (options.readySelector !== undefined &&
+      (typeof options.readySelector !== 'string' || !options.readySelector.trim())) {
+    throw new TypeError('readySelector must be a non-empty string');
+  }
+  if (options.waitForReady !== undefined && typeof options.waitForReady !== 'function') {
+    throw new TypeError('waitForReady must be a function');
+  }
+  const shared = options.sharedSession ?? !!options.localStorageInit;
+  const results: ScanView[] = [];
   let reportJsonPath: string | undefined;
   let reportHtmlPath: string | undefined;
   let reportWriteErrors: readonly string[] | undefined;
 
+  const browser = await launchScanBrowser(options.checkPillOptical);
   try {
-    browser = await launchScanBrowser(options.checkPillOptical);
-    const context = await browser.newContext({
-      viewport: { width: viewports[0].width, height: viewports[0].height },
-      deviceScaleFactor: 2,
-      serviceWorkers: 'block',
-    });
-
-    await context.addInitScript(BROWSER_EVAL_SHIM);
-
-    if (options.localStorageInit && Object.keys(options.localStorageInit).length > 0) {
-      await context.addInitScript((entries: Record<string, string>) => {
-        for (const [k, v] of Object.entries(entries)) {
-          window.localStorage.setItem(k, v);
+    // Touch/UA settings are immutable within a context. Share only within the same profile.
+    const sessions = new Map<boolean, Page>();
+    const lastResponse = new WeakMap<Page, { documentUrl: string; status: number }>();
+    const scanTarget = async (vp: ViewportPreset, url: string, ordinal: number) => {
+      const results: ScanView[] = [];
+      const attempts: LayerAttempt[] = [];
+      const timings = newTimings();
+      const started = performance.now();
+      const mobile = !!options.mobileEmulation && (vp.id === 'iphone-15' || vp.id === 'pixel-8');
+      let context: BrowserContext | undefined;
+      let httpStatus: number | undefined;
+      let phase: ScanView['phase'] = 'setup';
+      let expired = false;
+      let rejectCallback: (reason: Error) => void;
+      const cancellation = new Promise<never>((_, reject) => { rejectCallback = reject; });
+      // A page close cancels pending browser operations, including rAF, probes and screenshots.
+      // SDK callbacks can also await non-browser work, so race them against the same deadline.
+      const timeoutError = () => new Error(`Timed out after ${navTimeoutMs}ms during ${phase}`);
+      const deadline = setTimeout(() => {
+        expired = true;
+        if (context) void context.close().catch(() => {});
+        rejectCallback(timeoutError());
+      }, navTimeoutMs);
+      cancellation.catch(() => {});
+      const remaining = () => {
+        const ms = Math.ceil(started + navTimeoutMs - performance.now());
+        if (expired || ms <= 0) throw timeoutError();
+        return ms;
+      };
+      try {
+        let session = sessions.get(mobile);
+        if (!session || session.isClosed()) {
+          context = await browser.newContext({
+            viewport: { width: vp.width, height: vp.height },
+            deviceScaleFactor: 2,
+            serviceWorkers: 'block',
+            ...(mobile ? { isMobile: true, hasTouch: true, userAgent: devices['Pixel 8'].userAgent } : {}),
+          });
+          remaining();
+          await context.addInitScript(BROWSER_EVAL_SHIM);
+          if (options.localStorageInit && Object.keys(options.localStorageInit).length > 0) {
+            await context.addInitScript((entries: Record<string, string>) => {
+              for (const [k, v] of Object.entries(entries)) window.localStorage.setItem(k, v);
+            }, options.localStorageInit);
+          }
+          session = await context.newPage();
+          if (shared) sessions.set(mobile, session);
+        } else {
+          context = session.context();
+          await session.setViewportSize({ width: vp.width, height: vp.height });
         }
-      }, options.localStorageInit);
-    }
-
-    const page = await context.newPage();
-
-    for (const vp of viewports) {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
-
-      for (let idx = 0; idx < options.urls.length; idx++) {
-        const url = options.urls[idx];
+        const page = session;
         const loadBaselinePage = async () => {
-          const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: navTimeoutMs });
-          if (multiLayerEnabled && /^https?:/i.test(url.trim()) && !response?.ok()) {
-            throw new Error(response ? `HTTP ${response.status()} loading page` : 'Missing HTTP response');
+          phase = 'navigation';
+          httpStatus = undefined;
+          const response = await timed(timings, 'navigationMs', () =>
+            page.goto(url, { waitUntil: 'domcontentloaded', timeout: remaining() }));
+          if (/^https?:/i.test(url.trim())) {
+            const documentUrl = page.url().split('#')[0];
+            const previous = lastResponse.get(page);
+            // Playwright returns null for same-document fragment navigations.
+            httpStatus = response?.status() ?? (previous?.documentUrl === documentUrl ? previous.status : undefined);
+            if (httpStatus === undefined) throw new Error('Missing HTTP response');
+            lastResponse.set(page, { documentUrl, status: httpStatus });
+            if (!options.allowHttpErrorStatus && (httpStatus < 200 || httpStatus >= 400)) {
+              throw new Error(`HTTP ${httpStatus} loading page`);
+            }
           }
-          await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
-          if (options.beforeScan) {
-            await options.beforeScan(page, url);
-          }
-          if (waitMs > 0) {
-            await page.waitForTimeout(waitMs);
-          }
-          await ensureBrowserEvalShim(page);
-          await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
-        };
-
-        try {
-          await loadBaselinePage();
-
-          const baseLayer: LayerMeta | undefined = multiLayerEnabled
-            ? {
-                id: 'layer-0',
-                kind: 'base',
-                label: pickLang(resolvedLang, '主页面', 'Base Page'),
-                index: 0,
-              }
-            : undefined;
-
-          // Discover any initially visible overlays before base optical analysis so a modal backdrop
-          // scrim covering the viewport doesn't contaminate base-layer pixel contrast/surface readings.
-          let initialOverlays: DiscoveredInitialOverlay[] = multiLayerEnabled
-            ? await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
-                op: 'discover-initial-overlays',
-                maxOverlays: maxLayersPerPage,
-              })
-            : [];
-          const knownLayerSurfaceSelectors = new Set<string>(
-            multiLayerEnabled
-              ? [
-                  '[data-lrp-overlay-shell]',
-                  ...initialOverlays.map((overlay) => overlay.selector),
-                ]
-              : [],
-          );
-
-          // In multi-layer mode, strictly exclude initially visible overlays from the base layer
-          // so underlying main page elements are preserved and overlays are analyzed in isolated layers.
-          const baseExtractOptions: DomExtractOptions = {
-            ...options.extractOptions,
-            excludeOverlays: multiLayerEnabled
-              ? true
-              : options.extractOptions?.excludeOverlays,
-          };
-          let extracted = await page.evaluate(extractVisualAtomsInBrowser, baseExtractOptions);
-
-          // SPA cold-start hydration guard: when the initial pass yields 0 atoms on a scripted
-          // page (e.g. CSR Vue/React app still mounting after networkidle), retry with bounded
-          // stepped backoff (<= ~2.2s total) so an unhydrated shell isn't falsely scored 100/100.
-          if (extracted.atoms.length === 0) {
-            const hasScripts = await page
-              .evaluate('document.scripts.length > 0')
-              .catch(() => false);
-            if (hasScripts) {
-              for (const delayMs of [400, 700, 1100]) {
-                await page.waitForTimeout(delayMs);
-                await ensureBrowserEvalShim(page);
-                await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-                extracted = await page.evaluate(extractVisualAtomsInBrowser, baseExtractOptions);
-                if (extracted.atoms.length > 0) {
-                  if (multiLayerEnabled && initialOverlays.length === 0) {
-                    initialOverlays = await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
-                      op: 'discover-initial-overlays',
-                      maxOverlays: maxLayersPerPage,
-                    });
-                    for (const overlay of initialOverlays) {
-                      knownLayerSurfaceSelectors.add(overlay.selector);
-                    }
-                  }
-                  break;
+          phase = 'readiness';
+          await timed(timings, 'waitMs', async () => {
+            if (!options.readySelector && !options.waitForReady) {
+              await page.waitForLoadState('networkidle', { timeout: Math.min(5000, remaining()) })
+                .catch(err => { if (err.name !== 'TimeoutError') throw err; });
+            }
+            remaining();
+            if (options.beforeScan) await Promise.race([options.beforeScan(page, url), cancellation]);
+            if (options.readySelector) {
+              await page.locator(options.readySelector).first().waitFor({ state: 'visible', timeout: remaining() });
+            }
+            if (options.waitForReady) await Promise.race([options.waitForReady(page, url), cancellation]);
+            if (waitMs > 0) await page.waitForTimeout(waitMs);
+            await ensureBrowserEvalShim(page);
+            if (options.waitForFonts) {
+              await page.evaluate(async ({ ms }) => {
+                let timer: number | undefined;
+                try {
+                  await Promise.race([document.fonts.ready, new Promise<never>((_, reject) => {
+                    timer = window.setTimeout(() => reject(new Error('Timed out waiting for fonts')), ms);
+                  })]);
+                } finally {
+                  window.clearTimeout(timer);
                 }
+              }, { ms: Math.min(1500, remaining()) });
+            }
+            await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
+          });
+        };
+        await loadBaselinePage();
+        phase = 'extraction';
+        const baseLayer: LayerMeta | undefined = multiLayerEnabled
+          ? {
+              id: 'layer-0',
+              kind: 'base',
+              label: pickLang(resolvedLang, '主页面', 'Base Page'),
+              index: 0,
+            }
+          : undefined;
+
+        // Discover any initially visible overlays before base optical analysis so a modal backdrop
+        // scrim covering the viewport doesn't contaminate base-layer pixel contrast/surface readings.
+        let initialOverlays: DiscoveredInitialOverlay[] = multiLayerEnabled
+          ? await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
+              op: 'discover-initial-overlays',
+              maxOverlays: maxLayersPerPage,
+            })
+          : [];
+        const knownLayerSurfaceSelectors = new Set<string>(
+          multiLayerEnabled
+            ? [
+                '[data-lrp-overlay-shell]',
+                ...initialOverlays.map((overlay) => overlay.selector),
+              ]
+            : [],
+        );
+
+        // In multi-layer mode, strictly exclude initially visible overlays from the base layer
+        // so underlying main page elements are preserved and overlays are analyzed in isolated layers.
+        const baseExtractOptions: DomExtractOptions = {
+          ...options.extractOptions,
+          excludeOverlays: multiLayerEnabled
+            ? true
+            : options.extractOptions?.excludeOverlays,
+        };
+        const extractBase = () => timed(timings, 'extractionMs', () =>
+          page.evaluate(extractVisualAtomsInBrowser, baseExtractOptions));
+        let extracted = await extractBase();
+
+        // SPA cold-start hydration guard: when the initial pass yields 0 atoms on a scripted
+        // page (e.g. CSR Vue/React app still mounting after networkidle), retry with bounded
+        // stepped backoff (<= ~2.2s total) so an unhydrated shell isn't falsely scored 100/100.
+        if (extracted.atoms.length === 0) {
+          const hasScripts = await page
+            .evaluate('document.scripts.length > 0')
+            .catch(() => false);
+          if (hasScripts) {
+            for (const delayMs of [400, 700, 1100]) {
+              await timed(timings, 'waitMs', () => page.waitForTimeout(delayMs));
+              await ensureBrowserEvalShim(page);
+              await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+              extracted = await extractBase();
+              if (extracted.atoms.length > 0) {
+                if (multiLayerEnabled && initialOverlays.length === 0) {
+                  initialOverlays = await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
+                    op: 'discover-initial-overlays',
+                    maxOverlays: maxLayersPerPage,
+                  });
+                  for (const overlay of initialOverlays) {
+                    knownLayerSurfaceSelectors.add(overlay.selector);
+                  }
+                }
+                break;
               }
             }
           }
-          const checkPillOptical = options.checkPillOptical ?? true;
-          const { decodedScreenshot, scaleFactor, watermarksIsolated, opticalSkipReason } =
-            await captureDecodedForOpticalIfNeeded(
-              page,
-              extracted.atoms,
-              extracted.viewport.width,
-              checkPillOptical,
-              isolateWatermarks,
-              multiLayerEnabled
-                ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) }
-                : undefined,
-              2,
-            );
-          const basePageMeta =
-            watermarksIsolated > 0
-              ? { ...extracted.pageMeta, watermarksIsolated }
-              : extracted.pageMeta;
-          let analysis = analyzeAtomsAndOptical({
-            atoms: extracted.atoms,
-            viewport: extracted.viewport,
-            platform: 'web',
-            unit: 'px',
-            scaleFactor,
-            layer: baseLayer,
-            pageMeta: basePageMeta,
-            opticalOcclusions: extracted.opticalOcclusions,
-            lang: options.lang ?? options.analyzerOptions?.lang,
-            stats: { ...extracted.stats, watermarksIsolated },
-            decodedScreenshot,
-            analyzerOptions: options.analyzerOptions,
-            checkPillOptical,
-            pillOpticalOptions: options.pillOpticalOptions,
-          });
+        }
 
-          const slug = sanitizeArtifactSlug(url);
-          const filePrefix = `${vp.id}_${idx + 1}_${slug}`;
-          const pageTitle = await page.title();
-          const finalUrl = page.url();
+        phase = 'analysis';
+        const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${ordinal}_${sanitizeArtifactSlug(url)}`;
+        const viewOptions = (prefix: string): OpenPageOptions => ({
+          ...options,
+          screenshotPath: shotsDir && captureMode !== 'never' ? resolve(shotsDir, `${prefix}.png`) : undefined,
+          cropsDir: captureCropsEnabled ? cropsDir : undefined,
+          cropFilePrefix: prefix,
+        });
+        const base = await measureView(page, vp, extracted, viewOptions(filePrefix), timings, 2, baseLayer,
+          multiLayerEnabled ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) } : undefined);
+        results.push({ ...base, httpStatus, layerAttempts: layerInteractions.length ? attempts : undefined });
+        phase = 'layers';
 
-          let screenshotPath: string | undefined;
-          const shouldShoot =
-            Boolean(shotsDir) &&
-            (captureMode === 'always' ||
-              (captureMode === 'on-finding' && analysis.findings.length > 0));
+        // Multi-layer exploration: initial visible overlays + declarative interactions + recursive safe discovery
+        if (multiLayerEnabled) {
+          const MAX_NESTING_DEPTH = 3;
+          let layerIndex = 1;
+          let exploredLayers = 0;
+          let triggerBatchSeq = 0;
+          const visitedTriggerKeys = new Set<string>();
+          // A reload loses all probe attributes. Verify page state using the site's own
+          // controls and surfaces, then rebuild the initial layer markers before resuming.
+          const explicit = layerInteractions.flatMap(step => step.surfaceSelector ? [step.surfaceSelector] : []);
+          const readState = (
+            probe?: JSHandle<TabProbe>,
+            tabTrigger?: string,
+          ): Promise<LayerStateSnapshot> =>
+            evalLayerProbe<LayerStateSnapshot>(page, {
+              op: 'read-state',
+              explicit,
+              probe,
+              tabTrigger,
+            });
+          type LayerState = LayerStateSnapshot;
+          const mismatch = (a: LayerState, b: LayerState) => {
+            if (a.url !== b.url) return 'page URL changed';
+            if (a.selection !== b.selection) return 'selected tabs changed';
+            if (a.controls !== b.controls) return 'controls or expanded state changed';
+            if (a.surfaces !== b.surfaces) return 'visible surfaces changed';
+          };
+          const baseline = await readState();
+          let baselineVerified = true;
+          const reloadAndVerify = async () => {
+            timings.reloadCount++;
+            await loadBaselinePage();
+            phase = 'layers';
+            const restored = await readState();
+            const reason = mismatch(restored, baseline);
+            if (reason) throw new Error(reason + ' after reload');
+            if (baseline.ambiguous || restored.ambiguous) throw new Error('Ambiguous tab identity after reload');
+            await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
+              op: 'discover-initial-overlays',
+              maxOverlays: maxLayersPerPage,
+            });
+          };
 
-          if (shouldShoot && shotsDir) {
-            screenshotPath = resolve(shotsDir, `${filePrefix}.png`);
-            await captureOverlayScreenshot(
-              page,
-              analysis,
-              screenshotPath,
-              options.showGlobalRails ?? true,
-              baseLayer,
-            );
-          }
-
-          let crops: FindingCropArtifact[] | undefined;
-          if (captureCropsEnabled && cropsDir && analysis.findings.length > 0) {
-            const captured = await captureFindingCrops(
-              page,
-              analysis,
-              cropsDir,
-              filePrefix,
-              options.cropOptions,
-              baseLayer,
-              resolvedLang,
-            );
-            crops = captured.crops;
-            analysis = attachCropPathsToAnalysis(analysis, captured.findingToCropPath);
-          }
-
-          results.push(
-            buildWebPageScanResult({
-              url: finalUrl,
-              title: pageTitle,
-              scaleFactor,
-              layer: baseLayer,
-              viewport: vp,
-              analysis,
-              opticalSkipReason,
-              screenshotPath,
-              crops,
-            }),
-          );
-
-          // Multi-layer exploration: initial visible overlays + declarative interactions + recursive safe discovery
-          if (multiLayerEnabled) {
-            const MAX_NESTING_DEPTH = 3;
-            let layerIndex = 1;
-            let exploredLayers = 0;
-            let triggerBatchSeq = 0;
-            const visitedTriggerKeys = new Set<string>();
-            // A reload loses all probe attributes. Verify page state using the site's own
-            // controls and surfaces, then rebuild the initial layer markers before resuming.
-            const explicit = layerInteractions.flatMap(step => step.surfaceSelector ? [step.surfaceSelector] : []);
-            const readState = (
-              probe?: JSHandle<TabProbe>,
-              tabTrigger?: string,
-            ): Promise<LayerStateSnapshot> =>
-              evalLayerProbe<LayerStateSnapshot>(page, {
-                op: 'read-state',
-                explicit,
-                probe,
-                tabTrigger,
+          const analyzeAndRecordLayer = async (
+            surfaceSelector: string,
+            layerMeta: LayerMeta,
+          ): Promise<void> => {
+            const start = performance.now();
+            const layerTimings = newTimings();
+            const layerExtract = await timed(layerTimings, 'extractionMs', () => page.evaluate(extractVisualAtomsInBrowser, {
+              ...options.extractOptions,
+              rootSelector: surfaceSelector,
+              excludeOverlays: true,
+              includeOverlayOptions: layerMeta.kind !== 'tab-panel',
+            }));
+            const view = await measureView(page, vp, layerExtract, viewOptions(`${filePrefix}_${layerMeta.id}`),
+              layerTimings, 2, layerMeta, {
+                knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors),
+                currentSurfaceSelector: surfaceSelector,
               });
-            type LayerState = LayerStateSnapshot;
-            const mismatch = (a: LayerState, b: LayerState) => {
-              if (a.url !== b.url) return 'page URL changed';
-              if (a.selection !== b.selection) return 'selected tabs changed';
-              if (a.controls !== b.controls) return 'controls or expanded state changed';
-              if (a.surfaces !== b.surfaces) return 'visible surfaces changed';
-            };
-            const baseline = await readState();
-            let baselineVerified = true;
-            const reloadAndVerify = async () => {
-              await loadBaselinePage();
-              const restored = await readState();
-              const reason = mismatch(restored, baseline);
-              if (reason) throw new Error(reason + ' after reload');
-              if (baseline.ambiguous || restored.ambiguous) throw new Error('Ambiguous tab identity after reload');
-              await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
-                op: 'discover-initial-overlays',
-                maxOverlays: maxLayersPerPage,
-              });
-            };
+            layerTimings.totalMs = performance.now() - start;
+            results.push({ ...view, url: base.url, title: base.title, httpStatus });
+          };
 
-            const analyzeAndRecordLayer = async (
-              surfaceSelector: string,
-              layerMeta: LayerMeta,
-            ): Promise<void> => {
-              const layerExtract = await page.evaluate(extractVisualAtomsInBrowser, {
-                ...options.extractOptions,
-                rootSelector: surfaceSelector,
-                excludeOverlays: true,
-                includeOverlayOptions: layerMeta.kind !== 'tab-panel',
-              });
+          type ResolvedLayerTask = {
+            readonly attempt?: { error?: string };
+            readonly label: string;
+            readonly clickSelector: string;
+            readonly displaySelector: string;
+            readonly visitKey?: string;
+            readonly explicitSurfaceSelector?: string;
+            readonly expectedKind: LayerKind;
+            readonly closeKey?: string;
+            readonly initialTriggerRect?: BoxRect;
+          };
 
-              const {
-                decodedScreenshot: layerDecoded,
-                scaleFactor: layerScale,
-                watermarksIsolated: layerWmIsolated,
-                opticalSkipReason: layerSkipReason,
-              } = await captureDecodedForOpticalIfNeeded(
-                page,
-                layerExtract.atoms,
-                layerExtract.viewport.width,
-                checkPillOptical,
-                isolateWatermarks,
-                {
-                  knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors),
-                  currentSurfaceSelector: surfaceSelector,
-                },
-                2,
-              );
-              const layerPageMeta =
-                layerWmIsolated > 0
-                  ? { ...layerExtract.pageMeta, watermarksIsolated: layerWmIsolated }
-                  : layerExtract.pageMeta;
-
-              let layerAnalysis = analyzeAtomsAndOptical({
-                atoms: layerExtract.atoms,
-                viewport: layerExtract.viewport,
-                platform: 'web',
-                unit: 'px',
-                scaleFactor: layerScale,
-                layer: layerMeta,
-                pageMeta: layerPageMeta,
-                opticalOcclusions: layerExtract.opticalOcclusions,
-                lang: options.lang ?? options.analyzerOptions?.lang,
-                stats: { ...layerExtract.stats, watermarksIsolated: layerWmIsolated },
-                decodedScreenshot: layerDecoded,
-                analyzerOptions: options.analyzerOptions,
-                checkPillOptical,
-                pillOpticalOptions: options.pillOpticalOptions,
-              });
-
-              const layerPrefix = `${filePrefix}_${layerMeta.id}`;
-              let layerShotPath: string | undefined;
-              const shouldShootLayer =
-                Boolean(shotsDir) &&
-                (captureMode === 'always' ||
-                  (captureMode === 'on-finding' && layerAnalysis.findings.length > 0));
-              if (shouldShootLayer && shotsDir) {
-                layerShotPath = resolve(shotsDir, `${layerPrefix}.png`);
-                await captureOverlayScreenshot(
-                  page,
-                  layerAnalysis,
-                  layerShotPath,
-                  options.showGlobalRails ?? true,
-                  layerMeta,
-                );
-              }
-
-              let layerCrops: FindingCropArtifact[] | undefined;
-              if (captureCropsEnabled && cropsDir && layerAnalysis.findings.length > 0) {
-                const captured = await captureFindingCrops(
-                  page,
-                  layerAnalysis,
-                  cropsDir,
-                  layerPrefix,
-                  options.cropOptions,
-                  layerMeta,
-                  resolvedLang,
-                );
-                layerCrops = captured.crops;
-                layerAnalysis = attachCropPathsToAnalysis(
-                  layerAnalysis,
-                  captured.findingToCropPath,
-                );
-              }
-
-              results.push(
-                buildWebPageScanResult({
-                  url: finalUrl,
-                  title: pageTitle,
-                  scaleFactor: layerScale,
-                  layer: layerMeta,
-                  viewport: vp,
-                  analysis: layerAnalysis,
-                  opticalSkipReason: layerSkipReason,
-                  screenshotPath: layerShotPath,
-                  crops: layerCrops,
-                }),
-              );
-            };
-
-            type ResolvedLayerTask = {
-              readonly label: string;
-              readonly clickSelector: string;
-              readonly displaySelector: string;
-              readonly visitKey?: string;
-              readonly explicitSurfaceSelector?: string;
-              readonly expectedKind: LayerKind;
-              readonly closeKey?: string;
-              readonly initialTriggerRect?: BoxRect;
-            };
-
-            const restoreLayerAndVerify = async (
-              task: ResolvedLayerTask,
-              surfaceSelector: string | undefined,
-              depth: number,
-              before: LayerState,
-              probe: JSHandle<TabProbe>,
-            ): Promise<boolean> => {
-              // A failed restore must escape every enclosing layer's catch/finally.
-              baselineVerified = false;
-              try {
-                // Navigation invalidates the handle, even for a same-URL replacement.
-                const currentState = () => readState(probe).catch(() => undefined);
-                const current = await currentState();
-                if (task.expectedKind === 'tab-panel') {
-                  const canRestore = current?.url === before.url && current.canRestore;
-                  if (canRestore && task.visitKey) {
-                    const target = await probe.getProperty('restoreTarget');
-                    try {
-                      await target.asElement()?.click({ timeout: 1500 }).catch(() => {});
-                    } finally {
-                      await target.dispose();
-                    }
-                    await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-                  } else if (canRestore && task.closeKey && current.triggerFocused) {
-                    // Only an explicit key may act on the still-focused original trigger.
-                    await page.keyboard.press(task.closeKey).catch(() => {});
-                    await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+          const restoreLayerAndVerify = async (
+            task: ResolvedLayerTask,
+            surfaceSelector: string | undefined,
+            depth: number,
+            before: LayerState,
+            probe: JSHandle<TabProbe>,
+          ): Promise<boolean> => {
+            // A failed restore must escape every enclosing layer's catch/finally.
+            baselineVerified = false;
+            try {
+              // Navigation invalidates the handle, even for a same-URL replacement.
+              const currentState = () => readState(probe).catch(() => undefined);
+              const current = await currentState();
+              if (task.expectedKind === 'tab-panel') {
+                const canRestore = current?.url === before.url && current.canRestore;
+                if (canRestore && task.visitKey) {
+                  const target = await probe.getProperty('restoreTarget');
+                  try {
+                    await target.asElement()?.click({ timeout: 1500 }).catch(() => {});
+                  } finally {
+                    await target.dispose();
                   }
-                } else if (current?.url === before.url) {
-                  await page.keyboard.press(task.closeKey ?? 'Escape').catch(() => {});
                   await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-                  if (
-                    surfaceSelector &&
-                    (await evalLayerProbe<boolean>(page, {
-                      op: 'is-surface-visible',
-                      surfaceSelector,
-                    }))
-                  ) {
-                    const afterKey = await currentState();
-                    if (afterKey?.url === before.url && afterKey.selection === before.selection) {
-                      await page.locator(task.clickSelector).first().click({ timeout: 1500 }).catch(() => {});
-                      await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-                    }
-                  }
+                } else if (canRestore && task.closeKey && current.triggerFocused) {
+                  // Only an explicit key may act on the still-focused original trigger.
+                  await page.keyboard.press(task.closeKey).catch(() => {});
+                  await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                 }
-
-                // Never dismiss by coordinates. A vanished surface alone does not
-                // prove the original tab and expanded controls were restored.
-                const stillOpen =
+              } else if (current?.url === before.url) {
+                await page.keyboard.press(task.closeKey ?? 'Escape').catch(() => {});
+                await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                if (
                   surfaceSelector &&
                   (await evalLayerProbe<boolean>(page, {
                     op: 'is-surface-visible',
                     surfaceSelector,
-                  }));
-                const restored = await currentState();
-                const reload = Boolean(stillOpen || !restored || mismatch(restored, before));
-                if (reload) await reloadAndVerify();
-                else await evalLayerProbe<void>(page, { op: 'cleanup', depth });
-                baselineVerified = true;
-                return reload;
-              } catch (err) {
-                throw new Error(`Layer recovery failed: ${err instanceof Error ? err.message : String(err)}`);
+                  }))
+                ) {
+                  const afterKey = await currentState();
+                  if (afterKey?.url === before.url && afterKey.selection === before.selection) {
+                    await page.locator(task.clickSelector).first().click({ timeout: 1500 }).catch(() => {});
+                    await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+                  }
+                }
               }
-            };
 
-            const executeLayerTask = async (
-              task: ResolvedLayerTask,
-              depth: number,
-            ): Promise<boolean> => {
-              if (exploredLayers >= maxLayersPerPage) return false;
-              if (task.visitKey) visitedTriggerKeys.add(task.visitKey);
-
-              baselineVerified = false;
-              const probe = await page.evaluateHandle((): TabProbe => ({}));
-              try {
-                return await runWithProbe(task, depth, probe);
-              } finally {
-                await probe.dispose();
-              }
-            };
-
-            const runWithProbe = async (
-              task: ResolvedLayerTask,
-              depth: number,
-              probe: JSHandle<TabProbe>,
-            ): Promise<boolean> => {
-              const trackTab = task.expectedKind === 'tab-panel' && (task.visitKey || task.closeKey);
-              const before = await readState(probe, trackTab ? task.clickSelector : undefined);
+              // Never dismiss by coordinates. A vanished surface alone does not
+              // prove the original tab and expanded controls were restored.
+              const stillOpen =
+                surfaceSelector &&
+                (await evalLayerProbe<boolean>(page, {
+                  op: 'is-surface-visible',
+                  surfaceSelector,
+                }));
+              const restored = await currentState();
+              const reload = Boolean(stillOpen || !restored || mismatch(restored, before));
+              if (reload) await reloadAndVerify();
+              else await evalLayerProbe<void>(page, { op: 'cleanup', depth });
               baselineVerified = true;
-              let openedSurfaceSelector: string | undefined;
-              let recoveredBaseline = false;
+              return reload;
+            } catch (err) {
+              throw new Error(`Layer recovery failed: ${err instanceof Error ? err.message : String(err)}`);
+            }
+          };
 
-              try {
-                const pre = await evalLayerProbe<{ triggerRect?: BoxRect }>(page, {
-                  op: 'mark-preexisting',
-                  triggerSelector: task.clickSelector,
-                  depth,
-                });
-                await page.locator(task.clickSelector).first().click({ timeout: 3000 });
-                await page.waitForTimeout(100);
-                await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
+          const executeLayerTask = async (
+            task: ResolvedLayerTask,
+            depth: number,
+          ): Promise<boolean> => {
+            if (exploredLayers >= maxLayersPerPage) return false;
+            if (task.visitKey) visitedTriggerKeys.add(task.visitKey);
 
-                const located = await evalLayerProbe<LocatedLayerSurface>(page, {
-                  op: 'locate-surface',
-                  triggerSelector: task.clickSelector,
-                  explicitSurfaceSelector: task.explicitSurfaceSelector,
-                  expectedKind: task.expectedKind,
-                  depth,
-                });
+            baselineVerified = false;
+            const probe = await page.evaluateHandle((): TabProbe => ({}));
+            try {
+              return await runWithProbe(task, depth, probe);
+            } finally {
+              await probe.dispose();
+            }
+          };
 
-                if (located.found && located.surfaceSelector && located.surfaceRect) {
-                  openedSurfaceSelector = located.surfaceSelector;
-                  const resolvedKind = located.detectedKind ?? task.expectedKind;
-                  const layerId = `layer-${layerIndex}`;
-                  const layerMeta: LayerMeta = {
-                    id: layerId,
-                    kind: resolvedKind,
-                    label: task.label,
-                    index: layerIndex,
-                    anchor: {
-                      surfaceRect: located.surfaceRect,
-                      triggerRect:
-                        located.triggerRect ?? pre.triggerRect ?? task.initialTriggerRect,
-                      triggerLabel: task.label,
-                      triggerSelector: task.displaySelector,
-                      zIndex: located.zIndex,
-                      alignedWithTriggerItem: located.alignedWithTriggerItem,
-                    },
-                  };
-                  layerIndex++;
-                  exploredLayers++;
-                  knownLayerSurfaceSelectors.add(located.surfaceSelector);
+          const runWithProbe = async (
+            task: ResolvedLayerTask,
+            depth: number,
+            probe: JSHandle<TabProbe>,
+          ): Promise<boolean> => {
+            const trackTab = task.expectedKind === 'tab-panel' && (task.visitKey || task.closeKey);
+            const before = await readState(probe, trackTab ? task.clickSelector : undefined);
+            baselineVerified = true;
+            let openedSurfaceSelector: string | undefined;
+            let recoveredBaseline = false;
 
-                  await analyzeAndRecordLayer(located.surfaceSelector, layerMeta);
+            try {
+              const pre = await evalLayerProbe<{ triggerRect?: BoxRect }>(page, {
+                op: 'mark-preexisting',
+                triggerSelector: task.clickSelector,
+                depth,
+              });
+              await page.locator(task.clickSelector).first().click({ timeout: 3000 });
+              await page.waitForTimeout(100);
+              await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
 
-                  // Nested overlay exploration while the current surface stays open (LIFO close on unwind)
-                  if (
-                    exploreLayers &&
-                    depth + 1 < MAX_NESTING_DEPTH &&
-                    exploredLayers < maxLayersPerPage
-                  ) {
-                    const nestedRecovered = await discoverAndExploreInScope(
-                      located.surfaceSelector,
-                      depth + 1,
-                    );
-                    if (nestedRecovered) {
-                      recoveredBaseline = true;
-                      openedSurfaceSelector = undefined;
-                    }
+              const located = await evalLayerProbe<LocatedLayerSurface>(page, {
+                op: 'locate-surface',
+                triggerSelector: task.clickSelector,
+                explicitSurfaceSelector: task.explicitSurfaceSelector,
+                expectedKind: task.expectedKind,
+                depth,
+              });
+
+              if (located.found && located.surfaceSelector && located.surfaceRect) {
+                openedSurfaceSelector = located.surfaceSelector;
+                const resolvedKind = located.detectedKind ?? task.expectedKind;
+                const layerId = `layer-${layerIndex}`;
+                const layerMeta: LayerMeta = {
+                  id: layerId,
+                  kind: resolvedKind,
+                  label: task.label,
+                  index: layerIndex,
+                  anchor: {
+                    surfaceRect: located.surfaceRect,
+                    triggerRect:
+                      located.triggerRect ?? pre.triggerRect ?? task.initialTriggerRect,
+                    triggerLabel: task.label,
+                    triggerSelector: task.displaySelector,
+                    zIndex: located.zIndex,
+                    alignedWithTriggerItem: located.alignedWithTriggerItem,
+                  },
+                };
+                layerIndex++;
+                exploredLayers++;
+                knownLayerSurfaceSelectors.add(located.surfaceSelector);
+
+                await analyzeAndRecordLayer(located.surfaceSelector, layerMeta);
+
+                // Nested overlay exploration while the current surface stays open (LIFO close on unwind)
+                if (
+                  exploreLayers &&
+                  depth + 1 < MAX_NESTING_DEPTH &&
+                  exploredLayers < maxLayersPerPage
+                ) {
+                  const nestedRecovered = await discoverAndExploreInScope(
+                    located.surfaceSelector,
+                    depth + 1,
+                  );
+                  if (nestedRecovered) {
+                    recoveredBaseline = true;
+                    openedSurfaceSelector = undefined;
                   }
                 }
-              } catch (err) {
-                if (!baselineVerified) throw err;
-                // Single layer failure must not block remaining layers
-              } finally {
-                if (baselineVerified && !recoveredBaseline) {
-                  recoveredBaseline = await restoreLayerAndVerify(
-                    task,
-                    openedSurfaceSelector,
-                    depth,
-                    before,
-                    probe,
-                  );
-                }
+              } else if (task.attempt) {
+                task.attempt.error = 'No matching layer surface appeared';
               }
+            } catch (err) {
+              if (!baselineVerified) throw err;
+              if (task.attempt) task.attempt.error = errorText(err);
+              // Single layer failure must not block remaining layers
+            } finally {
+              if (baselineVerified && !recoveredBaseline) {
+                recoveredBaseline = await restoreLayerAndVerify(
+                  task,
+                  openedSurfaceSelector,
+                  depth,
+                  before,
+                  probe,
+                );
+              }
+            }
 
-              return recoveredBaseline;
-            };
+            return recoveredBaseline;
+          };
 
-            const discoverAndExploreInScope = async (
-              scopeSelector: string | null,
-              depth: number,
-              excludeSelectors: readonly string[] = [],
-            ): Promise<boolean> => {
-              let anyRecovered = false;
-              while (exploredLayers < maxLayersPerPage && depth < MAX_NESTING_DEPTH) {
-                const remaining = maxLayersPerPage - exploredLayers;
-                const uidPrefix = `d${depth}b${triggerBatchSeq++}`;
-                const discovered = await evalLayerProbe<DiscoveredLayerTrigger[]>(page, {
-                  op: 'discover-safe-triggers',
-                  maxTriggers: remaining,
-                  scopeSelector,
-                  excludeSelectors,
-                  alreadyVisitedKeys: Array.from(visitedTriggerKeys),
-                  uidPrefix,
-                });
-                if (discovered.length === 0) break;
+          const discoverAndExploreInScope = async (
+            scopeSelector: string | null,
+            depth: number,
+            excludeSelectors: readonly string[] = [],
+          ): Promise<boolean> => {
+            let anyRecovered = false;
+            while (exploredLayers < maxLayersPerPage && depth < MAX_NESTING_DEPTH) {
+              const remaining = maxLayersPerPage - exploredLayers;
+              const uidPrefix = `d${depth}b${triggerBatchSeq++}`;
+              const discovered = await evalLayerProbe<DiscoveredLayerTrigger[]>(page, {
+                op: 'discover-safe-triggers',
+                maxTriggers: remaining,
+                scopeSelector,
+                excludeSelectors,
+                alreadyVisitedKeys: Array.from(visitedTriggerKeys),
+                uidPrefix,
+              });
+              if (discovered.length === 0) break;
 
-                let reloadedMidLoop = false;
-                for (const trig of discovered) {
-                  if (exploredLayers >= maxLayersPerPage) break;
-                  const recovered = await executeLayerTask(
-                    {
-                      label: trig.label,
-                      clickSelector: trig.clickSelector,
-                      displaySelector: trig.displaySelector,
-                      visitKey: trig.visitKey,
-                      expectedKind: trig.kind,
-                      initialTriggerRect: trig.triggerRect,
-                    },
-                    depth,
-                  );
-                  if (recovered) {
-                    anyRecovered = true;
-                    reloadedMidLoop = true;
-                    // Baseline page reloaded: re-discover fresh DOM handles at depth 0 (or unwind nested scope)
-                    break;
-                  }
-                }
-
-                if (!reloadedMidLoop || scopeSelector !== null) {
+              let reloadedMidLoop = false;
+              for (const trig of discovered) {
+                if (exploredLayers >= maxLayersPerPage) break;
+                const recovered = await executeLayerTask(
+                  {
+                    label: trig.label,
+                    clickSelector: trig.clickSelector,
+                    displaySelector: trig.displaySelector,
+                    visitKey: trig.visitKey,
+                    expectedKind: trig.kind,
+                    initialTriggerRect: trig.triggerRect,
+                  },
+                  depth,
+                );
+                if (recovered) {
+                  anyRecovered = true;
+                  reloadedMidLoop = true;
+                  // Baseline page reloaded: re-discover fresh DOM handles at depth 0 (or unwind nested scope)
                   break;
                 }
               }
-              return anyRecovered;
-            };
 
-            try {
-              // 1. Scan any overlays that were ALREADY visible on initial page load as isolated layers
-              for (const initial of initialOverlays) {
-                if (exploredLayers >= maxLayersPerPage) break;
-                try {
-                  // Earlier exploration may have scrolled, dismissed or moved this shell.
-                  const [ov] = await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
-                    op: 'discover-initial-overlays',
-                    maxOverlays: maxLayersPerPage,
-                    recheck: initial,
-                  });
-                  if (!ov) continue;
-                  const layerId = `layer-${layerIndex}`;
-                  const layerMeta: LayerMeta = {
-                    id: layerId,
-                    kind: ov.kind,
-                    label: ov.label,
-                    index: layerIndex,
-                    anchor: {
-                      surfaceRect: ov.surfaceRect,
-                      zIndex: ov.zIndex,
-                    },
-                  };
-                  layerIndex++;
-                  exploredLayers++;
-                  await analyzeAndRecordLayer(ov.selector, layerMeta);
-
-                  if (exploreLayers && exploredLayers < maxLayersPerPage) {
-                    await discoverAndExploreInScope(ov.selector, 1);
-                  }
-                } catch (err) {
-                  if (!baselineVerified) throw err;
-                  // Continue scanning remaining initial overlays / triggers
-                }
+              if (!reloadedMidLoop || scopeSelector !== null) {
+                break;
               }
-
-              // 2. Run explicit declarative `layerInteractions`
-              for (const step of layerInteractions) {
-                if (exploredLayers >= maxLayersPerPage) break;
-                await executeLayerTask(
-                  {
-                    label: step.label.trim(),
-                    clickSelector: step.triggerSelector,
-                    displaySelector: step.triggerSelector,
-                    explicitSurfaceSelector: step.surfaceSelector,
-                    expectedKind: step.kind ?? 'popover',
-                    closeKey: step.closeKey,
-                  },
-                  0,
-                );
-              }
-
-              // 3. Auto-discover remaining safe top-level triggers (and nested overlays inside them)
-              if (exploreLayers && exploredLayers < maxLayersPerPage) {
-                await discoverAndExploreInScope(
-                  null,
-                  0,
-                  layerInteractions.map((s) => s.triggerSelector),
-                );
-              }
-            } finally {
-              await evalLayerProbe<void>(page, { op: 'cleanup', clearAll: true }).catch(() => {});
             }
+            return anyRecovered;
+          };
+
+          try {
+            // 1. Scan any overlays that were ALREADY visible on initial page load as isolated layers
+            for (const initial of initialOverlays) {
+              if (exploredLayers >= maxLayersPerPage) break;
+              try {
+                // Earlier exploration may have scrolled, dismissed or moved this shell.
+                const [ov] = await evalLayerProbe<DiscoveredInitialOverlay[]>(page, {
+                  op: 'discover-initial-overlays',
+                  maxOverlays: maxLayersPerPage,
+                  recheck: initial,
+                });
+                if (!ov) continue;
+                const layerId = `layer-${layerIndex}`;
+                const layerMeta: LayerMeta = {
+                  id: layerId,
+                  kind: ov.kind,
+                  label: ov.label,
+                  index: layerIndex,
+                  anchor: {
+                    surfaceRect: ov.surfaceRect,
+                    zIndex: ov.zIndex,
+                  },
+                };
+                layerIndex++;
+                exploredLayers++;
+                await analyzeAndRecordLayer(ov.selector, layerMeta);
+
+                if (exploreLayers && exploredLayers < maxLayersPerPage) {
+                  await discoverAndExploreInScope(ov.selector, 1);
+                }
+              } catch (err) {
+                if (!baselineVerified) throw err;
+                // Continue scanning remaining initial overlays / triggers
+              }
+            }
+
+            // 2. Run explicit declarative `layerInteractions`
+            for (const step of layerInteractions) {
+              const { label, triggerSelector } = step;
+              if (exploredLayers >= maxLayersPerPage) {
+                attempts.push({ label, triggerSelector, status: 'skipped', error: 'Layer limit reached' });
+                continue;
+              }
+              const attempt: { error?: string } = {};
+              try {
+                const reloaded = await executeLayerTask({
+                  attempt, label: label.trim(), clickSelector: triggerSelector, displaySelector: triggerSelector,
+                  explicitSurfaceSelector: step.surfaceSelector, expectedKind: step.kind ?? 'popover',
+                  closeKey: step.closeKey,
+                }, 0);
+                attempts.push({ label, triggerSelector, error: attempt.error,
+                  status: attempt.error ? 'failed' : 'succeeded', recovery: reloaded ? 'reloaded' : 'restored' });
+              } catch (err) {
+                attempts.push({ label, triggerSelector, status: 'failed', recovery: 'failed',
+                  error: attempt.error ?? errorText(err) });
+                throw err;
+              }
+            }
+
+            // 3. Auto-discover remaining safe top-level triggers (and nested overlays inside them)
+            if (exploreLayers && exploredLayers < maxLayersPerPage) {
+              await discoverAndExploreInScope(
+                null,
+                0,
+                layerInteractions.map((s) => s.triggerSelector),
+              );
+            }
+          } finally {
+            await evalLayerProbe<void>(page, { op: 'cleanup', clearAll: true }).catch(() => {});
           }
-        } catch (err) {
-          results.push({
-            url,
-            title: '',
-            platform: 'web',
-            unit: 'px',
-            viewport: vp,
-            analysis: createEmptyAnalysis(vp),
-            error: err instanceof Error ? err.message : String(err),
-            scannedAt: new Date().toISOString(),
-          });
         }
+      } catch (err) {
+        if (shared) sessions.delete(mobile);
+        results.push({
+          url, title: '', platform: 'web', unit: 'px', viewport: vp, phase, httpStatus, timings,
+          analysis: createEmptyAnalysis(vp),
+          error: expired ? timeoutError().message : errorText(err),
+          scannedAt: new Date().toISOString(),
+        });
+      } finally {
+        clearTimeout(deadline);
+        if (expired) sessions.delete(mobile);
+        if (!shared || !sessions.has(mobile)) await context?.close().catch(() => {});
+        timings.totalMs = performance.now() - started;
+      }
+      return results;
+    };
+
+    // Bound simultaneous DPR=2 frame area as well as page count. Oversized views run alone.
+    let batch: Promise<ScanView[]>[] = [];
+    let pixels = 0;
+    let ordinal = 0;
+    const flush = async () => {
+      for (const views of await Promise.all(batch)) results.push(...views);
+      batch = [];
+      pixels = 0;
+    };
+    for (const vp of viewports) {
+      const cost = vp.width * vp.height * 4;
+      for (const url of options.urls) {
+        if (batch.length && (shared || batch.length >= concurrency || pixels + cost > MAX_PNG_PIXELS)) {
+          await flush();
+        }
+        batch.push(scanTarget(vp, url, ++ordinal));
+        pixels += cost;
       }
     }
+    await flush();
   } finally {
     // Nested cleanup: browser.close() errors MUST NEVER prevent report persistence
     try {

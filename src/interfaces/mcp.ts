@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import type { Readable, Writable } from 'node:stream';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
@@ -172,6 +174,13 @@ function withInvalidParams<T>(parse: () => T): T {
   }
 }
 
+const paginationProperties = {
+  maxFindings: { type: 'integer', minimum: 1, maximum: 10000,
+    description: 'Maximum findings across views. Set outDir to retain the full report.' },
+  findingOffset: { type: 'integer', minimum: 0,
+    description: 'Skip this many findings on a fresh scan. Dynamic pages may change between scans.' },
+};
+
 const MCP_TOOLS = [
   {
     name: 'layout_probe_scan',
@@ -180,6 +189,13 @@ const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        ...paginationProperties,
+        readySelector: { type: 'string', description: 'Wait for this visible selector instead of network idle.' },
+        waitForFonts: { type: 'boolean', description: 'Wait up to 1500ms for document fonts.' },
+        allowHttpErrorStatus: { type: 'boolean', description: 'Measure HTTP error pages intentionally.' },
+        mobileEmulation: { type: 'boolean', description: 'Enable touch, mobile layout and mobile UA on phone presets (Web px).' },
+        sharedSession: { type: 'boolean', description: 'Serially reuse a page within a browser profile.' },
+        concurrency: { type: 'integer', minimum: 1, maximum: 4 },
         urls: {
           type: 'array',
           items: { type: 'string' },
@@ -218,11 +234,11 @@ const MCP_TOOLS = [
         },
         waitAfterLoadMs: {
           type: 'number',
-          description: `Extra settle delay in ms after networkidle (default ${DEFAULT_WEB_WAIT_AFTER_LOAD_MS}).`,
+          description: `Extra settle delay in ms after readiness (default ${DEFAULT_WEB_WAIT_AFTER_LOAD_MS}).`,
         },
         timeoutMs: {
           type: 'number',
-          description: `Page navigation timeout in ms (1000..120000, default ${DEFAULT_WEB_NAV_TIMEOUT_MS}).`,
+          description: `Per-page timeout in ms (1000..120000, default ${DEFAULT_WEB_NAV_TIMEOUT_MS}).`,
         },
         lang: {
           type: 'string',
@@ -241,6 +257,7 @@ const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        ...paginationProperties,
         platform: {
           type: 'string',
           enum: ['ios', 'android'],
@@ -324,6 +341,7 @@ const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        ...paginationProperties,
         captureJsonPath: {
           type: 'string',
           description:
@@ -492,12 +510,16 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           jsonrpc: '2.0',
           id,
           result: {
-            content: [{ type: 'text', text: JSON.stringify(diag, null, 2) }],
+            content: [{ type: 'text', text: JSON.stringify(diag) }],
             isError: !diag.ok,
           },
         };
       }
 
+      const pagination = withInvalidParams(() => ({
+        maxFindings: parseBoundedNumber(args.maxFindings, 'maxFindings', 1, 10000, true),
+        findingOffset: parseBoundedNumber(args.findingOffset, 'findingOffset', 0, Number.MAX_SAFE_INTEGER, true),
+      }));
       if (toolName === 'layout_probe_scan') {
         withInvalidParams(() => assertAllowedMcpKeys(toolName, args));
         const urls = withInvalidParams(() => {
@@ -522,6 +544,12 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
               captureCrops: args.captureCrops,
               checkPillOptical: args.checkPillOptical,
               maxLayersPerPage: args.maxLayersPerPage,
+              readySelector: args.readySelector,
+              waitForFonts: args.waitForFonts,
+              allowHttpErrorStatus: args.allowHttpErrorStatus,
+              sharedSession: args.sharedSession,
+              mobileEmulation: args.mobileEmulation,
+              concurrency: args.concurrency,
               waitAfterLoadMs: args.waitAfterLoadMs,
               timeoutMs: args.timeoutMs,
               exploreLayers: args.exploreLayers,
@@ -547,6 +575,12 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           checkPillOptical: common.checkPillOptical,
           exploreLayers: common.exploreLayers,
           maxLayersPerPage: common.maxLayersPerPage,
+          readySelector: common.readySelector,
+          waitForFonts: common.waitForFonts,
+          allowHttpErrorStatus: common.allowHttpErrorStatus,
+          sharedSession: common.sharedSession,
+          mobileEmulation: common.mobileEmulation,
+          concurrency: common.concurrency,
           waitAfterLoadMs: common.waitAfterLoadMs,
           timeoutMs: common.timeoutMs,
         });
@@ -555,6 +589,8 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
         const hasReportWriteErrors = writeErrors.length > 0;
         const compact = buildCompactMcpScanPayload(results, {
           fallbackPlatform: 'web',
+          includeScreenshotPath: true,
+          ...pagination,
           reportJsonPath,
           reportHtmlPath,
           lang: common.lang,
@@ -576,8 +612,8 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           jsonrpc: '2.0',
           id,
           result: {
-            content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }],
-            isError: hasReportWriteErrors,
+            content: [{ type: 'text', text: JSON.stringify(compact) }],
+            isError: hasReportWriteErrors || compact.allFailed === true,
           },
         };
       }
@@ -645,6 +681,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
         const hasReportWriteErrors = writeErrors.length > 0;
         const compact = buildCompactMcpScanPayload(results, {
           fallbackPlatform: platform,
+          ...pagination,
           reportJsonPath,
           reportHtmlPath,
           lang: common.lang,
@@ -668,8 +705,8 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           jsonrpc: '2.0',
           id,
           result: {
-            content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }],
-            isError: hasReportWriteErrors,
+            content: [{ type: 'text', text: JSON.stringify(compact) }],
+            isError: hasReportWriteErrors || compact.allFailed === true,
           },
         };
       }
@@ -781,6 +818,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
           const hasReportWriteErrors = reportWriteErrors.length > 0;
           const compact = buildCompactMcpScanPayload(outcome.results, {
             fallbackPlatform: 'macos',
+            ...pagination,
             reportJsonPath: outcome.reportJsonPath,
             reportHtmlPath: outcome.reportHtmlPath,
             lang: parsed.common.lang,
@@ -808,8 +846,8 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
             jsonrpc: '2.0',
             id,
             result: {
-              content: [{ type: 'text', text: JSON.stringify(compact, null, 2) }],
-              isError: hasReportWriteErrors,
+              content: [{ type: 'text', text: JSON.stringify(compact) }],
+              isError: hasReportWriteErrors || compact.allFailed === true,
             },
           };
         } catch (err) {
@@ -823,8 +861,6 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
                     type: 'text',
                     text: JSON.stringify(
                       summarizeMacOSCaptureError(err, parsed.common.lang),
-                      null,
-                      2,
                     ),
                   },
                 ],
@@ -860,86 +896,58 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
   }
 }
 
-/**
- * Runs a lightweight JSON-RPC 2.0 MCP server over stdin/stdout (newline-delimited JSON).
- */
-export function startStdioMcpServer(): void {
-  let buffer = '';
-  let oversizedRequest = false;
-  process.stdin.setEncoding('utf8');
+/** Pull one line at a time. No pending promise chain or queue of parsed requests. */
+export const MAX_MCP_QUEUE_BYTES = MAX_MCP_REQUEST_BYTES;
 
-  const writeResponse = (response: Record<string, unknown>): void => {
-    process.stdout.write(`${JSON.stringify(response)}\n`);
-  };
-
-  const enqueueOversizedError = (): void => {
-    chain = chain.then(() => {
-      writeResponse({
-        jsonrpc: '2.0',
-        id: null,
-        error: {
-          code: -32600,
-          message: `Request exceeds the ${MAX_MCP_REQUEST_BYTES}-byte limit`,
-        },
-      });
-    });
-  };
-
-  const processLine = async (line: string) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    let parsed: JsonRpcRequest;
-    try {
-      parsed = JSON.parse(trimmed) as JsonRpcRequest;
-    } catch {
-      process.stdout.write(
-        `${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })}\n`,
-      );
-      return;
-    }
-    const response = await handleMcpJsonRpc(parsed);
-    if (response) writeResponse(response);
-  };
-
-  let chain = Promise.resolve();
-  process.stdin.on('data', (chunk: string) => {
-    let remaining = chunk;
-    while (remaining.length > 0) {
-      if (oversizedRequest) {
-        const newlineIndex = remaining.indexOf('\n');
-        if (newlineIndex < 0) return;
-        oversizedRequest = false;
-        remaining = remaining.slice(newlineIndex + 1);
-        enqueueOversizedError();
-        continue;
-      }
-
-      const newlineIndex = remaining.indexOf('\n');
-      if (newlineIndex < 0) {
-        buffer += remaining;
-        if (Buffer.byteLength(buffer, 'utf8') > MAX_MCP_REQUEST_BYTES) {
-          buffer = '';
-          oversizedRequest = true;
-        }
-        return;
-      }
-
-      const line = buffer + remaining.slice(0, newlineIndex);
-      buffer = '';
-      remaining = remaining.slice(newlineIndex + 1);
-      if (Buffer.byteLength(line, 'utf8') > MAX_MCP_REQUEST_BYTES) {
-        enqueueOversizedError();
-      } else {
-        chain = chain.then(() => processLine(line));
+export async function startStdioMcpServer(
+  input: Readable = process.stdin,
+  output: Writable = process.stdout,
+): Promise<void> {
+  const line = Buffer.alloc(MAX_MCP_QUEUE_BYTES);
+  let length = 0;
+  let oversized = false;
+  const processLine = async (): Promise<void> => {
+    let response: Record<string, unknown> | null;
+    if (oversized) {
+      response = { jsonrpc: '2.0', id: null, error: {
+        code: -32600, message: `Request exceeds the ${MAX_MCP_REQUEST_BYTES}-byte limit`,
+      } };
+    } else {
+      const text = line.toString('utf8', 0, length).trim();
+      if (!text) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+        response = await handleMcpJsonRpc(parsed);
+      } catch {
+        const error = parsed === undefined
+          ? { code: -32700, message: 'Parse error' }
+          : { code: -32603, message: 'Internal error' };
+        response = { jsonrpc: '2.0', id: null, error };
       }
     }
-  });
-
-  process.stdin.on('end', () => {
-    if (oversizedRequest) {
-      enqueueOversizedError();
-    } else if (buffer.trim()) {
-      chain = chain.then(() => processLine(buffer));
+    if (response && !output.write(`${JSON.stringify(response)}\n`)) {
+      await once(output, 'drain');
     }
-  });
+  };
+
+  // Keep stdin in paused (pull) mode. The stream's high water mark bounds read-ahead
+  // while a scan is running or stdout is waiting for drain.
+  input.pause();
+  for await (const raw of input) {
+    const chunk: Buffer = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+    let start = 0;
+    while (start < chunk.length) {
+      const newline = chunk.indexOf(10, start);
+      const end = newline < 0 ? chunk.length : newline;
+      if (length + end - start > MAX_MCP_QUEUE_BYTES) oversized = true;
+      if (!oversized) length += chunk.copy(line, length, start, end);
+      if (newline < 0) break;
+      await processLine();
+      length = 0;
+      oversized = false;
+      start = end + 1;
+    }
+  }
+  if (oversized || length) await processLine();
 }

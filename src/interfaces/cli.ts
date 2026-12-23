@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { describeFinding, toReportFinding } from '../report/finding-evidence.js';
+import { coverageView, type ScanView, describeFinding, toReportFinding } from '../report/finding-evidence.js';
 import {
   formatConfidenceScoreLabel,
   safeUnitLabel,
@@ -17,7 +17,7 @@ import {
   type MacOSScanOutcome,
 } from '../adapters/macos/scan.js';
 import {
-  buildCliSummaryJson,
+  buildCliSummaryJson, scanStatus,
   formatCliReportCoverageLines,
   formatCliViewCoverageLines,
 } from './coverage-output.js';
@@ -26,7 +26,7 @@ import { scanUrls } from '../adapters/web/browser.js';
 import { runDevAndScan } from '../adapters/web/dev-runner.js';
 import { runDoctor, startStdioMcpServer } from './mcp.js';
 import { VIEWPORT_PRESETS } from '../core/geometry.js';
-import type { PageScanResult, ReportLang } from '../core/types.js';
+import type { ReportLang } from '../core/types.js';
 import {
   buildAnalyzerOptionsFromInput,
   DEFAULT_WEB_NAV_TIMEOUT_MS,
@@ -79,8 +79,14 @@ Common Options:
   --max-crops <n>        每页最多截取的局部红线特写数 1..50（默认: 12）
   --explore-layers       自动安全展开可见下拉选择器、菜单与未激活 Tab 面板做多图层隔离巡检（默认关闭）
   --max-layers <n>       每页最多巡检的浮层/图层数量 1..20（默认: 6）
-  --wait <ms>            页面 networkidle 后额外等待毫秒 0..60000（默认: 300）
-  --timeout <ms>         页面导航 / 移动端采集超时毫秒 1000..120000（Web 默认: 25000，dev 默认: 30000）
+  --ready-selector <css> 等待可见元素，跳过 networkidle
+  --wait-for-fonts       等待字体就绪（上限 1500ms）
+  --allow-http-error-status  允许测量 HTTP 错误页
+  --shared-session       串行复用同一浏览器会话
+  --mobile-emulation     手机预设启用触摸、移动布局和移动 UA（Web px）
+  --concurrency <n>      独立页面并发上限 1..4（默认 1）
+  --wait <ms>            页面就绪后额外等待毫秒 0..60000（默认: 300）
+  --timeout <ms>         单页总预算 / 移动端采集超时毫秒 1000..120000（Web 默认: 25000，dev 默认: 30000）
   --lang <zh|en>         报告与诊断文案语言：zh | en（默认: zh）
   --json                 以结构化 JSON 输出扫描汇总（适合 CI / AI Agent）
   --open                 扫描完成后自动用浏览器打开 report.html
@@ -120,7 +126,7 @@ macOS Subcommand Options:
 }
 
 function printScanSummary(
-  results: readonly PageScanResult[],
+  results: readonly ScanView[],
   reportJsonPath: string | undefined,
   reportHtmlPath: string | undefined,
   reportWriteErrors: readonly string[] | undefined,
@@ -129,11 +135,10 @@ function printScanSummary(
   macosOutcome?: MacOSScanOutcome,
 ): { totalFindings: number; totalErrors: number; hasReportWriteErrors: boolean } {
   let totalFindings = 0;
-  let totalErrors = 0;
+  let totalErrors = scanStatus(results).failures.length;
 
   for (const res of results) {
-    if (res.error) totalErrors++;
-    else totalFindings += res.analysis.metrics.findingCount;
+    if (!res.error) totalFindings += res.analysis.metrics.findingCount;
   }
 
   const effectiveWriteErrors = reportWriteErrors ?? macosOutcome?.reportWriteErrors ?? [];
@@ -161,11 +166,17 @@ function printScanSummary(
       console.log(`  [${res.viewport.id}] ${res.url} -> ERROR: ${res.error}`);
       continue;
     }
+    if (res.httpStatus !== undefined) console.log(`  [${res.viewport.id}] HTTP ${res.httpStatus}`);
+    for (const step of res.layerAttempts ?? []) {
+      if (step.error) console.log(`  [${res.viewport.id}] ${step.triggerSelector} -> ERROR: ${step.error}`);
+    }
+    if (res.opticalSkipReason) console.log(`  Optical skipped: ${res.opticalSkipReason}`);
+    for (const error of res.imageErrors ?? []) console.log(`  ERROR: ${error}`);
     const { metrics, perf, findings } = res.analysis;
     const cropCount = res.crops?.length ?? 0;
     const unit = safeUnitLabel(res.unit, res.platform);
     const layerTag = res.layer ? ` [Layer ${res.layer.index} · ${res.layer.kind} · ${res.layer.label}]` : '';
-    const viewCoverage = summarizeViewCoverage(res, lang);
+    const viewCoverage = summarizeViewCoverage(coverageView(res), lang);
     const scorePart = formatConfidenceScoreLabel(
       metrics.gridScore,
       viewCoverage.extractionConfidence,
@@ -224,7 +235,7 @@ async function main() {
   const rest = subcommand === first ? argv.slice(1) : argv;
 
   if (subcommand === 'mcp') {
-    startStdioMcpServer();
+    await startStdioMcpServer();
     return;
   }
 
@@ -287,6 +298,12 @@ async function main() {
   let captureCrops = fileCfg.captureCrops ?? true;
   let checkPillOptical = fileCfg.checkPillOptical ?? true;
   let maxCropsPerPage = fileCfg.maxCropsPerPage ?? 12;
+  let readySelector = fileCfg.readySelector;
+  let waitForFonts = fileCfg.waitForFonts;
+  let allowHttpErrorStatus = fileCfg.allowHttpErrorStatus;
+  let sharedSession = fileCfg.sharedSession;
+  let mobileEmulation = fileCfg.mobileEmulation;
+  let concurrency = fileCfg.concurrency;
   let waitMs = fileCfg.waitMs ?? DEFAULT_WEB_WAIT_AFTER_LOAD_MS;
   let exploreLayers = fileCfg.exploreLayers ?? false;
   let maxLayersPerPage = fileCfg.maxLayersPerPage ?? 6;
@@ -457,6 +474,18 @@ async function main() {
       density = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--max-crops') {
       maxCropsPerPage = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--ready-selector') {
+      readySelector = consumeFlagValue(arg);
+    } else if (arg === '--wait-for-fonts') {
+      waitForFonts = true;
+    } else if (arg === '--allow-http-error-status') {
+      allowHttpErrorStatus = true;
+    } else if (arg === '--shared-session') {
+      sharedSession = true;
+    } else if (arg === '--mobile-emulation') {
+      mobileEmulation = true;
+    } else if (arg === '--concurrency') {
+      concurrency = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--wait') {
       waitMs = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--port') {
@@ -483,7 +512,9 @@ async function main() {
     }
   }
 
+  const webOptions = { readySelector, waitForFonts, allowHttpErrorStatus, sharedSession, mobileEmulation, concurrency };
   const parsedRequest = parseScanRequest({
+    ...webOptions,
     viewports: viewportsRaw,
     outDir,
     screenshots,
@@ -530,7 +561,7 @@ async function main() {
   });
 
   let scanOutcome: {
-    results: PageScanResult[];
+    results: ScanView[];
     reportJsonPath?: string;
     reportHtmlPath?: string;
     reportWriteErrors?: readonly string[];
@@ -644,6 +675,7 @@ async function main() {
       );
     }
     scanOutcome = await runDevAndScan({
+      ...webOptions,
       command: devCommand,
       port: validatedPort,
       cwd: devCwd,
@@ -670,6 +702,7 @@ async function main() {
       );
     }
     scanOutcome = await scanUrls({
+      ...webOptions,
       urls: positionals,
       viewports,
       outDir: parsedOutDir,

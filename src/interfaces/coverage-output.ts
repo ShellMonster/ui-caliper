@@ -1,5 +1,5 @@
 import { normalizeReportLang } from '../core/i18n.js';
-import type { PageScanResult, PlatformKind, ReportLang } from '../core/types.js';
+import type { PlatformKind, ReportLang } from '../core/types.js';
 import type { MacOSScanOutcome } from '../adapters/macos/scan.js';
 import { summarizeMacOSEvidence } from '../adapters/macos/scan.js';
 import {
@@ -9,12 +9,12 @@ import {
   type ReportCoverageSummary,
   type ViewCoverageSummary,
 } from '../report/coverage-summary.js';
-import { summarizeFinding } from '../report/finding-evidence.js';
+import { coverageView, type ScanView, summarizeFinding } from '../report/finding-evidence.js';
 
 export function normalizeViewPlatformAndUnit(
-  view: PageScanResult,
+  view: ScanView,
   fallbackPlatform: PlatformKind = 'web',
-): PageScanResult {
+): ScanView {
   const platform = view.platform ?? fallbackPlatform;
   const unit = safeUnitLabel(view.unit, platform);
   if (view.platform === platform && view.unit === unit) {
@@ -27,8 +27,28 @@ export function normalizeViewPlatformAndUnit(
   };
 }
 
+function diagnostics(view: ScanView) {
+  const { httpStatus, phase, layerAttempts, opticalSkipReason, timings, imageErrors } = view;
+  return { httpStatus, phase, layerAttempts, opticalSkipReason, timings, imageErrors };
+}
+
+export function scanStatus(results: readonly ScanView[]) {
+  const failures = results.flatMap(view => {
+    const target = { url: view.url, viewport: view.viewport.id, phase: view.phase, httpStatus: view.httpStatus };
+    return [
+      ...(view.error ? [{ ...target, error: view.error }] : []),
+      ...(view.imageErrors ?? []).map(error => ({ ...target, error })),
+      ...(view.layerAttempts ?? []).filter(step => step.error).map(step => ({
+        ...target, phase: 'layers', triggerSelector: step.triggerSelector, error: step.error,
+      })),
+    ];
+  });
+  const allFailed = results.every(view => !!view.error);
+  return { allFailed, partial: !allFailed && failures.length > 0, failures };
+}
+
 export function buildCliSummaryJson(
-  results: readonly PageScanResult[],
+  results: readonly ScanView[],
   options: {
     readonly reportJsonPath?: string;
     readonly reportHtmlPath?: string;
@@ -38,6 +58,9 @@ export function buildCliSummaryJson(
   } = {},
 ): {
   readonly ok?: boolean;
+  readonly partial: boolean;
+  readonly allFailed: boolean;
+  readonly failures: ReturnType<typeof scanStatus>['failures'];
   readonly totalFindings: number;
   readonly totalErrors: number;
   readonly reportJsonPath?: string;
@@ -51,10 +74,10 @@ export function buildCliSummaryJson(
   const normalized = results.map((r) => normalizeViewPlatformAndUnit(r, 'web'));
 
   let totalFindings = 0;
-  let totalErrors = 0;
+  const status = scanStatus(normalized);
+  let totalErrors = status.failures.length;
   for (const res of normalized) {
-    if (res.error) totalErrors++;
-    else totalFindings += res.analysis.metrics.findingCount;
+    if (!res.error) totalFindings += res.analysis.metrics.findingCount;
   }
 
   const reportWriteErrors =
@@ -66,10 +89,11 @@ export function buildCliSummaryJson(
     ...(options.macosOutcome ? { ok: !hasReportWriteErrors } : {}),
     totalFindings,
     totalErrors,
+    ...status,
     reportJsonPath: options.reportJsonPath,
     reportHtmlPath: options.reportHtmlPath,
     ...(hasReportWriteErrors ? { reportWriteErrors } : {}),
-    coverageSummary: summarizeReportCoverage(normalized, lang),
+    coverageSummary: summarizeReportCoverage(normalized.map(coverageView), lang),
     ...(options.macosOutcome ? { macos: summarizeMacOSEvidence(options.macosOutcome) } : {}),
     views: normalized.map((r) => ({
       url: r.url,
@@ -79,11 +103,12 @@ export function buildCliSummaryJson(
       deviceInfo: r.deviceInfo,
       viewport: r.viewport.id,
       layer: r.layer,
+      ...diagnostics(r),
       error: r.error,
       metrics: r.analysis.metrics,
       perf: r.analysis.perf,
       coverage: r.analysis.coverage,
-      coverageSummary: summarizeViewCoverage(r, lang),
+      coverageSummary: summarizeViewCoverage(coverageView(r), lang),
       screenshotPath: r.screenshotPath,
       crops: r.crops,
       findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
@@ -92,13 +117,13 @@ export function buildCliSummaryJson(
 }
 
 export function formatCliViewCoverageLines(
-  view: PageScanResult,
+  view: ScanView,
   rawLang?: ReportLang,
 ): string[] {
   const lang = normalizeReportLang(rawLang);
   const en = lang === 'en';
   const normalized = normalizeViewPlatformAndUnit(view, 'web');
-  const cov: ViewCoverageSummary = summarizeViewCoverage(normalized, lang);
+  const cov: ViewCoverageSummary = summarizeViewCoverage(coverageView(normalized), lang);
   const lines: string[] = [];
 
   if (!cov.available) {
@@ -124,31 +149,34 @@ export function formatCliViewCoverageLines(
 }
 
 export function formatCliReportCoverageLines(
-  results: readonly PageScanResult[],
+  results: readonly ScanView[],
   rawLang?: ReportLang,
 ): string[] {
   if (results.length === 0) return [];
   const lang = normalizeReportLang(rawLang);
   const normalized = results.map((r) => normalizeViewPlatformAndUnit(r, 'web'));
-  const summary = summarizeReportCoverage(normalized, lang);
+  const summary = summarizeReportCoverage(normalized.map(coverageView), lang);
   return [`[caliper] ${summary.summaryLine}`, `[caliper] ${summary.disclaimer}`];
 }
 
 export interface CompactMcpViewOptions {
   readonly fallbackPlatform: PlatformKind;
+  readonly offset?: number;
+  readonly maxFindings?: number;
   readonly includeDeviceMeta?: boolean;
   readonly includeLayer?: boolean;
   readonly includeScreenshotPath?: boolean;
 }
 
 export function buildCompactMcpView(
-  view: PageScanResult,
+  view: ScanView,
   rawLang: ReportLang | undefined,
   options: CompactMcpViewOptions,
 ): Record<string, unknown> {
   const lang = normalizeReportLang(rawLang);
   const r = normalizeViewPlatformAndUnit(view, options.fallbackPlatform);
   return {
+    ...diagnostics(r),
     url: r.url,
     platform: r.platform,
     unit: r.unit,
@@ -164,7 +192,7 @@ export function buildCompactMcpView(
     metrics: r.analysis.metrics,
     perf: r.analysis.perf,
     coverage: r.analysis.coverage,
-    coverageSummary: summarizeViewCoverage(r, lang),
+    coverageSummary: summarizeViewCoverage(coverageView(r), lang),
     ...(options.includeScreenshotPath ? { screenshotPath: r.screenshotPath } : {}),
     crops: r.crops?.map((c) => ({
       id: c.id,
@@ -173,12 +201,13 @@ export function buildCompactMcpView(
       screenshotPath: c.screenshotPath,
       clip: c.clip,
     })),
-    findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
+    findings: r.analysis.findings.slice(options.offset ?? 0, options.maxFindings === undefined
+      ? undefined : (options.offset ?? 0) + options.maxFindings).map(f => summarizeFinding(f, r)),
   };
 }
 
 export function buildCompactMcpScanPayload(
-  results: readonly PageScanResult[],
+  results: readonly ScanView[],
   options: {
     readonly fallbackPlatform: PlatformKind;
     readonly reportJsonPath?: string;
@@ -187,6 +216,8 @@ export function buildCompactMcpScanPayload(
     readonly includeDeviceMeta?: boolean;
     readonly includeLayer?: boolean;
     readonly includeScreenshotPath?: boolean;
+    readonly maxFindings?: number;
+    readonly findingOffset?: number;
     readonly extraFields?: Record<string, unknown>;
   },
 ): Record<string, unknown> {
@@ -194,18 +225,32 @@ export function buildCompactMcpScanPayload(
   const normalized = results.map((r) =>
     normalizeViewPlatformAndUnit(r, options.fallbackPlatform),
   );
+  const totalFindings = normalized.reduce((sum, r) => sum + r.analysis.findings.length, 0);
+  let offset = options.findingOffset ?? 0;
+  let remaining = options.maxFindings ?? totalFindings;
+  const end = offset + remaining;
   return {
     ...(options.extraFields ?? {}),
+    ...scanStatus(normalized),
+    totalFindings,
+    truncated: end < totalFindings || offset > 0,
+    ...(end < totalFindings ? { nextFindingOffset: end } : {}),
     reportJsonPath: options.reportJsonPath,
     reportHtmlPath: options.reportHtmlPath,
-    coverageSummary: summarizeReportCoverage(normalized, lang),
-    views: normalized.map((r) =>
-      buildCompactMcpView(r, lang, {
+    coverageSummary: summarizeReportCoverage(normalized.map(coverageView), lang),
+    views: normalized.map((r) => {
+      const count = r.analysis.findings.length;
+      const skipped = Math.min(offset, count);
+      const limit = Math.min(count - skipped, remaining);
+      offset -= skipped;
+      remaining -= limit;
+      return buildCompactMcpView(r, lang, {
+        offset: skipped, maxFindings: limit,
         fallbackPlatform: options.fallbackPlatform,
         includeDeviceMeta: options.includeDeviceMeta,
         includeLayer: options.includeLayer,
         includeScreenshotPath: options.includeScreenshotPath,
-      }),
-    ),
+      });
+    }),
   };
 }

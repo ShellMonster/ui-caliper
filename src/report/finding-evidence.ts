@@ -14,6 +14,40 @@ import type {
 } from '../core/types.js';
 import { formatEvidenceSource } from './coverage-summary.js';
 
+export interface WebScanTimings {
+  navigationMs: number;
+  waitMs: number;
+  extractionMs: number;
+  imageMs: number;
+  coreMs: number;
+  renderSaveMs: number;
+  reloadCount: number;
+  totalMs: number;
+}
+
+export interface LayerAttempt {
+  readonly label: string;
+  readonly triggerSelector: string;
+  readonly status: 'succeeded' | 'failed' | 'skipped';
+  readonly error?: string;
+  readonly recovery?: 'restored' | 'reloaded' | 'failed';
+}
+
+/** The report can also describe Web capture failures outside the core analysis. */
+export interface ScanView extends Omit<PageScanResult, 'opticalSkipReason'> {
+  readonly opticalSkipReason?: PageScanResult['opticalSkipReason'] | 'pixel-limit-exceeded' | 'screenshot-failed';
+  readonly httpStatus?: number;
+  readonly phase?: 'setup' | 'navigation' | 'readiness' | 'extraction' | 'analysis' | 'layers' | 'complete';
+  readonly timings?: WebScanTimings;
+  readonly layerAttempts?: readonly LayerAttempt[];
+  readonly imageErrors?: readonly string[];
+}
+
+/** Coverage depends on executed analysis, never on the adapter's capture error text. */
+export function coverageView({ opticalSkipReason: _, ...view }: ScanView): PageScanResult {
+  return view;
+}
+
 const outcomes = {
   'confirmed-defect': { zh: '真实缺陷', en: 'Confirmed defect' },
   'design-tradeoff': { zh: '设计取舍', en: 'Design tradeoff' },
@@ -90,7 +124,7 @@ export function formatFindingDelta(
 }
 
 /** Project a scan occurrence without changing the analyzer's numeric contract or ranking. */
-export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportFinding {
+export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding {
   const { review, rule, spacingMetrics } = f;
   if (review !== undefined && (
     !review || typeof review.outcome !== 'string' || !Object.hasOwn(outcomes, review.outcome) ||
@@ -154,11 +188,13 @@ export function toReportFinding(f: LayoutFinding, view: PageScanResult): ReportF
 }
 
 /** Shared compact JSON projection for CLI and both MCP scan tools. */
-export function summarizeFinding(finding: LayoutFinding, view: PageScanResult) {
+export function summarizeFinding(finding: LayoutFinding, view: ScanView) {
   const { id, rule, severity, deltaPx, crossRegion, message, subject, anchor, opticalMetrics,
     spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review } = toReportFinding(finding, view);
   return {
     id, rule, severity, deltaPx, crossRegion, message,
+    axis: finding.axis, deltaKind: RULE_CATALOG[rule]?.deltaKind,
+    testId: subject.testId, anchorTestId: anchor.testId, subjectRect: subject.rect,
     subjectSelector: subject.selector, anchorSelector: anchor.selector,
     opticalMetrics, spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review,
   };
@@ -181,4 +217,105 @@ export function describeFinding(f: ReportFinding, lang: ReportLang, unit: CoordU
     : lang === 'en' ? 'Needs human review' : '待人工复核';
   const delta = formatFindingDelta(f, lang, unit);
   return { basis: basis.join(' · '), assessment, delta };
+}
+
+export interface ScanDiffOptions {
+  /** The caller must confirm equal detector settings. Historical views omit this information. */
+  readonly sameConfiguration: boolean;
+}
+
+export interface FindingChange {
+  readonly status: 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
+  readonly before?: LayoutFinding;
+  readonly after?: LayoutFinding;
+  readonly url: string;
+  readonly viewport: ScanView['viewport'];
+  readonly layer?: ScanView['layer'];
+}
+
+function semanticTarget(atom: { testId?: string; selector: string }): string {
+  return atom.testId ? `test:${atom.testId}` : `selector:${atom.selector}`;
+}
+
+function indexViews(views: readonly ScanView[]) {
+  const groups = new Map<string, ScanView[]>();
+  for (const view of views) {
+    const { layer, analysis } = view;
+    const key = JSON.stringify([
+      view.url, view.platform ?? 'web', view.unit, view.scaleFactor,
+      analysis.viewport.width, analysis.viewport.height,
+      layer?.kind ?? 'base', layer?.label, layer?.anchor?.triggerSelector,
+    ]);
+    const group = groups.get(key) ?? [];
+    group.push(view);
+    groups.set(key, group);
+  }
+  return groups;
+}
+
+function indexFindings(views: readonly ScanView[]) {
+  const targets = new Map<string, number>();
+  const findings = new Map<string, LayoutFinding[]>();
+  for (const { analysis } of views) {
+    for (const decision of analysis.decisions) {
+      const key = semanticTarget(decision);
+      targets.set(key, (targets.get(key) ?? 0) + 1);
+    }
+    for (const f of analysis.findings) {
+      const key = JSON.stringify([f.rule, f.axis, semanticTarget(f.subject), semanticTarget(f.anchor)]);
+      const group = findings.get(key) ?? [];
+      group.push(f);
+      findings.set(key, group);
+    }
+  }
+  return { targets, findings };
+}
+
+function comparableCoverage(view: ScanView) {
+  const c = view.analysis.coverage;
+  if (!c || view.error || view.opticalSkipReason || view.imageErrors?.length ||
+      view.layerAttempts?.some(a => a.status !== 'succeeded') ||
+      c.extractionConfidence !== 'normal' || c.geometry.truncated || c.atoms.truncated ||
+      c.optical.skippedOccluded || c.optical.skippedTruncated || c.optical.insufficientEvidence ||
+      view.analysis.perf.truncation) return undefined;
+  return JSON.stringify([view.httpStatus, c.geometry, c.safeArea, c.optical.executed, c.optical.disabledReason]);
+}
+
+/** Compare full scans, retaining original reviews. Occurrence IDs and layer ordinals are run-local. */
+export function diffScanFindings(
+  before: readonly ScanView[],
+  after: readonly ScanView[],
+  options: ScanDiffOptions,
+): FindingChange[] {
+  const previous = indexViews(before);
+  const current = indexViews(after);
+  const changes: FindingChange[] = [];
+  for (const key of new Set([...previous.keys(), ...current.keys()])) {
+    const left = previous.get(key) ?? [];
+    const right = current.get(key) ?? [];
+    const { url, viewport, layer } = right[0] ?? left[0];
+    const a = indexFindings(left);
+    const b = indexFindings(right);
+    const coverage = left.length === 1 && comparableCoverage(left[0]);
+    const comparable = options.sameConfiguration && coverage && right.length === 1 &&
+      coverage === comparableCoverage(right[0]);
+    for (const id of new Set([...a.findings.keys(), ...b.findings.keys()])) {
+      const old = a.findings.get(id) ?? [];
+      const next = b.findings.get(id) ?? [];
+      const f = old[0] ?? next[0];
+      const targets = [semanticTarget(f.subject), semanticTarget(f.anchor)];
+      const ambiguous = left.length > 1 || right.length > 1 || old.length > 1 || next.length > 1 ||
+        targets.some(t => (a.targets.get(t) ?? 0) > 1 || (b.targets.get(t) ?? 0) > 1);
+      if (ambiguous) {
+        for (const before of old) changes.push({ url, viewport, layer, status: 'ambiguous', before });
+        for (const after of next) changes.push({ url, viewport, layer, status: 'ambiguous', after });
+        continue;
+      }
+      const verified = comparable && targets.every(t => a.targets.has(t) && b.targets.has(t)) &&
+        (!f.opticalMetrics || right[0].analysis.coverage?.optical.executed);
+      const status = !verified ? 'unverified' : !old.length ? 'new' : next.length ? 'persisting' : 'resolved';
+      changes.push({ url, viewport, layer, status, before: old[0], after: next[0] });
+    }
+  }
+  return changes;
 }

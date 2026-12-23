@@ -85,6 +85,7 @@ describe('web layer recovery', () => {
     let hooks = 0;
     const { results } = await scanUrls({
       urls: ['data:text/html,<p>offline</p>', url],
+      sharedSession: true, // The first page installs the route handler for the second URL.
       viewports: [VIEWPORT_PRESETS['14inch']],
       exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0,
       beforeScan: async (page, current) => {

@@ -127,11 +127,12 @@ export { buildHtmlReport, writeScanReportFiles } from './report/html-report.js';
 export type { HtmlReportOptions, WriteReportResult } from './report/html-report.js';
 export {
   describeFinding,
+  diffScanFindings,
   formatFindingDelta,
   formatSpacingMeasuredUnit,
   toReportFinding,
 } from './report/finding-evidence.js';
-export type { FindingEvidence, ReportFinding } from './report/finding-evidence.js';
+export type { FindingEvidence, ReportFinding, ScanView, WebScanTimings, LayerAttempt, FindingChange, ScanDiffOptions } from './report/finding-evidence.js';
 export {
   coverageDisclaimer,
   formatEvidenceSource,

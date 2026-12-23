@@ -6,7 +6,16 @@ export { parseViewportSpec, VIEWPORT_PRESETS };
 export type CaptureScreenshots = 'always' | 'on-finding' | 'never';
 export type MobilePlatform = 'ios' | 'android';
 
-export interface ConfigFile {
+export interface WebRequestOptions {
+  readonly readySelector?: string;
+  readonly waitForFonts?: boolean;
+  readonly allowHttpErrorStatus?: boolean;
+  readonly sharedSession?: boolean;
+  readonly mobileEmulation?: boolean;
+  readonly concurrency?: number;
+}
+
+export interface ConfigFile extends WebRequestOptions {
   readonly viewports?: string[];
   readonly outDir?: string;
   readonly screenshots?: CaptureScreenshots;
@@ -27,7 +36,7 @@ export interface ConfigFile {
   readonly port?: number;
 }
 
-export interface ParsedScanRequest {
+export interface ParsedScanRequest extends WebRequestOptions {
   readonly viewports: ViewportPreset[];
   readonly outDir?: string;
   readonly screenshots: CaptureScreenshots;
@@ -45,7 +54,7 @@ export interface ParsedScanRequest {
   readonly lang?: ReportLang;
 }
 
-export interface ScanRequestInput {
+export interface ScanRequestInput extends Partial<Record<keyof WebRequestOptions, unknown>> {
   readonly viewports?: unknown;
   readonly outDir?: unknown;
   readonly screenshots?: unknown;
@@ -72,7 +81,19 @@ const DEFAULT_WAIT_AFTER_LOAD_MS = DEFAULT_WEB_WAIT_AFTER_LOAD_MS;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_LAYERS_PER_PAGE = 6;
 
+function parseWebOptions(raw: ScanRequestInput): WebRequestOptions {
+  return {
+    readySelector: parseOptionalString(raw.readySelector, 'readySelector'),
+    waitForFonts: parseOptionalBoolean(raw.waitForFonts, 'waitForFonts'),
+    allowHttpErrorStatus: parseOptionalBoolean(raw.allowHttpErrorStatus, 'allowHttpErrorStatus'),
+    sharedSession: parseOptionalBoolean(raw.sharedSession, 'sharedSession'),
+    mobileEmulation: parseOptionalBoolean(raw.mobileEmulation, 'mobileEmulation'),
+    concurrency: parseBoundedNumber(raw.concurrency, 'concurrency', 1, 4, true),
+  };
+}
+
 const CONFIG_KEYS = new Set([
+  'readySelector', 'waitForFonts', 'allowHttpErrorStatus', 'sharedSession', 'mobileEmulation', 'concurrency',
   'viewports',
   'outDir',
   'screenshots',
@@ -239,6 +260,7 @@ export function parseConfigFile(raw: unknown): ConfigFile {
   }
 
   return {
+    ...parseWebOptions(raw),
     viewports,
     outDir: parseOptionalString(raw.outDir, 'outDir'),
     screenshots: screenshots as CaptureScreenshots | undefined,
@@ -297,6 +319,7 @@ export function parseScanRequest(
         })();
 
   return {
+    ...parseWebOptions(input),
     viewports,
     outDir,
     screenshots,

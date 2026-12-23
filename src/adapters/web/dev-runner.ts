@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { scanUrls, type ScanTargetOptions } from './browser.js';
 
@@ -19,45 +19,63 @@ export interface DevScanOptions extends Omit<ScanTargetOptions, 'urls'> {
 
 async function stopProcessTree(child: ChildProcess | undefined): Promise<void> {
   if (!child?.pid) return;
-  const target = process.platform === 'win32' ? child.pid : -child.pid;
-  const tryKill = (sig: NodeJS.Signals) => {
+  if (process.platform === 'win32') {
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((done) => {
+        execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { timeout: 5000 }, (err) => {
+          if (err && child.exitCode === null && child.signalCode === null) child.kill();
+          done();
+        });
+      });
+    }
+    return;
+  }
+
+  // The shell can exit before descendants. Probe only the detached group we created.
+  const group = -child.pid;
+  const signal = (sig: NodeJS.Signals | 0): boolean => {
     try {
-      process.kill(target, sig);
-    } catch {
-      // already exited
+      return process.kill(group, sig);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return false;
+      throw err;
     }
   };
-  tryKill('SIGTERM');
+  if (!signal('SIGTERM')) return;
   const deadline = Date.now() + 2000;
-  while (child.exitCode === null && Date.now() < deadline) {
+  while (signal(0)) {
+    if (Date.now() >= deadline) {
+      if (signal('SIGKILL')) {
+        const reapUntil = Date.now() + 500;
+        while (signal(0) && Date.now() < reapUntil) await delay(20);
+      }
+      return;
+    }
     await delay(40);
-  }
-  if (child.exitCode === null) {
-    tryKill('SIGKILL');
   }
 }
 
-async function waitForHttpReady(
-  child: ChildProcess,
-  url: string,
-  timeoutMs: number,
-  stderrChunks: string[],
-): Promise<void> {
+async function waitForHttpReady(url: string, timeoutMs: number, exited: AbortSignal): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      const tail = stderrChunks.join('').slice(-600);
-      throw new Error(
-        `Dev server exited prematurely (code=${child.exitCode}) before ${url} became ready.${tail ? `\n${tail}` : ''}`,
-      );
-    }
+    exited.throwIfAborted();
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const timer = setTimeout(cancel, Math.min(1000, deadline - Date.now()));
+    exited.addEventListener('abort', cancel, { once: true });
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(1000) });
+      const res = await fetch(url, { signal: controller.signal });
+      await res.body?.cancel();
       if (res.status < 500) return;
     } catch {
-      // keep polling
+      // The server may not yet be listening.
+    } finally {
+      clearTimeout(timer);
+      exited.removeEventListener('abort', cancel);
     }
-    await delay(150);
+    exited.throwIfAborted();
+    await delay(Math.min(150, deadline - Date.now()), undefined, { signal: exited })
+      .catch(() => exited.throwIfAborted());
   }
   throw new Error(`Timed out after ${timeoutMs}ms waiting for ${url}`);
 }
@@ -91,13 +109,24 @@ export async function runDevAndScan(options: DevScanOptions) {
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'ignore', 'pipe'],
   });
+  const exited = new AbortController();
+  const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+    const tail = stderrChunks.join('').slice(-600);
+    exited.abort(new Error(
+      `Dev server exited prematurely (code=${code}, signal=${signal}) before ${origin}/ became ready.${tail ? `\n${tail}` : ''}`,
+    ));
+  };
+  child.once('error', err => exited.abort(err));
+  child.once('exit', onExit);
+  child.once('close', onExit);
   child.stderr?.on('data', (buf: Buffer) => {
     stderrChunks.push(buf.toString('utf8'));
     if (stderrChunks.length > 20) stderrChunks.shift();
   });
 
   try {
-    await waitForHttpReady(child, `${origin}/`, timeoutMs, stderrChunks);
+    await waitForHttpReady(`${origin}/`, timeoutMs, exited.signal);
+    exited.signal.throwIfAborted();
     return await scanUrls({
       ...options,
       urls,
