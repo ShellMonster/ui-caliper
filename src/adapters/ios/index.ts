@@ -1106,6 +1106,16 @@ export function parseIosLayersFromTree(
   return parseIosLayersWithRelations(rawTree, options).layers;
 }
 
+function screenshotScale(image: PixelImage, viewportWidth: number, explicitScale?: number): number {
+  const scale = explicitScale ?? round2(image.width / viewportWidth);
+  if (!Number.isFinite(scale) || scale <= 0 || scale > 10) {
+    throw new RangeError(
+      `Invalid screenshot scaleFactor ${scale} for ${image.width}px / ${viewportWidth}pt (expected (0, 10])`,
+    );
+  }
+  return scale;
+}
+
 /**
  * Loads an iOS capture snapshot from exported WDA/idb tree JSON/XML + screenshot PNG files
  * with upfront file-size and numeric parameter validation.
@@ -1183,12 +1193,7 @@ export async function loadIosDumpSnapshots(options: {
       nativeMeasurements: undefined,
     });
 
-    let scaleFactor = explicitScale ?? 3;
-    if (img && !explicitScale) {
-      if (parsed.viewport.width > 0 && img.width > 0) {
-        scaleFactor = round2(img.width / parsed.viewport.width);
-      }
-    }
+    const scaleFactor = img ? screenshotScale(img, parsed.viewport.width, explicitScale) : explicitScale ?? 3;
     const applied = applyIosNativeMeasurements(
       parsed.atoms,
       parsed.safeArea,
@@ -1225,12 +1230,7 @@ export async function loadIosDumpSnapshots(options: {
     nativeMeasurements: undefined,
   });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
-  let scaleFactor = explicitScale ?? 3;
-  if (img && !explicitScale) {
-    if (baseViewport.width > 0 && img.width > 0) {
-      scaleFactor = round2(img.width / baseViewport.width);
-    }
-  }
+  const scaleFactor = img ? screenshotScale(img, baseViewport.width, explicitScale) : explicitScale ?? 3;
   const normalizedMeasurements = normalizeNativeCaptureMeasurements(
     nativeMeasurements,
     scaleFactor,
@@ -1465,35 +1465,6 @@ export async function captureIosDeviceSnapshots(
     );
   }
 
-  let rawScreenshotPng: Buffer | undefined;
-  let img: PixelImage | undefined;
-  const shotErrors: string[] = [];
-  try {
-    if (usedDriver === 'wda') {
-      rawScreenshotPng = await getWdaShot(wdaUrl, timeoutMs);
-    } else {
-      rawScreenshotPng = await getIdbShot(udid, timeoutMs);
-    }
-    img = decodePng(rawScreenshotPng);
-  } catch (err) {
-    rawScreenshotPng = undefined;
-    shotErrors.push(`${usedDriver} screenshot: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  if (!rawScreenshotPng) {
-    const isSim = await checkIsSim(udid, timeoutMs).catch(() => false);
-    if (isSim) {
-      try {
-        rawScreenshotPng = await getSimctlShot(udid, timeoutMs);
-        img = decodePng(rawScreenshotPng);
-      } catch (err) {
-        rawScreenshotPng = undefined;
-        shotErrors.push(`simctl screenshot: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-  }
-
-  if (rawScreenshotPng && img) framePixels(options)?.set(rawScreenshotPng, img);
   const nativeMeasurements =
     options.nativeMeasurements ?? options.parseOptions?.nativeMeasurements;
   const validatedParseScale = validateOptionalPositive(
@@ -1503,17 +1474,46 @@ export async function captureIosDeviceSnapshots(
     10,
   );
 
+  // Resolve the viewport from the tree first. A PNG can be structurally valid
+  // yet imply a scale the analysis pipeline cannot use.
+  const captureFrame = async (viewportWidth: number) => {
+    const errors: string[] = [];
+    const attempt = async (source: string, getPng: () => Promise<Buffer>) => {
+      try {
+        const rawScreenshotPng = await getPng();
+        const img = decodePng(rawScreenshotPng);
+        const scaleFactor = screenshotScale(img, viewportWidth, validatedParseScale);
+        framePixels(options)?.set(rawScreenshotPng, img);
+        return { rawScreenshotPng, scaleFactor };
+      } catch (err) {
+        errors.push(`${source} screenshot: ${err instanceof Error ? err.message : String(err)}`);
+        return undefined;
+      }
+    };
+    let shot = await attempt(usedDriver, () => usedDriver === 'wda'
+      ? getWdaShot(wdaUrl, timeoutMs)
+      : getIdbShot(udid, timeoutMs));
+    if (!shot && await checkIsSim(udid, timeoutMs).catch(() => false)) {
+      shot = await attempt('simctl', () => getSimctlShot(udid, timeoutMs));
+      if (shot) errors.push('using simctl screenshot fallback');
+    }
+    return {
+      rawScreenshotPng: shot?.rawScreenshotPng,
+      scaleFactor: shot?.scaleFactor ?? validatedParseScale ?? 3,
+      deviceInfo: {
+        id: udid,
+        driver: usedDriver,
+        screenshotError: errors.length ? errors.join(' | ') : undefined,
+      },
+    };
+  };
+
   if (options.splitDetectedLayers === false) {
     const parsed = parseIosAccessibilityTree(rawTree, {
       ...options.parseOptions,
       nativeMeasurements: undefined,
     });
-    let scaleFactor = validatedParseScale ?? 3;
-    if (img && !validatedParseScale) {
-      if (parsed.viewport.width > 0 && img.width > 0) {
-        scaleFactor = round2(img.width / parsed.viewport.width);
-      }
-    }
+    const { rawScreenshotPng, scaleFactor, deviceInfo } = await captureFrame(parsed.viewport.width);
     const applied = applyIosNativeMeasurements(
       parsed.atoms,
       parsed.safeArea,
@@ -1537,11 +1537,7 @@ export async function captureIosDeviceSnapshots(
         ...(applied.safeArea ? { safeArea: applied.safeArea } : {}),
         rawScreenshotPng,
         stats: parsed.stats,
-        deviceInfo: {
-          id: udid,
-          driver: usedDriver,
-          screenshotError: !rawScreenshotPng && shotErrors.length > 0 ? shotErrors.join(' | ') : undefined,
-        },
+        deviceInfo,
       },
     ];
   }
@@ -1551,12 +1547,7 @@ export async function captureIosDeviceSnapshots(
     nativeMeasurements: undefined,
   });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
-  let scaleFactor = validatedParseScale ?? 3;
-  if (img && !validatedParseScale) {
-    if (baseViewport.width > 0 && img.width > 0) {
-      scaleFactor = round2(img.width / baseViewport.width);
-    }
-  }
+  const { rawScreenshotPng, scaleFactor, deviceInfo } = await captureFrame(baseViewport.width);
   const normalizedMeasurements = normalizeNativeCaptureMeasurements(
     nativeMeasurements,
     scaleFactor,
@@ -1599,11 +1590,7 @@ export async function captureIosDeviceSnapshots(
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
       rawScreenshotPng,
       stats: parsed.stats,
-      deviceInfo: {
-        id: udid,
-        driver: usedDriver,
-        screenshotError: !rawScreenshotPng && shotErrors.length > 0 ? shotErrors.join(' | ') : undefined,
-      },
+      deviceInfo,
     };
   });
 }

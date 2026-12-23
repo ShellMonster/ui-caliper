@@ -9,8 +9,7 @@ import type {
   PageScanResult,
   ReportLang,
 } from '../../core/types.js';
-import { writeScanReportFiles } from '../../report/html-report.js';
-import { analyzeCaptureSnapshot } from '../../runtime/node-pipeline.js';
+import { analyzeCaptureSnapshot, protectNativeInputs, writeNativeReports } from '../../runtime/node-pipeline.js';
 import {
   captureMacOSWindow,
   checkMacOSCapturePermissions,
@@ -318,7 +317,9 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
     }
   }
 
-  const pageResult = await analyzeCaptureSnapshot(snapshot, {
+  const checkOutputPath = outDir ? await protectNativeInputs([captureJsonPath, screenshotPath]) : undefined;
+  const { reportWriteErrors: artifactErrors = [], ...pageResult } = await analyzeCaptureSnapshot(snapshot, {
+    checkOutputPath,
     ...frame.options,
     analyzerOptions: options.analyzerOptions,
     spacingOptions: options.spacingOptions
@@ -341,26 +342,13 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
   frame.release();
   const results: PageScanResult[] = [pageResult];
 
-  let reportJsonPath: string | undefined;
-  let reportHtmlPath: string | undefined;
-  let reportWriteErrors: readonly string[] | undefined;
-  if (outDir) {
-    const written = await writeScanReportFiles(results, outDir, { lang: resolvedLang });
-    reportJsonPath = written.reportJsonPath;
-    reportHtmlPath = written.reportHtmlPath;
-    if (written.errors.length > 0) {
-      reportWriteErrors = written.errors;
-    }
-  }
-
+  const reports = await writeNativeReports(results, outDir, resolvedLang, checkOutputPath, artifactErrors);
   return {
     results,
     snapshot,
     degraded,
     macos: snapshot.macos,
-    reportJsonPath,
-    reportHtmlPath,
-    reportWriteErrors,
+    ...reports,
   };
 }
 

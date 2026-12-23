@@ -1,5 +1,6 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { writeScanReportFiles } from '../report/html-report.js';
 import { planFindingCrops, type CropPlanOptions, type PlannedFindingCrop } from '../core/crops.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../core/offscreen-redline.js';
 import { normalizeReportLang } from '../core/i18n.js';
@@ -30,10 +31,57 @@ export interface SnapshotAnalyzeOptions {
   readonly lang?: ReportLang;
   readonly outDir?: string;
   readonly filePrefix?: string;
+  /** Shared by all layers so an output cannot replace a later frame's input. */
+  readonly checkOutputPath?: (path: string) => Promise<void>;
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;
   readonly showGlobalRails?: boolean;
+}
+
+/** Index all explicit inputs before the first write. stat follows symlinks and
+ * device + inode also covers hard links and aliases on case-insensitive volumes. */
+export async function protectNativeInputs(paths: readonly (string | undefined)[]) {
+  const inputs = new Map<string, string>();
+  const identity = async (path: string) => {
+    const { dev, ino } = await stat(path, { bigint: true });
+    return `${dev}:${ino}`;
+  };
+  for (const path of paths) {
+    if (path) inputs.set(await identity(resolve(path)), path);
+  }
+  return async (target: string) => {
+    if (!inputs.size) return;
+    let key: string;
+    try {
+      key = await identity(target);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return;
+      throw err;
+    }
+    const input = inputs.get(key);
+    if (input) throw new Error(`Output ${target} conflicts with scan input ${input}`);
+  };
+}
+
+export async function writeNativeReports(
+  results: readonly PageScanResult[],
+  outDir: string | undefined,
+  lang: ReportLang | undefined,
+  checkOutputPath: SnapshotAnalyzeOptions['checkOutputPath'],
+  artifactErrors: readonly string[],
+) {
+  if (!outDir) return {};
+  try {
+    await checkOutputPath?.(resolve(outDir, 'report.json'));
+    await checkOutputPath?.(resolve(outDir, 'report.html'));
+  } catch (err) {
+    return { reportWriteErrors: [...artifactErrors, err instanceof Error ? err.message : String(err)] };
+  }
+  const { reportJsonPath, reportHtmlPath, errors } = await writeScanReportFiles(results, outDir, { lang });
+  const reportWriteErrors = [...artifactErrors, ...errors];
+  return { reportJsonPath, reportHtmlPath, reportWriteErrors: reportWriteErrors.length ? reportWriteErrors : undefined };
 }
 
 export function sanitizeArtifactSlug(raw: string): string {
@@ -111,7 +159,7 @@ function applyMeasuredEdgeSources(
 export async function analyzeCaptureSnapshot(
   snapshot: CaptureSnapshot,
   options: SnapshotAnalyzeOptions = {},
-): Promise<PageScanResult> {
+): Promise<PageScanResult & { readonly reportWriteErrors?: readonly string[] }> {
   const png = snapshot.rawScreenshotPng;
   const decodedImage = png ? framePixels(options)?.get(png) ?? decodePng(png) : undefined;
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
@@ -136,7 +184,9 @@ export async function analyzeCaptureSnapshot(
     pillOpticalOptions: options.pillOpticalOptions,
   });
 
-  analysis = applyMeasuredEdgeSources(analysis, snapshot.safeArea?.edgeSources);
+  // Match the core's option spread, including an explicit undefined override.
+  const effective = { snapshotSafeArea: snapshot.safeArea, ...options.spacingOptions };
+  analysis = applyMeasuredEdgeSources(analysis, effective.snapshotSafeArea?.edgeSources);
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const captureMode = options.captureScreenshots ?? 'on-finding';
@@ -145,6 +195,19 @@ export async function analyzeCaptureSnapshot(
   const prefix =
     options.filePrefix ??
     `${snapshot.platform}_${snapshot.viewport.id}_${sanitizeArtifactSlug(snapshot.target)}${layerSuffix}`;
+
+  const reportWriteErrors: string[] = [];
+  async function savePng(target: string, render: () => Buffer): Promise<boolean> {
+    try {
+      await options.checkOutputPath?.(target);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, render());
+      return true;
+    } catch (err) {
+      reportWriteErrors.push(`write ${target}: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
 
   let screenshotPath: string | undefined;
   let crops: FindingCropArtifact[] | undefined;
@@ -156,22 +219,22 @@ export async function analyzeCaptureSnapshot(
       (captureMode === 'on-finding' && analysis.findings.length > 0);
 
     if (shouldShoot) {
-      await mkdir(shotsDir, { recursive: true });
-      screenshotPath = resolve(shotsDir, `${prefix}.png`);
-      const fullDto = buildOverlayDto(analysis, undefined, snapshot.unit, snapshot.layer);
-      const painted = drawRedlineOnPixelImage(decodedImage, fullDto, {
-        scaleFactor: snapshot.scaleFactor,
-        showGlobalRails: options.showGlobalRails ?? true,
-        showHud: true,
+      const target = resolve(shotsDir, `${prefix}.png`);
+      const saved = await savePng(target, () => {
+        const dto = buildOverlayDto(analysis, undefined, snapshot.unit, snapshot.layer);
+        return encodePng(drawRedlineOnPixelImage(decodedImage, dto, {
+          scaleFactor: snapshot.scaleFactor,
+          showGlobalRails: options.showGlobalRails ?? true,
+          showHud: true,
+        }));
       });
-      await writeFile(screenshotPath, encodePng(painted));
+      if (saved) screenshotPath = target;
     }
 
     if (captureCropsEnabled && analysis.findings.length > 0) {
       const planned = planFindingCrops(analysis.findings, analysis.viewport, options.cropOptions);
       if (planned.length > 0) {
         const cropsDir = resolve(shotsDir, 'crops');
-        await mkdir(cropsDir, { recursive: true });
         const builtCrops: FindingCropArtifact[] = [];
         const findingToCropPath = new Map<string, string>();
 
@@ -181,14 +244,11 @@ export async function analyzeCaptureSnapshot(
             cropsDir,
             `${prefix}_${item.id.toLowerCase()}_${primaryRule}.png`,
           );
-          const cropDto = buildOverlayDto(analysis, item.findings, snapshot.unit, snapshot.layer);
-          const pngBuf = renderFindingCropPngFromImage(
-            decodedImage,
-            cropDto,
-            item.clip,
-            snapshot.scaleFactor,
-          );
-          await writeFile(shotPath, pngBuf);
+          const saved = await savePng(shotPath, () => {
+            const dto = buildOverlayDto(analysis, item.findings, snapshot.unit, snapshot.layer);
+            return renderFindingCropPngFromImage(decodedImage, dto, item.clip, snapshot.scaleFactor);
+          });
+          if (!saved) continue;
 
           const artifact = buildCropArtifact(item, shotPath, resolvedLang);
           for (const findingId of artifact.findingIds) {
@@ -198,7 +258,7 @@ export async function analyzeCaptureSnapshot(
           builtCrops.push(artifact);
         }
 
-        crops = builtCrops;
+        if (builtCrops.length) crops = builtCrops;
         analysis = attachCropPathsToAnalysis(analysis, findingToCropPath);
       }
     }
@@ -216,6 +276,7 @@ export async function analyzeCaptureSnapshot(
     analysis,
     screenshotPath,
     crops,
+    ...(reportWriteErrors.length ? { reportWriteErrors } : {}),
     scannedAt: new Date().toISOString(),
   };
 }

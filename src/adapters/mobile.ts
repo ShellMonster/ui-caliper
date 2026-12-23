@@ -8,8 +8,7 @@ import {
   validatePopoverLayerRuleOptions,
 } from '../core/layer-rules.js';
 import type { PillOpticalOptions } from '../core/pill-optical.js';
-import { analyzeCaptureSnapshot } from '../runtime/node-pipeline.js';
-import { writeScanReportFiles } from '../report/html-report.js';
+import { analyzeCaptureSnapshot, protectNativeInputs, writeNativeReports } from '../runtime/node-pipeline.js';
 import type { SpacingRuleOptions } from '../core/spacing-rules.js';
 import {
   VALID_LAYER_KINDS,
@@ -173,6 +172,12 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
   }
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
+  const checkOutputPath = outDir ? await protectNativeInputs([
+    options.treePath,
+    options.screenshotPath,
+    ...(options.extraLayers ?? []).flatMap(layer => [layer.treePath, layer.screenshotPath]),
+  ]) : undefined;
+  const artifactErrors: string[] = [];
   const results: PageScanResult[] = [];
   async function analyzeLayer(snapshot: CaptureSnapshot) {
     const occlusionCount = snapshot.opticalOcclusions?.length ?? 0;
@@ -183,7 +188,8 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
     const snapshotForAnalysis: CaptureSnapshot = opticalOcclusionOverflow
       ? { ...snapshot, opticalOcclusions: undefined }
       : snapshot;
-    const result = await analyzeCaptureSnapshot(snapshotForAnalysis, {
+    const { reportWriteErrors, ...result } = await analyzeCaptureSnapshot(snapshotForAnalysis, {
+      checkOutputPath,
       ...frame.options,
       analyzerOptions: options.analyzerOptions,
       spacingOptions: options.spacingOptions,
@@ -197,6 +203,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
       cropOptions: options.cropOptions,
       showGlobalRails: options.showGlobalRails ?? true,
     });
+    if (reportWriteErrors) artifactErrors.push(...reportWriteErrors);
     results.push(result);
   }
 
@@ -278,17 +285,6 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
     }
   }
 
-  let reportJsonPath: string | undefined;
-  let reportHtmlPath: string | undefined;
-  let reportWriteErrors: readonly string[] | undefined;
-  if (outDir) {
-    const written = await writeScanReportFiles(results, outDir, { lang: resolvedLang });
-    reportJsonPath = written.reportJsonPath;
-    reportHtmlPath = written.reportHtmlPath;
-    if (written.errors.length > 0) {
-      reportWriteErrors = written.errors;
-    }
-  }
-
-  return { results, reportJsonPath, reportHtmlPath, reportWriteErrors };
+  const reports = await writeNativeReports(results, outDir, resolvedLang, checkOutputPath, artifactErrors);
+  return { results, ...reports };
 }

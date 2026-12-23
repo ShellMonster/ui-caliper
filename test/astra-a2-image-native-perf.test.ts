@@ -1,6 +1,6 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
 import { loadAndroidDumpSnapshot } from '../src/adapters/android/index.js';
@@ -10,13 +10,46 @@ import {
 import { scanMacOSWindow } from '../src/adapters/macos/scan.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../src/core/offscreen-redline.js';
-import { createPixelImage, cropPixelImage, decodePng, encodePng } from '../src/core/png-codec.js';
+import { createPixelImage, cropPixelImage, decodePng, encodePng, MAX_PNG_INPUT_BYTES } from '../src/core/png-codec.js';
 import type { OverlayDto } from '../src/core/types.js';
 import { analyzeCaptureSnapshot } from '../src/runtime/node-pipeline.js';
 
 vi.mock('node:zlib', async (importOriginal) => {
   const zlib = await importOriginal<typeof import('node:zlib')>();
   return { ...zlib, inflateSync: vi.fn(zlib.inflateSync) };
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, writeFile: vi.fn(fs.writeFile) };
+});
+
+// A fake idb creates a sparse file at the limit. Grow it after stat to exercise
+// the stream byte counter even when the size check succeeds.
+vi.mock('node:child_process', async (importOriginal) => {
+  const cp = await importOriginal<typeof import('node:child_process')>();
+  const fs = await import('node:fs/promises');
+  const { promisify } = await import('node:util');
+  const execFile = Object.assign(vi.fn(), {
+    [promisify.custom]: async (cmd: string, args: string[]) => {
+      if (cmd !== 'idb' || args[0] !== 'screenshot') throw new Error('Unexpected command');
+      const path = args.at(-1)!;
+      await fs.writeFile(path, '');
+      await fs.truncate(path, 64 * 1024 * 1024);
+    },
+  });
+  return { ...cp, execFile };
+});
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    createReadStream(path: string) {
+      if (path.endsWith('screen.png')) fs.appendFileSync(path, 'x');
+      return fs.createReadStream(path);
+    },
+  };
 });
 
 const iosTree = JSON.stringify({
@@ -71,6 +104,53 @@ it.each([true, false])('retains WDA geometry after a seven-byte PNG (split=%s)',
   expect(result.analysis.coverage?.atoms.retained).toBe(1);
   expect(result.analysis.coverage?.optical.disabledReason).toBe('no-screenshot');
   await expect(loadIosDumpSnapshot({ ...await files(iosTree, bad), scaleFactor: 2 })).rejects.toThrow(/signature/);
+});
+
+it.each([1, 4000])('discards a valid %i × 1 PNG with an unusable live scale', async width => {
+  const png = encodePng(createPixelImage(width, 1));
+  for (const splitDetectedLayers of [true, false]) {
+    const [snapshot] = await captureIosDeviceSnapshots({
+      driver: 'wda', splitDetectedLayers,
+      _hooks: {
+        fetchWdaTree: async () => iosTree, fetchWdaScreenshot: async () => png,
+        isSimulatorUdid: async () => false,
+      },
+    });
+    expect(snapshot.rawScreenshotPng).toBeUndefined();
+    expect(snapshot.scaleFactor).toBe(3);
+    expect(snapshot.deviceInfo?.screenshotError).toContain(`scaleFactor ${width === 1 ? 0 : 10.18}`);
+    const { analysis } = await analyzeCaptureSnapshot(snapshot);
+    expect(analysis.coverage?.atoms.retained).toBe(1);
+    expect(analysis.coverage?.optical.disabledReason).toBe('no-screenshot');
+  }
+  await expect(loadIosDumpSnapshot(await files(iosTree, png))).rejects.toThrow(/scaleFactor/);
+});
+
+it('retains primary failure evidence and identifies a successful simctl fallback', async () => {
+  const png = encodePng(createPixelImage(786, 1704));
+  const [snapshot] = await captureIosDeviceSnapshots({
+    driver: 'wda',
+    _hooks: {
+      fetchWdaTree: async () => iosTree, fetchWdaScreenshot: async () => Buffer.from('invalid'),
+      isSimulatorUdid: async () => true, captureSimctlScreenshot: async () => png,
+    },
+  });
+  expect(snapshot.rawScreenshotPng).toBe(png);
+  expect(snapshot.scaleFactor).toBe(2);
+  expect(snapshot.deviceInfo).toMatchObject({
+    driver: 'wda', screenshotError: expect.stringMatching(/wda screenshot: Invalid PNG signature.*simctl/),
+  });
+});
+
+it('stops idb screenshot streaming if the file grows one byte beyond the limit after stat', async () => {
+  const [snapshot] = await captureIosDeviceSnapshots({
+    driver: 'idb',
+    _hooks: { fetchIdbTree: async () => iosTree, isSimulatorUdid: async () => false },
+  });
+  expect(snapshot.atoms).toHaveLength(1);
+  expect(snapshot.rawScreenshotPng).toBeUndefined();
+  expect(snapshot.deviceInfo?.screenshotError).toContain(`idb screenshot exceeds limit ${MAX_PNG_INPUT_BYTES}`);
+  expect(inflateSync).not.toHaveBeenCalled();
 });
 
 it('cancels a chunked WDA tree at the byte limit without waiting for EOF', async () => {
@@ -152,8 +232,96 @@ it('preserves edge provenance in snapshots, coverage, and safe-area findings', a
   });
   expect(analysis.findings.find(f => f.rule === 'safe-area-violation')?.spacingMetrics)
     .toMatchObject({ direction: 'bottom', evidenceSource: 'accessibility-tree' });
+  const override = await analyzeCaptureSnapshot(snap, {
+    spacingOptions: {
+      snapshotSafeArea: {
+        insets: { top: 50, bottom: 38 }, source: 'accessibility-tree',
+        edgeSources: { top: 'accessibility-tree', bottom: 'window-insets' },
+      },
+    },
+  });
+  expect(override.analysis.coverage?.safeArea).toMatchObject({
+    top: { inset: 50, source: 'accessibility-tree' },
+    bottom: { inset: 38, source: 'window-insets' },
+  });
+  expect(override.analysis.findings.find(f => f.rule === 'safe-area-violation')?.spacingMetrics)
+    .toMatchObject({ direction: 'bottom', evidenceSource: 'window-insets' });
+  const plainOverride = await analyzeCaptureSnapshot(snap, {
+    spacingOptions: { snapshotSafeArea: { insets: { top: 50 }, source: 'accessibility-tree' } },
+  });
+  expect(plainOverride.analysis.coverage?.safeArea.top?.source).toBe('accessibility-tree');
   const explicit = await analyzeCaptureSnapshot(snap, { spacingOptions: { safeAreaInsets: { bottom: 0 } } });
   expect(explicit.analysis.coverage?.safeArea.bottom).toEqual({ inset: 0, source: 'explicit-config', confirmed: true });
+});
+
+async function artifactScanOptions() {
+  const tree = `<hierarchy>
+    <node class="android.widget.FrameLayout" bounds="[0,0][400,800]">
+      <node class="android.widget.Button" text="Top" clickable="true" bounds="[40,80][140,116]"/>
+      <node class="android.widget.Button" text="Middle" clickable="true" bounds="[40,360][140,396]"/>
+      <node class="android.widget.Button" text="Bottom" clickable="true" bounds="[40,675][140,711]"/>
+    </node></hierarchy>`;
+  const paths = await files(tree, encodePng(createPixelImage(400, 800)));
+  return {
+    ...paths, platform: 'android', density: 1, checkPillOptical: false,
+    outDir: dirname(paths.treePath), captureScreenshots: 'always',
+  } as const;
+}
+
+it.each(['same path', 'symlink', 'hard link'])('never overwrites an extra frame input (%s)', async alias => {
+  const options = await artifactScanOptions();
+  const extra = { treePath: options.treePath, kind: 'dialog', label: 'Extra' } as const;
+  const warmup = await scanMobileTarget({ ...options, extraLayers: [extra] });
+  const fullPath = warmup.results[0].screenshotPath!;
+  const input = alias === 'same path' ? fullPath : join(options.outDir, 'bad.png');
+  const bad = Buffer.from('invalid');
+  await rm(fullPath);
+  await writeFile(input, bad);
+  if (alias === 'symlink') await symlink(input, fullPath);
+  if (alias === 'hard link') await link(input, fullPath);
+  await expect(scanMobileTarget({
+    ...options, extraLayers: [{ ...extra, screenshotPath: input }],
+  })).rejects.toThrow(/Invalid PNG signature/);
+  expect(await readFile(input)).toEqual(bad);
+});
+
+it('protects the primary tree and PNG from report and crop aliases', async () => {
+  const options = await artifactScanOptions();
+  const warmup = await scanMobileTarget(options);
+  const crop = warmup.results[0].crops![0].screenshotPath;
+  const tree = await readFile(options.treePath);
+  const png = await readFile(options.screenshotPath);
+  await rm(crop);
+  await rm(warmup.reportJsonPath!);
+  await link(options.screenshotPath, crop);
+  await symlink(options.treePath, warmup.reportJsonPath!);
+  const result = await scanMobileTarget(options);
+  expect(result.reportWriteErrors).toHaveLength(2);
+  expect(result.reportWriteErrors?.every(e => e.includes('conflicts with scan input'))).toBe(true);
+  expect(result.results[0].crops?.map(c => c.screenshotPath)).not.toContain(crop);
+  expect(await readFile(options.treePath)).toEqual(tree);
+  expect(await readFile(options.screenshotPath)).toEqual(png);
+});
+
+it.each(['overview', 'middle crop'])('preserves geometry and other files on ENOSPC writing the %s', async failure => {
+  const options = await artifactScanOptions();
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  const writer = vi.mocked(writeFile);
+  if (failure === 'middle crop') writer.mockImplementationOnce(fs.writeFile).mockImplementationOnce(fs.writeFile);
+  writer.mockRejectedValueOnce(Object.assign(new Error('ENOSPC: disk full'), { code: 'ENOSPC' }));
+  const result = await scanMobileTarget(options);
+  const view = result.results[0];
+  expect(view.analysis.findings).toHaveLength(3);
+  expect(result.reportWriteErrors).toEqual([expect.stringMatching(/\.png: ENOSPC/)]);
+  if (failure === 'overview') expect(view.screenshotPath).toBeUndefined();
+  else expect(await readFile(view.screenshotPath!)).toBeTruthy();
+  const paths = view.crops!.map(c => c.screenshotPath);
+  expect(paths).toHaveLength(failure === 'overview' ? 3 : 2);
+  expect(view.analysis.findings.flatMap(f => f.cropScreenshotPath ?? []).sort()).toEqual([...paths].sort());
+  for (const path of paths) expect((await readFile(path)).length).toBeGreaterThan(0);
+  const persisted = JSON.parse(await readFile(result.reportJsonPath!, 'utf8'))[0];
+  expect(persisted.screenshotPath).toBe(view.screenshotPath);
+  expect(persisted.crops.map((c: { screenshotPath: string }) => c.screenshotPath)).toEqual(paths);
 });
 
 function chunk(name: string, data: Buffer) {
@@ -172,7 +340,7 @@ function chunk(name: string, data: Buffer) {
 
 // Forward filter known raw samples independently of the decoder. Every filter
 // occurs twice, including Paeth across row swaps and a fresh None row after it.
-function filteredPng(color: number, depth: number, interlace = 0) {
+function filteredPng(color: number, depth: number, interlace = 0, firstFilter = 0) {
   const width = 17, height = 10;
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width);
@@ -185,7 +353,7 @@ function filteredPng(color: number, depth: number, interlace = 0) {
   const packed = Buffer.alloc((stride + 1) * height);
   const rgba: number[] = [];
   for (let y = 0; y < height; y++) {
-    const filter = y % 5;
+    const filter = (y + firstFilter) % 5;
     packed[y * (stride + 1)] = filter;
     for (let i = 0; i < stride; i++) {
       const pos = y * stride + i;
@@ -218,6 +386,11 @@ it.each([[0, 8], [2, 8], [3, 8], [4, 8], [6, 8], [0, 16], [2, 16], [4, 16], [6, 
     expect(Array.from(decodePng(png).data)).toEqual(rgba);
   },
 );
+
+it.each([1, 2, 3, 4])('uses zero previous samples for first-row PNG filter %i', filter => {
+  const { png, rgba } = filteredPng(2, 8, 0, filter);
+  expect(Array.from(decodePng(png).data)).toEqual(rgba);
+});
 
 it('continues to reject Adam7 before inflation', () => {
   expect(() => decodePng(filteredPng(6, 8, 1).png)).toThrow(/Adam7/);
