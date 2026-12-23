@@ -604,7 +604,7 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
     }
   });
 
-  it('Round 5 #2: black 1px strokeRect COMBINED with red fillRect(40,1,200,1) OR red 1x1 dot at y=1 MUST NOT false-fire empty-chart-canvas', async () => {
+  it('Round 5 & Round 6: snapped 4-sided border handles top:200px & top:200.25px empty borders while preserving red y=1 line and 1x1 red dot on both', async () => {
     const page = await browser.newPage({ viewport: { width: 1200, height: 600 }, deviceScaleFactor: 1 });
     try {
       await page.setContent(`<!doctype html><style>
@@ -612,35 +612,60 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         figure { margin: 0; padding: 0; }
         canvas { display: block; background: #fff; }
       </style>
-      <!-- (a) Black 1px border alone -> MUST fire empty-chart-canvas -->
+      <!-- 1. Integer top:200px black 1px border alone -> MUST fire empty-chart-canvas -->
       <figure style="position:absolute;left:20px;top:20px">
-        <canvas id="c-r5-border-only" width="320" height="160"></canvas>
+        <canvas id="c-r6-int-border" width="320" height="160"></canvas>
         <div><span>0</span> <span>50</span> <span>100</span></div>
       </figure>
 
-      <!-- (b) Black 1px border + red 200x1 line at (40, 1) -> MUST NOT fire -->
+      <!-- 2. Subpixel top:200.25px black 1px border alone -> MUST fire empty-chart-canvas -->
+      <figure style="position:absolute;left:20px;top:200.25px">
+        <canvas id="c-r6-sub-border" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+
+      <!-- 3a. Integer black 1px border + red 200x1 line at (40, 1) -> MUST NOT fire -->
       <figure style="position:absolute;left:380px;top:20px">
-        <canvas id="c-r5-border-red-line" width="320" height="160"></canvas>
+        <canvas id="c-r6-int-red-line" width="320" height="160"></canvas>
         <div><span>0</span> <span>50</span> <span>100</span></div>
       </figure>
 
-      <!-- (c) Black 1px border + red 1x1 dot at (100, 1) -> MUST NOT fire -->
+      <!-- 3b. Subpixel top:200.25px black 1px border + red 200x1 line at (40, 1) -> MUST NOT fire -->
+      <figure style="position:absolute;left:380px;top:200.25px">
+        <canvas id="c-r6-sub-red-line" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+
+      <!-- 4a. Integer black 1px border + red 1x1 dot at (100, 1) -> MUST NOT fire -->
       <figure style="position:absolute;left:740px;top:20px">
-        <canvas id="c-r5-border-red-dot" width="320" height="160"></canvas>
+        <canvas id="c-r6-int-red-dot" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+
+      <!-- 4b. Subpixel top:200.25px black 1px border + red 1x1 dot at (100, 1) -> MUST NOT fire -->
+      <figure style="position:absolute;left:740px;top:200.25px">
+        <canvas id="c-r6-sub-red-dot" width="320" height="160"></canvas>
         <div><span>0</span> <span>50</span> <span>100</span></div>
       </figure>
 
       <script>
-        for (const id of ['c-r5-border-only', 'c-r5-border-red-line', 'c-r5-border-red-dot']) {
+        for (const id of [
+          'c-r6-int-border', 'c-r6-sub-border',
+          'c-r6-int-red-line', 'c-r6-sub-red-line',
+          'c-r6-int-red-dot', 'c-r6-sub-red-dot'
+        ]) {
           const c = document.getElementById(id).getContext('2d');
           c.fillStyle = '#fff'; c.fillRect(0, 0, 320, 160);
           c.strokeStyle = '#000'; c.lineWidth = 1; c.strokeRect(0.5, 0.5, 319, 159);
         }
-        const cl = document.getElementById('c-r5-border-red-line').getContext('2d');
-        cl.fillStyle = '#ff0000'; cl.fillRect(40, 1, 200, 1);
-
-        const cd = document.getElementById('c-r5-border-red-dot').getContext('2d');
-        cd.fillStyle = '#ff0000'; cd.fillRect(100, 1, 1, 1);
+        for (const id of ['c-r6-int-red-line', 'c-r6-sub-red-line']) {
+          const cl = document.getElementById(id).getContext('2d');
+          cl.fillStyle = '#ff0000'; cl.fillRect(40, 1, 200, 1);
+        }
+        for (const id of ['c-r6-int-red-dot', 'c-r6-sub-red-dot']) {
+          const cd = document.getElementById(id).getContext('2d');
+          cd.fillStyle = '#ff0000'; cd.fillRect(100, 1, 1, 1);
+        }
       </script>`);
 
       const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
@@ -660,9 +685,12 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
       const emptySelectors = evalOut.candidates
         .filter((c) => c.rule === 'empty-chart-canvas')
         .map((c) => c.subject.selector);
-      expect(emptySelectors).toContain('#c-r5-border-only');
-      expect(emptySelectors).not.toContain('#c-r5-border-red-line');
-      expect(emptySelectors).not.toContain('#c-r5-border-red-dot');
+      expect(emptySelectors).toContain('#c-r6-int-border');
+      expect(emptySelectors).toContain('#c-r6-sub-border');
+      expect(emptySelectors).not.toContain('#c-r6-int-red-line');
+      expect(emptySelectors).not.toContain('#c-r6-sub-red-line');
+      expect(emptySelectors).not.toContain('#c-r6-int-red-dot');
+      expect(emptySelectors).not.toContain('#c-r6-sub-red-dot');
     } finally {
       await page.close();
     }

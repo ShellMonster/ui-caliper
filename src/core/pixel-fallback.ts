@@ -387,13 +387,15 @@ export function inspectChartPlotPixels(
     }
   }
 
-  // Geometric per-ring closed outer border frame detection:
-  // 1) Require outer layer 0 itself to form a closed 4-sided perimeter border (>= 85% on all 4 sides).
-  // 2) Only allow each of the 4 sides (`topInset`, `bottomInset`, `leftInset`, `rightInset`) to peel
-  //    additional subpixel/DPR border pixels up to `maxRing` when >= 85% of that exact line is non-uniform
-  //    AND color-consistent (max-channel dist <= 36) with the outer layer-0 border pixel directly beside it!
-  //    This handles asymmetric subpixel snapping (e.g. `left: 775.45px`) while NEVER swallowing partial or
-  //    contrasting data ink at y=1 (such as a red line or 1x1 red dot inside a black 1px border).
+  // Geometric snapped 4-sided outer border frame detection:
+  // 1) Locate the snapped outer border edges within `[0..maxSnap]` px inward from each ROI boundary
+  //    (handling subpixel outward rounding such as `top: 200.25px` leaving 1px white background at `roiH - 1`),
+  //    requiring every pixel strictly OUTSIDE the snapped rectangle to be uniform background (0 data ink!).
+  // 2) Require all 4 sides of the snapped rectangle `[leftEdge..rightEdge] x [topEdge..bottomEdge]`
+  //    to have >= 85% non-uniform border coverage.
+  // 3) Only peel an additional inward thickness line when >= 85% of that line is non-uniform AND
+  //    color-consistent (max-channel dist <= 36) with its adjacent snapped outer border pixel.
+  // 4) Inspect strictly inside `[inLeft..inRight] x [inTop..inBottom]` for data ink.
   if (!truncated && nonUniformMask && validMask && roiW >= 16 && roiH >= 16 && uniformCount < validCount) {
     const sameEdgeColor = (lxA: number, lyA: number, lxB: number, lyB: number): boolean => {
       const iA = ((y0 + lyA) * width + (x0 + lxA)) * 4;
@@ -426,39 +428,102 @@ export function inspectChartPlotPixels(
       return hits >= span * 0.85;
     };
 
-    const outerClosed =
-      hasHorizontalBorderRow(0, 0, roiW - 1) &&
-      hasHorizontalBorderRow(roiH - 1, 0, roiW - 1) &&
-      hasVerticalBorderCol(0, 0, roiH - 1) &&
-      hasVerticalBorderCol(roiW - 1, 0, roiH - 1);
+    const rowHasNoInk = (ly: number): boolean => {
+      const rowBase = ly * roiW;
+      for (let lx = 0; lx < roiW; lx++) {
+        if (validMask[rowBase + lx] === 1 && inkMask[rowBase + lx] === 1) return false;
+      }
+      return true;
+    };
 
-    if (outerClosed) {
-      const maxRing = Math.max(1, Math.round(scale)) + 1;
-      let topInset = 1;
-      let bottomInset = 1;
-      let leftInset = 1;
-      let rightInset = 1;
+    const colHasNoInk = (lx: number): boolean => {
+      for (let ly = 0; ly < roiH; ly++) {
+        const ci = ly * roiW + lx;
+        if (validMask[ci] === 1 && inkMask[ci] === 1) return false;
+      }
+      return true;
+    };
 
-      while (topInset < maxRing && topInset + bottomInset < roiH / 2 && hasHorizontalBorderRow(topInset, leftInset, roiW - 1 - rightInset, 0)) {
-        topInset++;
+    const maxSnap = Math.max(1, Math.round(scale));
+
+    let topEdge = -1;
+    for (let d = 0; d <= maxSnap && d < roiH / 4; d++) {
+      if (hasHorizontalBorderRow(d, 0, roiW - 1)) {
+        topEdge = d;
+        break;
       }
-      while (bottomInset < maxRing && topInset + bottomInset < roiH / 2 && hasHorizontalBorderRow(roiH - 1 - bottomInset, leftInset, roiW - 1 - rightInset, roiH - 1)) {
-        bottomInset++;
+      if (!rowHasNoInk(d)) break;
+    }
+
+    let bottomEdge = -1;
+    for (let d = 0; d <= maxSnap && d < roiH / 4; d++) {
+      const ly = roiH - 1 - d;
+      if (hasHorizontalBorderRow(ly, 0, roiW - 1)) {
+        bottomEdge = ly;
+        break;
       }
-      while (leftInset < maxRing && leftInset + rightInset < roiW / 2 && hasVerticalBorderCol(leftInset, topInset, roiH - 1 - bottomInset, 0)) {
-        leftInset++;
+      if (!rowHasNoInk(ly)) break;
+    }
+
+    let leftEdge = -1;
+    let rightEdge = -1;
+    if (topEdge !== -1 && bottomEdge !== -1 && bottomEdge - topEdge >= 12) {
+      for (let d = 0; d <= maxSnap && d < roiW / 4; d++) {
+        if (hasVerticalBorderCol(d, topEdge, bottomEdge)) {
+          leftEdge = d;
+          break;
+        }
+        if (!colHasNoInk(d)) break;
       }
-      while (rightInset < maxRing && leftInset + rightInset < roiW / 2 && hasVerticalBorderCol(roiW - 1 - rightInset, topInset, roiH - 1 - bottomInset, roiW - 1)) {
-        rightInset++;
+      for (let d = 0; d <= maxSnap && d < roiW / 4; d++) {
+        const lx = roiW - 1 - d;
+        if (hasVerticalBorderCol(lx, topEdge, bottomEdge)) {
+          rightEdge = lx;
+          break;
+        }
+        if (!colHasNoInk(lx)) break;
+      }
+    }
+
+    const snappedClosed =
+      topEdge !== -1 &&
+      bottomEdge !== -1 &&
+      leftEdge !== -1 &&
+      rightEdge !== -1 &&
+      rightEdge - leftEdge >= 12 &&
+      bottomEdge - topEdge >= 12 &&
+      hasHorizontalBorderRow(topEdge, leftEdge, rightEdge) &&
+      hasHorizontalBorderRow(bottomEdge, leftEdge, rightEdge) &&
+      hasVerticalBorderCol(leftEdge, topEdge, bottomEdge) &&
+      hasVerticalBorderCol(rightEdge, topEdge, bottomEdge);
+
+    if (snappedClosed) {
+      const maxExtra = Math.max(1, Math.round(scale));
+      let inTop = topEdge + 1;
+      let inBottom = bottomEdge - 1;
+      let inLeft = leftEdge + 1;
+      let inRight = rightEdge - 1;
+
+      while (inTop - topEdge <= maxExtra && inTop < inBottom - 4 && hasHorizontalBorderRow(inTop, inLeft, inRight, topEdge)) {
+        inTop++;
+      }
+      while (bottomEdge - inBottom <= maxExtra && inTop < inBottom - 4 && hasHorizontalBorderRow(inBottom, inLeft, inRight, bottomEdge)) {
+        inBottom--;
+      }
+      while (inLeft - leftEdge <= maxExtra && inLeft < inRight - 4 && hasVerticalBorderCol(inLeft, inTop, inBottom, leftEdge)) {
+        inLeft++;
+      }
+      while (rightEdge - inRight <= maxExtra && inLeft < inRight - 4 && hasVerticalBorderCol(inRight, inTop, inBottom, rightEdge)) {
+        inRight--;
       }
 
       let interiorValid = 0;
       let interiorUniform = 0;
       let interiorInk = 0;
 
-      for (let ly = topInset; ly < roiH - bottomInset; ly++) {
+      for (let ly = inTop; ly <= inBottom; ly++) {
         const rowBase = ly * roiW;
-        for (let lx = leftInset; lx < roiW - rightInset; lx++) {
+        for (let lx = inLeft; lx <= inRight; lx++) {
           const ci = rowBase + lx;
           if (validMask[ci] === 0) continue;
           interiorValid++;
