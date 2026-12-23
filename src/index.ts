@@ -77,8 +77,9 @@ export function analyzeRailGrid(
   rawAtoms: readonly VisualAtom[],
   viewport: { readonly width: number; readonly height: number },
   userOptions: AnalyzerOptions = {},
+  internalContext?: Parameters<typeof analyzeRailGridCore>[3],
 ): RailGridAnalysis {
-  return analyzeRailGridCore(rawAtoms, viewport, userOptions);
+  return analyzeRailGridCore(rawAtoms, viewport, userOptions, internalContext);
 }
 
 export function buildOverlayDto(

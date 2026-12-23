@@ -514,37 +514,62 @@ describe('Architecture & SSOT Permanent Guards', () => {
     expect(invalidated).toEqual([programId]);
   });
 
-  it('preserves exact 0.8.1 root SDK surface (111 values, 145 types) and strict TS consumer signatures', () => {
-    const distDir = join(REPO_ROOT, 'dist');
-    if (!existsSync(join(distDir, 'index.d.ts'))) return;
-
-    // 1. Exact value & type count parity against test/fixtures/public-api-081.json (0 missing, 0 extra)
+  it('preserves exact 0.8.1 root SDK surface (111 values, 145 types) and strict TS consumer signatures without requiring pre-built dist', async () => {
     const baseline = JSON.parse(
       readFileSync(join(REPO_ROOT, 'test/fixtures/public-api-081.json'), 'utf8'),
     ) as { values: string[]; types: string[] };
-    const captured = JSON.parse(
-      execFileSync(process.execPath, ['scripts/sdk-surface.mjs', '--capture'], {
-        cwd: REPO_ROOT,
-        encoding: 'utf8',
-      }),
-    ) as { values: string[]; types: string[] };
-    expect(captured.values).toEqual(baseline.values);
-    expect(captured.types).toEqual(baseline.types);
 
-    // 2. Real strict TS consumer compile check against built dist/index.d.ts
+    // 1. Exact value & type parity directly against src/index.ts (works on cold checkouts with no dist/)
+    const parsedCfg = ts.parseJsonConfigFileContent(
+      ts.readConfigFile(join(REPO_ROOT, 'tsconfig.json'), ts.sys.readFile).config,
+      ts.sys,
+      REPO_ROOT,
+    );
+    const program = ts.createProgram(parsedCfg.fileNames, parsedCfg.options);
+    const checker = program.getTypeChecker();
+    const sf = program.getSourceFile(join(REPO_ROOT, 'src/index.ts'));
+    expect(sf).toBeDefined();
+    const exportsOfRoot = checker.getExportsOfModule(checker.getSymbolAtLocation(sf!)!);
+    const exportedTypes = exportsOfRoot
+      .filter((sym) => {
+        const aliased = sym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(sym) : sym;
+        return (aliased.flags & ts.SymbolFlags.Type) !== 0;
+      })
+      .map((sym) => sym.name)
+      .sort();
+    const rootSdk = await import('../src/index.js');
+    const exportedValues = Object.keys(rootSdk).sort();
+    expect(exportedValues).toEqual(baseline.values);
+    expect(exportedTypes).toEqual(baseline.types);
+
+    // 2. Runtime check for 4-argument analyzeRailGrid forwarding internalContext
+    const atom = makeSyntheticAtom('a1');
+    const truncated = rootSdk.analyzeRailGrid(
+      [atom],
+      { width: 1024, height: 768 },
+      { maxAtoms: 1 },
+      { rawAtomCount: 2 },
+    );
+    expect(truncated.perf.truncation?.atoms).toEqual({ limit: 1, total: 2, retained: 1 });
+
+    // 3. Real strict TS consumer compile check (uses dist/index.d.ts when built, otherwise src/index.ts — never skipped!)
+    const distDir = join(REPO_ROOT, 'dist');
+    const entrySpec = existsSync(join(distDir, 'index.d.ts'))
+      ? join(distDir, 'index.js').replace(/\\/g, '/')
+      : join(REPO_ROOT, 'src/index.js').replace(/\\/g, '/');
     const tmpDir = mkdtempSync(join(tmpdir(), 'caliper-sdk-strict-'));
     try {
       symlinkSync(join(REPO_ROOT, 'node_modules'), join(tmpDir, 'node_modules'));
       writeFileSync(join(tmpDir, 'package.json'), '{"type":"module"}');
-      const distIndexSpec = join(distDir, 'index.js').replace(/\\/g, '/');
       writeFileSync(
         join(tmpDir, 'consumer.ts'),
         [
-          `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, type LayoutFinding } from ${JSON.stringify(distIndexSpec)};`,
+          `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, type LayoutFinding } from ${JSON.stringify(entrySpec)};`,
           'const g = analyzeRailGrid([], { width: 1024, height: 768 });',
           'const { guidelines, specViolations, specSkips } = g;',
           'void guidelines; void specViolations; void specSkips;',
           'analyzeRailGrid([], g.viewport, { guidelines: "off" });',
+          'analyzeRailGrid([], g.viewport, { maxAtoms: 1 }, { rawAtomCount: 2 });',
           'buildOverlayDto({ ...g, specSkips: [] });',
           'void mergeAdditionalFindings(g, []).guidelines;',
           'const extra: LayoutFinding[] = [];',
