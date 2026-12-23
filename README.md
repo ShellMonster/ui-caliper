@@ -9,9 +9,9 @@
 
 A cross-platform **invisible pixel-rail geometry, pixel-ink optical centering, spacing, and multi-layer layout analyzer** for **Web (React / Vue / native HTML / Electron / Wails), native iOS, native Android, and native macOS 14+ windows** (CLI · stdio MCP Server · TypeScript SDK).
 
-> **Release scope (`v0.8.0`)**: Published `ui-caliper@0.8.0` ships Web (`px`), iOS (`pt`), Android (`dp`), and native macOS 14+ window scanning (`pt`), runtime coverage & native safe-area evidence summaries, occlusion-cap degradation, Wave 1–4 wild-web precision hardening, Web readiness options, MCP pagination, P0 evidence calibration, and three-layer isolated T1/T2 guidelines (5 four-platform industry guideline references + `layoutSpec` v1 project margin contracts).
+> **Release scope (`v0.8.1`)**: Published `ui-caliper@0.8.1` ships Web (`px`), iOS (`pt`), Android (`dp`), and native macOS 14+ window scanning (`pt`), runtime coverage & native safe-area evidence summaries, occlusion-cap degradation, Wave 1–4 wild-web precision hardening, Web readiness options, MCP pagination, P0 evidence calibration, and three-layer isolated T1/T2 guidelines (5 four-platform industry guideline references + `layoutSpec` v1 project margin contracts).
 
-> **What the npm tarball contains**: Only `dist/` (the compiled four-platform JS/TS entry points for `caliper` CLI, stdio MCP server, and the SDK), `README.md`, `README.zh-CN.md`, `LICENSE`, and `package.json`. The source repository adds what the tarball omits: the self-built Swift capture helper under [`tools/macos-capture/`](./tools/macos-capture/) (required for live macOS window capture; offline `caliper macos --capture` works without it), the native fixture samples under [`tools/native-fixtures/`](./tools/native-fixtures/), the deterministic four-platform synthetic evaluation harness under [`evaluation/`](./evaluation/) ([docs](./docs/CROSS_PLATFORM_EVALUATION.md)), the 339-site online corpus ([`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)), the corpus benchmark runner under [`scripts/`](./scripts/), and the full test suite. To get the `v0.8.0` source: `git clone --depth 1 --branch v0.8.0 https://github.com/ShellMonster/ui-caliper.git` or download [v0.8.0.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.8.0.tar.gz). `npm pack ui-caliper@0.8.0` and the Release asset `ui-caliper-0.8.0.tgz` are install packages only — they do not contain the source tree (including `docs/corpus/` and `scripts/`).
+> **What the npm tarball contains**: Only `dist/` (the compiled four-platform JS/TS entry points for `caliper` CLI, stdio MCP server, and the SDK), `README.md`, `README.zh-CN.md`, `LICENSE`, and `package.json`. The source repository adds what the tarball omits: the self-built Swift capture helper under [`tools/macos-capture/`](./tools/macos-capture/) (required for live macOS window capture; offline `caliper macos --capture` works without it), the native fixture samples under [`tools/native-fixtures/`](./tools/native-fixtures/), the deterministic four-platform synthetic evaluation harness under [`evaluation/`](./evaluation/) ([docs](./docs/CROSS_PLATFORM_EVALUATION.md)), the 339-site online corpus ([`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)), the corpus benchmark runner under [`scripts/`](./scripts/), and the full test suite. To get the `v0.8.1` source: `git clone --depth 1 --branch v0.8.1 https://github.com/ShellMonster/ui-caliper.git` or download [v0.8.1.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.8.1.tar.gz). `npm pack ui-caliper@0.8.1` and the Release asset `ui-caliper-0.8.1.tgz` are install packages only — they do not contain the source tree (including `docs/corpus/` and `scripts/`).
 
 Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runtime logical coordinates (`px` / `pt` / `dp`) combined with high-DPI local pixel ink** to automatically catch subtle visual defects that look "off" to the human eye yet are tedious to audit manually: 2–10 px near-miss alignment drifts, uneven sibling gaps, asymmetric card padding, vertically or horizontally off-center text inside pills/buttons/inputs, icon-to-text misalignment, element collisions & clipping, misaligned dropdown/popover layers, and mobile safe-area or touch-target violations — and generates an interactive HTML report featuring a **side-by-side high-DPI redline close-up wall**.
 
@@ -26,12 +26,12 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 npm i -g ui-caliper
 
 # Option B: Install a specific version from GitHub Releases
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.8.0/ui-caliper-0.8.0.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.8.1/ui-caliper-0.8.1.tgz
 
 # Option C: In this checkout, build and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
 
-# Before the first Web scan with UI Caliper v0.8.0, install the matching Chromium build
+# Before the first Web scan with UI Caliper v0.8.1, install the matching Chromium build
 npx playwright@1.64.0 install chromium
 
 # Verify Node / Playwright Chromium / adb / xcrun simctl / idb / WDA toolchain
