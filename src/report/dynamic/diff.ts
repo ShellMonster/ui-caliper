@@ -113,6 +113,7 @@ function viewSlotKey(view: DiffableScanView): string {
   const { layer, analysis, provenance } = view;
   return JSON.stringify([
     view.url,
+    provenance?.urlFingerprint ?? '',
     view.platform ?? 'web',
     view.unit ?? 'px',
     view.scaleFactor ?? 1,
@@ -251,11 +252,13 @@ function verifyProvenancePair(
     reasons.add('incomplete-plan-provenance');
     ok = false;
   }
-  if (
-    !Number.isInteger(lp.ordinal) ||
-    !Number.isInteger(rp.ordinal) ||
-    lp.ordinal !== rp.ordinal
-  ) {
+  const checkEq = (a: unknown, b: unknown, reason: string): void => {
+    if (a !== b) {
+      reasons.add(reason);
+      ok = false;
+    }
+  };
+  if (!Number.isInteger(lp.ordinal) || !Number.isInteger(rp.ordinal) || lp.ordinal !== rp.ordinal) {
     reasons.add('ordinal-mismatch');
     ok = false;
   }
@@ -269,22 +272,11 @@ function verifyProvenancePair(
     reasons.add('planned-count-mismatch');
     ok = false;
   }
-  if (lp.configurationKey !== rp.configurationKey) {
-    reasons.add('configuration-mismatch');
-    ok = false;
-  }
-  if (lp.detectorVersion !== rp.detectorVersion) {
-    reasons.add('detector-version-mismatch');
-    ok = false;
-  }
-  if (lp.planKey !== rp.planKey) {
-    reasons.add('plan-key-mismatch');
-    ok = false;
-  }
-  if (lp.urlFingerprint !== rp.urlFingerprint) {
-    reasons.add('url-fingerprint-mismatch');
-    ok = false;
-  }
+  checkEq(lp.configurationKey, rp.configurationKey, 'configuration-mismatch');
+  checkEq(lp.detectorVersion, rp.detectorVersion, 'detector-version-mismatch');
+  checkEq(lp.planKey, rp.planKey, 'plan-key-mismatch');
+  checkEq(lp.urlFingerprint, rp.urlFingerprint, 'url-fingerprint-mismatch');
+  checkEq(lp.sessionFingerprint, rp.sessionFingerprint, 'session-state-mismatch');
 
   const lk = lp.key;
   const rk = rp.key;
@@ -296,22 +288,10 @@ function verifyProvenancePair(
     reasons.add('ordinal-mismatch');
     ok = false;
   }
-  if (lk.requested !== rk.requested) {
-    reasons.add('requested-url-mismatch');
-    ok = false;
-  }
-  if (lk.effective !== rk.effective) {
-    reasons.add('effective-url-mismatch');
-    ok = false;
-  }
-  if (lk.platform !== rk.platform) {
-    reasons.add('platform-mismatch');
-    ok = false;
-  }
-  if (lk.profile !== rk.profile) {
-    reasons.add('profile-mismatch');
-    ok = false;
-  }
+  checkEq(lk.requested, rk.requested, 'requested-url-mismatch');
+  checkEq(lk.effective, rk.effective, 'effective-url-mismatch');
+  checkEq(lk.platform, rk.platform, 'platform-mismatch');
+  checkEq(lk.profile, rk.profile, 'profile-mismatch');
   if (
     lk.width !== rk.width ||
     lk.height !== rk.height ||
@@ -320,14 +300,8 @@ function verifyProvenancePair(
     reasons.add('viewport-or-dpr-mismatch');
     ok = false;
   }
-  if (lk.scheme !== rk.scheme) {
-    reasons.add('color-scheme-mismatch');
-    ok = false;
-  }
-  if (lk.motion !== rk.motion) {
-    reasons.add('motion-preference-mismatch');
-    ok = false;
-  }
+  checkEq(lk.scheme, rk.scheme, 'color-scheme-mismatch');
+  checkEq(lk.motion, rk.motion, 'motion-preference-mismatch');
   if (!Number.isInteger(lk.step) || !Number.isInteger(rk.step) || lk.step !== rk.step) {
     reasons.add('step-mismatch');
     ok = false;

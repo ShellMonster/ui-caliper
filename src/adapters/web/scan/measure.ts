@@ -7,7 +7,7 @@ import type { FocusProbeEvaluation } from '../../../core/dynamic/focus.js';
 import type { LockShiftComparison } from '../../../core/dynamic/lock-shift.js';
 import type { ResponsiveSweepAnalysis } from '../../../core/dynamic/sweep.js';
 import { normalizeReportLang } from '../../../core/i18n.js';
-import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
+import { analyzeAtomsAndOptical084 } from '../../../core/pipeline.js';
 import { analyzePixelFallback } from '../../../core/pixel-fallback.js';
 import { MAX_PNG_DIMENSION, MAX_PNG_PIXELS } from '../../../core/png-codec.js';
 import type { RailGridAnalysis } from '../../../core/types/analysis.js';
@@ -22,7 +22,10 @@ import type { ExtractedPageContext, ReadState, UnscorableReason } from '../../..
 import type { ScanView, ViewProvenance, WebScanTimings } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { attachCropPathsToAnalysis } from '../../../runtime/node-pipeline.js';
-import { redactEndpointUrl } from '../coverage/session.js';
+import {
+  computeSessionPartitionFingerprint,
+  redactEndpointUrl,
+} from '../coverage/session.js';
 import {
   decodeExtendedExtractResult,
   type DecodedExtendedExtractResult,
@@ -58,6 +61,8 @@ export interface MeasureEnhancedMeta {
   readonly requestedColorScheme?: 'light' | 'dark' | 'both';
   readonly consentMode?: 'isolate' | 'dismiss';
   readonly mobileEmulation?: boolean;
+  readonly storageStateKeys?: readonly string[];
+  readonly localStorageInitKeys?: readonly string[];
   readonly readOnlyCdp?: boolean;
   readonly ordinal?: number;
   readonly planned?: number;
@@ -178,6 +183,7 @@ function buildViewProvenance(
   observationKey: ExtractedPageContext['key'],
   complete: boolean,
   urlFingerprint: string,
+  sessionFingerprint: string,
   enhanced?: MeasureEnhancedMeta,
 ): ViewProvenance {
   const effectiveConfig = {
@@ -208,6 +214,7 @@ function buildViewProvenance(
     detectorVersion: '0.8.4',
     configurationKey,
     urlFingerprint,
+    sessionFingerprint,
     planKey:
       enhanced?.planKey ??
       `${observationKey.platform}:${observationKey.profile}:${observationKey.width}x${observationKey.height}`,
@@ -463,8 +470,8 @@ export async function measureView(
   const viewKey = `${safeEffectiveUrl}|${viewport.id}|${observationKey.scheme}|fold:${observationKey.fold}|${layer?.id ?? 'base'}`;
   const scopeId = extended?.scopes[0]?.id ?? 'doc:0';
 
-  let analysis = await timed(timings, 'coreMs', () =>
-    analyzeAtomsAndOptical({
+  let analysis = (await timed(timings, 'coreMs', () =>
+    analyzeAtomsAndOptical084({
       atoms: extracted.atoms,
       webTargets: extracted.webTargets,
       webTargetsTruncated: extracted.webTargetsTruncated,
@@ -498,7 +505,7 @@ export async function measureView(
       viewKey,
       scopeId,
     }),
-  );
+  )) as RailGridAnalysis;
 
   // 0-DOM pixel fallback & unscorable reason classification in enhanced mode
   let pixelFallback: ReadState<PixelFallbackProjection> | undefined;
@@ -625,19 +632,31 @@ export async function measureView(
     enhanced?.responsiveSweep !== undefined ||
     enhanced?.readOnlyCdp === true;
 
-  const provenance = isEnhancedOrExtended
-    ? buildViewProvenance(
-        options,
-        extendedChecks,
-        advisoriesMode,
-        checkPillOptical,
-        Boolean(layer),
-        observationKey,
-        !budget?.signal.aborted && imageErrors.length === 0,
-        urlFingerprint,
-        enhanced,
-      )
+  const sessionFingerprint = isEnhancedOrExtended
+    ? await computeSessionPartitionFingerprint({
+        page,
+        rawPageUrl,
+        readOnlyCdp: enhanced?.readOnlyCdp,
+        storageStateKeys: enhanced?.storageStateKeys,
+        localStorageInitKeys: enhanced?.localStorageInitKeys,
+      })
     : undefined;
+
+  const provenance =
+    isEnhancedOrExtended && sessionFingerprint
+      ? buildViewProvenance(
+          options,
+          extendedChecks,
+          advisoriesMode,
+          checkPillOptical,
+          Boolean(layer),
+          observationKey,
+          !budget?.signal.aborted && imageErrors.length === 0,
+          urlFingerprint,
+          sessionFingerprint,
+          enhanced,
+        )
+      : undefined;
 
   let consistencyObservations: ScanView['consistencyObservations'];
   if (

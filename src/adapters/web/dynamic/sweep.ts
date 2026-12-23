@@ -12,7 +12,7 @@ import {
   type SweepScalarMetrics,
   type SweepWidthSummary,
 } from '../../../core/dynamic/sweep.js';
-import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
+import { analyzeAtomsAndOptical084 } from '../../../core/pipeline.js';
 import type { ReportLang } from '../../../core/types/base.js';
 import type { AnalyzerOptions084 } from '../../../core/types/config.js';
 import { unpackExtractedVisualAtomsResult } from '../extractor/wire/decode.js';
@@ -251,7 +251,7 @@ export async function runResponsiveSweep(
       });
       const extracted = unpackExtractedVisualAtomsResult(rawExtract);
 
-      const core = analyzeAtomsAndOptical({
+      const core = analyzeAtomsAndOptical084({
         atoms: extracted.atoms,
         viewport: extracted.viewport,
         platform: 'web',

@@ -2,9 +2,9 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { assertNoUnsupportedDeferredOptions } from '../../core/evidence/confidence.js';
 import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
-import { scanUrls, type ExtendedScanRequest } from './browser.js';
+import { scanUrls, type ScanTargetOptions } from './browser.js';
 
-export interface DevScanOptions extends Omit<ExtendedScanRequest, 'urls'> {
+export interface DevScanOptions extends Omit<ScanTargetOptions, 'urls'> {
   /** Shell command to start the dev/preview server (e.g. "pnpm dev" or "vite preview --port 4173") */
   readonly command: string;
   /** Port the server listens on (1024..65535) */

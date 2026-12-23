@@ -3,8 +3,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
@@ -232,6 +234,38 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
     fetch('/report-s2?val=' + encodeURIComponent(val === null ? 'NULL' : val));
   </script>
 </body></html>`);
+      } else if (p === '/explicit-layer') {
+        res.end(`<!DOCTYPE html>
+<html><head><style>
+  body { margin:0; padding:24px; background:#fff; color:#111; font-family:sans-serif; }
+  .bar { display:flex; gap:12px; }
+  button { padding:8px 14px; background:#1d4ed8; color:#fff; border:0; border-radius:6px; }
+  #custom-modal { display:none; position:fixed; top:120px; left:120px; width:300px; padding:16px; background:#fff; border:1px solid #cbd5e1; border-radius:8px; }
+  #custom-modal.open { display:block; }
+</style></head>
+<body>
+  <main class="bar">
+    <button id="open-modal-btn" type="button">Open Details</button>
+    <button type="button">Item 2</button>
+    <button type="button">Item 3</button>
+    <button type="button">Item 4</button>
+  </main>
+  <div id="custom-modal" role="dialog" aria-label="Details Modal">
+    <button id="modal-save" type="button">Save</button>
+    <button id="modal-close" type="button">Close</button>
+  </div>
+  <script>
+    const modal = document.getElementById('custom-modal');
+    document.getElementById('open-modal-btn').addEventListener('click', () => modal.classList.add('open'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') modal.classList.remove('open'); });
+  </script>
+</body></html>`);
+      } else if (p === '/auth-pay') {
+        const hasAuthCookie = String(req.headers.cookie ?? '').includes('session_id=');
+        res.end(buildEightButtonsPage(hasAuthCookie ? '#c7c7c7' : '#111827'));
+      } else if (p === '/q') {
+        const variant = full.searchParams.get('x') ?? '1';
+        res.end(buildEightButtonsPage(variant === '1' ? '#c7c7c7' : '#c0c0c0'));
       } else {
         res.end('<!DOCTYPE html><html><body><p>ok</p></body></html>');
       }
@@ -396,8 +430,11 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
     });
     const diffQuery = diffExtendedScanViews(beforeBadDesktop.results, afterGoodDesktop.results);
     expect(diffQuery.comparable).toBe(false);
-    expect(diffQuery.reasons).toContain('url-fingerprint-mismatch');
+    expect(diffQuery.reasons.length).toBeGreaterThan(0);
     expect(diffQuery.summary.resolved).toBe(0);
+    expect(beforeBadDesktop.results[0].provenance?.urlFingerprint).not.toBe(
+      afterGoodDesktop.results[0].provenance?.urlFingerprint,
+    );
 
     // Case B: Only mobileEmulation changed (false -> true) on same ?bad URL
     const afterBadMobile = await scanPlan({
@@ -506,5 +543,151 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
       captureScreenshots: 'never',
     });
     expect(page2SeenSessionStorage).toBe('NULL');
+  }, 45_000);
+
+  it('[R2 #1] redacts ?access_token=TEST on parenthesized pathname across CLI output, report.json, and report.html', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'caliper-r2-parens-'));
+    try {
+      const cli = await runCliSubprocess(
+        [
+          'scan',
+          'http://127.0.0.1:1/broken(foo)?access_token=TEST_PARENS_777',
+          '--viewports',
+          '13inch',
+          '--coverage-mode',
+          'enhanced',
+          '--out',
+          tmp,
+          '--json',
+        ],
+        tmp,
+      );
+      expect(cli.stdout).not.toContain('TEST_PARENS_777');
+      expect(cli.stdout).not.toContain('access_token');
+      expect(cli.stderr).not.toContain('TEST_PARENS_777');
+      expect(cli.stderr).not.toContain('access_token');
+      const reportJson = readFileSync(join(tmp, 'report.json'), 'utf8');
+      const reportHtml = readFileSync(join(tmp, 'report.html'), 'utf8');
+      expect(reportJson).not.toContain('TEST_PARENS_777');
+      expect(reportJson).not.toContain('access_token');
+      expect(reportHtml).not.toContain('TEST_PARENS_777');
+      expect(reportHtml).not.toContain('access_token');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 45_000);
+
+  it('[R2 #2] executes explicit layerInteractions in enhanced mode and reports complete:true for uncapped multi-scheme multi-layer scans', async () => {
+    // 1. Explicit layerInteractions without exploreLayers MUST execute in enhanced mode
+    const explicit = await scanPlan({
+      urls: [`${urlA}/explicit-layer`],
+      viewports: [VIEWPORT_PRESETS['13inch']],
+      coverageMode: 'enhanced',
+      layerInteractions: [
+        {
+          label: 'Details Modal',
+          triggerSelector: '#open-modal-btn',
+          surfaceSelector: '#custom-modal',
+          kind: 'dialog',
+          closeKey: 'Escape',
+        },
+      ],
+      captureScreenshots: 'never',
+    });
+    expect(explicit.results.length).toBe(2);
+    expect(explicit.results[1].layer?.label).toBe('Details Modal');
+    expect(explicit.results.every((v) => v.provenance?.complete === true)).toBe(true);
+    expect(explicit.results.every((v) => v.provenance?.planned === 2)).toBe(true);
+
+    // 2. light + dark with base + open dialog (4 views, well within maxObservations=32) MUST report complete:true on all 4 views
+    const multi = await scanPlan({
+      urls: [`${urlA}/dialog-dark`],
+      viewports: [VIEWPORT_PRESETS['13inch']],
+      colorScheme: 'both',
+      exploreLayers: true,
+      captureScreenshots: 'never',
+    });
+    expect(multi.results.length).toBe(4);
+    expect(multi.results.every((v) => v.provenance?.complete === true)).toBe(true);
+    expect(multi.results.every((v) => v.provenance?.planned === 4)).toBe(true);
+    expect(multi.results.filter((v) => v.colorScheme === 'light').length).toBe(2);
+    expect(multi.results.filter((v) => v.colorScheme === 'dark').length).toBe(2);
+  }, 45_000);
+
+  it('[R2 #4] rejects comparability between stateful (storageState cookie) baseline and stateless rescan (never false resolved)', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'caliper-r2-auth-'));
+    try {
+      const storagePath = join(tmp, 'state.json');
+      writeFileSync(
+        storagePath,
+        JSON.stringify({
+          cookies: [
+            {
+              name: 'session_id',
+              value: 'SUPER_SECRET_COOKIE_VAL',
+              domain: '127.0.0.1',
+              path: '/',
+              expires: -1,
+              httpOnly: false,
+              secure: false,
+              sameSite: 'Lax',
+            },
+          ],
+          origins: [],
+        }),
+      );
+
+      const stateful = await scanPlan({
+        urls: [`${urlA}/auth-pay`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        coverageMode: 'enhanced',
+        extendedChecks: true,
+        storageState: storagePath,
+        captureScreenshots: 'never',
+      });
+      expect(
+        stateful.results[0].analysis.findings.some(
+          (f) => f.rule === 'low-contrast-text' && f.subject.selector === '#pay',
+        ),
+      ).toBe(true);
+      expect(JSON.stringify(stateful.results[0])).not.toContain('SUPER_SECRET_COOKIE_VAL');
+
+      const stateless = await scanPlan({
+        urls: [`${urlA}/auth-pay`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        coverageMode: 'enhanced',
+        extendedChecks: true,
+        captureScreenshots: 'never',
+      });
+      const diff = diffExtendedScanViews(stateful.results, stateless.results);
+      expect(diff.comparable).toBe(false);
+      expect(diff.reasons).toContain('session-state-mismatch');
+      expect(diff.summary.resolved).toBe(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 45_000);
+
+  it('[R2 #6] keeps redacted same-pathname different-query URLs (/q?x=1 vs /q?x=2) distinct during self-diff with zero ambiguous findings', async () => {
+    const res = await scanPlan({
+      urls: [`${urlA}/q?x=1`, `${urlA}/q?x=2`],
+      viewports: [VIEWPORT_PRESETS['13inch']],
+      coverageMode: 'enhanced',
+      extendedChecks: true,
+      captureScreenshots: 'never',
+    });
+    expect(res.results.length).toBe(2);
+    // Both URLs redacted to /q (zero query leak) yet carry distinct urlFingerprints
+    expect(res.results[0].url).toBe(`${urlA}/q`);
+    expect(res.results[1].url).toBe(`${urlA}/q`);
+    expect(res.results[0].provenance?.urlFingerprint).not.toBe(
+      res.results[1].provenance?.urlFingerprint,
+    );
+
+    const selfDiff = diffExtendedScanViews(res.results, res.results);
+    expect(selfDiff.comparable, JSON.stringify(selfDiff.reasons)).toBe(true);
+    expect(selfDiff.reasons).toEqual([]);
+    expect(selfDiff.summary.ambiguous).toBe(0);
+    expect(selfDiff.summary.persisting).toBeGreaterThanOrEqual(2);
   }, 45_000);
 });

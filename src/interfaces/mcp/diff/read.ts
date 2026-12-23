@@ -35,6 +35,21 @@ function isPathInsideRoot(candidateReal: string, rootReal: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep) && rel !== '..');
 }
 
+function validateBoxRectLike(rect: unknown, path: string): void {
+  if (!isRecord(rect)) {
+    throw new McpInvalidParamsError(`${path} must be an object`);
+  }
+  for (const key of ['left', 'top', 'right', 'bottom', 'width', 'height', 'midX', 'midY'] as const) {
+    const val = rect[key];
+    if (typeof val !== 'number' || !Number.isFinite(val)) {
+      throw new McpInvalidParamsError(`${path}.${key} must be a finite number`);
+    }
+  }
+  if ((rect.width as number) < 0 || (rect.height as number) < 0) {
+    throw new McpInvalidParamsError(`${path}.width and height must be non-negative`);
+  }
+}
+
 function validateAtomLike(atom: unknown, path: string): void {
   if (!isRecord(atom)) {
     throw new McpInvalidParamsError(`${path} must be an object`);
@@ -48,9 +63,7 @@ function validateAtomLike(atom: unknown, path: string): void {
   if (typeof atom.kind !== 'string' || !atom.kind.trim()) {
     throw new McpInvalidParamsError(`${path}.kind must be a non-empty string`);
   }
-  if (!isRecord(atom.rect)) {
-    throw new McpInvalidParamsError(`${path}.rect must be an object`);
-  }
+  validateBoxRectLike(atom.rect, `${path}.rect`);
 }
 
 function validateFindingEntry(finding: unknown, path: string): void {
@@ -197,6 +210,12 @@ function validateProvenance(prov: unknown, path: string): void {
     (typeof prov.urlFingerprint !== 'string' || !prov.urlFingerprint.trim())
   ) {
     throw new McpInvalidParamsError(`${path}.urlFingerprint must be a non-empty string`);
+  }
+  if (
+    prov.sessionFingerprint !== undefined &&
+    (typeof prov.sessionFingerprint !== 'string' || !prov.sessionFingerprint.trim())
+  ) {
+    throw new McpInvalidParamsError(`${path}.sessionFingerprint must be a non-empty string`);
   }
 }
 
@@ -355,23 +374,24 @@ function assertFullReportViews(parsed: unknown): readonly DiffableScanView[] {
     const p = view.analysis.perf;
     if (
       typeof m.totalAtoms !== 'number' ||
-      !Number.isFinite(m.totalAtoms) ||
+      !Number.isInteger(m.totalAtoms) ||
       m.totalAtoms < 0 ||
       typeof m.findingCount !== 'number' ||
-      !Number.isFinite(m.findingCount) ||
+      !Number.isInteger(m.findingCount) ||
       m.findingCount < 0 ||
+      m.findingCount !== view.analysis.findings.length ||
       typeof m.gridScore !== 'number' ||
       !Number.isFinite(m.gridScore) ||
       m.gridScore < 0 ||
       m.gridScore > 100
     ) {
       throw new McpInvalidParamsError(
-        `beforeReport[${i}].analysis.metrics must include valid numeric totalAtoms, findingCount, and gridScore`,
+        `beforeReport[${i}].analysis.metrics must include valid integer totalAtoms, findingCount matching findings.length, and gridScore in [0, 100]`,
       );
     }
     if (
       typeof p.atomsExtracted !== 'number' ||
-      !Number.isFinite(p.atomsExtracted) ||
+      !Number.isInteger(p.atomsExtracted) ||
       p.atomsExtracted < 0 ||
       typeof p.analysisTimeMs !== 'number' ||
       !Number.isFinite(p.analysisTimeMs) ||

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -12,6 +13,79 @@ const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 export interface StorageStateData {
   readonly cookies: readonly Record<string, unknown>[];
   readonly origins: readonly Record<string, unknown>[];
+}
+
+/**
+ * Extracts ONLY structural key identifiers (cookie name@domain:path and origin localStorage key names)
+ * from a Playwright storageState object — NEVER embeds raw cookie or token values.
+ */
+export function summarizeStorageStateKeys(state: StorageStateData): readonly string[] {
+  const keys: string[] = [];
+  for (const c of state.cookies) {
+    const name = typeof c.name === 'string' ? c.name : '';
+    const domain = typeof c.domain === 'string' ? c.domain : '';
+    const path = typeof c.path === 'string' ? c.path : '/';
+    keys.push(`cookie:${name}@${domain}:${path}`);
+  }
+  for (const o of state.origins) {
+    const origin = typeof o.origin === 'string' ? o.origin : '';
+    const ls = Array.isArray(o.localStorage) ? o.localStorage : [];
+    if (ls.length === 0) {
+      keys.push(`origin:${origin}`);
+    } else {
+      for (const item of ls) {
+        const k =
+          item && typeof item === 'object' && typeof (item as Record<string, unknown>).name === 'string'
+            ? String((item as Record<string, unknown>).name)
+            : '';
+        keys.push(`ls:${origin}:${k}`);
+      }
+    }
+  }
+  return keys.sort();
+}
+
+/**
+ * Computes a one-way SHA-256 session-partition fingerprint from configured storageState keys,
+ * localStorageInit keys, and active context cookies for the scanned URL (hashing values one-way
+ * so zero raw cookie/token material ever appears in reports).
+ */
+export async function computeSessionPartitionFingerprint(params: {
+  readonly page: Page;
+  readonly rawPageUrl: string;
+  readonly readOnlyCdp?: boolean;
+  readonly storageStateKeys?: readonly string[];
+  readonly localStorageInitKeys?: readonly string[];
+}): Promise<string> {
+  const { page, rawPageUrl, readOnlyCdp, storageStateKeys, localStorageInitKeys } = params;
+  const cookieEntries: string[] = [];
+  let cookieState: 'measured' | 'unavailable' = 'measured';
+  if (readOnlyCdp) {
+    cookieState = 'unavailable';
+  } else {
+    try {
+      const urlForCookies = /^https?:/i.test(rawPageUrl) ? [rawPageUrl] : undefined;
+      const cookies = urlForCookies ? await page.context().cookies(urlForCookies) : [];
+      for (const c of cookies) {
+        const valHash = createHash('sha256').update(String(c.value ?? '')).digest('hex').slice(0, 16);
+        cookieEntries.push(`${c.name}@${c.domain}:${c.path}=${valHash}`);
+      }
+      cookieEntries.sort();
+    } catch {
+      cookieState = 'unavailable';
+    }
+  }
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        v: 1,
+        cookieState,
+        storageStateKeys: storageStateKeys ? [...storageStateKeys].sort() : [],
+        localStorageInitKeys: localStorageInitKeys ? [...localStorageInitKeys].sort() : [],
+        cookies: cookieEntries,
+      }),
+    )
+    .digest('hex');
 }
 
 export interface LoadedStorageState {
@@ -56,9 +130,41 @@ export function redactEndpointUrl(rawUrl: string): string {
  */
 export function redactSecretsInText(rawText: string): string {
   return rawText
-    .replace(/(?:https?|wss?):\/\/[^\s'"`<>()]+/gi, (match) => redactEndpointUrl(match))
+    .replace(/(?:https?|wss?):\/\/[^\s'"`<>]+/gi, (rawMatch) => {
+      let urlPart = rawMatch;
+      let trailing = '';
+      while (urlPart.length > 0) {
+        const last = urlPart[urlPart.length - 1];
+        if (
+          last === '.' ||
+          last === ',' ||
+          last === ';' ||
+          last === ':' ||
+          last === '!' ||
+          last === ']'
+        ) {
+          trailing = last + trailing;
+          urlPart = urlPart.slice(0, -1);
+        } else if (last === ')') {
+          const opens = (urlPart.match(/\(/g) ?? []).length;
+          const closes = (urlPart.match(/\)/g) ?? []).length;
+          if (closes > opens) {
+            trailing = last + trailing;
+            urlPart = urlPart.slice(0, -1);
+            continue;
+          }
+          break;
+        } else {
+          break;
+        }
+      }
+      return redactEndpointUrl(urlPart) + trailing;
+    })
     .replace(/(\/devtools\/(?:browser|page)\/)[^\s'"`/?#]+/gi, '$1<redacted>')
-    .replace(/([?&](?:token|key|auth|secret|session|password)=)[^&\s'"`#]+/gi, '$1<redacted>');
+    .replace(
+      /([?&][^=&\s'"`#]*?(?:token|key|auth|secret|session|password|sig|jwt)[^=&\s'"`#]*=)[^&\s'"`#)]+/gi,
+      '$1<redacted>',
+    );
 }
 
 /**

@@ -3,12 +3,18 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { planCoverage } from '../src/adapters/web/coverage/plan.js';
+import { redactSecretsInText } from '../src/adapters/web/coverage/session.js';
 import {
   ADDED_FINDING_RULES_083,
+  scanUrls,
   type AdvisoryMode083,
   type AnalyzerOptions,
   type AnalyzerOptions084,
+  type CoreAtomAnalysisInput,
   type LayoutSpec,
+  type MacOSScanOptions,
+  type MobileScanOptions,
+  type ScanTargetOptions,
 } from '../src/index.js';
 import { parseCliScanArgs } from '../src/interfaces/cli/parse-argv.js';
 import { handleDiff } from '../src/interfaces/mcp/diff/handle.js';
@@ -105,7 +111,7 @@ describe('Step C-Part2 Blind Review Regressions (Node)', () => {
           mutate: (v) => {
             (v.analysis as Record<string, unknown>).metrics = {};
           },
-          expected: /metrics must include valid numeric/i,
+          expected: /metrics must include valid integer/i,
         },
         {
           name: 'empty perf object',
@@ -286,6 +292,127 @@ describe('Step C-Part2 Blind Review Regressions (Node)', () => {
     for (const fake of fabricated) {
       expect(readmeEn, `README.md must not mention fabricated rule ${fake}`).not.toContain(fake);
       expect(readmeZh, `README.zh-CN.md must not mention fabricated rule ${fake}`).not.toContain(fake);
+    }
+  });
+
+  it('[R2 #1] redacts query secrets even when URL pathnames contain parentheses', () => {
+    const msg =
+      'page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:1/broken(foo)?access_token=TEST_PARENS (ref: http://user:pass@127.0.0.1:1/a(b)?secret=XYZ)';
+    const scrubbed = redactSecretsInText(msg);
+    expect(scrubbed).not.toContain('access_token');
+    expect(scrubbed).not.toContain('TEST_PARENS');
+    expect(scrubbed).not.toContain('user:pass');
+    expect(scrubbed).not.toContain('XYZ');
+    expect(scrubbed).toContain('http://127.0.0.1:1/broken(foo)');
+    expect(scrubbed).toContain('(ref: http://127.0.0.1:1/a(b))');
+  });
+
+  it('[R2 #3] preserves strict legacy TS assignability for scanUrls, CoreAtomAnalysisInput, MobileScanOptions, and MacOSScanOptions', () => {
+    const checkTypes = (
+      scanArg: Parameters<typeof scanUrls>[0],
+      coreInput: CoreAtomAnalysisInput,
+      mobileOpts: MobileScanOptions,
+      macOpts: MacOSScanOptions,
+    ) => {
+      const target: ScanTargetOptions = scanArg;
+      const a1: AnalyzerOptions | undefined = target.analyzerOptions;
+      const a2: AnalyzerOptions | undefined = coreInput.analyzerOptions;
+      const a3: AnalyzerOptions | undefined = mobileOpts.analyzerOptions;
+      const a4: AnalyzerOptions | undefined = macOpts.analyzerOptions;
+      return [a1, a2, a3, a4];
+    };
+    expect(typeof checkTypes).toBe('function');
+  });
+
+  it('[R2 #5] rejects contradictory findingCount (0.5 or mismatch with findings.length) and malformed subject/anchor rect pre-scan', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'caliper-r2-b5-'));
+    try {
+      const makeFinding = () => ({
+        id: 'F-1',
+        rule: 'low-contrast-text',
+        axis: 'optical',
+        severity: 'error',
+        deltaPx: -2.1,
+        message: 'Low contrast',
+        subject: {
+          id: 'a1',
+          selector: '#pay',
+          kind: 'control',
+          rect: { left: 10, top: 20, right: 90, bottom: 52, width: 80, height: 32, midX: 50, midY: 36 },
+        },
+        anchor: {
+          id: 'a1',
+          selector: '#pay',
+          kind: 'control',
+          rect: { left: 10, top: 20, right: 90, bottom: 52, width: 80, height: 32, midX: 50, midY: 36 },
+        },
+      });
+
+      const cases: Array<{ name: string; mutate: (v: Record<string, unknown>) => void; expected: RegExp }> = [
+        {
+          name: 'fractional findingCount 0.5',
+          mutate: (v) => {
+            ((v.analysis as Record<string, unknown>).metrics as Record<string, unknown>).findingCount = 0.5;
+          },
+          expected: /integer.*findingCount/i,
+        },
+        {
+          name: 'findingCount 0 with findings.length 1',
+          mutate: (v) => {
+            const analysis = v.analysis as Record<string, unknown>;
+            analysis.findings = [makeFinding()];
+            (analysis.metrics as Record<string, unknown>).findingCount = 0;
+          },
+          expected: /findingCount matching findings\.length/i,
+        },
+        {
+          name: 'empty subject.rect {}',
+          mutate: (v) => {
+            const analysis = v.analysis as Record<string, unknown>;
+            const f = makeFinding();
+            f.subject.rect = {} as never;
+            analysis.findings = [f];
+            (analysis.metrics as Record<string, unknown>).findingCount = 1;
+          },
+          expected: /subject\.rect\.left must be a finite number/i,
+        },
+        {
+          name: 'negative anchor.rect.width',
+          mutate: (v) => {
+            const analysis = v.analysis as Record<string, unknown>;
+            const f = makeFinding();
+            f.anchor.rect = { left: 0, top: 0, right: -5, bottom: 20, width: -5, height: 20, midX: -2.5, midY: 10 };
+            analysis.findings = [f];
+            (analysis.metrics as Record<string, unknown>).findingCount = 1;
+          },
+          expected: /anchor\.rect\.width and height must be non-negative/i,
+        },
+      ];
+
+      for (const tc of cases) {
+        const view = makeMinimalValidView() as unknown as Record<string, unknown>;
+        tc.mutate(view);
+        const p = join(root, `${tc.name.replace(/\W+/g, '_')}.json`);
+        writeFileSync(p, JSON.stringify([view]));
+
+        let scans = 0;
+        await expect(
+          handleDiff(
+            5,
+            { beforeReportJsonPath: p, scan: { urls: ['http://127.0.0.1:4173/'] } },
+            {
+              readOptions: { allowedRootDir: root },
+              runWebScan: async () => {
+                scans++;
+                return { results: [] };
+              },
+            },
+          ),
+        ).rejects.toThrow(tc.expected);
+        expect(scans).toBe(0);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

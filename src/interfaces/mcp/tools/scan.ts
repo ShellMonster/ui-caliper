@@ -1,4 +1,5 @@
 import { scanUrls } from '../../../adapters/web/browser.js';
+import type { AnalyzerOptions } from '../../../core/types/config.js';
 import { buildCompactMcpScanPayload } from '../../coverage-output.js';
 import {
   buildAnalyzerOptionsFromInput,
@@ -85,7 +86,7 @@ export async function executeMcpWebScanTool(
     outDir: common.outDir,
     captureScreenshots: common.outDir ? common.screenshots : 'never',
     captureCrops: Boolean(common.outDir) && common.captureCrops,
-    analyzerOptions,
+    analyzerOptions: analyzerOptions as AnalyzerOptions,
     lang: common.lang,
     checkPillOptical: common.checkPillOptical,
     ...(common.extendedChecks !== undefined ? { extendedChecks: common.extendedChecks } : {}),

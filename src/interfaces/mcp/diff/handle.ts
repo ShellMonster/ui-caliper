@@ -1,4 +1,4 @@
-import { scanUrls, type ExtendedScanRequest } from '../../../adapters/web/browser.js';
+import { scanUrls, type ExtendedScanRequest, type ScanTargetOptions } from '../../../adapters/web/browser.js';
 import {
   diffExtendedScanViews,
   paginateDiffChanges,
@@ -85,7 +85,8 @@ export async function handleDiff(
         }
       : undefined;
 
-  const runner: DiffWebScanRunner = deps.runWebScan ?? ((opts) => scanUrls(opts));
+  const runner: DiffWebScanRunner =
+    deps.runWebScan ?? ((opts) => scanUrls(opts as ScanTargetOptions));
   const fresh = await runner({
     urls: [...params.urls],
     viewports: params.scan.viewports,

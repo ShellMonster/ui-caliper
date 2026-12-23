@@ -3,6 +3,7 @@ import {
   scanMacOSWindow,
   summarizeMacOSCaptureError,
   summarizeMacOSEvidence,
+  type MacOSAnalyzerOptions,
 } from '../../../adapters/macos/scan.js';
 import { buildCompactMcpScanPayload } from '../../coverage-output.js';
 import {
@@ -121,7 +122,7 @@ export async function executeMcpMacOSScanTool(
       outDir: parsed.common.outDir,
       captureScreenshots: parsed.common.outDir ? parsed.common.screenshots : 'never',
       captureCrops: Boolean(parsed.common.outDir) && parsed.common.captureCrops,
-      analyzerOptions: macosAnalyzerOptions,
+      analyzerOptions: macosAnalyzerOptions as MacOSAnalyzerOptions,
       lang: parsed.common.lang,
       checkPillOptical: parsed.common.checkPillOptical,
       cropOptions: { maxCropsPerPage: parsed.common.maxCropsPerPage },

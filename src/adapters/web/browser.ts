@@ -70,7 +70,7 @@ export async function analyzeOpenPage(
 }
 
 export async function scanUrls(
-  options: ExtendedScanRequest & { readonly extendedChecks: true },
+  options: ScanTargetOptions & { readonly extendedChecks: true },
 ): Promise<{
   results: ExtendedScanView[];
   reportJsonPath?: string;
@@ -83,13 +83,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   reportHtmlPath?: string;
   reportWriteErrors?: readonly string[];
 }>;
-export async function scanUrls(options: ExtendedScanRequest): Promise<{
-  results: ScanView[];
-  reportJsonPath?: string;
-  reportHtmlPath?: string;
-  reportWriteErrors?: readonly string[];
-}>;
-export async function scanUrls(options: ExtendedScanRequest): Promise<{
+export async function scanUrls(options: ScanTargetOptions): Promise<{
   results: ScanView[] | ExtendedScanView[];
   reportJsonPath?: string;
   reportHtmlPath?: string;

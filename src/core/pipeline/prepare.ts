@@ -26,7 +26,7 @@ import type { SpacingRuleOptions } from '../rules/spacing/context.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit, PlatformKind, ReportLang } from '../types/base.js';
 import type { BoxRect, LayoutMargins, SafeAreaInsets, SnapshotSafeArea } from '../types/bounds.js';
-import type { AnalyzerOptions084 } from '../types/config.js';
+import type { AnalyzerOptions, AnalyzerOptions084 } from '../types/config.js';
 import type { ProbeVerdict } from '../types/l0/extensions.js';
 import type { PerfStats } from '../types/l0/metrics.js';
 import type { FocusReadabilityReferenceItem } from '../types/l1/focus.js';
@@ -60,7 +60,7 @@ export interface CoreAtomAnalysisInput {
   readonly lang?: ReportLang;
   readonly stats?: Partial<PerfStats>;
   readonly decodedScreenshot?: PixelImage;
-  readonly analyzerOptions?: AnalyzerOptions084;
+  readonly analyzerOptions?: AnalyzerOptions;
   readonly spacingOptions?: SpacingRuleOptions;
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
@@ -99,6 +99,11 @@ export interface CoreAtomAnalysisInput {
   readonly probeVerdictsOut?: ProbeVerdict[];
 }
 
+/** 0.8.4 widened pipeline input accepting LayoutSpecV2 and `'ai-slop'` advisories. */
+export interface CoreAtomAnalysisInput084 extends Omit<CoreAtomAnalysisInput, 'analyzerOptions'> {
+  readonly analyzerOptions?: AnalyzerOptions084;
+}
+
 export function mergeSafeAreaInsets(
   base?: SafeAreaInsets,
   override?: SafeAreaInsets,
@@ -117,7 +122,7 @@ export function mergeSafeAreaInsets(
 }
 
 export interface PreparedPipelineContext {
-  readonly input: CoreAtomAnalysisInput;
+  readonly input: CoreAtomAnalysisInput | CoreAtomAnalysisInput084;
   readonly platform: PlatformKind;
   readonly unit: CoordUnit;
   readonly lang: ReportLang;
@@ -133,7 +138,9 @@ export interface PreparedPipelineContext {
 /**
  * Validates all top-level pipeline inputs once and computes canonical pre-retained atoms.
  */
-export function preparePipelineInput(input: CoreAtomAnalysisInput): PreparedPipelineContext {
+export function preparePipelineInput(
+  input: CoreAtomAnalysisInput | CoreAtomAnalysisInput084,
+): PreparedPipelineContext {
   assertNoUnsupportedDeferredOptions(input, 'analyzeAtomsAndOptical input');
   assertNoUnsupportedDeferredOptions(input.analyzerOptions, 'analyzeAtomsAndOptical analyzerOptions');
   validateViewportDimensions(input.viewport);

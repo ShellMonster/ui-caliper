@@ -1,4 +1,5 @@
 import { scanMobileTarget } from '../../../adapters/mobile.js';
+import type { AnalyzerOptions } from '../../../core/types/config.js';
 import { buildCompactMcpScanPayload } from '../../coverage-output.js';
 import {
   buildAnalyzerOptionsFromInput,
@@ -70,7 +71,7 @@ export async function executeMcpMobileScanTool(
       outDir: common.outDir,
       captureScreenshots: common.outDir ? common.screenshots : 'never',
       captureCrops: Boolean(common.outDir) && common.captureCrops,
-      analyzerOptions: mobileAnalyzerOptions,
+      analyzerOptions: mobileAnalyzerOptions as AnalyzerOptions,
       lang: common.lang,
       checkPillOptical: common.checkPillOptical,
       cropOptions: { maxCropsPerPage: common.maxCropsPerPage },

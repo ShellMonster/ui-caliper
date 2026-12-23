@@ -20,6 +20,8 @@ export interface ViewProvenance {
   readonly key: ObservationKey;
   /** One-way SHA-256 hex digest of normalized full requested/effective URLs (including query) for comparability without leaking tokens. */
   readonly urlFingerprint?: string;
+  /** One-way SHA-256 hex digest of session/auth partition (storageState/localStorageInit/cookies; zero raw token values). */
+  readonly sessionFingerprint?: string;
   readonly effectiveConfig?: Readonly<{
     readonly extendedChecks: boolean;
     readonly coverageMode?: 'legacy' | 'enhanced';

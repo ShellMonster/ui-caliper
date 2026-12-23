@@ -7,8 +7,10 @@ import {
   type MacOSScanOutcome,
 } from '../adapters/macos/scan.js';
 import { scanMobileTarget } from '../adapters/mobile.js';
-import { scanUrls } from '../adapters/web/browser.js';
-import { runDevAndScan } from '../adapters/web/dev-runner.js';
+import { scanUrls, type ScanTargetOptions } from '../adapters/web/browser.js';
+import { runDevAndScan, type DevScanOptions } from '../adapters/web/dev-runner.js';
+import type { AnalyzerOptions } from '../core/types/config.js';
+import type { MacOSAnalyzerOptions } from '../adapters/macos/scan.js';
 import type { ScanView } from '../core/types/scan.js';
 import { shouldFailCliRun } from './cli/exit.js';
 import { runConsistencySubcommand } from './cli/consistency-cmd.js';
@@ -150,7 +152,7 @@ async function main() {
         captureScreenshots: parsed.screenshots,
         captureCrops: parsed.captureCrops,
         cropOptions: { maxCropsPerPage: parsed.maxCropsPerPage },
-        analyzerOptions: parsed.analyzerOptions,
+        analyzerOptions: parsed.analyzerOptions as MacOSAnalyzerOptions | undefined,
         lang: parsed.lang,
         checkPillOptical: parsed.checkPillOptical,
       });
@@ -199,7 +201,7 @@ async function main() {
       captureScreenshots: parsed.screenshots,
       captureCrops: parsed.captureCrops,
       cropOptions: { maxCropsPerPage: parsed.maxCropsPerPage },
-      analyzerOptions: parsed.analyzerOptions,
+      analyzerOptions: parsed.analyzerOptions as AnalyzerOptions | undefined,
       checkPillOptical: parsed.checkPillOptical,
       timeoutMs: parsed.timeoutMs,
     });
@@ -232,7 +234,7 @@ async function main() {
       outDir: parsed.outDir,
       captureScreenshots: parsed.screenshots,
       captureCrops: parsed.captureCrops,
-      analyzerOptions: parsed.analyzerOptions,
+      analyzerOptions: parsed.analyzerOptions as DevScanOptions['analyzerOptions'],
       checkPillOptical: parsed.checkPillOptical,
       exploreLayers: parsed.exploreLayers,
       maxLayersPerPage: parsed.maxLayersPerPage,
@@ -256,7 +258,7 @@ async function main() {
       outDir: parsed.outDir,
       captureScreenshots: parsed.screenshots,
       captureCrops: parsed.captureCrops,
-      analyzerOptions: parsed.analyzerOptions,
+      analyzerOptions: parsed.analyzerOptions as ScanTargetOptions['analyzerOptions'],
       checkPillOptical: parsed.checkPillOptical,
       exploreLayers: parsed.exploreLayers,
       maxLayersPerPage: parsed.maxLayersPerPage,

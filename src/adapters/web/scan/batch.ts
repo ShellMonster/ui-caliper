@@ -285,12 +285,16 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
           cropsDir: captureCropsEnabled ? cropsDir : undefined,
           cropFilePrefix: prefix,
         });
+        const localStorageInitKeys =
+          options.localStorageInit && Object.keys(options.localStorageInit).length > 0
+            ? Object.keys(options.localStorageInit).sort()
+            : undefined;
         const baseEnhancedMeta =
           options.extendedChecks === true ||
           options.analyzerOptions?.advisories === 'craft' ||
           options.analyzerOptions?.advisories === 'ai-slop' ||
           options.analyzerOptions?.layoutSpec?.version === 2
-            ? { mobileEmulation: mobile, requestedUrl: url }
+            ? { mobileEmulation: mobile, requestedUrl: url, localStorageInitKeys }
             : undefined;
         const base = await measureView(
           page,

@@ -5,7 +5,7 @@ import type { CropPlanOptions } from '../../core/crops.js';
 import type { PillOpticalOptions } from '../../core/optical/primitives.js';
 import type { SpacingRuleOptions } from '../../core/rules/spacing/context.js';
 import type { ReportLang } from '../../core/types/base.js';
-import type { AnalyzerOptions, AnalyzerOptions084 } from '../../core/types/config.js';
+import type { AnalyzerOptions } from '../../core/types/config.js';
 import type { PageScanResult } from '../../core/types/scan.js';
 import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../../runtime/node-pipeline.js';
 import {
@@ -26,7 +26,6 @@ import {
 } from './types.js';
 
 export type MacOSAnalyzerOptions = Omit<AnalyzerOptions, 'minTouchTargetPx' | 'safeAreaInsets'>;
-export type MacOSAnalyzerOptions084 = Omit<AnalyzerOptions084, 'minTouchTargetPx' | 'safeAreaInsets'>;
 
 export type MacOSSpacingOptions = Omit<
   SpacingRuleOptions,
@@ -66,7 +65,7 @@ export interface MacOSScanOptions extends Omit<MacOSAdaptOptions, 'screenshotPng
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;
   readonly showGlobalRails?: boolean;
-  readonly analyzerOptions?: MacOSAnalyzerOptions | MacOSAnalyzerOptions084;
+  readonly analyzerOptions?: MacOSAnalyzerOptions;
   readonly spacingOptions?: MacOSSpacingOptions;
   readonly lang?: ReportLang;
   readonly checkPillOptical?: boolean;

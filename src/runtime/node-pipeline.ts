@@ -7,7 +7,7 @@ import { decodePng, encodePng, framePixels } from '../core/png-codec.js';
 import { buildOverlayDto } from '../core/rails/overlay-dto.js';
 import type { RailGridAnalysis } from '../core/types/analysis.js';
 import type { ReportLang } from '../core/types/base.js';
-import type { AnalyzerOptions084 } from '../core/types/config.js';
+import type { AnalyzerOptions } from '../core/types/config.js';
 import type { FindingCropArtifact, LayoutFinding } from '../core/types/l0/finding.js';
 import type { CaptureSnapshot } from '../core/types/analysis.js';
 import type { OpticalOcclusionOverflow } from '../core/types/paint.js';
@@ -26,7 +26,7 @@ export { protectNativeInputs, writeNativeReports };
 export type { ProtectedInput };
 
 export interface SnapshotAnalyzeOptions {
-  readonly analyzerOptions?: AnalyzerOptions084;
+  readonly analyzerOptions?: AnalyzerOptions;
   readonly spacingOptions?: SpacingRuleOptions;
   /** Run pixel-verified optical text/icon/field centering checks when rawScreenshotPng is present. Default: true */
   readonly checkPillOptical?: boolean;
