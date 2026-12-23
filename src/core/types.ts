@@ -181,6 +181,8 @@ export interface VisualAtom {
   readonly controlGroupId?: string;
   /** Cross axis of a wrapping flex parent. Items on separate lines are not a stack. */
   readonly wrapAxis?: 'horizontal' | 'vertical';
+  /** True when a non-table button/pill follows non-atom variable-width text/metadata siblings on the same horizontal flow row. */
+  readonly hasPrecedingFlowText?: boolean;
   /** Independent multi-column layout branch ID for controls inside side-by-side vertical flex/grid columns. */
   readonly columnGroupId?: string;
   /** Identifier of the enclosing `<form>` container, used to identify compound input-prefix/suffix search groups. */

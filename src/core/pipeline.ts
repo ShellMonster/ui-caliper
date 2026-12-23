@@ -289,7 +289,11 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
             if (
               f.rule === 'element-overlap' &&
               f.spacingMetrics?.highlightRect &&
-              (f.subject.kind === 'heading' || f.anchor.kind === 'heading')
+              (f.subject.kind === 'heading' ||
+                f.anchor.kind === 'heading' ||
+                (f.subject.hasDistinctSurface === false &&
+                  f.anchor.hasDistinctSurface === false &&
+                  (f.subject.controlTag === 'icon-button' || f.anchor.controlTag === 'icon-button')))
             ) {
               if (
                 occlusionIndex.count > 0 &&

@@ -986,10 +986,14 @@ export function analyzeRailGrid(
       // on both the atom and its aligned right-rail peer, while still enforcing right edge alignment).
       const isRightAlignedColumnLeft =
         edge === 'left' && atom.subKind !== 'field' && hasExplicitRightAlignedPeer;
+      const isBorderlessHeadingRight =
+        edge === 'right' &&
+        atom.kind === 'heading' &&
+        atom.hasDistinctSurface !== true &&
+        atom.isRightAlignedText !== true;
       const isLeftAlignedLabelRight =
         edge === 'right' &&
-        (atom.subKind === 'label' ||
-          (atom.kind === 'heading' && atom.hasDistinctSurface !== true)) &&
+        atom.subKind === 'label' &&
         atom.isRightAlignedText !== true &&
         (Math.abs(atom.rect.left - bestAnchor.anchorAtom.rect.left) <= opts.alignTolerancePx ||
           edgeDecisionMap.left.get(atom.id)?.status === 'aligned');
@@ -1049,18 +1053,22 @@ export function analyzeRailGrid(
           atom.subKind === 'label' ||
           (atom.kind === 'heading' && atom.hasDistinctSurface !== true));
       const isChainedFlowButton =
-        atomFlow !== undefined &&
-        atomFlow.runIndex >= 1 &&
-        atomFlow.prevAtom !== undefined &&
-        atomFlow.isEvenGap &&
-        (atomFlow.hasVariableWidths ||
-          !anchorFlow?.prevAtom ||
-          Math.abs(atomFlow.prevAtom.rect.right - anchorFlow.prevAtom.rect.right) >
-            opts.alignTolerancePx);
+        atom.hasPrecedingFlowText === true ||
+        (atomFlow !== undefined &&
+          atomFlow.runIndex >= 1 &&
+          atomFlow.prevAtom !== undefined &&
+          atomFlow.isEvenGap &&
+          (atomFlow.hasVariableWidths ||
+            atom.wrapAxis === 'vertical' ||
+            bestAnchor.anchorAtom.wrapAxis === 'vertical' ||
+            !anchorFlow?.prevAtom ||
+            Math.abs(atomFlow.prevAtom.rect.right - anchorFlow.prevAtom.rect.right) >
+              opts.alignTolerancePx));
       if (
         isLeftAlignedPillRight ||
         isCenterAlignedPillPair ||
         isRightAlignedColumnLeft ||
+        isBorderlessHeadingRight ||
         isLeftAlignedLabelRight ||
         isLeftAlignedStackedAutoWidthButtonRight ||
         isLeftAlignedFlowButtonRight ||
@@ -1140,7 +1148,7 @@ export function analyzeRailGrid(
     for (const atom of atoms) {
       if (
         atom.kind === 'control' &&
-        (atom.subKind === 'button' || atom.subKind === 'pill') &&
+        (atom.subKind === 'button' || atom.subKind === 'pill' || atom.subKind === 'field') &&
         !atom.inTableBodyCell &&
         !atom.tableCellId
       ) {
@@ -1509,6 +1517,7 @@ export function analyzeRailGrid(
         if (gapX < -2) continue;
 
         if (cur.kind === 'control') {
+          if (leftAtom.isFloatingTool === true || rightAtom.isFloatingTool === true) continue;
           if (isIndependentMultiColumnPair(leftAtom, rightAtom, gapX)) continue;
           if (isDistinctHeaderNavTier(leftAtom, rightAtom)) continue;
 

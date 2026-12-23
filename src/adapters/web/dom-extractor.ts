@@ -145,7 +145,7 @@ const atom = record({
   insideScrollWrapper: boolean, isPlaceholder: boolean, isDisabled: boolean, isInlineLink: boolean, isLeftAlignedContent: boolean,
   isVerticalStackControl: boolean, inTableCell: boolean, isCircularControl: boolean, inTableBodyCell: boolean,
   inStickyTableCell: boolean, isVerticallyStackedInCell: boolean, isRightAlignedText: boolean,
-  wrapAxis: oneOf('horizontal', 'vertical'), isFlexStretched: boolean, hasLeadingIcon: boolean, hasTrailingIcon: boolean,
+  wrapAxis: oneOf('horizontal', 'vertical'), hasPrecedingFlowText: boolean, isFlexStretched: boolean, hasLeadingIcon: boolean, hasTrailingIcon: boolean,
   floatingBadgeRects: array(box, 24), textLineRects: array(box, 12), clippedFocusContainerRect: box,
   orientedQuad: array(finite, 8, true), contentBounds: record(edges),
   iconTextHint: record({ icon: box, text: box, textColor: rgb }, {
@@ -1282,6 +1282,67 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     if (excludeOverlays) {
       rootScope = document.body;
     } else {
+      const hasBlockingModalBackdrop = local((dialogEl: HTMLElement): boolean => {
+        const mainEl = document.querySelector<HTMLElement>('main, [role="main"]');
+        if (mainEl && (mainEl.hasAttribute('inert') || mainEl.getAttribute('aria-hidden') === 'true')) {
+          return true;
+        }
+        if (typeof document.elementsFromPoint !== 'function') return false;
+        const dr = getRect(dialogEl);
+        const probes: Array<[number, number]> = [
+          [Math.max(4, Math.round(vw * 0.05)), Math.max(4, Math.round(vh * 0.05))],
+          [Math.min(vw - 4, Math.round(vw * 0.95)), Math.min(vh - 4, Math.round(vh * 0.95))],
+        ];
+        for (const [px, py] of probes) {
+          if (px >= dr.left && px <= dr.right && py >= dr.top && py <= dr.bottom) continue;
+          const hits = document.elementsFromPoint(px, py);
+          if (hits.length === 0) continue;
+          const topHit = hits[0];
+          if (!(topHit instanceof HTMLElement)) continue;
+          if (topHit === document.body || topHit === document.documentElement) continue;
+          const ts = getStyle(topHit);
+          const tr = getRect(topHit);
+          if (
+            ts.position === 'fixed' &&
+            tr.width >= vw * 0.8 &&
+            tr.height >= vh * 0.8
+          ) {
+            const bg = parseCssRgba(ts.backgroundColor);
+            if ((bg !== null && bg[3] >= 0.1) || (ts.backdropFilter !== 'none' && ts.backdropFilter !== '')) {
+              return true;
+            }
+          }
+        }
+        return false;
+      });
+      const isModalRootOverlay = local((el: HTMLElement): boolean => {
+        if (el.hasAttribute('data-drawer-stack-layer')) return true;
+        try {
+          if (el.matches(':modal')) return true;
+        } catch {
+          // Ignore environments without :modal support
+        }
+        const r = getRect(el);
+        const visW = Math.min(vw, r.right) - Math.max(0, r.left);
+        const visH = Math.min(vh, r.bottom) - Math.max(0, r.top);
+        const isBlockingFootprint = visW * visH >= vw * vh * 0.45 || visH >= vh * 0.65;
+        if (isBlockingFootprint) return true;
+        const isEdgeBanner =
+          (r.bottom >= vh - 40 && r.top >= vh * 0.45 && r.height <= vh * 0.5) ||
+          (r.top <= 40 && r.bottom <= vh * 0.45 && r.height <= vh * 0.45);
+        const isAriaModal = el.getAttribute('aria-modal') === 'true';
+        if (!isAriaModal) {
+          // Non-modal corner/bottom/top cookie banners without aria-modal must NEVER hijack rootScope.
+          return false;
+        }
+        if (hasBlockingModalBackdrop(el)) return true;
+        if (isEdgeBanner) return false;
+        const isCenteredModal =
+          Math.abs((r.left + r.right) / 2 - vw / 2) <= vw * 0.18 &&
+          Math.abs((r.top + r.bottom) / 2 - vh / 2) <= vh * 0.25 &&
+          r.height >= 120;
+        return isCenteredModal;
+      });
       const overlays = Array.from(
         document.querySelectorAll<HTMLElement>(
           '[data-drawer-stack-layer="true"], [role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item])',
@@ -1298,13 +1359,18 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           const visH = Math.min(vh, r.bottom) - Math.max(0, r.top);
           if (visW < 10 || visH < 10) return false;
           const s = getStyle(el);
-          return (
-            s.display !== 'none' &&
-            s.visibility !== 'hidden' &&
-            s.pointerEvents !== 'none' &&
-            Number.parseFloat(s.opacity) >= 0.05 &&
-            isVisibleWithinClippingAncestors(el)
-          );
+          if (
+            !(
+              s.display !== 'none' &&
+              s.visibility !== 'hidden' &&
+              s.pointerEvents !== 'none' &&
+              Number.parseFloat(s.opacity) >= 0.05 &&
+              isVisibleWithinClippingAncestors(el)
+            )
+          ) {
+            return false;
+          }
+          return isModalRootOverlay(el);
         })
         .sort((a, b) => {
           const za = Number.parseInt(getStyle(a).zIndex, 10) || 0;
@@ -1368,6 +1434,23 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       return true;
     }
     return false;
+  });
+
+  // Recognizes truly painted CSS background-image values while rejecting fully transparent
+  // gradients like `linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0))` (e.g. Discourse header buttons).
+  const hasVisibleBgImage = local((bgImg: string): boolean => {
+    if (!bgImg || bgImg === 'none') return false;
+    if (/^(\s*none\s*)(,\s*none\s*)*$/i.test(bgImg)) return false;
+    if (bgImg.includes('url(')) return true;
+    if (bgImg.includes('gradient(')) {
+      const colorMatches = bgImg.match(/rgba?\([^)]+\)/gi);
+      if (!colorMatches || colorMatches.length === 0) return true;
+      return colorMatches.some((c) => {
+        const rgba = parseCssRgba(c);
+        return rgba !== null && rgba[3] >= 0.05;
+      });
+    }
+    return true;
   });
 
   // A single, explicitly small, non-repeating edge image can be an arrow or glyph.
@@ -2846,8 +2929,9 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             style.borderTopStyle !== 'none' &&
             !isTransparentBg(style.borderTopColor);
           const pillHasBg =
-            !isTransparentBg(style.backgroundColor) &&
-            !matchesSolidBackdrop(el, rect, style.backgroundColor);
+            (!isTransparentBg(style.backgroundColor) &&
+              !matchesSolidBackdrop(el, rect, style.backgroundColor)) ||
+            hasVisibleBgImage(style.backgroundImage);
           const pillHasShadow = style.boxShadow !== 'none' && style.boxShadow.length > 4;
           candidateElements.push({
             el,
@@ -2932,12 +3016,27 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
               anc = anc.parentElement;
             }
             if (!insideRecordedCtrl && (countTextLines(el) ?? 1) <= 1) {
+              let navRadius = round2(Number.parseFloat(style.borderTopLeftRadius) || 0);
+              if (navRadius === 0) {
+                const pseudoBefore = getStyle(el, '::before');
+                if (pseudoBefore.content !== 'none' && pseudoBefore.content !== 'normal') {
+                  navRadius = round2(Number.parseFloat(pseudoBefore.borderTopLeftRadius) || 0);
+                }
+                if (navRadius === 0 && el.children.length === 1) {
+                  const onlyCh = el.children[0] as HTMLElement;
+                  const chR = getRect(onlyCh);
+                  if (chR.width >= rect.width * 0.8 && chR.height >= rect.height * 0.8) {
+                    navRadius = round2(Number.parseFloat(getStyle(onlyCh).borderTopLeftRadius) || 0);
+                  }
+                }
+              }
               seenAtomElements.add(el);
               candidateElements.push({
                 el,
                 kind: 'control',
                 subKind: 'nav-link',
                 hasDistinctSurface: false,
+                borderRadiusPx: navRadius || undefined,
                 controlTag: 'nav-link',
                 rect: toBoxRect(rect),
               });
@@ -3232,7 +3331,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       const ctrlHasBg =
         (!isTransparentBg(ctrlStyle.backgroundColor) &&
           !matchesSolidBackdrop(visualEl, visualRect, ctrlStyle.backgroundColor)) ||
-        (ctrlStyle.backgroundImage !== 'none' && !backgroundIcon);
+        (hasVisibleBgImage(ctrlStyle.backgroundImage) && !backgroundIcon);
       const ctrlHasShadow = ctrlStyle.boxShadow !== 'none' && ctrlStyle.boxShadow.length > 4;
       const ctrlHasVisibleChrome = ctrlHasBorder || ctrlHasBg || ctrlHasShadow;
 
@@ -3253,10 +3352,15 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         btnText.length === 0 &&
         (ctrlStyle.backgroundImage !== 'none' || inputType === 'image');
 
+      // Decorative geometric/box-drawing/block/dingbat-only button text (e.g. `▩`, `■`) carries no
+      // readable text glyphs and should be classified as an icon/graphic tile rather than a text pill.
+      const isDecorativeSymbolText =
+        btnText.length > 0 &&
+        /^[\s\u2500-\u25FF\u2600-\u27BF\u2800-\u28FF\u2B00-\u2BFF]+$/u.test(btnText);
       const isButtonPill =
         isButton &&
         !isSwitch &&
-        ((btnText.length > 0 && btnText.length <= 32) || isGraphicInputButton) &&
+        (((btnText.length > 0 && btnText.length <= 32 && !isDecorativeSymbolText) || isGraphicInputButton)) &&
         visualRect.height <= 52 &&
         visualRect.width <= 320;
       const ctrlRadius = round2(Number.parseFloat(ctrlStyle.borderTopLeftRadius) || 0);
@@ -3269,14 +3373,15 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           (ctrlStyle.borderTopLeftRadius.endsWith('%') &&
             Number.parseFloat(ctrlStyle.borderTopLeftRadius) >= 45));
       // W2-F3: Also recognize icon-only SVG buttons when readButtonContent returned `complete === false`
-      // (e.g. external SVG sprite `<use href="/icons.svg#search">`) with zero DOM textContent.
+      // (e.g. external SVG sprite `<use href="/icons.svg#search">`) with zero DOM textContent,
+      // as well as decorative geometric-symbol-only or textless tile buttons.
       const isIconOnlySvgButton =
         isButton &&
         !isInputButton &&
-        btnText.length === 0 &&
-        (buttonContent?.complete === true ||
-          ((visualEl.textContent ?? '').replace(/\s+/g, ' ').trim().length === 0 &&
-            visualEl.querySelector('svg, img, i') !== null));
+        (isDecorativeSymbolText ||
+          (btnText.length === 0 &&
+            (buttonContent?.complete === true ||
+              (visualEl.textContent ?? '').replace(/\s+/g, ' ').trim().length === 0)));
       const ctrlTag = isSwitch
         ? 'switch'
         : isButton
@@ -3590,20 +3695,6 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           let occ: HTMLElement | null = h;
           let depth = 0;
           let bestPanel: HTMLElement | null = null;
-          const hasVisibleBgImage = local((bgImg: string): boolean => {
-            if (!bgImg || bgImg === 'none') return false;
-            if (/^(\s*none\s*)(,\s*none\s*)*$/i.test(bgImg)) return false;
-            if (bgImg.includes('url(')) return true;
-            if (bgImg.includes('gradient(')) {
-              const colorMatches = bgImg.match(/rgba?\([^)]+\)/gi);
-              if (!colorMatches || colorMatches.length === 0) return false;
-              return colorMatches.some((c) => {
-                const rgba = parseCssRgba(c);
-                return rgba !== null && rgba[3] >= 0.05;
-              });
-            }
-            return false;
-          });
           while (occ && occ !== document.body && occ !== document.documentElement && depth < 10) {
             if (isComposedDescendantOrSame(occ, candEl) || isComposedDescendantOrSame(candEl, occ)) break;
             const os = getStyle(occ);
@@ -3647,12 +3738,19 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         const midX = Math.max(1, Math.min(vw - 1, (visL + visR) / 2));
         const midY = Math.max(1, Math.min(vh - 1, (visT + visB) / 2));
         const dx = Math.min(10, visW * 0.25);
+        const dy = Math.min(4, Math.max(1, visH * 0.15));
         probedOpticalAtomIds.push(elToAtomId.get(cand.el)!);
-      let hitOcc = findForegroundOccluder(cand.el, midX, midY);
+        let hitOcc = findForegroundOccluder(cand.el, midX, midY);
         if (!hitOcc && visW >= 24) {
           hitOcc =
             findForegroundOccluder(cand.el, Math.max(1, Math.min(vw - 1, visL + dx)), midY) ??
             findForegroundOccluder(cand.el, Math.max(1, Math.min(vw - 1, visR - dx)), midY);
+        }
+        // Also probe near top & bottom edges to catch sticky footers/headers covering the lower or upper half
+        if (!hitOcc && visH >= 14) {
+          hitOcc =
+            findForegroundOccluder(cand.el, midX, Math.max(1, Math.min(vh - 1, visB - dy))) ??
+            findForegroundOccluder(cand.el, midX, Math.max(1, Math.min(vh - 1, visT + dy)));
         }
         if (!hitOcc) continue;
 
@@ -3763,19 +3861,75 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       ) {
         return false;
       }
-      if (el.matches(OVERLAY_PRUNE_SELECTOR)) return false;
       const s = getStyle(el);
       if (
-        s.position !== 'fixed' ||
         s.display === 'none' ||
         s.visibility === 'hidden' ||
         Number.parseFloat(s.opacity) < 0.1
       ) {
         return false;
       }
+      const z = Number.parseInt(s.zIndex, 10) || 0;
+
+      // Pattern C: Isolate floating portals (non-modal role="dialog"/"alertdialog", open popovers,
+      // and position:absolute/fixed [role="listbox"]/[role="menu"] dropdown portals or high-z-index
+      // detached popover bubbles) from base-page collisions, rails, and cross-popover card comparisons.
+      const isFloatingPos = s.position === 'fixed' || s.position === 'absolute';
+      let isOpenPopover = false;
+      try {
+        isOpenPopover = el.matches(':popover-open');
+      } catch {
+        isOpenPopover = false;
+      }
+      if (isOpenPopover) return true;
+      if (el.matches('[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item])')) {
+        return isFloatingPos || z >= 10;
+      }
+      if (el.matches('[role="listbox"], [role="menu"]')) {
+        if (isFloatingPos) return true;
+        // Portal wrapper around listbox/menu (e.g. AntD Select dropdown mounted under body)
+        let anc = getComposedParent(el);
+        for (let d = 0; anc && anc !== document.body && d < 6; d++, anc = getComposedParent(anc)) {
+          if (anc.matches('main, nav, header, footer, aside, [role="navigation"], [role="main"], [role="complementary"]')) {
+            break;
+          }
+          const as = getStyle(anc);
+          if (as.position === 'fixed' || as.position === 'absolute') return true;
+        }
+        return false;
+      }
+      if (
+        s.position === 'absolute' &&
+        z >= 10 &&
+        !el.closest('main, nav, header, footer, aside, [role="navigation"], [role="main"], [role="complementary"]')
+      ) {
+        const rAbs = getRect(el);
+        if (
+          rAbs.width >= 60 &&
+          rAbs.height >= 32 &&
+          el.querySelector('[role="listbox"], [role="menu"], [role="option"], [role="menuitem"]') !== null
+        ) {
+          return true;
+        }
+        // Detached high-z-index floating popover/promo card mounted directly outside landmarks
+        if (
+          z >= 100 &&
+          rAbs.width >= 140 &&
+          rAbs.width <= Math.min(560, vw * 0.8) &&
+          rAbs.height >= 48 &&
+          rAbs.height <= vh * 0.7 &&
+          hasOpaqueSelfOrInnerSurface(el, rAbs, s) &&
+          el.querySelector('button, a[href], [role="button"], input') !== null
+        ) {
+          return true;
+        }
+      }
+      if (el.matches(OVERLAY_PRUNE_SELECTOR)) return false;
+      if (s.position !== 'fixed') {
+        return false;
+      }
       const r = getRect(el);
       if (r.width < 120 || r.height < 32) return false;
-      const z = Number.parseInt(s.zIndex, 10) || 0;
       const primaryNav = el.querySelector('nav, [role="navigation"]');
       if (primaryNav && primaryNav.querySelectorAll('a[href]').length >= 4) return false;
       const interactiveCount = el.querySelectorAll('button, a[href], [role="button"], input').length;
@@ -4480,7 +4634,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           : undefined;
 
       // Detect intentional non-centered alignment, top-level app header chrome, and main workspace canvas
-      const nav = getComposedClosest(item.el, 'nav, [role="navigation"]');
+      const nav = getComposedClosest(item.el, 'nav, [role="navigation"], [role="toolbar"]');
       const inNavContainer = Boolean(nav);
       const navItem = nav && item.kind === 'control' ? item.el.closest(navItemSelector) : null;
       const navGroup = navItem && nav?.contains(navItem)
@@ -4691,13 +4845,26 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           }
         }
       } else if (item.kind === 'control' && item.subKind === 'pill') {
-        // Block/flex sidebar or navigation links (`<nav><a>`, `<aside><a>`) intentionally left-align
-        // their label along the sidebar rail; keep inline badges/chips subject to horizontal centering checks.
+        // Block/flex sidebar or navigation links (`<nav><a>`, `<aside><a>`), left-aligned menu/list
+        // options/treeitems, and compound pills with a leading nested badge (e.g. `[ [NEW] Zod 4.6 → ]`)
+        // intentionally align content asymmetrically rather than centering a plain single text run.
         const disp = st.display;
         const isFlex = disp === 'flex' || disp === 'inline-flex';
+        const inMenuOrOptionRole =
+          item.el.matches('[role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="treeitem"]') ||
+          Boolean(
+            getComposedClosest(
+              item.el,
+              '[role="listbox"], [role="menu"], [role="menubar"], [role="tree"], [role="option"], [role="menuitem"], [role="treeitem"]',
+            ),
+          );
+        const explicitlyCentered =
+          st.textAlign === 'center' && (!isFlex || st.justifyContent === 'center');
         if (isFlex && st.justifyContent === 'space-between') {
           isLeftAlignedContent = true;
         } else if (getHasVisibleKbd()) {
+          isLeftAlignedContent = true;
+        } else if (inMenuOrOptionRole && !explicitlyCentered) {
           isLeftAlignedContent = true;
         } else if (
           (inNavContainer || inAsideContainer) &&
@@ -4707,6 +4874,12 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         ) {
           isLeftAlignedContent = true;
         }
+      } else if (
+        item.kind === 'card' &&
+        item.el.matches('[role="menu"], [role="tree"]') &&
+        Boolean(item.el.parentElement?.closest('[role="menu"], [role="menubar"], [role="tree"]'))
+      ) {
+        isLeftAlignedContent = true;
       }
 
       // Detect table cells and multi-column horizontal row containers so column items aren't confused
@@ -4856,7 +5029,10 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         if (
           visibleInputs.length > 0 &&
           visibleInputs.every((inp) => (inp.value ?? '').trim() === '') &&
-          visibleInputs.some((inp) => Boolean(inp.getAttribute('placeholder')))
+          (visibleInputs.some((inp) => Boolean(inp.getAttribute('placeholder'))) ||
+            item.el.tagName === 'INPUT' ||
+            item.el.tagName === 'TEXTAREA' ||
+            (item.el.textContent ?? '').replace(/\s+/g, ' ').trim().length === 0)
         ) {
           isPlaceholder = true;
         } else if (
@@ -5571,6 +5747,38 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             foundRightIcon = true;
           }
         }
+        // Compound pills with a leading nested rounded badge (e.g. `[ [NEW] Zod 4.6 -> ]`) carry
+        // internal left padding inside the nested badge that optically balances tighter outer left padding.
+        if (
+          (item.subKind === 'pill' || item.subKind === 'button') &&
+          item.el.children.length >= 1 &&
+          item.rect.width >= 60
+        ) {
+          const checkLimit = Math.min(item.el.children.length, 4);
+          for (let bi = 0; bi < checkLimit; bi++) {
+            const bEl = item.el.children[bi] as HTMLElement;
+            if (SKIP_TAGS.has(bEl.tagName) || bEl.hidden) continue;
+            const bs = getStyle(bEl);
+            if (bs.display === 'none' || bs.visibility === 'hidden') continue;
+            const br = getRect(bEl);
+            if (br.width < 12 || br.height < 10) continue;
+            const bRadius = Number.parseFloat(bs.borderTopLeftRadius) || 0;
+            const bHasDistinctBg =
+              !isTransparentBg(bs.backgroundColor) && bs.backgroundColor !== st.backgroundColor;
+            if (
+              bHasDistinctBg &&
+              bRadius >= 4 &&
+              br.left - item.rect.left <= 14 &&
+              br.right < item.rect.right - 20 &&
+              br.width <= item.rect.width * 0.45 &&
+              br.height < item.rect.height - 1
+            ) {
+              foundLeftIcon = true;
+              isLeftAlignedContent = true;
+              break;
+            }
+          }
+        }
         hasLeadingIcon = foundLeftIcon;
         hasTrailingIcon = foundRightIcon;
       }
@@ -5647,7 +5855,8 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       }
 
       // Detect compact fixed-position floating tools / FABs (either directly `position: fixed` or
-      // inside a compact `position: fixed` ancestor <= 4 levels up, excluding headers, navs, and overlays).
+      // inside a compact `position: fixed` ancestor <= 4 levels up, excluding headers, navs, and overlays),
+      // as well as compact out-of-flow `position: absolute` toggle/collapse handles (e.g. sidebar `<` handle).
       let isFloatingTool: boolean | undefined;
       if (
         item.kind === 'control' &&
@@ -5657,9 +5866,33 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         item.rect.width <= 200 &&
         item.rect.height <= 88
       ) {
+        if (
+          st.position === 'absolute' &&
+          item.subKind === 'button' &&
+          !isUnpaintedOverlay &&
+          item.hasDistinctSurface === true &&
+          Boolean(inAsideContainer) &&
+          item.rect.width <= 48 &&
+          item.rect.height <= 48 &&
+          !item.el.closest('form, table, [role="grid"], [role="toolbar"]')
+        ) {
+          const par = item.el.parentElement;
+          const parChildren = par ? Array.from(par.children) : [];
+          const hasSameRowAbsSibling = parChildren.some((sib) => {
+            if (sib === item.el || !(sib instanceof HTMLElement) || sib.hidden) return false;
+            const ss = getStyle(sib);
+            if (ss.display === 'none' || ss.visibility === 'hidden' || ss.position !== 'absolute') return false;
+            const sr = getRect(sib);
+            return sr.width >= 12 && sr.height >= 12 && Math.abs(sr.top - item.rect.top) <= 6;
+          });
+          if (!hasSameRowAbsSibling) {
+            isFloatingTool = true;
+          }
+        }
         let curFixed: HTMLElement | null = item.el;
         let fixedDepth = 0;
         while (
+          !isFloatingTool &&
           curFixed &&
           curFixed !== rootScope &&
           curFixed !== document.body &&
@@ -6220,8 +6453,29 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       }
 
       let layoutParent = item.kind === 'control' ? getComposedParent(item.el) : null;
-      for (let depth = 0; layoutParent && depth < 4 && getStyle(layoutParent).display === 'contents'; depth++) {
-        layoutParent = getComposedParent(layoutParent);
+      for (let depth = 0; layoutParent && depth < 4; depth++) {
+        const lpStyle = getStyle(layoutParent);
+        if (lpStyle.display === 'contents') {
+          layoutParent = getComposedParent(layoutParent);
+          continue;
+        }
+        // Climb single-control wrappers (e.g. `.ant-space-item` / `.ant-form-item`) to detect an
+        // enclosing wrapping flex filter toolbar.
+        if (
+          depth < 3 &&
+          !(lpStyle.display.endsWith('flex') && lpStyle.flexWrap !== 'nowrap') &&
+          layoutParent.children.length <= 2 &&
+          !isContentContainer(layoutParent) &&
+          layoutParent !== rootScope &&
+          layoutParent !== document.body
+        ) {
+          const lpr = getRect(layoutParent);
+          if (lpr.width <= item.rect.width + 64 && lpr.height <= item.rect.height + 36) {
+            layoutParent = getComposedParent(layoutParent);
+            continue;
+          }
+        }
+        break;
       }
       const layout = layoutParent && getStyle(layoutParent);
       // A row follows the inline axis. Direction and reverse change ordering only.
@@ -6230,6 +6484,85 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           st.position !== 'absolute' && st.position !== 'fixed') {
         const verticalInline = /^(vertical|sideways)-/.test(layout.writingMode);
         wrapAxis = layout.flexDirection.startsWith('row') === verticalInline ? 'horizontal' : 'vertical';
+      }
+      // Detect variable-width inline/flex action-row controls preceded by non-atom text/metadata
+      // siblings on the same visual row (e.g. `[26k views] [158 likes] [Dislike]`), whose X coordinate
+      // shifts naturally with upstream text width rather than forming a vertical column rail.
+      let hasPrecedingFlowText: boolean | undefined;
+      if (
+        item.kind === 'control' &&
+        (item.subKind === 'button' || item.subKind === 'pill') &&
+        !inTableCell &&
+        !inNavContainer &&
+        !inPageHeader &&
+        st.position !== 'absolute' &&
+        st.position !== 'fixed'
+      ) {
+        let rowItem: HTMLElement = item.el;
+        let rowContainer = rowItem.parentElement;
+        if (
+          rowContainer &&
+          rowContainer.tagName === 'LI' &&
+          rowContainer.parentElement &&
+          rowContainer.children.length <= 2
+        ) {
+          rowItem = rowContainer;
+          rowContainer = rowContainer.parentElement;
+        }
+        if (rowContainer && rowContainer !== rootScope && rowContainer !== document.body) {
+          const rcs = getStyle(rowContainer);
+          const isHorizRow =
+            rcs.display === 'flex' ||
+            rcs.display === 'inline-flex' ||
+            rcs.display === 'block' ||
+            rcs.display === 'inline-block';
+          if (isHorizRow && rcs.flexDirection !== 'column' && rcs.flexDirection !== 'column-reverse') {
+            let prevEl = rowItem.previousElementSibling;
+            let checked = 0;
+            while (prevEl && checked < 6) {
+              checked++;
+              if (prevEl instanceof HTMLElement && !SKIP_TAGS.has(prevEl.tagName) && !prevEl.hidden) {
+                const ps = getStyle(prevEl);
+                if (ps.display !== 'none' && ps.visibility !== 'hidden' && ps.position !== 'absolute' && ps.position !== 'fixed') {
+                  const pr = getRect(prevEl);
+                  const vOv = Math.min(pr.bottom, item.rect.bottom) - Math.max(pr.top, item.rect.top);
+                  const minH = Math.min(pr.height, item.rect.height);
+                  if (
+                    minH > 0 &&
+                    vOv >= minH * 0.45 &&
+                    pr.right <= item.rect.left + 2 &&
+                    pr.width >= 12 &&
+                    prevEl.tagName !== 'LABEL' &&
+                    !elToAtomId.has(prevEl) &&
+                    prevEl.querySelector('button, input, select, textarea') === null &&
+                    (prevEl.textContent ?? '').trim().length > 0
+                  ) {
+                    hasPrecedingFlowText = true;
+                    break;
+                  }
+                }
+              }
+              prevEl = prevEl.previousElementSibling;
+            }
+          }
+        }
+      }
+      // Record clipped visibleRect for optical controls partially clipped by a scroll/clip ancestor or viewport edge
+      let visibleRect: BoxRect | undefined;
+      if (
+        item.kind === 'control' &&
+        (item.subKind === 'field' || item.subKind === 'button' || item.subKind === 'pill')
+      ) {
+        const clipped = clipVisibleBox(item.el, true);
+        if (
+          typeof clipped !== 'boolean' &&
+          (clipped.top > item.rect.top + 1 ||
+            clipped.bottom < item.rect.bottom - 1 ||
+            clipped.left > item.rect.left + 1 ||
+            clipped.right < item.rect.right - 1)
+        ) {
+          visibleRect = clipped;
+        }
       }
       const controlGroupId = item.kind === 'control' ? getControlGroupId(item.el) : undefined;
       const columnGroupId = item.kind === 'control' ? getColumnGroupId(item.el) : undefined;
@@ -6271,6 +6604,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         directParentId: item.kind === 'card' ? getDirectParentId(getComposedParent(item.el)) : undefined,
         controlGroupId,
         wrapAxis,
+        hasPrecedingFlowText,
         columnGroupId,
         formId,
         embeddedInFieldId,
@@ -6319,6 +6653,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         textRightPx,
         contentBounds,
         rect: item.rect,
+        ...(visibleRect ? { visibleRect } : {}),
       };
     });
 
@@ -7092,6 +7427,22 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           ) {
             const ps = getStyle(parentEl);
             if (ps.display !== 'none' && ps.visibility !== 'hidden') {
+              // Out-of-flow positioned descendants (e.g. absolute onboarding tooltips/hints hanging below
+              // an overflow:visible toolbar) are deliberately positioned outside their positioning context,
+              // not overflowing flow text.
+              let isOutOfFlowInsideBox = false;
+              let posAnc: HTMLElement | null = parentEl;
+              for (let pd = 0; posAnc && posAnc !== box && pd < 8; pd++, posAnc = posAnc.parentElement) {
+                const pas = getStyle(posAnc);
+                if (pas.position === 'absolute' || pas.position === 'fixed') {
+                  isOutOfFlowInsideBox = true;
+                  break;
+                }
+              }
+              if (isOutOfFlowInsideBox) {
+                tNode = nextText();
+                continue;
+              }
               try {
                 range.selectNodeContents(tNode);
                 const tr = range.getBoundingClientRect();
@@ -7175,6 +7526,9 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       // W4-5: Reuse unified `isSrOnlyHidden` / `isHiddenOrInCollapsedAncestor` so screen-reader-only
       // skip links and collapsed hidden accordion/dropdown panels are pruned before silent-clip checks.
       if (isHiddenOrInCollapsedAncestor(el)) continue;
+      // Classic CSS image-replacement / offscreen text-indent pattern (e.g. phpBB `text-indent: 999px; overflow: hidden`)
+      const selfTextIndent = Number.parseFloat(s.textIndent) || 0;
+      if (Math.abs(selfTextIndent) >= Math.max(100, r.width)) continue;
 
       if (!isVisibleWithinClippingAncestors(el)) continue;
       // W4-5: Prune out-of-flow visually hidden skip links parked behind opaque content (`z-index < 0`
@@ -7283,11 +7637,41 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       if (!checkRight && !checkBottom) continue;
 
       // Shared real text/child Range measurement for both horizontal & vertical clip verification
-      // so a false-positive right decorative pseudo-element never shadows a genuine bottom text clip.
+      // so a false-positive right decorative pseudo-element never shadows a genuine bottom text clip,
+      // and intentional descendant `text-overflow: ellipsis` / `-webkit-line-clamp` / `sr-only` text
+      // inside a clipping wrapper (e.g. `<td>` wrapping an ellipsis `<span>`) is not misread as hard clipping.
+      const hasDescendantEllipsisOrClamp = local((
+        node: HTMLElement,
+        stopAt: HTMLElement,
+        axis: 'x' | 'y',
+      ): boolean => {
+        let cur: HTMLElement | null = node;
+        for (let d = 0; cur && cur !== stopAt && d < 6; d++, cur = cur.parentElement) {
+          const cs = getStyle(cur);
+          const rec = cs as unknown as Record<string, string>;
+          const wlc = Number.parseInt(rec.webkitLineClamp ?? '0', 10);
+          const slc = Number.parseInt(rec.lineClamp ?? '0', 10);
+          if ((Number.isFinite(wlc) && wlc > 0) || (Number.isFinite(slc) && slc > 0)) return true;
+          if (axis === 'x') {
+            if (
+              (cs.textOverflow === 'ellipsis' && (cs.overflowX === 'hidden' || cs.overflowX === 'clip')) ||
+              cs.overflowX === 'auto' ||
+              cs.overflowX === 'scroll'
+            ) {
+              return true;
+            }
+          } else if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') {
+            return true;
+          }
+        }
+        return false;
+      });
       let maxContentRight = Number.NEGATIVE_INFINITY;
       let maxContentBottom = Number.NEGATIVE_INFINITY;
       let measuredRight = false;
       let measuredBottom = false;
+      let skippedIntentionalClipRight = false;
+      let skippedIntentionalClipBottom = false;
       try {
         const nextText = boundedText(el, 96);
         const rng = document.createRange();
@@ -7299,26 +7683,44 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             const pEl = tn.parentElement;
             if (pEl && !SKIP_TAGS.has(pEl.tagName)) {
               const ps = getStyle(pEl);
-              if (ps.display !== 'none' && ps.visibility !== 'hidden' && ps.pointerEvents !== 'none') {
+              if (
+                ps.display !== 'none' &&
+                ps.visibility !== 'hidden' &&
+                ps.pointerEvents !== 'none' &&
+                !isTextNodeVisuallyHidden(tn, el) &&
+                !isSrOnlyHidden(pEl, ps) &&
+                Math.abs(Number.parseFloat(ps.textIndent) || 0) < 100
+              ) {
                 rng.selectNodeContents(tn);
                 if (checkRight) {
-                  const tr = rng.getBoundingClientRect();
-                  if (tr.width >= 1 && tr.height >= 1) {
-                    if (tr.right > maxContentRight) maxContentRight = tr.right;
-                    measuredRight = true;
-                  }
-                }
-                if (checkBottom) {
-                  const rects = rng.getClientRects();
-                  const maxRects = Math.min(rects.length, 24);
-                  for (let ri = 0; ri < maxRects; ri++) {
-                    const tr = rects[ri];
+                  if (hasDescendantEllipsisOrClamp(pEl, el, 'x')) {
+                    skippedIntentionalClipRight = true;
+                  } else {
+                    const tr = rng.getBoundingClientRect();
                     if (tr.width >= 1 && tr.height >= 1) {
-                      if (tr.bottom > maxContentBottom) maxContentBottom = tr.bottom;
-                      measuredBottom = true;
+                      if (tr.right > maxContentRight) maxContentRight = tr.right;
+                      measuredRight = true;
                     }
                   }
                 }
+                if (checkBottom) {
+                  if (hasDescendantEllipsisOrClamp(pEl, el, 'y')) {
+                    skippedIntentionalClipBottom = true;
+                  } else {
+                    const rects = rng.getClientRects();
+                    const maxRects = Math.min(rects.length, 24);
+                    for (let ri = 0; ri < maxRects; ri++) {
+                      const tr = rects[ri];
+                      if (tr.width >= 1 && tr.height >= 1) {
+                        if (tr.bottom > maxContentBottom) maxContentBottom = tr.bottom;
+                        measuredBottom = true;
+                      }
+                    }
+                  }
+                }
+              } else {
+                skippedIntentionalClipRight = true;
+                skippedIntentionalClipBottom = true;
               }
             }
           }
@@ -7332,17 +7734,26 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         const ch = el.children[ci] as HTMLElement;
         if (!traversable.has(ch)) continue;
         const cs = getStyle(ch);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none') {
+        if (
+          cs.display === 'none' ||
+          cs.visibility === 'hidden' ||
+          cs.pointerEvents === 'none' ||
+          isSrOnlyHidden(ch, cs) ||
+          Math.abs(Number.parseFloat(cs.textIndent) || 0) >= 100
+        ) {
           continue;
         }
         const cr = getRect(ch);
         if (cr.width >= 1 && cr.height >= 1) {
           if (checkRight) {
-            const allowChildScrollRight =
-              cs.textOverflow !== 'ellipsis' && cs.overflowX !== 'auto' && cs.overflowX !== 'scroll';
-            const chRight = allowChildScrollRight
-              ? Math.max(cr.right, cr.left + ch.scrollWidth)
-              : cr.right;
+            const childTruncatesOwnText =
+              cs.textOverflow === 'ellipsis' ||
+              cs.overflowX === 'auto' ||
+              cs.overflowX === 'scroll' ||
+              (skippedIntentionalClipRight && ch.scrollWidth > ch.clientWidth + 2);
+            const chRight = childTruncatesOwnText
+              ? cr.right
+              : Math.max(cr.right, cr.left + ch.scrollWidth);
             if (chRight > maxContentRight) maxContentRight = chRight;
             measuredRight = true;
           }
@@ -7374,6 +7785,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         const innerRightLimit = r.right - borderR - padR;
         const realOverflow = measuredRight ? round2(maxContentRight - innerRightLimit) : overW;
         const isFalseClip =
+          (!measuredRight && skippedIntentionalClipRight) ||
           (measuredRight && realOverflow <= 1.5) ||
           (hasDecorPseudo && (!measuredRight || realOverflow <= 1.5));
 
@@ -7391,6 +7803,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         const innerBottomLimit = r.bottom - borderB;
         const realOverflow = measuredBottom ? round2(maxContentBottom - innerBottomLimit) : overH;
         const isFalseClip =
+          (!measuredBottom && skippedIntentionalClipBottom) ||
           (measuredBottom && realOverflow <= 1.5) ||
           (hasDecorPseudo && (!measuredBottom || realOverflow <= 1.5));
 
@@ -7529,6 +7942,20 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           ((el.tagName === 'A' || role === 'link') && inlineLink(el))) continue;
       const rect = clipVisibleBox(el, true);
       if (typeof rect === 'boolean') continue;
+      // Skip extreme viewport/scroll-edge clipped slivers of larger controls (e.g. a 32px tree row
+      // showing 1px at viewport bottom or a 20px command row showing 2px at a scroll container edge).
+      const rawRect = getRect(el);
+      const isExtremeClippedSliver =
+        (rect.height < 6 && rawRect.height >= 16 && rect.height < rawRect.height * 0.35) ||
+        (rect.width < 6 && rawRect.width >= 16 && rect.width < rawRect.width * 0.35);
+      const isViewportScrollEdgeClip =
+        rawRect.width >= 24 &&
+        rawRect.height >= 24 &&
+        rect.height < 24 &&
+        (rawRect.bottom > vh || rawRect.top < 0) &&
+        Math.abs(rect.left - Math.max(0, rawRect.left)) <= 0.5 &&
+        Math.abs(rect.right - Math.min(vw, rawRect.right)) <= 0.5;
+      if (isExtremeClippedSliver || isViewportScrollEdgeClip) continue;
       if (webTargets.length >= maxAtoms) return { webTargets, webTargetsTruncated: true };
       // Reserve a full center + four edge probes before starting each attempt.
       // Hidden controls must consume the same budget as surviving targets.

@@ -264,6 +264,17 @@ function isCrowdedCandidatePair(
   if (isBorderlessIconHitTarget(a) || isBorderlessIconHitTarget(b)) {
     return false;
   }
+  // Adjacent borderless transparent icon-only buttons (e.g. editor toolbars / action strips)
+  // separate glyphs through internal button padding rather than outer box margins.
+  if (
+    a.hasDistinctSurface === false &&
+    b.hasDistinctSurface === false &&
+    a.controlTag === 'icon-button' &&
+    b.controlTag === 'icon-button' &&
+    Math.min(a.rect.width, a.rect.height, b.rect.width, b.rect.height) >= 24
+  ) {
+    return false;
+  }
   // W2-F9b: Unified same-form / same-parent flush prefix/suffix compound input group
   // (e.g. category selector + <input> separated by a 1px divider at matching height).
   const sameFormOrParent =
@@ -711,8 +722,20 @@ export function analyzeSpacingAndGeometry(
       const controls = prev.kind === 'control' && cur.kind === 'control';
       const groupBoundary = controls && prev.controlGroupId && cur.controlGroupId &&
         prev.controlGroupId !== cur.controlGroupId;
+      const cardParentBoundary =
+        prev.kind === 'card' &&
+        cur.kind === 'card' &&
+        prev.directParentId !== undefined &&
+        cur.directParentId !== undefined &&
+        prev.directParentId !== cur.directParentId;
       const acrossLines = controls && (prev.wrapAxis === orientation || cur.wrapAxis === orientation);
-      const splitGroup = groupBoundary || isControlFamilyChange || isTableCellBoundary || crossedNavBoundary || hasVisualSeparator;
+      const splitGroup =
+        groupBoundary ||
+        cardParentBoundary ||
+        isControlFamilyChange ||
+        isTableCellBoundary ||
+        crossedNavBoundary ||
+        hasVisualSeparator;
       if (acrossLines || splitGroup) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
@@ -986,7 +1009,15 @@ export function analyzeSpacingAndGeometry(
       const maxOver = Math.max(overRight, overLeft, overBottom, overTop);
 
       if (maxOver > 1.5 && !child.insideScrollWrapper) {
-        if (!overflowReported) {
+        // Exempt small negative-margin transparent icon hit-target extensions inside a borderless
+        // parent control (e.g. sidebar collapse chevron protruding slightly into open gutter).
+        const isTransparentIconHitExtension =
+          child.hasDistinctSurface === false &&
+          child.controlTag === 'icon-button' &&
+          parent.kind === 'control' &&
+          parent.hasDistinctSurface === false &&
+          maxOver <= 12;
+        if (!overflowReported && !isTransparentIconHitExtension) {
           overflowReported = true;
           let direction: 'right' | 'left' | 'bottom' | 'top' = 'right';
           let highlightRect: BoxRect;
@@ -1163,8 +1194,18 @@ export function analyzeSpacingAndGeometry(
     }
 
     // Rule 2a: Single-card horizontal padding asymmetry
-    // Strict guard: BOTH padLeft and padRight in [4, 48] to avoid flagging left-aligned short content + wide empty right space
-    if (padLeft >= 4 && padRight >= 4 && padLeft <= 48 && padRight <= 48) {
+    // Strict guard: BOTH padLeft and padRight in [4, 48] to avoid flagging left-aligned short content + wide empty right space.
+    // Exempt nested indented sidebar submenus / trees / listboxes whose left padding reflects hierarchical indentation.
+    const isIndentedMenuCard =
+      card.role === 'tree' ||
+      card.role === 'listbox' ||
+      ((card.role === 'menu' || card.role === 'menubar') &&
+        (card.isLeftAlignedContent === true ||
+          card.ancestorAtomIds.some((aid) => {
+            const anc = atomById.get(aid);
+            return anc?.role === 'menu' || anc?.role === 'menubar' || anc?.role === 'tree';
+          })));
+    if (!isIndentedMenuCard && padLeft >= 4 && padRight >= 4 && padLeft <= 48 && padRight <= 48) {
       const diff = round2(padLeft - padRight);
       const absDiff = Math.abs(diff);
       if (absDiff >= 2.5 && absDiff <= 16) {
@@ -1902,6 +1943,19 @@ export function analyzeSpacingAndGeometry(
             overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
           }
           const minOverlapDim = round2(hitPenetration);
+          // Borderless transparent icon buttons (e.g. canvas swatch / tool strips with negative margin hit-slop)
+          // do not collide visually when only their outer transparent hit edges overlap slightly.
+          if (
+            cur.hasDistinctSurface === false &&
+            peer.hasDistinctSurface === false &&
+            cur.controlTag === 'icon-button' &&
+            peer.controlTag === 'icon-button' &&
+            hitPenetration <= 8 &&
+            hitPenetration <=
+              Math.min(cur.rect.width, peer.rect.width, cur.rect.height, peer.rect.height) * 0.25
+          ) {
+            continue;
+          }
           const [anchorAtom, subjectAtom] =
             cur.rect.top < peer.rect.top ||
             (cur.rect.top === peer.rect.top && cur.rect.left <= peer.rect.left)
@@ -2133,15 +2187,69 @@ export function analyzeSpacingAndGeometry(
           const contained =
             isStrictlyContained(cur.rect, peer.rect) || isStrictlyContained(peer.rect, cur.rect);
           if (!contained) {
-            const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
-            if (!sat.intersects || sat.penetrationDepth < 4) {
-              continue;
+            // For borderless block-level headings (h1-h6) with extracted visible `textLineRects`,
+            // verify actual overlap against rendered text ink bounds rather than empty right-edge box whitespace.
+            const curHeadingLines =
+              cur.kind === 'heading' &&
+              cur.hasDistinctSurface !== true &&
+              cur.textLineRects !== undefined &&
+              cur.textLineRects.length > 0;
+            const peerHeadingLines =
+              peer.kind === 'heading' &&
+              peer.hasDistinctSurface !== true &&
+              peer.textLineRects !== undefined &&
+              peer.textLineRects.length > 0;
+            let hitOx = ox;
+            let hitOy = oy;
+            let hitDepth = 0;
+            let overlapRect: BoxRect | null = null;
+            if (curHeadingLines || peerHeadingLines) {
+              const curRects = curHeadingLines ? cur.textLineRects! : [cur.rect];
+              const peerRects = peerHeadingLines ? peer.textLineRects! : [peer.rect];
+              let bestArea = 0;
+              for (let ai = 0; ai < curRects.length; ai++) {
+                const ra = curRects[ai];
+                for (let bi = 0; bi < peerRects.length; bi++) {
+                  const rb = peerRects[bi];
+                  const lOx = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+                  const lOy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+                  if (lOx >= 4 && lOy >= 4 && lOx * lOy >= 32) {
+                    const sat = obbIntersects(
+                      ra,
+                      curHeadingLines ? undefined : cur.orientedQuad,
+                      rb,
+                      peerHeadingLines ? undefined : peer.orientedQuad,
+                    );
+                    if (sat.intersects && sat.penetrationDepth >= 4 && lOx * lOy > bestArea) {
+                      bestArea = lOx * lOy;
+                      hitOx = lOx;
+                      hitOy = lOy;
+                      hitDepth = sat.penetrationDepth;
+                      overlapRect = makeBoxRect(
+                        Math.max(ra.left, rb.left),
+                        Math.max(ra.top, rb.top),
+                        Math.min(ra.right, rb.right),
+                        Math.min(ra.bottom, rb.bottom),
+                      );
+                    }
+                  }
+                }
+              }
+              if (!overlapRect) {
+                continue;
+              }
+            } else {
+              const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
+              if (!sat.intersects || sat.penetrationDepth < 4) {
+                continue;
+              }
+              hitDepth = sat.penetrationDepth;
+              const interLeft = Math.max(cur.rect.left, peer.rect.left);
+              const interTop = Math.max(cur.rect.top, peer.rect.top);
+              const interRight = Math.min(cur.rect.right, peer.rect.right);
+              const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
+              overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
             }
-            const interLeft = Math.max(cur.rect.left, peer.rect.left);
-            const interTop = Math.max(cur.rect.top, peer.rect.top);
-            const interRight = Math.min(cur.rect.right, peer.rect.right);
-            const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
-            const overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
             const [anchorBlk, subjectBlk] =
               cur.rect.top < peer.rect.top ||
               (cur.rect.top === peer.rect.top && cur.rect.left <= peer.rect.left)
@@ -2153,15 +2261,15 @@ export function analyzeSpacingAndGeometry(
               'error',
               subjectBlk,
               anchorBlk,
-              round2(sat.penetrationDepth),
+              round2(hitDepth),
               pickLang(
                 lang,
-                `区块发生重叠遮挡：${subjectBlk.label} 与 ${anchorBlk.label} 重叠 ${round2(ox)}×${round2(oy)}${unit}`,
-                `Blocks overlap: ${subjectBlk.label} overlaps ${anchorBlk.label} by ${round2(ox)}×${round2(oy)}${unit}`,
+                `区块发生重叠遮挡：${subjectBlk.label} 与 ${anchorBlk.label} 重叠 ${round2(hitOx)}×${round2(hitOy)}${unit}`,
+                `Blocks overlap: ${subjectBlk.label} overlaps ${anchorBlk.label} by ${round2(hitOx)}×${round2(hitOy)}${unit}`,
               ),
               {
                 kind: 'overlap',
-                measuredPx: round2(ox * oy),
+                measuredPx: round2(hitOx * hitOy),
                 expectedPx: 0,
                 highlightRect: overlapRect,
                 unit,

@@ -696,6 +696,35 @@ function documentFailure(document: MainDocument, allowHttpErrorStatus?: boolean)
   if (!allowHttpErrorStatus && (code < 200 || code >= 400)) return `HTTP ${code} loading page`;
 }
 
+const AUTH_REDIRECT_PATH_RE =
+  /(?:^|\/)(?:login|log-in|signin|sign-in|auth|authenticate|sso|oauth|authorize)(?:\/|$)/i;
+
+export function detectAuthRedirect(
+  requestedUrl: string,
+  finalUrl: string,
+  lang: ReportLang = 'zh',
+): { readonly redirectedFrom: string; readonly authRedirectWarning: string } | undefined {
+  let req: URL;
+  let fin: URL;
+  try {
+    req = new URL(requestedUrl);
+    fin = new URL(finalUrl);
+  } catch {
+    return undefined;
+  }
+  const reqTarget = `${req.pathname}${req.hash.startsWith('#/') ? req.hash.slice(1).split('?')[0] : ''}`;
+  const finTarget = `${fin.pathname}${fin.hash.startsWith('#/') ? fin.hash.slice(1).split('?')[0] : ''}`;
+  if (reqTarget === finTarget) return undefined;
+  if (AUTH_REDIRECT_PATH_RE.test(reqTarget)) return undefined;
+  if (!AUTH_REDIRECT_PATH_RE.test(finTarget)) return undefined;
+  const authRedirectWarning = pickLang(
+    lang,
+    `目标页面发生登录/鉴权重定向：请求 ${requestedUrl} 实际落至 ${finalUrl}（当前扫描结果为登录页而非目标业务页，请注入会话后复扫）`,
+    `Auth/login redirect detected: requested ${requestedUrl} landed on ${finalUrl} (scanned login page instead of target route; supply an authenticated session to scan the target page)`,
+  );
+  return { redirectedFrom: requestedUrl, authRedirectWarning };
+}
+
 export async function scanUrls(options: ScanTargetOptions): Promise<{
   results: ScanView[];
   reportJsonPath?: string;
@@ -976,7 +1005,8 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         const base = await measureView(page, vp, extracted, viewOptions(filePrefix), timings, 2, baseLayer,
           multiLayerEnabled ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) } : undefined, budget);
         if (!expired && !page.isClosed()) verifyDocument();
-        results.push({ ...base, url: main.url, httpStatus: main.httpStatus });
+        const authRedirect = detectAuthRedirect(url, main.url, resolvedLang);
+        results.push({ ...base, url: main.url, httpStatus: main.httpStatus, ...authRedirect });
         if (expired) return results;
         phase = 'layers';
 

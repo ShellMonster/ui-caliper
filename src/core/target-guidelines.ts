@@ -57,7 +57,24 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
     const bounds = hitBoundsKind(hit);
     if (android && bounds !== 'measured') continue;
     const rect = web ? webTargetRect(hit.rect, viewport, atom.visibleRect) : hit.rect;
-    if (rect && visible(rect)) targets.push({ atom, rect, bounds });
+    if (!rect || !visible(rect)) continue;
+    if (web) {
+      // Do not evaluate a partially off-screen viewport/scroll sliver as an undersized target when
+      // the control's unclipped layout box is substantially larger (e.g. a 32px tree row showing 1px
+      // at the viewport bottom edge or a 20px command row showing 2px at a scroll container edge).
+      const isClippedSliver =
+        (rect.height < 6 && hit.rect.height >= 16 && rect.height < hit.rect.height * 0.35) ||
+        (rect.width < 6 && hit.rect.width >= 16 && rect.width < hit.rect.width * 0.35);
+      const isViewportVerticalClip =
+        hit.rect.width >= limit &&
+        hit.rect.height >= limit &&
+        rect.height < limit &&
+        (hit.rect.bottom > viewport.bottom || hit.rect.top < viewport.top) &&
+        (!atom.visibleRect ||
+          (atom.visibleRect.top <= viewport.top + 0.5 && atom.visibleRect.bottom >= viewport.bottom - 0.5));
+      if (isClippedSliver || isViewportVerticalClip) continue;
+    }
+    targets.push({ atom, rect, bounds });
   }
   if (!controls) return { skipReason: 'no-applicable-rules' };
   if (android && targets.length < 2) return { skipReason: targets.length ? 'insufficient-hit-rects' : 'missing-measured-hit-rect' };

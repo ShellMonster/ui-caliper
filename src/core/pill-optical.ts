@@ -133,6 +133,10 @@ function extractRawText(atom: VisualAtom): string {
   return bracketed ? bracketed[1].trim() : '';
 }
 
+function isDecorativeSymbolOnly(rawText: string): boolean {
+  return /^[\s\u2500-\u25FF\u2600-\u27BF\u2800-\u28FF\u2B00-\u2BFF]+$/u.test(rawText);
+}
+
 function classifyTextDescenders(rawText: string): {
   readonly hasDescender: boolean;
   readonly hasArabicPersian: boolean;
@@ -428,12 +432,21 @@ export function measurePillOpticalInImage(
     return null;
   }
   const s = scaleFactor;
-  // Skip elements partially clipped by the viewport edge so truncated edges never false-flag
+  // Skip elements partially clipped by the viewport edge or a scroll/clip container so truncated edges never false-flag
   if (
     atom.rect.left < 0 ||
     atom.rect.top < 0 ||
     atom.rect.right * s > img.width + 0.5 ||
     atom.rect.bottom * s > img.height + 0.5
+  ) {
+    return null;
+  }
+  if (
+    atom.visibleRect &&
+    (atom.visibleRect.top > atom.rect.top + 1 ||
+      atom.visibleRect.bottom < atom.rect.bottom - 1 ||
+      atom.visibleRect.left > atom.rect.left + 1 ||
+      atom.visibleRect.right < atom.rect.right - 1)
   ) {
     return null;
   }
@@ -518,14 +531,30 @@ export function measurePillOpticalInImage(
     }
   }
 
-  // W2-F3: If pixel boundary refinement collapsed a transparent (`hasDistinctSurface === false`)
-  // icon/button box down to < 35% of the DOM area (shrinking onto an inner SVG icon stroke rather
-  // than a real container wall), do not treat that inner icon outline as a text pill surface.
-  if (hasDistinctSurface && atom.hasDistinctSurface === false) {
-    const refinedArea = (pillRightPx - pillLeftPx) * (pillBottomPx - pillTopPx);
+  // Guard against implausible refined-box collapse:
+  //  - On transparent (`hasDistinctSurface === false`) controls, collapsing to < 35% area means we
+  //    latched onto an inner SVG icon stroke rather than a container wall -> treat as surfaceless.
+  //  - On DOM-confirmed surfaced controls (`hasDistinctSurface === true`, e.g. light-bordered white
+  //    buttons on white background), collapsing width/height/area relative to the DOM box indicates
+  //    a partial corner/shadow lock -> fall back to the exact DOM border-box.
+  if (hasDistinctSurface) {
+    const refinedW = pillRightPx - pillLeftPx;
+    const refinedH = pillBottomPx - pillTopPx;
+    const refinedArea = refinedW * refinedH;
     const rawArea = Math.max(1, rawW * rawH);
-    if (refinedArea < rawArea * 0.35) {
-      hasDistinctSurface = false;
+    if (atom.hasDistinctSurface === false) {
+      if (refinedArea < rawArea * 0.35) {
+        hasDistinctSurface = false;
+      }
+    } else if (
+      refinedArea < rawArea * 0.4 ||
+      (atom.hasDistinctSurface === true &&
+        (refinedW < rawW * 0.65 || refinedH < rawH * 0.55))
+    ) {
+      pillTopPx = rawY0;
+      pillBottomPx = rawY1;
+      pillLeftPx = rawX0;
+      pillRightPx = rawX1;
     }
   }
 
@@ -1272,13 +1301,50 @@ export function measurePillOpticalInImage(
   const { tightRuns, groups } = extractRunsInZone(0, scanW, geomInkThreshold);
   if (tightRuns.length === 0) return null;
 
-  const isLikelyIconRun = (run: Run, peerRuns: readonly Run[]): boolean => {
+  const isLikelyIconRun = (run: Run, peerRuns: readonly Run[], side?: 'left' | 'right'): boolean => {
     const rw = run.end - run.start;
     const rh = Math.max(1, run.maxY - run.minY + 1);
     const aspect = rw / rh;
     const fillDensity = run.inkPixels / Math.max(1, rw * rh);
-    const isSquareish = aspect >= 0.65 && aspect <= 1.45 && rw <= pillH * 0.95;
+    const maxIconWidth =
+      (side === 'left' && atom.hasLeadingIcon === true) ||
+      (side === 'right' && atom.hasTrailingIcon === true)
+        ? pillH * 1.1
+        : pillH * 0.95;
+    const isSquareish = aspect >= 0.65 && aspect <= 1.45 && rw <= maxIconWidth;
     if (!isSquareish) return false;
+    // Reject rounded-corner anti-aliasing / exterior corner bleed fragments hugging BOTH a horizontal
+    // outer wall and a vertical outer wall while spanning < 60% of capsule height.
+    const runLeftPx = scanLeft + run.start;
+    const runRightPx = scanLeft + run.end;
+    const cornerWallTol = Math.ceil(2.5 * s);
+    const touchesHorizWall =
+      runLeftPx - pillLeftPx <= cornerWallTol || pillRightPx - runRightPx <= cornerWallTol;
+    const touchesVertWall =
+      run.minY - pillTopPx <= cornerWallTol || pillBottomPx - (run.maxY + 1) <= cornerWallTol;
+    if (touchesHorizWall && touchesVertWall && rh < pillH * 0.6) {
+      return false;
+    }
+    if (effectiveRadiusPx >= 4 * s) {
+      const runCenterX = (runLeftPx + runRightPx) / 2;
+      const inHorizCornerCap =
+        runCenterX - pillLeftPx < effectiveRadiusPx * 0.65 ||
+        pillRightPx - runCenterX < effectiveRadiusPx * 0.65;
+      const inVertCornerCap =
+        run.minY - pillTopPx < effectiveRadiusPx * 0.4 ||
+        pillBottomPx - (run.maxY + 1) < effectiveRadiusPx * 0.4;
+      if (inHorizCornerCap && inVertCornerCap && rh < pillH * 0.6) {
+        return false;
+      }
+    }
+    // When exact DOM icon geometry is available, require the candidate run to overlap the DOM icon band.
+    if (atom.iconTextHint?.icon) {
+      const hintL = atom.iconTextHint.icon.left * s - 4 * s;
+      const hintR = atom.iconTextHint.icon.right * s + 4 * s;
+      if (runRightPx < hintL || runLeftPx > hintR) {
+        return false;
+      }
+    }
     const pillCenterY = (pillTopPx + pillBottomPx) / 2;
     const runCenterY = (run.minY + run.maxY + 1) / 2;
     const peers = peerRuns.filter((p) => p !== run);
@@ -1300,6 +1366,8 @@ export function measurePillOpticalInImage(
   };
 
   let textRuns = groups;
+  let leadingIconRun: Run | null = null;
+  let trailingIconRun: Run | null = null;
   let detectedIconRun: Run | null = null;
   let iconPosition: 'left' | 'right' | undefined;
   let textGeomThreshold = geomInkThreshold;
@@ -1308,18 +1376,19 @@ export function measurePillOpticalInImage(
 
   if (groups.length >= 2) {
     const remaining = [...groups];
-    if (allowLeadingIconSplit && remaining.length >= 2 && isLikelyIconRun(remaining[0], remaining)) {
-      detectedIconRun = remaining.shift()!;
+    if (allowLeadingIconSplit && remaining.length >= 2 && isLikelyIconRun(remaining[0], remaining, 'left')) {
+      leadingIconRun = remaining.shift()!;
+      detectedIconRun = leadingIconRun;
       iconPosition = 'left';
     }
     if (
       allowTrailingIconSplit &&
       remaining.length >= 2 &&
-      isLikelyIconRun(remaining[remaining.length - 1], remaining)
+      isLikelyIconRun(remaining[remaining.length - 1], remaining, 'right')
     ) {
-      const trailing = remaining.pop()!;
+      trailingIconRun = remaining.pop()!;
       if (!detectedIconRun) {
-        detectedIconRun = trailing;
+        detectedIconRun = trailingIconRun;
         iconPosition = 'right';
       }
     }
@@ -1340,8 +1409,9 @@ export function measurePillOpticalInImage(
     (groups.length === 1 ||
       atom.hasLeadingIcon ||
       (atom.fontSizePx !== undefined && firstHeight > atom.fontSizePx * s)) &&
-    isLikelyIconRun(first, tightRuns)
+    isLikelyIconRun(first, tightRuns, 'left')
   ) {
+    leadingIconRun = first;
     detectedIconRun = first;
     iconPosition = 'left';
     textRuns = tightRuns.slice(1);
@@ -1397,6 +1467,7 @@ export function measurePillOpticalInImage(
       if (allowLeadingIconSplit && onlyRun.end <= scanW * 0.45) {
         const recovered = tryRecoverLowContrastTextZone(onlyRun.end + tightGap, scanW);
         if (recovered) {
+          leadingIconRun = onlyRun;
           detectedIconRun = onlyRun;
           iconPosition = 'left';
           textRuns = recovered.runs;
@@ -1405,6 +1476,7 @@ export function measurePillOpticalInImage(
       } else if (allowTrailingIconSplit && onlyRun.start >= scanW * 0.55) {
         const recovered = tryRecoverLowContrastTextZone(0, onlyRun.start - tightGap);
         if (recovered) {
+          trailingIconRun = onlyRun;
           detectedIconRun = onlyRun;
           iconPosition = 'right';
           textRuns = recovered.runs;
@@ -1425,14 +1497,16 @@ export function measurePillOpticalInImage(
         groups[1].start - tightGap,
       );
       if (recovered) {
+        leadingIconRun = groups[0];
+        trailingIconRun = groups[1];
         detectedIconRun = groups[0];
         iconPosition = 'left';
         textRuns = recovered.runs;
         textGeomThreshold = recovered.threshold;
       }
     } else if (detectedIconRun && iconPosition) {
-      const zoneStart = iconPosition === 'left' ? detectedIconRun.end + tightGap : 0;
-      const zoneEnd = iconPosition === 'right' ? detectedIconRun.start - tightGap : scanW;
+      const zoneStart = leadingIconRun ? leadingIconRun.end + tightGap : 0;
+      const zoneEnd = trailingIconRun ? trailingIconRun.start - tightGap : scanW;
       const zStats = computeZoneP95Dist(zoneStart, zoneEnd);
       if (zStats.count >= Math.round(6 * s * s)) {
         const zThresh = Math.max(opts.inkDiffThreshold, Math.min(60, zStats.p95 * 0.28));
@@ -1607,33 +1681,42 @@ export function measurePillOpticalInImage(
   const { hasDescender, hasArabicPersian } = classifyTextDescenders(rawText);
   const coreMidY = (textV.coreTopPx + textV.coreBotPx) / (2 * s);
 
-  let iconRect: BoxRect | undefined;
+  const measureIconBox = (run: Run | null): BoxRect | undefined => {
+    if (!run) return undefined;
+    const icLeftPx = scanLeft + run.start;
+    const icRightPx = scanLeft + run.end;
+    const icV = measureVerticalBounds(icLeftPx, icRightPx);
+    if (icV.topPx === -1 || icV.botPx <= icV.topPx) return undefined;
+    return makeBoxRect(icLeftPx / s, icV.topPx / s, icRightPx / s, icV.botPx / s);
+  };
+  const leadingIconRect = measureIconBox(leadingIconRun);
+  const trailingIconRect = measureIconBox(trailingIconRun);
+  const iconRect = leadingIconRect ?? trailingIconRect;
+  const resolvedIconPosition: 'left' | 'right' | undefined = leadingIconRect
+    ? 'left'
+    : trailingIconRect
+      ? 'right'
+      : undefined;
   let iconTextGap: number | undefined;
   let iconTextMidYDelta: number | undefined;
-  if (detectedIconRun && iconPosition) {
-    const icLeftPx = scanLeft + detectedIconRun.start;
-    const icRightPx = scanLeft + detectedIconRun.end;
-    const icV = measureVerticalBounds(icLeftPx, icRightPx);
-    if (icV.topPx !== -1 && icV.botPx > icV.topPx) {
-      iconRect = makeBoxRect(icLeftPx / s, icV.topPx / s, icRightPx / s, icV.botPx / s);
-      iconTextGap = round2(
-        Math.max(
-          0,
-          iconPosition === 'left'
-            ? inkRect.left - iconRect.right
-            : iconRect.left - inkRect.right,
-        ),
-      );
-      const rawIconDelta = round2(inkRect.midY - iconRect.midY);
-      // W4-1: For Arabic/Persian script whose below-dots and deep descenders pull outer inkRect.midY
-      // downward, prefer the dense core glyph band center when it sits closer to the icon center.
-      if (hasArabicPersian && rawIconDelta > 0) {
-        const coreIconDelta = round2(coreMidY - iconRect.midY);
-        iconTextMidYDelta =
-          Math.abs(coreIconDelta) < Math.abs(rawIconDelta) ? coreIconDelta : rawIconDelta;
-      } else {
-        iconTextMidYDelta = rawIconDelta;
-      }
+  if (iconRect && resolvedIconPosition) {
+    iconTextGap = round2(
+      Math.max(
+        0,
+        resolvedIconPosition === 'left'
+          ? inkRect.left - iconRect.right
+          : iconRect.left - inkRect.right,
+      ),
+    );
+    const rawIconDelta = round2(inkRect.midY - iconRect.midY);
+    // W4-1: For Arabic/Persian script whose below-dots and deep descenders pull outer inkRect.midY
+    // downward, prefer the dense core glyph band center when it sits closer to the icon center.
+    if (hasArabicPersian && rawIconDelta > 0) {
+      const coreIconDelta = round2(coreMidY - iconRect.midY);
+      iconTextMidYDelta =
+        Math.abs(coreIconDelta) < Math.abs(rawIconDelta) ? coreIconDelta : rawIconDelta;
+    } else {
+      iconTextMidYDelta = rawIconDelta;
     }
   }
 
@@ -1641,9 +1724,17 @@ export function measurePillOpticalInImage(
   const bottomGap = round2(Math.max(0, pillRect.bottom - inkRect.bottom));
   const asymmetry = round2(topGap - bottomGap);
 
-  // Horizontal centering is measured against the combined content box (icon + text)
-  const contentLeft = iconRect ? Math.min(inkRect.left, iconRect.left) : inkRect.left;
-  const contentRight = iconRect ? Math.max(inkRect.right, iconRect.right) : inkRect.right;
+  // Horizontal centering is measured against the combined content box (leading icon + text + trailing icon)
+  const contentLeft = Math.min(
+    inkRect.left,
+    leadingIconRect?.left ?? Number.POSITIVE_INFINITY,
+    trailingIconRect?.left ?? Number.POSITIVE_INFINITY,
+  );
+  const contentRight = Math.max(
+    inkRect.right,
+    leadingIconRect?.right ?? Number.NEGATIVE_INFINITY,
+    trailingIconRect?.right ?? Number.NEGATIVE_INFINITY,
+  );
   const leftGap = round2(Math.max(0, contentLeft - pillRect.left));
   const rightGap = round2(Math.max(0, pillRect.right - contentRight));
   const horizontalAsymmetry = round2(leftGap - rightGap);
@@ -1680,7 +1771,7 @@ export function measurePillOpticalInImage(
     horizontalAsymmetry,
     textLeftInset,
     iconRect,
-    iconPosition: iconRect ? iconPosition : undefined,
+    iconPosition: resolvedIconPosition,
     iconTextGap,
     iconTextRowGap: atom.iconTextHint && !iconRect
       ? measureIconTextBoundary(atom.iconTextHint, s, pillBg, (x, y) => {
@@ -1963,10 +2054,16 @@ export function analyzePillOpticalAlignment(
     // -----------------------------------------------------------------------
     // P2: `low-contrast-text` (Real-pixel WCAG 2.2 contrast ratio check)
     // Skip muted placeholder hints on empty inputs, disabled controls (WCAG 1.4.3 inactive UI exemption),
-    // and top-bar pure-SVG brand logo links (WCAG 1.4.3 logotype exemption).
+    // top-bar pure-SVG brand logo links (WCAG 1.4.3 logotype exemption), and textless / decorative-symbol-only
+    // controls that contain no readable text glyphs.
     // -----------------------------------------------------------------------
+    const rawAtomText = extractRawText(atom);
+    const hasVisibleTextForContrast =
+      atom.isGraphicControl === true ||
+      !(rawAtomText.length > 0 && isDecorativeSymbolOnly(rawAtomText));
     if (
       checkContrast &&
+      hasVisibleTextForContrast &&
       !atom.isPlaceholder &&
       !atom.isDisabled &&
       !atom.isBrandLogo &&
@@ -2084,9 +2181,14 @@ export function analyzePillOpticalAlignment(
       }
 
       // Rule 4: `pill-text-horizontal-asymmetry`
-      // Exclude clipped-overflow cases, left-aligned dropdown menu options, explicitly left/right-aligned controls (e.g. sidebar nav buttons), and wide left-aligned list-row buttons
+      // Exclude clipped-overflow cases, left-aligned menu/list option/treeitem rows, explicitly left/right-aligned controls (e.g. sidebar nav buttons), and wide left-aligned list-row buttons
       const isLeftAlignedWideRowBtn =
         atom.controlTag === 'option' ||
+        atom.role === 'option' ||
+        atom.role === 'menuitem' ||
+        atom.role === 'menuitemradio' ||
+        atom.role === 'menuitemcheckbox' ||
+        atom.role === 'treeitem' ||
         atom.isLeftAlignedContent === true ||
         (metrics.pillRect.width >= 180 &&
           metrics.rightGap > metrics.pillRect.width * 0.35 &&

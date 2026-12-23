@@ -38,6 +38,8 @@ export interface LayerAttempt {
 /** The report can also describe Web capture failures outside the core analysis. */
 export interface ScanView extends PageScanResult {
   readonly httpStatus?: number;
+  readonly redirectedFrom?: string;
+  readonly authRedirectWarning?: string;
   readonly phase?: 'setup' | 'navigation' | 'readiness' | 'extraction' | 'analysis' | 'layers' | 'complete';
   readonly timings?: WebScanTimings;
   readonly layerAttempts?: readonly LayerAttempt[];

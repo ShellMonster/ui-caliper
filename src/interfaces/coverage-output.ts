@@ -38,8 +38,17 @@ function layoutResults({ analysis }: ScanView) {
 }
 
 function diagnostics(view: ScanView) {
-  const { httpStatus, phase, layerAttempts, opticalSkipReason, timings, imageErrors } = view;
-  return { httpStatus, phase, layerAttempts, opticalSkipReason, timings, imageErrors };
+  const { httpStatus, redirectedFrom, authRedirectWarning, phase, layerAttempts, opticalSkipReason, timings, imageErrors } = view;
+  return {
+    httpStatus,
+    ...(redirectedFrom !== undefined ? { redirectedFrom } : {}),
+    ...(authRedirectWarning !== undefined ? { authRedirectWarning } : {}),
+    phase,
+    layerAttempts,
+    opticalSkipReason,
+    timings,
+    imageErrors,
+  };
 }
 
 export function scanStatus(results: readonly ScanView[]) {

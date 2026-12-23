@@ -2,7 +2,7 @@
 import { validateGuidelineProfile, validateLayoutSpec } from '../core/guidelines.js';
 import type { GuidelineProfile, LayoutSpec } from '../core/types.js';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ProtectedInput } from '../runtime/node-pipeline.js';
@@ -59,6 +59,16 @@ function openFileInBrowser(targetPath: string): void {
   }
 }
 
+function readPackageVersion(): string {
+  try {
+    const pkgPath = new URL('../../package.json', import.meta.url);
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
+    return typeof pkg.version === 'string' && pkg.version.trim().length > 0 ? pkg.version.trim() : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
 function printHelp(): void {
   console.log(`caliper (ui-caliper) - 跨端全局像素导轨几何布局 & 像素墨迹光学测量 CLI (Web / iOS / Android / macOS)
 
@@ -96,6 +106,8 @@ Common Options:
   --json                 以结构化 JSON 输出扫描汇总（适合 CI / AI Agent）
   --open                 扫描完成后自动用浏览器打开 report.html
   --fail-on-finding      检测到任何布局问题或扫描异常时退出码为 1
+  -V, --version          输出当前版本号并退出
+  -h, --help             显示帮助信息
 
 Dev Subcommand Options:
   --port <port>          开发服监听端口（必填，1024..65535）
@@ -172,6 +184,9 @@ function printScanSummary(
       continue;
     }
     if (res.httpStatus !== undefined) console.log(`  [${res.viewport.id}] HTTP ${res.httpStatus}`);
+    if (res.authRedirectWarning) {
+      console.log(`  [${res.viewport.id}] ${lang === 'en' ? '[WARN]' : '[警告]'} ${res.authRedirectWarning}`);
+    }
     for (const step of res.layerAttempts ?? []) {
       if (step.error) console.log(`  [${res.viewport.id}] ${step.triggerSelector} -> ERROR: ${step.error}`);
     }
@@ -230,6 +245,10 @@ function printScanSummary(
 
 async function main() {
   const argv = process.argv.slice(2);
+  if (argv.includes('--version') || argv.includes('-V')) {
+    console.log(readPackageVersion());
+    return;
+  }
   if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
     printHelp();
     return;
