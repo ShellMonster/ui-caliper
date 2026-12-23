@@ -104,7 +104,7 @@ const record = (required: Record<string, Check>, optional: Record<string, Check>
         throw new TypeError(`Invalid ${path}.${key}`);
       }
     }
-    for (const key in obj) {
+    for (const key of Object.getOwnPropertyNames(obj)) {
       if (Object.hasOwn(required, key)) continue;
       if (!Object.hasOwn(optional, key) || (obj[key] !== undefined && !optional[key](obj[key], `${path}.${key}`))) {
         throw new TypeError(`Invalid ${path}.${key}`);
@@ -1279,154 +1279,165 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
   const OVERLAY_PRUNE_SELECTOR =
     '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], [role="listbox"], [role="menu"]';
 
+  const hasBlockingModalBackdrop = local((dialogEl: HTMLElement): boolean => {
+    const mainEl = document.querySelector<HTMLElement>('main, [role="main"]');
+    if (mainEl && (mainEl.hasAttribute('inert') || mainEl.getAttribute('aria-hidden') === 'true')) {
+      return true;
+    }
+    if (typeof document.elementsFromPoint !== 'function') return false;
+    const dr = getRect(dialogEl);
+    const probes: Array<[number, number]> = [
+      [Math.max(4, Math.round(vw * 0.05)), Math.max(4, Math.round(vh * 0.05))],
+      [Math.min(vw - 4, Math.round(vw * 0.95)), Math.min(vh - 4, Math.round(vh * 0.95))],
+      [Math.max(4, Math.round(vw * 0.05)), Math.min(vh - 4, Math.round(vh * 0.95))],
+      [Math.min(vw - 4, Math.round(vw * 0.95)), Math.max(4, Math.round(vh * 0.05))],
+    ];
+    const APP_LANDMARK_SEL =
+      'main, header, nav, footer, aside, article, section, [role="main"], [role="navigation"], [role="banner"], [role="contentinfo"]';
+    const APP_INTERACTIVE_SEL =
+      'a[href], button, input, select, textarea, [role="button"], [role="link"]';
+    for (const [px, py] of probes) {
+      if (px >= dr.left && px <= dr.right && py >= dr.top && py <= dr.bottom) continue;
+      const hits = document.elementsFromPoint(px, py);
+      const maxWalk = Math.min(hits.length, 8);
+      for (let hi = 0; hi < maxWalk; hi++) {
+        const hit = hits[hi];
+        if (!(hit instanceof HTMLElement)) continue;
+        if (hit === document.body || hit === document.documentElement) break;
+        // Never mistake a fullscreen <main> / landmark app container for a modal backdrop scrim.
+        if (hit.matches(APP_LANDMARK_SEL)) continue;
+        const ts = getStyle(hit);
+        const tr = getRect(hit);
+        if (
+          ts.position === 'fixed' &&
+          tr.width >= vw * 0.8 &&
+          tr.height >= vh * 0.8
+        ) {
+          const bg = parseCssRgba(ts.backgroundColor);
+          const hasScrimPaint =
+            (bg !== null && bg[3] >= 0.08) ||
+            (ts.backdropFilter !== 'none' && ts.backdropFilter !== '');
+          if (hit.contains(dialogEl)) {
+            // Dedicated fullscreen modal wrapper enclosing dialogEl (must not be the app shell
+            // hosting non-dialog landmarks or interactive app controls outside dialogEl).
+            // Landmarks inside dialogEl itself (e.g. modal <header>/<section>/<footer>) are valid.
+            const landmarks = hit.querySelectorAll(APP_LANDMARK_SEL);
+            let hasForeignLandmark = false;
+            for (let li = 0; li < Math.min(landmarks.length, 24); li++) {
+              if (!dialogEl.contains(landmarks[li])) {
+                hasForeignLandmark = true;
+                break;
+              }
+            }
+            if (hasForeignLandmark) continue;
+            const interactives = hit.querySelectorAll(APP_INTERACTIVE_SEL);
+            let hasForeignInteractive = false;
+            for (let ii = 0; ii < Math.min(interactives.length, 24); ii++) {
+              if (!dialogEl.contains(interactives[ii])) {
+                hasForeignInteractive = true;
+                break;
+              }
+            }
+            if (!hasForeignInteractive && (hasScrimPaint || ts.pointerEvents !== 'none')) {
+              return true;
+            }
+          } else if (hasScrimPaint) {
+            // Dedicated overlay backdrop scrim (empty of non-dialog app content / landmarks).
+            if (
+              (hit.textContent ?? '').trim().length === 0 &&
+              hit.querySelector(APP_LANDMARK_SEL) === null &&
+              hit.querySelector(APP_INTERACTIVE_SEL) === null
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  });
+  const matchesNativeModal = local((el: HTMLElement): boolean => {
+    try {
+      return el.matches(':modal');
+    } catch {
+      return false;
+    }
+  });
+  const isTopmostActiveModal = local((el: HTMLElement): boolean => {
+    if (typeof document.elementsFromPoint !== 'function') return true;
+    const r = getRect(el);
+    const vL = Math.max(0, r.left);
+    const vT = Math.max(0, r.top);
+    const vR = Math.min(vw, r.right);
+    const vB = Math.min(vh, r.bottom);
+    if (vR <= vL || vB <= vT) return false;
+    const pts: Array<[number, number]> = [
+      [(vL + vR) / 2, (vT + vB) / 2],
+      [vL + (vR - vL) * 0.2, vT + (vB - vT) * 0.2],
+      [vR - (vR - vL) * 0.2, vB - (vB - vT) * 0.2],
+    ];
+    for (const [px, py] of pts) {
+      const hits = document.elementsFromPoint(px, py);
+      for (let hi = 0; hi < hits.length; hi++) {
+        const hitModal = hits[hi].closest('dialog:modal');
+        if (hitModal) {
+          // For nested showModal() dialogs, only credit hits whose nearest :modal ancestor is `el` itself.
+          if (hitModal === el) return true;
+          break;
+        }
+      }
+    }
+    return false;
+  });
+  const isModalRootOverlay = local((el: HTMLElement): boolean => {
+    if (el.hasAttribute('data-drawer-stack-layer')) return true;
+    if (matchesNativeModal(el)) {
+      // Only the topmost active top-layer `:modal` receives pointer hits; inert lower or outer
+      // nested modals behind it do not. Isolate uniformly regardless of text vs icon content.
+      return isTopmostActiveModal(el);
+    }
+    const ariaModal = el.getAttribute('aria-modal');
+    if (ariaModal === 'false') {
+      // Explicit non-modal dialogs (`aria-modal="false"`) must NEVER hijack rootScope.
+      return false;
+    }
+    const r = getRect(el);
+    const visW = Math.min(vw, r.right) - Math.max(0, r.left);
+    const visH = Math.min(vh, r.bottom) - Math.max(0, r.top);
+    const isBlockingFootprint = visW * visH >= vw * vh * 0.55;
+    if (isBlockingFootprint) return true;
+    const isEdgeBanner =
+      (r.bottom >= vh - 40 && r.top >= vh * 0.45 && r.height <= vh * 0.5) ||
+      (r.top <= 40 && r.bottom <= vh * 0.45 && r.height <= vh * 0.45);
+    const isAriaModal = ariaModal === 'true';
+    if (!isAriaModal) {
+      // Non-modal corner/bottom/top cookie banners without aria-modal must NEVER hijack rootScope.
+      return false;
+    }
+    if (hasBlockingModalBackdrop(el)) return true;
+    if (isEdgeBanner) return false;
+    const isCenteredModal =
+      Math.abs((r.left + r.right) / 2 - vw / 2) <= vw * 0.18 &&
+      Math.abs((r.top + r.bottom) / 2 - vh / 2) <= vh * 0.25 &&
+      r.height >= 120;
+    return isCenteredModal;
+  });
+
   let scopedToModal = false;
-  if (!rootScope) {
+  if (rootScope) {
+    // Explicit `rootSelector` targeting an active modal (e.g. during `exploreLayers: true`)
+    // marks `scopedToModal` consistently with default single-layer modal scoping.
+    scopedToModal =
+      rootScope !== document.body &&
+      rootScope !== document.documentElement &&
+      rootScope.matches(
+        '[data-drawer-stack-layer="true"], dialog:modal:not([data-toast-item]), [role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item])',
+      ) &&
+      isModalRootOverlay(rootScope);
+  } else {
     if (excludeOverlays) {
       rootScope = document.body;
     } else {
-      const hasBlockingModalBackdrop = local((dialogEl: HTMLElement): boolean => {
-        const mainEl = document.querySelector<HTMLElement>('main, [role="main"]');
-        if (mainEl && (mainEl.hasAttribute('inert') || mainEl.getAttribute('aria-hidden') === 'true')) {
-          return true;
-        }
-        if (typeof document.elementsFromPoint !== 'function') return false;
-        const dr = getRect(dialogEl);
-        const probes: Array<[number, number]> = [
-          [Math.max(4, Math.round(vw * 0.05)), Math.max(4, Math.round(vh * 0.05))],
-          [Math.min(vw - 4, Math.round(vw * 0.95)), Math.min(vh - 4, Math.round(vh * 0.95))],
-          [Math.max(4, Math.round(vw * 0.05)), Math.min(vh - 4, Math.round(vh * 0.95))],
-          [Math.min(vw - 4, Math.round(vw * 0.95)), Math.max(4, Math.round(vh * 0.05))],
-        ];
-        const APP_LANDMARK_SEL =
-          'main, header, nav, footer, aside, article, section, [role="main"], [role="navigation"], [role="banner"], [role="contentinfo"]';
-        const APP_INTERACTIVE_SEL =
-          'a[href], button, input, select, textarea, [role="button"], [role="link"]';
-        for (const [px, py] of probes) {
-          if (px >= dr.left && px <= dr.right && py >= dr.top && py <= dr.bottom) continue;
-          const hits = document.elementsFromPoint(px, py);
-          const maxWalk = Math.min(hits.length, 8);
-          for (let hi = 0; hi < maxWalk; hi++) {
-            const hit = hits[hi];
-            if (!(hit instanceof HTMLElement)) continue;
-            if (hit === document.body || hit === document.documentElement) break;
-            // Never mistake a fullscreen <main> / landmark app container for a modal backdrop scrim.
-            if (hit.matches(APP_LANDMARK_SEL)) continue;
-            const ts = getStyle(hit);
-            const tr = getRect(hit);
-            if (
-              ts.position === 'fixed' &&
-              tr.width >= vw * 0.8 &&
-              tr.height >= vh * 0.8
-            ) {
-              const bg = parseCssRgba(ts.backgroundColor);
-              const hasScrimPaint =
-                (bg !== null && bg[3] >= 0.08) ||
-                (ts.backdropFilter !== 'none' && ts.backdropFilter !== '');
-              if (hit.contains(dialogEl)) {
-                // Dedicated fullscreen modal wrapper enclosing dialogEl (must not be the app shell
-                // hosting non-dialog landmarks or interactive app controls outside dialogEl).
-                // Landmarks inside dialogEl itself (e.g. modal <header>/<section>/<footer>) are valid.
-                const landmarks = hit.querySelectorAll(APP_LANDMARK_SEL);
-                let hasForeignLandmark = false;
-                for (let li = 0; li < Math.min(landmarks.length, 24); li++) {
-                  if (!dialogEl.contains(landmarks[li])) {
-                    hasForeignLandmark = true;
-                    break;
-                  }
-                }
-                if (hasForeignLandmark) continue;
-                const interactives = hit.querySelectorAll(APP_INTERACTIVE_SEL);
-                let hasForeignInteractive = false;
-                for (let ii = 0; ii < Math.min(interactives.length, 24); ii++) {
-                  if (!dialogEl.contains(interactives[ii])) {
-                    hasForeignInteractive = true;
-                    break;
-                  }
-                }
-                if (!hasForeignInteractive && (hasScrimPaint || ts.pointerEvents !== 'none')) {
-                  return true;
-                }
-              } else if (hasScrimPaint) {
-                // Dedicated overlay backdrop scrim (empty of non-dialog app content / landmarks).
-                if (
-                  (hit.textContent ?? '').trim().length === 0 &&
-                  hit.querySelector(APP_LANDMARK_SEL) === null &&
-                  hit.querySelector(APP_INTERACTIVE_SEL) === null
-                ) {
-                  return true;
-                }
-              }
-            }
-          }
-        }
-        return false;
-      });
-      const matchesNativeModal = local((el: HTMLElement): boolean => {
-        try {
-          return el.matches(':modal');
-        } catch {
-          return false;
-        }
-      });
-      const isTopmostActiveModal = local((el: HTMLElement): boolean => {
-        if (typeof document.elementsFromPoint !== 'function') return true;
-        const r = getRect(el);
-        const vL = Math.max(0, r.left);
-        const vT = Math.max(0, r.top);
-        const vR = Math.min(vw, r.right);
-        const vB = Math.min(vh, r.bottom);
-        if (vR <= vL || vB <= vT) return false;
-        const pts: Array<[number, number]> = [
-          [(vL + vR) / 2, (vT + vB) / 2],
-          [vL + (vR - vL) * 0.2, vT + (vB - vT) * 0.2],
-          [vR - (vR - vL) * 0.2, vB - (vB - vT) * 0.2],
-        ];
-        for (const [px, py] of pts) {
-          const hits = document.elementsFromPoint(px, py);
-          for (let hi = 0; hi < hits.length; hi++) {
-            const hitModal = hits[hi].closest('dialog:modal');
-            if (hitModal) {
-              // For nested showModal() dialogs, only credit hits whose nearest :modal ancestor is `el` itself.
-              if (hitModal === el) return true;
-              break;
-            }
-          }
-        }
-        return false;
-      });
-      const isModalRootOverlay = local((el: HTMLElement): boolean => {
-        if (el.hasAttribute('data-drawer-stack-layer')) return true;
-        if (matchesNativeModal(el)) {
-          // Only the topmost active top-layer `:modal` receives pointer hits; inert lower or outer
-          // nested modals behind it do not. Isolate uniformly regardless of text vs icon content.
-          return isTopmostActiveModal(el);
-        }
-        const ariaModal = el.getAttribute('aria-modal');
-        if (ariaModal === 'false') {
-          // Explicit non-modal dialogs (`aria-modal="false"`) must NEVER hijack rootScope.
-          return false;
-        }
-        const r = getRect(el);
-        const visW = Math.min(vw, r.right) - Math.max(0, r.left);
-        const visH = Math.min(vh, r.bottom) - Math.max(0, r.top);
-        const isBlockingFootprint = visW * visH >= vw * vh * 0.55;
-        if (isBlockingFootprint) return true;
-        const isEdgeBanner =
-          (r.bottom >= vh - 40 && r.top >= vh * 0.45 && r.height <= vh * 0.5) ||
-          (r.top <= 40 && r.bottom <= vh * 0.45 && r.height <= vh * 0.45);
-        const isAriaModal = ariaModal === 'true';
-        if (!isAriaModal) {
-          // Non-modal corner/bottom/top cookie banners without aria-modal must NEVER hijack rootScope.
-          return false;
-        }
-        if (hasBlockingModalBackdrop(el)) return true;
-        if (isEdgeBanner) return false;
-        const isCenteredModal =
-          Math.abs((r.left + r.right) / 2 - vw / 2) <= vw * 0.18 &&
-          Math.abs((r.top + r.bottom) / 2 - vh / 2) <= vh * 0.25 &&
-          r.height >= 120;
-        return isCenteredModal;
-      });
       const overlays = Array.from(
         document.querySelectorAll<HTMLElement>(
           '[data-drawer-stack-layer="true"], dialog:modal:not([data-toast-item]), [role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item])',
@@ -6183,6 +6194,44 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         // node(s) (e.g. a 15x15 icon centered inside a 40x40 hit box), record tight child bounds
         // so narrow-phase `element-overlap` verifies real icon collisions rather than empty hit slop.
         // Never shrink when `::before` or `::after` itself paints a visible fill/border/shadow/glyph.
+        const isVisibleCssColor = local((rawColor: string): boolean => {
+          const c = rawColor.trim().toLowerCase();
+          if (!c || c === 'none' || c === 'transparent') return false;
+          const rgba = parseCssRgba(c);
+          if (rgba !== null) return rgba[3] > 0.02;
+          // CSS Color 4 slash-alpha syntax (e.g. `color(srgb 0 0 0 / 0)`, `oklch(50% 0.1 30 / 0%)`, `hsl(0 0% 0% / 0)`)
+          const slashAlpha = /\/\s*([+-]?(?:\d+\.?\d*|\.\d+))(%?)\s*\)$/.exec(c);
+          if (slashAlpha) {
+            const num = Number.parseFloat(slashAlpha[1]);
+            const alpha = slashAlpha[2] === '%' ? num / 100 : num;
+            return Number.isFinite(alpha) && alpha > 0.02;
+          }
+          if (/^#[0-9a-f]{4}$/.test(c)) {
+            return parseInt(c[4] + c[4], 16) / 255 > 0.02;
+          }
+          if (/^#[0-9a-f]{8}$/.test(c)) {
+            return parseInt(c.slice(7, 9), 16) / 255 > 0.02;
+          }
+          return true;
+        });
+        const splitTopLevelCommas = local((raw: string): string[] => {
+          const parts: string[] = [];
+          let depth = 0;
+          let start = 0;
+          for (let i = 0; i < raw.length; i++) {
+            const ch = raw[i];
+            if (ch === '(') depth++;
+            else if (ch === ')' && depth > 0) depth--;
+            else if (ch === ',' && depth === 0) {
+              const seg = raw.slice(start, i).trim();
+              if (seg) parts.push(seg);
+              start = i + 1;
+            }
+          }
+          const tail = raw.slice(start).trim();
+          if (tail) parts.push(tail);
+          return parts;
+        });
         const isPaintedPseudo = local((ps: CSSStyleDeclaration): boolean => {
           if (
             ps.content === 'none' ||
@@ -6198,8 +6247,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             if ((Number.parseFloat(width) || 0) < 0.5 || style === 'none' || style === 'hidden') {
               return false;
             }
-            const rgba = parseCssRgba(color);
-            return rgba === null ? color !== 'transparent' : rgba[3] > 0.02;
+            return isVisibleCssColor(color);
           });
           const hasPseudoBorder =
             hasSideBorder(ps.borderTopWidth, ps.borderTopStyle, ps.borderTopColor) ||
@@ -6208,15 +6256,51 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             hasSideBorder(ps.borderLeftWidth, ps.borderLeftStyle, ps.borderLeftColor);
           const hasVisibleShadow = local((shadow: string): boolean => {
             if (!shadow || shadow === 'none') return false;
-            const colorTokens = shadow.match(/rgba?\([^)]*\)/gi);
-            if (!colorTokens || colorTokens.length === 0) return !/\btransparent\b/i.test(shadow);
-            return colorTokens.some((tok) => {
-              const rgba = parseCssRgba(tok);
-              return rgba === null ? true : rgba[3] > 0.02;
-            });
+            const layers = splitTopLevelCommas(shadow);
+            for (let li = 0; li < layers.length; li++) {
+              const layer = layers[li];
+              // Extract balanced color function(s) if present in this shadow layer
+              let foundFunc = false;
+              let funcVisible = false;
+              const fnRe = /(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color(?:-mix)?)\(/gi;
+              let m = fnRe.exec(layer);
+              while (m) {
+                foundFunc = true;
+                let depth = 1;
+                let end = m.index + m[0].length;
+                while (end < layer.length && depth > 0) {
+                  if (layer[end] === '(') depth++;
+                  else if (layer[end] === ')') depth--;
+                  end++;
+                }
+                if (isVisibleCssColor(layer.slice(m.index, end))) {
+                  funcVisible = true;
+                  break;
+                }
+                fnRe.lastIndex = end;
+                m = fnRe.exec(layer);
+              }
+              if (foundFunc) {
+                if (funcVisible) return true;
+                continue;
+              }
+              // Non-functional shadow color (hex / named / omitted -> currentColor)
+              const tokens = layer.split(/\s+/).filter(
+                (t) =>
+                  t.length > 0 &&
+                  t.toLowerCase() !== 'inset' &&
+                  !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|em|rem|%)?$/i.test(t),
+              );
+              if (tokens.length === 0) {
+                if (isVisibleCssColor(ps.color)) return true;
+              } else if (tokens.some((t) => isVisibleCssColor(t))) {
+                return true;
+              }
+            }
+            return false;
           });
           return (
-            !isTransparentBg(ps.backgroundColor) ||
+            isVisibleCssColor(ps.backgroundColor) ||
             hasVisibleBgImage(ps.backgroundImage) ||
             hasPseudoBorder ||
             hasVisibleShadow(ps.boxShadow)

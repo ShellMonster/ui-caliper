@@ -26,6 +26,7 @@ import { analyzeRailGrid } from '../src/core/rails.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
 import type { VisualAtom } from '../src/core/types.js';
 import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
+import { buildHtmlReport } from '../src/report/html-report.js';
 
 function makeImage(
   width: number,
@@ -1302,12 +1303,19 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       );
       expect(exIcon.atoms.some((a) => a.selector === '#bg-icon-btn')).toBe(false);
       expect(exIcon.webTargets?.map((t) => t.selector)).toEqual(['#ico-1', '#ico-2']);
+      const resIconOff = analyzeAtomsAndOptical({
+        ...exIcon,
+        platform: 'web',
+        analyzerOptions: { guidelines: 'off' },
+      });
       const resIcon = analyzeAtomsAndOptical({
         ...exIcon,
         platform: 'web',
         analyzerOptions: { guidelines: 'web-wcag' },
       });
-      expect(resIcon.coverage?.extractionConfidence).toBe('normal');
+      expect(resIcon.coverage?.extractionConfidence).toBe('low-coverage');
+      expect(resIcon.coverage?.extractionConfidence).toBe(resIconOff.coverage?.extractionConfidence);
+      expect(resIcon.metrics.gridScore).toBe(resIconOff.metrics.gridScore);
       expect(resIcon.guidelines?.state).toBe('measured');
       expect(resIcon.guidelines?.items).toHaveLength(2);
     } finally {
@@ -1345,4 +1353,196 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       await pTransPseudo.close();
     }
   });
+
+  it('Codex Round 4 #1-#4: T0/HTML score invariance across guidelines off vs web-wcag, native 1-atom invariance, exploreLayers modal T1, non-enumerable scopedToModal IPC guard, and CSS Color 4 / multi-layer boxShadow in isPaintedPseudo', async () => {
+    // #3: Non-enumerable invalid scopedToModal on direct-object IPC MUST be rejected
+    for (const badVal of ['yes', null, 1]) {
+      const poisonedPageMeta: Record<string, unknown> = {};
+      Object.defineProperty(poisonedPageMeta, 'scopedToModal', {
+        value: badVal,
+        enumerable: false,
+      });
+      const payload = {
+        viewport: { width: 1024, height: 768 },
+        atoms: [],
+        pageMeta: poisonedPageMeta,
+        stats: {
+          domNodesVisited: 5,
+          prunedSubtrees: 0,
+          tableRowsSampled: 0,
+          virtualItemsSampled: 0,
+          extractTimeMs: 1,
+        },
+      };
+      expect(() => unpackExtractedVisualAtomsResult(payload)).toThrow(TypeError);
+    }
+
+    // #1b: Native iOS / Android / macOS 1-atom inputs MUST stay low-coverage even with pageMeta.scopedToModal=true
+    for (const [platform, unit] of [
+      ['ios', 'pt'],
+      ['android', 'dp'],
+      ['macos', 'pt'],
+    ] as const) {
+      const oneAtom = makeAtom(`nat-${platform}`, 20, 20, 40, 40, { controlTag: 'button' });
+      const natRes = analyzeAtomsAndOptical({
+        viewport: { width: 390, height: 844 },
+        platform,
+        unit,
+        atoms: [oneAtom],
+        pageMeta: { scopedToModal: true },
+        analyzerOptions: { guidelines: 'auto' },
+      });
+      expect(natRes.coverage?.extractionConfidence).toBe('low-coverage');
+    }
+
+    // #1a + #2: 0-atom 260x90 modal + 100-score page: HTML average score & T0 extractionConfidence
+    // MUST be 100% invariant between guidelines='off' vs guidelines='web-wcag', AND exploreLayers=true
+    // on the same modal MUST keep its 2 T1 items!
+    const modalHtml = `<!doctype html><style>
+      * { box-sizing: border-box; margin: 0; font-family: Arial, sans-serif; }
+      body { padding: 24px; background: #fff; }
+      main { display: flex; flex-direction: column; gap: 16px; }
+      .row-btn { width: 140px; height: 36px; background: #2563eb; color: #fff; border: 0; border-radius: 6px; }
+      #m-dlg { width: 260px; height: 90px; padding: 12px; display: flex; gap: 2px; align-items: center; }
+      #m-dlg button { width: 20px; height: 20px; border: 0; background: #2563eb; }
+    </style>
+    <main>
+      <button class="row-btn">One</button>
+      <button class="row-btn">Two</button>
+      <button class="row-btn">Three</button>
+      <button class="row-btn">Four</button>
+      <button class="row-btn">Five</button>
+      <button class="row-btn">Six</button>
+    </main>
+    <dialog id="m-dlg">
+      <button id="m-1" aria-label="Approve"></button>
+      <button id="m-2" aria-label="Reject"></button>
+    </dialog>
+    <script>document.getElementById('m-dlg').showModal();</script>`;
+    const normalPageHtml = `<!doctype html><style>
+      * { box-sizing: border-box; margin: 0; font-family: Arial, sans-serif; }
+      body { padding: 24px; background: #fff; }
+      main { display: flex; flex-direction: column; gap: 16px; }
+      .row-btn { width: 140px; height: 36px; background: #2563eb; color: #fff; border: 0; border-radius: 6px; }
+    </style>
+    <main>
+      <button class="row-btn">One</button>
+      <button class="row-btn">Two</button>
+      <button class="row-btn">Three</button>
+      <button class="row-btn">Four</button>
+      <button class="row-btn">Five</button>
+      <button class="row-btn">Six</button>
+    </main>`;
+    const srv = createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(req.url === '/modal' ? modalHtml : normalPageHtml);
+    });
+    await new Promise<void>((resolveListen) => srv.listen(0, '127.0.0.1', () => resolveListen()));
+    const addr = srv.address();
+    if (!addr || typeof addr === 'string') throw new Error('failed to bind Round 4 test server');
+    const base = `http://127.0.0.1:${addr.port}`;
+    try {
+      const scanOff = await scanUrls({
+        urls: [`${base}/normal`, `${base}/modal`],
+        viewports: [{ id: 'desktop', label: '1024x768', width: 1024, height: 768 }],
+        captureScreenshots: 'never',
+        checkPillOptical: false,
+        waitAfterLoadMs: 0,
+        waitForReady: (p) => p.waitForLoadState('load'),
+        analyzerOptions: { lang: 'en', guidelines: 'off' },
+      });
+      const scanOn = await scanUrls({
+        urls: [`${base}/normal`, `${base}/modal`],
+        viewports: [{ id: 'desktop', label: '1024x768', width: 1024, height: 768 }],
+        captureScreenshots: 'never',
+        checkPillOptical: false,
+        waitAfterLoadMs: 0,
+        waitForReady: (p) => p.waitForLoadState('load'),
+        analyzerOptions: { lang: 'en', guidelines: 'web-wcag' },
+      });
+      // T0 extractionConfidence & gridScore MUST match identically on both views!
+      expect(scanOn.results.map((r) => r.analysis.coverage?.extractionConfidence)).toEqual(
+        scanOff.results.map((r) => r.analysis.coverage?.extractionConfidence),
+      );
+      expect(scanOn.results.map((r) => r.analysis.metrics.gridScore)).toEqual(
+        scanOff.results.map((r) => r.analysis.metrics.gridScore),
+      );
+      expect(scanOn.results[1].analysis.coverage?.extractionConfidence).toBe('low-coverage');
+      expect(scanOn.results[1].analysis.guidelines?.state).toBe('measured');
+      expect(scanOn.results[1].analysis.guidelines?.items).toHaveLength(2);
+      // HTML average score (KPI card) MUST be identical between guidelines off vs web-wcag!
+      const htmlOff = buildHtmlReport(scanOff.results, { lang: 'en' });
+      const htmlOn = buildHtmlReport(scanOn.results, { lang: 'en' });
+      const extractAvg = (html: string) => /Average Score<\/div><div class="v">([^<]+)<\/div>/i.exec(html)?.[1];
+      expect(extractAvg(htmlOn)).toBe(extractAvg(htmlOff));
+
+      // #2: exploreLayers=true on the same modal MUST keep its 2 T1 items!
+      const scanLayers = await scanUrls({
+        urls: [`${base}/modal`],
+        viewports: [{ id: 'desktop', label: '1024x768', width: 1024, height: 768 }],
+        captureScreenshots: 'never',
+        checkPillOptical: false,
+        exploreLayers: true,
+        waitAfterLoadMs: 0,
+        waitForReady: (p) => p.waitForLoadState('load'),
+        analyzerOptions: { lang: 'en', guidelines: 'web-wcag' },
+      });
+      const modalLayerView = scanLayers.results.find((v) => v.layer?.kind === 'dialog');
+      expect(modalLayerView).toBeDefined();
+      expect(modalLayerView!.analysis.guidelines?.state).toBe('measured');
+      expect(modalLayerView!.analysis.guidelines?.items).toHaveLength(2);
+    } finally {
+      srv.close();
+      srv.closeAllConnections();
+    }
+
+    // #4: CSS Color 4 slash-alpha (`color(srgb 0 0 0 / 0)`) vs mixed multi-layer `box-shadow` with `oklch`
+    const pC4 = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });
+    try {
+      await pC4.setContent(`<!doctype html><style>
+        * { box-sizing: border-box; margin: 0; }
+        body { background: #fff; }
+        .c4-bar { position: absolute; left: 20px; top: 20px; width: 120px; height: 44px; background: #edf0f2; }
+        .c4-btn { position: absolute; width: 40px; height: 40px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; }
+        .c4-zero::before {
+          content: ""; position: absolute; inset: 2px;
+          background: color(srgb 0 0 0 / 0);
+          border: 1px solid oklch(50% 0.1 30 / 0);
+          box-shadow: 0 0 0 1px color(srgb 0 0 0 / 0);
+        }
+        .c4-mixed::before {
+          content: ""; position: absolute; inset: 2px; border-radius: 50%;
+          background: transparent;
+          box-shadow: 0 0 0 1px transparent, 0 0 0 3px oklch(50% 0.1 30);
+        }
+        #z-1 { left: 22px; top: 22px; }
+        #z-2 { left: 58px; top: 22px; }
+        #m-b1 { left: 30px; top: 120px; }
+        #m-b2 { left: 59px; top: 120px; }
+      </style>
+      <div class="c4-bar"></div>
+      <button id="z-1" class="c4-btn c4-zero" aria-label="Undo"><div style="width:15px;height:15px;background:#111"></div></button>
+      <button id="z-2" class="c4-btn c4-zero" aria-label="Redo"><div style="width:15px;height:15px;background:#111"></div></button>
+      <button id="m-b1" class="c4-btn c4-mixed" aria-label="One"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#111"/></svg></button>
+      <button id="m-b2" class="c4-btn c4-mixed" aria-label="Two"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#111"/></svg></button>`);
+      const exC4 = unpackExtractedVisualAtomsResult(
+        await pC4.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const resC4 = analyzeAtomsAndOptical({
+        atoms: exC4.atoms,
+        viewport: exC4.viewport,
+        pageMeta: exC4.pageMeta,
+        opticalOcclusions: exC4.opticalOcclusions,
+        decodedScreenshot: decodePng(await pC4.screenshot()),
+        scaleFactor: 2,
+      });
+      const ovPairs = resC4.findings
+        .filter((f) => f.rule === 'element-overlap')
+        .map((f) => [f.anchor.selector, f.subject.selector].sort().join('+'));
+      expect(ovPairs).not.toContain('#z-1+#z-2');
+      expect(ovPairs).toContain('#m-b1+#m-b2');
+    } finally {
+      await pC4.close();
+    }
+  }, 20_000);
 });

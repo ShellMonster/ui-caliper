@@ -468,15 +468,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
 
   const domNodesVisited = analysis.perf.domNodesVisited ?? input.stats?.domNodesVisited;
   const confidence = deriveExtractionConfidence(retainedAtoms.length, domNodesVisited ?? 0);
-  const modalScopedNormal =
-    input.pageMeta?.scopedToModal === true &&
-    !input.stats?.budgetReached &&
-    (retainedAtoms.length > 0 || (input.webTargets !== undefined && input.webTargets.length > 0));
-  const extractionConfidence: ExtractionConfidence = modalScopedNormal
-    ? 'normal'
-    : confidence === 'normal' && input.stats?.budgetReached
-      ? 'low-coverage'
-      : confidence;
+  const extractionConfidence: ExtractionConfidence =
+    confidence === 'normal' && input.stats?.budgetReached ? 'low-coverage' : confidence;
 
   const coverage: AnalysisCoverage = {
     completeCoverageClaimed: false,

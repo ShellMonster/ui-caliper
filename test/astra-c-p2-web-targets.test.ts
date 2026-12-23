@@ -31,7 +31,9 @@ describe('Web pointer targets use the clickable part of each layer', () => {
       const on = unpack(await page.evaluate(extract<true>, { includeWebTargets: true, returnJsonString: true as const }));
       expect(on.atoms).toEqual(off.atoms);
       const result = analyzeAtomsAndOptical({ ...on, platform: 'web', analyzerOptions: { guidelines: 'web-wcag' } });
-      expect(result.coverage?.extractionConfidence).toBe('normal');
+      const offResult = analyzeAtomsAndOptical({ ...off, platform: 'web' });
+      expect(result.coverage?.extractionConfidence).toBe(offResult.coverage?.extractionConfidence);
+      expect(result.coverage?.extractionConfidence).toBe(on.pageMeta?.scopedToModal ? 'low-coverage' : 'normal');
       return { targets: on.webTargets!, guidelines: result.guidelines! };
     } finally { await page.close(); }
   }

@@ -418,8 +418,21 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
       : ctx.platform === 'web' ? 'web-target-size-minimum' : 'macos-pointer-target-size'];
     const web = ctx.platform === 'web';
     const atoms = web && ctx.webTargets ? ctx.webTargets : ctx.atoms;
+    // Allow Web T1 target checks to run on an active modal dialog even when the small modal has
+    // < 6 T0 atoms (low-coverage/unscorable), without mutating T0 extractionConfidence or gridScore.
+    const modalTargetEligible =
+      web &&
+      ctx.pageMeta?.scopedToModal === true &&
+      ctx.webTargets !== undefined &&
+      ctx.webTargets.length > 0 &&
+      !ctx.samplingTruncated &&
+      !ctx.coverage.geometry.truncated &&
+      !ctx.coverage.atoms.truncated;
     const gap = web && (ctx.webTargetsTruncated || atoms.length > (ctx.options.maxAtoms ?? 1200))
-      ? 'candidates-truncated' : evidenceGap(ctx);
+      ? 'candidates-truncated'
+      : modalTargetEligible
+        ? undefined
+        : evidenceGap(ctx);
     if (web && ctx.webTargets && !gap) {
       for (const atom of ctx.webTargets) validateAtomBoundsEvidence(atom);
     }
