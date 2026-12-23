@@ -127,6 +127,56 @@ describe('platform applicability and stage budgets', () => {
     }
   });
 
+  it('keeps the same focus edge at F-80 in Chinese and English', () => {
+    const tie = control('tie', 100, 800);
+    const atoms: VisualAtom[] = [...wrapped(79),
+      { ...tie, clippedFocusEdge: 'right' }, { ...tie, clippedFocusEdge: 'left' }];
+    const run = (lang: 'en' | 'zh') => analyzeAtomsAndOptical({
+      atoms, viewport, lang, analyzerOptions: { enableSpacingRules: false },
+    }).findings;
+    const zh = run('zh');
+    const en = run('en');
+    expect(zh[79]).toMatchObject({ id: 'F-80', rule: 'focus-ring-clipped', subject: { clippedFocusEdge: 'left' } });
+    expect(zh[79].message).not.toBe(en[79].message);
+    const retained = (findings: typeof zh) => findings.map(({ message, ...evidence }) => evidence);
+    expect(retained(zh)).toEqual(retained(en));
+  });
+
+  it('ignores property insertion order when selecting the final wrapped control', () => {
+    const tie = control('tie', 100, 800, { wrappedLineCount: 2 });
+    const b = { ...tie, testId: 'b' };
+    for (const a of [{ testId: 'a', ...tie }, { ...tie, testId: 'a' }]) {
+      const atoms = [...wrapped(79), a, b];
+      for (const order of [atoms, [...atoms].reverse()]) {
+        const result = analyzeDomLayoutRules(order, viewport);
+        expect(result.findings[79].subject.testId).toBe('a');
+      }
+    }
+  });
+
+  it('normalizes nested evidence when all explicit atom keys tie', () => {
+    const tie = control('tie', 100, 800, { wrappedLineCount: 2 });
+    const a = { left: 101, top: 802, right: 130, bottom: 820 };
+    const b = { ...a, left: 102 };
+    const reordered = { top: a.top, bottom: a.bottom, right: a.right, left: a.left };
+    for (const bounds of [[a, b], [b, reordered]]) {
+      const atoms = [...wrapped(79), ...bounds.map(contentBounds => ({ ...tie, contentBounds }))];
+      expect(analyzeDomLayoutRules(atoms, viewport).findings[79].subject.contentBounds).toEqual(a);
+    }
+  });
+
+  it('breaks overlay ties before the upstream maxAtoms cutoff', () => {
+    const tie = control('tie', 100, 800, { wrappedLineCount: 2 });
+    const atoms = [...wrapped(79), { ...tie, fixedOverlayGroupId: 'b' }, { ...tie, fixedOverlayGroupId: 'a' }];
+    for (const order of [atoms, [...atoms].reverse()]) {
+      const result = analyzeAtomsAndOptical({
+        atoms: order, viewport, analyzerOptions: { maxAtoms: 80, enableSpacingRules: false },
+      });
+      expect(result.coverage?.atoms.truncated).toBe(1);
+      expect(result.findings.find(f => f.subject.id === 'tie')?.subject.fixedOverlayGroupId).toBe('a');
+    }
+  });
+
   it('does not claim omissions at exactly 200 spacing findings', () => {
     const fields = Array.from({ length: 201 }, (_, i) => control(String(i), 150, 20 + i * 20, {
       regionId: String(i), subKind: 'field', rect: makeBoxRect(150, 20 + i * 20, 1650, 28 + i * 20),

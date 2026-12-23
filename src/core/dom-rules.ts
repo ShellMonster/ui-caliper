@@ -45,7 +45,20 @@ function makeSyntheticAtom(
   };
 }
 
-type DomCandidate = Omit<LayoutFinding, 'id'> & { dedupeKey?: string };
+type DomCandidate = Omit<LayoutFinding, 'id'> & {
+  dedupeKey?: string;
+  /** Raw inputs otherwise present only in the translated diagnosis. */
+  details?: readonly (string | number)[];
+};
+
+// Only fully tied candidates need this key. Preserve array order, but ignore
+// insertion order at every object level and never sort by localized prose.
+function evidenceKey({ subject, anchor, spacingMetrics, details }: DomCandidate): string {
+  return JSON.stringify([subject, anchor, spacingMetrics, details], (_, value: unknown) => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => compareCanonicalStrings(a, b)));
+  });
+}
 
 function pagePriority(rule: LayoutFinding['rule']): number {
   if (rule === 'horizontal-page-overflow') return 0;
@@ -65,17 +78,13 @@ function compareCandidates(a: DomCandidate, b: DomCandidate): number {
     compareCanonicalStrings(a.subject.selector, b.subject.selector) ||
     compareCanonicalStrings(a.anchor.selector, b.anchor.selector) ||
     compareVisualAtoms(a.subject, b.subject) || compareVisualAtoms(a.anchor, b.anchor) ||
-    compareCanonicalStrings(a.subject.fixedOverlayGroupId ?? '', b.subject.fixedOverlayGroupId ?? '') ||
-    compareCanonicalStrings(a.anchor.fixedOverlayGroupId ?? '', b.anchor.fixedOverlayGroupId ?? '') ||
     compareCanonicalStrings(a.rule, b.rule) || clipAxisOrder(a) - clipAxisOrder(b) ||
     Math.abs(b.deltaPx) - Math.abs(a.deltaPx) ||
     a.deltaPx - b.deltaPx || compareCanonicalStrings(a.dedupeKey ?? '', b.dedupeKey ?? '') ||
-    compareCanonicalStrings(a.message, b.message) ||
-    // Resolve remaining ties in measurements and optional atom evidence only on this cold path.
-    compareCanonicalStrings(JSON.stringify(a), JSON.stringify(b));
+    compareCanonicalStrings(evidenceKey(a), evidenceKey(b));
 }
 
-function numberCandidate({ dedupeKey, ...finding }: DomCandidate, index: number): LayoutFinding {
+function numberCandidate({ dedupeKey, details, ...finding }: DomCandidate, index: number): LayoutFinding {
   const id = `DM-${index + 1}`;
   switch (finding.rule) {
     case 'table-header-cell-misalign':
@@ -252,6 +261,7 @@ export function analyzeDomLayoutRules(
       );
       push({
         rule: 'table-header-cell-misalign',
+        details: [drift.tableLabel, drift.leftDeltaPx, drift.rightDeltaPx],
         axis: 'x',
         severity: maxDelta >= 4 ? 'error' : 'warn',
         subject: cellAtom,
@@ -311,6 +321,7 @@ export function analyzeDomLayoutRules(
             : 'stacking-context occlusion';
       push({
         rule: 'element-overlap',
+        details: [occ.reason],
         dedupeKey: key,
         axis: 'spacing',
         severity: 'error',
@@ -353,6 +364,7 @@ export function analyzeDomLayoutRules(
       if (img.broken) {
         push({
           rule: 'image-aspect-distortion',
+          details: [img.naturalWidth, img.naturalHeight, img.renderedWidth, img.renderedHeight],
           axis: 'optical',
           severity: 'error',
           subject: imgAtom,
@@ -376,6 +388,7 @@ export function analyzeDomLayoutRules(
         const factor = round2(img.aspectRatioFactor);
         push({
           rule: 'image-aspect-distortion',
+          details: [img.naturalWidth, img.naturalHeight, img.renderedWidth, img.renderedHeight],
           axis: 'optical',
           severity: factor >= 1.35 ? 'error' : 'warn',
           subject: imgAtom,

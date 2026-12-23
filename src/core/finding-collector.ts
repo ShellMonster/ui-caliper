@@ -16,7 +16,10 @@ export function compareVisualAtoms(a: VisualAtom, b: VisualAtom): number {
     a.rect.width - b.rect.width ||
     a.rect.height - b.rect.height ||
     compareCanonicalStrings(a.label, b.label) ||
-    compareCanonicalStrings(a.selector, b.selector)
+    compareCanonicalStrings(a.selector, b.selector) ||
+    compareCanonicalStrings(a.fixedOverlayGroupId ?? '', b.fixedOverlayGroupId ?? '') ||
+    compareCanonicalStrings(a.testId ?? '', b.testId ?? '') ||
+    compareCanonicalStrings(a.clippedFocusEdge ?? '', b.clippedFocusEdge ?? '')
   );
 }
 
