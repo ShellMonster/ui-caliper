@@ -357,7 +357,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     expect(view.analysis.decisions.some((d) => d.selector === '#img-tag')).toBe(false);
     expect(view.crops?.length).toBeGreaterThan(0);
     expect(finding!.cropScreenshotPath && existsSync(finding!.cropScreenshotPath)).toBe(true);
-    expect(view.provenance?.detectorVersion).toBe('0.8.3');
+    expect(view.provenance?.detectorVersion).toBe('0.8.4');
     expect(view.probeVerdicts?.some((v) => v.rule === 'sibling-text-occluded' && v.state === 'failed')).toBe(true);
   });
 
@@ -491,7 +491,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     };
     expect(jsonEn.totalFindings).toBeGreaterThan(0);
     expect(jsonEn.views[0].findings.some((f) => f.rule === 'sibling-text-occluded')).toBe(true);
-    expect(jsonEn.views[0].provenance?.detectorVersion).toBe('0.8.3');
+    expect(jsonEn.views[0].provenance?.detectorVersion).toBe('0.8.4');
     const htmlEn = readFileSync(join(outEn, 'report.html'), 'utf8');
     expect(htmlEn).toContain('sibling-text-occluded');
 
@@ -606,14 +606,14 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
       'peer-filter-label-inconsistency',
     ]);
 
-    // Reject ungated 0.8.4 value --advisories ai-slop cleanly
+    // Reject invalid --advisories value cleanly
     const badRes = await runCli([
       'scan',
       `${baseUrl}/craft-workspace`,
       '--advisories',
-      'ai-slop',
+      'invalid-mode',
     ]);
     expect(badRes.code).toBe(1);
-    expect(badRes.stderr).toMatch(/off.*craft/i);
+    expect(badRes.stderr).toMatch(/off.*craft.*ai-slop/i);
   });
 });

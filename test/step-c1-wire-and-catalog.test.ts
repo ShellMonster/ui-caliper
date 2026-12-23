@@ -464,24 +464,27 @@ describe('Step C1 — Extended Rule Catalog, Wire v2, PixelDemand, Dedup & Diff'
     expect(mismatch[0].status).toBe('unverified');
   });
 
-  it('validates 0.8.3 options strictly across request-schema and MCP (rejects ai-slop and non-web usage)', async () => {
+  it('validates 0.8.3/0.8.4 options strictly across request-schema and MCP (accepts craft/ai-slop on web, rejects invalid and non-web usage)', async () => {
     expect(parseScanRequest({ extendedChecks: true, advisories: 'craft', surface: 'auto' })).toMatchObject({
       extendedChecks: true,
       advisories: 'craft',
       surface: 'auto',
     });
-    expect(parseConfigFile({ extendedChecks: true, advisories: 'craft', surface: 'app-workspace' })).toMatchObject({
+    expect(parseScanRequest({ advisories: 'ai-slop' })).toMatchObject({
+      advisories: 'ai-slop',
+    });
+    expect(parseConfigFile({ extendedChecks: true, advisories: 'ai-slop', surface: 'app-workspace' })).toMatchObject({
       extendedChecks: true,
-      advisories: 'craft',
+      advisories: 'ai-slop',
       surface: 'app-workspace',
     });
 
-    expect(() => parseScanRequest({ advisories: 'ai-slop' })).toThrow(/off.*craft/i);
-    expect(() => parseConfigFile({ advisories: 'ai-slop' })).toThrow(/off.*craft/i);
+    expect(() => parseScanRequest({ advisories: 'invalid-mode' })).toThrow(/off.*craft.*ai-slop/i);
+    expect(() => parseConfigFile({ advisories: 'invalid-mode' })).toThrow(/off.*craft.*ai-slop/i);
     expect(() => parseScanRequest({ surface: 'invalid' })).toThrow(/auto.*app-workspace/i);
     expect(() => parseScanRequest({ extendedChecks: 'yes' })).toThrow(/boolean/i);
 
-    // MCP rejects web-only 0.8.3 keys on mobile & macOS tools, and rejects ai-slop on web tool
+    // MCP rejects web-only keys on mobile & macOS tools, and rejects invalid advisory value on web tool
     const badMobile = await handleMcpJsonRpc({
       jsonrpc: '2.0',
       id: 1,
@@ -504,16 +507,16 @@ describe('Step C1 — Extended Rule Catalog, Wire v2, PixelDemand, Dedup & Diff'
     });
     expect((badMac as { error?: { code: number } }).error?.code).toBe(-32602);
 
-    const badAiSlop = await handleMcpJsonRpc({
+    const badAdvisory = await handleMcpJsonRpc({
       jsonrpc: '2.0',
       id: 3,
       method: 'tools/call',
       params: {
         name: 'layout_probe_scan',
-        arguments: { urls: ['http://127.0.0.1:1/'], advisories: 'ai-slop' },
+        arguments: { urls: ['http://127.0.0.1:1/'], advisories: 'invalid-mode' },
       },
     });
-    expect((badAiSlop as { error?: { code: number } }).error?.code).toBe(-32602);
+    expect((badAdvisory as { error?: { code: number } }).error?.code).toBe(-32602);
   });
 
   it('renders bilingual zh/en HTML reports for 0.8.3 rules and L3 advisories with full XSS escaping', () => {

@@ -50,14 +50,22 @@ else {
   assert.equal(report.rules.length,42)
   assert.deepEqual(Object.keys(sdk.RULE_CATALOG).sort(),[...report.rules].sort())
 
-  // 2. Exact equality against 0.8.3 public API golden (catches any accidental leaks immediately)
+  // 2. Strict superset backwards-compatibility against frozen 0.8.3 public API
   const want083=JSON.parse(readFileSync('test/fixtures/public-api-083.json','utf8'))
-  for (const key of ['values','types','rules','extendedRules','guidelineKeys'])
-    assert.deepEqual(report[key],want083[key],'0.8.3 '+key)
+  for (const key of ['values','types']) {
+    const missing=want083[key].filter(x=>!report[key].includes(x))
+    assert.deepEqual(missing,[],'missing 0.8.3 '+key)
+  }
+  assert.deepEqual(report.extendedRules,want083.extendedRules,'0.8.3 EXTENDED_FINDING_RULES must stay exact 46')
   assert.equal(report.extendedRules.length,46)
   assert.deepEqual(Object.keys(sdk.EXTENDED_RULE_CATALOG).sort(),[...report.extendedRules].sort())
 
-  // 3. Strict TypeScript consumer compile check for BOTH 0.8.1 legacy and 0.8.3 additive signatures
+  // 3. Exact equality against 0.8.4 public API golden (catches any accidental leaks immediately)
+  const want084=JSON.parse(readFileSync('test/fixtures/public-api-084.json','utf8'))
+  for (const key of ['values','types','rules','extendedRules','guidelineKeys'])
+    assert.deepEqual(report[key],want084[key],'0.8.4 '+key)
+
+  // 4. Strict TypeScript consumer compile check for 0.8.1 legacy, 0.8.3 additive, and 0.8.4 additive signatures
   const tmp=mkdtempSync(join(tmpdir(),'caliper-sdk-surface-'))
   try {
     symlinkSync(join(base,'node_modules'),join(tmp,'node_modules'))
@@ -65,7 +73,7 @@ else {
     const distSpec=join(base,'dist/index.js').replace(/\\/g,'/')
     writeFileSync(join(tmp,'consumer.ts'),[
       `import type { Page } from 'playwright';`,
-      `import { analyzeAtomsAndOptical, analyzeOpenPage, analyzeRailGrid, buildHtmlReport, buildOverlayDto, diffScanFindings, extractVisualAtomsInBrowser, mergeAdditionalFindings, scanUrls, toReportFinding, EXTENDED_FINDING_RULES, EXTENDED_RULE_CATALOG, FINDING_RULES, type AdvisoryResult, type CaptureSnapshot, type CoreAtomAnalysisInput, type ExtendedFindingRule, type ExtendedRailGridAnalysis, type ExtendedScanView, type FindingRule, type LayoutFinding, type ProbeVerdict, type ScanTargetOptions, type WireV2DomExtractResult } from ${JSON.stringify(distSpec)};`,
+      `import { analyzeAtomsAndOptical, analyzeCrossViewConsistency, analyzeOpenPage, analyzeRailGrid, buildHtmlReport, buildOverlayDto, diffScanFindings, extractVisualAtomsInBrowser, mergeAdditionalFindings, parseDtcgTokens, parseInputSpec, scanPlan, scanUrls, toReportFinding, EXTENDED_FINDING_RULES, EXTENDED_RULE_CATALOG, FINDING_RULES, type AdvisoryProfile, type AdvisoryResult, type CaptureSnapshot, type CoreAtomAnalysisInput, type CrossViewConsistencyResult, type CssRootCauseHint, type ExtendedFindingRule, type ExtendedRailGridAnalysis, type ExtendedScanRequest, type ExtendedScanView, type FindingRule, type GuidelineAnalysisV2, type InputSpecDocument, type LayoutFinding, type LayoutSpecV2Document, type OpticalV2Metrics, type ParsedDtcgTokens, type ProbeVerdict, type ScanPlanResult, type ScanTargetOptions, type StateComparisonResult, type WireV2DomExtractResult } from ${JSON.stringify(distSpec)};`,
       'const g = analyzeRailGrid([], { width: 1024, height: 768 });',
       'const { guidelines, specViolations, specSkips, advisories } = g;',
       'void guidelines; void specViolations; void specSkips; void advisories;',
@@ -87,7 +95,11 @@ else {
       'const legacyLabelEn: string = EXTENDED_RULE_CATALOG["x-rail-left-drift"].label.en;',
       'const legacyRemZh: string = EXTENDED_RULE_CATALOG["x-rail-left-drift"].remediation.zh;',
       'const scanOpts: ScanTargetOptions = { urls: ["http://127.0.0.1"], extendedChecks: true, analyzerOptions: { advisories: "craft", surface: "app-workspace" } };',
-      'void legacyRuleCount; void extendedRuleCount; void extRule; void legacyLabelEn; void legacyRemZh; void scanOpts;',
+      'const planReq: ExtendedScanRequest = { urls: ["http://127.0.0.1"], coverageMode: "enhanced", folds: 2, colorScheme: "both", opticalV2: true, rootCause: true, analyzerOptions: { advisories: "ai-slop", surface: "marketing-landing" } };',
+      'const parsedSpec: InputSpecDocument = parseInputSpec({ version: 2, rules: [], designTokens: [] });',
+      'const parsedTokens: ParsedDtcgTokens = parseDtcgTokens({});',
+      'const consistency: CrossViewConsistencyResult = analyzeCrossViewConsistency([]);',
+      'void legacyRuleCount; void extendedRuleCount; void extRule; void legacyLabelEn; void legacyRemZh; void scanOpts; void planReq; void parsedSpec; void parsedTokens; void consistency;',
       '// Blocker #6: extendedChecks: true must flow ExtendedFindingRule through buildOverlayDto, diffScanFindings & toReportFinding without TS2367',
       'const extAnalysis: ExtendedRailGridAnalysis = analyzeAtomsAndOptical({ atoms: [], viewport: g.viewport, extendedChecks: true });',
       'const hasTokenBreakInCore: boolean = extAnalysis.findings.some((f) => f.rule === "token-mid-break");',
@@ -96,6 +108,7 @@ else {
       'void hasTokenBreakInCore; void hasTokenBreakInDto;',
       'async function checkExtendedScanTypes(page: Page) {',
       '  const res = await scanUrls({ urls: ["http://127.0.0.1"], extendedChecks: true });',
+      '  const planOut: ScanPlanResult = await scanPlan(planReq);',
       '  const views: ExtendedScanView[] = res.results;',
       '  const found = views[0]?.analysis.findings.some((f) => f.rule === "token-mid-break" || f.rule === "empty-chart-canvas");',
       '  const html: string = buildHtmlReport(views);',
@@ -114,7 +127,7 @@ else {
       '  // @ts-expect-error v2 object result must not expose top-level .atoms',
       '  const badV2Atoms = evalV2Obj.atoms;',
       '  const evalV2Json: string = await page.evaluate(extractVisualAtomsInBrowser<true, 2>, { wireVersion: 2 as const, returnJsonString: true as const });',
-      '  void found; void html; void diffToken; void rfToken; void evalV1Atoms; void badV1Capture; void evalV1Json; void evalV2Atoms; void badV2Atoms; void evalV2Json;',
+      '  void planOut; void found; void html; void diffToken; void rfToken; void evalV1Atoms; void badV1Capture; void evalV1Json; void evalV2Atoms; void badV2Atoms; void evalV2Json;',
       '}',
       'void checkExtendedScanTypes; void analyzeOpenPage;',
       '// Blocker #7: wireVersion: 2 + returnJsonString: false must return WireV2DomExtractResult (not v1)',
@@ -132,12 +145,12 @@ else {
       'void checkWireV2ReturnType;',
       'const badAdvisories: ScanTargetOptions = {',
       '  urls: ["http://127.0.0.1"],',
-      '  // @ts-expect-error ai-slop is gated until 0.8.4',
-      '  analyzerOptions: { advisories: "ai-slop" },',
+      '  // @ts-expect-error invalid advisory profile must fail',
+      '  analyzerOptions: { advisories: "invalid-profile" },',
       '};',
       'void badAdvisories;',
-      'type _AdvCheck = AdvisoryResult | undefined;',
-      'type _VerdictCheck = ProbeVerdict;',
+      'type _AdvCheck = AdvisoryResult | AdvisoryProfile | undefined;',
+      'type _VerdictCheck = ProbeVerdict | CssRootCauseHint | OpticalV2Metrics | GuidelineAnalysisV2 | LayoutSpecV2Document | StateComparisonResult;',
       'type SnapDropped = NonNullable<NonNullable<NonNullable<CaptureSnapshot["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
       'type InputDropped = NonNullable<NonNullable<NonNullable<CoreAtomAnalysisInput["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
       'const snapRuleKey: FindingRule = "" as keyof NonNullable<SnapDropped>;',

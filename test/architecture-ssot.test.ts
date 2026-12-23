@@ -183,12 +183,12 @@ describe('Architecture & SSOT Permanent Guards', () => {
     expect(() => runInNewContext('(function f(o){return leaked(o)})({})', {})).toThrow(/leaked/);
   });
 
-  it('verifies all 9 browser programs link cleanly and match check-product when dist is built', () => {
+  it('verifies all 10 browser programs link cleanly and match check-product when dist is built', () => {
     const linker = createRequire(import.meta.url)(join(REPO_ROOT, 'scripts/link-browser.cjs')) as {
       names: readonly string[];
       link: (name: string) => { source: string; map: string };
     };
-    expect(linker.names).toHaveLength(9);
+    expect(linker.names).toHaveLength(10);
     for (const name of linker.names) {
       const { source } = linker.link(name);
       const fn = runInNewContext('(' + source + ')', Object.create(null), {
@@ -534,7 +534,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
     expect(invalidated).toEqual([programId]);
   });
 
-  it('preserves exact 0.8.1 superset and 0.8.3 root SDK surface (114 values, 161 types) and strict TS consumer signatures without requiring pre-built dist', async () => {
+  it('preserves exact 0.8.1 & 0.8.3 superset and 0.8.4 root SDK surface and strict TS consumer signatures without requiring pre-built dist', async () => {
     const baseline081 = JSON.parse(
       readFileSync(join(REPO_ROOT, 'test/fixtures/public-api-081.json'), 'utf8'),
     ) as { values: string[]; types: string[]; rules: string[]; guidelineKeys: string[] };
@@ -547,8 +547,17 @@ describe('Architecture & SSOT Permanent Guards', () => {
       extendedRules: string[];
       guidelineKeys: string[];
     };
+    const baseline084 = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'test/fixtures/public-api-084.json'), 'utf8'),
+    ) as {
+      values: string[];
+      types: string[];
+      rules: string[];
+      extendedRules: string[];
+      guidelineKeys: string[];
+    };
 
-    // 1. Exact 0.8.1 superset + 0.8.3 parity directly against src/index.ts (works on cold checkouts with no dist/)
+    // 1. Exact 0.8.1 & 0.8.3 superset + 0.8.4 parity directly against src/index.ts (works on cold checkouts with no dist/)
     const parsedCfg = ts.parseJsonConfigFileContent(
       ts.readConfigFile(join(REPO_ROOT, 'tsconfig.json'), ts.sys.readFile).config,
       ts.sys,
@@ -570,13 +579,15 @@ describe('Architecture & SSOT Permanent Guards', () => {
     const exportedValues = Object.keys(rootSdk).sort();
     expect(baseline081.values.filter((v) => !exportedValues.includes(v))).toEqual([]);
     expect(baseline081.types.filter((t) => !exportedTypes.includes(t))).toEqual([]);
+    expect(baseline083.values.filter((v) => !exportedValues.includes(v))).toEqual([]);
+    expect(baseline083.types.filter((t) => !exportedTypes.includes(t))).toEqual([]);
     expect(rootSdk.FINDING_RULES).toEqual(baseline081.rules);
     expect(Object.keys(rootSdk.GUIDELINE_CATALOG).sort()).toEqual(baseline081.guidelineKeys);
-    expect(exportedValues).toEqual(baseline083.values);
-    expect(exportedTypes).toEqual(baseline083.types);
-    expect(rootSdk.EXTENDED_FINDING_RULES).toEqual(baseline083.extendedRules);
+    expect(exportedValues).toEqual(baseline084.values);
+    expect(exportedTypes).toEqual(baseline084.types);
+    expect(rootSdk.EXTENDED_FINDING_RULES).toEqual(baseline084.extendedRules);
     expect(Object.keys(rootSdk.EXTENDED_RULE_CATALOG).sort()).toEqual(
-      [...baseline083.extendedRules].sort(),
+      [...baseline084.extendedRules].sort(),
     );
 
     // 2. Runtime check for 4-argument analyzeRailGrid forwarding internalContext

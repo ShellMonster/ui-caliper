@@ -258,14 +258,14 @@ describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
     expect(diffExtendedScanViews([beforeTrunc], [afterTrunc]).changes[0].status).toBe('unverified');
   });
 
-  it('[R2 #5] rejects maxObservations, budgetMs, and other unimplemented Step C3 options while preserving implemented 0.8.1 options', async () => {
+  it('[R2 #5] rejects still-unimplemented aliases across all entrypoints while preserving implemented 0.8.1 & 0.8.4 options and blocking privileged MCP keys', async () => {
     const deferredSamples: Array<readonly [string, unknown]> = [
-      ['maxObservations', 1],
-      ['budgetMs', 5000],
       ['reducedMotion', 'reduce'],
       ['aiSlop', true],
-      ['folds', 2],
-      ['cdpUrl', 'http://127.0.0.1:9222'],
+      ['scrollStepPx', 600],
+      ['maxFolds', 3],
+      ['emulateMedia', 'dark'],
+      ['attribution', true],
     ];
 
     for (const [key, value] of deferredSamples) {
@@ -311,7 +311,7 @@ describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
       method: 'tools/call',
       params: {
         name: 'layout_probe_scan',
-        arguments: { urls: ['http://127.0.0.1:4173'], maxObservations: 1 },
+        arguments: { urls: ['http://127.0.0.1:4173'], cdpUrl: 'http://127.0.0.1:9222' },
       },
     });
     expect((mcpRes?.error as { code: number }).code).toBe(-32602);

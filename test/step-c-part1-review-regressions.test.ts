@@ -546,9 +546,9 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
     ).rejects.toThrow(/Conflicting flags/);
   });
 
-  it('[#9] actively rejects unimplemented Step C3 (0.8.4) options across SDK, schema, and MCP', async () => {
+  it('[#9] actively rejects unimplemented unknown options across SDK, schema, and privileged options in MCP', async () => {
     for (const key of UNSUPPORTED_DEFERRED_OPTIONS_084) {
-      const value = key === 'folds' ? 2 : key === 'cdpUrl' ? 'http://127.0.0.1:9222' : true;
+      const value = true;
 
       // scanUrls rejects immediately before launching Chromium
       await expect(
@@ -591,18 +591,24 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
       ).toThrow(new RegExp(`Unsupported option "${key}"`));
     }
 
-    // MCP layout_probe_scan returns -32602 Invalid Params for deferred keys
-    const mcpRes = await handleMcpJsonRpc({
-      jsonrpc: '2.0',
-      id: 99,
-      method: 'tools/call',
-      params: {
-        name: 'layout_probe_scan',
-        arguments: { urls: ['http://127.0.0.1:4173'], folds: 2 },
-      },
-    });
-    expect(mcpRes?.error).toBeDefined();
-    expect((mcpRes?.error as { code: number }).code).toBe(-32602);
+    // MCP layout_probe_scan MUST reject privileged keys (cdpUrl, storageState, consentMode) with -32602
+    for (const [badKey, badVal] of [
+      ['cdpUrl', 'http://127.0.0.1:9222'],
+      ['storageState', '/tmp/state.json'],
+      ['consentMode', 'dismiss'],
+    ] as const) {
+      const mcpRes = await handleMcpJsonRpc({
+        jsonrpc: '2.0',
+        id: 99,
+        method: 'tools/call',
+        params: {
+          name: 'layout_probe_scan',
+          arguments: { urls: ['http://127.0.0.1:4173'], [badKey]: badVal },
+        },
+      });
+      expect(mcpRes?.error).toBeDefined();
+      expect((mcpRes?.error as { code: number }).code).toBe(-32602);
+    }
   });
 
   it('[#10] populates complete bilingual label & remediation for all 46 rules in EXTENDED_RULE_CATALOG', () => {

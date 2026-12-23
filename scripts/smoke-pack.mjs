@@ -151,6 +151,7 @@ assert.deepEqual(tools, [
   'layout_probe_mobile_scan',
   'layout_probe_macos_scan',
   'layout_probe_doctor',
+  'layout_probe_diff',
 ]);
 
 const browser = await chromium.launch();
