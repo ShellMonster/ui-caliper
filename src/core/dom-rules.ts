@@ -1,3 +1,4 @@
+import { compareCanonicalStrings, compareVisualAtoms } from './finding-collector.js';
 import { makeBoxRect, round2, validateViewportDimensions } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
 import type {
@@ -44,6 +45,107 @@ function makeSyntheticAtom(
   };
 }
 
+type DomCandidate = Omit<LayoutFinding, 'id'> & { dedupeKey?: string };
+
+function pagePriority(rule: LayoutFinding['rule']): number {
+  if (rule === 'horizontal-page-overflow') return 0;
+  if (rule === 'table-header-cell-misalign' || rule === 'element-overlap') return 1;
+  return 2;
+}
+
+function clipAxisOrder(finding: DomCandidate): number {
+  const direction = finding.spacingMetrics?.direction;
+  return direction === 'top' || direction === 'bottom' ? 1 : 0;
+}
+
+function compareCandidates(a: DomCandidate, b: DomCandidate): number {
+  return pagePriority(a.rule) - pagePriority(b.rule) ||
+    compareCanonicalStrings(a.severity, b.severity) ||
+    a.subject.rect.top - b.subject.rect.top || a.subject.rect.left - b.subject.rect.left ||
+    compareCanonicalStrings(a.subject.selector, b.subject.selector) ||
+    compareCanonicalStrings(a.anchor.selector, b.anchor.selector) ||
+    compareVisualAtoms(a.subject, b.subject) || compareVisualAtoms(a.anchor, b.anchor) ||
+    compareCanonicalStrings(a.rule, b.rule) || clipAxisOrder(a) - clipAxisOrder(b) ||
+    Math.abs(b.deltaPx) - Math.abs(a.deltaPx) ||
+    a.deltaPx - b.deltaPx || compareCanonicalStrings(a.dedupeKey ?? '', b.dedupeKey ?? '');
+}
+
+function numberCandidate({ dedupeKey, ...finding }: DomCandidate, index: number): LayoutFinding {
+  const id = `DM-${index + 1}`;
+  switch (finding.rule) {
+    case 'table-header-cell-misalign':
+    case 'element-overlap':
+    case 'content-clipped-or-overflow':
+    case 'image-aspect-distortion': {
+      const number = (atom: VisualAtom) => ({ ...atom, id: `${atom.id}-${index}` });
+      const subject = number(finding.subject);
+      const anchor = finding.subject === finding.anchor ? subject : number(finding.anchor);
+      return { ...finding, id, subject, anchor };
+    }
+    default:
+      return { ...finding, id };
+  }
+}
+
+// Count peers in the exact ±4 top / ±2 height rectangle. A sliding top window
+// and a Fenwick tree over observed heights avoid scanning dense adjacent rows.
+function uniformNavItems(atoms: readonly VisualAtom[]): Set<VisualAtom> {
+  const groups = new Map<VisualAtom['subKind'], VisualAtom[]>();
+  for (const atom of atoms) {
+    if (atom.kind !== 'control' || !(atom.inNavContainer || atom.inPageHeader) ||
+        Math.round(atom.wrappedLineCount ?? 0) !== 2) continue;
+    const group = groups.get(atom.subKind) ?? [];
+    group.push(atom);
+    groups.set(atom.subKind, group);
+  }
+
+  const uniform = new Set<VisualAtom>();
+  const countNeighbors = (row: VisualAtom[], record: (atom: VisualAtom, count: number) => void) => {
+    row.sort((a, b) => a.rect.top - b.rect.top);
+    const heights = [...new Set(row.map(a => a.rect.height))].sort((a, b) => a - b);
+    const ranks = new Map(heights.map((h, i) => [h, i + 1]));
+    const tree = new Int32Array(heights.length + 1);
+    const add = (atom: VisualAtom, delta: number) => {
+      for (let i = ranks.get(atom.rect.height)!; i < tree.length; i += i & -i) tree[i] += delta;
+    };
+    const prefix = (height: number, upper: boolean) => {
+      let lo = 0, hi = heights.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (upper ? heights[mid] - height <= 2 : height - heights[mid] > 2) lo = mid + 1;
+        else hi = mid;
+      }
+      let total = 0;
+      for (let i = lo; i > 0; i -= i & -i) total += tree[i];
+      return total;
+    };
+    let first = 0, end = 0;
+    for (const atom of row) {
+      const { top, height } = atom.rect;
+      while (end < row.length && row[end].rect.top - top <= 4) add(row[end++], 1);
+      while (first < end && top - row[first].rect.top > 4) add(row[first++], -1);
+      record(atom, prefix(height, true) - prefix(height, false));
+    }
+  };
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const byId = new Map<string, VisualAtom[]>();
+    const sameId = new Map<VisualAtom, number>();
+    for (const atom of group) {
+      const peers = byId.get(atom.id) ?? [];
+      peers.push(atom);
+      byId.set(atom.id, peers);
+    }
+    for (const peers of byId.values()) {
+      if (peers.length > 1) countNeighbors(peers, (a, n) => sameId.set(a, n));
+    }
+    countNeighbors(group, (a, n) => {
+      if (n > (sameId.get(a) ?? 1)) uniform.add(a);
+    });
+  }
+  return uniform;
+}
+
 /**
  * Pure platform-agnostic evaluation of DOM-extracted layout integrity signals:
  *  - `control-unexpected-wrap`
@@ -63,26 +165,15 @@ export function analyzeDomLayoutRules(
   const unit: CoordUnit = options.unit ?? 'px';
   const lang: ReportLang = normalizeReportLang(options.lang);
 
-  const findings: LayoutFinding[] = [];
-  let attempted = 0;
-  const droppedByRule: Partial<Record<LayoutFinding['rule'], number>> = {};
-  // Count confirmed signals even when full, without formatting discarded diagnostics.
-  const reserve = (rule: LayoutFinding['rule']) => {
-    attempted++;
-    if (findings.length < MAX_DOM_FINDINGS) return true;
-    droppedByRule[rule] = (droppedByRule[rule] ?? 0) + 1;
-    return false;
-  };
-  const push = (finding: Omit<LayoutFinding, 'id'>) => {
-    findings.push({ id: `DM-${findings.length + 1}`, ...finding });
-  };
+  const candidates: DomCandidate[] = [];
+  const push = (finding: DomCandidate) => candidates.push(finding);
 
   // Evaluate page, table and occlusion signals before repeated local defects.
   // `horizontal-page-overflow`: page scrollWidth exceeds viewport width
   if (
     pageMeta?.horizontalOverflowPx !== undefined &&
     Number.isFinite(pageMeta.horizontalOverflowPx) &&
-    pageMeta.horizontalOverflowPx > 1.5 && reserve('horizontal-page-overflow')
+    pageMeta.horizontalOverflowPx > 1.5
   ) {
     const over = round2(pageMeta.horizontalOverflowPx);
     const edgeBand = makeBoxRect(
@@ -138,18 +229,17 @@ export function analyzeDomLayoutRules(
       const maxDelta = Math.max(absL, absR);
       if (!Number.isFinite(maxDelta) || maxDelta < 2) continue;
 
-      if (!reserve('table-header-cell-misalign')) continue;
       const signed = absL >= absR ? round2(drift.leftDeltaPx) : round2(drift.rightDeltaPx);
       const edgeName = absL >= absR ? 'left' : 'right';
       const headerAtom = makeSyntheticAtom(
-        `tbl-th-${drift.columnIndex}-${findings.length}`,
+        `tbl-th-${drift.columnIndex}`,
         'th',
         `th "${drift.headerLabel}"`,
         `${drift.tableSelector} th:nth-child(${drift.columnIndex + 1})`,
         drift.headerRect,
       );
       const cellAtom = makeSyntheticAtom(
-        `tbl-td-${drift.columnIndex}-${findings.length}`,
+        `tbl-td-${drift.columnIndex}`,
         'td',
         `td col#${drift.columnIndex + 1}`,
         `${drift.tableSelector} td:nth-child(${drift.columnIndex + 1})`,
@@ -183,23 +273,19 @@ export function analyzeDomLayoutRules(
 
   // `element-overlap` (2D ray-cast verified occlusion by sticky headers, fixed overlays, or stacking contexts)
   if (pageMeta?.occludedControls && pageMeta.occludedControls.length > 0) {
-    const seenOcc = new Set<string>();
     for (const occ of pageMeta.occludedControls) {
       if (!Number.isFinite(occ.overlapDepthPx) || occ.overlapDepthPx < 2) continue;
-      const key = `${occ.occluderSelector}|${occ.occludedSelector}`;
-      if (seenOcc.has(key)) continue;
-      seenOcc.add(key);
+      const key = JSON.stringify(['occlusion', occ.occluderSelector, occ.occludedSelector]);
 
-      if (!reserve('element-overlap')) continue;
       const occluderAtom = makeSyntheticAtom(
-        `occ-top-${findings.length}`,
+        'occ-top',
         'overlay',
         occ.occluderLabel,
         occ.occluderSelector,
         occ.occluderRect,
       );
       const occludedAtom = makeSyntheticAtom(
-        `occ-sub-${findings.length}`,
+        'occ-sub',
         'control',
         occ.occludedLabel,
         occ.occludedSelector,
@@ -220,6 +306,7 @@ export function analyzeDomLayoutRules(
             : 'stacking-context occlusion';
       push({
         rule: 'element-overlap',
+        dedupeKey: key,
         axis: 'spacing',
         severity: 'error',
         subject: occludedAtom,
@@ -251,9 +338,8 @@ export function analyzeDomLayoutRules(
   if (pageMeta?.distortedImages && pageMeta.distortedImages.length > 0) {
     for (const img of pageMeta.distortedImages) {
       if (!img.broken && !(Number.isFinite(img.aspectRatioFactor) && img.aspectRatioFactor >= 1.18)) continue;
-      if (!reserve('image-aspect-distortion')) continue;
       const imgAtom = makeSyntheticAtom(
-        `img-distort-${findings.length}`,
+        'img-distort',
         'img',
         img.label,
         img.selector,
@@ -310,14 +396,10 @@ export function analyzeDomLayoutRules(
 
   // `content-clipped-or-overflow` (DOM text protrusion, table row protrusion, and silent hard-clipping)
   if (pageMeta?.containerOverflows && pageMeta.containerOverflows.length > 0) {
-    const seenOverflowKeys = new Set<string>();
     for (const sig of pageMeta.containerOverflows) {
       if (!Number.isFinite(sig.overflowPx) || sig.overflowPx <= 1.5) continue;
-      const dedupeKey = `${sig.kind}|${sig.containerSelector}|${sig.offenderSelector}|${sig.direction}`;
-      if (seenOverflowKeys.has(dedupeKey)) continue;
-      seenOverflowKeys.add(dedupeKey);
+      const dedupeKey = JSON.stringify([sig.kind, sig.containerSelector, sig.offenderSelector, sig.direction]);
 
-      if (!reserve('content-clipped-or-overflow')) continue;
       const over = round2(sig.overflowPx);
       const dirZh =
         sig.direction === 'right'
@@ -368,14 +450,14 @@ export function analyzeDomLayoutRules(
       }
 
       const containerAtom = makeSyntheticAtom(
-        `ov-container-${findings.length}`,
+        'ov-container',
         'container',
         sig.containerLabel,
         sig.containerSelector,
         sig.containerRect,
       );
       const offenderAtom = makeSyntheticAtom(
-        `ov-offender-${findings.length}`,
+        'ov-offender',
         sig.kind === 'row-protrusion' ? 'tr' : 'text',
         sig.offenderLabel,
         sig.offenderSelector,
@@ -405,6 +487,7 @@ export function analyzeDomLayoutRules(
 
       push({
         rule: 'content-clipped-or-overflow',
+        dedupeKey,
         axis: 'spacing',
         severity: sig.kind === 'silent-clip' && over < 12 ? 'warn' : 'error',
         subject: offenderAtom,
@@ -430,6 +513,7 @@ export function analyzeDomLayoutRules(
   }
 
   // `control-unexpected-wrap`: short single-line controls/pills unexpectedly wrapped to 2+ lines
+  const uniformNav = uniformNavItems(atoms);
   for (const atom of atoms) {
     if (atom.kind !== 'control') continue;
     if (
@@ -441,21 +525,7 @@ export function analyzeDomLayoutRules(
       const lines = Math.round(atom.wrappedLineCount);
       // W4-8: Exempt uniform 2-line equal-height navigation/header button rows (e.g. French DSFR
       // multi-word top navigation) while strictly preserving single-button or 3+ line wraps.
-      const isUniformTwoLineNavRow =
-        lines === 2 &&
-        (atom.inNavContainer === true || atom.inPageHeader === true) &&
-        atoms.some(
-          (peer) =>
-            peer.id !== atom.id &&
-            peer.kind === 'control' &&
-            peer.subKind === atom.subKind &&
-            (peer.inNavContainer === true || peer.inPageHeader === true) &&
-            peer.wrappedLineCount !== undefined &&
-            Math.round(peer.wrappedLineCount) === 2 &&
-            Math.abs(peer.rect.top - atom.rect.top) <= 4 &&
-            Math.abs(peer.rect.height - atom.rect.height) <= 2,
-        );
-      if (!isUniformTwoLineNavRow && reserve('control-unexpected-wrap')) {
+      if (!uniformNav.has(atom)) {
         push({
           rule: 'control-unexpected-wrap',
           axis: 'size',
@@ -483,7 +553,7 @@ export function analyzeDomLayoutRules(
     // Static geometry can establish clearance, but not where the focus indicator is painted.
     if (
       (atom.subKind === 'button' || atom.subKind === 'field') &&
-      atom.clippedFocusEdge && reserve('focus-ring-clipped')
+      atom.clippedFocusEdge
     ) {
       const edge = atom.clippedFocusEdge;
       const edgeZh =
@@ -541,7 +611,20 @@ export function analyzeDomLayoutRules(
     }
   }
 
-  const truncated = findings.length >= MAX_DOM_FINDINGS;
+  const seen = new Set<string>();
+  const findings: LayoutFinding[] = [];
+  const droppedByRule: Partial<Record<LayoutFinding['rule'], number>> = {};
+  let attempted = 0;
+  for (const candidate of candidates.sort(compareCandidates)) {
+    if (candidate.dedupeKey) {
+      if (seen.has(candidate.dedupeKey)) continue;
+      seen.add(candidate.dedupeKey);
+    }
+    attempted++;
+    if (findings.length < MAX_DOM_FINDINGS) findings.push(numberCandidate(candidate, findings.length));
+    else droppedByRule[candidate.rule] = (droppedByRule[candidate.rule] ?? 0) + 1;
+  }
+  const truncated = attempted > findings.length;
   return {
     truncated,
     ...(truncated ? {

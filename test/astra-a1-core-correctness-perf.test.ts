@@ -78,13 +78,69 @@ describe('platform applicability and stage budgets', () => {
     const legacy = analyzeAtomsAndOptical({ atoms: wrapped(8), viewport }).coverage;
     expect(legacy?.atoms).not.toHaveProperty('budgetReached');
     expect(legacy?.extractionConfidence).toBe('normal');
+    const empty = analyzeAtomsAndOptical({ atoms: [], viewport, stats: { ...stats, domNodesVisited: 40 } });
+    expect(empty.coverage?.extractionConfidence).toBe('unscorable');
   });
 
   it.each([79, 80, 81])('reports the DOM cap separately from known drops at %i', n => {
     const result = analyzeDomLayoutRules(wrapped(n), viewport);
-    expect(result.truncated).toBe(n >= 80);
+    expect(result.truncated).toBe(n > 80);
     expect(result.findings).toHaveLength(Math.min(n, 80));
-    if (n >= 80) expect(result.truncation?.findings).toMatchObject({ attempted: n, retained: 80 });
+    if (n > 80) expect(result.truncation?.findings).toMatchObject({ attempted: n, retained: 80 });
+  });
+
+  it('keeps the late table error and assigns identical IDs across reversed input', () => {
+    const drifts = Array.from({ length: 81 }, (_, columnIndex) => ({
+      tableSelector: 'table', tableLabel: 'table', columnIndex, headerLabel: 'name',
+      headerRect: atoms[0].rect, cellRect: atoms[0].rect,
+      leftDeltaPx: columnIndex === 80 ? 6 : 3, rightDeltaPx: 0,
+    }));
+    const run = (tableColumnDrifts: typeof drifts) => analyzeDomLayoutRules([], viewport, { tableColumnDrifts });
+    const exact = run(drifts.slice(0, 80));
+    expect(exact.truncated).toBe(false);
+    expect(exact.truncation).toBeUndefined();
+    const forward = run(drifts);
+    const reverse = run([...drifts].reverse());
+    expect(reverse.findings).toEqual(forward.findings);
+    expect(forward.findings.filter(f => f.severity === 'error')).toHaveLength(1);
+    expect(forward.findings[0].deltaPx).toBe(6);
+    expect(forward.truncation?.findings?.droppedByRule).toEqual({ 'table-header-cell-misalign': 1 });
+    const controls = wrapped(81);
+    expect(analyzeDomLayoutRules(controls, viewport).findings)
+      .toEqual(analyzeDomLayoutRules([...controls].reverse(), viewport).findings);
+  });
+
+  it('does not claim omissions at exactly 200 spacing findings', () => {
+    const fields = Array.from({ length: 201 }, (_, i) => control(String(i), 150, 20 + i * 20, {
+      regionId: String(i), subKind: 'field', rect: makeBoxRect(150, 20 + i * 20, 1650, 28 + i * 20),
+    }));
+    const screen = { width: 1800, height: 4320 };
+    const full = analyzeSpacingAndGeometry(fields.slice(0, 200), screen);
+    expect(full.findings).toHaveLength(200);
+    expect(full.truncation).toBeUndefined();
+    expect(analyzeSpacingAndGeometry(fields, screen).truncation?.findings?.limit).toBe(200);
+  });
+
+  it('uses inclusive nav tolerances and excludes all occurrences of the same ID', () => {
+    const item = (id: string, y: number, h: number) => control(id, 0, y, {
+      inNavContainer: true, wrappedLineCount: 2, rect: makeBoxRect(0, y, 32, y + h),
+    });
+    const controls = [item('a', 10, 22), item('b', 14, 24), item('c', 18.01, 24),
+      item('d', 18, 26.01), item('same', 50, 22), item('same', 51, 22)];
+    const result = analyzeDomLayoutRules(controls, viewport);
+    expect(result.findings.map(f => f.subject.id).sort()).toEqual(['c', 'd', 'same', 'same']);
+  });
+
+  it('counts all 5,000 isolated two-line navigation items without scanning every peer', () => {
+    const controls = Array.from({ length: 5000 }, (_, i) =>
+      control(String(i), 10, i * 6, { inNavContainer: true, wrappedLineCount: 2 }));
+    const run = () => analyzeDomLayoutRules(controls, wide);
+    expect(run().truncation?.findings).toMatchObject({
+      attempted: 5000, retained: 80, droppedByRule: { 'control-unexpected-wrap': 4920 },
+    });
+    const samples = Array.from({ length: 5 }, () => run().analysisTimeMs);
+    console.info('navigation 5k', samples);
+    expect(median(samples)).toBeLessThan(50);
   });
 
   it('keeps page overflow ahead of 90 wraps and counts the 11 omitted wraps', () => {
@@ -111,7 +167,7 @@ describe('platform applicability and stage budgets', () => {
         overlapRect: rect, overlapDepthPx: 5, reason: 'sticky-header',
       }],
     });
-    expect(result.findings.slice(0, 2).map(f => f.rule)).toEqual(['table-header-cell-misalign', 'element-overlap']);
+    expect(result.findings.slice(0, 2).map(f => f.rule).sort()).toEqual(['element-overlap', 'table-header-cell-misalign']);
   });
 
   it('preserves page signals at the 300/301 global boundary and reports only actual merge loss', () => {
@@ -296,6 +352,69 @@ describe('indexed form matching', () => {
       control('missing', 0, 105, { subKind: 'label', associatedControlId: 'absent' }),
     ];
     expect(indexedForm(atoms)).toEqual(['y/l/f/-5']);
+  });
+
+  it('deduplicates instance pairs without collapsing repeated IDs across regions or layers', () => {
+    const atoms = ['main', 'other', 'main'].flatMap((regionId, i) => {
+      const group = { regionId, fixedOverlayGroupId: i === 2 ? 'overlay' : undefined };
+      return [
+        control('l', 20, 100 + 60 * i, { ...group, subKind: 'label', associatedControlId: 'f' }),
+        control('f', 70, 105 + 60 * i, { ...group, subKind: 'field' }),
+      ];
+    });
+    const findings = analyzeSpacingAndGeometry(atoms, viewport).findings.filter(f => f.rule === 'form-label-control-misalign');
+    expect(findings.map(f => [f.subject.regionId, f.anchor.fixedOverlayGroupId, f.deltaPx])).toEqual([
+      ['main', undefined, -5], ['main', 'overlay', -5], ['other', undefined, -5],
+    ]);
+  });
+
+  it('visits the canonical equal-gap winner even when it is last by vertical position', () => {
+    const label = control('label', 10, 100, { subKind: 'label' });
+    const fields = Array.from({ length: 150 }, (_, i) => {
+      const top = 115 - i / 100;
+      return control(String(i).padStart(3, '0'), 60, top, {
+        subKind: 'field', ancestorAtomIds: ['form'], rect: makeBoxRect(60, top, 92, top + 1),
+      });
+    });
+    const result = analyzeSpacingAndGeometry([label, ...fields], viewport);
+    expect(result.findings.find(f => f.rule === 'form-label-control-misalign')?.anchor.id).toBe('000');
+    expect(result.truncation?.candidates?.form).toMatchObject({ examined: 1, truncatedQueries: 0 });
+  });
+
+  it.each([false, true])('discloses actual exhaustion of a label search with duplicate IDs = %s', duplicate => {
+    const label = control('label', 10, 100, { subKind: 'label', associatedControlId: duplicate ? 'f' : undefined });
+    const fields = Array.from({ length: 97 }, (_, i) => control(duplicate ? 'f' : String(i), 60 + i / 10, 100, {
+      subKind: 'field', ancestorAtomIds: ['label'], rect: makeBoxRect(60 + i / 10, 100, 90 + i / 10, 101),
+    }));
+    const run = (n: number) => analyzeSpacingAndGeometry([label, ...fields.slice(0, n)], viewport);
+    expect(run(96).truncation?.candidates?.form?.truncatedQueries ?? 0).toBe(0);
+    expect(run(97).truncation?.candidates?.form).toEqual({ limit: 96, examined: 96, truncatedQueries: 1 });
+  });
+
+  it.each([false, true])('prunes equal-gap branches for 5,000 stacked controls, duplicate explicit IDs = %s', duplicate => {
+    // One taller label forces a verifiable misalignment without triggering collision saturation.
+    const atoms = Array.from({ length: 5000 }, (_, i) => {
+      const label = i % 2 === 0;
+      const id = (label ? 'l' : 'f') + (duplicate ? '' : String(i));
+      const x = label ? 20 : 80;
+      return control(id, x, 100, {
+        subKind: label ? 'label' : 'field', selector: '#' + i, ancestorAtomIds: ['form'],
+        rect: makeBoxRect(x, 100, x + 32, i === 4998 ? 111 : 101),
+        ...(duplicate && label ? { associatedControlId: 'f' } : {}),
+      });
+    });
+    const measure = () => {
+      const result = analyzeSpacingAndGeometry(atoms, viewport, { maxAtoms: 5000 });
+      // Check the exact amount of work, independent of concurrent browser tests.
+      expect(result.truncation?.candidates?.form).toEqual({ limit: 96, examined: 2500, truncatedQueries: 0 });
+      expect(result.findings.filter(f => f.rule === 'form-label-control-misalign')).toMatchObject([
+        { subject: { selector: '#4998' }, anchor: { selector: '#1' }, deltaPx: 5 },
+      ]);
+      return result.analysisTimeMs;
+    };
+    measure();
+    const samples = Array.from({ length: 5 }, measure);
+    console.info('stacked form 5k', duplicate ? 'duplicate' : 'implicit', samples, 'median', median(samples));
   });
 
   it.each([true, false])('keeps 5,000 atoms below 50ms with explicit association = %s', explicit => {

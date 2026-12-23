@@ -664,6 +664,7 @@ export interface TruncationDiagnostics {
     /** Candidate comparisons and capacity evictions, excluding geometric expiry. */
     readonly activeWindow?: CandidateCounts;
     readonly spacing?: CandidateCounts;
+    readonly form?: CandidateCounts;
     readonly gridSkipped?: number;
   };
   readonly findings?: {

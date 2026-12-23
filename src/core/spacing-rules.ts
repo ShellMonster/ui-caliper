@@ -18,7 +18,7 @@ import {
   validateViewportDimensions,
 } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
+import { finalizeFindings } from './finding-collector.js';
 import { RULE_CATALOG } from './rule-catalog.js';
 import { retainCanonicalAtoms } from './rails.js';
 import { buildSpatialIndex, obbIntersects, type SpatialIndex } from './spatial-index.js';
@@ -127,6 +127,7 @@ const MAX_SPACING_FINDINGS = 200;
 const MAX_GRID_CHECK_ITEMS = 250;
 const MAX_COMPARISONS_PER_ATOM = 96;
 const MAX_BLOCK_COMPARISONS = 64;
+const MAX_FORM_CANDIDATES = 96;
 
 function validateFiniteRange(
   name: string,
@@ -309,6 +310,87 @@ interface RecordedGridMeasurement {
   readonly desc: string;
 }
 
+// A field's facing edge is projected onto the positive search direction.
+// Subtree bounds allow equal-distance branches to be skipped only when they
+// cannot improve the canonical tie-break, even after rounding the gap.
+interface FieldRange {
+  minEdge: number;
+  maxEdge: number;
+  top: number;
+  bottom: number;
+  firstRank: number;
+  field?: VisualAtom;
+  left?: FieldRange;
+  right?: FieldRange;
+}
+
+function indexFieldEdges(fields: VisualAtom[], rtl: boolean, ranks: Map<VisualAtom, number>): FieldRange {
+  const edge = (field: VisualAtom) => rtl ? -field.rect.right : field.rect.left;
+  fields.sort((a, b) => edge(a) - edge(b) || a.rect.top - b.rect.top);
+  function build(start: number, end: number): FieldRange {
+    if (end - start === 1) {
+      const field = fields[start];
+      const { top, bottom } = field.rect;
+      return { minEdge: edge(field), maxEdge: edge(field), top, bottom, firstRank: ranks.get(field)!, field };
+    }
+    const mid = (start + end) >>> 1;
+    const left = build(start, mid);
+    const right = build(mid, end);
+    return {
+      minEdge: left.minEdge, maxEdge: right.maxEdge,
+      top: Math.min(left.top, right.top), bottom: Math.max(left.bottom, right.bottom),
+      firstRank: Math.min(left.firstRank, right.firstRank),
+      left, right,
+    };
+  }
+  return build(0, fields.length);
+}
+
+interface FormSearch {
+  examined: number;
+  truncated: boolean;
+  best?: { field: VisualAtom; boxGapX: number; rank: number; isRtl: boolean };
+}
+
+function considerField(label: VisualAtom, field: VisualAtom, rank: number, search: FormSearch) {
+  if (search.examined >= MAX_FORM_CANDIDATES) {
+    search.truncated = true;
+    return;
+  }
+  search.examined++;
+  if (field.regionId !== label.regionId || field.id === label.id ||
+      (field.fixedOverlayGroupId ?? '') !== (label.fixedOverlayGroupId ?? '') ||
+      label.ancestorAtomIds.includes(field.id) || field.ancestorAtomIds.includes(label.id)) return;
+  const minH = Math.min(label.rect.height, field.rect.height);
+  if (minH <= 0 || verticalOverlap(label, field) < minH * 0.4) return;
+  const isRtl = label.isRtl === true && field.isRtl === true;
+  const boxGapX = round2(isRtl ? label.rect.left - field.rect.right : field.rect.left - label.rect.right);
+  if (boxGapX < 0 || boxGapX > 64) return;
+  const best = search.best;
+  if (!best || boxGapX < best.boxGapX || (boxGapX === best.boxGapX && rank < best.rank)) {
+    search.best = { field, boxGapX, rank, isRtl };
+  }
+}
+
+function searchFieldEdges(node: FieldRange, origin: number, label: VisualAtom, search: FormSearch): void {
+  if (search.truncated || node.bottom <= label.rect.top || node.top >= label.rect.bottom ||
+      round2(node.maxEdge - origin) < 0) return;
+  const minGap = Math.max(0, round2(node.minEdge - origin));
+  const best = search.best;
+  if (minGap > 64 || (best && (minGap > best.boxGapX ||
+      (minGap === best.boxGapX && node.firstRank >= best.rank)))) return;
+  if (node.field) {
+    considerField(label, node.field, node.firstRank, search);
+    return;
+  }
+  const left = node.left!;
+  const right = node.right!;
+  // Top-order packing can put the canonical winner in the right subtree.
+  const rightFirst = right.firstRank < left.firstRank && Math.max(0, round2(right.minEdge - origin)) === minGap;
+  searchFieldEdges(rightFirst ? right : left, origin, label, search);
+  searchFieldEdges(rightFirst ? left : right, origin, label, search);
+}
+
 /**
  * Pure O(N log N) Bounded-Work Cross-Platform Geometric Spacing, Margin, Padding,
  * Collision/Overflow, Mobile Spec, and Optional Strict Grid-Step Analyzer.
@@ -392,11 +474,15 @@ export function analyzeSpacingAndGeometry(
   let truncatedLimit = 0;
   let candidateTruncatedQueries = 0;
   let candidateExamined = 0;
+  let formTruncatedQueries = 0;
+  let formExamined = 0;
   let findingAttempts = 0;
   let findingsTruncated = false;
+  const canonicalIndex = new Map<VisualAtom, number>();
   const atomById = new Map<string, VisualAtom>();
   const ancestorSets = new Map<string, Set<string>>();
-  for (const atom of atoms) {
+  for (const [index, atom] of atoms.entries()) {
+    canonicalIndex.set(atom, index);
     atomById.set(atom.id, atom);
     ancestorSets.set(atom.id, new Set(atom.ancestorAtomIds));
   }
@@ -418,15 +504,15 @@ export function analyzeSpacingAndGeometry(
     spacingMetrics: SpacingAnnotation,
     dedupeSuffix = '',
   ) => {
+    const a = canonicalIndex.get(subject)!;
+    const b = canonicalIndex.get(anchor)!;
+    const key = `${rule}:${Math.min(a, b)}|${Math.max(a, b)}:${dedupeSuffix}`;
+    if (seenKeys.has(key)) return;
     findingAttempts++;
     if (findings.length >= MAX_SPACING_FINDINGS) {
       findingsTruncated = true;
       return;
     }
-    const pairKey =
-      subject.id < anchor.id ? `${subject.id}|${anchor.id}` : `${anchor.id}|${subject.id}`;
-    const key = `${rule}:${pairKey}${dedupeSuffix ? `:${dedupeSuffix}` : ''}`;
-    if (seenKeys.has(key)) return;
     seenKeys.add(key);
     findings.push({
       id: '',
@@ -2612,89 +2698,74 @@ export function analyzeSpacingAndGeometry(
     const groupKeyFor = (atom: VisualAtom, rtl: boolean) =>
       JSON.stringify([atom.regionId, atom.fixedOverlayGroupId ?? '', rtl]);
     const fieldsById = new Map<string, VisualAtom>();
-    const repeatedIds = new Map<string, VisualAtom[]>();
-    const implicit = labelAtoms.some(label => label.associatedControlId === undefined);
-    const buckets = new Map<string, VisualAtom[]>();
+    const repeatedIds = new Set<string>();
     for (const field of fieldAtoms) {
-      const first = fieldsById.get(field.id);
-      if (!first) fieldsById.set(field.id, field);
-      else {
-        const duplicates = repeatedIds.get(field.id) ?? [first];
-        duplicates.push(field);
-        repeatedIds.set(field.id, duplicates);
-      }
-      if (implicit) {
-        const key = groupKeyFor(field, field.isRtl === true);
-        const bucket = buckets.get(key) ?? [];
-        bucket.push(field);
-        buckets.set(key, bucket);
-      }
+      if (fieldsById.has(field.id)) repeatedIds.add(field.id);
+      fieldsById.set(field.id, field);
     }
 
-    // Query both axes so a tall column does not scan every row. A pair is RTL
-    // only when both members are RTL. Keep the exact rounded gap check below.
-    const indexes = new Map<string, SpatialIndex<VisualAtom>>();
-    for (const [key, fields] of buckets) {
-      indexes.set(key, buildSpatialIndex(fields.map((field, orderKey) => ({
-        minX: field.rect.left, maxX: field.rect.right,
-        minY: field.rect.top, maxY: field.rect.bottom,
-        orderKey, value: field,
-      }))));
-    }
-    const candidatesFor = (label: VisualAtom) => {
+    // Only build buckets requested by labels. A mixed-direction pair uses
+    // the left edge, so an RTL field can be indexed in either direction.
+    const bucketKey = (atom: VisualAtom, id: string | undefined, rtl: boolean, leftward: boolean) =>
+      JSON.stringify([atom.regionId, atom.fixedOverlayGroupId ?? '', id, rtl, leftward]);
+    const buckets = new Map<string, { fields: VisualAtom[]; leftward: boolean }>();
+    for (const label of labelAtoms) {
       const id = label.associatedControlId;
-      if (id !== undefined) {
-        const field = fieldsById.get(id);
-        return field ? repeatedIds.get(id) ?? [field] : [];
-      }
-      const candidates: VisualAtom[] = [];
+      if (id !== undefined && !repeatedIds.has(id)) continue;
       for (const rtl of [false, true]) {
-        const index = indexes.get(groupKeyFor(label, rtl));
-        if (!index) continue;
         const leftward = rtl && label.isRtl === true;
-        const { left, top, right, bottom } = label.rect;
-        const matches = index.queryRect(
-          leftward ? left - 64.01 : right - 0.01, top,
-          leftward ? left + 0.01 : right + 64.01, bottom, index.size,
-        );
-        candidates.push(...matches);
+        const key = bucketKey(label, id, rtl, leftward);
+        if (!buckets.has(key)) buckets.set(key, { fields: [], leftward });
       }
-      return candidates;
-    };
+    }
+    const indexes = new Map<string, FieldRange>();
+    if (buckets.size) {
+      for (const field of fieldAtoms) {
+        const rtl = field.isRtl === true;
+        for (const leftward of rtl ? [false, true] : [false]) {
+          buckets.get(bucketKey(field, undefined, rtl, leftward))?.fields.push(field);
+          if (repeatedIds.has(field.id)) {
+            buckets.get(bucketKey(field, field.id, rtl, leftward))?.fields.push(field);
+          }
+        }
+      }
+      for (const [key, bucket] of buckets) {
+        if (bucket.fields.length) indexes.set(key, indexFieldEdges(bucket.fields, bucket.leftward, canonicalIndex));
+      }
+    }
 
     for (const lbl of labelAtoms) {
       if (findings.length >= MAX_SPACING_FINDINGS) {
         findingsTruncated = true;
         break;
       }
-      let bestField: { field: VisualAtom; boxGapX: number; gapX: number; isRtl: boolean } | null = null;
-      for (const fld of candidatesFor(lbl)) {
-        if (fld.regionId !== lbl.regionId || lbl.id === fld.id ||
-            lbl.ancestorAtomIds.includes(fld.id) || fld.ancestorAtomIds.includes(lbl.id)) continue;
-        if ((fld.fixedOverlayGroupId ?? '') !== (lbl.fixedOverlayGroupId ?? '')) continue;
-        const vOv = verticalOverlap(lbl, fld);
-        const minH = Math.min(lbl.rect.height, fld.rect.height);
-        if (minH <= 0 || vOv < minH * 0.4) continue;
-        const isRtlPair = lbl.isRtl === true && fld.isRtl === true;
-        const boxGapX = isRtlPair
-          ? round2(lbl.rect.left - fld.rect.right)
-          : round2(fld.rect.left - lbl.rect.right);
-        if (boxGapX < 0 || boxGapX > 64) continue;
-        const visualGapX = isRtlPair
-          ? boxGapX
-          : lbl.textRightPx !== undefined
-            ? round2(fld.rect.left - lbl.textRightPx)
-            : boxGapX;
-        if (!bestField || boxGapX < bestField.boxGapX ||
-          (boxGapX === bestField.boxGapX && compareVisualAtoms(fld, bestField.field) < 0)) {
-          bestField = { field: fld, boxGapX, gapX: visualGapX, isRtl: isRtlPair };
+      const search: FormSearch = { examined: 0, truncated: false };
+      const id = lbl.associatedControlId;
+      if (id !== undefined && !repeatedIds.has(id)) {
+        const field = fieldsById.get(id);
+        if (field) considerField(lbl, field, canonicalIndex.get(field)!, search);
+      } else {
+        for (const rtl of [false, true]) {
+          const leftward = rtl && lbl.isRtl === true;
+          const index = indexes.get(bucketKey(lbl, id, rtl, leftward));
+          if (index) searchFieldEdges(index, leftward ? -lbl.rect.left : lbl.rect.right, lbl, search);
         }
       }
+      formExamined += search.examined;
+      if (search.truncated) {
+        formTruncatedQueries++;
+        candidateTruncatedQueries++;
+        truncatedLimit = Math.max(truncatedLimit, MAX_FORM_CANDIDATES);
+      }
+      const bestField = search.best;
       if (!bestField) continue;
+      const gapX = !bestField.isRtl && lbl.textRightPx !== undefined
+        ? round2(bestField.field.rect.left - lbl.textRightPx)
+        : bestField.boxGapX;
 
       const groupKey = groupKeyFor(lbl, bestField.isRtl);
       const list = pairsByRegion.get(groupKey) ?? [];
-      list.push({ label: lbl, field: bestField.field, gapX: bestField.gapX });
+      list.push({ label: lbl, field: bestField.field, gapX });
       pairsByRegion.set(groupKey, list);
 
       const midYDelta = round2(lbl.rect.midY - bestField.field.rect.midY);
@@ -3036,7 +3107,6 @@ export function analyzeSpacingAndGeometry(
     candidateTruncatedQueries++;
     candidateExamined += recordedGridItems.length;
   }
-  if (findings.length >= MAX_SPACING_FINDINGS) findingsTruncated = true;
   const finalizedFindings = finalizeFindings(findings, 'SP');
   const truncation: TruncationDiagnostics | undefined =
     atomTruncated || truncatedLimit > 0 || findingsTruncated
@@ -3055,7 +3125,10 @@ export function analyzeSpacingAndGeometry(
                 candidates: {
                   limit: truncatedLimit,
                   truncatedQueries: candidateTruncatedQueries,
-                  examined: candidateExamined,
+                  examined: candidateExamined + formExamined,
+                  ...(formExamined ? {
+                    form: { limit: MAX_FORM_CANDIDATES, truncatedQueries: formTruncatedQueries, examined: formExamined },
+                  } : {}),
                   ...(gridSkipped ? { gridSkipped } : {}),
                 },
               }

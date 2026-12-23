@@ -11,6 +11,13 @@ import { describeFinding, toReportFinding } from '../src/report/finding-evidence
 const REPO_ROOT = resolve(__dirname, '..');
 const CJK_RE = /[\u4e00-\u9fff]/;
 
+function isAllowedCoreImport(file: string, spec: string): boolean {
+  if (spec.startsWith('node:')) return true;
+  if (!spec.startsWith('./') && !spec.startsWith('../')) return false;
+  const target = resolve(dirname(file), spec);
+  return target.startsWith(join(REPO_ROOT, 'src', 'core') + sep);
+}
+
 function* sourceFiles(dir: string): Generator<string> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
@@ -134,7 +141,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
       if (layer(file) === 'core') {
         coreFiles++;
         for (const spec of imports) {
-          if (spec.startsWith('node:') || (spec.startsWith('./') && targetLayer(spec) === 'core')) continue;
+          if (isAllowedCoreImport(file, spec)) continue;
           violations.push(file + ' imports ' + spec);
         }
       }
@@ -146,6 +153,13 @@ describe('Architecture & SSOT Permanent Guards', () => {
     }
     expect(coreFiles).toBeGreaterThan(0);
     expect(violations).toEqual([]);
+  });
+
+  it('resolves parent-relative imports from nested core modules before checking the boundary', () => {
+    const file = join(REPO_ROOT, 'src', 'core', 'sub', 'x.ts');
+    expect(isAllowedCoreImport(file, '../geometry.js')).toBe(true);
+    expect(isAllowedCoreImport(file, '../../adapters/web/browser.js')).toBe(false);
+    expect(isAllowedCoreImport(file, '../../core-other/x.js')).toBe(false);
   });
 
   it('recognizes type-only, dynamic and augmentation references without parsing comments as code', () => {
