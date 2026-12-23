@@ -1,3 +1,4 @@
+import { validateBoxRect, validateViewportDimensions } from '../../core/geometry.js';
 import type {
   AtomKind,
   BoxRect,
@@ -44,18 +45,22 @@ export interface DomExtractResult {
     readonly tableRowsSampled: number;
     readonly virtualItemsSampled: number;
     readonly extractTimeMs: number;
-    /** Reaching the cap does not prove that another atom exists. */
-    readonly budgetReached: boolean;
-    readonly stopReason: 'complete' | 'max-atoms' | 'max-dom-nodes';
-    readonly candidatesSampled: number;
-    readonly probedOpticalAtomIds: readonly string[];
-    readonly supplementalNodesVisited: number;
-    readonly supplementalBudgetReached: boolean;
-    readonly signalNodesIndexed: number;
-    readonly textNodesScanned: number;
-    readonly clipScanned: number;
-  };
+  } & (SamplingEvidence | { readonly [K in keyof SamplingEvidence]?: never });
 }
+
+interface SamplingEvidence {
+  /** Reaching the cap does not prove that another atom exists. */
+  readonly budgetReached: boolean;
+  readonly stopReason: 'complete' | 'max-atoms' | 'max-dom-nodes' | 'max-visibility-nodes';
+  readonly candidatesSampled: number;
+  readonly probedOpticalAtomIds: readonly string[];
+  readonly supplementalNodesVisited: number;
+  readonly supplementalBudgetReached: boolean;
+  readonly signalNodesIndexed: number;
+  readonly textNodesScanned: number;
+  readonly clipScanned: number;
+}
+type CurrentDomExtractResult = DomExtractResult & { readonly stats: SamplingEvidence };
 
 /** Transport is opt-in at the evaluate boundary. Scanner options keep their object result. */
 export interface ExtractVisualAtomsOptions extends DomExtractOptions {
@@ -66,45 +71,61 @@ export type ExtractedVisualAtomsResult = DomExtractResult;
 
 // The wire format has no nullable fields. Optional properties may be absent (JSON) or
 // explicitly undefined (Playwright objects), but null is never a measurement.
-type Check = (value: unknown) => boolean;
+type Check = (value: unknown, path: string) => boolean;
 const string: Check = value => typeof value === 'string';
 const boolean: Check = value => typeof value === 'boolean';
 const finite: Check = Number.isFinite;
 const count: Check = value => Number.isSafeInteger(value) && (value as number) >= 0;
 const oneOf = (...values: string[]): Check => value => typeof value === 'string' && values.includes(value);
-const array = (check: Check, length?: number): Check => value => {
-  if (!Array.isArray(value) || (length !== undefined && value.length !== length)) return false;
-  for (const item of value) if (!check(item)) return false;
+const array = (check: Check, max: number, exact = false): Check => (value, path) => {
+  if (!Array.isArray(value)) return false;
+  if (value.length > max || (exact && value.length !== max)) {
+    throw new RangeError(`${path}.length must be ${exact ? '' : 'at most '}${max}`);
+  }
+  for (let i = 0; i < value.length; i++) {
+    if (!check(value[i], `${path}[${i}]`)) throw new TypeError(`Invalid ${path}[${i}]`);
+  }
   return true;
 };
 const record = (required: Record<string, Check>, optional: Record<string, Check> = {}): Check => {
   const keys = Object.keys(required);
-  return value => {
+  return (value, path) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return false;
     const obj = value as Record<string, unknown>;
-    for (const key of keys) if (!Object.hasOwn(obj, key) || !required[key](obj[key])) return false;
+    for (const key of keys) {
+      if (!Object.hasOwn(obj, key) || !required[key](obj[key], `${path}.${key}`)) {
+        throw new TypeError(`Invalid ${path}.${key}`);
+      }
+    }
     for (const key in obj) {
       if (Object.hasOwn(required, key)) continue;
-      if (!Object.hasOwn(optional, key) || (obj[key] !== undefined && !optional[key](obj[key]))) return false;
+      if (!Object.hasOwn(optional, key) || (obj[key] !== undefined && !optional[key](obj[key], `${path}.${key}`))) {
+        throw new TypeError(`Invalid ${path}.${key}`);
+      }
     }
     return true;
   };
 };
 const edges = { left: finite, top: finite, right: finite, bottom: finite };
-const box = record({ ...edges, width: finite, height: finite, midX: finite, midY: finite });
-const rgb = array(finite, 3);
+const boxFields = record({ ...edges, width: finite, height: finite, midX: finite, midY: finite });
+const box: Check = (value, path) => {
+  if (!boxFields(value, path)) return false;
+  validateBoxRect(path, value as BoxRect);
+  return true;
+};
+const rgb = array(finite, 3, true);
 const side = oneOf('top', 'right', 'bottom', 'left');
 const source = oneOf('dom-layout', 'dom-paint', 'accessibility-tree', 'native-view', 'window-insets',
   'pixel-refined', 'explicit-config', 'heuristic-default');
 const atom = record({
   id: string, kind: oneOf('control', 'card', 'heading', 'table'), tag: string, label: string,
-  selector: string, regionId: string, ancestorAtomIds: array(string), rect: box,
+  selector: string, regionId: string, ancestorAtomIds: array(string, 5000), rect: box,
 }, {
   subKind: oneOf('button', 'field', 'segmented', 'pill', 'card', 'heading', 'table', 'label', 'nav-link'),
   text: string, testId: string, navGroupId: string, directParentId: string, controlGroupId: string,
   columnGroupId: string, formId: string, embeddedInFieldId: string, embeddedInControlId: string,
-  associatedControlId: string, compoundExemptIds: array(string), fixedOverlayGroupId: string,
+  associatedControlId: string, compoundExemptIds: array(string, 5000), fixedOverlayGroupId: string,
   controlTag: string, tableCellId: string, clippedFocusEdge: side,
   borderRadiusPx: finite, topBorderRadiusPx: finite, bottomBorderRadiusPx: finite, bottomIndicatorPx: finite,
   wrappedLineCount: count, fontSizePx: finite, fontWeight: finite, visualBelowGapPx: finite, textRightPx: finite,
@@ -119,8 +140,8 @@ const atom = record({
   isVerticalStackControl: boolean, inTableCell: boolean, isCircularControl: boolean, inTableBodyCell: boolean,
   inStickyTableCell: boolean, isVerticallyStackedInCell: boolean, isRightAlignedText: boolean,
   isFlexStretched: boolean, hasLeadingIcon: boolean, hasTrailingIcon: boolean,
-  floatingBadgeRects: array(box), textLineRects: array(box), clippedFocusContainerRect: box,
-  orientedQuad: array(finite, 8), contentBounds: record(edges),
+  floatingBadgeRects: array(box, 24), textLineRects: array(box, 12), clippedFocusContainerRect: box,
+  orientedQuad: array(finite, 8, true), contentBounds: record(edges),
   iconTextHint: record({ icon: box, text: box, textColor: rgb }, {
     strokeColor: rgb, outlinedRect: record({ strokeWidthPx: finite, fillColor: rgb }),
   }),
@@ -129,46 +150,89 @@ const atom = record({
 });
 const pageSignals = record({}, {
   horizontalOverflowPx: finite, horizontalOverflowSelector: string, horizontalOverflowLabel: string,
-  horizontalOverflowRect: box, hasDockedSidebar: boolean, watermarksIsolated: count, separatorRects: array(box),
+  horizontalOverflowRect: box, hasDockedSidebar: boolean, watermarksIsolated: count, separatorRects: array(box, 64),
   tableColumnDrifts: array(record({
     tableSelector: string, tableLabel: string, columnIndex: count, headerLabel: string, headerRect: box,
     cellRect: box, leftDeltaPx: finite, rightDeltaPx: finite,
-  })),
+  }), 72),
   distortedImages: array(record({
     selector: string, label: string, rect: box, naturalWidth: finite, naturalHeight: finite, renderedWidth: finite,
     renderedHeight: finite, broken: boolean, aspectRatioFactor: finite,
-  })),
+  }), 40),
   containerOverflows: array(record({
     kind: oneOf('text-protrusion', 'row-protrusion', 'silent-clip'), containerSelector: string,
     containerLabel: string, containerRect: box, offenderSelector: string, offenderLabel: string,
     offenderRect: box, direction: side, overflowPx: finite,
-  })),
+  }), 40),
   occludedControls: array(record({
     occluderSelector: string, occluderLabel: string, occluderRect: box, occludedSelector: string,
     occludedLabel: string, occludedRect: box, overlapRect: box, overlapDepthPx: finite,
     reason: oneOf('sticky-header', 'fixed-overlay', 'stacking-context'),
-  })),
+  }), 12),
+});
+const boundedCount = (max: number): Check => (value, path) => count(value, path) && (value as number) <= max;
+const baseStats = {
+  domNodesVisited: boundedCount(100000), prunedSubtrees: boundedCount(100512),
+  tableRowsSampled: boundedCount(100000), virtualItemsSampled: boundedCount(100000),
+  extractTimeMs: (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0,
+};
+const legacyStats = record(baseStats);
+const currentStats = record({
+  ...baseStats, budgetReached: boolean,
+  stopReason: oneOf('complete', 'max-atoms', 'max-dom-nodes', 'max-visibility-nodes'),
+  candidatesSampled: boundedCount(5000), supplementalNodesVisited: boundedCount(512),
+  signalNodesIndexed: boundedCount(100512), textNodesScanned: boundedCount(180), clipScanned: boundedCount(120),
+  supplementalBudgetReached: boolean, probedOpticalAtomIds: array(string, 120),
 });
 const extractedResult = record({
-  viewport: record({ width: count, height: count }), atoms: array(atom),
-  stats: record({
-    domNodesVisited: count, prunedSubtrees: count, tableRowsSampled: count, virtualItemsSampled: count,
-    extractTimeMs: finite, budgetReached: boolean, stopReason: oneOf('complete', 'max-atoms', 'max-dom-nodes'),
-    probedOpticalAtomIds: array(string), candidatesSampled: count, supplementalNodesVisited: count,
-    signalNodesIndexed: count, textNodesScanned: count, clipScanned: count, supplementalBudgetReached: boolean,
-  }),
-}, { pageMeta: pageSignals, opticalOcclusions: array(box) });
+  viewport: record({ width: count, height: count }),
+  stats: (value, path) => {
+    // Only the complete five-field legacy shape lacks sampling evidence. Never
+    // fill in a stop reason or infer which atoms were probed from an old view.
+    const legacy = value && typeof value === 'object' &&
+      Object.keys(value).every(key => Object.hasOwn(baseStats, key));
+    return (legacy ? legacyStats : currentStats)(value, path);
+  },
+  atoms: array(atom, 5000),
+}, { pageMeta: pageSignals, opticalOcclusions: array(box, 64) });
 
 /** Node-side boundary for both structured and string evaluate results. */
 export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult | string): ExtractedVisualAtomsResult {
   const result: ExtractedVisualAtomsResult = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (!extractedResult(result)) throw new TypeError('Invalid DOM extraction result');
-  const { budgetReached, stopReason, probedOpticalAtomIds } = result.stats;
+  if (!result || !Array.isArray(result.atoms)) throw new TypeError('Invalid DOM extraction atoms');
+  if (result.atoms.length > 5000) throw new RangeError('atoms.length exceeds 5000');
+  const stats = result.stats;
+  if (stats?.candidatesSampled !== undefined && stats.candidatesSampled < result.atoms.length) {
+    throw new RangeError('stats.candidatesSampled is less than atoms.length');
+  }
+  validateViewportDimensions(result.viewport);
+  if (!extractedResult(result, 'result')) throw new TypeError('Invalid DOM extraction result');
+  const visited = stats.domNodesVisited + (stats.supplementalNodesVisited ?? 0);
+  if (stats.prunedSubtrees > visited) throw new RangeError('stats.prunedSubtrees exceeds visited nodes');
+  if (stats.tableRowsSampled + stats.virtualItemsSampled > stats.domNodesVisited) {
+    throw new RangeError('stats.tableRowsSampled + stats.virtualItemsSampled exceeds stats.domNodesVisited');
+  }
   const ids = new Set(result.atoms.map(item => item.id));
-  if (budgetReached !== (stopReason !== 'complete') || ids.size !== result.atoms.length ||
-      probedOpticalAtomIds.length > 120 || new Set(probedOpticalAtomIds).size !== probedOpticalAtomIds.length ||
-      probedOpticalAtomIds.some(id => !ids.has(id))) {
-    throw new TypeError('Inconsistent DOM extraction budget or atom IDs');
+  if (ids.size !== result.atoms.length) throw new TypeError('Duplicate atoms[].id');
+  if (stats.stopReason === undefined) return result;
+  // An explicitly scoped root can contribute one atom outside the descendant index.
+  if (stats.candidatesSampled > stats.signalNodesIndexed + 1 || stats.candidatesSampled > stats.domNodesVisited + 1) {
+    throw new RangeError('stats.candidatesSampled exceeds indexed or visited nodes');
+  }
+  if (stats.signalNodesIndexed + stats.prunedSubtrees > visited) {
+    throw new RangeError('stats.signalNodesIndexed + stats.prunedSubtrees exceeds visited nodes');
+  }
+  if (stats.clipScanned > stats.signalNodesIndexed) throw new RangeError('stats.clipScanned exceeds stats.signalNodesIndexed');
+  if (stats.budgetReached !== (stats.stopReason !== 'complete') ||
+      (!stats.budgetReached && stats.supplementalNodesVisited > 0)) {
+    throw new TypeError('Inconsistent stats.budgetReached, stats.stopReason or stats.supplementalNodesVisited');
+  }
+  if (stats.supplementalBudgetReached && stats.supplementalNodesVisited !== 512) {
+    throw new TypeError('Inconsistent stats.supplementalBudgetReached');
+  }
+  const probed = stats.probedOpticalAtomIds;
+  if (new Set(probed).size !== probed.length || probed.some(id => !ids.has(id))) {
+    throw new TypeError('Invalid stats.probedOpticalAtomIds');
   }
   return result;
 }
@@ -189,11 +253,11 @@ export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult
 // extractVisualAtomsInBrowser<true> to carry the literal wire type through evaluate.
 export function extractVisualAtomsInBrowser<T extends boolean>(
   options: ExtractVisualAtomsOptions & { returnJsonString: T },
-): T extends true ? string : DomExtractResult;
-export function extractVisualAtomsInBrowser(options: DomExtractOptions & { returnJsonString?: false }): DomExtractResult;
-export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions): DomExtractResult | string;
-export function extractVisualAtomsInBrowser(options?: DomExtractOptions): DomExtractResult;
-export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions = {}): DomExtractResult | string {
+): T extends true ? string : CurrentDomExtractResult;
+export function extractVisualAtomsInBrowser(options: DomExtractOptions & { returnJsonString?: false }): CurrentDomExtractResult;
+export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions): CurrentDomExtractResult | string;
+export function extractVisualAtomsInBrowser(options?: DomExtractOptions & { returnJsonString?: false }): CurrentDomExtractResult;
+export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions = {}): CurrentDomExtractResult | string {
   // Phase 1 — read-only viewport, caches and root. Passing anonymous helpers as arguments
   // prevents tsx/esbuild keepNames from injecting free __name references into evaluate.
   const { local } = { local<T>(fn: T): T { return fn; } };
@@ -223,7 +287,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
 
   const round2 = local((n: number) => Math.round(n * 100) / 100);
 
-  const finish = local((result: DomExtractResult) => {
+  const finish = local((result: CurrentDomExtractResult) => {
     if (options.returnJsonString !== true) return result;
     return JSON.stringify(result, (key, value) => {
       // Optional undefined properties are omitted. Reject bad measurements before
@@ -602,17 +666,19 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
   // Every visited sibling (including pruned ones) contributes to :nth-of-type.
   // Index only the traversed prefix, never materialize parent.children per atom.
   const siblingPosition = new WeakMap<Element, number>();
-  const siblingCounts = new WeakMap<Element, Map<string, number>>();
+  const siblingCounts = new WeakMap<Node, Map<string, number>>();
   const indexSibling = local((el: Element) => {
-    const parent = el.parentElement;
+    const parent = el.parentNode;
     if (!parent) return;
     let counts = siblingCounts.get(parent);
     if (!counts) {
       counts = new Map();
       siblingCounts.set(parent, counts);
     }
-    const position = (counts.get(el.tagName) ?? 0) + 1;
-    counts.set(el.tagName, position);
+    // CSS :nth-of-type uses the expanded name, also for direct shadow children.
+    const key = `${el.namespaceURI}|${el.localName}`;
+    const position = (counts.get(key) ?? 0) + 1;
+    counts.set(key, position);
     siblingPosition.set(el, position);
   });
   const selectorPosition = local((el: Element) => {
@@ -625,7 +691,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     let position = 1;
     let sibling = el.previousElementSibling;
     for (let i = 0; sibling && i < 100000; i++, sibling = sibling.previousElementSibling) {
-      if (sibling.tagName === el.tagName) position++;
+      if (sibling.namespaceURI === el.namespaceURI && sibling.localName === el.localName) position++;
     }
     if (sibling) return 0;
     siblingPosition.set(el, position);
@@ -641,21 +707,22 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     let cur: HTMLElement | null = el;
     let depth = 0;
     while (cur && cur !== document.body && depth < 4) {
-      const tag = cur.tagName.toLowerCase();
+      const tag = cur.localName;
+      const idx = selectorPosition(cur);
+      const part = idx ? `${tag}:nth-of-type(${idx})` : tag;
       const parent: HTMLElement | null = cur.parentElement;
       if (!parent) {
         const root = cur.getRootNode();
         if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
-          parts.unshift(`>>> ${tag}`);
+          parts.unshift(`>>> ${part}`);
           cur = root.host;
           depth++;
           continue;
         }
-        parts.unshift(tag);
+        parts.unshift(part);
         break;
       }
-      const idx = selectorPosition(cur);
-      parts.unshift(idx ? `${tag}:nth-of-type(${idx})` : tag);
+      parts.unshift(part);
       cur = parent;
       depth++;
     }
@@ -2161,13 +2228,26 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     });
 
 
-    const stopReason = local((): DomExtractResult['stats']['stopReason'] =>
+    // Reversible visibility is lower priority than visible siblings. Revisit
+    // these branches once, within both the shared caps and a small sub-budget.
+    const deferred: Array<{ el: HTMLElement; shadowDepth: number }> = [];
+    const visibilityLimit = 256;
+    let checkingVisibility = false;
+    let visibilityNodes = 0;
+    let visibilityBudgetReached = false;
+    const stopReason = local((): SamplingEvidence['stopReason'] =>
       candidateElements.length >= maxAtoms ? 'max-atoms' :
-      domNodesVisited >= maxDomNodesVisited ? 'max-dom-nodes' : 'complete');
+      domNodesVisited >= maxDomNodesVisited ? 'max-dom-nodes' :
+      visibilityBudgetReached ? 'max-visibility-nodes' : 'complete');
     let supplementing = false;
-    const createElementWalker = local((scopeRoot: Node) =>
+    const createElementWalker = local((scopeRoot: Node, shadowDepth: number) =>
       document.createTreeWalker(scopeRoot, NodeFilter.SHOW_ELEMENT, {
         acceptNode(node) {
+          if (checkingVisibility && visibilityNodes >= visibilityLimit) {
+            visibilityBudgetReached = true;
+            return NodeFilter.FILTER_ACCEPT;
+          }
+          if (checkingVisibility) visibilityNodes++;
           supplementing = stopReason() !== 'complete';
           if (supplementing) {
             // FILTER_REJECT would still visit every remaining sibling in nextNode().
@@ -2181,7 +2261,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           }
           const el = node as HTMLElement;
           indexSibling(el);
-          if (SKIP_TAGS.has(el.tagName)) {
+          if (SKIP_TAGS.has(el.localName.toUpperCase())) {
             prunedSubtrees++;
             return NodeFilter.FILTER_REJECT;
           }
@@ -2242,19 +2322,22 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             return NodeFilter.FILTER_REJECT;
           }
 
-          // visibility is inherited but reversible. Descend through hidden hosts
-          // (including shadow hosts) without classifying the hidden element itself.
           if (style.visibility === 'hidden') {
             traversable.add(el);
+            if (!checkingVisibility) {
+              if (el.firstElementChild || el.shadowRoot?.firstElementChild) deferred.push({ el, shadowDepth });
+              return NodeFilter.FILTER_REJECT;
+            }
             return el.shadowRoot ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
           }
           if (rect.width < 2 && rect.height < 2) {
-            if (style.display === 'contents') {
+            // A zero-size positioning context can paint out-of-flow children.
+            // Accept hosts for shadow descent only, never as signal/atom boxes.
+            if (style.display === 'contents' || el.shadowRoot ||
+                style.overflowX === 'visible' || style.overflowY === 'visible') {
               traversable.add(el);
-              if (!supplementing && pageNotices.size) trackNoticeContent(el);
-              // Still accept shadow hosts with `display: contents` so walkRoot can descend into their open shadowRoot
-              if (el.shadowRoot) return NodeFilter.FILTER_ACCEPT;
-              return NodeFilter.FILTER_SKIP;
+              if (style.display === 'contents' && !supplementing && pageNotices.size) trackNoticeContent(el);
+              return el.shadowRoot ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
             }
             prunedSubtrees++;
             return NodeFilter.FILTER_REJECT;
@@ -3063,24 +3146,30 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     const walkRoot = local((scopeRoot: Node, shadowDepth: number) => {
       if (visitedRoots.has(scopeRoot)) return;
       visitedRoots.add(scopeRoot);
-      const w = createElementWalker(scopeRoot);
+      const w = createElementWalker(scopeRoot, shadowDepth);
       let current = w.nextNode();
-      while (current && !supplementalBudgetReached) {
+      while (current && !supplementalBudgetReached && !visibilityBudgetReached) {
         const el = current as HTMLElement;
-        const st = getStyle(el);
-        if (!supplementing && st.display !== 'contents' && st.visibility !== 'hidden') {
+        // Hosts accepted solely for shadow descent are absent from the index.
+        if (!supplementing && signalNodes.at(-1) === el) {
           classifyAndRecord(el);
           if (pageNotices.size) trackNoticeContent(el);
         }
         if (el.shadowRoot && shadowDepth < MAX_SHADOW_DEPTH) {
           walkRoot(el.shadowRoot, shadowDepth + 1);
         }
-        if (supplementalBudgetReached) break;
+        if (supplementalBudgetReached || visibilityBudgetReached) break;
         current = w.nextNode();
       }
     });
     if (rootScope.shadowRoot) walkRoot(rootScope.shadowRoot, 1);
     if (!supplementalBudgetReached) walkRoot(rootScope, 0);
+    checkingVisibility = true;
+    for (const { el, shadowDepth } of deferred) {
+      if (supplementalBudgetReached || visibilityBudgetReached) break;
+      if (el.shadowRoot && shadowDepth < MAX_SHADOW_DEPTH) walkRoot(el.shadowRoot, shadowDepth + 1);
+      if (!supplementalBudgetReached && !visibilityBudgetReached) walkRoot(el, shadowDepth);
+    }
 
     // Selection is limited to the walk's index. No unbounded NodeLists or fresh
     // style reads just to find the first few matching rows, images or bars.
@@ -6884,17 +6973,30 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       if (el.tagName === 'SECTION' && !pageNotices.has(el)) continue;
       if (SKIP_TAGS.has(el.tagName)) continue;
       if (el.getAttribute('role') === 'list' || el.getAttribute('role') === 'listbox') continue;
-      clipScanned++;
-      // W4-5: Reuse unified `isSrOnlyHidden` / `isHiddenOrInCollapsedAncestor` so screen-reader-only
-      // skip links and collapsed hidden accordion/dropdown panels are pruned before silent-clip checks.
-      if (isHiddenOrInCollapsedAncestor(el)) continue;
-
       const r = getRect(el);
       // Exempt sr-only / collapsed / tiny decorative boxes
       if (r.width < 24 || r.height < 16) continue;
       // W2-F2c: In viewport-only mode, require actual intersection with the real viewport [0, vw] x [0, vh]
       // so below-the-fold overscan nodes do not leak uncroppable (`crop: null`) silent-clip findings.
       if (viewportOnly && (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw)) continue;
+      // Only inspect leaf text elements, table cells, or content containers (avoid virtual-list/carousel wrappers)
+      const isCell = el.tagName === 'TD' || el.tagName === 'TH' || el.getAttribute('role') === 'cell';
+      const isNotice = pageNotices.has(el);
+      if (!isNotice) {
+        const isCard = detectedCardSet.has(el);
+        const isLeafText =
+          el.children.length === 0 ||
+          (el.children.length <= 3 && !el.querySelector('div, section, article, table, ul, ol, button, input'));
+        if (!isCell && !isCard && !isLeafText) continue;
+        if (isCard && el.querySelector('[role="list"], [role="listbox"], table')) continue;
+        if ((el.textContent ?? '').replace(/\s+/g, ' ').trim().length < 2) continue;
+      }
+
+      clipScanned++;
+      // W4-5: Reuse unified `isSrOnlyHidden` / `isHiddenOrInCollapsedAncestor` so screen-reader-only
+      // skip links and collapsed hidden accordion/dropdown panels are pruned before silent-clip checks.
+      if (isHiddenOrInCollapsedAncestor(el)) continue;
+
       if (!isVisibleWithinClippingAncestors(el)) continue;
       // W4-5: Prune out-of-flow visually hidden skip links parked behind opaque content (`z-index < 0`
       // or completely occluded in `elementsFromPoint` at center).
@@ -6922,19 +7024,6 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             }
           }
         }
-      }
-
-      // Only inspect leaf text elements, table cells, or content containers (avoid virtual-list/carousel wrappers)
-      const isCell = el.tagName === 'TD' || el.tagName === 'TH' || el.getAttribute('role') === 'cell';
-      const isNotice = pageNotices.has(el);
-      if (!isNotice) {
-        const isCard = detectedCardSet.has(el);
-        const isLeafText =
-          el.children.length === 0 ||
-          (el.children.length <= 3 && !el.querySelector('div, section, article, table, ul, ol, button, input'));
-        if (!isCell && !isCard && !isLeafText) continue;
-        if (isCard && el.querySelector('[role="list"], [role="listbox"], table')) continue;
-        if ((el.textContent ?? '').replace(/\s+/g, ' ').trim().length < 2) continue;
       }
 
       const styleRecord = s as unknown as Record<string, string>;
