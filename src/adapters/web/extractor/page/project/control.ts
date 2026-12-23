@@ -655,37 +655,48 @@ export function resolveRatingBadge(
   if (item.kind !== 'control' || (item.subKind !== 'button' && item.subKind !== 'pill')) {
     return undefined;
   }
-  // Bounded early-exit DOM walk: never materializes full NodeLists or full `.textContent`
-  // on buttons containing thousands of descendant SVGs or text nodes.
+  // Bounded early-exit DOM walk: never materializes full NodeLists or full `.textContent`,
+  // while still scanning whitespace-padded stars and `<svg><text>★★★</text></svg>`.
   const svgs: Element[] = [];
   let starGlyphCount = 0;
-  let textCharsScanned = 0;
+  let nonWsCharsScanned = 0;
+  let rawCharsScanned = 0;
   let nodesVisited = 0;
+  const scanTextForStars = (data: string): boolean => {
+    for (let ci = 0; ci < data.length && rawCharsScanned < 8192 && nonWsCharsScanned < 256; ci++) {
+      rawCharsScanned++;
+      const ch = data.charCodeAt(ci);
+      if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12 || ch === 160) continue;
+      nonWsCharsScanned++;
+      if (ch === 0x2605 || ch === 0x2606 || ch === 0x2b50 || (ch >= 0x272d && ch <= 0x2730)) {
+        if (++starGlyphCount >= 3) return true;
+      }
+    }
+    return false;
+  };
+
   const walker = document.createTreeWalker(
     item.el,
     NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
   );
-  let node = walker.nextNode();
-  while (node && nodesVisited < 128) {
+  for (let node = walker.nextNode(); node && nodesVisited < 128; ) {
     nodesVisited++;
     if (node.nodeType === 3) {
-      const data = node.nodeValue ?? '';
-      const charLimit = Math.min(data.length, 256 - textCharsScanned);
-      for (let ci = 0; ci < charLimit; ci++) {
-        const ch = data.charCodeAt(ci);
-        if (ch === 0x2605 || ch === 0x2606 || ch === 0x2b50 || (ch >= 0x272d && ch <= 0x2730)) {
-          if (++starGlyphCount >= 3) return true;
-        }
-      }
-      textCharsScanned += charLimit;
+      if (scanTextForStars(node.nodeValue ?? '')) return true;
       node = walker.nextNode();
       continue;
     }
     const el = node as Element;
     if (el.tagName.toLowerCase() === 'svg') {
-      if (svgs.length < 12) svgs.push(el);
+      if (svgs.length < 12) {
+        svgs.push(el);
+        const svgTextWalker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let tn = svgTextWalker.nextNode(), t = 0; tn && t < 16; t++, tn = svgTextWalker.nextNode()) {
+          if (scanTextForStars(tn.nodeValue ?? '')) return true;
+        }
+      }
       node = skipSubtree(walker, item.el);
-      if (svgs.length >= 12 && textCharsScanned >= 256) break;
+      if (svgs.length >= 12 && nonWsCharsScanned >= 256) break;
       continue;
     }
     node = walker.nextNode();
@@ -700,23 +711,18 @@ export function resolveRatingBadge(
     } else if (sr.height >= 8 && sr.height <= 28 && sr.width >= sr.height * 2.5) {
       const svgWalker = document.createTreeWalker(svg, NodeFilter.SHOW_ELEMENT);
       let shapeCount = 0;
-      let svgNodes = 0;
-      let sh = svgWalker.nextNode() as Element | null;
-      while (sh && svgNodes < 64) {
-        svgNodes++;
+      for (let sh = svgWalker.nextNode() as Element | null, n = 0; sh && n < 64; n++, sh = svgWalker.nextNode() as Element | null) {
         const tag = sh.tagName.toLowerCase();
-        if (tag === 'path' || tag === 'polygon' || tag === 'use') {
-          if (++shapeCount >= 3) return true;
-          const d = sh.getAttribute('d');
-          if (d) {
-            let mCount = 0;
-            for (let di = 0, dLimit = Math.min(d.length, 512); di < dLimit; di++) {
-              const cc = d.charCodeAt(di);
-              if ((cc === 77 || cc === 109) && ++mCount >= 3) return true;
-            }
+        if (tag !== 'path' && tag !== 'polygon' && tag !== 'use') continue;
+        if (++shapeCount >= 3) return true;
+        const d = sh.getAttribute('d');
+        if (d) {
+          let mCount = 0;
+          for (let di = 0, dLimit = Math.min(d.length, 512); di < dLimit; di++) {
+            const cc = d.charCodeAt(di);
+            if ((cc === 77 || cc === 109) && ++mCount >= 3) return true;
           }
         }
-        sh = svgWalker.nextNode() as Element | null;
       }
     }
   }

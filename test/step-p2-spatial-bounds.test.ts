@@ -9,6 +9,8 @@ import {
   DEFAULT_SPATIAL_MAX_ENTRIES,
   DEFAULT_SPATIAL_MAX_NODES,
   DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
+  nearestSpatialBounded,
+  querySpatialBounded,
   type SpatialIndex,
   type SpatialQueryBudget,
 } from '../src/core/spatial-index.js';
@@ -488,21 +490,113 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
     expect(boundedHit.best).toEqual({ item: null, gap: 20 });
     expect(boundedHit.items).toEqual([{ item: null, gap: 20 }]);
 
+    // Edge Case 2b: public queryNearestInDirection preserves exact a829fde behavior
+    // (`bestGap` becomes 20 with `bestItem = null`, so the final `bestItem !== null` check returns null).
     const legacyHit = idx.queryNearestInDirection(origin, 'bottom', () => true);
-    expect(legacyHit).toEqual({ item: null, gap: 20 });
+    expect(legacyHit).toBeNull();
 
-    // Heading repro: same-column control bottom=190, h3 y=200..230, lower control top=350.0005
-    // (gap = 120.0005 < 120.001, rounded to 120 -> invDelta = 120 - 10 = 110).
-    const upperCtrl = makeAtom('upper', 100, 160, 200, 30); // bottom = 190
-    const h3 = makeAtom('h3', 100, 200, 200, 30, {
-      kind: 'heading',
-      subKind: 'heading',
-      tag: 'h3',
+    // Heading repro 1: y=0..10, h3 y=20..30, lower top=150.001 (gap=120.00099999999999 < 120.001 -> deltaPx=110)
+    // Heading repro 2: bottom=190, h3 y=200..230, lower top=350.0005 (gap=120.0005 < 120.001 -> deltaPx=110)
+    // Both must be 100% invariant to adding distant controls that force STR leaf splits!
+    const distantDecoys = Array.from({ length: 24 }, (_, i) =>
+      makeAtom(`far-${i}`, 600 + (i % 6) * 100, i * 40, 40, 20),
+    );
+    const case1 = [
+      makeAtom('u1', 100, 0, 200, 10),
+      makeAtom('h1', 100, 20, 200, 10, { kind: 'heading', subKind: 'heading', tag: 'h3' }),
+      makeAtom('l1', 100, 150.001, 200, 20),
+    ];
+    const case2 = [
+      makeAtom('u2', 100, 160, 200, 30),
+      makeAtom('h2', 100, 200, 200, 30, { kind: 'heading', subKind: 'heading', tag: 'h3' }),
+      makeAtom('l2', 100, 350.0005, 200, 30),
+    ];
+    for (const baseAtoms of [case1, case2]) {
+      for (const atoms of [baseAtoms, [...distantDecoys.slice(0, 12), ...baseAtoms, ...distantDecoys.slice(12)]]) {
+        const res = analyzeSpacingAndGeometry(atoms, VIEWPORT);
+        const prox = res.findings.filter((f) => f.rule === 'heading-proximity-violation');
+        expect(prox).toHaveLength(1);
+        expect(prox[0].deltaPx).toBe(110);
+      }
+    }
+  });
+
+  it('Edge Case 1: enforces visit budgets on external buildSpatialIndex via WeakMap and wraps foreign mock indexes', () => {
+    // 1a. External buildSpatialIndex passed as 4th arg to analyzeSpacingAndGeometry still enforces visit caps & visitBudget!
+    const c1 = makeAtom('ctrl-1', 100, 100, 40, 30);
+    const c2 = makeAtom('ctrl-2', 500, 500, 40, 30);
+    const cards = Array.from({ length: 600 }, (_, i) =>
+      makeAtom(`card-${i}`, 90, 90, 60, 50, { kind: 'card', subKind: 'card', tag: 'div' }),
+    );
+    const allAtoms = [c1, c2, ...cards];
+    const externalIdx: SpatialIndex<FrameAtomIndexEntry> = buildSpatialIndex(
+      allAtoms.map((atom, idx) => ({
+        minX: atom.rect.left,
+        minY: atom.rect.top,
+        maxX: atom.rect.right,
+        maxY: atom.rect.bottom,
+        orderKey: String(idx).padStart(4, '0'),
+        value: {
+          atom,
+          idx,
+          isCollision: atom.kind === 'control' || atom.kind === 'heading',
+          isBlock: atom.kind === 'card' || atom.kind === 'table' || atom.ancestorAtomIds.length === 0,
+        },
+      })),
+    );
+    expect('queryBounded' in externalIdx).toBe(false);
+    const res = analyzeSpacingAndGeometry(allAtoms, VIEWPORT, { maxAtoms: 1200 }, {
+      canonicalAtoms: allAtoms,
+      sharedAtomIndex: externalIdx,
     });
-    const lowerCtrl = makeAtom('lower', 100, 350.0005, 200, 30);
-    const res = analyzeSpacingAndGeometry([upperCtrl, h3, lowerCtrl], VIEWPORT);
-    const prox = res.findings.filter((f) => f.rule === 'heading-proximity-violation');
-    expect(prox).toHaveLength(1);
-    expect(prox[0].deltaPx).toBe(110);
+    expect(res.truncation?.candidates?.limit).toBe(DEFAULT_SPATIAL_MAX_ENTRIES);
+    expect(res.truncation?.candidates?.visitBudget).toMatchObject({
+      limit: DEFAULT_SPATIAL_MAX_ENTRIES,
+      reasons: { 'max-entries': expect.any(Number) },
+    });
+
+    // 1b. Foreign custom SpatialIndex mock calling predicate 5,000 times must NOT return complete:true with 0 counts!
+    const foreignMock: SpatialIndex<number> = {
+      size: 5000,
+      queryRect: () => [],
+      queryRectWithStats: (_x1, _y1, _x2, _y2, _max, pred) => {
+        for (let i = 0; i < 5000; i++) pred?.(i);
+        return { values: [], truncated: false, examined: 5000, predicateCalls: 5000, nodesVisited: 100 };
+      },
+      queryNearestInDirection: (_origin, _dir, pred) => {
+        for (let i = 0; i < 5000; i++) pred(i);
+        return null;
+      },
+    };
+    let innerRectCalls = 0;
+    const rectOut = querySpatialBounded(foreignMock, 0, 0, 10, 10, {
+      maxPredicateCalls: 25,
+      predicate: () => {
+        innerRectCalls++;
+        return false;
+      },
+    });
+    expect(rectOut.complete).toBe(false);
+    expect(rectOut.reason).toBe('max-predicate-calls');
+    expect(innerRectCalls).toBe(25);
+    expect(rectOut.predicateCalls).toBeGreaterThanOrEqual(25);
+
+    let innerNearestCalls = 0;
+    const nearOut = nearestSpatialBounded(
+      foreignMock,
+      makeBoxRect(0, 0, 10, 10),
+      'bottom',
+      () => {
+        innerNearestCalls++;
+        return false;
+      },
+      { maxPredicateCalls: 25 },
+    );
+    expect(nearOut.complete).toBe(false);
+    expect(nearOut.reason).toBe('max-predicate-calls');
+    expect(nearOut.best).toBeNull();
+    expect(innerNearestCalls).toBe(25);
+    expect(nearOut.predicateCalls).toBe(25);
+    expect(nearOut.entriesVisited).toBe(25);
   });
 });

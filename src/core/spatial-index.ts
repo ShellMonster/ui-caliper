@@ -1,5 +1,12 @@
 import { compareCanonicalStrings } from './order.js';
 import {
+  obbIntersects,
+  rectToOrientedQuad,
+  sdRoundedBox,
+  type ObbIntersectionResult,
+  type OrientedQuad,
+} from './spatial-geometry.js';
+import {
   computeDirectionalCorridor,
   directionalItemGap,
   directionalNodeLowerBound,
@@ -12,21 +19,14 @@ import {
 } from './spatial-traversal.js';
 import type { BoxRect } from './types/bounds.js';
 
-export type { SpatialItem, SpatialQueryBudget, SpatialStopReason };
-
-/**
- * 4-vertex 2D oriented bounding quad: `[x0, y0, x1, y1, x2, y2, x3, y3]` in clockwise or counter-clockwise order.
- */
-export type OrientedQuad = readonly [
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-];
+export { obbIntersects, rectToOrientedQuad, sdRoundedBox };
+export type {
+  ObbIntersectionResult,
+  OrientedQuad,
+  SpatialItem,
+  SpatialQueryBudget,
+  SpatialStopReason,
+};
 
 export interface SpatialQueryResult<T> {
   readonly values: T[];
@@ -129,6 +129,20 @@ export interface BoundedSpatialIndex<T> extends SpatialIndex<T> {
   ): BoundedNearestQueryResult<T>;
 }
 
+interface BoundedSpatialOps<T> {
+  readonly queryBounded: BoundedSpatialIndex<T>['queryBounded'];
+  readonly nearestBounded: BoundedSpatialIndex<T>['nearestBounded'];
+}
+
+// Module-private registry mapping every `buildSpatialIndex` return value to its
+// visit-bounded traversal methods without adding properties to the public SDK object.
+const BOUNDED_OPS_BY_INDEX = new WeakMap<object, BoundedSpatialOps<unknown>>();
+
+function getBoundedOps<T>(index: SpatialIndex<T>): BoundedSpatialOps<T> | undefined {
+  if (isBoundedSpatialIndex(index)) return index;
+  return BOUNDED_OPS_BY_INDEX.get(index) as BoundedSpatialOps<T> | undefined;
+}
+
 export function isBoundedSpatialIndex<T>(index: SpatialIndex<T>): index is BoundedSpatialIndex<T> {
   const candidate = index as Partial<BoundedSpatialIndex<T>>;
   return (
@@ -138,9 +152,10 @@ export function isBoundedSpatialIndex<T>(index: SpatialIndex<T>): index is Bound
 }
 
 /**
- * Safely runs a visit-bounded rect query against any `SpatialIndex<T>`, using native
- * `queryBounded` when available and falling back to public `queryRectWithStats` for
- * external callers that pass a plain `SpatialIndex<T>`.
+ * Safely runs a visit-bounded rect query against any `SpatialIndex<T>`.
+ * Uses native visit-bounded traversal for both `buildBoundedSpatialIndex` and
+ * public `buildSpatialIndex` instances (via WeakMap), and enforces wrapped
+ * predicate/visit bounds on foreign/custom `SpatialIndex` mock objects.
  */
 export function querySpatialBounded<T>(
   index: SpatialIndex<T>,
@@ -150,30 +165,88 @@ export function querySpatialBounded<T>(
   maxY: number,
   options: BoundedQueryOptions<T> = {},
 ): BoundedRectQueryResult<T> {
-  if (isBoundedSpatialIndex(index)) {
-    return index.queryBounded(minX, minY, maxX, maxY, options);
+  const ops = getBoundedOps(index);
+  if (ops) {
+    return ops.queryBounded(minX, minY, maxX, maxY, options);
   }
-  const res = index.queryRectWithStats(
-    minX,
-    minY,
-    maxX,
-    maxY,
-    options.maxResults,
-    options.predicate,
-  );
+  const maxNodes = options.budget
+    ? Math.min(
+        normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
+        Math.max(0, Math.floor(options.budget.nodesRemaining)),
+      )
+    : normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES);
+  const maxEntries = options.budget
+    ? Math.min(
+        normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
+        Math.max(0, Math.floor(options.budget.entriesRemaining)),
+      )
+    : normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES);
+  const maxPred = options.budget
+    ? Math.min(
+        normalizeCap(options.maxPredicateCalls, DEFAULT_SPATIAL_MAX_PREDICATE_CALLS),
+        Math.max(0, Math.floor(options.budget.predicateCallsRemaining)),
+      )
+    : normalizeCap(options.maxPredicateCalls, DEFAULT_SPATIAL_MAX_PREDICATE_CALLS);
+  const maxResults = normalizeCap(options.maxResults, DEFAULT_SPATIAL_MAX_RESULTS);
+  if (maxResults <= 0) {
+    return {
+      items: [],
+      complete: false,
+      reason: 'max-results',
+      nodesVisited: 0,
+      entriesVisited: 0,
+      predicateCalls: 0,
+    };
+  }
+
+  let wrappedPredCalls = 0;
+  let predBudgetExceeded = false;
+  const innerPred = options.predicate;
+  const wrappedPredicate = innerPred
+    ? (candidate: T): boolean => {
+        if (wrappedPredCalls >= maxPred) {
+          predBudgetExceeded = true;
+          return false;
+        }
+        wrappedPredCalls++;
+        return innerPred(candidate);
+      }
+    : undefined;
+
+  const res = index.queryRectWithStats(minX, minY, maxX, maxY, maxResults, wrappedPredicate);
+  const nodesVisited = Math.max(0, res.nodesVisited);
+  const entriesVisited = Math.max(res.examined, wrappedPredCalls);
+  const predicateCalls = Math.max(res.predicateCalls, wrappedPredCalls);
+  if (options.budget) {
+    options.budget.nodesRemaining = Math.max(0, options.budget.nodesRemaining - nodesVisited);
+    options.budget.entriesRemaining = Math.max(0, options.budget.entriesRemaining - entriesVisited);
+    options.budget.predicateCallsRemaining = Math.max(
+      0,
+      options.budget.predicateCallsRemaining - predicateCalls,
+    );
+  }
+
+  let reason: SpatialStopReason | undefined;
+  if (predBudgetExceeded || predicateCalls > maxPred) reason = 'max-predicate-calls';
+  else if (nodesVisited > maxNodes) reason = 'max-nodes';
+  else if (entriesVisited > maxEntries) reason = 'max-entries';
+  else if (res.truncated) reason = 'max-results';
+
   return {
     items: res.values,
-    complete: !res.truncated,
-    ...(res.truncated ? { reason: 'max-results' as const } : {}),
-    nodesVisited: res.nodesVisited,
-    entriesVisited: res.examined,
-    predicateCalls: res.predicateCalls,
+    complete: reason === undefined,
+    ...(reason ? { reason } : {}),
+    nodesVisited,
+    entriesVisited,
+    predicateCalls,
   };
 }
 
 /**
- * Safely runs a visit-bounded directional nearest query against any `SpatialIndex<T>`,
- * falling back to public `queryNearestInDirection` when given an external `SpatialIndex<T>`.
+ * Safely runs a visit-bounded directional nearest query against any `SpatialIndex<T>`.
+ * Uses native visit-bounded min-heap traversal for `buildSpatialIndex` /
+ * `buildBoundedSpatialIndex`, and wraps predicates with visit-cap accounting
+ * for foreign/custom `SpatialIndex` mock objects.
  */
 export function nearestSpatialBounded<T>(
   index: SpatialIndex<T>,
@@ -182,17 +255,85 @@ export function nearestSpatialBounded<T>(
   predicate: (candidate: T) => boolean,
   options: BoundedNearestOptions = {},
 ): BoundedNearestQueryResult<T> {
-  if (isBoundedSpatialIndex(index)) {
-    return index.nearestBounded(origin, direction, predicate, options);
+  const ops = getBoundedOps(index);
+  if (ops) {
+    return ops.nearestBounded(origin, direction, predicate, options);
   }
-  const hit = index.queryNearestInDirection(origin, direction, predicate, options.maxDistance);
+  const maxNodes = options.budget
+    ? Math.min(
+        normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
+        Math.max(0, Math.floor(options.budget.nodesRemaining)),
+      )
+    : normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES);
+  const maxEntries = options.budget
+    ? Math.min(
+        normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
+        Math.max(0, Math.floor(options.budget.entriesRemaining)),
+      )
+    : normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES);
+  const maxPred = options.budget
+    ? Math.min(
+        normalizeCap(options.maxPredicateCalls, DEFAULT_SPATIAL_MAX_PREDICATE_CALLS),
+        Math.max(0, Math.floor(options.budget.predicateCallsRemaining)),
+      )
+    : normalizeCap(options.maxPredicateCalls, DEFAULT_SPATIAL_MAX_PREDICATE_CALLS);
+
+  if (maxNodes <= 0) {
+    return {
+      items: [],
+      best: null,
+      complete: false,
+      reason: 'max-nodes',
+      nodesVisited: 0,
+      entriesVisited: 0,
+      predicateCalls: 0,
+    };
+  }
+
+  let predCalls = 0;
+  let predExceeded = false;
+  let entriesExceeded = false;
+  const wrappedPredicate = (candidate: T): boolean => {
+    if (predCalls >= maxEntries) {
+      entriesExceeded = true;
+      return false;
+    }
+    if (predCalls >= maxPred) {
+      predExceeded = true;
+      return false;
+    }
+    predCalls++;
+    return predicate(candidate);
+  };
+
+  const hit = index.queryNearestInDirection(origin, direction, wrappedPredicate, options.maxDistance);
+  if (options.budget) {
+    options.budget.entriesRemaining = Math.max(0, options.budget.entriesRemaining - predCalls);
+    options.budget.predicateCallsRemaining = Math.max(
+      0,
+      options.budget.predicateCallsRemaining - predCalls,
+    );
+  }
+
+  if (predExceeded || entriesExceeded) {
+    return {
+      items: [],
+      best: null,
+      complete: false,
+      reason: predExceeded ? 'max-predicate-calls' : 'max-entries',
+      nodesVisited: 0,
+      entriesVisited: predCalls,
+      predicateCalls: predCalls,
+    };
+  }
+
   return {
     items: hit ? [hit] : [],
     best: hit,
     complete: true,
     nodesVisited: 0,
-    entriesVisited: 0,
-    predicateCalls: 0,
+    entriesVisited: predCalls,
+    predicateCalls: predCalls,
   };
 }
 
@@ -441,12 +582,13 @@ export function buildBoundedSpatialIndex<T>(
   ): BoundedNearestQueryResult<T> => {
     const maxDistance = options.maxDistance ?? 160;
     // Match legacy `queryNearestInDirection`'s `< maxDistance + 0.001` acceptance boundary
-    // while keeping the corridor and node lower-bound pruning invariant to STR leaf packing.
+    // and pad the broad-phase corridor by float slack so STR leaf splits never alter results.
     const effectiveMaxGap = maxDistance + 0.001;
+    const corridorDist = effectiveMaxGap + Math.max(1e-6, Math.abs(maxDistance) * 1e-12);
     const { minX, minY, maxX, maxY } = computeDirectionalCorridor(
       origin,
       direction,
-      effectiveMaxGap,
+      corridorDist,
     );
     const nodeLowerBound = (node: RTreeNode<T>): number =>
       directionalNodeLowerBound(node, origin, direction);
@@ -574,11 +716,11 @@ export function buildBoundedSpatialIndex<T>(
     predicate: (candidate: T) => boolean,
     maxDistance = 160,
   ): { readonly item: T; readonly gap: number } | null => {
-    let hasBest = false;
-    let bestItem!: T;
+    let bestItem: T | null = null;
     let bestGap = maxDistance + 0.001;
     let bestOrderKey = '';
-    const { minX, minY, maxX, maxY } = computeDirectionalCorridor(origin, direction, maxDistance);
+    const corridorDist = bestGap + Math.max(1e-6, Math.abs(maxDistance) * 1e-12);
+    const { minX, minY, maxX, maxY } = computeDirectionalCorridor(origin, direction, corridorDist);
 
     const stack: RTreeNode<T>[] = [root];
     while (stack.length > 0) {
@@ -595,13 +737,12 @@ export function buildBoundedSpatialIndex<T>(
           if (
             (gap < bestGap ||
               (gap === bestGap &&
-                (!hasBest || compareCanonicalStrings(orderKey, bestOrderKey) < 0))) &&
+                (bestItem === null || compareCanonicalStrings(orderKey, bestOrderKey) < 0))) &&
             predicate(it.value)
           ) {
             bestGap = gap;
             bestItem = it.value;
             bestOrderKey = orderKey;
-            hasBest = true;
           }
         }
       } else if (node.children) {
@@ -609,7 +750,7 @@ export function buildBoundedSpatialIndex<T>(
       }
     }
 
-    return hasBest ? { item: bestItem, gap: Math.round(bestGap * 100) / 100 } : null;
+    return bestItem !== null ? { item: bestItem, gap: Math.round(bestGap * 100) / 100 } : null;
   };
 
   return {
@@ -633,132 +774,15 @@ export function buildSpatialIndex<T>(
   nodeCapacity = DEFAULT_NODE_CAPACITY,
 ): SpatialIndex<T> {
   const idx = buildBoundedSpatialIndex(rawItems, nodeCapacity);
-  return {
+  const pub: SpatialIndex<T> = {
     size: idx.size,
     queryRect: idx.queryRect,
     queryRectWithStats: idx.queryRectWithStats,
     queryNearestInDirection: idx.queryNearestInDirection,
   };
-}
-
-/**
- * Exact 2D Euclidean Signed Distance Field (Inigo Quilez `sdRoundedBox`) for a rounded rectangle.
- *
- * Returns:
- *  - `< 0` inside the rounded shape (`-d` is exact Euclidean distance to the nearest wall or corner arc)
- *  - `0` on the boundary
- *  - `> 0` outside the rounded shape (e.g. clipped rounded corner triangle)
- */
-export function sdRoundedBox(
-  px: number,
-  py: number,
-  cx: number,
-  cy: number,
-  hx: number,
-  hy: number,
-  radius: number,
-): number {
-  const rr = Math.max(0, Math.min(radius, hx, hy));
-  const qx = Math.abs(px - cx) - hx + rr;
-  const qy = Math.abs(py - cy) - hy + rr;
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rr;
-}
-
-export function rectToOrientedQuad(rect: BoxRect): OrientedQuad {
-  return [
-    rect.left,
-    rect.top,
-    rect.right,
-    rect.top,
-    rect.right,
-    rect.bottom,
-    rect.left,
-    rect.bottom,
-  ];
-}
-
-export interface ObbIntersectionResult {
-  readonly intersects: boolean;
-  /** Minimum Translation Vector (MTV) penetration depth in logical px/pt/dp (0 when separated). */
-  readonly penetrationDepth: number;
-}
-
-/**
- * Narrow-phase 2D Separating Axis Theorem (SAT) intersection test for convex 4-vertex quads (OBB / skewed boxes).
- *
- * When neither element carries a CSS rotation/skew (`orientedQuad`), falls back immediately to O(1) AABB overlap.
- * Eliminates false-positive collisions caused by inflated axis-aligned `getBoundingClientRect()` boxes on
- * CSS `transform: rotate(...)` / `skew(...)` elements (e.g. angled chart labels, corner ribbons, tilted badges).
- */
-export function obbIntersects(
-  rectA: BoxRect,
-  quadA: OrientedQuad | undefined,
-  rectB: BoxRect,
-  quadB: OrientedQuad | undefined,
-): ObbIntersectionResult {
-  // Fast broad-phase AABB rejection
-  const ox = Math.min(rectA.right, rectB.right) - Math.max(rectA.left, rectB.left);
-  const oy = Math.min(rectA.bottom, rectB.bottom) - Math.max(rectA.top, rectB.top);
-  if (ox <= 0 || oy <= 0) {
-    return { intersects: false, penetrationDepth: 0 };
-  }
-
-  // Axis-aligned fast path (zero overhead when neither element is rotated/skewed)
-  if (!quadA && !quadB) {
-    return { intersects: true, penetrationDepth: Math.min(ox, oy) };
-  }
-
-  const qa = quadA ?? rectToOrientedQuad(rectA);
-  const qb = quadB ?? rectToOrientedQuad(rectB);
-
-  let minOverlap = Number.POSITIVE_INFINITY;
-
-  const testQuadAxes = (q: OrientedQuad): boolean => {
-    for (let i = 0; i < 4; i++) {
-      const x1 = q[i * 2];
-      const y1 = q[i * 2 + 1];
-      const next = (i + 1) & 3;
-      const x2 = q[next * 2];
-      const y2 = q[next * 2 + 1];
-      const ex = x2 - x1;
-      const ey = y2 - y1;
-      const len = Math.hypot(ex, ey);
-      if (len < 1e-6) continue;
-      // Unit normal perpendicular to edge
-      const nx = -ey / len;
-      const ny = ex / len;
-
-      let minA = Number.POSITIVE_INFINITY;
-      let maxA = Number.NEGATIVE_INFINITY;
-      let minB = Number.POSITIVE_INFINITY;
-      let maxB = Number.NEGATIVE_INFINITY;
-
-      for (let v = 0; v < 4; v++) {
-        const pA = qa[v * 2] * nx + qa[v * 2 + 1] * ny;
-        if (pA < minA) minA = pA;
-        if (pA > maxA) maxA = pA;
-        const pB = qb[v * 2] * nx + qb[v * 2 + 1] * ny;
-        if (pB < minB) minB = pB;
-        if (pB > maxB) maxB = pB;
-      }
-
-      const overlap = Math.min(maxA, maxB) - Math.max(minA, minB);
-      if (overlap <= 0) {
-        return false; // Separating axis found -> guaranteed disjoint!
-      }
-      if (overlap < minOverlap) {
-        minOverlap = overlap;
-      }
-    }
-    return true;
-  };
-
-  if (!testQuadAxes(qa) || !testQuadAxes(qb)) {
-    return { intersects: false, penetrationDepth: 0 };
-  }
-
-  return {
-    intersects: true,
-    penetrationDepth: Number.isFinite(minOverlap) ? Math.round(minOverlap * 100) / 100 : 0,
-  };
+  BOUNDED_OPS_BY_INDEX.set(pub, {
+    queryBounded: idx.queryBounded,
+    nearestBounded: idx.nearestBounded,
+  });
+  return pub;
 }

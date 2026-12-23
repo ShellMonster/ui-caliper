@@ -99,34 +99,72 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
 
   if (collisionCandidates.length < 2 || !sharedAtomIndex) return;
   const isCollisionEntry = (entry: FrameAtomIndexEntry): boolean => entry.isCollision;
-  const compoundExemptSets = new Map<readonly string[], ReadonlySet<string>>();
-  const hasCompoundExemptionOneSide = (
-    ids: readonly string[] | undefined,
-    targetId: string,
-  ): boolean => {
-    if (!ids || ids.length === 0) return false;
-    if (ids.length <= 4) return ids.includes(targetId);
-    let set = compoundExemptSets.get(ids);
-    if (!set) {
-      set = new Set(ids);
-      compoundExemptSets.set(ids, set);
-    }
-    return set.has(targetId);
+  // Cache compoundExemptIds Sets by array reference and unique atom.id with a bounded
+  // frame-level construction budget so cloned 1,024-element arrays never spend 500k+ steps.
+  const MAX_COMPOUND_EXEMPT_WORK = 65_536;
+  let compoundExemptWorkRemaining = MAX_COMPOUND_EXEMPT_WORK;
+  const compoundExemptByArray = new Map<readonly string[], ReadonlySet<string>>();
+  const compoundExemptByAtomId = new Map<string, ReadonlySet<string>>();
+  const idOccurrenceCount = new Map<string, number>();
+  for (let i = 0; i < collisionCandidates.length; i++) {
+    const id = collisionCandidates[i].atom.id;
+    idOccurrenceCount.set(id, (idOccurrenceCount.get(id) ?? 0) + 1);
+  }
+  const getCachedExemptSet = (atom: VisualAtom): ReadonlySet<string> | undefined => {
+    const ids = atom.compoundExemptIds;
+    if (!ids || ids.length <= 4) return undefined;
+    return (
+      compoundExemptByArray.get(ids) ??
+      (idOccurrenceCount.get(atom.id) === 1 ? compoundExemptByAtomId.get(atom.id) : undefined)
+    );
   };
-  const areCompoundExempt = (a: VisualAtom, b: VisualAtom): boolean => {
+  const checkCompoundOneSide = (
+    atom: VisualAtom,
+    targetId: string,
+  ): { readonly matched: boolean; readonly truncated: boolean } => {
+    const ids = atom.compoundExemptIds;
+    if (!ids || ids.length === 0) return { matched: false, truncated: false };
+    if (ids.length <= 4) return { matched: ids.includes(targetId), truncated: false };
+    let set = getCachedExemptSet(atom);
+    if (!set) {
+      if (ids.length > compoundExemptWorkRemaining) {
+        return { matched: false, truncated: true };
+      }
+      compoundExemptWorkRemaining -= ids.length;
+      set = new Set(ids);
+      compoundExemptByArray.set(ids, set);
+      if (idOccurrenceCount.get(atom.id) === 1) {
+        compoundExemptByAtomId.set(atom.id, set);
+      }
+    }
+    return { matched: set.has(targetId), truncated: false };
+  };
+  const checkCompoundExempt = (
+    a: VisualAtom,
+    b: VisualAtom,
+  ): { readonly exempt: boolean; readonly truncated: boolean } => {
     const aLen = a.compoundExemptIds?.length ?? 0;
     const bLen = b.compoundExemptIds?.length ?? 0;
-    if (aLen === 0 && bLen === 0) return false;
-    if (aLen <= bLen) {
-      return (
-        hasCompoundExemptionOneSide(a.compoundExemptIds, b.id) ||
-        hasCompoundExemptionOneSide(b.compoundExemptIds, a.id)
-      );
+    if (aLen === 0 && bLen === 0) return { exempt: false, truncated: false };
+    // Check already-cached Sets first to avoid constructing a Set on the opposite side.
+    const cachedA = getCachedExemptSet(a);
+    if (cachedA) {
+      if (cachedA.has(b.id)) return { exempt: true, truncated: false };
+      const resB = checkCompoundOneSide(b, a.id);
+      return { exempt: resB.matched, truncated: resB.truncated };
     }
-    return (
-      hasCompoundExemptionOneSide(b.compoundExemptIds, a.id) ||
-      hasCompoundExemptionOneSide(a.compoundExemptIds, b.id)
-    );
+    const cachedB = getCachedExemptSet(b);
+    if (cachedB) {
+      if (cachedB.has(a.id)) return { exempt: true, truncated: false };
+      const resA = checkCompoundOneSide(a, b.id);
+      return { exempt: resA.matched, truncated: resA.truncated };
+    }
+    const [first, second] = aLen <= bLen ? [a, b] : [b, a];
+    const r1 = checkCompoundOneSide(first, second.id);
+    if (r1.matched) return { exempt: true, truncated: false };
+    if (r1.truncated) return { exempt: false, truncated: true };
+    const r2 = checkCompoundOneSide(second, first.id);
+    return { exempt: r2.matched, truncated: r2.truncated };
   };
   const ruleBudget = session.createRuleSpatialBudget();
   const initialBudget = {
@@ -181,9 +219,19 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
         (cur.embeddedInControlId !== undefined && cur.embeddedInControlId === peer.id) ||
         (peer.embeddedInControlId !== undefined && peer.embeddedInControlId === cur.id) ||
         (cur.associatedControlId !== undefined && cur.associatedControlId === peer.id) ||
-        (peer.associatedControlId !== undefined && peer.associatedControlId === cur.id) ||
-        areCompoundExempt(cur, peer)
+        (peer.associatedControlId !== undefined && peer.associatedControlId === cur.id)
       ) {
+        continue;
+      }
+      const compoundCheck = checkCompoundExempt(cur, peer);
+      if (compoundCheck.exempt) continue;
+      if (compoundCheck.truncated) {
+        session.consumeSpatialQueryStats(
+          0,
+          'max-entries',
+          MAX_COMPARISONS_PER_ATOM,
+          MAX_COMPOUND_EXEMPT_WORK,
+        );
         continue;
       }
       if (

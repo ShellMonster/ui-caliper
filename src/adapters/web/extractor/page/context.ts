@@ -225,20 +225,23 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
       const htmlTbl = tbl as HTMLTableElement;
       if (htmlTbl.tHead && htmlTbl.tHead.rows.length > 0) {
         headRow = htmlTbl.tHead.rows[0];
-      } else {
-        for (let bi = 0; bi < htmlTbl.tBodies.length && !headRow; bi++) {
-          if (htmlTbl.tBodies[bi].rows.length > 0) {
-            headRow = htmlTbl.tBodies[bi].rows[0];
-          }
-        }
+        probeRows.push(headRow);
       }
-      if (headRow) probeRows.push(headRow);
+      // Cap total `tBodies` inspected in a single pass so 5,000 empty `<tbody>` elements
+      // before a data body never trigger 10,000+ `.rows` DOM reads.
+      const bodies = htmlTbl.tBodies;
+      const bodyLimit = Math.min(bodies.length, 32);
       let inspectedBodyRows = 0;
-      outerBodies: for (let bi = 0; bi < htmlTbl.tBodies.length; bi++) {
-        const rows = htmlTbl.tBodies[bi].rows;
+      outerBodies: for (let bi = 0; bi < bodyLimit; bi++) {
+        const rows = bodies[bi].rows;
         for (let ri = 0; ri < rows.length; ri++) {
-          if (inspectedBodyRows >= 6) break outerBodies;
           const br = rows[ri];
+          if (!headRow) {
+            headRow = br;
+            probeRows.push(headRow);
+            continue;
+          }
+          if (inspectedBodyRows >= 6) break outerBodies;
           inspectedBodyRows++;
           if (br === headRow) continue;
           if (getRect(br).height >= 8) {

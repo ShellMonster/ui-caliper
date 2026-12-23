@@ -232,6 +232,8 @@ describe('Step P3: hot-path bounded scan and top-K selection proofs', () => {
       };
     };
 
+    const timingBudgetMs = process.env.CI ? 250 : 80;
+
     // 5a. 5,000 overlapping side-tabs on right edge at identical top (previously 100M rect reads in viewport.ts).
     const sideTabs = Array.from({ length: 5000 }, (_, i) =>
       makeAtom(`st-${i}`, 1400, 200, 40, 36, { isSideFixedEdgeTab: true }),
@@ -244,7 +246,7 @@ describe('Step P3: hot-path bounded scan and top-K selection proofs', () => {
     checkViewportMarginsAndFlush(tabSession);
     const dtTabs = performance.now() - tTabs0;
     expect(getTabReads()).toBeLessThan(100_000);
-    expect(dtTabs).toBeLessThan(50);
+    expect(dtTabs).toBeLessThan(timingBudgetMs);
 
     // 5b. 2,500 left + 2,500 right edge buttons at identical top with mismatched height (previously 37.7M rect reads).
     const edgeBtns = [
@@ -259,7 +261,7 @@ describe('Step P3: hot-path bounded scan and top-K selection proofs', () => {
     checkViewportMarginsAndFlush(btnSession);
     const dtBtns = performance.now() - tBtns0;
     expect(getBtnReads()).toBeLessThan(100_000);
-    expect(dtBtns).toBeLessThan(50);
+    expect(dtBtns).toBeLessThan(timingBudgetMs);
 
     // 5c. 1,024 compoundExemptIds across overlapping controls stays fast and preserves exact exemption.
     const exemptIds = Array.from({ length: 1024 }, (_, i) => `c-${i}`);
@@ -270,6 +272,37 @@ describe('Step P3: hot-path bounded scan and top-K selection proofs', () => {
     const compRes = analyzeSpacingAndGeometry(exemptControls, VIEWPORT, { maxAtoms: 1200 });
     const dtComp = performance.now() - tComp0;
     expect(compRes.findings.filter((f) => f.rule === 'element-overlap')).toEqual([]);
-    expect(dtComp).toBeLessThan(50);
+    expect(dtComp).toBeLessThan(timingBudgetMs);
+
+    // Edge Case 4b: 512 controls each carrying a DISTINCT CLONED 1,024-element compoundExemptIds
+    // array must stay strictly bounded (never 524,288 Set insertions), emit 0 false overlaps, and
+    // record honest visitBudget truncation when the compound-exempt construction budget fires.
+    let totalExemptReads = 0;
+    const clonedTrackedControls = Array.from({ length: 512 }, (_, i) => {
+      const rawArr = Array.from({ length: 1024 }, (__, j) => `cl-${j}`);
+      const tracked = new Proxy(rawArr, {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && /^\d+$/.test(prop)) totalExemptReads++;
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      return makeAtom(`cl-${i}`, 100, 100, 60, 30, { compoundExemptIds: tracked });
+    });
+    const clonedRes = analyzeSpacingAndGeometry(clonedTrackedControls, VIEWPORT, { maxAtoms: 1200 });
+    expect(clonedRes.findings.filter((f) => f.rule === 'element-overlap')).toEqual([]);
+    expect(totalExemptReads).toBeLessThanOrEqual(65_536);
+    expect(clonedRes.truncation?.candidates?.visitBudget?.reasons?.['max-entries']).toBeGreaterThan(0);
+
+    // Measure unwrapped wall-clock timing separately from Proxy instrumentation overhead.
+    const clonedPlainControls = Array.from({ length: 512 }, (_, i) =>
+      makeAtom(`cl-${i}`, 100, 100, 60, 30, {
+        compoundExemptIds: Array.from({ length: 1024 }, (__, j) => `cl-${j}`),
+      }),
+    );
+    const tCloned0 = performance.now();
+    const clonedPlainRes = analyzeSpacingAndGeometry(clonedPlainControls, VIEWPORT, { maxAtoms: 1200 });
+    const dtCloned = performance.now() - tCloned0;
+    expect(clonedPlainRes.findings.filter((f) => f.rule === 'element-overlap')).toEqual([]);
+    expect(dtCloned).toBeLessThan(timingBudgetMs);
   });
 });

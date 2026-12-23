@@ -2462,6 +2462,52 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       expect(violations).toEqual([]);
       expect(extracted.atoms.some((a) => a.selector === '#svg-btn')).toBe(true);
       expect(extracted.stats.extractTimeMs).toBeLessThan(1500);
+
+      // Edge Cases 3 & 4a: SVG <text> stars, 257-space-padded stars, and 5,000 empty <tbody> elements
+      await page.setContent(`<!doctype html>
+        <style>
+          body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; }
+          button { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; margin-right: 12px; }
+          .tbl-wrap { width: 400px; height: 200px; overflow: auto; margin-top: 16px; }
+          table { width: 640px; border-collapse: collapse; }
+          th, td { padding: 4px 8px; }
+          th:first-child, td:first-child { position: sticky; left: 0; background: #fff; }
+        </style>
+        <button id="svg-text-stars">Rate <svg width="48" height="16"><text y="12">★★★</text></svg></button>
+        <button id="ws-padded-stars"></button>
+        <button id="plain-rate">Rate</button>
+        <div class="tbl-wrap"><table id="empty-bodies-tbl"></table></div>
+        <script>
+          document.getElementById('ws-padded-stars').textContent = 'Rate' + ' '.repeat(257) + '★★★';
+          const tbl = document.getElementById('empty-bodies-tbl');
+          const frag = document.createDocumentFragment();
+          for (let i = 0; i < 5000; i++) {
+            frag.appendChild(document.createElement('tbody'));
+          }
+          const dataBody = document.createElement('tbody');
+          dataBody.innerHTML = '<tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr>';
+          frag.appendChild(dataBody);
+          tbl.appendChild(frag);
+
+          window.__tbodyRowsReads = 0;
+          const desc = Object.getOwnPropertyDescriptor(HTMLTableSectionElement.prototype, 'rows');
+          Object.defineProperty(HTMLTableSectionElement.prototype, 'rows', {
+            configurable: true,
+            get() {
+              window.__tbodyRowsReads++;
+              return desc.get.call(this);
+            },
+          });
+        </script>
+      `);
+      const edgeExtracted = await page.evaluate(extractVisualAtomsInBrowser, { maxRowsPerTable: 20 });
+      const rowsReads = await page.evaluate(
+        () => (window as unknown as { __tbodyRowsReads: number }).__tbodyRowsReads,
+      );
+      expect(edgeExtracted.atoms.find((a) => a.selector === '#svg-text-stars')?.isRatingBadge).toBe(true);
+      expect(edgeExtracted.atoms.find((a) => a.selector === '#ws-padded-stars')?.isRatingBadge).toBe(true);
+      expect(edgeExtracted.atoms.find((a) => a.selector === '#plain-rate')?.isRatingBadge).not.toBe(true);
+      expect(rowsReads).toBeLessThanOrEqual(40);
     } finally {
       await br.close();
     }
