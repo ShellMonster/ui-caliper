@@ -1,6 +1,7 @@
 import { resolveFindingRect } from './evidence/bounds.js';
 import { clamp } from './geometry.js';
 import type { BoxRect, CropRect } from './types/bounds.js';
+import type { ExtendedLayoutFinding } from './types/l0/extensions.js';
 import type { LayoutFinding } from './types/l0/finding.js';
 
 export interface CropPlanOptions {
@@ -154,7 +155,7 @@ function clipOverlapRatio(a: CropRect, b: CropRect): number {
  * deduplicated local crop regions ready for Playwright `page.screenshot({ clip })`.
  */
 export function planFindingCrops(
-  findings: readonly LayoutFinding[],
+  findings: readonly (LayoutFinding | ExtendedLayoutFinding)[],
   viewport: { readonly width: number; readonly height: number },
   userOptions: CropPlanOptions = {},
 ): PlannedFindingCrop[] {
@@ -173,7 +174,7 @@ export function planFindingCrops(
   };
 
   // Prioritize errors first, then largest absolute pixel deviation
-  const prioritized = [...findings].sort((a, b) => {
+  const prioritized = [...(findings as readonly LayoutFinding[])].sort((a, b) => {
     if (a.severity !== b.severity) return a.severity === 'error' ? -1 : 1;
     return Math.abs(b.deltaPx) - Math.abs(a.deltaPx);
   });

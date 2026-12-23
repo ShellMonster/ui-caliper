@@ -107,23 +107,30 @@ export interface WireV2DomExtractResult {
 
 export type ExtractedVisualAtomsResult = DomExtractResult;
 
-/** Exact 4-overload legacy signature preserved + controlled v2 overloads for Playwright evaluate. */
+/** Exact legacy 0.8.1 overloads preserved + accurate v2 overloads for `wireVersion: 2`. */
 export interface ExtractorSignature {
+  (
+    options: ExtractVisualAtomsV2Options & { readonly returnJsonString: true },
+  ): string;
+  (
+    options: ExtractVisualAtomsV2Options & { readonly returnJsonString?: false },
+  ): WireV2DomExtractResult;
   <T extends boolean>(
-    options: (ExtractVisualAtomsOptions | ExtractVisualAtomsV2Options) & {
+    options: ExtractVisualAtomsV2Options & { readonly returnJsonString: T },
+  ): T extends true ? string : WireV2DomExtractResult;
+  <T extends boolean>(
+    options: ExtractVisualAtomsOptions & {
+      readonly wireVersion?: 1;
       readonly returnJsonString: T;
     },
   ): T extends true ? string : CurrentDomExtractResult;
   (
-    options: ExtractVisualAtomsV2Options & { readonly returnJsonString?: false },
-  ): WireV2DomExtractResult;
-  (
-    options: DomExtractOptions & { readonly wireVersion?: undefined; readonly returnJsonString?: false },
+    options: DomExtractOptions & { readonly wireVersion?: 1; readonly returnJsonString?: false },
   ): CurrentDomExtractResult;
   (
-    options: ExtractVisualAtomsOptions & { readonly wireVersion?: undefined },
+    options: ExtractVisualAtomsOptions & { readonly wireVersion?: 1 },
   ): CurrentDomExtractResult | string;
   (
-    options?: DomExtractOptions & { readonly wireVersion?: undefined; readonly returnJsonString?: false },
+    options?: DomExtractOptions & { readonly wireVersion?: 1; readonly returnJsonString?: false },
   ): CurrentDomExtractResult;
 }

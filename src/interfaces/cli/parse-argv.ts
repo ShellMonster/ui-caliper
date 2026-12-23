@@ -143,6 +143,7 @@ export async function parseCliScanArgs(
   let explicitTimeout = false;
   let explicitMobileFlagsUsed = false;
   let explicitWebOnly083FlagsUsed = false;
+  let cliExtendedChecks: boolean | undefined;
 
   const setMacosIncludeScreenshot = (nextValue: boolean): void => {
     if (macosIncludeScreenshot !== undefined && macosIncludeScreenshot !== nextValue) {
@@ -186,8 +187,23 @@ export async function parseCliScanArgs(
     } else if (arg === '--no-pill-optical') {
       checkPillOptical = false;
     } else if (arg === '--extended-checks') {
+      if (cliExtendedChecks === false) {
+        throw new RangeError(
+          'Conflicting flags: cannot specify both --extended-checks and --no-extended-checks',
+        );
+      }
       explicitWebOnly083FlagsUsed = true;
+      cliExtendedChecks = true;
       extendedChecks = true;
+    } else if (arg === '--no-extended-checks') {
+      if (cliExtendedChecks === true) {
+        throw new RangeError(
+          'Conflicting flags: cannot specify both --extended-checks and --no-extended-checks',
+        );
+      }
+      explicitWebOnly083FlagsUsed = true;
+      cliExtendedChecks = false;
+      extendedChecks = false;
     } else if (arg === '--advisories') {
       explicitWebOnly083FlagsUsed = true;
       advisories = consumeFlagValue(arg).toLowerCase();

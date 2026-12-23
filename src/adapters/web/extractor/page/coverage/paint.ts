@@ -243,10 +243,17 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
   const witnesses: CoverWitness[] = [];
   const seenPairs = new Set<string>();
   let truncated = false;
+  const paintStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
+  const MAX_PAINT_MS = 500;
+  const MAX_DIRECT_CHILD_SCAN = 256;
 
   for (let i = 0; i < domIndex.elements.length; i++) {
     const node = domIndex.elements[i];
-    if (budget.coverCandidates >= maxCandidates || budget.coverRays + MIN_DISPERSED_HITS > maxRays) {
+    if (
+      budget.coverCandidates >= maxCandidates ||
+      budget.coverRays + MIN_DISPERSED_HITS > maxRays ||
+      (typeof performance !== 'undefined' && performance.now() - paintStartMs >= MAX_PAINT_MS)
+    ) {
       truncated = true;
       break;
     }
@@ -255,7 +262,13 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
     if (tag === 'SVG' || tag === 'svg' || tag === 'IMG' || tag === 'CANVAS') continue;
 
     let hasDirectText = false;
+    let scannedChildren = 0;
     for (let c = node.firstChild; c; c = c.nextSibling) {
+      if (scannedChildren >= MAX_DIRECT_CHILD_SCAN) {
+        truncated = true;
+        break;
+      }
+      scannedChildren++;
       if (c.nodeType === 3 && safeTrim(c.nodeValue).length > 0) {
         hasDirectText = true;
         break;
@@ -302,36 +315,47 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
 
     const frontCounts = new Map<Element, number>();
     let sampleRays = 0;
+    let bestFrontSoFar: Element | null = null;
+    let bestHitsSoFar = 0;
 
-    for (const [px, py] of points) {
-      if (budget.coverRays >= maxRays) {
+    for (let rIdx = 0; rIdx < points.length; rIdx++) {
+      const [px, py] = points[rIdx];
+      if (
+        budget.coverRays >= maxRays ||
+        (typeof performance !== 'undefined' && performance.now() - paintStartMs >= MAX_PAINT_MS)
+      ) {
         truncated = true;
         break;
       }
       budget.coverRays++;
       sampleRays++;
       const stack = getHitStack(px, py);
-      if (stack.length === 0) continue;
-
-      const subjectIdx = stack.findIndex((el) => el === node || isComposedDescendantOrSame(node, el));
-      const topEl = stack[0];
-      if (!topEl || topEl === node || isComposedDescendantOrSame(node, topEl) || isComposedDescendantOrSame(topEl, node)) {
-        continue;
+      if (stack.length > 0) {
+        const subjectIdx = stack.findIndex((el) => el === node || isComposedDescendantOrSame(node, el));
+        const topEl = stack[0];
+        if (
+          topEl &&
+          topEl !== node &&
+          !isComposedDescendantOrSame(node, topEl) &&
+          !isComposedDescendantOrSame(topEl, node) &&
+          subjectIdx > 0
+        ) {
+          const nextCnt = (frontCounts.get(topEl) ?? 0) + 1;
+          frontCounts.set(topEl, nextCnt);
+          if (nextCnt > bestHitsSoFar) {
+            bestHitsSoFar = nextCnt;
+            bestFrontSoFar = topEl;
+          }
+        }
       }
-      if (subjectIdx === 0) continue;
-      // Subject must genuinely appear behind topEl in the hit stack when pointer-events are enabled.
-      if (subjectIdx < 0) continue;
-      frontCounts.set(topEl, (frontCounts.get(topEl) ?? 0) + 1);
+      const remainingRays = points.length - rIdx - 1;
+      if (bestHitsSoFar + remainingRays < MIN_DISPERSED_HITS) {
+        break;
+      }
     }
 
-    let bestFront: Element | null = null;
-    let bestHits = 0;
-    for (const [el, cnt] of frontCounts) {
-      if (cnt > bestHits) {
-        bestFront = el;
-        bestHits = cnt;
-      }
-    }
+    const bestFront = bestFrontSoFar;
+    const bestHits = bestHitsSoFar;
 
     if (!bestFront || bestHits < MIN_DISPERSED_HITS) continue;
     if (isExcludedBranch(bestFront, cache.getStyle)) continue;

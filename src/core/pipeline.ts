@@ -1,4 +1,4 @@
-import type { RailGridAnalysis } from './types/analysis.js';
+import type { ExtendedRailGridAnalysis, RailGridAnalysis } from './types/analysis.js';
 import { assemblePipelineAnalysis, buildAnalysisCoverage } from './pipeline/assemble.js';
 import { runExtensionsStage } from './pipeline/extensions.js';
 import { preparePipelineInput, type CoreAtomAnalysisInput } from './pipeline/prepare.js';
@@ -11,7 +11,13 @@ export type { CoreAtomAnalysisInput };
  * Shared platform-agnostic core analysis helper used by BOTH the Web browser adapter
  * and the native iOS/Android snapshot pipeline so rail + spacing + optical rules stay 100% consistent.
  */
-export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAnalysis {
+export function analyzeAtomsAndOptical(
+  input: CoreAtomAnalysisInput & { readonly extendedChecks: true },
+): ExtendedRailGridAnalysis;
+export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAnalysis;
+export function analyzeAtomsAndOptical(
+  input: CoreAtomAnalysisInput,
+): RailGridAnalysis | ExtendedRailGridAnalysis {
   const prepared = preparePipelineInput(input);
   const l0 = runL0Stages(prepared);
   const coverage = buildAnalysisCoverage(prepared, l0);

@@ -356,12 +356,21 @@ function verifyProvenancePair(
   return ok;
 }
 
+function normalizeVerdictLabel(label?: string): string {
+  return typeof label === 'string' ? label.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+}
+
+type IndexedScopedVerdict = {
+  readonly state: ProbeVerdict['state'] | 'ambiguous';
+  readonly label?: string;
+};
+
 function indexViewEvidence(views: readonly DiffableScanView[]) {
   const targets = new Map<string, AtomDecision | null>();
   const probed = new Set<string>();
   const contrastPassed = new Set<string>();
   /** Keyed by `${rule}|scope:${scope}|selector:${selector}` so cross-frame same selectors never collide! */
-  const scopedVerdicts = new Map<string, ProbeVerdict['state'] | 'ambiguous'>();
+  const scopedVerdicts = new Map<string, IndexedScopedVerdict>();
   /** Maps `witnessId` -> `scope` for exact cross-frame disambiguation. */
   const witnessScopes = new Map<string, string>();
   /** Tracks all scopes observed per `${rule}|selector:${selector}` when witnessId is absent. */
@@ -395,9 +404,12 @@ function indexViewEvidence(views: readonly DiffableScanView[]) {
         const scope = typeof rawScope === 'string' ? rawScope.trim() : '';
         if (!scope) continue;
         const scopedKey = `${verdict.rule}|scope:${scope}|selector:${verdict.subject.selector}`;
+        const normLabel = normalizeVerdictLabel(verdict.subject.label);
         scopedVerdicts.set(
           scopedKey,
-          scopedVerdicts.has(scopedKey) ? 'ambiguous' : verdict.state,
+          scopedVerdicts.has(scopedKey)
+            ? { state: 'ambiguous' }
+            : { state: verdict.state, ...(normLabel ? { label: normLabel } : {}) },
         );
         witnessScopes.set(verdict.subject.id, scope);
         const rsKey = `${verdict.rule}|selector:${verdict.subject.selector}`;
@@ -626,13 +638,30 @@ export function diffExtendedScanViews(
           verified = false;
           unverifiedReason = 'target-identity-mismatch';
         } else if (old.length > 0 && next.length === 0) {
+          const beforeVLabel = beforeVerdict?.label ?? '';
+          const afterVLabel = afterVerdict?.label ?? '';
+          const beforeLabel =
+            beforeVLabel ||
+            normalizeVerdictLabel(f.subject.label) ||
+            normalizeVerdictLabel(a.targets.get(subjectKey)?.label);
+          const afterLabel =
+            afterVLabel || normalizeVerdictLabel(b.targets.get(subjectKey)?.label);
+          const labelMatches =
+            beforeVLabel || afterVLabel
+              ? Boolean(beforeLabel) && beforeLabel === afterLabel
+              : !beforeLabel || !afterLabel || beforeLabel === afterLabel;
           verified =
             Boolean(targetScope) &&
-            beforeVerdict === 'failed' &&
-            afterVerdict === 'passed';
-          if (!verified) unverifiedReason = 'missing-same-scope-pass-verdict';
+            beforeVerdict?.state === 'failed' &&
+            afterVerdict?.state === 'passed' &&
+            labelMatches;
+          if (!verified) {
+            unverifiedReason = !labelMatches
+              ? 'target-label-mismatch'
+              : 'missing-same-scope-pass-verdict';
+          }
         } else if (old.length === 0 && next.length > 0) {
-          verified = afterVerdict === 'failed' || afterVerdict === undefined;
+          verified = afterVerdict?.state === 'failed' || afterVerdict === undefined;
         }
       } else {
         const targetsMatch = targets.every((t) => sameTarget(a.targets.get(t), b.targets.get(t)));
@@ -646,13 +675,26 @@ export function diffExtendedScanViews(
             next.length === 0 &&
             a.probed.has(subjectKey) &&
             b.contrastPassed.has(subjectKey);
+          const beforeVLabel = beforeVerdict?.label ?? '';
+          const afterVLabel = afterVerdict?.label ?? '';
+          const beforeLabel =
+            beforeVLabel ||
+            normalizeVerdictLabel(f.subject.label) ||
+            normalizeVerdictLabel(a.targets.get(subjectKey)?.label);
+          const afterLabel =
+            afterVLabel || normalizeVerdictLabel(b.targets.get(subjectKey)?.label);
+          const labelMatches =
+            beforeVLabel || afterVLabel
+              ? Boolean(beforeLabel) && beforeLabel === afterLabel
+              : !beforeLabel || !afterLabel || beforeLabel === afterLabel;
           const contrastFixedByVerdict =
             f.rule === 'low-contrast-text' &&
             old.length > 0 &&
             next.length === 0 &&
             Boolean(targetScope) &&
-            beforeVerdict === 'failed' &&
-            afterVerdict === 'passed';
+            beforeVerdict?.state === 'failed' &&
+            afterVerdict?.state === 'passed' &&
+            labelMatches;
           const persistingWithOptical =
             old.length > 0 &&
             next.length > 0 &&

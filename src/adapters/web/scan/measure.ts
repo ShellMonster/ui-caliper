@@ -16,7 +16,11 @@ import {
   type DecodedExtendedExtractResult,
 } from '../extractor/wire/decode-extended.js';
 import { unpackExtractedVisualAtomsResult } from '../extractor/wire/decode.js';
-import type { DomExtractOptions, DomExtractResult } from '../extractor/wire/types.js';
+import type {
+  DomExtractOptions,
+  DomExtractResult,
+  ExtractVisualAtomsV2Options,
+} from '../extractor/wire/types.js';
 import type { LayerPixelIsolationPlan } from '../pixel-shields.js';
 import { extractVisualAtomsInBrowser } from '../programs/extractVisualAtomsInBrowser.js';
 import { captureFindingCrops, captureOverlayScreenshot } from './artifacts.js';
@@ -54,7 +58,11 @@ export async function extractView(
     return { capture: unpackExtractedVisualAtomsResult(raw) };
   }
 
-  const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+  const extractV2Json: (
+    opts: ExtractVisualAtomsV2Options & { readonly returnJsonString: true },
+  ) => string = extractVisualAtomsInBrowser;
+
+  const raw = await page.evaluate(extractV2Json, {
     ...options,
     wireVersion: 2 as const,
     returnJsonString: true as const,
@@ -62,6 +70,30 @@ export async function extractView(
     includeCoverage,
     includeWorkspace,
   });
+  if (!includeCoverage && includeWorkspace) {
+    try {
+      const extended = decodeExtendedExtractResult(raw);
+      return { capture: extended.capture, extended };
+    } catch {
+      // Optional L3 craft evidence must never drop L0 capture/atoms or crash a craft-only scan.
+      const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        (parsed as Record<string, unknown>).wireVersion === 2 &&
+        typeof (parsed as Record<string, unknown>).capture === 'object' &&
+        (parsed as Record<string, unknown>).capture !== null &&
+        !Array.isArray((parsed as Record<string, unknown>).capture)
+      ) {
+        const capture = unpackExtractedVisualAtomsResult(
+          (parsed as { readonly capture: DomExtractResult }).capture,
+        );
+        return { capture };
+      }
+      throw new RangeError('Invalid v2 wire envelope in craft-only extraction');
+    }
+  }
   const extended = decodeExtendedExtractResult(raw);
   return { capture: extended.capture, extended };
 }

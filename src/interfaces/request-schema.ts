@@ -1,3 +1,4 @@
+import { assertNoUnsupportedDeferredOptions } from '../core/evidence/confidence.js';
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../core/geometry.js';
 import type { ReportLang, ViewportPreset } from '../core/types/base.js';
 import type { AdvisoryMode083, AnalyzerOptions, SurfaceOption } from '../core/types/config.js';
@@ -340,6 +341,7 @@ export function parseScanRequest(
     maxLayersPerPage: number;
   }> = {},
 ): ParsedScanRequest {
+  assertNoUnsupportedDeferredOptions(input, 'parseScanRequest input');
   const viewports =
     input.viewports === undefined
       ? parseViewportSpec(defaults.viewports ?? DEFAULT_VIEWPORTS)

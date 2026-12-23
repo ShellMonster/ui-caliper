@@ -1,10 +1,10 @@
 import { GUIDELINE_CATALOG } from '../../core/guideline-catalog.js';
-import type { ScanView } from '../../core/types/scan.js';
+import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
 import { formatGuidelineEvidence } from '../guideline-evidence.js';
 import { renderAdvisoriesHtmlSection } from '../standards/advisories.js';
 import { escapeHtml } from './escape.js';
 
-export function renderStandards({ analysis }: ScanView, en: boolean): string {
+export function renderStandards({ analysis }: ScanView | ExtendedScanView, en: boolean): string {
   const { guidelines, specViolations, specSkips, advisories } = analysis;
   if (!guidelines && !specViolations && !advisories) return '';
   const decisions = new Map(analysis.decisions.map((d) => [d.atomId, d]));

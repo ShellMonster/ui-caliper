@@ -28,6 +28,7 @@ export interface PaintRef {
   readonly selector: string;
   readonly rect: BoxRect;
   readonly atomId?: string;
+  readonly label?: string;
 }
 
 /** Private Step B pre-cull / extraction witness union (not re-exported from root SDK until Step C). */

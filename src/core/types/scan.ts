@@ -1,4 +1,4 @@
-import type { RailGridAnalysis } from './analysis.js';
+import type { ExtendedRailGridAnalysis, RailGridAnalysis } from './analysis.js';
 import type { CoordUnit, DeviceInfo, PlatformKind, ViewportPreset } from './base.js';
 import type { AdvisoryMode083, SurfaceOption } from './config.js';
 import type { ProbeVerdict } from './l0/extensions.js';
@@ -76,4 +76,9 @@ export interface ScanView extends PageScanResult {
   readonly provenance?: ViewProvenance;
   /** Present only when extended checks produce per-target witness verdicts (for diffScanFindings). */
   readonly probeVerdicts?: readonly ProbeVerdict[];
+}
+
+/** Scan view returned when `extendedChecks: true` enables 0.8.3 additive L0 rules (46 rules). */
+export interface ExtendedScanView extends Omit<ScanView, 'analysis'> {
+  readonly analysis: ExtendedRailGridAnalysis;
 }

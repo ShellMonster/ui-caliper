@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { BrowserContext } from 'playwright';
+import { assertNoUnsupportedDeferredOptions } from '../../../core/evidence/confidence.js';
 import { VIEWPORT_PRESETS } from '../../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
@@ -38,6 +39,9 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
   reportHtmlPath?: string;
   reportWriteErrors?: readonly string[];
 }> {
+  assertNoUnsupportedDeferredOptions(options, 'scanUrls options');
+  assertNoUnsupportedDeferredOptions(options.analyzerOptions, 'scanUrls analyzerOptions');
+  assertNoUnsupportedDeferredOptions(options.extractOptions, 'scanUrls extractOptions');
   if (!options.urls || options.urls.length === 0) {
     throw new RangeError('scanUrls requires at least one URL');
   }

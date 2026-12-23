@@ -20,6 +20,7 @@ Common Options:
   --no-crops             关闭问题区域局部高清红线裁剪（默认开启）
   --no-pill-optical      关闭胶囊/按钮/输入框内文字像素墨迹光学检测（默认开启）
   --extended-checks      开启 0.8.3 扩展 Web 物理检查（兄弟遮挡、空图表、词中断行、固定列切表头、双V按钮与无框操作对比度；默认关闭）
+  --no-extended-checks   显式关闭 0.8.3 扩展 Web 物理检查（可覆盖 caliper.config.json 中的 extendedChecks: true）
   --advisories <off|craft>  L3 工作台设计建议（默认 off；不影响评分、红线、裁图或 --fail-on-finding）
   --surface <auto|app-workspace|marketing-landing>  可选页面形态提示（默认 auto）
   --guidelines <off|auto|material3|ios-hig|web-wcag|macos-hig>  平台参考（默认 off，不计分）

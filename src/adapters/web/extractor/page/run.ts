@@ -23,36 +23,43 @@ import {
 } from './v2-collect.js';
 import { resolveVisibility } from './visibility/cull.js';
 
-function isV2Options(
+function parseWireVersion(
   options: ExtractVisualAtomsOptions | ExtractVisualAtomsV2Options,
-): options is ExtractVisualAtomsV2Options {
-  return (options as { readonly wireVersion?: unknown }).wireVersion === 2;
+): 1 | 2 {
+  const raw = (options as { readonly wireVersion?: unknown }).wireVersion;
+  if (raw === undefined || raw === 1) return 1;
+  if (raw === 2) return 2;
+  throw new RangeError(
+    `Unsupported wireVersion: expected 1 or 2, got ${typeof raw === 'number' || typeof raw === 'string' ? String(raw) : typeof raw}`,
+  );
 }
 
 export function extractVisualAtomsInBrowser(
   options: ExtractVisualAtomsOptions | ExtractVisualAtomsV2Options = {},
 ): CurrentDomExtractResult | WireV2DomExtractResult | string {
-  const v2 = isV2Options(options);
+  const v2 = parseWireVersion(options) === 2;
+  const v2Options = v2 ? (options as ExtractVisualAtomsV2Options) : undefined;
   const ctx = createExtractorContext(options);
   const earlyEmpty = resolveExtractionRoot(ctx);
   if (earlyEmpty) {
-    if (v2) {
-      return finishV2Envelope(options, buildEmptyV2Envelope(options, earlyEmpty));
+    if (v2Options) {
+      return finishV2Envelope(v2Options, buildEmptyV2Envelope(v2Options, earlyEmpty));
     }
     return ctx.finish(earlyEmpty);
   }
 
-  const coverageBudget = v2 ? createSharedCoverageBudget() : undefined;
+  const coverageBudget = v2Options ? createSharedCoverageBudget() : undefined;
   const modalScope =
-    v2 && options.includeCoverage === true && coverageBudget
+    v2Options && v2Options.includeCoverage === true && coverageBudget
       ? maybeScopeToSideDrawerModal(ctx, coverageBudget)
       : { scopedToModal: false, modalKind: 'none' as const, hasBackdrop: false };
   const v2Collector =
-    v2 && coverageBudget
+    v2Options && coverageBudget
       ? createV2DomCollector(
           coverageBudget,
-          options.includeCoverage === true,
-          options.includeWorkspace === true,
+          v2Options.includeCoverage === true,
+          v2Options.includeWorkspace === true,
+          ctx.maxDomNodesVisited,
         )
       : undefined;
 
@@ -100,17 +107,17 @@ export function extractVisualAtomsInBrowser(
     },
   };
 
-  if (!v2 || !v2Collector || !coverageBudget) {
+  if (!v2Options || !v2Collector || !coverageBudget) {
     return ctx.finish(capture);
   }
 
   const envelope = buildV2EnvelopeFromUnifiedWalk({
     ctx,
-    options,
+    options: v2Options,
     capture,
     collector: v2Collector,
     budget: coverageBudget,
     modalScope,
   });
-  return finishV2Envelope(options, envelope);
+  return finishV2Envelope(v2Options, envelope);
 }

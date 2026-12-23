@@ -513,12 +513,14 @@ function evaluateSingleActionLine(
 }
 
 function buildSyntheticActionSubject(witness: ActionWitness): VisualAtom {
+  const label = witness.subject.label ?? '';
   return {
     id: witness.subject.atomId ?? witness.subject.id,
     kind: 'control',
     subKind: 'button',
     tag: 'a',
-    label: '',
+    label,
+    ...(label ? { text: label } : {}),
     selector: witness.subject.selector,
     regionId: witness.subject.container || 'main',
     ancestorAtomIds: [],

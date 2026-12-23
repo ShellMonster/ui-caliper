@@ -141,8 +141,14 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
   if (typeof parsed.frameId !== 'string' || parsed.frameId.length === 0) {
     throw new TypeError('wireV2.frameId must be a non-empty string');
   }
-  if (parsed.capture === undefined) {
-    throw new TypeError('wireV2.capture is required');
+  if (
+    !parsed.capture ||
+    typeof parsed.capture !== 'object' ||
+    Array.isArray(parsed.capture) ||
+    (Object.getPrototypeOf(parsed.capture) !== Object.prototype &&
+      Object.getPrototypeOf(parsed.capture) !== null)
+  ) {
+    throw new TypeError('wireV2.capture must be a plain decoded capture object');
   }
 
   const capture = unpackExtractedVisualAtomsResult(
@@ -189,11 +195,17 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
   }
   const facts = parsed.facts as readonly AtomFact[];
   const scopeIds = new Set(decodedCoverage.scopes.map((s) => s.id));
+  const validFactIds = new Set<string>();
+  for (const atom of capture.atoms) validFactIds.add(atom.id);
+  for (const w of decodedCoverage.witnesses) validFactIds.add(w.subject.id);
   const seenFactKeys = new Set<string>();
   for (let i = 0; i < facts.length; i++) {
     const f = facts[i];
     if (!scopeIds.has(f.scope)) {
       throw new TypeError(`wireV2.facts[${i}] references unknown scope "${f.scope}"`);
+    }
+    if (!validFactIds.has(f.id)) {
+      throw new TypeError(`wireV2.facts[${i}] references unknown id "${f.id}"`);
     }
     const fk = `${f.scope}|${f.id}`;
     if (seenFactKeys.has(fk)) {

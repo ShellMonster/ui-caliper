@@ -112,6 +112,14 @@ const nonNegativeFinite: Check = (value) =>
 
 const wireVersion2: Check = (value) => value === 2;
 
+const boundedLabelString: Check = (value, path) => {
+  if (!string(value, path)) return false;
+  if ((value as string).length > 128) {
+    throw new RangeError(`${path} exceeds max label length 128`);
+  }
+  return true;
+};
+
 const paintRefCheck = record(
   {
     id: nonEmptyString,
@@ -122,6 +130,7 @@ const paintRefCheck = record(
   },
   {
     atomId: nonEmptyString,
+    label: boundedLabelString,
   },
 );
 

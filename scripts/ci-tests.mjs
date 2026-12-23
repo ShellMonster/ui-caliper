@@ -8,7 +8,7 @@ import { performanceFiles } from '../test/performance-gate.ts';
 
 const groups = {
   node: [],
-  integration: ['browser.integration', 'cross-platform-evaluation', 'macos-evaluation', 'step-c2-e2e-chromium'],
+  integration: ['browser.integration', 'cross-platform-evaluation', 'macos-evaluation', 'step-c2-e2e-chromium', 'step-c-part1-chromium-regressions'],
   layers: ['web-layer-discovery'],
   reliability: ['astra-a4-web-reliability-mcp'],
   ipc: ['astra-a3-dom-extractor-ipc-budget', 'astra-c-p2-web-targets', 'astra-integration-glue',

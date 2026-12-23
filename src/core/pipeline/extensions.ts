@@ -82,7 +82,7 @@ function paintRefToFindingAtom(
     id: ref.atomId ?? ref.id,
     kind,
     tag: rule === 'empty-chart-canvas' ? 'canvas' : rule === 'element-crowded' ? 'button' : 'span',
-    label: '',
+    label: ref.label ?? '',
     selector: ref.selector,
     ...(testId ? { testId } : {}),
     regionId: ref.container || 'main',

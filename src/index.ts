@@ -1,10 +1,11 @@
 import { analyzeRailGrid as analyzeRailGridCore } from './core/rails/analyze.js';
 import { buildOverlayDto as buildOverlayDtoCore } from './core/rails/overlay-dto.js';
 import { mergeAdditionalFindings as mergeAdditionalFindingsCore } from './core/rails/score.js';
-import type { RailGridAnalysis } from './core/types/analysis.js';
+import type { ExtendedRailGridAnalysis, RailGridAnalysis } from './core/types/analysis.js';
 import type { VisualAtom } from './core/types/atom.js';
 import type { CoordUnit } from './core/types/base.js';
 import type { AnalyzerOptions } from './core/types/config.js';
+import type { ExtendedLayoutFinding } from './core/types/l0/extensions.js';
 import type { LayoutFinding } from './core/types/l0/finding.js';
 import type { OverlayDto } from './core/types/l0/overlay.js';
 import type { LayerMeta } from './core/types/scope.js';
@@ -101,8 +102,8 @@ export function analyzeRailGrid(
 }
 
 export function buildOverlayDto(
-  analysis: RailGridAnalysis,
-  subsetFindings?: readonly LayoutFinding[],
+  analysis: RailGridAnalysis | ExtendedRailGridAnalysis,
+  subsetFindings?: readonly (LayoutFinding | ExtendedLayoutFinding)[],
   unit: CoordUnit = 'px',
   layer?: LayerMeta,
 ): OverlayDto {
@@ -247,7 +248,12 @@ export type {
 // Platform Adapters (Web / Browser, Native Android, Native iOS)
 // ---------------------------------------------------------------------------
 export { extractVisualAtomsInBrowser } from './adapters/web/programs/extractVisualAtomsInBrowser.js';
-export type { DomExtractOptions, DomExtractResult } from './adapters/web/extractor/wire/types.js';
+export type {
+  DomExtractOptions,
+  DomExtractResult,
+  ExtractVisualAtomsV2Options,
+  WireV2DomExtractResult,
+} from './adapters/web/extractor/wire/types.js';
 export { renderRailCanvasOverlayInBrowser } from './adapters/web/programs/renderRailCanvasOverlayInBrowser.js';
 export { clearRailCanvasOverlayInBrowser } from './adapters/web/programs/clearRailCanvasOverlayInBrowser.js';
 export type { OverlayRenderOptions, OverlayRenderPayload } from './adapters/web/redline/types.js';

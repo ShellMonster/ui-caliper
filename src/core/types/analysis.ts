@@ -1,6 +1,7 @@
 import type { VisualAtom } from './atom.js';
 import type { CoordUnit, DeviceInfo, PlatformKind, ViewportPreset } from './base.js';
 import type { BoxRect, LayoutMargins, SnapshotSafeArea } from './bounds.js';
+import type { ExtendedLayoutFinding } from './l0/extensions.js';
 import type { PerfStats } from './l0/metrics.js';
 import type { RailGridResult } from './l0/rail.js';
 import type { GuidelineAnalysis } from './l1/guideline.js';
@@ -44,4 +45,9 @@ export interface RailGridAnalysis extends RailGridResult {
   readonly specSkips?: readonly { readonly ruleId: string; readonly skipReason: string }[];
   /** Independent L3 design advisories (omitted when off; never scored, redlined, cropped, or gated). */
   readonly advisories?: AdvisoryResult;
+}
+
+/** Analysis result returned when `extendedChecks: true` enables 0.8.3 additive L0 rules (46 rules). */
+export interface ExtendedRailGridAnalysis extends Omit<RailGridAnalysis, 'findings'> {
+  readonly findings: readonly ExtendedLayoutFinding[];
 }

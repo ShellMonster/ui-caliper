@@ -1,6 +1,10 @@
 import type { StandardsWorkspaceFacts } from '../advisories/types.js';
 import { validateAtomBoundsEvidence } from '../evidence/bounds.js';
-import { defaultUnitForPlatform, validatePlatformKind } from '../evidence/confidence.js';
+import {
+  assertNoUnsupportedDeferredOptions,
+  defaultUnitForPlatform,
+  validatePlatformKind,
+} from '../evidence/confidence.js';
 import {
   createOpticalOcclusionIndex,
   validateOpticalOcclusionOverflow,
@@ -102,6 +106,8 @@ export interface PreparedPipelineContext {
  * Validates all top-level pipeline inputs once and computes canonical pre-retained atoms.
  */
 export function preparePipelineInput(input: CoreAtomAnalysisInput): PreparedPipelineContext {
+  assertNoUnsupportedDeferredOptions(input, 'analyzeAtomsAndOptical input');
+  assertNoUnsupportedDeferredOptions(input.analyzerOptions, 'analyzeAtomsAndOptical analyzerOptions');
   validateViewportDimensions(input.viewport);
   if (input.platform !== undefined) {
     validatePlatformKind(input.platform);

@@ -1,15 +1,23 @@
 import { resolveFindingRect } from '../evidence/bounds.js';
 import { formatConfidenceScoreLabel } from '../evidence/confidence.js';
 import type { CoordUnit } from '../types/base.js';
+import type { ExtendedLayoutFinding } from '../types/l0/extensions.js';
 import type { LayoutFinding } from '../types/l0/finding.js';
 import type { OverlayDto } from '../types/l0/overlay.js';
 import type { RailGridResult } from '../types/l0/rail.js';
 import type { LayerMeta } from '../types/scope.js';
 
+export type OverlaySourceGrid = Omit<RailGridResult, 'findings'> & {
+  readonly findings: readonly (LayoutFinding | ExtendedLayoutFinding)[];
+};
+
 /**
  * Single source of truth for redline finding badge text shared by Web Canvas and Node offscreen PNG renderers.
  */
-export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): string {
+export function formatOverlayFindingBadge(
+  f: LayoutFinding | ExtendedLayoutFinding,
+  unit: CoordUnit,
+): string {
   const sign = f.deltaPx > 0 ? `+${f.deltaPx}` : `${f.deltaPx}`;
   const ruleName: string = f.rule;
   if (ruleName === 'empty-chart-canvas') {
@@ -151,8 +159,8 @@ export function formatOverlayHudTitle(
  * When `subsetFindings` is provided, only those findings are included (used for focused local crops).
  */
 export function buildOverlayDto(
-  analysis: RailGridResult,
-  subsetFindings?: readonly LayoutFinding[],
+  analysis: RailGridResult | OverlaySourceGrid,
+  subsetFindings?: readonly (LayoutFinding | ExtendedLayoutFinding)[],
   unit: CoordUnit = 'px',
   layer?: LayerMeta,
 ): OverlayDto {
@@ -194,7 +202,7 @@ export function buildOverlayDto(
           .map((r) => ({ coord: r.coord, weight: r.weight })),
     findings: sourceFindings.slice(0, 40).map((f) => ({
       id: f.id,
-      rule: f.rule,
+      rule: f.rule as LayoutFinding['rule'],
       axis: f.axis,
       severity: f.severity,
       deltaPx: f.deltaPx,

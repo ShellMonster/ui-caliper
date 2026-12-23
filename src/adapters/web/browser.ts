@@ -1,7 +1,8 @@
 import type { Page } from 'playwright';
+import { assertNoUnsupportedDeferredOptions } from '../../core/evidence/confidence.js';
 import { VIEWPORT_PRESETS } from '../../core/geometry.js';
 import type { ViewportPreset } from '../../core/types/base.js';
-import type { ScanView } from '../../core/types/scan.js';
+import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
 import { runScanBatch } from './scan/batch.js';
 import {
   newTimings,
@@ -21,8 +22,21 @@ export type { LayerInteractionStep, ScanTargetOptions };
 export async function analyzeOpenPage(
   page: Page,
   viewport: ViewportPreset,
+  options: OpenPageOptions & { readonly extendedChecks: true },
+): Promise<ExtendedScanView>;
+export async function analyzeOpenPage(
+  page: Page,
+  viewport: ViewportPreset,
+  options?: OpenPageOptions,
+): Promise<ScanView>;
+export async function analyzeOpenPage(
+  page: Page,
+  viewport: ViewportPreset,
   options: OpenPageOptions = {},
-): Promise<ScanView> {
+): Promise<ScanView | ExtendedScanView> {
+  assertNoUnsupportedDeferredOptions(options, 'analyzeOpenPage options');
+  assertNoUnsupportedDeferredOptions(options.analyzerOptions, 'analyzeOpenPage analyzerOptions');
+  assertNoUnsupportedDeferredOptions(options.extractOptions, 'analyzeOpenPage extractOptions');
   validateViewport(viewport);
   if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
     throw new TypeError(
@@ -48,8 +62,22 @@ export async function analyzeOpenPage(
   return view;
 }
 
+export async function scanUrls(
+  options: ScanTargetOptions & { readonly extendedChecks: true },
+): Promise<{
+  results: ExtendedScanView[];
+  reportJsonPath?: string;
+  reportHtmlPath?: string;
+  reportWriteErrors?: readonly string[];
+}>;
 export async function scanUrls(options: ScanTargetOptions): Promise<{
   results: ScanView[];
+  reportJsonPath?: string;
+  reportHtmlPath?: string;
+  reportWriteErrors?: readonly string[];
+}>;
+export async function scanUrls(options: ScanTargetOptions): Promise<{
+  results: ScanView[] | ExtendedScanView[];
   reportJsonPath?: string;
   reportHtmlPath?: string;
   reportWriteErrors?: readonly string[];

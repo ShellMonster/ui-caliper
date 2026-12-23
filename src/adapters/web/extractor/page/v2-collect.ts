@@ -47,6 +47,8 @@ const MAX_WITNESSES_WIRE = 280;
 const MAX_FRAME_SKIPS_WIRE = 32;
 const WORKSPACE_MAX_NODES = 3_000;
 const MAX_ATOM_FACTS_WIRE = 1200;
+const MAX_FACT_STR_LEN = 512;
+const MAX_DIRECT_CHILD_SCAN = 256;
 
 export interface V2DomCollector {
   readonly recordElement: (el: Element) => void;
@@ -61,7 +63,10 @@ export function createV2DomCollector(
   budget: SharedCoverageBudget,
   includeCoverage: boolean,
   includeWorkspace: boolean,
+  maxDomNodesBudget: number = MAX_COVERAGE_DOM_NODES,
 ): V2DomCollector {
+  const maxCoverageNodes = Math.max(1, Math.min(MAX_COVERAGE_DOM_NODES, Math.floor(maxDomNodesBudget)));
+  const maxWorkspaceNodes = Math.max(1, Math.min(WORKSPACE_MAX_NODES, Math.floor(maxDomNodesBudget)));
   const elements: Element[] = [];
   const textNodes: Text[] = [];
   const iframes: HTMLIFrameElement[] = [];
@@ -73,17 +78,32 @@ export function createV2DomCollector(
   let coverageTruncated = false;
   let workspaceNodesVisited = 0;
   let workspaceTruncated = false;
+  let directChildScans = 0;
+  const maxTotalDirectChildScans = Math.max(64, maxCoverageNodes * 2);
 
   const recordDirectText = (el: Element): void => {
     if (!includeCoverage) return;
+    if (directChildScans >= maxTotalDirectChildScans) {
+      coverageTruncated = true;
+      return;
+    }
+    let localScanned = 0;
+    const localCap = Math.min(MAX_DIRECT_CHILD_SCAN, maxTotalDirectChildScans - directChildScans);
     for (let child = el.firstChild; child; child = child.nextSibling) {
+      if (localScanned >= localCap) {
+        coverageTruncated = true;
+        return;
+      }
+      localScanned++;
+      directChildScans++;
       if (child.nodeType === 3) {
         const val = child.nodeValue;
         if (val && val.length >= 4) {
-          if (textNodes.length < MAX_COVERAGE_DOM_NODES) {
+          if (textNodes.length < maxCoverageNodes) {
             textNodes.push(child as Text);
           } else {
             coverageTruncated = true;
+            return;
           }
         }
       }
@@ -96,7 +116,7 @@ export function createV2DomCollector(
       seen.add(el);
 
       if (includeWorkspace) {
-        if (workspaceNodesVisited < WORKSPACE_MAX_NODES) {
+        if (workspaceNodesVisited < maxWorkspaceNodes) {
           workspaceNodesVisited++;
           workspaceElements.push(el);
         } else {
@@ -105,7 +125,7 @@ export function createV2DomCollector(
       }
 
       if (includeCoverage) {
-        if (budget.domNodesVisited < MAX_COVERAGE_DOM_NODES) {
+        if (budget.domNodesVisited < maxCoverageNodes) {
           budget.domNodesVisited++;
           coverageNodesVisited++;
           elements.push(el);
@@ -128,7 +148,7 @@ export function createV2DomCollector(
       if (!includeCoverage) return;
       if (seen.has(el)) return;
       seen.add(el);
-      if (budget.domNodesVisited < MAX_COVERAGE_DOM_NODES) {
+      if (budget.domNodesVisited < maxCoverageNodes) {
         budget.domNodesVisited++;
         coverageNodesVisited++;
         surfaces.push(el);
@@ -140,7 +160,7 @@ export function createV2DomCollector(
       if (!includeCoverage) return;
       if (seen.has(el)) return;
       seen.add(el);
-      if (budget.domNodesVisited < MAX_COVERAGE_DOM_NODES) {
+      if (budget.domNodesVisited < maxCoverageNodes) {
         budget.domNodesVisited++;
         coverageNodesVisited++;
         iframes.push(el);
@@ -365,15 +385,39 @@ export function finishV2Envelope(
   });
 }
 
-function projectAtomFacts(atoms: readonly VisualAtom[], scopeId: string): AtomFact[] {
+function clampFactStr(raw: string, onTruncate?: () => void): string {
+  if (raw.length <= MAX_FACT_STR_LEN) return raw;
+  onTruncate?.();
+  return raw.slice(0, MAX_FACT_STR_LEN);
+}
+
+function projectAtomFacts(
+  atoms: readonly VisualAtom[],
+  scopeId: string,
+  budget: SharedCoverageBudget,
+): AtomFact[] {
   const out: AtomFact[] = [];
+  const safeScope = clampFactStr(scopeId, () => {
+    budget.stringTruncated = true;
+  });
   const limit = Math.min(atoms.length, MAX_ATOM_FACTS_WIRE);
   for (let i = 0; i < limit; i++) {
     const atom = atoms[i];
+    const safeId = clampFactStr(atom.id, () => {
+      budget.stringTruncated = true;
+    });
+    // Enforce 512-char wire cap AFTER prepending "test:" — omit overlong identity rather
+    // than emitting >512 chars (which fails wire decode) or truncating into a colliding prefix.
+    const rawIdentity = atom.testId ? `test:${atom.testId}` : undefined;
+    const safeIdentity =
+      rawIdentity && rawIdentity.length <= MAX_FACT_STR_LEN ? rawIdentity : undefined;
+    if (rawIdentity && !safeIdentity) {
+      budget.stringTruncated = true;
+    }
     out.push({
-      scope: scopeId,
-      id: atom.id,
-      ...(atom.testId ? { identity: `test:${atom.testId}` } : {}),
+      scope: safeScope,
+      id: safeId,
+      ...(safeIdentity ? { identity: safeIdentity } : {}),
       role: 'subject',
     });
   }
@@ -389,10 +433,12 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
   readonly modalScope: ModalScopeResult;
 }): WireV2DomExtractResult {
   const { ctx, options, capture, collector, budget, modalScope } = params;
-  const frameId =
+  const rawFrameId =
     typeof options.frameId === 'string' && options.frameId.length > 0 ? options.frameId : 'frame:0';
-  const rootScopeId =
+  const rawScopeId =
     typeof options.scopeId === 'string' && options.scopeId.length > 0 ? options.scopeId : 'doc:0';
+  const frameId = clampFactStr(rawFrameId);
+  const rootScopeId = clampFactStr(rawScopeId);
   const rootScope = buildRootScope(ctx.vw, ctx.vh, rootScopeId);
   const cache: ElementReadCache = { getRect: ctx.getRect, getStyle: ctx.getStyle };
 
@@ -612,12 +658,17 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
         }
       : undefined;
 
+  const facts = projectAtomFacts(capture.atoms, rootScopeId, budget);
+  if (budget.stringTruncated) {
+    truncatedChannels.push('facts');
+  }
+
   return {
     wireVersion: 2,
     frameId,
     capture,
     scopes,
-    facts: projectAtomFacts(capture.atoms, rootScopeId),
+    facts,
     witnesses,
     ...(coverageExtras ? { coverage: coverageExtras } : {}),
     ...(workspace ? { workspace } : {}),

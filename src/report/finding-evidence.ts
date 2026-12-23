@@ -8,9 +8,10 @@ import {
   type RuleLimitationKey,
 } from '../core/rule-catalog.js';
 import type { CoordUnit, ReportLang } from '../core/types/base.js';
+import type { ExtendedLayoutFinding } from '../core/types/l0/extensions.js';
 import type { FindingReview, FindingRule, LayoutFinding } from '../core/types/l0/finding.js';
 import type { AtomDecision } from '../core/types/l0/rail.js';
-import type { ScanView } from '../core/types/scan.js';
+import type { ExtendedScanView, ScanView } from '../core/types/scan.js';
 import { formatEvidenceSource } from './coverage/format.js';
 
 const ADDED_RULE_SET = new Set<string>(ADDED_FINDING_RULES_083);
@@ -70,7 +71,7 @@ export function formatSpacingMeasuredUnit(
 }
 
 export function formatFindingDelta(
-  f: Pick<ReportFinding, 'rule' | 'deltaPx' | 'spacingMetrics'>,
+  f: Pick<ReportFinding, 'deltaPx' | 'spacingMetrics'> & { readonly rule: FindingRule | ExtendedFindingRule },
   lang: ReportLang,
   unit: CoordUnit,
 ): string {
@@ -99,7 +100,10 @@ export function formatFindingDelta(
 }
 
 /** Project a scan occurrence without changing the analyzer's numeric contract or ranking. */
-export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding {
+export function toReportFinding(
+  f: LayoutFinding | ExtendedLayoutFinding,
+  view: ScanView | ExtendedScanView,
+): ReportFinding {
   const { review, rule, spacingMetrics } = f;
   if (review !== undefined && (
     !review || typeof review.outcome !== 'string' || !Object.hasOwn(outcomes, review.outcome) ||
@@ -158,7 +162,7 @@ export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding
   // Missing measurement details alone do not invalidate other deltas.
   const focusPlaceholder = unknownFocus && f.deltaPx === 0;
   return {
-    ...f,
+    ...(f as LayoutFinding),
     deltaPx: contact ? contactGap : focusPlaceholder ? null : f.deltaPx,
     evidence: { measurement, limitations: gaps },
     reviewStatus: review ? 'reviewed' : 'unreviewed',
@@ -166,7 +170,10 @@ export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding
 }
 
 /** Shared compact JSON projection for CLI and both MCP scan tools. */
-export function summarizeFinding(finding: LayoutFinding, view: ScanView) {
+export function summarizeFinding(
+  finding: LayoutFinding | ExtendedLayoutFinding,
+  view: ScanView | ExtendedScanView,
+) {
   const { id, rule, severity, deltaPx, crossRegion, message, subject, anchor, opticalMetrics,
     spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review } = toReportFinding(finding, view);
   return {
@@ -222,6 +229,10 @@ function isStableIdOrTestId(atom: { readonly testId?: string; readonly selector:
   return Boolean(atom.testId?.trim()) || /^#[^\s>+~:]+$/.test(atom.selector);
 }
 
+function normalizeTargetLabel(label?: string): string {
+  return typeof label === 'string' ? label.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+}
+
 function sameTarget(before?: AtomDecision | null, after?: AtomDecision | null): boolean {
   if (!before || !after) return false;
   // A selector path can be reused by a different control after insertion or reordering.
@@ -240,8 +251,13 @@ function sameExtendedTarget(
   return isStableIdOrTestId(atom);
 }
 
-function indexViews(views: readonly ScanView[]) {
-  const groups = new Map<string, ScanView[]>();
+type IndexedVerdict = {
+  readonly state: 'passed' | 'failed' | 'unverified' | 'ambiguous';
+  readonly label?: string;
+};
+
+function indexViews(views: readonly (ScanView | ExtendedScanView)[]) {
+  const groups = new Map<string, (ScanView | ExtendedScanView)[]>();
   for (const view of views) {
     const { layer, analysis } = view;
     const key = JSON.stringify([
@@ -256,13 +272,13 @@ function indexViews(views: readonly ScanView[]) {
   return groups;
 }
 
-function indexFindings(views: readonly ScanView[]) {
+function indexFindings(views: readonly (ScanView | ExtendedScanView)[]) {
   // A missing key is unverified, a repeated key is ambiguous.
   const targets = new Map<string, AtomDecision | null>();
   const probed = new Set<string>();
   const contrastPassed = new Set<string>();
   const findings = new Map<string, LayoutFinding[]>();
-  const scopedVerdicts = new Map<string, 'passed' | 'failed' | 'unverified' | 'ambiguous'>();
+  const scopedVerdicts = new Map<string, IndexedVerdict>();
   const witnessScopes = new Map<string, string>();
   const scopesByRuleSelector = new Map<string, Set<string>>();
 
@@ -289,20 +305,34 @@ function indexFindings(views: readonly ScanView[]) {
       }
       scopes.add(v.subject.scope);
       const svKey = `${v.rule}|scope:${v.subject.scope}|selector:${v.subject.selector}`;
+      const normLabel = normalizeTargetLabel(v.subject.label);
       const prev = scopedVerdicts.get(svKey);
-      scopedVerdicts.set(svKey, prev && prev !== v.state ? 'ambiguous' : v.state);
+      if (prev) {
+        const labelConflict = Boolean(prev.label && normLabel && prev.label !== normLabel);
+        scopedVerdicts.set(
+          svKey,
+          prev.state !== v.state || labelConflict
+            ? { state: 'ambiguous' }
+            : { state: prev.state, label: prev.label || normLabel || undefined },
+        );
+      } else {
+        scopedVerdicts.set(svKey, {
+          state: v.state,
+          ...(normLabel ? { label: normLabel } : {}),
+        });
+      }
     }
     for (const f of analysis.findings) {
       const key = JSON.stringify([f.rule, f.axis, semanticTarget(f.subject), semanticTarget(f.anchor)]);
       const group = findings.get(key) ?? [];
-      group.push(f);
+      group.push(f as LayoutFinding);
       findings.set(key, group);
     }
   }
   return { targets, findings, probed, contrastPassed, scopedVerdicts, witnessScopes, scopesByRuleSelector };
 }
 
-function comparableCoverage(view: ScanView) {
+function comparableCoverage(view: ScanView | ExtendedScanView) {
   const c = view.analysis.coverage;
   if (!c || view.error || view.opticalSkipReason || view.imageErrors?.length ||
       view.layerAttempts?.some(a => a.status !== 'succeeded') ||
@@ -322,8 +352,8 @@ function comparableCoverage(view: ScanView) {
 
 /** Compare full scans, retaining original reviews. Occurrence IDs and layer ordinals are run-local. */
 export function diffScanFindings(
-  before: readonly ScanView[],
-  after: readonly ScanView[],
+  before: readonly (ScanView | ExtendedScanView)[],
+  after: readonly (ScanView | ExtendedScanView)[],
   options: ScanDiffOptions,
 ): FindingChange[] {
   const previous = indexViews(before);
@@ -369,9 +399,25 @@ export function diffScanFindings(
 
         let verified = Boolean(comparable) && subjectOk && anchorOk;
         if (verified && old.length > 0 && next.length === 0) {
-          verified = Boolean(scope) && beforeVerdict === 'failed' && afterVerdict === 'passed';
+          const beforeVLabel = beforeVerdict?.label ?? '';
+          const afterVLabel = afterVerdict?.label ?? '';
+          const beforeLabel =
+            beforeVLabel ||
+            normalizeTargetLabel(f.subject.label) ||
+            normalizeTargetLabel(a.targets.get(targets[0])?.label);
+          const afterLabel =
+            afterVLabel || normalizeTargetLabel(b.targets.get(targets[0])?.label);
+          const labelMatches =
+            beforeVLabel || afterVLabel
+              ? Boolean(beforeLabel) && beforeLabel === afterLabel
+              : !beforeLabel || !afterLabel || beforeLabel === afterLabel;
+          verified =
+            Boolean(scope) &&
+            beforeVerdict?.state === 'failed' &&
+            afterVerdict?.state === 'passed' &&
+            labelMatches;
         } else if (verified && old.length === 0 && next.length > 0) {
-          verified = afterVerdict === 'failed' || afterVerdict === undefined;
+          verified = afterVerdict?.state === 'failed' || afterVerdict === undefined;
         }
         const status = !verified ? 'unverified' : !old.length ? 'new' : next.length ? 'persisting' : 'resolved';
         changes.push({ url, viewport, layer, status, before: old[0], after: next[0] });

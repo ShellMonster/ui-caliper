@@ -301,11 +301,13 @@ export function inspectChartPlotPixels(
   scaleFactor = 1,
 ): ChartPlotPixelInspection {
   const scale = scaleFactor > 0 && Number.isFinite(scaleFactor) ? scaleFactor : 1;
-  // Cover the full plot rect consistently without dropping y=0 or y=1 outer data rows on subpixel origins.
-  const x0 = clamp(Math.floor(plotRect.left * scale), 0, image.width);
-  const y0 = clamp(Math.floor(plotRect.top * scale), 0, image.height);
-  const x1 = clamp(Math.ceil(plotRect.right * scale), x0, image.width);
-  const y1 = clamp(Math.ceil(plotRect.bottom * scale), y0, image.height);
+  // Align ROI with Chromium/Blink subpixel box snapping (`[round(start), round(end))`),
+  // so 1px CSS borders at fractional offsets (e.g. top: 200.25px) do not bleed into the
+  // inset content box while y=0/y=1 canvas data rows remain inside the snapped bounds.
+  const x0 = clamp(Math.round(plotRect.left * scale), 0, image.width);
+  const y0 = clamp(Math.round(plotRect.top * scale), 0, image.height);
+  const x1 = clamp(Math.round(plotRect.right * scale), x0, image.width);
+  const y1 = clamp(Math.round(plotRect.bottom * scale), y0, image.height);
 
   const roiW = x1 - x0;
   const roiH = y1 - y0;
@@ -387,68 +389,157 @@ export function inspectChartPlotPixels(
     }
   }
 
-  // Geometric snapped 4-sided outer border frame detection:
-  // 1) Locate the snapped outer border edges within `[0..maxSnap]` px inward from each ROI boundary
-  //    (handling subpixel outward rounding such as `top: 200.25px` leaving 1px white background at `roiH - 1`),
-  //    requiring every pixel strictly OUTSIDE the snapped rectangle to be uniform background (0 data ink!).
-  // 2) Require all 4 sides of the snapped rectangle `[leftEdge..rightEdge] x [topEdge..bottomEdge]`
-  //    to have >= 85% non-uniform border coverage.
-  // 3) Only peel an additional inward thickness line when >= 85% of that line is non-uniform AND
-  //    color-consistent (max-channel dist <= 36) with its adjacent snapped outer border pixel.
+  // Geometric snapped 4-sided outer border frame detection (DPR-1 and DPR-2 aware):
+  // 1) Locate snapped outer border edges within `[0..maxSnap]` physical px inward from each ROI
+  //    boundary (handling subpixel rounding like `top: 200.25px` at DPR 1 & DPR 2), requiring every
+  //    pixel strictly OUTSIDE the snapped rectangle to be uniform background (0 data ink).
+  // 2) Require all 4 sides of `[leftEdge..rightEdge] x [topEdge..bottomEdge]` to have >= 85%
+  //    non-uniform border coverage.
+  // 3) Estimate the core border RGB `B` from the strongest uniform border line near each side.
+  //    An inward physical ring (up to `maxPeel = Math.max(1, Math.ceil(scale)) + 1` px from the
+  //    outer edge, covering 1 CSS px border + bilinear/subpixel AA fringe at DPR 2) may be peeled
+  //    ONLY if >= 85% of the line is non-uniform AND EVERY non-uniform pixel on that line lies on
+  //    the linear blend segment `BG -> B` (perpendicular RGB distance <= 28). A single 1x1 red dot
+  //    or red line at `y = 1` sits far off `BG -> B` and immediately stops peeling so it is NEVER
+  //    erased!
   // 4) Inspect strictly inside `[inLeft..inRight] x [inTop..inBottom]` for data ink.
   if (!truncated && nonUniformMask && validMask && roiW >= 16 && roiH >= 16 && uniformCount < validCount) {
-    const sameEdgeColor = (lxA: number, lyA: number, lxB: number, lyB: number): boolean => {
-      const iA = ((y0 + lyA) * width + (x0 + lxA)) * 4;
-      const iB = ((y0 + lyB) * width + (x0 + lxB)) * 4;
-      return colorDistMaxChannel(data[iA], data[iA + 1], data[iA + 2], data[iB], data[iB + 1], data[iB + 2]) <= 36;
+    const [bgR, bgG, bgB] = dominantRgb;
+
+    const onBlendSegment = (
+      pr: number,
+      pg: number,
+      pb: number,
+      br: number,
+      bg: number,
+      bb: number,
+    ): boolean => {
+      const dr = br - bgR;
+      const dg = bg - bgG;
+      const db = bb - bgB;
+      const lenSq = dr * dr + dg * dg + db * db;
+      if (lenSq < 1) return colorDistMaxChannel(pr, pg, pb, br, bg, bb) <= 28;
+      const t = clamp(((pr - bgR) * dr + (pg - bgG) * dg + (pb - bgB) * db) / lenSq, 0, 1.15);
+      const projR = bgR + t * dr;
+      const projG = bgG + t * dg;
+      const projB = bgB + t * db;
+      return Math.max(Math.abs(pr - projR), Math.abs(pg - projG), Math.abs(pb - projB)) <= 28;
     };
 
-    const hasHorizontalBorderRow = (ly: number, lxStart: number, lxEnd: number, refLy?: number): boolean => {
+    const rowCoreColor = (ly: number, lxStart: number, lxEnd: number): [number, number, number] | null => {
+      const span = lxEnd - lxStart + 1;
+      if (span < 8) return null;
+      const rowBase = ly * roiW;
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let hits = 0;
+      for (let lx = lxStart; lx <= lxEnd; lx++) {
+        if (nonUniformMask[rowBase + lx] === 1) {
+          const idx = ((y0 + ly) * width + (x0 + lx)) * 4;
+          sumR += data[idx];
+          sumG += data[idx + 1];
+          sumB += data[idx + 2];
+          hits++;
+        }
+      }
+      if (hits < span * 0.85) return null;
+      return [Math.round(sumR / hits), Math.round(sumG / hits), Math.round(sumB / hits)];
+    };
+
+    const colCoreColor = (lx: number, lyStart: number, lyEnd: number): [number, number, number] | null => {
+      const span = lyEnd - lyStart + 1;
+      if (span < 8) return null;
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let hits = 0;
+      for (let ly = lyStart; ly <= lyEnd; ly++) {
+        if (nonUniformMask[ly * roiW + lx] === 1) {
+          const idx = ((y0 + ly) * width + (x0 + lx)) * 4;
+          sumR += data[idx];
+          sumG += data[idx + 1];
+          sumB += data[idx + 2];
+          hits++;
+        }
+      }
+      if (hits < span * 0.85) return null;
+      return [Math.round(sumR / hits), Math.round(sumG / hits), Math.round(sumB / hits)];
+    };
+
+    const isHorizontalBorderRow = (
+      ly: number,
+      lxStart: number,
+      lxEnd: number,
+      borderRgb?: readonly [number, number, number],
+    ): boolean => {
       const span = lxEnd - lxStart + 1;
       if (span < 8) return false;
       const rowBase = ly * roiW;
       let hits = 0;
       for (let lx = lxStart; lx <= lxEnd; lx++) {
-        if (nonUniformMask[rowBase + lx] === 1 && (refLy === undefined || sameEdgeColor(lx, ly, lx, refLy))) {
+        if (nonUniformMask[rowBase + lx] === 1) {
+          if (borderRgb) {
+            const idx = ((y0 + ly) * width + (x0 + lx)) * 4;
+            if (!onBlendSegment(data[idx], data[idx + 1], data[idx + 2], borderRgb[0], borderRgb[1], borderRgb[2])) {
+              return false;
+            }
+          }
           hits++;
         }
       }
       return hits >= span * 0.85;
     };
 
-    const hasVerticalBorderCol = (lx: number, lyStart: number, lyEnd: number, refLx?: number): boolean => {
+    const isVerticalBorderCol = (
+      lx: number,
+      lyStart: number,
+      lyEnd: number,
+      borderRgb?: readonly [number, number, number],
+    ): boolean => {
       const span = lyEnd - lyStart + 1;
       if (span < 8) return false;
       let hits = 0;
       for (let ly = lyStart; ly <= lyEnd; ly++) {
-        if (nonUniformMask[ly * roiW + lx] === 1 && (refLx === undefined || sameEdgeColor(lx, ly, refLx, ly))) {
+        if (nonUniformMask[ly * roiW + lx] === 1) {
+          if (borderRgb) {
+            const idx = ((y0 + ly) * width + (x0 + lx)) * 4;
+            if (!onBlendSegment(data[idx], data[idx + 1], data[idx + 2], borderRgb[0], borderRgb[1], borderRgb[2])) {
+              return false;
+            }
+          }
           hits++;
         }
       }
       return hits >= span * 0.85;
     };
 
+    const maxSnap = Math.max(1, Math.ceil(scale));
+    const cornerGuard = maxSnap + 2;
+
     const rowHasNoInk = (ly: number): boolean => {
       const rowBase = ly * roiW;
-      for (let lx = 0; lx < roiW; lx++) {
+      const startX = roiW > cornerGuard * 2 + 8 ? cornerGuard : 0;
+      const endX = roiW > cornerGuard * 2 + 8 ? roiW - 1 - cornerGuard : roiW - 1;
+      for (let lx = startX; lx <= endX; lx++) {
         if (validMask[rowBase + lx] === 1 && inkMask[rowBase + lx] === 1) return false;
       }
       return true;
     };
 
     const colHasNoInk = (lx: number): boolean => {
-      for (let ly = 0; ly < roiH; ly++) {
+      const startY = roiH > cornerGuard * 2 + 8 ? cornerGuard : 0;
+      const endY = roiH > cornerGuard * 2 + 8 ? roiH - 1 - cornerGuard : roiH - 1;
+      for (let ly = startY; ly <= endY; ly++) {
         const ci = ly * roiW + lx;
         if (validMask[ci] === 1 && inkMask[ci] === 1) return false;
       }
       return true;
     };
 
-    const maxSnap = Math.max(1, Math.round(scale));
-
     let topEdge = -1;
     for (let d = 0; d <= maxSnap && d < roiH / 4; d++) {
-      if (hasHorizontalBorderRow(d, 0, roiW - 1)) {
+      if (isHorizontalBorderRow(d, 0, roiW - 1)) {
         topEdge = d;
         break;
       }
@@ -458,7 +549,7 @@ export function inspectChartPlotPixels(
     let bottomEdge = -1;
     for (let d = 0; d <= maxSnap && d < roiH / 4; d++) {
       const ly = roiH - 1 - d;
-      if (hasHorizontalBorderRow(ly, 0, roiW - 1)) {
+      if (isHorizontalBorderRow(ly, 0, roiW - 1)) {
         bottomEdge = ly;
         break;
       }
@@ -469,7 +560,7 @@ export function inspectChartPlotPixels(
     let rightEdge = -1;
     if (topEdge !== -1 && bottomEdge !== -1 && bottomEdge - topEdge >= 12) {
       for (let d = 0; d <= maxSnap && d < roiW / 4; d++) {
-        if (hasVerticalBorderCol(d, topEdge, bottomEdge)) {
+        if (isVerticalBorderCol(d, topEdge, bottomEdge)) {
           leftEdge = d;
           break;
         }
@@ -477,7 +568,7 @@ export function inspectChartPlotPixels(
       }
       for (let d = 0; d <= maxSnap && d < roiW / 4; d++) {
         const lx = roiW - 1 - d;
-        if (hasVerticalBorderCol(lx, topEdge, bottomEdge)) {
+        if (isVerticalBorderCol(lx, topEdge, bottomEdge)) {
           rightEdge = lx;
           break;
         }
@@ -492,52 +583,30 @@ export function inspectChartPlotPixels(
       rightEdge !== -1 &&
       rightEdge - leftEdge >= 12 &&
       bottomEdge - topEdge >= 12 &&
-      hasHorizontalBorderRow(topEdge, leftEdge, rightEdge) &&
-      hasHorizontalBorderRow(bottomEdge, leftEdge, rightEdge) &&
-      hasVerticalBorderCol(leftEdge, topEdge, bottomEdge) &&
-      hasVerticalBorderCol(rightEdge, topEdge, bottomEdge);
+      isHorizontalBorderRow(topEdge, leftEdge, rightEdge) &&
+      isHorizontalBorderRow(bottomEdge, leftEdge, rightEdge) &&
+      isVerticalBorderCol(leftEdge, topEdge, bottomEdge) &&
+      isVerticalBorderCol(rightEdge, topEdge, bottomEdge);
 
-    if (snappedClosed) {
-      const maxExtra = Math.max(1, Math.round(scale));
-      let inTop = topEdge + 1;
-      let inBottom = bottomEdge - 1;
-      let inLeft = leftEdge + 1;
-      let inRight = rightEdge - 1;
-
-      while (inTop - topEdge <= maxExtra && inTop < inBottom - 4 && hasHorizontalBorderRow(inTop, inLeft, inRight, topEdge)) {
-        inTop++;
-      }
-      while (bottomEdge - inBottom <= maxExtra && inTop < inBottom - 4 && hasHorizontalBorderRow(inBottom, inLeft, inRight, bottomEdge)) {
-        inBottom--;
-      }
-      while (inLeft - leftEdge <= maxExtra && inLeft < inRight - 4 && hasVerticalBorderCol(inLeft, inTop, inBottom, leftEdge)) {
-        inLeft++;
-      }
-      while (rightEdge - inRight <= maxExtra && inLeft < inRight - 4 && hasVerticalBorderCol(inRight, inTop, inBottom, rightEdge)) {
-        inRight--;
-      }
-
+    const inspectCleanInterior = (
+      inTop: number,
+      inBottom: number,
+      inLeft: number,
+      inRight: number,
+    ): ChartPlotPixelInspection | null => {
       let interiorValid = 0;
       let interiorUniform = 0;
-      let interiorInk = 0;
-
       for (let ly = inTop; ly <= inBottom; ly++) {
         const rowBase = ly * roiW;
         for (let lx = inLeft; lx <= inRight; lx++) {
           const ci = rowBase + lx;
           if (validMask[ci] === 0) continue;
           interiorValid++;
-          if (nonUniformMask[ci] === 0) {
-            interiorUniform++;
-          } else if (inkMask[ci] === 1) {
-            interiorInk++;
-            break;
-          }
+          if (nonUniformMask[ci] === 0) interiorUniform++;
+          else if (inkMask[ci] === 1) return null;
         }
-        if (interiorInk > 0) break;
       }
-
-      if (interiorInk === 0 && interiorValid >= 100 && interiorUniform > 0.99 * interiorValid) {
+      if (interiorValid >= 100 && interiorUniform > 0.99 * interiorValid) {
         return {
           validCount: interiorValid,
           uniformCount: interiorUniform,
@@ -548,6 +617,98 @@ export function inspectChartPlotPixels(
           maxComponentSpanPx: 0,
           truncated: false,
         };
+      }
+      return null;
+    };
+
+    if (snappedClosed) {
+      const pickStrongestColor = (candidates: Array<[number, number, number] | null>) => {
+        let best: [number, number, number] | null = null;
+        let bestDist = -1;
+        for (const c of candidates) {
+          if (!c) continue;
+          const d = colorDistMaxChannel(c[0], c[1], c[2], bgR, bgG, bgB);
+          if (d > bestDist) { bestDist = d; best = c; }
+        }
+        return best;
+      };
+      const maxExtra = Math.max(1, Math.ceil(scale)) + 1;
+      const topBorderRgb = pickStrongestColor(Array.from({ length: Math.min(maxExtra + 1, bottomEdge - topEdge - 4) }, (_, k) => rowCoreColor(topEdge + k, leftEdge, rightEdge)));
+      const bottomBorderRgb = pickStrongestColor(Array.from({ length: Math.min(maxExtra + 1, bottomEdge - topEdge - 4) }, (_, k) => rowCoreColor(bottomEdge - k, leftEdge, rightEdge)));
+      const leftBorderRgb = pickStrongestColor(Array.from({ length: Math.min(maxExtra + 1, rightEdge - leftEdge - 4) }, (_, k) => colCoreColor(leftEdge + k, topEdge, bottomEdge)));
+      const rightBorderRgb = pickStrongestColor(Array.from({ length: Math.min(maxExtra + 1, rightEdge - leftEdge - 4) }, (_, k) => colCoreColor(rightEdge - k, topEdge, bottomEdge)));
+      const frameBorderRgb = pickStrongestColor([topBorderRgb, bottomBorderRgb, leftBorderRgb, rightBorderRgb]);
+      const effTopRgb = frameBorderRgb ?? topBorderRgb;
+      const effBottomRgb = frameBorderRgb ?? bottomBorderRgb;
+      const effLeftRgb = frameBorderRgb ?? leftBorderRgb;
+      const effRightRgb = frameBorderRgb ?? rightBorderRgb;
+
+      const outerEdgesClean =
+        effTopRgb !== null &&
+        effBottomRgb !== null &&
+        effLeftRgb !== null &&
+        effRightRgb !== null &&
+        isHorizontalBorderRow(topEdge, leftEdge, rightEdge, effTopRgb) &&
+        isHorizontalBorderRow(bottomEdge, leftEdge, rightEdge, effBottomRgb) &&
+        isVerticalBorderCol(leftEdge, topEdge, bottomEdge, effLeftRgb) &&
+        isVerticalBorderCol(rightEdge, topEdge, bottomEdge, effRightRgb);
+
+      if (outerEdgesClean) {
+        let inTop = topEdge + 1;
+        let inBottom = bottomEdge - 1;
+        let inLeft = leftEdge + 1;
+        let inRight = rightEdge - 1;
+        while (inTop - topEdge <= maxExtra && inTop < inBottom - 4 && isHorizontalBorderRow(inTop, inLeft, inRight, effTopRgb)) inTop++;
+        while (bottomEdge - inBottom <= maxExtra && inTop < inBottom - 4 && isHorizontalBorderRow(inBottom, inLeft, inRight, effBottomRgb)) inBottom--;
+        while (inLeft - leftEdge <= maxExtra && inLeft < inRight - 4 && isVerticalBorderCol(inLeft, inTop, inBottom, effLeftRgb)) inLeft++;
+        while (rightEdge - inRight <= maxExtra && inLeft < inRight - 4 && isVerticalBorderCol(inRight, inTop, inBottom, effRightRgb)) inRight--;
+        const cleanRes = inspectCleanInterior(inTop, inBottom, inLeft, inRight);
+        if (cleanRes) return cleanRes;
+      }
+    } else {
+      // Peel subpixel CSS border bleed (e.g. `border: 1px solid` at `top: 200.25px` at DPR 2) ONLY
+      // when the outer ROI row/col color continues across >= 95% of the adjacent pixel OUTSIDE the ROI.
+      const matchesOutsideRow = (outY: number, rgb: readonly [number, number, number]): boolean => {
+        if (outY < 0 || outY >= image.height) return false;
+        let hits = 0;
+        for (let lx = 0; lx < roiW; lx++) {
+          const i = (outY * width + (x0 + lx)) * 4;
+          if (colorDistMaxChannel(data[i], data[i + 1], data[i + 2], rgb[0], rgb[1], rgb[2]) <= 24) hits++;
+        }
+        return hits >= roiW * 0.95;
+      };
+      const matchesOutsideCol = (outX: number, rgb: readonly [number, number, number]): boolean => {
+        if (outX < 0 || outX >= width) return false;
+        let hits = 0;
+        for (let ly = 0; ly < roiH; ly++) {
+          const i = ((y0 + ly) * width + outX) * 4;
+          if (colorDistMaxChannel(data[i], data[i + 1], data[i + 2], rgb[0], rgb[1], rgb[2]) <= 24) hits++;
+        }
+        return hits >= roiH * 0.95;
+      };
+      let inTop = 0;
+      let inBottom = roiH - 1;
+      let inLeft = 0;
+      let inRight = roiW - 1;
+      const topRgb = rowCoreColor(0, 0, roiW - 1);
+      if (topRgb && matchesOutsideRow(y0 - 1, topRgb)) {
+        while (inTop < maxSnap && inTop < inBottom - 4 && isHorizontalBorderRow(inTop, inLeft, inRight, topRgb)) inTop++;
+      }
+      const botRgb = rowCoreColor(roiH - 1, 0, roiW - 1);
+      if (botRgb && matchesOutsideRow(y1, botRgb)) {
+        while (roiH - 1 - inBottom < maxSnap && inTop < inBottom - 4 && isHorizontalBorderRow(inBottom, inLeft, inRight, botRgb)) inBottom--;
+      }
+      const leftRgb = colCoreColor(0, inTop, inBottom);
+      if (leftRgb && matchesOutsideCol(x0 - 1, leftRgb)) {
+        while (inLeft < maxSnap && inLeft < inRight - 4 && isVerticalBorderCol(inLeft, inTop, inBottom, leftRgb)) inLeft++;
+      }
+      const rightRgb = colCoreColor(roiW - 1, inTop, inBottom);
+      if (rightRgb && matchesOutsideCol(x1, rightRgb)) {
+        while (roiW - 1 - inRight < maxSnap && inLeft < inRight - 4 && isVerticalBorderCol(inRight, inTop, inBottom, rightRgb)) inRight--;
+      }
+      if (inTop > 0 || inBottom < roiH - 1 || inLeft > 0 || inRight < roiW - 1) {
+        const cleanRes = inspectCleanInterior(inTop, inBottom, inLeft, inRight);
+        if (cleanRes) return cleanRes;
       }
     }
   }

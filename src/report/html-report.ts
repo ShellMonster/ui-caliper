@@ -1,6 +1,6 @@
 import { normalizeReportLang } from '../core/i18n.js';
 import type { ReportLang } from '../core/types/base.js';
-import type { ScanView } from '../core/types/scan.js';
+import type { ExtendedScanView, ScanView } from '../core/types/scan.js';
 import { summarizeReportCoverage } from './coverage/report.js';
 import { summarizeViewCoverage } from './coverage/view.js';
 import { escapeHtml } from './html/escape.js';
@@ -12,7 +12,7 @@ export interface HtmlReportOptions {
 }
 
 export function buildHtmlReport(
-  results: readonly ScanView[],
+  results: readonly (ScanView | ExtendedScanView)[],
   options: HtmlReportOptions = {},
 ): string {
   const lang: ReportLang = normalizeReportLang(options.lang);

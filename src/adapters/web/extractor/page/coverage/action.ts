@@ -6,6 +6,7 @@ import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import {
   buildRealmSelector,
+  clampWireString,
   getComposedParentInRealm,
   getEffectiveOpacity,
   hasVisualChromeInRealm,
@@ -59,11 +60,18 @@ function isActionCandidateElement(el: Element): boolean {
   return role === 'button' || role === 'link';
 }
 
+const MAX_PROSE_SIBLING_CHECKS = 256;
+
 /**
  * Excludes inline prose links embedded inside running text (including `<div>`, `<p>`, `<li>`, `<span>`
  * containers with surrounding sentence text). Keeps standalone compact action links/buttons.
+ * Memoized per parent container (`WeakMap<Element, boolean>`) so N sibling links stay O(N).
  */
-function isInlineProseLink(el: Element, cache: ElementReadCache): boolean {
+function isInlineProseLink(
+  el: Element,
+  cache: ElementReadCache,
+  parentProseCache: WeakMap<Element, boolean>,
+): boolean {
   if (el.tagName !== 'A' && safeLower(el.getAttribute('role')) !== 'link') return false;
   // Links with a distinct button-like wall (border/bg/shadow) are CTA buttons, not inline prose.
   if (hasVisualChromeInRealm(el, cache.getStyle)) return false;
@@ -71,15 +79,22 @@ function isInlineProseLink(el: Element, cache: ElementReadCache): boolean {
   const parent = getComposedParentInRealm(el);
   if (!parent || !PROSE_CONTAINER_TAGS.has(parent.tagName)) return false;
 
+  const cached = parentProseCache.get(parent);
+  if (cached !== undefined) return cached;
+
   let siblingTextChars = 0;
-  for (let c = parent.firstChild; c; c = c.nextSibling) {
-    if (c === el) continue;
+  let visited = 0;
+  for (let c = parent.firstChild; c && visited < MAX_PROSE_SIBLING_CHECKS; c = c.nextSibling) {
+    visited++;
     if (c.nodeType === 3) {
       const cleaned = safeTrim(c.nodeValue).replace(/[|·•/\\-]/g, '');
       siblingTextChars += cleaned.length;
+      if (siblingTextChars >= 10) break;
     }
   }
-  return siblingTextChars >= 10;
+  const hasProse = siblingTextChars >= 10;
+  parentProseCache.set(parent, hasProse);
+  return hasProse;
 }
 
 function isFullCardLink(el: Element, rect: DOMRect): boolean {
@@ -137,6 +152,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
   const maxWitnesses = Math.min(MAX_ACTION_WITNESSES, Math.max(1, options.maxWitnesses ?? MAX_ACTION_WITNESSES));
 
   const witnesses: ActionWitness[] = [];
+  const parentProseCache = new WeakMap<Element, boolean>();
   let truncated = false;
 
   for (let i = 0; i < domIndex.elements.length; i++) {
@@ -156,7 +172,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     const rect = cache.getRect(node);
     if (rect.width < 8 || rect.height < 8) continue;
     if (!intersectsViewport(rect.left, rect.top, rect.right, rect.bottom, vw, vh)) continue;
-    if (isFullCardLink(node, rect) || isInlineProseLink(node, cache)) continue;
+    if (isFullCardLink(node, rect) || isInlineProseLink(node, cache, parentProseCache)) continue;
 
     const { text, lines } = extractActionTextLines(node, doc);
     if (text.length === 0 || text.length > 40 || lines.length === 0) continue;
@@ -169,6 +185,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     const beforeStrTrunc = budget.stringTruncated;
     const containerSel = containerEl ? buildRealmSelector(containerEl, budget) : 'root';
     const nodeSel = buildRealmSelector(node, budget);
+    const normalizedLabel = clampWireString(text.replace(/\s+/g, ' ').trim(), budget, 128);
     if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
 
     budget.actionCount++;
@@ -181,6 +198,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
         container: containerSel,
         selector: nodeSel,
         rect: toBoxRect(rect),
+        ...(normalizedLabel ? { label: normalizedLabel } : {}),
       },
       lines,
       size: round2(fontSize),

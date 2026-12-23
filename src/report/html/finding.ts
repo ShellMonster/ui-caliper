@@ -1,6 +1,6 @@
 import { EXTENDED_RULE_CATALOG, type ExtendedFindingRule } from '../../core/rule-catalog.js';
 import type { ReportLang } from '../../core/types/base.js';
-import type { ScanView } from '../../core/types/scan.js';
+import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
 import {
   formatEvidenceSource,
   safeUnitLabel,
@@ -14,7 +14,7 @@ import {
 import { escapeHtml, safeSeverityClass } from './escape.js';
 
 export function renderFindingsSection(
-  res: ScanView,
+  res: ScanView | ExtendedScanView,
   viewCoverage: ViewCoverageSummary,
   lang: ReportLang,
 ): string {

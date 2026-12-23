@@ -1,5 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { assertNoUnsupportedDeferredOptions } from '../../core/evidence/confidence.js';
+import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
 import { scanUrls, type ScanTargetOptions } from './browser.js';
 
 export interface DevScanOptions extends Omit<ScanTargetOptions, 'urls'> {
@@ -89,7 +91,29 @@ function buildRouteUrl(origin: string, route: string): string {
   return `${origin}/${trimmed}`;
 }
 
-export async function runDevAndScan(options: DevScanOptions) {
+export async function runDevAndScan(
+  options: DevScanOptions & { readonly extendedChecks: true },
+): Promise<{
+  results: ExtendedScanView[];
+  reportJsonPath?: string;
+  reportHtmlPath?: string;
+  reportWriteErrors?: readonly string[];
+}>;
+export async function runDevAndScan(options: DevScanOptions): Promise<{
+  results: ScanView[];
+  reportJsonPath?: string;
+  reportHtmlPath?: string;
+  reportWriteErrors?: readonly string[];
+}>;
+export async function runDevAndScan(options: DevScanOptions): Promise<{
+  results: ScanView[] | ExtendedScanView[];
+  reportJsonPath?: string;
+  reportHtmlPath?: string;
+  reportWriteErrors?: readonly string[];
+}> {
+  assertNoUnsupportedDeferredOptions(options, 'runDevAndScan options');
+  assertNoUnsupportedDeferredOptions(options.analyzerOptions, 'runDevAndScan analyzerOptions');
+  assertNoUnsupportedDeferredOptions(options.extractOptions, 'runDevAndScan extractOptions');
   if (!Number.isInteger(options.port) || options.port < 1024 || options.port > 65535) {
     throw new RangeError(`port must be an integer in [1024, 65535], got ${String(options.port)}`);
   }

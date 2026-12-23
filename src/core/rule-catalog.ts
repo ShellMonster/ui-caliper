@@ -1,3 +1,4 @@
+import { LEGACY_RULE_COPY_081, type RuleBilingualCopy } from './rule-copy.js';
 import type { FindingAxis, PlatformKind, ReportLang } from './types/base.js';
 
 export const FINDING_RULES = [
@@ -477,8 +478,8 @@ export interface ExtendedRuleDescriptor {
   readonly defaultMeasurement: RuleEvidenceMeasurement;
   readonly defaultLimitations: readonly RuleLimitationKey[];
   readonly hideSpacingNoteInHtml?: boolean;
-  readonly label?: Readonly<Record<ReportLang, string>>;
-  readonly remediation?: Readonly<Record<ReportLang, string>>;
+  readonly label: Readonly<Record<ReportLang, string>>;
+  readonly remediation: Readonly<Record<ReportLang, string>>;
 }
 
 function defineExtendedRule(descriptor: ExtendedRuleDescriptor): ExtendedRuleDescriptor {
@@ -559,12 +560,16 @@ const ADDED_RULE_DESCRIPTORS_083: Readonly<Record<AddedFindingRule083, ExtendedR
   }),
 };
 
+const VERIFIED_LEGACY_COPY: Readonly<Record<FindingRule, RuleBilingualCopy>> = LEGACY_RULE_COPY_081;
+
 const legacyEntries = Object.fromEntries(
   FINDING_RULES.map((rule) => [
     rule,
     {
       ...RULE_CATALOG[rule],
       introducedIn: '0.8.1' as const,
+      label: VERIFIED_LEGACY_COPY[rule].label,
+      remediation: VERIFIED_LEGACY_COPY[rule].remediation,
     },
   ]),
 ) as Record<FindingRule, ExtendedRuleDescriptor>;
