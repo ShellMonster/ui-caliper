@@ -604,5 +604,27 @@ describe('Architecture & SSOT Permanent Guards', () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+
+    // 4. Mutation test: an unexpected extra exported type in dist/index.d.ts must fail scripts/sdk-surface.mjs
+    if (existsSync(join(distDir, 'index.d.ts'))) {
+      const mutRoot = mkdtempSync(join(tmpdir(), 'caliper-sdk-mut-'));
+      try {
+        for (const entry of ['src', 'scripts', 'test', 'node_modules', 'package.json', 'tsconfig.json']) {
+          const srcEntry = join(REPO_ROOT, entry);
+          if (existsSync(srcEntry)) symlinkSync(srcEntry, join(mutRoot, entry));
+        }
+        cpSync(distDir, join(mutRoot, 'dist'), { recursive: true });
+        const mutatedDts = join(mutRoot, 'dist/index.d.ts');
+        writeFileSync(mutatedDts, `${readFileSync(mutatedDts, 'utf8')}\nexport type UnexpectedLeakType = string;\n`);
+        expect(() =>
+          execFileSync(process.execPath, ['scripts/sdk-surface.mjs'], {
+            cwd: mutRoot,
+            stdio: 'pipe',
+          }),
+        ).toThrow();
+      } finally {
+        rmSync(mutRoot, { recursive: true, force: true });
+      }
+    }
   });
 });
