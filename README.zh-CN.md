@@ -147,14 +147,25 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 SDK 扫描可传入 `analyzerOptions.guidelines` 和 `analyzerOptions.layoutSpec`。两项可选检查可独立或同时启用，均不影响 `gridScore`、不增加 T0 告警、不触发 `--fail-on-finding`。在 `report.json` 中查看每个视图的 `analysis`，在 CLI JSON 与 MCP 中直接查看 `views[]`。未启用的层级省略对应字段。这两个选项通过命令行传入，不写入 `caliper.config.json`。
 
-可选 `--guidelines off|auto|material3|ios-hig|web-wcag|macos-hig`。`auto` 按平台选择规范，手机视口的网页仍按 Web 评估。每个视图最多展示 20 条提示。部分规则已测量时，仍可在 `guidelines.ruleSkips` 查看其他规则的跳过原因。
+#### T1 平台参考
 
-- Web 按 WCAG 2.2 SC 2.5.8 检查 **24 CSS px** 点击目标和间距例外，排除行内正文链接。同页等效控件、必要呈现等例外仍需人工复核。
-- Android 对实测热区检查 **8 dp** 间距。视口宽度小于 **600 dp** 的紧凑单栏基础视图另检查 **16 dp** 正文边距。
-- iOS 只使用提供的 UIKit 指南边距（pt）。例如可在快照或分析选项中传入 `layoutMargins: { left: 20, right: 20, source: 'layout-margins-guide' }`。未提供的边距不作推断。
-- macOS 参考 **20×20 pt** 指针目标最小尺寸。缺失命中框时标明布局框回退。
+可选 `--guidelines off|auto|material3|ios-hig|web-wcag|macos-hig`。`auto` 按平台选择下表中的规范。手机视口的网页仍使用 `web-wcag`。
 
-正文边距相对内容面板（默认视口）测量。通过的项目规则仅抑制匹配且已覆盖的边。
+| 平台与规范 | 规则 | 复核内容 |
+| --- | --- | --- |
+| Android · `material3` | `compact-body-margin` | 视口宽度小于 **600 dp** 的紧凑单栏基础视图，按 [Material 3](https://developer.android.com/design/ui/mobile/guides/layout-and-content/content-structure) 的 **16 dp** 参考值复核正文起止边距。 |
+| Android · `material3` | `android-touch-target-spacing` | [Google 无障碍指南](https://support.google.com/accessibility/android/answer/7101858)建议相邻触控热区间距至少为 **8 dp**。仅比较实测 `hitRect`，排除缺失或推断的热区，以及相接或重叠的热区对。实测目标不足两个或候选搜索被截断时跳过。 |
+| Web · `web-wcag` | `web-target-size-minimum` | [W3C WCAG 2.2 SC 2.5.8](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum) 的最小目标尺寸为 **24×24 CSS px**。对尺寸不足的目标，以其中心画一个直径为 **24 CSS px** 的圆。该圆与其他目标及其他小目标的圆均不重叠时，适用间距例外，允许相切。 |
+| iOS · `ios-hig` | `ios-layout-margins` | 按 [UIKit](https://developer.apple.com/documentation/uikit/uiview/layoutmargins) 的 `layoutMarginsGuide` 或 `readableContentGuide` 实测值复核基础视图的单栏正文边距。未提供水平指南边距时以 `missing-layout-margins-guide` 跳过，不猜测 16 或 20 pt。 |
+| macOS · `macos-hig` | `macos-pointer-target-size` | [Apple HIG 无障碍指南](https://developer.apple.com/design/human-interface-guidelines/accessibility)默认建议 **28×28 pt**，本规则按最小值 **20×20 pt** 复核。缺失 `hitRect` 时，提示以 `measured.bounds: "layout"` 标明布局框回退，推断的命中框标为 `"estimated"`。 |
+
+**Web 检查范围。** 浏览器排除行内正文链接和完全遮挡的目标，独立浮层内外的目标不互相比对。每次提取最多执行 2,048 次命中测试、发出 2,560 条射线。采样截断时以 `candidates-truncated` 跳过。同页等效控件、浏览器默认控件、必要呈现等例外仍需人工复核，检查结果不能作为 WCAG 合规认证。
+
+**正文边距。** 测量基准为内容面板（默认视口）。通过的项目规则仅抑制匹配且已覆盖的边。iOS 可在 JSON 树对象或快照中提供以 pt 为单位的物理边距，例如 `layoutMargins: { left: 20, right: 20, source: 'layout-margins-guide' }`。SDK 的 `analyzerOptions.layoutMargins` 优先于快照。仅比较已提供的 `left` 和 `right` 边。可选的 `source` 接受 `layout-margins-guide`、`readable-content-guide` 或 `explicit`。
+
+**结果解读。** 每个视图的 T1 规则合计最多展示 20 条提示。`guidelines.coverage` 统计候选规则数 `eligible`、已评估数 `evaluated` 和跳过数 `skipped`。`truncated` 合计因候选截断而跳过的规则数和超出展示上限的提示数。只要有一条规则完成评估，`state` 就是 `"measured"`，其他规则仍可能跳过。可在 `guidelines.ruleSkips[]` 查看各跳过规则的 `ruleId` 和 `skipReason`。全部跳过时查看顶层的 `guidelines.skipReason`。
+
+#### T2 项目规格示例
 
 将下例保存为 `layout.json`。它要求 Android 视口宽度小于 600 dp 时，正文起止边距均至少为 16 dp。示例假定导出树的密度倍率为 3。
 
@@ -324,6 +335,7 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 │                 core/ (100% 平台无关纯计算内核 · 零反向依赖)                     │
 │  rule-catalog.ts   42 条规则运行时单一真源元数据目录                                 │
 │  guideline-catalog.ts / guidelines.ts  独立版本化 T1 平台参考与 T2 项目规格检查   │
+│  target-guidelines.ts  Web、Android 和 macOS 的 T1 目标尺寸与间距检查             │
 │  geometry.ts       基础几何、BoxRect 校验、视口预设与 IEC WCAG 亮度单一真源          │
 │  spatial-index.ts  零依赖 STR 静态 R-Tree、4 向最近邻、OBB/SAT 碰撞与解析圆角 SDF     │
 │  rails.ts          稀疏全局隐形像素导轨（O(N log N) 有界聚类 + 三态评估）              │

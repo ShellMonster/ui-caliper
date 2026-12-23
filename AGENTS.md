@@ -12,8 +12,12 @@
   - Web 直接调用 `analyzeAtomsAndOptical`，Android / iOS / macOS 将 `CaptureSnapshot` 交给 `src/runtime/node-pipeline.ts` 的 `analyzeCaptureSnapshot` 进入同一内核。`src/report/` 负责报告渲染、证据与覆盖率，运行时负责原生图像和受输入保护的报告写入。CLI / MCP 属于 `src/interfaces/`。
 - **三层输出严格隔离**。
   - T0 的 42 条缺陷规则以 `src/core/rule-catalog.ts` 的 `FINDING_RULES` 与 `RULE_CATALOG` 为单一真源。规则适用端、轴、偏差类型与证据须同步。`responsive-stretch-overflow` 仅限 Web 和 macOS。
-  - T1 由 `src/core/guideline-catalog.ts` 的 `GUIDELINE_CATALOG` 独立版本化。`guidelines` 默认 `off`，v1 仅在 Android Material 3 紧凑单栏基础视图（宽度 <600 dp）参考 16 dp 起止边距。只给出 `info`、`autoFix: false` 的复核提示，不适用或证据不足时标明 `skipped` 和 `skipReason`。
-  - `src/core/guidelines.ts` 校验并执行 T2 `layoutSpec` 与 T1。项目规则按逻辑起止边与方向判断，`safeContentPane` 必须有受约束物理边的可信 inset，不能以默认估算补齐。输出独立的 `specViolations` 与按需提供的 `specSkips`，仅通过的项目规则可按覆盖边抑制 T1。两层都禁止混入 `RULE_CATALOG`、`LayoutFinding`、`gridScore`、红线裁图或 `--fail-on-finding` 门禁。
+  - T1 由 `src/core/guideline-catalog.ts` 的 `GUIDELINE_CATALOG` 独立版本化。`guidelines` 默认 `off`，`auto` 按平台选取规范。v1 共 5 条，均为 `info`、`autoFix: false` 的复核提示。每视图合计最多 20 条，`coverage.truncated` 累计超限提示数和因候选截断跳过的规则数。任一规则已评估即为 `measured`，逐条跳过原因见 `ruleSkips`。全部跳过时返回 `skipped` 和 `skipReason`。
+    - Android（`material3`）的 `compact-body-margin` 在宽度 <600 dp 的紧凑单栏基础视图参考 16 dp 正文起止边距。`android-touch-target-spacing` 独立检查相邻实测 `hitRect` 间距，仅提示正间距 <8 dp 的热区对，排除推断、回退、相接与重叠。
+    - Web（`web-wcag`）的 `web-target-size-minimum` 按 WCAG 2.2 SC 2.5.8 复核 24×24 CSS px 最小目标及直径 24 CSS px 的间距圆例外，允许相切。未核实同页等效控件、浏览器默认控件、必要呈现等例外，禁止宣称合规认证。
+    - iOS（`ios-hig`）的 `ios-layout-margins` 仅比较单栏基础视图中已提供的 UIKit 水平指南边距。`analyzerOptions.layoutMargins` 优先于快照的 `layoutMargins`，按方向将物理边映射为起止边。无可用指南边距时以 `missing-layout-margins-guide` 跳过，禁止猜测 16 或 20 pt。
+    - macOS（`macos-hig`）的 `macos-pointer-target-size` 按 Apple HIG 最小值 20×20 pt 复核，默认建议为 28×28 pt。提示的 `measured.bounds` 必须区分实测、推断与缺少 `hitRect` 时的布局框回退。
+  - `src/core/guidelines.ts` 校验并执行 T2 `layoutSpec` 与 T1，将目标尺寸和间距交给 `src/core/target-guidelines.ts`。Web 与 Android 的空间索引邻域查询截断或预算耗尽时，整条目标规则以 `candidates-truncated` 跳过。项目规则按逻辑起止边与方向判断，`safeContentPane` 必须有受约束物理边的可信 inset，不能以默认估算补齐。输出独立的 `specViolations` 与按需提供的 `specSkips`，仅通过的项目规则可按覆盖边抑制 T1 正文边距提示。两层都禁止混入 `RULE_CATALOG`、`LayoutFinding`、`gridScore`、红线裁图或 `--fail-on-finding` 门禁。
 - **零兼容包袱**：修改类型定义、CLI 参数、目录结构、报告结构或数学接口时一步到位，禁止保留废弃旧别名或双轨转发壳。
 - **Playwright 浏览器函数严格自包含**：
   - 任何传入 `page.evaluate(fn, arg)` 的浏览器执行函数（如 `extractVisualAtomsInBrowser`、`renderRailCanvasOverlayInBrowser`、`clearRailCanvasOverlayInBrowser`、`isolateWatermarkOverlaysInBrowser`、`restoreWatermarkOverlaysInBrowser` 以及 `browser.ts` 中所有辅助探针函数）**严禁引用函数外部的模块导入变量或闭包 helper**，且只接收单个可序列化参数对象，避免序列化后在浏览器报 `ReferenceError`。
@@ -55,6 +59,8 @@
   - `src/core/finding-collector.ts` 按确定性顺序保留并编号，合并截断时优先保留页面溢出、表头错位和页面级遮挡信号。区分阶段预算耗尽、已知丢弃量与最终合并截断。表单双向匹配与密集导航搜索必须有界，不能把未完成搜索当作已证实匹配。
 - **单次只读 DOM 提取与子树剪枝（`src/adapters/web/dom-extractor.ts`）**：
   - 提取阶段严禁任何 DOM 写操作（零 Layout Thrashing）；每个节点的 `getBoundingClientRect()` 与 `getComputedStyle()` 必须经 `WeakMap` 缓存复用。
+  - Web T1（`auto` / `web-wcag`）从同一次有界遍历独立采样小目标，完成 T0 投影后才收集 `webTargets`，不得改变 T0 原子与指标。排除正文行内链接、禁用和不可交互目标，按可见范围裁切。每次提取最多 **2048 次尝试 / 2560 条射线**，每次先预留中心及四边共 5 条射线，中心被挡再探边，完全遮挡的尝试也计入预算。目标上限或探测预算导致截断时标记 `webTargetsTruncated`，探测预算不足时另附 `webTargetBudget`，Node 侧须校验计数。
+  - 用指针命中结果识别 `showModal()` 自动禁用的背景，弹窗叠放时还须排除已失活的下层弹窗。按 `fixedOverlayGroupId` 隔离对话框、打开的 popover 和浮动 `menu` / `listbox`，保留组内兄弟比较，禁止跨组与触发器配对。仅浮动列表本身或浮动外壳形成独立菜单组，查找外壳止于主区、导航等地标，不能仅凭菜单项绝对定位或固定导航栏拆组。
   - 使用 `TreeWalker` + `FILTER_REJECT` 剪枝 `display: none`、脚本、样式与视口外裁切子树。有界遍历开放 Shadow DOM（深度上限 6），延后检查 `visibility: hidden` 下重新可见的后代，保留 SVG `foreignObject` 内 HTML 且嵌套内容只计一次。主遍历、可见性与补充检查分别记录预算，探针只记录实际探测的目标。可见性判定必须计算全部 `overflow: auto/scroll/hidden/clip` 祖先交集，并对表格行与 `div` 虚拟列表项执行 `maxRowsPerTable` 采样上限；仅剪枝瞬态轻量 fixed Toast，**严禁剪枝持久 `role="alert"` 错误横幅或表单/主区/弹窗内提示条**。
   - 复合包裹输入框（透明无边框 `<input>` 位于带框/底色容器内）支持向上最多 **3 层**攀爬至视觉外框（兼容单输入与 `RangePicker` / `DateRangePicker` / 3 层宽 Select 复合多输入外壳）；跨框架占位符检测覆盖 `RangePicker`、`combobox`、多 `<span>` 与 `data-placeholder`，且绝不误豁免高饱和低对比危险按钮；表格横向固定列遮挡窗口仅扣除 `position: sticky` 且 `left`/`right !== 'auto'` 的列（严禁误扣纯纵向 `top: 0` 粘性表头）；旋转/斜切徽标按未旋转 `offsetWidth × offsetHeight` 判定提取尺寸并输出 `orientedQuad`；固定/粘性顶部与底部遮挡通过 `elementsFromPoint` 2D 射线只读探测。
 - **非侵入式水印隔离盾（`src/adapters/web/pixel-shields.ts`）**：
@@ -69,7 +75,7 @@
   - 所有核心公共入口（`analyzeRailGrid`、`analyzeSpacingAndGeometry`、`analyzeAtomsAndOptical`、`analyzeLayerAnchorRules`）必须共享 `validateViewportDimensions`（`200..7680` × `200..4320`）；`AnalyzerOptions`、`BoxRect`（含 `width/height/midX/midY` 几何自洽）、`LayerMeta`、`scaleFactor`/`density`、`timeoutMs`、`waitAfterLoadMs`、`exploreLayers`/`maxLayersPerPage`/`layerInteractions` 与 CLI/MCP 参数必须拒绝 `NaN`、`Infinity`、负数与越界值，抛出明确 `RangeError`/`TypeError`。
 - **PNG 与原生树解析安全上限（防 OOM / Zip-Bomb / 畸形输入）**：
   - `src/core/png-codec.ts` 必须执行全 chunk CRC32 校验、chunk 顺序与 `colorType/bitDepth` 合法组合校验、Grayscale/RGB/Indexed `tRNS` 支持、40M 总像素上限、64 MiB 输入 / 48 MiB IDAT / 256 MiB 解压扫描线上限与 `inflateSync({ maxOutputLength })` 防 zip-bomb。反滤波仅轮换当前行与上一行。Android、iOS、macOS 同帧复用已校验的解码像素，移动端处理完同帧图层后释放缓存。`renderFindingCropPngFromImage` 只在局部 ROI 绘制裁图，不为每个特写复制整帧。
-  - Android / iOS 适配器离线读取前 `stat()` 限制文件大小（树 `<= 20 MiB`，截图 `<= 64 MiB`）；XML/JSON 解析阶段即施加最大节点数（`50,000`）与最大嵌套深度（`128`）硬上限，XML 扫描器支持单/双引号属性并在 EOF 校验未闭合标签；**屏幕视口尺寸只能从显式参数、截图或非浮层主应用窗口推断，严禁用越界浮层坐标撑大 viewport**。
+  - Android / iOS 适配器离线读取前 `stat()` 限制文件大小（树 `<= 20 MiB`，截图 `<= 64 MiB`）。XML 扫描器在解析时限制节点数（`50,000`）与嵌套深度（`128`），支持单/双引号属性并在 EOF 校验未闭合标签。iOS JSON 字符串先校验 UTF-8 字节数，再由 `JSON.parse` 完整解析。随后 `normalizeJsonNode` 在控件树归一化阶段最多保留 50,000 个节点、128 层（根深度为 0），跳过超限节点。这两项限制不约束 JSON 解析本身。**屏幕视口尺寸只能从显式参数、截图或非浮层主应用窗口推断，严禁用越界浮层坐标撑大 viewport**。
   - iOS 在线采集按驱动选择截图途径（`idb` 优先 `idb screenshot`，仅 Simulator 回退 `simctl`），截图失败时保留已获取的控件树继续完成导轨分析并记录 `deviceInfo.screenshotError`。
   - **macOS 原生窗口采集安全与隐私边界（`tools/macos-capture/`, `src/adapters/macos/`）**：独立 Swift Package 按需自建（macOS 14.0+，Protocol `1.0.0`，零默认 `npm`/`pnpm` 安装开销）；在线模式必须显式指定单个目标窗口（`--pid`/`--bundle-id`/`--window-id`），**严禁无显式目标的全局应用/窗口枚举、读取无关窗口详情或采集桌面与非目标窗口**；仅为明确单窗目标允许系统接口所必需的目录查询和即时 PID/窗口 ID 过滤（`--window-id` 走单窗查询；仅传 `--pid`/`--bundle-id` 时的 CoreGraphics 屏幕窗口目录与截图时的 `ScreenCaptureKit` 可共享窗口查询均须即时按目标 PID/窗口 ID 过滤），目标不匹配或存在歧义一律拒绝（`pid_window_mismatch`/`window_ambiguous`，禁止按顺序猜测），且不读取或保留任何无关窗口信息；严禁弹窗请求/修改辅助功能与录屏权限（录屏拒绝优雅降级为纯几何）。`caliper macos` 不支持 `--geometry-only`，默认纯几何（可用 `--include-screenshot` 开启或 `--no-include-screenshot` / `--include-screenshot=false` 显式关闭）；而独立 Swift helper `ui-caliper-macos-capture capture` 直接运行时默认尝试截图（`--geometry-only` 默认为 `false`，纯几何须显式传 `--geometry-only`）。AX 文本脱敏（`AXSecureTextField` 恒脱敏，可编辑输入框默认脱敏）仅保护 JSON 字段与子树、不改变 `ScreenCaptureKit` PNG 像素；离线模式跨平台运行且 `screenshot.filePath` 仅作元数据不自动读盘；MCP `layout_probe_macos_scan` 严格白名单拒绝可执行路径覆写与移动端专属参数。
 - **异常清理与报告落盘保障**：
@@ -89,6 +95,7 @@ src/
 │   ├── rule-catalog.ts           # T0 缺陷规则及运行时元数据单一真源
 │   ├── guideline-catalog.ts      # T1 版本化平台参考与可信来源链接
 │   ├── guidelines.ts             # T1 参考与 T2 项目边距规格的校验、测量和跳过原因
+│   ├── target-guidelines.ts      # T1 Web / macOS 目标尺寸、Web 间距例外与 Android 实测热区间距
 │   ├── geometry.ts               # 几何校验、视口预设与颜色亮度
 │   ├── finding-collector.ts      # 确定性排序、截断优先级和编号
 │   ├── spatial-index.ts          # 零依赖 STR 静态 R-Tree 空间索引 + 4 向最近可见邻居 + OBB/SAT 窄相碰撞 + 解析圆角 SDF (`sdRoundedBox`)
@@ -115,7 +122,7 @@ src/
 │   ├── android/
 │   │   └── index.ts              # 原生 Android 适配器（UIAutomator XML 有界解析 -> dp 归一 + 嵌套浮层拆分 + ADB 在线/离线抓取）
 │   ├── ios/
-│   │   └── index.ts              # 原生 iOS 适配器（WDA JSON/XML & idb JSON 有界解析 -> pt + 嵌套浮层拆分 + WDA/idb/simctl 抓取）
+│   │   └── index.ts              # 原生 iOS 适配器（WDA XML 有界解析、WDA/idb JSON 解析后有界归一化 -> pt + 嵌套浮层拆分 + WDA/idb/simctl 抓取）
 │   ├── macos/                    # 原生 macOS 适配器（Protocol 1.0.0 有界解析 -> pt + 单窗 helper 客户端 + scanMacOSWindow）
 │   ├── native-xml-scanner.ts     # 有界 XML 扫描与文件读取
 │   ├── native-layer-occlusions.ts # 原生图层遮挡掩码
@@ -141,6 +148,8 @@ test/
 ├── astra-a*.test.ts                # 内核预算、原生图像、DOM IPC、Web 与 MCP 可靠性
 ├── astra-integration-glue.test.ts  # 跨层采集、目标证据与复扫
 ├── astra-b*.test.ts                # 移动与光学校准、三层规范及输入文件保护
+├── astra-c-p2-industry-guidelines.test.ts # 四端 T1 参考、证据、跳过统计、报告与门禁隔离
+├── astra-c-p2-web-targets.test.ts  # Web T1 命中、浮层分组、探测预算与 IPC 校验
 ├── rails.test.ts                   # 导轨纯数学单测、三态评估、居中胶囊与跨形态隔离、2000 网格 + 1200 重叠性能压测、XSS 测试
 ├── spacing-and-mobile-rules.test.ts # 间距/边距/R-Tree碰撞/透明导航与侧栏隔离/移动端安全区与热区/网格节奏单测、回归与联合性能压测
 ├── spatial-collision.test.ts       # STR R-Tree、4 向最近邻、OBB/SAT 旋转碰撞、解析圆角 SDF、像素级重叠墨迹与 2D 遮挡射线单测
@@ -152,6 +161,8 @@ test/
 ```
 
 ## 6. 修改后必跑验证命令
+
+当前 macOS 测试收集基线（`pnpm exec vitest list --json`）为 53 个文件、985 个用例，其中两个 `astra-c-p2-*.test.ts` 文件共 37 个用例。收集数量不代表测试已通过。
 
 ```bash
 # 1. 源码改动必跑。tsconfig.typecheck.json 覆盖 src、evaluation、test，pnpm test 含递归 AST 守卫与 Chromium 集成测试

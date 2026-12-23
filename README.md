@@ -147,14 +147,25 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 Use either optional tier independently or both together. SDK scans accept `analyzerOptions.guidelines` and `analyzerOptions.layoutSpec`. Neither tier changes `gridScore`, adds T0 findings or triggers `--fail-on-finding`. Read these fields under each view’s `analysis` in `report.json` or directly on `views[]` in CLI JSON and MCP. Disabled tiers omit their fields. Pass the two options as flags, outside `caliper.config.json`.
 
-Choose `--guidelines off|auto|material3|ios-hig|web-wcag|macos-hig`. `auto` selects by platform, including Web on mobile viewports. Each view shows up to 20 reviews. Check `guidelines.ruleSkips` for missing evidence even when another rule was measured.
+#### T1 platform references
 
-- Web checks the WCAG 2.2 SC 2.5.8 **24 CSS px** target and spacing criteria. It excludes inline prose links. Equivalent controls, essential presentation and other exceptions still require human review.
-- Android checks **8 dp** separation between measured hit targets. Compact single-column base views under **600 dp** also use the **16 dp** body margin reference.
-- iOS uses supplied UIKit guide insets in pt, for example `layoutMargins: { left: 20, right: 20, source: 'layout-margins-guide' }` in a snapshot or analyzer options. Missing guide values are never inferred.
-- macOS checks the **20×20 pt** pointer target minimum and labels layout fallback when hit bounds are unavailable.
+Choose `--guidelines off|auto|material3|ios-hig|web-wcag|macos-hig`. `auto` selects the profile below by platform. A website in a mobile viewport still uses `web-wcag`.
 
-Body margins are relative to the content pane (viewport by default). A passing project rule suppresses only matching covered edges.
+| Platform and profile | Rule | What to review |
+| --- | --- | --- |
+| Android · `material3` | `compact-body-margin` | [Material 3](https://developer.android.com/design/ui/mobile/guides/layout-and-content/content-structure) uses **16 dp** as the reference for start and end body margins on compact single-column base views narrower than **600 dp**. |
+| Android · `material3` | `android-touch-target-spacing` | [Google Accessibility](https://support.google.com/accessibility/android/answer/7101858) recommends at least **8 dp** between adjacent touch targets. Only measured `hitRect` pairs count. Missing or estimated bounds and touching or overlapping pairs are excluded. The check skips when fewer than two measured targets remain or the candidate search is truncated. |
+| Web · `web-wcag` | `web-target-size-minimum` | [W3C WCAG 2.2 SC 2.5.8](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum) sets a **24×24 CSS px** minimum. For smaller targets, the spacing exception uses a **24 CSS px diameter** circle centered on each target. The circle must not overlap other targets or the circles of other undersized targets. Tangency is allowed. |
+| iOS · `ios-hig` | `ios-layout-margins` | Compare single-column body margins on the base layer with measured [UIKit](https://developer.apple.com/documentation/uikit/uiview/layoutmargins) `layoutMarginsGuide` or `readableContentGuide` insets. Without a supplied horizontal guide value the check skips with `missing-layout-margins-guide`. It never assumes 16 or 20 pt. |
+| macOS · `macos-hig` | `macos-pointer-target-size` | [Apple HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility) recommends **28×28 pt** by default. The check uses the **20×20 pt** minimum. When `hitRect` is missing, reviews label the layout fallback as `measured.bounds: "layout"`. Estimated hit bounds are labeled `"estimated"`. |
+
+**Web scope.** The browser excludes inline prose links and fully occluded targets, and compares targets only within the same surface. Each extraction allows up to 2,048 hit-test attempts and 2,560 rays. Truncated sampling skips the rule with `candidates-truncated`. Equivalent controls on the same page, user agent controls and essential presentation still need human review. This check cannot certify WCAG conformance.
+
+**Body margins.** The reference is the content pane (viewport by default). A passing project rule suppresses only matching covered edges. On iOS, supply optional physical insets in pt on the JSON tree object or snapshot, for example `layoutMargins: { left: 20, right: 20, source: 'layout-margins-guide' }`. The SDK's `analyzerOptions.layoutMargins` takes precedence over the snapshot. Only supplied `left` and `right` edges are compared. Optional `source` accepts `layout-margins-guide`, `readable-content-guide` or `explicit`.
+
+**Reading results.** All T1 rules share a limit of 20 items per view. `guidelines.coverage` counts `eligible`, `evaluated` and `skipped` rules. `truncated` counts both rules skipped for truncated candidates and items omitted by the limit. If any rule ran, `state` is `"measured"` even if another rule was skipped. See `guidelines.ruleSkips[]` for each skipped rule's `ruleId` and `skipReason`. If none ran, check the top-level `guidelines.skipReason`.
+
+#### T2 project contract example
 
 Save this as `layout.json`. It requires at least 16 dp on each side of the main body for Android viewports narrower than 600 dp. The example assumes a dump at density 3.
 
@@ -324,6 +335,7 @@ Web calls `analyzeAtomsAndOptical` directly. Native adapters pass `CaptureSnapsh
 │               core/ (100% Platform-Agnostic Kernel · No Reverse Deps)            │
 │  rule-catalog.ts   Single-source runtime metadata catalog for all 42 rules        │
 │  guideline-catalog.ts / guidelines.ts  Versioned T1 references and T2 checks      │
+│  target-guidelines.ts  T1 target size and spacing for Web, Android and macOS      │
 │  geometry.ts       Shared geometry, BoxRect validation, viewport presets & WCAG   │
 │  spatial-index.ts  Zero-dep STR static R-Tree, 4-way nearest, OBB+SAT & SDF       │
 │  rails.ts          Sparse global pixel rails (O(N log N) bounded clustering)      │
