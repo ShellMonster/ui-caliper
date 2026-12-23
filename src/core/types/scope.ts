@@ -22,3 +22,23 @@ export interface LayerMeta {
   readonly index: number;
   readonly anchor?: LayerAnchorMeta;
 }
+
+/** Private Step B scope contract (not re-exported from root SDK until Step C). */
+export type ObservationScopeKind =
+  | 'document'
+  | 'shadow'
+  | 'frame'
+  | 'layer'
+  | 'portal'
+  | 'native-window';
+
+/** Private Step B scope contract (not re-exported from root SDK until Step C). */
+export interface ObservationScope {
+  readonly id: string;
+  readonly parent?: string;
+  readonly kind: ObservationScopeKind;
+  readonly compareGroup: string;
+  readonly transform: readonly [number, number, number, number, number, number];
+  readonly clip: BoxRect;
+  readonly trigger?: Readonly<{ scope: string; id: string }>;
+}

@@ -25,11 +25,15 @@ export type {
   SafeAreaInsets,
   SnapshotSafeArea,
 } from './core/types/bounds.js';
-export * from './core/types/scope.js';
+export type { LayerAnchorMeta, LayerMeta } from './core/types/scope.js';
 export * from './core/types/atom.js';
 export * from './core/types/signals.js';
-export * from './core/types/observation.js';
-export * from './core/types/paint.js';
+export type { CaptureSnapshot } from './core/types/observation.js';
+export type {
+  OpticalDisabledReason,
+  OpticalOcclusionOverflow,
+  OpticalOcclusionSkip,
+} from './core/types/paint.js';
 export * from './core/types/evidence.js';
 export * from './core/types/config.js';
 export * from './core/types/analysis.js';

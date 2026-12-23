@@ -30,13 +30,6 @@ import { violations } from './support/architecture.js';
 const REPO_ROOT = resolve(__dirname, '..');
 const CJK_RE = /[\u4e00-\u9fff]/;
 
-// Exact, sorted transitional baseline exemptions for pre-existing >800-line files (to be split in A4-A6).
-// Zero cycles, zero forbidden layer edges, and zero tier violations remain after A1.
-// Zero files under extractor/, layer-probe/, page-shared/, shields/, redline/, or readiness/ exceed 800 lines after A3.
-const TRANSITIONAL_ARCHITECTURE_VIOLATIONS: readonly string[] = [
-  'interfaces/mcp.ts lines 1050',
-];
-
 function isAllowedCoreImport(file: string, spec: string): boolean {
   if (spec.startsWith('node:')) return true;
   if (!spec.startsWith('./') && !spec.startsWith('../')) return false;
@@ -156,8 +149,8 @@ function makeSyntheticFinding(rule: FindingRule): LayoutFinding {
 }
 
 describe('Architecture & SSOT Permanent Guards', () => {
-  it('enforces the five layers, real paths, tier closure, cycles and size (strictly shrinking transitional baseline)', () => {
-    expect(violations(REPO_ROOT)).toEqual([...TRANSITIONAL_ARCHITECTURE_VIOLATIONS]);
+  it('enforces the five layers, real paths, tier closure, cycles and size', () => {
+    expect(violations(REPO_ROOT)).toEqual([]);
   });
 
   it('requires a real browser callable in Vitest, not a toString disguise', () => {
