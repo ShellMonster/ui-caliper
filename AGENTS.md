@@ -162,7 +162,7 @@ test/
 
 ## 6. 修改后必跑验证命令
 
-当前 macOS 测试收集基线（`pnpm exec vitest list --json`）为 53 个文件、985 个用例，其中两个 `astra-c-p2-*.test.ts` 文件共 37 个用例。收集数量不代表测试已通过。
+当前 macOS 测试收集基线（`pnpm exec vitest list --json`）为 54 个文件、985 个用例，其中两个 `astra-c-p2-*.test.ts` 文件共 37 个用例。收集数量不代表测试已通过。
 
 ```bash
 # 1. 源码改动必跑。tsconfig.typecheck.json 覆盖 src、evaluation、test，pnpm test 含递归 AST 守卫与 Chromium 集成测试

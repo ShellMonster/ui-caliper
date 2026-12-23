@@ -533,22 +533,4 @@ describe('indexed form matching', () => {
     const samples = Array.from({ length: 5 }, measure);
     console.info('stacked form 5k', duplicate ? 'duplicate' : 'implicit', samples, 'median', median(samples));
   });
-
-  it.each([true, false])('keeps 5,000 atoms below 50ms with explicit association = %s', explicit => {
-    const atoms = Array.from({ length: 5000 }, (_, i) => control(String(i), (i % 100) * 68, Math.floor(i / 100) * 52, {
-      subKind: i % 2 ? 'field' : 'label',
-      ...(explicit && !(i % 2) ? { associatedControlId: String(i + 1) } : {}),
-    }));
-    const measure = () => {
-      const start = performance.now();
-      const result = analyzeSpacingAndGeometry(atoms, wide, { maxAtoms: 5000 });
-      const ms = performance.now() - start;
-      expect(result.findings).toHaveLength(0);
-      return ms;
-    };
-    measure();
-    const samples = Array.from({ length: 5 }, measure);
-    console.info('form 5k', explicit ? 'explicit' : 'implicit', samples.map(round2));
-    expect(median(samples)).toBeLessThan(50);
-  });
 });

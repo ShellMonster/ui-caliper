@@ -3,12 +3,13 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import { benchmarks } from './performance-gate.js';
+import { benchmarks, rounds, scenarios as allScenarios } from './performance-gate.js';
 
 const names = {
   'test/rails.test.ts': 'scales cleanly for 2,000 grid atoms',
   'test/spacing-and-mobile-rules.test.ts': 'keeps combined rail + spacing analysis under budget',
   'test/browser.integration.test.ts': 'caps div virtual lists',
+  'test/astra-a1-form-perf.test.ts': 'keeps 5,000 atoms below 50ms for explicit and implicit association',
 };
 
 // Exercise real discovery and reporter replacement without running any timed workloads.
@@ -39,12 +40,12 @@ function runFixture(missing: keyof typeof names | undefined, ...args: string[]) 
   }
 }
 
-it.each(benchmarks)('requires all five samples without $file', ({ file, scenarios }) => {
+it.each(benchmarks)('requires all suite samples without $file', ({ file, scenarios }) => {
   for (const json of [false, true]) {
     const run = runFixture(file, ...(json ? ['--reporter=json'] : []));
     expect(run.status, run.stderr).toBe(1);
-    if (json) expect(JSON.parse(run.stdout).numPassedTests).toBe(2);
-    const result = `[perf] passed ${5 - scenarios.length}/5 samples (failed)`;
+    if (json) expect(JSON.parse(run.stdout).numPassedTests).toBe(benchmarks.length - 1);
+    const result = `[perf] passed ${allScenarios.length - scenarios.length}/${allScenarios.length} samples (failed)`;
     expect((json ? run.stderr : run.stdout).split('\n').filter(line => line.includes(result))).toHaveLength(1);
     for (const scenario of scenarios) {
       expect(run.stderr).toContain(`${file}: expected one ${scenario} sample, received 0`);
@@ -62,9 +63,9 @@ it.each([
   expect(run.stdout).toContain(`[perf] passed ${count}/${count} samples`);
 }, 35_000);
 
-it('requires 25 samples even when the first round is filtered out', () => {
+it('requires all five-round samples even when the first round is filtered out', () => {
   const run = runFixture(undefined, '--config', 'vitest.perf.config.ts', '--project', 'round-3', '--reporter=json');
   expect(run.status, run.stderr).toBe(1);
-  expect(JSON.parse(run.stdout).numPassedTests).toBe(3);
-  expect(run.stderr).toContain('[perf] passed 5/25 samples (failed)');
+  expect(JSON.parse(run.stdout).numPassedTests).toBe(benchmarks.length);
+  expect(run.stderr).toContain(`[perf] passed ${allScenarios.length}/${allScenarios.length * rounds.length} samples (failed)`);
 }, 35_000);

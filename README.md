@@ -552,7 +552,7 @@ node scripts/run-corpus-benchmark.mjs --tier tier0-golden --limit 5
 
 `pnpm test` includes `test/architecture-ssot.test.ts` for recursive `src/core/` import checks, 42-rule `RULE_CATALOG` parity, English labels and descriptions under `--lang en`, and byte-for-byte sync between `docs/corpus/sites.json` and `docs/ONLINE_SITE_CORPUS.md`.
 
-Check the **exit code** of each command. The full suite requires 5 unique performance samples, and `pnpm test:perf` requires all 25 across five rounds. Local budgets are <80 ms for core grid and dense-overlap scenarios and <50 ms for the Chromium virtual list. Missing, duplicate or failed samples produce a nonzero exit even if Vitest JSON says `success: true`. See [performance budgets and verification](./docs/PERFORMANCE.md).
+Check the **exit code** of each command. The full suite requires 7 unique performance samples, and `pnpm test:perf` requires all 35 across five rounds. Local budgets are <80 ms for core grid and dense-overlap scenarios and <50 ms for the Chromium virtual list and 5,000-atom form-indexing checks. Missing, duplicate or failed samples produce a nonzero exit even if Vitest JSON says `success: true`. See [performance budgets and verification](./docs/PERFORMANCE.md).
 
 ## License
 

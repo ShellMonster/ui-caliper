@@ -552,7 +552,7 @@ node scripts/run-corpus-benchmark.mjs --tier tier0-golden --limit 5
 
 `test/architecture-ssot.test.ts` 已在 `pnpm test` 中自动运行，递归检查 `src/core/` 零反向依赖、42 条规则 `RULE_CATALOG` 对齐、`--lang en` 下的英文标签与说明以及 `docs/corpus/sites.json` 与 `docs/ONLINE_SITE_CORPUS.md` 同步一致。
 
-逐条检查**退出码**。全量测试要求 5 个唯一性能样本，`pnpm test:perf` 要求五轮共 25 个样本。本地内核网格与密集重叠场景须 <80 ms，Chromium 虚拟列表须 <50 ms。漏样、重复或失败都会导致非零退出，即使 Vitest JSON 显示 `success: true` 也应判失败。详见[性能预算与验收](./docs/PERFORMANCE.md)。
+逐条检查**退出码**。全量测试要求 7 个唯一性能样本，`pnpm test:perf` 要求五轮共 35 个样本。本地内核网格与密集重叠场景须 <80 ms，Chromium 虚拟列表与 5,000 原子表单索引检查须 <50 ms。漏样、重复或失败都会导致非零退出，即使 Vitest JSON 显示 `success: true` 也应判失败。详见[性能预算与验收](./docs/PERFORMANCE.md)。
 
 ## 开源协议
 

@@ -4,6 +4,7 @@ export const benchmarks = [
   { file: 'test/rails.test.ts', pattern: /scales cleanly for 2,000/, scenarios: ['rails.grid', 'rails.dense'] },
   { file: 'test/spacing-and-mobile-rules.test.ts', pattern: /keeps combined rail \+ spacing analysis/, scenarios: ['combined.grid', 'combined.dense'] },
   { file: 'test/browser.integration.test.ts', pattern: /caps div virtual lists/, scenarios: ['browser.virtual'] },
+  { file: 'test/astra-a1-form-perf.test.ts', pattern: /keeps 5,000 atoms below 50ms/, scenarios: ['form.explicit', 'form.implicit'] },
 ] as const;
 
 export const performanceFiles = benchmarks.map(b => b.file);
