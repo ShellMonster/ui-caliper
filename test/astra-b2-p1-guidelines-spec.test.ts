@@ -383,7 +383,7 @@ describe('adapter evidence completeness', () => {
   }, 30000);
 });
 
-it('protects both the spec read by the CLI and its replacement during dev startup', async () => {
+it.each(['startup', 'symlink', 'route'])('protects both spec identities during dev rotation (%s)', async rotation => {
   const listener = createServer();
   await new Promise<void>((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
   const address = listener.address();
@@ -397,14 +397,22 @@ it('protects both the spec read by the CLI and its replacement during dev startu
       platform: 'web', scope: 'save', pageMargin: { exact: 80, unit: 'px' },
     }));
     const replacement = JSON.stringify({ version: 1, rules: [] });
-    writeFileSync(input, original);
-    linkSync(input, join(dir, 'report.json'));
+    const source = rotation === 'symlink' ? join(dir, 'base.json') : input;
+    writeFileSync(source, original);
+    if (source !== input) symlinkSync(source, input);
+    linkSync(source, join(dir, 'report.html'));
     writeFileSync(join(dir, 'serve.cjs'), `
       const fs = require('node:fs');
-      fs.renameSync('spec.json', 'backup.json');
-      fs.writeFileSync('spec.json', ${JSON.stringify(replacement)});
-      fs.linkSync('spec.json', 'report.html');
+      const onRequest = ${rotation === 'route'};
+      function rotate() {
+        fs.renameSync('spec.json', 'backup.json');
+        fs.writeFileSync('spec.json', ${JSON.stringify(replacement)});
+        fs.linkSync('spec.json', 'report.json');
+      }
+      if (!onRequest) rotate();
       require('node:http').createServer((req, res) => {
+        // The readiness probe visits / before the browser indexes scan inputs.
+        if (onRequest && req.url === '/orders' && !fs.existsSync('backup.json')) rotate();
         res.setHeader('Content-Type', 'text/html');
         res.end('<button data-testid="save">Save</button>');
       }).listen(${address.port}, '127.0.0.1');
@@ -412,7 +420,7 @@ it('protects both the spec read by the CLI and its replacement during dev startu
     const result = spawnSync(process.execPath, [
       '--import', 'tsx', 'src/interfaces/cli.ts', 'dev', `"${process.execPath}" serve.cjs`,
       '--cwd', dir, '--port', String(address.port), '--viewports', '13inch', '--screenshots', 'never',
-      '--layout-spec', input, '--out', dir, '--json',
+      '--routes', '/orders', '--layout-spec', input, '--out', dir, '--json',
     ], { encoding: 'utf8' });
     expect(result.status, result.stderr).toBe(1);
     const payload = JSON.parse(result.stdout);

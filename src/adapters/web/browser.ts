@@ -257,18 +257,20 @@ async function capturePng(page: Page, budget?: ScanBudget, clip?: FindingCropArt
 async function savePng(path: string, data: Buffer, budget?: ScanBudget): Promise<void> {
   await withinBudget(budget, async () => {
     await mkdir(dirname(path), { recursive: true });
-    const existing = await lstat(path, { bigint: true }).catch(err => {
-      if (err.code !== 'ENOENT') throw err;
-      return undefined;
-    });
-    if (existing && budget?.checkOutputPath) {
-      budget.checkOutputPath(path, existing.isSymbolicLink() ? await stat(path, { bigint: true }) : existing);
-    }
-    if (existing && !existing.isFile()) throw new Error(`Not a regular file: ${path}`);
     budget?.remaining();
     const temp = `${path}.${randomUUID()}.tmp`;
     try {
       await writeFile(temp, data, { flag: 'wx', signal: budget?.signal });
+      // The exclusive temporary file cannot alias an input. Check the destination
+      // immediately before publication, after the asynchronous PNG write.
+      const existing = await lstat(path, { bigint: true }).catch(err => {
+        if (err.code !== 'ENOENT') throw err;
+        return undefined;
+      });
+      if (existing && budget?.checkOutputPath) {
+        await budget.checkOutputPath(path, existing.isSymbolicLink() ? await stat(path, { bigint: true }) : existing);
+      }
+      if (existing && !existing.isFile()) throw new Error(`Not a regular file: ${path}`);
       budget?.remaining();
       await rename(temp, path);
       if (budget?.signal.aborted) await unlink(path).catch(() => {});
@@ -746,9 +748,9 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   const protectedErrors: string[] = [];
   const protect = outDir && options.protectedInputPaths?.length
     ? await protectNativeInputs(options.protectedInputPaths) : undefined;
-  const checkOutputPath: typeof protect = protect && ((path, file) => {
+  const checkOutputPath: typeof protect = protect && (async (path, file) => {
     try {
-      protect(path, file);
+      await protect(path, file);
     } catch (err) {
       protectedErrors.push(errorText(err));
       throw err;

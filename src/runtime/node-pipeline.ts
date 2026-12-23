@@ -45,23 +45,38 @@ export interface SnapshotAnalyzeOptions {
 type FileIdentity = Pick<BigIntStats, 'dev' | 'ino'>;
 
 /** A path can change between reading a CLI input and starting a scan. */
-export type ProtectedInput = string | (FileIdentity & { readonly path: string });
+export type ProtectedInput = string | (FileIdentity & {
+  readonly path: string;
+  readonly canonicalPath: string;
+});
 
 function identity({ dev, ino }: FileIdentity): string {
   return `${dev}:${ino}`;
 }
 
-/** Index every explicit input before writing, including later frames and aliases. */
+/** Pin read-time identities and recheck both names when publishing each artifact. */
 export async function protectNativeInputs(paths: readonly (ProtectedInput | undefined)[]) {
   const inputs = new Map<string, string>();
+  const names = new Set<string>();
   for (const entry of paths) {
     if (!entry) continue;
-    const path = typeof entry === 'string' ? entry : entry.path;
-    // Protect both the file actually read and any replacement at the same path.
-    if (typeof entry !== 'string') inputs.set(identity(entry), path);
-    inputs.set(identity(await stat(resolve(path), { bigint: true })), path);
+    if (typeof entry === 'string') {
+      names.add(resolve(entry));
+    } else {
+      inputs.set(identity(entry), entry.path);
+      names.add(entry.path);
+      names.add(entry.canonicalPath);
+    }
   }
-  return (target: string, file: BigIntStats) => {
+  const refresh = async () => {
+    for (const path of names) {
+      inputs.set(identity(await stat(path, { bigint: true })), path);
+    }
+  };
+  await refresh();
+  return async (target: string, file: BigIntStats) => {
+    // A dev server can replace the input after readiness, e.g. on the first request.
+    await refresh();
     const input = inputs.get(identity(file));
     if (input) throw new Error(`Output ${target} conflicts with scan input ${input}`);
   };

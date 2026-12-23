@@ -405,13 +405,14 @@ async function main() {
       validateGuidelineProfile(profile);
       guidelines = profile;
     } else if (arg === '--layout-spec') {
-      const path = await realpath(consumeFlagValue(arg));
-      const file = await open(path, 'r');
+      const path = resolve(consumeFlagValue(arg));
+      const canonicalPath = await realpath(path);
+      const file = await open(canonicalPath, 'r');
       try {
         const { dev, ino } = await file.stat({ bigint: true });
         const spec: unknown = JSON.parse(await file.readFile('utf8'));
         validateLayoutSpec(spec);
-        protectedInputPaths.push({ path, dev, ino });
+        protectedInputPaths.push({ path, canonicalPath, dev, ino });
         layoutSpec = spec;
       } finally {
         await file.close();
