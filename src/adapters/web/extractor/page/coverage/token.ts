@@ -13,6 +13,7 @@ import {
   isHtmlElementInRealm,
   MAX_TOKEN_RANGE_PROBES_GLOBAL,
   MAX_TOKEN_WITNESSES_GLOBAL,
+  MAX_WIRE_BREAK_LEN,
   safeIncludes,
   safeLower,
   type ScopeDomIndex,
@@ -218,9 +219,15 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
         break;
       }
 
+      const rawLen = tok.end - tok.start;
+      const len = Math.min(rawLen, MAX_WIRE_BREAK_LEN);
+      if (rawLen > MAX_WIRE_BREAK_LEN) {
+        truncated = true;
+      }
+
       const range = doc.createRange();
       range.setStart(textNode, tok.start);
-      range.setEnd(textNode, tok.end);
+      range.setEnd(textNode, tok.start + len);
       budget.tokenRangeProbes++;
 
       const clientRects = range.getClientRects();
@@ -244,7 +251,6 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
       let splitOffset = -1;
       let prevLineTop: number | null = null;
       let prevHeight = 0;
-      const len = tok.end - tok.start;
 
       for (let i = 0; i < len && budget.tokenRangeProbes < MAX_RANGE_PROBES; i++) {
         const charRange = doc.createRange();
@@ -268,6 +274,10 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
 
       if (splitOffset > 0 && splitOffset < len) {
         const containerEl = getComposedParentInRealm(parent);
+        const beforeStrTrunc = budget.stringTruncated;
+        const containerSel = containerEl ? buildRealmSelector(containerEl, budget) : 'root';
+        const subjSel = buildRealmSelector(parent, budget);
+        if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
         budget.tokenCount++;
         witnesses.push({
           kind: 'break',
@@ -275,8 +285,8 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
           subject: {
             id: budget.nextWitnessId('W-break'),
             scope: scopeId,
-            container: containerEl ? buildRealmSelector(containerEl) : 'root',
-            selector: buildRealmSelector(parent),
+            container: containerSel,
+            selector: subjSel,
             rect: toBoxRect(parentRect),
           },
           token: tok.kind,

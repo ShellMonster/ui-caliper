@@ -11,6 +11,7 @@ import {
   intersectBoxRectsInRealm,
   isDisabledOrInertInRealm,
   MAX_PLOT_WITNESSES_GLOBAL,
+  parseCssPx,
   safeIncludes,
   safeLower,
   safeTrim,
@@ -45,6 +46,26 @@ export interface CollectChartResult {
 const NUMERIC_TICK_RE = /^[-+]?[$¥€£]?\d+(?:[.,]\d+)?[%kKmMbB]?$/;
 const DATE_TICK_RE = /^(?:\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|\d{1,2}[-/]\d{1,2}|\d{1,2}:\d{2})$/;
 const EMPTY_TEXT_RE = /(?:no data|no results|empty|暂无数据|无数据|暂无记录|loading|加载中)/i;
+const NON_VISUAL_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+const MAX_CHART_TEXT_NODES_VISITED = 1000;
+const MAX_CHART_MEANINGFUL_TEXT_NODES = 120;
+
+function isChartTextHidden(el: Element, boundary: Element, cache: ElementReadCache): boolean {
+  let cur: Element | null = el;
+  let hops = 0;
+  while (cur && hops < 24) {
+    hops++;
+    if (NON_VISUAL_TEXT_TAGS.has(cur.tagName)) return true;
+    if (cur.hasAttribute('hidden') || cur.getAttribute('aria-hidden') === 'true') return true;
+    const cs = cache.getStyle(cur);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') {
+      return true;
+    }
+    if (cur === boundary) break;
+    cur = getComposedParentInRealm(cur);
+  }
+  return getEffectiveOpacity(el, cache.getStyle) < 0.05;
+}
 
 function isNumericOrAxisTick(text: string): boolean {
   const t = safeTrim(text);
@@ -118,12 +139,13 @@ function inspectChartMetadata(
     hasLoading = true;
   }
 
-  // Bounded SVG text check (reads only `<text>` labels, never walks `<path>`).
+  // Bounded SVG text check (reads only visible `<text>` labels, never walks `<path>`).
   if (surface.tagName === 'svg' || surface.tagName === 'SVG') {
     const svgTexts = surface.querySelectorAll('text');
     const limit = Math.min(svgTexts.length, 64);
     for (let i = 0; i < limit; i++) {
       const t = svgTexts[i];
+      if (isChartTextHidden(t, surface, cache)) continue;
       const txt = safeTrim(t.textContent);
       if (EMPTY_TEXT_RE.test(txt)) hasEmptyState = true;
       else if (isNumericOrAxisTick(txt)) {
@@ -138,43 +160,39 @@ function inspectChartMetadata(
 
   let textScanTruncated = false;
 
-  // Fast bounded native textContent scan on container ensures empty-state text (e.g. `<strong>No Data</strong>`
-  // after 125 spacer `<i>` nodes) is NEVER missed due to tree-walker node caps!
-  const containerAllText = (container.textContent ?? '').slice(0, 16384);
-  if (EMPTY_TEXT_RE.test(containerAllText)) {
-    hasEmptyState = true;
-  }
-
-  // Bounded text-node walk inside container for numeric ticks, legend, and visible empty-state overlays.
+  // Walk VISIBLE text nodes ONLY (explicitly skipping `<script>`, `<style>`, `<noscript>`,
+  // `<template>`, `[hidden]`, `[aria-hidden="true"]`, `display:none`, `visibility:hidden`, `opacity:0`).
+  // Whitespace-only spacer nodes (e.g. 125 `<i> </i>` nodes) do not consume the meaningful-text budget
+  // while total visited nodes remain strictly bounded at `MAX_CHART_TEXT_NODES_VISITED`.
   const textWalker = doc.createTreeWalker(container, 4 /* SHOW_TEXT */);
   let tNode = textWalker.nextNode();
-  let tScanned = 0;
+  let totalVisited = 0;
+  let meaningfulScanned = 0;
   while (tNode) {
-    if (tScanned >= 120) {
+    if (totalVisited >= MAX_CHART_TEXT_NODES_VISITED || meaningfulScanned >= MAX_CHART_MEANINGFUL_TEXT_NODES) {
       textScanTruncated = true;
       break;
     }
-    tScanned++;
+    totalVisited++;
     const parentEl = tNode.parentElement;
     if (parentEl && !surface.contains(parentEl) && parentEl !== surface) {
-      if (getEffectiveOpacity(parentEl, cache.getStyle) >= 0.05) {
-        const txt = safeTrim(tNode.nodeValue);
-        if (txt.length > 0) {
-          if (EMPTY_TEXT_RE.test(txt)) {
-            hasEmptyState = true;
-          } else if (isNumericOrAxisTick(txt)) {
-            domTicks++;
-            const r = cache.getRect(parentEl);
-            if (r.width > 0 && r.height > 0 && exclude.length < 16) {
-              exclude.push(toBoxRect(r));
-            }
-          } else if (
-            parentEl.getAttribute('data-legend') !== null ||
-            safeIncludes(safeLower(parentEl.getAttribute('aria-label')), 'legend') ||
-            (parentEl.tagName === 'LI' && txt.length <= 32)
-          ) {
-            legend = true;
+      const txt = safeTrim(tNode.nodeValue);
+      if (txt.length > 0 && !isChartTextHidden(parentEl, container, cache)) {
+        meaningfulScanned++;
+        if (EMPTY_TEXT_RE.test(txt)) {
+          hasEmptyState = true;
+        } else if (isNumericOrAxisTick(txt)) {
+          domTicks++;
+          const r = cache.getRect(parentEl);
+          if (r.width > 0 && r.height > 0 && exclude.length < 16) {
+            exclude.push(toBoxRect(r));
           }
+        } else if (
+          parentEl.getAttribute('data-legend') !== null ||
+          safeIncludes(safeLower(parentEl.getAttribute('aria-label')), 'legend') ||
+          (parentEl.tagName === 'LI' && txt.length <= 32)
+        ) {
+          legend = true;
         }
       }
     }
@@ -195,14 +213,31 @@ function inspectChartMetadata(
         ? 'svg'
         : 'raster-confirmed';
 
-  // Use 0px inset when ticks live outside the canvas (DOM/explicit) so edge-row data series (e.g. y=1)
-  // are 100% covered! Use modest inset only for internal SVG axis labels.
-  const insetX = axis === 'svg' ? Math.min(16, Math.max(4, Math.round(surfaceRect.width * 0.04))) : 0;
-  const insetY = axis === 'svg' ? Math.min(14, Math.max(4, Math.round(surfaceRect.height * 0.05))) : 0;
-  const pL = round2(surfaceRect.left + insetX);
-  const pT = round2(surfaceRect.top + insetY);
-  const pR = round2(Math.max(pL + 1, surfaceRect.right - insetX));
-  const pB = round2(Math.max(pT + 1, surfaceRect.bottom - insetY));
+  // Subtract CSS border + padding from surface border-box, then apply 1px perimeter inset for `<canvas>`
+  // so both CSS `border: 1px solid ...` AND a drawn 1px outer frame at `(0,0)-(w-1,h-1)` are excluded,
+  // while interior edge-row series (e.g. `y = 1` `(40, 1)`) remain strictly inside `[plot.top, plot.bottom)`.
+  const surfaceStyle = cache.getStyle(surface);
+  const bl = parseCssPx(surfaceStyle.borderLeftWidth);
+  const bt = parseCssPx(surfaceStyle.borderTopWidth);
+  const br = parseCssPx(surfaceStyle.borderRightWidth);
+  const bb = parseCssPx(surfaceStyle.borderBottomWidth);
+  const pl = parseCssPx(surfaceStyle.paddingLeft);
+  const pt = parseCssPx(surfaceStyle.paddingTop);
+  const pr = parseCssPx(surfaceStyle.paddingRight);
+  const pb = parseCssPx(surfaceStyle.paddingBottom);
+  const contentL = surfaceRect.left + bl + pl;
+  const contentT = surfaceRect.top + bt + pt;
+  const contentR = Math.max(contentL + 1, surfaceRect.right - br - pr);
+  const contentB = Math.max(contentT + 1, surfaceRect.bottom - bb - pb);
+  const contentW = contentR - contentL;
+  const contentH = contentB - contentT;
+
+  const insetX = axis === 'svg' ? Math.min(16, Math.max(4, Math.round(contentW * 0.04))) : 1;
+  const insetY = axis === 'svg' ? Math.min(14, Math.max(4, Math.round(contentH * 0.05))) : 1;
+  const pL = round2(contentL + insetX);
+  const pT = round2(contentT + insetY);
+  const pR = round2(Math.max(pL + 1, contentR - insetX));
+  const pB = round2(Math.max(pT + 1, contentB - insetY));
   const plot: BoxRect = {
     left: pL,
     top: pT,
@@ -265,6 +300,10 @@ export function collectChartWitnesses(options: CollectChartOptions): CollectChar
     if (meta.plot.width < MIN_PLOT_WIDTH || meta.plot.height < MIN_PLOT_HEIGHT) continue;
     if (meta.ticks < 2 && !meta.legend && meta.axis !== 'explicit') continue;
 
+    const beforeStrTrunc = budget.stringTruncated;
+    const containerSel = buildRealmSelector(container, budget);
+    const surfaceSel = buildRealmSelector(surface, budget);
+    if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
     budget.plotCount++;
     witnesses.push({
       kind: 'plot',
@@ -272,8 +311,8 @@ export function collectChartWitnesses(options: CollectChartOptions): CollectChar
       subject: {
         id: budget.nextWitnessId('W-plot'),
         scope: scopeId,
-        container: buildRealmSelector(container),
-        selector: buildRealmSelector(surface),
+        container: containerSel,
+        selector: surfaceSel,
         rect: surfaceRect,
       },
       plot: meta.plot,

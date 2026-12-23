@@ -35,7 +35,7 @@ export interface WireFourCornerRadii {
 }
 
 export interface WireButtonCornerFact {
-  readonly scope?: string;
+  readonly scope: string;
   readonly selector: string;
   readonly rect: BoxRect;
   readonly radii: WireFourCornerRadii;
@@ -237,21 +237,17 @@ const radiiCheck = record({
   bl: nonNegativeFinite,
 });
 
-const buttonCornerCheck = record(
-  {
-    selector: nonEmptyString,
-    rect: box,
-    radii: radiiCheck,
-    hasDistinctSurface: boolean,
-    hasFourVisibleBorders: boolean,
-    inTabOrRadioGroup: boolean,
-    isPaginationItem: boolean,
-    parentSelector: boundedString,
-  },
-  {
-    scope: nonEmptyString,
-  },
-);
+const buttonCornerCheck = record({
+  scope: nonEmptyString,
+  selector: nonEmptyString,
+  rect: box,
+  radii: radiiCheck,
+  hasDistinctSurface: boolean,
+  hasFourVisibleBorders: boolean,
+  inTabOrRadioGroup: boolean,
+  isPaginationItem: boolean,
+  parentSelector: boundedString,
+});
 
 const recallFactCheck = record(
   {
@@ -453,10 +449,10 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
     }
   }
 
-  // Validate buttonCorner scope references when present.
+  // Validate required buttonCorner scope references.
   for (let i = 0; i < payload.buttonCorners.length; i++) {
     const bcScope = payload.buttonCorners[i].scope;
-    if (bcScope !== undefined && !scopeById.has(bcScope)) {
+    if (!scopeById.has(bcScope)) {
       throw new TypeError(`buttonCorners[${i}].scope references unknown scope "${bcScope}"`);
     }
   }

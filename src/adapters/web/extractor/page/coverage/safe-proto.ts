@@ -19,6 +19,9 @@ export const MAX_PIN_WITNESSES_GLOBAL = 32;
 export const MAX_BUTTON_CORNERS_GLOBAL = 128;
 export const MAX_RECALL_FACTS_GLOBAL = 128;
 export const MAX_VISIBLE_FRAMES_GLOBAL = 4;
+export const MAX_WIRE_STRING_LEN = 2048;
+export const MAX_WIRE_BREAK_LEN = 128;
+const MAX_SHORTCUT_ID_LEN = 256;
 
 export interface FourCornerRadii {
   readonly tl: number;
@@ -56,6 +59,7 @@ export interface SharedCoverageBudget {
   framesVisited: number;
   witnessSeq: number;
   recallSeq: number;
+  stringTruncated: boolean;
   nextWitnessId(prefix: string): string;
   nextRecallId(): string;
 }
@@ -75,6 +79,7 @@ export function createSharedCoverageBudget(): SharedCoverageBudget {
     framesVisited: 0,
     witnessSeq: 0,
     recallSeq: 0,
+    stringTruncated: false,
     nextWitnessId(prefix: string): string {
       state.witnessSeq++;
       return `${prefix}-${state.witnessSeq}`;
@@ -473,7 +478,17 @@ export function extractFourCornerRadii(
   };
 }
 
-export function buildRealmSelector(el: Element): string {
+export function clampWireString(
+  str: string,
+  budget?: SharedCoverageBudget,
+  maxLen: number = MAX_WIRE_STRING_LEN,
+): string {
+  if (str.length <= maxLen) return str;
+  if (budget) budget.stringTruncated = true;
+  return str.slice(0, maxLen);
+}
+
+export function buildRealmSelector(el: Element, budget?: SharedCoverageBudget): string {
   const doc = el.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
   const cssEscape =
@@ -498,22 +513,40 @@ export function buildRealmSelector(el: Element): string {
 
   const buildLocal = (node: Element, boundary: Document | ShadowRoot): string => {
     if (node.id) {
-      const esc = cssEscape(node.id);
-      try {
-        const m = boundary.querySelectorAll(`#${esc}`);
-        if (m.length === 1 && m[0] === node) return `#${esc}`;
-      } catch {
-        // fallback
+      if (node.id.length > MAX_SHORTCUT_ID_LEN) {
+        if (budget && node.id.length > MAX_WIRE_STRING_LEN - 1) {
+          budget.stringTruncated = true;
+        }
+      } else {
+        const esc = cssEscape(node.id);
+        if (esc.length + 1 <= MAX_SHORTCUT_ID_LEN) {
+          try {
+            const m = boundary.querySelectorAll(`#${esc}`);
+            if (m.length === 1 && m[0] === node) return `#${esc}`;
+          } catch {
+            // fallback
+          }
+        } else if (budget && esc.length + 1 > MAX_WIRE_STRING_LEN) {
+          budget.stringTruncated = true;
+        }
       }
     }
     const testId = node.getAttribute('data-testid');
     if (testId) {
-      const esc = testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-      try {
-        const m = boundary.querySelectorAll(`[data-testid="${esc}"]`);
-        if (m.length === 1 && m[0] === node) return `[data-testid="${esc}"]`;
-      } catch {
-        // fallback
+      if (testId.length > MAX_SHORTCUT_ID_LEN) {
+        if (budget && testId.length > MAX_WIRE_STRING_LEN - 16) {
+          budget.stringTruncated = true;
+        }
+      } else {
+        const esc = testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        if (esc.length + 16 <= MAX_SHORTCUT_ID_LEN) {
+          try {
+            const m = boundary.querySelectorAll(`[data-testid="${esc}"]`);
+            if (m.length === 1 && m[0] === node) return `[data-testid="${esc}"]`;
+          } catch {
+            // fallback
+          }
+        }
       }
     }
     const parts: string[] = [];
@@ -547,5 +580,5 @@ export function buildRealmSelector(el: Element): string {
       break;
     }
   }
-  return segments.join(' >>> ');
+  return clampWireString(segments.join(' >>> '), budget, MAX_WIRE_STRING_LEN);
 }

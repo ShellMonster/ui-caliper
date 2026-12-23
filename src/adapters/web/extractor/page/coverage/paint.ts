@@ -217,12 +217,13 @@ function makePaintRef(
   scopeId: string,
   containerId: string,
   rect: BoxRect,
+  budget: SharedCoverageBudget,
 ): PaintRef {
   return {
     id,
     scope: scopeId,
     container: containerId,
-    selector: buildRealmSelector(el),
+    selector: buildRealmSelector(el, budget),
     rect,
   };
 }
@@ -384,9 +385,11 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
     const opaque = probeFrontOpacity(bestFront, unionOverlap, cache);
     if (!opaque) continue;
 
-    const containerSel = buildRealmSelector(sharedContainer);
-    const subjSel = buildRealmSelector(node);
-    const frontSel = buildRealmSelector(bestFront);
+    const beforeStrTrunc = budget.stringTruncated;
+    const containerSel = buildRealmSelector(sharedContainer, budget);
+    const subjSel = buildRealmSelector(node, budget);
+    const frontSel = buildRealmSelector(bestFront, budget);
+    if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
     const pairKey = `${scopeId}|${subjSel}|${frontSel}`;
     if (!seenPairs.has(pairKey)) {
       seenPairs.add(pairKey);
@@ -403,8 +406,8 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
       witnesses.push({
         kind: 'cover',
         frameId,
-        subject: makePaintRef(budget.nextWitnessId('W-cover-s'), node, scopeId, containerSel, subjectBox),
-        front: makePaintRef(budget.nextWitnessId('W-cover-f'), bestFront, scopeId, containerSel, frontBox),
+        subject: makePaintRef(budget.nextWitnessId('W-cover-s'), node, scopeId, containerSel, subjectBox, budget),
+        front: makePaintRef(budget.nextWitnessId('W-cover-f'), bestFront, scopeId, containerSel, frontBox, budget),
         lines,
         overlap: unionOverlap,
         rays: sampleRays,

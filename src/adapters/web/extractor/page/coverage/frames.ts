@@ -141,7 +141,9 @@ export function discoverReadableFrames(options: {
 
   for (let i = 0; i < domIndex.iframes.length; i++) {
     const iframe = domIndex.iframes[i];
-    const selector = buildRealmSelector(iframe);
+    const beforeStrTrunc = budget.stringTruncated;
+    const selector = buildRealmSelector(iframe, budget);
+    if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
 
     if (depth >= maxDepth) {
       skips.push({ selector, reason: 'depth-limit' });

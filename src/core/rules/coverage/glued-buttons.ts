@@ -109,9 +109,48 @@ export function evaluateGluedDoubleVButtons(
     return { candidates, verdicts, skips };
   }
 
-  let inputSlice = buttons;
-  if (buttons.length > maxButtons) {
-    inputSlice = buttons.slice(0, maxButtons);
+  // Filter out any button with missing or empty scope — NEVER coalesce unscoped records into defaultScope!
+  const scopedItems: Array<{ readonly item: GluedButtonItem; readonly vis: BoxRect; readonly scope: string }> = [];
+  let missingScopeCount = 0;
+  for (const item of buttons) {
+    const rawScope = typeof item.scope === 'string' ? item.scope.trim() : '';
+    if (rawScope.length === 0) {
+      missingScopeCount++;
+      continue;
+    }
+    scopedItems.push({
+      item,
+      vis: item.visualRect ?? item.rect,
+      scope: rawScope,
+    });
+  }
+  if (missingScopeCount > 0) {
+    skips.push({
+      rule: 'element-crowded',
+      reason: 'missing-button-scope',
+    });
+  }
+  if (scopedItems.length < 2) {
+    return { candidates, verdicts, skips };
+  }
+
+  // Sort ALL candidate buttons canonically BEFORE applying `maxButtons` truncation
+  // so output is 100% invariant to input array order even when truncated!
+  scopedItems.sort(
+    (a, b) =>
+      compareCanonicalStrings(a.scope, b.scope) ||
+      a.vis.top - b.vis.top ||
+      a.vis.left - b.vis.left ||
+      a.vis.width - b.vis.width ||
+      a.vis.height - b.vis.height ||
+      compareCanonicalStrings(a.item.selector, b.item.selector) ||
+      compareCanonicalStrings(a.item.parentSelector, b.item.parentSelector) ||
+      compareCanonicalStrings(a.item.id ?? '', b.item.id ?? ''),
+  );
+
+  let sortedRaw = scopedItems;
+  if (scopedItems.length > maxButtons) {
+    sortedRaw = scopedItems.slice(0, maxButtons);
     skips.push({
       rule: 'element-crowded',
       reason: 'glued-buttons-budget-truncated',
@@ -119,12 +158,11 @@ export function evaluateGluedDoubleVButtons(
   }
 
   const paginationRunByParent = new Map<string, number>();
-  for (const b of inputSlice) {
+  for (const entry of sortedRaw) {
+    const b = entry.item;
     if (b.isPaginationItem && b.rect.width <= 36) {
-      paginationRunByParent.set(
-        b.parentSelector,
-        (paginationRunByParent.get(b.parentSelector) ?? 0) + 1,
-      );
+      const key = `${entry.scope}|${b.parentSelector}`;
+      paginationRunByParent.set(key, (paginationRunByParent.get(key) ?? 0) + 1);
     }
   }
 
@@ -137,25 +175,6 @@ export function evaluateGluedDoubleVButtons(
   }
 
   const byScope = new Map<string, Map<number, IndexedButton[]>>();
-  // Sort deterministically by geometry + selector BEFORE assigning canonical `idx`,
-  // so emitted PaintRef IDs and ordering are 100% invariant to input array order!
-  const sortedRaw = [...inputSlice]
-    .map((item) => ({
-      item,
-      vis: item.visualRect ?? item.rect,
-      scope: item.scope ?? defaultScope,
-    }))
-    .sort(
-      (a, b) =>
-        compareCanonicalStrings(a.scope, b.scope) ||
-        a.vis.top - b.vis.top ||
-        a.vis.left - b.vis.left ||
-        a.vis.width - b.vis.width ||
-        a.vis.height - b.vis.height ||
-        compareCanonicalStrings(a.item.selector, b.item.selector) ||
-        compareCanonicalStrings(a.item.parentSelector, b.item.parentSelector) ||
-        compareCanonicalStrings(a.item.id ?? '', b.item.id ?? ''),
-    );
 
   const ordered: IndexedButton[] = sortedRaw.map((entry, canonicalIndex) => ({
     ...entry,
@@ -203,11 +222,13 @@ export function evaluateGluedDoubleVButtons(
     let nearestRightGap = Infinity;
     let probeBudgetExhausted = false;
 
+    // K-way sorted cursor merge across the 3 adjacent vertical bands (`midBand - 1 .. midBand + 1`)
+    // so neighbors are inspected strictly in ascending `vis.left` order with a single per-subject probe budget.
+    const minTargetLeft = visA.right + MIN_GLUED_GAP_PX - 1;
+    const cursors: Array<{ arr: IndexedButton[]; pos: number }> = [];
     for (let bIdx = midBand - 1; bIdx <= midBand + 1; bIdx++) {
       const bandArr = bands.get(bIdx);
       if (!bandArr || bandArr.length < 2) continue;
-
-      const minTargetLeft = visA.right + MIN_GLUED_GAP_PX - 1;
       let lo = 0;
       let hi = bandArr.length;
       while (lo < hi) {
@@ -215,38 +236,64 @@ export function evaluateGluedDoubleVButtons(
         if (bandArr[mid].vis.left < minTargetLeft) lo = mid + 1;
         else hi = mid;
       }
-
-      let probes = 0;
-      let k = lo;
-      for (; k < bandArr.length; k++) {
-        const entryB = bandArr[k];
-        if (entryB === entryA) continue;
-        const visB = entryB.vis;
-
-        const gapX = round2(visB.left - visA.right);
-        if (gapX > MAX_GLUED_GAP_PX) break;
-
-        if (probes >= MAX_NEIGHBOR_PROBES) {
-          probeBudgetExhausted = true;
-          break;
-        }
-        probes++;
-        if (visB.midX < visA.midX) continue;
-        if (gapX < MIN_GLUED_GAP_PX) continue;
-
-        const vOverlap = Math.min(visA.bottom, visB.bottom) - Math.max(visA.top, visB.top);
-        const minH = Math.min(visA.height, visB.height);
-        if (minH <= 0 || vOverlap < minH * 0.5) continue;
-        if (Math.abs(visA.height - visB.height) > MAX_ROW_HEIGHT_DIFF_PX) continue;
-
-        if (gapX < nearestRightGap) {
-          nearestRightGap = gapX;
-          nearestRight = entryB;
-        }
+      if (lo < bandArr.length) {
+        cursors.push({ arr: bandArr, pos: lo });
       }
     }
 
-    if (probeBudgetExhausted) {
+    const seenNeighbors = new Set<IndexedButton>();
+    let probes = 0;
+
+    while (cursors.length > 0) {
+      let bestCursorIdx = -1;
+      let bestEntry: IndexedButton | null = null;
+      for (let c = 0; c < cursors.length; c++) {
+        const cur = cursors[c];
+        if (cur.pos >= cur.arr.length) continue;
+        const cand = cur.arr[cur.pos];
+        if (
+          !bestEntry ||
+          cand.vis.left < bestEntry.vis.left ||
+          (cand.vis.left === bestEntry.vis.left && cand.idx < bestEntry.idx)
+        ) {
+          bestEntry = cand;
+          bestCursorIdx = c;
+        }
+      }
+      if (bestCursorIdx === -1 || !bestEntry) break;
+      cursors[bestCursorIdx].pos++;
+
+      if (bestEntry === entryA || seenNeighbors.has(bestEntry)) continue;
+      seenNeighbors.add(bestEntry);
+
+      const visB = bestEntry.vis;
+      const gapX = round2(visB.left - visA.right);
+      if (gapX > MAX_GLUED_GAP_PX) break;
+      // Strict global ascending `vis.left` guarantees no remaining candidate can be strictly nearer.
+      if (nearestRight !== null && gapX >= nearestRightGap) break;
+
+      if (probes >= MAX_NEIGHBOR_PROBES) {
+        probeBudgetExhausted = true;
+        break;
+      }
+      probes++;
+      if (visB.midX < visA.midX) continue;
+      if (gapX < MIN_GLUED_GAP_PX) continue;
+
+      const vOverlap = Math.min(visA.bottom, visB.bottom) - Math.max(visA.top, visB.top);
+      const minH = Math.min(visA.height, visB.height);
+      if (minH <= 0 || vOverlap < minH * 0.5) continue;
+      if (Math.abs(visA.height - visB.height) > MAX_ROW_HEIGHT_DIFF_PX) continue;
+
+      if (gapX < nearestRightGap) {
+        nearestRightGap = gapX;
+        nearestRight = bestEntry;
+      }
+    }
+
+    // Only emit a budget-exhausted skip when scanning stopped without resolving a valid neighbor
+    // so the same subject NEVER emits both a finding and a contradictory skip!
+    if (probeBudgetExhausted && !nearestRight) {
       const skipKey = `${scopeA}|${a.selector}|${entryA.idx}`;
       if (!exhaustedSkips.has(skipKey)) {
         exhaustedSkips.add(skipKey);
@@ -292,7 +339,7 @@ export function evaluateGluedDoubleVButtons(
     if (
       left.isPaginationItem &&
       right.isPaginationItem &&
-      (paginationRunByParent.get(left.parentSelector) ?? 0) >= 4
+      (paginationRunByParent.get(`${scopeA}|${left.parentSelector}`) ?? 0) >= 4
     ) {
       verdicts.push({
         subject: rightRef,

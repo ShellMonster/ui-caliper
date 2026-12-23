@@ -449,4 +449,93 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
       await page.close();
     }
   });
+
+  it('Round 3 #5 & #6: 130-char break-all token & 2049-char id survive decodeCoverage; hidden/script No Data and 1px outer canvas border still fire empty-chart-canvas', async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
+    try {
+      const longToken = `v1.2.3-${'a'.repeat(130)}`;
+      const longId = `btn_${'x'.repeat(2049)}`;
+      await page.setContent(`<!doctype html><style>
+        body { margin: 16px; background: #fff; font-family: Arial, sans-serif; font-size: 14px; }
+        #long-break { width: 66px; word-break: break-all; }
+        figure { display: inline-block; vertical-align: top; margin: 12px 16px 0 0; }
+        canvas { display: block; background: #fff; }
+      </style>
+      <div id="long-break">${longToken}</div>
+      <button id="${longId}" style="border-radius:6px;border:1px solid #999;background:#eee;height:32px">LongIdBtn</button>
+
+      <!-- Hidden <span hidden>No Data</span> MUST NOT exempt an empty chart -->
+      <figure id="fig-hidden-nodata">
+        <canvas id="c-hidden-nodata" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+        <span hidden>No Data</span>
+      </figure>
+
+      <!-- <script type="application/json">{"fallback":"No Data"}</script> MUST NOT exempt an empty chart -->
+      <figure id="fig-script-nodata">
+        <canvas id="c-script-nodata" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+        <script type="application/json">{"fallback":"No Data"}</script>
+      </figure>
+
+      <!-- Empty canvas with 1px CSS border AND 1px drawn outer frame on perimeter MUST still fire empty-chart-canvas -->
+      <figure id="fig-bordered-empty">
+        <canvas id="c-bordered-empty" width="320" height="160" style="border:1px solid #000"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+
+      <!-- Interior (40, 1) 200x1 line MUST still suppress empty-chart-canvas -->
+      <figure id="fig-interior-y1">
+        <canvas id="c-interior-y1" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+
+      <script>
+        for (const id of ['c-hidden-nodata', 'c-script-nodata']) {
+          const c = document.getElementById(id).getContext('2d');
+          c.fillStyle = '#fff'; c.fillRect(0, 0, 320, 160);
+        }
+        const cb = document.getElementById('c-bordered-empty').getContext('2d');
+        cb.fillStyle = '#fff'; cb.fillRect(0, 0, 320, 160);
+        cb.strokeStyle = '#000'; cb.lineWidth = 1; cb.strokeRect(0.5, 0.5, 319, 159);
+
+        const cy1 = document.getElementById('c-interior-y1').getContext('2d');
+        cy1.fillStyle = '#fff'; cy1.fillRect(0, 0, 320, 160);
+        cy1.fillStyle = '#000'; cy1.fillRect(40, 1, 200, 1);
+      </script>`);
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const decoded = decodeCoverage(raw);
+      expect(decoded.budgets.truncated).toBe(true);
+
+      // 130-char semver token capped cleanly to length <= 128
+      const longBreak = decoded.witnesses.find((w) => w.kind === 'break' && w.subject.selector === '#long-break');
+      expect(longBreak).toBeDefined();
+      expect(longBreak!.kind === 'break' && longBreak!.length <= 128).toBe(true);
+
+      // 2049-char id button fell back to compact structural selector <= 2048 chars
+      expect(decoded.buttonCorners.some((b) => b.selector.length <= 2048)).toBe(true);
+
+      const img = decodePng(await page.screenshot({ type: 'png' }));
+      const evalOut = runCoverage(
+        makeFrozenPageContext({
+          width: 1200,
+          height: 800,
+          scaleFactor: 1,
+          scopes: decoded.scopes,
+          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+        }),
+        { pixels: img },
+      );
+      const emptySelectors = evalOut.candidates
+        .filter((c) => c.rule === 'empty-chart-canvas')
+        .map((c) => c.subject.selector);
+      expect(emptySelectors).toContain('#c-hidden-nodata');
+      expect(emptySelectors).toContain('#c-script-nodata');
+      expect(emptySelectors).toContain('#c-bordered-empty');
+      expect(emptySelectors).not.toContain('#c-interior-y1');
+    } finally {
+      await page.close();
+    }
+  });
 });

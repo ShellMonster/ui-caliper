@@ -50,13 +50,16 @@ const UNSCORABLE_LABELS: Record<UnscorableReason, Readonly<{ zh: string; en: str
 export function sanitizeReportUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return trimmed;
-  // Protocol-relative URL: //user:pass@host/path?q#h
+  const redactDevtools = (p: string): string =>
+    p.replace(/(\/devtools\/(?:browser|page)\/)[^/?#]+/gi, '$1<redacted>');
+
+  // Protocol-relative URL: //user:pass@host/devtools/browser/SECRET?q#h
   if (trimmed.startsWith('//')) {
     try {
       const u = new URL(`https:${trimmed}`);
-      return `//${u.host}${u.pathname}`;
+      return `//${u.host}${redactDevtools(u.pathname)}`;
     } catch {
-      return trimmed.replace(/^\/\/[^/@\s]+@/, '//').replace(/[?#].*$/, '');
+      return redactDevtools(trimmed.replace(/^\/\/[^/@\s]+@/, '//').replace(/[?#].*$/, ''));
     }
   }
   try {
@@ -64,12 +67,11 @@ export function sanitizeReportUrl(raw: string): string {
     if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
       return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
     }
-    const safePath = u.pathname.replace(/(\/devtools\/(?:browser|page)\/)[^/]+/gi, '$1<redacted>');
-    return `${u.protocol}//${u.host}${safePath}`;
+    return `${u.protocol}//${u.host}${redactDevtools(u.pathname)}`;
   } catch {
-    return trimmed
-      .replace(/^([a-z][a-z0-9+.-]*:\/\/|\/\/)[^/@\s]+@/i, '$1')
-      .replace(/[?#].*$/, '');
+    return redactDevtools(
+      trimmed.replace(/^([a-z][a-z0-9+.-]*:\/\/|\/\/)[^/@\s]+@/i, '$1').replace(/[?#].*$/, ''),
+    );
   }
 }
 

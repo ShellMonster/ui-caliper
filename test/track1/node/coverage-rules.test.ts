@@ -52,6 +52,7 @@ function makeButton(
   overrides: Partial<GluedButtonItem> = {},
 ): GluedButtonItem {
   return {
+    scope: 'doc:0',
     selector,
     parentSelector: '.action-row',
     rect: makeBoxRect(left, 300, width, 32),

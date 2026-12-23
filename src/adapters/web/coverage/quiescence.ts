@@ -116,171 +116,97 @@ export async function waitForCoverageQuiescence(
   const cleanupKey = `__caliperQ_${randomUUID().replace(/-/g, '')}`;
 
   // Step 1: Composite MutationObserver + CLS PerformanceObserver quiet window.
-  // Zero inner named function declarations or const-assigned arrows (tsx __name safe!).
+  // Executed via plain JS expression string so `tsx` / `esbuild` keepNames NEVER injects `__name`
+  // into object property arrow functions (e.g. `value: () => ...`) on unshimmed pages!
+  const quietCfgJson = JSON.stringify({
+    maxMs: Math.max(50, remaining()),
+    mutQuiet: mutationQuietMs,
+    clsQuiet: clsQuietMs,
+    key: cleanupKey,
+  });
   const quietEval = page.evaluate(
-    (cfg: { maxMs: number; mutQuiet: number; clsQuiet: number; key: string }) =>
-      new Promise<{
-        settled: boolean;
-        timedOut: boolean;
-        mutationCount: number;
-        layoutShiftCount: number;
-      }>((resolve) => {
-        let mutationCount = 0;
-        let layoutShiftCount = 0;
-        let lastMutation = performance.now();
-        let lastShift = performance.now();
-        let finished = false;
-        let pollTimer: number | undefined;
-        let capTimer: number | undefined;
-        let mutObs: MutationObserver | undefined;
-        let clsObs: PerformanceObserver | undefined;
-        const winAny = window as unknown as Record<string, unknown>;
+    `((cfg) => new Promise((resolve) => {
+      let mutationCount = 0;
+      let layoutShiftCount = 0;
+      let lastMutation = performance.now();
+      let lastShift = performance.now();
+      let finished = false;
+      let pollTimer;
+      let capTimer;
+      let mutObs;
+      let clsObs;
 
-        // Attach cleanup hook on non-enumerable property so Node deadline can ALWAYS disconnect observers!
-        try {
-          Object.defineProperty(winAny, cfg.key, {
-            configurable: true,
-            enumerable: false,
-            value: () => {
-              if (pollTimer !== undefined) {
-                try {
-                  window.clearInterval(pollTimer);
-                } catch {
-                  // ignore
-                }
-              }
-              if (capTimer !== undefined) {
-                try {
-                  window.clearTimeout(capTimer);
-                } catch {
-                  // ignore
-                }
-              }
-              try {
-                mutObs?.disconnect();
-              } catch {
-                // ignore
-              }
-              try {
-                clsObs?.disconnect();
-              } catch {
-                // ignore
-              }
-              try {
-                delete winAny[cfg.key];
-              } catch {
-                // ignore
-              }
-              if (!finished) {
-                finished = true;
-                resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
-              }
-            },
+      const teardown = () => {
+        if (pollTimer !== undefined) { try { window.clearInterval(pollTimer); } catch {} }
+        if (capTimer !== undefined) { try { window.clearTimeout(capTimer); } catch {} }
+        try { if (mutObs) mutObs.disconnect(); } catch {}
+        try { if (clsObs) clsObs.disconnect(); } catch {}
+        try { delete window[cfg.key]; } catch {}
+        if (!finished) {
+          finished = true;
+          resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
+        }
+      };
+
+      try {
+        Object.defineProperty(window, cfg.key, {
+          configurable: true,
+          enumerable: false,
+          value: teardown,
+        });
+      } catch {}
+
+      try {
+        if (typeof MutationObserver === 'function' && document.documentElement) {
+          mutObs = new MutationObserver((records) => {
+            mutationCount += records.length;
+            lastMutation = performance.now();
           });
-        } catch {
-          // ignore
+          mutObs.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class', 'style', 'aria-busy', 'hidden'],
+          });
+        }
+        if (typeof PerformanceObserver === 'function') {
+          try {
+            clsObs = new PerformanceObserver((list) => {
+              for (const entry of list.getEntries()) {
+                if (!entry.hadRecentInput) {
+                  layoutShiftCount++;
+                  lastShift = performance.now();
+                }
+              }
+            });
+            clsObs.observe({ type: 'layout-shift', buffered: false });
+          } catch {}
         }
 
-        try {
-          if (typeof MutationObserver === 'function' && document.documentElement) {
-            mutObs = new MutationObserver((records) => {
-              mutationCount += records.length;
-              lastMutation = performance.now();
-            });
-            mutObs.observe(document.documentElement, {
-              childList: true,
-              subtree: true,
-              attributes: true,
-              attributeFilter: ['class', 'style', 'aria-busy', 'hidden'],
-            });
-          }
-          if (typeof PerformanceObserver === 'function') {
-            try {
-              clsObs = new PerformanceObserver((list) => {
-                for (const entry of list.getEntries()) {
-                  if (!(entry as PerformanceEntry & { hadRecentInput?: boolean }).hadRecentInput) {
-                    layoutShiftCount++;
-                    lastShift = performance.now();
-                  }
-                }
-              });
-              clsObs.observe({ type: 'layout-shift', buffered: false });
-            } catch {
-              // ignore
-            }
-          }
-
-          capTimer = window.setTimeout(() => {
+        capTimer = window.setTimeout(teardown, cfg.maxMs);
+        pollTimer = window.setInterval(() => {
+          const now = performance.now();
+          if (now - lastMutation >= cfg.mutQuiet && now - lastShift >= cfg.clsQuiet) {
             if (finished) return;
             finished = true;
             if (pollTimer !== undefined) window.clearInterval(pollTimer);
-            try {
-              mutObs?.disconnect();
-            } catch {
-              // ignore
-            }
-            try {
-              clsObs?.disconnect();
-            } catch {
-              // ignore
-            }
-            try {
-              delete winAny[cfg.key];
-            } catch {
-              // ignore
-            }
-            resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
-          }, cfg.maxMs);
-
-          pollTimer = window.setInterval(() => {
-            const now = performance.now();
-            if (now - lastMutation >= cfg.mutQuiet && now - lastShift >= cfg.clsQuiet) {
-              if (finished) return;
-              finished = true;
-              if (pollTimer !== undefined) window.clearInterval(pollTimer);
-              if (capTimer !== undefined) window.clearTimeout(capTimer);
-              try {
-                mutObs?.disconnect();
-              } catch {
-                // ignore
-              }
-              try {
-                clsObs?.disconnect();
-              } catch {
-                // ignore
-              }
-              try {
-                delete winAny[cfg.key];
-              } catch {
-                // ignore
-              }
-              resolve({ settled: true, timedOut: false, mutationCount, layoutShiftCount });
-            }
-          }, 30);
-        } catch {
-          const cleaner = winAny[cfg.key];
-          if (typeof cleaner === 'function') {
-            (cleaner as () => void)();
-          } else {
-            try {
-              mutObs?.disconnect();
-            } catch {
-              // ignore
-            }
-            try {
-              clsObs?.disconnect();
-            } catch {
-              // ignore
-            }
-            if (!finished) {
-              finished = true;
-              resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
-            }
+            if (capTimer !== undefined) window.clearTimeout(capTimer);
+            try { if (mutObs) mutObs.disconnect(); } catch {}
+            try { if (clsObs) clsObs.disconnect(); } catch {}
+            try { delete window[cfg.key]; } catch {}
+            resolve({ settled: true, timedOut: false, mutationCount, layoutShiftCount });
           }
-        }
-      }),
-    { maxMs: Math.max(50, remaining()), mutQuiet: mutationQuietMs, clsQuiet: clsQuietMs, key: cleanupKey },
-  );
+        }, 30);
+      } catch {
+        teardown();
+      }
+    }))(${quietCfgJson})`,
+  ) as Promise<{
+    settled: boolean;
+    timedOut: boolean;
+    mutationCount: number;
+    layoutShiftCount: number;
+  }>;
 
   let quietRace: { readonly value: { settled: boolean; timedOut: boolean; mutationCount: number; layoutShiftCount: number }; readonly timedOut: boolean };
   try {

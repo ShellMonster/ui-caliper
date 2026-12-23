@@ -6,6 +6,7 @@ import { toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import {
   buildRealmSelector,
+  clampWireString,
   extractFourCornerRadii,
   getComposedParentInRealm,
   getEffectiveOpacity,
@@ -151,6 +152,7 @@ export function detectModalOverlayRoot(
   vw: number,
   vh: number,
   cache: ElementReadCache,
+  budget?: SharedCoverageBudget,
 ): ModalScopeDetection {
   const candidates = doc.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]');
   for (let i = candidates.length - 1; i >= 0; i--) {
@@ -215,7 +217,7 @@ export function detectModalOverlayRoot(
         modalScope: {
           scopedToModal: true,
           modalKind: 'side-drawer',
-          selector: buildRealmSelector(el),
+          selector: buildRealmSelector(el, budget),
           rect: toBoxRect(r),
           hasBackdrop,
         },
@@ -227,7 +229,7 @@ export function detectModalOverlayRoot(
         modalScope: {
           scopedToModal: true,
           modalKind: 'edge-sheet',
-          selector: buildRealmSelector(el),
+          selector: buildRealmSelector(el, budget),
           rect: toBoxRect(r),
           hasBackdrop,
         },
@@ -239,7 +241,7 @@ export function detectModalOverlayRoot(
         modalScope: {
           scopedToModal: true,
           modalKind: 'centered-dialog',
-          selector: buildRealmSelector(el),
+          selector: buildRealmSelector(el, budget),
           rect: toBoxRect(r),
           hasBackdrop,
         },
@@ -359,17 +361,21 @@ export function collectRecallFacts(options: {
             node.closest('nav[aria-label*="pagination" i], [role="navigation"][aria-label*="pagination" i]') &&
               /^\d{1,4}$/.test(safeTrim(node.textContent)),
           );
+          const beforeStrTrunc = budget.stringTruncated;
+          const btnSel = buildRealmSelector(node, budget);
+          const parentSel = parent ? buildRealmSelector(parent, budget) : 'root';
+          if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
           budget.buttonCornerCount++;
           buttonCorners.push({
             scope: scopeId,
-            selector: buildRealmSelector(node),
+            selector: btnSel,
             rect: toBoxRect(r),
             radii,
             hasDistinctSurface: isDistinctButtonSurface(node, cache),
             hasFourVisibleBorders: hasFourVisibleBorders(style),
             inTabOrRadioGroup,
             isPaginationItem,
-            parentSelector: parent ? buildRealmSelector(parent) : 'root',
+            parentSelector: parentSel,
           });
         }
       } else {
@@ -411,15 +417,19 @@ export function collectRecallFacts(options: {
 
     if (recallKind) {
       if (budget.recallCount < MAX_RECALL_ITEMS) {
+        const beforeStrTrunc = budget.stringTruncated;
+        const rfSel = buildRealmSelector(node, budget);
+        const clampedRole = role ? clampWireString(role, budget) : '';
+        if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
         budget.recallCount++;
         recallFacts.push({
           id: budget.nextRecallId(),
           kind: recallKind,
-          selector: buildRealmSelector(node),
+          selector: rfSel,
           rect: toBoxRect(r),
           ...(headingLevel !== undefined ? { headingLevel } : {}),
           ...(multiline !== undefined ? { multiline } : {}),
-          ...(role ? { role } : {}),
+          ...(clampedRole ? { role: clampedRole } : {}),
         });
       } else {
         truncated = true;

@@ -301,10 +301,11 @@ export function inspectChartPlotPixels(
   scaleFactor = 1,
 ): ChartPlotPixelInspection {
   const scale = scaleFactor > 0 && Number.isFinite(scaleFactor) ? scaleFactor : 1;
-  const x0 = clamp(Math.floor(plotRect.left * scale), 0, image.width);
-  const y0 = clamp(Math.floor(plotRect.top * scale), 0, image.height);
-  const x1 = clamp(Math.ceil(plotRect.right * scale), x0, image.width);
-  const y1 = clamp(Math.ceil(plotRect.bottom * scale), y0, image.height);
+  // Round inward so subpixel border-box offsets never bleed adjacent outer CSS/frame borders into the plot ROI.
+  const x0 = clamp(Math.ceil(plotRect.left * scale), 0, image.width);
+  const y0 = clamp(Math.ceil(plotRect.top * scale), 0, image.height);
+  const x1 = clamp(Math.floor(plotRect.right * scale), x0, image.width);
+  const y1 = clamp(Math.floor(plotRect.bottom * scale), y0, image.height);
 
   const roiW = x1 - x0;
   const roiH = y1 - y0;

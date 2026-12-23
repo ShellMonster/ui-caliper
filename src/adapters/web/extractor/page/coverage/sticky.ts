@@ -169,7 +169,9 @@ export function collectStickyPinWitnesses(options: CollectStickyOptions): Collec
     }
 
     if (stickyPins.length === 0 || regularCells.length === 0) continue;
-    const tableSel = buildRealmSelector(table);
+    const beforeTableTrunc = budget.stringTruncated;
+    const tableSel = buildRealmSelector(table, budget);
+    if (budget.stringTruncated && !beforeTableTrunc) truncated = true;
 
     for (const pin of stickyPins) {
       if (budget.pinCount >= maxWitnesses) {
@@ -232,6 +234,10 @@ export function collectStickyPinWitnesses(options: CollectStickyOptions): Collec
           midY: matchedRun.midY,
         };
 
+        const beforeCellTrunc = budget.stringTruncated;
+        const regSel = buildRealmSelector(reg.el, budget);
+        const pinSel = buildRealmSelector(pin.el, budget);
+        if (budget.stringTruncated && !beforeCellTrunc) truncated = true;
         budget.pinCount++;
         witnesses.push({
           kind: 'pin',
@@ -240,14 +246,14 @@ export function collectStickyPinWitnesses(options: CollectStickyOptions): Collec
             id: budget.nextWitnessId('W-pin-h'),
             scope: scopeId,
             container: tableSel,
-            selector: buildRealmSelector(reg.el),
+            selector: regSel,
             rect: reg.rect,
           },
           pin: {
             id: budget.nextWitnessId('W-pin-p'),
             scope: scopeId,
             container: tableSel,
-            selector: buildRealmSelector(pin.el),
+            selector: pinSel,
             rect: pin.rect,
           },
           side: pin.side,

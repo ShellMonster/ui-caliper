@@ -142,7 +142,7 @@ export async function handleConsentSurface(
         if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') continue;
         if (btn.closest('[inert], fieldset[disabled], a[href]')) continue;
 
-        // Walk self + ancestors to block ANY effective <form> submit button
+        // Walk self + ancestors to block ANY effective <form> submit OR reset button
         // (HTMLButtonElement.type normalizes missing, "", "submit", AND unknown "other" to "submit"!).
         let isSubmitOrNestedBtn = false;
         let anc: Element | null = btn;
@@ -155,19 +155,22 @@ export async function handleConsentSurface(
           }
           if (anc.tagName === 'INPUT') {
             const inpType = (anc.getAttribute('type') ?? '').toLowerCase();
-            if (inpType === 'submit' || inpType === 'image') {
+            if (inpType === 'submit' || inpType === 'reset' || inpType === 'image') {
               isSubmitOrNestedBtn = true;
               break;
             }
           }
           if (anc.tagName === 'BUTTON') {
             const effType = (anc as HTMLButtonElement).type;
-            const inForm = Boolean((anc as HTMLButtonElement).form || anc.closest('form') || anc.hasAttribute('form'));
-            if (effType === 'submit' && inForm) {
+            const attrType = (anc.getAttribute('type') ?? '').trim().toLowerCase();
+            const inForm = Boolean(
+              (anc as HTMLButtonElement).form || anc.closest('form') || anc.hasAttribute('form'),
+            );
+            if (effType === 'reset' || attrType === 'reset') {
               isSubmitOrNestedBtn = true;
               break;
             }
-            if ((anc.getAttribute('type') ?? '').trim().toLowerCase() === 'submit') {
+            if ((effType === 'submit' && inForm) || attrType === 'submit') {
               isSubmitOrNestedBtn = true;
               break;
             }
@@ -390,37 +393,94 @@ export async function handleConsentSurface(
         };
       }
 
-      // Hover first (which triggers any hostile mouseenter text-swap trap WITHOUT clicking),
-      // then synchronously re-verify visible text & accessible names BEFORE clicking!
+      // Hover first (which triggers any hostile mouseenter text-swap or type='submit' trap WITHOUT clicking),
+      // then synchronously re-verify ALL safety invariants (container, CAPTCHA, submit/reset, names) BEFORE clicking!
       await btnEl.hover({ timeout });
 
-      const stillSafe = await btnEl.evaluate((btn: Element) => {
-        if (!btn.isConnected) return false;
-        const REJECT_RE =
-          /^(?:reject all|decline all|decline|reject|essential only|only necessary|necessary only|use necessary cookies only|refuse|deny|全部拒绝|仅必要|拒绝)$/i;
-        const DANGER_RE =
-          /(?:accept|agree|allow|continue|ok|got it|confirm|submit|buy|purchase|pay|checkout|order|subscribe|sign up|delete|remove|captcha|human|robot|verify|同意|接受|允许|确认|购买|支付|下单|删除)/i;
-        const visibleText = (
-          (btn instanceof HTMLElement ? btn.innerText : '') ||
-          btn.textContent ||
-          ''
-        )
-          .trim()
-          .replace(/\s+/g, ' ');
-        const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
-        const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
-        const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
-        const all = [visibleText, ariaLabel, titleAttr, valAttr].filter(Boolean);
-        if (all.length === 0) return false;
-        for (let i = 0; i < all.length; i++) {
-          if (DANGER_RE.test(all[i])) return false;
-        }
-        return visibleText.length > 0
-          ? REJECT_RE.test(visibleText)
-          : ariaLabel.length > 0
-            ? REJECT_RE.test(ariaLabel)
-            : btn.tagName === 'INPUT' && REJECT_RE.test(valAttr);
-      });
+      const stillSafe = await page.evaluate(
+        ([btn, banner]: [Element, Element]) => {
+          if (!btn.isConnected || !banner.isConnected || !banner.contains(btn)) return false;
+          if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') return false;
+          if (btn.closest('[inert], fieldset[disabled], a[href]')) return false;
+
+          // Re-check CAPTCHA on page/dialog in case hover revealed a challenge.
+          const CAPTCHA_RE =
+            /(?:\bcaptcha\b|verify\s+(?:you\s+are\s+)?human|i\s+am\s+not\s+a\s+robot|are\s+you\s+a\s+robot|human\s+verification|recaptcha|hcaptcha|turnstile|cloudflare\s+challenge|人机验证|安全验证)/i;
+          if (
+            document.querySelector(
+              'iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], [data-sitekey], .g-recaptcha, .h-captcha, .cf-turnstile',
+            ) ||
+            CAPTCHA_RE.test((banner.textContent ?? '').slice(0, 1200))
+          ) {
+            return false;
+          }
+
+          // Re-verify submit/reset invariants across self & ancestors (catches `onmouseenter="this.type='submit'"`!).
+          let anc: Element | null = btn;
+          let hops = 0;
+          while (anc && hops < 12) {
+            hops++;
+            if (anc !== btn && anc.tagName === 'BUTTON') return false;
+            if (anc.tagName === 'INPUT') {
+              const t = (anc.getAttribute('type') ?? '').toLowerCase();
+              if (t === 'submit' || t === 'reset' || t === 'image') return false;
+            }
+            if (anc.tagName === 'BUTTON') {
+              const effType = (anc as HTMLButtonElement).type;
+              const attrType = (anc.getAttribute('type') ?? '').trim().toLowerCase();
+              const inForm = Boolean(
+                (anc as HTMLButtonElement).form || anc.closest('form') || anc.hasAttribute('form'),
+              );
+              if (effType === 'reset' || attrType === 'reset') return false;
+              if ((effType === 'submit' && inForm) || attrType === 'submit') return false;
+            }
+            anc = anc.parentElement;
+          }
+
+          const REJECT_RE =
+            /^(?:reject all|decline all|decline|reject|essential only|only necessary|necessary only|use necessary cookies only|refuse|deny|全部拒绝|仅必要|拒绝)$/i;
+          const DANGER_RE =
+            /(?:accept|agree|allow|continue|ok|got it|confirm|submit|buy|purchase|pay|checkout|order|subscribe|sign up|delete|remove|captcha|human|robot|verify|同意|接受|允许|确认|购买|支付|下单|删除)/i;
+          const visibleText = (
+            (btn instanceof HTMLElement ? btn.innerText : '') ||
+            btn.textContent ||
+            ''
+          )
+            .trim()
+            .replace(/\s+/g, ' ');
+          const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
+          const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
+          const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
+          let labelledByText = '';
+          const labelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim();
+          if (labelledBy) {
+            const ids = labelledBy.split(/\s+/);
+            const parts: string[] = [];
+            for (let i = 0; i < ids.length && i < 8; i++) {
+              const ref = document.getElementById(ids[i]);
+              if (ref) {
+                const rt = (ref.textContent ?? '').trim().replace(/\s+/g, ' ');
+                if (rt) parts.push(rt);
+              }
+            }
+            labelledByText = parts.join(' ');
+          }
+
+          const all = [visibleText, ariaLabel, labelledByText, titleAttr, valAttr].filter(Boolean);
+          if (all.length === 0) return false;
+          for (let i = 0; i < all.length; i++) {
+            if (DANGER_RE.test(all[i])) return false;
+          }
+          return visibleText.length > 0
+            ? REJECT_RE.test(visibleText)
+            : ariaLabel.length > 0
+              ? REJECT_RE.test(ariaLabel)
+              : labelledByText.length > 0
+                ? REJECT_RE.test(labelledByText)
+                : btn.tagName === 'INPUT' && REJECT_RE.test(valAttr);
+        },
+        [btnEl, bannerHandle] as [ElementHandle<Element>, ElementHandle<Element>],
+      );
 
       if (!stillSafe) {
         abortedMutated = true;

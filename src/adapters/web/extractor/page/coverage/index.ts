@@ -235,7 +235,7 @@ export function collectCoverage(
   const budget = createSharedCoverageBudget();
 
   // Detect active modal/drawer root BEFORE walking so base-page controls never leak into modal-scoped checks.
-  const modalDetection = detectModalOverlayRoot(doc, vw, vh, cache);
+  const modalDetection = detectModalOverlayRoot(doc, vw, vh, cache, budget);
   const modalScope = modalDetection.modalScope;
   const effectiveRoot =
     !explicitRoot && modalScope.scopedToModal && modalDetection.modalElement
@@ -458,6 +458,9 @@ export function collectCoverage(
   };
 
   runOnScope(effectiveRoot, doc, win, vw, vh, rootScope, 0);
+  if (budget.stringTruncated && truncatedChannels.length === 0) {
+    truncatedChannels.push('recall');
+  }
 
   const payload: CollectCoveragePayload = {
     wireVersion: 2,

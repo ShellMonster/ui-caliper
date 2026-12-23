@@ -53,6 +53,7 @@ function makeValidWirePayload(): DecodedCoveragePayload {
     ],
     buttonCorners: [
       {
+        scope: 'doc:0',
         selector: '#cancel',
         rect: makeBoxRect(100, 300, 64, 32),
         radii: { tl: 6, tr: 6, br: 6, bl: 6 },

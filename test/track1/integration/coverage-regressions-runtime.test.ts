@@ -455,4 +455,67 @@ describe('Track B1 — Review Regression Suite (Integration Chromium: Blockers #
       await page.close();
     }
   });
+
+  it('Round 3 #2 & #3: blocks hover-mutated type=submit & type=reset in consent.ts, and tsx direct execution disconnects both observers with broken timers', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+    try {
+      // #2a: <button type="button" onmouseenter="this.type='submit'">Reject all</button>
+      await page.setContent(`<!doctype html>
+        <div role="dialog" style="position:fixed;bottom:0;left:0;right:0;height:80px;background:#222;color:#fff">
+          <form onsubmit="event.preventDefault(); window.__hoverSubmitted = true">
+            We use cookies.
+            <button type="button" onmouseenter="this.type='submit'">Reject all</button>
+          </form>
+        </div>`);
+      const rSub = await handleConsentSurface(page, { mode: 'dismiss', ownedPage: true });
+      expect(rSub.dismissed).toBe(false);
+      expect(rSub.actionTaken).toBe('aborted-mutated');
+      expect(await page.evaluate(() => (window as { __hoverSubmitted?: boolean }).__hoverSubmitted)).toBeUndefined();
+
+      // #2b: <button type="reset">Reject all</button>
+      await page.setContent(`<!doctype html>
+        <div role="dialog" style="position:fixed;bottom:0;left:0;right:0;height:80px;background:#222;color:#fff">
+          <form onreset="window.__formReset = true">
+            We use cookies.
+            <button type="reset">Reject all</button>
+          </form>
+        </div>`);
+      const rReset = await handleConsentSurface(page, { mode: 'dismiss', ownedPage: true });
+      expect(rReset.dismissed).toBe(false);
+      expect(await page.evaluate(() => (window as { __formReset?: boolean }).__formReset)).toBeUndefined();
+    } finally {
+      await page.close();
+    }
+
+    // #3: Direct `node --import tsx` source run with stubbed setTimeout/setInterval returning 1
+    // MUST disconnect BOTH MutationObserver AND PerformanceObserver without __name ReferenceError!
+    const tsxTimerScript = `
+      import { chromium } from 'playwright';
+      import { waitForCoverageQuiescence } from './src/adapters/web/coverage/quiescence.ts';
+      const b = await chromium.launch({ headless: true });
+      try {
+        const p = await b.newPage();
+        await p.setContent('<!doctype html><main>tsx broken timer test</main>');
+        await p.evaluate(() => {
+          window.__mutDisc = 0;
+          window.__perfDisc = 0;
+          const om = MutationObserver.prototype.disconnect;
+          MutationObserver.prototype.disconnect = function () { window.__mutDisc++; return om.call(this); };
+          const op = PerformanceObserver.prototype.disconnect;
+          PerformanceObserver.prototype.disconnect = function () { window.__perfDisc++; return op.call(this); };
+          window.setTimeout = () => 1;
+          window.setInterval = () => 1;
+        });
+        const q = await waitForCoverageQuiescence(p, { maxWaitMs: 250, mutationQuietMs: 60, clsQuietMs: 60 });
+        const counts = await p.evaluate(() => ({ mut: window.__mutDisc, perf: window.__perfDisc }));
+        if (!q.timedOut || counts.mut < 1 || counts.perf < 1) {
+          throw new Error('Observer leak under tsx: ' + JSON.stringify({ q, counts }));
+        }
+      } finally { await b.close(); }
+    `;
+    execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', tsxTimerScript], {
+      cwd: REPO_ROOT,
+      stdio: 'pipe',
+    });
+  }, 20_000);
 });

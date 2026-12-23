@@ -166,7 +166,10 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
 
     const wall = hasVisualChromeInRealm(node, cache.getStyle);
     const containerEl = getComposedParentInRealm(node);
-    const containerSel = containerEl ? buildRealmSelector(containerEl) : 'root';
+    const beforeStrTrunc = budget.stringTruncated;
+    const containerSel = containerEl ? buildRealmSelector(containerEl, budget) : 'root';
+    const nodeSel = buildRealmSelector(node, budget);
+    if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
 
     budget.actionCount++;
     witnesses.push({
@@ -176,7 +179,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
         id: budget.nextWitnessId('W-action'),
         scope: scopeId,
         container: containerSel,
-        selector: buildRealmSelector(node),
+        selector: nodeSel,
         rect: toBoxRect(rect),
       },
       lines,

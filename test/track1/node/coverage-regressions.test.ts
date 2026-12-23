@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import { connect as netConnect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { startReadOnlyCdpProxy } from '../../../src/adapters/web/coverage/cdp-proxy.js';
 import { planCoverage } from '../../../src/adapters/web/coverage/plan.js';
 import { compareSpaBaseline } from '../../../src/adapters/web/coverage/recovery.js';
 import {
@@ -291,6 +295,7 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
     for (let row = 0; row < 1500; row++) {
       const y = row * 40;
       buttons.push({
+        scope: 'doc:0',
         selector: `#b-${row}-l`,
         parentSelector: `#row-${row}`,
         rect: makeBoxRect(20, y, 80, 32),
@@ -300,6 +305,7 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
       // Every 100th row has a glued pair (gap = 0), others have 12px gap
       const gap = row % 100 === 0 ? 0 : 12;
       buttons.push({
+        scope: 'doc:0',
         selector: `#b-${row}-r`,
         parentSelector: `#row-${row}`,
         rect: makeBoxRect(100 + gap, y, 80, 32),
@@ -379,6 +385,7 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
     // #7: reversing two ID-less buttons produces 100% identical PaintRef IDs and candidates
     const r6 = { tl: 6, tr: 6, br: 6, bl: 6 };
     const bLeft: GluedButtonItem = {
+      scope: 'doc:0',
       selector: '#a',
       parentSelector: '.row',
       rect: makeBoxRect(10, 100, 70, 32),
@@ -386,6 +393,7 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
       hasDistinctSurface: true,
     };
     const bRight: GluedButtonItem = {
+      scope: 'doc:0',
       selector: '#b',
       parentSelector: '.row',
       rect: makeBoxRect(80, 100, 70, 32),
@@ -399,6 +407,7 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
     // #7: 24 overlapping candidates at x=78 + qualifying neighbor at x=80 explicitly emits skip!
     const crowded: GluedButtonItem[] = [
       {
+        scope: 'doc:0',
         selector: '#left',
         parentSelector: '.row',
         rect: makeBoxRect(0, 100, 80, 32),
@@ -406,6 +415,7 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
         hasDistinctSurface: true,
       },
       ...Array.from({ length: 24 }, (_, idx) => ({
+        scope: 'doc:0',
         selector: `#ov-${idx}`,
         parentSelector: '.row',
         rect: makeBoxRect(78, 100, 10, 10),
@@ -413,6 +423,7 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
         hasDistinctSurface: true,
       })),
       {
+        scope: 'doc:0',
         selector: '#qualifying-right',
         parentSelector: '.row',
         rect: makeBoxRect(80, 100, 80, 32),
@@ -422,5 +433,243 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
     ];
     const budOut = evaluateGluedDoubleVButtons(crowded);
     expect(budOut.skips.some((s) => s.reason === 'neighbor-probe-budget-exhausted')).toBe(true);
+  });
+
+  it('Round 3 #1: cdp-proxy blocks 302 redirect, external ws://, /unexpected path, 2nd client, non-JSON & Test.unknown, #hash/missing WebSocket & hung HTTP socket', async () => {
+    // 1a. /json/version 302 redirect MUST be rejected
+    const redirSrv = createHttpServer((_req, res) => {
+      res.writeHead(302, { location: 'http://example.invalid/json/version' });
+      res.end();
+    });
+    await new Promise<void>((r) => redirSrv.listen(0, '127.0.0.1', () => r()));
+    try {
+      const port = (redirSrv.address() as { port: number }).port;
+      await expect(
+        startReadOnlyCdpProxy(`http://127.0.0.1:${port}`, 1000),
+      ).rejects.toThrow(/302/);
+    } finally {
+      await new Promise<void>((r) => redirSrv.close(() => r()));
+    }
+
+    // 1b. External webSocketDebuggerUrl (ws://example.invalid) MUST be rejected
+    const evilWsSrv = createHttpServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://example.invalid/devtools/browser/1' }));
+    });
+    await new Promise<void>((r) => evilWsSrv.listen(0, '127.0.0.1', () => r()));
+    try {
+      const port = (evilWsSrv.address() as { port: number }).port;
+      await expect(
+        startReadOnlyCdpProxy(`http://127.0.0.1:${port}`, 1000),
+      ).rejects.toThrow(/host/);
+    } finally {
+      await new Promise<void>((r) => evilWsSrv.close(() => r()));
+    }
+
+    // 1c. Invalid #hash WS URL rejects cleanly without uncaught exception
+    await expect(
+      startReadOnlyCdpProxy('ws://127.0.0.1:9222/devtools/browser/1#frag', 1000),
+    ).rejects.toThrow(/fragment|hash|invalid/i);
+
+    // 1d. Missing global WebSocket rejects Promise cleanly without process crash
+    const savedWs = globalThis.WebSocket;
+    try {
+      (globalThis as unknown as { WebSocket?: unknown }).WebSocket = undefined;
+      await expect(
+        startReadOnlyCdpProxy('ws://127.0.0.1:9222/devtools/browser/1', 1000),
+      ).rejects.toThrow(/WebSocket/);
+    } finally {
+      globalThis.WebSocket = savedWs;
+    }
+
+    // 1e. Live mock upstream WS server: verify /unexpected 403, 2nd client 409,
+    //     non-JSON & Test.unknown blocked by strict allowlist, and unfinished HTTP socket closes promptly!
+    const upstreamReceived: string[] = [];
+    const upstreamSockets = new Set<Socket>();
+    const mockUpstream = createHttpServer((_req, res) => {
+      res.writeHead(404);
+      res.end();
+    });
+    mockUpstream.on('upgrade', (req, socket: Socket) => {
+      upstreamSockets.add(socket);
+      socket.once('close', () => upstreamSockets.delete(socket));
+      const key = req.headers['sec-websocket-key'];
+      const accept = createHash('sha1')
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64');
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+          `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      );
+      socket.on('data', (chunk: Buffer) => {
+        if (chunk.length >= 6 && (chunk[0] & 0x0f) === 0x1) {
+          const len = chunk[1] & 0x7f;
+          const mask = chunk.subarray(2, 6);
+          const payload = Buffer.alloc(len);
+          for (let i = 0; i < len; i++) payload[i] = chunk[6 + i] ^ mask[i & 3];
+          upstreamReceived.push(payload.toString('utf8'));
+        }
+      });
+    });
+    await new Promise<void>((r) => mockUpstream.listen(0, '127.0.0.1', () => r()));
+    const upPort = (mockUpstream.address() as { port: number }).port;
+    const proxy = await startReadOnlyCdpProxy(
+      `ws://127.0.0.1:${upPort}/devtools/browser/mock-id`,
+      2000,
+    );
+    try {
+      const proxyUrl = new URL(proxy.proxyWsUrl);
+      const pPort = Number(proxyUrl.port);
+
+      // Wrong path `/unexpected` MUST be rejected with 403!
+      const badPathStatus = await new Promise<string>((resolveStatus) => {
+        const s = netConnect(pPort, '127.0.0.1', () => {
+          s.write(
+            'GET /unexpected HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+              'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+          );
+        });
+        s.once('data', (d) => {
+          resolveStatus(d.toString('utf8').split('\r\n')[0]);
+          s.destroy();
+        });
+      });
+      expect(badPathStatus).toContain('403');
+
+      // Authorized 1st client connects via one-time token path
+      const ws1 = new WebSocket(proxy.proxyWsUrl);
+      await new Promise<void>((resolveOpen, rejectOpen) => {
+        ws1.addEventListener('open', () => resolveOpen(), { once: true });
+        ws1.addEventListener('error', () => rejectOpen(new Error('ws1 error')), { once: true });
+      });
+
+      // 2nd client attempting the same valid path MUST be rejected with 409!
+      const secondStatus = await new Promise<string>((resolveStatus) => {
+        const s = netConnect(pPort, '127.0.0.1', () => {
+          s.write(
+            `GET ${proxyUrl.pathname} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+              'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+          );
+        });
+        s.once('data', (d) => {
+          resolveStatus(d.toString('utf8').split('\r\n')[0]);
+          s.destroy();
+        });
+      });
+      expect(secondStatus).toContain('409');
+
+      // Send disallowed `Test.unknown` FIRST -> synthetic -32601 error reply, NEVER forwarded upstream!
+      const replyPromise = new Promise<string>((resolveMsg) => {
+        ws1.addEventListener('message', (ev) => resolveMsg(String(ev.data)), { once: true });
+      });
+      ws1.send(JSON.stringify({ id: 77, method: 'Test.unknown', params: {} }));
+      const reply = JSON.parse(await replyPromise) as { id: number; error?: { code: number } };
+      expect(reply.id).toBe(77);
+      expect(reply.error?.code).toBe(-32601);
+
+      // Send malformed non-JSON -> proxy closes connection immediately, NEVER forwarded upstream!
+      const closePromise = new Promise<void>((resolveClose) => {
+        ws1.addEventListener('close', () => resolveClose(), { once: true });
+      });
+      ws1.send('not-valid-json{{{');
+      await closePromise;
+      await new Promise((r) => setTimeout(r, 40));
+      expect(upstreamReceived).toEqual([]);
+
+      // Open an unfinished HTTP header socket and verify `proxy.close()` finishes promptly (no hang!)
+      const hungSock = netConnect(pPort, '127.0.0.1', () => {
+        hungSock.write('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n');
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const tClose = Date.now();
+      await proxy.close();
+      expect(Date.now() - tClose).toBeLessThan(800);
+      hungSock.destroy();
+    } finally {
+      await proxy.close();
+      for (const s of upstreamSockets) s.destroy();
+      await new Promise<void>((r) => mockUpstream.close(() => r()));
+    }
+  });
+
+  it('Round 3 #4, #5 & #7: scrubs /devtools/browser secret in redirectedFrom, rejects missing buttonCorner scope, and enforces order invariance before maxButtons & clean probe skip', () => {
+    // #4: /devtools/browser/FAKE_SECRET scrubbed in protocol-relative redirectedFrom
+    const scrubbed = sanitizeReportUrl('//localhost/devtools/browser/FAKE_SECRET?token=FAKE_AUTH');
+    expect(scrubbed).not.toContain('FAKE_SECRET');
+    expect(scrubbed).not.toContain('FAKE_AUTH');
+    expect(scrubbed).toContain('<redacted>');
+    const html = renderCoverageContextHtml(
+      { redirectedFrom: '//localhost/devtools/browser/FAKE_SECRET?token=FAKE_AUTH' },
+      'en',
+    );
+    expect(html).not.toContain('FAKE_SECRET');
+    expect(html).not.toContain('FAKE_AUTH');
+
+    // #5: wire decoder rejects buttonCorner with missing scope; glued-buttons NEVER pairs missing/empty scope
+    const missingScopeWire = makeMinimalWire();
+    (missingScopeWire.buttonCorners as unknown[]).push({
+      selector: '#child',
+      rect: makeBoxRect(80, 0, 80, 32),
+      radii: { tl: 6, tr: 6, br: 6, bl: 6 },
+      hasDistinctSurface: true,
+      hasFourVisibleBorders: true,
+      inTabOrRadioGroup: false,
+      isPaginationItem: false,
+      parentSelector: 'body',
+    });
+    expect(() => decodeCoverage(missingScopeWire)).toThrow();
+
+    const r6 = { tl: 6, tr: 6, br: 6, bl: 6 };
+    const noScopePair = evaluateGluedDoubleVButtons([
+      {
+        scope: 'doc:0',
+        selector: '#parent',
+        parentSelector: 'body',
+        rect: makeBoxRect(0, 0, 80, 32),
+        radii: r6,
+        hasDistinctSurface: true,
+      },
+      {
+        selector: '#child-no-scope',
+        parentSelector: 'body',
+        rect: makeBoxRect(80, 0, 80, 32),
+        radii: r6,
+        hasDistinctSurface: true,
+      },
+    ]);
+    expect(noScopePair.candidates).toHaveLength(0);
+    expect(noScopePair.skips.some((s) => s.reason === 'missing-button-scope')).toBe(true);
+
+    // #7a: 3 equal 80px buttons at x=0, 80, 165 with maxButtons=2 MUST produce identical findings forward & reversed
+    const threeBtns: GluedButtonItem[] = [
+      { scope: 'doc:0', selector: '#b0', parentSelector: '.r', rect: makeBoxRect(0, 100, 80, 32), radii: r6, hasDistinctSurface: true },
+      { scope: 'doc:0', selector: '#b1', parentSelector: '.r', rect: makeBoxRect(80, 100, 80, 32), radii: r6, hasDistinctSurface: true },
+      { scope: 'doc:0', selector: '#b2', parentSelector: '.r', rect: makeBoxRect(165, 100, 80, 32), radii: r6, hasDistinctSurface: true },
+    ];
+    const fMax2 = evaluateGluedDoubleVButtons(threeBtns, { maxButtons: 2 });
+    const rMax2 = evaluateGluedDoubleVButtons([...threeBtns].reverse(), { maxButtons: 2 });
+    expect(fMax2.candidates).toHaveLength(1);
+    expect(rMax2.candidates).toHaveLength(1);
+    expect(rMax2.candidates).toEqual(fMax2.candidates);
+
+    // #7b: 24 distractors at x=79 MUST NEVER emit both a finding and a contradictory probe-budget skip on same subject
+    const distractors79: GluedButtonItem[] = [
+      { scope: 'doc:0', id: 'subj-left', selector: '#left', parentSelector: '.r', rect: makeBoxRect(0, 100, 80, 32), radii: r6, hasDistinctSurface: true },
+      ...Array.from({ length: 24 }, (_, idx) => ({
+        scope: 'doc:0',
+        selector: `#d79-${idx}`,
+        parentSelector: '.r',
+        rect: makeBoxRect(79, 100, 80, 32),
+        radii: r6,
+        hasDistinctSurface: true,
+      })),
+    ];
+    const dOut = evaluateGluedDoubleVButtons(distractors79);
+    const leftFinding = dOut.candidates.find((c) => c.anchor.selector === '#left');
+    const leftSkip = dOut.skips.find(
+      (s) => s.reason === 'neighbor-probe-budget-exhausted' && s.witnessId === 'subj-left',
+    );
+    expect(Boolean(leftFinding && leftSkip)).toBe(false);
+    expect(leftFinding).toBeDefined();
   });
 });
