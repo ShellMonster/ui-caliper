@@ -6,6 +6,7 @@ import {
   unpackExtractedVisualAtomsResult as unpack,
   type DomExtractResult,
 } from '../src/adapters/web/dom-extractor.js';
+import { runLayerBrowserProbe } from '../src/adapters/web/layer-browser-probe.js';
 
 const button = '<button style="width:58px;height:36px;border-radius:18px">OK</button>';
 const clipped = '<p style="margin:0;width:88px;height:24px;overflow:hidden;white-space:nowrap;visibility:visible">Long unbroken clipped text</p>';
@@ -137,6 +138,42 @@ describe('single-evaluate DOM transport and sampling', () => {
     expect(result.atoms.filter(item => item.tag === 'button')).toHaveLength(1);
     expect(result.pageMeta?.containerOverflows).toMatchObject([{ kind: 'silent-clip' }]);
     expect(result.pageMeta?.distortedImages).toMatchObject([{ broken: true }]);
+  });
+
+  it.each(['svg', 'g', 'foreignObject'])('isolates an SVG dialog rooted at %s from the base layer', async tag => {
+    const dialog = (node: string) => node === tag ? 'role="dialog"' : '';
+    await page.setContent(`<svg width="300" height="300" ${dialog('svg')}>
+      <g ${dialog('g')}><foreignObject width="200" height="250" ${dialog('foreignObject')}>
+        <button id="inside">Inside</button>
+      </foreignObject></g>
+    </svg><button id="outside">Outside</button>`);
+    const buttons = async (rootSelector?: string) => {
+      const result = unpack(await page.evaluate(extract, { excludeOverlays: true, rootSelector }));
+      return result.atoms.filter(atom => atom.tag === 'button').map(atom => atom.selector);
+    };
+    expect(await buttons()).toEqual(['#outside']);
+    await page.evaluate(runLayerBrowserProbe, { op: 'discover-initial-overlays', maxOverlays: 4 } as const);
+    const selector = '[data-lrp-initial-overlay-idx="0"]';
+    expect(await page.locator(selector).evaluate(el => el.localName)).toBe(tag);
+    expect(await buttons()).toEqual(['#outside']);
+    expect(await buttons(selector)).toEqual(['#inside']);
+    // The discovery marker must still isolate a surface whose role changes.
+    await page.locator(selector).evaluate(el => el.removeAttribute('role'));
+    expect(await buttons()).toEqual(['#outside']);
+  });
+
+  it('charges nested foreignObjects once and retains the last button at a 100-node limit', async () => {
+    const wrap = (html: string) =>
+      `<svg width="120" height="80"><foreignObject width="120" height="80">${html}</foreignObject></svg>`;
+    await page.setContent('<span></span>'.repeat(88) + wrap(wrap(button)).repeat(2) + '<button id="last">Last</button>');
+    for (const options of [{}, { maxDomNodesVisited: 100 }]) {
+      const result = unpack(await page.evaluate(extract, options));
+      expect(result.stats).toMatchObject({
+        domNodesVisited: 99, supplementalNodesVisited: 0, stopReason: 'complete', budgetReached: false,
+      });
+      expect(result.atoms.filter(atom => atom.tag === 'button')).toHaveLength(3);
+      expect(result.atoms.at(-1)?.selector).toBe('#last');
+    }
   });
 
   it('defers hidden foreignObject content while preserving visible overrides', async () => {

@@ -2280,21 +2280,40 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       return true;
     });
 
+    // The normal walker and SVG shortcuts must agree on layer boundaries.
+    const shouldExcludeOverlay = local((el: Element): boolean => {
+      if (!excludeOverlays || el === rootScope) return false;
+      if (el.hasAttribute('data-lrp-overlay-shell') || el.hasAttribute('data-lrp-initial-overlay-idx')) return true;
+      if (!el.matches(OVERLAY_PRUNE_SELECTOR) || el.hasAttribute('data-lrp-inline-list')) return false;
+      // An explicit popup shell can own an unmarked, in-flow list.
+      if (!rootIsOuterPopupShell || !el.matches('[role="listbox"], [role="menu"]')) return true;
+      const pos = getStyle(el).position;
+      if (pos !== 'static' && pos !== 'relative') return true;
+      let parent = getComposedParent(el);
+      while (parent && parent !== rootScope) {
+        if (parent.matches('[role="listbox"], [role="menu"]')) return true;
+        parent = getComposedParent(parent);
+      }
+      return false;
+    });
+
     // A lazy namespace collection jumps directly to HTML islands. Never
     // materialize the SVG descendants or run the walker over graphical nodes.
     let svgDepth = 0;
     const visitSvgHtml = local((svg: SVGSVGElement, shadowDepth: number): void => {
       if (svgDepth >= MAX_SHADOW_DEPTH) return;
       const islands = svg.getElementsByTagNameNS(svg.namespaceURI, 'foreignObject');
-      for (let i = 0; !supplementalBudgetReached && !visibilityBudgetReached; i++) {
-        const island = islands.item(i);
+      let i = 0;
+      while (!supplementalBudgetReached && !visibilityBudgetReached) {
+        const island = islands.item(i++);
         if (!island || !claimVisit()) break;
         if (!island.firstElementChild) continue;
-        // Respect wrappers skipped by the namespace lookup. A nested island
-        // is handled by its own SVG inside the outer island's HTML walk.
+        // The collection is in tree order. Skip the contiguous descendant
+        // range before the next claim: the nested SVG walk owns those visits.
+        i += island.getElementsByTagNameNS(svg.namespaceURI, 'foreignObject').length;
         let ancestor: Element | null = island;
         for (let depth = 0; ancestor && depth < MAX_COMPOSED_HOPS; depth++) {
-          if (ancestor !== island && ancestor instanceof SVGForeignObjectElement) break;
+          if (ancestor !== svg && shouldExcludeOverlay(ancestor)) break;
           if (ancestor.matches('[hidden], [aria-hidden="true"], [data-spatial-redline-layer], [data-layout-ignore]')) break;
           const style = getStyle(ancestor);
           if (style.display === 'none' || Number.parseFloat(style.opacity) < minVisibleOpacity) break;
@@ -2339,40 +2358,15 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             prunedSubtrees++;
             return NodeFilter.FILTER_REJECT;
           }
+          if (shouldExcludeOverlay(el)) {
+            prunedSubtrees++;
+            return NodeFilter.FILTER_REJECT;
+          }
           if (el instanceof SVGSVGElement) {
             visitSvgHtml(el, shadowDepth);
             prunedSubtrees++;
             return NodeFilter.FILTER_REJECT;
           }
-          const isMarkedOverlayShell =
-            el.hasAttribute('data-lrp-overlay-shell') ||
-            el.hasAttribute('data-lrp-initial-overlay-idx');
-          if (
-            excludeOverlays &&
-            el !== rootScope &&
-            (isMarkedOverlayShell ||
-              (el.matches(OVERLAY_PRUNE_SELECTOR) && !el.hasAttribute('data-lrp-inline-list')))
-          ) {
-            const isOwnInFlowPopupList =
-              !isMarkedOverlayShell &&
-              rootIsOuterPopupShell &&
-              el.matches('[role="listbox"], [role="menu"]') &&
-              (() => {
-                const pos = getStyle(el).position;
-                if (pos !== 'static' && pos !== 'relative') return false;
-                let p = getComposedParent(el);
-                while (p && p !== rootScope) {
-                  if (p.matches('[role="listbox"], [role="menu"]')) return false;
-                  p = getComposedParent(p);
-                }
-                return true;
-              })();
-            if (!isOwnInFlowPopupList) {
-              prunedSubtrees++;
-              return NodeFilter.FILTER_REJECT;
-            }
-          }
-
           const rect = getRect(el);
           const style = getStyle(el);
 
