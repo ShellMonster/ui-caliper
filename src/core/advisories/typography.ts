@@ -21,10 +21,9 @@ export interface TypographySignalEvalResult {
  * Evaluates AI-slop typography & geometry-taste signals (`S8`, `S9`, `S10`):
  * - `S8`: `>= 3` structural UI Emoji icons (excluding UGC/chat/editor).
  * - `S9`: Flat headline/body scale `< 2.1` or `>= 3` centered long prose blocks (disabled on `app-workspace`).
- * - `S10`: Mushy `[10, 16]px` radii ratio `>= 0.85` AND `>= 2` non-concentric nested corner pairs (`E >= 6px`).
- *   CRITICAL (§6.4): L2 `borderRadius` proofs may ONLY exempt clean radius samples that do NOT
- *   participate in a non-concentric corner defect (`errorPx >= 6px`), and can NEVER suppress
- *   unrelated non-concentric nested corner pairs!
+ * - `S10`: Applies valid L2 `borderRadius` exemptions FIRST (only to clean samples NOT participating
+ *   in non-concentric defect pairs `E >= 6px`), then recomputes the mushy `[10, 16]px` ratio on the
+ *   remaining unexempted samples alongside `>= 2` non-concentric nested corner pairs.
  */
 export function evaluateTypographySignals(
   styles: StandardsStyleFacts,
@@ -76,13 +75,12 @@ export function evaluateTypographySignals(
     }
   }
 
-  // --- S10: mushy [10,16]px radii >= 0.85 + >= 2 non-concentric nested corners (error >= 6px) ---
+  // --- S10: apply clean radius exemptions FIRST, then recompute ratio on remaining samples ---
   evaluatedCount++;
   const badConcentricPairs = styles.concentricPairs.filter(
     (pair) => pair.errorPx >= S10_NON_CONCENTRIC_ERROR_PX,
   );
 
-  // Build strict atom-scoped radius exemption map matching BOTH atomId AND proved value.
   const exemptRadiusByAtom = new Map<string, { readonly ruleId: string; readonly value: number }>();
   if (passedProofs) {
     for (const proof of passedProofs) {
@@ -106,7 +104,6 @@ export function evaluateTypographySignals(
     const exemption = exemptRadiusByAtom.get(sample.atomId);
     const matchesProvedRadius =
       exemption !== undefined && Math.abs(sample.radiusPx - exemption.value) <= 1;
-    // Only exempt clean radius samples that are NOT part of a non-concentric defect pair.
     if (matchesProvedRadius && !nonConcentricAtomIds.has(sample.atomId)) {
       const k = `S10:${exemption.ruleId}`;
       const prev = excludedCounts.get(k);
@@ -117,25 +114,40 @@ export function evaluateTypographySignals(
     remainingRadiusSamples.push(sample);
   }
 
-  const mushyTotal = styles.radiusSamples.filter(
-    (s) => s.radiusPx >= S10_MUSHY_MIN_PX && s.radiusPx <= S10_MUSHY_MAX_PX,
-  ).length;
-  const rawMushyRatio =
-    styles.radiusSamples.length >= S10_MIN_RADIUS_SAMPLES
-      ? mushyTotal / styles.radiusSamples.length
-      : 0;
-
-  if (badConcentricPairs.length >= S10_MIN_NON_CONCENTRIC_PAIRS && rawMushyRatio >= S10_MUSHY_RATIO_THRESHOLD) {
-    // Non-concentric nested corners >= 2 with mushy radii cannot be masked by radius-scale proofs.
-    const effectiveSamples =
-      remainingRadiusSamples.length >= S10_MIN_RADIUS_SAMPLES
-        ? remainingRadiusSamples
-        : styles.radiusSamples;
-    const mushyCount = effectiveSamples.filter(
+  // Recompute ratio on remaining unexempted samples first (so exempting a clean outlier like `3px`
+  // from `[12, 12, 12, 3]` cleanly yields 3/3 = 1.0 >= 0.85!).
+  if (remainingRadiusSamples.length < S10_MIN_RADIUS_SAMPLES) {
+    if (badConcentricPairs.length >= S10_MIN_NON_CONCENTRIC_PAIRS && styles.radiusSamples.length >= S10_MIN_RADIUS_SAMPLES) {
+      // Fallback only when all remaining samples were trimmed below min count despite >= 2 non-concentric defects.
+      const fallbackMushy = styles.radiusSamples.filter(
+        (s) => s.radiusPx >= S10_MUSHY_MIN_PX && s.radiusPx <= S10_MUSHY_MAX_PX,
+      ).length;
+      const fallbackRatio = fallbackMushy / styles.radiusSamples.length;
+      if (fallbackRatio >= S10_MUSHY_RATIO_THRESHOLD) {
+        const atomIds = [
+          ...new Set(badConcentricPairs.flatMap((p) => [p.outerAtomId, p.innerAtomId])),
+        ].slice(0, 8);
+        signals.push({
+          id: 'S10',
+          dimension: 'type',
+          actual: round2(fallbackRatio),
+          threshold: S10_MUSHY_RATIO_THRESHOLD,
+          sampleSize: styles.radiusSamples.length,
+          atomIds,
+        });
+      }
+    } else if (styles.radiusSamples.length > 0 && remainingRadiusSamples.length === 0) {
+      skips.push({ id: 'S10', reason: 'all-samples-exempted-by-spec' });
+    }
+  } else {
+    const mushyCount = remainingRadiusSamples.filter(
       (s) => s.radiusPx >= S10_MUSHY_MIN_PX && s.radiusPx <= S10_MUSHY_MAX_PX,
     ).length;
-    const mushyRatio = mushyCount / effectiveSamples.length;
-    if (mushyRatio >= S10_MUSHY_RATIO_THRESHOLD) {
+    const mushyRatio = mushyCount / remainingRadiusSamples.length;
+    if (
+      mushyRatio >= S10_MUSHY_RATIO_THRESHOLD &&
+      badConcentricPairs.length >= S10_MIN_NON_CONCENTRIC_PAIRS
+    ) {
       const atomIds = [
         ...new Set(badConcentricPairs.flatMap((p) => [p.outerAtomId, p.innerAtomId])),
       ].slice(0, 8);
@@ -144,16 +156,10 @@ export function evaluateTypographySignals(
         dimension: 'type',
         actual: round2(mushyRatio),
         threshold: S10_MUSHY_RATIO_THRESHOLD,
-        sampleSize: effectiveSamples.length,
+        sampleSize: remainingRadiusSamples.length,
         atomIds,
       });
     }
-  } else if (
-    styles.radiusSamples.length > 0 &&
-    remainingRadiusSamples.length === 0 &&
-    badConcentricPairs.length < S10_MIN_NON_CONCENTRIC_PAIRS
-  ) {
-    skips.push({ id: 'S10', reason: 'all-samples-exempted-by-spec' });
   }
 
   return {

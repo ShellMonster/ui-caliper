@@ -1,5 +1,4 @@
 import { defaultUnitForPlatform } from '../../evidence/confidence.js';
-import { round2 } from '../../geometry.js';
 import type { CoordUnit, PlatformKind } from '../../types/base.js';
 import type { LayoutScope, LayoutSpecRule } from '../../types/l2/spec.js';
 import type { DesignTokenSet, TokenMetric } from '../../types/l2/tokens.js';
@@ -148,6 +147,10 @@ function matchesTokenSelector(tokenPath: string, selector: string): boolean {
   return tokenPath === selector || tokenPath === `${selector}.$root`;
 }
 
+function cleanFloatPrecision(n: number): number {
+  return Math.round(n * 1_000_000) / 1_000_000;
+}
+
 function convertDimensionToTargetUnit(
   token: Extract<ResolvedDtcgToken, { type: 'dimension' }>,
   setConfig: TokenMappingSetConfig,
@@ -166,7 +169,7 @@ function convertDimensionToTargetUnit(
   }
 
   if (setConfig.unit === 'px') {
-    return round2(pxValue);
+    return cleanFloatPrecision(pxValue);
   }
 
   // Never silently assume px === dp or px === pt without explicit conversion scale.
@@ -175,7 +178,7 @@ function convertDimensionToTargetUnit(
       `Set "${setConfig.id}" targets unit "${setConfig.unit}" (${setConfig.platform}) from CSS dimension token "${token.path}" without explicit pxToUnitScale`,
     );
   }
-  return round2(pxValue * setConfig.pxToUnitScale);
+  return cleanFloatPrecision(pxValue * setConfig.pxToUnitScale);
 }
 
 /**

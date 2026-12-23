@@ -7,32 +7,51 @@ export interface NearestTokenMatch {
   readonly passed: boolean;
 }
 
-/**
- * Formats a non-zero numeric delta or measured value without collapsing small
- * violations (e.g. `8.004 - 8 = 0.004`) to `0` under 2-decimal rounding.
- */
-export function roundPreservingNonZero(value: number): number {
-  if (value === 0) return 0;
-  const r2 = round2(value);
-  if (r2 !== 0) return r2;
-  const r4 = Math.round(value * 10_000) / 10_000;
-  if (r4 !== 0) return r4;
-  return value;
+function roundTo(value: number, decimals: number): number {
+  const factor = Math.pow(10, decimals);
+  return Math.round(value * factor) / factor;
 }
 
 /**
- * Rounds a measured value for reporting, keeping extra precision whenever 2-decimal
- * rounding would make a failing measurement appear equal to `nearest`.
+ * Formats a numeric delta for violation reporting so that:
+ * - Non-zero deltas never collapse to `0` (`8.004 - 8 -> 0.004`).
+ * - Failing deltas (`|rawDelta| > tolerance`) NEVER round down to `<= tolerance`
+ *   (e.g. `8.504 - 8 = 0.504` vs `tolerance = 0.5` prints `0.504`, NOT `0.5`).
+ */
+export function roundDeltaForTolerance(rawDelta: number, tolerance = 0): number {
+  if (rawDelta === 0) return 0;
+  const fails = Math.abs(rawDelta) > tolerance;
+  for (const decimals of [2, 4, 6]) {
+    const rounded = roundTo(rawDelta, decimals);
+    if (rounded === 0) continue;
+    if (!fails || Math.abs(rounded) > tolerance) return rounded;
+  }
+  return rawDelta;
+}
+
+/**
+ * Backward-compatible helper preserving non-zero sub-cent precision.
+ */
+export function roundPreservingNonZero(value: number, tolerance = 0): number {
+  return roundDeltaForTolerance(value, tolerance);
+}
+
+/**
+ * Formats a measured value against `nearest` and `tolerance` so a failing measurement
+ * NEVER rounds into the passing interval `[nearest - tolerance, nearest + tolerance]`
+ * (e.g. `8.504` vs `8 ± 0.5` prints `8.504`, NOT `8.5`).
  */
 export function formatMeasuredAgainstNearest(
   measured: number,
   nearest: number,
   passed: boolean,
+  tolerance = 0,
 ): number {
-  const r2 = round2(measured);
-  if (passed || r2 !== nearest) return r2;
-  const r4 = Math.round(measured * 10_000) / 10_000;
-  if (r4 !== nearest) return r4;
+  if (passed) return round2(measured);
+  for (const decimals of [2, 4, 6]) {
+    const rounded = roundTo(measured, decimals);
+    if (Math.abs(rounded - nearest) > tolerance) return rounded;
+  }
   return measured;
 }
 
@@ -52,7 +71,7 @@ export function prepareSortedScale(values: readonly number[]): readonly number[]
 /**
  * Binary-search nearest token on an ascending array.
  * Ties strictly select the smaller token value.
- * `delta = measured - nearest`, preserving non-zero precision on sub-cent violations.
+ * `delta = measured - nearest`.
  */
 export function findNearestToken(
   sortedValues: readonly number[],
@@ -72,7 +91,7 @@ export function findNearestToken(
     const rawDelta = measured - nearest;
     return {
       nearest,
-      delta: roundPreservingNonZero(rawDelta),
+      delta: roundDeltaForTolerance(rawDelta, 0),
       absDelta: Math.abs(rawDelta),
     };
   }
@@ -81,7 +100,7 @@ export function findNearestToken(
     const rawDelta = measured - nearest;
     return {
       nearest,
-      delta: roundPreservingNonZero(rawDelta),
+      delta: roundDeltaForTolerance(rawDelta, 0),
       absDelta: Math.abs(rawDelta),
     };
   }
@@ -99,24 +118,23 @@ export function findNearestToken(
     }
   }
 
-  // hi is the greatest index with sortedValues[hi] < measured; lo === hi + 1.
   const lower = sortedValues[hi];
   const upper = sortedValues[lo];
   const distLower = measured - lower;
   const distUpper = upper - measured;
-  // Tie-break: smaller value wins when equidistant.
   const nearest = distLower <= distUpper ? lower : upper;
   const rawDelta = measured - nearest;
   return {
     nearest,
-    delta: roundPreservingNonZero(rawDelta),
+    delta: roundDeltaForTolerance(rawDelta, 0),
     absDelta: Math.abs(rawDelta),
   };
 }
 
 /**
  * Evaluates a measured numeric value against a pre-sorted token scale.
- * Violation occurs strictly iff `|measured - nearest| > tolerance` (unrounded comparison).
+ * Violation occurs strictly iff `|measured - nearest| > tolerance` (unrounded comparison),
+ * and reported `delta` preserves sufficient precision to remain strictly `> tolerance`.
  */
 export function matchTokenValue(
   sortedValues: readonly number[],
@@ -126,11 +144,13 @@ export function matchTokenValue(
   if (!Number.isFinite(tolerance) || tolerance < 0) {
     throw new RangeError(`tolerance must be a finite non-negative number, got ${String(tolerance)}`);
   }
-  const { nearest, delta, absDelta } = findNearestToken(sortedValues, measured);
+  const { nearest, absDelta } = findNearestToken(sortedValues, measured);
+  const rawDelta = measured - nearest;
+  const passed = absDelta <= tolerance;
   return {
     nearest,
-    delta,
+    delta: passed ? round2(rawDelta) : roundDeltaForTolerance(rawDelta, tolerance),
     absDelta,
-    passed: absDelta <= tolerance,
+    passed,
   };
 }

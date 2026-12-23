@@ -223,6 +223,33 @@ describe('L3 Signals S1-S10, Scoped T2->T3 Proof Exemption & 4,096 Pixel Cap (Bl
     const typo = evaluateTypographySignals(styles, 'marketing-landing', radiusProofs);
     // Clean uninvolved #r3 may be exempted, but non-concentric pairs (#r1, #r2) MUST keep S10 firing!
     expect(typo.signals.map((s) => s.id)).toContain('S10');
+
+    // Round 2 Blocker #6b: `[12, 12, 12, 3]` where ONLY `3` is exempted and the three `12`s form
+    // 2 non-concentric pairs -> after removing exempted `3`, remaining ratio is 3/3 = 1.0 >= 0.85 -> S10 MUST fire!
+    const stylesWithOutlier3 = makeEmptyStyles({
+      radiusSamples: [
+        { atomId: '#r1', radiusPx: 12 },
+        { atomId: '#r2', radiusPx: 12 },
+        { atomId: '#r3', radiusPx: 12 },
+        { atomId: '#r4', radiusPx: 3 },
+      ],
+      concentricPairs: [
+        { outerAtomId: '#r1', innerAtomId: '#r1i', outerRadiusPx: 12, innerRadiusPx: 12, paddingPx: 10, errorPx: 10 },
+        { outerAtomId: '#r2', innerAtomId: '#r2i', outerRadiusPx: 12, innerRadiusPx: 12, paddingPx: 10, errorPx: 10 },
+      ],
+    });
+    const proofOnly3: SpecExemptionProof = {
+      viewKey: 'v1',
+      scopeId: 'doc:0',
+      ruleId: 'radius-3',
+      atomIds: ['#r4'],
+      state: 'passed',
+      fact: 'borderRadius',
+      value: 3,
+    };
+    const recomputedS10 = evaluateTypographySignals(stylesWithOutlier3, 'marketing-landing', [proofOnly3]);
+    expect(recomputedS10.excludedBySpec).toEqual([{ id: 'S10', ruleId: 'radius-3', count: 1 }]);
+    expect(recomputedS10.signals.map((s) => s.id)).toContain('S10');
   });
 
   it('caps pixel reads strictly <= 4,096 even on a 203x504 fully transparent frame', () => {
@@ -249,7 +276,21 @@ describe('L3 Signals S1-S10, Scoped T2->T3 Proof Exemption & 4,096 Pixel Cap (Bl
 
     expect(evaluateColorSignals(styles, pixels).signals.map((s) => s.id)).toContain('S1');
 
-    // Whole-frame proof covering all gradient surfaces exempts indigo pixels and recomputes S1
+    // Round 2 Blocker #6a: a custom <page> element with atomId='page' MUST NOT act as a whole-frame wildcard!
+    const spoofedPageElementProof: SpecExemptionProof = {
+      viewKey: 'v1',
+      scopeId: 'doc:0',
+      ruleId: 'brand-indigo',
+      atomIds: ['page'],
+      state: 'passed',
+      fact: 'brandColor',
+      value: '#6366f1',
+    };
+    expect(evaluateColorSignals(styles, pixels, [spoofedPageElementProof]).signals.map((s) => s.id)).toContain(
+      'S1',
+    );
+
+    // Whole-frame proof covering all gradient surfaces (or explicit scopeKind:'frame-backdrop') exempts indigo pixels
     const fullBrandProof: SpecExemptionProof = {
       viewKey: 'v1',
       scopeId: 'doc:0',

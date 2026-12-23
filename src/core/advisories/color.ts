@@ -127,10 +127,11 @@ function extractBrandProofEntries(
     const rgb = parseHexRgb(proof.value);
     if (!rgb) continue;
     const atomIds = new Set(proof.atomIds);
+    // NEVER treat bare atomId === 'page' as a full-frame wildcard (a 20x20 <page> custom element
+    // produces selector/atomId 'page'!). Require explicit scopeKind === 'frame-backdrop' or full
+    // coverage of all observed gradient surfaces.
     const coversWholeFrame =
-      atomIds.has('page') ||
-      atomIds.has('document') ||
-      atomIds.has('viewport') ||
+      proof.scopeKind === 'frame-backdrop' ||
       (gradientSurfaceAtomIds.length > 0 && gradientSurfaceAtomIds.every((id) => atomIds.has(id)));
     out.push({ ruleId: proof.ruleId, rgb, atomIds, coversWholeFrame });
   }

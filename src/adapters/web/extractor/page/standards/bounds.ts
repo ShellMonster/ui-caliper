@@ -5,6 +5,7 @@ export const WIRE_CAP_ATOM_IDS = 32;
 export const WIRE_CAP_RADIUS_SAMPLES = 256;
 export const WIRE_CAP_COLOR_SAMPLES = 256;
 export const WIRE_CAP_NESTED_CHAINS = 32;
+export const WIRE_CAP_FORM_PAIRS = 256;
 
 const SKIP_WALK_TAGS: ReadonlySet<string> = new Set([
   'SCRIPT',
@@ -63,25 +64,30 @@ export function getViewportSize(root: Element | null): { readonly vw: number; re
 }
 
 /**
- * Null-prototype VM safe read cache: never throws ReferenceError when global `window` is absent,
- * and enforces a strict budget on fresh `getBoundingClientRect()` calls.
+ * Null-prototype VM safe read cache enforcing strict caps on BOTH `getBoundingClientRect()`
+ * and `getComputedStyle()` calls.
  */
 export function createSafeElementReadCache(
   root: Element | null,
-  maxRectReads = Number.POSITIVE_INFINITY,
-): ElementReadCache & { readonly getRectReadCount: () => number; readonly isBudgetExceeded: () => boolean } {
+  maxNodesBudget = Number.POSITIVE_INFINITY,
+): ElementReadCache & {
+  readonly getRectReadCount: () => number;
+  readonly getStyleReadCount: () => number;
+  readonly isBudgetExceeded: () => boolean;
+} {
   const win = getSafeWindow(root);
   const rectCache = new WeakMap<Element, DOMRect>();
   const styleCache = new WeakMap<Element, CSSStyleDeclaration>();
   const beforeCache = new WeakMap<Element, CSSStyleDeclaration>();
   const afterCache = new WeakMap<Element, CSSStyleDeclaration>();
   let rectReads = 0;
+  let styleReads = 0;
   let budgetExceeded = false;
 
   const getRect = (el: Element): DOMRect => {
     let r = rectCache.get(el);
     if (!r) {
-      if (rectReads >= maxRectReads) {
+      if (rectReads >= maxNodesBudget) {
         budgetExceeded = true;
         return ZERO_RECT;
       }
@@ -97,6 +103,11 @@ export function createSafeElementReadCache(
       pseudo === '::before' ? beforeCache : pseudo === '::after' ? afterCache : styleCache;
     let style = cache.get(el);
     if (!style) {
+      if (styleReads >= maxNodesBudget) {
+        budgetExceeded = true;
+        return {} as CSSStyleDeclaration;
+      }
+      styleReads++;
       style =
         win && typeof win.getComputedStyle === 'function'
           ? win.getComputedStyle(el, pseudo)
@@ -110,14 +121,15 @@ export function createSafeElementReadCache(
     getRect,
     getStyle,
     getRectReadCount: () => rectReads,
+    getStyleReadCount: () => styleReads,
     isBudgetExceeded: () => budgetExceeded,
   };
 }
 
 /**
- * Single bounded preorder DOM traversal starting AT `root` itself (so `rootSelector`
- * matching a drawer/modal/form directly is ALWAYS included!).
- * Stops immediately once `maxNodes` elements have been visited and sets `truncated = true`.
+ * Single bounded preorder DOM traversal starting AT `root` itself.
+ * Strictly bounds BOTH visited nodes AND queued children to the remaining budget so
+ * `maxNodes=1` over 300 children pushes ZERO children and immediately marks `truncated=true`.
  */
 export function collectBoundedTree(root: Element | null, maxNodes: number): BoundedTreeSnapshot {
   if (!root || typeof (root as Element).children === 'undefined') {
@@ -142,14 +154,122 @@ export function collectBoundedTree(root: Element | null, maxNodes: number): Boun
     elements.push(el);
 
     const children = el.children;
-    if (children && children.length > 0) {
-      for (let i = children.length - 1; i >= 0; i--) {
-        stack.push(children[i]);
+    const childLen = children ? children.length : 0;
+    if (childLen === 0) continue;
+
+    const remaining = maxNodes - nodesVisited;
+    if (remaining <= 0) {
+      // At least one unvisited child exists beyond maxNodes -> mark truncated without queuing!
+      for (let i = 0; i < childLen; i++) {
+        const cTag = children[i].tagName;
+        if (!cTag || !SKIP_WALK_TAGS.has(cTag)) {
+          truncated = true;
+          break;
+        }
       }
+      continue;
+    }
+
+    // Only collect up to `remaining` non-skipped children to keep queue strictly bounded by `maxNodes`.
+    const toPush: Element[] = [];
+    for (let i = 0; i < childLen; i++) {
+      const ch = children[i];
+      const cTag = ch.tagName;
+      if (cTag && SKIP_WALK_TAGS.has(cTag)) continue;
+      if (toPush.length >= remaining) {
+        truncated = true;
+        break;
+      }
+      toPush.push(ch);
+    }
+    for (let i = toPush.length - 1; i >= 0; i--) {
+      stack.push(toPush[i]);
     }
   }
 
+  if (stack.length > 0) {
+    truncated = true;
+  }
+
   return { elements, nodesVisited, truncated };
+}
+
+/**
+ * O(N) pre-indexed selector builder over a bounded element list.
+ * Avoids `O(N^2)` per-element `parent.children` sibling scans on pages with hundreds of
+ * ID-less sibling controls/buttons (e.g. 400 sibling buttons -> O(N) total reads).
+ */
+export function createFastSelectorBuilder(
+  elements: readonly Element[],
+): (el: Element) => string {
+  const perParentTagCounts = new Map<Element, Map<string, number>>();
+  const elementTagIndex = new WeakMap<Element, number>();
+  const elementTagTotals = new WeakMap<Element, Map<string, number>>();
+  const memo = new WeakMap<Element, string>();
+
+  // Single linear pass over visited elements to compute per-parent tag ordinals in O(1) each.
+  for (const el of elements) {
+    const parent = el.parentElement;
+    if (!parent) continue;
+    let tagCounts = perParentTagCounts.get(parent);
+    if (!tagCounts) {
+      tagCounts = new Map<string, number>();
+      perParentTagCounts.set(parent, tagCounts);
+      elementTagTotals.set(parent, tagCounts);
+    }
+    const tag = (el.tagName || 'el').toLowerCase();
+    const nextIdx = (tagCounts.get(tag) ?? 0) + 1;
+    tagCounts.set(tag, nextIdx);
+    elementTagIndex.set(el, nextIdx);
+  }
+
+  const escapeId = (id: string): string =>
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id;
+
+  return (el: Element): string => {
+    const cached = memo.get(el);
+    if (cached !== undefined) return cached;
+
+    if (el.id) {
+      const sel = `#${escapeId(el.id)}`;
+      memo.set(el, sel);
+      return sel;
+    }
+    const testId = typeof el.getAttribute === 'function' ? el.getAttribute('data-testid') : null;
+    if (testId) {
+      const escaped = testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const sel = `[data-testid="${escaped}"]`;
+      memo.set(el, sel);
+      return sel;
+    }
+
+    const parts: string[] = [];
+    let cur: Element | null = el;
+    let depth = 0;
+    while (cur && cur.tagName !== 'BODY' && cur.tagName !== 'HTML' && depth < 5) {
+      if (depth > 0 && cur.id) {
+        parts.unshift(`#${escapeId(cur.id)}`);
+        break;
+      }
+      const tag = (cur.tagName || 'el').toLowerCase();
+      const parent: Element | null = cur.parentElement;
+      if (!parent) {
+        parts.unshift(tag);
+        break;
+      }
+      const idx = elementTagIndex.get(cur);
+      const totals = elementTagTotals.get(parent);
+      const total = totals?.get(tag) ?? 1;
+      const suffix = idx !== undefined && total > 1 ? `:nth-of-type(${idx})` : '';
+      parts.unshift(`${tag}${suffix}`);
+      cur = parent;
+      depth++;
+    }
+
+    const result = parts.join(' > ') || (el.tagName || 'el').toLowerCase();
+    memo.set(el, result);
+    return result;
+  };
 }
 
 export function safeElementMatches(el: Element, selector: string): boolean {
@@ -171,4 +291,18 @@ export function isElementInViewport(rect: DOMRect, vw: number, vh: number, minRa
   const interArea = (ix1 - ix0) * (iy1 - iy0);
   const fullArea = rect.width * rect.height;
   return fullArea > 0 && interArea / fullArea >= minRatio;
+}
+
+export function isInertOrAriaHidden(el: Element): boolean {
+  let cur: Element | null = el;
+  let hops = 0;
+  while (cur && hops < 16) {
+    if (typeof cur.hasAttribute === 'function') {
+      if (cur.hasAttribute('inert')) return true;
+      if (cur.getAttribute('aria-hidden') === 'true') return true;
+    }
+    cur = cur.parentElement;
+    hops++;
+  }
+  return false;
 }

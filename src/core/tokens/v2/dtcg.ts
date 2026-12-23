@@ -381,7 +381,7 @@ export function parseDtcgTokens(raw: unknown): ParsedDtcgTokens {
         `Circular DTCG reference detected: ${[...stack, entry.path].join(' -> ')}`,
       );
     }
-    if (stack.length >= MAX_DTCG_DEPTH) {
+    if (stack.length > MAX_DTCG_DEPTH) {
       throw new RangeError(`DTCG reference chain depth exceeded limit of ${MAX_DTCG_DEPTH}`);
     }
     expansions++;

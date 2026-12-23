@@ -23,7 +23,11 @@ import type {
   SpecSkipEntry,
   TokensV2Violation,
 } from './types.js';
-import { normalizeHexColor, validateLayoutSpecV2 } from './validate.js';
+import {
+  canonicalizeScope,
+  normalizeHexColor,
+  validateLayoutSpecV2,
+} from './validate.js';
 
 function matchesWidth(width: LayoutSpecRule['width'] | undefined, viewportWidth: number): boolean {
   if (!width) return true;
@@ -32,26 +36,24 @@ function matchesWidth(width: LayoutSpecRule['width'] | undefined, viewportWidth:
   return true;
 }
 
-function scopeTokenKey(scope: LayoutScope): string {
-  if (typeof scope === 'string') return scope;
-  const [[k, v]] = Object.entries(scope);
-  return `${k}:${v}`;
-}
-
 function matchesScope(
   scope: LayoutScope | undefined,
   sampleScopeTokens: readonly string[] | undefined,
   viewScopeId: string,
 ): boolean {
   if (!scope) return true;
-  if (scope === '*' || scope === 'page' || scope === 'document') return true;
-  const wanted = scopeTokenKey(scope);
-  if (viewScopeId === wanted) return true;
-  if (!sampleScopeTokens || sampleScopeTokens.length === 0) return false;
-  if (typeof scope === 'string') {
-    return sampleScopeTokens.some((tok) => tok === scope || tok.endsWith(`:${scope}`));
+  const canonical = canonicalizeScope(scope);
+  if (canonical.kind === 'all') return true;
+  if (canonical.kind === 'typed') {
+    if (viewScopeId === canonical.key) return true;
+    return Boolean(sampleScopeTokens && sampleScopeTokens.includes(canonical.key));
   }
-  return sampleScopeTokens.includes(wanted);
+  // Bare string scope matches exact value or any `<prefix>:<value>` token
+  if (viewScopeId === canonical.value || viewScopeId.endsWith(`:${canonical.value}`)) return true;
+  if (!sampleScopeTokens || sampleScopeTokens.length === 0) return false;
+  return sampleScopeTokens.some(
+    (tok) => tok === canonical.value || tok.endsWith(`:${canonical.value}`),
+  );
 }
 
 function matchesPlatformAndScheme(
@@ -75,9 +77,13 @@ function physicalToLogicalSlot(
     physicalSlot === 'unknown' ||
     physicalSlot === 'footer-between' ||
     physicalSlot === 'footer-center' ||
+    physicalSlot === 'footer-stretch' ||
     physicalSlot === 'sticky-footer-center' ||
+    physicalSlot === 'sticky-footer-stretch' ||
     physicalSlot === 'header-center' ||
-    physicalSlot === 'inline-form-center'
+    physicalSlot === 'header-stretch' ||
+    physicalSlot === 'inline-form-center' ||
+    physicalSlot === 'inline-form-stretch'
   ) {
     return physicalSlot;
   }
@@ -286,9 +292,9 @@ function evaluateActionBarRule(
             direction: dir,
             atomIds,
             expected: rule.minGapPx,
-            measured: formatMeasuredAgainstNearest(obs.gapPx, rule.minGapPx, false),
+            measured: formatMeasuredAgainstNearest(obs.gapPx, rule.minGapPx, false, tol),
             unit,
-            delta: roundPreservingNonZero(rawDelta),
+            delta: roundPreservingNonZero(rawDelta, tol),
             tolerance: tol,
           });
         }
@@ -319,9 +325,9 @@ function evaluateActionBarRule(
             direction: dir,
             atomIds,
             expected: rule.maxGapPx,
-            measured: formatMeasuredAgainstNearest(obs.gapPx, rule.maxGapPx, false),
+            measured: formatMeasuredAgainstNearest(obs.gapPx, rule.maxGapPx, false, tol),
             unit,
-            delta: roundPreservingNonZero(rawDelta),
+            delta: roundPreservingNonZero(rawDelta, tol),
             tolerance: tol,
           });
         }
@@ -481,7 +487,7 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
           atomIds: [sample.atomId],
           metric: sample.metric,
           unit: set.unit,
-          measured: formatMeasuredAgainstNearest(sample.value, match.nearest, false),
+          measured: formatMeasuredAgainstNearest(sample.value, match.nearest, false, set.tolerance),
           nearest: match.nearest,
           delta: match.delta,
           tolerance: set.tolerance,

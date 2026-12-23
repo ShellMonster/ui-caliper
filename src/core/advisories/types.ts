@@ -32,6 +32,8 @@ export interface SpecExemptionProof {
   readonly state: 'passed';
   readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius';
   readonly value: number | string;
+  /** Explicit scope kind; defaults to `'element'`. Only `'frame-backdrop'` may exempt raw frame pixels. */
+  readonly scopeKind?: 'element' | 'frame-backdrop';
 }
 
 export interface NestedCardChainFact {
@@ -152,15 +154,19 @@ export type ActionBarPhysicalSlot =
   | 'footer-right'
   | 'footer-left'
   | 'footer-center'
+  | 'footer-stretch'
   | 'sticky-footer-right'
   | 'sticky-footer-left'
   | 'sticky-footer-center'
+  | 'sticky-footer-stretch'
   | 'header-right'
   | 'header-left'
   | 'header-center'
+  | 'header-stretch'
   | 'inline-form-left'
   | 'inline-form-right'
   | 'inline-form-center'
+  | 'inline-form-stretch'
   | 'footer-between'
   | 'unknown';
 
@@ -168,15 +174,19 @@ export type ActionBarLogicalSlot =
   | 'footer-end'
   | 'footer-start'
   | 'footer-center'
+  | 'footer-stretch'
   | 'sticky-footer-end'
   | 'sticky-footer-start'
   | 'sticky-footer-center'
+  | 'sticky-footer-stretch'
   | 'header-end'
   | 'header-start'
   | 'header-center'
+  | 'header-stretch'
   | 'inline-form-start'
   | 'inline-form-end'
   | 'inline-form-center'
+  | 'inline-form-stretch'
   | 'footer-between'
   | 'unknown';
 
@@ -301,6 +311,7 @@ export interface ConsistencyBucketSummary {
   readonly totalDenominator: number;
   readonly conflictCount: number;
   readonly unknownCount: number;
+  readonly incompleteCount: number;
   readonly untemplatedCount: number;
   readonly distribution: Readonly<Record<string, number>>;
   readonly status: 'advisory-emitted' | 'consistent' | 'skipped';

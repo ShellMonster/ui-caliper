@@ -7,7 +7,6 @@ import type {
   StandardsWorkspaceFacts,
 } from '../../../../../core/advisories/types.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { buildSelector } from '../../../page-shared/selectors.js';
 import {
   collectFormLabelGroups,
   extractActionBarsFromContainer,
@@ -16,6 +15,7 @@ import {
 } from './action-bars.js';
 import {
   collectBoundedTree,
+  createFastSelectorBuilder,
   createSafeElementReadCache,
   getSafeDocument,
   getViewportSize,
@@ -52,11 +52,6 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-/**
- * Measures actual rendered text-node glyph overflow inside `textHost` using `Range`,
- * so decorative `::after` / `::before` pseudo-elements that inflate `scrollWidth` NEVER
- * produce false nav text ellipsis reports.
- */
 function measureActualTextRangeOverflow(
   textHost: Element,
   hostRect: DOMRect,
@@ -100,17 +95,20 @@ function measureActualTextRangeOverflow(
 function hasKpiCardSemantics(el: Element): boolean {
   const txt = (el.textContent ?? '').trim();
   if (!txt) return false;
-  // Require metric/numeric semantics or KPI label+value structure (not plain empty/label boxes)
   const hasDigit = /\d/.test(txt);
   const childBlocks = el.children ? el.children.length : 0;
   return hasDigit || childBlocks >= 2;
 }
 
+function isClippedOverflow(style: CSSStyleDeclaration): boolean {
+  const ox = (style.overflowX || style.overflow || 'visible').toLowerCase();
+  return ox !== 'visible';
+}
+
 /**
  * Pure browser collector for workspace craft facts, surface profile signals,
  * and action-bar/drawer/modal archetype + slot extraction.
- * Strictly obeys `maxNodes` on BOTH DOM visits and `getBoundingClientRect()` reads,
- * enforces all wire caps (`<= 64`) with `truncated = true`, and runs safely in null-prototype VM.
+ * Uses ONLY the single bounded tree snapshot (zero unbounded `querySelectorAll` calls).
  */
 export function collectWorkspaceFacts(
   root: Element | null,
@@ -118,6 +116,7 @@ export function collectWorkspaceFacts(
     readonly maxNodes?: number;
     readonly cache?: ElementReadCache;
     readonly snapshot?: BoundedTreeSnapshot;
+    readonly getSelector?: (el: Element) => string;
   } = {},
 ): StandardsWorkspaceFacts {
   const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES;
@@ -125,6 +124,7 @@ export function collectWorkspaceFacts(
   const { vw, vh } = getViewportSize(root);
   const doc = getSafeDocument(root);
   const snapshot = options.snapshot ?? collectBoundedTree(root, maxNodes);
+  const getSelector = options.getSelector ?? createFastSelectorBuilder(snapshot.elements);
 
   if (snapshot.elements.length === 0) {
     return {
@@ -146,7 +146,6 @@ export function collectWorkspaceFacts(
   let truncated = snapshot.truncated;
   const elements = snapshot.elements;
 
-  // Partition single bounded tree snapshot into role buckets in ONE O(N) pass!
   const navContainers: Element[] = [];
   const tableRows: Element[] = [];
   const formControls: Element[] = [];
@@ -171,8 +170,10 @@ export function collectWorkspaceFacts(
     if (tag === 'FORM') formContainers.push(el);
   }
 
-  // Build descendant index per dialog / form / nav from the ALREADY-BOUNDED elements list!
+  // Build bounded descendant indices from `elements` ONLY (zero extra DOM queries!).
   const navItemsByNav = new Map<Element, Element[]>();
+  const navLinkSet = new Set<Element>();
+  const spansByNavLink = new Map<Element, Element[]>();
   const descendantsByDialog = new Map<Element, Element[]>();
   const descendantsByForm = new Map<Element, Element[]>();
   const dialogSet = new Set(dialogContainers);
@@ -183,14 +184,24 @@ export function collectWorkspaceFacts(
     let cur: Element | null = el.parentElement;
     let hops = 0;
     let matchedNav = false;
+    let matchedNavLink = false;
     let matchedDlg = false;
     let matchedForm = false;
+    const isSpan = el.tagName === 'SPAN';
+
     while (cur && hops < 16) {
       if (!matchedNav && navSet.has(cur) && safeElementMatches(el, NAV_ITEM_SEL)) {
         const list = navItemsByNav.get(cur) ?? [];
         list.push(el);
         navItemsByNav.set(cur, list);
+        navLinkSet.add(el);
         matchedNav = true;
+      }
+      if (isSpan && !matchedNavLink && navLinkSet.has(cur)) {
+        const list = spansByNavLink.get(cur) ?? [];
+        if (list.length < 8) list.push(el);
+        spansByNavLink.set(cur, list);
+        matchedNavLink = true;
       }
       if (!matchedDlg && dialogSet.has(cur)) {
         const list = descendantsByDialog.get(cur) ?? [];
@@ -204,13 +215,13 @@ export function collectWorkspaceFacts(
         descendantsByForm.set(cur, list);
         matchedForm = true;
       }
-      if (matchedNav && matchedDlg && matchedForm) break;
+      if (matchedNav && (!isSpan || matchedNavLink) && matchedDlg && matchedForm) break;
       cur = cur.parentElement;
       hops++;
     }
   }
 
-  // 1. Docked primary sidebar & wide-desktop primary nav ellipsis (capped strictly at 64!)
+  // 1. Docked primary sidebar & wide-desktop primary nav ellipsis
   let hasDockedPrimarySidebar = false;
   const desktopPrimaryNavEllipsis: PrimaryNavEllipsisFact[] = [];
 
@@ -237,22 +248,24 @@ export function collectWorkspaceFacts(
     const isPrimaryTopNav = nr.top <= 120 && nr.width >= vw * 0.35 && navLinks.length >= 2;
     if (vw >= 1024 && (isPrimaryTopNav || (isDockedSidebar && navLinks.length >= 3))) {
       if (isDockedSidebar && nr.width < 84) continue;
-      const navId = buildSelector(nav);
+      const navId = getSelector(nav);
       for (const link of navLinks) {
+        // Use ONLY bounded visited spans (NEVER unbounded link.querySelectorAll('span')!)
+        const boundedSpans = spansByNavLink.get(link) ?? [];
         const textHost =
-          (typeof link.querySelectorAll === 'function'
-            ? Array.from(link.querySelectorAll('span')).find((sp) => {
-                const ss = cache.getStyle(sp);
-                return ss.textOverflow === 'ellipsis' && ss.whiteSpace === 'nowrap';
-              })
-            : undefined) ?? link;
+          boundedSpans.find((sp) => {
+            const ss = cache.getStyle(sp);
+            return ss.textOverflow === 'ellipsis' && ss.whiteSpace === 'nowrap' && isClippedOverflow(ss);
+          }) ?? link;
         const ts = cache.getStyle(textHost);
-        if (ts.whiteSpace !== 'nowrap' || ts.textOverflow !== 'ellipsis') continue;
+        // Require actual clipping (`overflow !== 'visible'`) alongside nowrap + ellipsis!
+        if (ts.whiteSpace !== 'nowrap' || ts.textOverflow !== 'ellipsis' || !isClippedOverflow(ts)) {
+          continue;
+        }
         const sw = textHost.scrollWidth;
         const cw = textHost.clientWidth;
         if (sw <= cw + 1) continue;
 
-        // Measure actual text-node Range overflow (immune to ::after pseudo-element width!)
         const rangeOverflowPx = measureActualTextRangeOverflow(
           textHost,
           cache.getRect(textHost),
@@ -268,7 +281,7 @@ export function collectWorkspaceFacts(
             navId,
             isDockedPrimarySidebar: isDockedSidebar,
             viewportWidth: vw,
-            itemAtomId: buildSelector(link),
+            itemAtomId: getSelector(link),
             label: (link.textContent ?? '').trim().slice(0, 64),
             scrollWidth: sw,
             clientWidth: cw,
@@ -279,7 +292,7 @@ export function collectWorkspaceFacts(
     }
   }
 
-  // 2. Surface profile counts (strictly from bounded snapshot)
+  // 2. Surface profile counts
   let measuredTableRowCount = 0;
   for (const r of tableRows) {
     if (isVisibleBox(cache.getRect(r), cache.getStyle(r))) measuredTableRowCount++;
@@ -308,8 +321,8 @@ export function collectWorkspaceFacts(
     }
   }
 
-  // 3. Peer filter label inconsistency (strict horizontal filter-bar row check: >= 4 controls on
-  //    one horizontal band, excluding regular multi-row 2+2+1 forms!)
+  // 3. Peer filter label inconsistency: strictly SAME single horizontal filter row
+  //    (excludes 2+2+1 regular forms AND excludes 4 unlabeled row-1 + 1 labeled row-2 forms!)
   const peerFilterGroups: PeerFilterGroupFact[] = [];
   const controlsByParent = new Map<Element, Element[]>();
   for (const ctrl of visibleFilterControls) {
@@ -330,10 +343,8 @@ export function collectWorkspaceFacts(
   for (const [container, controlsInGroup] of controlsByParent.entries()) {
     if (controlsInGroup.length < 5 || controlsInGroup.length > 24) continue;
     const cr = cache.getRect(container);
-    if (cr.height > 180 || cr.width < 320) continue;
+    if (cr.height > 120 || cr.width < 320) continue;
 
-    // O(n log n) row sweep: require a dense horizontal filter row (>= 4 controls on the same row)
-    // so normal vertical/multi-row forms (e.g. 2+2+1) NEVER falsely trigger filter-bar craft!
     const withRects = controlsInGroup
       .map((el) => ({ el, rect: cache.getRect(el) }))
       .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
@@ -346,8 +357,8 @@ export function collectWorkspaceFacts(
         filterRows.push([item]);
       }
     }
-    const maxRowLen = Math.max(...filterRows.map((r) => r.length));
-    if (maxRowLen < 4 || filterRows.length > 2) continue;
+    // Strictly require a single horizontal peer row so multi-row forms (4 unlabeled row 1 + 1 labeled row 2) do not fire!
+    if (filterRows.length !== 1 || filterRows[0].length < 5) continue;
 
     let unlabeledCount = 0;
     let bareLabelCount = 0;
@@ -355,7 +366,7 @@ export function collectWorkspaceFacts(
     const bareLabelAtomIds: string[] = [];
 
     for (const { el: ctrl, rect: ctrlRect } of withRects) {
-      atomIds.push(buildSelector(ctrl));
+      atomIds.push(getSelector(ctrl));
       const prev = ctrl.previousElementSibling;
       let hasBareLabel = false;
       if (prev && (prev.tagName === 'LABEL' || prev.tagName === 'SPAN')) {
@@ -371,7 +382,7 @@ export function collectWorkspaceFacts(
           pr.right <= ctrlRect.left + 8
         ) {
           hasBareLabel = true;
-          bareLabelAtomIds.push(buildSelector(prev));
+          bareLabelAtomIds.push(getSelector(prev));
         }
       }
       if (!hasBareLabel && ctrl.parentElement && ctrl.parentElement !== container) {
@@ -385,7 +396,7 @@ export function collectWorkspaceFacts(
           const wt = (wrapperPrev.textContent ?? '').trim();
           if (isVisibleBox(wr, ws) && !isSrOnlyBox(wr, ws) && wt.length >= 2 && wt.length <= 24) {
             hasBareLabel = true;
-            bareLabelAtomIds.push(buildSelector(wrapperPrev));
+            bareLabelAtomIds.push(getSelector(wrapperPrev));
           }
         }
       }
@@ -399,7 +410,7 @@ export function collectWorkspaceFacts(
         break;
       }
       peerFilterGroups.push({
-        containerId: buildSelector(container),
+        containerId: getSelector(container),
         unlabeledCount,
         bareLabelCount,
         atomIds: atomIds.slice(0, 12),
@@ -409,8 +420,7 @@ export function collectWorkspaceFacts(
     }
   }
 
-  // 4. KPI orphan last row (strictly static uniform >= 4-column KPI metric grids e.g. 4+1,
-  //    using O(n log n) sorted row bucketing and requiring KPI card semantics!)
+  // 4. KPI orphan last row: strictly static uniform 4+1 KPI metric grid (row1=4, row2=1, total=5)
   const kpiGrids: KpiGridFact[] = [];
   for (const el of gridCandidates.slice(0, 400)) {
     const s = cache.getStyle(el);
@@ -418,14 +428,13 @@ export function collectWorkspaceFacts(
     if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
     if (el.getAttribute('aria-busy') === 'true') continue;
     const rawChildren = el.children ? Array.from(el.children) : [];
-    if (rawChildren.length < 5 || rawChildren.length > 24) continue;
+    if (rawChildren.length !== 5) continue;
 
     const children = rawChildren
       .map((ch) => ({ el: ch, rect: cache.getRect(ch), style: cache.getStyle(ch) }))
       .filter((c) => isVisibleBox(c.rect, c.style));
-    if (children.length < 5 || children.length > 24) continue;
+    if (children.length !== 5) continue;
 
-    // Require valid card dimensions + KPI metric content semantics (never plain empty/text boxes)
     let validCards = true;
     for (const c of children) {
       if (c.rect.width < 100 || c.rect.height < 48 || c.rect.height > 260 || !hasKpiCardSemantics(c.el)) {
@@ -435,7 +444,6 @@ export function collectWorkspaceFacts(
     }
     if (!validCards) continue;
 
-    // O(n log n) sorted row sweep
     children.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
     const rowBuckets: (typeof children)[] = [];
     for (const ch of children) {
@@ -446,13 +454,10 @@ export function collectWorkspaceFacts(
         rowBuckets.push([ch]);
       }
     }
-    if (rowBuckets.length < 2) continue;
-    const firstCols = rowBuckets[0].length;
-    const lastCols = rowBuckets[rowBuckets.length - 1].length;
-    // Strictly require >= 4 columns (e.g. 4+1), rejecting 3+1 plain boxes!
-    if (firstCols < 4 || lastCols !== 1) continue;
-    const middleConsistent = rowBuckets.slice(0, -1).every((b) => b.length === firstCols);
-    if (!middleConsistent) continue;
+    // Strict contract geometry: exactly 2 rows of [4, 1]
+    if (rowBuckets.length !== 2 || rowBuckets[0].length !== 4 || rowBuckets[1].length !== 1) {
+      continue;
+    }
 
     const avgW = children.reduce((sum, c) => sum + c.rect.width, 0) / children.length;
     const uniformWidth = children.every((c) => Math.abs(c.rect.width - avgW) <= Math.max(8, avgW * 0.08));
@@ -463,17 +468,17 @@ export function collectWorkspaceFacts(
       break;
     }
     kpiGrids.push({
-      containerId: buildSelector(el),
-      columns: firstCols,
-      totalItems: children.length,
-      lastRowItems: lastCols,
+      containerId: getSelector(el),
+      columns: 4,
+      totalItems: 5,
+      lastRowItems: 1,
       uniformWidth: true,
       isStaticGrid: true,
-      atomIds: children.map((c) => buildSelector(c.el)).slice(0, 12),
+      atomIds: children.map((c) => getSelector(c.el)),
     });
   }
 
-  // 5. Action bars inside drawers, modals, and page forms (including rootSelector self-match!)
+  // 5. Action bars & form label groups
   const actionBars: ExtractedActionBarFact[] = [];
   const seenDialogs = new Set<Element>();
 
@@ -492,6 +497,7 @@ export function collectWorkspaceFacts(
       kind,
       descendantsByDialog.get(dlg) ?? [],
       cache,
+      getSelector,
     );
     if (bar) {
       if (actionBars.length >= WIRE_CAP_LIST) {
@@ -515,6 +521,7 @@ export function collectWorkspaceFacts(
       'page-form',
       descendantsByForm.get(form) ?? [],
       cache,
+      getSelector,
     );
     if (bar) {
       if (actionBars.length >= WIRE_CAP_LIST) {
@@ -525,8 +532,8 @@ export function collectWorkspaceFacts(
     }
   }
 
-  const formLabelGroups = collectFormLabelGroups(formContainers, descendantsByForm, cache);
-  if (formLabelGroups.length > WIRE_CAP_LIST) {
+  const formLabelsRes = collectFormLabelGroups(formContainers, descendantsByForm, cache, getSelector);
+  if (formLabelsRes.truncated || formLabelsRes.groups.length > WIRE_CAP_LIST) {
     truncated = true;
   }
 
@@ -540,7 +547,7 @@ export function collectWorkspaceFacts(
     kpiGrids,
     desktopPrimaryNavEllipsis,
     actionBars,
-    formLabelGroups: formLabelGroups.slice(0, WIRE_CAP_LIST),
+    formLabelGroups: formLabelsRes.groups.slice(0, WIRE_CAP_LIST),
     truncated,
     nodesVisited: snapshot.nodesVisited,
   };
@@ -548,8 +555,7 @@ export function collectWorkspaceFacts(
 
 /**
  * Self-contained browser entry for collecting bounded L2/L3 standards telemetry & workspace facts.
- * Runs a SINGLE bounded DOM traversal shared by both style telemetry and workspace facts.
- * Safe in null-prototype VM (without global `window`) and unshimmed Chromium.
+ * Runs ONE bounded DOM traversal and ONE O(N) selector index shared across all collectors.
  */
 export function collectStandards(options: CollectStandardsOptions = {}): StandardsWirePayload {
   const includeStyles = options.includeStyles !== false;
@@ -571,10 +577,11 @@ export function collectStandards(options: CollectStandardsOptions = {}): Standar
 
   const cache = createSafeElementReadCache(root, maxNodes);
   const snapshot = collectBoundedTree(root, maxNodes);
+  const getSelector = createFastSelectorBuilder(snapshot.elements);
 
   return {
     version: 1,
-    ...(includeStyles ? { styles: collectStyleTelemetry(root, { maxNodes, cache, snapshot }) } : {}),
-    ...(includeWorkspace ? { workspace: collectWorkspaceFacts(root, { maxNodes, cache, snapshot }) } : {}),
+    ...(includeStyles ? { styles: collectStyleTelemetry(root, { maxNodes, cache, snapshot, getSelector }) } : {}),
+    ...(includeWorkspace ? { workspace: collectWorkspaceFacts(root, { maxNodes, cache, snapshot, getSelector }) } : {}),
   };
 }

@@ -13,12 +13,13 @@ import {
   rgbColorDist,
 } from '../../../page-shared/paint.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { buildSelector } from '../../../page-shared/selectors.js';
 import {
   getSafeDocument,
   getViewportSize,
   isElementInViewport,
+  isInertOrAriaHidden,
   safeElementMatches,
+  WIRE_CAP_FORM_PAIRS,
 } from './bounds.js';
 
 function round2(n: number): number {
@@ -44,6 +45,14 @@ function isEditableField(el: Element): boolean {
   if (el.getAttribute('aria-readonly') === 'true') return false;
   if (el.getAttribute('aria-disabled') === 'true') return false;
   return true;
+}
+
+function isDisabledControl(el: Element): boolean {
+  if (typeof el.hasAttribute === 'function' && el.hasAttribute('disabled')) return true;
+  if (typeof el.getAttribute === 'function' && el.getAttribute('aria-disabled') === 'true') {
+    return true;
+  }
+  return false;
 }
 
 function hasFourVisibleBorders(style: CSSStyleDeclaration): boolean {
@@ -110,9 +119,13 @@ function toLogicalSlot(physical: ActionBarPhysicalSlot, dir: LayoutDirection): A
     physical === 'unknown' ||
     physical === 'footer-between' ||
     physical === 'footer-center' ||
+    physical === 'footer-stretch' ||
     physical === 'sticky-footer-center' ||
+    physical === 'sticky-footer-stretch' ||
     physical === 'header-center' ||
-    physical === 'inline-form-center'
+    physical === 'header-stretch' ||
+    physical === 'inline-form-center' ||
+    physical === 'inline-form-stretch'
   ) {
     return physical;
   }
@@ -147,22 +160,26 @@ export function extractActionBarsFromContainer(
   containerKind: 'drawer' | 'modal' | 'page-form',
   boundedDescendants: readonly Element[],
   cache: ElementReadCache,
+  getSelector: (el: Element) => string,
 ): ExtractedActionBarFact | null {
+  // Never cast consensus votes from inert or aria-hidden containers/subtrees!
+  if (isInertOrAriaHidden(container)) return null;
+
   const { vw, vh } = getViewportSize(container);
   const cRect = cache.getRect(container);
   const cStyle = cache.getStyle(container);
   if (!isVisibleBox(cRect, cStyle) || cRect.width < 180 || cRect.height < 80) return null;
-  // Exclude offscreen containers entirely so they never cast consensus votes.
   if (!isElementInViewport(cRect, vw, vh, 0.25)) return null;
 
   const dir: LayoutDirection = cStyle.direction === 'rtl' ? 'rtl' : 'ltr';
 
   const allFields: { el: Element; rect: DOMRect; editable: boolean }[] = [];
   const tables: Element[] = [];
-  const rawButtons: { el: Element; rect: DOMRect; style: CSSStyleDeclaration }[] = [];
+  const rawButtons: { el: Element; rect: DOMRect; style: CSSStyleDeclaration; disabled: boolean }[] = [];
 
   for (const el of boundedDescendants) {
     if (el === container) continue;
+    if (isInertOrAriaHidden(el)) continue;
     if (safeElementMatches(el, FIELD_SEL)) {
       const r = cache.getRect(el);
       const s = cache.getStyle(el);
@@ -192,14 +209,14 @@ export function extractActionBarsFromContainer(
         r.top <= cRect.top + 64;
       if (isTinyCornerClose) continue;
       if (r.width >= 32 && r.height >= 18) {
-        rawButtons.push({ el, rect: r, style: s });
+        rawButtons.push({ el, rect: r, style: s, disabled: isDisabledControl(el) });
       }
     }
   }
 
   if (rawButtons.length === 0) return null;
 
-  // O(n log n) sorted sweep row grouping (compare only against active tail row!).
+  // O(n log n) sorted sweep row grouping
   rawButtons.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
   const rows: (typeof rawButtons)[] = [];
   for (const item of rawButtons) {
@@ -225,6 +242,8 @@ export function extractActionBarsFromContainer(
 
   const candidateRows = rows
     .filter((row) => row.length >= 1 && row.length <= 4)
+    // Require at least ONE enabled interactive button (all-disabled bars do not cast votes!)
+    .filter((row) => row.some((b) => !b.disabled))
     .map((row) => {
       row.sort((a, b) => a.rect.left - b.rect.left);
       const left = row[0].rect.left;
@@ -323,12 +342,21 @@ export function extractActionBarsFromContainer(
     dLeft <= edgeTol &&
     dRight <= edgeTol;
 
+  // 50/50 full-width side-by-side buttons filling the container content band -> `*-stretch`, NOT `footer-left`!
+  const cPadL = Number.parseFloat(cStyle.paddingLeft) || 0;
+  const cPadR = Number.parseFloat(cStyle.paddingRight) || 0;
+  const innerWidth = Math.max(1, cRect.width - cPadL - cPadR);
+  const isFullWidthStretch =
+    !isSplitBetween &&
+    (clusterW >= innerWidth * 0.85 || (dLeft <= edgeTol && dRight <= edgeTol && clusterW >= cRect.width * 0.72));
+
   const isCentered =
+    !isFullWidthStretch &&
     Math.abs(dLeft - dRight) <= centerTol &&
     dLeft > 24 &&
     dRight > 24;
 
-  const slotForZone = (align: 'left' | 'center' | 'right'): ActionBarPhysicalSlot => {
+  const slotForZone = (align: 'left' | 'center' | 'right' | 'stretch'): ActionBarPhysicalSlot => {
     if (zone === 'header') return `header-${align}`;
     if (zone === 'sticky-footer') return `sticky-footer-${align}`;
     if (zone === 'inline-form') return `inline-form-${align}`;
@@ -338,6 +366,8 @@ export function extractActionBarsFromContainer(
   let physicalSlot: ActionBarPhysicalSlot = 'unknown';
   if (isSplitBetween && (zone === 'footer' || zone === 'sticky-footer')) {
     physicalSlot = 'footer-between';
+  } else if (isFullWidthStretch) {
+    physicalSlot = slotForZone('stretch');
   } else if (isCentered) {
     physicalSlot = slotForZone('center');
   } else if (dRight <= edgeTol && dLeft >= dRight + 24) {
@@ -387,7 +417,6 @@ export function extractActionBarsFromContainer(
         ? dir === 'rtl' ? 'start' : 'end'
         : primaryPhysicalSide;
 
-  // Readonly/disabled-only drawers are detail drawers, NEVER drawer-form!
   let archetype: ContainerArchetype = 'unknown';
   const role = (container.getAttribute('role') ?? '').toLowerCase();
   if (containerKind === 'drawer') {
@@ -410,7 +439,7 @@ export function extractActionBarsFromContainer(
   }
 
   return {
-    containerId: buildSelector(container),
+    containerId: getSelector(container),
     containerKind,
     archetype,
     direction: dir,
@@ -421,7 +450,7 @@ export function extractActionBarsFromContainer(
     ...(chosen.row.length >= 2 && Number.isFinite(minInternalGap) ? { gapPx: round2(minInternalGap) } : {}),
     ...(isSplitBetween ? { isSplitBetween: true } : {}),
     buttonCount: chosen.row.length,
-    atomIds: chosen.row.map((b) => buildSelector(b.el)),
+    atomIds: chosen.row.map((b) => getSelector(b.el)),
   };
 }
 
@@ -429,9 +458,13 @@ export function collectFormLabelGroups(
   forms: readonly Element[],
   descendantsByForm: ReadonlyMap<Element, readonly Element[]>,
   cache: ElementReadCache,
-): ExtractedFormLabelFact[] {
+  getSelector: (el: Element) => string,
+): { readonly groups: ExtractedFormLabelFact[]; readonly truncated: boolean } {
   const out: ExtractedFormLabelFact[] = [];
+  let truncated = false;
+
   for (const form of forms.slice(0, 16)) {
+    if (isInertOrAriaHidden(form)) continue;
     const doc = getSafeDocument(form);
     const formDir: LayoutDirection = cache.getStyle(form).direction === 'rtl' ? 'rtl' : 'ltr';
     const members = descendantsByForm.get(form) ?? [];
@@ -450,8 +483,13 @@ export function collectFormLabelGroups(
     let logicalStartAlignedCount = 0;
     const widths: number[] = [];
     const atomIds: string[] = [];
+    let countedPairs = 0;
 
     for (const label of labels) {
+      if (countedPairs >= WIRE_CAP_FORM_PAIRS) {
+        truncated = true;
+        break;
+      }
       const lr = cache.getRect(label);
       const ls = cache.getStyle(label);
       const labelDir: LayoutDirection =
@@ -459,9 +497,6 @@ export function collectFormLabelGroups(
       const isRtl = labelDir === 'rtl';
       const text = (label.textContent ?? '').trim();
       if (!text) continue;
-      if (/[:：]\s*$/.test(text)) colonCount++;
-      widths.push(lr.width);
-      atomIds.push(buildSelector(label));
 
       const forId = label.getAttribute('for');
       const ctrl =
@@ -473,18 +508,26 @@ export function collectFormLabelGroups(
       const cr = cache.getRect(ctrl);
       if (cr.width <= 0 || cr.height <= 0) continue;
 
+      let matched = false;
       if (cr.top >= lr.bottom - 2 && cr.top - lr.bottom <= 24) {
         verticalCount++;
+        matched = true;
       } else if (Math.abs(lr.top + lr.height / 2 - (cr.top + cr.height / 2)) <= 16) {
         horizontalCount++;
+        matched = true;
         const align = ls.textAlign;
-        // RTL-aware mapping: in RTL, physical `right` is logical `start`, physical `left` is logical `end`.
         if (align === 'end' || (!isRtl && align === 'right') || (isRtl && align === 'left')) {
           logicalEndAlignedCount++;
         } else if (align === 'start' || (!isRtl && align === 'left') || (isRtl && align === 'right')) {
           logicalStartAlignedCount++;
         }
       }
+      if (!matched) continue;
+
+      countedPairs++;
+      if (/[:：]\s*$/.test(text)) colonCount++;
+      widths.push(lr.width);
+      if (atomIds.length < 12) atomIds.push(getSelector(label));
     }
 
     const total = horizontalCount + verticalCount;
@@ -498,7 +541,6 @@ export function collectFormLabelGroups(
       if (logicalEndAlignedCount >= Math.ceil(horizontalCount * 0.8)) {
         layout = 'horizontal-end';
       } else if (logicalStartAlignedCount >= Math.ceil(horizontalCount * 0.8)) {
-        // Explicit start alignment (e.g. RTL text-align: right or LTR text-align: left with varied widths)
         layout = widthSpread >= 12 || formDir === 'rtl' ? 'horizontal-start' : 'horizontal-neutral';
       } else if (widthSpread < 12) {
         layout = 'horizontal-neutral';
@@ -510,12 +552,12 @@ export function collectFormLabelGroups(
     }
 
     out.push({
-      containerId: buildSelector(form),
+      containerId: getSelector(form),
       layout,
-      colonRatio: round2(colonCount / labels.length),
-      pairCount: total,
-      atomIds: atomIds.slice(0, 12),
+      colonRatio: round2(colonCount / countedPairs),
+      pairCount: Math.min(total, WIRE_CAP_FORM_PAIRS),
+      atomIds,
     });
   }
-  return out;
+  return { groups: out, truncated };
 }

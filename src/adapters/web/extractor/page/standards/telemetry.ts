@@ -9,9 +9,9 @@ import type {
 } from '../../../../../core/advisories/types.js';
 import { hasVisualChrome, parseCssRgba } from '../../../page-shared/paint.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { buildSelector } from '../../../page-shared/selectors.js';
 import {
   collectBoundedTree,
+  createFastSelectorBuilder,
   createSafeElementReadCache,
   getSafeDocument,
   getViewportSize,
@@ -27,6 +27,7 @@ export interface CollectStyleTelemetryOptions {
   readonly maxNodes?: number;
   readonly cache?: ElementReadCache;
   readonly snapshot?: BoundedTreeSnapshot;
+  readonly getSelector?: (el: Element) => string;
 }
 
 const DEFAULT_MAX_NODES = 3_000;
@@ -185,11 +186,15 @@ interface CardRecord {
   readonly rect: DOMRect;
   readonly radius: number;
   readonly isWorkspaceShell: boolean;
+  hasLargeMedia: boolean;
+  hasSmallIcon: boolean;
+  hasHeading: boolean;
 }
 
 /**
  * Pure browser collector for AI-slop style telemetry (`S1`–`S10`).
- * Consumes a single shared bounded tree snapshot so the DOM is never walked twice.
+ * Consumes a single shared bounded tree snapshot and O(1) pre-indexed selector builder
+ * so 400+ sibling elements stay strictly O(N) with zero nested `querySelectorAll` scans.
  */
 export function collectStyleTelemetry(
   root: Element | null,
@@ -199,6 +204,7 @@ export function collectStyleTelemetry(
   const cache = options.cache ?? createSafeElementReadCache(root, maxNodes);
   const { vw, vh } = getViewportSize(root);
   const snapshot = options.snapshot ?? collectBoundedTree(root, maxNodes);
+  const getSelector = options.getSelector ?? createFastSelectorBuilder(snapshot.elements);
 
   const emptyHero: HeroSlotPresenceFact = {
     detected: false,
@@ -282,7 +288,7 @@ export function collectStyleTelemetry(
   const heroAtomIds: string[] = [];
 
   const doc = getSafeDocument(root);
-  if (doc?.body) {
+  if (doc?.body && snapshot.elements.includes(doc.body)) {
     const bs = cache.getStyle(doc.body);
     const bfs = Number.parseFloat(bs.fontSize);
     if (Number.isFinite(bfs) && bfs > 0) bodyFontSizePx = round2(bfs);
@@ -290,13 +296,78 @@ export function collectStyleTelemetry(
 
   for (const el of snapshot.elements) {
     const tag = el.tagName;
-    if (!tag || tag === 'SVG' || tag === 'PATH') continue;
+    if (!tag || tag === 'PATH') continue;
+
+    // Track SVG icon presence inside already-seen ancestor card without re-querying DOM.
+    if (tag === 'SVG') {
+      let curP: Element | null = el.parentElement;
+      let h = 0;
+      while (curP && h < 8) {
+        const card = cardByElement.get(curP);
+        if (card) {
+          card.hasSmallIcon = true;
+          break;
+        }
+        curP = curP.parentElement;
+        h++;
+      }
+      continue;
+    }
+
     const style = cache.getStyle(el);
     if (style.display === 'none') continue;
     const rect = cache.getRect(el);
     if (!isVisibleElement(rect, style)) continue;
 
-    const id = buildSelector(el);
+    // Attribute media / heading / emoji-icon signals to nearest enclosing card in O(depth).
+    if (tag === 'IMG' || tag === 'VIDEO' || tag === 'PICTURE') {
+      if (rect.width >= 96 && rect.height >= 72) {
+        let curP: Element | null = el.parentElement;
+        let h = 0;
+        while (curP && h < 8) {
+          const card = cardByElement.get(curP);
+          if (card) {
+            card.hasLargeMedia = true;
+            break;
+          }
+          curP = curP.parentElement;
+          h++;
+        }
+      }
+    } else if (tag === 'H2' || tag === 'H3' || tag === 'H4' || tag === 'H5') {
+      let curP: Element | null = el.parentElement;
+      let h = 0;
+      while (curP && h < 8) {
+        const card = cardByElement.get(curP);
+        if (card) {
+          card.hasHeading = true;
+          break;
+        }
+        curP = curP.parentElement;
+        h++;
+      }
+    } else if (
+      (tag === 'SPAN' || tag === 'DIV') &&
+      rect.width >= 16 &&
+      rect.width <= 56 &&
+      rect.height >= 16 &&
+      rect.height <= 56 &&
+      hasEmojiGlyph(directOwnText(el))
+    ) {
+      let curP: Element | null = el.parentElement;
+      let h = 0;
+      while (curP && h < 8) {
+        const card = cardByElement.get(curP);
+        if (card) {
+          card.hasSmallIcon = true;
+          break;
+        }
+        curP = curP.parentElement;
+        h++;
+      }
+    }
+
+    const id = getSelector(el);
     const bgImg = style.backgroundImage || '';
     const hasGradient = /gradient\(/i.test(bgImg);
     const bgClip =
@@ -305,7 +376,6 @@ export function collectStyleTelemetry(
       '';
     const isTextClip = bgClip.toLowerCase().includes('text');
 
-    // S1/S2: Gradients & gradient-clip headlines + gradient buttons
     if (hasGradient) {
       gradientCount++;
       if (gradientSurfaceAtomIds.length < WIRE_CAP_ATOM_IDS) gradientSurfaceAtomIds.push(id);
@@ -350,7 +420,6 @@ export function collectStyleTelemetry(
       }
     }
 
-    // S3: Blur orbs (>= 32px) & resting neon glow shadows
     const blurPx = parseBlurPx(style.filter);
     if (blurPx >= 32 && rect.width >= 60 && rect.height >= 60) {
       blurOrbCount++;
@@ -363,7 +432,6 @@ export function collectStyleTelemetry(
       if (restingGlowColors.length < WIRE_CAP_ATOM_IDS) restingGlowColors.push(glowHex);
     }
 
-    // S6: Eyebrow pills & infinite ping dots
     const radius = parseMaxBorderRadius(style, rect.width, rect.height);
     const isPillShape =
       rect.height >= 18 &&
@@ -397,7 +465,6 @@ export function collectStyleTelemetry(
       if (infinitePingDotAtomIds.length < WIRE_CAP_ATOM_IDS) infinitePingDotAtomIds.push(id);
     }
 
-    // S7 & S9: H1, centered hero slots, centered long prose
     if (tag === 'H1') {
       const fs = Number.parseFloat(style.fontSize);
       if (Number.isFinite(fs) && fs > 0 && (h1FontSizePx === undefined || fs > h1FontSizePx)) {
@@ -470,7 +537,6 @@ export function collectStyleTelemetry(
       }
     }
 
-    // S8: Structural UI Emoji slots
     if (STRUCTURAL_EMOJI_TAGS.has(tag) && !isInsideUgcOrEditor(el)) {
       const own = directOwnText(el);
       if (own.length > 0 && own.length <= 64 && hasEmojiGlyph(own)) {
@@ -479,7 +545,6 @@ export function collectStyleTelemetry(
       }
     }
 
-    // S4, S5, S10: Card containers, nesting depth, radii, concentric corners
     if (isCardLikeContainer(el, rect, style)) {
       const isWorkspaceShell =
         tag === 'MAIN' || (rect.width >= vw * 0.72 && rect.height >= vh * 0.65);
@@ -492,7 +557,6 @@ export function collectStyleTelemetry(
         }
       }
 
-      // Walk recorded card ancestors via parentElement (bounded <= 16 hops)
       const ancestors: CardRecord[] = [];
       let curParent: Element | null = el.parentElement;
       let hops = 0;
@@ -540,7 +604,16 @@ export function collectStyleTelemetry(
         }
       }
 
-      const cardRec: CardRecord = { el, id, rect, radius, isWorkspaceShell };
+      const cardRec: CardRecord = {
+        el,
+        id,
+        rect,
+        radius,
+        isWorkspaceShell,
+        hasLargeMedia: false,
+        hasSmallIcon: false,
+        hasHeading: false,
+      };
       cardByElement.set(el, cardRec);
       if (el.parentElement && !isWorkspaceShell) {
         const siblings = cardParents.get(el.parentElement) ?? [];
@@ -550,7 +623,7 @@ export function collectStyleTelemetry(
     }
   }
 
-  // S5: Isomorphic icon feature cards (bounded by already-discovered elements)
+  // S5: Isomorphic icon feature cards computed purely from single-pass CardRecord flags!
   const iconCardGroups: IconCardGroupFact[] = [];
   for (const [parentEl, cards] of cardParents.entries()) {
     if (cards.length < 3) continue;
@@ -562,42 +635,15 @@ export function collectStyleTelemetry(
     let mediaCards = 0;
     let iconTitleCards = 0;
     for (const card of cards) {
-      const mediaNodes = typeof card.el.querySelectorAll === 'function'
-        ? Array.from(card.el.querySelectorAll('img, video, picture')).slice(0, 8)
-        : [];
-      const hasLargeMedia = mediaNodes.some((m) => {
-        const mr = cache.getRect(m);
-        return mr.width >= 96 && mr.height >= 72;
-      });
-      if (hasLargeMedia) {
-        mediaCards++;
-        continue;
-      }
-      const hasSmallIcon =
-        (typeof card.el.querySelector === 'function' && card.el.querySelector('svg') !== null) ||
-        (typeof card.el.querySelectorAll === 'function' &&
-          Array.from(card.el.querySelectorAll('span, div'))
-            .slice(0, 12)
-            .some((n) => {
-              const nr = cache.getRect(n);
-              return (
-                nr.width >= 16 &&
-                nr.width <= 56 &&
-                nr.height >= 16 &&
-                nr.height <= 56 &&
-                hasEmojiGlyph(directOwnText(n))
-              );
-            }));
-      const hasHeading =
-        typeof card.el.querySelector === 'function' && card.el.querySelector('h2, h3, h4, h5') !== null;
-      if (hasSmallIcon && hasHeading) iconTitleCards++;
+      if (card.hasLargeMedia) mediaCards++;
+      else if (card.hasSmallIcon && card.hasHeading) iconTitleCards++;
     }
 
     const isMediaOrCatalog = mediaCards >= Math.ceil(cards.length / 2);
     if (iconTitleCards >= 3 || isMediaOrCatalog) {
       if (iconCardGroups.length < WIRE_CAP_LIST) {
         iconCardGroups.push({
-          groupId: buildSelector(parentEl),
+          groupId: getSelector(parentEl),
           cardCount: isMediaOrCatalog ? cards.length : iconTitleCards,
           isMediaOrCatalog,
           atomIds: cards.map((c) => c.id).slice(0, 12),

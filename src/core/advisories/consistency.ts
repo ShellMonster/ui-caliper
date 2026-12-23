@@ -1,6 +1,10 @@
 import { round2 } from '../geometry.js';
 import { compareCanonicalStrings } from '../order.js';
 import type { LayoutDirection, PlatformKind, ReportLang } from '../types/base.js';
+import {
+  exactTwoTailedBinomialPValue,
+  exactUpperTailConsensusPValue,
+} from './binomial.js';
 import type {
   BreakpointTier,
   ConsistencyBucketSummary,
@@ -12,6 +16,8 @@ import type {
   StandardsWorkspaceFacts,
 } from './types.js';
 
+export { exactTwoTailedBinomialPValue, exactUpperTailConsensusPValue };
+
 export const DEFAULT_MIN_TEMPLATES = 10;
 export const DEFAULT_MIN_CONSENSUS_RATIO = 0.9;
 export const DEFAULT_ALPHA = 0.05;
@@ -21,38 +27,6 @@ const NON_VOTABLE_ARCHETYPES: ReadonlySet<ContainerArchetype> = new Set([
   'detail-drawer',
   'unknown',
 ]);
-
-// Lanczos approximation coefficients (g = 7, n = 9) for full IEEE-754 double precision logGamma.
-const LANCZOS_COEFFS = [
-  0.99999999999980993,
-  676.5203681218851,
-  -1259.1392167224028,
-  771.32342877765313,
-  -176.61502916214059,
-  12.507343278686905,
-  -0.13857109526572012,
-  9.9843695780195716e-6,
-  1.5056327351493116e-7,
-];
-
-function logGamma(z: number): number {
-  if (z < 0.5) {
-    return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
-  }
-  const zm1 = z - 1;
-  let x = LANCZOS_COEFFS[0];
-  for (let i = 1; i < LANCZOS_COEFFS.length; i++) {
-    x += LANCZOS_COEFFS[i] / (zm1 + i);
-  }
-  const t = zm1 + 7.5;
-  return 0.5 * Math.log(2 * Math.PI) + (zm1 + 0.5) * Math.log(t) - t + Math.log(x);
-}
-
-function logChoose(n: number, k: number): number {
-  if (k < 0 || k > n) return -Infinity;
-  if (k === 0 || k === n) return 0;
-  return logGamma(n + 1) - logGamma(k + 1) - logGamma(n - k + 1);
-}
 
 export function classifyBreakpointTier(viewportWidth: number): BreakpointTier {
   if (viewportWidth < 600) return 'compact';
@@ -68,39 +42,6 @@ export function normalizeSlotFamily(logicalSlot: string): string {
     return 'any-footer-start';
   }
   return logicalSlot;
-}
-
-/**
- * High-precision log-space exact two-tailed binomial p-value under H0: p = 0.5:
- * `p2 = min(1, 2 * sum_{j=hi..n} C(n, j) * 2^(-n))`, where `hi = max(k, n - k)`.
- * - Preserves full IEEE-754 dynamic range down to ~1e-300 (e.g. `p(49, 50) ≈ 9.059419880941277e-14`,
- *   never underflowing prematurely to `0`).
- * - Handles large `n` (e.g. `p(4097, 8192) ≈ 0.9912`) accurately without artificial clamping!
- */
-export function exactTwoTailedBinomialPValue(k: number, n: number): number {
-  if (!Number.isInteger(n) || !Number.isInteger(k) || n <= 0 || k < 0 || k > n) {
-    return 1;
-  }
-  const hi = Math.max(k, n - k);
-  if (hi * 2 <= n) return 1;
-
-  const nLn2 = n * Math.LN2;
-  // Exact term log-probability at j = hi, then step upward using log(P(j+1)) = log(P(j)) + log((n-j)/(j+1)).
-  // Because hi > n/2, terms decrease strictly monotonically for j >= hi.
-  let logTerm = logChoose(n, hi) - nLn2;
-  const maxLog = logTerm;
-  let scaledSum = 1; // exp(logTerm - maxLog) for j = hi
-
-  for (let j = hi; j < n; j++) {
-    logTerm += Math.log(n - j) - Math.log(j + 1);
-    const diff = logTerm - maxLog;
-    if (diff < -42) break; // contribution < 5.7e-19 relative to leading term
-    scaledSum += Math.exp(diff);
-  }
-
-  const logTwoTail = Math.LN2 + maxLog + Math.log(scaledSum);
-  if (logTwoTail >= 0) return 1;
-  return Math.exp(logTwoTail);
 }
 
 interface TestedBucketRecord {
@@ -181,7 +122,8 @@ function compareObservationsCanonical(a: CrossViewObservation, b: CrossViewObser
     compareCanonicalStrings(a.templateKey ?? '', b.templateKey ?? '') ||
     compareCanonicalStrings(a.viewId, b.viewId) ||
     compareCanonicalStrings(a.logicalSlot, b.logicalSlot) ||
-    compareCanonicalStrings(a.primaryLogicalSide ?? '', b.primaryLogicalSide ?? '')
+    compareCanonicalStrings(a.primaryLogicalSide ?? '', b.primaryLogicalSide ?? '') ||
+    Number(a.complete !== false) - Number(b.complete !== false)
   );
 }
 
@@ -190,13 +132,13 @@ function compareObservationsCanonical(a: CrossViewObservation, b: CrossViewObser
  *
  * - Strictly stratifies by `(platform, breakpointTier, archetype, direction)` so desktop
  *   (`1440px`), tablet, and mobile (`393px`) or confirm modals vs edit drawers are NEVER mixed.
- * - Requires explicit non-empty `templateKey` values to count toward the distinct-template gate.
- * - 100% order-independent deterministic deduplication across canonical instances and templates;
- *   conflicting same-instance `templateKey` or trait values are deterministically isolated as
- *   conflicts and honestly counted in the denominator (`n + u`).
- * - Applies Benjamini-Hochberg (BH) multiplicity control across ALL tested buckets (never
- *   pre-filtering low-consensus tests before BH!) using log-space exact binomial tail p-values.
- * - Strictly L3 advisory (`affectsScore: false`, `affectsGate: false`).
+ * - Keeps `(pageKey, surfaceKey)` bound as atomic tuples so fabricated cross-observation pairs
+ *   can never occur.
+ * - Counts conflicting, unknown, incomplete (`complete: false`), and untemplated (missing
+ *   `templateKey`) observations honestly in the stratum denominator (`totalDenominator = n + u`).
+ * - Uses upper-tail consensus p-values (`exactUpperTailConsensusPValue`, NEVER reflecting
+ *   `mode <= n/2` to `n - mode`!) with Benjamini-Hochberg multiplicity control across ALL tested
+ *   buckets (never pre-filtering low-consensus tests before BH!).
  */
 export function analyzeCrossViewConsistency(
   observations: readonly CrossViewObservation[],
@@ -205,9 +147,9 @@ export function analyzeCrossViewConsistency(
   const thresholds = resolveThresholds(options);
   const lang: ReportLang = options?.lang ?? 'en';
 
-  // Canonical sort guarantees 100% order independence regardless of caller input ordering.
+  // Keep complete===false observations in their stratum so incomplete coverage dilutes denominator!
   const sortedObs = [...observations]
-    .filter((obs) => obs.complete !== false && !NON_VOTABLE_ARCHETYPES.has(obs.archetype))
+    .filter((obs) => !NON_VOTABLE_ARCHETYPES.has(obs.archetype))
     .sort(compareObservationsCanonical);
 
   interface StratumGroup {
@@ -218,7 +160,6 @@ export function analyzeCrossViewConsistency(
     readonly items: CrossViewObservation[];
   }
 
-  // Strictly stratify by (platform, breakpointTier, archetype, direction) — NEVER mix 1440px and 393px!
   const strataMap = new Map<string, StratumGroup>();
   for (const obs of sortedObs) {
     const breakpointTier = classifyBreakpointTier(obs.viewportWidth);
@@ -254,7 +195,6 @@ export function analyzeCrossViewConsistency(
   const sortedStrata = [...strataMap.entries()].sort(([a], [b]) => compareCanonicalStrings(a, b));
 
   for (const [stratumKey, stratum] of sortedStrata) {
-    // Group observations within this stratum by canonical instance `(pageKey, surfaceKey)`
     const byInstance = new Map<string, CrossViewObservation[]>();
     for (const obs of stratum.items) {
       const instKey = `${stratumKey}|${obs.pageKey}|${obs.surfaceKey}`;
@@ -266,12 +206,12 @@ export function analyzeCrossViewConsistency(
     const sortedInstances = [...byInstance.entries()].sort(([a], [b]) => compareCanonicalStrings(a, b));
     totalDedupedInstances += sortedInstances.length;
 
-    // Detect conflicting templateKeys on the same canonical instance deterministically (order-independent!)
     const instanceMeta = new Map<
       string,
       {
         readonly templateKey?: string;
         readonly templateConflict: boolean;
+        readonly hasIncomplete: boolean;
         readonly pageKey: string;
         readonly surfaceKey: string;
         readonly items: readonly CrossViewObservation[];
@@ -280,7 +220,9 @@ export function analyzeCrossViewConsistency(
 
     for (const [instKey, items] of sortedInstances) {
       const tplKeys = new Set<string>();
+      let hasIncomplete = false;
       for (const it of items) {
+        if (it.complete === false) hasIncomplete = true;
         const trimmed = it.templateKey?.trim();
         if (trimmed) tplKeys.add(trimmed);
         else totalUntemplatedObs++;
@@ -296,6 +238,7 @@ export function analyzeCrossViewConsistency(
         instanceMeta.set(instKey, {
           templateKey: vals[0],
           templateConflict: true,
+          hasIncomplete,
           pageKey: items[0].pageKey,
           surfaceKey: items[0].surfaceKey,
           items,
@@ -305,6 +248,7 @@ export function analyzeCrossViewConsistency(
         instanceMeta.set(instKey, {
           templateKey: onlyTpl,
           templateConflict: false,
+          hasIncomplete,
           pageKey: items[0].pageKey,
           surfaceKey: items[0].surfaceKey,
           items,
@@ -316,18 +260,19 @@ export function analyzeCrossViewConsistency(
       const bucketKey = `${stratumKey}|${trait}`;
       let bucketConflictCount = 0;
       let bucketUnknownCount = 0;
+      let bucketIncompleteCount = 0;
       let bucketUntemplatedCount = 0;
 
-      // Track every distinct declared templateKey in this stratum so conflicting or unknown
-      // templates are honestly counted in the denominator (`n + u`).
+      // Keep (pageKey, surfaceKey) bound atomically inside `pairs` so two observations
+      // `(Alpha, Zed)` and `(Beta, Cool)` can NEVER fabricate phantom `(Alpha, Cool)`.
       interface TemplateBucketState {
-        readonly pageKeys: Set<string>;
-        readonly surfaceKeys: Set<string>;
+        readonly pairs: Map<string, { readonly pageKey: string; readonly surfaceKey: string }>;
         readonly values: Set<string>;
         readonly viewIds: Set<string>;
         readonly atomIds: Set<string>;
         hasConflict: boolean;
         hasUnknown: boolean;
+        hasIncomplete: boolean;
       }
 
       const byTemplate = new Map<string, TemplateBucketState>();
@@ -335,13 +280,13 @@ export function analyzeCrossViewConsistency(
         let st = byTemplate.get(tplKey);
         if (!st) {
           st = {
-            pageKeys: new Set(),
-            surfaceKeys: new Set(),
+            pairs: new Map(),
             values: new Set(),
             viewIds: new Set(),
             atomIds: new Set(),
             hasConflict: false,
             hasUnknown: false,
+            hasIncomplete: false,
           };
           byTemplate.set(tplKey, st);
         }
@@ -350,12 +295,15 @@ export function analyzeCrossViewConsistency(
 
       for (const [instKey, meta] of instanceMeta.entries()) {
         if (!meta.templateKey) {
+          // Untemplated observation cannot inflate consensus votes, AND counts in denominator uncertainty!
           bucketUntemplatedCount++;
           continue;
         }
         const tplState = ensureTpl(meta.templateKey);
-        tplState.pageKeys.add(meta.pageKey);
-        tplState.surfaceKeys.add(meta.surfaceKey);
+        tplState.pairs.set(`${meta.pageKey}\0${meta.surfaceKey}`, {
+          pageKey: meta.pageKey,
+          surfaceKey: meta.surfaceKey,
+        });
         for (const it of meta.items) {
           tplState.viewIds.add(it.viewId);
           if (it.atomIds) {
@@ -363,6 +311,10 @@ export function analyzeCrossViewConsistency(
           }
         }
 
+        if (meta.hasIncomplete) {
+          tplState.hasIncomplete = true;
+          continue;
+        }
         if (meta.templateConflict) {
           tplState.hasConflict = true;
           bucketConflictCount++;
@@ -382,11 +334,8 @@ export function analyzeCrossViewConsistency(
                   it.primaryLogicalSide !== 'multi-or-none'
                 ? it.primaryLogicalSide
                 : undefined;
-          if (!val) {
-            sawUnknown = true;
-          } else {
-            measuredValues.add(val);
-          }
+          if (!val) sawUnknown = true;
+          else measuredValues.add(val);
         }
 
         if (measuredValues.size > 1) {
@@ -406,13 +355,17 @@ export function analyzeCrossViewConsistency(
         }
       }
 
-      // Resolve template-level votes and count conflicted/unknown templates honestly in denominator.
       const templateVotes: TemplateVote[] = [];
       let nonMeasuredTemplateCount = 0;
 
       for (const [tplKey, st] of [...byTemplate.entries()].sort(([a], [b]) =>
         compareCanonicalStrings(a, b),
       )) {
+        if (st.hasIncomplete) {
+          bucketIncompleteCount++;
+          nonMeasuredTemplateCount++;
+          continue;
+        }
         if (st.hasConflict || st.values.size > 1) {
           if (!st.hasConflict && st.values.size > 1) {
             bucketConflictCount++;
@@ -433,13 +386,18 @@ export function analyzeCrossViewConsistency(
           }
           continue;
         }
+
         const [onlyVal] = [...st.values];
-        const sortedPages = [...st.pageKeys].sort(compareCanonicalStrings);
-        const sortedSurfaces = [...st.surfaceKeys].sort(compareCanonicalStrings);
+        const sortedPairs = [...st.pairs.values()].sort(
+          (a, b) =>
+            compareCanonicalStrings(a.pageKey, b.pageKey) ||
+            compareCanonicalStrings(a.surfaceKey, b.surfaceKey),
+        );
+        const rep = sortedPairs[0];
         templateVotes.push({
           templateKey: tplKey,
-          pageKey: sortedPages[0],
-          surfaceKey: sortedSurfaces[0],
+          pageKey: rep.pageKey,
+          surfaceKey: rep.surfaceKey,
           value: onlyVal,
           viewIds: [...st.viewIds].sort(compareCanonicalStrings),
           atomIds: [...st.atomIds].sort(compareCanonicalStrings),
@@ -460,7 +418,9 @@ export function analyzeCrossViewConsistency(
       }
 
       const measuredTemplates = templateVotes.length;
-      const totalDenominator = measuredTemplates + nonMeasuredTemplateCount;
+      // Honest uncertainty denominator: measured + conflicted/unknown/incomplete + untemplated instances!
+      const uncertaintyCount = nonMeasuredTemplateCount + bucketUntemplatedCount;
+      const totalDenominator = measuredTemplates + uncertaintyCount;
       const distinctPages = new Set(templateVotes.map((t) => t.pageKey)).size;
 
       const baseSummary: Omit<
@@ -479,6 +439,7 @@ export function analyzeCrossViewConsistency(
         totalDenominator,
         conflictCount: bucketConflictCount,
         unknownCount: bucketUnknownCount,
+        incompleteCount: bucketIncompleteCount,
         untemplatedCount: bucketUntemplatedCount,
         distribution: distributionObj,
       };
@@ -510,19 +471,18 @@ export function analyzeCrossViewConsistency(
         continue;
       }
 
-      // Every eligible bucket that reaches hypothesis testing MUST enter BH multiplicity adjustment
-      // (NEVER pre-filter low-consensus 5/10 buckets before computing BH q-values!).
       const sortedCounts = [...templatesByValue.entries()].sort(
         (a, b) => b[1].length - a[1].length || compareCanonicalStrings(a[0], b[0]),
       );
       const [consensusValue, consensusTemplates] = sortedCounts[0];
       const consensusCount = consensusTemplates.length;
       const consensusRatio = consensusCount / totalDenominator;
-      const pValue = exactTwoTailedBinomialPValue(consensusCount, totalDenominator);
+      // Upper-tail consensus p-value: NEVER reflects mode <= n/2 (e.g. 1/10) into 9/10!
+      const pValue = exactUpperTailConsensusPValue(consensusCount, totalDenominator);
 
       const bucketIndex = bucketsOut.length;
 
-      if (sortedCounts.length === 1 && nonMeasuredTemplateCount === 0) {
+      if (sortedCounts.length === 1 && uncertaintyCount === 0) {
         bucketsOut.push({
           ...baseSummary,
           status: 'consistent',
@@ -577,7 +537,8 @@ export function analyzeCrossViewConsistency(
         bucketsOut.push({
           ...baseSummary,
           status: 'skipped',
-          skipReason: sortedCounts.length === 1 ? 'diluted-by-conflicts-or-unknowns' : 'bimodal-subpattern',
+          skipReason:
+            sortedCounts.length === 1 ? 'diluted-by-uncertainty' : 'bimodal-subpattern',
           pValue,
         });
         allTestedBuckets.push({
@@ -613,7 +574,7 @@ export function analyzeCrossViewConsistency(
     }
   }
 
-  // Compute Benjamini-Hochberg q-values over ALL `m = allTestedBuckets.length` tested families!
+  // Benjamini-Hochberg across ALL tested buckets (m = allTestedBuckets.length)
   const advisories: ConsistencyOutlierAdvisory[] = [];
   if (allTestedBuckets.length > 0) {
     const m = allTestedBuckets.length;
@@ -742,9 +703,6 @@ export interface CaliperSessionRecordContext {
   readonly complete?: boolean;
 }
 
-/**
- * Lightweight in-memory accumulator for E2E / multi-view sessions.
- */
 export class CaliperSession {
   private readonly observations: CrossViewObservation[] = [];
 

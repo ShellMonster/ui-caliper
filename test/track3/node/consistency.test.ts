@@ -92,7 +92,46 @@ describe('Offline Multi-View Cross-Page / Cross-Drawer Consistency Engine (Block
     // m = 3 tested buckets -> BH q-value MUST be 3 * 0.021484375 = 0.064453125 > 0.05!
     expect(drawerSlot?.bhAdjustedPValue).toBeCloseTo(0.064453125, 9);
     expect(drawerSlot?.skipReason).toBe('failed-statistical-gate');
-    expect(res.advisories).toEqual([]);
+    // Round 2 Blocker #8: 1 drawer-form at 9/10 + 3 strata with 10 distinct slots (mode = 1/10 each!)
+    // Mode 1/10 MUST NOT be reflected to 9/10 -> each 1/10 bucket has pValue = 1.0 -> BH across m=4 gives q = 4 * 0.021484375 = 0.0859375!
+    const uniformTenSlots = [
+      'footer-end',
+      'footer-start',
+      'footer-center',
+      'footer-stretch',
+      'header-end',
+      'header-start',
+      'header-center',
+      'inline-form-start',
+      'inline-form-end',
+      'footer-between',
+    ];
+    const fourFamilyObs: CrossViewObservation[] = [];
+    for (let i = 1; i <= 9; i++) {
+      fourFamilyObs.push(makeDrawerObs(i, { archetype: 'drawer-form', logicalSlot: 'footer-end', primaryLogicalSide: 'indistinguishable' }));
+    }
+    fourFamilyObs.push(makeDrawerObs(10, { archetype: 'drawer-form', logicalSlot: 'inline-form-start', primaryLogicalSide: 'indistinguishable' }));
+    for (const [fIdx, arch] of (['modal-form', 'modal-confirm', 'page-form-footer'] as const).entries()) {
+      for (let i = 0; i < 10; i++) {
+        fourFamilyObs.push(
+          makeDrawerObs(300 + fIdx * 20 + i, {
+            archetype: arch,
+            logicalSlot: uniformTenSlots[i],
+            primaryLogicalSide: 'indistinguishable',
+          }),
+        );
+      }
+    }
+    const fourFamilyRes = analyzeCrossViewConsistency(fourFamilyObs);
+    const modalConfirmBucket = fourFamilyRes.buckets.find(
+      (b) => b.archetype === 'modal-confirm' && b.trait === 'slot',
+    );
+    expect(modalConfirmBucket?.pValue).toBe(1);
+    const drawer4Bucket = fourFamilyRes.buckets.find(
+      (b) => b.archetype === 'drawer-form' && b.trait === 'slot',
+    );
+    expect(drawer4Bucket?.bhAdjustedPValue).toBeCloseTo(4 * 0.021484375, 9);
+    expect(fourFamilyRes.advisories).toEqual([]);
   });
 
   it('never mixes 1440px desktop and 393px mobile views, requires explicit templateKey, is order-independent, and counts conflict/unknown in denominator (Blocker #7)', () => {
@@ -151,6 +190,57 @@ describe('Offline Multi-View Cross-Page / Cross-Drawer Consistency Engine (Block
     const slotBucketC = conflictRes.buckets.find((b) => b.trait === 'slot');
     expect(slotBucketC?.totalDenominator).toBe(11);
     expect(conflictRes.advisories).toEqual([]);
+
+    // Round 2 Blocker #7b: appending an 11th complete=false OR missing-templateKey observation MUST dilute denominator to 11 (9/11 < 90%) -> NO alert!
+    const baseNineOneNoPrimary = baseTen.map((o) => ({
+      ...o,
+      primaryLogicalSide: 'indistinguishable' as const,
+    }));
+    const with11thIncomplete = [
+      ...baseNineOneNoPrimary,
+      makeDrawerObs(11, { complete: false, logicalSlot: 'footer-end', primaryLogicalSide: 'indistinguishable' }),
+    ];
+    const incompleteRes = analyzeCrossViewConsistency(with11thIncomplete);
+    expect(incompleteRes.buckets.find((b) => b.trait === 'slot')?.totalDenominator).toBe(11);
+    expect(incompleteRes.advisories).toEqual([]);
+
+    const with11thUntemplated = [
+      ...baseNineOneNoPrimary,
+      makeDrawerObs(11, { templateKey: undefined, logicalSlot: 'footer-end', primaryLogicalSide: 'indistinguishable' }),
+    ];
+    const untemplated11Res = analyzeCrossViewConsistency(with11thUntemplated);
+    expect(untemplated11Res.buckets.find((b) => b.trait === 'slot')?.totalDenominator).toBe(11);
+    expect(untemplated11Res.advisories).toEqual([]);
+
+    // Round 2 Blocker #7a: two observations (Alpha, Zed) and (Beta, Cool) sharing an outlier template
+    // MUST NEVER fabricate phantom pair (Alpha, Cool)!
+    const phantomCheckObs: CrossViewObservation[] = [];
+    for (let i = 1; i <= 9; i++) {
+      phantomCheckObs.push(makeDrawerObs(i, { logicalSlot: 'footer-end', primaryLogicalSide: 'indistinguishable' }));
+    }
+    phantomCheckObs.push(
+      makeDrawerObs(10, {
+        viewId: 'v-alpha',
+        pageKey: 'Alpha',
+        surfaceKey: 'Zed',
+        templateKey: 'SharedOutlierTpl',
+        logicalSlot: 'inline-form-start',
+        primaryLogicalSide: 'indistinguishable',
+      }),
+      makeDrawerObs(11, {
+        viewId: 'v-beta',
+        pageKey: 'Beta',
+        surfaceKey: 'Cool',
+        templateKey: 'SharedOutlierTpl',
+        logicalSlot: 'inline-form-start',
+        primaryLogicalSide: 'indistinguishable',
+      }),
+    );
+    const phantomRes = analyzeCrossViewConsistency(phantomCheckObs);
+    expect(phantomRes.advisories).toHaveLength(1);
+    const rep = phantomRes.advisories[0].outlierTemplates[0];
+    expect(`${rep.pageKey}/${rep.surfaceKey}`).toBe('Alpha/Zed');
+    expect(`${rep.pageKey}/${rep.surfaceKey}`).not.toBe('Alpha/Cool');
   });
 
   it('deduplicates same drawer across desktop viewports & shared templates, and detects clean 9/10 outlier', () => {

@@ -56,14 +56,14 @@ export function evaluateCraftAdvisories(
     });
   }
 
-  // 2. kpi-orphan-last-row (strictly >= 4-column static uniform KPI grid e.g. 4+1, never 3+1 boxes)
+  // 2. kpi-orphan-last-row (strictly static uniform 4+1 KPI grid per contract §5.1, never 3+1, 5+1, or 4+4+1)
   evaluatedCount++;
   const orphanHit = workspace.kpiGrids.find(
     (grid) =>
       grid.isStaticGrid &&
       grid.uniformWidth &&
-      grid.columns >= KPI_ORPHAN_MIN_COLUMNS &&
-      grid.totalItems > grid.columns &&
+      grid.columns === KPI_ORPHAN_MIN_COLUMNS &&
+      grid.totalItems === 5 &&
       grid.lastRowItems === 1,
   );
   if (orphanHit) {

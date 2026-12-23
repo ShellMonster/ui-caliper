@@ -67,6 +67,32 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
   });
 
   it('rejects conflicting identical-scope token sets and drawerActions unit without matching platform', () => {
+    // Blocker #4: conflicting identical-scope sets + canonical scope equivalence ("testId:foo" vs { testId: 'foo' })
+    expect(() =>
+      validateLayoutSpecV2({
+        version: 2,
+        rules: [],
+        designTokens: [
+          {
+            id: 'set-str-scope',
+            platform: 'web',
+            scope: 'testId:foo',
+            unit: 'px',
+            tolerance: 0,
+            values: { borderRadius: [12] },
+          },
+          {
+            id: 'set-obj-scope',
+            platform: 'web',
+            scope: { testId: 'foo' },
+            unit: 'px',
+            tolerance: 0,
+            values: { borderRadius: [8] },
+          },
+        ],
+      }),
+    ).toThrow(/Conflicting overlapping designTokens/);
+
     // Blocker #4: two sets targeting same (platform=web, scope=page, borderRadius)
     expect(() =>
       validateLayoutSpecV2({
@@ -225,6 +251,41 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
       nearest: 8,
       delta: 0.004,
     });
+
+    // Round 2 Blocker #10: allowed [8], measured 8.504, tolerance 0.5 -> MUST report measured=8.504, delta=0.504 (> 0.5)
+    const tolMatch = matchTokenValue([8], 8.504, 0.5);
+    expect(tolMatch.passed).toBe(false);
+    expect(tolMatch.delta).toBe(0.504);
+
+    const tolEvalRes = evaluateTokensV2({
+      spec: {
+        version: 2,
+        rules: [],
+        designTokens: [
+          {
+            id: 'tol-half',
+            platform: 'web',
+            scope: 'page',
+            unit: 'px',
+            tolerance: 0.5,
+            values: { spacing: [8] },
+          },
+        ],
+      },
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: 1280,
+      viewKey: 'v-tol',
+      scopeId: 'doc:0',
+      samples: [{ metric: 'spacing', value: 8.504, atomId: 'A-1' }],
+    });
+    expect(tolEvalRes.violations).toHaveLength(1);
+    expect(tolEvalRes.violations[0]).toMatchObject({
+      measured: 8.504,
+      nearest: 8,
+      delta: 0.504,
+      tolerance: 0.5,
+    });
   });
 });
 
@@ -282,6 +343,37 @@ describe('W3C DTCG 2025.10 Compiler & Edge-Case Hardening', () => {
   });
 
   it('rejects 64-hop ascending/descending alias chains, #/a.b misresolution, hybrid $ref+$value, and preserves alpha=0', () => {
+    // Round 2 Blocker #5: exact 32-hop symmetry in BOTH ascending AND descending key orders,
+    // and 33-hop rejection in BOTH orders!
+    const makeHopChain = (hops: number, descending: boolean) => {
+      const entries: [string, unknown][] = [
+        ['t00', { $type: 'dimension', $value: { value: 8, unit: 'px' } }],
+      ];
+      for (let i = 1; i <= hops; i++) {
+        const prev = `t${String(i - 1).padStart(2, '0')}`;
+        const cur = `t${String(i).padStart(2, '0')}`;
+        entries.push([cur, { $type: 'dimension', $value: `{${prev}}` }]);
+      }
+      if (descending) entries.reverse();
+      return Object.fromEntries(entries);
+    };
+    expect(parseDtcgTokens(makeHopChain(32, false)).tokens.t32).toMatchObject({ value: 8, unit: 'px' });
+    expect(parseDtcgTokens(makeHopChain(32, true)).tokens.t32).toMatchObject({ value: 8, unit: 'px' });
+    expect(() => parseDtcgTokens(makeHopChain(33, false))).toThrow(/chain depth exceeded/);
+    expect(() => parseDtcgTokens(makeHopChain(33, true))).toThrow(/chain depth exceeded/);
+
+    // Round 2 Blocker #10: DTCG compile preserves sub-cent 8.004px precision without rounding to 8
+    const compiledPrecise = compileDtcgToLayoutSpecV2(
+      { sp: { $type: 'dimension', fine: { $value: { value: 8.004, unit: 'px' } } } },
+      {
+        version: 1,
+        sets: [
+          { id: 'w', platform: 'web', scope: 'page', unit: 'px', tolerance: 0, metrics: { spacing: ['sp.*'] } },
+        ],
+      },
+    );
+    expect(compiledPrecise.spec.designTokens[0].values.spacing).toEqual([8.004]);
+
     // Blocker #5a: 64-hop chain in ASCENDING key order (t00 -> literal, t01 -> t00, ..., t63 -> t62)
     const ascendingChain: Record<string, unknown> = {
       t00: { $type: 'dimension', $value: { value: 8, unit: 'px' } },
@@ -572,6 +664,20 @@ describe('CLI/API importTokens Symlink & Input Protection (Blocker #1)', () => {
       await expect(
         importTokens({ tokensPath, mappingPath, outPath: join(symDir, 'escaped.json') }),
       ).rejects.toThrow(/symlink/i);
+
+      // Round 2 Blocker #1: absolute-path symlink ancestor escape `out/alias/nested/spec`
+      // where `out/alias -> ../external` and `external/nested/spec` ALREADY exists!
+      const externalNestedDir = join(dir, 'external', 'nested');
+      await mkdir(externalNestedDir, { recursive: true });
+      const externalNestedFile = join(externalNestedDir, 'spec.json');
+      await writeFile(externalNestedFile, 'ANCESTOR_ESCAPE_SENTINEL', 'utf8');
+      const aliasLink = join(outDir, 'alias');
+      await symlink(join(dir, 'external'), aliasLink);
+      const escapedAbsOut = join(aliasLink, 'nested', 'spec.json');
+      await expect(
+        importTokens({ tokensPath, mappingPath, outPath: escapedAbsOut }),
+      ).rejects.toThrow(/symlink/i);
+      expect(await readFile(externalNestedFile, 'utf8')).toBe('ANCESTOR_ESCAPE_SENTINEL');
 
       // Direct input overwrite and hardlink pointing to input rejected
       await expect(importTokens({ tokensPath, mappingPath, outPath: tokensPath })).rejects.toThrow(

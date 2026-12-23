@@ -409,4 +409,161 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
       await page.close();
     }
   });
+
+  it('passes all Round 2 Chromium edge cases: 500-span style budget, linear 400-sibling selectors, 257-pair form cap, inert/disabled/50-50 drawers, overflow:visible nav, 4+1-only KPI, and 2-row mixed form', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      // 1. Blocker #2b: <nav> with 2 links where 2nd link has 500 <span> descendants and maxNodes=4 -> getComputedStyle <= 4!
+      const spans500 = Array.from({ length: 500 }, (_, i) => `<span>s${i}</span>`).join('');
+      await page.setContent(`<!doctype html><html><body style="margin:0;">
+        <nav style="width:600px;display:flex;"><a href="#1">Home</a><a href="#2" style="width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${spans500}</a></nav>
+      </body></html>`);
+
+      const spanBudget = await page.evaluate(
+        ({ src }) => {
+          let styleCalls = 0;
+          const orig = window.getComputedStyle;
+          window.getComputedStyle = function patched(el: Element, pseudo?: string | null) {
+            styleCalls++;
+            return orig.call(window, el, pseudo);
+          } as typeof window.getComputedStyle;
+          try {
+            const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
+            const res = fn({ maxNodes: 4 });
+            return { payload: res, styleCalls };
+          } finally {
+            window.getComputedStyle = orig;
+          }
+        },
+        { src: compiled.source },
+      );
+      const decodedSpan = decodeStandards(spanBudget.payload);
+      expect(spanBudget.styleCalls).toBeLessThanOrEqual(4);
+      expect(decodedSpan.workspace?.truncated).toBe(true);
+
+      // 2. Blocker #2c: 400 ID-less sibling buttons -> O(N) children reads (NOT O(N^2) = 160,400!)
+      const btns400 = Array.from({ length: 400 }, (_, i) => `<button>B${i}</button>`).join('');
+      await page.setContent(`<!doctype html><html><body><div id="host">${btns400}</div></body></html>`);
+      const sibReads = await page.evaluate(
+        ({ src }) => {
+          const host = document.getElementById('host')!;
+          let childrenGets = 0;
+          const origDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'children')!;
+          Object.defineProperty(host, 'children', {
+            configurable: true,
+            get() {
+              childrenGets++;
+              return origDesc.get!.call(this);
+            },
+          });
+          const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
+          const payload = fn({ maxNodes: 600 });
+          return { payload, childrenGets };
+        },
+        { src: compiled.source },
+      );
+      decodeStandards(sibReads.payload);
+      // Must be strictly linear (only visited once by tree walk), never quadratic!
+      expect(sibReads.childrenGets).toBeLessThan(20);
+
+      // 3. Blocker #3c: 257 label+input pairs in a single form -> pairCount capped at 256, truncated=true, passes decodeStandards!
+      const rows257 = Array.from(
+        { length: 257 },
+        (_, i) =>
+          `<div style="display:flex;align-items:center;"><label for="p${i}" style="width:80px;text-align:right;">Field ${i}:</label><input id="p${i}" style="width:120px;height:20px;" /></div>`,
+      ).join('');
+      await page.setContent(`<!doctype html><html><body style="margin:0;"><form id="big-form">${rows257}</form></body></html>`);
+      const decoded257 = decodeStandards(await page.evaluate(compiled.fn, { maxNodes: 2000 }));
+      expect(decoded257.workspace?.formLabelGroups[0]?.pairCount).toBe(256);
+      expect(decoded257.workspace?.truncated).toBe(true);
+
+      // 4. Blocker #9: inert/aria-hidden/all-disabled drawers, 50/50 stretch footer, overflow:visible nav,
+      //    4-unlabeled-row1 + 1-labeled-row2 form, and 5+1 / 4+4+1 KPI negative controls!
+      await page.setContent(`<!doctype html>
+        <html><head><style>
+          * { box-sizing: border-box; }
+          body { margin: 0; font-family: sans-serif; font-size: 14px; }
+          .drawer { position: fixed; right: 0; top: 0; width: 440px; height: 900px; background: #fff; padding: 24px; }
+          nav.vis-nav { width: 600px; display: flex; gap: 16px; }
+          nav.vis-nav a { display: inline-block; width: 80px; white-space: nowrap; text-overflow: ellipsis; overflow: visible; }
+          .mixed-two-row { width: 520px; }
+          .mixed-two-row .r1 { display: flex; gap: 8px; margin-bottom: 8px; }
+          .mixed-two-row .r1 input { width: 110px; height: 28px; }
+          .mixed-two-row .r2 { display: flex; gap: 8px; align-items: center; }
+          .mixed-two-row .r2 input { width: 110px; height: 28px; }
+          .kpi-5plus1 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; width: 700px; }
+          .kpi-5plus1 > div { height: 72px; border: 1px solid #ccc; }
+          .kpi-441 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 600px; }
+          .kpi-441 > div { height: 72px; border: 1px solid #ccc; }
+          #stretch-modal { position: fixed; left: 420px; top: 200px; width: 520px; height: 320px; background: #fff; padding: 24px; display: flex; flex-direction: column; justify-content: space-between; }
+          .slab { display: flex; width: 100%; }
+          .slab button { flex: 1; height: 44px; }
+        </style></head>
+        <body>
+          <nav class="vis-nav" aria-label="Primary">
+            <a href="#1">Very Long Unclipped Overflow Visible Link Label</a>
+            <a href="#2">Short</a>
+          </nav>
+
+          <form class="mixed-two-row">
+            <div class="r1"><input /><input /><input /><input /></div>
+            <div class="r2"><label for="m5">Extra</label><input id="m5" /></div>
+          </form>
+
+          <div class="kpi-5plus1">
+            <div>M1 100</div><div>M2 200</div><div>M3 300</div><div>M4 400</div><div>M5 500</div><div>M6 600</div>
+          </div>
+          <div class="kpi-441">
+            <div>K1 1</div><div>K2 2</div><div>K3 3</div><div>K4 4</div>
+            <div>K5 5</div><div>K6 6</div><div>K7 7</div><div>K8 8</div>
+            <div>K9 9</div>
+          </div>
+
+          <section id="inert-drawer" class="drawer" role="dialog" aria-modal="true" inert>
+            <input value="Editable" />
+            <div><button>Cancel</button><button type="submit">Save</button></div>
+          </section>
+
+          <section id="hidden-drawer" class="drawer" role="dialog" aria-modal="true" aria-hidden="true">
+            <input value="Editable" />
+            <div><button>Cancel</button><button type="submit">Save</button></div>
+          </section>
+
+          <section id="disabled-drawer" class="drawer" role="dialog" aria-modal="true">
+            <input value="Editable" />
+            <div><button disabled>Cancel</button><button disabled>Save</button></div>
+          </section>
+
+          <section id="stretch-modal" role="dialog" aria-modal="true">
+            <p>Full-width 50/50 split action buttons</p>
+            <div class="slab">
+              <button style="background:#fff;border:1px solid #ccc;">Cancel</button>
+              <button style="background:#4753db;color:#fff;border:none;">Confirm</button>
+            </div>
+          </section>
+        </body></html>`);
+
+      const decoded9 = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const ws9 = decoded9.workspace!;
+
+      // inert, aria-hidden, and all-disabled drawers MUST NOT emit actionBars
+      expect(ws9.actionBars.find((b) => b.containerId === '#inert-drawer')).toBeUndefined();
+      expect(ws9.actionBars.find((b) => b.containerId === '#hidden-drawer')).toBeUndefined();
+      expect(ws9.actionBars.find((b) => b.containerId === '#disabled-drawer')).toBeUndefined();
+
+      // 50/50 full-width buttons -> footer-stretch (NOT footer-left!)
+      const stretchBar = ws9.actionBars.find((b) => b.containerId === '#stretch-modal');
+      expect(stretchBar?.physicalSlot).toBe('footer-stretch');
+      expect(stretchBar?.logicalSlot).toBe('footer-stretch');
+
+      // overflow:visible nav, 2-row 4+1 mixed form, 5+1 KPI, and 4+4+1 KPI -> ZERO craft advisories!
+      const craft9 = analyzeAdvisories({ mode: 'craft', workspace: ws9 });
+      expect(craft9?.state).toBe('measured');
+      if (craft9?.state === 'measured' && craft9.mode === 'craft') {
+        expect(craft9.items).toEqual([]);
+      }
+    } finally {
+      await page.close();
+    }
+  });
 });

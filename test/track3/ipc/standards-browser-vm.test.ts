@@ -57,6 +57,59 @@ describe('Standards Browser Collector VM Closure & Strict Wire Decoder (Blocker 
     expect(() => decodeStandards(withGetter)).toThrow(/Accessor property/);
     expect(getterCount).toBe(0);
 
+    // Round 2 Blocker #3a: toString getter on invalid nested value MUST NOT be invoked!
+    let toStringCount = 0;
+    const evilVersion = {
+      get toString() {
+        toStringCount++;
+        return () => '1';
+      },
+    };
+    expect(() => decodeStandards({ version: evilVersion })).toThrow(/Unsupported standards wire version/);
+    expect(toStringCount).toBe(0);
+
+    // Round 2 Blocker #3b: contradictory containerKind + archetype and physicalSlot + logicalSlot MUST be rejected!
+    const makeWorkspacePayload = (barOverrides: Record<string, unknown>) => ({
+      version: 1,
+      workspace: {
+        hasDockedPrimarySidebar: false,
+        measuredTableRowCount: 0,
+        formControlRatio: 0,
+        heroEvidenceScore: 0,
+        totalInteractiveCount: 0,
+        peerFilterGroups: [],
+        kpiGrids: [],
+        desktopPrimaryNavEllipsis: [],
+        actionBars: [
+          {
+            containerId: '#d',
+            containerKind: 'drawer',
+            archetype: 'drawer-form',
+            direction: 'ltr',
+            physicalSlot: 'footer-right',
+            logicalSlot: 'footer-end',
+            primaryPhysicalSide: 'right',
+            primaryLogicalSide: 'end',
+            buttonCount: 2,
+            atomIds: ['#a', '#b'],
+            ...barOverrides,
+          },
+        ],
+        formLabelGroups: [],
+        truncated: false,
+        nodesVisited: 1,
+      },
+    });
+    expect(() => decodeStandards(makeWorkspacePayload({ containerKind: 'drawer', archetype: 'modal-confirm' }))).toThrow(
+      /contradicts containerKind/,
+    );
+    expect(() =>
+      decodeStandards(makeWorkspacePayload({ direction: 'ltr', physicalSlot: 'footer-right', logicalSlot: 'header-start' })),
+    ).toThrow(/contradicts physicalSlot/);
+    expect(() =>
+      decodeStandards(makeWorkspacePayload({ direction: 'ltr', primaryPhysicalSide: 'right', primaryLogicalSide: 'start' })),
+    ).toThrow(/contradicts primaryPhysicalSide/);
+
     // 2. Own Symbol key MUST be rejected
     const withSymbol = { version: 1, [Symbol('x')]: 1 };
     expect(() => decodeStandards(withSymbol)).toThrow(/symbol keys/i);

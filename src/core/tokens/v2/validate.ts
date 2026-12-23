@@ -147,13 +147,45 @@ export function normalizeHexColor(raw: unknown, path = 'color'): string {
   );
 }
 
-function canonicalScopeKey(scope: LayoutScope): string {
+export interface CanonicalScope {
+  readonly kind: 'all' | 'typed' | 'bare';
+  readonly key: string;
+  readonly prefix?: 'testId' | 'regionId' | 'selector';
+  readonly value: string;
+}
+
+const TYPED_SCOPE_PREFIX_RE = /^(testId|regionId|selector):(.+)$/;
+
+/**
+ * Single shared canonicalizer for `LayoutScope` used identically by `validate.ts` and `evaluate.ts`
+ * so equivalent string and object forms (e.g. `"testId:foo"` and `{ testId: "foo" }`) ALWAYS
+ * resolve to the exact same canonical scope key.
+ */
+export function canonicalizeScope(scope: LayoutScope): CanonicalScope {
   if (typeof scope === 'string') {
-    if (scope === '*' || scope === 'page' || scope === 'document') return '*';
-    return `str:${scope}`;
+    if (scope === '*' || scope === 'page' || scope === 'document') {
+      return { kind: 'all', key: '*', value: '*' };
+    }
+    const typedMatch = TYPED_SCOPE_PREFIX_RE.exec(scope);
+    if (typedMatch) {
+      const prefix = typedMatch[1] as 'testId' | 'regionId' | 'selector';
+      const val = typedMatch[2];
+      return { kind: 'typed', key: `${prefix}:${val}`, prefix, value: val };
+    }
+    return { kind: 'bare', key: `bare:${scope}`, value: scope };
   }
   const [[k, v]] = Object.entries(scope);
-  return `${k}:${v}`;
+  const prefix = k as 'testId' | 'regionId' | 'selector';
+  return { kind: 'typed', key: `${prefix}:${v}`, prefix, value: v };
+}
+
+export function scopesCanOverlap(a: CanonicalScope, b: CanonicalScope): boolean {
+  if (a.kind === 'all' || b.kind === 'all') return true;
+  if (a.key === b.key) return true;
+  // A bare string scope (e.g. "foo") matches any typed token ending with `:foo` (e.g. "testId:foo").
+  if (a.kind === 'bare' && b.kind === 'typed' && a.value === b.value) return true;
+  if (b.kind === 'bare' && a.kind === 'typed' && a.value === b.value) return true;
+  return false;
 }
 
 function validateV1Rules(rules: unknown, pathPrefix: string): asserts rules is readonly LayoutSpecRule[] {
@@ -240,7 +272,7 @@ interface TokenCoverageEntry {
   readonly id: string;
   readonly path: string;
   readonly platform: PlatformKind;
-  readonly scopeKey: string;
+  readonly scope: CanonicalScope;
   readonly scheme?: 'light' | 'dark';
   readonly min: number;
   readonly max: number;
@@ -334,7 +366,7 @@ function validateDesignTokenSets(
       id: entry.id,
       path,
       platform: entry.platform,
-      scopeKey: canonicalScopeKey(entry.scope),
+      scope: canonicalizeScope(entry.scope),
       scheme: entry.scheme as 'light' | 'dark' | undefined,
       min,
       max,
@@ -348,8 +380,7 @@ function validateDesignTokenSets(
     for (let j = i + 1; j < coverages.length; j++) {
       const b = coverages[j];
       if (a.platform !== b.platform) continue;
-      const scopesOverlap = a.scopeKey === b.scopeKey || a.scopeKey === '*' || b.scopeKey === '*';
-      if (!scopesOverlap) continue;
+      if (!scopesCanOverlap(a.scope, b.scope)) continue;
       const schemesOverlap = a.scheme === undefined || b.scheme === undefined || a.scheme === b.scheme;
       if (!schemesOverlap) continue;
       const widthsOverlap = a.min < b.max && b.min < a.max;

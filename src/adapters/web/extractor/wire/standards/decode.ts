@@ -39,19 +39,31 @@ const VALID_ARCHETYPES: ReadonlySet<string> = new Set([
   'unknown',
 ]);
 
+const ALLOWED_ARCHETYPES_BY_CONTAINER: Readonly<
+  Record<'drawer' | 'modal' | 'page-form', ReadonlySet<string>>
+> = {
+  drawer: new Set(['drawer-form', 'detail-drawer', 'picker-drawer', 'unknown']),
+  modal: new Set(['modal-confirm', 'modal-form', 'unknown']),
+  'page-form': new Set(['page-form-footer', 'filter-bar', 'unknown']),
+};
+
 const VALID_PHYSICAL_SLOTS: ReadonlySet<string> = new Set([
   'footer-right',
   'footer-left',
   'footer-center',
+  'footer-stretch',
   'sticky-footer-right',
   'sticky-footer-left',
   'sticky-footer-center',
+  'sticky-footer-stretch',
   'header-right',
   'header-left',
   'header-center',
+  'header-stretch',
   'inline-form-left',
   'inline-form-right',
   'inline-form-center',
+  'inline-form-stretch',
   'footer-between',
   'unknown',
 ]);
@@ -60,15 +72,19 @@ const VALID_LOGICAL_SLOTS: ReadonlySet<string> = new Set([
   'footer-end',
   'footer-start',
   'footer-center',
+  'footer-stretch',
   'sticky-footer-end',
   'sticky-footer-start',
   'sticky-footer-center',
+  'sticky-footer-stretch',
   'header-end',
   'header-start',
   'header-center',
+  'header-stretch',
   'inline-form-start',
   'inline-form-end',
   'inline-form-center',
+  'inline-form-stretch',
   'footer-between',
   'unknown',
 ]);
@@ -99,9 +115,67 @@ const VALID_FORM_LAYOUTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Validates plain-object structure WITHOUT invoking any getter/accessor,
- * and rejects own Symbol keys, non-data descriptors, unknown keys, and prototype keys.
+ * Formats an untrusted value for error messages WITHOUT ever calling `String(obj)` or
+ * invoking `toString` / `valueOf` / `Symbol.toPrimitive` getters!
  */
+function describeValueSafe(value: unknown): string {
+  if (value === null) return 'null';
+  const t = typeof value;
+  if (t === 'undefined') return 'undefined';
+  if (t === 'boolean' || t === 'number') return `${t}(${value})`;
+  if (t === 'string') return `string(${JSON.stringify((value as string).slice(0, 64))})`;
+  if (Array.isArray(value)) return 'array';
+  return t;
+}
+
+function expectedLogicalSlot(
+  physical: ActionBarPhysicalSlot,
+  direction: LayoutDirection,
+): ActionBarLogicalSlot {
+  if (
+    physical === 'unknown' ||
+    physical === 'footer-between' ||
+    physical === 'footer-center' ||
+    physical === 'footer-stretch' ||
+    physical === 'sticky-footer-center' ||
+    physical === 'sticky-footer-stretch' ||
+    physical === 'header-center' ||
+    physical === 'header-stretch' ||
+    physical === 'inline-form-center' ||
+    physical === 'inline-form-stretch'
+  ) {
+    return physical;
+  }
+  const rtl = direction === 'rtl';
+  switch (physical) {
+    case 'footer-right':
+      return rtl ? 'footer-start' : 'footer-end';
+    case 'footer-left':
+      return rtl ? 'footer-end' : 'footer-start';
+    case 'sticky-footer-right':
+      return rtl ? 'sticky-footer-start' : 'sticky-footer-end';
+    case 'sticky-footer-left':
+      return rtl ? 'sticky-footer-end' : 'sticky-footer-start';
+    case 'header-right':
+      return rtl ? 'header-start' : 'header-end';
+    case 'header-left':
+      return rtl ? 'header-end' : 'header-start';
+    case 'inline-form-right':
+      return rtl ? 'inline-form-start' : 'inline-form-end';
+    case 'inline-form-left':
+      return rtl ? 'inline-form-end' : 'inline-form-start';
+  }
+}
+
+function expectedPrimaryLogicalSide(
+  physical: ExtractedActionBarFact['primaryPhysicalSide'],
+  direction: LayoutDirection,
+): ExtractedActionBarFact['primaryLogicalSide'] {
+  if (physical === 'left') return direction === 'rtl' ? 'end' : 'start';
+  if (physical === 'right') return direction === 'rtl' ? 'start' : 'end';
+  return physical;
+}
+
 function assertPlainRecord(
   value: unknown,
   path: string,
@@ -132,9 +206,6 @@ function assertPlainRecord(
   }
 }
 
-/**
- * Validates a dense array (no sparse holes, no accessors, no symbol keys) with bounded length.
- */
 function assertDenseArray(value: unknown, path: string, maxLen: number): readonly unknown[] {
   if (!Array.isArray(value) || value.length > maxLen) {
     throw new TypeError(`${path} must be an array of at most ${maxLen} items`);
@@ -158,35 +229,35 @@ function assertDenseArray(value: unknown, path: string, maxLen: number): readonl
 
 function asNonNegInt(value: unknown, path: string, max = 100_000): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) {
-    throw new RangeError(`${path} must be an integer in [0, ${max}]`);
+    throw new RangeError(`${path} must be an integer in [0, ${max}], got ${describeValueSafe(value)}`);
   }
   return value;
 }
 
 function asNonNegNum(value: unknown, path: string, max = 100_000): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) {
-    throw new RangeError(`${path} must be a finite number in [0, ${max}]`);
+    throw new RangeError(`${path} must be a finite number in [0, ${max}], got ${describeValueSafe(value)}`);
   }
   return value;
 }
 
 function asFiniteNum(value: unknown, path: string, min = -10_000, max = 100_000): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(`${path} must be a finite number in [${min}, ${max}]`);
+    throw new RangeError(`${path} must be a finite number in [${min}, ${max}], got ${describeValueSafe(value)}`);
   }
   return value;
 }
 
 function asBool(value: unknown, path: string): boolean {
   if (typeof value !== 'boolean') {
-    throw new TypeError(`${path} must be a boolean`);
+    throw new TypeError(`${path} must be a boolean, got ${describeValueSafe(value)}`);
   }
   return value;
 }
 
 function asString(value: unknown, path: string, maxLen = MAX_STRING_LEN): string {
   if (typeof value !== 'string' || value.length > maxLen) {
-    throw new TypeError(`${path} must be a string of length <= ${maxLen}`);
+    throw new TypeError(`${path} must be a string of length <= ${maxLen}, got ${describeValueSafe(value)}`);
   }
   return value;
 }
@@ -480,19 +551,33 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       entry.containerKind !== 'modal' &&
       entry.containerKind !== 'page-form'
     ) {
-      throw new RangeError(`${p}.containerKind is invalid`);
+      throw new RangeError(`${p}.containerKind is invalid: ${describeValueSafe(entry.containerKind)}`);
     }
     if (typeof entry.archetype !== 'string' || !VALID_ARCHETYPES.has(entry.archetype)) {
-      throw new RangeError(`${p}.archetype is invalid`);
+      throw new RangeError(`${p}.archetype is invalid: ${describeValueSafe(entry.archetype)}`);
+    }
+    if (!ALLOWED_ARCHETYPES_BY_CONTAINER[entry.containerKind].has(entry.archetype)) {
+      throw new RangeError(
+        `${p} contradicts containerKind "${entry.containerKind}" with archetype "${entry.archetype}"`,
+      );
     }
     if (entry.direction !== 'ltr' && entry.direction !== 'rtl') {
-      throw new RangeError(`${p}.direction must be ltr or rtl`);
+      throw new RangeError(`${p}.direction must be ltr or rtl, got ${describeValueSafe(entry.direction)}`);
     }
     if (typeof entry.physicalSlot !== 'string' || !VALID_PHYSICAL_SLOTS.has(entry.physicalSlot)) {
-      throw new RangeError(`${p}.physicalSlot is invalid`);
+      throw new RangeError(`${p}.physicalSlot is invalid: ${describeValueSafe(entry.physicalSlot)}`);
     }
     if (typeof entry.logicalSlot !== 'string' || !VALID_LOGICAL_SLOTS.has(entry.logicalSlot)) {
-      throw new RangeError(`${p}.logicalSlot "${String(entry.logicalSlot)}" is invalid`);
+      throw new RangeError(`${p}.logicalSlot is invalid: ${describeValueSafe(entry.logicalSlot)}`);
+    }
+    const wantLogical = expectedLogicalSlot(
+      entry.physicalSlot as ActionBarPhysicalSlot,
+      entry.direction,
+    );
+    if (entry.logicalSlot !== wantLogical) {
+      throw new RangeError(
+        `${p} contradicts physicalSlot "${entry.physicalSlot}" (${entry.direction}) with logicalSlot "${entry.logicalSlot}" (expected "${wantLogical}")`,
+      );
     }
     if (
       typeof entry.primaryPhysicalSide !== 'string' ||
@@ -505,6 +590,15 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       !VALID_PRIMARY_LOGICAL.has(entry.primaryLogicalSide)
     ) {
       throw new RangeError(`${p}.primaryLogicalSide is invalid`);
+    }
+    const wantPrimaryLogical = expectedPrimaryLogicalSide(
+      entry.primaryPhysicalSide as ExtractedActionBarFact['primaryPhysicalSide'],
+      entry.direction,
+    );
+    if (entry.primaryLogicalSide !== wantPrimaryLogical) {
+      throw new RangeError(
+        `${p} contradicts primaryPhysicalSide "${entry.primaryPhysicalSide}" (${entry.direction}) with primaryLogicalSide "${entry.primaryLogicalSide}"`,
+      );
     }
     return {
       containerId: asString(entry.containerId, `${p}.containerId`),
@@ -529,7 +623,7 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     const p = `standards.workspace.formLabelGroups[${i}]`;
     assertPlainRecord(entry, p, ['containerId', 'layout', 'colonRatio', 'pairCount', 'atomIds']);
     if (typeof entry.layout !== 'string' || !VALID_FORM_LAYOUTS.has(entry.layout)) {
-      throw new RangeError(`${p}.layout is invalid`);
+      throw new RangeError(`${p}.layout is invalid: ${describeValueSafe(entry.layout)}`);
     }
     return {
       containerId: asString(entry.containerId, `${p}.containerId`),
@@ -567,13 +661,13 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
 
 /**
  * Strict wire decoder for browser-collected `StandardsWirePayload`.
- * Rejects getters/accessors without invoking them, Symbol keys, sparse arrays, prototype keys,
- * unknown fields, invalid `logicalSlot` enum values, non-finite/negative numbers, and oversized lists.
+ * Never invokes getters/toString, rejects Symbol keys, sparse arrays, contradictory
+ * containerKind/archetype or physical/logical slot combos, prototype keys, and out-of-range values.
  */
 export function decodeStandards(raw: unknown): DecodedStandards {
   assertPlainRecord(raw, 'standards', ['version', 'styles', 'workspace']);
-  if (raw.version !== 1) {
-    throw new RangeError(`Unsupported standards wire version: ${String(raw.version)}`);
+  if (typeof raw.version !== 'number' || raw.version !== 1) {
+    throw new RangeError(`Unsupported standards wire version: ${describeValueSafe(raw.version)}`);
   }
   return {
     version: 1,

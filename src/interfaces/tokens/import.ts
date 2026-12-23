@@ -1,5 +1,5 @@
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, mkdir, open, realpath, writeFile, type FileHandle } from 'node:fs/promises';
+import { lstat, mkdir, open, readlink, realpath, writeFile, type FileHandle } from 'node:fs/promises';
 import { dirname, parse as parsePath, relative, resolve, sep } from 'node:path';
 import {
   compileDtcgToLayoutSpecV2,
@@ -31,6 +31,19 @@ interface PinnedJsonInput {
 
 function fileIdentity(info: Pick<BigIntStats, 'dev' | 'ino'>): string {
   return `${info.dev}:${info.ino}`;
+}
+
+async function isMacOsSystemRootSymlink(pathSegment: string): Promise<boolean> {
+  if (process.platform !== 'darwin') return false;
+  if (pathSegment !== '/tmp' && pathSegment !== '/var' && pathSegment !== '/etc') {
+    return false;
+  }
+  try {
+    const linkTarget = await readlink(pathSegment);
+    return linkTarget === `private${pathSegment}` || linkTarget === `/private${pathSegment}`;
+  } catch {
+    return false;
+  }
 }
 
 async function readProtectedJsonFile(
@@ -75,54 +88,59 @@ async function readProtectedJsonFile(
 }
 
 /**
- * Rejects symbolic links at the output target or on any existing directory component
- * under the user-supplied output path so `importTokens` can never follow a symlink to
- * truncate/overwrite an arbitrary external file.
+ * Walks EVERY prefix from filesystem root down to `absOutPath` (for BOTH relative and absolute
+ * output paths!) and rejects any symlink component (except depth-1 macOS OS root aliases like
+ * `/var -> private/var` and `/tmp -> private/tmp`), preventing ancestor symlink escapes such as
+ * `out/alias/nested/spec` where `out/alias -> ../external`.
  */
 async function assertNoSymlinkOutputPath(rawOutPath: string, absOutPath: string): Promise<void> {
-  // 1. Check the target leaf itself first (refuse existing symlink or non-regular file).
-  try {
-    const targetInfo = await lstat(absOutPath);
-    if (targetInfo.isSymbolicLink()) {
-      throw new Error(`Refusing to write output through symlink "${absOutPath}"`);
-    }
-    if (!targetInfo.isFile()) {
-      throw new Error(`Output "${absOutPath}" is not a regular file`);
-    }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-  }
+  const { root } = parsePath(absOutPath);
+  const tail = absOutPath.slice(root.length);
+  const segments = tail.split(sep).filter(Boolean);
 
-  // 2. Walk every existing parent component of the output directory inside the supplied path
-  //    (for relative paths walk from cwd; for absolute paths check parent directory itself and
-  //    existing tail components) to reject symlinked output directories.
-  const outDir = dirname(absOutPath);
-  const parsedRoot = parsePath(absOutPath).root;
-  const relFromCwd = relative(process.cwd(), outDir);
-  const startBase =
-    !rawOutPath.startsWith(parsedRoot) && !relFromCwd.startsWith('..')
-      ? process.cwd()
-      : dirname(outDir);
-  const relSegs = relative(startBase, outDir).split(sep).filter((s) => s && s !== '.');
+  let cur = root;
+  let deepestExistingDir: string | undefined;
 
-  let cur = startBase;
-  for (const seg of relSegs) {
-    if (seg === '..') {
-      cur = resolve(cur, seg);
-      continue;
-    }
-    cur = resolve(cur, seg);
+  for (let i = 0; i < segments.length; i++) {
+    const isLeaf = i === segments.length - 1;
+    cur = i === 0 ? `${root}${segments[i]}` : `${cur}${sep}${segments[i]}`;
     try {
       const info = await lstat(cur);
       if (info.isSymbolicLink()) {
-        throw new Error(`Refusing to write output through symlinked directory "${cur}"`);
+        if (!isLeaf && i === 0 && (await isMacOsSystemRootSymlink(cur))) {
+          deepestExistingDir = cur;
+          continue;
+        }
+        throw new Error(`Refusing to write output through symlink "${cur}"`);
       }
-      if (!info.isDirectory()) {
-        throw new Error(`Output parent "${cur}" is not a directory`);
+      if (isLeaf) {
+        if (!info.isFile()) {
+          throw new Error(`Output "${cur}" is not a regular file`);
+        }
+      } else {
+        if (!info.isDirectory()) {
+          throw new Error(`Output parent "${cur}" is not a directory`);
+        }
+        deepestExistingDir = cur;
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        break;
+      }
       throw err;
+    }
+  }
+
+  // For relative output paths staying within cwd, also verify realpath containment inside cwd.
+  const isRelativeUnderCwd = !rawOutPath.startsWith(root) && !relative(process.cwd(), absOutPath).startsWith('..');
+  if (isRelativeUnderCwd && deepestExistingDir) {
+    const [realCwd, realAncestor] = await Promise.all([
+      realpath(process.cwd()),
+      realpath(deepestExistingDir),
+    ]);
+    const rel = relative(realCwd, realAncestor);
+    if (rel.startsWith('..')) {
+      throw new Error(`Refusing to write output outside working directory via "${deepestExistingDir}"`);
     }
   }
 }
@@ -141,7 +159,11 @@ async function writeNoFollowProtectedFile(
   let file: FileHandle;
   let existing = false;
   try {
-    file = await open(absOutPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o666);
+    file = await open(
+      absOutPath,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow,
+      0o666,
+    );
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     try {
@@ -176,8 +198,8 @@ async function writeNoFollowProtectedFile(
 
 /**
  * CLI/API handler for `caliper tokens import <file.tokens.json> --mapping <mapping.json> --out <spec.json>`.
- * Pins both input file descriptors/inodes AND refuses symlinks on output path/directories
- * so external files and inputs can never be truncated or overwritten.
+ * Pins both input file descriptors/inodes AND refuses symlinks on ANY ancestor or target path
+ * (relative or absolute) so external files and inputs can never be truncated or overwritten.
  */
 export async function importTokens(options: ImportTokensOptions): Promise<ImportTokensResult> {
   if (!options || typeof options !== 'object') {
