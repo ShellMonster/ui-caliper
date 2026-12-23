@@ -387,19 +387,78 @@ export function inspectChartPlotPixels(
     }
   }
 
-  // Geometric 4-sided 1px outer perimeter border frame detection:
-  // Distinguishes a full 4-sided outer border frame around an otherwise completely uniform empty canvas
-  // from partial edge-row data series (e.g. `fillRect(40, 0, 200, 1)` or `fillRect(40, 1, 200, 1)`).
+  // Geometric per-ring closed outer border frame detection:
+  // 1) Require outer layer 0 itself to form a closed 4-sided perimeter border (>= 85% on all 4 sides).
+  // 2) Only allow each of the 4 sides (`topInset`, `bottomInset`, `leftInset`, `rightInset`) to peel
+  //    additional subpixel/DPR border pixels up to `maxRing` when >= 85% of that exact line is non-uniform
+  //    AND color-consistent (max-channel dist <= 36) with the outer layer-0 border pixel directly beside it!
+  //    This handles asymmetric subpixel snapping (e.g. `left: 775.45px`) while NEVER swallowing partial or
+  //    contrasting data ink at y=1 (such as a red line or 1x1 red dot inside a black 1px border).
   if (!truncated && nonUniformMask && validMask && roiW >= 16 && roiH >= 16 && uniformCount < validCount) {
-    const maxRing = Math.max(1, Math.round(scale)) + 1;
-    for (let ring = 1; ring <= maxRing && ring * 4 < Math.min(roiW, roiH); ring++) {
+    const sameEdgeColor = (lxA: number, lyA: number, lxB: number, lyB: number): boolean => {
+      const iA = ((y0 + lyA) * width + (x0 + lxA)) * 4;
+      const iB = ((y0 + lyB) * width + (x0 + lxB)) * 4;
+      return colorDistMaxChannel(data[iA], data[iA + 1], data[iA + 2], data[iB], data[iB + 1], data[iB + 2]) <= 36;
+    };
+
+    const hasHorizontalBorderRow = (ly: number, lxStart: number, lxEnd: number, refLy?: number): boolean => {
+      const span = lxEnd - lxStart + 1;
+      if (span < 8) return false;
+      const rowBase = ly * roiW;
+      let hits = 0;
+      for (let lx = lxStart; lx <= lxEnd; lx++) {
+        if (nonUniformMask[rowBase + lx] === 1 && (refLy === undefined || sameEdgeColor(lx, ly, lx, refLy))) {
+          hits++;
+        }
+      }
+      return hits >= span * 0.85;
+    };
+
+    const hasVerticalBorderCol = (lx: number, lyStart: number, lyEnd: number, refLx?: number): boolean => {
+      const span = lyEnd - lyStart + 1;
+      if (span < 8) return false;
+      let hits = 0;
+      for (let ly = lyStart; ly <= lyEnd; ly++) {
+        if (nonUniformMask[ly * roiW + lx] === 1 && (refLx === undefined || sameEdgeColor(lx, ly, refLx, ly))) {
+          hits++;
+        }
+      }
+      return hits >= span * 0.85;
+    };
+
+    const outerClosed =
+      hasHorizontalBorderRow(0, 0, roiW - 1) &&
+      hasHorizontalBorderRow(roiH - 1, 0, roiW - 1) &&
+      hasVerticalBorderCol(0, 0, roiH - 1) &&
+      hasVerticalBorderCol(roiW - 1, 0, roiH - 1);
+
+    if (outerClosed) {
+      const maxRing = Math.max(1, Math.round(scale)) + 1;
+      let topInset = 1;
+      let bottomInset = 1;
+      let leftInset = 1;
+      let rightInset = 1;
+
+      while (topInset < maxRing && topInset + bottomInset < roiH / 2 && hasHorizontalBorderRow(topInset, leftInset, roiW - 1 - rightInset, 0)) {
+        topInset++;
+      }
+      while (bottomInset < maxRing && topInset + bottomInset < roiH / 2 && hasHorizontalBorderRow(roiH - 1 - bottomInset, leftInset, roiW - 1 - rightInset, roiH - 1)) {
+        bottomInset++;
+      }
+      while (leftInset < maxRing && leftInset + rightInset < roiW / 2 && hasVerticalBorderCol(leftInset, topInset, roiH - 1 - bottomInset, 0)) {
+        leftInset++;
+      }
+      while (rightInset < maxRing && leftInset + rightInset < roiW / 2 && hasVerticalBorderCol(roiW - 1 - rightInset, topInset, roiH - 1 - bottomInset, roiW - 1)) {
+        rightInset++;
+      }
+
       let interiorValid = 0;
       let interiorUniform = 0;
       let interiorInk = 0;
 
-      for (let ly = ring; ly < roiH - ring; ly++) {
+      for (let ly = topInset; ly < roiH - bottomInset; ly++) {
         const rowBase = ly * roiW;
-        for (let lx = ring; lx < roiW - ring; lx++) {
+        for (let lx = leftInset; lx < roiW - rightInset; lx++) {
           const ci = rowBase + lx;
           if (validMask[ci] === 0) continue;
           interiorValid++;
@@ -413,51 +472,7 @@ export function inspectChartPlotPixels(
         if (interiorInk > 0) break;
       }
 
-      if (interiorInk > 0 || interiorValid < 100 || interiorUniform <= 0.99 * interiorValid) {
-        continue;
-      }
-
-      // Verify ALL FOUR perimeter edges have continuous border ink (>= 85% span on each side).
-      let topHits = 0;
-      let bottomHits = 0;
-      for (let lx = 0; lx < roiW; lx++) {
-        for (let d = 0; d < ring; d++) {
-          if (nonUniformMask[d * roiW + lx] === 1) {
-            topHits++;
-            break;
-          }
-        }
-        for (let d = 0; d < ring; d++) {
-          if (nonUniformMask[(roiH - 1 - d) * roiW + lx] === 1) {
-            bottomHits++;
-            break;
-          }
-        }
-      }
-      let leftHits = 0;
-      let rightHits = 0;
-      for (let ly = 0; ly < roiH; ly++) {
-        const rowBase = ly * roiW;
-        for (let d = 0; d < ring; d++) {
-          if (nonUniformMask[rowBase + d] === 1) {
-            leftHits++;
-            break;
-          }
-        }
-        for (let d = 0; d < ring; d++) {
-          if (nonUniformMask[rowBase + (roiW - 1 - d)] === 1) {
-            rightHits++;
-            break;
-          }
-        }
-      }
-
-      if (
-        topHits >= roiW * 0.85 &&
-        bottomHits >= roiW * 0.85 &&
-        leftHits >= roiH * 0.85 &&
-        rightHits >= roiH * 0.85
-      ) {
+      if (interiorInk === 0 && interiorValid >= 100 && interiorUniform > 0.99 * interiorValid) {
         return {
           validCount: interiorValid,
           uniformCount: interiorUniform,

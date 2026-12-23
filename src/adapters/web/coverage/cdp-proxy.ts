@@ -63,10 +63,16 @@ export interface ReadOnlyCdpProxyHandle {
   readonly close: () => Promise<void>;
 }
 
+const PLAYWRIGHT_UTILITY_CALL_FN = '(utilityScript, ...args) => utilityScript.evaluate(...args)';
+
+function isAbsentOrBooleanFalse(value: unknown): boolean {
+  return value === undefined || value === false;
+}
+
 /**
  * Validates and optionally hardens parameters for allowed script-capable CDP methods
- * so a read-only CDP lease cannot inject persistent main-world scripts, invoke command-line APIs,
- * bypass CSP eval restrictions, or trigger synthetic privileged user-activation gestures.
+ * so a read-only CDP lease cannot inject persistent main-world scripts, pass invalid/non-boolean
+ * privilege flags, mix mutually-exclusive context specifiers, or trigger user-activation gestures.
  */
 function validateAndHardenCdpCommand(
   method: string,
@@ -85,8 +91,8 @@ function validateAndHardenCdpCommand(
     if (typeof p.source !== 'string' || Buffer.byteLength(p.source, 'utf8') > MAX_ISOLATED_BOOTSTRAP_SOURCE_BYTES) {
       return { ok: false, reason: 'Oversized or non-string bootstrap source rejected on read-only CDP lease' };
     }
-    if (p.includeCommandLineAPI === true) {
-      return { ok: false, reason: 'includeCommandLineAPI is forbidden on read-only CDP lease' };
+    if (!isAbsentOrBooleanFalse(p.includeCommandLineAPI) || !isAbsentOrBooleanFalse(p.runImmediately)) {
+      return { ok: false, reason: 'includeCommandLineAPI/runImmediately must be undefined or false' };
     }
     return { ok: true, forwardText: rawText };
   }
@@ -99,16 +105,19 @@ function validateAndHardenCdpCommand(
     if (typeof p.expression !== 'string') {
       return { ok: false, reason: 'Runtime.evaluate requires string expression' };
     }
+    if (p.contextId !== undefined && p.uniqueContextId !== undefined) {
+      return { ok: false, reason: 'Runtime.evaluate contextId and uniqueContextId are mutually exclusive' };
+    }
     if (typeof p.contextId !== 'number' || !Number.isInteger(p.contextId) || p.contextId <= 0) {
       return { ok: false, reason: 'Runtime.evaluate requires explicit positive contextId' };
     }
     if (
-      p.userGesture === true ||
-      p.includeCommandLineAPI === true ||
-      p.allowUnsafeEvalBlockedByCSP === true ||
-      p.replMode === true
+      !isAbsentOrBooleanFalse(p.userGesture) ||
+      !isAbsentOrBooleanFalse(p.includeCommandLineAPI) ||
+      !isAbsentOrBooleanFalse(p.allowUnsafeEvalBlockedByCSP) ||
+      !isAbsentOrBooleanFalse(p.replMode)
     ) {
-      return { ok: false, reason: 'Unsafe Runtime.evaluate flags are forbidden on read-only CDP lease' };
+      return { ok: false, reason: 'Unsafe or non-boolean Runtime.evaluate flags are forbidden on read-only CDP lease' };
     }
     return { ok: true, forwardText: rawText };
   }
@@ -124,13 +133,20 @@ function validateAndHardenCdpCommand(
     if (typeof p.objectId !== 'string' || p.objectId.length === 0) {
       return { ok: false, reason: 'Runtime.callFunctionOn requires target objectId' };
     }
-    if (p.includeCommandLineAPI === true || p.allowUnsafeEvalBlockedByCSP === true) {
-      return { ok: false, reason: 'Unsafe Runtime.callFunctionOn flags are forbidden on read-only CDP lease' };
+    if (
+      !isAbsentOrBooleanFalse(p.includeCommandLineAPI) ||
+      !isAbsentOrBooleanFalse(p.allowUnsafeEvalBlockedByCSP)
+    ) {
+      return { ok: false, reason: 'Unsafe or non-boolean Runtime.callFunctionOn flags are forbidden on read-only CDP lease' };
     }
-    // Strip synthetic `userGesture: true` so read-only evaluation never triggers user-activation side effects.
-    if (p.userGesture === true) {
-      const sanitizedMsg = { ...msg, params: { ...p, userGesture: false } };
-      return { ok: true, forwardText: JSON.stringify(sanitizedMsg) };
+    if (!isAbsentOrBooleanFalse(p.userGesture)) {
+      // Playwright's own internal utilityScript wrapper sets `userGesture: true`; strip to `false` ONLY for it
+      // and strictly reject `userGesture: true` or any non-boolean value (e.g. `"abc"`) on all other calls!
+      if (p.userGesture === true && p.functionDeclaration === PLAYWRIGHT_UTILITY_CALL_FN) {
+        const sanitizedMsg = { ...msg, params: { ...p, userGesture: false } };
+        return { ok: true, forwardText: JSON.stringify(sanitizedMsg) };
+      }
+      return { ok: false, reason: 'userGesture must be undefined or false on read-only CDP lease' };
     }
     return { ok: true, forwardText: rawText };
   }
