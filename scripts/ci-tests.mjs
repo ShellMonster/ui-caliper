@@ -14,7 +14,7 @@ const groups = {
   ipc: ['astra-a3-dom-extractor-ipc-budget', 'astra-c-p2-web-targets', 'astra-integration-glue',
     'wave1-p0-regressions', 'wave2-wild-regressions', 'wave3-subpage-and-shadow-regressions',
     'wave4-r3-algorithm-regressions', 'p0-ssot-regressions', 'p1-dedup-regressions'],
-  layout: ['web-banner-layout', 'web-control-optics', 'web-pseudo-scrim', 'web-card-padding',
+  layout: ['web-banner-layout', 'web-control-optics', 'web-peer-precision', 'web-pseudo-scrim', 'web-card-padding',
     'real-site-regression', 'floating-control-spacing', 'spacing-context'],
   // macos-interfaces exercises runDoctor(), which probes real Chromium.
   interfaces: ['macos-interfaces', 'astra-b2-p1-guidelines-spec', 'astra-c-p2-industry-guidelines',
