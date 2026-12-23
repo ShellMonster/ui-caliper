@@ -23,6 +23,7 @@ import {
   loadProtectedStorageState,
   redactEndpointUrl,
   redactSecretsInText,
+  summarizeLocalStorageInitDigests,
   summarizeStorageStateKeys,
   type LoadedStorageState,
 } from '../coverage/session.js';
@@ -171,9 +172,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const exploreLayers = options.exploreLayers ?? false;
   const layerInteractions = options.layerInteractions ?? [];
   const multiLayerEnabled = exploreLayers || layerInteractions.length > 0;
-  const desiredChildLayers = multiLayerEnabled
-    ? Math.min(maxLayersPerPage, exploreLayers ? maxLayersPerPage : layerInteractions.length)
-    : 0;
+  const desiredChildLayers = multiLayerEnabled ? maxLayersPerPage : 0;
   const requestedSlotsPerFold = 1 + desiredChildLayers;
 
   const plan = planCoverage({
@@ -256,10 +255,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const cropsDir = shotsDir ? resolve(shotsDir, 'crops') : undefined;
   const shared = options.sharedSession ?? !!options.localStorageInit;
   const storageStateKeys = loadedStorage ? summarizeStorageStateKeys(loadedStorage.state) : undefined;
-  const localStorageInitKeys =
-    options.localStorageInit && Object.keys(options.localStorageInit).length > 0
-      ? Object.keys(options.localStorageInit).sort()
-      : undefined;
+  const localStorageInitKeys = summarizeLocalStorageInitDigests(options.localStorageInit);
   const schemesToRun: readonly ('light' | 'dark' | undefined)[] =
     options.colorScheme !== undefined ? plan.schemes : [undefined];
 
@@ -639,6 +635,17 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
             ...targetResults[0],
             layerAttempts: [...initialFailures, ...attempts],
           };
+        }
+        const hadIncompleteLayers =
+          initialFailures.length > 0 || attempts.some((a) => a.status !== 'succeeded');
+        if (hadIncompleteLayers) {
+          anyBudgetTruncated = true;
+          for (let i = 0; i < targetResults.length; i++) {
+            const tv = targetResults[i];
+            if (tv.provenance && tv.provenance.complete) {
+              targetResults[i] = { ...tv, provenance: { ...tv.provenance, complete: false } };
+            }
+          }
         }
         if (deadline.isExpired()) pool.sessions.delete(poolKey);
         if (!shared || !pool.sessions.has(poolKey)) await context?.close().catch(() => {});

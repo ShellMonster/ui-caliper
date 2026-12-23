@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { planCoverage } from '../src/adapters/web/coverage/plan.js';
-import { redactSecretsInText } from '../src/adapters/web/coverage/session.js';
+import {
+  redactSecretsInText,
+  summarizeLocalStorageInitDigests,
+  summarizeStorageStateKeys,
+} from '../src/adapters/web/coverage/session.js';
 import {
   ADDED_FINDING_RULES_083,
   scanUrls,
@@ -295,16 +299,45 @@ describe('Step C-Part2 Blind Review Regressions (Node)', () => {
     }
   });
 
-  it('[R2 #1] redacts query secrets even when URL pathnames contain parentheses', () => {
+  it('[R2 #1] redacts query secrets even when URL pathnames contain parentheses or single quotes', () => {
     const msg =
-      'page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:1/broken(foo)?access_token=TEST_PARENS (ref: http://user:pass@127.0.0.1:1/a(b)?secret=XYZ)';
+      `page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:1/broken(foo)?access_token=TEST_PARENS (ref: http://user:pass@127.0.0.1:1/a(b)?secret=XYZ) and http://127.0.0.1:1/foo'bar?code=TEST_QUOTE and 'http://127.0.0.1:1/wrap?code=TEST_WRAPPED'`;
     const scrubbed = redactSecretsInText(msg);
     expect(scrubbed).not.toContain('access_token');
     expect(scrubbed).not.toContain('TEST_PARENS');
     expect(scrubbed).not.toContain('user:pass');
     expect(scrubbed).not.toContain('XYZ');
+    expect(scrubbed).not.toContain('TEST_QUOTE');
+    expect(scrubbed).not.toContain('TEST_WRAPPED');
+    expect(scrubbed).not.toContain('?code=');
     expect(scrubbed).toContain('http://127.0.0.1:1/broken(foo)');
     expect(scrubbed).toContain('(ref: http://127.0.0.1:1/a(b))');
+    expect(scrubbed).toContain(`http://127.0.0.1:1/foo'bar`);
+    expect(scrubbed).toContain(`'http://127.0.0.1:1/wrap'`);
+  });
+
+  it('[R3 #2 unit] hashes both keys and values (one-way) for localStorageInit and storageState so same-key different-value sessions diverge without leaking values', () => {
+    const lsA = summarizeLocalStorageInitDigests({ token: 'userA_secret' });
+    const lsB = summarizeLocalStorageInitDigests({ token: 'userB_secret' });
+    expect(lsA).toBeDefined();
+    expect(lsB).toBeDefined();
+    expect(lsA).not.toEqual(lsB);
+    expect(JSON.stringify(lsA)).not.toContain('userA_secret');
+    expect(JSON.stringify(lsB)).not.toContain('userB_secret');
+
+    const stA = summarizeStorageStateKeys({
+      cookies: [{ name: 'sid', value: 'cookieA', domain: '127.0.0.1', path: '/' }],
+      origins: [{ origin: 'http://127.0.0.1', localStorage: [{ name: 'k', value: 'valA' }] }],
+    });
+    const stB = summarizeStorageStateKeys({
+      cookies: [{ name: 'sid', value: 'cookieB', domain: '127.0.0.1', path: '/' }],
+      origins: [{ origin: 'http://127.0.0.1', localStorage: [{ name: 'k', value: 'valB' }] }],
+    });
+    expect(stA).not.toEqual(stB);
+    expect(JSON.stringify(stA)).not.toContain('cookieA');
+    expect(JSON.stringify(stA)).not.toContain('valA');
+    expect(JSON.stringify(stB)).not.toContain('cookieB');
+    expect(JSON.stringify(stB)).not.toContain('valB');
   });
 
   it('[R2 #3] preserves strict legacy TS assignability for scanUrls, CoreAtomAnalysisInput, MobileScanOptions, and MacOSScanOptions', () => {

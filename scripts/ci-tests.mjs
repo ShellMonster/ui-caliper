@@ -17,6 +17,7 @@ const groups = {
     'step-c4-e2e-coverage-cdp',
     'step-c4-e2e-dynamic-standards',
     'step-c-part2-review-chromium',
+    'step-c-part2-round3-chromium',
   ],
   layers: ['web-layer-discovery'],
   reliability: ['astra-a4-web-reliability-mcp'],

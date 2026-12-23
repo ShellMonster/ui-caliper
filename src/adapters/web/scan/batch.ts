@@ -16,7 +16,11 @@ import {
   writeScanReportFiles,
 } from '../../../runtime/report-writer.js';
 import { resolveMobileEmulationForPreset } from '../coverage/plan.js';
-import { redactEndpointUrl, redactSecretsInText } from '../coverage/session.js';
+import {
+  redactEndpointUrl,
+  redactSecretsInText,
+  summarizeLocalStorageInitDigests,
+} from '../coverage/session.js';
 import type { DomExtractOptions } from '../extractor/wire/types.js';
 import { evalLayerProbe } from '../layer-probe/invoke.js';
 import type { DiscoveredInitialOverlay } from '../layer-probe/types.js';
@@ -184,6 +188,7 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
   try {
     const pool = createSessionPool();
     const scanId = randomUUID();
+    const plannedBaseViews = viewports.length * options.urls.length;
 
     const scanTarget = async (vp: ViewportPreset, url: string, ordinal: number) => {
       const targetResults: ScanView[] = [];
@@ -285,16 +290,19 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
           cropsDir: captureCropsEnabled ? cropsDir : undefined,
           cropFilePrefix: prefix,
         });
-        const localStorageInitKeys =
-          options.localStorageInit && Object.keys(options.localStorageInit).length > 0
-            ? Object.keys(options.localStorageInit).sort()
-            : undefined;
+        const localStorageInitKeys = summarizeLocalStorageInitDigests(options.localStorageInit);
         const baseEnhancedMeta =
           options.extendedChecks === true ||
           options.analyzerOptions?.advisories === 'craft' ||
           options.analyzerOptions?.advisories === 'ai-slop' ||
           options.analyzerOptions?.layoutSpec?.version === 2
-            ? { mobileEmulation: mobile, requestedUrl: url, localStorageInitKeys }
+            ? {
+                mobileEmulation: mobile,
+                requestedUrl: url,
+                localStorageInitKeys,
+                ordinal,
+                planned: plannedBaseViews,
+              }
             : undefined;
         const base = await measureView(
           page,
@@ -415,6 +423,27 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
       }
     }
     await flush();
+    if (results.length > 0 && results.some((v) => v.provenance)) {
+      const hasAnyErrorOrIncompleteLayer = results.some(
+        (v) =>
+          Boolean(v.error) ||
+          Boolean(v.layerAttempts?.some((a) => a.status !== 'succeeded')),
+      );
+      for (let i = 0; i < results.length; i++) {
+        const v = results[i];
+        if (!v.provenance) continue;
+        results[i] = {
+          ...v,
+          provenance: {
+            ...v.provenance,
+            ordinal: i + 1,
+            planned: results.length,
+            complete: hasAnyErrorOrIncompleteLayer ? false : v.provenance.complete,
+            key: { ...v.provenance.key, ordinal: i + 1 },
+          },
+        };
+      }
+    }
   } finally {
     // Nested cleanup: browser.close() errors MUST NEVER prevent report persistence
     try {

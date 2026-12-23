@@ -15,34 +15,50 @@ export interface StorageStateData {
   readonly origins: readonly Record<string, unknown>[];
 }
 
+function shortSha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, 16);
+}
+
 /**
- * Extracts ONLY structural key identifiers (cookie name@domain:path and origin localStorage key names)
- * from a Playwright storageState object — NEVER embeds raw cookie or token values.
+ * Produces one-way hashed key+value digests for every cookie and origin localStorage entry
+ * in a Playwright storageState object — NEVER embeds raw cookie or token values.
  */
 export function summarizeStorageStateKeys(state: StorageStateData): readonly string[] {
-  const keys: string[] = [];
+  const entries: string[] = [];
   for (const c of state.cookies) {
     const name = typeof c.name === 'string' ? c.name : '';
     const domain = typeof c.domain === 'string' ? c.domain : '';
     const path = typeof c.path === 'string' ? c.path : '/';
-    keys.push(`cookie:${name}@${domain}:${path}`);
+    const valDigest = shortSha256(String(c.value ?? ''));
+    entries.push(`cookie:${name}@${domain}:${path}=${valDigest}`);
   }
   for (const o of state.origins) {
     const origin = typeof o.origin === 'string' ? o.origin : '';
     const ls = Array.isArray(o.localStorage) ? o.localStorage : [];
     if (ls.length === 0) {
-      keys.push(`origin:${origin}`);
+      entries.push(`origin:${origin}`);
     } else {
       for (const item of ls) {
-        const k =
-          item && typeof item === 'object' && typeof (item as Record<string, unknown>).name === 'string'
-            ? String((item as Record<string, unknown>).name)
-            : '';
-        keys.push(`ls:${origin}:${k}`);
+        const rec = item && typeof item === 'object' ? (item as Record<string, unknown>) : undefined;
+        const k = typeof rec?.name === 'string' ? rec.name : '';
+        const valDigest = shortSha256(String(rec?.value ?? ''));
+        entries.push(`ls:${origin}:${k}=${valDigest}`);
       }
     }
   }
-  return keys.sort();
+  return entries.sort();
+}
+
+/**
+ * Produces one-way hashed key+value digests for `localStorageInit` entries — NEVER embeds raw values.
+ */
+export function summarizeLocalStorageInitDigests(
+  entries: Record<string, string> | undefined,
+): readonly string[] | undefined {
+  if (!entries) return undefined;
+  const keys = Object.keys(entries);
+  if (keys.length === 0) return undefined;
+  return keys.sort().map((k) => `${k}=${shortSha256(String(entries[k] ?? ''))}`);
 }
 
 /**
@@ -130,9 +146,10 @@ export function redactEndpointUrl(rawUrl: string): string {
  */
 export function redactSecretsInText(rawText: string): string {
   return rawText
-    .replace(/(?:https?|wss?):\/\/[^\s'"`<>]+/gi, (rawMatch) => {
+    .replace(/(?:https?|wss?):\/\/[^\s"`<>]+/gi, (rawMatch, offset: number, full: string) => {
       let urlPart = rawMatch;
       let trailing = '';
+      const wrappedInSingleQuote = offset > 0 && full[offset - 1] === "'";
       while (urlPart.length > 0) {
         const last = urlPart[urlPart.length - 1];
         if (
@@ -143,6 +160,9 @@ export function redactSecretsInText(rawText: string): string {
           last === '!' ||
           last === ']'
         ) {
+          trailing = last + trailing;
+          urlPart = urlPart.slice(0, -1);
+        } else if (last === "'" && wrappedInSingleQuote) {
           trailing = last + trailing;
           urlPart = urlPart.slice(0, -1);
         } else if (last === ')') {
@@ -162,7 +182,7 @@ export function redactSecretsInText(rawText: string): string {
     })
     .replace(/(\/devtools\/(?:browser|page)\/)[^\s'"`/?#]+/gi, '$1<redacted>')
     .replace(
-      /([?&][^=&\s'"`#]*?(?:token|key|auth|secret|session|password|sig|jwt)[^=&\s'"`#]*=)[^&\s'"`#)]+/gi,
+      /([?&][^=&\s'"`#]*?(?:token|key|auth|secret|session|password|sig|jwt|code|state|nonce)[^=&\s'"`#]*=)[^&\s'"`#)]+/gi,
       '$1<redacted>',
     );
 }

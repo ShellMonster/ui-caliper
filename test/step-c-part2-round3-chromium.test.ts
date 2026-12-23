@@ -1,0 +1,326 @@
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { scanPlan, scanUrls, VIEWPORT_PRESETS } from '../src/index.js';
+import { handleDiff } from '../src/interfaces/mcp/diff/handle.js';
+import { diffExtendedScanViews } from '../src/report/dynamic/diff.js';
+
+const REPO_ROOT = resolve(import.meta.dirname, '..');
+const CLI_ENTRY = join(REPO_ROOT, 'src/interfaces/cli.ts');
+const TSX_IMPORT = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+
+let server: Server;
+let baseUrl = '';
+
+async function runCliSubprocess(
+  args: string[],
+  cwd: string,
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  return new Promise((resolveRun) => {
+    const child = spawn(process.execPath, ['--import', TSX_IMPORT, CLI_ENTRY, ...args], {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on('close', (code) => {
+      resolveRun({ status: code ?? 1, stdout, stderr });
+    });
+  });
+}
+
+function buildEightButtonsPage(payColor: string, extraScript = ''): string {
+  const buttons = Array.from(
+    { length: 7 },
+    (_, i) =>
+      `<button id="btn-${i}" type="button" style="padding:8px 14px;background:#1d4ed8;color:#ffffff;border:0;border-radius:6px;font-size:14px;">Action ${i + 1}</button>`,
+  ).join('\n');
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; font-family: sans-serif; }
+    body { margin: 0; padding: 24px; background: #ffffff; color: #111827; }
+    .grid { display: flex; flex-wrap: wrap; gap: 12px; max-width: 360px; }
+    #pay { display: inline-flex; align-items: center; padding: 8px 14px; background: transparent; border: 0; font-size: 14px; font-weight: 600; color: ${payColor}; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main class="grid">
+    ${buttons}
+    <a id="pay" href="#checkout">Pay Now</a>
+  </main>
+  ${extraScript}
+</body>
+</html>`;
+}
+
+describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => {
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      const full = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const p = full.pathname;
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      if (p === '/ls-auth') {
+        res.end(
+          buildEightButtonsPage(
+            '#111827',
+            `<script>
+              const tok = window.localStorage.getItem('token');
+              if (tok === 'userA') document.getElementById('pay').style.color = '#c7c7c7';
+            </script>`,
+          ),
+        );
+      } else if (p === '/cookie-auth') {
+        const isUserA = String(req.headers.cookie ?? '').includes('sid=userA_cookie');
+        res.end(buildEightButtonsPage(isUserA ? '#c7c7c7' : '#111827'));
+      } else if (p === '/init-and-explicit') {
+        res.end(`<!DOCTYPE html>
+<html><head><style>
+  body { margin:0; padding:24px; background:#fff; color:#111; font-family:sans-serif; }
+  .bar { display:flex; gap:12px; }
+  button { padding:8px 14px; background:#1d4ed8; color:#fff; border:0; border-radius:6px; }
+  dialog { position:fixed; top:120px; left:40px; width:240px; padding:14px; background:#fff; border:1px solid #cbd5e1; }
+  #second-modal { display:none; position:fixed; top:120px; left:340px; width:260px; padding:14px; background:#fff; border:1px solid #cbd5e1; }
+  #second-modal.open { display:block; }
+</style></head>
+<body>
+  <main class="bar">
+    <button id="open-second" type="button">Open Second</button>
+    <button type="button">B2</button>
+    <button type="button">B3</button>
+    <button type="button">B4</button>
+  </main>
+  <dialog open id="init-dlg"><button id="init-ok" type="button">Initial OK</button></dialog>
+  <div id="second-modal" role="dialog" aria-label="Second Modal">
+    <button id="sec-save" type="button">Save</button>
+  </div>
+  <script>
+    const m = document.getElementById('second-modal');
+    document.getElementById('open-second').addEventListener('click', () => m.classList.add('open'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') m.classList.remove('open'); });
+  </script>
+</body></html>`);
+      } else if (p === '/q') {
+        const variant = full.searchParams.get('x') ?? '1';
+        res.end(buildEightButtonsPage(variant === '1' ? '#c7c7c7' : '#c0c0c0'));
+      } else {
+        res.end('<!DOCTYPE html><html><body><p>ok</p></body></html>');
+      }
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const addr = server.address() as { port: number };
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+
+  it(`[R3 #1] redacts ?code=TEST on single-quoted pathname (foo'bar) across CLI output, report.json, and report.html`, async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'caliper-r3-quote-'));
+    try {
+      const cli = await runCliSubprocess(
+        [
+          'scan',
+          `http://127.0.0.1:1/foo'bar?code=TEST_QUOTE_99`,
+          '--viewports',
+          '13inch',
+          '--coverage-mode',
+          'enhanced',
+          '--out',
+          tmp,
+          '--json',
+        ],
+        tmp,
+      );
+      expect(cli.stdout).not.toContain('TEST_QUOTE_99');
+      expect(cli.stdout).not.toContain('?code=');
+      expect(cli.stderr).not.toContain('TEST_QUOTE_99');
+      expect(cli.stderr).not.toContain('?code=');
+      const reportJson = readFileSync(join(tmp, 'report.json'), 'utf8');
+      const reportHtml = readFileSync(join(tmp, 'report.html'), 'utf8');
+      expect(reportJson).not.toContain('TEST_QUOTE_99');
+      expect(reportJson).not.toContain('?code=');
+      expect(reportHtml).not.toContain('TEST_QUOTE_99');
+      expect(reportHtml).not.toContain('?code=');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 45_000);
+
+  it('[R3 #2] distinguishes same-key different-value localStorageInit and storageState sessions (never false resolved, zero raw value leak)', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'caliper-r3-sess-'));
+    try {
+      // 1. localStorageInit: { token: 'userA' } vs { token: 'userB' }
+      const lsA = await scanPlan({
+        urls: [`${baseUrl}/ls-auth`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        coverageMode: 'enhanced',
+        extendedChecks: true,
+        localStorageInit: { token: 'userA' },
+        captureScreenshots: 'never',
+      });
+      const lsB = await scanPlan({
+        urls: [`${baseUrl}/ls-auth`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        coverageMode: 'enhanced',
+        extendedChecks: true,
+        localStorageInit: { token: 'userB' },
+        captureScreenshots: 'never',
+      });
+      expect(
+        lsA.results[0].analysis.findings.some(
+          (f) => f.rule === 'low-contrast-text' && f.subject.selector === '#pay',
+        ),
+      ).toBe(true);
+      expect(JSON.stringify(lsA.results[0])).not.toContain('userA');
+      expect(JSON.stringify(lsB.results[0])).not.toContain('userB');
+      const diffLs = diffExtendedScanViews(lsA.results, lsB.results);
+      expect(diffLs.comparable).toBe(false);
+      expect(diffLs.reasons).toContain('session-state-mismatch');
+      expect(diffLs.summary.resolved).toBe(0);
+
+      // 2. storageState: same cookie key 'sid' with different values
+      const stateAPath = join(tmp, 'stateA.json');
+      const stateBPath = join(tmp, 'stateB.json');
+      const mkState = (val: string) =>
+        JSON.stringify({
+          cookies: [
+            {
+              name: 'sid',
+              value: val,
+              domain: '127.0.0.1',
+              path: '/',
+              expires: -1,
+              httpOnly: false,
+              secure: false,
+              sameSite: 'Lax',
+            },
+          ],
+          origins: [],
+        });
+      writeFileSync(stateAPath, mkState('userA_cookie'));
+      writeFileSync(stateBPath, mkState('userB_cookie'));
+
+      const stA = await scanPlan({
+        urls: [`${baseUrl}/cookie-auth`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        coverageMode: 'enhanced',
+        extendedChecks: true,
+        storageState: stateAPath,
+        captureScreenshots: 'never',
+      });
+      const stB = await scanPlan({
+        urls: [`${baseUrl}/cookie-auth`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        coverageMode: 'enhanced',
+        extendedChecks: true,
+        storageState: stateBPath,
+        captureScreenshots: 'never',
+      });
+      expect(JSON.stringify(stA.results[0])).not.toContain('userA_cookie');
+      expect(JSON.stringify(stB.results[0])).not.toContain('userB_cookie');
+      const diffSt = diffExtendedScanViews(stA.results, stB.results);
+      expect(diffSt.comparable).toBe(false);
+      expect(diffSt.reasons).toContain('session-state-mismatch');
+      expect(diffSt.summary.resolved).toBe(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 45_000);
+
+  it('[R3 #3] executes explicit layerInteractions alongside initial dialog when budget allows, and sets complete:false if any explicit interaction is skipped', async () => {
+    const interaction = {
+      label: 'Second Modal',
+      triggerSelector: '#open-second',
+      surfaceSelector: '#second-modal',
+      kind: 'dialog' as const,
+      closeKey: 'Escape',
+    };
+
+    // Case A: default maxLayersPerPage=6 -> scans base + initial dialog + explicit Second Modal, complete:true
+    const full = await scanPlan({
+      urls: [`${baseUrl}/init-and-explicit`],
+      viewports: [VIEWPORT_PRESETS['13inch']],
+      coverageMode: 'enhanced',
+      layerInteractions: [interaction],
+      captureScreenshots: 'never',
+    });
+    expect(full.results.length).toBe(3);
+    expect(full.results.some((v) => v.layer?.label === 'Second Modal')).toBe(true);
+    expect(full.results.every((v) => v.provenance?.complete === true)).toBe(true);
+
+    // Case B: maxLayersPerPage=1 -> initial dialog uses the single layer slot, explicit interaction is skipped -> complete MUST be false!
+    const skipped = await scanPlan({
+      urls: [`${baseUrl}/init-and-explicit`],
+      viewports: [VIEWPORT_PRESETS['13inch']],
+      coverageMode: 'enhanced',
+      maxLayersPerPage: 1,
+      layerInteractions: [interaction],
+      captureScreenshots: 'never',
+    });
+    expect(skipped.results[0].layerAttempts?.some((a) => a.status === 'skipped')).toBe(true);
+    expect(skipped.results.every((v) => v.provenance?.complete === false)).toBe(true);
+  }, 45_000);
+
+  it('[R3 #4] handles 2-query self-diff with ONLY extendedChecks:true (legacy batch path) via real MCP handleDiff cleanly (comparable:true, zero planned-count-mismatch)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'caliper-r3-batch-diff-'));
+    try {
+      const beforeDir = join(root, 'before');
+      const afterDir = join(root, 'after');
+      mkdirSync(beforeDir, { recursive: true });
+      mkdirSync(afterDir, { recursive: true });
+
+      const urls = [`${baseUrl}/q?x=1`, `${baseUrl}/q?x=2`];
+      const before = await scanUrls({
+        urls,
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        extendedChecks: true,
+        captureScreenshots: 'never',
+        outDir: beforeDir,
+      });
+      expect(before.results.length).toBe(2);
+      expect(before.results[0].provenance?.planned).toBe(2);
+      expect(before.results[1].provenance?.planned).toBe(2);
+      expect(before.results[0].provenance?.ordinal).toBe(1);
+      expect(before.results[1].provenance?.ordinal).toBe(2);
+
+      const mcpRes = await handleDiff(
+        42,
+        {
+          beforeReportJsonPath: before.reportJsonPath!,
+          scan: {
+            urls,
+            viewports: ['13inch'],
+            extendedChecks: true,
+            outDir: afterDir,
+          },
+          lang: 'en',
+        },
+        { readOptions: { allowedRootDir: root } },
+      );
+      const payload = JSON.parse(
+        (mcpRes.result as { content: { text: string }[] }).content[0].text,
+      );
+      expect(payload.comparable, JSON.stringify(payload.reasons)).toBe(true);
+      expect(payload.reasons).toEqual([]);
+      expect(payload.summary.ambiguous).toBe(0);
+      expect(payload.summary.persisting).toBeGreaterThanOrEqual(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 45_000);
+});
