@@ -691,66 +691,65 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
       expect(staircaseReads[1]).toBeLessThanOrEqual(300);
       expect(staircaseReads[2]).toBeLessThanOrEqual(600);
 
-      // 4. Round 3 Blocker #3b, #3c & #3d: 500-span link childNodes cap, 1000-child grid with maxNodes=2, & 16 hidden dialogs
-      const spans500Text = Array.from({ length: 500 }, (_, i) => `<span>item${i}</span>`).join('');
-      await page.setContent(`<!doctype html><html><body style="margin:0;">
-        <nav style="width:600px;display:flex;"><a href="#1">Home</a><a id="a500" href="#2" style="display:inline-block;width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${spans500Text}</a></nav>
-      </body></html>`);
-      const spanChildRes = await page.evaluate(
-        ({ src }) => {
-          const a = document.getElementById('a500')!;
+      // 4. Round 3/4: count BOTH children & childNodes numeric accesses under DEFAULT includeStyles:true
+      //    on 500-span link (maxNodes=8), 1000-child grid (maxNodes=2), and 1000-<template> + <span> (maxNodes=2)
+      const measureTargetReads = async (html: string, targetId: string | null, opts: Record<string, unknown>) => {
+        await page.setContent(html);
+        return page.evaluate(({ src, id, callOpts }) => {
+          const target = id ? document.getElementById(id)! : document.body;
+          let childrenReads = 0;
           let childNodeReads = 0;
-          const orig = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes')!;
-          Object.defineProperty(a, 'childNodes', {
-            configurable: true,
-            get() {
-              const list = orig.get!.call(this) as NodeList;
-              return new Proxy(list, {
-                get(t, p) {
-                  if (typeof p === 'string' && /^\d+$/.test(p)) childNodeReads++;
-                  const v = Reflect.get(t, p, t);
-                  return typeof v === 'function' ? v.bind(t) : v;
-                },
-              });
-            },
-          });
+          const wrap = (proto: object, key: 'children' | 'childNodes', bump: () => void) => {
+            const orig = Object.getOwnPropertyDescriptor(proto, key)!;
+            Object.defineProperty(target, key, {
+              configurable: true,
+              get() {
+                const col = orig.get!.call(this) as object;
+                return new Proxy(col, {
+                  get(t, p) {
+                    if (typeof p === 'string' && /^\d+$/.test(p)) bump();
+                    const v = Reflect.get(t, p, t);
+                    return typeof v === 'function' ? v.bind(t) : v;
+                  },
+                });
+              },
+            });
+          };
+          wrap(Element.prototype, 'children', () => { childrenReads++; });
+          wrap(Node.prototype, 'childNodes', () => { childNodeReads++; });
           const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
-          return { payload: fn({ includeStyles: false, maxNodes: 8 }), childNodeReads };
-        },
-        { src: compiled.source },
+          return { payload: fn(callOpts), childrenReads, childNodeReads };
+        }, { src: compiled.source, id: targetId, callOpts: opts });
+      };
+
+      const spans500Text = Array.from({ length: 500 }, (_, i) => `<span>item${i}</span>`).join('');
+      const spanRes = await measureTargetReads(
+        `<!doctype html><html><body style="margin:0;"><nav style="width:600px;display:flex;"><a href="#1">Home</a><a id="a500" href="#2" style="display:inline-block;width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${spans500Text}</a></nav></body></html>`,
+        'a500', { maxNodes: 8 },
       );
-      const decoded500Link = decodeStandards(spanChildRes.payload);
-      expect(spanChildRes.childNodeReads).toBeLessThanOrEqual(16);
+      const decoded500Link = decodeStandards(spanRes.payload);
+      expect(spanRes.childrenReads + spanRes.childNodeReads).toBeLessThanOrEqual(32);
+      expect(decoded500Link.styles?.truncated).toBe(true);
       expect(decoded500Link.workspace?.truncated).toBe(true);
 
       const gridItems1000 = Array.from({ length: 1000 }, (_, i) => `<div>${i}</div>`).join('');
-      await page.setContent(`<!doctype html><html><body style="margin:0;"><div id="g1000" style="display:grid;grid-template-columns:repeat(4,1fr);">${gridItems1000}</div></body></html>`);
-      const g1000Res = await page.evaluate(
-        ({ src }) => {
-          const g = document.getElementById('g1000')!;
-          let reads = 0;
-          const orig = Object.getOwnPropertyDescriptor(Element.prototype, 'children')!;
-          Object.defineProperty(g, 'children', {
-            configurable: true,
-            get() {
-              const col = orig.get!.call(this) as HTMLCollection;
-              return new Proxy(col, {
-                get(t, p) {
-                  if (typeof p === 'string' && /^\d+$/.test(p)) reads++;
-                  const v = Reflect.get(t, p, t);
-                  return typeof v === 'function' ? v.bind(t) : v;
-                },
-              });
-            },
-          });
-          const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
-          return { payload: fn({ maxNodes: 2 }), reads };
-        },
-        { src: compiled.source },
+      const g1000Res = await measureTargetReads(
+        `<!doctype html><html><body style="margin:0;"><div id="g1000" style="display:grid;grid-template-columns:repeat(4,1fr);">${gridItems1000}</div></body></html>`,
+        'g1000', { maxNodes: 2 },
       );
       const decodedG1000 = decodeStandards(g1000Res.payload);
-      expect(g1000Res.reads).toBeLessThan(10);
+      expect(g1000Res.childrenReads + g1000Res.childNodeReads).toBeLessThanOrEqual(10);
+      expect(decodedG1000.styles?.truncated).toBe(true);
       expect(decodedG1000.workspace?.truncated).toBe(true);
+
+      const templatesHtml = `<!doctype html><html><body style="margin:0;">${'<template></template>'.repeat(1000)}<span>tail</span></body></html>`;
+      for (const opts of [{ includeStyles: false, maxNodes: 2 }, { maxNodes: 2 }]) {
+        const tplRes = await measureTargetReads(templatesHtml, null, opts);
+        const decodedTpl = decodeStandards(tplRes.payload);
+        expect(tplRes.childrenReads + tplRes.childNodeReads).toBeLessThanOrEqual(10);
+        expect(decodedTpl.workspace?.truncated).toBe(true);
+        if (opts.includeStyles !== false) expect(decodedTpl.styles?.truncated).toBe(true);
+      }
 
       // 16 hidden dialogs before 1 visible drawer + fieldset-disabled drawer + 18-div-nested [inert] drawer + 513-char id!
       const hiddenDialogs16 = Array.from({ length: 16 }, (_, i) => `<dialog open hidden id="hd-${i}"></dialog>`).join('');

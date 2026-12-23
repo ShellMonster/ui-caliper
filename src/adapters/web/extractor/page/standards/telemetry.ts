@@ -13,6 +13,7 @@ import {
   collectBoundedTree,
   createFastSelectorBuilder,
   createSafeElementReadCache,
+  createScanBudget,
   getSafeDocument,
   getViewportSize,
   WIRE_CAP_ATOM_IDS,
@@ -22,6 +23,7 @@ import {
   WIRE_CAP_RADIUS_SAMPLES,
   type BoundedTreeSnapshot,
   type FastSelectorBuilder,
+  type ScanBudget,
 } from './bounds.js';
 
 export interface CollectStyleTelemetryOptions {
@@ -29,6 +31,7 @@ export interface CollectStyleTelemetryOptions {
   readonly cache?: ElementReadCache;
   readonly snapshot?: BoundedTreeSnapshot;
   readonly getSelector?: (el: Element) => string;
+  readonly scanBudget?: ScanBudget;
 }
 
 const DEFAULT_MAX_NODES = 3_000;
@@ -144,14 +147,28 @@ function hasEmojiGlyph(text: string): boolean {
   return /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(text);
 }
 
-function directOwnText(el: Element): string {
-  if (!el.childNodes) return '';
+function directOwnText(
+  el: Element,
+  scanBudget: ScanBudget,
+  memo: WeakMap<Element, string>,
+): string {
+  const cached = memo.get(el);
+  if (cached !== undefined) return cached;
+  const nodes = el.childNodes;
+  if (!nodes) {
+    memo.set(el, '');
+    return '';
+  }
   let text = '';
-  for (let i = 0; i < el.childNodes.length; i++) {
-    const child = el.childNodes[i];
+  const len = nodes.length;
+  for (let i = 0; i < len; i++) {
+    if (!scanBudget.tryConsume()) break;
+    const child = nodes[i];
     if (child.nodeType === 3) text += child.nodeValue ?? '';
   }
-  return text.trim();
+  const trimmed = text.trim();
+  memo.set(el, trimmed);
+  return trimmed;
 }
 
 function isCardLikeContainer(el: Element, rect: DOMRect, style: CSSStyleDeclaration): boolean {
@@ -203,6 +220,8 @@ export function collectStyleTelemetry(
 ): StandardsStyleFacts {
   const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES;
   const cache = options.cache ?? createSafeElementReadCache(root, maxNodes);
+  const scanBudget = options.scanBudget ?? createScanBudget(maxNodes * 2);
+  const ownTextMemo = new WeakMap<Element, string>();
   const { vw, vh } = getViewportSize(root);
   const snapshot = options.snapshot ?? collectBoundedTree(root, maxNodes);
   const getSelector = options.getSelector ?? createFastSelectorBuilder(snapshot.elements);
@@ -353,7 +372,7 @@ export function collectStyleTelemetry(
       rect.width <= 56 &&
       rect.height >= 16 &&
       rect.height <= 56 &&
-      hasEmojiGlyph(directOwnText(el))
+      hasEmojiGlyph(directOwnText(el, scanBudget, ownTextMemo))
     ) {
       let curP: Element | null = el.parentElement;
       let h = 0;
@@ -478,32 +497,33 @@ export function collectStyleTelemetry(
       }
     }
 
-    if ((tag === 'P' || tag === 'DIV') && rect.width >= 200) {
-      const txt = directOwnText(el);
-      const fullText = (el.textContent ?? '').trim();
-      if (
-        rect.top < vh * 0.85 &&
-        h1TopPx !== undefined &&
-        rect.top > h1TopPx &&
-        rect.top - h1TopPx < 220 &&
-        style.textAlign === 'center' &&
-        isHorizontallyCentered(rect, vw) &&
-        fullText.length >= 25 &&
-        fullText.length <= 260 &&
-        (el.children?.length ?? 0) <= 2
-      ) {
-        centeredSubtitle = true;
-        if (heroAtomIds.length < 8) heroAtomIds.push(id);
-      }
-      if (
-        tag === 'P' &&
-        style.textAlign === 'center' &&
-        (txt.length >= 80 || fullText.length >= 100) &&
-        rect.height >= 48
-      ) {
-        centeredLongProseCount++;
-        if (centeredLongProseAtomIds.length < WIRE_CAP_ATOM_IDS) {
-          centeredLongProseAtomIds.push(id);
+    if ((tag === 'P' || tag === 'DIV') && rect.width >= 200 && style.textAlign === 'center') {
+      const childCount = el.children?.length ?? 0;
+      if (tag === 'P' || childCount <= 2) {
+        const txt = directOwnText(el, scanBudget, ownTextMemo);
+        const fullText = (el.textContent ?? '').trim();
+        if (
+          rect.top < vh * 0.85 &&
+          h1TopPx !== undefined &&
+          rect.top > h1TopPx &&
+          rect.top - h1TopPx < 220 &&
+          isHorizontallyCentered(rect, vw) &&
+          fullText.length >= 25 &&
+          fullText.length <= 260 &&
+          childCount <= 2
+        ) {
+          centeredSubtitle = true;
+          if (heroAtomIds.length < 8) heroAtomIds.push(id);
+        }
+        if (
+          tag === 'P' &&
+          (txt.length >= 80 || fullText.length >= 100) &&
+          rect.height >= 48
+        ) {
+          centeredLongProseCount++;
+          if (centeredLongProseAtomIds.length < WIRE_CAP_ATOM_IDS) {
+            centeredLongProseAtomIds.push(id);
+          }
         }
       }
     }
@@ -518,7 +538,9 @@ export function collectStyleTelemetry(
         rect.height <= 80
       ) {
         let btnCount = 0;
-        for (let i = 0; i < el.children.length; i++) {
+        const cLen = el.children.length;
+        for (let i = 0; i < cLen; i++) {
+          if (!scanBudget.tryConsume()) break;
           const ct = (el.children[i].tagName || '').toUpperCase();
           if (ct === 'BUTTON' || ct === 'A') btnCount++;
         }
@@ -539,7 +561,7 @@ export function collectStyleTelemetry(
     }
 
     if (STRUCTURAL_EMOJI_TAGS.has(tag) && !isInsideUgcOrEditor(el)) {
-      const own = directOwnText(el);
+      const own = directOwnText(el, scanBudget, ownTextMemo);
       if (own.length > 0 && own.length <= 64 && hasEmojiGlyph(own)) {
         structuralEmojiCount++;
         if (structuralEmojiAtomIds.length < WIRE_CAP_ATOM_IDS) structuralEmojiAtomIds.push(id);
@@ -660,6 +682,9 @@ export function collectStyleTelemetry(
     typeof (getSelector as FastSelectorBuilder).wasTruncated === 'function' &&
     (getSelector as FastSelectorBuilder).wasTruncated()
   ) {
+    truncated = true;
+  }
+  if (scanBudget.isTruncated()) {
     truncated = true;
   }
   const budgetCache = cache as { readonly isBudgetExceeded?: () => boolean };

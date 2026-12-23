@@ -13,6 +13,36 @@ export interface FastSelectorBuilder {
   readonly wasTruncated: () => boolean;
 }
 
+export interface ScanBudget {
+  readonly maxSteps: number;
+  readonly remaining: () => number;
+  readonly tryConsume: () => boolean;
+  readonly markTruncated: () => void;
+  readonly isTruncated: () => boolean;
+}
+
+export function createScanBudget(maxSteps: number): ScanBudget {
+  const cap = Math.max(1, Math.floor(maxSteps));
+  let used = 0;
+  let truncated = false;
+  return {
+    maxSteps: cap,
+    remaining: () => Math.max(0, cap - used),
+    tryConsume: () => {
+      if (used >= cap) {
+        truncated = true;
+        return false;
+      }
+      used++;
+      return true;
+    },
+    markTruncated: () => {
+      truncated = true;
+    },
+    isTruncated: () => truncated,
+  };
+}
+
 const SKIP_WALK_TAGS: ReadonlySet<string> = new Set([
   'SCRIPT',
   'STYLE',
@@ -145,6 +175,10 @@ export function collectBoundedTree(root: Element | null, maxNodes: number): Boun
   const elements: Element[] = [];
   let nodesVisited = 0;
   let truncated = false;
+  // Bound TOTAL scanned children (including skipped tags like <template>/<script>/<style>)
+  // so 1,000 <template> siblings with maxNodes=2 stops in O(maxNodes) reads and marks truncated=true.
+  const maxChildScans = Math.max(2, Math.floor(maxNodes) * 2);
+  let childScans = 0;
   const stack: Element[] = [root];
 
   while (stack.length > 0) {
@@ -167,22 +201,29 @@ export function collectBoundedTree(root: Element | null, maxNodes: number): Boun
     // stay strictly O(maxNodes) instead of O(maxNodes^2) on `children[i]` reads.
     const headroom = maxNodes - nodesVisited - stack.length;
     if (headroom <= 0) {
-      // Check at most a small bounded prefix for a non-skipped child to set `truncated = true`.
-      const probeLimit = Math.min(childLen, 32);
-      for (let i = 0; i < probeLimit; i++) {
+      for (let i = 0; i < childLen; i++) {
+        if (childScans >= maxChildScans) {
+          truncated = true;
+          break;
+        }
+        childScans++;
         const cTag = (children[i].tagName || '').toUpperCase();
         if (!cTag || !SKIP_WALK_TAGS.has(cTag)) {
           truncated = true;
           break;
         }
       }
-      if (!truncated && childLen > probeLimit) truncated = true;
       continue;
     }
 
-    // Only collect up to `headroom` non-skipped children to keep queue + visited strictly <= `maxNodes`.
+    // Only collect up to `headroom` non-skipped children AND cap total scanned children (incl. skipped tags).
     const toPush: Element[] = [];
     for (let i = 0; i < childLen; i++) {
+      if (childScans >= maxChildScans) {
+        truncated = true;
+        break;
+      }
+      childScans++;
       const ch = children[i];
       const cTag = (ch.tagName || '').toUpperCase();
       if (cTag && SKIP_WALK_TAGS.has(cTag)) continue;

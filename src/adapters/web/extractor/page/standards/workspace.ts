@@ -17,12 +17,14 @@ import {
   collectBoundedTree,
   createFastSelectorBuilder,
   createSafeElementReadCache,
+  createScanBudget,
   getSafeDocument,
   getViewportSize,
   safeElementMatches,
   WIRE_CAP_LIST,
   type BoundedTreeSnapshot,
   type FastSelectorBuilder,
+  type ScanBudget,
 } from './bounds.js';
 import { collectStyleTelemetry } from './telemetry.js';
 
@@ -59,6 +61,7 @@ function measureActualTextRangeOverflow(
   hostStyle: CSSStyleDeclaration,
   doc: Document | undefined,
   nodeBudget: number,
+  scanBudget: ScanBudget,
 ): { readonly overflowPx: number; readonly truncated: boolean } {
   if (!doc || typeof doc.createRange !== 'function') return { overflowPx: 0, truncated: false };
   const padL = Number.parseFloat(hostStyle.paddingLeft) || 0;
@@ -88,16 +91,22 @@ function measureActualTextRangeOverflow(
         // Ignore invalid range
       }
     } else if (node.childNodes && node.childNodes.length > 0) {
-      const headroom = maxVisits - visited - stack.length;
+      const headroom = Math.min(maxVisits - visited - stack.length, scanBudget.remaining());
       if (headroom <= 0) {
+        scanBudget.markTruncated();
         rangeTruncated = true;
         continue;
       }
       const take = Math.min(node.childNodes.length, headroom);
       if (take < node.childNodes.length) {
+        scanBudget.markTruncated();
         rangeTruncated = true;
       }
       for (let i = take - 1; i >= 0; i--) {
+        if (!scanBudget.tryConsume()) {
+          rangeTruncated = true;
+          break;
+        }
         stack.push(node.childNodes[i]);
       }
     }
@@ -131,10 +140,12 @@ export function collectWorkspaceFacts(
     readonly cache?: ElementReadCache;
     readonly snapshot?: BoundedTreeSnapshot;
     readonly getSelector?: (el: Element) => string;
+    readonly scanBudget?: ScanBudget;
   } = {},
 ): StandardsWorkspaceFacts {
   const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES;
   const cache = options.cache ?? createSafeElementReadCache(root, maxNodes);
+  const scanBudget = options.scanBudget ?? createScanBudget(maxNodes * 2);
   const { vw, vh } = getViewportSize(root);
   const doc = getSafeDocument(root);
   const snapshot = options.snapshot ?? collectBoundedTree(root, maxNodes);
@@ -293,6 +304,7 @@ export function collectWorkspaceFacts(
           ts,
           doc,
           maxNodes,
+          scanBudget,
         );
         if (rangeRes.truncated) truncated = true;
         if (rangeRes.overflowPx > 0.5) {
@@ -459,6 +471,10 @@ export function collectWorkspaceFacts(
 
     const children: { el: Element; rect: DOMRect; style: CSSStyleDeclaration }[] = [];
     for (let i = 0; i < childCount; i++) {
+      if (!scanBudget.tryConsume()) {
+        truncated = true;
+        break;
+      }
       const ch = childCollection[i];
       const rect = cache.getRect(ch);
       const style = cache.getStyle(ch);
@@ -601,6 +617,9 @@ export function collectWorkspaceFacts(
   ) {
     truncated = true;
   }
+  if (scanBudget.isTruncated()) {
+    truncated = true;
+  }
   const budgetCache = cache as { readonly isBudgetExceeded?: () => boolean };
   if (typeof budgetCache.isBudgetExceeded === 'function' && budgetCache.isBudgetExceeded()) {
     truncated = true;
@@ -645,12 +664,17 @@ export function collectStandards(options: CollectStandardsOptions = {}): Standar
   }
 
   const cache = createSafeElementReadCache(root, maxNodes);
+  const scanBudget = createScanBudget(maxNodes * 2);
   const snapshot = collectBoundedTree(root, maxNodes);
   const getSelector = createFastSelectorBuilder(snapshot.elements);
 
   return {
     version: 1,
-    ...(includeStyles ? { styles: collectStyleTelemetry(root, { maxNodes, cache, snapshot, getSelector }) } : {}),
-    ...(includeWorkspace ? { workspace: collectWorkspaceFacts(root, { maxNodes, cache, snapshot, getSelector }) } : {}),
+    ...(includeStyles
+      ? { styles: collectStyleTelemetry(root, { maxNodes, cache, snapshot, getSelector, scanBudget }) }
+      : {}),
+    ...(includeWorkspace
+      ? { workspace: collectWorkspaceFacts(root, { maxNodes, cache, snapshot, getSelector, scanBudget }) }
+      : {}),
   };
 }
