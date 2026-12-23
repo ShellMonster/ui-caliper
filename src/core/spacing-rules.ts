@@ -1,5 +1,7 @@
 import {
   defaultUnitForPlatform,
+  HIT_BOUNDS_LABELS,
+  hitBoundsKind,
   isMobilePlatform,
   resolveHitRect,
   resolveSafeAreaInsets,
@@ -3090,6 +3092,8 @@ export function analyzeSpacingAndGeometry(
       if (atom.isDisabled) continue;
       const hit = resolveHitRect(atom);
       if (hit.rect.width < minTouchTarget - 0.5 || hit.rect.height < minTouchTarget - 0.5) {
+        const kind = hitBoundsKind(hit);
+        const label = HIT_BOUNDS_LABELS[kind];
         const shortfall = round2(
           Math.max(0, minTouchTarget - hit.rect.width, minTouchTarget - hit.rect.height),
         );
@@ -3102,14 +3106,15 @@ export function analyzeSpacingAndGeometry(
           round2(-shortfall),
           pickLang(
             lang,
-            `触控热区偏小风险：${atom.label}（${hit.isExplicit ? '实测命中框' : '布局框回退，实际热区未知'}）${hit.rect.width}×${hit.rect.height}${unit}，低于${targetGuidance}`,
-            `Touch target size risk: ${atom.label} (${hit.isExplicit ? 'measured hit bounds' : 'layout bounds fallback, actual hit bounds unknown'}) is ${hit.rect.width}×${hit.rect.height}${unit}, below ${targetGuidance}`,
+            `触控热区偏小风险：${atom.label}（${label.zh}）${hit.rect.width}×${hit.rect.height}${unit}，低于${targetGuidance}`,
+            `Touch target size risk: ${atom.label} (${label.en.toLowerCase()}) is ${hit.rect.width}×${hit.rect.height}${unit}, below ${targetGuidance}`,
           ),
           {
             kind: 'touch-target',
             measuredPx: round2(Math.min(hit.rect.width, hit.rect.height)),
             expectedPx: minTouchTarget,
             ...(hit.source ? { evidenceSource: hit.source } : {}),
+            ...(kind === 'estimated' ? { isInferred: true } : {}),
             unit,
           },
           'touch',

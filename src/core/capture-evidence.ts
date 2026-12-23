@@ -11,6 +11,7 @@ import type {
   BoxRect,
   CoordUnit,
   ExtractionConfidence,
+  FindingRule,
   GeometryEvidenceSource,
   OpticalOcclusionOverflow,
   OpticalOcclusionSkip,
@@ -357,6 +358,22 @@ export function resolveHitRect(atom: VisualAtom): ResolvedAtomBound {
     source: atom.boundsEvidence?.layout,
     isExplicit: false,
   };
+}
+
+export const HIT_BOUNDS_LABELS = {
+  layout: { zh: '布局框回退，未实测触控热区', en: 'Layout bounds fallback, actual hit bounds unknown' },
+  estimated: { zh: '估算命中框', en: 'Estimated hit bounds' },
+  measured: { zh: '实测命中框', en: 'Measured hit bounds' },
+};
+
+export function hitBoundsKind(hit: ResolvedAtomBound): keyof typeof HIT_BOUNDS_LABELS {
+  if (!hit.isExplicit) return 'layout';
+  return hit.source === 'heuristic-default' ? 'estimated' : 'measured';
+}
+
+/** Keep crop visibility, redline geometry and report coordinates on the same bounds. */
+export function resolveFindingRect(rule: FindingRule, atom: VisualAtom): BoxRect {
+  return rule === 'touch-target-too-small' ? resolveHitRect(atom).rect : atom.rect;
 }
 
 /**

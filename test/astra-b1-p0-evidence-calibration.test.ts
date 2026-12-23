@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { planFindingCrops } from '../src/core/crops.js';
 import { makeBoxRect } from '../src/core/geometry.js';
+import { renderFindingCropPngFromImage } from '../src/core/offscreen-redline.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
-import { createPixelImage } from '../src/core/png-codec.js';
+import { createPixelImage, decodePng } from '../src/core/png-codec.js';
 import { buildOverlayDto, formatOverlayFindingBadge } from '../src/core/rails.js';
 import { RULE_CATALOG } from '../src/core/rule-catalog.js';
 import type { PageScanResult, VisualAtom } from '../src/core/types.js';
-import { describeFinding, toReportFinding } from '../src/report/finding-evidence.js';
+import { describeFinding, summarizeFinding, toReportFinding } from '../src/report/finding-evidence.js';
 
 const viewport = { id: 'phone', label: 'Phone', width: 390, height: 844 };
 const button: VisualAtom = {
@@ -39,6 +41,23 @@ describe.each(['zh', 'en'] as const)('mobile measurement evidence (%s)', lang =>
       atoms: [{ ...button, hitRect: makeBoxRect(114, 94, 158, 138) }], viewport, platform: 'ios', lang,
     });
     expect(pass.findings.some(f => f.rule === 'touch-target-too-small')).toBe(false);
+  });
+
+  it('keeps inferred hit bounds distinct from measurements and layout fallback', () => {
+    const hitRect = makeBoxRect(116, 96, 156, 136);
+    const analysis = analyzeAtomsAndOptical({
+      atoms: [{ ...button, hitRect, boundsEvidence: { hit: 'heuristic-default' } }],
+      viewport, platform: 'ios', lang,
+    });
+    const finding = analysis.findings.find(f => f.rule === 'touch-target-too-small')!;
+    const report = toReportFinding(finding, view(analysis));
+    expect(report.evidence).toEqual({ measurement: 'none', limitations: [] });
+    expect(report.spacingMetrics).toMatchObject({ measuredPx: 40, evidenceSource: 'heuristic-default', isInferred: true });
+    expect(summarizeFinding(finding, view(analysis)).subjectRect).toEqual(hitRect);
+    for (const text of [finding.message, describeFinding(report, lang, 'pt').basis]) {
+      expect(text.toLowerCase()).toContain(zh ? '估算命中框' : 'estimated hit bounds');
+      expect(text).not.toMatch(/实测命中框|布局框回退|measured hit bounds|layout bounds fallback/i);
+    }
   });
 
   it('labels layout fallback and distinguishes configured thresholds from recommendations', () => {
@@ -93,6 +112,37 @@ describe.each(['zh', 'en'] as const)('mobile measurement evidence (%s)', lang =>
         expect(text.includes(zh ? '估算' : 'estimated')).toBe(inferred);
       }
     }
+  });
+});
+
+describe('touch target crop visibility', () => {
+  const hitRect = makeBoxRect(120, 700, 152, 740);
+  const outside = makeBoxRect(120, 900, 152, 940);
+
+  it('includes the painted hit bounds at the far end of a tall layout box', () => {
+    const analysis = analyzeAtomsAndOptical({
+      atoms: [{ ...button, rect: makeBoxRect(120, 100, 152, 740), hitRect }], viewport, platform: 'ios',
+    });
+    const findings = analysis.findings.filter(f => f.rule === 'touch-target-too-small');
+    const [{ clip }] = planFindingCrops(findings, viewport);
+    expect(clip.y).toBeLessThanOrEqual(hitRect.top);
+    expect(clip.y + clip.height).toBeGreaterThanOrEqual(hitRect.bottom);
+    const dto = buildOverlayDto(analysis, findings, 'pt');
+    expect(dto.findings[0]).toMatchObject({ subjectRect: hitRect, anchorRect: hitRect });
+    const source = createPixelImage(viewport.width, viewport.height, [255, 255, 255, 255]);
+    const crop = decodePng(renderFindingCropPngFromImage(source, dto, clip));
+    const center = ((hitRect.midY - clip.y) * crop.width + hitRect.midX - clip.x) * 4;
+    expect(crop.data[center]).toBeGreaterThan(crop.data[center + 2]);
+  });
+
+  it.each([
+    [outside, hitRect, true], [hitRect, outside, false],
+    [hitRect, undefined, true], [outside, undefined, false],
+  ] as const)('uses effective bounds for both crop and report visibility %#', (rect, hit, visible) => {
+    const analysis = analyzeAtomsAndOptical({ atoms: [{ ...button, rect, hitRect: hit }], viewport, platform: 'ios' });
+    const finding = analysis.findings.find(f => f.rule === 'touch-target-too-small')!;
+    expect(planFindingCrops([finding], viewport)).toHaveLength(visible ? 1 : 0);
+    expect(toReportFinding(finding, view(analysis)).evidence.limitations.includes('offscreen-subject')).toBe(!visible);
   });
 });
 

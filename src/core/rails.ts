@@ -1,6 +1,6 @@
 import {
   formatConfidenceScoreLabel,
-  resolveHitRect,
+  resolveFindingRect,
   validateAtomBoundsEvidence,
   validateSafeAreaInsets,
 } from './capture-evidence.js';
@@ -442,7 +442,7 @@ export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): st
     const sm = f.spacingMetrics;
     const smUnit = sm.unit ?? unit;
     if (sm.kind === 'touch-target') {
-      const { rect } = resolveHitRect(f.subject);
+      const rect = resolveFindingRect(f.rule, f.subject);
       return `${f.id} ${rect.width}x${rect.height}<${sm.expectedPx ?? 44}${smUnit}`;
     }
     if (sm.kind === 'safe-area') {
@@ -583,8 +583,8 @@ export function buildOverlayDto(
       deltaPx: f.deltaPx,
       badgeText: formatOverlayFindingBadge(f, unit),
       railCoord: f.railCoord,
-      anchorRect: f.anchor.rect,
-      subjectRect: f.spacingMetrics?.kind === 'touch-target' ? resolveHitRect(f.subject).rect : f.subject.rect,
+      anchorRect: resolveFindingRect(f.rule, f.anchor),
+      subjectRect: resolveFindingRect(f.rule, f.subject),
       opticalMetrics: f.opticalMetrics,
       spacingMetrics: f.spacingMetrics,
     })),

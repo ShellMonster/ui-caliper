@@ -1,3 +1,4 @@
+import { HIT_BOUNDS_LABELS, hitBoundsKind, resolveFindingRect, resolveHitRect } from '../core/capture-evidence.js';
 import { visibleBounds } from '../core/crops.js';
 import {
   RULE_CATALOG,
@@ -71,10 +72,7 @@ const limitations = {
     en: 'A single frame cannot reveal hidden ink. The actual icon and text overlap depth is unknown.',
   },
   'unverified-clipping': { zh: '溢出量不能证明可见内容被裁切', en: 'Overflow alone does not prove visible clipping' },
-  'layout-rect-fallback': {
-    zh: '布局框回退，未实测触控热区',
-    en: 'Layout bounds fallback, actual hit bounds unknown',
-  },
+  'layout-rect-fallback': HIT_BOUNDS_LABELS.layout,
   'inferred-safe-area': {
     zh: '安全区阈值来自平台默认推断。估算安全区，请结合真机实测 inset 复核',
     en: 'Safe-area threshold inferred from platform default. Verify the estimated safe area against actual device insets.',
@@ -137,7 +135,7 @@ export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding
   const pushGap = (gap: RuleLimitationKey) => {
     if (!gaps.includes(gap)) gaps.push(gap);
   };
-  if (!visibleBounds(f.subject.rect, view.analysis.viewport)) pushGap('offscreen-subject');
+  if (!visibleBounds(resolveFindingRect(rule, f.subject), view.analysis.viewport)) pushGap('offscreen-subject');
   else if (!view.screenshotPath && !f.cropScreenshotPath) pushGap('no-saved-screenshot');
 
   // Other optical findings can share this same metrics object. Only contact uses the row gap.
@@ -159,7 +157,8 @@ export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding
   }
   if (estimatedOverlap) pushGap('unverified-icon-overlap');
   if (unknownClearance) pushGap('unknown-clearance');
-  if (rule === 'touch-target-too-small' && !f.subject.hitRect) pushGap('layout-rect-fallback');
+  const hitKind = rule === 'touch-target-too-small' ? hitBoundsKind(resolveHitRect(f.subject)) : undefined;
+  if (hitKind === 'layout') pushGap('layout-rect-fallback');
   if (rule === 'safe-area-violation' &&
       (spacingMetrics?.isInferred === true || spacingMetrics?.evidenceSource === 'heuristic-default')) {
     pushGap('inferred-safe-area');
@@ -170,7 +169,8 @@ export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding
   const pixels = !!f.opticalMetrics ||
     (rule === 'surface-boundary-invisible' && Number.isFinite(spacingMetrics?.measuredPx));
   const pixelMeasurement: RuleEvidenceMeasurement = estimatedOverlap ? 'pixel-estimate' : 'pixels';
-  const missingDetails = unknownClearance || (!pixels && f.axis === 'optical' && rule !== 'image-aspect-distortion');
+  const missingDetails = hitKind === 'estimated' || unknownClearance ||
+    (!pixels && f.axis === 'optical' && rule !== 'image-aspect-distortion');
   const measurement: RuleEvidenceMeasurement = missingDetails
     ? 'none'
     : f.evidence?.measurement ?? (pixels ? pixelMeasurement : descriptor?.defaultMeasurement === 'pixels' ? 'none' : 'geometry');
@@ -192,7 +192,7 @@ export function summarizeFinding(finding: LayoutFinding, view: ScanView) {
   return {
     id, rule, severity, deltaPx, crossRegion, message,
     axis: finding.axis, deltaKind: RULE_CATALOG[rule]?.deltaKind,
-    testId: subject.testId, anchorTestId: anchor.testId, subjectRect: subject.rect,
+    testId: subject.testId, anchorTestId: anchor.testId, subjectRect: resolveFindingRect(rule, subject),
     subjectSelector: subject.selector, anchorSelector: anchor.selector,
     opticalMetrics, spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review,
   };
@@ -202,7 +202,7 @@ export function describeFinding(f: ReportFinding, lang: ReportLang, unit: CoordU
   const { evidence, review } = f;
   const basis = [measurements[evidence.measurement][lang]];
   if (f.rule === 'touch-target-too-small' && f.subject.hitRect) {
-    basis.push(lang === 'en' ? 'Measured hit bounds' : '实测命中框');
+    basis.push(HIT_BOUNDS_LABELS[hitBoundsKind(resolveHitRect(f.subject))][lang]);
   }
   const sourceLabel = formatEvidenceSource(f.spacingMetrics?.evidenceSource, lang);
   if (sourceLabel) {

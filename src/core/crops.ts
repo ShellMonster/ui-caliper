@@ -1,3 +1,4 @@
+import { resolveFindingRect } from './capture-evidence.js';
 import { clamp } from './geometry.js';
 import type { BoxRect, CropRect, LayoutFinding } from './types.js';
 
@@ -180,9 +181,9 @@ export function planFindingCrops(
 
   for (const finding of prioritized) {
     // Overscan can yield valid findings with no subject pixels in the screenshot.
-    const subject = visibleBounds(finding.subject.rect, viewport);
+    const subject = visibleBounds(resolveFindingRect(finding.rule, finding.subject), viewport);
     if (!subject) continue;
-    const anchor = visibleBounds(finding.anchor.rect, viewport);
+    const anchor = visibleBounds(resolveFindingRect(finding.rule, finding.anchor), viewport);
     const rawUnion = anchor ? unionRects(subject, anchor) : subject;
     const unionW = rawUnion.right - rawUnion.left;
     const unionH = rawUnion.bottom - rawUnion.top;
