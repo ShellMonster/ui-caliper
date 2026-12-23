@@ -28,6 +28,8 @@ export interface CoverageOptionsInput {
   readonly focusProbe?: unknown;
   readonly responsiveSweep?: unknown;
   readonly maxObservations?: unknown;
+  /** True when the caller explicitly supplied viewport overrides (incompatible with read-only cdpUrl). */
+  readonly explicitViewports?: boolean;
 }
 
 export interface ParsedCoverageOptions {
@@ -166,7 +168,8 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
     if (storageState) conflicts.push('storageState');
     if (input.sharedSession === true) conflicts.push('sharedSession');
     if (folds > 1 || fullPage) conflicts.push(fullPage ? 'fullPage' : 'folds > 1');
-    if (colorScheme === 'both') conflicts.push('colorScheme="both"');
+    if (input.colorScheme !== undefined) conflicts.push(`colorScheme="${colorScheme}"`);
+    if (input.explicitViewports === true) conflicts.push('viewports');
     if (consentMode === 'dismiss') conflicts.push('consentMode="dismiss"');
     if (input.exploreLayers === true) conflicts.push('exploreLayers');
     if (input.focusProbe === true) conflicts.push('focusProbe');

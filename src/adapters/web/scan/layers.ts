@@ -9,13 +9,13 @@ import {
   errorText,
   newTimings,
   timed,
+  type ExtendedScanRequest,
   type LayerInteractionStep,
   type OpenPageOptions,
-  type ScanTargetOptions,
   type TargetDeadlineController,
 } from './budget.js';
 import type { MainDocument } from './document.js';
-import { extractView, measureView } from './measure.js';
+import { extractView, measureView, type MeasureEnhancedMeta } from './measure.js';
 import {
   layerStateMismatch,
   restoreLayerAndVerify,
@@ -28,7 +28,7 @@ export interface ExplorePageLayersInput {
   readonly vp: ViewportPreset;
   readonly main: MainDocument;
   readonly base: ScanView;
-  readonly options: ScanTargetOptions;
+  readonly options: ExtendedScanRequest;
   readonly exploreLayers: boolean;
   readonly maxLayersPerPage: number;
   readonly layerInteractions: readonly LayerInteractionStep[];
@@ -36,6 +36,7 @@ export interface ExplorePageLayersInput {
   readonly knownLayerSurfaceSelectors: Set<string>;
   readonly filePrefix: string;
   readonly viewOptions: (prefix: string) => OpenPageOptions;
+  readonly buildLayerEnhancedMeta?: (layerMeta: LayerMeta) => MeasureEnhancedMeta | undefined;
   readonly timings: WebScanTimings;
   readonly deadline: TargetDeadlineController;
   readonly loadBaselinePage: () => Promise<void>;
@@ -58,6 +59,7 @@ export async function explorePageLayers(input: ExplorePageLayersInput): Promise<
     knownLayerSurfaceSelectors,
     filePrefix,
     viewOptions,
+    buildLayerEnhancedMeta,
     timings,
     deadline,
     loadBaselinePage,
@@ -141,6 +143,7 @@ export async function explorePageLayers(input: ExplorePageLayersInput): Promise<
         currentSurfaceSelector: surfaceSelector,
       },
       budget,
+      buildLayerEnhancedMeta?.(layerMeta),
     );
     layerTimings.totalMs = performance.now() - start;
     results.push({ ...view, url: base.url, title: base.title, httpStatus: main.httpStatus });

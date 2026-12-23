@@ -18,12 +18,15 @@ export interface ViewProvenance {
   readonly ordinal: number;
   readonly complete: boolean;
   readonly key: ObservationKey;
+  /** One-way SHA-256 hex digest of normalized full requested/effective URLs (including query) for comparability without leaking tokens. */
+  readonly urlFingerprint?: string;
   readonly effectiveConfig?: Readonly<{
     readonly extendedChecks: boolean;
     readonly coverageMode?: 'legacy' | 'enhanced';
     readonly folds?: number;
     readonly colorScheme?: 'light' | 'dark' | 'both';
     readonly consentMode?: 'isolate' | 'dismiss';
+    readonly mobileEmulation?: boolean;
     readonly opticalV2?: boolean;
     readonly focusProbe?: boolean;
     readonly responsiveSweep?: boolean;

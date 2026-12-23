@@ -93,7 +93,7 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 | `--storage-state <path>` | 以有界 `O_NOFOLLOW` 文件描述符读取 Playwright 会话状态并防止输出覆写（绝不暴露给 MCP）。 |
 | `--cdp-url <url>` | 通过零依赖本地回环只读 CDP 过滤代理借用已有 Chromium 标签页。与 `storageState`、`sharedSession`、滚动、视口/配色修改、`dismiss`、`exploreLayers`、`focusProbe`、`responsiveSweep` 严格互斥；绝不发送 `Browser.close` 或 `Page.setFontFamilies`，断开或取消后原用户标签页保持存活（绝不暴露给 MCP）。 |
 | `--max-observations <n>` / `--budget-ms <n>` | 限制最大观测槽位数（默认 `32`）与单目标预算（`1000..120000`，默认 `25000`）。 |
-| `--extended-checks` | 开启 4 条新增 L0 扩展检查（`sticky-column-mid-clip`、`table-header-width-mismatch`、`text-truncation-silent`、`fixed-overlay-occlusion`）。 |
+| `--extended-checks` | 开启 4 条新增 L0 扩展规则（`sibling-text-occluded`、`empty-chart-canvas`、`token-mid-break`、`sticky-column-mid-clip`），以及扩展的无边框动作链接对比度（`low-contrast-text`）与抽屉双 V 粘连按钮检测（`element-crowded`）。 |
 | `--[no-]optical-v2` | 附加实验性 APCA `Lc`、Halo P15 与 2D 图标质心遥测，**绝不替换 WCAG 对比度比值、通过判定或严重度**。 |
 | `--[no-]focus-probe` | 仅在自有 Chromium 上执行 CDP `:focus-visible`（WCAG 2.2 SC 2.4.11/2.4.13，`<= 12` 候选，A/B/A' 不变性校验）。 |
 | `--[no-]responsive-sweep` | 单自有页面多宽扫描（`1440..320` + 同源 `@media` ±1，最多 12 个宽度；与 `folds > 1` 或 `exploreLayers` 互斥）。 |
@@ -164,7 +164,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | T2 / L2 · 项目规格 | `--layout-spec <path>`（支持 `version: 1` 与 `version: 2`） | `specViolations[]` 记录边距/令牌/组件约定偏差、`specSkips`，以及作用域限定的 `passedProofs`（T2→T3）。 |
 | T3 / L3 · 工艺与设计建议 | `--advisories off\|craft\|ai-slop` + `--surface auto\|marketing-landing\|app-workspace` | `advisories` 独立通道（非扣分工艺建议 / 10 信号 S1–S10 `ai-slop` 共现门控），另支持离线跨视图 `caliper consistency`。 |
 
-全部可选层级与动态观测（`--focus-probe`、`--responsive-sweep` 及滚动锁定/标题层级/网格空洞产出的 `comparisons`）**与 L0 彻底隔离**：绝不污染 `findings`、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding` 退出码；开启 `--advisories`、`--guidelines` 或 `LayoutSpecV2` 绝不会隐式开启额外 T0 检查或改动 UA。请通过 CLI 参数或 SDK `analyzerOptions` 传入（不写入 `caliper.config.json`）。
+全部可选层级与动态观测（`comparisons` 通道：`overlay-scroll-lock-shift`、`heading-hierarchy-inversion`、`grid-unexpected-hole`，以及 `--focus-probe` 与 `--responsive-sweep` 观测——均不属于 L0 扩展规则）**与 L0 彻底隔离**：绝不污染 `findings`、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding` 退出码；开启 `--advisories`、`--guidelines` 或 `LayoutSpecV2` 绝不会隐式开启额外 T0 检查或改动 UA。请通过 CLI 参数或 SDK `analyzerOptions` 传入（不写入 `caliper.config.json`）。
 
 #### T1 平台参考
 

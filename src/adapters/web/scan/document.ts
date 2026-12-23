@@ -37,16 +37,17 @@ export function trackMainDocument(page: Page): MainDocument {
     pending = undefined;
     const reason = request.failure()?.errorText;
     if (reason === 'net::ERR_ABORTED') return; // Superseded navigation or download.
+    const safeFailUrl = sanitizeRedirectDisplayUrl(request.url());
     document.url = request.url();
     document.httpStatus = undefined;
-    document.failure = `Navigation failed for ${request.url()}: ${reason ?? 'network error'}`;
+    document.failure = `Navigation failed for ${safeFailUrl}: ${reason ?? 'network error'}`;
   });
   page.on('framenavigated', (frame) => {
     if (frame !== page.mainFrame()) return;
     document.url = frame.url();
     if (isBrowserErrorPage(document.url)) {
       document.httpStatus = undefined;
-      document.failure ??= `Navigation failed: browser error page ${document.url}`;
+      document.failure ??= `Navigation failed: browser error page ${sanitizeRedirectDisplayUrl(document.url)}`;
     } else if (!/^https?:/i.test(document.url)) {
       document.httpStatus = undefined;
       document.failure = undefined;

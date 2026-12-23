@@ -281,6 +281,10 @@ function verifyProvenancePair(
     reasons.add('plan-key-mismatch');
     ok = false;
   }
+  if (lp.urlFingerprint !== rp.urlFingerprint) {
+    reasons.add('url-fingerprint-mismatch');
+    ok = false;
+  }
 
   const lk = lp.key;
   const rk = rp.key;

@@ -192,6 +192,12 @@ function validateProvenance(prov: unknown, path: string): void {
   if (!Array.isArray(k.layerPath) || !k.layerPath.every((s) => typeof s === 'string')) {
     throw new McpInvalidParamsError(`${path}.key.layerPath must be a string array`);
   }
+  if (
+    prov.urlFingerprint !== undefined &&
+    (typeof prov.urlFingerprint !== 'string' || !prov.urlFingerprint.trim())
+  ) {
+    throw new McpInvalidParamsError(`${path}.urlFingerprint must be a non-empty string`);
+  }
 }
 
 function validateCoverage(cov: unknown, path: string): void {
@@ -316,10 +322,12 @@ function assertFullReportViews(parsed: unknown): readonly DiffableScanView[] {
       !isRecord(view.viewport) ||
       typeof view.viewport.width !== 'number' ||
       !Number.isFinite(view.viewport.width) ||
+      view.viewport.width <= 0 ||
       typeof view.viewport.height !== 'number' ||
-      !Number.isFinite(view.viewport.height)
+      !Number.isFinite(view.viewport.height) ||
+      view.viewport.height <= 0
     ) {
-      throw new McpInvalidParamsError(`beforeReport[${i}].viewport is missing or invalid`);
+      throw new McpInvalidParamsError(`beforeReport[${i}].viewport must have positive finite width and height`);
     }
     if (!isRecord(view.analysis)) {
       throw new McpInvalidParamsError(
@@ -330,11 +338,47 @@ function assertFullReportViews(parsed: unknown): readonly DiffableScanView[] {
       !Array.isArray(view.analysis.findings) ||
       !Array.isArray(view.analysis.decisions) ||
       !isRecord(view.analysis.viewport) ||
+      typeof view.analysis.viewport.width !== 'number' ||
+      !Number.isFinite(view.analysis.viewport.width) ||
+      view.analysis.viewport.width <= 0 ||
+      typeof view.analysis.viewport.height !== 'number' ||
+      !Number.isFinite(view.analysis.viewport.height) ||
+      view.analysis.viewport.height <= 0 ||
       !isRecord(view.analysis.metrics) ||
       !isRecord(view.analysis.perf)
     ) {
       throw new McpInvalidParamsError(
-        `beforeReport[${i}].analysis must include complete findings, decisions, viewport, metrics, and perf`,
+        `beforeReport[${i}].analysis must include complete findings, decisions, positive viewport, metrics, and perf`,
+      );
+    }
+    const m = view.analysis.metrics;
+    const p = view.analysis.perf;
+    if (
+      typeof m.totalAtoms !== 'number' ||
+      !Number.isFinite(m.totalAtoms) ||
+      m.totalAtoms < 0 ||
+      typeof m.findingCount !== 'number' ||
+      !Number.isFinite(m.findingCount) ||
+      m.findingCount < 0 ||
+      typeof m.gridScore !== 'number' ||
+      !Number.isFinite(m.gridScore) ||
+      m.gridScore < 0 ||
+      m.gridScore > 100
+    ) {
+      throw new McpInvalidParamsError(
+        `beforeReport[${i}].analysis.metrics must include valid numeric totalAtoms, findingCount, and gridScore`,
+      );
+    }
+    if (
+      typeof p.atomsExtracted !== 'number' ||
+      !Number.isFinite(p.atomsExtracted) ||
+      p.atomsExtracted < 0 ||
+      typeof p.analysisTimeMs !== 'number' ||
+      !Number.isFinite(p.analysisTimeMs) ||
+      p.analysisTimeMs < 0
+    ) {
+      throw new McpInvalidParamsError(
+        `beforeReport[${i}].analysis.perf must include valid numeric atomsExtracted and analysisTimeMs`,
       );
     }
     for (let j = 0; j < view.analysis.findings.length; j++) {
@@ -556,9 +600,34 @@ function checkCandidateOutputPath(
   }
 }
 
+function checkOutputSubdirectory(
+  dirPath: string,
+  allowedReal: string,
+  label: string,
+): void {
+  assertNoSymlinkEscapeInPath(dirPath, allowedReal, label);
+  let st;
+  try {
+    st = lstatSync(dirPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw new McpInvalidParamsError(
+      `Cannot inspect ${label}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (st.isSymbolicLink()) {
+    throw new McpInvalidParamsError(
+      `${label} is a symbolic link; refusing to write artifacts through symlink`,
+    );
+  }
+  if (!st.isDirectory()) {
+    throw new McpInvalidParamsError(`${label} exists and is not a directory`);
+  }
+}
+
 /**
- * Prevents the fresh scan's `outDir` (or symlinks / hardlinks inside it) from overwriting
- * the pinned input baseline or escaping the authorized root directory.
+ * Prevents the fresh scan's `outDir` (or symlinks / hardlinks inside it, including `screenshots/`
+ * and `screenshots/crops/`) from overwriting the pinned input baseline or escaping the authorized root.
  */
 export function assertOutputDoesNotOverwriteBaseline(
   outDir: string | undefined,
@@ -596,4 +665,10 @@ export function assertOutputDoesNotOverwriteBaseline(
 
   checkCandidateOutputPath(resolve(effectiveOutReal, 'report.json'), baseline, 'scan.outDir/report.json');
   checkCandidateOutputPath(resolve(effectiveOutReal, 'report.html'), baseline, 'scan.outDir/report.html');
+  checkOutputSubdirectory(resolve(effectiveOutReal, 'screenshots'), allowedReal, 'scan.outDir/screenshots');
+  checkOutputSubdirectory(
+    resolve(effectiveOutReal, 'screenshots', 'crops'),
+    allowedReal,
+    'scan.outDir/screenshots/crops',
+  );
 }

@@ -27,6 +27,7 @@ import {
   acquireReadOnlyCdpLease,
   loadProtectedStorageState,
   redactEndpointUrl,
+  redactSecretsInText,
   type LoadedStorageState,
 } from '../coverage/session.js';
 import { validateDynamicDispatchPlan } from '../dynamic/dispatch.js';
@@ -43,17 +44,23 @@ import {
   timed,
   validateLayerOptions,
   validateViewport,
+  type ExtendedScanRequest,
   type OpenPageOptions,
   type ScanPlanResult,
-  type ScanTargetOptions,
 } from './budget.js';
 import { detectAuthRedirect, documentFailure, type MainDocument } from './document.js';
 import { explorePageLayers } from './layers.js';
-import { acquireTargetPage, createSessionPool, launchScanBrowser, sessionPoolKey } from './lease.js';
+import {
+  acquireTargetPage,
+  createSessionPool,
+  launchScanBrowser,
+  parseTargetOrigin,
+  sessionPoolKey,
+} from './lease.js';
 import { createEmptyAnalysis, extractView, measureView } from './measure.js';
 import { extractBaseWithHydrationGuard, loadBaselinePage, verifyMainDocument } from './ready.js';
 
-export function hasEnhancedOr084Options(options: ScanTargetOptions): boolean {
+export function hasEnhancedOr084Options(options: ExtendedScanRequest): boolean {
   return (
     options.coverageMode === 'enhanced' ||
     options.folds !== undefined ||
@@ -67,13 +74,11 @@ export function hasEnhancedOr084Options(options: ScanTargetOptions): boolean {
     options.opticalV2 === true ||
     options.focusProbe === true ||
     options.responsiveSweep === true ||
-    options.rootCause === true ||
-    options.analyzerOptions?.advisories === 'ai-slop' ||
-    options.analyzerOptions?.layoutSpec?.version === 2
+    options.rootCause === true
   );
 }
 
-function validateEnhancedOptionTypes(options: ScanTargetOptions): void {
+function validateEnhancedOptionTypes(options: ExtendedScanRequest): void {
   for (const key of [
     'fullPage',
     'opticalV2',
@@ -153,7 +158,7 @@ function selectFocusProbeTargets(atoms: readonly { readonly id: string; readonly
 }
 
 async function runReadOnlyCdpPlan(
-  options: ScanTargetOptions,
+  options: ExtendedScanRequest,
   plan: CoverageExecutionPlan,
   navTimeoutMs: number,
   outDir: string | undefined,
@@ -263,13 +268,12 @@ async function runReadOnlyCdpPlan(
   };
 }
 
-export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<ScanPlanResult> {
+export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise<ScanPlanResult> {
   validateEnhancedOptionTypes(options);
 
-  const viewports =
-    options.viewports && options.viewports.length > 0
-      ? options.viewports
-      : [VIEWPORT_PRESETS['13inch'], VIEWPORT_PRESETS['27inch-1080p']];
+  const explicitViewports =
+    options.viewports && options.viewports.length > 0 ? options.viewports : undefined;
+  const viewports = explicitViewports ?? [VIEWPORT_PRESETS['13inch'], VIEWPORT_PRESETS['27inch-1080p']];
   for (const vp of viewports) validateViewport(vp);
 
   const maxLayersPerPage = validateLayerOptions({
@@ -281,7 +285,7 @@ export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<S
 
   const plan = planCoverage({
     urls: options.urls,
-    viewports,
+    viewports: options.cdpUrl ? explicitViewports : viewports,
     coverageMode: options.coverageMode,
     folds: options.folds,
     fullPage: options.fullPage,
@@ -419,7 +423,12 @@ export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<S
 
     for (const group of groups) {
       const { url, scheme, viewport: vp, mobile, plannedFolds, grantedLayerSlots } = group;
-      const poolKey = sessionPoolKey(mobile, scheme);
+      const targetOrigin = parseTargetOrigin(url);
+      const localOriginKey =
+        options.localStorageInit && Object.keys(options.localStorageInit).length > 0
+          ? targetOrigin
+          : undefined;
+      const poolKey = sessionPoolKey(mobile, scheme, localOriginKey);
       const targetResults: ScanView[] = [];
       const attempts: LayerAttempt[] = [];
       const initialFailures: LayerAttempt[] = [];
@@ -448,6 +457,7 @@ export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<S
           {
             colorScheme: scheme,
             storageState: loadedStorage?.state,
+            targetOrigin,
           },
         );
         const { page, main } = lease;
@@ -563,7 +573,7 @@ export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<S
                 })
               : undefined;
 
-          const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${scheme ?? 'def'}_f${foldIndex}_${ord}_${sanitizeArtifactSlug(url)}_${scanId}`;
+          const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${scheme ?? 'def'}_f${foldIndex}_${ord}_${sanitizeArtifactSlug(redactEndpointUrl(url))}_${scanId}`;
           const viewOptions = (prefix: string): OpenPageOptions => ({
             ...options,
             coverageMode: plan.coverageMode,
@@ -572,7 +582,32 @@ export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<S
             cropsDir: captureCropsEnabled ? cropsDir : undefined,
             cropFilePrefix: prefix,
           });
+          const remainingForLayers = Math.max(0, grantedLayerSlots - 1);
+          const layerBudgetTruncated =
+            multiLayerEnabled &&
+            (remainingForLayers < maxLayersPerPage || initialOverlays.length > remainingForLayers);
           const authRedirect = detectAuthRedirect(url, main.url, resolvedLang);
+          const sharedEnhancedFields = {
+            coverageMode: plan.coverageMode,
+            foldIndex,
+            totalFolds: plannedFolds,
+            scrollX,
+            scrollY,
+            colorScheme: scheme,
+            requestedColorScheme: options.colorScheme,
+            consentMode: plan.consentMode,
+            mobileEmulation: mobile,
+            planKey: `web:${vp.id}:${vp.width}x${vp.height}:${scheme ?? 'no-preference'}:f${plannedFolds}`,
+            requestedUrl: url,
+            httpStatus: main.httpStatus,
+            redirectedFrom: authRedirect?.redirectedFrom,
+            complete: !plan.truncated && !layerBudgetTruncated,
+            enableComparisons:
+              plan.coverageMode === 'enhanced' ||
+              options.focusProbe === true ||
+              options.responsiveSweep === true,
+            forceProvenance: true,
+          };
           const base = await measureView(
             page,
             vp,
@@ -586,57 +621,52 @@ export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<S
               : undefined,
             deadline.budget,
             {
-              coverageMode: plan.coverageMode,
-              foldIndex,
-              totalFolds: plannedFolds,
-              scrollX,
-              scrollY,
-              colorScheme: scheme,
-              requestedColorScheme: options.colorScheme,
-              consentMode: plan.consentMode,
+              ...sharedEnhancedFields,
               ordinal: ord,
               planned: totalPlannedObservations,
-              planKey: `web:${vp.id}:${vp.width}x${vp.height}:${scheme ?? 'no-preference'}:f${plannedFolds}`,
-              requestedUrl: url,
-              httpStatus: main.httpStatus,
-              redirectedFrom: authRedirect?.redirectedFrom,
               hasConsentWall: consent?.detected && !consent.dismissed,
               extraOpticalOcclusions: consent?.isolationRects,
               focusEvaluations: focusResult?.evaluations,
               focusReferences: focusResult?.referenceItems,
               responsiveSweep: sweepResult?.analysis,
-              enableComparisons:
-                plan.coverageMode === 'enhanced' ||
-                options.focusProbe === true ||
-                options.responsiveSweep === true,
-              forceProvenance: true,
             },
           );
           if (!deadline.isExpired() && !page.isClosed()) {
             verifyMainDocument(main, options.allowHttpErrorStatus);
           }
-          targetResults.push({
+          const redactedBase: ScanView = {
             ...base,
             url: redactEndpointUrl(main.url),
             httpStatus: main.httpStatus,
             ...authRedirect,
-          });
+          };
+          targetResults.push(redactedBase);
 
-          if (foldIndex === 0 && multiLayerEnabled && !deadline.isExpired()) {
+          if (
+            foldIndex === 0 &&
+            multiLayerEnabled &&
+            remainingForLayers > 0 &&
+            !deadline.isExpired()
+          ) {
             deadline.setPhase('layers');
             await explorePageLayers({
               page,
               vp,
               main,
-              base,
+              base: redactedBase,
               options: { ...options, coverageMode: plan.coverageMode },
               exploreLayers,
-              maxLayersPerPage: grantedLayerSlots,
+              maxLayersPerPage: remainingForLayers,
               layerInteractions,
               initialOverlays,
               knownLayerSurfaceSelectors,
               filePrefix,
               viewOptions,
+              buildLayerEnhancedMeta: () => ({
+                ...sharedEnhancedFields,
+                ordinal: ++globalOrdinal,
+                planned: totalPlannedObservations,
+              }),
               timings,
               deadline,
               loadBaselinePage: doLoadBaseline,
@@ -660,12 +690,20 @@ export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<S
         }
 
         if (spaStack) {
-          await spaStack.unwindAndVerify(page).catch(() => {});
+          const recovery = await spaStack
+            .unwindAndVerify(page)
+            .catch(() => ({ status: 'failed' as const, mismatches: ['recovery-error'], sessionInvalidated: true }));
+          if (recovery.status !== 'restored' || recovery.sessionInvalidated) {
+            pool.sessions.delete(poolKey);
+          }
         }
       } catch (err) {
         if (shared) pool.sessions.delete(poolKey);
-        const message = errorText(deadline.isExpired() ? deadline.budget.signal.reason : err);
+        const message = redactSecretsInText(
+          errorText(deadline.isExpired() ? deadline.budget.signal.reason : err),
+        );
         const failure = current && documentFailure(current, options.allowHttpErrorStatus);
+        const safeFailure = failure ? redactSecretsInText(failure) : undefined;
         targetResults.push({
           url: redactEndpointUrl(current?.url ?? url),
           title: '',
@@ -676,7 +714,7 @@ export async function runEnhancedScanPlan(options: ScanTargetOptions): Promise<S
           httpStatus: current?.httpStatus,
           timings,
           analysis: createEmptyAnalysis(vp),
-          error: failure && !message.includes(failure) ? `${failure}. ${message}` : message,
+          error: safeFailure && !message.includes(safeFailure) ? `${safeFailure}. ${message}` : message,
           scannedAt: new Date().toISOString(),
         });
       } finally {

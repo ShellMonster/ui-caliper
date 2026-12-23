@@ -12,7 +12,7 @@ import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, write
 import type { SpacingRuleOptions } from '../core/rules/spacing/context.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang } from '../core/types/base.js';
 import type { BoxRect } from '../core/types/bounds.js';
-import type { AnalyzerOptions } from '../core/types/config.js';
+import type { AnalyzerOptions084 } from '../core/types/config.js';
 import type { CaptureSnapshot } from '../core/types/analysis.js';
 import type { PageScanResult } from '../core/types/scan.js';
 import type { LayerMeta } from '../core/types/scope.js';
@@ -71,7 +71,7 @@ export interface MobileScanOptions {
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;
   readonly showGlobalRails?: boolean;
-  readonly analyzerOptions?: AnalyzerOptions;
+  readonly analyzerOptions?: AnalyzerOptions084;
   readonly spacingOptions?: SpacingRuleOptions;
   readonly lang?: ReportLang;
   readonly checkPillOptical?: boolean;

@@ -73,7 +73,15 @@ else {
     const distSpec=join(base,'dist/index.js').replace(/\\/g,'/')
     writeFileSync(join(tmp,'consumer.ts'),[
       `import type { Page } from 'playwright';`,
-      `import { analyzeAtomsAndOptical, analyzeCrossViewConsistency, analyzeOpenPage, analyzeRailGrid, buildHtmlReport, buildOverlayDto, diffScanFindings, extractVisualAtomsInBrowser, mergeAdditionalFindings, parseDtcgTokens, parseInputSpec, scanPlan, scanUrls, toReportFinding, EXTENDED_FINDING_RULES, EXTENDED_RULE_CATALOG, FINDING_RULES, type AdvisoryProfile, type AdvisoryResult, type CaptureSnapshot, type CoreAtomAnalysisInput, type CrossViewConsistencyResult, type CssRootCauseHint, type ExtendedFindingRule, type ExtendedRailGridAnalysis, type ExtendedScanRequest, type ExtendedScanView, type FindingRule, type GuidelineAnalysisV2, type InputSpecDocument, type LayoutFinding, type LayoutSpecV2Document, type OpticalV2Metrics, type ParsedDtcgTokens, type ProbeVerdict, type ScanPlanResult, type ScanTargetOptions, type StateComparisonResult, type WireV2DomExtractResult } from ${JSON.stringify(distSpec)};`,
+      `import { analyzeAtomsAndOptical, analyzeCrossViewConsistency, analyzeOpenPage, analyzeRailGrid, buildHtmlReport, buildOverlayDto, diffScanFindings, extractVisualAtomsInBrowser, mergeAdditionalFindings, parseDtcgTokens, parseInputSpec, scanPlan, scanUrls, toReportFinding, EXTENDED_FINDING_RULES, EXTENDED_RULE_CATALOG, FINDING_RULES, type AdvisoryMode083, type AdvisoryProfile, type AdvisoryResult, type AnalyzerOptions, type AnalyzerOptions084, type CaptureSnapshot, type CoreAtomAnalysisInput, type CrossViewConsistencyResult, type CssRootCauseHint, type ExtendedFindingRule, type ExtendedRailGridAnalysis, type ExtendedScanRequest, type ExtendedScanView, type FindingRule, type GuidelineAnalysisV2, type InputSpecDocument, type LayoutFinding, type LayoutSpec, type LayoutSpecV2Document, type OpticalV2Metrics, type ParsedDtcgTokens, type ProbeVerdict, type ScanPlanResult, type ScanTargetOptions, type StateComparisonResult, type WireV2DomExtractResult } from ${JSON.stringify(distSpec)};`,
+      '// Legacy 0.8.1 / 0.8.3 AnalyzerOptions strict compatibility check (Blocker #6)',
+      'declare const legacyAnalyzerOpts: AnalyzerOptions;',
+      'const legacySpecRead: LayoutSpec | undefined = legacyAnalyzerOpts.layoutSpec;',
+      'const legacyAdvRead: AdvisoryMode083 | undefined = legacyAnalyzerOpts.advisories;',
+      'declare const legacyScanOpts: ScanTargetOptions;',
+      'const legacyScanAnalyzer: AnalyzerOptions | undefined = legacyScanOpts.analyzerOptions;',
+      'const widenedOpts: AnalyzerOptions084 = { advisories: "ai-slop", layoutSpec: { version: 2, rules: [], designTokens: [] } };',
+      'void legacySpecRead; void legacyAdvRead; void legacyScanAnalyzer; void widenedOpts;',
       'const g = analyzeRailGrid([], { width: 1024, height: 768 });',
       'const { guidelines, specViolations, specSkips, advisories } = g;',
       'void guidelines; void specViolations; void specSkips; void advisories;',

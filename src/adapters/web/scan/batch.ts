@@ -15,6 +15,8 @@ import {
   writeNativeReports,
   writeScanReportFiles,
 } from '../../../runtime/report-writer.js';
+import { resolveMobileEmulationForPreset } from '../coverage/plan.js';
+import { redactEndpointUrl, redactSecretsInText } from '../coverage/session.js';
 import type { DomExtractOptions } from '../extractor/wire/types.js';
 import { evalLayerProbe } from '../layer-probe/invoke.js';
 import type { DiscoveredInitialOverlay } from '../layer-probe/types.js';
@@ -24,8 +26,8 @@ import {
   newTimings,
   validateLayerOptions,
   validateViewport,
+  type ExtendedScanRequest,
   type OpenPageOptions,
-  type ScanTargetOptions,
 } from './budget.js';
 import { detectAuthRedirect, documentFailure, type MainDocument } from './document.js';
 import { hasEnhancedOr084Options, runEnhancedScanPlan } from './enhanced-runner.js';
@@ -34,12 +36,13 @@ import {
   acquireTargetPage,
   createSessionPool,
   launchScanBrowser,
+  parseTargetOrigin,
   sessionPoolKey,
 } from './lease.js';
 import { createEmptyAnalysis, measureView } from './measure.js';
 import { extractBaseWithHydrationGuard, loadBaselinePage, verifyMainDocument } from './ready.js';
 
-export async function runScanBatch(options: ScanTargetOptions): Promise<{
+export async function runScanBatch(options: ExtendedScanRequest): Promise<{
   results: ScanView[];
   reportJsonPath?: string;
   reportHtmlPath?: string;
@@ -188,7 +191,13 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
       const initialFailures: LayerAttempt[] = [];
       const timings = newTimings();
       const started = performance.now();
-      const mobile = !!options.mobileEmulation && (vp.id === 'iphone-15' || vp.id === 'pixel-8');
+      const mobile = resolveMobileEmulationForPreset(vp, 'legacy', options.mobileEmulation);
+      const targetOrigin = parseTargetOrigin(url);
+      const localOriginKey =
+        options.localStorageInit && Object.keys(options.localStorageInit).length > 0
+          ? targetOrigin
+          : undefined;
+      const poolKey = sessionPoolKey(mobile, undefined, localOriginKey);
       let context: BrowserContext | undefined;
       let current: MainDocument | undefined;
       const deadline = createTargetDeadline(navTimeoutMs, started, checkOutputPath);
@@ -208,6 +217,7 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
           (ctx) => {
             context = ctx;
           },
+          { targetOrigin },
         );
         const { page, main } = lease;
         const doLoadBaseline = () =>
@@ -267,7 +277,7 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
 
         verifyMainDocument(main, options.allowHttpErrorStatus);
         deadline.setPhase('analysis');
-        const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${ordinal}_${sanitizeArtifactSlug(url)}_${scanId}`;
+        const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${ordinal}_${sanitizeArtifactSlug(redactEndpointUrl(url))}_${scanId}`;
         const viewOptions = (prefix: string): OpenPageOptions => ({
           ...options,
           screenshotPath:
@@ -275,6 +285,13 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
           cropsDir: captureCropsEnabled ? cropsDir : undefined,
           cropFilePrefix: prefix,
         });
+        const baseEnhancedMeta =
+          options.extendedChecks === true ||
+          options.analyzerOptions?.advisories === 'craft' ||
+          options.analyzerOptions?.advisories === 'ai-slop' ||
+          options.analyzerOptions?.layoutSpec?.version === 2
+            ? { mobileEmulation: mobile, requestedUrl: url }
+            : undefined;
         const base = await measureView(
           page,
           vp,
@@ -287,12 +304,21 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
             ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) }
             : undefined,
           deadline.budget,
+          baseEnhancedMeta,
         );
         if (!deadline.isExpired() && !page.isClosed()) {
           verifyMainDocument(main, options.allowHttpErrorStatus);
         }
         const authRedirect = detectAuthRedirect(url, main.url, resolvedLang);
-        targetResults.push({ ...base, url: main.url, httpStatus: main.httpStatus, ...authRedirect });
+        const safeMainUrl =
+          baseEnhancedMeta !== undefined ? redactEndpointUrl(main.url) : main.url;
+        const recordedBase = {
+          ...base,
+          url: safeMainUrl,
+          httpStatus: main.httpStatus,
+          ...authRedirect,
+        };
+        targetResults.push(recordedBase);
         if (deadline.isExpired()) return targetResults;
         deadline.setPhase('layers');
 
@@ -301,7 +327,7 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
             page,
             vp,
             main,
-            base,
+            base: recordedBase,
             options,
             exploreLayers,
             maxLayersPerPage,
@@ -310,6 +336,7 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
             knownLayerSurfaceSelectors,
             filePrefix,
             viewOptions,
+            buildLayerEnhancedMeta: baseEnhancedMeta ? () => baseEnhancedMeta : undefined,
             timings,
             deadline,
             loadBaselinePage: doLoadBaseline,
@@ -319,11 +346,14 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
           });
         }
       } catch (err) {
-        if (shared) pool.sessions.delete(sessionPoolKey(mobile));
-        const message = errorText(deadline.isExpired() ? deadline.budget.signal.reason : err);
+        if (shared) pool.sessions.delete(poolKey);
+        const message = redactSecretsInText(
+          errorText(deadline.isExpired() ? deadline.budget.signal.reason : err),
+        );
         const failure = current && documentFailure(current, options.allowHttpErrorStatus);
+        const safeFailure = failure ? redactSecretsInText(failure) : undefined;
         targetResults.push({
-          url: current?.url ?? url,
+          url: redactEndpointUrl(current?.url ?? url),
           title: '',
           platform: 'web',
           unit: 'px',
@@ -332,7 +362,7 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
           httpStatus: current?.httpStatus,
           timings,
           analysis: createEmptyAnalysis(vp),
-          error: failure && !message.includes(failure) ? `${failure}. ${message}` : message,
+          error: safeFailure && !message.includes(safeFailure) ? `${safeFailure}. ${message}` : message,
           scannedAt: new Date().toISOString(),
         });
       } finally {
@@ -351,8 +381,8 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
             layerAttempts: [...initialFailures, ...attempts],
           };
         }
-        if (deadline.isExpired()) pool.sessions.delete(sessionPoolKey(mobile));
-        if (!shared || !pool.sessions.has(sessionPoolKey(mobile))) await context?.close().catch(() => {});
+        if (deadline.isExpired()) pool.sessions.delete(poolKey);
+        if (!shared || !pool.sessions.has(poolKey)) await context?.close().catch(() => {});
         timings.totalMs = performance.now() - started;
       }
       return targetResults;

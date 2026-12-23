@@ -9,7 +9,7 @@ import {
 } from '../../../core/geometry.js';
 import type { PillOpticalOptions } from '../../../core/optical/primitives.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang, type ViewportPreset } from '../../../core/types/base.js';
-import type { AnalyzerOptions } from '../../../core/types/config.js';
+import type { AnalyzerOptions, AnalyzerOptions084 } from '../../../core/types/config.js';
 import type { ExtendedScanView, ScanView, WebScanTimings } from '../../../core/types/scan.js';
 import type { protectNativeInputs, ProtectedInput } from '../../../runtime/report-writer.js';
 import type { DomExtractOptions } from '../extractor/wire/types.js';
@@ -93,8 +93,10 @@ export interface ScanTargetOptions {
   readonly beforeScan?: (page: Page, url: string) => Promise<void>;
 }
 
-/** 0.8.4 unified scan plan request accepted by `scanPlan`. */
-export type ExtendedScanRequest = ScanTargetOptions;
+/** 0.8.4 unified scan plan request accepted by `scanPlan` and `scanUrls` extended overload. */
+export interface ExtendedScanRequest extends Omit<ScanTargetOptions, 'analyzerOptions'> {
+  readonly analyzerOptions?: AnalyzerOptions084;
+}
 
 /** Return payload for `scanPlan`. */
 export interface ScanPlanResult {
@@ -106,7 +108,7 @@ export interface ScanPlanResult {
 
 export interface OpenPageOptions
   extends Pick<
-    ScanTargetOptions,
+    ExtendedScanRequest,
     | 'extractOptions'
     | 'analyzerOptions'
     | 'checkPillOptical'

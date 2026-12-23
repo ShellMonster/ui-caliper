@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { validateGuidelineProfile } from '../../core/guidelines.js';
 import type { InputSpecDocument } from '../../core/tokens/v2/types.js';
 import type { ReportLang, ViewportPreset } from '../../core/types/base.js';
-import type { AnalyzerOptions } from '../../core/types/config.js';
+import type { AnalyzerOptions084 } from '../../core/types/config.js';
 import type { GuidelineProfile } from '../../core/types/l1/guideline.js';
 import type { ProtectedInput } from '../../runtime/node-pipeline.js';
 import {
@@ -42,7 +42,8 @@ export interface ParsedCliInvocation {
   readonly asJson: boolean;
   readonly openReport: boolean;
   readonly failOnFinding: boolean;
-  readonly analyzerOptions?: AnalyzerOptions;
+  readonly analyzerOptions?: AnalyzerOptions084;
+  readonly explicitViewports: boolean;
   readonly protectedInputPaths: readonly ProtectedInput[];
   readonly port?: number;
   readonly validatedPort?: number;
@@ -75,6 +76,7 @@ export async function parseCliScanArgs(
   fileCfg: ConfigFile,
 ): Promise<ParsedCliInvocation> {
   const positionals: string[] = [];
+  let explicitViewports = fileCfg.viewports !== undefined;
   let viewportsRaw = fileCfg.viewports?.join(',') ?? '13inch,27inch-1080p';
   let outDir = fileCfg.outDir ?? './reports/latest';
   let screenshots: unknown = fileCfg.screenshots ?? 'on-finding';
@@ -194,6 +196,7 @@ export async function parseCliScanArgs(
     };
 
     if (arg === '--viewports') {
+      explicitViewports = true;
       viewportsRaw = consumeFlagValue(arg);
     } else if (arg === '--out') {
       outDir = consumeFlagValue(arg);
@@ -428,6 +431,7 @@ export async function parseCliScanArgs(
   const parsedRequest = parseScanRequest({
     ...rawWebInput,
     viewports: viewportsRaw,
+    explicitViewports,
     outDir,
     screenshots,
     captureCrops,
@@ -478,13 +482,14 @@ export async function parseCliScanArgs(
   const baseOptions = buildAnalyzerOptionsFromInput(parsedRequest, {
     includeMobile: subcommand !== 'macos',
   });
-  const analyzerOptions: AnalyzerOptions | undefined =
+  const analyzerOptions: AnalyzerOptions084 | undefined =
     guidelines || layoutSpec ? { ...baseOptions, guidelines, layoutSpec } : baseOptions;
 
   return {
     positionals,
     webOptions,
     explicitWebOnly083FlagsUsed,
+    explicitViewports,
     viewports: parsedRequest.viewports,
     outDir: parsedRequest.outDir,
     screenshots: parsedRequest.screenshots,

@@ -27,8 +27,21 @@ export function createSessionPool(): SessionPool {
   };
 }
 
-export function sessionPoolKey(mobile: boolean, colorScheme?: 'light' | 'dark'): string {
-  return `${mobile ? 'mobile' : 'desktop'}|${colorScheme ?? 'default'}`;
+export function parseTargetOrigin(rawUrl: string): string | undefined {
+  try {
+    const origin = new URL(rawUrl).origin;
+    return origin && origin !== 'null' ? origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function sessionPoolKey(
+  mobile: boolean,
+  colorScheme?: 'light' | 'dark',
+  localStorageOrigin?: string,
+): string {
+  return `${mobile ? 'mobile' : 'desktop'}|${colorScheme ?? 'default'}|${localStorageOrigin ?? ''}`;
 }
 
 export async function acquireTargetPage(
@@ -43,9 +56,12 @@ export async function acquireTargetPage(
   extra?: {
     readonly colorScheme?: 'light' | 'dark';
     readonly storageState?: StorageStateData;
+    readonly targetOrigin?: string;
   },
 ): Promise<PageLease> {
-  const key = sessionPoolKey(mobile, extra?.colorScheme);
+  const hasLocalStorageInit = Boolean(localStorageInit && Object.keys(localStorageInit).length > 0);
+  const scopedOrigin = hasLocalStorageInit ? extra?.targetOrigin : undefined;
+  const key = sessionPoolKey(mobile, extra?.colorScheme, scopedOrigin);
   let session = pool.sessions.get(key);
   let context: BrowserContext;
   if (!session || session.isClosed()) {
@@ -61,10 +77,14 @@ export async function acquireTargetPage(
     });
     onContextCreated(context);
     budget.remaining();
-    if (localStorageInit && Object.keys(localStorageInit).length > 0) {
-      await context.addInitScript((entries: Record<string, string>) => {
-        for (const [k, v] of Object.entries(entries)) window.localStorage.setItem(k, v);
-      }, localStorageInit);
+    if (hasLocalStorageInit && localStorageInit && scopedOrigin) {
+      await context.addInitScript(
+        ({ entries, origin }: { entries: Record<string, string>; origin: string }) => {
+          if (window.top !== window || window.location.origin !== origin) return;
+          for (const [k, v] of Object.entries(entries)) window.localStorage.setItem(k, v);
+        },
+        { entries: localStorageInit, origin: scopedOrigin },
+      );
     }
     session = await context.newPage();
     pool.documents.set(session, trackMainDocument(session));

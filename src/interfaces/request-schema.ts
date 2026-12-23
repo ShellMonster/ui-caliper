@@ -1,7 +1,7 @@
 import { assertNoUnsupportedDeferredOptions } from '../core/evidence/confidence.js';
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../core/geometry.js';
 import type { ReportLang, ViewportPreset } from '../core/types/base.js';
-import type { AnalyzerOptions, SurfaceOption } from '../core/types/config.js';
+import type { AnalyzerOptions084, SurfaceOption } from '../core/types/config.js';
 import type { AdvisoryProfile } from '../core/types/l3/advisory.js';
 import {
   parseCoverageOptions,
@@ -100,6 +100,7 @@ export interface ScanRequestInput extends Partial<Record<keyof WebRequestOptions
   readonly lang?: unknown;
   readonly advisories?: unknown;
   readonly surface?: unknown;
+  readonly explicitViewports?: boolean;
 }
 
 export const DEFAULT_WEB_WAIT_AFTER_LOAD_MS = 300;
@@ -111,7 +112,10 @@ const DEFAULT_WAIT_AFTER_LOAD_MS = DEFAULT_WEB_WAIT_AFTER_LOAD_MS;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_LAYERS_PER_PAGE = 6;
 
-function parseWebOptions(raw: ScanRequestInput): WebRequestOptions {
+function parseWebOptions(
+  raw: ScanRequestInput,
+  opts: { readonly preserveExplicitCoverageModeOnly?: boolean } = {},
+): WebRequestOptions {
   const hasCoverageFields =
     raw.coverageMode !== undefined ||
     raw.folds !== undefined ||
@@ -138,6 +142,8 @@ function parseWebOptions(raw: ScanRequestInput): WebRequestOptions {
         focusProbe: raw.focusProbe,
         responsiveSweep: raw.responsiveSweep,
         maxObservations: raw.maxObservations,
+        explicitViewports:
+          raw.explicitViewports ?? (raw.viewports !== undefined && raw.cdpUrl !== undefined),
       })
     : undefined;
 
@@ -171,9 +177,13 @@ function parseWebOptions(raw: ScanRequestInput): WebRequestOptions {
     extendedChecks: parseOptionalBoolean(raw.extendedChecks, 'extendedChecks'),
     ...(parsedCov
       ? {
-          ...(raw.coverageMode !== undefined || parsedCov.fullPageApplied || parsedCov.folds > 1
-            ? { coverageMode: parsedCov.coverageMode }
-            : {}),
+          ...(opts.preserveExplicitCoverageModeOnly
+            ? raw.coverageMode !== undefined
+              ? { coverageMode: parsedCov.coverageMode }
+              : {}
+            : raw.coverageMode !== undefined || parsedCov.fullPageApplied || parsedCov.folds > 1
+              ? { coverageMode: parsedCov.coverageMode }
+              : {}),
           ...(raw.folds !== undefined ? { folds: parsedCov.folds } : {}),
           ...(raw.fullPage !== undefined ? { fullPage: parsedCov.fullPageApplied } : {}),
           ...(raw.colorScheme !== undefined ? { colorScheme: parsedCov.colorScheme } : {}),
@@ -346,7 +356,7 @@ export function buildAnalyzerOptionsFromInput(
     'gridStepPx' | 'minTouchTargetPx' | 'safeAreaTop' | 'safeAreaBottom' | 'lang' | 'advisories' | 'surface'
   >,
   options: { readonly includeMobile?: boolean } = {},
-): AnalyzerOptions | undefined {
+): AnalyzerOptions084 | undefined {
   const includeMobile = options.includeMobile ?? true;
   const gridStepPx = input.gridStepPx;
   const lang = input.lang;
@@ -412,7 +422,7 @@ export function parseConfigFile(raw: unknown): ConfigFile {
   }
 
   return {
-    ...parseWebOptions(raw),
+    ...parseWebOptions(raw, { preserveExplicitCoverageModeOnly: true }),
     viewports,
     outDir: parseOptionalString(raw.outDir, 'outDir'),
     screenshots: screenshots as CaptureScreenshots | undefined,

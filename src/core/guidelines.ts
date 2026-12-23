@@ -7,7 +7,7 @@ import type { RailGridAnalysis } from './types/analysis.js';
 import type { VisualAtom } from './types/atom.js';
 import type { CoordUnit, LayoutDirection, PlatformKind, ReportLang } from './types/base.js';
 import type { BodyMargins, BoxRect, LayoutMargins, SafeAreaInsets } from './types/bounds.js';
-import type { AnalyzerOptions } from './types/config.js';
+import type { AnalyzerOptions, AnalyzerOptions084 } from './types/config.js';
 import type { AnalysisCoverage } from './types/evidence.js';
 import type { LayoutFinding } from './types/l0/finding.js';
 import type { GuidelineAnalysis, GuidelineItem, GuidelineProfile } from './types/l1/guideline.js';
@@ -145,7 +145,7 @@ interface Context {
   readonly unit: CoordUnit;
   readonly lang: ReportLang;
   readonly pageMeta?: PageDomMeta;
-  readonly options: AnalyzerOptions;
+  readonly options: AnalyzerOptions | AnalyzerOptions084;
   readonly coverage: AnalysisCoverage;
   readonly findings: readonly LayoutFinding[];
   readonly overlay: boolean;

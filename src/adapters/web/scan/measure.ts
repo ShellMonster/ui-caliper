@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Page } from 'playwright';
 import { CaliperSession } from '../../../core/advisories/consistency.js';
 import { classifyUnscorableReason } from '../../../core/coverage/classify.js';
@@ -12,7 +13,7 @@ import { MAX_PNG_DIMENSION, MAX_PNG_PIXELS } from '../../../core/png-codec.js';
 import type { RailGridAnalysis } from '../../../core/types/analysis.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
 import type { BoxRect } from '../../../core/types/bounds.js';
-import type { AnalyzerOptions } from '../../../core/types/config.js';
+import type { AnalyzerOptions084 } from '../../../core/types/config.js';
 import type { ProbeVerdict } from '../../../core/types/l0/extensions.js';
 import type { FindingCropArtifact } from '../../../core/types/l0/finding.js';
 import type { FocusReadabilityReferenceItem } from '../../../core/types/l1/focus.js';
@@ -41,7 +42,7 @@ import {
 export interface ExtractViewV2Flags {
   readonly extendedChecks?: boolean;
   readonly coverageMode?: 'legacy' | 'enhanced';
-  readonly advisories?: AnalyzerOptions['advisories'];
+  readonly advisories?: AnalyzerOptions084['advisories'];
   readonly layoutSpecVersion?: 1 | 2;
   readonly rootCause?: boolean;
   readonly opticalV2?: boolean;
@@ -56,9 +57,11 @@ export interface MeasureEnhancedMeta {
   readonly colorScheme?: 'light' | 'dark';
   readonly requestedColorScheme?: 'light' | 'dark' | 'both';
   readonly consentMode?: 'isolate' | 'dismiss';
+  readonly mobileEmulation?: boolean;
   readonly readOnlyCdp?: boolean;
   readonly ordinal?: number;
   readonly planned?: number;
+  readonly complete?: boolean;
   readonly planKey?: string;
   readonly requestedUrl?: string;
   readonly httpStatus?: number;
@@ -81,7 +84,7 @@ export interface ExtractedViewBundle {
 export async function extractView(
   page: Page,
   options: DomExtractOptions | undefined,
-  profile: AnalyzerOptions['guidelines'],
+  profile: AnalyzerOptions084['guidelines'],
   v2Flags?: ExtractViewV2Flags,
 ): Promise<ExtractedViewBundle> {
   const includeCoverage =
@@ -144,6 +147,28 @@ export async function extractView(
   return { capture: extended.capture, extended };
 }
 
+function normalizeUrlForFingerprint(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    u.username = '';
+    u.password = '';
+    return u.href;
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
+function computeUrlFingerprint(rawRequestedUrl: string, rawEffectiveUrl: string): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        normalizeUrlForFingerprint(rawRequestedUrl),
+        normalizeUrlForFingerprint(rawEffectiveUrl),
+      ]),
+    )
+    .digest('hex');
+}
+
 function buildViewProvenance(
   options: OpenPageOptions,
   extendedChecks: boolean,
@@ -152,6 +177,7 @@ function buildViewProvenance(
   exploreLayers: boolean,
   observationKey: ExtractedPageContext['key'],
   complete: boolean,
+  urlFingerprint: string,
   enhanced?: MeasureEnhancedMeta,
 ): ViewProvenance {
   const effectiveConfig = {
@@ -162,6 +188,7 @@ function buildViewProvenance(
     ...(enhanced?.consentMode && enhanced.consentMode !== 'isolate'
       ? { consentMode: enhanced.consentMode }
       : {}),
+    mobileEmulation: Boolean(enhanced?.mobileEmulation),
     ...(options.opticalV2 ? { opticalV2: true } : {}),
     ...(enhanced?.focusEvaluations ? { focusProbe: true } : {}),
     ...(enhanced?.responsiveSweep ? { responsiveSweep: true } : {}),
@@ -180,12 +207,13 @@ function buildViewProvenance(
     reportSchemaVersion: 2,
     detectorVersion: '0.8.4',
     configurationKey,
+    urlFingerprint,
     planKey:
       enhanced?.planKey ??
       `${observationKey.platform}:${observationKey.profile}:${observationKey.width}x${observationKey.height}`,
     planned: enhanced?.planned ?? 1,
     ordinal: enhanced?.ordinal ?? observationKey.ordinal,
-    complete,
+    complete: enhanced?.complete !== undefined ? complete && enhanced.complete : complete,
     key: observationKey,
     effectiveConfig,
   };
@@ -347,9 +375,13 @@ export async function measureView(
   );
 
   const rawPageUrl = page.url();
-  const pageUrl = enhanced?.readOnlyCdp ? redactEndpointUrl(rawPageUrl) : rawPageUrl;
   const safeRequestedUrl = redactEndpointUrl(enhanced?.requestedUrl ?? rawPageUrl);
   const safeEffectiveUrl = redactEndpointUrl(rawPageUrl);
+  const pageUrl =
+    enhanced?.readOnlyCdp || coverageMode === 'enhanced' || enhanced?.forceProvenance
+      ? safeEffectiveUrl
+      : rawPageUrl;
+  const urlFingerprint = computeUrlFingerprint(enhanced?.requestedUrl ?? rawPageUrl, rawPageUrl);
   const pageMeta = watermarksIsolated
     ? { ...extracted.pageMeta, watermarksIsolated }
     : extracted.pageMeta;
@@ -602,6 +634,7 @@ export async function measureView(
         Boolean(layer),
         observationKey,
         !budget?.signal.aborted && imageErrors.length === 0,
+        urlFingerprint,
         enhanced,
       )
     : undefined;

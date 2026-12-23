@@ -1,4 +1,4 @@
-import { scanUrls, type ScanTargetOptions } from '../../../adapters/web/browser.js';
+import { scanUrls, type ExtendedScanRequest } from '../../../adapters/web/browser.js';
 import {
   diffExtendedScanViews,
   paginateDiffChanges,
@@ -21,7 +21,7 @@ export interface DiffScanRunnerResult {
   readonly reportWriteErrors?: readonly string[];
 }
 
-export type DiffWebScanRunner = (options: ScanTargetOptions) => Promise<DiffScanRunnerResult>;
+export type DiffWebScanRunner = (options: ExtendedScanRequest) => Promise<DiffScanRunnerResult>;
 
 export interface HandleDiffDependencies {
   readonly runWebScan?: DiffWebScanRunner;

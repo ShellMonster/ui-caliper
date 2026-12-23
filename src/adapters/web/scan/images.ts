@@ -36,9 +36,25 @@ export async function capturePng(
 // Never give Playwright a path: a late screenshot must not publish an artifact.
 // Only publish a complete regular file. The random sibling also avoids opening a
 // FIFO or following a symlink swapped into the destination after the check.
+async function assertNoSymlinkArtifactDirs(targetPath: string): Promise<void> {
+  const dir = dirname(targetPath);
+  const parent = dirname(dir);
+  for (const candidate of [parent, dir]) {
+    const st = await lstat(candidate).catch((err) => {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw err;
+    });
+    if (st?.isSymbolicLink()) {
+      throw new Error(`Refusing to write artifact through symbolic link directory: ${candidate}`);
+    }
+  }
+}
+
 export async function savePng(path: string, data: Buffer, budget?: ScanBudget): Promise<void> {
   await withinBudget(budget, async () => {
+    await assertNoSymlinkArtifactDirs(path);
     await mkdir(dirname(path), { recursive: true });
+    await assertNoSymlinkArtifactDirs(path);
     budget?.remaining();
     const temp = `${path}.${randomUUID()}.tmp`;
     try {

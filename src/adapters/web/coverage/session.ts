@@ -51,6 +51,17 @@ export function redactEndpointUrl(rawUrl: string): string {
 }
 
 /**
+ * Strips credentials, query strings, fragments, and `/devtools/(browser|page)/<secret>` tokens
+ * from any URL embedded inside error messages or diagnostic logs.
+ */
+export function redactSecretsInText(rawText: string): string {
+  return rawText
+    .replace(/(?:https?|wss?):\/\/[^\s'"`<>()]+/gi, (match) => redactEndpointUrl(match))
+    .replace(/(\/devtools\/(?:browser|page)\/)[^\s'"`/?#]+/gi, '$1<redacted>')
+    .replace(/([?&](?:token|key|auth|secret|session|password)=)[^&\s'"`#]+/gi, '$1<redacted>');
+}
+
+/**
  * Scrubs raw host:port, DevTools UUID paths, credentials, and query tokens from transport error text.
  */
 function sanitizeCdpTransportError(err: unknown): string {

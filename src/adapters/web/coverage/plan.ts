@@ -104,9 +104,10 @@ export function resolveMobileEmulationForPreset(
   explicitMobileEmulation?: boolean,
   isResponsiveSweep = false,
 ): boolean {
+  if (!MOBILE_PRESET_IDS.has(preset.id)) return false;
   if (explicitMobileEmulation !== undefined) return explicitMobileEmulation;
   if (isResponsiveSweep) return false;
-  return coverageMode === 'enhanced' && MOBILE_PRESET_IDS.has(preset.id);
+  return coverageMode === 'enhanced';
 }
 
 /**
@@ -147,7 +148,8 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     if (input.storageState) conflicts.push('storageState');
     if (input.sharedSession) conflicts.push('sharedSession');
     if (folds > 1 || input.fullPage) conflicts.push('folds/fullPage');
-    if (colorScheme === 'both') conflicts.push('colorScheme=both');
+    if (input.colorScheme !== undefined) conflicts.push(`colorScheme=${input.colorScheme}`);
+    if (input.viewports !== undefined && input.viewports.length > 0) conflicts.push('viewports');
     if (consentMode === 'dismiss') conflicts.push('consentMode=dismiss');
     if (input.exploreLayers) conflicts.push('exploreLayers');
     if (input.focusProbe) conflicts.push('focusProbe');

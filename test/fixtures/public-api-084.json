@@ -130,6 +130,7 @@
     "AlignmentStatus",
     "AnalysisCoverage",
     "AnalyzerOptions",
+    "AnalyzerOptions084",
     "AndroidCaptureOptions",
     "AndroidLayerParseResult",
     "AndroidParseOptions",

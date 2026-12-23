@@ -26,7 +26,7 @@ import type { SpacingRuleOptions } from '../rules/spacing/context.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit, PlatformKind, ReportLang } from '../types/base.js';
 import type { BoxRect, LayoutMargins, SafeAreaInsets, SnapshotSafeArea } from '../types/bounds.js';
-import type { AnalyzerOptions } from '../types/config.js';
+import type { AnalyzerOptions084 } from '../types/config.js';
 import type { ProbeVerdict } from '../types/l0/extensions.js';
 import type { PerfStats } from '../types/l0/metrics.js';
 import type { FocusReadabilityReferenceItem } from '../types/l1/focus.js';
@@ -60,7 +60,7 @@ export interface CoreAtomAnalysisInput {
   readonly lang?: ReportLang;
   readonly stats?: Partial<PerfStats>;
   readonly decodedScreenshot?: PixelImage;
-  readonly analyzerOptions?: AnalyzerOptions;
+  readonly analyzerOptions?: AnalyzerOptions084;
   readonly spacingOptions?: SpacingRuleOptions;
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;

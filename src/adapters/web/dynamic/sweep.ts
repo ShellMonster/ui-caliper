@@ -14,7 +14,7 @@ import {
 } from '../../../core/dynamic/sweep.js';
 import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
 import type { ReportLang } from '../../../core/types/base.js';
-import type { AnalyzerOptions } from '../../../core/types/config.js';
+import type { AnalyzerOptions084 } from '../../../core/types/config.js';
 import { unpackExtractedVisualAtomsResult } from '../extractor/wire/decode.js';
 import {
   decodeDynamic,
@@ -34,7 +34,7 @@ export interface RunResponsiveSweepOptions {
   /** Extra settle wait after each viewport resize in ms (default 50). */
   readonly settleMs?: number;
   /** Optional analyzer options passed to geometry analysis at each width. */
-  readonly analyzerOptions?: AnalyzerOptions;
+  readonly analyzerOptions?: AnalyzerOptions084;
   readonly lang?: ReportLang;
   /**
    * Optional compiled `collectDynamic` browser function (injected from linked program in Step C

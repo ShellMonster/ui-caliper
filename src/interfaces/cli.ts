@@ -227,7 +227,7 @@ async function main() {
       cwd: parsed.devCwd,
       routes,
       timeoutMs: parsed.timeoutMs,
-      viewports: parsed.viewports,
+      viewports: parsed.webOptions.cdpUrl && !parsed.explicitViewports ? undefined : parsed.viewports,
       protectedInputPaths: parsed.protectedInputPaths,
       outDir: parsed.outDir,
       captureScreenshots: parsed.screenshots,
@@ -251,7 +251,7 @@ async function main() {
     scanOutcome = await scanUrls({
       ...parsed.webOptions,
       urls: parsed.positionals,
-      viewports: parsed.viewports,
+      viewports: parsed.webOptions.cdpUrl && !parsed.explicitViewports ? undefined : parsed.viewports,
       protectedInputPaths: parsed.protectedInputPaths,
       outDir: parsed.outDir,
       captureScreenshots: parsed.screenshots,
