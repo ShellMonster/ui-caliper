@@ -38,6 +38,8 @@ jobs:
         run: pnpm test test/architecture-ssot.test.ts
       - run: pnpm typecheck
       - run: rm -rf dist && pnpm build
+      - run: node scripts/sdk-surface.mjs
+      - run: node scripts/check-product.mjs
       - run: pnpm corpus:check
       - run: npm pack --dry-run --ignore-scripts
       - uses: actions/upload-artifact@v4

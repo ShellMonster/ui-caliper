@@ -59,6 +59,7 @@ import {
   clearRailCanvasOverlayInBrowser,
   renderRailCanvasOverlayInBrowser,
 } from './redline-overlay.js';
+import { waitAnimationFramesInBrowser } from './programs/waitAnimationFramesInBrowser.js';
 import type { RailGridAnalysis } from '../../core/types/analysis.js';
 import type { VisualAtom } from '../../core/types/atom.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang, type ViewportPreset } from '../../core/types/base.js';
@@ -209,28 +210,6 @@ function validateViewport(vp: ViewportPreset): void {
   }
 }
 
-function waitAnimationFramesInBrowser(args: { readonly frames: number }): Promise<void> {
-  return new Promise((resolveFrame) => {
-    let remaining = Math.max(1, args.frames);
-    const step = () => {
-      remaining--;
-      if (remaining <= 0) resolveFrame();
-      else requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
-}
-
-// Compatibility shim for tsx / esbuild `keepNames: true` injecting `__name(fn, "name")`
-// inside functions serialized into Chromium via `page.evaluate(...)`.
-// Passed as a raw string so bundlers/transpilers never rewrite the shim itself.
-const BROWSER_EVAL_SHIM =
-  'if (typeof globalThis.__name !== "function") { globalThis.__name = function(target, value) { try { Object.defineProperty(target, "name", { value: value, configurable: true }); } catch {} return target; }; }';
-
-async function ensureBrowserEvalShim(page: Page): Promise<void> {
-  await page.evaluate(BROWSER_EVAL_SHIM);
-}
-
 interface ScanBudget {
   readonly remaining: () => number;
   readonly signal: AbortSignal;
@@ -286,7 +265,6 @@ async function captureOverlayScreenshot(
   layer?: LayerMeta,
   budget?: ScanBudget,
 ): Promise<void> {
-  await ensureBrowserEvalShim(page);
   const dto = buildOverlayDto(analysis, undefined, 'px', layer);
   try {
     await page.evaluate(renderRailCanvasOverlayInBrowser, {
@@ -567,7 +545,6 @@ export async function analyzeOpenPage(
   }
   const start = performance.now();
   const timings = newTimings();
-  await ensureBrowserEvalShim(page);
   const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
   const extracted = await timed(timings, 'extractionMs', () =>
     extractView(page, options.extractOptions, options.analyzerOptions?.guidelines));
@@ -885,7 +862,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             ...(mobile ? { isMobile: true, hasTouch: true, userAgent: devices['Pixel 8'].userAgent } : {}),
           });
           remaining();
-          await context.addInitScript(BROWSER_EVAL_SHIM);
           if (options.localStorageInit && Object.keys(options.localStorageInit).length > 0) {
             await context.addInitScript((entries: Record<string, string>) => {
               for (const [k, v] of Object.entries(entries)) window.localStorage.setItem(k, v);
@@ -927,7 +903,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             }
             if (options.waitForReady) await Promise.race([options.waitForReady(page, url), cancellation]);
             if (waitMs > 0) await page.waitForTimeout(waitMs);
-            await ensureBrowserEvalShim(page);
             if (options.waitForFonts) {
               await page.evaluate(async ({ ms }) => {
                 let timer: number | undefined;
@@ -996,7 +971,6 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
           if (hasScripts) {
             for (const delayMs of [400, 700, 1100]) {
               await timed(timings, 'waitMs', () => page.waitForTimeout(delayMs));
-              await ensureBrowserEvalShim(page);
               await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
               extracted = await extractBase();
               if (extracted.atoms.length > 0) {

@@ -343,7 +343,7 @@ describe('single-evaluate DOM transport and sampling', () => {
       .rejects.toThrow(/Non-finite DOM measurement/);
   });
 
-  it('serializes tsx source and compiled tsc output directly without a page shim', () => {
+  it('serializes tsx source and compiled linked output directly without a page shim', () => {
     execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
       import { chromium } from 'playwright';
       import assert from 'node:assert/strict';
@@ -353,12 +353,12 @@ describe('single-evaluate DOM transport and sampling', () => {
       import { join } from 'node:path';
       import { pathToFileURL } from 'node:url';
       const browser = await chromium.launch();
-      // Compile the current source even in a fresh checkout with no dist/ directory.
-      const out = mkdtempSync(join(tmpdir(), 'caliper-dom-'));
+      // Build into a fresh isolated temp outDir even in a checkout with no dist/ directory.
+      const root = mkdtempSync(join(tmpdir(), 'caliper-dom-'));
+      const out = join(root, 'dist');
       try {
-        execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json',
-          '--outDir', out, '--declaration', 'false', '--sourceMap', 'false']);
-        writeFileSync(join(out, 'package.json'), '{"type":"module"}');
+        execFileSync(process.execPath, ['scripts/build-linked.mjs', '--outDir', out]);
+        writeFileSync(join(root, 'package.json'), '{"type":"module"}');
         const built = pathToFileURL(join(out, 'adapters/web/dom-extractor.js')).href;
         for (const path of ['./src/adapters/web/dom-extractor.ts', built]) {
           const { extractVisualAtomsInBrowser, unpackExtractedVisualAtomsResult } = await import(path);
@@ -372,7 +372,7 @@ describe('single-evaluate DOM transport and sampling', () => {
           assert.equal(unpackExtractedVisualAtomsResult(targets).webTargets.length, 1);
         }
       } finally {
-        rmSync(out, { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true });
         await browser.close();
       }
     `]);

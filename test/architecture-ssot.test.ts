@@ -1,5 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { formatConfidenceScoreLabel } from '../src/core/capture-evidence.js';
@@ -8,6 +11,7 @@ import { FINDING_RULES, RULE_CATALOG } from '../src/core/rule-catalog.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { FindingRule, LayoutFinding } from '../src/core/types/l0/finding.js';
 import type { PageScanResult } from '../src/core/types/scan.js';
+import { extractVisualAtomsInBrowser as browserEntry } from '../src/index.js';
 import { describeFinding, toReportFinding } from '../src/report/finding-evidence.js';
 import { violations } from './support/architecture.js';
 
@@ -21,9 +25,9 @@ const TRANSITIONAL_ARCHITECTURE_VIOLATIONS: readonly string[] = [
   'adapters/ios/index.ts lines 1619',
   'adapters/macos/mapper.ts lines 987',
   'adapters/macos/protocol.ts lines 1178',
-  'adapters/web/browser.ts lines 1485',
-  'adapters/web/dom-extractor.ts lines 8364',
-  'adapters/web/layer-browser-probe.ts lines 1398',
+  'adapters/web/browser.ts lines 1459',
+  'adapters/web/extractor/page/run.ts lines 8067',
+  'adapters/web/layer-probe/page/run.ts lines 1305',
   'core/capture-evidence.ts lines 803',
   'core/pill-optical.ts lines 2925',
   'core/rails.ts lines 1915',
@@ -153,6 +157,50 @@ describe('Architecture & SSOT Permanent Guards', () => {
   it('enforces the five layers, real paths, tier closure, cycles and size (strictly shrinking transitional baseline)', () => {
     expect(violations(REPO_ROOT)).toEqual([...TRANSITIONAL_ARCHITECTURE_VIOLATIONS]);
   });
+
+  it('requires a real browser callable in Vitest, not a toString disguise', () => {
+    const f = browserEntry;
+    const text = Function.prototype.toString.call(f);
+    expect(Object.hasOwn(f, 'toString')).toBe(false);
+    expect(String(f)).toBe(text);
+    const run = (arg: string, env: object) =>
+      runInNewContext('(' + text + ')(' + arg + ')', env, {
+        timeout: 1500,
+        contextCodeGeneration: { strings: false, wasm: false },
+      });
+    expect(typeof runInNewContext('(' + text + ')', Object.create(null))).toBe('function');
+    const env = {
+      performance: { now: () => 1 },
+      window: { innerWidth: 1024, innerHeight: 768, getComputedStyle: () => ({}) },
+      document: { documentElement: {}, body: {}, querySelector: () => null },
+    };
+    expect(JSON.parse(run('{rootSelector:"#missing",returnJsonString:true}', env)).atoms).toEqual([]);
+    expect(runInNewContext('(function f(o){return leaked(o)})', {})).toBeTypeOf('function');
+    expect(() => runInNewContext('(function f(o){return leaked(o)})({})', {})).toThrow(/leaked/);
+  });
+
+  it('verifies all 9 browser programs link cleanly and match check-product when dist is built', () => {
+    const linker = createRequire(import.meta.url)(join(REPO_ROOT, 'scripts/link-browser.cjs')) as {
+      names: readonly string[];
+      link: (name: string) => { source: string; map: string };
+    };
+    expect(linker.names).toHaveLength(9);
+    for (const name of linker.names) {
+      const { source } = linker.link(name);
+      const fn = runInNewContext('(' + source + ')', Object.create(null), {
+        timeout: 1500,
+        contextCodeGeneration: { strings: false, wasm: false },
+      });
+      expect(typeof fn).toBe('function');
+      expect(Function.prototype.toString.call(fn)).toBe(source);
+    }
+    if (existsSync(join(REPO_ROOT, 'dist/adapters/web/programs/extractVisualAtomsInBrowser.js'))) {
+      execFileSync(process.execPath, [join(REPO_ROOT, 'scripts/check-product.mjs')], {
+        cwd: REPO_ROOT,
+        stdio: 'pipe',
+      });
+    }
+  }, 20_000);
 
   it('keeps AGENTS.md within 28 KiB to reserve 4 KiB for global instructions', () => {
     const bytes = Buffer.byteLength(readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8'), 'utf8');

@@ -184,13 +184,11 @@ export type {
 // ---------------------------------------------------------------------------
 // Platform Adapters (Web / Browser, Native Android, Native iOS)
 // ---------------------------------------------------------------------------
-export { extractVisualAtomsInBrowser } from './adapters/web/dom-extractor.js';
-export type { DomExtractOptions, DomExtractResult } from './adapters/web/dom-extractor.js';
-export {
-  renderRailCanvasOverlayInBrowser,
-  clearRailCanvasOverlayInBrowser,
-} from './adapters/web/redline-overlay.js';
-export type { OverlayRenderOptions, OverlayRenderPayload } from './adapters/web/redline-overlay.js';
+export { extractVisualAtomsInBrowser } from './adapters/web/programs/extractVisualAtomsInBrowser.js';
+export type { DomExtractOptions, DomExtractResult } from './adapters/web/extractor/wire/types.js';
+export { renderRailCanvasOverlayInBrowser } from './adapters/web/programs/renderRailCanvasOverlayInBrowser.js';
+export { clearRailCanvasOverlayInBrowser } from './adapters/web/programs/clearRailCanvasOverlayInBrowser.js';
+export type { OverlayRenderOptions, OverlayRenderPayload } from './adapters/web/redline/types.js';
 export { analyzeOpenPage, scanUrls } from './adapters/web/browser.js';
 export type { LayerInteractionStep, ScanTargetOptions } from './adapters/web/browser.js';
 export { runDevAndScan } from './adapters/web/dev-runner.js';

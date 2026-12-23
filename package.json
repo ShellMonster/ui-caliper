@@ -51,7 +51,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/build-linked.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "test": "vitest run",
     "test:perf": "vitest run --config vitest.perf.config.ts",
@@ -66,6 +66,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vitest": "^3.1.3"

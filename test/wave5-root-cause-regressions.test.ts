@@ -40,17 +40,7 @@ function ensureTempDistDir(): string {
   symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'));
   execFileSync(
     process.execPath,
-    [
-      join(REPO_ROOT, 'node_modules/typescript/bin/tsc'),
-      '-p',
-      join(REPO_ROOT, 'tsconfig.json'),
-      '--outDir',
-      distDir,
-      '--declaration',
-      'false',
-      '--sourceMap',
-      'false',
-    ],
+    [join(REPO_ROOT, 'scripts/build-linked.mjs'), '--outDir', distDir],
     { cwd: REPO_ROOT, stdio: 'pipe' },
   );
   sharedTempBuildRoot = root;
