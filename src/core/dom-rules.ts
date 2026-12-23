@@ -65,9 +65,14 @@ function compareCandidates(a: DomCandidate, b: DomCandidate): number {
     compareCanonicalStrings(a.subject.selector, b.subject.selector) ||
     compareCanonicalStrings(a.anchor.selector, b.anchor.selector) ||
     compareVisualAtoms(a.subject, b.subject) || compareVisualAtoms(a.anchor, b.anchor) ||
+    compareCanonicalStrings(a.subject.fixedOverlayGroupId ?? '', b.subject.fixedOverlayGroupId ?? '') ||
+    compareCanonicalStrings(a.anchor.fixedOverlayGroupId ?? '', b.anchor.fixedOverlayGroupId ?? '') ||
     compareCanonicalStrings(a.rule, b.rule) || clipAxisOrder(a) - clipAxisOrder(b) ||
     Math.abs(b.deltaPx) - Math.abs(a.deltaPx) ||
-    a.deltaPx - b.deltaPx || compareCanonicalStrings(a.dedupeKey ?? '', b.dedupeKey ?? '');
+    a.deltaPx - b.deltaPx || compareCanonicalStrings(a.dedupeKey ?? '', b.dedupeKey ?? '') ||
+    compareCanonicalStrings(a.message, b.message) ||
+    // Resolve remaining ties in measurements and optional atom evidence only on this cold path.
+    compareCanonicalStrings(JSON.stringify(a), JSON.stringify(b));
 }
 
 function numberCandidate({ dedupeKey, ...finding }: DomCandidate, index: number): LayoutFinding {

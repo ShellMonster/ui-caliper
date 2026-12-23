@@ -664,7 +664,10 @@ export interface TruncationDiagnostics {
     /** Candidate comparisons and capacity evictions, excluding geometric expiry. */
     readonly activeWindow?: CandidateCounts;
     readonly spacing?: CandidateCounts;
+    /** Label searches stopped by either form budget. Examined counts field candidates only. */
     readonly form?: CandidateCounts;
+    /** Index visits including pruned nodes. Its truncated queries are a subset of form.truncatedQueries. */
+    readonly formNodes?: CandidateCounts;
     readonly gridSkipped?: number;
   };
   readonly findings?: {

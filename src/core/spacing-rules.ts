@@ -128,6 +128,7 @@ const MAX_GRID_CHECK_ITEMS = 250;
 const MAX_COMPARISONS_PER_ATOM = 96;
 const MAX_BLOCK_COMPARISONS = 64;
 const MAX_FORM_CANDIDATES = 96;
+const MAX_FORM_NODES = 512;
 
 function validateFiniteRange(
   name: string,
@@ -318,6 +319,7 @@ interface FieldRange {
   maxEdge: number;
   top: number;
   bottom: number;
+  minHeight: number;
   firstRank: number;
   field?: VisualAtom;
   left?: FieldRange;
@@ -326,18 +328,23 @@ interface FieldRange {
 
 function indexFieldEdges(fields: VisualAtom[], rtl: boolean, ranks: Map<VisualAtom, number>): FieldRange {
   const edge = (field: VisualAtom) => rtl ? -field.rect.right : field.rect.left;
-  fields.sort((a, b) => edge(a) - edge(b) || a.rect.top - b.rect.top);
+  // Pack vertical intervals together even when nearby X edges alternate between distant rows.
+  fields.sort((a, b) => a.rect.top - b.rect.top || edge(a) - edge(b));
   function build(start: number, end: number): FieldRange {
     if (end - start === 1) {
       const field = fields[start];
       const { top, bottom } = field.rect;
-      return { minEdge: edge(field), maxEdge: edge(field), top, bottom, firstRank: ranks.get(field)!, field };
+      return {
+        minEdge: edge(field), maxEdge: edge(field), top, bottom,
+        minHeight: field.rect.height, firstRank: ranks.get(field)!, field,
+      };
     }
     const mid = (start + end) >>> 1;
     const left = build(start, mid);
     const right = build(mid, end);
     return {
-      minEdge: left.minEdge, maxEdge: right.maxEdge,
+      minEdge: Math.min(left.minEdge, right.minEdge), maxEdge: Math.max(left.maxEdge, right.maxEdge),
+      minHeight: Math.min(left.minHeight, right.minHeight),
       top: Math.min(left.top, right.top), bottom: Math.max(left.bottom, right.bottom),
       firstRank: Math.min(left.firstRank, right.firstRank),
       left, right,
@@ -348,13 +355,14 @@ function indexFieldEdges(fields: VisualAtom[], rtl: boolean, ranks: Map<VisualAt
 
 interface FormSearch {
   examined: number;
-  truncated: boolean;
-  best?: { field: VisualAtom; boxGapX: number; rank: number; isRtl: boolean };
+  nodesVisited: number;
+  stoppedBy?: 'nodes' | 'candidates';
+  best?: { field: VisualAtom; boxGapX: number; isRtl: boolean };
 }
 
-function considerField(label: VisualAtom, field: VisualAtom, rank: number, search: FormSearch) {
+function considerField(label: VisualAtom, field: VisualAtom, search: FormSearch) {
   if (search.examined >= MAX_FORM_CANDIDATES) {
-    search.truncated = true;
+    search.stoppedBy = 'candidates';
     return;
   }
   search.examined++;
@@ -366,29 +374,69 @@ function considerField(label: VisualAtom, field: VisualAtom, rank: number, searc
   const isRtl = label.isRtl === true && field.isRtl === true;
   const boxGapX = round2(isRtl ? label.rect.left - field.rect.right : field.rect.left - label.rect.right);
   if (boxGapX < 0 || boxGapX > 64) return;
-  const best = search.best;
-  if (!best || boxGapX < best.boxGapX || (boxGapX === best.boxGapX && rank < best.rank)) {
-    search.best = { field, boxGapX, rank, isRtl };
-  }
+  search.best = { field, boxGapX, isRtl };
 }
 
-function searchFieldEdges(node: FieldRange, origin: number, label: VisualAtom, search: FormSearch): void {
-  if (search.truncated || node.bottom <= label.rect.top || node.top >= label.rect.bottom ||
-      round2(node.maxEdge - origin) < 0) return;
-  const minGap = Math.max(0, round2(node.minEdge - origin));
-  const best = search.best;
-  if (minGap > 64 || (best && (minGap > best.boxGapX ||
-      (minGap === best.boxGapX && node.firstRank >= best.rank)))) return;
-  if (node.field) {
-    considerField(label, node.field, node.firstRank, search);
-    return;
+interface PendingRange {
+  node: FieldRange;
+  origin: number;
+  gap: number;
+}
+
+function precedes(a: PendingRange, b: PendingRange): boolean {
+  return a.gap < b.gap || (a.gap === b.gap && a.node.firstRank < b.node.firstRank);
+}
+
+// Both directions share one min-heap. A leaf's key is exact, while every
+// ancestor key is a lower bound on (rounded gap, canonical rank). Thus the
+// first eligible leaf is globally optimal, including mixed-direction ties.
+function searchFieldEdges(
+  label: VisualAtom, ltr: FieldRange | undefined, rtl: FieldRange | undefined, search: FormSearch,
+): void {
+  const pending: PendingRange[] = [];
+  const enqueue = (node: FieldRange, origin: number) => {
+    if (search.nodesVisited >= MAX_FORM_NODES) {
+      search.stoppedBy = 'nodes';
+      return;
+    }
+    search.nodesVisited++;
+    const maxOverlap = Math.min(node.bottom, label.rect.bottom) - Math.max(node.top, label.rect.top);
+    if (maxOverlap < Math.min(node.minHeight, label.rect.height) * 0.4 || round2(node.maxEdge - origin) < 0) return;
+    const gap = Math.max(0, round2(node.minEdge - origin));
+    if (gap > 64) return;
+    const entry = { node, origin, gap };
+    let i = pending.length;
+    while (i > 0) {
+      const parent = (i - 1) >>> 1;
+      if (!precedes(entry, pending[parent])) break;
+      pending[i] = pending[parent];
+      i = parent;
+    }
+    pending[i] = entry;
+  };
+
+  if (ltr) enqueue(ltr, label.rect.right);
+  if (rtl) enqueue(rtl, label.isRtl === true ? -label.rect.left : label.rect.right);
+  while (pending.length && !search.stoppedBy && !search.best) {
+    const { node, origin } = pending[0];
+    const last = pending.pop()!;
+    if (pending.length) {
+      let i = 0;
+      while (2 * i + 1 < pending.length) {
+        let child = 2 * i + 1;
+        if (child + 1 < pending.length && precedes(pending[child + 1], pending[child])) child++;
+        if (!precedes(pending[child], last)) break;
+        pending[i] = pending[child];
+        i = child;
+      }
+      pending[i] = last;
+    }
+    if (node.field) considerField(label, node.field, search);
+    else {
+      enqueue(node.left!, origin);
+      enqueue(node.right!, origin);
+    }
   }
-  const left = node.left!;
-  const right = node.right!;
-  // Top-order packing can put the canonical winner in the right subtree.
-  const rightFirst = right.firstRank < left.firstRank && Math.max(0, round2(right.minEdge - origin)) === minGap;
-  searchFieldEdges(rightFirst ? right : left, origin, label, search);
-  searchFieldEdges(rightFirst ? left : right, origin, label, search);
 }
 
 /**
@@ -476,6 +524,8 @@ export function analyzeSpacingAndGeometry(
   let candidateExamined = 0;
   let formTruncatedQueries = 0;
   let formExamined = 0;
+  let formNodesVisited = 0;
+  let formNodeTruncations = 0;
   let findingAttempts = 0;
   let findingsTruncated = false;
   const canonicalIndex = new Map<VisualAtom, number>();
@@ -2739,23 +2789,25 @@ export function analyzeSpacingAndGeometry(
         findingsTruncated = true;
         break;
       }
-      const search: FormSearch = { examined: 0, truncated: false };
+      const search: FormSearch = { examined: 0, nodesVisited: 0 };
       const id = lbl.associatedControlId;
       if (id !== undefined && !repeatedIds.has(id)) {
         const field = fieldsById.get(id);
-        if (field) considerField(lbl, field, canonicalIndex.get(field)!, search);
+        if (field) considerField(lbl, field, search);
       } else {
-        for (const rtl of [false, true]) {
-          const leftward = rtl && lbl.isRtl === true;
-          const index = indexes.get(bucketKey(lbl, id, rtl, leftward));
-          if (index) searchFieldEdges(index, leftward ? -lbl.rect.left : lbl.rect.right, lbl, search);
-        }
+        const ltr = indexes.get(bucketKey(lbl, id, false, false));
+        const rtl = indexes.get(bucketKey(lbl, id, true, lbl.isRtl === true));
+        searchFieldEdges(lbl, ltr, rtl, search);
       }
       formExamined += search.examined;
-      if (search.truncated) {
+      formNodesVisited += search.nodesVisited;
+      if (search.stoppedBy) {
         formTruncatedQueries++;
+        if (search.stoppedBy === 'nodes') formNodeTruncations++;
         candidateTruncatedQueries++;
-        truncatedLimit = Math.max(truncatedLimit, MAX_FORM_CANDIDATES);
+        truncatedLimit = Math.max(truncatedLimit, search.stoppedBy === 'nodes' ? MAX_FORM_NODES : MAX_FORM_CANDIDATES);
+        // An unproven pair must not affect either the centerline or the group median.
+        continue;
       }
       const bestField = search.best;
       if (!bestField) continue;
@@ -3126,8 +3178,9 @@ export function analyzeSpacingAndGeometry(
                   limit: truncatedLimit,
                   truncatedQueries: candidateTruncatedQueries,
                   examined: candidateExamined + formExamined,
-                  ...(formExamined ? {
+                  ...(formExamined || formNodesVisited ? {
                     form: { limit: MAX_FORM_CANDIDATES, truncatedQueries: formTruncatedQueries, examined: formExamined },
+                    formNodes: { limit: MAX_FORM_NODES, truncatedQueries: formNodeTruncations, examined: formNodesVisited },
                   } : {}),
                   ...(gridSkipped ? { gridSkipped } : {}),
                 },

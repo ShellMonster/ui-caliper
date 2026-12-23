@@ -110,6 +110,23 @@ describe('platform applicability and stage budgets', () => {
       .toEqual(analyzeDomLayoutRules([...controls].reverse(), viewport).findings);
   });
 
+  it('breaks the last DOM slot tie by layer and remaining atom evidence in either order', () => {
+    const first = wrapped(79);
+    const shared = control('tie', 100, 800, { wrappedLineCount: 2 });
+    for (const [a, b] of [
+      [{ fixedOverlayGroupId: 'a' }, { fixedOverlayGroupId: 'b' }],
+      [{ regionId: 'a' }, { regionId: 'b' }],
+      [{ testId: 'a' }, { testId: 'b' }],
+    ]) {
+      const atoms = [...first, { ...shared, ...a }, { ...shared, ...b }];
+      const forward = analyzeDomLayoutRules(atoms, viewport);
+      const reverse = analyzeDomLayoutRules([...atoms].reverse(), viewport);
+      expect(reverse.findings).toEqual(forward.findings);
+      expect(forward.findings[79].subject).toMatchObject(a);
+      expect(forward.truncation?.findings?.droppedByRule).toEqual({ 'control-unexpected-wrap': 1 });
+    }
+  });
+
   it('does not claim omissions at exactly 200 spacing findings', () => {
     const fields = Array.from({ length: 201 }, (_, i) => control(String(i), 150, 20 + i * 20, {
       regionId: String(i), subKind: 'field', rect: makeBoxRect(150, 20 + i * 20, 1650, 28 + i * 20),
@@ -366,6 +383,56 @@ describe('indexed form matching', () => {
     expect(findings.map(f => [f.subject.regionId, f.anchor.fixedOverlayGroupId, f.deltaPx])).toEqual([
       ['main', undefined, -5], ['main', 'overlay', -5], ['other', undefined, -5],
     ]);
+  });
+
+  it.each([false, true])('competes across directions before spending the label budget, explicit = %s', explicit => {
+    const label = control('l', 100, 100, {
+      subKind: 'label', isRtl: true, associatedControlId: explicit ? 'f' : undefined,
+    });
+    const field = (x: number, y: number, extra: Partial<VisualAtom> = {}) =>
+      control('f', x, y, { subKind: 'field', ...extra });
+    const run = (decoy: VisualAtom, top: number, count = 95) => analyzeSpacingAndGeometry([
+      label, ...Array.from({ length: count }, () => ({ ...decoy })),
+      field(142, 105), field(64, top, { isRtl: true, selector: '#near' }),
+    ], viewport);
+    const centered = run(field(135, 80), 100);
+    expect(centered.findings.filter(f => f.rule === 'form-label-control-misalign')).toEqual([]);
+    expect(centered.truncation?.candidates?.form).toMatchObject({ examined: 1, truncatedQueries: 0 });
+
+    // All decoys now survive the vertical bounds. The 96th check must go to the nearer RTL edge.
+    const ancestor = field(135, 100, { ancestorAtomIds: ['l'] });
+    const shifted = run(ancestor, 106);
+    expect(shifted.findings.filter(f => f.rule === 'form-label-control-misalign')).toMatchObject([
+      { anchor: { selector: '#near' }, deltaPx: -6 },
+    ]);
+    expect(shifted.truncation?.candidates?.form).toMatchObject({ examined: 96, truncatedQueries: 0 });
+    const exhausted = run(ancestor, 106, 96);
+    expect(exhausted.truncation?.candidates?.form).toMatchObject({ examined: 96, truncatedQueries: 1 });
+    expect(exhausted.findings.filter(f => f.rule === 'form-label-control-misalign')).toEqual([]);
+  });
+
+  it('prunes the two disjoint rows even when all 2,500 field edges alternate by 0.01', () => {
+    const labels = Array.from({ length: 2500 }, () =>
+      control('l', 20, 100, { subKind: 'label', associatedControlId: 'f', ancestorAtomIds: ['form'] }));
+    const fields = Array.from({ length: 2500 }, (_, j) =>
+      control('f', 80 + j / 100, j % 2 ? 140 : 60, { subKind: 'field', ancestorAtomIds: ['form'] }));
+    const result = analyzeSpacingAndGeometry([...labels, ...fields], viewport, { maxAtoms: 5000 });
+    expect(result.truncation?.candidates?.form).toMatchObject({ examined: 0, truncatedQueries: 0 });
+    // Only the root and two row bounds per label, formerly 2,500 × 4,999 visits.
+    expect(result.truncation?.candidates?.formNodes).toMatchObject({ examined: 7500, truncatedQueries: 0 });
+    expect(result.findings.filter(f => f.rule === 'form-label-control-misalign')).toEqual([]);
+  });
+
+  it('reports a node-only stop and never treats an unproven field as a match', () => {
+    const label = control('l', 20, 100, { subKind: 'label', associatedControlId: 'f' });
+    // Internal edge bounds straddle the search interval but neither leaf is in range.
+    const fields = Array.from({ length: 512 }, (_, j) =>
+      control('f', j % 2 ? 200 : 5, 100 + j / 100, { subKind: 'field', ancestorAtomIds: ['form'] }));
+    const possible = control('f', 65, 105, { subKind: 'field', ancestorAtomIds: ['form'] });
+    const result = analyzeSpacingAndGeometry([label, ...fields, possible], viewport);
+    expect(result.truncation?.candidates?.formNodes).toEqual({ limit: 512, examined: 512, truncatedQueries: 1 });
+    expect(result.truncation?.candidates?.form).toMatchObject({ examined: 0, truncatedQueries: 1 });
+    expect(result.findings.filter(f => f.rule === 'form-label-control-misalign')).toEqual([]);
   });
 
   it('visits the canonical equal-gap winner even when it is last by vertical position', () => {
