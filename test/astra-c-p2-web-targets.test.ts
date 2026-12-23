@@ -62,6 +62,81 @@ describe('Web pointer targets use the clickable part of each layer', () => {
     expect(guidelines).toMatchObject({ state: 'measured', items: [] });
   });
 
+  it.each([
+    ['menu', 'fixed'], ['listbox', 'absolute'], ['menu', 'wrapper'], ['listbox', 'wrapper'],
+    ['menu', 'inline'], ['listbox', 'inline'],
+  ])('groups %s targets by their nearest floating surface (%s)', async (role, mode) => {
+    const position = mode === 'wrapper' || mode === 'inline' ? 'static' : mode;
+    const item = role === 'menu' ? 'menuitem' : 'option';
+    const { targets, guidelines } = await measure(`${first}<div style="position:${mode === 'wrapper' ? 'fixed' : 'static'};inset:0 auto auto 0">
+      <div role="${role}" style="position:${position};inset:0 auto auto 0">
+        <div id="item" role="${item}" style="position:absolute;left:70px;top:30px;width:18px;height:18px"></div>
+      </div></div>`);
+    expect(targets.map(t => t.selector)).toEqual(['#first', '#item']);
+    if (mode === 'inline') {
+      expect(targets[0].fixedOverlayGroupId).toBe(targets[1].fixedOverlayGroupId);
+      expect(guidelines.items).toHaveLength(2);
+    } else {
+      expect(targets[0].fixedOverlayGroupId).not.toBe(targets[1].fixedOverlayGroupId);
+      expect(guidelines).toMatchObject({ state: 'measured', items: [] });
+    }
+  });
+
+  it('compares siblings inside a floating menu without pairing them with the trigger', async () => {
+    const { targets, guidelines } = await measure(`${first}
+      <div role="menu" style="position:fixed;left:70px;top:30px;display:flex;gap:2px">
+        <div id="one" role="menuitem" style="width:18px;height:18px"></div>
+        <div id="two" role="menuitem" style="width:18px;height:18px"></div>
+      </div>`);
+    expect(targets[1].fixedOverlayGroupId).toBe(targets[2].fixedOverlayGroupId);
+    expect(guidelines.items).toMatchObject([{ selectors: ['#one', '#two'] }, { selectors: ['#two', '#one'] }]);
+  });
+
+  it('caps successful one-ray attempts independently of a larger configured output limit', async () => {
+    const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
+    try {
+      await page.setContent(`<style>body { display:grid; grid-template-columns:repeat(50,16px) }
+        button { width:10px; height:10px; padding:0; border:0 }</style>${'<button></button>'.repeat(2050)}`);
+      const raw = await page.evaluate(extract<false>, { includeWebTargets: true, maxAtoms: 5000, returnJsonString: false as const });
+      const result = unpack(raw);
+      expect(result.webTargets).toHaveLength(2048);
+      expect(result.webTargetBudget).toEqual({ attempted: 2048, probes: 2048 });
+      expect(result.webTargetsTruncated).toBe(true);
+      expect(result.stats.budgetReached).toBe(false);
+    } finally { await page.close(); }
+  });
+
+  it('bounds pointer rays before culling 8,000 covered targets', async () => {
+    const page = await browser.newPage({ viewport: { width: 2020, height: 1700 } });
+    try {
+      await page.setContent(`<style>body { margin:0 } h2 { margin: 5px }
+        button { width:10px;height:10px;padding:0;border:0 }
+        section { display:grid; grid-template-columns:repeat(100, 20px); grid-auto-rows:16px }
+        aside { position:fixed;inset:0;background:white;z-index:10 }
+      </style>${headings}<section>${'<button></button>'.repeat(8000)}</section><aside></aside>
+      <script>
+        let rays = 0;
+        const getHits = document.elementsFromPoint.bind(document);
+        document.elementsFromPoint = (x,y) => { rays++; return getHits(x,y) };
+      </script>`);
+      const off = unpack(await page.evaluate(extract, {}));
+      const initial = await page.evaluate<number>('rays');
+      const raw = await page.evaluate(extract<true>, { includeWebTargets: true, returnJsonString: true as const });
+      const calls = await page.evaluate<number>('rays') - initial;
+      const on = unpack(raw);
+      console.log('8k occluded targets', { calls, extractTimeMs: on.stats.extractTimeMs });
+      expect(on.atoms).toEqual(off.atoms);
+      expect(on.stats.budgetReached).toBe(false);
+      expect(calls - initial).toBeLessThanOrEqual(2560);
+      expect(on.stats.extractTimeMs).toBeLessThan(1800);
+      expect(on.webTargetBudget).toEqual({ attempted: 512, probes: 2560 });
+      expect(on.webTargets).toEqual([]);
+      expect(on.webTargetsTruncated).toBe(true);
+      const result = analyzeAtomsAndOptical({ ...on, platform: 'web', analyzerOptions: { guidelines: 'auto' } });
+      expect(result.guidelines).toMatchObject({ state: 'skipped', skipReason: 'candidates-truncated', items: [] });
+    } finally { await page.close(); }
+  }, 20000);
+
   it('culls fully occluded buttons and keeps targets with uncovered edges', async () => {
     const cover = (width: number) => `<div style="position:absolute;left:50px;top:30px;
       width:${width}px;height:18px;background:black;z-index:2"></div>`;
@@ -127,7 +202,13 @@ it.each(['object', 'JSON'])('rejects impossible Web target evidence over %s IPC'
     return unpack(transport === 'object' ? result : JSON.stringify(result));
   };
   expect(check({ webTargets: targets.slice(0, 8) }).webTargets).toHaveLength(8);
+  const exhausted = { webTargets: [], webTargetsTruncated: true, webTargetBudget: { attempted: 512, probes: 2560 },
+    stats: { ...stats, domNodesVisited: 600, signalNodesIndexed: 600 } };
+  expect(check(exhausted).webTargets).toEqual([]);
   const bad: Partial<DomExtractResult>[] = [
+    { ...exhausted, webTargetsTruncated: false }, { ...exhausted, stats },
+    ...[[0, 0], [512, 0], [512, 2559], [511, 2555], [511, 2560], [513, 2560], [512, 2561], [512.5, 2560]]
+      .map(([attempted, probes]) => ({ ...exhausted, webTargetBudget: { attempted, probes } })),
     { webTargets: targets },
     { webTargets: targets.slice(0, 7), stats: { ...stats, budgetReached: true, stopReason: 'max-atoms', candidatesSampled: 6 } },
     { webTargets: targets.slice(0, 7), stats: { ...stats, domNodesVisited: 6, supplementalNodesVisited: 2,

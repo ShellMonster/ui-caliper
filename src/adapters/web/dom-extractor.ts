@@ -36,6 +36,8 @@ export interface DomExtractOptions {
 export interface DomExtractResult {
   readonly webTargets?: VisualAtom[];
   readonly webTargetsTruncated?: boolean;
+  /** Present only when the pre-cull T1 budget stopped the scan. Probes include cached rays. */
+  readonly webTargetBudget?: { readonly attempted: number; readonly probes: number };
   readonly viewport: { readonly width: number; readonly height: number };
   readonly atoms: VisualAtom[];
   readonly pageMeta?: PageDomMeta;
@@ -188,6 +190,9 @@ const currentStats = record({
   signalNodesIndexed: boundedCount(100512), textNodesScanned: boundedCount(180), clipScanned: boundedCount(120),
   supplementalBudgetReached: boolean, probedOpticalAtomIds: array(string, 120),
 }, { samplingTruncated: boolean });
+// The self-contained browser collector mirrors these wire limits.
+const MAX_TARGET_ATTEMPTS = 2048;
+const MAX_TARGET_PROBES = 2560;
 const extractedResult = record({
   viewport: record({ width: count, height: count }),
   stats: (value, path) => {
@@ -198,7 +203,11 @@ const extractedResult = record({
     return (legacy ? legacyStats : currentStats)(value, path);
   },
   atoms: array(atom, 5000),
-}, { webTargets: array(atom, 5000), webTargetsTruncated: boolean, pageMeta: pageSignals, opticalOcclusions: array(box, 64) });
+}, {
+  webTargets: array(atom, MAX_TARGET_ATTEMPTS), webTargetsTruncated: boolean,
+  webTargetBudget: record({ attempted: boundedCount(MAX_TARGET_ATTEMPTS), probes: boundedCount(MAX_TARGET_PROBES) }),
+  pageMeta: pageSignals, opticalOcclusions: array(box, 64),
+});
 
 /** Node-side boundary for both structured and string evaluate results. */
 export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult | string): ExtractedVisualAtomsResult {
@@ -219,7 +228,7 @@ export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult
   const ids = new Set(result.atoms.map(item => item.id));
   if (ids.size !== result.atoms.length) throw new TypeError('Duplicate atoms[].id');
   const targets = result.webTargets;
-  if (targets || result.webTargetsTruncated) {
+  if (targets || result.webTargetsTruncated || result.webTargetBudget) {
     // The T1 index shares the primary walk and maxAtoms, never supplemental visits.
     // A completed visual walk only puts a lower bound on the configured cap.
     // Truncation requires an additional indexed target beyond that cap.
@@ -229,7 +238,17 @@ export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult
     if (targets.length > indexed || targets.length > limit) {
       throw new RangeError('webTargets.length exceeds indexed nodes or maxAtoms');
     }
-    if (result.webTargetsTruncated && (!targets.length || targets.length >= indexed ||
+    if (result.webTargetBudget) {
+      const { attempted, probes } = result.webTargetBudget;
+      // A miss consumes all five rays. The next target must exist and either
+      // the attempt cap was reached or fewer than five probes remained.
+      const minProbes = (attempted - targets.length) * 5 + targets.length;
+      if (!result.webTargetsTruncated || stats.stopReason === undefined || attempted < targets.length || attempted >= indexed ||
+          targets.length >= limit || probes < minProbes || probes > attempted * 5 ||
+          (attempted < MAX_TARGET_ATTEMPTS && probes + 5 <= MAX_TARGET_PROBES)) {
+        throw new TypeError('Inconsistent webTargetBudget and target sampling counts');
+      }
+    } else if (result.webTargetsTruncated && (!targets.length || targets.length >= indexed ||
         (stats.stopReason === 'max-atoms' ? targets.length !== limit : targets.length <= (stats.candidatesSampled ?? 0)))) {
       throw new TypeError('Inconsistent webTargetsTruncated and target sampling counts');
     }
@@ -7410,10 +7429,14 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       }
       return false;
     });
+    const maxTargetAttempts = 2048;
+    const maxTargetProbes = 2560;
+    const webTargetBudget = { attempted: 0, probes: 0 };
     // The first pointer hit accounts for browser-imposed inertness (including
     // stacked showModal dialogs). Probe edges too when the center is covered.
     const canHit = local((el: HTMLElement, r: BoxRect) => {
       const hit = local((x: number, y: number) => {
+        webTargetBudget.probes++;
         const hits = visibility.getHitElementsAt(x, y, true);
         for (let i = 0; i < Math.min(hits.length, 32); i++) {
           const h = hits[i];
@@ -7432,6 +7455,25 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         hit(r.midX, r.top + dy) || hit(r.midX, r.bottom - dy);
     });
     const layers = new Map<HTMLElement, string>();
+    const targetLayer = local((el: HTMLElement) => {
+      // Only a floating list or its popup shell creates a separate surface.
+      // Ignore absolute menu items and stop looking for a shell at landmarks.
+      let inList = false;
+      let node: HTMLElement | null = el;
+      for (let depth = 0; node && node !== document.body && depth < MAX_COMPOSED_HOPS;
+           depth++, node = getComposedParent(node)) {
+        if (node.matches('dialog[open], dialog:modal, :popover-open, [role="dialog"], [role="alertdialog"]')) return node;
+        if (node.matches('[role="menu"], [role="listbox"]')) inList = true;
+        else if (inList && node.matches('main, nav, header, footer, aside, [role="navigation"], [role="main"], [role="complementary"]')) {
+          inList = false;
+        }
+        if (!inList) continue;
+        const pos = getStyle(node).position;
+        if (pos === 'fixed' || pos === 'absolute' ||
+            node.matches('[data-lrp-overlay-shell], [data-floating-popup="true"], [data-radix-popper-content-wrapper]')) return node;
+      }
+      return null;
+    });
     for (const el of sample.targetNodes ?? []) {
       const role = el.getAttribute('role')?.trim().toLowerCase();
       if (el.matches(':disabled, [disabled]') || getComposedClosest(el, '[aria-disabled="true"], [inert]')) continue;
@@ -7439,9 +7481,16 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       if (style.pointerEvents === 'none' || style.visibility !== 'visible' ||
           ((el.tagName === 'A' || role === 'link') && inlineLink(el))) continue;
       const rect = clipVisibleBox(el, true);
-      if (typeof rect === 'boolean' || !canHit(el, rect)) continue;
+      if (typeof rect === 'boolean') continue;
       if (webTargets.length >= maxAtoms) return { webTargets, webTargetsTruncated: true };
-      const layer = getComposedClosest(el, 'dialog:modal, dialog[open], :popover-open, [role="dialog"], [role="alertdialog"]');
+      // Reserve a full center + four edge probes before starting each attempt.
+      // Hidden controls must consume the same budget as surviving targets.
+      if (webTargetBudget.attempted >= maxTargetAttempts || webTargetBudget.probes + 5 > maxTargetProbes) {
+        return { webTargets, webTargetsTruncated: true, webTargetBudget };
+      }
+      webTargetBudget.attempted++;
+      if (!canHit(el, rect)) continue;
+      const layer = targetLayer(el);
       let fixedOverlayGroupId = visibility.getFixedOverlayGroupId(el);
       if (layer) {
         if (!layers.has(layer)) layers.set(layer, 'surface-' + layers.size);
