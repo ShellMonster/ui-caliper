@@ -41,6 +41,7 @@ export function isSrOnlyBox(rect: DOMRect, style: CSSStyleDeclaration): boolean 
 }
 
 function isEditableField(el: Element): boolean {
+  if (safeElementMatches(el, ':disabled')) return false;
   if (el.hasAttribute('readonly') || el.hasAttribute('disabled')) return false;
   if (el.getAttribute('aria-readonly') === 'true') return false;
   if (el.getAttribute('aria-disabled') === 'true') return false;
@@ -48,6 +49,8 @@ function isEditableField(el: Element): boolean {
 }
 
 function isDisabledControl(el: Element): boolean {
+  // `:disabled` natively handles `<fieldset disabled>` descendants (and the first `<legend>` exception).
+  if (safeElementMatches(el, ':disabled')) return true;
   if (typeof el.hasAttribute === 'function' && el.hasAttribute('disabled')) return true;
   if (typeof el.getAttribute === 'function' && el.getAttribute('aria-disabled') === 'true') {
     return true;
@@ -105,7 +108,7 @@ function buttonVisualTier(
   }
 
   const isNativeSubmit =
-    btn.tagName === 'BUTTON' &&
+    (btn.tagName || '').toUpperCase() === 'BUTTON' &&
     (btn.getAttribute('type') ?? '').toLowerCase() === 'submit';
   const fgRgba = parseCssRgba(style.color) ?? [0, 0, 0, 1];
   const textChroma = Math.max(fgRgba[0], fgRgba[1], fgRgba[2]) - Math.min(fgRgba[0], fgRgba[1], fgRgba[2]);
@@ -463,13 +466,14 @@ export function collectFormLabelGroups(
   const out: ExtractedFormLabelFact[] = [];
   let truncated = false;
 
+  if (forms.length > 16) truncated = true;
   for (const form of forms.slice(0, 16)) {
     if (isInertOrAriaHidden(form)) continue;
     const doc = getSafeDocument(form);
     const formDir: LayoutDirection = cache.getStyle(form).direction === 'rtl' ? 'rtl' : 'ltr';
     const members = descendantsByForm.get(form) ?? [];
     const labels = members.filter((el) => {
-      if (el.tagName !== 'LABEL') return false;
+      if ((el.tagName || '').toUpperCase() !== 'LABEL') return false;
       const r = cache.getRect(el);
       const s = cache.getStyle(el);
       return isVisibleBox(r, s) && !isSrOnlyBox(r, s);

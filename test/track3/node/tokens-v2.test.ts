@@ -134,6 +134,44 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
       }),
     ).toThrow(/requires an explicit .*platform/);
 
+    // Round 3 Blocker #5: bare "foo" (radius 12) vs { testId: "bar:foo" } (radius 8) have exact parity
+    // between validateLayoutSpecV2 and evaluateTokensV2: runtime token 'testId:bar:foo' matches ONLY { testId: 'bar:foo' }!
+    const colonScopeSpec: LayoutSpecV2Document = {
+      version: 2,
+      rules: [],
+      designTokens: [
+        {
+          id: 'bare-foo',
+          platform: 'web',
+          scope: 'foo',
+          unit: 'px',
+          tolerance: 0,
+          values: { borderRadius: [12] },
+        },
+        {
+          id: 'typed-bar-foo',
+          platform: 'web',
+          scope: { testId: 'bar:foo' },
+          unit: 'px',
+          tolerance: 0,
+          values: { borderRadius: [8] },
+        },
+      ],
+    };
+    expect(() => validateLayoutSpecV2(colonScopeSpec)).not.toThrow();
+    const colonEval = evaluateTokensV2({
+      spec: colonScopeSpec,
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: 1280,
+      viewKey: 'v-colon-scope',
+      scopeId: 'doc:0',
+      samples: [{ metric: 'borderRadius', value: 12, atomId: 'A-1', scopeTokens: ['testId:bar:foo'] }],
+    });
+    expect(colonEval.passedProofs).toEqual([]);
+    expect(colonEval.violations).toHaveLength(1);
+    expect(colonEval.violations[0]?.ruleId).toBe('typed-bar-foo');
+
     // Non-overlapping width ranges on same platform/metric remain valid
     expect(() =>
       validateLayoutSpecV2({
@@ -285,6 +323,36 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
       nearest: 8,
       delta: 0.504,
       tolerance: 0.5,
+    });
+
+    // Round 3 Blocker #7a: allowed [8.004], measured 8.0041, tolerance 0 -> MUST NOT print measured=8!
+    const subMilliEval = evaluateTokensV2({
+      spec: {
+        version: 2,
+        rules: [],
+        designTokens: [
+          {
+            id: 'strict-8004',
+            platform: 'web',
+            scope: 'page',
+            unit: 'px',
+            tolerance: 0,
+            values: { spacing: [8.004] },
+          },
+        ],
+      },
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: 1280,
+      viewKey: 'v-submilli',
+      scopeId: 'doc:0',
+      samples: [{ metric: 'spacing', value: 8.0041, atomId: 'A-1' }],
+    });
+    expect(subMilliEval.violations).toHaveLength(1);
+    expect(subMilliEval.violations[0]).toMatchObject({
+      measured: 8.0041,
+      nearest: 8.004,
+      delta: 0.0001,
     });
   });
 });

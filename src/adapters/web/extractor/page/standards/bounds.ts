@@ -6,6 +6,12 @@ export const WIRE_CAP_RADIUS_SAMPLES = 256;
 export const WIRE_CAP_COLOR_SAMPLES = 256;
 export const WIRE_CAP_NESTED_CHAINS = 32;
 export const WIRE_CAP_FORM_PAIRS = 256;
+export const WIRE_MAX_STRING_LEN = 512;
+
+export interface FastSelectorBuilder {
+  (el: Element): string;
+  readonly wasTruncated: () => boolean;
+}
 
 const SKIP_WALK_TAGS: ReadonlySet<string> = new Set([
   'SCRIPT',
@@ -143,7 +149,7 @@ export function collectBoundedTree(root: Element | null, maxNodes: number): Boun
 
   while (stack.length > 0) {
     const el = stack.pop()!;
-    const tag = el.tagName;
+    const tag = (el.tagName || '').toUpperCase();
     if (tag && SKIP_WALK_TAGS.has(tag)) continue;
 
     if (nodesVisited >= maxNodes) {
@@ -157,26 +163,30 @@ export function collectBoundedTree(root: Element | null, maxNodes: number): Boun
     const childLen = children ? children.length : 0;
     if (childLen === 0) continue;
 
-    const remaining = maxNodes - nodesVisited;
-    if (remaining <= 0) {
-      // At least one unvisited child exists beyond maxNodes -> mark truncated without queuing!
-      for (let i = 0; i < childLen; i++) {
-        const cTag = children[i].tagName;
+    // Subtract ALREADY-QUEUED siblings from headroom so staircase trees (N levels x N-1 siblings)
+    // stay strictly O(maxNodes) instead of O(maxNodes^2) on `children[i]` reads.
+    const headroom = maxNodes - nodesVisited - stack.length;
+    if (headroom <= 0) {
+      // Check at most a small bounded prefix for a non-skipped child to set `truncated = true`.
+      const probeLimit = Math.min(childLen, 32);
+      for (let i = 0; i < probeLimit; i++) {
+        const cTag = (children[i].tagName || '').toUpperCase();
         if (!cTag || !SKIP_WALK_TAGS.has(cTag)) {
           truncated = true;
           break;
         }
       }
+      if (!truncated && childLen > probeLimit) truncated = true;
       continue;
     }
 
-    // Only collect up to `remaining` non-skipped children to keep queue strictly bounded by `maxNodes`.
+    // Only collect up to `headroom` non-skipped children to keep queue + visited strictly <= `maxNodes`.
     const toPush: Element[] = [];
     for (let i = 0; i < childLen; i++) {
       const ch = children[i];
-      const cTag = ch.tagName;
+      const cTag = (ch.tagName || '').toUpperCase();
       if (cTag && SKIP_WALK_TAGS.has(cTag)) continue;
-      if (toPush.length >= remaining) {
+      if (toPush.length >= headroom) {
         truncated = true;
         break;
       }
@@ -196,19 +206,33 @@ export function collectBoundedTree(root: Element | null, maxNodes: number): Boun
 
 /**
  * O(N) pre-indexed selector builder over a bounded element list.
- * Avoids `O(N^2)` per-element `parent.children` sibling scans on pages with hundreds of
- * ID-less sibling controls/buttons (e.g. 400 sibling buttons -> O(N) total reads).
+ * - Avoids `O(N^2)` per-element `parent.children` sibling scans.
+ * - Disambiguates duplicate `id` / `data-testid` attributes so distinct elements NEVER collide
+ *   onto the same `atomId` (preventing cross-element T2->T3 over-exemption).
+ * - Caps emitted strings strictly to `WIRE_MAX_STRING_LEN` (512 chars) and tracks truncation.
  */
-export function createFastSelectorBuilder(
-  elements: readonly Element[],
-): (el: Element) => string {
+export function createFastSelectorBuilder(elements: readonly Element[]): FastSelectorBuilder {
   const perParentTagCounts = new Map<Element, Map<string, number>>();
   const elementTagIndex = new WeakMap<Element, number>();
   const elementTagTotals = new WeakMap<Element, Map<string, number>>();
+  const elementOrdinal = new WeakMap<Element, number>();
+  const idCounts = new Map<string, number>();
+  const testIdCounts = new Map<string, number>();
+  const emittedOwner = new Map<string, Element>();
   const memo = new WeakMap<Element, string>();
+  let selectorTruncated = false;
+  let nextOrdinal = 1;
 
-  // Single linear pass over visited elements to compute per-parent tag ordinals in O(1) each.
+  // Single linear pass over visited elements to compute per-parent tag ordinals and id/testid uniqueness.
   for (const el of elements) {
+    elementOrdinal.set(el, nextOrdinal++);
+    if (el.id) {
+      idCounts.set(el.id, (idCounts.get(el.id) ?? 0) + 1);
+    }
+    const testId = typeof el.getAttribute === 'function' ? el.getAttribute('data-testid') : null;
+    if (testId) {
+      testIdCounts.set(testId, (testIdCounts.get(testId) ?? 0) + 1);
+    }
     const parent = el.parentElement;
     if (!parent) continue;
     let tagCounts = perParentTagCounts.get(parent);
@@ -226,28 +250,14 @@ export function createFastSelectorBuilder(
   const escapeId = (id: string): string =>
     typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id;
 
-  return (el: Element): string => {
-    const cached = memo.get(el);
-    if (cached !== undefined) return cached;
-
-    if (el.id) {
-      const sel = `#${escapeId(el.id)}`;
-      memo.set(el, sel);
-      return sel;
-    }
-    const testId = typeof el.getAttribute === 'function' ? el.getAttribute('data-testid') : null;
-    if (testId) {
-      const escaped = testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-      const sel = `[data-testid="${escaped}"]`;
-      memo.set(el, sel);
-      return sel;
-    }
-
+  const buildStructuralPath = (target: Element): string => {
     const parts: string[] = [];
-    let cur: Element | null = el;
+    let cur: Element | null = target;
     let depth = 0;
-    while (cur && cur.tagName !== 'BODY' && cur.tagName !== 'HTML' && depth < 5) {
-      if (depth > 0 && cur.id) {
+    while (cur && depth < 5) {
+      const upper = (cur.tagName || '').toUpperCase();
+      if (upper === 'BODY' || upper === 'HTML') break;
+      if (depth > 0 && cur.id && (idCounts.get(cur.id) ?? 0) === 1) {
         parts.unshift(`#${escapeId(cur.id)}`);
         break;
       }
@@ -265,11 +275,60 @@ export function createFastSelectorBuilder(
       cur = parent;
       depth++;
     }
-
-    const result = parts.join(' > ') || (el.tagName || 'el').toLowerCase();
-    memo.set(el, result);
-    return result;
+    return parts.join(' > ') || (target.tagName || 'el').toLowerCase();
   };
+
+  const finalizeSelector = (el: Element, raw: string): string => {
+    const ord = elementOrdinal.get(el) ?? nextOrdinal++;
+    let sel = raw;
+    if (sel.length > WIRE_MAX_STRING_LEN) {
+      selectorTruncated = true;
+      const tagSuffix = `~${ord}`;
+      sel = `${sel.slice(0, WIRE_MAX_STRING_LEN - tagSuffix.length)}${tagSuffix}`;
+    }
+    const owner = emittedOwner.get(sel);
+    if (owner && owner !== el) {
+      const disambig = `#${ord}`;
+      if (sel.length + disambig.length > WIRE_MAX_STRING_LEN) {
+        selectorTruncated = true;
+        sel = `${sel.slice(0, WIRE_MAX_STRING_LEN - disambig.length)}${disambig}`;
+      } else {
+        sel = `${sel}${disambig}`;
+      }
+    }
+    emittedOwner.set(sel, el);
+    memo.set(el, sel);
+    return sel;
+  };
+
+  const builder = ((el: Element): string => {
+    const cached = memo.get(el);
+    if (cached !== undefined) return cached;
+
+    if (el.id) {
+      if ((idCounts.get(el.id) ?? 0) <= 1) {
+        return finalizeSelector(el, `#${escapeId(el.id)}`);
+      }
+      return finalizeSelector(el, `${buildStructuralPath(el)}#${escapeId(el.id)}`);
+    }
+    const testId = typeof el.getAttribute === 'function' ? el.getAttribute('data-testid') : null;
+    if (testId) {
+      const escaped = testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      if ((testIdCounts.get(testId) ?? 0) <= 1) {
+        return finalizeSelector(el, `[data-testid="${escaped}"]`);
+      }
+      return finalizeSelector(el, `${buildStructuralPath(el)}[data-testid="${escaped}"]`);
+    }
+
+    return finalizeSelector(el, buildStructuralPath(el));
+  }) as FastSelectorBuilder;
+
+  Object.defineProperty(builder, 'wasTruncated', {
+    value: () => selectorTruncated,
+    enumerable: false,
+  });
+
+  return builder;
 }
 
 export function safeElementMatches(el: Element, selector: string): boolean {
@@ -294,9 +353,18 @@ export function isElementInViewport(rect: DOMRect, vw: number, vh: number, minRa
 }
 
 export function isInertOrAriaHidden(el: Element): boolean {
+  // Prefer native `Element.prototype.closest` so deep (> 16-level) [inert] / [aria-hidden="true"]
+  // ancestors are always detected without an artificial hop ceiling.
+  if (typeof el.closest === 'function') {
+    try {
+      return el.closest('[inert], [aria-hidden="true"]') !== null;
+    } catch {
+      // Fallback to bounded parent walk for minimal non-DOM mocks
+    }
+  }
   let cur: Element | null = el;
   let hops = 0;
-  while (cur && hops < 16) {
+  while (cur && hops < 256) {
     if (typeof cur.hasAttribute === 'function') {
       if (cur.hasAttribute('inert')) return true;
       if (cur.getAttribute('aria-hidden') === 'true') return true;

@@ -263,13 +263,18 @@ export function analyzeCrossViewConsistency(
       let bucketIncompleteCount = 0;
       let bucketUntemplatedCount = 0;
 
-      // Keep (pageKey, surfaceKey) bound atomically inside `pairs` so two observations
-      // `(Alpha, Zed)` and `(Beta, Cool)` can NEVER fabricate phantom `(Alpha, Cool)`.
+      // Keep (pageKey, surfaceKey) bound atomically PER measured value so:
+      // 1) `(Alpha, Zed)` + `(Beta, Cool)` NEVER fabricate phantom `(Alpha, Cool)`, AND
+      // 2) an `unknown` observation `(AAA, None)` is NEVER picked as representative of an outlier slot!
       interface TemplateBucketState {
-        readonly pairs: Map<string, { readonly pageKey: string; readonly surfaceKey: string }>;
+        readonly pairsByValue: Map<
+          string,
+          Map<string, { readonly pageKey: string; readonly surfaceKey: string }>
+        >;
+        readonly viewIdsByValue: Map<string, Set<string>>;
+        readonly atomIdsByValue: Map<string, Set<string>>;
         readonly values: Set<string>;
-        readonly viewIds: Set<string>;
-        readonly atomIds: Set<string>;
+        readonly allViewIds: Set<string>;
         hasConflict: boolean;
         hasUnknown: boolean;
         hasIncomplete: boolean;
@@ -280,10 +285,11 @@ export function analyzeCrossViewConsistency(
         let st = byTemplate.get(tplKey);
         if (!st) {
           st = {
-            pairs: new Map(),
+            pairsByValue: new Map(),
+            viewIdsByValue: new Map(),
+            atomIdsByValue: new Map(),
             values: new Set(),
-            viewIds: new Set(),
-            atomIds: new Set(),
+            allViewIds: new Set(),
             hasConflict: false,
             hasUnknown: false,
             hasIncomplete: false,
@@ -300,15 +306,8 @@ export function analyzeCrossViewConsistency(
           continue;
         }
         const tplState = ensureTpl(meta.templateKey);
-        tplState.pairs.set(`${meta.pageKey}\0${meta.surfaceKey}`, {
-          pageKey: meta.pageKey,
-          surfaceKey: meta.surfaceKey,
-        });
         for (const it of meta.items) {
-          tplState.viewIds.add(it.viewId);
-          if (it.atomIds) {
-            for (const aid of it.atomIds) tplState.atomIds.add(aid);
-          }
+          tplState.allViewIds.add(it.viewId);
         }
 
         if (meta.hasIncomplete) {
@@ -322,6 +321,7 @@ export function analyzeCrossViewConsistency(
         }
 
         const measuredValues = new Set<string>();
+        const measuredItems: CrossViewObservation[] = [];
         let sawUnknown = false;
         for (const it of meta.items) {
           const val =
@@ -334,8 +334,12 @@ export function analyzeCrossViewConsistency(
                   it.primaryLogicalSide !== 'multi-or-none'
                 ? it.primaryLogicalSide
                 : undefined;
-          if (!val) sawUnknown = true;
-          else measuredValues.add(val);
+          if (!val) {
+            sawUnknown = true;
+          } else {
+            measuredValues.add(val);
+            measuredItems.push(it);
+          }
         }
 
         if (measuredValues.size > 1) {
@@ -352,6 +356,31 @@ export function analyzeCrossViewConsistency(
         } else {
           const [onlyVal] = [...measuredValues];
           tplState.values.add(onlyVal);
+          let valPairs = tplState.pairsByValue.get(onlyVal);
+          if (!valPairs) {
+            valPairs = new Map();
+            tplState.pairsByValue.set(onlyVal, valPairs);
+          }
+          let valViews = tplState.viewIdsByValue.get(onlyVal);
+          if (!valViews) {
+            valViews = new Set();
+            tplState.viewIdsByValue.set(onlyVal, valViews);
+          }
+          let valAtoms = tplState.atomIdsByValue.get(onlyVal);
+          if (!valAtoms) {
+            valAtoms = new Set();
+            tplState.atomIdsByValue.set(onlyVal, valAtoms);
+          }
+          for (const it of measuredItems) {
+            valPairs.set(`${it.pageKey}\0${it.surfaceKey}`, {
+              pageKey: it.pageKey,
+              surfaceKey: it.surfaceKey,
+            });
+            valViews.add(it.viewId);
+            if (it.atomIds) {
+              for (const aid of it.atomIds) valAtoms.add(aid);
+            }
+          }
         }
       }
 
@@ -373,7 +402,7 @@ export function analyzeCrossViewConsistency(
               canonicalKey: `template:${tplKey}`,
               trait,
               values: [...st.values].sort(compareCanonicalStrings),
-              viewIds: [...st.viewIds].sort(compareCanonicalStrings),
+              viewIds: [...st.allViewIds].sort(compareCanonicalStrings),
             });
           }
           nonMeasuredTemplateCount++;
@@ -388,7 +417,9 @@ export function analyzeCrossViewConsistency(
         }
 
         const [onlyVal] = [...st.values];
-        const sortedPairs = [...st.pairs.values()].sort(
+        const measuredPairs = st.pairsByValue.get(onlyVal);
+        if (!measuredPairs || measuredPairs.size === 0) continue;
+        const sortedPairs = [...measuredPairs.values()].sort(
           (a, b) =>
             compareCanonicalStrings(a.pageKey, b.pageKey) ||
             compareCanonicalStrings(a.surfaceKey, b.surfaceKey),
@@ -399,8 +430,8 @@ export function analyzeCrossViewConsistency(
           pageKey: rep.pageKey,
           surfaceKey: rep.surfaceKey,
           value: onlyVal,
-          viewIds: [...st.viewIds].sort(compareCanonicalStrings),
-          atomIds: [...st.atomIds].sort(compareCanonicalStrings),
+          viewIds: [...(st.viewIdsByValue.get(onlyVal) ?? [])].sort(compareCanonicalStrings),
+          atomIds: [...(st.atomIdsByValue.get(onlyVal) ?? [])].sort(compareCanonicalStrings),
         });
       }
 

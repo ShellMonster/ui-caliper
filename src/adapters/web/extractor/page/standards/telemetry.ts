@@ -21,6 +21,7 @@ import {
   WIRE_CAP_NESTED_CHAINS,
   WIRE_CAP_RADIUS_SAMPLES,
   type BoundedTreeSnapshot,
+  type FastSelectorBuilder,
 } from './bounds.js';
 
 export interface CollectStyleTelemetryOptions {
@@ -128,7 +129,7 @@ function isInsideUgcOrEditor(el: Element): boolean {
   let cur: Element | null = el;
   let hops = 0;
   while (cur && hops < 10) {
-    const tag = cur.tagName;
+    const tag = (cur.tagName || '').toUpperCase();
     if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'CODE' || tag === 'PRE') return true;
     if (cur.getAttribute('contenteditable') === 'true') return true;
     const role = (cur.getAttribute('role') ?? '').toLowerCase();
@@ -154,7 +155,7 @@ function directOwnText(el: Element): string {
 }
 
 function isCardLikeContainer(el: Element, rect: DOMRect, style: CSSStyleDeclaration): boolean {
-  const tag = el.tagName;
+  const tag = (el.tagName || '').toUpperCase();
   if (tag === 'BODY' || tag === 'HTML' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT') {
     return false;
   }
@@ -295,10 +296,10 @@ export function collectStyleTelemetry(
   }
 
   for (const el of snapshot.elements) {
-    const tag = el.tagName;
+    const tag = (el.tagName || '').toUpperCase();
     if (!tag || tag === 'PATH') continue;
 
-    // Track SVG icon presence inside already-seen ancestor card without re-querying DOM.
+    // Track inline <svg> icon presence (HTML documents report lowercase `el.tagName === 'svg'`).
     if (tag === 'SVG') {
       let curP: Element | null = el.parentElement;
       let h = 0;
@@ -518,7 +519,7 @@ export function collectStyleTelemetry(
       ) {
         let btnCount = 0;
         for (let i = 0; i < el.children.length; i++) {
-          const ct = el.children[i].tagName;
+          const ct = (el.children[i].tagName || '').toUpperCase();
           if (ct === 'BUTTON' || ct === 'A') btnCount++;
         }
         if (btnCount >= 1) {
@@ -653,6 +654,17 @@ export function collectStyleTelemetry(
         break;
       }
     }
+  }
+
+  if (
+    typeof (getSelector as FastSelectorBuilder).wasTruncated === 'function' &&
+    (getSelector as FastSelectorBuilder).wasTruncated()
+  ) {
+    truncated = true;
+  }
+  const budgetCache = cache as { readonly isBudgetExceeded?: () => boolean };
+  if (typeof budgetCache.isBudgetExceeded === 'function' && budgetCache.isBudgetExceeded()) {
+    truncated = true;
   }
 
   const heroDetected =

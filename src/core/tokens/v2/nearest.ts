@@ -37,9 +37,11 @@ export function roundPreservingNonZero(value: number, tolerance = 0): number {
 }
 
 /**
- * Formats a measured value against `nearest` and `tolerance` so a failing measurement
- * NEVER rounds into the passing interval `[nearest - tolerance, nearest + tolerance]`
- * (e.g. `8.504` vs `8 ± 0.5` prints `8.504`, NOT `8.5`).
+ * Formats a measured value against `nearest` and `tolerance` so a failing measurement:
+ * - NEVER rounds into the passing interval `[nearest - tolerance, nearest + tolerance]`
+ *   (e.g. `8.504` vs `8 ± 0.5` prints `8.504`, NOT `8.5`).
+ * - ALWAYS agrees in sign and magnitude with `delta = measured - nearest`
+ *   (e.g. `8.0041` vs `8.004` tol `0` prints `8.0041`, NOT `8`).
  */
 export function formatMeasuredAgainstNearest(
   measured: number,
@@ -48,9 +50,17 @@ export function formatMeasuredAgainstNearest(
   tolerance = 0,
 ): number {
   if (passed) return round2(measured);
+  const rawDelta = measured - nearest;
+  const targetDelta = roundDeltaForTolerance(rawDelta, tolerance);
+  const rawSign = Math.sign(rawDelta);
   for (const decimals of [2, 4, 6]) {
     const rounded = roundTo(measured, decimals);
-    if (Math.abs(rounded - nearest) > tolerance) return rounded;
+    const diff = roundTo(rounded - nearest, 6);
+    if (Math.sign(diff) !== rawSign) continue;
+    if (Math.abs(diff) <= tolerance) continue;
+    if (Math.abs(diff - targetDelta) <= Math.max(1e-9, Math.abs(targetDelta) * 1e-3)) {
+      return rounded;
+    }
   }
   return measured;
 }

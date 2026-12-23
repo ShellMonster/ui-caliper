@@ -241,6 +241,25 @@ describe('Offline Multi-View Cross-Page / Cross-Drawer Consistency Engine (Block
     const rep = phantomRes.advisories[0].outlierTemplates[0];
     expect(`${rep.pageKey}/${rep.surfaceKey}`).toBe('Alpha/Zed');
     expect(`${rep.pageKey}/${rep.surfaceKey}`).not.toBe('Alpha/Cool');
+
+    // Round 3 Blocker #6: an `unknown`-slot observation `(AAA, None)` on the SAME outlier template
+    // MUST NEVER be selected as the outlier representative over actual measured `(Alpha, Zed)`!
+    const unknownRepObs: CrossViewObservation[] = [
+      ...phantomCheckObs,
+      makeDrawerObs(12, {
+        viewId: 'v-aaa-unknown',
+        pageKey: 'AAA',
+        surfaceKey: 'None',
+        templateKey: 'SharedOutlierTpl',
+        logicalSlot: 'unknown',
+        primaryLogicalSide: 'indistinguishable',
+      }),
+    ];
+    const unknownRepRes = analyzeCrossViewConsistency(unknownRepObs);
+    expect(unknownRepRes.advisories).toHaveLength(1);
+    const rep2 = unknownRepRes.advisories[0].outlierTemplates[0];
+    expect(`${rep2.pageKey}/${rep2.surfaceKey}`).toBe('Alpha/Zed');
+    expect(rep2.viewIds).not.toContain('v-aaa-unknown');
   });
 
   it('deduplicates same drawer across desktop viewports & shared templates, and detects clean 9/10 outlier', () => {

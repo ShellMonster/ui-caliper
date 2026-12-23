@@ -25,6 +25,7 @@ import type {
 } from './types.js';
 import {
   canonicalizeScope,
+  matchesCanonicalScopeToken,
   normalizeHexColor,
   validateLayoutSpecV2,
 } from './validate.js';
@@ -44,16 +45,9 @@ function matchesScope(
   if (!scope) return true;
   const canonical = canonicalizeScope(scope);
   if (canonical.kind === 'all') return true;
-  if (canonical.kind === 'typed') {
-    if (viewScopeId === canonical.key) return true;
-    return Boolean(sampleScopeTokens && sampleScopeTokens.includes(canonical.key));
-  }
-  // Bare string scope matches exact value or any `<prefix>:<value>` token
-  if (viewScopeId === canonical.value || viewScopeId.endsWith(`:${canonical.value}`)) return true;
+  if (matchesCanonicalScopeToken(canonical, viewScopeId)) return true;
   if (!sampleScopeTokens || sampleScopeTokens.length === 0) return false;
-  return sampleScopeTokens.some(
-    (tok) => tok === canonical.value || tok.endsWith(`:${canonical.value}`),
-  );
+  return sampleScopeTokens.some((tok) => matchesCanonicalScopeToken(canonical, tok));
 }
 
 function matchesPlatformAndScheme(

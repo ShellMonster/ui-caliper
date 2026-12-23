@@ -2,6 +2,7 @@ import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
 import { createCaliperSession } from '../../../src/core/advisories/consistency.js';
+import { evaluateColorSignals } from '../../../src/core/advisories/color.js';
 import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
 import type { LayoutSpecV2Document } from '../../../src/core/tokens/v2/types.js';
@@ -562,6 +563,226 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
       if (craft9?.state === 'measured' && craft9.mode === 'craft') {
         expect(craft9.items).toEqual([]);
       }
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('passes all Round 3 Chromium edge cases: inline lowercase <svg>, duplicate data-testid disambiguation, staircase linear walk, 1000-child grid, 16 hidden dialogs, fieldset disabled, deep inert, and 513-char id cap', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      // 1. Round 3 Blocker #1: inline lowercase <svg> icons in 3 feature cards + S8 emoji + S9 flat type scale
+      await page.setContent(`<!doctype html><html><body style="margin:0;font-size:16px;">
+        <h1 style="font-size:24px;">🚀 Launch Faster</h1>
+        <div style="display:flex;gap:16px;padding:16px;">
+          <div style="width:260px;height:140px;border:1px solid #cbd5e1;border-radius:12px;padding:16px;">
+            <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>
+            <h3>✨ Speed</h3>
+          </div>
+          <div style="width:260px;height:140px;border:1px solid #cbd5e1;border-radius:12px;padding:16px;">
+            <svg width="24" height="24" viewBox="0 0 24 24"><rect width="20" height="20"/></svg>
+            <h3>🔥 Scale</h3>
+          </div>
+          <div style="width:260px;height:140px;border:1px solid #cbd5e1;border-radius:12px;padding:16px;">
+            <svg width="24" height="24" viewBox="0 0 24 24"><path d="M2 2 L20 20"/></svg>
+            <h3>🎯 Precision</h3>
+          </div>
+        </div>
+      </body></html>`);
+      const svgDecoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      expect(svgDecoded.styles?.iconCardGroups).toHaveLength(1);
+      expect(svgDecoded.styles?.iconCardGroups[0]?.cardCount).toBe(3);
+      const svgAdv = analyzeAdvisories({
+        mode: 'ai-slop',
+        surface: 'marketing-landing',
+        styles: svgDecoded.styles,
+        workspace: svgDecoded.workspace,
+      });
+      expect(svgAdv?.state).toBe('measured');
+      if (svgAdv?.state === 'measured' && svgAdv.mode === 'ai-slop') {
+        expect(svgAdv.items).toHaveLength(1);
+        expect(svgAdv.items[0]?.signals.map((s) => s.id)).toEqual(expect.arrayContaining(['S5', 'S8', 'S9']));
+      }
+
+      // 2. Round 3 Blocker #2: two sibling gradient divs BOTH with data-testid="card" get DISTINCT selectors;
+      //    giving ONLY the first one a #6366f1 proof MUST NOT exempt the whole 4096-px frame or erase S1!
+      await page.setContent(`<!doctype html><html><body style="margin:0;">
+        <main>
+          <div data-testid="card" style="width:200px;height:200px;background:linear-gradient(135deg,#6366f1,#8b5cf6);"></div>
+          <div data-testid="card" style="width:200px;height:200px;background:linear-gradient(135deg,#6366f1,#8b5cf6);"></div>
+        </main>
+      </body></html>`);
+      const dupDecoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const gradIds = dupDecoded.styles?.gradientSurfaceAtomIds ?? [];
+      expect(gradIds).toHaveLength(2);
+      expect(gradIds[0]).not.toBe(gradIds[1]);
+      const indigoFrame = {
+        width: 120,
+        height: 120,
+        data: (() => {
+          const buf = new Uint8ClampedArray(120 * 120 * 4);
+          for (let i = 0; i < 120 * 120; i++) {
+            buf[i * 4] = 0x63;
+            buf[i * 4 + 1] = 0x66;
+            buf[i * 4 + 2] = 0xf1;
+            buf[i * 4 + 3] = 255;
+          }
+          return buf;
+        })(),
+      };
+      const dupColor = evaluateColorSignals(dupDecoded.styles!, indigoFrame, [
+        {
+          viewKey: 'v-dup',
+          scopeId: 'doc:0',
+          ruleId: 'brand-first-only',
+          fact: 'brandColor',
+          value: '#6366f1',
+          atomIds: [gradIds[0]],
+          state: 'passed',
+        },
+      ]);
+      expect(dupColor.signals.some((s) => s.id === 'S1')).toBe(true);
+
+      // 3. Round 3 Blocker #3a: staircase tree (N levels x N-1 siblings, maxNodes=N) stays O(N), NOT O(N^2)!
+      const staircaseReads = await page.evaluate(
+        ({ src }) => {
+          const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
+          const results: number[] = [];
+          for (const N of [50, 100, 200]) {
+            document.body.innerHTML = '';
+            let cur: HTMLElement = document.body;
+            for (let level = 0; level < N; level++) {
+              const next = document.createElement('div');
+              cur.appendChild(next);
+              for (let s = 0; s < N - 2; s++) {
+                cur.appendChild(document.createElement('span'));
+              }
+              cur = next;
+            }
+            let itemReads = 0;
+            const origGetter = Object.getOwnPropertyDescriptor(HTMLCollection.prototype, 'length');
+            const origChildren = Object.getOwnPropertyDescriptor(Element.prototype, 'children')!;
+            Object.defineProperty(Element.prototype, 'children', {
+              configurable: true,
+              get() {
+                const col = origChildren.get!.call(this) as HTMLCollection;
+                return new Proxy(col, {
+                  get(target, prop) {
+                    if (typeof prop === 'string' && /^\d+$/.test(prop)) itemReads++;
+                    const v = Reflect.get(target, prop, target);
+                    return typeof v === 'function' ? v.bind(target) : v;
+                  },
+                });
+              },
+            });
+            try {
+              fn({ includeStyles: false, maxNodes: N });
+            } finally {
+              Object.defineProperty(Element.prototype, 'children', origChildren);
+              if (origGetter) Object.defineProperty(HTMLCollection.prototype, 'length', origGetter);
+            }
+            results.push(itemReads);
+          }
+          return results;
+        },
+        { src: compiled.source },
+      );
+      expect(staircaseReads[0]).toBeLessThanOrEqual(150);
+      expect(staircaseReads[1]).toBeLessThanOrEqual(300);
+      expect(staircaseReads[2]).toBeLessThanOrEqual(600);
+
+      // 4. Round 3 Blocker #3b, #3c & #3d: 500-span link childNodes cap, 1000-child grid with maxNodes=2, & 16 hidden dialogs
+      const spans500Text = Array.from({ length: 500 }, (_, i) => `<span>item${i}</span>`).join('');
+      await page.setContent(`<!doctype html><html><body style="margin:0;">
+        <nav style="width:600px;display:flex;"><a href="#1">Home</a><a id="a500" href="#2" style="display:inline-block;width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${spans500Text}</a></nav>
+      </body></html>`);
+      const spanChildRes = await page.evaluate(
+        ({ src }) => {
+          const a = document.getElementById('a500')!;
+          let childNodeReads = 0;
+          const orig = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes')!;
+          Object.defineProperty(a, 'childNodes', {
+            configurable: true,
+            get() {
+              const list = orig.get!.call(this) as NodeList;
+              return new Proxy(list, {
+                get(t, p) {
+                  if (typeof p === 'string' && /^\d+$/.test(p)) childNodeReads++;
+                  const v = Reflect.get(t, p, t);
+                  return typeof v === 'function' ? v.bind(t) : v;
+                },
+              });
+            },
+          });
+          const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
+          return { payload: fn({ includeStyles: false, maxNodes: 8 }), childNodeReads };
+        },
+        { src: compiled.source },
+      );
+      const decoded500Link = decodeStandards(spanChildRes.payload);
+      expect(spanChildRes.childNodeReads).toBeLessThanOrEqual(16);
+      expect(decoded500Link.workspace?.truncated).toBe(true);
+
+      const gridItems1000 = Array.from({ length: 1000 }, (_, i) => `<div>${i}</div>`).join('');
+      await page.setContent(`<!doctype html><html><body style="margin:0;"><div id="g1000" style="display:grid;grid-template-columns:repeat(4,1fr);">${gridItems1000}</div></body></html>`);
+      const g1000Res = await page.evaluate(
+        ({ src }) => {
+          const g = document.getElementById('g1000')!;
+          let reads = 0;
+          const orig = Object.getOwnPropertyDescriptor(Element.prototype, 'children')!;
+          Object.defineProperty(g, 'children', {
+            configurable: true,
+            get() {
+              const col = orig.get!.call(this) as HTMLCollection;
+              return new Proxy(col, {
+                get(t, p) {
+                  if (typeof p === 'string' && /^\d+$/.test(p)) reads++;
+                  const v = Reflect.get(t, p, t);
+                  return typeof v === 'function' ? v.bind(t) : v;
+                },
+              });
+            },
+          });
+          const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
+          return { payload: fn({ maxNodes: 2 }), reads };
+        },
+        { src: compiled.source },
+      );
+      const decodedG1000 = decodeStandards(g1000Res.payload);
+      expect(g1000Res.reads).toBeLessThan(10);
+      expect(decodedG1000.workspace?.truncated).toBe(true);
+
+      // 16 hidden dialogs before 1 visible drawer + fieldset-disabled drawer + 18-div-nested [inert] drawer + 513-char id!
+      const hiddenDialogs16 = Array.from({ length: 16 }, (_, i) => `<dialog open hidden id="hd-${i}"></dialog>`).join('');
+      const openWrap18 = '<div>'.repeat(18);
+      const closeWrap18 = '</div>'.repeat(18);
+      const longId513 = 'x'.repeat(513);
+      await page.setContent(`<!doctype html><html><body style="margin:0;">
+        ${hiddenDialogs16}
+        <section id="visible-after-16" role="dialog" style="box-sizing:border-box;position:fixed;right:0;top:0;width:440px;height:900px;background:#fff;padding:24px;display:flex;flex-direction:column;justify-content:space-between;">
+          <input value="Edit" />
+          <div style="display:flex;justify-content:flex-end;gap:8px;"><button>Cancel</button><button type="submit" style="background:#4753db;color:#fff;">Save</button></div>
+        </section>
+        <section id="fieldset-disabled-drawer" role="dialog" style="position:fixed;right:0;top:0;width:440px;height:900px;background:#fff;padding:24px;">
+          <input value="Edit" />
+          <fieldset disabled><button>Cancel</button><button type="submit">Save</button></fieldset>
+        </section>
+        <div inert>${openWrap18}
+          <section id="deep-inert-drawer" role="dialog" style="position:fixed;right:0;top:0;width:440px;height:900px;background:#fff;padding:24px;">
+            <input value="Edit" />
+            <div><button>Cancel</button><button type="submit">Save</button></div>
+          </section>
+        ${closeWrap18}</div>
+        <div id="${longId513}" style="width:120px;height:80px;background:linear-gradient(135deg,#6366f1,#8b5cf6);"></div>
+      </body></html>`);
+
+      const combinedRaw = await page.evaluate(compiled.fn, {});
+      const combinedDecoded = decodeStandards(combinedRaw);
+      expect(combinedDecoded.workspace?.actionBars.some((b) => b.containerId === '#visible-after-16')).toBe(true);
+      expect(combinedDecoded.workspace?.actionBars.some((b) => b.containerId === '#fieldset-disabled-drawer')).toBe(false);
+      expect(combinedDecoded.workspace?.actionBars.some((b) => b.containerId === '#deep-inert-drawer')).toBe(false);
+      expect(combinedDecoded.styles?.gradientSurfaceAtomIds.every((id) => id.length <= 512)).toBe(true);
+      expect(combinedDecoded.styles?.truncated).toBe(true);
     } finally {
       await page.close();
     }

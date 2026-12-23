@@ -22,6 +22,7 @@ import {
   safeElementMatches,
   WIRE_CAP_LIST,
   type BoundedTreeSnapshot,
+  type FastSelectorBuilder,
 } from './bounds.js';
 import { collectStyleTelemetry } from './telemetry.js';
 
@@ -57,19 +58,22 @@ function measureActualTextRangeOverflow(
   hostRect: DOMRect,
   hostStyle: CSSStyleDeclaration,
   doc: Document | undefined,
-): number {
-  if (!doc || typeof doc.createRange !== 'function') return 0;
+  nodeBudget: number,
+): { readonly overflowPx: number; readonly truncated: boolean } {
+  if (!doc || typeof doc.createRange !== 'function') return { overflowPx: 0, truncated: false };
   const padL = Number.parseFloat(hostStyle.paddingLeft) || 0;
   const padR = Number.parseFloat(hostStyle.paddingRight) || 0;
   const bdrL = Number.parseFloat(hostStyle.borderLeftWidth) || 0;
   const bdrR = Number.parseFloat(hostStyle.borderRightWidth) || 0;
   const contentWidth = Math.max(0, hostRect.width - padL - padR - bdrL - bdrR);
-  if (contentWidth <= 0) return 0;
+  if (contentWidth <= 0) return { overflowPx: 0, truncated: false };
 
+  const maxVisits = Math.max(1, Math.min(64, nodeBudget));
   let textSpanWidth = 0;
+  let rangeTruncated = false;
   const stack: Node[] = [textHost];
   let visited = 0;
-  while (stack.length > 0 && visited < 64) {
+  while (stack.length > 0 && visited < maxVisits) {
     const node = stack.pop()!;
     visited++;
     if (node.nodeType === 3) {
@@ -84,12 +88,22 @@ function measureActualTextRangeOverflow(
         // Ignore invalid range
       }
     } else if (node.childNodes && node.childNodes.length > 0) {
-      for (let i = node.childNodes.length - 1; i >= 0; i--) {
+      const headroom = maxVisits - visited - stack.length;
+      if (headroom <= 0) {
+        rangeTruncated = true;
+        continue;
+      }
+      const take = Math.min(node.childNodes.length, headroom);
+      if (take < node.childNodes.length) {
+        rangeTruncated = true;
+      }
+      for (let i = take - 1; i >= 0; i--) {
         stack.push(node.childNodes[i]);
       }
     }
   }
-  return Math.max(0, textSpanWidth - contentWidth);
+  if (stack.length > 0) rangeTruncated = true;
+  return { overflowPx: Math.max(0, textSpanWidth - contentWidth), truncated: rangeTruncated };
 }
 
 function hasKpiCardSemantics(el: Element): boolean {
@@ -157,7 +171,7 @@ export function collectWorkspaceFacts(
   let firstH1: Element | null = null;
 
   for (const el of elements) {
-    const tag = el.tagName;
+    const tag = (el.tagName || '').toUpperCase();
     if (!tag) continue;
     if (!firstH1 && tag === 'H1') firstH1 = el;
     if (safeElementMatches(el, NAV_SEL)) navContainers.push(el);
@@ -187,7 +201,7 @@ export function collectWorkspaceFacts(
     let matchedNavLink = false;
     let matchedDlg = false;
     let matchedForm = false;
-    const isSpan = el.tagName === 'SPAN';
+    const isSpan = (el.tagName || '').toUpperCase() === 'SPAN';
 
     while (cur && hops < 16) {
       if (!matchedNav && navSet.has(cur) && safeElementMatches(el, NAV_ITEM_SEL)) {
@@ -224,11 +238,18 @@ export function collectWorkspaceFacts(
   // 1. Docked primary sidebar & wide-desktop primary nav ellipsis
   let hasDockedPrimarySidebar = false;
   const desktopPrimaryNavEllipsis: PrimaryNavEllipsisFact[] = [];
+  let visibleNavCount = 0;
 
-  for (const nav of navContainers.slice(0, 16)) {
+  for (const nav of navContainers) {
+    if (typeof nav.hasAttribute === 'function' && nav.hasAttribute('hidden')) continue;
     const nr = cache.getRect(nav);
     const ns = cache.getStyle(nav);
     if (!isVisibleBox(nr, ns)) continue;
+    if (visibleNavCount >= 16) {
+      truncated = true;
+      break;
+    }
+    visibleNavCount++;
     const isBreadcrumb = (nav.getAttribute('aria-label') ?? '').toLowerCase().includes('breadcrumb');
     if (isBreadcrumb) continue;
 
@@ -266,13 +287,15 @@ export function collectWorkspaceFacts(
         const cw = textHost.clientWidth;
         if (sw <= cw + 1) continue;
 
-        const rangeOverflowPx = measureActualTextRangeOverflow(
+        const rangeRes = measureActualTextRangeOverflow(
           textHost,
           cache.getRect(textHost),
           ts,
           doc,
+          maxNodes,
         );
-        if (rangeOverflowPx > 0.5) {
+        if (rangeRes.truncated) truncated = true;
+        if (rangeRes.overflowPx > 0.5) {
           if (desktopPrimaryNavEllipsis.length >= WIRE_CAP_LIST) {
             truncated = true;
             break;
@@ -285,7 +308,7 @@ export function collectWorkspaceFacts(
             label: (link.textContent ?? '').trim().slice(0, 64),
             scrollWidth: sw,
             clientWidth: cw,
-            rangeOverflowPx: round2(rangeOverflowPx),
+            rangeOverflowPx: round2(rangeRes.overflowPx),
           });
         }
       }
@@ -368,8 +391,9 @@ export function collectWorkspaceFacts(
     for (const { el: ctrl, rect: ctrlRect } of withRects) {
       atomIds.push(getSelector(ctrl));
       const prev = ctrl.previousElementSibling;
+      const prevTag = (prev?.tagName || '').toUpperCase();
       let hasBareLabel = false;
-      if (prev && (prev.tagName === 'LABEL' || prev.tagName === 'SPAN')) {
+      if (prev && (prevTag === 'LABEL' || prevTag === 'SPAN')) {
         const pr = cache.getRect(prev);
         const ps = cache.getStyle(prev);
         const pt = (prev.textContent ?? '').trim();
@@ -422,17 +446,26 @@ export function collectWorkspaceFacts(
 
   // 4. KPI orphan last row: strictly static uniform 4+1 KPI metric grid (row1=4, row2=1, total=5)
   const kpiGrids: KpiGridFact[] = [];
+  if (gridCandidates.length > 400) truncated = true;
   for (const el of gridCandidates.slice(0, 400)) {
     const s = cache.getStyle(el);
     if (s.display !== 'grid' && s.display !== 'flex') continue;
     if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
     if (el.getAttribute('aria-busy') === 'true') continue;
-    const rawChildren = el.children ? Array.from(el.children) : [];
-    if (rawChildren.length !== 5) continue;
+    // O(1) length guard before reading any child elements (avoids Array.from on 1,000-child grids!)
+    const childCollection = el.children;
+    const childCount = childCollection ? childCollection.length : 0;
+    if (childCount !== 5) continue;
 
-    const children = rawChildren
-      .map((ch) => ({ el: ch, rect: cache.getRect(ch), style: cache.getStyle(ch) }))
-      .filter((c) => isVisibleBox(c.rect, c.style));
+    const children: { el: Element; rect: DOMRect; style: CSSStyleDeclaration }[] = [];
+    for (let i = 0; i < childCount; i++) {
+      const ch = childCollection[i];
+      const rect = cache.getRect(ch);
+      const style = cache.getStyle(ch);
+      if (isVisibleBox(rect, style)) {
+        children.push({ el: ch, rect, style });
+      }
+    }
     if (children.length !== 5) continue;
 
     let validCards = true;
@@ -481,11 +514,27 @@ export function collectWorkspaceFacts(
   // 5. Action bars & form label groups
   const actionBars: ExtractedActionBarFact[] = [];
   const seenDialogs = new Set<Element>();
+  const MAX_VISIBLE_DIALOGS = 16;
+  const MAX_DIALOG_CANDIDATES = 128;
+  let visibleDialogCount = 0;
+  let scannedDialogCandidates = 0;
 
-  for (const dlg of dialogContainers.slice(0, 16)) {
+  for (const dlg of dialogContainers) {
+    if (scannedDialogCandidates >= MAX_DIALOG_CANDIDATES) {
+      truncated = true;
+      break;
+    }
+    scannedDialogCandidates++;
+    // Skip obviously hidden dialogs BEFORE consuming the visible-dialog budget.
+    if (typeof dlg.hasAttribute === 'function' && dlg.hasAttribute('hidden')) continue;
     const r = cache.getRect(dlg);
     const s = cache.getStyle(dlg);
     if (!isVisibleBox(r, s)) continue;
+    if (visibleDialogCount >= MAX_VISIBLE_DIALOGS) {
+      truncated = true;
+      break;
+    }
+    visibleDialogCount++;
     const isEdgeDockedDrawer =
       (r.left <= 24 || vw - r.right <= 24) &&
       r.height >= vh * 0.7 &&
@@ -515,7 +564,17 @@ export function collectWorkspaceFacts(
     }
     return true;
   });
-  for (const form of standaloneForms.slice(0, 12)) {
+  let visibleStandaloneFormCount = 0;
+  for (const form of standaloneForms) {
+    if (typeof form.hasAttribute === 'function' && form.hasAttribute('hidden')) continue;
+    const fr = cache.getRect(form);
+    const fs = cache.getStyle(form);
+    if (!isVisibleBox(fr, fs)) continue;
+    if (visibleStandaloneFormCount >= 12) {
+      truncated = true;
+      break;
+    }
+    visibleStandaloneFormCount++;
     const bar = extractActionBarsFromContainer(
       form,
       'page-form',
@@ -534,6 +593,16 @@ export function collectWorkspaceFacts(
 
   const formLabelsRes = collectFormLabelGroups(formContainers, descendantsByForm, cache, getSelector);
   if (formLabelsRes.truncated || formLabelsRes.groups.length > WIRE_CAP_LIST) {
+    truncated = true;
+  }
+  if (
+    typeof (getSelector as FastSelectorBuilder).wasTruncated === 'function' &&
+    (getSelector as FastSelectorBuilder).wasTruncated()
+  ) {
+    truncated = true;
+  }
+  const budgetCache = cache as { readonly isBudgetExceeded?: () => boolean };
+  if (typeof budgetCache.isBudgetExceeded === 'function' && budgetCache.isBudgetExceeded()) {
     truncated = true;
   }
 

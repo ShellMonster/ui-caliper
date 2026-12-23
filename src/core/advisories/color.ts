@@ -118,6 +118,7 @@ export interface ColorSignalEvalResult {
 function extractBrandProofEntries(
   proofs: readonly SpecExemptionProof[] | undefined,
   gradientSurfaceAtomIds: readonly string[],
+  stylesTruncated: boolean,
 ): ScopedBrandProofEntry[] {
   if (!proofs || proofs.length === 0) return [];
   const out: ScopedBrandProofEntry[] = [];
@@ -129,10 +130,12 @@ function extractBrandProofEntries(
     const atomIds = new Set(proof.atomIds);
     // NEVER treat bare atomId === 'page' as a full-frame wildcard (a 20x20 <page> custom element
     // produces selector/atomId 'page'!). Require explicit scopeKind === 'frame-backdrop' or full
-    // coverage of all observed gradient surfaces.
+    // non-truncated coverage of all observed gradient surfaces.
     const coversWholeFrame =
       proof.scopeKind === 'frame-backdrop' ||
-      (gradientSurfaceAtomIds.length > 0 && gradientSurfaceAtomIds.every((id) => atomIds.has(id)));
+      (!stylesTruncated &&
+        gradientSurfaceAtomIds.length > 0 &&
+        gradientSurfaceAtomIds.every((id) => atomIds.has(id)));
     out.push({ ruleId: proof.ruleId, rgb, atomIds, coversWholeFrame });
   }
   return out;
@@ -170,7 +173,11 @@ export function evaluateColorSignals(
   const signals: AiSlopSignal[] = [];
   const skips: { id: AiSlopSignalId; reason: string }[] = [];
   const excludedCounts = new Map<string, { id: AiSlopSignalId; ruleId: string; count: number }>();
-  const brandEntries = extractBrandProofEntries(passedProofs, styles.gradientSurfaceAtomIds);
+  const brandEntries = extractBrandProofEntries(
+    passedProofs,
+    styles.gradientSurfaceAtomIds,
+    styles.truncated,
+  );
   let evaluatedCount = 0;
   let pixelReads = 0;
 

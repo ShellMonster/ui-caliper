@@ -182,9 +182,27 @@ export function canonicalizeScope(scope: LayoutScope): CanonicalScope {
 export function scopesCanOverlap(a: CanonicalScope, b: CanonicalScope): boolean {
   if (a.kind === 'all' || b.kind === 'all') return true;
   if (a.key === b.key) return true;
-  // A bare string scope (e.g. "foo") matches any typed token ending with `:foo` (e.g. "testId:foo").
+  // A bare string scope (e.g. "foo") matches any typed scope with exact value `foo` (e.g. "testId:foo"),
+  // NEVER loose suffix matching on values containing colons (e.g. `{ testId: "bar:foo" }`).
   if (a.kind === 'bare' && b.kind === 'typed' && a.value === b.value) return true;
   if (b.kind === 'bare' && a.kind === 'typed' && a.value === b.value) return true;
+  return false;
+}
+
+/**
+ * Exact runtime scope-token matcher sharing the exact canonicalization semantics of `scopesCanOverlap`:
+ * guarantees static conflict detection in `validate.ts` and runtime matching in `evaluate.ts` NEVER disagree.
+ */
+export function matchesCanonicalScopeToken(
+  specScope: CanonicalScope,
+  runtimeToken: string,
+): boolean {
+  if (specScope.kind === 'all') return true;
+  const tok = canonicalizeScope(runtimeToken);
+  if (specScope.key === tok.key) return true;
+  if (specScope.kind === 'bare' && tok.kind === 'typed' && specScope.value === tok.value) {
+    return true;
+  }
   return false;
 }
 
