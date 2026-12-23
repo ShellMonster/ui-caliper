@@ -83,6 +83,19 @@ export const UNSUPPORTED_DEFERRED_OPTIONS_084 = [
   'focusProbe',
   'responsiveSweep',
   'rootCause',
+  'maxObservations',
+  'budgetMs',
+  'reducedMotion',
+  'scrollStepPx',
+  'maxFolds',
+  'aiSlop',
+  'tokens',
+  'designTokens',
+  'consistency',
+  'attribution',
+  'includeStyles',
+  'includeRootCause',
+  'emulateMedia',
 ] as const;
 
 const DEFERRED_OPTION_SET_084: ReadonlySet<string> = new Set(UNSUPPORTED_DEFERRED_OPTIONS_084);

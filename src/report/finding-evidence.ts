@@ -56,7 +56,11 @@ export interface FindingEvidence {
   readonly limitations: readonly RuleLimitationKey[];
 }
 
-export type ReportFinding = Omit<LayoutFinding, 'deltaPx' | 'evidence'> & {
+export type ReportFinding<R extends FindingRule | ExtendedFindingRule = FindingRule> = Omit<
+  LayoutFinding,
+  'rule' | 'deltaPx' | 'evidence'
+> & {
+  readonly rule: R;
   readonly deltaPx: number | null;
   readonly evidence: FindingEvidence;
   readonly reviewStatus: 'unreviewed' | 'reviewed';
@@ -100,10 +104,10 @@ export function formatFindingDelta(
 }
 
 /** Project a scan occurrence without changing the analyzer's numeric contract or ranking. */
-export function toReportFinding(
-  f: LayoutFinding | ExtendedLayoutFinding,
+export function toReportFinding<F extends LayoutFinding | ExtendedLayoutFinding = LayoutFinding>(
+  f: F,
   view: ScanView | ExtendedScanView,
-): ReportFinding {
+): ReportFinding<F['rule']> {
   const { review, rule, spacingMetrics } = f;
   if (review !== undefined && (
     !review || typeof review.outcome !== 'string' || !Object.hasOwn(outcomes, review.outcome) ||
@@ -163,6 +167,7 @@ export function toReportFinding(
   const focusPlaceholder = unknownFocus && f.deltaPx === 0;
   return {
     ...(f as LayoutFinding),
+    rule: f.rule as F['rule'],
     deltaPx: contact ? contactGap : focusPlaceholder ? null : f.deltaPx,
     evidence: { measurement, limitations: gaps },
     reviewStatus: review ? 'reviewed' : 'unreviewed',
@@ -185,7 +190,11 @@ export function summarizeFinding(
   };
 }
 
-export function describeFinding(f: ReportFinding, lang: ReportLang, unit: CoordUnit) {
+export function describeFinding<R extends FindingRule | ExtendedFindingRule = FindingRule>(
+  f: ReportFinding<R>,
+  lang: ReportLang,
+  unit: CoordUnit,
+) {
   const { evidence, review } = f;
   const basis = [measurements[evidence.measurement][lang]];
   if (f.rule === 'touch-target-too-small' && f.subject.hitRect) {
@@ -212,10 +221,12 @@ export interface ScanDiffOptions {
   readonly sameConfiguration: boolean;
 }
 
-export interface FindingChange {
+export interface FindingChange<
+  F extends LayoutFinding | ExtendedLayoutFinding = LayoutFinding,
+> {
   readonly status: 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
-  readonly before?: LayoutFinding;
-  readonly after?: LayoutFinding;
+  readonly before?: F;
+  readonly after?: F;
   readonly url: string;
   readonly viewport: ScanView['viewport'];
   readonly layer?: ScanView['layer'];
@@ -254,6 +265,7 @@ function sameExtendedTarget(
 type IndexedVerdict = {
   readonly state: 'passed' | 'failed' | 'unverified' | 'ambiguous';
   readonly label?: string;
+  readonly labelTruncated?: boolean;
 };
 
 function indexViews(views: readonly (ScanView | ExtendedScanView)[]) {
@@ -306,6 +318,7 @@ function indexFindings(views: readonly (ScanView | ExtendedScanView)[]) {
       scopes.add(v.subject.scope);
       const svKey = `${v.rule}|scope:${v.subject.scope}|selector:${v.subject.selector}`;
       const normLabel = normalizeTargetLabel(v.subject.label);
+      const isTruncated = v.subject.labelTruncated === true;
       const prev = scopedVerdicts.get(svKey);
       if (prev) {
         const labelConflict = Boolean(prev.label && normLabel && prev.label !== normLabel);
@@ -313,12 +326,17 @@ function indexFindings(views: readonly (ScanView | ExtendedScanView)[]) {
           svKey,
           prev.state !== v.state || labelConflict
             ? { state: 'ambiguous' }
-            : { state: prev.state, label: prev.label || normLabel || undefined },
+            : {
+                state: prev.state,
+                label: prev.label || normLabel || undefined,
+                ...(prev.labelTruncated || isTruncated ? { labelTruncated: true } : {}),
+              },
         );
       } else {
         scopedVerdicts.set(svKey, {
           state: v.state,
           ...(normLabel ? { label: normLabel } : {}),
+          ...(isTruncated ? { labelTruncated: true } : {}),
         });
       }
     }
@@ -351,14 +369,18 @@ function comparableCoverage(view: ScanView | ExtendedScanView) {
 }
 
 /** Compare full scans, retaining original reviews. Occurrence IDs and layer ordinals are run-local. */
-export function diffScanFindings(
-  before: readonly (ScanView | ExtendedScanView)[],
-  after: readonly (ScanView | ExtendedScanView)[],
+export function diffScanFindings<
+  B extends ScanView | ExtendedScanView = ScanView,
+  A extends ScanView | ExtendedScanView = B,
+>(
+  before: readonly B[],
+  after: readonly A[],
   options: ScanDiffOptions,
-): FindingChange[] {
+): FindingChange<B['analysis']['findings'][number] | A['analysis']['findings'][number]>[] {
+  type ChangeFinding = B['analysis']['findings'][number] | A['analysis']['findings'][number];
   const previous = indexViews(before);
   const current = indexViews(after);
-  const changes: FindingChange[] = [];
+  const changes: FindingChange<ChangeFinding>[] = [];
   for (const key of new Set([...previous.keys(), ...current.keys()])) {
     const left = previous.get(key) ?? [];
     const right = current.get(key) ?? [];
@@ -399,6 +421,8 @@ export function diffScanFindings(
 
         let verified = Boolean(comparable) && subjectOk && anchorOk;
         if (verified && old.length > 0 && next.length === 0) {
+          const anyLabelTruncated =
+            beforeVerdict?.labelTruncated === true || afterVerdict?.labelTruncated === true;
           const beforeVLabel = beforeVerdict?.label ?? '';
           const afterVLabel = afterVerdict?.label ?? '';
           const beforeLabel =
@@ -408,9 +432,10 @@ export function diffScanFindings(
           const afterLabel =
             afterVLabel || normalizeTargetLabel(b.targets.get(targets[0])?.label);
           const labelMatches =
-            beforeVLabel || afterVLabel
+            !anyLabelTruncated &&
+            (beforeVLabel || afterVLabel
               ? Boolean(beforeLabel) && beforeLabel === afterLabel
-              : !beforeLabel || !afterLabel || beforeLabel === afterLabel;
+              : !beforeLabel || !afterLabel || beforeLabel === afterLabel);
           verified =
             Boolean(scope) &&
             beforeVerdict?.state === 'failed' &&

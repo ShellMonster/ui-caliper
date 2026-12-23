@@ -101,12 +101,15 @@ export function analyzeRailGrid(
   return analyzeRailGridCore(rawAtoms, viewport, userOptions, internalContext);
 }
 
-export function buildOverlayDto(
-  analysis: RailGridAnalysis | ExtendedRailGridAnalysis,
-  subsetFindings?: readonly (LayoutFinding | ExtendedLayoutFinding)[],
+export function buildOverlayDto<
+  A extends RailGridAnalysis | ExtendedRailGridAnalysis = RailGridAnalysis,
+  F extends LayoutFinding | ExtendedLayoutFinding = A['findings'][number],
+>(
+  analysis: A,
+  subsetFindings?: readonly F[],
   unit: CoordUnit = 'px',
   layer?: LayerMeta,
-): OverlayDto {
+): OverlayDto<F['rule']> {
   return buildOverlayDtoCore(analysis, subsetFindings, unit, layer);
 }
 

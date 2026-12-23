@@ -158,13 +158,19 @@ export function formatOverlayHudTitle(
  * or Node offscreen PNG redline renderer.
  * When `subsetFindings` is provided, only those findings are included (used for focused local crops).
  */
-export function buildOverlayDto(
-  analysis: RailGridResult | OverlaySourceGrid,
-  subsetFindings?: readonly (LayoutFinding | ExtendedLayoutFinding)[],
+export function buildOverlayDto<
+  A extends RailGridResult | OverlaySourceGrid = RailGridResult,
+  F extends LayoutFinding | ExtendedLayoutFinding = A['findings'][number],
+>(
+  analysis: A,
+  subsetFindings?: readonly F[],
   unit: CoordUnit = 'px',
   layer?: LayerMeta,
-): OverlayDto {
-  const sourceFindings = subsetFindings ?? analysis.findings;
+): OverlayDto<F['rule']> {
+  const sourceFindings = (subsetFindings ?? analysis.findings) as readonly (
+    | LayoutFinding
+    | ExtendedLayoutFinding
+  )[];
   const dtoLayer: OverlayDto['layer'] = layer
     ? {
         kind: layer.kind,
@@ -202,7 +208,7 @@ export function buildOverlayDto(
           .map((r) => ({ coord: r.coord, weight: r.weight })),
     findings: sourceFindings.slice(0, 40).map((f) => ({
       id: f.id,
-      rule: f.rule as LayoutFinding['rule'],
+      rule: f.rule as F['rule'],
       axis: f.axis,
       severity: f.severity,
       deltaPx: f.deltaPx,

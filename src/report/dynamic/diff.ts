@@ -363,6 +363,7 @@ function normalizeVerdictLabel(label?: string): string {
 type IndexedScopedVerdict = {
   readonly state: ProbeVerdict['state'] | 'ambiguous';
   readonly label?: string;
+  readonly labelTruncated?: boolean;
 };
 
 function indexViewEvidence(views: readonly DiffableScanView[]) {
@@ -405,11 +406,16 @@ function indexViewEvidence(views: readonly DiffableScanView[]) {
         if (!scope) continue;
         const scopedKey = `${verdict.rule}|scope:${scope}|selector:${verdict.subject.selector}`;
         const normLabel = normalizeVerdictLabel(verdict.subject.label);
+        const isTruncated = verdict.subject.labelTruncated === true;
         scopedVerdicts.set(
           scopedKey,
           scopedVerdicts.has(scopedKey)
             ? { state: 'ambiguous' }
-            : { state: verdict.state, ...(normLabel ? { label: normLabel } : {}) },
+            : {
+                state: verdict.state,
+                ...(normLabel ? { label: normLabel } : {}),
+                ...(isTruncated ? { labelTruncated: true } : {}),
+              },
         );
         witnessScopes.set(verdict.subject.id, scope);
         const rsKey = `${verdict.rule}|selector:${verdict.subject.selector}`;
@@ -638,6 +644,8 @@ export function diffExtendedScanViews(
           verified = false;
           unverifiedReason = 'target-identity-mismatch';
         } else if (old.length > 0 && next.length === 0) {
+          const anyLabelTruncated =
+            beforeVerdict?.labelTruncated === true || afterVerdict?.labelTruncated === true;
           const beforeVLabel = beforeVerdict?.label ?? '';
           const afterVLabel = afterVerdict?.label ?? '';
           const beforeLabel =
@@ -647,9 +655,10 @@ export function diffExtendedScanViews(
           const afterLabel =
             afterVLabel || normalizeVerdictLabel(b.targets.get(subjectKey)?.label);
           const labelMatches =
-            beforeVLabel || afterVLabel
+            !anyLabelTruncated &&
+            (beforeVLabel || afterVLabel
               ? Boolean(beforeLabel) && beforeLabel === afterLabel
-              : !beforeLabel || !afterLabel || beforeLabel === afterLabel;
+              : !beforeLabel || !afterLabel || beforeLabel === afterLabel);
           verified =
             Boolean(targetScope) &&
             beforeVerdict?.state === 'failed' &&
@@ -675,6 +684,8 @@ export function diffExtendedScanViews(
             next.length === 0 &&
             a.probed.has(subjectKey) &&
             b.contrastPassed.has(subjectKey);
+          const anyLabelTruncated =
+            beforeVerdict?.labelTruncated === true || afterVerdict?.labelTruncated === true;
           const beforeVLabel = beforeVerdict?.label ?? '';
           const afterVLabel = afterVerdict?.label ?? '';
           const beforeLabel =
@@ -684,9 +695,10 @@ export function diffExtendedScanViews(
           const afterLabel =
             afterVLabel || normalizeVerdictLabel(b.targets.get(subjectKey)?.label);
           const labelMatches =
-            beforeVLabel || afterVLabel
+            !anyLabelTruncated &&
+            (beforeVLabel || afterVLabel
               ? Boolean(beforeLabel) && beforeLabel === afterLabel
-              : !beforeLabel || !afterLabel || beforeLabel === afterLabel;
+              : !beforeLabel || !afterLabel || beforeLabel === afterLabel);
           const contrastFixedByVerdict =
             f.rule === 'low-contrast-text' &&
             old.length > 0 &&

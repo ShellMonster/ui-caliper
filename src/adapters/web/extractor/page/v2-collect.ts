@@ -437,10 +437,18 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     typeof options.frameId === 'string' && options.frameId.length > 0 ? options.frameId : 'frame:0';
   const rawScopeId =
     typeof options.scopeId === 'string' && options.scopeId.length > 0 ? options.scopeId : 'doc:0';
-  const frameId = clampFactStr(rawFrameId);
-  const rootScopeId = clampFactStr(rawScopeId);
+  const frameId = clampFactStr(rawFrameId, () => {
+    budget.stringTruncated = true;
+  });
+  const rootScopeId = clampFactStr(rawScopeId, () => {
+    budget.stringTruncated = true;
+  });
   const rootScope = buildRootScope(ctx.vw, ctx.vh, rootScopeId);
   const cache: ElementReadCache = { getRect: ctx.getRect, getStyle: ctx.getStyle };
+  const maxCoverageNodes = Math.max(
+    1,
+    Math.min(MAX_COVERAGE_DOM_NODES, Math.floor(ctx.maxDomNodesVisited)),
+  );
 
   const scopes: ObservationScope[] = [rootScope];
   const witnesses: Witness[] = [];
@@ -463,7 +471,8 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
       const isChildFrame = depth > 0;
       const scopeCache = isChildFrame ? createElementReadCache(scopeWin) : cache;
       const matrix = scope.transform;
-      const domIndex = prebuiltIndex ?? buildScopeDomIndex(scopeRoot, scopeDoc, budget);
+      const domIndex =
+        prebuiltIndex ?? buildScopeDomIndex(scopeRoot, scopeDoc, budget, maxCoverageNodes);
       if (domIndex.truncated) truncatedChannels.push('dom-walk');
 
       const pushWitness = (w: Witness, channel: string): void => {

@@ -114,8 +114,102 @@ function assertClosedPlainObject(
 }
 
 /**
+ * Iterative, cycle-safe, getter-safe cumulative UTF-8 byte budget enforcement for pre-parsed
+ * JS object wire inputs (zero `JSON.stringify` allocations, rejects oversized objects immediately).
+ */
+function assertObjectByteBudget(root: unknown, maxBytes: number, label: string): void {
+  let bytes = 0;
+  const addBytes = (delta: number): void => {
+    bytes += delta;
+    if (bytes > maxBytes) {
+      throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
+    }
+  };
+  const addStringBytes = (str: string): void => {
+    // Fast lower-bound check before scanning UTF-8 bytes
+    if (str.length + 2 > maxBytes - bytes) {
+      throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
+    }
+    addBytes(Buffer.byteLength(str, 'utf8') + 2);
+  };
+
+  const ancestors = new Set<object>();
+  const POP_MARKER = Symbol('pop');
+  const stack: Array<unknown> = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === POP_MARKER) {
+      const done = stack.pop() as object;
+      ancestors.delete(done);
+      continue;
+    }
+    if (cur === null || cur === undefined) {
+      addBytes(4);
+      continue;
+    }
+    const t = typeof cur;
+    if (t === 'string') {
+      addStringBytes(cur as string);
+      continue;
+    }
+    if (t === 'number' || t === 'boolean') {
+      addBytes(8);
+      continue;
+    }
+    if (t !== 'object') {
+      throw new TypeError(`${label} contains non-JSON value of type ${t}`);
+    }
+    const obj = cur as object;
+    if (ancestors.has(obj)) {
+      throw new TypeError(`${label} contains cyclic object reference`);
+    }
+    ancestors.add(obj);
+    stack.push(obj, POP_MARKER);
+    addBytes(2);
+
+    if (Array.isArray(obj)) {
+      if (Object.getOwnPropertySymbols(obj).length > 0) {
+        throw new TypeError(`${label} must not contain symbol keys`);
+      }
+      for (let i = obj.length - 1; i >= 0; i--) {
+        const desc = Object.getOwnPropertyDescriptor(obj, i);
+        if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+          throw new TypeError(`${label} contains sparse or accessor array entry`);
+        }
+        addBytes(1);
+        stack.push(desc.value);
+      }
+      continue;
+    }
+
+    const proto = Object.getPrototypeOf(obj);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new TypeError(`${label} must contain plain objects only`);
+    }
+    if (Object.getOwnPropertySymbols(obj).length > 0) {
+      throw new TypeError(`${label} must not contain symbol keys`);
+    }
+    const keys = Object.getOwnPropertyNames(obj);
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const k = keys[i];
+      if (FORBIDDEN_KEYS.has(k)) {
+        throw new TypeError(`Forbidden prototype key ${k} in ${label}`);
+      }
+      const desc = Object.getOwnPropertyDescriptor(obj, k);
+      if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+        throw new TypeError(`Accessor property ${k} is not allowed in ${label}`);
+      }
+      addStringBytes(k);
+      addBytes(2);
+      stack.push(desc.value);
+    }
+  }
+}
+
+/**
  * Strictly decodes a `wireVersion: 2` DOM extraction payload (JSON string or plain object).
  * - Rejects unknown `wireVersion` or malformed envelopes (NEVER silently falls back to v1).
+ * - Enforces 16 MiB total & 2 MiB extra payload limits on BOTH JSON strings AND plain JS objects.
  * - Delegates `capture` to v1 `unpackExtractedVisualAtomsResult`, coverage/witnesses/scopes/budgets
  *   to B1 `decodeCoverage`, and `workspace` to B3 `decodeStandards`.
  */
@@ -129,6 +223,8 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
       );
     }
     parsed = JSON.parse(raw);
+  } else {
+    assertObjectByteBudget(raw, MAX_WIRE_V2_TOTAL_BYTES, 'Wire v2 payload');
   }
 
   assertClosedPlainObject(parsed, 'wireV2', ALLOWED_TOP_KEYS);
@@ -175,18 +271,16 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
     budgets: parsed.budgets,
   };
 
-  // Enforce bounded extra-section wire size (2 MiB cap per contract §3.2).
-  const extraSerialized = JSON.stringify({
-    coverage: coverageInput,
-    facts: parsed.facts,
-    workspace: parsed.workspace,
-  });
-  const extraBytes = Buffer.byteLength(extraSerialized, 'utf8');
-  if (extraBytes > MAX_WIRE_V2_EXTRA_BYTES) {
-    throw new RangeError(
-      `Wire v2 extra payload (${extraBytes} bytes) exceeds limit ${MAX_WIRE_V2_EXTRA_BYTES}`,
-    );
-  }
+  // Enforce bounded extra-section wire size (2 MiB cap per contract §3.2) without JSON.stringify.
+  assertObjectByteBudget(
+    {
+      coverage: coverageInput,
+      facts: parsed.facts,
+      workspace: parsed.workspace,
+    },
+    MAX_WIRE_V2_EXTRA_BYTES,
+    'Wire v2 extra payload',
+  );
 
   const decodedCoverage: DecodedCoveragePayload = decodeCoverage(coverageInput);
 

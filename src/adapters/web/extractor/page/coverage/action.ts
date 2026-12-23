@@ -61,11 +61,17 @@ function isActionCandidateElement(el: Element): boolean {
 }
 
 const MAX_PROSE_SIBLING_CHECKS = 256;
+const MAX_PROSE_RAW_SIBLINGS = 4096;
+const MAX_ACTION_TEXT_WALK_STEPS = 128;
+const MAX_ACTION_TEXT_PARTS = 16;
+const HIDDEN_TEXT_TAGS = new Set(['SVG', 'svg', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
 
 /**
  * Excludes inline prose links embedded inside running text (including `<div>`, `<p>`, `<li>`, `<span>`
  * containers with surrounding sentence text). Keeps standalone compact action links/buttons.
  * Memoized per parent container (`WeakMap<Element, boolean>`) so N sibling links stay O(N).
+ * Comment nodes (`nodeType === 8`) do not consume sibling checks; hitting either bound fails CLOSED
+ * (conservatively treats as prose so comment flooding never causes false `low-contrast-text`).
  */
 function isInlineProseLink(
   el: Element,
@@ -83,16 +89,23 @@ function isInlineProseLink(
   if (cached !== undefined) return cached;
 
   let siblingTextChars = 0;
-  let visited = 0;
-  for (let c = parent.firstChild; c && visited < MAX_PROSE_SIBLING_CHECKS; c = c.nextSibling) {
-    visited++;
-    if (c.nodeType === 3) {
-      const cleaned = safeTrim(c.nodeValue).replace(/[|·•/\\-]/g, '');
-      siblingTextChars += cleaned.length;
-      if (siblingTextChars >= 10) break;
+  let nonCommentVisited = 0;
+  let rawVisited = 0;
+  let c: Node | null = parent.firstChild;
+  while (c && nonCommentVisited < MAX_PROSE_SIBLING_CHECKS && rawVisited < MAX_PROSE_RAW_SIBLINGS) {
+    rawVisited++;
+    if (c.nodeType !== 8) {
+      nonCommentVisited++;
+      if (c.nodeType === 3) {
+        const cleaned = safeTrim(c.nodeValue).replace(/[|·•/\\-]/g, '');
+        siblingTextChars += cleaned.length;
+        if (siblingTextChars >= 10) break;
+      }
     }
+    c = c.nextSibling;
   }
-  const hasProse = siblingTextChars >= 10;
+  const hitCapWithoutProof = siblingTextChars < 10 && c !== null;
+  const hasProse = siblingTextChars >= 10 || hitCapWithoutProof;
   parentProseCache.set(parent, hasProse);
   return hasProse;
 }
@@ -104,22 +117,62 @@ function isFullCardLink(el: Element, rect: DOMRect): boolean {
   return false;
 }
 
-function extractActionTextLines(el: Element, doc: Document): { text: string; lines: BoxRect[] } {
+function isHiddenTextAncestor(
+  start: Element | null,
+  boundary: Element,
+  cache: ElementReadCache,
+): boolean {
+  let cur: Element | null = start;
+  let hops = 0;
+  while (cur && hops < 16) {
+    hops++;
+    if (HIDDEN_TEXT_TAGS.has(cur.tagName)) return true;
+    if (cur.hasAttribute('hidden') || cur.getAttribute('aria-hidden') === 'true') return true;
+    const cs = cache.getStyle(cur);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') {
+      return true;
+    }
+    const op = Number.parseFloat(cs.opacity);
+    if (Number.isFinite(op) && op < 0.05) return true;
+    if (cur === boundary) break;
+    cur = getComposedParentInRealm(cur);
+  }
+  return false;
+}
+
+function extractActionTextLines(
+  el: Element,
+  doc: Document,
+  cache: ElementReadCache,
+): { text: string; lines: BoxRect[]; labelTruncated: boolean } {
   const lines: BoxRect[] = [];
   const parts: string[] = [];
   const walker = doc.createTreeWalker(el, 4 /* SHOW_TEXT */);
   let node = walker.nextNode();
-  let count = 0;
-  while (node && count < 12) {
-    count++;
-    const parentEl = node.parentElement;
-    if (parentEl && (parentEl.tagName === 'SVG' || parentEl.tagName === 'svg' || parentEl.getAttribute('aria-hidden') === 'true')) {
+  let steps = 0;
+  let labelTruncated = false;
+
+  while (node) {
+    if (steps >= MAX_ACTION_TEXT_WALK_STEPS) {
+      labelTruncated = true;
+      break;
+    }
+    steps++;
+    const text = safeTrim(node.nodeValue);
+    if (text.length === 0) {
       node = walker.nextNode();
       continue;
     }
-    const text = safeTrim(node.nodeValue);
-    if (text.length > 0) {
-      parts.push(text);
+    if (isHiddenTextAncestor(node.parentElement, el, cache)) {
+      node = walker.nextNode();
+      continue;
+    }
+    if (parts.length >= MAX_ACTION_TEXT_PARTS) {
+      labelTruncated = true;
+      break;
+    }
+    parts.push(text);
+    if (lines.length < 4) {
       const range = doc.createRange();
       range.selectNodeContents(node);
       const rects = range.getClientRects();
@@ -132,7 +185,8 @@ function extractActionTextLines(el: Element, doc: Document): { text: string; lin
     }
     node = walker.nextNode();
   }
-  return { text: parts.join(' '), lines };
+  const collapsed = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return { text: collapsed, lines, labelTruncated };
 }
 
 function parseNumericWeight(raw: string): number {
@@ -174,7 +228,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     if (!intersectsViewport(rect.left, rect.top, rect.right, rect.bottom, vw, vh)) continue;
     if (isFullCardLink(node, rect) || isInlineProseLink(node, cache, parentProseCache)) continue;
 
-    const { text, lines } = extractActionTextLines(node, doc);
+    const { text, lines, labelTruncated: walkTruncated } = extractActionTextLines(node, doc, cache);
     if (text.length === 0 || text.length > 40 || lines.length === 0) continue;
 
     const fontSize = Number.parseFloat(style.fontSize);
@@ -185,7 +239,9 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     const beforeStrTrunc = budget.stringTruncated;
     const containerSel = containerEl ? buildRealmSelector(containerEl, budget) : 'root';
     const nodeSel = buildRealmSelector(node, budget);
-    const normalizedLabel = clampWireString(text.replace(/\s+/g, ' ').trim(), budget, 128);
+    const labelCapped = text.length > 128;
+    const normalizedLabel = clampWireString(text, budget, 128);
+    const labelTruncated = walkTruncated || labelCapped;
     if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
 
     budget.actionCount++;
@@ -199,6 +255,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
         selector: nodeSel,
         rect: toBoxRect(rect),
         ...(normalizedLabel ? { label: normalizedLabel } : {}),
+        ...(labelTruncated ? { labelTruncated: true } : {}),
       },
       lines,
       size: round2(fontSize),

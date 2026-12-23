@@ -98,7 +98,7 @@ describe('Web pointer targets use the clickable part of each layer', () => {
     try {
       await page.setContent(`<style>body { display:grid; grid-template-columns:repeat(50,16px) }
         button { width:10px; height:10px; padding:0; border:0 }</style>${'<button></button>'.repeat(2050)}`);
-      const raw = await page.evaluate(extract<false>, { includeWebTargets: true, maxAtoms: 5000, returnJsonString: false as const });
+      const raw = await page.evaluate(extract, { includeWebTargets: true, maxAtoms: 5000, returnJsonString: false as const });
       const result = unpack(raw);
       expect(result.webTargets).toHaveLength(2048);
       expect(result.webTargetBudget).toEqual({ attempted: 2048, probes: 2048 });

@@ -1,4 +1,5 @@
 import { normalizeReportLang } from '../core/i18n.js';
+import type { ExtendedFindingRule } from '../core/rule-catalog.js';
 import type { ReportLang } from '../core/types/base.js';
 import type { ExtendedScanView, ScanView } from '../core/types/scan.js';
 import type { ViewCoverageSummary } from './coverage/format.js';
@@ -7,7 +8,7 @@ import { toReportFinding, type ReportFinding } from './finding-evidence.js';
 
 export type ProjectedReportView = Omit<ScanView, 'analysis'> & {
   readonly analysis: Omit<ScanView['analysis'], 'findings'> & {
-    readonly findings: readonly ReportFinding[];
+    readonly findings: readonly ReportFinding<ExtendedFindingRule>[];
   };
   readonly coverageSummary: ViewCoverageSummary;
 };

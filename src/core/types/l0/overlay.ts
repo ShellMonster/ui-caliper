@@ -8,7 +8,7 @@ import type { GridMetrics } from './metrics.js';
  * Minimal serializable DTO passed into either the browser `<canvas>` or Node offscreen redline renderer
  * so IPC / rendering never clones full atom/decision graphs.
  */
-export interface OverlayDto {
+export interface OverlayDto<R extends string = FindingRule> {
   readonly unit?: CoordUnit;
   /** Precomputed single-source telemetry HUD line shared by Web Canvas and Node offscreen renderers. */
   readonly hudTitle: string;
@@ -29,7 +29,7 @@ export interface OverlayDto {
   readonly yRails: ReadonlyArray<{ readonly coord: number; readonly weight: number }>;
   readonly findings: ReadonlyArray<{
     readonly id: string;
-    readonly rule: FindingRule;
+    readonly rule: R;
     readonly axis: FindingAxis;
     readonly severity: 'error' | 'warn';
     readonly deltaPx: number;

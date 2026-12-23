@@ -353,12 +353,14 @@ export function createFastSelectorBuilder(elements: readonly Element[]): FastSel
       return finalizeSelector(el, `${buildStructuralPath(el)}#${escapeId(el.id)}`);
     }
     const testId = typeof el.getAttribute === 'function' ? el.getAttribute('data-testid') : null;
-    if (testId) {
+    if (testId && testId.length <= 256) {
       const escaped = testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-      if ((testIdCounts.get(testId) ?? 0) <= 1) {
-        return finalizeSelector(el, `[data-testid="${escaped}"]`);
+      if (escaped.length + 16 <= 256) {
+        if ((testIdCounts.get(testId) ?? 0) <= 1) {
+          return finalizeSelector(el, `[data-testid="${escaped}"]`);
+        }
+        return finalizeSelector(el, `${buildStructuralPath(el)}[data-testid="${escaped}"]`);
       }
-      return finalizeSelector(el, `${buildStructuralPath(el)}[data-testid="${escaped}"]`);
     }
 
     return finalizeSelector(el, buildStructuralPath(el));

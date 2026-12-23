@@ -131,6 +131,7 @@ const paintRefCheck = record(
   {
     atomId: nonEmptyString,
     label: boundedLabelString,
+    labelTruncated: boolean,
   },
 );
 
@@ -303,7 +304,7 @@ const budgetsCheck = record({
   tokenRangeProbes: boundedCount(1024),
   truncated: boolean,
   truncatedChannels: array(
-    oneOf('dom-walk', 'paint', 'action', 'chart', 'token', 'sticky', 'recall', 'frames'),
+    oneOf('dom-walk', 'paint', 'action', 'chart', 'token', 'sticky', 'recall', 'frames', 'facts'),
     16,
   ),
 });

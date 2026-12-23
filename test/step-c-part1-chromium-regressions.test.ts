@@ -166,6 +166,111 @@ const FIXTURES: Record<string, string> = {
   '/chart-stroke-red-dot': buildChartHtml({ topPx: 200.25, strokeBorder: true, redData: 'dot-y1' }),
   '/chart-noborder-red-y1': buildChartHtml({ topPx: 200.25, redData: 'line-y1' }),
   '/chart-noborder-red-y0': buildChartHtml({ topPx: 200.25, redData: 'line-y0' }),
+
+  // Round 2 #1: Craft workspace page with all 3 craft advisories AND 508-char data-testid on first filter input
+  '/craft-all3-long-testid': `<!doctype html><html><head><meta charset="utf-8"><style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.4 sans-serif; background: #f8fafc; color: #0f172a; display: flex; min-height: 800px; }
+    aside.sidebar { width: 168px; min-height: 800px; background: #0f172a; color: #f8fafc; padding: 16px 12px; flex-shrink: 0; }
+    aside.sidebar nav a { display: block; width: 140px; padding: 8px 10px; margin-bottom: 6px; color: #f8fafc; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    main { flex: 1; padding: 24px; }
+    .filters { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; margin-bottom: 24px; }
+    .filters input { width: 88px; height: 34px; padding: 0 8px; border: 1px solid #94a3b8; border-radius: 6px; background: #fff; color: #0f172a; }
+    .filters label { font-size: 13px; color: #334155; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 220px); gap: 16px; }
+    .kpi { height: 96px; padding: 14px; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; }
+    .kpi h3 { margin: 0 0 6px; font-size: 13px; color: #475569; }
+    .kpi strong { font-size: 22px; color: #0f172a; }
+  </style></head><body>
+    <aside class="sidebar"><nav>
+      <a href="#a">Overview</a>
+      <a href="#b">Analytics</a>
+      <a href="#c">Enterprise Revenue Forecasting Console</a>
+      <a href="#d">Settings</a>
+    </nav></aside>
+    <main>
+      <div class="filters">
+        <input data-testid="${LONG_TEST_ID_508}" placeholder="F1" />
+        <input placeholder="F2" /><input placeholder="F3" /><input placeholder="F4" />
+        <input placeholder="F5" /><input placeholder="F6" /><input placeholder="F7" />
+        <input placeholder="F8" /><input placeholder="F9" />
+        <label for="f10">Status</label><input id="f10" placeholder="All" />
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi"><h3>Revenue</h3><strong>$12,400</strong></div>
+        <div class="kpi"><h3>Orders</h3><strong>348</strong></div>
+        <div class="kpi"><h3>Conversion</h3><strong>4.2%</strong></div>
+        <div class="kpi"><h3>Retention</h3><strong>91%</strong></div>
+        <div class="kpi"><h3>Orphan KPI</h3><strong>19</strong></div>
+      </div>
+    </main>
+  </body></html>`,
+
+  // Round 2 #2: 6-button #pay-link with <span>Order:</span> + 11 hidden whitespace spans before Pay now / Cancel
+  '/pay-hidden-before': `<!doctype html><html><head><meta charset="utf-8"><style>
+    body { margin: 24px; font: 14px/1.4 sans-serif; background: #ffffff; color: #0f172a; }
+    .nav { display: flex; gap: 16px; margin-bottom: 24px; }
+    .nav button { height: 36px; padding: 0 16px; background: #0f172a; color: #ffffff; border: 0; border-radius: 6px; }
+    .action-link { display: inline-flex; align-items: center; padding: 4px 6px; text-decoration: none; background: transparent; border: 0; font-size: 14px; color: #bbbbbb; }
+    .h { display: none; }
+  </style></head><body>
+    <div class="nav">
+      <button id="b1">Dashboard</button><button id="b2">Orders</button><button id="b3">Reports</button>
+      <button id="b4">Billing</button><button id="b5">Alerts</button><button id="b6">Settings</button>
+    </div>
+    <div><a id="pay-link" class="action-link" href="#pay"><span>Order:</span>${'<span class="h"> </span>'.repeat(11)}<span>Pay now</span></a></div>
+  </body></html>`,
+
+  '/pay-hidden-after-swapped': `<!doctype html><html><head><meta charset="utf-8"><style>
+    body { margin: 24px; font: 14px/1.4 sans-serif; background: #ffffff; color: #0f172a; }
+    .nav { display: flex; gap: 16px; margin-bottom: 24px; }
+    .nav button { height: 36px; padding: 0 16px; background: #0f172a; color: #ffffff; border: 0; border-radius: 6px; }
+    .action-link { display: inline-flex; align-items: center; padding: 4px 6px; text-decoration: none; background: transparent; border: 0; font-size: 14px; color: #111111; }
+    .h { display: none; }
+  </style></head><body>
+    <div class="nav">
+      <button id="b1">Dashboard</button><button id="b2">Orders</button><button id="b3">Reports</button>
+      <button id="b4">Billing</button><button id="b5">Alerts</button><button id="b6">Settings</button>
+    </div>
+    <div><a id="pay-link" class="action-link" href="#cancel"><span>Order:</span>${'<span class="h"> </span>'.repeat(11)}<span>Cancel</span></a></div>
+  </body></html>`,
+
+  '/pay-hidden-after-fixed': `<!doctype html><html><head><meta charset="utf-8"><style>
+    body { margin: 24px; font: 14px/1.4 sans-serif; background: #ffffff; color: #0f172a; }
+    .nav { display: flex; gap: 16px; margin-bottom: 24px; }
+    .nav button { height: 36px; padding: 0 16px; background: #0f172a; color: #ffffff; border: 0; border-radius: 6px; }
+    .action-link { display: inline-flex; align-items: center; padding: 4px 6px; text-decoration: none; background: transparent; border: 0; font-size: 14px; color: #111111; }
+    .h { display: none; }
+  </style></head><body>
+    <div class="nav">
+      <button id="b1">Dashboard</button><button id="b2">Orders</button><button id="b3">Reports</button>
+      <button id="b4">Billing</button><button id="b5">Alerts</button><button id="b6">Settings</button>
+    </div>
+    <div><a id="pay-link" class="action-link" href="#pay"><span>Order:</span>${'<span class="h"> </span>'.repeat(11)}<span>Pay now</span></a></div>
+  </body></html>`,
+
+  // Round 2 #3: 255 comment nodes inside prose <div> before grey inline link
+  '/prose-255-comments': `<!doctype html><html><head><meta charset="utf-8"><style>
+    body { margin: 24px; font: 14px/1.5 sans-serif; background: #ffffff; color: #0f172a; }
+    #prose-div a { color: #bbbbbb; text-decoration: none; }
+  </style></head><body>
+    <div id="prose-div">${'<!-- c -->'.repeat(255)}Read the full documentation paragraph before clicking <a id="inline-grey" href="#docs">details</a> here.</div>
+  </body></html>`,
+
+  // Round 2 #4: Same-origin iframe containing 200 spans before a grey link
+  '/iframe-child-200': `<!doctype html><html><head><meta charset="utf-8"><style>
+    body { margin: 8px; font: 14px/1.4 sans-serif; background: #fff; }
+    #late-link { display: inline-block; color: #bbbbbb; text-decoration: none; }
+  </style></head><body>
+    <div id="wrap">${'<span></span>'.repeat(200)}<a id="late-link" href="#late">Late link</a></div>
+  </body></html>`,
+
+  '/iframe-host-200': `<!doctype html><html><head><meta charset="utf-8"><style>
+    body { margin: 16px; background: #fff; }
+    iframe { width: 600px; height: 300px; border: 1px solid #cbd5e1; }
+  </style></head><body>
+    <iframe id="child" src="/iframe-child-200"></iframe>
+  </body></html>`,
 };
 
 describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () => {
@@ -421,5 +526,148 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
     expect(
       overriddenOff.views[0].findings.some((f) => f.rule === 'token-mid-break'),
     ).toBe(false);
+  }, 30_000);
+
+  it('[R2 #1] 508-char data-testid succeeds under BOTH --extended-checks --fail-on-finding AND --advisories craft (all 3 craft advisories kept)', async () => {
+    const outExt = mkdtempSync(join(tmpdir(), 'caliper-r2-ext508-'));
+    const outCraft = mkdtempSync(join(tmpdir(), 'caliper-r2-craft508-'));
+    tempDirs.push(outExt, outCraft);
+
+    // (a) --extended-checks --fail-on-finding on clean page with 508-char data-testid -> exit 0, full atoms
+    const extRun = await execFileAsync(
+      process.execPath,
+      [
+        CLI_ENTRY,
+        'scan',
+        `${baseUrl}/craft-long-testid`,
+        '--viewports',
+        '13inch',
+        '--extended-checks',
+        '--screenshots',
+        'never',
+        '--out',
+        outExt,
+        '--json',
+        '--fail-on-finding',
+      ],
+      { cwd: REPO_ROOT, timeout: 60_000 },
+    );
+    const extParsed = JSON.parse(extRun.stdout) as {
+      views: Array<{ error?: string; metrics?: { totalAtoms?: number }; findings: unknown[] }>;
+    };
+    expect(extParsed.views[0].error).toBeUndefined();
+    expect(extParsed.views[0].metrics?.totalAtoms ?? 0).toBeGreaterThanOrEqual(18);
+    expect(extParsed.views[0].findings).toHaveLength(0);
+
+    // (b) --advisories craft on full craft page whose first <input> has 508-char data-testid -> all 3 advisories!
+    const craftRun = await execFileAsync(
+      process.execPath,
+      [
+        CLI_ENTRY,
+        'scan',
+        `${baseUrl}/craft-all3-long-testid`,
+        '--viewports',
+        '13inch',
+        '--advisories',
+        'craft',
+        '--screenshots',
+        'never',
+        '--out',
+        outCraft,
+        '--json',
+      ],
+      { cwd: REPO_ROOT, timeout: 60_000 },
+    );
+    const craftParsed = JSON.parse(craftRun.stdout) as {
+      views: Array<{
+        error?: string;
+        metrics?: { totalAtoms?: number };
+        advisories?: { items: Array<{ id: string }> };
+      }>;
+    };
+    expect(craftParsed.views[0].error).toBeUndefined();
+    expect(craftParsed.views[0].metrics?.totalAtoms ?? 0).toBeGreaterThanOrEqual(15);
+    const ids = (craftParsed.views[0].advisories?.items ?? []).map((i) => i.id).sort();
+    expect(ids).toEqual([
+      'desktop-primary-nav-ellipsis',
+      'kpi-orphan-last-row',
+      'peer-filter-label-inconsistency',
+    ]);
+  }, 30_000);
+
+  it('[R2 #2] hidden whitespace spans inside #pay-link do not defeat "Pay now" -> "Cancel" diff guard', async () => {
+    const before = await scanUrls({
+      urls: [`${baseUrl}/pay-hidden-before`],
+      viewports: [DESKTOP_VP],
+      captureScreenshots: 'never',
+      extendedChecks: true,
+    });
+    const afterSwapped = await scanUrls({
+      urls: [`${baseUrl}/pay-hidden-after-swapped`],
+      viewports: [DESKTOP_VP],
+      captureScreenshots: 'never',
+      extendedChecks: true,
+    });
+    const afterFixed = await scanUrls({
+      urls: [`${baseUrl}/pay-hidden-after-fixed`],
+      viewports: [DESKTOP_VP],
+      captureScreenshots: 'never',
+      extendedChecks: true,
+    });
+
+    const beforeView = before.results[0];
+    expect(beforeView.analysis.findings.some((f) => f.rule === 'low-contrast-text')).toBe(true);
+
+    const swapped = diffScanFindings(
+      [beforeView],
+      [{ ...afterSwapped.results[0], url: beforeView.url }],
+      { sameConfiguration: true },
+    ).find((c) => c.before?.rule === 'low-contrast-text' && c.before.subject.selector === '#pay-link');
+    expect(swapped?.status).toBe('unverified');
+
+    const fixed = diffScanFindings(
+      [beforeView],
+      [{ ...afterFixed.results[0], url: beforeView.url }],
+      { sameConfiguration: true },
+    ).find((c) => c.before?.rule === 'low-contrast-text' && c.before.subject.selector === '#pay-link');
+    expect(fixed?.status).toBe('resolved');
+  }, 30_000);
+
+  it('[R2 #3 & #4] ignores 255 comments in prose <div> (0 false low-contrast-text) and caps same-origin iframe traversal under maxDomNodesVisited: 100', async () => {
+    // #3: 255 HTML comments inside prose <div> must NOT emit false low-contrast-text
+    const proseRes = await scanUrls({
+      urls: [`${baseUrl}/prose-255-comments`],
+      viewports: [DESKTOP_VP],
+      captureScreenshots: 'never',
+      extendedChecks: true,
+    });
+    expect(
+      proseRes.results[0].analysis.findings.filter((f) => f.rule === 'low-contrast-text'),
+    ).toHaveLength(0);
+
+    // #4: same-origin iframe with 200 spans before link MUST stop at shared maxDomNodesVisited: 100
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page = await ctx.newPage();
+      await page.goto(`${baseUrl}/iframe-host-200`, { waitUntil: 'load' });
+      const v2 = await page.evaluate(extractVisualAtomsInBrowser<false>, {
+        wireVersion: 2 as const,
+        includeCoverage: true,
+        maxDomNodesVisited: 100,
+        returnJsonString: false as const,
+      });
+      expect('wireVersion' in v2 && v2.wireVersion === 2).toBe(true);
+      if ('wireVersion' in v2) {
+        expect(v2.budgets.truncated).toBe(true);
+        expect(v2.budgets.truncatedChannels).toContain('dom-walk');
+        expect(
+          v2.witnesses.some((w) => w.kind === 'action' && w.subject.selector.includes('late-link')),
+        ).toBe(false);
+      }
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
   }, 30_000);
 });
