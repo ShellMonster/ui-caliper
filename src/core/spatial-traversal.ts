@@ -359,6 +359,25 @@ export interface ForeignSpatialIndexLike<T> {
   ): { readonly item: T; readonly gap: number } | null;
 }
 
+function checkOpaqueForeignSizeCap(
+  size: number,
+  maxNodes: number,
+  maxEntries: number,
+  maxPred: number,
+  hasPredicate: boolean,
+): Exclude<SpatialStopReason, 'max-results'> | undefined {
+  if (!Number.isFinite(size) || size < 0 || size > maxEntries) {
+    return 'max-entries';
+  }
+  if (hasPredicate && size > maxPred) {
+    return 'max-predicate-calls';
+  }
+  if (Number.isFinite(maxNodes) && size > maxNodes) {
+    return 'max-nodes';
+  }
+  return undefined;
+}
+
 export function runForeignRectBounded<T>(
   index: ForeignSpatialIndexLike<T>,
   minX: number,
@@ -393,11 +412,14 @@ export function runForeignRectBounded<T>(
           : options.predicate && maxPred <= 0
             ? 'max-predicate-calls'
             : undefined;
-  if (zeroReason) {
+  const capReason =
+    zeroReason ??
+    checkOpaqueForeignSizeCap(index.size, maxNodes, maxEntries, maxPred, Boolean(options.predicate));
+  if (capReason) {
     return {
       items: [],
       complete: false,
-      reason: zeroReason,
+      reason: capReason,
       nodesVisited: 0,
       entriesVisited: 0,
       predicateCalls: 0,
@@ -486,27 +508,14 @@ export function runForeignNearestBounded<T>(
         : maxPred <= 0
           ? 'max-predicate-calls'
           : undefined;
-  if (zeroReason) {
+  const capReason =
+    zeroReason ?? checkOpaqueForeignSizeCap(index.size, maxNodes, maxEntries, maxPred, true);
+  if (capReason) {
     return {
       items: [],
       best: null,
       complete: false,
-      reason: zeroReason,
-      nodesVisited: 0,
-      entriesVisited: 0,
-      predicateCalls: 0,
-    };
-  }
-
-  // An opaque foreign `queryNearestInDirection` cannot report or cap internal
-  // geometry inspections when items are rejected before `predicate`. Never invoke
-  // an unbounded scan over more entries than `maxEntries`.
-  if (!Number.isFinite(index.size) || index.size < 0 || index.size > maxEntries) {
-    return {
-      items: [],
-      best: null,
-      complete: false,
-      reason: 'max-entries',
+      reason: capReason,
       nodesVisited: 0,
       entriesVisited: 0,
       predicateCalls: 0,

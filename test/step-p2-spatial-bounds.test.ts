@@ -695,9 +695,9 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
     expect(copyNearestOut.entriesVisited).toBe(7);
     expect(minYReads).toBeLessThanOrEqual(14);
 
-    // 1c. Truly opaque foreign wrapper around a 5,000-item index (fresh method closures -> misses WeakMaps):
-    // `nearestSpatialBounded` MUST NOT run unbounded `queryNearestInDirection` (0 minY reads, complete: false),
-    // and `querySpatialBounded` MUST cap predicate calls at `maxEntriesVisited=7` even when `maxPredicateCalls=5000`!
+    // 1c. Truly opaque foreign wrappers (fresh method closures -> miss WeakMaps):
+    // BOTH `querySpatialBounded` and `nearestSpatialBounded` must refuse unbounded inner scans
+    // whenever `index.size` exceeds `maxEntriesVisited`, `maxPredicateCalls`, or finite `maxNodesVisited`.
     const real5000 = buildSpatialIndex(overlap5000);
     const opaqueWrapper: SpatialIndex<number> = {
       size: real5000.size,
@@ -706,6 +706,8 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
       queryNearestInDirection: (...args) => real5000.queryNearestInDirection(...args),
     };
     let opaqueRectPredCalls = 0;
+    spyActive = true;
+    minYReads = 0;
     const opaqueRectOut = querySpatialBounded(opaqueWrapper, 0, 0, 10, 20, {
       maxEntriesVisited: 7,
       maxPredicateCalls: 5000,
@@ -714,9 +716,12 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
         return false;
       },
     });
+    spyActive = false;
     expect(opaqueRectOut.complete).toBe(false);
     expect(opaqueRectOut.reason).toBe('max-entries');
-    expect(opaqueRectPredCalls).toBe(7);
+    expect(opaqueRectOut.items).toEqual([]);
+    expect(opaqueRectPredCalls).toBe(0);
+    expect(minYReads).toBe(0);
 
     spyActive = true;
     minYReads = 0;
@@ -733,19 +738,71 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
     expect(opaqueNearestOut.best).toBeNull();
     expect(minYReads).toBe(0);
 
-    // 1d. Small foreign custom SpatialIndex mock still enforces maxPredicateCalls cleanly.
+    // 1d. Opaque foreign wrapper with size=16 and maxEntriesVisited=7 querying [0,300,10,310]:
+    // must NOT return item 15 past the 7-entry budget; must return empty items + incomplete.
+    const items16 = Array.from({ length: 16 }, (_, i) => ({
+      minX: 0,
+      maxX: 10,
+      minY: i * 20,
+      maxY: i * 20 + 10,
+      orderKey: String(i).padStart(2, '0'),
+      value: i,
+    }));
+    const real16 = buildSpatialIndex(items16);
+    const opaque16: SpatialIndex<number> = {
+      size: real16.size,
+      queryRect: (...args) => real16.queryRect(...args),
+      queryRectWithStats: (...args) => real16.queryRectWithStats(...args),
+      queryNearestInDirection: (...args) => real16.queryNearestInDirection(...args),
+    };
+    const opaque16Out = querySpatialBounded(opaque16, 0, 300, 10, 310, {
+      maxEntriesVisited: 7,
+    });
+    expect(opaque16Out.complete).toBe(false);
+    expect(opaque16Out.reason).toBe('max-entries');
+    expect(opaque16Out.items).toEqual([]);
+    expect(opaque16Out.entriesVisited).toBe(0);
+
+    // 1e. Opaque foreign mock with size=100, maxNodesVisited=1, maxEntriesVisited=100:
+    // must NOT invoke 100 times while claiming complete=true, nodesVisited=0; returns 0 calls + max-nodes.
+    let mock100RectInvocations = 0;
+    let mock100NearestInvocations = 0;
     const smallForeignMock: SpatialIndex<number> = {
       size: 100,
       queryRect: () => [],
       queryRectWithStats: (_x1, _y1, _x2, _y2, _max, pred) => {
+        mock100RectInvocations++;
         for (let i = 0; i < 100; i++) pred?.(i);
-        return { values: [], truncated: false, examined: 100, predicateCalls: 100, nodesVisited: 10 };
+        return { values: [], truncated: false, examined: 100, predicateCalls: 100, nodesVisited: 0 };
       },
       queryNearestInDirection: (_origin, _dir, pred) => {
+        mock100NearestInvocations++;
         for (let i = 0; i < 100; i++) pred(i);
         return null;
       },
     };
+    const nodeCapRect = querySpatialBounded(smallForeignMock, 0, 0, 10, 10, {
+      maxNodesVisited: 1,
+      maxEntriesVisited: 100,
+    });
+    expect(nodeCapRect.complete).toBe(false);
+    expect(nodeCapRect.reason).toBe('max-nodes');
+    expect(nodeCapRect.items).toEqual([]);
+    expect(mock100RectInvocations).toBe(0);
+
+    const nodeCapNearest = nearestSpatialBounded(
+      smallForeignMock,
+      makeBoxRect(0, 0, 10, 10),
+      'bottom',
+      () => false,
+      { maxNodesVisited: 1, maxEntriesVisited: 100 },
+    );
+    expect(nodeCapNearest.complete).toBe(false);
+    expect(nodeCapNearest.reason).toBe('max-nodes');
+    expect(nodeCapNearest.best).toBeNull();
+    expect(mock100NearestInvocations).toBe(0);
+
+    // 1f. Opaque foreign mock with size=100 > maxPredicateCalls=25 stops upfront with 0 calls + max-predicate-calls.
     let innerRectCalls = 0;
     const rectOut = querySpatialBounded(smallForeignMock, 0, 0, 10, 10, {
       maxEntriesVisited: 100,
@@ -757,8 +814,8 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
     });
     expect(rectOut.complete).toBe(false);
     expect(rectOut.reason).toBe('max-predicate-calls');
-    expect(innerRectCalls).toBe(25);
-    expect(rectOut.predicateCalls).toBeGreaterThanOrEqual(25);
+    expect(innerRectCalls).toBe(0);
+    expect(mock100RectInvocations).toBe(0);
 
     let innerNearestCalls = 0;
     const nearOut = nearestSpatialBounded(
@@ -774,8 +831,7 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
     expect(nearOut.complete).toBe(false);
     expect(nearOut.reason).toBe('max-predicate-calls');
     expect(nearOut.best).toBeNull();
-    expect(innerNearestCalls).toBe(25);
-    expect(nearOut.predicateCalls).toBe(25);
-    expect(nearOut.entriesVisited).toBe(26); // 25 evaluated + 26th entry stopped on predicate cap
+    expect(innerNearestCalls).toBe(0);
+    expect(mock100NearestInvocations).toBe(0);
   });
 });
