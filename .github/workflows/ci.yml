@@ -34,9 +34,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Enforce core zero reverse-dependency boundary
-        run: |
-          ! grep -rnE "from ['\"]\.\./" src/core/
+      - name: Enforce architecture and core boundaries
+        run: pnpm test test/architecture-ssot.test.ts
       - run: pnpm typecheck
       - run: rm -rf dist && pnpm build
       - run: pnpm corpus:check

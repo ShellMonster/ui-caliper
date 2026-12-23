@@ -7,9 +7,34 @@ import { analyzeRailGrid, formatOverlayFindingBadge } from '../src/core/rails.js
 import { FINDING_RULES, RULE_CATALOG } from '../src/core/rule-catalog.js';
 import type { FindingRule, LayoutFinding, PageScanResult, VisualAtom } from '../src/core/types.js';
 import { describeFinding, toReportFinding } from '../src/report/finding-evidence.js';
+import { violations } from './support/architecture.js';
 
 const REPO_ROOT = resolve(__dirname, '..');
 const CJK_RE = /[\u4e00-\u9fff]/;
+
+// Exact, sorted transitional baseline exemptions for pre-existing violations on 064fb1a.
+// This list MUST ONLY shrink across A1-A6 and be empty at the end of Step A.
+const TRANSITIONAL_ARCHITECTURE_VIOLATIONS: readonly string[] = [
+  'adapters/android/index.ts -> core/geometry.ts -> core/types.ts -> core/rule-catalog.ts -> core/types.ts',
+  'adapters/android/index.ts lines 2046',
+  'adapters/ios/index.ts lines 1625',
+  'adapters/macos/mapper.ts lines 991',
+  'adapters/macos/protocol.ts lines 1178',
+  'adapters/web/browser.ts forbidden -> report/finding-evidence.ts',
+  'adapters/web/browser.ts forbidden -> report/html-report.ts',
+  'adapters/web/browser.ts lines 1488',
+  'adapters/web/dom-extractor.ts lines 8370',
+  'adapters/web/layer-browser-probe.ts lines 1397',
+  'core/capture-evidence.ts lines 808',
+  'core/guideline-catalog.ts tier -> core/rule-catalog.ts',
+  'core/pill-optical.ts lines 2929',
+  'core/rails.ts lines 1925',
+  'core/spacing-rules.ts lines 3341',
+  'core/target-guidelines.ts tier -> core/finding-collector.ts',
+  'core/target-guidelines.ts tier -> core/rule-catalog.ts',
+  'core/types.ts lines 1049',
+  'interfaces/mcp.ts lines 1050',
+];
 
 function isAllowedCoreImport(file: string, spec: string): boolean {
   if (spec.startsWith('node:')) return true;
@@ -130,6 +155,10 @@ function makeSyntheticFinding(rule: FindingRule): LayoutFinding {
 }
 
 describe('Architecture & SSOT Permanent Guards', () => {
+  it('enforces the five layers, real paths, tier closure, cycles and size (strictly shrinking transitional baseline)', () => {
+    expect(violations(REPO_ROOT)).toEqual([...TRANSITIONAL_ARCHITECTURE_VIOLATIONS]);
+  });
+
   it('keeps AGENTS.md within 28 KiB to reserve 4 KiB for global instructions', () => {
     const bytes = Buffer.byteLength(readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8'), 'utf8');
     expect(bytes, 'AGENTS.md exceeds 28 KiB. Move detailed guidance to docs/ and link it from AGENTS.md.')

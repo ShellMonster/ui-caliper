@@ -38,6 +38,15 @@ for (const [name, files] of Object.entries(groups)) {
     return file;
   });
 }
+for (const file of all) {
+  if (!file.startsWith('test/track')) continue;
+  const m = /^test\/track[123]\/(node|integration|layers|reliability|ipc|layout|interfaces)\/.+\.test\.ts$/.exec(file);
+  assert(m, 'Unrouted track test: ' + file);
+  if (m[1] === 'node') continue;
+  assert(!assigned.has(file), 'Duplicate track test: ' + file);
+  assigned.add(file);
+  groups[m[1]].push(file);
+}
 groups.node = all.filter(file => !assigned.has(file));
 assert.deepEqual(Object.values(groups).flat().sort(), all, 'Shards must partition Vitest discovery');
 const files = groups[shard];

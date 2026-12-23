@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -27,6 +28,41 @@ import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
 import type { VisualAtom } from '../src/core/types.js';
 import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
+
+const REPO_ROOT = resolve(__dirname, '..');
+let sharedTempBuildRoot: string | null = null;
+
+function ensureTempDistDir(): string {
+  if (sharedTempBuildRoot) return join(sharedTempBuildRoot, 'dist');
+  const root = mkdtempSync(join(tmpdir(), 'caliper-wave5-build-'));
+  const distDir = join(root, 'dist');
+  copyFileSync(join(REPO_ROOT, 'package.json'), join(root, 'package.json'));
+  symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'));
+  execFileSync(
+    process.execPath,
+    [
+      join(REPO_ROOT, 'node_modules/typescript/bin/tsc'),
+      '-p',
+      join(REPO_ROOT, 'tsconfig.json'),
+      '--outDir',
+      distDir,
+      '--declaration',
+      'false',
+      '--sourceMap',
+      'false',
+    ],
+    { cwd: REPO_ROOT, stdio: 'pipe' },
+  );
+  sharedTempBuildRoot = root;
+  return distDir;
+}
+
+afterAll(() => {
+  if (sharedTempBuildRoot) {
+    rmSync(sharedTempBuildRoot, { recursive: true, force: true });
+    sharedTempBuildRoot = null;
+  }
+});
 
 function makeImage(
   width: number,
@@ -534,7 +570,7 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
     const tsxFn = vm.runInNewContext(`(${extractVisualAtomsInBrowser.toString()})`, {});
     expect(typeof tsxFn).toBe('function');
 
-    const distPath = resolve(__dirname, '../dist/adapters/web/dom-extractor.js');
+    const distPath = pathToFileURL(join(ensureTempDistDir(), 'adapters/web/dom-extractor.js')).href;
     const distMod = (await import(distPath)) as {
       extractVisualAtomsInBrowser: typeof extractVisualAtomsInBrowser;
     };
@@ -546,7 +582,7 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as {
       version: string;
     };
-    const cliPath = resolve(__dirname, '../dist/interfaces/cli.js');
+    const cliPath = join(ensureTempDistDir(), 'interfaces/cli.js');
     expect(execFileSync(process.execPath, [cliPath, '-V'], { encoding: 'utf8' }).trim()).toBe(pkg.version);
     expect(execFileSync(process.execPath, [cliPath, '--version'], { encoding: 'utf8' }).trim()).toBe(pkg.version);
     // #8e: `caliper scan --json --version` must NOT hijack to print version with exit 0
@@ -1002,7 +1038,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
 
   it('Codex Round 2 #1-#7: dialog:modal stacking & small 260x72, fixed <main> backdrop guard, painted ::before icon-button, init --version guard, 0.25px hitRect clip, OAuth/OIDC redirects, DPR-3 thin strokes, opposite-direction rail shift, and -130px text-indent', async () => {
     // #4 CLI: `caliper init --version` and `caliper init --force --version` must reject without touching disk
-    const cliPath = resolve(__dirname, '../dist/interfaces/cli.js');
+    const cliPath = join(ensureTempDistDir(), 'interfaces/cli.js');
     const tmpDir = mkdtempSync(join(tmpdir(), 'caliper-init-guard-'));
     try {
       const cfgPath = join(tmpDir, 'caliper.config.json');
