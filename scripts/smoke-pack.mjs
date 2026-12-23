@@ -23,7 +23,11 @@ assert(
 assert.deepEqual(Object.keys(pkg.dependencies ?? {}), ['playwright']);
 
 const tmp = mkdtempSync(join(tmpdir(), 'caliper-smoke-pack-'));
-const cleanEnv = { ...process.env };
+const cleanEnv = {
+  ...process.env,
+  npm_config_update_notifier: 'false',
+  npm_config_offline: 'true',
+};
 delete cleanEnv.NODE_OPTIONS;
 
 const run = (cmd, args, cwd, input) =>
