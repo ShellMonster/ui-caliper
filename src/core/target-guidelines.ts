@@ -20,6 +20,19 @@ function interactive(a: VisualAtom, web: boolean) {
   return a.kind === 'control' && a.subKind !== 'label' && a.controlTag !== 'text';
 }
 
+// Direct SDK callers may supply an unclipped hit box alongside visible
+// bounds. Preserve subpixel dimensions at the WCAG tangency boundary.
+function webTargetRect(hit: BoxRect, viewport: BoxRect, clip = viewport): BoxRect | null {
+  const left = Math.max(hit.left, viewport.left, clip.left);
+  const top = Math.max(hit.top, viewport.top, clip.top);
+  const right = Math.min(hit.right, viewport.right, clip.right);
+  const bottom = Math.min(hit.bottom, viewport.bottom, clip.bottom);
+  if (right <= left || bottom <= top) return null;
+  if (left === hit.left && top === hit.top && right === hit.right && bottom === hit.bottom) return hit;
+  return { left, top, right, bottom, width: right - left, height: bottom - top,
+    midX: (left + right) / 2, midY: (top + bottom) / 2 };
+}
+
 function epsilon(r: BoxRect) {
   return Math.max(1, Math.abs(r.left), Math.abs(r.right), Math.abs(r.top), Math.abs(r.bottom)) * 1e-9;
 }
@@ -43,7 +56,8 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
     const hit = resolveHitRect(atom);
     const bounds = hitBoundsKind(hit);
     if (android && bounds !== 'measured') continue;
-    if (visible(hit.rect)) targets.push({ atom, rect: hit.rect, bounds });
+    const rect = web ? webTargetRect(hit.rect, viewport, atom.visibleRect) : hit.rect;
+    if (rect && visible(rect)) targets.push({ atom, rect, bounds });
   }
   if (!controls) return { skipReason: 'no-applicable-rules' };
   if (android && targets.length < 2) return { skipReason: targets.length ? 'insufficient-hit-rects' : 'missing-measured-hit-rect' };

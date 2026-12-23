@@ -218,8 +218,32 @@ export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult
   }
   const ids = new Set(result.atoms.map(item => item.id));
   if (ids.size !== result.atoms.length) throw new TypeError('Duplicate atoms[].id');
-  if (result.webTargets && new Set(result.webTargets.map(t => t.id)).size !== result.webTargets.length) {
-    throw new TypeError('Duplicate webTargets[].id');
+  const targets = result.webTargets;
+  if (targets || result.webTargetsTruncated) {
+    // The T1 index shares the primary walk and maxAtoms, never supplemental visits.
+    // A completed visual walk only puts a lower bound on the configured cap.
+    // Truncation requires an additional indexed target beyond that cap.
+    if (!targets) throw new TypeError('webTargetsTruncated requires webTargets');
+    const indexed = Math.min(stats.signalNodesIndexed ?? stats.domNodesVisited, stats.domNodesVisited);
+    const limit = stats.stopReason === 'max-atoms' ? stats.candidatesSampled : 5000;
+    if (targets.length > indexed || targets.length > limit) {
+      throw new RangeError('webTargets.length exceeds indexed nodes or maxAtoms');
+    }
+    if (result.webTargetsTruncated && (!targets.length || targets.length >= indexed ||
+        (stats.stopReason === 'max-atoms' ? targets.length !== limit : targets.length <= (stats.candidatesSampled ?? 0)))) {
+      throw new TypeError('Inconsistent webTargetsTruncated and target sampling counts');
+    }
+    const targetIds = new Set<string>();
+    for (const target of targets) {
+      if (!target.id.trim() || targetIds.has(target.id)) throw new TypeError('Empty or duplicate webTargets[].id');
+      targetIds.add(target.id);
+      // The wire box validator already checks finiteness and geometric consistency.
+      for (const r of [target.rect, target.hitRect, target.visibleRect, target.visualRect]) {
+        if (r && (r.width <= 0 || r.height <= 0 || r.left >= r.right || r.top >= r.bottom)) {
+          throw new RangeError('webTargets[] bounds must have positive area');
+        }
+      }
+    }
   }
   if (stats.stopReason === undefined) return result;
   // An explicitly scoped root can contribute one atom outside the descendant index.
@@ -592,13 +616,16 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
   const bodyOverflowPropagatesToViewport =
     rootDocStyle.overflowX === 'visible' && rootDocStyle.overflowY === 'visible';
 
-  const isVisibleWithinClippingAncestors = local((el: HTMLElement): boolean => {
+  // Visual atoms keep their overscan and 2px threshold. Pointer targets use
+  // the actual viewport and need the positive-area intersection itself.
+  const clipVisibleBox = local((el: HTMLElement, pointer: boolean): boolean | BoxRect => {
     const r = getRect(el);
-    let left = viewportOnly ? Math.max(minX, r.left) : r.left;
-    let top = viewportOnly ? Math.max(minY, r.top) : r.top;
-    let right = viewportOnly ? Math.min(maxX, r.right) : r.right;
-    let bottom = viewportOnly ? Math.min(maxY, r.bottom) : r.bottom;
-    if (right - left < 2 || bottom - top < 2) return false;
+    let left = pointer ? Math.max(0, r.left) : viewportOnly ? Math.max(minX, r.left) : r.left;
+    let top = pointer ? Math.max(0, r.top) : viewportOnly ? Math.max(minY, r.top) : r.top;
+    let right = pointer ? Math.min(vw, r.right) : viewportOnly ? Math.min(maxX, r.right) : r.right;
+    let bottom = pointer ? Math.min(vh, r.bottom) : viewportOnly ? Math.min(maxY, r.bottom) : r.bottom;
+    const minSize = pointer ? Number.MIN_VALUE : 2; // Smallest positive number for pointer targets.
+    if (right - left < minSize || bottom - top < minSize) return false;
 
     let parent = clippingParent(el);
     while (parent && parent !== document.documentElement) {
@@ -625,7 +652,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           top = Math.max(top, clipTop);
           bottom = Math.min(bottom, svgViewport ? pr.bottom : clipTop + parent.clientHeight * scale);
         }
-        if (right - left < 2 || bottom - top < 2) return false;
+        if (right - left < minSize || bottom - top < minSize) return false;
       }
       parent = clippingParent(parent);
     }
@@ -639,12 +666,15 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         if (pane.hasSticky) {
           if (pane.leftMaxRight > left) left = pane.leftMaxRight;
           if (pane.rightMinLeft < right) right = pane.rightMinLeft;
-          if (right - left < 2) return false;
+          if (right - left < minSize) return false;
         }
       }
     }
-    return true;
+    if (!pointer) return true;
+    return { left, top, right, bottom, width: right - left, height: bottom - top,
+      midX: (left + right) / 2, midY: (top + bottom) / 2 };
   });
+  const isVisibleWithinClippingAncestors = local((el: HTMLElement) => clipVisibleBox(el, false) === true);
 
   const minVisibleOpacity = 0.05;
   const isVisibleGridNode = local((node: HTMLElement): boolean => {
@@ -1913,6 +1943,8 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
   // only continue indexing for a small, separately accounted page-signal budget.
   const sampleDom = local((rootScope: HTMLElement) => {
     const signalNodes: HTMLElement[] = [];
+    const targetNodes: HTMLElement[] | undefined = options.includeWebTargets ? [] : undefined;
+    let targetOnlyCount = 0;
     const traversable = new WeakSet<Element>();
     const supplementalLimit = 512;
     let supplementalNodesVisited = 0;
@@ -2288,6 +2320,16 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       return true;
     });
 
+    const roles = /^(button|link|checkbox|radio|switch|tab|option|menuitem(?:checkbox|radio)?|combobox|textbox|searchbox|slider|spinbutton|listbox|treeitem|scrollbar)$/i;
+    const indexTarget = local((el: HTMLElement, targetOnly = false) => {
+      if (!targetNodes || supplementing) return false;
+      if (!el.matches('button, a[href], input:not([type="hidden"]), select, textarea, summary') &&
+          !roles.test(el.getAttribute('role')?.trim() ?? '')) return false;
+      targetNodes.push(el);
+      if (targetOnly) targetOnlyCount++;
+      return true;
+    });
+
     // The normal walker and SVG shortcuts must agree on layer boundaries.
     const shouldExcludeOverlay = local((el: Element): boolean => {
       if (!excludeOverlays || el === rootScope) return false;
@@ -2395,6 +2437,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             return el.shadowRoot ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
           }
           if (rect.width < 2 && rect.height < 2) {
+            const indexed = targetNodes && rect.width > 0 && rect.height > 0 && indexTarget(el, true);
             // A zero-size positioning context can paint out-of-flow children.
             // Accept hosts for shadow descent only, never as signal/atom boxes.
             if (style.display === 'contents' || el.shadowRoot ||
@@ -2403,7 +2446,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
               if (style.display === 'contents' && !supplementing && pageNotices.size) trackNoticeContent(el);
               return el.shadowRoot ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
             }
-            prunedSubtrees++;
+            if (!indexed) prunedSubtrees++;
             return NodeFilter.FILTER_REJECT;
           }
 
@@ -2489,7 +2532,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           const group = el.parentElement;
           if (group) {
             if (!isVisibleWithinClippingAncestors(el)) {
-              prunedSubtrees++;
+              if (!targetNodes || !indexTarget(el, true)) prunedSubtrees++;
               return NodeFilter.FILTER_REJECT;
             }
             const count = rowGroupCounts.get(group) ?? 0;
@@ -2513,7 +2556,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           const group = el.parentElement;
           if (group) {
             if (!isVisibleWithinClippingAncestors(el)) {
-              prunedSubtrees++;
+              if (!targetNodes || !indexTarget(el, true)) prunedSubtrees++;
               return NodeFilter.FILTER_REJECT;
             }
             const count = virtualGroupCounts.get(group) ?? 0;
@@ -2529,6 +2572,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
 
         traversable.add(el);
         signalNodes.push(el);
+        if (targetNodes) indexTarget(el);
         return NodeFilter.FILTER_ACCEPT;
       },
     }));
@@ -3250,12 +3294,12 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     });
     return {
       candidateElements, navLists, navItemSelector, separatorRects, noticeContent, parentNoticeScope,
-      select, traversable, signalNodes,
+      select, traversable, signalNodes, targetNodes,
       stats: {
         domNodesVisited, prunedSubtrees, tableRowsSampled, virtualItemsSampled, samplingTruncated,
         stopReason: stopReason(), budgetReached: stopReason() !== 'complete',
         candidatesSampled: candidateElements.length, supplementalNodesVisited, supplementalBudgetReached,
-        signalNodesIndexed: signalNodes.length,
+        signalNodesIndexed: signalNodes.length + targetOnlyCount,
       },
     };
   });
@@ -3267,10 +3311,10 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     let { candidateElements } = sample;
     const probedOpticalAtomIds: string[] = [];
     const hitElementsCache = new Map<string, Element[]>();
-    const getHitElementsAt = local((x: number, y: number): Element[] => {
+    const getHitElementsAt = local((x: number, y: number, precise = false): Element[] => {
       if (typeof document.elementsFromPoint !== 'function') return [];
-      const qx = Math.round(x);
-      const qy = Math.round(y);
+      const qx = precise ? x : Math.round(x);
+      const qy = precise ? y : Math.round(y);
       const key = `${qx},${qy}`;
       const cached = hitElementsCache.get(key);
       if (cached) return cached;
@@ -3279,6 +3323,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       const seenHits = new Set<Element>();
       const appendHits = local((list: readonly Element[], depth: number) => {
         for (let i = 0; i < list.length; i++) {
+          if (precise && hits.length >= 32) break;
           const h = list[i];
           if (seenHits.has(h)) continue;
           seenHits.add(h);
@@ -3294,7 +3339,9 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         }
       });
       appendHits(rawHits, 0);
-      hitElementsCache.set(key, hits);
+      // T1 runs after all visual probes. Reuse repeated pointer rays without
+      // accumulating five lists for every covered target in a dense sample.
+      if (!precise || hitElementsCache.size < 5000) hitElementsCache.set(key, hits);
       return hits;
     });
 
@@ -7351,7 +7398,6 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
   const collectWebTargets = local((sample: Sample, visibility: Visibility) => {
     const webTargets: VisualAtom[] = [];
     const ids = new WeakMap<HTMLElement, string>();
-    const roles = /^(button|link|checkbox|radio|switch|tab|option|menuitem(?:checkbox|radio)?|combobox|textbox|searchbox|slider|spinbutton|listbox|treeitem|scrollbar)$/i;
     const inlineLink = local((el: HTMLElement) => {
       if (getStyle(el).display !== 'inline') return false;
       let node: HTMLElement | null = el;
@@ -7364,16 +7410,43 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       }
       return false;
     });
-    for (const el of sample.signalNodes) {
+    // The first pointer hit accounts for browser-imposed inertness (including
+    // stacked showModal dialogs). Probe edges too when the center is covered.
+    const canHit = local((el: HTMLElement, r: BoxRect) => {
+      const hit = local((x: number, y: number) => {
+        const hits = visibility.getHitElementsAt(x, y, true);
+        for (let i = 0; i < Math.min(hits.length, 32); i++) {
+          const h = hits[i];
+          if (isComposedDescendantOrSame(el, h)) return true;
+          if (hasExplicitRoot && !isComposedDescendantOrSame(rootScope, h)) continue;
+          const overlay = excludeOverlays && getComposedClosest(h, OVERLAY_PRUNE_SELECTOR);
+          if (overlay && !isComposedDescendantOrSame(overlay, el)) continue;
+          return false;
+        }
+        return false;
+      });
+      if (hit(r.midX, r.midY)) return true;
+      const dx = Math.min(0.5, r.width / 4);
+      const dy = Math.min(0.5, r.height / 4);
+      return hit(r.left + dx, r.midY) || hit(r.right - dx, r.midY) ||
+        hit(r.midX, r.top + dy) || hit(r.midX, r.bottom - dy);
+    });
+    const layers = new Map<HTMLElement, string>();
+    for (const el of sample.targetNodes ?? []) {
       const role = el.getAttribute('role')?.trim().toLowerCase();
-      if (!el.matches('button, a[href], input:not([type="hidden"]), select, textarea, summary') && !roles.test(role ?? '')) continue;
       if (el.matches(':disabled, [disabled]') || getComposedClosest(el, '[aria-disabled="true"], [inert]')) continue;
       const style = getStyle(el);
       if (style.pointerEvents === 'none' || style.visibility !== 'visible' ||
           ((el.tagName === 'A' || role === 'link') && inlineLink(el))) continue;
-      const r = getRect(el);
-      if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh || !isVisibleWithinClippingAncestors(el)) continue;
+      const rect = clipVisibleBox(el, true);
+      if (typeof rect === 'boolean' || !canHit(el, rect)) continue;
       if (webTargets.length >= maxAtoms) return { webTargets, webTargetsTruncated: true };
+      const layer = getComposedClosest(el, 'dialog:modal, dialog[open], :popover-open, [role="dialog"], [role="alertdialog"]');
+      let fixedOverlayGroupId = visibility.getFixedOverlayGroupId(el);
+      if (layer) {
+        if (!layers.has(layer)) layers.set(layer, 'surface-' + layers.size);
+        fixedOverlayGroupId = layers.get(layer) + '/' + (fixedOverlayGroupId ?? '');
+      }
       const ancestorAtomIds: string[] = [];
       let parent = getComposedParent(el);
       for (let depth = 0; parent && depth < MAX_COMPOSED_HOPS; depth++, parent = getComposedParent(parent)) {
@@ -7383,10 +7456,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       const id = visibility.elToAtomId.get(el) ?? 'W-' + (webTargets.length + 1);
       ids.set(el, id);
       webTargets.push({ id, kind: 'control', tag: el.tagName, role, label: '', regionId: '',
-        selector: buildSelector(el), ancestorAtomIds,
-        rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
-          midX: (r.left + r.right) / 2, midY: (r.top + r.bottom) / 2 },
-        fixedOverlayGroupId: visibility.getFixedOverlayGroupId(el) });
+        selector: buildSelector(el), ancestorAtomIds, rect, fixedOverlayGroupId });
     }
     return { webTargets };
   });
