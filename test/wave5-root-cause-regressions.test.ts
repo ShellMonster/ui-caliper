@@ -1217,4 +1217,132 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       await pSubpx.close();
     }
   });
+
+  it('Codex Round 3 #1-#4: modal wrapper internal landmarks, nested showModal(), icon-only showModal() parity, transparent ::before border/shadow, and symmetric /docs/ + hash auth redirects', async () => {
+    // #4: Symmetric /docs/ & hash route handling in detectAuthRedirect
+    expect(
+      detectAuthRedirect('https://app.example.test/docs/authorize', 'https://app.example.test/login', 'en'),
+    ).toBeDefined();
+    expect(
+      detectAuthRedirect('https://app.example.test/dashboard', 'https://app.example.test/#/docs/authorize', 'en'),
+    ).toBeUndefined();
+    expect(
+      detectAuthRedirect('https://app.example.test/dashboard', 'https://app.example.test/#/user/login?next=/dashboard', 'en'),
+    ).toBeDefined();
+
+    // #1: Fullscreen wrapper enclosing dialogEl that contains its own <header>/<section>/<footer> MUST still scope to dialogEl
+    const pWrapLm = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await pWrapLm.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        #bg-lm-btn { margin: 40px; width: 140px; height: 36px; }
+        #wrap-lm { position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 50; }
+        #dlg-lm { position: fixed; right: 16px; bottom: 16px; width: 320px; height: 140px; background: #fff; padding: 12px; }
+      </style>
+      <main><button id="bg-lm-btn">Background</button></main>
+      <div id="wrap-lm">
+        <div id="dlg-lm" role="dialog" aria-modal="true">
+          <header><h3>Confirm</h3></header>
+          <section><p>Proceed?</p></section>
+          <footer><button id="dlg-lm-ok">OK</button></footer>
+        </div>
+      </div>`);
+      const exWrapLm = unpackExtractedVisualAtomsResult(
+        await pWrapLm.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(exWrapLm.atoms.some((a) => a.selector === '#dlg-lm-ok')).toBe(true);
+      expect(exWrapLm.atoms.some((a) => a.selector === '#bg-lm-btn')).toBe(false);
+    } finally {
+      await pWrapLm.close();
+    }
+
+    // #2a: Nested showModal() (<dialog id="outer-m"> containing <dialog id="inner-m">) MUST scope strictly to #inner-m
+    const pNested = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await pNested.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        #outer-m { width: 400px; height: 240px; padding: 16px; }
+        #inner-m { width: 240px; height: 100px; padding: 12px; }
+      </style>
+      <dialog id="outer-m">
+        <button id="outer-btn">Outer Action</button>
+        <dialog id="inner-m"><button id="inner-btn">Inner Confirm</button></dialog>
+      </dialog>
+      <script>
+        document.getElementById('outer-m').showModal();
+        document.getElementById('inner-m').showModal();
+      </script>`);
+      const exNested = unpackExtractedVisualAtomsResult(
+        await pNested.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
+      );
+      expect(exNested.atoms.some((a) => a.selector === '#inner-btn')).toBe(true);
+      expect(exNested.atoms.some((a) => a.selector === '#outer-btn')).toBe(false);
+      expect(exNested.webTargets?.map((t) => t.selector)).toEqual(['#inner-btn']);
+    } finally {
+      await pNested.close();
+    }
+
+    // #2b: Icon-only 260x89 showModal() isolates T0 background identically to text showModal() AND keeps T1 normal confidence
+    const pIconModal = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await pIconModal.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        #bg-icon-btn { margin: 40px; width: 140px; height: 36px; }
+        #icon-dlg { width: 260px; height: 89px; padding: 12px; display: flex; gap: 2px; align-items: center; }
+        #icon-dlg button { width: 20px; height: 20px; border: 0; background: #2563eb; }
+      </style>
+      <main><button id="bg-icon-btn">Background</button></main>
+      <dialog id="icon-dlg">
+        <button id="ico-1" aria-label="Approve"></button>
+        <button id="ico-2" aria-label="Reject"></button>
+      </dialog>
+      <script>document.getElementById('icon-dlg').showModal();</script>`);
+      const exIcon = unpackExtractedVisualAtomsResult(
+        await pIconModal.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
+      );
+      expect(exIcon.atoms.some((a) => a.selector === '#bg-icon-btn')).toBe(false);
+      expect(exIcon.webTargets?.map((t) => t.selector)).toEqual(['#ico-1', '#ico-2']);
+      const resIcon = analyzeAtomsAndOptical({
+        ...exIcon,
+        platform: 'web',
+        analyzerOptions: { guidelines: 'web-wcag' },
+      });
+      expect(resIcon.coverage?.extractionConfidence).toBe('normal');
+      expect(resIcon.guidelines?.state).toBe('measured');
+      expect(resIcon.guidelines?.items).toHaveLength(2);
+    } finally {
+      await pIconModal.close();
+    }
+
+    // #3: Transparent border & box-shadow on ::before MUST NOT count as painted surface (keeps 15x15 icon separation)
+    const pTransPseudo = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });
+    try {
+      await pTransPseudo.setContent(`<!doctype html><style>
+        * { box-sizing: border-box; margin: 0; }
+        body { background: #fff; }
+        .tp-bar { position: absolute; left: 20px; top: 20px; width: 120px; height: 44px; background: #edf0f2; }
+        .tp-btn { position: absolute; top: 22px; width: 40px; height: 40px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; }
+        .tp-btn::before { content: ""; position: absolute; inset: 2px; border: 1px solid transparent; box-shadow: 0 0 0 1px transparent; background: transparent; }
+        #tp-1 { left: 22px; }
+        #tp-2 { left: 58px; }
+      </style>
+      <div class="tp-bar"></div>
+      <button id="tp-1" class="tp-btn" aria-label="Undo"><div style="width:15px;height:15px;background:#111"></div></button>
+      <button id="tp-2" class="tp-btn" aria-label="Redo"><div style="width:15px;height:15px;background:#111"></div></button>`);
+      const exTp = unpackExtractedVisualAtomsResult(
+        await pTransPseudo.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const resTp = analyzeAtomsAndOptical({
+        atoms: exTp.atoms,
+        viewport: exTp.viewport,
+        pageMeta: exTp.pageMeta,
+        opticalOcclusions: exTp.opticalOcclusions,
+        decodedScreenshot: decodePng(await pTransPseudo.screenshot()),
+        scaleFactor: 2,
+      });
+      expect(resTp.findings.filter((f) => f.rule === 'element-overlap')).toHaveLength(0);
+    } finally {
+      await pTransPseudo.close();
+    }
+  });
 });

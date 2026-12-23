@@ -701,6 +701,29 @@ const DOCS_OR_CONTENT_PREFIX_RE =
 const AUTH_REDIRECT_PATH_RE =
   /(?:(?:^|\/)(?:login|log-in|log_in|signin|sign-in|sign_in|authorize)(?:\/[^/]*)?$|(?:^|\/)(?:auth|sso|oauth2?|connect|openid-connect)\/(?:v\d+\/)?(?:login|log-in|signin|sign-in|authorize|authenticate|auth|saml|oidc|callback)\/?$|^\/(?:auth|authenticate|sso|oauth2?)\/?$)/i;
 
+function normalizeRouteTarget(url: URL): {
+  readonly pathname: string;
+  readonly hashPath: string;
+  readonly key: string;
+} {
+  const pathname = url.pathname || '/';
+  const hashPath = url.hash.startsWith('#/') ? url.hash.slice(1).split('?')[0] : '';
+  return { pathname, hashPath, key: `${pathname}${hashPath}` };
+}
+
+function isAuthPath(path: string): boolean {
+  if (!path || DOCS_OR_CONTENT_PREFIX_RE.test(path)) return false;
+  return AUTH_REDIRECT_PATH_RE.test(path);
+}
+
+function isAuthRoute(url: URL): boolean {
+  const { pathname, hashPath } = normalizeRouteTarget(url);
+  if (hashPath) {
+    return isAuthPath(hashPath) || (pathname !== '/' && isAuthPath(pathname));
+  }
+  return isAuthPath(pathname);
+}
+
 export function detectAuthRedirect(
   requestedUrl: string,
   finalUrl: string,
@@ -714,12 +737,11 @@ export function detectAuthRedirect(
   } catch {
     return undefined;
   }
-  const reqTarget = `${req.pathname}${req.hash.startsWith('#/') ? req.hash.slice(1).split('?')[0] : ''}`;
-  const finTarget = `${fin.pathname}${fin.hash.startsWith('#/') ? fin.hash.slice(1).split('?')[0] : ''}`;
-  if (reqTarget === finTarget) return undefined;
-  if (DOCS_OR_CONTENT_PREFIX_RE.test(finTarget)) return undefined;
-  if (AUTH_REDIRECT_PATH_RE.test(reqTarget)) return undefined;
-  if (!AUTH_REDIRECT_PATH_RE.test(finTarget)) return undefined;
+  const reqNorm = normalizeRouteTarget(req);
+  const finNorm = normalizeRouteTarget(fin);
+  if (reqNorm.key === finNorm.key) return undefined;
+  if (isAuthRoute(req)) return undefined;
+  if (!isAuthRoute(fin)) return undefined;
   const authRedirectWarning = pickLang(
     lang,
     `目标页面发生登录/鉴权重定向：请求 ${requestedUrl} 实际落至 ${finalUrl}（当前扫描结果为登录页而非目标业务页，请注入会话后复扫）`,

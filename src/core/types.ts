@@ -384,6 +384,8 @@ export interface PageDomMeta {
   readonly horizontalOverflowRect?: BoxRect;
   /** True when the page has a docked full-height left or right navigation sidebar (`<aside>`/`<nav>`), making whole-viewport L/R margin symmetry inapplicable. */
   readonly hasDockedSidebar?: boolean;
+  /** True when extraction intentionally narrowed its scope to a topmost active modal dialog overlay. */
+  readonly scopedToModal?: boolean;
   /** Table header-to-cell column alignment drifts observed in visible tables. */
   readonly tableColumnDrifts?: readonly TableColumnDriftSignal[];
   /** Broken or aspect-ratio-distorted `<img>` elements observed in viewport. */

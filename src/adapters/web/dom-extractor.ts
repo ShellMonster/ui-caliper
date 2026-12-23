@@ -157,7 +157,7 @@ const atom = record({
 });
 const pageSignals = record({}, {
   horizontalOverflowPx: finite, horizontalOverflowSelector: string, horizontalOverflowLabel: string,
-  horizontalOverflowRect: box, hasDockedSidebar: boolean, watermarksIsolated: count, separatorRects: array(box, 64),
+  horizontalOverflowRect: box, hasDockedSidebar: boolean, scopedToModal: boolean, watermarksIsolated: count, separatorRects: array(box, 64),
   tableColumnDrifts: array(record({
     tableSelector: string, tableLabel: string, columnIndex: count, headerLabel: string, headerRect: box,
     cellRect: box, leftDeltaPx: finite, rightDeltaPx: finite,
@@ -1279,6 +1279,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
   const OVERLAY_PRUNE_SELECTOR =
     '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], [role="listbox"], [role="menu"]';
 
+  let scopedToModal = false;
   if (!rootScope) {
     if (excludeOverlays) {
       rootScope = document.body;
@@ -1324,7 +1325,16 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
               if (hit.contains(dialogEl)) {
                 // Dedicated fullscreen modal wrapper enclosing dialogEl (must not be the app shell
                 // hosting non-dialog landmarks or interactive app controls outside dialogEl).
-                if (hit.querySelector(APP_LANDMARK_SEL) !== null) continue;
+                // Landmarks inside dialogEl itself (e.g. modal <header>/<section>/<footer>) are valid.
+                const landmarks = hit.querySelectorAll(APP_LANDMARK_SEL);
+                let hasForeignLandmark = false;
+                for (let li = 0; li < Math.min(landmarks.length, 24); li++) {
+                  if (!dialogEl.contains(landmarks[li])) {
+                    hasForeignLandmark = true;
+                    break;
+                  }
+                }
+                if (hasForeignLandmark) continue;
                 const interactives = hit.querySelectorAll(APP_INTERACTIVE_SEL);
                 let hasForeignInteractive = false;
                 for (let ii = 0; ii < Math.min(interactives.length, 24); ii++) {
@@ -1373,38 +1383,23 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         ];
         for (const [px, py] of pts) {
           const hits = document.elementsFromPoint(px, py);
-          if (hits.some((h) => el.contains(h))) return true;
-        }
-        return false;
-      });
-      const hasExtractableDialogContent = local((el: HTMLElement): boolean => {
-        if ((el.textContent ?? '').trim().length > 0) return true;
-        const nodes = el.querySelectorAll(
-          'button, a, input, select, textarea, h1, h2, h3, h4, h5, h6, img, svg, [role="button"], [role="textbox"]',
-        );
-        const cap = Math.min(nodes.length, 12);
-        for (let i = 0; i < cap; i++) {
-          const n = nodes[i];
-          if (n.matches('input, select, textarea, h1, h2, h3, h4, h5, h6, img, svg')) return true;
-          const nr = getRect(n);
-          if (nr.width >= 24 && nr.height >= 20) return true;
+          for (let hi = 0; hi < hits.length; hi++) {
+            const hitModal = hits[hi].closest('dialog:modal');
+            if (hitModal) {
+              // For nested showModal() dialogs, only credit hits whose nearest :modal ancestor is `el` itself.
+              if (hitModal === el) return true;
+              break;
+            }
+          }
         }
         return false;
       });
       const isModalRootOverlay = local((el: HTMLElement): boolean => {
         if (el.hasAttribute('data-drawer-stack-layer')) return true;
         if (matchesNativeModal(el)) {
-          // Only the topmost active top-layer `:modal` receives pointer hits; inert lower modals
-          // behind it do not. Require extractable content only for bare `<dialog>` without an
-          // explicit dialog role so empty tiny target-only fixtures keep page-level confidence.
-          if (!isTopmostActiveModal(el)) return false;
-          if (
-            el.matches('[role="dialog"], [role="alertdialog"]') ||
-            hasExtractableDialogContent(el)
-          ) {
-            return true;
-          }
-          return false;
+          // Only the topmost active top-layer `:modal` receives pointer hits; inert lower or outer
+          // nested modals behind it do not. Isolate uniformly regardless of text vs icon content.
+          return isTopmostActiveModal(el);
         }
         const ariaModal = el.getAttribute('aria-modal');
         if (ariaModal === 'false') {
@@ -1471,6 +1466,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         });
 
       rootScope = overlays.length > 0 ? overlays[overlays.length - 1] : document.body;
+      scopedToModal = overlays.length > 0;
     }
   }
 
@@ -6198,16 +6194,32 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             return false;
           }
           if (ps.content !== '""' && ps.content !== "''" && ps.content !== '') return true;
+          const hasSideBorder = local((width: string, style: string, color: string): boolean => {
+            if ((Number.parseFloat(width) || 0) < 0.5 || style === 'none' || style === 'hidden') {
+              return false;
+            }
+            const rgba = parseCssRgba(color);
+            return rgba === null ? color !== 'transparent' : rgba[3] > 0.02;
+          });
           const hasPseudoBorder =
-            (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 ||
-            (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 ||
-            (Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 ||
-            (Number.parseFloat(ps.borderLeftWidth) || 0) >= 0.5;
+            hasSideBorder(ps.borderTopWidth, ps.borderTopStyle, ps.borderTopColor) ||
+            hasSideBorder(ps.borderRightWidth, ps.borderRightStyle, ps.borderRightColor) ||
+            hasSideBorder(ps.borderBottomWidth, ps.borderBottomStyle, ps.borderBottomColor) ||
+            hasSideBorder(ps.borderLeftWidth, ps.borderLeftStyle, ps.borderLeftColor);
+          const hasVisibleShadow = local((shadow: string): boolean => {
+            if (!shadow || shadow === 'none') return false;
+            const colorTokens = shadow.match(/rgba?\([^)]*\)/gi);
+            if (!colorTokens || colorTokens.length === 0) return !/\btransparent\b/i.test(shadow);
+            return colorTokens.some((tok) => {
+              const rgba = parseCssRgba(tok);
+              return rgba === null ? true : rgba[3] > 0.02;
+            });
+          });
           return (
             !isTransparentBg(ps.backgroundColor) ||
             hasVisibleBgImage(ps.backgroundImage) ||
             hasPseudoBorder ||
-            (ps.boxShadow !== 'none' && ps.boxShadow !== '')
+            hasVisibleShadow(ps.boxShadow)
           );
         });
         const hasSelfPseudoPaint =
@@ -8114,11 +8126,12 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       }
     }
 
-    if (containerOverflows.length > 0 || separatorRects.length > 0) {
+    if (containerOverflows.length > 0 || separatorRects.length > 0 || scopedToModal) {
       pageMeta = {
         ...pageMeta,
         ...(containerOverflows.length > 0 ? { containerOverflows } : {}),
         ...(separatorRects.length > 0 ? { separatorRects } : {}),
+        ...(scopedToModal ? { scopedToModal: true } : {}),
       };
     }
 
