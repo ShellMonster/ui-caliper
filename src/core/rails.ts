@@ -602,12 +602,21 @@ const MAX_LOW_CONTRAST_SCORE_PENALTY = 18;
 function computeFindingPenalty(findings: readonly LayoutFinding[]): number {
   let penalty = 0;
   let lowContrastPenalty = 0;
+  const repetitions = new Map<string, number>();
   const contrastClusterTail = new Map<string, number>();
 
   for (const f of findings) {
     const baseWeight = f.severity === 'error' ? 6 : 2.5;
     if (f.rule !== 'low-contrast-text') {
-      penalty += baseWeight;
+      const group = f.subject.controlGroupId ?? f.subject.directParentId;
+      if (!group) {
+        penalty += baseWeight;
+        continue;
+      }
+      const key = JSON.stringify([f.rule, f.severity, f.subject.regionId, f.subject.kind, group]);
+      const count = repetitions.get(key) ?? 0;
+      repetitions.set(key, count + 1);
+      penalty += baseWeight * 0.5 ** count;
       continue;
     }
     const ratioBucket =
@@ -1571,6 +1580,12 @@ export function analyzeRailGrid(
                 ? gapX <= Math.max(opts.maxHeightCompareGapPx, 200)
                 : true));
           if (
+            (leftAtom.subKind === 'segmented') === (rightAtom.subKind === 'segmented') &&
+            (leftAtom.controlTag === 'pill') === (rightAtom.controlTag === 'pill') &&
+            !(leftAtom.subKind === 'button' && rightAtom.subKind === 'button' &&
+              leftAtom.controlGroupId && rightAtom.controlGroupId &&
+              leftAtom.controlGroupId !== rightAtom.controlGroupId &&
+              (leftAtom.wrapAxis || rightAtom.wrapAxis)) &&
             !isCircularVsNonCircularCentered &&
             !isIconVsWide &&
             !isWebPillVsWideButton &&

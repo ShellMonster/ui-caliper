@@ -145,7 +145,7 @@ const atom = record({
   insideScrollWrapper: boolean, isPlaceholder: boolean, isDisabled: boolean, isInlineLink: boolean, isLeftAlignedContent: boolean,
   isVerticalStackControl: boolean, inTableCell: boolean, isCircularControl: boolean, inTableBodyCell: boolean,
   inStickyTableCell: boolean, isVerticallyStackedInCell: boolean, isRightAlignedText: boolean,
-  isFlexStretched: boolean, hasLeadingIcon: boolean, hasTrailingIcon: boolean,
+  wrapAxis: oneOf('horizontal', 'vertical'), isFlexStretched: boolean, hasLeadingIcon: boolean, hasTrailingIcon: boolean,
   floatingBadgeRects: array(box, 24), textLineRects: array(box, 12), clippedFocusContainerRect: box,
   orientedQuad: array(finite, 8, true), contentBounds: record(edges),
   iconTextHint: record({ icon: box, text: box, textColor: rgb }, {
@@ -1156,6 +1156,14 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       }
     }
 
+    // Wide tracks need evidence that the options tile the surface, unlike a toolbar.
+    const tilesTrack = local(() => {
+      if (children.length > 12 || el.closest('header, nav, [role="navigation"]')) return false;
+      const widths = children.map(c => getRect(c).width);
+      return widths.every(w => w > 0) &&
+        widths.reduce((sum, w) => sum + w, 0) >= rect.width * 0.9;
+    });
+
     // 2. Structural bordered/clipped horizontal button group (e.g. Week | Month | Year)
     const clips =
       style.overflowX === 'hidden' ||
@@ -1163,7 +1171,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       style.overflowY === 'hidden' ||
       style.overflowY === 'clip';
     const radius = Number.parseFloat(style.borderTopLeftRadius) || 0;
-    if ((hasBorder || clips) && (clips || radius >= 4) && rect.width <= 480) {
+    if ((hasBorder || clips) && (clips || radius >= 4) && (rect.width <= 480 || tilesTrack())) {
       if (children.every((c) => c.tagName === 'BUTTON')) {
         const sortedRects = children.map((c) => getRect(c)).sort((a, b) => a.left - b.left);
         let allSameRowTight = true;
@@ -1198,7 +1206,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     if (
       (hasBorder || hasBg) &&
       radius >= 6 &&
-      rect.width <= 320 &&
+      (rect.width <= 320 || tilesTrack()) &&
       children.length >= 2 &&
       children.length <= 5 &&
       !el.closest('header, nav, [role="navigation"]') &&
@@ -2015,6 +2023,23 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         el.children.length <= 3 &&
         !el.querySelector('a, button, input, select, textarea');
 
+      // A section can be both a content container and a divider. Record only its
+      // painted edge and continue normal extraction for the section itself.
+      if (!isSemanticSep && !isInteractiveTag && el.children.length > 0) {
+        const css = getStyle(el);
+        const thickness = Number.parseFloat(css.borderBottomWidth);
+        if (thickness >= 0.5 && thickness <= 3 && css.borderBottomStyle !== 'none' &&
+            css.borderTopStyle === 'none' && css.borderLeftStyle === 'none' &&
+            css.borderRightStyle === 'none' && !isTransparentBg(css.borderBottomColor) &&
+            css.visibility === 'visible' && Number(css.opacity) >= minVisibleOpacity) {
+          const box = getRect(el);
+          if (box.width >= 60 && (!viewportOnly || (box.bottom >= minY && box.bottom <= maxY &&
+              box.right >= minX && box.left <= maxX)) && isVisibleWithinClippingAncestors(el)) {
+            separatorRects.push(toBoxRect(new DOMRect(box.left, box.bottom - thickness, box.width, thickness)));
+            return false;
+          }
+        }
+      }
       if (!isSemanticSep && !isCandidateLabeledDivider) {
         if (el.children.length > 0 || rawTxt.length > 0) return false;
       }
@@ -6144,10 +6169,14 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         (item.subKind === 'button' || item.subKind === 'pill' || item.subKind === 'field') &&
         typeof document.elementsFromPoint === 'function'
       ) {
-        const bgRgba = parseCssRgba(st.backgroundColor);
+        // CSS Color 4 computed colors (oklab, color(display-p3 ...), etc.)
+        // expose alpha after a slash even when RGB conversion is unavailable.
+        const slashAlpha = st.backgroundColor.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+        const alpha = slashAlpha ? Number(slashAlpha[1]) / (slashAlpha[2] ? 100 : 1)
+          : parseCssRgba(st.backgroundColor)?.[3] ?? 1;
         const selfOp = Number.parseFloat(st.opacity);
         const isSemiTransparent =
-          (bgRgba !== null && bgRgba[3] < 0.85) || (Number.isFinite(selfOp) && selfOp < 0.85);
+          alpha < 0.85 || (Number.isFinite(selfOp) && selfOp < 0.85);
         if (isSemiTransparent) {
           const hitX = Math.max(1, Math.min(vw - 1, item.rect.midX));
           const hitY = Math.max(1, Math.min(vh - 1, item.rect.midY));
@@ -6185,6 +6214,14 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         }
       }
 
+      let layoutParent = item.kind === 'control' ? getComposedParent(item.el) : null;
+      for (let depth = 0; layoutParent && depth < 4 && getStyle(layoutParent).display === 'contents'; depth++) {
+        layoutParent = getComposedParent(layoutParent);
+      }
+      const layout = layoutParent && getStyle(layoutParent);
+      const wrapAxis = layout?.display.endsWith('flex') && layout.flexWrap !== 'nowrap'
+        ? layout.flexDirection.startsWith('row') ? 'vertical' : 'horizontal'
+        : undefined;
       const controlGroupId = item.kind === 'control' ? getControlGroupId(item.el) : undefined;
       const columnGroupId = item.kind === 'control' ? getColumnGroupId(item.el) : undefined;
       const formId =
@@ -6224,6 +6261,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         bottomBorderRadiusPx: item.bottomBorderRadiusPx,
         directParentId: item.kind === 'card' ? getDirectParentId(getComposedParent(item.el)) : undefined,
         controlGroupId,
+        wrapAxis,
         columnGroupId,
         formId,
         embeddedInFieldId,

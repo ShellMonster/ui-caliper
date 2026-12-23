@@ -7,7 +7,7 @@ import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage } from '../src/core/png-codec.js';
-import { buildOverlayDto, analyzeRailGrid } from '../src/core/rails.js';
+import { buildOverlayDto, analyzeRailGrid, computeGridScore } from '../src/core/rails.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
 import type { PageScanResult, VisualAtom } from '../src/core/types.js';
 
@@ -1194,5 +1194,48 @@ describe('Astra review P1 & P2 regression suite', () => {
         (f) => f.anchor.id === 'hdr-btn' && f.subject.id === 'ordinary-large-card',
       ),
     ).toBe(true);
+  });
+});
+
+describe('layout peer boundaries', () => {
+  const viewport = { width: 1280, height: 800 };
+  it('splits header/list groups and wrap lines but keeps actual stack outliers', () => {
+    const stack = [20, 76, 116, 156].map((y, i) => atom(String(i), 100, y, 100, 32,
+      { controlGroupId: 'list' }));
+    const gaps = (items: VisualAtom[]) => analyzeSpacingAndGeometry(items, viewport).findings
+      .filter(f => f.rule === 'sibling-gap-inconsistent');
+    expect(gaps(stack)).toHaveLength(1);
+    expect(gaps([{ ...stack[0], controlGroupId: 'header' }, ...stack.slice(1)])).toHaveLength(0);
+    expect(gaps(stack.map(a => ({ ...a, wrapAxis: 'vertical' })))).toHaveLength(0);
+  });
+
+  it('separates passive cards and reports a uniform four-side padding change once', () => {
+    const cards = [16, 16, 28].map((pad, i) => {
+      const x = i * 320 + 20;
+      return atom('card' + i, x, 40, 300, 160, {
+        kind: 'card', subKind: 'card', contentBounds: atom('content', x + pad, 40 + pad,
+          300 - 2 * pad, 160 - 2 * pad).rect,
+      });
+    });
+    const controls = cards.map(c => atom('action' + c.id, c.rect.left + 40, 90, 80, 32,
+      { ancestorAtomIds: [c.id] }));
+    const check = (count: number) => analyzeSpacingAndGeometry([...cards, ...controls.slice(0, count)], viewport)
+      .findings.filter(f => f.rule === 'card-padding-inconsistent');
+    expect(check(2)).toHaveLength(0);
+    expect(check(3)).toHaveLength(1);
+    expect(check(3)[0].deltaPx).toBe(12);
+  });
+
+  it('preserves input/button height errors and discounts only repeated peers', () => {
+    const field = atom('field', 30, 30, 160, 32, { subKind: 'field', controlTag: 'input' });
+    const button = atom('action', 198, 34, 80, 24, { controlGroupId: 'actions' });
+    const height = (left: VisualAtom) => analyzeRailGrid([left, button], viewport).findings
+      .filter(f => f.rule === 'row-height-inconsistent');
+    expect(height({ ...field, subKind: 'segmented' })).toHaveLength(0);
+    expect(height(field)).toHaveLength(1);
+    const f = { ...height(field)[0], subject: button, severity: 'error' as const };
+    const metrics = { totalAtoms: 10, railCoverageRatio: 1, offRailRatio: 0 };
+    expect(computeGridScore(metrics, [f, f, f])).toBe(89.5);
+    expect(computeGridScore(metrics, [f, { ...f, subject: { ...button, controlGroupId: 'other' } }])).toBe(88);
   });
 });

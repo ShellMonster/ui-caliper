@@ -179,6 +179,8 @@ export interface VisualAtom {
   readonly directParentId?: string;
   /** Semantic/structural peer group container ID for controls (e.g. a shared filter list, nav `<ul>`, or toolbar group). */
   readonly controlGroupId?: string;
+  /** Cross axis of a wrapping flex parent. Items on separate lines are not a stack. */
+  readonly wrapAxis?: 'horizontal' | 'vertical';
   /** Independent multi-column layout branch ID for controls inside side-by-side vertical flex/grid columns. */
   readonly columnGroupId?: string;
   /** Identifier of the enclosing `<form>` container, used to identify compound input-prefix/suffix search groups. */

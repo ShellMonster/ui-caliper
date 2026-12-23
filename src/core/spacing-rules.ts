@@ -559,6 +559,8 @@ export function analyzeSpacingAndGeometry(
   ) => {
     const a = canonicalIndex.get(subject)!;
     const b = canonicalIndex.get(anchor)!;
+    // Equal signed deviations on multiple sides describe one padding change.
+    if (rule === 'card-padding-inconsistent') dedupeSuffix = String(round2(deltaPx));
     const key = `${rule}:${Math.min(a, b)}|${Math.max(a, b)}:${dedupeSuffix}`;
     if (seenKeys.has(key)) return;
     findingAttempts++;
@@ -704,7 +706,10 @@ export function analyzeSpacingAndGeometry(
       const isTableCellBoundary =
         orientation === 'horizontal' && prev.tableCellId !== cur.tableCellId;
       const hasVisualSeparator = hasSeparatorBetween(prev.rect, cur.rect, orientation);
-      if (isControlFamilyChange || isTableCellBoundary || crossedNavBoundary || hasVisualSeparator) {
+      const layoutBoundary = prev.kind === 'control' && cur.kind === 'control' &&
+        (prev.wrapAxis === orientation || cur.wrapAxis === orientation ||
+          (prev.controlGroupId && cur.controlGroupId && prev.controlGroupId !== cur.controlGroupId));
+      if (layoutBoundary || isControlFamilyChange || isTableCellBoundary || crossedNavBoundary || hasVisualSeparator) {
         if (currentRun.length >= 1) runs.push(currentRun);
         currentRun = [];
         crossedNavBoundary = false;
@@ -1248,7 +1253,10 @@ export function analyzeSpacingAndGeometry(
       const v = getVal(s);
       if (v < 4 || v > 48) continue;
       // Separate docked sidebar/complementary widgets (`<aside>`) and fixed overlay banners from main content cards
-      const tierKey = `${s.depth}|${s.card.inAsideContainer ? 'aside' : 'main'}|${s.card.fixedOverlayGroupId ?? ''}`;
+      // Do not mix passive content surfaces with interactive panels.
+      const interactive = cardChildren.get(s.card.id)?.some(child =>
+        child.kind === 'control' && child.subKind !== 'label' && child.subKind !== 'pill');
+      const tierKey = `${interactive ? 'interactive' : 'content'}|${s.depth}|${s.card.inAsideContainer ? 'aside' : 'main'}|${s.card.fixedOverlayGroupId ?? ''}`;
       const list = byTier.get(tierKey) ?? [];
       list.push(s);
       byTier.set(tierKey, list);

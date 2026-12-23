@@ -1449,8 +1449,9 @@ export function measurePillOpticalInImage(
       let rowCount = 0;
       let rowFirstX = -1;
       let rowLastX = -1;
-      const rowSampleStride = Math.max(1, Math.floor((xEnd - xStart) / 28));
-      let rowSamplesAdded = 0;
+      // One strongest ink sample per horizontal bin. A fixed stride can lock
+      // onto the same antialiased column of every monospace glyph.
+      let lastBin = -1;
       for (let x = xStart; x < xEnd; x++) {
         if (hasBadgeMasks && isInBadgeMask(x, y)) continue;
         const pxRgb = rgbAt(img, x, y);
@@ -1459,14 +1460,14 @@ export function measurePillOpticalInImage(
           rowCount++;
           if (rowFirstX === -1) rowFirstX = x;
           rowLastX = x;
-          if (
-            collectContrast &&
-            rowSamplesAdded < 28 &&
-            inkSamples.length < 1200 &&
-            (rowCount === 1 || (x - xStart) % rowSampleStride === 0)
-          ) {
-            rowSamplesAdded++;
-            inkSamples.push({ dist, rgb: [pxRgb[0], pxRgb[1], pxRgb[2]] });
+          if (collectContrast) {
+            const bin = Math.floor((x - xStart) * 28 / (xEnd - xStart));
+            if (bin !== lastBin && inkSamples.length < 1200) {
+              inkSamples.push({ dist, rgb: pxRgb });
+              lastBin = bin;
+            } else if (bin === lastBin && dist > inkSamples[inkSamples.length - 1].dist) {
+              inkSamples[inkSamples.length - 1] = { dist, rgb: pxRgb };
+            }
           }
         }
       }
@@ -2025,7 +2026,9 @@ export function analyzePillOpticalAlignment(
       const threshold =
         (metrics.hasDescender ? minAsymmetryWithDescender : minAsymmetry) +
         Math.max(allDescenderPillExtra, arabicPillExtra);
-      const minCentroidShift = metrics.hasDescender
+      const shortNumericBadge = atom.controlTag === 'pill' && atom.text &&
+        /^(?=.*[0-9])[a-z0-9.]{2,5}$/i.test(atom.text) && Math.min(metrics.topGap, metrics.bottomGap) >= 3;
+      const minCentroidShift = shortNumericBadge ? 1.5 : metrics.hasDescender
         ? Math.max(1.25, threshold * 0.5)
         : Math.max(0.75, threshold * 0.45);
       const centroidConfirmed =
@@ -2208,6 +2211,8 @@ export function analyzePillOpticalAlignment(
         // a 44px `a "New"` chip against a 240px wide search trigger button in the same topbar).
         if (
           refAtom.subKind === item.atom.subKind &&
+          refAtom.controlTag === item.atom.controlTag &&
+          refAtom.controlGroupId === item.atom.controlGroupId &&
           wRatio <= 3.0 &&
           overlap >= minH * 0.5 &&
           Math.abs(ref.height - cur.height) <= 4
@@ -2319,7 +2324,11 @@ export function analyzePillOpticalAlignment(
       : (x.pillRect.right - x.iconRect.midX) - (y.pillRect.right - y.iconRect.midX);
     const spanDrift = Math.abs(insetDelta - centerDelta);
     return (
-      Math.abs(centerDelta) <= 0.5 &&
+      // Asymmetric SVG strokes can move the ink center by one pixel
+      // while both labels and the outer icon edges stay fixed.
+      (Math.abs(centerDelta) <= 0.5 ||
+        (Math.abs(centerDelta) <= 1 && insetDelta === 0 &&
+          Math.abs(centerDelta - (x.iconRect.width - y.iconRect.width) / 2) <= 0.25)) &&
       Math.abs(insetDelta) <= 1 &&
       spanDrift <= 1 && spanDrift < iconGapDriftMin
     );

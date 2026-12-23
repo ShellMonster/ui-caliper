@@ -4,6 +4,7 @@ import { createPixelImage } from '../src/core/png-codec.js';
 import type { VisualAtom } from '../src/core/types.js';
 
 interface Button {
+  badge?: string;
   iconWidth?: number;
   iconX?: number;
   leading?: boolean;
@@ -41,9 +42,10 @@ function measure(buttons: Button[], options: PillOpticalOptions = {}) {
     block(textX, textY, words ? 26 : 56, textHeight);
     if (words) block(textX + 31, textY, 25, textHeight);
     const id = String(index + 1);
-    const text = words ? 'Open Menu' : 'Select';
+    const text = button.badge ?? (words ? 'Open Menu' : 'Select');
     return {
       id, kind: 'control', subKind: 'button', tag: 'button', text, label: text,
+      ...(button.badge ? { controlTag: 'pill', subKind: 'pill' as const } : {}),
       selector: '#' + id, regionId: 'toolbar', ancestorAtomIds: [],
       hasLeadingIcon: button.leading, hasTrailingIcon: false, fontSizePx: fontSize,
       rect: { left, top, width, height, right: left + width, bottom: top + height,
@@ -96,6 +98,18 @@ describe('icon and text ink in compact controls', () => {
     expect(subjects(gap)).toEqual([]);
     const moved = measure([wide, wide, { ...narrow, textX: 36.5, wrapped }]);
     expect(moved.subjects(gap)).toEqual(['3']);
+  });
+
+  it('tolerates small numeric badge offsets but keeps genuine vertical drift', () => {
+    const badge = { badge: '74ms', textHeight: 14, leading: false };
+    expect(measure([{ ...badge, textY: -1 }]).subjects('pill-text-vertical-asymmetry')).toEqual([]);
+    expect(measure([{ ...badge, textY: -3 }]).subjects('pill-text-vertical-asymmetry')).toEqual(['1']);
+  });
+
+  it('allows a one-pixel contour shift only with fixed outer edges and labels', () => {
+    const other = { iconWidth: 16, iconX: 19 };
+    expect(measure([wide, other]).subjects(gap)).toEqual([]);
+    expect(measure([wide, { ...other, textX: 35 }]).subjects(gap)).toEqual(['2']);
   });
 
   it('requires matching centers and type size, and retains combined-content asymmetry', () => {
