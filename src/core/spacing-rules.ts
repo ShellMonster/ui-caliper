@@ -3111,7 +3111,7 @@ export function analyzeSpacingAndGeometry(
           ),
           {
             kind: 'touch-target',
-            measuredPx: round2(Math.min(hit.rect.width, hit.rect.height)),
+            ...(kind === 'measured' ? { measuredPx: round2(Math.min(hit.rect.width, hit.rect.height)) } : {}),
             expectedPx: minTouchTarget,
             ...(hit.source ? { evidenceSource: hit.source } : {}),
             ...(kind === 'estimated' ? { isInferred: true } : {}),

@@ -27,7 +27,7 @@ const readFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf
 interface ExpectedFinding {
   rule: LayoutFinding['rule'];
   axis?: LayoutFinding['axis'];
-  subject?: { text?: string };
+  subject?: { text?: string; rect?: Partial<BoxRect> };
   anchor?: { text?: string };
   deltaPx: number;
   spacingMetrics?: Record<string, unknown>;
@@ -385,10 +385,10 @@ describe('3. Decorative, hidden, and disabled child nodes', () => {
       {
         rule: 'touch-target-too-small',
         axis: 'size',
-        subject: { text: 'Cancel' },
+        subject: { text: 'Cancel', rect: { height: 36 } },
         anchor: { text: 'Cancel' },
         deltaPx: -12,
-        spacingMetrics: { unit: 'dp', measuredPx: 36, expectedPx: 48 },
+        spacingMetrics: { unit: 'dp', evidenceSource: 'accessibility-tree', expectedPx: 48 },
       },
       {
         rule: 'y-rail-row-misalign',
@@ -445,10 +445,10 @@ describe('3. Decorative, hidden, and disabled child nodes', () => {
       {
         rule: 'touch-target-too-small',
         axis: 'size',
-        subject: { text: 'Cancel' },
+        subject: { text: 'Cancel', rect: { height: 36 } },
         anchor: { text: 'Cancel' },
         deltaPx: -8,
-        spacingMetrics: { unit: 'pt', measuredPx: 36, expectedPx: 44 },
+        spacingMetrics: { unit: 'pt', evidenceSource: 'accessibility-tree', expectedPx: 44 },
       },
       {
         rule: 'y-rail-row-misalign',
@@ -1039,10 +1039,10 @@ describe('8. Non-integer densities and scale factors', () => {
         {
           rule: 'touch-target-too-small',
           axis: 'size',
-          subject: { text: 'Secondary' },
+          subject: { text: 'Secondary', rect: { height: 40 } },
           anchor: { text: 'Secondary' },
           deltaPx: -8,
-          spacingMetrics: { unit: 'dp', measuredPx: 40, expectedPx: 48 },
+          spacingMetrics: { unit: 'dp', evidenceSource: 'accessibility-tree', expectedPx: 48 },
         },
         {
           rule: 'row-height-inconsistent',
@@ -1095,10 +1095,10 @@ describe('8. Non-integer densities and scale factors', () => {
         {
           rule: 'touch-target-too-small',
           axis: 'size',
-          subject: { text: 'Secondary' },
+          subject: { text: 'Secondary', rect: { height: 36 } },
           anchor: { text: 'Secondary' },
           deltaPx: -8,
-          spacingMetrics: { unit: 'pt', measuredPx: 36, expectedPx: 44 },
+          spacingMetrics: { unit: 'pt', evidenceSource: 'accessibility-tree', expectedPx: 44 },
         },
         {
           rule: 'row-height-inconsistent',
@@ -1280,10 +1280,10 @@ describe('Integrated adapter regressions (previously gated GAP-1 through GAP-4)'
       {
         rule: 'touch-target-too-small',
         axis: 'size',
-        subject: { text: 'Info' },
+        subject: { text: 'Info', rect: { height: 20 } },
         anchor: { text: 'Info' },
         deltaPx: -28,
-        spacingMetrics: { unit: 'dp', measuredPx: 20, expectedPx: 48 },
+        spacingMetrics: { unit: 'dp', evidenceSource: 'accessibility-tree', expectedPx: 48 },
       },
     ]);
   });

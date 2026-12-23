@@ -8,6 +8,7 @@ import { buildOverlayDto, formatOverlayFindingBadge } from '../src/core/rails.js
 import { RULE_CATALOG } from '../src/core/rule-catalog.js';
 import type { PageScanResult, VisualAtom } from '../src/core/types.js';
 import { describeFinding, summarizeFinding, toReportFinding } from '../src/report/finding-evidence.js';
+import { buildHtmlReport } from '../src/report/html-report.js';
 
 const viewport = { id: 'phone', label: 'Phone', width: 390, height: 844 };
 const button: VisualAtom = {
@@ -22,11 +23,20 @@ function view(analysis: PageScanResult['analysis']): PageScanResult {
 describe.each(['zh', 'en'] as const)('mobile measurement evidence (%s)', lang => {
   const zh = lang === 'zh';
 
+  function touchRow(analysis: PageScanResult['analysis']) {
+    const html = buildHtmlReport([view(analysis)], { lang });
+    const row = html.match(/<tr>[\s\S]*?<\/tr>/g)?.find(tr => tr.includes('touch-target-too-small'));
+    expect(row).toBeDefined();
+    return row!;
+  }
+
   it('uses the measured hit box for the threshold, message, badge and overlay', () => {
     const hitRect = makeBoxRect(114, 98, 154, 138);
     const analysis = analyzeAtomsAndOptical({ atoms: [{ ...button, hitRect }], viewport, platform: 'ios', lang });
     const finding = analysis.findings.find(f => f.rule === 'touch-target-too-small')!;
     expect(finding.message).toContain('40×40pt');
+    expect(finding.spacingMetrics?.measuredPx).toBe(40);
+    expect(touchRow(analysis)).toContain(zh ? '实测 40pt' : 'measured 40pt');
     expect(finding.message).toContain(zh ? '实测命中框' : 'measured hit bounds');
     expect(finding.message).toContain(zh ? '默认推荐' : 'default recommendation');
     expect(finding.message).toContain('44×44pt');
@@ -52,9 +62,14 @@ describe.each(['zh', 'en'] as const)('mobile measurement evidence (%s)', lang =>
     const finding = analysis.findings.find(f => f.rule === 'touch-target-too-small')!;
     const report = toReportFinding(finding, view(analysis));
     expect(report.evidence).toEqual({ measurement: 'none', limitations: [] });
-    expect(report.spacingMetrics).toMatchObject({ measuredPx: 40, evidenceSource: 'heuristic-default', isInferred: true });
+    expect(report.spacingMetrics).toMatchObject({ expectedPx: 44, evidenceSource: 'heuristic-default', isInferred: true });
+    const row = touchRow(analysis);
+    expect(row).toContain('40×40pt');
+    expect(row).toContain('-4pt');
+    expect(row).not.toMatch(/实测\s*\d|\bmeasured\b/i);
+    expect(report.spacingMetrics).not.toHaveProperty('measuredPx');
     expect(summarizeFinding(finding, view(analysis)).subjectRect).toEqual(hitRect);
-    for (const text of [finding.message, describeFinding(report, lang, 'pt').basis]) {
+    for (const text of [finding.message, describeFinding(report, lang, 'pt').basis, row]) {
       expect(text.toLowerCase()).toContain(zh ? '估算命中框' : 'estimated hit bounds');
       expect(text).not.toMatch(/实测命中框|布局框回退|measured hit bounds|layout bounds fallback/i);
     }
@@ -67,6 +82,11 @@ describe.each(['zh', 'en'] as const)('mobile measurement evidence (%s)', lang =>
       const unit = platform === 'ios' ? 'pt' : 'dp';
       expect(formatOverlayFindingBadge(finding, unit)).toContain('32x32<');
       expect(finding.message).toContain(zh ? '布局框回退' : 'layout bounds fallback');
+      const row = touchRow(analysis);
+      expect(row).toContain(zh ? '布局框回退' : 'Layout bounds fallback');
+      expect(row).toContain(`32×32${unit}`);
+      expect(row).not.toMatch(/实测\s*\d|measured\s+\d/i);
+      expect(finding.spacingMetrics).not.toHaveProperty('measuredPx');
       if (platform === 'android') expect(finding.message).toContain(zh ? '建议 48×48dp' : 'recommended 48×48dp');
       const report = toReportFinding(finding, view(analysis));
       expect(report.evidence.limitations).toContain('layout-rect-fallback');

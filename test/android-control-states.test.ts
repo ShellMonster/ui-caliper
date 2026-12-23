@@ -335,9 +335,9 @@ describe('Android control state recognition — GAP-4: independently clickable I
     const { findings } = analyzeAtomsAndOptical({ ...parsed, platform: 'android' });
     expect(findings.filter((f) => f.rule === 'element-overlap' || f.rule === 'element-crowded')).toEqual([]);
     expect(findings.filter((f) => f.rule === 'touch-target-too-small')).toMatchObject([{
-      subject: { text: 'Info' },
+      subject: { text: 'Info', rect: { width: 20, height: 20 } },
       deltaPx: -28,
-      spacingMetrics: { unit: 'dp', measuredPx: 20, expectedPx: 48 },
+      spacingMetrics: { unit: 'dp', evidenceSource: 'accessibility-tree', expectedPx: 48 },
     }]);
   });
 
@@ -375,10 +375,10 @@ describe('Android control state recognition — GAP-4: independently clickable I
     const { findings } = analyzeAtomsAndOptical({ ...parsed, platform: 'android' });
     expect(findings.filter((f) => f.rule === 'touch-target-too-small').map((f) => ({
       text: f.subject.text,
-      measuredPx: f.spacingMetrics?.measuredPx,
+      layoutSize: Math.min(f.subject.rect.width, f.subject.rect.height),
     }))).toEqual([
-      { text: 'Min 12dp', measuredPx: 12 },
-      { text: 'Small ImageButton', measuredPx: 20 },
+      { text: 'Min 12dp', layoutSize: 12 },
+      { text: 'Small ImageButton', layoutSize: 20 },
     ]);
   });
 });
@@ -1029,13 +1029,13 @@ describe('Android clickable host row with standalone clickable icon (Fix 2)', ()
           .filter((f) => f.rule === 'touch-target-too-small')
           .map((f) => ({
             subject: f.subject.selector.split('#').pop(),
-            measuredPx: f.spacingMetrics?.measuredPx,
+            layoutSize: Math.min(f.subject.rect.width, f.subject.rect.height),
             expectedPx: f.spacingMetrics?.expectedPx,
             deltaPx: f.deltaPx,
           }));
         expect(touchFindings).toEqual(
           iconClickable
-            ? [{ subject: 'row_info_icon', measuredPx: 20.19, expectedPx: 48, deltaPx: -27.81 }]
+            ? [{ subject: 'row_info_icon', layoutSize: 20.19, expectedPx: 48, deltaPx: -27.81 }]
             : [],
         );
       }

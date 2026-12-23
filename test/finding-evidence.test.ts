@@ -274,9 +274,9 @@ describe('finding evidence at the report boundary', () => {
       const expectedFinding = {
         rule: 'touch-target-too-small',
         deltaPx: -20,
+        message: expect.stringContaining('28×28dp'),
         spacingMetrics: expect.objectContaining({
           kind: 'touch-target',
-          measuredPx: 28,
           expectedPx: 48,
           evidenceSource: 'accessibility-tree',
           unit: 'dp',
@@ -297,6 +297,7 @@ describe('finding evidence at the report boundary', () => {
       expect(summary.totalFindings).toBeGreaterThan(0);
       expect(summary.totalFindings).toBe(saved.analysis.metrics.findingCount);
       expect(mobile.views[0].findings).toEqual(summary.views[0].findings);
+      expect(summary.views[0].findings[0].spacingMetrics).not.toHaveProperty('measuredPx');
       expect(summary.views[0].findings[0]).toMatchObject(expectedReportFinding);
       expect(saved.analysis.findings[0]).toMatchObject(expectedReportFinding);
       expect(mobile.views[0].findings[0]).toMatchObject(expectedReportFinding);
