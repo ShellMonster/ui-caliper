@@ -20,6 +20,7 @@ import type { SvgReader } from './read/svg.js';
 import type { TextReader } from './read/text.js';
 import { canDescendShadow, shouldPruneUnassignedLightDomChild } from './shadow.js';
 import { createSvgIslandVisitor } from './svg-islands.js';
+import type { V2DomCollector } from './v2-collect.js';
 import { createRowBudgetTracker } from './virtual.js';
 import {
   createNoticeContentTracker,
@@ -68,8 +69,12 @@ export function sampleDom(
   ctx: ExtractorContext,
   svg: SvgReader,
   textReader: TextReader,
+  v2Collector?: V2DomCollector,
 ): SampleResult {
   const { rootScope, hasExplicitRoot, vw, vh, minX, maxX, minY, maxY, viewportOnly, getRect, getStyle } = ctx;
+  if (v2Collector && rootScope) {
+    v2Collector.recordElement(rootScope);
+  }
   const signalNodes: HTMLElement[] = [];
   const targetNodes: HTMLElement[] | undefined = ctx.options.includeWebTargets ? [] : undefined;
   let targetOnlyCount = 0;
@@ -232,6 +237,11 @@ export function sampleDom(
         const el = node as HTMLElement;
         ctx.indexSibling(el);
         if (SKIP_TAGS.has(el.localName.toUpperCase()) && !(el instanceof SVGSVGElement)) {
+          if (v2Collector) {
+            const upper = el.localName.toUpperCase();
+            if (upper === 'CANVAS') v2Collector.recordSurface(el);
+            else if (upper === 'IFRAME') v2Collector.recordIframe(el as unknown as HTMLIFrameElement);
+          }
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
         }
@@ -253,6 +263,7 @@ export function sampleDom(
           return NodeFilter.FILTER_REJECT;
         }
         if (el instanceof SVGSVGElement) {
+          if (v2Collector) v2Collector.recordSurface(el);
           visitSvgHtml(el, shadowDepth);
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
@@ -317,6 +328,7 @@ export function sampleDom(
 
         traversable.add(el);
         signalNodes.push(el);
+        if (v2Collector) v2Collector.recordElement(el);
         if (targetNodes) indexTarget(el);
         return NodeFilter.FILTER_ACCEPT;
       },
@@ -365,6 +377,9 @@ export function sampleDom(
   };
 
   const finalStop = stopReason();
+  if (v2Collector && finalStop !== 'complete') {
+    v2Collector.markTruncated();
+  }
   return {
     candidateElements,
     navLists,

@@ -9,7 +9,9 @@ import {
 import { round2 } from '../../../core/geometry.js';
 import { decodePng, type PixelImage } from '../../../core/png-codec.js';
 import type { VisualAtom } from '../../../core/types/atom.js';
+import type { BoxRect } from '../../../core/types/bounds.js';
 import type { FindingCropArtifact } from '../../../core/types/l0/finding.js';
+import type { PixelDemand, Witness } from '../../../core/types/paint.js';
 import type { ScanView } from '../../../core/types/scan.js';
 import {
   restoreLayerPixelShieldBestEffort,
@@ -69,6 +71,37 @@ function hasOpticalTargets(atoms: readonly VisualAtom[]): VisualAtom[] {
   return atoms.filter((a) => isOpticalControlCandidate(a) || isOpticalCardCandidate(a));
 }
 
+export function computePixelDemand(params: {
+  readonly atoms: readonly VisualAtom[];
+  readonly checkPillOptical: boolean;
+  readonly extendedChecks?: boolean;
+  readonly witnesses?: readonly Witness[];
+}): PixelDemand {
+  const { atoms, checkPillOptical, extendedChecks = false, witnesses } = params;
+  const pill = checkPillOptical && hasOpticalTargets(atoms).length > 0;
+  let action = false;
+  let chart = false;
+  if (checkPillOptical && extendedChecks && witnesses && witnesses.length > 0) {
+    for (const w of witnesses) {
+      if (w.kind === 'action' && w.enabled) action = true;
+      else if (w.kind === 'plot' && w.empty === 'no') chart = true;
+      if (action && chart) break;
+    }
+  }
+  return {
+    pill,
+    action,
+    chart,
+    fallback: false,
+    focus: false,
+    artifacts: false,
+  };
+}
+
+export function needsCleanPixelCapture(demand: PixelDemand): boolean {
+  return demand.pill || demand.action || demand.chart || demand.fallback || demand.focus;
+}
+
 export async function captureDecodedForOpticalIfNeeded(
   page: Page,
   atoms: readonly VisualAtom[],
@@ -78,15 +111,19 @@ export async function captureDecodedForOpticalIfNeeded(
   layerPixelIsolation?: LayerPixelIsolationPlan,
   fallbackScaleFactor = 1,
   budget?: ScanBudget,
+  pixelDemand?: PixelDemand,
+  extraProbes?: ReadonlyArray<{ readonly selector: string; readonly rect: BoxRect }>,
 ): Promise<{
   decodedScreenshot?: PixelImage;
   scaleFactor: number;
   watermarksIsolated: number;
   opticalSkipReason?: ScanView['opticalSkipReason'];
 }> {
-  if (!checkPillOptical) return { scaleFactor: fallbackScaleFactor, watermarksIsolated: 0 };
   const candidates = hasOpticalTargets(atoms);
-  if (!candidates.length) return { scaleFactor: fallbackScaleFactor, watermarksIsolated: 0 };
+  const shouldCapture = pixelDemand
+    ? needsCleanPixelCapture(pixelDemand)
+    : checkPillOptical && candidates.length > 0;
+  if (!shouldCapture) return { scaleFactor: fallbackScaleFactor, watermarksIsolated: 0 };
 
   const shieldId = `lrp-wm-${++nextWatermarkShieldSeq}-${Date.now()}`;
   const layerShieldId = `lrp-layer-pixel-${++nextLayerPixelShieldSeq}-${Date.now()}`;
@@ -105,10 +142,14 @@ export async function captureDecodedForOpticalIfNeeded(
       }
     }
     if (layerPixelIsolation && layerPixelIsolation.knownSurfaceSelectors.length > 0) {
+      const probes = [
+        ...candidates.map(({ selector, rect }) => ({ selector, rect })),
+        ...(extraProbes ?? []),
+      ].slice(0, 65);
       const outcome = await page
         .evaluate(isolateOtherOverlaySurfacesInBrowser, {
           shieldId: layerShieldId,
-          probes: candidates.slice(0, 65).map(({ selector, rect }) => ({ selector, rect })),
+          probes,
           knownSurfaceSelectors: layerPixelIsolation.knownSurfaceSelectors,
           currentSurfaceSelector: layerPixelIsolation.currentSurfaceSelector,
         })

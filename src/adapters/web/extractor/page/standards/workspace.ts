@@ -215,7 +215,7 @@ export function collectWorkspaceFacts(
     const isSpan = (el.tagName || '').toUpperCase() === 'SPAN';
 
     while (cur && hops < 16) {
-      if (!matchedNav && navSet.has(cur) && safeElementMatches(el, NAV_ITEM_SEL)) {
+      if (navSet.has(cur) && safeElementMatches(el, NAV_ITEM_SEL)) {
         const list = navItemsByNav.get(cur) ?? [];
         list.push(el);
         navItemsByNav.set(cur, list);
@@ -240,7 +240,7 @@ export function collectWorkspaceFacts(
         descendantsByForm.set(cur, list);
         matchedForm = true;
       }
-      if (matchedNav && (!isSpan || matchedNavLink) && matchedDlg && matchedForm) break;
+      if (matchedDlg && matchedForm && (!isSpan || matchedNavLink) && hops >= 4 && matchedNav) break;
       cur = cur.parentElement;
       hops++;
     }
@@ -249,6 +249,7 @@ export function collectWorkspaceFacts(
   // 1. Docked primary sidebar & wide-desktop primary nav ellipsis
   let hasDockedPrimarySidebar = false;
   const desktopPrimaryNavEllipsis: PrimaryNavEllipsisFact[] = [];
+  const seenEllipsisLinks = new Set<Element>();
   let visibleNavCount = 0;
 
   for (const nav of navContainers) {
@@ -282,6 +283,7 @@ export function collectWorkspaceFacts(
       if (isDockedSidebar && nr.width < 84) continue;
       const navId = getSelector(nav);
       for (const link of navLinks) {
+        if (seenEllipsisLinks.has(link)) continue;
         // Use ONLY bounded visited spans (NEVER unbounded link.querySelectorAll('span')!)
         const boundedSpans = spansByNavLink.get(link) ?? [];
         const textHost =
@@ -312,6 +314,7 @@ export function collectWorkspaceFacts(
             truncated = true;
             break;
           }
+          seenEllipsisLinks.add(link);
           desktopPrimaryNavEllipsis.push({
             navId,
             isDockedPrimarySidebar: isDockedSidebar,

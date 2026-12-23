@@ -1,6 +1,17 @@
+import type { StandardsWorkspaceFacts } from '../../../../core/advisories/types.js';
 import type { VisualAtom } from '../../../../core/types/atom.js';
 import type { BoxRect } from '../../../../core/types/bounds.js';
+import type { AtomFact } from '../../../../core/types/observation.js';
+import type { Witness } from '../../../../core/types/paint.js';
+import type { ObservationScope } from '../../../../core/types/scope.js';
 import type { PageDomMeta } from '../../../../core/types/signals.js';
+import type {
+  WireButtonCornerFact,
+  WireCoverageBudgets,
+  WireEnhancedRecallFact,
+  WireFrameSkip,
+  WireModalScope,
+} from './coverage/decode.js';
 
 export interface DomExtractOptions {
   /** Only extract atoms visible within viewport & clipping scroll ancestors +/- overscanPx. Default: true */
@@ -66,14 +77,53 @@ export interface ExtractVisualAtomsOptions extends DomExtractOptions {
   readonly returnJsonString?: boolean;
 }
 
+/** Controlled internal v2 extraction options (0.8.3 extended checks & workspace craft). */
+export interface ExtractVisualAtomsV2Options extends ExtractVisualAtomsOptions {
+  readonly wireVersion: 2;
+  readonly frameId?: string;
+  readonly scopeId?: string;
+  readonly includeCoverage?: boolean;
+  readonly includeWorkspace?: boolean;
+}
+
+export interface WireV2CoverageExtras {
+  readonly buttonCorners: readonly WireButtonCornerFact[];
+  readonly recallFacts: readonly WireEnhancedRecallFact[];
+  readonly modalScope: WireModalScope;
+  readonly frameSkips: readonly WireFrameSkip[];
+}
+
+export interface WireV2DomExtractResult {
+  readonly wireVersion: 2;
+  readonly frameId: string;
+  readonly capture: CurrentDomExtractResult;
+  readonly scopes: readonly ObservationScope[];
+  readonly facts: readonly AtomFact[];
+  readonly witnesses: readonly Witness[];
+  readonly coverage?: WireV2CoverageExtras;
+  readonly workspace?: StandardsWorkspaceFacts;
+  readonly budgets: WireCoverageBudgets;
+}
+
 export type ExtractedVisualAtomsResult = DomExtractResult;
 
-/** Exact 4-overload signature preserved for Playwright evaluate type inference. */
+/** Exact 4-overload legacy signature preserved + controlled v2 overloads for Playwright evaluate. */
 export interface ExtractorSignature {
   <T extends boolean>(
-    options: ExtractVisualAtomsOptions & { returnJsonString: T },
+    options: (ExtractVisualAtomsOptions | ExtractVisualAtomsV2Options) & {
+      readonly returnJsonString: T;
+    },
   ): T extends true ? string : CurrentDomExtractResult;
-  (options: DomExtractOptions & { returnJsonString?: false }): CurrentDomExtractResult;
-  (options: ExtractVisualAtomsOptions): CurrentDomExtractResult | string;
-  (options?: DomExtractOptions & { returnJsonString?: false }): CurrentDomExtractResult;
+  (
+    options: ExtractVisualAtomsV2Options & { readonly returnJsonString?: false },
+  ): WireV2DomExtractResult;
+  (
+    options: DomExtractOptions & { readonly wireVersion?: undefined; readonly returnJsonString?: false },
+  ): CurrentDomExtractResult;
+  (
+    options: ExtractVisualAtomsOptions & { readonly wireVersion?: undefined },
+  ): CurrentDomExtractResult | string;
+  (
+    options?: DomExtractOptions & { readonly wireVersion?: undefined; readonly returnJsonString?: false },
+  ): CurrentDomExtractResult;
 }

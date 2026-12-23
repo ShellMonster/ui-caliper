@@ -1,15 +1,14 @@
+import {
+  ADDED_FINDING_RULES_083,
+  EXTENDED_FINDING_RULES,
+  type AddedFindingRule083,
+  type ExtendedFindingRule,
+} from '../../rule-catalog.js';
 import type { PaintRef } from '../paint.js';
-import type { FindingRule, LayoutFinding, OpticalTextMetrics } from './finding.js';
+import type { LayoutFinding, OpticalTextMetrics } from './finding.js';
 
-/** Private Step B extended L0 rule IDs (not added to 0.8.1 FINDING_RULES until Step C). */
-export const EXTENDED_FINDING_RULES = [
-  'sibling-text-occluded',
-  'empty-chart-canvas',
-  'token-mid-break',
-  'sticky-column-mid-clip',
-] as const;
-
-export type ExtendedFindingRule = FindingRule | (typeof EXTENDED_FINDING_RULES)[number];
+export { ADDED_FINDING_RULES_083, EXTENDED_FINDING_RULES };
+export type { AddedFindingRule083, ExtendedFindingRule };
 
 /** Private Step B CSS root-cause vocabulary (not re-exported from root SDK until Step C). */
 export const CSS_ROOT_CAUSE_PATTERNS = [

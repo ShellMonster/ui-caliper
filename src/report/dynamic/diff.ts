@@ -1,14 +1,15 @@
 import { RULE_CATALOG } from '../../core/rule-catalog.js';
 import {
-  EXTENDED_FINDING_RULES,
+  ADDED_FINDING_RULES_083,
   type ExtendedFindingRule,
   type ExtendedLayoutFinding,
   type ProbeVerdict,
 } from '../../core/types/l0/extensions.js';
 import type { AtomDecision } from '../../core/types/l0/rail.js';
-import type { ObservationKey } from '../../core/types/observation.js';
-import type { ScanView } from '../../core/types/scan.js';
+import type { ScanView, ViewProvenance } from '../../core/types/scan.js';
 import type { FindingChange } from '../finding-evidence.js';
+
+export type { ViewProvenance };
 
 export type DiffChangeStatus = FindingChange['status'];
 
@@ -19,17 +20,6 @@ export const VALID_DIFF_STATUSES: readonly DiffChangeStatus[] = [
   'unverified',
   'ambiguous',
 ];
-
-export interface ViewProvenance {
-  readonly reportSchemaVersion: 2;
-  readonly configurationKey: string;
-  readonly detectorVersion: string;
-  readonly planKey: string;
-  readonly planned: number;
-  readonly ordinal: number;
-  readonly complete: boolean;
-  readonly key: ObservationKey;
-}
 
 export type DiffableScanView = Omit<ScanView, 'analysis'> & {
   readonly analysis: Omit<ScanView['analysis'], 'findings'> & {
@@ -77,7 +67,7 @@ export interface PaginatedDiffResult {
   readonly nextChangeOffset?: number;
 }
 
-const EXTENDED_RULE_SET = new Set<string>(EXTENDED_FINDING_RULES);
+const EXTENDED_RULE_SET = new Set<string>(ADDED_FINDING_RULES_083);
 
 function semanticTarget(atom: { readonly testId?: string; readonly selector: string }): string {
   return atom.testId ? `test:${atom.testId}` : `selector:${atom.selector}`;
