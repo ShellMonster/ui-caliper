@@ -31,6 +31,7 @@ import type {
   LayoutFinding,
   PlatformKind,
   ReportLang,
+  SafeAreaEvidenceSource,
   SafeAreaInsets,
   SnapshotSafeArea,
   SpacingAnnotation,
@@ -2941,7 +2942,20 @@ export function analyzeSpacingAndGeometry(
     const leftInset = leftEdge?.inset ?? 0;
     const rightInset = rightEdge?.inset ?? 0;
     const minTouchTarget = customMinTouchTarget ?? (platform === 'ios' ? 44 : 48);
-    const specName = platform === 'ios' ? 'iOS HIG' : 'Android Material';
+    const targetSize = `${minTouchTarget}×${minTouchTarget}${unit}`;
+    const targetGuidance = customMinTouchTarget !== undefined
+      ? pickLang(lang, `配置阈值 ${targetSize}`, `the configured threshold of ${targetSize}`)
+      : platform === 'ios'
+        ? pickLang(lang, `Apple HIG 默认推荐尺寸 ${targetSize}（最小尺寸 28×28pt）`,
+            `the Apple HIG default recommendation of ${targetSize} (minimum size 28×28pt)`)
+        : pickLang(lang, `Android 建议 ${targetSize}`, `the Android-recommended ${targetSize}`);
+    const insetNotes: Record<SafeAreaEvidenceSource, string> = {
+      'explicit-config': pickLang(lang, '显式配置', 'explicit config'),
+      'window-insets': pickLang(lang, '系统窗口安全区实测', 'measured window insets'),
+      'accessibility-tree': pickLang(lang, '无障碍树', 'accessibility tree'),
+      'heuristic-default': pickLang(lang, '估算安全区，请结合真机实测 inset 复核',
+        'estimated safe area (unmeasured fallback). Verify against actual device insets'),
+    };
 
     for (const atom of atoms) {
       if (atom.kind !== 'control') continue;
@@ -2963,12 +2977,8 @@ export function analyzeSpacingAndGeometry(
             round2(-intrusion),
             pickLang(
               lang,
-              topIsInferred
-                ? `交互控件侵入估算默认顶部安全区：${atom.label} 顶边 ${atom.rect.top}${unit} < 默认顶部安全区 ${topInset}${unit}（侵入 ${intrusion}${unit}，未提供实测安全区）`
-                : `交互控件侵入顶部安全区：${atom.label} 顶边 ${atom.rect.top}${unit} < 顶部安全区 ${topInset}${unit}（侵入 ${intrusion}${unit}）`,
-              topIsInferred
-                ? `Control intrudes into estimated default top safe area: ${atom.label} top ${atom.rect.top}${unit} < heuristic safe top ${topInset}${unit} (intrusion ${intrusion}${unit}; unmeasured fallback)`
-                : `Control intrudes into top safe area: ${atom.label} top ${atom.rect.top}${unit} < safe top ${topInset}${unit} (intrusion ${intrusion}${unit})`,
+              `交互控件侵入顶部安全区：${atom.label} 顶边 ${atom.rect.top}${unit} < 顶部安全区 ${topInset}${unit}（侵入 ${intrusion}${unit}） · ${insetNotes[topEdge.source]}`,
+              `Control intrudes into top safe area: ${atom.label} top ${atom.rect.top}${unit} < safe top ${topInset}${unit} (intrusion ${intrusion}${unit}) · ${insetNotes[topEdge.source]}`,
             ),
             {
               kind: 'safe-area',
@@ -2997,12 +3007,8 @@ export function analyzeSpacingAndGeometry(
             intrusion,
             pickLang(
               lang,
-              bottomIsInferred
-                ? `交互控件侵入估算默认底部安全区：${atom.label} 底边 ${atom.rect.bottom}${unit} > 默认安全底线 ${safeBottomY}${unit}（默认底部安全区 ${bottomInset}${unit}，侵入 ${intrusion}${unit}，未提供实测安全区）`
-                : `交互控件侵入底部安全区：${atom.label} 底边 ${atom.rect.bottom}${unit} > 安全底线 ${safeBottomY}${unit}（底部安全区 ${bottomInset}${unit}，侵入 ${intrusion}${unit}）`,
-              bottomIsInferred
-                ? `Control intrudes into estimated default bottom safe area: ${atom.label} bottom ${atom.rect.bottom}${unit} > heuristic safe bottom ${safeBottomY}${unit} (default safe bottom ${bottomInset}${unit}, intrusion ${intrusion}${unit}; unmeasured fallback)`
-                : `Control intrudes into bottom safe area: ${atom.label} bottom ${atom.rect.bottom}${unit} > safe bottom ${safeBottomY}${unit} (intrusion ${intrusion}${unit})`,
+              `交互控件侵入底部安全区：${atom.label} 底边 ${atom.rect.bottom}${unit} > 安全底线 ${safeBottomY}${unit}（底部安全区 ${bottomInset}${unit}，侵入 ${intrusion}${unit}） · ${insetNotes[bottomEdge.source]}`,
+              `Control intrudes into bottom safe area: ${atom.label} bottom ${atom.rect.bottom}${unit} > safe bottom ${safeBottomY}${unit} (intrusion ${intrusion}${unit}) · ${insetNotes[bottomEdge.source]}`,
             ),
             {
               kind: 'safe-area',
@@ -3030,12 +3036,8 @@ export function analyzeSpacingAndGeometry(
             round2(-intrusion),
             pickLang(
               lang,
-              leftIsInferred
-                ? `交互控件侵入估算默认左侧安全区：${atom.label} 左边 ${atom.rect.left}${unit} < 默认左侧安全区 ${leftInset}${unit}（侵入 ${intrusion}${unit}，未提供实测安全区）`
-                : `交互控件侵入左侧安全区：${atom.label} 左边 ${atom.rect.left}${unit} < 左侧安全区 ${leftInset}${unit}（侵入 ${intrusion}${unit}）`,
-              leftIsInferred
-                ? `Control intrudes into estimated default left safe area: ${atom.label} left ${atom.rect.left}${unit} < heuristic safe left ${leftInset}${unit} (intrusion ${intrusion}${unit}; unmeasured fallback)`
-                : `Control intrudes into left safe area: ${atom.label} left ${atom.rect.left}${unit} < safe left ${leftInset}${unit} (intrusion ${intrusion}${unit})`,
+              `交互控件侵入左侧安全区：${atom.label} 左边 ${atom.rect.left}${unit} < 左侧安全区 ${leftInset}${unit}（侵入 ${intrusion}${unit}） · ${insetNotes[leftEdge.source]}`,
+              `Control intrudes into left safe area: ${atom.label} left ${atom.rect.left}${unit} < safe left ${leftInset}${unit} (intrusion ${intrusion}${unit}) · ${insetNotes[leftEdge.source]}`,
             ),
             {
               kind: 'safe-area',
@@ -3064,12 +3066,8 @@ export function analyzeSpacingAndGeometry(
             intrusion,
             pickLang(
               lang,
-              rightIsInferred
-                ? `交互控件侵入估算默认右侧安全区：${atom.label} 右边 ${atom.rect.right}${unit} > 默认安全右线 ${safeRightX}${unit}（默认右侧安全区 ${rightInset}${unit}，侵入 ${intrusion}${unit}，未提供实测安全区）`
-                : `交互控件侵入右侧安全区：${atom.label} 右边 ${atom.rect.right}${unit} > 安全右线 ${safeRightX}${unit}（右侧安全区 ${rightInset}${unit}，侵入 ${intrusion}${unit}）`,
-              rightIsInferred
-                ? `Control intrudes into estimated default right safe area: ${atom.label} right ${atom.rect.right}${unit} > heuristic safe right ${safeRightX}${unit} (default safe right ${rightInset}${unit}, intrusion ${intrusion}${unit}; unmeasured fallback)`
-                : `Control intrudes into right safe area: ${atom.label} right ${atom.rect.right}${unit} > safe right ${safeRightX}${unit} (intrusion ${intrusion}${unit})`,
+              `交互控件侵入右侧安全区：${atom.label} 右边 ${atom.rect.right}${unit} > 安全右线 ${safeRightX}${unit}（右侧安全区 ${rightInset}${unit}，侵入 ${intrusion}${unit}） · ${insetNotes[rightEdge.source]}`,
+              `Control intrudes into right safe area: ${atom.label} right ${atom.rect.right}${unit} > safe right ${safeRightX}${unit} (intrusion ${intrusion}${unit}) · ${insetNotes[rightEdge.source]}`,
             ),
             {
               kind: 'safe-area',
@@ -3104,8 +3102,8 @@ export function analyzeSpacingAndGeometry(
           round2(-shortfall),
           pickLang(
             lang,
-            `移动端触控热区偏小：${atom.label} 尺寸 ${hit.rect.width}×${hit.rect.height}${unit}，低于 ${specName} 最小触控标准 ${minTouchTarget}×${minTouchTarget}${unit}`,
-            `Touch target too small: ${atom.label} is ${hit.rect.width}×${hit.rect.height}${unit}, below ${specName} minimum ${minTouchTarget}×${minTouchTarget}${unit}`,
+            `触控热区偏小风险：${atom.label}（${hit.isExplicit ? '实测命中框' : '布局框回退，实际热区未知'}）${hit.rect.width}×${hit.rect.height}${unit}，低于${targetGuidance}`,
+            `Touch target size risk: ${atom.label} (${hit.isExplicit ? 'measured hit bounds' : 'layout bounds fallback, actual hit bounds unknown'}) is ${hit.rect.width}×${hit.rect.height}${unit}, below ${targetGuidance}`,
           ),
           {
             kind: 'touch-target',

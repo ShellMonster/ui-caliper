@@ -284,7 +284,7 @@ describe('finding evidence at the report boundary', () => {
       };
       const expectedReportFinding = {
         ...expectedFinding,
-        evidence: { measurement: 'geometry', limitations: ['no-saved-screenshot'] },
+        evidence: { measurement: 'geometry', limitations: ['no-saved-screenshot', 'layout-rect-fallback'] },
         reviewStatus: 'unreviewed',
       };
       expect(sdk.results[0].analysis.findings).toHaveLength(1);
@@ -300,9 +300,9 @@ describe('finding evidence at the report boundary', () => {
       expect(summary.views[0].findings[0]).toMatchObject(expectedReportFinding);
       expect(saved.analysis.findings[0]).toMatchObject(expectedReportFinding);
       expect(mobile.views[0].findings[0]).toMatchObject(expectedReportFinding);
-      expect(cli('--lang', 'zh')).toContain('几何实测 · 证据来源：无障碍树 · 未保存对应截图 · 待人工复核');
+      expect(cli('--lang', 'zh')).toContain('几何实测 · 证据来源：无障碍树 · 未保存对应截图 · 布局框回退，未实测触控热区 · 待人工复核');
       expect(cli('--lang', 'en')).toContain(
-        'Geometry measured · Source: Accessibility tree · No screenshot saved for this finding · Needs human review',
+        'Geometry measured · Source: Accessibility tree · No screenshot saved for this finding · Layout bounds fallback, actual hit bounds unknown · Needs human review',
       );
     } finally {
       await rm(dir, { recursive: true, force: true });

@@ -69,6 +69,7 @@ export type RuleLimitationKey =
   | 'unknown-clearance'
   | 'unverified-icon-overlap'
   | 'unverified-clipping'
+  | 'layout-rect-fallback'
   | 'inferred-safe-area';
 
 export interface RuleDescriptor {

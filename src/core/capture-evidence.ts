@@ -456,13 +456,8 @@ export function resolveSafeAreaInsets(
     }
     const snapVal = snapshotSafeArea?.insets[edge];
     if (snapVal !== undefined && snapshotSafeArea) {
-      return {
-        inset: snapVal,
-        source: snapshotSafeArea.source === 'heuristic-default'
-          ? snapshotSafeArea.source
-          : snapshotSafeArea.edgeSources?.[edge] ?? snapshotSafeArea.source,
-        confirmed: snapshotSafeArea.source !== 'heuristic-default',
-      };
+      const source = snapshotSafeArea.edgeSources?.[edge] ?? snapshotSafeArea.source;
+      return { inset: snapVal, source, confirmed: source !== 'heuristic-default' };
     }
     if (fallback !== undefined) {
       return {

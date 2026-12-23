@@ -27,7 +27,7 @@ import type {
 export interface PillOpticalOptions {
   /** Diagnostic message language (`'zh'` default or `'en'`). */
   readonly lang?: ReportLang;
-  /** Enable real-pixel WCAG 2.1 text contrast checks (`low-contrast-text`). Default: true */
+  /** Enable real-pixel WCAG 2.2 text contrast checks (`low-contrast-text`). Default: true */
   readonly checkContrast?: boolean;
   /** Enable card surface-vs-background boundary visibility checks (`surface-boundary-invisible`). Default: true */
   readonly checkSurfaceBoundary?: boolean;
@@ -1929,7 +1929,7 @@ export function analyzePillOpticalAlignment(
     }
 
     // -----------------------------------------------------------------------
-    // P2: `low-contrast-text` (Real-pixel WCAG 2.1 contrast ratio check)
+    // P2: `low-contrast-text` (Real-pixel WCAG 2.2 contrast ratio check)
     // Skip muted placeholder hints on empty inputs, disabled controls (WCAG 1.4.3 inactive UI exemption),
     // and top-bar pure-SVG brand logo links (WCAG 1.4.3 logotype exemption).
     // -----------------------------------------------------------------------
@@ -1944,7 +1944,9 @@ export function analyzePillOpticalAlignment(
     ) {
       const fontSize = atom.fontSizePx ?? 14;
       const fontWeight = atom.fontWeight ?? 400;
-      const isLargeText = fontSize >= 18 || (fontSize >= 14 && fontWeight >= 700);
+      // SC 1.4.3 uses print points. Web font sizes are CSS px, independent of screenshot scale.
+      const largeTextThreshold = fontWeight >= 700 ? 14 : 18;
+      const isLargeText = fontSize >= (unit === 'px' ? largeTextThreshold * 96 / 72 : largeTextThreshold);
       const minWcag = isLargeText || atom.isGraphicControl === true ? 3.0 : 4.5;
       if (metrics.contrastRatio >= minWcag) {
         contrastPassedAtomIds.push(atom.id);
