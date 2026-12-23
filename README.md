@@ -79,6 +79,26 @@ After each automatic interaction, `--explore-layers` checks the URL, selected ta
 
 Check `partial`, `allFailed` and `failures` in CLI JSON or MCP before interpreting a zero finding count. Inspect `httpStatus`, `phase`, `timings`, `layerAttempts` and `imageErrors` where present. Geometry can survive a failed screenshot or an oversized frame. See `opticalSkipReason` for `screenshot-failed` or `pixel-limit-exceeded`.
 
+#### Enhanced coverage, sessions, optical v2 & dynamic probes
+
+Options follow strict precedence: **`explicit CLI/SDK > caliper.config.json > defaults`** (`false` and `0` are preserved; boolean flags support `--no-*` negation pairs). Default scans keep 100% legacy `report.json` output with zero added keys; enhanced scans emit `provenance.reportSchemaVersion: 2` with sanitized plan/config identity and completeness metadata. All credentials, tokens, userinfo, query strings, and `/devtools/browser/<secret>` paths are redacted across errors, logs, manifests, and `redirectedFrom`.
+
+| CLI flag (`scan` / `dev`) | Purpose & safety boundaries |
+| --- | --- |
+| `--coverage-mode legacy\|enhanced` | Default `legacy`. Enables enhanced quiescence, same-origin `<iframe>` (depth 2), SPA LIFO recovery, and 0-DOM `pixel-fallback`. |
+| `--folds <1..8>` / `--[no-]full-page` | Multi-fold capture (`--full-page` caps at 5; mutually exclusive with `--folds`). Either `--folds > 1` or `--full-page` automatically enters `enhanced` coverage mode. |
+| `--color-scheme light\|dark\|both` | Runs each color scheme in its own isolated `BrowserContext`. |
+| `--consent-mode isolate\|dismiss` | Default `isolate` (zero clicks). `dismiss` uses a scoped anti-CAPTCHA / anti-submit handler on owned pages only (never exposed in MCP). |
+| `--[no-]mobile-emulation` | Phone presets auto-emulate in `enhanced` mode; explicit `--mobile-emulation` or `--no-mobile-emulation` always wins. |
+| `--storage-state <path>` | Loads Playwright storage state via bounded `O_NOFOLLOW` fd read and protects it from output overwrite (never exposed in MCP). |
+| `--cdp-url <url>` | Borrows a local loopback Chromium tab through a zero-dependency read-only CDP filter proxy. Mutually exclusive with `storageState`, `sharedSession`, scrolling, viewport/scheme mutation, `dismiss`, `exploreLayers`, `focusProbe`, and `responsiveSweep`. Never sends `Browser.close` or `Page.setFontFamilies`; keeps the original tab alive on disconnect/cancel (never exposed in MCP). |
+| `--max-observations <n>` / `--budget-ms <n>` | Caps total observation slots (default `32`) and per-target budget (`1000..120000`, default `25000`). |
+| `--extended-checks` | Enables the 4 additive L0 extended checks (`sticky-column-mid-clip`, `table-header-width-mismatch`, `text-truncation-silent`, `fixed-overlay-occlusion`). |
+| `--[no-]optical-v2` | Adds experimental APCA `Lc`, Halo P15, and 2D icon-centroid telemetry. **Never replaces WCAG contrast ratio, pass/fail, or severity.** |
+| `--[no-]focus-probe` | CDP `:focus-visible` WCAG 2.2 SC 2.4.11/2.4.13 check on owned Chromium only (`<= 12` candidates, A/B/A' invariance). |
+| `--[no-]responsive-sweep` | Single owned page sweep (`1440..320` + same-origin `@media` ±1, up to 12 widths; mutually exclusive with `folds > 1` or `exploreLayers`). |
+| `--[no-]root-cause` | Attaches deterministic CSS root-cause attribution (9 patterns) as optional `rootCause` metadata after finding ID assignment; zero auto-writes. |
+
 #### Web extraction
 
 - **Bounded open `ShadowRoot` penetration**: Recursively traverses open Web Components (`depth <= 6`) with flat-tree `<slot>` ancestry, occlusion-safe hit testing, and Shadow-aware multi-layer pixel isolation.
@@ -135,15 +155,16 @@ caliper init
 caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 ```
 
-### 4. Layout checks by tier
+### 4. Layout checks by tier (Four-Layer Isolation)
 
 | Tier | Enabled by | Per-view output |
 | --- | --- | --- |
-| T0 · Defects | Default analysis, 42 rules across platforms | `findings[]` for geometry, layers and available pixel evidence. Individual checks depend on platform, evidence and options. |
-| T1 · Platform references | `--guidelines <profile>` (default `off`) | `guidelines.items[]` for review only (`level: "info"`, `autoFix: false`), or `state: "skipped"` with `skipReason`. |
-| T2 · Project contract | `--layout-spec <path>` | `specViolations[]` for deviations and `specSkips` with per-rule reasons when checks are skipped. |
+| T0 / L0 · Defects | Default analysis (42 rules) + optional `--extended-checks` (+4 checks) | `findings[]` for geometry, layers, and available pixel evidence. Only L0 affects `gridScore`, redlines/crops, and `--fail-on-finding`. |
+| T1 / L1 · Platform references | `--guidelines <profile>` (default `off`) | `guidelines.items[]` for review only (`level: "info"`, `autoFix: false`, plus optional v2 focus/APCA references), or `state: "skipped"` with `skipReason`. |
+| T2 / L2 · Project contract | `--layout-spec <path>` (`version: 1` or `version: 2`) | `specViolations[]` for margin/token/convention deviations, `specSkips`, and scoped `passedProofs` (T2→T3). |
+| T3 / L3 · Craft & design advisories | `--advisories off\|craft\|ai-slop` + `--surface auto\|marketing-landing\|app-workspace` | `advisories` channel (non-scoring craft / 10-signal S1–S10 `ai-slop` co-occurrence advisories) plus offline cross-view `caliper consistency`. |
 
-Use either optional tier independently or both together. SDK scans accept `analyzerOptions.guidelines` and `analyzerOptions.layoutSpec`. Neither tier changes `gridScore`, adds T0 findings or triggers `--fail-on-finding`. Read these fields under each view’s `analysis` in `report.json` or directly on `views[]` in CLI JSON and MCP. Disabled tiers omit their fields. Pass the two options as flags, outside `caliper.config.json`.
+All optional tiers and dynamic observations (`comparisons` from `--focus-probe`, `--responsive-sweep`, and scroll-lock/heading/grid monitors) are **strictly isolated from L0**: they never pollute `findings`, `findingCount`, `gridScore`, redlines/crops, `--screenshots on-finding`, MCP legacy pagination, or `--fail-on-finding` exit codes, and enabling `--advisories`, `--guidelines`, or `LayoutSpecV2` never silently enables extra T0 checks or alters the browser User-Agent. Pass `--guidelines`, `--layout-spec`, `--advisories`, and `--surface` as CLI flags or SDK `analyzerOptions` (outside `caliper.config.json`).
 
 #### T1 platform references
 
@@ -191,6 +212,27 @@ Version 1 accepts up to 256 rules with unique IDs. For the same platform and sco
 - `reference` accepts `viewport`, `contentPane` or `safeContentPane`. The last intersects the pane with the safe area and skips checks missing trusted insets on required sides. `direction` can override the reading order (`ltr` or `rtl`).
 - `pageMargin.unit` must match the platform (Web `px`, Android `dp`, iOS/macOS `pt`). Choose `exact` for both edges or one or more of `startMin`, `startMax`, `endMin`, `endMax`. Optional `tolerance` defaults to 0.
 
+#### T2 `LayoutSpecV2`, DTCG token import & T3 offline consistency
+
+`LayoutSpecV2` (`version: 2`) extends v1 margin rules with `designTokens` (spacing/radius/font-size/control-height/brand colors), single-view `drawerActions` / `modalActions` / `formLabels` conventions, and scoped T2→T3 brand proofs (e.g., exempting intentional brand palette signals in `--advisories ai-slop`).
+
+```bash
+# Compile W3C DTCG 2025.10 tokens into a validated LayoutSpecV2 file
+caliper tokens import ./design.tokens.json --mapping ./mapping.json --out ./layout-spec.v2.json
+
+# Run L2 token/convention checks + L3 ai-slop advisories (zero effect on L0 gridScore or --fail-on-finding)
+caliper scan http://127.0.0.1:4173/ \
+  --layout-spec ./layout-spec.v2.json \
+  --advisories ai-slop \
+  --surface marketing-landing \
+  --fail-on-finding
+
+# Offline cross-view consistency analysis (stratified, order-independent, BH-adjusted exact binomial)
+caliper consistency ./reports/view-a/report.json ./reports/view-b/report.json \
+  --out ./reports/consistency \
+  --lang en
+```
+
 ---
 
 ## AI Agent / MCP Server Integration
@@ -209,7 +251,8 @@ UI Caliper ships with a zero-extra-dependency stdio JSON-RPC MCP Server (`calipe
 ```
 
 Exposed MCP tools:
-- `layout_probe_scan`: Scans one or more Web URLs (`urls` required, `viewports`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `captureCrops`, `waitAfterLoadMs`, `timeoutMs`, `gridStep`, `outDir`, `lang`).
+- `layout_probe_scan`: Scans one or more Web URLs (`urls` required; supports safe Web options including `viewports`, `coverageMode`, `folds`, `fullPage`, `colorScheme`, `maxObservations`, `budgetMs`, `extendedChecks`, `opticalV2`, `focusProbe`, `responsiveSweep`, `rootCause`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `captureCrops`, `waitAfterLoadMs`, `timeoutMs`, `gridStep`, `guidelines`, `layoutSpec` v1/v2, `advisories`, `surface`, `outDir`, `lang`). Strictly rejects privileged options (`cdpUrl`, `storageState`, `consentMode: 'dismiss'`, arbitrary scripts, executable paths).
+- `layout_probe_diff`: Compares an existing `beforeReportJsonPath` against a fresh Web `scan` (`{ beforeReportJsonPath, scan, maxChanges?, changeOffset?, statusFilter?, lang? }`, pagination `1..10000` default `200`). Reads baselines via `O_NONBLOCK | O_NOFOLLOW` confined to the authorized root (rejecting FIFOs/symlinks), blocks overwriting the baseline report, derives `scan` from the strict MCP Web security whitelist, and enforces full provenance comparability (legacy 0.8.1 reports without provenance return `comparable: false` and `unverified` — never false `resolved`).
 - `layout_probe_mobile_scan`: Set `platform` to `ios` or `android`. For offline scans, supply `treePath` and optionally a matching `screenshotPath`. Options include `density`, `minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `gridStep`, `checkPillOptical`, `captureCrops`, `timeoutMs`, `outDir`, and `lang`.
 - `layout_probe_macos_scan`: Scans a macOS Protocol `1.0.0` offline capture (`captureJsonPath`, optional explicit `screenshotPath`) or one explicit live window (`pid` / `bundleId` / `windowId`, optional `windowTitle`, `includeScreenshot: false` by default). Rejects executable overrides and mobile-only parameters.
 - `layout_probe_doctor`: Checks Node, Playwright Chromium, and `adb` / `simctl` / `idb` / `WDA` mobile toolchain readiness (plus macOS capture helper & read-only permission status).
@@ -243,9 +286,9 @@ Parse `result.content[0].text` as JSON. `views[].findings[]` includes compact ev
 - `maxFindings` limits T0 findings **across all views** (integer 1–10000, all retained findings if omitted). `findingOffset` is a nonnegative integer, default 0. Check `totalFindings` and `truncated`. If `nextFindingOffset` is present, pass it as `findingOffset` to continue.
 - Each page request scans again. Dynamic results can change, and any positive offset sets `truncated` even on the last page. Set `outDir` to keep the full report from one scan.
 
-### Comparing scans in the SDK
+### Comparing scans (MCP `layout_probe_diff` & SDK)
 
-The MCP server has no dedicated diff tool. Use the SDK with **full scan results** for comparisons. Call `diffScanFindings(before.results, after.results, { sameConfiguration: true })` only after confirming equal settings. It matches comparable views, then the rule, axis, subject and anchor by `testId` or selector. Positional selectors also require the same kind and matching nonempty normalized label. Duplicate matches yield `ambiguous`, missing identity or inadequate coverage yields `unverified`.
+Use MCP `layout_probe_diff` for automated baseline-vs-rescan verification, or call `diffScanFindings(before.results, after.results, { sameConfiguration: true })` in the SDK on **full scan results** after confirming equal settings. Both match comparable views, then the rule, axis, subject and anchor by `testId` or selector. Positional selectors also require the same kind and matching nonempty normalized label. Duplicate matches yield `ambiguous`, missing identity, missing provenance (such as legacy 0.8.1 reports under `layout_probe_diff`), or inadequate coverage yields `unverified`.
 
 A disappearing `low-contrast-text` finding is `resolved` only with a previous probe and a subsequent pixel pass for that same target (`coverage.optical.probedOpticalAtomIds` and `contrastPassedAtomIds`, mapped through each scan’s decisions). Visibility, exemption or a different control passing at the same position cannot confirm a fix. Other one-sided pixel findings remain `unverified`. Verified changes can also be `new` or `persisting`.
 
@@ -474,7 +517,7 @@ Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` e
 
 In `scanUrls`, elements matching `extractOptions.cardSelectors` must still pass the visibility and geometry checks for cards.
 
-The SDK also exports the 42-rule runtime catalog and shared helpers (`FINDING_RULES`, `RULE_CATALOG`, `deriveExtractionConfidence`, `formatConfidenceScoreLabel`, `parseViewportSpec`), `scanMacOSWindow` (offline Protocol `1.0.0` and live macOS `pt`; see [macOS usage](./docs/MACOS_USAGE.md)), caller-supplied native measurements via `MobileScanOptions['nativeMeasurements']` for Android/iOS safe-area and view bounds (`NativeCaptureMeasurements` is not a top-level package export; see [native bounds evidence](./docs/NATIVE_BOUNDS.md)), and shared coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`; see [interface coverage contract](./docs/INTERFACE_COVERAGE.md)). `scanMacOSWindow` returns `MacOSScanOutcome` without a `coverageSummary` field—compute it via `summarizeReportCoverage(result.results)` (only CLI JSON/text and MCP responses embed `coverageSummary` directly):
+The SDK also exports `scanPlan` (unified enhanced/coverage/dynamic Web planner), `parseInputSpec` (`LayoutSpec` v1 & `LayoutSpecV2`), `parseDtcgTokens` (W3C DTCG 2025.10 compiler), `analyzeCrossViewConsistency` (offline cross-view consistency engine), the 42-rule + extended runtime catalogs and shared helpers (`FINDING_RULES`, `RULE_CATALOG`, `EXTENDED_FINDING_RULES`, `deriveExtractionConfidence`, `formatConfidenceScoreLabel`, `parseViewportSpec`), `scanMacOSWindow` (offline Protocol `1.0.0` and live macOS `pt`; see [macOS usage](./docs/MACOS_USAGE.md)), caller-supplied native measurements via `MobileScanOptions['nativeMeasurements']` for Android/iOS safe-area and view bounds (`NativeCaptureMeasurements` is not a top-level package export; see [native bounds evidence](./docs/NATIVE_BOUNDS.md)), and shared coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`; see [interface coverage contract](./docs/INTERFACE_COVERAGE.md)). `scanMacOSWindow` returns `MacOSScanOutcome` without a `coverageSummary` field—compute it via `summarizeReportCoverage(result.results)` (only CLI JSON/text and MCP responses embed `coverageSummary` directly):
 
 ```ts
 import {
@@ -537,8 +580,8 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 ## Development & Verification
 
 ```bash
-# Clean build + full typecheck (src + evaluation + test) + unit & Chromium suite
-rm -rf dist && pnpm typecheck && pnpm build && pnpm test
+# Clean build + full typecheck (src + evaluation + test) + surface/product/pack checks + unit & Chromium suite
+rm -rf dist && pnpm typecheck && pnpm build && node scripts/sdk-surface.mjs && node scripts/check-product.mjs && node scripts/smoke-pack.mjs && pnpm test
 pnpm test:perf
 
 # Verify 339-site online corpus JSON <-> Markdown sync (or regenerate stats & doc)

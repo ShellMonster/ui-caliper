@@ -8,12 +8,20 @@
 - **架构与依赖**
   - `src/core/` 仅可导入 `node:` 和解析后仍在内核内的相对路径，含类型和动态导入。禁止跨层模块扩充。`src/interfaces/request-schema.ts` 禁止导入适配器。递归 AST 守卫见 `test/architecture-ssot.test.ts`。
   - `src/adapters/` 的 Web 直接调用 `analyzeAtomsAndOptical`。原生端经 `src/runtime/node-pipeline.ts` 的 `analyzeCaptureSnapshot` 传入同一内核。runtime 负责原生图像及保护输入的报告写入，report 负责渲染、证据与覆盖率，interfaces 提供 CLI、MCP，`src/index.ts` 导出 SDK。
-- **三层输出严格隔离**。
-  - T0 的 42 条缺陷规则以 `src/core/rule-catalog.ts` 的 `FINDING_RULES` 与 `RULE_CATALOG` 为单一真源。规则适用端、轴、偏差类型与证据须同步。`responsive-stretch-overflow` 仅限 Web 和 macOS。
-  - T1 独立版本化，`GUIDELINE_CATALOG` v1 共 5 条，默认 off，auto 按平台选取。仅 info、`autoFix: false`，不作合规认证。每视图上限 20，超限和因候选截断跳过的规则计入 `coverage.truncated`。评估任一条即 measured，保留 `ruleSkips`，全跳过须 skipped 和 `skipReason`。
+- **四层输出严格隔离（L0 / L1 / L2 / L3）**。
+  - T0/L0 的 42 条缺陷规则以 `src/core/rule-catalog.ts` 的 `FINDING_RULES` 与 `RULE_CATALOG` 为单一真源，另支持 `--extended-checks` 启用的 4 条扩展 L0 检查（`EXTENDED_FINDING_RULES`）。规则适用端、轴、偏差类型与证据须同步。`responsive-stretch-overflow` 仅限 Web 和 macOS。
+  - T1/L1 独立版本化，`GUIDELINE_CATALOG` v1 共 5 条（含可选 v2 焦点与 APCA 参考），默认 off，auto 按平台选取。仅 info、`autoFix: false`，不作合规认证。每视图上限 20，超限和因候选截断跳过的规则计入 `coverage.truncated`。评估任一条即 measured，保留 `ruleSkips`，全跳过须 skipped 和 `skipReason`。
   - Android 紧凑单栏（宽 <600 dp）参考 16 dp 正文边距，热区仅提示实测正间距 <8 dp。Web 按 WCAG 2.2 SC 2.5.8 复核 24×24 CSS px 目标，保留直径 24 px 间距圆例外，允许相切。两端目标搜索截断或超预算须整条规则跳过（`candidates-truncated`）。
   - iOS 单栏优先用 `analyzerOptions.layoutMargins`，再取快照，缺指南时以 `missing-layout-margins-guide` 跳过。macOS 最小 20×20 pt，建议 28×28 pt，区分实测、推断和回退。详见[平台细则](docs/ENGINEERING_REFERENCE.md#平台规范与项目规格)。
-  - `guidelines.ts` 执行 T1 与 T2 `layoutSpec`，目标检查交给 `target-guidelines.ts`。T2 按逻辑起止边和方向判断，`safeContentPane` 受约束边须有可信 inset。独立输出 `specViolations` 与按需 `specSkips`，仅通过的规格可按覆盖边抑制 T1 正文边距提示。两层均不得进入 T0 目录、LayoutFinding、gridScore、红线裁图或 `--fail-on-finding`。
+  - `guidelines.ts` 执行 T1 与 T2 `layoutSpec` v1，`src/core/tokens/v2/` 支持 `LayoutSpecV2`（`version: 2`，含 `designTokens`、`drawerActions`/`modalActions`/`formLabels` 与作用域限定 T2→T3 `passedProofs`），`caliper tokens import` 编译 W3C DTCG 2025.10（32 跳上限、`O_NOFOLLOW` 全前缀符号链接防护与授权根目录约束）。`validateLayoutSpec` 保持严格 v1 兼容，`parseInputSpec` 接受 v1/v2。目标检查交给 `target-guidelines.ts`。T2 按逻辑起止边和方向判断，`safeContentPane` 受约束边须有可信 inset。独立输出 `specViolations` 与按需 `specSkips`，仅通过的规格可按覆盖边抑制 T1 正文边距提示。
+  - T3/L3 通过 `--advisories off|craft|ai-slop` + `--surface auto|marketing-landing|app-workspace` 与离线 `caliper consistency`（分层、顺序无关、BH 校正精确对数二项检验）输出独立建议通道。L1、L2、L3 与动态观测（`comparisons`）均不得进入 T0 目录、LayoutFinding、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding`；启用可选层绝不隐式启用额外 T0 检查或改变 UA。
+- **增强覆盖、光学 v2、动态探针与 MCP `layout_probe_diff`**：
+  - 选项优先级严格遵循 `显式 CLI/SDK > caliper.config.json > 固定默认值`（区分 `false`/`0`/`undefined`，布尔项配 `--no-*`），禁止静默忽略未实现选项。默认 legacy 扫描保持 `report.json` 零新增键；增强扫描产出 `provenance.reportSchemaVersion: 2`。
+  - 增强模式（`--coverage-mode enhanced`、`--folds 1..8`、`--full-page` 上限 5、`--color-scheme light|dark|both` 独立上下文、`--consent-mode isolate|dismiss`、`--[no-]mobile-emulation`、`--storage-state` 有界 `O_NOFOLLOW` 受保护输入、`--max-observations`、`--budget-ms`）支持同源 `<iframe>`（深度 2）、SPA LIFO 恢复与 0-DOM `pixel-fallback`，全链脱敏凭据/Token/userinfo/查询串与 `/devtools/browser/<secret>`。
+  - `--cdp-url` 经零依赖本地回环只读 CDP 过滤代理（`cdp-proxy.ts`）借用标签页，与 `storageState`/`sharedSession`/滚动/视口或配色修改/`dismiss`/`exploreLayers`/`focusProbe`/`responsiveSweep` 互斥，绝不发送 `Browser.close` 或 `Page.setFontFamilies`，断开/取消后原标签页保持存活。
+  - `--optical-v2`（APCA Lc + Halo P15 + 2D 图标质心，绝不替换 WCAG 比值/通过/严重度）、`--focus-probe`（自有 Chromium CDP `:focus-visible` ≤12 候选 + A/B/A' 不变性）、`--responsive-sweep`（单自有页 1440..320 + 同源 `@media` ±1，与 `folds > 1`/`exploreLayers` 互斥）、`--root-cause`（9 条确定性 CSS 归因在 ID 分配后附加，零自动改写）。
+  - MCP 注册 `layout_probe_diff`（保留 4 个既有工具、`protocolVersion`、1 MiB 行/队列上限与 `callback+drain` 背压）；`scan` 严格沿用 MCP Web 白名单（禁止 `cdpUrl`/`storageState`/`consentMode: 'dismiss'`/脚本/可执行路径），`O_NONBLOCK|O_NOFOLLOW` 根目录约束与基线覆写防护，无 provenance 的 0.8.1 报告永不误标 `resolved`。
+- **浏览器程序链接与文件规模守卫**：`src/**/*.ts` 单文件与新增测试文件均须 `<= 800` 行；10 个自包含浏览器程序经 `scripts/link-browser.cjs` 确定性链接，禁止外部闭包或依赖 `__name`；`test/architecture-ssot.test.ts` 守卫 0 豁免、0 环、`adapters -> report` 禁止、四层闭合及 `AGENTS.md <= 28 KiB`。
 - **零兼容包袱**：修改类型定义、CLI 参数、目录结构、报告结构或数学接口时一步到位，禁止保留废弃旧别名或双轨转发壳。
 - **Playwright 浏览器函数严格自包含**：
   - `page.evaluate(fn, arg)` 的所有提取、探针、红线、水印函数仅接受一个可序列化对象，禁止依赖外部导入或闭包。
@@ -91,8 +99,8 @@
 
 ```bash
 # 1. 源码改动必跑。tsconfig.typecheck.json 覆盖 src、evaluation、test，pnpm test 含递归 AST 守卫与 Chromium 集成测试
-rm -rf dist && pnpm typecheck && pnpm build && pnpm test
-pnpm corpus:check  # 校验 339 站清单与生成文档同步，另有 160 个未入库候选
+rm -rf dist && pnpm typecheck && pnpm build && node scripts/sdk-surface.mjs && node scripts/check-product.mjs && node scripts/smoke-pack.mjs && pnpm test
+pnpm corpus:check  # 校验语料清单与生成文档同步（1,216 站 + 741 条拒绝候选）
 
 # 可单独执行架构检查与五轮性能验证
 pnpm test test/architecture-ssot.test.ts

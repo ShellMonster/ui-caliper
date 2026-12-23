@@ -79,6 +79,26 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 
 解读零告警前，先检查 CLI JSON 或 MCP 的 `partial`、`allFailed` 和 `failures`。可按视图查看 `httpStatus`、`phase`、`timings`、`layerAttempts` 与 `imageErrors`。截图失败或画面超限时仍可保留几何结果，`opticalSkipReason` 分别记录 `screenshot-failed` 或 `pixel-limit-exceeded`。
 
+#### 增强覆盖、会话模式、光学 v2 与动态探针
+
+参数严格按 **`显式 CLI/SDK > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。默认扫描保持 100% 兼容旧版 `report.json`（零新增键）；增强扫描输出 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性。所有凭据、Token、userinfo、查询串与 `/devtools/browser/<secret>` 路径在错误、日志、清单及 `redirectedFrom` 中统一脱敏。
+
+| CLI 参数（`scan` / `dev`） | 用途与安全边界 |
+| --- | --- |
+| `--coverage-mode legacy\|enhanced` | 默认 `legacy`。开启增强静默等待、同源 `<iframe>`（深度 2）、SPA LIFO 恢复与 0-DOM `pixel-fallback`。 |
+| `--folds <1..8>` / `--[no-]full-page` | 多折页滚动采样（`--full-page` 上限 5 折，与 `--folds` 互斥）。传入 `--folds > 1` 或 `--full-page` 会自动进入 `enhanced` 覆盖模式。 |
+| `--color-scheme light\|dark\|both` | 每种配色方案在独立 `BrowserContext` 中运行。 |
+| `--consent-mode isolate\|dismiss` | 默认 `isolate`（零点击）；`dismiss` 仅在自有页面使用受限的反验证码/反提交安全处理器（绝不暴露给 MCP）。 |
+| `--[no-]mobile-emulation` | `enhanced` 模式下手机预设自动开启移动模拟；显式 `--mobile-emulation` 或 `--no-mobile-emulation` 始终优先生效。 |
+| `--storage-state <path>` | 以有界 `O_NOFOLLOW` 文件描述符读取 Playwright 会话状态并防止输出覆写（绝不暴露给 MCP）。 |
+| `--cdp-url <url>` | 通过零依赖本地回环只读 CDP 过滤代理借用已有 Chromium 标签页。与 `storageState`、`sharedSession`、滚动、视口/配色修改、`dismiss`、`exploreLayers`、`focusProbe`、`responsiveSweep` 严格互斥；绝不发送 `Browser.close` 或 `Page.setFontFamilies`，断开或取消后原用户标签页保持存活（绝不暴露给 MCP）。 |
+| `--max-observations <n>` / `--budget-ms <n>` | 限制最大观测槽位数（默认 `32`）与单目标预算（`1000..120000`，默认 `25000`）。 |
+| `--extended-checks` | 开启 4 条新增 L0 扩展检查（`sticky-column-mid-clip`、`table-header-width-mismatch`、`text-truncation-silent`、`fixed-overlay-occlusion`）。 |
+| `--[no-]optical-v2` | 附加实验性 APCA `Lc`、Halo P15 与 2D 图标质心遥测，**绝不替换 WCAG 对比度比值、通过判定或严重度**。 |
+| `--[no-]focus-probe` | 仅在自有 Chromium 上执行 CDP `:focus-visible`（WCAG 2.2 SC 2.4.11/2.4.13，`<= 12` 候选，A/B/A' 不变性校验）。 |
+| `--[no-]responsive-sweep` | 单自有页面多宽扫描（`1440..320` + 同源 `@media` ±1，最多 12 个宽度；与 `folds > 1` 或 `exploreLayers` 互斥）。 |
+| `--[no-]root-cause` | 在告警 ID 分配完成后，附加 9 种确定性 CSS 根因归因作为可选 `rootCause` 装饰；零自动改写。 |
+
 #### Web 提取
 
 - **开放 `ShadowRoot` 有界穿透**：支持递归穿透开放 Web Components（深度 `<= 6`），完整保留 `<slot>` 扁平树父链与滚动裁切，支持跨 Shadow 遮挡探测与多图层像素隔离。
@@ -135,15 +155,16 @@ caliper init
 caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 ```
 
-### 4. 三层布局检查
+### 4. 四层严格隔离的布局检查（L0 / L1 / L2 / L3）
 
 | 层级 | 启用方式 | 每个视图的输出 |
 | --- | --- | --- |
-| T0 · 缺陷 | 默认分析，跨端共 42 条规则 | `findings[]` 记录几何、图层及有像素证据的光学缺陷。实际执行取决于平台、证据和选项。 |
-| T1 · 平台参考 | `--guidelines <profile>`（默认 `off`） | `guidelines.items[]` 仅供复核（`level: "info"`、`autoFix: false`），跳过时返回 `state: "skipped"` 和 `skipReason`。 |
-| T2 · 项目规格 | `--layout-spec <path>` | `specViolations[]` 记录偏差，有跳过项时 `specSkips` 逐条列明原因。 |
+| T0 / L0 · 缺陷 | 默认分析（42 条规则）+ 可选 `--extended-checks`（+4 条扩展检查） | `findings[]` 记录几何、图层及有像素证据的光学缺陷。仅 L0 影响 `gridScore`、红线/裁图与 `--fail-on-finding`。 |
+| T1 / L1 · 平台参考 | `--guidelines <profile>`（默认 `off`） | `guidelines.items[]` 仅供复核（`level: "info"`、`autoFix: false`，含可选 v2 焦点/APCA 参考），跳过时返回 `state: "skipped"` 与 `skipReason`。 |
+| T2 / L2 · 项目规格 | `--layout-spec <path>`（支持 `version: 1` 与 `version: 2`） | `specViolations[]` 记录边距/令牌/组件约定偏差、`specSkips`，以及作用域限定的 `passedProofs`（T2→T3）。 |
+| T3 / L3 · 工艺与设计建议 | `--advisories off\|craft\|ai-slop` + `--surface auto\|marketing-landing\|app-workspace` | `advisories` 独立通道（非扣分工艺建议 / 10 信号 S1–S10 `ai-slop` 共现门控），另支持离线跨视图 `caliper consistency`。 |
 
-SDK 扫描可传入 `analyzerOptions.guidelines` 和 `analyzerOptions.layoutSpec`。两项可选检查可独立或同时启用，均不影响 `gridScore`、不增加 T0 告警、不触发 `--fail-on-finding`。在 `report.json` 中查看每个视图的 `analysis`，在 CLI JSON 与 MCP 中直接查看 `views[]`。未启用的层级省略对应字段。这两个选项通过命令行传入，不写入 `caliper.config.json`。
+全部可选层级与动态观测（`--focus-probe`、`--responsive-sweep` 及滚动锁定/标题层级/网格空洞产出的 `comparisons`）**与 L0 彻底隔离**：绝不污染 `findings`、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding` 退出码；开启 `--advisories`、`--guidelines` 或 `LayoutSpecV2` 绝不会隐式开启额外 T0 检查或改动 UA。请通过 CLI 参数或 SDK `analyzerOptions` 传入（不写入 `caliper.config.json`）。
 
 #### T1 平台参考
 
@@ -191,6 +212,27 @@ caliper mobile --platform android --tree ./window_dump.xml --density 3 \
 - `reference` 可选 `viewport`、`contentPane` 或 `safeContentPane`。最后一种取面板与安全区交集，受约束的边缺少可信 inset 时跳过。可用 `direction` 指定阅读方向（`ltr` 或 `rtl`）。
 - `pageMargin.unit` 须匹配平台（Web `px`、Android `dp`、iOS/macOS `pt`）。可用 `exact` 同时指定两边，或从 `startMin`、`startMax`、`endMin`、`endMax` 中选一项或多项。可选的 `tolerance` 默认为 0。
 
+#### T2 `LayoutSpecV2`、DTCG 令牌导入与 T3 离线一致性
+
+`LayoutSpecV2`（`version: 2`）在 v1 边距规则基础上扩展了 `designTokens`（间距/圆角/字号/控件高度/品牌色）、单视图 `drawerActions` / `modalActions` / `formLabels` 约定，以及作用域限定的 T2→T3 品牌证明（例如在 `--advisories ai-slop` 中豁免已声明的品牌配色信号）。
+
+```bash
+# 将 W3C DTCG 2025.10 令牌编译为受校验的 LayoutSpecV2 文件
+caliper tokens import ./design.tokens.json --mapping ./mapping.json --out ./layout-spec.v2.json
+
+# 运行 L2 令牌/约定检查 + L3 ai-slop 建议（对 L0 gridScore 与 --fail-on-finding 零影响）
+caliper scan http://127.0.0.1:4173/ \
+  --layout-spec ./layout-spec.v2.json \
+  --advisories ai-slop \
+  --surface marketing-landing \
+  --fail-on-finding
+
+# 离线跨视图一致性分析（分层、顺序无关、BH 校正精确对数二项检验）
+caliper consistency ./reports/view-a/report.json ./reports/view-b/report.json \
+  --out ./reports/consistency \
+  --lang zh
+```
+
 ---
 
 ## AI Agent / MCP Server 接入
@@ -209,7 +251,8 @@ caliper mobile --platform android --tree ./window_dump.xml --density 3 \
 ```
 
 暴露的 MCP 工具：
-- `layout_probe_scan`：扫描一个或多个 Web URL（必填 `urls`，支持 `viewports`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`captureCrops`、`waitAfterLoadMs`、`timeoutMs`、`gridStep`、`outDir`、`lang`）。
+- `layout_probe_scan`：扫描一个或多个 Web URL（必填 `urls`，支持安全 Web 选项：`viewports`、`coverageMode`、`folds`、`fullPage`、`colorScheme`、`maxObservations`、`budgetMs`、`extendedChecks`、`opticalV2`、`focusProbe`、`responsiveSweep`、`rootCause`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`captureCrops`、`waitAfterLoadMs`、`timeoutMs`、`gridStep`、`guidelines`、`layoutSpec` v1/v2、`advisories`、`surface`、`outDir`、`lang`）。严格拒绝特权参数（`cdpUrl`、`storageState`、`consentMode: 'dismiss'`、任意脚本及可执行路径）。
+- `layout_probe_diff`：将已有 `beforeReportJsonPath` 与本次 Web `scan` 复扫做严格差异对比（`{ beforeReportJsonPath, scan, maxChanges?, changeOffset?, statusFilter?, lang? }`，分页 `1..10000` 默认 `200`）。以 `O_NONBLOCK | O_NOFOLLOW` 限制在授权根目录内读取基线（拒绝 FIFO/符号链接），阻止覆写基线报告，`scan` 严格沿用 MCP Web 安全白名单，并校验完整 provenance 可比性（无 provenance 的 0.8.1 历史报告返回 `comparable: false` 与 `unverified`，绝不误标 `resolved`）。
 - `layout_probe_mobile_scan`：必填 `platform`（`ios` 或 `android`）。离线扫描传入 `treePath`，可选配同帧 `screenshotPath`。支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep`、`checkPillOptical`、`captureCrops`、`timeoutMs`、`outDir` 和 `lang`。
 - `layout_probe_macos_scan`：扫描 macOS Protocol `1.0.0` 离线采集文件（`captureJsonPath`，可选显式 `screenshotPath`）或显式单窗在线采集（`pid` / `bundleId` / `windowId`，可选 `windowTitle`，默认 `includeScreenshot: false`），拒绝可执行路径覆写及移动端专属参数。
 - `layout_probe_doctor`：检查 Node、Playwright Chromium 与 `adb`/`simctl`/`idb`/`WDA` 移动端工具链状态（并包含 macOS 采集 Helper 与只读权限诊断）。
@@ -243,9 +286,9 @@ caliper mobile --platform android --tree ./window_dump.xml --density 3 \
 - `maxFindings` 限制**所有视图合计**返回的 T0 告警数（整数 1–10000，省略时返回全部保留的告警）。`findingOffset` 为非负整数，默认 0。检查 `totalFindings` 与 `truncated`，若有 `nextFindingOffset`，将其作为下次的 `findingOffset`。
 - 每次翻页都会重新扫描，动态页面的结果可能变化。偏移量大于 0 时，即便到达末页，`truncated` 仍为真。指定 `outDir` 可保存单次扫描的完整报告。
 
-### 用 SDK 比较两次扫描
+### 比较两次扫描（MCP `layout_probe_diff` 与 SDK）
 
-MCP 服务没有独立的差异比较工具。复扫比较使用 SDK 的**完整扫描结果**。确认两次检测配置相同后，调用 `diffScanFindings(before.results, after.results, { sameConfiguration: true })`。函数先匹配可比视图，再核对规则、轴及主体和锚点的 `testId` 或选择器。位置型选择器还要求类型一致且归一化后的非空标签相同。重复匹配标记为 `ambiguous`，身份缺失或覆盖不足标记为 `unverified`。
+自动化场景可直接调用 MCP `layout_probe_diff` 完成基线与复扫对比；或在 SDK 中确认配置一致后，对**完整扫描结果**调用 `diffScanFindings(before.results, after.results, { sameConfiguration: true })`。两者均先匹配可比视图，再核对规则、轴及主体和锚点的 `testId` 或选择器。位置型选择器还要求类型一致且归一化后的非空标签相同。重复匹配标记为 `ambiguous`，身份缺失、缺少 provenance（如 `layout_probe_diff` 面对 0.8.1 历史报告）或覆盖不足标记为 `unverified`。
 
 `low-contrast-text` 消失后，只有同一目标在前次被探测、复扫时通过像素对比度检查，才可标为 `resolved`（通过各自的决策记录映射 `coverage.optical.probedOpticalAtomIds` 与 `contrastPassedAtomIds`）。仅可见、获得豁免或同位置另一控件通过都无法确认修复。其他仅出现于单次扫描的像素告警仍为 `unverified`。经验证的变化还可标记为 `new` 或 `persisting`。
 
@@ -474,7 +517,7 @@ export function analyzeSnapshot(snapshot: CaptureSnapshot) {
 
 在 `scanUrls` 中，匹配 `extractOptions.cardSelectors` 的元素仍须通过卡片的可见性和几何条件检查。
 
-SDK 还导出 42 条规则运行时目录与共享辅助函数（`FINDING_RULES`、`RULE_CATALOG`、`deriveExtractionConfidence`、`formatConfidenceScoreLabel`、`parseViewportSpec`）、`scanMacOSWindow`（离线 Protocol `1.0.0` 与在线 macOS `pt`，见 [macOS 使用说明](./docs/MACOS_USAGE.md)）、调用方原生测量输入 `MobileScanOptions['nativeMeasurements']`（包顶层未导出 `NativeCaptureMeasurements` 类型，用于传入 Android/iOS 安全区与视图边界，见[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)），以及共享覆盖率辅助函数（`summarizeViewCoverage`、`summarizeReportCoverage`、`safePlatformLabel`、`safeUnitLabel`、`formatEvidenceSource`、`coverageDisclaimer`，见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)）。`scanMacOSWindow` 的返回值 `MacOSScanOutcome` 不含 `coverageSummary` 字段，需调用 `summarizeReportCoverage(result.results)` 计算（仅 CLI `--json`/文本与 MCP 直接包含 `coverageSummary`）：
+SDK 还导出 `scanPlan`（统一增强覆盖与动态探针 Web 入口）、`parseInputSpec`（`LayoutSpec` v1 与 `LayoutSpecV2`）、`parseDtcgTokens`（W3C DTCG 2025.10 编译器）、`analyzeCrossViewConsistency`（离线跨视图一致性引擎）、42 条规则与扩展目录及共享辅助函数（`FINDING_RULES`、`RULE_CATALOG`、`EXTENDED_FINDING_RULES`、`deriveExtractionConfidence`、`formatConfidenceScoreLabel`、`parseViewportSpec`）、`scanMacOSWindow`（离线 Protocol `1.0.0` 与在线 macOS `pt`，见 [macOS 使用说明](./docs/MACOS_USAGE.md)）、调用方原生测量输入 `MobileScanOptions['nativeMeasurements']`（包顶层未导出 `NativeCaptureMeasurements` 类型，用于传入 Android/iOS 安全区与视图边界，见[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)），以及共享覆盖率辅助函数（`summarizeViewCoverage`、`summarizeReportCoverage`、`safePlatformLabel`、`safeUnitLabel`、`formatEvidenceSource`、`coverageDisclaimer`，见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)）。`scanMacOSWindow` 的返回值 `MacOSScanOutcome` 不含 `coverageSummary` 字段，需调用 `summarizeReportCoverage(result.results)` 计算（仅 CLI `--json`/文本与 MCP 直接包含 `coverageSummary`）：
 
 ```ts
 import {
@@ -537,8 +580,8 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 ## 开发与验证
 
 ```bash
-# 干净构建 + 全仓类型检查（src + evaluation + test）+ 全部单元测试与 Chromium 集成测试
-rm -rf dist && pnpm typecheck && pnpm build && pnpm test
+# 干净构建 + 全仓类型检查 + SDK/产物/离线打包校验 + 全部单元测试与 Chromium 集成测试
+rm -rf dist && pnpm typecheck && pnpm build && node scripts/sdk-surface.mjs && node scripts/check-product.mjs && node scripts/smoke-pack.mjs && pnpm test
 pnpm test:perf
 
 # 校验 339 站线上语料库 JSON 与 Markdown 逐字节同步（或重新生成统计与文档）
