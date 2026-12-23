@@ -213,9 +213,9 @@ function inspectChartMetadata(
         ? 'svg'
         : 'raster-confirmed';
 
-  // Subtract CSS border + padding from surface border-box, then apply 1px perimeter inset for `<canvas>`
-  // so both CSS `border: 1px solid ...` AND a drawn 1px outer frame at `(0,0)-(w-1,h-1)` are excluded,
-  // while interior edge-row series (e.g. `y = 1` `(40, 1)`) remain strictly inside `[plot.top, plot.bottom)`.
+  // Subtract CSS border + padding from surface border-box without cropping `<canvas>` data rows!
+  // Outer 1px perimeter border frames are distinguished geometrically in `inspectChartPlotPixels`,
+  // preserving edge-row series at `y = 0` and `y = 1` (including subpixel canvas origins).
   const surfaceStyle = cache.getStyle(surface);
   const bl = parseCssPx(surfaceStyle.borderLeftWidth);
   const bt = parseCssPx(surfaceStyle.borderTopWidth);
@@ -232,8 +232,8 @@ function inspectChartMetadata(
   const contentW = contentR - contentL;
   const contentH = contentB - contentT;
 
-  const insetX = axis === 'svg' ? Math.min(16, Math.max(4, Math.round(contentW * 0.04))) : 1;
-  const insetY = axis === 'svg' ? Math.min(14, Math.max(4, Math.round(contentH * 0.05))) : 1;
+  const insetX = axis === 'svg' ? Math.min(16, Math.max(4, Math.round(contentW * 0.04))) : 0;
+  const insetY = axis === 'svg' ? Math.min(14, Math.max(4, Math.round(contentH * 0.05))) : 0;
   const pL = round2(contentL + insetX);
   const pT = round2(contentT + insetY);
   const pR = round2(Math.max(pL + 1, contentR - insetX));

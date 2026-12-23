@@ -301,11 +301,11 @@ export function inspectChartPlotPixels(
   scaleFactor = 1,
 ): ChartPlotPixelInspection {
   const scale = scaleFactor > 0 && Number.isFinite(scaleFactor) ? scaleFactor : 1;
-  // Round inward so subpixel border-box offsets never bleed adjacent outer CSS/frame borders into the plot ROI.
-  const x0 = clamp(Math.ceil(plotRect.left * scale), 0, image.width);
-  const y0 = clamp(Math.ceil(plotRect.top * scale), 0, image.height);
-  const x1 = clamp(Math.floor(plotRect.right * scale), x0, image.width);
-  const y1 = clamp(Math.floor(plotRect.bottom * scale), y0, image.height);
+  // Cover the full plot rect consistently without dropping y=0 or y=1 outer data rows on subpixel origins.
+  const x0 = clamp(Math.floor(plotRect.left * scale), 0, image.width);
+  const y0 = clamp(Math.floor(plotRect.top * scale), 0, image.height);
+  const x1 = clamp(Math.ceil(plotRect.right * scale), x0, image.width);
+  const y1 = clamp(Math.ceil(plotRect.bottom * scale), y0, image.height);
 
   const roiW = x1 - x0;
   const roiH = y1 - y0;
@@ -346,6 +346,8 @@ export function inspectChartPlotPixels(
   const gridW = Math.ceil(roiW / step);
   const gridH = Math.ceil(roiH / step);
   const inkMask = new Uint8Array(gridW * gridH);
+  const nonUniformMask = !truncated ? new Uint8Array(gridW * gridH) : null;
+  const validMask = !truncated ? new Uint8Array(gridW * gridH) : null;
 
   let validCount = 0;
   let uniformCount = 0;
@@ -360,6 +362,8 @@ export function inspectChartPlotPixels(
       const lx = gx * step;
       if (isExcluded(lx, ly)) continue;
       validCount++;
+      const cellIdx = gy * gridW + gx;
+      if (validMask) validMask[cellIdx] = 1;
       const idx = rowOff + (x0 + lx) * 4;
       const dist = colorDistMaxChannel(
         data[idx],
@@ -372,12 +376,98 @@ export function inspectChartPlotPixels(
       if (dist <= CHANNEL_TOLERANCE) {
         uniformCount++;
       } else {
+        if (nonUniformMask) nonUniformMask[cellIdx] = 1;
         if (dist >= DATA_INK_COLOR_DIST) {
-          inkMask[gy * gridW + gx] = 1;
+          inkMask[cellIdx] = 1;
         }
         if (dist >= STRONG_SINGLE_DOT_DIST) {
           strongInkPixels++;
         }
+      }
+    }
+  }
+
+  // Geometric 4-sided 1px outer perimeter border frame detection:
+  // Distinguishes a full 4-sided outer border frame around an otherwise completely uniform empty canvas
+  // from partial edge-row data series (e.g. `fillRect(40, 0, 200, 1)` or `fillRect(40, 1, 200, 1)`).
+  if (!truncated && nonUniformMask && validMask && roiW >= 16 && roiH >= 16 && uniformCount < validCount) {
+    const maxRing = Math.max(1, Math.round(scale)) + 1;
+    for (let ring = 1; ring <= maxRing && ring * 4 < Math.min(roiW, roiH); ring++) {
+      let interiorValid = 0;
+      let interiorUniform = 0;
+      let interiorInk = 0;
+
+      for (let ly = ring; ly < roiH - ring; ly++) {
+        const rowBase = ly * roiW;
+        for (let lx = ring; lx < roiW - ring; lx++) {
+          const ci = rowBase + lx;
+          if (validMask[ci] === 0) continue;
+          interiorValid++;
+          if (nonUniformMask[ci] === 0) {
+            interiorUniform++;
+          } else if (inkMask[ci] === 1) {
+            interiorInk++;
+            break;
+          }
+        }
+        if (interiorInk > 0) break;
+      }
+
+      if (interiorInk > 0 || interiorValid < 100 || interiorUniform <= 0.99 * interiorValid) {
+        continue;
+      }
+
+      // Verify ALL FOUR perimeter edges have continuous border ink (>= 85% span on each side).
+      let topHits = 0;
+      let bottomHits = 0;
+      for (let lx = 0; lx < roiW; lx++) {
+        for (let d = 0; d < ring; d++) {
+          if (nonUniformMask[d * roiW + lx] === 1) {
+            topHits++;
+            break;
+          }
+        }
+        for (let d = 0; d < ring; d++) {
+          if (nonUniformMask[(roiH - 1 - d) * roiW + lx] === 1) {
+            bottomHits++;
+            break;
+          }
+        }
+      }
+      let leftHits = 0;
+      let rightHits = 0;
+      for (let ly = 0; ly < roiH; ly++) {
+        const rowBase = ly * roiW;
+        for (let d = 0; d < ring; d++) {
+          if (nonUniformMask[rowBase + d] === 1) {
+            leftHits++;
+            break;
+          }
+        }
+        for (let d = 0; d < ring; d++) {
+          if (nonUniformMask[rowBase + (roiW - 1 - d)] === 1) {
+            rightHits++;
+            break;
+          }
+        }
+      }
+
+      if (
+        topHits >= roiW * 0.85 &&
+        bottomHits >= roiW * 0.85 &&
+        leftHits >= roiH * 0.85 &&
+        rightHits >= roiH * 0.85
+      ) {
+        return {
+          validCount: interiorValid,
+          uniformCount: interiorUniform,
+          uniformRatio: interiorUniform / interiorValid,
+          dominantRgb,
+          hasCredibleDataInk: false,
+          maxComponentPixels: 0,
+          maxComponentSpanPx: 0,
+          truncated: false,
+        };
       }
     }
   }

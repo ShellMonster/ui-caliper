@@ -672,4 +672,252 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
     expect(Boolean(leftFinding && leftSkip)).toBe(false);
     expect(leftFinding).toBeDefined();
   });
+
+  it('Round 4 #1, #2 & #3: redacts invalid /json/version JSON, closes dangling 302 sockets, removes /json/version route, validates script CDP params, enforces UTF-8 pending cap & upstream bufferedAmount backpressure', async () => {
+    // #1a: HTTP 200 invalid JSON "FAKE_AUTH_TOKEN" must NEVER echo secret in proxy or lease error!
+    const badJsonSrv = createHttpServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('FAKE_AUTH_TOKEN');
+    });
+    await new Promise<void>((r) => badJsonSrv.listen(0, '127.0.0.1', () => r()));
+    try {
+      const port = (badJsonSrv.address() as { port: number }).port;
+      let err1 = '';
+      try {
+        await startReadOnlyCdpProxy(`http://127.0.0.1:${port}`, 1000);
+      } catch (e) {
+        err1 = e instanceof Error ? e.message : String(e);
+      }
+      expect(err1).toContain('invalid JSON');
+      expect(err1).not.toContain('FAKE_AUTH_TOKEN');
+
+      let err2 = '';
+      try {
+        await acquireReadOnlyCdpLease({ cdpUrl: `http://127.0.0.1:${port}`, timeoutMs: 1000 });
+      } catch (e) {
+        err2 = e instanceof Error ? e.message : String(e);
+      }
+      expect(err2.length).toBeGreaterThan(0);
+      expect(err2).not.toContain('FAKE_AUTH_TOKEN');
+    } finally {
+      await new Promise<void>((r) => badJsonSrv.close(() => r()));
+    }
+
+    // #1b: HTTP 302 with Content-Length: 40 and only 1 byte sent must abort & close upstream socket immediately!
+    let active302Sockets = 0;
+    const partial302Srv = createHttpServer((_req, res) => {
+      res.writeHead(302, {
+        location: 'http://127.0.0.1:9/other',
+        'content-length': '40',
+      });
+      res.write('x');
+      // Intentionally keep response open to verify client aborts & cancels body promptly!
+    });
+    partial302Srv.on('connection', (sock) => {
+      active302Sockets++;
+      sock.once('close', () => {
+        active302Sockets--;
+      });
+    });
+    await new Promise<void>((r) => partial302Srv.listen(0, '127.0.0.1', () => r()));
+    try {
+      const port = (partial302Srv.address() as { port: number }).port;
+      await expect(
+        startReadOnlyCdpProxy(`http://127.0.0.1:${port}`, 1000),
+      ).rejects.toThrow(/302/);
+      // Wait briefly for TCP FIN/RST propagation and verify zero dangling sockets remain!
+      for (let i = 0; i < 20 && active302Sockets > 0; i++) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(active302Sockets).toBe(0);
+    } finally {
+      partial302Srv.closeAllConnections?.();
+      await new Promise<void>((r) => partial302Srv.close(() => r()));
+    }
+
+    // #2a & #2b: Proxy returns 404 on /json/version (no unauthenticated discovery!) and validates script params
+    const forwarded: string[] = [];
+    const upSockets = new Set<Socket>();
+    const mockUp = createHttpServer((_req, res) => {
+      res.writeHead(404);
+      res.end();
+    });
+    mockUp.on('upgrade', (req, socket: Socket) => {
+      upSockets.add(socket);
+      socket.once('close', () => upSockets.delete(socket));
+      const key = req.headers['sec-websocket-key'];
+      const accept = createHash('sha1')
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64');
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+          `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      );
+      socket.on('data', (chunk: Buffer) => {
+        if (chunk.length < 6 || (chunk[0] & 0x0f) !== 0x1) return;
+        let len = chunk[1] & 0x7f;
+        let off = 2;
+        if (len === 126) {
+          len = chunk.readUInt16BE(2);
+          off = 4;
+        }
+        const mask = chunk.subarray(off, off + 4);
+        const payload = Buffer.alloc(len);
+        for (let i = 0; i < len; i++) payload[i] = chunk[off + 4 + i] ^ mask[i & 3];
+        forwarded.push(payload.toString('utf8'));
+      });
+    });
+    await new Promise<void>((r) => mockUp.listen(0, '127.0.0.1', () => r()));
+    const upPort = (mockUp.address() as { port: number }).port;
+    const proxy = await startReadOnlyCdpProxy(`ws://127.0.0.1:${upPort}/devtools/browser/mock`, 2000);
+    try {
+      const pUrl = new URL(proxy.proxyWsUrl);
+      // #2a: Unauthenticated GET /json/version MUST return 404 and never leak token path
+      const verRes = await fetch(`http://127.0.0.1:${pUrl.port}/json/version`);
+      expect(verRes.status).toBe(404);
+      expect(await verRes.text()).not.toContain(pUrl.pathname);
+
+      // #2b: Script method parameter validation
+      const ws = new WebSocket(proxy.proxyWsUrl);
+      await new Promise<void>((res, rej) => {
+        ws.addEventListener('open', () => res(), { once: true });
+        ws.addEventListener('error', () => rej(new Error('ws open failed')), { once: true });
+      });
+
+      const sendAndRecv = async (payloadObj: Record<string, unknown>) => {
+        const p = new Promise<Record<string, unknown>>((resolveMsg) => {
+          ws.addEventListener('message', (ev) => resolveMsg(JSON.parse(String(ev.data))), { once: true });
+        });
+        ws.send(JSON.stringify(payloadObj));
+        return p;
+      };
+
+      // Main-world persistent Page.addScriptToEvaluateOnNewDocument MUST be rejected (-32602)
+      const rMainWorld = await sendAndRecv({
+        id: 101,
+        method: 'Page.addScriptToEvaluateOnNewDocument',
+        params: { source: 'window.__pwned = 1;' },
+      });
+      expect((rMainWorld.error as { code: number }).code).toBe(-32602);
+
+      // Runtime.evaluate with userGesture: true MUST be rejected (-32602)
+      const rEvalGesture = await sendAndRecv({
+        id: 102,
+        method: 'Runtime.evaluate',
+        params: { expression: '1+1', contextId: 1, userGesture: true },
+      });
+      expect((rEvalGesture.error as { code: number }).code).toBe(-32602);
+
+      // Runtime.callFunctionOn with userGesture: true gets rewritten to userGesture: false before forwarding!
+      ws.send(
+        JSON.stringify({
+          id: 103,
+          method: 'Runtime.callFunctionOn',
+          params: {
+            functionDeclaration: '() => 1',
+            objectId: '1.1.1',
+            userGesture: true,
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 60));
+      expect(forwarded).toHaveLength(1);
+      const fwdObj = JSON.parse(forwarded[0]) as { id: number; params: { userGesture: boolean } };
+      expect(fwdObj.id).toBe(103);
+      expect(fwdObj.params.userGesture).toBe(false);
+      ws.close();
+    } finally {
+      await proxy.close();
+      for (const s of upSockets) s.destroy();
+      await new Promise<void>((r) => mockUp.close(() => r()));
+    }
+
+    // #3a: Pending queue MUST count true UTF-8 bytes (3 x 500,000 CJK chars = ~4.5 MB > 4 MiB limit!)
+    const heldSockets = new Set<Socket>();
+    const slowUp = createHttpServer((_req, res) => {
+      res.writeHead(404);
+      res.end();
+    });
+    // Hold upgrade without completing handshake so upstream WebSocket stays CONNECTING and proxy queues!
+    slowUp.on('upgrade', (_req, socket: Socket) => {
+      heldSockets.add(socket);
+      socket.once('close', () => heldSockets.delete(socket));
+    });
+    await new Promise<void>((r) => slowUp.listen(0, '127.0.0.1', () => r()));
+    const slowPort = (slowUp.address() as { port: number }).port;
+    const qProxy = await startReadOnlyCdpProxy(`ws://127.0.0.1:${slowPort}/devtools/browser/slow`, 2000);
+    try {
+      const wsQ = new WebSocket(qProxy.proxyWsUrl);
+      await new Promise<void>((res, rej) => {
+        wsQ.addEventListener('open', () => res(), { once: true });
+        wsQ.addEventListener('error', () => rej(new Error('wsQ error')), { once: true });
+      });
+      const closedPromise = new Promise<void>((res) => {
+        wsQ.addEventListener('close', () => res(), { once: true });
+      });
+      const cjkChunk = '汉'.repeat(500_000); // 500k UTF-16 chars, 1.5 MB UTF-8 bytes!
+      for (let i = 1; i <= 3; i++) {
+        if (wsQ.readyState === WebSocket.OPEN) {
+          wsQ.send(
+            JSON.stringify({
+              id: i,
+              method: 'Runtime.evaluate',
+              params: { expression: `"${cjkChunk}"`, contextId: 1 },
+            }),
+          );
+        }
+      }
+      await closedPromise;
+      expect(wsQ.readyState).toBe(WebSocket.CLOSED);
+    } finally {
+      await qProxy.close();
+      for (const s of heldSockets) s.destroy();
+      await new Promise<void>((r) => slowUp.close(() => r()));
+    }
+
+    // #3b: Upstream bufferedAmount > 16 MiB (16,777,217) MUST reject/close WITHOUT calling upstream.send!
+    const OrigWS = globalThis.WebSocket;
+    let upstreamSendCalls = 0;
+    class BackpressuredFakeWS extends EventTarget {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      static readonly CLOSED = 3;
+      readyState = 1;
+      bufferedAmount = 16_777_217;
+      constructor(url: string) {
+        super();
+        void url;
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+      }
+      send(): void {
+        upstreamSendCalls++;
+      }
+      close(): void {
+        this.readyState = 3;
+        this.dispatchEvent(new Event('close'));
+      }
+    }
+    try {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = BackpressuredFakeWS;
+      const bpProxy = await startReadOnlyCdpProxy('ws://127.0.0.1:9222/devtools/browser/bp', 2000);
+      try {
+        const wsBp = new OrigWS(bpProxy.proxyWsUrl);
+        await new Promise<void>((res, rej) => {
+          wsBp.addEventListener('open', () => res(), { once: true });
+          wsBp.addEventListener('error', () => rej(new Error('wsBp error')), { once: true });
+        });
+        const bpClosed = new Promise<void>((res) => {
+          wsBp.addEventListener('close', () => res(), { once: true });
+        });
+        wsBp.send(JSON.stringify({ id: 1, method: 'Browser.getVersion' }));
+        await bpClosed;
+        expect(upstreamSendCalls).toBe(0);
+      } finally {
+        await bpProxy.close();
+      }
+    } finally {
+      globalThis.WebSocket = OrigWS;
+    }
+  });
 });

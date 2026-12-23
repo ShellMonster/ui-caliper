@@ -54,7 +54,13 @@ export function redactEndpointUrl(rawUrl: string): string {
  * Scrubs raw host:port, DevTools UUID paths, credentials, and query tokens from transport error text.
  */
 function sanitizeCdpTransportError(err: unknown): string {
+  if (err instanceof SyntaxError) {
+    return 'Invalid CDP JSON response';
+  }
   const raw = err instanceof Error ? err.message : String(err);
+  if (/Unexpected token|is not valid JSON/i.test(raw)) {
+    return 'Invalid CDP JSON response';
+  }
   return raw
     .replace(/(?:https?|wss?):\/\/[^\s'"`]+/gi, '<redacted-endpoint>')
     .replace(/\/\/[^\s'"`]+/gi, '<redacted-endpoint>')

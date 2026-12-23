@@ -538,4 +538,69 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
       await page.close();
     }
   });
+
+  it('Round 4 #4: geometric outer border detection preserves subpixel top:200.25px fillRect(40,1,200,1) AND partial y=0 fillRect(40,0,200,1) while still flagging 1px bordered empty canvas', async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 600 }, deviceScaleFactor: 1 });
+    try {
+      await page.setContent(`<!doctype html><style>
+        body { margin: 0; background: #fff; font-family: Arial, sans-serif; font-size: 12px; }
+        figure { margin: 0; padding: 0; }
+        canvas { display: block; background: #fff; }
+      </style>
+      <!-- (a) 1px outer border frame on empty canvas MUST still fire empty-chart-canvas -->
+      <figure style="position:absolute;left:20px;top:20px">
+        <canvas id="c-r4-border-empty" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+
+      <!-- (b) Subpixel top:200.25px with fillRect(40,1,200,1) MUST NOT fire empty-chart-canvas -->
+      <figure style="position:absolute;left:20px;top:200.25px">
+        <canvas id="c-r4-subpixel-y1" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+
+      <!-- (c) Partial y=0 data line fillRect(40,0,200,1) MUST NOT fire empty-chart-canvas -->
+      <figure style="position:absolute;left:400px;top:200.25px">
+        <canvas id="c-r4-partial-y0" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+
+      <script>
+        const ca = document.getElementById('c-r4-border-empty').getContext('2d');
+        ca.fillStyle = '#fff'; ca.fillRect(0, 0, 320, 160);
+        ca.strokeStyle = '#000'; ca.lineWidth = 1; ca.strokeRect(0.5, 0.5, 319, 159);
+
+        const cb = document.getElementById('c-r4-subpixel-y1').getContext('2d');
+        cb.fillStyle = '#fff'; cb.fillRect(0, 0, 320, 160);
+        cb.fillStyle = '#000'; cb.fillRect(40, 1, 200, 1);
+
+        const cc = document.getElementById('c-r4-partial-y0').getContext('2d');
+        cc.fillStyle = '#fff'; cc.fillRect(0, 0, 320, 160);
+        cc.fillStyle = '#000'; cc.fillRect(40, 0, 200, 1);
+      </script>`);
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const decoded = decodeCoverage(raw);
+      const img = decodePng(await page.screenshot({ type: 'png' }));
+      const evalOut = runCoverage(
+        makeFrozenPageContext({
+          width: 1200,
+          height: 600,
+          scaleFactor: 1,
+          scopes: decoded.scopes,
+          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+        }),
+        { pixels: img },
+      );
+
+      const emptySelectors = evalOut.candidates
+        .filter((c) => c.rule === 'empty-chart-canvas')
+        .map((c) => c.subject.selector);
+      expect(emptySelectors).toContain('#c-r4-border-empty');
+      expect(emptySelectors).not.toContain('#c-r4-subpixel-y1');
+      expect(emptySelectors).not.toContain('#c-r4-partial-y0');
+    } finally {
+      await page.close();
+    }
+  });
 });

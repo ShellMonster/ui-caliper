@@ -7,7 +7,10 @@ const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 const MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024;
 const MAX_PENDING_MESSAGES = 256;
 const MAX_PENDING_BYTES = 4 * 1024 * 1024;
+const MAX_UPSTREAM_BUFFERED_BYTES = 16 * 1024 * 1024;
 const MAX_SOCKET_BACKPRESSURE_BYTES = 16 * 1024 * 1024;
+const MAX_VERSION_BODY_BYTES = 64 * 1024;
+const MAX_ISOLATED_BOOTSTRAP_SOURCE_BYTES = 256;
 
 /**
  * Strict read-only CDP command ALLOWLIST.
@@ -56,9 +59,83 @@ export const ALLOWED_READONLY_CDP_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 export interface ReadOnlyCdpProxyHandle {
-  readonly proxyHttpUrl: string;
   readonly proxyWsUrl: string;
   readonly close: () => Promise<void>;
+}
+
+/**
+ * Validates and optionally hardens parameters for allowed script-capable CDP methods
+ * so a read-only CDP lease cannot inject persistent main-world scripts, invoke command-line APIs,
+ * bypass CSP eval restrictions, or trigger synthetic privileged user-activation gestures.
+ */
+function validateAndHardenCdpCommand(
+  method: string,
+  params: unknown,
+  rawText: string,
+  msg: Record<string, unknown>,
+): { readonly ok: true; readonly forwardText: string } | { readonly ok: false; readonly reason: string } {
+  if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      return { ok: false, reason: 'Page.addScriptToEvaluateOnNewDocument requires isolated-world params' };
+    }
+    const p = params as Record<string, unknown>;
+    if (typeof p.worldName !== 'string' || p.worldName.trim().length === 0) {
+      return { ok: false, reason: 'Main-world persistent script injection is forbidden on read-only CDP lease' };
+    }
+    if (typeof p.source !== 'string' || Buffer.byteLength(p.source, 'utf8') > MAX_ISOLATED_BOOTSTRAP_SOURCE_BYTES) {
+      return { ok: false, reason: 'Oversized or non-string bootstrap source rejected on read-only CDP lease' };
+    }
+    if (p.includeCommandLineAPI === true) {
+      return { ok: false, reason: 'includeCommandLineAPI is forbidden on read-only CDP lease' };
+    }
+    return { ok: true, forwardText: rawText };
+  }
+
+  if (method === 'Runtime.evaluate') {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      return { ok: false, reason: 'Runtime.evaluate requires params object' };
+    }
+    const p = params as Record<string, unknown>;
+    if (typeof p.expression !== 'string') {
+      return { ok: false, reason: 'Runtime.evaluate requires string expression' };
+    }
+    if (typeof p.contextId !== 'number' || !Number.isInteger(p.contextId) || p.contextId <= 0) {
+      return { ok: false, reason: 'Runtime.evaluate requires explicit positive contextId' };
+    }
+    if (
+      p.userGesture === true ||
+      p.includeCommandLineAPI === true ||
+      p.allowUnsafeEvalBlockedByCSP === true ||
+      p.replMode === true
+    ) {
+      return { ok: false, reason: 'Unsafe Runtime.evaluate flags are forbidden on read-only CDP lease' };
+    }
+    return { ok: true, forwardText: rawText };
+  }
+
+  if (method === 'Runtime.callFunctionOn') {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      return { ok: false, reason: 'Runtime.callFunctionOn requires params object' };
+    }
+    const p = params as Record<string, unknown>;
+    if (typeof p.functionDeclaration !== 'string') {
+      return { ok: false, reason: 'Runtime.callFunctionOn requires functionDeclaration' };
+    }
+    if (typeof p.objectId !== 'string' || p.objectId.length === 0) {
+      return { ok: false, reason: 'Runtime.callFunctionOn requires target objectId' };
+    }
+    if (p.includeCommandLineAPI === true || p.allowUnsafeEvalBlockedByCSP === true) {
+      return { ok: false, reason: 'Unsafe Runtime.callFunctionOn flags are forbidden on read-only CDP lease' };
+    }
+    // Strip synthetic `userGesture: true` so read-only evaluation never triggers user-activation side effects.
+    if (p.userGesture === true) {
+      const sanitizedMsg = { ...msg, params: { ...p, userGesture: false } };
+      return { ok: true, forwardText: JSON.stringify(sanitizedMsg) };
+    }
+    return { ok: true, forwardText: rawText };
+  }
+
+  return { ok: true, forwardText: rawText };
 }
 
 function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
@@ -265,32 +342,86 @@ async function resolveUpstreamWsEndpoint(endpoint: string, timeoutMs: number): P
   const versionUrl = new URL('/json/version', parsed.origin);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response | undefined;
+  let bodyConsumed = false;
   try {
     // Reject HTTP redirects (`redirect: 'manual'` + explicit status check) so a local server
     // cannot bounce `/json/version` to another host or endpoint!
-    const res = await fetch(versionUrl, { signal: controller.signal, redirect: 'manual' });
+    res = await fetch(versionUrl, { signal: controller.signal, redirect: 'manual' });
     if (res.status >= 300 && res.status < 400) {
+      controller.abort();
+      await res.body?.cancel().catch(() => {});
+      bodyConsumed = true;
       throw new Error(`CDP /json/version redirect (${res.status}) rejected`);
     }
     if (res.status !== 200) {
+      controller.abort();
+      await res.body?.cancel().catch(() => {});
+      bodyConsumed = true;
       throw new Error(`CDP /json/version HTTP ${res.status}`);
     }
-    const json = (await res.json()) as { webSocketDebuggerUrl?: unknown };
-    if (typeof json.webSocketDebuggerUrl !== 'string') {
+
+    // Bounded stream read so malformed/oversized responses never OOM or leak raw body text in errors.
+    let rawText = '';
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > MAX_VERSION_BODY_BYTES) {
+            controller.abort();
+            await reader.cancel().catch(() => {});
+            throw new Error('CDP /json/version response exceeded maximum size');
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      rawText = Buffer.concat(chunks, total).toString('utf8');
+      bodyConsumed = true;
+    } else {
+      rawText = await res.text();
+      bodyConsumed = true;
+    }
+
+    let json: unknown;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      // NEVER echo raw response text (which could contain auth tokens or secrets) in the error!
+      throw new Error('CDP /json/version returned invalid JSON');
+    }
+    if (!json || typeof json !== 'object' || Array.isArray(json)) {
+      throw new Error('CDP /json/version payload must be a JSON object');
+    }
+    const wsField = (json as { webSocketDebuggerUrl?: unknown }).webSocketDebuggerUrl;
+    if (typeof wsField !== 'string') {
       throw new Error('CDP /json/version missing webSocketDebuggerUrl');
     }
-    return validateUpstreamWsUrl(json.webSocketDebuggerUrl, expectedHost, parsed.port);
+    return validateUpstreamWsUrl(wsField, expectedHost, parsed.port);
   } finally {
     clearTimeout(timer);
+    if (!bodyConsumed) {
+      controller.abort();
+      await res?.body?.cancel().catch(() => {});
+    }
   }
 }
 
 /**
  * Starts a hardened zero-dependency loopback (`127.0.0.1:0`) read-only CDP filter proxy:
  * - Requires global `WebSocket` up front (clean Promise rejection when unavailable).
- * - Rejects HTTP redirects and non-local/mismatched `webSocketDebuggerUrl`s.
+ * - Rejects HTTP redirects, aborts/cancels non-200 bodies immediately, and never echoes invalid JSON text.
+ * - Exposes ZERO unauthenticated HTTP discovery routes (all HTTP requests return 404).
  * - Uses a cryptographically random one-time path token + single-client exclusivity.
- * - Enforces strict `ALLOWED_READONLY_CDP_METHODS` allowlist (rejects non-JSON & unknown/mutating methods).
+ * - Enforces strict `ALLOWED_READONLY_CDP_METHODS` allowlist + script-method parameter validation.
+ * - Measures pending queue in true UTF-8 bytes and enforces upstream `bufferedAmount` backpressure.
  * - Strips `"Headless"` from `Browser.getVersion` `userAgent` so Playwright never emits `Page.setFontFamilies`.
  * - Tracks ALL HTTP & WebSocket sockets and destroys them promptly on `close()`.
  */
@@ -310,20 +441,9 @@ export async function startReadOnlyCdpProxy(
   const activeClients = new Set<{ socket: Duplex; upstream: WebSocket }>();
   let clientClaimed = false;
 
-  const server: Server = createServer((req, res) => {
-    const reqUrl = req.url ?? '/';
-    if (reqUrl === '/json/version' || reqUrl === '/json/version/') {
-      const addr = server.address() as { port: number };
-      const body = JSON.stringify({
-        Browser: 'Chrome/ReadOnlyProxy',
-        'Protocol-Version': '1.3',
-        webSocketDebuggerUrl: `ws://127.0.0.1:${addr.port}${expectedPath}`,
-      });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(body);
-      return;
-    }
-    res.writeHead(404);
+  // Never expose `/json/version` or any HTTP discovery route so local callers cannot obtain the token path!
+  const server: Server = createServer((_req, res) => {
+    res.writeHead(404, { connection: 'close' });
     res.end();
   });
 
@@ -365,7 +485,7 @@ export async function startReadOnlyCdpProxy(
       const pair = { socket, upstream };
       activeClients.add(pair);
 
-      const pendingToUpstream: string[] = [];
+      const pendingToUpstream: Array<{ text: string; byteLen: number }> = [];
       let pendingBytes = 0;
       const versionRequestIds = new Set<number>();
       let upstreamOpen = false;
@@ -385,6 +505,22 @@ export async function startReadOnlyCdpProxy(
           // ignore
         }
         if (!socket.destroyed) socket.destroy();
+      };
+
+      const sendToUpstream = (msgText: string, msgByteLen: number): boolean => {
+        if (closed || upstream.readyState !== WebSocket.OPEN) return false;
+        const buffered = Number(upstream.bufferedAmount);
+        if (!Number.isFinite(buffered) || buffered + msgByteLen > MAX_UPSTREAM_BUFFERED_BYTES) {
+          cleanup();
+          return false;
+        }
+        try {
+          upstream.send(msgText);
+          return true;
+        } catch {
+          cleanup();
+          return false;
+        }
       };
 
       const sendToClient = (opcode: number, data: Buffer) => {
@@ -420,14 +556,14 @@ export async function startReadOnlyCdpProxy(
         }
 
         const text = payload.toString('utf8');
-        let msg: { id?: unknown; method?: unknown; sessionId?: unknown };
+        let msg: Record<string, unknown>;
         try {
           const parsed = JSON.parse(text);
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
             cleanup();
             return;
           }
-          msg = parsed as { id?: unknown; method?: unknown; sessionId?: unknown };
+          msg = parsed as Record<string, unknown>;
         } catch {
           // Strictly reject non-JSON payloads — never forward upstream!
           cleanup();
@@ -455,22 +591,42 @@ export async function startReadOnlyCdpProxy(
           return;
         }
 
+        const paramCheck = validateAndHardenCdpCommand(msg.method, msg.params, text, msg);
+        if (!paramCheck.ok) {
+          if (typeof msg.id === 'number') {
+            const reply = JSON.stringify({
+              id: msg.id,
+              ...(typeof msg.sessionId === 'string' ? { sessionId: msg.sessionId } : {}),
+              error: {
+                code: -32602,
+                message: paramCheck.reason,
+              },
+            });
+            sendToClient(0x1, Buffer.from(reply, 'utf8'));
+          }
+          return;
+        }
+
+        const forwardText = paramCheck.forwardText;
+        const forwardByteLen =
+          forwardText === text ? payload.length : Buffer.byteLength(forwardText, 'utf8');
+
         if (msg.method === 'Browser.getVersion' && typeof msg.id === 'number') {
           versionRequestIds.add(msg.id);
         }
 
         if (upstreamOpen && upstream.readyState === WebSocket.OPEN) {
-          upstream.send(text);
+          sendToUpstream(forwardText, forwardByteLen);
         } else {
           if (
             pendingToUpstream.length >= MAX_PENDING_MESSAGES ||
-            pendingBytes + text.length > MAX_PENDING_BYTES
+            pendingBytes + forwardByteLen > MAX_PENDING_BYTES
           ) {
             cleanup();
             return;
           }
-          pendingToUpstream.push(text);
-          pendingBytes += text.length;
+          pendingToUpstream.push({ text: forwardText, byteLen: forwardByteLen });
+          pendingBytes += forwardByteLen;
         }
       }, cleanup);
 
@@ -478,8 +634,8 @@ export async function startReadOnlyCdpProxy(
         upstreamOpen = true;
         while (pendingToUpstream.length > 0 && upstream.readyState === WebSocket.OPEN) {
           const next = pendingToUpstream.shift()!;
-          pendingBytes -= next.length;
-          upstream.send(next);
+          pendingBytes -= next.byteLen;
+          if (!sendToUpstream(next.text, next.byteLen)) break;
         }
       });
 
@@ -525,11 +681,9 @@ export async function startReadOnlyCdpProxy(
   });
 
   const addr = server.address() as { port: number };
-  const proxyHttpUrl = `http://127.0.0.1:${addr.port}`;
   const proxyWsUrl = `ws://127.0.0.1:${addr.port}${expectedPath}`;
 
   return {
-    proxyHttpUrl,
     proxyWsUrl,
     close: async () => {
       for (const pair of activeClients) {
