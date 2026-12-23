@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { normalizeReportLang } from '../core/i18n.js';
+import { formatGuidelineEvidence } from './guideline-evidence.js';
 import { GUIDELINE_CATALOG } from '../core/guideline-catalog.js';
 import { RULE_CATALOG } from '../core/rule-catalog.js';
 import {
@@ -52,15 +53,16 @@ function renderStandards({ analysis }: ScanView, en: boolean): string {
     `<details style="background:var(--subpanel);padding:10px;overflow-wrap:anywhere"><summary>${title}</summary>${contents}</details>`;
   let html = '';
   if (guidelines) {
-    const rule = GUIDELINE_CATALOG['compact-body-margin'];
     const rows = guidelines.items.map(item => {
-      const source = item.id === rule.id && rule.source.startsWith('https://')
+      const rule = Object.values(GUIDELINE_CATALOG).find(r => typeof r === 'object' && r.id === item.id);
+      const source = typeof rule === 'object' && rule.source.startsWith('https://')
         ? `<a href="${escapeHtml(rule.source)}" rel="noopener noreferrer">${en ? 'Source' : '参考文档'}</a>` : '';
-      return `<p>${escapeHtml(item.scope)} · ${escapeHtml(item.reference)} · ${escapeHtml(item.direction)} ·
-        ${en ? 'Start / end' : '起止距'} ${escapeHtml(item.measured.start)} / ${escapeHtml(item.measured.end)}${escapeHtml(item.unit)}
-        · ${en ? 'Reference' : '参考值'} ${escapeHtml(item.referenceValue)}${escapeHtml(item.unit)}
-        · ${escapeHtml(item.reviewSides.join('/'))} · ${escapeHtml(item.message)} ${escapeHtml(item.exceptions)} ${source}</p>${evidence(item.atomIds)}`;
+      return `<p>${escapeHtml(formatGuidelineEvidence(item, en))} ${source}</p>${evidence(item.atomIds)}`;
     });
+    for (const skip of guidelines.ruleSkips ?? []) {
+      rows.push(`<div class="sub">${escapeHtml(skip.ruleId)} · ${en ? 'Skipped' : '已跳过'} · ${escapeHtml(skip.skipReason)}</div>`);
+    }
+    if (guidelines.coverage.truncated) rows.push(`<div class="sub">${en ? 'Truncated' : '已截断'} · ${escapeHtml(guidelines.coverage.truncated)}</div>`);
     const count = guidelines.state === 'skipped'
       ? `${en ? 'Skipped' : '已跳过'} · ${escapeHtml(guidelines.skipReason)}` : guidelines.items.length;
     html += panel(`${en ? 'Platform Guidelines (unscored)' : '平台参考（不计分）'} · ${escapeHtml(guidelines.profile)} · ${count}`,

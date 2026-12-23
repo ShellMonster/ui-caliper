@@ -1,3 +1,4 @@
+import { formatGuidelineEvidence } from '../report/guideline-evidence.js';
 import { normalizeReportLang } from '../core/i18n.js';
 import type { PlatformKind, ReportLang } from '../core/types.js';
 import type { MacOSScanOutcome } from '../adapters/macos/scan.js';
@@ -166,8 +167,12 @@ export function formatCliViewCoverageLines(
     if (specViolations) counts.push(en ? `Project deviations ${specViolations.length}` : `项目偏差 ${specViolations.length}`);
     lines.push('     ' + counts.join(' | '));
     for (const item of guidelines?.items ?? []) {
-      lines.push(`     ${item.scope} · ${item.measured.start}/${item.measured.end}${item.unit} · ${item.reviewSides.join('/')} · ${item.message}`);
+      lines.push('     ' + formatGuidelineEvidence(item, en));
     }
+    for (const skip of guidelines?.ruleSkips ?? []) {
+      lines.push(`     ${skip.ruleId} · ${en ? 'skipped' : '已跳过'} (${skip.skipReason})`);
+    }
+    if (guidelines?.coverage.truncated) lines.push(`     ${en ? 'Truncated' : '已截断'} · ${guidelines.coverage.truncated}`);
     for (const v of specViolations ?? []) {
       lines.push(`     ${v.ruleId} · ${v.measured.start ?? '—'}/${v.measured.end ?? '—'}${v.unit} · ${JSON.stringify(v.expected)}`);
     }

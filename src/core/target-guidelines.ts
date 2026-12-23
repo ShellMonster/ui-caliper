@@ -1,0 +1,106 @@
+import { hitBoundsKind, resolveHitRect } from './capture-evidence.js';
+import { GUIDELINE_CATALOG } from './guideline-catalog.js';
+import { buildSpatialIndex } from './spatial-index.js';
+import type { BoxRect, GuidelineItem, ReportLang, VisualAtom } from './types.js';
+
+export const MAX_GUIDELINE_ITEMS = 20;
+
+type TargetRule = typeof GUIDELINE_CATALOG['web-target-size-minimum' | 'android-touch-target-spacing' | 'macos-pointer-target-size'];
+type Target = { atom: VisualAtom; rect: BoxRect; bounds: 'measured' | 'layout' | 'estimated' };
+
+const interactiveRole = /^(button|link|checkbox|radio|switch|tab|option|menuitem(?:checkbox|radio)?|combobox|textbox|searchbox|slider|spinbutton|listbox|treeitem|scrollbar)$/i;
+
+function interactive(a: VisualAtom, web: boolean) {
+  if (a.isDisabled || a.isUnpaintedOverlay || a.isInlineLink) return false;
+  if (web) {
+    return /^(button|a|input|select|textarea|summary)$/i.test(a.tag) || interactiveRole.test(a.role ?? '') ||
+      (a.kind === 'control' && (a.subKind === 'button' || a.subKind === 'field' || a.subKind === 'nav-link' ||
+        /^(icon-button|link|switch|option|button|input|select)$/.test(a.controlTag ?? '')));
+  }
+  return a.kind === 'control' && a.subKind !== 'label' && a.controlTag !== 'text';
+}
+
+function epsilon(r: BoxRect) {
+  return Math.max(1, Math.abs(r.left), Math.abs(r.right), Math.abs(r.top), Math.abs(r.bottom)) * 1e-9;
+}
+
+function separation(a: BoxRect, b: BoxRect) {
+  return Math.hypot(Math.max(0, a.left - b.right, b.left - a.right), Math.max(0, a.top - b.bottom, b.top - a.bottom));
+}
+
+export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], viewport: BoxRect, lang: ReportLang) {
+  const { platform, profile, message, exceptions, ...metadata } = rule;
+  const web = platform === 'web';
+  const android = platform === 'android';
+  const limit = rule.referenceValue;
+  const targets: Target[] = [];
+  let controls = 0;
+  const visible = (r: BoxRect) => r.width > 0 && r.height > 0 && r.left < viewport.right && r.right > 0 &&
+    r.top < viewport.bottom && r.bottom > 0;
+  for (const atom of atoms) {
+    if (!interactive(atom, web) || !visible(atom.visibleRect ?? atom.rect)) continue;
+    controls++;
+    const hit = resolveHitRect(atom);
+    const bounds = hitBoundsKind(hit);
+    if (android && bounds !== 'measured') continue;
+    if (visible(hit.rect)) targets.push({ atom, rect: hit.rect, bounds });
+  }
+  if (!controls) return { skipReason: 'no-applicable-rules' };
+  if (android && targets.length < 2) return { skipReason: targets.length ? 'insufficient-hit-rects' : 'missing-measured-hit-rect' };
+  if (!targets.length) return { skipReason: 'insufficient-evidence' };
+
+  const items: GuidelineItem[] = [];
+  let truncated = 0;
+  const emit = (a: Target, b?: Target, distances?: { gap?: number; centerDistance?: number; rectangleDistance?: number }) => {
+    if (items.length >= MAX_GUIDELINE_ITEMS) { truncated++; return; }
+    const peers = b ? [a.atom, b.atom] : [a.atom];
+    items.push({
+      ...metadata, scope: b ? 'pair' : 'control',
+      message: message[lang], exceptions: exceptions[lang],
+      atomIds: peers.map(p => p.id), selectors: peers.map(p => p.selector),
+      measured: { width: a.rect.width, height: a.rect.height, bounds: a.bounds, ...distances },
+    });
+  };
+  const small = (r: BoxRect) => Math.min(r.width, r.height) < limit - epsilon(r);
+  if (platform === 'macos') {
+    for (const a of targets) if (small(a.rect)) emit(a);
+    return { items, truncated };
+  }
+
+  const index = buildSpatialIndex(targets.map(value => ({
+    minX: value.rect.left, maxX: value.rect.right, minY: value.rect.top, maxY: value.rect.bottom,
+    orderKey: value.atom.id, value,
+  })));
+  // Cap raw hits before exclusions. Abandon incomplete neighborhoods, including
+  // pathological STR bounding boxes that visit many nodes but yield few hits.
+  let budget = 512 * targets.length;
+  for (const a of targets) {
+    const r = a.rect;
+    if (web && !small(r)) continue;
+    const query = web
+      ? index.queryRectWithStats(r.midX - limit, r.midY - limit, r.midX + limit, r.midY + limit, 128)
+      : index.queryRectWithStats(r.left - limit, r.top - limit, r.right + limit, r.bottom + limit, 128);
+    budget -= query.examined + query.nodesVisited;
+    if (query.truncated || budget < 0) return { skipReason: 'candidates-truncated' };
+    for (const b of query.values) {
+      if (a.atom.id === b.atom.id || a.atom.fixedOverlayGroupId !== b.atom.fixedOverlayGroupId ||
+          a.atom.ancestorAtomIds.includes(b.atom.id) || b.atom.ancestorAtomIds.includes(a.atom.id)) continue;
+      const s = b.rect;
+      const eps = Math.max(epsilon(r), epsilon(s));
+      if (android) {
+        if (a.atom.id > b.atom.id) continue;
+        const gap = separation(r, s);
+        if (gap > eps && gap < limit - eps) emit(a, b, { gap });
+      } else {
+        const rectangleDistance = Math.hypot(Math.max(0, s.left - r.midX, r.midX - s.right),
+          Math.max(0, s.top - r.midY, r.midY - s.bottom));
+        const centerDistance = Math.hypot(r.midX - s.midX, r.midY - s.midY);
+        if (rectangleDistance < limit / 2 - eps || (small(s) && centerDistance < limit - eps)) {
+          emit(a, b, { centerDistance, rectangleDistance });
+          break; // one witness per undersized target
+        }
+      }
+    }
+  }
+  return { items, truncated };
+}

@@ -34,6 +34,8 @@ export interface DomExtractOptions {
 }
 
 export interface DomExtractResult {
+  readonly webTargets?: VisualAtom[];
+  readonly webTargetsTruncated?: boolean;
   readonly viewport: { readonly width: number; readonly height: number };
   readonly atoms: VisualAtom[];
   readonly pageMeta?: PageDomMeta;
@@ -65,6 +67,7 @@ type CurrentDomExtractResult = DomExtractResult & { readonly stats: SamplingEvid
 
 /** Transport is opt-in at the evaluate boundary. Scanner options keep their object result. */
 export interface ExtractVisualAtomsOptions extends DomExtractOptions {
+  readonly includeWebTargets?: boolean;
   readonly returnJsonString?: boolean;
 }
 
@@ -137,7 +140,7 @@ const atom = record({
   inDockedSidePanel: boolean, isSideFixedEdgeTab: boolean, isFlushTabSegment: boolean,
   isRatingBadge: boolean, isTranslucentOverMedia: boolean, isGraphicControl: boolean,
   isBrandLogo: boolean, isActiveElement: boolean, hasFlushTopMedia: boolean, isFlushJoined: boolean,
-  insideScrollWrapper: boolean, isPlaceholder: boolean, isDisabled: boolean, isLeftAlignedContent: boolean,
+  insideScrollWrapper: boolean, isPlaceholder: boolean, isDisabled: boolean, isInlineLink: boolean, isLeftAlignedContent: boolean,
   isVerticalStackControl: boolean, inTableCell: boolean, isCircularControl: boolean, inTableBodyCell: boolean,
   inStickyTableCell: boolean, isVerticallyStackedInCell: boolean, isRightAlignedText: boolean,
   isFlexStretched: boolean, hasLeadingIcon: boolean, hasTrailingIcon: boolean,
@@ -195,7 +198,7 @@ const extractedResult = record({
     return (legacy ? legacyStats : currentStats)(value, path);
   },
   atoms: array(atom, 5000),
-}, { pageMeta: pageSignals, opticalOcclusions: array(box, 64) });
+}, { webTargets: array(atom, 5000), webTargetsTruncated: boolean, pageMeta: pageSignals, opticalOcclusions: array(box, 64) });
 
 /** Node-side boundary for both structured and string evaluate results. */
 export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult | string): ExtractedVisualAtomsResult {
@@ -215,6 +218,9 @@ export function unpackExtractedVisualAtomsResult(raw: ExtractedVisualAtomsResult
   }
   const ids = new Set(result.atoms.map(item => item.id));
   if (ids.size !== result.atoms.length) throw new TypeError('Duplicate atoms[].id');
+  if (result.webTargets && new Set(result.webTargets.map(t => t.id)).size !== result.webTargets.length) {
+    throw new TypeError('Duplicate webTargets[].id');
+  }
   if (stats.stopReason === undefined) return result;
   // An explicitly scoped root can contribute one atom outside the descendant index.
   if (stats.candidatesSampled > stats.signalNodesIndexed + 1 || stats.candidatesSampled > stats.domNodesVisited + 1) {
@@ -7340,6 +7346,51 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     return { pageMeta, textNodesScanned: totalTextNodesScanned, clipScanned };
   });
 
+  // T1 needs small targets intentionally absent from the visual rail sample.
+  // Read only the existing bounded index, after completing all T0 projections.
+  const collectWebTargets = local((sample: Sample, visibility: Visibility) => {
+    const webTargets: VisualAtom[] = [];
+    const ids = new WeakMap<HTMLElement, string>();
+    const roles = /^(button|link|checkbox|radio|switch|tab|option|menuitem(?:checkbox|radio)?|combobox|textbox|searchbox|slider|spinbutton|listbox|treeitem|scrollbar)$/i;
+    const inlineLink = local((el: HTMLElement) => {
+      if (getStyle(el).display !== 'inline') return false;
+      let node: HTMLElement | null = el;
+      for (let depth = 0; node && depth < 5; depth++, node = node.parentElement) {
+        if (node.parentElement?.matches('p, [role="paragraph"]')) return true;
+        if (node !== el && getStyle(node).display !== 'inline') break;
+        for (const sibling of [node.previousSibling, node.nextSibling]) {
+          if (sibling?.nodeType === Node.TEXT_NODE && sibling.textContent?.trim()) return true;
+        }
+      }
+      return false;
+    });
+    for (const el of sample.signalNodes) {
+      const role = el.getAttribute('role')?.trim().toLowerCase();
+      if (!el.matches('button, a[href], input:not([type="hidden"]), select, textarea, summary') && !roles.test(role ?? '')) continue;
+      if (el.matches(':disabled, [disabled]') || getComposedClosest(el, '[aria-disabled="true"], [inert]')) continue;
+      const style = getStyle(el);
+      if (style.pointerEvents === 'none' || style.visibility !== 'visible' ||
+          ((el.tagName === 'A' || role === 'link') && inlineLink(el))) continue;
+      const r = getRect(el);
+      if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh || !isVisibleWithinClippingAncestors(el)) continue;
+      if (webTargets.length >= maxAtoms) return { webTargets, webTargetsTruncated: true };
+      const ancestorAtomIds: string[] = [];
+      let parent = getComposedParent(el);
+      for (let depth = 0; parent && depth < MAX_COMPOSED_HOPS; depth++, parent = getComposedParent(parent)) {
+        const id = ids.get(parent);
+        if (id) ancestorAtomIds.push(id);
+      }
+      const id = visibility.elToAtomId.get(el) ?? 'W-' + (webTargets.length + 1);
+      ids.set(el, id);
+      webTargets.push({ id, kind: 'control', tag: el.tagName, role, label: '', regionId: '',
+        selector: buildSelector(el), ancestorAtomIds,
+        rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
+          midX: (r.left + r.right) / 2, midY: (r.top + r.bottom) / 2 },
+        fixedOverlayGroupId: visibility.getFixedOverlayGroupId(el) });
+    }
+    return { webTargets };
+  });
+
   // Phase 6 — preserve the pre-cull budget and report actual, post-cull probe IDs.
   const sample = sampleDom(rootScope);
   const visibility = resolveVisibility(sample, rootScope);
@@ -7349,6 +7400,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
   return finish({
     viewport: { width: vw, height: vh },
     atoms,
+    ...(options.includeWebTargets ? collectWebTargets(sample, visibility) : {}),
     pageMeta,
     ...(opticalOcclusions.length > 0 ? { opticalOcclusions } : {}),
     stats: {

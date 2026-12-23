@@ -239,6 +239,8 @@ export interface VisualAtom {
   readonly isPlaceholder?: boolean;
   /** True when a control is disabled (`disabled`, `aria-disabled="true"`, or disabled fieldset), exempting it from WCAG 1.4.3 contrast checks. */
   readonly isDisabled?: boolean;
+  /** Inline text constrained by surrounding prose (WCAG 2.5.8). */
+  readonly isInlineLink?: boolean;
   /** True when a button/control intentionally left- or right-aligns its inner content (e.g. sidebar nav item) rather than centering it. */
   readonly isLeftAlignedContent?: boolean;
   /** True when a button/control arranges icon and text in a vertical column stack (`flex-direction: column`). */
@@ -644,7 +646,16 @@ export interface SpecViolation {
   readonly atomIds: readonly string[];
 }
 
-export interface GuidelineItem {
+/** Physical UIKit insets in pt relative to the content pane. */
+export interface LayoutMargins {
+  readonly top?: number;
+  readonly right?: number;
+  readonly bottom?: number;
+  readonly left?: number;
+  readonly source?: 'layout-margins-guide' | 'readable-content-guide' | 'explicit';
+}
+
+interface GuidelineBase {
   readonly id: string;
   readonly level: 'info';
   readonly basis: 'platform-recommendation';
@@ -653,17 +664,34 @@ export interface GuidelineItem {
   readonly affectsScore: false;
   readonly affectsGate: false;
   readonly scope: string;
-  readonly reference: LayoutReference;
-  readonly direction: LayoutDirection;
   readonly unit: CoordUnit;
-  readonly measured: BodyMargins;
-  readonly reviewSides: readonly ('start' | 'end')[];
-  readonly referenceValue: number;
   readonly source: string;
   readonly message: string;
   readonly exceptions: string;
   readonly atomIds: readonly string[];
 }
+
+export type GuidelineItem = GuidelineBase & ({
+  readonly reference: 'contentPane';
+  readonly direction: LayoutDirection;
+  readonly measured: BodyMargins;
+  readonly reviewSides: readonly ('start' | 'end')[];
+  readonly referenceValue: number | Partial<BodyMargins>;
+  readonly guideSource?: LayoutMargins['source'];
+} | {
+  readonly reference: 'target' | 'hitRect';
+  readonly referenceValue: number;
+  readonly reviewSides?: never;
+  readonly measured: {
+    readonly width: number;
+    readonly height: number;
+    readonly bounds: 'measured' | 'estimated' | 'layout';
+    readonly gap?: number;
+    readonly centerDistance?: number;
+    readonly rectangleDistance?: number;
+  };
+  readonly selectors: readonly string[];
+});
 
 export interface GuidelineAnalysis {
   readonly version: 1;
@@ -671,6 +699,7 @@ export interface GuidelineAnalysis {
   readonly state: 'measured' | 'skipped';
   readonly skipReason?: string;
   readonly items: readonly GuidelineItem[];
+  readonly ruleSkips?: readonly { readonly ruleId: string; readonly skipReason: string }[];
   readonly coverage: {
     readonly eligible: number;
     readonly evaluated: number;
@@ -680,6 +709,7 @@ export interface GuidelineAnalysis {
 }
 
 export interface AnalyzerOptions {
+  readonly layoutMargins?: LayoutMargins;
   readonly guidelines?: GuidelineProfile;
   readonly layoutSpec?: LayoutSpec;
   readonly direction?: LayoutDirection;
@@ -963,6 +993,7 @@ export interface DeviceInfo {
  * Platform-agnostic raw snapshot produced by any Web / iOS / Android capture adapter.
  */
 export interface CaptureSnapshot {
+  readonly layoutMargins?: LayoutMargins;
   readonly platform: PlatformKind;
   readonly unit: CoordUnit;
   readonly scaleFactor: number;

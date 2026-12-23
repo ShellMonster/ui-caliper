@@ -147,7 +147,14 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 SDK 扫描可传入 `analyzerOptions.guidelines` 和 `analyzerOptions.layoutSpec`。两项可选检查可独立或同时启用，均不影响 `gridScore`、不增加 T0 告警、不触发 `--fail-on-finding`。在 `report.json` 中查看每个视图的 `analysis`，在 CLI JSON 与 MCP 中直接查看 `views[]`。未启用的层级省略对应字段。这两个选项通过命令行传入，不写入 `caliper.config.json`。
 
-可选 `--guidelines off|auto|material3|ios-hig|web-wcag|macos-hig`。`auto` 按平台选择参考规范。目录 v1 仅检查 Android Material 3 **视口宽度小于 600 dp** 的紧凑单栏基础视图。正文相对内容面板（默认视口）的起止边距低于 **16 dp** 时，提示复核未被项目规格覆盖的边。其他平台、规范不匹配或证据不足时返回 `skipped`。项目规则通过时只抑制匹配且已覆盖的边。
+可选 `--guidelines off|auto|material3|ios-hig|web-wcag|macos-hig`。`auto` 按平台选择规范，手机视口的网页仍按 Web 评估。每个视图最多展示 20 条提示。部分规则已测量时，仍可在 `guidelines.ruleSkips` 查看其他规则的跳过原因。
+
+- Web 按 WCAG 2.2 SC 2.5.8 检查 **24 CSS px** 点击目标和间距例外，排除行内正文链接。同页等效控件、必要呈现等例外仍需人工复核。
+- Android 对实测热区检查 **8 dp** 间距。视口宽度小于 **600 dp** 的紧凑单栏基础视图另检查 **16 dp** 正文边距。
+- iOS 只使用提供的 UIKit 指南边距（pt）。例如可在快照或分析选项中传入 `layoutMargins: { left: 20, right: 20, source: 'layout-margins-guide' }`。未提供的边距不作推断。
+- macOS 参考 **20×20 pt** 指针目标最小尺寸。缺失命中框时标明布局框回退。
+
+正文边距相对内容面板（默认视口）测量。通过的项目规则仅抑制匹配且已覆盖的边。
 
 将下例保存为 `layout.json`。它要求 Android 视口宽度小于 600 dp 时，正文起止边距均至少为 16 dp。示例假定导出树的密度倍率为 3。
 

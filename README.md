@@ -147,7 +147,14 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 Use either optional tier independently or both together. SDK scans accept `analyzerOptions.guidelines` and `analyzerOptions.layoutSpec`. Neither tier changes `gridScore`, adds T0 findings or triggers `--fail-on-finding`. Read these fields under each view’s `analysis` in `report.json` or directly on `views[]` in CLI JSON and MCP. Disabled tiers omit their fields. Pass the two options as flags, outside `caliper.config.json`.
 
-Choose `--guidelines off|auto|material3|ios-hig|web-wcag|macos-hig`. `auto` selects the platform profile. Catalog v1 only checks Android Material 3 on compact single-column base views **under 600 dp wide**. It flags uncovered start/end margins below **16 dp** relative to the content pane (viewport by default). Other platforms, mismatched profiles and insufficient evidence yield `skipped`. A passing project rule suppresses the reference only on the matching covered edges.
+Choose `--guidelines off|auto|material3|ios-hig|web-wcag|macos-hig`. `auto` selects by platform, including Web on mobile viewports. Each view shows up to 20 reviews. Check `guidelines.ruleSkips` for missing evidence even when another rule was measured.
+
+- Web checks the WCAG 2.2 SC 2.5.8 **24 CSS px** target and spacing criteria. It excludes inline prose links. Equivalent controls, essential presentation and other exceptions still require human review.
+- Android checks **8 dp** separation between measured hit targets. Compact single-column base views under **600 dp** also use the **16 dp** body margin reference.
+- iOS uses supplied UIKit guide insets in pt, for example `layoutMargins: { left: 20, right: 20, source: 'layout-margins-guide' }` in a snapshot or analyzer options. Missing guide values are never inferred.
+- macOS checks the **20×20 pt** pointer target minimum and labels layout fallback when hit bounds are unavailable.
+
+Body margins are relative to the content pane (viewport by default). A passing project rule suppresses only matching covered edges.
 
 Save this as `layout.json`. It requires at least 16 dp on each side of the main body for Android viewports narrower than 600 dp. The example assumes a dump at density 3.
 

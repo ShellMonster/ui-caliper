@@ -4,6 +4,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { validateLayoutMargins } from '../../core/guidelines.js';
 import { round2 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { decodePng, framePixels, MAX_PNG_INPUT_BYTES, type PixelImage } from '../../core/png-codec.js';
@@ -13,6 +14,7 @@ import type {
   CaptureSnapshot,
   LayerKind,
   LayerMeta,
+  LayoutMargins,
   ReportLang,
   SnapshotSafeArea,
   VisualAtom,
@@ -63,9 +65,11 @@ export interface IosParseOptions {
   readonly lang?: ReportLang;
   /** Optional caller-supplied native window insets or per-element view bounds measurements. */
   readonly nativeMeasurements?: NativeCaptureMeasurements;
+  readonly layoutMargins?: LayoutMargins;
 }
 
 export interface IosParseResult {
+  readonly layoutMargins?: LayoutMargins;
   readonly viewport: { readonly width: number; readonly height: number };
   readonly atoms: VisualAtom[];
   readonly safeArea?: SnapshotSafeArea;
@@ -95,6 +99,7 @@ export interface IosCaptureOptions {
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
   /** Optional caller-supplied native window insets or per-element view bounds measurements. */
   readonly nativeMeasurements?: NativeCaptureMeasurements;
+  readonly layoutMargins?: LayoutMargins;
   /** Optional dependency injection hooks for testing screenshot/tree drivers without real hardware. */
   readonly _hooks?: {
     readonly fetchWdaTree?: (wdaUrl: string, timeoutMs: number) => Promise<string>;
@@ -285,17 +290,19 @@ function normalizeJsonNode(
   };
 }
 
-function normalizeIosInput(raw: unknown): NormalizedIosNode[] {
+function normalizeIosInput(raw: unknown, margins?: LayoutMargins): { roots: NormalizedIosNode[]; layoutMargins?: LayoutMargins } {
+  if (margins !== undefined) validateLayoutMargins(margins);
+  const result = (roots: NormalizedIosNode[]) => ({ roots, layoutMargins: margins });
   if (typeof raw === 'string') {
     if (Buffer.byteLength(raw, 'utf8') > MAX_IOS_TREE_BYTES) {
       throw new RangeError(`iOS tree payload exceeds size limit ${MAX_IOS_TREE_BYTES} bytes`);
     }
     const trimmed = raw.trim();
-    if (!trimmed) return [];
+    if (!trimmed) return result([]);
     if (trimmed.startsWith('<')) {
-      return parseWdaXml(trimmed);
+      return result(parseWdaXml(trimmed));
     }
-    return normalizeIosInput(JSON.parse(trimmed));
+    return normalizeIosInput(JSON.parse(trimmed), margins);
   }
   const state = { count: 0 };
   if (Array.isArray(raw)) {
@@ -305,17 +312,21 @@ function normalizeIosInput(raw: unknown): NormalizedIosNode[] {
       const n = normalizeJsonNode(item, state, 0);
       if (n) out.push(n);
     }
-    return out;
+    return result(out);
   }
   if (raw && typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
+    if (obj.layoutMargins !== undefined) {
+      validateLayoutMargins(obj.layoutMargins);
+      margins ??= obj.layoutMargins;
+    }
     if (obj.value && typeof obj.value === 'object') {
-      return normalizeIosInput(obj.value);
+      return normalizeIosInput(obj.value, margins);
     }
     const single = normalizeJsonNode(obj, state, 0);
-    return single ? [single] : [];
+    return result(single ? [single] : []);
   }
-  return [];
+  return result([]);
 }
 
 function shortIosType(rawType: string): string {
@@ -865,7 +876,7 @@ export function parseIosAccessibilityTree(
     scaleFactor,
   );
 
-  const roots = normalizeIosInput(rawTree);
+  const { roots, layoutMargins } = normalizeIosInput(rawTree, options.layoutMargins);
   const inferred = optVw && optVh ? { vw: optVw, vh: optVh } : inferIosViewportFromBaseRoots(roots);
   let vw = optVw ?? inferred.vw;
   let vh = optVh ?? inferred.vh;
@@ -888,6 +899,7 @@ export function parseIosAccessibilityTree(
   return {
     viewport: { width: round2(vw), height: round2(vh) },
     atoms,
+    ...(layoutMargins && { layoutMargins }),
     ...(safeArea ? { safeArea } : {}),
     stats: {
       domNodesVisited: extracted.domNodesVisited,
@@ -924,7 +936,7 @@ function parseIosLayersWithRelations(
     scaleFactor,
   );
 
-  const roots = normalizeIosInput(rawTree);
+  const { roots, layoutMargins } = normalizeIosInput(rawTree, options.layoutMargins);
   const inferred = optVw && optVh ? { vw: optVw, vh: optVh } : inferIosViewportFromBaseRoots(roots);
   let vw = optVw ?? inferred.vw;
   let vh = optVh ?? inferred.vh;
@@ -1036,6 +1048,7 @@ function parseIosLayersWithRelations(
     {
       viewport: { width: round2(vw), height: round2(vh) },
       atoms: matchedLayerAtoms[0],
+      ...(layoutMargins && { layoutMargins }),
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: baseExtracted.domNodesVisited,
@@ -1133,6 +1146,7 @@ export async function loadIosDumpSnapshot(options: {
   readonly targetLabel?: string;
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
+  readonly layoutMargins?: LayoutMargins;
 }): Promise<CaptureSnapshot> {
   const [snapshot] = await loadIosDumpSnapshots({
     ...options,
@@ -1154,6 +1168,7 @@ export async function loadIosDumpSnapshots(options: {
   readonly splitDetectedLayers?: boolean;
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
+  readonly layoutMargins?: LayoutMargins;
 }): Promise<CaptureSnapshot[]> {
   const validatedTopScale = validateOptionalPositive(
     options.splitDetectedLayers === false
@@ -1194,6 +1209,7 @@ export async function loadIosDumpSnapshots(options: {
   if (options.splitDetectedLayers === false) {
     const parsed = parseIosAccessibilityTree(rawTree, {
       ...options.parseOptions,
+      ...(options.layoutMargins !== undefined && { layoutMargins: options.layoutMargins }),
       screenWidthPt: options.screenWidthPt,
       screenHeightPt: options.screenHeightPt,
       nativeMeasurements: undefined,
@@ -1223,6 +1239,7 @@ export async function loadIosDumpSnapshots(options: {
         atoms: applied.atoms,
         ...(applied.safeArea ? { safeArea: applied.safeArea } : {}),
         rawScreenshotPng,
+        ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
         stats: parsed.stats,
         deviceInfo: { driver: 'ios-dump' },
       },
@@ -1231,6 +1248,7 @@ export async function loadIosDumpSnapshots(options: {
 
   const { layers, occlusionNodes } = parseIosLayersWithRelations(rawTree, {
     ...options.parseOptions,
+    ...(options.layoutMargins !== undefined && { layoutMargins: options.layoutMargins }),
     screenWidthPt: options.screenWidthPt,
     screenHeightPt: options.screenHeightPt,
     nativeMeasurements: undefined,
@@ -1279,6 +1297,7 @@ export async function loadIosDumpSnapshots(options: {
       ...(safeArea ? { safeArea } : {}),
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
       rawScreenshotPng,
+      ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
       stats: parsed.stats,
       deviceInfo: { driver: 'ios-dump' },
     };
@@ -1517,6 +1536,7 @@ export async function captureIosDeviceSnapshots(
   if (options.splitDetectedLayers === false) {
     const parsed = parseIosAccessibilityTree(rawTree, {
       ...options.parseOptions,
+      ...(options.layoutMargins !== undefined && { layoutMargins: options.layoutMargins }),
       nativeMeasurements: undefined,
     });
     const { rawScreenshotPng, scaleFactor, deviceInfo } = await captureFrame(parsed.viewport.width);
@@ -1542,6 +1562,7 @@ export async function captureIosDeviceSnapshots(
         atoms: applied.atoms,
         ...(applied.safeArea ? { safeArea: applied.safeArea } : {}),
         rawScreenshotPng,
+        ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
         stats: parsed.stats,
         deviceInfo,
       },
@@ -1550,6 +1571,7 @@ export async function captureIosDeviceSnapshots(
 
   const { layers, occlusionNodes } = parseIosLayersWithRelations(rawTree, {
     ...options.parseOptions,
+    ...(options.layoutMargins !== undefined && { layoutMargins: options.layoutMargins }),
     nativeMeasurements: undefined,
   });
   const baseViewport = layers[0]?.viewport ?? { width: 393, height: 852 };
@@ -1595,6 +1617,7 @@ export async function captureIosDeviceSnapshots(
       ...(safeArea ? { safeArea } : {}),
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
       rawScreenshotPng,
+      ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
       stats: parsed.stats,
       deviceInfo,
     };

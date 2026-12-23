@@ -459,8 +459,10 @@ interface OpenPageOptions extends Pick<ScanTargetOptions,
   cropFilePrefix?: string;
 }
 
-async function extractView(page: Page, options?: DomExtractOptions): Promise<DomExtractResult> {
-  const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, { ...options, returnJsonString: true as const });
+async function extractView(page: Page, options: DomExtractOptions | undefined, profile: AnalyzerOptions['guidelines']): Promise<DomExtractResult> {
+  const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+    ...options, returnJsonString: true as const, includeWebTargets: profile === 'auto' || profile === 'web-wcag',
+  });
   return unpackExtractedVisualAtomsResult(raw);
 }
 
@@ -500,6 +502,7 @@ async function measureView(
 
   let analysis = await timed(timings, 'coreMs', () => analyzeAtomsAndOptical({
     atoms: extracted.atoms,
+    webTargets: extracted.webTargets, webTargetsTruncated: extracted.webTargetsTruncated,
     viewport: extracted.viewport,
     platform: 'web',
     unit: 'px',
@@ -570,7 +573,7 @@ export async function analyzeOpenPage(
   await ensureBrowserEvalShim(page);
   const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
   const extracted = await timed(timings, 'extractionMs', () =>
-    extractView(page, options.extractOptions));
+    extractView(page, options.extractOptions, options.analyzerOptions?.guidelines));
   const view = await measureView(page, viewport, extracted, options, timings, dpr);
   timings.totalMs = performance.now() - start;
   return view;
@@ -928,7 +931,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         };
         const extractBase = () => timed(timings, 'extractionMs', () => {
           verifyDocument();
-          return extractView(page, baseExtractOptions);
+          return extractView(page, baseExtractOptions, options.analyzerOptions?.guidelines);
         });
         let extracted = await extractBase();
 
@@ -1032,7 +1035,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               rootSelector: surfaceSelector,
               excludeOverlays: true,
               includeOverlayOptions: layerMeta.kind !== 'tab-panel',
-            }));
+            }, options.analyzerOptions?.guidelines));
             const view = await measureView(page, vp, layerExtract, viewOptions(`${filePrefix}_${layerMeta.id}`),
               layerTimings, 2, layerMeta, {
                 knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors),

@@ -1,9 +1,10 @@
-import { defaultUnitForPlatform } from './capture-evidence.js';
+import { defaultUnitForPlatform, validateAtomBoundsEvidence } from './capture-evidence.js';
 import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
+import { evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
 import type {
   AnalysisCoverage, AnalyzerOptions, BodyMargins, BoxRect, CoordUnit, GuidelineAnalysis,
-  GuidelineItem, GuidelineProfile, LayoutDirection, LayoutFinding, LayoutScope, LayoutSpec,
+  GuidelineItem, GuidelineProfile, LayoutDirection, LayoutFinding, LayoutMargins, LayoutScope, LayoutSpec,
   PageDomMeta, PlatformKind, RailGridAnalysis, ReportLang, SafeAreaInsets, SpecViolation, VisualAtom,
 } from './types.js';
 
@@ -119,7 +120,19 @@ export function measureBodyMargins(
   return direction === 'rtl' ? { start: right, end: left } : { start: left, end: right };
 }
 
+export function validateLayoutMargins(value: unknown): asserts value is LayoutMargins {
+  record(value, 'layoutMargins', ['left', 'right', 'top', 'bottom', 'source']);
+  const { source, ...edges } = value;
+  if (source !== undefined && source !== 'layout-margins-guide' && source !== 'readable-content-guide' && source !== 'explicit') {
+    throw new TypeError('Invalid layoutMargins.source');
+  }
+  numbers(edges, 'layoutMargins');
+}
+
 interface Context {
+  readonly layoutMargins?: LayoutMargins;
+  readonly webTargets?: readonly VisualAtom[];
+  readonly webTargetsTruncated?: boolean;
   readonly atoms: readonly VisualAtom[];
   readonly viewport: { width: number; height: number };
   readonly platform: PlatformKind;
@@ -321,23 +334,18 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
   return { specViolations, ...(specSkips.length ? { specSkips } : {}) };
 }
 
-function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, 'off'>,
-  main: () => Body, pane: BoxRect, covered: CoveredEdges): GuidelineAnalysis {
-  const actual = PLATFORM_PROFILES[ctx.platform];
-  const profile = requested === 'auto' ? actual : requested;
-  const { version, 'compact-body-margin': rule } = GUIDELINE_CATALOG;
-  // v1 admits exactly one group (base/main), well below the 20-group view cap.
-  const skip = (skipReason: string, truncated = 0): GuidelineAnalysis => ({
-    version, profile, state: 'skipped', skipReason, items: [],
-    coverage: { eligible: 1, evaluated: 0, skipped: 1, truncated },
-  });
-  if (actual !== profile) return skip('profile-mismatch');
-  if (profile !== rule.profile) return skip('no-applicable-rules');
-  if (ctx.unit !== rule.unit) return skip('unit-mismatch');
-  if (ctx.viewport.width >= rule.widthMaxExclusive) return skip('non-compact-width');
+type RuleResult = { skipReason: string } | { items: GuidelineItem[]; truncated?: number };
+
+function evaluateBody(ctx: Context, main: () => Body, pane: BoxRect, covered: CoveredEdges): RuleResult {
+  const android = ctx.platform === 'android';
+  const compact = GUIDELINE_CATALOG['compact-body-margin'];
+  const margins = ctx.options.layoutMargins ?? ctx.layoutMargins;
+  const skip = (skipReason: string) => ({ skipReason });
+  if (android && ctx.viewport.width >= compact.widthMaxExclusive) return skip('non-compact-width');
   if (ctx.overlay) return skip('non-base-layer');
+  if (!android && margins?.left === undefined && margins?.right === undefined) return skip('missing-layout-margins-guide');
   const gap = evidenceGap(ctx);
-  if (gap) return skip(gap, gap === 'candidates-truncated' ? 1 : 0);
+  if (gap) return skip(gap);
   const body = main();
   if ('skipReason' in body) return skip(body.skipReason);
   const direction = ctx.options.direction ?? ctx.pageMeta?.direction ?? (body.atoms[0].isRtl ? 'rtl' : 'ltr');
@@ -356,13 +364,76 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
   const ids = new Set(atomIds);
   if (ctx.findings.some(f => f.rule === 'viewport-edge-flush' && ids.has(f.subject.id))) return skip('viewport-edge-flush');
   const items: GuidelineItem[] = [];
-  const reviewSides = uncovered.filter(side => measured[side] < rule.referenceValue);
+  const start = direction === 'ltr' ? margins?.left : margins?.right;
+  const end = direction === 'ltr' ? margins?.right : margins?.left;
+  const expected = android ? { start: compact.referenceValue, end: compact.referenceValue } : { start, end };
+  if (!uncovered.some(side => expected[side] !== undefined)) return skip('missing-layout-margins-guide');
+  const reviewSides = uncovered.filter(side => {
+    const min = expected[side];
+    return min !== undefined && measured[side] < min - Math.max(1, pane.width, min) * 1e-9;
+  });
   if (reviewSides.length) {
-    const { platform, profile, widthMaxExclusive, message, exceptions, ...metadata } = rule;
+    const { widthMaxExclusive, ...compactMetadata } = compact;
+    const { platform, profile, message, exceptions, ...metadata } = android ? compactMetadata : GUIDELINE_CATALOG['ios-layout-margins'];
     items.push({ ...metadata, scope: 'main', direction, measured, reviewSides, atomIds,
+      referenceValue: android ? compact.referenceValue : expected,
+      ...(!android && margins?.source ? { guideSource: margins.source } : {}),
       message: message[ctx.lang], exceptions: exceptions[ctx.lang] });
   }
-  return { version, profile, state: 'measured', items, coverage: { eligible: 1, evaluated: 1, skipped: 0, truncated: 0 } };
+  return { items };
+}
+
+function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, 'off'>,
+  main: () => Body, viewport: BoxRect, pane: BoxRect, covered: CoveredEdges): GuidelineAnalysis {
+  const actual = PLATFORM_PROFILES[ctx.platform];
+  const profile = requested === 'auto' ? actual : requested;
+  const { version } = GUIDELINE_CATALOG;
+  const items: GuidelineItem[] = [];
+  const ruleSkips: { ruleId: string; skipReason: string }[] = [];
+  const coverage = { eligible: 0, evaluated: 0, skipped: 0, truncated: 0 };
+  const add = (ruleId: string, result: RuleResult) => {
+    coverage.eligible++;
+    if ('skipReason' in result) {
+      ruleSkips.push({ ruleId, skipReason: result.skipReason });
+      coverage.skipped++;
+      if (result.skipReason === 'candidates-truncated') coverage.truncated++;
+      return;
+    }
+    coverage.evaluated++;
+    coverage.truncated += result.truncated ?? 0;
+    for (const item of result.items) {
+      if (items.length < MAX_GUIDELINE_ITEMS) items.push(item);
+      else coverage.truncated++;
+    }
+  };
+  if (actual !== profile || ctx.unit !== defaultUnitForPlatform(ctx.platform)) {
+    return { version, profile, items, state: 'skipped', skipReason: actual !== profile ? 'profile-mismatch' : 'unit-mismatch',
+      coverage: { eligible: 1, evaluated: 0, skipped: 1, truncated: 0 } };
+  }
+  if (ctx.platform === 'android' || ctx.platform === 'ios') {
+    add(ctx.platform === 'android' ? 'compact-body-margin' : 'ios-layout-margins', evaluateBody(ctx, main, pane, covered));
+  }
+  if (ctx.platform !== 'ios') {
+    const rule = GUIDELINE_CATALOG[ctx.platform === 'android' ? 'android-touch-target-spacing'
+      : ctx.platform === 'web' ? 'web-target-size-minimum' : 'macos-pointer-target-size'];
+    const web = ctx.platform === 'web';
+    const atoms = web && ctx.webTargets ? ctx.webTargets : ctx.atoms;
+    const gap = web && (ctx.webTargetsTruncated || atoms.length > (ctx.options.maxAtoms ?? 1200))
+      ? 'candidates-truncated' : evidenceGap(ctx);
+    if (web && ctx.webTargets && !gap) {
+      for (const atom of ctx.webTargets) validateAtomBoundsEvidence(atom);
+    }
+    // A card-only Android view has no spacing candidates. Keep its body-only coverage.
+    if (ctx.platform !== 'android' || atoms.some(a => a.kind === 'control' && !a.isDisabled && a.subKind !== 'label')) {
+      add(rule.id, gap ? { skipReason: gap } : evaluateTargets(rule, atoms, viewport, ctx.lang));
+    }
+  }
+  const reason = ruleSkips.find(s => s.skipReason === 'missing-measured-hit-rect') ?? ruleSkips[0];
+  return {
+    version, profile, items, coverage, state: coverage.evaluated ? 'measured' : 'skipped',
+    ...(!coverage.evaluated && { skipReason: reason.skipReason }),
+    ...(ruleSkips.length ? { ruleSkips } : {}),
+  };
 }
 
 export function analyzeLayoutStandards(ctx: Context): Results {
@@ -381,5 +452,5 @@ export function analyzeLayoutStandards(ctx: Context): Results {
   const covered: CoveredEdges = { left: new Set(), right: new Set() };
   const spec = layoutSpec === undefined ? {} : evaluateSpec(ctx, layoutSpec, main, viewport, pane, covered);
   if (!guidelines || guidelines === 'off') return spec;
-  return { ...spec, guidelines: evaluateGuidelines(ctx, guidelines, main, pane, covered) };
+  return { ...spec, guidelines: evaluateGuidelines(ctx, guidelines, main, viewport, pane, covered) };
 }

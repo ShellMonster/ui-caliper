@@ -89,7 +89,7 @@ describe('independent compact body measurements', () => {
     const cases: [Partial<CoreAtomAnalysisInput>, string][] = [
       [{ viewport: { ...viewport, width: 640 } }, 'non-compact-width'],
       [{ platform: 'web' }, 'no-applicable-rules'],
-      [{ platform: 'ios' }, 'no-applicable-rules'],
+      [{ platform: 'ios' }, 'missing-layout-margins-guide'],
       [{ platform: 'macos' }, 'no-applicable-rules'],
       [{ atoms: cards().slice(0, 2) }, 'low-coverage'],
       [{ atoms: [], stats: { domNodesVisited: 60 } }, 'unscorable'],

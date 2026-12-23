@@ -367,6 +367,9 @@ describe('single-evaluate DOM transport and sampling', () => {
           const raw = await page.evaluate(extractVisualAtomsInBrowser, { returnJsonString: true });
           assert.equal(typeof raw, 'string');
           assert.equal(unpackExtractedVisualAtomsResult(raw).atoms.length, 1);
+          assert.equal(unpackExtractedVisualAtomsResult(raw).webTargets, undefined);
+          const targets = await page.evaluate(extractVisualAtomsInBrowser, { includeWebTargets: true, returnJsonString: true });
+          assert.equal(unpackExtractedVisualAtomsResult(targets).webTargets.length, 1);
         }
       } finally {
         rmSync(out, { recursive: true, force: true });

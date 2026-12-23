@@ -14,7 +14,7 @@ import {
   validateSnapshotSafeArea,
   type ResolvedSafeArea,
 } from './capture-evidence.js';
-import { analyzeLayoutStandards } from './guidelines.js';
+import { analyzeLayoutStandards, validateLayoutMargins } from './guidelines.js';
 import { analyzeDomLayoutRules } from './dom-rules.js';
 import { normalizeReportLang } from './i18n.js';
 import {
@@ -48,6 +48,7 @@ import type {
   ExtractionConfidence,
   LayerMeta,
   LayoutFinding,
+  LayoutMargins,
   OpticalDisabledReason,
   OpticalOcclusionOverflow,
   OpticalOcclusionSkip,
@@ -63,6 +64,10 @@ import type {
 } from './types.js';
 
 export interface CoreAtomAnalysisInput {
+  readonly layoutMargins?: LayoutMargins;
+  /** Separately sampled DOM targets, including controls below the visual atom size threshold. */
+  readonly webTargets?: readonly VisualAtom[];
+  readonly webTargetsTruncated?: boolean;
   readonly atoms: readonly VisualAtom[];
   readonly viewport: { readonly width: number; readonly height: number };
   readonly platform?: PlatformKind;
@@ -137,6 +142,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   }
   validateSafeAreaInsets('analyzerOptions.safeAreaInsets', input.analyzerOptions?.safeAreaInsets);
   validateSafeAreaInsets('spacingOptions.safeAreaInsets', input.spacingOptions?.safeAreaInsets);
+  if (input.layoutMargins !== undefined) validateLayoutMargins(input.layoutMargins);
+  if (input.analyzerOptions?.layoutMargins !== undefined) validateLayoutMargins(input.analyzerOptions.layoutMargins);
   validateSnapshotSafeArea(input.snapshotSafeArea);
   validateSnapshotSafeArea(input.spacingOptions?.snapshotSafeArea);
   const occlusionIndex = createOpticalOcclusionIndex(input.opticalOcclusions);
@@ -536,6 +543,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   }
   const snapshot = input.spacingOptions?.snapshotSafeArea ?? input.snapshotSafeArea;
   const standards = analyzeLayoutStandards({
+    layoutMargins: input.layoutMargins, webTargets: input.webTargets, webTargetsTruncated: input.webTargetsTruncated,
     atoms: retainedAtoms, viewport: input.viewport, platform, unit, lang, pageMeta: input.pageMeta,
     // Legacy snapshots only carried aggregate counts. At the default row limit
     // they cannot distinguish a complete list from an interrupted sample.

@@ -224,6 +224,7 @@ export async function analyzeCaptureSnapshot(
     layer: snapshot.layer,
     pageMeta: snapshot.pageMeta,
     snapshotSafeArea: snapshot.safeArea,
+    layoutMargins: snapshot.layoutMargins,
     opticalOcclusions: snapshot.opticalOcclusions,
     opticalOcclusionOverflow: options.opticalOcclusionOverflow,
     lang: resolvedLang,
