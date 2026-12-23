@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright';
-import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
-import { isolateOtherOverlaySurfacesInBrowser } from '../src/adapters/web/pixel-shields.js';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
+import { isolateOtherOverlaySurfacesInBrowser } from '../src/adapters/web/programs/isolateOtherOverlaySurfacesInBrowser.js';
 import {
   analyzeAtomsAndOptical,
   analyzePillOpticalAlignment,

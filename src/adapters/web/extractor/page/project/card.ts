@@ -1,0 +1,355 @@
+import { parseCssRgba, rgbColorDist } from '../../../page-shared/paint.js';
+import { round2 } from '../../../page-shared/realm.js';
+import { MIN_VISIBLE_OPACITY, SKIP_TAGS, type ExtractorContext } from '../context.js';
+import type { CandidateElement } from '../sample.js';
+
+export interface CardContentMeasurement {
+  readonly contentBounds?: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
+  readonly hasFlushTopMedia: boolean;
+}
+
+export function resolveMainWorkspaceCanvas(
+  ctx: ExtractorContext,
+  item: CandidateElement,
+  inPageHeader: boolean | undefined,
+  inAsideContainer: boolean,
+): boolean | undefined {
+  if (item.kind !== 'card' || inPageHeader || inAsideContainer) return undefined;
+  const isMainEl = item.el.tagName === 'MAIN' || item.el.getAttribute('role') === 'main';
+  const insideOrWrapsMain =
+    isMainEl ||
+    Boolean(item.el.closest('main, [role="main"]')) ||
+    Boolean(item.el.querySelector(':scope > main, :scope > [role="main"]'));
+  if (
+    isMainEl ||
+    (insideOrWrapsMain && item.rect.height >= ctx.vh * 0.55 && item.rect.width >= ctx.vw * 0.5)
+  ) {
+    return true;
+  }
+  return undefined;
+}
+
+export function resolveFlexStretched(
+  ctx: ExtractorContext,
+  item: CandidateElement,
+  st: CSSStyleDeclaration,
+): boolean | undefined {
+  if (item.kind !== 'card' || !item.el.parentElement) return undefined;
+  const pEl = item.el.parentElement;
+  const ps = ctx.getStyle(pEl);
+  const isColFlex =
+    (ps.display === 'flex' || ps.display === 'inline-flex') &&
+    (ps.flexDirection === 'column' || ps.flexDirection === 'column-reverse');
+  const isGridOrRowFlex =
+    ps.display === 'grid' ||
+    ps.display === 'inline-grid' ||
+    ((ps.display === 'flex' || ps.display === 'inline-flex') && !isColFlex);
+  if (isColFlex && (Number.parseFloat(st.flexGrow) || 0) > 0) {
+    return true;
+  }
+  if (
+    isGridOrRowFlex &&
+    pEl.children.length >= 2 &&
+    (st.alignSelf === 'stretch' ||
+      (st.alignSelf === 'auto' && (ps.alignItems === 'stretch' || ps.alignItems === 'normal')))
+  ) {
+    return true;
+  }
+  return undefined;
+}
+
+export function measureCardContentBounds(
+  ctx: ExtractorContext,
+  item: CandidateElement,
+  st: CSSStyleDeclaration,
+): CardContentMeasurement {
+  const { getRect, getStyle, defaultHeaderSelector } = ctx;
+  let hasFlushTopMedia = false;
+  if (
+    item.kind !== 'card' ||
+    (item.el.children.length === 0 && (item.el.textContent ?? '').trim().length === 0)
+  ) {
+    return { contentBounds: undefined, hasFlushTopMedia };
+  }
+
+  const cardBorderL = Number.parseFloat(st.borderLeftWidth) || 0;
+  const cardBorderR = Number.parseFloat(st.borderRightWidth) || 0;
+  const cardBorderT = Number.parseFloat(st.borderTopWidth) || 0;
+  const cardBorderB = Number.parseFloat(st.borderBottomWidth) || 0;
+  const cardBgRgba = parseCssRgba(st.backgroundColor);
+
+  const validDirectChildren: Array<{ el: HTMLElement; rect: DOMRect; style: CSSStyleDeclaration }> =
+    [];
+  const children = item.el.children;
+  const maxDirect = Math.min(children.length, 40);
+  for (let ci = 0; ci < maxDirect; ci++) {
+    const ch = children[ci] as HTMLElement;
+    if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
+    const cs = getStyle(ch);
+    if (
+      cs.display === 'none' ||
+      cs.visibility === 'hidden' ||
+      cs.position === 'absolute' ||
+      cs.position === 'fixed'
+    ) {
+      continue;
+    }
+    const cr = getRect(ch);
+    if (cr.width < 2 || cr.height < 2) continue;
+    if (
+      cr.left < item.rect.left - 2 ||
+      cr.right > item.rect.right + 2 ||
+      cr.top < item.rect.top - 2 ||
+      cr.bottom > item.rect.bottom + 2
+    ) {
+      continue;
+    }
+    validDirectChildren.push({ el: ch, rect: cr, style: cs });
+  }
+
+  const measureBarInnerBounds = (barEl: HTMLElement) => {
+    let minL = Number.POSITIVE_INFINITY;
+    let minT = Number.POSITIVE_INFINITY;
+    let maxR = Number.NEGATIVE_INFINITY;
+    let maxB = Number.NEGATIVE_INFINITY;
+    const bCh = barEl.children;
+    const bMax = Math.min(bCh.length, 16);
+    for (let bi = 0; bi < bMax; bi++) {
+      const inner = bCh[bi] as HTMLElement;
+      if (SKIP_TAGS.has(inner.tagName) || inner.hidden) continue;
+      const is = getStyle(inner);
+      if (is.display === 'none' || is.visibility === 'hidden') continue;
+      const ir = getRect(inner);
+      if (ir.width < 2 || ir.height < 2) continue;
+      if (ir.left < minL) minL = ir.left;
+      if (ir.top < minT) minT = ir.top;
+      if (ir.right > maxR) maxR = ir.right;
+      if (ir.bottom > maxB) maxB = ir.bottom;
+    }
+    return { minL, minT, maxR, maxB };
+  };
+
+  let cMinL = Number.POSITIVE_INFINITY;
+  let cMinT = Number.POSITIVE_INFINITY;
+  let cMaxR = Number.NEGATIVE_INFINITY;
+  let cMaxB = Number.NEGATIVE_INFINITY;
+  let foundChild = false;
+
+  let rawMinT = Number.POSITIVE_INFINITY;
+  let rawMaxB = Number.NEGATIVE_INFINITY;
+  for (const vc of validDirectChildren) {
+    if (vc.rect.top < rawMinT) rawMinT = vc.rect.top;
+    if (vc.rect.bottom > rawMaxB) rawMaxB = vc.rect.bottom;
+  }
+  const rawPadTop = Number.isFinite(rawMinT) ? rawMinT - item.rect.top : 0;
+  const rawPadBottom = Number.isFinite(rawMaxB) ? item.rect.bottom - rawMaxB : 0;
+
+  const topMediaCandidates = item.el.querySelectorAll<HTMLElement>('img, picture, video');
+  const maxMediaProbe = Math.min(topMediaCandidates.length, 4);
+  for (let mi = 0; mi < maxMediaProbe; mi++) {
+    const med = topMediaCandidates[mi];
+    if (med.hidden) continue;
+    const ms = getStyle(med);
+    if (
+      ms.display === 'none' ||
+      ms.visibility === 'hidden' ||
+      Number.parseFloat(ms.opacity) < MIN_VISIBLE_OPACITY
+    ) {
+      continue;
+    }
+    const mr = getRect(med);
+    if (
+      mr.height >= 36 &&
+      mr.width >= item.rect.width * 0.85 &&
+      mr.top - item.rect.top >= -2 &&
+      mr.top - item.rect.top <= cardBorderT + 2
+    ) {
+      hasFlushTopMedia = true;
+      break;
+    }
+  }
+
+  for (let vi = 0; vi < validDirectChildren.length; vi++) {
+    const { el: ch, rect: cr, style: cs } = validDirectChildren[vi];
+    let effL = cr.left;
+    let effT = cr.top;
+    let effR = cr.right;
+    let effB = cr.bottom;
+
+    let listEl: HTMLElement | null = ch;
+    for (
+      let uw = 0;
+      uw < 3 && listEl && listEl.tagName !== 'UL' && listEl.tagName !== 'OL';
+      uw++
+    ) {
+      listEl =
+        listEl.children.length === 1 && listEl.firstElementChild instanceof HTMLElement
+          ? listEl.firstElementChild
+          : null;
+    }
+    if (listEl && listEl.tagName !== 'UL' && listEl.tagName !== 'OL') {
+      listEl = null;
+    }
+    if (listEl) {
+      const firstLi = listEl.querySelector<HTMLElement>(':scope > li');
+      if (firstLi && !firstLi.hidden) {
+        const liStyle = getStyle(firstLi);
+        if (
+          liStyle.display !== 'none' &&
+          liStyle.visibility !== 'hidden' &&
+          liStyle.listStyleType !== 'none' &&
+          liStyle.listStylePosition === 'outside'
+        ) {
+          const liRect = getRect(firstLi);
+          if (liRect.width >= 4 && liRect.height >= 4) {
+            const liFont = Number.parseFloat(liStyle.fontSize) || 14;
+            const markerSlot = Math.min(20, Math.max(12, liFont * 1.15));
+            if (liStyle.direction === 'rtl') {
+              const rawStartPad = item.rect.right - cardBorderR - effR;
+              const rawEndPad = effL - (item.rect.left + cardBorderL);
+              const excess = Math.max(0, rawStartPad - rawEndPad);
+              const shift = Math.min(excess, markerSlot);
+              effR = Math.min(
+                item.rect.right - cardBorderR,
+                Math.max(effR + shift, liRect.right + markerSlot),
+              );
+            } else {
+              const rawStartPad = effL - (item.rect.left + cardBorderL);
+              const rawEndPad = item.rect.right - cardBorderR - effR;
+              const excess = Math.max(0, rawStartPad - rawEndPad);
+              const shift = Math.min(excess, markerSlot);
+              effL = Math.max(
+                item.rect.left + cardBorderL,
+                Math.min(effL - shift, liRect.left - markerSlot),
+              );
+            }
+          }
+        }
+      }
+    }
+
+    const isFullWidthBar =
+      cr.left <= item.rect.left + cardBorderL + 2 &&
+      cr.right >= item.rect.right - cardBorderR - 2;
+    const chBgRgba = parseCssRgba(cs.backgroundColor);
+    const hasDistinctBarBg =
+      chBgRgba !== null &&
+      chBgRgba[3] >= 0.05 &&
+      (!cardBgRgba ||
+        cardBgRgba[3] < 0.05 ||
+        rgbColorDist(
+          [chBgRgba[0], chBgRgba[1], chBgRgba[2]],
+          [cardBgRgba[0], cardBgRgba[1], cardBgRgba[2]],
+        ) >= 6);
+
+    if (
+      vi === 0 &&
+      rawPadBottom >= 8 &&
+      (isFullWidthBar || cr.width >= item.rect.width * 0.85) &&
+      cr.top - item.rect.top <= cardBorderT + 2
+    ) {
+      const isTopCoverMedia =
+        (ch.tagName === 'IMG' ||
+          ch.tagName === 'PICTURE' ||
+          ch.tagName === 'VIDEO' ||
+          ch.tagName === 'FIGURE' ||
+          cs.backgroundImage.includes('url(') ||
+          (ch.querySelector('img, picture, video') !== null &&
+            (ch.textContent ?? '').replace(/\s+/g, ' ').trim().length === 0)) &&
+        cr.height >= 36;
+      if (isTopCoverMedia) {
+        hasFlushTopMedia = true;
+      }
+      const hasBottomDivider =
+        (Number.parseFloat(cs.borderBottomWidth) || 0) >= 1 && cs.borderBottomStyle !== 'none';
+      const isFlushHeader =
+        isFullWidthBar && (ch.matches(defaultHeaderSelector) || hasDistinctBarBg || hasBottomDivider);
+      if (isFlushHeader) {
+        const padT = Number.parseFloat(cs.paddingTop) || 0;
+        const padL = Number.parseFloat(cs.paddingLeft) || 0;
+        const padR = Number.parseFloat(cs.paddingRight) || 0;
+        const inner = measureBarInnerBounds(ch);
+        effT = Math.max(cr.top + padT, Number.isFinite(inner.minT) ? inner.minT : cr.top + padT);
+        effL = Math.max(cr.left + padL, Number.isFinite(inner.minL) ? inner.minL : cr.left + padL);
+        effR = Math.min(cr.right - padR, Number.isFinite(inner.maxR) ? inner.maxR : cr.right - padR);
+      }
+    }
+
+    if (
+      vi === validDirectChildren.length - 1 &&
+      validDirectChildren.length >= 2 &&
+      rawPadTop >= 8 &&
+      isFullWidthBar &&
+      item.rect.bottom - cr.bottom <= cardBorderB + 2
+    ) {
+      const padB = Number.parseFloat(cs.paddingBottom) || 0;
+      const hasTopDivider =
+        (Number.parseFloat(cs.borderTopWidth) || 0) >= 1 && cs.borderTopStyle !== 'none';
+      const isFlushFooter = ch.tagName === 'FOOTER' || hasDistinctBarBg || hasTopDivider;
+      if (isFlushFooter) {
+        const padL = Number.parseFloat(cs.paddingLeft) || 0;
+        const padR = Number.parseFloat(cs.paddingRight) || 0;
+        const inner = measureBarInnerBounds(ch);
+        effB = Math.min(cr.bottom - padB, Number.isFinite(inner.maxB) ? inner.maxB : cr.bottom - padB);
+        effL = Math.max(cr.left + padL, Number.isFinite(inner.minL) ? inner.minL : cr.left + padL);
+        effR = Math.min(cr.right - padR, Number.isFinite(inner.maxR) ? inner.maxR : cr.right - padR);
+      }
+    }
+
+    if (effL < cMinL) cMinL = effL;
+    if (effT < cMinT) cMinT = effT;
+    if (effR > cMaxR) cMaxR = effR;
+    if (effB > cMaxB) cMaxB = effB;
+    foundChild = true;
+  }
+
+  try {
+    let rng: Range | undefined;
+    let tScanned = 0;
+    for (let node = item.el.firstChild; node && tScanned < 16; node = node.nextSibling) {
+      if (node.nodeType === Node.TEXT_NODE && node.nodeValue && node.nodeValue.trim().length > 0) {
+        tScanned++;
+        rng ??= document.createRange();
+        rng.selectNodeContents(node);
+        const rects = rng.getClientRects();
+        const maxRects = Math.min(rects.length, 16);
+        for (let ri = 0; ri < maxRects; ri++) {
+          const tr = rects[ri];
+          if (tr.width < 2 || tr.height < 4) continue;
+          if (
+            tr.left < item.rect.left - 2 ||
+            tr.right > item.rect.right + 2 ||
+            tr.top < item.rect.top - 2 ||
+            tr.bottom > item.rect.bottom + 2
+          ) {
+            continue;
+          }
+          if (tr.left < cMinL) cMinL = tr.left;
+          if (tr.top < cMinT) cMinT = tr.top;
+          if (tr.right > cMaxR) cMaxR = tr.right;
+          if (tr.bottom > cMaxB) cMaxB = tr.bottom;
+          foundChild = true;
+        }
+      }
+    }
+  } catch {
+    // Ignore range errors
+  }
+
+  const contentBounds =
+    foundChild && cMaxR > cMinL && cMaxB > cMinT
+      ? {
+          left: round2(cMinL),
+          top: round2(cMinT),
+          right: round2(cMaxR),
+          bottom: round2(cMaxB),
+        }
+      : undefined;
+
+  return { contentBounds, hasFlushTopMedia };
+}

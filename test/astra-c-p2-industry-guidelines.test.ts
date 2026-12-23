@@ -13,7 +13,8 @@ import {
 } from '../src/index.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import { buildCliSummaryJson, buildCompactMcpView, formatCliViewCoverageLines } from '../src/interfaces/coverage-output.js';
-import { extractVisualAtomsInBrowser, unpackExtractedVisualAtomsResult } from '../src/adapters/web/dom-extractor.js';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
+import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
 
 const viewport = { id: 'mobile', label: 'Mobile', width: 390, height: 844 };
 const layoutMargins = { left: 20, right: 20, source: 'layout-margins-guide' } as const;

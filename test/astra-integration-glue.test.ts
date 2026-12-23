@@ -8,11 +8,11 @@ import {
   scanUrls, summarizeReportCoverage, summarizeViewCoverage, VIEWPORT_PRESETS,
   type PageScanResult, type ScanView, type VisualAtom,
 } from '../src/index.js';
-import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/dom-extractor.js';
+import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
 import { writeNativeReports } from '../src/runtime/node-pipeline.js';
 
-vi.mock(import('../src/adapters/web/dom-extractor.js'), async original => {
+vi.mock(import('../src/adapters/web/extractor/wire/decode.js'), async original => {
   const mod = await original();
   return { ...mod, unpackExtractedVisualAtomsResult: vi.fn(mod.unpackExtractedVisualAtomsResult) };
 });

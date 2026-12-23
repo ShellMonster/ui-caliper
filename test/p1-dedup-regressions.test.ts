@@ -10,7 +10,7 @@ import {
   scanBoundedXmlTree,
 } from '../src/adapters/native-xml-scanner.js';
 import { launchScanBrowser, scanUrls } from '../src/adapters/web/browser.js';
-import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { relativeLuminance, wcagContrastRatio } from '../src/core/geometry.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';

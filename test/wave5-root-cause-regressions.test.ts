@@ -12,10 +12,8 @@ import {
   scanUrls,
   VIEWPORT_PRESETS,
 } from '../src/adapters/web/browser.js';
-import {
-  extractVisualAtomsInBrowser,
-  unpackExtractedVisualAtomsResult,
-} from '../src/adapters/web/dom-extractor.js';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
+import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import {
   analyzePillOpticalAlignment,
@@ -560,7 +558,7 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
     const tsxFn = vm.runInNewContext(`(${extractVisualAtomsInBrowser.toString()})`, {});
     expect(typeof tsxFn).toBe('function');
 
-    const distPath = pathToFileURL(join(ensureTempDistDir(), 'adapters/web/dom-extractor.js')).href;
+    const distPath = pathToFileURL(join(ensureTempDistDir(), 'adapters/web/programs/extractVisualAtomsInBrowser.js')).href;
     const distMod = (await import(distPath)) as {
       extractVisualAtomsInBrowser: typeof extractVisualAtomsInBrowser;
     };

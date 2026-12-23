@@ -1,6 +1,7 @@
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { extractVisualAtomsInBrowser, type DomExtractOptions } from '../src/adapters/web/dom-extractor.js';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
+import type { DomExtractOptions } from '../src/adapters/web/extractor/wire/types.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 
 const desktop = { width: 1440, height: 900 };

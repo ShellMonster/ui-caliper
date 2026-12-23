@@ -1,12 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import {
-  extractVisualAtomsInBrowser as extract,
-  unpackExtractedVisualAtomsResult as unpack,
-  type DomExtractResult,
-} from '../src/adapters/web/dom-extractor.js';
-import { runLayerBrowserProbe } from '../src/adapters/web/layer-browser-probe.js';
+import { extractVisualAtomsInBrowser as extract } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
+import { unpackExtractedVisualAtomsResult as unpack } from '../src/adapters/web/extractor/wire/decode.js';
+import type { DomExtractResult } from '../src/adapters/web/extractor/wire/types.js';
+import { runLayerBrowserProbe } from '../src/adapters/web/programs/runLayerBrowserProbe.js';
 
 const button = '<button style="width:58px;height:36px;border-radius:18px">OK</button>';
 const clipped = '<p style="margin:0;width:88px;height:24px;overflow:hidden;white-space:nowrap;visibility:visible">Long unbroken clipped text</p>';
@@ -359,9 +357,14 @@ describe('single-evaluate DOM transport and sampling', () => {
       try {
         execFileSync(process.execPath, ['scripts/build-linked.mjs', '--outDir', out]);
         writeFileSync(join(root, 'package.json'), '{"type":"module"}');
-        const built = pathToFileURL(join(out, 'adapters/web/dom-extractor.js')).href;
-        for (const path of ['./src/adapters/web/dom-extractor.ts', built]) {
-          const { extractVisualAtomsInBrowser, unpackExtractedVisualAtomsResult } = await import(path);
+        const builtEntry = pathToFileURL(join(out, 'adapters/web/programs/extractVisualAtomsInBrowser.js')).href;
+        const builtDecode = pathToFileURL(join(out, 'adapters/web/extractor/wire/decode.js')).href;
+        for (const [entryPath, decodePath] of [
+          ['./src/adapters/web/programs/extractVisualAtomsInBrowser.ts', './src/adapters/web/extractor/wire/decode.ts'],
+          [builtEntry, builtDecode],
+        ]) {
+          const { extractVisualAtomsInBrowser } = await import(entryPath);
+          const { unpackExtractedVisualAtomsResult } = await import(decodePath);
           const page = await browser.newPage();
           await page.setContent('<button>Button</button>');
           const raw = await page.evaluate(extractVisualAtomsInBrowser, { returnJsonString: true });

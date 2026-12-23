@@ -18,28 +18,22 @@ import {
 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../core/layer-rules.js';
-import {
-  extractVisualAtomsInBrowser,
-  unpackExtractedVisualAtomsResult,
-  type DomExtractResult,
-  type DomExtractOptions,
-} from './dom-extractor.js';
-import {
-  runLayerBrowserProbe,
-  type DiscoveredInitialOverlay,
-  type DiscoveredLayerTrigger,
-  type LayerProbeCommand,
-  type LayerStateSnapshot,
-  type LocatedLayerSurface,
-  type TabProbe,
-} from './layer-browser-probe.js';
-import {
-  isolateOtherOverlaySurfacesInBrowser,
-  isolateWatermarkOverlaysInBrowser,
-  restoreLayerPixelShieldBestEffort,
-  restoreWatermarkOverlaysInBrowser,
-  type LayerPixelIsolationPlan,
-} from './pixel-shields.js';
+import { extractVisualAtomsInBrowser } from './programs/extractVisualAtomsInBrowser.js';
+import { unpackExtractedVisualAtomsResult } from './extractor/wire/decode.js';
+import type { DomExtractResult, DomExtractOptions } from './extractor/wire/types.js';
+import { runLayerBrowserProbe } from './programs/runLayerBrowserProbe.js';
+import type {
+  DiscoveredInitialOverlay,
+  DiscoveredLayerTrigger,
+  LayerProbeCommand,
+  LayerStateSnapshot,
+  LocatedLayerSurface,
+  TabProbe,
+} from './layer-probe/types.js';
+import { isolateOtherOverlaySurfacesInBrowser } from './programs/isolateOtherOverlaySurfacesInBrowser.js';
+import { isolateWatermarkOverlaysInBrowser } from './programs/isolateWatermarkOverlaysInBrowser.js';
+import { restoreWatermarkOverlaysInBrowser } from './programs/restoreWatermarkOverlaysInBrowser.js';
+import { restoreLayerPixelShieldBestEffort, type LayerPixelIsolationPlan } from './pixel-shields.js';
 import type { PillOpticalOptions } from '../../core/pill-optical.js';
 import { analyzeAtomsAndOptical } from '../../core/pipeline.js';
 import { MAX_PNG_PIXELS, MAX_PNG_DIMENSION, decodePng, type PixelImage } from '../../core/png-codec.js';
@@ -55,10 +49,8 @@ import {
   writeNativeReports,
   writeScanReportFiles,
 } from '../../runtime/report-writer.js';
-import {
-  clearRailCanvasOverlayInBrowser,
-  renderRailCanvasOverlayInBrowser,
-} from './redline-overlay.js';
+import { clearRailCanvasOverlayInBrowser } from './programs/clearRailCanvasOverlayInBrowser.js';
+import { renderRailCanvasOverlayInBrowser } from './programs/renderRailCanvasOverlayInBrowser.js';
 import { waitAnimationFramesInBrowser } from './programs/waitAnimationFramesInBrowser.js';
 import type { RailGridAnalysis } from '../../core/types/analysis.js';
 import type { VisualAtom } from '../../core/types/atom.js';

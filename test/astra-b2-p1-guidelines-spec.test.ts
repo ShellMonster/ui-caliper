@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { extractVisualAtomsInBrowser, unpackExtractedVisualAtomsResult } from '../src/adapters/web/dom-extractor.js';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
+import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeAtomsAndOptical, buildHtmlReport, buildOverlayDto, GUIDELINE_CATALOG, handleMcpJsonRpc,

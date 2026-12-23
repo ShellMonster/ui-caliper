@@ -10,14 +10,19 @@ const out = resolve(root,args[1] ?? 'dist')
 if (existsSync(out) && (args.length || !lstatSync(out).isDirectory())) throw Error('build expects an absent output directory: '+out)
 mkdirSync(dirname(out),{recursive:true})
 const stage = mkdtempSync(join(dirname(out),'.caliper-stage-'))
-execFileSync(process.execPath,[join(root,'node_modules/typescript/bin/tsc'),
-  '-p','tsconfig.json','--outDir',stage,'--noEmitOnError'],{cwd:root,stdio:'inherit'})
-for (const name of compiler.names) {
-  const path = join(stage,'adapters/web/programs',name+'.js')
-  if (!existsSync(path) || !existsSync(path.slice(0,-3)+'.d.ts')) throw Error('missing '+name)
-  const {source,map} = compiler.link(name)
-  writeFileSync(path,source+'\nexport { '+name+' };\n//# sourceMappingURL='+name+'.js.map\n')
-  writeFileSync(path+'.map',map)
+try {
+  execFileSync(process.execPath,[join(root,'node_modules/typescript/bin/tsc'),
+    '-p','tsconfig.json','--outDir',stage,'--noEmitOnError'],{cwd:root,stdio:'inherit'})
+  for (const name of compiler.names) {
+    const path = join(stage,'adapters/web/programs',name+'.js')
+    if (!existsSync(path) || !existsSync(path.slice(0,-3)+'.d.ts')) throw Error('missing '+name)
+    const {source,map} = compiler.link(name)
+    writeFileSync(path,source+'\nexport { '+name+' };\n//# sourceMappingURL='+name+'.js.map\n')
+    writeFileSync(path+'.map',map)
+  }
+} catch (e) {
+  rmSync(stage,{recursive:true,force:true})
+  throw e
 }
 const prior = stage+'-prior'
 if (existsSync(out)) renameSync(out,prior)

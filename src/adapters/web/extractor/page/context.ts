@@ -1,0 +1,487 @@
+import type { VisualAtom } from '../../../../core/types/atom.js';
+import type { AtomKind } from '../../../../core/types/base.js';
+import type { BoxRect } from '../../../../core/types/bounds.js';
+import { getComposedParent } from '../../page-shared/composed.js';
+import { isTransparentBg } from '../../page-shared/paint.js';
+import { round2, toBoxRect } from '../../page-shared/realm.js';
+import { createElementReadCache } from '../../page-shared/rect-style.js';
+import {
+  DEFAULT_MAX_ATOMS,
+  DEFAULT_MAX_DOM_NODES,
+  DEFAULT_MAX_ROWS_PER_TABLE,
+  HARD_MAX_ATOMS,
+  HARD_MAX_DOM_NODES,
+  HARD_MAX_ROWS_PER_TABLE,
+  MIN_DOM_NODES,
+} from '../wire/limits.js';
+import type { CurrentDomExtractResult, ExtractVisualAtomsOptions } from '../wire/types.js';
+
+export interface StickyPaneBounds {
+  readonly leftMaxRight: number;
+  readonly rightMinLeft: number;
+  readonly hasSticky: boolean;
+}
+
+export interface ButtonContentResult {
+  readonly text: string;
+  readonly textNodes: Text[];
+  readonly icons: Element[];
+  readonly complete: boolean;
+  readonly iconTextHint: VisualAtom['iconTextHint'];
+}
+
+export interface CandidateElement {
+  readonly el: HTMLElement;
+  readonly kind: AtomKind;
+  readonly subKind: VisualAtom['subKind'];
+  readonly isPillCandidate?: boolean;
+  readonly isWrappedActionLink?: boolean;
+  readonly hasDistinctSurface?: boolean;
+  readonly borderRadiusPx?: number;
+  readonly topBorderRadiusPx?: number;
+  readonly bottomBorderRadiusPx?: number;
+  readonly isFlushJoined?: boolean;
+  readonly isCircularControl?: boolean;
+  readonly isGraphicControl?: boolean;
+  readonly controlTag?: string;
+  readonly inputBtnText?: string;
+  readonly buttonContent?: ButtonContentResult;
+  readonly backgroundIcon?: 'left' | 'right';
+  readonly floatingBadgeRects?: readonly BoxRect[];
+  readonly rect: BoxRect;
+}
+
+export const SKIP_TAGS = new Set([
+  'SCRIPT',
+  'STYLE',
+  'NOSCRIPT',
+  'TEMPLATE',
+  'SVG',
+  'PATH',
+  'META',
+  'LINK',
+  'HEAD',
+  'IFRAME',
+  'CANVAS',
+]);
+
+export const MIN_VISIBLE_OPACITY = 0.05;
+
+export const SEMANTIC_CARD_SELECTOR = 'article, fieldset, [role="region"]';
+
+export const OVERLAY_PRUNE_SELECTOR =
+  '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], [role="listbox"], [role="menu"]';
+
+export interface ExtractorContext {
+  readonly options: ExtractVisualAtomsOptions;
+  readonly start: number;
+  readonly viewportOnly: boolean;
+  readonly overscanPx: number;
+  readonly maxAtoms: number;
+  readonly maxDomNodesVisited: number;
+  readonly maxRowsPerTable: number;
+  readonly customCardSelectors: readonly string[];
+  readonly customHeaderSelectors: readonly string[];
+  readonly rootSelector: string | undefined;
+  readonly excludeOverlays: boolean;
+  readonly includeOverlayOptions: boolean;
+  readonly vw: number;
+  readonly vh: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly explicitCardSelector: string;
+  readonly defaultHeaderSelector: string;
+  readonly getRect: (el: Element) => DOMRect;
+  readonly getStyle: (el: Element, pseudo?: '::before' | '::after') => CSSStyleDeclaration;
+  readonly finish: (result: CurrentDomExtractResult) => CurrentDomExtractResult | string;
+  readonly getTableStickyPaneBounds: (tbl: Element) => StickyPaneBounds;
+  readonly clippingParent: (node: HTMLElement) => HTMLElement | null;
+  readonly clipVisibleBox: (el: HTMLElement, exact: boolean, r?: DOMRect) => boolean | BoxRect;
+  readonly isVisibleWithinClippingAncestors: (el: HTMLElement) => boolean;
+  readonly isVisibleGridNode: (node: HTMLElement) => boolean;
+  readonly indexSibling: (el: Element) => void;
+  readonly buildSelector: (el: HTMLElement) => string;
+  readonly buildLabel: (el: HTMLElement, buttonContent?: { text: string; complete: boolean }) => string;
+  readonly detectedCardSet: Set<HTMLElement>;
+  readonly pageNotices: Set<HTMLElement>;
+  readonly pageWidth: number;
+  readonly spansPage: (rect: DOMRect) => boolean;
+  readonly isContentContainer: (el: HTMLElement) => boolean;
+  rootScope: HTMLElement;
+  hasExplicitRoot: boolean;
+  scopedToModal: boolean;
+}
+
+function clampLimit(value: number | undefined, fallback: number, min: number, max: number): number {
+  if (value === undefined) return fallback;
+  if (!Number.isFinite(value)) throw new RangeError('DOM extraction limits must be finite');
+  return Math.min(max, Math.max(min, Math.floor(value)));
+}
+
+export function createExtractorContext(options: ExtractVisualAtomsOptions = {}): ExtractorContext {
+  const start = performance.now();
+  const viewportOnly = options.viewportOnly ?? true;
+  const overscanPx = options.overscanPx ?? 120;
+  const maxAtoms = clampLimit(options.maxAtoms, DEFAULT_MAX_ATOMS, 1, HARD_MAX_ATOMS);
+  const maxDomNodesVisited = clampLimit(
+    options.maxDomNodesVisited,
+    DEFAULT_MAX_DOM_NODES,
+    MIN_DOM_NODES,
+    HARD_MAX_DOM_NODES,
+  );
+  const maxRowsPerTable = clampLimit(
+    options.maxRowsPerTable,
+    DEFAULT_MAX_ROWS_PER_TABLE,
+    1,
+    HARD_MAX_ROWS_PER_TABLE,
+  );
+  const customCardSelectors = options.cardSelectors ?? [];
+  const customHeaderSelectors = options.headerSelectors ?? [];
+  const rootSelector = options.rootSelector;
+  const excludeOverlays = options.excludeOverlays ?? false;
+  const includeOverlayOptions = options.includeOverlayOptions ?? false;
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const minY = -overscanPx;
+  const maxY = vh + overscanPx;
+  const minX = -overscanPx;
+  const maxX = vw + overscanPx;
+
+  const { getRect, getStyle } = createElementReadCache(window);
+
+  const finish = (result: CurrentDomExtractResult): CurrentDomExtractResult | string => {
+    if (options.returnJsonString !== true) return result;
+    return JSON.stringify(result, (key, value) => {
+      // Optional undefined properties are omitted. Reject bad measurements before
+      // stringify can silently turn them into null (including values in tuples).
+      if (typeof value === 'number' && !Number.isFinite(value)) {
+        throw new RangeError(`Non-finite DOM measurement: ${key}`);
+      }
+      return value;
+    });
+  };
+
+  const explicitCardSelector = [
+    '[data-slot="card"]',
+    '.ant-card',
+    '.MuiCard-root',
+    '.MuiPaper-root',
+    '.el-card',
+    ...customCardSelectors,
+  ].join(', ');
+
+  const defaultHeaderSelector = [
+    '[data-slot="card-header"]',
+    '.ant-card-head',
+    '.MuiCardHeader-root',
+    '.el-card__header',
+    'header',
+    ...customHeaderSelectors,
+  ].join(', ');
+
+  const stickyPaneCache = new WeakMap<Element, StickyPaneBounds>();
+  const getTableStickyPaneBounds = (tbl: Element): StickyPaneBounds => {
+    const cached = stickyPaneCache.get(tbl);
+    if (cached) return cached;
+    let scrollEl: Element | null = tbl;
+    let hasHorizScroll = false;
+    let depth = 0;
+    while (scrollEl && scrollEl !== document.documentElement && depth < 5) {
+      const ss = getStyle(scrollEl);
+      if (
+        (ss.overflowX === 'auto' ||
+          ss.overflowX === 'scroll' ||
+          ss.overflowX === 'hidden' ||
+          ss.overflowX === 'clip') &&
+        scrollEl.scrollWidth > scrollEl.clientWidth + 2
+      ) {
+        hasHorizScroll = true;
+        break;
+      }
+      scrollEl = scrollEl.parentElement;
+      depth++;
+    }
+    if (!hasHorizScroll || !scrollEl) {
+      const empty: StickyPaneBounds = {
+        leftMaxRight: Number.NEGATIVE_INFINITY,
+        rightMinLeft: Number.POSITIVE_INFINITY,
+        hasSticky: false,
+      };
+      stickyPaneCache.set(tbl, empty);
+      return empty;
+    }
+    const scrollRect = getRect(scrollEl);
+    const scrollMidX = (scrollRect.left + scrollRect.right) / 2;
+    let leftMaxRight = Number.NEGATIVE_INFINITY;
+    let rightMinLeft = Number.POSITIVE_INFINITY;
+    let hasSticky = false;
+    const probeRows: Element[] = [];
+    const headRow = tbl.querySelector('thead tr') ?? tbl.querySelector('tr, [role="row"]');
+    if (headRow) probeRows.push(headRow);
+    const bodyRows = Array.from(tbl.querySelectorAll('tbody tr, [role="row"]')).slice(0, 6);
+    for (const br of bodyRows) {
+      if (br === headRow) continue;
+      if (getRect(br).height >= 8) {
+        probeRows.push(br);
+        break;
+      }
+    }
+    for (const row of probeRows) {
+      const cells = Array.from(row.children).slice(0, 32);
+      for (const cell of cells) {
+        const cs = getStyle(cell);
+        if (cs.position !== 'sticky') continue;
+        if (
+          cs.display === 'none' ||
+          cs.visibility === 'hidden' ||
+          Number.parseFloat(cs.opacity) < 0.2
+        ) {
+          continue;
+        }
+        if (isTransparentBg(cs.backgroundColor)) continue;
+        const cr = getRect(cell);
+        if (cr.width < 8 || cr.height < 8) continue;
+        const hasLeftPin = cs.left !== 'auto' && Number.isFinite(Number.parseFloat(cs.left));
+        const hasRightPin = cs.right !== 'auto' && Number.isFinite(Number.parseFloat(cs.right));
+        if (!hasLeftPin && !hasRightPin) continue;
+        const isLeftSticky = hasLeftPin && (!hasRightPin || cr.left + cr.width / 2 < scrollMidX);
+        const isRightSticky = hasRightPin && (!hasLeftPin || cr.left + cr.width / 2 >= scrollMidX);
+        if (isLeftSticky && cr.right > leftMaxRight) {
+          leftMaxRight = cr.right;
+          hasSticky = true;
+        } else if (isRightSticky && cr.left < rightMinLeft) {
+          rightMinLeft = cr.left;
+          hasSticky = true;
+        }
+      }
+    }
+    const bounds: StickyPaneBounds = { leftMaxRight, rightMinLeft, hasSticky };
+    stickyPaneCache.set(tbl, bounds);
+    return bounds;
+  };
+
+  const clippingParent = (node: HTMLElement): HTMLElement | null => {
+    if (node.matches(':modal, :popover-open')) return null;
+    const pos = getStyle(node).position;
+    if (pos !== 'fixed' && pos !== 'absolute') return getComposedParent(node);
+    const op = node.offsetParent as HTMLElement | null;
+    if (op === document.body && getStyle(op).position === 'static') return null;
+    return op;
+  };
+
+  const rootDocStyle = getStyle(document.documentElement);
+  const bodyOverflowPropagatesToViewport =
+    rootDocStyle.overflowX === 'visible' && rootDocStyle.overflowY === 'visible';
+
+  const clipVisibleBox = (el: HTMLElement, exact: boolean, r = getRect(el)): boolean | BoxRect => {
+    let left = exact ? Math.max(0, r.left) : viewportOnly ? Math.max(minX, r.left) : r.left;
+    let top = exact ? Math.max(0, r.top) : viewportOnly ? Math.max(minY, r.top) : r.top;
+    let right = exact ? Math.min(vw, r.right) : viewportOnly ? Math.min(maxX, r.right) : r.right;
+    let bottom = exact ? Math.min(vh, r.bottom) : viewportOnly ? Math.min(maxY, r.bottom) : r.bottom;
+    const minSize = exact ? Number.MIN_VALUE : 2;
+    if (right - left < minSize || bottom - top < minSize) return false;
+
+    let parent = clippingParent(el);
+    while (parent && parent !== document.documentElement) {
+      if (parent === document.body && bodyOverflowPropagatesToViewport) {
+        parent = clippingParent(parent);
+        continue;
+      }
+      const ps = getStyle(parent);
+      const svgViewport = parent instanceof SVGSVGElement || parent instanceof SVGForeignObjectElement;
+      if (
+        (svgViewport || (ps.display !== 'contents' && ps.display !== 'inline')) &&
+        /(hidden|clip|auto|scroll)/.test(`${ps.overflowX} ${ps.overflowY}`)
+      ) {
+        const pr = getRect(parent);
+        if (/(hidden|clip|auto|scroll)/.test(ps.overflowX)) {
+          const scale = pr.width / (parent.offsetWidth || 1);
+          const clipLeft = svgViewport ? pr.left : pr.left + parent.clientLeft * scale;
+          left = Math.max(left, clipLeft);
+          right = Math.min(right, svgViewport ? pr.right : clipLeft + parent.clientWidth * scale);
+        }
+        if (/(hidden|clip|auto|scroll)/.test(ps.overflowY)) {
+          const scale = pr.height / (parent.offsetHeight || 1);
+          const clipTop = svgViewport ? pr.top : pr.top + parent.clientTop * scale;
+          top = Math.max(top, clipTop);
+          bottom = Math.min(bottom, svgViewport ? pr.bottom : clipTop + parent.clientHeight * scale);
+        }
+        if (right - left < minSize || bottom - top < minSize) return false;
+      }
+      parent = clippingParent(parent);
+    }
+
+    const cellEl = el.closest('td, th, [role="cell"], [role="gridcell"]');
+    if (cellEl && getStyle(cellEl).position !== 'sticky') {
+      const tbl = cellEl.closest('table, [role="grid"]');
+      if (tbl) {
+        const pane = getTableStickyPaneBounds(tbl);
+        if (pane.hasSticky) {
+          if (pane.leftMaxRight > left) left = pane.leftMaxRight;
+          if (pane.rightMinLeft < right) right = pane.rightMinLeft;
+          if (right - left < minSize) return false;
+        }
+      }
+    }
+    if (!exact) return true;
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+      midX: (left + right) / 2,
+      midY: (top + bottom) / 2,
+    };
+  };
+
+  const isVisibleWithinClippingAncestors = (el: HTMLElement): boolean =>
+    clipVisibleBox(el, false) === true;
+
+  const isVisibleGridNode = (node: HTMLElement): boolean => {
+    const style = getStyle(node);
+    return (
+      !node.hidden &&
+      node.getAttribute('aria-hidden') !== 'true' &&
+      style.display !== 'none' &&
+      style.visibility === 'visible' &&
+      Number.parseFloat(style.opacity) >= MIN_VISIBLE_OPACITY
+    );
+  };
+
+  const siblingPosition = new WeakMap<Element, number>();
+  const siblingCounts = new WeakMap<Node, Map<string, number>>();
+  const indexSibling = (el: Element): void => {
+    const parent = el.parentNode;
+    if (!parent) return;
+    let counts = siblingCounts.get(parent);
+    if (!counts) {
+      counts = new Map();
+      siblingCounts.set(parent, counts);
+    }
+    const key = `${el.namespaceURI}|${el.localName}`;
+    const position = (counts.get(key) ?? 0) + 1;
+    counts.set(key, position);
+    siblingPosition.set(el, position);
+  };
+
+  const selectorPosition = (el: Element): number => {
+    const indexed = siblingPosition.get(el);
+    if (indexed !== undefined && indexed > 1) return indexed;
+    if (el.matches(':only-of-type')) return 0;
+    if (indexed !== undefined) return indexed;
+    let position = 1;
+    let sibling = el.previousElementSibling;
+    for (let i = 0; sibling && i < 100000; i++, sibling = sibling.previousElementSibling) {
+      if (sibling.namespaceURI === el.namespaceURI && sibling.localName === el.localName) {
+        position++;
+      }
+    }
+    if (sibling) return 0;
+    siblingPosition.set(el, position);
+    return position;
+  };
+
+  const buildSelector = (el: HTMLElement): string => {
+    const testId = el.getAttribute('data-testid');
+    if (testId) return `[data-testid="${testId}"]`;
+    if (el.id) return `#${el.id}`;
+    const aria = el.getAttribute('aria-label');
+    if (aria) return `${el.tagName.toLowerCase()}[aria-label="${aria.slice(0, 40)}"]`;
+    const parts: string[] = [];
+    let cur: HTMLElement | null = el;
+    let depth = 0;
+    while (cur && cur !== document.body && depth < 4) {
+      const tag = cur.localName;
+      const idx = selectorPosition(cur);
+      const part = idx ? `${tag}:nth-of-type(${idx})` : tag;
+      const parent: HTMLElement | null = cur.parentElement;
+      if (!parent) {
+        const root = cur.getRootNode();
+        if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
+          parts.unshift(`>>> ${part}`);
+          cur = root.host;
+          depth++;
+          continue;
+        }
+        parts.unshift(part);
+        break;
+      }
+      parts.unshift(part);
+      cur = parent;
+      depth++;
+    }
+    return parts.join(' > ');
+  };
+
+  const buildLabel = (
+    el: HTMLElement,
+    buttonContent?: { text: string; complete: boolean },
+  ): string => {
+    const tag = el.tagName.toLowerCase();
+    const aria = el.getAttribute('aria-label');
+    if (aria) return `${tag} "${aria.slice(0, 32)}"`;
+    const placeholder = el.getAttribute('placeholder');
+    if (placeholder) return `${tag} [${placeholder.slice(0, 28)}]`;
+    const name = buttonContent?.text || (buttonContent?.complete === false ? '' : el.textContent);
+    const text = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 28);
+    return text ? `${tag} "${text}"` : tag;
+  };
+
+  const detectedCardSet = new Set<HTMLElement>();
+  const pageNotices = new Set<HTMLElement>();
+  const pageWidth = document.documentElement.clientWidth;
+  const spansPage = (rect: DOMRect): boolean =>
+    Math.abs(rect.left) <= 1 &&
+    (Math.abs(rect.right - pageWidth) <= 1 || Math.abs(rect.right - vw) <= 1);
+  const isContentContainer = (el: HTMLElement): boolean =>
+    detectedCardSet.has(el) || pageNotices.has(el);
+
+  return {
+    options,
+    start,
+    viewportOnly,
+    overscanPx,
+    maxAtoms,
+    maxDomNodesVisited,
+    maxRowsPerTable,
+    customCardSelectors,
+    customHeaderSelectors,
+    rootSelector,
+    excludeOverlays,
+    includeOverlayOptions,
+    vw,
+    vh,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    explicitCardSelector,
+    defaultHeaderSelector,
+    getRect,
+    getStyle,
+    finish,
+    getTableStickyPaneBounds,
+    clippingParent,
+    clipVisibleBox,
+    isVisibleWithinClippingAncestors,
+    isVisibleGridNode,
+    indexSibling,
+    buildSelector,
+    buildLabel,
+    detectedCardSet,
+    pageNotices,
+    pageWidth,
+    spansPage,
+    isContentContainer,
+    rootScope: document.body,
+    hasExplicitRoot: false,
+    scopedToModal: false,
+  };
+}
+
+export { round2, toBoxRect };

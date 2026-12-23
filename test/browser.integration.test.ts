@@ -1550,7 +1550,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       // Verify W1.2 watermark shield zero-mutation & atomic restoration via direct analyzeOpenPage
       const { chromium } = await import('playwright');
       const { analyzeOpenPage } = await import('../src/adapters/web/browser.js');
-      const { extractVisualAtomsInBrowser } = await import('../src/adapters/web/dom-extractor.js');
+      const { extractVisualAtomsInBrowser } = await import('../src/adapters/web/programs/extractVisualAtomsInBrowser.js');
       const br = await chromium.launch({ headless: true });
       try {
         const page = await br.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
@@ -1821,7 +1821,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       // H7 (AntD-style position:absolute z-index:9 repeat watermark -> watermarksIsolated >= 1), and H8 (isPlaceholder flags)
       const { chromium } = await import('playwright');
       const { analyzeOpenPage } = await import('../src/adapters/web/browser.js');
-      const { extractVisualAtomsInBrowser } = await import('../src/adapters/web/dom-extractor.js');
+      const { extractVisualAtomsInBrowser } = await import('../src/adapters/web/programs/extractVisualAtomsInBrowser.js');
       const br = await chromium.launch({ headless: true });
       try {
         const page = await br.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
@@ -2337,7 +2337,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     const url = `http://127.0.0.1:${addr.port}/`;
 
     try {
-      const { extractVisualAtomsInBrowser } = await import('../src/adapters/web/dom-extractor.js');
+      const { extractVisualAtomsInBrowser } = await import('../src/adapters/web/programs/extractVisualAtomsInBrowser.js');
       let extractedBaseAtoms: Awaited<ReturnType<typeof extractVisualAtomsInBrowser>>['atoms'] = [];
       const { results } = await scanUrls({
         urls: [url],

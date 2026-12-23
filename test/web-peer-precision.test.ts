@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { expect, it } from 'vitest';
-import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { analyzePillOpticalAlignment } from '../src/core/pill-optical.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { diffScanFindings } from '../src/report/finding-evidence.js';

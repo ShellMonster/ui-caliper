@@ -1,0 +1,369 @@
+import type { VisualAtom } from '../../../../../core/types/atom.js';
+import type { BoxRect } from '../../../../../core/types/bounds.js';
+import { getComposedClosest, isComposedDescendantOrSame } from '../../../page-shared/composed.js';
+import { parseCssRgba } from '../../../page-shared/paint.js';
+import { round2 } from '../../../page-shared/realm.js';
+import type { ExtractorContext } from '../context.js';
+import type { TextReader } from '../read/text.js';
+import type { CandidateElement, SampleResult } from '../sample.js';
+import type { VisibilityResult } from '../visibility/cull.js';
+import {
+  measureCardContentBounds,
+  resolveFlexStretched,
+  resolveMainWorkspaceCanvas,
+} from './card.js';
+import {
+  resolveBrandLogo,
+  resolveControlAlignment,
+  resolveControlIcons,
+  resolveFloatingAndEdgeHandle,
+  resolveFlushTabAndIndicator,
+  resolveRatingBadge,
+  resolveTranslucentOverMedia,
+} from './control.js';
+import { createFormProjector } from './forms.js';
+import { createRelationResolvers } from './relations.js';
+import {
+  extractTextLineRects,
+  measureHeadingVisualBelowGap,
+  measurePrecedingFlowTextSpan,
+  resolveRightAlignedText,
+} from './text-lines.js';
+
+function extractOrientedQuad(
+  item: CandidateElement,
+  st: CSSStyleDeclaration,
+): readonly [number, number, number, number, number, number, number, number] | undefined {
+  const tf = st.transform;
+  if (!tf || tf === 'none' || !tf.startsWith('matrix(')) return undefined;
+  const nums = tf
+    .slice(7, -1)
+    .split(',')
+    .map((v) => Number.parseFloat(v.trim()));
+  if (nums.length !== 6 || !nums.every((n) => Number.isFinite(n))) return undefined;
+  const [a, b, c, d] = nums;
+  if (Math.abs(b) <= 1e-4 && Math.abs(c) <= 1e-4) return undefined;
+  const hw = (item.el.offsetWidth || item.rect.width) / 2;
+  const hh = (item.el.offsetHeight || item.rect.height) / 2;
+  if (hw < 1 || hh < 1) return undefined;
+  const cx = item.rect.midX;
+  const cy = item.rect.midY;
+  return [
+    round2(cx + a * -hw + c * -hh),
+    round2(cy + b * -hw + d * -hh),
+    round2(cx + a * hw + c * -hh),
+    round2(cy + b * hw + d * -hh),
+    round2(cx + a * hw + c * hh),
+    round2(cy + b * hw + d * hh),
+    round2(cx + a * -hw + c * hh),
+    round2(cy + b * -hw + d * hh),
+  ];
+}
+
+export function projectAtoms(
+  ctx: ExtractorContext,
+  sample: SampleResult,
+  visibility: VisibilityResult,
+  textReader: TextReader,
+): VisualAtom[] {
+  const { getRect, getStyle, clipVisibleBox, buildSelector, buildLabel, defaultHeaderSelector } = ctx;
+  const { navItemSelector } = sample;
+  const {
+    candidateElements,
+    elToAtomId,
+    getHitElementsAt,
+    opticalOccludedRatioByEl,
+    deepActiveEl,
+    getFixedOverlayGroupId,
+  } = visibility;
+
+  const relations = createRelationResolvers(ctx, sample, visibility);
+  const forms = createFormProjector(ctx, visibility, relations);
+
+  return candidateElements.map((item, idx) => {
+    let cachedHasVisibleKbd: boolean | undefined;
+    const getHasVisibleKbd = (): boolean => {
+      if (cachedHasVisibleKbd !== undefined) return cachedHasVisibleKbd;
+      const kbd = item.el.querySelector<HTMLElement>('kbd');
+      if (!kbd || kbd.hidden) {
+        cachedHasVisibleKbd = false;
+        return false;
+      }
+      const ks = getStyle(kbd);
+      if (
+        ks.display === 'none' ||
+        ks.visibility === 'hidden' ||
+        Number.parseFloat(ks.opacity) < 0.05
+      ) {
+        cachedHasVisibleKbd = false;
+        return false;
+      }
+      const kr = getRect(kbd);
+      cachedHasVisibleKbd = kr.width >= 6 && kr.height >= 8;
+      return cachedHasVisibleKbd;
+    };
+
+    const { ancestorAtomIds, insideScrollWrapper } = relations.resolveAncestors(item);
+    const rawText = (
+      item.inputBtnText ??
+      item.buttonContent?.text ??
+      (item.el.textContent ?? '').replace(/\s+/g, ' ').trim()
+    ).slice(0, 48);
+    const st = getStyle(item.el);
+    const fontSizeNum = Number.parseFloat(st.fontSize);
+    const fontWeightNum = Number.parseInt(st.fontWeight, 10);
+    const checkWrap =
+      item.kind === 'control' &&
+      !item.isWrappedActionLink &&
+      (item.subKind === 'button' || item.subKind === 'pill') &&
+      item.el.tagName !== 'INPUT' &&
+      item.el.tagName !== 'SELECT';
+    const focusClip =
+      item.kind === 'control' && (item.subKind === 'button' || item.subKind === 'field')
+        ? forms.detectClippedFocus(item.el, item.rect)
+        : undefined;
+
+    const nav = getComposedClosest(item.el, 'nav, [role="navigation"], [role="toolbar"]');
+    const inNavContainer = Boolean(nav);
+    const navItem = nav && item.kind === 'control' ? item.el.closest(navItemSelector) : null;
+    const navGroup =
+      navItem && nav?.contains(navItem)
+        ? (relations.navGroups.get(navItem) ?? navItem.parentElement)
+        : nav;
+    const asideEl = getComposedClosest(item.el, 'aside, [role="complementary"]');
+    const inAsideContainer = Boolean(asideEl);
+    const { closestPageHeader, inPageHeader } = relations.resolvePageHeader(item.el);
+    const isMainWorkspaceCanvas = resolveMainWorkspaceCanvas(
+      ctx,
+      item,
+      inPageHeader,
+      inAsideContainer,
+    );
+
+    const alignment = resolveControlAlignment(
+      ctx,
+      item,
+      st,
+      rawText,
+      inNavContainer,
+      inAsideContainer,
+      getHasVisibleKbd,
+    );
+    let isLeftAlignedContent = alignment.isLeftAlignedContent;
+    const isVerticalStackControl = alignment.isVerticalStackControl;
+
+    const tableCell = relations.resolveTableCellMembership(item, ancestorAtomIds);
+    const isFlexStretched = resolveFlexStretched(ctx, item, st);
+    const isPlaceholder = forms.resolvePlaceholderState(
+      item,
+      st,
+      rawText,
+      isLeftAlignedContent,
+      getHasVisibleKbd,
+    );
+    const { isRightAlignedText, textRightPx } = resolveRightAlignedText(ctx, item, st);
+    const visualBelowGapPx = measureHeadingVisualBelowGap(ctx, item);
+    const { contentBounds, hasFlushTopMedia } = measureCardContentBounds(ctx, item, st);
+
+    const icons = resolveControlIcons(ctx, item, st, isVerticalStackControl);
+    const hasLeadingIcon = icons.hasLeadingIcon;
+    let hasTrailingIcon = icons.hasTrailingIcon;
+    if (icons.forceLeftAligned) isLeftAlignedContent = true;
+
+    const orientedQuad = extractOrientedQuad(item, st);
+
+    const isUnpaintedOverlay =
+      (st.position === 'absolute' || st.position === 'fixed') &&
+      item.el.matches('button:empty') &&
+      st.resize === 'none' &&
+      parseCssRgba(st.backgroundColor)?.[3] === 0 &&
+      st.backgroundImage === 'none' &&
+      st.boxShadow === 'none' &&
+      st.borderWidth === '0px' &&
+      st.borderImageSource === 'none' &&
+      st.outlineStyle === 'none' &&
+      st.filter === 'none' &&
+      st.backdropFilter === 'none' &&
+      st.content === 'normal' &&
+      !st.display.includes('list-item') &&
+      getStyle(item.el, '::before').content === 'none' &&
+      getStyle(item.el, '::after').content === 'none';
+
+    const isDisabled = forms.resolveDisabledState(item, st);
+    const { isFloatingTool, isEdgeHandle } = resolveFloatingAndEdgeHandle(
+      ctx,
+      item,
+      st,
+      closestPageHeader,
+      inPageHeader,
+      inNavContainer,
+      asideEl,
+      isUnpaintedOverlay,
+    );
+    const embeddedInFieldId = forms.resolveEmbeddedInFieldId(item, rawText);
+    const textLineRects = extractTextLineRects(ctx, item, st);
+
+    const embeddedInControlId = forms.embeddedInControlIdByEl.get(item.el);
+    if (forms.hasEmbeddedCloseBtnSet.has(item.el)) {
+      hasTrailingIcon = true;
+      isLeftAlignedContent = true;
+    }
+    const isBrandLogo = resolveBrandLogo(ctx, item, inNavContainer, inPageHeader);
+
+    const isActiveElement =
+      item.kind === 'control' &&
+      deepActiveEl !== null &&
+      (item.el === deepActiveEl || isComposedDescendantOrSame(item.el, deepActiveEl))
+        ? true
+        : undefined;
+    const isRtl = st.direction === 'rtl' ? true : undefined;
+    const fixedOverlayGroupId = getFixedOverlayGroupId(item.el);
+    const associatedControlId = forms.associatedControlIdByEl.get(item.el);
+    const compoundExemptIds = forms.compoundExemptIdsByEl.get(item.el);
+
+    const { inDockedSidePanel, isSideFixedEdgeTab } = relations.resolveDockedSideAndEdgeTab(
+      item,
+      st,
+      inPageHeader,
+    );
+    const { isFlushTabSegment, bottomIndicatorPx } = resolveFlushTabAndIndicator(
+      ctx,
+      item,
+      st,
+      candidateElements,
+    );
+    const isRatingBadge = resolveRatingBadge(ctx, item);
+    const isTranslucentOverMedia = resolveTranslucentOverMedia(ctx, item, st, getHitElementsAt);
+    const wrapAxis = relations.resolveWrapAxis(item, st);
+    const precedingFlowTextSpanPx = measurePrecedingFlowTextSpan(
+      ctx,
+      item,
+      st,
+      elToAtomId,
+      tableCell.inTableCell,
+      inNavContainer,
+      inPageHeader,
+    );
+
+    const clipsOverflow =
+      item.kind === 'control' &&
+      (st.overflowX === 'hidden' ||
+        st.overflowX === 'clip' ||
+        st.overflowY === 'hidden' ||
+        st.overflowY === 'clip')
+        ? true
+        : undefined;
+    const { directParentId, siblingContainerId } = relations.resolveCardParentIds(item);
+
+    let visibleRect: BoxRect | undefined;
+    if (
+      item.kind === 'control' &&
+      (item.subKind === 'field' || item.subKind === 'button' || item.subKind === 'pill')
+    ) {
+      const clipped = clipVisibleBox(item.el, true);
+      if (
+        typeof clipped !== 'boolean' &&
+        (clipped.top > item.rect.top + 1 ||
+          clipped.bottom < item.rect.bottom - 1 ||
+          clipped.left > item.rect.left + 1 ||
+          clipped.right < item.rect.right - 1)
+      ) {
+        visibleRect = clipped;
+      }
+    }
+    const controlGroupId = item.kind === 'control' ? relations.getControlGroupId(item.el) : undefined;
+    const columnGroupId = item.kind === 'control' ? relations.getColumnGroupId(item.el) : undefined;
+    const formId =
+      item.kind === 'control' || item.kind === 'heading' ? relations.getFormId(item.el) : undefined;
+    const opticalOccludedRatio = opticalOccludedRatioByEl.get(item.el);
+    const resolvedLabel =
+      item.inputBtnText && !item.el.getAttribute('aria-label')
+        ? `${item.el.tagName.toLowerCase()} "${item.inputBtnText.slice(0, 28)}"`
+        : buildLabel(item.el, item.buttonContent);
+
+    return {
+      id: `A-${idx + 1}`,
+      kind: item.kind,
+      subKind: item.subKind,
+      tag: item.el.tagName.toLowerCase(),
+      label: resolvedLabel,
+      text: rawText || undefined,
+      selector: buildSelector(item.el),
+      testId: item.el.getAttribute('data-testid') ?? undefined,
+      role: item.el.getAttribute('role')?.trim().toLowerCase() || undefined,
+      regionId: relations.getRegionId(item.el),
+      ancestorAtomIds,
+      inCardHeader: Boolean(getComposedClosest(item.el, defaultHeaderSelector)),
+      inNavContainer: inNavContainer || undefined,
+      navGroupId: item.kind === 'control' ? relations.getDirectParentId(navGroup) : undefined,
+      inAsideContainer: inAsideContainer || undefined,
+      inPageHeader: inPageHeader || undefined,
+      isFloatingTool,
+      isEdgeHandle,
+      clipsOverflow,
+      isUnpaintedOverlay: isUnpaintedOverlay || undefined,
+      isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
+      floatingBadgeRects: item.floatingBadgeRects,
+      isPillCandidate: item.isPillCandidate,
+      isWrappedActionLink: item.isWrappedActionLink,
+      hasDistinctSurface: item.hasDistinctSurface,
+      borderRadiusPx: item.borderRadiusPx,
+      topBorderRadiusPx: item.topBorderRadiusPx,
+      bottomBorderRadiusPx: item.bottomBorderRadiusPx,
+      directParentId,
+      siblingContainerId,
+      controlGroupId,
+      wrapAxis,
+      precedingFlowTextSpanPx,
+      columnGroupId,
+      formId,
+      embeddedInFieldId,
+      embeddedInControlId,
+      associatedControlId,
+      compoundExemptIds,
+      isRtl,
+      fixedOverlayGroupId,
+      inDockedSidePanel,
+      isSideFixedEdgeTab,
+      isFlushTabSegment,
+      bottomIndicatorPx,
+      isRatingBadge,
+      isTranslucentOverMedia,
+      textLineRects,
+      isGraphicControl: item.isGraphicControl,
+      isBrandLogo,
+      isActiveElement,
+      opticalOccludedRatio,
+      hasFlushTopMedia: hasFlushTopMedia || undefined,
+      isFlushJoined: item.isFlushJoined,
+      wrappedLineCount: checkWrap ? textReader.countTextLines(item.el, item.buttonContent) : undefined,
+      fontSizePx: Number.isFinite(fontSizeNum) ? round2(fontSizeNum) : undefined,
+      fontWeight: Number.isFinite(fontWeightNum) ? fontWeightNum : undefined,
+      clippedFocusEdge: focusClip?.edge,
+      clippedFocusContainerRect: focusClip?.containerRect,
+      insideScrollWrapper: insideScrollWrapper || undefined,
+      controlTag: item.controlTag,
+      isPlaceholder,
+      isDisabled,
+      isLeftAlignedContent,
+      isVerticalStackControl,
+      inTableCell: tableCell.inTableCell,
+      isCircularControl: item.isCircularControl,
+      inTableBodyCell: tableCell.inTableBodyCell,
+      inStickyTableCell: tableCell.inStickyTableCell,
+      tableCellId: tableCell.tableCellId,
+      isVerticallyStackedInCell: tableCell.isVerticallyStackedInCell,
+      visualBelowGapPx,
+      isRightAlignedText,
+      isFlexStretched,
+      hasLeadingIcon,
+      hasTrailingIcon,
+      iconTextHint: item.buttonContent?.iconTextHint,
+      orientedQuad,
+      textRightPx,
+      contentBounds,
+      rect: item.rect,
+      ...(visibleRect ? { visibleRect } : {}),
+    };
+  });
+}

@@ -1,9 +1,8 @@
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  extractVisualAtomsInBrowser as extract, unpackExtractedVisualAtomsResult as unpack,
-  type DomExtractResult,
-} from '../src/adapters/web/dom-extractor.js';
+import { extractVisualAtomsInBrowser as extract } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
+import { unpackExtractedVisualAtomsResult as unpack } from '../src/adapters/web/extractor/wire/decode.js';
+import type { DomExtractResult } from '../src/adapters/web/extractor/wire/types.js';
 import { analyzeAtomsAndOptical, type VisualAtom } from '../src/index.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 

@@ -1,7 +1,7 @@
 import type { Browser } from 'playwright';
 import { launchScanBrowser, scanUrls } from '../src/adapters/web/browser.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.js';
+import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { analyzePillOpticalAlignment, measurePillOpticalInImage } from '../src/core/pill-optical.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { decodePng, type PixelImage } from '../src/core/png-codec.js';
