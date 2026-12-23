@@ -1,4 +1,5 @@
 import type {
+  ActionBarLogicalSlot,
   ActionBarPhysicalSlot,
   ColorSurfaceSampleFact,
   ConcentricCornerPairFact,
@@ -41,12 +42,33 @@ const VALID_ARCHETYPES: ReadonlySet<string> = new Set([
 const VALID_PHYSICAL_SLOTS: ReadonlySet<string> = new Set([
   'footer-right',
   'footer-left',
+  'footer-center',
   'sticky-footer-right',
   'sticky-footer-left',
+  'sticky-footer-center',
   'header-right',
   'header-left',
+  'header-center',
   'inline-form-left',
   'inline-form-right',
+  'inline-form-center',
+  'footer-between',
+  'unknown',
+]);
+
+const VALID_LOGICAL_SLOTS: ReadonlySet<string> = new Set([
+  'footer-end',
+  'footer-start',
+  'footer-center',
+  'sticky-footer-end',
+  'sticky-footer-start',
+  'sticky-footer-center',
+  'header-end',
+  'header-start',
+  'header-center',
+  'inline-form-start',
+  'inline-form-end',
+  'inline-form-center',
   'footer-between',
   'unknown',
 ]);
@@ -76,6 +98,10 @@ const VALID_FORM_LAYOUTS: ReadonlySet<string> = new Set([
   'unknown',
 ]);
 
+/**
+ * Validates plain-object structure WITHOUT invoking any getter/accessor,
+ * and rejects own Symbol keys, non-data descriptors, unknown keys, and prototype keys.
+ */
 function assertPlainRecord(
   value: unknown,
   path: string,
@@ -88,14 +114,46 @@ function assertPlainRecord(
   if (proto !== Object.prototype && proto !== null) {
     throw new TypeError(`${path} must have Object or null prototype`);
   }
-  for (const key of Object.keys(value)) {
+  if (Object.getOwnPropertySymbols(value).length > 0) {
+    throw new TypeError(`${path} must not contain symbol keys`);
+  }
+  const ownNames = Object.getOwnPropertyNames(value);
+  for (const key of ownNames) {
     if (FORBIDDEN_KEYS.has(key)) {
       throw new TypeError(`Forbidden prototype key ${path}.${key}`);
+    }
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+      throw new TypeError(`Accessor property ${path}.${key} is not allowed on wire payload`);
     }
     if (!allowedKeys.includes(key)) {
       throw new TypeError(`Unknown standards wire field ${path}.${key}`);
     }
   }
+}
+
+/**
+ * Validates a dense array (no sparse holes, no accessors, no symbol keys) with bounded length.
+ */
+function assertDenseArray(value: unknown, path: string, maxLen: number): readonly unknown[] {
+  if (!Array.isArray(value) || value.length > maxLen) {
+    throw new TypeError(`${path} must be an array of at most ${maxLen} items`);
+  }
+  if (Object.getOwnPropertySymbols(value).length > 0) {
+    throw new TypeError(`${path} must not contain symbol keys`);
+  }
+  const out: unknown[] = new Array(value.length);
+  for (let i = 0; i < value.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(value, i)) {
+      throw new TypeError(`${path}[${i}] is a sparse array hole`);
+    }
+    const desc = Object.getOwnPropertyDescriptor(value, i);
+    if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+      throw new TypeError(`${path}[${i}] must be a plain data element`);
+    }
+    out[i] = desc.value;
+  }
+  return out;
 }
 
 function asNonNegInt(value: unknown, path: string, max = 100_000): number {
@@ -134,10 +192,8 @@ function asString(value: unknown, path: string, maxLen = MAX_STRING_LEN): string
 }
 
 function asStringList(value: unknown, path: string, maxLen = MAX_LIST_LEN): readonly string[] {
-  if (!Array.isArray(value) || value.length > maxLen) {
-    throw new TypeError(`${path} must be an array of at most ${maxLen} strings`);
-  }
-  return value.map((item, i) => asString(item, `${path}[${i}]`));
+  const arr = assertDenseArray(value, path, maxLen);
+  return arr.map((item, i) => asString(item, `${path}[${i}]`));
 }
 
 function decodeStyles(raw: unknown): StandardsStyleFacts {
@@ -173,10 +229,8 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     'nodesVisited',
   ]);
 
-  if (!Array.isArray(raw.nestedCardChains) || raw.nestedCardChains.length > MAX_LIST_LEN) {
-    throw new TypeError('standards.styles.nestedCardChains must be a bounded array');
-  }
-  const nestedCardChains: NestedCardChainFact[] = raw.nestedCardChains.map((entry, i) => {
+  const rawChains = assertDenseArray(raw.nestedCardChains, 'standards.styles.nestedCardChains', MAX_LIST_LEN);
+  const nestedCardChains: NestedCardChainFact[] = rawChains.map((entry, i) => {
     const p = `standards.styles.nestedCardChains[${i}]`;
     assertPlainRecord(entry, p, ['depth', 'atomIds', 'isWorkspaceCanvasShell']);
     return {
@@ -186,10 +240,8 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     };
   });
 
-  if (!Array.isArray(raw.iconCardGroups) || raw.iconCardGroups.length > MAX_LIST_LEN) {
-    throw new TypeError('standards.styles.iconCardGroups must be a bounded array');
-  }
-  const iconCardGroups: IconCardGroupFact[] = raw.iconCardGroups.map((entry, i) => {
+  const rawGroups = assertDenseArray(raw.iconCardGroups, 'standards.styles.iconCardGroups', MAX_LIST_LEN);
+  const iconCardGroups: IconCardGroupFact[] = rawGroups.map((entry, i) => {
     const p = `standards.styles.iconCardGroups[${i}]`;
     assertPlainRecord(entry, p, ['groupId', 'cardCount', 'isMediaOrCatalog', 'atomIds']);
     return {
@@ -222,10 +274,8 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     atomIds: asStringList(raw.heroSlots.atomIds, 'standards.styles.heroSlots.atomIds', 32),
   };
 
-  if (!Array.isArray(raw.radiusSamples) || raw.radiusSamples.length > MAX_LIST_LEN) {
-    throw new TypeError('standards.styles.radiusSamples must be a bounded array');
-  }
-  const radiusSamples: RadiusSampleFact[] = raw.radiusSamples.map((entry, i) => {
+  const rawRadii = assertDenseArray(raw.radiusSamples, 'standards.styles.radiusSamples', MAX_LIST_LEN);
+  const radiusSamples: RadiusSampleFact[] = rawRadii.map((entry, i) => {
     const p = `standards.styles.radiusSamples[${i}]`;
     assertPlainRecord(entry, p, ['atomId', 'radiusPx']);
     return {
@@ -234,10 +284,8 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     };
   });
 
-  if (!Array.isArray(raw.concentricPairs) || raw.concentricPairs.length > MAX_LIST_LEN) {
-    throw new TypeError('standards.styles.concentricPairs must be a bounded array');
-  }
-  const concentricPairs: ConcentricCornerPairFact[] = raw.concentricPairs.map((entry, i) => {
+  const rawPairs = assertDenseArray(raw.concentricPairs, 'standards.styles.concentricPairs', MAX_LIST_LEN);
+  const concentricPairs: ConcentricCornerPairFact[] = rawPairs.map((entry, i) => {
     const p = `standards.styles.concentricPairs[${i}]`;
     assertPlainRecord(entry, p, [
       'outerAtomId',
@@ -259,10 +307,8 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
 
   let colorSamples: ColorSurfaceSampleFact[] | undefined;
   if (raw.colorSamples !== undefined) {
-    if (!Array.isArray(raw.colorSamples) || raw.colorSamples.length > MAX_LIST_LEN) {
-      throw new TypeError('standards.styles.colorSamples must be a bounded array');
-    }
-    colorSamples = raw.colorSamples.map((entry, i) => {
+    const rawColors = assertDenseArray(raw.colorSamples, 'standards.styles.colorSamples', MAX_LIST_LEN);
+    colorSamples = rawColors.map((entry, i) => {
       const p = `standards.styles.colorSamples[${i}]`;
       assertPlainRecord(entry, p, ['atomId', 'hex', 'weight']);
       const hex = asString(entry.hex, `${p}.hex`, 16);
@@ -341,10 +387,8 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     'nodesVisited',
   ]);
 
-  if (!Array.isArray(raw.peerFilterGroups) || raw.peerFilterGroups.length > 64) {
-    throw new TypeError('standards.workspace.peerFilterGroups must be a bounded array');
-  }
-  const peerFilterGroups: PeerFilterGroupFact[] = raw.peerFilterGroups.map((entry, i) => {
+  const rawFilters = assertDenseArray(raw.peerFilterGroups, 'standards.workspace.peerFilterGroups', 64);
+  const peerFilterGroups: PeerFilterGroupFact[] = rawFilters.map((entry, i) => {
     const p = `standards.workspace.peerFilterGroups[${i}]`;
     assertPlainRecord(entry, p, [
       'containerId',
@@ -362,10 +406,8 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     };
   });
 
-  if (!Array.isArray(raw.kpiGrids) || raw.kpiGrids.length > 64) {
-    throw new TypeError('standards.workspace.kpiGrids must be a bounded array');
-  }
-  const kpiGrids: KpiGridFact[] = raw.kpiGrids.map((entry, i) => {
+  const rawKpis = assertDenseArray(raw.kpiGrids, 'standards.workspace.kpiGrids', 64);
+  const kpiGrids: KpiGridFact[] = rawKpis.map((entry, i) => {
     const p = `standards.workspace.kpiGrids[${i}]`;
     assertPlainRecord(entry, p, [
       'containerId',
@@ -387,39 +429,37 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     };
   });
 
-  if (!Array.isArray(raw.desktopPrimaryNavEllipsis) || raw.desktopPrimaryNavEllipsis.length > 64) {
-    throw new TypeError('standards.workspace.desktopPrimaryNavEllipsis must be a bounded array');
-  }
-  const desktopPrimaryNavEllipsis: PrimaryNavEllipsisFact[] = raw.desktopPrimaryNavEllipsis.map(
-    (entry, i) => {
-      const p = `standards.workspace.desktopPrimaryNavEllipsis[${i}]`;
-      assertPlainRecord(entry, p, [
-        'navId',
-        'isDockedPrimarySidebar',
-        'viewportWidth',
-        'itemAtomId',
-        'label',
-        'scrollWidth',
-        'clientWidth',
-        'rangeOverflowPx',
-      ]);
-      return {
-        navId: asString(entry.navId, `${p}.navId`),
-        isDockedPrimarySidebar: asBool(entry.isDockedPrimarySidebar, `${p}.isDockedPrimarySidebar`),
-        viewportWidth: asNonNegNum(entry.viewportWidth, `${p}.viewportWidth`, 16_384),
-        itemAtomId: asString(entry.itemAtomId, `${p}.itemAtomId`),
-        label: asString(entry.label, `${p}.label`, 128),
-        scrollWidth: asNonNegNum(entry.scrollWidth, `${p}.scrollWidth`, 32_768),
-        clientWidth: asNonNegNum(entry.clientWidth, `${p}.clientWidth`, 32_768),
-        rangeOverflowPx: asNonNegNum(entry.rangeOverflowPx, `${p}.rangeOverflowPx`, 32_768),
-      };
-    },
+  const rawNavs = assertDenseArray(
+    raw.desktopPrimaryNavEllipsis,
+    'standards.workspace.desktopPrimaryNavEllipsis',
+    64,
   );
+  const desktopPrimaryNavEllipsis: PrimaryNavEllipsisFact[] = rawNavs.map((entry, i) => {
+    const p = `standards.workspace.desktopPrimaryNavEllipsis[${i}]`;
+    assertPlainRecord(entry, p, [
+      'navId',
+      'isDockedPrimarySidebar',
+      'viewportWidth',
+      'itemAtomId',
+      'label',
+      'scrollWidth',
+      'clientWidth',
+      'rangeOverflowPx',
+    ]);
+    return {
+      navId: asString(entry.navId, `${p}.navId`),
+      isDockedPrimarySidebar: asBool(entry.isDockedPrimarySidebar, `${p}.isDockedPrimarySidebar`),
+      viewportWidth: asNonNegNum(entry.viewportWidth, `${p}.viewportWidth`, 16_384),
+      itemAtomId: asString(entry.itemAtomId, `${p}.itemAtomId`),
+      label: asString(entry.label, `${p}.label`, 128),
+      scrollWidth: asNonNegNum(entry.scrollWidth, `${p}.scrollWidth`, 32_768),
+      clientWidth: asNonNegNum(entry.clientWidth, `${p}.clientWidth`, 32_768),
+      rangeOverflowPx: asNonNegNum(entry.rangeOverflowPx, `${p}.rangeOverflowPx`, 32_768),
+    };
+  });
 
-  if (!Array.isArray(raw.actionBars) || raw.actionBars.length > 64) {
-    throw new TypeError('standards.workspace.actionBars must be a bounded array');
-  }
-  const actionBars: ExtractedActionBarFact[] = raw.actionBars.map((entry, i) => {
+  const rawBars = assertDenseArray(raw.actionBars, 'standards.workspace.actionBars', 64);
+  const actionBars: ExtractedActionBarFact[] = rawBars.map((entry, i) => {
     const p = `standards.workspace.actionBars[${i}]`;
     assertPlainRecord(entry, p, [
       'containerId',
@@ -451,6 +491,9 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     if (typeof entry.physicalSlot !== 'string' || !VALID_PHYSICAL_SLOTS.has(entry.physicalSlot)) {
       throw new RangeError(`${p}.physicalSlot is invalid`);
     }
+    if (typeof entry.logicalSlot !== 'string' || !VALID_LOGICAL_SLOTS.has(entry.logicalSlot)) {
+      throw new RangeError(`${p}.logicalSlot "${String(entry.logicalSlot)}" is invalid`);
+    }
     if (
       typeof entry.primaryPhysicalSide !== 'string' ||
       !VALID_PRIMARY_PHYSICAL.has(entry.primaryPhysicalSide)
@@ -469,7 +512,7 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       archetype: entry.archetype as ContainerArchetype,
       direction: entry.direction as LayoutDirection,
       physicalSlot: entry.physicalSlot as ActionBarPhysicalSlot,
-      logicalSlot: asString(entry.logicalSlot, `${p}.logicalSlot`, 64),
+      logicalSlot: entry.logicalSlot as ActionBarLogicalSlot,
       primaryPhysicalSide: entry.primaryPhysicalSide as ExtractedActionBarFact['primaryPhysicalSide'],
       primaryLogicalSide: entry.primaryLogicalSide as ExtractedActionBarFact['primaryLogicalSide'],
       ...(entry.gapPx !== undefined ? { gapPx: asFiniteNum(entry.gapPx, `${p}.gapPx`, -256, 4096) } : {}),
@@ -481,10 +524,8 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     };
   });
 
-  if (!Array.isArray(raw.formLabelGroups) || raw.formLabelGroups.length > 64) {
-    throw new TypeError('standards.workspace.formLabelGroups must be a bounded array');
-  }
-  const formLabelGroups: ExtractedFormLabelFact[] = raw.formLabelGroups.map((entry, i) => {
+  const rawForms = assertDenseArray(raw.formLabelGroups, 'standards.workspace.formLabelGroups', 64);
+  const formLabelGroups: ExtractedFormLabelFact[] = rawForms.map((entry, i) => {
     const p = `standards.workspace.formLabelGroups[${i}]`;
     assertPlainRecord(entry, p, ['containerId', 'layout', 'colonRatio', 'pairCount', 'atomIds']);
     if (typeof entry.layout !== 'string' || !VALID_FORM_LAYOUTS.has(entry.layout)) {
@@ -526,7 +567,8 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
 
 /**
  * Strict wire decoder for browser-collected `StandardsWirePayload`.
- * Rejects prototype keys, unknown fields, non-finite/negative numbers, and oversized lists.
+ * Rejects getters/accessors without invoking them, Symbol keys, sparse arrays, prototype keys,
+ * unknown fields, invalid `logicalSlot` enum values, non-finite/negative numbers, and oversized lists.
  */
 export function decodeStandards(raw: unknown): DecodedStandards {
   assertPlainRecord(raw, 'standards', ['version', 'styles', 'workspace']);

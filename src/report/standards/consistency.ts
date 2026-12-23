@@ -40,7 +40,7 @@ export function renderConsistencyHtmlSection(
       const dist = Object.entries(b.distribution)
         .map(([k, v]) => `${k}:${v}`)
         .join(', ');
-      return `<tr><td><code>${escapeHtml(b.bucketKey)}</code></td><td>${escapeHtml(b.templateCount)}</td><td>${escapeHtml(dist || '-')}</td><td>${escapeHtml(b.status)}${b.skipReason ? ` (${escapeHtml(b.skipReason)})` : ''}</td></tr>`;
+      return `<tr><td><code>${escapeHtml(b.bucketKey)}</code></td><td>${escapeHtml(String(b.templateCount))}</td><td>${escapeHtml(dist || '-')}</td><td>${escapeHtml(b.status)}${b.skipReason ? ` (${escapeHtml(b.skipReason)})` : ''}</td></tr>`;
     })
     .join('');
 
@@ -51,13 +51,21 @@ export function renderConsistencyHtmlSection(
     )
     .join('');
 
+  const summaryLine = [
+    `observations=${escapeHtml(String(result.totals.rawObservations))}`,
+    `instances=${escapeHtml(String(result.totals.dedupedInstances))}`,
+    `templates=${escapeHtml(String(result.totals.dedupedTemplates))}`,
+    `advisories=${escapeHtml(String(result.totals.advisoriesEmitted))}`,
+    `conflicts=${escapeHtml(String(result.totals.conflicts))}`,
+  ].join(', ');
+
   return [
     `<section class="standards-consistency" data-tier="l3">`,
     `<h3>${escapeHtml(title)}</h3>`,
-    `<p class="standards-summary">observations=${result.totals.rawObservations}, instances=${result.totals.dedupedInstances}, templates=${result.totals.dedupedTemplates}, advisories=${result.totals.advisoriesEmitted}, conflicts=${result.totals.conflicts}</p>`,
+    `<p class="standards-summary">${summaryLine}</p>`,
     advisoryItems
       ? `<ul class="standards-consistency-advisories">${advisoryItems}</ul>`
-      : `<p class="standards-empty">${lang === 'zh' ? '无跨视图离群建议。' : 'No cross-view outlier advisories.'}</p>`,
+      : `<p class="standards-empty">${escapeHtml(lang === 'zh' ? '无跨视图离群建议。' : 'No cross-view outlier advisories.')}</p>`,
     bucketRows
       ? `<table><thead><tr><th>Bucket</th><th>Templates</th><th>Distribution</th><th>Status</th></tr></thead><tbody>${bucketRows}</tbody></table>`
       : '',

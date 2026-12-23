@@ -1,4 +1,5 @@
 import type {
+  ActionBarLogicalSlot,
   ActionBarPhysicalSlot,
   ContainerArchetype,
   ExtractedActionBarFact,
@@ -13,6 +14,12 @@ import {
 } from '../../../page-shared/paint.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import { buildSelector } from '../../../page-shared/selectors.js';
+import {
+  getSafeDocument,
+  getViewportSize,
+  isElementInViewport,
+  safeElementMatches,
+} from './bounds.js';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -30,6 +37,13 @@ export function isSrOnlyBox(rect: DOMRect, style: CSSStyleDeclaration): boolean 
     (rect.width <= 2 && rect.height <= 2) ||
     (style.position === 'absolute' && style.overflow === 'hidden' && rect.width <= 4)
   );
+}
+
+function isEditableField(el: Element): boolean {
+  if (el.hasAttribute('readonly') || el.hasAttribute('disabled')) return false;
+  if (el.getAttribute('aria-readonly') === 'true') return false;
+  if (el.getAttribute('aria-disabled') === 'true') return false;
+  return true;
 }
 
 function hasFourVisibleBorders(style: CSSStyleDeclaration): boolean {
@@ -74,11 +88,11 @@ function buttonVisualTier(
 
   let tier = 0;
   if (hasGradient || fillContrast >= 1.8 || (fillDist >= 48 && fillSpread >= 36)) {
-    tier = 3; // solid-primary
+    tier = 3;
   } else if (fillContrast >= 1.12 || (fillDist >= 18 && !bordered)) {
-    tier = 2; // tinted-tonal
+    tier = 2;
   } else if (bordered) {
-    tier = 1; // outlined-secondary
+    tier = 1;
   }
 
   const isNativeSubmit =
@@ -91,8 +105,17 @@ function buttonVisualTier(
   return { tier, isNativeSubmit, textChroma, fontWeight };
 }
 
-function toLogicalSlot(physical: ActionBarPhysicalSlot, dir: LayoutDirection): string {
-  if (physical === 'unknown' || physical === 'footer-between') return physical;
+function toLogicalSlot(physical: ActionBarPhysicalSlot, dir: LayoutDirection): ActionBarLogicalSlot {
+  if (
+    physical === 'unknown' ||
+    physical === 'footer-between' ||
+    physical === 'footer-center' ||
+    physical === 'sticky-footer-center' ||
+    physical === 'header-center' ||
+    physical === 'inline-form-center'
+  ) {
+    return physical;
+  }
   const rtl = dir === 'rtl';
   switch (physical) {
     case 'footer-right':
@@ -114,68 +137,90 @@ function toLogicalSlot(physical: ActionBarPhysicalSlot, dir: LayoutDirection): s
   }
 }
 
+const FIELD_SEL =
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], [role="spinbutton"]';
+const TABLE_SEL = 'table, [role="table"], [role="grid"]';
+const BTN_SEL = 'button, [role="button"], input[type="submit"], input[type="button"]';
+
 export function extractActionBarsFromContainer(
   container: Element,
   containerKind: 'drawer' | 'modal' | 'page-form',
+  boundedDescendants: readonly Element[],
   cache: ElementReadCache,
 ): ExtractedActionBarFact | null {
+  const { vw, vh } = getViewportSize(container);
   const cRect = cache.getRect(container);
   const cStyle = cache.getStyle(container);
   if (!isVisibleBox(cRect, cStyle) || cRect.width < 180 || cRect.height < 80) return null;
+  // Exclude offscreen containers entirely so they never cast consensus votes.
+  if (!isElementInViewport(cRect, vw, vh, 0.25)) return null;
 
   const dir: LayoutDirection = cStyle.direction === 'rtl' ? 'rtl' : 'ltr';
-  const fields = Array.from(
-    container.querySelectorAll(
-      'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], [role="spinbutton"]',
-    ),
-  ).filter((el) => isVisibleBox(cache.getRect(el), cache.getStyle(el)));
-  const tables = Array.from(container.querySelectorAll('table, [role="table"], [role="grid"]')).filter(
-    (el) => isVisibleBox(cache.getRect(el), cache.getStyle(el)),
-  );
 
-  const rawButtons = Array.from(
-    container.querySelectorAll('button, [role="button"], input[type="submit"], input[type="button"]'),
-  ).filter((el) => {
-    const r = cache.getRect(el);
-    const s = cache.getStyle(el);
-    if (!isVisibleBox(r, s)) return false;
-    if (el.closest('td, th, [role="cell"], [role="gridcell"], [role="tablist"]')) return false;
-    const text = (el.textContent ?? '').trim();
-    const isTinyCornerClose =
-      r.width <= 40 &&
-      r.height <= 40 &&
-      (text.length === 0 || text === '×' || text === '✕' || text === 'X') &&
-      r.top <= cRect.top + 64;
-    if (isTinyCornerClose) return false;
-    return r.width >= 36 && r.height >= 22;
-  });
+  const allFields: { el: Element; rect: DOMRect; editable: boolean }[] = [];
+  const tables: Element[] = [];
+  const rawButtons: { el: Element; rect: DOMRect; style: CSSStyleDeclaration }[] = [];
+
+  for (const el of boundedDescendants) {
+    if (el === container) continue;
+    if (safeElementMatches(el, FIELD_SEL)) {
+      const r = cache.getRect(el);
+      const s = cache.getStyle(el);
+      if (isVisibleBox(r, s)) {
+        allFields.push({ el, rect: r, editable: isEditableField(el) });
+      }
+      continue;
+    }
+    if (safeElementMatches(el, TABLE_SEL)) {
+      const r = cache.getRect(el);
+      const s = cache.getStyle(el);
+      if (isVisibleBox(r, s)) tables.push(el);
+      continue;
+    }
+    if (safeElementMatches(el, BTN_SEL)) {
+      const r = cache.getRect(el);
+      const s = cache.getStyle(el);
+      if (!isVisibleBox(r, s)) continue;
+      if (typeof el.closest === 'function' && el.closest('td, th, [role="cell"], [role="gridcell"], [role="tablist"]')) {
+        continue;
+      }
+      const text = (el.textContent ?? '').trim();
+      const isTinyCornerClose =
+        r.width <= 40 &&
+        r.height <= 40 &&
+        (text.length === 0 || text === '×' || text === '✕' || text === 'X') &&
+        r.top <= cRect.top + 64;
+      if (isTinyCornerClose) continue;
+      if (r.width >= 32 && r.height >= 18) {
+        rawButtons.push({ el, rect: r, style: s });
+      }
+    }
+  }
 
   if (rawButtons.length === 0) return null;
 
-  const sortedBtns = rawButtons
-    .map((el) => ({ el, rect: cache.getRect(el), style: cache.getStyle(el) }))
-    .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-
-  const rows: (typeof sortedBtns)[] = [];
-  for (const item of sortedBtns) {
-    let placed = false;
-    for (const row of rows) {
-      const ref = row[0].rect;
+  // O(n log n) sorted sweep row grouping (compare only against active tail row!).
+  rawButtons.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+  const rows: (typeof rawButtons)[] = [];
+  for (const item of rawButtons) {
+    const tail = rows.length > 0 ? rows[rows.length - 1] : undefined;
+    if (tail) {
+      const ref = tail[0].rect;
       const overlap = Math.min(ref.bottom, item.rect.bottom) - Math.max(ref.top, item.rect.top);
       const minH = Math.min(ref.height, item.rect.height);
       if (overlap >= minH * 0.6 && Math.abs(ref.height - item.rect.height) <= 8) {
-        row.push(item);
-        placed = true;
-        break;
+        tail.push(item);
+        continue;
       }
     }
-    if (!placed) rows.push([item]);
+    rows.push([item]);
   }
 
   let maxFieldBottom = -Infinity;
-  for (const f of fields) {
-    const fr = cache.getRect(f);
-    if (fr.bottom > maxFieldBottom) maxFieldBottom = fr.bottom;
+  let editableFieldCount = 0;
+  for (const f of allFields) {
+    if (f.rect.bottom > maxFieldBottom) maxFieldBottom = f.rect.bottom;
+    if (f.editable) editableFieldCount++;
   }
 
   const candidateRows = rows
@@ -186,11 +231,20 @@ export function extractActionBarsFromContainer(
       const right = row[row.length - 1].rect.right;
       const top = Math.min(...row.map((b) => b.rect.top));
       const bottom = Math.max(...row.map((b) => b.rect.bottom));
+      const unionRect = {
+        left,
+        top,
+        right,
+        bottom,
+        width: right - left,
+        height: bottom - top,
+      } as DOMRect;
       const inHeader = bottom <= cRect.top + Math.min(96, cRect.height * 0.22);
       const belowFields = maxFieldBottom === -Infinity || top >= maxFieldBottom - 4;
-      return { row, left, right, top, bottom, inHeader, belowFields };
+      const visibleInViewport = isElementInViewport(unionRect, vw, vh, 0.5);
+      return { row, left, right, top, bottom, inHeader, belowFields, visibleInViewport };
     })
-    .filter((r) => r.belowFields || r.inHeader);
+    .filter((r) => r.visibleInViewport && (r.belowFields || r.inHeader));
 
   if (candidateRows.length === 0) return null;
 
@@ -254,6 +308,7 @@ export function extractActionBarsFromContainer(
   const dLeft = chosen.left - cRect.left;
   const dRight = cRect.right - chosen.right;
   const edgeTol = Math.max(48, cRect.width * 0.12);
+  const centerTol = Math.max(24, cRect.width * 0.08);
   let maxInternalGap = 0;
   let minInternalGap = Infinity;
   for (let i = 1; i < chosen.row.length; i++) {
@@ -268,37 +323,29 @@ export function extractActionBarsFromContainer(
     dLeft <= edgeTol &&
     dRight <= edgeTol;
 
+  const isCentered =
+    Math.abs(dLeft - dRight) <= centerTol &&
+    dLeft > 24 &&
+    dRight > 24;
+
+  const slotForZone = (align: 'left' | 'center' | 'right'): ActionBarPhysicalSlot => {
+    if (zone === 'header') return `header-${align}`;
+    if (zone === 'sticky-footer') return `sticky-footer-${align}`;
+    if (zone === 'inline-form') return `inline-form-${align}`;
+    return `footer-${align}`;
+  };
+
   let physicalSlot: ActionBarPhysicalSlot = 'unknown';
   if (isSplitBetween && (zone === 'footer' || zone === 'sticky-footer')) {
     physicalSlot = 'footer-between';
+  } else if (isCentered) {
+    physicalSlot = slotForZone('center');
   } else if (dRight <= edgeTol && dLeft >= dRight + 24) {
-    physicalSlot =
-      zone === 'header'
-        ? 'header-right'
-        : zone === 'sticky-footer'
-          ? 'sticky-footer-right'
-          : zone === 'inline-form'
-            ? 'inline-form-right'
-            : 'footer-right';
+    physicalSlot = slotForZone('right');
   } else if (dLeft <= edgeTol && dRight >= dLeft + 24) {
-    physicalSlot =
-      zone === 'header'
-        ? 'header-left'
-        : zone === 'sticky-footer'
-          ? 'sticky-footer-left'
-          : zone === 'inline-form'
-            ? 'inline-form-left'
-            : 'footer-left';
+    physicalSlot = slotForZone('left');
   } else if (clusterW > 0) {
-    const closerRight = dRight < dLeft;
-    physicalSlot =
-      zone === 'header'
-        ? closerRight ? 'header-right' : 'header-left'
-        : zone === 'sticky-footer'
-          ? closerRight ? 'sticky-footer-right' : 'sticky-footer-left'
-          : zone === 'inline-form'
-            ? closerRight ? 'inline-form-right' : 'inline-form-left'
-            : closerRight ? 'footer-right' : 'footer-left';
+    physicalSlot = slotForZone(dRight < dLeft ? 'right' : 'left');
   }
 
   let primaryPhysicalSide: ExtractedActionBarFact['primaryPhysicalSide'] = 'indistinguishable';
@@ -340,19 +387,20 @@ export function extractActionBarsFromContainer(
         ? dir === 'rtl' ? 'start' : 'end'
         : primaryPhysicalSide;
 
+  // Readonly/disabled-only drawers are detail drawers, NEVER drawer-form!
   let archetype: ContainerArchetype = 'unknown';
   const role = (container.getAttribute('role') ?? '').toLowerCase();
   if (containerKind === 'drawer') {
     if (tables.length >= 1) archetype = 'picker-drawer';
-    else if (fields.length >= 1) archetype = 'drawer-form';
+    else if (editableFieldCount >= 1) archetype = 'drawer-form';
     else archetype = 'detail-drawer';
   } else if (containerKind === 'modal') {
     if (
       role === 'alertdialog' ||
-      (fields.length === 0 && tables.length === 0 && cRect.width <= 580 && cRect.height <= 360)
+      (editableFieldCount === 0 && tables.length === 0 && cRect.width <= 580 && cRect.height <= 360)
     ) {
       archetype = 'modal-confirm';
-    } else if (fields.length >= 1) {
+    } else if (editableFieldCount >= 1) {
       archetype = 'modal-form';
     } else {
       archetype = 'modal-confirm';
@@ -377,27 +425,38 @@ export function extractActionBarsFromContainer(
   };
 }
 
-export function collectFormLabelGroups(root: Element, cache: ElementReadCache): ExtractedFormLabelFact[] {
+export function collectFormLabelGroups(
+  forms: readonly Element[],
+  descendantsByForm: ReadonlyMap<Element, readonly Element[]>,
+  cache: ElementReadCache,
+): ExtractedFormLabelFact[] {
   const out: ExtractedFormLabelFact[] = [];
-  const forms = Array.from(root.querySelectorAll('form'));
   for (const form of forms.slice(0, 16)) {
-    const labels = Array.from(form.querySelectorAll('label')).filter((l) => {
-      const r = cache.getRect(l);
-      const s = cache.getStyle(l);
+    const doc = getSafeDocument(form);
+    const formDir: LayoutDirection = cache.getStyle(form).direction === 'rtl' ? 'rtl' : 'ltr';
+    const members = descendantsByForm.get(form) ?? [];
+    const labels = members.filter((el) => {
+      if (el.tagName !== 'LABEL') return false;
+      const r = cache.getRect(el);
+      const s = cache.getStyle(el);
       return isVisibleBox(r, s) && !isSrOnlyBox(r, s);
     });
     if (labels.length < 2) continue;
+
     let horizontalCount = 0;
     let verticalCount = 0;
     let colonCount = 0;
-    let rightAlignedCount = 0;
-    let leftAlignedCount = 0;
+    let logicalEndAlignedCount = 0;
+    let logicalStartAlignedCount = 0;
     const widths: number[] = [];
     const atomIds: string[] = [];
 
     for (const label of labels) {
       const lr = cache.getRect(label);
       const ls = cache.getStyle(label);
+      const labelDir: LayoutDirection =
+        ls.direction === 'rtl' ? 'rtl' : ls.direction === 'ltr' ? 'ltr' : formDir;
+      const isRtl = labelDir === 'rtl';
       const text = (label.textContent ?? '').trim();
       if (!text) continue;
       if (/[:：]\s*$/.test(text)) colonCount++;
@@ -406,9 +465,9 @@ export function collectFormLabelGroups(root: Element, cache: ElementReadCache): 
 
       const forId = label.getAttribute('for');
       const ctrl =
-        (forId && typeof document !== 'undefined' ? document.getElementById(forId) : null) ??
-        label.querySelector('input, select, textarea') ??
-        label.nextElementSibling?.querySelector('input, select, textarea') ??
+        (forId && doc && typeof doc.getElementById === 'function' ? doc.getElementById(forId) : null) ??
+        (typeof label.querySelector === 'function' ? label.querySelector('input, select, textarea') : null) ??
+        label.nextElementSibling?.querySelector?.('input, select, textarea') ??
         label.nextElementSibling;
       if (!ctrl) continue;
       const cr = cache.getRect(ctrl);
@@ -416,11 +475,15 @@ export function collectFormLabelGroups(root: Element, cache: ElementReadCache): 
 
       if (cr.top >= lr.bottom - 2 && cr.top - lr.bottom <= 24) {
         verticalCount++;
-      } else if (Math.abs((lr.top + lr.height / 2) - (cr.top + cr.height / 2)) <= 16) {
+      } else if (Math.abs(lr.top + lr.height / 2 - (cr.top + cr.height / 2)) <= 16) {
         horizontalCount++;
         const align = ls.textAlign;
-        if (align === 'right' || align === 'end') rightAlignedCount++;
-        else if (align === 'left' || align === 'start') leftAlignedCount++;
+        // RTL-aware mapping: in RTL, physical `right` is logical `start`, physical `left` is logical `end`.
+        if (align === 'end' || (!isRtl && align === 'right') || (isRtl && align === 'left')) {
+          logicalEndAlignedCount++;
+        } else if (align === 'start' || (!isRtl && align === 'left') || (isRtl && align === 'right')) {
+          logicalStartAlignedCount++;
+        }
       }
     }
 
@@ -432,9 +495,11 @@ export function collectFormLabelGroups(root: Element, cache: ElementReadCache): 
       layout = 'vertical-top';
     } else if (horizontalCount / total >= 0.8) {
       const widthSpread = widths.length >= 2 ? Math.max(...widths) - Math.min(...widths) : 0;
-      if (rightAlignedCount >= Math.ceil(horizontalCount * 0.8)) layout = 'horizontal-end';
-      else if (leftAlignedCount >= Math.ceil(horizontalCount * 0.8) && widthSpread >= 12) {
-        layout = 'horizontal-start';
+      if (logicalEndAlignedCount >= Math.ceil(horizontalCount * 0.8)) {
+        layout = 'horizontal-end';
+      } else if (logicalStartAlignedCount >= Math.ceil(horizontalCount * 0.8)) {
+        // Explicit start alignment (e.g. RTL text-align: right or LTR text-align: left with varied widths)
+        layout = widthSpread >= 12 || formDir === 'rtl' ? 'horizontal-start' : 'horizontal-neutral';
       } else if (widthSpread < 12) {
         layout = 'horizontal-neutral';
       } else {

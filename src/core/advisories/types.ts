@@ -151,12 +151,32 @@ export type ContainerArchetype =
 export type ActionBarPhysicalSlot =
   | 'footer-right'
   | 'footer-left'
+  | 'footer-center'
   | 'sticky-footer-right'
   | 'sticky-footer-left'
+  | 'sticky-footer-center'
   | 'header-right'
   | 'header-left'
+  | 'header-center'
   | 'inline-form-left'
   | 'inline-form-right'
+  | 'inline-form-center'
+  | 'footer-between'
+  | 'unknown';
+
+export type ActionBarLogicalSlot =
+  | 'footer-end'
+  | 'footer-start'
+  | 'footer-center'
+  | 'sticky-footer-end'
+  | 'sticky-footer-start'
+  | 'sticky-footer-center'
+  | 'header-end'
+  | 'header-start'
+  | 'header-center'
+  | 'inline-form-start'
+  | 'inline-form-end'
+  | 'inline-form-center'
   | 'footer-between'
   | 'unknown';
 
@@ -166,7 +186,7 @@ export interface ExtractedActionBarFact {
   readonly archetype: ContainerArchetype;
   readonly direction: LayoutDirection;
   readonly physicalSlot: ActionBarPhysicalSlot;
-  readonly logicalSlot: string;
+  readonly logicalSlot: ActionBarLogicalSlot;
   readonly primaryPhysicalSide: 'left' | 'right' | 'middle' | 'indistinguishable' | 'multi-or-none';
   readonly primaryLogicalSide: 'start' | 'end' | 'middle' | 'indistinguishable' | 'multi-or-none';
   readonly gapPx?: number;
@@ -238,7 +258,7 @@ export interface CrossViewConsistencyOptions {
   readonly minConsensusRatio?: number;
   /** Significance level for two-tailed exact binomial tail + BH guard. Default: 0.05. */
   readonly alpha?: number;
-  /** Enable Benjamini-Hochberg multiple-comparison adjustment across tested buckets. Default: true. */
+  /** Enable Benjamini-Hochberg multiple-comparison adjustment across ALL tested buckets. Default: true. */
   readonly applyMultipleTestingGuard?: boolean;
   /** Cap on a single outlier cluster size to avoid flagging intentional bimodal sub-patterns. */
   readonly maxOutlierClusterCount?: number;
@@ -278,7 +298,10 @@ export interface ConsistencyBucketSummary {
   readonly rawObservationCount: number;
   readonly canonicalInstanceCount: number;
   readonly templateCount: number;
+  readonly totalDenominator: number;
   readonly conflictCount: number;
+  readonly unknownCount: number;
+  readonly untemplatedCount: number;
   readonly distribution: Readonly<Record<string, number>>;
   readonly status: 'advisory-emitted' | 'consistent' | 'skipped';
   readonly skipReason?: string;
@@ -302,6 +325,7 @@ export interface CrossViewConsistencyResult {
     rawObservations: number;
     dedupedInstances: number;
     dedupedTemplates: number;
+    untemplatedObservations: number;
     conflicts: number;
     bucketsEvaluated: number;
     bucketsSkipped: number;
@@ -310,7 +334,7 @@ export interface CrossViewConsistencyResult {
   readonly buckets: readonly ConsistencyBucketSummary[];
   readonly conflicts: readonly Readonly<{
     canonicalKey: string;
-    trait: 'slot' | 'primarySide';
+    trait: 'slot' | 'primarySide' | 'templateKey';
     values: readonly string[];
     viewIds: readonly string[];
   }>[];

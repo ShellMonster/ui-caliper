@@ -3,14 +3,18 @@ import { compareCanonicalStrings } from '../../order.js';
 import type { LayoutDirection, PlatformKind } from '../../types/base.js';
 import type { LayoutScope, LayoutSpecRule } from '../../types/l2/spec.js';
 import type { DesignTokenSet, TokenMetric, TokenViolation } from '../../types/l2/tokens.js';
-import { matchTokenValue, prepareSortedScale } from './nearest.js';
+import {
+  formatMeasuredAgainstNearest,
+  matchTokenValue,
+  prepareSortedScale,
+  roundPreservingNonZero,
+} from './nearest.js';
 import { buildPassedSpecProofs, type PassedProofCandidate } from './proofs.js';
 import type {
   ActionBarConventionRule,
   ActionBarObservation,
   ActionBarPrimarySide,
   ActionBarSlot,
-  ConventionViolation,
   CoveredConventionProof,
   EvaluateTokensV2Input,
   EvaluateTokensV2Result,
@@ -63,14 +67,20 @@ function matchesPlatformAndScheme(
   return true;
 }
 
-/**
- * Converts a physical observed slot + container direction into canonical logical slot.
- */
 function physicalToLogicalSlot(
   physicalSlot: ActionBarObservation['physicalSlot'],
   direction: LayoutDirection,
 ): string {
-  if (physicalSlot === 'unknown' || physicalSlot === 'footer-between') return physicalSlot;
+  if (
+    physicalSlot === 'unknown' ||
+    physicalSlot === 'footer-between' ||
+    physicalSlot === 'footer-center' ||
+    physicalSlot === 'sticky-footer-center' ||
+    physicalSlot === 'header-center' ||
+    physicalSlot === 'inline-form-center'
+  ) {
+    return physicalSlot;
+  }
   const isRtl = direction === 'rtl';
   switch (physicalSlot) {
     case 'footer-right':
@@ -103,6 +113,8 @@ function expectedSlotToLogicalSet(slot: ActionBarSlot, direction: LayoutDirectio
       return new Set([isRtl ? 'footer-start' : 'footer-end', isRtl ? 'sticky-footer-start' : 'sticky-footer-end']);
     case 'footer-left':
       return new Set([isRtl ? 'footer-end' : 'footer-start', isRtl ? 'sticky-footer-end' : 'sticky-footer-start']);
+    case 'footer-center':
+      return new Set(['footer-center', 'sticky-footer-center']);
     case 'header-right':
       return new Set([isRtl ? 'header-start' : 'header-end']);
     case 'header-left':
@@ -150,6 +162,11 @@ function evaluateActionBarRule(
 ): void {
   const ruleId = rule.id ?? `conventions.${kind}`;
   if (rule.platform && rule.platform !== input.platform) return;
+  if (rule.unit !== undefined && rule.unit !== input.unit) {
+    throw new RangeError(
+      `Convention "${ruleId}" unit "${rule.unit}" does not match platform "${input.platform}" unit "${input.unit}"`,
+    );
+  }
   if (!matchesWidth(rule.width, input.viewportWidth)) return;
   if (input.truncated) {
     specSkips.push({ ruleId, metric: 'actionBar', reason: 'candidates-truncated' });
@@ -169,7 +186,7 @@ function evaluateActionBarRule(
 
   const scope = rule.scope ?? targetContainerKind;
   const tol = rule.tolerance ?? 0.5;
-  const unit = rule.unit ?? input.unit;
+  const unit = input.unit;
 
   for (const obs of matched) {
     const dir = obs.direction ?? input.direction ?? 'ltr';
@@ -259,6 +276,7 @@ function evaluateActionBarRule(
           state: passed ? 'passed' : 'violated',
         });
         if (!passed) {
+          const rawDelta = obs.gapPx - rule.minGapPx;
           violations.push({
             basis: 'project-convention-spec',
             ruleId,
@@ -268,9 +286,9 @@ function evaluateActionBarRule(
             direction: dir,
             atomIds,
             expected: rule.minGapPx,
-            measured: round2(obs.gapPx),
+            measured: formatMeasuredAgainstNearest(obs.gapPx, rule.minGapPx, false),
             unit,
-            delta: round2(obs.gapPx - rule.minGapPx),
+            delta: roundPreservingNonZero(rawDelta),
             tolerance: tol,
           });
         }
@@ -291,6 +309,7 @@ function evaluateActionBarRule(
           state: passed ? 'passed' : 'violated',
         });
         if (!passed) {
+          const rawDelta = obs.gapPx - rule.maxGapPx;
           violations.push({
             basis: 'project-convention-spec',
             ruleId,
@@ -300,9 +319,9 @@ function evaluateActionBarRule(
             direction: dir,
             atomIds,
             expected: rule.maxGapPx,
-            measured: round2(obs.gapPx),
+            measured: formatMeasuredAgainstNearest(obs.gapPx, rule.maxGapPx, false),
             unit,
-            delta: round2(obs.gapPx - rule.maxGapPx),
+            delta: roundPreservingNonZero(rawDelta),
             tolerance: tol,
           });
         }
@@ -344,8 +363,6 @@ function evaluateFormLabelsRule(
       if (obs.layout === 'unknown') {
         specSkips.push({ ruleId, metric: 'labelLayout', reason: 'layout-unknown' });
       } else {
-        // Guard: horizontal-neutral (equal-length labels without alignment signal) is compatible
-        // with both horizontal-start and horizontal-end to avoid false positives.
         const passed =
           obs.layout === rule.layout ||
           (obs.layout === 'horizontal-neutral' &&
@@ -428,7 +445,6 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
       continue;
     }
 
-    // Prepare pre-sorted scales once per token set.
     const sortedByMetric = new Map<TokenMetric, readonly number[]>();
     for (const metric of ['spacing', 'borderRadius', 'fontSize', 'controlHeight'] as const) {
       const vals = set.values[metric];
@@ -465,7 +481,7 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
           atomIds: [sample.atomId],
           metric: sample.metric,
           unit: set.unit,
-          measured: round2(sample.value),
+          measured: formatMeasuredAgainstNearest(sample.value, match.nearest, false),
           nearest: match.nearest,
           delta: match.delta,
           tolerance: set.tolerance,

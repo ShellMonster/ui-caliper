@@ -76,7 +76,7 @@ export function renderTokensV2HtmlSection(
   return [
     `<section class="standards-l2" data-tier="l2">`,
     `<h3>${escapeHtml(title)}</h3>`,
-    `<p class="standards-summary">violations=${summary.violationCount}, skips=${summary.skipCount}, proofs=${summary.passedProofCount}</p>`,
+    `<p class="standards-summary">violations=${escapeHtml(String(summary.violationCount))}, skips=${escapeHtml(String(summary.skipCount))}, proofs=${escapeHtml(String(summary.passedProofCount))}</p>`,
     result.violations.length > 0
       ? `<table><thead><tr><th>Rule</th><th>Basis</th><th>Detail</th><th>Atoms</th></tr></thead><tbody>${rows}</tbody></table>`
       : `<p class="standards-empty">${lang === 'zh' ? '无 L2 Token 或约定违规。' : 'No L2 token or convention violations.'}</p>`,

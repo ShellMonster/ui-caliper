@@ -52,6 +52,9 @@ export function assertRecordKeys(
   if (!isPlainObject(value)) {
     throw new TypeError(`${path} must be a plain object`);
   }
+  if (Object.getOwnPropertySymbols(value).length > 0) {
+    throw new TypeError(`${path} must not contain symbol keys`);
+  }
   for (const key of Object.keys(value)) {
     if (FORBIDDEN_KEYS.has(key)) {
       throw new TypeError(`Forbidden prototype key ${path}.${key}`);
@@ -111,24 +114,46 @@ function assertWidthRange(
 }
 
 /**
- * Normalizes a hex color string (`#rgb` or `#rrggbb`) to canonical lowercase `#rrggbb`.
- * Throws RangeError for invalid or non-hex formats.
+ * Normalizes hex color strings (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`):
+ * - Opaque colors normalize to canonical lowercase `#rrggbb`.
+ * - Non-opaque colors (`alpha < 1`, e.g. `#ff000000`) preserve all 8 hex digits `#rrggbbaa`.
  */
 export function normalizeHexColor(raw: unknown, path = 'color'): string {
   if (typeof raw !== 'string') {
     throw new TypeError(`${path} must be a hex color string`);
   }
   const trimmed = raw.trim();
-  const shortMatch = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
-  if (shortMatch) {
-    const [r, g, b] = shortMatch[1].toLowerCase();
+  const m3 = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (m3) {
+    const [r, g, b] = m3[1].toLowerCase();
     return `#${r}${r}${g}${g}${b}${b}`;
   }
-  const longMatch = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
-  if (longMatch) {
-    return `#${longMatch[1].toLowerCase()}`;
+  const m4 = /^#([0-9a-fA-F]{4})$/.exec(trimmed);
+  if (m4) {
+    const [r, g, b, a] = m4[1].toLowerCase();
+    return a === 'f' ? `#${r}${r}${g}${g}${b}${b}` : `#${r}${r}${g}${g}${b}${b}${a}${a}`;
   }
-  throw new RangeError(`${path} must be a valid #rgb or #rrggbb hex color, got "${raw}"`);
+  const m6 = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  if (m6) {
+    return `#${m6[1].toLowerCase()}`;
+  }
+  const m8 = /^#([0-9a-fA-F]{8})$/.exec(trimmed);
+  if (m8) {
+    const lower = m8[1].toLowerCase();
+    return lower.endsWith('ff') ? `#${lower.slice(0, 6)}` : `#${lower}`;
+  }
+  throw new RangeError(
+    `${path} must be a valid #rgb, #rgba, #rrggbb, or #rrggbbaa hex color, got "${raw}"`,
+  );
+}
+
+function canonicalScopeKey(scope: LayoutScope): string {
+  if (typeof scope === 'string') {
+    if (scope === '*' || scope === 'page' || scope === 'document') return '*';
+    return `str:${scope}`;
+  }
+  const [[k, v]] = Object.entries(scope);
+  return `${k}:${v}`;
 }
 
 function validateV1Rules(rules: unknown, pathPrefix: string): asserts rules is readonly LayoutSpecRule[] {
@@ -211,6 +236,17 @@ function validateV1Rules(rules: unknown, pathPrefix: string): asserts rules is r
   }
 }
 
+interface TokenCoverageEntry {
+  readonly id: string;
+  readonly path: string;
+  readonly platform: PlatformKind;
+  readonly scopeKey: string;
+  readonly scheme?: 'light' | 'dark';
+  readonly min: number;
+  readonly max: number;
+  readonly metrics: readonly string[];
+}
+
 function validateDesignTokenSets(
   designTokens: unknown,
   pathPrefix: string,
@@ -219,6 +255,7 @@ function validateDesignTokenSets(
     throw new TypeError(`${pathPrefix} must be an array of at most ${MAX_TOKEN_SETS} sets`);
   }
   const ids = new Set<string>();
+  const coverages: TokenCoverageEntry[] = [];
   let totalNumbers = 0;
 
   for (const [index, entry] of designTokens.entries()) {
@@ -240,7 +277,7 @@ function validateDesignTokenSets(
 
     assertPlatform(entry.platform, `${path}.platform`);
     assertScope(entry.scope, `${path}.scope`);
-    if (entry.width !== undefined) assertWidthRange(entry.width, `${path}.width`);
+    const { min, max } = assertWidthRange(entry.width, `${path}.width`);
     if (entry.scheme !== undefined && entry.scheme !== 'light' && entry.scheme !== 'dark') {
       throw new TypeError(`${path}.scheme must be light or dark`);
     }
@@ -252,7 +289,7 @@ function validateDesignTokenSets(
     assertNonNegativeFinite(entry.tolerance, `${path}.tolerance`);
 
     assertRecordKeys(entry.values, `${path}.values`, TOKEN_METRICS);
-    let hasAnyMetric = false;
+    const activeMetrics: string[] = [];
     for (const metric of TOKEN_METRICS) {
       const list = entry.values[metric];
       if (list === undefined) continue;
@@ -261,7 +298,7 @@ function validateDesignTokenSets(
           `${path}.values.${metric} must be a non-empty array of at most ${MAX_VALUES_PER_METRIC} numbers`,
         );
       }
-      hasAnyMetric = true;
+      activeMetrics.push(metric);
       for (let i = 0; i < list.length; i++) {
         assertNonNegativeFinite(list[i], `${path}.values.${metric}[${i}]`);
       }
@@ -286,11 +323,43 @@ function validateDesignTokenSets(
       for (let i = 0; i < entry.brandColors.length; i++) {
         normalizeHexColor(entry.brandColors[i], `${path}.brandColors[${i}]`);
       }
-      hasAnyMetric = true;
+      activeMetrics.push('brandColor');
     }
 
-    if (!hasAnyMetric) {
+    if (activeMetrics.length === 0) {
       throw new RangeError(`${path} must declare at least one token metric or brandColors`);
+    }
+
+    coverages.push({
+      id: entry.id,
+      path,
+      platform: entry.platform,
+      scopeKey: canonicalScopeKey(entry.scope),
+      scheme: entry.scheme as 'light' | 'dark' | undefined,
+      min,
+      max,
+      metrics: activeMetrics,
+    });
+  }
+
+  // Reject conflicting overlapping token sets on the same platform, scope, scheme, width range, and metric.
+  for (let i = 0; i < coverages.length; i++) {
+    const a = coverages[i];
+    for (let j = i + 1; j < coverages.length; j++) {
+      const b = coverages[j];
+      if (a.platform !== b.platform) continue;
+      const scopesOverlap = a.scopeKey === b.scopeKey || a.scopeKey === '*' || b.scopeKey === '*';
+      if (!scopesOverlap) continue;
+      const schemesOverlap = a.scheme === undefined || b.scheme === undefined || a.scheme === b.scheme;
+      if (!schemesOverlap) continue;
+      const widthsOverlap = a.min < b.max && b.min < a.max;
+      if (!widthsOverlap) continue;
+      const sharedMetric = a.metrics.find((m) => b.metrics.includes(m));
+      if (sharedMetric) {
+        throw new RangeError(
+          `Conflicting overlapping designTokens sets "${a.id}" (${a.path}) and "${b.id}" (${b.path}) both target ${a.platform} metric "${sharedMetric}"`,
+        );
+      }
     }
   }
 }
@@ -364,11 +433,14 @@ function validateActionBarConvention(
     if (typeof raw.unit !== 'string' || !UNITS.has(raw.unit)) {
       throw new RangeError(`${path}.unit must be px, dp or pt`);
     }
-    if (raw.platform !== undefined) {
-      const expectedUnit = defaultUnitForPlatform(raw.platform as PlatformKind);
-      if (raw.unit !== expectedUnit) {
-        throw new RangeError(`${path}.unit must be ${expectedUnit} for ${raw.platform}`);
-      }
+    if (raw.platform === undefined) {
+      throw new RangeError(
+        `${path}.unit "${raw.unit}" requires an explicit ${path}.platform so units are never mislabeled across platforms`,
+      );
+    }
+    const expectedUnit = defaultUnitForPlatform(raw.platform as PlatformKind);
+    if (raw.unit !== expectedUnit) {
+      throw new RangeError(`${path}.unit must be ${expectedUnit} for ${raw.platform}`);
     }
   }
   if (!hasExpectation) {

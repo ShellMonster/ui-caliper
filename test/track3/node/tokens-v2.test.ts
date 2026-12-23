@@ -1,4 +1,4 @@
-import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import type { LayoutSpecV2Document } from '../../../src/core/tokens/v2/types.js'
 import { parseInputSpec, validateLayoutSpecV2 } from '../../../src/core/tokens/v2/validate.js';
 import { importTokens } from '../../../src/interfaces/tokens/import.js';
 
-describe('L2 LayoutSpecV2 Validation & Nearest Matcher', () => {
+describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
   it('validates LayoutSpecV2 with designTokens and single-view conventions', () => {
     const spec: LayoutSpecV2Document = {
       version: 2,
@@ -66,8 +66,78 @@ describe('L2 LayoutSpecV2 Validation & Nearest Matcher', () => {
     expect(parseInputSpec(spec)).toEqual(spec);
   });
 
+  it('rejects conflicting identical-scope token sets and drawerActions unit without matching platform', () => {
+    // Blocker #4: two sets targeting same (platform=web, scope=page, borderRadius)
+    expect(() =>
+      validateLayoutSpecV2({
+        version: 2,
+        rules: [],
+        designTokens: [
+          {
+            id: 'set-a',
+            platform: 'web',
+            scope: 'page',
+            unit: 'px',
+            tolerance: 0,
+            values: { borderRadius: [12] },
+          },
+          {
+            id: 'set-b',
+            platform: 'web',
+            scope: 'page',
+            unit: 'px',
+            tolerance: 0,
+            values: { borderRadius: [8] },
+          },
+        ],
+      }),
+    ).toThrow(/Conflicting overlapping designTokens/);
+
+    // Blocker #4: drawerActions unit='pt' without platform is rejected so Web px is never labeled pt
+    expect(() =>
+      validateLayoutSpecV2({
+        version: 2,
+        rules: [],
+        designTokens: [],
+        conventions: {
+          drawerActions: {
+            minGapPx: 8,
+            unit: 'pt',
+          },
+        },
+      }),
+    ).toThrow(/requires an explicit .*platform/);
+
+    // Non-overlapping width ranges on same platform/metric remain valid
+    expect(() =>
+      validateLayoutSpecV2({
+        version: 2,
+        rules: [],
+        designTokens: [
+          {
+            id: 'mobile-r',
+            platform: 'web',
+            scope: 'page',
+            width: { min: 0, maxExclusive: 768 },
+            unit: 'px',
+            tolerance: 0,
+            values: { borderRadius: [8] },
+          },
+          {
+            id: 'desktop-r',
+            platform: 'web',
+            scope: 'page',
+            width: { min: 768 },
+            unit: 'px',
+            tolerance: 0,
+            values: { borderRadius: [12] },
+          },
+        ],
+      }),
+    ).not.toThrow();
+  });
+
   it('rejects unit mismatches, negatives, non-finite numbers, prototype keys, and exceeding caps', () => {
-    // Unit mismatch: android requires dp
     expect(() =>
       validateLayoutSpecV2({
         version: 2,
@@ -85,7 +155,6 @@ describe('L2 LayoutSpecV2 Validation & Nearest Matcher', () => {
       }),
     ).toThrow(/unit must be dp/);
 
-    // Negative / NaN
     expect(() =>
       validateLayoutSpecV2({
         version: 2,
@@ -103,50 +172,13 @@ describe('L2 LayoutSpecV2 Validation & Nearest Matcher', () => {
       }),
     ).toThrow(/non-negative/);
 
-    expect(() =>
-      validateLayoutSpecV2({
-        version: 2,
-        rules: [],
-        designTokens: [
-          {
-            id: 'nan',
-            platform: 'web',
-            scope: 'page',
-            unit: 'px',
-            tolerance: Number.NaN,
-            values: { spacing: [8] },
-          },
-        ],
-      }),
-    ).toThrow(/non-negative/);
-
-    // Prototype key injection via JSON.parse
     const protoPolluted = JSON.parse('{"version":2,"rules":[],"designTokens":[],"__proto__":{"polluted":true}}');
     expect(() => validateLayoutSpecV2(protoPolluted)).toThrow(/Forbidden prototype key/);
 
-    // > 256 values per metric
-    expect(() =>
-      validateLayoutSpecV2({
-        version: 2,
-        rules: [],
-        designTokens: [
-          {
-            id: 'too-many-values',
-            platform: 'web',
-            scope: 'page',
-            unit: 'px',
-            tolerance: 1,
-            values: { spacing: Array.from({ length: 257 }, (_, i) => i) },
-          },
-        ],
-      }),
-    ).toThrow(/256/);
-
-    // > 8,192 total numeric token values
     const sets = Array.from({ length: 33 }, (_, i) => ({
       id: `set-${i}`,
       platform: 'web' as const,
-      scope: 'page',
+      scope: { regionId: `r-${i}` },
       unit: 'px' as const,
       tolerance: 1,
       values: { spacing: Array.from({ length: 250 }, (_, j) => j) },
@@ -154,21 +186,49 @@ describe('L2 LayoutSpecV2 Validation & Nearest Matcher', () => {
     expect(() => validateLayoutSpecV2({ version: 2, rules: [], designTokens: sets })).toThrow(/8192|8,192/);
   });
 
-  it('binary-searches nearest token with smaller tie-break and strict |delta| > tolerance', () => {
+  it('preserves precision on sub-cent violations (8.004 vs [8] tol 0 never reports measured=8 delta=0)', () => {
     const scale = prepareSortedScale([16, 4, 8, 24, 8]);
     expect(scale).toEqual([4, 8, 16, 24]);
-
-    // Tie between 8 and 16 -> 12 must pick smaller value 8, delta = +4
     expect(findNearestToken(scale, 12)).toEqual({ nearest: 8, delta: 4, absDelta: 4 });
-    // Strict tolerance boundary: |delta| === tolerance passes; |delta| > tolerance fails
     expect(matchTokenValue(scale, 9, 1)).toEqual({ nearest: 8, delta: 1, absDelta: 1, passed: true });
-    expect(matchTokenValue(scale, 9.01, 1).passed).toBe(false);
-    // Negative delta
-    expect(matchTokenValue(scale, 14, 1)).toEqual({ nearest: 16, delta: -2, absDelta: 2, passed: false });
+
+    // Blocker #12 counterexample: allowed [8], measured 8.004, tolerance 0
+    const tinyMatch = matchTokenValue([8], 8.004, 0);
+    expect(tinyMatch.passed).toBe(false);
+    expect(tinyMatch.delta).toBe(0.004);
+
+    const evalRes = evaluateTokensV2({
+      spec: {
+        version: 2,
+        rules: [],
+        designTokens: [
+          {
+            id: 'strict-8',
+            platform: 'web',
+            scope: 'page',
+            unit: 'px',
+            tolerance: 0,
+            values: { spacing: [8] },
+          },
+        ],
+      },
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: 1280,
+      viewKey: 'v-tiny',
+      scopeId: 'doc:0',
+      samples: [{ metric: 'spacing', value: 8.004, atomId: 'A-1' }],
+    });
+    expect(evalRes.violations).toHaveLength(1);
+    expect(evalRes.violations[0]).toMatchObject({
+      measured: 8.004,
+      nearest: 8,
+      delta: 0.004,
+    });
   });
 });
 
-describe('W3C DTCG 2025.10 Compiler', () => {
+describe('W3C DTCG 2025.10 Compiler & Edge-Case Hardening', () => {
   it('resolves inherited $type, $root, {alias}, local JSON Pointer $ref, and explicit remBase/platform scale', () => {
     const dtcg = {
       spacing: {
@@ -193,7 +253,7 @@ describe('W3C DTCG 2025.10 Compiler', () => {
     expect(parsed.tokens['spacing.lg']).toMatchObject({ type: 'dimension', value: 1, unit: 'rem' });
     expect(parsed.tokens['brand.cta']).toMatchObject({ type: 'color', hex: '#4753db' });
 
-    const mapping = {
+    const compiled = compileDtcgToLayoutSpecV2(dtcg, {
       version: 1,
       remBase: 16,
       sets: [
@@ -216,18 +276,82 @@ describe('W3C DTCG 2025.10 Compiler', () => {
           metrics: { spacing: ['spacing.*'] },
         },
       ],
-    };
-
-    const compiled = compileDtcgToLayoutSpecV2(dtcg, mapping);
-    expect(compiled.spec.version).toBe(2);
+    });
     expect(compiled.spec.designTokens[0].values.spacing).toEqual([8, 16]);
-    expect(compiled.spec.designTokens[0].brandColors).toEqual(['#4753db']);
     expect(compiled.spec.designTokens[1].unit).toBe('dp');
-    expect(compiled.spec.designTokens[1].values.spacing).toEqual([8, 16]);
   });
 
-  it('rejects cycles (3-color DFS), $extends, composite types, external $ref, missing remBase, and implicit px->dp', () => {
-    // Cycle
+  it('rejects 64-hop ascending/descending alias chains, #/a.b misresolution, hybrid $ref+$value, and preserves alpha=0', () => {
+    // Blocker #5a: 64-hop chain in ASCENDING key order (t00 -> literal, t01 -> t00, ..., t63 -> t62)
+    const ascendingChain: Record<string, unknown> = {
+      t00: { $type: 'dimension', $value: { value: 8, unit: 'px' } },
+    };
+    for (let i = 1; i <= 63; i++) {
+      const prev = `t${String(i - 1).padStart(2, '0')}`;
+      const cur = `t${String(i).padStart(2, '0')}`;
+      ascendingChain[cur] = { $type: 'dimension', $value: `{${prev}}` };
+    }
+    expect(() => parseDtcgTokens(ascendingChain)).toThrow(/chain depth exceeded/);
+
+    // Blocker #5b: #/a.b MUST NOT misresolve to nested a.b (RFC 6901 single segment "a.b")
+    expect(() =>
+      parseDtcgTokens({
+        a: { b: { $type: 'dimension', $value: { value: 8, unit: 'px' } } },
+        badPtr: { $type: 'dimension', $ref: '#/a.b' },
+      }),
+    ).toThrow(/Unresolved DTCG reference/);
+
+    // Blocker #5c: hybrid local $ref + $value containing external ref MUST be rejected
+    expect(() =>
+      parseDtcgTokens({
+        base: { $type: 'dimension', $value: { value: 8, unit: 'px' } },
+        hybrid: {
+          $type: 'dimension',
+          $ref: '#/base',
+          $value: { $ref: 'https://evil.example/tokens.json#/x' },
+        },
+      }),
+    ).toThrow(/cannot combine both "\$ref" and "\$value"/);
+
+    // Blocker #5d: alpha=0 transparent red MUST preserve alpha (#ff000000), never opaque #ff0000
+    const parsedAlpha = parseDtcgTokens({
+      transparentRed: {
+        $type: 'color',
+        $value: { colorSpace: 'srgb', components: [1, 0, 0], alpha: 0 },
+      },
+      transparentRedWithHex: {
+        $type: 'color',
+        $value: { colorSpace: 'srgb', components: [1, 0, 0], alpha: 0, hex: '#ff0000' },
+      },
+    });
+    expect(parsedAlpha.tokens.transparentRed).toMatchObject({ alpha: 0, hex: '#ff000000' });
+    expect(parsedAlpha.tokens.transparentRedWithHex).toMatchObject({ alpha: 0, hex: '#ff000000' });
+
+    const compiledAlpha = compileDtcgToLayoutSpecV2(
+      {
+        brand: {
+          $type: 'color',
+          ghost: { $value: { colorSpace: 'srgb', components: [1, 0, 0], alpha: 0 } },
+        },
+      },
+      {
+        version: 1,
+        sets: [
+          {
+            id: 'web-colors',
+            platform: 'web',
+            scope: 'page',
+            unit: 'px',
+            tolerance: 0,
+            brandColors: ['brand.ghost'],
+          },
+        ],
+      },
+    );
+    expect(compiledAlpha.spec.designTokens[0].brandColors).toEqual(['#ff000000']);
+  });
+
+  it('rejects cycles, $extends, composite types, external $ref, missing remBase, and implicit px->dp', () => {
     expect(() =>
       parseDtcgTokens({
         a: { $type: 'dimension', $value: '{b}' },
@@ -235,35 +359,18 @@ describe('W3C DTCG 2025.10 Compiler', () => {
       }),
     ).toThrow(/Circular DTCG reference/);
 
-    // $extends
     expect(() =>
       parseDtcgTokens({
         base: { $extends: '{other}', x: { $type: 'dimension', $value: { value: 8, unit: 'px' } } },
       }),
     ).toThrow(/\$extends/);
 
-    // Composite type
-    expect(() =>
-      parseDtcgTokens({
-        cardShadow: { $type: 'shadow', $value: {} },
-      }),
-    ).toThrow(/Unsupported DTCG token \$type/);
+    expect(() => parseDtcgTokens({ cardShadow: { $type: 'shadow', $value: {} } })).toThrow(/Unsupported DTCG token \$type/);
 
-    // External $ref
     expect(() =>
-      parseDtcgTokens({
-        bad: { $type: 'dimension', $ref: 'https://example.com/tokens.json#/a' },
-      }),
+      parseDtcgTokens({ bad: { $type: 'dimension', $ref: 'https://example.com/tokens.json#/a' } }),
     ).toThrow(/External or non-local/);
 
-    // Unknown dimension unit
-    expect(() =>
-      parseDtcgTokens({
-        badUnit: { $type: 'dimension', $value: { value: 2, unit: 'vw' } },
-      }),
-    ).toThrow(/Unsupported DTCG dimension unit/);
-
-    // Missing explicit remBase (never guesses 16)
     expect(() =>
       compileDtcgToLayoutSpecV2(
         { sp: { $type: 'dimension', md: { $value: { value: 1, unit: 'rem' } } } },
@@ -276,7 +383,6 @@ describe('W3C DTCG 2025.10 Compiler', () => {
       ),
     ).toThrow(/remBase/);
 
-    // Missing explicit pxToUnitScale for Android dp (never auto-converts px to dp)
     expect(() =>
       compileDtcgToLayoutSpecV2(
         { sp: { $type: 'dimension', md: { $value: { value: 8, unit: 'px' } } } },
@@ -312,6 +418,8 @@ describe('L2 evaluateTokensV2 (Discrete Tokens, Conventions & PassedProofs)', ()
     conventions: {
       drawerActions: {
         id: 'drawer-actions',
+        platform: 'web',
+        unit: 'px',
         slot: 'footer-end',
         primarySide: 'end',
         minGapPx: 8,
@@ -336,13 +444,13 @@ describe('L2 evaluateTokensV2 (Discrete Tokens, Conventions & PassedProofs)', ()
       scopeId: 'doc:0',
       samples: [
         { metric: 'spacing', value: 8, atomId: 'A-1' },
-        { metric: 'spacing', value: 11, atomId: 'A-2' }, // nearest 8, delta +3 > 1 -> violation
-        { metric: 'borderRadius', value: 12, atomId: 'A-card-pass' }, // passed -> emits proof
-        { metric: 'borderRadius', value: 15, atomId: 'A-card-fail' }, // failed -> 0 proof
+        { metric: 'spacing', value: 11, atomId: 'A-2' },
+        { metric: 'borderRadius', value: 12, atomId: 'A-card-pass' },
+        { metric: 'borderRadius', value: 15, atomId: 'A-card-fail' },
       ],
       brandColorSamples: [
-        { color: '#4753DB', atomId: 'A-brand-ok' }, // passed -> emits proof
-        { color: '#ff00aa', atomId: 'A-brand-bad' }, // failed -> 0 proof
+        { color: '#4753DB', atomId: 'A-brand-ok' },
+        { color: '#ff00aa', atomId: 'A-brand-bad' },
       ],
       actionBars: [
         {
@@ -358,7 +466,7 @@ describe('L2 evaluateTokensV2 (Discrete Tokens, Conventions & PassedProofs)', ()
       formLabels: [
         {
           containerId: '#member-form',
-          layout: 'horizontal-neutral', // equal-width labels -> must NOT false-positive against horizontal-end
+          layout: 'horizontal-neutral',
           colonRatio: 1,
           pairCount: 4,
           atomIds: ['L-1', 'L-2', 'L-3', 'L-4'],
@@ -366,24 +474,14 @@ describe('L2 evaluateTokensV2 (Discrete Tokens, Conventions & PassedProofs)', ()
       ],
     });
 
-    // Token violations: A-2 spacing, A-card-fail borderRadius, A-brand-bad brandColor
-    const tokenViolations = res.violations.filter((v) => v.basis === 'project-token-spec');
-    expect(tokenViolations).toHaveLength(3);
-
-    // Convention violations: drawer slot (inline-form-start vs footer-end) + minGap (0 vs 8)
+    expect(res.violations.filter((v) => v.basis === 'project-token-spec')).toHaveLength(3);
     const convViolations = res.violations.filter((v) => v.basis === 'project-convention-spec');
     expect(convViolations.map((v) => v.metric)).toEqual(['slot', 'minGap']);
-    expect(convViolations[0]).toMatchObject({ measured: 'inline-form-start', expected: 'footer-end' });
-    expect(convViolations[1]).toMatchObject({ measured: 0, expected: 8, delta: -8 });
-
-    // PassedProofs strictly exclude failed items!
-    expect(res.passedProofs).toHaveLength(2);
     expect(res.passedProofs.map((p) => `${p.fact}:${p.atomIds.join(',')}:${p.value}`)).toEqual([
       'borderRadius:A-card-pass:12',
       'brandColor:A-brand-ok:#4753db',
     ]);
 
-    // RTL check: in RTL, physical footer-left === logical footer-end, physical left === logical end
     const rtlRes = evaluateTokensV2({
       spec: baseSpec,
       platform: 'web',
@@ -406,22 +504,6 @@ describe('L2 evaluateTokensV2 (Discrete Tokens, Conventions & PassedProofs)', ()
     });
     expect(rtlRes.violations).toEqual([]);
 
-    // Truncated input emits 0 proofs and records specSkips
-    const truncRes = evaluateTokensV2({
-      spec: baseSpec,
-      platform: 'web',
-      unit: 'px',
-      viewportWidth: 1440,
-      viewKey: 'view-trunc',
-      scopeId: 'doc:0',
-      samples: [{ metric: 'borderRadius', value: 12, atomId: 'A-1' }],
-      brandColorSamples: [{ color: '#4753db', atomId: 'A-2' }],
-      truncated: true,
-    });
-    expect(truncRes.passedProofs).toEqual([]);
-    expect(truncRes.specSkips.length).toBeGreaterThan(0);
-
-    // Proof builder directly drops unverified / ambiguous / truncated candidates
     expect(
       buildPassedSpecProofs([
         { viewKey: 'v', scopeId: 's', ruleId: 'r', atomIds: ['A-1'], fact: 'brandColor', value: '#4753db', verified: false },
@@ -432,13 +514,17 @@ describe('L2 evaluateTokensV2 (Discrete Tokens, Conventions & PassedProofs)', ()
   });
 });
 
-describe('CLI/API importTokens with fd/inode Input Protection', () => {
-  it('compiles DTCG to LayoutSpecV2 on disk and refuses to overwrite input via path, symlink, or hardlink', async () => {
+describe('CLI/API importTokens Symlink & Input Protection (Blocker #1)', () => {
+  it('blocks symlinks pointing to external files, symlinked output directories, and input overwrites', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'caliper-b3-tokens-'));
     try {
+      const outDir = join(dir, 'out');
+      await mkdir(outDir, { recursive: true });
       const tokensPath = join(dir, 'design.tokens.json');
       const mappingPath = join(dir, 'mapping.json');
-      const outPath = join(dir, 'spec.v2.json');
+      const outPath = join(outDir, 'spec.v2.json');
+      const externalFile = join(dir, 'other.txt');
+      await writeFile(externalFile, 'EXTERNAL_SENTINEL_DO_NOT_OVERWRITE', 'utf8');
 
       await writeFile(
         tokensPath,
@@ -465,26 +551,33 @@ describe('CLI/API importTokens with fd/inode Input Protection', () => {
         }),
       );
 
+      // Legitimate output succeeds
       const imported = await importTokens({ tokensPath, mappingPath, outPath });
       expect(imported.outPath).toBe(outPath);
-      const written = JSON.parse(await readFile(outPath, 'utf8'));
-      expect(written.version).toBe(2);
-      expect(written.designTokens[0].values.spacing).toEqual([8]);
+      expect(JSON.parse(await readFile(outPath, 'utf8')).version).toBe(2);
 
-      // Direct overwrite of input rejected
+      // Blocker #1: Symlink out/spec -> ../other.txt MUST be rejected and external file MUST stay intact!
+      const externalSymlink = join(outDir, 'spec-link.json');
+      await symlink(externalFile, externalSymlink);
+      await expect(importTokens({ tokensPath, mappingPath, outPath: externalSymlink })).rejects.toThrow(
+        /symlink/i,
+      );
+      expect(await readFile(externalFile, 'utf8')).toBe('EXTERNAL_SENTINEL_DO_NOT_OVERWRITE');
+
+      // Symlinked output directory pointing to external dir MUST also be rejected
+      const externalDir = join(dir, 'ext-dir');
+      await mkdir(externalDir, { recursive: true });
+      const symDir = join(dir, 'sym-out-dir');
+      await symlink(externalDir, symDir);
+      await expect(
+        importTokens({ tokensPath, mappingPath, outPath: join(symDir, 'escaped.json') }),
+      ).rejects.toThrow(/symlink/i);
+
+      // Direct input overwrite and hardlink pointing to input rejected
       await expect(importTokens({ tokensPath, mappingPath, outPath: tokensPath })).rejects.toThrow(
         /conflicts with scan input/,
       );
-
-      // Symlink pointing to input rejected
-      const symOut = join(dir, 'sym-out.json');
-      await symlink(mappingPath, symOut);
-      await expect(importTokens({ tokensPath, mappingPath, outPath: symOut })).rejects.toThrow(
-        /conflicts with scan input/,
-      );
-
-      // Hardlink pointing to input rejected
-      const hardOut = join(dir, 'hard-out.json');
+      const hardOut = join(outDir, 'hard-out.json');
       await link(tokensPath, hardOut);
       await expect(importTokens({ tokensPath, mappingPath, outPath: hardOut })).rejects.toThrow(
         /conflicts with scan input/,

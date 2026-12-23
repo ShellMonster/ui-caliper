@@ -49,23 +49,56 @@ export function srgbToOklch(r8: number, g8: number, b8: number): OklchColor {
 }
 
 function parseHexRgb(hex: string): readonly [number, number, number] | null {
-  const m = /^#([0-9a-fA-F]{6})$/.exec(hex.trim());
-  if (!m) return null;
-  const num = Number.parseInt(m[1], 16);
-  return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff];
+  const trimmed = hex.trim();
+  const m6 = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  if (m6) {
+    const num = Number.parseInt(m6[1], 16);
+    return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff];
+  }
+  const m8 = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})$/.exec(trimmed);
+  if (m8) {
+    const alphaByte = Number.parseInt(m8[2], 16);
+    if (alphaByte < 128) return null; // transparent brand color cannot exempt opaque ink
+    const num = Number.parseInt(m8[1], 16);
+    return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff];
+  }
+  return null;
 }
 
-function matchesBrandRgb(
+interface ScopedBrandProofEntry {
+  readonly ruleId: string;
+  readonly rgb: readonly [number, number, number];
+  readonly atomIds: ReadonlySet<string>;
+  readonly coversWholeFrame: boolean;
+}
+
+function rgbClose(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): boolean {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= BRAND_EXEMPTION_RGB_TOLERANCE;
+}
+
+function matchAtomScopedBrandProof(
+  atomId: string | undefined,
   rgb: readonly [number, number, number],
-  brandEntries: readonly { readonly ruleId: string; readonly rgb: readonly [number, number, number] }[],
+  entries: readonly ScopedBrandProofEntry[],
 ): string | null {
-  for (const entry of brandEntries) {
-    const dist = Math.hypot(
-      rgb[0] - entry.rgb[0],
-      rgb[1] - entry.rgb[1],
-      rgb[2] - entry.rgb[2],
-    );
-    if (dist <= BRAND_EXEMPTION_RGB_TOLERANCE) return entry.ruleId;
+  if (!atomId) return null;
+  for (const entry of entries) {
+    if (!entry.atomIds.has(atomId)) continue;
+    if (rgbClose(rgb, entry.rgb)) return entry.ruleId;
+  }
+  return null;
+}
+
+function matchWholeFrameBrandProof(
+  rgb: readonly [number, number, number],
+  entries: readonly ScopedBrandProofEntry[],
+): string | null {
+  for (const entry of entries) {
+    if (!entry.coversWholeFrame) continue;
+    if (rgbClose(rgb, entry.rgb)) return entry.ruleId;
   }
   return null;
 }
@@ -79,29 +112,54 @@ export interface ColorSignalEvalResult {
   readonly skips: readonly Readonly<{ id: AiSlopSignalId; reason: string }>[];
   readonly excludedBySpec: readonly Readonly<{ id: AiSlopSignalId; ruleId: string; count: number }>[];
   readonly evaluatedCount: number;
+  readonly pixelReads: number;
 }
 
 function extractBrandProofEntries(
   proofs: readonly SpecExemptionProof[] | undefined,
-): { readonly ruleId: string; readonly rgb: readonly [number, number, number] }[] {
+  gradientSurfaceAtomIds: readonly string[],
+): ScopedBrandProofEntry[] {
   if (!proofs || proofs.length === 0) return [];
-  const out: { readonly ruleId: string; readonly rgb: readonly [number, number, number] }[] = [];
+  const out: ScopedBrandProofEntry[] = [];
   for (const proof of proofs) {
     if (proof.state !== 'passed' || proof.fact !== 'brandColor') continue;
     if (typeof proof.value !== 'string') continue;
     const rgb = parseHexRgb(proof.value);
-    if (rgb) out.push({ ruleId: proof.ruleId, rgb });
+    if (!rgb) continue;
+    const atomIds = new Set(proof.atomIds);
+    const coversWholeFrame =
+      atomIds.has('page') ||
+      atomIds.has('document') ||
+      atomIds.has('viewport') ||
+      (gradientSurfaceAtomIds.length > 0 && gradientSurfaceAtomIds.every((id) => atomIds.has(id)));
+    out.push({ ruleId: proof.ruleId, rgb, atomIds, coversWholeFrame });
   }
   return out;
 }
 
 /**
- * Evaluates AI-slop color dimension signals (`S1`, `S2`, `S3`).
- * - `S1`: Deterministic bounded grid sampling (`<= 4,096` pixels) on already-decoded `PixelImage`
- *   (or fallback to bounded `styles.colorSamples`), exempting only pixels matching verified L2
- *   `brandColor` proofs before recomputing OKLCH indigo-violet energy ratio.
+ * Computes a deterministic stride guaranteeing `Math.ceil(w / step) * Math.ceil(h / step) <= MAX_PIXEL_SAMPLES`
+ * for ANY aspect ratio (including extreme strips like 203x504).
+ */
+export function computeBoundedPixelStep(width: number, height: number): number {
+  const totalPixels = width * height;
+  if (totalPixels <= MAX_PIXEL_SAMPLES) return 1;
+  let step = Math.max(1, Math.ceil(Math.sqrt(totalPixels / MAX_PIXEL_SAMPLES)));
+  while (Math.ceil(width / step) * Math.ceil(height / step) > MAX_PIXEL_SAMPLES) {
+    step++;
+  }
+  return step;
+}
+
+/**
+ * Evaluates AI-slop color dimension signals (`S1`, `S2`, `S3`):
+ * - `S1`: Deterministic bounded pixel grid sampling (STRICTLY `<= 4,096` total reads including
+ *   transparent pixels) on already-decoded `PixelImage`, or fallback to `styles.colorSamples`.
+ *   L2 `brandColor` proofs are strictly scoped by matched `atomId` (never exempting unrelated
+ *   unproved elements or glows!).
  * - `S2`: Gradient-clipped headline paired with stacked gradient CTA button.
- * - `S3`: Repeated decorative blur orbs (`>= 2`) or resting colored glow shadows (`>= 2`).
+ * - `S3`: Repeated decorative blur orbs (`>= 2`) or resting colored glow shadows (`>= 2`),
+ *   exempting ONLY glow elements explicitly named in a matching L2 `brandColor` proof.
  */
 export function evaluateColorSignals(
   styles: StandardsStyleFacts,
@@ -111,8 +169,9 @@ export function evaluateColorSignals(
   const signals: AiSlopSignal[] = [];
   const skips: { id: AiSlopSignalId; reason: string }[] = [];
   const excludedCounts = new Map<string, { id: AiSlopSignalId; ruleId: string; count: number }>();
-  const brandEntries = extractBrandProofEntries(passedProofs);
+  const brandEntries = extractBrandProofEntries(passedProofs, styles.gradientSurfaceAtomIds);
   let evaluatedCount = 0;
+  let pixelReads = 0;
 
   const recordExclusion = (id: AiSlopSignalId, ruleId: string): void => {
     const k = `${id}:${ruleId}`;
@@ -122,21 +181,26 @@ export function evaluateColorSignals(
   };
 
   // --- S1: OKLCH indigo-violet hue monopoly >= 0.72 + >= 2 gradients ---
-  if (pixels && pixels.width > 0 && pixels.height > 0 && pixels.data.length >= pixels.width * pixels.height * 4) {
+  if (
+    pixels &&
+    pixels.width > 0 &&
+    pixels.height > 0 &&
+    pixels.data.length >= pixels.width * pixels.height * 4
+  ) {
     evaluatedCount++;
-    const totalPixels = pixels.width * pixels.height;
-    const step = Math.max(1, Math.ceil(Math.sqrt(totalPixels / MAX_PIXEL_SAMPLES)));
-    let sampled = 0;
+    const step = computeBoundedPixelStep(pixels.width, pixels.height);
     let chromaticCount = 0;
     let totalChromaEnergy = 0;
     let indigoChromaEnergy = 0;
 
-    for (let y = Math.floor(step / 2); y < pixels.height && sampled < MAX_PIXEL_SAMPLES; y += step) {
-      for (let x = Math.floor(step / 2); x < pixels.width && sampled < MAX_PIXEL_SAMPLES; x += step) {
+    outer: for (let y = Math.floor(step / 2); y < pixels.height; y += step) {
+      for (let x = Math.floor(step / 2); x < pixels.width; x += step) {
+        if (pixelReads >= MAX_PIXEL_SAMPLES) break outer;
+        pixelReads++;
         const idx = (y * pixels.width + x) * 4;
         const a = pixels.data[idx + 3];
         if (a < 128) continue;
-        sampled++;
+
         const rgb: readonly [number, number, number] = [
           pixels.data[idx],
           pixels.data[idx + 1],
@@ -145,7 +209,7 @@ export function evaluateColorSignals(
         const oklch = srgbToOklch(rgb[0], rgb[1], rgb[2]);
         if (oklch.c < MIN_CHROMATIC_OKLCH_CHROMA) continue;
 
-        const exemptRule = matchesBrandRgb(rgb, brandEntries);
+        const exemptRule = matchWholeFrameBrandProof(rgb, brandEntries);
         if (exemptRule) {
           recordExclusion('S1', exemptRule);
           continue;
@@ -185,7 +249,9 @@ export function evaluateColorSignals(
       if (!rgb) continue;
       const oklch = srgbToOklch(rgb[0], rgb[1], rgb[2]);
       if (oklch.c < MIN_CHROMATIC_OKLCH_CHROMA) continue;
-      const exemptRule = matchesBrandRgb(rgb, brandEntries);
+
+      // Strict atom-scoped exemption: only exempt this exact proved element!
+      const exemptRule = matchAtomScopedBrandProof(sample.atomId, rgb, brandEntries);
       if (exemptRule) {
         recordExclusion('S1', exemptRule);
         continue;
@@ -234,21 +300,31 @@ export function evaluateColorSignals(
     });
   }
 
-  // --- S3: blur orbs >= 2 OR resting neon glow >= 2 (after brand exemption) ---
+  // --- S3: blur orbs >= 2 OR resting neon glow >= 2 (strict atom-scoped brand exemption!) ---
   evaluatedCount++;
   let remainingGlowCount = styles.restingGlowCount;
+  const remainingGlowAtomIds: string[] = [];
   if (styles.restingGlowColors.length > 0 && brandEntries.length > 0) {
     let exemptedGlows = 0;
-    for (const hex of styles.restingGlowColors) {
+    const len = Math.min(styles.restingGlowColors.length, styles.restingGlowAtomIds.length);
+    for (let i = 0; i < len; i++) {
+      const hex = styles.restingGlowColors[i];
+      const glowAtomId = styles.restingGlowAtomIds[i];
       const rgb = parseHexRgb(hex);
-      if (!rgb) continue;
-      const exemptRule = matchesBrandRgb(rgb, brandEntries);
+      const exemptRule = rgb ? matchAtomScopedBrandProof(glowAtomId, rgb, brandEntries) : null;
       if (exemptRule) {
         exemptedGlows++;
         recordExclusion('S3', exemptRule);
+      } else {
+        remainingGlowAtomIds.push(glowAtomId);
       }
     }
+    for (let i = len; i < styles.restingGlowAtomIds.length; i++) {
+      remainingGlowAtomIds.push(styles.restingGlowAtomIds[i]);
+    }
     remainingGlowCount = Math.max(0, styles.restingGlowCount - exemptedGlows);
+  } else {
+    remainingGlowAtomIds.push(...styles.restingGlowAtomIds);
   }
 
   if (styles.blurOrbCount >= 2 || remainingGlowCount >= 2) {
@@ -261,7 +337,7 @@ export function evaluateColorSignals(
       sampleSize: styles.blurOrbCount + remainingGlowCount,
       atomIds: [
         ...styles.blurOrbAtomIds.slice(0, 4),
-        ...styles.restingGlowAtomIds.slice(0, 4),
+        ...remainingGlowAtomIds.slice(0, 4),
       ],
     });
   }
@@ -271,5 +347,6 @@ export function evaluateColorSignals(
     skips,
     excludedBySpec: [...excludedCounts.values()],
     evaluatedCount,
+    pixelReads,
   };
 }

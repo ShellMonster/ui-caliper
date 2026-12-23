@@ -16,12 +16,43 @@ export const DEFAULT_MIN_TEMPLATES = 10;
 export const DEFAULT_MIN_CONSENSUS_RATIO = 0.9;
 export const DEFAULT_ALPHA = 0.05;
 export const DEFAULT_MAX_OUTLIER_CLUSTER = 2;
-export const MAX_BINOMIAL_N = 4_096;
 
 const NON_VOTABLE_ARCHETYPES: ReadonlySet<ContainerArchetype> = new Set([
   'detail-drawer',
   'unknown',
 ]);
+
+// Lanczos approximation coefficients (g = 7, n = 9) for full IEEE-754 double precision logGamma.
+const LANCZOS_COEFFS = [
+  0.99999999999980993,
+  676.5203681218851,
+  -1259.1392167224028,
+  771.32342877765313,
+  -176.61502916214059,
+  12.507343278686905,
+  -0.13857109526572012,
+  9.9843695780195716e-6,
+  1.5056327351493116e-7,
+];
+
+function logGamma(z: number): number {
+  if (z < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+  }
+  const zm1 = z - 1;
+  let x = LANCZOS_COEFFS[0];
+  for (let i = 1; i < LANCZOS_COEFFS.length; i++) {
+    x += LANCZOS_COEFFS[i] / (zm1 + i);
+  }
+  const t = zm1 + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (zm1 + 0.5) * Math.log(t) - t + Math.log(x);
+}
+
+function logChoose(n: number, k: number): number {
+  if (k < 0 || k > n) return -Infinity;
+  if (k === 0 || k === n) return 0;
+  return logGamma(n + 1) - logGamma(k + 1) - logGamma(n - k + 1);
+}
 
 export function classifyBreakpointTier(viewportWidth: number): BreakpointTier {
   if (viewportWidth < 600) return 'compact';
@@ -29,11 +60,6 @@ export function classifyBreakpointTier(viewportWidth: number): BreakpointTier {
   return 'expanded';
 }
 
-/**
- * Normalizes coarse footer slot family so `footer-end` and `sticky-footer-end`
- * vote together as `any-footer-end` (and similarly for `start`), while keeping
- * `inline-form-*`, `header-*`, and `footer-between` distinct.
- */
 export function normalizeSlotFamily(logicalSlot: string): string {
   if (logicalSlot === 'footer-end' || logicalSlot === 'sticky-footer-end') {
     return 'any-footer-end';
@@ -45,9 +71,11 @@ export function normalizeSlotFamily(logicalSlot: string): string {
 }
 
 /**
- * Exact two-tailed binomial p-value under H0: p = 0.5 using exact BigInt binomial
- * coefficients: `p2 = min(1, 2 * sum_{j=k..n} C(n, j) / 2^n)`.
- * Avoids floating-point underflow/drift on boundary thresholds (e.g. 9/10 -> 0.021484375).
+ * High-precision log-space exact two-tailed binomial p-value under H0: p = 0.5:
+ * `p2 = min(1, 2 * sum_{j=hi..n} C(n, j) * 2^(-n))`, where `hi = max(k, n - k)`.
+ * - Preserves full IEEE-754 dynamic range down to ~1e-300 (e.g. `p(49, 50) ≈ 9.059419880941277e-14`,
+ *   never underflowing prematurely to `0`).
+ * - Handles large `n` (e.g. `p(4097, 8192) ≈ 0.9912`) accurately without artificial clamping!
  */
 export function exactTwoTailedBinomialPValue(k: number, n: number): number {
   if (!Number.isInteger(n) || !Number.isInteger(k) || n <= 0 || k < 0 || k > n) {
@@ -55,52 +83,48 @@ export function exactTwoTailedBinomialPValue(k: number, n: number): number {
   }
   const hi = Math.max(k, n - k);
   if (hi * 2 <= n) return 1;
-  const boundedN = Math.min(n, MAX_BINOMIAL_N);
-  const boundedK = Math.min(hi, boundedN);
 
-  // Compute C(n, boundedK) iteratively, then sum upward to C(n, n).
-  let comb = 1n;
-  const startStep = Math.min(boundedK, boundedN - boundedK);
-  for (let i = 1; i <= startStep; i++) {
-    comb = (comb * BigInt(boundedN - i + 1)) / BigInt(i);
+  const nLn2 = n * Math.LN2;
+  // Exact term log-probability at j = hi, then step upward using log(P(j+1)) = log(P(j)) + log((n-j)/(j+1)).
+  // Because hi > n/2, terms decrease strictly monotonically for j >= hi.
+  let logTerm = logChoose(n, hi) - nLn2;
+  const maxLog = logTerm;
+  let scaledSum = 1; // exp(logTerm - maxLog) for j = hi
+
+  for (let j = hi; j < n; j++) {
+    logTerm += Math.log(n - j) - Math.log(j + 1);
+    const diff = logTerm - maxLog;
+    if (diff < -42) break; // contribution < 5.7e-19 relative to leading term
+    scaledSum += Math.exp(diff);
   }
-  let tailSum = comb;
-  for (let j = boundedK; j < boundedN; j++) {
-    comb = (comb * BigInt(boundedN - j)) / BigInt(j + 1);
-    tailSum += comb;
-  }
 
-  const twoTail = tailSum * 2n;
-  const denom = 1n << BigInt(boundedN);
-  if (twoTail >= denom) return 1;
-
-  // Convert exact rational `twoTail / denom` to IEEE-754 number with 12-digit precision.
-  const scale = 1_000_000_000_000n;
-  const scaled = (twoTail * scale) / denom;
-  return Number(scaled) / 1_000_000_000_000;
+  const logTwoTail = Math.LN2 + maxLog + Math.log(scaledSum);
+  if (logTwoTail >= 0) return 1;
+  return Math.exp(logTwoTail);
 }
 
-interface PendingBucketTest {
+interface TestedBucketRecord {
   readonly bucketIndex: number;
   readonly bucketKey: string;
   readonly archetype: ContainerArchetype;
   readonly trait: 'slot' | 'primarySide';
-  readonly consensusValue: string;
-  readonly consensusCount: number;
-  readonly totalTemplates: number;
-  readonly consensusRatio: number;
   readonly pValue: number;
-  readonly distinctPages: number;
-  readonly outlierEntries: readonly {
-    readonly value: string;
-    readonly templates: readonly {
-      readonly templateKey: string;
-      readonly pageKey: string;
-      readonly surfaceKey: string;
-      readonly viewIds: readonly string[];
-      readonly atomIds: readonly string[];
+  readonly candidateAdvisory?: {
+    readonly consensusValue: string;
+    readonly consensusCount: number;
+    readonly totalDenominator: number;
+    readonly consensusRatio: number;
+    readonly outlierEntries: readonly {
+      readonly value: string;
+      readonly templates: readonly {
+        readonly templateKey: string;
+        readonly pageKey: string;
+        readonly surfaceKey: string;
+        readonly viewIds: readonly string[];
+        readonly atomIds: readonly string[];
+      }[];
     }[];
-  }[];
+  };
 }
 
 interface TemplateVote {
@@ -146,19 +170,32 @@ function resolveThresholds(options: CrossViewConsistencyOptions | undefined) {
   };
 }
 
+function compareObservationsCanonical(a: CrossViewObservation, b: CrossViewObservation): number {
+  return (
+    compareCanonicalStrings(a.platform, b.platform) ||
+    compareCanonicalStrings(classifyBreakpointTier(a.viewportWidth), classifyBreakpointTier(b.viewportWidth)) ||
+    compareCanonicalStrings(a.archetype, b.archetype) ||
+    compareCanonicalStrings(a.direction, b.direction) ||
+    compareCanonicalStrings(a.pageKey, b.pageKey) ||
+    compareCanonicalStrings(a.surfaceKey, b.surfaceKey) ||
+    compareCanonicalStrings(a.templateKey ?? '', b.templateKey ?? '') ||
+    compareCanonicalStrings(a.viewId, b.viewId) ||
+    compareCanonicalStrings(a.logicalSlot, b.logicalSlot) ||
+    compareCanonicalStrings(a.primaryLogicalSide ?? '', b.primaryLogicalSide ?? '')
+  );
+}
+
 /**
  * Offline Multi-View Cross-Page / Cross-Drawer Consistency Engine (L3 Advisory).
  *
- * - Strictly stratifies by `(platform, breakpointTier, archetype, direction)` so confirm modals,
- *   edit drawers, detail drawers, and filter bars are NEVER mixed.
- * - Double-deduplicates by:
- *   1. Canonical instance `(pageKey, archetype, surfaceKey)` across viewports/themes/replays
- *      (so the same drawer scanned at 1440px, 1024px, and 393px votes ONCE per eligible bucket,
- *      and same-band contradictions become `variant-conflict`).
- *   2. Implementation template `templateKey` (so a shared component reused on N routes votes ONCE).
- * - Applies conservative statistical gating (`minTemplates: 10`, `minConsensusRatio: 0.90`, exact
- *   binomial tail + Benjamini-Hochberg multiple-comparison adjustment, plus outlier cluster cap),
- *   while allowing callers to pass lower explicit thresholds with full sample-size transparency.
+ * - Strictly stratifies by `(platform, breakpointTier, archetype, direction)` so desktop
+ *   (`1440px`), tablet, and mobile (`393px`) or confirm modals vs edit drawers are NEVER mixed.
+ * - Requires explicit non-empty `templateKey` values to count toward the distinct-template gate.
+ * - 100% order-independent deterministic deduplication across canonical instances and templates;
+ *   conflicting same-instance `templateKey` or trait values are deterministically isolated as
+ *   conflicts and honestly counted in the denominator (`n + u`).
+ * - Applies Benjamini-Hochberg (BH) multiplicity control across ALL tested buckets (never
+ *   pre-filtering low-consensus tests before BH!) using log-space exact binomial tail p-values.
  * - Strictly L3 advisory (`affectsScore: false`, `affectsGate: false`).
  */
 export function analyzeCrossViewConsistency(
@@ -168,219 +205,251 @@ export function analyzeCrossViewConsistency(
   const thresholds = resolveThresholds(options);
   const lang: ReportLang = options?.lang ?? 'en';
 
-  const eligibleObservations = observations.filter(
-    (obs) => obs.complete !== false && !NON_VOTABLE_ARCHETYPES.has(obs.archetype),
-  );
+  // Canonical sort guarantees 100% order independence regardless of caller input ordering.
+  const sortedObs = [...observations]
+    .filter((obs) => obs.complete !== false && !NON_VOTABLE_ARCHETYPES.has(obs.archetype))
+    .sort(compareObservationsCanonical);
 
-  // Deduplicate logical instances globally across viewports when checking site-level slot/order:
-  // If the same canonical instance `(platform, archetype, pageKey, surfaceKey, direction)` is
-  // scanned across multiple desktop/mobile viewports, it must only vote ONCE (preferring expanded
-  // breakpoint when consistent, or flagging conflict if inconsistent within the same breakpoint).
-  interface GroupedObs {
+  interface StratumGroup {
     readonly platform: PlatformKind;
+    readonly breakpointTier: BreakpointTier;
     readonly archetype: ContainerArchetype;
     readonly direction: LayoutDirection;
-    readonly bucketBreakpoint: BreakpointTier;
-    readonly pageKey: string;
-    readonly surfaceKey: string;
-    readonly templateKey: string;
     readonly items: CrossViewObservation[];
   }
 
-  const byInstance = new Map<string, GroupedObs>();
-  for (const obs of eligibleObservations) {
-    const canonicalKey = [
-      obs.platform,
-      obs.archetype,
-      obs.direction,
-      obs.pageKey,
-      obs.surfaceKey,
-    ].join('|');
-    const existing = byInstance.get(canonicalKey);
-    const tier = classifyBreakpointTier(obs.viewportWidth);
-    if (!existing) {
-      byInstance.set(canonicalKey, {
+  // Strictly stratify by (platform, breakpointTier, archetype, direction) — NEVER mix 1440px and 393px!
+  const strataMap = new Map<string, StratumGroup>();
+  for (const obs of sortedObs) {
+    const breakpointTier = classifyBreakpointTier(obs.viewportWidth);
+    const key = `${obs.platform}|${breakpointTier}|${obs.archetype}|${obs.direction}`;
+    const group = strataMap.get(key);
+    if (group) group.items.push(obs);
+    else {
+      strataMap.set(key, {
         platform: obs.platform,
+        breakpointTier,
         archetype: obs.archetype,
         direction: obs.direction,
-        bucketBreakpoint: tier,
-        pageKey: obs.pageKey,
-        surfaceKey: obs.surfaceKey,
-        templateKey: obs.templateKey ?? `${obs.pageKey}::${obs.surfaceKey}`,
         items: [obs],
       });
-    } else {
-      existing.items.push(obs);
     }
   }
 
-  // Pick representative breakpoint tier per instance deterministically (expanded > medium > compact).
-  const tierRank: Record<BreakpointTier, number> = { expanded: 3, medium: 2, compact: 1 };
-  const resolvedInstances = [...byInstance.entries()]
-    .sort(([a], [b]) => compareCanonicalStrings(a, b))
-    .map(([canonicalKey, group]) => {
-      let bestTier: BreakpointTier = group.bucketBreakpoint;
-      for (const item of group.items) {
-        const t = classifyBreakpointTier(item.viewportWidth);
-        if (tierRank[t] > tierRank[bestTier]) bestTier = t;
-      }
-      return { canonicalKey, ...group, bucketBreakpoint: bestTier };
-    });
-
   const conflicts: {
     readonly canonicalKey: string;
-    readonly trait: 'slot' | 'primarySide';
+    readonly trait: 'slot' | 'primarySide' | 'templateKey';
     readonly values: readonly string[];
     readonly viewIds: readonly string[];
   }[] = [];
 
   const bucketsOut: ConsistencyBucketSummary[] = [];
-  const pendingTests: PendingBucketTest[] = [];
+  const allTestedBuckets: TestedBucketRecord[] = [];
   const traits: readonly ('slot' | 'primarySide')[] = ['slot', 'primarySide'];
 
-  // Group resolved instances by stratum `(platform, archetype, direction)`
-  // (Instances scanned across 1440px, 1024px, 393px are ALREADY collapsed to 1 vote per instance above!)
-  const strataMap = new Map<string, typeof resolvedInstances>();
-  for (const inst of resolvedInstances) {
-    const stratumKey = `${inst.platform}|${inst.archetype}|${inst.direction}`;
-    const list = strataMap.get(stratumKey);
-    if (list) list.push(inst);
-    else strataMap.set(stratumKey, [inst]);
-  }
+  let totalDedupedInstances = 0;
+  let totalDedupedTemplates = 0;
+  let totalUntemplatedObs = 0;
 
   const sortedStrata = [...strataMap.entries()].sort(([a], [b]) => compareCanonicalStrings(a, b));
-  let totalTemplatesCount = 0;
 
-  for (const [stratumKey, instances] of sortedStrata) {
-    const firstInst = instances[0];
-    for (const trait of traits) {
-      const bucketKey = `${stratumKey}|${trait}`;
-      let rawObservationCount = 0;
-      let bucketConflictCount = 0;
+  for (const [stratumKey, stratum] of sortedStrata) {
+    // Group observations within this stratum by canonical instance `(pageKey, surfaceKey)`
+    const byInstance = new Map<string, CrossViewObservation[]>();
+    for (const obs of stratum.items) {
+      const instKey = `${stratumKey}|${obs.pageKey}|${obs.surfaceKey}`;
+      const list = byInstance.get(instKey);
+      if (list) list.push(obs);
+      else byInstance.set(instKey, [obs]);
+    }
 
-      // Step 1: Canonical instance deduplication
-      const instanceVotes: {
-        readonly templateKey: string;
+    const sortedInstances = [...byInstance.entries()].sort(([a], [b]) => compareCanonicalStrings(a, b));
+    totalDedupedInstances += sortedInstances.length;
+
+    // Detect conflicting templateKeys on the same canonical instance deterministically (order-independent!)
+    const instanceMeta = new Map<
+      string,
+      {
+        readonly templateKey?: string;
+        readonly templateConflict: boolean;
         readonly pageKey: string;
         readonly surfaceKey: string;
-        readonly value: string;
-        readonly viewIds: readonly string[];
-        readonly atomIds: readonly string[];
-      }[] = [];
+        readonly items: readonly CrossViewObservation[];
+      }
+    >();
 
-      for (const inst of instances) {
-        rawObservationCount += inst.items.length;
-        const measuredValues = new Set<string>();
-        const viewIds: string[] = [];
-        const atomIds: string[] = [];
-
-        for (const item of inst.items) {
-          const val =
-            trait === 'slot'
-              ? item.logicalSlot && item.logicalSlot !== 'unknown'
-                ? normalizeSlotFamily(item.logicalSlot)
-                : undefined
-              : item.primaryLogicalSide &&
-                  item.primaryLogicalSide !== 'indistinguishable' &&
-                  item.primaryLogicalSide !== 'multi-or-none'
-                ? item.primaryLogicalSide
-                : undefined;
-          if (!val) continue;
-          measuredValues.add(val);
-          viewIds.push(item.viewId);
-          if (item.atomIds) atomIds.push(...item.atomIds);
-        }
-
-        if (measuredValues.size === 0) continue;
-        if (measuredValues.size > 1) {
-          // Check if disagreement happens inside the same breakpoint band vs across breakpoints.
-          const sameBandValues = new Set<string>();
-          for (const item of inst.items) {
-            if (classifyBreakpointTier(item.viewportWidth) !== inst.bucketBreakpoint) continue;
-            const val =
-              trait === 'slot'
-                ? item.logicalSlot !== 'unknown'
-                  ? normalizeSlotFamily(item.logicalSlot)
-                  : undefined
-                : item.primaryLogicalSide &&
-                    item.primaryLogicalSide !== 'indistinguishable' &&
-                    item.primaryLogicalSide !== 'multi-or-none'
-                  ? item.primaryLogicalSide
-                  : undefined;
-            if (val) sameBandValues.add(val);
-          }
-          if (sameBandValues.size !== 1) {
-            bucketConflictCount++;
-            conflicts.push({
-              canonicalKey: inst.canonicalKey,
-              trait,
-              values: [...measuredValues].sort(compareCanonicalStrings),
-              viewIds: [...new Set(viewIds)].sort(compareCanonicalStrings),
-            });
-            continue;
-          }
-          const [primaryVal] = [...sameBandValues];
-          instanceVotes.push({
-            templateKey: inst.templateKey,
-            pageKey: inst.pageKey,
-            surfaceKey: inst.surfaceKey,
-            value: primaryVal,
-            viewIds: [...new Set(viewIds)].sort(compareCanonicalStrings),
-            atomIds: [...new Set(atomIds)].sort(compareCanonicalStrings),
-          });
-          continue;
-        }
-
-        const [onlyVal] = [...measuredValues];
-        instanceVotes.push({
-          templateKey: inst.templateKey,
-          pageKey: inst.pageKey,
-          surfaceKey: inst.surfaceKey,
-          value: onlyVal,
-          viewIds: [...new Set(viewIds)].sort(compareCanonicalStrings),
-          atomIds: [...new Set(atomIds)].sort(compareCanonicalStrings),
+    for (const [instKey, items] of sortedInstances) {
+      const tplKeys = new Set<string>();
+      for (const it of items) {
+        const trimmed = it.templateKey?.trim();
+        if (trimmed) tplKeys.add(trimmed);
+        else totalUntemplatedObs++;
+      }
+      if (tplKeys.size > 1) {
+        const vals = [...tplKeys].sort(compareCanonicalStrings);
+        conflicts.push({
+          canonicalKey: instKey,
+          trait: 'templateKey',
+          values: vals,
+          viewIds: [...new Set(items.map((i) => i.viewId))].sort(compareCanonicalStrings),
+        });
+        instanceMeta.set(instKey, {
+          templateKey: vals[0],
+          templateConflict: true,
+          pageKey: items[0].pageKey,
+          surfaceKey: items[0].surfaceKey,
+          items,
+        });
+      } else {
+        const [onlyTpl] = [...tplKeys];
+        instanceMeta.set(instKey, {
+          templateKey: onlyTpl,
+          templateConflict: false,
+          pageKey: items[0].pageKey,
+          surfaceKey: items[0].surfaceKey,
+          items,
         });
       }
+    }
 
-      // Step 2: Template-level deduplication (same shared template votes ONCE)
-      const byTemplate = new Map<string, typeof instanceVotes>();
-      for (const vote of instanceVotes) {
-        const list = byTemplate.get(vote.templateKey);
-        if (list) list.push(vote);
-        else byTemplate.set(vote.templateKey, [vote]);
+    for (const trait of traits) {
+      const bucketKey = `${stratumKey}|${trait}`;
+      let bucketConflictCount = 0;
+      let bucketUnknownCount = 0;
+      let bucketUntemplatedCount = 0;
+
+      // Track every distinct declared templateKey in this stratum so conflicting or unknown
+      // templates are honestly counted in the denominator (`n + u`).
+      interface TemplateBucketState {
+        readonly pageKeys: Set<string>;
+        readonly surfaceKeys: Set<string>;
+        readonly values: Set<string>;
+        readonly viewIds: Set<string>;
+        readonly atomIds: Set<string>;
+        hasConflict: boolean;
+        hasUnknown: boolean;
       }
 
-      const templateVotes: TemplateVote[] = [];
-      for (const [templateKey, votes] of [...byTemplate.entries()].sort(([a], [b]) =>
-        compareCanonicalStrings(a, b),
-      )) {
-        const vals = new Set(votes.map((v) => v.value));
-        if (vals.size > 1) {
-          bucketConflictCount++;
-          conflicts.push({
-            canonicalKey: `template:${templateKey}`,
-            trait,
-            values: [...vals].sort(compareCanonicalStrings),
-            viewIds: [...new Set(votes.flatMap((v) => v.viewIds))].sort(compareCanonicalStrings),
-          });
+      const byTemplate = new Map<string, TemplateBucketState>();
+      const ensureTpl = (tplKey: string): TemplateBucketState => {
+        let st = byTemplate.get(tplKey);
+        if (!st) {
+          st = {
+            pageKeys: new Set(),
+            surfaceKeys: new Set(),
+            values: new Set(),
+            viewIds: new Set(),
+            atomIds: new Set(),
+            hasConflict: false,
+            hasUnknown: false,
+          };
+          byTemplate.set(tplKey, st);
+        }
+        return st;
+      };
+
+      for (const [instKey, meta] of instanceMeta.entries()) {
+        if (!meta.templateKey) {
+          bucketUntemplatedCount++;
           continue;
         }
-        const [value] = [...vals];
+        const tplState = ensureTpl(meta.templateKey);
+        tplState.pageKeys.add(meta.pageKey);
+        tplState.surfaceKeys.add(meta.surfaceKey);
+        for (const it of meta.items) {
+          tplState.viewIds.add(it.viewId);
+          if (it.atomIds) {
+            for (const aid of it.atomIds) tplState.atomIds.add(aid);
+          }
+        }
+
+        if (meta.templateConflict) {
+          tplState.hasConflict = true;
+          bucketConflictCount++;
+          continue;
+        }
+
+        const measuredValues = new Set<string>();
+        let sawUnknown = false;
+        for (const it of meta.items) {
+          const val =
+            trait === 'slot'
+              ? it.logicalSlot && it.logicalSlot !== 'unknown'
+                ? normalizeSlotFamily(it.logicalSlot)
+                : undefined
+              : it.primaryLogicalSide &&
+                  it.primaryLogicalSide !== 'indistinguishable' &&
+                  it.primaryLogicalSide !== 'multi-or-none'
+                ? it.primaryLogicalSide
+                : undefined;
+          if (!val) {
+            sawUnknown = true;
+          } else {
+            measuredValues.add(val);
+          }
+        }
+
+        if (measuredValues.size > 1) {
+          tplState.hasConflict = true;
+          bucketConflictCount++;
+          conflicts.push({
+            canonicalKey: instKey,
+            trait,
+            values: [...measuredValues].sort(compareCanonicalStrings),
+            viewIds: [...new Set(meta.items.map((i) => i.viewId))].sort(compareCanonicalStrings),
+          });
+        } else if (measuredValues.size === 0) {
+          if (sawUnknown) tplState.hasUnknown = true;
+        } else {
+          const [onlyVal] = [...measuredValues];
+          tplState.values.add(onlyVal);
+        }
+      }
+
+      // Resolve template-level votes and count conflicted/unknown templates honestly in denominator.
+      const templateVotes: TemplateVote[] = [];
+      let nonMeasuredTemplateCount = 0;
+
+      for (const [tplKey, st] of [...byTemplate.entries()].sort(([a], [b]) =>
+        compareCanonicalStrings(a, b),
+      )) {
+        if (st.hasConflict || st.values.size > 1) {
+          if (!st.hasConflict && st.values.size > 1) {
+            bucketConflictCount++;
+            conflicts.push({
+              canonicalKey: `template:${tplKey}`,
+              trait,
+              values: [...st.values].sort(compareCanonicalStrings),
+              viewIds: [...st.viewIds].sort(compareCanonicalStrings),
+            });
+          }
+          nonMeasuredTemplateCount++;
+          continue;
+        }
+        if (st.values.size === 0) {
+          if (st.hasUnknown) {
+            bucketUnknownCount++;
+            nonMeasuredTemplateCount++;
+          }
+          continue;
+        }
+        const [onlyVal] = [...st.values];
+        const sortedPages = [...st.pageKeys].sort(compareCanonicalStrings);
+        const sortedSurfaces = [...st.surfaceKeys].sort(compareCanonicalStrings);
         templateVotes.push({
-          templateKey,
-          pageKey: votes[0].pageKey,
-          surfaceKey: votes[0].surfaceKey,
-          value,
-          viewIds: [...new Set(votes.flatMap((v) => v.viewIds))].sort(compareCanonicalStrings),
-          atomIds: [...new Set(votes.flatMap((v) => v.atomIds))].sort(compareCanonicalStrings),
+          templateKey: tplKey,
+          pageKey: sortedPages[0],
+          surfaceKey: sortedSurfaces[0],
+          value: onlyVal,
+          viewIds: [...st.viewIds].sort(compareCanonicalStrings),
+          atomIds: [...st.atomIds].sort(compareCanonicalStrings),
         });
       }
 
       if (trait === 'slot') {
-        totalTemplatesCount += templateVotes.length;
+        totalDedupedTemplates += templateVotes.length;
       }
 
-      // Tally distribution
       const distributionObj: Record<string, number> = {};
       const templatesByValue = new Map<string, TemplateVote[]>();
       for (const tv of templateVotes) {
@@ -390,23 +459,40 @@ export function analyzeCrossViewConsistency(
         else templatesByValue.set(tv.value, [tv]);
       }
 
-      const totalTemplates = templateVotes.length;
+      const measuredTemplates = templateVotes.length;
+      const totalDenominator = measuredTemplates + nonMeasuredTemplateCount;
       const distinctPages = new Set(templateVotes.map((t) => t.pageKey)).size;
-      const baseSummary: Omit<ConsistencyBucketSummary, 'status' | 'skipReason' | 'pValue' | 'bhAdjustedPValue'> = {
+
+      const baseSummary: Omit<
+        ConsistencyBucketSummary,
+        'status' | 'skipReason' | 'pValue' | 'bhAdjustedPValue'
+      > = {
         bucketKey,
-        platform: firstInst.platform,
-        breakpointTier: firstInst.bucketBreakpoint,
-        archetype: firstInst.archetype,
-        direction: firstInst.direction,
+        platform: stratum.platform,
+        breakpointTier: stratum.breakpointTier,
+        archetype: stratum.archetype,
+        direction: stratum.direction,
         trait,
-        rawObservationCount,
-        canonicalInstanceCount: instanceVotes.length,
-        templateCount: totalTemplates,
+        rawObservationCount: stratum.items.length,
+        canonicalInstanceCount: sortedInstances.length,
+        templateCount: measuredTemplates,
+        totalDenominator,
         conflictCount: bucketConflictCount,
+        unknownCount: bucketUnknownCount,
+        untemplatedCount: bucketUntemplatedCount,
         distribution: distributionObj,
       };
 
-      if (totalTemplates < thresholds.minTemplates) {
+      if (measuredTemplates === 0 && bucketUntemplatedCount > 0) {
+        bucketsOut.push({
+          ...baseSummary,
+          status: 'skipped',
+          skipReason: 'missing-template-key',
+        });
+        continue;
+      }
+
+      if (totalDenominator < thresholds.minTemplates || measuredTemplates < 2) {
         bucketsOut.push({
           ...baseSummary,
           status: 'skipped',
@@ -424,23 +510,34 @@ export function analyzeCrossViewConsistency(
         continue;
       }
 
-      // Find dominant consensus value
+      // Every eligible bucket that reaches hypothesis testing MUST enter BH multiplicity adjustment
+      // (NEVER pre-filter low-consensus 5/10 buckets before computing BH q-values!).
       const sortedCounts = [...templatesByValue.entries()].sort(
         (a, b) => b[1].length - a[1].length || compareCanonicalStrings(a[0], b[0]),
       );
       const [consensusValue, consensusTemplates] = sortedCounts[0];
       const consensusCount = consensusTemplates.length;
-      const consensusRatio = consensusCount / totalTemplates;
+      const consensusRatio = consensusCount / totalDenominator;
+      const pValue = exactTwoTailedBinomialPValue(consensusCount, totalDenominator);
 
-      if (sortedCounts.length === 1) {
+      const bucketIndex = bucketsOut.length;
+
+      if (sortedCounts.length === 1 && nonMeasuredTemplateCount === 0) {
         bucketsOut.push({
           ...baseSummary,
           status: 'consistent',
+          pValue,
+        });
+        allTestedBuckets.push({
+          bucketIndex,
+          bucketKey,
+          archetype: stratum.archetype,
+          trait,
+          pValue,
         });
         continue;
       }
 
-      const pValue = exactTwoTailedBinomialPValue(consensusCount, totalTemplates);
       if (consensusRatio < thresholds.minConsensusRatio) {
         bucketsOut.push({
           ...baseSummary,
@@ -448,13 +545,19 @@ export function analyzeCrossViewConsistency(
           skipReason: 'below-consensus-ratio',
           pValue,
         });
+        allTestedBuckets.push({
+          bucketIndex,
+          bucketKey,
+          archetype: stratum.archetype,
+          trait,
+          pValue,
+        });
         continue;
       }
 
-      // Check outlier cluster cap (prevent flagging intentional bimodal sub-patterns)
       const clusterCap = Math.max(
         thresholds.maxOutlierClusterCount,
-        Math.floor(totalTemplates * 0.1),
+        Math.floor(totalDenominator * 0.1),
       );
       const eligibleOutliers = sortedCounts
         .slice(1)
@@ -474,86 +577,106 @@ export function analyzeCrossViewConsistency(
         bucketsOut.push({
           ...baseSummary,
           status: 'skipped',
-          skipReason: 'bimodal-subpattern',
+          skipReason: sortedCounts.length === 1 ? 'diluted-by-conflicts-or-unknowns' : 'bimodal-subpattern',
+          pValue,
+        });
+        allTestedBuckets.push({
+          bucketIndex,
+          bucketKey,
+          archetype: stratum.archetype,
+          trait,
           pValue,
         });
         continue;
       }
 
-      const bucketIndex = bucketsOut.length;
       bucketsOut.push({
         ...baseSummary,
         status: 'skipped',
         skipReason: 'pending-bh-check',
         pValue,
       });
-      pendingTests.push({
+      allTestedBuckets.push({
         bucketIndex,
         bucketKey,
-        archetype: firstInst.archetype,
+        archetype: stratum.archetype,
         trait,
-        consensusValue,
-        consensusCount,
-        totalTemplates,
-        consensusRatio,
         pValue,
-        distinctPages,
-        outlierEntries: eligibleOutliers,
+        candidateAdvisory: {
+          consensusValue,
+          consensusCount,
+          totalDenominator,
+          consensusRatio,
+          outlierEntries: eligibleOutliers,
+        },
       });
     }
   }
 
-  // Apply Benjamini-Hochberg (BH) multiple-comparison adjustment across tested candidate buckets.
+  // Compute Benjamini-Hochberg q-values over ALL `m = allTestedBuckets.length` tested families!
   const advisories: ConsistencyOutlierAdvisory[] = [];
-  if (pendingTests.length > 0) {
-    const m = pendingTests.length;
-    const ranked = pendingTests
-      .map((test, idx) => ({ test, idx }))
-      .sort((a, b) => a.test.pValue - b.test.pValue || compareCanonicalStrings(a.test.bucketKey, b.test.bucketKey));
+  if (allTestedBuckets.length > 0) {
+    const m = allTestedBuckets.length;
+    const ranked = allTestedBuckets
+      .map((rec, idx) => ({ rec, idx }))
+      .sort(
+        (a, b) =>
+          a.rec.pValue - b.rec.pValue ||
+          compareCanonicalStrings(a.rec.bucketKey, b.rec.bucketKey),
+      );
 
     const bhAdjusted = new Array<number>(m);
     let runningMin = 1;
     for (let rankIdx = m - 1; rankIdx >= 0; rankIdx--) {
       const rank = rankIdx + 1;
-      const rawAdj = (ranked[rankIdx].test.pValue * m) / rank;
+      const rawAdj = (ranked[rankIdx].rec.pValue * m) / rank;
       runningMin = Math.min(runningMin, Math.min(1, rawAdj));
       bhAdjusted[rankIdx] = runningMin;
     }
 
     for (let rankIdx = 0; rankIdx < m; rankIdx++) {
-      const { test } = ranked[rankIdx];
+      const { rec } = ranked[rankIdx];
       const bhP = bhAdjusted[rankIdx];
-      const effectiveP = thresholds.applyMultipleTestingGuard ? bhP : test.pValue;
-      const passedSignificance = effectiveP <= thresholds.alpha;
-      const prevBucket = bucketsOut[test.bucketIndex];
+      const prevBucket = bucketsOut[rec.bucketIndex];
 
-      if (!passedSignificance) {
-        bucketsOut[test.bucketIndex] = {
+      if (!rec.candidateAdvisory) {
+        bucketsOut[rec.bucketIndex] = {
           ...prevBucket,
-          status: 'skipped',
-          skipReason: 'failed-statistical-gate',
-          pValue: test.pValue,
           bhAdjustedPValue: bhP,
         };
         continue;
       }
 
-      bucketsOut[test.bucketIndex] = {
+      const effectiveP = thresholds.applyMultipleTestingGuard ? bhP : rec.pValue;
+      const passedSignificance = effectiveP <= thresholds.alpha;
+      if (!passedSignificance) {
+        bucketsOut[rec.bucketIndex] = {
+          ...prevBucket,
+          status: 'skipped',
+          skipReason: 'failed-statistical-gate',
+          pValue: rec.pValue,
+          bhAdjustedPValue: bhP,
+        };
+        continue;
+      }
+
+      bucketsOut[rec.bucketIndex] = {
         ...prevBucket,
         status: 'advisory-emitted',
         skipReason: undefined,
-        pValue: test.pValue,
+        pValue: rec.pValue,
         bhAdjustedPValue: bhP,
       };
 
-      for (const outlier of test.outlierEntries) {
-        const pct = Math.round(test.consensusRatio * 100);
-        const traitZh = test.trait === 'slot' ? '动作栏槽位' : '主次按钮顺序';
-        const traitEn = test.trait === 'slot' ? 'action-bar slot' : 'primary-button side';
+      const cand = rec.candidateAdvisory;
+      for (const outlier of cand.outlierEntries) {
+        const pct = Math.round(cand.consensusRatio * 100);
+        const traitZh = rec.trait === 'slot' ? '动作栏槽位' : '主次按钮顺序';
+        const traitEn = rec.trait === 'slot' ? 'action-bar slot' : 'primary-button side';
         const message =
           lang === 'zh'
-            ? `在同类「${test.archetype}」中，${test.consensusCount}/${test.totalTemplates}（${pct}%）模板采用 ${traitZh}「${test.consensusValue}」，但 ${outlier.templates.length} 个模板偏离为「${outlier.value}」（L3 跨视图建议，不影响评分与门禁）。`
-            : `Across "${test.archetype}" templates, ${test.consensusCount}/${test.totalTemplates} (${pct}%) use ${traitEn} "${test.consensusValue}", while ${outlier.templates.length} template(s) diverge with "${outlier.value}" (L3 cross-view advisory; does not affect score or gate).`;
+            ? `在同类「${rec.archetype}」中，${cand.consensusCount}/${cand.totalDenominator}（${pct}%）模板采用 ${traitZh}「${cand.consensusValue}」，但 ${outlier.templates.length} 个模板偏离为「${outlier.value}」（L3 跨视图建议，不影响评分与门禁）。`
+            : `Across "${rec.archetype}" templates, ${cand.consensusCount}/${cand.totalDenominator} (${pct}%) use ${traitEn} "${cand.consensusValue}", while ${outlier.templates.length} template(s) diverge with "${outlier.value}" (L3 cross-view advisory; does not affect score or gate).`;
 
         advisories.push({
           id: 'cross-view-action-bar-inconsistency',
@@ -563,14 +686,14 @@ export function analyzeCrossViewConsistency(
           level: 'advisory',
           action: 'design-taste-review',
           message,
-          bucketKey: test.bucketKey,
-          archetype: test.archetype,
-          trait: test.trait,
-          consensusValue: test.consensusValue,
-          consensusCount: test.consensusCount,
-          totalTemplates: test.totalTemplates,
-          consensusRatio: round2(test.consensusRatio),
-          pValue: test.pValue,
+          bucketKey: rec.bucketKey,
+          archetype: rec.archetype,
+          trait: rec.trait,
+          consensusValue: cand.consensusValue,
+          consensusCount: cand.consensusCount,
+          totalTemplates: cand.totalDenominator,
+          consensusRatio: round2(cand.consensusRatio),
+          pValue: rec.pValue,
           bhAdjustedPValue: bhP,
           outlierValue: outlier.value,
           outlierTemplates: outlier.templates,
@@ -595,8 +718,9 @@ export function analyzeCrossViewConsistency(
     thresholdsUsed: thresholds,
     totals: {
       rawObservations: observations.length,
-      dedupedInstances: resolvedInstances.length,
-      dedupedTemplates: totalTemplatesCount,
+      dedupedInstances: totalDedupedInstances,
+      dedupedTemplates: totalDedupedTemplates,
+      untemplatedObservations: totalUntemplatedObs,
       conflicts: conflicts.length,
       bucketsEvaluated,
       bucketsSkipped,
@@ -620,8 +744,6 @@ export interface CaliperSessionRecordContext {
 
 /**
  * Lightweight in-memory accumulator for E2E / multi-view sessions.
- * Collects bounded action-bar observations from multiple pages/drawers/viewports
- * and runs offline `analyzeCrossViewConsistency` without mutating any L0 state.
  */
 export class CaliperSession {
   private readonly observations: CrossViewObservation[] = [];

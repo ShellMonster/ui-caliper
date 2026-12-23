@@ -13,13 +13,14 @@ export interface CraftEvalResult {
 }
 
 const DESKTOP_PRIMARY_NAV_MIN_WIDTH = 1024;
+const KPI_ORPHAN_MIN_COLUMNS = 4;
 
 /**
  * Evaluates the 3 actionable workspace craft advisories (at most 1 item per ID):
  * 1. `peer-filter-label-inconsistency`: >= 4 unlabeled peer filters + exactly 1 bare visible label.
- * 2. `kpi-orphan-last-row`: static uniform grid with a single orphan card on the last row (e.g. 4+1).
+ * 2. `kpi-orphan-last-row`: static uniform >= 4-column KPI grid (e.g. 4+1) leaving 1 orphan card.
  * 3. `desktop-primary-nav-ellipsis`: wide-desktop primary navigation (including docked primary
- *    navigation sidebars) truncating an item with CSS ellipsis and verified Range overflow.
+ *    navigation sidebars) truncating actual text glyph Range with CSS ellipsis.
  *
  * Strictly `autoFix: false, affectsScore: false, affectsGate: false`.
  */
@@ -37,9 +38,7 @@ export function evaluateCraftAdvisories(
     (g) => g.unlabeledCount >= 4 && g.bareLabelCount === 1,
   );
   if (filterHit) {
-    const atomIds = [
-      ...new Set([...filterHit.bareLabelAtomIds, ...filterHit.atomIds]),
-    ]
+    const atomIds = [...new Set([...filterHit.bareLabelAtomIds, ...filterHit.atomIds])]
       .sort(compareCanonicalStrings)
       .slice(0, 12);
     items.push({
@@ -57,13 +56,13 @@ export function evaluateCraftAdvisories(
     });
   }
 
-  // 2. kpi-orphan-last-row (static uniform 4+1 or >=3 cols with 1 orphan on last row)
+  // 2. kpi-orphan-last-row (strictly >= 4-column static uniform KPI grid e.g. 4+1, never 3+1 boxes)
   evaluatedCount++;
   const orphanHit = workspace.kpiGrids.find(
     (grid) =>
       grid.isStaticGrid &&
       grid.uniformWidth &&
-      grid.columns >= 3 &&
+      grid.columns >= KPI_ORPHAN_MIN_COLUMNS &&
       grid.totalItems > grid.columns &&
       grid.lastRowItems === 1,
   );

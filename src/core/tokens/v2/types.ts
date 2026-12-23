@@ -21,10 +21,13 @@ export type {
 export const ACTION_BAR_SLOTS = [
   'footer-right',
   'footer-left',
+  'footer-center',
   'header-right',
   'header-left',
+  'header-center',
   'inline-form-left',
   'inline-form-right',
+  'inline-form-center',
   'footer-end',
   'footer-start',
   'header-end',
@@ -33,6 +36,7 @@ export const ACTION_BAR_SLOTS = [
   'inline-form-end',
   'sticky-footer-end',
   'sticky-footer-start',
+  'sticky-footer-center',
   'footer-between',
   'any-footer-end',
   'any-footer-start',
@@ -137,12 +141,16 @@ export interface ActionBarObservation {
   readonly physicalSlot:
     | 'footer-right'
     | 'footer-left'
+    | 'footer-center'
     | 'header-right'
     | 'header-left'
+    | 'header-center'
     | 'inline-form-left'
     | 'inline-form-right'
+    | 'inline-form-center'
     | 'sticky-footer-right'
     | 'sticky-footer-left'
+    | 'sticky-footer-center'
     | 'footer-between'
     | 'unknown';
   readonly primaryPhysicalSide: 'left' | 'right' | 'middle' | 'indistinguishable' | 'multi-or-none';

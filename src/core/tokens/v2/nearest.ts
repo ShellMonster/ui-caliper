@@ -8,6 +8,35 @@ export interface NearestTokenMatch {
 }
 
 /**
+ * Formats a non-zero numeric delta or measured value without collapsing small
+ * violations (e.g. `8.004 - 8 = 0.004`) to `0` under 2-decimal rounding.
+ */
+export function roundPreservingNonZero(value: number): number {
+  if (value === 0) return 0;
+  const r2 = round2(value);
+  if (r2 !== 0) return r2;
+  const r4 = Math.round(value * 10_000) / 10_000;
+  if (r4 !== 0) return r4;
+  return value;
+}
+
+/**
+ * Rounds a measured value for reporting, keeping extra precision whenever 2-decimal
+ * rounding would make a failing measurement appear equal to `nearest`.
+ */
+export function formatMeasuredAgainstNearest(
+  measured: number,
+  nearest: number,
+  passed: boolean,
+): number {
+  const r2 = round2(measured);
+  if (passed || r2 !== nearest) return r2;
+  const r4 = Math.round(measured * 10_000) / 10_000;
+  if (r4 !== nearest) return r4;
+  return measured;
+}
+
+/**
  * Returns a deduplicated, ascending numeric array for O(log N) nearest-token lookup.
  */
 export function prepareSortedScale(values: readonly number[]): readonly number[] {
@@ -23,7 +52,7 @@ export function prepareSortedScale(values: readonly number[]): readonly number[]
 /**
  * Binary-search nearest token on an ascending array.
  * Ties strictly select the smaller token value.
- * `delta = measured - nearest`.
+ * `delta = measured - nearest`, preserving non-zero precision on sub-cent violations.
  */
 export function findNearestToken(
   sortedValues: readonly number[],
@@ -41,12 +70,20 @@ export function findNearestToken(
   if (measured <= sortedValues[0]) {
     const nearest = sortedValues[0];
     const rawDelta = measured - nearest;
-    return { nearest, delta: round2(rawDelta), absDelta: Math.abs(rawDelta) };
+    return {
+      nearest,
+      delta: roundPreservingNonZero(rawDelta),
+      absDelta: Math.abs(rawDelta),
+    };
   }
   if (measured >= sortedValues[hi]) {
     const nearest = sortedValues[hi];
     const rawDelta = measured - nearest;
-    return { nearest, delta: round2(rawDelta), absDelta: Math.abs(rawDelta) };
+    return {
+      nearest,
+      delta: roundPreservingNonZero(rawDelta),
+      absDelta: Math.abs(rawDelta),
+    };
   }
 
   while (lo <= hi) {
@@ -72,7 +109,7 @@ export function findNearestToken(
   const rawDelta = measured - nearest;
   return {
     nearest,
-    delta: round2(rawDelta),
+    delta: roundPreservingNonZero(rawDelta),
     absDelta: Math.abs(rawDelta),
   };
 }

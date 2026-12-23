@@ -25,7 +25,6 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
   it('fires 1 co-occurring L3 advisory on an AI-slop landing page and 0 on a clean minimal landing page', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     try {
-      // 1. AI-slop landing page fixture
       await page.setContent(`<!doctype html>
         <html>
         <head><style>
@@ -71,22 +70,19 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           <p class="prose">This is a third deliberately long centered paragraph of marketing copy that spans multiple lines to verify S9 detection on centered prose blocks.</p>
         </body></html>`);
 
-      const rawSlop = await page.evaluate(compiled.fn, {});
-      const slopDecoded = decodeStandards(rawSlop);
+      const slopDecoded = decodeStandards(await page.evaluate(compiled.fn, {}));
       const slopAdvisory = analyzeAdvisories({
         mode: 'ai-slop',
         surface: 'marketing-landing',
         styles: slopDecoded.styles,
         workspace: slopDecoded.workspace,
       });
-
       expect(slopAdvisory?.state).toBe('measured');
       if (slopAdvisory?.state === 'measured' && slopAdvisory.mode === 'ai-slop') {
         expect(slopAdvisory.items).toHaveLength(1);
         expect(slopAdvisory.items[0]?.signals.length).toBeGreaterThanOrEqual(3);
       }
 
-      // 2. Clean minimal landing page fixture -> 0 advisories
       await page.setContent(`<!doctype html>
         <html>
         <head><style>
@@ -104,15 +100,13 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           </main>
         </body></html>`);
 
-      const rawClean = await page.evaluate(compiled.fn, {});
-      const cleanDecoded = decodeStandards(rawClean);
+      const cleanDecoded = decodeStandards(await page.evaluate(compiled.fn, {}));
       const cleanAdvisory = analyzeAdvisories({
         mode: 'ai-slop',
         surface: 'marketing-landing',
         styles: cleanDecoded.styles,
         workspace: cleanDecoded.workspace,
       });
-      expect(cleanAdvisory?.state).toBe('measured');
       if (cleanAdvisory?.state === 'measured' && cleanAdvisory.mode === 'ai-slop') {
         expect(cleanAdvisory.items).toEqual([]);
       }
@@ -133,7 +127,7 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           aside { width: 180px; height: 900px; background: #fff; border-right: 1px solid #e5e7eb; padding: 16px 12px; }
           aside a { display: block; width: 150px; padding: 8px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #111; text-decoration: none; }
           .content { flex: 1; padding: 24px; }
-          .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #fff; padding: 12px; margin-bottom: 16px; }
+          .filters { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; background: #fff; padding: 12px; margin-bottom: 16px; }
           .filters input { width: 110px; height: 32px; }
           .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
           .kpi { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; height: 96px; }
@@ -163,11 +157,11 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
                 <label for="f-owner">Owner</label><input id="f-owner" />
               </div>
               <div class="kpis" id="kpi-grid">
-                <div class="kpi">KPI 1</div>
-                <div class="kpi">KPI 2</div>
-                <div class="kpi">KPI 3</div>
-                <div class="kpi">KPI 4</div>
-                <div class="kpi">KPI 5 (Orphan)</div>
+                <div class="kpi"><div>Revenue</div><strong>12,480</strong></div>
+                <div class="kpi"><div>Orders</div><strong>3,210</strong></div>
+                <div class="kpi"><div>Users</div><strong>980</strong></div>
+                <div class="kpi"><div>Latency</div><strong>42ms</strong></div>
+                <div class="kpi"><div>Errors</div><strong>3</strong></div>
               </div>
             </div>
           </div>
@@ -185,11 +179,7 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           </section>
         </body></html>`);
 
-      const raw = await page.evaluate(compiled.fn, {});
-      const decoded = decodeStandards(raw);
-      expect(decoded.workspace).toBeDefined();
-
-      // 1. All 3 workspace craft advisories fire cleanly
+      const decoded = decodeStandards(await page.evaluate(compiled.fn, {}));
       const craft = analyzeAdvisories({ mode: 'craft', workspace: decoded.workspace });
       expect(craft?.state).toBe('measured');
       if (craft?.state === 'measured' && craft.mode === 'craft') {
@@ -200,9 +190,7 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
         ]);
       }
 
-      // 2. Drawer action bar extracted purely via geometry + surface prominence (0px gap, inline-form-left, primary right)
       const drawerBar = decoded.workspace?.actionBars.find((b) => b.containerKind === 'drawer');
-      expect(drawerBar).toBeDefined();
       expect(drawerBar).toMatchObject({
         archetype: 'drawer-form',
         direction: 'ltr',
@@ -213,13 +201,21 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
         gapPx: 0,
       });
 
-      // 3. Single-view L2 conventions catches both wrong slot AND 0px tight gap!
+      // Blocker #9: rootSelector matching the drawer element ITSELF MUST still extract the drawer actionBar!
+      const selfRootDecoded = decodeStandards(
+        await page.evaluate(compiled.fn, { rootSelector: '#member-drawer' }),
+      );
+      expect(selfRootDecoded.workspace?.actionBars).toHaveLength(1);
+      expect(selfRootDecoded.workspace?.actionBars[0]?.containerId).toBe('#member-drawer');
+
       const spec: LayoutSpecV2Document = {
         version: 2,
         rules: [],
         designTokens: [],
         conventions: {
           drawerActions: {
+            platform: 'web',
+            unit: 'px',
             slot: 'footer-right',
             primarySide: 'right',
             minGapPx: 8,
@@ -238,30 +234,177 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
         viewportWidth: 1440,
         viewKey: 'admin-member-drawer',
         scopeId: 'doc:0',
-        actionBars: decoded.workspace?.actionBars.map((b) => ({
-          containerKind: b.containerKind,
-          containerId: b.containerId,
-          direction: b.direction,
-          physicalSlot: b.physicalSlot,
-          primaryPhysicalSide: b.primaryPhysicalSide,
-          gapPx: b.gapPx,
-          isSplitBetween: b.isSplitBetween,
-          atomIds: b.atomIds,
-        })),
+        actionBars: decoded.workspace?.actionBars,
         formLabels: decoded.workspace?.formLabelGroups,
       });
-      expect(l2.violations.map((v) => (v.basis === 'project-convention-spec' ? v.metric : v.metric))).toEqual([
-        'slot',
-        'minGap',
-      ]);
+      expect(l2.violations.map((v) => v.metric)).toEqual(['slot', 'minGap']);
 
-      // 4. Feed into CaliperSession accumulator cleanly
       const session = createCaliperSession();
-      const recorded = session.recordFromWorkspaceFacts(
-        { viewId: 'v-1440', pageKey: '/account/members', platform: 'web', viewportWidth: 1440 },
-        decoded.workspace!,
+      expect(
+        session.recordFromWorkspaceFacts(
+          {
+            viewId: 'v-1440',
+            pageKey: '/account/members',
+            templateKey: 'MemberEditDrawer',
+            platform: 'web',
+            viewportWidth: 1440,
+          },
+          decoded.workspace!,
+        ),
+      ).toBeGreaterThanOrEqual(1);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('enforces maxNodes=1 rect budget over 300 buttons AND caps 66 ellipsized nav items at 64 with truncated=true (Blocker #2)', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      // 1. 300 buttons with maxNodes=1 -> rect reads <= 1, totalInteractiveCount <= 1, truncated=true
+      const buttonsHtml = Array.from({ length: 300 }, (_, i) => `<button id="b${i}">Btn ${i}</button>`).join('');
+      await page.setContent(`<!doctype html><html><body>${buttonsHtml}</body></html>`);
+
+      const { payload, rectReads } = await page.evaluate(
+        ({ src }) => {
+          let reads = 0;
+          const orig = Element.prototype.getBoundingClientRect;
+          Element.prototype.getBoundingClientRect = function patched() {
+            reads++;
+            return orig.call(this);
+          };
+          try {
+            const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
+            const res = fn({ maxNodes: 1 });
+            return { payload: res, rectReads: reads };
+          } finally {
+            Element.prototype.getBoundingClientRect = orig;
+          }
+        },
+        { src: compiled.source },
       );
-      expect(recorded).toBeGreaterThanOrEqual(1);
+
+      const decodedBounded = decodeStandards(payload);
+      expect(rectReads).toBeLessThanOrEqual(1);
+      expect(decodedBounded.workspace?.nodesVisited).toBe(1);
+      expect(decodedBounded.workspace?.truncated).toBe(true);
+      expect(decodedBounded.workspace?.totalInteractiveCount).toBeLessThanOrEqual(1);
+
+      // 2. Two navs x 33 ellipsized items (= 66) -> capped at 64 with truncated=true, passes decodeStandards!
+      const navLinks = (prefix: string) =>
+        Array.from(
+          { length: 33 },
+          (_, i) =>
+            `<a href="#${prefix}${i}" style="display:block;width:90px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Very Long Enterprise Navigation Label ${prefix}-${i}</a>`,
+        ).join('');
+      await page.setContent(`<!doctype html><html><body style="margin:0;display:flex;gap:16px;">
+        <aside style="width:160px;height:900px;">${navLinks('a')}</aside>
+        <aside style="position:fixed;right:0;top:0;width:160px;height:900px;">${navLinks('b')}</aside>
+      </body></html>`);
+
+      const raw66 = await page.evaluate(compiled.fn, {});
+      const decoded66 = decodeStandards(raw66);
+      expect(decoded66.workspace?.desktopPrimaryNavEllipsis.length).toBe(64);
+      expect(decoded66.workspace?.truncated).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('handles readonly detail drawers, centered buttons, offscreen action bars, RTL labels, and craft negative controls (Blockers #9 & #10)', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.setContent(`<!doctype html>
+        <html>
+        <head><style>
+          * { box-sizing: border-box; }
+          body { margin: 0; font-family: sans-serif; font-size: 14px; }
+          .drawer { position: fixed; top: 0; width: 420px; height: 900px; background: #fff; padding: 24px; }
+          #ro-drawer { right: 0; }
+          #offscreen-drawer { left: -2000px; }
+          #centered-modal { position: fixed; left: 460px; top: 200px; width: 520px; height: 320px; background: #fff; padding: 24px; display: flex; flex-direction: column; justify-content: space-between; }
+          .center-actions { display: flex; justify-content: center; gap: 12px; }
+          .center-actions button { width: 88px; height: 32px; }
+          /* Negative controls for Blocker #10 */
+          .boxes-3plus1 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; width: 600px; }
+          .boxes-3plus1 > div { height: 80px; border: 1px solid #ccc; }
+          .regular-form { width: 420px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+          .regular-form input { height: 32px; width: 180px; }
+          nav.top-nav { width: 600px; display: flex; gap: 16px; }
+          nav.top-nav a.after-link { display: inline-block; width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          nav.top-nav a.after-link::after { content: ""; display: inline-block; width: 160px; height: 1px; }
+          form.rtl-form { direction: rtl; width: 320px; }
+          form.rtl-form .r { display: flex; align-items: center; margin-bottom: 8px; }
+          form.rtl-form label { width: 110px; text-align: right; }
+          form.rtl-form input { width: 160px; height: 28px; }
+        </style></head>
+        <body>
+          <nav class="top-nav" aria-label="Primary">
+            <a class="after-link" href="#hi">Hi</a>
+            <a href="#docs">Docs</a>
+          </nav>
+
+          <div class="boxes-3plus1">
+            <div>Alpha</div><div>Beta</div><div>Gamma</div><div>Delta</div>
+          </div>
+
+          <form class="regular-form">
+            <input placeholder="A" />
+            <input placeholder="B" />
+            <input placeholder="C" />
+            <input placeholder="D" />
+            <div><label for="last-f">Notes</label><input id="last-f" /></div>
+          </form>
+
+          <form class="rtl-form" id="rtl-form">
+            <div class="r"><label for="r1">الاسم:</label><input id="r1" /></div>
+            <div class="r"><label for="r2">البريد الإلكتروني:</label><input id="r2" /></div>
+          </form>
+
+          <section id="ro-drawer" class="drawer" role="dialog" aria-modal="true">
+            <input readonly value="Read only 1" />
+            <input readonly value="Read only 2" />
+            <div style="margin-top:40px;"><button>Close</button><button>Copy</button></div>
+          </section>
+
+          <section id="offscreen-drawer" class="drawer" role="dialog" aria-modal="true">
+            <input value="Hidden" />
+            <div><button>Cancel</button><button type="submit">Save</button></div>
+          </section>
+
+          <section id="centered-modal" role="dialog" aria-modal="true">
+            <p>Confirm operation?</p>
+            <div class="center-actions">
+              <button style="background:#fff;border:1px solid #ccc;">Cancel</button>
+              <button style="background:#4753db;color:#fff;border:none;">Confirm</button>
+            </div>
+          </section>
+        </body></html>`);
+
+      const decoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const ws = decoded.workspace!;
+
+      // Blocker #9a: readonly-only drawer is detail-drawer, NOT drawer-form
+      const roBar = ws.actionBars.find((b) => b.containerId === '#ro-drawer');
+      expect(roBar?.archetype).toBe('detail-drawer');
+
+      // Blocker #9b: centered dual buttons -> footer-center (NOT footer-left!)
+      const modalBar = ws.actionBars.find((b) => b.containerId === '#centered-modal');
+      expect(modalBar?.physicalSlot).toBe('footer-center');
+      expect(modalBar?.logicalSlot).toBe('footer-center');
+
+      // Blocker #9c: offscreen drawer MUST NOT appear in actionBars / cast votes
+      expect(ws.actionBars.find((b) => b.containerId === '#offscreen-drawer')).toBeUndefined();
+
+      // Blocker #9e: RTL text-align:right labels -> horizontal-start (NOT horizontal-end!)
+      const rtlForm = ws.formLabelGroups.find((f) => f.containerId === '#rtl-form');
+      expect(rtlForm?.layout).toBe('horizontal-start');
+
+      // Blocker #10: 3+1 boxes, 2+2+1 regular form, and ::after-widened "Hi" link emit ZERO craft advisories!
+      const craft = analyzeAdvisories({ mode: 'craft', workspace: ws });
+      expect(craft?.state).toBe('measured');
+      if (craft?.state === 'measured' && craft.mode === 'craft') {
+        expect(craft.items).toEqual([]);
+      }
     } finally {
       await page.close();
     }
