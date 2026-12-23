@@ -168,7 +168,7 @@ export function violations(root:string) {
     active.delete(f);done.add(f)
   }
   const tier=(id:string)=>{
-    if (/^core\/(rails\/|rules\/|optical\/|dynamic\/|attribution\/|types\/l0\/|(?:rule-catalog|finding-collector|crops|offscreen-redline|pixel-fallback|spacing-rules|dom-rules|layer-rules|pill-optical)\.ts$)/.test(id)) return 0
+    if (/^core\/(rails[./]|rules\/|optical\/|dynamic\/|attribution\/|types\/l0\/|(?:rule-catalog|finding-collector|crops|offscreen-redline|pixel-fallback|spacing-rules|dom-rules|layer-rules|pill-optical)\.ts$)/.test(id)) return 0
     if (/^core\/(guidelines\/|types\/l1\/|(?:guideline-catalog|target-guidelines)\.ts$)/.test(id)) return 1
     if (/^core\/(tokens\/|types\/l2\/)/.test(id)) return 2
     if (/^core\/(advisories\/|types\/l3\/)/.test(id)) return 3

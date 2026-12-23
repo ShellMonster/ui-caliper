@@ -1,6 +1,9 @@
 import type { VisualAtom } from '../atom.js';
 import type { AtomKind, Axis, EdgeType } from '../base.js';
 import type { BoxRect } from '../bounds.js';
+import type { AnalysisCoverage } from '../evidence.js';
+import type { LayoutFinding } from './finding.js';
+import type { GridMetrics, PerfStats } from './metrics.js';
 
 export interface EdgeBinding {
   readonly atomId: string;
@@ -55,4 +58,16 @@ export interface AtomDecision {
     readonly bottom?: EdgeEvaluation;
     readonly midY?: EdgeEvaluation;
   };
+}
+
+export interface RailGridResult {
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly xRails: readonly PixelRail[];
+  readonly yRails: readonly PixelRail[];
+  readonly decisions: readonly AtomDecision[];
+  readonly findings: readonly LayoutFinding[];
+  readonly metrics: GridMetrics;
+  readonly perf: PerfStats;
+  /** Runtime execution, evidence-source, occlusion-skip, and truncation coverage summary. */
+  readonly coverage?: AnalysisCoverage;
 }

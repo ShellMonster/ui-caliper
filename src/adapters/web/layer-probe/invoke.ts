@@ -102,11 +102,24 @@ export function validateLayerProbeResult<Op extends NodeLayerProbeCommand['op']>
         throw new TypeError('Invalid layerProbe mark-preexisting result');
       }
       return raw as LayerProbeResultMap[Op];
-    case 'locate-surface':
+    case 'locate-surface': {
       if (!locatedSurfaceCheck(raw, 'layerProbe.locateSurface')) {
         throw new TypeError('Invalid layerProbe locate-surface result');
       }
-      return raw as LayerProbeResultMap[Op];
+      const located = raw as LocatedLayerSurface;
+      if (located.found) {
+        if (
+          typeof located.surfaceSelector !== 'string' ||
+          located.surfaceSelector.trim().length === 0 ||
+          located.surfaceRect === undefined
+        ) {
+          throw new TypeError(
+            'Invalid layerProbe locate-surface result: found requires non-empty surfaceSelector and surfaceRect',
+          );
+        }
+      }
+      return located as LayerProbeResultMap[Op];
+    }
     case 'read-state':
       if (!layerStateCheck(raw, 'layerProbe.readState')) {
         throw new TypeError('Invalid layerProbe read-state result');

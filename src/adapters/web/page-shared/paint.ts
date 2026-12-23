@@ -29,6 +29,17 @@ export function isTransparentBg(bg: string): boolean {
   return parseCssColorAlpha(bg) < 0.02;
 }
 
+/** Layer-probe RGBA-only background transparency check (matches 064fb1a layer-browser-probe.ts). */
+export function isTransparentRgbaBg(bg: string): boolean {
+  if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
+  const m = bg.match(
+    /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i,
+  );
+  if (!m || m[1] === undefined) return false;
+  const a = m[1].endsWith('%') ? Number.parseFloat(m[1]) / 100 : Number.parseFloat(m[1]);
+  return Number.isFinite(a) && a < 0.02;
+}
+
 export function rgbColorDist(
   a: [number, number, number],
   b: [number, number, number],
@@ -64,7 +75,7 @@ export function hasVisualChrome(
     ((Number.parseFloat(ns.borderLeftWidth) || 0) >= 0.5 && ns.borderLeftStyle !== 'none') ||
     ((Number.parseFloat(ns.borderRightWidth) || 0) >= 0.5 && ns.borderRightStyle !== 'none');
   const hasShadow = ns.boxShadow !== 'none' && ns.boxShadow.length > 4;
-  return !isTransparentBg(ns.backgroundColor) || hasBorder || hasShadow;
+  return !isTransparentRgbaBg(ns.backgroundColor) || hasBorder || hasShadow;
 }
 
 export function resolveEffectiveOpaqueBg(

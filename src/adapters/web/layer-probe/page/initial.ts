@@ -1,6 +1,6 @@
 import type { LayerKind } from '../../../../core/types/base.js';
 import { inTopLayer, resolveVisibleSurface } from '../../page-shared/clip.js';
-import { isTransparentBg } from '../../page-shared/paint.js';
+import { isTransparentRgbaBg } from '../../page-shared/paint.js';
 import type { ScrimCandidate } from '../../shields/types.js';
 import type { DiscoveredInitialOverlay, LayerProbeCommand } from '../types.js';
 
@@ -119,7 +119,7 @@ export function discoverInitialOverlays(
     );
   };
   const paintsBackground = (style: CSSStyleDeclaration): boolean => {
-    if (!isTransparentBg(style.backgroundColor)) return true;
+    if (!isTransparentRgbaBg(style.backgroundColor)) return true;
     const image = style.backgroundImage;
     if (/^none(?:,\s*none)*$/.test(image)) return false;
     const gradient = image.match(/^(?:repeating-)?(?:linear|radial|conic)-gradient\((.*)\)$/);

@@ -10,10 +10,10 @@ const BROWSER_LEAF_RE =
   /(?:^|\/)(?:src\/adapters\/web\/(?:[^/]+\/page\/|page-shared\/|extractor\/wire\/limits\.ts$)|scripts\/link-browser\.cjs$)/;
 
 const BROWSER_PROGRAM_TRIGGERS = [
-  'src/adapters/web/**/page/**/*.ts',
-  'src/adapters/web/page-shared/**/*.ts',
-  'src/adapters/web/extractor/wire/limits.ts',
-  'scripts/link-browser.cjs',
+  '**/src/adapters/web/**/page/**/*.ts',
+  '**/src/adapters/web/page-shared/**/*.ts',
+  '**/src/adapters/web/extractor/wire/limits.ts',
+  '**/scripts/link-browser.cjs',
 ];
 
 type VitePlugin = NonNullable<ViteUserConfig['plugins']>[number];

@@ -438,6 +438,39 @@ describe('single-evaluate DOM transport and sampling', () => {
 
     const withStatsSymbol = { ...valid, stats: { ...valid.stats, [sym]: 1 } };
     expect(() => unpack(withStatsSymbol as unknown as DomExtractResult)).toThrow(/symbol/i);
+
+    // Hardening: sparse holes, custom array prototypes with index-0 getters, and extra array properties
+    // must be rejected without ever invoking any prototype or own getter.
+    let protoGetterCalled = false;
+    class EvilArray extends Array<unknown> {}
+    Object.defineProperty(EvilArray.prototype, 0, {
+      configurable: true,
+      get() {
+        protoGetterCalled = true;
+        return valid.atoms[0];
+      },
+    });
+    const evilAtoms = new EvilArray(1);
+    expect(() =>
+      unpack({ ...valid, atoms: evilAtoms } as unknown as DomExtractResult),
+    ).toThrow(/Non-plain array prototype/);
+    expect(protoGetterCalled).toBe(false);
+
+    const sparseAtoms = new Array(1);
+    expect(() =>
+      unpack({ ...valid, atoms: sparseAtoms } as unknown as DomExtractResult),
+    ).toThrow(/Sparse array hole/);
+
+    const extraPropAtoms = Object.assign([...valid.atoms], { extra: 1 });
+    expect(() =>
+      unpack({ ...valid, atoms: extraPropAtoms } as unknown as DomExtractResult),
+    ).toThrow(/Unexpected extra property/);
+
+    const symAtoms = [...valid.atoms];
+    (symAtoms as unknown as Record<symbol, unknown>)[sym] = 1;
+    expect(() =>
+      unpack({ ...valid, atoms: symAtoms } as unknown as DomExtractResult),
+    ).toThrow(/symbol/i);
   });
 
   it('preserves 064fb1a trigger-shell anchor rect for transparent combobox next to a 40px button inside a 220x40 bordered shell', async () => {
@@ -511,11 +544,105 @@ describe('single-evaluate DOM transport and sampling', () => {
     expect(findings.filter((f) => f.rule === 'popover-anchor-gap' || f.rule === 'popover-anchor-misalign')).toEqual([]);
   });
 
+  it('preserves 064fb1a trigger-shell anchor rect for oklab(0% 0 0 / 0) combobox next to a 32px button inside a 220x40 bordered shell', async () => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.setContent(`<!doctype html>
+      <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { padding: 8px; }
+        .shell {
+          display: flex;
+          align-items: center;
+          width: 220px;
+          height: 40px;
+          border: 1px solid #cbd5e1;
+          padding: 7px;
+          background: #fff;
+        }
+        input[role="combobox"] {
+          width: 150px;
+          height: 24px;
+          border: none;
+          background: oklab(0% 0 0 / 0);
+          outline: none;
+        }
+        .action {
+          width: 32px;
+          height: 24px;
+          margin-left: auto;
+        }
+        [role="listbox"] {
+          position: fixed;
+          left: 16px;
+          top: 44px;
+          width: 150px;
+          height: 80px;
+          background: #fff;
+          border: 1px solid #cbd5e1;
+        }
+      </style>
+      <div class="shell">
+        <input id="combo" role="combobox" aria-expanded="true" aria-controls="lb" />
+        <button class="action" type="button">v</button>
+      </div>
+      <div id="lb" role="listbox"><div role="option">Alpha</div></div>
+    `);
+
+    const located = await evalLayerProbe(page, {
+      op: 'locate-surface',
+      triggerSelector: '#combo',
+      explicitSurfaceSelector: '#lb',
+      expectedKind: 'dropdown',
+      depth: 0,
+    });
+    expect(located.found).toBe(true);
+    expect(located.triggerRect).toMatchObject({ left: 16, top: 16, width: 150, height: 24 });
+    expect(located.surfaceRect).toMatchObject({ left: 16, top: 44, width: 150, height: 80 });
+
+    const { findings } = analyzeLayerAnchorRules(
+      {
+        id: 'layer-1',
+        kind: 'dropdown',
+        label: 'combo',
+        index: 1,
+        anchor: {
+          triggerRect: located.triggerRect,
+          surfaceRect: located.surfaceRect!,
+        },
+      },
+      { width: 800, height: 600 },
+    );
+    expect(findings.filter((f) => f.rule === 'popover-anchor-gap' || f.rule === 'popover-anchor-misalign')).toEqual([]);
+  });
+
   it('validates runLayerBrowserProbe results per op and rejects malformed payloads', () => {
+    const validRect = { left: 16, top: 44, right: 166, bottom: 124, width: 150, height: 80, midX: 91, midY: 84 };
     expect(validateLayerProbeResult('is-surface-visible', true)).toBe(true);
     expect(() => validateLayerProbeResult('is-surface-visible', 'yes')).toThrow(TypeError);
     expect(validateLayerProbeResult('cleanup', undefined)).toBeUndefined();
     expect(() => validateLayerProbeResult('cleanup', {})).toThrow(TypeError);
+    expect(validateLayerProbeResult('locate-surface', { found: false })).toEqual({ found: false });
+    expect(
+      validateLayerProbeResult('locate-surface', {
+        found: true,
+        surfaceSelector: '#lb',
+        surfaceRect: validRect,
+      }),
+    ).toMatchObject({ found: true, surfaceSelector: '#lb', surfaceRect: validRect });
+    expect(() => validateLayerProbeResult('locate-surface', { found: true })).toThrow(TypeError);
+    expect(() =>
+      validateLayerProbeResult('locate-surface', {
+        found: true,
+        surfaceSelector: '   ',
+        surfaceRect: validRect,
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      validateLayerProbeResult('locate-surface', {
+        found: true,
+        surfaceSelector: '#lb',
+      }),
+    ).toThrow(TypeError);
     expect(() => validateLayerProbeResult('locate-surface', { found: 'yes' })).toThrow(TypeError);
     expect(() => validateLayerProbeResult('read-state', { url: 'http://x' })).toThrow(TypeError);
     const sym = Symbol('probe');

@@ -40,7 +40,7 @@ const TRANSITIONAL_ARCHITECTURE_VIOLATIONS: readonly string[] = [
   'adapters/web/browser.ts lines 1434',
   'core/capture-evidence.ts lines 803',
   'core/pill-optical.ts lines 2925',
-  'core/rails.ts lines 1900',
+  'core/rails.ts lines 1899',
   'core/spacing-rules.ts lines 3330',
   'interfaces/mcp.ts lines 1050',
 ];
@@ -390,6 +390,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
       write('src/index.ts', 'export const ok = 1;\n');
       write('src/core/types/l1/guideline.ts', 'export type GuidelineProfile = "off";\n');
       write('src/core/dom-rules.ts', "export * from './types/l1/guideline.js';\n");
+      write('src/core/rails.ts', "export * from './types/l1/guideline.js';\n");
       write('src/core/spacing-rules.ts', "export { type GuidelineProfile } from './types/l1/guideline.js';\n");
       write('src/report/ok.ts', "import { basename } from 'node:path';\nexport const b = basename('a/b');\n");
       write('src/report/bad-fs.ts', "import { readFileSync } from 'node:fs';\nexport const r = readFileSync;\n");
@@ -419,6 +420,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
 
       const found = violations(tmpRoot);
       expect(found).toContain('core/dom-rules.ts tier -> core/types/l1/guideline.ts');
+      expect(found).toContain('core/rails.ts tier -> core/types/l1/guideline.ts');
       expect(found).toContain('core/spacing-rules.ts tier -> core/types/l1/guideline.ts');
       expect(found).toContain('report/bad-fs.ts report external node:fs');
       expect(found).toContain('report/bad-reexport.ts report external node:fs');
@@ -480,10 +482,10 @@ describe('Architecture & SSOT Permanent Guards', () => {
     };
     expect(cfg.test?.forceRerunTriggers).toEqual(
       expect.arrayContaining([
-        'src/adapters/web/**/page/**/*.ts',
-        'src/adapters/web/page-shared/**/*.ts',
-        'src/adapters/web/extractor/wire/limits.ts',
-        'scripts/link-browser.cjs',
+        '**/src/adapters/web/**/page/**/*.ts',
+        '**/src/adapters/web/page-shared/**/*.ts',
+        '**/src/adapters/web/extractor/wire/limits.ts',
+        '**/scripts/link-browser.cjs',
       ]),
     );
     const plugin = cfg.plugins?.find((p) => p?.name === 'caliper-browser-program-watch-invalidation');

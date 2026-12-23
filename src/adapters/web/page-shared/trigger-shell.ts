@@ -1,4 +1,4 @@
-import { isTransparentBg } from './paint.js';
+import { isTransparentRgbaBg } from './paint.js';
 
 /** Single-source visual trigger shell climber (aligned with dom-extractor height <= 72). */
 export function resolveVisualTriggerRect(trigEl: HTMLElement, vw = window.innerWidth): DOMRect {
@@ -9,7 +9,7 @@ export function resolveVisualTriggerRect(trigEl: HTMLElement, vw = window.innerW
     (Number.parseFloat(st.borderBottomWidth) || 0) >= 0.5 &&
     st.borderTopStyle !== 'none' &&
     st.borderBottomStyle !== 'none';
-  const hasBg = !isTransparentBg(st.backgroundColor);
+  const hasBg = !isTransparentRgbaBg(st.backgroundColor);
   const isEmbeddedCompactListboxTrigger =
     trigEl.tagName === 'BUTTON' &&
     r.width <= 32 &&
@@ -58,7 +58,7 @@ export function resolveVisualTriggerRect(trigEl: HTMLElement, vw = window.innerW
       ps.borderLeftStyle !== 'none' &&
       (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 &&
       ps.borderRightStyle !== 'none';
-    const ancHasBg = !isTransparentBg(ps.backgroundColor);
+    const ancHasBg = !isTransparentRgbaBg(ps.backgroundColor);
     const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
     if (
       (ancHasBorder || ancHasBg || ancHasShadow) &&

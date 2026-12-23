@@ -15,14 +15,13 @@ import {
 import { normalizeReportLang, pickLang } from './i18n.js';
 import { finalizeFindings } from './finding-collector.js';
 import { compareCanonicalStrings, retainCanonicalAtoms } from './order.js';
-import type { RailGridAnalysis } from './types/analysis.js';
 import type { VisualAtom } from './types/atom.js';
 import type { Axis, CoordUnit, EdgeType, ReportLang } from './types/base.js';
-import type { AnalyzerOptions } from './types/config.js';
+import type { L0AnalyzerOptions } from './types/l0/options.js';
 import type { FindingRule, LayoutFinding } from './types/l0/finding.js';
 import type { GridMetrics, TruncationDiagnostics } from './types/l0/metrics.js';
 import type { OverlayDto } from './types/l0/overlay.js';
-import type { AlignmentStatus, AtomDecision, EdgeBinding, EdgeEvaluation, PixelRail } from './types/l0/rail.js';
+import type { AlignmentStatus, AtomDecision, EdgeBinding, EdgeEvaluation, PixelRail, RailGridResult } from './types/l0/rail.js';
 import type { LayerMeta } from './types/scope.js';
 
 export {
@@ -65,7 +64,7 @@ function validateFiniteRange(
   return value;
 }
 
-function normalizeOptions(userOptions: AnalyzerOptions = {}) {
+function normalizeOptions(userOptions: L0AnalyzerOptions = {}) {
   const alignTolerancePx = validateFiniteRange(
     'alignTolerancePx',
     userOptions.alignTolerancePx,
@@ -509,7 +508,7 @@ export function formatOverlayHudTitle(
  * When `subsetFindings` is provided, only those findings are included (used for focused local crops).
  */
 export function buildOverlayDto(
-  analysis: RailGridAnalysis,
+  analysis: RailGridResult,
   subsetFindings?: readonly LayoutFinding[],
   unit: CoordUnit = 'px',
   layer?: LayerMeta,
@@ -636,10 +635,10 @@ export function computeGridScore(
  * Pure helper to merge additional plugin findings (such as pixel-level optical pill findings)
  * into a RailGridAnalysis with sequential IDs and recalculated transparent metrics.
  */
-export function mergeAdditionalFindings(
-  analysis: RailGridAnalysis,
+export function mergeAdditionalFindings<T extends RailGridResult>(
+  analysis: T,
   extraFindings: readonly LayoutFinding[],
-): RailGridAnalysis {
+): T {
   if (extraFindings.length === 0) return analysis;
 
   const mergedCandidates = [...analysis.findings, ...extraFindings];
@@ -689,9 +688,9 @@ export interface RailGridInternalContext {
 export function analyzeRailGrid(
   rawAtoms: readonly VisualAtom[],
   viewport: { readonly width: number; readonly height: number },
-  userOptions: AnalyzerOptions = {},
+  userOptions: L0AnalyzerOptions = {},
   internalContext?: RailGridInternalContext,
-): RailGridAnalysis {
+): RailGridResult {
   validateViewportDimensions(viewport);
   const startTime = performance.now();
   const opts = normalizeOptions(userOptions);

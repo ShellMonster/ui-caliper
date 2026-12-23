@@ -28,12 +28,35 @@ function assertNoOwnSymbolsOrAccessors(obj: object, path: string): void {
 
 export const array = (check: Check, max: number, exact = false): Check => (value, path) => {
   if (!Array.isArray(value)) return false;
+  if (Object.getPrototypeOf(value) !== Array.prototype) {
+    throw new TypeError(`Non-plain array prototype at ${path}`);
+  }
   if (value.length > max || (exact && value.length !== max)) {
     throw new RangeError(`${path}.length must be ${exact ? '' : 'at most '}${max}`);
   }
-  assertNoOwnSymbolsOrAccessors(value, path);
+  if (Object.getOwnPropertySymbols(value).length > 0) {
+    throw new TypeError(`Unexpected symbol property in ${path}`);
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (key === 'length') continue;
+    const idx = Number(key);
+    if (!Number.isSafeInteger(idx) || idx < 0 || idx >= value.length || String(idx) !== key) {
+      throw new TypeError(`Unexpected extra property at ${path}.${key}`);
+    }
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc || typeof desc.get === 'function' || typeof desc.set === 'function') {
+      throw new TypeError(`Accessor property not allowed at ${path}[${key}]`);
+    }
+  }
   for (let i = 0; i < value.length; i++) {
-    if (!check(value[i], `${path}[${i}]`)) throw new TypeError(`Invalid ${path}[${i}]`);
+    if (!Object.prototype.hasOwnProperty.call(value, i)) {
+      throw new TypeError(`Sparse array hole not allowed at ${path}[${i}]`);
+    }
+    const desc = Object.getOwnPropertyDescriptor(value, i);
+    if (!desc || typeof desc.get === 'function' || typeof desc.set === 'function') {
+      throw new TypeError(`Accessor property not allowed at ${path}[${i}]`);
+    }
+    if (!check(desc.value, `${path}[${i}]`)) throw new TypeError(`Invalid ${path}[${i}]`);
   }
   return true;
 };
