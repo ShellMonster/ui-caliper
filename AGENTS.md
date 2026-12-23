@@ -37,7 +37,7 @@
   - 必须采用**解析圆角欧氏 SDF（`sdRoundedBox`）+ 逐行轮廓裁剪**（排除全圆角胶囊四角露白，同时兼容深色底白字与纯描边白底输入框）与**壁厚探测**；自动精修视觉胶囊边界消除 iOS 44pt 扩大热区干扰。
   - 垂直居中采用 **x-height 密集核心带 + 墨迹质心（`inkCentroidOffsetY`）** 双重确认，配合拉丁下伸字母（`g, j, p, q, y`）容差与 DOM 图标先验（`hasLeadingIcon`/`hasTrailingIcon`）防误报；被视口边裁断的半截控件、旋转元素（`orientedQuad`）与无可见盒壁的透明幽灵按钮（`hasDistinctSurface === false`）跳过壁面光学检查（幽灵按钮仍保留对比度与图文对齐）；像素侧 `content-clipped-or-overflow` 与水平不对称互斥防重报。
   - 非输入框同行光学留白比较须同区域、浮层、子类型、控件标签与组，宽比 ≤3、高差 ≤4、纵向重叠 ≥ 较矮高度的一半。短数字胶囊（2–5 个 ASCII 字母、数字或句点，至少含一个数字，上下留白均 ≥3）的质心阈值取常规阈值与 1.5 中的较大值。
-  - 横向每个有墨迹的分箱只贡献一个峰值颜色，支持同一前景色的分箱不足三分之二时不得记录对比度通过证据。此时若全部峰值低于适用阈值，仍按最高实测对比度告警。`low-contrast-text` 的正文与大字阈值分别为 4.5:1、3:1。Web 按 WCAG 2.2 1.4.3 换算，常规 ≥24 CSS px，粗体（字重 ≥700）≥14 × 96/72 CSS px，原生端分别为 18 与 14 pt/sp。禁用控件保留几何检测，豁免文字对比度与移动热区规则。
+  - 横向每个有墨迹的分箱只贡献一个峰值颜色，支持同一前景色的分箱不足三分之二时不得记录对比度通过证据。此时若全部峰值低于适用阈值，仍按最高实测对比度告警。选峰、阈值和通过判定均使用未舍入比值，展示时不得把失败值舍入为达标。`low-contrast-text` 的正文与大字阈值分别为 4.5:1、3:1。Web 按 WCAG 2.2 1.4.3 换算，常规 ≥24 CSS px，粗体（字重 ≥700）≥14 × 96/72 CSS px，原生端分别为 18 与 14 pt/sp。禁用控件保留几何检测，豁免文字对比度与移动热区规则。
 - **多图层隔离与安全自动展开护栏（`src/core/layer-rules.ts`, `src/adapters/web/browser.ts`, `src/adapters/android/index.ts`, `src/adapters/ios/index.ts`）**：
   - Web 多图层模式下 `base` 层与所有父浮层必须启用 `excludeOverlays: true`（剪枝 `el !== rootScope` 的子孙可见 `dialog`/`alertdialog`/`drawer`/`listbox`/`menu`），确保内外层严格 disjoint、无跨层重叠误报；`includeOverlayOptions` 下记录 `option`/`menuitem` 后跳过其后代内嵌交互控件防重复提取。
   - Web 自动触发器发现仅允许明确只读语义（`combobox`、`listbox`、`menu`、未选中 `tab`、指向菜单/列表框的 `aria-controls`），**禁止自动点击泛化 `[aria-haspopup="true"]` 与危险动作词按钮**；每层结束后必须验证恢复状态，浮层按 `Escape 或指定关闭键 → 原触发器切换 → 基线重载` 分级恢复，Tab 优先恢复原选项，禁止按坐标点击空白处。
@@ -87,7 +87,7 @@
 
 ## 5. 修改后必跑验证命令
 
-当前 macOS 测试收集基线（`pnpm exec vitest list --json`）为 55 个文件、1,003 个用例，其中两个 `astra-c-p2-*.test.ts` 文件共 37 个用例。收集数量不代表测试已通过。
+当前 macOS 测试收集基线（`pnpm exec vitest list --json`）为 55 个文件、1,004 个用例，其中两个 `astra-c-p2-*.test.ts` 文件共 37 个用例。收集数量不代表测试已通过。
 
 ```bash
 # 1. 源码改动必跑。tsconfig.typecheck.json 覆盖 src、evaluation、test，pnpm test 含递归 AST 守卫与 Chromium 集成测试

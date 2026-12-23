@@ -109,6 +109,8 @@ describe('P1 SSOT & Deduplication Regressions', () => {
     // Check IEC 61966-2-1 threshold (0.04045) for sRGB = 10 (10/255 = 0.0392156... vs 10.3/255 = 0.04039)
     expect(relativeLuminance(10, 10, 10)).toBeCloseTo(10 / 255 / 12.92, 6);
     expect(wcagContrastRatio([0, 0, 0], [255, 255, 255])).toBe(21);
+    expect(wcagContrastRatio([149, 149, 149], [255, 255, 255])).toBeCloseTo(2.9953461357, 9);
+    expect(wcagContrastRatio([106, 106, 106], [234, 234, 234])).toBeCloseTo(4.4959183500, 9);
 
     const atoms: VisualAtom[] = [
       {

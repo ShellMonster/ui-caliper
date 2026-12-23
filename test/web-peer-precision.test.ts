@@ -100,6 +100,47 @@ it('reports faint serif Chinese labels even when antialiasing spreads their bin 
   }
 });
 
+it('compares unrounded contrast on both sides of the normal and large text thresholds', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 920, height: 640 }, deviceScaleFactor: 2 });
+    // The failing colors measure 2.995346 and 4.495918. One gray level darker passes.
+    const cases = [
+      ['24px Arial', 'white', '#959595', '#bdbdbd', '#949494'],
+      ['bold 18.67px Arial', 'white', '#959595', '#bdbdbd', '#949494'],
+      ['14px Arial', '#eaeaea', '#6a6a6a', '#929292', '#696969'],
+    ];
+    for (const [font, background, faint, weaker, dark] of cases) {
+      const large = font !== '14px Arial';
+      const ratio = large ? 2.99 : 4.49;
+      await page.setContent(`<style>button{display:block;width:290px;height:40px;margin:8px;
+        border:1px solid #888;font:${font};background:${background};color:${faint}}
+        span{color:${weaker}} .dark{color:${dark}}</style>
+        <button id="plain">HHHHHHHH</button><button id="mixed">HHHH<span>HHHH</span></button>
+        <button class="dark" id="pass">HHHHHHHH</button>
+        <button class="dark" id="uncertain">HHHH<span>HHHH</span></button>`);
+      const { atoms } = await page.evaluate(extractVisualAtomsInBrowser, {});
+      const image = decodePng(await page.screenshot());
+      for (const lang of ['zh', 'en'] as const) {
+        const result = analyzePillOpticalAlignment(atoms, image, 2, 'px', { lang });
+        const warnings = result.findings.filter(f => f.rule === 'low-contrast-text');
+        expect(warnings.map(f => f.subject.selector)).toEqual(['#plain', '#mixed']);
+        for (const warning of warnings) {
+          expect(warning).toMatchObject({
+            severity: large ? 'error' : 'warn', deltaPx: -0.01, opticalMetrics: { contrastRatio: ratio },
+          });
+          expect(warning.message).toContain(`${ratio}:1`);
+        }
+        expect(result.contrastPassedAtomIds).toEqual([atoms.find(a => a.selector === '#pass')!.id]);
+        expect(result.measurements.map(m => m.metrics.contrastRatio))
+          .toEqual([ratio, ratio, large ? 3.03 : 4.56, undefined]);
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 it('keeps low-contrast body text unresolved when only a trailing counter turns dark', async () => {
   const browser = await chromium.launch();
   try {

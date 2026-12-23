@@ -199,7 +199,7 @@ export function relativeLuminance(r: number, g: number, b: number): number {
 }
 
 /**
- * WCAG 2.1 contrast ratio between two 8-bit RGB colors.
+ * Unrounded WCAG contrast ratio. Rounding before comparison can turn a failure into a pass.
  */
 export function wcagContrastRatio(
   c1: readonly [number, number, number],
@@ -209,5 +209,5 @@ export function wcagContrastRatio(
   const l2 = relativeLuminance(c2[0], c2[1], c2[2]);
   const lighter = Math.max(l1, l2);
   const darker = Math.min(l1, l2);
-  return round2((lighter + 0.05) / (darker + 0.05));
+  return (lighter + 0.05) / (darker + 0.05);
 }

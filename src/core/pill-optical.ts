@@ -373,17 +373,29 @@ function measureIconTextBoundary(
   return round2(estimateContactGap(rows, gap) / s);
 }
 
+const LARGE_TEXT_CONTRAST = 3;
+const NORMAL_TEXT_CONTRAST = 4.5;
+
 function minimumContrastRatio(atom: VisualAtom, unit: CoordUnit): number {
   // SC 1.4.3 uses print points. Web font sizes are CSS px, independent of screenshot scale.
   const points = (atom.fontWeight ?? 400) >= 700 ? 14 : 18;
   const isLargeText = (atom.fontSizePx ?? 14) >= (unit === 'px' ? points * 96 / 72 : points);
-  return isLargeText || atom.isGraphicControl === true ? 3.0 : 4.5;
+  return isLargeText || atom.isGraphicControl === true ? LARGE_TEXT_CONTRAST : NORMAL_TEXT_CONTRAST;
+}
+
+function reportedContrastRatio(raw: number): number {
+  const rounded = round2(raw);
+  // Keep the usual two decimals without rounding a failure up to a WCAG threshold.
+  if (raw < rounded && (rounded === LARGE_TEXT_CONTRAST || rounded === NORMAL_TEXT_CONTRAST)) {
+    return Math.floor(raw * 100) / 100;
+  }
+  return rounded;
 }
 
 /**
  * Measures the actual rendered visual capsule/field bounds, tight text ink bounds,
  * horizontal/vertical padding gaps, and optional separated icon geometry using
- * high-resolution screenshot pixels.
+ * high-resolution screenshot pixels. The measured contrast ratio retains full precision.
  *
  * Solves cross-platform pitfalls:
  *  1. Expanded touch hit-slop (e.g. iOS 44pt AX frame around a 26pt visual pill).
@@ -1846,11 +1858,16 @@ export function analyzePillOpticalAlignment(
   const clippedOverflowAtomIds = new Set<string>();
 
   for (const { atom, index } of candidates) {
-    const metrics = measurePillOpticalInImage(atom, screenshot, scaleFactor, unit, {
+    const measured = measurePillOpticalInImage(atom, screenshot, scaleFactor, unit, {
       bgDiffThreshold,
       inkDiffThreshold,
     });
-    if (!metrics) continue;
+    if (!measured) continue;
+    const contrast = measured.contrastRatio === undefined ? undefined : {
+      raw: measured.contrastRatio,
+      reported: reportedContrastRatio(measured.contrastRatio),
+    };
+    const metrics = contrast ? { ...measured, contrastRatio: contrast.reported } : measured;
     atomFlags[index] |= FLAG_EVALUATED;
     measurements.push({ atom, metrics });
 
@@ -1954,21 +1971,20 @@ export function analyzePillOpticalAlignment(
       !atom.isDisabled &&
       !atom.isBrandLogo &&
       !atom.isRatingBadge &&
-      metrics.contrastRatio !== undefined &&
-      metrics.contrastRatio > 1.05
+      contrast && contrast.raw > 1.05
     ) {
       const minWcag = minimumContrastRatio(atom, unit);
-      if (metrics.contrastRatio >= minWcag) {
+      if (contrast.raw >= minWcag) {
         contrastPassedAtomIds.push(atom.id);
       } else {
         findings.push({
           id: `OPT-${findings.length + 1}`,
           rule: 'low-contrast-text',
           axis: 'optical',
-          severity: metrics.contrastRatio < 3.0 ? 'error' : 'warn',
+          severity: contrast.raw < LARGE_TEXT_CONTRAST ? 'error' : 'warn',
           subject: atom,
           anchor: atom,
-          deltaPx: round2(metrics.contrastRatio - minWcag),
+          deltaPx: round2(contrast.reported - minWcag),
           crossRegion: false,
           opticalMetrics: metrics,
           message: pickLang(

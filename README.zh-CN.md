@@ -409,7 +409,7 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 | `icon-text-contact` | Web / iOS / Android / macOS | 需要 `iconTextHint`。检查按钮图标和文字在同一扫描行的墨迹。`opticalMetrics.iconTextRowGap` 为 0 表示实测紧贴，负值估计疑似重叠深度，正值不告警。缺少证据时无法判断接触。 |
 | `field-text-optical-drift` | Web / iOS / Android / macOS | 输入框/搜索框（含纯描边白底输入框）内文字垂直偏位 |
 | `field-group-text-inset-drift` | Web / iOS / Android / macOS | 同列外框左对齐的多个输入框，内部文字左内边距不齐 |
-| `low-contrast-text` | Web / iOS / Android / macOS | 对比度 >1.05:1 的合格文字样本按正文 4.5:1、大字 3:1 检查。按 WCAG 2.2 1.4.3 换算，Web 大字为常规 ≥24 CSS px，粗体（字重 ≥700）≥14 × 96/72 ≈ 18.67 CSS px。原生端常规 ≥18 pt/sp，粗体 ≥14 pt/sp。每个有墨迹的横向分箱只取一个峰值颜色。若支持同一前景色的分箱不足三分之二，复扫不记录对比度通过证据。若所有峰值都低于适用阈值，仍按最高实测对比度告警。 |
+| `low-contrast-text` | Web / iOS / Android / macOS | 对比度 >1.05:1 的合格文字样本按正文 4.5:1、大字 3:1 检查。按 WCAG 2.2 1.4.3 换算，Web 大字为常规 ≥24 CSS px，粗体（字重 ≥700）≥14 × 96/72 ≈ 18.67 CSS px。原生端常规 ≥18 pt/sp，粗体 ≥14 pt/sp。阈值按未舍入比值判断。若四舍五入会将未达标的比值显示为达标，报告向下截取两位小数。每个有墨迹的横向分箱只取一个峰值颜色。若支持同一前景色的分箱不足三分之二，复扫不记录对比度通过证据。若所有峰值都低于适用阈值，仍按最高实测对比度告警。 |
 | `surface-boundary-invisible` | Web / iOS / Android / macOS | 浅底卡片与页面背景亮度融化（`>= 3/4` 边无可见边框或底色对比） |
 
 ### 4. Web DOM 排版完整性与媒体规则（5 条 · `src/core/dom-rules.ts`）
