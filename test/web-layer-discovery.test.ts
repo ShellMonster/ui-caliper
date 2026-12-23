@@ -7,6 +7,7 @@ import { scanUrls, VIEWPORT_PRESETS, type ScanTargetOptions } from '../src/adapt
 
 async function scan(html: string, options: Partial<ScanTargetOptions> = {}) {
   const { results } = await scanUrls({
+    waitForReady: page => page.waitForLoadState('load'),
     urls: ['data:text/html;charset=utf-8,' + encodeURIComponent(
       '<!doctype html><style>body,ul{margin:0;padding:0}button,a{font:16px Arial;height:40px}</style>' + html,
     )],
@@ -26,6 +27,7 @@ function overflows(results: Awaited<ReturnType<typeof scan>>) {
     .map((f) => f.deltaPx));
 }
 
+// Recovery cases own their browser, event log and temporary directory.
 describe('web layer recovery', () => {
   const stubborn = `
     <button id="open" style="margin-left:200px" aria-haspopup="menu" aria-controls="panel"
@@ -40,7 +42,7 @@ describe('web layer recovery', () => {
       }, true);
     </script>`;
 
-  it.each([
+  it.concurrent.each([
     '<button onclick="console.log(1)">Delete</button>',
     '<a href="#" onclick="console.log(1)"><span>Delete</span></a>',
     '<iframe srcdoc="<body style=margin:0 onclick=console.log(1)>Delete"></iframe>',
@@ -66,6 +68,7 @@ describe('web layer recovery', () => {
     const events: string[] = [];
     let loads = 0;
     const { results } = await scanUrls({
+      waitForReady: page => page.waitForLoadState('load'),
       urls: ['data:text/html;charset=utf-8,' + encodeURIComponent(stubborn)],
       viewports: [VIEWPORT_PRESETS['14inch']],
       exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false,
@@ -78,16 +81,17 @@ describe('web layer recovery', () => {
     expect(events).toEqual(['open', 'open']);
   });
 
-  it.each(['503', 'abort', 'replaced'])('stops on an unsuccessful or mismatched reload (%s)', async failure => {
+  it.concurrent.each(['503', 'abort', 'replaced'])('stops on an unsuccessful or mismatched reload (%s)', async failure => {
     const url = 'http://recovery.invalid/index.html';
     const events: string[] = [];
     let loads = 0;
     let hooks = 0;
     const { results } = await scanUrls({
+      waitForReady: page => page.waitForLoadState('load'),
       urls: ['data:text/html,<p>offline</p>', url],
       sharedSession: true, // The first page installs the route handler for the second URL.
       viewports: [VIEWPORT_PRESETS['14inch']],
-      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0,
+      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false,
       beforeScan: async (page, current) => {
         if (current === url) { hooks++; return; }
         await page.context().setOffline(true);
@@ -115,7 +119,7 @@ describe('web layer recovery', () => {
     <section role="tablist"><button role="tab" aria-selected="true">${first}</button>
       <button role="tab" aria-selected="false">${second}</button></section>`;
 
-  it.each([
+  it.concurrent.each([
     ['anonymous tab', tabs(), () => {
       document.querySelectorAll('[role=tab]').forEach((el, i) => el.setAttribute('aria-selected', String(i === 1)));
     }],
@@ -135,9 +139,10 @@ describe('web layer recovery', () => {
     const events: string[] = [];
     let loads = 0;
     const { results } = await scanUrls({
+      waitForReady: page => page.waitForLoadState('load'),
       urls: ['data:text/html;charset=utf-8,' + encodeURIComponent(stubborn + html)],
       viewports: [VIEWPORT_PRESETS['14inch']], maxLayersPerPage: 2,
-      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0,
+      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false,
       beforeScan: async page => {
         if (++loads === 1) page.on('console', message => events.push(message.text()));
         else await page.evaluate(change);
@@ -169,7 +174,7 @@ describe('web layer recovery', () => {
     }
   });
 
-  it.each([
+  it.concurrent.each([
     'configured', 'ignored', 'omitted', 'automatic', 'focus moved', 'trigger replaced', 'document replaced',
   ])('recovers a persisted tab selection with the intended interaction only (%s)', async mode => {
     const dir = await mkdtemp(join(tmpdir(), 'caliper-tab-'));
@@ -216,8 +221,9 @@ describe('web layer recovery', () => {
         </script>`);
       const persistDetails = mode !== 'configured' && mode !== 'automatic';
       const { results } = await scanUrls({
+        waitForReady: page => page.waitForLoadState('load'),
         urls: [pathToFileURL(file).href], viewports: [VIEWPORT_PRESETS['14inch']],
-        captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0, maxLayersPerPage: 2,
+        captureScreenshots: 'never', checkPillOptical: false, maxLayersPerPage: 2,
         exploreLayers: mode === 'automatic',
         layerInteractions: mode === 'automatic' ? [] : [
           { label: 'Details', kind: 'tab-panel', triggerSelector: '#details', surfaceSelector: '#panel',
@@ -249,7 +255,7 @@ describe('web layer recovery', () => {
     }
   });
 
-  it.each([
+  it.concurrent.each([
     ['fixed', 1, true],
     ['reordered', 1, true],
     ['stable ids', 1, true],
@@ -310,9 +316,10 @@ describe('web layer recovery', () => {
     const events: string[] = [];
     let loads = 0;
     const { results } = await scanUrls({
+      waitForReady: page => page.waitForLoadState('load'),
       urls: ['data:text/html;charset=utf-8,' + encodeURIComponent(html)],
       viewports: [VIEWPORT_PRESETS['14inch']], maxLayersPerPage: 2,
-      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false, waitAfterLoadMs: 0,
+      exploreLayers: true, captureScreenshots: 'never', checkPillOptical: false,
       beforeScan: async page => {
         await page.context().setOffline(true);
         if (++loads === 1) page.on('console', message => events.push(message.text()));

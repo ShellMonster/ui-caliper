@@ -1,0 +1,62 @@
+name: Set up validation
+description: Install locked dependencies and optionally prepare Chromium
+inputs:
+  chromium:
+    description: Include Chromium and its fonts
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 12
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+
+    - name: Resolve installed Playwright version
+      if: inputs.chromium == 'true'
+      id: playwright
+      shell: bash
+      run: |
+        version=$(node -p "require('playwright/package.json').version")
+        echo "version=$ImageOS-$version" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@v4
+      if: inputs.chromium == 'true'
+      id: chromium
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/.local/share/fonts/playwright
+        key: chromium-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+    - name: Prepare Chromium and verify the runner's shared libraries
+      if: inputs.chromium == 'true'
+      shell: bash
+      env:
+        CACHE_HIT: ${{ steps.chromium.outputs.cache-hit }}
+      run: |
+        # Ubuntu's runner already has the shared libraries, but lacks Playwright's
+        # extra fonts. Cache only unprivileged font files, never apt state.
+        if [[ "$CACHE_HIT" == true ]] &&
+           test -x "$(node -p "require('playwright').chromium.executablePath()")" &&
+           fc-list :lang=zh family | grep -F 'WenQuanYi Zen Hei' &&
+           node -e "require('playwright').chromium.launch().then(browser => browser.close())"; then
+          exit 0
+        fi
+        pnpm exec playwright install --with-deps chromium
+        fonts="$HOME/.local/share/fonts/playwright"
+        mkdir -p "$fonts"
+        dpkg-query -L fonts-freefont-ttf fonts-ipafont-gothic fonts-tlwg-loma-otf \
+          fonts-unifont fonts-wqy-zenhei xfonts-cyrillic xfonts-scalable |
+          while read -r file; do
+            if [[ "$file" == /usr/share/fonts/* && -f "$file" ]]; then
+              cp --parents "$file" "$fonts"
+            fi
+          done
+        fc-list :lang=zh family | grep -F 'WenQuanYi Zen Hei'

@@ -7,33 +7,33 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+
   publish:
+    needs: verify
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v4
         with:
-          version: 12
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
 
       - name: Verify tag matches package.json version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -45,12 +45,16 @@ jobs:
             exit 1
           fi
 
-      - name: Enforce core zero reverse-dependency boundary
-        run: |
-          ! grep -rnE "from ['\"]\.\./" src/core/
-
-      - name: Build & run full test suite
-        run: rm -rf dist && pnpm typecheck && pnpm build && pnpm test
+      - name: Require the verified build artifact
+        env:
+          DIST_ID: ${{ needs.verify.outputs.dist-id }}
+        run: test -n "$DIST_ID"
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.verify.outputs.dist-id }}
+          merge-multiple: true
+          path: dist
+      - run: test -s dist/index.js && test -s dist/interfaces/cli.js
 
       - name: Publish ui-caliper to npm
         env:

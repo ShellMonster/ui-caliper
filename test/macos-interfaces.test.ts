@@ -53,7 +53,7 @@ async function runCliSubprocess(
   return new Promise((resolvePromise, reject) => {
     const child = spawn(
       process.execPath,
-      [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), ...args],
+      ['--import', 'tsx', resolve('src/interfaces/cli.ts'), ...args],
       {
         cwd: resolve('.'),
         env: envOverrides ? { ...process.env, ...envOverrides } : process.env,
@@ -568,7 +568,7 @@ describe('Real CLI & stdio MCP subprocess verification', () => {
   it('serves layout_probe_macos_scan over real stdio MCP child process', async () => {
     const child = spawn(
       process.execPath,
-      [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), 'mcp'],
+      ['--import', 'tsx', resolve('src/interfaces/cli.ts'), 'mcp'],
       { cwd: resolve('.'), stdio: ['pipe', 'pipe', 'pipe'] },
     );
     let stdout = '';
@@ -971,7 +971,7 @@ process.stdout.write(JSON.stringify(fixture));
       // Real stdio MCP subprocess with mock helper returning exit 5 + cancelled JSON
       const child = spawn(
         process.execPath,
-        [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), 'mcp'],
+        ['--import', 'tsx', resolve('src/interfaces/cli.ts'), 'mcp'],
         {
           cwd: resolve('.'),
           env: { ...process.env, ...envWithMock },
@@ -1104,7 +1104,7 @@ process.stdout.write(JSON.stringify(fixture));
       // Real stdio MCP subprocess: isError: true, ok: false, reportWriteErrors + partial results preserved
       const child = spawn(
         process.execPath,
-        [resolve('node_modules/tsx/dist/cli.mjs'), resolve('src/interfaces/cli.ts'), 'mcp'],
+        ['--import', 'tsx', resolve('src/interfaces/cli.ts'), 'mcp'],
         { cwd: resolve('.'), stdio: ['pipe', 'pipe', 'pipe'] },
       );
       let stdout = '';

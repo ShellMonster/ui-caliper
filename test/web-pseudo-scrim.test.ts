@@ -35,6 +35,7 @@ it.each([
   <div id="host" ${host === 'hidden' ? 'hidden' : ''}>${host === 'parent' ? front : ''}</div>
   ${host === 'parent' ? '' : front}`;
   const { results } = await scanUrls({
+    waitForReady: page => page.waitForLoadState('load'),
     urls: [`data:text/html,${encodeURIComponent(html)}`],
     viewports: [VIEWPORT_PRESETS['13inch']],
     captureScreenshots: 'never', exploreLayers: true, maxLayersPerPage: 1, isolateWatermarks: false,
@@ -62,6 +63,7 @@ it.each([
   <div role="menu"><button id="lower">Review</button></div>
   <div id="host"><div id="front" role="menu"><button id="details">Details</button></div></div>`;
   const { results } = await scanUrls({
+    waitForReady: page => page.waitForLoadState('load'),
     urls: [`data:text/html,${encodeURIComponent(html)}`],
     viewports: [VIEWPORT_PRESETS['13inch']],
     captureScreenshots: 'never', exploreLayers: true, maxLayersPerPage: limit, isolateWatermarks: false,

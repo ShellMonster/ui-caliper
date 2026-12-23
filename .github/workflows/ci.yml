@@ -6,53 +6,81 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+    outputs:
+      dist-id:
+        description: Immutable build artifact for the release job
+        value: ${{ jobs.checks.outputs.dist-id }}
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !inputs.release }}
 
 jobs:
-  verify:
+  checks:
+    outputs:
+      dist-id: ${{ steps.dist.outputs.artifact-id }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v4
         with:
-          version: 12
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Cache Playwright Chromium
-        id: playwright-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install Playwright Chromium
-        run: |
-          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-            pnpm exec playwright install --with-deps chromium
-          else
-            pnpm exec playwright install-deps chromium
-          fi
-
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - name: Enforce core zero reverse-dependency boundary
         run: |
           ! grep -rnE "from ['\"]\.\./" src/core/
+      - run: pnpm typecheck
+      - run: rm -rf dist && pnpm build
+      - run: pnpm corpus:check
+      - run: npm pack --dry-run --ignore-scripts
+      - uses: actions/upload-artifact@v4
+        id: dist
+        if: inputs.release
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Typecheck, Build & Test
-        run: rm -rf dist && pnpm typecheck && pnpm build && pnpm test
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [node, integration, layers, reliability, ipc, layout, interfaces]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          chromium: ${{ matrix.shard != 'node' }}
+      - name: Run test shard
+        run: node --import tsx scripts/ci-tests.mjs ${{ matrix.shard }} ${{ strategy.job-total }}
+      - name: Evaluate all four platforms including the Chromium DOM driver
+        if: matrix.shard == 'layers'
+        run: pnpm exec tsx evaluation/cli.ts --preset four-platform-scaled
+      - name: Smoke check CLI and doctor with Chromium installed
+        if: matrix.shard == 'interfaces'
+        run: pnpm build && node dist/interfaces/cli.js --help && node dist/interfaces/cli.js doctor --json
 
-      - name: Smoke check CLI & doctor
-        run: node dist/interfaces/cli.js --help && node dist/interfaces/cli.js doctor --json
+  performance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          chromium: 'true'
+      - run: pnpm test:perf

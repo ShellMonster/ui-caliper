@@ -663,7 +663,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       outDir: extOutDir,
       captureScreenshots: 'always',
       analyzerOptions: { gridStepPx: 8 },
-      waitAfterLoadMs: 50,
+      waitForReady: page => page.waitForLoadState('load'),
     });
 
     expect(results).toHaveLength(1);
@@ -701,7 +701,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       captureScreenshots: 'always',
       exploreLayers: true,
       maxLayersPerPage: 6,
-      waitAfterLoadMs: 50,
+      waitForReady: page => page.waitForLoadState('load'),
     });
 
     // Base page + dropdown listbox + inactive tab-panel (dangerous "删除账号" button must be skipped!)
@@ -765,7 +765,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       exploreLayers: true,
       maxLayersPerPage: 4,
       isolateWatermarks: false,
-      waitAfterLoadMs: 30,
+      waitForReady: page => page.waitForLoadState('load'),
     });
 
     const base = results.find((result) => result.layer?.kind === 'base');
@@ -792,7 +792,8 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     ).toBe(true);
   }, 30_000);
 
-  it.each([
+  // The static optics fixtures share only the read-only HTTP server. Each scan owns its browser.
+  it.concurrent.each([
     ['csp', 1], ['csp', 2], ['ordinary', 1], ['ordinary', 2],
     ['pseudo', 1], ['pseudo', 2], ['direction', 2], ['radial', 2], ['conic', 2],
     ['gradient-mixed', 2], ['gradient-faint', 2],
@@ -803,6 +804,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     const restored: string[] = [];
     const { results } = await scanUrls({
       urls: [`${baseUrl}optics/${mode}`],
+      waitForReady: page => page.waitForLoadState('load'),
       viewports: [VIEWPORT_PRESETS['13inch']],
       captureScreenshots: 'never',
       exploreLayers: true,
@@ -849,7 +851,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       exploreLayers: true,
       maxLayersPerPage: 4,
       isolateWatermarks: false,
-      waitAfterLoadMs: 30,
+      waitForReady: page => page.waitForLoadState('load'),
       beforeScan: async (page) => {
         const originalEvaluate = page.evaluate.bind(page);
         page.evaluate = ((pageFunction: unknown, arg?: unknown) => {
@@ -891,7 +893,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       captureScreenshots: 'never',
       exploreLayers: true,
       maxLayersPerPage: 10,
-      waitAfterLoadMs: 50,
+      waitForReady: page => page.waitForLoadState('load'),
     });
 
     // 1. Base layer keeps real underlying main page buttons & excludes the initially visible dialog!
@@ -997,7 +999,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         captureScreenshots: 'never',
         exploreLayers: true,
         maxLayersPerPage: 8,
-        waitAfterLoadMs: 30,
+        waitForReady: page => page.waitForLoadState('load'),
       });
 
       const baseRes = results.find((r) => r.layer?.kind === 'base');
@@ -1117,7 +1119,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         lang: 'en',
         captureScreenshots: 'never',
         checkPillOptical: true,
-        waitAfterLoadMs: 30,
+        waitForReady: page => page.waitForLoadState('load'),
       });
 
       const findings = results[0].analysis.findings;
@@ -1220,7 +1222,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         viewports: [VIEWPORT_PRESETS['13inch']],
         captureScreenshots: 'never',
         checkPillOptical: false,
-        waitAfterLoadMs: 30,
+        waitForReady: page => page.waitForLoadState('load'),
       });
 
       const overflows = results[0].analysis.findings.filter(
@@ -1465,7 +1467,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         isolateWatermarks: true,
         exploreLayers: true,
         maxLayersPerPage: 4,
-        waitAfterLoadMs: 50,
+        waitForReady: page => page.waitForLoadState('load'),
         beforeScan: async (page) => {
           // Verify baseline watermark is present before scan
           await page.waitForSelector('#wm-shield-target');
@@ -1769,7 +1771,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         isolateWatermarks: true,
         exploreLayers: true,
         maxLayersPerPage: 4,
-        waitAfterLoadMs: 50,
+        waitForReady: page => page.waitForLoadState('load'),
       });
 
       const base = results.find((r) => r.layer?.kind === 'base')!;
@@ -1938,7 +1940,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
           captureScreenshots: 'never',
           exploreLayers: true,
           maxLayersPerPage: 2,
-          waitAfterLoadMs: 50,
+          waitForReady: page => page.waitForLoadState('load'),
         });
         const r2Drop = r2Scan.results.find((r) => r.layer?.kind === 'dropdown');
         expect(r2Drop).toBeDefined();
@@ -2158,7 +2160,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         checkPillOptical: true,
         exploreLayers: true,
         maxLayersPerPage: 5,
-        waitAfterLoadMs: 50,
+        waitForReady: page => page.waitForLoadState('load'),
       });
 
       const base = results.find((r) => r.layer?.kind === 'base');
@@ -2344,7 +2346,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
         checkPillOptical: false,
         exploreLayers: true,
         maxLayersPerPage: 6,
-        waitAfterLoadMs: 50,
+        waitForReady: page => page.waitForLoadState('load'),
         beforeScan: async (page) => {
           const ext = await page.evaluate(extractVisualAtomsInBrowser, { excludeOverlays: true });
           extractedBaseAtoms = ext.atoms;
