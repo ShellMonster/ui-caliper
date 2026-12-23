@@ -4,19 +4,11 @@ import {
   formatConfidenceScoreLabel,
 } from '../core/capture-evidence.js';
 import { normalizeReportLang } from '../core/i18n.js';
-import type {
-  AnalysisCoverage,
-  CoordUnit,
-  ExtractionConfidence,
-  GeometryEvidenceSource,
-  OpticalDisabledReason,
-  OpticalOcclusionSkip,
-  PageScanResult,
-  PlatformKind,
-  ReportLang,
-  SafeAreaEdgeCoverage,
-  SafeAreaEvidenceSource,
-} from '../core/types.js';
+import type { CoordUnit, ExtractionConfidence, PlatformKind, ReportLang } from '../core/types/base.js';
+import type { GeometryEvidenceSource, SafeAreaEdgeCoverage, SafeAreaEvidenceSource } from '../core/types/bounds.js';
+import type { AnalysisCoverage } from '../core/types/evidence.js';
+import type { OpticalDisabledReason, OpticalOcclusionSkip } from '../core/types/paint.js';
+import type { PageScanResult } from '../core/types/scan.js';
 
 export { formatConfidenceScoreLabel };
 

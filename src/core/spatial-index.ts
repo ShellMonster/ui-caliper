@@ -1,5 +1,5 @@
-import { compareCanonicalStrings } from './finding-collector.js';
-import type { BoxRect } from './types.js';
+import { compareCanonicalStrings } from './order.js';
+import type { BoxRect } from './types/bounds.js';
 
 /**
  * 4-vertex 2D oriented bounding quad: `[x0, y0, x1, y1, x2, y2, x3, y3]` in clockwise or counter-clockwise order.

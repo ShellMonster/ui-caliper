@@ -13,27 +13,17 @@ import {
   validateViewportDimensions,
 } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import { compareCanonicalStrings, compareVisualAtoms, finalizeFindings } from './finding-collector.js';
-import type {
-  AlignmentStatus,
-  AnalyzerOptions,
-  AtomDecision,
-  Axis,
-  CoordUnit,
-  EdgeBinding,
-  EdgeEvaluation,
-  EdgeType,
-  FindingRule,
-  GridMetrics,
-  LayerMeta,
-  LayoutFinding,
-  OverlayDto,
-  PixelRail,
-  RailGridAnalysis,
-  ReportLang,
-  TruncationDiagnostics,
-  VisualAtom,
-} from './types.js';
+import { finalizeFindings } from './finding-collector.js';
+import { compareCanonicalStrings, compareVisualAtoms } from './order.js';
+import type { RailGridAnalysis } from './types/analysis.js';
+import type { VisualAtom } from './types/atom.js';
+import type { Axis, CoordUnit, EdgeType, ReportLang } from './types/base.js';
+import type { AnalyzerOptions } from './types/config.js';
+import type { FindingRule, LayoutFinding } from './types/l0/finding.js';
+import type { GridMetrics, TruncationDiagnostics } from './types/l0/metrics.js';
+import type { OverlayDto } from './types/l0/overlay.js';
+import type { AlignmentStatus, AtomDecision, EdgeBinding, EdgeEvaluation, PixelRail } from './types/l0/rail.js';
+import type { LayerMeta } from './types/scope.js';
 
 export {
   MAX_VIEWPORT_HEIGHT,

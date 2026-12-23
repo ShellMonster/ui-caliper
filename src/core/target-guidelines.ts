@@ -1,7 +1,10 @@
 import { hitBoundsKind, resolveHitRect } from './capture-evidence.js';
 import { GUIDELINE_CATALOG } from './guideline-catalog.js';
 import { buildSpatialIndex } from './spatial-index.js';
-import type { BoxRect, GuidelineItem, ReportLang, VisualAtom } from './types.js';
+import type { VisualAtom } from './types/atom.js';
+import type { ReportLang } from './types/base.js';
+import type { BoxRect } from './types/bounds.js';
+import type { GuidelineItem } from './types/l1/guideline.js';
 
 export const MAX_GUIDELINE_ITEMS = 20;
 

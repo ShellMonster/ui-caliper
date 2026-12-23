@@ -1,7 +1,35 @@
 // ---------------------------------------------------------------------------
 // Core Platform-Agnostic Engines (zero DOM / browser / mobile SDK dependencies)
 // ---------------------------------------------------------------------------
-export * from './core/types.js';
+export * from './core/types/base.js';
+export type {
+  AtomBoundsEvidence,
+  BodyMargins,
+  BoxRect,
+  CropRect,
+  GeometryEvidenceSource,
+  LayoutMargins,
+  SafeAreaEdgeCoverage,
+  SafeAreaEvidenceSource,
+  SafeAreaInsets,
+  SnapshotSafeArea,
+} from './core/types/bounds.js';
+export * from './core/types/scope.js';
+export * from './core/types/atom.js';
+export * from './core/types/signals.js';
+export * from './core/types/observation.js';
+export * from './core/types/paint.js';
+export * from './core/types/evidence.js';
+export * from './core/types/config.js';
+export * from './core/types/analysis.js';
+export * from './core/types/scan.js';
+export * from './core/types/l0/finding.js';
+export * from './core/types/l0/rail.js';
+export type { GridMetrics, PerfStats, TruncationDiagnostics } from './core/types/l0/metrics.js';
+export type { PopoverLayerRuleOptions } from './core/types/l0/options.js';
+export * from './core/types/l0/overlay.js';
+export * from './core/types/l1/guideline.js';
+export * from './core/types/l2/spec.js';
 export { GUIDELINE_CATALOG, GUIDELINE_PROFILES } from './core/guideline-catalog.js';
 export { measureBodyMargins, validateGuidelineProfile, validateLayoutSpec } from './core/guidelines.js';
 export {
@@ -121,12 +149,14 @@ export type {
 // ---------------------------------------------------------------------------
 export { analyzeCaptureSnapshot } from './runtime/node-pipeline.js';
 export type { SnapshotAnalyzeOptions } from './runtime/node-pipeline.js';
+export { writeScanReportFiles } from './runtime/report-writer.js';
+export type { WriteReportResult } from './runtime/report-writer.js';
 
 // ---------------------------------------------------------------------------
 // Report Generators
 // ---------------------------------------------------------------------------
-export { buildHtmlReport, writeScanReportFiles } from './report/html-report.js';
-export type { HtmlReportOptions, WriteReportResult } from './report/html-report.js';
+export { buildHtmlReport } from './report/html-report.js';
+export type { HtmlReportOptions } from './report/html-report.js';
 export {
   describeFinding,
   diffScanFindings,
@@ -134,7 +164,7 @@ export {
   formatSpacingMeasuredUnit,
   toReportFinding,
 } from './report/finding-evidence.js';
-export type { FindingEvidence, ReportFinding, ScanView, WebScanTimings, LayerAttempt, FindingChange, ScanDiffOptions } from './report/finding-evidence.js';
+export type { FindingEvidence, ReportFinding, FindingChange, ScanDiffOptions } from './report/finding-evidence.js';
 export {
   coverageDisclaimer,
   formatEvidenceSource,

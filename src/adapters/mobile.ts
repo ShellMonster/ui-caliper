@@ -10,16 +10,12 @@ import {
 import type { PillOpticalOptions } from '../core/pill-optical.js';
 import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../runtime/node-pipeline.js';
 import type { SpacingRuleOptions } from '../core/spacing-rules.js';
-import {
-  VALID_LAYER_KINDS,
-  type AnalyzerOptions,
-  type BoxRect,
-  type CaptureSnapshot,
-  type LayerKind,
-  type LayerMeta,
-  type PageScanResult,
-  type ReportLang,
-} from '../core/types.js';
+import { VALID_LAYER_KINDS, type LayerKind, type ReportLang } from '../core/types/base.js';
+import type { BoxRect } from '../core/types/bounds.js';
+import type { AnalyzerOptions } from '../core/types/config.js';
+import type { CaptureSnapshot } from '../core/types/observation.js';
+import type { PageScanResult } from '../core/types/scan.js';
+import type { LayerMeta } from '../core/types/scope.js';
 import {
   captureAndroidDeviceSnapshots,
   loadAndroidDumpSnapshots,

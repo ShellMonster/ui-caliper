@@ -1,6 +1,7 @@
 import { clamp, round2 } from '../core/geometry.js';
 import { buildSpatialIndex } from '../core/spatial-index.js';
-import type { BoxRect, VisualAtom } from '../core/types.js';
+import type { VisualAtom } from '../core/types/atom.js';
+import type { BoxRect } from '../core/types/bounds.js';
 
 export interface NativeLayerOcclusionNode {
   /** Index of the enclosing parent layer in the same frame (`null` for root-level layers). */

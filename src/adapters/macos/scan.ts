@@ -4,11 +4,9 @@ import { createPngFrame } from '../../core/png-codec.js';
 import type { CropPlanOptions } from '../../core/crops.js';
 import type { PillOpticalOptions } from '../../core/pill-optical.js';
 import type { SpacingRuleOptions } from '../../core/spacing-rules.js';
-import type {
-  AnalyzerOptions,
-  PageScanResult,
-  ReportLang,
-} from '../../core/types.js';
+import type { ReportLang } from '../../core/types/base.js';
+import type { AnalyzerOptions } from '../../core/types/config.js';
+import type { PageScanResult } from '../../core/types/scan.js';
 import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../../runtime/node-pipeline.js';
 import {
   captureMacOSWindow,

@@ -5,34 +5,29 @@ import { describe, expect, it } from 'vitest';
 import { formatConfidenceScoreLabel } from '../src/core/capture-evidence.js';
 import { analyzeRailGrid, formatOverlayFindingBadge } from '../src/core/rails.js';
 import { FINDING_RULES, RULE_CATALOG } from '../src/core/rule-catalog.js';
-import type { FindingRule, LayoutFinding, PageScanResult, VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
+import type { FindingRule, LayoutFinding } from '../src/core/types/l0/finding.js';
+import type { PageScanResult } from '../src/core/types/scan.js';
 import { describeFinding, toReportFinding } from '../src/report/finding-evidence.js';
 import { violations } from './support/architecture.js';
 
 const REPO_ROOT = resolve(__dirname, '..');
 const CJK_RE = /[\u4e00-\u9fff]/;
 
-// Exact, sorted transitional baseline exemptions for pre-existing violations on 064fb1a.
-// This list MUST ONLY shrink across A1-A6 and be empty at the end of Step A.
+// Exact, sorted transitional baseline exemptions for pre-existing >800-line files (to be split in A3-A6).
+// Zero cycles, zero forbidden layer edges, and zero tier violations remain after A1.
 const TRANSITIONAL_ARCHITECTURE_VIOLATIONS: readonly string[] = [
-  'adapters/android/index.ts -> core/geometry.ts -> core/types.ts -> core/rule-catalog.ts -> core/types.ts',
-  'adapters/android/index.ts lines 2046',
-  'adapters/ios/index.ts lines 1625',
-  'adapters/macos/mapper.ts lines 991',
+  'adapters/android/index.ts lines 2041',
+  'adapters/ios/index.ts lines 1619',
+  'adapters/macos/mapper.ts lines 987',
   'adapters/macos/protocol.ts lines 1178',
-  'adapters/web/browser.ts forbidden -> report/finding-evidence.ts',
-  'adapters/web/browser.ts forbidden -> report/html-report.ts',
-  'adapters/web/browser.ts lines 1488',
-  'adapters/web/dom-extractor.ts lines 8370',
-  'adapters/web/layer-browser-probe.ts lines 1397',
-  'core/capture-evidence.ts lines 808',
-  'core/guideline-catalog.ts tier -> core/rule-catalog.ts',
-  'core/pill-optical.ts lines 2929',
-  'core/rails.ts lines 1925',
-  'core/spacing-rules.ts lines 3341',
-  'core/target-guidelines.ts tier -> core/finding-collector.ts',
-  'core/target-guidelines.ts tier -> core/rule-catalog.ts',
-  'core/types.ts lines 1049',
+  'adapters/web/browser.ts lines 1485',
+  'adapters/web/dom-extractor.ts lines 8364',
+  'adapters/web/layer-browser-probe.ts lines 1398',
+  'core/capture-evidence.ts lines 803',
+  'core/pill-optical.ts lines 2925',
+  'core/rails.ts lines 1915',
+  'core/spacing-rules.ts lines 3330',
   'interfaces/mcp.ts lines 1050',
 ];
 

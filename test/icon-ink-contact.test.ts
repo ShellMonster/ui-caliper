@@ -5,7 +5,7 @@ import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.j
 import { analyzePillOpticalAlignment, measurePillOpticalInImage } from '../src/core/pill-optical.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { decodePng, type PixelImage } from '../src/core/png-codec.js';
-import type { VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
 
 let browser: Browser;
 beforeAll(async () => {

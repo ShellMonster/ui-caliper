@@ -1,5 +1,6 @@
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../core/geometry.js';
-import type { AnalyzerOptions, ReportLang, ViewportPreset } from '../core/types.js';
+import type { ReportLang, ViewportPreset } from '../core/types/base.js';
+import type { AnalyzerOptions } from '../core/types/config.js';
 
 export { parseViewportSpec, VIEWPORT_PRESETS };
 

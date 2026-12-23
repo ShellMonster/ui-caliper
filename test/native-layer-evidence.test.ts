@@ -15,7 +15,7 @@ import {
 } from '../src/core/pill-optical.js';
 import { createPixelImage, decodePng, encodePng, type PixelImage } from '../src/core/png-codec.js';
 import { computeSharedFrameOpticalOcclusions } from '../src/adapters/native-layer-occlusions.js';
-import type { BoxRect } from '../src/core/types.js';
+import type { BoxRect } from '../src/core/types/bounds.js';
 
 function box(left: number, top: number, width: number, height: number): BoxRect {
   const right = Math.round((left + width) * 100) / 100;

@@ -8,17 +8,11 @@ import { validateLayoutMargins } from '../../core/guidelines.js';
 import { round2 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { decodePng, framePixels, MAX_PNG_INPUT_BYTES, type PixelImage } from '../../core/png-codec.js';
-import type {
-  AtomKind,
-  BoxRect,
-  CaptureSnapshot,
-  LayerKind,
-  LayerMeta,
-  LayoutMargins,
-  ReportLang,
-  SnapshotSafeArea,
-  VisualAtom,
-} from '../../core/types.js';
+import type { VisualAtom } from '../../core/types/atom.js';
+import type { AtomKind, LayerKind, ReportLang } from '../../core/types/base.js';
+import type { BoxRect, LayoutMargins, SnapshotSafeArea } from '../../core/types/bounds.js';
+import type { CaptureSnapshot } from '../../core/types/observation.js';
+import type { LayerMeta } from '../../core/types/scope.js';
 import {
   computeSharedFrameOpticalOcclusions,
   type NativeLayerOcclusionNode,

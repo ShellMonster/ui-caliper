@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyzePillOpticalAlignment, type PillOpticalOptions } from '../src/core/pill-optical.js';
 import { createPixelImage } from '../src/core/png-codec.js';
-import type { VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
 
 interface Button {
   badge?: string;

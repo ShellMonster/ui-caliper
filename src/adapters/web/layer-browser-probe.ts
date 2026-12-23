@@ -1,4 +1,5 @@
-import type { BoxRect, LayerKind } from '../../core/types.js';
+import type { LayerKind } from '../../core/types/base.js';
+import type { BoxRect } from '../../core/types/bounds.js';
 import type { ScrimCandidate } from './pixel-shields.js';
 
 export interface DiscoveredInitialOverlay {

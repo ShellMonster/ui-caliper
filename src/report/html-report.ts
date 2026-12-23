@@ -1,5 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { basename, resolve } from 'node:path';
+import { basename } from 'node:path';
 import { normalizeReportLang } from '../core/i18n.js';
 import { formatGuidelineEvidence } from './guideline-evidence.js';
 import { GUIDELINE_CATALOG } from '../core/guideline-catalog.js';
@@ -8,7 +7,8 @@ import {
   VALID_LAYER_KINDS,
   type LayerKind,
   type ReportLang,
-} from '../core/types.js';
+} from '../core/types/base.js';
+import type { ScanView } from '../core/types/scan.js';
 import {
   formatConfidenceScoreLabel,
   formatEvidenceSource,
@@ -18,7 +18,7 @@ import {
   type ViewCoverageSummary,
 } from './coverage-summary.js';
 import {
-  describeFinding, type ScanView,
+  describeFinding,
   formatSpacingMeasuredUnit,
   toReportFinding,
 } from './finding-evidence.js';
@@ -493,59 +493,4 @@ export function buildHtmlReport(
   </script>
 </body>
 </html>`;
-}
-
-export interface WriteReportResult {
-  readonly reportJsonPath?: string;
-  readonly reportHtmlPath?: string;
-  readonly errors: readonly string[];
-}
-
-/**
- * Writes `report.json` and `report.html` independently so a failure in HTML generation/writing
- * never blocks persisting `report.json`, and returns explicit error details instead of swallowing them.
- */
-export async function writeScanReportFiles(
-  results: readonly ScanView[],
-  outDir: string,
-  options: HtmlReportOptions = {},
-): Promise<WriteReportResult> {
-  const absOut = resolve(outDir);
-  const errors: string[] = [];
-  let reportJsonPath: string | undefined;
-  let reportHtmlPath: string | undefined;
-
-  try {
-    await mkdir(absOut, { recursive: true });
-  } catch (err) {
-    errors.push(`mkdir(${absOut}): ${err instanceof Error ? err.message : String(err)}`);
-    return { errors };
-  }
-
-  const lang: ReportLang = normalizeReportLang(options.lang);
-  const jsonTarget = resolve(absOut, 'report.json');
-  try {
-    const report = results.map(view => ({
-      ...view,
-      analysis: {
-        ...view.analysis,
-        findings: view.analysis.findings.map(f => toReportFinding(f, view)),
-      },
-      coverageSummary: summarizeViewCoverage(view, lang),
-    }));
-    await writeFile(jsonTarget, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-    reportJsonPath = jsonTarget;
-  } catch (err) {
-    errors.push(`write report.json: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  const htmlTarget = resolve(absOut, 'report.html');
-  try {
-    await writeFile(htmlTarget, buildHtmlReport(results, options), 'utf8');
-    reportHtmlPath = htmlTarget;
-  } catch (err) {
-    errors.push(`write report.html: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  return { reportJsonPath, reportHtmlPath, errors };
 }

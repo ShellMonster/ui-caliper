@@ -7,7 +7,9 @@ import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { decodePng, type PixelImage } from '../src/core/png-codec.js';
 import { analyzeRailGrid, mergeAdditionalFindings } from '../src/core/rails.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
-import type { BoxRect, LayoutFinding, VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
+import type { BoxRect } from '../src/core/types/bounds.js';
+import type { LayoutFinding } from '../src/core/types/l0/finding.js';
 
 function box(left: number, top: number, width: number, height: number): BoxRect {
   return {

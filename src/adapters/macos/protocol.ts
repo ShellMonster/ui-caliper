@@ -1,4 +1,4 @@
-import type { BoxRect } from '../../core/types.js';
+import type { BoxRect } from '../../core/types/bounds.js';
 import {
   MACOS_CAPTURE_SCHEMA_VERSION,
   MACOS_PLATFORM,

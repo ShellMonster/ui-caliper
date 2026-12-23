@@ -21,7 +21,7 @@ import {
   analyzePillOpticalAlignment,
   measurePillOpticalInImage,
 } from '../src/core/pill-optical.js';
-import { writeScanReportFiles } from '../src/report/html-report.js';
+import { writeScanReportFiles } from '../src/runtime/report-writer.js';
 import {
   createPixelImage,
   cropPixelImage,
@@ -30,7 +30,7 @@ import {
   type PixelImage,
 } from '../src/core/png-codec.js';
 import { analyzeRailGrid, buildOverlayDto } from '../src/core/rails.js';
-import type { VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
 
 function fillRect(
   img: PixelImage,

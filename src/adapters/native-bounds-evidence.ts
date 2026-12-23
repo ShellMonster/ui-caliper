@@ -1,12 +1,7 @@
 import { validateSafeAreaInsets } from '../core/capture-evidence.js';
 import { round2, validateBoxRect } from '../core/geometry.js';
-import type {
-  AtomBoundsEvidence,
-  BoxRect,
-  SafeAreaInsets,
-  SnapshotSafeArea,
-  VisualAtom,
-} from '../core/types.js';
+import type { VisualAtom } from '../core/types/atom.js';
+import type { AtomBoundsEvidence, BoxRect, SafeAreaInsets, SnapshotSafeArea } from '../core/types/bounds.js';
 
 export type NativeMeasurementSource = 'native-view' | 'pixel-refined';
 

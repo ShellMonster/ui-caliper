@@ -1,7 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
-import { diffScanFindings, type ScanView } from '../src/report/finding-evidence.js';
+import type { ScanView } from '../src/core/types/scan.js';
+import { diffScanFindings } from '../src/report/finding-evidence.js';
 import { createServer } from 'node:http';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

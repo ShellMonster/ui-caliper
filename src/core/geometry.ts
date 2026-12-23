@@ -1,4 +1,5 @@
-import type { BoxRect, ViewportPreset } from './types.js';
+import type { ViewportPreset } from './types/base.js';
+import type { BoxRect } from './types/bounds.js';
 
 export const MIN_VIEWPORT_WIDTH = 200;
 export const MAX_VIEWPORT_WIDTH = 7680;

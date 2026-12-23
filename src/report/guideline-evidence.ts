@@ -1,4 +1,4 @@
-import type { GuidelineItem } from '../core/types.js';
+import type { GuidelineItem } from '../core/types/l1/guideline.js';
 
 export function formatGuidelineEvidence(item: GuidelineItem, en: boolean): string {
   const { unit, referenceValue } = item;

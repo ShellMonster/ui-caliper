@@ -30,7 +30,9 @@ import {
   parseMobileDensity,
   parseScanRequest,
 } from '../src/interfaces/request-schema.js';
-import type { LayoutFinding, PageScanResult, VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
+import type { LayoutFinding } from '../src/core/types/l0/finding.js';
+import type { PageScanResult } from '../src/core/types/scan.js';
 
 function atom(id: string, left: number, top: number, width: number, height: number): VisualAtom {
   return {

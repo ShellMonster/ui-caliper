@@ -10,7 +10,8 @@ import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage } from '../src/core/png-codec.js';
 import { buildOverlayDto, analyzeRailGrid, computeGridScore } from '../src/core/rails.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
-import type { PageScanResult, VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
+import type { PageScanResult } from '../src/core/types/scan.js';
 
 function atom(
   id: string,

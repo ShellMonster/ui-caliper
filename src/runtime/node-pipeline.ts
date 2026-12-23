@@ -1,27 +1,29 @@
-import { constants, type BigIntStats } from 'node:fs';
-import { mkdir, open, stat, writeFile, type FileHandle } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
-import { summarizeViewCoverage } from '../report/coverage-summary.js';
-import { toReportFinding } from '../report/finding-evidence.js';
-import { buildHtmlReport } from '../report/html-report.js';
+import { resolve } from 'node:path';
 import { planFindingCrops, type CropPlanOptions, type PlannedFindingCrop } from '../core/crops.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../core/offscreen-redline.js';
 import { normalizeReportLang } from '../core/i18n.js';
 import { analyzeAtomsAndOptical } from '../core/pipeline.js';
 import { decodePng, encodePng, framePixels } from '../core/png-codec.js';
 import { buildOverlayDto } from '../core/rails.js';
-import type {
-  AnalyzerOptions,
-  CaptureSnapshot,
-  FindingCropArtifact,
-  LayoutFinding,
-  OpticalOcclusionOverflow,
-  PageScanResult,
-  ReportLang,
-  RailGridAnalysis,
-} from '../core/types.js';
+import type { RailGridAnalysis } from '../core/types/analysis.js';
+import type { ReportLang } from '../core/types/base.js';
+import type { AnalyzerOptions } from '../core/types/config.js';
+import type { FindingCropArtifact, LayoutFinding } from '../core/types/l0/finding.js';
+import type { CaptureSnapshot } from '../core/types/observation.js';
+import type { OpticalOcclusionOverflow } from '../core/types/paint.js';
+import type { PageScanResult } from '../core/types/scan.js';
 import type { PillOpticalOptions } from '../core/pill-optical.js';
 import type { SpacingRuleOptions } from '../core/spacing-rules.js';
+import {
+  nativeArtifactWriter,
+  protectNativeInputs,
+  writeNativeReports,
+  type OutputPathChecker,
+  type ProtectedInput,
+} from './report-writer.js';
+
+export { protectNativeInputs, writeNativeReports };
+export type { ProtectedInput };
 
 export interface SnapshotAnalyzeOptions {
   readonly analyzerOptions?: AnalyzerOptions;
@@ -35,131 +37,11 @@ export interface SnapshotAnalyzeOptions {
   readonly outDir?: string;
   readonly filePrefix?: string;
   /** Shared by all layers so an output cannot replace a later frame's input. */
-  readonly checkOutputPath?: (path: string, file: BigIntStats) => void | Promise<void>;
+  readonly checkOutputPath?: OutputPathChecker;
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;
   readonly showGlobalRails?: boolean;
-}
-
-type FileIdentity = Pick<BigIntStats, 'dev' | 'ino'>;
-
-/** A path can change between reading a CLI input and starting a scan. */
-export type ProtectedInput = string | (FileIdentity & {
-  readonly path: string;
-  readonly canonicalPath: string;
-});
-
-function identity({ dev, ino }: FileIdentity): string {
-  return `${dev}:${ino}`;
-}
-
-/** Pin read-time identities and recheck both names when publishing each artifact. */
-export async function protectNativeInputs(paths: readonly (ProtectedInput | undefined)[]) {
-  const inputs = new Map<string, string>();
-  const names = new Set<string>();
-  for (const entry of paths) {
-    if (!entry) continue;
-    if (typeof entry === 'string') {
-      names.add(resolve(entry));
-    } else {
-      inputs.set(identity(entry), entry.path);
-      names.add(entry.path);
-      names.add(entry.canonicalPath);
-    }
-  }
-  const refresh = async () => {
-    for (const path of names) {
-      inputs.set(identity(await stat(path, { bigint: true })), path);
-    }
-  };
-  await refresh();
-  return async (target: string, file: BigIntStats) => {
-    // A dev server can replace the input after readiness, e.g. on the first request.
-    await refresh();
-    const input = inputs.get(identity(file));
-    if (input) throw new Error(`Output ${target} conflicts with scan input ${input}`);
-  };
-}
-
-async function writeNativeFile(
-  target: string,
-  data: Buffer | string,
-  checkOutputPath: SnapshotAnalyzeOptions['checkOutputPath'],
-): Promise<string> {
-  // Never truncate by pathname. Pin the file first, even if it appeared during rendering.
-  let file: FileHandle;
-  let existing = false;
-  try {
-    file = await open(target, 'wx');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    file = await open(target, constants.O_WRONLY | constants.O_NONBLOCK);
-    existing = true;
-  }
-  try {
-    const info = await file.stat({ bigint: true });
-    if (!info.isFile()) throw new Error(`Output ${target} is not a regular file`);
-    await checkOutputPath?.(target, info);
-    if (existing) await file.truncate(0);
-    await writeFile(file, data);
-    // A renamed descriptor is safe to write, but its old path is no longer our artifact.
-    if (identity(await stat(target, { bigint: true })) !== identity(info)) {
-      throw new Error(`Output ${target} changed during write`);
-    }
-    return identity(info);
-  } finally {
-    await file.close();
-  }
-}
-
-function nativeArtifactWriter(
-  checkOutputPath: SnapshotAnalyzeOptions['checkOutputPath'],
-  errors: string[],
-  rejectAliases = false,
-) {
-  const written = rejectAliases ? new Map<string, string>() : undefined;
-  const check = written ? (target: string, file: BigIntStats) => {
-    const previous = written.get(identity(file));
-    if (previous) throw new Error(`Output ${target} conflicts with written report ${previous}`);
-    return checkOutputPath?.(target, file);
-  } : checkOutputPath;
-  return async (target: string, render: () => Buffer | string): Promise<string | undefined> => {
-    try {
-      await mkdir(dirname(target), { recursive: true });
-      const id = await writeNativeFile(target, render(), check);
-      written?.set(id, target);
-      return target;
-    } catch (err) {
-      errors.push(`write ${target}: ${err instanceof Error ? err.message : String(err)}`);
-      return undefined;
-    }
-  };
-}
-
-export async function writeNativeReports(
-  results: readonly PageScanResult[],
-  outDir: string | undefined,
-  lang: ReportLang | undefined,
-  checkOutputPath: SnapshotAnalyzeOptions['checkOutputPath'],
-  artifactErrors: readonly string[],
-) {
-  if (!outDir) return {};
-  const reportWriteErrors = [...artifactErrors];
-  const saveReport = nativeArtifactWriter(checkOutputPath, reportWriteErrors, true);
-  const reportJsonPath = await saveReport(resolve(outDir, 'report.json'), () => {
-    const report = results.map(view => ({
-      ...view,
-      analysis: {
-        ...view.analysis,
-        findings: view.analysis.findings.map(f => toReportFinding(f, view)),
-      },
-      coverageSummary: summarizeViewCoverage(view, lang),
-    }));
-    return `${JSON.stringify(report, null, 2)}\n`;
-  });
-  const reportHtmlPath = await saveReport(resolve(outDir, 'report.html'), () => buildHtmlReport(results, { lang }));
-  return { reportJsonPath, reportHtmlPath, reportWriteErrors: reportWriteErrors.length ? reportWriteErrors : undefined };
 }
 
 export function sanitizeArtifactSlug(raw: string): string {

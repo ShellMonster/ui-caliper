@@ -18,7 +18,10 @@ vi.mock('../src/adapters/web/browser.js', async () => {
 
 import * as pkg from '../src/index.js';
 import { createPixelImage, encodePng } from '../src/core/png-codec.js';
-import type { AnalysisCoverage, PageScanResult, PlatformKind, VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
+import type { PlatformKind } from '../src/core/types/base.js';
+import type { AnalysisCoverage } from '../src/core/types/evidence.js';
+import type { PageScanResult } from '../src/core/types/scan.js';
 import {
   buildCliSummaryJson,
   formatCliReportCoverageLines,

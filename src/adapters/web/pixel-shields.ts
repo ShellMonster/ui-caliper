@@ -1,5 +1,5 @@
 import type { Page } from 'playwright';
-import type { VisualAtom } from '../../core/types.js';
+import type { VisualAtom } from '../../core/types/atom.js';
 
 export interface ScrimCandidate {
   mask: Element;

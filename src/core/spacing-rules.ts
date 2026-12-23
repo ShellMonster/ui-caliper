@@ -24,22 +24,11 @@ import { finalizeFindings } from './finding-collector.js';
 import { RULE_CATALOG } from './rule-catalog.js';
 import { retainCanonicalAtoms } from './rails.js';
 import { buildSpatialIndex, obbIntersects, type SpatialIndex } from './spatial-index.js';
-import type {
-  BoxRect,
-  CoordUnit,
-  FindingAxis,
-  FindingRule,
-  LayerKind,
-  LayoutFinding,
-  PlatformKind,
-  ReportLang,
-  SafeAreaEvidenceSource,
-  SafeAreaInsets,
-  SnapshotSafeArea,
-  SpacingAnnotation,
-  TruncationDiagnostics,
-  VisualAtom,
-} from './types.js';
+import type { VisualAtom } from './types/atom.js';
+import type { CoordUnit, FindingAxis, LayerKind, PlatformKind, ReportLang } from './types/base.js';
+import type { BoxRect, SafeAreaEvidenceSource, SafeAreaInsets, SnapshotSafeArea } from './types/bounds.js';
+import type { FindingRule, LayoutFinding, SpacingAnnotation } from './types/l0/finding.js';
+import type { TruncationDiagnostics } from './types/l0/metrics.js';
 
 export interface SpacingRuleOptions {
   /** Target platform. Mobile-only rules (`safe-area-violation`, `touch-target-too-small`) activate only on `'ios'` / `'android'` (never `'web'` or `'macos'`). Default: `'web'` */

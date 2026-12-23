@@ -42,34 +42,31 @@ import {
 } from './pixel-shields.js';
 import type { PillOpticalOptions } from '../../core/pill-optical.js';
 import { analyzeAtomsAndOptical } from '../../core/pipeline.js';
-import { writeScanReportFiles } from '../../report/html-report.js';
-import type { LayerAttempt, ScanView, WebScanTimings } from '../../report/finding-evidence.js';
 import { MAX_PNG_PIXELS, MAX_PNG_DIMENSION, decodePng, type PixelImage } from '../../core/png-codec.js';
 import { buildOverlayDto } from '../../core/rails.js';
 import {
   attachCropPathsToAnalysis,
   buildCropArtifact,
   sanitizeArtifactSlug,
+} from '../../runtime/node-pipeline.js';
+import {
   protectNativeInputs,
   type ProtectedInput,
   writeNativeReports,
-} from '../../runtime/node-pipeline.js';
+  writeScanReportFiles,
+} from '../../runtime/report-writer.js';
 import {
   clearRailCanvasOverlayInBrowser,
   renderRailCanvasOverlayInBrowser,
 } from './redline-overlay.js';
-import {
-  VALID_LAYER_KINDS,
-  type AnalyzerOptions,
-  type BoxRect,
-  type FindingCropArtifact,
-  type LayerKind,
-  type LayerMeta,
-  type RailGridAnalysis,
-  type ReportLang,
-  type ViewportPreset,
-  type VisualAtom,
-} from '../../core/types.js';
+import type { RailGridAnalysis } from '../../core/types/analysis.js';
+import type { VisualAtom } from '../../core/types/atom.js';
+import { VALID_LAYER_KINDS, type LayerKind, type ReportLang, type ViewportPreset } from '../../core/types/base.js';
+import type { BoxRect } from '../../core/types/bounds.js';
+import type { AnalyzerOptions } from '../../core/types/config.js';
+import type { LayerAttempt, ScanView, WebScanTimings } from '../../core/types/scan.js';
+import type { FindingCropArtifact } from '../../core/types/l0/finding.js';
+import type { LayerMeta } from '../../core/types/scope.js';
 
 export { VIEWPORT_PRESETS };
 

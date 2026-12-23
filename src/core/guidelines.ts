@@ -2,11 +2,16 @@ import { defaultUnitForPlatform, validateAtomBoundsEvidence } from './capture-ev
 import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
 import { evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
-import type {
-  AnalysisCoverage, AnalyzerOptions, BodyMargins, BoxRect, CoordUnit, GuidelineAnalysis,
-  GuidelineItem, GuidelineProfile, LayoutDirection, LayoutFinding, LayoutMargins, LayoutScope, LayoutSpec,
-  PageDomMeta, PlatformKind, RailGridAnalysis, ReportLang, SafeAreaInsets, SpecViolation, VisualAtom,
-} from './types.js';
+import type { RailGridAnalysis } from './types/analysis.js';
+import type { VisualAtom } from './types/atom.js';
+import type { CoordUnit, LayoutDirection, PlatformKind, ReportLang } from './types/base.js';
+import type { BodyMargins, BoxRect, LayoutMargins, SafeAreaInsets } from './types/bounds.js';
+import type { AnalyzerOptions } from './types/config.js';
+import type { AnalysisCoverage } from './types/evidence.js';
+import type { LayoutFinding } from './types/l0/finding.js';
+import type { GuidelineAnalysis, GuidelineItem, GuidelineProfile } from './types/l1/guideline.js';
+import type { LayoutScope, LayoutSpec, SpecViolation } from './types/l2/spec.js';
+import type { PageDomMeta } from './types/signals.js';
 
 function record(value: unknown, path: string, keys: readonly string[]): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||

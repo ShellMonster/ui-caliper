@@ -23,7 +23,7 @@ import {
 } from '../src/adapters/native-bounds-evidence.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage, encodePng } from '../src/core/png-codec.js';
-import type { BoxRect } from '../src/core/types.js';
+import type { BoxRect } from '../src/core/types/bounds.js';
 
 function box(left: number, top: number, right: number, bottom: number): BoxRect {
   const width = Math.round((right - left) * 100) / 100;

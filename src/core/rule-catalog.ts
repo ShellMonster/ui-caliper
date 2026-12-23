@@ -1,4 +1,4 @@
-import type { FindingAxis, PlatformKind } from './types.js';
+import type { FindingAxis, PlatformKind } from './types/base.js';
 
 export const FINDING_RULES = [
   // 1. Sparse Pixel Rails & Dimension Alignment (6 rules)

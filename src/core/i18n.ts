@@ -1,4 +1,4 @@
-import type { ReportLang } from './types.js';
+import type { ReportLang } from './types/base.js';
 
 export function normalizeReportLang(lang: unknown): ReportLang {
   if (lang === undefined || lang === 'zh') return 'zh';

@@ -1,4 +1,5 @@
-import type { GuidelineProfile, PlatformKind } from './types.js';
+import type { PlatformKind } from './types/base.js';
+import type { GuidelineProfile } from './types/l1/guideline.js';
 
 export const PLATFORM_PROFILES = {
   android: 'material3', ios: 'ios-hig', web: 'web-wcag', macos: 'macos-hig',

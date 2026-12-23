@@ -1,15 +1,12 @@
-import { compareCanonicalStrings, compareVisualAtoms } from './finding-collector.js';
+import { compareCanonicalStrings, compareVisualAtoms } from './order.js';
 import { makeBoxRect, round2, validateViewportDimensions } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import type {
-  BoxRect,
-  CoordUnit,
-  LayoutFinding,
-  PageDomMeta,
-  ReportLang,
-  TruncationDiagnostics,
-  VisualAtom,
-} from './types.js';
+import type { VisualAtom } from './types/atom.js';
+import type { CoordUnit, ReportLang } from './types/base.js';
+import type { BoxRect } from './types/bounds.js';
+import type { LayoutFinding } from './types/l0/finding.js';
+import type { TruncationDiagnostics } from './types/l0/metrics.js';
+import type { PageDomMeta } from './types/signals.js';
 
 export interface DomRuleOptions {
   readonly unit?: CoordUnit;

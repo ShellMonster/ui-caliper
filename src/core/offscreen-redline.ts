@@ -5,7 +5,8 @@ import {
   encodePng,
   type PixelImage,
 } from './png-codec.js';
-import type { CropRect, OverlayDto } from './types.js';
+import type { CropRect } from './types/bounds.js';
+import type { OverlayDto } from './types/l0/overlay.js';
 
 export interface OffscreenRedlineOptions {
   /** Logical-to-physical pixel scale factor (e.g. 2 for Retina/xxhdpi, 3 for iPhone Pro). */

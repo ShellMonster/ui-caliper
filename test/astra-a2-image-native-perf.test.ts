@@ -11,8 +11,8 @@ import { scanMacOSWindow } from '../src/adapters/macos/scan.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../src/core/offscreen-redline.js';
 import { createPixelImage, cropPixelImage, decodePng, encodePng, MAX_PNG_INPUT_BYTES } from '../src/core/png-codec.js';
-import type { OverlayDto } from '../src/core/types.js';
-import { writeScanReportFiles } from '../src/report/html-report.js';
+import type { OverlayDto } from '../src/core/types/l0/overlay.js';
+import { writeScanReportFiles } from '../src/runtime/report-writer.js';
 import { analyzeCaptureSnapshot } from '../src/runtime/node-pipeline.js';
 
 vi.mock('node:zlib', async (importOriginal) => {

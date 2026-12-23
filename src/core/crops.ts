@@ -1,6 +1,7 @@
 import { resolveFindingRect } from './capture-evidence.js';
 import { clamp } from './geometry.js';
-import type { BoxRect, CropRect, LayoutFinding } from './types.js';
+import type { BoxRect, CropRect } from './types/bounds.js';
+import type { LayoutFinding } from './types/l0/finding.js';
 
 export interface CropPlanOptions {
   /** Horizontal context padding around the union box (px). Default: 48 */

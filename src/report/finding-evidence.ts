@@ -5,46 +5,11 @@ import {
   type RuleEvidenceMeasurement,
   type RuleLimitationKey,
 } from '../core/rule-catalog.js';
-import type {
-  AtomDecision,
-  CoordUnit,
-  FindingReview,
-  FindingRule,
-  LayoutFinding,
-  PageScanResult,
-  ReportLang,
-} from '../core/types.js';
+import type { CoordUnit, ReportLang } from '../core/types/base.js';
+import type { FindingReview, FindingRule, LayoutFinding } from '../core/types/l0/finding.js';
+import type { AtomDecision } from '../core/types/l0/rail.js';
+import type { ScanView } from '../core/types/scan.js';
 import { formatEvidenceSource } from './coverage-summary.js';
-
-export interface WebScanTimings {
-  navigationMs: number;
-  waitMs: number;
-  extractionMs: number;
-  imageMs: number;
-  coreMs: number;
-  renderSaveMs: number;
-  reloadCount: number;
-  totalMs: number;
-}
-
-export interface LayerAttempt {
-  readonly label: string;
-  readonly triggerSelector: string;
-  readonly status: 'succeeded' | 'failed' | 'skipped';
-  readonly error?: string;
-  readonly recovery?: 'restored' | 'reloaded' | 'failed';
-}
-
-/** The report can also describe Web capture failures outside the core analysis. */
-export interface ScanView extends PageScanResult {
-  readonly httpStatus?: number;
-  readonly redirectedFrom?: string;
-  readonly authRedirectWarning?: string;
-  readonly phase?: 'setup' | 'navigation' | 'readiness' | 'extraction' | 'analysis' | 'layers' | 'complete';
-  readonly timings?: WebScanTimings;
-  readonly layerAttempts?: readonly LayerAttempt[];
-  readonly imageErrors?: readonly string[];
-}
 
 const outcomes = {
   'confirmed-defect': { zh: '真实缺陷', en: 'Confirmed defect' },

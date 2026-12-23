@@ -1,6 +1,6 @@
 import { formatGuidelineEvidence } from '../report/guideline-evidence.js';
 import { normalizeReportLang } from '../core/i18n.js';
-import type { PlatformKind, ReportLang } from '../core/types.js';
+import type { PlatformKind, ReportLang } from '../core/types/base.js';
 import type { MacOSScanOutcome } from '../adapters/macos/scan.js';
 import { summarizeMacOSEvidence } from '../adapters/macos/scan.js';
 import {
@@ -10,7 +10,8 @@ import {
   type ReportCoverageSummary,
   type ViewCoverageSummary,
 } from '../report/coverage-summary.js';
-import { type ScanView, summarizeFinding } from '../report/finding-evidence.js';
+import type { ScanView } from '../core/types/scan.js';
+import { summarizeFinding } from '../report/finding-evidence.js';
 
 export function normalizeViewPlatformAndUnit(
   view: ScanView,

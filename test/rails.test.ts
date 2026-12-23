@@ -4,7 +4,8 @@ import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
 import { analyzeRailGrid, buildOverlayDto, buildSparseRails } from '../src/core/rails.js';
-import type { PageScanResult, VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
+import type { PageScanResult } from '../src/core/types/scan.js';
 
 function makeAtom(
   id: string,

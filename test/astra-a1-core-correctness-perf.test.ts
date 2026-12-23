@@ -1,13 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { analyzeDomLayoutRules } from '../src/core/dom-rules.js';
-import { compareVisualAtoms } from '../src/core/finding-collector.js';
+import { compareVisualAtoms } from '../src/core/order.js';
 import { makeBoxRect, median, round2 } from '../src/core/geometry.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { analyzeRailGrid, mergeAdditionalFindings } from '../src/core/rails.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
 import { buildSpatialIndex } from '../src/core/spatial-index.js';
-import type { VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
 
 const viewport = { width: 1800, height: 900 };
 const wide = { width: 7680, height: 4320 };

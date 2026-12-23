@@ -6,23 +6,18 @@ import {
   validateViewportDimensions,
 } from './geometry.js';
 import { buildSpatialIndex, type SpatialIndex } from './spatial-index.js';
+import type { VisualAtom } from './types/atom.js';
+import type { CoordUnit, ExtractionConfidence, PlatformKind, ReportLang } from './types/base.js';
 import type {
-  AnalysisCoverage,
   BoxRect,
-  CoordUnit,
-  ExtractionConfidence,
-  FindingRule,
   GeometryEvidenceSource,
-  OpticalOcclusionOverflow,
-  OpticalOcclusionSkip,
-  PlatformKind,
-  ReportLang,
+  SafeAreaCoverageStatus,
   SafeAreaEdgeCoverage,
   SafeAreaEvidenceSource,
   SafeAreaInsets,
   SnapshotSafeArea,
-  VisualAtom,
-} from './types.js';
+} from './types/bounds.js';
+import type { OpticalOcclusionOverflow, OpticalOcclusionSkip } from './types/paint.js';
 
 /** Hard cap on same-layer optical occlusion masks to keep union evaluation strictly bounded. */
 export const MAX_OPTICAL_OCCLUSIONS = 256;
@@ -372,7 +367,7 @@ export function hitBoundsKind(hit: ResolvedAtomBound): keyof typeof HIT_BOUNDS_L
 }
 
 /** Keep crop visibility, redline geometry and report coordinates on the same bounds. */
-export function resolveFindingRect(rule: FindingRule, atom: VisualAtom): BoxRect {
+export function resolveFindingRect(rule: string, atom: VisualAtom): BoxRect {
   return rule === 'touch-target-too-small' ? resolveHitRect(atom).rect : atom.rect;
 }
 
@@ -423,7 +418,7 @@ export function resolveSpatialBounds(atom: VisualAtom): {
 
 export interface ResolvedSafeArea {
   readonly applicable: boolean;
-  readonly status: AnalysisCoverage['safeArea']['status'];
+  readonly status: SafeAreaCoverageStatus;
   readonly top?: SafeAreaEdgeCoverage;
   readonly bottom?: SafeAreaEdgeCoverage;
   readonly left?: SafeAreaEdgeCoverage;
@@ -500,7 +495,7 @@ export function resolveSafeAreaInsets(
   );
   const allInferred = presentEdges.every((e) => e.source === 'heuristic-default');
 
-  const status: AnalysisCoverage['safeArea']['status'] = allConfigured
+  const status: SafeAreaCoverageStatus = allConfigured
     ? 'configured'
     : allMeasured
       ? 'measured'

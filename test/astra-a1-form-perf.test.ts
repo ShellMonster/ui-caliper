@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
 import { makeBoxRect, median, round2 } from '../src/core/geometry.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
-import type { VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
 import type { Sample } from './performance-gate.js';
 
 const wide = { width: 7680, height: 4320 };

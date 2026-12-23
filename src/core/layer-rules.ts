@@ -6,17 +6,12 @@ import {
   validateViewportDimensions,
 } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import {
-  VALID_LAYER_KINDS,
-  type BoxRect,
-  type CoordUnit,
-  type LayerKind,
-  type LayerMeta,
-  type LayoutFinding,
-  type PopoverLayerRuleOptions,
-  type ReportLang,
-  type VisualAtom,
-} from './types.js';
+import type { VisualAtom } from './types/atom.js';
+import { VALID_LAYER_KINDS, type CoordUnit, type LayerKind, type ReportLang } from './types/base.js';
+import type { BoxRect } from './types/bounds.js';
+import type { LayoutFinding } from './types/l0/finding.js';
+import type { PopoverLayerRuleOptions } from './types/l0/options.js';
+import type { LayerMeta } from './types/scope.js';
 
 export interface NormalizedPopoverLayerRuleOptions {
   readonly alignTolerancePx: number;

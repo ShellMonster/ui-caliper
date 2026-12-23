@@ -1,13 +1,10 @@
-import type {
-  BoxRect,
-  CaptureSnapshot,
-  DeviceInfo,
-  LayerMeta,
-  PageDomMeta,
-  PerfStats,
-  ViewportPreset,
-  VisualAtom,
-} from '../../core/types.js';
+import type { VisualAtom } from '../../core/types/atom.js';
+import type { DeviceInfo, ViewportPreset } from '../../core/types/base.js';
+import type { BoxRect } from '../../core/types/bounds.js';
+import type { PerfStats } from '../../core/types/l0/metrics.js';
+import type { CaptureSnapshot } from '../../core/types/observation.js';
+import type { LayerMeta } from '../../core/types/scope.js';
+import type { PageDomMeta } from '../../core/types/signals.js';
 
 export const MACOS_CAPTURE_SCHEMA_VERSION = '1.0.0' as const;
 export const MACOS_PLATFORM = 'macos' as const;

@@ -25,7 +25,7 @@ import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { decodePng, type PixelImage } from '../src/core/png-codec.js';
 import { analyzeRailGrid } from '../src/core/rails.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
-import type { VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
 import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
 

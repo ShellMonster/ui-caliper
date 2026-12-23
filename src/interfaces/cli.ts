@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import { validateGuidelineProfile, validateLayoutSpec } from '../core/guidelines.js';
-import type { GuidelineProfile, LayoutSpec } from '../core/types.js';
+import type { GuidelineProfile } from '../core/types/l1/guideline.js';
+import type { LayoutSpec } from '../core/types/l2/spec.js';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ProtectedInput } from '../runtime/node-pipeline.js';
-import { type ScanView, describeFinding, toReportFinding } from '../report/finding-evidence.js';
+import type { ScanView } from '../core/types/scan.js';
+import { describeFinding, toReportFinding } from '../report/finding-evidence.js';
 import {
   formatConfidenceScoreLabel,
   safeUnitLabel,
@@ -29,7 +31,7 @@ import { scanUrls } from '../adapters/web/browser.js';
 import { runDevAndScan } from '../adapters/web/dev-runner.js';
 import { runDoctor, startStdioMcpServer } from './mcp.js';
 import { VIEWPORT_PRESETS } from '../core/geometry.js';
-import type { ReportLang } from '../core/types.js';
+import type { ReportLang } from '../core/types/base.js';
 import {
   buildAnalyzerOptionsFromInput,
   DEFAULT_WEB_NAV_TIMEOUT_MS,

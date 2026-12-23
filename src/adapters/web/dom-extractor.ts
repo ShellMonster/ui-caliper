@@ -1,14 +1,8 @@
 import { validateBoxRect, validateViewportDimensions } from '../../core/geometry.js';
-import type {
-  AtomKind,
-  BoxRect,
-  ContainerOverflowSignal,
-  DistortedImageSignal,
-  OccludedControlSignal,
-  PageDomMeta,
-  TableColumnDriftSignal,
-  VisualAtom,
-} from '../../core/types.js';
+import type { VisualAtom } from '../../core/types/atom.js';
+import type { AtomKind } from '../../core/types/base.js';
+import type { BoxRect } from '../../core/types/bounds.js';
+import type { ContainerOverflowSignal, DistortedImageSignal, OccludedControlSignal, PageDomMeta, TableColumnDriftSignal } from '../../core/types/signals.js';
 
 export interface DomExtractOptions {
   /** Only extract atoms visible within viewport & clipping scroll ancestors +/- overscanPx. Default: true */

@@ -1,4 +1,5 @@
-import type { CropRect, OverlayDto } from '../../core/types.js';
+import type { CropRect } from '../../core/types/bounds.js';
+import type { OverlayDto } from '../../core/types/l0/overlay.js';
 
 export interface OverlayRenderOptions {
   /** Show subtle blue dashed lines for high-weight global X/Y rails. Default: true */

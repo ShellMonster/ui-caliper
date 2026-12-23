@@ -1,5 +1,5 @@
 import { deflateSync, inflateSync } from 'node:zlib';
-import type { CropRect } from './types.js';
+import type { CropRect } from './types/bounds.js';
 
 export interface PixelImage {
   readonly width: number;

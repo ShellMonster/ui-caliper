@@ -40,28 +40,17 @@ import {
   buildFrameAtomSpatialIndex,
   type SpacingRuleOptions,
 } from './spacing-rules.js';
-import type {
-  AnalysisCoverage,
-  AnalyzerOptions,
-  BoxRect,
-  CoordUnit,
-  ExtractionConfidence,
-  LayerMeta,
-  LayoutFinding,
-  LayoutMargins,
-  OpticalDisabledReason,
-  OpticalOcclusionOverflow,
-  OpticalOcclusionSkip,
-  PageDomMeta,
-  PerfStats,
-  PlatformKind,
-  RailGridAnalysis,
-  ReportLang,
-  SafeAreaInsets,
-  SnapshotSafeArea,
-  TruncationDiagnostics,
-  VisualAtom,
-} from './types.js';
+import type { RailGridAnalysis } from './types/analysis.js';
+import type { VisualAtom } from './types/atom.js';
+import type { CoordUnit, ExtractionConfidence, PlatformKind, ReportLang } from './types/base.js';
+import type { BoxRect, LayoutMargins, SafeAreaInsets, SnapshotSafeArea } from './types/bounds.js';
+import type { AnalyzerOptions } from './types/config.js';
+import type { AnalysisCoverage } from './types/evidence.js';
+import type { LayoutFinding } from './types/l0/finding.js';
+import type { PerfStats, TruncationDiagnostics } from './types/l0/metrics.js';
+import type { OpticalDisabledReason, OpticalOcclusionOverflow, OpticalOcclusionSkip } from './types/paint.js';
+import type { LayerMeta } from './types/scope.js';
+import type { PageDomMeta } from './types/signals.js';
 
 export interface CoreAtomAnalysisInput {
   readonly layoutMargins?: LayoutMargins;

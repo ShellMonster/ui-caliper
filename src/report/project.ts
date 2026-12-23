@@ -1,0 +1,36 @@
+import { normalizeReportLang } from '../core/i18n.js';
+import type { ReportLang } from '../core/types/base.js';
+import type { ScanView } from '../core/types/scan.js';
+import { summarizeViewCoverage, type ViewCoverageSummary } from './coverage-summary.js';
+import { toReportFinding, type ReportFinding } from './finding-evidence.js';
+
+export type ProjectedReportView = Omit<ScanView, 'analysis'> & {
+  readonly analysis: Omit<ScanView['analysis'], 'findings'> & {
+    readonly findings: readonly ReportFinding[];
+  };
+  readonly coverageSummary: ViewCoverageSummary;
+};
+
+export function projectReportView(view: ScanView, lang?: ReportLang): ProjectedReportView {
+  const resolvedLang = normalizeReportLang(lang);
+  return {
+    ...view,
+    analysis: {
+      ...view.analysis,
+      findings: view.analysis.findings.map((finding) => toReportFinding(finding, view)),
+    },
+    coverageSummary: summarizeViewCoverage(view, resolvedLang),
+  };
+}
+
+export function projectReportJsonViews(
+  results: readonly ScanView[],
+  lang?: ReportLang,
+): ProjectedReportView[] {
+  const resolvedLang = normalizeReportLang(lang);
+  return results.map((view) => projectReportView(view, resolvedLang));
+}
+
+export function serializeReportJson(results: readonly ScanView[], lang?: ReportLang): string {
+  return `${JSON.stringify(projectReportJsonViews(results, lang), null, 2)}\n`;
+}

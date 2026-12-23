@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
-import type { PageScanResult } from '../src/core/types.js';
+import type { PageScanResult } from '../src/core/types/scan.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
 
 const viewport = { id: '13inch', label: 'Test', width: 400, height: 300 } as const;

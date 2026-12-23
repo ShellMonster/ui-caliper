@@ -14,7 +14,7 @@ import { extractVisualAtomsInBrowser } from '../src/adapters/web/dom-extractor.j
 import { relativeLuminance, wcagContrastRatio } from '../src/core/geometry.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { analyzeSpacingAndGeometry } from '../src/core/spacing-rules.js';
-import type { VisualAtom } from '../src/core/types.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
 import type { Browser } from 'playwright';
 
 describe('P1 SSOT & Deduplication Regressions', () => {

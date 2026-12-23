@@ -2,15 +2,11 @@ import { resolve } from 'node:path';
 import { round2 } from '../../core/geometry.js';
 import { decodePng, framePixels, MAX_PNG_INPUT_BYTES, type PixelImage } from '../../core/png-codec.js';
 import { readBoundedFileBuffer } from '../native-xml-scanner.js';
-import type {
-  AtomKind,
-  BoxRect,
-  ContainerOverflowSignal,
-  DeviceInfo,
-  PageDomMeta,
-  PerfStats,
-  VisualAtom,
-} from '../../core/types.js';
+import type { VisualAtom } from '../../core/types/atom.js';
+import type { AtomKind, DeviceInfo } from '../../core/types/base.js';
+import type { BoxRect } from '../../core/types/bounds.js';
+import type { PerfStats } from '../../core/types/l0/metrics.js';
+import type { ContainerOverflowSignal, PageDomMeta } from '../../core/types/signals.js';
 import {
   getParserRedactedNodeCount,
   hasUnredactedMacOSNodeContent,

@@ -15,14 +15,10 @@ import {
 import { normalizeReportLang, pickLang } from './i18n.js';
 import type { PixelImage } from './png-codec.js';
 import { sdRoundedBox } from './spatial-index.js';
-import type {
-  BoxRect,
-  CoordUnit,
-  LayoutFinding,
-  OpticalTextMetrics,
-  ReportLang,
-  VisualAtom,
-} from './types.js';
+import type { VisualAtom } from './types/atom.js';
+import type { CoordUnit, ReportLang } from './types/base.js';
+import type { BoxRect } from './types/bounds.js';
+import type { LayoutFinding, OpticalTextMetrics } from './types/l0/finding.js';
 
 export interface PillOpticalOptions {
   /** Diagnostic message language (`'zh'` default or `'en'`). */

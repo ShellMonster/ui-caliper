@@ -1,6 +1,6 @@
 import { loadavg } from 'node:os';
 import { afterEach, expect, type TestContext } from 'vitest';
-import type { RailGridAnalysis } from '../src/core/types.js';
+import type { RailGridAnalysis } from '../src/core/types/analysis.js';
 import { benchmarks, type Sample } from './performance-gate.js';
 
 // Keep missing or duplicate measurements visible as assertion failures in Vitest JSON.
