@@ -3,7 +3,7 @@ import { validateGuidelineProfile, validateLayoutSpec } from '../core/guidelines
 import type { GuidelineProfile, LayoutSpec } from '../core/types.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { type ScanView, describeFinding, toReportFinding } from '../report/finding-evidence.js';
 import {
@@ -313,6 +313,7 @@ async function main() {
   let maxLayersPerPage = fileCfg.maxLayersPerPage ?? 6;
   let guidelines: GuidelineProfile | undefined;
   let layoutSpec: LayoutSpec | undefined;
+  const protectedInputPaths: string[] = [];
   let gridStepPx: number | undefined = fileCfg.gridStepPx;
   let minTouchTargetPx: number | undefined = fileCfg.minTouchTargetPx;
   let safeAreaTop: number | undefined = fileCfg.safeAreaTop;
@@ -403,7 +404,8 @@ async function main() {
       validateGuidelineProfile(profile);
       guidelines = profile;
     } else if (arg === '--layout-spec') {
-      const path = consumeFlagValue(arg);
+      const path = await realpath(consumeFlagValue(arg));
+      protectedInputPaths.push(path);
       const spec: unknown = JSON.parse(await readFile(path, 'utf8'));
       validateLayoutSpec(spec);
       layoutSpec = spec;
@@ -623,6 +625,7 @@ async function main() {
         maxNodes: validatedMaxNodes,
         redactInputValues: macosRedactInputValues,
         timeoutMs: macosTimeoutMs,
+        protectedInputPaths,
         outDir: parsedOutDir,
         captureScreenshots: parsedScreenshots,
         captureCrops: parsedCaptureCrops,
@@ -666,6 +669,7 @@ async function main() {
       screenshotPath,
       density: validatedDensity,
       scaleFactor: validatedDensity,
+      protectedInputPaths,
       outDir: parsedOutDir,
       captureScreenshots: parsedScreenshots,
       captureCrops: parsedCaptureCrops,
@@ -699,6 +703,7 @@ async function main() {
       routes,
       timeoutMs: parsedTimeoutMs,
       viewports,
+      protectedInputPaths,
       outDir: parsedOutDir,
       captureScreenshots: parsedScreenshots,
       captureCrops: parsedCaptureCrops,
@@ -722,6 +727,7 @@ async function main() {
       ...webOptions,
       urls: positionals,
       viewports,
+      protectedInputPaths,
       outDir: parsedOutDir,
       captureScreenshots: parsedScreenshots,
       captureCrops: parsedCaptureCrops,

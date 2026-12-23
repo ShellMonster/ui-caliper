@@ -61,6 +61,8 @@ export interface MacOSScanOptions extends Omit<MacOSAdaptOptions, 'screenshotPng
   readonly parseOptions?: MacOSParseProtocolOptions;
   /** Optional output directory for `report.json`, `report.html`, and optional redline PNGs. */
   readonly outDir?: string;
+  /** Additional read-only inputs (such as the CLI layout spec), including filesystem aliases. */
+  readonly protectedInputPaths?: readonly string[];
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;
@@ -317,7 +319,9 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
     }
   }
 
-  const checkOutputPath = outDir ? await protectNativeInputs([captureJsonPath, screenshotPath]) : undefined;
+  const checkOutputPath = outDir ? await protectNativeInputs([
+    ...options.protectedInputPaths ?? [], captureJsonPath, screenshotPath,
+  ]) : undefined;
   const { reportWriteErrors: artifactErrors = [], ...pageResult } = await analyzeCaptureSnapshot(snapshot, {
     checkOutputPath,
     ...frame.options,

@@ -1,11 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import { extractVisualAtomsInBrowser, unpackExtractedVisualAtomsResult } from '../src/adapters/web/dom-extractor.js';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeAtomsAndOptical, buildHtmlReport, buildOverlayDto, GUIDELINE_CATALOG, handleMcpJsonRpc,
-  measureBodyMargins, planFindingCrops, validateLayoutSpec,
+  measureBodyMargins, planFindingCrops, validateLayoutSpec, parseAndroidUiAutomatorXml, createPixelImage, encodePng,
   type AnalyzerOptions, type CoreAtomAnalysisInput, type LayoutSpec, type LayoutSpecRule,
   type PageMarginSpec, type PageScanResult, type VisualAtom,
 } from '../src/index.js';
@@ -48,6 +51,10 @@ describe('independent compact body measurements', () => {
     const atoms = cards();
     atoms[1] = { ...atoms[1], rect: makeBoxRect(8, 120, 382, 210) };
     const off = scan({ guidelines: 'off' }, { atoms });
+    const hints = atoms.map(a => ({ ...a, role: 'region', horizontalScroll: true }));
+    const annotated = scan(undefined, { atoms: hints, stats: { samplingTruncated: true } });
+    expect(annotated.findings).toStrictEqual(off.findings);
+    expect(annotated.perf).not.toHaveProperty('samplingTruncated');
     expect(off.findings.length).toBeGreaterThan(0);
     const crops = planFindingCrops(off.findings, viewport);
     expect(crops.length).toBeGreaterThan(0);
@@ -119,7 +126,7 @@ describe('layoutSpec v1', () => {
     expect(result.specViolations).toMatchObject([{ ruleId: 'orders', scope: 'main', measured: { start: 15.4, end: 24 },
       expected: layoutSpec.rules[0].pageMargin, unit: 'dp', basis: 'project-spec', delta: { end: 0 } }]);
     expect(result.specViolations![0].delta.start).toBeCloseTo(-0.6);
-    expect(result.guidelines?.items).toEqual([]);
+    expect(result.guidelines?.items[0].reviewSides).toEqual(['start']);
     const passed = scan({ layoutSpec: spec({ startMin: 8, endMin: 8 }), guidelines: 'auto' });
     expect(passed.specViolations).toEqual([]);
     expect(passed.guidelines).toMatchObject({ skipReason: 'project-spec', items: [] });
@@ -243,3 +250,179 @@ describe('independent reports and scan interfaces', () => {
     }
   }, 60000);
 });
+
+describe('margin evidence and per-side overrides', () => {
+  it('accepts decimal equality and inclusive tolerance without hiding real violations', () => {
+    for (const [value, margin] of [
+      [15.2, { exact: 15.2 }],
+      [15.9, { startMin: 16, endMin: 16, tolerance: 0.1 }],
+      [16.1, { startMax: 16, endMax: 16, tolerance: 0.1 }],
+    ] as const) {
+      const result = scan({ layoutSpec: spec(margin) }, { atoms: cards(value) });
+      expect(result.specSkips).toBeUndefined();
+      expect(result.specViolations).toEqual([]);
+    }
+    expect(scan({ layoutSpec: spec({ exact: 16, tolerance: 0.5 }) }, { atoms: cards(15.4) }).specViolations).toHaveLength(1);
+  });
+
+  it('requires trusted evidence only for constrained physical sides, including mirrored scopes', () => {
+    const run = (margin: Omit<PageMarginSpec, 'unit'>, direction: 'ltr' | 'rtl' = 'ltr') => scan({
+      layoutSpec: spec(margin, { reference: 'safeContentPane', direction }), safeAreaInsets: { left: 8 },
+    }, { atoms: cards(24), snapshotSafeArea: { source: 'heuristic-default', insets: { right: 0 } } });
+    for (const result of [run({ exact: 16 }), run({ endMin: 16 }), run({ startMin: 16 }, 'rtl')]) {
+      expect(result.specViolations).toEqual([]);
+      expect(result.specSkips).toEqual([{ ruleId: 'orders', skipReason: 'unknown-safe-area-right' }]);
+    }
+    expect(run({ startMin: 16 }).specSkips).toBeUndefined();
+    expect(run({ endMin: 16 }, 'rtl').specSkips).toBeUndefined();
+    expect(run({ startMin: 17 }).specViolations?.[0].measured).toEqual({ start: 16 });
+    expect(run({ endMin: 17 }, 'rtl').specViolations?.[0].measured).toEqual({ end: 16 });
+  });
+
+  it('keeps a recommendation for the ungoverned edge and maps rule-level RTL to page direction', () => {
+    const layoutSpec = spec({ startMin: 16 });
+    const result = scan({ layoutSpec, guidelines: 'auto' }, { atoms: cards(24, 8) });
+    expect(result.specViolations).toEqual([]);
+    expect(result.guidelines?.items).toMatchObject([{ measured: { start: 24, end: 8 }, reviewSides: ['end'] }]);
+    const rtl = spec({ startMin: 8 }, { direction: 'rtl' });
+    expect(scan({ layoutSpec: rtl, guidelines: 'auto' }).guidelines?.items[0].reviewSides).toEqual(['start']);
+    expect(scan({ layoutSpec: rtl, guidelines: 'auto' }, { atoms: cards(24, 8) }).guidelines?.items).toEqual([]);
+  });
+
+  it('does not infer the page edges after dropping a horizontally clipped card', () => {
+    const atoms = cards();
+    atoms[2] = { ...atoms[2], visibleRect: makeBoxRect(16, 280, 382, 370) };
+    expect(scan({ guidelines: 'auto' }, { atoms }).guidelines).toMatchObject({
+      state: 'skipped', skipReason: 'horizontally-clipped', items: [],
+    });
+    atoms[2] = { ...cards()[2], horizontalScroll: true };
+    expect(scan({ guidelines: 'auto' }, { atoms }).guidelines?.skipReason).toBe('horizontal-scroll');
+  });
+});
+
+function androidList(count: number, container = 'RecyclerView', attrs = '') {
+  return `<hierarchy><node class="${container}" ${attrs} bounds="[0,0][390,2440]">` +
+    Array.from({ length: count }, (_, i) =>
+      `<node class="androidx.cardview.widget.CardView" resource-id="card${i}" bounds="[${i === 20 ? 20 : 8},${60 + 110 * i}][382,${150 + 110 * i}]" />`
+    ).join('') + '</node></hierarchy>';
+}
+
+describe('adapter evidence completeness', () => {
+  it('distinguishes 20 complete Android rows from 21 sampled rows and adapter atom caps', () => {
+    const layoutSpec = spec({ exact: 16 }, { scope: 'card0' });
+    const run = (count: number, maxAtoms?: number) => {
+      const parsed = parseAndroidUiAutomatorXml(androidList(count), { density: 1, maxAtoms });
+      return scan({ guidelines: 'auto', layoutSpec }, parsed);
+    };
+    expect(run(20).guidelines?.items).toHaveLength(1);
+    for (const result of [run(21), run(7, 6)]) {
+      expect(result.guidelines).toMatchObject({ state: 'skipped', skipReason: 'candidates-truncated', coverage: { truncated: 1 } });
+      expect(result.specSkips?.[0].skipReason).toBe('candidates-truncated');
+      expect(result.specViolations).toEqual([]);
+    }
+  });
+
+  it('never trusts scope uniqueness after core or upstream truncation', () => {
+    const layoutSpec = spec({ exact: 16 }, { scope: { testId: 'orders.0' } });
+    const atoms = [...cards(), { ...cards()[0], id: 'extra', rect: makeBoxRect(8, 720, 382, 810) }];
+    expect(scan({ layoutSpec }, { atoms }).specSkips?.[0].skipReason).toBe('ambiguous-scope');
+    for (const result of [
+      scan({ layoutSpec, maxAtoms: 6 }, { atoms }),
+      ...[{ budgetReached: true }, { virtualItemsSampled: 20 }, { tableRowsSampled: 20 }, { stopReason: 'max-atoms' }]
+        .map(stats => scan({ layoutSpec }, { stats })),
+    ]) {
+      expect(result.specSkips?.[0].skipReason).toBe('candidates-truncated');
+      expect(result.specViolations).toEqual([]);
+    }
+  });
+
+  it('propagates horizontal Android ancestors through nested wrappers', () => {
+    for (const [container, attrs] of [['HorizontalScrollView', ''], ['ViewPager2', ''], ['RecyclerView', 'orientation="horizontal"']]) {
+      const parsed = parseAndroidUiAutomatorXml(androidList(6, container, attrs), { density: 1 });
+      expect(parsed.atoms).toHaveLength(6);
+      expect(parsed.atoms.every(a => a.horizontalScroll)).toBe(true);
+      expect(scan({ guidelines: 'material3' }, parsed).guidelines).toMatchObject({ state: 'skipped', items: [] });
+    }
+    const nested = androidList(6).replace('<hierarchy>', '<hierarchy><node class="HorizontalScrollView" bounds="[0,0][390,2440]">')
+      .replace('</hierarchy>', '</node></hierarchy>');
+    expect(parseAndroidUiAutomatorXml(nested, { density: 1 }).atoms[0].horizontalScroll).toBe(true);
+  });
+
+  it('honors explicit ARIA roles and actual Web row truncation across the evaluate boundary', async () => {
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport });
+      const button = '<button role="checkbox" data-testid="agree">Agree</button>';
+      await page.setContent(button);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const });
+      const extracted = unpackExtractedVisualAtomsResult(raw);
+      expect(extracted.atoms[0].role).toBe('checkbox');
+      expect(() => unpackExtractedVisualAtomsResult({ ...extracted, atoms: [{ ...extracted.atoms[0], role: 1 }] } as never)).toThrow(/role/);
+      const check = (excludeRoles: string[]) => spec({}, {
+        platform: 'web', scope: 'agree', excludeRoles, pageMargin: { exact: 80, unit: 'px' },
+      });
+      expect(analyzeAtomsAndOptical({ ...extracted, analyzerOptions: { layoutSpec: check([]) } }).specViolations).toHaveLength(1);
+      for (const role of ['checkbox', 'button']) {
+        expect(analyzeAtomsAndOptical({ ...extracted, analyzerOptions: { layoutSpec: check([role]) } }))
+          .toMatchObject({ specViolations: [], specSkips: [{ skipReason: 'excluded-role' }] });
+      }
+      for (const markup of [
+        '<table><tbody>' + ('<tr><td>' + button + '</td></tr>').repeat(2) + '</tbody></table>',
+        ('<div role="listitem">' + button + '</div>').repeat(2),
+      ]) {
+        await page.setContent(markup);
+        const sampled = unpackExtractedVisualAtomsResult(await page.evaluate(extractVisualAtomsInBrowser, { maxRowsPerTable: 1 }));
+        expect(sampled.stats.samplingTruncated).toBe(true);
+        expect(analyzeAtomsAndOptical({ ...sampled, analyzerOptions: { layoutSpec: check([]) } }).specSkips?.[0].skipReason)
+          .toBe('candidates-truncated');
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 30000);
+});
+
+it('protects layout spec inputs from native and Web reports and native PNG aliases', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'caliper-spec-paths-'));
+  try {
+    const tree = join(dir, 'tree.xml');
+    writeFileSync(tree, androidList(6));
+    const source = join(dir, 'source.json');
+    const raw = JSON.stringify(spec({ exact: 8 }));
+    writeFileSync(source, raw);
+    const mobile = ['mobile', '--platform', 'android', '--density', '1', '--tree', tree];
+    const run = (outDir: string, args: string[], input = source) => spawnSync(process.execPath, [
+      '--import', 'tsx', 'src/interfaces/cli.ts', ...args, '--layout-spec', input, '--out', outDir, '--json',
+    ], { encoding: 'utf8' });
+    const conflict = (outDir: string, args: string[], input = source) => {
+      const result = run(outDir, args, input);
+      expect(result.status, result.stderr).toBe(1);
+      expect(JSON.parse(result.stdout).reportWriteErrors).toContainEqual(expect.stringMatching(/conflicts with scan input/));
+      expect(readFileSync(input, 'utf8')).toBe(raw);
+    };
+    const direct = mkdtempSync(join(dir, 'direct-'));
+    const same = join(direct, 'report.json');
+    writeFileSync(same, raw);
+    conflict(direct, mobile, same);
+    const aliases = mkdtempSync(join(dir, 'aliases-'));
+    linkSync(source, join(aliases, 'report.html'));
+    symlinkSync(source, join(aliases, 'report.json'));
+    conflict(aliases, mobile);
+    const page = join(dir, 'page.html');
+    writeFileSync(page, '<button>Save</button>');
+    conflict(aliases, ['scan', pathToFileURL(page).href, '--viewports', '13inch', '--screenshots', 'never']);
+    const png = join(dir, 'source.png');
+    writeFileSync(png, encodePng(createPixelImage(390, 2440)));
+    const shots = [...mobile, '--screenshot', png, '--screenshots', 'always', '--no-crops', '--no-pill-optical'];
+    const out = join(dir, 'shots');
+    const first = run(out, shots);
+    expect(first.status, first.stderr).toBe(0);
+    const shot = JSON.parse(first.stdout).views[0].screenshotPath;
+    expect(shot).toMatch(/\.png$/);
+    rmSync(shot);
+    linkSync(source, shot);
+    conflict(out, shots);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);

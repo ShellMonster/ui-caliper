@@ -147,10 +147,14 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   if (!Array.isArray(input.atoms)) {
     throw new TypeError('atoms must be an array of VisualAtom');
   }
+  let hasLayoutHints = false;
   for (const atom of input.atoms) {
     validateAtomBoundsEvidence(atom);
+    if (atom.role !== undefined || atom.horizontalScroll !== undefined) hasLayoutHints = true;
   }
 
+  // Keep candidate completeness separate from T0 extraction confidence and telemetry.
+  const { samplingTruncated, ...stats } = input.stats ?? {};
   const rawMaxAtoms = input.analyzerOptions?.maxAtoms ?? 1200;
   const preRetainedAtoms =
     typeof rawMaxAtoms === 'number' &&
@@ -179,7 +183,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     ...rawAnalysis,
     perf: {
       ...rawAnalysis.perf,
-      ...input.stats,
+      ...stats,
       ...(rawAnalysis.perf.truncation ? { truncation: rawAnalysis.perf.truncation } : {}),
       atomsExtracted: rawAnalysis.perf.atomsExtracted,
       xRailCount: rawAnalysis.perf.xRailCount,
@@ -511,8 +515,18 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     },
   };
 
+  // Findings embed full atom objects. Keep new adapter hints out of existing
+  // T0 payloads while retaining the original atoms for the independent checks.
+  const findingAtom = (atom: VisualAtom): VisualAtom => {
+    if (atom.role === undefined && atom.horizontalScroll === undefined) return atom;
+    const { role, horizontalScroll, ...geometry } = atom;
+    return geometry;
+  };
   const result = {
     ...analysis,
+    ...(hasLayoutHints && { findings: analysis.findings.map(f => ({
+      ...f, subject: findingAtom(f.subject), anchor: findingAtom(f.anchor),
+    })) }),
     perf: { ...analysis.perf, analysisTimeMs: totalAnalysisMs },
     coverage,
   };
@@ -523,6 +537,10 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   const snapshot = input.spacingOptions?.snapshotSafeArea ?? input.snapshotSafeArea;
   const standards = analyzeLayoutStandards({
     atoms: retainedAtoms, viewport: input.viewport, platform, unit, lang, pageMeta: input.pageMeta,
+    // Legacy snapshots only carried aggregate counts. At the default row limit
+    // they cannot distinguish a complete list from an interrupted sample.
+    samplingTruncated: !!stats.budgetReached || (!!stats.stopReason && stats.stopReason !== 'complete') ||
+      (samplingTruncated ?? Math.max(stats.virtualItemsSampled ?? 0, stats.tableRowsSampled ?? 0) >= 20),
     options, coverage, findings: analysis.findings, overlay: !!input.layer && input.layer.kind !== 'base',
     safeInsets: mergeSafeAreaInsets(
       snapshot?.source === 'heuristic-default' ? undefined : snapshot?.insets,

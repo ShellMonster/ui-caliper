@@ -635,7 +635,8 @@ export interface SpecViolation {
   readonly scope: LayoutScope;
   readonly reference: LayoutReference;
   readonly direction: LayoutDirection;
-  readonly measured: BodyMargins;
+  /** An unrequested side may lack safe-area evidence. */
+  readonly measured: Partial<BodyMargins>;
   readonly expected: PageMarginSpec;
   /** Signed departure from the bound, before tolerance. Zero for in-range sides. */
   readonly delta: BodyMargins;
@@ -656,6 +657,7 @@ export interface GuidelineItem {
   readonly direction: LayoutDirection;
   readonly unit: CoordUnit;
   readonly measured: BodyMargins;
+  readonly reviewSides: readonly ('start' | 'end')[];
   readonly referenceValue: number;
   readonly source: string;
   readonly message: string;
@@ -719,6 +721,8 @@ export interface AnalyzerOptions {
 }
 
 interface ExtractionBudget {
+  /** Adapter dropped rows or atoms before core analysis. Sample counts alone do not imply loss. */
+  readonly samplingTruncated?: boolean;
   /** Adapter-reported stop condition. Absence means the adapter did not report it. */
   readonly stopReason?: string;
   /** Reaching a sampling cap alone does not establish how many atoms were omitted. */

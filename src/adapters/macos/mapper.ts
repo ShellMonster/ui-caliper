@@ -511,6 +511,7 @@ export function extractMacOSAtoms(
   readonly pageMeta: PageDomMeta;
   readonly adapterRedactedNodeCount: number;
   readonly adapterAtomsTruncated: boolean;
+  readonly rowsTruncated: boolean;
   readonly virtualItemsSampled: number;
 } {
   if (!response.window || !response.root) {
@@ -535,6 +536,7 @@ export function extractMacOSAtoms(
   const seenNodeIds = new Set<string>();
   let adapterRedactedNodeCount = getParserRedactedNodeCount(response);
   let adapterAtomsTruncated = false;
+  let rowsTruncated = false;
   let virtualItemsSampled = 0;
   let hasDockedSidebar = false;
 
@@ -698,6 +700,7 @@ export function extractMacOSAtoms(
     for (const child of node.children) {
       if (isListNode && (child.role === 'AXRow' || child.role === 'AXCell')) {
         if (sampledRows >= maxRowsPerList) {
+          rowsTruncated = true;
           continue;
         }
         sampledRows += 1;
@@ -729,6 +732,7 @@ export function extractMacOSAtoms(
     pageMeta,
     adapterRedactedNodeCount,
     adapterAtomsTruncated,
+    rowsTruncated,
     virtualItemsSampled,
   };
 }
@@ -826,6 +830,7 @@ export function buildMacOSSnapshot(
 
   const perfStats: Partial<PerfStats> = {
     domNodesVisited: stats.nodesVisited,
+    samplingTruncated: stats.truncated || extracted.adapterAtomsTruncated || extracted.rowsTruncated,
     prunedSubtrees,
     ...(extracted.virtualItemsSampled > 0
       ? { virtualItemsSampled: extracted.virtualItemsSampled }

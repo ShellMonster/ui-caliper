@@ -166,10 +166,10 @@ export function formatCliViewCoverageLines(
     if (specViolations) counts.push(en ? `Project deviations ${specViolations.length}` : `项目偏差 ${specViolations.length}`);
     lines.push('     ' + counts.join(' | '));
     for (const item of guidelines?.items ?? []) {
-      lines.push(`     ${item.scope} · ${item.measured.start}/${item.measured.end}${item.unit} · ${item.message}`);
+      lines.push(`     ${item.scope} · ${item.measured.start}/${item.measured.end}${item.unit} · ${item.reviewSides.join('/')} · ${item.message}`);
     }
     for (const v of specViolations ?? []) {
-      lines.push(`     ${v.ruleId} · ${v.measured.start}/${v.measured.end}${v.unit} · ${JSON.stringify(v.expected)}`);
+      lines.push(`     ${v.ruleId} · ${v.measured.start ?? '—'}/${v.measured.end ?? '—'}${v.unit} · ${JSON.stringify(v.expected)}`);
     }
     for (const skip of specSkips ?? []) lines.push(`     ${skip.ruleId} · ${en ? 'skipped' : '已跳过'} (${skip.skipReason})`);
   }

@@ -73,6 +73,7 @@ export interface IosParseResult {
     readonly domNodesVisited: number;
     readonly prunedSubtrees: number;
     readonly virtualItemsSampled: number;
+    readonly samplingTruncated?: boolean;
     readonly extractTimeMs: number;
   };
 }
@@ -575,11 +576,13 @@ function extractIosSubtreeAtoms(
   readonly domNodesVisited: number;
   readonly prunedSubtrees: number;
   readonly virtualItemsSampled: number;
+  readonly samplingTruncated: boolean;
 } {
   const { vw, vh, maxRowsPerList, maxAtoms, inOverlayLayer, skipOverlayRoots, allowRootNode } = params;
   let domNodesVisited = 0;
   let prunedSubtrees = 0;
   let virtualItemsSampled = 0;
+  let samplingTruncated = false;
   let nextRegionId = 1;
   let nextAtomId = 1;
   const atoms: VisualAtom[] = [];
@@ -596,7 +599,7 @@ function extractIosSubtreeAtoms(
     listChildIndex: number,
     clipBounds: ClipBounds | null,
   ) => {
-    if (atoms.length >= maxAtoms) return;
+    if (atoms.length >= maxAtoms) { samplingTruncated = true; return; }
     if (!clipBounds) {
       prunedSubtrees++;
       return;
@@ -630,6 +633,7 @@ function extractIosSubtreeAtoms(
 
     if (parentIsList) {
       if (listChildIndex >= maxRowsPerList) {
+        samplingTruncated = true;
         prunedSubtrees++;
         return;
       }
@@ -779,7 +783,7 @@ function extractIosSubtreeAtoms(
         ? intersectClipBounds(clipBounds, nodeRect)
         : clipBounds;
     for (let i = 0; i < node.children.length; i++) {
-      if (atoms.length >= maxAtoms) break;
+      if (atoms.length >= maxAtoms) { samplingTruncated = true; break; }
       walk(
         node.children[i],
         `${path}/${shortType}[${i}]`,
@@ -800,7 +804,7 @@ function extractIosSubtreeAtoms(
     walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, false, 0, viewportClip);
   }
 
-  return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled };
+  return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated };
 }
 
 function inferIosViewportFromBaseRoots(
@@ -889,6 +893,7 @@ export function parseIosAccessibilityTree(
       domNodesVisited: extracted.domNodesVisited,
       prunedSubtrees: extracted.prunedSubtrees,
       virtualItemsSampled: extracted.virtualItemsSampled,
+      samplingTruncated: extracted.samplingTruncated,
       extractTimeMs: round2(performance.now() - start),
     },
   };
@@ -1036,6 +1041,7 @@ function parseIosLayersWithRelations(
         domNodesVisited: baseExtracted.domNodesVisited,
         prunedSubtrees: baseExtracted.prunedSubtrees,
         virtualItemsSampled: baseExtracted.virtualItemsSampled,
+        samplingTruncated: baseExtracted.samplingTruncated,
         extractTimeMs: baseExtractTimeMs,
       },
       layer: {
@@ -1071,6 +1077,7 @@ function parseIosLayersWithRelations(
         domNodesVisited: ovExtracted.domNodesVisited,
         prunedSubtrees: ovExtracted.prunedSubtrees,
         virtualItemsSampled: ovExtracted.virtualItemsSampled,
+        samplingTruncated: ovExtracted.samplingTruncated,
         extractTimeMs,
       },
       layer: {

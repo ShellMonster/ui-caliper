@@ -131,6 +131,7 @@ interface Context {
   readonly findings: readonly LayoutFinding[];
   readonly overlay: boolean;
   readonly safeInsets?: SafeAreaInsets;
+  readonly samplingTruncated: boolean;
 }
 
 function isFullBleed(a: VisualAtom, width: number) {
@@ -150,7 +151,7 @@ function isMain(a: VisualAtom) {
 type Body = { atoms: readonly VisualAtom[]; rect: BoxRect } | { skipReason: string };
 
 function evidenceGap(ctx: Context): string | undefined {
-  if (ctx.coverage.geometry.truncated || ctx.coverage.atoms.truncated) return 'candidates-truncated';
+  if (ctx.samplingTruncated || ctx.coverage.geometry.truncated || ctx.coverage.atoms.truncated) return 'candidates-truncated';
   if (ctx.coverage.extractionConfidence !== 'normal') return ctx.coverage.extractionConfidence ?? 'unknown-coverage';
 }
 
@@ -161,16 +162,24 @@ function inferMain(ctx: Context, pane: BoxRect): Body {
   }
   const candidates: VisualAtom[] = [];
   let fullBleed = false;
+  let horizontalLane = false;
   for (const a of ctx.atoms) {
     if (a.ancestorAtomIds.length || a.inNavContainer || a.navGroupId || a.inPageHeader || a.inCardHeader ||
         a.isFloatingTool || a.isUnpaintedOverlay || a.fixedOverlayGroupId || a.isSideFixedEdgeTab ||
-        a.insideScrollWrapper || a.carousel || a.horizontalScroll || a.inTableCell || a.inTableBodyCell ||
+        a.insideScrollWrapper || a.inTableCell || a.inTableBodyCell ||
         a.inStickyTableCell || a.tableCellId || a.orientedQuad || a.subKind === 'nav-link' ||
         ['navigation', 'banner', 'header', 'carousel', 'overlay', 'dialog', 'sidebar'].includes(a.role ?? '') ||
         /carousel|horizontalscroll|toolbar|^nav$|^header$/i.test(a.tag)) continue;
+    if (a.rect.width <= 0 || a.rect.height <= 0) continue;
+    if (a.horizontalScroll || a.carousel) {
+      if (a.kind === 'card' && a.rect.width > pane.width / 2) horizontalLane = true;
+      continue;
+    }
+    if (a.visibleRect && (a.visibleRect.left > a.rect.left || a.visibleRect.right < a.rect.right)) {
+      if (a.kind === 'card' || a.kind === 'table' || isMain(a)) return { skipReason: 'horizontally-clipped' };
+      continue;
+    }
     if (isFullBleed(a, pane.width)) { fullBleed = true; continue; }
-    if (a.rect.width <= 0 || a.rect.height <= 0 ||
-        (a.visibleRect && (a.visibleRect.left > a.rect.left || a.visibleRect.right < a.rect.right))) continue;
     candidates.push(a);
   }
   // Never infer a body from the union of sparse controls. Use a declared main
@@ -181,6 +190,7 @@ function inferMain(ctx: Context, pane: BoxRect): Body {
   if (columns.some(a => a.rect.width <= pane.width / 2)) return { skipReason: 'ambiguous-columns' };
   const rows = columns.length ? columns : candidates.filter(a => a.rect.width > pane.width / 2);
   if (!rows.length) return { skipReason: fullBleed ? 'full-bleed' : 'insufficient-evidence' };
+  if (horizontalLane && !main.length) return { skipReason: 'horizontal-scroll' };
   const rect = (main[0] ?? rows[0]).rect;
   let left = rect.left, right = rect.right, maxLeft = left, minRight = right;
   for (const a of rows) {
@@ -223,10 +233,17 @@ function departure(value: number, min?: number, max?: number) {
   return 0;
 }
 
+// Compare in logical units without rounding the evidence or changing the project tolerance.
+function exceedsTolerance(value: number, delta: number, tolerance: number) {
+  const epsilon = Math.max(1, Math.abs(value), Math.abs(value - delta)) * 1e-9;
+  return Math.abs(delta) > tolerance + epsilon;
+}
+
+type CoveredEdges = { left: Set<string>; right: Set<string> };
 type Results = Pick<RailGridAnalysis, 'guidelines' | 'specViolations' | 'specSkips'>;
 
 function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport: BoxRect, pane: BoxRect,
-  covered: Set<string>): Results {
+  covered: CoveredEdges): Results {
   validateLayoutSpec(spec);
   const specViolations: SpecViolation[] = [];
   const specSkips: { ruleId: string; skipReason: string }[] = [];
@@ -253,6 +270,7 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
     }
     const expected = rule.pageMargin;
     if (expected.unit !== ctx.unit) { skip('unit-mismatch'); continue; }
+    if (ctx.samplingTruncated || ctx.coverage.atoms.truncated) { skip('candidates-truncated'); continue; }
     const body = rule.scope === 'main' ? resolveMain() : lookup(rule.scope);
     if ('skipReason' in body) { skip(body.skipReason); continue; }
     let reference = rule.reference === 'viewport' ? viewport : pane;
@@ -260,33 +278,51 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
       skip('excluded-role');
       continue;
     }
+    const direction = rule.direction ?? ctx.options.direction ?? ctx.pageMeta?.direction ?? (body.atoms[0].isRtl ? 'rtl' : 'ltr');
+    const start = expected.exact !== undefined || expected.startMin !== undefined || expected.startMax !== undefined;
+    const end = expected.exact !== undefined || expected.endMin !== undefined || expected.endMax !== undefined;
+    const left = direction === 'rtl' ? end : start;
+    const right = direction === 'rtl' ? start : end;
     if (rule.reference === 'safeContentPane') {
       const s = ctx.safeInsets;
       if (!s || (s.left === undefined && s.right === undefined)) { skip('unknown-safe-area'); continue; }
+      if (left && s.left === undefined) { skip('unknown-safe-area-left'); continue; }
+      if (right && s.right === undefined) { skip('unknown-safe-area-right'); continue; }
       const safe = makeBoxRect(s.left ?? 0, s.top ?? 0, viewport.right - (s.right ?? 0), viewport.bottom - (s.bottom ?? 0));
       const intersection = intersectBoxRects(pane, safe);
       if (!intersection) { skip('empty-safe-pane'); continue; }
       reference = intersection;
     }
-    const direction = rule.direction ?? ctx.options.direction ?? ctx.pageMeta?.direction ?? (body.atoms[0].isRtl ? 'rtl' : 'ltr');
     const measured = measureBodyMargins(body.rect, reference, direction);
     const delta = {
       start: departure(measured.start, expected.exact ?? expected.startMin, expected.exact ?? expected.startMax),
       end: departure(measured.end, expected.exact ?? expected.endMin, expected.exact ?? expected.endMax),
     };
-    for (const atom of body.atoms) covered.add(atom.id);
-    if (Math.max(Math.abs(delta.start), Math.abs(delta.end)) > (expected.tolerance ?? 0)) {
+    const tolerance = expected.tolerance ?? 0;
+    if (exceedsTolerance(measured.start, delta.start, tolerance) || exceedsTolerance(measured.end, delta.end, tolerance)) {
+      const known = rule.reference === 'safeContentPane' ? ctx.safeInsets : undefined;
+      const evidence = {
+        ...(!known || known[direction === 'rtl' ? 'right' : 'left'] !== undefined ? { start: measured.start } : {}),
+        ...(!known || known[direction === 'rtl' ? 'left' : 'right'] !== undefined ? { end: measured.end } : {}),
+      };
       specViolations.push({
         basis: 'project-spec', ruleId: rule.id, scope: rule.scope, reference: rule.reference,
-        unit: ctx.unit, measured, expected, delta, direction, atomIds: body.atoms.map(a => a.id),
+        unit: ctx.unit, measured: evidence, expected, delta, direction, atomIds: body.atoms.map(a => a.id),
       });
+    } else {
+      // A rule can override the page direction. Record physical coverage so T1
+      // suppresses only the matching edge, even in a mirrored view.
+      for (const atom of body.atoms) {
+        if (left) covered.left.add(atom.id);
+        if (right) covered.right.add(atom.id);
+      }
     }
   }
   return { specViolations, ...(specSkips.length ? { specSkips } : {}) };
 }
 
 function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, 'off'>,
-  main: () => Body, pane: BoxRect, covered: Set<string>): GuidelineAnalysis {
+  main: () => Body, pane: BoxRect, covered: CoveredEdges): GuidelineAnalysis {
   const actual = PLATFORM_PROFILES[ctx.platform];
   const profile = requested === 'auto' ? actual : requested;
   const { version, 'compact-body-margin': rule } = GUIDELINE_CATALOG;
@@ -310,14 +346,20 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
   }
   const measured = measureBodyMargins(body.rect, pane, direction);
   if (Math.min(measured.start, measured.end) < 0) return skip('content-overflow');
-  if (body.atoms.every(a => covered.has(a.id))) return skip('project-spec');
+  const sides = ['start', 'end'] as const;
+  const uncovered = sides.filter(side => {
+    const physical = (side === 'start') === (direction === 'ltr') ? 'left' : 'right';
+    return !body.atoms.every(a => covered[physical].has(a.id));
+  });
+  if (!uncovered.length) return skip('project-spec');
   const atomIds = body.atoms.map(a => a.id);
   const ids = new Set(atomIds);
   if (ctx.findings.some(f => f.rule === 'viewport-edge-flush' && ids.has(f.subject.id))) return skip('viewport-edge-flush');
   const items: GuidelineItem[] = [];
-  if (Math.min(measured.start, measured.end) < rule.referenceValue) {
+  const reviewSides = uncovered.filter(side => measured[side] < rule.referenceValue);
+  if (reviewSides.length) {
     const { platform, profile, widthMaxExclusive, message, exceptions, ...metadata } = rule;
-    items.push({ ...metadata, scope: 'main', direction, measured, atomIds,
+    items.push({ ...metadata, scope: 'main', direction, measured, reviewSides, atomIds,
       message: message[ctx.lang], exceptions: exceptions[ctx.lang] });
   }
   return { version, profile, state: 'measured', items, coverage: { eligible: 1, evaluated: 1, skipped: 0, truncated: 0 } };
@@ -336,7 +378,7 @@ export function analyzeLayoutStandards(ctx: Context): Results {
   }
   let inferred: Body | undefined;
   const main = () => inferred ??= inferMain(ctx, pane);
-  const covered = new Set<string>();
+  const covered: CoveredEdges = { left: new Set(), right: new Set() };
   const spec = layoutSpec === undefined ? {} : evaluateSpec(ctx, layoutSpec, main, viewport, pane, covered);
   if (!guidelines || guidelines === 'off') return spec;
   return { ...spec, guidelines: evaluateGuidelines(ctx, guidelines, main, pane, covered) };

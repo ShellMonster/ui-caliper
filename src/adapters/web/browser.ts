@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { chromium, devices, type Browser, type BrowserContext, type JSHandle, type Page, type Request } from 'playwright';
 import {
@@ -50,6 +50,8 @@ import {
   attachCropPathsToAnalysis,
   buildCropArtifact,
   sanitizeArtifactSlug,
+  protectNativeInputs,
+  writeNativeReports,
 } from '../../runtime/node-pipeline.js';
 import {
   clearRailCanvasOverlayInBrowser,
@@ -82,6 +84,8 @@ export interface ScanTargetOptions {
   readonly urls: readonly string[];
   readonly viewports?: readonly ViewportPreset[];
   readonly outDir?: string;
+  /** Additional read-only inputs (such as the CLI layout spec), including filesystem aliases. */
+  readonly protectedInputPaths?: readonly string[];
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   /** Capture zoomed local redline crops around each finding. Default: true (when captureScreenshots !== 'never') */
   readonly captureCrops?: boolean;
@@ -233,6 +237,7 @@ interface ScanBudget {
   readonly remaining: () => number;
   readonly signal: AbortSignal;
   readonly cancelled: Promise<never>;
+  readonly checkOutputPath?: Awaited<ReturnType<typeof protectNativeInputs>>;
 }
 
 function withinBudget<T>(budget: ScanBudget | undefined, start: () => Promise<T>): Promise<T> {
@@ -251,10 +256,13 @@ async function capturePng(page: Page, budget?: ScanBudget, clip?: FindingCropArt
 async function savePng(path: string, data: Buffer, budget?: ScanBudget): Promise<void> {
   await withinBudget(budget, async () => {
     await mkdir(dirname(path), { recursive: true });
-    const existing = await lstat(path).catch(err => {
+    const existing = await lstat(path, { bigint: true }).catch(err => {
       if (err.code !== 'ENOENT') throw err;
       return undefined;
     });
+    if (existing && budget?.checkOutputPath) {
+      budget.checkOutputPath(path, existing.isSymbolicLink() ? await stat(path, { bigint: true }) : existing);
+    }
     if (existing && !existing.isFile()) throw new Error(`Not a regular file: ${path}`);
     budget?.remaining();
     const temp = `${path}.${randomUUID()}.tmp`;
@@ -734,6 +742,17 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   const captureMode = options.captureScreenshots ?? 'on-finding';
   const captureCropsEnabled = (options.captureCrops ?? true) && captureMode !== 'never';
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
+  const protectedErrors: string[] = [];
+  const protect = outDir && options.protectedInputPaths?.length
+    ? await protectNativeInputs(options.protectedInputPaths) : undefined;
+  const checkOutputPath: typeof protect = protect && ((path, file) => {
+    try {
+      protect(path, file);
+    } catch (err) {
+      protectedErrors.push(errorText(err));
+      throw err;
+    }
+  });
   const shotsDir = outDir ? resolve(outDir, 'screenshots') : undefined;
   const cropsDir = shotsDir ? resolve(shotsDir, 'crops') : undefined;
   const concurrency = options.concurrency === undefined ? 1 : options.concurrency;
@@ -798,7 +817,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         controller.signal.throwIfAborted();
         return ms;
       };
-      const budget = { signal: controller.signal, remaining, cancelled: cancellation };
+      const budget = { signal: controller.signal, remaining, cancelled: cancellation, checkOutputPath };
       try {
         let session = sessions.get(mobile);
         if (!session || session.isClosed()) {
@@ -1384,13 +1403,16 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       // Ignore close error so report persistence still executes
     } finally {
       if (outDir && results.length > 0) {
-        const written = await writeScanReportFiles(results, outDir, {
-          lang: options.lang ?? options.analyzerOptions?.lang,
-        });
-        reportJsonPath = written.reportJsonPath;
-        reportHtmlPath = written.reportHtmlPath;
-        if (written.errors.length > 0) {
-          reportWriteErrors = written.errors;
+        const lang = options.lang ?? options.analyzerOptions?.lang;
+        if (protect) {
+          // Pin the destination descriptor before testing identity and truncating.
+          ({ reportJsonPath, reportHtmlPath, reportWriteErrors } =
+            await writeNativeReports(results, outDir, lang, protect, protectedErrors));
+        } else {
+          const written = await writeScanReportFiles(results, outDir, { lang });
+          reportJsonPath = written.reportJsonPath;
+          reportHtmlPath = written.reportHtmlPath;
+          if (written.errors.length > 0) reportWriteErrors = written.errors;
         }
       }
     }

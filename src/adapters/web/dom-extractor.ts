@@ -49,6 +49,7 @@ export interface DomExtractResult {
 }
 
 interface SamplingEvidence {
+  readonly samplingTruncated?: boolean;
   /** Reaching the cap does not prove that another atom exists. */
   readonly budgetReached: boolean;
   readonly stopReason: 'complete' | 'max-atoms' | 'max-dom-nodes' | 'max-visibility-nodes';
@@ -123,7 +124,7 @@ const atom = record({
   selector: string, regionId: string, ancestorAtomIds: array(string, 5000), rect: box,
 }, {
   subKind: oneOf('button', 'field', 'segmented', 'pill', 'card', 'heading', 'table', 'label', 'nav-link'),
-  text: string, testId: string, navGroupId: string, directParentId: string, controlGroupId: string,
+  text: string, role: string, testId: string, navGroupId: string, directParentId: string, controlGroupId: string,
   columnGroupId: string, formId: string, embeddedInFieldId: string, embeddedInControlId: string,
   associatedControlId: string, compoundExemptIds: array(string, 5000), fixedOverlayGroupId: string,
   controlTag: string, tableCellId: string, clippedFocusEdge: side,
@@ -183,7 +184,7 @@ const currentStats = record({
   candidatesSampled: boundedCount(5000), supplementalNodesVisited: boundedCount(512),
   signalNodesIndexed: boundedCount(100512), textNodesScanned: boundedCount(180), clipScanned: boundedCount(120),
   supplementalBudgetReached: boolean, probedOpticalAtomIds: array(string, 120),
-});
+}, { samplingTruncated: boolean });
 const extractedResult = record({
   viewport: record({ width: count, height: count }),
   stats: (value, path) => {
@@ -1917,6 +1918,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
     let prunedSubtrees = 0;
     let tableRowsSampled = 0;
     let virtualItemsSampled = 0;
+    let samplingTruncated = false;
     const rowGroupCounts = new WeakMap<Element, number>();
     const virtualGroupCounts = new WeakMap<Element, number>();
     const candidateElements: Array<{
@@ -2486,6 +2488,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             }
             const count = rowGroupCounts.get(group) ?? 0;
             if (count >= maxRowsPerTable) {
+              samplingTruncated = true;
               prunedSubtrees++;
               return NodeFilter.FILTER_REJECT;
             }
@@ -2509,6 +2512,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             }
             const count = virtualGroupCounts.get(group) ?? 0;
             if (count >= maxRowsPerTable) {
+              samplingTruncated = true;
               prunedSubtrees++;
               return NodeFilter.FILTER_REJECT;
             }
@@ -3242,7 +3246,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       candidateElements, navLists, navItemSelector, separatorRects, noticeContent, parentNoticeScope,
       select, traversable, signalNodes,
       stats: {
-        domNodesVisited, prunedSubtrees, tableRowsSampled, virtualItemsSampled,
+        domNodesVisited, prunedSubtrees, tableRowsSampled, virtualItemsSampled, samplingTruncated,
         stopReason: stopReason(), budgetReached: stopReason() !== 'complete',
         candidatesSampled: candidateElements.length, supplementalNodesVisited, supplementalBudgetReached,
         signalNodesIndexed: signalNodes.length,
@@ -6128,6 +6132,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         text: rawText || undefined,
         selector: buildSelector(item.el),
         testId: item.el.getAttribute('data-testid') ?? undefined,
+        role: item.el.getAttribute('role')?.trim().toLowerCase() || undefined,
         regionId: getRegionId(item.el),
         ancestorAtomIds,
         inCardHeader: Boolean(getComposedClosest(item.el, DEFAULT_HEADER_SELECTOR)),

@@ -71,6 +71,7 @@ export interface AndroidParseResult {
     readonly domNodesVisited: number;
     readonly prunedSubtrees: number;
     readonly virtualItemsSampled: number;
+    readonly samplingTruncated?: boolean;
     readonly extractTimeMs: number;
   };
 }
@@ -187,6 +188,22 @@ function isSystemNoiseNode(attrs: Record<string, string>): boolean {
 
 function isListContainerClass(cls: string): boolean {
   return /(RecyclerView|ListView|GridView|AbsListView|LazyColumn|LazyRow|ViewPager)/i.test(cls);
+}
+
+// UIAutomator often omits orientation. In that case, adjacent children
+// occupying the same row are evidence of a horizontal lane (or a grid).
+function isHorizontalRecycler(node: AndroidXmlNode): boolean {
+  const orientation = node.attrs.orientation ?? node.attrs['android:orientation'];
+  if (orientation) return /^(horizontal|0)$/i.test(orientation);
+  let previous: ReturnType<typeof parseBounds> = null;
+  for (const child of node.children) {
+    const current = parseBounds(child.attrs.bounds);
+    if (!current) continue;
+    if (previous && current.top < previous.bottom && previous.top < current.bottom &&
+        (current.left >= previous.right || current.right <= previous.left)) return true;
+    previous = current;
+  }
+  return false;
 }
 
 function isAndroidClipContainer(cls: string): boolean {
@@ -897,6 +914,7 @@ function extractAndroidSubtreeAtoms(
   readonly domNodesVisited: number;
   readonly prunedSubtrees: number;
   readonly virtualItemsSampled: number;
+  readonly samplingTruncated: boolean;
 } {
   const {
     density,
@@ -913,6 +931,7 @@ function extractAndroidSubtreeAtoms(
   let domNodesVisited = 0;
   let prunedSubtrees = 0;
   let virtualItemsSampled = 0;
+  let samplingTruncated = false;
   let nextRegionId = 1;
   let nextAtomId = 1;
   const atoms: VisualAtom[] = [];
@@ -938,8 +957,9 @@ function extractAndroidSubtreeAtoms(
     inScrollContainer = false,
     activeInferredHeaderFrame?: InferredHeaderFrame,
     activeInferredNavFrame?: InferredHeaderFrame,
+    horizontalScroll = false,
   ) => {
-    if (atoms.length >= maxAtoms) return;
+    if (atoms.length >= maxAtoms) { samplingTruncated = true; return; }
     if (!clipBounds) {
       prunedSubtrees++;
       return;
@@ -974,6 +994,7 @@ function extractAndroidSubtreeAtoms(
 
     if (parentIsList) {
       if (listChildIndex >= maxRowsPerList) {
+        samplingTruncated = true;
         prunedSubtrees++;
         return;
       }
@@ -1267,6 +1288,7 @@ function extractAndroidSubtreeAtoms(
           testId: resId || undefined,
           regionId,
           ancestorAtomIds: [...ancestorAtomIds],
+          ...(horizontalScroll ? { horizontalScroll: true } : {}),
           inCardHeader: isHeaderNode,
           inNavContainer: isNavNode || undefined,
           isPillCandidate: isPillCandidate || undefined,
@@ -1293,6 +1315,8 @@ function extractAndroidSubtreeAtoms(
     }
 
     const thisIsList = isListContainerClass(cls);
+    const childHorizontalScroll = horizontalScroll || /HorizontalScrollView|ViewPager|LazyRow/i.test(cls) ||
+      (/RecyclerView/i.test(cls) && isHorizontalRecycler(node));
     const childClipBounds =
       isAndroidClipContainer(cls) && clipBounds ? intersectClipBounds(clipBounds, rect) : clipBounds;
     const nextInScrollContainer =
@@ -1308,7 +1332,7 @@ function extractAndroidSubtreeAtoms(
       ? bottomNavDestinations(node.children, density, screenW, screenH)
       : undefined;
     for (let i = 0; i < node.children.length; i++) {
-      if (atoms.length >= maxAtoms) break;
+      if (atoms.length >= maxAtoms) { samplingTruncated = true; break; }
       walk(
         node.children[i],
         `${path}/${cls}[${i}]`,
@@ -1324,6 +1348,7 @@ function extractAndroidSubtreeAtoms(
         nextInScrollContainer,
         nextInferredHeaderFrame,
         nextInferredNavFrame,
+        childHorizontalScroll,
       );
     }
     if (ownInferredFrame && !ownInferredFrame.hasQualifiedHeading) {
@@ -1351,7 +1376,7 @@ function extractAndroidSubtreeAtoms(
     walk(roots[i], `/${i}`, 'reg-root', [], 'none', false, false, 0, viewportClip);
   }
 
-  return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled };
+  return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated };
 }
 
 /**
@@ -1418,6 +1443,7 @@ export function parseAndroidUiAutomatorXml(
       domNodesVisited: extracted.domNodesVisited,
       prunedSubtrees: extracted.prunedSubtrees,
       virtualItemsSampled: extracted.virtualItemsSampled,
+      samplingTruncated: extracted.samplingTruncated,
       extractTimeMs: round2(performance.now() - start),
     },
   };
@@ -1618,6 +1644,7 @@ function parseAndroidLayersWithRelations(
         domNodesVisited: baseExtracted.domNodesVisited,
         prunedSubtrees: baseExtracted.prunedSubtrees,
         virtualItemsSampled: baseExtracted.virtualItemsSampled,
+        samplingTruncated: baseExtracted.samplingTruncated,
         extractTimeMs: baseExtractTimeMs,
       },
       layer: {
@@ -1655,6 +1682,7 @@ function parseAndroidLayersWithRelations(
         domNodesVisited: ovExtracted.domNodesVisited,
         prunedSubtrees: ovExtracted.prunedSubtrees,
         virtualItemsSampled: ovExtracted.virtualItemsSampled,
+        samplingTruncated: ovExtracted.samplingTruncated,
         extractTimeMs,
       },
       layer: {

@@ -59,7 +59,7 @@ function renderStandards({ analysis }: ScanView, en: boolean): string {
       return `<p>${escapeHtml(item.scope)} · ${escapeHtml(item.reference)} · ${escapeHtml(item.direction)} ·
         ${en ? 'Start / end' : '起止距'} ${escapeHtml(item.measured.start)} / ${escapeHtml(item.measured.end)}${escapeHtml(item.unit)}
         · ${en ? 'Reference' : '参考值'} ${escapeHtml(item.referenceValue)}${escapeHtml(item.unit)}
-        · ${escapeHtml(item.message)} ${escapeHtml(item.exceptions)} ${source}</p>${evidence(item.atomIds)}`;
+        · ${escapeHtml(item.reviewSides.join('/'))} · ${escapeHtml(item.message)} ${escapeHtml(item.exceptions)} ${source}</p>${evidence(item.atomIds)}`;
     });
     const count = guidelines.state === 'skipped'
       ? `${en ? 'Skipped' : '已跳过'} · ${escapeHtml(guidelines.skipReason)}` : guidelines.items.length;
@@ -69,7 +69,7 @@ function renderStandards({ analysis }: ScanView, en: boolean): string {
   if (specViolations) {
     const rows = specViolations.map(v => `<p>${escapeHtml(v.ruleId)} · ${escapeHtml(typeof v.scope === 'string' ? v.scope : JSON.stringify(v.scope))}
       · ${escapeHtml(v.reference)} · ${escapeHtml(v.direction)} · ${en ? 'Start / end' : '起止距'}
-      ${escapeHtml(v.measured.start)} / ${escapeHtml(v.measured.end)}${escapeHtml(v.unit)}
+      ${escapeHtml(v.measured.start ?? '—')} / ${escapeHtml(v.measured.end ?? '—')}${escapeHtml(v.unit)}
       · ${en ? 'Expected' : '约定'} <code>${escapeHtml(JSON.stringify(v.expected))}</code>
       · Δ ${escapeHtml(v.delta.start)} / ${escapeHtml(v.delta.end)}${escapeHtml(v.unit)}</p>${evidence(v.atomIds)}`);
     for (const skip of specSkips ?? []) {

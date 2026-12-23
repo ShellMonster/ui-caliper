@@ -73,6 +73,8 @@ export interface MobileScanOptions {
   /** Optional caller-supplied native window insets and/or per-element view bounds measurements for the primary frame. */
   readonly nativeMeasurements?: NativeCaptureMeasurements;
   readonly outDir?: string;
+  /** Additional read-only inputs (such as the CLI layout spec), including filesystem aliases. */
+  readonly protectedInputPaths?: readonly string[];
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;
@@ -172,6 +174,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const checkOutputPath = outDir ? await protectNativeInputs([
+    ...options.protectedInputPaths ?? [],
     options.treePath,
     options.screenshotPath,
     ...(options.extraLayers ?? []).flatMap(layer => [layer.treePath, layer.screenshotPath]),
