@@ -1,21 +1,38 @@
 import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { diffScanFindings, type ScanView } from '../src/report/finding-evidence.js';
 import { createServer } from 'node:http';
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { once } from 'node:events';
 import { summarizeReportCoverage, summarizeViewCoverage } from '../src/report/coverage-summary.js';
 import { sanitizeArtifactSlug } from '../src/runtime/node-pipeline.js';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { scanUrls, VIEWPORT_PRESETS } from '../src/adapters/web/browser.js';
 import { runDevAndScan } from '../src/adapters/web/dev-runner.js';
 import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
 import { handleMcpJsonRpc, MAX_MCP_QUEUE_BYTES, startStdioMcpServer } from '../src/interfaces/mcp.js';
 
+vi.mock(import('node:fs/promises'), async original => {
+  const fs = await original();
+  return { ...fs, rename: vi.fn(fs.rename) };
+});
+vi.mock(import('node:crypto'), async original => {
+  const crypto = await original();
+  return { ...crypto, randomUUID: vi.fn(crypto.randomUUID) };
+});
+
 const server = createServer((req, res) => {
+  const noContent = req.headers['x-reload-status'];
+  if (noContent === '204' || noContent === '205') return res.writeHead(Number(noContent)).end();
+  if (req.url === '/abort') return req.socket.destroy();
+  if (req.url === '/disconnect') {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    return res.end('<script>window.onload=()=>location.replace("/abort")</script><body hidden>');
+  }
   res.writeHead(req.url === '/503' || req.url === '/err' || req.url === '/' ? 503 : 200, { 'content-type': 'text/html' });
   if (req.url === '/start') return res.end('<script>window.onload=()=>location.replace("/err")</script>');
   if (req.url === '/err') return res.end('<button id="final">Error</button>');
@@ -368,7 +385,9 @@ it.runIf(process.platform !== 'win32')('refuses an overview FIFO without waiting
   const outDir = join(dir, 'fifo');
   const shots = join(outDir, 'screenshots');
   await mkdir(shots, { recursive: true });
-  const fifo = join(shots, `13inch_1_${sanitizeArtifactSlug(url)}.png`);
+  const scanId = randomUUID();
+  vi.mocked(randomUUID).mockReturnValueOnce(scanId);
+  const fifo = join(shots, `13inch_1_${sanitizeArtifactSlug(url)}_${scanId}.png`);
   await promisify(execFile)('mkfifo', [fifo]);
   const { results: [view] } = await scanUrls({ ...light, urls: [url], outDir, timeoutMs: 1000, captureScreenshots: 'always' });
   expect(view.analysis.metrics.totalAtoms).toBe(1);
@@ -404,6 +423,80 @@ it('retains geometry and never publishes a late screenshot after the shared dead
   release(Buffer.from('late'));
   await new Promise<void>(resolve => setImmediate(resolve));
   expect(JSON.stringify(view)).toBe(snapshot);
-  await expect(lstat(join(outDir, 'screenshots', `13inch_1_${sanitizeArtifactSlug(url)}.png`))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await readdir(outDir)).not.toContain('screenshots');
   console.log('late screenshot stopped in ms', view.timings!.totalMs);
 }, 5000);
+
+it('rejects Chromium error documents after a main-frame disconnect even when HTTP errors are allowed', async () => {
+  // Only the replacement document has a visible body.
+  const result = await mcp(['/disconnect'], { readySelector: 'body', timeoutMs: 3000, allowHttpErrorStatus: true });
+  expect(result.isError).toBe(true);
+  const [view] = result.body.views;
+  expect(view.url).toMatch(/^chrome-error:/);
+  expect(view.httpStatus).toBeUndefined();
+  expect(view.error).toContain('/abort');
+  expect(view.error).toMatch(/net::ERR_/);
+});
+
+it.each([204, 205])('keeps the committed 200 across a %i reload followed by a fragment', async status => {
+  const url = origin + '/ok';
+  const { results: [view] } = await scanUrls({
+    ...light, urls: [url], readySelector: undefined, timeoutMs: 3000, waitForReady: async page => {
+      await page.setExtraHTTPHeaders({ 'x-reload-status': String(status) });
+      const response = page.waitForResponse(r => r.url() === url && r.status() === status, { timeout: 2000 });
+      await page.evaluate(() => location.reload());
+      await response;
+      await page.evaluate(() => { location.hash = 'after'; });
+    },
+  });
+  expect(view).toMatchObject({ url: url + '#after', httpStatus: 200, phase: 'complete' });
+  expect(view.error).toBeUndefined();
+});
+
+it('retains the final HTTP failure when readiness expires or a callback throws', async () => {
+  const result = await mcp(['/start'], { readySelector: '#does-not-exist', timeoutMs: 1000 });
+  expect(result.isError).toBe(true);
+  const [timeout] = result.body.views;
+  expect(timeout).toMatchObject({ phase: 'readiness', url: origin + '/err', httpStatus: 503 });
+  expect(timeout.error).toMatch(/HTTP 503/);
+  expect(timeout.error).toMatch(/timed? ?out/i);
+  const { results: [failed] } = await scanUrls({ ...light, urls: [origin + '/start'], readySelector: '#final',
+    waitForReady: async () => { throw new Error('callback failure'); } });
+  expect(failed).toMatchObject({ phase: 'readiness', url: origin + '/err', httpStatus: 503 });
+  expect(failed.error).toContain('callback failure');
+  expect(failed.error).toContain('HTTP 503');
+});
+
+it('isolates a delayed rename from a later scan writing the same target', async () => {
+  const { rename: publish } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  const outDir = join(dir, 'delayed-rename');
+  const opts = { ...light, urls: [origin + '/ok'], outDir, captureScreenshots: 'always' as const };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let delayed: Promise<void> | undefined;
+  let firstTarget: string | undefined;
+  vi.mocked(rename).mockImplementationOnce((from, to) => {
+    firstTarget = String(to);
+    delayed = gate.then(() => publish(from, to));
+    return delayed;
+  });
+  try {
+    const { results: [first] } = await scanUrls({ ...opts, timeoutMs: 1000,
+      beforeScan: async page => { page.screenshot = async () => Buffer.from('old'); } });
+    expect(delayed).toBeDefined();
+    expect(first.screenshotPath).toBeUndefined();
+    expect(first.imageErrors?.join(' ')).toMatch(/Timed out/);
+    const { results: [second] } = await scanUrls({ ...opts,
+      beforeScan: async page => { page.screenshot = async () => Buffer.from('new'); } });
+    expect(second.screenshotPath).toBeDefined();
+    expect(second.screenshotPath).not.toBe(firstTarget);
+    expect(await readFile(second.screenshotPath!, 'utf8')).toBe('new');
+    release();
+    await delayed;
+    expect(await readFile(second.screenshotPath!, 'utf8')).toBe('new');
+  } finally {
+    release();
+    await delayed;
+    vi.mocked(rename).mockReset();
+  }
+}, 10000);

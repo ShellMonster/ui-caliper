@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { chromium, devices, type Browser, type BrowserContext, type JSHandle, type Page } from 'playwright';
+import { chromium, devices, type Browser, type BrowserContext, type JSHandle, type Page, type Request } from 'playwright';
 import {
   isOpticalCardCandidate,
   isOpticalControlCandidate,
@@ -257,6 +257,7 @@ async function savePng(path: string, data: Buffer, budget?: ScanBudget): Promise
       await writeFile(temp, data, { flag: 'wx', signal: budget?.signal });
       budget?.remaining();
       await rename(temp, path);
+      if (budget?.signal.aborted) await unlink(path).catch(() => {});
     } catch (err) {
       await unlink(temp).catch(() => {});
       throw err;
@@ -604,24 +605,71 @@ export function launchScanBrowser(checkPillOptical = true): Promise<Browser> {
   return chromium.launch({ headless: true, args: checkPillOptical ? ['--disable-lcd-text'] : [] });
 }
 
-// Responses precede commits. Do not attribute redirects, failed loads, iframes or
-// subresources to the active document. Fragment navigation retains its response.
-function trackMainDocument(page: Page) {
-  let pending: { url: string; status: number } | undefined;
-  let committed: number | undefined;
-  const withoutHash = (url: string) => url.split('#')[0];
+interface MainDocument {
+  url: string;
+  httpStatus?: number;
+  failure?: string;
+}
+
+function isBrowserErrorPage(url: string): boolean {
+  return /^(?:chrome-error:|edge-error:|about:(?:neterror|certerror|blocked)(?:[?#]|$))/i.test(url);
+}
+
+// Only a main-frame commit consumes a response. In particular, a 204/205 reload
+// leaves the old document alive, even if its next event is a same-URL hash change.
+function trackMainDocument(page: Page): MainDocument {
+  const document: MainDocument = { url: page.url() };
+  let pending: Request | undefined;
+  let status: number | undefined;
+  page.on('request', request => {
+    if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+    pending = request;
+    status = undefined;
+  });
   page.on('response', response => {
-    if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
-      pending = { url: withoutHash(response.url()), status: response.status() };
+    if (response.request() !== pending) return;
+    const code = response.status();
+    if (code === 204 || code === 205 || code === 304) {
+      pending = undefined;
+      return;
     }
+    status = code;
+  });
+  page.on('requestfailed', request => {
+    if (request !== pending) return;
+    pending = undefined;
+    const reason = request.failure()?.errorText;
+    if (reason === 'net::ERR_ABORTED') return; // Superseded navigation or download.
+    document.url = request.url();
+    document.httpStatus = undefined;
+    document.failure = `Navigation failed for ${request.url()}: ${reason ?? 'network error'}`;
   });
   page.on('framenavigated', frame => {
     if (frame !== page.mainFrame()) return;
-    if (pending?.url === withoutHash(frame.url())) committed = pending.status;
-    else if (!/^https?:/i.test(frame.url())) committed = undefined;
+    document.url = frame.url();
+    if (isBrowserErrorPage(document.url)) {
+      document.httpStatus = undefined;
+      document.failure ??= `Navigation failed: browser error page ${document.url}`;
+    } else if (!/^https?:/i.test(document.url)) {
+      document.httpStatus = undefined;
+      document.failure = undefined;
+    } else if (pending && status !== undefined && pending.url().split('#')[0] === document.url.split('#')[0]) {
+      document.httpStatus = status;
+      document.failure = undefined;
+    } else {
+      return; // Fragment or history change, no new document.
+    }
     pending = undefined;
   });
-  return () => committed;
+  return document;
+}
+
+function documentFailure(document: MainDocument, allowHttpErrorStatus?: boolean): string | undefined {
+  if (document.failure) return document.failure;
+  if (!/^https?:/i.test(document.url)) return;
+  const code = document.httpStatus;
+  if (code === undefined) return 'Missing HTTP response';
+  if (!allowHttpErrorStatus && (code < 200 || code >= 400)) return `HTTP ${code} loading page`;
 }
 
 export async function scanUrls(options: ScanTargetOptions): Promise<{
@@ -704,7 +752,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   try {
     // Touch/UA settings are immutable within a context. Share only within the same profile.
     const sessions = new Map<boolean, Page>();
-    const documentStatus = new WeakMap<Page, () => number | undefined>();
+    const documents = new WeakMap<Page, MainDocument>();
+    // Filesystem rename cannot be cancelled once submitted. Its destination must
+    // never be reused by a later scan, including scans in another process.
+    const scanId = randomUUID();
     const scanTarget = async (vp: ViewportPreset, url: string, ordinal: number) => {
       const results: ScanView[] = [];
       const attempts: LayerAttempt[] = [];
@@ -712,8 +763,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       const started = performance.now();
       const mobile = !!options.mobileEmulation && (vp.id === 'iphone-15' || vp.id === 'pixel-8');
       let context: BrowserContext | undefined;
-      let httpStatus: number | undefined;
-      let documentUrl = url;
+      let current: MainDocument | undefined;
       let phase: ScanView['phase'] = 'setup';
       const controller = new AbortController();
       let expired = false;
@@ -755,31 +805,27 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             }, options.localStorageInit);
           }
           session = await context.newPage();
-          documentStatus.set(session, trackMainDocument(session));
+          documents.set(session, trackMainDocument(session));
           if (shared) sessions.set(mobile, session);
         } else {
           context = session.context();
           await session.setViewportSize({ width: vp.width, height: vp.height });
         }
         const page = session;
-        const currentStatus = documentStatus.get(page)!;
+        const main = documents.get(page)!;
         const verifyDocument = () => {
-          documentUrl = page.url();
-          const isHttp = /^https?:/i.test(documentUrl);
-          httpStatus = isHttp ? currentStatus() : undefined;
-          if (!isHttp) return;
-          if (httpStatus === undefined) throw new Error('Missing HTTP response');
-          if (!options.allowHttpErrorStatus && (httpStatus < 200 || httpStatus >= 400)) {
-            throw new Error(`HTTP ${httpStatus} loading page`);
-          }
+          const failure = documentFailure(main, options.allowHttpErrorStatus);
+          if (failure) throw new Error(failure);
         };
         const loadBaselinePage = async () => {
           remaining();
           phase = 'navigation';
-          httpStatus = undefined;
-          documentUrl = url;
+          current = undefined;
           await timed(timings, 'navigationMs', () =>
             page.goto(url, { waitUntil: 'domcontentloaded', timeout: remaining() }));
+          // Keep the live event state through readiness, even if the context is
+          // closed by the deadline before the next explicit verification.
+          current = main;
           verifyDocument();
           phase = 'readiness';
           await timed(timings, 'waitMs', async () => {
@@ -884,7 +930,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
 
         verifyDocument();
         phase = 'analysis';
-        const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${ordinal}_${sanitizeArtifactSlug(url)}`;
+        const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${ordinal}_${sanitizeArtifactSlug(url)}_${scanId}`;
         const viewOptions = (prefix: string): OpenPageOptions => ({
           ...options,
           screenshotPath: shotsDir && captureMode !== 'never' ? resolve(shotsDir, `${prefix}.png`) : undefined,
@@ -894,7 +940,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         const base = await measureView(page, vp, extracted, viewOptions(filePrefix), timings, 2, baseLayer,
           multiLayerEnabled ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) } : undefined, budget);
         if (!expired && !page.isClosed()) verifyDocument();
-        results.push({ ...base, url: documentUrl, httpStatus, layerAttempts: layerInteractions.length ? attempts : undefined });
+        results.push({ ...base, url: main.url, httpStatus: main.httpStatus, layerAttempts: layerInteractions.length ? attempts : undefined });
         if (expired) return results;
         phase = 'layers';
 
@@ -960,7 +1006,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 currentSurfaceSelector: surfaceSelector,
               }, budget);
             layerTimings.totalMs = performance.now() - start;
-            results.push({ ...view, url: base.url, title: base.title, httpStatus });
+            results.push({ ...view, url: base.url, title: base.title, httpStatus: main.httpStatus });
           };
 
           type ResolvedLayerTask = {
@@ -1271,11 +1317,14 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         }
       } catch (err) {
         if (shared) sessions.delete(mobile);
+        const message = errorText(expired ? controller.signal.reason : err);
+        const failure = current && documentFailure(current, options.allowHttpErrorStatus);
         results.push({
-          url: documentUrl, title: '', platform: 'web', unit: 'px', viewport: vp, phase, httpStatus, timings,
+          url: current?.url ?? url, title: '', platform: 'web', unit: 'px', viewport: vp,
+          phase, httpStatus: current?.httpStatus, timings,
           layerAttempts: !results.length && layerInteractions.length ? attempts : undefined,
           analysis: createEmptyAnalysis(vp),
-          error: expired ? errorText(controller.signal.reason) : errorText(err),
+          error: failure && !message.includes(failure) ? `${failure}. ${message}` : message,
           scannedAt: new Date().toISOString(),
         });
       } finally {
