@@ -1,4 +1,7 @@
-import type { StandardsWorkspaceFacts } from '../../../../core/advisories/types.js';
+import type {
+  StandardsStyleFacts,
+  StandardsWorkspaceFacts,
+} from '../../../../core/advisories/types.js';
 import type { AtomFact } from '../../../../core/types/observation.js';
 import type { Witness } from '../../../../core/types/paint.js';
 import type { ObservationScope } from '../../../../core/types/scope.js';
@@ -12,6 +15,7 @@ import {
   type WireModalScope,
 } from './coverage/decode.js';
 import { unpackExtractedVisualAtomsResult } from './decode.js';
+import { decodeDynamic, type DynamicStyleFacts } from './dynamic/decode.js';
 import { array, boolean, boundedCount, box, oneOf, record, string, type Check } from './record.js';
 import { decodeStandards } from './standards/decode.js';
 import type { ExtractedVisualAtomsResult } from './types.js';
@@ -33,6 +37,8 @@ export interface DecodedExtendedExtractResult {
   readonly modalScope: WireModalScope;
   readonly frameSkips: readonly WireFrameSkip[];
   readonly workspace?: StandardsWorkspaceFacts;
+  readonly styles?: StandardsStyleFacts;
+  readonly dynamicStyles?: DynamicStyleFacts;
   readonly budgets: WireCoverageBudgets;
 }
 
@@ -45,6 +51,8 @@ const ALLOWED_TOP_KEYS: ReadonlySet<string> = new Set([
   'witnesses',
   'coverage',
   'workspace',
+  'styles',
+  'dynamicStyles',
   'budgets',
 ]);
 
@@ -333,6 +341,8 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
       coverage: coverageInput,
       facts: parsed.facts,
       workspace: parsed.workspace,
+      styles: parsed.styles,
+      dynamicStyles: parsed.dynamicStyles,
     },
     MAX_WIRE_V2_EXTRA_BYTES,
     'Wire v2 extra payload',
@@ -365,9 +375,24 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
   }
 
   let workspace: StandardsWorkspaceFacts | undefined;
-  if (parsed.workspace !== undefined) {
-    const decodedStd = decodeStandards({ version: 1, workspace: parsed.workspace });
+  let styles: StandardsStyleFacts | undefined;
+  if (parsed.workspace !== undefined || parsed.styles !== undefined) {
+    const decodedStd = decodeStandards({
+      version: 1,
+      ...(parsed.workspace !== undefined ? { workspace: parsed.workspace } : {}),
+      ...(parsed.styles !== undefined ? { styles: parsed.styles } : {}),
+    });
     workspace = decodedStd.workspace;
+    styles = decodedStd.styles;
+  }
+
+  let dynamicStyles: DynamicStyleFacts | undefined;
+  if (parsed.dynamicStyles !== undefined) {
+    const decodedDyn = decodeDynamic({
+      wireVersion: 2,
+      styles: parsed.dynamicStyles,
+    });
+    dynamicStyles = decodedDyn.styles;
   }
 
   return {
@@ -382,6 +407,8 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
     modalScope: decodedCoverage.modalScope,
     frameSkips: decodedCoverage.frameSkips,
     ...(workspace ? { workspace } : {}),
+    ...(styles ? { styles } : {}),
+    ...(dynamicStyles ? { dynamicStyles } : {}),
     budgets: decodedCoverage.budgets,
   };
 }

@@ -103,6 +103,21 @@ export async function handleDiff(
     analyzerOptions,
     lang: params.lang ?? params.scan.lang,
     checkPillOptical: params.scan.checkPillOptical,
+    ...(params.scan.extendedChecks !== undefined ? { extendedChecks: params.scan.extendedChecks } : {}),
+    ...(params.scan.coverageMode !== undefined ? { coverageMode: params.scan.coverageMode } : {}),
+    ...(params.scan.folds !== undefined ? { folds: params.scan.folds } : {}),
+    ...(params.scan.fullPage !== undefined ? { fullPage: params.scan.fullPage } : {}),
+    ...(params.scan.colorScheme !== undefined ? { colorScheme: params.scan.colorScheme } : {}),
+    ...(params.scan.maxObservations !== undefined
+      ? { maxObservations: params.scan.maxObservations }
+      : {}),
+    ...(params.scan.budgetMs !== undefined ? { budgetMs: params.scan.budgetMs } : {}),
+    ...(params.scan.opticalV2 !== undefined ? { opticalV2: params.scan.opticalV2 } : {}),
+    ...(params.scan.focusProbe !== undefined ? { focusProbe: params.scan.focusProbe } : {}),
+    ...(params.scan.responsiveSweep !== undefined
+      ? { responsiveSweep: params.scan.responsiveSweep }
+      : {}),
+    ...(params.scan.rootCause !== undefined ? { rootCause: params.scan.rootCause } : {}),
     exploreLayers: params.scan.exploreLayers,
     maxLayersPerPage: params.scan.maxLayersPerPage,
     readySelector: params.scan.readySelector,

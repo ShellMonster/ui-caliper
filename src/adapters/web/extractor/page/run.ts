@@ -58,7 +58,7 @@ export function extractVisualAtomsInBrowser(
       ? createV2DomCollector(
           coverageBudget,
           v2Options.includeCoverage === true,
-          v2Options.includeWorkspace === true,
+          v2Options.includeWorkspace === true || v2Options.includeStyles === true,
           ctx.maxDomNodesVisited,
         )
       : undefined;

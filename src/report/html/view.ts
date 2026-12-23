@@ -5,6 +5,8 @@ import {
   formatConfidenceScoreLabel,
   type ViewCoverageSummary,
 } from '../coverage/format.js';
+import { renderCoverageContextHtml } from '../coverage-features/context.js';
+import { renderStateComparisonHtml } from '../dynamic/compare.js';
 import {
   escapeHtml,
   safeLayerClass,
@@ -177,6 +179,39 @@ export function renderViewSection(
     'badge',
   );
 
+  const coverageContextHtml =
+    res.unscorableReason ||
+    res.pixelFallback ||
+    res.totalFolds ||
+    res.colorScheme ||
+    res.redirectedFrom ||
+    res.authRedirectWarning
+      ? renderCoverageContextHtml(
+          {
+            unscorableReason: res.unscorableReason,
+            pixelFallback: res.pixelFallback,
+            ...(res.totalFolds && res.totalFolds > 1
+              ? {
+                  fold: {
+                    foldIndex: res.foldIndex ?? 0,
+                    totalFolds: res.totalFolds,
+                    scrollY: res.scrollY ?? 0,
+                  },
+                }
+              : {}),
+            colorScheme: res.colorScheme,
+            redirectedFrom: res.redirectedFrom,
+            authRedirectWarning: res.authRedirectWarning,
+          },
+          lang,
+        )
+      : '';
+
+  const comparisonsHtml =
+    'comparisons' in res.analysis && res.analysis.comparisons
+      ? renderStateComparisonHtml(res.analysis.comparisons, lang)
+      : '';
+
   return `<section class="card">
         <div class="card-head">
           <div>
@@ -195,7 +230,9 @@ export function renderViewSection(
           <span>Extract: ${p.extractTimeMs ?? 0}ms / Analyze: ${p.analysisTimeMs}ms</span>
         </div>
         ${errorBanner}
+        ${coverageContextHtml}
         ${renderCoveragePanel(viewCoverage, lang)}${renderStandards(res, en)}
+        ${comparisonsHtml}
         ${res.httpStatus !== undefined ? `<div class="sub">HTTP ${escapeHtml(res.httpStatus)}</div>` : ''}
         ${(res.imageErrors ?? []).map((error) => `<div class="err-box">${escapeHtml(error)}</div>`).join('')}
         ${(res.layerAttempts ?? []).filter((a) => a.error).map((a) => `<div class="err-box">${escapeHtml(a.label)} · ${escapeHtml(a.triggerSelector)} · ${escapeHtml(a.error)}</div>`).join('')}

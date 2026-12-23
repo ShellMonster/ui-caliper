@@ -28,8 +28,14 @@ import {
   type ScanTargetOptions,
 } from './budget.js';
 import { detectAuthRedirect, documentFailure, type MainDocument } from './document.js';
+import { hasEnhancedOr084Options, runEnhancedScanPlan } from './enhanced-runner.js';
 import { explorePageLayers } from './layers.js';
-import { acquireTargetPage, createSessionPool, launchScanBrowser } from './lease.js';
+import {
+  acquireTargetPage,
+  createSessionPool,
+  launchScanBrowser,
+  sessionPoolKey,
+} from './lease.js';
 import { createEmptyAnalysis, measureView } from './measure.js';
 import { extractBaseWithHydrationGuard, loadBaselinePage, verifyMainDocument } from './ready.js';
 
@@ -74,9 +80,14 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
     );
   }
   const rawAdvisories = options.analyzerOptions?.advisories as unknown;
-  if (rawAdvisories !== undefined && rawAdvisories !== 'off' && rawAdvisories !== 'craft') {
+  if (
+    rawAdvisories !== undefined &&
+    rawAdvisories !== 'off' &&
+    rawAdvisories !== 'craft' &&
+    rawAdvisories !== 'ai-slop'
+  ) {
     throw new RangeError(
-      `advisories must be "off" or "craft", got ${typeof rawAdvisories === 'string' ? `"${rawAdvisories}"` : String(rawAdvisories)}`,
+      `advisories must be "off", "craft", or "ai-slop", got ${typeof rawAdvisories === 'string' ? `"${rawAdvisories}"` : String(rawAdvisories)}`,
     );
   }
   const rawSurface = options.analyzerOptions?.surface as unknown;
@@ -89,6 +100,16 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
     throw new RangeError(
       `surface must be "auto", "app-workspace", or "marketing-landing", got ${typeof rawSurface === 'string' ? `"${rawSurface}"` : String(rawSurface)}`,
     );
+  }
+
+  if (hasEnhancedOr084Options(options)) {
+    const planRes = await runEnhancedScanPlan(options);
+    return {
+      results: [...planRes.results] as unknown as ScanView[],
+      reportJsonPath: planRes.reportJsonPath,
+      reportHtmlPath: planRes.reportHtmlPath,
+      reportWriteErrors: planRes.reportWriteErrors,
+    };
   }
   const maxLayersPerPage = validateLayerOptions({
     exploreLayers: options.exploreLayers,
@@ -298,7 +319,7 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
           });
         }
       } catch (err) {
-        if (shared) pool.sessions.delete(mobile);
+        if (shared) pool.sessions.delete(sessionPoolKey(mobile));
         const message = errorText(deadline.isExpired() ? deadline.budget.signal.reason : err);
         const failure = current && documentFailure(current, options.allowHttpErrorStatus);
         targetResults.push({
@@ -330,8 +351,8 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
             layerAttempts: [...initialFailures, ...attempts],
           };
         }
-        if (deadline.isExpired()) pool.sessions.delete(mobile);
-        if (!shared || !pool.sessions.has(mobile)) await context?.close().catch(() => {});
+        if (deadline.isExpired()) pool.sessions.delete(sessionPoolKey(mobile));
+        if (!shared || !pool.sessions.has(sessionPoolKey(mobile))) await context?.close().catch(() => {});
         timings.totalMs = performance.now() - started;
       }
       return targetResults;

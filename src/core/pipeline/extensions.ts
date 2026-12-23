@@ -1,16 +1,27 @@
 import { analyzeAdvisories } from '../advisories/run.js';
+import { attachRootCausesToFindings } from '../attribution/resolve.js';
+import { compareStates, type StateComparisonResult } from '../dynamic/compare.js';
 import { intersectBoxRects, round2 } from '../geometry.js';
 import { pickLang } from '../i18n.js';
 import { runActionTextSlice083 } from '../optical/v2/action-text.js';
+import { runOpticalV2 } from '../optical/v2/run.js';
 import { mergeAdditionalFindings } from '../rails/score.js';
 import { runCoverage, type CoverageFindingCandidate } from '../rules/coverage/run.js';
 import type { RailGridAnalysis } from '../types/analysis.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { ReportLang } from '../types/base.js';
 import type { BoxRect } from '../types/bounds.js';
-import type { ExtendedFindingRule, ExtendedLayoutFinding, ProbeVerdict } from '../types/l0/extensions.js';
+import type {
+  ExtendedFindingRule,
+  ExtendedLayoutFinding,
+  OpticalV2Metrics,
+  ProbeVerdict,
+} from '../types/l0/extensions.js';
 import type { LayoutFinding } from '../types/l0/finding.js';
+import type { FocusReadabilityReferenceItem } from '../types/l1/focus.js';
+import type { PassedSpecProof } from '../types/l2/tokens.js';
 import type { AdvisoryResult } from '../types/l3/advisory.js';
+import type { ExtractedPageContext } from '../types/observation.js';
 import type { PaintRef } from '../types/paint.js';
 import type { PreparedPipelineContext } from './prepare.js';
 import type { L0StageResult } from './run-l0.js';
@@ -18,6 +29,8 @@ import type { L0StageResult } from './run-l0.js';
 export interface ExtensionsStageResult {
   readonly analysis: RailGridAnalysis;
   readonly advisories?: AdvisoryResult;
+  readonly comparisons?: StateComparisonResult;
+  readonly l1References?: readonly FocusReadabilityReferenceItem[];
 }
 
 function boxIoU(a: BoxRect, b: BoxRect): number {
@@ -149,26 +162,105 @@ function candidateToFinding(
   };
 }
 
+function buildFallbackContext(ctx: PreparedPipelineContext, l0: L0StageResult): ExtractedPageContext {
+  const { input, platform, unit, scaleFactor } = ctx;
+  return {
+    key: {
+      ordinal: 0,
+      requested: input.viewKey ?? '',
+      effective: input.viewKey ?? '',
+      platform,
+      profile: 'default',
+      width: input.viewport.width,
+      height: input.viewport.height,
+      scheme: input.colorScheme ?? 'no-preference',
+      motion: 'no-preference',
+      step: 0,
+      fold: 0,
+      scrollX: 0,
+      scrollY: 0,
+      layerPath: input.layer ? [input.layer.id] : [],
+    },
+    generation: 1,
+    frameId: 'frame:0',
+    unit,
+    scaleFactor,
+    scopes: [],
+    layer: input.layer,
+    atoms: l0.retainedAtoms,
+    facts: [],
+    targets: { state: 'not-run', reason: 'not-requested' },
+    masks: {
+      state: 'measured',
+      data: input.opticalOcclusions ?? [],
+      truncated: false,
+    },
+    witnesses: { state: 'not-run', reason: 'not-requested' },
+    styles: { state: 'not-run', reason: 'not-requested' },
+    workspace: { state: 'not-run', reason: 'not-requested' },
+    pageMeta: input.pageMeta,
+    stats: ctx.stats,
+  };
+}
+
 /**
- * Runs opt-in 0.8.3 extensions:
- * 1. When `extendedChecks: true`: runs B1 coverage rules + B2 0.8.3 borderless action-link
- *    contrast slice with strict deduplication against legacy findings, keeping culled subjects
- *    on `PaintRef` (never mutating `atoms`, `decisions`, T1, or grid denominators).
- * 2. When `analyzerOptions.advisories === 'craft'`: runs B3 workspace craft advisories strictly
- *    isolated from L0 findings, `gridScore`, redlines, crops, and exit gates.
+ * Runs opt-in 0.8.3 / 0.8.4 extensions:
+ * 1. `extendedChecks: true`: B1 coverage rules + B2 borderless action-link contrast slice.
+ * 2. `opticalV2: true`: APCA Lc experimental ref + Halo P15 + 2D icon centroid (never replaces WCAG).
+ * 3. `rootCause: true`: 9 deterministic CSS root-cause hints attached AFTER finding ID assignment.
+ * 4. Dynamic & structural comparisons: dedicated `comparisons` channel (never alters L0 findings/gridScore).
+ * 5. L3 `advisories`: `'craft'` or `'ai-slop'` (with scoped L2 `passedProofs`), strictly isolated from L0.
  */
 export function runExtensionsStage(
   ctx: PreparedPipelineContext,
   l0: L0StageResult,
+  passedProofs?: readonly PassedSpecProof[],
 ): ExtensionsStageResult {
   const { input, lang, unit, scaleFactor, opticalOcclusionOverflow } = ctx;
   let analysis = l0.analysis;
+  const l1References: FocusReadabilityReferenceItem[] = [];
+  const pixels =
+    (input.checkPillOptical ?? true) && !opticalOcclusionOverflow
+      ? input.decodedScreenshot
+      : undefined;
+
+  let opticalV2EnrichmentByAtomId: Map<string, OpticalV2Metrics> | undefined;
+  let actionFindingsFromV2: readonly ExtendedLayoutFinding[] | undefined;
+
+  if (input.opticalV2 === true) {
+    const effectiveContext = input.extendedContext ?? buildFallbackContext(ctx, l0);
+    const v2Res = runOpticalV2({
+      context: effectiveContext,
+      screenshot: pixels,
+      baseMeasurements: l0.optical.measurements,
+      options: {
+        lang,
+        unit,
+        scaleFactor,
+        enableApca: true,
+        enableHalo: true,
+        enableIconCentroid: true,
+        enableActionText: input.extendedChecks === true,
+      },
+    });
+    if (v2Res.enrichedMeasurements.length > 0) {
+      opticalV2EnrichmentByAtomId = new Map<string, OpticalV2Metrics>();
+      for (const item of v2Res.enrichedMeasurements) {
+        opticalV2EnrichmentByAtomId.set(item.atomId, item.metrics);
+      }
+    }
+    if (v2Res.apcaReferences.length > 0) {
+      l1References.push(...v2Res.apcaReferences);
+    }
+    if (input.extendedChecks === true) {
+      actionFindingsFromV2 = v2Res.findings;
+      if (input.probeVerdictsOut) {
+        for (const v of v2Res.probeVerdicts) input.probeVerdictsOut.push(v);
+      }
+    }
+  }
 
   if (input.extendedChecks === true && input.extendedContext) {
-    const pixels =
-      (input.checkPillOptical ?? true) && !opticalOcclusionOverflow
-        ? input.decodedScreenshot
-        : undefined;
     const atomById = new Map<string, VisualAtom>();
     for (const atom of l0.retainedAtoms) {
       atomById.set(atom.id, atom);
@@ -178,11 +270,14 @@ export function runExtensionsStage(
       pixels,
       buttonCorners: input.buttonCorners,
     });
-    const actRes = runActionTextSlice083(input.extendedContext, pixels, {
-      lang,
-      unit,
-      scaleFactor,
-    });
+    const actRes =
+      actionFindingsFromV2 !== undefined
+        ? { findings: actionFindingsFromV2, probeVerdicts: [] as readonly ProbeVerdict[] }
+        : runActionTextSlice083(input.extendedContext, pixels, {
+            lang,
+            unit,
+            scaleFactor,
+          });
 
     if (input.probeVerdictsOut) {
       const allVerdicts: ProbeVerdict[] = [...covRes.verdicts, ...actRes.probeVerdicts];
@@ -198,9 +293,6 @@ export function runExtensionsStage(
     const coverFindings = rawCoverageFindings.filter((f) => f.rule === 'sibling-text-occluded');
     const breakFindings = rawCoverageFindings.filter((f) => f.rule === 'token-mid-break');
 
-    // Deduplicate legacy generic findings superseded by specific 0.8.3 rules:
-    // - `sibling-text-occluded` supersedes generic `element-overlap` on the same physical pair
-    // - `token-mid-break` supersedes generic `control-unexpected-wrap` on the same segment
     let removedBase = false;
     const baseFindings = analysis.findings.filter((base) => {
       if (base.rule === 'element-overlap' && coverFindings.length > 0) {
@@ -226,7 +318,6 @@ export function runExtensionsStage(
       return true;
     });
 
-    // Deduplicate glued double-V `element-crowded` against legacy `element-crowded` on same pair
     const existingCrowded = baseFindings.filter((f) => f.rule === 'element-crowded');
     const dedupedCoverage = rawCoverageFindings.filter((f) => {
       if (f.rule !== 'element-crowded') return true;
@@ -235,7 +326,6 @@ export function runExtensionsStage(
       );
     });
 
-    // Deduplicate action-text `low-contrast-text` against legacy optical `low-contrast-text`
     const existingContrast = baseFindings.filter((f) => f.rule === 'low-contrast-text');
     const dedupedAction = actRes.findings.filter(
       (f) => !existingContrast.some((e) => samePhysicalElement(e.subject, f.subject)),
@@ -251,17 +341,100 @@ export function runExtensionsStage(
     }
   }
 
+  // Enrich opticalMetrics non-destructively (never mutating WCAG ratio, pass/fail, or severity)
+  if (opticalV2EnrichmentByAtomId && opticalV2EnrichmentByAtomId.size > 0 && analysis.findings.length > 0) {
+    let anyEnriched = false;
+    const enrichedFindings = analysis.findings.map((f) => {
+      if (!f.opticalMetrics) return f;
+      const v2 = opticalV2EnrichmentByAtomId!.get(f.subject.id);
+      if (!v2) return f;
+      anyEnriched = true;
+      return {
+        ...f,
+        opticalMetrics: {
+          ...f.opticalMetrics,
+          ...(v2.apcaLc !== undefined ? { apcaLc: v2.apcaLc } : {}),
+          ...(v2.haloContrastRatio !== undefined ? { haloContrastRatio: v2.haloContrastRatio } : {}),
+          ...(v2.iconVisualCentroid ? { iconVisualCentroid: v2.iconVisualCentroid } : {}),
+        },
+      };
+    });
+    if (anyEnriched) {
+      analysis = { ...analysis, findings: enrichedFindings };
+    }
+  }
+
+  // Decorate findings with deterministic CSS root-cause attribution AFTER finding ID assignment
+  if (input.rootCause === true && analysis.findings.length > 0) {
+    const decorated = attachRootCausesToFindings(
+      analysis.findings as unknown as readonly ExtendedLayoutFinding[],
+      input.dynamicStyles,
+      { lockShift: input.lockShift, lang },
+    );
+    if (decorated !== (analysis.findings as unknown as readonly ExtendedLayoutFinding[])) {
+      analysis = { ...analysis, findings: decorated as unknown as readonly LayoutFinding[] };
+    }
+  }
+
+  if (input.focusReferences && input.focusReferences.length > 0) {
+    l1References.push(...input.focusReferences);
+  }
+
+  let comparisons: StateComparisonResult | undefined;
+  const runComparisons =
+    input.enableComparisons === true ||
+    input.focusEvaluations !== undefined ||
+    input.responsiveSweep !== undefined ||
+    input.lockShift !== undefined;
+  if (runComparisons) {
+    const baseCmp = compareStates({
+      lang,
+      atoms: l0.retainedAtoms,
+      facts: input.extendedContext?.facts,
+      focusEvaluations: input.focusEvaluations,
+    });
+    const sweep = input.responsiveSweep ?? baseCmp.responsiveSweep;
+    const lockShift = input.lockShift ?? baseCmp.lockShift;
+    const totalObservations =
+      baseCmp.headingInversions.length +
+      baseCmp.gridHoles.length +
+      (sweep ? sweep.fractures.length + sweep.crushes.length : 0) +
+      (lockShift?.detected ? 1 : 0) +
+      (baseCmp.focusProbes ? baseCmp.focusProbes.filter((f) => f.state === 'clipped').length : 0);
+    comparisons = {
+      ...baseCmp,
+      ...(sweep ? { responsiveSweep: sweep } : {}),
+      ...(lockShift ? { lockShift } : {}),
+      totalObservations,
+    };
+  }
+
   let advisories: AdvisoryResult | undefined;
-  if (input.analyzerOptions?.advisories === 'craft') {
-    const rawSurface = input.analyzerOptions.surface;
+  const advisoryMode = input.analyzerOptions?.advisories;
+  if (advisoryMode === 'craft' || advisoryMode === 'ai-slop') {
+    const rawSurface = input.analyzerOptions?.surface;
     const surface = rawSurface === 'auto' ? undefined : rawSurface;
     advisories = analyzeAdvisories({
-      mode: 'craft',
+      mode: advisoryMode,
       workspace: input.workspaceFacts,
+      ...(advisoryMode === 'ai-slop'
+        ? {
+            styles: input.styleFacts,
+            pixels: input.decodedScreenshot,
+            passedProofs,
+            viewKey: input.viewKey ?? input.extendedContext?.key.effective,
+            scopeId: input.scopeId ?? input.extendedContext?.scopes[0]?.id,
+          }
+        : {}),
       surface,
       lang,
     });
   }
 
-  return { analysis, advisories };
+  return {
+    analysis,
+    ...(advisories ? { advisories } : {}),
+    ...(comparisons ? { comparisons } : {}),
+    ...(l1References.length > 0 ? { l1References } : {}),
+  };
 }

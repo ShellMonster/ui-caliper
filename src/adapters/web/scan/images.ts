@@ -75,24 +75,33 @@ export function computePixelDemand(params: {
   readonly atoms: readonly VisualAtom[];
   readonly checkPillOptical: boolean;
   readonly extendedChecks?: boolean;
+  readonly opticalV2?: boolean;
+  readonly pixelFallback?: boolean;
   readonly witnesses?: readonly Witness[];
 }): PixelDemand {
-  const { atoms, checkPillOptical, extendedChecks = false, witnesses } = params;
+  const {
+    atoms,
+    checkPillOptical,
+    extendedChecks = false,
+    opticalV2 = false,
+    pixelFallback = false,
+    witnesses,
+  } = params;
   const pill = checkPillOptical && hasOpticalTargets(atoms).length > 0;
   let action = false;
   let chart = false;
-  if (checkPillOptical && extendedChecks && witnesses && witnesses.length > 0) {
+  if (checkPillOptical && (extendedChecks || opticalV2) && witnesses && witnesses.length > 0) {
     for (const w of witnesses) {
       if (w.kind === 'action' && w.enabled) action = true;
-      else if (w.kind === 'plot' && w.empty === 'no') chart = true;
-      if (action && chart) break;
+      else if (extendedChecks && w.kind === 'plot' && w.empty === 'no') chart = true;
+      if (action && (chart || !extendedChecks)) break;
     }
   }
   return {
     pill,
     action,
     chart,
-    fallback: false,
+    fallback: pixelFallback && atoms.length === 0,
     focus: false,
     artifacts: false,
   };

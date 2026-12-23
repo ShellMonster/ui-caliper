@@ -1,5 +1,6 @@
 import { chromium, devices, type Browser, type BrowserContext, type Page } from 'playwright';
 import type { ViewportPreset } from '../../../core/types/base.js';
+import type { StorageStateData } from '../coverage/session.js';
 import type { ScanBudget } from './budget.js';
 import { trackMainDocument, type MainDocument } from './document.js';
 
@@ -15,15 +16,19 @@ export interface PageLease {
 }
 
 export interface SessionPool {
-  readonly sessions: Map<boolean, Page>;
+  readonly sessions: Map<string, Page>;
   readonly documents: WeakMap<Page, MainDocument>;
 }
 
 export function createSessionPool(): SessionPool {
   return {
-    sessions: new Map<boolean, Page>(),
+    sessions: new Map<string, Page>(),
     documents: new WeakMap<Page, MainDocument>(),
   };
+}
+
+export function sessionPoolKey(mobile: boolean, colorScheme?: 'light' | 'dark'): string {
+  return `${mobile ? 'mobile' : 'desktop'}|${colorScheme ?? 'default'}`;
 }
 
 export async function acquireTargetPage(
@@ -35,14 +40,23 @@ export async function acquireTargetPage(
   localStorageInit: Record<string, string> | undefined,
   budget: ScanBudget,
   onContextCreated: (context: BrowserContext) => void,
+  extra?: {
+    readonly colorScheme?: 'light' | 'dark';
+    readonly storageState?: StorageStateData;
+  },
 ): Promise<PageLease> {
-  let session = pool.sessions.get(mobile);
+  const key = sessionPoolKey(mobile, extra?.colorScheme);
+  let session = pool.sessions.get(key);
   let context: BrowserContext;
   if (!session || session.isClosed()) {
     context = await browser.newContext({
       viewport: { width: vp.width, height: vp.height },
       deviceScaleFactor: 2,
       serviceWorkers: 'block',
+      ...(extra?.colorScheme ? { colorScheme: extra.colorScheme } : {}),
+      ...(extra?.storageState
+        ? { storageState: extra.storageState as unknown as Parameters<Browser['newContext']>[0] extends infer O ? O extends { storageState?: infer S } ? S : never : never }
+        : {}),
       ...(mobile ? { isMobile: true, hasTouch: true, userAgent: devices['Pixel 8'].userAgent } : {}),
     });
     onContextCreated(context);
@@ -54,7 +68,7 @@ export async function acquireTargetPage(
     }
     session = await context.newPage();
     pool.documents.set(session, trackMainDocument(session));
-    if (shared) pool.sessions.set(mobile, session);
+    if (shared) pool.sessions.set(key, session);
   } else {
     context = session.context();
     onContextCreated(context);

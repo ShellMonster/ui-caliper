@@ -4,7 +4,7 @@ import { isOpticalCardCandidate, isOpticalControlCandidate } from '../evidence/e
 import { buildOpticalOcclusionSkip } from '../evidence/occlusion.js';
 import type { ResolvedSafeArea } from '../evidence/safe-area.js';
 import { analyzeLayerAnchorRules, validatePopoverLayerRuleOptions } from '../layer-rules.js';
-import { analyzePillOpticalAlignment } from '../optical/analyze.js';
+import { analyzePillOpticalAlignment, type PillOpticalMeasurement } from '../optical/analyze.js';
 import { validateIconTextHint } from '../optical/icon-contact.js';
 import { hasVisualOverlapInk } from '../optical/overlap.js';
 import { retainCanonicalAtoms } from '../order.js';
@@ -46,6 +46,7 @@ export interface L0StageResult {
     readonly occludedAtoms: readonly OpticalOcclusionSkip[];
     readonly probedOpticalAtomIds?: readonly string[];
     readonly contrastPassedAtomIds?: readonly string[];
+    readonly measurements?: readonly PillOpticalMeasurement[];
   };
 }
 
@@ -276,6 +277,7 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
   let opticalSkippedTruncated = 0;
   const probedOpticalAtomIds = input.stats?.probedOpticalAtomIds;
   let contrastPassedAtomIds: readonly string[] | undefined;
+  let opticalMeasurements: readonly PillOpticalMeasurement[] | undefined;
 
   if (opticalRequested && input.decodedScreenshot && !opticalOcclusionOverflow) {
     opticalExecuted = true;
@@ -325,6 +327,7 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
       { lang, ...input.pillOpticalOptions },
     );
     contrastPassedAtomIds = optical.contrastPassedAtomIds;
+    opticalMeasurements = optical.measurements;
     opticalEvaluable = optical.execution.evaluable;
     opticalEvaluated = optical.execution.evaluated;
     opticalInsufficientEvidence = optical.execution.insufficientEvidence;
@@ -388,6 +391,7 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
       occludedAtoms,
       probedOpticalAtomIds,
       contrastPassedAtomIds,
+      measurements: opticalMeasurements,
     },
   };
 }

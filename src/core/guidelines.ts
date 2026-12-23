@@ -469,7 +469,17 @@ export function analyzeLayoutStandards(ctx: Context): Results {
   let inferred: Body | undefined;
   const main = () => inferred ??= inferMain(ctx, pane);
   const covered: CoveredEdges = { left: new Set(), right: new Set() };
-  const spec = layoutSpec === undefined ? {} : evaluateSpec(ctx, layoutSpec, main, viewport, pane, covered);
+  const spec =
+    layoutSpec === undefined
+      ? {}
+      : evaluateSpec(
+          ctx,
+          layoutSpec.version === 1 ? layoutSpec : { version: 1, rules: layoutSpec.rules },
+          main,
+          viewport,
+          pane,
+          covered,
+        );
   if (!guidelines || guidelines === 'off') return spec;
   return { ...spec, guidelines: evaluateGuidelines(ctx, guidelines, main, viewport, pane, covered) };
 }

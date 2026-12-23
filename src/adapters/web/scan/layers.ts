@@ -120,7 +120,11 @@ export async function explorePageLayers(input: ExplorePageLayersInput): Promise<
         options.analyzerOptions?.guidelines,
         {
           extendedChecks: options.extendedChecks,
+          coverageMode: options.coverageMode,
           advisories: options.analyzerOptions?.advisories,
+          layoutSpecVersion: options.analyzerOptions?.layoutSpec?.version,
+          rootCause: options.rootCause,
+          opticalV2: options.opticalV2,
         },
       ),
     );

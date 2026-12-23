@@ -14,6 +14,15 @@ export type { CoreAtomAnalysisInput };
 export function analyzeAtomsAndOptical(
   input: CoreAtomAnalysisInput & { readonly extendedChecks: true },
 ): ExtendedRailGridAnalysis;
+export function analyzeAtomsAndOptical(
+  input: CoreAtomAnalysisInput & { readonly opticalV2: true },
+): ExtendedRailGridAnalysis;
+export function analyzeAtomsAndOptical(
+  input: CoreAtomAnalysisInput & { readonly rootCause: true },
+): ExtendedRailGridAnalysis;
+export function analyzeAtomsAndOptical(
+  input: CoreAtomAnalysisInput & { readonly enableComparisons: true },
+): ExtendedRailGridAnalysis;
 export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAnalysis;
 export function analyzeAtomsAndOptical(
   input: CoreAtomAnalysisInput,
@@ -22,12 +31,14 @@ export function analyzeAtomsAndOptical(
   const l0 = runL0Stages(prepared);
   const coverage = buildAnalysisCoverage(prepared, l0);
   const standards = runStandardsStage(prepared, l0, coverage, l0.analysis.findings);
-  const extensions = runExtensionsStage(prepared, l0);
+  const extensions = runExtensionsStage(prepared, l0, standards?.passedProofs);
   return assemblePipelineAnalysis(
     prepared,
     extensions.analysis === l0.analysis ? l0 : { ...l0, analysis: extensions.analysis },
     coverage,
     standards,
     extensions.advisories,
+    extensions.comparisons,
+    extensions.l1References,
   );
 }

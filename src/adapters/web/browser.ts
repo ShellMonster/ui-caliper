@@ -8,16 +8,19 @@ import {
   newTimings,
   timed,
   validateViewport,
+  type ExtendedScanRequest,
   type LayerInteractionStep,
   type OpenPageOptions,
+  type ScanPlanResult,
   type ScanTargetOptions,
 } from './scan/budget.js';
 import { detectAuthRedirect } from './scan/document.js';
+import { runEnhancedScanPlan } from './scan/enhanced-runner.js';
 import { launchScanBrowser } from './scan/lease.js';
 import { extractView, measureView } from './scan/measure.js';
 
 export { VIEWPORT_PRESETS, detectAuthRedirect, launchScanBrowser };
-export type { LayerInteractionStep, ScanTargetOptions };
+export type { ExtendedScanRequest, LayerInteractionStep, ScanPlanResult, ScanTargetOptions };
 
 export async function analyzeOpenPage(
   page: Page,
@@ -54,7 +57,11 @@ export async function analyzeOpenPage(
   const extracted = await timed(timings, 'extractionMs', () =>
     extractView(page, options.extractOptions, options.analyzerOptions?.guidelines, {
       extendedChecks: options.extendedChecks,
+      coverageMode: options.coverageMode,
       advisories: options.analyzerOptions?.advisories,
+      layoutSpecVersion: options.analyzerOptions?.layoutSpec?.version,
+      rootCause: options.rootCause,
+      opticalV2: options.opticalV2,
     }),
   );
   const view = await measureView(page, viewport, extracted, options, timings, dpr);
@@ -83,4 +90,16 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   reportWriteErrors?: readonly string[];
 }> {
   return runScanBatch(options);
+}
+
+/**
+ * 0.8.4 unified scan plan entrypoint supporting enhanced coverage runtime (folds, color schemes,
+ * consent, storageState, read-only CDP borrow), Optical v2, dynamic probes, CSS root-cause
+ * attribution, LayoutSpecV2, and L3 advisories (`craft` | `ai-slop`).
+ */
+export async function scanPlan(request: ExtendedScanRequest): Promise<ScanPlanResult> {
+  assertNoUnsupportedDeferredOptions(request, 'scanPlan request');
+  assertNoUnsupportedDeferredOptions(request.analyzerOptions, 'scanPlan analyzerOptions');
+  assertNoUnsupportedDeferredOptions(request.extractOptions, 'scanPlan extractOptions');
+  return runEnhancedScanPlan(request);
 }

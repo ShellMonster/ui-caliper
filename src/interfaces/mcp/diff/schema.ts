@@ -1,10 +1,7 @@
-import {
-  validateGuidelineProfile,
-  validateLayoutSpec,
-} from '../../../core/guidelines.js';
+import { validateGuidelineProfile } from '../../../core/guidelines.js';
+import { parseInputSpec } from '../../../core/tokens/v2/validate.js';
 import type { ReportLang } from '../../../core/types/base.js';
 import type { GuidelineProfile } from '../../../core/types/l1/guideline.js';
-import type { LayoutSpec } from '../../../core/types/l2/spec.js';
 import {
   VALID_DIFF_STATUSES,
   type DiffChangeStatus,
@@ -166,10 +163,10 @@ export function parseMcpDiffParams(rawArgs: unknown): ParsedMcpDiffParams {
   const standards: McpStandardsParams = withInvalidParams(() => {
     const { guidelines, layoutSpec } = rawScan;
     if (guidelines !== undefined) validateGuidelineProfile(guidelines);
-    if (layoutSpec !== undefined) validateLayoutSpec(layoutSpec);
+    const parsedSpec = layoutSpec !== undefined ? parseInputSpec(layoutSpec) : undefined;
     return {
       ...(guidelines !== undefined ? { guidelines: guidelines as GuidelineProfile } : {}),
-      ...(layoutSpec !== undefined ? { layoutSpec: layoutSpec as LayoutSpec } : {}),
+      ...(parsedSpec !== undefined ? { layoutSpec: parsedSpec } : {}),
     };
   });
 
@@ -196,6 +193,19 @@ export function parseMcpDiffParams(rawArgs: unknown): ParsedMcpDiffParams {
         waitAfterLoadMs: rawScan.waitAfterLoadMs,
         timeoutMs: rawScan.timeoutMs,
         exploreLayers: rawScan.exploreLayers,
+        extendedChecks: rawScan.extendedChecks,
+        coverageMode: rawScan.coverageMode,
+        folds: rawScan.folds,
+        fullPage: rawScan.fullPage,
+        colorScheme: rawScan.colorScheme,
+        maxObservations: rawScan.maxObservations,
+        budgetMs: rawScan.budgetMs,
+        opticalV2: rawScan.opticalV2,
+        focusProbe: rawScan.focusProbe,
+        responsiveSweep: rawScan.responsiveSweep,
+        rootCause: rawScan.rootCause,
+        advisories: rawScan.advisories,
+        surface: rawScan.surface,
         gridStepPx: rawScan.gridStep,
         lang: scanLang ?? topLang,
       },

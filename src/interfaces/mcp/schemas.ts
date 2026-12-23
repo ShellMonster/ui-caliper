@@ -14,10 +14,9 @@ const standardProperties = {
   },
   layoutSpec: {
     type: 'object',
-    additionalProperties: false,
     required: ['version', 'rules'],
     properties: {
-      version: { const: 1 },
+      version: { enum: [1, 2] },
       rules: {
         type: 'array',
         maxItems: 256,
@@ -64,6 +63,15 @@ const standardProperties = {
             },
           },
         },
+      },
+      designTokens: {
+        type: 'array',
+        maxItems: 256,
+        description: 'LayoutSpecV2 (version: 2) discrete design-token scales and brand colors.',
+      },
+      conventions: {
+        type: 'object',
+        description: 'LayoutSpecV2 (version: 2) single-view drawerActions/modalActions/formLabels conventions.',
       },
     },
   },
@@ -128,13 +136,63 @@ export const MCP_TOOLS = [
         extendedChecks: {
           type: 'boolean',
           description:
-            'Enable opt-in 0.8.3 extended Web checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast; default false).',
+            'Enable opt-in 0.8.3+ extended Web checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast; default false).',
+        },
+        coverageMode: {
+          type: 'string',
+          enum: ['legacy', 'enhanced'],
+          description: 'Coverage runtime mode ("legacy" default, or "enhanced").',
+        },
+        folds: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 8,
+          description: 'Viewport folds to traverse (1..8, default 1; mutually exclusive with fullPage).',
+        },
+        fullPage: {
+          type: 'boolean',
+          description: 'Multi-fold preset equivalent to folds: 5 (mutually exclusive with folds).',
+        },
+        colorScheme: {
+          type: 'string',
+          enum: ['light', 'dark', 'both'],
+          description: 'Isolated color scheme context(s): "light", "dark", or "both".',
+        },
+        maxObservations: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 32,
+          description: 'Maximum observations per target (1..32, default 32).',
+        },
+        budgetMs: {
+          type: 'number',
+          minimum: 1000,
+          maximum: 120000,
+          description: 'Per-target deadline budget in ms (1000..120000, default 25000).',
+        },
+        opticalV2: {
+          type: 'boolean',
+          description:
+            'Enable Optical v2 enrichment (APCA Lc experimental ref + Halo P15 + 2D icon centroid; never replaces WCAG).',
+        },
+        focusProbe: {
+          type: 'boolean',
+          description: 'Run read-only CDP :focus-visible probe on owned Chromium (<= 12 candidates).',
+        },
+        responsiveSweep: {
+          type: 'boolean',
+          description:
+            'Run single-page responsive sweep (1440..320 + @media +/-1 up to 12 widths; mutually exclusive with folds>1 or exploreLayers).',
+        },
+        rootCause: {
+          type: 'boolean',
+          description: 'Attach deterministic CSS root-cause hints (9 patterns, autoFix: false).',
         },
         advisories: {
           type: 'string',
-          enum: ['off', 'craft'],
+          enum: ['off', 'craft', 'ai-slop'],
           description:
-            'Optional L3 workspace craft advisories ("off" default, or "craft"). Written to full reports when outDir is set; never enters legacy T0 findings, gridScore, or exit gates.',
+            'Optional L3 design advisories ("off" default, "craft", or "ai-slop"). Written to full reports when outDir is set; never enters legacy T0 findings, gridScore, or exit gates.',
         },
         surface: {
           type: 'string',

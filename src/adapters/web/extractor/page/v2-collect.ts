@@ -1,4 +1,7 @@
-import type { StandardsWorkspaceFacts } from '../../../../core/advisories/types.js';
+import type {
+  StandardsStyleFacts,
+  StandardsWorkspaceFacts,
+} from '../../../../core/advisories/types.js';
 import type { VisualAtom } from '../../../../core/types/atom.js';
 import type { BoxRect } from '../../../../core/types/bounds.js';
 import type { AtomFact } from '../../../../core/types/observation.js';
@@ -6,6 +9,7 @@ import type { Witness } from '../../../../core/types/paint.js';
 import type { ObservationScope } from '../../../../core/types/scope.js';
 import { round2 } from '../../page-shared/realm.js';
 import { createElementReadCache, type ElementReadCache } from '../../page-shared/rect-style.js';
+import type { DynamicStyleFacts } from '../wire/dynamic/decode.js';
 import type {
   CurrentDomExtractResult,
   ExtractVisualAtomsV2Options,
@@ -40,7 +44,9 @@ import {
 } from './coverage/safe-proto.js';
 import { collectStickyPinWitnesses } from './coverage/sticky.js';
 import { collectTokenBreakWitnesses } from './coverage/token.js';
+import { collectStyleFactsInBrowser } from './dynamic/style.js';
 import type { BoundedTreeSnapshot } from './standards/bounds.js';
+import { collectStyleTelemetry } from './standards/telemetry.js';
 import { collectWorkspaceFacts } from './standards/workspace.js';
 
 const MAX_WITNESSES_WIRE = 280;
@@ -648,12 +654,45 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     }
   }
 
+  const sharedSnapshot =
+    options.includeWorkspace === true || options.includeStyles === true
+      ? collector.toWorkspaceSnapshot()
+      : undefined;
+
   let workspace: StandardsWorkspaceFacts | undefined;
-  if (options.includeWorkspace === true) {
+  if (options.includeWorkspace === true && sharedSnapshot) {
     workspace = collectWorkspaceFacts(ctx.rootScope, {
       maxNodes: WORKSPACE_MAX_NODES,
       cache,
-      snapshot: collector.toWorkspaceSnapshot(),
+      snapshot: sharedSnapshot,
+    });
+  }
+
+  let styles: StandardsStyleFacts | undefined;
+  if (options.includeStyles === true && sharedSnapshot) {
+    styles = collectStyleTelemetry(ctx.rootScope, {
+      maxNodes: WORKSPACE_MAX_NODES,
+      cache,
+      snapshot: sharedSnapshot,
+    });
+  }
+
+  let dynamicStyles: DynamicStyleFacts | undefined;
+  if (options.includeDynamicStyles === true) {
+    const selectors: string[] = [];
+    const seenSel = new Set<string>();
+    for (let i = 0; i < capture.atoms.length && selectors.length < 128; i++) {
+      const sel = capture.atoms[i].selector;
+      if (sel && !seenSel.has(sel)) {
+        seenSel.add(sel);
+        selectors.push(sel);
+      }
+    }
+    dynamicStyles = collectStyleFactsInBrowser(document, {
+      targetSelectors: selectors.length > 0 ? selectors : undefined,
+      maxTargets: 128,
+      maxAncestors: 5,
+      cache,
     });
   }
 
@@ -681,6 +720,8 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     witnesses,
     ...(coverageExtras ? { coverage: coverageExtras } : {}),
     ...(workspace ? { workspace } : {}),
+    ...(styles ? { styles } : {}),
+    ...(dynamicStyles ? { dynamicStyles } : {}),
     budgets: {
       coverCandidates: budget.coverCandidates,
       coverRays: budget.coverRays,

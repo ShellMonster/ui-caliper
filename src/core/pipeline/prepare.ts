@@ -1,4 +1,8 @@
-import type { StandardsWorkspaceFacts } from '../advisories/types.js';
+import type { StandardsStyleFacts, StandardsWorkspaceFacts } from '../advisories/types.js';
+import type { StyleFactsIndex } from '../attribution/resolve.js';
+import type { FocusProbeEvaluation } from '../dynamic/focus.js';
+import type { LockShiftComparison } from '../dynamic/lock-shift.js';
+import type { ResponsiveSweepAnalysis } from '../dynamic/sweep.js';
 import { validateAtomBoundsEvidence } from '../evidence/bounds.js';
 import {
   assertNoUnsupportedDeferredOptions,
@@ -25,6 +29,7 @@ import type { BoxRect, LayoutMargins, SafeAreaInsets, SnapshotSafeArea } from '.
 import type { AnalyzerOptions } from '../types/config.js';
 import type { ProbeVerdict } from '../types/l0/extensions.js';
 import type { PerfStats } from '../types/l0/metrics.js';
+import type { FocusReadabilityReferenceItem } from '../types/l1/focus.js';
 import type { ExtractedPageContext } from '../types/observation.js';
 import type { OpticalOcclusionOverflow } from '../types/paint.js';
 import type { LayerMeta } from '../types/scope.js';
@@ -61,12 +66,35 @@ export interface CoreAtomAnalysisInput {
   readonly pillOpticalOptions?: PillOpticalOptions;
   /** Opt-in 0.8.3 extended L0 checks (4 coverage rules + borderless action-link contrast). Default: false */
   readonly extendedChecks?: boolean;
-  /** Read-only v2 observation context supplied by Web adapter when `extendedChecks` is enabled. */
+  /** Opt-in 0.8.4 Optical v2 enrichment (APCA Lc experimental ref + Halo P15 + 2D icon centroid). Default: false */
+  readonly opticalV2?: boolean;
+  /** Opt-in 0.8.4 deterministic CSS root-cause attribution attached after finding ID assignment. Default: false */
+  readonly rootCause?: boolean;
+  /** Opt-in 0.8.4 non-scoring dynamic structural comparisons (heading inversion, grid hole, sweep, lock shift, focus). */
+  readonly enableComparisons?: boolean;
+  /** Read-only v2 observation context supplied by Web adapter when `extendedChecks` / `opticalV2` is enabled. */
   readonly extendedContext?: ExtractedPageContext;
   /** Per-corner button radii facts supplied by Web adapter for glued double-V button checks. */
   readonly buttonCorners?: readonly GluedButtonItem[];
-  /** Bounded workspace facts supplied by Web adapter when `analyzerOptions.advisories === 'craft'`. */
+  /** Bounded workspace facts supplied by Web adapter when advisories or LayoutSpecV2 conventions are enabled. */
   readonly workspaceFacts?: StandardsWorkspaceFacts;
+  /** Bounded style telemetry supplied by Web adapter when `advisories === 'ai-slop'` or `LayoutSpecV2` is enabled. */
+  readonly styleFacts?: StandardsStyleFacts;
+  /** Bounded computed/authored CSS style index supplied by Web adapter when `rootCause: true`. */
+  readonly dynamicStyles?: StyleFactsIndex;
+  /** Pre-collected overlay scroll-lock shift comparison (from `exploreLayers` / lock-shift probe). */
+  readonly lockShift?: LockShiftComparison;
+  /** Pre-collected CDP `:focus-visible` probe evaluations. */
+  readonly focusEvaluations?: readonly FocusProbeEvaluation[];
+  /** Pre-collected L1 v2 focus reference items (WCAG 2.2 SC 2.4.11 / 2.4.13). */
+  readonly focusReferences?: readonly FocusReadabilityReferenceItem[];
+  /** Pre-collected responsive sweep analysis. */
+  readonly responsiveSweep?: ResponsiveSweepAnalysis;
+  /** Active color scheme for L2 token set filtering (`light` | `dark` | `no-preference`). */
+  readonly colorScheme?: 'light' | 'dark' | 'no-preference';
+  /** View key and scope id used to scope L2 -> L3 `PassedSpecProof` exemptions. */
+  readonly viewKey?: string;
+  readonly scopeId?: string;
   /** Optional sink populated with per-target `ProbeVerdict`s when `extendedChecks` is enabled. */
   readonly probeVerdictsOut?: ProbeVerdict[];
 }
@@ -150,10 +178,24 @@ export function preparePipelineInput(input: CoreAtomAnalysisInput): PreparedPipe
   if (input.extendedChecks !== undefined && typeof input.extendedChecks !== 'boolean') {
     throw new TypeError(`extendedChecks must be a boolean, got ${typeof input.extendedChecks}`);
   }
+  if (input.opticalV2 !== undefined && typeof input.opticalV2 !== 'boolean') {
+    throw new TypeError(`opticalV2 must be a boolean, got ${typeof input.opticalV2}`);
+  }
+  if (input.rootCause !== undefined && typeof input.rootCause !== 'boolean') {
+    throw new TypeError(`rootCause must be a boolean, got ${typeof input.rootCause}`);
+  }
+  if (input.enableComparisons !== undefined && typeof input.enableComparisons !== 'boolean') {
+    throw new TypeError(`enableComparisons must be a boolean, got ${typeof input.enableComparisons}`);
+  }
   const rawAdvisories = input.analyzerOptions?.advisories as unknown;
-  if (rawAdvisories !== undefined && rawAdvisories !== 'off' && rawAdvisories !== 'craft') {
+  if (
+    rawAdvisories !== undefined &&
+    rawAdvisories !== 'off' &&
+    rawAdvisories !== 'craft' &&
+    rawAdvisories !== 'ai-slop'
+  ) {
     throw new RangeError(
-      `advisories must be "off" or "craft", got ${typeof rawAdvisories === 'string' ? `"${rawAdvisories}"` : String(rawAdvisories)}`,
+      `advisories must be "off", "craft", or "ai-slop", got ${typeof rawAdvisories === 'string' ? `"${rawAdvisories}"` : String(rawAdvisories)}`,
     );
   }
   const rawSurface = input.analyzerOptions?.surface as unknown;

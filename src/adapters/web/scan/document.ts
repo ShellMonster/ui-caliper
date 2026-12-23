@@ -104,6 +104,17 @@ function isAuthRoute(url: URL): boolean {
   return isAuthPath(pathname);
 }
 
+function sanitizeRedirectDisplayUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const safePath = u.pathname.replace(/(\/devtools\/(?:browser|page)\/)[^/?#]+/gi, '$1<redacted>');
+    const safeHash = u.hash.startsWith('#/') ? u.hash.split('?')[0] : '';
+    return `${u.protocol}//${u.host}${safePath}${safeHash}`;
+  } catch {
+    return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/|\/\/)[^/@\s]+@/i, '$1').replace(/\?[^#]*/, '');
+  }
+}
+
 export function detectAuthRedirect(
   requestedUrl: string,
   finalUrl: string,
@@ -122,10 +133,12 @@ export function detectAuthRedirect(
   if (reqNorm.key === finNorm.key) return undefined;
   if (isAuthRoute(req)) return undefined;
   if (!isAuthRoute(fin)) return undefined;
+  const safeReq = sanitizeRedirectDisplayUrl(requestedUrl);
+  const safeFin = sanitizeRedirectDisplayUrl(finalUrl);
   const authRedirectWarning = pickLang(
     lang,
-    `目标页面发生登录/鉴权重定向：请求 ${requestedUrl} 实际落至 ${finalUrl}（当前扫描结果为登录页而非目标业务页，请注入会话后复扫）`,
-    `Auth/login redirect detected: requested ${requestedUrl} landed on ${finalUrl} (scanned login page instead of target route; supply an authenticated session to scan the target page)`,
+    `目标页面发生登录/鉴权重定向：请求 ${safeReq} 实际落至 ${safeFin}（当前扫描结果为登录页而非目标业务页，请注入会话后复扫）`,
+    `Auth/login redirect detected: requested ${safeReq} landed on ${safeFin} (scanned login page instead of target route; supply an authenticated session to scan the target page)`,
   );
-  return { redirectedFrom: requestedUrl, authRedirectWarning };
+  return { redirectedFrom: safeReq, authRedirectWarning };
 }

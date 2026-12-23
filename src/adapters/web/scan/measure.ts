@@ -1,16 +1,27 @@
 import type { Page } from 'playwright';
+import { CaliperSession } from '../../../core/advisories/consistency.js';
+import { classifyUnscorableReason } from '../../../core/coverage/classify.js';
+import type { PixelFallbackProjection } from '../../../core/coverage/render-evidence.js';
+import type { FocusProbeEvaluation } from '../../../core/dynamic/focus.js';
+import type { LockShiftComparison } from '../../../core/dynamic/lock-shift.js';
+import type { ResponsiveSweepAnalysis } from '../../../core/dynamic/sweep.js';
 import { normalizeReportLang } from '../../../core/i18n.js';
 import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
+import { analyzePixelFallback } from '../../../core/pixel-fallback.js';
 import { MAX_PNG_DIMENSION, MAX_PNG_PIXELS } from '../../../core/png-codec.js';
 import type { RailGridAnalysis } from '../../../core/types/analysis.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
+import type { BoxRect } from '../../../core/types/bounds.js';
 import type { AnalyzerOptions } from '../../../core/types/config.js';
 import type { ProbeVerdict } from '../../../core/types/l0/extensions.js';
 import type { FindingCropArtifact } from '../../../core/types/l0/finding.js';
-import type { ExtractedPageContext } from '../../../core/types/observation.js';
+import type { FocusReadabilityReferenceItem } from '../../../core/types/l1/focus.js';
+import type { AdvisoryProfile } from '../../../core/types/l3/advisory.js';
+import type { ExtractedPageContext, ReadState, UnscorableReason } from '../../../core/types/observation.js';
 import type { ScanView, ViewProvenance, WebScanTimings } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { attachCropPathsToAnalysis } from '../../../runtime/node-pipeline.js';
+import { redactEndpointUrl } from '../coverage/session.js';
 import {
   decodeExtendedExtractResult,
   type DecodedExtendedExtractResult,
@@ -29,7 +40,37 @@ import {
 
 export interface ExtractViewV2Flags {
   readonly extendedChecks?: boolean;
+  readonly coverageMode?: 'legacy' | 'enhanced';
   readonly advisories?: AnalyzerOptions['advisories'];
+  readonly layoutSpecVersion?: 1 | 2;
+  readonly rootCause?: boolean;
+  readonly opticalV2?: boolean;
+}
+
+export interface MeasureEnhancedMeta {
+  readonly coverageMode?: 'legacy' | 'enhanced';
+  readonly foldIndex?: number;
+  readonly totalFolds?: number;
+  readonly scrollX?: number;
+  readonly scrollY?: number;
+  readonly colorScheme?: 'light' | 'dark';
+  readonly requestedColorScheme?: 'light' | 'dark' | 'both';
+  readonly consentMode?: 'isolate' | 'dismiss';
+  readonly readOnlyCdp?: boolean;
+  readonly ordinal?: number;
+  readonly planned?: number;
+  readonly planKey?: string;
+  readonly requestedUrl?: string;
+  readonly httpStatus?: number;
+  readonly redirectedFrom?: string;
+  readonly hasConsentWall?: boolean;
+  readonly extraOpticalOcclusions?: readonly BoxRect[];
+  readonly focusEvaluations?: readonly FocusProbeEvaluation[];
+  readonly focusReferences?: readonly FocusReadabilityReferenceItem[];
+  readonly responsiveSweep?: ResponsiveSweepAnalysis;
+  readonly lockShift?: LockShiftComparison;
+  readonly enableComparisons?: boolean;
+  readonly forceProvenance?: boolean;
 }
 
 export interface ExtractedViewBundle {
@@ -43,9 +84,20 @@ export async function extractView(
   profile: AnalyzerOptions['guidelines'],
   v2Flags?: ExtractViewV2Flags,
 ): Promise<ExtractedViewBundle> {
-  const includeCoverage = v2Flags?.extendedChecks === true;
-  const includeWorkspace = v2Flags?.advisories === 'craft';
-  if (!includeCoverage && !includeWorkspace) {
+  const includeCoverage =
+    v2Flags?.extendedChecks === true ||
+    v2Flags?.coverageMode === 'enhanced' ||
+    v2Flags?.opticalV2 === true;
+  const includeWorkspace =
+    v2Flags?.advisories === 'craft' ||
+    v2Flags?.advisories === 'ai-slop' ||
+    v2Flags?.layoutSpecVersion === 2 ||
+    v2Flags?.coverageMode === 'enhanced';
+  const includeStyles =
+    v2Flags?.advisories === 'ai-slop' || v2Flags?.layoutSpecVersion === 2;
+  const includeDynamicStyles = v2Flags?.rootCause === true;
+
+  if (!includeCoverage && !includeWorkspace && !includeStyles && !includeDynamicStyles) {
     const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
       ...options,
       returnJsonString: true as const,
@@ -61,13 +113,15 @@ export async function extractView(
     includeWebTargets: profile === 'auto' || profile === 'web-wcag',
     includeCoverage,
     includeWorkspace,
+    includeStyles,
+    includeDynamicStyles,
   });
-  if (!includeCoverage && includeWorkspace) {
+  if (!includeCoverage && !includeDynamicStyles && (includeWorkspace || includeStyles)) {
     try {
       const extended = decodeExtendedExtractResult(raw);
       return { capture: extended.capture, extended };
     } catch {
-      // Optional L3 craft evidence must never drop L0 capture/atoms or crash a craft-only scan.
+      // Optional L2/L3 style/workspace evidence must never drop L0 capture/atoms.
       const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (
         parsed &&
@@ -83,7 +137,7 @@ export async function extractView(
         );
         return { capture };
       }
-      throw new RangeError('Invalid v2 wire envelope in craft-only extraction');
+      throw new RangeError('Invalid v2 wire envelope in standards extraction');
     }
   }
   const extended = decodeExtendedExtractResult(raw);
@@ -93,14 +147,25 @@ export async function extractView(
 function buildViewProvenance(
   options: OpenPageOptions,
   extendedChecks: boolean,
-  advisoriesMode: 'off' | 'craft',
+  advisoriesMode: AdvisoryProfile,
   checkPillOptical: boolean,
   exploreLayers: boolean,
   observationKey: ExtractedPageContext['key'],
   complete: boolean,
+  enhanced?: MeasureEnhancedMeta,
 ): ViewProvenance {
   const effectiveConfig = {
     extendedChecks,
+    ...(enhanced?.coverageMode ? { coverageMode: enhanced.coverageMode } : {}),
+    ...(enhanced?.totalFolds && enhanced.totalFolds > 1 ? { folds: enhanced.totalFolds } : {}),
+    ...(enhanced?.requestedColorScheme ? { colorScheme: enhanced.requestedColorScheme } : {}),
+    ...(enhanced?.consentMode && enhanced.consentMode !== 'isolate'
+      ? { consentMode: enhanced.consentMode }
+      : {}),
+    ...(options.opticalV2 ? { opticalV2: true } : {}),
+    ...(enhanced?.focusEvaluations ? { focusProbe: true } : {}),
+    ...(enhanced?.responsiveSweep ? { responsiveSweep: true } : {}),
+    ...(options.rootCause ? { rootCause: true } : {}),
     advisories: advisoriesMode,
     ...(options.analyzerOptions?.surface ? { surface: options.analyzerOptions.surface } : {}),
     checkPillOptical,
@@ -113,15 +178,92 @@ function buildViewProvenance(
   const configurationKey = JSON.stringify(effectiveConfig);
   return {
     reportSchemaVersion: 2,
-    detectorVersion: '0.8.3',
+    detectorVersion: '0.8.4',
     configurationKey,
-    planKey: `${observationKey.platform}:${observationKey.profile}:${observationKey.width}x${observationKey.height}`,
-    planned: 1,
-    ordinal: observationKey.ordinal,
+    planKey:
+      enhanced?.planKey ??
+      `${observationKey.platform}:${observationKey.profile}:${observationKey.width}x${observationKey.height}`,
+    planned: enhanced?.planned ?? 1,
+    ordinal: enhanced?.ordinal ?? observationKey.ordinal,
     complete,
     key: observationKey,
     effectiveConfig,
   };
+}
+
+async function probeZeroAtomSurfaceHints(page: Page): Promise<{
+  readonly hasCanvas: boolean;
+  readonly hasWebgl: boolean;
+  readonly hasVideo: boolean;
+  readonly hasScripts: boolean;
+  readonly hasAuthForm: boolean;
+  readonly hasBotChallengeMarkers: boolean;
+  readonly hasCrossOriginMainIframe: boolean;
+  readonly visibleTextSample: string;
+}> {
+  return page
+    .evaluate(() => {
+      const canvases = document.querySelectorAll('canvas');
+      let hasCanvas = canvases.length > 0;
+      let hasWebgl = false;
+      for (let i = 0; i < canvases.length && i < 8; i++) {
+        const c = canvases[i] as HTMLCanvasElement;
+        if (c.getAttribute('data-engine') || c.className.toLowerCase().includes('webgl')) {
+          hasWebgl = true;
+        }
+        try {
+          if (c.getContext('webgl2') || c.getContext('webgl')) hasWebgl = true;
+        } catch {
+          // ignore
+        }
+      }
+      const hasVideo = document.querySelectorAll('video').length > 0;
+      const hasScripts = document.scripts.length > 0;
+      const hasAuthForm = Boolean(document.querySelector('input[type="password"]'));
+      const hasBotChallengeMarkers = Boolean(
+        document.querySelector(
+          'iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], .cf-turnstile, .g-recaptcha, .h-captcha, #challenge-form',
+        ),
+      );
+      let hasCrossOriginMainIframe = false;
+      const iframes = document.querySelectorAll('iframe');
+      const vw = window.innerWidth || 1;
+      const vh = window.innerHeight || 1;
+      for (let i = 0; i < iframes.length && i < 8; i++) {
+        const ifr = iframes[i];
+        const r = ifr.getBoundingClientRect();
+        if (r.width >= vw * 0.5 && r.height >= vh * 0.4) {
+          try {
+            if (!ifr.contentDocument) hasCrossOriginMainIframe = true;
+          } catch {
+            hasCrossOriginMainIframe = true;
+          }
+        }
+      }
+      const visibleTextSample = (document.body?.innerText || document.body?.textContent || '')
+        .trim()
+        .slice(0, 600);
+      return {
+        hasCanvas,
+        hasWebgl,
+        hasVideo,
+        hasScripts,
+        hasAuthForm,
+        hasBotChallengeMarkers,
+        hasCrossOriginMainIframe,
+        visibleTextSample,
+      };
+    })
+    .catch(() => ({
+      hasCanvas: false,
+      hasWebgl: false,
+      hasVideo: false,
+      hasScripts: false,
+      hasAuthForm: false,
+      hasBotChallengeMarkers: false,
+      hasCrossOriginMainIframe: false,
+      visibleTextSample: '',
+    }));
 }
 
 export async function measureView(
@@ -134,6 +276,7 @@ export async function measureView(
   layer?: LayerMeta,
   isolation?: LayerPixelIsolationPlan,
   budget?: ScanBudget,
+  enhanced?: MeasureEnhancedMeta,
 ): Promise<ScanView> {
   const extracted = extractedBundle.capture;
   const extended = extractedBundle.extended;
@@ -145,22 +288,33 @@ export async function measureView(
     Math.max(physicalWidth, physicalHeight) > MAX_PNG_DIMENSION;
   const checkPillOptical = options.checkPillOptical ?? true;
   const extendedChecks = options.extendedChecks === true;
-  const advisoriesMode = options.analyzerOptions?.advisories ?? 'off';
+  const opticalV2 = options.opticalV2 === true;
+  const rootCause = options.rootCause === true;
+  const coverageMode = enhanced?.coverageMode ?? options.coverageMode ?? 'legacy';
+  const advisoriesMode: AdvisoryProfile = options.analyzerOptions?.advisories ?? 'off';
+  const wantPixelFallback =
+    coverageMode === 'enhanced' && extracted.atoms.length === 0;
+
   const pixelDemand = computePixelDemand({
     atoms: extracted.atoms,
     checkPillOptical,
     extendedChecks,
+    opticalV2,
+    pixelFallback: wantPixelFallback,
     witnesses: extended?.witnesses,
   });
   const extraProbes =
-    extendedChecks && extended
+    (extendedChecks || opticalV2) && extended
       ? extended.witnesses
-          .filter((w) => w.kind === 'action' || w.kind === 'plot')
+          .filter((w) => w.kind === 'action' || (extendedChecks && w.kind === 'plot'))
           .map((w) => ({ selector: w.subject.selector, rect: w.subject.rect }))
       : undefined;
 
   const imageErrors: string[] = [];
   const lang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
+  const isolateWatermarks = enhanced?.readOnlyCdp ? false : options.isolateWatermarks;
+  const effectiveIsolation = enhanced?.readOnlyCdp ? undefined : isolation;
+
   const { decodedScreenshot, scaleFactor, watermarksIsolated, opticalSkipReason } = await timed(
     timings,
     'imageMs',
@@ -178,8 +332,8 @@ export async function measureView(
           extracted.atoms,
           width,
           checkPillOptical,
-          options.isolateWatermarks,
-          isolation,
+          isolateWatermarks,
+          effectiveIsolation,
           dpr,
           budget,
           pixelDemand,
@@ -192,31 +346,39 @@ export async function measureView(
     },
   );
 
-  const pageUrl = page.url();
+  const rawPageUrl = page.url();
+  const pageUrl = enhanced?.readOnlyCdp ? redactEndpointUrl(rawPageUrl) : rawPageUrl;
+  const safeRequestedUrl = redactEndpointUrl(enhanced?.requestedUrl ?? rawPageUrl);
+  const safeEffectiveUrl = redactEndpointUrl(rawPageUrl);
   const pageMeta = watermarksIsolated
     ? { ...extracted.pageMeta, watermarksIsolated }
     : extracted.pageMeta;
   const mergedStats = { ...extracted.stats, watermarksIsolated };
 
+  const mergedOpticalOcclusions =
+    enhanced?.extraOpticalOcclusions && enhanced.extraOpticalOcclusions.length > 0
+      ? [...(extracted.opticalOcclusions ?? []), ...enhanced.extraOpticalOcclusions]
+      : extracted.opticalOcclusions;
+
   const observationKey: ExtractedPageContext['key'] = {
-    ordinal: 1,
-    requested: pageUrl,
-    effective: pageUrl,
+    ordinal: enhanced?.ordinal ?? 1,
+    requested: safeRequestedUrl,
+    effective: safeEffectiveUrl,
     platform: 'web',
     profile: viewport.id,
     width: extracted.viewport.width,
     height: extracted.viewport.height,
-    scheme: 'no-preference',
+    scheme: enhanced?.colorScheme ?? 'no-preference',
     motion: 'no-preference',
     step: 0,
-    fold: 0,
-    scrollX: 0,
-    scrollY: 0,
-    layerPath: layer ? [layer.id] : [],
+    fold: enhanced?.foldIndex ?? 0,
+    scrollX: enhanced?.scrollX ?? 0,
+    scrollY: enhanced?.scrollY ?? 0,
+    layerPath: layer ? [layer.id] : ['base'],
   };
 
   const extendedContext: ExtractedPageContext | undefined =
-    extendedChecks && extended
+    (extendedChecks || opticalV2 || coverageMode === 'enhanced') && extended
       ? {
           key: observationKey,
           generation: 1,
@@ -236,7 +398,7 @@ export async function measureView(
             : { state: 'not-run', reason: 'guidelines-off' },
           masks: {
             state: 'measured',
-            data: extracted.opticalOcclusions ?? [],
+            data: mergedOpticalOcclusions ?? [],
             truncated: false,
           },
           witnesses: {
@@ -244,7 +406,13 @@ export async function measureView(
             data: extended.witnesses,
             truncated: extended.budgets.truncated,
           },
-          styles: { state: 'not-run', reason: 'not-requested' },
+          styles: extended.styles
+            ? {
+                state: 'measured',
+                data: extended.styles,
+                truncated: extended.styles.truncated,
+              }
+            : { state: 'not-run', reason: 'not-requested' },
           workspace: extended.workspace
             ? {
                 state: 'measured',
@@ -257,7 +425,11 @@ export async function measureView(
         }
       : undefined;
 
-  const probeVerdictsOut: ProbeVerdict[] | undefined = extendedChecks ? [] : undefined;
+  const probeVerdictsOut: ProbeVerdict[] | undefined =
+    extendedChecks || opticalV2 ? [] : undefined;
+
+  const viewKey = `${safeEffectiveUrl}|${viewport.id}|${observationKey.scheme}|fold:${observationKey.fold}|${layer?.id ?? 'base'}`;
+  const scopeId = extended?.scopes[0]?.id ?? 'doc:0';
 
   let analysis = await timed(timings, 'coreMs', () =>
     analyzeAtomsAndOptical({
@@ -270,31 +442,96 @@ export async function measureView(
       scaleFactor,
       layer,
       pageMeta,
-      opticalOcclusions: extracted.opticalOcclusions,
+      opticalOcclusions: mergedOpticalOcclusions,
       lang,
       stats: mergedStats,
       decodedScreenshot,
       analyzerOptions: options.analyzerOptions,
       checkPillOptical,
       pillOpticalOptions: options.pillOpticalOptions,
-      ...(extendedChecks
-        ? {
-            extendedChecks: true,
-            extendedContext,
-            buttonCorners: extended?.buttonCorners,
-            probeVerdictsOut,
-          }
-        : {}),
-      ...(advisoriesMode === 'craft' ? { workspaceFacts: extended?.workspace } : {}),
+      ...(extendedChecks ? { extendedChecks: true } : {}),
+      ...(opticalV2 ? { opticalV2: true } : {}),
+      ...(rootCause ? { rootCause: true, dynamicStyles: extended?.dynamicStyles } : {}),
+      ...(extendedContext ? { extendedContext } : {}),
+      ...(extended?.buttonCorners ? { buttonCorners: extended.buttonCorners } : {}),
+      ...(probeVerdictsOut ? { probeVerdictsOut } : {}),
+      ...(extended?.workspace ? { workspaceFacts: extended.workspace } : {}),
+      ...(extended?.styles ? { styleFacts: extended.styles } : {}),
+      ...(enhanced?.lockShift ? { lockShift: enhanced.lockShift } : {}),
+      ...(enhanced?.focusEvaluations ? { focusEvaluations: enhanced.focusEvaluations } : {}),
+      ...(enhanced?.focusReferences ? { focusReferences: enhanced.focusReferences } : {}),
+      ...(enhanced?.responsiveSweep ? { responsiveSweep: enhanced.responsiveSweep } : {}),
+      ...(enhanced?.enableComparisons ? { enableComparisons: true } : {}),
+      ...(enhanced?.colorScheme ? { colorScheme: enhanced.colorScheme } : {}),
+      viewKey,
+      scopeId,
     }),
   );
+
+  // 0-DOM pixel fallback & unscorable reason classification in enhanced mode
+  let pixelFallback: ReadState<PixelFallbackProjection> | undefined;
+  let unscorableReason: UnscorableReason | undefined;
+  const title = await page.title().catch(() => '');
+
+  if (coverageMode === 'enhanced' && extracted.atoms.length === 0) {
+    const hints = await probeZeroAtomSurfaceHints(page);
+    let nonUniformInkRatio: number | undefined;
+    if (decodedScreenshot) {
+      const fb = analyzePixelFallback(decodedScreenshot, {
+        hasCanvas: hints.hasCanvas,
+        hasWebgl: hints.hasWebgl,
+        hasVideo: hints.hasVideo,
+        scaleFactor,
+      });
+      nonUniformInkRatio = fb.nonUniformInkRatio;
+      pixelFallback = {
+        state: 'measured',
+        data: {
+          dominantSurface: fb.dominantSurface,
+          nonUniformInkRatio: fb.nonUniformInkRatio,
+          ...(fb.estimatedContentBounds
+            ? { estimatedContentBounds: fb.estimatedContentBounds }
+            : {}),
+        },
+        truncated: false,
+      };
+    } else {
+      pixelFallback = {
+        state: 'not-run',
+        reason: opticalSkipReason ?? 'no-screenshot',
+      };
+    }
+
+    const cls = classifyUnscorableReason({
+      atomCount: extracted.atoms.length,
+      domNodesVisited: extracted.stats.domNodesVisited,
+      httpStatus: enhanced?.httpStatus,
+      title,
+      visibleTextSample: hints.visibleTextSample,
+      redirectedFrom: enhanced?.redirectedFrom,
+      effectiveUrl: safeEffectiveUrl,
+      hasAuthForm: hints.hasAuthForm,
+      hasConsentWall: enhanced?.hasConsentWall,
+      hasBotChallengeMarkers: hints.hasBotChallengeMarkers,
+      hasCrossOriginMainIframe: hints.hasCrossOriginMainIframe,
+      hasCanvas: hints.hasCanvas,
+      hasWebgl: hints.hasWebgl,
+      hasScripts: hints.hasScripts,
+      nonUniformInkRatio,
+    });
+    if (cls.unscorable && cls.reason) {
+      unscorableReason = cls.reason;
+    }
+  }
 
   let screenshotPath: string | undefined;
   let crops: FindingCropArtifact[] | undefined;
   const hasFindings = analysis.findings.length > 0;
   await timed(timings, 'renderSaveMs', async () => {
     const saveOverview =
-      options.screenshotPath && (options.captureScreenshots !== 'on-finding' || hasFindings);
+      options.screenshotPath &&
+      !enhanced?.readOnlyCdp &&
+      (options.captureScreenshots !== 'on-finding' || hasFindings);
     if (tooLarge) {
       if (saveOverview || (options.cropsDir && hasFindings)) {
         imageErrors.push(`image size exceeds capture limit: ${physicalWidth}x${physicalHeight}`);
@@ -317,7 +554,7 @@ export async function measureView(
         imageErrors.push(`overview: ${errorText(err)}`);
       }
     }
-    if (options.cropsDir && hasFindings) {
+    if (options.cropsDir && hasFindings && !enhanced?.readOnlyCdp) {
       try {
         const captured = await captureFindingCrops(
           page,
@@ -337,22 +574,68 @@ export async function measureView(
       }
     }
   });
-  const title = await page.title().catch(() => '');
   if (budget?.signal.aborted && !imageErrors.length) {
     imageErrors.push(errorText(budget.signal.reason));
   }
-  const provenance =
-    extendedChecks || advisoriesMode === 'craft'
-      ? buildViewProvenance(
-          options,
-          extendedChecks,
-          advisoriesMode,
-          checkPillOptical,
-          Boolean(layer),
-          observationKey,
-          !budget?.signal.aborted && imageErrors.length === 0,
-        )
-      : undefined;
+
+  const isEnhancedOrExtended =
+    extendedChecks ||
+    opticalV2 ||
+    rootCause ||
+    coverageMode === 'enhanced' ||
+    advisoriesMode === 'craft' ||
+    advisoriesMode === 'ai-slop' ||
+    options.analyzerOptions?.layoutSpec?.version === 2 ||
+    enhanced?.forceProvenance === true ||
+    enhanced?.colorScheme !== undefined ||
+    (enhanced?.totalFolds !== undefined && enhanced.totalFolds > 1) ||
+    enhanced?.focusEvaluations !== undefined ||
+    enhanced?.responsiveSweep !== undefined ||
+    enhanced?.readOnlyCdp === true;
+
+  const provenance = isEnhancedOrExtended
+    ? buildViewProvenance(
+        options,
+        extendedChecks,
+        advisoriesMode,
+        checkPillOptical,
+        Boolean(layer),
+        observationKey,
+        !budget?.signal.aborted && imageErrors.length === 0,
+        enhanced,
+      )
+    : undefined;
+
+  let consistencyObservations: ScanView['consistencyObservations'];
+  if (
+    isEnhancedOrExtended &&
+    extended?.workspace &&
+    extended.workspace.actionBars.length > 0
+  ) {
+    const sess = new CaliperSession();
+    const pageKey = (() => {
+      try {
+        const u = new URL(safeEffectiveUrl);
+        return `${u.origin}${u.pathname}`;
+      } catch {
+        return safeEffectiveUrl;
+      }
+    })();
+    sess.recordFromWorkspaceFacts(
+      {
+        viewId: viewKey,
+        pageKey,
+        platform: 'web',
+        viewportWidth: viewport.width,
+        scheme: enhanced?.colorScheme ?? 'no-preference',
+        templateKey: `${pageKey}#${layer?.id ?? 'base'}`,
+        complete: !extended.workspace.truncated && !budget?.signal.aborted,
+      },
+      extended.workspace,
+    );
+    const obs = sess.getObservations();
+    if (obs.length > 0) consistencyObservations = obs;
+  }
 
   return {
     url: pageUrl,
@@ -372,6 +655,17 @@ export async function measureView(
     ...(imageErrors.length ? { imageErrors } : {}),
     ...(provenance ? { provenance } : {}),
     ...(probeVerdictsOut ? { probeVerdicts: probeVerdictsOut } : {}),
+    ...(unscorableReason ? { unscorableReason } : {}),
+    ...(enhanced?.totalFolds && enhanced.totalFolds > 1
+      ? {
+          foldIndex: enhanced.foldIndex ?? 0,
+          totalFolds: enhanced.totalFolds,
+          scrollY: enhanced.scrollY ?? 0,
+        }
+      : {}),
+    ...(enhanced?.colorScheme ? { colorScheme: enhanced.colorScheme } : {}),
+    ...(pixelFallback ? { pixelFallback } : {}),
+    ...(consistencyObservations ? { consistencyObservations } : {}),
   };
 }
 

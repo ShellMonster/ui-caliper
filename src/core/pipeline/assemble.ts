@@ -1,8 +1,11 @@
+import type { StateComparisonResult } from '../dynamic/compare.js';
 import { deriveExtractionConfidence, isMobilePlatform } from '../evidence/confidence.js';
-import type { RailGridAnalysis } from '../types/analysis.js';
+import { PLATFORM_PROFILES } from '../guideline-catalog.js';
+import type { ExtendedRailGridAnalysis, RailGridAnalysis } from '../types/analysis.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { ExtractionConfidence } from '../types/base.js';
 import type { AnalysisCoverage } from '../types/evidence.js';
+import type { FocusReadabilityReferenceItem, GuidelineAnalysisV2 } from '../types/l1/focus.js';
 import type { AdvisoryResult } from '../types/l3/advisory.js';
 import type { PreparedPipelineContext } from './prepare.js';
 import type { L0StageResult } from './run-l0.js';
@@ -108,7 +111,8 @@ export function buildAnalysisCoverage(
 }
 
 /**
- * Assembles the final `RailGridAnalysis` from L0 output, coverage, and optional L1/L2 standards.
+ * Assembles the final `RailGridAnalysis` / `ExtendedRailGridAnalysis` from L0 output,
+ * coverage, optional L1/L2 standards, dynamic comparisons, and L3 advisories.
  */
 export function assemblePipelineAnalysis(
   ctx: PreparedPipelineContext,
@@ -116,7 +120,9 @@ export function assemblePipelineAnalysis(
   coverage: AnalysisCoverage,
   standards?: StandardsStageResult,
   advisories?: AdvisoryResult,
-): RailGridAnalysis {
+  comparisons?: StateComparisonResult,
+  l1References?: readonly FocusReadabilityReferenceItem[],
+): RailGridAnalysis | ExtendedRailGridAnalysis {
   const { analysis, totalAnalysisMs } = l0;
   // Findings embed full atom objects. Keep new adapter hints out of existing
   // T0 payloads while retaining the original atoms for the independent checks.
@@ -125,7 +131,7 @@ export function assemblePipelineAnalysis(
     const { role, horizontalScroll, ...geometry } = atom;
     return geometry;
   };
-  const result: RailGridAnalysis = {
+  const baseResult: RailGridAnalysis = {
     ...analysis,
     ...(ctx.hasLayoutHints && {
       findings: analysis.findings.map((f) => ({
@@ -137,6 +143,44 @@ export function assemblePipelineAnalysis(
     perf: { ...analysis.perf, analysisTimeMs: totalAnalysisMs },
     coverage,
   };
-  const withStandards = standards ? { ...result, ...standards } : result;
-  return advisories ? { ...withStandards, advisories } : withStandards;
+
+  let guidelinesOut: RailGridAnalysis['guidelines'] | GuidelineAnalysisV2 | undefined =
+    standards?.guidelines;
+  if (l1References && l1References.length > 0) {
+    if (guidelinesOut) {
+      guidelinesOut = {
+        ...guidelinesOut,
+        version: 2,
+        state: 'measured',
+        items: [...guidelinesOut.items, ...l1References],
+        coverage: {
+          ...guidelinesOut.coverage,
+          eligible: guidelinesOut.coverage.eligible + 1,
+          evaluated: guidelinesOut.coverage.evaluated + 1,
+        },
+      };
+    } else {
+      guidelinesOut = {
+        version: 2,
+        profile: PLATFORM_PROFILES[ctx.platform],
+        state: 'measured',
+        items: [...l1References],
+        coverage: {
+          eligible: 1,
+          evaluated: 1,
+          skipped: 0,
+          truncated: 0,
+        },
+      };
+    }
+  }
+
+  return {
+    ...baseResult,
+    ...(guidelinesOut ? { guidelines: guidelinesOut } : {}),
+    ...(standards?.specViolations !== undefined ? { specViolations: standards.specViolations } : {}),
+    ...(standards?.specSkips ? { specSkips: standards.specSkips } : {}),
+    ...(comparisons ? { comparisons } : {}),
+    ...(advisories ? { advisories } : {}),
+  } as RailGridAnalysis | ExtendedRailGridAnalysis;
 }

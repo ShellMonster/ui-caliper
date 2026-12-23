@@ -112,7 +112,11 @@ export async function extractBaseWithHydrationGuard(params: {
       verifyMainDocument(main, options.allowHttpErrorStatus);
       return extractView(page, baseExtractOptions, options.analyzerOptions?.guidelines, {
         extendedChecks: options.extendedChecks,
+        coverageMode: options.coverageMode,
         advisories: options.analyzerOptions?.advisories,
+        layoutSpecVersion: options.analyzerOptions?.layoutSpec?.version,
+        rootCause: options.rootCause,
+        opticalV2: options.opticalV2,
       });
     });
   let extracted = await extractBase();

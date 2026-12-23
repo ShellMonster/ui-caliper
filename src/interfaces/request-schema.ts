@@ -1,7 +1,15 @@
 import { assertNoUnsupportedDeferredOptions } from '../core/evidence/confidence.js';
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../core/geometry.js';
 import type { ReportLang, ViewportPreset } from '../core/types/base.js';
-import type { AdvisoryMode083, AnalyzerOptions, SurfaceOption } from '../core/types/config.js';
+import type { AnalyzerOptions, SurfaceOption } from '../core/types/config.js';
+import type { AdvisoryProfile } from '../core/types/l3/advisory.js';
+import {
+  parseCoverageOptions,
+  type CoverageColorScheme,
+  type CoverageConsentMode,
+  type CoverageMode,
+} from './requests/coverage/options.js';
+import { parseDynamicRequestOptions } from './requests/dynamic/options.js';
 
 export { parseViewportSpec, VIEWPORT_PRESETS };
 
@@ -16,6 +24,19 @@ export interface WebRequestOptions {
   readonly mobileEmulation?: boolean;
   readonly concurrency?: number;
   readonly extendedChecks?: boolean;
+  readonly coverageMode?: CoverageMode;
+  readonly folds?: number;
+  readonly fullPage?: boolean;
+  readonly colorScheme?: CoverageColorScheme;
+  readonly cdpUrl?: string;
+  readonly storageState?: string;
+  readonly consentMode?: CoverageConsentMode;
+  readonly maxObservations?: number;
+  readonly budgetMs?: number;
+  readonly opticalV2?: boolean;
+  readonly focusProbe?: boolean;
+  readonly responsiveSweep?: boolean;
+  readonly rootCause?: boolean;
 }
 
 export interface ConfigFile extends WebRequestOptions {
@@ -34,7 +55,7 @@ export interface ConfigFile extends WebRequestOptions {
   readonly safeAreaTop?: number;
   readonly safeAreaBottom?: number;
   readonly lang?: ReportLang;
-  readonly advisories?: AdvisoryMode083;
+  readonly advisories?: AdvisoryProfile;
   readonly surface?: SurfaceOption;
   readonly routes?: string[];
   readonly devCommand?: string;
@@ -57,7 +78,7 @@ export interface ParsedScanRequest extends WebRequestOptions {
   readonly safeAreaTop?: number;
   readonly safeAreaBottom?: number;
   readonly lang?: ReportLang;
-  readonly advisories?: AdvisoryMode083;
+  readonly advisories?: AdvisoryProfile;
   readonly surface?: SurfaceOption;
 }
 
@@ -91,6 +112,55 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_LAYERS_PER_PAGE = 6;
 
 function parseWebOptions(raw: ScanRequestInput): WebRequestOptions {
+  const hasCoverageFields =
+    raw.coverageMode !== undefined ||
+    raw.folds !== undefined ||
+    raw.fullPage !== undefined ||
+    raw.colorScheme !== undefined ||
+    raw.cdpUrl !== undefined ||
+    raw.storageState !== undefined ||
+    raw.consentMode !== undefined ||
+    raw.maxObservations !== undefined;
+
+  const parsedCov = hasCoverageFields
+    ? parseCoverageOptions({
+        extendedChecks: raw.extendedChecks,
+        coverageMode: raw.coverageMode,
+        folds: raw.folds,
+        fullPage: raw.fullPage,
+        colorScheme: raw.colorScheme,
+        cdpUrl: raw.cdpUrl,
+        storageState: raw.storageState,
+        consentMode: raw.consentMode,
+        mobileEmulation: raw.mobileEmulation,
+        sharedSession: raw.sharedSession,
+        exploreLayers: raw.exploreLayers,
+        focusProbe: raw.focusProbe,
+        responsiveSweep: raw.responsiveSweep,
+        maxObservations: raw.maxObservations,
+      })
+    : undefined;
+
+  const hasDynamicFields =
+    raw.opticalV2 !== undefined ||
+    raw.focusProbe !== undefined ||
+    raw.responsiveSweep !== undefined ||
+    raw.rootCause !== undefined;
+
+  const parsedDyn = hasDynamicFields
+    ? parseDynamicRequestOptions({
+        opticalV2: raw.opticalV2,
+        focusProbe: raw.focusProbe,
+        responsiveSweep: raw.responsiveSweep,
+        rootCause: raw.rootCause,
+        folds: parsedCov?.folds ?? raw.folds,
+        exploreLayers: raw.exploreLayers,
+        cdpUrl: parsedCov?.cdpUrl ?? raw.cdpUrl,
+      })
+    : undefined;
+
+  const budgetMs = parseBoundedNumber(raw.budgetMs, 'budgetMs', 1_000, 120_000);
+
   return {
     readySelector: parseOptionalString(raw.readySelector, 'readySelector'),
     waitForFonts: parseOptionalBoolean(raw.waitForFonts, 'waitForFonts'),
@@ -99,12 +169,48 @@ function parseWebOptions(raw: ScanRequestInput): WebRequestOptions {
     mobileEmulation: parseOptionalBoolean(raw.mobileEmulation, 'mobileEmulation'),
     concurrency: parseBoundedNumber(raw.concurrency, 'concurrency', 1, 4, true),
     extendedChecks: parseOptionalBoolean(raw.extendedChecks, 'extendedChecks'),
+    ...(parsedCov
+      ? {
+          ...(raw.coverageMode !== undefined || parsedCov.fullPageApplied || parsedCov.folds > 1
+            ? { coverageMode: parsedCov.coverageMode }
+            : {}),
+          ...(raw.folds !== undefined ? { folds: parsedCov.folds } : {}),
+          ...(raw.fullPage !== undefined ? { fullPage: parsedCov.fullPageApplied } : {}),
+          ...(raw.colorScheme !== undefined ? { colorScheme: parsedCov.colorScheme } : {}),
+          ...(parsedCov.cdpUrl ? { cdpUrl: parsedCov.cdpUrl } : {}),
+          ...(parsedCov.storageState ? { storageState: parsedCov.storageState } : {}),
+          ...(raw.consentMode !== undefined ? { consentMode: parsedCov.consentMode } : {}),
+          ...(raw.maxObservations !== undefined ? { maxObservations: parsedCov.maxObservations } : {}),
+        }
+      : {}),
+    ...(budgetMs !== undefined ? { budgetMs } : {}),
+    ...(parsedDyn
+      ? {
+          ...(raw.opticalV2 !== undefined ? { opticalV2: parsedDyn.opticalV2 } : {}),
+          ...(raw.focusProbe !== undefined ? { focusProbe: parsedDyn.focusProbe } : {}),
+          ...(raw.responsiveSweep !== undefined ? { responsiveSweep: parsedDyn.responsiveSweep } : {}),
+          ...(raw.rootCause !== undefined ? { rootCause: parsedDyn.rootCause } : {}),
+        }
+      : {}),
   };
 }
 
 const CONFIG_KEYS = new Set([
   'readySelector', 'waitForFonts', 'allowHttpErrorStatus', 'sharedSession', 'mobileEmulation', 'concurrency',
   'extendedChecks',
+  'coverageMode',
+  'folds',
+  'fullPage',
+  'colorScheme',
+  'cdpUrl',
+  'storageState',
+  'consentMode',
+  'maxObservations',
+  'budgetMs',
+  'opticalV2',
+  'focusProbe',
+  'responsiveSweep',
+  'rootCause',
   'viewports',
   'outDir',
   'screenshots',
@@ -211,10 +317,12 @@ export function parseLanguage(value: unknown, fieldName = 'lang'): ReportLang | 
 export function parseAdvisoriesMode(
   value: unknown,
   fieldName = 'advisories',
-): AdvisoryMode083 | undefined {
+): AdvisoryProfile | undefined {
   if (value === undefined) return undefined;
-  if (value !== 'off' && value !== 'craft') {
-    throw new RangeError(`${fieldName} must be "off" or "craft", got ${displayValue(value)}`);
+  if (value !== 'off' && value !== 'craft' && value !== 'ai-slop') {
+    throw new RangeError(
+      `${fieldName} must be "off", "craft", or "ai-slop", got ${displayValue(value)}`,
+    );
   }
   return value;
 }
@@ -242,7 +350,8 @@ export function buildAnalyzerOptionsFromInput(
   const includeMobile = options.includeMobile ?? true;
   const gridStepPx = input.gridStepPx;
   const lang = input.lang;
-  const advisories = input.advisories === 'craft' ? 'craft' : undefined;
+  const advisories =
+    input.advisories === 'craft' || input.advisories === 'ai-slop' ? input.advisories : undefined;
   const surface = input.surface;
   const minTouchTargetPx = includeMobile ? input.minTouchTargetPx : undefined;
   const safeAreaTop = includeMobile ? input.safeAreaTop : undefined;

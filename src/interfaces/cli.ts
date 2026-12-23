@@ -11,10 +11,12 @@ import { scanUrls } from '../adapters/web/browser.js';
 import { runDevAndScan } from '../adapters/web/dev-runner.js';
 import type { ScanView } from '../core/types/scan.js';
 import { shouldFailCliRun } from './cli/exit.js';
+import { runConsistencySubcommand } from './cli/consistency-cmd.js';
 import { loadOptionalConfig, openFileInBrowser, writeDefaultConfigFile } from './cli/files.js';
 import { printHelp } from './cli/help.js';
 import { parseCliScanArgs, type ScanSubcommand } from './cli/parse-argv.js';
 import { printDoctorSummary, printScanSummary } from './cli/summary.js';
+import { runTokensSubcommand } from './cli/tokens-cmd.js';
 import { runDoctor } from './mcp/doctor.js';
 import { startStdioMcpServer } from './mcp/stdio.js';
 import { parseBoundedNumber } from './request-schema.js';
@@ -34,13 +36,33 @@ async function main() {
   }
 
   const first = argv[0];
-  const subcommand = ['scan', 'dev', 'mobile', 'macos', 'doctor', 'init', 'mcp'].includes(first)
+  const subcommand = [
+    'scan',
+    'dev',
+    'mobile',
+    'macos',
+    'tokens',
+    'consistency',
+    'doctor',
+    'init',
+    'mcp',
+  ].includes(first)
     ? first
     : 'scan';
   const rest = subcommand === first ? argv.slice(1) : argv;
 
   if (subcommand === 'mcp') {
     await startStdioMcpServer();
+    return;
+  }
+
+  if (subcommand === 'tokens') {
+    await runTokensSubcommand(rest);
+    return;
+  }
+
+  if (subcommand === 'consistency') {
+    await runConsistencySubcommand(rest);
     return;
   }
 
@@ -87,7 +109,7 @@ async function main() {
     }
     if (parsed.explicitWebOnly083FlagsUsed) {
       throw new RangeError(
-        'Web-only flags (--extended-checks, --advisories, --surface) are not supported by caliper macos',
+        'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper macos',
       );
     }
     const validatedPid = parseBoundedNumber(parsed.macosPid, 'pid', 1, 2_147_483_647, true);
@@ -151,7 +173,7 @@ async function main() {
   } else if (subcommand === 'mobile') {
     if (parsed.explicitWebOnly083FlagsUsed) {
       throw new RangeError(
-        'Web-only flags (--extended-checks, --advisories, --surface) are not supported by caliper mobile',
+        'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper mobile',
       );
     }
     if (!parsed.mobilePlatform) {

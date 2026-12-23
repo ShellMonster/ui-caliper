@@ -1,6 +1,9 @@
-import { validateGuidelineProfile, validateLayoutSpec } from '../../core/guidelines.js';
+import { validateGuidelineProfile } from '../../core/guidelines.js';
+import { parseInputSpec } from '../../core/tokens/v2/validate.js';
 import { parseBoundedNumber } from '../request-schema.js';
 import { UI_CALIPER_VERSION } from '../version.js';
+import { handleDiff } from './diff/handle.js';
+import { MCP_DIFF_TOOL_SCHEMA } from './diff/schema.js';
 import { runDoctor } from './doctor.js';
 import {
   isRecord,
@@ -61,7 +64,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
     }
 
     if (method === 'tools/list') {
-      return { jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } };
+      return { jsonrpc: '2.0', id, result: { tools: [...MCP_TOOLS, MCP_DIFF_TOOL_SCHEMA] } };
     }
 
     if (method === 'tools/call') {
@@ -84,11 +87,15 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
         };
       }
 
+      if (toolName === 'layout_probe_diff') {
+        return await handleDiff(id, args);
+      }
+
       const standards = withInvalidParams(() => {
         const { guidelines, layoutSpec } = args;
         if (guidelines !== undefined) validateGuidelineProfile(guidelines);
-        if (layoutSpec !== undefined) validateLayoutSpec(layoutSpec);
-        return { guidelines, layoutSpec };
+        const parsedSpec = layoutSpec !== undefined ? parseInputSpec(layoutSpec) : undefined;
+        return { guidelines, layoutSpec: parsedSpec };
       });
       const pagination = withInvalidParams(() => ({
         maxFindings: parseBoundedNumber(args.maxFindings, 'maxFindings', 1, 10000, true),

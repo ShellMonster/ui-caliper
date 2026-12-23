@@ -12,7 +12,8 @@ const entries = {
   restoreOtherOverlaySurfacesInBrowser: 'shields/page/layers',
   renderRailCanvasOverlayInBrowser: 'redline/page/render',
   clearRailCanvasOverlayInBrowser: 'redline/page/clear',
-  waitAnimationFramesInBrowser: 'readiness/page/frames'
+  waitAnimationFramesInBrowser: 'readiness/page/frames',
+  collectDynamic: 'extractor/page/dynamic/index'
 }
 function link(name) {
   if (!Object.hasOwn(entries, name)) throw Error('unknown entry '+name)

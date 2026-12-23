@@ -10,7 +10,7 @@ import {
 import type { PillOpticalOptions } from '../../../core/optical/primitives.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang, type ViewportPreset } from '../../../core/types/base.js';
 import type { AnalyzerOptions } from '../../../core/types/config.js';
-import type { ScanView, WebScanTimings } from '../../../core/types/scan.js';
+import type { ExtendedScanView, ScanView, WebScanTimings } from '../../../core/types/scan.js';
 import type { protectNativeInputs, ProtectedInput } from '../../../runtime/report-writer.js';
 import type { DomExtractOptions } from '../extractor/wire/types.js';
 
@@ -56,6 +56,32 @@ export interface ScanTargetOptions {
   readonly pillOpticalOptions?: PillOpticalOptions;
   /** Enable opt-in 0.8.3 extended L0 checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast). Default: false */
   readonly extendedChecks?: boolean;
+  /** Coverage runtime mode: `'legacy'` (default) or `'enhanced'` (quiescence, consent, folds, pixel fallback, auto mobile emulation for phone presets). */
+  readonly coverageMode?: 'legacy' | 'enhanced';
+  /** Number of viewport folds to traverse (1..8, default 1). Mutually exclusive with `fullPage`. Values > 1 enter enhanced mode. */
+  readonly folds?: number;
+  /** Multi-fold preset equivalent to `folds: 5` (enters enhanced mode). Mutually exclusive with `folds`. */
+  readonly fullPage?: boolean;
+  /** Color scheme to evaluate in isolated BrowserContext(s): `'light' | 'dark' | 'both'`. */
+  readonly colorScheme?: 'light' | 'dark' | 'both';
+  /** Read-only local Chromium CDP endpoint (`127.0.0.1` or `localhost`). Strictly read-only & mutually exclusive with mutating options. */
+  readonly cdpUrl?: string;
+  /** Local Playwright storageState JSON file path (bounded O_NOFOLLOW protected input). Never exposed in MCP. */
+  readonly storageState?: string;
+  /** Consent banner handling in enhanced mode: `'isolate'` (default, zero clicks) or `'dismiss'` (reject-only safe clicker on owned pages). */
+  readonly consentMode?: 'isolate' | 'dismiss';
+  /** Hard observation cap per target (1..32, default 32). */
+  readonly maxObservations?: number;
+  /** Per-target deadline budget in ms (1000..120000, default 25000). */
+  readonly budgetMs?: number;
+  /** Enable Optical v2 enrichment (APCA Lc experimental ref + Halo P15 + 2D icon centroid). Never replaces WCAG ratio/pass/severity. */
+  readonly opticalV2?: boolean;
+  /** Enable read-only CDP `:focus-visible` A/B/A' probe on owned Chromium (<= 12 candidates). */
+  readonly focusProbe?: boolean;
+  /** Enable single-page responsive width sweep (`1440..320` + `@media` ±1 up to 12 widths). Mutually exclusive with `folds > 1`, `exploreLayers`, `cdpUrl`. */
+  readonly responsiveSweep?: boolean;
+  /** Attach deterministic CSS root-cause attribution (9 patterns, zero auto-writes) after finding ID assignment. */
+  readonly rootCause?: boolean;
   /** Temporarily isolate fullscreen `pointer-events: none` tiled watermark overlays during optical screenshot capture via non-mutating `<style>` injection. Default: true */
   readonly isolateWatermarks?: boolean;
   /** Automatically discover and safely expand visible dropdowns, menus, and inactive tabs as isolated layers. Default: false */
@@ -67,6 +93,17 @@ export interface ScanTargetOptions {
   readonly beforeScan?: (page: Page, url: string) => Promise<void>;
 }
 
+/** 0.8.4 unified scan plan request accepted by `scanPlan`. */
+export type ExtendedScanRequest = ScanTargetOptions;
+
+/** Return payload for `scanPlan`. */
+export interface ScanPlanResult {
+  readonly results: readonly ExtendedScanView[];
+  readonly reportJsonPath?: string;
+  readonly reportHtmlPath?: string;
+  readonly reportWriteErrors?: readonly string[];
+}
+
 export interface OpenPageOptions
   extends Pick<
     ScanTargetOptions,
@@ -75,6 +112,9 @@ export interface OpenPageOptions
     | 'checkPillOptical'
     | 'pillOpticalOptions'
     | 'extendedChecks'
+    | 'coverageMode'
+    | 'opticalV2'
+    | 'rootCause'
     | 'isolateWatermarks'
     | 'cropOptions'
     | 'showGlobalRails'

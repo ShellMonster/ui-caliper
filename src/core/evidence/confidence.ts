@@ -68,23 +68,10 @@ export function validatePlatformKind(platform: PlatformKind): void {
 }
 
 /**
- * Step C3 (0.8.4) options that are intentionally deferred in the 0.8.3 slice.
- * Rejecting them explicitly prevents any caller option from being silently accepted and ignored.
+ * Unimplemented or aliased option names explicitly rejected so callers never pass an option
+ * that is silently ignored.
  */
 export const UNSUPPORTED_DEFERRED_OPTIONS_084 = [
-  'folds',
-  'fullPage',
-  'cdpUrl',
-  'storageState',
-  'coverageMode',
-  'colorScheme',
-  'consentMode',
-  'opticalV2',
-  'focusProbe',
-  'responsiveSweep',
-  'rootCause',
-  'maxObservations',
-  'budgetMs',
   'reducedMotion',
   'scrollStepPx',
   'maxFolds',
@@ -106,7 +93,7 @@ export function assertNoUnsupportedDeferredOptions(value: unknown, context: stri
   for (const key of Object.keys(record)) {
     if (DEFERRED_OPTION_SET_084.has(key) && record[key] !== undefined) {
       throw new RangeError(
-        `Unsupported option "${key}" in ${context}: deferred until 0.8.4 and not accepted in 0.8.3`,
+        `Unsupported option "${key}" in ${context}: option is not accepted`,
       );
     }
   }

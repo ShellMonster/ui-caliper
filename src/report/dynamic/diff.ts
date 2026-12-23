@@ -22,7 +22,7 @@ export const VALID_DIFF_STATUSES: readonly DiffChangeStatus[] = [
 ];
 
 export type DiffableScanView = Omit<ScanView, 'analysis'> & {
-  readonly analysis: Omit<ScanView['analysis'], 'findings'> & {
+  readonly analysis: Omit<ScanView['analysis'], 'findings' | 'guidelines' | 'specViolations'> & {
     readonly findings: readonly ExtendedLayoutFinding[];
   };
   readonly colorScheme?: 'light' | 'dark';

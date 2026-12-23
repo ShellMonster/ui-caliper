@@ -9,6 +9,10 @@ Usage:
   caliper mobile --platform <ios|android> ... 扫描原生 iOS / Android 设备、模拟器或离线 dump
   caliper macos (--capture <json> | --pid <n> | --bundle-id <id> | --window-id <n>) [options]
                                               扫描原生 macOS 单窗口（离线 JSON+可选PNG 或在线纯几何/显式截图）
+  caliper tokens import <file.tokens.json> --mapping <mapping.json> --out <spec.json> [--json]
+                                              离线编译 DTCG 2025.10 Token 文件为 LayoutSpecV2 JSON
+  caliper consistency <report1.json> [report2.json ...] [--out <dir>] [--lang zh|en] [--json]
+                                              离线跨视图/跨抽屉结构一致性分析（L3 非门禁建议）
   caliper doctor [--json]                     检测 Node / Playwright / iOS / Android / macOS 环境
   caliper init [--force]                      在当前项目生成 caliper.config.json
   caliper mcp                                 以标准 stdio MCP Server 模式启动（供 AI Agent 调用）
@@ -17,23 +21,35 @@ Common Options:
   --viewports <list>     预设 (${Object.keys(VIEWPORT_PRESETS).join(',')}) 或 WxH（默认: 13inch,27inch-1080p）
   --out <dir>            报告与红线截图输出目录（默认: ./reports/latest）
   --screenshots <mode>   always | on-finding | never（默认: on-finding）
-  --no-crops             关闭问题区域局部高清红线裁剪（默认开启）
-  --no-pill-optical      关闭胶囊/按钮/输入框内文字像素墨迹光学检测（默认开启）
-  --extended-checks      开启 0.8.3 扩展 Web 物理检查（兄弟遮挡、空图表、词中断行、固定列切表头、双V按钮与无框操作对比度；默认关闭）
-  --no-extended-checks   显式关闭 0.8.3 扩展 Web 物理检查（可覆盖 caliper.config.json 中的 extendedChecks: true）
-  --advisories <off|craft>  L3 工作台设计建议（默认 off；不影响评分、红线、裁图或 --fail-on-finding）
+  --[no-]crops           开启/关闭问题区域局部高清红线裁剪（默认开启）
+  --[no-]pill-optical    开启/关闭胶囊/按钮/输入框内文字像素墨迹光学检测（默认开启）
+  --[no-]extended-checks 开启/关闭 0.8.3+ 扩展 Web 物理检查（兄弟遮挡、空图表、词中断行、固定列切表头、双V按钮与无框操作对比度；默认关闭）
+  --coverage-mode <legacy|enhanced>  采集运行模式（默认 legacy；--folds > 1 或 --full-page 自动进入 enhanced）
+  --folds <1..8>         多屏滚动巡检折数（默认 1，与 --full-page 互斥）
+  --[no-]full-page       全页多屏巡检快捷模式（等价上限 5 屏，与 --folds 互斥）
+  --color-scheme <light|dark|both>  独立上下文主题模式（light / dark / both）
+  --consent-mode <isolate|dismiss>  隐私横幅处理（默认 isolate 零点击；dismiss 仅在专有页安全拒绝）
+  --storage-state <path> 本地 Playwright storageState JSON（受保护只读输入，不暴露于 MCP）
+  --cdp-url <url>        只读附着本机 Chromium CDP（127.0.0.1/localhost；与写操作互斥，不关闭原页，不暴露于 MCP）
+  --max-observations <n> 单目标最大观察槽位数 1..32（默认 32）
+  --budget-ms <ms>       单目标总预算毫秒 1000..120000（默认 25000）
+  --[no-]optical-v2      开启 Optical v2（APCA Lc 实验参考 + Halo P15 + 2D 图标质心；不替代 WCAG 判据）
+  --[no-]focus-probe     专有 Chromium 只读 CDP :focus-visible 焦点探针（≤12 候选，A/B/A' 校验）
+  --[no-]responsive-sweep 单页响应式宽度扫描（1440..320 + @media ±1 最多 12 宽；与 folds>1/explore-layers 互斥）
+  --[no-]root-cause      在编号后附加 9 项确定性 CSS 根因提示（autoFix: false，零自动改写）
+  --advisories <off|craft|ai-slop>  L3 设计建议（默认 off；不影响评分、红线、裁图或 --fail-on-finding）
   --surface <auto|app-workspace|marketing-landing>  可选页面形态提示（默认 auto）
   --guidelines <off|auto|material3|ios-hig|web-wcag|macos-hig>  平台参考（默认 off，不计分）
-  --layout-spec <path>   项目布局规格 JSON（version 1）
+  --layout-spec <path>   项目布局规格 JSON（支持 version 1 与 LayoutSpecV2 version 2）
   --grid-step <n>        开启严格间距网格节奏校验（如 4 或 8，范围 2..32，默认关闭）
   --max-crops <n>        每页最多截取的局部红线特写数 1..50（默认: 12）
-  --explore-layers       自动安全展开可见下拉选择器、菜单与未激活 Tab 面板做多图层隔离巡检（默认关闭）
+  --[no-]explore-layers  自动安全展开可见下拉选择器、菜单与未激活 Tab 面板做多图层隔离巡检（默认关闭）
   --max-layers <n>       每页最多巡检的浮层/图层数量 1..20（默认: 6）
   --ready-selector <css> 等待可见元素，跳过 networkidle
-  --wait-for-fonts       等待字体就绪（上限 1500ms）
-  --allow-http-error-status  允许测量 HTTP 错误页
-  --shared-session       串行复用同一浏览器会话
-  --mobile-emulation     手机预设启用触摸、移动布局和移动 UA（Web px）
+  --[no-]wait-for-fonts  等待字体就绪（上限 1500ms）
+  --[no-]allow-http-error-status  允许测量 HTTP 错误页
+  --[no-]shared-session  串行复用同一浏览器会话
+  --[no-]mobile-emulation 手机预设启用触摸、移动布局和移动 UA（enhanced 下手机预设默认开启，显式开关优先）
   --concurrency <n>      独立页面并发上限 1..4（默认 1）
   --wait <ms>            页面就绪后额外等待毫秒 0..60000（默认: 300）
   --timeout <ms>         单页总预算 / 移动端采集超时毫秒 1000..120000（Web 默认: 25000，dev 默认: 30000）

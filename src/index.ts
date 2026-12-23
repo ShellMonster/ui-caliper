@@ -26,7 +26,7 @@ export type {
   SafeAreaInsets,
   SnapshotSafeArea,
 } from './core/types/bounds.js';
-export type { LayerAnchorMeta, LayerMeta } from './core/types/scope.js';
+export type { LayerAnchorMeta, LayerMeta, ObservationScope } from './core/types/scope.js';
 export * from './core/types/atom.js';
 export * from './core/types/signals.js';
 export type {
@@ -37,12 +37,24 @@ export type {
   PixelDemand,
   Witness,
 } from './core/types/paint.js';
+export type {
+  AtomFact,
+  ObservationKey,
+  ReadState,
+  UnscorableReason,
+} from './core/types/observation.js';
 export * from './core/types/evidence.js';
 export * from './core/types/config.js';
 export * from './core/types/analysis.js';
 export * from './core/types/scan.js';
 export * from './core/types/l0/finding.js';
-export type { ExtendedLayoutFinding, ProbeVerdict } from './core/types/l0/extensions.js';
+export type {
+  CssRootCauseHint,
+  CssRootCausePatternId,
+  ExtendedLayoutFinding,
+  OpticalV2Metrics,
+  ProbeVerdict,
+} from './core/types/l0/extensions.js';
 export type {
   AlignmentStatus,
   AtomDecision,
@@ -54,15 +66,47 @@ export type { GridMetrics, PerfStats, TruncationDiagnostics } from './core/types
 export type { PopoverLayerRuleOptions } from './core/types/l0/options.js';
 export * from './core/types/l0/overlay.js';
 export * from './core/types/l1/guideline.js';
+export type {
+  FocusReadabilityReferenceItem,
+  GuidelineAnalysisV2,
+} from './core/types/l1/focus.js';
 export * from './core/types/l2/spec.js';
 export type {
+  DesignTokenSet,
+  InputLayoutSpec,
+  LayoutSpecV2,
+  PassedSpecProof,
+  TokenMetric,
+  TokenViolation,
+} from './core/types/l2/tokens.js';
+export type {
+  ConventionViolation,
+  InputSpecDocument,
+  LayoutSpecV2Document,
+  SiteConventionsSpec,
+  TokensV2Violation,
+} from './core/tokens/v2/types.js';
+export type {
   AdvisoryItemBase,
+  AdvisoryProfile,
   AdvisoryResult,
+  AiSlopSignal,
+  AiSlopSignalId,
   CraftAdvisoryId,
   SurfaceKind,
 } from './core/types/l3/advisory.js';
+export type {
+  CrossViewConsistencyOptions,
+  CrossViewConsistencyResult,
+  CrossViewObservation,
+} from './core/advisories/types.js';
+export type { StateComparisonResult } from './core/dynamic/compare.js';
 export { GUIDELINE_CATALOG, GUIDELINE_PROFILES } from './core/guideline-catalog.js';
 export { measureBodyMargins, validateGuidelineProfile, validateLayoutSpec } from './core/guidelines.js';
+export { parseInputSpec } from './core/tokens/v2/validate.js';
+export { parseDtcgTokens } from './core/tokens/v2/dtcg.js';
+export type { ParsedDtcgTokens, ResolvedDtcgToken } from './core/tokens/v2/dtcg.js';
+export { analyzeCrossViewConsistency } from './core/advisories/consistency.js';
 export {
   ADDED_FINDING_RULES_083,
   EXTENDED_FINDING_RULES,
@@ -260,8 +304,13 @@ export type {
 export { renderRailCanvasOverlayInBrowser } from './adapters/web/programs/renderRailCanvasOverlayInBrowser.js';
 export { clearRailCanvasOverlayInBrowser } from './adapters/web/programs/clearRailCanvasOverlayInBrowser.js';
 export type { OverlayRenderOptions, OverlayRenderPayload } from './adapters/web/redline/types.js';
-export { analyzeOpenPage, scanUrls } from './adapters/web/browser.js';
-export type { LayerInteractionStep, ScanTargetOptions } from './adapters/web/browser.js';
+export { analyzeOpenPage, scanPlan, scanUrls } from './adapters/web/browser.js';
+export type {
+  ExtendedScanRequest,
+  LayerInteractionStep,
+  ScanPlanResult,
+  ScanTargetOptions,
+} from './adapters/web/browser.js';
 export { runDevAndScan } from './adapters/web/dev-runner.js';
 export type { DevScanOptions } from './adapters/web/dev-runner.js';
 

@@ -1,11 +1,13 @@
 import { EXTENDED_RULE_CATALOG, type ExtendedFindingRule } from '../../core/rule-catalog.js';
 import type { ReportLang } from '../../core/types/base.js';
+import type { ExtendedLayoutFinding, OpticalV2Metrics } from '../../core/types/l0/extensions.js';
 import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
 import {
   formatEvidenceSource,
   safeUnitLabel,
   type ViewCoverageSummary,
 } from '../coverage/format.js';
+import { renderRootCauseHtml } from '../dynamic/root-cause.js';
 import {
   describeFinding,
   formatSpacingMeasuredUnit,
@@ -60,7 +62,7 @@ export function renderFindingsSection(
                       lang,
                       fUnit,
                     );
-                    const om = f.opticalMetrics;
+                    const om = f.opticalMetrics as OpticalV2Metrics | undefined;
                     const iconPart =
                       om?.iconRect &&
                       om.iconTextGap !== undefined &&
@@ -71,15 +73,21 @@ export function renderFindingsSection(
                       om && typeof om.contrastRatio === 'number'
                         ? ` | contrast ${om.contrastRatio}:1`
                         : '';
+                    const v2OpticalPart =
+                      om && (typeof om.apcaLc === 'number' || typeof om.haloContrastRatio === 'number')
+                        ? `${typeof om.apcaLc === 'number' ? ` | APCA Lc ${om.apcaLc}` : ''}${typeof om.haloContrastRatio === 'number' ? ` | halo ${om.haloContrastRatio}:1` : ''}`
+                        : '';
                     // Contact already reports the same-row gap in its evidence, not padding.
                     const opticalNote =
                       om && f.rule !== 'icon-text-contact'
                         ? `<div class="sub mono">${escapeHtml(
                             en
-                              ? `optical: T:${om.topGap}${fUnit} / B:${om.bottomGap}${fUnit} | L:${om.leftGap}${fUnit} / R:${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart} (ink ${om.inkRect.width}×${om.inkRect.height}${fUnit} / box ${om.pillRect.width}×${om.pillRect.height}${fUnit})`
-                              : `optical: 上留白 ${om.topGap}${fUnit} / 下留白 ${om.bottomGap}${fUnit} | 左留白 ${om.leftGap}${fUnit} / 右留白 ${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart} (墨迹 ${om.inkRect.width}×${om.inkRect.height}${fUnit} / 容器 ${om.pillRect.width}×${om.pillRect.height}${fUnit})`,
+                              ? `optical: T:${om.topGap}${fUnit} / B:${om.bottomGap}${fUnit} | L:${om.leftGap}${fUnit} / R:${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart}${v2OpticalPart} (ink ${om.inkRect.width}×${om.inkRect.height}${fUnit} / box ${om.pillRect.width}×${om.pillRect.height}${fUnit})`
+                              : `optical: 上留白 ${om.topGap}${fUnit} / 下留白 ${om.bottomGap}${fUnit} | 左留白 ${om.leftGap}${fUnit} / 右留白 ${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart}${v2OpticalPart} (墨迹 ${om.inkRect.width}×${om.inkRect.height}${fUnit} / 容器 ${om.pillRect.width}×${om.pillRect.height}${fUnit})`,
                           )}</div>`
                         : '';
+                    const rootCauseHint = (f as ExtendedLayoutFinding).rootCause;
+                    const rootCauseHtml = rootCauseHint ? renderRootCauseHtml(rootCauseHint, lang) : '';
                     const sm = f.spacingMetrics;
                     const spacingUnit = formatSpacingMeasuredUnit(f.rule, fUnit);
                     const smSource = formatEvidenceSource(sm?.evidenceSource, lang);
@@ -110,6 +118,7 @@ export function renderFindingsSection(
                         <div class="review">${escapeHtml(assessment)}</div>
                         ${opticalNote}
                         ${spacingNote}
+                        ${rootCauseHtml}
                         <div class="sub mono">subject: ${escapeHtml(f.subject.selector)} | anchor: ${escapeHtml(f.anchor.selector)}</div>
                       </td>
                     </tr>`;

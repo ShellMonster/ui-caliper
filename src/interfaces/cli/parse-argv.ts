@@ -1,9 +1,9 @@
 import { resolve } from 'node:path';
 import { validateGuidelineProfile } from '../../core/guidelines.js';
+import type { InputSpecDocument } from '../../core/tokens/v2/types.js';
 import type { ReportLang, ViewportPreset } from '../../core/types/base.js';
 import type { AnalyzerOptions } from '../../core/types/config.js';
 import type { GuidelineProfile } from '../../core/types/l1/guideline.js';
-import type { LayoutSpec } from '../../core/types/l2/spec.js';
 import type { ProtectedInput } from '../../runtime/node-pipeline.js';
 import {
   buildAnalyzerOptionsFromInput,
@@ -14,20 +14,13 @@ import {
   parseMobileDensity,
   parseScanRequest,
   type ConfigFile,
+  type WebRequestOptions,
 } from '../request-schema.js';
 import { readProtectedLayoutSpec } from './files.js';
 
 export type ScanSubcommand = 'scan' | 'dev' | 'mobile' | 'macos';
 
-export interface ParsedCliWebOptions {
-  readonly readySelector?: string;
-  readonly waitForFonts?: boolean;
-  readonly allowHttpErrorStatus?: boolean;
-  readonly sharedSession?: boolean;
-  readonly mobileEmulation?: boolean;
-  readonly concurrency?: number;
-  readonly extendedChecks?: boolean;
-}
+export type ParsedCliWebOptions = WebRequestOptions;
 
 export interface ParsedCliInvocation {
   readonly positionals: readonly string[];
@@ -95,13 +88,26 @@ export async function parseCliScanArgs(
   let mobileEmulation = fileCfg.mobileEmulation;
   let concurrency = fileCfg.concurrency;
   let extendedChecks = fileCfg.extendedChecks;
+  let coverageMode: unknown = fileCfg.coverageMode;
+  let folds: unknown = fileCfg.folds;
+  let fullPage = fileCfg.fullPage;
+  let colorScheme: unknown = fileCfg.colorScheme;
+  let cdpUrl = fileCfg.cdpUrl;
+  let storageState = fileCfg.storageState;
+  let consentMode: unknown = fileCfg.consentMode;
+  let maxObservations: unknown = fileCfg.maxObservations;
+  let budgetMs: unknown = fileCfg.budgetMs;
+  let opticalV2 = fileCfg.opticalV2;
+  let focusProbe = fileCfg.focusProbe;
+  let responsiveSweep = fileCfg.responsiveSweep;
+  let rootCause = fileCfg.rootCause;
   let advisories: unknown = fileCfg.advisories;
   let surface: unknown = fileCfg.surface;
   let waitMs = fileCfg.waitMs ?? DEFAULT_WEB_WAIT_AFTER_LOAD_MS;
   let exploreLayers = fileCfg.exploreLayers ?? false;
   let maxLayersPerPage = fileCfg.maxLayersPerPage ?? 6;
   let guidelines: GuidelineProfile | undefined;
-  let layoutSpec: LayoutSpec | undefined;
+  let layoutSpec: InputSpecDocument | undefined;
   const protectedInputPaths: ProtectedInput[] = [];
   let gridStepPx: number | undefined = fileCfg.gridStepPx;
   let minTouchTargetPx: number | undefined = fileCfg.minTouchTargetPx;
@@ -143,7 +149,18 @@ export async function parseCliScanArgs(
   let explicitTimeout = false;
   let explicitMobileFlagsUsed = false;
   let explicitWebOnly083FlagsUsed = false;
-  let cliExtendedChecks: boolean | undefined;
+  const cliBoolFlags = new Map<string, boolean>();
+  const setCliBool = (name: string, nextValue: boolean, webOnly = false): boolean => {
+    const prev = cliBoolFlags.get(name);
+    if (prev !== undefined && prev !== nextValue) {
+      throw new RangeError(
+        `Conflicting flags: cannot specify both --${name} and --no-${name}`,
+      );
+    }
+    cliBoolFlags.set(name, nextValue);
+    if (webOnly) explicitWebOnly083FlagsUsed = true;
+    return nextValue;
+  };
 
   const setMacosIncludeScreenshot = (nextValue: boolean): void => {
     if (macosIncludeScreenshot !== undefined && macosIncludeScreenshot !== nextValue) {
@@ -182,28 +199,62 @@ export async function parseCliScanArgs(
       outDir = consumeFlagValue(arg);
     } else if (arg === '--screenshots') {
       screenshots = consumeFlagValue(arg);
+    } else if (arg === '--crops') {
+      captureCrops = setCliBool('crops', true);
     } else if (arg === '--no-crops') {
-      captureCrops = false;
+      captureCrops = setCliBool('crops', false);
+    } else if (arg === '--pill-optical') {
+      checkPillOptical = setCliBool('pill-optical', true);
     } else if (arg === '--no-pill-optical') {
-      checkPillOptical = false;
+      checkPillOptical = setCliBool('pill-optical', false);
     } else if (arg === '--extended-checks') {
-      if (cliExtendedChecks === false) {
-        throw new RangeError(
-          'Conflicting flags: cannot specify both --extended-checks and --no-extended-checks',
-        );
-      }
-      explicitWebOnly083FlagsUsed = true;
-      cliExtendedChecks = true;
-      extendedChecks = true;
+      extendedChecks = setCliBool('extended-checks', true, true);
     } else if (arg === '--no-extended-checks') {
-      if (cliExtendedChecks === true) {
-        throw new RangeError(
-          'Conflicting flags: cannot specify both --extended-checks and --no-extended-checks',
-        );
-      }
+      extendedChecks = setCliBool('extended-checks', false, true);
+    } else if (arg === '--coverage-mode') {
       explicitWebOnly083FlagsUsed = true;
-      cliExtendedChecks = false;
-      extendedChecks = false;
+      coverageMode = consumeFlagValue(arg).toLowerCase();
+    } else if (arg === '--folds') {
+      explicitWebOnly083FlagsUsed = true;
+      folds = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--full-page') {
+      fullPage = setCliBool('full-page', true, true);
+    } else if (arg === '--no-full-page') {
+      fullPage = setCliBool('full-page', false, true);
+    } else if (arg === '--color-scheme') {
+      explicitWebOnly083FlagsUsed = true;
+      colorScheme = consumeFlagValue(arg).toLowerCase();
+    } else if (arg === '--consent-mode') {
+      explicitWebOnly083FlagsUsed = true;
+      consentMode = consumeFlagValue(arg).toLowerCase();
+    } else if (arg === '--storage-state') {
+      explicitWebOnly083FlagsUsed = true;
+      storageState = consumeFlagValue(arg);
+    } else if (arg === '--cdp-url') {
+      explicitWebOnly083FlagsUsed = true;
+      cdpUrl = consumeFlagValue(arg);
+    } else if (arg === '--max-observations') {
+      explicitWebOnly083FlagsUsed = true;
+      maxObservations = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--budget-ms') {
+      explicitWebOnly083FlagsUsed = true;
+      budgetMs = parseCliNumber(consumeFlagValue(arg));
+    } else if (arg === '--optical-v2') {
+      opticalV2 = setCliBool('optical-v2', true, true);
+    } else if (arg === '--no-optical-v2') {
+      opticalV2 = setCliBool('optical-v2', false, true);
+    } else if (arg === '--focus-probe') {
+      focusProbe = setCliBool('focus-probe', true, true);
+    } else if (arg === '--no-focus-probe') {
+      focusProbe = setCliBool('focus-probe', false, true);
+    } else if (arg === '--responsive-sweep') {
+      responsiveSweep = setCliBool('responsive-sweep', true, true);
+    } else if (arg === '--no-responsive-sweep') {
+      responsiveSweep = setCliBool('responsive-sweep', false, true);
+    } else if (arg === '--root-cause') {
+      rootCause = setCliBool('root-cause', true, true);
+    } else if (arg === '--no-root-cause') {
+      rootCause = setCliBool('root-cause', false, true);
     } else if (arg === '--advisories') {
       explicitWebOnly083FlagsUsed = true;
       advisories = consumeFlagValue(arg).toLowerCase();
@@ -211,7 +262,9 @@ export async function parseCliScanArgs(
       explicitWebOnly083FlagsUsed = true;
       surface = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--explore-layers') {
-      exploreLayers = true;
+      exploreLayers = setCliBool('explore-layers', true);
+    } else if (arg === '--no-explore-layers') {
+      exploreLayers = setCliBool('explore-layers', false);
     } else if (arg === '--max-layers') {
       maxLayersPerPage = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--guidelines') {
@@ -307,13 +360,21 @@ export async function parseCliScanArgs(
     } else if (arg === '--ready-selector') {
       readySelector = consumeFlagValue(arg);
     } else if (arg === '--wait-for-fonts') {
-      waitForFonts = true;
+      waitForFonts = setCliBool('wait-for-fonts', true);
+    } else if (arg === '--no-wait-for-fonts') {
+      waitForFonts = setCliBool('wait-for-fonts', false);
     } else if (arg === '--allow-http-error-status') {
-      allowHttpErrorStatus = true;
+      allowHttpErrorStatus = setCliBool('allow-http-error-status', true);
+    } else if (arg === '--no-allow-http-error-status') {
+      allowHttpErrorStatus = setCliBool('allow-http-error-status', false);
     } else if (arg === '--shared-session') {
-      sharedSession = true;
+      sharedSession = setCliBool('shared-session', true);
+    } else if (arg === '--no-shared-session') {
+      sharedSession = setCliBool('shared-session', false);
     } else if (arg === '--mobile-emulation') {
-      mobileEmulation = true;
+      mobileEmulation = setCliBool('mobile-emulation', true);
+    } else if (arg === '--no-mobile-emulation') {
+      mobileEmulation = setCliBool('mobile-emulation', false);
     } else if (arg === '--concurrency') {
       concurrency = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--wait') {
@@ -342,7 +403,7 @@ export async function parseCliScanArgs(
     }
   }
 
-  const webOptions: ParsedCliWebOptions = {
+  const rawWebInput = {
     readySelector,
     waitForFonts,
     allowHttpErrorStatus,
@@ -350,9 +411,22 @@ export async function parseCliScanArgs(
     mobileEmulation,
     concurrency,
     extendedChecks,
+    coverageMode,
+    folds,
+    fullPage,
+    colorScheme,
+    cdpUrl,
+    storageState,
+    consentMode,
+    maxObservations,
+    budgetMs,
+    opticalV2,
+    focusProbe,
+    responsiveSweep,
+    rootCause,
   };
   const parsedRequest = parseScanRequest({
-    ...webOptions,
+    ...rawWebInput,
     viewports: viewportsRaw,
     outDir,
     screenshots,
@@ -371,6 +445,28 @@ export async function parseCliScanArgs(
     advisories,
     surface,
   });
+  const webOptions: ParsedCliWebOptions = {
+    readySelector: parsedRequest.readySelector,
+    waitForFonts: parsedRequest.waitForFonts,
+    allowHttpErrorStatus: parsedRequest.allowHttpErrorStatus,
+    sharedSession: parsedRequest.sharedSession,
+    mobileEmulation: parsedRequest.mobileEmulation,
+    concurrency: parsedRequest.concurrency,
+    extendedChecks: parsedRequest.extendedChecks,
+    coverageMode: parsedRequest.coverageMode,
+    folds: parsedRequest.folds,
+    fullPage: parsedRequest.fullPage,
+    colorScheme: parsedRequest.colorScheme,
+    cdpUrl: parsedRequest.cdpUrl,
+    storageState: parsedRequest.storageState,
+    consentMode: parsedRequest.consentMode,
+    maxObservations: parsedRequest.maxObservations,
+    budgetMs: parsedRequest.budgetMs,
+    opticalV2: parsedRequest.opticalV2,
+    focusProbe: parsedRequest.focusProbe,
+    responsiveSweep: parsedRequest.responsiveSweep,
+    rootCause: parsedRequest.rootCause,
+  };
   const validatedPort = parseBoundedNumber(port, 'port', 1024, 65_535, true);
   const validatedDensity =
     mobilePlatform === 'android'

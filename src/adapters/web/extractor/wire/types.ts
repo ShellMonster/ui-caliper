@@ -1,4 +1,7 @@
-import type { StandardsWorkspaceFacts } from '../../../../core/advisories/types.js';
+import type {
+  StandardsStyleFacts,
+  StandardsWorkspaceFacts,
+} from '../../../../core/advisories/types.js';
 import type { VisualAtom } from '../../../../core/types/atom.js';
 import type { BoxRect } from '../../../../core/types/bounds.js';
 import type { AtomFact } from '../../../../core/types/observation.js';
@@ -12,6 +15,7 @@ import type {
   WireFrameSkip,
   WireModalScope,
 } from './coverage/decode.js';
+import type { DynamicStyleFacts } from './dynamic/decode.js';
 
 export interface DomExtractOptions {
   /** Only extract atoms visible within viewport & clipping scroll ancestors +/- overscanPx. Default: true */
@@ -77,13 +81,15 @@ export interface ExtractVisualAtomsOptions extends DomExtractOptions {
   readonly returnJsonString?: boolean;
 }
 
-/** Controlled internal v2 extraction options (0.8.3 extended checks & workspace craft). */
+/** Controlled internal v2 extraction options (0.8.3 / 0.8.4 unified single-walk capture). */
 export interface ExtractVisualAtomsV2Options extends ExtractVisualAtomsOptions {
   readonly wireVersion: 2;
   readonly frameId?: string;
   readonly scopeId?: string;
   readonly includeCoverage?: boolean;
   readonly includeWorkspace?: boolean;
+  readonly includeStyles?: boolean;
+  readonly includeDynamicStyles?: boolean;
 }
 
 export interface WireV2CoverageExtras {
@@ -102,6 +108,8 @@ export interface WireV2DomExtractResult {
   readonly witnesses: readonly Witness[];
   readonly coverage?: WireV2CoverageExtras;
   readonly workspace?: StandardsWorkspaceFacts;
+  readonly styles?: StandardsStyleFacts;
+  readonly dynamicStyles?: DynamicStyleFacts;
   readonly budgets: WireCoverageBudgets;
 }
 

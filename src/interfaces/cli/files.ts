@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { validateLayoutSpec } from '../../core/guidelines.js';
-import type { LayoutSpec } from '../../core/types/l2/spec.js';
+import type { InputSpecDocument } from '../../core/tokens/v2/types.js';
+import { parseInputSpec } from '../../core/tokens/v2/validate.js';
 import type { ProtectedInput } from '../../runtime/node-pipeline.js';
 import { parseConfigFile, type ConfigFile } from '../request-schema.js';
 
@@ -36,14 +36,14 @@ export async function writeDefaultConfigFile(cwd: string, force: boolean): Promi
 
 export async function readProtectedLayoutSpec(
   rawPath: string,
-): Promise<{ readonly spec: LayoutSpec; readonly protectedInput: ProtectedInput }> {
+): Promise<{ readonly spec: InputSpecDocument; readonly protectedInput: ProtectedInput }> {
   const path = resolve(rawPath);
   const canonicalPath = await realpath(path);
   const file = await open(canonicalPath, 'r');
   try {
     const { dev, ino } = await file.stat({ bigint: true });
-    const spec: unknown = JSON.parse(await file.readFile('utf8'));
-    validateLayoutSpec(spec);
+    const raw: unknown = JSON.parse(await file.readFile('utf8'));
+    const spec = parseInputSpec(raw);
     return {
       spec,
       protectedInput: { path, canonicalPath, dev, ino },

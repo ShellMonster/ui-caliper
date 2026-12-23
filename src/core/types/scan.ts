@@ -1,9 +1,12 @@
+import type { CrossViewObservation } from '../advisories/types.js';
+import type { PixelFallbackProjection } from '../coverage/render-evidence.js';
 import type { ExtendedRailGridAnalysis, RailGridAnalysis } from './analysis.js';
 import type { CoordUnit, DeviceInfo, PlatformKind, ViewportPreset } from './base.js';
-import type { AdvisoryMode083, SurfaceOption } from './config.js';
+import type { SurfaceOption } from './config.js';
 import type { ProbeVerdict } from './l0/extensions.js';
 import type { FindingCropArtifact } from './l0/finding.js';
-import type { ObservationKey } from './observation.js';
+import type { AdvisoryProfile } from './l3/advisory.js';
+import type { ObservationKey, ReadState, UnscorableReason } from './observation.js';
 import type { LayerMeta } from './scope.js';
 
 export interface ViewProvenance {
@@ -17,7 +20,15 @@ export interface ViewProvenance {
   readonly key: ObservationKey;
   readonly effectiveConfig?: Readonly<{
     readonly extendedChecks: boolean;
-    readonly advisories: AdvisoryMode083;
+    readonly coverageMode?: 'legacy' | 'enhanced';
+    readonly folds?: number;
+    readonly colorScheme?: 'light' | 'dark' | 'both';
+    readonly consentMode?: 'isolate' | 'dismiss';
+    readonly opticalV2?: boolean;
+    readonly focusProbe?: boolean;
+    readonly responsiveSweep?: boolean;
+    readonly rootCause?: boolean;
+    readonly advisories: AdvisoryProfile;
     readonly surface?: SurfaceOption;
     readonly checkPillOptical: boolean;
     readonly guidelines: string;
@@ -72,13 +83,22 @@ export interface ScanView extends PageScanResult {
   readonly timings?: WebScanTimings;
   readonly layerAttempts?: readonly LayerAttempt[];
   readonly imageErrors?: readonly string[];
-  /** Present only when 0.8.3+ extended checks or L3 advisories are enabled. */
+  /** Present only when 0.8.3+ extended checks, enhanced coverage, or L3 advisories are enabled. */
   readonly provenance?: ViewProvenance;
   /** Present only when extended checks produce per-target witness verdicts (for diffScanFindings). */
   readonly probeVerdicts?: readonly ProbeVerdict[];
+  /** Present only in enhanced coverage mode when a view is classified as unscorable. */
+  readonly unscorableReason?: UnscorableReason;
+  readonly foldIndex?: number;
+  readonly totalFolds?: number;
+  readonly scrollY?: number;
+  readonly colorScheme?: 'light' | 'dark';
+  readonly pixelFallback?: ReadState<PixelFallbackProjection>;
+  /** Present only when enhanced/standards workspace observations are collected for offline `caliper consistency`. */
+  readonly consistencyObservations?: readonly CrossViewObservation[];
 }
 
-/** Scan view returned when `extendedChecks: true` enables 0.8.3 additive L0 rules (46 rules). */
+/** Scan view returned when 0.8.3/0.8.4 extended checks or `scanPlan` are active. */
 export interface ExtendedScanView extends Omit<ScanView, 'analysis'> {
   readonly analysis: ExtendedRailGridAnalysis;
 }
