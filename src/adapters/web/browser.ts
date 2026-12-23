@@ -18,7 +18,12 @@ import {
 } from '../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../core/layer-rules.js';
-import { extractVisualAtomsInBrowser, type DomExtractResult, type DomExtractOptions } from './dom-extractor.js';
+import {
+  extractVisualAtomsInBrowser,
+  unpackExtractedVisualAtomsResult,
+  type DomExtractResult,
+  type DomExtractOptions,
+} from './dom-extractor.js';
 import {
   runLayerBrowserProbe,
   type DiscoveredInitialOverlay,
@@ -443,6 +448,11 @@ interface OpenPageOptions extends Pick<ScanTargetOptions,
   cropFilePrefix?: string;
 }
 
+async function extractView(page: Page, options?: DomExtractOptions): Promise<DomExtractResult> {
+  const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, { ...options, returnJsonString: true as const });
+  return unpackExtractedVisualAtomsResult(raw);
+}
+
 async function measureView(
   page: Page,
   viewport: ViewportPreset,
@@ -549,7 +559,7 @@ export async function analyzeOpenPage(
   await ensureBrowserEvalShim(page);
   const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
   const extracted = await timed(timings, 'extractionMs', () =>
-    page.evaluate(extractVisualAtomsInBrowser, options.extractOptions ?? {}));
+    extractView(page, options.extractOptions));
   const view = await measureView(page, viewport, extracted, options, timings, dpr);
   timings.totalMs = performance.now() - start;
   return view;
@@ -895,7 +905,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
         };
         const extractBase = () => timed(timings, 'extractionMs', () => {
           verifyDocument();
-          return page.evaluate(extractVisualAtomsInBrowser, baseExtractOptions);
+          return extractView(page, baseExtractOptions);
         });
         let extracted = await extractBase();
 
@@ -994,7 +1004,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
           ): Promise<void> => {
             const start = performance.now();
             const layerTimings = newTimings();
-            const layerExtract = await timed(layerTimings, 'extractionMs', () => page.evaluate(extractVisualAtomsInBrowser, {
+            const layerExtract = await timed(layerTimings, 'extractionMs', () => extractView(page, {
               ...options.extractOptions,
               rootSelector: surfaceSelector,
               excludeOverlays: true,

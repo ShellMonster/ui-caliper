@@ -62,7 +62,7 @@ async function writeNativeFile(
   target: string,
   data: Buffer | string,
   checkOutputPath: SnapshotAnalyzeOptions['checkOutputPath'],
-): Promise<void> {
+): Promise<string> {
   // Never truncate by pathname. Pin the file first, even if it appeared during rendering.
   let file: FileHandle;
   let existing = false;
@@ -83,6 +83,7 @@ async function writeNativeFile(
     if (identity(await stat(target, { bigint: true })) !== identity(info)) {
       throw new Error(`Output ${target} changed during write`);
     }
+    return identity(info);
   } finally {
     await file.close();
   }
@@ -91,11 +92,19 @@ async function writeNativeFile(
 function nativeArtifactWriter(
   checkOutputPath: SnapshotAnalyzeOptions['checkOutputPath'],
   errors: string[],
+  rejectAliases = false,
 ) {
+  const written = rejectAliases ? new Map<string, string>() : undefined;
+  const check = written ? (target: string, file: BigIntStats) => {
+    const previous = written.get(identity(file));
+    if (previous) throw new Error(`Output ${target} conflicts with written report ${previous}`);
+    return checkOutputPath?.(target, file);
+  } : checkOutputPath;
   return async (target: string, render: () => Buffer | string): Promise<string | undefined> => {
     try {
       await mkdir(dirname(target), { recursive: true });
-      await writeNativeFile(target, render(), checkOutputPath);
+      const id = await writeNativeFile(target, render(), check);
+      written?.set(id, target);
       return target;
     } catch (err) {
       errors.push(`write ${target}: ${err instanceof Error ? err.message : String(err)}`);
@@ -113,7 +122,7 @@ export async function writeNativeReports(
 ) {
   if (!outDir) return {};
   const reportWriteErrors = [...artifactErrors];
-  const saveReport = nativeArtifactWriter(checkOutputPath, reportWriteErrors);
+  const saveReport = nativeArtifactWriter(checkOutputPath, reportWriteErrors, true);
   const reportJsonPath = await saveReport(resolve(outDir, 'report.json'), () => {
     const report = results.map(view => ({
       ...view,
@@ -168,33 +177,6 @@ export function attachCropPathsToAnalysis(
   return { ...analysis, findings: enrichedFindings };
 }
 
-/** Project measured edge provenance onto both coverage and the associated rulers.
- * Explicit overrides and inferred defaults are already resolved by the core. */
-function applyMeasuredEdgeSources(
-  analysis: RailGridAnalysis,
-  sources: NonNullable<CaptureSnapshot['safeArea']>['edgeSources'],
-): RailGridAnalysis {
-  if (!sources || !analysis.coverage) return analysis;
-  const safeArea = { ...analysis.coverage.safeArea };
-  for (const edge of ['top', 'right', 'bottom', 'left'] as const) {
-    const source = sources[edge];
-    const current = safeArea[edge];
-    if (source !== 'window-insets' && source !== 'accessibility-tree') continue;
-    if (current?.source === 'window-insets' || current?.source === 'accessibility-tree') {
-      safeArea[edge] = { ...current, source };
-    }
-  }
-  const findings = analysis.findings.map(finding => {
-    const metrics = finding.spacingMetrics;
-    const edge = metrics?.direction;
-    if (metrics?.kind !== 'safe-area' || !edge || edge === 'horizontal' || edge === 'vertical') return finding;
-    const source = safeArea[edge]?.source;
-    if (!source || source === metrics.evidenceSource) return finding;
-    return { ...finding, spacingMetrics: { ...metrics, evidenceSource: source } };
-  });
-  return { ...analysis, findings, coverage: { ...analysis.coverage, safeArea } };
-}
-
 /**
  * Node runtime orchestration for a normalized native or offline capture snapshot.
  *
@@ -228,10 +210,6 @@ export async function analyzeCaptureSnapshot(
     checkPillOptical: options.checkPillOptical ?? true,
     pillOpticalOptions: options.pillOpticalOptions,
   });
-
-  // Match the core's option spread, including an explicit undefined override.
-  const effective = { snapshotSafeArea: snapshot.safeArea, ...options.spacingOptions };
-  analysis = applyMeasuredEdgeSources(analysis, effective.snapshotSafeArea?.edgeSources);
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const captureMode = options.captureScreenshots ?? 'on-finding';

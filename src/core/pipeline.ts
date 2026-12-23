@@ -352,6 +352,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   let opticalEvaluated = 0;
   let opticalInsufficientEvidence = 0;
   let opticalSkippedTruncated = 0;
+  const probedOpticalAtomIds = input.stats?.probedOpticalAtomIds;
+  let contrastPassedAtomIds: readonly string[] | undefined;
 
   if (opticalRequested && input.decodedScreenshot && !opticalOcclusionOverflow) {
     opticalExecuted = true;
@@ -398,6 +400,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       unit,
       { lang, ...input.pillOpticalOptions },
     );
+    contrastPassedAtomIds = optical.contrastPassedAtomIds;
     opticalEvaluable = optical.execution.evaluable;
     opticalEvaluated = optical.execution.evaluated;
     opticalInsufficientEvidence = optical.execution.insufficientEvidence;
@@ -503,6 +506,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       evaluated: opticalEvaluated,
       insufficientEvidence: opticalInsufficientEvidence,
       occludedAtoms,
+      ...(probedOpticalAtomIds && { probedOpticalAtomIds, contrastPassedAtomIds }),
     },
   };
 

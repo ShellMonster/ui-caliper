@@ -34,8 +34,7 @@ export interface LayerAttempt {
 }
 
 /** The report can also describe Web capture failures outside the core analysis. */
-export interface ScanView extends Omit<PageScanResult, 'opticalSkipReason'> {
-  readonly opticalSkipReason?: PageScanResult['opticalSkipReason'] | 'pixel-limit-exceeded' | 'screenshot-failed';
+export interface ScanView extends PageScanResult {
   readonly httpStatus?: number;
   readonly phase?: 'setup' | 'navigation' | 'readiness' | 'extraction' | 'analysis' | 'layers' | 'complete';
   readonly timings?: WebScanTimings;
@@ -250,11 +249,20 @@ function indexViews(views: readonly ScanView[]) {
 
 function indexFindings(views: readonly ScanView[]) {
   const targets = new Map<string, number>();
+  const probed = new Set<string>();
+  const contrastPassed = new Set<string>();
   const findings = new Map<string, LayoutFinding[]>();
   for (const { analysis } of views) {
+    const optical = analysis.coverage?.optical;
+    const probes = new Set(optical?.probedOpticalAtomIds);
+    const passed = new Set(optical?.contrastPassedAtomIds);
     for (const decision of analysis.decisions) {
       const key = semanticTarget(decision);
       targets.set(key, (targets.get(key) ?? 0) + 1);
+      if (optical?.executed && probes.has(decision.atomId)) {
+        probed.add(key);
+        if (passed.has(decision.atomId)) contrastPassed.add(key);
+      }
     }
     for (const f of analysis.findings) {
       const key = JSON.stringify([f.rule, f.axis, semanticTarget(f.subject), semanticTarget(f.anchor)]);
@@ -263,7 +271,7 @@ function indexFindings(views: readonly ScanView[]) {
       findings.set(key, group);
     }
   }
-  return { targets, findings };
+  return { targets, findings, probed, contrastPassed };
 }
 
 function comparableCoverage(view: ScanView) {
@@ -306,14 +314,15 @@ export function diffScanFindings(
         for (const after of next) changes.push({ url, viewport, layer, status: 'ambiguous', after });
         continue;
       }
-      // Page totals cannot establish that a particular control still met this rule's
-      // pixel eligibility criteria. Without per-target probes only a matching finding
-      // on both sides provides direct optical evidence.
+      // Match each run's local probe IDs through its own decisions. A visibility
+      // probe alone cannot distinguish passing contrast from an exempt control.
+      const contrastFixed = f.rule === 'low-contrast-text' && old.length && !next.length &&
+        a.probed.has(targets[0]) && b.contrastPassed.has(targets[0]);
       const needsPixels = RULE_CATALOG[f.rule]?.defaultMeasurement === 'pixels' ||
         [...old, ...next].some(item => item.opticalMetrics || item.evidence?.measurement === 'pixels' ||
           item.evidence?.measurement === 'pixel-estimate');
       const verified = comparable && targets.every(t => a.targets.has(t) && b.targets.has(t)) &&
-        (!needsPixels || (old.length && next.length && right[0].analysis.coverage?.optical.executed));
+        (!needsPixels || contrastFixed || (old.length && next.length && right[0].analysis.coverage?.optical.executed));
       const status = !verified ? 'unverified' : !old.length ? 'new' : next.length ? 'persisting' : 'resolved';
       changes.push({ url, viewport, layer, status, before: old[0], after: next[0] });
     }

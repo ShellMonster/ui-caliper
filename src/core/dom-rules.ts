@@ -53,11 +53,16 @@ type DomCandidate = Omit<LayoutFinding, 'id'> & {
 
 // Only fully tied candidates need this key. Preserve array order, but ignore
 // insertion order at every object level and never sort by localized prose.
-function evidenceKey({ subject, anchor, spacingMetrics, details }: DomCandidate): string {
-  return JSON.stringify([subject, anchor, spacingMetrics, details], (_, value: unknown) => {
+function evidenceKey(candidate: DomCandidate, cache: Map<DomCandidate, string>): string {
+  const cached = cache.get(candidate);
+  if (cached !== undefined) return cached;
+  const { subject, anchor, spacingMetrics, details } = candidate;
+  const key = JSON.stringify([subject, anchor, spacingMetrics, details], (_, value: unknown) => {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.entries(value).sort(([a], [b]) => compareCanonicalStrings(a, b)));
   });
+  cache.set(candidate, key);
+  return key;
 }
 
 function pagePriority(rule: LayoutFinding['rule']): number {
@@ -71,7 +76,7 @@ function clipAxisOrder(finding: DomCandidate): number {
   return direction === 'top' || direction === 'bottom' ? 1 : 0;
 }
 
-function compareCandidates(a: DomCandidate, b: DomCandidate): number {
+function compareCandidates(a: DomCandidate, b: DomCandidate, cache: Map<DomCandidate, string>): number {
   return pagePriority(a.rule) - pagePriority(b.rule) ||
     compareCanonicalStrings(a.severity, b.severity) ||
     a.subject.rect.top - b.subject.rect.top || a.subject.rect.left - b.subject.rect.left ||
@@ -81,7 +86,7 @@ function compareCandidates(a: DomCandidate, b: DomCandidate): number {
     compareCanonicalStrings(a.rule, b.rule) || clipAxisOrder(a) - clipAxisOrder(b) ||
     Math.abs(b.deltaPx) - Math.abs(a.deltaPx) ||
     a.deltaPx - b.deltaPx || compareCanonicalStrings(a.dedupeKey ?? '', b.dedupeKey ?? '') ||
-    compareCanonicalStrings(evidenceKey(a), evidenceKey(b));
+    compareCanonicalStrings(evidenceKey(a, cache), evidenceKey(b, cache));
 }
 
 function numberCandidate({ dedupeKey, details, ...finding }: DomCandidate, index: number): LayoutFinding {
@@ -633,7 +638,8 @@ export function analyzeDomLayoutRules(
   const findings: LayoutFinding[] = [];
   const droppedByRule: Partial<Record<LayoutFinding['rule'], number>> = {};
   let attempted = 0;
-  for (const candidate of candidates.sort(compareCandidates)) {
+  const keys = new Map<DomCandidate, string>();
+  for (const candidate of candidates.sort((a, b) => compareCandidates(a, b, keys))) {
     if (candidate.dedupeKey) {
       if (seen.has(candidate.dedupeKey)) continue;
       seen.add(candidate.dedupeKey);

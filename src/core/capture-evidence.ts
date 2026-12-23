@@ -153,6 +153,18 @@ export function validateSnapshotSafeArea(safeArea: SnapshotSafeArea | undefined)
     throw new TypeError('snapshot.safeArea.insets must be an object');
   }
   validateSafeAreaInsets('snapshot.safeArea.insets', safeArea.insets);
+  const { edgeSources } = safeArea;
+  if (edgeSources !== undefined) {
+    if (!edgeSources || typeof edgeSources !== 'object' || Array.isArray(edgeSources)) {
+      throw new TypeError('snapshot.safeArea.edgeSources must be an object');
+    }
+    for (const edge of ['top', 'bottom', 'left', 'right'] as const) {
+      const source = edgeSources[edge];
+      if (source !== undefined && source !== 'window-insets' && source !== 'accessibility-tree') {
+        throw new RangeError(`Invalid snapshot.safeArea.edgeSources.${edge}`);
+      }
+    }
+  }
 }
 
 export function validateAtomBoundsEvidence(atom: VisualAtom): void {
@@ -446,7 +458,9 @@ export function resolveSafeAreaInsets(
     if (snapVal !== undefined && snapshotSafeArea) {
       return {
         inset: snapVal,
-        source: snapshotSafeArea.source,
+        source: snapshotSafeArea.source === 'heuristic-default'
+          ? snapshotSafeArea.source
+          : snapshotSafeArea.edgeSources?.[edge] ?? snapshotSafeArea.source,
         confirmed: snapshotSafeArea.source !== 'heuristic-default',
       };
     }

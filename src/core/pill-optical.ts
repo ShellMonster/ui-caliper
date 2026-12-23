@@ -78,6 +78,7 @@ export interface PillOpticalResult {
   readonly measurements: readonly PillOpticalMeasurement[];
   readonly findings: readonly LayoutFinding[];
   readonly execution: PillOpticalExecutionStats;
+  readonly contrastPassedAtomIds: readonly string[];
 }
 
 function validateFiniteRange(
@@ -1824,6 +1825,7 @@ export function analyzePillOpticalAlignment(
     }
   }
   const measurements: PillOpticalMeasurement[] = [];
+  const contrastPassedAtomIds: string[] = [];
   const findings: LayoutFinding[] = [];
   const asymmetricAtomIds = new Set<string>();
   const clippedOverflowAtomIds = new Set<string>();
@@ -1944,7 +1946,9 @@ export function analyzePillOpticalAlignment(
       const fontWeight = atom.fontWeight ?? 400;
       const isLargeText = fontSize >= 18 || (fontSize >= 14 && fontWeight >= 700);
       const minWcag = isLargeText || atom.isGraphicControl === true ? 3.0 : 4.5;
-      if (metrics.contrastRatio < minWcag) {
+      if (metrics.contrastRatio >= minWcag) {
+        contrastPassedAtomIds.push(atom.id);
+      } else {
         findings.push({
           id: `OPT-${findings.length + 1}`,
           rule: 'low-contrast-text',
@@ -2693,6 +2697,7 @@ export function analyzePillOpticalAlignment(
 
   return {
     measurements,
+    contrastPassedAtomIds,
     findings,
     execution: {
       eligible,

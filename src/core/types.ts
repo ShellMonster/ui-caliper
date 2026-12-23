@@ -629,6 +629,8 @@ interface ExtractionBudget {
 }
 
 export interface PerfStats extends ExtractionBudget {
+  /** Run-local IDs checked by the adapter for foreground occlusion. */
+  readonly probedOpticalAtomIds?: readonly string[];
   readonly domNodesVisited?: number;
   readonly prunedSubtrees?: number;
   readonly tableRowsSampled?: number;
@@ -780,6 +782,10 @@ export interface AnalysisCoverage {
     readonly evaluated: number;
     readonly insufficientEvidence: number;
     readonly occludedAtoms: readonly OpticalOcclusionSkip[];
+    /** Browser visibility probes alone do not establish pixel contrast. */
+    readonly probedOpticalAtomIds?: readonly string[];
+    /** Controls that passed the pixel contrast rule, excluding exemptions and missing ink. */
+    readonly contrastPassedAtomIds?: readonly string[];
   };
 }
 
@@ -887,8 +893,8 @@ export interface PageScanResult {
   readonly layer?: LayerMeta;
   readonly viewport: ViewportPreset;
   readonly analysis: RailGridAnalysis;
-  /** Geometry is available, but other layers could affect the measured pixels. */
-  readonly opticalSkipReason?: 'backdrop' | 'layer-isolation-failed';
+  /** Geometry is available, but reliable pixel sampling was unavailable. */
+  readonly opticalSkipReason?: 'backdrop' | 'layer-isolation-failed' | 'pixel-limit-exceeded' | 'screenshot-failed';
   readonly screenshotPath?: string;
   readonly crops?: readonly FindingCropArtifact[];
   readonly error?: string;
