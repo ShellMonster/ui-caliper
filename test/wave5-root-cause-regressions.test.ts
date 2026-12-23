@@ -1419,6 +1419,19 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <button id="m-2" aria-label="Reject"></button>
     </dialog>
     <script>document.getElementById('m-dlg').showModal();</script>`;
+    const modalUnscorableHtml = `<!doctype html><style>
+      * { box-sizing: border-box; margin: 0; font-family: Arial, sans-serif; }
+      body { padding: 24px; background: #fff; }
+      #m-dlg { width: 260px; height: 90px; padding: 12px; display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+      #m-dlg button { width: 20px; height: 20px; border: 0; background: #2563eb; }
+      #m-dlg span { width: 2px; height: 2px; display: inline-block; }
+    </style>
+    <dialog id="m-dlg">
+      <button id="m-1" aria-label="Approve"></button>
+      <button id="m-2" aria-label="Reject"></button>
+      ${'<span></span>'.repeat(45)}
+    </dialog>
+    <script>document.getElementById('m-dlg').showModal();</script>`;
     const normalPageHtml = `<!doctype html><style>
       * { box-sizing: border-box; margin: 0; font-family: Arial, sans-serif; }
       body { padding: 24px; background: #fff; }
@@ -1435,7 +1448,13 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
     </main>`;
     const srv = createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(req.url === '/modal' ? modalHtml : normalPageHtml);
+      res.end(
+        req.url === '/modal'
+          ? modalHtml
+          : req.url === '/modal-unscorable'
+            ? modalUnscorableHtml
+            : normalPageHtml,
+      );
     });
     await new Promise<void>((resolveListen) => srv.listen(0, '127.0.0.1', () => resolveListen()));
     const addr = srv.address();
@@ -1443,7 +1462,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
     const base = `http://127.0.0.1:${addr.port}`;
     try {
       const scanOff = await scanUrls({
-        urls: [`${base}/normal`, `${base}/modal`],
+        urls: [`${base}/normal`, `${base}/modal`, `${base}/modal-unscorable`],
         viewports: [{ id: 'desktop', label: '1024x768', width: 1024, height: 768 }],
         captureScreenshots: 'never',
         checkPillOptical: false,
@@ -1452,7 +1471,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         analyzerOptions: { lang: 'en', guidelines: 'off' },
       });
       const scanOn = await scanUrls({
-        urls: [`${base}/normal`, `${base}/modal`],
+        urls: [`${base}/normal`, `${base}/modal`, `${base}/modal-unscorable`],
         viewports: [{ id: 'desktop', label: '1024x768', width: 1024, height: 768 }],
         captureScreenshots: 'never',
         checkPillOptical: false,
@@ -1460,7 +1479,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         waitForReady: (p) => p.waitForLoadState('load'),
         analyzerOptions: { lang: 'en', guidelines: 'web-wcag' },
       });
-      // T0 extractionConfidence & gridScore MUST match identically on both views!
+      // T0 extractionConfidence & gridScore MUST match identically across all 3 views!
       expect(scanOn.results.map((r) => r.analysis.coverage?.extractionConfidence)).toEqual(
         scanOff.results.map((r) => r.analysis.coverage?.extractionConfidence),
       );
@@ -1470,11 +1489,24 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       expect(scanOn.results[1].analysis.coverage?.extractionConfidence).toBe('low-coverage');
       expect(scanOn.results[1].analysis.guidelines?.state).toBe('measured');
       expect(scanOn.results[1].analysis.guidelines?.items).toHaveLength(2);
-      // HTML average score (KPI card) MUST be identical between guidelines off vs web-wcag!
-      const htmlOff = buildHtmlReport(scanOff.results, { lang: 'en' });
-      const htmlOn = buildHtmlReport(scanOn.results, { lang: 'en' });
-      const extractAvg = (html: string) => /Average Score<\/div><div class="v">([^<]+)<\/div>/i.exec(html)?.[1];
-      expect(extractAvg(htmlOn)).toBe(extractAvg(htmlOff));
+      expect(scanOn.results[2].analysis.coverage?.extractionConfidence).toBe('unscorable');
+      expect(scanOn.results[2].analysis.guidelines?.state).toBe('measured');
+      expect(scanOn.results[2].analysis.guidelines?.items).toHaveLength(2);
+      // Real HTML `Avg Grid Score` label MUST match identically (non-undefined!) across off vs web-wcag:
+      // - Small low-coverage modal + 100-score page -> 50/100 on both
+      // - 45-span (47-node) unscorable modal + 100-score page -> 100/100 on both (unscorable excluded!)
+      const extractAvg = (html: string) => /Avg Grid Score:\s*([^·<]+)/.exec(html)?.[1]?.trim();
+      const htmlLowOff = buildHtmlReport([scanOff.results[0], scanOff.results[1]], { lang: 'en' });
+      const htmlLowOn = buildHtmlReport([scanOn.results[0], scanOn.results[1]], { lang: 'en' });
+      expect(extractAvg(htmlLowOff)).toBe('50/100');
+      expect(extractAvg(htmlLowOn)).toBe('50/100');
+
+      const htmlUnscOff = buildHtmlReport([scanOff.results[0], scanOff.results[2]], { lang: 'en' });
+      const htmlUnscOn = buildHtmlReport([scanOn.results[0], scanOn.results[2]], { lang: 'en' });
+      expect(extractAvg(htmlUnscOff)).toBe('100/100');
+      expect(extractAvg(htmlUnscOn)).toBe('100/100');
+      expect(htmlUnscOff).toContain('Avg Grid Score: 100/100');
+      expect(htmlUnscOn).toContain('Avg Grid Score: 100/100');
 
       // #2: exploreLayers=true on the same modal MUST keep its 2 T1 items!
       const scanLayers = await scanUrls({
