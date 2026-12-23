@@ -1,4 +1,4 @@
-import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -12,6 +12,7 @@ import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../src/core/offscreen-redline.js';
 import { createPixelImage, cropPixelImage, decodePng, encodePng, MAX_PNG_INPUT_BYTES } from '../src/core/png-codec.js';
 import type { OverlayDto } from '../src/core/types.js';
+import { writeScanReportFiles } from '../src/report/html-report.js';
 import { analyzeCaptureSnapshot } from '../src/runtime/node-pipeline.js';
 
 vi.mock('node:zlib', async (importOriginal) => {
@@ -21,7 +22,7 @@ vi.mock('node:zlib', async (importOriginal) => {
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...fs, writeFile: vi.fn(fs.writeFile) };
+  return { ...fs, mkdir: vi.fn(fs.mkdir), open: vi.fn(fs.open), writeFile: vi.fn(fs.writeFile) };
 });
 
 // A fake idb creates a sparse file at the limit. Grow it after stat to exercise
@@ -301,6 +302,74 @@ it('protects the primary tree and PNG from report and crop aliases', async () =>
   expect(result.results[0].crops?.map(c => c.screenshotPath)).not.toContain(crop);
   expect(await readFile(options.treePath)).toEqual(tree);
   expect(await readFile(options.screenshotPath)).toEqual(png);
+});
+
+it.each(['json', 'html'])('writes the other report when report.%s aliases an input', async ext => {
+  const options = await artifactScanOptions();
+  const conflict = join(options.outDir, `report.${ext}`);
+  const tree = await readFile(options.treePath);
+  await symlink(options.treePath, conflict);
+  const result = await scanMobileTarget(options);
+  expect(result.reportWriteErrors).toEqual([expect.stringContaining('conflicts with scan input')]);
+  expect(result.reportWriteErrors![0]).toContain(conflict);
+  expect(await readFile(options.treePath)).toEqual(tree);
+  const other = ext === 'json' ? result.reportHtmlPath : result.reportJsonPath;
+  expect(ext === 'json' ? result.reportJsonPath : result.reportHtmlPath).toBeUndefined();
+  expect(other).toBe(join(options.outDir, ext === 'json' ? 'report.html' : 'report.json'));
+  expect((await readFile(other!)).length).toBeGreaterThan(0);
+});
+
+it('refuses a late hard link inserted by mkdir before creating a new screenshot', async () => {
+  const options = await artifactScanOptions();
+  const target = (await scanMobileTarget(options)).results[0].screenshotPath!;
+  const tree = await readFile(options.treePath);
+  await rm(target);
+  // The old path-only guard had already accepted the missing target here.
+  vi.mocked(mkdir).mockImplementationOnce(async () => {
+    await link(options.treePath, target);
+    return undefined;
+  });
+  const result = await scanMobileTarget(options);
+  expect(await readFile(options.treePath)).toEqual(tree);
+  expect(result.results[0].screenshotPath).toBeUndefined();
+  expect(result.reportWriteErrors).toEqual([expect.stringContaining('conflicts with scan input')]);
+});
+
+it('keeps an existing file pinned across a name swap immediately before truncation', async () => {
+  const options = await artifactScanOptions();
+  const target = (await scanMobileTarget(options)).results[0].screenshotPath!;
+  const saved = join(options.outDir, 'original.png');
+  const tree = await readFile(options.treePath);
+  const png = await readFile(target);
+  await writeFile(target, Buffer.alloc(png.length + 100));
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  // The exclusive create fails with EEXIST. Interpose on the existing file handle.
+  vi.mocked(open).mockImplementationOnce(fs.open).mockImplementationOnce(async (path, flags, mode) => {
+    const file = await fs.open(path, flags, mode);
+    const truncate = file.truncate.bind(file);
+    vi.spyOn(file, 'truncate').mockImplementationOnce(async length => {
+      await rename(target, saved);
+      await link(options.treePath, target);
+      return truncate(length);
+    });
+    return file;
+  });
+  const result = await scanMobileTarget(options);
+  expect(result.results[0].screenshotPath).toBeUndefined();
+  expect(result.reportWriteErrors).toEqual([expect.stringContaining('changed during write')]);
+  expect(await readFile(target)).toEqual(tree);
+  expect(await readFile(saved)).toEqual(png);
+});
+
+it('creates and replaces both reports with the same bytes as the shared report renderer', async () => {
+  const options = await artifactScanOptions();
+  for (const lang of ['en', 'zh'] as const) {
+    const result = await scanMobileTarget({ ...options, lang });
+    expect(result.reportWriteErrors).toBeUndefined();
+    const reference = await writeScanReportFiles(result.results, join(options.outDir, 'reference'), { lang });
+    expect(await readFile(result.reportJsonPath!, 'utf8')).toBe(await readFile(reference.reportJsonPath!, 'utf8'));
+    expect(await readFile(result.reportHtmlPath!, 'utf8')).toBe(await readFile(reference.reportHtmlPath!, 'utf8'));
+  }
 });
 
 it.each(['overview', 'middle crop'])('preserves geometry and other files on ENOSPC writing the %s', async failure => {

@@ -1,6 +1,9 @@
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
+import { mkdir, open, stat, writeFile, type FileHandle } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { writeScanReportFiles } from '../report/html-report.js';
+import { summarizeViewCoverage } from '../report/coverage-summary.js';
+import { toReportFinding } from '../report/finding-evidence.js';
+import { buildHtmlReport } from '../report/html-report.js';
 import { planFindingCrops, type CropPlanOptions, type PlannedFindingCrop } from '../core/crops.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../core/offscreen-redline.js';
 import { normalizeReportLang } from '../core/i18n.js';
@@ -32,36 +35,72 @@ export interface SnapshotAnalyzeOptions {
   readonly outDir?: string;
   readonly filePrefix?: string;
   /** Shared by all layers so an output cannot replace a later frame's input. */
-  readonly checkOutputPath?: (path: string) => Promise<void>;
+  readonly checkOutputPath?: (path: string, file: BigIntStats) => void | Promise<void>;
   readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
   readonly captureCrops?: boolean;
   readonly cropOptions?: CropPlanOptions;
   readonly showGlobalRails?: boolean;
 }
 
-/** Index all explicit inputs before the first write. stat follows symlinks and
- * device + inode also covers hard links and aliases on case-insensitive volumes. */
+function identity({ dev, ino }: BigIntStats): string {
+  return `${dev}:${ino}`;
+}
+
+/** Index every explicit input before writing, including later frames and aliases. */
 export async function protectNativeInputs(paths: readonly (string | undefined)[]) {
   const inputs = new Map<string, string>();
-  const identity = async (path: string) => {
-    const { dev, ino } = await stat(path, { bigint: true });
-    return `${dev}:${ino}`;
-  };
   for (const path of paths) {
-    if (path) inputs.set(await identity(resolve(path)), path);
+    if (path) inputs.set(identity(await stat(resolve(path), { bigint: true })), path);
   }
-  return async (target: string) => {
-    if (!inputs.size) return;
-    let key: string;
-    try {
-      key = await identity(target);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || code === 'ENOTDIR') return;
-      throw err;
-    }
-    const input = inputs.get(key);
+  return (target: string, file: BigIntStats) => {
+    const input = inputs.get(identity(file));
     if (input) throw new Error(`Output ${target} conflicts with scan input ${input}`);
+  };
+}
+
+async function writeNativeFile(
+  target: string,
+  data: Buffer | string,
+  checkOutputPath: SnapshotAnalyzeOptions['checkOutputPath'],
+): Promise<void> {
+  // Never truncate by pathname. Pin the file first, even if it appeared during rendering.
+  let file: FileHandle;
+  let existing = false;
+  try {
+    file = await open(target, 'wx');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    file = await open(target, constants.O_WRONLY | constants.O_NONBLOCK);
+    existing = true;
+  }
+  try {
+    const info = await file.stat({ bigint: true });
+    if (!info.isFile()) throw new Error(`Output ${target} is not a regular file`);
+    await checkOutputPath?.(target, info);
+    if (existing) await file.truncate(0);
+    await writeFile(file, data);
+    // A renamed descriptor is safe to write, but its old path is no longer our artifact.
+    if (identity(await stat(target, { bigint: true })) !== identity(info)) {
+      throw new Error(`Output ${target} changed during write`);
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+function nativeArtifactWriter(
+  checkOutputPath: SnapshotAnalyzeOptions['checkOutputPath'],
+  errors: string[],
+) {
+  return async (target: string, render: () => Buffer | string): Promise<string | undefined> => {
+    try {
+      await mkdir(dirname(target), { recursive: true });
+      await writeNativeFile(target, render(), checkOutputPath);
+      return target;
+    } catch (err) {
+      errors.push(`write ${target}: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
   };
 }
 
@@ -73,14 +112,20 @@ export async function writeNativeReports(
   artifactErrors: readonly string[],
 ) {
   if (!outDir) return {};
-  try {
-    await checkOutputPath?.(resolve(outDir, 'report.json'));
-    await checkOutputPath?.(resolve(outDir, 'report.html'));
-  } catch (err) {
-    return { reportWriteErrors: [...artifactErrors, err instanceof Error ? err.message : String(err)] };
-  }
-  const { reportJsonPath, reportHtmlPath, errors } = await writeScanReportFiles(results, outDir, { lang });
-  const reportWriteErrors = [...artifactErrors, ...errors];
+  const reportWriteErrors = [...artifactErrors];
+  const saveReport = nativeArtifactWriter(checkOutputPath, reportWriteErrors);
+  const reportJsonPath = await saveReport(resolve(outDir, 'report.json'), () => {
+    const report = results.map(view => ({
+      ...view,
+      analysis: {
+        ...view.analysis,
+        findings: view.analysis.findings.map(f => toReportFinding(f, view)),
+      },
+      coverageSummary: summarizeViewCoverage(view, lang),
+    }));
+    return `${JSON.stringify(report, null, 2)}\n`;
+  });
+  const reportHtmlPath = await saveReport(resolve(outDir, 'report.html'), () => buildHtmlReport(results, { lang }));
   return { reportJsonPath, reportHtmlPath, reportWriteErrors: reportWriteErrors.length ? reportWriteErrors : undefined };
 }
 
@@ -197,17 +242,7 @@ export async function analyzeCaptureSnapshot(
     `${snapshot.platform}_${snapshot.viewport.id}_${sanitizeArtifactSlug(snapshot.target)}${layerSuffix}`;
 
   const reportWriteErrors: string[] = [];
-  async function savePng(target: string, render: () => Buffer): Promise<boolean> {
-    try {
-      await options.checkOutputPath?.(target);
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, render());
-      return true;
-    } catch (err) {
-      reportWriteErrors.push(`write ${target}: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
-    }
-  }
+  const savePng = nativeArtifactWriter(options.checkOutputPath, reportWriteErrors);
 
   let screenshotPath: string | undefined;
   let crops: FindingCropArtifact[] | undefined;
@@ -220,7 +255,7 @@ export async function analyzeCaptureSnapshot(
 
     if (shouldShoot) {
       const target = resolve(shotsDir, `${prefix}.png`);
-      const saved = await savePng(target, () => {
+      screenshotPath = await savePng(target, () => {
         const dto = buildOverlayDto(analysis, undefined, snapshot.unit, snapshot.layer);
         return encodePng(drawRedlineOnPixelImage(decodedImage, dto, {
           scaleFactor: snapshot.scaleFactor,
@@ -228,7 +263,6 @@ export async function analyzeCaptureSnapshot(
           showHud: true,
         }));
       });
-      if (saved) screenshotPath = target;
     }
 
     if (captureCropsEnabled && analysis.findings.length > 0) {
