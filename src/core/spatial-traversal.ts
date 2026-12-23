@@ -299,3 +299,267 @@ export function runBoundedTraversal<T>(
 
   return { reason, nodesVisited, entriesVisited, predicateCalls };
 }
+
+export const DEFAULT_SPATIAL_MAX_RESULTS = 128;
+export const DEFAULT_SPATIAL_MAX_NODES = 256;
+export const DEFAULT_SPATIAL_MAX_ENTRIES = 384;
+export const DEFAULT_SPATIAL_MAX_PREDICATE_CALLS = 384;
+
+export function normalizeSpatialCap(value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (value === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.floor(value);
+}
+
+export function resolveEffectiveSpatialCaps(options: {
+  readonly maxNodesVisited?: number;
+  readonly maxEntriesVisited?: number;
+  readonly maxPredicateCalls?: number;
+  readonly budget?: SpatialQueryBudget;
+}): { maxNodes: number; maxEntries: number; maxPred: number } {
+  const baseNodes = normalizeSpatialCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES);
+  const baseEntries = normalizeSpatialCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES);
+  const basePred = normalizeSpatialCap(
+    options.maxPredicateCalls,
+    DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
+  );
+  const b = options.budget;
+  if (!b) return { maxNodes: baseNodes, maxEntries: baseEntries, maxPred: basePred };
+  return {
+    maxNodes: Math.min(baseNodes, Math.max(0, Math.floor(b.nodesRemaining))),
+    maxEntries: Math.min(baseEntries, Math.max(0, Math.floor(b.entriesRemaining))),
+    maxPred: Math.min(basePred, Math.max(0, Math.floor(b.predicateCallsRemaining))),
+  };
+}
+
+export interface ForeignSpatialQueryResult<T> {
+  readonly values: T[];
+  readonly truncated: boolean;
+  readonly examined: number;
+  readonly predicateCalls: number;
+  readonly nodesVisited: number;
+}
+
+export interface ForeignSpatialIndexLike<T> {
+  readonly size: number;
+  queryRectWithStats(
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    maxResults?: number,
+    predicate?: (candidate: T) => boolean,
+  ): ForeignSpatialQueryResult<T>;
+  queryNearestInDirection(
+    origin: BoxRect,
+    direction: SearchDirection,
+    predicate: (candidate: T) => boolean,
+    maxDistance?: number,
+  ): { readonly item: T; readonly gap: number } | null;
+}
+
+export function runForeignRectBounded<T>(
+  index: ForeignSpatialIndexLike<T>,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  options: {
+    readonly maxResults?: number;
+    readonly maxNodesVisited?: number;
+    readonly maxEntriesVisited?: number;
+    readonly maxPredicateCalls?: number;
+    readonly predicate?: (candidate: T) => boolean;
+    readonly budget?: SpatialQueryBudget;
+  },
+): {
+  readonly items: T[];
+  readonly complete: boolean;
+  readonly reason?: SpatialStopReason;
+  readonly nodesVisited: number;
+  readonly entriesVisited: number;
+  readonly predicateCalls: number;
+} {
+  const { maxNodes, maxEntries, maxPred } = resolveEffectiveSpatialCaps(options);
+  const maxResults = normalizeSpatialCap(options.maxResults, DEFAULT_SPATIAL_MAX_RESULTS);
+  const zeroReason: SpatialStopReason | undefined =
+    maxResults <= 0
+      ? 'max-results'
+      : maxNodes <= 0
+        ? 'max-nodes'
+        : maxEntries <= 0
+          ? 'max-entries'
+          : options.predicate && maxPred <= 0
+            ? 'max-predicate-calls'
+            : undefined;
+  if (zeroReason) {
+    return {
+      items: [],
+      complete: false,
+      reason: zeroReason,
+      nodesVisited: 0,
+      entriesVisited: 0,
+      predicateCalls: 0,
+    };
+  }
+
+  let entriesChecked = 0;
+  let wrappedPredCalls = 0;
+  let entriesBudgetExceeded = false;
+  let predBudgetExceeded = false;
+  const innerPred = options.predicate;
+  const wrappedPredicate = (candidate: T): boolean => {
+    if (entriesBudgetExceeded || predBudgetExceeded) return false;
+    if (entriesChecked >= maxEntries) {
+      entriesBudgetExceeded = true;
+      return false;
+    }
+    entriesChecked++;
+    if (!innerPred) return true;
+    if (wrappedPredCalls >= maxPred) {
+      predBudgetExceeded = true;
+      return false;
+    }
+    wrappedPredCalls++;
+    return innerPred(candidate);
+  };
+
+  const res = index.queryRectWithStats(minX, minY, maxX, maxY, maxResults, wrappedPredicate);
+  const nodesVisited = Math.max(0, res.nodesVisited);
+  const entriesVisited = Math.max(res.examined, entriesChecked);
+  const predicateCalls = innerPred ? Math.max(res.predicateCalls, wrappedPredCalls) : 0;
+  if (options.budget) {
+    options.budget.nodesRemaining = Math.max(0, options.budget.nodesRemaining - nodesVisited);
+    options.budget.entriesRemaining = Math.max(0, options.budget.entriesRemaining - entriesVisited);
+    options.budget.predicateCallsRemaining = Math.max(
+      0,
+      options.budget.predicateCallsRemaining - predicateCalls,
+    );
+  }
+
+  let reason: SpatialStopReason | undefined;
+  if (entriesBudgetExceeded) reason = 'max-entries';
+  else if (predBudgetExceeded) reason = 'max-predicate-calls';
+  else if (nodesVisited > maxNodes) reason = 'max-nodes';
+  else if (entriesVisited > maxEntries) reason = 'max-entries';
+  else if (predicateCalls > maxPred) reason = 'max-predicate-calls';
+  else if (res.truncated) reason = 'max-results';
+
+  return {
+    items: res.values,
+    complete: reason === undefined,
+    ...(reason ? { reason } : {}),
+    nodesVisited,
+    entriesVisited,
+    predicateCalls,
+  };
+}
+
+export function runForeignNearestBounded<T>(
+  index: ForeignSpatialIndexLike<T>,
+  origin: BoxRect,
+  direction: SearchDirection,
+  predicate: (candidate: T) => boolean,
+  options: {
+    readonly maxDistance?: number;
+    readonly maxNodesVisited?: number;
+    readonly maxEntriesVisited?: number;
+    readonly maxPredicateCalls?: number;
+    readonly budget?: SpatialQueryBudget;
+  },
+): {
+  readonly items: readonly { readonly item: T; readonly gap: number }[];
+  readonly best: { readonly item: T; readonly gap: number } | null;
+  readonly complete: boolean;
+  readonly reason?: Exclude<SpatialStopReason, 'max-results'>;
+  readonly nodesVisited: number;
+  readonly entriesVisited: number;
+  readonly predicateCalls: number;
+} {
+  const { maxNodes, maxEntries, maxPred } = resolveEffectiveSpatialCaps(options);
+  const zeroReason: Exclude<SpatialStopReason, 'max-results'> | undefined =
+    maxNodes <= 0
+      ? 'max-nodes'
+      : maxEntries <= 0
+        ? 'max-entries'
+        : maxPred <= 0
+          ? 'max-predicate-calls'
+          : undefined;
+  if (zeroReason) {
+    return {
+      items: [],
+      best: null,
+      complete: false,
+      reason: zeroReason,
+      nodesVisited: 0,
+      entriesVisited: 0,
+      predicateCalls: 0,
+    };
+  }
+
+  // An opaque foreign `queryNearestInDirection` cannot report or cap internal
+  // geometry inspections when items are rejected before `predicate`. Never invoke
+  // an unbounded scan over more entries than `maxEntries`.
+  if (!Number.isFinite(index.size) || index.size < 0 || index.size > maxEntries) {
+    return {
+      items: [],
+      best: null,
+      complete: false,
+      reason: 'max-entries',
+      nodesVisited: 0,
+      entriesVisited: 0,
+      predicateCalls: 0,
+    };
+  }
+
+  let entriesChecked = 0;
+  let predCalls = 0;
+  let predExceeded = false;
+  let entriesExceeded = false;
+  const wrappedPredicate = (candidate: T): boolean => {
+    if (entriesExceeded || predExceeded) return false;
+    if (entriesChecked >= maxEntries) {
+      entriesExceeded = true;
+      return false;
+    }
+    entriesChecked++;
+    if (predCalls >= maxPred) {
+      predExceeded = true;
+      return false;
+    }
+    predCalls++;
+    return predicate(candidate);
+  };
+
+  const hit = index.queryNearestInDirection(origin, direction, wrappedPredicate, options.maxDistance);
+  const entriesAccounted = Math.max(entriesChecked, index.size);
+  if (options.budget) {
+    options.budget.entriesRemaining = Math.max(0, options.budget.entriesRemaining - entriesAccounted);
+    options.budget.predicateCallsRemaining = Math.max(
+      0,
+      options.budget.predicateCallsRemaining - predCalls,
+    );
+  }
+
+  if (entriesExceeded || predExceeded) {
+    return {
+      items: [],
+      best: null,
+      complete: false,
+      reason: entriesExceeded ? 'max-entries' : 'max-predicate-calls',
+      nodesVisited: 0,
+      entriesVisited: entriesChecked,
+      predicateCalls: predCalls,
+    };
+  }
+
+  return {
+    items: hit ? [hit] : [],
+    best: hit,
+    complete: true,
+    nodesVisited: 0,
+    entriesVisited: entriesAccounted,
+    predicateCalls: predCalls,
+  };
+}

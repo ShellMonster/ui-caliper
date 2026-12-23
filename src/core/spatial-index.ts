@@ -8,9 +8,16 @@ import {
 } from './spatial-geometry.js';
 import {
   computeDirectionalCorridor,
+  DEFAULT_SPATIAL_MAX_ENTRIES,
+  DEFAULT_SPATIAL_MAX_NODES,
+  DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
+  DEFAULT_SPATIAL_MAX_RESULTS,
   directionalItemGap,
   directionalNodeLowerBound,
+  normalizeSpatialCap,
   runBoundedTraversal,
+  runForeignNearestBounded,
+  runForeignRectBounded,
   type RTreeNode,
   type SearchDirection,
   type SpatialItem,
@@ -19,7 +26,15 @@ import {
 } from './spatial-traversal.js';
 import type { BoxRect } from './types/bounds.js';
 
-export { obbIntersects, rectToOrientedQuad, sdRoundedBox };
+export {
+  DEFAULT_SPATIAL_MAX_ENTRIES,
+  DEFAULT_SPATIAL_MAX_NODES,
+  DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
+  DEFAULT_SPATIAL_MAX_RESULTS,
+  obbIntersects,
+  rectToOrientedQuad,
+  sdRoundedBox,
+};
 export type {
   ObbIntersectionResult,
   OrientedQuad,
@@ -78,11 +93,6 @@ export interface BoundedNearestQueryResult<T> {
   readonly predicateCalls: number;
 }
 
-export const DEFAULT_SPATIAL_MAX_RESULTS = 128;
-export const DEFAULT_SPATIAL_MAX_NODES = 256;
-export const DEFAULT_SPATIAL_MAX_ENTRIES = 384;
-export const DEFAULT_SPATIAL_MAX_PREDICATE_CALLS = 384;
-
 export interface SpatialIndex<T> {
   readonly size: number;
   queryRect(
@@ -134,13 +144,44 @@ interface BoundedSpatialOps<T> {
   readonly nearestBounded: BoundedSpatialIndex<T>['nearestBounded'];
 }
 
-// Module-private registry mapping every `buildSpatialIndex` return value to its
-// visit-bounded traversal methods without adding properties to the public SDK object.
+// Module-private registries mapping every `buildSpatialIndex` object and its
+// bound methods to visit-bounded traversal ops without changing the public SDK.
 const BOUNDED_OPS_BY_INDEX = new WeakMap<object, BoundedSpatialOps<unknown>>();
+const BOUNDED_QUERY_BY_FN = new WeakMap<
+  (...args: never[]) => unknown,
+  BoundedSpatialIndex<unknown>['queryBounded']
+>();
+const BOUNDED_NEAREST_BY_FN = new WeakMap<
+  (...args: never[]) => unknown,
+  BoundedSpatialIndex<unknown>['nearestBounded']
+>();
 
-function getBoundedOps<T>(index: SpatialIndex<T>): BoundedSpatialOps<T> | undefined {
-  if (isBoundedSpatialIndex(index)) return index;
-  return BOUNDED_OPS_BY_INDEX.get(index) as BoundedSpatialOps<T> | undefined;
+function getBoundedQuery<T>(
+  index: SpatialIndex<T>,
+): BoundedSpatialIndex<T>['queryBounded'] | undefined {
+  if (isBoundedSpatialIndex(index)) return index.queryBounded;
+  const byObj = BOUNDED_OPS_BY_INDEX.get(index) as BoundedSpatialOps<T> | undefined;
+  if (byObj) return byObj.queryBounded;
+  if (typeof index.queryRectWithStats === 'function') {
+    return BOUNDED_QUERY_BY_FN.get(
+      index.queryRectWithStats as unknown as (...args: never[]) => unknown,
+    ) as BoundedSpatialIndex<T>['queryBounded'] | undefined;
+  }
+  return undefined;
+}
+
+function getBoundedNearest<T>(
+  index: SpatialIndex<T>,
+): BoundedSpatialIndex<T>['nearestBounded'] | undefined {
+  if (isBoundedSpatialIndex(index)) return index.nearestBounded;
+  const byObj = BOUNDED_OPS_BY_INDEX.get(index) as BoundedSpatialOps<T> | undefined;
+  if (byObj) return byObj.nearestBounded;
+  if (typeof index.queryNearestInDirection === 'function') {
+    return BOUNDED_NEAREST_BY_FN.get(
+      index.queryNearestInDirection as unknown as (...args: never[]) => unknown,
+    ) as BoundedSpatialIndex<T>['nearestBounded'] | undefined;
+  }
+  return undefined;
 }
 
 export function isBoundedSpatialIndex<T>(index: SpatialIndex<T>): index is BoundedSpatialIndex<T> {
@@ -153,9 +194,9 @@ export function isBoundedSpatialIndex<T>(index: SpatialIndex<T>): index is Bound
 
 /**
  * Safely runs a visit-bounded rect query against any `SpatialIndex<T>`.
- * Uses native visit-bounded traversal for both `buildBoundedSpatialIndex` and
- * public `buildSpatialIndex` instances (via WeakMap), and enforces wrapped
- * predicate/visit bounds on foreign/custom `SpatialIndex` mock objects.
+ * Uses native visit-bounded traversal for `buildBoundedSpatialIndex`,
+ * `buildSpatialIndex`, and shallow copies (`{ ...buildSpatialIndex(items) }`),
+ * and enforces entry/predicate visit caps on foreign/custom `SpatialIndex` mocks.
  */
 export function querySpatialBounded<T>(
   index: SpatialIndex<T>,
@@ -165,88 +206,19 @@ export function querySpatialBounded<T>(
   maxY: number,
   options: BoundedQueryOptions<T> = {},
 ): BoundedRectQueryResult<T> {
-  const ops = getBoundedOps(index);
-  if (ops) {
-    return ops.queryBounded(minX, minY, maxX, maxY, options);
+  const boundedQuery = getBoundedQuery(index);
+  if (boundedQuery) {
+    return boundedQuery(minX, minY, maxX, maxY, options);
   }
-  const maxNodes = options.budget
-    ? Math.min(
-        normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
-        Math.max(0, Math.floor(options.budget.nodesRemaining)),
-      )
-    : normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES);
-  const maxEntries = options.budget
-    ? Math.min(
-        normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
-        Math.max(0, Math.floor(options.budget.entriesRemaining)),
-      )
-    : normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES);
-  const maxPred = options.budget
-    ? Math.min(
-        normalizeCap(options.maxPredicateCalls, DEFAULT_SPATIAL_MAX_PREDICATE_CALLS),
-        Math.max(0, Math.floor(options.budget.predicateCallsRemaining)),
-      )
-    : normalizeCap(options.maxPredicateCalls, DEFAULT_SPATIAL_MAX_PREDICATE_CALLS);
-  const maxResults = normalizeCap(options.maxResults, DEFAULT_SPATIAL_MAX_RESULTS);
-  if (maxResults <= 0) {
-    return {
-      items: [],
-      complete: false,
-      reason: 'max-results',
-      nodesVisited: 0,
-      entriesVisited: 0,
-      predicateCalls: 0,
-    };
-  }
-
-  let wrappedPredCalls = 0;
-  let predBudgetExceeded = false;
-  const innerPred = options.predicate;
-  const wrappedPredicate = innerPred
-    ? (candidate: T): boolean => {
-        if (wrappedPredCalls >= maxPred) {
-          predBudgetExceeded = true;
-          return false;
-        }
-        wrappedPredCalls++;
-        return innerPred(candidate);
-      }
-    : undefined;
-
-  const res = index.queryRectWithStats(minX, minY, maxX, maxY, maxResults, wrappedPredicate);
-  const nodesVisited = Math.max(0, res.nodesVisited);
-  const entriesVisited = Math.max(res.examined, wrappedPredCalls);
-  const predicateCalls = Math.max(res.predicateCalls, wrappedPredCalls);
-  if (options.budget) {
-    options.budget.nodesRemaining = Math.max(0, options.budget.nodesRemaining - nodesVisited);
-    options.budget.entriesRemaining = Math.max(0, options.budget.entriesRemaining - entriesVisited);
-    options.budget.predicateCallsRemaining = Math.max(
-      0,
-      options.budget.predicateCallsRemaining - predicateCalls,
-    );
-  }
-
-  let reason: SpatialStopReason | undefined;
-  if (predBudgetExceeded || predicateCalls > maxPred) reason = 'max-predicate-calls';
-  else if (nodesVisited > maxNodes) reason = 'max-nodes';
-  else if (entriesVisited > maxEntries) reason = 'max-entries';
-  else if (res.truncated) reason = 'max-results';
-
-  return {
-    items: res.values,
-    complete: reason === undefined,
-    ...(reason ? { reason } : {}),
-    nodesVisited,
-    entriesVisited,
-    predicateCalls,
-  };
+  return runForeignRectBounded(index, minX, minY, maxX, maxY, options);
 }
 
 /**
  * Safely runs a visit-bounded directional nearest query against any `SpatialIndex<T>`.
- * Uses native visit-bounded min-heap traversal for `buildSpatialIndex` /
- * `buildBoundedSpatialIndex`, and wraps predicates with visit-cap accounting
- * for foreign/custom `SpatialIndex` mock objects.
+ * Uses native visit-bounded min-heap traversal for `buildBoundedSpatialIndex`,
+ * `buildSpatialIndex`, and shallow copies (`{ ...buildSpatialIndex(items) }`).
+ * Refuses unbounded scans on oversized foreign `SpatialIndex` mocks where
+ * internal geometry visits cannot be bounded, returning `complete: false`.
  */
 export function nearestSpatialBounded<T>(
   index: SpatialIndex<T>,
@@ -255,99 +227,17 @@ export function nearestSpatialBounded<T>(
   predicate: (candidate: T) => boolean,
   options: BoundedNearestOptions = {},
 ): BoundedNearestQueryResult<T> {
-  const ops = getBoundedOps(index);
-  if (ops) {
-    return ops.nearestBounded(origin, direction, predicate, options);
+  const boundedNearest = getBoundedNearest(index);
+  if (boundedNearest) {
+    return boundedNearest(origin, direction, predicate, options);
   }
-  const maxNodes = options.budget
-    ? Math.min(
-        normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
-        Math.max(0, Math.floor(options.budget.nodesRemaining)),
-      )
-    : normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES);
-  const maxEntries = options.budget
-    ? Math.min(
-        normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
-        Math.max(0, Math.floor(options.budget.entriesRemaining)),
-      )
-    : normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES);
-  const maxPred = options.budget
-    ? Math.min(
-        normalizeCap(options.maxPredicateCalls, DEFAULT_SPATIAL_MAX_PREDICATE_CALLS),
-        Math.max(0, Math.floor(options.budget.predicateCallsRemaining)),
-      )
-    : normalizeCap(options.maxPredicateCalls, DEFAULT_SPATIAL_MAX_PREDICATE_CALLS);
-
-  if (maxNodes <= 0) {
-    return {
-      items: [],
-      best: null,
-      complete: false,
-      reason: 'max-nodes',
-      nodesVisited: 0,
-      entriesVisited: 0,
-      predicateCalls: 0,
-    };
-  }
-
-  let predCalls = 0;
-  let predExceeded = false;
-  let entriesExceeded = false;
-  const wrappedPredicate = (candidate: T): boolean => {
-    if (predCalls >= maxEntries) {
-      entriesExceeded = true;
-      return false;
-    }
-    if (predCalls >= maxPred) {
-      predExceeded = true;
-      return false;
-    }
-    predCalls++;
-    return predicate(candidate);
-  };
-
-  const hit = index.queryNearestInDirection(origin, direction, wrappedPredicate, options.maxDistance);
-  if (options.budget) {
-    options.budget.entriesRemaining = Math.max(0, options.budget.entriesRemaining - predCalls);
-    options.budget.predicateCallsRemaining = Math.max(
-      0,
-      options.budget.predicateCallsRemaining - predCalls,
-    );
-  }
-
-  if (predExceeded || entriesExceeded) {
-    return {
-      items: [],
-      best: null,
-      complete: false,
-      reason: predExceeded ? 'max-predicate-calls' : 'max-entries',
-      nodesVisited: 0,
-      entriesVisited: predCalls,
-      predicateCalls: predCalls,
-    };
-  }
-
-  return {
-    items: hit ? [hit] : [],
-    best: hit,
-    complete: true,
-    nodesVisited: 0,
-    entriesVisited: predCalls,
-    predicateCalls: predCalls,
-  };
+  return runForeignNearestBounded(index, origin, direction, predicate, options);
 }
 
 const DEFAULT_NODE_CAPACITY = 16;
 
 function spatialOrderKey<T>(item: SpatialItem<T>): string {
   return typeof item.orderKey === 'number' ? String(item.orderKey) : item.orderKey;
-}
-
-function normalizeCap(value: number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
-  if (value === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return Math.floor(value);
 }
 
 function computeNodeBounds<T>(
@@ -530,7 +420,7 @@ export function buildBoundedSpatialIndex<T>(
     maxY: number,
     options: BoundedQueryOptions<T> = {},
   ): BoundedRectQueryResult<T> => {
-    const maxResults = normalizeCap(options.maxResults, DEFAULT_SPATIAL_MAX_RESULTS);
+    const maxResults = normalizeSpatialCap(options.maxResults, DEFAULT_SPATIAL_MAX_RESULTS);
     if (maxResults <= 0) {
       return {
         items: [],
@@ -549,9 +439,9 @@ export function buildBoundedSpatialIndex<T>(
       maxX,
       maxY,
       filterChildrenOnPush: true,
-      maxNodes: normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
-      maxEntries: normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
-      maxPredicateCalls: normalizeCap(
+      maxNodes: normalizeSpatialCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
+      maxEntries: normalizeSpatialCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
+      maxPredicateCalls: normalizeSpatialCap(
         options.maxPredicateCalls,
         DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
       ),
@@ -581,14 +471,13 @@ export function buildBoundedSpatialIndex<T>(
     options: BoundedNearestOptions = {},
   ): BoundedNearestQueryResult<T> => {
     const maxDistance = options.maxDistance ?? 160;
-    // Match legacy `queryNearestInDirection`'s `< maxDistance + 0.001` acceptance boundary
-    // and pad the broad-phase corridor by float slack so STR leaf splits never alter results.
+    // Match `a829fde` `queryNearestInDirection` exactly: corridor uses `maxDistance`
+    // while initial bestGap (`maxDistance + 0.001`) accepts `gap <= maxDistance + 0.001`.
     const effectiveMaxGap = maxDistance + 0.001;
-    const corridorDist = effectiveMaxGap + Math.max(1e-6, Math.abs(maxDistance) * 1e-12);
     const { minX, minY, maxX, maxY } = computeDirectionalCorridor(
       origin,
       direction,
-      corridorDist,
+      maxDistance,
     );
     const nodeLowerBound = (node: RTreeNode<T>): number =>
       directionalNodeLowerBound(node, origin, direction);
@@ -606,28 +495,28 @@ export function buildBoundedSpatialIndex<T>(
       maxX,
       maxY,
       filterChildrenOnPush: true,
-      maxNodes: normalizeCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
-      maxEntries: normalizeCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
-      maxPredicateCalls: normalizeCap(
+      maxNodes: normalizeSpatialCap(options.maxNodesVisited, DEFAULT_SPATIAL_MAX_NODES),
+      maxEntries: normalizeSpatialCap(options.maxEntriesVisited, DEFAULT_SPATIAL_MAX_ENTRIES),
+      maxPredicateCalls: normalizeSpatialCap(
         options.maxPredicateCalls,
         DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
       ),
       budget: options.budget,
       nodeLowerBound,
       canStopOptimally: (top) =>
-        top.lb >= effectiveMaxGap ||
+        top.lb > effectiveMaxGap ||
         (hasBest &&
           (top.lb > bestGap ||
             (top.lb === bestGap &&
               compareCanonicalStrings(top.node.minOrderKey, bestOrderKey) > 0))),
       shouldPushChild: (child, lb) =>
-        lb < effectiveMaxGap &&
+        lb <= effectiveMaxGap &&
         (!hasBest ||
           lb < bestGap ||
           (lb === bestGap && compareCanonicalStrings(child.minOrderKey, bestOrderKey) <= 0)),
       testGeometry: (it, orderKey) => {
         const gap = directionalItemGap(it, origin, direction);
-        if (gap < 0 || gap >= effectiveMaxGap) return false;
+        if (gap < 0 || gap > effectiveMaxGap) return false;
         if (
           hasBest &&
           (gap > bestGap ||
@@ -719,8 +608,7 @@ export function buildBoundedSpatialIndex<T>(
     let bestItem: T | null = null;
     let bestGap = maxDistance + 0.001;
     let bestOrderKey = '';
-    const corridorDist = bestGap + Math.max(1e-6, Math.abs(maxDistance) * 1e-12);
-    const { minX, minY, maxX, maxY } = computeDirectionalCorridor(origin, direction, corridorDist);
+    const { minX, minY, maxX, maxY } = computeDirectionalCorridor(origin, direction, maxDistance);
 
     const stack: RTreeNode<T>[] = [root];
     while (stack.length > 0) {
@@ -784,5 +672,13 @@ export function buildSpatialIndex<T>(
     queryBounded: idx.queryBounded,
     nearestBounded: idx.nearestBounded,
   });
+  BOUNDED_QUERY_BY_FN.set(
+    pub.queryRectWithStats as unknown as (...args: never[]) => unknown,
+    idx.queryBounded as BoundedSpatialIndex<unknown>['queryBounded'],
+  );
+  BOUNDED_NEAREST_BY_FN.set(
+    pub.queryNearestInDirection as unknown as (...args: never[]) => unknown,
+    idx.nearestBounded as BoundedSpatialIndex<unknown>['nearestBounded'],
+  );
   return pub;
 }

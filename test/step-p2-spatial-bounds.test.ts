@@ -20,6 +20,21 @@ import type { VisualAtom } from '../src/core/types/atom.js';
 const VIEWPORT = { width: 1440, height: 900 };
 const VIEWPORT_RECT = makeBoxRect(0, 0, 1440, 900);
 
+function makeRawBoxRect(left: number, top: number, right: number, bottom: number) {
+  const width = right - left;
+  const height = bottom - top;
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width,
+    height,
+    midX: left + width / 2,
+    midY: top + height / 2,
+  };
+}
+
 function makeAtom(
   id: string,
   left: number,
@@ -38,6 +53,28 @@ function makeAtom(
     regionId: 'main',
     ancestorAtomIds: [],
     rect: makeBoxRect(left, top, left + width, top + height),
+    ...extra,
+  };
+}
+
+function makeRawAtom(
+  id: string,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  extra: Partial<VisualAtom> = {},
+): VisualAtom {
+  return {
+    id,
+    kind: 'control',
+    subKind: 'button',
+    tag: 'button',
+    label: id,
+    selector: `#${id}`,
+    regionId: 'main',
+    ancestorAtomIds: [],
+    rect: makeRawBoxRect(left, top, left + width, top + height),
     ...extra,
   };
 }
@@ -495,33 +532,89 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
     const legacyHit = idx.queryNearestInDirection(origin, 'bottom', () => true);
     expect(legacyHit).toBeNull();
 
-    // Heading repro 1: y=0..10, h3 y=20..30, lower top=150.001 (gap=120.00099999999999 < 120.001 -> deltaPx=110)
-    // Heading repro 2: bottom=190, h3 y=200..230, lower top=350.0005 (gap=120.0005 < 120.001 -> deltaPx=110)
-    // Both must be 100% invariant to adding distant controls that force STR leaf splits!
-    const distantDecoys = Array.from({ length: 24 }, (_, i) =>
-      makeAtom(`far-${i}`, 600 + (i % 6) * 100, i * 40, 40, 20),
-    );
+    // Blocker 2: exact unrounded float parity against a829fde corridor (`maxDistance`)
+    // and acceptance (`gap <= maxDistance + 0.001`):
+    // 2a. Exact unrounded `y=0..10`, `h3 y=20..30`, `top=150.001` (`gap = 120.001 <= 120.001`) -> deltaPx=110.
     const case1 = [
-      makeAtom('u1', 100, 0, 200, 10),
-      makeAtom('h1', 100, 20, 200, 10, { kind: 'heading', subKind: 'heading', tag: 'h3' }),
-      makeAtom('l1', 100, 150.001, 200, 20),
+      makeRawAtom('u1', 100, 0, 200, 10),
+      makeRawAtom('h1', 100, 20, 200, 10, { kind: 'heading', subKind: 'heading', tag: 'h3' }),
+      makeRawAtom('l1', 100, 150.001, 200, 20),
     ];
+    expect(case1[2].rect.top).toBe(150.001);
+    const res1 = analyzeSpacingAndGeometry(case1, VIEWPORT);
+    const prox1 = res1.findings.filter((f) => f.rule === 'heading-proximity-violation');
+    expect(prox1).toHaveLength(1);
+    expect(prox1[0].deltaPx).toBe(110);
+
+    // 2b. Public `queryNearestInDirection` (and `nearestBounded`) with `h3 y=200..230`,
+    // `maxDistance=120`, single item `top=350.0005` must return `null` just like a829fde
+    // because the root leaf has `minY=350.0005 > origin.bottom + maxDistance = 350`.
+    const singleIdx = buildBoundedSpatialIndex([
+      { minX: 100, maxX: 300, minY: 350.0005, maxY: 380.0005, orderKey: 'only', value: 'only' },
+    ]);
+    const h3Origin = makeRawBoxRect(100, 200, 300, 230);
+    expect(singleIdx.queryNearestInDirection(h3Origin, 'bottom', () => true, 120)).toBeNull();
+    const singleBounded = singleIdx.nearestBounded(h3Origin, 'bottom', () => true, {
+      maxDistance: 120,
+    });
+    expect(singleBounded.complete).toBe(true);
+    expect(singleBounded.best).toBeNull();
+
+    // 2c. Exact unrounded `y=160..190`, `h3 y=200..230`, `top=350.0005`:
+    // Alone (3 items in 1 leaf): reports deltaPx=110 just like a829fde.
+    // With 7 distant same-column controls before & 7 after (17 items -> STR splits
+    // into 2 slices where slice 1 starts at minY=350.0005 > 350): returns 0 findings
+    // just like a829fde!
     const case2 = [
-      makeAtom('u2', 100, 160, 200, 30),
-      makeAtom('h2', 100, 200, 200, 30, { kind: 'heading', subKind: 'heading', tag: 'h3' }),
-      makeAtom('l2', 100, 350.0005, 200, 30),
+      makeRawAtom('u2', 100, 160, 200, 30),
+      makeRawAtom('h2', 100, 200, 200, 30, { kind: 'heading', subKind: 'heading', tag: 'h3' }),
+      makeRawAtom('l2', 100, 350.0005, 200, 30),
     ];
-    for (const baseAtoms of [case1, case2]) {
-      for (const atoms of [baseAtoms, [...distantDecoys.slice(0, 12), ...baseAtoms, ...distantDecoys.slice(12)]]) {
-        const res = analyzeSpacingAndGeometry(atoms, VIEWPORT);
-        const prox = res.findings.filter((f) => f.rule === 'heading-proximity-violation');
-        expect(prox).toHaveLength(1);
-        expect(prox[0].deltaPx).toBe(110);
-      }
-    }
+    expect(case2[2].rect.top).toBe(350.0005);
+    const res2Solo = analyzeSpacingAndGeometry(case2, VIEWPORT);
+    const prox2Solo = res2Solo.findings.filter((f) => f.rule === 'heading-proximity-violation');
+    expect(prox2Solo).toHaveLength(1);
+    expect(prox2Solo[0].deltaPx).toBe(110);
+
+    const before7 = Array.from({ length: 7 }, (_, i) =>
+      makeRawAtom(`pre-${i}`, 100, -700 + i * 80, 200, 30),
+    );
+    const after7 = Array.from({ length: 7 }, (_, i) =>
+      makeRawAtom(`post-${i}`, 100, 500 + i * 80, 200, 30),
+    );
+    const splitAtoms = [...before7, ...case2, ...after7];
+    const res2Split = analyzeSpacingAndGeometry(splitAtoms, VIEWPORT);
+    expect(res2Split.findings.filter((f) => f.rule === 'heading-proximity-violation')).toEqual([]);
+
+    // Confirm queryNearestInDirection and nearestBounded agree on the 17-item split index too.
+    const splitIdx = buildBoundedSpatialIndex(
+      splitAtoms.map((atom, idx) => ({
+        minX: atom.rect.left,
+        minY: atom.rect.top,
+        maxX: atom.rect.right,
+        maxY: atom.rect.bottom,
+        orderKey: String(idx).padStart(4, '0'),
+        value: atom.id,
+      })),
+    );
+    const legSplit = splitIdx.queryNearestInDirection(
+      case2[1].rect,
+      'bottom',
+      (id) => id !== 'h2',
+      120,
+    );
+    const bndSplit = splitIdx.nearestBounded(
+      case2[1].rect,
+      'bottom',
+      (id) => id !== 'h2',
+      { maxDistance: 120 },
+    );
+    expect(legSplit).toBeNull();
+    expect(bndSplit.complete).toBe(true);
+    expect(bndSplit.best).toBeNull();
   });
 
-  it('Edge Case 1: enforces visit budgets on external buildSpatialIndex via WeakMap and wraps foreign mock indexes', () => {
+  it('Edge Case 1 & Round 3 Blocker 1: enforces visit budgets on external, shallow-copied, and foreign SpatialIndex instances', () => {
     // 1a. External buildSpatialIndex passed as 4th arg to analyzeSpacingAndGeometry still enforces visit caps & visitBudget!
     const c1 = makeAtom('ctrl-1', 100, 100, 40, 30);
     const c2 = makeAtom('ctrl-2', 500, 500, 40, 30);
@@ -555,21 +648,107 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
       reasons: { 'max-entries': expect.any(Number) },
     });
 
-    // 1b. Foreign custom SpatialIndex mock calling predicate 5,000 times must NOT return complete:true with 0 counts!
-    const foreignMock: SpatialIndex<number> = {
-      size: 5000,
+    // 1b. Shallow copy `{ ...buildSpatialIndex(items) }` enforces `maxEntriesVisited=7` even with `maxPredicateCalls=5000`
+    // and caps `minY` reads on 5,000 `[0,0,10,20]` items in `nearestSpatialBounded`!
+    let spyActive = false;
+    let minYReads = 0;
+    const overlap5000 = Array.from({ length: 5000 }, (_, i) => ({
+      minX: 0,
+      maxX: 10,
+      get minY() {
+        if (spyActive) minYReads++;
+        return 0;
+      },
+      maxY: 20,
+      orderKey: String(i).padStart(4, '0'),
+      value: i,
+    }));
+    const shallowCopy: SpatialIndex<number> = { ...buildSpatialIndex(overlap5000) };
+
+    let copyRectPredCalls = 0;
+    const copyRectOut = querySpatialBounded(shallowCopy, 0, 0, 10, 20, {
+      maxEntriesVisited: 7,
+      maxPredicateCalls: 5000,
+      predicate: () => {
+        copyRectPredCalls++;
+        return false;
+      },
+    });
+    expect(copyRectOut.complete).toBe(false);
+    expect(copyRectOut.reason).toBe('max-entries');
+    expect(copyRectOut.entriesVisited).toBe(7);
+    expect(copyRectPredCalls).toBe(7);
+
+    spyActive = true;
+    minYReads = 0;
+    const copyNearestOut = nearestSpatialBounded(
+      shallowCopy,
+      makeRawBoxRect(0, 0, 10, 10),
+      'bottom',
+      () => false,
+      { maxEntriesVisited: 7 },
+    );
+    spyActive = false;
+    expect(copyNearestOut.complete).toBe(false);
+    expect(copyNearestOut.reason).toBe('max-entries');
+    expect(copyNearestOut.best).toBeNull();
+    expect(copyNearestOut.entriesVisited).toBe(7);
+    expect(minYReads).toBeLessThanOrEqual(14);
+
+    // 1c. Truly opaque foreign wrapper around a 5,000-item index (fresh method closures -> misses WeakMaps):
+    // `nearestSpatialBounded` MUST NOT run unbounded `queryNearestInDirection` (0 minY reads, complete: false),
+    // and `querySpatialBounded` MUST cap predicate calls at `maxEntriesVisited=7` even when `maxPredicateCalls=5000`!
+    const real5000 = buildSpatialIndex(overlap5000);
+    const opaqueWrapper: SpatialIndex<number> = {
+      size: real5000.size,
+      queryRect: (...args) => real5000.queryRect(...args),
+      queryRectWithStats: (...args) => real5000.queryRectWithStats(...args),
+      queryNearestInDirection: (...args) => real5000.queryNearestInDirection(...args),
+    };
+    let opaqueRectPredCalls = 0;
+    const opaqueRectOut = querySpatialBounded(opaqueWrapper, 0, 0, 10, 20, {
+      maxEntriesVisited: 7,
+      maxPredicateCalls: 5000,
+      predicate: () => {
+        opaqueRectPredCalls++;
+        return false;
+      },
+    });
+    expect(opaqueRectOut.complete).toBe(false);
+    expect(opaqueRectOut.reason).toBe('max-entries');
+    expect(opaqueRectPredCalls).toBe(7);
+
+    spyActive = true;
+    minYReads = 0;
+    const opaqueNearestOut = nearestSpatialBounded(
+      opaqueWrapper,
+      makeRawBoxRect(0, 0, 10, 10),
+      'bottom',
+      () => false,
+      { maxEntriesVisited: 7 },
+    );
+    spyActive = false;
+    expect(opaqueNearestOut.complete).toBe(false);
+    expect(opaqueNearestOut.reason).toBe('max-entries');
+    expect(opaqueNearestOut.best).toBeNull();
+    expect(minYReads).toBe(0);
+
+    // 1d. Small foreign custom SpatialIndex mock still enforces maxPredicateCalls cleanly.
+    const smallForeignMock: SpatialIndex<number> = {
+      size: 100,
       queryRect: () => [],
       queryRectWithStats: (_x1, _y1, _x2, _y2, _max, pred) => {
-        for (let i = 0; i < 5000; i++) pred?.(i);
-        return { values: [], truncated: false, examined: 5000, predicateCalls: 5000, nodesVisited: 100 };
+        for (let i = 0; i < 100; i++) pred?.(i);
+        return { values: [], truncated: false, examined: 100, predicateCalls: 100, nodesVisited: 10 };
       },
       queryNearestInDirection: (_origin, _dir, pred) => {
-        for (let i = 0; i < 5000; i++) pred(i);
+        for (let i = 0; i < 100; i++) pred(i);
         return null;
       },
     };
     let innerRectCalls = 0;
-    const rectOut = querySpatialBounded(foreignMock, 0, 0, 10, 10, {
+    const rectOut = querySpatialBounded(smallForeignMock, 0, 0, 10, 10, {
+      maxEntriesVisited: 100,
       maxPredicateCalls: 25,
       predicate: () => {
         innerRectCalls++;
@@ -583,20 +762,20 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
 
     let innerNearestCalls = 0;
     const nearOut = nearestSpatialBounded(
-      foreignMock,
+      smallForeignMock,
       makeBoxRect(0, 0, 10, 10),
       'bottom',
       () => {
         innerNearestCalls++;
         return false;
       },
-      { maxPredicateCalls: 25 },
+      { maxEntriesVisited: 100, maxPredicateCalls: 25 },
     );
     expect(nearOut.complete).toBe(false);
     expect(nearOut.reason).toBe('max-predicate-calls');
     expect(nearOut.best).toBeNull();
     expect(innerNearestCalls).toBe(25);
     expect(nearOut.predicateCalls).toBe(25);
-    expect(nearOut.entriesVisited).toBe(25);
+    expect(nearOut.entriesVisited).toBe(26); // 25 evaluated + 26th entry stopped on predicate cap
   });
 });
