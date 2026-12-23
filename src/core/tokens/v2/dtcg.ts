@@ -1,0 +1,404 @@
+import { isPlainObject, normalizeHexColor } from './validate.js';
+
+export const DTCG_FORMAT_VERSION = '2025.10';
+export const MAX_DTCG_DEPTH = 32;
+export const MAX_DTCG_TOKENS = 4_096;
+export const MAX_DTCG_EXPANSIONS = 8_192;
+
+const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+const SUPPORTED_TYPES: ReadonlySet<string> = new Set(['dimension', 'color']);
+const SUPPORTED_DIM_UNITS: ReadonlySet<string> = new Set(['px', 'rem']);
+const UNSUPPORTED_COMPOSITE_TYPES: ReadonlySet<string> = new Set([
+  'typography',
+  'shadow',
+  'border',
+  'transition',
+  'gradient',
+  'strokeStyle',
+  'cubicBezier',
+  'fontFamily',
+  'fontWeight',
+  'duration',
+  'number',
+]);
+
+export type ResolvedDtcgToken =
+  | Readonly<{
+      path: string;
+      type: 'dimension';
+      value: number;
+      unit: 'px' | 'rem';
+    }>
+  | Readonly<{
+      path: string;
+      type: 'color';
+      colorSpace: 'srgb';
+      components: readonly [number, number, number];
+      alpha: number;
+      hex: string;
+    }>;
+
+export interface ParsedDtcgTokens {
+  readonly formatVersion: typeof DTCG_FORMAT_VERSION;
+  readonly tokens: Readonly<Record<string, ResolvedDtcgToken>>;
+  readonly stats: Readonly<{
+    tokenCount: number;
+    expansions: number;
+  }>;
+}
+
+interface RawTokenEntry {
+  readonly path: string;
+  readonly node: Record<string, unknown>;
+  readonly inheritedType?: string;
+}
+
+function assertSafeKey(key: string, path: string): void {
+  if (FORBIDDEN_KEYS.has(key)) {
+    throw new TypeError(`Forbidden prototype key "${key}" at ${path}`);
+  }
+  if (!key.startsWith('$') && (key.includes('{') || key.includes('}') || key.includes('.'))) {
+    throw new RangeError(`Invalid DTCG token/group name "${key}" at ${path}`);
+  }
+}
+
+function rgbFloatToHex(r: number, g: number, b: number): string {
+  const toByte = (v: number): string => {
+    const byte = Math.max(0, Math.min(255, Math.round(v * 255)));
+    return byte.toString(16).padStart(2, '0');
+  };
+  return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
+}
+
+function parseColorValue(raw: unknown, path: string): Extract<ResolvedDtcgToken, { type: 'color' }> {
+  if (!isPlainObject(raw)) {
+    throw new TypeError(`DTCG 2025.10 color $value at "${path}" must be a color object`);
+  }
+  for (const key of Object.keys(raw)) {
+    if (FORBIDDEN_KEYS.has(key)) {
+      throw new TypeError(`Forbidden prototype key "${key}" at ${path}.$value`);
+    }
+    if (!['colorSpace', 'components', 'alpha', 'hex'].includes(key)) {
+      throw new TypeError(`Unknown color property "${key}" at ${path}.$value`);
+    }
+  }
+  if (raw.colorSpace !== 'srgb') {
+    throw new RangeError(
+      `Unsupported DTCG colorSpace "${String(raw.colorSpace)}" at "${path}" (only "srgb" is supported)`,
+    );
+  }
+  if (!Array.isArray(raw.components) || raw.components.length !== 3) {
+    throw new TypeError(`DTCG sRGB color at "${path}" requires exactly 3 numeric components`);
+  }
+  const comps: [number, number, number] = [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    const c = raw.components[i];
+    if (typeof c !== 'number' || !Number.isFinite(c) || c < 0 || c > 1) {
+      throw new RangeError(
+        `DTCG sRGB component[${i}] at "${path}" must be a finite number in [0, 1]`,
+      );
+    }
+    comps[i] = c;
+  }
+  let alpha = 1;
+  if (raw.alpha !== undefined) {
+    if (typeof raw.alpha !== 'number' || !Number.isFinite(raw.alpha) || raw.alpha < 0 || raw.alpha > 1) {
+      throw new RangeError(`DTCG color alpha at "${path}" must be a finite number in [0, 1]`);
+    }
+    alpha = raw.alpha;
+  }
+  const hex =
+    raw.hex !== undefined
+      ? normalizeHexColor(raw.hex, `${path}.$value.hex`)
+      : rgbFloatToHex(comps[0], comps[1], comps[2]);
+
+  return {
+    path,
+    type: 'color',
+    colorSpace: 'srgb',
+    components: comps,
+    alpha,
+    hex,
+  };
+}
+
+function parseDimensionValue(
+  raw: unknown,
+  path: string,
+): Extract<ResolvedDtcgToken, { type: 'dimension' }> {
+  if (!isPlainObject(raw)) {
+    throw new TypeError(`DTCG 2025.10 dimension $value at "${path}" must be a { value, unit } object`);
+  }
+  for (const key of Object.keys(raw)) {
+    if (FORBIDDEN_KEYS.has(key)) {
+      throw new TypeError(`Forbidden prototype key "${key}" at ${path}.$value`);
+    }
+    if (key !== 'value' && key !== 'unit') {
+      throw new TypeError(`Unknown dimension property "${key}" at ${path}.$value`);
+    }
+  }
+  if (typeof raw.value !== 'number' || !Number.isFinite(raw.value) || raw.value < 0) {
+    throw new RangeError(`DTCG dimension value at "${path}" must be a finite non-negative number`);
+  }
+  if (typeof raw.unit !== 'string' || !SUPPORTED_DIM_UNITS.has(raw.unit)) {
+    throw new RangeError(
+      `Unsupported DTCG dimension unit "${String(raw.unit)}" at "${path}" (only "px" and "rem" are supported)`,
+    );
+  }
+  return {
+    path,
+    type: 'dimension',
+    value: raw.value,
+    unit: raw.unit as 'px' | 'rem',
+  };
+}
+
+function decodeJsonPointerSegment(seg: string): string {
+  return seg.replace(/~1/g, '/').replace(/~0/g, '~');
+}
+
+function resolveLocalJsonPointer(ref: string, path: string): string {
+  if (!ref.startsWith('#/')) {
+    throw new RangeError(
+      `External or non-local JSON Pointer $ref "${ref}" at "${path}" is not allowed`,
+    );
+  }
+  const rawSegments = ref.slice(2).split('/');
+  if (rawSegments.length === 0 || rawSegments.length > MAX_DTCG_DEPTH) {
+    throw new RangeError(`Invalid JSON Pointer $ref "${ref}" at "${path}"`);
+  }
+  const decoded: string[] = [];
+  for (const rawSeg of rawSegments) {
+    const seg = decodeJsonPointerSegment(rawSeg);
+    if (!seg || FORBIDDEN_KEYS.has(seg)) {
+      throw new RangeError(`Forbidden or empty segment in $ref "${ref}" at "${path}"`);
+    }
+    decoded.push(seg);
+  }
+  // If pointer ends with $value, strip trailing $value to address the token itself.
+  if (decoded[decoded.length - 1] === '$value') {
+    decoded.pop();
+  }
+  if (decoded.length === 0) {
+    throw new RangeError(`Invalid JSON Pointer $ref "${ref}" at "${path}"`);
+  }
+  return decoded.join('.');
+}
+
+function extractAliasTarget(value: unknown, path: string): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const aliasMatch = /^\{([^{}]+)\}$/.exec(trimmed);
+    if (aliasMatch) {
+      const target = aliasMatch[1].trim();
+      if (!target) throw new RangeError(`Empty alias reference at "${path}"`);
+      for (const seg of target.split('.')) {
+        if (!seg || FORBIDDEN_KEYS.has(seg)) {
+          throw new RangeError(`Invalid alias reference "${value}" at "${path}"`);
+        }
+      }
+      return target;
+    }
+    return null;
+  }
+  if (isPlainObject(value) && Object.hasOwn(value, '$ref')) {
+    const keys = Object.keys(value);
+    if (keys.length !== 1 || typeof value.$ref !== 'string') {
+      throw new TypeError(`Invalid $ref object at "${path}"`);
+    }
+    return resolveLocalJsonPointer(value.$ref, path);
+  }
+  return null;
+}
+
+/**
+ * Parses and resolves the strict W3C DTCG Format 2025.10 + Color 2025.10 subset:
+ * - Supports: `dimension` (`px` | `rem`), `color` (`srgb`), inherited `$type`, `$value`, `$root`,
+ *   curly-brace `{alias}` references, and local JSON Pointer `$ref` (`#/...`).
+ * - Rejects: `$extends`, composite types, external `$ref`, reference cycles (3-color DFS),
+ *   prototype keys, unknown units, and excessive depth/expansion.
+ */
+export function parseDtcgTokens(raw: unknown): ParsedDtcgTokens {
+  if (!isPlainObject(raw)) {
+    throw new TypeError('DTCG document root must be a plain object');
+  }
+
+  const rawEntries = new Map<string, RawTokenEntry>();
+  const groupRoots = new Map<string, string>();
+
+  function collect(
+    node: Record<string, unknown>,
+    segments: readonly string[],
+    inheritedType: string | undefined,
+    depth: number,
+  ): void {
+    if (depth > MAX_DTCG_DEPTH) {
+      throw new RangeError(`DTCG nesting depth exceeded limit of ${MAX_DTCG_DEPTH}`);
+    }
+    const curPath = segments.join('.') || '<root>';
+
+    if (Object.hasOwn(node, '$extends')) {
+      throw new RangeError(`Unsupported DTCG "$extends" at "${curPath}"`);
+    }
+
+    let currentType = inheritedType;
+    if (Object.hasOwn(node, '$type')) {
+      if (typeof node.$type !== 'string') {
+        throw new TypeError(`DTCG "$type" at "${curPath}" must be a string`);
+      }
+      if (UNSUPPORTED_COMPOSITE_TYPES.has(node.$type) || !SUPPORTED_TYPES.has(node.$type)) {
+        throw new RangeError(
+          `Unsupported DTCG token $type "${node.$type}" at "${curPath}" (supported: dimension, color)`,
+        );
+      }
+      currentType = node.$type;
+    }
+
+    const hasValue = Object.hasOwn(node, '$value');
+    const hasRef = Object.hasOwn(node, '$ref');
+
+    if (hasValue || hasRef) {
+      if (segments.length === 0) {
+        throw new TypeError('DTCG root cannot itself be a token');
+      }
+      for (const k of Object.keys(node)) {
+        assertSafeKey(k, curPath);
+        if (!k.startsWith('$')) {
+          throw new TypeError(`DTCG token at "${curPath}" cannot contain child group key "${k}"`);
+        }
+        if (k === '$extends') {
+          throw new RangeError(`Unsupported DTCG "$extends" at "${curPath}"`);
+        }
+      }
+      if (rawEntries.size >= MAX_DTCG_TOKENS) {
+        throw new RangeError(`DTCG token count exceeded limit of ${MAX_DTCG_TOKENS}`);
+      }
+      rawEntries.set(curPath, { path: curPath, node, inheritedType: currentType });
+      return;
+    }
+
+    for (const key of Object.keys(node)) {
+      assertSafeKey(key, curPath);
+      if (key === '$root') {
+        const rootChild = node.$root;
+        if (!isPlainObject(rootChild)) {
+          throw new TypeError(`DTCG "$root" at "${curPath}" must be a token object`);
+        }
+        if (segments.length === 0) {
+          throw new TypeError('DTCG "$root" is only valid inside a named group');
+        }
+        const rootPath = `${curPath}.$root`;
+        groupRoots.set(curPath, rootPath);
+        collect(rootChild, [...segments, '$root'], currentType, depth + 1);
+        continue;
+      }
+      if (key.startsWith('$')) {
+        if (key !== '$type' && key !== '$description' && key !== '$deprecated' && key !== '$extensions') {
+          throw new TypeError(`Unknown DTCG reserved property "${key}" at "${curPath}"`);
+        }
+        continue;
+      }
+      const child = node[key];
+      if (!isPlainObject(child)) {
+        throw new TypeError(`DTCG member "${curPath}.${key}" must be an object`);
+      }
+      collect(child, [...segments, key], currentType, depth + 1);
+    }
+  }
+
+  collect(raw, [], undefined, 0);
+
+  // 3-color DFS: 0 = unvisited (white), 1 = visiting (gray), 2 = resolved (black)
+  const colorState = new Map<string, 0 | 1 | 2>();
+  const memo = new Map<string, ResolvedDtcgToken>();
+  let expansions = 0;
+
+  function resolveEntry(tokenPath: string, stack: string[]): ResolvedDtcgToken {
+    const canonicalPath = rawEntries.has(tokenPath)
+      ? tokenPath
+      : (groupRoots.get(tokenPath) ?? tokenPath);
+
+    const existing = memo.get(canonicalPath);
+    if (existing) return existing;
+
+    const entry = rawEntries.get(canonicalPath);
+    if (!entry) {
+      throw new RangeError(`Unresolved DTCG reference "${tokenPath}"`);
+    }
+
+    const state = colorState.get(canonicalPath) ?? 0;
+    if (state === 1) {
+      throw new RangeError(
+        `Circular DTCG reference detected: ${[...stack, canonicalPath].join(' -> ')}`,
+      );
+    }
+    if (stack.length >= MAX_DTCG_DEPTH) {
+      throw new RangeError(`DTCG reference chain depth exceeded limit of ${MAX_DTCG_DEPTH}`);
+    }
+    expansions++;
+    if (expansions > MAX_DTCG_EXPANSIONS) {
+      throw new RangeError(`DTCG reference expansion budget exceeded (${MAX_DTCG_EXPANSIONS})`);
+    }
+
+    colorState.set(canonicalPath, 1);
+    stack.push(canonicalPath);
+
+    const { node, inheritedType } = entry;
+    let resolved: ResolvedDtcgToken;
+
+    if (Object.hasOwn(node, '$ref')) {
+      if (typeof node.$ref !== 'string') {
+        throw new TypeError(`DTCG "$ref" at "${canonicalPath}" must be a string`);
+      }
+      const targetPath = resolveLocalJsonPointer(node.$ref, canonicalPath);
+      const target = resolveEntry(targetPath, stack);
+      if (inheritedType && target.type !== inheritedType) {
+        throw new TypeError(
+          `DTCG type mismatch at "${canonicalPath}": expected "${inheritedType}", got "${target.type}"`,
+        );
+      }
+      resolved = { ...target, path: canonicalPath };
+    } else {
+      const rawVal = node.$value;
+      const aliasTarget = extractAliasTarget(rawVal, canonicalPath);
+      if (aliasTarget !== null) {
+        const target = resolveEntry(aliasTarget, stack);
+        if (inheritedType && target.type !== inheritedType) {
+          throw new TypeError(
+            `DTCG type mismatch at "${canonicalPath}": expected "${inheritedType}", got "${target.type}"`,
+          );
+        }
+        resolved = { ...target, path: canonicalPath };
+      } else {
+        if (!inheritedType) {
+          throw new TypeError(`DTCG token at "${canonicalPath}" is missing an explicit or inherited "$type"`);
+        }
+        if (inheritedType === 'dimension') {
+          resolved = parseDimensionValue(rawVal, canonicalPath);
+        } else {
+          resolved = parseColorValue(rawVal, canonicalPath);
+        }
+      }
+    }
+
+    stack.pop();
+    colorState.set(canonicalPath, 2);
+    memo.set(canonicalPath, resolved);
+    return resolved;
+  }
+
+  const tokens: Record<string, ResolvedDtcgToken> = Object.create(null);
+  const sortedPaths = [...rawEntries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const path of sortedPaths) {
+    tokens[path] = resolveEntry(path, []);
+  }
+
+  return {
+    formatVersion: DTCG_FORMAT_VERSION,
+    tokens,
+    stats: {
+      tokenCount: sortedPaths.length,
+      expansions,
+    },
+  };
+}

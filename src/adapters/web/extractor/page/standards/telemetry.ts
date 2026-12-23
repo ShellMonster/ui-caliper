@@ -1,0 +1,644 @@
+import type {
+  ColorSurfaceSampleFact,
+  ConcentricCornerPairFact,
+  HeroSlotPresenceFact,
+  IconCardGroupFact,
+  NestedCardChainFact,
+  RadiusSampleFact,
+  StandardsStyleFacts,
+} from '../../../../../core/advisories/types.js';
+import { hasVisualChrome, parseCssRgba } from '../../../page-shared/paint.js';
+import { createElementReadCache, type ElementReadCache } from '../../../page-shared/rect-style.js';
+import { buildSelector } from '../../../page-shared/selectors.js';
+
+export interface CollectStyleTelemetryOptions {
+  readonly maxNodes?: number;
+  readonly cache?: ElementReadCache;
+}
+
+const DEFAULT_MAX_NODES = 3_000;
+const MAX_ATOM_ID_LIST = 32;
+const MAX_RADIUS_SAMPLES = 256;
+const MAX_CONCENTRIC_PAIRS = 64;
+const MAX_COLOR_SAMPLES = 256;
+
+const SKIP_TAGS: ReadonlySet<string> = new Set([
+  'SCRIPT',
+  'STYLE',
+  'NOSCRIPT',
+  'TEMPLATE',
+  'HEAD',
+  'META',
+  'LINK',
+  'SVG',
+  'PATH',
+]);
+
+const STRUCTURAL_EMOJI_TAGS: ReadonlySet<string> = new Set([
+  'BUTTON',
+  'A',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'SPAN',
+  'DIV',
+  'LI',
+]);
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+function parseMaxBorderRadius(style: CSSStyleDeclaration, w: number, h: number): number {
+  const cap = Math.min(w, h) / 2;
+  const vals = [
+    Number.parseFloat(style.borderTopLeftRadius) || 0,
+    Number.parseFloat(style.borderTopRightRadius) || 0,
+    Number.parseFloat(style.borderBottomRightRadius) || 0,
+    Number.parseFloat(style.borderBottomLeftRadius) || 0,
+  ];
+  let max = 0;
+  for (const v of vals) {
+    if (Number.isFinite(v) && v > max) max = v;
+  }
+  return round2(Math.min(max, cap));
+}
+
+function parseBlurPx(filterText: string): number {
+  if (!filterText || filterText === 'none') return 0;
+  const m = /blur\(\s*([\d.]+)px\s*\)/i.exec(filterText);
+  if (!m) return 0;
+  const val = Number.parseFloat(m[1]);
+  return Number.isFinite(val) ? val : 0;
+}
+
+function extractColoredGlowHex(boxShadow: string): string | null {
+  if (!boxShadow || boxShadow === 'none') return null;
+  const blurMatches = boxShadow.match(/(-?[\d.]+px)\s+(-?[\d.]+px)\s+([\d.]+)px/g);
+  if (!blurMatches) return null;
+  let maxBlur = 0;
+  for (const seg of blurMatches) {
+    const parts = seg.trim().split(/\s+/);
+    const blur = Number.parseFloat(parts[2] ?? '0');
+    if (Number.isFinite(blur) && blur > maxBlur) maxBlur = blur;
+  }
+  if (maxBlur < 12) return null;
+  const colorMatch = /rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i.exec(
+    boxShadow,
+  );
+  if (!colorMatch) return null;
+  const r = Number.parseFloat(colorMatch[1]);
+  const g = Number.parseFloat(colorMatch[2]);
+  const b = Number.parseFloat(colorMatch[3]);
+  const a =
+    colorMatch[4] === undefined
+      ? 1
+      : colorMatch[4].endsWith('%')
+        ? Number.parseFloat(colorMatch[4]) / 100
+        : Number.parseFloat(colorMatch[4]);
+  if (![r, g, b, a].every(Number.isFinite) || a < 0.15) return null;
+  // Require chromatic saturation (not neutral grey/black elevation shadow)
+  const spread = Math.max(r, g, b) - Math.min(r, g, b);
+  if (spread < 32) return null;
+  return rgbToHex(r, g, b);
+}
+
+function extractGradientHexColors(bgImage: string): string[] {
+  if (!bgImage || !/gradient\(/i.test(bgImage)) return [];
+  const matches = bgImage.matchAll(
+    /rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*[\d.]+%?)?\s*\)/gi,
+  );
+  const out: string[] = [];
+  for (const m of matches) {
+    const r = Number.parseFloat(m[1]);
+    const g = Number.parseFloat(m[2]);
+    const b = Number.parseFloat(m[3]);
+    if ([r, g, b].every(Number.isFinite)) {
+      out.push(rgbToHex(r, g, b));
+    }
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+function isInsideUgcOrEditor(el: Element): boolean {
+  let cur: Element | null = el;
+  let hops = 0;
+  while (cur && hops < 10) {
+    const tag = cur.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'CODE' || tag === 'PRE') return true;
+    if (cur.getAttribute('contenteditable') === 'true') return true;
+    const role = (cur.getAttribute('role') ?? '').toLowerCase();
+    if (role === 'textbox' || role === 'log' || role === 'feed') return true;
+    cur = cur.parentElement;
+    hops++;
+  }
+  return false;
+}
+
+function hasEmojiGlyph(text: string): boolean {
+  // Extended pictographic Unicode blocks without relying on lookbehind
+  return /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(text);
+}
+
+function directOwnText(el: Element): string {
+  let text = '';
+  for (let i = 0; i < el.childNodes.length; i++) {
+    const child = el.childNodes[i];
+    if (child.nodeType === 3) {
+      text += child.nodeValue ?? '';
+    }
+  }
+  return text.trim();
+}
+
+function isCardLikeContainer(el: HTMLElement, rect: DOMRect, style: CSSStyleDeclaration): boolean {
+  const tag = el.tagName;
+  if (tag === 'BODY' || tag === 'HTML' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT') {
+    return false;
+  }
+  if (rect.width < 120 || rect.height < 64) return false;
+  const radius = parseMaxBorderRadius(style, rect.width, rect.height);
+  return hasVisualChrome(el, () => style) && (radius >= 4 || style.boxShadow !== 'none' || (Number.parseFloat(style.borderTopWidth) || 0) >= 0.5);
+}
+
+function isVisibleElement(rect: DOMRect, style: CSSStyleDeclaration): boolean {
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+  const opacity = Number.parseFloat(style.opacity);
+  if (Number.isFinite(opacity) && opacity < 0.05) return false;
+  return rect.width > 0.5 && rect.height > 0.5;
+}
+
+function isHorizontallyCentered(rect: DOMRect, vw: number): boolean {
+  const midX = rect.left + rect.width / 2;
+  return Math.abs(midX - vw / 2) <= Math.max(24, vw * 0.08);
+}
+
+/**
+ * Pure browser collector for AI-slop style telemetry (`S1`–`S10`).
+ * Zero DOM mutations, bounded node visits, scalar-only output (no `CSSStyleDeclaration` or HTML).
+ */
+export function collectStyleTelemetry(
+  root: Element | null,
+  options: CollectStyleTelemetryOptions = {},
+): StandardsStyleFacts {
+  const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES;
+  const cache = options.cache ?? createElementReadCache();
+  const vw = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 800;
+
+  const emptyHero: HeroSlotPresenceFact = {
+    detected: false,
+    centeredEyebrow: false,
+    centeredHeadline: false,
+    centeredSubtitle: false,
+    centeredCtaGroup: false,
+    centeredPreviewMedia: false,
+    atomIds: [],
+  };
+
+  if (!root || typeof (root as Element).children === 'undefined') {
+    return {
+      gradientCount: 0,
+      gradientSurfaceAtomIds: [],
+      gradientTextCount: 0,
+      gradientTextAtomIds: [],
+      stackedGradientButtonCount: 0,
+      stackedGradientButtonAtomIds: [],
+      blurOrbCount: 0,
+      blurOrbAtomIds: [],
+      restingGlowCount: 0,
+      restingGlowAtomIds: [],
+      restingGlowColors: [],
+      nestedCardChains: [],
+      iconCardGroups: [],
+      eyebrowPillCount: 0,
+      eyebrowPillAtomIds: [],
+      infinitePingDotCount: 0,
+      infinitePingDotAtomIds: [],
+      heroSlots: emptyHero,
+      structuralEmojiCount: 0,
+      structuralEmojiAtomIds: [],
+      centeredLongProseCount: 0,
+      centeredLongProseAtomIds: [],
+      radiusSamples: [],
+      concentricPairs: [],
+      colorSamples: [],
+      truncated: false,
+      nodesVisited: 0,
+    };
+  }
+
+  let nodesVisited = 0;
+  let truncated = false;
+
+  let gradientCount = 0;
+  const gradientSurfaceAtomIds: string[] = [];
+  let gradientTextCount = 0;
+  const gradientTextAtomIds: string[] = [];
+  let stackedGradientButtonCount = 0;
+  const stackedGradientButtonAtomIds: string[] = [];
+  let blurOrbCount = 0;
+  const blurOrbAtomIds: string[] = [];
+  let restingGlowCount = 0;
+  const restingGlowAtomIds: string[] = [];
+  const restingGlowColors: string[] = [];
+  let eyebrowPillCount = 0;
+  const eyebrowPillAtomIds: string[] = [];
+  let infinitePingDotCount = 0;
+  const infinitePingDotAtomIds: string[] = [];
+  let structuralEmojiCount = 0;
+  const structuralEmojiAtomIds: string[] = [];
+  let centeredLongProseCount = 0;
+  const centeredLongProseAtomIds: string[] = [];
+
+  let h1FontSizePx: number | undefined;
+  let h1TopPx: number | undefined;
+  let bodyFontSizePx: number | undefined;
+
+  const radiusSamples: RadiusSampleFact[] = [];
+  const concentricPairs: ConcentricCornerPairFact[] = [];
+  const colorSamples: ColorSurfaceSampleFact[] = [];
+  const nestedCardChains: NestedCardChainFact[] = [];
+  const cardParents = new Map<Element, { el: HTMLElement; rect: DOMRect; radius: number; id: string }[]>();
+
+  let centeredEyebrow = false;
+  let centeredHeadline = false;
+  let centeredSubtitle = false;
+  let centeredCtaGroup = false;
+  let centeredPreviewMedia = false;
+  const heroAtomIds: string[] = [];
+
+  if (typeof document !== 'undefined' && document.body) {
+    const bs = cache.getStyle(document.body);
+    const bfs = Number.parseFloat(bs.fontSize);
+    if (Number.isFinite(bfs) && bfs > 0) bodyFontSizePx = round2(bfs);
+  }
+
+  interface WalkFrame {
+    readonly el: Element;
+    readonly cardAncestors: readonly {
+      readonly el: HTMLElement;
+      readonly id: string;
+      readonly rect: DOMRect;
+      readonly radius: number;
+      readonly isWorkspaceShell: boolean;
+    }[];
+  }
+
+  const stack: WalkFrame[] = [{ el: root, cardAncestors: [] }];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    const el = frame.el;
+    if (SKIP_TAGS.has(el.tagName)) continue;
+
+    nodesVisited++;
+    if (nodesVisited > maxNodes) {
+      truncated = true;
+      break;
+    }
+
+    const style = cache.getStyle(el);
+    if (style.display === 'none') continue;
+    const rect = cache.getRect(el);
+    const visible = isVisibleElement(rect, style);
+    const id = visible ? buildSelector(el) : '';
+
+    let nextCardAncestors = frame.cardAncestors;
+
+    if (visible && el instanceof HTMLElement) {
+      const tag = el.tagName;
+      const bgImg = style.backgroundImage || '';
+      const hasGradient = /gradient\(/i.test(bgImg);
+      const bgClip =
+        style.backgroundClip ||
+        (style as unknown as Record<string, string>).webkitBackgroundClip ||
+        '';
+      const isTextClip = bgClip.toLowerCase().includes('text');
+
+      // S1/S2: Gradients & gradient-clip headlines + gradient buttons
+      if (hasGradient) {
+        gradientCount++;
+        if (gradientSurfaceAtomIds.length < MAX_ATOM_ID_LIST) gradientSurfaceAtomIds.push(id);
+        const gradColors = extractGradientHexColors(bgImg);
+        for (const hex of gradColors) {
+          if (colorSamples.length < MAX_COLOR_SAMPLES) {
+            colorSamples.push({ atomId: id, hex, weight: Math.max(1, Math.round((rect.width * rect.height) / 4000)) });
+          }
+        }
+        if (isTextClip && /^H[1-3]$/.test(tag)) {
+          gradientTextCount++;
+          if (gradientTextAtomIds.length < MAX_ATOM_ID_LIST) gradientTextAtomIds.push(id);
+        }
+        const role = (el.getAttribute('role') ?? '').toLowerCase();
+        if (tag === 'BUTTON' || (tag === 'A' && rect.height >= 28 && rect.height <= 64) || role === 'button') {
+          stackedGradientButtonCount++;
+          if (stackedGradientButtonAtomIds.length < MAX_ATOM_ID_LIST) {
+            stackedGradientButtonAtomIds.push(id);
+          }
+        }
+      } else {
+        const bgRgba = parseCssRgba(style.backgroundColor);
+        if (bgRgba && bgRgba[3] >= 0.5 && rect.width * rect.height >= 400) {
+          const spread = Math.max(bgRgba[0], bgRgba[1], bgRgba[2]) - Math.min(bgRgba[0], bgRgba[1], bgRgba[2]);
+          if (spread >= 24 && colorSamples.length < MAX_COLOR_SAMPLES) {
+            colorSamples.push({
+              atomId: id,
+              hex: rgbToHex(bgRgba[0], bgRgba[1], bgRgba[2]),
+              weight: Math.max(1, Math.round((rect.width * rect.height) / 4000)),
+            });
+          }
+        }
+      }
+
+      // S3: Blur orbs (>= 32px) & resting neon glow shadows
+      const blurPx = parseBlurPx(style.filter);
+      if (blurPx >= 32 && rect.width >= 60 && rect.height >= 60) {
+        blurOrbCount++;
+        if (blurOrbAtomIds.length < MAX_ATOM_ID_LIST) blurOrbAtomIds.push(id);
+      }
+      const glowHex = extractColoredGlowHex(style.boxShadow);
+      if (glowHex) {
+        restingGlowCount++;
+        if (restingGlowAtomIds.length < MAX_ATOM_ID_LIST) restingGlowAtomIds.push(id);
+        if (restingGlowColors.length < MAX_ATOM_ID_LIST) restingGlowColors.push(glowHex);
+      }
+
+      // S6: Eyebrow pills & infinite ping dots
+      const radius = parseMaxBorderRadius(style, rect.width, rect.height);
+      const isPillShape =
+        rect.height >= 18 &&
+        rect.height <= 36 &&
+        rect.width >= 48 &&
+        rect.width <= 320 &&
+        radius >= rect.height * 0.4 &&
+        hasVisualChrome(el, () => style);
+      if (isPillShape && rect.top < vh * 0.45 && tag !== 'BUTTON' && tag !== 'INPUT') {
+        const text = (el.textContent ?? '').trim();
+        if (text.length >= 3 && text.length <= 48) {
+          eyebrowPillCount++;
+          if (eyebrowPillAtomIds.length < MAX_ATOM_ID_LIST) eyebrowPillAtomIds.push(id);
+          if (isHorizontallyCentered(rect, vw)) {
+            centeredEyebrow = true;
+            if (heroAtomIds.length < 8) heroAtomIds.push(id);
+          }
+        }
+      }
+
+      const animIter = (style.animationIterationCount || '').toLowerCase();
+      const animName = (style.animationName || 'none').toLowerCase();
+      if (
+        animName !== 'none' &&
+        animIter.includes('infinite') &&
+        rect.width <= 18 &&
+        rect.height <= 18 &&
+        radius >= Math.min(rect.width, rect.height) * 0.4
+      ) {
+        infinitePingDotCount++;
+        if (infinitePingDotAtomIds.length < MAX_ATOM_ID_LIST) infinitePingDotAtomIds.push(id);
+      }
+
+      // S7 & S9: H1, centered hero slots, centered long prose
+      if (tag === 'H1') {
+        const fs = Number.parseFloat(style.fontSize);
+        if (Number.isFinite(fs) && fs > 0 && (h1FontSizePx === undefined || fs > h1FontSizePx)) {
+          h1FontSizePx = round2(fs);
+          h1TopPx = rect.top;
+        }
+        if (rect.top < vh * 0.75 && isHorizontallyCentered(rect, vw) && style.textAlign === 'center') {
+          centeredHeadline = true;
+          if (heroAtomIds.length < 8) heroAtomIds.push(id);
+        }
+      }
+
+      if ((tag === 'P' || tag === 'DIV') && rect.width >= 200) {
+        const txt = directOwnText(el);
+        const fullText = (el.textContent ?? '').trim();
+        if (
+          rect.top < vh * 0.85 &&
+          h1TopPx !== undefined &&
+          rect.top > h1TopPx &&
+          rect.top - h1TopPx < 220 &&
+          style.textAlign === 'center' &&
+          isHorizontallyCentered(rect, vw) &&
+          fullText.length >= 25 &&
+          fullText.length <= 260 &&
+          el.children.length <= 2
+        ) {
+          centeredSubtitle = true;
+          if (heroAtomIds.length < 8) heroAtomIds.push(id);
+        }
+        if (
+          tag === 'P' &&
+          style.textAlign === 'center' &&
+          (txt.length >= 80 || fullText.length >= 100) &&
+          rect.height >= 48
+        ) {
+          centeredLongProseCount++;
+          if (centeredLongProseAtomIds.length < MAX_ATOM_ID_LIST) {
+            centeredLongProseAtomIds.push(id);
+          }
+        }
+      }
+
+      // Hero CTA group & preview media
+      if (rect.top < vh * 0.95 && h1TopPx !== undefined && rect.top > h1TopPx) {
+        if (
+          (tag === 'DIV' || tag === 'SECTION') &&
+          el.children.length >= 1 &&
+          el.children.length <= 3 &&
+          isHorizontallyCentered(rect, vw) &&
+          rect.height >= 32 &&
+          rect.height <= 80
+        ) {
+          let btnCount = 0;
+          for (let i = 0; i < el.children.length; i++) {
+            const ct = el.children[i].tagName;
+            if (ct === 'BUTTON' || ct === 'A') btnCount++;
+          }
+          if (btnCount >= 1) {
+            centeredCtaGroup = true;
+            if (heroAtomIds.length < 8) heroAtomIds.push(id);
+          }
+        }
+        if (
+          (tag === 'IMG' || tag === 'VIDEO' || tag === 'FIGURE' || (tag === 'DIV' && hasVisualChrome(el, () => style))) &&
+          rect.width >= vw * 0.45 &&
+          rect.height >= 180 &&
+          isHorizontallyCentered(rect, vw)
+        ) {
+          centeredPreviewMedia = true;
+          if (heroAtomIds.length < 8) heroAtomIds.push(id);
+        }
+      }
+
+      // S8: Structural UI Emoji slots (exclude UGC/chat/editor)
+      if (STRUCTURAL_EMOJI_TAGS.has(tag) && !isInsideUgcOrEditor(el)) {
+        const own = directOwnText(el);
+        if (own.length > 0 && own.length <= 64 && hasEmojiGlyph(own)) {
+          structuralEmojiCount++;
+          if (structuralEmojiAtomIds.length < MAX_ATOM_ID_LIST) structuralEmojiAtomIds.push(id);
+        }
+      }
+
+      // S4, S5, S10: Card containers, nesting depth, radii, concentric corners
+      if (isCardLikeContainer(el, rect, style)) {
+        const isWorkspaceShell =
+          tag === 'MAIN' ||
+          (rect.width >= vw * 0.72 && rect.height >= vh * 0.65);
+
+        if (radius >= 2 && radiusSamples.length < MAX_RADIUS_SAMPLES && !isWorkspaceShell) {
+          radiusSamples.push({ atomId: id, radiusPx: radius });
+        }
+
+        if (frame.cardAncestors.length > 0) {
+          const parentCard = frame.cardAncestors[frame.cardAncestors.length - 1];
+          const padLeft = Math.max(0, rect.left - parentCard.rect.left);
+          const padTop = Math.max(0, rect.top - parentCard.rect.top);
+          const paddingPx = round2(Math.min(padLeft, padTop));
+          if (
+            parentCard.radius >= 4 &&
+            radius >= 4 &&
+            paddingPx >= 4 &&
+            paddingPx <= 48 &&
+            concentricPairs.length < MAX_CONCENTRIC_PAIRS
+          ) {
+            const expectedOuter = radius + paddingPx;
+            const errorPx = round2(Math.abs(parentCard.radius - expectedOuter));
+            concentricPairs.push({
+              outerAtomId: parentCard.id,
+              innerAtomId: id,
+              outerRadiusPx: parentCard.radius,
+              innerRadiusPx: radius,
+              paddingPx,
+              errorPx,
+            });
+          }
+        }
+
+        const nonShellDepth =
+          frame.cardAncestors.filter((a) => !a.isWorkspaceShell).length + (isWorkspaceShell ? 0 : 1);
+        if (nonShellDepth >= 3 && nestedCardChains.length < 32) {
+          nestedCardChains.push({
+            depth: nonShellDepth,
+            atomIds: [...frame.cardAncestors.map((a) => a.id), id],
+            isWorkspaceCanvasShell: isWorkspaceShell,
+          });
+        }
+
+        if (el.parentElement && !isWorkspaceShell) {
+          const siblings = cardParents.get(el.parentElement) ?? [];
+          siblings.push({ el, rect, radius, id });
+          cardParents.set(el.parentElement, siblings);
+        }
+
+        nextCardAncestors = [
+          ...frame.cardAncestors,
+          { el, id, rect, radius, isWorkspaceShell },
+        ];
+      }
+    }
+
+    for (let i = el.children.length - 1; i >= 0; i--) {
+      stack.push({ el: el.children[i], cardAncestors: nextCardAncestors });
+    }
+  }
+
+  // S5: Isomorphic icon feature cards (exclude media/product catalogs)
+  const iconCardGroups: IconCardGroupFact[] = [];
+  for (const [parentEl, cards] of cardParents.entries()) {
+    if (cards.length < 3) continue;
+    const widths = cards.map((c) => c.rect.width);
+    const avgW = widths.reduce((s, w) => s + w, 0) / widths.length;
+    const uniformWidth = widths.every((w) => Math.abs(w - avgW) <= Math.max(12, avgW * 0.12));
+    if (!uniformWidth) continue;
+
+    let mediaCards = 0;
+    let iconTitleCards = 0;
+    for (const card of cards) {
+      const hasLargeMedia = Array.from(card.el.querySelectorAll('img, video, picture')).some((m) => {
+        const mr = cache.getRect(m);
+        return mr.width >= 96 && mr.height >= 72;
+      });
+      if (hasLargeMedia) {
+        mediaCards++;
+        continue;
+      }
+      const hasSmallIcon =
+        card.el.querySelector('svg') !== null ||
+        Array.from(card.el.querySelectorAll('span, div')).some((n) => {
+          const nr = cache.getRect(n);
+          return nr.width >= 16 && nr.width <= 56 && nr.height >= 16 && nr.height <= 56 && hasEmojiGlyph(directOwnText(n));
+        });
+      const hasHeading = card.el.querySelector('h2, h3, h4, h5') !== null;
+      if (hasSmallIcon && hasHeading) iconTitleCards++;
+    }
+
+    const isMediaOrCatalog = mediaCards >= Math.ceil(cards.length / 2);
+    if (iconTitleCards >= 3 || isMediaOrCatalog) {
+      iconCardGroups.push({
+        groupId: buildSelector(parentEl),
+        cardCount: isMediaOrCatalog ? cards.length : iconTitleCards,
+        isMediaOrCatalog,
+        atomIds: cards.map((c) => c.id).slice(0, 12),
+      });
+    }
+  }
+
+  const heroDetected =
+    centeredHeadline ||
+    Number(centeredEyebrow) +
+      Number(centeredSubtitle) +
+      Number(centeredCtaGroup) +
+      Number(centeredPreviewMedia) >=
+      2;
+
+  return {
+    gradientCount,
+    gradientSurfaceAtomIds,
+    gradientTextCount,
+    gradientTextAtomIds,
+    stackedGradientButtonCount,
+    stackedGradientButtonAtomIds,
+    blurOrbCount,
+    blurOrbAtomIds,
+    restingGlowCount,
+    restingGlowAtomIds,
+    restingGlowColors,
+    nestedCardChains,
+    iconCardGroups,
+    eyebrowPillCount,
+    eyebrowPillAtomIds,
+    infinitePingDotCount,
+    infinitePingDotAtomIds,
+    heroSlots: {
+      detected: heroDetected,
+      centeredEyebrow,
+      centeredHeadline,
+      centeredSubtitle,
+      centeredCtaGroup,
+      centeredPreviewMedia,
+      atomIds: heroAtomIds,
+    },
+    structuralEmojiCount,
+    structuralEmojiAtomIds,
+    ...(h1FontSizePx !== undefined ? { h1FontSizePx } : {}),
+    ...(bodyFontSizePx !== undefined ? { bodyFontSizePx } : {}),
+    centeredLongProseCount,
+    centeredLongProseAtomIds,
+    radiusSamples,
+    concentricPairs,
+    colorSamples,
+    truncated,
+    nodesVisited,
+  };
+}

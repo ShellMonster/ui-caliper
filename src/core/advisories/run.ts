@@ -1,0 +1,152 @@
+import type { AdvisoryResult, AiSlopSignalId, CraftAdvisoryId } from '../types/l3/advisory.js';
+import { AI_SLOP_SIGNAL_IDS, CRAFT_ADVISORY_IDS } from './catalog.js';
+import { evaluateColorSignals } from './color.js';
+import { evaluateCraftAdvisories } from './craft.js';
+import { applyCoOccurrenceGate } from './gate.js';
+import { classifySurfaceProfile } from './profile.js';
+import { evaluateStructureSignals } from './structure.js';
+import type { AnalyzeAdvisoriesInput } from './types.js';
+import { evaluateTypographySignals } from './typography.js';
+
+/**
+ * Pure L3 advisory entrypoint (`mode: 'off' | 'ai-slop' | 'craft'`).
+ * - Returns `undefined` when `mode === 'off'` (zero collection, zero evaluation, zero output).
+ * - Never touches L0 findings, `gridScore`, redlines, crops, or exit gates.
+ */
+export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult | undefined {
+  if (input.mode === 'off') {
+    return undefined;
+  }
+
+  const lang = input.lang ?? 'en';
+
+  if (input.mode === 'craft') {
+    const eligible = CRAFT_ADVISORY_IDS.length;
+    if (!input.workspace) {
+      return {
+        version: 1,
+        state: 'skipped',
+        mode: 'craft',
+        skipReason: 'missing-workspace-facts',
+        coverage: { eligible, evaluated: 0, skipped: eligible, truncated: 0 },
+        ruleSkips: CRAFT_ADVISORY_IDS.map((id) => ({ id, reason: 'missing-workspace-facts' })),
+        excludedBySpec: [],
+        items: [],
+      };
+    }
+    if (input.workspace.truncated) {
+      return {
+        version: 1,
+        state: 'skipped',
+        mode: 'craft',
+        skipReason: 'workspace-facts-truncated',
+        coverage: { eligible, evaluated: 0, skipped: eligible, truncated: 1 },
+        ruleSkips: CRAFT_ADVISORY_IDS.map((id) => ({ id, reason: 'workspace-facts-truncated' })),
+        excludedBySpec: [],
+        items: [],
+      };
+    }
+
+    const surfaceInfo = classifySurfaceProfile(input.workspace, input.surface);
+    const craft = evaluateCraftAdvisories(input.workspace, lang);
+
+    return {
+      version: 1,
+      ...(surfaceInfo.surface ? { surface: surfaceInfo.surface } : {}),
+      state: 'measured',
+      mode: 'craft',
+      coverage: {
+        eligible,
+        evaluated: craft.evaluatedCount,
+        skipped: craft.skips.length,
+        truncated: 0,
+      },
+      ruleSkips: craft.skips,
+      excludedBySpec: [],
+      items: craft.items,
+    };
+  }
+
+  // mode === 'ai-slop'
+  const eligible = AI_SLOP_SIGNAL_IDS.length;
+  const surfaceInfo = classifySurfaceProfile(input.workspace, input.surface);
+  if (!surfaceInfo.surface) {
+    const reason = surfaceInfo.reason ?? 'insufficient-surface-evidence';
+    return {
+      version: 1,
+      state: 'skipped',
+      mode: 'ai-slop',
+      skipReason: reason,
+      coverage: { eligible, evaluated: 0, skipped: eligible, truncated: 0 },
+      ruleSkips: AI_SLOP_SIGNAL_IDS.map((id) => ({ id, reason })),
+      excludedBySpec: [],
+      items: [],
+    };
+  }
+
+  if (!input.styles) {
+    return {
+      version: 1,
+      surface: surfaceInfo.surface,
+      state: 'skipped',
+      mode: 'ai-slop',
+      skipReason: 'missing-style-facts',
+      coverage: { eligible, evaluated: 0, skipped: eligible, truncated: 0 },
+      ruleSkips: AI_SLOP_SIGNAL_IDS.map((id) => ({ id, reason: 'missing-style-facts' })),
+      excludedBySpec: [],
+      items: [],
+    };
+  }
+
+  if (input.styles.truncated) {
+    return {
+      version: 1,
+      surface: surfaceInfo.surface,
+      state: 'skipped',
+      mode: 'ai-slop',
+      skipReason: 'style-facts-truncated',
+      coverage: { eligible, evaluated: 0, skipped: eligible, truncated: 1 },
+      ruleSkips: AI_SLOP_SIGNAL_IDS.map((id) => ({ id, reason: 'style-facts-truncated' })),
+      excludedBySpec: [],
+      items: [],
+    };
+  }
+
+  const scopedProofs = (input.passedProofs ?? []).filter((proof) => {
+    if (proof.state !== 'passed') return false;
+    if (input.viewKey && proof.viewKey !== input.viewKey) return false;
+    if (input.scopeId && proof.scopeId !== input.scopeId) return false;
+    return true;
+  });
+
+  const colorRes = evaluateColorSignals(input.styles, input.pixels, scopedProofs);
+  const structRes = evaluateStructureSignals(input.styles, surfaceInfo.surface);
+  const typeRes = evaluateTypographySignals(input.styles, surfaceInfo.surface, scopedProofs);
+
+  const allSignals = [...colorRes.signals, ...structRes.signals, ...typeRes.signals];
+  const ruleSkips: { id: AiSlopSignalId | CraftAdvisoryId; reason: string }[] = [
+    ...colorRes.skips,
+    ...structRes.skips,
+    ...typeRes.skips,
+  ];
+  const excludedBySpec = [...colorRes.excludedBySpec, ...typeRes.excludedBySpec];
+  const evaluated = colorRes.evaluatedCount + structRes.evaluatedCount + typeRes.evaluatedCount;
+
+  const items = applyCoOccurrenceGate(allSignals, lang);
+
+  return {
+    version: 1,
+    surface: surfaceInfo.surface,
+    state: 'measured',
+    mode: 'ai-slop',
+    coverage: {
+      eligible,
+      evaluated,
+      skipped: ruleSkips.length,
+      truncated: 0,
+    },
+    ruleSkips,
+    excludedBySpec,
+    items,
+  };
+}

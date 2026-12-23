@@ -1,0 +1,66 @@
+import type { ReportLang } from '../../core/types/base.js';
+import type { CrossViewConsistencyResult } from '../../core/advisories/types.js';
+import { escapeHtml } from '../html/escape.js';
+
+export interface ConsistencyReportProjection {
+  readonly version: 1;
+  readonly affectsScore: false;
+  readonly affectsGate: false;
+  readonly totals: CrossViewConsistencyResult['totals'];
+  readonly thresholdsUsed: CrossViewConsistencyResult['thresholdsUsed'];
+  readonly advisoryCount: number;
+  readonly conflictCount: number;
+}
+
+export function projectConsistencySummary(
+  result: CrossViewConsistencyResult,
+): ConsistencyReportProjection {
+  return {
+    version: result.version,
+    affectsScore: false,
+    affectsGate: false,
+    totals: result.totals,
+    thresholdsUsed: result.thresholdsUsed,
+    advisoryCount: result.advisories.length,
+    conflictCount: result.conflicts.length,
+  };
+}
+
+export function renderConsistencyHtmlSection(
+  result: CrossViewConsistencyResult,
+  lang: ReportLang = 'en',
+): string {
+  const title =
+    lang === 'zh'
+      ? 'L3 跨视图/跨抽屉结构一致性对账（不影响评分与门禁）'
+      : 'L3 Cross-View / Cross-Drawer Consistency Matrix (Non-Scoring / Non-Gating)';
+
+  const bucketRows = result.buckets
+    .map((b) => {
+      const dist = Object.entries(b.distribution)
+        .map(([k, v]) => `${k}:${v}`)
+        .join(', ');
+      return `<tr><td><code>${escapeHtml(b.bucketKey)}</code></td><td>${escapeHtml(b.templateCount)}</td><td>${escapeHtml(dist || '-')}</td><td>${escapeHtml(b.status)}${b.skipReason ? ` (${escapeHtml(b.skipReason)})` : ''}</td></tr>`;
+    })
+    .join('');
+
+  const advisoryItems = result.advisories
+    .map(
+      (a) =>
+        `<li><code>${escapeHtml(a.bucketKey)}</code>: ${escapeHtml(a.message)} — outliers: <code>${escapeHtml(a.outlierTemplates.map((t) => `${t.pageKey}#${t.surfaceKey}`).join(', '))}</code></li>`,
+    )
+    .join('');
+
+  return [
+    `<section class="standards-consistency" data-tier="l3">`,
+    `<h3>${escapeHtml(title)}</h3>`,
+    `<p class="standards-summary">observations=${result.totals.rawObservations}, instances=${result.totals.dedupedInstances}, templates=${result.totals.dedupedTemplates}, advisories=${result.totals.advisoriesEmitted}, conflicts=${result.totals.conflicts}</p>`,
+    advisoryItems
+      ? `<ul class="standards-consistency-advisories">${advisoryItems}</ul>`
+      : `<p class="standards-empty">${lang === 'zh' ? '无跨视图离群建议。' : 'No cross-view outlier advisories.'}</p>`,
+    bucketRows
+      ? `<table><thead><tr><th>Bucket</th><th>Templates</th><th>Distribution</th><th>Status</th></tr></thead><tbody>${bucketRows}</tbody></table>`
+      : '',
+    `</section>`,
+  ].join('');
+}
