@@ -3,6 +3,7 @@ import type { RailGridAnalysis } from '../types/analysis.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { ExtractionConfidence } from '../types/base.js';
 import type { AnalysisCoverage } from '../types/evidence.js';
+import type { AdvisoryResult } from '../types/l3/advisory.js';
 import type { PreparedPipelineContext } from './prepare.js';
 import type { L0StageResult } from './run-l0.js';
 import type { StandardsStageResult } from './standards.js';
@@ -114,6 +115,7 @@ export function assemblePipelineAnalysis(
   l0: L0StageResult,
   coverage: AnalysisCoverage,
   standards?: StandardsStageResult,
+  advisories?: AdvisoryResult,
 ): RailGridAnalysis {
   const { analysis, totalAnalysisMs } = l0;
   // Findings embed full atom objects. Keep new adapter hints out of existing
@@ -135,5 +137,6 @@ export function assemblePipelineAnalysis(
     perf: { ...analysis.perf, analysisTimeMs: totalAnalysisMs },
     coverage,
   };
-  return standards ? { ...result, ...standards } : result;
+  const withStandards = standards ? { ...result, ...standards } : result;
+  return advisories ? { ...withStandards, advisories } : withStandards;
 }

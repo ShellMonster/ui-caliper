@@ -126,6 +126,9 @@ export function buildCliSummaryJson(
       ...diagnostics(r),
       ...layoutResults(r),
       error: r.error,
+      ...(r.analysis.advisories ? { advisories: r.analysis.advisories } : {}),
+      ...(r.provenance ? { provenance: r.provenance } : {}),
+      ...(r.probeVerdicts ? { probeVerdicts: r.probeVerdicts } : {}),
       metrics: r.analysis.metrics,
       perf: r.analysis.perf,
       coverage: r.analysis.coverage,
@@ -187,6 +190,25 @@ export function formatCliViewCoverageLines(
       lines.push(`     ${v.ruleId} · ${v.measured.start ?? '—'}/${v.measured.end ?? '—'}${v.unit} · ${JSON.stringify(v.expected)}`);
     }
     for (const skip of specSkips ?? []) lines.push(`     ${skip.ruleId} · ${en ? 'skipped' : '已跳过'} (${skip.skipReason})`);
+  }
+  const advisories = view.analysis.advisories;
+  if (advisories) {
+    if (advisories.state === 'skipped') {
+      lines.push(
+        en
+          ? `     L3 advisories (${advisories.mode} · non-scoring/non-gating): skipped (${advisories.skipReason})`
+          : `     L3 建议（${advisories.mode} · 不计分/不阻断）：已跳过（${advisories.skipReason}）`,
+      );
+    } else if (advisories.mode === 'craft') {
+      lines.push(
+        en
+          ? `     L3 advisories (craft · non-scoring/non-gating): ${advisories.items.length} item(s)`
+          : `     L3 建议（craft · 不计分/不阻断）：${advisories.items.length} 项`,
+      );
+      for (const item of advisories.items) {
+        lines.push(`       · [${item.id}] ${item.message}`);
+      }
+    }
   }
   return lines;
 }

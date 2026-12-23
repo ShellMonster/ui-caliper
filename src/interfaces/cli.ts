@@ -85,6 +85,11 @@ async function main() {
         'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper macos',
       );
     }
+    if (parsed.explicitWebOnly083FlagsUsed) {
+      throw new RangeError(
+        'Web-only flags (--extended-checks, --advisories, --surface) are not supported by caliper macos',
+      );
+    }
     const validatedPid = parseBoundedNumber(parsed.macosPid, 'pid', 1, 2_147_483_647, true);
     const validatedWindowId = parseBoundedNumber(
       parsed.macosWindowId,
@@ -144,6 +149,11 @@ async function main() {
       throw err;
     }
   } else if (subcommand === 'mobile') {
+    if (parsed.explicitWebOnly083FlagsUsed) {
+      throw new RangeError(
+        'Web-only flags (--extended-checks, --advisories, --surface) are not supported by caliper mobile',
+      );
+    }
     if (!parsed.mobilePlatform) {
       throw new Error('caliper mobile requires --platform ios | android');
     }

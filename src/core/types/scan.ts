@@ -1,7 +1,30 @@
 import type { RailGridAnalysis } from './analysis.js';
 import type { CoordUnit, DeviceInfo, PlatformKind, ViewportPreset } from './base.js';
+import type { AdvisoryMode083, SurfaceOption } from './config.js';
+import type { ProbeVerdict } from './l0/extensions.js';
 import type { FindingCropArtifact } from './l0/finding.js';
+import type { ObservationKey } from './observation.js';
 import type { LayerMeta } from './scope.js';
+
+export interface ViewProvenance {
+  readonly reportSchemaVersion: 2;
+  readonly configurationKey: string;
+  readonly detectorVersion: string;
+  readonly planKey: string;
+  readonly planned: number;
+  readonly ordinal: number;
+  readonly complete: boolean;
+  readonly key: ObservationKey;
+  readonly effectiveConfig?: Readonly<{
+    readonly extendedChecks: boolean;
+    readonly advisories: AdvisoryMode083;
+    readonly surface?: SurfaceOption;
+    readonly checkPillOptical: boolean;
+    readonly guidelines: string;
+    readonly gridStepPx?: number;
+    readonly exploreLayers: boolean;
+  }>;
+}
 
 export interface PageScanResult {
   readonly url: string;
@@ -49,4 +72,8 @@ export interface ScanView extends PageScanResult {
   readonly timings?: WebScanTimings;
   readonly layerAttempts?: readonly LayerAttempt[];
   readonly imageErrors?: readonly string[];
+  /** Present only when 0.8.3+ extended checks or L3 advisories are enabled. */
+  readonly provenance?: ViewProvenance;
+  /** Present only when extended checks produce per-target witness verdicts (for diffScanFindings). */
+  readonly probeVerdicts?: readonly ProbeVerdict[];
 }

@@ -1,6 +1,6 @@
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../core/geometry.js';
 import type { ReportLang, ViewportPreset } from '../core/types/base.js';
-import type { AnalyzerOptions } from '../core/types/config.js';
+import type { AdvisoryMode083, AnalyzerOptions, SurfaceOption } from '../core/types/config.js';
 
 export { parseViewportSpec, VIEWPORT_PRESETS };
 
@@ -14,6 +14,7 @@ export interface WebRequestOptions {
   readonly sharedSession?: boolean;
   readonly mobileEmulation?: boolean;
   readonly concurrency?: number;
+  readonly extendedChecks?: boolean;
 }
 
 export interface ConfigFile extends WebRequestOptions {
@@ -32,6 +33,8 @@ export interface ConfigFile extends WebRequestOptions {
   readonly safeAreaTop?: number;
   readonly safeAreaBottom?: number;
   readonly lang?: ReportLang;
+  readonly advisories?: AdvisoryMode083;
+  readonly surface?: SurfaceOption;
   readonly routes?: string[];
   readonly devCommand?: string;
   readonly port?: number;
@@ -53,6 +56,8 @@ export interface ParsedScanRequest extends WebRequestOptions {
   readonly safeAreaTop?: number;
   readonly safeAreaBottom?: number;
   readonly lang?: ReportLang;
+  readonly advisories?: AdvisoryMode083;
+  readonly surface?: SurfaceOption;
 }
 
 export interface ScanRequestInput extends Partial<Record<keyof WebRequestOptions, unknown>> {
@@ -71,6 +76,8 @@ export interface ScanRequestInput extends Partial<Record<keyof WebRequestOptions
   readonly safeAreaTop?: unknown;
   readonly safeAreaBottom?: unknown;
   readonly lang?: unknown;
+  readonly advisories?: unknown;
+  readonly surface?: unknown;
 }
 
 export const DEFAULT_WEB_WAIT_AFTER_LOAD_MS = 300;
@@ -90,11 +97,13 @@ function parseWebOptions(raw: ScanRequestInput): WebRequestOptions {
     sharedSession: parseOptionalBoolean(raw.sharedSession, 'sharedSession'),
     mobileEmulation: parseOptionalBoolean(raw.mobileEmulation, 'mobileEmulation'),
     concurrency: parseBoundedNumber(raw.concurrency, 'concurrency', 1, 4, true),
+    extendedChecks: parseOptionalBoolean(raw.extendedChecks, 'extendedChecks'),
   };
 }
 
 const CONFIG_KEYS = new Set([
   'readySelector', 'waitForFonts', 'allowHttpErrorStatus', 'sharedSession', 'mobileEmulation', 'concurrency',
+  'extendedChecks',
   'viewports',
   'outDir',
   'screenshots',
@@ -110,6 +119,8 @@ const CONFIG_KEYS = new Set([
   'safeAreaTop',
   'safeAreaBottom',
   'lang',
+  'advisories',
+  'surface',
   'routes',
   'devCommand',
   'port',
@@ -196,16 +207,42 @@ export function parseLanguage(value: unknown, fieldName = 'lang'): ReportLang | 
   return value;
 }
 
+export function parseAdvisoriesMode(
+  value: unknown,
+  fieldName = 'advisories',
+): AdvisoryMode083 | undefined {
+  if (value === undefined) return undefined;
+  if (value !== 'off' && value !== 'craft') {
+    throw new RangeError(`${fieldName} must be "off" or "craft", got ${displayValue(value)}`);
+  }
+  return value;
+}
+
+export function parseSurfaceOption(
+  value: unknown,
+  fieldName = 'surface',
+): SurfaceOption | undefined {
+  if (value === undefined) return undefined;
+  if (value !== 'auto' && value !== 'app-workspace' && value !== 'marketing-landing') {
+    throw new RangeError(
+      `${fieldName} must be "auto", "app-workspace", or "marketing-landing", got ${displayValue(value)}`,
+    );
+  }
+  return value;
+}
+
 export function buildAnalyzerOptionsFromInput(
   input: Pick<
     ParsedScanRequest,
-    'gridStepPx' | 'minTouchTargetPx' | 'safeAreaTop' | 'safeAreaBottom' | 'lang'
+    'gridStepPx' | 'minTouchTargetPx' | 'safeAreaTop' | 'safeAreaBottom' | 'lang' | 'advisories' | 'surface'
   >,
   options: { readonly includeMobile?: boolean } = {},
 ): AnalyzerOptions | undefined {
   const includeMobile = options.includeMobile ?? true;
   const gridStepPx = input.gridStepPx;
   const lang = input.lang;
+  const advisories = input.advisories === 'craft' ? 'craft' : undefined;
+  const surface = input.surface;
   const minTouchTargetPx = includeMobile ? input.minTouchTargetPx : undefined;
   const safeAreaTop = includeMobile ? input.safeAreaTop : undefined;
   const safeAreaBottom = includeMobile ? input.safeAreaBottom : undefined;
@@ -214,7 +251,9 @@ export function buildAnalyzerOptionsFromInput(
     minTouchTargetPx === undefined &&
     safeAreaTop === undefined &&
     safeAreaBottom === undefined &&
-    lang === undefined
+    lang === undefined &&
+    advisories === undefined &&
+    surface === undefined
   ) {
     return undefined;
   }
@@ -222,6 +261,8 @@ export function buildAnalyzerOptionsFromInput(
     ...(gridStepPx !== undefined ? { gridStepPx } : {}),
     ...(minTouchTargetPx !== undefined ? { minTouchTargetPx } : {}),
     ...(lang !== undefined ? { lang } : {}),
+    ...(advisories !== undefined ? { advisories } : {}),
+    ...(surface !== undefined ? { surface } : {}),
     ...(safeAreaTop !== undefined || safeAreaBottom !== undefined
       ? {
           safeAreaInsets: {
@@ -277,6 +318,8 @@ export function parseConfigFile(raw: unknown): ConfigFile {
     safeAreaTop: parseBoundedNumber(raw.safeAreaTop, 'safeAreaTop', 0, 200),
     safeAreaBottom: parseBoundedNumber(raw.safeAreaBottom, 'safeAreaBottom', 0, 200),
     lang: parseLanguage(raw.lang),
+    advisories: parseAdvisoriesMode(raw.advisories),
+    surface: parseSurfaceOption(raw.surface),
     routes,
     devCommand: parseOptionalString(raw.devCommand, 'devCommand'),
     port: parseBoundedNumber(raw.port, 'port', 1024, 65_535, true),
@@ -376,6 +419,8 @@ export function parseScanRequest(
     safeAreaTop: parseBoundedNumber(input.safeAreaTop, 'safeAreaTop', 0, 200),
     safeAreaBottom: parseBoundedNumber(input.safeAreaBottom, 'safeAreaBottom', 0, 200),
     lang: parseLanguage(input.lang),
+    advisories: parseAdvisoriesMode(input.advisories),
+    surface: parseSurfaceOption(input.surface),
   };
 }
 

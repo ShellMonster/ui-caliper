@@ -118,6 +118,10 @@ export async function explorePageLayers(input: ExplorePageLayersInput): Promise<
           includeOverlayOptions: layerMeta.kind !== 'tab-panel',
         },
         options.analyzerOptions?.guidelines,
+        {
+          extendedChecks: options.extendedChecks,
+          advisories: options.analyzerOptions?.advisories,
+        },
       ),
     );
     const view = await measureView(

@@ -1,3 +1,4 @@
+import type { StandardsWorkspaceFacts } from '../advisories/types.js';
 import { validateAtomBoundsEvidence } from '../evidence/bounds.js';
 import { defaultUnitForPlatform, validatePlatformKind } from '../evidence/confidence.js';
 import {
@@ -12,12 +13,15 @@ import { normalizeReportLang } from '../i18n.js';
 import type { PillOpticalOptions } from '../optical/primitives.js';
 import { retainCanonicalAtoms } from '../order.js';
 import type { PixelImage } from '../png-codec.js';
+import type { GluedButtonItem } from '../rules/coverage/glued-buttons.js';
 import type { SpacingRuleOptions } from '../rules/spacing/context.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit, PlatformKind, ReportLang } from '../types/base.js';
 import type { BoxRect, LayoutMargins, SafeAreaInsets, SnapshotSafeArea } from '../types/bounds.js';
 import type { AnalyzerOptions } from '../types/config.js';
+import type { ProbeVerdict } from '../types/l0/extensions.js';
 import type { PerfStats } from '../types/l0/metrics.js';
+import type { ExtractedPageContext } from '../types/observation.js';
 import type { OpticalOcclusionOverflow } from '../types/paint.js';
 import type { LayerMeta } from '../types/scope.js';
 import type { PageDomMeta } from '../types/signals.js';
@@ -51,6 +55,16 @@ export interface CoreAtomAnalysisInput {
   readonly spacingOptions?: SpacingRuleOptions;
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
+  /** Opt-in 0.8.3 extended L0 checks (4 coverage rules + borderless action-link contrast). Default: false */
+  readonly extendedChecks?: boolean;
+  /** Read-only v2 observation context supplied by Web adapter when `extendedChecks` is enabled. */
+  readonly extendedContext?: ExtractedPageContext;
+  /** Per-corner button radii facts supplied by Web adapter for glued double-V button checks. */
+  readonly buttonCorners?: readonly GluedButtonItem[];
+  /** Bounded workspace facts supplied by Web adapter when `analyzerOptions.advisories === 'craft'`. */
+  readonly workspaceFacts?: StandardsWorkspaceFacts;
+  /** Optional sink populated with per-target `ProbeVerdict`s when `extendedChecks` is enabled. */
+  readonly probeVerdictsOut?: ProbeVerdict[];
 }
 
 export function mergeSafeAreaInsets(
@@ -127,6 +141,26 @@ export function preparePipelineInput(input: CoreAtomAnalysisInput): PreparedPipe
   }
   validateSnapshotSafeArea(input.snapshotSafeArea);
   validateSnapshotSafeArea(input.spacingOptions?.snapshotSafeArea);
+  if (input.extendedChecks !== undefined && typeof input.extendedChecks !== 'boolean') {
+    throw new TypeError(`extendedChecks must be a boolean, got ${typeof input.extendedChecks}`);
+  }
+  const rawAdvisories = input.analyzerOptions?.advisories as unknown;
+  if (rawAdvisories !== undefined && rawAdvisories !== 'off' && rawAdvisories !== 'craft') {
+    throw new RangeError(
+      `advisories must be "off" or "craft", got ${typeof rawAdvisories === 'string' ? `"${rawAdvisories}"` : String(rawAdvisories)}`,
+    );
+  }
+  const rawSurface = input.analyzerOptions?.surface as unknown;
+  if (
+    rawSurface !== undefined &&
+    rawSurface !== 'auto' &&
+    rawSurface !== 'app-workspace' &&
+    rawSurface !== 'marketing-landing'
+  ) {
+    throw new RangeError(
+      `surface must be "auto", "app-workspace", or "marketing-landing", got ${typeof rawSurface === 'string' ? `"${rawSurface}"` : String(rawSurface)}`,
+    );
+  }
   const occlusionIndex = createOpticalOcclusionIndex(input.opticalOcclusions);
   const opticalOcclusionOverflow = validateOpticalOcclusionOverflow(
     input.opticalOcclusionOverflow,

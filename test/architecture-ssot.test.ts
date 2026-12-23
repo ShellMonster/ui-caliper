@@ -534,12 +534,21 @@ describe('Architecture & SSOT Permanent Guards', () => {
     expect(invalidated).toEqual([programId]);
   });
 
-  it('preserves exact 0.8.1 root SDK surface (111 values, 145 types) and strict TS consumer signatures without requiring pre-built dist', async () => {
-    const baseline = JSON.parse(
+  it('preserves exact 0.8.1 superset and 0.8.3 root SDK surface (114 values, 161 types) and strict TS consumer signatures without requiring pre-built dist', async () => {
+    const baseline081 = JSON.parse(
       readFileSync(join(REPO_ROOT, 'test/fixtures/public-api-081.json'), 'utf8'),
-    ) as { values: string[]; types: string[] };
+    ) as { values: string[]; types: string[]; rules: string[]; guidelineKeys: string[] };
+    const baseline083 = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'test/fixtures/public-api-083.json'), 'utf8'),
+    ) as {
+      values: string[];
+      types: string[];
+      rules: string[];
+      extendedRules: string[];
+      guidelineKeys: string[];
+    };
 
-    // 1. Exact value & type parity directly against src/index.ts (works on cold checkouts with no dist/)
+    // 1. Exact 0.8.1 superset + 0.8.3 parity directly against src/index.ts (works on cold checkouts with no dist/)
     const parsedCfg = ts.parseJsonConfigFileContent(
       ts.readConfigFile(join(REPO_ROOT, 'tsconfig.json'), ts.sys.readFile).config,
       ts.sys,
@@ -559,8 +568,16 @@ describe('Architecture & SSOT Permanent Guards', () => {
       .sort();
     const rootSdk = await import('../src/index.js');
     const exportedValues = Object.keys(rootSdk).sort();
-    expect(exportedValues).toEqual(baseline.values);
-    expect(exportedTypes).toEqual(baseline.types);
+    expect(baseline081.values.filter((v) => !exportedValues.includes(v))).toEqual([]);
+    expect(baseline081.types.filter((t) => !exportedTypes.includes(t))).toEqual([]);
+    expect(rootSdk.FINDING_RULES).toEqual(baseline081.rules);
+    expect(Object.keys(rootSdk.GUIDELINE_CATALOG).sort()).toEqual(baseline081.guidelineKeys);
+    expect(exportedValues).toEqual(baseline083.values);
+    expect(exportedTypes).toEqual(baseline083.types);
+    expect(rootSdk.EXTENDED_FINDING_RULES).toEqual(baseline083.extendedRules);
+    expect(Object.keys(rootSdk.EXTENDED_RULE_CATALOG).sort()).toEqual(
+      [...baseline083.extendedRules].sort(),
+    );
 
     // 2. Runtime check for 4-argument analyzeRailGrid forwarding internalContext
     const atom = makeSyntheticAtom('a1');

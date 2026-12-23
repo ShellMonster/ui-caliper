@@ -25,6 +25,10 @@ export const HTML_REPORT_STYLES = `    :root { color-scheme: light dark; --bg: #
     .cov-note { overflow-wrap: anywhere; }
     .cov-note.warn { color: var(--warn); }
     .cov-note.info { color: var(--muted); }
+    .standards-l3 { padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--border); background: var(--subpanel); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    .standards-l3 h3 { margin: 0; font-size: 13px; color: var(--muted); }
+    .standards-l3 p { margin: 0; }
+    .standards-craft-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
     .score { padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; white-space: nowrap; }
     .score.pass { background: rgba(16, 185, 129, 0.14); color: #059669; }
     .score.warn { background: var(--warn-bg); color: var(--warn); }

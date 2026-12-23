@@ -30,27 +30,44 @@ const distTypes=collectTypes([distEntry],{
 },distEntry)
 assert.deepEqual(distTypes,srcTypes,'dist/index.d.ts vs src/index.ts types')
 const sdk=await import(pathToFileURL(join(base,'dist/index.js')).href)
-const report={values:Object.keys(sdk).sort(),types:distTypes,
-  rules:sdk.FINDING_RULES,guidelineKeys:Object.keys(sdk.GUIDELINE_CATALOG).sort()}
+const report={
+  values:Object.keys(sdk).sort(),
+  types:distTypes,
+  rules:sdk.FINDING_RULES,
+  extendedRules:sdk.EXTENDED_FINDING_RULES,
+  guidelineKeys:Object.keys(sdk.GUIDELINE_CATALOG).sort(),
+}
 if (process.argv.includes('--capture')) process.stdout.write(JSON.stringify(report,null,2)+'\n')
 else {
-  const want=JSON.parse(readFileSync('test/fixtures/public-api-081.json','utf8'))
-  for (const key of ['values','types'])
-    assert.deepEqual(report[key],want[key],key)
-  assert.deepEqual(report.rules,want.rules)
-  assert.deepEqual(report.guidelineKeys,want.guidelineKeys)
+  // 1. Strict superset backwards-compatibility against frozen 0.8.1 public API
+  const want081=JSON.parse(readFileSync('test/fixtures/public-api-081.json','utf8'))
+  for (const key of ['values','types']) {
+    const missing=want081[key].filter(x=>!report[key].includes(x))
+    assert.deepEqual(missing,[],'missing 0.8.1 '+key)
+  }
+  assert.deepEqual(report.rules,want081.rules,'0.8.1 FINDING_RULES must stay exact 42')
+  assert.deepEqual(report.guidelineKeys,want081.guidelineKeys,'0.8.1 GUIDELINE_CATALOG keys must stay exact')
   assert.equal(report.rules.length,42)
   assert.deepEqual(Object.keys(sdk.RULE_CATALOG).sort(),[...report.rules].sort())
+
+  // 2. Exact equality against 0.8.3 public API golden (catches any accidental leaks immediately)
+  const want083=JSON.parse(readFileSync('test/fixtures/public-api-083.json','utf8'))
+  for (const key of ['values','types','rules','extendedRules','guidelineKeys'])
+    assert.deepEqual(report[key],want083[key],'0.8.3 '+key)
+  assert.equal(report.extendedRules.length,46)
+  assert.deepEqual(Object.keys(sdk.EXTENDED_RULE_CATALOG).sort(),[...report.extendedRules].sort())
+
+  // 3. Strict TypeScript consumer compile check for BOTH 0.8.1 legacy and 0.8.3 additive signatures
   const tmp=mkdtempSync(join(tmpdir(),'caliper-sdk-surface-'))
   try {
     symlinkSync(join(base,'node_modules'),join(tmp,'node_modules'))
     writeFileSync(join(tmp,'package.json'),'{"type":"module"}')
     const distSpec=join(base,'dist/index.js').replace(/\\/g,'/')
     writeFileSync(join(tmp,'consumer.ts'),[
-      `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, type CaptureSnapshot, type CoreAtomAnalysisInput, type FindingRule, type LayoutFinding } from ${JSON.stringify(distSpec)};`,
+      `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, EXTENDED_FINDING_RULES, EXTENDED_RULE_CATALOG, FINDING_RULES, type AdvisoryResult, type CaptureSnapshot, type CoreAtomAnalysisInput, type ExtendedFindingRule, type FindingRule, type LayoutFinding, type ProbeVerdict, type ScanTargetOptions } from ${JSON.stringify(distSpec)};`,
       'const g = analyzeRailGrid([], { width: 1024, height: 768 });',
-      'const { guidelines, specViolations, specSkips } = g;',
-      'void guidelines; void specViolations; void specSkips;',
+      'const { guidelines, specViolations, specSkips, advisories } = g;',
+      'void guidelines; void specViolations; void specSkips; void advisories;',
       'analyzeRailGrid([], g.viewport, { guidelines: "off" });',
       'analyzeRailGrid([], g.viewport, { maxAtoms: 1 }, { rawAtomCount: 2 });',
       'buildOverlayDto({ ...g, specSkips: [] });',
@@ -62,6 +79,20 @@ else {
       '// @ts-expect-error findings.length must be widened number, not literal 0',
       'const literalZero: 0 = merged.findings.length;',
       'void literalZero;',
+      'const legacyRuleCount: 42 = FINDING_RULES.length;',
+      'const extendedRuleCount: 46 = EXTENDED_FINDING_RULES.length;',
+      'const extDesc = EXTENDED_RULE_CATALOG["sibling-text-occluded"];',
+      'const extRule: ExtendedFindingRule = extDesc.rule;',
+      'const scanOpts: ScanTargetOptions = { urls: ["http://127.0.0.1"], extendedChecks: true, analyzerOptions: { advisories: "craft", surface: "app-workspace" } };',
+      'void legacyRuleCount; void extendedRuleCount; void extRule; void scanOpts;',
+      'const badAdvisories: ScanTargetOptions = {',
+      '  urls: ["http://127.0.0.1"],',
+      '  // @ts-expect-error ai-slop is gated until 0.8.4',
+      '  analyzerOptions: { advisories: "ai-slop" },',
+      '};',
+      'void badAdvisories;',
+      'type _AdvCheck = AdvisoryResult | undefined;',
+      'type _VerdictCheck = ProbeVerdict;',
       'type SnapDropped = NonNullable<NonNullable<NonNullable<CaptureSnapshot["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
       'type InputDropped = NonNullable<NonNullable<NonNullable<CoreAtomAnalysisInput["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
       'const snapRuleKey: FindingRule = "" as keyof NonNullable<SnapDropped>;',

@@ -125,6 +125,22 @@ export const MCP_TOOLS = [
           type: 'boolean',
           description: 'Measure optical text/icon/field alignment inside pills, buttons & input fields (default true).',
         },
+        extendedChecks: {
+          type: 'boolean',
+          description:
+            'Enable opt-in 0.8.3 extended Web checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast; default false).',
+        },
+        advisories: {
+          type: 'string',
+          enum: ['off', 'craft'],
+          description:
+            'Optional L3 workspace craft advisories ("off" default, or "craft"). Written to full reports when outDir is set; never enters legacy T0 findings, gridScore, or exit gates.',
+        },
+        surface: {
+          type: 'string',
+          enum: ['auto', 'app-workspace', 'marketing-landing'],
+          description: 'Optional surface profile hint ("auto" default, "app-workspace", or "marketing-landing").',
+        },
         gridStep: {
           type: 'number',
           description: 'Optional strict spacing grid step in px (2..32, e.g. 4 or 8). Disabled when omitted.',

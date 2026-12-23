@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import type { WebScanTimings } from '../../../core/types/scan.js';
-import type { DomExtractOptions, DomExtractResult } from '../extractor/wire/types.js';
+import type { DomExtractOptions } from '../extractor/wire/types.js';
 import { evalLayerProbe } from '../layer-probe/invoke.js';
 import type { DiscoveredInitialOverlay } from '../layer-probe/types.js';
 import { waitAnimationFramesInBrowser } from '../programs/waitAnimationFramesInBrowser.js';
@@ -10,7 +10,7 @@ import {
   type TargetDeadlineController,
 } from './budget.js';
 import { documentFailure, type MainDocument } from './document.js';
-import { extractView } from './measure.js';
+import { extractView, type ExtractedViewBundle } from './measure.js';
 
 export interface BaselineLoadContext {
   readonly page: Page;
@@ -94,7 +94,7 @@ export async function extractBaseWithHydrationGuard(params: {
   readonly initialOverlays: DiscoveredInitialOverlay[];
   readonly knownLayerSurfaceSelectors: Set<string>;
   readonly timings: WebScanTimings;
-}): Promise<{ extracted: DomExtractResult; initialOverlays: DiscoveredInitialOverlay[] }> {
+}): Promise<{ extracted: ExtractedViewBundle; initialOverlays: DiscoveredInitialOverlay[] }> {
   const {
     page,
     main,
@@ -110,20 +110,23 @@ export async function extractBaseWithHydrationGuard(params: {
   const extractBase = () =>
     timed(timings, 'extractionMs', () => {
       verifyMainDocument(main, options.allowHttpErrorStatus);
-      return extractView(page, baseExtractOptions, options.analyzerOptions?.guidelines);
+      return extractView(page, baseExtractOptions, options.analyzerOptions?.guidelines, {
+        extendedChecks: options.extendedChecks,
+        advisories: options.analyzerOptions?.advisories,
+      });
     });
   let extracted = await extractBase();
 
   // SPA cold-start hydration guard: when the initial pass yields 0 atoms on a scripted
   // page, retry with bounded stepped backoff (<= ~2.2s total).
-  if (extracted.atoms.length === 0) {
+  if (extracted.capture.atoms.length === 0) {
     const hasScripts = await page.evaluate('document.scripts.length > 0').catch(() => false);
     if (hasScripts) {
       for (const delayMs of [400, 700, 1100]) {
         await timed(timings, 'waitMs', () => page.waitForTimeout(delayMs));
         await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
         extracted = await extractBase();
-        if (extracted.atoms.length > 0) {
+        if (extracted.capture.atoms.length > 0) {
           if (multiLayerEnabled && initialOverlays.length === 0) {
             initialOverlays = await evalLayerProbe(page, {
               op: 'discover-initial-overlays',

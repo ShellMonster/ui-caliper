@@ -1,4 +1,4 @@
-import { RULE_CATALOG } from '../../core/rule-catalog.js';
+import { EXTENDED_RULE_CATALOG, type ExtendedFindingRule } from '../../core/rule-catalog.js';
 import type { ReportLang } from '../../core/types/base.js';
 import type { ScanView } from '../../core/types/scan.js';
 import {
@@ -93,7 +93,8 @@ export function renderFindingsSection(
                           : ' | 默认推断'
                         : '';
                     // These diagnoses already label clearance, line count, aspect or luminance.
-                    const hideSpacingNote = RULE_CATALOG[f.rule]?.hideSpacingNoteInHtml === true;
+                    const hideSpacingNote =
+                      EXTENDED_RULE_CATALOG[f.rule as ExtendedFindingRule]?.hideSpacingNoteInHtml === true;
                     const spacingNote =
                       sm && !hideSpacingNote
                         ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${spacingUnit}` : ` 实测 ${sm.measuredPx}${spacingUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${spacingUnit}` : ` / 基准 ${sm.expectedPx}${spacingUnit}`) : ''}${escapeHtml(smSourcePart)}</div>`

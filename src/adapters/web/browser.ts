@@ -29,11 +29,19 @@ export async function analyzeOpenPage(
       `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
     );
   }
+  if (options.extendedChecks !== undefined && typeof options.extendedChecks !== 'boolean') {
+    throw new TypeError(
+      `extendedChecks must be a boolean, got ${typeof options.extendedChecks}`,
+    );
+  }
   const start = performance.now();
   const timings = newTimings();
   const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
   const extracted = await timed(timings, 'extractionMs', () =>
-    extractView(page, options.extractOptions, options.analyzerOptions?.guidelines),
+    extractView(page, options.extractOptions, options.analyzerOptions?.guidelines, {
+      extendedChecks: options.extendedChecks,
+      advisories: options.analyzerOptions?.advisories,
+    }),
   );
   const view = await measureView(page, viewport, extracted, options, timings, dpr);
   timings.totalMs = performance.now() - start;

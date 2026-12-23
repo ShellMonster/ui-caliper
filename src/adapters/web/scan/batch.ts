@@ -64,6 +64,28 @@ export async function runScanBatch(options: ScanTargetOptions): Promise<{
       `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
     );
   }
+  if (options.extendedChecks !== undefined && typeof options.extendedChecks !== 'boolean') {
+    throw new TypeError(
+      `extendedChecks must be a boolean, got ${typeof options.extendedChecks}`,
+    );
+  }
+  const rawAdvisories = options.analyzerOptions?.advisories as unknown;
+  if (rawAdvisories !== undefined && rawAdvisories !== 'off' && rawAdvisories !== 'craft') {
+    throw new RangeError(
+      `advisories must be "off" or "craft", got ${typeof rawAdvisories === 'string' ? `"${rawAdvisories}"` : String(rawAdvisories)}`,
+    );
+  }
+  const rawSurface = options.analyzerOptions?.surface as unknown;
+  if (
+    rawSurface !== undefined &&
+    rawSurface !== 'auto' &&
+    rawSurface !== 'app-workspace' &&
+    rawSurface !== 'marketing-landing'
+  ) {
+    throw new RangeError(
+      `surface must be "auto", "app-workspace", or "marketing-landing", got ${typeof rawSurface === 'string' ? `"${rawSurface}"` : String(rawSurface)}`,
+    );
+  }
   const maxLayersPerPage = validateLayerOptions({
     exploreLayers: options.exploreLayers,
     maxLayersPerPage: options.maxLayersPerPage,

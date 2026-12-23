@@ -26,11 +26,13 @@ export interface ParsedCliWebOptions {
   readonly sharedSession?: boolean;
   readonly mobileEmulation?: boolean;
   readonly concurrency?: number;
+  readonly extendedChecks?: boolean;
 }
 
 export interface ParsedCliInvocation {
   readonly positionals: readonly string[];
   readonly webOptions: ParsedCliWebOptions;
+  readonly explicitWebOnly083FlagsUsed: boolean;
   readonly viewports: readonly ViewportPreset[];
   readonly outDir?: string;
   readonly screenshots: 'always' | 'on-finding' | 'never';
@@ -92,6 +94,9 @@ export async function parseCliScanArgs(
   let sharedSession = fileCfg.sharedSession;
   let mobileEmulation = fileCfg.mobileEmulation;
   let concurrency = fileCfg.concurrency;
+  let extendedChecks = fileCfg.extendedChecks;
+  let advisories: unknown = fileCfg.advisories;
+  let surface: unknown = fileCfg.surface;
   let waitMs = fileCfg.waitMs ?? DEFAULT_WEB_WAIT_AFTER_LOAD_MS;
   let exploreLayers = fileCfg.exploreLayers ?? false;
   let maxLayersPerPage = fileCfg.maxLayersPerPage ?? 6;
@@ -137,6 +142,7 @@ export async function parseCliScanArgs(
   let macosRedactInputValues: boolean | undefined;
   let explicitTimeout = false;
   let explicitMobileFlagsUsed = false;
+  let explicitWebOnly083FlagsUsed = false;
 
   const setMacosIncludeScreenshot = (nextValue: boolean): void => {
     if (macosIncludeScreenshot !== undefined && macosIncludeScreenshot !== nextValue) {
@@ -179,6 +185,15 @@ export async function parseCliScanArgs(
       captureCrops = false;
     } else if (arg === '--no-pill-optical') {
       checkPillOptical = false;
+    } else if (arg === '--extended-checks') {
+      explicitWebOnly083FlagsUsed = true;
+      extendedChecks = true;
+    } else if (arg === '--advisories') {
+      explicitWebOnly083FlagsUsed = true;
+      advisories = consumeFlagValue(arg).toLowerCase();
+    } else if (arg === '--surface') {
+      explicitWebOnly083FlagsUsed = true;
+      surface = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--explore-layers') {
       exploreLayers = true;
     } else if (arg === '--max-layers') {
@@ -318,6 +333,7 @@ export async function parseCliScanArgs(
     sharedSession,
     mobileEmulation,
     concurrency,
+    extendedChecks,
   };
   const parsedRequest = parseScanRequest({
     ...webOptions,
@@ -336,6 +352,8 @@ export async function parseCliScanArgs(
     safeAreaTop,
     safeAreaBottom,
     lang,
+    advisories,
+    surface,
   });
   const validatedPort = parseBoundedNumber(port, 'port', 1024, 65_535, true);
   const validatedDensity =
@@ -354,6 +372,7 @@ export async function parseCliScanArgs(
   return {
     positionals,
     webOptions,
+    explicitWebOnly083FlagsUsed,
     viewports: parsedRequest.viewports,
     outDir: parsedRequest.outDir,
     screenshots: parsedRequest.screenshots,

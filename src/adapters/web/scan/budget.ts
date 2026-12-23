@@ -54,6 +54,8 @@ export interface ScanTargetOptions {
   /** Measure optical vertical text spacing inside pills/chips/buttons via rendered pixels. Default: true */
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
+  /** Enable opt-in 0.8.3 extended L0 checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast). Default: false */
+  readonly extendedChecks?: boolean;
   /** Temporarily isolate fullscreen `pointer-events: none` tiled watermark overlays during optical screenshot capture via non-mutating `<style>` injection. Default: true */
   readonly isolateWatermarks?: boolean;
   /** Automatically discover and safely expand visible dropdowns, menus, and inactive tabs as isolated layers. Default: false */
@@ -72,6 +74,7 @@ export interface OpenPageOptions
     | 'analyzerOptions'
     | 'checkPillOptical'
     | 'pillOpticalOptions'
+    | 'extendedChecks'
     | 'isolateWatermarks'
     | 'cropOptions'
     | 'showGlobalRails'

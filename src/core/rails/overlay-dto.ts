@@ -11,6 +11,21 @@ import type { LayerMeta } from '../types/scope.js';
  */
 export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): string {
   const sign = f.deltaPx > 0 ? `+${f.deltaPx}` : `${f.deltaPx}`;
+  const ruleName: string = f.rule;
+  if (ruleName === 'empty-chart-canvas') {
+    return `${f.id} empty-chart`;
+  }
+  if (ruleName === 'sibling-text-occluded') {
+    const smUnit = f.spacingMetrics?.unit ?? unit;
+    return `${f.id} occluded (${f.deltaPx}${smUnit})`;
+  }
+  if (ruleName === 'token-mid-break') {
+    return `${f.id} token-break:${f.spacingMetrics?.measuredPx ?? f.deltaPx + 1}L`;
+  }
+  if (ruleName === 'sticky-column-mid-clip') {
+    const smUnit = f.spacingMetrics?.unit ?? unit;
+    return `${f.id} sticky-clip:${f.spacingMetrics?.direction ?? ''} (${f.deltaPx}${smUnit})`;
+  }
   if (f.rule === 'icon-text-contact') {
     const gap = f.opticalMetrics?.iconTextRowGap;
     const gapUnit = f.opticalMetrics?.unit ?? unit;

@@ -1,7 +1,9 @@
 import { HIT_BOUNDS_LABELS, hitBoundsKind, resolveFindingRect, resolveHitRect } from '../core/evidence/bounds.js';
 import { visibleBounds } from '../core/crops.js';
 import {
-  RULE_CATALOG,
+  ADDED_FINDING_RULES_083,
+  EXTENDED_RULE_CATALOG,
+  type ExtendedFindingRule,
   type RuleEvidenceMeasurement,
   type RuleLimitationKey,
 } from '../core/rule-catalog.js';
@@ -10,6 +12,8 @@ import type { FindingReview, FindingRule, LayoutFinding } from '../core/types/l0
 import type { AtomDecision } from '../core/types/l0/rail.js';
 import type { ScanView } from '../core/types/scan.js';
 import { formatEvidenceSource } from './coverage/format.js';
+
+const ADDED_RULE_SET = new Set<string>(ADDED_FINDING_RULES_083);
 
 const outcomes = {
   'confirmed-defect': { zh: '真实缺陷', en: 'Confirmed defect' },
@@ -57,8 +61,11 @@ export type ReportFinding = Omit<LayoutFinding, 'deltaPx' | 'evidence'> & {
   readonly reviewStatus: 'unreviewed' | 'reviewed';
 };
 
-export function formatSpacingMeasuredUnit(rule: FindingRule, unit: CoordUnit): string {
-  const descriptor = RULE_CATALOG[rule];
+export function formatSpacingMeasuredUnit(
+  rule: FindingRule | ExtendedFindingRule,
+  unit: CoordUnit,
+): string {
+  const descriptor = EXTENDED_RULE_CATALOG[rule as ExtendedFindingRule];
   return descriptor?.spacingMeasuredUnitKind === 'area-unit' ? `${unit}²` : unit;
 }
 
@@ -74,7 +81,11 @@ export function formatFindingDelta(
   ) {
     return '—';
   }
-  const deltaKind = RULE_CATALOG[f.rule]?.deltaKind ?? 'unit';
+  const deltaKind = EXTENDED_RULE_CATALOG[f.rule as ExtendedFindingRule]?.deltaKind ?? 'unit';
+  if (deltaKind === 'ratio') {
+    const pct = Math.round(deltaPx * 10_000) / 100;
+    return `${pct > 0 ? '+' : ''}${pct}%`;
+  }
   let suffix: string = unit;
   if (deltaKind === 'area-unit') suffix = `${unit}²`;
   else if (deltaKind === 'contrast-ratio') suffix = '';
@@ -97,7 +108,7 @@ export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding
     throw new TypeError('Finding review requires a known outcome and a non-empty source');
   }
 
-  const descriptor = RULE_CATALOG[rule];
+  const descriptor = EXTENDED_RULE_CATALOG[rule as ExtendedFindingRule];
   const gaps: RuleLimitationKey[] = [];
   const pushGap = (gap: RuleLimitationKey) => {
     if (!gaps.includes(gap)) gaps.push(gap);
@@ -133,8 +144,10 @@ export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding
 
   // Image aspect ratios come from dimensions. Surface luminance comes from pixels
   // but is stored as a spacing annotation, without text ink metrics.
-  const pixels = !!f.opticalMetrics ||
-    (rule === 'surface-boundary-invisible' && Number.isFinite(spacingMetrics?.measuredPx));
+  const pixels =
+    !!f.opticalMetrics ||
+    (rule === 'surface-boundary-invisible' && Number.isFinite(spacingMetrics?.measuredPx)) ||
+    ((rule as string) === 'empty-chart-canvas' && f.evidence?.measurement === 'pixels');
   const pixelMeasurement: RuleEvidenceMeasurement = estimatedOverlap ? 'pixel-estimate' : 'pixels';
   const missingDetails = hitKind === 'estimated' || unknownClearance ||
     (!pixels && f.axis === 'optical' && rule !== 'image-aspect-distortion');
@@ -158,7 +171,7 @@ export function summarizeFinding(finding: LayoutFinding, view: ScanView) {
     spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review } = toReportFinding(finding, view);
   return {
     id, rule, severity, deltaPx, crossRegion, message,
-    axis: finding.axis, deltaKind: RULE_CATALOG[rule]?.deltaKind,
+    axis: finding.axis, deltaKind: EXTENDED_RULE_CATALOG[rule as ExtendedFindingRule]?.deltaKind,
     testId: subject.testId, anchorTestId: anchor.testId, subjectRect: resolveFindingRect(rule, subject),
     subjectSelector: subject.selector, anchorSelector: anchor.selector,
     opticalMetrics, spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review,
@@ -205,13 +218,26 @@ function semanticTarget(atom: { testId?: string; selector: string }): string {
   return atom.testId ? `test:${atom.testId}` : `selector:${atom.selector}`;
 }
 
+function isStableIdOrTestId(atom: { readonly testId?: string; readonly selector: string }): boolean {
+  return Boolean(atom.testId?.trim()) || /^#[^\s>+~:]+$/.test(atom.selector);
+}
+
 function sameTarget(before?: AtomDecision | null, after?: AtomDecision | null): boolean {
   if (!before || !after) return false;
   // A selector path can be reused by a different control after insertion or reordering.
-  if (before.testId?.trim() || /^#[^\s>+~:]+$/.test(before.selector)) return true;
+  if (isStableIdOrTestId(before)) return true;
   const normalize = (label: string) => label?.trim().replace(/\s+/g, ' ');
   const label = normalize(before.label);
   return !!before.kind && before.kind === after.kind && !!label && label === normalize(after.label);
+}
+
+function sameExtendedTarget(
+  atom: { readonly testId?: string; readonly selector: string },
+  before?: AtomDecision | null,
+  after?: AtomDecision | null,
+): boolean {
+  if (before || after) return sameTarget(before, after);
+  return isStableIdOrTestId(atom);
 }
 
 function indexViews(views: readonly ScanView[]) {
@@ -236,7 +262,12 @@ function indexFindings(views: readonly ScanView[]) {
   const probed = new Set<string>();
   const contrastPassed = new Set<string>();
   const findings = new Map<string, LayoutFinding[]>();
-  for (const { analysis } of views) {
+  const scopedVerdicts = new Map<string, 'passed' | 'failed' | 'unverified' | 'ambiguous'>();
+  const witnessScopes = new Map<string, string>();
+  const scopesByRuleSelector = new Map<string, Set<string>>();
+
+  for (const view of views) {
+    const { analysis } = view;
     const optical = analysis.coverage?.optical;
     const probes = new Set(optical?.probedOpticalAtomIds);
     const passed = new Set(optical?.contrastPassedAtomIds);
@@ -248,6 +279,19 @@ function indexFindings(views: readonly ScanView[]) {
         if (passed.has(decision.atomId)) contrastPassed.add(key);
       }
     }
+    for (const v of view.probeVerdicts ?? []) {
+      witnessScopes.set(v.subject.id, v.subject.scope);
+      const rsKey = `${v.rule}|selector:${v.subject.selector}`;
+      let scopes = scopesByRuleSelector.get(rsKey);
+      if (!scopes) {
+        scopes = new Set();
+        scopesByRuleSelector.set(rsKey, scopes);
+      }
+      scopes.add(v.subject.scope);
+      const svKey = `${v.rule}|scope:${v.subject.scope}|selector:${v.subject.selector}`;
+      const prev = scopedVerdicts.get(svKey);
+      scopedVerdicts.set(svKey, prev && prev !== v.state ? 'ambiguous' : v.state);
+    }
     for (const f of analysis.findings) {
       const key = JSON.stringify([f.rule, f.axis, semanticTarget(f.subject), semanticTarget(f.anchor)]);
       const group = findings.get(key) ?? [];
@@ -255,7 +299,7 @@ function indexFindings(views: readonly ScanView[]) {
       findings.set(key, group);
     }
   }
-  return { targets, findings, probed, contrastPassed };
+  return { targets, findings, probed, contrastPassed, scopedVerdicts, witnessScopes, scopesByRuleSelector };
 }
 
 function comparableCoverage(view: ScanView) {
@@ -265,7 +309,15 @@ function comparableCoverage(view: ScanView) {
       c.extractionConfidence !== 'normal' || c.geometry.truncated || c.atoms.truncated ||
       c.optical.skippedOccluded || c.optical.skippedTruncated || c.optical.insufficientEvidence ||
       view.analysis.perf.truncation) return undefined;
-  return JSON.stringify([view.httpStatus, c.geometry, c.safeArea, c.optical.executed, c.optical.disabledReason]);
+  return JSON.stringify([
+    view.httpStatus,
+    c.geometry,
+    c.safeArea,
+    c.optical.executed,
+    c.optical.disabledReason,
+    view.provenance?.detectorVersion,
+    view.provenance?.configurationKey,
+  ]);
 }
 
 /** Compare full scans, retaining original reviews. Occurrence IDs and layer ordinals are run-local. */
@@ -298,11 +350,39 @@ export function diffScanFindings(
         for (const after of next) changes.push({ url, viewport, layer, status: 'ambiguous', after });
         continue;
       }
+      const witnessId = (f as { readonly witnessId?: string }).witnessId;
+      const isWitnessBacked = Boolean(witnessId) || ADDED_RULE_SET.has(f.rule);
+      if (isWitnessBacked) {
+        const subjectOk = sameExtendedTarget(f.subject, a.targets.get(targets[0]), b.targets.get(targets[0]));
+        const anchorOk =
+          targets[1] === targets[0] ||
+          sameExtendedTarget(f.anchor, a.targets.get(targets[1]), b.targets.get(targets[1]));
+        const rsKey = `${f.rule}|selector:${f.subject.selector}`;
+        const beforeScopes = a.scopesByRuleSelector.get(rsKey);
+        const afterScopes = b.scopesByRuleSelector.get(rsKey);
+        const scope =
+          (witnessId ? a.witnessScopes.get(witnessId) ?? b.witnessScopes.get(witnessId) : undefined) ??
+          (beforeScopes && beforeScopes.size === 1 ? [...beforeScopes][0] : undefined) ??
+          (afterScopes && afterScopes.size === 1 ? [...afterScopes][0] : undefined);
+        const beforeVerdict = scope ? a.scopedVerdicts.get(`${f.rule}|scope:${scope}|selector:${f.subject.selector}`) : undefined;
+        const afterVerdict = scope ? b.scopedVerdicts.get(`${f.rule}|scope:${scope}|selector:${f.subject.selector}`) : undefined;
+
+        let verified = Boolean(comparable) && subjectOk && anchorOk;
+        if (verified && old.length > 0 && next.length === 0) {
+          verified = Boolean(scope) && beforeVerdict === 'failed' && afterVerdict === 'passed';
+        } else if (verified && old.length === 0 && next.length > 0) {
+          verified = afterVerdict === 'failed' || afterVerdict === undefined;
+        }
+        const status = !verified ? 'unverified' : !old.length ? 'new' : next.length ? 'persisting' : 'resolved';
+        changes.push({ url, viewport, layer, status, before: old[0], after: next[0] });
+        continue;
+      }
+
       // Match each run's local probe IDs through its own decisions. A visibility
       // probe alone cannot distinguish passing contrast from an exempt control.
       const contrastFixed = f.rule === 'low-contrast-text' && old.length && !next.length &&
         a.probed.has(targets[0]) && b.contrastPassed.has(targets[0]);
-      const needsPixels = RULE_CATALOG[f.rule]?.defaultMeasurement === 'pixels' ||
+      const needsPixels = EXTENDED_RULE_CATALOG[f.rule as ExtendedFindingRule]?.defaultMeasurement === 'pixels' ||
         [...old, ...next].some(item => item.opticalMetrics || item.evidence?.measurement === 'pixels' ||
           item.evidence?.measurement === 'pixel-estimate');
       const verified = comparable && targets.every(t => sameTarget(a.targets.get(t), b.targets.get(t))) &&

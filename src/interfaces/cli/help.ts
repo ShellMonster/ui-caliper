@@ -19,6 +19,9 @@ Common Options:
   --screenshots <mode>   always | on-finding | never（默认: on-finding）
   --no-crops             关闭问题区域局部高清红线裁剪（默认开启）
   --no-pill-optical      关闭胶囊/按钮/输入框内文字像素墨迹光学检测（默认开启）
+  --extended-checks      开启 0.8.3 扩展 Web 物理检查（兄弟遮挡、空图表、词中断行、固定列切表头、双V按钮与无框操作对比度；默认关闭）
+  --advisories <off|craft>  L3 工作台设计建议（默认 off；不影响评分、红线、裁图或 --fail-on-finding）
+  --surface <auto|app-workspace|marketing-landing>  可选页面形态提示（默认 auto）
   --guidelines <off|auto|material3|ios-hig|web-wcag|macos-hig>  平台参考（默认 off，不计分）
   --layout-spec <path>   项目布局规格 JSON（version 1）
   --grid-step <n>        开启严格间距网格节奏校验（如 4 或 8，范围 2..32，默认关闭）

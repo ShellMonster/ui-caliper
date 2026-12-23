@@ -1,11 +1,12 @@
 import { GUIDELINE_CATALOG } from '../../core/guideline-catalog.js';
 import type { ScanView } from '../../core/types/scan.js';
 import { formatGuidelineEvidence } from '../guideline-evidence.js';
+import { renderAdvisoriesHtmlSection } from '../standards/advisories.js';
 import { escapeHtml } from './escape.js';
 
 export function renderStandards({ analysis }: ScanView, en: boolean): string {
-  const { guidelines, specViolations, specSkips } = analysis;
-  if (!guidelines && !specViolations) return '';
+  const { guidelines, specViolations, specSkips, advisories } = analysis;
+  if (!guidelines && !specViolations && !advisories) return '';
   const decisions = new Map(analysis.decisions.map((d) => [d.atomId, d]));
   const evidence = (ids: readonly string[]) => {
     const rows = ids.map((id) => {
@@ -69,6 +70,9 @@ export function renderStandards({ analysis }: ScanView, en: boolean): string {
       · ${en ? 'skipped' : '跳过'} ${specSkips?.length ?? 0}`,
       rows.join(''),
     );
+  }
+  if (advisories) {
+    html += renderAdvisoriesHtmlSection(advisories, en ? 'en' : 'zh');
   }
   return html;
 }

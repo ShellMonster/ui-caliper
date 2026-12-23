@@ -32,12 +32,16 @@ export type {
   OpticalDisabledReason,
   OpticalOcclusionOverflow,
   OpticalOcclusionSkip,
+  PaintRef,
+  PixelDemand,
+  Witness,
 } from './core/types/paint.js';
 export * from './core/types/evidence.js';
 export * from './core/types/config.js';
 export * from './core/types/analysis.js';
 export * from './core/types/scan.js';
 export * from './core/types/l0/finding.js';
+export type { ExtendedLayoutFinding, ProbeVerdict } from './core/types/l0/extensions.js';
 export type {
   AlignmentStatus,
   AtomDecision,
@@ -50,13 +54,26 @@ export type { PopoverLayerRuleOptions } from './core/types/l0/options.js';
 export * from './core/types/l0/overlay.js';
 export * from './core/types/l1/guideline.js';
 export * from './core/types/l2/spec.js';
+export type {
+  AdvisoryItemBase,
+  AdvisoryResult,
+  CraftAdvisoryId,
+  SurfaceKind,
+} from './core/types/l3/advisory.js';
 export { GUIDELINE_CATALOG, GUIDELINE_PROFILES } from './core/guideline-catalog.js';
 export { measureBodyMargins, validateGuidelineProfile, validateLayoutSpec } from './core/guidelines.js';
 export {
+  ADDED_FINDING_RULES_083,
+  EXTENDED_FINDING_RULES,
+  EXTENDED_RULE_CATALOG,
   FINDING_RULES,
   RULE_CATALOG,
 } from './core/rule-catalog.js';
 export type {
+  AddedFindingRule083,
+  ExtendedFindingRule,
+  ExtendedRuleDeltaKind,
+  ExtendedRuleDescriptor,
   RuleDeltaKind,
   RuleDescriptor,
   RuleEvidenceMeasurement,
