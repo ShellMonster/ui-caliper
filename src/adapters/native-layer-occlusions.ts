@@ -2,17 +2,6 @@ import { clamp, round2 } from '../core/geometry.js';
 import { buildSpatialIndex } from '../core/spatial-index.js';
 import type { BoxRect, VisualAtom } from '../core/types.js';
 
-declare module '../core/types.js' {
-  interface CaptureSnapshot {
-    /**
-     * Viewport-logical rects (`dp` on Android, `pt` on iOS) of higher layers proven to paint
-     * over this layer in a shared composited screenshot. Omitted when no screenshot is shared
-     * or when no higher layer can be proven above this layer.
-     */
-    readonly opticalOcclusions?: readonly BoxRect[];
-  }
-}
-
 export interface NativeLayerOcclusionNode {
   /** Index of the enclosing parent layer in the same frame (`null` for root-level layers). */
   readonly parentLayerIndex: number | null;

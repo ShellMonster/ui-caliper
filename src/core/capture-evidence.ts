@@ -67,9 +67,10 @@ export function defaultUnitForPlatform(platform: PlatformKind): CoordUnit {
 export function deriveExtractionConfidence(
   retainedAtoms: number,
   nodesVisited = 0,
+  budgetReached = false,
 ): ExtractionConfidence {
   if (retainedAtoms === 0 && nodesVisited >= 40) return 'unscorable';
-  if (retainedAtoms < 6) return 'low-coverage';
+  if (budgetReached || retainedAtoms < 6) return 'low-coverage';
   return 'normal';
 }
 

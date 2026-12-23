@@ -613,13 +613,22 @@ export interface AnalyzerOptions {
   readonly safeAreaInsets?: SafeAreaInsets;
   /** Enable cross-platform spacing, padding, margin, overlap, overflow & mobile rules. Default: true */
   readonly enableSpacingRules?: boolean;
+  /** Evaluate Web DOM signals independently of spacing rules. Default: true on Web. */
+  readonly enableDomRules?: boolean;
   /** Threshold overrides for cross-layer popover / dropdown anchor & viewport overflow checks. */
   readonly popoverRules?: PopoverLayerRuleOptions;
   /** Diagnostic message language (`'zh'` default for backwards compatibility, or `'en'`). */
   readonly lang?: ReportLang;
 }
 
-export interface PerfStats {
+interface ExtractionBudget {
+  /** Adapter-reported stop condition. Absence means the adapter did not report it. */
+  readonly stopReason?: string;
+  /** Reaching a sampling cap alone does not establish how many atoms were omitted. */
+  readonly budgetReached?: boolean;
+}
+
+export interface PerfStats extends ExtractionBudget {
   readonly domNodesVisited?: number;
   readonly prunedSubtrees?: number;
   readonly tableRowsSampled?: number;
@@ -655,10 +664,13 @@ export interface TruncationDiagnostics {
     /** Candidate comparisons and capacity evictions, excluding geometric expiry. */
     readonly activeWindow?: CandidateCounts;
     readonly spacing?: CandidateCounts;
+    readonly gridSkipped?: number;
   };
   readonly findings?: {
     readonly limit: number;
     readonly attempted: number;
+    /** Known discarded DOM findings by rule, excluding unexamined candidates. */
+    readonly droppedByRule?: Partial<Record<FindingRule, number>>;
     readonly retained: number;
   };
 }
@@ -717,7 +729,7 @@ export interface AnalysisCoverage {
   readonly completeCoverageClaimed: false;
   /** Confidence tier of atom extraction relative to page DOM density (`normal` | `low-coverage` | `unscorable`). */
   readonly extractionConfidence?: ExtractionConfidence;
-  readonly atoms: {
+  readonly atoms: ExtractionBudget & {
     readonly collected: number;
     readonly retained: number;
     readonly truncated: number;
@@ -730,9 +742,17 @@ export interface AnalysisCoverage {
   readonly geometry: {
     readonly railsExecuted: boolean;
     readonly spacingExecuted: boolean;
+    readonly domRulesApplicable?: boolean;
     readonly domRulesExecuted: boolean;
     readonly mobileRulesApplicable: boolean;
     readonly truncated: boolean;
+    /** Original stage counters before any subsequent merge or global cap. */
+    readonly truncation?: {
+      readonly rails?: TruncationDiagnostics;
+      readonly spacing?: TruncationDiagnostics;
+      readonly dom?: TruncationDiagnostics;
+      readonly mergedFindingsDropped?: number;
+    };
   };
   readonly safeArea: {
     readonly applicable: boolean;

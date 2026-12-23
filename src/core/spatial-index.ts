@@ -1,3 +1,4 @@
+import { compareCanonicalStrings } from './finding-collector.js';
 import type { BoxRect } from './types.js';
 
 /**
@@ -26,7 +27,10 @@ export interface SpatialItem<T> {
 export interface SpatialQueryResult<T> {
   readonly values: T[];
   readonly truncated: boolean;
+  /** Leaf entries visited, including rejected entries. maxResults limits hits only. */
   readonly examined: number;
+  readonly predicateCalls: number;
+  readonly nodesVisited: number;
 }
 
 interface RTreeNode<T> {
@@ -139,7 +143,7 @@ export function buildSpatialIndex<T>(
     return {
       size: 0,
       queryRect: () => [],
-      queryRectWithStats: () => ({ values: [], truncated: false, examined: 0 }),
+      queryRectWithStats: () => ({ values: [], truncated: false, examined: 0, predicateCalls: 0, nodesVisited: 0 }),
       queryNearestInDirection: () => null,
     };
   }
@@ -156,7 +160,7 @@ export function buildSpatialIndex<T>(
     a.minY - b.minY ||
     a.maxX - b.maxX ||
     a.maxY - b.maxY ||
-    spatialOrderKey(a).localeCompare(spatialOrderKey(b));
+    compareCanonicalStrings(spatialOrderKey(a), spatialOrderKey(b));
 
   const sortedByX = [...rawItems].sort(compareSpatialItems);
 
@@ -166,7 +170,7 @@ export function buildSpatialIndex<T>(
     slice.sort(
       (a, b) =>
         (a.minY + a.maxY) - (b.minY + b.maxY) ||
-        spatialOrderKey(a).localeCompare(spatialOrderKey(b)),
+        compareCanonicalStrings(spatialOrderKey(a), spatialOrderKey(b)),
     );
     for (let i = 0; i < slice.length; i += cap) {
       const chunk = slice.slice(i, Math.min(i + cap, slice.length));
@@ -222,18 +226,24 @@ export function buildSpatialIndex<T>(
     const results: T[] = [];
     const stack: RTreeNode<T>[] = [root];
     let examined = 0;
+    let predicateCalls = 0;
+    let nodesVisited = 0;
     let truncated = false;
     while (stack.length > 0 && results.length < maxResults) {
       const node = stack.pop()!;
+      nodesVisited++;
       if (node.maxX < minX || node.minX > maxX || node.maxY < minY || node.minY > maxY) {
         continue;
       }
       if (node.leaf && node.items) {
         for (let i = 0; i < node.items.length; i++) {
           const it = node.items[i];
-          if (predicate && !predicate(it.value)) continue;
           examined++;
           if (it.maxX >= minX && it.minX <= maxX && it.maxY >= minY && it.minY <= maxY) {
+            if (predicate) {
+              predicateCalls++;
+              if (!predicate(it.value)) continue;
+            }
             results.push(it.value);
             if (results.length >= maxResults) {
               truncated = i + 1 < node.items.length || stack.length > 0;
@@ -247,7 +257,7 @@ export function buildSpatialIndex<T>(
         }
       }
     }
-    return { values: results, truncated, examined };
+    return { values: results, truncated, examined, predicateCalls, nodesVisited };
   };
 
   const queryRect = (
@@ -301,10 +311,10 @@ export function buildSpatialIndex<T>(
         continue;
       }
       // Best-so-far distance pruning on node bounds
-      if (direction === 'right' && node.minX - origin.right >= bestGap) continue;
-      if (direction === 'left' && origin.left - node.maxX >= bestGap) continue;
-      if (direction === 'bottom' && node.minY - origin.bottom >= bestGap) continue;
-      if (direction === 'top' && origin.top - node.maxY >= bestGap) continue;
+      if (direction === 'right' && node.minX - origin.right > bestGap) continue;
+      if (direction === 'left' && origin.left - node.maxX > bestGap) continue;
+      if (direction === 'bottom' && node.minY - origin.bottom > bestGap) continue;
+      if (direction === 'top' && origin.top - node.maxY > bestGap) continue;
 
       if (node.leaf && node.items) {
         for (let i = 0; i < node.items.length; i++) {
@@ -329,7 +339,7 @@ export function buildSpatialIndex<T>(
           }
           const orderKey = spatialOrderKey(it);
           if (
-            (gap < bestGap || (gap === bestGap && (bestItem === null || orderKey < bestOrderKey))) &&
+            (gap < bestGap || (gap === bestGap && (bestItem === null || compareCanonicalStrings(orderKey, bestOrderKey) < 0))) &&
             predicate(it.value)
           ) {
             bestGap = gap;

@@ -26,6 +26,7 @@ import {
   validateIconTextHint,
   type PillOpticalOptions,
 } from './pill-optical.js';
+import { RULE_CATALOG } from './rule-catalog.js';
 import type { PixelImage } from './png-codec.js';
 import {
   analyzeRailGrid,
@@ -45,6 +46,7 @@ import type {
   CoordUnit,
   ExtractionConfidence,
   LayerMeta,
+  LayoutFinding,
   OpticalDisabledReason,
   OpticalOcclusionOverflow,
   OpticalOcclusionSkip,
@@ -55,6 +57,7 @@ import type {
   ReportLang,
   SafeAreaInsets,
   SnapshotSafeArea,
+  TruncationDiagnostics,
   VisualAtom,
 } from './types.js';
 
@@ -176,6 +179,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     perf: {
       ...rawAnalysis.perf,
       ...input.stats,
+      ...(rawAnalysis.perf.truncation ? { truncation: rawAnalysis.perf.truncation } : {}),
       atomsExtracted: rawAnalysis.perf.atomsExtracted,
       xRailCount: rawAnalysis.perf.xRailCount,
       yRailCount: rawAnalysis.perf.yRailCount,
@@ -186,6 +190,14 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     },
   };
 
+  let spacingTruncation: TruncationDiagnostics | undefined;
+  let domTruncation: TruncationDiagnostics | undefined;
+  let mergedFindingsDropped = 0;
+  const merge = (extra: readonly LayoutFinding[]) => {
+    const attempted = analysis.findings.length + extra.length;
+    analysis = mergeAdditionalFindings(analysis, extra);
+    mergedFindingsDropped += attempted - analysis.findings.length;
+  };
   const spacingExecuted = input.analyzerOptions?.enableSpacingRules ?? true;
   let resolvedSafeArea: ResolvedSafeArea = {
     applicable: false,
@@ -227,6 +239,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
       },
     );
     resolvedSafeArea = spacingRes.resolvedSafeArea;
+    spacingTruncation = spacingRes.truncation;
     totalAnalysisMs = Math.round((totalAnalysisMs + spacingRes.analysisTimeMs) * 100) / 100;
     if (spacingRes.truncation) {
       const rail = analysis.perf.truncation?.candidates;
@@ -236,8 +249,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
         perf: {
           ...analysis.perf,
           truncation: {
-            ...analysis.perf.truncation,
             ...spacingRes.truncation,
+            ...analysis.perf.truncation,
             ...(rail && spacing
               ? {
                   candidates: {
@@ -282,28 +295,46 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
           })
         : spacingRes.findings;
       if (filteredSpacing.length > 0) {
-        analysis = mergeAdditionalFindings(analysis, filteredSpacing);
+        merge(filteredSpacing);
       }
-    }
-
-    const domRes = analyzeDomLayoutRules(retainedAtoms, input.viewport, input.pageMeta, {
-      unit,
-      lang,
-    });
-    totalAnalysisMs = Math.round((totalAnalysisMs + domRes.analysisTimeMs) * 100) / 100;
-    if (domRes.findings.length > 0) {
-      analysis = mergeAdditionalFindings(analysis, domRes.findings);
     }
 
     analysis = {
       ...analysis,
       perf: {
         ...analysis.perf,
-        analysisTimeMs: totalAnalysisMs,
         gridCandidates: spacingRes.gridCandidates,
         gridItemsChecked: spacingRes.gridItemsChecked,
       },
     };
+  }
+
+  const domRulesApplicable = RULE_CATALOG['horizontal-page-overflow'].applicablePlatforms.includes(platform);
+  const domRulesExecuted = domRulesApplicable && (input.analyzerOptions?.enableDomRules ?? true);
+  // Native adapters also supply measured clipping (e.g. macOS AX) via pageMeta.
+  // Forward only shared geometry signals, never Web atom hints or document metrics.
+  const sharedGeometry = !domRulesApplicable && spacingExecuted && input.pageMeta ? {
+    containerOverflows: RULE_CATALOG['content-clipped-or-overflow'].applicablePlatforms.includes(platform)
+      ? input.pageMeta.containerOverflows : undefined,
+    occludedControls: RULE_CATALOG['element-overlap'].applicablePlatforms.includes(platform)
+      ? input.pageMeta.occludedControls : undefined,
+  } : undefined;
+  if (domRulesExecuted || sharedGeometry?.containerOverflows?.length || sharedGeometry?.occludedControls?.length) {
+    const domRes = analyzeDomLayoutRules(
+      domRulesExecuted ? retainedAtoms : [],
+      input.viewport,
+      domRulesExecuted ? input.pageMeta : sharedGeometry,
+      { unit, lang },
+    );
+    totalAnalysisMs = Math.round((totalAnalysisMs + domRes.analysisTimeMs) * 100) / 100;
+    domTruncation = domRes.truncation;
+    if (domTruncation) {
+      analysis = {
+        ...analysis,
+        perf: { ...analysis.perf, truncation: { ...domTruncation, ...analysis.perf.truncation } },
+      };
+    }
+    merge(domRes.findings);
   }
 
   const opticalRequested = input.checkPillOptical ?? true;
@@ -372,7 +403,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     opticalInsufficientEvidence = optical.execution.insufficientEvidence;
     opticalSkippedTruncated = optical.execution.skippedTruncated;
     if (optical.findings.length > 0) {
-      analysis = mergeAdditionalFindings(analysis, optical.findings);
+      merge(optical.findings);
     }
   } else {
     if (!opticalRequested) {
@@ -403,15 +434,8 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     );
     totalAnalysisMs = Math.round((totalAnalysisMs + layerRes.analysisTimeMs) * 100) / 100;
     if (layerRes.findings.length > 0) {
-      analysis = mergeAdditionalFindings(analysis, layerRes.findings);
+      merge(layerRes.findings);
     }
-    analysis = {
-      ...analysis,
-      perf: {
-        ...analysis.perf,
-        analysisTimeMs: totalAnalysisMs,
-      },
-    };
   }
 
   let withVisualRect = 0;
@@ -427,12 +451,15 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   const extractionConfidence: ExtractionConfidence = deriveExtractionConfidence(
     retainedAtoms.length,
     domNodesVisited ?? 0,
+    input.stats?.budgetReached,
   );
 
   const coverage: AnalysisCoverage = {
     completeCoverageClaimed: false,
     extractionConfidence,
     atoms: {
+      ...(input.stats?.stopReason !== undefined ? { stopReason: input.stats.stopReason } : {}),
+      ...(input.stats?.budgetReached !== undefined ? { budgetReached: input.stats.budgetReached } : {}),
       collected: input.atoms.length,
       retained: retainedAtoms.length,
       truncated: Math.max(0, input.atoms.length - retainedAtoms.length),
@@ -445,9 +472,18 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     geometry: {
       railsExecuted: true,
       spacingExecuted,
-      domRulesExecuted: spacingExecuted,
+      domRulesApplicable,
+      domRulesExecuted,
       mobileRulesApplicable: spacingExecuted && isMobilePlatform(platform),
-      truncated: Boolean(analysis.perf.truncation),
+      truncated: Boolean(analysis.perf.truncation || input.stats?.budgetReached),
+      ...(analysis.perf.truncation ? {
+        truncation: {
+          ...(rawAnalysis.perf.truncation ? { rails: rawAnalysis.perf.truncation } : {}),
+          ...(spacingTruncation ? { spacing: spacingTruncation } : {}),
+          ...(domTruncation ? { dom: domTruncation } : {}),
+          ...(mergedFindingsDropped ? { mergedFindingsDropped } : {}),
+        },
+      } : {}),
     },
     safeArea: {
       applicable: resolvedSafeArea.applicable,
@@ -474,6 +510,7 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
 
   return {
     ...analysis,
+    perf: { ...analysis.perf, analysisTimeMs: totalAnalysisMs },
     coverage,
   };
 }

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { formatConfidenceScoreLabel } from '../src/core/capture-evidence.js';
 import { analyzeRailGrid, formatOverlayFindingBadge } from '../src/core/rails.js';
@@ -10,22 +11,35 @@ import { describeFinding, toReportFinding } from '../src/report/finding-evidence
 const REPO_ROOT = resolve(__dirname, '..');
 const CJK_RE = /[\u4e00-\u9fff]/;
 
-function extractModuleSpecifiers(source: string): string[] {
-  // Strip block and line comments so comment examples do not trigger false matches
-  const stripped = source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/[^\n]*/g, '');
-  const specs: string[] = [];
-  const staticRe = /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
-  const dynamicRe = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-  let m: RegExpExecArray | null;
-  while ((m = staticRe.exec(stripped)) !== null) {
-    specs.push(m[1]);
+function* sourceFiles(dir: string): Generator<string> {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) yield* sourceFiles(path);
+    else if (entry.name.endsWith('.ts')) yield path;
   }
-  while ((m = dynamicRe.exec(stripped)) !== null) {
-    specs.push(m[1]);
+}
+
+function moduleReferences(path: string, source: string) {
+  const imports: string[] = [];
+  const augmentations: string[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
+      augmentations.push(node.name.text);
+    } else if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      imports.push(node.argument.literal.text);
+    } else if (ts.isExternalModuleReference(node) && ts.isStringLiteralLike(node.expression)) {
+      imports.push(node.expression.text);
+    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+      const arg = node.arguments[0];
+      imports.push(arg && ts.isStringLiteralLike(arg) ? arg.text : '<dynamic>');
+    }
+    ts.forEachChild(node, visit);
   }
-  return specs;
+  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest));
+  return { imports, augmentations };
 }
 
 function makeSyntheticAtom(id: string, testId?: string): VisualAtom {
@@ -109,29 +123,48 @@ function makeSyntheticFinding(rule: FindingRule): LayoutFinding {
 }
 
 describe('Architecture & SSOT Permanent Guards', () => {
-  it('enforces zero reverse or external dependencies in src/core/*.ts (only node:* and ./*)', () => {
-    const coreDir = join(REPO_ROOT, 'src', 'core');
-    const files = readdirSync(coreDir).filter((f) => f.endsWith('.ts'));
-    expect(files.length).toBeGreaterThan(0);
-
+  it('checks core dependencies recursively and rejects cross-layer module augmentation', () => {
+    const src = join(REPO_ROOT, 'src');
+    const layer = (file: string) => relative(src, file).split(sep)[0];
     const violations: string[] = [];
-    for (const file of files) {
-      const content = readFileSync(join(coreDir, file), 'utf8');
-      const specs = extractModuleSpecifiers(content);
-      for (const spec of specs) {
-        const allowed = spec.startsWith('./') || spec.startsWith('node:');
-        if (!allowed) {
-          violations.push(`src/core/${file} imports forbidden specifier "${spec}"`);
+    let coreFiles = 0;
+    for (const file of sourceFiles(src)) {
+      const { imports, augmentations } = moduleReferences(file, readFileSync(file, 'utf8'));
+      const targetLayer = (spec: string) => layer(resolve(dirname(file), spec));
+      if (layer(file) === 'core') {
+        coreFiles++;
+        for (const spec of imports) {
+          if (spec.startsWith('node:') || (spec.startsWith('./') && targetLayer(spec) === 'core')) continue;
+          violations.push(file + ' imports ' + spec);
+        }
+      }
+      for (const spec of augmentations) {
+        if (!spec.startsWith('.') || targetLayer(spec) !== layer(file)) {
+          violations.push(file + ' augments ' + spec);
         }
       }
     }
+    expect(coreFiles).toBeGreaterThan(0);
     expect(violations).toEqual([]);
+  });
+
+  it('recognizes type-only, dynamic and augmentation references without parsing comments as code', () => {
+    expect(moduleReferences('example.ts', `
+      // import 'ignore';
+      export type { T } from './types.js';
+      type X = import('../report/a.js').X;
+      void import('../runtime/b.js');
+      declare module '../core/types.js' { interface CaptureSnapshot {} }
+    `)).toEqual({
+      imports: ['./types.js', '../report/a.js', '../runtime/b.js'],
+      augmentations: ['../core/types.js'],
+    });
   });
 
   it('enforces src/interfaces/request-schema.ts never imports ../adapters/*', () => {
     const schemaPath = join(REPO_ROOT, 'src', 'interfaces', 'request-schema.ts');
     const content = readFileSync(schemaPath, 'utf8');
-    const specs = extractModuleSpecifiers(content);
+    const specs = moduleReferences(schemaPath, content).imports;
     const forbidden = specs.filter((spec) => spec.startsWith('../adapters/'));
     expect(forbidden).toEqual([]);
   });

@@ -320,7 +320,7 @@ describe('report capture evidence, coverage, and macOS/pt mapping', () => {
       evaluated: null,
     });
     expect(sDisabled.geometry.spacingExecuted).toBe(false);
-    expect(sDisabled.geometry.domRulesExecuted).toBe(false);
+    expect(sDisabled.geometry.domRulesExecuted).toBe(true);
     expect(sDisabled.safeArea.status).toBe('not-applicable');
 
     const sZero = summarizeViewCoverage(zeroEligible, 'en');

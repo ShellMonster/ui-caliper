@@ -28,7 +28,6 @@ import {
   captureIosDeviceSnapshots,
   loadIosDumpSnapshots,
 } from './ios/index.js';
-import './native-layer-occlusions.js';
 import { computeAtomsUnionRect } from './native-layer-occlusions.js';
 import type { NativeCaptureMeasurements } from './native-bounds-evidence.js';
 

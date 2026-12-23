@@ -12,7 +12,7 @@ import {
   validateViewportDimensions,
 } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
+import { compareCanonicalStrings, compareVisualAtoms, finalizeFindings } from './finding-collector.js';
 import type {
   AlignmentStatus,
   AnalyzerOptions,
@@ -214,7 +214,7 @@ export function buildSparseRails(
   idPrefix: string,
 ): PixelRail[] {
   if (bindings.length === 0) return [];
-  const sorted = [...bindings].sort((a, b) => a.coord - b.coord || a.atomId.localeCompare(b.atomId));
+  const sorted = [...bindings].sort((a, b) => a.coord - b.coord || compareCanonicalStrings(a.atomId, b.atomId));
   const maxDiameter = alignTolerancePx * 2;
   const rails: PixelRail[] = [];
 
@@ -1352,7 +1352,7 @@ export function analyzeRailGrid(
     const orderedIds = Array.from(nodes.keys()).sort((a, b) => {
       const na = nodes.get(a)!;
       const nb = nodes.get(b)!;
-      return na.rect.top - nb.rect.top || na.rect.left - nb.rect.left || a.localeCompare(b);
+      return na.rect.top - nb.rect.top || na.rect.left - nb.rect.left || compareCanonicalStrings(a, b);
     });
 
     for (const startId of orderedIds) {
@@ -1388,7 +1388,7 @@ export function analyzeRailGrid(
 
       // Partition connected component into internally consistent agreement clusters
       const compSorted = [...comp].sort(
-        (a, b) => a.rect.left - b.rect.left || a.rect.top - b.rect.top || a.id.localeCompare(b.id),
+        (a, b) => a.rect.left - b.rect.left || a.rect.top - b.rect.top || compareCanonicalStrings(a.id, b.id),
       );
       const clusters: VisualAtom[][] = [];
       const clusterIndexById = new Map<string, number>();
@@ -1427,7 +1427,7 @@ export function analyzeRailGrid(
           b.size - a.size ||
           (preferRightWeight ? b.maxRailW - a.maxRailW : 0) ||
           a.minLeft - b.minLeft ||
-          a.members[0].id.localeCompare(b.members[0].id),
+          compareCanonicalStrings(a.members[0].id, b.members[0].id),
       );
       const baselineClusterIdx = clusterMeta[0].idx;
       const clusterSizeByIdx = new Map(clusterMeta.map((cm) => [cm.idx, cm.size]));

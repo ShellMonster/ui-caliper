@@ -18,7 +18,8 @@ import {
   validateViewportDimensions,
 } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
-import { finalizeFindings } from './finding-collector.js';
+import { compareVisualAtoms, finalizeFindings } from './finding-collector.js';
+import { RULE_CATALOG } from './rule-catalog.js';
 import { retainCanonicalAtoms } from './rails.js';
 import { buildSpatialIndex, obbIntersects, type SpatialIndex } from './spatial-index.js';
 import type {
@@ -112,7 +113,8 @@ export function buildFrameAtomSpatialIndex(
         minY: bounds.minY,
         maxX: bounds.maxX,
         maxY: bounds.maxY,
-        orderKey: atom.id,
+        // Canonical rank preserves ID ordering and disambiguates repeated field IDs.
+        orderKey: String(idx).padStart(4, '0'),
         value: { atom, idx, isCollision, isBlock },
       };
     }),
@@ -387,7 +389,7 @@ export function analyzeSpacingAndGeometry(
       ? internalContext.canonicalAtoms
       : retainCanonicalAtoms(rawAtoms, maxAtoms);
   const atomTruncated = rawAtoms.length > maxAtoms;
-  let candidateTruncated = false;
+  let truncatedLimit = 0;
   let candidateTruncatedQueries = 0;
   let candidateExamined = 0;
   let findingAttempts = 0;
@@ -403,6 +405,7 @@ export function analyzeSpacingAndGeometry(
   const seenKeys = new Set<string>();
   const recordedGridItems: RecordedGridMeasurement[] = [];
   let gridCandidates = 0;
+  let gridSkipped = 0;
 
   const pushFinding = (
     rule: FindingRule,
@@ -536,7 +539,7 @@ export function analyzeSpacingAndGeometry(
       }
     }
     if (sorted.length > limit) {
-      candidateTruncated = true;
+      truncatedLimit = Math.max(truncatedLimit, MAX_ACTIVE_WINDOW);
       candidateTruncatedQueries++;
       candidateExamined += limit;
     }
@@ -622,7 +625,10 @@ export function analyzeSpacingAndGeometry(
       if (gridStepPx !== undefined) {
         for (const seg of run) {
           gridCandidates++;
-          if (recordedGridItems.length >= MAX_GRID_CHECK_ITEMS) break;
+          if (recordedGridItems.length >= MAX_GRID_CHECK_ITEMS) {
+            gridSkipped++;
+            continue;
+          }
           recordedGridItems.push({
             kind: 'gap',
             direction: orientation,
@@ -732,7 +738,7 @@ export function analyzeSpacingAndGeometry(
       }
       if (!placed) {
         if (activeRows.length >= MAX_ACTIVE_WINDOW) {
-          candidateTruncated = true;
+          truncatedLimit = Math.max(truncatedLimit, MAX_ACTIVE_WINDOW);
           candidateTruncatedQueries++;
           candidateExamined += activeRows.length;
           const evicted = activeRows.shift();
@@ -773,7 +779,7 @@ export function analyzeSpacingAndGeometry(
       }
       if (!placed) {
         if (activeCols.length >= MAX_ACTIVE_WINDOW) {
-          candidateTruncated = true;
+          truncatedLimit = Math.max(truncatedLimit, MAX_ACTIVE_WINDOW);
           candidateTruncatedQueries++;
           candidateExamined += activeCols.length;
           const evicted = activeCols.shift();
@@ -984,7 +990,11 @@ export function analyzeSpacingAndGeometry(
       ];
       for (const s of sides) {
         gridCandidates++;
-        if (s.val >= 4 && s.val <= 48 && recordedGridItems.length < MAX_GRID_CHECK_ITEMS) {
+        if (s.val >= 4 && s.val <= 48) {
+          if (recordedGridItems.length >= MAX_GRID_CHECK_ITEMS) {
+            gridSkipped++;
+            continue;
+          }
           recordedGridItems.push({
             kind: 'padding',
             direction: s.dir,
@@ -1607,7 +1617,7 @@ export function analyzeSpacingAndGeometry(
       );
       candidateExamined += nearbyQuery.examined;
       if (nearbyQuery.truncated) {
-        candidateTruncated = true;
+        truncatedLimit = Math.max(truncatedLimit, MAX_COMPARISONS_PER_ATOM);
         candidateTruncatedQueries++;
       }
       const nearby = nearbyQuery.values;
@@ -1905,7 +1915,7 @@ export function analyzeSpacingAndGeometry(
       );
       candidateExamined += nearbyQuery.examined;
       if (nearbyQuery.truncated) {
-        candidateTruncated = true;
+        truncatedLimit = Math.max(truncatedLimit, MAX_BLOCK_COMPARISONS);
         candidateTruncatedQueries++;
       }
       const nearby = nearbyQuery.values;
@@ -2394,7 +2404,7 @@ export function analyzeSpacingAndGeometry(
       }
       if (!placed) {
         if (activeCardRows.length >= MAX_ACTIVE_WINDOW) {
-          candidateTruncated = true;
+          truncatedLimit = Math.max(truncatedLimit, MAX_ACTIVE_WINDOW);
           candidateTruncatedQueries++;
           candidateExamined += activeCardRows.length;
           const evicted = activeCardRows.shift();
@@ -2599,16 +2609,69 @@ export function analyzeSpacingAndGeometry(
     }
     const pairsByRegion = new Map<string, LabelFieldPair[]>();
 
+    const groupKeyFor = (atom: VisualAtom, rtl: boolean) =>
+      JSON.stringify([atom.regionId, atom.fixedOverlayGroupId ?? '', rtl]);
+    const fieldsById = new Map<string, VisualAtom>();
+    const repeatedIds = new Map<string, VisualAtom[]>();
+    const implicit = labelAtoms.some(label => label.associatedControlId === undefined);
+    const buckets = new Map<string, VisualAtom[]>();
+    for (const field of fieldAtoms) {
+      const first = fieldsById.get(field.id);
+      if (!first) fieldsById.set(field.id, field);
+      else {
+        const duplicates = repeatedIds.get(field.id) ?? [first];
+        duplicates.push(field);
+        repeatedIds.set(field.id, duplicates);
+      }
+      if (implicit) {
+        const key = groupKeyFor(field, field.isRtl === true);
+        const bucket = buckets.get(key) ?? [];
+        bucket.push(field);
+        buckets.set(key, bucket);
+      }
+    }
+
+    // Query both axes so a tall column does not scan every row. A pair is RTL
+    // only when both members are RTL. Keep the exact rounded gap check below.
+    const indexes = new Map<string, SpatialIndex<VisualAtom>>();
+    for (const [key, fields] of buckets) {
+      indexes.set(key, buildSpatialIndex(fields.map((field, orderKey) => ({
+        minX: field.rect.left, maxX: field.rect.right,
+        minY: field.rect.top, maxY: field.rect.bottom,
+        orderKey, value: field,
+      }))));
+    }
+    const candidatesFor = (label: VisualAtom) => {
+      const id = label.associatedControlId;
+      if (id !== undefined) {
+        const field = fieldsById.get(id);
+        return field ? repeatedIds.get(id) ?? [field] : [];
+      }
+      const candidates: VisualAtom[] = [];
+      for (const rtl of [false, true]) {
+        const index = indexes.get(groupKeyFor(label, rtl));
+        if (!index) continue;
+        const leftward = rtl && label.isRtl === true;
+        const { left, top, right, bottom } = label.rect;
+        const matches = index.queryRect(
+          leftward ? left - 64.01 : right - 0.01, top,
+          leftward ? left + 0.01 : right + 64.01, bottom, index.size,
+        );
+        candidates.push(...matches);
+      }
+      return candidates;
+    };
+
     for (const lbl of labelAtoms) {
       if (findings.length >= MAX_SPACING_FINDINGS) {
         findingsTruncated = true;
         break;
       }
       let bestField: { field: VisualAtom; boxGapX: number; gapX: number; isRtl: boolean } | null = null;
-      for (const fld of fieldAtoms) {
-        if (fld.regionId !== lbl.regionId || areAncestorRelated(lbl, fld, ancestorSets)) continue;
+      for (const fld of candidatesFor(lbl)) {
+        if (fld.regionId !== lbl.regionId || lbl.id === fld.id ||
+            lbl.ancestorAtomIds.includes(fld.id) || fld.ancestorAtomIds.includes(lbl.id)) continue;
         if ((fld.fixedOverlayGroupId ?? '') !== (lbl.fixedOverlayGroupId ?? '')) continue;
-        if (lbl.associatedControlId !== undefined && fld.id !== lbl.associatedControlId) continue;
         const vOv = verticalOverlap(lbl, fld);
         const minH = Math.min(lbl.rect.height, fld.rect.height);
         if (minH <= 0 || vOv < minH * 0.4) continue;
@@ -2622,13 +2685,14 @@ export function analyzeSpacingAndGeometry(
           : lbl.textRightPx !== undefined
             ? round2(fld.rect.left - lbl.textRightPx)
             : boxGapX;
-        if (!bestField || boxGapX < bestField.boxGapX) {
+        if (!bestField || boxGapX < bestField.boxGapX ||
+          (boxGapX === bestField.boxGapX && compareVisualAtoms(fld, bestField.field) < 0)) {
           bestField = { field: fld, boxGapX, gapX: visualGapX, isRtl: isRtlPair };
         }
       }
       if (!bestField) continue;
 
-      const groupKey = `${lbl.regionId}|${lbl.fixedOverlayGroupId ?? ''}|${bestField.isRtl ? 'rtl' : 'ltr'}`;
+      const groupKey = groupKeyFor(lbl, bestField.isRtl);
       const list = pairsByRegion.get(groupKey) ?? [];
       list.push({ label: lbl, field: bestField.field, gapX: bestField.gapX });
       pairsByRegion.set(groupKey, list);
@@ -2704,9 +2768,9 @@ export function analyzeSpacingAndGeometry(
   // =========================================================================
   // Rule 7g (P3): `responsive-stretch-overflow`
   // Ultra-wide desktop sanity check: unconstrained single-line input fields
-  // stretching >= 1200px and >= 72% of an ultra-wide viewport (>= 1600px).
+  // stretching >= 1200 logical units and >= 72% of a desktop viewport (>= 1600px/pt).
   // =========================================================================
-  if (platform === 'web' && viewport.width >= 1600) {
+  if (RULE_CATALOG['responsive-stretch-overflow'].applicablePlatforms.includes(platform) && viewport.width >= 1600) {
     for (const fld of fieldAtoms) {
       if (findings.length >= MAX_SPACING_FINDINGS) {
         findingsTruncated = true;
@@ -2967,9 +3031,15 @@ export function analyzeSpacingAndGeometry(
     }
   }
 
+  if (gridSkipped > 0) {
+    truncatedLimit = Math.max(truncatedLimit, MAX_GRID_CHECK_ITEMS);
+    candidateTruncatedQueries++;
+    candidateExamined += recordedGridItems.length;
+  }
+  if (findings.length >= MAX_SPACING_FINDINGS) findingsTruncated = true;
   const finalizedFindings = finalizeFindings(findings, 'SP');
   const truncation: TruncationDiagnostics | undefined =
-    atomTruncated || candidateTruncated || findingsTruncated
+    atomTruncated || truncatedLimit > 0 || findingsTruncated
       ? {
           ...(atomTruncated
             ? {
@@ -2980,12 +3050,13 @@ export function analyzeSpacingAndGeometry(
                 },
               }
             : {}),
-          ...(candidateTruncated
+          ...(truncatedLimit > 0
             ? {
                 candidates: {
-                  limit: Math.max(MAX_ACTIVE_WINDOW, MAX_COMPARISONS_PER_ATOM, MAX_BLOCK_COMPARISONS),
+                  limit: truncatedLimit,
                   truncatedQueries: candidateTruncatedQueries,
                   examined: candidateExamined,
+                  ...(gridSkipped ? { gridSkipped } : {}),
                 },
               }
             : {}),

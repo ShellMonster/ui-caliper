@@ -13,7 +13,6 @@ import type {
   SnapshotSafeArea,
   VisualAtom,
 } from '../../core/types.js';
-import '../native-layer-occlusions.js';
 import {
   computeSharedFrameOpticalOcclusions,
   type NativeLayerOcclusionNode,
