@@ -1,0 +1,444 @@
+import { clamp, round2 } from './geometry.js';
+import type { PixelImage } from './png-codec.js';
+import type { BoxRect } from './types/bounds.js';
+
+export type DominantSurfaceKind = 'canvas' | 'webgl' | 'video' | 'raster' | 'blank';
+
+export interface EdgeInkClipEvidence {
+  readonly edge: 'top' | 'right' | 'bottom' | 'left';
+  readonly highGradientRatio: number;
+  readonly sampledPixels: number;
+}
+
+export interface PixelFallbackEvidence {
+  readonly dominantSurface: DominantSurfaceKind;
+  readonly nonUniformInkRatio: number;
+  readonly estimatedContentBounds?: BoxRect;
+  readonly edgeInkClips: readonly EdgeInkClipEvidence[];
+  readonly dominantRgb: readonly [number, number, number];
+  readonly sampledPixels: number;
+}
+
+export interface PixelFallbackHints {
+  readonly hasCanvas?: boolean;
+  readonly hasWebgl?: boolean;
+  readonly hasVideo?: boolean;
+  readonly scaleFactor?: number;
+}
+
+export interface ChartPlotPixelInspection {
+  readonly validCount: number;
+  readonly uniformCount: number;
+  readonly uniformRatio: number;
+  readonly dominantRgb: readonly [number, number, number];
+  readonly hasCredibleDataInk: boolean;
+  readonly maxComponentPixels: number;
+  readonly maxComponentSpanPx: number;
+  readonly truncated: boolean;
+}
+
+const MAX_FALLBACK_SAMPLES = 4096;
+const MAX_CHART_ROI_PIXELS = 400_000;
+const CHANNEL_TOLERANCE = 14;
+const DATA_INK_COLOR_DIST = 26;
+
+function pixelLuma(r: number, g: number, b: number): number {
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function colorDistMaxChannel(
+  r1: number,
+  g1: number,
+  b1: number,
+  r2: number,
+  g2: number,
+  b2: number,
+): number {
+  return Math.max(Math.abs(r1 - r2), Math.abs(g1 - g2), Math.abs(b1 - b2));
+}
+
+function estimateDominantRgb(
+  image: PixelImage,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  step: number,
+): [number, number, number] {
+  // 5-bit quantized RGB histogram (32x32x32 = 32768 buckets)
+  const buckets = new Uint32Array(32768);
+  const sumR = new Map<number, number>();
+  const sumG = new Map<number, number>();
+  const sumB = new Map<number, number>();
+  let bestKey = 0;
+  let bestCount = 0;
+
+  const { width, data } = image;
+  for (let y = y0; y < y1; y += step) {
+    const rowOff = y * width * 4;
+    for (let x = x0; x < x1; x += step) {
+      const idx = rowOff + x * 4;
+      const a = data[idx + 3];
+      if (a < 200) continue;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+      const next = buckets[key] + 1;
+      buckets[key] = next;
+      sumR.set(key, (sumR.get(key) ?? 0) + r);
+      sumG.set(key, (sumG.get(key) ?? 0) + g);
+      sumB.set(key, (sumB.get(key) ?? 0) + b);
+      if (next > bestCount) {
+        bestCount = next;
+        bestKey = key;
+      }
+    }
+  }
+
+  if (bestCount === 0) return [255, 255, 255];
+  return [
+    Math.round((sumR.get(bestKey) ?? 0) / bestCount),
+    Math.round((sumG.get(bestKey) ?? 0) / bestCount),
+    Math.round((sumB.get(bestKey) ?? 0) / bestCount),
+  ];
+}
+
+function computeSobelGradientAt(image: PixelImage, x: number, y: number): number {
+  const { width, height, data } = image;
+  const cx = clamp(x, 1, width - 2);
+  const cy = clamp(y, 1, height - 2);
+  const lum = (px: number, py: number): number => {
+    const i = (py * width + px) * 4;
+    return pixelLuma(data[i], data[i + 1], data[i + 2]);
+  };
+  const tl = lum(cx - 1, cy - 1);
+  const tc = lum(cx, cy - 1);
+  const tr = lum(cx + 1, cy - 1);
+  const ml = lum(cx - 1, cy);
+  const mr = lum(cx + 1, cy);
+  const bl = lum(cx - 1, cy + 1);
+  const bc = lum(cx, cy + 1);
+  const br = lum(cx + 1, cy + 1);
+
+  const gx = -tl - 2 * ml - bl + tr + 2 * mr + br;
+  const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
+  return Math.hypot(gx, gy);
+}
+
+/**
+ * Pure TS zero-dep 0-DOM pixel fallback analyzer.
+ * Strictly produces evidence (`dominantSurface`, `nonUniformInkRatio`, `estimatedContentBounds`,
+ * Sobel `edgeInkClips`). NEVER fabricates `VisualAtom`, L0 findings, or `gridScore`.
+ */
+export function analyzePixelFallback(
+  image: PixelImage,
+  hints: PixelFallbackHints = {},
+): PixelFallbackEvidence {
+  const { width, height, data } = image;
+  const scale = hints.scaleFactor && hints.scaleFactor > 0 ? hints.scaleFactor : 1;
+
+  const gridCols = Math.min(64, Math.max(8, Math.floor(Math.sqrt(MAX_FALLBACK_SAMPLES * (width / Math.max(1, height))))));
+  const gridRows = Math.min(64, Math.max(8, Math.floor(MAX_FALLBACK_SAMPLES / gridCols)));
+  const stepX = Math.max(1, Math.floor(width / gridCols));
+  const stepY = Math.max(1, Math.floor(height / gridRows));
+
+  const dominantRgb = estimateDominantRgb(image, 0, 0, width, height, Math.max(stepX, stepY));
+
+  let sampledPixels = 0;
+  let nonUniformCount = 0;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = Math.floor(stepY / 2); y < height; y += stepY) {
+    for (let x = Math.floor(stepX / 2); x < width; x += stepX) {
+      sampledPixels++;
+      const i = (y * width + x) * 4;
+      const dist = colorDistMaxChannel(
+        data[i],
+        data[i + 1],
+        data[i + 2],
+        dominantRgb[0],
+        dominantRgb[1],
+        dominantRgb[2],
+      );
+      if (dist > CHANNEL_TOLERANCE) {
+        nonUniformCount++;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  const nonUniformInkRatio = sampledPixels > 0 ? round2(nonUniformCount / sampledPixels) : 0;
+
+  let estimatedContentBounds: BoxRect | undefined;
+  if (nonUniformCount >= 4 && maxX > minX && maxY > minY) {
+    const l = round2(minX / scale);
+    const t = round2(minY / scale);
+    const r = round2((maxX + 1) / scale);
+    const b = round2((maxY + 1) / scale);
+    const w = round2(r - l);
+    const h = round2(b - t);
+    estimatedContentBounds = {
+      left: l,
+      top: t,
+      right: r,
+      bottom: b,
+      width: w,
+      height: h,
+      midX: round2(l + w / 2),
+      midY: round2(t + h / 2),
+    };
+  }
+
+  // Sobel edge ink clip evidence along the 4 viewport borders (2px inset).
+  const edgeInkClips: EdgeInkClipEvidence[] = [];
+  if (width >= 6 && height >= 6) {
+    const edges: Array<{
+      edge: 'top' | 'right' | 'bottom' | 'left';
+      count: number;
+      high: number;
+    }> = [
+      { edge: 'top', count: 0, high: 0 },
+      { edge: 'right', count: 0, high: 0 },
+      { edge: 'bottom', count: 0, high: 0 },
+      { edge: 'left', count: 0, high: 0 },
+    ];
+    const edgeStepX = Math.max(1, Math.floor(width / 64));
+    const edgeStepY = Math.max(1, Math.floor(height / 64));
+
+    const isClippedBorderPixel = (px: number, py: number): boolean => {
+      if (computeSobelGradientAt(image, px, py) >= 60) return true;
+      const idx = (py * width + px) * 4;
+      return (
+        colorDistMaxChannel(
+          data[idx],
+          data[idx + 1],
+          data[idx + 2],
+          dominantRgb[0],
+          dominantRgb[1],
+          dominantRgb[2],
+        ) > DATA_INK_COLOR_DIST
+      );
+    };
+
+    for (let x = 2; x < width - 2; x += edgeStepX) {
+      edges[0].count++;
+      if (isClippedBorderPixel(x, 2)) edges[0].high++;
+      edges[2].count++;
+      if (isClippedBorderPixel(x, height - 3)) edges[2].high++;
+    }
+    for (let y = 2; y < height - 2; y += edgeStepY) {
+      edges[3].count++;
+      if (isClippedBorderPixel(2, y)) edges[3].high++;
+      edges[1].count++;
+      if (isClippedBorderPixel(width - 3, y)) edges[1].high++;
+    }
+
+    for (const e of edges) {
+      if (e.count > 0) {
+        const ratio = round2(e.high / e.count);
+        if (ratio >= 0.08) {
+          edgeInkClips.push({
+            edge: e.edge,
+            highGradientRatio: ratio,
+            sampledPixels: e.count,
+          });
+        }
+      }
+    }
+  }
+
+  let dominantSurface: DominantSurfaceKind;
+  if (nonUniformInkRatio < 0.005) {
+    dominantSurface = 'blank';
+  } else if (hints.hasWebgl) {
+    dominantSurface = 'webgl';
+  } else if (hints.hasCanvas) {
+    dominantSurface = 'canvas';
+  } else if (hints.hasVideo) {
+    dominantSurface = 'video';
+  } else {
+    dominantSurface = 'raster';
+  }
+
+  return {
+    dominantSurface,
+    nonUniformInkRatio,
+    ...(estimatedContentBounds ? { estimatedContentBounds } : {}),
+    edgeInkClips,
+    dominantRgb,
+    sampledPixels,
+  };
+}
+
+/**
+ * Bounded full-pixel ROI inspection for `empty-chart-canvas`.
+ * Computes exact dominant surface uniformity ratio and runs 8-connected component analysis
+ * on non-uniform pixels to honor single-dot and 1px-line counterexamples.
+ */
+export function inspectChartPlotPixels(
+  image: PixelImage,
+  plotRect: BoxRect,
+  excludeRects: readonly BoxRect[],
+  scaleFactor = 1,
+): ChartPlotPixelInspection {
+  const scale = scaleFactor > 0 && Number.isFinite(scaleFactor) ? scaleFactor : 1;
+  const x0 = clamp(Math.floor(plotRect.left * scale), 0, image.width);
+  const y0 = clamp(Math.floor(plotRect.top * scale), 0, image.height);
+  const x1 = clamp(Math.ceil(plotRect.right * scale), x0, image.width);
+  const y1 = clamp(Math.ceil(plotRect.bottom * scale), y0, image.height);
+
+  const roiW = x1 - x0;
+  const roiH = y1 - y0;
+  if (roiW <= 0 || roiH <= 0) {
+    return {
+      validCount: 0,
+      uniformCount: 0,
+      uniformRatio: 0,
+      dominantRgb: [255, 255, 255],
+      hasCredibleDataInk: false,
+      maxComponentPixels: 0,
+      maxComponentSpanPx: 0,
+      truncated: false,
+    };
+  }
+
+  // Convert exclude rects to ROI-local pixel boxes.
+  const exclBoxes = excludeRects.map((r) => ({
+    x0: clamp(Math.floor(r.left * scale) - x0, 0, roiW),
+    y0: clamp(Math.floor(r.top * scale) - y0, 0, roiH),
+    x1: clamp(Math.ceil(r.right * scale) - x0, 0, roiW),
+    y1: clamp(Math.ceil(r.bottom * scale) - y0, 0, roiH),
+  }));
+
+  const isExcluded = (lx: number, ly: number): boolean => {
+    for (let i = 0; i < exclBoxes.length; i++) {
+      const b = exclBoxes[i];
+      if (lx >= b.x0 && lx < b.x1 && ly >= b.y0 && ly < b.y1) return true;
+    }
+    return false;
+  };
+
+  // Pre-screen dominant color via sparse stride, then run bounded full-pixel pass.
+  const preStep = Math.max(1, Math.floor(Math.sqrt((roiW * roiH) / 2048)));
+  const dominantRgb = estimateDominantRgb(image, x0, y0, x1, y1, preStep);
+
+  const totalRoi = roiW * roiH;
+  const step = totalRoi > MAX_CHART_ROI_PIXELS ? Math.ceil(Math.sqrt(totalRoi / MAX_CHART_ROI_PIXELS)) : 1;
+  const truncated = step > 1;
+  const gridW = Math.ceil(roiW / step);
+  const gridH = Math.ceil(roiH / step);
+  const inkMask = new Uint8Array(gridW * gridH);
+
+  let validCount = 0;
+  let uniformCount = 0;
+  const { width, data } = image;
+
+  for (let gy = 0; gy < gridH; gy++) {
+    const ly = gy * step;
+    const py = y0 + ly;
+    const rowOff = py * width * 4;
+    for (let gx = 0; gx < gridW; gx++) {
+      const lx = gx * step;
+      if (isExcluded(lx, ly)) continue;
+      validCount++;
+      const idx = rowOff + (x0 + lx) * 4;
+      const dist = colorDistMaxChannel(
+        data[idx],
+        data[idx + 1],
+        data[idx + 2],
+        dominantRgb[0],
+        dominantRgb[1],
+        dominantRgb[2],
+      );
+      if (dist <= CHANNEL_TOLERANCE) {
+        uniformCount++;
+      } else if (dist >= DATA_INK_COLOR_DIST) {
+        inkMask[gy * gridW + gx] = 1;
+      }
+    }
+  }
+
+  // Connected-component analysis on data-ink mask (8-connected) to detect single dots (>= 2x2 or >= 3px)
+  // or 1px lines/streaks (span >= 5 CSS px).
+  const visited = new Uint8Array(gridW * gridH);
+  const queueX = new Int32Array(Math.min(gridW * gridH, 8192));
+  const queueY = new Int32Array(Math.min(gridW * gridH, 8192));
+  let maxComponentPixels = 0;
+  let maxComponentSpanPx = 0;
+
+  for (let gy = 0; gy < gridH; gy++) {
+    for (let gx = 0; gx < gridW; gx++) {
+      const start = gy * gridW + gx;
+      if (inkMask[start] !== 1 || visited[start] === 1) continue;
+      let head = 0;
+      let tail = 0;
+      visited[start] = 1;
+      queueX[tail] = gx;
+      queueY[tail] = gy;
+      tail++;
+
+      let count = 0;
+      let minCx = gx;
+      let maxCx = gx;
+      let minCy = gy;
+      let maxCy = gy;
+
+      while (head < tail) {
+        const cx = queueX[head];
+        const cy = queueY[head];
+        head++;
+        count++;
+        if (cx < minCx) minCx = cx;
+        if (cx > maxCx) maxCx = cx;
+        if (cy < minCy) minCy = cy;
+        if (cy > maxCy) maxCy = cy;
+
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= gridH) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = cx + dx;
+            if (nx < 0 || nx >= gridW) continue;
+            const nIdx = ny * gridW + nx;
+            if (inkMask[nIdx] === 1 && visited[nIdx] === 0 && tail < queueX.length) {
+              visited[nIdx] = 1;
+              queueX[tail] = nx;
+              queueY[tail] = ny;
+              tail++;
+            }
+          }
+        }
+      }
+
+      const spanW = ((maxCx - minCx + 1) * step) / scale;
+      const spanH = ((maxCy - minCy + 1) * step) / scale;
+      const span = Math.max(spanW, spanH);
+      if (count > maxComponentPixels) maxComponentPixels = count;
+      if (span > maxComponentSpanPx) maxComponentSpanPx = round2(span);
+    }
+  }
+
+  // A single visible data dot (>= 3 contiguous high-contrast pixels) or a 1px line (span >= 5px)
+  // constitutes credible data ink and MUST NOT be reported as empty.
+  const hasCredibleDataInk = maxComponentPixels >= 3 || maxComponentSpanPx >= 5;
+  const uniformRatio = validCount > 0 ? uniformCount / validCount : 0;
+
+  return {
+    validCount,
+    uniformCount,
+    uniformRatio,
+    dominantRgb,
+    hasCredibleDataInk,
+    maxComponentPixels,
+    maxComponentSpanPx,
+    truncated,
+  };
+}

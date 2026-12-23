@@ -1,0 +1,425 @@
+import type { BoxRect } from '../../../../../core/types/bounds.js';
+import type { PaintRef, Witness } from '../../../../../core/types/paint.js';
+import type { ObservationScope } from '../../../../../core/types/scope.js';
+import {
+  array,
+  boolean,
+  boundedCount,
+  box,
+  count,
+  finite,
+  oneOf,
+  record,
+  string,
+  type Check,
+} from '../record.js';
+
+export const MAX_COVERAGE_JSON_BYTES = 2 * 1024 * 1024;
+export const MAX_SCOPES = 64;
+export const MAX_SCOPE_DEPTH = 8;
+export const MAX_WITNESSES_TOTAL = 280;
+export const MAX_COVER_WITNESSES = 64;
+export const MAX_ACTION_WITNESSES = 48;
+export const MAX_PLOT_WITNESSES = 8;
+export const MAX_BREAK_WITNESSES = 128;
+export const MAX_PIN_WITNESSES = 32;
+export const MAX_BUTTON_CORNERS = 128;
+export const MAX_RECALL_FACTS = 128;
+export const MAX_FRAME_SKIPS = 32;
+const MAX_STRING_LEN = 2048;
+
+export interface WireFourCornerRadii {
+  readonly tl: number;
+  readonly tr: number;
+  readonly br: number;
+  readonly bl: number;
+}
+
+export interface WireButtonCornerFact {
+  readonly selector: string;
+  readonly rect: BoxRect;
+  readonly radii: WireFourCornerRadii;
+  readonly hasDistinctSurface: boolean;
+  readonly hasFourVisibleBorders: boolean;
+  readonly inTabOrRadioGroup: boolean;
+  readonly isPaginationItem: boolean;
+  readonly parentSelector: string;
+}
+
+export interface WireEnhancedRecallFact {
+  readonly id: string;
+  readonly kind:
+    | 'li-card'
+    | 'full-card-link'
+    | 'custom-element-host'
+    | 'tall-cta-link'
+    | 'multiline-textarea'
+    | 'heading-h4-or-aria'
+    | 'aria-table';
+  readonly selector: string;
+  readonly rect: BoxRect;
+  readonly headingLevel?: number;
+  readonly multiline?: boolean;
+  readonly role?: string;
+}
+
+export interface WireModalScope {
+  readonly scopedToModal: boolean;
+  readonly modalKind: 'centered-dialog' | 'side-drawer' | 'edge-sheet' | 'none';
+  readonly selector?: string;
+  readonly rect?: BoxRect;
+  readonly hasBackdrop: boolean;
+}
+
+export interface WireFrameSkip {
+  readonly selector: string;
+  readonly reason: 'cross-origin' | 'rotated-or-perspective' | 'depth-limit' | 'frame-limit' | 'hidden';
+}
+
+export interface WireCoverageBudgets {
+  readonly coverCandidates: number;
+  readonly coverRays: number;
+  readonly tokenRangeProbes: number;
+  readonly truncated: boolean;
+  readonly truncatedChannels: readonly string[];
+}
+
+export interface DecodedCoveragePayload {
+  readonly wireVersion: 2;
+  readonly frameId: string;
+  readonly scopes: readonly ObservationScope[];
+  readonly witnesses: readonly Witness[];
+  readonly buttonCorners: readonly WireButtonCornerFact[];
+  readonly recallFacts: readonly WireEnhancedRecallFact[];
+  readonly modalScope: WireModalScope;
+  readonly frameSkips: readonly WireFrameSkip[];
+  readonly budgets: WireCoverageBudgets;
+}
+
+const boundedString: Check = (value, path) => {
+  if (!string(value, path)) return false;
+  if ((value as string).length > MAX_STRING_LEN) {
+    throw new RangeError(`${path} exceeds max string length ${MAX_STRING_LEN}`);
+  }
+  return true;
+};
+
+const nonEmptyString: Check = (value, path) =>
+  boundedString(value, path) && (value as string).length > 0;
+
+const nonNegativeFinite: Check = (value) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const wireVersion2: Check = (value) => value === 2;
+
+const paintRefCheck = record(
+  {
+    id: nonEmptyString,
+    scope: nonEmptyString,
+    container: boundedString,
+    selector: nonEmptyString,
+    rect: box,
+  },
+  {
+    atomId: nonEmptyString,
+  },
+);
+
+const scopeTriggerCheck = record({
+  scope: nonEmptyString,
+  id: nonEmptyString,
+});
+
+const scopeCheck = record(
+  {
+    id: nonEmptyString,
+    kind: oneOf('document', 'shadow', 'frame', 'layer', 'portal', 'native-window'),
+    compareGroup: nonEmptyString,
+    transform: array(finite, 6, true),
+    clip: box,
+  },
+  {
+    parent: nonEmptyString,
+    trigger: scopeTriggerCheck,
+  },
+);
+
+const coverWitnessCheck = record({
+  kind: oneOf('cover'),
+  frameId: nonEmptyString,
+  subject: paintRefCheck,
+  front: paintRefCheck,
+  lines: array(box, 12),
+  overlap: box,
+  rays: boundedCount(16),
+  sameFront: boundedCount(16),
+  opaque: oneOf('solid', 'decoded-alpha'),
+});
+
+const actionWitnessCheck = record({
+  kind: oneOf('action'),
+  frameId: nonEmptyString,
+  subject: paintRefCheck,
+  lines: array(box, 8),
+  size: nonNegativeFinite,
+  weight: boundedCount(1000),
+  wall: boolean,
+  enabled: boolean,
+});
+
+const plotWitnessCheck = record({
+  kind: oneOf('plot'),
+  frameId: nonEmptyString,
+  subject: paintRefCheck,
+  plot: box,
+  ticks: boundedCount(512),
+  legend: boolean,
+  axis: oneOf('dom', 'svg', 'raster-confirmed', 'explicit'),
+  empty: oneOf('yes', 'no', 'unknown'),
+  exclude: array(box, 32),
+});
+
+const breakWitnessCheck = record({
+  kind: oneOf('break'),
+  frameId: nonEmptyString,
+  subject: paintRefCheck,
+  token: oneOf('date', 'number', 'currency', 'semver'),
+  length: boundedCount(128),
+  offset: boundedCount(128),
+  lines: array(box, 8),
+});
+
+const pinWitnessCheck = record({
+  kind: oneOf('pin'),
+  frameId: nonEmptyString,
+  subject: paintRefCheck,
+  pin: paintRefCheck,
+  side: oneOf('left', 'right'),
+  run: box,
+  cut: box,
+  scroll: finite,
+  extent: nonNegativeFinite,
+});
+
+const witnessCheck: Check = (value, path) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+    return false;
+  }
+  const desc = Object.getOwnPropertyDescriptor(value, 'kind');
+  if (!desc || typeof desc.get === 'function' || typeof desc.set === 'function') {
+    throw new TypeError(`Invalid accessor or missing kind at ${path}`);
+  }
+  switch (desc.value) {
+    case 'cover':
+      return coverWitnessCheck(value, path);
+    case 'action':
+      return actionWitnessCheck(value, path);
+    case 'plot':
+      return plotWitnessCheck(value, path);
+    case 'break':
+      return breakWitnessCheck(value, path);
+    case 'pin':
+      return pinWitnessCheck(value, path);
+    default:
+      throw new TypeError(`Unknown witness kind at ${path}: ${String(desc.value)}`);
+  }
+};
+
+const radiiCheck = record({
+  tl: nonNegativeFinite,
+  tr: nonNegativeFinite,
+  br: nonNegativeFinite,
+  bl: nonNegativeFinite,
+});
+
+const buttonCornerCheck = record({
+  selector: nonEmptyString,
+  rect: box,
+  radii: radiiCheck,
+  hasDistinctSurface: boolean,
+  hasFourVisibleBorders: boolean,
+  inTabOrRadioGroup: boolean,
+  isPaginationItem: boolean,
+  parentSelector: boundedString,
+});
+
+const recallFactCheck = record(
+  {
+    id: nonEmptyString,
+    kind: oneOf(
+      'li-card',
+      'full-card-link',
+      'custom-element-host',
+      'tall-cta-link',
+      'multiline-textarea',
+      'heading-h4-or-aria',
+      'aria-table',
+    ),
+    selector: nonEmptyString,
+    rect: box,
+  },
+  {
+    headingLevel: boundedCount(6),
+    multiline: boolean,
+    role: boundedString,
+  },
+);
+
+const modalScopeCheck = record(
+  {
+    scopedToModal: boolean,
+    modalKind: oneOf('centered-dialog', 'side-drawer', 'edge-sheet', 'none'),
+    hasBackdrop: boolean,
+  },
+  {
+    selector: nonEmptyString,
+    rect: box,
+  },
+);
+
+const frameSkipCheck = record({
+  selector: nonEmptyString,
+  reason: oneOf('cross-origin', 'rotated-or-perspective', 'depth-limit', 'frame-limit', 'hidden'),
+});
+
+const budgetsCheck = record({
+  coverCandidates: boundedCount(MAX_COVER_WITNESSES),
+  coverRays: boundedCount(320),
+  tokenRangeProbes: boundedCount(1024),
+  truncated: boolean,
+  truncatedChannels: array(oneOf('paint', 'action', 'chart', 'token', 'sticky', 'recall', 'frames'), 16),
+});
+
+const payloadCheck = record({
+  wireVersion: wireVersion2,
+  frameId: nonEmptyString,
+  scopes: array(scopeCheck, MAX_SCOPES),
+  witnesses: array(witnessCheck, MAX_WITNESSES_TOTAL),
+  buttonCorners: array(buttonCornerCheck, MAX_BUTTON_CORNERS),
+  recallFacts: array(recallFactCheck, MAX_RECALL_FACTS),
+  modalScope: modalScopeCheck,
+  frameSkips: array(frameSkipCheck, MAX_FRAME_SKIPS),
+  budgets: budgetsCheck,
+});
+
+function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
+  const scopeById = new Map<string, ObservationScope>();
+  for (const s of payload.scopes) {
+    if (scopeById.has(s.id)) {
+      throw new TypeError(`Duplicate scope id: ${s.id}`);
+    }
+    scopeById.set(s.id, s);
+  }
+  if (scopeById.size === 0) {
+    throw new TypeError('Coverage payload must contain at least one scope');
+  }
+
+  // Validate acyclic scope parent chains and max depth.
+  for (const s of payload.scopes) {
+    const visited = new Set<string>([s.id]);
+    let cur = s.parent;
+    let depth = 0;
+    while (cur !== undefined) {
+      depth++;
+      if (depth > MAX_SCOPE_DEPTH) {
+        throw new RangeError(`Scope parent chain exceeds max depth ${MAX_SCOPE_DEPTH}`);
+      }
+      if (visited.has(cur)) {
+        throw new TypeError(`Cyclic scope parent chain at ${cur}`);
+      }
+      const parentScope = scopeById.get(cur);
+      if (!parentScope) {
+        throw new TypeError(`Unknown scope parent reference: ${cur}`);
+      }
+      visited.add(cur);
+      cur = parentScope.parent;
+    }
+  }
+
+  // Validate per-kind witness caps, unique PaintRef IDs, frameId consistency, and scope references.
+  const counts = { cover: 0, action: 0, plot: 0, break: 0, pin: 0 };
+  const seenSubjectIds = new Set<string>();
+
+  const checkPaintRef = (ref: PaintRef, label: string): void => {
+    if (!scopeById.has(ref.scope)) {
+      throw new TypeError(`${label} references unknown scope "${ref.scope}"`);
+    }
+  };
+
+  for (let i = 0; i < payload.witnesses.length; i++) {
+    const w = payload.witnesses[i];
+    if (w.frameId !== payload.frameId) {
+      throw new TypeError(`witnesses[${i}].frameId "${w.frameId}" mismatches payload frameId "${payload.frameId}"`);
+    }
+    if (seenSubjectIds.has(w.subject.id)) {
+      throw new TypeError(`Duplicate witness subject id "${w.subject.id}"`);
+    }
+    seenSubjectIds.add(w.subject.id);
+    checkPaintRef(w.subject, `witnesses[${i}].subject`);
+
+    counts[w.kind]++;
+    if (w.kind === 'cover') {
+      if (counts.cover > MAX_COVER_WITNESSES) {
+        throw new RangeError(`cover witness count exceeds limit ${MAX_COVER_WITNESSES}`);
+      }
+      checkPaintRef(w.front, `witnesses[${i}].front`);
+      if (w.sameFront > w.rays) {
+        throw new RangeError(`witnesses[${i}].sameFront (${w.sameFront}) cannot exceed rays (${w.rays})`);
+      }
+    } else if (w.kind === 'action') {
+      if (counts.action > MAX_ACTION_WITNESSES) {
+        throw new RangeError(`action witness count exceeds limit ${MAX_ACTION_WITNESSES}`);
+      }
+    } else if (w.kind === 'plot') {
+      if (counts.plot > MAX_PLOT_WITNESSES) {
+        throw new RangeError(`plot witness count exceeds limit ${MAX_PLOT_WITNESSES}`);
+      }
+    } else if (w.kind === 'break') {
+      if (counts.break > MAX_BREAK_WITNESSES) {
+        throw new RangeError(`break witness count exceeds limit ${MAX_BREAK_WITNESSES}`);
+      }
+      if (w.length === 0 || w.offset <= 0 || w.offset >= w.length) {
+        throw new RangeError(`witnesses[${i}] invalid break offset ${w.offset} for length ${w.length}`);
+      }
+    } else if (w.kind === 'pin') {
+      if (counts.pin > MAX_PIN_WITNESSES) {
+        throw new RangeError(`pin witness count exceeds limit ${MAX_PIN_WITNESSES}`);
+      }
+      checkPaintRef(w.pin, `witnesses[${i}].pin`);
+    }
+  }
+
+  // Ensure recall fact IDs are unique.
+  const seenRecallIds = new Set<string>();
+  for (const rf of payload.recallFacts) {
+    if (seenRecallIds.has(rf.id)) {
+      throw new TypeError(`Duplicate recall fact id "${rf.id}"`);
+    }
+    seenRecallIds.add(rf.id);
+  }
+}
+
+/**
+ * Strictly decodes and validates a wireVersion 2 coverage payload from JSON string or plain object.
+ * Rejects getters, Symbol keys, prototype tampering, NaN/inverted boxes, over-budget arrays,
+ * unknown keys, scope cycles, and cross-frame mismatches.
+ */
+export function decodeCoverage(input: unknown): DecodedCoveragePayload {
+  let raw: unknown = input;
+  if (typeof input === 'string') {
+    const byteLen = Buffer.byteLength(input, 'utf8');
+    if (byteLen > MAX_COVERAGE_JSON_BYTES) {
+      throw new RangeError(
+        `Coverage wire payload (${byteLen} bytes) exceeds limit ${MAX_COVERAGE_JSON_BYTES}`,
+      );
+    }
+    raw = JSON.parse(input);
+  }
+  if (!payloadCheck(raw, 'coverage')) {
+    throw new TypeError('Invalid coverage wire payload');
+  }
+  const decoded = raw as DecodedCoveragePayload;
+  validateScopesAndReferences(decoded);
+  return decoded;
+}
