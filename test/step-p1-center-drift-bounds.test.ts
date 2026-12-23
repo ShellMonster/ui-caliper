@@ -575,4 +575,41 @@ describe('Step P1: container-center-drift indexed differential & bounded-work pr
     expect(resLbl.findings.filter((f) => f.rule === 'container-center-drift')).toEqual([]);
     expect(resLbl.truncation?.candidates?.truncatedQueries).toBeGreaterThan(0);
   });
+
+  it('Blocker 2: preserves exact vertical overlap > 4 at large negative coordinates where 1 ULP > 1e-9', () => {
+    // Repro: card width 400 left 0, control x=145..245 h=8 bottom=-16777212.000000006,
+    // label x=20..65 h=8 top=-16777216.000000007 -> actual overlap = 4.000000001862645 > 4.
+    // Construct unrounded BoxRects directly (makeBoxRect calls round2) so exact ULPs are preserved.
+    const rawRect = (left: number, top: number, right: number, bottom: number): BoxRect => ({
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+      midX: (left + right) / 2,
+      midY: (top + bottom) / 2,
+    });
+    const card = {
+      ...makeCard('c-large-neg', 0, 0, 400, 100),
+      rect: rawRect(0, -16777230, 400, -16777130),
+    };
+    const ctrlBottom = -16777212.000000006;
+    const ctrl = {
+      ...makeChild('ctrl', 'c-large-neg', 145, 0, 100, 8),
+      rect: rawRect(145, ctrlBottom - 8, 245, ctrlBottom),
+    };
+    const lblTop = -16777216.000000007;
+    const lbl = {
+      ...makeChild('lbl', 'c-large-neg', 20, 0, 45, 8, { subKind: 'label' }),
+      rect: rawRect(20, lblTop, 65, lblTop + 8),
+    };
+
+    const actualOverlap =
+      Math.min(ctrl.rect.bottom, lbl.rect.bottom) - Math.max(ctrl.rect.top, lbl.rect.top);
+    expect(actualOverlap).toBeGreaterThan(4);
+    const { indexed, oracle } = runBoth([card, ctrl, lbl]);
+    expect(indexed).toEqual(oracle);
+    expect(indexed).toEqual([]);
+  });
 });

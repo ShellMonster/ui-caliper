@@ -1,6 +1,6 @@
 import { makeBoxRect, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
-import { obbIntersects } from '../../spatial-index.js';
+import { obbIntersects, querySpatialBounded } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { BoxRect } from '../../types/bounds.js';
 import {
@@ -54,7 +54,8 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
   for (let b = 0; b < blockCandidates.length; b++) {
     if (session.isFindingsFull()) break;
     const { atom: cur, idx: curIdx } = blockCandidates[b];
-    const nearbyQuery = sharedAtomIndex.queryBounded(
+    const nearbyQuery = querySpatialBounded(
+      sharedAtomIndex,
       cur.rect.left - BLOCK_GAP_LOOKBACK,
       cur.rect.top - BLOCK_GAP_LOOKBACK,
       cur.rect.right + BLOCK_GAP_LOOKBACK,
@@ -65,9 +66,9 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
         budget: ruleBudget,
       },
     );
-    session.consumeCandidateStats(
+    session.consumeSpatialQueryStats(
       nearbyQuery.entriesVisited,
-      !nearbyQuery.complete,
+      nearbyQuery.reason,
       MAX_BLOCK_COMPARISONS,
     );
     const nearby = nearbyQuery.items;
@@ -217,10 +218,13 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
       const [upper, lower] = cur.rect.top <= peer.rect.top ? [cur, peer] : [peer, cur];
       const gapY = round2(lower.rect.top - upper.rect.bottom);
       if (upper.isFlushJoined && lower.isFlushJoined) continue;
-      const sharesEnclosingCard = upper.ancestorAtomIds.some((aid) => {
-        const anc = atomById.get(aid);
-        return anc?.kind === 'card' && ancestorSets.get(lower.id)?.has(aid);
-      });
+      const [smallerAncs, otherAncSet] =
+        upper.ancestorAtomIds.length <= lower.ancestorAtomIds.length
+          ? [upper.ancestorAtomIds, ancestorSets.get(lower.id)]
+          : [lower.ancestorAtomIds, ancestorSets.get(upper.id)];
+      const sharesEnclosingCard =
+        otherAncSet !== undefined &&
+        smallerAncs.some((aid) => otherAncSet.has(aid) && atomById.get(aid)?.kind === 'card');
       if (
         sharesEnclosingCard &&
         upper.hasDistinctSurface === false &&
@@ -294,11 +298,15 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
         ) {
           let hasFlushFolderTabPeer = upper.isFlushTabSegment === true;
           if (!hasFlushFolderTabPeer) {
-            const tabQuery = sharedAtomIndex.queryBounded(
-              Math.max(lower.rect.left - 8, upper.rect.left - 16),
-              upper.rect.top - 2,
-              Math.min(lower.rect.right + 8, upper.rect.right + 16),
-              upper.rect.bottom + 2,
+            // Generous 1px broad-phase padding ensures IEEE-754 subtraction rounding
+            // (e.g. `0.01 + 16 = 16.009999999999998 < 16.01`) never drops a boundary peer
+            // before the exact legacy float predicate runs.
+            const tabQuery = querySpatialBounded(
+              sharedAtomIndex,
+              Math.max(lower.rect.left - 9, upper.rect.left - 17),
+              upper.rect.top - 3,
+              Math.min(lower.rect.right + 9, upper.rect.right + 17),
+              upper.rect.bottom + 3,
               {
                 maxResults: 1,
                 budget: ruleBudget,
@@ -324,7 +332,11 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
               },
             );
             if (!tabQuery.complete && tabQuery.items.length === 0) {
-              session.consumeCandidateStats(tabQuery.entriesVisited, true, MAX_BLOCK_COMPARISONS);
+              session.consumeSpatialQueryStats(
+                tabQuery.entriesVisited,
+                tabQuery.reason,
+                MAX_BLOCK_COMPARISONS,
+              );
               continue;
             }
             hasFlushFolderTabPeer = tabQuery.items.length > 0;

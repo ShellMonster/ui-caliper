@@ -1,7 +1,7 @@
 import { resolveSpatialBounds, resolveVisualRect } from '../../evidence/bounds.js';
 import { makeBoxRect, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
-import { obbIntersects } from '../../spatial-index.js';
+import { obbIntersects, querySpatialBounded } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { BoxRect } from '../../types/bounds.js';
 import {
@@ -99,17 +99,34 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
 
   if (collisionCandidates.length < 2 || !sharedAtomIndex) return;
   const isCollisionEntry = (entry: FrameAtomIndexEntry): boolean => entry.isCollision;
-  const compoundExemptSets = new Map<VisualAtom, ReadonlySet<string>>();
-  const hasCompoundExemption = (atom: VisualAtom, peerId: string): boolean => {
-    const ids = atom.compoundExemptIds;
+  const compoundExemptSets = new Map<readonly string[], ReadonlySet<string>>();
+  const hasCompoundExemptionOneSide = (
+    ids: readonly string[] | undefined,
+    targetId: string,
+  ): boolean => {
     if (!ids || ids.length === 0) return false;
-    if (ids.length <= 4) return ids.includes(peerId);
-    let set = compoundExemptSets.get(atom);
+    if (ids.length <= 4) return ids.includes(targetId);
+    let set = compoundExemptSets.get(ids);
     if (!set) {
       set = new Set(ids);
-      compoundExemptSets.set(atom, set);
+      compoundExemptSets.set(ids, set);
     }
-    return set.has(peerId);
+    return set.has(targetId);
+  };
+  const areCompoundExempt = (a: VisualAtom, b: VisualAtom): boolean => {
+    const aLen = a.compoundExemptIds?.length ?? 0;
+    const bLen = b.compoundExemptIds?.length ?? 0;
+    if (aLen === 0 && bLen === 0) return false;
+    if (aLen <= bLen) {
+      return (
+        hasCompoundExemptionOneSide(a.compoundExemptIds, b.id) ||
+        hasCompoundExemptionOneSide(b.compoundExemptIds, a.id)
+      );
+    }
+    return (
+      hasCompoundExemptionOneSide(b.compoundExemptIds, a.id) ||
+      hasCompoundExemptionOneSide(a.compoundExemptIds, b.id)
+    );
   };
   const ruleBudget = session.createRuleSpatialBudget();
   const initialBudget = {
@@ -122,7 +139,8 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
     if (session.isFindingsFull()) break;
     const { atom: cur, idx: curIdx } = collisionCandidates[c];
     const curBounds = resolveSpatialBounds(cur);
-    const nearbyQuery = sharedAtomIndex.queryBounded(
+    const nearbyQuery = querySpatialBounded(
+      sharedAtomIndex,
       curBounds.minX - 2,
       curBounds.minY,
       curBounds.maxX + 2,
@@ -133,9 +151,9 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
         budget: ruleBudget,
       },
     );
-    session.consumeCandidateStats(
+    session.consumeSpatialQueryStats(
       nearbyQuery.entriesVisited,
-      !nearbyQuery.complete,
+      nearbyQuery.reason,
       MAX_COMPARISONS_PER_ATOM,
     );
     const nearby = nearbyQuery.items;
@@ -164,8 +182,7 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
         (peer.embeddedInControlId !== undefined && peer.embeddedInControlId === cur.id) ||
         (cur.associatedControlId !== undefined && cur.associatedControlId === peer.id) ||
         (peer.associatedControlId !== undefined && peer.associatedControlId === cur.id) ||
-        hasCompoundExemption(cur, peer.id) ||
-        hasCompoundExemption(peer, cur.id)
+        areCompoundExempt(cur, peer)
       ) {
         continue;
       }
@@ -174,12 +191,16 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
         peer.inTableBodyCell &&
         Boolean(cur.inStickyTableCell) !== Boolean(peer.inStickyTableCell)
       ) {
+        const [smallerAncs, otherAncSet] =
+          cur.ancestorAtomIds.length <= peer.ancestorAtomIds.length
+            ? [cur.ancestorAtomIds, ancestorSets.get(peer.id)]
+            : [peer.ancestorAtomIds, ancestorSets.get(cur.id)];
         const sameTableOrRow =
           cur.regionId === peer.regionId ||
-          cur.ancestorAtomIds.some((aid) => {
-            const anc = atomById.get(aid);
-            return anc?.kind === 'table' && ancestorSets.get(peer.id)?.has(aid);
-          });
+          (otherAncSet !== undefined &&
+            smallerAncs.some(
+              (aid) => otherAncSet.has(aid) && atomById.get(aid)?.kind === 'table',
+            ));
         if (sameTableOrRow) continue;
       }
 

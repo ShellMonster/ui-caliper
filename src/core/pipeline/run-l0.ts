@@ -166,6 +166,7 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
                   candidates: {
                     ...rail,
                     spacing,
+                    ...(spacing.visitBudget ? { visitBudget: spacing.visitBudget } : {}),
                     limit: Math.max(rail.limit, spacing.limit),
                     truncatedQueries: rail.truncatedQueries + spacing.truncatedQueries,
                     examined: rail.examined + spacing.examined,

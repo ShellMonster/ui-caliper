@@ -114,6 +114,18 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
     minX: value.rect.left, maxX: value.rect.right, minY: value.rect.top, maxY: value.rect.bottom,
     orderKey: value.atom.id, value,
   })));
+  const ancestorSetByArray = new Map<readonly string[], ReadonlySet<string>>();
+  const hasAncestor = (atom: VisualAtom, ancestorId: string): boolean => {
+    const ids = atom.ancestorAtomIds;
+    if (ids.length === 0) return false;
+    if (ids.length <= 4) return ids.includes(ancestorId);
+    let set = ancestorSetByArray.get(ids);
+    if (!set) {
+      set = new Set(ids);
+      ancestorSetByArray.set(ids, set);
+    }
+    return set.has(ancestorId);
+  };
   // Cap raw hits and node/entry visits before exclusions. Abandon incomplete
   // neighborhoods cleanly rather than fabricating a pass on pathological layouts.
   const ruleCap = Math.min(512 * targets.length, 262_144);
@@ -138,7 +150,7 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
     if (!query.complete) return { skipReason: 'candidates-truncated' };
     for (const b of query.items) {
       if (a.atom.id === b.atom.id || a.atom.fixedOverlayGroupId !== b.atom.fixedOverlayGroupId ||
-          a.atom.ancestorAtomIds.includes(b.atom.id) || b.atom.ancestorAtomIds.includes(a.atom.id)) continue;
+          hasAncestor(a.atom, b.atom.id) || hasAncestor(b.atom, a.atom.id)) continue;
       const s = b.rect;
       const eps = Math.max(epsilon(r), epsilon(s));
       if (android) {

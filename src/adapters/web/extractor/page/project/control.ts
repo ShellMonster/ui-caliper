@@ -638,6 +638,16 @@ export function resolveFlushTabAndIndicator(
   return { isFlushTabSegment, bottomIndicatorPx };
 }
 
+function skipSubtree(walker: TreeWalker, stopRoot: Node): Node | null {
+  let next: Node | null = walker.nextSibling();
+  while (!next) {
+    const parent = walker.parentNode();
+    if (!parent || parent === stopRoot) break;
+    next = walker.nextSibling();
+  }
+  return next;
+}
+
 export function resolveRatingBadge(
   ctx: ExtractorContext,
   item: CandidateElement,
@@ -645,28 +655,69 @@ export function resolveRatingBadge(
   if (item.kind !== 'control' || (item.subKind !== 'button' && item.subKind !== 'pill')) {
     return undefined;
   }
-  const starGlyphCount = ((item.el.textContent ?? '').match(/[★☆⭐✭✮✯✰]/g) ?? []).length;
-  if (starGlyphCount >= 3) return true;
-  const svgList = item.el.querySelectorAll('svg');
-  const svgLimit = Math.min(svgList.length, 12);
+  // Bounded early-exit DOM walk: never materializes full NodeLists or full `.textContent`
+  // on buttons containing thousands of descendant SVGs or text nodes.
+  const svgs: Element[] = [];
+  let starGlyphCount = 0;
+  let textCharsScanned = 0;
+  let nodesVisited = 0;
+  const walker = document.createTreeWalker(
+    item.el,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+  );
+  let node = walker.nextNode();
+  while (node && nodesVisited < 128) {
+    nodesVisited++;
+    if (node.nodeType === 3) {
+      const data = node.nodeValue ?? '';
+      const charLimit = Math.min(data.length, 256 - textCharsScanned);
+      for (let ci = 0; ci < charLimit; ci++) {
+        const ch = data.charCodeAt(ci);
+        if (ch === 0x2605 || ch === 0x2606 || ch === 0x2b50 || (ch >= 0x272d && ch <= 0x2730)) {
+          if (++starGlyphCount >= 3) return true;
+        }
+      }
+      textCharsScanned += charLimit;
+      node = walker.nextNode();
+      continue;
+    }
+    const el = node as Element;
+    if (el.tagName.toLowerCase() === 'svg') {
+      if (svgs.length < 12) svgs.push(el);
+      node = skipSubtree(walker, item.el);
+      if (svgs.length >= 12 && textCharsScanned >= 256) break;
+      continue;
+    }
+    node = walker.nextNode();
+  }
+
   const compactSvgs: DOMRect[] = [];
-  for (let si = 0; si < svgLimit; si++) {
-    const svg = svgList[si];
+  for (let si = 0; si < svgs.length; si++) {
+    const svg = svgs[si];
     const sr = ctx.getRect(svg);
     if (sr.width >= 6 && sr.width <= 28 && sr.height >= 6 && sr.height <= 28) {
       compactSvgs.push(sr);
     } else if (sr.height >= 8 && sr.height <= 28 && sr.width >= sr.height * 2.5) {
-      const shapes = svg.querySelectorAll('path, polygon, use');
-      if (shapes.length >= 3) return true;
-      let subpathCount = 0;
-      for (let shi = 0; shi < shapes.length; shi++) {
-        const d = shapes[shi].getAttribute('d');
-        if (d) {
-          const mCount = (d.match(/[Mm]/g) ?? []).length;
-          if (mCount > subpathCount) subpathCount = mCount;
+      const svgWalker = document.createTreeWalker(svg, NodeFilter.SHOW_ELEMENT);
+      let shapeCount = 0;
+      let svgNodes = 0;
+      let sh = svgWalker.nextNode() as Element | null;
+      while (sh && svgNodes < 64) {
+        svgNodes++;
+        const tag = sh.tagName.toLowerCase();
+        if (tag === 'path' || tag === 'polygon' || tag === 'use') {
+          if (++shapeCount >= 3) return true;
+          const d = sh.getAttribute('d');
+          if (d) {
+            let mCount = 0;
+            for (let di = 0, dLimit = Math.min(d.length, 512); di < dLimit; di++) {
+              const cc = d.charCodeAt(di);
+              if ((cc === 77 || cc === 109) && ++mCount >= 3) return true;
+            }
+          }
         }
+        sh = svgWalker.nextNode() as Element | null;
       }
-      if (subpathCount >= 3) return true;
     }
   }
   if (compactSvgs.length >= 3) {

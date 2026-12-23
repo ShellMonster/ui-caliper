@@ -12,8 +12,13 @@ import { normalizeReportLang } from '../../i18n.js';
 import { retainCanonicalAtoms } from '../../order.js';
 import {
   buildBoundedSpatialIndex,
+  DEFAULT_SPATIAL_MAX_ENTRIES,
+  DEFAULT_SPATIAL_MAX_NODES,
+  DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
   type BoundedSpatialIndex,
+  type SpatialIndex,
   type SpatialQueryBudget,
+  type SpatialStopReason,
 } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { CoordUnit, FindingAxis, LayerKind, PlatformKind, ReportLang } from '../../types/base.js';
@@ -71,7 +76,7 @@ export interface FrameAtomIndexEntry {
 export interface SpacingInternalContext {
   readonly prevalidated?: boolean;
   readonly canonicalAtoms?: readonly VisualAtom[];
-  readonly sharedAtomIndex?: BoundedSpatialIndex<FrameAtomIndexEntry>;
+  readonly sharedAtomIndex?: SpatialIndex<FrameAtomIndexEntry>;
 }
 
 /**
@@ -196,6 +201,16 @@ export interface CardPaddingStat {
   readonly stretchMatchedRow: boolean;
 }
 
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+
+export type VisitBudgetStopReason = Exclude<SpatialStopReason, 'max-results'>;
+
+function defaultVisitCapForReason(reason: VisitBudgetStopReason): number {
+  if (reason === 'max-nodes') return DEFAULT_SPATIAL_MAX_NODES;
+  if (reason === 'max-predicate-calls') return DEFAULT_SPATIAL_MAX_PREDICATE_CALLS;
+  return DEFAULT_SPATIAL_MAX_ENTRIES;
+}
+
 /**
  * Single stable-shape evaluation session created once per `analyzeSpacingAndGeometry` invocation.
  * Holds read-only canonical atom structures and encapsulates all private finding/grid/truncation ledgers.
@@ -223,7 +238,7 @@ export class SpacingEvalSession {
   readonly canonicalIndex: ReadonlyMap<VisualAtom, number>;
   readonly atomById: ReadonlyMap<string, VisualAtom>;
   readonly ancestorSets: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly sharedAtomIndex: BoundedSpatialIndex<FrameAtomIndexEntry> | null;
+  readonly sharedAtomIndex: SpatialIndex<FrameAtomIndexEntry> | null;
 
   private readonly frameSpatialBudget: SpatialQueryBudget = {
     nodesRemaining: MAX_FRAME_SPATIAL_BUDGET,
@@ -238,6 +253,10 @@ export class SpacingEvalSession {
   private truncatedLimit = 0;
   private candidateTruncatedQueries = 0;
   private candidateExamined = 0;
+  private visitBudgetLimit = 0;
+  private visitBudgetTruncatedQueries = 0;
+  private visitBudgetExamined = 0;
+  private readonly visitBudgetReasons: Partial<Record<VisitBudgetStopReason, number>> = {};
   private formTruncatedQueries = 0;
   private formExamined = 0;
   private formNodesVisited = 0;
@@ -319,10 +338,21 @@ export class SpacingEvalSession {
     const canonicalIndex = new Map<VisualAtom, number>();
     const atomById = new Map<string, VisualAtom>();
     const ancestorSets = new Map<string, ReadonlySet<string>>();
+    const ancestorSetByArray = new Map<readonly string[], ReadonlySet<string>>();
     for (const [index, atom] of this.canonicalAtoms.entries()) {
       canonicalIndex.set(atom, index);
       atomById.set(atom.id, atom);
-      ancestorSets.set(atom.id, new Set(atom.ancestorAtomIds));
+      const ancIds = atom.ancestorAtomIds;
+      if (ancIds.length === 0) {
+        ancestorSets.set(atom.id, EMPTY_STRING_SET);
+      } else {
+        let cached = ancestorSetByArray.get(ancIds);
+        if (!cached) {
+          cached = new Set(ancIds);
+          ancestorSetByArray.set(ancIds, cached);
+        }
+        ancestorSets.set(atom.id, cached);
+      }
     }
     this.canonicalIndex = canonicalIndex;
     this.atomById = atomById;
@@ -434,6 +464,33 @@ export class SpacingEvalSession {
     }
   }
 
+  /**
+   * Records stats for a visit-bounded spatial/index query, distinguishing
+   * hit-count truncation (`max-results`) from visit-budget stops (`max-nodes` /
+   * `max-entries` / `max-predicate-calls`).
+   */
+  consumeSpatialQueryStats(
+    examined: number,
+    stopReason: SpatialStopReason | undefined,
+    hitLimit: number,
+    visitLimit?: number,
+  ): void {
+    this.candidateExamined += examined;
+    if (!stopReason) return;
+    if (stopReason === 'max-results') {
+      this.truncatedLimit = Math.max(this.truncatedLimit, hitLimit);
+      this.candidateTruncatedQueries++;
+      return;
+    }
+    const effectiveVisitLimit = visitLimit ?? defaultVisitCapForReason(stopReason);
+    this.truncatedLimit = Math.max(this.truncatedLimit, effectiveVisitLimit);
+    this.candidateTruncatedQueries++;
+    this.visitBudgetLimit = Math.max(this.visitBudgetLimit, effectiveVisitLimit);
+    this.visitBudgetTruncatedQueries++;
+    this.visitBudgetExamined += examined;
+    this.visitBudgetReasons[stopReason] = (this.visitBudgetReasons[stopReason] ?? 0) + 1;
+  }
+
   consumeFormSearchStats(
     examined: number,
     nodesVisited: number,
@@ -488,6 +545,16 @@ export class SpacingEvalSession {
                             limit: MAX_FORM_NODES,
                             truncatedQueries: this.formNodeTruncations,
                             examined: this.formNodesVisited,
+                          },
+                        }
+                      : {}),
+                    ...(this.visitBudgetTruncatedQueries > 0
+                      ? {
+                          visitBudget: {
+                            limit: this.visitBudgetLimit,
+                            truncatedQueries: this.visitBudgetTruncatedQueries,
+                            examined: this.visitBudgetExamined,
+                            reasons: { ...this.visitBudgetReasons },
                           },
                         }
                       : {}),

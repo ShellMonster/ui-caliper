@@ -219,16 +219,64 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
     let rightMinLeft = Number.POSITIVE_INFINITY;
     let hasSticky = false;
     const probeRows: Element[] = [];
-    const headRow = tbl.querySelector('thead tr') ?? tbl.querySelector('tr, [role="row"]');
-    if (headRow) probeRows.push(headRow);
-    const bodyRows = tbl.querySelectorAll('tbody tr, [role="row"]');
-    const bodyRowLimit = Math.min(bodyRows.length, 6);
-    for (let bi = 0; bi < bodyRowLimit; bi++) {
-      const br = bodyRows[bi];
-      if (br === headRow) continue;
-      if (getRect(br).height >= 8) {
-        probeRows.push(br);
-        break;
+    // Bounded early-exit table row lookup (never materializes full 5,000-row NodeLists).
+    let headRow: Element | null = null;
+    if (tbl.tagName === 'TABLE') {
+      const htmlTbl = tbl as HTMLTableElement;
+      if (htmlTbl.tHead && htmlTbl.tHead.rows.length > 0) {
+        headRow = htmlTbl.tHead.rows[0];
+      } else {
+        for (let bi = 0; bi < htmlTbl.tBodies.length && !headRow; bi++) {
+          if (htmlTbl.tBodies[bi].rows.length > 0) {
+            headRow = htmlTbl.tBodies[bi].rows[0];
+          }
+        }
+      }
+      if (headRow) probeRows.push(headRow);
+      let inspectedBodyRows = 0;
+      outerBodies: for (let bi = 0; bi < htmlTbl.tBodies.length; bi++) {
+        const rows = htmlTbl.tBodies[bi].rows;
+        for (let ri = 0; ri < rows.length; ri++) {
+          if (inspectedBodyRows >= 6) break outerBodies;
+          const br = rows[ri];
+          inspectedBodyRows++;
+          if (br === headRow) continue;
+          if (getRect(br).height >= 8) {
+            probeRows.push(br);
+            break outerBodies;
+          }
+        }
+      }
+    } else {
+      const walker = document.createTreeWalker(tbl, NodeFilter.SHOW_ELEMENT);
+      let visited = 0;
+      let inspectedBodyRows = 0;
+      let cur = walker.nextNode() as Element | null;
+      while (cur && visited < 256 && inspectedBodyRows < 6) {
+        visited++;
+        const tag = cur.tagName;
+        if (tag === 'TR' || cur.getAttribute('role') === 'row') {
+          if (!headRow) {
+            headRow = cur;
+            probeRows.push(cur);
+          } else {
+            inspectedBodyRows++;
+            if (getRect(cur).height >= 8) {
+              probeRows.push(cur);
+              break;
+            }
+          }
+          // Skip row descendants when searching for the next sibling row
+          let next: Node | null = walker.nextSibling();
+          while (!next) {
+            const parent = walker.parentNode();
+            if (!parent || parent === tbl) break;
+            next = walker.nextSibling();
+          }
+          cur = next as Element | null;
+          continue;
+        }
+        cur = walker.nextNode() as Element | null;
       }
     }
     for (const row of probeRows) {

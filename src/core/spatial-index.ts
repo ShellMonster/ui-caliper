@@ -129,6 +129,73 @@ export interface BoundedSpatialIndex<T> extends SpatialIndex<T> {
   ): BoundedNearestQueryResult<T>;
 }
 
+export function isBoundedSpatialIndex<T>(index: SpatialIndex<T>): index is BoundedSpatialIndex<T> {
+  const candidate = index as Partial<BoundedSpatialIndex<T>>;
+  return (
+    typeof candidate.queryBounded === 'function' &&
+    typeof candidate.nearestBounded === 'function'
+  );
+}
+
+/**
+ * Safely runs a visit-bounded rect query against any `SpatialIndex<T>`, using native
+ * `queryBounded` when available and falling back to public `queryRectWithStats` for
+ * external callers that pass a plain `SpatialIndex<T>`.
+ */
+export function querySpatialBounded<T>(
+  index: SpatialIndex<T>,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  options: BoundedQueryOptions<T> = {},
+): BoundedRectQueryResult<T> {
+  if (isBoundedSpatialIndex(index)) {
+    return index.queryBounded(minX, minY, maxX, maxY, options);
+  }
+  const res = index.queryRectWithStats(
+    minX,
+    minY,
+    maxX,
+    maxY,
+    options.maxResults,
+    options.predicate,
+  );
+  return {
+    items: res.values,
+    complete: !res.truncated,
+    ...(res.truncated ? { reason: 'max-results' as const } : {}),
+    nodesVisited: res.nodesVisited,
+    entriesVisited: res.examined,
+    predicateCalls: res.predicateCalls,
+  };
+}
+
+/**
+ * Safely runs a visit-bounded directional nearest query against any `SpatialIndex<T>`,
+ * falling back to public `queryNearestInDirection` when given an external `SpatialIndex<T>`.
+ */
+export function nearestSpatialBounded<T>(
+  index: SpatialIndex<T>,
+  origin: BoxRect,
+  direction: SearchDirection,
+  predicate: (candidate: T) => boolean,
+  options: BoundedNearestOptions = {},
+): BoundedNearestQueryResult<T> {
+  if (isBoundedSpatialIndex(index)) {
+    return index.nearestBounded(origin, direction, predicate, options);
+  }
+  const hit = index.queryNearestInDirection(origin, direction, predicate, options.maxDistance);
+  return {
+    items: hit ? [hit] : [],
+    best: hit,
+    complete: true,
+    nodesVisited: 0,
+    entriesVisited: 0,
+    predicateCalls: 0,
+  };
+}
+
 const DEFAULT_NODE_CAPACITY = 16;
 
 function spatialOrderKey<T>(item: SpatialItem<T>): string {
@@ -373,12 +440,20 @@ export function buildBoundedSpatialIndex<T>(
     options: BoundedNearestOptions = {},
   ): BoundedNearestQueryResult<T> => {
     const maxDistance = options.maxDistance ?? 160;
-    const { minX, minY, maxX, maxY } = computeDirectionalCorridor(origin, direction, maxDistance);
+    // Match legacy `queryNearestInDirection`'s `< maxDistance + 0.001` acceptance boundary
+    // while keeping the corridor and node lower-bound pruning invariant to STR leaf packing.
+    const effectiveMaxGap = maxDistance + 0.001;
+    const { minX, minY, maxX, maxY } = computeDirectionalCorridor(
+      origin,
+      direction,
+      effectiveMaxGap,
+    );
     const nodeLowerBound = (node: RTreeNode<T>): number =>
       directionalNodeLowerBound(node, origin, direction);
 
-    let bestItem: T | null = null;
-    let bestGap = Number.POSITIVE_INFINITY;
+    let hasBest = false;
+    let bestItem!: T;
+    let bestGap = effectiveMaxGap;
     let bestOrderKey = '';
     let pendingGap = 0;
 
@@ -398,21 +473,21 @@ export function buildBoundedSpatialIndex<T>(
       budget: options.budget,
       nodeLowerBound,
       canStopOptimally: (top) =>
-        top.lb > maxDistance ||
-        (bestItem !== null &&
+        top.lb >= effectiveMaxGap ||
+        (hasBest &&
           (top.lb > bestGap ||
             (top.lb === bestGap &&
               compareCanonicalStrings(top.node.minOrderKey, bestOrderKey) > 0))),
       shouldPushChild: (child, lb) =>
-        lb <= maxDistance &&
-        (bestItem === null ||
+        lb < effectiveMaxGap &&
+        (!hasBest ||
           lb < bestGap ||
           (lb === bestGap && compareCanonicalStrings(child.minOrderKey, bestOrderKey) <= 0)),
       testGeometry: (it, orderKey) => {
         const gap = directionalItemGap(it, origin, direction);
-        if (gap < 0 || gap > maxDistance) return false;
+        if (gap < 0 || gap >= effectiveMaxGap) return false;
         if (
-          bestItem !== null &&
+          hasBest &&
           (gap > bestGap ||
             (gap === bestGap && compareCanonicalStrings(orderKey, bestOrderKey) >= 0))
         ) {
@@ -426,15 +501,14 @@ export function buildBoundedSpatialIndex<T>(
         bestGap = pendingGap;
         bestItem = it.value;
         bestOrderKey = orderKey;
+        hasBest = true;
         return false;
       },
     });
 
     const complete = summary.reason === undefined;
     const best =
-      complete && bestItem !== null
-        ? { item: bestItem, gap: Math.round(bestGap * 100) / 100 }
-        : null;
+      complete && hasBest ? { item: bestItem, gap: Math.round(bestGap * 100) / 100 } : null;
     return {
       items: best ? [best] : [],
       best,
@@ -454,7 +528,7 @@ export function buildBoundedSpatialIndex<T>(
     maxResults = 128,
     predicate?: (candidate: T) => boolean,
   ): SpatialQueryResult<T> => {
-    if (maxResults <= 0) {
+    if (!(maxResults > 0)) {
       return { values: [], truncated: false, examined: 0, predicateCalls: 0, nodesVisited: 0 };
     }
     const results: T[] = [];
@@ -500,7 +574,8 @@ export function buildBoundedSpatialIndex<T>(
     predicate: (candidate: T) => boolean,
     maxDistance = 160,
   ): { readonly item: T; readonly gap: number } | null => {
-    let bestItem: T | null = null;
+    let hasBest = false;
+    let bestItem!: T;
     let bestGap = maxDistance + 0.001;
     let bestOrderKey = '';
     const { minX, minY, maxX, maxY } = computeDirectionalCorridor(origin, direction, maxDistance);
@@ -520,12 +595,13 @@ export function buildBoundedSpatialIndex<T>(
           if (
             (gap < bestGap ||
               (gap === bestGap &&
-                (bestItem === null || compareCanonicalStrings(orderKey, bestOrderKey) < 0))) &&
+                (!hasBest || compareCanonicalStrings(orderKey, bestOrderKey) < 0))) &&
             predicate(it.value)
           ) {
             bestGap = gap;
             bestItem = it.value;
             bestOrderKey = orderKey;
+            hasBest = true;
           }
         }
       } else if (node.children) {
@@ -533,7 +609,7 @@ export function buildBoundedSpatialIndex<T>(
       }
     }
 
-    return bestItem !== null ? { item: bestItem, gap: Math.round(bestGap * 100) / 100 } : null;
+    return hasBest ? { item: bestItem, gap: Math.round(bestGap * 100) / 100 } : null;
   };
 
   return {

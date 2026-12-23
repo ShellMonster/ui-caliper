@@ -1,6 +1,10 @@
 import { makeBoxRect, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
-import { DEFAULT_SPATIAL_MAX_ENTRIES } from '../../spatial-index.js';
+import {
+  DEFAULT_SPATIAL_MAX_ENTRIES,
+  nearestSpatialBounded,
+  querySpatialBounded,
+} from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import {
   areAncestorRelated,
@@ -58,22 +62,22 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
       const minW = Math.min(h.rect.width, other.rect.width);
       return minW > 0 && ox >= minW * 0.25;
     };
-    const aboveHit = sharedAtomIndex.nearestBounded(h.rect, 'top', isValidHeadingPeer, {
+    const aboveHit = nearestSpatialBounded(sharedAtomIndex, h.rect, 'top', isValidHeadingPeer, {
       maxDistance: 120,
       budget: ruleBudget,
     });
-    const belowHit = sharedAtomIndex.nearestBounded(h.rect, 'bottom', isValidHeadingPeer, {
+    const belowHit = nearestSpatialBounded(sharedAtomIndex, h.rect, 'bottom', isValidHeadingPeer, {
       maxDistance: 120,
       budget: ruleBudget,
     });
-    session.consumeCandidateStats(
+    session.consumeSpatialQueryStats(
       aboveHit.entriesVisited,
-      !aboveHit.complete,
+      aboveHit.reason,
       DEFAULT_SPATIAL_MAX_ENTRIES,
     );
-    session.consumeCandidateStats(
+    session.consumeSpatialQueryStats(
       belowHit.entriesVisited,
-      !belowHit.complete,
+      belowHit.reason,
       DEFAULT_SPATIAL_MAX_ENTRIES,
     );
     // Never treat an incomplete nearest search as a proven null or true nearest neighbor.
@@ -161,11 +165,12 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
         if (nearestAbove.atom.inNavContainer === true || nearestAbove.atom.inCardHeader === true) {
           isTopmostPageHeading = true;
         } else if (nearestAbove.atom.kind === 'control') {
-          const upperBlockQuery = sharedAtomIndex.queryBounded(
-            h.rect.left,
+          const upperBlockQuery = querySpatialBounded(
+            sharedAtomIndex,
+            h.rect.left - 1,
             Number.NEGATIVE_INFINITY,
-            h.rect.right,
-            h.rect.top + 2,
+            h.rect.right + 1,
+            h.rect.top + 3,
             {
               maxResults: 1,
               budget: ruleBudget,
@@ -183,9 +188,9 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
             },
           );
           if (!upperBlockQuery.complete && upperBlockQuery.items.length === 0) {
-            session.consumeCandidateStats(
+            session.consumeSpatialQueryStats(
               upperBlockQuery.entriesVisited,
-              true,
+              upperBlockQuery.reason,
               DEFAULT_SPATIAL_MAX_ENTRIES,
             );
             continue;

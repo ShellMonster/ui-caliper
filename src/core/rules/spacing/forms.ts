@@ -68,7 +68,28 @@ interface FormSearch {
   best?: { field: VisualAtom; boxGapX: number; isRtl: boolean };
 }
 
-function considerField(label: VisualAtom, field: VisualAtom, search: FormSearch) {
+function hasAncestorId(
+  atom: VisualAtom,
+  targetId: string,
+  cache: Map<readonly string[], ReadonlySet<string>>,
+): boolean {
+  const ids = atom.ancestorAtomIds;
+  if (ids.length === 0) return false;
+  if (ids.length <= 4) return ids.includes(targetId);
+  let set = cache.get(ids);
+  if (!set) {
+    set = new Set(ids);
+    cache.set(ids, set);
+  }
+  return set.has(targetId);
+}
+
+function considerField(
+  label: VisualAtom,
+  field: VisualAtom,
+  ancestorCache: Map<readonly string[], ReadonlySet<string>>,
+  search: FormSearch,
+) {
   if (search.examined >= MAX_FORM_CANDIDATES) {
     search.stoppedBy = 'candidates';
     return;
@@ -78,8 +99,8 @@ function considerField(label: VisualAtom, field: VisualAtom, search: FormSearch)
     field.regionId !== label.regionId ||
     field.id === label.id ||
     (field.fixedOverlayGroupId ?? '') !== (label.fixedOverlayGroupId ?? '') ||
-    label.ancestorAtomIds.includes(field.id) ||
-    field.ancestorAtomIds.includes(label.id)
+    hasAncestorId(label, field.id, ancestorCache) ||
+    hasAncestorId(field, label.id, ancestorCache)
   ) {
     return;
   }
@@ -110,6 +131,7 @@ function searchFieldEdges(
   label: VisualAtom,
   ltr: FieldRange | undefined,
   rtl: FieldRange | undefined,
+  ancestorCache: Map<readonly string[], ReadonlySet<string>>,
   search: FormSearch,
 ): void {
   const pending: PendingRange[] = [];
@@ -155,7 +177,7 @@ function searchFieldEdges(
       }
       pending[i] = last;
     }
-    if (node.field) considerField(label, node.field, search);
+    if (node.field) considerField(label, node.field, ancestorCache, search);
     else {
       enqueue(node.left!, origin);
       enqueue(node.right!, origin);
@@ -173,6 +195,7 @@ export function checkFormLabelControlMisalign(
   fieldAtoms: readonly VisualAtom[],
 ): void {
   const { canonicalAtoms, canonicalIndex, lang, unit } = session;
+  const ancestorCache = new Map<readonly string[], ReadonlySet<string>>();
   const labelAtoms = canonicalAtoms.filter((a) => a.subKind === 'label');
   if (labelAtoms.length === 0 || fieldAtoms.length === 0) return;
 
@@ -228,11 +251,11 @@ export function checkFormLabelControlMisalign(
     const id = lbl.associatedControlId;
     if (id !== undefined && !repeatedIds.has(id)) {
       const field = fieldsById.get(id);
-      if (field) considerField(lbl, field, search);
+      if (field) considerField(lbl, field, ancestorCache, search);
     } else {
       const ltr = indexes.get(bucketKey(lbl, id, false, false));
       const rtl = indexes.get(bucketKey(lbl, id, true, lbl.isRtl === true));
-      searchFieldEdges(lbl, ltr, rtl, search);
+      searchFieldEdges(lbl, ltr, rtl, ancestorCache, search);
     }
     session.consumeFormSearchStats(search.examined, search.nodesVisited, search.stoppedBy);
     if (search.stoppedBy) {

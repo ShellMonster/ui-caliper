@@ -1,8 +1,118 @@
 import { makeBoxRect, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
+import {
+  buildBoundedSpatialIndex,
+  DEFAULT_SPATIAL_MAX_ENTRIES,
+  type BoundedSpatialIndex,
+} from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import { verticalOverlap, type SpacingEvalSession } from './context.js';
 import { isInsideNavContainer } from './nav.js';
+
+interface EdgeTabEntry {
+  readonly id: string;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+interface EdgeTabWitnesses {
+  minBottomA: EdgeTabEntry | null;
+  minBottomB: EdgeTabEntry | null;
+  maxTopA: EdgeTabEntry | null;
+  maxTopB: EdgeTabEntry | null;
+  thinA: EdgeTabEntry | null;
+  thinB: EdgeTabEntry | null;
+}
+
+function createEdgeTabWitnesses(): EdgeTabWitnesses {
+  return {
+    minBottomA: null,
+    minBottomB: null,
+    maxTopA: null,
+    maxTopB: null,
+    thinA: null,
+    thinB: null,
+  };
+}
+
+function addEdgeTabWitness(w: EdgeTabWitnesses, entry: EdgeTabEntry): void {
+  if (!w.minBottomA || entry.bottom < w.minBottomA.bottom) {
+    if (w.minBottomA && w.minBottomA.id !== entry.id) w.minBottomB = w.minBottomA;
+    w.minBottomA = entry;
+  } else if (
+    entry.id !== w.minBottomA.id &&
+    (!w.minBottomB || entry.bottom < w.minBottomB.bottom)
+  ) {
+    w.minBottomB = entry;
+  }
+  if (!w.maxTopA || entry.top > w.maxTopA.top) {
+    if (w.maxTopA && w.maxTopA.id !== entry.id) w.maxTopB = w.maxTopA;
+    w.maxTopA = entry;
+  } else if (entry.id !== w.maxTopA.id && (!w.maxTopB || entry.top > w.maxTopB.top)) {
+    w.maxTopB = entry;
+  }
+  if (entry.bottom - entry.top <= 4) {
+    if (!w.thinA) w.thinA = entry;
+    else if (!w.thinB && entry.id !== w.thinA.id) w.thinB = entry;
+  }
+}
+
+function hasVerticalEdgeTabPeerIn(
+  w: EdgeTabWitnesses,
+  id: string,
+  top: number,
+  bottom: number,
+): boolean {
+  const test = (peer: EdgeTabEntry | null): boolean =>
+    peer !== null &&
+    peer.id !== id &&
+    Math.min(peer.bottom, bottom) - Math.max(peer.top, top) <= 4;
+  return (
+    test(w.minBottomA) ||
+    test(w.minBottomB) ||
+    test(w.maxTopA) ||
+    test(w.maxTopB) ||
+    test(w.thinA) ||
+    test(w.thinB)
+  );
+}
+
+interface EdgeControlPoint {
+  readonly id: string;
+  readonly top: number;
+  readonly height: number;
+}
+
+interface EdgeControlIndex {
+  readonly points: readonly EdgeControlPoint[];
+  readonly spatial: BoundedSpatialIndex<EdgeControlPoint> | null;
+}
+
+function buildEdgeControlIndex(rawPoints: readonly EdgeControlPoint[]): EdgeControlIndex {
+  if (rawPoints.length <= 16) return { points: rawPoints, spatial: null };
+  const seen = new Set<string>();
+  const unique: EdgeControlPoint[] = [];
+  for (let i = 0; i < rawPoints.length; i++) {
+    const p = rawPoints[i];
+    const key = `${p.top}|${p.height}|${p.id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(p);
+    }
+  }
+  if (unique.length <= 16) return { points: unique, spatial: null };
+  const spatial = buildBoundedSpatialIndex(
+    unique.map((p, idx) => ({
+      minX: p.top,
+      maxX: p.top,
+      minY: p.height,
+      maxY: p.height,
+      orderKey: idx,
+      value: p,
+    })),
+  );
+  return { points: unique, spatial };
+}
 
 // Half-height overlap holds iff one vertical interval contains the other's
 // midpoint. Sweep both directions so a short item in a tall row also matches.
@@ -193,52 +303,81 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
   // =========================================================================
   const isEdgeDockedOverlayLayer = layerKind === 'drawer' || layerKind === 'sheet';
   if (viewport.width >= 320 && !isEdgeDockedOverlayLayer) {
-    // Pre-index side-fixed edge tabs and flush-edge button/pill controls once in O(N)
-    // so edge-partner lookups never degenerate into O(N^2) full-array scans.
-    const leftEdgeTabs: VisualAtom[] = [];
-    const rightEdgeTabs: VisualAtom[] = [];
-    const leftEdgeControls: VisualAtom[] = [];
-    const rightEdgeControls: VisualAtom[] = [];
+    // Pre-index side-fixed edge tabs (exact 6-witness O(1) lookup) and flush-edge
+    // button/pill controls (2D (top, height) bounded spatial index) in one O(N) pass,
+    // reading each atom's rect once and verifying exact legacy float inequalities.
+    const leftTabWitnesses = createEdgeTabWitnesses();
+    const rightTabWitnesses = createEdgeTabWitnesses();
+    const leftEdgeRaw: EdgeControlPoint[] = [];
+    const rightEdgeRaw: EdgeControlPoint[] = [];
     for (const peer of canonicalAtoms) {
       if (peer.kind !== 'control') continue;
-      const onLeft = peer.rect.left >= 0 && peer.rect.left <= 1.5;
-      const onRight =
-        viewport.width - peer.rect.right >= 0 && viewport.width - peer.rect.right <= 1.5;
+      const r = peer.rect;
+      const onLeft = r.left >= 0 && r.left <= 1.5;
+      const onRight = viewport.width - r.right >= 0 && viewport.width - r.right <= 1.5;
       if (!onLeft && !onRight) continue;
       if (peer.isSideFixedEdgeTab === true && peer.subKind !== 'field') {
-        if (onLeft) leftEdgeTabs.push(peer);
-        if (onRight) rightEdgeTabs.push(peer);
+        const tabEntry: EdgeTabEntry = { id: peer.id, top: r.top, bottom: r.bottom };
+        if (onLeft) addEdgeTabWitness(leftTabWitnesses, tabEntry);
+        if (onRight) addEdgeTabWitness(rightTabWitnesses, tabEntry);
       }
-      if (
-        (peer.subKind === 'button' || peer.subKind === 'pill') &&
-        peer.rect.width <= 72 &&
-        peer.rect.height <= 96
-      ) {
-        if (onLeft) leftEdgeControls.push(peer);
-        if (onRight) rightEdgeControls.push(peer);
+      if ((peer.subKind === 'button' || peer.subKind === 'pill') && r.width <= 72 && r.height <= 96) {
+        const pt: EdgeControlPoint = { id: peer.id, top: r.top, height: r.height };
+        if (onLeft) leftEdgeRaw.push(pt);
+        if (onRight) rightEdgeRaw.push(pt);
       }
     }
-    const byTopAsc = (a: VisualAtom, b: VisualAtom) => a.rect.top - b.rect.top;
-    leftEdgeControls.sort(byTopAsc);
-    rightEdgeControls.sort(byTopAsc);
-    const hasSymmetricPartnerIn = (pool: readonly VisualAtom[], atom: VisualAtom): boolean => {
-      if (pool.length === 0) return false;
-      const minTop = atom.rect.top - 8;
-      const maxTop = atom.rect.top + 8;
-      let lo = 0;
-      let hi = pool.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (pool[mid].rect.top < minTop) lo = mid + 1;
-        else hi = mid;
-      }
-      for (let i = lo; i < pool.length && pool[i].rect.top <= maxTop; i++) {
-        const peer = pool[i];
-        if (peer.id !== atom.id && Math.abs(peer.rect.height - atom.rect.height) <= 8) {
-          return true;
+    const leftEdgeIndex = buildEdgeControlIndex(leftEdgeRaw);
+    const rightEdgeIndex = buildEdgeControlIndex(rightEdgeRaw);
+    const edgeBudget = session.createRuleSpatialBudget();
+    const edgeBudgetInitial = {
+      nodes: edgeBudget.nodesRemaining,
+      entries: edgeBudget.entriesRemaining,
+      predicateCalls: edgeBudget.predicateCallsRemaining,
+    };
+
+    const hasSymmetricPartnerIn = (
+      index: EdgeControlIndex,
+      id: string,
+      top: number,
+      height: number,
+    ): { readonly found: boolean; readonly complete: boolean } => {
+      if (index.points.length === 0) return { found: false, complete: true };
+      if (!index.spatial) {
+        for (let i = 0; i < index.points.length; i++) {
+          const p = index.points[i];
+          if (
+            p.id !== id &&
+            Math.abs(p.top - top) <= 8 &&
+            Math.abs(p.height - height) <= 8
+          ) {
+            return { found: true, complete: true };
+          }
         }
+        return { found: false, complete: true };
       }
-      return false;
+      const slack = Math.max(1e-6, (Math.abs(top) + Math.abs(height)) * 1e-12);
+      const q = index.spatial.queryBounded(
+        top - 8 - slack,
+        height - 8 - slack,
+        top + 8 + slack,
+        height + 8 + slack,
+        {
+          maxResults: 1,
+          budget: edgeBudget,
+          predicate: (p) =>
+            p.id !== id && Math.abs(p.top - top) <= 8 && Math.abs(p.height - height) <= 8,
+        },
+      );
+      if (!q.complete && q.items.length === 0) {
+        session.consumeSpatialQueryStats(
+          q.entriesVisited,
+          q.reason,
+          DEFAULT_SPATIAL_MAX_ENTRIES,
+        );
+        return { found: false, complete: false };
+      }
+      return { found: q.items.length > 0, complete: true };
     };
 
     for (const atom of canonicalAtoms) {
@@ -250,40 +389,34 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
       if (atom.subKind === 'nav-link') continue;
       if (isInsideNavContainer(atom, atomById)) continue;
       if (atom.inPageHeader === true && atom.kind === 'control') continue;
+      const r = atom.rect;
       if (
         atom.isSideFixedEdgeTab === true &&
         atom.kind === 'control' &&
         atom.subKind !== 'field'
       ) {
-        const isFlushLeft = atom.rect.left >= 0 && atom.rect.left <= 1.5;
-        const isFlushRight =
-          viewport.width - atom.rect.right >= 0 && viewport.width - atom.rect.right <= 1.5;
-        const tabPool = isFlushLeft ? leftEdgeTabs : isFlushRight ? rightEdgeTabs : [];
-        let hasVerticalEdgeTabPeer = false;
-        for (let i = 0; i < tabPool.length; i++) {
-          const peer = tabPool[i];
-          if (peer.id !== atom.id && verticalOverlap(peer, atom) <= 4) {
-            hasVerticalEdgeTabPeer = true;
-            break;
-          }
-        }
+        const isFlushLeft = r.left >= 0 && r.left <= 1.5;
+        const isFlushRight = viewport.width - r.right >= 0 && viewport.width - r.right <= 1.5;
+        const hasVerticalEdgeTabPeer =
+          (isFlushLeft && hasVerticalEdgeTabPeerIn(leftTabWitnesses, atom.id, r.top, r.bottom)) ||
+          (isFlushRight && hasVerticalEdgeTabPeerIn(rightTabWitnesses, atom.id, r.top, r.bottom));
         if (hasVerticalEdgeTabPeer) continue;
       }
       if (
         atom.kind === 'control' &&
-        atom.rect.top <= 16 &&
-        atom.rect.bottom <= 72 &&
-        atom.rect.width <= 64 &&
-        atom.rect.height <= 64
+        r.top <= 16 &&
+        r.bottom <= 72 &&
+        r.width <= 64 &&
+        r.height <= 64
       ) {
         continue;
       }
       if (
         atom.kind === 'control' &&
         (atom.subKind === 'button' || atom.subKind === 'pill') &&
-        atom.rect.top >= 100 &&
-        atom.rect.width <= 72 &&
-        atom.rect.height <= 96
+        r.top >= 100 &&
+        r.width <= 72 &&
+        r.height <= 96
       ) {
         const edgeMeta = `${atom.label} ${atom.text ?? ''} ${atom.selector}`.trim();
         const trimmedText = (atom.text ?? '').trim();
@@ -291,15 +424,20 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
           /\b(prev|previous|next|arrow|chevron|carousel|slide|slick|swiper|keyboard_arrow|navigate_before|navigate_next)\b/i.test(
             edgeMeta,
           ) || /^[‹›«»←→◀▶<>]$/.test(trimmedText);
-        const isOnLeft = atom.rect.left >= 0 && atom.rect.left <= 1.5;
-        const isOnRight =
-          viewport.width - atom.rect.right >= 0 && viewport.width - atom.rect.right <= 1.5;
-        const hasSymmetricEdgePartner =
+        if (isArrowControl) continue;
+        const isOnLeft = r.left >= 0 && r.left <= 1.5;
+        const isOnRight = viewport.width - r.right >= 0 && viewport.width - r.right <= 1.5;
+        if (
           (isOnLeft || isOnRight) &&
-          (atom.controlTag === 'icon-button' || (atom.rect.width <= 64 && atom.rect.height <= 80)) &&
-          hasSymmetricPartnerIn(isOnLeft ? rightEdgeControls : leftEdgeControls, atom);
-        if (isArrowControl || hasSymmetricEdgePartner) {
-          continue;
+          (atom.controlTag === 'icon-button' || (r.width <= 64 && r.height <= 80))
+        ) {
+          const partner = hasSymmetricPartnerIn(
+            isOnLeft ? rightEdgeIndex : leftEdgeIndex,
+            atom.id,
+            r.top,
+            r.height,
+          );
+          if (partner.found || !partner.complete) continue;
         }
       }
       if (atom.kind !== 'card' && atom.kind !== 'table' && atom.kind !== 'control') continue;
@@ -372,5 +510,6 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
         );
       }
     }
+    session.commitRuleSpatialBudget(edgeBudgetInitial, edgeBudget);
   }
 }

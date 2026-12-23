@@ -61,9 +61,10 @@ export function evaluatePeerOpticalFindings(
       for (let g = 0; g < activeRowGroups.length; g++) {
         const group = activeRowGroups[g];
         const ref = group[0].metrics.pillRect;
-        // Because `sorted` is in ascending `top` order, once `ref.bottom < cur.top`
-        // no current or future item can achieve non-negative overlap.
-        if (ref.bottom < cur.top) {
+        // Because `sorted` is in ascending `top` order, once `ref.bottom < cur.top - 1`
+        // no current or future item can achieve non-negative overlap (1px slack protects
+        // against IEEE-754 boundary rounding before exact overlap check).
+        if (ref.bottom < cur.top - 1) {
           continue;
         }
         activeRowGroups[writeIdx++] = group;
@@ -300,16 +301,17 @@ export function evaluatePeerOpticalFindings(
       let writeIdx = 0;
       for (let c = 0; c < activeColClusters.length; c++) {
         const cluster = activeColClusters[c];
-        // `sorted` is ascending by `left`, so any cluster with `refLeft < cur.left - 2`
-        // can never match `item` or any subsequent item.
-        if (cluster.refLeft < cur.left - 2) {
+        // `sorted` is ascending by `left`, so retire only with a generous 1px slack
+        // beyond the 2px tolerance (`cur.left - 3`) so IEEE-754 rounding like
+        // `2.02 - 2 = 0.020000000000000018 > 0.02` never retires a valid boundary cluster.
+        if (cluster.refLeft < cur.left - 3) {
           continue;
         }
         activeColClusters[writeIdx++] = cluster;
         if (!placed && Math.abs(cluster.refLeft - cur.left) <= 2) {
           const overlapsVertically =
-            cur.top < cluster.maxBottom - 4 &&
-            cur.bottom > cluster.minTop + 4 &&
+            cur.top < cluster.maxBottom - 3 &&
+            cur.bottom > cluster.minTop + 3 &&
             cluster.items.some(
               (existing) =>
                 Math.min(existing.metrics.pillRect.bottom, cur.bottom) -

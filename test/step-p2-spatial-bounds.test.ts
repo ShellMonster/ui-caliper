@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { makeBoxRect } from '../src/core/geometry.js';
 import { GUIDELINE_CATALOG } from '../src/core/guideline-catalog.js';
 import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
+import type { FrameAtomIndexEntry } from '../src/core/rules/spacing/context.js';
 import {
   buildBoundedSpatialIndex,
   buildSpatialIndex,
   DEFAULT_SPATIAL_MAX_ENTRIES,
   DEFAULT_SPATIAL_MAX_NODES,
   DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
+  type SpatialIndex,
   type SpatialQueryBudget,
 } from '../src/core/spatial-index.js';
 import { evaluateTargets } from '../src/core/target-guidelines.js';
@@ -421,5 +423,86 @@ describe('Step P2: SpatialIndex visit-bounded queries & honest truncation', () =
     );
     expect(res.truncation?.candidates?.truncatedQueries).toBeGreaterThan(0);
     expect(res.findings.filter((f) => f.rule === 'heading-proximity-violation')).toEqual([]);
+
+    // Blocker 6: 600 overlapping cards hitting max-entries visit cap (0 hits) must record
+    // honest visitBudget telemetry (limit 384, reason 'max-entries'), NOT misleadingly only limit 96!
+    expect(colRes.truncation?.candidates?.limit).toBe(DEFAULT_SPATIAL_MAX_ENTRIES);
+    expect(colRes.truncation?.candidates?.visitBudget).toMatchObject({
+      limit: DEFAULT_SPATIAL_MAX_ENTRIES,
+      reasons: { 'max-entries': expect.any(Number) },
+    });
+    expect(colRes.truncation?.candidates?.visitBudget?.truncatedQueries).toBeGreaterThan(0);
+  });
+
+  it('Blocker 1: accepts plain public buildSpatialIndex in analyzeSpacingAndGeometry and guards NaN maxResults', () => {
+    const a = makeAtom('a', 100, 100, 80, 30);
+    const b = makeAtom('b', 120, 105, 80, 30); // overlaps a
+    const h = makeAtom('h', 100, 200, 120, 30, { kind: 'heading', subKind: 'heading', tag: 'h3' });
+    const upper = makeAtom('u', 100, 160, 120, 30);
+    const lower = makeAtom('l', 100, 310, 120, 30);
+    const atoms = [a, b, upper, h, lower];
+
+    // Explicitly typed as the public SpatialIndex<FrameAtomIndexEntry> (no queryBounded/nearestBounded!).
+    const plainPublicIndex: SpatialIndex<FrameAtomIndexEntry> = buildSpatialIndex(
+      atoms.map((atom, idx) => ({
+        minX: atom.rect.left,
+        minY: atom.rect.top,
+        maxX: atom.rect.right,
+        maxY: atom.rect.bottom,
+        orderKey: String(idx).padStart(4, '0'),
+        value: {
+          atom,
+          idx,
+          isCollision: atom.kind === 'control' || atom.kind === 'heading',
+          isBlock: atom.kind === 'card' || atom.kind === 'table' || atom.ancestorAtomIds.length === 0,
+        },
+      })),
+    );
+    expect('queryBounded' in plainPublicIndex).toBe(false);
+
+    const res = analyzeSpacingAndGeometry(atoms, VIEWPORT, {}, {
+      canonicalAtoms: atoms,
+      sharedAtomIndex: plainPublicIndex,
+    });
+    expect(res.findings.some((f) => f.rule === 'element-overlap')).toBe(true);
+
+    // NaN maxResults must return a 0-visit empty result just like a829fde.
+    const nanRes = plainPublicIndex.queryRectWithStats(0, 0, 1000, 1000, Number.NaN);
+    expect(nanRes).toEqual({
+      values: [],
+      truncated: false,
+      examined: 0,
+      predicateCalls: 0,
+      nodesVisited: 0,
+    });
+  });
+
+  it('Blocker 4: nearestBounded accepts null values at closer gap and preserves 350.0005 heading proximity', () => {
+    const idx = buildBoundedSpatialIndex<string | null>([
+      { minX: 0, maxX: 100, minY: 40, maxY: 60, orderKey: 'a', value: null },
+      { minX: 0, maxX: 100, minY: 60, maxY: 80, orderKey: 'b', value: 'farther' },
+    ]);
+    const origin = makeBoxRect(0, 0, 100, 20);
+    const boundedHit = idx.nearestBounded(origin, 'bottom', () => true);
+    expect(boundedHit.complete).toBe(true);
+    expect(boundedHit.best).toEqual({ item: null, gap: 20 });
+    expect(boundedHit.items).toEqual([{ item: null, gap: 20 }]);
+
+    const legacyHit = idx.queryNearestInDirection(origin, 'bottom', () => true);
+    expect(legacyHit).toEqual({ item: null, gap: 20 });
+
+    // Heading repro: same-column control bottom=190, h3 y=200..230, lower control top=350.0005
+    // (gap = 120.0005 < 120.001, rounded to 120 -> invDelta = 120 - 10 = 110).
+    const upperCtrl = makeAtom('upper', 100, 160, 200, 30); // bottom = 190
+    const h3 = makeAtom('h3', 100, 200, 200, 30, {
+      kind: 'heading',
+      subKind: 'heading',
+      tag: 'h3',
+    });
+    const lowerCtrl = makeAtom('lower', 100, 350.0005, 200, 30);
+    const res = analyzeSpacingAndGeometry([upperCtrl, h3, lowerCtrl], VIEWPORT);
+    const prox = res.findings.filter((f) => f.rule === 'heading-proximity-violation');
+    expect(prox).toHaveLength(1);
+    expect(prox[0].deltaPx).toBe(110);
   });
 });

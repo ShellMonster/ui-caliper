@@ -24,6 +24,12 @@ export interface TruncationDiagnostics {
     readonly form?: CandidateCounts;
     /** Index visits including pruned nodes. Its truncated queries are a subset of form.truncatedQueries. */
     readonly formNodes?: CandidateCounts;
+    /** Spatial/index visit-budget stops (nodes/entries/predicates), distinct from hit-count caps. */
+    readonly visitBudget?: CandidateCounts & {
+      readonly reasons?: Partial<
+        Record<'max-nodes' | 'max-entries' | 'max-predicate-calls', number>
+      >;
+    };
     readonly gridSkipped?: number;
   };
   readonly findings?: {

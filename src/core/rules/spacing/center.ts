@@ -11,8 +11,16 @@ import {
 const ROW_OVERLAP_MIN_PX = 4;
 const COLUMN_LEFT_TOLERANCE_PX = 2;
 const LABEL_LEFT_TOLERANCE_PX = 4;
-const BOUND_EPSILON = 1e-9;
 const INTERVAL_LEAF_SIZE = 8;
+
+/**
+ * Scale-aware generous pruning slack so large coordinates (where 1 ULP > 1e-9)
+ * can never cause the interval tree or column binary search to drop a valid
+ * candidate before the exact legacy float inequality is evaluated.
+ */
+function pruneSlack(a: number, b = 0): number {
+  return Math.max(1e-6, (Math.abs(a) + Math.abs(b)) * 1e-12);
+}
 
 export const MAX_CENTER_NODES_PER_QUERY = 256;
 export const MAX_CENTER_ENTRIES_PER_QUERY = 384;
@@ -60,6 +68,7 @@ interface RuleBudget {
 interface QueryOutcome {
   readonly found: boolean;
   readonly complete: boolean;
+  readonly stopReason?: 'max-nodes' | 'max-entries' | 'max-predicate-calls';
   readonly examined: number;
 }
 
@@ -115,13 +124,14 @@ function queryRowPeerExists(
     return { found: false, complete: true, examined: 0 };
   }
 
-  const maxPeerTop = child.bottom - ROW_OVERLAP_MIN_PX + BOUND_EPSILON;
-  const minPeerBottom = child.top + ROW_OVERLAP_MIN_PX - BOUND_EPSILON;
+  const slack = pruneSlack(child.top, child.bottom);
+  const maxPeerTop = child.bottom - ROW_OVERLAP_MIN_PX + slack;
+  const minPeerBottom = child.top + ROW_OVERLAP_MIN_PX - slack;
 
   let nodesVisited = 0;
   let entriesVisited = 0;
   let predicateCalls = 0;
-  let incomplete = false;
+  let stopReason: 'max-nodes' | 'max-entries' | 'max-predicate-calls' | undefined;
   const maxNodes = Math.min(MAX_CENTER_NODES_PER_QUERY, budget.nodesRemaining);
   const maxEntries = Math.min(MAX_CENTER_ENTRIES_PER_QUERY, budget.entriesRemaining);
   const maxPredicates = Math.min(MAX_CENTER_PREDICATES_PER_QUERY, budget.predicatesRemaining);
@@ -129,26 +139,26 @@ function queryRowPeerExists(
   const stack: RowIntervalNode[] = [root];
   while (stack.length > 0) {
     if (nodesVisited >= maxNodes) {
-      incomplete = true;
+      stopReason = 'max-nodes';
       break;
     }
     const node = stack.pop()!;
     nodesVisited++;
-    if (node.minTop >= maxPeerTop || node.maxBottom <= minPeerBottom) {
+    if (node.minTop > maxPeerTop || node.maxBottom < minPeerBottom) {
       continue;
     }
     if (!node.left) {
       for (let i = node.start; i < node.end; i++) {
         if (entriesVisited >= maxEntries) {
-          incomplete = true;
+          stopReason = 'max-entries';
           break;
         }
         entriesVisited++;
         const peer = items[i];
-        if (peer.top >= maxPeerTop) break;
+        if (peer.top > maxPeerTop) break;
         if (entryVerticalOverlap(child, peer) <= ROW_OVERLAP_MIN_PX) continue;
         if (predicateCalls >= maxPredicates) {
-          incomplete = true;
+          stopReason = 'max-predicate-calls';
           break;
         }
         predicateCalls++;
@@ -162,7 +172,7 @@ function queryRowPeerExists(
         budget.stats.predicateCalls += predicateCalls;
         return { found: true, complete: true, examined: entriesVisited };
       }
-      if (incomplete) break;
+      if (stopReason) break;
     } else {
       stack.push(node.right!);
       stack.push(node.left);
@@ -175,7 +185,7 @@ function queryRowPeerExists(
   budget.stats.nodesVisited += nodesVisited;
   budget.stats.entriesVisited += entriesVisited;
   budget.stats.predicateCalls += predicateCalls;
-  return { found: false, complete: !incomplete, examined: entriesVisited };
+  return { found: false, complete: stopReason === undefined, stopReason, examined: entriesVisited };
 }
 
 function queryLeftLabelForPeer(
@@ -190,15 +200,16 @@ function queryLeftLabelForPeer(
     return { found: false, complete: true, examined: 0 };
   }
 
-  const maxSibTop = peer.bottom - ROW_OVERLAP_MIN_PX + BOUND_EPSILON;
-  const minSibBottom = peer.top + ROW_OVERLAP_MIN_PX - BOUND_EPSILON;
+  const ySlack = pruneSlack(peer.top, peer.bottom);
+  const maxSibTop = peer.bottom - ROW_OVERLAP_MIN_PX + ySlack;
+  const minSibBottom = peer.top + ROW_OVERLAP_MIN_PX - ySlack;
   const maxSibRight = peer.left + LABEL_LEFT_TOLERANCE_PX;
-  const maxSibRightBound = maxSibRight + BOUND_EPSILON;
+  const maxSibRightBound = maxSibRight + pruneSlack(peer.left, LABEL_LEFT_TOLERANCE_PX);
 
   let nodesVisited = 0;
   let entriesVisited = 0;
   let predicateCalls = 0;
-  let incomplete = false;
+  let stopReason: 'max-nodes' | 'max-entries' | 'max-predicate-calls' | undefined;
   const maxNodes = Math.min(MAX_CENTER_NODES_PER_QUERY, budget.nodesRemaining);
   const maxEntries = Math.min(MAX_CENTER_ENTRIES_PER_QUERY, budget.entriesRemaining);
   const maxPredicates = Math.min(MAX_CENTER_PREDICATES_PER_QUERY, budget.predicatesRemaining);
@@ -206,14 +217,14 @@ function queryLeftLabelForPeer(
   const stack: RowIntervalNode[] = [root];
   while (stack.length > 0) {
     if (nodesVisited >= maxNodes) {
-      incomplete = true;
+      stopReason = 'max-nodes';
       break;
     }
     const node = stack.pop()!;
     nodesVisited++;
     if (
-      node.minTop >= maxSibTop ||
-      node.maxBottom <= minSibBottom ||
+      node.minTop > maxSibTop ||
+      node.maxBottom < minSibBottom ||
       node.minLabelRight > maxSibRightBound
     ) {
       continue;
@@ -221,17 +232,17 @@ function queryLeftLabelForPeer(
     if (!node.left) {
       for (let i = node.start; i < node.end; i++) {
         if (entriesVisited >= maxEntries) {
-          incomplete = true;
+          stopReason = 'max-entries';
           break;
         }
         entriesVisited++;
         const sib = items[i];
-        if (sib.top >= maxSibTop) break;
+        if (sib.top > maxSibTop) break;
         if (!sib.isLabelEligible) continue;
         if (sib.right > maxSibRight) continue;
         if (entryVerticalOverlap(peer, sib) <= ROW_OVERLAP_MIN_PX) continue;
         if (predicateCalls >= maxPredicates) {
-          incomplete = true;
+          stopReason = 'max-predicate-calls';
           break;
         }
         predicateCalls++;
@@ -245,7 +256,7 @@ function queryLeftLabelForPeer(
         budget.stats.predicateCalls += predicateCalls;
         return { found: true, complete: true, examined: entriesVisited };
       }
-      if (incomplete) break;
+      if (stopReason) break;
     } else {
       stack.push(node.right!);
       stack.push(node.left);
@@ -258,7 +269,7 @@ function queryLeftLabelForPeer(
   budget.stats.nodesVisited += nodesVisited;
   budget.stats.entriesVisited += entriesVisited;
   budget.stats.predicateCalls += predicateCalls;
-  return { found: false, complete: !incomplete, examined: entriesVisited };
+  return { found: false, complete: stopReason === undefined, stopReason, examined: entriesVisited };
 }
 
 function lowerBoundByLeft(arr: readonly CardChildEntry[], targetLeft: number): number {
@@ -276,6 +287,7 @@ interface ColumnSearchOutcome {
   readonly peerCount: 0 | 1 | 2;
   readonly firstPeer: CardChildEntry | null;
   readonly complete: boolean;
+  readonly stopReason?: 'max-entries' | 'max-predicate-calls';
   readonly examined: number;
 }
 
@@ -286,14 +298,15 @@ function findColumnPeers(
   ancestorSets: ReadonlyMap<string, ReadonlySet<string>>,
   budget: RuleBudget,
 ): ColumnSearchOutcome {
-  const minLeft = child.left - COLUMN_LEFT_TOLERANCE_PX - BOUND_EPSILON;
-  const maxLeft = child.left + COLUMN_LEFT_TOLERANCE_PX + BOUND_EPSILON;
+  const slack = pruneSlack(child.left, COLUMN_LEFT_TOLERANCE_PX);
+  const minLeft = child.left - COLUMN_LEFT_TOLERANCE_PX - slack;
+  const maxLeft = child.left + COLUMN_LEFT_TOLERANCE_PX + slack;
   const startIdx = lowerBoundByLeft(columnEntries, minLeft);
 
   let entriesVisited = 0;
   let predicateCalls = 0;
   let firstPeer: CardChildEntry | null = null;
-  let incomplete = false;
+  let stopReason: 'max-entries' | 'max-predicate-calls' | undefined;
   const maxEntries = Math.min(MAX_CENTER_ENTRIES_PER_QUERY, budget.entriesRemaining);
   const maxPredicates = Math.min(MAX_CENTER_PREDICATES_PER_QUERY, budget.predicatesRemaining);
 
@@ -301,14 +314,14 @@ function findColumnPeers(
     const peer = columnEntries[i];
     if (peer.left > maxLeft) break;
     if (entriesVisited >= maxEntries) {
-      incomplete = true;
+      stopReason = 'max-entries';
       break;
     }
     entriesVisited++;
     if (Math.abs(peer.left - child.left) > COLUMN_LEFT_TOLERANCE_PX) continue;
     if (entryVerticalOverlap(child, peer) > ROW_OVERLAP_MIN_PX) continue;
     if (predicateCalls >= maxPredicates) {
-      incomplete = true;
+      stopReason = 'max-predicate-calls';
       break;
     }
     predicateCalls++;
@@ -340,7 +353,8 @@ function findColumnPeers(
   return {
     peerCount: firstPeer ? 1 : 0,
     firstPeer,
-    complete: !incomplete,
+    complete: stopReason === undefined,
+    stopReason,
     examined: entriesVisited,
   };
 }
@@ -454,10 +468,14 @@ export function checkContainerCenterDrift(
       const rowQuery = queryRowPeerExists(rowTree, rowItems, child, ancestorSets, budget);
       if (!rowQuery.complete) {
         budget.stats.truncatedQueries++;
-        session.consumeCandidateStats(rowQuery.examined, true, MAX_CENTER_ENTRIES_PER_QUERY);
+        session.consumeSpatialQueryStats(
+          rowQuery.examined,
+          rowQuery.stopReason ?? 'max-entries',
+          MAX_CENTER_ENTRIES_PER_QUERY,
+        );
         continue;
       }
-      session.consumeCandidateStats(rowQuery.examined, false, MAX_CENTER_ENTRIES_PER_QUERY);
+      session.consumeSpatialQueryStats(rowQuery.examined, undefined, MAX_CENTER_ENTRIES_PER_QUERY);
       if (rowQuery.found) continue;
 
       const columnEntries = child.atom.kind === 'heading' ? headingByLeft : controlByLeft;
@@ -470,10 +488,14 @@ export function checkContainerCenterDrift(
       );
       if (!colQuery.complete) {
         budget.stats.truncatedQueries++;
-        session.consumeCandidateStats(colQuery.examined, true, MAX_CENTER_ENTRIES_PER_QUERY);
+        session.consumeSpatialQueryStats(
+          colQuery.examined,
+          colQuery.stopReason ?? 'max-entries',
+          MAX_CENTER_ENTRIES_PER_QUERY,
+        );
         continue;
       }
-      session.consumeCandidateStats(colQuery.examined, false, MAX_CENTER_ENTRIES_PER_QUERY);
+      session.consumeSpatialQueryStats(colQuery.examined, undefined, MAX_CENTER_ENTRIES_PER_QUERY);
 
       if (colQuery.peerCount >= 2) continue;
       if (colQuery.peerCount === 1) {
@@ -488,10 +510,18 @@ export function checkContainerCenterDrift(
         );
         if (!labelQuery.complete) {
           budget.stats.truncatedQueries++;
-          session.consumeCandidateStats(labelQuery.examined, true, MAX_CENTER_ENTRIES_PER_QUERY);
+          session.consumeSpatialQueryStats(
+            labelQuery.examined,
+            labelQuery.stopReason ?? 'max-entries',
+            MAX_CENTER_ENTRIES_PER_QUERY,
+          );
           continue;
         }
-        session.consumeCandidateStats(labelQuery.examined, false, MAX_CENTER_ENTRIES_PER_QUERY);
+        session.consumeSpatialQueryStats(
+          labelQuery.examined,
+          undefined,
+          MAX_CENTER_ENTRIES_PER_QUERY,
+        );
         if (labelQuery.found) continue;
       }
 

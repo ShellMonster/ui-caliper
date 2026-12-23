@@ -2396,4 +2396,74 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
       await new Promise<void>((r) => srv.close(() => r()));
     }
   }, 30_000);
+
+  it('Blocker 5: bounds DOM traversal on 5,000-SVG buttons and 5,000-row tables without full querySelectorAll materialization', async () => {
+    const { chromium } = await import('playwright');
+    const { extractVisualAtomsInBrowser } = await import(
+      '../src/adapters/web/programs/extractVisualAtomsInBrowser.js'
+    );
+    const br = await chromium.launch({ headless: true });
+    try {
+      const page = await br.newPage({ viewport: { width: 1280, height: 800 } });
+      await page.setContent(`<!doctype html>
+        <style>
+          body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; }
+          #svg-btn { display: inline-flex; align-items: center; width: 160px; height: 32px; overflow: hidden; }
+          #svg-btn svg { width: 10px; height: 10px; flex-shrink: 0; }
+          .tbl-wrap { width: 400px; height: 220px; overflow: auto; }
+          table { width: 640px; border-collapse: collapse; }
+          th, td { padding: 4px 8px; white-space: nowrap; }
+          th:first-child, td:first-child { position: sticky; left: 0; background: #fff; }
+        </style>
+        <button id="svg-btn">Rating</button>
+        <div class="tbl-wrap">
+          <table id="big-tbl">
+            <thead><tr><th>Col 1</th><th>Col 2</th><th>Col 3</th></tr></thead>
+            <tbody id="big-tbody"></tbody>
+          </table>
+        </div>
+        <script>
+          const btn = document.getElementById('svg-btn');
+          const svgFrag = document.createDocumentFragment();
+          for (let i = 0; i < 5000; i++) {
+            const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            s.setAttribute('viewBox', '0 0 10 10');
+            svgFrag.appendChild(s);
+          }
+          btn.appendChild(svgFrag);
+
+          const tb = document.getElementById('big-tbody');
+          const rowFrag = document.createDocumentFragment();
+          for (let i = 0; i < 5000; i++) {
+            const tr = document.createElement('tr');
+            tr.innerHTML = '<td>R' + i + '</td><td>V' + i + '</td><td>X</td>';
+            rowFrag.appendChild(tr);
+          }
+          tb.appendChild(rowFrag);
+
+          // Instrument querySelectorAll on #svg-btn and #big-tbl to verify zero full-list materialization
+          window.__qsaViolations = [];
+          const origQsa = Element.prototype.querySelectorAll;
+          Element.prototype.querySelectorAll = function(sel) {
+            if (
+              (this.id === 'svg-btn' && sel === 'svg') ||
+              (this.id === 'big-tbl' && sel.includes('tbody tr'))
+            ) {
+              window.__qsaViolations.push({ id: this.id, sel });
+            }
+            return origQsa.call(this, sel);
+          };
+        </script>
+      `);
+      const extracted = await page.evaluate(extractVisualAtomsInBrowser, { maxRowsPerTable: 20 });
+      const violations = await page.evaluate(
+        () => (window as unknown as { __qsaViolations: unknown[] }).__qsaViolations,
+      );
+      expect(violations).toEqual([]);
+      expect(extracted.atoms.some((a) => a.selector === '#svg-btn')).toBe(true);
+      expect(extracted.stats.extractTimeMs).toBeLessThan(1500);
+    } finally {
+      await br.close();
+    }
+  }, 30_000);
 });
