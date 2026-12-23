@@ -5,7 +5,7 @@
 ## 1. 项目定位与强制工程红线
 
 - **跨端运行态几何 + 像素光学 + 多图层测量，框架无关**：
-  - 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 Android + 原生 iOS + 原生 macOS 14+ 窗口**（`package.json` 版本基线 `0.7.0`，以下约束对应当前源码），通过真实屏幕逻辑坐标（Web `px` / iOS `pt` / Android `dp` / macOS `pt`）与高清截图局部像素墨迹，统一检测 42 条布局、区块间距、光学对比度、碰撞溢出、排版媒体、移动端规范与多图层规则（`macos` 禁用 Web 专属与移动端专属规则），并支持 `--lang zh|en` 双语诊断与报告。
+  - 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 Android + 原生 iOS + 原生 macOS 14+ 窗口**（`package.json` 版本基线 `0.8.0`，以下约束对应当前源码），通过真实屏幕逻辑坐标（Web `px` / iOS `pt` / Android `dp` / macOS `pt`）与高清截图局部像素墨迹，统一检测 42 条布局、区块间距、光学对比度、碰撞溢出、排版媒体、移动端规范与多图层规则（`macos` 禁用 Web 专属与移动端专属规则），并支持 `--lang zh|en` 双语诊断与报告。
   - **严禁耦合业务项目假设**：`src/adapters/web/dom-extractor.ts` 中禁止写死业务项目的 Tailwind 类名或私有 `data-*` 属性作为唯一识别路径；任何卡片、标题栏、分段控件、胶囊、下拉项与表单控件识别都必须具备跨框架通用启发式（AntD / MUI / Element / Radix / shadcn / 原生 HTML / ARIA role），并支持通过 options 扩展自定义选择器。
 - **架构单向依赖铁律（`core / runtime / adapters / report / interfaces`）**：
   - **`src/core/` 零反向依赖**。只允许导入 `node:` 模块和解析后仍在 `src/core/` 内的相对路径（允许子目录引用 `../geometry.js`）。`test/architecture-ssot.test.ts` 递归分析 TypeScript AST，覆盖类型、动态导入与跨层模块扩充，并守卫 `src/interfaces/request-schema.ts` 不导入适配器。
