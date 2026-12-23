@@ -1,11 +1,8 @@
 import type { MacOSScanOutcome } from '../../adapters/macos/scan.js';
 import type { ReportLang } from '../../core/types/base.js';
 import type { ScanView } from '../../core/types/scan.js';
-import {
-  formatConfidenceScoreLabel,
-  safeUnitLabel,
-  summarizeViewCoverage,
-} from '../../report/coverage-summary.js';
+import { formatConfidenceScoreLabel, safeUnitLabel } from '../../report/coverage/format.js';
+import { summarizeViewCoverage } from '../../report/coverage/view.js';
 import { describeFinding, toReportFinding } from '../../report/finding-evidence.js';
 import {
   buildCliSummaryJson,

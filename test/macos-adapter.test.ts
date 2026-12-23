@@ -15,7 +15,7 @@ import {
   parseMacOSCaptureResponse,
   validateExplicitMacOSScreenshotPng,
 } from '../src/adapters/macos/index.js';
-import { analyzeDomLayoutRules } from '../src/core/dom-rules.js';
+import { analyzeDomLayoutRules } from '../src/core/rules/dom/analyze.js';
 import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage, decodePng, encodePng } from '../src/core/png-codec.js';

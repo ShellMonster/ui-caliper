@@ -151,7 +151,7 @@ export function horizontalOverlap(a: VisualAtom, b: VisualAtom): number {
 export function areAncestorRelated(
   a: VisualAtom,
   b: VisualAtom,
-  ancestorSets: Map<string, Set<string>>,
+  ancestorSets: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean {
   if (a.id === b.id) return true;
   return (
@@ -214,9 +214,9 @@ export class SpacingEvalSession {
   readonly rawAtomCount: number;
   readonly atomTruncated: boolean;
   readonly canonicalAtoms: readonly VisualAtom[];
-  readonly canonicalIndex: Map<VisualAtom, number>;
-  readonly atomById: Map<string, VisualAtom>;
-  readonly ancestorSets: Map<string, Set<string>>;
+  readonly canonicalIndex: ReadonlyMap<VisualAtom, number>;
+  readonly atomById: ReadonlyMap<string, VisualAtom>;
+  readonly ancestorSets: ReadonlyMap<string, ReadonlySet<string>>;
   readonly sharedAtomIndex: SpatialIndex<FrameAtomIndexEntry> | null;
 
   private readonly findings: LayoutFinding[] = [];
@@ -305,14 +305,17 @@ export class SpacingEvalSession {
         ? internalContext.canonicalAtoms
         : retainCanonicalAtoms(rawAtoms, this.maxAtoms);
 
-    this.canonicalIndex = new Map<VisualAtom, number>();
-    this.atomById = new Map<string, VisualAtom>();
-    this.ancestorSets = new Map<string, Set<string>>();
+    const canonicalIndex = new Map<VisualAtom, number>();
+    const atomById = new Map<string, VisualAtom>();
+    const ancestorSets = new Map<string, ReadonlySet<string>>();
     for (const [index, atom] of this.canonicalAtoms.entries()) {
-      this.canonicalIndex.set(atom, index);
-      this.atomById.set(atom.id, atom);
-      this.ancestorSets.set(atom.id, new Set(atom.ancestorAtomIds));
+      canonicalIndex.set(atom, index);
+      atomById.set(atom.id, atom);
+      ancestorSets.set(atom.id, new Set(atom.ancestorAtomIds));
     }
+    this.canonicalIndex = canonicalIndex;
+    this.atomById = atomById;
+    this.ancestorSets = ancestorSets;
 
     this.sharedAtomIndex =
       this.canonicalAtoms.length >= 2

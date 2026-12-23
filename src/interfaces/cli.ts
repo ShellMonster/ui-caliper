@@ -15,7 +15,8 @@ import { loadOptionalConfig, openFileInBrowser, writeDefaultConfigFile } from '.
 import { printHelp } from './cli/help.js';
 import { parseCliScanArgs, type ScanSubcommand } from './cli/parse-argv.js';
 import { printDoctorSummary, printScanSummary } from './cli/summary.js';
-import { runDoctor, startStdioMcpServer } from './mcp.js';
+import { runDoctor } from './mcp/doctor.js';
+import { startStdioMcpServer } from './mcp/stdio.js';
 import { parseBoundedNumber } from './request-schema.js';
 import { readPackageVersion } from './version.js';
 

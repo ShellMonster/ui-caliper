@@ -9,13 +9,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { once } from 'node:events';
-import { summarizeReportCoverage, summarizeViewCoverage } from '../src/report/coverage-summary.js';
+import { summarizeReportCoverage } from '../src/report/coverage/report.js';
+import { summarizeViewCoverage } from '../src/report/coverage/view.js';
 import { sanitizeArtifactSlug } from '../src/runtime/node-pipeline.js';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { scanUrls, VIEWPORT_PRESETS } from '../src/adapters/web/browser.js';
 import { runDevAndScan } from '../src/adapters/web/dev-runner.js';
 import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
-import { handleMcpJsonRpc, MAX_MCP_QUEUE_BYTES, startStdioMcpServer } from '../src/interfaces/mcp.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
+import { MAX_MCP_QUEUE_BYTES } from '../src/interfaces/mcp/protocol.js';
+import { startStdioMcpServer } from '../src/interfaces/mcp/stdio.js';
 
 vi.mock(import('node:fs/promises'), async original => {
   const fs = await original();

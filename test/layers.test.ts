@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseAndroidLayersFromXml } from '../src/adapters/android/index.js';
-import { parseIosLayersFromTree } from '../src/adapters/ios/index.js';
+import { parseAndroidLayersFromXml } from '../src/adapters/android/layers.js';
+import { parseIosLayersFromTree } from '../src/adapters/ios/layers.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { scanUrls } from '../src/adapters/web/browser.js';
 import { analyzeLayerAnchorRules } from '../src/core/layer-rules.js';
@@ -16,7 +16,7 @@ import type { LayerKind } from '../src/core/types/base.js';
 import type { BoxRect } from '../src/core/types/bounds.js';
 import type { PageScanResult } from '../src/core/types/scan.js';
 import type { LayerMeta } from '../src/core/types/scope.js';
-import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
 
 function box(left: number, top: number, width: number, height: number): BoxRect {

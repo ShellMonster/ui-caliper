@@ -259,89 +259,100 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
   const frame = createPngFrame();
   let snapshot: MacOSCaptureSnapshot;
   let degraded: boolean;
-
-  if (captureJsonPath !== undefined) {
-    snapshot = await loadMacOSOfflineSnapshot({
-      ...frame.options,
-      captureJsonPath: resolve(captureJsonPath),
-      screenshotPath: screenshotPath ? resolve(screenshotPath) : undefined,
-      parseOptions: options.parseOptions,
-      geometryRectMode: options.geometryRectMode,
-      maxRowsPerList: options.maxRowsPerList,
-      maxAtoms: options.maxAtoms,
-      redactInputValues: options.redactInputValues,
-      target: options.target,
-    });
-    degraded = snapshot.macos.status === 'degraded';
-  } else {
-    const captureResult = await captureMacOSWindow({
-      ...frame.options,
-      binaryPath,
-      pid: options.pid,
-      bundleId,
-      windowId: options.windowId,
-      windowTitle,
-      geometryOnly: !(options.includeScreenshot ?? false),
-      maxDepth: options.maxDepth,
-      maxNodes: options.maxNodes,
-      timeoutMs: options.timeoutMs,
-      parseOptions: options.parseOptions,
-      geometryRectMode: options.geometryRectMode,
-      maxRowsPerList: options.maxRowsPerList,
-      maxAtoms: options.maxAtoms,
-      redactInputValues: options.redactInputValues,
-      target: options.target,
-    });
-
-    if (!captureResult.ok) {
-      throw captureResult.error;
-    }
-    snapshot = captureResult.snapshot;
-    degraded = captureResult.degraded;
-  }
-
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const resolvedLang = options.lang ?? options.analyzerOptions?.lang;
+  let checkOutputPath: Awaited<ReturnType<typeof protectNativeInputs>> | undefined;
+  let artifactErrors: readonly string[] = [];
+  let pageResult: PageScanResult;
 
-  let artifactOutDir = outDir;
-  if (outDir) {
-    try {
-      const existing = await stat(outDir);
-      if (!existing.isDirectory()) {
-        artifactOutDir = undefined;
+  try {
+    if (captureJsonPath !== undefined) {
+      snapshot = await loadMacOSOfflineSnapshot({
+        ...frame.options,
+        captureJsonPath: resolve(captureJsonPath),
+        screenshotPath: screenshotPath ? resolve(screenshotPath) : undefined,
+        parseOptions: options.parseOptions,
+        geometryRectMode: options.geometryRectMode,
+        maxRowsPerList: options.maxRowsPerList,
+        maxAtoms: options.maxAtoms,
+        redactInputValues: options.redactInputValues,
+        target: options.target,
+      });
+      degraded = snapshot.macos.status === 'degraded';
+    } else {
+      const captureResult = await captureMacOSWindow({
+        ...frame.options,
+        binaryPath,
+        pid: options.pid,
+        bundleId,
+        windowId: options.windowId,
+        windowTitle,
+        geometryOnly: !(options.includeScreenshot ?? false),
+        maxDepth: options.maxDepth,
+        maxNodes: options.maxNodes,
+        timeoutMs: options.timeoutMs,
+        parseOptions: options.parseOptions,
+        geometryRectMode: options.geometryRectMode,
+        maxRowsPerList: options.maxRowsPerList,
+        maxAtoms: options.maxAtoms,
+        redactInputValues: options.redactInputValues,
+        target: options.target,
+      });
+
+      if (!captureResult.ok) {
+        throw captureResult.error;
       }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOTDIR') {
-        artifactOutDir = undefined;
+      snapshot = captureResult.snapshot;
+      degraded = captureResult.degraded;
+    }
+
+    let artifactOutDir = outDir;
+    if (outDir) {
+      try {
+        const existing = await stat(outDir);
+        if (!existing.isDirectory()) {
+          artifactOutDir = undefined;
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOTDIR') {
+          artifactOutDir = undefined;
+        }
       }
     }
+
+    checkOutputPath = outDir
+      ? await protectNativeInputs([
+          ...(options.protectedInputPaths ?? []),
+          captureJsonPath,
+          screenshotPath,
+        ])
+      : undefined;
+    const { reportWriteErrors = [], ...analyzed } = await analyzeCaptureSnapshot(snapshot, {
+      checkOutputPath,
+      ...frame.options,
+      analyzerOptions: options.analyzerOptions,
+      spacingOptions: options.spacingOptions
+        ? {
+            ...options.spacingOptions,
+            platform: MACOS_PLATFORM,
+            unit: MACOS_UNIT,
+          }
+        : undefined,
+      lang: resolvedLang,
+      checkPillOptical: options.checkPillOptical ?? true,
+      pillOpticalOptions: options.pillOpticalOptions,
+      outDir: artifactOutDir,
+      captureScreenshots: options.captureScreenshots ?? 'on-finding',
+      captureCrops: options.captureCrops ?? true,
+      cropOptions: options.cropOptions,
+      showGlobalRails: options.showGlobalRails ?? true,
+    });
+    artifactErrors = reportWriteErrors;
+    pageResult = analyzed;
+  } finally {
+    frame.release();
   }
 
-  const checkOutputPath = outDir ? await protectNativeInputs([
-    ...options.protectedInputPaths ?? [], captureJsonPath, screenshotPath,
-  ]) : undefined;
-  const { reportWriteErrors: artifactErrors = [], ...pageResult } = await analyzeCaptureSnapshot(snapshot, {
-    checkOutputPath,
-    ...frame.options,
-    analyzerOptions: options.analyzerOptions,
-    spacingOptions: options.spacingOptions
-      ? {
-          ...options.spacingOptions,
-          platform: MACOS_PLATFORM,
-          unit: MACOS_UNIT,
-        }
-      : undefined,
-    lang: resolvedLang,
-    checkPillOptical: options.checkPillOptical ?? true,
-    pillOpticalOptions: options.pillOpticalOptions,
-    outDir: artifactOutDir,
-    captureScreenshots: options.captureScreenshots ?? 'on-finding',
-    captureCrops: options.captureCrops ?? true,
-    cropOptions: options.cropOptions,
-    showGlobalRails: options.showGlobalRails ?? true,
-  });
-
-  frame.release();
   const results: PageScanResult[] = [pageResult];
 
   const reports = await writeNativeReports(results, outDir, resolvedLang, checkOutputPath, artifactErrors);

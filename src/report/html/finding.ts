@@ -5,7 +5,7 @@ import {
   formatEvidenceSource,
   safeUnitLabel,
   type ViewCoverageSummary,
-} from '../coverage-summary.js';
+} from '../coverage/format.js';
 import {
   describeFinding,
   formatSpacingMeasuredUnit,

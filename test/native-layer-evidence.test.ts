@@ -2,11 +2,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadAndroidDumpSnapshots } from '../src/adapters/android/index.js';
-import {
-  captureIosDeviceSnapshots,
-  loadIosDumpSnapshots,
-} from '../src/adapters/ios/index.js';
+import { loadAndroidDumpSnapshots } from '../src/adapters/android/offline.js';
+import { captureIosDeviceSnapshots } from '../src/adapters/ios/drivers.js';
+import { loadIosDumpSnapshots } from '../src/adapters/ios/offline.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { validateBoxRect } from '../src/core/layer-rules.js';
 import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';

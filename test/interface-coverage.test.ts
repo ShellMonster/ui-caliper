@@ -27,15 +27,15 @@ import {
   formatCliReportCoverageLines,
   formatCliViewCoverageLines,
 } from '../src/interfaces/coverage-output.js';
-import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
 import {
   coverageDisclaimer,
   formatEvidenceSource,
   safePlatformLabel,
   safeUnitLabel,
-  summarizeReportCoverage,
-  summarizeViewCoverage,
-} from '../src/report/coverage-summary.js';
+} from '../src/report/coverage/format.js';
+import { summarizeReportCoverage } from '../src/report/coverage/report.js';
+import { summarizeViewCoverage } from '../src/report/coverage/view.js';
 
 const MACOS_FIXTURE_DIR = resolve(process.cwd(), 'test/fixtures/macos-capture');
 const NATIVE_FIXTURE_DIR = resolve(process.cwd(), 'test/fixtures/native-layout');

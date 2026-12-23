@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { checkPerformance } from './performance.js';
-import { parseAndroidUiAutomatorXml } from '../src/adapters/android/index.js';
-import { parseIosAccessibilityTree } from '../src/adapters/ios/index.js';
+import { parseAndroidUiAutomatorXml } from '../src/adapters/android/extract.js';
+import { parseIosAccessibilityTree } from '../src/adapters/ios/extract.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
 import { diffScanFindings } from '../src/report/finding-evidence.js';
-import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { createPixelImage } from '../src/core/png-codec.js';

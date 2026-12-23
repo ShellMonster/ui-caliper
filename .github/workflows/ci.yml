@@ -34,6 +34,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          chromium: 'true'
       - name: Enforce architecture and core boundaries
         run: pnpm test test/architecture-ssot.test.ts
       - run: pnpm typecheck
@@ -42,9 +44,10 @@ jobs:
       - run: node scripts/check-product.mjs
       - run: pnpm corpus:check
       - run: npm pack --dry-run --ignore-scripts
+      - name: Verify packed tarball in isolated production consumer
+        run: node scripts/smoke-pack.mjs
       - uses: actions/upload-artifact@v4
         id: dist
-        if: inputs.release
         with:
           name: dist
           path: dist/
@@ -52,6 +55,7 @@ jobs:
           retention-days: 1
 
   tests:
+    needs: checks
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -70,9 +74,15 @@ jobs:
       - name: Evaluate all four platforms including the Chromium DOM driver
         if: matrix.shard == 'layers'
         run: pnpm exec tsx evaluation/cli.ts --preset four-platform-scaled
-      - name: Smoke check CLI and doctor with Chromium installed
+      - name: Download verified build artifact for CLI smoke check
         if: matrix.shard == 'interfaces'
-        run: pnpm build && node dist/interfaces/cli.js --help && node dist/interfaces/cli.js doctor --json
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Smoke check uploaded CLI and doctor with Chromium installed
+        if: matrix.shard == 'interfaces'
+        run: node dist/interfaces/cli.js --help && node dist/interfaces/cli.js --version && node dist/interfaces/cli.js doctor --json
 
   performance:
     runs-on: ubuntu-latest

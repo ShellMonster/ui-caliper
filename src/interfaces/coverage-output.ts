@@ -5,11 +5,11 @@ import type { MacOSScanOutcome } from '../adapters/macos/scan.js';
 import { summarizeMacOSEvidence } from '../adapters/macos/scan.js';
 import {
   safeUnitLabel,
-  summarizeReportCoverage,
-  summarizeViewCoverage,
   type ReportCoverageSummary,
   type ViewCoverageSummary,
-} from '../report/coverage-summary.js';
+} from '../report/coverage/format.js';
+import { summarizeReportCoverage } from '../report/coverage/report.js';
+import { summarizeViewCoverage } from '../report/coverage/view.js';
 import type { ScanView } from '../core/types/scan.js';
 import { summarizeFinding } from '../report/finding-evidence.js';
 

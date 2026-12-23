@@ -15,11 +15,9 @@ import {
   type ReportLang,
   type VisualAtom,
 } from '../src/index.js';
-import {
-  summarizeReportCoverage,
-  summarizeViewCoverage,
-  type ViewCoverageSummary,
-} from '../src/report/coverage-summary.js';
+import type { ViewCoverageSummary } from '../src/report/coverage/format.js';
+import { summarizeReportCoverage } from '../src/report/coverage/report.js';
+import { summarizeViewCoverage } from '../src/report/coverage/view.js';
 import { describeFinding, summarizeFinding } from '../src/report/finding-evidence.js';
 
 function makeRect(left: number, top: number, width: number, height: number): BoxRect {

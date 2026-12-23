@@ -1,19 +1,11 @@
 import type { FindingRule } from '../../rule-catalog.js';
+import type {
+  CandidateCounts,
+  ExtractionBudget,
+  ObservationStats,
+} from '../observation.js';
 
-export interface ExtractionBudget {
-  /** Adapter dropped rows or atoms before core analysis. Sample counts alone do not imply loss. */
-  readonly samplingTruncated?: boolean;
-  /** Adapter-reported stop condition. Absence means the adapter did not report it. */
-  readonly stopReason?: string;
-  /** Reaching a sampling cap alone does not establish how many atoms were omitted. */
-  readonly budgetReached?: boolean;
-}
-
-export interface CandidateCounts {
-  readonly limit: number;
-  readonly truncatedQueries: number;
-  readonly examined: number;
-}
+export type { CandidateCounts, ExtractionBudget };
 
 export interface TruncationDiagnostics {
   readonly atoms?: {
@@ -43,23 +35,8 @@ export interface TruncationDiagnostics {
   };
 }
 
-export interface PerfStats extends ExtractionBudget {
-  /** Run-local IDs checked by the adapter for foreground occlusion. */
-  readonly probedOpticalAtomIds?: readonly string[];
-  readonly domNodesVisited?: number;
-  readonly prunedSubtrees?: number;
-  readonly tableRowsSampled?: number;
-  readonly virtualItemsSampled?: number;
-  readonly atomsExtracted: number;
-  readonly xRailCount: number;
-  readonly yRailCount: number;
-  readonly extractTimeMs?: number;
-  readonly analysisTimeMs: number;
-  /** Number of fullscreen tiled/rotated watermark overlays temporarily isolated during optical screenshot capture. */
-  readonly watermarksIsolated?: number;
+export interface PerfStats extends ObservationStats {
   readonly truncation?: TruncationDiagnostics;
-  readonly gridCandidates?: number;
-  readonly gridItemsChecked?: number;
 }
 
 export interface GridMetrics {

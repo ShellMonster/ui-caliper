@@ -20,12 +20,21 @@ import { formatConfidenceScoreLabel } from '../src/core/evidence/confidence.js';
 import { analyzeRailGrid } from '../src/core/rails/analyze.js';
 import { formatOverlayFindingBadge } from '../src/core/rails/overlay-dto.js';
 import { FINDING_RULES, RULE_CATALOG } from '../src/core/rule-catalog.js';
+import { SpacingEvalSession } from '../src/core/rules/spacing/context.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { FindingRule, LayoutFinding } from '../src/core/types/l0/finding.js';
 import type { PageScanResult } from '../src/core/types/scan.js';
 import { extractVisualAtomsInBrowser as browserEntry } from '../src/index.js';
 import { describeFinding, toReportFinding } from '../src/report/finding-evidence.js';
 import { violations } from './support/architecture.js';
+import {
+  compileTestBrowserEntry,
+  makeFrozenActionFixture,
+  makeFrozenBreakFixture,
+  makeFrozenCoverFixture,
+  makeFrozenPinFixture,
+  makeFrozenPlotFixture,
+} from './support/step-b-fixtures.js';
 
 const REPO_ROOT = resolve(__dirname, '..');
 const CJK_RE = /[\u4e00-\u9fff]/;
@@ -374,7 +383,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
       write('scripts/link-browser.cjs', "module.exports = { names: ['extractVisualAtomsInBrowser'] };\n");
       write('src/index.ts', 'export const ok = 1;\n');
       write('src/core/types/l1/guideline.ts', 'export type GuidelineProfile = "off";\n');
-      write('src/core/dom-rules.ts', "export * from './types/l1/guideline.js';\n");
+      write('src/core/rules/dom/analyze.ts', "export * from '../../types/l1/guideline.js';\n");
       write('src/core/rails/analyze.ts', "export * from '../types/l1/guideline.js';\n");
       write('src/core/rules/spacing/analyze.ts', "export { type GuidelineProfile } from '../../types/l1/guideline.js';\n");
       write('src/core/optical/analyze.ts', "export * from '../types/l1/guideline.js';\n");
@@ -405,7 +414,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
       );
 
       const found = violations(tmpRoot);
-      expect(found).toContain('core/dom-rules.ts tier -> core/types/l1/guideline.ts');
+      expect(found).toContain('core/rules/dom/analyze.ts tier -> core/types/l1/guideline.ts');
       expect(found).toContain('core/rails/analyze.ts tier -> core/types/l1/guideline.ts');
       expect(found).toContain('core/rules/spacing/analyze.ts tier -> core/types/l1/guideline.ts');
       expect(found).toContain('core/optical/analyze.ts tier -> core/types/l1/guideline.ts');
@@ -613,5 +622,120 @@ describe('Architecture & SSOT Permanent Guards', () => {
         rmSync(mutRoot, { recursive: true, force: true });
       }
     }
+  });
+
+  it('keeps src/core/types/observation.ts tier-neutral so L2 tokens/v2 and L3 advisories can import ExtractedPageContext with zero violations', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'caliper-obs-tier-'));
+    try {
+      const write = (relPath: string, content: string) => {
+        const full = join(tmpRoot, relPath);
+        mkdirSync(dirname(full), { recursive: true });
+        writeFileSync(full, content);
+      };
+      write('AGENTS.md', '# tiny\n');
+      write('tsconfig.json', JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          strict: true,
+        },
+      }));
+      write('scripts/link-browser.cjs', 'module.exports = { names: [] };\n');
+      write('src/index.ts', 'export const ok = 1;\n');
+      for (const file of [
+        'base.ts',
+        'bounds.ts',
+        'scope.ts',
+        'atom.ts',
+        'signals.ts',
+        'paint.ts',
+        'observation.ts',
+      ]) {
+        write(
+          `src/core/types/${file}`,
+          readFileSync(join(REPO_ROOT, 'src/core/types', file), 'utf8'),
+        );
+      }
+      write(
+        'src/core/advisories/run.ts',
+        "import type { ExtractedPageContext } from '../types/observation.js';\nexport function runAdvisories(ctx: ExtractedPageContext): number { return ctx.atoms.length; }\n",
+      );
+      write(
+        'src/core/tokens/v2/evaluate.ts',
+        "import type { ExtractedPageContext } from '../../types/observation.js';\nexport function evaluateTokensV2(ctx: ExtractedPageContext): number { return ctx.atoms.length; }\n",
+      );
+      expect(violations(tmpRoot)).toEqual([]);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('provides a test-only browser compiler and deeply frozen Step B witness fixtures', () => {
+    const compiled = compileTestBrowserEntry<
+      { rootSelector?: string; returnJsonString?: boolean },
+      string
+    >('src/adapters/web/extractor/page/run.ts', 'extractVisualAtomsInBrowser');
+    expect(Object.hasOwn(compiled.fn, 'toString')).toBe(false);
+    expect(Function.prototype.toString.call(compiled.fn)).toBe(compiled.source);
+
+    const vmFn = runInNewContext(`(${compiled.source})`, Object.create(null), {
+      timeout: 1500,
+      contextCodeGeneration: { strings: false, wasm: false },
+    });
+    expect(typeof vmFn).toBe('function');
+
+    const env = {
+      performance: { now: () => 1 },
+      window: { innerWidth: 1024, innerHeight: 768, getComputedStyle: () => ({}) },
+      document: { documentElement: {}, body: {}, querySelector: () => null },
+    };
+    const raw = runInNewContext(
+      `(${compiled.source})({rootSelector:"#absent",returnJsonString:true})`,
+      env,
+      { timeout: 1500, contextCodeGeneration: { strings: false, wasm: false } },
+    ) as string;
+    expect(JSON.parse(raw).atoms).toEqual([]);
+
+    expect(() =>
+      compileTestBrowserEntry('src/core/rails/analyze.ts', 'analyzeRailGrid'),
+    ).toThrow(/Disallowed test browser entry path/);
+
+    const action = makeFrozenActionFixture();
+    const cover = makeFrozenCoverFixture();
+    const plot = makeFrozenPlotFixture();
+    const brk = makeFrozenBreakFixture();
+    const pin = makeFrozenPinFixture();
+    expect(action.witness.kind).toBe('action');
+    expect(cover.witness.kind).toBe('cover');
+    expect(plot.witness.kind).toBe('plot');
+    expect(brk.witness.kind).toBe('break');
+    expect(pin.witness.kind).toBe('pin');
+    for (const fixture of [action, cover, plot, brk, pin]) {
+      expect(Object.isFrozen(fixture)).toBe(true);
+      expect(Object.isFrozen(fixture.context)).toBe(true);
+      expect(Object.isFrozen(fixture.witness)).toBe(true);
+    }
+  });
+
+  it('exposes SpacingEvalSession lookup collections strictly as ReadonlyMap and ReadonlySet', () => {
+    const atom = makeSyntheticAtom('ro-1');
+    const session = new SpacingEvalSession([atom], { width: 1024, height: 768 });
+    expect(session.atomById.get('ro-1')).toBe(atom);
+    expect(session.canonicalIndex.get(atom)).toBe(0);
+    expect(session.ancestorSets.get('ro-1')?.size).toBe(0);
+
+    // Compile-time immutability proof under tsc --strict:
+    const verifyReadonly = (s: SpacingEvalSession) => {
+      // @ts-expect-error ReadonlyMap must not expose clear()
+      s.atomById.clear();
+      // @ts-expect-error ReadonlyMap must not expose clear()
+      s.canonicalIndex.clear();
+      // @ts-expect-error ReadonlyMap must not expose clear()
+      s.ancestorSets.clear();
+      // @ts-expect-error ReadonlySet must not expose add()
+      s.ancestorSets.get('ro-1')?.add('x');
+    };
+    expect(typeof verifyReadonly).toBe('function');
   });
 });

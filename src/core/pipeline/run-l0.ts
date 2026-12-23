@@ -1,4 +1,4 @@
-import { analyzeDomLayoutRules } from '../dom-rules.js';
+import { analyzeDomLayoutRules } from '../rules/dom/analyze.js';
 import { resolveVisibleRect } from '../evidence/bounds.js';
 import { isOpticalCardCandidate, isOpticalControlCandidate } from '../evidence/eligibility.js';
 import { buildOpticalOcclusionSkip } from '../evidence/occlusion.js';

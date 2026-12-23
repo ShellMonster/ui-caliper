@@ -4,7 +4,7 @@ import type { ScanView } from '../../core/types/scan.js';
 import {
   formatConfidenceScoreLabel,
   type ViewCoverageSummary,
-} from '../coverage-summary.js';
+} from '../coverage/format.js';
 import {
   escapeHtml,
   safeLayerClass,

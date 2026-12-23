@@ -20,11 +20,9 @@ import { planFindingCrops } from '../src/core/crops.js';
 import { buildHtmlReport } from '../src/report/html-report.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { scanUrls } from '../src/adapters/web/browser.js';
-import {
-  handleMcpJsonRpc,
-  MAX_MCP_REQUEST_BYTES,
-  UI_CALIPER_VERSION,
-} from '../src/interfaces/mcp.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
+import { MAX_MCP_REQUEST_BYTES } from '../src/interfaces/mcp/protocol.js';
+import { UI_CALIPER_VERSION } from '../src/interfaces/version.js';
 import {
   parseConfigFile,
   parseMobileDensity,

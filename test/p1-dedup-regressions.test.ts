@@ -3,8 +3,8 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { loadAndroidDumpSnapshot } from '../src/adapters/android/index.js';
-import { loadIosDumpSnapshot } from '../src/adapters/ios/index.js';
+import { loadAndroidDumpSnapshot } from '../src/adapters/android/offline.js';
+import { loadIosDumpSnapshot } from '../src/adapters/ios/offline.js';
 import {
   readBoundedFileBuffer,
   scanBoundedXmlTree,

@@ -1,10 +1,75 @@
 import type { VisualAtom } from './atom.js';
 import type { CoordUnit, DeviceInfo, PlatformKind, ViewportPreset } from './base.js';
 import type { BoxRect, LayoutMargins, SnapshotSafeArea } from './bounds.js';
-import type { PerfStats } from './l0/metrics.js';
 import type { Witness } from './paint.js';
 import type { LayerMeta, ObservationScope } from './scope.js';
 import type { PageDomMeta } from './signals.js';
+
+/** Tier-neutral adapter extraction budget metadata (safe for all diagnostic tiers). */
+export interface ExtractionBudget {
+  /** Adapter dropped rows or atoms before core analysis. Sample counts alone do not imply loss. */
+  readonly samplingTruncated?: boolean;
+  /** Adapter-reported stop condition. Absence means the adapter did not report it. */
+  readonly stopReason?: string;
+  /** Reaching a sampling cap alone does not establish how many atoms were omitted. */
+  readonly budgetReached?: boolean;
+}
+
+/** Tier-neutral bounded query counter shared by extraction and analysis stages. */
+export interface CandidateCounts {
+  readonly limit: number;
+  readonly truncatedQueries: number;
+  readonly examined: number;
+}
+
+/** Tier-neutral truncation diagnostics without referencing L0 rule enums. */
+export interface ObservationTruncationDiagnostics {
+  readonly atoms?: {
+    readonly limit: number;
+    readonly total: number;
+    readonly retained: number;
+  };
+  /** Totals over reported stages. The aggregate limit is the largest cap that truncated. */
+  readonly candidates?: CandidateCounts & {
+    /** Bounded member scans, including visits before an early match. */
+    readonly railMembers?: CandidateCounts;
+    /** Candidate comparisons and capacity evictions, excluding geometric expiry. */
+    readonly activeWindow?: CandidateCounts;
+    readonly spacing?: CandidateCounts;
+    /** Label searches stopped by either form budget. Examined counts field candidates only. */
+    readonly form?: CandidateCounts;
+    /** Index visits including pruned nodes. Its truncated queries are a subset of form.truncatedQueries. */
+    readonly formNodes?: CandidateCounts;
+    readonly gridSkipped?: number;
+  };
+  readonly findings?: {
+    readonly limit: number;
+    readonly attempted: number;
+    /** Known discarded findings by rule ID, excluding unexamined candidates. */
+    readonly droppedByRule?: Partial<Record<string, number>>;
+    readonly retained: number;
+  };
+}
+
+/** Tier-neutral extraction & analysis stats contract (safe for L0/L1/L2/L3). */
+export interface ObservationStats extends ExtractionBudget {
+  /** Run-local IDs checked by the adapter for foreground occlusion. */
+  readonly probedOpticalAtomIds?: readonly string[];
+  readonly domNodesVisited?: number;
+  readonly prunedSubtrees?: number;
+  readonly tableRowsSampled?: number;
+  readonly virtualItemsSampled?: number;
+  readonly atomsExtracted: number;
+  readonly xRailCount: number;
+  readonly yRailCount: number;
+  readonly extractTimeMs?: number;
+  readonly analysisTimeMs: number;
+  /** Number of fullscreen tiled/rotated watermark overlays temporarily isolated during optical screenshot capture. */
+  readonly watermarksIsolated?: number;
+  readonly truncation?: ObservationTruncationDiagnostics;
+  readonly gridCandidates?: number;
+  readonly gridItemsChecked?: number;
+}
 
 /**
  * Platform-agnostic raw snapshot produced by any Web / iOS / Android / macOS capture adapter.
@@ -31,7 +96,7 @@ export interface CaptureSnapshot {
    */
   readonly opticalOcclusions?: readonly BoxRect[];
   readonly rawScreenshotPng?: Buffer;
-  readonly stats?: Partial<PerfStats>;
+  readonly stats?: Partial<ObservationStats>;
   readonly deviceInfo?: DeviceInfo;
 }
 
@@ -102,5 +167,5 @@ export interface ExtractedPageContext<StyleFacts = unknown, WorkspaceFacts = unk
   readonly pageMeta?: PageDomMeta;
   readonly safeArea?: SnapshotSafeArea;
   readonly margins?: LayoutMargins;
-  readonly stats: Readonly<Partial<PerfStats>>;
+  readonly stats: Readonly<Partial<ObservationStats>>;
 }

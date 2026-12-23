@@ -3,17 +3,50 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
-import { loadAndroidDumpSnapshot } from '../src/adapters/android/index.js';
-import {
-  captureIosDeviceSnapshots, loadIosDumpSnapshot, MAX_IOS_TREE_BYTES,
-} from '../src/adapters/ios/index.js';
+import { loadAndroidDumpSnapshot } from '../src/adapters/android/offline.js';
+import { captureIosDeviceSnapshots } from '../src/adapters/ios/drivers.js';
+import { loadIosDumpSnapshot } from '../src/adapters/ios/offline.js';
+import { MAX_IOS_TREE_BYTES } from '../src/adapters/ios/types.js';
 import { scanMacOSWindow } from '../src/adapters/macos/scan.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../src/core/offscreen-redline.js';
-import { createPixelImage, cropPixelImage, decodePng, encodePng, MAX_PNG_INPUT_BYTES } from '../src/core/png-codec.js';
+import { createPixelImage, createPngFrame, cropPixelImage, decodePng, encodePng, framePixels, MAX_PNG_INPUT_BYTES } from '../src/core/png-codec.js';
 import type { OverlayDto } from '../src/core/types/l0/overlay.js';
 import { writeScanReportFiles } from '../src/runtime/report-writer.js';
 import { analyzeCaptureSnapshot } from '../src/runtime/node-pipeline.js';
+
+const trackedFrames = vi.hoisted(() => [] as Array<{
+  readonly pixels: Map<Buffer, unknown>;
+  peakSize: number;
+  released: boolean;
+}>);
+
+vi.mock('../src/core/png-codec.js', async (importOriginal) => {
+  const codec = await importOriginal<typeof import('../src/core/png-codec.js')>();
+  return {
+    ...codec,
+    createPngFrame() {
+      const frame = codec.createPngFrame();
+      const pixels = codec.framePixels(frame.options)!;
+      const entry = { pixels, peakSize: 0, released: false };
+      const origSet = pixels.set.bind(pixels);
+      pixels.set = (key, value) => {
+        const out = origSet(key, value);
+        entry.peakSize = Math.max(entry.peakSize, pixels.size);
+        return out;
+      };
+      const origRelease = frame.release;
+      trackedFrames.push(entry);
+      return {
+        options: frame.options,
+        release() {
+          entry.released = true;
+          origRelease();
+        },
+      };
+    },
+  };
+});
 
 vi.mock('node:zlib', async (importOriginal) => {
   const zlib = await importOriginal<typeof import('node:zlib')>();
@@ -81,6 +114,7 @@ async function files(tree: string, png?: Buffer) {
 }
 
 afterEach(async () => {
+  trackedFrames.length = 0;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   if (dir) await rm(dir, { recursive: true, force: true });
@@ -494,5 +528,52 @@ it.each([1, 2, 2.625])('matches full-frame dashed rails and clipped Unicode badg
     const actual = decodePng(renderFindingCropPngFromImage(image, dto, clip, scaleFactor));
     expect([actual.width, actual.height]).toEqual([reference.width, reference.height]);
     expect(Buffer.from(actual.data).equals(Buffer.from(reference.data))).toBe(true);
+  }
+});
+
+it('releases decoded mobile PNG frames in finally when analyzeCaptureSnapshot throws', async () => {
+  dir = await mkdtemp(join(tmpdir(), 'caliper-mobile-frame-err-'));
+  const screenshotPath = join(dir, 'android-clock.png');
+  await writeFile(screenshotPath, encodePng(createPixelImage(1080, 2400, [245, 245, 245, 255])));
+
+  trackedFrames.length = 0;
+  await expect(
+    scanMobileTarget({
+      platform: 'android',
+      treePath: join(process.cwd(), 'test/fixtures/native-layout/android-clock.xml'),
+      screenshotPath,
+      analyzerOptions: { maxAtoms: 0 },
+    }),
+  ).rejects.toThrow(/maxAtoms/);
+
+  expect(trackedFrames.length).toBeGreaterThan(0);
+  expect(trackedFrames.some((f) => f.peakSize > 0)).toBe(true);
+  for (const frame of trackedFrames) {
+    expect(frame.released).toBe(true);
+    expect(frame.pixels.size).toBe(0);
+  }
+  void createPngFrame;
+  void framePixels;
+});
+
+it('releases decoded macOS PNG frames in finally when analyzeCaptureSnapshot throws', async () => {
+  dir = await mkdtemp(join(tmpdir(), 'caliper-macos-frame-err-'));
+  const screenshotPath = join(dir, 'retina-window-full.png');
+  await writeFile(screenshotPath, encodePng(createPixelImage(1440, 920, [245, 245, 245, 255])));
+
+  trackedFrames.length = 0;
+  await expect(
+    scanMacOSWindow({
+      captureJsonPath: join(process.cwd(), 'test/fixtures/macos-capture/retina-window-full.json'),
+      screenshotPath,
+      analyzerOptions: { maxAtoms: 0 },
+    }),
+  ).rejects.toThrow(/maxAtoms/);
+
+  expect(trackedFrames.length).toBeGreaterThan(0);
+  expect(trackedFrames.some((f) => f.peakSize > 0)).toBe(true);
+  for (const frame of trackedFrames) {
+    expect(frame.released).toBe(true);
+    expect(frame.pixels.size).toBe(0);
   }
 });

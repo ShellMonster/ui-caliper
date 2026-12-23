@@ -1,7 +1,8 @@
 import { normalizeReportLang } from '../core/i18n.js';
 import type { ReportLang } from '../core/types/base.js';
 import type { ScanView } from '../core/types/scan.js';
-import { summarizeViewCoverage, type ViewCoverageSummary } from './coverage-summary.js';
+import type { ViewCoverageSummary } from './coverage/format.js';
+import { summarizeViewCoverage } from './coverage/view.js';
 import { toReportFinding, type ReportFinding } from './finding-evidence.js';
 
 export type ProjectedReportView = Omit<ScanView, 'analysis'> & {

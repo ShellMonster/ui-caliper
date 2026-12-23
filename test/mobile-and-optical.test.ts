@@ -4,17 +4,13 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import {
-  loadAndroidDumpSnapshot,
-  parseAndroidUiAutomatorXml,
-} from '../src/adapters/android/index.js';
-import {
-  captureIosDevice,
-  loadIosDumpSnapshot,
-  parseIosAccessibilityTree,
-} from '../src/adapters/ios/index.js';
+import { parseAndroidUiAutomatorXml } from '../src/adapters/android/extract.js';
+import { loadAndroidDumpSnapshot } from '../src/adapters/android/offline.js';
+import { captureIosDevice } from '../src/adapters/ios/drivers.js';
+import { parseIosAccessibilityTree } from '../src/adapters/ios/extract.js';
+import { loadIosDumpSnapshot } from '../src/adapters/ios/offline.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
-import { handleMcpJsonRpc } from '../src/interfaces/mcp.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
 import { analyzeCaptureSnapshot } from '../src/runtime/node-pipeline.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
 import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';

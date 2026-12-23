@@ -9,7 +9,7 @@ import type { CoordUnit, ReportLang } from '../core/types/base.js';
 import type { FindingReview, FindingRule, LayoutFinding } from '../core/types/l0/finding.js';
 import type { AtomDecision } from '../core/types/l0/rail.js';
 import type { ScanView } from '../core/types/scan.js';
-import { formatEvidenceSource } from './coverage-summary.js';
+import { formatEvidenceSource } from './coverage/format.js';
 
 const outcomes = {
   'confirmed-defect': { zh: '真实缺陷', en: 'Confirmed defect' },

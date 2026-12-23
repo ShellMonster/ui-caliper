@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { analyzeDomLayoutRules } from '../src/core/dom-rules.js';
+import { analyzeDomLayoutRules } from '../src/core/rules/dom/analyze.js';
 import { compareVisualAtoms } from '../src/core/order.js';
 import { makeBoxRect, median, round2 } from '../src/core/geometry.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';

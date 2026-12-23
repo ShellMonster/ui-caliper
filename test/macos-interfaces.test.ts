@@ -34,7 +34,8 @@ import {
   scanMacOSWindow,
 } from '../src/adapters/macos/scan.js';
 import { createPixelImage, encodePng } from '../src/core/png-codec.js';
-import { handleMcpJsonRpc, runDoctor } from '../src/interfaces/mcp.js';
+import { runDoctor } from '../src/interfaces/mcp/doctor.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
 
 const FIXTURE_DIR = resolve(process.cwd(), 'test/fixtures/macos-capture');
 

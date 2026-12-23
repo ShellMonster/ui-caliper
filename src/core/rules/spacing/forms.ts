@@ -26,7 +26,7 @@ interface FieldRange {
 function indexFieldEdges(
   fields: VisualAtom[],
   rtl: boolean,
-  ranks: Map<VisualAtom, number>,
+  ranks: ReadonlyMap<VisualAtom, number>,
 ): FieldRange {
   const edge = (field: VisualAtom) => (rtl ? -field.rect.right : field.rect.left);
   fields.sort((a, b) => a.rect.top - b.rect.top || edge(a) - edge(b));

@@ -16,14 +16,10 @@ import type { AnalyzerOptions } from '../core/types/config.js';
 import type { CaptureSnapshot } from '../core/types/observation.js';
 import type { PageScanResult } from '../core/types/scan.js';
 import type { LayerMeta } from '../core/types/scope.js';
-import {
-  captureAndroidDeviceSnapshots,
-  loadAndroidDumpSnapshots,
-} from './android/index.js';
-import {
-  captureIosDeviceSnapshots,
-  loadIosDumpSnapshots,
-} from './ios/index.js';
+import { captureAndroidDeviceSnapshots } from './android/adb.js';
+import { loadAndroidDumpSnapshots } from './android/offline.js';
+import { captureIosDeviceSnapshots } from './ios/drivers.js';
+import { loadIosDumpSnapshots } from './ios/offline.js';
 import { computeAtomsUnionRect } from './native-layer-occlusions.js';
 import type { NativeCaptureMeasurements } from './native-bounds-evidence.js';
 
@@ -122,59 +118,8 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
   const frame = createPngFrame();
   let snapshots: CaptureSnapshot[];
-
-  if (options.treePath) {
-    if (options.platform === 'android') {
-      snapshots = await loadAndroidDumpSnapshots({
-        ...frame.options,
-        treePath: resolve(options.treePath),
-        screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
-        density: options.density,
-        splitDetectedLayers,
-        parseOptions: { lang: resolvedLang },
-        nativeMeasurements: options.nativeMeasurements,
-      });
-    } else {
-      snapshots = await loadIosDumpSnapshots({
-        ...frame.options,
-        treePath: resolve(options.treePath),
-        screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
-        scaleFactor: options.scaleFactor ?? options.density,
-        splitDetectedLayers,
-        parseOptions: { lang: resolvedLang },
-        nativeMeasurements: options.nativeMeasurements,
-      });
-    }
-  } else if (options.platform === 'android') {
-    snapshots = await captureAndroidDeviceSnapshots({
-      ...frame.options,
-      serial: options.serial,
-      density: options.density,
-      timeoutMs: options.timeoutMs,
-      splitDetectedLayers,
-      parseOptions: { lang: resolvedLang },
-      nativeMeasurements: options.nativeMeasurements,
-    });
-  } else {
-    snapshots = await captureIosDeviceSnapshots({
-      ...frame.options,
-      udid: options.udid,
-      driver: options.iosDriver,
-      wdaUrl: options.wdaUrl,
-      timeoutMs: options.timeoutMs,
-      splitDetectedLayers,
-      parseOptions: { lang: resolvedLang },
-      nativeMeasurements: options.nativeMeasurements,
-    });
-  }
-
-  const outDir = options.outDir ? resolve(options.outDir) : undefined;
-  const checkOutputPath = outDir ? await protectNativeInputs([
-    ...options.protectedInputPaths ?? [],
-    options.treePath,
-    options.screenshotPath,
-    ...(options.extraLayers ?? []).flatMap(layer => [layer.treePath, layer.screenshotPath]),
-  ]) : undefined;
+  let outDir: string | undefined;
+  let checkOutputPath: Awaited<ReturnType<typeof protectNativeInputs>> | undefined;
   const artifactErrors: string[] = [];
   const results: PageScanResult[] = [];
   async function analyzeLayer(snapshot: CaptureSnapshot) {
@@ -205,81 +150,139 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
     results.push(result);
   }
 
-  // If extraLayers are supplied and the base snapshot had no explicit layer tag yet, tag it as layer-0
-  if (options.extraLayers && options.extraLayers.length > 0 && snapshots.length > 0) {
-    if (!snapshots[0].layer) {
-      snapshots[0] = {
-        ...snapshots[0],
-        layer: {
-          id: 'layer-0',
-          kind: 'base',
-          label: pickLang(resolvedLang, '主页面', 'Base Page'),
-          index: 0,
-        },
-      };
+  try {
+    if (options.treePath) {
+      if (options.platform === 'android') {
+        snapshots = await loadAndroidDumpSnapshots({
+          ...frame.options,
+          treePath: resolve(options.treePath),
+          screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
+          density: options.density,
+          splitDetectedLayers,
+          parseOptions: { lang: resolvedLang },
+          nativeMeasurements: options.nativeMeasurements,
+        });
+      } else {
+        snapshots = await loadIosDumpSnapshots({
+          ...frame.options,
+          treePath: resolve(options.treePath),
+          screenshotPath: options.screenshotPath ? resolve(options.screenshotPath) : undefined,
+          scaleFactor: options.scaleFactor ?? options.density,
+          splitDetectedLayers,
+          parseOptions: { lang: resolvedLang },
+          nativeMeasurements: options.nativeMeasurements,
+        });
+      }
+    } else if (options.platform === 'android') {
+      snapshots = await captureAndroidDeviceSnapshots({
+        ...frame.options,
+        serial: options.serial,
+        density: options.density,
+        timeoutMs: options.timeoutMs,
+        splitDetectedLayers,
+        parseOptions: { lang: resolvedLang },
+        nativeMeasurements: options.nativeMeasurements,
+      });
+    } else {
+      snapshots = await captureIosDeviceSnapshots({
+        ...frame.options,
+        udid: options.udid,
+        driver: options.iosDriver,
+        wdaUrl: options.wdaUrl,
+        timeoutMs: options.timeoutMs,
+        splitDetectedLayers,
+        parseOptions: { lang: resolvedLang },
+        nativeMeasurements: options.nativeMeasurements,
+      });
     }
-  }
 
-  // Finish all layers using this frame before acquiring the next screenshot.
-  for (const snapshot of snapshots) await analyzeLayer(snapshot);
-  frame.release();
+    outDir = options.outDir ? resolve(options.outDir) : undefined;
+    checkOutputPath = outDir
+      ? await protectNativeInputs([
+          ...(options.protectedInputPaths ?? []),
+          options.treePath,
+          options.screenshotPath,
+          ...(options.extraLayers ?? []).flatMap((layer) => [layer.treePath, layer.screenshotPath]),
+        ])
+      : undefined;
+
+    // If extraLayers are supplied and the base snapshot had no explicit layer tag yet, tag it as layer-0
+    if (options.extraLayers && options.extraLayers.length > 0 && snapshots.length > 0) {
+      if (!snapshots[0].layer) {
+        snapshots[0] = {
+          ...snapshots[0],
+          layer: {
+            id: 'layer-0',
+            kind: 'base',
+            label: pickLang(resolvedLang, '主页面', 'Base Page'),
+            index: 0,
+          },
+        };
+      }
+    }
+
+    // Finish all layers using this frame before acquiring the next screenshot.
+    for (const snapshot of snapshots) await analyzeLayer(snapshot);
+  } finally {
+    frame.release();
+  }
 
   if (options.extraLayers && snapshots.length > 0) {
     const baseSnap = snapshots[0];
     let nextIndex = snapshots.length;
     for (const extra of options.extraLayers) {
-      const loaded =
-        options.platform === 'android'
-          ? await loadAndroidDumpSnapshots({
-              ...frame.options,
-              treePath: resolve(extra.treePath),
-              screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
-              density: options.density ?? baseSnap.scaleFactor,
-              screenWidthPx: extra.screenWidthPx ?? baseSnap.screenSizePx?.width,
-              screenHeightPx: extra.screenHeightPx ?? baseSnap.screenSizePx?.height,
-              splitDetectedLayers: true,
-              nativeMeasurements: extra.nativeMeasurements,
-            })
-          : await loadIosDumpSnapshots({
-              ...frame.options,
-              treePath: resolve(extra.treePath),
-              screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
-              scaleFactor: options.scaleFactor ?? options.density ?? baseSnap.scaleFactor,
-              screenWidthPt: extra.screenWidthPt ?? baseSnap.viewport.width,
-              screenHeightPt: extra.screenHeightPt ?? baseSnap.viewport.height,
-              splitDetectedLayers: true,
-              nativeMeasurements: extra.nativeMeasurements,
-            });
+      try {
+        const loaded =
+          options.platform === 'android'
+            ? await loadAndroidDumpSnapshots({
+                ...frame.options,
+                treePath: resolve(extra.treePath),
+                screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
+                density: options.density ?? baseSnap.scaleFactor,
+                screenWidthPx: extra.screenWidthPx ?? baseSnap.screenSizePx?.width,
+                screenHeightPx: extra.screenHeightPx ?? baseSnap.screenSizePx?.height,
+                splitDetectedLayers: true,
+                nativeMeasurements: extra.nativeMeasurements,
+              })
+            : await loadIosDumpSnapshots({
+                ...frame.options,
+                treePath: resolve(extra.treePath),
+                screenshotPath: extra.screenshotPath ? resolve(extra.screenshotPath) : undefined,
+                scaleFactor: options.scaleFactor ?? options.density ?? baseSnap.scaleFactor,
+                screenWidthPt: extra.screenWidthPt ?? baseSnap.viewport.width,
+                screenHeightPt: extra.screenHeightPt ?? baseSnap.viewport.height,
+                splitDetectedLayers: true,
+                nativeMeasurements: extra.nativeMeasurements,
+              });
 
-      // Prefer a detected overlay layer inside the extra frame; otherwise treat the whole frame as the target layer
-      const overlaySnap = loaded.length > 1 ? loaded[loaded.length - 1] : loaded[0];
-      if (!overlaySnap) {
+        // Prefer a detected overlay layer inside the extra frame; otherwise treat the whole frame as the target layer
+        const overlaySnap = loaded.length > 1 ? loaded[loaded.length - 1] : loaded[0];
+        if (!overlaySnap) continue;
+
+        const surfaceRect =
+          overlaySnap.layer?.anchor?.surfaceRect ?? computeAtomsUnionRect(overlaySnap.atoms);
+        const layerMeta: LayerMeta = {
+          id: `layer-${nextIndex}`,
+          kind: extra.kind,
+          label: extra.label.trim(),
+          index: nextIndex,
+          anchor: surfaceRect
+            ? {
+                surfaceRect,
+                triggerRect: extra.triggerRect,
+                triggerLabel: extra.triggerLabel ?? extra.label.trim(),
+                triggerSelector: extra.triggerSelector,
+              }
+            : undefined,
+        };
+        nextIndex++;
+        await analyzeLayer({
+          ...overlaySnap,
+          layer: layerMeta,
+        });
+      } finally {
         frame.release();
-        continue;
       }
-
-      const surfaceRect =
-        overlaySnap.layer?.anchor?.surfaceRect ?? computeAtomsUnionRect(overlaySnap.atoms);
-      const layerMeta: LayerMeta = {
-        id: `layer-${nextIndex}`,
-        kind: extra.kind,
-        label: extra.label.trim(),
-        index: nextIndex,
-        anchor: surfaceRect
-          ? {
-              surfaceRect,
-              triggerRect: extra.triggerRect,
-              triggerLabel: extra.triggerLabel ?? extra.label.trim(),
-              triggerSelector: extra.triggerSelector,
-            }
-          : undefined,
-      };
-      nextIndex++;
-      await analyzeLayer({
-        ...overlaySnap,
-        layer: layerMeta,
-      });
-      frame.release();
     }
   }
 

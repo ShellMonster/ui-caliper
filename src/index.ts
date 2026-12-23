@@ -113,8 +113,8 @@ export type {
 } from './core/spatial-index.js';
 export { analyzeSpacingAndGeometry } from './core/rules/spacing/analyze.js';
 export type { SpacingAnalysisResult, SpacingRuleOptions } from './core/rules/spacing/context.js';
-export { analyzeDomLayoutRules } from './core/dom-rules.js';
-export type { DomRuleAnalysisResult, DomRuleOptions } from './core/dom-rules.js';
+export { analyzeDomLayoutRules } from './core/rules/dom/analyze.js';
+export type { DomRuleAnalysisResult, DomRuleOptions } from './core/rules/dom/analyze.js';
 export { normalizeReportLang } from './core/i18n.js';
 export {
   analyzeLayerAnchorRules,
@@ -216,16 +216,16 @@ export {
   formatEvidenceSource,
   safePlatformLabel,
   safeUnitLabel,
-  summarizeReportCoverage,
-  summarizeViewCoverage,
-} from './report/coverage-summary.js';
+} from './report/coverage/format.js';
+export { summarizeViewCoverage } from './report/coverage/view.js';
+export { summarizeReportCoverage } from './report/coverage/report.js';
 export type {
   CoverageSummaryNote,
   PlatformDisplayLabel,
   ReportCoverageSummary,
   SafeAreaEdgeSummary,
   ViewCoverageSummary,
-} from './report/coverage-summary.js';
+} from './report/coverage/format.js';
 
 // ---------------------------------------------------------------------------
 // Platform Adapters (Web / Browser, Native Android, Native iOS)
@@ -240,34 +240,26 @@ export type { LayerInteractionStep, ScanTargetOptions } from './adapters/web/bro
 export { runDevAndScan } from './adapters/web/dev-runner.js';
 export type { DevScanOptions } from './adapters/web/dev-runner.js';
 
-export {
-  captureAndroidDevice,
-  captureAndroidDeviceSnapshots,
-  loadAndroidDumpSnapshot,
-  loadAndroidDumpSnapshots,
-  parseAndroidLayersFromXml,
-  parseAndroidUiAutomatorXml,
-} from './adapters/android/index.js';
+export { captureAndroidDevice, captureAndroidDeviceSnapshots } from './adapters/android/adb.js';
+export { parseAndroidUiAutomatorXml } from './adapters/android/extract.js';
+export { parseAndroidLayersFromXml } from './adapters/android/layers.js';
+export { loadAndroidDumpSnapshot, loadAndroidDumpSnapshots } from './adapters/android/offline.js';
 export type {
   AndroidCaptureOptions,
   AndroidLayerParseResult,
   AndroidParseOptions,
   AndroidParseResult,
-} from './adapters/android/index.js';
-export {
-  captureIosDevice,
-  captureIosDeviceSnapshots,
-  loadIosDumpSnapshot,
-  loadIosDumpSnapshots,
-  parseIosAccessibilityTree,
-  parseIosLayersFromTree,
-} from './adapters/ios/index.js';
+} from './adapters/android/types.js';
+export { captureIosDevice, captureIosDeviceSnapshots } from './adapters/ios/drivers.js';
+export { parseIosAccessibilityTree } from './adapters/ios/extract.js';
+export { parseIosLayersFromTree } from './adapters/ios/layers.js';
+export { loadIosDumpSnapshot, loadIosDumpSnapshots } from './adapters/ios/offline.js';
 export type {
   IosCaptureOptions,
   IosLayerParseResult,
   IosParseOptions,
   IosParseResult,
-} from './adapters/ios/index.js';
+} from './adapters/ios/types.js';
 export { scanMobileTarget } from './adapters/mobile.js';
 export type { MobileExtraLayerInput, MobileScanOptions } from './adapters/mobile.js';
 export {
@@ -314,5 +306,7 @@ export type {
 // ---------------------------------------------------------------------------
 // Interfaces (MCP & Diagnostics)
 // ---------------------------------------------------------------------------
-export { handleMcpJsonRpc, runDoctor, startStdioMcpServer } from './interfaces/mcp.js';
-export type { DoctorCheckResult, MobileToolchainDiagnostics } from './interfaces/mcp.js';
+export { runDoctor } from './interfaces/mcp/doctor.js';
+export type { DoctorCheckResult, MobileToolchainDiagnostics } from './interfaces/mcp/doctor.js';
+export { handleMcpJsonRpc } from './interfaces/mcp/handlers.js';
+export { startStdioMcpServer } from './interfaces/mcp/stdio.js';

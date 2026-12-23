@@ -1,7 +1,8 @@
 import { normalizeReportLang } from '../core/i18n.js';
 import type { ReportLang } from '../core/types/base.js';
 import type { ScanView } from '../core/types/scan.js';
-import { summarizeReportCoverage, summarizeViewCoverage } from './coverage-summary.js';
+import { summarizeReportCoverage } from './coverage/report.js';
+import { summarizeViewCoverage } from './coverage/view.js';
 import { escapeHtml } from './html/escape.js';
 import { HTML_REPORT_STYLES, HTML_REPORT_ZOOM_SCRIPT } from './html/style.js';
 import { renderViewSection } from './html/view.js';

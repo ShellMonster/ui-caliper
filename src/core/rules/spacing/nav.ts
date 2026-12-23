@@ -11,7 +11,7 @@ export function isNavContainerTag(tag: string): boolean {
 
 export function isInsideNavContainer(
   atom: VisualAtom,
-  atomById: Map<string, VisualAtom>,
+  atomById: ReadonlyMap<string, VisualAtom>,
 ): boolean {
   if (atom.inNavContainer === true || isNavContainerTag(atom.tag)) return true;
   for (const ancId of atom.ancestorAtomIds) {

@@ -17,7 +17,7 @@ import { isInsideNavContainer } from './nav.js';
 function isCrowdedCandidatePair(
   a: VisualAtom,
   b: VisualAtom,
-  atomById: Map<string, VisualAtom>,
+  atomById: ReadonlyMap<string, VisualAtom>,
 ): boolean {
   if (a.subKind === 'segmented' || b.subKind === 'segmented') return false;
   const inNavOrHeader = (atom: VisualAtom) =>

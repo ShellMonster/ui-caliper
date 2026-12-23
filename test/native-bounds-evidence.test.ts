@@ -2,19 +2,19 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parseAndroidUiAutomatorXml } from '../src/adapters/android/extract.js';
+import { parseAndroidLayersFromXml } from '../src/adapters/android/layers.js';
 import {
   loadAndroidDumpSnapshot,
   loadAndroidDumpSnapshots,
-  parseAndroidLayersFromXml,
-  parseAndroidUiAutomatorXml,
-} from '../src/adapters/android/index.js';
+} from '../src/adapters/android/offline.js';
+import { captureIosDeviceSnapshots } from '../src/adapters/ios/drivers.js';
+import { parseIosAccessibilityTree } from '../src/adapters/ios/extract.js';
+import { parseIosLayersFromTree } from '../src/adapters/ios/layers.js';
 import {
-  captureIosDeviceSnapshots,
   loadIosDumpSnapshot,
   loadIosDumpSnapshots,
-  parseIosAccessibilityTree,
-  parseIosLayersFromTree,
-} from '../src/adapters/ios/index.js';
+} from '../src/adapters/ios/offline.js';
 import { scanMobileTarget } from '../src/adapters/mobile.js';
 import {
   MAX_NATIVE_ELEMENT_BOUNDS,
