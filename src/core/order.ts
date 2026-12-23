@@ -27,6 +27,9 @@ export function retainCanonicalAtoms(
   rawAtoms: readonly VisualAtom[],
   maxAtoms: number,
 ): VisualAtom[] {
+  const limit = Math.max(0, Math.floor(maxAtoms));
+  if (limit === 0 || rawAtoms.length === 0) return [];
+
   let alreadyCanonical = true;
   for (let index = 1; index < rawAtoms.length; index++) {
     if (compareVisualAtoms(rawAtoms[index - 1], rawAtoms[index]) > 0) {
@@ -34,6 +37,49 @@ export function retainCanonicalAtoms(
       break;
     }
   }
-  if (alreadyCanonical) return rawAtoms.slice(0, maxAtoms);
-  return [...rawAtoms].sort(compareVisualAtoms).slice(0, maxAtoms);
+  if (alreadyCanonical) return rawAtoms.slice(0, limit);
+
+  // When discarding the majority of a large unsorted input, select the exact top `limit`
+  // atoms via a bounded max-heap in O(N log K) rather than sorting all N atoms.
+  // Original index tie-breaking preserves exact ES2019 stable sort equivalence.
+  if (rawAtoms.length > limit * 2) {
+    type IndexedAtom = { readonly atom: VisualAtom; readonly index: number };
+    const isGreater = (a: IndexedAtom, b: IndexedAtom): boolean => {
+      const cmp = compareVisualAtoms(a.atom, b.atom);
+      return cmp > 0 || (cmp === 0 && a.index > b.index);
+    };
+
+    const heap: IndexedAtom[] = new Array(limit);
+    for (let i = 0; i < limit; i++) {
+      heap[i] = { atom: rawAtoms[i], index: i };
+    }
+    const siftDown = (start: number): void => {
+      let i = start;
+      const item = heap[i];
+      while (2 * i + 1 < limit) {
+        let child = 2 * i + 1;
+        if (child + 1 < limit && isGreater(heap[child + 1], heap[child])) child++;
+        if (!isGreater(heap[child], item)) break;
+        heap[i] = heap[child];
+        i = child;
+      }
+      heap[i] = item;
+    };
+    for (let i = (limit >>> 1) - 1; i >= 0; i--) {
+      siftDown(i);
+    }
+
+    for (let i = limit; i < rawAtoms.length; i++) {
+      const candidate: IndexedAtom = { atom: rawAtoms[i], index: i };
+      if (isGreater(heap[0], candidate)) {
+        heap[0] = candidate;
+        siftDown(0);
+      }
+    }
+
+    heap.sort((a, b) => compareVisualAtoms(a.atom, b.atom) || a.index - b.index);
+    return heap.map((entry) => entry.atom);
+  }
+
+  return [...rawAtoms].sort(compareVisualAtoms).slice(0, limit);
 }

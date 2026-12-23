@@ -292,25 +292,43 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
           upper.rect.left >= lower.rect.left - 8 &&
           upper.rect.right <= lower.rect.right + 8
         ) {
-          const hasFlushFolderTabPeer =
-            upper.isFlushTabSegment === true ||
-            canonicalAtoms.some(
-              (tabPeer) =>
-                tabPeer.id !== upper.id &&
-                tabPeer.kind === 'control' &&
-                tabPeer.subKind === upper.subKind &&
-                !tabPeer.inPageHeader &&
-                !tabPeer.isFloatingTool &&
-                Math.abs(tabPeer.rect.top - upper.rect.top) <= 2 &&
-                Math.abs(tabPeer.rect.height - upper.rect.height) <= 2 &&
-                Math.abs(lower.rect.top - tabPeer.rect.bottom) <= 1.5 &&
-                tabPeer.rect.left >= lower.rect.left - 8 &&
-                tabPeer.rect.right <= lower.rect.right + 8 &&
-                ((tabPeer.rect.left - upper.rect.right >= -2 &&
-                  tabPeer.rect.left - upper.rect.right <= 16) ||
-                  (upper.rect.left - tabPeer.rect.right >= -2 &&
-                    upper.rect.left - tabPeer.rect.right <= 16)),
+          let hasFlushFolderTabPeer = upper.isFlushTabSegment === true;
+          if (!hasFlushFolderTabPeer) {
+            const tabQuery = sharedAtomIndex.queryBounded(
+              Math.max(lower.rect.left - 8, upper.rect.left - 16),
+              upper.rect.top - 2,
+              Math.min(lower.rect.right + 8, upper.rect.right + 16),
+              upper.rect.bottom + 2,
+              {
+                maxResults: 1,
+                budget: ruleBudget,
+                predicate: (entry) => {
+                  const tabPeer = entry.atom;
+                  return (
+                    tabPeer.id !== upper.id &&
+                    tabPeer.kind === 'control' &&
+                    tabPeer.subKind === upper.subKind &&
+                    !tabPeer.inPageHeader &&
+                    !tabPeer.isFloatingTool &&
+                    Math.abs(tabPeer.rect.top - upper.rect.top) <= 2 &&
+                    Math.abs(tabPeer.rect.height - upper.rect.height) <= 2 &&
+                    Math.abs(lower.rect.top - tabPeer.rect.bottom) <= 1.5 &&
+                    tabPeer.rect.left >= lower.rect.left - 8 &&
+                    tabPeer.rect.right <= lower.rect.right + 8 &&
+                    ((tabPeer.rect.left - upper.rect.right >= -2 &&
+                      tabPeer.rect.left - upper.rect.right <= 16) ||
+                      (upper.rect.left - tabPeer.rect.right >= -2 &&
+                        upper.rect.left - tabPeer.rect.right <= 16))
+                  );
+                },
+              },
             );
+            if (!tabQuery.complete && tabQuery.items.length === 0) {
+              session.consumeCandidateStats(tabQuery.entriesVisited, true, MAX_BLOCK_COMPARISONS);
+              continue;
+            }
+            hasFlushFolderTabPeer = tabQuery.items.length > 0;
+          }
           if (hasFlushFolderTabPeer) continue;
         }
         const lowerIsBlock = lower.kind === 'card' || lower.kind === 'table';

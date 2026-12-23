@@ -221,8 +221,10 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
     const probeRows: Element[] = [];
     const headRow = tbl.querySelector('thead tr') ?? tbl.querySelector('tr, [role="row"]');
     if (headRow) probeRows.push(headRow);
-    const bodyRows = Array.from(tbl.querySelectorAll('tbody tr, [role="row"]')).slice(0, 6);
-    for (const br of bodyRows) {
+    const bodyRows = tbl.querySelectorAll('tbody tr, [role="row"]');
+    const bodyRowLimit = Math.min(bodyRows.length, 6);
+    for (let bi = 0; bi < bodyRowLimit; bi++) {
+      const br = bodyRows[bi];
       if (br === headRow) continue;
       if (getRect(br).height >= 8) {
         probeRows.push(br);
@@ -230,8 +232,9 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
       }
     }
     for (const row of probeRows) {
-      const cells = Array.from(row.children).slice(0, 32);
-      for (const cell of cells) {
+      const cellLimit = Math.min(row.children.length, 32);
+      for (let ci = 0; ci < cellLimit; ci++) {
+        const cell = row.children[ci];
         const cs = getStyle(cell);
         if (cs.position !== 'sticky') continue;
         if (

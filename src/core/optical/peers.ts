@@ -53,30 +53,45 @@ export function evaluatePeerOpticalFindings(
     );
 
     const rowGroups: PillOpticalMeasurement[][] = [];
+    const activeRowGroups: PillOpticalMeasurement[][] = [];
     for (const item of sorted) {
+      const cur = item.metrics.pillRect;
       let placed = false;
-      for (const group of rowGroups) {
-        const refAtom = group[0].atom;
+      let writeIdx = 0;
+      for (let g = 0; g < activeRowGroups.length; g++) {
+        const group = activeRowGroups[g];
         const ref = group[0].metrics.pillRect;
-        const cur = item.metrics.pillRect;
-        const overlap = Math.min(ref.bottom, cur.bottom) - Math.max(ref.top, cur.top);
-        const minH = Math.min(ref.height, cur.height);
-        const wRatio =
-          Math.max(ref.width, cur.width) / Math.max(1, Math.min(ref.width, cur.width));
-        if (
-          refAtom.subKind === item.atom.subKind &&
-          refAtom.controlTag === item.atom.controlTag &&
-          refAtom.controlGroupId === item.atom.controlGroupId &&
-          wRatio <= 3.0 &&
-          overlap >= minH * 0.5 &&
-          Math.abs(ref.height - cur.height) <= 4
-        ) {
-          group.push(item);
-          placed = true;
-          break;
+        // Because `sorted` is in ascending `top` order, once `ref.bottom < cur.top`
+        // no current or future item can achieve non-negative overlap.
+        if (ref.bottom < cur.top) {
+          continue;
+        }
+        activeRowGroups[writeIdx++] = group;
+        if (!placed) {
+          const refAtom = group[0].atom;
+          const overlap = Math.min(ref.bottom, cur.bottom) - Math.max(ref.top, cur.top);
+          const minH = Math.min(ref.height, cur.height);
+          const wRatio =
+            Math.max(ref.width, cur.width) / Math.max(1, Math.min(ref.width, cur.width));
+          if (
+            refAtom.subKind === item.atom.subKind &&
+            refAtom.controlTag === item.atom.controlTag &&
+            refAtom.controlGroupId === item.atom.controlGroupId &&
+            wRatio <= 3.0 &&
+            overlap >= minH * 0.5 &&
+            Math.abs(ref.height - cur.height) <= 4
+          ) {
+            group.push(item);
+            placed = true;
+          }
         }
       }
-      if (!placed) rowGroups.push([item]);
+      activeRowGroups.length = writeIdx;
+      if (!placed) {
+        const created = [item];
+        rowGroups.push(created);
+        activeRowGroups.push(created);
+      }
     }
 
     for (const group of rowGroups) {
@@ -271,26 +286,55 @@ export function evaluatePeerOpticalFindings(
         a.metrics.pillRect.top - b.metrics.pillRect.top,
     );
 
+    interface ActiveColCluster {
+      readonly items: PillOpticalMeasurement[];
+      readonly refLeft: number;
+      minTop: number;
+      maxBottom: number;
+    }
     const colClusters: PillOpticalMeasurement[][] = [];
+    const activeColClusters: ActiveColCluster[] = [];
     for (const item of sorted) {
+      const cur = item.metrics.pillRect;
       let placed = false;
-      for (const cluster of colClusters) {
-        const ref = cluster[0];
-        if (Math.abs(ref.metrics.pillRect.left - item.metrics.pillRect.left) <= 2) {
-          const overlapsVertically = cluster.some(
-            (existing) =>
-              Math.min(existing.metrics.pillRect.bottom, item.metrics.pillRect.bottom) -
-                Math.max(existing.metrics.pillRect.top, item.metrics.pillRect.top) >
-              4,
-          );
+      let writeIdx = 0;
+      for (let c = 0; c < activeColClusters.length; c++) {
+        const cluster = activeColClusters[c];
+        // `sorted` is ascending by `left`, so any cluster with `refLeft < cur.left - 2`
+        // can never match `item` or any subsequent item.
+        if (cluster.refLeft < cur.left - 2) {
+          continue;
+        }
+        activeColClusters[writeIdx++] = cluster;
+        if (!placed && Math.abs(cluster.refLeft - cur.left) <= 2) {
+          const overlapsVertically =
+            cur.top < cluster.maxBottom - 4 &&
+            cur.bottom > cluster.minTop + 4 &&
+            cluster.items.some(
+              (existing) =>
+                Math.min(existing.metrics.pillRect.bottom, cur.bottom) -
+                  Math.max(existing.metrics.pillRect.top, cur.top) >
+                4,
+            );
           if (!overlapsVertically) {
-            cluster.push(item);
+            cluster.items.push(item);
+            if (cur.top < cluster.minTop) cluster.minTop = cur.top;
+            if (cur.bottom > cluster.maxBottom) cluster.maxBottom = cur.bottom;
             placed = true;
-            break;
           }
         }
       }
-      if (!placed) colClusters.push([item]);
+      activeColClusters.length = writeIdx;
+      if (!placed) {
+        const items = [item];
+        colClusters.push(items);
+        activeColClusters.push({
+          items,
+          refLeft: cur.left,
+          minTop: cur.top,
+          maxBottom: cur.bottom,
+        });
+      }
     }
 
     for (const cluster of colClusters) {

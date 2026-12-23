@@ -193,6 +193,54 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
   // =========================================================================
   const isEdgeDockedOverlayLayer = layerKind === 'drawer' || layerKind === 'sheet';
   if (viewport.width >= 320 && !isEdgeDockedOverlayLayer) {
+    // Pre-index side-fixed edge tabs and flush-edge button/pill controls once in O(N)
+    // so edge-partner lookups never degenerate into O(N^2) full-array scans.
+    const leftEdgeTabs: VisualAtom[] = [];
+    const rightEdgeTabs: VisualAtom[] = [];
+    const leftEdgeControls: VisualAtom[] = [];
+    const rightEdgeControls: VisualAtom[] = [];
+    for (const peer of canonicalAtoms) {
+      if (peer.kind !== 'control') continue;
+      const onLeft = peer.rect.left >= 0 && peer.rect.left <= 1.5;
+      const onRight =
+        viewport.width - peer.rect.right >= 0 && viewport.width - peer.rect.right <= 1.5;
+      if (!onLeft && !onRight) continue;
+      if (peer.isSideFixedEdgeTab === true && peer.subKind !== 'field') {
+        if (onLeft) leftEdgeTabs.push(peer);
+        if (onRight) rightEdgeTabs.push(peer);
+      }
+      if (
+        (peer.subKind === 'button' || peer.subKind === 'pill') &&
+        peer.rect.width <= 72 &&
+        peer.rect.height <= 96
+      ) {
+        if (onLeft) leftEdgeControls.push(peer);
+        if (onRight) rightEdgeControls.push(peer);
+      }
+    }
+    const byTopAsc = (a: VisualAtom, b: VisualAtom) => a.rect.top - b.rect.top;
+    leftEdgeControls.sort(byTopAsc);
+    rightEdgeControls.sort(byTopAsc);
+    const hasSymmetricPartnerIn = (pool: readonly VisualAtom[], atom: VisualAtom): boolean => {
+      if (pool.length === 0) return false;
+      const minTop = atom.rect.top - 8;
+      const maxTop = atom.rect.top + 8;
+      let lo = 0;
+      let hi = pool.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (pool[mid].rect.top < minTop) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let i = lo; i < pool.length && pool[i].rect.top <= maxTop; i++) {
+        const peer = pool[i];
+        if (peer.id !== atom.id && Math.abs(peer.rect.height - atom.rect.height) <= 8) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     for (const atom of canonicalAtoms) {
       if (session.isFindingsFull()) break;
       if (atom.ancestorAtomIds.length > 0) continue;
@@ -210,20 +258,15 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
         const isFlushLeft = atom.rect.left >= 0 && atom.rect.left <= 1.5;
         const isFlushRight =
           viewport.width - atom.rect.right >= 0 && viewport.width - atom.rect.right <= 1.5;
-        const hasVerticalEdgeTabPeer =
-          (isFlushLeft || isFlushRight) &&
-          canonicalAtoms.some(
-            (peer) =>
-              peer.id !== atom.id &&
-              peer.isSideFixedEdgeTab === true &&
-              peer.kind === 'control' &&
-              peer.subKind !== 'field' &&
-              verticalOverlap(peer, atom) <= 4 &&
-              (isFlushLeft
-                ? peer.rect.left >= 0 && peer.rect.left <= 1.5
-                : viewport.width - peer.rect.right >= 0 &&
-                  viewport.width - peer.rect.right <= 1.5),
-          );
+        const tabPool = isFlushLeft ? leftEdgeTabs : isFlushRight ? rightEdgeTabs : [];
+        let hasVerticalEdgeTabPeer = false;
+        for (let i = 0; i < tabPool.length; i++) {
+          const peer = tabPool[i];
+          if (peer.id !== atom.id && verticalOverlap(peer, atom) <= 4) {
+            hasVerticalEdgeTabPeer = true;
+            break;
+          }
+        }
         if (hasVerticalEdgeTabPeer) continue;
       }
       if (
@@ -254,19 +297,7 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
         const hasSymmetricEdgePartner =
           (isOnLeft || isOnRight) &&
           (atom.controlTag === 'icon-button' || (atom.rect.width <= 64 && atom.rect.height <= 80)) &&
-          canonicalAtoms.some(
-            (peer) =>
-              peer.id !== atom.id &&
-              peer.kind === 'control' &&
-              (peer.subKind === 'button' || peer.subKind === 'pill') &&
-              peer.rect.width <= 72 &&
-              peer.rect.height <= 96 &&
-              Math.abs(peer.rect.top - atom.rect.top) <= 8 &&
-              Math.abs(peer.rect.height - atom.rect.height) <= 8 &&
-              (isOnLeft
-                ? viewport.width - peer.rect.right >= 0 && viewport.width - peer.rect.right <= 1.5
-                : peer.rect.left >= 0 && peer.rect.left <= 1.5),
-          );
+          hasSymmetricPartnerIn(isOnLeft ? rightEdgeControls : leftEdgeControls, atom);
         if (isArrowControl || hasSymmetricEdgePartner) {
           continue;
         }

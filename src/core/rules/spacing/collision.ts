@@ -99,6 +99,18 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
 
   if (collisionCandidates.length < 2 || !sharedAtomIndex) return;
   const isCollisionEntry = (entry: FrameAtomIndexEntry): boolean => entry.isCollision;
+  const compoundExemptSets = new Map<VisualAtom, ReadonlySet<string>>();
+  const hasCompoundExemption = (atom: VisualAtom, peerId: string): boolean => {
+    const ids = atom.compoundExemptIds;
+    if (!ids || ids.length === 0) return false;
+    if (ids.length <= 4) return ids.includes(peerId);
+    let set = compoundExemptSets.get(atom);
+    if (!set) {
+      set = new Set(ids);
+      compoundExemptSets.set(atom, set);
+    }
+    return set.has(peerId);
+  };
   const ruleBudget = session.createRuleSpatialBudget();
   const initialBudget = {
     nodes: ruleBudget.nodesRemaining,
@@ -152,8 +164,8 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
         (peer.embeddedInControlId !== undefined && peer.embeddedInControlId === cur.id) ||
         (cur.associatedControlId !== undefined && cur.associatedControlId === peer.id) ||
         (peer.associatedControlId !== undefined && peer.associatedControlId === cur.id) ||
-        cur.compoundExemptIds?.includes(peer.id) ||
-        peer.compoundExemptIds?.includes(cur.id)
+        hasCompoundExemption(cur, peer.id) ||
+        hasCompoundExemption(peer, cur.id)
       ) {
         continue;
       }

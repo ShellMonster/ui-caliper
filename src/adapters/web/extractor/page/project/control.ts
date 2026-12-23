@@ -647,18 +647,20 @@ export function resolveRatingBadge(
   }
   const starGlyphCount = ((item.el.textContent ?? '').match(/[★☆⭐✭✮✯✰]/g) ?? []).length;
   if (starGlyphCount >= 3) return true;
-  const svgs = Array.from(item.el.querySelectorAll('svg')).slice(0, 12);
+  const svgList = item.el.querySelectorAll('svg');
+  const svgLimit = Math.min(svgList.length, 12);
   const compactSvgs: DOMRect[] = [];
-  for (const svg of svgs) {
+  for (let si = 0; si < svgLimit; si++) {
+    const svg = svgList[si];
     const sr = ctx.getRect(svg);
     if (sr.width >= 6 && sr.width <= 28 && sr.height >= 6 && sr.height <= 28) {
       compactSvgs.push(sr);
     } else if (sr.height >= 8 && sr.height <= 28 && sr.width >= sr.height * 2.5) {
-      const shapes = Array.from(svg.querySelectorAll('path, polygon, use'));
+      const shapes = svg.querySelectorAll('path, polygon, use');
       if (shapes.length >= 3) return true;
       let subpathCount = 0;
-      for (const sh of shapes) {
-        const d = sh.getAttribute('d');
+      for (let shi = 0; shi < shapes.length; shi++) {
+        const d = shapes[shi].getAttribute('d');
         if (d) {
           const mCount = (d.match(/[Mm]/g) ?? []).length;
           if (mCount > subpathCount) subpathCount = mCount;

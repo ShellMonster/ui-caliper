@@ -92,27 +92,6 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
       h.visualBelowGapPx >= 0
         ? round2(Math.min(nearestBelow.gap, h.visualBelowGapPx))
         : nearestBelow?.gap;
-    const isTopmostPageHeading =
-      h.tag === 'h1' ||
-      (!hasH1OnPage &&
-        h.tag === 'h2' &&
-        !h.inNavContainer &&
-        !h.inAsideContainer &&
-        h.ancestorAtomIds.length === 0 &&
-        nearestAbove !== null &&
-        (nearestAbove.atom.inNavContainer === true ||
-          nearestAbove.atom.inCardHeader === true ||
-          (nearestAbove.atom.kind === 'control' &&
-            !canonicalAtoms.some(
-              (other) =>
-                other.id !== h.id &&
-                !other.inNavContainer &&
-                !other.inAsideContainer &&
-                (other.kind === 'card' || other.kind === 'table' || other.kind === 'heading') &&
-                other.rect.bottom <= h.rect.top + 2 &&
-                horizontalOverlap(h, other) >= Math.min(h.rect.width, other.rect.width) * 0.25,
-            ))));
-
     const curHeadingLevel = parseHeadingLevel(h.tag);
     const aboveHeadingLevel =
       nearestAbove && nearestAbove.atom.kind === 'heading'
@@ -163,7 +142,6 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
         'head-cramped',
       );
     } else if (
-      !isTopmostPageHeading &&
       !isTightSubtitlePair &&
       nearestAbove &&
       nearestBelow &&
@@ -171,6 +149,51 @@ export function checkHeadingProximity(session: SpacingEvalSession): void {
       effectiveBelowGap >= 8 &&
       nearestAbove.gap <= effectiveBelowGap - 2
     ) {
+      let isTopmostPageHeading = h.tag === 'h1';
+      if (
+        !isTopmostPageHeading &&
+        !hasH1OnPage &&
+        h.tag === 'h2' &&
+        !h.inNavContainer &&
+        !h.inAsideContainer &&
+        h.ancestorAtomIds.length === 0
+      ) {
+        if (nearestAbove.atom.inNavContainer === true || nearestAbove.atom.inCardHeader === true) {
+          isTopmostPageHeading = true;
+        } else if (nearestAbove.atom.kind === 'control') {
+          const upperBlockQuery = sharedAtomIndex.queryBounded(
+            h.rect.left,
+            Number.NEGATIVE_INFINITY,
+            h.rect.right,
+            h.rect.top + 2,
+            {
+              maxResults: 1,
+              budget: ruleBudget,
+              predicate: (entry) => {
+                const other = entry.atom;
+                return (
+                  other.id !== h.id &&
+                  !other.inNavContainer &&
+                  !other.inAsideContainer &&
+                  (other.kind === 'card' || other.kind === 'table' || other.kind === 'heading') &&
+                  other.rect.bottom <= h.rect.top + 2 &&
+                  horizontalOverlap(h, other) >= Math.min(h.rect.width, other.rect.width) * 0.25
+                );
+              },
+            },
+          );
+          if (!upperBlockQuery.complete && upperBlockQuery.items.length === 0) {
+            session.consumeCandidateStats(
+              upperBlockQuery.entriesVisited,
+              true,
+              DEFAULT_SPATIAL_MAX_ENTRIES,
+            );
+            continue;
+          }
+          isTopmostPageHeading = upperBlockQuery.items.length === 0;
+        }
+      }
+      if (isTopmostPageHeading) continue;
       const invDelta = round2(effectiveBelowGap - nearestAbove.gap);
       session.pushFinding(
         'heading-proximity-violation',
