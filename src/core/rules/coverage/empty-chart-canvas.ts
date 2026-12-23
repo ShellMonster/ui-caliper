@@ -20,10 +20,10 @@ function round4(n: number): number {
 
 /**
  * Pure L0 evaluator for `empty-chart-canvas`.
- * Requires non-empty-state structural chart evidence (`ticks >= 2 || legend || explicit`),
- * plot >= 120x60, remaining unexcluded area >= 80%, full bounded pixel check strictly
- * `uniformCount > 0.99 * validCount` (99.00% exact does NOT fail), and 0 credible data ink
- * streaks/dots (single-dot / 1px-line counterexamples pass).
+ * - Whenever pixel inspection is truncated/inconclusive (`inspection.truncated === true`),
+ *   NEVER emits `empty-chart-canvas` (marks verdict `unverified` and records skip).
+ * - Strictly requires `uniformCount > 0.99 * validCount` AND zero credible data ink
+ *   (honoring single 1px data dots, near-edge dots, 1px lines, and explicit empty states).
  */
 export function evaluateEmptyChartCanvas(
   witnesses: readonly PlotWitness[],
@@ -98,7 +98,6 @@ export function evaluateEmptyChartCanvas(
       continue;
     }
 
-    // Verify excluded axis/legend overlays leave >= 80% of plot area inspectable.
     const plotArea = w.plot.width * w.plot.height;
     let excludedArea = 0;
     for (const ex of w.exclude) {
@@ -152,17 +151,40 @@ export function evaluateEmptyChartCanvas(
       continue;
     }
 
-    // Strict inequality: `uniformCount > 0.99 * validCount` AND zero credible data ink.
-    const strictlyEmpty =
-      inspection.uniformCount > UNIFORMITY_THRESHOLD * inspection.validCount &&
-      !inspection.hasCredibleDataInk;
+    // If data ink was detected even during strided inspection, chart definitely has data!
+    if (inspection.hasCredibleDataInk) {
+      verdicts.push({
+        subject: w.subject,
+        rule: 'empty-chart-canvas',
+        state: 'passed',
+        reason: 'data-ink-detected',
+      });
+      continue;
+    }
 
+    // Contract invariant: never emit `empty-chart-canvas` when pixel inspection was truncated/strided!
+    if (inspection.truncated) {
+      verdicts.push({
+        subject: w.subject,
+        rule: 'empty-chart-canvas',
+        state: 'unverified',
+        reason: 'pixel-inspection-truncated',
+      });
+      skips.push({
+        rule: 'empty-chart-canvas',
+        witnessId: w.subject.id,
+        reason: 'pixel-inspection-truncated',
+      });
+      continue;
+    }
+
+    const strictlyEmpty = inspection.uniformCount > UNIFORMITY_THRESHOLD * inspection.validCount;
     if (!strictlyEmpty) {
       verdicts.push({
         subject: w.subject,
         rule: 'empty-chart-canvas',
         state: 'passed',
-        reason: inspection.hasCredibleDataInk ? 'data-ink-detected' : 'non-uniform-plot',
+        reason: 'non-uniform-plot',
       });
       continue;
     }

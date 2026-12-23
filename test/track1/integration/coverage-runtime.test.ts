@@ -69,7 +69,7 @@ describe('Track B1 — Enhanced Coverage Runtime (0.8.4 Integration)', () => {
         await page.evaluate(() => document.head.querySelectorAll('style[data-caliper-anim-shield]').length),
       ).toBe(1);
 
-      await restoreAnimationShield(page);
+      await restoreAnimationShield(page, q.animationShieldToken);
       expect(
         await page.evaluate(() => document.head.querySelectorAll('style[data-caliper-anim-shield]').length),
       ).toBe(0);

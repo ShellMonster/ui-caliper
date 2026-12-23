@@ -34,7 +34,8 @@ export interface ParsedCoverageOptions {
   readonly extendedChecks: boolean;
   readonly coverageMode: CoverageMode;
   readonly folds: number;
-  readonly fullPage: boolean;
+  /** Records whether `--full-page` was requested without re-triggering mutual exclusion in `planCoverage`. */
+  readonly fullPageApplied: boolean;
   readonly colorScheme: CoverageColorScheme;
   readonly cdpUrl?: string;
   readonly storageState?: string;
@@ -43,7 +44,7 @@ export interface ParsedCoverageOptions {
   readonly maxObservations: number;
 }
 
-const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
 function parseBool(value: unknown, field: string, fallback: boolean): boolean {
   if (value === undefined) return fallback;
@@ -85,8 +86,8 @@ function parseIntRange(value: unknown, field: string, min: number, max: number):
 }
 
 /**
- * Validates that a `--cdp-url` points strictly to a local Chromium loopback endpoint.
- * Never embeds sensitive query parameters or credentials in error messages.
+ * Validates that a `--cdp-url` points strictly to a local Chromium loopback endpoint
+ * (`127.0.0.1` or `localhost`). Never embeds credentials or raw tokens in errors.
  */
 export function validateLocalCdpUrl(rawUrl: string): string {
   let parsed: URL;
@@ -102,7 +103,7 @@ export function validateLocalCdpUrl(rawUrl: string): string {
     throw new RangeError('cdpUrl must not embed credentials');
   }
   if (!LOCAL_CDP_HOSTS.has(parsed.hostname.toLowerCase())) {
-    throw new RangeError('cdpUrl must target a local loopback host (127.0.0.1, localhost, or ::1)');
+    throw new RangeError('cdpUrl must target a local loopback host (127.0.0.1 or localhost)');
   }
   return rawUrl;
 }
@@ -110,9 +111,9 @@ export function validateLocalCdpUrl(rawUrl: string): string {
 /**
  * Parses and validates all Track B1 coverage options and enforces mutual-exclusion contracts:
  * - `--folds` and `--full-page` cannot be specified together.
- * - `--cdp-url` is mutually exclusive with `storageState`, `sharedSession`, `folds > 1`,
- *   `fullPage`, `colorScheme: 'both'`, `consentMode: 'dismiss'`, `exploreLayers`,
- *   `focusProbe`, and `responsiveSweep`.
+ * - `--full-page` or `--folds > 1` enters `enhanced` coverageMode unless explicitly overridden.
+ * - Normalized output omits raw `fullPage` (exposes `fullPageApplied`) so spreading it into
+ *   `planCoverage` never triggers a false mutual-exclusion error.
  */
 export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCoverageOptions {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -121,20 +122,20 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
 
   const extendedChecks = parseBool(input.extendedChecks, 'extendedChecks', false);
 
-  let coverageMode: CoverageMode = 'legacy';
-  if (input.coverageMode !== undefined) {
-    if (input.coverageMode !== 'legacy' && input.coverageMode !== 'enhanced') {
-      throw new RangeError('coverageMode must be "legacy" or "enhanced"');
-    }
-    coverageMode = input.coverageMode;
-  }
-
   const rawFolds = parseIntRange(input.folds, 'folds', MIN_FOLDS, MAX_FOLDS);
   const fullPage = parseBool(input.fullPage, 'fullPage', false);
   if (rawFolds !== undefined && fullPage) {
     throw new RangeError('folds and fullPage are mutually exclusive; specify only one');
   }
   const folds = fullPage ? FULL_PAGE_FOLD_CAP : (rawFolds ?? MIN_FOLDS);
+
+  let coverageMode: CoverageMode = fullPage || folds > 1 ? 'enhanced' : 'legacy';
+  if (input.coverageMode !== undefined) {
+    if (input.coverageMode !== 'legacy' && input.coverageMode !== 'enhanced') {
+      throw new RangeError('coverageMode must be "legacy" or "enhanced"');
+    }
+    coverageMode = input.coverageMode;
+  }
 
   let colorScheme: CoverageColorScheme = 'light';
   if (input.colorScheme !== undefined) {
@@ -160,7 +161,6 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
     parseIntRange(input.maxObservations, 'maxObservations', 1, HARD_MAX_OBSERVATIONS) ??
     DEFAULT_MAX_OBSERVATIONS;
 
-  // Enforce strict CDP read-only lease mutual exclusions
   if (cdpUrl) {
     const conflicts: string[] = [];
     if (storageState) conflicts.push('storageState');
@@ -182,7 +182,7 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
     extendedChecks,
     coverageMode,
     folds,
-    fullPage,
+    fullPageApplied: fullPage,
     colorScheme,
     ...(cdpUrl ? { cdpUrl } : {}),
     ...(storageState ? { storageState } : {}),

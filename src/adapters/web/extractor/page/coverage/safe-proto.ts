@@ -1,8 +1,24 @@
+import type { BoxRect } from '../../../../../core/types/bounds.js';
+import { parseCssRgba } from '../../../page-shared/paint.js';
+import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+
 /**
- * Prototype-pollution-safe primitives for browser page coverage collectors.
+ * Prototype-pollution-safe and cross-realm-safe primitives for browser page coverage collectors.
  * Broken third-party polyfills (e.g. Plone `String.prototype.startsWith` on tu-dresden.de)
- * must never crash extraction. Avoid `String.prototype.startsWith/endsWith/includes` here.
+ * and cross-realm `<iframe>` elements must never crash or fail `instanceof` checks.
  */
+
+export const MAX_COVERAGE_DOM_NODES = 4000;
+export const MAX_COVER_CANDIDATES_GLOBAL = 64;
+export const MAX_COVER_RAYS_GLOBAL = 320;
+export const MAX_ACTION_WITNESSES_GLOBAL = 48;
+export const MAX_PLOT_WITNESSES_GLOBAL = 8;
+export const MAX_TOKEN_WITNESSES_GLOBAL = 128;
+export const MAX_TOKEN_RANGE_PROBES_GLOBAL = 512;
+export const MAX_PIN_WITNESSES_GLOBAL = 32;
+export const MAX_BUTTON_CORNERS_GLOBAL = 128;
+export const MAX_RECALL_FACTS_GLOBAL = 128;
+export const MAX_VISIBLE_FRAMES_GLOBAL = 4;
 
 export interface FourCornerRadii {
   readonly tl: number;
@@ -14,6 +30,61 @@ export interface FourCornerRadii {
 export interface CornerAxisPair {
   readonly rx: number;
   readonly ry: number;
+}
+
+export interface ScopeDomIndex {
+  readonly elements: readonly Element[];
+  readonly textNodes: readonly Text[];
+  readonly iframes: readonly HTMLIFrameElement[];
+  readonly surfaces: readonly Element[];
+  readonly tables: readonly Element[];
+  readonly nodesVisited: number;
+  readonly truncated: boolean;
+}
+
+export interface SharedCoverageBudget {
+  domNodesVisited: number;
+  coverCandidates: number;
+  coverRays: number;
+  actionCount: number;
+  plotCount: number;
+  tokenCount: number;
+  tokenRangeProbes: number;
+  pinCount: number;
+  buttonCornerCount: number;
+  recallCount: number;
+  framesVisited: number;
+  witnessSeq: number;
+  recallSeq: number;
+  nextWitnessId(prefix: string): string;
+  nextRecallId(): string;
+}
+
+export function createSharedCoverageBudget(): SharedCoverageBudget {
+  const state: SharedCoverageBudget = {
+    domNodesVisited: 0,
+    coverCandidates: 0,
+    coverRays: 0,
+    actionCount: 0,
+    plotCount: 0,
+    tokenCount: 0,
+    tokenRangeProbes: 0,
+    pinCount: 0,
+    buttonCornerCount: 0,
+    recallCount: 0,
+    framesVisited: 0,
+    witnessSeq: 0,
+    recallSeq: 0,
+    nextWitnessId(prefix: string): string {
+      state.witnessSeq++;
+      return `${prefix}-${state.witnessSeq}`;
+    },
+    nextRecallId(): string {
+      state.recallSeq++;
+      return `R-${state.recallSeq}`;
+    },
+  };
+  return state;
 }
 
 export function safeStartsWith(str: string, prefix: string): boolean {
@@ -59,11 +130,283 @@ export function parseCssPx(value: string | null | undefined): number {
   return Number.isFinite(num) && num >= 0 ? num : 0;
 }
 
+export function isHtmlElementInRealm(node: Node | null | undefined): node is HTMLElement {
+  if (!node || node.nodeType !== 1) return false;
+  const win = node.ownerDocument?.defaultView;
+  if (win && typeof (win as Window & { HTMLElement?: unknown }).HTMLElement === 'function') {
+    return node instanceof (win as Window & { HTMLElement: typeof HTMLElement }).HTMLElement;
+  }
+  return typeof (node as HTMLElement).offsetWidth === 'number';
+}
+
+export function isShadowRootInRealm(node: Node | null | undefined): node is ShadowRoot {
+  return Boolean(node && node.nodeType === 11 && 'host' in node);
+}
+
+export function getComposedParentInRealm(el: Element): Element | null {
+  const assignedSlot = (el as HTMLElement & { assignedSlot?: Element | null }).assignedSlot;
+  if (assignedSlot && assignedSlot.nodeType === 1) return assignedSlot;
+  if (el.parentElement) return el.parentElement;
+  const root = el.getRootNode();
+  if (isShadowRootInRealm(root) && root.host && root.host.nodeType === 1) {
+    return root.host;
+  }
+  return null;
+}
+
+export function hasVisualChromeInRealm(
+  el: Element,
+  getStyle: ElementReadCache['getStyle'],
+): boolean {
+  const ns = getStyle(el);
+  const hasBorder =
+    (parseCssPx(ns.borderTopWidth) >= 0.5 && ns.borderTopStyle !== 'none' && ns.borderTopStyle !== 'hidden') ||
+    (parseCssPx(ns.borderBottomWidth) >= 0.5 && ns.borderBottomStyle !== 'none' && ns.borderBottomStyle !== 'hidden') ||
+    (parseCssPx(ns.borderLeftWidth) >= 0.5 && ns.borderLeftStyle !== 'none' && ns.borderLeftStyle !== 'hidden') ||
+    (parseCssPx(ns.borderRightWidth) >= 0.5 && ns.borderRightStyle !== 'none' && ns.borderRightStyle !== 'hidden');
+  const hasShadow = Boolean(ns.boxShadow && ns.boxShadow !== 'none' && ns.boxShadow.length > 4);
+  const bg = parseCssRgba(ns.backgroundColor);
+  const hasBg = bg !== null && bg[3] >= 0.02;
+  return hasBg || hasBorder || hasShadow;
+}
+
 /**
- * Parses a single CSS corner radius longhand (e.g. `"6px"`, `"50%"`, `"8px 4px"`)
- * into `[rx, ry]` in CSS pixels using element border-box width/height.
- * Returns `null` for unresolvable expressions (`calc(...)`, etc.) rather than guessing 0.
+ * Parses all `opacity(...)` functions inside a CSS `filter` string (e.g. `opacity(0.1)` or `opacity(10%)`)
+ * and returns their product in `[0, 1]`.
  */
+export function parseFilterOpacity(filterValue: string | null | undefined): number {
+  if (typeof filterValue !== 'string' || filterValue.length === 0 || filterValue === 'none') {
+    return 1;
+  }
+  if (!safeIncludes(safeLower(filterValue), 'opacity(')) return 1;
+  const re = /opacity\(\s*([\d.]+)(%?)\s*\)/gi;
+  let product = 1;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(filterValue)) !== null) {
+    const raw = Number.parseFloat(m[1]);
+    if (!Number.isFinite(raw)) continue;
+    const val = m[2] === '%' ? raw / 100 : raw;
+    product *= Math.max(0, Math.min(1, val));
+  }
+  return product;
+}
+
+/**
+ * Computes effective composited opacity along the composed ancestor chain,
+ * multiplying BOTH `style.opacity` AND `filter: opacity(...)`.
+ */
+export function getEffectiveOpacity(
+  el: Element,
+  getStyle: ElementReadCache['getStyle'],
+): number {
+  let effective = 1;
+  let cur: Element | null = el;
+  let hops = 0;
+  while (cur && hops < 24) {
+    hops++;
+    const cs = getStyle(cur);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') {
+      return 0;
+    }
+    const op = Number.parseFloat(cs.opacity);
+    if (Number.isFinite(op)) effective *= Math.max(0, Math.min(1, op));
+    effective *= parseFilterOpacity(cs.filter);
+    if (effective <= 0.001) return 0;
+    if (cur === cur.ownerDocument?.documentElement) break;
+    cur = getComposedParentInRealm(cur);
+  }
+  return effective;
+}
+
+/**
+ * Checks if an element is disabled, hidden, inside `[inert]`, or inside a disabled `<fieldset>`
+ * (respecting the HTML spec exception for the fieldset's first `<legend>` child).
+ */
+export function isDisabledOrInertInRealm(el: Element): boolean {
+  if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return true;
+  let cur: Element | null = el;
+  let prev: Element | null = null;
+  let hops = 0;
+  while (cur && hops < 24) {
+    hops++;
+    if (cur.hasAttribute('hidden') || cur.hasAttribute('inert') || cur.getAttribute('aria-hidden') === 'true') {
+      return true;
+    }
+    if (cur.tagName === 'FIELDSET' && cur.hasAttribute('disabled') && prev !== null) {
+      // Find first direct `<legend>` child of this `<fieldset>`.
+      let firstLegend: Element | null = null;
+      for (let c = cur.firstElementChild; c; c = c.nextElementSibling) {
+        if (c.tagName === 'LEGEND') {
+          firstLegend = c;
+          break;
+        }
+      }
+      if (!firstLegend || (prev !== firstLegend && !firstLegend.contains(el))) {
+        return true;
+      }
+    }
+    prev = cur;
+    if (cur === cur.ownerDocument?.documentElement) break;
+    cur = getComposedParentInRealm(cur);
+  }
+  return false;
+}
+
+export function intersectBoxRectsInRealm(a: BoxRect, b: BoxRect): BoxRect | null {
+  const left = Math.max(a.left, b.left);
+  const top = Math.max(a.top, b.top);
+  const right = Math.min(a.right, b.right);
+  const bottom = Math.min(a.bottom, b.bottom);
+  if (right - left <= 0.25 || bottom - top <= 0.25) return null;
+  const width = safeRound2(right - left);
+  const height = safeRound2(bottom - top);
+  return {
+    left: safeRound2(left),
+    top: safeRound2(top),
+    right: safeRound2(right),
+    bottom: safeRound2(bottom),
+    width,
+    height,
+    midX: safeRound2(left + width / 2),
+    midY: safeRound2(top + height / 2),
+  };
+}
+
+/**
+ * Realm-safe effective clipping rectangle intersecting the viewport and all ancestor
+ * `overflow: auto|scroll|hidden|clip` containers along the containing-block chain.
+ */
+export function getEffectiveClipRectInRealm(
+  el: Element,
+  vw: number,
+  vh: number,
+  cache: ElementReadCache,
+): BoxRect {
+  let left = 0;
+  let top = 0;
+  let right = vw;
+  let bottom = vh;
+  const doc = el.ownerDocument;
+  let cur: Element | null = el;
+  let hops = 0;
+  while (cur && hops < 24) {
+    hops++;
+    const cs = cache.getStyle(cur);
+    const pos = cs.position;
+    let next: Element | null;
+    if (pos === 'fixed') {
+      next = null;
+    } else if (pos === 'absolute' && isHtmlElementInRealm(cur)) {
+      const op: Element | null = cur.offsetParent;
+      if (op && op === doc?.body && cache.getStyle(op).position === 'static') {
+        next = null;
+      } else {
+        next = op;
+      }
+    } else {
+      next = getComposedParentInRealm(cur);
+    }
+    if (!next || next === doc?.body || next === doc?.documentElement) break;
+
+    const ns = cache.getStyle(next);
+    const clipsX = /(auto|scroll|hidden|clip)/.test(ns.overflowX);
+    const clipsY = /(auto|scroll|hidden|clip)/.test(ns.overflowY);
+    if ((clipsX || clipsY) && ns.display !== 'contents' && ns.display !== 'inline') {
+      const cr = cache.getRect(next);
+      const ow = isHtmlElementInRealm(next) ? next.offsetWidth || cr.width || 1 : cr.width || 1;
+      const oh = isHtmlElementInRealm(next) ? next.offsetHeight || cr.height || 1 : cr.height || 1;
+      const cl = isHtmlElementInRealm(next) ? next.clientLeft : 0;
+      const ct = isHtmlElementInRealm(next) ? next.clientTop : 0;
+      const cw = isHtmlElementInRealm(next) ? next.clientWidth : cr.width;
+      const ch = isHtmlElementInRealm(next) ? next.clientHeight : cr.height;
+      if (clipsX) {
+        const sx = cr.width / ow;
+        const l = cr.left + cl * sx;
+        left = Math.max(left, l);
+        right = Math.min(right, l + cw * sx);
+      }
+      if (clipsY) {
+        const sy = cr.height / oh;
+        const t = cr.top + ct * sy;
+        top = Math.max(top, t);
+        bottom = Math.min(bottom, t + ch * sy);
+      }
+    }
+    cur = next;
+  }
+  const width = safeRound2(Math.max(0, right - left));
+  const height = safeRound2(Math.max(0, bottom - top));
+  return {
+    left: safeRound2(left),
+    top: safeRound2(top),
+    right: safeRound2(Math.max(left, right)),
+    bottom: safeRound2(Math.max(top, bottom)),
+    width,
+    height,
+    midX: safeRound2(left + width / 2),
+    midY: safeRound2(top + height / 2),
+  };
+}
+
+/**
+ * Single bounded read-only DOM walk per scope producing a shared `ScopeDomIndex`
+ * consumed by all coverage collectors (paint, action, chart, token, sticky, frames, recall).
+ * Guarantees `truncated === true` whenever unvisited nodes remain beyond `budget`.
+ */
+export function buildScopeDomIndex(
+  root: Element,
+  doc: Document,
+  budget: SharedCoverageBudget,
+  maxTotalNodes: number = MAX_COVERAGE_DOM_NODES,
+): ScopeDomIndex {
+  const elements: Element[] = [];
+  const textNodes: Text[] = [];
+  const iframes: HTMLIFrameElement[] = [];
+  const surfaces: Element[] = [];
+  const tables: Element[] = [];
+  let nodesVisited = 0;
+  let truncated = false;
+
+  const walker = doc.createTreeWalker(root, 5 /* SHOW_ELEMENT | SHOW_TEXT */);
+  let node = walker.nextNode();
+  while (node) {
+    if (budget.domNodesVisited >= maxTotalNodes) {
+      truncated = true;
+      break;
+    }
+    budget.domNodesVisited++;
+    nodesVisited++;
+
+    if (node.nodeType === 1) {
+      const el = node as Element;
+      const tag = el.tagName;
+      if (tag !== 'SCRIPT' && tag !== 'STYLE' && tag !== 'NOSCRIPT') {
+        elements.push(el);
+        if (tag === 'IFRAME') {
+          iframes.push(el as HTMLIFrameElement);
+        } else if (tag === 'CANVAS' || tag === 'svg' || tag === 'SVG') {
+          surfaces.push(el);
+        } else if (tag === 'TABLE') {
+          tables.push(el);
+        } else {
+          const role = safeLower(el.getAttribute('role'));
+          if (role === 'table' || role === 'grid' || role === 'treegrid') {
+            tables.push(el);
+          }
+        }
+      }
+    } else if (node.nodeType === 3) {
+      const txt = node as Text;
+      if (txt.nodeValue && txt.nodeValue.length >= 4) {
+        textNodes.push(txt);
+      }
+    }
+    node = walker.nextNode();
+  }
+
+  return { elements, textNodes, iframes, surfaces, tables, nodesVisited, truncated };
+}
+
 export function parseCornerRadiusPair(
   raw: string | null | undefined,
   boxWidth: number,
@@ -97,11 +440,6 @@ export function parseCornerRadiusPair(
   return { rx, ry };
 }
 
-/**
- * Extracts and normalizes all four physical corner radii per CSS Backgrounds 3 §4.5
- * corner-overlap scaling: `f = min(1, W/(TLx+TRx), W/(BLx+BRx), H/(TLy+BLy), H/(TRy+BRy))`.
- * Returns `null` if any corner cannot be deterministically resolved.
- */
 export function extractFourCornerRadii(
   style: CSSStyleDeclaration,
   boxWidth: number,
@@ -135,11 +473,6 @@ export function extractFourCornerRadii(
   };
 }
 
-/**
- * Realm-aware CSS selector builder that always queries `el.ownerDocument` (supporting
- * same-origin `<iframe>` documents and open `ShadowRoot`s) without relying on broken
- * `String.prototype` polyfills.
- */
 export function buildRealmSelector(el: Element): string {
   const doc = el.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
@@ -170,7 +503,7 @@ export function buildRealmSelector(el: Element): string {
         const m = boundary.querySelectorAll(`#${esc}`);
         if (m.length === 1 && m[0] === node) return `#${esc}`;
       } catch {
-        // fallback to path
+        // fallback
       }
     }
     const testId = node.getAttribute('data-testid');
@@ -204,11 +537,11 @@ export function buildRealmSelector(el: Element): string {
   let hops = 0;
   while (cur && hops <= 6) {
     const root = cur.getRootNode();
-    const isShadow = typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot;
-    const boundary: Document | ShadowRoot = isShadow ? (root as ShadowRoot) : (cur.ownerDocument ?? doc);
+    const isShadow = isShadowRootInRealm(root);
+    const boundary: Document | ShadowRoot = isShadow ? root : (cur.ownerDocument ?? doc);
     segments.unshift(buildLocal(cur, boundary));
-    if (isShadow && (root as ShadowRoot).host) {
-      cur = (root as ShadowRoot).host;
+    if (isShadow && root.host) {
+      cur = root.host;
       hops++;
     } else {
       break;

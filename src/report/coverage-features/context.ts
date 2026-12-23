@@ -42,6 +42,31 @@ const UNSCORABLE_LABELS: Record<UnscorableReason, Readonly<{ zh: string; en: str
   'zero-visible-atoms': { zh: '无可见可评原子', en: 'Zero visible scorable atoms' },
 };
 
+/**
+ * Redacts credentials (`user:pass@`), query parameters (`?token=...`), and fragments (`#...`)
+ * from any URL before projecting into JSON or HTML reports so secrets NEVER leak.
+ */
+export function sanitizeReportUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === 'about:') return trimmed;
+    return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    // Strip query/hash/credentials even on malformed or relative URL strings.
+    return trimmed
+      .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, '$1')
+      .replace(/[?#].*$/, '');
+  }
+}
+
+function sanitizeFreeTextUrls(text: string): string {
+  return text
+    .replace(/(?:https?|ws):\/\/[^\s'"<>]+/gi, (m) => sanitizeReportUrl(m))
+    .replace(/([?&](?:token|key|auth|secret|session|password|code|jwt)=)[^&\s'"<>]+/gi, '$1<redacted>');
+}
+
 export function formatUnscorableReason(
   reason: UnscorableReason,
   lang: ReportLang = 'en',
@@ -83,12 +108,17 @@ export function projectCoverageContext(
   lang: ReportLang = 'en',
 ): ProjectedCoverageContext {
   const l = normalizeReportLang(lang);
-  const redirectNotice = input.authRedirectWarning
-    ? input.authRedirectWarning
-    : input.redirectedFrom
+  const safeRedirectedFrom = input.redirectedFrom ? sanitizeReportUrl(input.redirectedFrom) : undefined;
+  const safeAuthWarning = input.authRedirectWarning
+    ? sanitizeFreeTextUrls(input.authRedirectWarning)
+    : undefined;
+
+  const redirectNotice = safeAuthWarning
+    ? safeAuthWarning
+    : safeRedirectedFrom
       ? l === 'zh'
-        ? `重定向自 ${input.redirectedFrom}`
-        : `Redirected from ${input.redirectedFrom}`
+        ? `重定向自 ${safeRedirectedFrom}`
+        : `Redirected from ${safeRedirectedFrom}`
       : undefined;
 
   return {
@@ -105,7 +135,7 @@ export function projectCoverageContext(
   };
 }
 
-/** Renders an XSS-safe HTML snippet summarizing Track B1 coverage context metadata. */
+/** Renders an XSS-safe, secret-redacted HTML snippet summarizing Track B1 coverage context metadata. */
 export function renderCoverageContextHtml(
   input: CoverageContextProjectionInput,
   lang: ReportLang = 'en',

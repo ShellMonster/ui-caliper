@@ -3,10 +3,22 @@ import type { ObservationScope } from '../../../../../core/types/scope.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { buildRealmSelector, parseCssPx, safeIncludes, safeStartsWith } from './safe-proto.js';
+import {
+  buildRealmSelector,
+  getComposedParentInRealm,
+  getEffectiveClipRectInRealm,
+  getEffectiveOpacity,
+  intersectBoxRectsInRealm,
+  MAX_VISIBLE_FRAMES_GLOBAL,
+  parseCssPx,
+  safeIncludes,
+  safeStartsWith,
+  type ScopeDomIndex,
+  type SharedCoverageBudget,
+} from './safe-proto.js';
 
 export const MAX_FRAME_DEPTH = 2;
-export const MAX_VISIBLE_FRAMES = 4;
+export const MAX_VISIBLE_FRAMES = MAX_VISIBLE_FRAMES_GLOBAL;
 
 export type AffineMatrix = readonly [number, number, number, number, number, number];
 
@@ -43,11 +55,6 @@ export function composeAffine(parent: AffineMatrix, child: AffineMatrix): Affine
   ];
 }
 
-/**
- * Transforms an axis-aligned child `BoxRect` from an iframe's viewport coordinate space
- * into the root viewport coordinate space using the frame's affine transform
- * `X = L + sx * (clientLeft + paddingLeft + x)`, `Y = T + sy * (clientTop + paddingTop + y)`.
- */
 export function mapRectWithAffine(rect: BoxRect, matrix: AffineMatrix): BoxRect {
   const [sx, , , sy, tx, ty] = matrix;
   const x1 = tx + sx * rect.left;
@@ -72,27 +79,7 @@ export function mapRectWithAffine(rect: BoxRect, matrix: AffineMatrix): BoxRect 
   };
 }
 
-function intersectClip(a: BoxRect, b: BoxRect): BoxRect | null {
-  const left = Math.max(a.left, b.left);
-  const top = Math.max(a.top, b.top);
-  const right = Math.min(a.right, b.right);
-  const bottom = Math.min(a.bottom, b.bottom);
-  if (right <= left || bottom <= top) return null;
-  const width = round2(right - left);
-  const height = round2(bottom - top);
-  return {
-    left: round2(left),
-    top: round2(top),
-    right: round2(right),
-    bottom: round2(bottom),
-    width,
-    height,
-    midX: round2(left + width / 2),
-    midY: round2(top + height / 2),
-  };
-}
-
-function hasNonAxisTransform(style: CSSStyleDeclaration): boolean {
+function hasNonAxisTransformOnElement(style: CSSStyleDeclaration): boolean {
   const tf = style.transform;
   if (!tf || tf === 'none') return false;
   if (safeStartsWith(tf, 'matrix3d(') || safeIncludes(tf, 'perspective')) return true;
@@ -108,21 +95,37 @@ function hasNonAxisTransform(style: CSSStyleDeclaration): boolean {
   );
 }
 
+/** Checks the `<iframe>` AND every composed ancestor for rotation, skew, or perspective transforms. */
+function hasNonAxisTransformInChain(el: Element, cache: ElementReadCache): boolean {
+  let cur: Element | null = el;
+  let hops = 0;
+  while (cur && hops < 24) {
+    hops++;
+    if (hasNonAxisTransformOnElement(cache.getStyle(cur))) return true;
+    if (cur === cur.ownerDocument?.documentElement) break;
+    cur = getComposedParentInRealm(cur);
+  }
+  return false;
+}
+
 /**
- * Discovers visible same-origin readable `<iframe>` scopes (depth <= 2, max 4 frames)
- * and computes exact scaled border/padding-aware coordinate stitching transforms.
+ * Discovers visible same-origin readable `<iframe>` scopes (depth <= 2, global max 4 frames).
+ * - Checks BOTH the iframe AND all ancestor containers for rotation/skew/perspective transforms.
+ * - Intersects content clip with ALL `overflow: hidden/auto/scroll/clip` ancestors and parent scope clip.
+ * - Uses shared `ScopeDomIndex.iframes` and `SharedCoverageBudget.framesVisited`.
  */
 export function discoverReadableFrames(options: {
-  readonly root: Element;
   readonly parentScope: ObservationScope;
   readonly vw: number;
   readonly vh: number;
   readonly cache: ElementReadCache;
+  readonly domIndex: ScopeDomIndex;
+  readonly budget: SharedCoverageBudget;
   readonly depth?: number;
   readonly maxDepth?: number;
   readonly maxFrames?: number;
 }): DiscoverFramesResult {
-  const { root, parentScope, vw, vh, cache } = options;
+  const { parentScope, vw, vh, cache, domIndex, budget } = options;
   const depth = options.depth ?? 0;
   const maxDepth = Math.min(MAX_FRAME_DEPTH, Math.max(0, options.maxDepth ?? MAX_FRAME_DEPTH));
   const maxFrames = Math.min(MAX_VISIBLE_FRAMES, Math.max(0, options.maxFrames ?? MAX_VISIBLE_FRAMES));
@@ -131,9 +134,8 @@ export function discoverReadableFrames(options: {
   const skips: FrameSkipRecord[] = [];
   let truncated = false;
 
-  const iframes = root.querySelectorAll('iframe');
-  for (let i = 0; i < iframes.length; i++) {
-    const iframe = iframes[i] as HTMLIFrameElement;
+  for (let i = 0; i < domIndex.iframes.length; i++) {
+    const iframe = domIndex.iframes[i];
     const selector = buildRealmSelector(iframe);
 
     if (depth >= maxDepth) {
@@ -141,18 +143,17 @@ export function discoverReadableFrames(options: {
       truncated = true;
       continue;
     }
-    if (frames.length >= maxFrames) {
+    if (budget.framesVisited >= maxFrames) {
       skips.push({ selector, reason: 'frame-limit' });
       truncated = true;
       continue;
     }
 
-    const style = cache.getStyle(iframe);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+    if (getEffectiveOpacity(iframe, cache.getStyle) < 0.05) {
       skips.push({ selector, reason: 'hidden' });
       continue;
     }
-    if (hasNonAxisTransform(style)) {
+    if (hasNonAxisTransformInChain(iframe, cache)) {
       skips.push({ selector, reason: 'rotated-or-perspective' });
       continue;
     }
@@ -172,7 +173,6 @@ export function discoverReadableFrames(options: {
     try {
       childDoc = iframe.contentDocument;
       childWin = iframe.contentWindow;
-      // Access documentElement to trigger cross-origin security check cleanly.
       if (!childDoc || !childWin || !childDoc.documentElement) {
         skips.push({ selector, reason: 'cross-origin' });
         continue;
@@ -182,6 +182,7 @@ export function discoverReadableFrames(options: {
       continue;
     }
 
+    const style = cache.getStyle(iframe);
     const ow = iframe.offsetWidth || rawRect.width || 1;
     const oh = iframe.offsetHeight || rawRect.height || 1;
     const sx = rawRect.width / ow;
@@ -203,7 +204,7 @@ export function discoverReadableFrames(options: {
     const contentW = Math.max(0, rawRect.width - sx * (iframe.clientLeft + borderRight + padLeft + padRight));
     const contentH = Math.max(0, rawRect.height - sy * (iframe.clientTop + borderBottom + padTop + padBottom));
 
-    const contentClipRaw: BoxRect = {
+    const contentClipLocal: BoxRect = {
       left: round2(originX),
       top: round2(originY),
       right: round2(originX + contentW),
@@ -213,22 +214,34 @@ export function discoverReadableFrames(options: {
       midX: round2(originX + contentW / 2),
       midY: round2(originY + contentH / 2),
     };
-    const clip = intersectClip(parentScope.clip, contentClipRaw);
-    if (!clip) {
+
+    // Intersect with ALL ancestor overflow clipping containers in the iframe's own document first!
+    const ancestorClipLocal = getEffectiveClipRectInRealm(iframe, vw, vh, cache);
+    const clippedLocal = intersectBoxRectsInRealm(contentClipLocal, ancestorClipLocal);
+    if (!clippedLocal) {
+      skips.push({ selector, reason: 'hidden' });
+      continue;
+    }
+
+    // Map the clipped local box into root viewport coordinates and intersect with parentScope.clip.
+    const clippedInRoot = mapRectWithAffine(clippedLocal, parentScope.transform);
+    const finalClip = intersectBoxRectsInRealm(parentScope.clip, clippedInRoot);
+    if (!finalClip) {
       skips.push({ selector, reason: 'hidden' });
       continue;
     }
 
     const localMatrix: AffineMatrix = [round2(sx), 0, 0, round2(sy), round2(originX), round2(originY)];
     const transform = composeAffine(parentScope.transform, localMatrix);
-    const scopeId = `${parentScope.id}/frame:${frames.length + 1}`;
+    budget.framesVisited++;
+    const scopeId = `${parentScope.id}/frame:${budget.framesVisited}`;
     const scope: ObservationScope = {
       id: scopeId,
       parent: parentScope.id,
       kind: 'frame',
       compareGroup: scopeId,
       transform,
-      clip,
+      clip: finalClip,
     };
 
     frames.push({

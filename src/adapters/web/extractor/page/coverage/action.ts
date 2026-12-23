@@ -1,24 +1,35 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
-import { getComposedParent } from '../../../page-shared/composed.js';
-import { hasVisualChrome, parseCssColorAlpha } from '../../../page-shared/paint.js';
+import { parseCssColorAlpha } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { buildRealmSelector, safeLower, safeTrim } from './safe-proto.js';
+import {
+  buildRealmSelector,
+  getComposedParentInRealm,
+  getEffectiveOpacity,
+  hasVisualChromeInRealm,
+  isDisabledOrInertInRealm,
+  MAX_ACTION_WITNESSES_GLOBAL,
+  safeLower,
+  safeTrim,
+  type ScopeDomIndex,
+  type SharedCoverageBudget,
+} from './safe-proto.js';
 
-export const MAX_ACTION_WITNESSES = 48;
+export const MAX_ACTION_WITNESSES = MAX_ACTION_WITNESSES_GLOBAL;
 
 export type ActionWitness = Extract<Witness, { readonly kind: 'action' }>;
 
 export interface CollectActionOptions {
-  readonly root: Element;
   readonly doc: Document;
   readonly vw: number;
   readonly vh: number;
   readonly scopeId: string;
   readonly frameId: string;
   readonly cache: ElementReadCache;
+  readonly domIndex: ScopeDomIndex;
+  readonly budget: SharedCoverageBudget;
   readonly maxWitnesses?: number;
 }
 
@@ -26,6 +37,19 @@ export interface CollectActionResult {
   readonly witnesses: readonly ActionWitness[];
   readonly truncated: boolean;
 }
+
+const PROSE_CONTAINER_TAGS = new Set([
+  'P',
+  'DIV',
+  'LI',
+  'SPAN',
+  'TD',
+  'SECTION',
+  'ARTICLE',
+  'BLOCKQUOTE',
+  'FIGCAPTION',
+  'DD',
+]);
 
 function isActionCandidateElement(el: Element): boolean {
   const tag = el.tagName;
@@ -35,38 +59,29 @@ function isActionCandidateElement(el: Element): boolean {
   return role === 'button' || role === 'link';
 }
 
-function isDisabledAction(el: Element): boolean {
-  if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return true;
-  if (el.hasAttribute('hidden') || el.hasAttribute('inert') || el.getAttribute('aria-hidden') === 'true') {
-    return true;
-  }
-  return false;
-}
-
 /**
- * Excludes inline prose links embedded inside running paragraph text.
- * Keeps standalone table/card/action-bar/button-group compact action links.
+ * Excludes inline prose links embedded inside running text (including `<div>`, `<p>`, `<li>`, `<span>`
+ * containers with surrounding sentence text). Keeps standalone compact action links/buttons.
  */
-function isInlineProseLink(el: Element): boolean {
+function isInlineProseLink(el: Element, cache: ElementReadCache): boolean {
   if (el.tagName !== 'A' && safeLower(el.getAttribute('role')) !== 'link') return false;
-  const parent = getComposedParent(el);
-  if (!parent) return false;
-  const pTag = parent.tagName;
-  if (pTag !== 'P' && pTag !== 'BLOCKQUOTE' && pTag !== 'FIGCAPTION' && pTag !== 'DD') {
-    return false;
-  }
-  // Check if parent has substantial non-link sibling text (running sentence).
-  let siblingChars = 0;
+  // Links with a distinct button-like wall (border/bg/shadow) are CTA buttons, not inline prose.
+  if (hasVisualChromeInRealm(el, cache.getStyle)) return false;
+
+  const parent = getComposedParentInRealm(el);
+  if (!parent || !PROSE_CONTAINER_TAGS.has(parent.tagName)) return false;
+
+  let siblingTextChars = 0;
   for (let c = parent.firstChild; c; c = c.nextSibling) {
     if (c === el) continue;
     if (c.nodeType === 3) {
-      siblingChars += safeTrim(c.nodeValue).length;
+      const cleaned = safeTrim(c.nodeValue).replace(/[|·•/\\-]/g, '');
+      siblingTextChars += cleaned.length;
     }
   }
-  return siblingChars >= 12;
+  return siblingTextChars >= 10;
 }
 
-/** Excludes full-card block links containing headings, images, or multi-block content. */
 function isFullCardLink(el: Element, rect: DOMRect): boolean {
   if (el.tagName !== 'A') return false;
   if (rect.height > 64 || rect.width > 280) return true;
@@ -83,7 +98,7 @@ function extractActionTextLines(el: Element, doc: Document): { text: string; lin
   while (node && count < 12) {
     count++;
     const parentEl = node.parentElement;
-    if (parentEl && (parentEl.tagName === 'SVG' || parentEl.getAttribute('aria-hidden') === 'true')) {
+    if (parentEl && (parentEl.tagName === 'SVG' || parentEl.tagName === 'svg' || parentEl.getAttribute('aria-hidden') === 'true')) {
       node = walker.nextNode();
       continue;
     }
@@ -113,88 +128,52 @@ function parseNumericWeight(raw: string): number {
 }
 
 /**
- * Collects bounded `action` witnesses for borderless / text-style interactive action links and buttons.
- * Consumed by B2 (`optical/v2/action-text`) for contrast verification without fabricating wall alignment.
+ * Collects bounded `action` witnesses using the shared `ScopeDomIndex` and `SharedCoverageBudget`.
+ * Respects ancestor `opacity`, `filter: opacity(...)`, `[inert]`, `<fieldset disabled>`,
+ * inline prose links inside `<div>`/`<p>`, and cross-realm `<iframe>` elements.
  */
 export function collectActionWitnesses(options: CollectActionOptions): CollectActionResult {
-  const { root, doc, vw, vh, scopeId, frameId, cache } = options;
+  const { doc, vw, vh, scopeId, frameId, cache, domIndex, budget } = options;
   const maxWitnesses = Math.min(MAX_ACTION_WITNESSES, Math.max(1, options.maxWitnesses ?? MAX_ACTION_WITNESSES));
 
   const witnesses: ActionWitness[] = [];
   let truncated = false;
 
-  const walker = doc.createTreeWalker(root, 1 /* SHOW_ELEMENT */);
-  let node = walker.nextNode() as Element | null;
-  let visited = 0;
-
-  while (node && visited < 4000) {
-    visited++;
-    if (!isActionCandidateElement(node)) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
-    if (witnesses.length >= maxWitnesses) {
+  for (let i = 0; i < domIndex.elements.length; i++) {
+    const node = domIndex.elements[i];
+    if (!isActionCandidateElement(node)) continue;
+    if (budget.actionCount >= maxWitnesses) {
       truncated = true;
       break;
     }
 
-    if (isDisabledAction(node)) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
+    if (isDisabledOrInertInRealm(node)) continue;
+    if (getEffectiveOpacity(node, cache.getStyle) < 0.05) continue;
 
     const style = cache.getStyle(node);
-    if (
-      style.display === 'none' ||
-      style.visibility === 'hidden' ||
-      style.visibility === 'collapse' ||
-      parseCssColorAlpha(style.color) < 0.05
-    ) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
-    const opacity = Number.parseFloat(style.opacity);
-    if (Number.isFinite(opacity) && opacity < 0.05) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
+    if (parseCssColorAlpha(style.color) < 0.05) continue;
 
     const rect = cache.getRect(node);
-    if (rect.width < 8 || rect.height < 8) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
-    if (!intersectsViewport(rect.left, rect.top, rect.right, rect.bottom, vw, vh)) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
-    if (isFullCardLink(node, rect) || isInlineProseLink(node)) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
+    if (rect.width < 8 || rect.height < 8) continue;
+    if (!intersectsViewport(rect.left, rect.top, rect.right, rect.bottom, vw, vh)) continue;
+    if (isFullCardLink(node, rect) || isInlineProseLink(node, cache)) continue;
 
     const { text, lines } = extractActionTextLines(node, doc);
-    if (text.length === 0 || text.length > 40 || lines.length === 0) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
+    if (text.length === 0 || text.length > 40 || lines.length === 0) continue;
 
     const fontSize = Number.parseFloat(style.fontSize);
-    if (!Number.isFinite(fontSize) || fontSize < 8) {
-      node = walker.nextNode() as Element | null;
-      continue;
-    }
+    if (!Number.isFinite(fontSize) || fontSize < 8) continue;
 
-    const wall = node instanceof HTMLElement ? hasVisualChrome(node, cache.getStyle) : false;
-    const containerEl = getComposedParent(node);
+    const wall = hasVisualChromeInRealm(node, cache.getStyle);
+    const containerEl = getComposedParentInRealm(node);
     const containerSel = containerEl ? buildRealmSelector(containerEl) : 'root';
-    const idx = witnesses.length + 1;
 
+    budget.actionCount++;
     witnesses.push({
       kind: 'action',
       frameId,
       subject: {
-        id: `W-action-${idx}`,
+        id: budget.nextWitnessId('W-action'),
         scope: scopeId,
         container: containerSel,
         selector: buildRealmSelector(node),
@@ -206,8 +185,6 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
       wall,
       enabled: true,
     });
-
-    node = walker.nextNode() as Element | null;
   }
 
   return { witnesses, truncated };

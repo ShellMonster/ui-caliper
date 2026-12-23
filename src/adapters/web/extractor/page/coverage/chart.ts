@@ -1,12 +1,22 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
-import { getComposedParent } from '../../../page-shared/composed.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { buildRealmSelector, safeIncludes, safeLower, safeTrim } from './safe-proto.js';
+import {
+  buildRealmSelector,
+  getComposedParentInRealm,
+  getEffectiveOpacity,
+  isDisabledOrInertInRealm,
+  MAX_PLOT_WITNESSES_GLOBAL,
+  safeIncludes,
+  safeLower,
+  safeTrim,
+  type ScopeDomIndex,
+  type SharedCoverageBudget,
+} from './safe-proto.js';
 
-export const MAX_PLOT_WITNESSES = 8;
+export const MAX_PLOT_WITNESSES = MAX_PLOT_WITNESSES_GLOBAL;
 const MIN_PLOT_WIDTH = 120;
 const MIN_PLOT_HEIGHT = 60;
 
@@ -20,6 +30,8 @@ export interface CollectChartOptions {
   readonly scopeId: string;
   readonly frameId: string;
   readonly cache: ElementReadCache;
+  readonly domIndex: ScopeDomIndex;
+  readonly budget: SharedCoverageBudget;
   readonly maxWitnesses?: number;
 }
 
@@ -39,7 +51,7 @@ function isNumericOrAxisTick(text: string): boolean {
 }
 
 function findChartContainer(surface: Element, root: Element): Element {
-  let cur: Element | null = getComposedParent(surface);
+  let cur: Element | null = getComposedParentInRealm(surface);
   let best: Element = cur ?? surface;
   let hops = 0;
   while (cur && hops < 4 && cur !== root) {
@@ -60,25 +72,20 @@ function findChartContainer(surface: Element, root: Element): Element {
       break;
     }
     best = cur;
-    cur = getComposedParent(cur);
+    cur = getComposedParentInRealm(cur);
   }
   return best;
 }
 
 function isHiddenOrBusy(el: Element, cache: ElementReadCache): boolean {
+  if (isDisabledOrInertInRealm(el)) return true;
+  if (getEffectiveOpacity(el, cache.getStyle) < 0.05) return true;
   let cur: Element | null = el;
   let hops = 0;
   while (cur && hops < 16) {
     hops++;
-    if (cur.hasAttribute('hidden') || cur.getAttribute('aria-hidden') === 'true') return true;
     if (cur.getAttribute('aria-busy') === 'true') return true;
-    const style = cache.getStyle(cur);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
-      return true;
-    }
-    const op = Number.parseFloat(style.opacity);
-    if (Number.isFinite(op) && op < 0.05) return true;
-    cur = getComposedParent(cur);
+    cur = getComposedParentInRealm(cur);
   }
   return false;
 }
@@ -87,6 +94,7 @@ function inspectChartMetadata(
   container: Element,
   surface: Element,
   surfaceRect: BoxRect,
+  doc: Document,
   cache: ElementReadCache,
 ): {
   ticks: number;
@@ -107,7 +115,7 @@ function inspectChartMetadata(
     hasLoading = true;
   }
 
-  // Bounded SVG text check (reads only `<text>` labels at bounded count, never walks `<path>`).
+  // Bounded SVG text check (reads only `<text>` labels, never walks `<path>`).
   if (surface.tagName === 'svg' || surface.tagName === 'SVG') {
     const svgTexts = surface.querySelectorAll('text');
     const limit = Math.min(svgTexts.length, 64);
@@ -125,35 +133,36 @@ function inspectChartMetadata(
     }
   }
 
-  // Bounded DOM sibling metadata scan inside container (ticks, legend, empty-state text).
-  const domNodes = container.querySelectorAll('span, div, li, p, figcaption, [role="list"], [role="listitem"]');
-  const domLimit = Math.min(domNodes.length, 80);
-  for (let i = 0; i < domLimit; i++) {
-    const el = domNodes[i];
-    if (el === surface || surface.contains(el)) continue;
-    const style = cache.getStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') continue;
-    // Only consider leaf-ish text nodes to avoid duplicating ancestor text.
-    let directText = '';
-    for (let c = el.firstChild; c; c = c.nextSibling) {
-      if (c.nodeType === 3) directText += c.nodeValue ?? '';
-    }
-    const txt = safeTrim(directText);
-    if (!txt) continue;
-
-    if (EMPTY_TEXT_RE.test(txt)) {
-      hasEmptyState = true;
-    } else if (isNumericOrAxisTick(txt)) {
-      domTicks++;
-      const r = cache.getRect(el);
-      if (r.width > 0 && r.height > 0 && exclude.length < 16) {
-        exclude.push(toBoxRect(r));
+  // Bounded text-node walk inside container (catches `<strong>No Data</strong>`, `<em>Empty</em>`, etc.!).
+  const textWalker = doc.createTreeWalker(container, 4 /* SHOW_TEXT */);
+  let tNode = textWalker.nextNode();
+  let tScanned = 0;
+  while (tNode && tScanned < 120) {
+    tScanned++;
+    const parentEl = tNode.parentElement;
+    if (parentEl && !surface.contains(parentEl) && parentEl !== surface) {
+      if (getEffectiveOpacity(parentEl, cache.getStyle) >= 0.05) {
+        const txt = safeTrim(tNode.nodeValue);
+        if (txt.length > 0) {
+          if (EMPTY_TEXT_RE.test(txt)) {
+            hasEmptyState = true;
+          } else if (isNumericOrAxisTick(txt)) {
+            domTicks++;
+            const r = cache.getRect(parentEl);
+            if (r.width > 0 && r.height > 0 && exclude.length < 16) {
+              exclude.push(toBoxRect(r));
+            }
+          } else if (
+            parentEl.getAttribute('data-legend') !== null ||
+            safeIncludes(safeLower(parentEl.getAttribute('aria-label')), 'legend') ||
+            (parentEl.tagName === 'LI' && txt.length <= 32)
+          ) {
+            legend = true;
+          }
+        }
       }
-    } else if (el.getAttribute('data-legend') !== null || safeIncludes(safeLower(el.getAttribute('aria-label')), 'legend')) {
-      legend = true;
-    } else if (el.tagName === 'LI' && txt.length <= 32) {
-      legend = true;
     }
+    tNode = textWalker.nextNode();
   }
 
   if (container.querySelector('[data-chart-legend], [role="list"][aria-label*="legend" i]')) {
@@ -170,9 +179,10 @@ function inspectChartMetadata(
         ? 'svg'
         : 'raster-confirmed';
 
-  // Inner plot inset trims outer axis margins when no explicit plot element is provided.
-  const insetX = Math.min(24, Math.max(8, Math.round(surfaceRect.width * 0.06)));
-  const insetY = Math.min(20, Math.max(8, Math.round(surfaceRect.height * 0.08)));
+  // Use a tight 2px border inset when ticks live outside the canvas (DOM/explicit) so near-edge
+  // data points are never cropped out; use modest inset only for internal SVG axis labels.
+  const insetX = axis === 'svg' ? Math.min(16, Math.max(4, Math.round(surfaceRect.width * 0.04))) : 2;
+  const insetY = axis === 'svg' ? Math.min(14, Math.max(4, Math.round(surfaceRect.height * 0.05))) : 2;
   const pL = round2(surfaceRect.left + insetX);
   const pT = round2(surfaceRect.top + insetY);
   const pR = round2(Math.max(pL + 1, surfaceRect.right - insetX));
@@ -194,20 +204,19 @@ function inspectChartMetadata(
 }
 
 /**
- * Collects bounded `plot` witnesses for `empty-chart-canvas`.
- * Never inspects library internals or full SVG `<path>` subtrees.
+ * Collects bounded `plot` witnesses for `empty-chart-canvas` using the shared `ScopeDomIndex`
+ * and `SharedCoverageBudget`.
  */
 export function collectChartWitnesses(options: CollectChartOptions): CollectChartResult {
-  const { root, doc, vw, vh, scopeId, frameId, cache } = options;
+  const { root, doc, vw, vh, scopeId, frameId, cache, domIndex, budget } = options;
   const maxWitnesses = Math.min(MAX_PLOT_WITNESSES, Math.max(1, options.maxWitnesses ?? MAX_PLOT_WITNESSES));
 
   const witnesses: PlotWitness[] = [];
   let truncated = false;
 
-  const candidates = root.querySelectorAll('canvas, svg');
-  for (let i = 0; i < candidates.length; i++) {
-    const surface = candidates[i];
-    if (witnesses.length >= maxWitnesses) {
+  for (let i = 0; i < domIndex.surfaces.length; i++) {
+    const surface = domIndex.surfaces[i];
+    if (budget.plotCount >= maxWitnesses) {
       truncated = true;
       break;
     }
@@ -219,18 +228,17 @@ export function collectChartWitnesses(options: CollectChartOptions): CollectChar
 
     const surfaceRect = toBoxRect(rawRect);
     const container = findChartContainer(surface, root);
-    const meta = inspectChartMetadata(container, surface, surfaceRect, cache);
+    const meta = inspectChartMetadata(container, surface, surfaceRect, doc, cache);
 
     if (meta.plot.width < MIN_PLOT_WIDTH || meta.plot.height < MIN_PLOT_HEIGHT) continue;
-    // Require structural chart evidence (ticks, legend, or explicit marker) so generic icons/hero canvases are ignored.
     if (meta.ticks < 2 && !meta.legend && meta.axis !== 'explicit') continue;
 
-    const idx = witnesses.length + 1;
+    budget.plotCount++;
     witnesses.push({
       kind: 'plot',
       frameId,
       subject: {
-        id: `W-plot-${idx}`,
+        id: budget.nextWitnessId('W-plot'),
         scope: scopeId,
         container: buildRealmSelector(container),
         selector: buildRealmSelector(surface),
@@ -245,6 +253,5 @@ export function collectChartWitnesses(options: CollectChartOptions): CollectChar
     });
   }
 
-  void doc;
   return { witnesses, truncated };
 }

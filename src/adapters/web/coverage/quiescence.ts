@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Page } from 'playwright';
 
 export const DEFAULT_QUIESCENCE_CAP_MS = 3500;
@@ -25,64 +26,109 @@ export interface QuiescenceResult {
   readonly skeletonRetries: number;
   readonly fontsSettled: boolean;
   readonly animationShieldApplied: boolean;
+  readonly animationShieldToken?: string;
 }
 
 const ANIMATION_SHIELD_ATTR = 'data-caliper-anim-shield';
 
-/**
- * Applies a reversible CSS animation/transition pause shield on owned pages ONLY.
- * Never calls `Animation.finish()` and never mutates element inline styles.
- */
-export async function applyAnimationShield(page: Page): Promise<boolean> {
-  return page.evaluate((attr: string) => {
-    const doc = document;
-    if (!doc.head) return false;
-    if (doc.head.querySelector(`style[${attr}]`)) return true;
-    const style = doc.createElement('style');
-    style.setAttribute(attr, '1');
-    style.textContent =
-      '*, *::before, *::after { animation-play-state: paused !important; transition-duration: 0s !important; }';
-    doc.head.appendChild(style);
-    return true;
-  }, ANIMATION_SHIELD_ATTR);
+async function raceWithDeadline<T>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: T,
+): Promise<{ readonly value: T; readonly timedOut: boolean }> {
+  if (ms <= 0) return { value: fallback, timedOut: true };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race<{ value: T; timedOut: boolean }>([
+      promise.then((value) => ({ value, timedOut: false })),
+      new Promise<{ value: T; timedOut: boolean }>((resolve) => {
+        timer = setTimeout(() => resolve({ value: fallback, timedOut: true }), ms);
+      }),
+    ]);
+    return result;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
-/** Removes the reversible animation shield injected by `applyAnimationShield`. */
-export async function restoreAnimationShield(page: Page): Promise<void> {
+/**
+ * Applies a reversible CSS animation/transition pause shield on owned pages ONLY,
+ * tagged with a unique per-invocation token so pre-existing page `<style>` nodes are NEVER removed.
+ */
+export async function applyAnimationShield(
+  page: Page,
+  token: string = randomUUID(),
+): Promise<string | null> {
+  const applied = await page.evaluate(
+    (arg: { attr: string; tok: string }) => {
+      const doc = document;
+      if (!doc.head) return false;
+      const style = doc.createElement('style');
+      style.setAttribute(arg.attr, arg.tok);
+      style.textContent =
+        '*, *::before, *::after { animation-play-state: paused !important; transition-duration: 0s !important; }';
+      doc.head.appendChild(style);
+      return true;
+    },
+    { attr: ANIMATION_SHIELD_ATTR, tok: token },
+  );
+  return applied ? token : null;
+}
+
+/** Removes ONLY the exact `<style>` node injected for `token`, preserving pre-existing styles. */
+export async function restoreAnimationShield(page: Page, token?: string): Promise<void> {
+  if (!token) return;
   await page
-    .evaluate((attr: string) => {
-      const nodes = document.head?.querySelectorAll(`style[${attr}]`) ?? [];
-      for (let i = 0; i < nodes.length; i++) {
-        nodes[i].remove();
-      }
-    }, ANIMATION_SHIELD_ATTR)
+    .evaluate(
+      (arg: { attr: string; tok: string }) => {
+        const nodes = document.head?.querySelectorAll(`style[${arg.attr}]`) ?? [];
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i].getAttribute(arg.attr) === arg.tok) {
+            nodes[i].remove();
+          }
+        }
+      },
+      { attr: ANIMATION_SHIELD_ATTR, tok: token },
+    )
     .catch(() => {});
 }
 
 /**
  * Bounded composite quiescence waiter:
- * 1. DOM `MutationObserver` quiet window (350ms) + `PerformanceObserver('layout-shift')` quiet window (250ms)
- * 2. Skeleton-aware backoff (`400ms`, then `800ms`, max 2 retries when `aria-busy` / progressbar / sparse text)
+ * 1. DOM `MutationObserver` (350ms) + `PerformanceObserver('layout-shift')` (250ms) with guaranteed cleanup
+ * 2. Skeleton-aware backoff (`400ms`, `800ms`, max 2 retries)
  * 3. `document.fonts.ready` capped at 1200ms
- * 4. 2 `requestAnimationFrame` frames
- * 5. Overall hard cap `<= 3500ms`, zero leaked observers (always disconnected in `finally`).
+ * 4. 2 `requestAnimationFrame` frames raced strictly against remaining `maxWaitMs` (never hangs when rAF stalls!)
+ * 5. Hard overall cap `<= maxWaitMs` (default 3500ms) enforced both in-browser and Node-side.
+ *
+ * All browser callbacks avoid inner named function/arrow variable bindings so `tsx` never emits `__name`.
  */
 export async function waitForCoverageQuiescence(
   page: Page,
   options: QuiescenceOptions = {},
 ): Promise<QuiescenceResult> {
   const start = Date.now();
-  const maxWaitMs = Math.min(DEFAULT_QUIESCENCE_CAP_MS, Math.max(200, options.maxWaitMs ?? DEFAULT_QUIESCENCE_CAP_MS));
-  const mutationQuietMs = Math.min(maxWaitMs, Math.max(50, options.mutationQuietMs ?? DEFAULT_MUTATION_QUIET_MS));
+  const maxWaitMs = Math.min(
+    DEFAULT_QUIESCENCE_CAP_MS,
+    Math.max(100, options.maxWaitMs ?? DEFAULT_QUIESCENCE_CAP_MS),
+  );
+  const mutationQuietMs = Math.min(
+    maxWaitMs,
+    Math.max(50, options.mutationQuietMs ?? DEFAULT_MUTATION_QUIET_MS),
+  );
   const clsQuietMs = Math.min(maxWaitMs, Math.max(50, options.clsQuietMs ?? DEFAULT_CLS_QUIET_MS));
-  const fontsCapMs = Math.min(DEFAULT_FONTS_CAP_MS, Math.max(100, options.fontsCapMs ?? DEFAULT_FONTS_CAP_MS));
+  const fontsCapMs = Math.min(
+    DEFAULT_FONTS_CAP_MS,
+    Math.max(50, options.fontsCapMs ?? DEFAULT_FONTS_CAP_MS),
+  );
 
   const remaining = () => Math.max(0, maxWaitMs - (Date.now() - start));
 
-  // Step 1: Composite MutationObserver + CLS PerformanceObserver quiet window in browser.
-  const quietStep = await page.evaluate(
-    async (cfg: { maxMs: number; mutQuiet: number; clsQuiet: number }) => {
-      return new Promise<{
+  // Step 1: Composite MutationObserver + CLS PerformanceObserver quiet window.
+  // Zero inner named function declarations or const-assigned arrows (tsx __name safe!).
+  const quietEval = page.evaluate(
+    (cfg: { maxMs: number; mutQuiet: number; clsQuiet: number }) =>
+      new Promise<{
         settled: boolean;
         timedOut: boolean;
         mutationCount: number;
@@ -98,24 +144,6 @@ export async function waitForCoverageQuiescence(
         let mutObs: MutationObserver | undefined;
         let clsObs: PerformanceObserver | undefined;
 
-        const done = (settled: boolean, timedOut: boolean) => {
-          if (finished) return;
-          finished = true;
-          if (pollTimer !== undefined) window.clearInterval(pollTimer);
-          if (capTimer !== undefined) window.clearTimeout(capTimer);
-          try {
-            mutObs?.disconnect();
-          } catch {
-            // ignore
-          }
-          try {
-            clsObs?.disconnect();
-          } catch {
-            // ignore
-          }
-          resolve({ settled, timedOut, mutationCount, layoutShiftCount });
-        };
-
         try {
           if (typeof MutationObserver === 'function' && document.documentElement) {
             mutObs = new MutationObserver((records) => {
@@ -129,100 +157,226 @@ export async function waitForCoverageQuiescence(
               attributeFilter: ['class', 'style', 'aria-busy', 'hidden'],
             });
           }
-        } catch {
-          // ignore
-        }
-
-        try {
           if (typeof PerformanceObserver === 'function') {
-            clsObs = new PerformanceObserver((list) => {
-              for (const entry of list.getEntries()) {
-                const hadRecentInput = (entry as PerformanceEntry & { hadRecentInput?: boolean }).hadRecentInput;
-                if (!hadRecentInput) {
-                  layoutShiftCount++;
-                  lastShift = performance.now();
+            try {
+              clsObs = new PerformanceObserver((list) => {
+                for (const entry of list.getEntries()) {
+                  if (!(entry as PerformanceEntry & { hadRecentInput?: boolean }).hadRecentInput) {
+                    layoutShiftCount++;
+                    lastShift = performance.now();
+                  }
                 }
-              }
-            });
-            clsObs.observe({ type: 'layout-shift', buffered: false });
+              });
+              clsObs.observe({ type: 'layout-shift', buffered: false });
+            } catch {
+              // layout-shift may not be supported
+            }
           }
-        } catch {
-          // layout-shift may be unsupported in some contexts
-        }
 
-        capTimer = window.setTimeout(() => done(false, true), cfg.maxMs);
-        pollTimer = window.setInterval(() => {
-          const now = performance.now();
-          if (now - lastMutation >= cfg.mutQuiet && now - lastShift >= cfg.clsQuiet) {
-            done(true, false);
+          capTimer = window.setTimeout(() => {
+            if (finished) return;
+            finished = true;
+            if (pollTimer !== undefined) window.clearInterval(pollTimer);
+            try {
+              mutObs?.disconnect();
+            } catch {
+              // ignore
+            }
+            try {
+              clsObs?.disconnect();
+            } catch {
+              // ignore
+            }
+            resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
+          }, cfg.maxMs);
+
+          pollTimer = window.setInterval(() => {
+            const now = performance.now();
+            if (now - lastMutation >= cfg.mutQuiet && now - lastShift >= cfg.clsQuiet) {
+              if (finished) return;
+              finished = true;
+              if (pollTimer !== undefined) window.clearInterval(pollTimer);
+              if (capTimer !== undefined) window.clearTimeout(capTimer);
+              try {
+                mutObs?.disconnect();
+              } catch {
+                // ignore
+              }
+              try {
+                clsObs?.disconnect();
+              } catch {
+                // ignore
+              }
+              resolve({ settled: true, timedOut: false, mutationCount, layoutShiftCount });
+            }
+          }, 30);
+        } catch {
+          // Ensure observers and timers are ALWAYS disconnected if setTimeout/setInterval throws!
+          if (pollTimer !== undefined) {
+            try {
+              window.clearInterval(pollTimer);
+            } catch {
+              // ignore
+            }
           }
-        }, 40);
-      });
-    },
-    { maxMs: Math.max(100, remaining()), mutQuiet: mutationQuietMs, clsQuiet: clsQuietMs },
+          if (capTimer !== undefined) {
+            try {
+              window.clearTimeout(capTimer);
+            } catch {
+              // ignore
+            }
+          }
+          try {
+            mutObs?.disconnect();
+          } catch {
+            // ignore
+          }
+          try {
+            clsObs?.disconnect();
+          } catch {
+            // ignore
+          }
+          if (!finished) {
+            finished = true;
+            resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
+          }
+        }
+      }),
+    { maxMs: Math.max(50, remaining()), mutQuiet: mutationQuietMs, clsQuiet: clsQuietMs },
   );
+
+  const quietRace = await raceWithDeadline(quietEval, remaining() + 80, {
+    settled: false,
+    timedOut: true,
+    mutationCount: 0,
+    layoutShiftCount: 0,
+  });
+  const quietStep = quietRace.value;
 
   // Step 2: Skeleton-aware backoff (400ms, then 800ms max) when page shows loading signals.
   let skeletonRetries = 0;
-  if (options.checkSkeleton !== false && remaining() > 120) {
+  if (options.checkSkeleton !== false && remaining() > 80) {
     for (const delay of SKELETON_BACKOFF_MS) {
-      if (remaining() < 80) break;
-      const isSkeleton = await page
-        .evaluate(() => {
-          const busy = document.querySelector('[aria-busy="true"], [role="progressbar"]');
-          if (!busy) return false;
-          const textLen = (document.body?.innerText ?? '').trim().length;
-          return textLen < 40;
-        })
-        .catch(() => false);
-      if (!isSkeleton) break;
+      if (remaining() < 60) break;
+      const isSkeleton = await raceWithDeadline(
+        page
+          .evaluate(() => {
+            const busy = document.querySelector('[aria-busy="true"], [role="progressbar"]');
+            if (!busy) return false;
+            return (document.body?.innerText ?? '').trim().length < 40;
+          })
+          .catch(() => false),
+        remaining(),
+        false,
+      );
+      if (!isSkeleton.value) break;
       skeletonRetries++;
       await page.waitForTimeout(Math.min(delay, remaining()));
     }
   }
 
-  // Step 3: Bounded `document.fonts.ready` (<= 1200ms).
+  // Step 3: Bounded `document.fonts.ready` (<= 1200ms and <= remaining).
   let fontsSettled = true;
-  if (remaining() > 50) {
+  if (remaining() > 30) {
     const fontBudget = Math.min(fontsCapMs, remaining());
-    fontsSettled = await page
-      .evaluate(async (ms: number) => {
-        if (!document.fonts || !document.fonts.ready) return true;
-        let timer: number | undefined;
-        try {
-          return await Promise.race<boolean>([
-            document.fonts.ready.then(() => true),
+    const fontRace = await raceWithDeadline(
+      page
+        .evaluate((ms: number) => {
+          if (!document.fonts || !document.fonts.ready) return true;
+          return new Promise<boolean>((resolve) => {
+            let done = false;
+            let timer: number | undefined;
+            try {
+              timer = window.setTimeout(() => {
+                if (!done) {
+                  done = true;
+                  resolve(false);
+                }
+              }, ms);
+              document.fonts.ready.then(
+                () => {
+                  if (!done) {
+                    done = true;
+                    if (timer !== undefined) window.clearTimeout(timer);
+                    resolve(true);
+                  }
+                },
+                () => {
+                  if (!done) {
+                    done = true;
+                    if (timer !== undefined) window.clearTimeout(timer);
+                    resolve(false);
+                  }
+                },
+              );
+            } catch {
+              if (timer !== undefined) window.clearTimeout(timer);
+              resolve(false);
+            }
+          });
+        }, fontBudget)
+        .catch(() => false),
+      fontBudget + 50,
+      false,
+    );
+    fontsSettled = fontRace.value;
+  }
+
+  // Step 4: Two requestAnimationFrame paints strictly bounded by remaining deadline (never hangs!).
+  let rafTimedOut = false;
+  if (remaining() > 15) {
+    const rafBudget = remaining();
+    const rafRace = await raceWithDeadline(
+      page
+        .evaluate(
+          (ms: number) =>
             new Promise<boolean>((resolve) => {
-              timer = window.setTimeout(() => resolve(false), ms);
+              let done = false;
+              let timer: number | undefined;
+              let raf1: number | undefined;
+              let raf2: number | undefined;
+              try {
+                timer = window.setTimeout(() => {
+                  if (!done) {
+                    done = true;
+                    if (raf1 !== undefined) window.cancelAnimationFrame(raf1);
+                    if (raf2 !== undefined) window.cancelAnimationFrame(raf2);
+                    resolve(false);
+                  }
+                }, ms);
+                raf1 = window.requestAnimationFrame(() => {
+                  if (done) return;
+                  raf2 = window.requestAnimationFrame(() => {
+                    if (!done) {
+                      done = true;
+                      if (timer !== undefined) window.clearTimeout(timer);
+                      resolve(true);
+                    }
+                  });
+                });
+              } catch {
+                if (timer !== undefined) window.clearTimeout(timer);
+                resolve(false);
+              }
             }),
-          ]);
-        } finally {
-          if (timer !== undefined) window.clearTimeout(timer);
-        }
-      }, fontBudget)
-      .catch(() => false);
+          rafBudget,
+        )
+        .catch(() => false),
+      rafBudget + 50,
+      false,
+    );
+    rafTimedOut = rafRace.timedOut || !rafRace.value;
   }
 
-  // Step 4: Two requestAnimationFrame paints.
-  if (remaining() > 20) {
-    await page
-      .evaluate(
-        () =>
-          new Promise<void>((resolve) => {
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-          }),
-      )
-      .catch(() => {});
-  }
-
-  // Step 5: Optional reversible animation shield (owned pages only).
-  let animationShieldApplied = false;
+  // Step 5: Optional reversible animation shield (owned pages only, unique token).
+  let animationShieldToken: string | undefined;
   if (options.animationShield && options.ownedPage !== false) {
-    animationShieldApplied = await applyAnimationShield(page).catch(() => false);
+    const tok = await applyAnimationShield(page).catch(() => null);
+    if (tok) animationShieldToken = tok;
   }
 
   const elapsedMs = Date.now() - start;
-  const timedOut = quietStep.timedOut || elapsedMs >= maxWaitMs;
+  const timedOut = quietRace.timedOut || quietStep.timedOut || rafTimedOut || elapsedMs >= maxWaitMs;
   return {
     settled: quietStep.settled && !timedOut,
     timedOut,
@@ -231,6 +385,7 @@ export async function waitForCoverageQuiescence(
     layoutShiftCount: quietStep.layoutShiftCount,
     skeletonRetries,
     fontsSettled,
-    animationShieldApplied,
+    animationShieldApplied: Boolean(animationShieldToken),
+    ...(animationShieldToken ? { animationShieldToken } : {}),
   };
 }

@@ -37,10 +37,11 @@ export interface ChartPlotPixelInspection {
   readonly truncated: boolean;
 }
 
-const MAX_FALLBACK_SAMPLES = 4096;
+export const MAX_FALLBACK_SAMPLES = 4096;
 const MAX_CHART_ROI_PIXELS = 400_000;
 const CHANNEL_TOLERANCE = 14;
 const DATA_INK_COLOR_DIST = 26;
+const STRONG_SINGLE_DOT_DIST = 48;
 
 function pixelLuma(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -63,9 +64,9 @@ function estimateDominantRgb(
   y0: number,
   x1: number,
   y1: number,
-  step: number,
+  stepX: number,
+  stepY: number,
 ): [number, number, number] {
-  // 5-bit quantized RGB histogram (32x32x32 = 32768 buckets)
   const buckets = new Uint32Array(32768);
   const sumR = new Map<number, number>();
   const sumG = new Map<number, number>();
@@ -74,9 +75,9 @@ function estimateDominantRgb(
   let bestCount = 0;
 
   const { width, data } = image;
-  for (let y = y0; y < y1; y += step) {
+  for (let y = y0; y < y1; y += stepY) {
     const rowOff = y * width * 4;
-    for (let x = x0; x < x1; x += step) {
+    for (let x = x0; x < x1; x += stepX) {
       const idx = rowOff + x * 4;
       const a = data[idx + 3];
       if (a < 200) continue;
@@ -128,8 +129,8 @@ function computeSobelGradientAt(image: PixelImage, x: number, y: number): number
 
 /**
  * Pure TS zero-dep 0-DOM pixel fallback analyzer.
- * Strictly produces evidence (`dominantSurface`, `nonUniformInkRatio`, `estimatedContentBounds`,
- * Sobel `edgeInkClips`). NEVER fabricates `VisualAtom`, L0 findings, or `gridScore`.
+ * Strictly guarantees `sampledPixels <= MAX_FALLBACK_SAMPLES` (4,096) for EVERY image dimension
+ * (including `255×255`), and NEVER fabricates `VisualAtom`, L0 findings, or `gridScore`.
  */
 export function analyzePixelFallback(
   image: PixelImage,
@@ -138,12 +139,18 @@ export function analyzePixelFallback(
   const { width, height, data } = image;
   const scale = hints.scaleFactor && hints.scaleFactor > 0 ? hints.scaleFactor : 1;
 
-  const gridCols = Math.min(64, Math.max(8, Math.floor(Math.sqrt(MAX_FALLBACK_SAMPLES * (width / Math.max(1, height))))));
-  const gridRows = Math.min(64, Math.max(8, Math.floor(MAX_FALLBACK_SAMPLES / gridCols)));
-  const stepX = Math.max(1, Math.floor(width / gridCols));
-  const stepY = Math.max(1, Math.floor(height / gridRows));
+  // Choose integer strides with `Math.ceil` so `ceil(width/stepX) * ceil(height/stepY) <= 4096` ALWAYS!
+  const aspect = width / Math.max(1, height);
+  const targetCols = Math.max(1, Math.min(width, Math.floor(Math.sqrt(MAX_FALLBACK_SAMPLES * aspect))));
+  const targetRows = Math.max(1, Math.min(height, Math.floor(MAX_FALLBACK_SAMPLES / targetCols)));
+  let stepX = Math.max(1, Math.ceil(width / targetCols));
+  let stepY = Math.max(1, Math.ceil(height / targetRows));
+  while (Math.ceil(width / stepX) * Math.ceil(height / stepY) > MAX_FALLBACK_SAMPLES) {
+    if (width / stepX >= height / stepY) stepX++;
+    else stepY++;
+  }
 
-  const dominantRgb = estimateDominantRgb(image, 0, 0, width, height, Math.max(stepX, stepY));
+  const dominantRgb = estimateDominantRgb(image, 0, 0, width, height, stepX, stepY);
 
   let sampledPixels = 0;
   let nonUniformCount = 0;
@@ -152,8 +159,11 @@ export function analyzePixelFallback(
   let maxX = -1;
   let maxY = -1;
 
-  for (let y = Math.floor(stepY / 2); y < height; y += stepY) {
-    for (let x = Math.floor(stepX / 2); x < width; x += stepX) {
+  const startX = Math.floor(stepX / 2);
+  const startY = Math.floor(stepY / 2);
+
+  for (let y = startY; y < height && sampledPixels < MAX_FALLBACK_SAMPLES; y += stepY) {
+    for (let x = startX; x < width && sampledPixels < MAX_FALLBACK_SAMPLES; x += stepX) {
       sampledPixels++;
       const i = (y * width + x) * 4;
       const dist = colorDistMaxChannel(
@@ -209,8 +219,8 @@ export function analyzePixelFallback(
       { edge: 'bottom', count: 0, high: 0 },
       { edge: 'left', count: 0, high: 0 },
     ];
-    const edgeStepX = Math.max(1, Math.floor(width / 64));
-    const edgeStepY = Math.max(1, Math.floor(height / 64));
+    const edgeStepX = Math.max(1, Math.ceil(width / 64));
+    const edgeStepY = Math.max(1, Math.ceil(height / 64));
 
     const isClippedBorderPixel = (px: number, py: number): boolean => {
       if (computeSobelGradientAt(image, px, py) >= 60) return true;
@@ -279,8 +289,10 @@ export function analyzePixelFallback(
 
 /**
  * Bounded full-pixel ROI inspection for `empty-chart-canvas`.
- * Computes exact dominant surface uniformity ratio and runs 8-connected component analysis
- * on non-uniform pixels to honor single-dot and 1px-line counterexamples.
+ * - Inspects every pixel when `roiW * roiH <= MAX_CHART_ROI_PIXELS` (400,000 pixels).
+ * - If the ROI exceeds budget, returns `truncated: true` so the rule withdraws/skips
+ *   rather than risking skipping a 1px data line between strides!
+ * - Honors single 1px high-contrast data dots (`dist >= 48`) as well as multi-pixel dots/lines.
  */
 export function inspectChartPlotPixels(
   image: PixelImage,
@@ -309,7 +321,6 @@ export function inspectChartPlotPixels(
     };
   }
 
-  // Convert exclude rects to ROI-local pixel boxes.
   const exclBoxes = excludeRects.map((r) => ({
     x0: clamp(Math.floor(r.left * scale) - x0, 0, roiW),
     y0: clamp(Math.floor(r.top * scale) - y0, 0, roiH),
@@ -325,9 +336,8 @@ export function inspectChartPlotPixels(
     return false;
   };
 
-  // Pre-screen dominant color via sparse stride, then run bounded full-pixel pass.
-  const preStep = Math.max(1, Math.floor(Math.sqrt((roiW * roiH) / 2048)));
-  const dominantRgb = estimateDominantRgb(image, x0, y0, x1, y1, preStep);
+  const preStep = Math.max(1, Math.ceil(Math.sqrt((roiW * roiH) / 2048)));
+  const dominantRgb = estimateDominantRgb(image, x0, y0, x1, y1, preStep, preStep);
 
   const totalRoi = roiW * roiH;
   const step = totalRoi > MAX_CHART_ROI_PIXELS ? Math.ceil(Math.sqrt(totalRoi / MAX_CHART_ROI_PIXELS)) : 1;
@@ -338,6 +348,7 @@ export function inspectChartPlotPixels(
 
   let validCount = 0;
   let uniformCount = 0;
+  let strongInkPixels = 0;
   const { width, data } = image;
 
   for (let gy = 0; gy < gridH; gy++) {
@@ -359,14 +370,17 @@ export function inspectChartPlotPixels(
       );
       if (dist <= CHANNEL_TOLERANCE) {
         uniformCount++;
-      } else if (dist >= DATA_INK_COLOR_DIST) {
-        inkMask[gy * gridW + gx] = 1;
+      } else {
+        if (dist >= DATA_INK_COLOR_DIST) {
+          inkMask[gy * gridW + gx] = 1;
+        }
+        if (dist >= STRONG_SINGLE_DOT_DIST) {
+          strongInkPixels++;
+        }
       }
     }
   }
 
-  // Connected-component analysis on data-ink mask (8-connected) to detect single dots (>= 2x2 or >= 3px)
-  // or 1px lines/streaks (span >= 5 CSS px).
   const visited = new Uint8Array(gridW * gridH);
   const queueX = new Int32Array(Math.min(gridW * gridH, 8192));
   const queueY = new Int32Array(Math.min(gridW * gridH, 8192));
@@ -426,9 +440,9 @@ export function inspectChartPlotPixels(
     }
   }
 
-  // A single visible data dot (>= 3 contiguous high-contrast pixels) or a 1px line (span >= 5px)
-  // constitutes credible data ink and MUST NOT be reported as empty.
-  const hasCredibleDataInk = maxComponentPixels >= 3 || maxComponentSpanPx >= 5;
+  // Honor single 1px high-contrast data dot (`strongInkPixels >= 1`) as well as multi-pixel marks/lines.
+  const hasCredibleDataInk =
+    strongInkPixels >= 1 || maxComponentPixels >= 3 || maxComponentSpanPx >= 5;
   const uniformRatio = validCount > 0 ? uniformCount / validCount : 0;
 
   return {

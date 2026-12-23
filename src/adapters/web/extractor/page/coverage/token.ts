@@ -1,33 +1,46 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
-import { getComposedParent } from '../../../page-shared/composed.js';
 import { toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { buildRealmSelector, safeIncludes, safeLower } from './safe-proto.js';
+import {
+  buildRealmSelector,
+  getComposedParentInRealm,
+  getEffectiveClipRectInRealm,
+  getEffectiveOpacity,
+  intersectBoxRectsInRealm,
+  isDisabledOrInertInRealm,
+  isHtmlElementInRealm,
+  MAX_TOKEN_RANGE_PROBES_GLOBAL,
+  MAX_TOKEN_WITNESSES_GLOBAL,
+  safeIncludes,
+  safeLower,
+  type ScopeDomIndex,
+  type SharedCoverageBudget,
+} from './safe-proto.js';
 
-export const MAX_TOKEN_WITNESSES = 128;
+export const MAX_TOKEN_WITNESSES = MAX_TOKEN_WITNESSES_GLOBAL;
 const MAX_TEXT_NODES_INSPECTED = 240;
-const MAX_RANGE_PROBES = 512;
+const MAX_RANGE_PROBES = MAX_TOKEN_RANGE_PROBES_GLOBAL;
 
 export type BreakWitness = Extract<Witness, { readonly kind: 'break' }>;
 export type StructuredTokenKind = BreakWitness['token'];
 
 export interface CollectTokenOptions {
-  readonly root: Element;
   readonly doc: Document;
   readonly vw: number;
   readonly vh: number;
   readonly scopeId: string;
   readonly frameId: string;
   readonly cache: ElementReadCache;
+  readonly domIndex: ScopeDomIndex;
+  readonly budget: SharedCoverageBudget;
   readonly maxWitnesses?: number;
 }
 
 export interface CollectTokenResult {
   readonly witnesses: readonly BreakWitness[];
   readonly truncated: boolean;
-  readonly rangeProbes: number;
 }
 
 interface MatchedToken {
@@ -50,56 +63,61 @@ const EXCLUDED_CODE_TAGS = new Set([
 ]);
 
 function isExcludedTokenElement(el: Element, cache: ElementReadCache): boolean {
+  if (isDisabledOrInertInRealm(el)) return true;
+  if (getEffectiveOpacity(el, cache.getStyle) < 0.05) return true;
   let cur: Element | null = el;
   let hops = 0;
   while (cur && hops < 16) {
     hops++;
     if (EXCLUDED_CODE_TAGS.has(cur.tagName)) return true;
-    if (cur.hasAttribute('hidden') || cur.hasAttribute('inert') || cur.getAttribute('aria-hidden') === 'true') {
-      return true;
-    }
-    if (cur instanceof HTMLElement && cur.isContentEditable) return true;
+    if (isHtmlElementInRealm(cur) && cur.isContentEditable) return true;
     const style = cache.getStyle(cur);
     if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
       return true;
     }
     if (style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap') return true;
-    cur = getComposedParent(cur);
+    cur = getComposedParentInRealm(cur);
   }
   return false;
 }
 
-function isValidIsoDate(text: string): boolean {
+/**
+ * Exact Gregorian calendar validation (leap-year aware) rejecting impossible dates like `2026-02-31`.
+ */
+export function isValidIsoDate(text: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
   if (!m) return false;
+  const year = Number.parseInt(m[1], 10);
   const month = Number.parseInt(m[2], 10);
   const day = Number.parseInt(m[3], 10);
-  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  if (month < 1 || month > 12 || day < 1) return false;
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day <= daysInMonth;
 }
 
-/**
- * Finds bounded non-overlapping structured tokens (ISO date, currency, semver, numeric metric)
- * inside a single text string.
- */
 export function matchStructuredTokens(text: string): MatchedToken[] {
   const out: MatchedToken[] = [];
   if (text.length < 4 || text.length > 4096) return out;
-  // Ordered longest/most-specific first: ISO date, semver, currency, numeric metric.
   const combined =
     /(?<![A-Za-z0-9._-])(?:(\d{4}-\d{2}-\d{2})|(v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)|([$¥€£]\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,4})?|\d{1,3}(?:,\d{3})*(?:\.\d{1,4})?\s?(?:USD|EUR|CNY|RMB|GBP|JPY))|([-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|[-+]?\d+\.\d+%?|[-+]?\d{3,}%))(?![A-Za-z0-9._-])/g;
 
   let m: RegExpExecArray | null;
   while ((m = combined.exec(text)) !== null && out.length < 16) {
     const full = m[0];
-    // Exclude tokens containing explicit line breaks or soft hyphens.
     if (safeIncludes(full, '\n') || safeIncludes(full, '\r') || safeIncludes(full, '\u00AD')) {
       continue;
     }
     let kind: StructuredTokenKind | null = null;
-    if (m[1] && isValidIsoDate(m[1])) kind = 'date';
-    else if (m[2]) kind = 'semver';
-    else if (m[3]) kind = 'currency';
-    else if (m[4]) kind = 'number';
+    if (m[1]) {
+      if (isValidIsoDate(m[1])) kind = 'date';
+    } else if (m[2]) {
+      kind = 'semver';
+    } else if (m[3]) {
+      kind = 'currency';
+    } else if (m[4]) {
+      kind = 'number';
+    }
 
     if (kind) {
       out.push({ kind, start: m.index, end: m.index + full.length, text: full });
@@ -136,59 +154,41 @@ function groupRectsByRenderedLine(rects: readonly BoxRect[]): BoxRect[] {
 }
 
 /**
- * Collects bounded `break` witnesses for `token-mid-break` using `Range.getClientRects()`
- * to prove two adjacent graphemes of a structured token truly rendered on two different lines.
+ * Collects bounded `break` witnesses for `token-mid-break` using the shared `ScopeDomIndex`.
+ * - Validates real Gregorian calendar dates (rejecting `2026-02-31`).
+ * - Excludes `opacity: 0` / invisible ancestors.
+ * - Clips rendered line rects against `overflow: hidden/clip/auto/scroll` containers (including self!)
+ *   so vertically clipped 1-line boxes (`height: 16px; overflow: hidden`) do NOT false-positive.
  */
 export function collectTokenBreakWitnesses(options: CollectTokenOptions): CollectTokenResult {
-  const { root, doc, vw, vh, scopeId, frameId, cache } = options;
+  const { doc, vw, vh, scopeId, frameId, cache, domIndex, budget } = options;
   const maxWitnesses = Math.min(MAX_TOKEN_WITNESSES, Math.max(1, options.maxWitnesses ?? MAX_TOKEN_WITNESSES));
 
   const witnesses: BreakWitness[] = [];
   let truncated = false;
   let inspectedNodes = 0;
-  let rangeProbes = 0;
 
-  const walker = doc.createTreeWalker(root, 4 /* SHOW_TEXT */);
-  let textNode = walker.nextNode() as Text | null;
-
-  while (textNode) {
+  for (let idx = 0; idx < domIndex.textNodes.length; idx++) {
     if (
-      witnesses.length >= maxWitnesses ||
+      budget.tokenCount >= maxWitnesses ||
       inspectedNodes >= MAX_TEXT_NODES_INSPECTED ||
-      rangeProbes >= MAX_RANGE_PROBES
+      budget.tokenRangeProbes >= MAX_RANGE_PROBES
     ) {
       truncated = true;
       break;
     }
 
+    const textNode = domIndex.textNodes[idx];
     const raw = textNode.nodeValue ?? '';
-    if (raw.length < 4 || raw.indexOf('\n') !== -1 || raw.indexOf('\u00AD') !== -1) {
-      textNode = walker.nextNode() as Text | null;
-      continue;
-    }
+    if (raw.length < 4 || raw.indexOf('\n') !== -1 || raw.indexOf('\u00AD') !== -1) continue;
 
     const parent = textNode.parentElement;
-    if (!parent) {
-      textNode = walker.nextNode() as Text | null;
-      continue;
-    }
-
-    // Skip if parent explicitly contains `<br>` or `<wbr>` siblings around text.
-    if (parent.querySelector('br, wbr')) {
-      textNode = walker.nextNode() as Text | null;
-      continue;
-    }
-
-    if (isExcludedTokenElement(parent, cache)) {
-      textNode = walker.nextNode() as Text | null;
-      continue;
-    }
+    if (!parent) continue;
+    if (parent.querySelector('br, wbr')) continue;
+    if (isExcludedTokenElement(parent, cache)) continue;
 
     const style = cache.getStyle(parent);
-    if (safeLower(style.writingMode).indexOf('vertical') !== -1) {
-      textNode = walker.nextNode() as Text | null;
-      continue;
-    }
+    if (safeLower(style.writingMode).indexOf('vertical') !== -1) continue;
 
     const parentRect = cache.getRect(parent);
     if (
@@ -196,20 +196,24 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
       parentRect.height < 2 ||
       !intersectsViewport(parentRect.left, parentRect.top, parentRect.right, parentRect.bottom, vw, vh)
     ) {
-      textNode = walker.nextNode() as Text | null;
       continue;
     }
 
     const tokens = matchStructuredTokens(raw);
-    if (tokens.length === 0) {
-      textNode = walker.nextNode() as Text | null;
-      continue;
-    }
+    if (tokens.length === 0) continue;
 
     inspectedNodes++;
 
+    // Intersect ancestor clip with parent's own box when parent itself clips overflow.
+    let effectiveClip = getEffectiveClipRectInRealm(parent, vw, vh, cache);
+    if (/(hidden|clip|auto|scroll)/.test(style.overflowY) || /(hidden|clip|auto|scroll)/.test(style.overflowX)) {
+      const selfClip = intersectBoxRectsInRealm(effectiveClip, toBoxRect(parentRect));
+      if (!selfClip) continue;
+      effectiveClip = selfClip;
+    }
+
     for (const tok of tokens) {
-      if (witnesses.length >= maxWitnesses || rangeProbes >= MAX_RANGE_PROBES) {
+      if (budget.tokenCount >= maxWitnesses || budget.tokenRangeProbes >= MAX_RANGE_PROBES) {
         truncated = true;
         break;
       }
@@ -217,32 +221,36 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
       const range = doc.createRange();
       range.setStart(textNode, tok.start);
       range.setEnd(textNode, tok.end);
-      rangeProbes++;
+      budget.tokenRangeProbes++;
 
       const clientRects = range.getClientRects();
-      const validRects: BoxRect[] = [];
+      const visibleRects: BoxRect[] = [];
       for (let i = 0; i < clientRects.length; i++) {
         const cr = clientRects[i];
-        if (cr.width >= 0.5 && cr.height >= 1) {
-          validRects.push(toBoxRect(cr));
+        if (cr.width < 0.5 || cr.height < 1) continue;
+        const clipped = intersectBoxRectsInRealm(toBoxRect(cr), effectiveClip);
+        // Require genuinely visible line height (>= 2px) after overflow clipping.
+        if (clipped && clipped.height >= 2 && clipped.width >= 0.5) {
+          visibleRects.push(clipped);
         }
       }
-      const lineBoxes = groupRectsByRenderedLine(validRects);
+      const lineBoxes = groupRectsByRenderedLine(visibleRects);
       if (lineBoxes.length < 2) continue;
 
-      // Verify adjacent UTF-16 graphemes inside token actually transition across two lines.
       let splitOffset = -1;
       let prevLineTop: number | null = null;
       let prevHeight = 0;
       const len = tok.end - tok.start;
 
-      for (let i = 0; i < len && rangeProbes < MAX_RANGE_PROBES; i++) {
+      for (let i = 0; i < len && budget.tokenRangeProbes < MAX_RANGE_PROBES; i++) {
         const charRange = doc.createRange();
         charRange.setStart(textNode, tok.start + i);
         charRange.setEnd(textNode, tok.start + i + 1);
-        rangeProbes++;
+        budget.tokenRangeProbes++;
         const r = charRange.getBoundingClientRect();
         if (r.width < 0.25 || r.height < 1) continue;
+        const clippedChar = intersectBoxRectsInRealm(toBoxRect(r), effectiveClip);
+        if (!clippedChar || clippedChar.height < 2) continue;
         if (prevLineTop !== null) {
           const threshold = Math.min(prevHeight, r.height) * 0.5;
           if (Math.abs(r.top - prevLineTop) >= Math.max(2, threshold)) {
@@ -255,13 +263,13 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
       }
 
       if (splitOffset > 0 && splitOffset < len) {
-        const containerEl = getComposedParent(parent);
-        const idx = witnesses.length + 1;
+        const containerEl = getComposedParentInRealm(parent);
+        budget.tokenCount++;
         witnesses.push({
           kind: 'break',
           frameId,
           subject: {
-            id: `W-break-${idx}`,
+            id: budget.nextWitnessId('W-break'),
             scope: scopeId,
             container: containerEl ? buildRealmSelector(containerEl) : 'root',
             selector: buildRealmSelector(parent),
@@ -274,9 +282,7 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
         });
       }
     }
-
-    textNode = walker.nextNode() as Text | null;
   }
 
-  return { witnesses, truncated, rangeProbes };
+  return { witnesses, truncated };
 }

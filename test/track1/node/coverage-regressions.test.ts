@@ -1,0 +1,316 @@
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { planCoverage } from '../../../src/adapters/web/coverage/plan.js';
+import { compareSpaBaseline } from '../../../src/adapters/web/coverage/recovery.js';
+import {
+  acquireReadOnlyCdpLease,
+  loadProtectedStorageState,
+  matchesCdpTargetUrl,
+  MAX_STORAGE_STATE_BYTES,
+  redactEndpointUrl,
+} from '../../../src/adapters/web/coverage/session.js';
+import {
+  decodeCoverage,
+  type DecodedCoveragePayload,
+} from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
+import { analyzePixelFallback, MAX_FALLBACK_SAMPLES } from '../../../src/core/pixel-fallback.js';
+import { createPixelImage } from '../../../src/core/png-codec.js';
+import {
+  evaluateEmptyChartCanvas,
+  evaluateGluedDoubleVButtons,
+  type GluedButtonItem,
+} from '../../../src/core/rules/coverage/run.js';
+import { parseCoverageOptions } from '../../../src/interfaces/requests/coverage/options.js';
+import {
+  projectCoverageContext,
+  renderCoverageContextHtml,
+  sanitizeReportUrl,
+} from '../../../src/report/coverage-features/context.js';
+import {
+  makeBoxRect,
+  makeFrozenCoverFixture,
+  makeFrozenObservationScope,
+  makeFrozenPaintRef,
+} from '../../support/step-b-fixtures.js';
+
+function makeMinimalWire(): DecodedCoveragePayload {
+  return {
+    wireVersion: 2,
+    frameId: 'frame:0',
+    scopes: [makeFrozenObservationScope('doc:0', 1280, 800)],
+    witnesses: [makeFrozenCoverFixture().witness],
+    buttonCorners: [],
+    recallFacts: [],
+    modalScope: { scopedToModal: false, modalKind: 'none', hasBackdrop: false },
+    frameSkips: [],
+    budgets: {
+      coverCandidates: 1,
+      coverRays: 5,
+      tokenRangeProbes: 0,
+      truncated: false,
+      truncatedChannels: [],
+    },
+  };
+}
+
+describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5, #6, #8, #10, #12)', () => {
+  it('Blocker #2: prevents CDP prefix hijack, rejects IPv6 [::1], and redacts secrets in errors & reports', async () => {
+    // Prefix `/pri` MUST NOT match `/private?token=FAKE`
+    expect(
+      matchesCdpTargetUrl('http://127.0.0.1:8080/private?token=FAKE', 'http://127.0.0.1:8080/pri'),
+    ).toBe(false);
+    expect(
+      matchesCdpTargetUrl('http://127.0.0.1:8080/private?token=FAKE', 'http://127.0.0.1:8080/private'),
+    ).toBe(true);
+    expect(
+      matchesCdpTargetUrl(
+        'http://127.0.0.1:8080/private?token=OTHER',
+        'http://127.0.0.1:8080/private?token=FAKE',
+      ),
+    ).toBe(false);
+
+    // Reject IPv6 [::1]
+    expect(() => parseCoverageOptions({ cdpUrl: 'http://[::1]:9222' })).toThrow(/127\.0\.0\.1 or localhost/);
+    expect(() =>
+      planCoverage({ urls: ['https://example.test/'], cdpUrl: 'http://[::1]:9222' }),
+    ).toThrow(/127\.0\.0\.1 or localhost/);
+
+    // Closed port with query secret must NEVER leak token in error message
+    let errMsg = '';
+    try {
+      await acquireReadOnlyCdpLease({
+        cdpUrl: 'http://127.0.0.1:1/probe?token=FAKE_AUTH_SECRET',
+        timeoutMs: 1000,
+      });
+    } catch (e) {
+      errMsg = e instanceof Error ? e.message : String(e);
+    }
+    expect(errMsg.length).toBeGreaterThan(0);
+    expect(errMsg).not.toContain('FAKE_AUTH_SECRET');
+    expect(errMsg).not.toContain('?token=');
+    expect(redactEndpointUrl('http://user:pass@127.0.0.1:9222/probe?token=SECRET#frag')).toBe(
+      'http://127.0.0.1:9222/probe',
+    );
+
+    // Report context strips credentials/query/hash from redirectedFrom & authRedirectWarning
+    expect(sanitizeReportUrl('https://alice:pw@app.test/login?token=TOP_SECRET#x')).toBe(
+      'https://app.test/login',
+    );
+    const projected = projectCoverageContext(
+      {
+        redirectedFrom: 'https://app.test/private?token=LEAK_ME',
+        authRedirectWarning: 'Redirected to https://app.test/login?code=OAUTH_CODE',
+      },
+      'en',
+    );
+    expect(projected.redirectNotice).not.toContain('LEAK_ME');
+    expect(projected.redirectNotice).not.toContain('OAUTH_CODE');
+    const html = renderCoverageContextHtml(
+      { redirectedFrom: 'https://app.test/private?token=HTML_LEAK' },
+      'en',
+    );
+    expect(html).not.toContain('HTML_LEAK');
+    expect(html).toContain('https://app.test/private');
+  });
+
+  it('Blocker #3: enforces bounded chunked fd read on storageState and rejects oversized/symlink files', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'caliper-b1-fd-'));
+    try {
+      const overPath = join(dir, 'huge.json');
+      writeFileSync(overPath, Buffer.alloc(MAX_STORAGE_STATE_BYTES + 16_384, 0x20));
+      await expect(loadProtectedStorageState(overPath)).rejects.toThrow(/exceeds maximum/);
+
+      const targetPath = join(dir, 'valid.json');
+      writeFileSync(targetPath, JSON.stringify({ cookies: [], origins: [] }));
+      const linkPath = join(dir, 'link.json');
+      symlinkSync(targetPath, linkPath);
+      await expect(loadProtectedStorageState(linkPath)).rejects.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Blocker #5: --full-page enters enhanced mode, normalized options compose cleanly, and layer slots enforce truncation', () => {
+    const parsed = parseCoverageOptions({ fullPage: true });
+    expect(parsed.coverageMode).toBe('enhanced');
+    expect(parsed.folds).toBe(5);
+    expect(parsed.fullPageApplied).toBe(true);
+
+    // Passing normalized options into planCoverage must NOT trigger a false mutual-exclusion error!
+    const fromParsed = planCoverage({ urls: ['https://example.test/'], ...parsed });
+    expect(fromParsed.coverageMode).toBe('enhanced');
+    expect(fromParsed.folds).toBe(5);
+
+    // Direct planCoverage({ fullPage: true }) also enters enhanced mode
+    const directFull = planCoverage({ urls: ['https://example.test/'], fullPage: true });
+    expect(directFull.coverageMode).toBe('enhanced');
+
+    // 2 schemes x 5 folds x 20 layer slots = 200 slots > 32 cap -> MUST report truncated=true and cap slots!
+    const layerCapped = planCoverage({
+      urls: ['https://example.test/'],
+      colorScheme: 'both',
+      folds: 5,
+      exploreLayers: true,
+      maxLayersPerPage: 20,
+    });
+    expect(layerCapped.truncated).toBe(true);
+    expect(layerCapped.totalReservedSlots).toBeLessThanOrEqual(32);
+  });
+
+  it('Blocker #6: SPA recovery rejects query string mutations and detects scrollX drift', () => {
+    const base = {
+      origin: 'https://app.test',
+      pathname: '/members',
+      search: '',
+      hash: '',
+      scrollX: 0,
+      scrollY: 0,
+      selectedTabs: ['tab-1'],
+      expandedControls: [],
+      landmarkCount: 2,
+    };
+    const queryChanged = compareSpaBaseline(base, { ...base, search: '?action=sent' });
+    expect(queryChanged.status).toBe('failed');
+    expect(queryChanged.sessionInvalidated).toBe(true);
+
+    const scrollXDrifted = compareSpaBaseline(base, { ...base, scrollX: 200 });
+    expect(scrollXDrifted.status).toBe('partial');
+    expect(scrollXDrifted.mismatches.some((m) => m.includes('scrollX'))).toBe(true);
+  });
+
+  it('Blocker #8: wire decoder never invokes hostile kind.toString(), rejects cross-scope front, bad trigger, and hits > budget', () => {
+    const base = makeMinimalWire();
+
+    // Hostile kind object with toString side effect must NOT be invoked
+    let toStringCalled = false;
+    const hostileKind = structuredClone(base);
+    (hostileKind.witnesses[0] as unknown as { kind: unknown }).kind = {
+      toString() {
+        toStringCalled = true;
+        return 'cover';
+      },
+    };
+    expect(() => decodeCoverage(hostileKind)).toThrow(/Invalid witness kind type/);
+    expect(toStringCalled).toBe(false);
+
+    // Cross-scope front reference rejected
+    const crossScope = structuredClone(base);
+    (crossScope.scopes as unknown[]).push(makeFrozenObservationScope('doc:0/frame:1', 400, 300, { parent: 'doc:0', kind: 'frame' }));
+    ((crossScope.witnesses[0] as Extract<DecodedCoveragePayload['witnesses'][number], { kind: 'cover' }>).front as { scope: string }).scope =
+      'doc:0/frame:1';
+    expect(() => decodeCoverage(crossScope)).toThrow(/front scope/);
+
+    // Non-existent trigger ID rejected
+    const badTrigger = structuredClone(base);
+    (badTrigger.scopes as unknown[]).push(
+      makeFrozenObservationScope('layer:1', 400, 300, {
+        parent: 'doc:0',
+        kind: 'layer',
+        trigger: { scope: 'doc:0', id: 'NON_EXISTENT_ID' },
+      }),
+    );
+    expect(() => decodeCoverage(badTrigger)).toThrow(/non-existent id/);
+
+    // Hits exceeding declared budget rejected (5 rays when coverRays=0)
+    const badBudget = structuredClone(base);
+    (badBudget.budgets as { coverRays: number }).coverRays = 0;
+    expect(() => decodeCoverage(badBudget)).toThrow(/exceeds budgets\.coverRays/);
+  });
+
+  it('Blocker #10: pixel-fallback enforces <=4096 samples on 255x255, truncated 1000x600 chart withdraws, and 1px dot passes', () => {
+    // 255x255 must NEVER exceed 4,096 sampled pixels
+    const img255 = createPixelImage(255, 255, [255, 255, 255, 255]);
+    const fb = analyzePixelFallback(img255);
+    expect(fb.sampledPixels).toBeLessThanOrEqual(MAX_FALLBACK_SAMPLES);
+
+    // 1000x600 white canvas (>400,000 pixels => truncated=true) with 820x1 black line at (60,101)
+    // Must NEVER emit empty-chart-canvas when truncated!
+    const largeImg = createPixelImage(1040, 640, [255, 255, 255, 255]);
+    for (let x = 60; x < 880; x++) {
+      const idx = (101 * largeImg.width + x) * 4;
+      largeImg.data[idx] = 0;
+      largeImg.data[idx + 1] = 0;
+      largeImg.data[idx + 2] = 0;
+      largeImg.data[idx + 3] = 255;
+    }
+    const largePlot = makeBoxRect(20, 20, 1000, 600);
+    const largeOut = evaluateEmptyChartCanvas(
+      [
+        {
+          kind: 'plot',
+          frameId: 'frame:0',
+          subject: makeFrozenPaintRef('W-plot-big', largePlot),
+          plot: largePlot,
+          ticks: 6,
+          legend: true,
+          axis: 'dom',
+          empty: 'no',
+          exclude: [],
+        },
+      ],
+      largeImg,
+      1,
+    );
+    expect(largeOut.candidates).toHaveLength(0);
+
+    // Single 1px dark dot on a 320x160 white canvas MUST pass (data-ink-detected)
+    const dotImg = createPixelImage(360, 200, [255, 255, 255, 255]);
+    const dotIdx = (90 * dotImg.width + 160) * 4;
+    dotImg.data[dotIdx] = 20;
+    dotImg.data[dotIdx + 1] = 90;
+    dotImg.data[dotIdx + 2] = 220;
+    dotImg.data[dotIdx + 3] = 255;
+    const smallPlot = makeBoxRect(10, 10, 320, 160);
+    const dotOut = evaluateEmptyChartCanvas(
+      [
+        {
+          kind: 'plot',
+          frameId: 'frame:0',
+          subject: makeFrozenPaintRef('W-plot-1px', smallPlot),
+          plot: smallPlot,
+          ticks: 4,
+          legend: true,
+          axis: 'dom',
+          empty: 'no',
+          exclude: [],
+        },
+      ],
+      dotImg,
+      1,
+    );
+    expect(dotOut.candidates).toHaveLength(0);
+    expect(dotOut.verdicts[0].state).toBe('passed');
+    expect(dotOut.verdicts[0].reason).toBe('data-ink-detected');
+  });
+
+  it('Blocker #12: glued-buttons runs in bounded O(n log n) time on 3,000 buttons', () => {
+    const r6 = { tl: 6, tr: 6, br: 6, bl: 6 };
+    const buttons: GluedButtonItem[] = [];
+    for (let row = 0; row < 1500; row++) {
+      const y = row * 40;
+      buttons.push({
+        selector: `#b-${row}-l`,
+        parentSelector: `#row-${row}`,
+        rect: makeBoxRect(20, y, 80, 32),
+        radii: r6,
+        hasDistinctSurface: true,
+      });
+      // Every 100th row has a glued pair (gap = 0), others have 12px gap
+      const gap = row % 100 === 0 ? 0 : 12;
+      buttons.push({
+        selector: `#b-${row}-r`,
+        parentSelector: `#row-${row}`,
+        rect: makeBoxRect(100 + gap, y, 80, 32),
+        radii: r6,
+        hasDistinctSurface: true,
+      });
+    }
+    const t0 = performance.now();
+    const out = evaluateGluedDoubleVButtons(buttons);
+    const elapsed = performance.now() - t0;
+    expect(out.candidates).toHaveLength(15);
+    expect(elapsed).toBeLessThan(200);
+  });
+});

@@ -3,6 +3,7 @@ import type { Page } from 'playwright';
 export interface SpaBaselineSnapshot {
   readonly origin: string;
   readonly pathname: string;
+  readonly search: string;
   readonly hash: string;
   readonly scrollX: number;
   readonly scrollY: number;
@@ -25,8 +26,8 @@ export interface SpaRecoveryVerification {
 const SCROLL_TOLERANCE_PX = 8;
 
 /**
- * Captures a lightweight SPA baseline state (route, scroll, active tabs, expanded controls,
- * and landmark count) for non-destructive LIFO recovery verification.
+ * Captures a lightweight SPA baseline state (full route including query & hash, both scrollX & scrollY,
+ * active tabs, expanded controls, and landmark count) for non-destructive LIFO recovery verification.
  */
 export async function captureSpaBaseline(page: Page): Promise<SpaBaselineSnapshot> {
   return page.evaluate(() => {
@@ -51,6 +52,7 @@ export async function captureSpaBaseline(page: Page): Promise<SpaBaselineSnapsho
     return {
       origin: window.location.origin,
       pathname: window.location.pathname,
+      search: window.location.search,
       hash: window.location.hash,
       scrollX: Math.round(window.scrollX || 0),
       scrollY: Math.round(window.scrollY || 0),
@@ -61,7 +63,10 @@ export async function captureSpaBaseline(page: Page): Promise<SpaBaselineSnapsho
   });
 }
 
-/** Pure baseline comparator used to verify SPA state restoration without destructive reloads. */
+/**
+ * Pure baseline comparator verifying full URL (`origin + pathname + search + hash`),
+ * BOTH `scrollX` and `scrollY`, tabs, expanded controls, and landmarks.
+ */
 export function compareSpaBaseline(
   before: SpaBaselineSnapshot,
   after: SpaBaselineSnapshot,
@@ -69,6 +74,9 @@ export function compareSpaBaseline(
   const mismatches: string[] = [];
   if (before.origin !== after.origin || before.pathname !== after.pathname) {
     mismatches.push(`route changed (${before.pathname} -> ${after.pathname})`);
+  }
+  if (before.search !== after.search) {
+    mismatches.push('query string changed');
   }
   if (before.hash !== after.hash) {
     mismatches.push(`hash changed (${before.hash} -> ${after.hash})`);
@@ -78,6 +86,9 @@ export function compareSpaBaseline(
   }
   if (before.expandedControls.join('|') !== after.expandedControls.join('|')) {
     mismatches.push('aria-expanded controls differ');
+  }
+  if (Math.abs(before.scrollX - after.scrollX) > SCROLL_TOLERANCE_PX) {
+    mismatches.push(`scrollX drifted (${before.scrollX} -> ${after.scrollX})`);
   }
   if (Math.abs(before.scrollY - after.scrollY) > SCROLL_TOLERANCE_PX) {
     mismatches.push(`scrollY drifted (${before.scrollY} -> ${after.scrollY})`);
@@ -90,8 +101,9 @@ export function compareSpaBaseline(
     return { status: 'restored', mismatches, sessionInvalidated: false };
   }
 
-  // Pure scroll drift alone is partial and recoverable; route/tab/landmark divergence invalidates session.
-  const onlyScrollDrift = mismatches.length === 1 && mismatches[0].startsWith('scrollY drifted');
+  const onlyScrollDrift = mismatches.every(
+    (m) => m.startsWith('scrollX drifted') || m.startsWith('scrollY drifted'),
+  );
   return {
     status: onlyScrollDrift ? 'partial' : 'failed',
     mismatches,
@@ -101,10 +113,10 @@ export function compareSpaBaseline(
 
 /**
  * LIFO recovery stack for SPA overlay/tab/fold interactions.
- * Unwinds registered undo actions in reverse order, restores scroll if drifted, and verifies
- * baseline equivalence without falling back to destructive `page.reload()`.
+ * Unwinds registered undo actions in reverse order, restores scroll ONLY on owned pages if drifted,
+ * and verifies baseline equivalence without falling back to destructive `page.reload()`.
  */
-export function createSpaRecoveryStack(baseline: SpaBaselineSnapshot) {
+export function createSpaRecoveryStack(baseline: SpaBaselineSnapshot, ownedPage = true) {
   const stack: SpaRecoveryAction[] = [];
 
   return {
@@ -128,8 +140,8 @@ export function createSpaRecoveryStack(baseline: SpaBaselineSnapshot) {
       let after = await captureSpaBaseline(page);
       let verification = compareSpaBaseline(baseline, after);
 
-      // Gently restore scroll position if only scroll drifted.
-      if (verification.status === 'partial') {
+      // Gently restore scroll position on owned pages only if only scroll drifted.
+      if (ownedPage && verification.status === 'partial') {
         await page
           .evaluate(
             (pos: { x: number; y: number }) => {

@@ -4,7 +4,7 @@ import type { CoordUnit } from '../../types/base.js';
 import type { BoxRect } from '../../types/bounds.js';
 import type { ProbeVerdict } from '../../types/l0/extensions.js';
 import type { PaintRef } from '../../types/paint.js';
-import type { CoverageFindingCandidate, CoverageRuleOutput } from './types.js';
+import type { CoverageFindingCandidate, CoverageRuleOutput, CoverageRuleSkip } from './types.js';
 
 export interface ButtonCornerRadiiInput {
   readonly tl: number;
@@ -33,6 +33,7 @@ export interface GluedButtonsEvalOptions {
   readonly frameId?: string;
   readonly scopeId?: string;
   readonly unit?: CoordUnit;
+  readonly maxButtons?: number;
 }
 
 const DOUBLE_V_MIN_RADIUS_PX = 2;
@@ -41,32 +42,22 @@ const MIN_GLUED_GAP_PX = -1.99;
 const MAX_GLUED_GAP_PX = 3.99;
 const EXPECTED_BUTTON_GAP_PX = 4;
 const MAX_ROW_HEIGHT_DIFF_PX = 6;
+const DEFAULT_MAX_BUTTONS = 5000;
+const MAX_NEIGHBOR_PROBES = 24;
+const ROW_BAND_PX = 24;
 
-/**
- * Double V-Notch predicate: both facing corners of the left button (TR, BR) and
- * both facing corners of the right button (TL, BL) have radius >= 2px.
- */
 export function hasDoubleVNotch(left: ButtonCornerRadiiInput, right: ButtonCornerRadiiInput): boolean {
   const leftFacingMin = Math.min(left.tr, left.br);
   const rightFacingMin = Math.min(right.tl, right.bl);
   return leftFacingMin >= DOUBLE_V_MIN_RADIUS_PX && rightFacingMin >= DOUBLE_V_MIN_RADIUS_PX;
 }
 
-/**
- * Flattened seam predicate: all four facing corners along the seam are squared (`< 1px`),
- * characteristic of intentional `ButtonGroup` / `Space.Compact` joined controls.
- */
 export function hasFlattenedSeam(left: ButtonCornerRadiiInput, right: ButtonCornerRadiiInput): boolean {
   const leftFacingMax = Math.max(left.tr, left.br);
   const rightFacingMax = Math.max(right.tl, right.bl);
   return leftFacingMax < FLATTENED_SEAM_MAX_RADIUS_PX && rightFacingMax < FLATTENED_SEAM_MAX_RADIUS_PX;
 }
 
-/**
- * Pure core guard rejecting styled 2-button action wrappers (like `[Cancel][Save]`)
- * from being swallowed by `isSegmentedTrack` when both buttons carry independent
- * rounded corners and lack tab/radio/exclusive-selection semantics.
- */
 export function shouldExcludeFromSegmentedTrack(buttons: readonly GluedButtonItem[]): boolean {
   if (buttons.length !== 2) return false;
   const [a, b] = buttons;
@@ -98,11 +89,8 @@ function makeButtonPaintRef(item: GluedButtonItem, scopeId: string, idx: number)
 
 /**
  * Pure deterministic facing-corner double-V button crowding evaluator.
- * Detects two adjacent `hasDistinctSurface=true` buttons with facing corner radii >= 2px
- * and horizontal visual gap in `[-1.99, 3.99]px` (closing both the subpixel/negative-margin
- * dead zone and JSX collapsed-space gaps), while strictly exempting `ButtonGroup`/`Space.Compact`
- * flattened seams, split buttons, tablists/radiogroups, compact pagination runs, ghost toolbars,
- * and Carbon 50/50 full-bleed slabs.
+ * Uses `O(n log n)` scope + vertical-band spatial bucketing + bounded horizontal sweep
+ * (zero `O(n²)` all-pairs scans!) with deterministic early exit once `b.left - a.right > MAX_GLUED_GAP_PX`.
  */
 export function evaluateGluedDoubleVButtons(
   buttons: readonly GluedButtonItem[],
@@ -111,79 +99,149 @@ export function evaluateGluedDoubleVButtons(
   const frameId = options.frameId ?? 'frame:0';
   const defaultScope = options.scopeId ?? 'doc:0';
   const unit: CoordUnit = options.unit ?? 'px';
+  const maxButtons = Math.max(2, options.maxButtons ?? DEFAULT_MAX_BUTTONS);
 
   const candidates: CoverageFindingCandidate[] = [];
   const verdicts: ProbeVerdict[] = [];
+  const skips: CoverageRuleSkip[] = [];
 
   if (buttons.length < 2) {
-    return { candidates, verdicts, skips: [] };
+    return { candidates, verdicts, skips };
   }
 
-  // Group pagination items per parent to exempt compact numeric pagination runs (>= 4 narrow items).
+  let inputSlice = buttons;
+  if (buttons.length > maxButtons) {
+    inputSlice = buttons.slice(0, maxButtons);
+    skips.push({
+      rule: 'element-crowded',
+      reason: 'glued-buttons-budget-truncated',
+    });
+  }
+
   const paginationRunByParent = new Map<string, number>();
-  for (const b of buttons) {
+  for (const b of inputSlice) {
     if (b.isPaginationItem && b.rect.width <= 36) {
-      paginationRunByParent.set(b.parentSelector, (paginationRunByParent.get(b.parentSelector) ?? 0) + 1);
+      paginationRunByParent.set(
+        b.parentSelector,
+        (paginationRunByParent.get(b.parentSelector) ?? 0) + 1,
+      );
     }
   }
 
-  // Deterministic order by scope, top, left, selector.
-  const ordered = [...buttons].sort(
-    (a, b) =>
-      compareCanonicalStrings(a.scope ?? defaultScope, b.scope ?? defaultScope) ||
-      a.rect.top - b.rect.top ||
-      a.rect.left - b.rect.left ||
-      compareCanonicalStrings(a.selector, b.selector),
-  );
+  // Group into scope -> vertical band buckets sorted by visual left coordinate (O(n log n)).
+  interface IndexedButton {
+    readonly item: GluedButtonItem;
+    readonly vis: BoxRect;
+    readonly idx: number;
+    readonly scope: string;
+  }
 
-  // Check pairwise horizontally adjacent buttons on the same row.
-  const seenPairs = new Set<string>();
+  const byScope = new Map<string, Map<number, IndexedButton[]>>();
+  const ordered: IndexedButton[] = inputSlice
+    .map((item, rawIdx) => ({
+      item,
+      vis: item.visualRect ?? item.rect,
+      idx: rawIdx + 1,
+      scope: item.scope ?? defaultScope,
+    }))
+    .sort(
+      (a, b) =>
+        compareCanonicalStrings(a.scope, b.scope) ||
+        a.vis.top - b.vis.top ||
+        a.vis.left - b.vis.left ||
+        compareCanonicalStrings(a.item.selector, b.item.selector),
+    );
+
   for (let i = 0; i < ordered.length; i++) {
-    const a = ordered[i];
-    const scopeA = a.scope ?? defaultScope;
-    const visA = a.visualRect ?? a.rect;
+    const entry = ordered[i];
+    let bands = byScope.get(entry.scope);
+    if (!bands) {
+      bands = new Map<number, IndexedButton[]>();
+      byScope.set(entry.scope, bands);
+    }
+    const minBand = Math.floor(entry.vis.top / ROW_BAND_PX);
+    const maxBand = Math.floor(entry.vis.bottom / ROW_BAND_PX);
+    // Cap bands per tall button to avoid excess duplication.
+    const bandCap = Math.min(maxBand, minBand + 6);
+    for (let b = minBand; b <= bandCap; b++) {
+      let arr = bands.get(b);
+      if (!arr) {
+        arr = [];
+        bands.set(b, arr);
+      }
+      arr.push(entry);
+    }
+  }
 
-    // Find immediate right neighbor on the same row.
-    let nearestRight: GluedButtonItem | null = null;
+  // Sort each band by visual left so horizontal sweep breaks immediately past MAX_GLUED_GAP_PX.
+  for (const bands of byScope.values()) {
+    for (const arr of bands.values()) {
+      arr.sort((a, b) => a.vis.left - b.vis.left || a.vis.top - b.vis.top);
+    }
+  }
+
+  const seenPairs = new Set<string>();
+
+  for (const entryA of ordered) {
+    const { item: a, vis: visA, scope: scopeA } = entryA;
+    const bands = byScope.get(scopeA);
+    if (!bands) continue;
+
+    const midBand = Math.floor(visA.midY / ROW_BAND_PX);
+    let nearestRight: IndexedButton | null = null;
     let nearestRightGap = Infinity;
-    let nearestRightIdx = -1;
 
-    for (let j = 0; j < ordered.length; j++) {
-      if (i === j) continue;
-      const b = ordered[j];
-      const scopeB = b.scope ?? defaultScope;
-      if (scopeA !== scopeB) continue;
+    for (let bIdx = midBand - 1; bIdx <= midBand + 1; bIdx++) {
+      const bandArr = bands.get(bIdx);
+      if (!bandArr || bandArr.length < 2) continue;
 
-      const visB = b.visualRect ?? b.rect;
-      if (visB.midX < visA.midX) continue;
+      // Binary search first element with vis.left >= visA.right + MIN_GLUED_GAP_PX - 1.
+      const minTargetLeft = visA.right + MIN_GLUED_GAP_PX - 1;
+      let lo = 0;
+      let hi = bandArr.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (bandArr[mid].vis.left < minTargetLeft) lo = mid + 1;
+        else hi = mid;
+      }
 
-      // Same-row criteria: vertical overlap >= 50% of shorter button and height diff <= 6px.
-      const vOverlap = Math.min(visA.bottom, visB.bottom) - Math.max(visA.top, visB.top);
-      const minH = Math.min(visA.height, visB.height);
-      if (minH <= 0 || vOverlap < minH * 0.5) continue;
-      if (Math.abs(visA.height - visB.height) > MAX_ROW_HEIGHT_DIFF_PX) continue;
+      let probes = 0;
+      for (let k = lo; k < bandArr.length && probes < MAX_NEIGHBOR_PROBES; k++) {
+        const entryB = bandArr[k];
+        if (entryB === entryA) continue;
+        const visB = entryB.vis;
 
-      const gapX = round2(visB.left - visA.right);
-      if (gapX < MIN_GLUED_GAP_PX) continue;
-      if (gapX < nearestRightGap) {
-        nearestRightGap = gapX;
-        nearestRight = b;
-        nearestRightIdx = j;
+        // Band is sorted by vis.left: once left exceeds visA.right + MAX_GLUED_GAP_PX, break!
+        const gapX = round2(visB.left - visA.right);
+        if (gapX > MAX_GLUED_GAP_PX) break;
+
+        probes++;
+        if (visB.midX < visA.midX) continue;
+        if (gapX < MIN_GLUED_GAP_PX) continue;
+
+        const vOverlap = Math.min(visA.bottom, visB.bottom) - Math.max(visA.top, visB.top);
+        const minH = Math.min(visA.height, visB.height);
+        if (minH <= 0 || vOverlap < minH * 0.5) continue;
+        if (Math.abs(visA.height - visB.height) > MAX_ROW_HEIGHT_DIFF_PX) continue;
+
+        if (gapX < nearestRightGap) {
+          nearestRightGap = gapX;
+          nearestRight = entryB;
+        }
       }
     }
 
     if (!nearestRight || nearestRightGap > MAX_GLUED_GAP_PX) continue;
 
     const left = a;
-    const right = nearestRight;
+    const right = nearestRight.item;
     const pairKey = `${scopeA}|${left.selector}|${right.selector}`;
     if (seenPairs.has(pairKey)) continue;
     seenPairs.add(pairKey);
 
-    const leftRef = makeButtonPaintRef(left, defaultScope, i + 1);
-    const rightRef = makeButtonPaintRef(right, defaultScope, nearestRightIdx + 1);
+    const leftRef = makeButtonPaintRef(left, defaultScope, entryA.idx);
+    const rightRef = makeButtonPaintRef(right, defaultScope, nearestRight.idx);
 
-    // Exempt ghost / borderless toolbar buttons.
     if (!left.hasDistinctSurface || !right.hasDistinctSurface) {
       verdicts.push({
         subject: rightRef,
@@ -194,7 +252,6 @@ export function evaluateGluedDoubleVButtons(
       continue;
     }
 
-    // Exempt tablist / radiogroup controls.
     if (left.inTabOrRadioGroup || right.inTabOrRadioGroup) {
       verdicts.push({
         subject: rightRef,
@@ -205,7 +262,6 @@ export function evaluateGluedDoubleVButtons(
       continue;
     }
 
-    // Exempt compact numeric pagination runs (>= 4 narrow items).
     if (
       left.isPaginationItem &&
       right.isPaginationItem &&
@@ -220,7 +276,6 @@ export function evaluateGluedDoubleVButtons(
       continue;
     }
 
-    // Exempt split buttons (same parent, height diff <= 1px, right is narrow icon toggle).
     if (
       left.parentSelector === right.parentSelector &&
       Math.abs(left.rect.height - right.rect.height) <= 1 &&
@@ -237,7 +292,6 @@ export function evaluateGluedDoubleVButtons(
       continue;
     }
 
-    // Exempt IBM Carbon 50/50 full-bleed modal footer slabs.
     if (isCarbonFullBleedSlab(left, right)) {
       verdicts.push({
         subject: rightRef,
@@ -248,7 +302,6 @@ export function evaluateGluedDoubleVButtons(
       continue;
     }
 
-    // Strictly distinguish intentional ButtonGroup / Space.Compact (flattened facing corners).
     const flattened = hasFlattenedSeam(left.radii, right.radii);
     if (flattened) {
       const outerMax = Math.max(left.radii.tl, left.radii.bl, right.radii.tr, right.radii.br);
@@ -261,11 +314,9 @@ export function evaluateGluedDoubleVButtons(
         });
         continue;
       }
-      // All-square buttons with gap >= 2px are not double-V crowded; keep legacy < 2px rule elsewhere.
       continue;
     }
 
-    // Double-V notch check: facing corners of BOTH buttons have radius >= 2px.
     if (!hasDoubleVNotch(left.radii, right.radii)) {
       verdicts.push({
         subject: rightRef,
@@ -276,8 +327,8 @@ export function evaluateGluedDoubleVButtons(
       continue;
     }
 
-    const visL = left.visualRect ?? left.rect;
-    const visR = right.visualRect ?? right.rect;
+    const visL = visA;
+    const visR = nearestRight.vis;
     const seamX = round2((visL.right + visR.left) / 2);
     const bandL = round2(Math.min(visL.right, seamX - 1));
     const bandR = round2(Math.max(visR.left, seamX + 1));
@@ -325,5 +376,5 @@ export function evaluateGluedDoubleVButtons(
     });
   }
 
-  return { candidates, verdicts, skips: [] };
+  return { candidates, verdicts, skips };
 }

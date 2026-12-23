@@ -5,7 +5,8 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import type { ProtectedInput } from '../../../runtime/report-writer.js';
 
 export const MAX_STORAGE_STATE_BYTES = 2 * 1024 * 1024;
-const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const READ_CHUNK_BYTES = 64 * 1024;
+const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
 export interface StorageStateData {
   readonly cookies: readonly Record<string, unknown>[];
@@ -30,13 +31,29 @@ export interface ReadOnlyCdpLease {
 }
 
 /**
- * Bounded fd-based loader for `--storage-state`.
- * Pins read-time `(dev, ino, path, canonicalPath)` for output protection, enforces regular file
- * and <= 2 MiB byte cap, and never echoes cookie/localStorage secrets in error messages.
+ * Strips credentials, query parameters, and fragments from a URL before including it
+ * in errors, logs, or manifests so auth tokens never leak.
+ */
+export function redactEndpointUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol === 'about:') return rawUrl;
+    return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    return '<redacted-url>';
+  }
+}
+
+/**
+ * Bounded fd-based loader for `--storage-state` (TOCTOU-safe).
+ * Reads in bounded 64 KiB chunks directly from the opened file descriptor up to
+ * `MAX_STORAGE_STATE_BYTES + 1` bytes so concurrent file growth after `stat()` NEVER
+ * causes unbounded heap allocation. Pins `(dev, ino, path, canonicalPath)` for output protection.
  */
 export async function loadProtectedStorageState(filePath: string): Promise<LoadedStorageState> {
   const absPath = resolve(filePath);
-  const handle = await open(absPath, constants.O_RDONLY);
+  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  const handle = await open(absPath, openFlags);
   try {
     const info = await handle.stat({ bigint: true });
     if (!info.isFile()) {
@@ -47,12 +64,25 @@ export async function loadProtectedStorageState(filePath: string): Promise<Loade
         `storageState file exceeds maximum allowed size (${MAX_STORAGE_STATE_BYTES} bytes)`,
       );
     }
-    const rawBuf = await handle.readFile();
-    if (rawBuf.byteLength > MAX_STORAGE_STATE_BYTES) {
-      throw new RangeError(
-        `storageState content exceeds maximum allowed size (${MAX_STORAGE_STATE_BYTES} bytes)`,
-      );
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    const scratch = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+    while (true) {
+      const remainingAllow = MAX_STORAGE_STATE_BYTES - totalBytes + 1;
+      const toRead = Math.min(READ_CHUNK_BYTES, remainingAllow);
+      const { bytesRead } = await handle.read(scratch, 0, toRead, null);
+      if (bytesRead === 0) break;
+      totalBytes += bytesRead;
+      if (totalBytes > MAX_STORAGE_STATE_BYTES) {
+        throw new RangeError(
+          `storageState content exceeds maximum allowed size (${MAX_STORAGE_STATE_BYTES} bytes)`,
+        );
+      }
+      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
     }
+
+    const rawBuf = Buffer.concat(chunks, totalBytes);
     let parsed: unknown;
     try {
       parsed = JSON.parse(rawBuf.toString('utf8'));
@@ -98,17 +128,35 @@ function assertLocalCdpEndpoint(cdpUrl: string): string {
     throw new RangeError('CDP URL must not include embedded credentials');
   }
   if (!LOCAL_CDP_HOSTS.has(parsed.hostname.toLowerCase())) {
-    throw new RangeError('CDP URL must point to a local loopback host (127.0.0.1, localhost, ::1)');
+    throw new RangeError('CDP URL must target a local loopback host (127.0.0.1 or localhost)');
   }
   return cdpUrl;
 }
 
 /**
+ * Exact origin + pathname URL matching for CDP target selection (NEVER naive string prefix match,
+ * so `/pri` can never hijack `/private?token=SECRET`). If the requested target URL includes a
+ * query string, exact query match is also required.
+ */
+export function matchesCdpTargetUrl(openPageUrl: string, targetUrl: string): boolean {
+  if (openPageUrl === targetUrl) return true;
+  try {
+    const pUrl = new URL(openPageUrl);
+    const tUrl = new URL(targetUrl);
+    if (pUrl.origin !== tUrl.origin || pUrl.pathname !== tUrl.pathname) return false;
+    if (tUrl.search && pUrl.search !== tUrl.search) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Acquires a strictly read-only CDP lease to a uniquely matched open page in a local Chromium instance.
- * - Uses `chromium.connectOverCDP` without injecting shims, styles, or init scripts.
- * - Never calls `page.goto`, `page.setViewportSize`, `page.close`, `context.close`, or `Browser.close`.
- * - On `release()`, cleanly detaches the CDP client connection while keeping the remote browser
- *   and every user tab alive!
+ * - Uses `chromium.connectOverCDP(endpoint, { timeout, noDefaults: true })` so Playwright does NOT
+ *   send `Browser.setDownloadBehavior`, `Emulation.setFocusEmulationEnabled`, or `Emulation.setEmulatedMedia`.
+ * - Never calls `page.goto`, `page.setViewportSize`, `page.close`, `context.close`, or remote `Browser.close`.
+ * - Redacts endpoint/query secrets from all thrown errors and returned metadata.
  */
 export async function acquireReadOnlyCdpLease(options: {
   readonly cdpUrl: string;
@@ -116,11 +164,21 @@ export async function acquireReadOnlyCdpLease(options: {
   readonly timeoutMs?: number;
 }): Promise<ReadOnlyCdpLease> {
   const endpoint = assertLocalCdpEndpoint(options.cdpUrl);
+  const safeEndpoint = redactEndpointUrl(endpoint);
   const timeout = Math.min(30_000, Math.max(1000, options.timeoutMs ?? 10_000));
 
-  const browser: Browser = await chromium.connectOverCDP(endpoint, { timeout });
+  let browser: Browser;
+  try {
+    browser = await chromium.connectOverCDP(endpoint, { timeout, noDefaults: true });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    // Strip any embedded endpoint URL / query tokens that Playwright's transport error might echo.
+    const sanitized = rawMsg
+      .replace(/(?:https?|ws):\/\/[^\s'"`]+/gi, (m) => redactEndpointUrl(m))
+      .replace(/([?&](?:token|key|auth|secret|session|password)=)[^&\s'"`]+/gi, '$1<redacted>');
+    throw new Error(`Failed to attach read-only CDP lease at ${safeEndpoint}: ${sanitized}`);
+  }
 
-  // Collect all live open pages across existing contexts without opening or mutating any tab.
   const allPages: Page[] = [];
   for (const ctx of browser.contexts()) {
     for (const p of ctx.pages()) {
@@ -130,17 +188,10 @@ export async function acquireReadOnlyCdpLease(options: {
 
   let matched: Page[] = allPages;
   if (options.targetUrlMatch) {
-    const needle = options.targetUrlMatch;
-    matched = allPages.filter((p) => {
-      const u = p.url();
-      return u === needle || u.startsWith(needle);
-    });
+    const target = options.targetUrlMatch;
+    matched = allPages.filter((p) => matchesCdpTargetUrl(p.url(), target));
   }
 
-  // Detach helper: in Playwright connectOverCDP, `browser.close()` on a CDP-connected browser
-  // closes ONLY the CDP WebSocket connection (NOT the remote Chromium process or user tabs).
-  // However, to be doubly sure no `Browser.close` protocol command is ever sent, we never call
-  // `page.close()` or `context.close()`, and only disconnect via `browser.close()`.
   const disconnectOnly = async (): Promise<void> => {
     try {
       await browser.close();
@@ -167,7 +218,7 @@ export async function acquireReadOnlyCdpLease(options: {
     mode: 'cdp-readonly',
     page,
     context: page.context(),
-    matchedUrl: page.url(),
+    matchedUrl: redactEndpointUrl(page.url()),
     release: async () => {
       if (released) return;
       released = true;

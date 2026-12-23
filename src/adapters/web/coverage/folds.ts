@@ -29,6 +29,7 @@ export interface FoldTraversalResult<T> {
   readonly observations: readonly T[];
   readonly stopReason: FoldStopReason;
   readonly restoredScroll: Readonly<{ x: number; y: number }>;
+  readonly scrolled: boolean;
 }
 
 export interface FoldFindingEntry {
@@ -53,13 +54,7 @@ export interface CrossFoldDedupIndex {
 }
 
 /**
- * Pure cross-fold deduplication honoring dual-role sticky/fixed elements:
- * - Sticky/fixed elements STILL participate in occlusion/collision findings against NEW
- *   non-sticky fold subjects (because `subjectSelector` differs across folds).
- * - Repeated self-findings on sticky/fixed elements (both subject & anchor sticky, or same subject)
- *   are deduplicated to earliest fold.
- * - Normal scrolled elements appearing in overlapping fold bands retain the observation with
- *   the highest unclipped visibility ratio, tie-breaking on earliest fold.
+ * Pure cross-fold deduplication honoring dual-role sticky/fixed elements.
  */
 export function deduplicateCrossFoldFindings(
   entries: readonly FoldFindingEntry[],
@@ -67,7 +62,6 @@ export function deduplicateCrossFoldFindings(
   const bestByKey = new Map<string, FoldFindingEntry>();
 
   for (const entry of entries) {
-    // Sticky/fixed colliding against a distinct non-sticky subject keeps its own key per pair.
     const key = [
       entry.scope,
       entry.stableKey,
@@ -84,12 +78,10 @@ export function deduplicateCrossFoldFindings(
     }
 
     if (entry.isStickyOrFixed && (!entry.anchorSelector || entry.anchorIsStickyOrFixed)) {
-      // Sticky self-finding: keep earliest fold deterministically.
       if (entry.foldIndex < prev.foldIndex) bestByKey.set(key, entry);
       continue;
     }
 
-    // Normal overlapping item: prefer highest unclipped visibility ratio, tie-break earliest fold.
     if (
       entry.visibilityRatio > prev.visibilityRatio + 1e-4 ||
       (Math.abs(entry.visibilityRatio - prev.visibilityRatio) <= 1e-4 &&
@@ -116,9 +108,12 @@ export function deduplicateCrossFoldFindings(
 }
 
 /**
- * Traverses `1..8` folds on an owned Page using net-viewport stepping with 64px overlap,
- * measuring top/bottom sticky/fixed chrome insets, detecting scroll-snap/no-progress/end/infinite-scroll,
- * and ALWAYS restoring the initial `(scrollX, scrollY)` in `finally`.
+ * Traverses `1..8` folds on a Page using net-viewport stepping with 64px overlap:
+ * - Detects class-styled `position: fixed | sticky` top/bottom chrome via `getComputedStyle`
+ *   (not `[style*="fixed"]`), deducting actual visible chrome height safely.
+ * - NEVER invokes `window.scrollTo` when `maxFolds === 1` or when no scroll occurred
+ *   (critical for read-only borrowed CDP tabs!).
+ * - Zero inner named functions in `page.evaluate` (tsx `__name` safe).
  */
 export async function traversePageFolds<T>(
   page: Page,
@@ -141,6 +136,7 @@ export async function traversePageFolds<T>(
   const steps: FoldStepRecord[] = [];
   const observations: T[] = [];
   let stopReason: FoldStopReason = 'completed-requested-folds';
+  let didScroll = false;
 
   const measureGeometry = () =>
     page.evaluate(() => {
@@ -148,31 +144,38 @@ export async function traversePageFolds<T>(
       const vh = window.innerHeight || 1;
       const docEl = document.documentElement;
       const body = document.body;
-      const docHeight = Math.max(
-        docEl?.scrollHeight ?? 0,
-        body?.scrollHeight ?? 0,
-        vh,
-      );
+      const docHeight = Math.max(docEl?.scrollHeight ?? 0, body?.scrollHeight ?? 0, vh);
       const scrollSnap =
         (docEl && window.getComputedStyle(docEl).scrollSnapType !== 'none') ||
         (body && window.getComputedStyle(body).scrollSnapType !== 'none');
 
-      // Measure top/bottom fixed/sticky header/footer union insets.
+      // Measure top/bottom fixed/sticky header/footer union insets using computed styles
+      // across a bounded walk (catches class-styled fixed headers, not just inline styles).
       let stickyTop = 0;
       let stickyBottom = 0;
-      const chrome = document.querySelectorAll('header, nav, footer, [style*="fixed"], [style*="sticky"]');
-      const lim = Math.min(chrome.length, 64);
-      for (let i = 0; i < lim; i++) {
-        const el = chrome[i];
-        const cs = window.getComputedStyle(el);
-        if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
-        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-        const r = el.getBoundingClientRect();
-        if (r.width < vw * 0.4 || r.height < 16 || r.height > vh * 0.4) continue;
-        if (r.top <= 4 && r.bottom <= vh * 0.45) {
-          stickyTop = Math.max(stickyTop, Math.round(r.bottom));
-        } else if (r.bottom >= vh - 4 && r.top >= vh * 0.55) {
-          stickyBottom = Math.max(stickyBottom, Math.round(vh - r.top));
+      if (body && typeof document.createTreeWalker === 'function') {
+        const walker = document.createTreeWalker(body, 1 /* SHOW_ELEMENT */);
+        let el = walker.nextNode() as Element | null;
+        let scanned = 0;
+        while (el && scanned < 300) {
+          scanned++;
+          const cs = window.getComputedStyle(el);
+          if (cs.position === 'fixed' || cs.position === 'sticky') {
+            if (cs.display !== 'none' && cs.visibility !== 'hidden') {
+              const op = Number.parseFloat(cs.opacity);
+              if (!Number.isFinite(op) || op >= 0.05) {
+                const r = el.getBoundingClientRect();
+                if (r.width >= vw * 0.4 && r.height >= 16 && r.height <= vh * 0.45) {
+                  if (r.top <= 4 && r.bottom <= vh * 0.48) {
+                    stickyTop = Math.max(stickyTop, Math.round(r.bottom));
+                  } else if (r.bottom >= vh - 4 && r.top >= vh * 0.52) {
+                    stickyBottom = Math.max(stickyBottom, Math.round(vh - r.top));
+                  }
+                }
+              }
+            }
+          }
+          el = walker.nextNode() as Element | null;
         }
       }
 
@@ -210,7 +213,7 @@ export async function traversePageFolds<T>(
       observations.push(await options.observeFold(step));
 
       if (foldIndex + 1 >= maxFolds) {
-        if (g.docHeight > initialDocHeight + g.viewportHeight * 2) {
+        if (maxFolds > 1 && g.docHeight > initialDocHeight + g.viewportHeight * 2) {
           stopReason = 'infinite-scroll-cap';
         }
         break;
@@ -233,6 +236,7 @@ export async function traversePageFolds<T>(
       }
 
       const targetY = Math.min(maxScrollY, g.scrollY + netStepPx);
+      didScroll = true;
       await page.evaluate((y: number) => {
         window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
       }, targetY);
@@ -245,14 +249,17 @@ export async function traversePageFolds<T>(
       }
     }
   } finally {
-    await page
-      .evaluate(
-        (pos: { x: number; y: number }) => {
-          window.scrollTo({ left: pos.x, top: pos.y, behavior: 'instant' as ScrollBehavior });
-        },
-        initialScroll,
-      )
-      .catch(() => {});
+    // Only restore scroll when we actually scrolled (single-fold / borrowed CDP never calls scrollTo!).
+    if (didScroll) {
+      await page
+        .evaluate(
+          (pos: { x: number; y: number }) => {
+            window.scrollTo({ left: pos.x, top: pos.y, behavior: 'instant' as ScrollBehavior });
+          },
+          initialScroll,
+        )
+        .catch(() => {});
+    }
   }
 
   return {
@@ -260,5 +267,6 @@ export async function traversePageFolds<T>(
     observations,
     stopReason,
     restoredScroll: initialScroll,
+    scrolled: didScroll,
   };
 }

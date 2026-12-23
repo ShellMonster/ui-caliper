@@ -1,0 +1,300 @@
+import { chromium, type Browser } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type {
+  CollectCoverageOptions,
+  CollectCoveragePayload,
+} from '../../../src/adapters/web/extractor/page/coverage/index.js';
+import { decodeCoverage } from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
+import { decodePng } from '../../../src/core/png-codec.js';
+import {
+  evaluateGluedDoubleVButtons,
+  runCoverage,
+} from '../../../src/core/rules/coverage/run.js';
+import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
+import { makeFrozenPageContext } from '../../support/step-b-fixtures.js';
+
+const compiled = compileTestBrowserEntry<CollectCoverageOptions, CollectCoveragePayload | string>(
+  'src/adapters/web/extractor/page/coverage/index.ts',
+  'collectCoverage',
+);
+
+describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)', () => {
+  let browser: Browser;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true });
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  it('Blocker #7: multi-frame unique IDs, depth-2 recursion, ancestor overflow clip, rotated ancestor skip & cross-realm li-card', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.setContent(`<!doctype html><style>
+        body { margin: 0; font-family: sans-serif; }
+        .clip-wrap { width: 50px; height: 80px; overflow: hidden; position: absolute; left: 20px; top: 320px; }
+        .rot-wrap { transform: rotate(10deg); position: absolute; left: 600px; top: 20px; }
+      </style>
+      <button id="parent-btn">Parent</button>
+      <h4 id="parent-h4">Parent Heading</h4>
+
+      <!-- Depth 1 -> Depth 2 nested same-origin iframes -->
+      <iframe id="f-depth1" width="400" height="220" srcdoc='<!doctype html><body style="margin:0">
+        <a id="d1-link" href="#d1">Child Action</a>
+        <h4 id="d1-h4">Child Heading</h4>
+        <ul><li id="d1-card" style="width:140px;height:70px;border:1px solid #ccc;background:#fff">Card</li></ul>
+        <iframe id="f-depth2" width="220" height="80"></iframe>
+      </body>'></iframe>
+
+      <!-- Clipped iframe: link at x=200 inside 50px overflow:hidden parent MUST be clipped out -->
+      <div class="clip-wrap">
+        <iframe id="f-clipped" width="300" height="80" srcdoc='<!doctype html><body style="margin:0">
+          <a id="clipped-link" href="#clip" style="position:absolute;left:200px;top:10px">HiddenLink</a>
+        </body>'></iframe>
+      </div>
+
+      <!-- Rotated ancestor container: iframe MUST be skipped as rotated-or-perspective -->
+      <div class="rot-wrap">
+        <iframe id="f-rotated" width="200" height="80" srcdoc='<!doctype html><body><a id="rot-link" href="#r">Rot</a></body>'></iframe>
+      </div>`);
+
+      await page.frameLocator('#f-depth1').locator('#d1-link').waitFor({ state: 'visible' });
+      await page.evaluate(() => {
+        const f1 = document.getElementById('f-depth1') as HTMLIFrameElement;
+        const f2 = f1.contentDocument!.getElementById('f-depth2') as HTMLIFrameElement;
+        f2.srcdoc = '<!doctype html><body style="margin:0"><a id="d2-link" href="#d2">Depth2</a></body>';
+      });
+      await page.frameLocator('#f-depth1').frameLocator('#f-depth2').locator('#d2-link').waitFor({ state: 'visible' });
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      // decodeCoverage enforces unique witness subject IDs AND unique recall IDs across all frames!
+      const decoded = decodeCoverage(raw);
+
+      // Depth-1 and Depth-2 frame scopes both discovered
+      expect(decoded.scopes.some((s) => s.id === 'doc:0/frame:1')).toBe(true);
+      expect(decoded.scopes.some((s) => s.parent === 'doc:0/frame:1' && s.kind === 'frame')).toBe(true);
+
+      // Parent + depth-1 + depth-2 actions all extracted with unique IDs
+      const actions = decoded.witnesses.filter((w) => w.kind === 'action');
+      expect(actions.some((a) => a.subject.selector === '#parent-btn')).toBe(true);
+      expect(actions.some((a) => a.subject.selector === '#d1-link')).toBe(true);
+      expect(actions.some((a) => a.subject.selector === '#d2-link')).toBe(true);
+
+      // Clipped link at x=200 inside 50px overflow:hidden parent MUST NOT be emitted
+      expect(actions.some((a) => a.subject.selector === '#clipped-link')).toBe(false);
+
+      // Rotated ancestor iframe skipped cleanly
+      expect(
+        decoded.frameSkips.some((s) => s.selector === '#f-rotated' && s.reason === 'rotated-or-perspective'),
+      ).toBe(true);
+      expect(actions.some((a) => a.subject.selector === '#rot-link')).toBe(false);
+
+      // Cross-realm <li> card in child iframe detected (proves cross-realm HTMLElement fix)
+      expect(decoded.recallFacts.some((r) => r.kind === 'li-card' && r.selector === '#d1-card')).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Blocker #8: single bounded walk reports truncated=true when DOM exceeds 4,000 nodes', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 600 } });
+    try {
+      await page.setContent('<!doctype html><div id="filler"></div><button id="after-4010">LateBtn</button>');
+      await page.evaluate(() => {
+        const host = document.getElementById('filler')!;
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 4010; i++) {
+          frag.appendChild(document.createElement('i'));
+        }
+        host.appendChild(frag);
+      });
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const decoded = decodeCoverage(raw);
+      expect(decoded.budgets.truncated).toBe(true);
+      expect(decoded.budgets.truncatedChannels).toContain('dom-walk');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Blocker #9: skips pointer-events:none text painted above img and filter:opacity(0.1) foregrounds', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 600 } });
+    try {
+      await page.setContent(`<!doctype html><style>
+        body { margin: 0; font-family: sans-serif; }
+        .card { position: relative; width: 320px; height: 200px; margin: 20px; }
+        .pe-none-tag { position: absolute; left: 16px; top: 16px; z-index: 2; pointer-events: none; color: #fff; font-size: 14px; }
+        .opaque-box { position: relative; width: 320px; height: 180px; background: #1e293b; }
+        .normal-tag { position: absolute; left: 16px; top: 16px; color: #111; font-size: 14px; }
+        .filter-alpha-box { position: relative; width: 320px; height: 180px; background: #1e293b; filter: opacity(0.1); }
+      </style>
+      <article class="card">
+        <span id="pe-none" class="pe-none-tag">Above</span>
+        <div class="opaque-box"></div>
+      </article>
+      <article class="card">
+        <span id="under-filter" class="normal-tag">VisibleThroughFilter</span>
+        <div class="filter-alpha-box"></div>
+      </article>`);
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const decoded = decodeCoverage(raw);
+      expect(decoded.witnesses.filter((w) => w.kind === 'cover')).toHaveLength(0);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Blocker #10: passes 5x5 dot near canvas edge and detects <strong>No Data</strong> empty state', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 600 }, deviceScaleFactor: 1 });
+    try {
+      await page.setContent(`<!doctype html><style>
+        body { margin: 20px; background: #fff; font-family: sans-serif; }
+        figure { display: inline-block; margin: 0 20px 0 0; }
+        canvas { display: block; background: #fff; }
+      </style>
+      <figure id="edge-dot-chart">
+        <canvas id="c-edge" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+      <figure id="nodata-chart">
+        <canvas id="c-nodata" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+        <div class="overlay"><strong>No Data</strong></div>
+      </figure>
+      <script>
+        const ctx1 = document.getElementById('c-edge').getContext('2d');
+        ctx1.fillStyle = '#ffffff';
+        ctx1.fillRect(0, 0, 320, 160);
+        ctx1.fillStyle = '#1677ff';
+        ctx1.fillRect(4, 4, 5, 5);
+        const ctx2 = document.getElementById('c-nodata').getContext('2d');
+        ctx2.fillStyle = '#ffffff';
+        ctx2.fillRect(0, 0, 320, 160);
+      </script>`);
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const decoded = decodeCoverage(raw);
+      const plots = decoded.witnesses.filter((w) => w.kind === 'plot');
+      const noDataPlot = plots.find((p) => p.subject.selector === '#c-nodata');
+      expect(noDataPlot?.empty).toBe('yes');
+
+      const img = decodePng(await page.screenshot({ type: 'png' }));
+      const out = runCoverage(
+        makeFrozenPageContext({
+          width: 1024,
+          height: 600,
+          scaleFactor: 1,
+          scopes: decoded.scopes,
+          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+        }),
+        { pixels: img },
+      );
+      expect(out.candidates.filter((c) => c.rule === 'empty-chart-canvas')).toHaveLength(0);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Blocker #11: rejects clipped/hidden/invalid dates (2026-02-31) and invisible/whitespace sticky-column clips', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 600 } });
+    try {
+      await page.setContent(`<!doctype html><style>
+        body { margin: 20px; font-family: Arial, sans-serif; font-size: 14px; }
+        .clipped-date { width: 66px; height: 16px; line-height: 16px; overflow: hidden; }
+        .hidden-date { width: 66px; opacity: 0; }
+        .invalid-date { width: 66px; }
+        .wrap { width: 320px; overflow-x: auto; margin-top: 20px; }
+        table { border-collapse: separate; border-spacing: 0; width: 440px; table-layout: fixed; }
+        th { height: 36px; text-align: left; white-space: nowrap; background: #fafafa; }
+        .col-gap { width: 220px; }
+        .col-sticky-inv { width: 130px; position: sticky; right: 0; background: #fff; opacity: 0; }
+        .col-sticky-ws { width: 130px; position: sticky; right: 0; background: #fff; }
+      </style>
+      <div id="d-clipped" class="clipped-date">2026-10-31</div>
+      <div id="d-opacity0" class="hidden-date">2026-10-31</div>
+      <div id="d-feb31" class="invalid-date">2026-02-31</div>
+
+      <!-- Invisible opacity:0 sticky column -->
+      <div class="wrap">
+        <table><thead><tr>
+          <th style="width:150px">Name</th>
+          <th style="width:160px">ThresholdHeaderTextLong</th>
+          <th class="col-sticky-inv">Actions</th>
+        </tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody></table>
+      </div>
+
+      <!-- Sticky edge passes only through 80px blank gap between A and B -->
+      <div class="wrap">
+        <table><thead><tr>
+          <th style="width:120px">ID</th>
+          <th class="col-gap"><span>A</span><span style="display:inline-block;width:90px"></span><span>B</span></th>
+          <th class="col-sticky-ws">Actions</th>
+        </tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody></table>
+      </div>`);
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const decoded = decodeCoverage(raw);
+      expect(decoded.witnesses.filter((w) => w.kind === 'break')).toHaveLength(0);
+      expect(decoded.witnesses.filter((w) => w.kind === 'pin')).toHaveLength(0);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Blocker #12: isolates side-drawer from base page, skips opacity:0 / fieldset[disabled] / [inert] & inline div prose links', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.setContent(`<!doctype html><style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: sans-serif; }
+        .base-glued { display: flex; gap: 0; margin: 20px; }
+        .base-glued button { height: 32px; border-radius: 6px; padding: 0 12px; border: 1px solid #ccc; background: #fff; }
+        .drawer-root { position: fixed; inset: 0; }
+        .drawer-mask { position: absolute; inset: 0; background: rgba(0,0,0,0.4); }
+        .drawer { position: fixed; right: 0; top: 0; width: 520px; height: 900px; background: #fff; padding: 24px; }
+        .row { display: flex; gap: 0; margin-bottom: 12px; }
+        .row button { height: 32px; border-radius: 6px; padding: 0 12px; border: 1px solid #ccc; background: #fff; }
+      </style>
+      <!-- Base page has glued buttons that MUST NOT leak when drawer is open -->
+      <main>
+        <div class="base-glued">
+          <button id="base-a">BaseA</button>
+          <button id="base-b">BaseB</button>
+        </div>
+      </main>
+      <div class="drawer-root">
+        <div class="drawer-mask"></div>
+        <section id="active-drawer" class="drawer" role="dialog" aria-modal="true">
+          <div class="row" style="opacity:0">
+            <button id="inv-a">InvA</button><button id="inv-b">InvB</button>
+          </div>
+          <fieldset disabled>
+            <div class="row"><button id="fs-a">FsA</button><button id="fs-b">FsB</button></div>
+          </fieldset>
+          <div inert class="row">
+            <button id="inert-a">InertA</button><button id="inert-b">InertB</button>
+          </div>
+          <div>Read our complete <a id="div-prose" href="#docs">documentation</a> before saving.</div>
+        </section>
+      </div>`);
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const decoded = decodeCoverage(raw);
+      expect(decoded.modalScope.scopedToModal).toBe(true);
+      expect(decoded.modalScope.modalKind).toBe('side-drawer');
+
+      // Base page glued buttons, opacity:0, fieldset[disabled], and [inert] buttons all excluded!
+      expect(decoded.buttonCorners).toHaveLength(0);
+      expect(evaluateGluedDoubleVButtons(decoded.buttonCorners).candidates).toHaveLength(0);
+
+      // Inline prose <a> inside <div> excluded from actions
+      const actions = decoded.witnesses.filter((w) => w.kind === 'action');
+      expect(actions.some((a) => a.subject.selector === '#div-prose')).toBe(false);
+    } finally {
+      await page.close();
+    }
+  });
+});

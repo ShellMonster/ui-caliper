@@ -21,8 +21,17 @@ import {
 } from './session.js';
 
 export { planCoverage } from './plan.js';
-export { acquireReadOnlyCdpLease, loadProtectedStorageState } from './session.js';
-export { waitForCoverageQuiescence, applyAnimationShield, restoreAnimationShield } from './quiescence.js';
+export {
+  acquireReadOnlyCdpLease,
+  loadProtectedStorageState,
+  matchesCdpTargetUrl,
+  redactEndpointUrl,
+} from './session.js';
+export {
+  waitForCoverageQuiescence,
+  applyAnimationShield,
+  restoreAnimationShield,
+} from './quiescence.js';
 export { handleConsentSurface } from './consent.js';
 export { traversePageFolds, deduplicateCrossFoldFindings } from './folds.js';
 export { captureSpaBaseline, compareSpaBaseline, createSpaRecoveryStack } from './recovery.js';
@@ -44,9 +53,32 @@ export interface CoveragePageRunResult<T> {
 }
 
 /**
+ * Computes the exact planned fold count for a single page run, honoring `plan.observations`
+ * and `plan.maxObservations` (so `folds=4, maxObservations=1` executes strictly 1 fold!).
+ */
+function resolvePlannedFoldsForRun(plan: CoverageExecutionPlan, ownedPage: boolean): number {
+  if (!ownedPage) return 1;
+  if (plan.observations.length === 0) return 0;
+  const first = plan.observations[0];
+  let count = 0;
+  for (const obs of plan.observations) {
+    if (
+      obs.url === first.url &&
+      obs.scheme === first.scheme &&
+      obs.viewport.id === first.viewport.id &&
+      obs.viewport.width === first.viewport.width &&
+      obs.viewport.height === first.viewport.height
+    ) {
+      count++;
+    }
+  }
+  return Math.max(1, Math.min(plan.folds, plan.maxObservations, count));
+}
+
+/**
  * Composable page-level coverage runtime dispatcher for Step C wiring.
- * Executes bounded quiescence -> consent handling -> multi-fold observation -> LIFO SPA recovery
- * and always restores any reversible animation shield in `finally`.
+ * Executes bounded quiescence -> consent handling -> multi-fold observation (strictly bounded
+ * by `plan.observations`) -> LIFO SPA recovery, restoring only our own animation shield token.
  */
 export async function runCoverageOnPage<T>(
   page: Page,
@@ -56,17 +88,18 @@ export async function runCoverageOnPage<T>(
 ): Promise<CoveragePageRunResult<T>> {
   const ownedPage = !plan.cdpUrl;
   const baseline = await captureSpaBaseline(page);
-  const recoveryStack = createSpaRecoveryStack(baseline);
+  const recoveryStack = createSpaRecoveryStack(baseline, ownedPage);
 
   const quiescence = await waitForCoverageQuiescence(page, {
     ...quiescenceOptions,
     ownedPage,
   });
 
-  if (quiescence.animationShieldApplied) {
+  const shieldToken = quiescence.animationShieldToken;
+  if (shieldToken) {
     recoveryStack.push({
       label: 'restore-animation-shield',
-      undo: () => restoreAnimationShield(page),
+      undo: () => restoreAnimationShield(page, shieldToken),
     });
   }
 
@@ -79,6 +112,7 @@ export async function runCoverageOnPage<T>(
     actionTaken: 'none',
   };
 
+  const plannedFolds = resolvePlannedFoldsForRun(plan, ownedPage);
   let folds: FoldTraversalResult<T>;
   try {
     consent = await handleConsentSurface(page, {
@@ -87,7 +121,7 @@ export async function runCoverageOnPage<T>(
     });
 
     folds = await traversePageFolds(page, {
-      maxFolds: ownedPage ? plan.folds : 1,
+      maxFolds: plannedFolds,
       observeFold: (fold) =>
         hooks.observe({
           page,
@@ -97,9 +131,8 @@ export async function runCoverageOnPage<T>(
         }),
     });
   } finally {
-    // Always restore reversible shields before unwinding remaining stack.
-    if (quiescence.animationShieldApplied) {
-      await restoreAnimationShield(page);
+    if (shieldToken) {
+      await restoreAnimationShield(page, shieldToken);
     }
   }
 

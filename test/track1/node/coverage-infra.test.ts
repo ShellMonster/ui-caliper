@@ -392,6 +392,7 @@ describe('Track B1 — Coverage Infrastructure, Wire Decoder, Planner, Options &
       const base = {
         origin: 'https://app.test',
         pathname: '/members',
+        search: '',
         hash: '',
         scrollX: 0,
         scrollY: 0,

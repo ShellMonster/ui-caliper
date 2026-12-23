@@ -10,7 +10,7 @@ export const FULL_PAGE_DEFAULT_FOLDS = 5;
 export const MAX_ALLOWED_FOLDS = 8;
 
 const MOBILE_PRESET_IDS = new Set(['iphone-15', 'pixel-8']);
-const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
 export interface PlanCoverageInput {
   readonly urls: readonly string[];
@@ -51,6 +51,7 @@ export interface CoverageExecutionPlan {
   readonly schemes: readonly ('light' | 'dark')[];
   readonly maxObservations: number;
   readonly totalPlanned: number;
+  readonly totalReservedSlots: number;
   readonly truncated: boolean;
   readonly observations: readonly PlannedObservation[];
 }
@@ -86,7 +87,7 @@ function validateCdpUrl(raw: string): string {
     throw new RangeError('cdpUrl must not contain credentials');
   }
   if (!LOCAL_CDP_HOSTS.has(u.hostname.toLowerCase())) {
-    throw new RangeError('cdpUrl must point to a local loopback host');
+    throw new RangeError('cdpUrl must point to a local loopback host (127.0.0.1 or localhost)');
   }
   return raw;
 }
@@ -110,17 +111,15 @@ export function resolveMobileEmulationForPreset(
 
 /**
  * Deterministic Track B1 coverage planner (`planCoverage`).
- * Enforces exact ordering `scheme -> width -> fold -> layer`, mutual exclusions
- * (`--folds` vs `--full-page`, `--cdp-url` read-only conflicts), mobile emulation preset policy,
- * and the hard `<= 32` observations-per-target cap.
+ * - Exact ordering: `scheme -> width -> fold -> layer`.
+ * - `--full-page` or `--folds > 1` enters `enhanced` coverageMode unless caller explicitly pins `legacy`.
+ * - Mutual exclusions: `--folds` vs `--full-page`; `--cdp-url` vs mutating/multi-fold/sweep options.
+ * - Hard `<= 32` observations-per-target cap accounting for BOTH folds AND reserved `layerSlots`!
  */
 export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
   if (!Array.isArray(input.urls) || input.urls.length === 0) {
     throw new RangeError('planCoverage requires at least one URL');
   }
-
-  const coverageMode: CoverageMode = input.coverageMode ?? 'legacy';
-  const consentMode: CoverageConsentMode = input.consentMode ?? 'isolate';
 
   if (input.folds !== undefined && input.fullPage === true) {
     throw new RangeError('folds and fullPage are mutually exclusive');
@@ -131,6 +130,12 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     }
   }
   const folds = input.fullPage ? FULL_PAGE_DEFAULT_FOLDS : (input.folds ?? 1);
+
+  // Per contract §8 Step C3: `--full-page` or `--folds > 1` explicitly enters enhanced mode
+  // unless caller explicitly passed `coverageMode: 'legacy'`.
+  const coverageMode: CoverageMode =
+    input.coverageMode ?? (input.fullPage || folds > 1 ? 'enhanced' : 'legacy');
+  const consentMode: CoverageConsentMode = input.consentMode ?? 'isolate';
 
   const colorScheme: CoverageColorScheme = input.colorScheme ?? 'light';
   const schemes: readonly ('light' | 'dark')[] =
@@ -153,27 +158,33 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
   }
 
   const maxObservations = input.maxObservations ?? MAX_OBSERVATIONS_PER_TARGET;
-  if (!Number.isInteger(maxObservations) || maxObservations < 1 || maxObservations > MAX_OBSERVATIONS_PER_TARGET) {
+  if (
+    !Number.isInteger(maxObservations) ||
+    maxObservations < 1 ||
+    maxObservations > MAX_OBSERVATIONS_PER_TARGET
+  ) {
     throw new RangeError(`maxObservations must be an integer in 1..${MAX_OBSERVATIONS_PER_TARGET}`);
   }
 
   const rawViewports = input.viewports && input.viewports.length > 0 ? input.viewports : ['13inch'];
-  // Sort widths descending deterministically (wider desktop -> narrower mobile) while preserving tie order.
   const viewports = rawViewports
     .map(resolveViewport)
     .sort((a, b) => b.width - a.width || b.height - a.height);
 
-  const layerSlots = input.exploreLayers ? Math.max(1, input.maxLayersPerPage ?? 6) : 1;
+  const requestedLayerSlots = input.exploreLayers ? Math.max(1, input.maxLayersPerPage ?? 6) : 1;
 
   const observations: PlannedObservation[] = [];
   let truncated = false;
   let globalOrdinal = 0;
+  let totalReservedSlots = 0;
 
   for (const url of input.urls) {
-    let targetObsCount = 0;
-    if (schemes.length * viewports.length * folds > maxObservations) {
+    let targetSlotsUsed = 0;
+    const targetDemand = schemes.length * viewports.length * folds * requestedLayerSlots;
+    if (targetDemand > maxObservations) {
       truncated = true;
     }
+
     // Exact contract order: scheme -> width -> fold -> layer
     for (const scheme of schemes) {
       for (const vp of viewports) {
@@ -184,9 +195,14 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
           Boolean(input.responsiveSweep),
         );
         for (let fold = 0; fold < folds; fold++) {
-          if (targetObsCount >= maxObservations) {
+          const remainingSlots = maxObservations - targetSlotsUsed;
+          if (remainingSlots <= 0) {
             truncated = true;
             break;
+          }
+          const grantedLayerSlots = Math.min(requestedLayerSlots, remainingSlots);
+          if (grantedLayerSlots < requestedLayerSlots) {
+            truncated = true;
           }
           observations.push({
             ordinal: globalOrdinal++,
@@ -196,13 +212,14 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
             fold,
             totalFolds: folds,
             mobileEmulation,
-            layerSlots,
+            layerSlots: grantedLayerSlots,
           });
-          targetObsCount++;
+          targetSlotsUsed += grantedLayerSlots;
+          totalReservedSlots += grantedLayerSlots;
         }
-        if (targetObsCount >= maxObservations) break;
+        if (targetSlotsUsed >= maxObservations) break;
       }
-      if (targetObsCount >= maxObservations) break;
+      if (targetSlotsUsed >= maxObservations) break;
     }
   }
 
@@ -215,6 +232,7 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     schemes,
     maxObservations,
     totalPlanned: observations.length,
+    totalReservedSlots,
     truncated,
     observations,
   };

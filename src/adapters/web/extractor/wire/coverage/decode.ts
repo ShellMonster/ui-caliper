@@ -6,7 +6,6 @@ import {
   boolean,
   boundedCount,
   box,
-  count,
   finite,
   oneOf,
   record,
@@ -210,6 +209,10 @@ const witnessCheck: Check = (value, path) => {
   if (!desc || typeof desc.get === 'function' || typeof desc.set === 'function') {
     throw new TypeError(`Invalid accessor or missing kind at ${path}`);
   }
+  // Strictly check primitive string BEFORE touching value so malicious `{ toString() {} }` is never invoked!
+  if (typeof desc.value !== 'string') {
+    throw new TypeError(`Invalid witness kind type at ${path}: ${typeof desc.value}`);
+  }
   switch (desc.value) {
     case 'cover':
       return coverWitnessCheck(value, path);
@@ -222,7 +225,7 @@ const witnessCheck: Check = (value, path) => {
     case 'pin':
       return pinWitnessCheck(value, path);
     default:
-      throw new TypeError(`Unknown witness kind at ${path}: ${String(desc.value)}`);
+      throw new TypeError(`Unknown witness kind at ${path}`);
   }
 };
 
@@ -288,7 +291,10 @@ const budgetsCheck = record({
   coverRays: boundedCount(320),
   tokenRangeProbes: boundedCount(1024),
   truncated: boolean,
-  truncatedChannels: array(oneOf('paint', 'action', 'chart', 'token', 'sticky', 'recall', 'frames'), 16),
+  truncatedChannels: array(
+    oneOf('dom-walk', 'paint', 'action', 'chart', 'token', 'sticky', 'recall', 'frames'),
+    16,
+  ),
 });
 
 const payloadCheck = record({
@@ -315,7 +321,11 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
     throw new TypeError('Coverage payload must contain at least one scope');
   }
 
-  // Validate acyclic scope parent chains and max depth.
+  const knownIdsInScope = new Map<string, Set<string>>();
+  for (const s of payload.scopes) {
+    knownIdsInScope.set(s.id, new Set<string>());
+  }
+
   for (const s of payload.scopes) {
     const visited = new Set<string>([s.id]);
     let cur = s.parent;
@@ -337,20 +347,24 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
     }
   }
 
-  // Validate per-kind witness caps, unique PaintRef IDs, frameId consistency, and scope references.
   const counts = { cover: 0, action: 0, plot: 0, break: 0, pin: 0 };
+  let totalCoverRays = 0;
   const seenSubjectIds = new Set<string>();
 
   const checkPaintRef = (ref: PaintRef, label: string): void => {
     if (!scopeById.has(ref.scope)) {
       throw new TypeError(`${label} references unknown scope "${ref.scope}"`);
     }
+    knownIdsInScope.get(ref.scope)?.add(ref.id);
+    if (ref.atomId) knownIdsInScope.get(ref.scope)?.add(ref.atomId);
   };
 
   for (let i = 0; i < payload.witnesses.length; i++) {
     const w = payload.witnesses[i];
     if (w.frameId !== payload.frameId) {
-      throw new TypeError(`witnesses[${i}].frameId "${w.frameId}" mismatches payload frameId "${payload.frameId}"`);
+      throw new TypeError(
+        `witnesses[${i}].frameId "${w.frameId}" mismatches payload frameId "${payload.frameId}"`,
+      );
     }
     if (seenSubjectIds.has(w.subject.id)) {
       throw new TypeError(`Duplicate witness subject id "${w.subject.id}"`);
@@ -364,9 +378,17 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
         throw new RangeError(`cover witness count exceeds limit ${MAX_COVER_WITNESSES}`);
       }
       checkPaintRef(w.front, `witnesses[${i}].front`);
-      if (w.sameFront > w.rays) {
-        throw new RangeError(`witnesses[${i}].sameFront (${w.sameFront}) cannot exceed rays (${w.rays})`);
+      if (w.front.scope !== w.subject.scope) {
+        throw new TypeError(
+          `witnesses[${i}].front scope "${w.front.scope}" mismatches subject scope "${w.subject.scope}"`,
+        );
       }
+      if (w.sameFront > w.rays) {
+        throw new RangeError(
+          `witnesses[${i}].sameFront (${w.sameFront}) cannot exceed rays (${w.rays})`,
+        );
+      }
+      totalCoverRays += w.rays;
     } else if (w.kind === 'action') {
       if (counts.action > MAX_ACTION_WITNESSES) {
         throw new RangeError(`action witness count exceeds limit ${MAX_ACTION_WITNESSES}`);
@@ -380,13 +402,46 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
         throw new RangeError(`break witness count exceeds limit ${MAX_BREAK_WITNESSES}`);
       }
       if (w.length === 0 || w.offset <= 0 || w.offset >= w.length) {
-        throw new RangeError(`witnesses[${i}] invalid break offset ${w.offset} for length ${w.length}`);
+        throw new RangeError(
+          `witnesses[${i}] invalid break offset ${w.offset} for length ${w.length}`,
+        );
       }
     } else if (w.kind === 'pin') {
       if (counts.pin > MAX_PIN_WITNESSES) {
         throw new RangeError(`pin witness count exceeds limit ${MAX_PIN_WITNESSES}`);
       }
       checkPaintRef(w.pin, `witnesses[${i}].pin`);
+      if (w.pin.scope !== w.subject.scope) {
+        throw new TypeError(
+          `witnesses[${i}].pin scope "${w.pin.scope}" mismatches subject scope "${w.subject.scope}"`,
+        );
+      }
+    }
+  }
+
+  // Budget accounting integrity: reported hits/witnesses cannot exceed declared budgets!
+  if (counts.cover > payload.budgets.coverCandidates) {
+    throw new RangeError(
+      `cover witness count (${counts.cover}) exceeds budgets.coverCandidates (${payload.budgets.coverCandidates})`,
+    );
+  }
+  if (totalCoverRays > payload.budgets.coverRays) {
+    throw new RangeError(
+      `sum of cover witness rays (${totalCoverRays}) exceeds budgets.coverRays (${payload.budgets.coverRays})`,
+    );
+  }
+
+  // Validate scope.trigger references: trigger.scope must exist AND trigger.id must exist in that scope!
+  for (const s of payload.scopes) {
+    if (!s.trigger) continue;
+    if (!scopeById.has(s.trigger.scope)) {
+      throw new TypeError(`scope "${s.id}" trigger references unknown scope "${s.trigger.scope}"`);
+    }
+    const idsInTriggerScope = knownIdsInScope.get(s.trigger.scope);
+    if (!idsInTriggerScope || !idsInTriggerScope.has(s.trigger.id)) {
+      throw new TypeError(
+        `scope "${s.id}" trigger references non-existent id "${s.trigger.id}" in scope "${s.trigger.scope}"`,
+      );
     }
   }
 
@@ -402,8 +457,6 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
 
 /**
  * Strictly decodes and validates a wireVersion 2 coverage payload from JSON string or plain object.
- * Rejects getters, Symbol keys, prototype tampering, NaN/inverted boxes, over-budget arrays,
- * unknown keys, scope cycles, and cross-frame mismatches.
  */
 export function decodeCoverage(input: unknown): DecodedCoveragePayload {
   let raw: unknown = input;
