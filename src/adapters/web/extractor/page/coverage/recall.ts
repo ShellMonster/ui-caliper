@@ -45,6 +45,7 @@ export interface EnhancedRecallFact {
 }
 
 export interface ButtonCornerFact {
+  readonly scope: string;
   readonly selector: string;
   readonly rect: BoxRect;
   readonly radii: FourCornerRadii;
@@ -315,13 +316,14 @@ function isDistinctButtonSurface(el: Element, cache: ElementReadCache): boolean 
  * - Excludes `opacity: 0`, `[inert]`, and `<fieldset disabled>` buttons from `buttonCorners`.
  */
 export function collectRecallFacts(options: {
+  readonly scopeId: string;
   readonly vw: number;
   readonly vh: number;
   readonly cache: ElementReadCache;
   readonly domIndex: ScopeDomIndex;
   readonly budget: SharedCoverageBudget;
 }): CollectRecallResult {
-  const { vw, vh, cache, domIndex, budget } = options;
+  const { scopeId, vw, vh, cache, domIndex, budget } = options;
   const recallFacts: EnhancedRecallFact[] = [];
   const buttonCorners: ButtonCornerFact[] = [];
   let truncated = false;
@@ -359,6 +361,7 @@ export function collectRecallFacts(options: {
           );
           budget.buttonCornerCount++;
           buttonCorners.push({
+            scope: scopeId,
             selector: buildRealmSelector(node),
             rect: toBoxRect(r),
             radii,

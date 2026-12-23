@@ -22,6 +22,7 @@ export interface ConsentHandlingResult {
     | 'dismissed-reject'
     | 'captcha-blocked'
     | 'aborted-ambiguous'
+    | 'aborted-mutated'
     | 'aborted-nav-guard';
 }
 
@@ -41,16 +42,18 @@ interface ConsentScanHandlePayload {
  * - `'isolate'` (DEFAULT): zero clicks! Detects visible consent surfaces and returns their
  *   bounding rects as isolation masks.
  * - `'dismiss'`: explicit read-only reject-only safe clicker on owned pages ONLY.
- *   - Aborts with zero clicks if ANY CAPTCHA / anti-bot / human-verification signal exists.
- *   - Scopes candidate lookup strictly INSIDE the verified consent container and clicks the
- *     exact resolved DOM element handle (never global `.first()` by raw ID).
- *   - Checks ALL accessible name sources (`textContent`, `aria-label`, `aria-labelledby`,
- *     `title`, `value`) against accept/allow/dangerous deny-lists.
- *   - Forbids `<form>` submit buttons (explicit or default `type="submit"`) and `<a href>`.
+ *   - Detects BOTH DOM markers AND plain-text CAPTCHA/human-verification phrases anywhere on
+ *     the page or dialog and aborts with zero clicks (`captcha-blocked`).
+ *   - Forbids clicking any button that is (or is nested inside) an effective `<form>` submit
+ *     control (using `HTMLButtonElement.type === 'submit'`, catching missing/`type="other"`!)
+ *     or `<input type="submit|image">` or `<a href>`.
+ *   - Visible text itself MUST match reject allowlist (never matched solely via `title` on a
+ *     button whose visible text says `"Purchase"`!), and ALL accessible name sources must be
+ *     free of commercial/accept/dangerous words.
+ *   - Hover-then-reverify guard: hovers over the exact scoped `ElementHandle`, synchronously
+ *     re-verifies visible text & accessible names BEFORE sending `mousedown`/`mouseup`, defeating
+ *     hostile `mouseenter` text-swap traps!
  *   - Full URL (`origin + pathname + search + hash`) + main-frame navigation guard.
- *
- * All browser code is passed as a self-contained script with zero named inner function bindings
- * so `node --import tsx` never injects `__name` on unshimmed pages.
  */
 export async function handleConsentSurface(
   page: Page,
@@ -63,15 +66,15 @@ export async function handleConsentSurface(
   const mode: ConsentMode = options.mode ?? 'isolate';
   const ownedPage = options.ownedPage ?? true;
 
-  // Use evaluateHandle with zero inner named function declarations/arrows so tsx never injects __name.
+  // Zero inner named function declarations/arrows so `node --import tsx` never emits `__name`.
   const scanHandle = await page.evaluateHandle(() => {
     const CONSENT_RE = /(?:cookie|cookies|privacy|consent|gdpr|ccpa|隐私|同意|使用\s*cookie)/i;
     const REJECT_BTN_RE =
       /^(?:reject all|decline all|decline|reject|essential only|only necessary|necessary only|use necessary cookies only|refuse|deny|全部拒绝|仅必要|拒绝)$/i;
     const DANGEROUS_RE =
-      /(?:accept|agree|allow|continue|ok|got it|confirm|submit|buy|delete|captcha|human|robot|verify|同意|接受|允许|确认)/i;
+      /(?:accept|agree|allow|continue|ok|got it|confirm|submit|buy|purchase|pay|checkout|order|subscribe|sign up|delete|remove|captcha|human|robot|verify|同意|接受|允许|确认|购买|支付|下单|删除)/i;
     const CAPTCHA_TEXT_RE =
-      /(?:verify you are human|i am not a robot|human verification|complete the captcha|recaptcha|hcaptcha|cloudflare turnstile|人机验证|安全验证)/i;
+      /(?:\bcaptcha\b|verify\s+(?:you\s+are\s+)?human|i\s+am\s+not\s+a\s+robot|are\s+you\s+a\s+robot|human\s+verification|recaptcha|hcaptcha|turnstile|cloudflare\s+challenge|人机验证|安全验证)/i;
 
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
@@ -83,7 +86,7 @@ export async function handleConsentSurface(
     if (captchaEl) {
       captchaDetected = true;
     } else {
-      const bodyText = (document.body?.innerText ?? '').slice(0, 4000);
+      const bodyText = (document.body?.innerText || document.body?.textContent || '').slice(0, 8000);
       if (CAPTCHA_TEXT_RE.test(bodyText)) captchaDetected = true;
     }
 
@@ -124,8 +127,11 @@ export async function handleConsentSurface(
       if (r.width < 180 || r.height < 40) continue;
       if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) continue;
 
-      const text = (el.textContent ?? '').trim().slice(0, 600);
-      if (!CONSENT_RE.test(text)) continue;
+      const dialogText = (el.textContent ?? '').trim().slice(0, 1200);
+      if (CAPTCHA_TEXT_RE.test(dialogText) || CAPTCHA_TEXT_RE.test(el.getAttribute('aria-label') ?? '')) {
+        captchaDetected = true;
+      }
+      if (!CONSENT_RE.test(dialogText)) continue;
 
       const rejectButtons: Element[] = [];
       const buttons = el.querySelectorAll('button, [role="button"], input[type="button"]');
@@ -134,20 +140,41 @@ export async function handleConsentSurface(
         if (!el.contains(btn)) continue;
         if (btn.tagName === 'A' || btn.hasAttribute('href')) continue;
         if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') continue;
-        if (btn.closest('[inert], fieldset[disabled]')) continue;
+        if (btn.closest('[inert], fieldset[disabled], a[href]')) continue;
 
-        // Strictly forbid submit buttons (explicit or default <button> inside a <form>).
-        if (btn.tagName === 'INPUT') {
-          const inpType = (btn.getAttribute('type') ?? '').toLowerCase();
-          if (inpType === 'submit' || inpType === 'image') continue;
-        }
-        if (btn.tagName === 'BUTTON') {
-          const btnType = (btn.getAttribute('type') ?? '').trim().toLowerCase();
-          const insideForm = Boolean(btn.closest('form') || btn.hasAttribute('form'));
-          if (btnType === 'submit' || (insideForm && (btnType === '' || btnType === 'submit'))) {
-            continue;
+        // Walk self + ancestors to block ANY effective <form> submit button
+        // (HTMLButtonElement.type normalizes missing, "", "submit", AND unknown "other" to "submit"!).
+        let isSubmitOrNestedBtn = false;
+        let anc: Element | null = btn;
+        let hops = 0;
+        while (anc && hops < 12) {
+          hops++;
+          if (anc !== btn && anc.tagName === 'BUTTON') {
+            isSubmitOrNestedBtn = true;
+            break;
           }
+          if (anc.tagName === 'INPUT') {
+            const inpType = (anc.getAttribute('type') ?? '').toLowerCase();
+            if (inpType === 'submit' || inpType === 'image') {
+              isSubmitOrNestedBtn = true;
+              break;
+            }
+          }
+          if (anc.tagName === 'BUTTON') {
+            const effType = (anc as HTMLButtonElement).type;
+            const inForm = Boolean((anc as HTMLButtonElement).form || anc.closest('form') || anc.hasAttribute('form'));
+            if (effType === 'submit' && inForm) {
+              isSubmitOrNestedBtn = true;
+              break;
+            }
+            if ((anc.getAttribute('type') ?? '').trim().toLowerCase() === 'submit') {
+              isSubmitOrNestedBtn = true;
+              break;
+            }
+          }
+          anc = anc.parentElement;
         }
+        if (isSubmitOrNestedBtn) continue;
 
         const bs = window.getComputedStyle(btn);
         if (bs.display === 'none' || bs.visibility === 'hidden' || bs.visibility === 'collapse') {
@@ -156,16 +183,17 @@ export async function handleConsentSurface(
         const bop = Number.parseFloat(bs.opacity);
         if (Number.isFinite(bop) && bop < 0.05) continue;
 
-        // Collect ALL accessible name sources so aria-label="Accept all" cannot bypass deny-list.
-        const nameSources: string[] = [];
-        const visibleText = (btn.textContent ?? '').trim().replace(/\s+/g, ' ');
-        if (visibleText) nameSources.push(visibleText);
+        const visibleText = (
+          (btn instanceof HTMLElement ? btn.innerText : '') ||
+          btn.textContent ||
+          ''
+        )
+          .trim()
+          .replace(/\s+/g, ' ');
         const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
-        if (ariaLabel) nameSources.push(ariaLabel);
         const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
-        if (titleAttr) nameSources.push(titleAttr);
         const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
-        if (valAttr) nameSources.push(valAttr);
+        let labelledByText = '';
         const labelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim();
         if (labelledBy) {
           const refIds = labelledBy.split(/\s+/);
@@ -177,27 +205,39 @@ export async function handleConsentSurface(
               if (rt) refParts.push(rt);
             }
           }
-          if (refParts.length > 0) nameSources.push(refParts.join(' '));
+          labelledByText = refParts.join(' ');
         }
 
-        if (nameSources.length === 0) continue;
+        // Deny-list checks ALL accessible name sources (visible text, aria-label, labelledby, title, value).
+        const allSources = [visibleText, ariaLabel, labelledByText, titleAttr, valAttr].filter(Boolean);
+        if (allSources.length === 0) continue;
         let hasDangerous = false;
-        let hasReject = false;
-        for (let k = 0; k < nameSources.length; k++) {
-          if (DANGEROUS_RE.test(nameSources[k])) {
+        for (let k = 0; k < allSources.length; k++) {
+          if (DANGEROUS_RE.test(allSources[k])) {
             hasDangerous = true;
             break;
           }
-          if (REJECT_BTN_RE.test(nameSources[k])) {
-            hasReject = true;
-          }
         }
-        if (hasDangerous || !hasReject) continue;
+        if (hasDangerous) continue;
+
+        // Primary reject match: when visible text exists, visible text ITSELF must match REJECT_BTN_RE
+        // (never allow `title="Reject all"` to authorize clicking `"Purchase"`!).
+        // Only icon-only buttons (no visible text) may match via aria-label / aria-labelledby / input value.
+        let primaryMatches = false;
+        if (visibleText.length > 0) {
+          primaryMatches = REJECT_BTN_RE.test(visibleText);
+        } else if (ariaLabel.length > 0) {
+          primaryMatches = REJECT_BTN_RE.test(ariaLabel);
+        } else if (labelledByText.length > 0) {
+          primaryMatches = REJECT_BTN_RE.test(labelledByText);
+        } else if (btn.tagName === 'INPUT' && valAttr.length > 0) {
+          primaryMatches = REJECT_BTN_RE.test(valAttr);
+        }
+        if (!primaryMatches) continue;
 
         rejectButtons.push(btn);
       }
 
-      // Build concise selector inline (no inner named function).
       let selector = '';
       if (el.id) {
         const esc = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id;
@@ -306,7 +346,6 @@ export async function handleConsentSurface(
       };
     }
 
-    // Dismiss mode: require exactly ONE unambiguous reject-only button strictly inside primary banner.
     if (primary.rejectCount !== 1) {
       return {
         mode,
@@ -335,6 +374,8 @@ export async function handleConsentSurface(
     page.on('framenavigated', onNav);
 
     const timeout = Math.min(2000, Math.max(300, options.timeoutMs ?? 1200));
+    let abortedMutated = false;
+
     try {
       const btnEl = buttonHandle.asElement() as ElementHandle<Element> | null;
       if (!btnEl) {
@@ -348,8 +389,46 @@ export async function handleConsentSurface(
           actionTaken: 'isolated',
         };
       }
-      await btnEl.click({ timeout });
-      await page.waitForTimeout(150);
+
+      // Hover first (which triggers any hostile mouseenter text-swap trap WITHOUT clicking),
+      // then synchronously re-verify visible text & accessible names BEFORE clicking!
+      await btnEl.hover({ timeout });
+
+      const stillSafe = await btnEl.evaluate((btn: Element) => {
+        if (!btn.isConnected) return false;
+        const REJECT_RE =
+          /^(?:reject all|decline all|decline|reject|essential only|only necessary|necessary only|use necessary cookies only|refuse|deny|全部拒绝|仅必要|拒绝)$/i;
+        const DANGER_RE =
+          /(?:accept|agree|allow|continue|ok|got it|confirm|submit|buy|purchase|pay|checkout|order|subscribe|sign up|delete|remove|captcha|human|robot|verify|同意|接受|允许|确认|购买|支付|下单|删除)/i;
+        const visibleText = (
+          (btn instanceof HTMLElement ? btn.innerText : '') ||
+          btn.textContent ||
+          ''
+        )
+          .trim()
+          .replace(/\s+/g, ' ');
+        const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
+        const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
+        const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
+        const all = [visibleText, ariaLabel, titleAttr, valAttr].filter(Boolean);
+        if (all.length === 0) return false;
+        for (let i = 0; i < all.length; i++) {
+          if (DANGER_RE.test(all[i])) return false;
+        }
+        return visibleText.length > 0
+          ? REJECT_RE.test(visibleText)
+          : ariaLabel.length > 0
+            ? REJECT_RE.test(ariaLabel)
+            : btn.tagName === 'INPUT' && REJECT_RE.test(valAttr);
+      });
+
+      if (!stillSafe) {
+        abortedMutated = true;
+      } else {
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.waitForTimeout(150);
+      }
     } catch {
       return {
         mode,
@@ -365,9 +444,21 @@ export async function handleConsentSurface(
       await buttonHandle.dispose().catch(() => {});
     }
 
+    if (abortedMutated) {
+      await bannerHandle.dispose().catch(() => {});
+      return {
+        mode,
+        detected: true,
+        dismissed: false,
+        navGuardTripped: false,
+        isolationRects,
+        bannerSelector: primary.selector,
+        actionTaken: 'aborted-mutated',
+      };
+    }
+
     const afterHref = page.url();
-    const urlChanged = afterHref !== beforeHref;
-    if (mainFrameNavigated || urlChanged) {
+    if (mainFrameNavigated || afterHref !== beforeHref) {
       await bannerHandle.dispose().catch(() => {});
       return {
         mode,

@@ -313,4 +313,114 @@ describe('Track B1 — Review Regression Suite (Node Shard: Blockers #2, #3, #5,
     expect(out.candidates).toHaveLength(15);
     expect(elapsed).toBeLessThan(200);
   });
+
+  it('Round 2 #2 & #3 & #5 & #7: hash matching, devtools secret redaction, about/protocol-relative redaction, NaN maxLayersPerPage, self-invented atomId trigger, and glued-buttons invariance & probe skip', async () => {
+    // #2: hash mismatch must NOT match
+    expect(
+      matchesCdpTargetUrl(
+        'http://127.0.0.1:8080/private?token=FAKE#/admin',
+        'http://127.0.0.1:8080/private#/public',
+      ),
+    ).toBe(false);
+    expect(
+      matchesCdpTargetUrl(
+        'http://127.0.0.1:8080/private?token=FAKE#/public',
+        'http://127.0.0.1:8080/private#/public',
+      ),
+    ).toBe(true);
+
+    // #2: closed-port /devtools/browser/FAKE_SECRET must not leak host:port or FAKE_SECRET
+    let cdpErr = '';
+    try {
+      await acquireReadOnlyCdpLease({
+        cdpUrl: 'ws://127.0.0.1:1/devtools/browser/FAKE_SECRET_UUID',
+        timeoutMs: 1000,
+      });
+    } catch (e) {
+      cdpErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(cdpErr).not.toContain('FAKE_SECRET_UUID');
+    expect(cdpErr).not.toContain('127.0.0.1:1');
+
+    // #2: about:blank?token=FAKE and //user:FAKE@localhost/test must be redacted
+    expect(sanitizeReportUrl('about:blank?token=FAKE_ABOUT')).toBe('about:blank');
+    expect(sanitizeReportUrl('//user:FAKE_PASS@localhost/test?k=1#h')).toBe('//localhost/test');
+    const ctxHtml = renderCoverageContextHtml(
+      {
+        redirectedFrom: '//user:FAKE_PASS@localhost/test?token=SECRET',
+        authRedirectWarning: 'From about:blank?token=ABOUT_LEAK',
+      },
+      'en',
+    );
+    expect(ctxHtml).not.toContain('FAKE_PASS');
+    expect(ctxHtml).not.toContain('SECRET');
+    expect(ctxHtml).not.toContain('ABOUT_LEAK');
+
+    // #3: maxLayersPerPage: NaN must throw RangeError
+    expect(() =>
+      planCoverage({
+        urls: ['https://example.test/'],
+        exploreLayers: true,
+        maxLayersPerPage: Number.NaN,
+      }),
+    ).toThrow(/maxLayersPerPage/);
+
+    // #5: self-invented atomId on a cover witness cannot satisfy scope.trigger validation
+    const forged = makeMinimalWire();
+    (forged.scopes as unknown[]).push(
+      makeFrozenObservationScope('layer:1', 400, 300, {
+        parent: 'doc:0',
+        kind: 'layer',
+        trigger: { scope: 'doc:0', id: 'A-thumb-1' },
+      }),
+    );
+    expect(() => decodeCoverage(forged)).toThrow(/non-existent id/);
+
+    // #7: reversing two ID-less buttons produces 100% identical PaintRef IDs and candidates
+    const r6 = { tl: 6, tr: 6, br: 6, bl: 6 };
+    const bLeft: GluedButtonItem = {
+      selector: '#a',
+      parentSelector: '.row',
+      rect: makeBoxRect(10, 100, 70, 32),
+      radii: r6,
+      hasDistinctSurface: true,
+    };
+    const bRight: GluedButtonItem = {
+      selector: '#b',
+      parentSelector: '.row',
+      rect: makeBoxRect(80, 100, 70, 32),
+      radii: r6,
+      hasDistinctSurface: true,
+    };
+    const fwd = evaluateGluedDoubleVButtons([bLeft, bRight]);
+    const rev = evaluateGluedDoubleVButtons([bRight, bLeft]);
+    expect(rev.candidates).toEqual(fwd.candidates);
+
+    // #7: 24 overlapping candidates at x=78 + qualifying neighbor at x=80 explicitly emits skip!
+    const crowded: GluedButtonItem[] = [
+      {
+        selector: '#left',
+        parentSelector: '.row',
+        rect: makeBoxRect(0, 100, 80, 32),
+        radii: r6,
+        hasDistinctSurface: true,
+      },
+      ...Array.from({ length: 24 }, (_, idx) => ({
+        selector: `#ov-${idx}`,
+        parentSelector: '.row',
+        rect: makeBoxRect(78, 100, 10, 10),
+        radii: r6,
+        hasDistinctSurface: true,
+      })),
+      {
+        selector: '#qualifying-right',
+        parentSelector: '.row',
+        rect: makeBoxRect(80, 100, 80, 32),
+        radii: r6,
+        hasDistinctSurface: true,
+      },
+    ];
+    const budOut = evaluateGluedDoubleVButtons(crowded);
+    expect(budOut.skips.some((s) => s.reason === 'neighbor-probe-budget-exhausted')).toBe(true);
+  });
 });

@@ -35,6 +35,7 @@ export interface WireFourCornerRadii {
 }
 
 export interface WireButtonCornerFact {
+  readonly scope?: string;
   readonly selector: string;
   readonly rect: BoxRect;
   readonly radii: WireFourCornerRadii;
@@ -236,16 +237,21 @@ const radiiCheck = record({
   bl: nonNegativeFinite,
 });
 
-const buttonCornerCheck = record({
-  selector: nonEmptyString,
-  rect: box,
-  radii: radiiCheck,
-  hasDistinctSurface: boolean,
-  hasFourVisibleBorders: boolean,
-  inTabOrRadioGroup: boolean,
-  isPaginationItem: boolean,
-  parentSelector: boundedString,
-});
+const buttonCornerCheck = record(
+  {
+    selector: nonEmptyString,
+    rect: box,
+    radii: radiiCheck,
+    hasDistinctSurface: boolean,
+    hasFourVisibleBorders: boolean,
+    inTabOrRadioGroup: boolean,
+    isPaginationItem: boolean,
+    parentSelector: boundedString,
+  },
+  {
+    scope: nonEmptyString,
+  },
+);
 
 const recallFactCheck = record(
   {
@@ -351,12 +357,14 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
   let totalCoverRays = 0;
   const seenSubjectIds = new Set<string>();
 
-  const checkPaintRef = (ref: PaintRef, label: string): void => {
+  const checkPaintRef = (ref: PaintRef, label: string, registerTriggerSubject = false): void => {
     if (!scopeById.has(ref.scope)) {
       throw new TypeError(`${label} references unknown scope "${ref.scope}"`);
     }
-    knownIdsInScope.get(ref.scope)?.add(ref.id);
-    if (ref.atomId) knownIdsInScope.get(ref.scope)?.add(ref.atomId);
+    // Only register verified witness subject IDs (NEVER untrusted self-supplied `ref.atomId`!).
+    if (registerTriggerSubject) {
+      knownIdsInScope.get(ref.scope)?.add(ref.id);
+    }
   };
 
   for (let i = 0; i < payload.witnesses.length; i++) {
@@ -370,7 +378,7 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
       throw new TypeError(`Duplicate witness subject id "${w.subject.id}"`);
     }
     seenSubjectIds.add(w.subject.id);
-    checkPaintRef(w.subject, `witnesses[${i}].subject`);
+    checkPaintRef(w.subject, `witnesses[${i}].subject`, w.kind === 'action');
 
     counts[w.kind]++;
     if (w.kind === 'cover') {
@@ -442,6 +450,14 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
       throw new TypeError(
         `scope "${s.id}" trigger references non-existent id "${s.trigger.id}" in scope "${s.trigger.scope}"`,
       );
+    }
+  }
+
+  // Validate buttonCorner scope references when present.
+  for (let i = 0; i < payload.buttonCorners.length; i++) {
+    const bcScope = payload.buttonCorners[i].scope;
+    if (bcScope !== undefined && !scopeById.has(bcScope)) {
+      throw new TypeError(`buttonCorners[${i}].scope references unknown scope "${bcScope}"`);
     }
   }
 

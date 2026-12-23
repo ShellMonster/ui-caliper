@@ -171,7 +171,20 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     .map(resolveViewport)
     .sort((a, b) => b.width - a.width || b.height - a.height);
 
-  const requestedLayerSlots = input.exploreLayers ? Math.max(1, input.maxLayersPerPage ?? 6) : 1;
+  if (input.maxLayersPerPage !== undefined) {
+    if (
+      typeof input.maxLayersPerPage !== 'number' ||
+      !Number.isFinite(input.maxLayersPerPage) ||
+      !Number.isInteger(input.maxLayersPerPage) ||
+      input.maxLayersPerPage < 1 ||
+      input.maxLayersPerPage > MAX_OBSERVATIONS_PER_TARGET
+    ) {
+      throw new RangeError(
+        `maxLayersPerPage must be a finite integer in 1..${MAX_OBSERVATIONS_PER_TARGET}`,
+      );
+    }
+  }
+  const requestedLayerSlots = input.exploreLayers ? (input.maxLayersPerPage ?? 6) : 1;
 
   const observations: PlannedObservation[] = [];
   let truncated = false;

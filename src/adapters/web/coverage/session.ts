@@ -3,6 +3,7 @@ import { open, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import type { ProtectedInput } from '../../../runtime/report-writer.js';
+import { startReadOnlyCdpProxy, type ReadOnlyCdpProxyHandle } from './cdp-proxy.js';
 
 export const MAX_STORAGE_STATE_BYTES = 2 * 1024 * 1024;
 const READ_CHUNK_BYTES = 64 * 1024;
@@ -24,31 +25,48 @@ export interface ReadOnlyCdpLease {
   readonly context: BrowserContext;
   readonly matchedUrl: string;
   /**
-   * Releases ONLY our CDP client attachment without EVER calling `Browser.close`,
-   * `context.close()`, or `page.close()` so user tabs remain alive.
+   * Releases ONLY our CDP client attachment + loopback proxy without EVER calling
+   * remote `Browser.close`, `context.close()`, or `page.close()`.
    */
   readonly release: () => Promise<void>;
 }
 
 /**
- * Strips credentials, query parameters, and fragments from a URL before including it
- * in errors, logs, or manifests so auth tokens never leak.
+ * Strips credentials, query parameters, fragments, and sensitive DevTools browser UUIDs
+ * from a URL before including it in errors, logs, or manifests.
  */
 export function redactEndpointUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '<redacted-url>';
   try {
-    const u = new URL(rawUrl);
-    if (u.protocol === 'about:') return rawUrl;
-    return `${u.protocol}//${u.host}${u.pathname}`;
+    const u = new URL(trimmed);
+    if (u.protocol === 'about:') {
+      return `${u.protocol}${u.pathname}`;
+    }
+    const safePath = u.pathname.replace(/(\/devtools\/(?:browser|page)\/)[^/]+/gi, '$1<redacted>');
+    return `${u.protocol}//${u.host}${safePath}`;
   } catch {
     return '<redacted-url>';
   }
 }
 
 /**
+ * Scrubs raw host:port, DevTools UUID paths, credentials, and query tokens from transport error text.
+ */
+function sanitizeCdpTransportError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw
+    .replace(/(?:https?|wss?):\/\/[^\s'"`]+/gi, '<redacted-endpoint>')
+    .replace(/\/\/[^\s'"`]+/gi, '<redacted-endpoint>')
+    .replace(/\b(?:127\.0\.0\.1|localhost|\[?::1\]?):\d+\b/gi, '<local-cdp-host>')
+    .replace(/\/devtools\/(?:browser|page)\/[^\s'"`]+/gi, '/devtools/<redacted>')
+    .replace(/([?&](?:token|key|auth|secret|session|password)=)[^&\s'"`]+/gi, '$1<redacted>');
+}
+
+/**
  * Bounded fd-based loader for `--storage-state` (TOCTOU-safe).
- * Reads in bounded 64 KiB chunks directly from the opened file descriptor up to
- * `MAX_STORAGE_STATE_BYTES + 1` bytes so concurrent file growth after `stat()` NEVER
- * causes unbounded heap allocation. Pins `(dev, ino, path, canonicalPath)` for output protection.
+ * Reads in bounded 64 KiB chunks directly from the opened fd up to `MAX_STORAGE_STATE_BYTES + 1`
+ * bytes so concurrent growth after `stat()` never causes unbounded allocation.
  */
 export async function loadProtectedStorageState(filePath: string): Promise<LoadedStorageState> {
   const absPath = resolve(filePath);
@@ -134,9 +152,9 @@ function assertLocalCdpEndpoint(cdpUrl: string): string {
 }
 
 /**
- * Exact origin + pathname URL matching for CDP target selection (NEVER naive string prefix match,
- * so `/pri` can never hijack `/private?token=SECRET`). If the requested target URL includes a
- * query string, exact query match is also required.
+ * Exact origin + pathname (+ optional query & hash) URL matching for CDP target selection.
+ * - `/pri` NEVER matches `/private?token=FAKE`.
+ * - `/private#/public` NEVER matches `/private?token=FAKE#/admin`.
  */
 export function matchesCdpTargetUrl(openPageUrl: string, targetUrl: string): boolean {
   if (openPageUrl === targetUrl) return true;
@@ -145,6 +163,7 @@ export function matchesCdpTargetUrl(openPageUrl: string, targetUrl: string): boo
     const tUrl = new URL(targetUrl);
     if (pUrl.origin !== tUrl.origin || pUrl.pathname !== tUrl.pathname) return false;
     if (tUrl.search && pUrl.search !== tUrl.search) return false;
+    if (tUrl.hash && pUrl.hash !== tUrl.hash) return false;
     return true;
   } catch {
     return false;
@@ -153,10 +172,10 @@ export function matchesCdpTargetUrl(openPageUrl: string, targetUrl: string): boo
 
 /**
  * Acquires a strictly read-only CDP lease to a uniquely matched open page in a local Chromium instance.
- * - Uses `chromium.connectOverCDP(endpoint, { timeout, noDefaults: true })` so Playwright does NOT
- *   send `Browser.setDownloadBehavior`, `Emulation.setFocusEmulationEnabled`, or `Emulation.setEmulatedMedia`.
- * - Never calls `page.goto`, `page.setViewportSize`, `page.close`, `context.close`, or remote `Browser.close`.
- * - Redacts endpoint/query secrets from all thrown errors and returned metadata.
+ * - Routes through a loopback read-only CDP filter proxy + `noDefaults: true` so Playwright
+ *   NEVER sends `Page.setFontFamilies`, `Browser.setDownloadBehavior`,
+ *   `Emulation.setFocusEmulationEnabled`, `Emulation.setEmulatedMedia`, or `Browser.close`!
+ * - Redacts host:port, DevTools secret paths, credentials, and query tokens from ALL errors.
  */
 export async function acquireReadOnlyCdpLease(options: {
   readonly cdpUrl: string;
@@ -164,19 +183,17 @@ export async function acquireReadOnlyCdpLease(options: {
   readonly timeoutMs?: number;
 }): Promise<ReadOnlyCdpLease> {
   const endpoint = assertLocalCdpEndpoint(options.cdpUrl);
-  const safeEndpoint = redactEndpointUrl(endpoint);
   const timeout = Math.min(30_000, Math.max(1000, options.timeoutMs ?? 10_000));
 
+  let proxy: ReadOnlyCdpProxyHandle | undefined;
   let browser: Browser;
   try {
-    browser = await chromium.connectOverCDP(endpoint, { timeout, noDefaults: true });
+    proxy = await startReadOnlyCdpProxy(endpoint, timeout);
+    browser = await chromium.connectOverCDP(proxy.proxyWsUrl, { timeout, noDefaults: true });
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    // Strip any embedded endpoint URL / query tokens that Playwright's transport error might echo.
-    const sanitized = rawMsg
-      .replace(/(?:https?|ws):\/\/[^\s'"`]+/gi, (m) => redactEndpointUrl(m))
-      .replace(/([?&](?:token|key|auth|secret|session|password)=)[^&\s'"`]+/gi, '$1<redacted>');
-    throw new Error(`Failed to attach read-only CDP lease at ${safeEndpoint}: ${sanitized}`);
+    if (proxy) await proxy.close().catch(() => {});
+    const sanitized = sanitizeCdpTransportError(err);
+    throw new Error(`Failed to attach read-only CDP lease: ${sanitized}`);
   }
 
   const allPages: Page[] = [];
@@ -196,7 +213,10 @@ export async function acquireReadOnlyCdpLease(options: {
     try {
       await browser.close();
     } catch {
-      // Ignore already-closed transport errors.
+      // ignore
+    }
+    if (proxy) {
+      await proxy.close().catch(() => {});
     }
   };
 

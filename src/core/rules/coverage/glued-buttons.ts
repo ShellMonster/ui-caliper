@@ -137,11 +137,12 @@ export function evaluateGluedDoubleVButtons(
   }
 
   const byScope = new Map<string, Map<number, IndexedButton[]>>();
-  const ordered: IndexedButton[] = inputSlice
-    .map((item, rawIdx) => ({
+  // Sort deterministically by geometry + selector BEFORE assigning canonical `idx`,
+  // so emitted PaintRef IDs and ordering are 100% invariant to input array order!
+  const sortedRaw = [...inputSlice]
+    .map((item) => ({
       item,
       vis: item.visualRect ?? item.rect,
-      idx: rawIdx + 1,
       scope: item.scope ?? defaultScope,
     }))
     .sort(
@@ -149,8 +150,17 @@ export function evaluateGluedDoubleVButtons(
         compareCanonicalStrings(a.scope, b.scope) ||
         a.vis.top - b.vis.top ||
         a.vis.left - b.vis.left ||
-        compareCanonicalStrings(a.item.selector, b.item.selector),
+        a.vis.width - b.vis.width ||
+        a.vis.height - b.vis.height ||
+        compareCanonicalStrings(a.item.selector, b.item.selector) ||
+        compareCanonicalStrings(a.item.parentSelector, b.item.parentSelector) ||
+        compareCanonicalStrings(a.item.id ?? '', b.item.id ?? ''),
     );
+
+  const ordered: IndexedButton[] = sortedRaw.map((entry, canonicalIndex) => ({
+    ...entry,
+    idx: canonicalIndex + 1,
+  }));
 
   for (let i = 0; i < ordered.length; i++) {
     const entry = ordered[i];
@@ -181,6 +191,7 @@ export function evaluateGluedDoubleVButtons(
   }
 
   const seenPairs = new Set<string>();
+  const exhaustedSkips = new Set<string>();
 
   for (const entryA of ordered) {
     const { item: a, vis: visA, scope: scopeA } = entryA;
@@ -190,12 +201,12 @@ export function evaluateGluedDoubleVButtons(
     const midBand = Math.floor(visA.midY / ROW_BAND_PX);
     let nearestRight: IndexedButton | null = null;
     let nearestRightGap = Infinity;
+    let probeBudgetExhausted = false;
 
     for (let bIdx = midBand - 1; bIdx <= midBand + 1; bIdx++) {
       const bandArr = bands.get(bIdx);
       if (!bandArr || bandArr.length < 2) continue;
 
-      // Binary search first element with vis.left >= visA.right + MIN_GLUED_GAP_PX - 1.
       const minTargetLeft = visA.right + MIN_GLUED_GAP_PX - 1;
       let lo = 0;
       let hi = bandArr.length;
@@ -206,15 +217,19 @@ export function evaluateGluedDoubleVButtons(
       }
 
       let probes = 0;
-      for (let k = lo; k < bandArr.length && probes < MAX_NEIGHBOR_PROBES; k++) {
+      let k = lo;
+      for (; k < bandArr.length; k++) {
         const entryB = bandArr[k];
         if (entryB === entryA) continue;
         const visB = entryB.vis;
 
-        // Band is sorted by vis.left: once left exceeds visA.right + MAX_GLUED_GAP_PX, break!
         const gapX = round2(visB.left - visA.right);
         if (gapX > MAX_GLUED_GAP_PX) break;
 
+        if (probes >= MAX_NEIGHBOR_PROBES) {
+          probeBudgetExhausted = true;
+          break;
+        }
         probes++;
         if (visB.midX < visA.midX) continue;
         if (gapX < MIN_GLUED_GAP_PX) continue;
@@ -228,6 +243,18 @@ export function evaluateGluedDoubleVButtons(
           nearestRightGap = gapX;
           nearestRight = entryB;
         }
+      }
+    }
+
+    if (probeBudgetExhausted) {
+      const skipKey = `${scopeA}|${a.selector}|${entryA.idx}`;
+      if (!exhaustedSkips.has(skipKey)) {
+        exhaustedSkips.add(skipKey);
+        skips.push({
+          rule: 'element-crowded',
+          witnessId: a.id ?? `W-btn-${entryA.idx}`,
+          reason: 'neighbor-probe-budget-exhausted',
+        });
       }
     }
 

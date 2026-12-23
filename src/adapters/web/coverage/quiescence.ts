@@ -39,22 +39,17 @@ async function raceWithDeadline<T>(
   if (ms <= 0) return { value: fallback, timedOut: true };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const result = await Promise.race<{ value: T; timedOut: boolean }>([
+    return await Promise.race<{ value: T; timedOut: boolean }>([
       promise.then((value) => ({ value, timedOut: false })),
       new Promise<{ value: T; timedOut: boolean }>((resolve) => {
         timer = setTimeout(() => resolve({ value: fallback, timedOut: true }), ms);
       }),
     ]);
-    return result;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
 }
 
-/**
- * Applies a reversible CSS animation/transition pause shield on owned pages ONLY,
- * tagged with a unique per-invocation token so pre-existing page `<style>` nodes are NEVER removed.
- */
 export async function applyAnimationShield(
   page: Page,
   token: string = randomUUID(),
@@ -75,7 +70,6 @@ export async function applyAnimationShield(
   return applied ? token : null;
 }
 
-/** Removes ONLY the exact `<style>` node injected for `token`, preserving pre-existing styles. */
 export async function restoreAnimationShield(page: Page, token?: string): Promise<void> {
   if (!token) return;
   await page
@@ -94,14 +88,10 @@ export async function restoreAnimationShield(page: Page, token?: string): Promis
 }
 
 /**
- * Bounded composite quiescence waiter:
- * 1. DOM `MutationObserver` (350ms) + `PerformanceObserver('layout-shift')` (250ms) with guaranteed cleanup
- * 2. Skeleton-aware backoff (`400ms`, `800ms`, max 2 retries)
- * 3. `document.fonts.ready` capped at 1200ms
- * 4. 2 `requestAnimationFrame` frames raced strictly against remaining `maxWaitMs` (never hangs when rAF stalls!)
- * 5. Hard overall cap `<= maxWaitMs` (default 3500ms) enforced both in-browser and Node-side.
- *
- * All browser callbacks avoid inner named function/arrow variable bindings so `tsx` never emits `__name`.
+ * Bounded composite quiescence waiter.
+ * Registers a per-invocation browser cleanup hook so even when a hostile page monkey-patches
+ * `setTimeout`/`setInterval` to never fire, Node-side deadline abort explicitly disconnects
+ * BOTH `MutationObserver` and `PerformanceObserver` before returning!
  */
 export async function waitForCoverageQuiescence(
   page: Page,
@@ -123,11 +113,12 @@ export async function waitForCoverageQuiescence(
   );
 
   const remaining = () => Math.max(0, maxWaitMs - (Date.now() - start));
+  const cleanupKey = `__caliperQ_${randomUUID().replace(/-/g, '')}`;
 
   // Step 1: Composite MutationObserver + CLS PerformanceObserver quiet window.
   // Zero inner named function declarations or const-assigned arrows (tsx __name safe!).
   const quietEval = page.evaluate(
-    (cfg: { maxMs: number; mutQuiet: number; clsQuiet: number }) =>
+    (cfg: { maxMs: number; mutQuiet: number; clsQuiet: number; key: string }) =>
       new Promise<{
         settled: boolean;
         timedOut: boolean;
@@ -143,6 +134,52 @@ export async function waitForCoverageQuiescence(
         let capTimer: number | undefined;
         let mutObs: MutationObserver | undefined;
         let clsObs: PerformanceObserver | undefined;
+        const winAny = window as unknown as Record<string, unknown>;
+
+        // Attach cleanup hook on non-enumerable property so Node deadline can ALWAYS disconnect observers!
+        try {
+          Object.defineProperty(winAny, cfg.key, {
+            configurable: true,
+            enumerable: false,
+            value: () => {
+              if (pollTimer !== undefined) {
+                try {
+                  window.clearInterval(pollTimer);
+                } catch {
+                  // ignore
+                }
+              }
+              if (capTimer !== undefined) {
+                try {
+                  window.clearTimeout(capTimer);
+                } catch {
+                  // ignore
+                }
+              }
+              try {
+                mutObs?.disconnect();
+              } catch {
+                // ignore
+              }
+              try {
+                clsObs?.disconnect();
+              } catch {
+                // ignore
+              }
+              try {
+                delete winAny[cfg.key];
+              } catch {
+                // ignore
+              }
+              if (!finished) {
+                finished = true;
+                resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
+              }
+            },
+          });
+        } catch {
+          // ignore
+        }
 
         try {
           if (typeof MutationObserver === 'function' && document.documentElement) {
@@ -169,7 +206,7 @@ export async function waitForCoverageQuiescence(
               });
               clsObs.observe({ type: 'layout-shift', buffered: false });
             } catch {
-              // layout-shift may not be supported
+              // ignore
             }
           }
 
@@ -184,6 +221,11 @@ export async function waitForCoverageQuiescence(
             }
             try {
               clsObs?.disconnect();
+            } catch {
+              // ignore
+            }
+            try {
+              delete winAny[cfg.key];
             } catch {
               // ignore
             }
@@ -207,53 +249,71 @@ export async function waitForCoverageQuiescence(
               } catch {
                 // ignore
               }
+              try {
+                delete winAny[cfg.key];
+              } catch {
+                // ignore
+              }
               resolve({ settled: true, timedOut: false, mutationCount, layoutShiftCount });
             }
           }, 30);
         } catch {
-          // Ensure observers and timers are ALWAYS disconnected if setTimeout/setInterval throws!
-          if (pollTimer !== undefined) {
+          const cleaner = winAny[cfg.key];
+          if (typeof cleaner === 'function') {
+            (cleaner as () => void)();
+          } else {
             try {
-              window.clearInterval(pollTimer);
+              mutObs?.disconnect();
             } catch {
               // ignore
             }
-          }
-          if (capTimer !== undefined) {
             try {
-              window.clearTimeout(capTimer);
+              clsObs?.disconnect();
             } catch {
               // ignore
             }
-          }
-          try {
-            mutObs?.disconnect();
-          } catch {
-            // ignore
-          }
-          try {
-            clsObs?.disconnect();
-          } catch {
-            // ignore
-          }
-          if (!finished) {
-            finished = true;
-            resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
+            if (!finished) {
+              finished = true;
+              resolve({ settled: false, timedOut: true, mutationCount, layoutShiftCount });
+            }
           }
         }
       }),
-    { maxMs: Math.max(50, remaining()), mutQuiet: mutationQuietMs, clsQuiet: clsQuietMs },
+    { maxMs: Math.max(50, remaining()), mutQuiet: mutationQuietMs, clsQuiet: clsQuietMs, key: cleanupKey },
   );
 
-  const quietRace = await raceWithDeadline(quietEval, remaining() + 80, {
-    settled: false,
-    timedOut: true,
-    mutationCount: 0,
-    layoutShiftCount: 0,
-  });
+  let quietRace: { readonly value: { settled: boolean; timedOut: boolean; mutationCount: number; layoutShiftCount: number }; readonly timedOut: boolean };
+  try {
+    quietRace = await raceWithDeadline(quietEval, remaining() + 80, {
+      settled: false,
+      timedOut: true,
+      mutationCount: 0,
+      layoutShiftCount: 0,
+    });
+  } finally {
+    // ALWAYS invoke browser cleanup hook (essential when page setTimeout/setInterval never fires!).
+    await page
+      .evaluate((key: string) => {
+        const winAny = window as unknown as Record<string, unknown>;
+        const cleaner = winAny[key];
+        if (typeof cleaner === 'function') {
+          try {
+            (cleaner as () => void)();
+          } catch {
+            // ignore
+          }
+        }
+        try {
+          delete winAny[key];
+        } catch {
+          // ignore
+        }
+      }, cleanupKey)
+      .catch(() => {});
+  }
   const quietStep = quietRace.value;
 
-  // Step 2: Skeleton-aware backoff (400ms, then 800ms max) when page shows loading signals.
+  // Step 2: Skeleton-aware backoff.
   let skeletonRetries = 0;
   if (options.checkSkeleton !== false && remaining() > 80) {
     for (const delay of SKELETON_BACKOFF_MS) {
@@ -275,7 +335,7 @@ export async function waitForCoverageQuiescence(
     }
   }
 
-  // Step 3: Bounded `document.fonts.ready` (<= 1200ms and <= remaining).
+  // Step 3: Bounded `document.fonts.ready`.
   let fontsSettled = true;
   if (remaining() > 30) {
     const fontBudget = Math.min(fontsCapMs, remaining());
@@ -322,7 +382,7 @@ export async function waitForCoverageQuiescence(
     fontsSettled = fontRace.value;
   }
 
-  // Step 4: Two requestAnimationFrame paints strictly bounded by remaining deadline (never hangs!).
+  // Step 4: Two requestAnimationFrame paints strictly bounded by remaining deadline.
   let rafTimedOut = false;
   if (remaining() > 15) {
     const rafBudget = remaining();

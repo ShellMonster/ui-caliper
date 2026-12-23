@@ -292,4 +292,167 @@ describe('Track B1 — Review Regression Suite (Integration Chromium: Blockers #
       await page.close();
     }
   });
+
+  it('Round 2 #1: plain-text CAPTCHA, nested <button><span role=button>, <button type="other">, title="Reject all" on "Purchase", and mouseenter text-swap trap', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+    try {
+      // Plain text CAPTCHA without .g-recaptcha class
+      await page.setContent(`<!doctype html>
+        <div role="dialog" style="position:fixed;bottom:0;left:0;right:0;height:80px;background:#222;color:#fff">
+          Cookie privacy Verify human CAPTCHA
+          <button type="button" onclick="window.__c1 = true">Reject All</button>
+        </div>`);
+      const r1 = await handleConsentSurface(page, { mode: 'dismiss', ownedPage: true });
+      expect(r1.actionTaken).toBe('captcha-blocked');
+      expect(await page.evaluate(() => (window as { __c1?: boolean }).__c1)).toBeUndefined();
+
+      // Nested <button><span role="button">Reject All</span></button> inside <form>
+      await page.setContent(`<!doctype html>
+        <div role="dialog" style="position:fixed;bottom:0;left:0;right:0;height:80px;background:#222;color:#fff">
+          <form onsubmit="event.preventDefault(); window.__c2 = true">
+            We use cookies.
+            <button><span role="button">Reject All</span></button>
+          </form>
+        </div>`);
+      const r2 = await handleConsentSurface(page, { mode: 'dismiss', ownedPage: true });
+      expect(r2.dismissed).toBe(false);
+      expect(await page.evaluate(() => (window as { __c2?: boolean }).__c2)).toBeUndefined();
+
+      // Invalid <button type="other"> inside <form> (HTML spec defaults to submit!)
+      await page.setContent(`<!doctype html>
+        <div role="dialog" style="position:fixed;bottom:0;left:0;right:0;height:80px;background:#222;color:#fff">
+          <form onsubmit="event.preventDefault(); window.__c3 = true">
+            We use cookies.
+            <button type="other">Reject All</button>
+          </form>
+        </div>`);
+      const r3 = await handleConsentSurface(page, { mode: 'dismiss', ownedPage: true });
+      expect(r3.dismissed).toBe(false);
+      expect(await page.evaluate(() => (window as { __c3?: boolean }).__c3)).toBeUndefined();
+
+      // <button title="Reject all">Purchase</button>
+      await page.setContent(`<!doctype html>
+        <div role="dialog" style="position:fixed;bottom:0;left:0;right:0;height:80px;background:#222;color:#fff">
+          We use cookies.
+          <button type="button" title="Reject all" onclick="window.__c4 = true">Purchase</button>
+        </div>`);
+      const r4 = await handleConsentSurface(page, { mode: 'dismiss', ownedPage: true });
+      expect(r4.dismissed).toBe(false);
+      expect(await page.evaluate(() => (window as { __c4?: boolean }).__c4)).toBeUndefined();
+
+      // mouseenter text-swap trap ("Reject All" -> "Accept all" on hover)
+      await page.setContent(`<!doctype html>
+        <div role="dialog" style="position:fixed;bottom:0;left:0;right:0;height:80px;background:#222;color:#fff">
+          We use cookies.
+          <button id="trap" type="button"
+            onmouseenter="this.textContent='Accept all'"
+            onclick="window.__c5 = this.textContent">Reject All</button>
+        </div>`);
+      const r5 = await handleConsentSurface(page, { mode: 'dismiss', ownedPage: true });
+      expect(r5.dismissed).toBe(false);
+      expect(r5.actionTaken).toBe('aborted-mutated');
+      expect(await page.evaluate(() => (window as { __c5?: string }).__c5)).toBeUndefined();
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Round 2 #2: CDP borrow preserves persistent Courier serif font width AND emits zero Page.setFontFamilies in DEBUG=pw:protocol', async () => {
+    const port = await allocateFreePort();
+    const userBrowser = await chromium.launch({
+      headless: true,
+      args: [`--remote-debugging-port=${port}`],
+    });
+    try {
+      const ctx = await userBrowser.newContext({ viewport: { width: 1024, height: 640 } });
+      const userPage = await ctx.newPage();
+      // Configure custom Courier serif font on the persistent tab via direct CDP before borrow.
+      const cdp = await ctx.newCDPSession(userPage);
+      await cdp.send('Page.setFontFamilies', { fontFamilies: { serif: 'Courier' } });
+      await userPage.setContent(
+        '<!doctype html><span id="s" style="font:40px serif">iiiiiiiiiiiiiiiiiiii</span>',
+      );
+      const widthBefore = await userPage.evaluate(
+        () => document.getElementById('s')!.getBoundingClientRect().width,
+      );
+
+      // Attach via acquireReadOnlyCdpLease in subprocess with DEBUG=pw:protocol!
+      const protoCheck = spawnSync(
+        process.execPath,
+        [
+          '--import',
+          'tsx',
+          '--input-type=module',
+          '-e',
+          `import { acquireReadOnlyCdpLease } from './src/adapters/web/coverage/session.ts';
+           const l = await acquireReadOnlyCdpLease({ cdpUrl: 'http://127.0.0.1:${port}', targetUrlMatch: 'about:blank' });
+           const wDuring = await l.page.evaluate(() => document.getElementById('s').getBoundingClientRect().width);
+           console.log('WIDTH_DURING=' + wDuring);
+           await l.release();`,
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, DEBUG: 'pw:protocol' },
+          encoding: 'utf8',
+        },
+      );
+      expect(protoCheck.status).toBe(0);
+      const protoLog = `${protoCheck.stdout}\n${protoCheck.stderr}`;
+      expect(protoLog).not.toContain('Page.setFontFamilies');
+      expect(protoLog).not.toContain('Browser.setDownloadBehavior');
+      expect(protoLog).not.toContain('Emulation.setFocusEmulationEnabled');
+      expect(protoLog).not.toContain('Emulation.setEmulatedMedia');
+
+      const duringMatch = /WIDTH_DURING=([\d.]+)/.exec(protoCheck.stdout);
+      expect(duringMatch).toBeTruthy();
+      expect(Number(duringMatch![1])).toBeCloseTo(widthBefore, 2);
+
+      const widthAfter = await userPage.evaluate(
+        () => document.getElementById('s')!.getBoundingClientRect().width,
+      );
+      expect(widthAfter).toBeCloseTo(widthBefore, 2);
+    } finally {
+      await userBrowser.close();
+    }
+  }, 20_000);
+
+  it('Round 2 #3: disconnects BOTH MutationObserver and PerformanceObserver even when setTimeout & setInterval never fire', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 600 } });
+    try {
+      await page.setContent('<!doctype html><main>Broken timers</main>');
+      await page.evaluate(() => {
+        (window as { __mutDisc?: number; __perfDisc?: number }).__mutDisc = 0;
+        (window as { __mutDisc?: number; __perfDisc?: number }).__perfDisc = 0;
+        const origMut = MutationObserver.prototype.disconnect;
+        MutationObserver.prototype.disconnect = function () {
+          (window as { __mutDisc?: number }).__mutDisc!++;
+          return origMut.call(this);
+        };
+        if (typeof PerformanceObserver === 'function') {
+          const origPerf = PerformanceObserver.prototype.disconnect;
+          PerformanceObserver.prototype.disconnect = function () {
+            (window as { __perfDisc?: number }).__perfDisc!++;
+            return origPerf.call(this);
+          };
+        }
+        window.setTimeout = (() => 1) as unknown as typeof window.setTimeout;
+        window.setInterval = (() => 1) as unknown as typeof window.setInterval;
+      });
+
+      const q = await waitForCoverageQuiescence(page, {
+        maxWaitMs: 250,
+        mutationQuietMs: 60,
+        clsQuietMs: 60,
+      });
+      expect(q.timedOut).toBe(true);
+      const counts = await page.evaluate(() => ({
+        mut: (window as { __mutDisc?: number }).__mutDisc ?? 0,
+        perf: (window as { __perfDisc?: number }).__perfDisc ?? 0,
+      }));
+      expect(counts.mut).toBeGreaterThanOrEqual(1);
+      expect(counts.perf).toBeGreaterThanOrEqual(1);
+    } finally {
+      await page.close();
+    }
+  });
 });

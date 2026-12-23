@@ -297,4 +297,156 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
       await page.close();
     }
   });
+
+  it('Round 2 #4 & #5: cross-frame adjacent buttons do not collide, clipped iframe date drops, CSS rotate:12deg & depth-3 frame skip, 33 hidden iframes & 10px break-all date survive decodeCoverage', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.setContent(`<!doctype html><style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: Arial, sans-serif; font-size: 14px; }
+        #parent-btn { position: absolute; left: 0; top: 0; width: 80px; height: 32px; border-radius: 6px; border: 1px solid #ccc; background: #fff; }
+        #adj-frame { position: absolute; left: 80px; top: 0; width: 120px; height: 40px; border: 0; }
+        .clip16 { position: absolute; left: 0; top: 60px; width: 100px; height: 16px; overflow: hidden; }
+        #rot-css { position: absolute; left: 300px; top: 0; width: 140px; height: 60px; rotate: 12deg; }
+        #break-all { position: absolute; left: 0; top: 100px; width: 10px; word-break: break-all; }
+        #f-d1 { position: absolute; left: 500px; top: 0; width: 220px; height: 160px; }
+      </style>
+      <button id="parent-btn">Left</button>
+      <iframe id="adj-frame" srcdoc='<!doctype html><body style="margin:0"><button id="child-btn" style="position:absolute;left:0;top:0;width:80px;height:32px;border-radius:6px;border:1px solid #ccc;background:#fff">Right</button></body>'></iframe>
+      <div class="clip16">
+        <iframe id="clip-date-frame" width="100" height="60" style="border:0" srcdoc='<!doctype html><body style="margin:0;font:14px/16px Arial"><div id="cf-date" style="width:66px">2026-10-31</div></body>'></iframe>
+      </div>
+      <iframe id="rot-css" srcdoc='<!doctype html><body><a id="rot-a" href="#x">Rot</a></body>'></iframe>
+      <div id="break-all">2026-10-31</div>
+      <iframe id="f-d1"></iframe>
+      <div id="hidden-frames"></div>`);
+
+      // Build depth-1 -> depth-2 -> depth-3 nested iframes + 33 hidden iframes
+      await page.frameLocator('#adj-frame').locator('#child-btn').waitFor({ state: 'visible' });
+      await page.evaluate(() => {
+        const f1 = document.getElementById('f-d1') as HTMLIFrameElement;
+        f1.srcdoc = '<!doctype html><body style="margin:0"><iframe id="f-d2" width="180" height="120"></iframe></body>';
+        const host = document.getElementById('hidden-frames')!;
+        for (let i = 0; i < 33; i++) {
+          const h = document.createElement('iframe');
+          h.id = `hid-${i}`;
+          h.style.display = 'none';
+          host.appendChild(h);
+        }
+      });
+      await page.frameLocator('#f-d1').locator('#f-d2').waitFor({ state: 'attached' });
+      await page.evaluate(() => {
+        const f1 = document.getElementById('f-d1') as HTMLIFrameElement;
+        const f2 = f1.contentDocument!.getElementById('f-d2') as HTMLIFrameElement;
+        f2.srcdoc = '<!doctype html><body style="margin:0"><iframe id="f-d3" width="120" height="80"></iframe></body>';
+      });
+      await page.frameLocator('#f-d1').frameLocator('#f-d2').locator('#f-d3').waitFor({ state: 'attached' });
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      // MUST survive our own wire decoder despite 33 hidden iframes & >8 line break-all date!
+      const decoded = decodeCoverage(raw);
+
+      // Cross-frame adjacent buttons MUST NOT collide across scopes!
+      expect(evaluateGluedDoubleVButtons(decoded.buttonCorners).candidates).toHaveLength(0);
+
+      // Clipped iframe date (2nd line outside 16px parent clip) MUST NOT emit break witness!
+      expect(decoded.witnesses.some((w) => w.kind === 'break' && w.subject.selector === '#cf-date')).toBe(false);
+
+      // Standalone CSS `rotate: 12deg` iframe skipped
+      expect(decoded.frameSkips.some((s) => s.selector === '#rot-css' && s.reason === 'rotated-or-perspective')).toBe(true);
+
+      // Depth-3 frame recorded as depth-limit (or truncated when 33 skips cap at 32)
+      expect(decoded.frameSkips.length).toBeLessThanOrEqual(32);
+      expect(decoded.budgets.truncated).toBe(true);
+      expect(decoded.budgets.truncatedChannels).toContain('frames');
+
+      // 10px break-all date capped to <= 8 lines and flagged truncated
+      const breakAll = decoded.witnesses.find((w) => w.kind === 'break' && w.subject.selector === '#break-all');
+      expect(breakAll).toBeDefined();
+      expect(breakAll!.kind === 'break' && breakAll!.lines.length <= 8).toBe(true);
+      expect(decoded.budgets.truncatedChannels).toContain('token');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Round 2 #6: edge-row (40,1) 200x1 line, 125 <i> before <strong>No Data</strong>, clipped 60px canvas, and opacity:0.1 sticky column', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 700 }, deviceScaleFactor: 1 });
+    try {
+      await page.setContent(`<!doctype html><style>
+        body { margin: 16px; background: #fff; font-family: sans-serif; }
+        figure { display: inline-block; vertical-align: top; margin: 0 16px 16px 0; }
+        canvas { display: block; background: #fff; }
+        .clip60 { width: 60px; overflow: hidden; }
+        .wrap { width: 320px; overflow-x: auto; }
+        table { border-collapse: separate; border-spacing: 0; width: 420px; table-layout: fixed; }
+        th { height: 36px; text-align: left; white-space: nowrap; background: #fafafa; }
+        th.sticky-alpha { width: 130px; position: sticky; right: 0; background: #ffffff; opacity: 0.1; }
+      </style>
+      <!-- Edge-row 1px black line at y=1 -->
+      <figure id="fig-edge-line">
+        <canvas id="c-edge-line" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+      <!-- 125 <i> spacers before <strong>No Data</strong> -->
+      <figure id="fig-125">
+        <canvas id="c-125" width="320" height="160"></canvas>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+        <div id="spacers"></div>
+        <strong>No Data</strong>
+      </figure>
+      <!-- Clipped 60px canvas with ink at x=200 -->
+      <figure id="fig-clipped">
+        <div class="clip60"><canvas id="c-clipped" width="320" height="160"></canvas></div>
+        <div><span>0</span> <span>50</span> <span>100</span></div>
+      </figure>
+      <!-- Sticky column with opacity:0.1 -->
+      <div class="wrap">
+        <table><thead><tr>
+          <th style="width:150px">Name</th>
+          <th style="width:140px">监控阈值告警配置</th>
+          <th class="sticky-alpha">操作</th>
+        </tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody></table>
+      </div>
+      <script>
+        const ctx1 = document.getElementById('c-edge-line').getContext('2d');
+        ctx1.fillStyle = '#fff'; ctx1.fillRect(0, 0, 320, 160);
+        ctx1.fillStyle = '#000'; ctx1.fillRect(40, 1, 200, 1);
+
+        const ctx2 = document.getElementById('c-125').getContext('2d');
+        ctx2.fillStyle = '#fff'; ctx2.fillRect(0, 0, 320, 160);
+        const sp = document.getElementById('spacers');
+        for (let i = 0; i < 125; i++) {
+          const el = document.createElement('i'); el.textContent = ' '; sp.appendChild(el);
+        }
+
+        const ctx3 = document.getElementById('c-clipped').getContext('2d');
+        ctx3.fillStyle = '#fff'; ctx3.fillRect(0, 0, 320, 160);
+        ctx3.fillStyle = '#000'; ctx3.fillRect(200, 60, 20, 40);
+      </script>`);
+
+      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const decoded = decodeCoverage(raw);
+      const img = decodePng(await page.screenshot({ type: 'png' }));
+      const evalOut = runCoverage(
+        makeFrozenPageContext({
+          width: 1024,
+          height: 700,
+          scaleFactor: 1,
+          scopes: decoded.scopes,
+          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+        }),
+        { pixels: img },
+      );
+
+      // None of the three charts should false-positive as empty-chart-canvas!
+      expect(evalOut.candidates.filter((c) => c.rule === 'empty-chart-canvas')).toHaveLength(0);
+      // Clipped 60px canvas was skipped from plot witnesses
+      expect(decoded.witnesses.some((w) => w.kind === 'plot' && w.subject.selector === '#c-clipped')).toBe(false);
+      // opacity:0.1 sticky column MUST NOT emit pin witness!
+      expect(decoded.witnesses.filter((w) => w.kind === 'pin')).toHaveLength(0);
+    } finally {
+      await page.close();
+    }
+  });
 });

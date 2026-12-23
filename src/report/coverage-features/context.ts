@@ -44,26 +44,38 @@ const UNSCORABLE_LABELS: Record<UnscorableReason, Readonly<{ zh: string; en: str
 
 /**
  * Redacts credentials (`user:pass@`), query parameters (`?token=...`), and fragments (`#...`)
- * from any URL before projecting into JSON or HTML reports so secrets NEVER leak.
+ * from ANY URL form (including `http(s)://`, `ws(s)://`, `about:blank?token=...`, `file://`,
+ * and protocol-relative `//user:pass@host/path`) before projecting into JSON or HTML reports.
  */
 export function sanitizeReportUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return trimmed;
+  // Protocol-relative URL: //user:pass@host/path?q#h
+  if (trimmed.startsWith('//')) {
+    try {
+      const u = new URL(`https:${trimmed}`);
+      return `//${u.host}${u.pathname}`;
+    } catch {
+      return trimmed.replace(/^\/\/[^/@\s]+@/, '//').replace(/[?#].*$/, '');
+    }
+  }
   try {
     const u = new URL(trimmed);
-    if (u.protocol === 'about:') return trimmed;
-    return `${u.protocol}//${u.host}${u.pathname}`;
+    if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
+      return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
+    }
+    const safePath = u.pathname.replace(/(\/devtools\/(?:browser|page)\/)[^/]+/gi, '$1<redacted>');
+    return `${u.protocol}//${u.host}${safePath}`;
   } catch {
-    // Strip query/hash/credentials even on malformed or relative URL strings.
     return trimmed
-      .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, '$1')
+      .replace(/^([a-z][a-z0-9+.-]*:\/\/|\/\/)[^/@\s]+@/i, '$1')
       .replace(/[?#].*$/, '');
   }
 }
 
 function sanitizeFreeTextUrls(text: string): string {
   return text
-    .replace(/(?:https?|ws):\/\/[^\s'"<>]+/gi, (m) => sanitizeReportUrl(m))
+    .replace(/(?:(?:https?|wss?|file|about):[^\s'"<>]+|\/\/[^\s'"<>]+)/gi, (m) => sanitizeReportUrl(m))
     .replace(/([?&](?:token|key|auth|secret|session|password|code|jwt)=)[^&\s'"<>]+/gi, '$1<redacted>');
 }
 

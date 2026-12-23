@@ -101,10 +101,12 @@ function getHeaderGlyphRunRects(cell: Element, doc: Document, cache: ElementRead
 }
 
 function hasVisibleOpaquePinSurface(el: Element, cache: ElementReadCache): boolean {
-  if (getEffectiveOpacity(el, cache.getStyle) < 0.05) return false;
+  const effOp = getEffectiveOpacity(el, cache.getStyle);
+  if (effOp < 0.5) return false;
   const style = cache.getStyle(el);
   const rgba = parseCssRgba(style.backgroundColor);
-  return Boolean(rgba && rgba[3] >= 0.85);
+  if (!rgba) return false;
+  return effOp * rgba[3] >= 0.5;
 }
 
 /**

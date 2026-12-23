@@ -61,6 +61,27 @@ export interface CollectCoveragePayload {
   readonly budgets: CoverageCollectionBudgets;
 }
 
+const MAX_FRAME_SKIPS_WIRE = 32;
+const MAX_WITNESSES_WIRE = 280;
+
+function countDistinctMappedLines(lines: readonly BoxRect[]): number {
+  if (lines.length === 0) return 0;
+  const sorted = [...lines].sort((a, b) => a.top - b.top || a.left - b.left);
+  let count = 1;
+  let curMidY = sorted[0].midY;
+  let curH = sorted[0].height;
+  for (let i = 1; i < sorted.length; i++) {
+    const r = sorted[i];
+    const threshold = Math.max(2, Math.min(curH, r.height) * 0.5);
+    if (Math.abs(r.midY - curMidY) >= threshold) {
+      count++;
+      curMidY = r.midY;
+      curH = r.height;
+    }
+  }
+  return count;
+}
+
 function mapWitnessWithMatrix(
   w: Witness,
   matrix: ObservationScope['transform'],
@@ -89,19 +110,36 @@ function mapWitnessWithMatrix(
         subject: mapRef(w.subject),
         lines: w.lines.map((l) => mapRectWithAffine(l, matrix)),
       };
-    case 'plot':
+    case 'plot': {
+      const mappedPlot = mapRectWithAffine(w.plot, matrix);
+      const visiblePlot = intersectBoxRectsInRealm(mappedPlot, clip);
+      if (!visiblePlot || visiblePlot.width < mappedPlot.width - 2 || visiblePlot.height < mappedPlot.height - 2) {
+        return null;
+      }
       return {
         ...w,
         subject: mapRef(w.subject),
-        plot: mapRectWithAffine(w.plot, matrix),
+        plot: mappedPlot,
         exclude: w.exclude.map((e) => mapRectWithAffine(e, matrix)),
       };
-    case 'break':
+    }
+    case 'break': {
+      // Intersect EVERY mapped line rect against the frame's visible clip rect!
+      const clippedLines: BoxRect[] = [];
+      for (const l of w.lines) {
+        const mapped = mapRectWithAffine(l, matrix);
+        const vis = intersectBoxRectsInRealm(mapped, clip);
+        if (vis && vis.height >= 2 && vis.width >= 0.5) {
+          clippedLines.push(vis);
+        }
+      }
+      if (countDistinctMappedLines(clippedLines) < 2) return null;
       return {
         ...w,
         subject: mapRef(w.subject),
-        lines: w.lines.map((l) => mapRectWithAffine(l, matrix)),
+        lines: clippedLines.slice(0, 8),
       };
+    }
     case 'pin':
       return {
         ...w,
@@ -226,6 +264,14 @@ export function collectCoverage(
     const domIndex = buildScopeDomIndex(scopeRoot, scopeDoc, budget);
     if (domIndex.truncated) truncatedChannels.push('dom-walk');
 
+    const pushWitness = (w: Witness, channel: string): void => {
+      if (witnesses.length >= MAX_WITNESSES_WIRE) {
+        truncatedChannels.push(channel);
+        return;
+      }
+      witnesses.push(w);
+    };
+
     if (options.includePaint !== false) {
       const paintRes = collectPaintWitnesses({
         root: scopeRoot,
@@ -242,10 +288,10 @@ export function collectCoverage(
       if (paintRes.truncated) truncatedChannels.push('paint');
       for (const w of paintRes.witnesses) {
         if (!isChildFrame) {
-          witnesses.push(w);
+          pushWitness(w, 'paint');
         } else {
           const mapped = mapWitnessWithMatrix(w, matrix, scope.clip);
-          if (mapped) witnesses.push(mapped);
+          if (mapped) pushWitness(mapped, 'paint');
         }
       }
     }
@@ -264,10 +310,10 @@ export function collectCoverage(
       if (actionRes.truncated) truncatedChannels.push('action');
       for (const w of actionRes.witnesses) {
         if (!isChildFrame) {
-          witnesses.push(w);
+          pushWitness(w, 'action');
         } else {
           const mapped = mapWitnessWithMatrix(w, matrix, scope.clip);
-          if (mapped) witnesses.push(mapped);
+          if (mapped) pushWitness(mapped, 'action');
         }
       }
     }
@@ -287,10 +333,10 @@ export function collectCoverage(
       if (chartRes.truncated) truncatedChannels.push('chart');
       for (const w of chartRes.witnesses) {
         if (!isChildFrame) {
-          witnesses.push(w);
+          pushWitness(w, 'chart');
         } else {
           const mapped = mapWitnessWithMatrix(w, matrix, scope.clip);
-          if (mapped) witnesses.push(mapped);
+          if (mapped) pushWitness(mapped, 'chart');
         }
       }
     }
@@ -309,10 +355,10 @@ export function collectCoverage(
       if (tokenRes.truncated) truncatedChannels.push('token');
       for (const w of tokenRes.witnesses) {
         if (!isChildFrame) {
-          witnesses.push(w);
+          pushWitness(w, 'token');
         } else {
           const mapped = mapWitnessWithMatrix(w, matrix, scope.clip);
-          if (mapped) witnesses.push(mapped);
+          if (mapped) pushWitness(mapped, 'token');
         }
       }
     }
@@ -331,16 +377,17 @@ export function collectCoverage(
       if (stickyRes.truncated) truncatedChannels.push('sticky');
       for (const w of stickyRes.witnesses) {
         if (!isChildFrame) {
-          witnesses.push(w);
+          pushWitness(w, 'sticky');
         } else {
           const mapped = mapWitnessWithMatrix(w, matrix, scope.clip);
-          if (mapped) witnesses.push(mapped);
+          if (mapped) pushWitness(mapped, 'sticky');
         }
       }
     }
 
     if (options.includeRecall !== false) {
       const recallRes = collectRecallFacts({
+        scopeId: scope.id,
         vw: scopeVw,
         vh: scopeVh,
         cache: scopeCache,
@@ -370,8 +417,10 @@ export function collectCoverage(
       }
     }
 
-    // Recurse into readable same-origin child iframes up to MAX_FRAME_DEPTH (depth <= 2).
-    if (options.includeFrames !== false && depth < MAX_FRAME_DEPTH && domIndex.iframes.length > 0) {
+    // Always run discoverReadableFrames when iframes exist (even at depth === MAX_FRAME_DEPTH)
+    // so depth-3+ iframes are honestly recorded in `frameSkips` (`depth-limit`) + `truncated=true`,
+    // and enforce wire `MAX_FRAME_SKIPS_WIRE = 32` cap BEFORE pushing!
+    if (options.includeFrames !== false && domIndex.iframes.length > 0) {
       const frameDiscovery = discoverReadableFrames({
         parentScope: scope,
         vw: scopeVw,
@@ -380,9 +429,16 @@ export function collectCoverage(
         domIndex,
         budget,
         depth,
+        maxDepth: MAX_FRAME_DEPTH,
       });
       if (frameDiscovery.truncated) truncatedChannels.push('frames');
-      for (const skip of frameDiscovery.skips) frameSkips.push(skip);
+      for (const skip of frameDiscovery.skips) {
+        if (frameSkips.length >= MAX_FRAME_SKIPS_WIRE) {
+          truncatedChannels.push('frames');
+          break;
+        }
+        frameSkips.push(skip);
+      }
       for (const f of frameDiscovery.frames) {
         scopes.push(f.scope);
         const childRoot = f.doc.body ?? f.doc.documentElement;

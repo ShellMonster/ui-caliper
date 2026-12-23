@@ -6,7 +6,9 @@ import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
+  getEffectiveClipRectInRealm,
   getEffectiveOpacity,
+  intersectBoxRectsInRealm,
   isDisabledOrInertInRealm,
   MAX_PLOT_WITNESSES_GLOBAL,
   safeIncludes,
@@ -103,6 +105,7 @@ function inspectChartMetadata(
   empty: 'yes' | 'no' | 'unknown';
   plot: BoxRect;
   exclude: BoxRect[];
+  textScanTruncated: boolean;
 } {
   let domTicks = 0;
   let svgTicks = 0;
@@ -133,11 +136,24 @@ function inspectChartMetadata(
     }
   }
 
-  // Bounded text-node walk inside container (catches `<strong>No Data</strong>`, `<em>Empty</em>`, etc.!).
+  let textScanTruncated = false;
+
+  // Fast bounded native textContent scan on container ensures empty-state text (e.g. `<strong>No Data</strong>`
+  // after 125 spacer `<i>` nodes) is NEVER missed due to tree-walker node caps!
+  const containerAllText = (container.textContent ?? '').slice(0, 16384);
+  if (EMPTY_TEXT_RE.test(containerAllText)) {
+    hasEmptyState = true;
+  }
+
+  // Bounded text-node walk inside container for numeric ticks, legend, and visible empty-state overlays.
   const textWalker = doc.createTreeWalker(container, 4 /* SHOW_TEXT */);
   let tNode = textWalker.nextNode();
   let tScanned = 0;
-  while (tNode && tScanned < 120) {
+  while (tNode) {
+    if (tScanned >= 120) {
+      textScanTruncated = true;
+      break;
+    }
     tScanned++;
     const parentEl = tNode.parentElement;
     if (parentEl && !surface.contains(parentEl) && parentEl !== surface) {
@@ -179,10 +195,10 @@ function inspectChartMetadata(
         ? 'svg'
         : 'raster-confirmed';
 
-  // Use a tight 2px border inset when ticks live outside the canvas (DOM/explicit) so near-edge
-  // data points are never cropped out; use modest inset only for internal SVG axis labels.
-  const insetX = axis === 'svg' ? Math.min(16, Math.max(4, Math.round(surfaceRect.width * 0.04))) : 2;
-  const insetY = axis === 'svg' ? Math.min(14, Math.max(4, Math.round(surfaceRect.height * 0.05))) : 2;
+  // Use 0px inset when ticks live outside the canvas (DOM/explicit) so edge-row data series (e.g. y=1)
+  // are 100% covered! Use modest inset only for internal SVG axis labels.
+  const insetX = axis === 'svg' ? Math.min(16, Math.max(4, Math.round(surfaceRect.width * 0.04))) : 0;
+  const insetY = axis === 'svg' ? Math.min(14, Math.max(4, Math.round(surfaceRect.height * 0.05))) : 0;
   const pL = round2(surfaceRect.left + insetX);
   const pT = round2(surfaceRect.top + insetY);
   const pR = round2(Math.max(pL + 1, surfaceRect.right - insetX));
@@ -198,9 +214,13 @@ function inspectChartMetadata(
     midY: round2((pT + pB) / 2),
   };
 
-  const empty: 'yes' | 'no' | 'unknown' = hasEmptyState ? 'yes' : hasLoading ? 'unknown' : 'no';
+  const empty: 'yes' | 'no' | 'unknown' = hasEmptyState
+    ? 'yes'
+    : hasLoading || textScanTruncated
+      ? 'unknown'
+      : 'no';
 
-  return { ticks, legend, axis, empty, plot, exclude };
+  return { ticks, legend, axis, empty, plot, exclude, textScanTruncated };
 }
 
 /**
@@ -227,8 +247,20 @@ export function collectChartWitnesses(options: CollectChartOptions): CollectChar
     if (!intersectsViewport(rawRect.left, rawRect.top, rawRect.right, rawRect.bottom, vw, vh)) continue;
 
     const surfaceRect = toBoxRect(rawRect);
+    // Verify canvas is NOT clipped by an overflow ancestor or viewport (off-clip ink cannot be inspected!).
+    const effectiveClip = getEffectiveClipRectInRealm(surface, vw, vh, cache);
+    const visibleSurface = intersectBoxRectsInRealm(surfaceRect, effectiveClip);
+    if (
+      !visibleSurface ||
+      visibleSurface.width < surfaceRect.width - 2 ||
+      visibleSurface.height < surfaceRect.height - 2
+    ) {
+      continue;
+    }
+
     const container = findChartContainer(surface, root);
     const meta = inspectChartMetadata(container, surface, surfaceRect, doc, cache);
+    if (meta.textScanTruncated) truncated = true;
 
     if (meta.plot.width < MIN_PLOT_WIDTH || meta.plot.height < MIN_PLOT_HEIGHT) continue;
     if (meta.ticks < 2 && !meta.legend && meta.axis !== 'explicit') continue;

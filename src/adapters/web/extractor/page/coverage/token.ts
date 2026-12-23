@@ -234,8 +234,12 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
           visibleRects.push(clipped);
         }
       }
-      const lineBoxes = groupRectsByRenderedLine(visibleRects);
+      let lineBoxes = groupRectsByRenderedLine(visibleRects);
       if (lineBoxes.length < 2) continue;
+      if (lineBoxes.length > 8) {
+        lineBoxes = lineBoxes.slice(0, 8);
+        truncated = true;
+      }
 
       let splitOffset = -1;
       let prevLineTop: number | null = null;

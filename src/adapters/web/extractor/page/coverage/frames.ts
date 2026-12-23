@@ -80,6 +80,11 @@ export function mapRectWithAffine(rect: BoxRect, matrix: AffineMatrix): BoxRect 
 }
 
 function hasNonAxisTransformOnElement(style: CSSStyleDeclaration): boolean {
+  // Check standalone CSS `rotate` property (e.g. `rotate: 12deg`) in addition to `transform`!
+  const rot = (style as CSSStyleDeclaration & { rotate?: string }).rotate;
+  if (rot && rot !== 'none' && rot !== '0deg' && rot !== '0rad' && rot !== '0turn' && rot !== '0grad') {
+    return true;
+  }
   const tf = style.transform;
   if (!tf || tf === 'none') return false;
   if (safeStartsWith(tf, 'matrix3d(') || safeIncludes(tf, 'perspective')) return true;
