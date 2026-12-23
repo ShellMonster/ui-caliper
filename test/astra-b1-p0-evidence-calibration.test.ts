@@ -194,6 +194,31 @@ describe('contrast on the same 3.5:1 pixel sample', () => {
   });
 });
 
+it('uses the strongest failing peak without color consensus but never infers a pass', () => {
+  const sample = (dark: number, fontSizePx: number) => {
+    const image = createPixelImage(240, 200, [230, 230, 230, 255]);
+    // Two pixels per bin. Only 17 of 28 bins reach full ink, the others
+    // simulate thinner strokes blended with the white background.
+    for (let y = 80; y < 120; y++) {
+      for (let x = 60; x < 180; x++) {
+        const ink = y >= 94 && y < 106 && x >= 92 && x < 148;
+        const gray = !ink ? 255 : x < 126 ? dark : dark + 40;
+        image.data.set([gray, gray, gray, 255], (y * image.width + x) * 4);
+      }
+    }
+    const analysis = analyzeAtomsAndOptical({
+      atoms: [{ ...button, rect: makeBoxRect(60, 80, 180, 120), isPillCandidate: true, text: '下一步', fontSizePx }],
+      viewport: { width: 240, height: 200 }, decodedScreenshot: image, stats: { probedOpticalAtomIds: ['buy'] },
+    });
+    expect(analysis.coverage?.optical.evaluated).toBe(1);
+    expect(analysis.coverage?.optical.contrastPassedAtomIds).toEqual([]);
+    return analysis.findings.filter(f => f.rule === 'low-contrast-text').map(f => f.opticalMetrics?.contrastRatio);
+  };
+  expect(sample(136, 11)).toEqual([3.54]);
+  expect(sample(136, 24)).toEqual([]); // 3.54 clears the large-text threshold, but weaker bins do not.
+  expect(sample(170, 24)).toEqual([2.32]);
+});
+
 it('keeps the stretch rule desktop-only in both the catalog and runtime', () => {
   const rule = 'responsive-stretch-overflow';
   const active = (['web', 'macos', 'ios', 'android'] as const).filter(platform =>

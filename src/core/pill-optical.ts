@@ -373,6 +373,13 @@ function measureIconTextBoundary(
   return round2(estimateContactGap(rows, gap) / s);
 }
 
+function minimumContrastRatio(atom: VisualAtom, unit: CoordUnit): number {
+  // SC 1.4.3 uses print points. Web font sizes are CSS px, independent of screenshot scale.
+  const points = (atom.fontWeight ?? 400) >= 700 ? 14 : 18;
+  const isLargeText = (atom.fontSizePx ?? 14) >= (unit === 'px' ? points * 96 / 72 : points);
+  return isLargeText || atom.isGraphicControl === true ? 3.0 : 4.5;
+}
+
 /**
  * Measures the actual rendered visual capsule/field bounds, tight text ink bounds,
  * horizontal/vertical padding gaps, and optional separated icon geometry using
@@ -1541,11 +1548,15 @@ export function measurePillOpticalInImage(
     if (collectContrast && sampleCount >= 6) {
       const peaks = inkBins.filter(Boolean);
       const fg = medianRgb(peaks.map(p => p.rgb));
-      // Allow slight raster variation, but require a common foreground over
-      // two thirds of occupied bins before asserting either a pass or a failure.
+      // Only a common foreground across at least two thirds of bins can prove a pass.
       const supported = peaks.filter(p => rgbDist(p.rgb, fg) <= 32);
       if (supported.length * 3 >= peaks.length * 2) {
         contrastRatio = wcagContrastRatio(medianRgb(supported.map(p => p.rgb)), pillBg);
+      } else {
+        // Thin antialiased strokes can lack color consensus. If even the
+        // highest-contrast peak fails, report that conservative estimate.
+        const bestRatio = Math.max(...peaks.map(p => wcagContrastRatio(p.rgb, pillBg)));
+        if (bestRatio < minimumContrastRatio(atom, unit)) contrastRatio = bestRatio;
       }
     }
     return {
@@ -1946,12 +1957,7 @@ export function analyzePillOpticalAlignment(
       metrics.contrastRatio !== undefined &&
       metrics.contrastRatio > 1.05
     ) {
-      const fontSize = atom.fontSizePx ?? 14;
-      const fontWeight = atom.fontWeight ?? 400;
-      // SC 1.4.3 uses print points. Web font sizes are CSS px, independent of screenshot scale.
-      const largeTextThreshold = fontWeight >= 700 ? 14 : 18;
-      const isLargeText = fontSize >= (unit === 'px' ? largeTextThreshold * 96 / 72 : largeTextThreshold);
-      const minWcag = isLargeText || atom.isGraphicControl === true ? 3.0 : 4.5;
+      const minWcag = minimumContrastRatio(atom, unit);
       if (metrics.contrastRatio >= minWcag) {
         contrastPassedAtomIds.push(atom.id);
       } else {

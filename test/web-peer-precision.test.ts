@@ -82,6 +82,24 @@ it('extracts wrapped peers, section edges, translucent media and full-width trac
   }
 });
 
+it('reports faint serif Chinese labels even when antialiasing spreads their bin colors', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 920, height: 640 }, deviceScaleFactor: 2 });
+    await page.setContent(`<style>button{display:block;margin:8px;width:290px;height:36px;
+      background:white;font:11px serif;color:#888}</style>
+      <button>下一步</button><button style="color:#aaa">二</button>
+      <button style="font-size:14px;color:#777">下一页</button>`);
+    const { atoms } = await page.evaluate(extractVisualAtomsInBrowser, {});
+    const result = analyzePillOpticalAlignment(atoms, decodePng(await page.screenshot()), 2);
+    const warnings = result.findings.filter(f => f.rule === 'low-contrast-text');
+    expect(warnings.map(f => f.subject.text)).toEqual(['下一步', '二', '下一页']);
+    expect(result.contrastPassedAtomIds).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
 it('keeps low-contrast body text unresolved when only a trailing counter turns dark', async () => {
   const browser = await chromium.launch();
   try {
