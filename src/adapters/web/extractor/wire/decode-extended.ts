@@ -114,8 +114,10 @@ function assertClosedPlainObject(
 }
 
 /**
- * Iterative, cycle-safe, getter-safe cumulative UTF-8 byte budget enforcement for pre-parsed
- * JS object wire inputs (zero `JSON.stringify` allocations, rejects oversized objects immediately).
+ * Iterative, cycle-safe, getter-safe EXACT JSON-serialized UTF-8 byte budget enforcement
+ * (zero `JSON.stringify` allocations; accounts for JSON escape expansion `\"`, `\\`, `\b`/`\f`/
+ * `\n`/`\r`/`\t` = 2 bytes, other `< 0x20` control chars & lone surrogates = 6 bytes `\uXXXX`,
+ * UTF-8 multi-byte code points, quotes, keys, colons, commas, and brackets).
  */
 function assertObjectByteBudget(root: unknown, maxBytes: number, label: string): void {
   let bytes = 0;
@@ -125,12 +127,56 @@ function assertObjectByteBudget(root: unknown, maxBytes: number, label: string):
       throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
     }
   };
-  const addStringBytes = (str: string): void => {
-    // Fast lower-bound check before scanning UTF-8 bytes
-    if (str.length + 2 > maxBytes - bytes) {
+  const addJsonStringBytes = (str: string): void => {
+    const len = str.length;
+    // Fast lower-bound abort before scanning characters
+    if (len + 2 > maxBytes - bytes) {
       throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
     }
-    addBytes(Buffer.byteLength(str, 'utf8') + 2);
+    addBytes(2); // surrounding double quotes
+    for (let i = 0; i < len; i++) {
+      const c = str.charCodeAt(i);
+      let charBytes: number;
+      if (c < 0x80) {
+        if (
+          c === 0x22 || // "
+          c === 0x5c || // \
+          c === 0x08 || // \b
+          c === 0x09 || // \t
+          c === 0x0a || // \n
+          c === 0x0c || // \f
+          c === 0x0d // \r
+        ) {
+          charBytes = 2;
+        } else if (c < 0x20) {
+          charBytes = 6; // \uXXXX
+        } else {
+          charBytes = 1;
+        }
+      } else if (c < 0x800) {
+        charBytes = 2;
+      } else if (c >= 0xd800 && c <= 0xdbff) {
+        if (i + 1 < len) {
+          const next = str.charCodeAt(i + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            charBytes = 4; // valid UTF-8 4-byte surrogate pair
+            i++;
+          } else {
+            charBytes = 6; // lone high surrogate -> \udXXX
+          }
+        } else {
+          charBytes = 6;
+        }
+      } else if (c >= 0xdc00 && c <= 0xdfff) {
+        charBytes = 6; // lone low surrogate -> \udXXX
+      } else {
+        charBytes = 3;
+      }
+      bytes += charBytes;
+      if (bytes > maxBytes) {
+        throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
+      }
+    }
   };
 
   const ancestors = new Set<object>();
@@ -144,16 +190,21 @@ function assertObjectByteBudget(root: unknown, maxBytes: number, label: string):
       continue;
     }
     if (cur === null || cur === undefined) {
-      addBytes(4);
+      addBytes(4); // null
       continue;
     }
     const t = typeof cur;
     if (t === 'string') {
-      addStringBytes(cur as string);
+      addJsonStringBytes(cur as string);
       continue;
     }
-    if (t === 'number' || t === 'boolean') {
-      addBytes(8);
+    if (t === 'boolean') {
+      addBytes(cur ? 4 : 5);
+      continue;
+    }
+    if (t === 'number') {
+      const n = cur as number;
+      addBytes(Number.isFinite(n) ? String(n).length : 4);
       continue;
     }
     if (t !== 'object') {
@@ -165,18 +216,19 @@ function assertObjectByteBudget(root: unknown, maxBytes: number, label: string):
     }
     ancestors.add(obj);
     stack.push(obj, POP_MARKER);
-    addBytes(2);
+    addBytes(2); // [] or {}
 
     if (Array.isArray(obj)) {
       if (Object.getOwnPropertySymbols(obj).length > 0) {
         throw new TypeError(`${label} must not contain symbol keys`);
       }
-      for (let i = obj.length - 1; i >= 0; i--) {
+      const n = obj.length;
+      if (n > 1) addBytes(n - 1); // commas
+      for (let i = n - 1; i >= 0; i--) {
         const desc = Object.getOwnPropertyDescriptor(obj, i);
         if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
           throw new TypeError(`${label} contains sparse or accessor array entry`);
         }
-        addBytes(1);
         stack.push(desc.value);
       }
       continue;
@@ -190,6 +242,7 @@ function assertObjectByteBudget(root: unknown, maxBytes: number, label: string):
       throw new TypeError(`${label} must not contain symbol keys`);
     }
     const keys = Object.getOwnPropertyNames(obj);
+    let emitted = 0;
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
       if (FORBIDDEN_KEYS.has(k)) {
@@ -199,8 +252,11 @@ function assertObjectByteBudget(root: unknown, maxBytes: number, label: string):
       if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
         throw new TypeError(`Accessor property ${k} is not allowed in ${label}`);
       }
-      addStringBytes(k);
-      addBytes(2);
+      if (desc.value === undefined) continue;
+      if (emitted > 0) addBytes(1); // comma
+      emitted++;
+      addJsonStringBytes(k);
+      addBytes(1); // colon
       stack.push(desc.value);
     }
   }

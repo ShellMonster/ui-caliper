@@ -16,11 +16,7 @@ import {
   type DecodedExtendedExtractResult,
 } from '../extractor/wire/decode-extended.js';
 import { unpackExtractedVisualAtomsResult } from '../extractor/wire/decode.js';
-import type {
-  DomExtractOptions,
-  DomExtractResult,
-  ExtractVisualAtomsV2Options,
-} from '../extractor/wire/types.js';
+import type { DomExtractOptions, DomExtractResult } from '../extractor/wire/types.js';
 import type { LayerPixelIsolationPlan } from '../pixel-shields.js';
 import { extractVisualAtomsInBrowser } from '../programs/extractVisualAtomsInBrowser.js';
 import { captureFindingCrops, captureOverlayScreenshot } from './artifacts.js';
@@ -58,11 +54,7 @@ export async function extractView(
     return { capture: unpackExtractedVisualAtomsResult(raw) };
   }
 
-  const extractV2Json: (
-    opts: ExtractVisualAtomsV2Options & { readonly returnJsonString: true },
-  ) => string = extractVisualAtomsInBrowser;
-
-  const raw = await page.evaluate(extractV2Json, {
+  const raw = await page.evaluate(extractVisualAtomsInBrowser<true, 2>, {
     ...options,
     wireVersion: 2 as const,
     returnJsonString: true as const,

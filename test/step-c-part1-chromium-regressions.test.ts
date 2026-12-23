@@ -651,20 +651,19 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await ctx.newPage();
       await page.goto(`${baseUrl}/iframe-host-200`, { waitUntil: 'load' });
-      const v2 = await page.evaluate(extractVisualAtomsInBrowser<false>, {
+      const v2 = await page.evaluate(extractVisualAtomsInBrowser<false, 2>, {
         wireVersion: 2 as const,
         includeCoverage: true,
         maxDomNodesVisited: 100,
         returnJsonString: false as const,
       });
-      expect('wireVersion' in v2 && v2.wireVersion === 2).toBe(true);
-      if ('wireVersion' in v2) {
-        expect(v2.budgets.truncated).toBe(true);
-        expect(v2.budgets.truncatedChannels).toContain('dom-walk');
-        expect(
-          v2.witnesses.some((w) => w.kind === 'action' && w.subject.selector.includes('late-link')),
-        ).toBe(false);
-      }
+      expect(v2.wireVersion).toBe(2);
+      expect(Array.isArray(v2.capture.atoms)).toBe(true);
+      expect(v2.budgets.truncated).toBe(true);
+      expect(v2.budgets.truncatedChannels).toContain('dom-walk');
+      expect(
+        v2.witnesses.some((w) => w.kind === 'action' && w.subject.selector.includes('late-link')),
+      ).toBe(false);
       await ctx.close();
     } finally {
       await browser.close();

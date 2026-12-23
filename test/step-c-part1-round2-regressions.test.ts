@@ -343,9 +343,15 @@ describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
           '  const f0 = scan.results[0]?.analysis.findings[0];',
           '  const rf = f0 ? toReportFinding(f0, scan.results[0]) : undefined;',
           '  const rfHasToken: boolean = rf?.rule === "token-mid-break";',
-          '  const v2Eval = await page.evaluate(extractVisualAtomsInBrowser<false>, { wireVersion: 2 as const, returnJsonString: false as const });',
-          '  const v2EvalJson: string = await page.evaluate(extractVisualAtomsInBrowser<true>, { wireVersion: 2 as const, returnJsonString: true as const });',
-          '  void dtoHasToken; void diffHasToken; void rfHasToken; void v2Eval; void v2EvalJson;',
+          '  const v1Eval = await page.evaluate(extractVisualAtomsInBrowser<false>, { includeWebTargets: true, maxAtoms: 5000, returnJsonString: false as const });',
+          '  const v1Count: number = v1Eval.atoms.length;',
+          '  const v1EvalJson: string = await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const });',
+          '  const v2Eval = await page.evaluate(extractVisualAtomsInBrowser<false, 2>, { wireVersion: 2 as const, returnJsonString: false as const });',
+          '  const v2Count: number = v2Eval.capture.atoms.length;',
+          '  const v2EvalJson: string = await page.evaluate(extractVisualAtomsInBrowser<true, 2>, { wireVersion: 2 as const, returnJsonString: true as const });',
+          '  const directV2 = extractVisualAtomsInBrowser({ wireVersion: 2, returnJsonString: false });',
+          '  const directV2Count: number = directV2.capture.atoms.length;',
+          '  void dtoHasToken; void diffHasToken; void rfHasToken; void v1Count; void v1EvalJson; void v2Count; void v2EvalJson; void directV2Count;',
           '}',
           'void verify;',
         ].join('\n'),
@@ -402,5 +408,60 @@ describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
     const cyclic: Record<string, unknown> = makeValidEnvelope();
     cyclic.self = cyclic;
     expect(() => decodeExtendedExtractResult(cyclic)).toThrow(/cyclic/i);
+  });
+
+  it('[R3 #2] accounts for exact JSON escape expansion (700x control-char facts > 2 MiB & 9 MiB quote label > 16 MiB) on BOTH object and JSON inputs', () => {
+    // (a) 700 visible buttons with data-testid = "\x01".repeat(500) + i -> serialized facts > 2 MiB
+    const ctrlTestIdPrefix = String.fromCharCode(1).repeat(500);
+    const sharedRect = makeBoxRect(10, 10, 90, 44);
+    const atoms700 = Array.from({ length: 700 }, (_, i) => ({
+      id: `b${i}`,
+      kind: 'control' as const,
+      tag: 'button',
+      label: `B${i}`,
+      selector: `#b${i}`,
+      testId: `${ctrlTestIdPrefix}${i}`,
+      regionId: 'main',
+      ancestorAtomIds: [],
+      rect: sharedRect,
+    }));
+    const facts700 = atoms700.map((a) => ({
+      scope: 'doc:0',
+      id: a.id,
+      identity: `test:${a.testId}`,
+      role: 'subject' as const,
+    }));
+    const env700 = {
+      ...makeValidEnvelope(),
+      capture: {
+        ...makeValidEnvelope().capture,
+        atoms: atoms700,
+        stats: {
+          ...makeValidEnvelope().capture.stats,
+          domNodesVisited: 705,
+          candidatesSampled: 700,
+          signalNodesIndexed: 700,
+          textNodesScanned: 2,
+          clipScanned: 2,
+        },
+      },
+      facts: facts700,
+    };
+    const serializedFactsBytes = Buffer.byteLength(JSON.stringify(facts700), 'utf8');
+    expect(serializedFactsBytes).toBeGreaterThan(MAX_WIRE_V2_EXTRA_BYTES);
+    const json700 = JSON.stringify(env700);
+    expect(Buffer.byteLength(json700, 'utf8')).toBeLessThan(MAX_WIRE_V2_TOTAL_BYTES);
+
+    // BOTH object AND JSON-string inputs MUST reject > 2 MiB extra cap!
+    expect(() => decodeExtendedExtractResult(env700)).toThrow(/exceeds limit/i);
+    expect(() => decodeExtendedExtractResult(json700)).toThrow(/exceeds limit/i);
+
+    // (b) 9 MiB double-quote label -> serialized > 18 MiB JSON UTF-8 bytes > 16 MiB total cap
+    const quoteLabel9MiB = '"'.repeat(9 * 1024 * 1024);
+    const envQuotes = makeValidEnvelope();
+    envQuotes.capture.atoms[0].label = quoteLabel9MiB;
+    expect(Buffer.byteLength(quoteLabel9MiB, 'utf8')).toBeLessThan(MAX_WIRE_V2_TOTAL_BYTES);
+    expect(() => decodeExtendedExtractResult(envQuotes)).toThrow(/exceeds limit/i);
+    expect(() => decodeExtendedExtractResult(JSON.stringify(envQuotes))).toThrow(/exceeds limit/i);
   });
 });
