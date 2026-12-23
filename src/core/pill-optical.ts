@@ -2904,10 +2904,11 @@ export function hasVisualOverlapInk(
   bgSamples.push(rgbAt(screenshot, Math.floor((x0 + x1) / 2), oy1));
   const localBg = medianRgb(bgSamples);
 
-  // Full-resolution scan for icon/control ROIs up to 128x128px so 1px SVG strokes are never skipped;
-  // bounded stride (~4096 samples) for huge overlaps so performance stays O(1).
+  // Full-resolution scan for icon/control ROIs (scaled for high-DPR up to 200x200 physical px)
+  // so 1px SVG strokes are never skipped at DPR 1/2/3; bounded stride (~4096 samples) for huge overlaps.
   const area = w * h;
-  const stride = area <= 16_384 ? 1 : Math.max(1, Math.floor(Math.sqrt(area / 4096)));
+  const fullResLimit = Math.min(40_000, Math.round(16_384 * Math.max(1, scaleFactor * scaleFactor)));
+  const stride = area <= fullResLimit ? 1 : Math.max(1, Math.floor(Math.sqrt(area / 4096)));
   let nonBg = 0;
   let total = 0;
   for (let y = y0; y < y1; y += stride) {
@@ -2918,11 +2919,11 @@ export function hasVisualOverlapInk(
       }
     }
   }
-  // Cap the minimum non-bg pixel threshold for full-res scans so 12px 1px-stroke icons (~23px at 1x)
-  // inside larger transparent overlap boxes are never misclassified as empty ink.
+  // Cap the minimum non-bg pixel threshold linearly with DPR so 12px 1px-stroke icons
+  // inside larger transparent overlap boxes are never filtered out at DPR 1, 2, or 3.
   const minInkPixels =
     stride === 1
-      ? Math.max(4, Math.min(Math.ceil(total * 0.03), Math.ceil(6 * scaleFactor * scaleFactor)))
-      : Math.max(2, Math.ceil(total * 0.03));
+      ? Math.max(4, Math.min(Math.ceil(total * 0.03), Math.ceil(6 * scaleFactor)))
+      : Math.max(2, Math.min(Math.ceil(total * 0.03), Math.ceil(6 * scaleFactor)));
   return total === 0 || nonBg >= minInkPixels;
 }

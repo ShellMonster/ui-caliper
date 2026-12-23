@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import vm from 'node:vm';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -995,6 +996,225 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       expect(ex4c.atoms.some((a) => a.selector === '#page-btn')).toBe(false);
     } finally {
       await p4c.close();
+    }
+  });
+
+  it('Codex Round 2 #1-#7: dialog:modal stacking & small 260x72, fixed <main> backdrop guard, painted ::before icon-button, init --version guard, 0.25px hitRect clip, OAuth/OIDC redirects, DPR-3 thin strokes, opposite-direction rail shift, and -130px text-indent', async () => {
+    // #4 CLI: `caliper init --version` and `caliper init --force --version` must reject without touching disk
+    const cliPath = resolve(__dirname, '../dist/interfaces/cli.js');
+    const tmpDir = mkdtempSync(join(tmpdir(), 'caliper-init-guard-'));
+    try {
+      const cfgPath = join(tmpDir, 'caliper.config.json');
+      expect(() =>
+        execFileSync(process.execPath, [cliPath, 'init', '--version'], {
+          cwd: tmpDir,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        }),
+      ).toThrow();
+      expect(existsSync(cfgPath)).toBe(false);
+
+      writeFileSync(cfgPath, '{"sentinel":true}\n', 'utf8');
+      expect(() =>
+        execFileSync(process.execPath, [cliPath, 'init', '--force', '--version'], {
+          cwd: tmpDir,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        }),
+      ).toThrow();
+      expect(readFileSync(cfgPath, 'utf8')).toBe('{"sentinel":true}\n');
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // #6: OAuth/OIDC authorization endpoints detected; docs paths still excluded
+    expect(
+      detectAuthRedirect('https://app.example.test/dashboard', 'https://auth.example.test/authorize?client_id=1', 'en'),
+    ).toBeDefined();
+    expect(
+      detectAuthRedirect('https://app.example.test/dashboard', 'https://auth.example.test/oauth/authorize?client_id=1', 'en'),
+    ).toBeDefined();
+    expect(
+      detectAuthRedirect(
+        'https://app.example.test/dashboard',
+        'https://sso.example.test/realms/acme/protocol/openid-connect/auth?client_id=1',
+        'en',
+      ),
+    ).toBeDefined();
+    expect(
+      detectAuthRedirect('https://example.test/docs', 'https://example.test/docs/auth/config', 'en'),
+    ).toBeUndefined();
+    expect(
+      detectAuthRedirect('https://example.test/docs', 'https://example.test/docs/oauth/authorize', 'en'),
+    ).toBeUndefined();
+
+    // #7a: DPR 3 thin 1-physical-px SVG plus icon inside 48x48 transparent buttons (5px apart) MUST fire!
+    const dpr3 = 3;
+    const dpr3Img = makeImage(240 * dpr3, 200 * dpr3, [255, 255, 255]);
+    // 12 CSS px = 36 phys px, crisp 1-phys-px cross centered inside button A [20..68] (center 44*3=132)
+    paintRect(dpr3Img, 38 * dpr3, 44 * dpr3, 50 * dpr3, 44 * dpr3 + 1, [20, 20, 20]);
+    paintRect(dpr3Img, 44 * dpr3, 38 * dpr3, 44 * dpr3 + 1, 50 * dpr3, [20, 20, 20]);
+    const dpr3A = makeAtom('dpr3-a', 20, 20, 48, 48, { controlTag: 'icon-button', hasDistinctSurface: false });
+    const dpr3B = makeAtom('dpr3-b', 25, 20, 48, 48, { controlTag: 'icon-button', hasDistinctSurface: false });
+    const r7a = analyzeAtomsAndOptical({
+      atoms: [dpr3A, dpr3B],
+      viewport: { width: 240, height: 200 },
+      decodedScreenshot: dpr3Img,
+      scaleFactor: dpr3,
+    });
+    expect(r7a.findings.some((f) => f.rule === 'element-overlap')).toBe(true);
+
+    // #7b: opposite-direction shift (text shorter -6px: 120->114, button shifted RIGHT +6px: 132->138) MUST fire!
+    const oppRows = [
+      makeAtom('opp-1', 132, 40, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+      makeAtom('opp-2', 132, 90, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+      makeAtom('opp-3', 138, 140, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 114 }),
+      makeAtom('opp-4', 132, 190, 80, 32, { subKind: 'button', precedingFlowTextSpanPx: 120 }),
+    ];
+    const r7b = analyzeRailGrid(oppRows, { width: 800, height: 600 });
+    expect(
+      r7b.findings.some((f) => f.rule === 'x-rail-left-drift' && f.subject.id === 'opp-3'),
+    ).toBe(true);
+
+    // #1a: small 260x72 native dialog:modal without role="dialog" scopes cleanly (no arbitrary 120x90 cutoff)
+    const pSmallModal = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await pSmallModal.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        #bg-small { margin: 40px; width: 140px; height: 36px; }
+        dialog { width: 260px; height: 72px; padding: 12px; }
+      </style>
+      <main><button id="bg-small">Behind</button></main>
+      <dialog id="small-dlg"><button id="small-ok">Confirm</button></dialog>
+      <script>document.getElementById('small-dlg').showModal();</script>`);
+      const exSmall = unpackExtractedVisualAtomsResult(
+        await pSmallModal.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(exSmall.atoms.some((a) => a.selector === '#small-ok')).toBe(true);
+      expect(exSmall.atoms.some((a) => a.selector === '#bg-small')).toBe(false);
+    } finally {
+      await pSmallModal.close();
+    }
+
+    // #1b: two stacked dialog:modal elements opened in reverse DOM order (lower inert one has z-index:99)
+    // MUST pick the true topmost active modal & extract webTargets inside it!
+    const pStack = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await pStack.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        #d-top { position: fixed; inset: 40px auto auto 40px; width: 240px; height: 80px; z-index: 1; padding: 12px; }
+        #d-low { position: fixed; inset: 40px auto auto 360px; width: 240px; height: 80px; z-index: 99; padding: 12px; }
+      </style>
+      <dialog id="d-top"><button id="top-btn">Top Active</button></dialog>
+      <dialog id="d-low"><button id="low-btn">Lower Inert</button></dialog>
+      <script>
+        document.getElementById('d-low').showModal();
+        document.getElementById('d-top').showModal();
+      </script>`);
+      const exStack = unpackExtractedVisualAtomsResult(
+        await pStack.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
+      );
+      expect(exStack.atoms.some((a) => a.selector === '#top-btn')).toBe(true);
+      expect(exStack.atoms.some((a) => a.selector === '#low-btn')).toBe(false);
+      expect(exStack.webTargets?.map((t) => t.selector)).toEqual(['#top-btn']);
+    } finally {
+      await pStack.close();
+    }
+
+    // #2: fullscreen position:fixed <main> must NEVER be mistaken for a modal backdrop scrim
+    const pFixedMain = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await pFixedMain.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        main { position: fixed; inset: 0; background: #f8fafc; padding: 24px; }
+        #app-btn { width: 140px; height: 36px; }
+        #corner-dlg { position: fixed; right: 16px; bottom: 16px; width: 320px; height: 120px; background: #fff; border: 1px solid #cbd5e1; z-index: 20; }
+      </style>
+      <main><button id="app-btn">App Action</button></main>
+      <div id="corner-dlg" role="dialog" aria-modal="true"><button id="dlg-close">Close</button></div>`);
+      const exFixedTrue = unpackExtractedVisualAtomsResult(
+        await pFixedMain.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(exFixedTrue.atoms.some((a) => a.selector === '#app-btn')).toBe(true);
+
+      await pFixedMain.evaluate(() => {
+        document.getElementById('corner-dlg')?.setAttribute('aria-modal', 'false');
+      });
+      const exFixedFalse = unpackExtractedVisualAtomsResult(
+        await pFixedMain.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(exFixedFalse.atoms.some((a) => a.selector === '#app-btn')).toBe(true);
+    } finally {
+      await pFixedMain.close();
+    }
+
+    // #3: painted ::before (content:"", blue circle) inside transparent 40x40 icon buttons overlapping 11px MUST fire!
+    // #7c: -130px text-indent inside 120px overflow:hidden box MUST fire content-clipped-or-overflow!
+    const pPseudo = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });
+    try {
+      await pPseudo.setContent(`<!doctype html><style>
+        * { box-sizing: border-box; margin: 0; font-family: Arial, sans-serif; }
+        body { background: #fff; }
+        .p-btn { position: absolute; top: 30px; width: 40px; height: 40px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; }
+        .p-btn::before { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: #2563eb; z-index: 0; }
+        .p-btn svg { position: relative; z-index: 1; }
+        #pb-1 { left: 30px; }
+        #pb-2 { left: 59px; }
+        #neg-indent { position: absolute; left: 30px; top: 120px; width: 120px; overflow: hidden; white-space: nowrap; text-indent: -130px; border: 1px solid #cbd5e1; }
+      </style>
+      <button id="pb-1" class="p-btn" aria-label="One"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#fff"/></svg></button>
+      <button id="pb-2" class="p-btn" aria-label="Two"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#fff"/></svg></button>
+      <div id="neg-indent">Hidden left-shifted label text that still overflows past the 120px right boundary</div>`);
+      const exPseudo = unpackExtractedVisualAtomsResult(
+        await pPseudo.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const resPseudo = analyzeAtomsAndOptical({
+        atoms: exPseudo.atoms,
+        viewport: exPseudo.viewport,
+        pageMeta: exPseudo.pageMeta,
+        opticalOcclusions: exPseudo.opticalOcclusions,
+        decodedScreenshot: decodePng(await pPseudo.screenshot()),
+        scaleFactor: 2,
+      });
+      expect(
+        resPseudo.findings.some(
+          (f) =>
+            f.rule === 'element-overlap' &&
+            [f.anchor.selector, f.subject.selector].sort().join('+') === '#pb-1+#pb-2',
+        ),
+      ).toBe(true);
+      expect(
+        resPseudo.findings.some(
+          (f) => f.rule === 'content-clipped-or-overflow' && f.subject.selector === '#neg-indent',
+        ),
+      ).toBe(true);
+    } finally {
+      await pPseudo.close();
+    }
+
+    // #5: sub-pixel 0.25px clip on two 32x24 buttons at top=720.25/744.25 in 768px viewport -> 0 T1 FP!
+    const pSubpx = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    try {
+      await pSubpx.setContent(`<!doctype html><style>
+        body, button { margin: 0; border: 0; padding: 0; }
+        h2 { margin: 16px; }
+        #sub-1 { position: fixed; left: 40px; top: 720.25px; width: 32px; height: 24px; background: #111; }
+        #sub-2 { position: fixed; left: 40px; top: 744.25px; width: 32px; height: 24px; background: #2563eb; }
+      </style>${'<h2>Heading</h2>'.repeat(6)}<button id="sub-1"></button><button id="sub-2"></button>`);
+      const exSubpx = unpackExtractedVisualAtomsResult(
+        await pSubpx.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
+      );
+      const sub2 = exSubpx.webTargets?.find((t) => t.selector === '#sub-2');
+      expect(sub2?.hitRect?.height).toBeCloseTo(24, 2);
+      const resSubpx = analyzeAtomsAndOptical({
+        ...exSubpx,
+        platform: 'web',
+        analyzerOptions: { guidelines: 'web-wcag' },
+      });
+      expect(resSubpx.guidelines?.state).toBe('measured');
+      expect(resSubpx.guidelines?.items).toEqual([]);
+    } finally {
+      await pSubpx.close();
     }
   });
 });

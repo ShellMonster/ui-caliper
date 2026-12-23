@@ -699,7 +699,7 @@ function documentFailure(document: MainDocument, allowHttpErrorStatus?: boolean)
 const DOCS_OR_CONTENT_PREFIX_RE =
   /^\/(?:docs?|documentation|guide|guides|blog|reference|learn|tutorial|tutorials|examples|changelog|wiki|help|faq)(?:\/|$)/i;
 const AUTH_REDIRECT_PATH_RE =
-  /(?:(?:^|\/)(?:login|log-in|log_in|signin|sign-in|sign_in)(?:\/[^/]*)?$|(?:^|\/)(?:auth|sso|oauth2?)\/(?:login|log-in|signin|sign-in|authorize|authenticate|saml|oidc|callback)\/?$|^\/(?:auth|authenticate|sso|oauth2?)\/?$)/i;
+  /(?:(?:^|\/)(?:login|log-in|log_in|signin|sign-in|sign_in|authorize)(?:\/[^/]*)?$|(?:^|\/)(?:auth|sso|oauth2?|connect|openid-connect)\/(?:v\d+\/)?(?:login|log-in|signin|sign-in|authorize|authenticate|auth|saml|oidc|callback)\/?$|^\/(?:auth|authenticate|sso|oauth2?)\/?$)/i;
 
 export function detectAuthRedirect(
   requestedUrl: string,

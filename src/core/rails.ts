@@ -1052,11 +1052,22 @@ export function analyzeRailGrid(
               atom.text !== bestAnchor.anchorAtom.text)) ||
           atom.subKind === 'label' ||
           (atom.kind === 'heading' && atom.hasDistinctSurface !== true));
-      const hasVariablePrecedingFlowText =
-        atom.precedingFlowTextSpanPx !== undefined &&
-        (bestAnchor.anchorAtom.precedingFlowTextSpanPx === undefined ||
-          Math.abs(atom.precedingFlowTextSpanPx - bestAnchor.anchorAtom.precedingFlowTextSpanPx) >
-            opts.alignTolerancePx);
+      const hasVariablePrecedingFlowText = (() => {
+        if (atom.precedingFlowTextSpanPx === undefined) return false;
+        const leftDelta = atom.rect.left - bestAnchor.anchorAtom.rect.left;
+        if (bestAnchor.anchorAtom.precedingFlowTextSpanPx === undefined) {
+          // Adding preceding inline text shifts a flow button to the right; ignore opposite-direction shifts.
+          return leftDelta > opts.alignTolerancePx;
+        }
+        const spanDelta = atom.precedingFlowTextSpanPx - bestAnchor.anchorAtom.precedingFlowTextSpanPx;
+        if (Math.abs(spanDelta) <= opts.alignTolerancePx) return false;
+        // Exempt only when the button's horizontal shift moves in the same direction and matches
+        // the preceding inline text width change within tolerance (not e.g. text -6px, button +6px).
+        return (
+          Math.sign(leftDelta) === Math.sign(spanDelta) &&
+          Math.abs(leftDelta - spanDelta) <= opts.alignTolerancePx
+        );
+      })();
       const isChainedFlowButton =
         hasVariablePrecedingFlowText ||
         (atomFlow !== undefined &&

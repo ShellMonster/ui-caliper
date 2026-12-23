@@ -291,6 +291,10 @@ async function main() {
   }
 
   if (subcommand === 'init') {
+    const unknownInitArgs = rest.filter((arg) => arg !== '--force');
+    if (unknownInitArgs.length > 0) {
+      throw new Error(`Unknown option for init: ${unknownInitArgs[0]}`);
+    }
     const force = rest.includes('--force');
     const targetPath = resolve(process.cwd(), 'caliper.config.json');
     if (existsSync(targetPath) && !force) {

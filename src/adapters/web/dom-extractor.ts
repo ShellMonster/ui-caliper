@@ -1296,6 +1296,10 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           [Math.max(4, Math.round(vw * 0.05)), Math.min(vh - 4, Math.round(vh * 0.95))],
           [Math.min(vw - 4, Math.round(vw * 0.95)), Math.max(4, Math.round(vh * 0.05))],
         ];
+        const APP_LANDMARK_SEL =
+          'main, header, nav, footer, aside, article, section, [role="main"], [role="navigation"], [role="banner"], [role="contentinfo"]';
+        const APP_INTERACTIVE_SEL =
+          'a[href], button, input, select, textarea, [role="button"], [role="link"]';
         for (const [px, py] of probes) {
           if (px >= dr.left && px <= dr.right && py >= dr.top && py <= dr.bottom) continue;
           const hits = document.elementsFromPoint(px, py);
@@ -1304,6 +1308,8 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
             const hit = hits[hi];
             if (!(hit instanceof HTMLElement)) continue;
             if (hit === document.body || hit === document.documentElement) break;
+            // Never mistake a fullscreen <main> / landmark app container for a modal backdrop scrim.
+            if (hit.matches(APP_LANDMARK_SEL)) continue;
             const ts = getStyle(hit);
             const tr = getRect(hit);
             if (
@@ -1312,41 +1318,100 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
               tr.height >= vh * 0.8
             ) {
               const bg = parseCssRgba(ts.backgroundColor);
-              if (
+              const hasScrimPaint =
                 (bg !== null && bg[3] >= 0.08) ||
-                (ts.backdropFilter !== 'none' && ts.backdropFilter !== '') ||
-                (ts.pointerEvents !== 'none' && hit.contains(dialogEl))
-              ) {
-                return true;
+                (ts.backdropFilter !== 'none' && ts.backdropFilter !== '');
+              if (hit.contains(dialogEl)) {
+                // Dedicated fullscreen modal wrapper enclosing dialogEl (must not be the app shell
+                // hosting non-dialog landmarks or interactive app controls outside dialogEl).
+                if (hit.querySelector(APP_LANDMARK_SEL) !== null) continue;
+                const interactives = hit.querySelectorAll(APP_INTERACTIVE_SEL);
+                let hasForeignInteractive = false;
+                for (let ii = 0; ii < Math.min(interactives.length, 24); ii++) {
+                  if (!dialogEl.contains(interactives[ii])) {
+                    hasForeignInteractive = true;
+                    break;
+                  }
+                }
+                if (!hasForeignInteractive && (hasScrimPaint || ts.pointerEvents !== 'none')) {
+                  return true;
+                }
+              } else if (hasScrimPaint) {
+                // Dedicated overlay backdrop scrim (empty of non-dialog app content / landmarks).
+                if (
+                  (hit.textContent ?? '').trim().length === 0 &&
+                  hit.querySelector(APP_LANDMARK_SEL) === null &&
+                  hit.querySelector(APP_INTERACTIVE_SEL) === null
+                ) {
+                  return true;
+                }
               }
             }
           }
         }
         return false;
       });
+      const matchesNativeModal = local((el: HTMLElement): boolean => {
+        try {
+          return el.matches(':modal');
+        } catch {
+          return false;
+        }
+      });
+      const isTopmostActiveModal = local((el: HTMLElement): boolean => {
+        if (typeof document.elementsFromPoint !== 'function') return true;
+        const r = getRect(el);
+        const vL = Math.max(0, r.left);
+        const vT = Math.max(0, r.top);
+        const vR = Math.min(vw, r.right);
+        const vB = Math.min(vh, r.bottom);
+        if (vR <= vL || vB <= vT) return false;
+        const pts: Array<[number, number]> = [
+          [(vL + vR) / 2, (vT + vB) / 2],
+          [vL + (vR - vL) * 0.2, vT + (vB - vT) * 0.2],
+          [vR - (vR - vL) * 0.2, vB - (vB - vT) * 0.2],
+        ];
+        for (const [px, py] of pts) {
+          const hits = document.elementsFromPoint(px, py);
+          if (hits.some((h) => el.contains(h))) return true;
+        }
+        return false;
+      });
+      const hasExtractableDialogContent = local((el: HTMLElement): boolean => {
+        if ((el.textContent ?? '').trim().length > 0) return true;
+        const nodes = el.querySelectorAll(
+          'button, a, input, select, textarea, h1, h2, h3, h4, h5, h6, img, svg, [role="button"], [role="textbox"]',
+        );
+        const cap = Math.min(nodes.length, 12);
+        for (let i = 0; i < cap; i++) {
+          const n = nodes[i];
+          if (n.matches('input, select, textarea, h1, h2, h3, h4, h5, h6, img, svg')) return true;
+          const nr = getRect(n);
+          if (nr.width >= 24 && nr.height >= 20) return true;
+        }
+        return false;
+      });
       const isModalRootOverlay = local((el: HTMLElement): boolean => {
         if (el.hasAttribute('data-drawer-stack-layer')) return true;
-        const r = getRect(el);
-        try {
-          if (el.matches(':modal')) {
-            // Require explicit dialog role OR real modal dimensions so tiny synthetic target fixtures
-            // (e.g. 90x80 bare <dialog> in target-spacing tests) do not starve page-level confidence.
-            if (
-              el.matches('[role="dialog"], [role="alertdialog"]') ||
-              (r.width >= 120 && r.height >= 90)
-            ) {
-              return true;
-            }
+        if (matchesNativeModal(el)) {
+          // Only the topmost active top-layer `:modal` receives pointer hits; inert lower modals
+          // behind it do not. Require extractable content only for bare `<dialog>` without an
+          // explicit dialog role so empty tiny target-only fixtures keep page-level confidence.
+          if (!isTopmostActiveModal(el)) return false;
+          if (
+            el.matches('[role="dialog"], [role="alertdialog"]') ||
+            hasExtractableDialogContent(el)
+          ) {
+            return true;
           }
-        } catch {
-          // Ignore environments without :modal support
+          return false;
         }
         const ariaModal = el.getAttribute('aria-modal');
         if (ariaModal === 'false') {
-          // Explicit non-modal banners/drawers (`aria-modal="false"`) must NEVER hijack rootScope
-          // unless backed by a real fullscreen modal scrim.
-          return hasBlockingModalBackdrop(el);
+          // Explicit non-modal dialogs (`aria-modal="false"`) must NEVER hijack rootScope.
+          return false;
         }
+        const r = getRect(el);
         const visW = Math.min(vw, r.right) - Math.max(0, r.left);
         const visH = Math.min(vh, r.bottom) - Math.max(0, r.top);
         const isBlockingFootprint = visW * visH >= vw * vh * 0.55;
@@ -1397,6 +1462,9 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
           return isModalRootOverlay(el);
         })
         .sort((a, b) => {
+          const ma = matchesNativeModal(a) ? 1 : 0;
+          const mb = matchesNativeModal(b) ? 1 : 0;
+          if (ma !== mb) return ma - mb;
           const za = Number.parseInt(getStyle(a).zIndex, 10) || 0;
           const zb = Number.parseInt(getStyle(b).zIndex, 10) || 0;
           return za - zb;
@@ -6118,12 +6186,34 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
         // For transparent borderless icon buttons whose painted glyph lives inside child icon
         // node(s) (e.g. a 15x15 icon centered inside a 40x40 hit box), record tight child bounds
         // so narrow-phase `element-overlap` verifies real icon collisions rather than empty hit slop.
-        const befContent = getStyle(item.el, '::before').content;
-        const aftContent = getStyle(item.el, '::after').content;
-        const hasSelfPseudoIcon =
-          (befContent !== 'none' && befContent !== 'normal' && befContent !== '""' && befContent !== '') ||
-          (aftContent !== 'none' && aftContent !== 'normal' && aftContent !== '""' && aftContent !== '');
-        if (!hasSelfPseudoIcon && item.el.children.length > 0 && item.el.children.length <= 6) {
+        // Never shrink when `::before` or `::after` itself paints a visible fill/border/shadow/glyph.
+        const isPaintedPseudo = local((ps: CSSStyleDeclaration): boolean => {
+          if (
+            ps.content === 'none' ||
+            ps.content === 'normal' ||
+            ps.display === 'none' ||
+            ps.visibility === 'hidden' ||
+            Number.parseFloat(ps.opacity) < 0.05
+          ) {
+            return false;
+          }
+          if (ps.content !== '""' && ps.content !== "''" && ps.content !== '') return true;
+          const hasPseudoBorder =
+            (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 ||
+            (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 ||
+            (Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 ||
+            (Number.parseFloat(ps.borderLeftWidth) || 0) >= 0.5;
+          return (
+            !isTransparentBg(ps.backgroundColor) ||
+            hasVisibleBgImage(ps.backgroundImage) ||
+            hasPseudoBorder ||
+            (ps.boxShadow !== 'none' && ps.boxShadow !== '')
+          );
+        });
+        const hasSelfPseudoPaint =
+          isPaintedPseudo(getStyle(item.el, '::before')) ||
+          isPaintedPseudo(getStyle(item.el, '::after'));
+        if (!hasSelfPseudoPaint && item.el.children.length > 0 && item.el.children.length <= 6) {
           const childRects: BoxRect[] = [];
           let hasOpaqueInner = true;
           for (let ci = 0; ci < item.el.children.length; ci++) {
@@ -7666,7 +7756,12 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       if (isHiddenOrInCollapsedAncestor(el)) continue;
       // Classic CSS image-replacement / offscreen text-indent pattern (e.g. phpBB `text-indent: 999px; overflow: hidden`)
       const selfTextIndent = Number.parseFloat(s.textIndent) || 0;
-      if (Math.abs(selfTextIndent) >= Math.max(100, r.width)) continue;
+      if (
+        Math.abs(selfTextIndent) >= Math.max(r.width * 2, 500) &&
+        (s.overflowX === 'hidden' || s.overflowX === 'clip')
+      ) {
+        continue;
+      }
 
       if (!isVisibleWithinClippingAncestors(el)) continue;
       // W4-5: Prune out-of-flow visually hidden skip links parked behind opaque content (`z-index < 0`
@@ -8107,7 +8202,7 @@ export function extractVisualAtomsInBrowser(options: ExtractVisualAtomsOptions =
       const hitRect: BoxRect | undefined =
         rawRect.width > 0 &&
         rawRect.height > 0 &&
-        (rawRect.width > rect.width + 0.5 || rawRect.height > rect.height + 0.5)
+        (rawRect.width - rect.width > 1e-4 || rawRect.height - rect.height > 1e-4)
           ? {
               left: rawRect.left,
               top: rawRect.top,
