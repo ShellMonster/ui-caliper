@@ -1,0 +1,271 @@
+import type { Page } from 'playwright';
+import type { CropPlanOptions } from '../../../core/crops.js';
+import {
+  MAX_VIEWPORT_HEIGHT,
+  MAX_VIEWPORT_WIDTH,
+  MIN_VIEWPORT_HEIGHT,
+  MIN_VIEWPORT_WIDTH,
+  validateViewportDimensions,
+} from '../../../core/geometry.js';
+import type { PillOpticalOptions } from '../../../core/optical/primitives.js';
+import { VALID_LAYER_KINDS, type LayerKind, type ReportLang, type ViewportPreset } from '../../../core/types/base.js';
+import type { AnalyzerOptions } from '../../../core/types/config.js';
+import type { ScanView, WebScanTimings } from '../../../core/types/scan.js';
+import type { protectNativeInputs, ProtectedInput } from '../../../runtime/report-writer.js';
+import type { DomExtractOptions } from '../extractor/wire/types.js';
+
+export interface LayerInteractionStep {
+  readonly label: string;
+  readonly triggerSelector: string;
+  readonly surfaceSelector?: string;
+  readonly kind?: LayerKind;
+  readonly closeKey?: string;
+}
+
+export interface ScanTargetOptions {
+  readonly urls: readonly string[];
+  readonly viewports?: readonly ViewportPreset[];
+  readonly outDir?: string;
+  /** Additional read-only inputs (such as the CLI layout spec), including filesystem aliases. */
+  readonly protectedInputPaths?: readonly ProtectedInput[];
+  readonly captureScreenshots?: 'always' | 'on-finding' | 'never';
+  /** Capture zoomed local redline crops around each finding. Default: true (when captureScreenshots !== 'never') */
+  readonly captureCrops?: boolean;
+  readonly cropOptions?: CropPlanOptions;
+  readonly showGlobalRails?: boolean;
+  readonly waitAfterLoadMs?: number;
+  readonly readySelector?: string;
+  readonly waitForReady?: (page: Page, url: string) => Promise<void>;
+  readonly waitForFonts?: boolean;
+  readonly allowHttpErrorStatus?: boolean;
+  /** Reuse a page serially. Defaults to true when localStorageInit is supplied. */
+  readonly sharedSession?: boolean;
+  /** Maximum independent pages in flight (1..4). */
+  readonly concurrency?: number;
+  /** Enable touch, mobile layout and mobile Chromium UA on phone presets. */
+  readonly mobileEmulation?: boolean;
+  /** Per URL and viewport deadline in ms (1000..120000). Default: 25000 */
+  readonly timeoutMs?: number;
+  readonly localStorageInit?: Record<string, string>;
+  readonly extractOptions?: DomExtractOptions;
+  readonly analyzerOptions?: AnalyzerOptions;
+  /** Report & diagnostic message language (`'zh'` default or `'en'`). */
+  readonly lang?: ReportLang;
+  /** Measure optical vertical text spacing inside pills/chips/buttons via rendered pixels. Default: true */
+  readonly checkPillOptical?: boolean;
+  readonly pillOpticalOptions?: PillOpticalOptions;
+  /** Temporarily isolate fullscreen `pointer-events: none` tiled watermark overlays during optical screenshot capture via non-mutating `<style>` injection. Default: true */
+  readonly isolateWatermarks?: boolean;
+  /** Automatically discover and safely expand visible dropdowns, menus, and inactive tabs as isolated layers. Default: false */
+  readonly exploreLayers?: boolean;
+  /** Hard cap on explored/interactive layers per page (1..20). Default: 6 */
+  readonly maxLayersPerPage?: number;
+  /** Declarative interaction steps to open dialogs, drawers, popovers, or dropdowns as isolated layers. */
+  readonly layerInteractions?: readonly LayerInteractionStep[];
+  readonly beforeScan?: (page: Page, url: string) => Promise<void>;
+}
+
+export interface OpenPageOptions
+  extends Pick<
+    ScanTargetOptions,
+    | 'extractOptions'
+    | 'analyzerOptions'
+    | 'checkPillOptical'
+    | 'pillOpticalOptions'
+    | 'isolateWatermarks'
+    | 'cropOptions'
+    | 'showGlobalRails'
+    | 'lang'
+    | 'captureScreenshots'
+  > {
+  screenshotPath?: string;
+  cropsDir?: string;
+  cropFilePrefix?: string;
+}
+
+export interface ScanBudget {
+  readonly remaining: () => number;
+  readonly signal: AbortSignal;
+  readonly cancelled: Promise<never>;
+  readonly checkOutputPath?: Awaited<ReturnType<typeof protectNativeInputs>>;
+}
+
+export function withinBudget<T>(budget: ScanBudget | undefined, start: () => Promise<T>): Promise<T> {
+  if (!budget) return start();
+  budget.remaining();
+  return Promise.race([start(), budget.cancelled]);
+}
+
+export function newTimings(): WebScanTimings {
+  return {
+    navigationMs: 0,
+    waitMs: 0,
+    extractionMs: 0,
+    imageMs: 0,
+    coreMs: 0,
+    renderSaveMs: 0,
+    reloadCount: 0,
+    totalMs: 0,
+  };
+}
+
+export async function timed<T>(
+  timings: WebScanTimings,
+  key: Exclude<keyof WebScanTimings, 'reloadCount' | 'totalMs'>,
+  run: () => T | Promise<T>,
+): Promise<T> {
+  const start = performance.now();
+  try {
+    return await run();
+  } finally {
+    timings[key] += performance.now() - start;
+  }
+}
+
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export function validateLayerOptions(options: {
+  readonly exploreLayers?: boolean;
+  readonly maxLayersPerPage?: number;
+  readonly layerInteractions?: readonly LayerInteractionStep[];
+}): number {
+  if (options.exploreLayers !== undefined && typeof options.exploreLayers !== 'boolean') {
+    throw new TypeError(`exploreLayers must be a boolean, got ${typeof options.exploreLayers}`);
+  }
+  const maxLayers = options.maxLayersPerPage ?? 6;
+  if (
+    typeof maxLayers !== 'number' ||
+    !Number.isInteger(maxLayers) ||
+    maxLayers < 1 ||
+    maxLayers > 20
+  ) {
+    throw new RangeError(
+      `maxLayersPerPage must be an integer in [1, 20], got ${String(options.maxLayersPerPage)}`,
+    );
+  }
+  if (options.layerInteractions !== undefined) {
+    if (!Array.isArray(options.layerInteractions)) {
+      throw new TypeError('layerInteractions must be an array');
+    }
+    if (options.layerInteractions.length > 20) {
+      throw new RangeError(
+        `layerInteractions length must be <= 20, got ${options.layerInteractions.length}`,
+      );
+    }
+    for (let i = 0; i < options.layerInteractions.length; i++) {
+      const step = options.layerInteractions[i];
+      if (!step || typeof step !== 'object') {
+        throw new TypeError(`layerInteractions[${i}] must be a non-null object`);
+      }
+      if (typeof step.label !== 'string') {
+        throw new TypeError(`layerInteractions[${i}].label must be a string`);
+      }
+      if (!step.label.trim()) {
+        throw new RangeError(`layerInteractions[${i}].label must be a non-empty string`);
+      }
+      if (typeof step.triggerSelector !== 'string') {
+        throw new TypeError(`layerInteractions[${i}].triggerSelector must be a string`);
+      }
+      if (!step.triggerSelector.trim()) {
+        throw new RangeError(`layerInteractions[${i}].triggerSelector must be a non-empty string`);
+      }
+      if (step.surfaceSelector !== undefined) {
+        if (typeof step.surfaceSelector !== 'string') {
+          throw new TypeError(`layerInteractions[${i}].surfaceSelector must be a string`);
+        }
+        if (!step.surfaceSelector.trim()) {
+          throw new RangeError(
+            `layerInteractions[${i}].surfaceSelector must be a non-empty string`,
+          );
+        }
+      }
+      if (step.kind !== undefined && !VALID_LAYER_KINDS.has(step.kind)) {
+        throw new RangeError(
+          `layerInteractions[${i}].kind must be a valid LayerKind, got ${String(step.kind)}`,
+        );
+      }
+      if (step.closeKey !== undefined) {
+        if (typeof step.closeKey !== 'string') {
+          throw new TypeError(`layerInteractions[${i}].closeKey must be a string`);
+        }
+        if (!step.closeKey.trim()) {
+          throw new RangeError(`layerInteractions[${i}].closeKey must be a non-empty string`);
+        }
+      }
+    }
+  }
+  return maxLayers;
+}
+
+export function validateViewport(vp: ViewportPreset): void {
+  if (!Number.isInteger(vp.width) || !Number.isInteger(vp.height)) {
+    throw new RangeError(
+      `Invalid viewport "${vp.id}": width must be ${MIN_VIEWPORT_WIDTH}..${MAX_VIEWPORT_WIDTH} and height must be ${MIN_VIEWPORT_HEIGHT}..${MAX_VIEWPORT_HEIGHT} (got ${vp.width}x${vp.height})`,
+    );
+  }
+  try {
+    validateViewportDimensions(vp);
+  } catch {
+    throw new RangeError(
+      `Invalid viewport "${vp.id}": width must be ${MIN_VIEWPORT_WIDTH}..${MAX_VIEWPORT_WIDTH} and height must be ${MIN_VIEWPORT_HEIGHT}..${MAX_VIEWPORT_HEIGHT} (got ${vp.width}x${vp.height})`,
+    );
+  }
+}
+
+export interface TargetDeadlineController {
+  readonly budget: ScanBudget;
+  readonly isExpired: () => boolean;
+  readonly setPhase: (phase: ScanView['phase']) => void;
+  readonly getPhase: () => ScanView['phase'];
+  readonly bindCloseOnExpire: (fn: () => void) => void;
+  readonly dispose: () => void;
+}
+
+export function createTargetDeadline(
+  navTimeoutMs: number,
+  started: number,
+  checkOutputPath?: ScanBudget['checkOutputPath'],
+): TargetDeadlineController {
+  let phase: ScanView['phase'] = 'setup';
+  const controller = new AbortController();
+  let expired = false;
+  let onExpireClose: (() => void) | undefined;
+  let rejectCallback: (reason: Error) => void;
+  const cancellation = new Promise<never>((_, reject) => {
+    rejectCallback = reject;
+  });
+  cancellation.catch(() => {});
+
+  const timeoutError = () => new Error(`Timed out after ${navTimeoutMs}ms during ${phase}`);
+  const expire = () => {
+    if (expired) return;
+    expired = true;
+    controller.abort(timeoutError());
+    onExpireClose?.();
+    rejectCallback(controller.signal.reason);
+  };
+  const deadline = setTimeout(expire, navTimeoutMs);
+  const remaining = () => {
+    const ms = Math.ceil(started + navTimeoutMs - performance.now());
+    if (ms <= 0) expire();
+    controller.signal.throwIfAborted();
+    return ms;
+  };
+
+  return {
+    budget: { signal: controller.signal, remaining, cancelled: cancellation, checkOutputPath },
+    isExpired: () => expired,
+    setPhase: (next) => {
+      phase = next;
+    },
+    getPhase: () => phase,
+    bindCloseOnExpire: (fn) => {
+      onExpireClose = fn;
+    },
+    dispose: () => {
+      clearTimeout(deadline);
+    },
+  };
+}

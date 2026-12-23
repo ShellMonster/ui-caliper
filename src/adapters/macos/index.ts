@@ -43,16 +43,18 @@ export {
   type MacOSWindowMetadata,
 } from './types.js';
 
-export { parseMacOSCaptureResponse } from './protocol.js';
+export { parseMacOSCaptureResponse } from './protocol/parse.js';
 
+export { extractMacOSAtoms } from './mapper/atoms.js';
+export {
+  validateExplicitMacOSScreenshotPng,
+  type ValidatedMacOSScreenshot,
+} from './mapper/png.js';
 export {
   adaptMacOSCaptureResponse,
   buildMacOSSnapshot,
-  extractMacOSAtoms,
   loadMacOSOfflineSnapshot,
-  validateExplicitMacOSScreenshotPng,
-  type ValidatedMacOSScreenshot,
-} from './mapper.js';
+} from './mapper/snapshot.js';
 
 export {
   captureMacOSWindow,

@@ -1,0 +1,356 @@
+import { round2 } from '../../core/geometry.js';
+import type { VisualAtom } from '../../core/types/atom.js';
+import type { AtomKind } from '../../core/types/base.js';
+import type { BoxRect } from '../../core/types/bounds.js';
+import {
+  applyNativeElementBounds,
+  computeClippedVisibleRect,
+  intersectClipBounds,
+  isFullyClippedByBounds,
+  normalizeNativeCaptureMeasurements,
+  resolveNativeSafeArea,
+  type ClipBounds,
+} from '../native-bounds-evidence.js';
+import { normalizeIosInput } from './json.js';
+import {
+  toBoxRect,
+  validateOptionalPositive,
+  type IosParseOptions,
+  type IosParseResult,
+  type NormalizedIosNode,
+} from './types.js';
+import {
+  extractIosSafeAreaFromRoots,
+  inferIosViewportFromBaseRoots,
+  isIosClipContainer,
+  isIosControlNode,
+  isIosListContainer,
+  isIosNavContainer,
+  isIosNoiseType,
+  isIosRegionBoundary,
+  resolveWrappedDynamicTypeButtonText,
+  shortIosType,
+} from './window.js';
+
+export function extractIosSubtreeAtoms(
+  roots: readonly NormalizedIosNode[],
+  params: {
+    readonly vw: number;
+    readonly vh: number;
+    readonly maxRowsPerList: number;
+    readonly maxAtoms: number;
+    readonly inOverlayLayer: boolean;
+    readonly skipOverlayRoots?: ReadonlySet<NormalizedIosNode>;
+    readonly allowRootNode?: NormalizedIosNode;
+  },
+): {
+  readonly atoms: VisualAtom[];
+  readonly domNodesVisited: number;
+  readonly prunedSubtrees: number;
+  readonly virtualItemsSampled: number;
+  readonly samplingTruncated: boolean;
+} {
+  const { vw, vh, maxRowsPerList, maxAtoms, inOverlayLayer, skipOverlayRoots, allowRootNode } =
+    params;
+  let domNodesVisited = 0;
+  let prunedSubtrees = 0;
+  let virtualItemsSampled = 0;
+  let samplingTruncated = false;
+  let nextRegionId = 1;
+  let nextAtomId = 1;
+  const atoms: VisualAtom[] = [];
+
+  const walk = (
+    node: NormalizedIosNode,
+    path: string,
+    currentRegionId: string,
+    ancestorAtomIds: readonly string[],
+    inHeader: boolean,
+    inNavContainer: boolean,
+    inControl: boolean,
+    parentIsList: boolean,
+    listChildIndex: number,
+    clipBounds: ClipBounds | null,
+  ) => {
+    if (atoms.length >= maxAtoms) {
+      samplingTruncated = true;
+      return;
+    }
+    if (!clipBounds) {
+      prunedSubtrees++;
+      return;
+    }
+    if (node !== allowRootNode && skipOverlayRoots?.has(node)) {
+      prunedSubtrees++;
+      return;
+    }
+    domNodesVisited++;
+
+    const shortType = shortIosType(node.type);
+    if (!node.visible || isIosNoiseType(shortType)) {
+      prunedSubtrees++;
+      return;
+    }
+
+    const frame = node.frame;
+    if (frame) {
+      if (
+        frame.x + frame.width <= 0 ||
+        frame.y + frame.height <= 0 ||
+        frame.x >= vw ||
+        frame.y >= vh ||
+        frame.width < 2 ||
+        frame.height < 2
+      ) {
+        prunedSubtrees++;
+        return;
+      }
+    }
+
+    if (parentIsList) {
+      if (listChildIndex >= maxRowsPerList) {
+        samplingTruncated = true;
+        prunedSubtrees++;
+        return;
+      }
+      virtualItemsSampled++;
+    }
+
+    const isFullscreenToolbar =
+      /^Toolbar$/i.test(shortType) && Boolean(frame && frame.height > Math.min(180, vh * 0.35));
+    const isHeaderNode =
+      inHeader || (/^(NavigationBar|Toolbar)$/i.test(shortType) && !isFullscreenToolbar);
+    const isNavNode = inNavContainer || (isIosNavContainer(shortType) && !isFullscreenToolbar);
+    let regionId = currentRegionId;
+    if (parentIsList || (isIosRegionBoundary(shortType) && !isFullscreenToolbar)) {
+      regionId = `reg-${nextRegionId++}`;
+    }
+
+    let kind: AtomKind | null = null;
+    let subKind: VisualAtom['subKind'];
+    let isPillCandidate = false;
+    let isWrappedActionLink = false;
+
+    let displayText = node.label || node.value || node.name;
+    let nodeRect: BoxRect | undefined;
+    if (frame) {
+      const rect = toBoxRect(frame);
+      nodeRect = rect;
+      const isSafeAreaSliver = rect.height <= 8 && (rect.top < 20 || rect.bottom > vh - 20);
+      if (!isSafeAreaSliver) {
+        if (/^SegmentedControl$/i.test(shortType) && rect.height >= 24 && rect.height <= 56) {
+          kind = 'control';
+          subKind = 'segmented';
+        } else if (
+          /^(TextField|SecureTextField|SearchField)$/i.test(shortType) &&
+          rect.height >= 24 &&
+          rect.height <= 64 &&
+          rect.width >= 48
+        ) {
+          kind = 'control';
+          subKind = 'field';
+        } else if (
+          inOverlayLayer &&
+          /^(MenuItem|MenuButton|PopUpButton)$/i.test(shortType) &&
+          rect.height >= 16 &&
+          rect.height <= 68 &&
+          rect.width >= 24
+        ) {
+          kind = 'control';
+          subKind = 'button';
+          isPillCandidate = Boolean(displayText) && rect.height <= 56;
+        } else if (/^Button$/i.test(shortType)) {
+          if (rect.height >= 16 && rect.height <= 68 && rect.width >= 24) {
+            const hasExplicitNewline = /[\r\n]/.test(displayText);
+            kind = 'control';
+            subKind = rect.height <= 36 && !hasExplicitNewline ? 'pill' : 'button';
+            isPillCandidate = Boolean(displayText) && rect.height <= 56 && !hasExplicitNewline;
+            isWrappedActionLink = hasExplicitNewline;
+          } else {
+            const wrappedText = resolveWrappedDynamicTypeButtonText(node, rect, vw, vh);
+            if (wrappedText !== null) {
+              kind = 'control';
+              subKind = 'button';
+              displayText = wrappedText;
+              isWrappedActionLink = true;
+            }
+          }
+        } else if (
+          /^(Cell|Group)$/i.test(shortType) &&
+          rect.width >= 120 &&
+          rect.height >= 56 &&
+          !(rect.width >= vw * 0.98 && rect.height >= vh * 0.9) &&
+          node.children.length >= 2
+        ) {
+          kind = 'card';
+          subKind = 'card';
+        } else if (/^StaticText$/i.test(shortType) && !inControl && displayText.length > 0) {
+          if (
+            isHeaderNode &&
+            displayText.length <= 160 &&
+            rect.height >= 14 &&
+            rect.height <= 96 &&
+            rect.width >= 24 &&
+            rect.width <= vw
+          ) {
+            kind = 'heading';
+            subKind = 'heading';
+          } else if (
+            !isHeaderNode &&
+            /(pill|chip|tag|badge)/i.test(node.name) &&
+            displayText.length <= 36 &&
+            rect.height >= 16 &&
+            rect.height <= 44 &&
+            rect.width >= 24 &&
+            rect.width <= 260
+          ) {
+            kind = 'control';
+            subKind = 'pill';
+            isPillCandidate = true;
+          }
+        }
+      }
+
+      if (kind) {
+        if (isFullyClippedByBounds(rect, clipBounds)) {
+          prunedSubtrees++;
+        } else {
+          const atomId = `A-${nextAtomId++}`;
+          const selector = node.name
+            ? `${shortType}#${node.name}`
+            : displayText
+              ? `${shortType}[label="${displayText.slice(0, 32)}"]`
+              : path;
+          const label = displayText ? `${shortType} "${displayText.slice(0, 28)}"` : shortType;
+          const visibleRect = computeClippedVisibleRect(rect, clipBounds);
+
+          atoms.push({
+            id: atomId,
+            kind,
+            subKind,
+            tag: shortType,
+            label,
+            text: displayText || undefined,
+            selector,
+            testId: node.name || undefined,
+            regionId,
+            ancestorAtomIds: [...ancestorAtomIds],
+            inCardHeader: isHeaderNode,
+            inNavContainer: isNavNode || undefined,
+            isPillCandidate: isPillCandidate || undefined,
+            isWrappedActionLink: isWrappedActionLink || undefined,
+            ...(kind === 'control' && !node.enabled ? { isDisabled: true } : {}),
+            rect,
+            ...(visibleRect ? { visibleRect } : {}),
+            boundsEvidence: {
+              layout: 'accessibility-tree',
+              ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
+            },
+          });
+          ancestorAtomIds = [...ancestorAtomIds, atomId];
+        }
+      }
+    }
+
+    const thisIsList = isIosListContainer(shortType);
+    const nextInControl = inControl || kind === 'control' || isIosControlNode(shortType);
+    const childClipBounds =
+      nodeRect && isIosClipContainer(shortType) && clipBounds
+        ? intersectClipBounds(clipBounds, nodeRect)
+        : clipBounds;
+    for (let i = 0; i < node.children.length; i++) {
+      if (atoms.length >= maxAtoms) {
+        samplingTruncated = true;
+        break;
+      }
+      walk(
+        node.children[i],
+        `${path}/${shortType}[${i}]`,
+        regionId,
+        ancestorAtomIds,
+        isHeaderNode,
+        isNavNode,
+        nextInControl,
+        thisIsList,
+        i,
+        childClipBounds,
+      );
+    }
+  };
+
+  const viewportClip: ClipBounds = { left: 0, top: 0, right: vw, bottom: vh };
+  for (let i = 0; i < roots.length; i++) {
+    walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, false, 0, viewportClip);
+  }
+
+  return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated };
+}
+
+/**
+ * Pure parser converting iOS Accessibility trees into logical-pt `VisualAtom[]`.
+ */
+export function parseIosAccessibilityTree(
+  rawTree: unknown,
+  options: IosParseOptions = {},
+): IosParseResult {
+  const start = performance.now();
+  const optVw = validateOptionalPositive(
+    'IosParseOptions.screenWidthPt',
+    options.screenWidthPt,
+    100,
+    16_384,
+  );
+  const optVh = validateOptionalPositive(
+    'IosParseOptions.screenHeightPt',
+    options.screenHeightPt,
+    100,
+    16_384,
+  );
+  const maxRowsPerList = Math.floor(
+    validateOptionalPositive('IosParseOptions.maxRowsPerList', options.maxRowsPerList, 1, 200) ??
+      20,
+  );
+  const maxAtoms = Math.floor(
+    validateOptionalPositive('IosParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
+  );
+  const scaleFactor =
+    validateOptionalPositive('IosParseOptions.scaleFactor', options.scaleFactor, 0.5, 10) ?? 3;
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    options.nativeMeasurements,
+    scaleFactor,
+  );
+
+  const { roots, layoutMargins } = normalizeIosInput(rawTree, options.layoutMargins);
+  const inferred = optVw && optVh ? { vw: optVw, vh: optVh } : inferIosViewportFromBaseRoots(roots);
+  let vw = optVw ?? inferred.vw;
+  let vh = optVh ?? inferred.vh;
+  if (vw <= 0) vw = 393;
+  if (vh <= 0) vh = 852;
+
+  const extracted = extractIosSubtreeAtoms(roots, {
+    vw,
+    vh,
+    maxRowsPerList,
+    maxAtoms,
+    inOverlayLayer: false,
+  });
+  const atoms = applyNativeElementBounds(extracted.atoms, normalizedMeasurements?.elementBounds);
+  const safeArea = resolveNativeSafeArea(
+    normalizedMeasurements?.windowSafeAreaInsets,
+    extractIosSafeAreaFromRoots(roots, vw, vh),
+  );
+
+  return {
+    viewport: { width: round2(vw), height: round2(vh) },
+    atoms,
+    ...(layoutMargins && { layoutMargins }),
+    ...(safeArea ? { safeArea } : {}),
+    stats: {
+      domNodesVisited: extracted.domNodesVisited,
+      prunedSubtrees: extracted.prunedSubtrees,
+      virtualItemsSampled: extracted.virtualItemsSampled,
+      samplingTruncated: extracted.samplingTruncated,
+      extractTimeMs: round2(performance.now() - start),
+    },
+  };
+}

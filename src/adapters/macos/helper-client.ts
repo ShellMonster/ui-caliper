@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
-import { buildMacOSSnapshot } from './mapper.js';
-import { parseMacOSCaptureResponse, validateMacOSTargetEvidence } from './protocol.js';
+import { buildMacOSSnapshot } from './mapper/snapshot.js';
+import { parseMacOSCaptureResponse } from './protocol/parse.js';
+import { validateMacOSTargetEvidence } from './protocol/target.js';
 import {
   MACOS_CAPTURE_SCHEMA_VERSION,
   MACOS_PLATFORM,

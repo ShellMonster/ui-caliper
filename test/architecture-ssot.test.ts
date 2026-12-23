@@ -34,11 +34,6 @@ const CJK_RE = /[\u4e00-\u9fff]/;
 // Zero cycles, zero forbidden layer edges, and zero tier violations remain after A1.
 // Zero files under extractor/, layer-probe/, page-shared/, shields/, redline/, or readiness/ exceed 800 lines after A3.
 const TRANSITIONAL_ARCHITECTURE_VIOLATIONS: readonly string[] = [
-  'adapters/android/index.ts lines 2041',
-  'adapters/ios/index.ts lines 1619',
-  'adapters/macos/mapper.ts lines 987',
-  'adapters/macos/protocol.ts lines 1178',
-  'adapters/web/browser.ts lines 1434',
   'interfaces/mcp.ts lines 1050',
 ];
 

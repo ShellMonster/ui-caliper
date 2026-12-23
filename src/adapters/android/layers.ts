@@ -1,0 +1,303 @@
+import { round2 } from '../../core/geometry.js';
+import { normalizeReportLang, pickLang } from '../../core/i18n.js';
+import type { LayerKind } from '../../core/types/base.js';
+import type { BoxRect } from '../../core/types/bounds.js';
+import {
+  applyNativeElementBoundsAcrossLayers,
+  normalizeNativeCaptureMeasurements,
+  resolveNativeSafeArea,
+} from '../native-bounds-evidence.js';
+import type { NativeLayerOcclusionNode } from '../native-layer-occlusions.js';
+import { extractAndroidSubtreeAtoms } from './extract.js';
+import { isSystemNoiseNode, parseBounds, toDpBoxRect } from './geometry.js';
+import { parseUiAutomatorXmlTree } from './parse.js';
+import {
+  validateOptionalPositive,
+  type AndroidLayerParseResult,
+  type AndroidParseOptions,
+  type AndroidXmlNode,
+} from './types.js';
+import {
+  detectAndroidOverlayKind,
+  extractAndroidSafeAreaFromRoots,
+  findMainAndroidRoot,
+  inferWindowOverlayKind,
+} from './window.js';
+
+export interface AndroidParsedLayersBundle {
+  readonly layers: AndroidLayerParseResult[];
+  readonly occlusionNodes: readonly NativeLayerOcclusionNode[];
+}
+
+export function parseAndroidLayersWithRelations(
+  xml: string,
+  options: AndroidParseOptions = {},
+): AndroidParsedLayersBundle {
+  const start = performance.now();
+  const density =
+    validateOptionalPositive('AndroidParseOptions.density', options.density, 0.25, 20) ?? 3;
+  const optScreenW = validateOptionalPositive(
+    'AndroidParseOptions.screenWidthPx',
+    options.screenWidthPx,
+    100,
+    16_384,
+  );
+  const optScreenH = validateOptionalPositive(
+    'AndroidParseOptions.screenHeightPx',
+    options.screenHeightPx,
+    100,
+    16_384,
+  );
+  const maxRowsPerList = Math.floor(
+    validateOptionalPositive('AndroidParseOptions.maxRowsPerList', options.maxRowsPerList, 1, 200) ??
+      20,
+  );
+  const maxAtoms = Math.floor(
+    validateOptionalPositive('AndroidParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
+  );
+  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
+    options.nativeMeasurements,
+    density,
+  );
+
+  const rawRoots = parseUiAutomatorXmlTree(xml);
+  const roots = rawRoots.filter(
+    (r) => r.attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(r.attrs),
+  );
+
+  const mainRoot = findMainAndroidRoot(roots, optScreenW, optScreenH);
+  let screenW = optScreenW ?? 0;
+  let screenH = optScreenH ?? 0;
+  if (screenW <= 0 || screenH <= 0) {
+    const b = parseBounds(mainRoot?.attrs.bounds);
+    if (b) {
+      screenW ||= b.right;
+      screenH ||= b.bottom;
+    }
+  }
+  if (screenW <= 0) screenW = Math.round(390 * density);
+  if (screenH <= 0) screenH = Math.round(844 * density);
+
+  const vw = round2(screenW / density);
+  const vh = round2(screenH / density);
+
+  interface FoundOverlay {
+    readonly node: AndroidXmlNode;
+    readonly kind: LayerKind;
+    readonly label: string;
+    readonly surfaceRect?: BoxRect;
+    readonly parentOverlay: AndroidXmlNode | null;
+    readonly role: 'embedded' | 'window' | 'peer-window';
+  }
+
+  const baseRoots: AndroidXmlNode[] = [];
+  const overlays: FoundOverlay[] = [];
+  const overlayNodeSet = new Set<AndroidXmlNode>();
+
+  const isStructuralPopupBody = (parent: AndroidXmlNode | null, child: AndroidXmlNode): boolean => {
+    if (!parent) return false;
+    const parentCls = parent.attrs.class ?? '';
+    const childCls = child.attrs.class ?? '';
+    if (
+      !/(PopupWindow|PopupDecorView|PopupBackgroundView|ListPopupWindow)/i.test(parentCls) ||
+      !/(DropDownListView|PopupBackgroundView|MenuDropDownListView)/i.test(childCls)
+    ) {
+      return false;
+    }
+    const pb = parseBounds(parent.attrs.bounds);
+    const cb = parseBounds(child.attrs.bounds);
+    if (!pb || !cb) return false;
+    return (
+      Math.abs(pb.left - cb.left) <= 24 &&
+      Math.abs(pb.top - cb.top) <= 24 &&
+      Math.abs(pb.right - cb.right) <= 24 &&
+      Math.abs(pb.bottom - cb.bottom) <= 24
+    );
+  };
+
+  const collectEmbeddedOverlays = (
+    node: AndroidXmlNode,
+    enclosingOverlay: AndroidXmlNode | null,
+    inSecondaryWindow = false,
+    enclosingHasWindowRole = false,
+  ) => {
+    if (node.attrs['visible-to-user'] === 'false' || isSystemNoiseNode(node.attrs)) return;
+    let currentEnclosing = enclosingOverlay;
+    let currentHasWindowRole = enclosingHasWindowRole;
+    const detected = detectAndroidOverlayKind(node);
+    if (detected && !overlayNodeSet.has(node) && !isStructuralPopupBody(enclosingOverlay, node)) {
+      const b = parseBounds(node.attrs.bounds);
+      const role: 'embedded' | 'window' =
+        inSecondaryWindow && !enclosingHasWindowRole ? 'window' : 'embedded';
+      overlayNodeSet.add(node);
+      overlays.push({
+        node,
+        kind: detected.kind,
+        label: detected.label,
+        surfaceRect: b ? toDpBoxRect(b, density) : undefined,
+        parentOverlay: enclosingOverlay,
+        role,
+      });
+      currentEnclosing = node;
+      if (role === 'window') currentHasWindowRole = true;
+    }
+    for (const child of node.children) {
+      collectEmbeddedOverlays(child, currentEnclosing, inSecondaryWindow, currentHasWindowRole);
+    }
+  };
+
+  if (roots.length > 0) {
+    if (mainRoot) {
+      baseRoots.push(mainRoot);
+      collectEmbeddedOverlays(mainRoot, null);
+    }
+    for (const r of roots) {
+      if (r === mainRoot) continue;
+      const b = parseBounds(r.attrs.bounds);
+      const directOverlay = detectAndroidOverlayKind(r);
+      const info = directOverlay ?? inferWindowOverlayKind(r);
+      const rootRole: 'window' | 'peer-window' = directOverlay ? 'window' : 'peer-window';
+      overlayNodeSet.add(r);
+      overlays.push({
+        node: r,
+        kind: info.kind,
+        label: info.label,
+        surfaceRect: b ? toDpBoxRect(b, density) : undefined,
+        parentOverlay: null,
+        role: rootRole,
+      });
+      for (const child of r.children) {
+        collectEmbeddedOverlays(child, r, true, directOverlay !== null);
+      }
+    }
+  }
+
+  const baseExtracted = extractAndroidSubtreeAtoms(baseRoots, {
+    density,
+    screenW,
+    screenH,
+    vw,
+    vh,
+    maxRowsPerList,
+    maxAtoms,
+    inOverlayLayer: false,
+    skipOverlayRoots: overlayNodeSet,
+  });
+
+  const screenSizePx = { width: screenW, height: screenH };
+  const safeArea = resolveNativeSafeArea(
+    normalizedMeasurements?.windowSafeAreaInsets,
+    extractAndroidSafeAreaFromRoots(rawRoots, screenW, screenH, density),
+  );
+  const baseExtractTimeMs = round2(performance.now() - start);
+  const overlayExtractions = overlays.map((ov) => {
+    const ovStart = performance.now();
+    const extracted = extractAndroidSubtreeAtoms([ov.node], {
+      density,
+      screenW,
+      screenH,
+      vw,
+      vh,
+      maxRowsPerList,
+      maxAtoms,
+      inOverlayLayer: true,
+      skipOverlayRoots: overlayNodeSet,
+      allowRootNode: ov.node,
+    });
+    return {
+      ov,
+      extracted,
+      extractTimeMs: round2(performance.now() - ovStart),
+    };
+  });
+
+  const matchedLayerAtoms = applyNativeElementBoundsAcrossLayers(
+    [baseExtracted.atoms, ...overlayExtractions.map((item) => item.extracted.atoms)],
+    normalizedMeasurements?.elementBounds,
+  );
+
+  const results: AndroidLayerParseResult[] = [
+    {
+      viewport: { width: vw, height: vh },
+      screenSizePx,
+      density,
+      atoms: matchedLayerAtoms[0],
+      ...(safeArea ? { safeArea } : {}),
+      stats: {
+        domNodesVisited: baseExtracted.domNodesVisited,
+        prunedSubtrees: baseExtracted.prunedSubtrees,
+        virtualItemsSampled: baseExtracted.virtualItemsSampled,
+        samplingTruncated: baseExtracted.samplingTruncated,
+        extractTimeMs: baseExtractTimeMs,
+      },
+      layer: {
+        id: 'layer-0',
+        kind: 'base',
+        label: pickLang(normalizeReportLang(options.lang), '主页面', 'Base Page'),
+        index: 0,
+      },
+    },
+  ];
+
+  const overlayNodeToLayerIndex = new Map<AndroidXmlNode, number>();
+  for (let i = 0; i < overlays.length; i++) {
+    overlayNodeToLayerIndex.set(overlays[i].node, i + 1);
+  }
+
+  const occlusionNodes: NativeLayerOcclusionNode[] = [
+    {
+      parentLayerIndex: null,
+      role: 'base',
+      atoms: matchedLayerAtoms[0],
+    },
+  ];
+
+  for (let i = 0; i < overlayExtractions.length; i++) {
+    const { ov, extracted: ovExtracted, extractTimeMs } = overlayExtractions[i];
+    const layerIndex = i + 1;
+    results.push({
+      viewport: { width: vw, height: vh },
+      screenSizePx,
+      density,
+      atoms: matchedLayerAtoms[layerIndex],
+      ...(safeArea ? { safeArea } : {}),
+      stats: {
+        domNodesVisited: ovExtracted.domNodesVisited,
+        prunedSubtrees: ovExtracted.prunedSubtrees,
+        virtualItemsSampled: ovExtracted.virtualItemsSampled,
+        samplingTruncated: ovExtracted.samplingTruncated,
+        extractTimeMs,
+      },
+      layer: {
+        id: `layer-${layerIndex}`,
+        kind: ov.kind,
+        label: ov.label,
+        index: layerIndex,
+        anchor: ov.surfaceRect ? { surfaceRect: ov.surfaceRect } : undefined,
+      },
+    });
+    occlusionNodes.push({
+      parentLayerIndex:
+        ov.parentOverlay !== null
+          ? (overlayNodeToLayerIndex.get(ov.parentOverlay) ?? 0)
+          : ov.role === 'window' || ov.role === 'peer-window'
+            ? null
+            : 0,
+      role: ov.role,
+      surfaceRect: ov.surfaceRect,
+      atoms: matchedLayerAtoms[layerIndex],
+    });
+  }
+
+  return { layers: results, occlusionNodes };
+}
+
+/**
+ * Splits an Android `uiautomator dump` XML into isolated base + overlay layers.
+ */
+export function parseAndroidLayersFromXml(
+  xml: string,
+  options: AndroidParseOptions = {},
+): AndroidLayerParseResult[] {
+  return parseAndroidLayersWithRelations(xml, options).layers;
+}

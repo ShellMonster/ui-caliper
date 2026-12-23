@@ -13,7 +13,7 @@ import {
   checkMacOSCapturePermissions,
   getMacOSCaptureHelperVersion,
 } from './helper-client.js';
-import { loadMacOSOfflineSnapshot } from './mapper.js';
+import { loadMacOSOfflineSnapshot } from './mapper/snapshot.js';
 import {
   MACOS_PLATFORM,
   MACOS_UNIT,
