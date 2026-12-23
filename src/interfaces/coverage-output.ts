@@ -9,7 +9,7 @@ import {
   type ReportCoverageSummary,
   type ViewCoverageSummary,
 } from '../report/coverage-summary.js';
-import { coverageView, type ScanView, summarizeFinding } from '../report/finding-evidence.js';
+import { type ScanView, summarizeFinding } from '../report/finding-evidence.js';
 
 export function normalizeViewPlatformAndUnit(
   view: ScanView,
@@ -93,7 +93,7 @@ export function buildCliSummaryJson(
     reportJsonPath: options.reportJsonPath,
     reportHtmlPath: options.reportHtmlPath,
     ...(hasReportWriteErrors ? { reportWriteErrors } : {}),
-    coverageSummary: summarizeReportCoverage(normalized.map(coverageView), lang),
+    coverageSummary: summarizeReportCoverage(normalized, lang),
     ...(options.macosOutcome ? { macos: summarizeMacOSEvidence(options.macosOutcome) } : {}),
     views: normalized.map((r) => ({
       url: r.url,
@@ -108,7 +108,7 @@ export function buildCliSummaryJson(
       metrics: r.analysis.metrics,
       perf: r.analysis.perf,
       coverage: r.analysis.coverage,
-      coverageSummary: summarizeViewCoverage(coverageView(r), lang),
+      coverageSummary: summarizeViewCoverage(r, lang),
       screenshotPath: r.screenshotPath,
       crops: r.crops,
       findings: r.analysis.findings.map((f) => summarizeFinding(f, r)),
@@ -123,7 +123,7 @@ export function formatCliViewCoverageLines(
   const lang = normalizeReportLang(rawLang);
   const en = lang === 'en';
   const normalized = normalizeViewPlatformAndUnit(view, 'web');
-  const cov: ViewCoverageSummary = summarizeViewCoverage(coverageView(normalized), lang);
+  const cov: ViewCoverageSummary = summarizeViewCoverage(normalized, lang);
   const lines: string[] = [];
 
   if (!cov.available) {
@@ -155,7 +155,7 @@ export function formatCliReportCoverageLines(
   if (results.length === 0) return [];
   const lang = normalizeReportLang(rawLang);
   const normalized = results.map((r) => normalizeViewPlatformAndUnit(r, 'web'));
-  const summary = summarizeReportCoverage(normalized.map(coverageView), lang);
+  const summary = summarizeReportCoverage(normalized, lang);
   return [`[caliper] ${summary.summaryLine}`, `[caliper] ${summary.disclaimer}`];
 }
 
@@ -192,7 +192,7 @@ export function buildCompactMcpView(
     metrics: r.analysis.metrics,
     perf: r.analysis.perf,
     coverage: r.analysis.coverage,
-    coverageSummary: summarizeViewCoverage(coverageView(r), lang),
+    coverageSummary: summarizeViewCoverage(r, lang),
     ...(options.includeScreenshotPath ? { screenshotPath: r.screenshotPath } : {}),
     crops: r.crops?.map((c) => ({
       id: c.id,
@@ -237,7 +237,7 @@ export function buildCompactMcpScanPayload(
     ...(end < totalFindings ? { nextFindingOffset: end } : {}),
     reportJsonPath: options.reportJsonPath,
     reportHtmlPath: options.reportHtmlPath,
-    coverageSummary: summarizeReportCoverage(normalized.map(coverageView), lang),
+    coverageSummary: summarizeReportCoverage(normalized, lang),
     views: normalized.map((r) => {
       const count = r.analysis.findings.length;
       const skipped = Math.min(offset, count);

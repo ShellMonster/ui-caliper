@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { coverageView, type ScanView, describeFinding, toReportFinding } from '../report/finding-evidence.js';
+import { type ScanView, describeFinding, toReportFinding } from '../report/finding-evidence.js';
 import {
   formatConfidenceScoreLabel,
   safeUnitLabel,
@@ -176,7 +176,7 @@ function printScanSummary(
     const cropCount = res.crops?.length ?? 0;
     const unit = safeUnitLabel(res.unit, res.platform);
     const layerTag = res.layer ? ` [Layer ${res.layer.index} · ${res.layer.kind} · ${res.layer.label}]` : '';
-    const viewCoverage = summarizeViewCoverage(coverageView(res), lang);
+    const viewCoverage = summarizeViewCoverage(res, lang);
     const scorePart = formatConfidenceScoreLabel(
       metrics.gridScore,
       viewCoverage.extractionConfidence,

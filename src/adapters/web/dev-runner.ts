@@ -124,6 +124,29 @@ export async function runDevAndScan(options: DevScanOptions) {
     if (stderrChunks.length > 20) stderrChunks.shift();
   });
 
+  let cleanup: Promise<void> | undefined;
+  const stop = () => cleanup ??= stopProcessTree(child);
+  let terminating = false;
+  const removeSignals = () => {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', terminate);
+  };
+  const shutdown = (signal: 'SIGINT' | 'SIGTERM') => {
+    if (terminating) return;
+    terminating = true;
+    exited.abort(new Error(`Dev server interrupted by ${signal}`));
+    const finish = () => {
+      removeSignals();
+      // Restore the default signal exit only if the embedding application
+      // has no handler of its own. Never deliver its signal twice.
+      if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+    };
+    void stop().then(finish, finish);
+  };
+  const interrupt = () => shutdown('SIGINT');
+  const terminate = () => shutdown('SIGTERM');
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', terminate);
   try {
     await waitForHttpReady(`${origin}/`, timeoutMs, exited.signal);
     exited.signal.throwIfAborted();
@@ -132,6 +155,10 @@ export async function runDevAndScan(options: DevScanOptions) {
       urls,
     });
   } finally {
-    await stopProcessTree(child);
+    try {
+      await stop();
+    } finally {
+      removeSignals();
+    }
   }
 }

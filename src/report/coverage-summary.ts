@@ -346,8 +346,12 @@ function summarizeOptical(
   };
 }
 
+interface CoverageView extends Pick<PageScanResult, 'platform' | 'unit'> {
+  readonly analysis: Pick<PageScanResult['analysis'], 'coverage' | 'perf'>;
+}
+
 export function summarizeViewCoverage(
-  view: PageScanResult,
+  view: CoverageView,
   rawLang?: ReportLang,
 ): ViewCoverageSummary {
   const lang = normalizeReportLang(rawLang);
@@ -630,7 +634,7 @@ export function summarizeViewCoverage(
 }
 
 export function summarizeReportCoverage(
-  results: readonly PageScanResult[],
+  results: readonly CoverageView[],
   rawLang?: ReportLang,
 ): ReportCoverageSummary {
   const lang = normalizeReportLang(rawLang);

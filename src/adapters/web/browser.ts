@@ -1,5 +1,6 @@
-import { mkdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { chromium, devices, type Browser, type BrowserContext, type JSHandle, type Page } from 'playwright';
 import {
   isOpticalCardCandidate,
@@ -56,7 +57,6 @@ import {
   type FindingCropArtifact,
   type LayerKind,
   type LayerMeta,
-
   type RailGridAnalysis,
   type ReportLang,
   type ViewportPreset,
@@ -224,12 +224,53 @@ async function ensureBrowserEvalShim(page: Page): Promise<void> {
   await page.evaluate(BROWSER_EVAL_SHIM);
 }
 
+interface ScanBudget {
+  readonly remaining: () => number;
+  readonly signal: AbortSignal;
+  readonly cancelled: Promise<never>;
+}
+
+function withinBudget<T>(budget: ScanBudget | undefined, start: () => Promise<T>): Promise<T> {
+  if (!budget) return start();
+  budget.remaining();
+  return Promise.race([start(), budget.cancelled]);
+}
+
+async function capturePng(page: Page, budget?: ScanBudget, clip?: FindingCropArtifact['clip']) {
+  return withinBudget(budget, () => page.screenshot({ type: 'png', clip, timeout: budget?.remaining() }));
+}
+
+// Never give Playwright a path: a late screenshot must not publish an artifact.
+// Only publish a complete regular file. The random sibling also avoids opening a
+// FIFO or following a symlink swapped into the destination after the check.
+async function savePng(path: string, data: Buffer, budget?: ScanBudget): Promise<void> {
+  await withinBudget(budget, async () => {
+    await mkdir(dirname(path), { recursive: true });
+    const existing = await lstat(path).catch(err => {
+      if (err.code !== 'ENOENT') throw err;
+      return undefined;
+    });
+    if (existing && !existing.isFile()) throw new Error(`Not a regular file: ${path}`);
+    budget?.remaining();
+    const temp = `${path}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, data, { flag: 'wx', signal: budget?.signal });
+      budget?.remaining();
+      await rename(temp, path);
+    } catch (err) {
+      await unlink(temp).catch(() => {});
+      throw err;
+    }
+  });
+}
+
 async function captureOverlayScreenshot(
   page: Page,
   analysis: RailGridAnalysis,
   screenshotPath: string,
   showGlobalRails: boolean,
   layer?: LayerMeta,
+  budget?: ScanBudget,
 ): Promise<void> {
   await ensureBrowserEvalShim(page);
   const dto = buildOverlayDto(analysis, undefined, 'px', layer);
@@ -239,7 +280,7 @@ async function captureOverlayScreenshot(
       options: { showGlobalRails, showHud: true },
     });
     await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-    await page.screenshot({ path: screenshotPath });
+    await savePng(screenshotPath, await capturePng(page, budget), budget);
   } finally {
     await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
   }
@@ -254,13 +295,14 @@ async function captureFindingCrops(
   cropOptions?: CropPlanOptions,
   layer?: LayerMeta,
   lang: ReportLang = 'zh',
+  budget?: ScanBudget,
 ): Promise<{ crops: FindingCropArtifact[]; findingToCropPath: Map<string, string> }> {
   const planned = planFindingCrops(analysis.findings, analysis.viewport, cropOptions);
   if (planned.length === 0) {
     return { crops: [], findingToCropPath: new Map() };
   }
 
-  await mkdir(cropsDir, { recursive: true });
+  await withinBudget(budget, () => mkdir(cropsDir, { recursive: true }));
   const crops: FindingCropArtifact[] = [];
   const findingToCropPath = new Map<string, string>();
 
@@ -279,12 +321,10 @@ async function captureFindingCrops(
         },
       });
       await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-      await page.screenshot({
-        path: shotPath,
-        clip: item.clip,
-      });
+      await savePng(shotPath, await capturePng(page, budget, item.clip), budget);
     } catch (err) {
       imageErrors.push(`crop ${item.id}: ${errorText(err)}`);
+      if (budget?.signal.aborted || page.isClosed()) break;
       continue;
     } finally {
       await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
@@ -316,6 +356,7 @@ async function captureDecodedForOpticalIfNeeded(
   isolateWatermarks = true,
   layerPixelIsolation?: LayerPixelIsolationPlan,
   fallbackScaleFactor = 1,
+  budget?: ScanBudget,
 ): Promise<{
   decodedScreenshot?: PixelImage;
   scaleFactor: number;
@@ -357,7 +398,7 @@ async function captureDecodedForOpticalIfNeeded(
         return { scaleFactor: fallbackScaleFactor, watermarksIsolated, opticalSkipReason: outcome };
       }
     }
-    const rawPng = await page.screenshot({ type: 'png' });
+    const rawPng = await capturePng(page, budget);
     const decodedScreenshot = decodePng(rawPng);
     const scaleFactor =
       viewportWidth > 0 ? round2(decodedScreenshot.width / viewportWidth) : fallbackScaleFactor;
@@ -410,6 +451,7 @@ async function measureView(
   dpr: number,
   layer?: LayerMeta,
   isolation?: LayerPixelIsolationPlan,
+  budget?: ScanBudget,
 ): Promise<ScanView> {
   const { width, height } = extracted.viewport;
   const physicalWidth = Math.ceil(width * dpr);
@@ -427,7 +469,7 @@ async function measureView(
       }
       try {
         return await captureDecodedForOpticalIfNeeded(page, extracted.atoms, width,
-          checkPillOptical, options.isolateWatermarks, isolation, dpr);
+          checkPillOptical, options.isolateWatermarks, isolation, dpr, budget);
       } catch (err) {
         imageErrors.push(`optical: ${errorText(err)}`);
         return { scaleFactor: dpr, watermarksIsolated: 0, opticalSkipReason: 'screenshot-failed' };
@@ -464,7 +506,8 @@ async function measureView(
     }
     if (saveOverview && options.screenshotPath) {
       try {
-        await captureOverlayScreenshot(page, analysis, options.screenshotPath, options.showGlobalRails ?? true, layer);
+        budget?.remaining();
+        await captureOverlayScreenshot(page, analysis, options.screenshotPath, options.showGlobalRails ?? true, layer, budget);
         screenshotPath = options.screenshotPath;
       } catch (err) {
         imageErrors.push(`overview: ${errorText(err)}`);
@@ -473,7 +516,7 @@ async function measureView(
     if (options.cropsDir && hasFindings) {
       try {
         const captured = await captureFindingCrops(page, analysis, options.cropsDir,
-          options.cropFilePrefix ?? viewport.id, imageErrors, options.cropOptions, layer, lang);
+          options.cropFilePrefix ?? viewport.id, imageErrors, options.cropOptions, layer, lang, budget);
         crops = captured.crops;
         analysis = attachCropPathsToAnalysis(analysis, captured.findingToCropPath);
       } catch (err) {
@@ -481,9 +524,11 @@ async function measureView(
       }
     }
   });
+  const title = await page.title().catch(() => '');
+  if (budget?.signal.aborted && !imageErrors.length) imageErrors.push(errorText(budget.signal.reason));
   return {
-    url: page.url(), title: await page.title().catch(() => ''), platform: 'web', unit: 'px',
-    phase: 'complete', timings, scaleFactor, viewport, analysis, layer, opticalSkipReason,
+    url: page.url(), title, platform: 'web', unit: 'px',
+    phase: budget?.signal.aborted ? 'analysis' : 'complete', timings, scaleFactor, viewport, analysis, layer, opticalSkipReason,
     screenshotPath, crops, scannedAt: new Date().toISOString(),
     ...(imageErrors.length ? { imageErrors } : {}),
   };
@@ -557,6 +602,26 @@ function evalLayerProbe<T>(page: Page, cmd: NodeLayerProbeCommand): Promise<T> {
 // Single-frame color separation assumes the same glyph coverage in every RGB channel.
 export function launchScanBrowser(checkPillOptical = true): Promise<Browser> {
   return chromium.launch({ headless: true, args: checkPillOptical ? ['--disable-lcd-text'] : [] });
+}
+
+// Responses precede commits. Do not attribute redirects, failed loads, iframes or
+// subresources to the active document. Fragment navigation retains its response.
+function trackMainDocument(page: Page) {
+  let pending: { url: string; status: number } | undefined;
+  let committed: number | undefined;
+  const withoutHash = (url: string) => url.split('#')[0];
+  page.on('response', response => {
+    if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
+      pending = { url: withoutHash(response.url()), status: response.status() };
+    }
+  });
+  page.on('framenavigated', frame => {
+    if (frame !== page.mainFrame()) return;
+    if (pending?.url === withoutHash(frame.url())) committed = pending.status;
+    else if (!/^https?:/i.test(frame.url())) committed = undefined;
+    pending = undefined;
+  });
+  return () => committed;
 }
 
 export async function scanUrls(options: ScanTargetOptions): Promise<{
@@ -639,7 +704,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   try {
     // Touch/UA settings are immutable within a context. Share only within the same profile.
     const sessions = new Map<boolean, Page>();
-    const lastResponse = new WeakMap<Page, { documentUrl: string; status: number }>();
+    const documentStatus = new WeakMap<Page, () => number | undefined>();
     const scanTarget = async (vp: ViewportPreset, url: string, ordinal: number) => {
       const results: ScanView[] = [];
       const attempts: LayerAttempt[] = [];
@@ -648,24 +713,31 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       const mobile = !!options.mobileEmulation && (vp.id === 'iphone-15' || vp.id === 'pixel-8');
       let context: BrowserContext | undefined;
       let httpStatus: number | undefined;
+      let documentUrl = url;
       let phase: ScanView['phase'] = 'setup';
+      const controller = new AbortController();
       let expired = false;
       let rejectCallback: (reason: Error) => void;
       const cancellation = new Promise<never>((_, reject) => { rejectCallback = reject; });
       // A page close cancels pending browser operations, including rAF, probes and screenshots.
       // SDK callbacks can also await non-browser work, so race them against the same deadline.
       const timeoutError = () => new Error(`Timed out after ${navTimeoutMs}ms during ${phase}`);
-      const deadline = setTimeout(() => {
+      const expire = () => {
+        if (expired) return;
         expired = true;
+        controller.abort(timeoutError());
         if (context) void context.close().catch(() => {});
-        rejectCallback(timeoutError());
-      }, navTimeoutMs);
+        rejectCallback(controller.signal.reason);
+      };
+      const deadline = setTimeout(expire, navTimeoutMs);
       cancellation.catch(() => {});
       const remaining = () => {
         const ms = Math.ceil(started + navTimeoutMs - performance.now());
-        if (expired || ms <= 0) throw timeoutError();
+        if (ms <= 0) expire();
+        controller.signal.throwIfAborted();
         return ms;
       };
+      const budget = { signal: controller.signal, remaining, cancelled: cancellation };
       try {
         let session = sessions.get(mobile);
         if (!session || session.isClosed()) {
@@ -683,28 +755,32 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             }, options.localStorageInit);
           }
           session = await context.newPage();
+          documentStatus.set(session, trackMainDocument(session));
           if (shared) sessions.set(mobile, session);
         } else {
           context = session.context();
           await session.setViewportSize({ width: vp.width, height: vp.height });
         }
         const page = session;
+        const currentStatus = documentStatus.get(page)!;
+        const verifyDocument = () => {
+          documentUrl = page.url();
+          const isHttp = /^https?:/i.test(documentUrl);
+          httpStatus = isHttp ? currentStatus() : undefined;
+          if (!isHttp) return;
+          if (httpStatus === undefined) throw new Error('Missing HTTP response');
+          if (!options.allowHttpErrorStatus && (httpStatus < 200 || httpStatus >= 400)) {
+            throw new Error(`HTTP ${httpStatus} loading page`);
+          }
+        };
         const loadBaselinePage = async () => {
+          remaining();
           phase = 'navigation';
           httpStatus = undefined;
-          const response = await timed(timings, 'navigationMs', () =>
+          documentUrl = url;
+          await timed(timings, 'navigationMs', () =>
             page.goto(url, { waitUntil: 'domcontentloaded', timeout: remaining() }));
-          if (/^https?:/i.test(url.trim())) {
-            const documentUrl = page.url().split('#')[0];
-            const previous = lastResponse.get(page);
-            // Playwright returns null for same-document fragment navigations.
-            httpStatus = response?.status() ?? (previous?.documentUrl === documentUrl ? previous.status : undefined);
-            if (httpStatus === undefined) throw new Error('Missing HTTP response');
-            lastResponse.set(page, { documentUrl, status: httpStatus });
-            if (!options.allowHttpErrorStatus && (httpStatus < 200 || httpStatus >= 400)) {
-              throw new Error(`HTTP ${httpStatus} loading page`);
-            }
-          }
+          verifyDocument();
           phase = 'readiness';
           await timed(timings, 'waitMs', async () => {
             if (!options.readySelector && !options.waitForReady) {
@@ -733,6 +809,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             }
             await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
           });
+          verifyDocument();
         };
         await loadBaselinePage();
         phase = 'extraction';
@@ -770,8 +847,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
             ? true
             : options.extractOptions?.excludeOverlays,
         };
-        const extractBase = () => timed(timings, 'extractionMs', () =>
-          page.evaluate(extractVisualAtomsInBrowser, baseExtractOptions));
+        const extractBase = () => timed(timings, 'extractionMs', () => {
+          verifyDocument();
+          return page.evaluate(extractVisualAtomsInBrowser, baseExtractOptions);
+        });
         let extracted = await extractBase();
 
         // SPA cold-start hydration guard: when the initial pass yields 0 atoms on a scripted
@@ -803,6 +882,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
           }
         }
 
+        verifyDocument();
         phase = 'analysis';
         const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${ordinal}_${sanitizeArtifactSlug(url)}`;
         const viewOptions = (prefix: string): OpenPageOptions => ({
@@ -812,8 +892,10 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
           cropFilePrefix: prefix,
         });
         const base = await measureView(page, vp, extracted, viewOptions(filePrefix), timings, 2, baseLayer,
-          multiLayerEnabled ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) } : undefined);
-        results.push({ ...base, httpStatus, layerAttempts: layerInteractions.length ? attempts : undefined });
+          multiLayerEnabled ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) } : undefined, budget);
+        if (!expired && !page.isClosed()) verifyDocument();
+        results.push({ ...base, url: documentUrl, httpStatus, layerAttempts: layerInteractions.length ? attempts : undefined });
+        if (expired) return results;
         phase = 'layers';
 
         // Multi-layer exploration: initial visible overlays + declarative interactions + recursive safe discovery
@@ -846,6 +928,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
           const baseline = await readState();
           let baselineVerified = true;
           const reloadAndVerify = async () => {
+            remaining();
             timings.reloadCount++;
             await loadBaselinePage();
             phase = 'layers';
@@ -875,7 +958,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
               layerTimings, 2, layerMeta, {
                 knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors),
                 currentSurfaceSelector: surfaceSelector,
-              });
+              }, budget);
             layerTimings.totalMs = performance.now() - start;
             results.push({ ...view, url: base.url, title: base.title, httpStatus });
           };
@@ -910,7 +993,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 if (canRestore && task.visitKey) {
                   const target = await probe.getProperty('restoreTarget');
                   try {
-                    await target.asElement()?.click({ timeout: 1500 }).catch(() => {});
+                    await target.asElement()?.click({ timeout: Math.min(1500, remaining()) }).catch(() => {});
                   } finally {
                     await target.dispose();
                   }
@@ -932,7 +1015,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 ) {
                   const afterKey = await currentState();
                   if (afterKey?.url === before.url && afterKey.selection === before.selection) {
-                    await page.locator(task.clickSelector).first().click({ timeout: 1500 }).catch(() => {});
+                    await page.locator(task.clickSelector).first().click({ timeout: Math.min(1500, remaining()) }).catch(() => {});
                     await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
                   }
                 }
@@ -990,7 +1073,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                 triggerSelector: task.clickSelector,
                 depth,
               });
-              await page.locator(task.clickSelector).first().click({ timeout: 3000 });
+              await page.locator(task.clickSelector).first().click({ timeout: Math.min(3000, remaining()) });
               await page.waitForTimeout(100);
               await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
 
@@ -1043,14 +1126,16 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   }
                 }
               } else if (task.attempt) {
-                task.attempt.error = 'No matching layer surface appeared';
+                task.attempt.error = task.explicitSurfaceSelector
+                  ? `No visible layer matched ${task.explicitSurfaceSelector}`
+                  : 'No matching layer surface appeared';
               }
             } catch (err) {
-              if (!baselineVerified) throw err;
+              if (expired || !baselineVerified) throw err;
               if (task.attempt) task.attempt.error = errorText(err);
               // Single layer failure must not block remaining layers
             } finally {
-              if (baselineVerified && !recoveredBaseline) {
+              if (!expired && baselineVerified && !recoveredBaseline) {
                 recoveredBaseline = await restoreLayerAndVerify(
                   task,
                   openedSurfaceSelector,
@@ -1143,7 +1228,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   await discoverAndExploreInScope(ov.selector, 1);
                 }
               } catch (err) {
-                if (!baselineVerified) throw err;
+                if (expired || !baselineVerified) throw err;
                 // Continue scanning remaining initial overlays / triggers
               }
             }
@@ -1162,6 +1247,7 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
                   explicitSurfaceSelector: step.surfaceSelector, expectedKind: step.kind ?? 'popover',
                   closeKey: step.closeKey,
                 }, 0);
+                remaining();
                 attempts.push({ label, triggerSelector, error: attempt.error,
                   status: attempt.error ? 'failed' : 'succeeded', recovery: reloaded ? 'reloaded' : 'restored' });
               } catch (err) {
@@ -1186,13 +1272,17 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
       } catch (err) {
         if (shared) sessions.delete(mobile);
         results.push({
-          url, title: '', platform: 'web', unit: 'px', viewport: vp, phase, httpStatus, timings,
+          url: documentUrl, title: '', platform: 'web', unit: 'px', viewport: vp, phase, httpStatus, timings,
+          layerAttempts: !results.length && layerInteractions.length ? attempts : undefined,
           analysis: createEmptyAnalysis(vp),
-          error: expired ? timeoutError().message : errorText(err),
+          error: expired ? errorText(controller.signal.reason) : errorText(err),
           scannedAt: new Date().toISOString(),
         });
       } finally {
         clearTimeout(deadline);
+        for (const { label, triggerSelector } of layerInteractions.slice(attempts.length)) {
+          attempts.push({ label, triggerSelector, status: 'skipped', error: 'Scan stopped before interaction' });
+        }
         if (expired) sessions.delete(mobile);
         if (!shared || !sessions.has(mobile)) await context?.close().catch(() => {});
         timings.totalMs = performance.now() - started;

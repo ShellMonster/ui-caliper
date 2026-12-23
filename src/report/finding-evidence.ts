@@ -43,11 +43,6 @@ export interface ScanView extends Omit<PageScanResult, 'opticalSkipReason'> {
   readonly imageErrors?: readonly string[];
 }
 
-/** Coverage depends on executed analysis, never on the adapter's capture error text. */
-export function coverageView({ opticalSkipReason: _, ...view }: ScanView): PageScanResult {
-  return view;
-}
-
 const outcomes = {
   'confirmed-defect': { zh: '真实缺陷', en: 'Confirmed defect' },
   'design-tradeoff': { zh: '设计取舍', en: 'Design tradeoff' },
@@ -297,7 +292,7 @@ export function diffScanFindings(
     const a = indexFindings(left);
     const b = indexFindings(right);
     const coverage = left.length === 1 && comparableCoverage(left[0]);
-    const comparable = options.sameConfiguration && coverage && right.length === 1 &&
+    const comparable = options.sameConfiguration === true && coverage && right.length === 1 &&
       coverage === comparableCoverage(right[0]);
     for (const id of new Set([...a.findings.keys(), ...b.findings.keys()])) {
       const old = a.findings.get(id) ?? [];
@@ -311,8 +306,14 @@ export function diffScanFindings(
         for (const after of next) changes.push({ url, viewport, layer, status: 'ambiguous', after });
         continue;
       }
+      // Page totals cannot establish that a particular control still met this rule's
+      // pixel eligibility criteria. Without per-target probes only a matching finding
+      // on both sides provides direct optical evidence.
+      const needsPixels = RULE_CATALOG[f.rule]?.defaultMeasurement === 'pixels' ||
+        [...old, ...next].some(item => item.opticalMetrics || item.evidence?.measurement === 'pixels' ||
+          item.evidence?.measurement === 'pixel-estimate');
       const verified = comparable && targets.every(t => a.targets.has(t) && b.targets.has(t)) &&
-        (!f.opticalMetrics || right[0].analysis.coverage?.optical.executed);
+        (!needsPixels || (old.length && next.length && right[0].analysis.coverage?.optical.executed));
       const status = !verified ? 'unverified' : !old.length ? 'new' : next.length ? 'persisting' : 'resolved';
       changes.push({ url, viewport, layer, status, before: old[0], after: next[0] });
     }

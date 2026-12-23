@@ -1012,10 +1012,13 @@ export function runLayerBrowserProbe(cmd: LayerProbeCommand): unknown {
       if (cmd.explicitSurfaceSelector) {
         try {
           const candidate = document.querySelector<HTMLElement>(cmd.explicitSurfaceSelector);
-          if (isVisibleSurface(candidate)) matched = candidate;
+          if (isVisibleSurface(candidate) &&
+              candidate.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+              !candidate.closest('[hidden], [aria-hidden="true"]')) matched = candidate;
         } catch {
-          // ignore invalid selector
+          // An invalid explicit selector must never authorize an inferred substitute.
         }
+        if (!matched) return { found: false } satisfies LocatedLayerSurface;
       }
 
       if (!matched && triggerEl) {

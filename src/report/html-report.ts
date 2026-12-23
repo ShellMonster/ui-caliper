@@ -16,7 +16,7 @@ import {
   type ViewCoverageSummary,
 } from './coverage-summary.js';
 import {
-  describeFinding, coverageView, type ScanView,
+  describeFinding, type ScanView,
   formatSpacingMeasuredUnit,
   toReportFinding,
 } from './finding-evidence.js';
@@ -133,8 +133,8 @@ export function buildHtmlReport(
   };
   const totalFindings = results.reduce((sum, r) => sum + r.analysis.metrics.findingCount, 0);
   const totalCrops = results.reduce((sum, r) => sum + (r.crops?.length ?? 0), 0);
-  const reportCoverage = summarizeReportCoverage(results.map(coverageView), lang);
-  const viewCoverages = results.map((r) => summarizeViewCoverage(coverageView(r), lang));
+  const reportCoverage = summarizeReportCoverage(results, lang);
+  const viewCoverages = results.map((r) => summarizeViewCoverage(r, lang));
   const scorableScores: number[] = [];
   for (let i = 0; i < results.length; i++) {
     const res = results[i];
@@ -482,7 +482,7 @@ export async function writeScanReportFiles(
         ...view.analysis,
         findings: view.analysis.findings.map(f => toReportFinding(f, view)),
       },
-      coverageSummary: summarizeViewCoverage(coverageView(view), lang),
+      coverageSummary: summarizeViewCoverage(view, lang),
     }));
     await writeFile(jsonTarget, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     reportJsonPath = jsonTarget;

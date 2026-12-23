@@ -1,12 +1,14 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { diffScanFindings, type ScanView } from '../src/report/finding-evidence.js';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import { setTimeout as delay } from 'node:timers/promises';
+import { once } from 'node:events';
+import { summarizeReportCoverage, summarizeViewCoverage } from '../src/report/coverage-summary.js';
+import { sanitizeArtifactSlug } from '../src/runtime/node-pipeline.js';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { scanUrls, VIEWPORT_PRESETS } from '../src/adapters/web/browser.js';
 import { runDevAndScan } from '../src/adapters/web/dev-runner.js';
@@ -14,7 +16,15 @@ import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
 import { handleMcpJsonRpc, MAX_MCP_QUEUE_BYTES, startStdioMcpServer } from '../src/interfaces/mcp.js';
 
 const server = createServer((req, res) => {
-  res.writeHead(req.url === '/503' ? 503 : 200, { 'content-type': 'text/html' });
+  res.writeHead(req.url === '/503' || req.url === '/err' || req.url === '/' ? 503 : 200, { 'content-type': 'text/html' });
+  if (req.url === '/start') return res.end('<script>window.onload=()=>location.replace("/err")</script>');
+  if (req.url === '/err') return res.end('<button id="final">Error</button>');
+  if (req.url === '/frame') return res.end(`<iframe src="/err" onload="document.body.id='loaded'"></iframe><button>Ready</button>`);
+  if (req.url === '/layers') return res.end(`
+    <button id="ready" onclick="other.hidden=false">Open</button>
+    <div id="invisible" hidden>Not shown</div>
+    <div role="dialog" id="other" hidden><button id="unrelated">Unrelated</button></div>
+    <script>document.onkeydown = e => { if (e.key === 'Escape') other.hidden=true; }</script>`);
   const body = req.url === '/many'
     ? Array.from({ length: 24 }, (_, i) =>
         `<button style="width:104px;height:38px;background:white;color:#ccc;margin:10px" data-testid="b${i}">Button ${i}</button>`).join('')
@@ -71,7 +81,7 @@ it('surfaces HTTP errors in both scan modes and distinguishes total, partial and
 }, 20000);
 
 it('retains the base and records missing triggers and missing surfaces', async () => {
-  const { results } = await scanUrls({ ...light, urls: [origin], layerInteractions: [
+  const { results } = await scanUrls({ ...light, urls: [origin + '/ok'], layerInteractions: [
     { label: 'Missing', triggerSelector: '#missing' }, { label: 'No-op', triggerSelector: '#ready' },
   ] });
   expect(results).toHaveLength(1);
@@ -83,7 +93,7 @@ it('retains the base and records missing triggers and missing surfaces', async (
 it('skips oversized pixel allocations and preserves geometry even with overview enabled', async () => {
   let shots = 0;
   const { results: [view] } = await scanUrls({
-    urls: [origin], viewports: [{ id: 'large', label: 'large', width: 4096, height: 2500 }],
+    urls: [origin + '/ok'], viewports: [{ id: 'large', label: 'large', width: 4096, height: 2500 }],
     outDir: join(dir, 'large'), captureScreenshots: 'always', readySelector: '#ready',
     beforeScan: async page => { page.screenshot = async () => { shots++; throw new Error('unexpected'); }; },
   });
@@ -123,13 +133,20 @@ it('skips idle waiting on 100ms heartbeat pages and bounds SDK callbacks', async
 
 it('isolates four same-origin views, preserves order, and emulates touch only for phone presets', async () => {
   const urls = ['/first', '/second'].map(path => origin + path);
-  let active = 0;
+  const gates = Array.from({ length: 2 }, () => {
+    let release!: () => void;
+    const paired = new Promise<void>(resolve => { release = resolve; });
+    return { release, paired, arrived: 0 };
+  });
   let peak = 0;
+  let active = 0;
   const { results } = await scanUrls({
     ...light, urls, viewports: [...light.viewports, VIEWPORT_PRESETS['iphone-15']],
-    concurrency: 2, mobileEmulation: true, beforeScan: async (_, url) => {
+    concurrency: 2, mobileEmulation: true, beforeScan: async page => {
       peak = Math.max(peak, ++active);
-      await delay(url.endsWith('/first') ? 250 : 100);
+      const gate = gates[page.viewportSize()!.width === 393 ? 1 : 0];
+      if (++gate.arrived === 2) gate.release();
+      await gate.paired;
       active--;
     },
   });
@@ -161,14 +178,16 @@ it('pauses input and waits for drain, then recovers after oversized and malforme
   const input = new PassThrough({ highWaterMark: 1024 });
   const responses: { id: number | null; error?: { code: number } }[] = [];
   let release!: () => void;
+  let written!: () => void;
+  const blocked = new Promise<void>(resolve => { written = resolve; });
   const output = new Writable({ highWaterMark: 1, write(chunk, _, done) {
     responses.push(JSON.parse(chunk.toString()));
-    if (responses.length === 1) release = done;
+    if (responses.length === 1) { release = done; written(); }
     else done();
   } });
   const run = startStdioMcpServer(input, output);
   input.write('{"method":"ping","id":1}\n');
-  await delay(20);
+  await blocked;
   expect(input.isPaused()).toBe(true);
   expect(input.write('x'.repeat(MAX_MCP_QUEUE_BYTES + 1))).toBe(false);
   input.end('\n{\n{"method":"ping","id":2}');
@@ -179,7 +198,8 @@ it('pauses input and waits for drain, then recovers after oversized and malforme
 });
 
 it.runIf(process.platform !== 'win32')('rejects bad cwd and reaps the detached dev group after shell exit', async () => {
-  const opts = { port: 65534, command: 'sleep 30', timeoutMs: 1000 };
+  const opts = { port: Number(new URL(origin).port), host: '127.0.0.1',
+    command: `exec "${process.execPath}" -e 'setInterval(() => {}, 60000)'`, timeoutMs: 1000 };
   await expect(runDevAndScan({ ...opts, cwd: join(dir, 'absent') })).rejects.toThrow(/ENOENT/);
   const start = performance.now();
   await expect(runDevAndScan(opts)).rejects.toThrow(/Timed out/);
@@ -188,7 +208,10 @@ it.runIf(process.platform !== 'win32')('rejects bad cwd and reaps the detached d
   expect(elapsed).toBeLessThan(2200);
 
   const pidFile = join(dir, 'pid');
-  const command = `(trap '' TERM; exec sleep 30) & echo $! > "${pidFile}"; sleep 0.1; exit 0`;
+  const barrier = join(dir, 'child-ready');
+  await promisify(execFile)('mkfifo', [barrier]);
+  const command = `"${process.execPath}" -e 'process.on("SIGTERM", () => {});console.log(process.pid);setInterval(() => {}, 60000)' > "${barrier}" &
+    read pid < "${barrier}"; echo "$pid" > "${pidFile}"`;
   await expect(runDevAndScan({ ...opts, timeoutMs: 10000, command })).rejects.toThrow(/exited prematurely/);
   const pid = Number(await readFile(pidFile, 'utf8'));
   expect(pid).toBeGreaterThan(1);
@@ -216,10 +239,171 @@ it('matches semantic targets across renumbering and refuses ambiguous or unverif
   const before: ScanView = { ...view, layer, analysis: { ...view.analysis, findings: [first] } };
   const clean: ScanView = { ...view, layer: { ...layer, id: 'layer-5', index: 5 }, analysis: { ...view.analysis, findings: [] } };
   const diff = (after: ScanView) => diffScanFindings([before], [after], { sameConfiguration: true })[0].status;
-  expect(diff(clean)).toBe('resolved');
+  expect(diff(clean)).toBe('unverified');
+  const geometry = { ...first, axis: 'size' as const, rule: 'control-unexpected-wrap' as const, opticalMetrics: undefined };
+  const geometric = { ...before, analysis: { ...before.analysis, findings: [geometry] } };
+  expect(diffScanFindings([geometric], [clean], { sameConfiguration: true })[0].status).toBe('resolved');
+  expect(diffScanFindings([geometric], [clean], { sameConfiguration: 'false' as unknown as boolean })[0].status).toBe('unverified');
   expect(diff({ ...clean, analysis: { ...clean.analysis, findings: [{ ...first, id: 'F-999' }] } })).toBe('persisting');
   expect(diff({ ...clean, opticalSkipReason: 'screenshot-failed' })).toBe('unverified');
   expect(diff({ ...clean, scaleFactor: 3 })).toBe('unverified');
   expect(diff({ ...clean, analysis: { ...clean.analysis, decisions: [...clean.analysis.decisions, ...clean.analysis.decisions] } })).toBe('ambiguous');
   expect(diffScanFindings([before], [clean], { sameConfiguration: false })[0].status).toBe('unverified');
 });
+
+it('validates the final HTTP document including shorthand URLs, ignoring iframe responses and fragments', async () => {
+  const redirected = await mcp(['/start'], { readySelector: '#final' });
+  expect(redirected).toMatchObject({ isError: true, body: { views: [{ url: origin + '/err', httpStatus: 503, error: expect.stringContaining('503') }] } });
+  const allowed = await mcp(['/start'], { readySelector: '#final', allowHttpErrorStatus: true });
+  expect(allowed).toMatchObject({ isError: false, body: { views: [{ url: origin + '/err', httpStatus: 503 }] } });
+  const { results } = await scanUrls({ ...light, urls: [
+    origin.slice('http://'.length) + '/503', origin + '/frame#one', origin + '/frame#two',
+  ], sharedSession: true, readySelector: '#loaded' });
+  expect(results.map(view => view.httpStatus)).toEqual([503, 200, 200]);
+  expect(results.map(view => !!view.error)).toEqual([true, false, false]);
+  expect(summarizeViewCoverage(results[1]).available).toBe(true);
+  expect(summarizeReportCoverage(results).completeCoverageClaimed).toBe(false);
+}, 10000);
+
+it('never substitutes a different dialog for an explicit surface', async () => {
+  const { results } = await scanUrls({ ...light, urls: [origin + '/layers'],
+    layerInteractions: ['#absent', '#invisible', '[', '#other'].map(surfaceSelector => ({
+      label: surfaceSelector, triggerSelector: '#ready', surfaceSelector,
+    })) });
+  expect(results.map(r => r.layer?.label)).toEqual(['主页面', '#other']);
+  expect(results[0].layerAttempts?.map(a => a.status)).toEqual(['failed', 'failed', 'failed', 'succeeded']);
+  expect(buildCliSummaryJson(results)).toMatchObject({ partial: true, totalErrors: 3 });
+});
+
+it('does not resolve a dropped optical candidate even if other controls were measured', async () => {
+  const scan = (wide: boolean) => scanUrls({ ...light, urls: [origin + '/many'], readySelector: 'button',
+    checkPillOptical: true, beforeScan: async page => {
+      if (wide) await page.locator('[data-testid=b0]').evaluate(el => { el.style.width = '600px'; });
+    } });
+  const before = await scan(false);
+  const after = await scan(true);
+  expect([before, after].map(o => o.results[0].analysis.coverage?.optical.evaluated)).toEqual([24, 23]);
+  const changes = diffScanFindings(before.results, after.results, { sameConfiguration: true });
+  expect(changes.find(c => c.before?.subject.testId === 'b0' && c.before.rule === 'low-contrast-text')?.status).toBe('unverified');
+});
+
+it('stops recovery at the exhausted layer deadline and records unattempted steps', async () => {
+  const { results } = await scanUrls({ ...light, urls: [origin + '/ok'], timeoutMs: 1000,
+    layerInteractions: ['#missing', '#next'].map(triggerSelector => ({ label: triggerSelector, triggerSelector })) });
+  expect(results.at(-1)).toMatchObject({ phase: 'layers', error: expect.stringContaining('Timed out') });
+  expect(results[0].timings?.reloadCount).toBe(0);
+  expect(results[0].layerAttempts?.map(a => a.status)).toEqual(['failed', 'skipped']);
+});
+
+it.each(['early close', 'async error', 'last callback'])('settles MCP writes on %s without leaking listeners', async mode => {
+  const input = new PassThrough();
+  let complete!: (error?: Error) => void;
+  const output = new Writable({
+    highWaterMark: mode === 'early close' ? 1 : 4096,
+    write(_chunk, _encoding, done) {
+      complete = done;
+      output.emit('writing');
+    },
+  });
+  const writing = once(output, 'writing');
+  let settled = false;
+  const run = startStdioMcpServer(input, output).finally(() => { settled = true; });
+  input.end('{"method":"ping","id":1}\n');
+  await writing;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(settled).toBe(false);
+  if (mode === 'early close') {
+    output.destroy();
+    await expect(run).rejects.toThrow(/closed/);
+  } else if (mode === 'async error') {
+    complete(new Error('simulated EPIPE'));
+    await expect(run).rejects.toThrow(/EPIPE/);
+  } else {
+    complete();
+    await run;
+  }
+  for (const event of ['drain', 'close', 'error']) expect(output.listenerCount(event)).toBe(0);
+});
+
+it.runIf(process.platform !== 'win32').each(['SIGTERM', 'SIGINT'] as const)(
+  'cleans the detached group before propagating %s during readiness', async signal => {
+    const port = Number(new URL(origin).port);
+    // The child's HTTP request is a barrier proving the detached process is running.
+    const script = `require("node:http").get("${origin}/spawned/"+process.pid);setInterval(()=>{},60000)`;
+    const options = { command: `exec "${process.execPath}" -e '${script}'`, port, timeoutMs: 10000 };
+    const program = `import { runDevAndScan } from './src/adapters/web/dev-runner.ts';
+      runDevAndScan(${JSON.stringify(options)}).catch(() => {process.exitCode=1});`;
+    let detachedPid: number | undefined;
+    let notify!: () => void;
+    const spawned = new Promise<void>(resolve => { notify = resolve; });
+    const onRequest = (req: import('node:http').IncomingMessage) => {
+      if (req.url?.startsWith('/spawned/')) {
+        detachedPid = Number(req.url.slice('/spawned/'.length));
+        notify();
+      }
+    };
+    server.on('request', onRequest);
+    const parent = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', program], {
+      stdio: 'ignore',
+    });
+    const exited = once(parent, 'exit');
+    try {
+      await Promise.race([spawned, exited.then(() => { throw new Error('Parent exited before spawn'); })]);
+      expect(detachedPid).toBeGreaterThan(1);
+      parent.kill(signal);
+      const [code, reason] = await exited;
+      expect([code, reason]).toEqual([null, signal]);
+      expect(() => process.kill(detachedPid!, 0)).toThrow(/ESRCH/);
+    } finally {
+      server.off('request', onRequest);
+      if (parent.exitCode === null && parent.signalCode === null) parent.kill('SIGKILL');
+      if (detachedPid && detachedPid > 1) {
+        try { process.kill(detachedPid, 'SIGKILL'); } catch { /* already reaped */ }
+      }
+    }
+  }, 15000);
+
+it.runIf(process.platform !== 'win32')('refuses an overview FIFO without waiting for a reader or losing geometry', async () => {
+  const url = origin + '/ok';
+  const outDir = join(dir, 'fifo');
+  const shots = join(outDir, 'screenshots');
+  await mkdir(shots, { recursive: true });
+  const fifo = join(shots, `13inch_1_${sanitizeArtifactSlug(url)}.png`);
+  await promisify(execFile)('mkfifo', [fifo]);
+  const { results: [view] } = await scanUrls({ ...light, urls: [url], outDir, timeoutMs: 1000, captureScreenshots: 'always' });
+  expect(view.analysis.metrics.totalAtoms).toBe(1);
+  expect(view.imageErrors).toEqual([expect.stringContaining('Not a regular file')]);
+  expect(view.screenshotPath).toBeUndefined();
+  expect((await lstat(fifo)).isFIFO()).toBe(true);
+  expect(view.timings!.totalMs).toBeLessThan(1500);
+  console.log('FIFO rejected in ms', view.timings!.totalMs);
+}, 5000);
+
+it('retains geometry and never publishes a late screenshot after the shared deadline', async () => {
+  const url = origin + '/ok';
+  const outDir = join(dir, 'late');
+  let release!: (buffer: Buffer) => void;
+  const late = new Promise<Buffer>(resolve => { release = resolve; });
+  let timeout: number | undefined;
+  let path: string | undefined;
+  const { results: [view] } = await scanUrls({ ...light, urls: [url], outDir, timeoutMs: 1000,
+    captureScreenshots: 'always', beforeScan: async page => {
+      page.screenshot = async opts => {
+        timeout = opts?.timeout;
+        path = opts?.path;
+        return late;
+      };
+    } });
+  expect(timeout).toBeGreaterThan(0);
+  expect(timeout).toBeLessThanOrEqual(1000);
+  expect(path).toBeUndefined();
+  expect(view).toMatchObject({ phase: 'analysis', analysis: { metrics: { totalAtoms: 1 } } });
+  expect(view.imageErrors?.join(' ')).toMatch(/Timed out/);
+  expect(view.timings!.totalMs).toBeLessThan(2000);
+  const snapshot = JSON.stringify(view);
+  release(Buffer.from('late'));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(JSON.stringify(view)).toBe(snapshot);
+  await expect(lstat(join(outDir, 'screenshots', `13inch_1_${sanitizeArtifactSlug(url)}.png`))).rejects.toMatchObject({ code: 'ENOENT' });
+  console.log('late screenshot stopped in ms', view.timings!.totalMs);
+}, 5000);
