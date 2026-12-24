@@ -1,6 +1,10 @@
 import type { VisualAtom } from '../../../../../core/types/atom.js';
 import type { BoxRect } from '../../../../../core/types/bounds.js';
-import { getComposedClosest, isComposedDescendantOrSame } from '../../../page-shared/composed.js';
+import {
+  getComposedClosest,
+  isComposedDescendantOrSame,
+  isShadowRootInRealm,
+} from '../../../page-shared/composed.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ExtractorContext } from '../context.js';
@@ -106,14 +110,12 @@ interface SweepIdentityStore {
 
 const SWEEP_IDENTITY_SYMBOL = Symbol.for('ui-caliper.sweepIdentity');
 
-function resolvePersistentDomNodeId(el: Element, sessionId: string | undefined): string | undefined {
-  if (!sessionId) return undefined;
-  const host = globalThis as Record<symbol, SweepIdentityStore | undefined>;
-  let store = host[SWEEP_IDENTITY_SYMBOL];
-  if (!store || store.sessionId !== sessionId) {
-    store = { sessionId, map: new WeakMap<Element, string>(), nextId: 0 };
-    host[SWEEP_IDENTITY_SYMBOL] = store;
-  }
+function escapeAttrSelectorValue(raw: string): string | null {
+  if (/[\r\n\0]/.test(raw)) return null;
+  return raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function getWeakElementId(el: Element, store: SweepIdentityStore): string {
   let id = store.map.get(el);
   if (!id) {
     store.nextId++;
@@ -121,6 +123,69 @@ function resolvePersistentDomNodeId(el: Element, sessionId: string | undefined):
     store.map.set(el, id);
   }
   return id;
+}
+
+function createSweepIdentityResolver(sessionId: string | undefined): (el: Element) => string | undefined {
+  if (!sessionId) return () => undefined;
+  const host = globalThis as Record<symbol, SweepIdentityStore | undefined>;
+  let store = host[SWEEP_IDENTITY_SYMBOL];
+  if (!store || store.sessionId !== sessionId) {
+    store = { sessionId, map: new WeakMap<Element, string>(), nextId: 0 };
+    host[SWEEP_IDENTITY_SYMBOL] = store;
+  }
+  const activeStore = store;
+  const idCountCache = new WeakMap<Node, Map<string, number>>();
+  const testIdCountCache = new WeakMap<Node, Map<string, number>>();
+
+  const countInRoot = (
+    root: Node,
+    cacheMap: WeakMap<Node, Map<string, number>>,
+    attr: 'id' | 'data-testid',
+    value: string,
+  ): number => {
+    let perRoot = cacheMap.get(root);
+    if (!perRoot) {
+      perRoot = new Map<string, number>();
+      cacheMap.set(root, perRoot);
+    }
+    const cached = perRoot.get(value);
+    if (cached !== undefined) return cached;
+    const escaped = escapeAttrSelectorValue(value);
+    let count = 2;
+    if (escaped !== null && typeof (root as ParentNode).querySelectorAll === 'function') {
+      try {
+        count = (root as ParentNode).querySelectorAll(`[${attr}="${escaped}"]`).length;
+      } catch {
+        count = 2;
+      }
+    }
+    perRoot.set(value, count);
+    return count;
+  };
+
+  return (el: Element): string => {
+    const root = el.getRootNode();
+    const scopePrefix =
+      isShadowRootInRealm(root) && root.host
+        ? `sr:${getWeakElementId(root.host, activeStore)}:`
+        : '';
+    // 1. Root-wide unique `id` (including hidden `display:none` siblings)
+    const rawId = el.getAttribute('id');
+    if (rawId && rawId.length > 0 && countInRoot(root, idCountCache, 'id', rawId) === 1) {
+      return `${scopePrefix}id:${rawId}`;
+    }
+    // 2. Root-wide unique `data-testid` (including hidden `display:none` siblings)
+    const rawTestId = el.getAttribute('data-testid');
+    if (
+      rawTestId &&
+      rawTestId.length > 0 &&
+      countInRoot(root, testIdCountCache, 'data-testid', rawTestId) === 1
+    ) {
+      return `${scopePrefix}test:${rawTestId}`;
+    }
+    // 3. Persistent live `WeakMap<Element, string>` fallback
+    return `el:${getWeakElementId(el, activeStore)}`;
+  };
 }
 
 export function projectAtoms(
@@ -142,6 +207,7 @@ export function projectAtoms(
 
   const relations = createRelationResolvers(ctx, sample, visibility);
   const forms = createFormProjector(ctx, visibility, relations);
+  const resolveSweepDomNodeId = createSweepIdentityResolver(ctx.options.sweepSessionId);
 
   return candidateElements.map((item, idx) => {
     let cachedHasVisibleKbd: boolean | undefined;
@@ -376,9 +442,7 @@ export function projectAtoms(
       text: rawText || undefined,
       selector: buildSelector(item.el),
       testId: item.el.getAttribute('data-testid') ?? undefined,
-      ...(ctx.options.sweepSessionId
-        ? { domNodeId: resolvePersistentDomNodeId(item.el, ctx.options.sweepSessionId) }
-        : {}),
+      ...(ctx.options.sweepSessionId ? { domNodeId: resolveSweepDomNodeId(item.el) } : {}),
       role: rawRole,
       regionId: relations.getRegionId(item.el),
       ancestorAtomIds,

@@ -362,10 +362,116 @@ describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
       });
       expect(clonedSweep.analysis.crushes.length).toBe(1);
       expect(clonedSweep.analysis.crushes[0].crushedAtWidth).toBe(768);
+
+      // Positive TP: cloneNode(true) replacement of unique data-testid="save" (no id) across 1024/768/430
+      await page.setContent(`
+        <!doctype html>
+        <html>
+          <head>
+            <style>
+              body { margin: 24px; font-family: sans-serif; }
+              [data-testid="save"] { width: 340px; height: 36px; }
+              @media (max-width: 900px) and (min-width: 600px) {
+                [data-testid="save"] { width: 140px; }
+              }
+              @media (max-width: 599px) {
+                [data-testid="save"] { width: 320px; }
+              }
+            </style>
+          </head>
+          <body>
+            <main>
+              <div id="host"><button data-testid="save" type="button">Save</button></div>
+            </main>
+            <script>
+              window.addEventListener('resize', () => {
+                const oldBtn = document.querySelector('[data-testid="save"]');
+                if (oldBtn && oldBtn.parentNode) {
+                  oldBtn.parentNode.replaceChild(oldBtn.cloneNode(true), oldBtn);
+                }
+              });
+            </script>
+          </body>
+        </html>
+      `);
+      const clonedTestIdSweep = await runResponsiveSweep(page, {
+        baseWidths: [1024, 768, 430],
+        maxWidths: 3,
+        settleMs: 10,
+        lang: 'en',
+      });
+      expect(clonedTestIdSweep.analysis.crushes.length).toBe(1);
+      expect(clonedTestIdSweep.analysis.crushes[0].crushedAtWidth).toBe(768);
+
+      // Negative FP: two alternating visible/hidden Save buttons BOTH with data-testid="save" (NO id)
+      await page.setContent(`
+        <!doctype html>
+        <html>
+          <head>
+            <style>
+              body { margin: 24px; font-family: sans-serif; }
+              .desktop-wrap { display: block; }
+              .tablet-wrap { display: none; }
+              .desktop-wrap button { width: 340px; height: 36px; }
+              .tablet-wrap button { width: 140px; height: 36px; }
+              @media (max-width: 900px) and (min-width: 600px) {
+                .desktop-wrap { display: none; }
+                .tablet-wrap { display: block; }
+              }
+            </style>
+          </head>
+          <body>
+            <main>
+              <div class="desktop-wrap"><button data-testid="save" type="button">Save</button></div>
+              <div class="tablet-wrap"><button data-testid="save" type="button">Save</button></div>
+            </main>
+          </body>
+        </html>
+      `);
+      const altDupTestIdNoId = await runResponsiveSweep(page, {
+        baseWidths: [1024, 768, 430],
+        maxWidths: 3,
+        settleMs: 10,
+        lang: 'en',
+      });
+      expect(altDupTestIdNoId.analysis.crushes).toEqual([]);
+
+      // Negative FP: two alternating visible/hidden Save buttons BOTH with data-testid="save" AND distinct id="save-1"/"save-2"
+      await page.setContent(`
+        <!doctype html>
+        <html>
+          <head>
+            <style>
+              body { margin: 24px; font-family: sans-serif; }
+              .desktop-wrap { display: block; }
+              .tablet-wrap { display: none; }
+              .desktop-wrap button { width: 340px; height: 36px; }
+              .tablet-wrap button { width: 140px; height: 36px; }
+              @media (max-width: 900px) and (min-width: 600px) {
+                .desktop-wrap { display: none; }
+                .tablet-wrap { display: block; }
+              }
+            </style>
+          </head>
+          <body>
+            <main>
+              <div class="desktop-wrap"><button id="save-1" data-testid="save" type="button">Save</button></div>
+              <div class="tablet-wrap"><button id="save-2" data-testid="save" type="button">Save</button></div>
+            </main>
+          </body>
+        </html>
+      `);
+      const altDupTestIdWithIds = await runResponsiveSweep(page, {
+        baseWidths: [1024, 768, 430],
+        maxWidths: 3,
+        settleMs: 10,
+        lang: 'en',
+      });
+      expect(altDupTestIdWithIds.analysis.crushes).toEqual([]);
     } finally {
       await page.close();
     }
-  }, 25_000);
+  }, 30_000);
 
   it('Item 5 (Real Chromium): timeoutMs=1300 (with default optical enabled!) and stalled optical screenshot both degrade gracefully into imageErrors + phase:complete', async () => {
     const outDir = mkdtempSync(join(tmpdir(), 'caliper-pr3-budget1300-'));
