@@ -9,7 +9,7 @@
 export type CanonicalCoverageMode = 'standard' | 'enhanced';
 export type CanonicalColorScheme = 'light' | 'dark' | 'both';
 export type CanonicalConsentMode = 'isolate' | 'dismiss';
-export type CanonicalAdvisoryProfile = 'off' | 'craft' | 'ai-slop';
+export type CanonicalAdvisoryProfile = 'off' | 'craft' | 'ai-slop' | 'all';
 export type CanonicalSurfaceOption = 'auto' | 'app-workspace' | 'marketing-landing';
 
 export const MIN_FOLDS = 1;
@@ -25,6 +25,7 @@ export const VALID_ADVISORY_PROFILES: ReadonlySet<string> = new Set([
   'off',
   'craft',
   'ai-slop',
+  'all',
 ]);
 
 export const VALID_SURFACE_OPTIONS: ReadonlySet<string> = new Set([
@@ -46,12 +47,43 @@ export function validateAdvisoryProfileOption(
   fieldName = 'advisories',
 ): CanonicalAdvisoryProfile | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'string' || !VALID_ADVISORY_PROFILES.has(value)) {
+  if (typeof value !== 'string') {
     throw new RangeError(
-      `${fieldName} must be "off", "craft", or "ai-slop", got ${displayOptionValue(value)}`,
+      `${fieldName} must be "off", "craft", "ai-slop", "all", or comma-separated "ai-slop,craft", got ${displayOptionValue(value)}`,
     );
   }
-  return value as CanonicalAdvisoryProfile;
+  const trimmed = value.trim().toLowerCase();
+  if (VALID_ADVISORY_PROFILES.has(trimmed)) {
+    return trimmed as CanonicalAdvisoryProfile;
+  }
+  if (trimmed.includes(',')) {
+    const rawParts = trimmed.split(',').map((p) => p.trim());
+    if (rawParts.some((p) => p.length === 0)) {
+      throw new RangeError(
+        `${fieldName} must be "off", "craft", "ai-slop", "all", or comma-separated "ai-slop,craft", got ${displayOptionValue(value)}`,
+      );
+    }
+    const parts = new Set(rawParts);
+    if (parts.has('off')) {
+      throw new RangeError(
+        `${fieldName} cannot combine "off" with active advisory modes, got ${displayOptionValue(value)}`,
+      );
+    }
+    for (const part of parts) {
+      if (part !== 'craft' && part !== 'ai-slop' && part !== 'all') {
+        throw new RangeError(
+          `${fieldName} must be "off", "craft", "ai-slop", "all", or comma-separated "ai-slop,craft", got ${displayOptionValue(value)}`,
+        );
+      }
+    }
+    if (parts.has('all') || (parts.has('craft') && parts.has('ai-slop'))) {
+      return 'all';
+    }
+    return parts.has('ai-slop') ? 'ai-slop' : 'craft';
+  }
+  throw new RangeError(
+    `${fieldName} must be "off", "craft", "ai-slop", "all", or comma-separated "ai-slop,craft", got ${displayOptionValue(value)}`,
+  );
 }
 
 export function validateSurfaceOption(

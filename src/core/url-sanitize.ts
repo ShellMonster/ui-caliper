@@ -12,7 +12,94 @@ export const LOCAL_CDP_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'local
 const DEVTOOLS_PATH_RE = /(\/devtools\/(?:browser|page)\/)[^/?#\s'"`]+/gi;
 const SENSITIVE_QUERY_PARAM_RE =
   /([?&][^=&\s'"`#<>]*?(?:token|key|auth|secret|session|password|sig|jwt|code|state|nonce)[^=&\s'"`#<>]*=)[^&\s'"`#<>)]+/gi;
+const SENSITIVE_PARAM_NAME_RE =
+  /(?:token|secret|password|passwd|pwd|auth|api[_-]?key|jwt|bearer|session|sess|cookie|credential|cred|sig|signature|nonce|private|client[_-]?secret|access|refresh|oauth|otp|code|state)/i;
+const JWT_VALUE_RE = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
+const HIGH_ENTROPY_SECRET_RE = /^[A-Za-z0-9._~+/-]{24,}=*$/;
 const LOCAL_CDP_HOST_PORT_RE = /\b(?:127\.0\.0\.1|localhost|\[?::1\]?):\d+\b/gi;
+
+function isSensitiveParam(key: string, value: string): boolean {
+  if (SENSITIVE_PARAM_NAME_RE.test(key)) return true;
+  if (JWT_VALUE_RE.test(value)) return true;
+  if (HIGH_ENTROPY_SECRET_RE.test(value) && /[A-Za-z]/.test(value) && /[0-9]/.test(value)) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeHashRoute(rawHash: string): string {
+  if (!rawHash || rawHash === '#') return '';
+  const body = rawHash.slice(1);
+  // Strip sensitive query segment inside SPA hash routes like `#/cb?token=SECRET&tab=1`
+  const qIdx = body.indexOf('?');
+  if (qIdx >= 0) {
+    const hashPath = redactDevtoolsSegments(body.slice(0, qIdx));
+    const params = new URLSearchParams(body.slice(qIdx + 1));
+    const safePairs: string[] = [];
+    for (const [k, v] of params.entries()) {
+      if (isSensitiveParam(k, v)) continue;
+      safePairs.push(v === '' ? encodeURIComponent(k) : `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+    }
+    const qs = safePairs.length > 0 ? `?${safePairs.join('&')}` : '';
+    return hashPath || qs ? `#${hashPath}${qs}` : '';
+  }
+  // Handle OAuth-style `#access_token=SECRET&state=XYZ` fragments
+  if (body.includes('=')) {
+    const params = new URLSearchParams(body);
+    const safePairs: string[] = [];
+    for (const [k, v] of params.entries()) {
+      if (isSensitiveParam(k, v)) continue;
+      safePairs.push(v === '' ? encodeURIComponent(k) : `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+    }
+    return safePairs.length > 0 ? `#${safePairs.join('&')}` : '';
+  }
+  return `#${redactDevtoolsSegments(body)}`;
+}
+
+/**
+ * Sanitizes a URL for `provenance.key.requested` / route identity:
+ * - Always strips embedded credentials (`user:pass@`) and `/devtools/(browser|page)/<secret>` tokens.
+ * - Drops sensitive query/hash parameters (tokens, keys, auth, secrets, passwords, JWTs, high-entropy secrets).
+ * - Preserves non-sensitive route queries and SPA hash routes (e.g. `?q=http`, `#/en-US/form`) so distinct
+ *   routes do not collapse onto the same provenance key.
+ */
+export function sanitizeRouteUrlForProvenance(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '<redacted-url>';
+  try {
+    const u = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed);
+    if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
+      return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
+    }
+    const safePath = redactDevtoolsSegments(u.pathname);
+    const safeQueryPairs: string[] = [];
+    if (u.search.length > 1) {
+      const rawPairs = u.search.slice(1).split('&');
+      for (const pair of rawPairs) {
+        if (!pair) continue;
+        const eqIdx = pair.indexOf('=');
+        const rawKey = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;
+        const rawVal = eqIdx >= 0 ? pair.slice(eqIdx + 1) : '';
+        let decodedKey = rawKey;
+        let decodedVal = rawVal;
+        try {
+          decodedKey = decodeURIComponent(rawKey);
+          decodedVal = decodeURIComponent(rawVal);
+        } catch {
+          // keep raw tokens when malformed percent-encoding is present
+        }
+        if (isSensitiveParam(decodedKey, decodedVal)) continue;
+        safeQueryPairs.push(pair);
+      }
+    }
+    const safeSearch = safeQueryPairs.length > 0 ? `?${safeQueryPairs.join('&')}` : '';
+    const safeHash = sanitizeHashRoute(u.hash);
+    const prefix = trimmed.startsWith('//') ? `//${u.host}` : `${u.protocol}//${u.host}`;
+    return `${prefix}${safePath}${safeSearch}${safeHash}`;
+  } catch {
+    return sanitizeUrlForDisplay(trimmed);
+  }
+}
 
 function redactDevtoolsSegments(pathOrText: string): string {
   return pathOrText.replace(DEVTOOLS_PATH_RE, '$1<redacted>');

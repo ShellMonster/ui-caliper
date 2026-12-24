@@ -367,12 +367,26 @@ export function attachExtendedChannelsFromUnifiedWalk(params: {
   if (options.includeDynamicStyles === true) {
     const selectors: string[] = [];
     const seenSel = new Set<string>();
-    for (let i = 0; i < result.atoms.length && selectors.length < MAX_STYLE_TARGETS; i++) {
-      const sel = result.atoms[i].selector;
-      if (sel && !seenSel.has(sel)) {
+    const addSel = (sel: string | undefined): void => {
+      if (sel && selectors.length < MAX_STYLE_TARGETS && !seenSel.has(sel)) {
         seenSel.add(sel);
         selectors.push(sel);
       }
+    };
+    // Prioritize DOM-level pageMeta offenders (images, container overflows, horizontal overflow,
+    // occluded controls) which are often not included in result.atoms.
+    const pm = result.pageMeta;
+    if (pm) {
+      addSel(pm.horizontalOverflowSelector);
+      for (const img of pm.distortedImages ?? []) addSel(img.selector);
+      for (const ov of pm.containerOverflows ?? []) {
+        addSel(ov.offenderSelector);
+        addSel(ov.containerSelector);
+      }
+      for (const occ of pm.occludedControls ?? []) addSel(occ.occludedSelector);
+    }
+    for (let i = 0; i < result.atoms.length && selectors.length < MAX_STYLE_TARGETS; i++) {
+      addSel(result.atoms[i].selector);
     }
     dynamicStyles = collectStyleFactsInBrowser(document, {
       targetSelectors: selectors.length > 0 ? selectors : undefined,

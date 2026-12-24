@@ -200,9 +200,28 @@ export function detectSweepFractures(
   return fractures;
 }
 
+function buildUniqueAtomMap(
+  atoms: readonly SweepAtomSummary[],
+): { readonly unique: Map<string, SweepAtomSummary>; readonly ambiguous: Set<string> } {
+  const unique = new Map<string, SweepAtomSummary>();
+  const ambiguous = new Set<string>();
+  for (const a of atoms) {
+    if (ambiguous.has(a.identity)) continue;
+    if (unique.has(a.identity)) {
+      unique.delete(a.identity);
+      ambiguous.add(a.identity);
+    } else {
+      unique.set(a.identity, a);
+    }
+  }
+  return { unique, ambiguous };
+}
+
 /**
  * Evaluates non-monotonic crushes on a single descending 3-width adjacent sliding window
  * `(wider, mid, narrower)` so callers never need to retain more than 3 full summaries in memory.
+ * Skips any identity that occurs more than once within any of the 3 widths to prevent
+ * cross-matching distinct controls that share a generic truncated selector.
  */
 export function detectSweepCrushesInTriple(
   wider: SweepWidthSummary,
@@ -211,15 +230,18 @@ export function detectSweepCrushesInTriple(
   seenCrushes: Set<string>,
   lang: ReportLang = 'zh',
 ): readonly SweepNonMonotonicCrush[] {
-  const crushes: SweepNonMonotonicCrush[] = [];
-  const widerMap = new Map<string, SweepAtomSummary>();
-  for (const a of wider.atoms) widerMap.set(a.identity, a);
-  const narrowerMap = new Map<string, SweepAtomSummary>();
-  for (const a of narrower.atoms) narrowerMap.set(a.identity, a);
+  const [wSum, mSum, nSum] = [wider, mid, narrower].sort((a, b) => b.width - a.width);
+  if (!(wSum.width > mSum.width && mSum.width > nSum.width)) return [];
 
-  for (const m of mid.atoms) {
-    const wAtom = widerMap.get(m.identity);
-    const nAtom = narrowerMap.get(m.identity);
+  const crushes: SweepNonMonotonicCrush[] = [];
+  const widerIdx = buildUniqueAtomMap(wSum.atoms);
+  const midIdx = buildUniqueAtomMap(mSum.atoms);
+  const narrowerIdx = buildUniqueAtomMap(nSum.atoms);
+
+  for (const m of midIdx.unique.values()) {
+    if (widerIdx.ambiguous.has(m.identity) || narrowerIdx.ambiguous.has(m.identity)) continue;
+    const wAtom = widerIdx.unique.get(m.identity);
+    const nAtom = narrowerIdx.unique.get(m.identity);
     if (!wAtom || !nAtom) continue;
     if (wAtom.kind !== m.kind || nAtom.kind !== m.kind) continue;
 
@@ -227,7 +249,7 @@ export function detectSweepCrushesInTriple(
     const mW = m.rect.width;
     const nW = nAtom.rect.width;
     if (wW >= 80 && mW > 0 && mW < wW * 0.55 && nW - mW >= 40 && mW < nW * 0.7) {
-      const key = `${m.identity}@${mid.width}`;
+      const key = `${m.identity}@${mSum.width}`;
       if (seenCrushes.has(key)) continue;
       seenCrushes.add(key);
       crushes.push({
@@ -236,16 +258,16 @@ export function detectSweepCrushesInTriple(
         affectsGate: false,
         identity: m.identity,
         selector: m.selector,
-        crushedAtWidth: mid.width,
-        widerWidth: wider.width,
-        narrowerWidth: narrower.width,
+        crushedAtWidth: mSum.width,
+        widerWidth: wSum.width,
+        narrowerWidth: nSum.width,
         widthAtWider: round2(wW),
         widthAtCrushed: round2(mW),
         widthAtNarrower: round2(nW),
         message: pickLang(
           lang,
-          `非单调挤压：${m.selector} 在 ${mid.width}px 被压窄至 ${round2(mW)}px（${wider.width}px 为 ${round2(wW)}px，更窄 ${narrower.width}px 反弹至 ${round2(nW)}px）`,
-          `Non-monotonic crush: ${m.selector} narrowed to ${round2(mW)}px at ${mid.width}px (${round2(wW)}px at ${wider.width}px, rebounded to ${round2(nW)}px at ${narrower.width}px)`,
+          `非单调挤压：${m.selector} 在 ${mSum.width}px 被压窄至 ${round2(mW)}px（${wSum.width}px 为 ${round2(wW)}px，更窄 ${nSum.width}px 反弹至 ${round2(nW)}px）`,
+          `Non-monotonic crush: ${m.selector} narrowed to ${round2(mW)}px at ${mSum.width}px (${round2(wW)}px at ${wSum.width}px, rebounded to ${round2(nW)}px at ${nSum.width}px)`,
         ),
       });
     }

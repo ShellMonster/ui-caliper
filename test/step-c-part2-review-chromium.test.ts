@@ -415,8 +415,10 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
         (f) => f.rule === 'low-contrast-text' && f.subject.selector === '#pay',
       ),
     ).toBe(true);
-    // Raw query string must NOT leak in emitted provenance/url
-    expect(JSON.stringify(beforeBadDesktop.results[0])).not.toContain('?bad');
+    // Non-sensitive route query is preserved in provenance.key.requested while top-level url stays redacted;
+    // urlFingerprint still distinguishes different queries.
+    expect(beforeBadDesktop.results[0].url).not.toContain('?bad');
+    expect(beforeBadDesktop.results[0].provenance?.key.requested).toContain('/pay?bad');
     expect(beforeBadDesktop.results[0].provenance?.urlFingerprint).toMatch(/^[0-9a-f]{64}$/);
 
     // Case A: Only query changed (?bad -> ?good)

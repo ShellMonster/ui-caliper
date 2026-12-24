@@ -9,7 +9,7 @@ import type { AnalyzeAdvisoriesInput } from './types.js';
 import { evaluateTypographySignals } from './typography.js';
 
 /**
- * Pure L3 advisory entrypoint (`mode: 'off' | 'ai-slop' | 'craft'`).
+ * Pure L3 advisory entrypoint (`mode: 'off' | 'ai-slop' | 'craft' | 'all'`).
  * - Returns `undefined` when `mode === 'off'` (zero collection, zero evaluation, zero output).
  * - Never touches L0 findings, `gridScore`, redlines, crops, or exit gates.
  */
@@ -19,6 +19,57 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
   }
 
   const lang = input.lang ?? 'en';
+
+  if (input.mode === 'all') {
+    const aiSlop = analyzeAdvisories({ ...input, mode: 'ai-slop' })!;
+    const craft = analyzeAdvisories({ ...input, mode: 'craft' })!;
+    const surface = aiSlop.surface ?? craft.surface;
+    const coverage = {
+      eligible: aiSlop.coverage.eligible + craft.coverage.eligible,
+      evaluated: aiSlop.coverage.evaluated + craft.coverage.evaluated,
+      skipped: aiSlop.coverage.skipped + craft.coverage.skipped,
+      truncated: aiSlop.coverage.truncated + craft.coverage.truncated,
+    };
+    const ruleSkips = [...aiSlop.ruleSkips, ...craft.ruleSkips];
+    const excludedBySpec = [...aiSlop.excludedBySpec, ...craft.excludedBySpec];
+    if (aiSlop.state === 'skipped' && craft.state === 'skipped') {
+      const skipReason =
+        aiSlop.skipReason === craft.skipReason
+          ? aiSlop.skipReason
+          : `${aiSlop.skipReason}; ${craft.skipReason}`;
+      return {
+        version: 1,
+        ...(surface ? { surface } : {}),
+        state: 'skipped',
+        mode: 'all',
+        skipReason,
+        coverage,
+        ruleSkips,
+        excludedBySpec,
+        items: [],
+      };
+    }
+    const combinedItems: Array<
+      | (typeof aiSlop extends { state: 'measured'; items: readonly (infer A)[] } ? A : never)
+      | (typeof craft extends { state: 'measured'; items: readonly (infer C)[] } ? C : never)
+    > = [];
+    if (aiSlop.state === 'measured') {
+      for (const item of aiSlop.items) combinedItems.push(item as never);
+    }
+    if (craft.state === 'measured') {
+      for (const item of craft.items) combinedItems.push(item as never);
+    }
+    return {
+      version: 1,
+      ...(surface ? { surface } : {}),
+      state: 'measured',
+      mode: 'all',
+      coverage,
+      ruleSkips,
+      excludedBySpec,
+      items: combinedItems as Extract<AdvisoryResult, { state: 'measured'; mode: 'all' }>['items'],
+    };
+  }
 
   if (input.mode === 'craft') {
     const eligible = CRAFT_ADVISORY_IDS.length;

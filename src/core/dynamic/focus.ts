@@ -350,33 +350,6 @@ export function evaluateFocusProbePixels(
       ? contrastSamples[Math.floor(contrastSamples.length / 2)]
       : undefined;
 
-  // SC 2.4.13 (AAA): Passes whenever pixels changing with >= 3:1 contrast cover >= 2x perimeter area
-  // regardless of any additional low-contrast interior hover/focus tint.
-  if (highContrastAreaCssPx2 < requiredAreaCssPx2) {
-    referenceItems.push({
-      autoFix: false,
-      affectsScore: false,
-      affectsGate: false,
-      id: 'focus-appearance',
-      level: 'info',
-      basis: 'platform-recommendation',
-      action: 'review',
-      source: 'WCAG 2.2 SC 2.4.13 Focus Appearance — simulated CDP focus probe',
-      message: pickLang(
-        lang,
-        `[模拟证据] ${input.selector} 焦点指示器有效面积 ${highContrastAreaCssPx2}px²（参考周界 ${requiredAreaCssPx2}px²，前后对比度 ${medianContrast !== undefined ? round2(medianContrast) : '—'}:1）`,
-        `[Simulated evidence] Focus indicator on ${input.selector} measured ${highContrastAreaCssPx2}px² high-contrast area vs ${requiredAreaCssPx2}px² reference (contrast ${medianContrast !== undefined ? round2(medianContrast) : 'n/a'}:1)`,
-      ),
-      atomIds,
-      limitations: ['simulated-cdp-force-pseudo-state'],
-      measured: {
-        areaCssPx2: highContrastAreaCssPx2,
-        requiredAreaCssPx2,
-        ...(medianContrast !== undefined ? { ratio: round2(medianContrast) } : {}),
-      },
-    });
-  }
-
   // Real focus-ring clipping check:
   // 1. When computed `expectedOutwardRingPx` (outlineWidth + outlineOffset / outward shadow) is
   //    supplied, compare the ring's exact CSS outer bound against available clip clearance per side
@@ -454,6 +427,44 @@ export function evaluateFocusProbePixels(
         clippedEdges.push('right');
       }
     }
+  }
+
+  // SC 2.4.13 (AAA): Passes whenever pixels changing with >= 3:1 contrast cover >= 2x perimeter area
+  // regardless of any additional low-contrast interior hover/focus tint.
+  // When completely visible, unclipped, and high-contrast (>= 3:1), allow a 10% rounded-corner /
+  // anti-aliasing perimeter tolerance so valid 2px rounded focus rings don't false-fire by 1-10%.
+  const applyAaPerimeterTolerance =
+    rawVisibleFraction >= 1 - 1e-6 &&
+    clippedEdges.length === 0 &&
+    medianContrast !== undefined &&
+    medianContrast >= FOCUS_APPEARANCE_MIN_CONTRAST;
+  const effectiveRequiredAreaCssPx2 = applyAaPerimeterTolerance
+    ? round2(requiredAreaCssPx2 * 0.9)
+    : requiredAreaCssPx2;
+
+  if (highContrastAreaCssPx2 < effectiveRequiredAreaCssPx2) {
+    referenceItems.push({
+      autoFix: false,
+      affectsScore: false,
+      affectsGate: false,
+      id: 'focus-appearance',
+      level: 'info',
+      basis: 'platform-recommendation',
+      action: 'review',
+      source: 'WCAG 2.2 SC 2.4.13 Focus Appearance — simulated CDP focus probe',
+      message: pickLang(
+        lang,
+        `[模拟证据] ${input.selector} 焦点指示器有效面积 ${highContrastAreaCssPx2}px²（参考周界 ${requiredAreaCssPx2}px²，前后对比度 ${medianContrast !== undefined ? round2(medianContrast) : '—'}:1）`,
+        `[Simulated evidence] Focus indicator on ${input.selector} measured ${highContrastAreaCssPx2}px² high-contrast area vs ${requiredAreaCssPx2}px² reference (contrast ${medianContrast !== undefined ? round2(medianContrast) : 'n/a'}:1)`,
+      ),
+      atomIds,
+      limitations: ['simulated-cdp-force-pseudo-state'],
+      measured: {
+        areaCssPx2: highContrastAreaCssPx2,
+        requiredAreaCssPx2,
+        ...(medianContrast !== undefined ? { ratio: round2(medianContrast) } : {}),
+      },
+    });
   }
 
   if (clippedEdges.length > 0 && clip) {

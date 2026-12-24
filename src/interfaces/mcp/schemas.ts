@@ -190,9 +190,9 @@ export const MCP_TOOLS = [
         },
         advisories: {
           type: 'string',
-          enum: ['off', 'craft', 'ai-slop'],
+          enum: ['off', 'craft', 'ai-slop', 'all', 'ai-slop,craft', 'craft,ai-slop'],
           description:
-            'Optional L3 design advisories ("off" default, "craft", or "ai-slop"). Written to full reports when outDir is set; never enters legacy T0 findings, gridScore, or exit gates.',
+            'Optional L3 design advisories ("off" default, "craft", "ai-slop", "all", or "ai-slop,craft"). Written to full reports when outDir is set; never enters legacy T0 findings, gridScore, or exit gates.',
         },
         surface: {
           type: 'string',

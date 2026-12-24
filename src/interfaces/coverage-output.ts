@@ -223,6 +223,21 @@ export function formatCliViewCoverageLines(
         const sigIds = item.signals.map((s) => s.id).join(', ');
         lines.push(`       · [${sigIds || 'ai-slop'}] ${item.message}`);
       }
+    } else if (advisories.mode === 'all') {
+      const surfaceTag = advisories.surface ? ` · ${advisories.surface}` : '';
+      lines.push(
+        en
+          ? `     L3 advisories (all${surfaceTag} · non-scoring/non-gating): ${advisories.items.length} item(s)`
+          : `     L3 建议（all${surfaceTag} · 不计分/不阻断）：${advisories.items.length} 项`,
+      );
+      for (const item of advisories.items) {
+        if ('signals' in item) {
+          const sigIds = item.signals.map((s) => s.id).join(', ');
+          lines.push(`       · [${sigIds || 'ai-slop'}] ${item.message}`);
+        } else {
+          lines.push(`       · [${item.id}] ${item.message}`);
+        }
+      }
     }
   }
   return lines;

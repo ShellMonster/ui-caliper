@@ -99,8 +99,9 @@ export function collectOpticalOcclusionMasks(
         if (
           !bestPanel &&
           hasOpaquePaint &&
-          os.zIndex !== 'auto' &&
-          (Number.parseInt(os.zIndex, 10) || 0) > 0
+          Number.parseFloat(os.opacity) >= 0.2 &&
+          (os.position === 'absolute' ||
+            (os.zIndex !== 'auto' && (Number.parseInt(os.zIndex, 10) || 0) > 0))
         ) {
           bestPanel = occ;
         }
@@ -141,6 +142,17 @@ export function collectOpticalOcclusionMasks(
       hitOcc =
         findForegroundOccluder(cand.el, midX, Math.max(1, Math.min(vh - 1, visB - dy))) ??
         findForegroundOccluder(cand.el, midX, Math.max(1, Math.min(vh - 1, visT + dy)));
+    }
+    if (!hitOcc && visW >= 24 && visH >= 14) {
+      const lx = Math.max(1, Math.min(vw - 1, visL + dx));
+      const rx = Math.max(1, Math.min(vw - 1, visR - dx));
+      const by = Math.max(1, Math.min(vh - 1, visB - dy));
+      const ty = Math.max(1, Math.min(vh - 1, visT + dy));
+      hitOcc =
+        findForegroundOccluder(cand.el, lx, by) ??
+        findForegroundOccluder(cand.el, rx, by) ??
+        findForegroundOccluder(cand.el, lx, ty) ??
+        findForegroundOccluder(cand.el, rx, ty);
     }
     if (!hitOcc) continue;
 

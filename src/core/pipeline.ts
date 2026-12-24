@@ -32,7 +32,7 @@ export function analyzeAtomsAndOptical(
 export function analyzeAtomsAndOptical(
   input: CoreAtomAnalysisInput084 & {
     readonly analyzerOptions: AnalyzerOptions084 &
-      ({ readonly advisories: 'ai-slop' } | { readonly layoutSpec: LayoutSpecV2Document });
+      ({ readonly advisories: 'ai-slop' | 'all' } | { readonly layoutSpec: LayoutSpecV2Document });
   },
 ): ExtendedRailGridAnalysis;
 export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAnalysis;

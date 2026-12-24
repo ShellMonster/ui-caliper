@@ -60,8 +60,19 @@ function buildSweepAtomIdentity(atom: {
   testId?: string;
   selector: string;
   kind: string;
+  regionId?: string;
+  text?: string;
+  label?: string;
 }): string {
-  return atom.testId ? `test:${atom.testId}` : `${atom.kind}:${atom.selector}`;
+  if (atom.testId) return `test:${atom.testId}`;
+  if (atom.selector.startsWith('#') && !atom.selector.includes(' ')) {
+    return `${atom.kind}:${atom.selector}`;
+  }
+  const normText = (atom.text ?? atom.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
+  const region = atom.regionId ?? '';
+  return normText
+    ? `${atom.kind}:${region}:${atom.selector}:${normText}`
+    : `${atom.kind}:${region}:${atom.selector}`;
 }
 
 /**

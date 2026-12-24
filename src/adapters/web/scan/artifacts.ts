@@ -29,7 +29,7 @@ export async function captureOverlayScreenshot(
       options: { showGlobalRails, showHud: true },
     });
     await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-    await savePng(screenshotPath, await capturePng(page, budget), budget);
+    await savePng(screenshotPath, await capturePng(page, budget, undefined, 250), budget);
   } finally {
     await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
   }
@@ -70,7 +70,7 @@ export async function captureFindingCrops(
         },
       });
       await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-      await savePng(shotPath, await capturePng(page, budget, item.clip), budget);
+      await savePng(shotPath, await capturePng(page, budget, item.clip, 250), budget);
     } catch (err) {
       imageErrors.push(`crop ${item.id}: ${errorText(err)}`);
       if (budget?.signal.aborted || page.isClosed()) break;

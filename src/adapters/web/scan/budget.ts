@@ -130,6 +130,7 @@ export interface OpenPageOptions
 
 export interface ScanBudget {
   readonly remaining: () => number;
+  readonly totalMs?: number;
   readonly signal: AbortSignal;
   readonly cancelled: Promise<never>;
   readonly checkOutputPath?: Awaited<ReturnType<typeof protectNativeInputs>>;
@@ -300,7 +301,13 @@ export function createTargetDeadline(
   };
 
   return {
-    budget: { signal: controller.signal, remaining, cancelled: cancellation, checkOutputPath },
+    budget: {
+      signal: controller.signal,
+      remaining,
+      totalMs: navTimeoutMs,
+      cancelled: cancellation,
+      checkOutputPath,
+    },
     isExpired: () => expired,
     setPhase: (next) => {
       phase = next;

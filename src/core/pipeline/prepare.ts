@@ -18,6 +18,10 @@ import { validateSafeAreaInsets, validateSnapshotSafeArea } from '../evidence/sa
 import { validateViewportDimensions } from '../geometry.js';
 import { validateLayoutMargins } from '../guidelines.js';
 import { normalizeReportLang } from '../i18n.js';
+import {
+  validateAdvisoryProfileOption,
+  validateSurfaceOption,
+} from '../options-validation.js';
 import type { PillOpticalOptions } from '../optical/primitives.js';
 import { retainCanonicalAtoms } from '../order.js';
 import type { PixelImage } from '../png-codec.js';
@@ -194,28 +198,23 @@ export function preparePipelineInput(
   if (input.enableComparisons !== undefined && typeof input.enableComparisons !== 'boolean') {
     throw new TypeError(`enableComparisons must be a boolean, got ${typeof input.enableComparisons}`);
   }
-  const rawAdvisories = input.analyzerOptions?.advisories as unknown;
-  if (
-    rawAdvisories !== undefined &&
-    rawAdvisories !== 'off' &&
-    rawAdvisories !== 'craft' &&
-    rawAdvisories !== 'ai-slop'
-  ) {
-    throw new RangeError(
-      `advisories must be "off", "craft", or "ai-slop", got ${typeof rawAdvisories === 'string' ? `"${rawAdvisories}"` : String(rawAdvisories)}`,
-    );
-  }
-  const rawSurface = input.analyzerOptions?.surface as unknown;
-  if (
-    rawSurface !== undefined &&
-    rawSurface !== 'auto' &&
-    rawSurface !== 'app-workspace' &&
-    rawSurface !== 'marketing-landing'
-  ) {
-    throw new RangeError(
-      `surface must be "auto", "app-workspace", or "marketing-landing", got ${typeof rawSurface === 'string' ? `"${rawSurface}"` : String(rawSurface)}`,
-    );
-  }
+  const normalizedAdvisories = validateAdvisoryProfileOption(
+    input.analyzerOptions?.advisories,
+    'advisories',
+  );
+  validateSurfaceOption(input.analyzerOptions?.surface, 'surface');
+  const normalizedInput: CoreAtomAnalysisInput084 =
+    normalizedAdvisories !== undefined &&
+    input.analyzerOptions &&
+    normalizedAdvisories !== input.analyzerOptions.advisories
+      ? {
+          ...input,
+          analyzerOptions: {
+            ...input.analyzerOptions,
+            advisories: normalizedAdvisories,
+          },
+        }
+      : input;
   const occlusionIndex = createOpticalOcclusionIndex(input.opticalOcclusions);
   const opticalOcclusionOverflow = validateOpticalOcclusionOverflow(
     input.opticalOcclusionOverflow,
@@ -243,7 +242,7 @@ export function preparePipelineInput(
       : undefined;
 
   return {
-    input,
+    input: normalizedInput,
     platform,
     unit,
     lang,

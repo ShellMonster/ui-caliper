@@ -9,6 +9,7 @@ import {
   validateExtendedWebRequestOptions,
 } from '../../../core/options-validation.js';
 import { MAX_PNG_PIXELS } from '../../../core/png-codec.js';
+import { sanitizeRouteUrlForProvenance } from '../../../core/url-sanitize.js';
 import type { LayerAttempt, ScanView } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { sanitizeArtifactSlug } from '../../../runtime/node-pipeline.js';
@@ -521,8 +522,8 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
           multiLayerEnabled,
           {
             ordinal: failedOrd,
-            requested: redactEndpointUrl(url),
-            effective: redactEndpointUrl(rawEffUrl),
+            requested: sanitizeRouteUrlForProvenance(url),
+            effective: sanitizeRouteUrlForProvenance(rawEffUrl),
             platform: 'web',
             profile: vp.id,
             width: vp.width,

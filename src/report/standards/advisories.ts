@@ -66,7 +66,7 @@ export function renderAdvisoriesHtmlSection(
         .join('');
       bodyHtml = `<p>${escapeHtml(item.message)}</p><table><thead><tr><th>Signal</th><th>Dimension</th><th>Actual</th><th>Threshold</th><th>Samples</th></tr></thead><tbody>${signalRows}</tbody></table>`;
     }
-  } else {
+  } else if (result.mode === 'craft') {
     if (result.items.length === 0) {
       bodyHtml = `<p class="standards-empty">${lang === 'zh' ? '无工作台 craft 建议。' : 'No workspace craft advisories.'}</p>`;
     } else {
@@ -77,6 +77,30 @@ export function renderAdvisoriesHtmlSection(
         )
         .join('');
       bodyHtml = `<ul class="standards-craft-list">${list}</ul>`;
+    }
+  } else {
+    if (result.items.length === 0) {
+      bodyHtml = `<p class="standards-empty">${lang === 'zh' ? '无 L3 建议。' : 'No L3 advisories.'}</p>`;
+    } else {
+      const chunks: string[] = [];
+      for (const item of result.items) {
+        if ('signals' in item) {
+          const signalRows = item.signals
+            .map(
+              (sig) =>
+                `<tr><td><code>${escapeHtml(sig.id)}</code></td><td>${escapeHtml(sig.dimension)}</td><td>${escapeHtml(sig.actual)}</td><td>${escapeHtml(sig.threshold)}</td><td>${escapeHtml(sig.sampleSize)}</td></tr>`,
+            )
+            .join('');
+          chunks.push(
+            `<p>${escapeHtml(item.message)}</p><table><thead><tr><th>Signal</th><th>Dimension</th><th>Actual</th><th>Threshold</th><th>Samples</th></tr></thead><tbody>${signalRows}</tbody></table>`,
+          );
+        } else {
+          chunks.push(
+            `<ul class="standards-craft-list"><li><code>${escapeHtml(item.id)}</code>: ${escapeHtml(item.message)} (<code>${escapeHtml(item.atomIds.join(', '))}</code>)</li></ul>`,
+          );
+        }
+      }
+      bodyHtml = chunks.join('');
     }
   }
 

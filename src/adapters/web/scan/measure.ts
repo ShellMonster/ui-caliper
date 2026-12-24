@@ -7,6 +7,7 @@ import type { FocusProbeEvaluation } from '../../../core/dynamic/focus.js';
 import type { LockShiftComparison } from '../../../core/dynamic/lock-shift.js';
 import type { ResponsiveSweepAnalysis } from '../../../core/dynamic/sweep.js';
 import { normalizeReportLang } from '../../../core/i18n.js';
+import { validateAdvisoryProfileOption } from '../../../core/options-validation.js';
 import { analyzeAtomsAndOptical084 } from '../../../core/pipeline.js';
 import { analyzePixelFallback } from '../../../core/pixel-fallback.js';
 import { MAX_PNG_DIMENSION, MAX_PNG_PIXELS } from '../../../core/png-codec.js';
@@ -22,6 +23,7 @@ import type { ExtractedPageContext, ReadState, UnscorableReason } from '../../..
 import type { ScanView, ViewProvenance, WebScanTimings } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { UI_CALIPER_VERSION } from '../../../core/version.js';
+import { sanitizeRouteUrlForProvenance } from '../../../core/url-sanitize.js';
 import { attachCropPathsToAnalysis } from '../../../runtime/node-pipeline.js';
 import {
   computeSessionPartitionFingerprint,
@@ -88,13 +90,17 @@ export async function extractView(
     v2Flags?.extendedChecks === true ||
     v2Flags?.coverageMode === 'enhanced' ||
     v2Flags?.opticalV2 === true;
+  const normalizedAdvisories = validateAdvisoryProfileOption(v2Flags?.advisories, 'advisories');
   const includeWorkspace =
-    v2Flags?.advisories === 'craft' ||
-    v2Flags?.advisories === 'ai-slop' ||
+    normalizedAdvisories === 'craft' ||
+    normalizedAdvisories === 'ai-slop' ||
+    normalizedAdvisories === 'all' ||
     v2Flags?.layoutSpecVersion === 2 ||
     v2Flags?.coverageMode === 'enhanced';
   const includeStyles =
-    v2Flags?.advisories === 'ai-slop' || v2Flags?.layoutSpecVersion === 2;
+    normalizedAdvisories === 'ai-slop' ||
+    normalizedAdvisories === 'all' ||
+    v2Flags?.layoutSpecVersion === 2;
   const includeDynamicStyles = v2Flags?.rootCause === true;
 
   const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
@@ -285,7 +291,8 @@ export async function measureView(
   const opticalV2 = options.opticalV2 === true;
   const rootCause = options.rootCause === true;
   const coverageMode = enhanced?.coverageMode ?? options.coverageMode ?? 'standard';
-  const advisoriesMode: AdvisoryProfile = options.analyzerOptions?.advisories ?? 'off';
+  const advisoriesMode: AdvisoryProfile =
+    validateAdvisoryProfileOption(options.analyzerOptions?.advisories, 'advisories') ?? 'off';
   const wantPixelFallback =
     coverageMode === 'enhanced' && extracted.atoms.length === 0;
 
@@ -341,11 +348,11 @@ export async function measureView(
   );
 
   const rawPageUrl = page.url();
-  const safeRequestedUrl = redactEndpointUrl(enhanced?.requestedUrl ?? rawPageUrl);
-  const safeEffectiveUrl = redactEndpointUrl(rawPageUrl);
+  const safeRequestedUrl = sanitizeRouteUrlForProvenance(enhanced?.requestedUrl ?? rawPageUrl);
+  const safeEffectiveUrl = sanitizeRouteUrlForProvenance(rawPageUrl);
   const pageUrl =
     enhanced?.readOnlyCdp || coverageMode === 'enhanced' || enhanced?.forceProvenance
-      ? safeEffectiveUrl
+      ? redactEndpointUrl(rawPageUrl)
       : rawPageUrl;
   const urlFingerprint = computeUrlFingerprint(enhanced?.requestedUrl ?? rawPageUrl, rawPageUrl);
   const pageMeta = watermarksIsolated
@@ -543,35 +550,52 @@ export async function measureView(
     }
     if (saveOverview && options.screenshotPath) {
       try {
-        budget?.remaining();
-        await captureOverlayScreenshot(
-          page,
-          analysis,
-          options.screenshotPath,
-          options.showGlobalRails ?? true,
-          layer,
-          budget,
-        );
-        screenshotPath = options.screenshotPath;
+        const rem = budget?.remaining();
+        const minShotBudgetMs =
+          budget?.totalMs !== undefined ? Math.min(1500, Math.floor(budget.totalMs * 0.5)) : 0;
+        if (rem !== undefined && minShotBudgetMs > 0 && rem < minShotBudgetMs) {
+          imageErrors.push(
+            `overview: skipped (tight remaining budget ${rem}ms < ${minShotBudgetMs}ms)`,
+          );
+        } else {
+          await captureOverlayScreenshot(
+            page,
+            analysis,
+            options.screenshotPath,
+            options.showGlobalRails ?? true,
+            layer,
+            budget,
+          );
+          screenshotPath = options.screenshotPath;
+        }
       } catch (err) {
         imageErrors.push(`overview: ${errorText(err)}`);
       }
     }
     if (options.cropsDir && hasFindings && !enhanced?.readOnlyCdp) {
       try {
-        const captured = await captureFindingCrops(
-          page,
-          analysis,
-          options.cropsDir,
-          options.cropFilePrefix ?? viewport.id,
-          imageErrors,
-          options.cropOptions,
-          layer,
-          lang,
-          budget,
-        );
-        crops = captured.crops;
-        analysis = attachCropPathsToAnalysis(analysis, captured.findingToCropPath);
+        const rem = budget?.remaining();
+        const minShotBudgetMs =
+          budget?.totalMs !== undefined ? Math.min(1500, Math.floor(budget.totalMs * 0.5)) : 0;
+        if (rem !== undefined && minShotBudgetMs > 0 && rem < minShotBudgetMs) {
+          imageErrors.push(
+            `crops: skipped (tight remaining budget ${rem}ms < ${minShotBudgetMs}ms)`,
+          );
+        } else {
+          const captured = await captureFindingCrops(
+            page,
+            analysis,
+            options.cropsDir,
+            options.cropFilePrefix ?? viewport.id,
+            imageErrors,
+            options.cropOptions,
+            layer,
+            lang,
+            budget,
+          );
+          crops = captured.crops;
+          analysis = attachCropPathsToAnalysis(analysis, captured.findingToCropPath);
+        }
       } catch (err) {
         imageErrors.push(`crops: ${errorText(err)}`);
       }
@@ -588,6 +612,7 @@ export async function measureView(
     coverageMode === 'enhanced' ||
     advisoriesMode === 'craft' ||
     advisoriesMode === 'ai-slop' ||
+    advisoriesMode === 'all' ||
     options.analyzerOptions?.layoutSpec?.version === 2 ||
     enhanced?.forceProvenance === true ||
     enhanced?.colorScheme !== undefined ||

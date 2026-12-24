@@ -474,13 +474,13 @@ export function runExtensionsStage(
 
   let advisories: AdvisoryResult | undefined;
   const advisoryMode = input.analyzerOptions?.advisories;
-  if (advisoryMode === 'craft' || advisoryMode === 'ai-slop') {
+  if (advisoryMode === 'craft' || advisoryMode === 'ai-slop' || advisoryMode === 'all') {
     const rawSurface = input.analyzerOptions?.surface;
     const surface = rawSurface === 'auto' ? undefined : rawSurface;
     advisories = analyzeAdvisories({
       mode: advisoryMode,
       workspace: input.workspaceFacts,
-      ...(advisoryMode === 'ai-slop'
+      ...(advisoryMode === 'ai-slop' || advisoryMode === 'all'
         ? {
             styles: input.styleFacts,
             pixels: input.decodedScreenshot,

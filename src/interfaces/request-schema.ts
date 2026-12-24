@@ -356,7 +356,9 @@ export function buildAnalyzerOptionsFromInput(
   const gridStepPx = input.gridStepPx;
   const lang = input.lang;
   const advisories =
-    input.advisories === 'craft' || input.advisories === 'ai-slop' ? input.advisories : undefined;
+    input.advisories === 'craft' || input.advisories === 'ai-slop' || input.advisories === 'all'
+      ? input.advisories
+      : undefined;
   const surface = input.surface;
   const minTouchTargetPx = includeMobile ? input.minTouchTargetPx : undefined;
   const safeAreaTop = includeMobile ? input.safeAreaTop : undefined;

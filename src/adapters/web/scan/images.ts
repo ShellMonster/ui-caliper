@@ -27,10 +27,18 @@ export async function capturePng(
   page: Page,
   budget?: ScanBudget,
   clip?: FindingCropArtifact['clip'],
+  softReserveMs = 0,
 ) {
-  return withinBudget(budget, () =>
-    page.screenshot({ type: 'png', clip, timeout: budget?.remaining() }),
-  );
+  return withinBudget(budget, () => {
+    const rem = budget?.remaining();
+    const timeout =
+      rem !== undefined
+        ? softReserveMs > 0 && rem > softReserveMs + 100
+          ? rem - softReserveMs
+          : rem
+        : undefined;
+    return page.screenshot({ type: 'png', clip, timeout });
+  });
 }
 
 // Never give Playwright a path: a late screenshot must not publish an artifact.

@@ -1,7 +1,7 @@
 /** Private Step B L3 advisory contract (not re-exported from root SDK until Step C). */
-export type AdvisoryProfile = 'off' | 'ai-slop' | 'craft';
+export type AdvisoryProfile = 'off' | 'ai-slop' | 'craft' | 'all';
 
-/** Public alias for `AdvisoryProfile` (`'off' | 'ai-slop' | 'craft'`). */
+/** Public alias for `AdvisoryProfile` (`'off' | 'ai-slop' | 'craft' | 'all'`). */
 export type AdvisoryMode = AdvisoryProfile;
 
 export type SurfaceKind = 'marketing-landing' | 'app-workspace';
@@ -46,7 +46,7 @@ export type AdvisoryResult = Readonly<{
   (
     | Readonly<{
         state: 'skipped';
-        mode: 'ai-slop' | 'craft';
+        mode: 'ai-slop' | 'craft' | 'all';
         skipReason: string;
         items: readonly [];
       }>
@@ -60,5 +60,13 @@ export type AdvisoryResult = Readonly<{
         mode: 'craft';
         items: readonly (AdvisoryItemBase &
           Readonly<{ id: CraftAdvisoryId; atomIds: readonly string[] }>)[];
+      }>
+    | Readonly<{
+        state: 'measured';
+        mode: 'all';
+        items: readonly (
+          | (AdvisoryItemBase & Readonly<{ signals: readonly AiSlopSignal[] }>)
+          | (AdvisoryItemBase & Readonly<{ id: CraftAdvisoryId; atomIds: readonly string[] }>)
+        )[];
       }>
   );
