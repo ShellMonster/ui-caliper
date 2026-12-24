@@ -23,6 +23,7 @@ import {
   count,
   finite,
   oneOf,
+  readOwnDataProp,
   record,
   string,
   type Check,
@@ -273,10 +274,11 @@ export function decodeDynamic(raw: unknown): DynamicCollectResult {
   const decoded = parsed as DynamicCollectResult;
 
   // Referential & acyclic integrity check on style target/ancestor graph
-  if (decoded.styles) {
+  const styles = readOwnDataProp<DynamicStyleFacts>(decoded, 'styles');
+  if (styles) {
     const nodeSelectors = new Set<string>();
-    for (let i = 0; i < decoded.styles.nodes.length; i++) {
-      const sel = decoded.styles.nodes[i].selector;
+    for (let i = 0; i < styles.nodes.length; i++) {
+      const sel = styles.nodes[i].selector;
       if (nodeSelectors.has(sel)) {
         throw new TypeError(`Duplicate style node selector "${sel}" in dynamic.styles.nodes`);
       }
@@ -285,8 +287,8 @@ export function decodeDynamic(raw: unknown): DynamicCollectResult {
 
     const parentEdges = new Map<string, string[]>();
     const seenTargets = new Set<string>();
-    for (let i = 0; i < decoded.styles.targets.length; i++) {
-      const target = decoded.styles.targets[i];
+    for (let i = 0; i < styles.targets.length; i++) {
+      const target = styles.targets[i];
       if (!nodeSelectors.has(target.selector)) {
         throw new TypeError(`Dangling style target selector "${target.selector}"`);
       }
@@ -337,17 +339,18 @@ export function decodeDynamic(raw: unknown): DynamicCollectResult {
   }
 
   // Ensure media query criticalWidths are unique and total sheet counters respect hard cap
-  if (decoded.mediaQueries) {
+  const mediaQueries = readOwnDataProp<DynamicMediaQueriesFacts>(decoded, 'mediaQueries');
+  if (mediaQueries) {
     if (
-      decoded.mediaQueries.sheetsScanned + decoded.mediaQueries.skippedCrossOriginSheets >
+      mediaQueries.sheetsScanned + mediaQueries.skippedCrossOriginSheets >
       MAX_MEDIA_SHEETS
     ) {
       throw new RangeError(
-        `dynamic.mediaQueries total sheets (${decoded.mediaQueries.sheetsScanned + decoded.mediaQueries.skippedCrossOriginSheets}) exceeds limit ${MAX_MEDIA_SHEETS}`,
+        `dynamic.mediaQueries total sheets (${mediaQueries.sheetsScanned + mediaQueries.skippedCrossOriginSheets}) exceeds limit ${MAX_MEDIA_SHEETS}`,
       );
     }
     const seenWidths = new Set<number>();
-    for (const w of decoded.mediaQueries.criticalWidths) {
+    for (const w of mediaQueries.criticalWidths) {
       if (seenWidths.has(w)) {
         throw new TypeError(`Duplicate critical width ${w} in dynamic.mediaQueries.criticalWidths`);
       }

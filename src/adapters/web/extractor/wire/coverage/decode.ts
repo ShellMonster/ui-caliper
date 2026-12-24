@@ -35,6 +35,7 @@ import {
   box,
   finite,
   oneOf,
+  readOwnDataProp,
   record,
   string,
   type Check,
@@ -364,7 +365,7 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
 
   for (const s of payload.scopes) {
     const visited = new Set<string>([s.id]);
-    let cur = s.parent;
+    let cur = readOwnDataProp<string>(s, 'parent');
     let depth = 0;
     while (cur !== undefined) {
       depth++;
@@ -379,7 +380,7 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
         throw new TypeError(`Unknown scope parent reference: ${cur}`);
       }
       visited.add(cur);
-      cur = parentScope.parent;
+      cur = readOwnDataProp<string>(parentScope, 'parent');
     }
   }
 
@@ -471,14 +472,15 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
 
   // Validate scope.trigger references: trigger.scope must exist AND trigger.id must exist in that scope!
   for (const s of payload.scopes) {
-    if (!s.trigger) continue;
-    if (!scopeById.has(s.trigger.scope)) {
-      throw new TypeError(`scope "${s.id}" trigger references unknown scope "${s.trigger.scope}"`);
+    const trigger = readOwnDataProp<ObservationScope['trigger']>(s, 'trigger');
+    if (!trigger) continue;
+    if (!scopeById.has(trigger.scope)) {
+      throw new TypeError(`scope "${s.id}" trigger references unknown scope "${trigger.scope}"`);
     }
-    const idsInTriggerScope = knownIdsInScope.get(s.trigger.scope);
-    if (!idsInTriggerScope || !idsInTriggerScope.has(s.trigger.id)) {
+    const idsInTriggerScope = knownIdsInScope.get(trigger.scope);
+    if (!idsInTriggerScope || !idsInTriggerScope.has(trigger.id)) {
       throw new TypeError(
-        `scope "${s.id}" trigger references non-existent id "${s.trigger.id}" in scope "${s.trigger.scope}"`,
+        `scope "${s.id}" trigger references non-existent id "${trigger.id}" in scope "${trigger.scope}"`,
       );
     }
   }

@@ -217,18 +217,23 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
         ),
       ).toBe(true);
 
-      // Strict ARIA heading projection: div[role="heading"][aria-level="1..6"] projects headingLevel & triggers heading-inversion; invalid levels ("1.5","0","7") rejected!
+      // Strict ARIA heading projection: div[role="heading"][aria-level="1..6"] projects headingLevel & triggers heading-inversion; invalid levels ("1.5","0","7") rejected in BOTH atoms and coverage.recallFacts!
       await page.setContent(`<!doctype html><html><body style="margin:24px;font-family:sans-serif;">
         <section id="aria-sec">
           <div id="aria-h1" role="heading" aria-level="1" style="font-size:18px;line-height:24px;">Section Title</div>
           <div id="aria-h2" role="heading" aria-level="2" style="font-size:30px;line-height:36px;margin-top:8px;">Larger Subheading</div>
+          <h4 id="native-h4" style="font-size:16px;line-height:22px;margin-top:8px;">Native H4</h4>
+          <div id="aria-default" role="heading" style="font-size:16px;line-height:22px;margin-top:8px;">Default ARIA Heading</div>
           <div id="aria-bad-float" role="heading" aria-level="1.5" style="font-size:20px;">Bad Float</div>
           <div id="aria-bad-zero" role="heading" aria-level="0" style="font-size:20px;">Bad Zero</div>
           <div id="aria-bad-seven" role="heading" aria-level="7" style="font-size:20px;">Bad Seven</div>
         </section>
       </body></html>`);
       const ariaCap = decodeDomExtractResult(
-        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          includeCoverage: true,
+          returnJsonString: true as const,
+        }),
       );
       const h1Atom = ariaCap.atoms.find((a) => a.selector === '#aria-h1');
       const h2Atom = ariaCap.atoms.find((a) => a.selector === '#aria-h2');
@@ -237,6 +242,27 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
       expect(ariaCap.atoms.find((a) => a.selector === '#aria-bad-float')).toBeUndefined();
       expect(ariaCap.atoms.find((a) => a.selector === '#aria-bad-zero')).toBeUndefined();
       expect(ariaCap.atoms.find((a) => a.selector === '#aria-bad-seven')).toBeUndefined();
+
+      const recallFacts = ariaCap.coverage?.recallFacts ?? [];
+      expect(recallFacts.find((r) => r.selector === '#native-h4')).toMatchObject({
+        kind: 'heading-h4-or-aria',
+        headingLevel: 4,
+      });
+      expect(recallFacts.find((r) => r.selector === '#aria-h1')).toMatchObject({
+        kind: 'heading-h4-or-aria',
+        headingLevel: 1,
+      });
+      expect(recallFacts.find((r) => r.selector === '#aria-h2')).toMatchObject({
+        kind: 'heading-h4-or-aria',
+        headingLevel: 2,
+      });
+      expect(recallFacts.find((r) => r.selector === '#aria-default')).toMatchObject({
+        kind: 'heading-h4-or-aria',
+        headingLevel: 2,
+      });
+      expect(recallFacts.find((r) => r.selector === '#aria-bad-float')).toBeUndefined();
+      expect(recallFacts.find((r) => r.selector === '#aria-bad-zero')).toBeUndefined();
+      expect(recallFacts.find((r) => r.selector === '#aria-bad-seven')).toBeUndefined();
 
       const ariaInversions = analyzeHeadingHierarchyInversions(ariaCap.atoms, 'en');
       expect(ariaInversions).toHaveLength(1);

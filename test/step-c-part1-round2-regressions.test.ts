@@ -9,6 +9,8 @@ import {
   MAX_WIRE_EXTRA_BYTES,
   MAX_WIRE_TOTAL_BYTES,
 } from '../src/adapters/web/extractor/wire/decode.js';
+import { decodeDynamic } from '../src/adapters/web/extractor/wire/dynamic/decode.js';
+import { decodeStandards } from '../src/adapters/web/extractor/wire/standards/decode.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import {
   analyzeAtomsAndOptical,
@@ -509,6 +511,139 @@ describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
       expect(protoGetterInvoked).toBe(0);
     } finally {
       delete (Object.prototype as Record<string, unknown>).webTargets;
+    }
+  });
+
+  it('[Astra PR1 Round 3 #1, #3] strictly requires all 4 coverage sub-fields when coverage is present and never invokes Object.prototype.styles or Object.prototype.parent getters', () => {
+    const validCoverage = {
+      buttonCorners: [],
+      recallFacts: [],
+      modalScope: { scopedToModal: false, modalKind: 'none' as const, hasBackdrop: false },
+      frameSkips: [],
+    };
+    const makeWithCoverage = (coverage: unknown) => ({
+      ...makeValidPayload(),
+      coverage,
+    });
+
+    // #1: Empty coverage {} or null coverage MUST throw TypeError (object + JSON forms)
+    for (const badCoverage of [{}, null]) {
+      const payload = makeWithCoverage(badCoverage);
+      expect(() => decodeDomExtractResult(payload)).toThrow(TypeError);
+      expect(() => decodeDomExtractResult(JSON.stringify(payload))).toThrow(TypeError);
+    }
+
+    // #1: Missing OR null on ANY of the 4 coverage sub-fields MUST throw TypeError (object + JSON forms)
+    for (const key of ['buttonCorners', 'recallFacts', 'modalScope', 'frameSkips'] as const) {
+      const missingField: Record<string, unknown> = { ...validCoverage };
+      delete missingField[key];
+      const payloadMissing = makeWithCoverage(missingField);
+      expect(() => decodeDomExtractResult(payloadMissing)).toThrow(TypeError);
+      expect(() => decodeDomExtractResult(JSON.stringify(payloadMissing))).toThrow(TypeError);
+
+      const nullField: Record<string, unknown> = { ...validCoverage, [key]: null };
+      const payloadNull = makeWithCoverage(nullField);
+      expect(() => decodeDomExtractResult(payloadNull)).toThrow(TypeError);
+      expect(() => decodeDomExtractResult(JSON.stringify(payloadNull))).toThrow(TypeError);
+    }
+
+    // #1: When coverage is absent (omitted), extended payload decodes cleanly without coverage;
+    // when all 4 sub-fields are present, coverage is preserved.
+    const withoutCoverage = decodeDomExtractResult(makeValidPayload());
+    expect(withoutCoverage.coverage).toBeUndefined();
+    const withAllFour = decodeDomExtractResult(makeWithCoverage(validCoverage));
+    expect(withAllFour.coverage).toEqual(validCoverage);
+
+    // #3: Prototype-safe own-data-descriptor reads — Object.prototype.styles and Object.prototype.parent getters MUST NEVER be invoked
+    let stylesGetterCount = 0;
+    let parentGetterCount = 0;
+    Object.defineProperty(Object.prototype, 'styles', {
+      configurable: true,
+      get() {
+        stylesGetterCount++;
+        throw new Error('Object.prototype.styles getter invoked');
+      },
+    });
+    Object.defineProperty(Object.prototype, 'parent', {
+      configurable: true,
+      get() {
+        parentGetterCount++;
+        throw new Error('Object.prototype.parent getter invoked');
+      },
+    });
+    try {
+      const minimalWorkspace = {
+        hasDockedPrimarySidebar: false,
+        measuredTableRowCount: 0,
+        formControlRatio: 0,
+        heroEvidenceScore: 0,
+        totalInteractiveCount: 2,
+        peerFilterGroups: [],
+        kpiGrids: [],
+        desktopPrimaryNavEllipsis: [],
+        actionBars: [],
+        formLabelGroups: [],
+        truncated: false,
+        nodesVisited: 5,
+      };
+      const extendedWorkspaceOnly = {
+        ...makeValidPayload(),
+        coverage: validCoverage,
+        workspace: minimalWorkspace,
+      };
+      const decodedExtended = decodeDomExtractResult(extendedWorkspaceOnly);
+      expect(decodedExtended.workspace?.totalInteractiveCount).toBe(2);
+      expect(Object.prototype.hasOwnProperty.call(decodedExtended, 'styles')).toBe(false);
+
+      const decodedStd = decodeStandards({ version: 1, workspace: minimalWorkspace });
+      expect(Object.prototype.hasOwnProperty.call(decodedStd, 'styles')).toBe(false);
+
+      const decodedCov = decodeCoverage({
+        frameId: 'frame:0',
+        scopes: [
+          {
+            id: 'doc:0',
+            kind: 'document',
+            compareGroup: 'doc:0',
+            transform: [1, 0, 0, 1, 0, 0],
+            clip: makeBoxRect(0, 0, 1280, 800),
+          },
+        ],
+        witnesses: [],
+        ...validCoverage,
+        budgets: {
+          coverCandidates: 0,
+          coverRays: 0,
+          tokenRangeProbes: 0,
+          truncated: false,
+          truncatedChannels: [],
+        },
+      });
+      expect(decodedCov.scopes).toHaveLength(1);
+
+      const decodedDyn = decodeDynamic({
+        landmarks: {
+          innerWidth: 1280,
+          innerHeight: 800,
+          clientWidth: 1280,
+          scrollbarWidthPx: 0,
+          scrollX: 0,
+          scrollY: 0,
+          direction: 'ltr',
+          rootScrollbarGutter: 'auto',
+          rootOverflowY: 'visible',
+          bodyOverflowY: 'visible',
+          landmarks: [],
+          truncated: false,
+        },
+      });
+      expect(Object.prototype.hasOwnProperty.call(decodedDyn, 'styles')).toBe(false);
+
+      expect(stylesGetterCount).toBe(0);
+      expect(parentGetterCount).toBe(0);
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).styles;
+      delete (Object.prototype as Record<string, unknown>).parent;
     }
   });
 });

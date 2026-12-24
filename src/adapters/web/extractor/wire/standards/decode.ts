@@ -35,6 +35,7 @@ import {
   assertDensePlainArray,
   assertObjectByteBudget,
   assertWirePayloadByteBudget,
+  readOwnDataProp,
 } from '../record.js';
 
 export interface DecodedStandards {
@@ -333,27 +334,31 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     };
   });
 
+  const rawColorSamples = readOwnDataProp<unknown>(raw, 'colorSamples');
   let colorSamples: ColorSurfaceSampleFact[] | undefined;
-  if (raw.colorSamples !== undefined) {
+  if (rawColorSamples !== undefined) {
     const rawColors = assertDenseArray(
-      raw.colorSamples,
+      rawColorSamples,
       'standards.styles.colorSamples',
       STANDARDS_MAX_COLOR_SAMPLES,
     );
     colorSamples = rawColors.map((entry, i) => {
       const p = `standards.styles.colorSamples[${i}]`;
       assertPlainRecord(entry, p, ['atomId', 'hex', 'weight']);
-      const hex = asString(entry.hex, `${p}.hex`, 16);
+      const hex = asString(readOwnDataProp(entry, 'hex'), `${p}.hex`, 16);
       if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
         throw new RangeError(`${p}.hex must be #rrggbb`);
       }
       return {
-        atomId: asString(entry.atomId, `${p}.atomId`),
+        atomId: asString(readOwnDataProp(entry, 'atomId'), `${p}.atomId`),
         hex: hex.toLowerCase(),
-        weight: asNonNegNum(entry.weight, `${p}.weight`, 1_000_000),
+        weight: asNonNegNum(readOwnDataProp(entry, 'weight'), `${p}.weight`, 1_000_000),
       };
     });
   }
+
+  const rawH1FontSizePx = readOwnDataProp<unknown>(raw, 'h1FontSizePx');
+  const rawBodyFontSizePx = readOwnDataProp<unknown>(raw, 'bodyFontSizePx');
 
   return {
     gradientCount: asNonNegInt(raw.gradientCount, 'standards.styles.gradientCount'),
@@ -415,11 +420,11 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
       'standards.styles.structuralEmojiAtomIds',
       STANDARDS_MAX_ATOM_IDS,
     ),
-    ...(raw.h1FontSizePx !== undefined
-      ? { h1FontSizePx: asNonNegNum(raw.h1FontSizePx, 'standards.styles.h1FontSizePx', 512) }
+    ...(rawH1FontSizePx !== undefined
+      ? { h1FontSizePx: asNonNegNum(rawH1FontSizePx, 'standards.styles.h1FontSizePx', 512) }
       : {}),
-    ...(raw.bodyFontSizePx !== undefined
-      ? { bodyFontSizePx: asNonNegNum(raw.bodyFontSizePx, 'standards.styles.bodyFontSizePx', 512) }
+    ...(rawBodyFontSizePx !== undefined
+      ? { bodyFontSizePx: asNonNegNum(rawBodyFontSizePx, 'standards.styles.bodyFontSizePx', 512) }
       : {}),
     centeredLongProseCount: asNonNegInt(raw.centeredLongProseCount, 'standards.styles.centeredLongProseCount'),
     centeredLongProseAtomIds: asStringList(
@@ -568,13 +573,14 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       entry.physicalSlot as ActionBarPhysicalSlot,
       entry.direction,
     );
-    if (entry.logicalSlot !== undefined) {
-      if (typeof entry.logicalSlot !== 'string' || !VALID_LOGICAL_SLOTS.has(entry.logicalSlot)) {
-        throw new RangeError(`${p}.logicalSlot is invalid: ${describeValueSafe(entry.logicalSlot)}`);
+    const rawLogicalSlot = readOwnDataProp<unknown>(entry, 'logicalSlot');
+    if (rawLogicalSlot !== undefined) {
+      if (typeof rawLogicalSlot !== 'string' || !VALID_LOGICAL_SLOTS.has(rawLogicalSlot)) {
+        throw new RangeError(`${p}.logicalSlot is invalid: ${describeValueSafe(rawLogicalSlot)}`);
       }
-      if (entry.logicalSlot !== wantLogical) {
+      if (rawLogicalSlot !== wantLogical) {
         throw new RangeError(
-          `${p} contradicts physicalSlot "${entry.physicalSlot}" (${entry.direction}) with logicalSlot "${entry.logicalSlot}" (expected "${wantLogical}")`,
+          `${p} contradicts physicalSlot "${entry.physicalSlot}" (${entry.direction}) with logicalSlot "${rawLogicalSlot}" (expected "${wantLogical}")`,
         );
       }
     }
@@ -599,6 +605,8 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
         `${p} contradicts primaryPhysicalSide "${entry.primaryPhysicalSide}" (${entry.direction}) with primaryLogicalSide "${entry.primaryLogicalSide}"`,
       );
     }
+    const rawGapPx = readOwnDataProp<unknown>(entry, 'gapPx');
+    const rawIsSplitBetween = readOwnDataProp<unknown>(entry, 'isSplitBetween');
     return {
       containerId: asString(entry.containerId, `${p}.containerId`),
       containerKind: entry.containerKind,
@@ -608,9 +616,9 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       logicalSlot: wantLogical,
       primaryPhysicalSide: entry.primaryPhysicalSide as ExtractedActionBarFact['primaryPhysicalSide'],
       primaryLogicalSide: entry.primaryLogicalSide as ExtractedActionBarFact['primaryLogicalSide'],
-      ...(entry.gapPx !== undefined ? { gapPx: asFiniteNum(entry.gapPx, `${p}.gapPx`, -256, 4096) } : {}),
-      ...(entry.isSplitBetween !== undefined
-        ? { isSplitBetween: asBool(entry.isSplitBetween, `${p}.isSplitBetween`) }
+      ...(rawGapPx !== undefined ? { gapPx: asFiniteNum(rawGapPx, `${p}.gapPx`, -256, 4096) } : {}),
+      ...(rawIsSplitBetween !== undefined
+        ? { isSplitBetween: asBool(rawIsSplitBetween, `${p}.isSplitBetween`) }
         : {}),
       buttonCount: asNonNegInt(entry.buttonCount, `${p}.buttonCount`, STANDARDS_MAX_ACTION_BAR_BUTTONS),
       atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ACTION_BAR_BUTTONS),
@@ -673,15 +681,18 @@ export function decodeStandards(raw: unknown): DecodedStandards {
       ? assertWirePayloadByteBudget(raw, MAX_STANDARDS_WIRE_BYTES, 'Standards wire payload')
       : raw;
   assertPlainRecord(parsed, 'standards', ['version', 'styles', 'workspace']);
-  if (typeof parsed.version !== 'number' || parsed.version !== 1) {
-    throw new RangeError(`Unsupported standards wire version: ${describeValueSafe(parsed.version)}`);
+  const version = readOwnDataProp<unknown>(parsed, 'version');
+  if (typeof version !== 'number' || version !== 1) {
+    throw new RangeError(`Unsupported standards wire version: ${describeValueSafe(version)}`);
   }
   if (typeof raw !== 'string') {
     assertObjectByteBudget(parsed, MAX_STANDARDS_WIRE_BYTES, 'Standards wire payload');
   }
+  const rawStyles = readOwnDataProp<unknown>(parsed, 'styles');
+  const rawWorkspace = readOwnDataProp<unknown>(parsed, 'workspace');
   return {
     version: 1,
-    ...(parsed.styles !== undefined ? { styles: decodeStyles(parsed.styles) } : {}),
-    ...(parsed.workspace !== undefined ? { workspace: decodeWorkspace(parsed.workspace) } : {}),
+    ...(rawStyles !== undefined ? { styles: decodeStyles(rawStyles) } : {}),
+    ...(rawWorkspace !== undefined ? { workspace: decodeWorkspace(rawWorkspace) } : {}),
   };
 }

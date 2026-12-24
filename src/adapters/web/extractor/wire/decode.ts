@@ -263,21 +263,17 @@ export function decodeDomExtractResult(
     frameId: result.frameId,
     scopes: readOwnDataProp(parsed, 'scopes'),
     witnesses: readOwnDataProp(parsed, 'witnesses'),
-    buttonCorners: rawCoverageExtras ? (readOwnDataProp(rawCoverageExtras, 'buttonCorners') ?? []) : [],
-    recallFacts: rawCoverageExtras ? (readOwnDataProp(rawCoverageExtras, 'recallFacts') ?? []) : [],
+    buttonCorners: rawCoverageExtras ? readOwnDataProp(rawCoverageExtras, 'buttonCorners') : [],
+    recallFacts: rawCoverageExtras ? readOwnDataProp(rawCoverageExtras, 'recallFacts') : [],
     modalScope: rawCoverageExtras
-      ? (readOwnDataProp(rawCoverageExtras, 'modalScope') ?? {
-          scopedToModal: false,
-          modalKind: 'none',
-          hasBackdrop: false,
-        })
+      ? readOwnDataProp(rawCoverageExtras, 'modalScope')
       : { scopedToModal: false, modalKind: 'none', hasBackdrop: false },
-    frameSkips: rawCoverageExtras ? (readOwnDataProp(rawCoverageExtras, 'frameSkips') ?? []) : [],
+    frameSkips: rawCoverageExtras ? readOwnDataProp(rawCoverageExtras, 'frameSkips') : [],
     budgets: readOwnDataProp(parsed, 'budgets'),
   });
 
   const rootDocScopes = decodedCoverage.scopes.filter(
-    (s) => s.kind === 'document' && s.parent === undefined,
+    (s) => s.kind === 'document' && readOwnDataProp<string>(s, 'parent') === undefined,
   );
   if (rootDocScopes.length > 1) {
     throw new TypeError('result.scopes must contain at most one root document scope');
@@ -288,7 +284,7 @@ export function decodeDomExtractResult(
     );
   }
   for (const s of decodedCoverage.scopes) {
-    if (s.kind === 'frame' && s.parent === undefined) {
+    if (s.kind === 'frame' && readOwnDataProp<string>(s, 'parent') === undefined) {
       throw new TypeError(`Child frame scope "${s.id}" must declare a parent scope`);
     }
   }
@@ -304,8 +300,8 @@ export function decodeDomExtractResult(
         ...(rawWorkspace !== undefined ? { workspace: rawWorkspace } : {}),
         ...(rawStyles !== undefined ? { styles: rawStyles } : {}),
       });
-      workspace = decodedStd.workspace;
-      styles = decodedStd.styles;
+      workspace = readOwnDataProp<StandardsWorkspaceFacts>(decodedStd, 'workspace');
+      styles = readOwnDataProp<StandardsStyleFacts>(decodedStd, 'styles');
     } catch (err) {
       if (
         !options.allowOptionalStandardsFallback ||
@@ -322,7 +318,7 @@ export function decodeDomExtractResult(
     const decodedDyn = decodeDynamic({
       styles: rawDynamicStyles,
     });
-    dynamicStyles = decodedDyn.styles;
+    dynamicStyles = readOwnDataProp<DynamicStyleFacts>(decodedDyn, 'styles');
   }
 
   const pageMeta = readOwnDataProp<DomExtractResult['pageMeta']>(parsed, 'pageMeta');

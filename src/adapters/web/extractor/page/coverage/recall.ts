@@ -9,6 +9,7 @@ import {
 } from '../../../page-shared/paint.js';
 import { toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { parseStrictAriaHeadingLevel } from '../classify/heading.js';
 import {
   buildRealmSelector,
   clampWireString,
@@ -396,10 +397,16 @@ export function collectRecallFacts(options: {
     } else if (tag === 'TEXTAREA') {
       recallKind = 'multiline-textarea';
       multiline = true;
-    } else if (tag === 'H4' || role === 'heading') {
-      const ariaLvl = Number.parseInt(node.getAttribute('aria-level') ?? '', 10);
-      headingLevel = tag === 'H4' ? 4 : Number.isFinite(ariaLvl) && ariaLvl >= 1 && ariaLvl <= 6 ? ariaLvl : 2;
+    } else if (tag === 'H4') {
+      headingLevel = 4;
       recallKind = 'heading-h4-or-aria';
+    } else if (role === 'heading') {
+      const rawAriaLevel = node.getAttribute('aria-level');
+      const parsedAriaLevel = rawAriaLevel === null ? 2 : parseStrictAriaHeadingLevel(node);
+      if (parsedAriaLevel !== undefined) {
+        headingLevel = parsedAriaLevel;
+        recallKind = 'heading-h4-or-aria';
+      }
     } else if (role === 'table' || role === 'treegrid') {
       recallKind = 'aria-table';
     }
