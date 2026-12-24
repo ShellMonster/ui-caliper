@@ -399,7 +399,7 @@ export function extractTextLineRects(
   const { getRect, getStyle } = ctx;
   if (
     item.kind === 'heading' ||
-    (item.subKind === 'nav-link' && item.hasDistinctSurface === false)
+    ((item.subKind === 'nav-link' || item.el.tagName === 'A') && item.hasDistinctSurface === false)
   ) {
     try {
       const lines: Array<{ left: number; top: number; right: number; bottom: number }> = [];

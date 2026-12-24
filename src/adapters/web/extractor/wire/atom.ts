@@ -94,6 +94,7 @@ export const atomCheck = record(
     isBrandLogo: boolean,
     isActiveElement: boolean,
     hasFlushTopMedia: boolean,
+    isMediaOrCodeCard: boolean,
     isFlushJoined: boolean,
     insideScrollWrapper: boolean,
     isPlaceholder: boolean,

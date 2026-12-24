@@ -676,3 +676,34 @@ export function resolveCornerDismissButton(
   }
   return undefined;
 }
+
+/**
+ * Classifies cards hosting visible chart surfaces (`<canvas>`, sparkline `<svg>`) or
+ * code-demo blocks (`<pre><code>` / `<pre>`) so `card-padding-inconsistent` stratifies
+ * edge-to-edge chart/code cards separately from plain text KPI cards.
+ */
+export function resolveMediaOrCodeCard(
+  ctx: ExtractorContext,
+  item: CandidateElement,
+): boolean | undefined {
+  if (item.kind !== 'card') return undefined;
+  const nodes = item.el.querySelectorAll('canvas, svg, pre');
+  const limit = Math.min(nodes.length, 8);
+  for (let i = 0; i < limit; i++) {
+    const node = nodes[i];
+    const cs = ctx.getStyle(node);
+    if (
+      cs.display === 'none' ||
+      cs.visibility === 'hidden' ||
+      Number.parseFloat(cs.opacity) < MIN_VISIBLE_OPACITY
+    ) {
+      continue;
+    }
+    const r = ctx.getRect(node);
+    const tag = node.tagName.toUpperCase();
+    if (tag === 'CANVAS' && r.width >= 48 && r.height >= 24) return true;
+    if (tag === 'SVG' && r.width >= 60 && r.height >= 24) return true;
+    if (tag === 'PRE' && r.width >= 80 && r.height >= 36) return true;
+  }
+  return undefined;
+}

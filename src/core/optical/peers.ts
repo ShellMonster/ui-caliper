@@ -119,10 +119,27 @@ export function evaluatePeerOpticalFindings(
           continue;
         }
         const effDelta = Math.abs(topDelta) >= Math.abs(asymDelta) ? topDelta : asymDelta;
+        const curRawText = extractRawText(cur.atom);
+        const anchorRawText = extractRawText(anchorItem.atom);
         const isArabicPair =
-          classifyTextDescenders(extractRawText(cur.atom)).hasArabicPersian ||
-          classifyTextDescenders(extractRawText(anchorItem.atom)).hasArabicPersian;
-        const effGroupDriftMin = isArabicPair ? Math.max(groupDriftMin + 2.1, 3.6) : groupDriftMin;
+          classifyTextDescenders(curRawText).hasArabicPersian ||
+          classifyTextDescenders(anchorRawText).hasArabicPersian;
+        const hasCjk = (t: string): boolean =>
+          /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(t);
+        const isCjkLatinMix = hasCjk(curRawText) !== hasCjk(anchorRawText);
+        if (
+          isCjkLatinMix &&
+          center !== undefined &&
+          refCenter !== undefined &&
+          Math.sign(asymDelta) * (center - refCenter) < 2.0
+        ) {
+          continue;
+        }
+        const effGroupDriftMin = isArabicPair
+          ? Math.max(groupDriftMin + 2.1, 3.6)
+          : isCjkLatinMix
+            ? Math.max(groupDriftMin + 2.0, 3.5)
+            : groupDriftMin;
         if (
           Math.abs(topDelta) >= effGroupDriftMin &&
           Math.abs(asymDelta) >= effGroupDriftMin * 0.9

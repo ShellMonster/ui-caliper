@@ -208,19 +208,22 @@ export function resolveControlAlignment(
       );
     const explicitlyCentered =
       st.textAlign === 'center' && (!isFlex || st.justifyContent === 'center');
-    if (isFlex && st.justifyContent === 'space-between') {
-      isLeftAlignedContent = true;
-    } else if (getHasVisibleKbd()) {
-      isLeftAlignedContent = true;
-    } else if (inMenuOrOptionRole) {
-      isLeftAlignedContent = !explicitlyCentered;
-    } else if (
+    const isFlexLeft =
+      isFlex && /^(space-between|flex-start|start|left)$/.test(st.justifyContent);
+    const isWideLeftBlock =
+      (!isFlex || st.justifyContent === 'normal') &&
+      (disp === 'block' || disp === 'list-item') &&
+      /^(left|start|right|end)$/.test(st.textAlign) &&
+      item.rect.width >= 100;
+    const isNavBlock =
       (inNavContainer || inAsideContainer) &&
       (disp === 'block' || disp === 'flex') &&
       st.justifyContent !== 'center' &&
-      st.textAlign !== 'center'
-    ) {
+      st.textAlign !== 'center';
+    if (isFlexLeft || getHasVisibleKbd() || isWideLeftBlock || isNavBlock) {
       isLeftAlignedContent = true;
+    } else if (inMenuOrOptionRole) {
+      isLeftAlignedContent = !explicitlyCentered;
     }
   } else if (
     item.kind === 'card' &&

@@ -274,6 +274,85 @@ function drawBitmapText(
   }
 }
 
+export interface PlacedBadgeRect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/**
+ * Deterministic collision-avoiding badge placement inside `[minX..maxX, minY..maxY]`.
+ * Tries above anchor, below anchor, alternating vertical nudge steps, and horizontal
+ * column shifts so >= 2 badges sharing a crop or overview never stack on top of each other.
+ */
+export function placeRedlineBadge(params: {
+  readonly anchorX: number;
+  readonly anchorTop: number;
+  readonly anchorBottom: number;
+  readonly badgeW: number;
+  readonly badgeH: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly gap: number;
+  readonly placed: readonly PlacedBadgeRect[];
+}): PlacedBadgeRect {
+  const { anchorX, anchorTop, anchorBottom, badgeW, badgeH, minX, maxX, minY, maxY, gap, placed } =
+    params;
+  const clampX = (x: number) => Math.max(minX, Math.min(maxX, x));
+  const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
+  const baseBx = clampX(anchorX);
+  const stepY = badgeH + gap;
+  const stepX = badgeW + gap;
+  const pad = Math.max(1, Math.round(gap * 0.5));
+
+  const overlapArea = (cx: number, cy: number): number => {
+    let total = 0;
+    for (let i = 0; i < placed.length; i++) {
+      const p = placed[i];
+      const ox = Math.min(cx + badgeW + pad, p.x + p.w) - Math.max(cx - pad, p.x);
+      const oy = Math.min(cy + badgeH + pad, p.y + p.h) - Math.max(cy - pad, p.y);
+      if (ox > 0 && oy > 0) total += ox * oy;
+    }
+    return total;
+  };
+
+  const candidates: Array<readonly [number, number]> = [];
+  const xOffsets = [0, stepX, -stepX, stepX * 2, -stepX * 2];
+  const rawAbove = anchorTop - badgeH - gap;
+  const rawBelow = anchorBottom + gap;
+
+  for (const dx of xOffsets) {
+    const cx = clampX(baseBx + dx);
+    candidates.push([cx, clampY(rawAbove)]);
+    candidates.push([cx, clampY(rawBelow)]);
+    for (let k = 1; k <= 12; k++) {
+      candidates.push([cx, clampY(rawAbove - k * stepY)]);
+      candidates.push([cx, clampY(rawBelow + k * stepY)]);
+      candidates.push([cx, clampY(minY + k * stepY)]);
+    }
+  }
+
+  let bestX = clampX(baseBx);
+  let bestY = clampY(rawAbove);
+  let bestArea = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < candidates.length; i++) {
+    const [cx, cy] = candidates[i];
+    const area = overlapArea(cx, cy);
+    if (area === 0) {
+      return { x: cx, y: cy, w: badgeW, h: badgeH };
+    }
+    if (area < bestArea) {
+      bestArea = area;
+      bestX = cx;
+      bestY = cy;
+    }
+  }
+  return { x: bestX, y: bestY, w: badgeW, h: badgeH };
+}
+
 /**
  * Draws dual-color blue/red alignment rails, optical pill ink bounds, and pixel-delta callouts
  * directly onto a cloned PixelImage without requiring a browser DOM or native addon.
@@ -357,6 +436,7 @@ function paintRedline(
   const fontScale = Math.max(1, Math.round(scale >= 2.5 ? 2 : scale >= 1.5 ? 2 : 1));
   const padX = Math.round(5 * scale);
   const padY = Math.round(3 * scale);
+  const placedBadges: PlacedBadgeRect[] = [];
 
   for (let i = 0; i < maxFindings; i++) {
     const f = dto.findings[i];
@@ -577,20 +657,31 @@ function paintRedline(
     const textDim = measureBitmapText(fittedLabel, fontScale);
     const badgeW = Math.min(maxBadgeW, textDim.width + padX * 2);
     const badgeH = textDim.height + padY * 2;
-    const anchorTopPx = toPx(f.opticalMetrics ? f.opticalMetrics.pillRect.top : f.subjectRect.top);
-    const anchorLeftPx = toPx(f.opticalMetrics ? f.opticalMetrics.pillRect.left : f.subjectRect.left);
-    const bx = Math.max(
-      clipLeftPx + margin,
-      Math.min(clipRightPx - badgeW - margin, anchorLeftPx),
-    );
-    const rawBy = anchorTopPx - badgeH - Math.round(4 * scale) - i * (badgeH + Math.round(3 * scale));
-    const by = Math.max(
-      clipTopPx + margin,
-      Math.min(clipBottomPx - badgeH - margin, rawBy),
-    );
+    const refBox = f.opticalMetrics ? f.opticalMetrics.pillRect : f.subjectRect;
+    const placedBadge = placeRedlineBadge({
+      anchorX: toPx(refBox.left),
+      anchorTop: toPx(refBox.top),
+      anchorBottom: toPx(refBox.bottom),
+      badgeW,
+      badgeH,
+      minX: clipLeftPx + margin,
+      maxX: Math.max(clipLeftPx + margin, clipRightPx - badgeW - margin),
+      minY: clipTopPx + margin,
+      maxY: Math.max(clipTopPx + margin, clipBottomPx - badgeH - margin),
+      gap: Math.max(3, Math.round(4 * scale)),
+      placed: placedBadges,
+    });
+    placedBadges.push(placedBadge);
 
-    fillRectPx(img, bx, by, badgeW, badgeH, strokeRgba);
-    drawBitmapText(img, fittedLabel, bx + padX, by + padY, fontScale, [255, 255, 255, 255]);
+    fillRectPx(img, placedBadge.x, placedBadge.y, badgeW, badgeH, strokeRgba);
+    drawBitmapText(
+      img,
+      fittedLabel,
+      placedBadge.x + padX,
+      placedBadge.y + padY,
+      fontScale,
+      [255, 255, 255, 255],
+    );
   }
 
   // 3. Compact bottom-right telemetry HUD (full-page overview only; precomputed in buildOverlayDto)

@@ -245,7 +245,16 @@ export function collectSilentClips(
               !isSrOnlyHidden(ctx, pEl, ps) &&
               !isOffscreenIndent
             ) {
-              rng.selectNodeContents(tn);
+              const rawVal = tn.nodeValue;
+              const startTrim = rawVal.search(/\S/);
+              let endTrim = rawVal.length;
+              while (endTrim > startTrim && /\s/.test(rawVal[endTrim - 1])) endTrim--;
+              if (startTrim < 0 || endTrim <= startTrim) {
+                tn = nextText();
+                continue;
+              }
+              rng.setStart(tn, startTrim);
+              rng.setEnd(tn, endTrim);
               if (checkRight) {
                 if (hasDescendantEllipsisOrClamp(pEl, el, 'x', r)) {
                   skippedIntentionalClipRight = true;
@@ -366,8 +375,8 @@ export function collectSilentClips(
       const realOverflow = measuredBottom ? round2(maxContentBottom - innerBottomLimit) : overH;
       const isFalseClip =
         (!measuredBottom && skippedIntentionalClipBottom) ||
-        (measuredBottom && realOverflow <= 1.5) ||
-        (hasDecorPseudo && (!measuredBottom || realOverflow <= 1.5));
+        (measuredBottom && realOverflow <= 2.5) ||
+        (hasDecorPseudo && (!measuredBottom || realOverflow <= 2.5));
 
       if (!isFalseClip) {
         const reportedOver =

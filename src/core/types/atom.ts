@@ -117,6 +117,8 @@ export interface VisualAtom {
   readonly opticalOccludedRatio?: number;
   /** True when a card's topmost child is a full-bleed flush media/cover image (`topPadding <= 2px`), exempting top-vs-bottom vertical padding asymmetry. */
   readonly hasFlushTopMedia?: boolean;
+  /** True when a card hosts an edge-to-edge chart (`<canvas>`, sparkline `<svg>`) or code-demo (`<pre><code>`), stratified separately from plain text KPI cards in `card-padding-inconsistent`. */
+  readonly isMediaOrCodeCard?: boolean;
   /** True when a card/block is explicitly marked flush-joined (`data-flush-joined="true"`). */
   readonly isFlushJoined?: boolean;
   /** Number of rendered text lines measured inside a single-line control (Web Range.getClientRects). > 1 indicates unexpected wrap. */

@@ -55,7 +55,7 @@ export function checkCrossCardPadding(
           (child) =>
             child.kind === 'control' && child.subKind !== 'label' && child.subKind !== 'pill',
         );
-      const tierKey = `${interactive ? 'interactive' : 'content'}|${s.depth}|${s.card.inAsideContainer ? 'aside' : 'main'}|${s.card.fixedOverlayGroupId ?? ''}`;
+      const tierKey = `${interactive ? 'interactive' : 'content'}|${s.card.isMediaOrCodeCard ? 'media-code' : 'plain'}|${s.depth}|${s.card.inAsideContainer ? 'aside' : 'main'}|${s.card.fixedOverlayGroupId ?? ''}`;
       const list = byTier.get(tierKey) ?? [];
       list.push(s);
       byTier.set(tierKey, list);

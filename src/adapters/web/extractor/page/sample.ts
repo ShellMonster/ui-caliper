@@ -1,6 +1,7 @@
 import type { BoxRect } from '../../../../core/types/bounds.js';
 import { isTransparentBg, parseCssRgba, resolveEffectiveOpaqueBg, rgbColorDist } from '../../page-shared/paint.js';
 import { toBoxRect } from '../../page-shared/realm.js';
+import { isClipPathCollapsed, isTransformScaleCollapsed } from '../../page-shared/state.js';
 import { MAX_SUPPLEMENTAL_NODES } from '../wire/limits.js';
 import type { SamplingEvidence } from '../wire/types.js';
 import { classifyAndRecordElement } from './classify/control.js';
@@ -271,7 +272,21 @@ export function sampleDom(
         const rect = getRect(el);
         const style = getStyle(el);
 
-        if (style.display === 'none' || Number.parseFloat(style.opacity) < MIN_VISIBLE_OPACITY) {
+        if (
+          style.display === 'none' ||
+          Number.parseFloat(style.opacity) < MIN_VISIBLE_OPACITY ||
+          isClipPathCollapsed(style) ||
+          isTransformScaleCollapsed(style)
+        ) {
+          prunedSubtrees++;
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (
+          style.display !== 'contents' &&
+          !el.shadowRoot &&
+          ((rect.height < 1 && (style.overflowY === 'hidden' || style.overflowY === 'clip')) ||
+            (rect.width < 1 && (style.overflowX === 'hidden' || style.overflowX === 'clip')))
+        ) {
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
         }

@@ -267,12 +267,25 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
           cur.hasDistinctSurface === false &&
           peer.controlTag === 'icon-button' &&
           peer.hasDistinctSurface === false;
+        const isSplitButtonOverSiblingLink = (btn: VisualAtom, link: VisualAtom): boolean =>
+          (btn.tag === 'button' || btn.role === 'button') &&
+          link.tag === 'a' &&
+          link.hasDistinctSurface === false &&
+          btn.rect.width <= 48 &&
+          btn.directParentId !== undefined &&
+          btn.directParentId === link.directParentId;
         const curHasLines =
-          (cur.kind === 'heading' || bothSurfacelessNavLinks || bothSurfacelessIconButtons) &&
+          (cur.kind === 'heading' ||
+            bothSurfacelessNavLinks ||
+            bothSurfacelessIconButtons ||
+            isSplitButtonOverSiblingLink(peer, cur)) &&
           cur.textLineRects !== undefined &&
           cur.textLineRects.length > 0;
         const peerHasLines =
-          (peer.kind === 'heading' || bothSurfacelessNavLinks || bothSurfacelessIconButtons) &&
+          (peer.kind === 'heading' ||
+            bothSurfacelessNavLinks ||
+            bothSurfacelessIconButtons ||
+            isSplitButtonOverSiblingLink(cur, peer)) &&
           peer.textLineRects !== undefined &&
           peer.textLineRects.length > 0;
 

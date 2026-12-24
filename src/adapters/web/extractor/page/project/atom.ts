@@ -13,6 +13,7 @@ import {
   resolveCornerDismissButton,
   resolveFlexStretched,
   resolveMainWorkspaceCanvas,
+  resolveMediaOrCodeCard,
 } from './card.js';
 import {
   resolveBrandLogo,
@@ -205,6 +206,7 @@ export function projectAtoms(
     const { isRightAlignedText, textRightPx } = resolveRightAlignedText(ctx, item, st);
     const visualBelowGapPx = measureHeadingVisualBelowGap(ctx, item);
     const { contentBounds, hasFlushTopMedia } = measureCardContentBounds(ctx, item, st);
+    const isMediaOrCodeCard = resolveMediaOrCodeCard(ctx, item);
 
     const icons = resolveControlIcons(ctx, item, st, isVerticalStackControl);
     const hasLeadingIcon = icons.hasLeadingIcon;
@@ -396,6 +398,7 @@ export function projectAtoms(
       isActiveElement,
       opticalOccludedRatio,
       hasFlushTopMedia: hasFlushTopMedia || undefined,
+      ...(isMediaOrCodeCard ? { isMediaOrCodeCard: true } : {}),
       isFlushJoined: item.isFlushJoined,
       wrappedLineCount: checkWrap ? textReader.countTextLines(item.el, item.buttonContent) : undefined,
       fontSizePx: Number.isFinite(fontSizeNum) ? round2(fontSizeNum) : undefined,

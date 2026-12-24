@@ -88,6 +88,68 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
   const clipTop = focusClip ? focusClip.y : 0;
   const clipRight = focusClip ? focusClip.x + focusClip.width : vw;
   const clipBottom = focusClip ? focusClip.y + focusClip.height : vh;
+  const placedBadges: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+  const placeBrowserBadge = (
+    anchorX: number,
+    anchorTop: number,
+    anchorBottom: number,
+    badgeW: number,
+    badgeH: number,
+  ): { x: number; y: number } => {
+    const minX = clipLeft + 6;
+    const maxX = Math.max(minX, clipRight - badgeW - 6);
+    const minY = clipTop + 6;
+    const maxY = Math.max(minY, clipBottom - badgeH - 6);
+    const clampX = (x: number) => Math.max(minX, Math.min(maxX, x));
+    const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
+    const baseBx = clampX(anchorX);
+    const gap = 4;
+    const stepY = badgeH + gap;
+    const stepX = badgeW + gap;
+    const pad = 2;
+
+    const overlapArea = (cx: number, cy: number): number => {
+      let total = 0;
+      for (let bi = 0; bi < placedBadges.length; bi++) {
+        const p = placedBadges[bi];
+        const ox = Math.min(cx + badgeW + pad, p.x + p.w) - Math.max(cx - pad, p.x);
+        const oy = Math.min(cy + badgeH + pad, p.y + p.h) - Math.max(cy - pad, p.y);
+        if (ox > 0 && oy > 0) total += ox * oy;
+      }
+      return total;
+    };
+
+    const rawAbove = anchorTop - badgeH - gap;
+    const rawBelow = anchorBottom + gap;
+    const xOffsets = [0, stepX, -stepX, stepX * 2, -stepX * 2];
+    const candidates: Array<readonly [number, number]> = [];
+    for (let xi = 0; xi < xOffsets.length; xi++) {
+      const cx = clampX(baseBx + xOffsets[xi]);
+      candidates.push([cx, clampY(rawAbove)]);
+      candidates.push([cx, clampY(rawBelow)]);
+      for (let k = 1; k <= 12; k++) {
+        candidates.push([cx, clampY(rawAbove - k * stepY)]);
+        candidates.push([cx, clampY(rawBelow + k * stepY)]);
+        candidates.push([cx, clampY(minY + k * stepY)]);
+      }
+    }
+
+    let bestX = baseBx;
+    let bestY = clampY(rawAbove);
+    let bestArea = Number.POSITIVE_INFINITY;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const [cx, cy] = candidates[ci];
+      const area = overlapArea(cx, cy);
+      if (area === 0) return { x: cx, y: cy };
+      if (area < bestArea) {
+        bestArea = area;
+        bestX = cx;
+        bestY = cy;
+      }
+    }
+    return { x: bestX, y: bestY };
+  };
 
   for (let i = 0; i < maxFindingsDrawn; i++) {
     const f = dto.findings[i];
@@ -393,15 +455,13 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
     const badgeW = textW + padX * 2;
     const badgeH = 18;
     const refBox = f.opticalMetrics ? f.opticalMetrics.pillRect : f.subjectRect;
-    const bx = Math.max(clipLeft + 6, Math.min(clipRight - badgeW - 6, refBox.left));
-    // Stagger stacked badges cleanly when multiple findings share one crop
-    const rawBy = refBox.top - badgeH - 4 - i * (badgeH + 3);
-    const by = Math.max(clipTop + 6, Math.min(clipBottom - badgeH - 6, rawBy));
+    const pos = placeBrowserBadge(refBox.left, refBox.top, refBox.bottom, badgeW, badgeH);
+    placedBadges.push({ x: pos.x, y: pos.y, w: badgeW, h: badgeH });
 
     ctx.fillStyle = strokeColor;
-    ctx.fillRect(bx, by, badgeW, badgeH);
+    ctx.fillRect(pos.x, pos.y, badgeW, badgeH);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(label, bx + padX, by + 13);
+    ctx.fillText(label, pos.x + padX, pos.y + 13);
     ctx.restore();
   }
 
