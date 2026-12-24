@@ -29,7 +29,7 @@ export function getEffectiveOpacity(
   let effective = 1;
   let cur: Element | null = el;
   let hops = 0;
-  while (cur && hops < 24) {
+  while (cur && hops < 64) {
     hops++;
     const cs = getStyle(cur);
     if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') {
@@ -43,6 +43,124 @@ export function getEffectiveOpacity(
     cur = getComposedParentElement(cur);
   }
   return effective;
+}
+
+/**
+ * Detects zero-area `clip-path` (`inset(50%)`, `inset(0 0 100% 0)`, `circle(0)`,
+ * `ellipse(0)`, degenerate `polygon`) and legacy `clip: rect(0px, 0px, 0px, 0px)`
+ * commonly used to hide hover dropdowns and sr-only labels.
+ */
+export function isClipPathCollapsed(style: CSSStyleDeclaration): boolean {
+  const legacyClip = typeof style.clip === 'string' ? style.clip.trim().toLowerCase() : '';
+  if (legacyClip.startsWith('rect(') && legacyClip.endsWith(')')) {
+    const nums = legacyClip
+      .slice(5, -1)
+      .split(/[\s,]+/)
+      .map((t) => Number.parseFloat(t));
+    if (nums.length === 4 && nums.every(Number.isFinite)) {
+      if (nums[1] <= nums[3] || nums[2] <= nums[0]) return true;
+    }
+  }
+  const cp = typeof style.clipPath === 'string' ? style.clipPath.trim().toLowerCase() : '';
+  if (!cp || cp === 'none') return false;
+  if (cp.startsWith('inset(')) {
+    const body = cp.slice(6).split('round')[0]?.replace(/\)$/, '').trim() ?? '';
+    const tokens = body.split(/\s+/).filter(Boolean);
+    if (tokens.length >= 1 && tokens.length <= 4) {
+      const pct = (tok: string): number | null => {
+        if (tok === '0' || tok === '0px') return 0;
+        if (tok.endsWith('%')) {
+          const v = Number.parseFloat(tok.slice(0, -1));
+          return Number.isFinite(v) ? v : null;
+        }
+        return null;
+      };
+      const t = pct(tokens[0]);
+      const r = pct(tokens[1] ?? tokens[0]);
+      const b = pct(tokens[2] ?? tokens[0]);
+      const l = pct(tokens[3] ?? tokens[1] ?? tokens[0]);
+      if ((t !== null && b !== null && t + b >= 99.5) || (l !== null && r !== null && l + r >= 99.5)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (/^(?:circle|ellipse)\(\s*0(?:px|%|em|rem|vw|vh)?(?:\s|,|\))/.test(cp)) {
+    return true;
+  }
+  if (cp.startsWith('polygon(') && cp.endsWith(')')) {
+    const pts = cp
+      .slice(8, -1)
+      .split(',')
+      .map((pair) => pair.trim().split(/\s+/))
+      .filter((p) => p.length >= 2);
+    if (pts.length >= 3) {
+      const xs = new Set(pts.map((p) => p[0]));
+      const ys = new Set(pts.map((p) => p[1]));
+      if (xs.size <= 1 || ys.size <= 1) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Detects near-zero 2D/3D scale transforms (`scale(0)`, `scaleY(0)`, `scaleX(0)`)
+ * used by collapsed CSS dropdown menus and animated drawers.
+ */
+export function isTransformScaleCollapsed(style: CSSStyleDeclaration): boolean {
+  const tf = typeof style.transform === 'string' ? style.transform.trim().toLowerCase() : '';
+  if (!tf || tf === 'none') return false;
+  if (tf.startsWith('matrix(') && tf.endsWith(')')) {
+    const vals = tf
+      .slice(7, -1)
+      .split(',')
+      .map((v) => Number.parseFloat(v.trim()));
+    if (vals.length === 6 && vals.every(Number.isFinite)) {
+      const sx = Math.hypot(vals[0], vals[1]);
+      const sy = Math.hypot(vals[2], vals[3]);
+      if (sx < 0.05 || sy < 0.05) return true;
+    }
+  } else if (tf.startsWith('matrix3d(') && tf.endsWith(')')) {
+    const vals = tf
+      .slice(9, -1)
+      .split(',')
+      .map((v) => Number.parseFloat(v.trim()));
+    if (vals.length === 16 && vals.every(Number.isFinite)) {
+      const sx = Math.hypot(vals[0], vals[1], vals[2]);
+      const sy = Math.hypot(vals[4], vals[5], vals[6]);
+      if (sx < 0.05 || sy < 0.05) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Walks composed ancestors (up to 64 hops) to detect hidden or collapsed subtrees:
+ * `display: none`, `visibility: hidden/collapse`, `opacity < 0.05`, zero-area
+ * `clip-path` / legacy `clip`, or collapsed `scale(0)` / `scaleY(0)` transforms.
+ */
+export function isAncestorCollapsedOrHidden(
+  el: Element,
+  getStyle: (node: Element) => CSSStyleDeclaration,
+): boolean {
+  let effectiveOpacity = 1;
+  let cur: Element | null = el;
+  let hops = 0;
+  while (cur && hops < 64) {
+    hops++;
+    const cs = getStyle(cur);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') {
+      return true;
+    }
+    const op = Number.parseFloat(cs.opacity);
+    if (Number.isFinite(op)) effectiveOpacity *= Math.max(0, Math.min(1, op));
+    effectiveOpacity *= parseFilterOpacity(cs.filter);
+    if (effectiveOpacity < 0.05) return true;
+    if (isClipPathCollapsed(cs) || isTransformScaleCollapsed(cs)) return true;
+    if (cur === cur.ownerDocument?.documentElement) break;
+    cur = getComposedParentElement(cur);
+  }
+  return false;
 }
 
 const firstLegendByFieldset = new WeakMap<Element, Element | null>();

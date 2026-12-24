@@ -48,6 +48,8 @@ export interface PillOpticalOptions {
 export interface PillOpticalMeasurement {
   readonly atom: VisualAtom;
   readonly metrics: OpticalTextMetrics;
+  readonly measuredFgRgb?: Rgb;
+  readonly measuredBgRgb?: Rgb;
 }
 
 export interface PillOpticalExecutionStats {

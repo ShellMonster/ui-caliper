@@ -9,6 +9,8 @@ import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import { escapeCssId, selectorPosition } from '../../../page-shared/selectors.js';
 import {
   getEffectiveOpacity,
+  isAncestorCollapsedOrHidden,
+  isClipPathCollapsed,
   isDisabledOrInert,
   parseFilterOpacity,
 } from '../../../page-shared/state.js';
@@ -167,6 +169,8 @@ export {
   getComposedParentElement as getComposedParentInRealm,
   getEffectiveOpacity,
   hasVisualChrome as hasVisualChromeInRealm,
+  isAncestorCollapsedOrHidden,
+  isClipPathCollapsed,
   isDisabledOrInert as isDisabledOrInertInRealm,
   isHtmlElementInRealm,
   isShadowRootInRealm,
@@ -210,7 +214,7 @@ export function getEffectiveClipRectInRealm(
   const doc = el.ownerDocument;
   let cur: Element | null = el;
   let hops = 0;
-  while (cur && hops < 24) {
+  while (cur && hops < 64) {
     hops++;
     const cs = cache.getStyle(cur);
     const pos = cs.position;

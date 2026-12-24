@@ -3,7 +3,7 @@ import { sdRoundedBox } from '../spatial-index.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit } from '../types/base.js';
 import type { PillContourBounds } from './contour.js';
-import { evaluateBinnedContrastRatio } from './contrast-wcag.js';
+import { minimumContrastRatio, resolveBinnedContrastOutcome } from './contrast-wcag.js';
 import { isInBadgeMask, rgbAt, rgbDist, type Rgb } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
@@ -17,6 +17,7 @@ export interface VerticalBandMeasurement {
   readonly minSdfPx?: number;
   readonly totalInk: number;
   readonly contrastRatio?: number;
+  readonly contrastFgRgb?: Rgb;
 }
 
 /**
@@ -146,9 +147,14 @@ export function measureVerticalBounds(
   }
 
   const centroidYPx = totalInk > 0 ? weightedSumY / totalInk : (topPx + botPx) / 2;
-  const contrastRatio = collectContrast
-    ? evaluateBinnedContrastRatio(inkBins, sampleCount, pillBg, atom, unit)
-    : undefined;
+  const contrastOutcome =
+    collectContrast && sampleCount >= 6
+      ? resolveBinnedContrastOutcome(
+          inkBins.filter((b): b is { dist: number; rgb: Rgb } => Boolean(b)),
+          pillBg,
+          minimumContrastRatio(atom, unit),
+        )
+      : undefined;
 
   return {
     topPx,
@@ -159,6 +165,7 @@ export function measureVerticalBounds(
     centroidYPx,
     minSdfPx: Number.isFinite(minSdfPx) ? minSdfPx : undefined,
     totalInk,
-    contrastRatio,
+    contrastRatio: contrastOutcome?.ratio,
+    contrastFgRgb: contrastOutcome?.fgRgb,
   };
 }

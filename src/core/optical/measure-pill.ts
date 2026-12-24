@@ -13,22 +13,29 @@ import {
   isInBadgeMask,
   rgbAt,
   type OpticalRun,
+  type Rgb,
 } from './primitives.js';
 import { measureVerticalBounds } from './text-band.js';
 import { probePillWallAndFill } from './wall.js';
 
+export interface PillOpticalDetailedMeasurement {
+  readonly metrics: OpticalTextMetrics;
+  readonly measuredFgRgb?: Rgb;
+  readonly measuredBgRgb: Rgb;
+}
+
 /**
  * Measures the actual rendered visual capsule/field bounds, tight text ink bounds,
  * horizontal/vertical padding gaps, and optional separated icon geometry using
- * high-resolution screenshot pixels. The measured contrast ratio retains full precision.
+ * high-resolution screenshot pixels, along with canonical foreground/background RGB.
  */
-export function measurePillOpticalInImage(
+export function measurePillOpticalDetails(
   atom: VisualAtom,
   img: PixelImage,
   scaleFactor: number,
   unit: CoordUnit,
   opts: { bgDiffThreshold: number; inkDiffThreshold: number },
-): OpticalTextMetrics | null {
+): PillOpticalDetailedMeasurement | null {
   if (
     typeof scaleFactor !== 'number' ||
     !Number.isFinite(scaleFactor) ||
@@ -204,40 +211,59 @@ export function measurePillOpticalInImage(
     textV.minSdfPx !== undefined ? round2(Math.max(0, textV.minSdfPx / s)) : undefined;
 
   return {
-    pillRect,
-    inkRect,
-    topGap,
-    bottomGap,
-    asymmetry,
-    leftGap,
-    rightGap,
-    horizontalAsymmetry,
-    textLeftInset,
-    iconRect,
-    iconPosition: resolvedIconPosition,
-    iconTextGap,
-    iconTextRowGap:
-      atom.iconTextHint && !iconRect
-        ? measureIconTextBoundary(atom.iconTextHint, s, pillBg, (x, y) => {
-            const row = y - scanTop;
-            if (
-              row < 0 ||
-              row >= scanH ||
-              x < rowSafeLeft[row] ||
-              x >= rowSafeRight[row] ||
-              (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y))
-            ) {
-              return;
-            }
-            return rgbAt(img, x, y);
-          })
-        : undefined,
-    iconTextMidYDelta,
-    inkCentroidOffsetY,
-    minSdfWallDist,
-    hasDescender,
-    contrastRatio: textV.contrastRatio,
-    hasPixelSurface: hasDistinctSurface,
-    unit,
+    metrics: {
+      pillRect,
+      inkRect,
+      topGap,
+      bottomGap,
+      asymmetry,
+      leftGap,
+      rightGap,
+      horizontalAsymmetry,
+      textLeftInset,
+      iconRect,
+      iconPosition: resolvedIconPosition,
+      iconTextGap,
+      iconTextRowGap:
+        atom.iconTextHint && !iconRect
+          ? measureIconTextBoundary(atom.iconTextHint, s, pillBg, (x, y) => {
+              const row = y - scanTop;
+              if (
+                row < 0 ||
+                row >= scanH ||
+                x < rowSafeLeft[row] ||
+                x >= rowSafeRight[row] ||
+                (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y))
+              ) {
+                return;
+              }
+              return rgbAt(img, x, y);
+            })
+          : undefined,
+      iconTextMidYDelta,
+      inkCentroidOffsetY,
+      minSdfWallDist,
+      hasDescender,
+      contrastRatio: textV.contrastRatio,
+      hasPixelSurface: hasDistinctSurface,
+      unit,
+    },
+    measuredFgRgb: textV.contrastFgRgb,
+    measuredBgRgb: pillBg,
   };
+}
+
+/**
+ * Measures the actual rendered visual capsule/field bounds, tight text ink bounds,
+ * horizontal/vertical padding gaps, and optional separated icon geometry using
+ * high-resolution screenshot pixels. The measured contrast ratio retains full precision.
+ */
+export function measurePillOpticalInImage(
+  atom: VisualAtom,
+  img: PixelImage,
+  scaleFactor: number,
+  unit: CoordUnit,
+  opts: { bgDiffThreshold: number; inkDiffThreshold: number },
+): OpticalTextMetrics | null {
+  return measurePillOpticalDetails(atom, img, scaleFactor, unit, opts)?.metrics ?? null;
 }

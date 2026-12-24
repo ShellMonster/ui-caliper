@@ -17,8 +17,11 @@ import {
   buildRealmSelector,
   clampWireString,
   getComposedParentInRealm,
-  getEffectiveOpacity,
+  getEffectiveClipRectInRealm,
   hasVisualChromeInRealm,
+  intersectBoxRectsInRealm,
+  isAncestorCollapsedOrHidden,
+  isClipPathCollapsed,
   isDisabledOrInertInRealm,
   safeLower,
   safeTrim,
@@ -125,6 +128,9 @@ function isFullCardLink(el: Element, rect: DOMRect): boolean {
   return false;
 }
 
+const HAS_ALPHANUMERIC_RE = /[\p{L}\p{N}]/u;
+const MEDIA_ICON_SELECTOR = 'img, svg, picture, video, canvas';
+
 function isHiddenTextAncestor(
   start: Element | null,
   boundary: Element,
@@ -142,19 +148,71 @@ function isHiddenTextAncestor(
     }
     const op = Number.parseFloat(cs.opacity);
     if (Number.isFinite(op) && op < 0.05) return true;
+    if (isClipPathCollapsed(cs)) return true;
+    const fs = Number.parseFloat(cs.fontSize);
+    if (Number.isFinite(fs) && fs < 8) return true;
+    if (cur !== boundary && /(hidden|clip)/.test(`${cs.overflowX} ${cs.overflowY}`)) {
+      const cr = cache.getRect(cur);
+      if (cr.width <= 2 || cr.height <= 2) return true;
+    }
     if (cur === boundary) break;
     cur = getComposedParentInRealm(cur);
   }
   return false;
 }
 
+function collectChildMediaBoxes(el: Element, cache: ElementReadCache): BoxRect[] {
+  if (typeof el.querySelectorAll !== 'function') return [];
+  const boxes: BoxRect[] = [];
+  const media = el.querySelectorAll(MEDIA_ICON_SELECTOR);
+  for (let i = 0; i < media.length && boxes.length < 12; i++) {
+    const m = media[i];
+    const ms = cache.getStyle(m);
+    if (ms.display === 'none' || ms.visibility === 'hidden') continue;
+    const mr = cache.getRect(m);
+    if (mr.width >= 4 && mr.height >= 4) {
+      boxes.push(toBoxRect(mr));
+    }
+  }
+  return boxes;
+}
+
+function trimLineRectOutsideMedia(line: BoxRect, mediaBoxes: readonly BoxRect[]): BoxRect | null {
+  let cur: BoxRect = line;
+  for (let i = 0; i < mediaBoxes.length; i++) {
+    const m = mediaBoxes[i];
+    const inter = intersectBoxRectsInRealm(cur, m);
+    if (!inter) continue;
+    const curArea = cur.width * cur.height;
+    const interArea = inter.width * inter.height;
+    if (curArea <= 0 || interArea >= curArea * 0.5) return null;
+    // Trim left or right edge if icon overlaps only one side of the line rect
+    if (inter.left <= cur.left + 1 && inter.right < cur.right - 3) {
+      const nl = round2(inter.right);
+      const nw = round2(cur.right - nl);
+      if (nw < 4) return null;
+      cur = { ...cur, left: nl, width: nw, midX: round2(nl + nw / 2) };
+    } else if (inter.right >= cur.right - 1 && inter.left > cur.left + 3) {
+      const nr = round2(inter.left);
+      const nw = round2(nr - cur.left);
+      if (nw < 4) return null;
+      cur = { ...cur, right: nr, width: nw, midX: round2(cur.left + nw / 2) };
+    } else {
+      return null;
+    }
+  }
+  return cur.width >= 4 && cur.height >= 4 ? cur : null;
+}
+
 function extractActionTextLines(
   el: Element,
   doc: Document,
   cache: ElementReadCache,
+  visibleElBox: BoxRect,
 ): { text: string; lines: BoxRect[]; labelTruncated: boolean } {
   const lines: BoxRect[] = [];
   const parts: string[] = [];
+  const mediaBoxes = collectChildMediaBoxes(el, cache);
   const walker = doc.createTreeWalker(el, 4 /* SHOW_TEXT */);
   let node = walker.nextNode();
   let steps = 0;
@@ -179,22 +237,74 @@ function extractActionTextLines(
       labelTruncated = true;
       break;
     }
-    parts.push(text);
+    const nodeLines: BoxRect[] = [];
     if (lines.length < MAX_ACTION_LINES) {
       const range = doc.createRange();
       range.selectNodeContents(node);
       const rects = range.getClientRects();
-      for (let i = 0; i < rects.length && lines.length < MAX_ACTION_LINES; i++) {
+      for (let i = 0; i < rects.length && lines.length + nodeLines.length < MAX_ACTION_LINES; i++) {
         const r = rects[i];
-        if (r.width >= 1 && r.height >= 1) {
-          lines.push(toBoxRect(r));
+        if (r.width < 2 || r.height < 4) continue;
+        const rawBox = toBoxRect(r);
+        const clipped = intersectBoxRectsInRealm(rawBox, visibleElBox);
+        if (!clipped || clipped.width < 3 || clipped.height < 4) continue;
+        if (clipped.width * clipped.height < rawBox.width * rawBox.height * 0.3) continue;
+        const trimmed = mediaBoxes.length > 0 ? trimLineRectOutsideMedia(clipped, mediaBoxes) : clipped;
+        if (trimmed) {
+          nodeLines.push(trimmed);
         }
       }
+    }
+    if (nodeLines.length > 0) {
+      parts.push(text);
+      for (let i = 0; i < nodeLines.length; i++) lines.push(nodeLines[i]);
     }
     node = walker.nextNode();
   }
   const collapsed = parts.join(' ').replace(/\s+/g, ' ').trim();
   return { text: collapsed, lines, labelTruncated };
+}
+
+function isHiddenBehindNonOverlaySurface(
+  node: Element,
+  line: BoxRect,
+  doc: Document,
+  vw: number,
+  vh: number,
+  cache: ElementReadCache,
+): boolean {
+  if (typeof doc.elementsFromPoint !== 'function') return false;
+  const cx = Math.max(1, Math.min(vw - 1, line.midX));
+  const cy = Math.max(1, Math.min(vh - 1, line.midY));
+  let hits: Element[];
+  try {
+    hits = doc.elementsFromPoint(cx, cy);
+  } catch {
+    return false;
+  }
+  if (!hits || hits.length === 0) return false;
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i];
+    if (h === node || node.contains(h) || h.contains(node)) return false;
+    const hs = cache.getStyle(h);
+    if (hs.display === 'none' || hs.visibility === 'hidden') continue;
+    const op = Number.parseFloat(hs.opacity);
+    if (Number.isFinite(op) && op < 0.85) continue;
+    // Leave fixed/sticky/dialog overlays to `occlusionMasks` so genuine overlays emit `unverified: occluded`
+    if (hs.position === 'fixed' || hs.position === 'sticky') return false;
+    const role = safeLower(h.getAttribute('role'));
+    if (role === 'dialog' || role === 'alertdialog' || h.tagName === 'DIALOG') return false;
+    const bg = parseCssRgba(hs.backgroundColor);
+    const hasPaintedBg = Boolean(
+      (bg && bg[3] >= 0.85) ||
+        (hs.backgroundImage && hs.backgroundImage !== 'none') ||
+        h.tagName === 'IMG' ||
+        h.tagName === 'VIDEO' ||
+        h.tagName === 'CANVAS',
+    );
+    if (hasPaintedBg) return true;
+  }
+  return false;
 }
 
 const FIELD_WRAPPER_CTRL_SEL =
@@ -333,7 +443,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     }
 
     if (isDisabledOrInertInRealm(node)) continue;
-    if (getEffectiveOpacity(node, cache.getStyle) < 0.05) continue;
+    if (isAncestorCollapsedOrHidden(node, cache.getStyle)) continue;
 
     const style = cache.getStyle(node);
     if (parseCssColorAlpha(style.color) < 0.05) continue;
@@ -341,11 +451,24 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     const rect = cache.getRect(node);
     if (rect.width < 8 || rect.height < 8) continue;
     if (!intersectsViewport(rect.left, rect.top, rect.right, rect.bottom, vw, vh)) continue;
+
+    const clipRect = getEffectiveClipRectInRealm(node, vw, vh, cache);
+    const visibleElBox = intersectBoxRectsInRealm(toBoxRect(rect), clipRect);
+    if (!visibleElBox || visibleElBox.width < 6 || visibleElBox.height < 6) continue;
+    if (visibleElBox.width * visibleElBox.height < rect.width * rect.height * 0.25) continue;
+
     if (isFullCardLink(node, rect) || isInlineProseLink(node, cache, parentProseCache)) continue;
 
-    const { text, lines, labelTruncated: walkTruncated } = extractActionTextLines(node, doc, cache);
+    const { text, lines, labelTruncated: walkTruncated } = extractActionTextLines(
+      node,
+      doc,
+      cache,
+      visibleElBox,
+    );
     if (text.length === 0 || text.length > 40 || lines.length === 0) continue;
+    if (!HAS_ALPHANUMERIC_RE.test(text)) continue;
     if (isAuxiliaryClearOrDismissIcon(node, text, rect, cache)) continue;
+    if (isHiddenBehindNonOverlaySurface(node, lines[0], doc, vw, vh, cache)) continue;
 
     const fontSize = Number.parseFloat(style.fontSize);
     if (!Number.isFinite(fontSize) || fontSize < 8) continue;

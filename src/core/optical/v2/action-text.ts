@@ -355,6 +355,9 @@ function evaluateSingleActionLine(
   const hasMasks = Boolean(activeMasks && activeMasks.length > 0);
   const binPeaks: Array<{ dist: number; rgb: Rgb } | undefined> = new Array(ACTION_TEXT_BIN_COUNT);
   let sampleCount = 0;
+  let sharpEdgePixels = 0;
+  const edgeStepThreshold = Math.min(10, Math.max(6, opts.inkDiffThreshold * 0.65));
+  const stepStride = Math.max(1, Math.round(2 * s));
   let inkMinX = Number.POSITIVE_INFINITY;
   let inkMaxX = Number.NEGATIVE_INFINITY;
   let inkMinY = Number.POSITIVE_INFINITY;
@@ -367,6 +370,20 @@ function evaluateSingleActionLine(
       const dist = rgbDist(rgb, bgRgb);
       if (dist < opts.inkDiffThreshold) continue;
       sampleCount++;
+      if (sharpEdgePixels < 4) {
+        const lx = Math.max(x0, x - stepStride);
+        const rx = Math.min(x1 - 1, x + stepStride);
+        const uy = Math.max(y0, y - stepStride);
+        const dy = Math.min(glyphY1 - 1, y + stepStride);
+        if (
+          rgbDist(rgb, rgbAt(img, lx, y)) >= edgeStepThreshold ||
+          rgbDist(rgb, rgbAt(img, rx, y)) >= edgeStepThreshold ||
+          rgbDist(rgb, rgbAt(img, x, uy)) >= edgeStepThreshold ||
+          rgbDist(rgb, rgbAt(img, x, dy)) >= edgeStepThreshold
+        ) {
+          sharpEdgePixels++;
+        }
+      }
       if (x < inkMinX) inkMinX = x;
       if (x + 1 > inkMaxX) inkMaxX = x + 1;
       if (y < inkMinY) inkMinY = y;
@@ -393,6 +410,16 @@ function evaluateSingleActionLine(
       validBins: peaks.length,
       state: 'unverified',
       reason: 'insufficient-ink',
+    };
+  }
+  if (sharpEdgePixels < 2) {
+    return {
+      lineIndex,
+      lineRect,
+      bgRgb,
+      validBins: peaks.length,
+      state: 'unverified',
+      reason: 'no-glyph-edges',
     };
   }
 
@@ -484,6 +511,9 @@ export function evaluateActionTextWitness(
   if (!witness.enabled) return unverifiedEval('disabled');
   if (witness.subject.label && /^[×✕✖✗✘⨯]$/.test(witness.subject.label.trim())) {
     return unverifiedEval('icon-symbol-only');
+  }
+  if (witness.subject.label && !/[\p{L}\p{N}]/u.test(witness.subject.label)) {
+    return unverifiedEval('non-alphanumeric-glyph');
   }
   if (options.expectedFrameId !== undefined && witness.frameId !== options.expectedFrameId) {
     return unverifiedEval('frame-mismatch');

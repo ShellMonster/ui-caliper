@@ -1,4 +1,4 @@
-import { round2 } from '../../geometry.js';
+import { clamp, round2 } from '../../geometry.js';
 import type { PixelImage } from '../../png-codec.js';
 import type { CoordUnit, ReportLang } from '../../types/base.js';
 import type {
@@ -8,7 +8,7 @@ import type {
 } from '../../types/l0/extensions.js';
 import type { ExtractedPageContext } from '../../types/observation.js';
 import { reportedContrastRatio } from '../contrast-wcag.js';
-import { rgbAt, type PillOpticalMeasurement } from '../primitives.js';
+import { medianRgb, rgbAt, rgbDist, type PillOpticalMeasurement, type Rgb } from '../primitives.js';
 import {
   evaluateActionTextWitness,
   runActionTextSlice083,
@@ -247,22 +247,130 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
       let haloContrastRatio: number | undefined;
       let iconCentroid: IconCentroidMeasurement | undefined;
 
+      const canonicalApcaLc =
+        m.measuredFgRgb && m.measuredBgRgb
+          ? round2(apcaContrastLc(m.measuredFgRgb, m.measuredBgRgb))
+          : undefined;
+      const baseWcagRatio = baseMetrics.contrastRatio;
+      const hasPassingOrHighWcag = baseWcagRatio !== undefined && baseWcagRatio >= 3.0;
+
       if (enableHalo) {
-        const halo = measureHaloAnnulusContrast(img, effectiveInkRect, scaleFactor);
+        const halo = measureHaloAnnulusContrast(
+          img,
+          effectiveInkRect,
+          scaleFactor,
+          m.measuredBgRgb ? { distantBg: m.measuredBgRgb } : undefined,
+        );
         if (halo) {
           haloContrastRatio = reportedContrastRatio(halo.haloContrastRatio);
           if (enableApca && halo.bins.length > 0) {
-            const worstBin =
-              halo.bins.find((b) => b.binIndex === halo.worstBinIndex) ?? halo.bins[0];
-            apcaLc = round2(apcaContrastLc(worstBin.fgRgb, worstBin.annulusBgRgb));
+            const sortedBins = [...halo.bins].sort(
+              (a, b) => a.effectiveContrastRatio - b.effectiveContrastRatio,
+            );
+            const p15Idx = clamp(Math.ceil(0.15 * sortedBins.length) - 1, 0, sortedBins.length - 1);
+            const p15Bin = sortedBins[p15Idx];
+            const haloP15ApcaLc = round2(apcaContrastLc(p15Bin.fgRgb, p15Bin.annulusBgRgb));
+
+            // Check whether the local background actually varies across bins (gradient / photo)
+            // vs stays uniform (solid pill/page fill where low-contrast bins are just AA fringe).
+            const medianAnnulusBg = medianRgb(sortedBins.map((b) => b.annulusBgRgb));
+            let bgVaries = false;
+            for (let bi = 0; bi < sortedBins.length; bi++) {
+              if (rgbDist(sortedBins[bi].annulusBgRgb, medianAnnulusBg) >= 24) {
+                bgVaries = true;
+                break;
+              }
+            }
+            const p75Idx = clamp(Math.floor(0.75 * (sortedBins.length - 1)), 0, sortedBins.length - 1);
+            const uniformBin = sortedBins[p75Idx];
+            const uniformApcaLc = round2(apcaContrastLc(uniformBin.fgRgb, uniformBin.annulusBgRgb));
+
+            if (halo.protectiveHaloDetected && Math.abs(haloP15ApcaLc) >= 15) {
+              apcaLc = haloP15ApcaLc;
+            } else if (canonicalApcaLc !== undefined) {
+              const fgConsistent =
+                m.measuredFgRgb !== undefined && rgbDist(p15Bin.fgRgb, m.measuredFgRgb) <= 48;
+              const ratioConsistent =
+                baseWcagRatio === undefined ||
+                p15Bin.effectiveContrastRatio >= baseWcagRatio * 0.55;
+              if (
+                bgVaries &&
+                Math.abs(haloP15ApcaLc) >= 15 &&
+                fgConsistent &&
+                ratioConsistent &&
+                p15Bin.annulusCohesion >= 0.6 &&
+                Math.abs(haloP15ApcaLc) < Math.abs(canonicalApcaLc)
+              ) {
+                apcaLc = haloP15ApcaLc;
+              } else {
+                apcaLc = canonicalApcaLc;
+              }
+            } else if (!bgVaries) {
+              if (!hasPassingOrHighWcag || Math.abs(uniformApcaLc) >= 15) {
+                apcaLc = uniformApcaLc;
+              }
+            } else if (!hasPassingOrHighWcag || Math.abs(haloP15ApcaLc) >= 15) {
+              apcaLc = haloP15ApcaLc;
+            } else {
+              // Fallback for synthetic callers without measuredFgRgb/BgRgb: find the bin whose
+              // effective WCAG ratio best agrees with baseWcagRatio and yields non-degenerate APCA.
+              let bestBinLc: number | undefined;
+              let bestDiff = Number.POSITIVE_INFINITY;
+              for (const bin of sortedBins) {
+                const candidateLc = round2(apcaContrastLc(bin.fgRgb, bin.annulusBgRgb));
+                if (Math.abs(candidateLc) < 15) continue;
+                const diff = Math.abs(bin.effectiveContrastRatio - baseWcagRatio);
+                if (diff < bestDiff) {
+                  bestDiff = diff;
+                  bestBinLc = candidateLc;
+                }
+              }
+              apcaLc = bestBinLc;
+            }
           }
+        } else if (enableApca && canonicalApcaLc !== undefined) {
+          apcaLc = canonicalApcaLc;
         }
       } else if (enableApca) {
-        const cx = Math.floor(effectiveInkRect.midX * scaleFactor);
-        const cy = Math.floor(effectiveInkRect.midY * scaleFactor);
-        const bx = Math.floor((baseMetrics.pillRect.left + 2) * scaleFactor);
-        const by = Math.floor((baseMetrics.pillRect.top + 2) * scaleFactor);
-        apcaLc = round2(apcaContrastLc(rgbAt(img, cx, cy), rgbAt(img, bx, by)));
+        if (canonicalApcaLc !== undefined) {
+          apcaLc = canonicalApcaLc;
+        } else {
+          const x0 = clamp(Math.floor(effectiveInkRect.left * scaleFactor), 0, img.width - 1);
+          const y0 = clamp(Math.floor(effectiveInkRect.top * scaleFactor), 0, img.height - 1);
+          const x1 = clamp(Math.ceil(effectiveInkRect.right * scaleFactor), x0 + 1, img.width);
+          const y1 = clamp(Math.ceil(effectiveInkRect.bottom * scaleFactor), y0 + 1, img.height);
+          const bgSamples: Rgb[] = [
+            rgbAt(img, Math.floor((baseMetrics.pillRect.left + 2) * scaleFactor), Math.floor((baseMetrics.pillRect.top + 2) * scaleFactor)),
+            rgbAt(img, Math.floor((baseMetrics.pillRect.right - 2) * scaleFactor), Math.floor((baseMetrics.pillRect.top + 2) * scaleFactor)),
+            rgbAt(img, Math.floor((baseMetrics.pillRect.left + 2) * scaleFactor), Math.floor((baseMetrics.pillRect.bottom - 2) * scaleFactor)),
+            rgbAt(img, Math.floor((baseMetrics.pillRect.right - 2) * scaleFactor), Math.floor((baseMetrics.pillRect.bottom - 2) * scaleFactor)),
+          ];
+          const estBg = medianRgb(bgSamples);
+          const stepX = Math.max(1, Math.floor((x1 - x0) / 16));
+          const stepY = Math.max(1, Math.floor((y1 - y0) / 8));
+          let bestFg: Rgb | undefined;
+          let bestDist = 0;
+          for (let py = y0; py < y1; py += stepY) {
+            for (let px = x0; px < x1; px += stepX) {
+              const p = rgbAt(img, px, py);
+              const d = rgbDist(p, estBg);
+              if (d > bestDist) {
+                bestDist = d;
+                bestFg = p;
+              }
+            }
+          }
+          if (bestFg && bestDist >= 12) {
+            const estLc = round2(apcaContrastLc(bestFg, estBg));
+            if (!hasPassingOrHighWcag || Math.abs(estLc) >= 15) {
+              apcaLc = estLc;
+            }
+          }
+        }
+      }
+
+      if (apcaLc !== undefined && hasPassingOrHighWcag && Math.abs(apcaLc) < 15) {
+        apcaLc = undefined;
       }
 
       if (enableIconCentroid && (m.atom.isGraphicControl === true || baseMetrics.iconRect)) {

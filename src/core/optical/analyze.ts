@@ -11,7 +11,7 @@ import {
 } from './card-surface.js';
 import { reportedContrastRatio } from './contrast-wcag.js';
 import { validateIconTextHint } from './icon-contact.js';
-import { measurePillOpticalInImage } from './measure-pill.js';
+import { measurePillOpticalDetails } from './measure-pill.js';
 import { evaluatePeerOpticalFindings } from './peers.js';
 import {
   normalizePillOpticalOptions,
@@ -77,11 +77,12 @@ export function analyzePillOpticalAlignment(
   const clippedOverflowAtomIds = new Set<string>();
 
   for (const { atom, index } of candidates) {
-    const measured = measurePillOpticalInImage(atom, screenshot, scaleFactor, unit, {
+    const detail = measurePillOpticalDetails(atom, screenshot, scaleFactor, unit, {
       bgDiffThreshold: opts.bgDiffThreshold,
       inkDiffThreshold: opts.inkDiffThreshold,
     });
-    if (!measured) continue;
+    if (!detail) continue;
+    const measured = detail.metrics;
     const contrast =
       measured.contrastRatio === undefined
         ? undefined
@@ -91,7 +92,12 @@ export function analyzePillOpticalAlignment(
           };
     const metrics = contrast ? { ...measured, contrastRatio: contrast.reported } : measured;
     atomFlags[index] |= FLAG_EVALUATED;
-    measurements.push({ atom, metrics });
+    measurements.push({
+      atom,
+      metrics,
+      measuredFgRgb: detail.measuredFgRgb,
+      measuredBgRgb: detail.measuredBgRgb,
+    });
 
     evaluateSinglePillFindings({
       atom,
