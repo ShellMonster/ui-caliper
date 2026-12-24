@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import { decodeExtendedExtractResult } from '../../../src/adapters/web/extractor
 import { MAX_WIRE_V2_EXTRA_BYTES } from '../../../src/adapters/web/extractor/wire/limits.js';
 import { extractView } from '../../../src/adapters/web/scan/measure.js';
 import { importTokens } from '../../../src/interfaces/tokens/import.js';
+import { writeNativeReports, writeScanReportFiles } from '../../../src/runtime/report-writer.js';
 import { makeBoxRect } from '../../../src/core/geometry.js';
 import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
@@ -610,6 +611,101 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
       ).rejects.toThrow(/symlink/i);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Round 5: raw uncollapsed path walker rejects ENOENT+..+symlink chains across scanUrls (legacy & enhanced), writeNativeReports, writeScanReportFiles, and importTokens while allowing legitimate outside-cwd paths', async () => {
+    const rootTmp = mkdtempSync(join(tmpdir(), 'caliper-r5-rawpath-'));
+    const origCwd = process.cwd();
+    try {
+      const workDir = join(rootTmp, 'work');
+      const siblingDir = join(rootTmp, 'sibling');
+      const filesDir = join(siblingDir, 'files');
+      const targetDir = join(rootTmp, 'target-dir');
+      mkdirSync(workDir, { recursive: true });
+      mkdirSync(filesDir, { recursive: true });
+      mkdirSync(targetDir, { recursive: true });
+
+      // Symlink inside sibling AND symlink inside workDir
+      symlinkSync(targetDir, join(siblingDir, 'link'));
+      symlinkSync(targetDir, join(workDir, 'link'));
+
+      const tokensPath = join(workDir, 'tokens.json');
+      const mappingPath = join(workDir, 'mapping.json');
+      writeFileSync(
+        tokensPath,
+        JSON.stringify({ space: { $type: 'dimension', sm: { $value: { value: 8, unit: 'px' } } } }),
+      );
+      writeFileSync(
+        mappingPath,
+        JSON.stringify({
+          version: 1,
+          sets: [{ id: 's', platform: 'web', scope: 'page', unit: 'px', tolerance: 1, metrics: { spacing: ['space.*'] } }],
+        }),
+      );
+
+      process.chdir(workDir);
+
+      // 1) outDir="../sibling/link/../files/out" rejected in legacy scanUrls, enhanced scanUrls, writeNativeReports, and writeScanReportFiles
+      const rawOutDirViaLink = '../sibling/link/../files/out';
+      await expect(
+        scanUrls({ urls: ['http://127.0.0.1:1/'], outDir: rawOutDirViaLink }),
+      ).rejects.toThrow(/symlink/i);
+      await expect(
+        scanUrls({ urls: ['http://127.0.0.1:1/'], coverageMode: 'enhanced', outDir: rawOutDirViaLink }),
+      ).rejects.toThrow(/symlink/i);
+
+      const nativeRes = await writeNativeReports([], rawOutDirViaLink, undefined, undefined, []);
+      expect(nativeRes.reportJsonPath).toBeUndefined();
+      expect(nativeRes.reportHtmlPath).toBeUndefined();
+      expect(nativeRes.reportWriteErrors?.some((e) => /symlink/i.test(e))).toBe(true);
+      expect(existsSync(join(filesDir, 'out', 'report.json'))).toBe(false);
+
+      const webRes = await writeScanReportFiles([], rawOutDirViaLink);
+      expect(webRes.reportJsonPath).toBeUndefined();
+      expect(webRes.errors.some((e) => /symlink/i.test(e))).toBe(true);
+
+      // 2) outPath="../sibling/missing/../link/../files/later.json" (ENOENT before .. then symlink) rejected in importTokens
+      await expect(
+        importTokens({
+          tokensPath: 'tokens.json',
+          mappingPath: 'mapping.json',
+          outPath: '../sibling/missing/../link/../files/later.json',
+        }),
+      ).rejects.toThrow(/symlink/i);
+      expect(existsSync(join(filesDir, 'later.json'))).toBe(false);
+
+      // 3) tokensPath="link/../tokens.json" and mappingPath="link/../mapping.json" rejected in importTokens
+      await expect(
+        importTokens({
+          tokensPath: 'link/../tokens.json',
+          mappingPath: 'mapping.json',
+          outPath: '../sibling/files/should-not-exist-1.json',
+        }),
+      ).rejects.toThrow(/symlink/i);
+      await expect(
+        importTokens({
+          tokensPath: 'tokens.json',
+          mappingPath: 'link/../mapping.json',
+          outPath: '../sibling/files/should-not-exist-2.json',
+        }),
+      ).rejects.toThrow(/symlink/i);
+
+      // 4) Legitimate symlink-free outside-cwd paths "../sibling/files/out" and "../sibling/files/spec.json" SUCCEED!
+      const okNative = await writeNativeReports([], '../sibling/files/out', undefined, undefined, []);
+      expect(okNative.reportWriteErrors).toBeUndefined();
+      expect(okNative.reportJsonPath).toBeDefined();
+      expect(existsSync(join(filesDir, 'out', 'report.json'))).toBe(true);
+
+      const okTokens = await importTokens({
+        tokensPath: 'tokens.json',
+        mappingPath: 'mapping.json',
+        outPath: '../sibling/files/spec.json',
+      });
+      expect(JSON.parse(readFileSync(okTokens.outPath, 'utf8')).version).toBe(2);
+    } finally {
+      process.chdir(origCwd);
+      rmSync(rootTmp, { recursive: true, force: true });
     }
   });
 });

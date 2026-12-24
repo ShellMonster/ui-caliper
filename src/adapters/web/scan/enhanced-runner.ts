@@ -13,6 +13,7 @@ import type { ExtendedScanView, LayerAttempt, ScanView } from '../../../core/typ
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { sanitizeArtifactSlug } from '../../../runtime/node-pipeline.js';
 import type { ProtectedInput } from '../../../runtime/report-writer.js';
+import { assertNoSymlinkPathPrefix } from '../../../runtime/safe-fs.js';
 import { runCoverageOnPage } from '../coverage/dispatch.js';
 import { groupPlannedObservations, planCoverage } from '../coverage/plan.js';
 import { restoreAnimationShield } from '../coverage/quiescence.js';
@@ -169,6 +170,9 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const navTimeoutMs = options.budgetMs ?? options.timeoutMs ?? DEFAULT_WEB_NAV_TIMEOUT_MS;
   const waitMs = options.waitAfterLoadMs ?? 0;
 
+  if (options.outDir) {
+    await assertNoSymlinkPathPrefix(options.outDir, 'output directory');
+  }
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const protectedInputs: ProtectedInput[] = [...(options.protectedInputPaths ?? [])];
 

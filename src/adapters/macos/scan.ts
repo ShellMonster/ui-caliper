@@ -7,7 +7,7 @@ import type { SpacingRuleOptions } from '../../core/rules/spacing/context.js';
 import type { ReportLang } from '../../core/types/base.js';
 import type { AnalyzerOptions } from '../../core/types/config.js';
 import type { PageScanResult } from '../../core/types/scan.js';
-import type { PinnedFileIdentity } from '../../runtime/safe-fs.js';
+import { assertNoSymlinkPathPrefix, type PinnedFileIdentity } from '../../runtime/safe-fs.js';
 import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../../runtime/node-pipeline.js';
 import {
   captureMacOSWindow,
@@ -260,6 +260,9 @@ export async function scanMacOSWindow(options: MacOSScanOptions): Promise<MacOSS
   const frame = createPngFrame();
   let snapshot: MacOSCaptureSnapshot;
   let degraded: boolean;
+  if (options.outDir) {
+    await assertNoSymlinkPathPrefix(options.outDir, 'output directory');
+  }
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const resolvedLang = options.lang ?? options.analyzerOptions?.lang;
   let checkOutputPath: Awaited<ReturnType<typeof protectNativeInputs>> | undefined;

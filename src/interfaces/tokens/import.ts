@@ -49,8 +49,8 @@ export async function importTokens(options: ImportTokensOptions): Promise<Import
   }
 
   await Promise.all([
-    assertNoSymlinkPathPrefix(resolve(options.tokensPath), 'tokens file'),
-    assertNoSymlinkPathPrefix(resolve(options.mappingPath), 'mapping file'),
+    assertNoSymlinkPathPrefix(options.tokensPath, 'tokens file'),
+    assertNoSymlinkPathPrefix(options.mappingPath, 'mapping file'),
   ]);
   const [tokensInput, mappingInput] = await Promise.all([
     readBoundedJsonFile(options.tokensPath, { label: 'tokens file', maxBytes }),

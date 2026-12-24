@@ -227,71 +227,150 @@ async function walkPathPrefixNoSymlinks(
   return { root, deepestExistingDir };
 }
 
-/**
- * Walks EVERY existing prefix from filesystem root down to `absPath` and rejects any symlink
- * component (except depth-1 macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
- */
-export async function assertNoSymlinkPathPrefix(
-  absPath: string,
-  label = 'path',
-): Promise<void> {
-  await walkPathPrefixNoSymlinks(absPath, { mode: 'input', label });
+async function verifyCanonicalDirNoSymlink(
+  dirPath: string,
+  root: string,
+  options: { readonly mode: 'input' | 'output'; readonly label?: string },
+): Promise<string> {
+  const realDir = await realpath(dirPath);
+  const firstSeg = dirPath.slice(root.length).split(sep).filter(Boolean)[0];
+  const firstPath = firstSeg ? `${root}${firstSeg}` : undefined;
+  const expectedCanonical =
+    firstPath && (await isMacOsSystemRootSymlink(firstPath))
+      ? `${await realpath(firstPath)}${dirPath.slice(firstPath.length)}`
+      : dirPath;
+  if (realDir !== expectedCanonical) {
+    if (options.mode === 'input') {
+      throw new RangeError(`Refusing symlink in ${options.label ?? 'path'}: "${dirPath}"`);
+    }
+    throw new Error(`Refusing to write output through symlink "${dirPath}"`);
+  }
+  return realDir;
+}
+
+function throwSymlinkRefusal(
+  targetPath: string,
+  options: { readonly mode: 'input' | 'output'; readonly label?: string },
+): never {
+  if (options.mode === 'input') {
+    throw new RangeError(`Refusing symlink in ${options.label ?? 'path'}: "${targetPath}"`);
+  }
+  throw new Error(`Refusing to write output through symlink "${targetPath}"`);
 }
 
 /**
- * Walks EVERY prefix from filesystem root down to `absOutPath` (and any uncollapsed `..`
- * segments in `rawOutPath`), verifying zero symlink ancestors regardless of whether `outPath`
- * is inside or outside `process.cwd()` (except depth-1 macOS aliases `/tmp`, `/var`, `/etc`).
+ * Walks raw uncollapsed segments BEFORE `path.resolve()` folds `..` using a lexical path stack
+ * plus a `missingDepth` counter so hitting `ENOENT` on a non-existent segment (e.g. `missing` in
+ * `../sibling/missing/../link/../files/later.json`) NEVER breaks early: once subsequent `..` pops
+ * `missingDepth` back to 0, subsequent existing segments like `link` are still `lstat`-checked and
+ * every existing ancestor along the stack is `realpath`-verified.
+ */
+async function assertNoSymlinkInRawPath(
+  rawPath: string,
+  absPath: string,
+  options: { readonly mode: 'input' | 'output'; readonly label?: string },
+): Promise<void> {
+  const { root } = parsePath(absPath);
+  const startsAtRoot = rawPath.startsWith(root) || (root === '/' && rawPath.startsWith('/'));
+  const basePath = startsAtRoot ? root : process.cwd();
+  const stack: string[] = basePath.slice(root.length).split(sep).filter(Boolean);
+
+  const buildCurrentPath = (): string =>
+    stack.length === 0 ? root : `${root}${stack.join(sep)}`;
+
+  const rawTail = startsAtRoot ? rawPath.slice(root.length) : rawPath;
+  const rawSegments = rawTail.split(/[/\\]/).filter(Boolean);
+  let missingDepth = 0;
+
+  for (let i = 0; i < rawSegments.length; i++) {
+    const seg = rawSegments[i];
+    if (seg === '.') continue;
+    if (seg === '..') {
+      if (missingDepth > 0) {
+        missingDepth--;
+      }
+      if (stack.length > 0) {
+        stack.pop();
+      }
+      if (missingDepth === 0 && stack.length > 0) {
+        const curDir = buildCurrentPath();
+        try {
+          const info = await lstat(curDir);
+          if (info.isSymbolicLink()) {
+            if (!(stack.length === 1 && (await isMacOsSystemRootSymlink(curDir)))) {
+              throwSymlinkRefusal(curDir, options);
+            }
+          } else if (info.isDirectory()) {
+            await verifyCanonicalDirNoSymlink(curDir, root, options);
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        }
+      }
+      continue;
+    }
+
+    stack.push(seg);
+    if (missingDepth > 0) {
+      missingDepth++;
+      continue;
+    }
+
+    const curPath = buildCurrentPath();
+    try {
+      const info = await lstat(curPath);
+      if (info.isSymbolicLink()) {
+        if (stack.length === 1 && (await isMacOsSystemRootSymlink(curPath))) {
+          continue;
+        }
+        throwSymlinkRefusal(curPath, options);
+      }
+      if (info.isDirectory()) {
+        await verifyCanonicalDirNoSymlink(curPath, root, options);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        missingDepth = 1;
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+/**
+ * Walks raw uncollapsed segments (BEFORE `path.resolve()` folds `..`) AND every resolved prefix
+ * from filesystem root down to `resolve(rawPath)`, rejecting any symlink component (except depth-1
+ * macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
+ */
+export async function assertNoSymlinkPathPrefix(
+  rawPath: string,
+  label = 'path',
+): Promise<void> {
+  const absPath = resolve(rawPath);
+  const opts = { mode: 'input' as const, label };
+  await assertNoSymlinkInRawPath(rawPath, absPath, opts);
+  const { root, deepestExistingDir } = await walkPathPrefixNoSymlinks(absPath, opts);
+  if (deepestExistingDir) {
+    await verifyCanonicalDirNoSymlink(deepestExistingDir, root, opts);
+  }
+}
+
+/**
+ * Walks raw uncollapsed segments (BEFORE `path.resolve()` folds `..`) AND every resolved prefix
+ * from filesystem root down to `absOutPath`, verifying zero symlink ancestors regardless of
+ * whether `outPath` is inside or outside `process.cwd()` (except depth-1 macOS aliases `/tmp`, `/var`, `/etc`).
  */
 export async function assertNoSymlinkOutputPath(
   rawOutPath: string,
-  absOutPath: string,
+  absOutPath: string = resolve(rawOutPath),
 ): Promise<void> {
-  const { root } = parsePath(absOutPath);
-
-  // Check raw segments BEFORE lexical `..` collapse so `./sym-dir/../outside/file` cannot bypass.
-  const rawSegments = rawOutPath.split(/[/\\]/).filter(Boolean);
-  if (rawSegments.includes('..')) {
-    let rawCur = rawOutPath.startsWith(root) ? root : process.cwd();
-    for (let i = 0; i < rawSegments.length; i++) {
-      const seg = rawSegments[i];
-      if (seg === '.') continue;
-      if (seg === '..') {
-        rawCur = dirname(rawCur);
-        continue;
-      }
-      const next = rawCur === root ? `${root}${seg}` : `${rawCur}${sep}${seg}`;
-      try {
-        const info = await lstat(next);
-        if (info.isSymbolicLink()) {
-          if (!(rawCur === root && (await isMacOsSystemRootSymlink(next)))) {
-            throw new Error(`Refusing to write output through symlink "${next}"`);
-          }
-        }
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
-        throw err;
-      }
-      rawCur = next;
-    }
-  }
-
-  const { deepestExistingDir } = await walkPathPrefixNoSymlinks(absOutPath, {
-    mode: 'output',
-  });
+  const opts = { mode: 'output' as const };
+  await assertNoSymlinkInRawPath(rawOutPath, absOutPath, opts);
+  const { root, deepestExistingDir } = await walkPathPrefixNoSymlinks(absOutPath, opts);
 
   if (deepestExistingDir) {
-    const realAncestor = await realpath(deepestExistingDir);
-    const firstSeg = deepestExistingDir.slice(root.length).split(sep).filter(Boolean)[0];
-    const firstPath = firstSeg ? `${root}${firstSeg}` : undefined;
-    const expectedCanonical =
-      firstPath && (await isMacOsSystemRootSymlink(firstPath))
-        ? `${await realpath(firstPath)}${deepestExistingDir.slice(firstPath.length)}`
-        : deepestExistingDir;
-    if (realAncestor !== expectedCanonical) {
-      throw new Error(`Refusing to write output through symlink "${deepestExistingDir}"`);
-    }
-
+    const realAncestor = await verifyCanonicalDirNoSymlink(deepestExistingDir, root, opts);
     const isRelativeUnderCwd =
       !rawOutPath.startsWith(root) && !relative(process.cwd(), absOutPath).startsWith('..');
     if (isRelativeUnderCwd) {

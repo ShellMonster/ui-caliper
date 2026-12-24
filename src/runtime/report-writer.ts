@@ -83,11 +83,12 @@ export function nativeArtifactWriter(
     : checkOutputPath;
   return async (target: string, render: () => Buffer | string): Promise<string | undefined> => {
     try {
-      const parentDir = dirname(resolve(target));
-      await assertNoSymlinkPathPrefix(parentDir, 'output directory');
+      const rawParentDir = dirname(target);
+      await assertNoSymlinkPathPrefix(rawParentDir, 'output directory');
+      const parentDir = resolve(rawParentDir);
       await mkdir(parentDir, { recursive: true });
       await assertNoSymlinkPathPrefix(parentDir, 'output directory');
-      const id = await writeNativeFile(target, render(), check);
+      const id = await writeNativeFile(resolve(target), render(), check);
       written?.set(id, target);
       return target;
     } catch (err) {
@@ -106,11 +107,18 @@ export async function writeNativeReports(
 ) {
   if (!outDir) return {};
   const reportWriteErrors = [...artifactErrors];
+  try {
+    await assertNoSymlinkPathPrefix(outDir, 'output directory');
+  } catch (err) {
+    reportWriteErrors.push(`write ${outDir}: ${err instanceof Error ? err.message : String(err)}`);
+    return { reportWriteErrors };
+  }
+  const absOut = resolve(outDir);
   const saveReport = nativeArtifactWriter(checkOutputPath, reportWriteErrors, true);
-  const reportJsonPath = await saveReport(resolve(outDir, 'report.json'), () =>
+  const reportJsonPath = await saveReport(resolve(absOut, 'report.json'), () =>
     serializeReportJson(results, lang),
   );
-  const reportHtmlPath = await saveReport(resolve(outDir, 'report.html'), () =>
+  const reportHtmlPath = await saveReport(resolve(absOut, 'report.html'), () =>
     buildHtmlReport(results, { lang }),
   );
   return {
@@ -129,17 +137,18 @@ export async function writeScanReportFiles(
   outDir: string,
   options: HtmlReportOptions = {},
 ): Promise<WriteReportResult> {
-  const absOut = resolve(outDir);
   const errors: string[] = [];
   let reportJsonPath: string | undefined;
   let reportHtmlPath: string | undefined;
+  let absOut: string;
 
   try {
-    await assertNoSymlinkPathPrefix(absOut, 'output directory');
+    await assertNoSymlinkPathPrefix(outDir, 'output directory');
+    absOut = resolve(outDir);
     await mkdir(absOut, { recursive: true });
     await assertNoSymlinkPathPrefix(absOut, 'output directory');
   } catch (err) {
-    errors.push(`mkdir(${absOut}): ${err instanceof Error ? err.message : String(err)}`);
+    errors.push(`mkdir(${outDir}): ${err instanceof Error ? err.message : String(err)}`);
     return { errors };
   }
 

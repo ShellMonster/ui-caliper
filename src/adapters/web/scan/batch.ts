@@ -14,6 +14,7 @@ import type { ViewportPreset } from '../../../core/types/base.js';
 import type { LayerAttempt, ScanView } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { sanitizeArtifactSlug } from '../../../runtime/node-pipeline.js';
+import { assertNoSymlinkPathPrefix } from '../../../runtime/safe-fs.js';
 import { resolveMobileEmulationForPreset } from '../coverage/plan.js';
 import {
   redactEndpointUrl,
@@ -99,6 +100,9 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
 
   const captureMode = options.captureScreenshots ?? 'on-finding';
   const captureCropsEnabled = (options.captureCrops ?? true) && captureMode !== 'never';
+  if (options.outDir) {
+    await assertNoSymlinkPathPrefix(options.outDir, 'output directory');
+  }
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const tracker = await createProtectedOutputTracker(outDir, options.protectedInputPaths);
   const checkOutputPath = tracker.checkOutputPath;

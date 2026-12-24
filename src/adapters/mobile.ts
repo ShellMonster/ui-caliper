@@ -8,7 +8,7 @@ import {
   validatePopoverLayerRuleOptions,
 } from '../core/layer-rules.js';
 import type { PillOpticalOptions } from '../core/optical/primitives.js';
-import type { PinnedFileIdentity } from '../runtime/safe-fs.js';
+import { assertNoSymlinkPathPrefix, type PinnedFileIdentity } from '../runtime/safe-fs.js';
 import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../runtime/node-pipeline.js';
 import type { SpacingRuleOptions } from '../core/rules/spacing/context.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang } from '../core/types/base.js';
@@ -200,6 +200,9 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
       });
     }
 
+    if (options.outDir) {
+      await assertNoSymlinkPathPrefix(options.outDir, 'output directory');
+    }
     outDir = options.outDir ? resolve(options.outDir) : undefined;
     checkOutputPath = outDir
       ? await protectNativeInputs([
