@@ -6,9 +6,11 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanUrls, VIEWPORT_PRESETS } from '../src/index.js';
+import { diffExtendedScanViews } from '../src/report/dynamic/diff.js';
 
 let server: Server;
 let baseUrl = '';
+let cdpOverlapFixed = false;
 
 const IFRAME_STICKY_HTML = `<!DOCTYPE html>
 <html>
@@ -226,6 +228,32 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
             `<button id="cf-${i}" type="button" style="display:inline-block;margin:4px;padding:6px 10px;background:#1d4ed8;color:#fff;border:0;border-radius:4px;">B${i}</button>`,
         ).join('');
         res.end(`<!DOCTYPE html><html><body style="margin:24px;background:#fff;">${btns}</body></html>`);
+      } else if (pathOnly === '/cdp-overlap') {
+        const rightLeft = cdpOverlapFixed ? 180 : 90;
+        res.end(`<!DOCTYPE html><html><head><meta charset="utf-8" /><style>
+          * { box-sizing: border-box; font-family: sans-serif; }
+          body { margin: 0; padding: 32px; background: #fff; color: #111827; }
+          header { display: flex; align-items: center; justify-content: space-between; width: 960px; padding: 12px 16px; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 24px; }
+          nav { display: flex; gap: 16px; }
+          nav a { color: #1f2937; text-decoration: none; font-size: 14px; padding: 6px 10px; }
+          .cards { display: grid; grid-template-columns: repeat(3, 304px); gap: 24px; width: 960px; margin-bottom: 24px; }
+          .card { padding: 16px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f8fafc; }
+          .card h2 { margin: 0 0 8px; font-size: 16px; }
+          .actions { position: relative; width: 960px; height: 72px; border: 1px solid #e5e7eb; border-radius: 8px; }
+        </style></head><body>
+          <header><strong>CDP Workspace</strong><nav><a href="#a">Overview</a><a href="#b">Billing</a><a href="#c">Team</a></nav></header>
+          <main>
+            <div class="cards">
+              <article class="card"><h2>Plan</h2><p>Pro Tier</p></article>
+              <article class="card"><h2>Usage</h2><p>42% quota</p></article>
+              <article class="card"><h2>Region</h2><p>us-west-2</p></article>
+            </div>
+            <div class="actions">
+              <button id="cdp-ov-a" style="position:absolute;left:24px;top:16px;width:120px;height:40px;background:#1d4ed8;color:#fff;border:0;border-radius:6px;">Save</button>
+              <button id="cdp-ov-b" style="position:absolute;left:${rightLeft}px;top:16px;width:120px;height:40px;background:#0f172a;color:#fff;border:0;border-radius:6px;">Cancel</button>
+            </div>
+          </main>
+        </body></html>`);
       } else res.end('<!DOCTYPE html><html><body><p>ok</p></body></html>');
     });
     await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
@@ -507,6 +535,59 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
         expect(persisted.map((v) => v.provenance?.complete)).toEqual([false, false]);
         expect(persisted.map((v) => v.provenance?.ordinal)).toEqual([1, 2]);
         expect(persisted.map((v) => v.provenance?.planned)).toEqual([2, 2]);
+      }
+
+      // 2-URL CDP with maxObservations:1 MUST cap to 1 view and mark complete=false
+      const cdpTwoCapped = await scanUrls({
+        urls: [tab1Url, tab2Url],
+        cdpUrl: httpEndpoint,
+        maxObservations: 1,
+      });
+      expect(cdpTwoCapped.results).toHaveLength(1);
+      expect(cdpTwoCapped.results[0].provenance?.complete).toBe(false);
+
+      // Single-URL CDP with maxObservations:1 MUST NOT falsely truncate:
+      // plan.truncated=false, complete=true, and diffExtendedScanViews returns comparable=true, resolved=1!
+      cdpOverlapFixed = false;
+      const ovUrl = `${baseUrl}/cdp-overlap`;
+      const ovObserver = await chromium.connectOverCDP(rawWsUrl, { noDefaults: true });
+      try {
+        const ctx = ovObserver.contexts()[0];
+        const ovPage = await ctx.newPage();
+        await ovPage.goto(ovUrl, { waitUntil: 'domcontentloaded' });
+        await ovPage.waitForSelector('#cdp-ov-b');
+
+        const cdpBefore = await scanUrls({
+          urls: [ovUrl],
+          cdpUrl: httpEndpoint,
+          maxObservations: 1,
+          outDir: join(outRoot, 'cdp-single-before'),
+        });
+        expect(cdpBefore.results).toHaveLength(1);
+        expect(cdpBefore.results[0].provenance?.complete).toBe(true);
+        expect(cdpBefore.results[0].provenance?.ordinal).toBe(1);
+        expect(cdpBefore.results[0].provenance?.planned).toBe(1);
+        expect(cdpBefore.results[0].analysis.findings.some((f) => f.rule === 'element-overlap')).toBe(true);
+
+        cdpOverlapFixed = true;
+        await ovPage.reload({ waitUntil: 'domcontentloaded' });
+        await ovPage.waitForSelector('#cdp-ov-b');
+
+        const cdpAfter = await scanUrls({
+          urls: [ovUrl],
+          cdpUrl: httpEndpoint,
+          maxObservations: 1,
+          outDir: join(outRoot, 'cdp-single-after'),
+        });
+        expect(cdpAfter.results).toHaveLength(1);
+        expect(cdpAfter.results[0].provenance?.complete).toBe(true);
+
+        const diffRes = diffExtendedScanViews(cdpBefore.results, cdpAfter.results);
+        expect(diffRes.comparable, JSON.stringify(diffRes.reasons)).toBe(true);
+        expect(diffRes.reasons).toEqual([]);
+        expect(diffRes.summary.resolved).toBe(1);
+      } finally {
+        await ovObserver.close().catch(() => {});
       }
     } finally {
       const exited = new Promise<void>((resolveExit) => {

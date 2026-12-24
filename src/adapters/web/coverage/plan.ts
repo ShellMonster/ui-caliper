@@ -226,7 +226,7 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     ? input.viewports!
         .map(resolveViewport)
         .sort((a, b) => b.width - a.width || b.height - a.height)
-    : ['13inch', '27inch-1080p'].map(resolveViewport);
+    : (cdpUrl ? ['13inch'] : ['13inch', '27inch-1080p']).map(resolveViewport);
 
   if (input.maxLayersPerPage !== undefined) {
     if (
@@ -249,6 +249,10 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
   let totalReservedSlots = 0;
 
   for (const url of input.urls) {
+    if (cdpUrl && totalReservedSlots >= maxObservations) {
+      truncated = true;
+      break;
+    }
     let targetSlotsUsed = 0;
     const targetDemand = schemes.length * viewports.length * folds * requestedLayerSlots;
     if (targetDemand > maxObservations) {

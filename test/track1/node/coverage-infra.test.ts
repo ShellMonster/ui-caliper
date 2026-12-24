@@ -300,6 +300,23 @@ describe('Track B1 — Coverage Infrastructure, Wire Decoder, Planner, Options &
         viewports: ['600x800', '1200x800'],
       });
       expect(explicitSorted.observations.map((o) => o.viewport.width)).toEqual([1200, 600]);
+
+      // PR 2 Astra Round 3: read-only CDP plans 1 native-viewport slot per URL (never 2 default viewports!)
+      const cdpSingle = planCoverage({
+        urls: ['https://example.test/'],
+        cdpUrl: 'http://127.0.0.1:9222',
+        maxObservations: 1,
+      });
+      expect(cdpSingle.totalPlanned).toBe(1);
+      expect(cdpSingle.truncated).toBe(false);
+
+      const cdpTwoCapped = planCoverage({
+        urls: ['https://example.test/a', 'https://example.test/b'],
+        cdpUrl: 'http://127.0.0.1:9222',
+        maxObservations: 1,
+      });
+      expect(cdpTwoCapped.totalPlanned).toBe(1);
+      expect(cdpTwoCapped.truncated).toBe(true);
     });
 
     it('enforces mutual exclusions in both planCoverage and parseCoverageOptions', () => {

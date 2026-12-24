@@ -30,8 +30,10 @@ export async function runReadOnlyCdpPlan(
   const results: ScanView[] = [];
   const tracker = await createProtectedOutputTracker(outDir, protectedInputs);
 
+  const plannedObservations = plan.observations;
   let ordinal = 0;
-  for (const url of options.urls) {
+  for (const obs of plannedObservations) {
+    const url = obs.url;
     ordinal++;
     const timings = newTimings();
     const started = performance.now();
@@ -86,7 +88,7 @@ export async function runReadOnlyCdpPlan(
           coverageMode: plan.coverageMode,
           readOnlyCdp: true,
           ordinal,
-          planned: options.urls.length,
+          planned: plannedObservations.length,
           planKey: `web:cdp:${vp.width}x${vp.height}`,
           requestedUrl: url,
           enableComparisons: plan.coverageMode === 'enhanced',
