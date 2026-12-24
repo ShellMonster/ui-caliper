@@ -377,15 +377,18 @@ it('keeps an existing file pinned across a name swap immediately before truncati
   const png = await readFile(target);
   await writeFile(target, Buffer.alloc(png.length + 100));
   const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-  // The exclusive create fails with EEXIST. Interpose on the existing file handle.
-  vi.mocked(open).mockImplementationOnce(fs.open).mockImplementationOnce(async (path, flags, mode) => {
+  // The exclusive create on `target` fails with EEXIST. Interpose on the 2nd open of `target`.
+  let targetOpens = 0;
+  vi.mocked(open).mockImplementation(async (path, flags, mode) => {
     const file = await fs.open(path, flags, mode);
-    const truncate = file.truncate.bind(file);
-    vi.spyOn(file, 'truncate').mockImplementationOnce(async length => {
-      await rename(target, saved);
-      await link(options.treePath, target);
-      return truncate(length);
-    });
+    if (String(path) === target && ++targetOpens === 1) {
+      const truncate = file.truncate.bind(file);
+      vi.spyOn(file, 'truncate').mockImplementationOnce(async length => {
+        await rename(target, saved);
+        await link(options.treePath, target);
+        return truncate(length);
+      });
+    }
     return file;
   });
   const result = await scanMobileTarget(options);

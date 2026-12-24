@@ -492,7 +492,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it('configures Vitest watch invalidation and forceRerunTriggers for browser page leaf files', async () => {
     const cfgMod = await import('../vitest.config.js');

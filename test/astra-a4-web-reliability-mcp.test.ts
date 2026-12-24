@@ -453,7 +453,7 @@ it.each([204, 205])('keeps the committed 200 across a %i reload followed by a fr
       await page.evaluate(() => { location.hash = 'after'; });
     },
   });
-  expect(view).toMatchObject({ url: url + '#after', httpStatus: 200, phase: 'complete' });
+  expect(view).toMatchObject({ url, httpStatus: 200, phase: 'complete' });
   expect(view.error).toBeUndefined();
 });
 

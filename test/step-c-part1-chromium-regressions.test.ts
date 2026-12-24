@@ -431,9 +431,21 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
     const beforeView = before.results[0];
     expect(beforeView.analysis.findings.some((f) => f.rule === 'low-contrast-text')).toBe(true);
 
-    // Align URLs to simulate before/after scans of the same route
-    const swappedView = { ...afterSwapped.results[0], url: beforeView.url };
-    const fixedView = { ...afterFixed.results[0], url: beforeView.url };
+    // Align URL + urlFingerprint to simulate before/after scans of the same route
+    const swappedView = {
+      ...afterSwapped.results[0],
+      url: beforeView.url,
+      ...(afterSwapped.results[0].provenance && beforeView.provenance
+        ? { provenance: { ...afterSwapped.results[0].provenance, urlFingerprint: beforeView.provenance.urlFingerprint } }
+        : {}),
+    };
+    const fixedView = {
+      ...afterFixed.results[0],
+      url: beforeView.url,
+      ...(afterFixed.results[0].provenance && beforeView.provenance
+        ? { provenance: { ...afterFixed.results[0].provenance, urlFingerprint: beforeView.provenance.urlFingerprint } }
+        : {}),
+    };
 
     const swappedChanges = diffScanFindings([beforeView], [swappedView], {
       sameConfiguration: true,
@@ -618,16 +630,23 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
     const beforeView = before.results[0];
     expect(beforeView.analysis.findings.some((f) => f.rule === 'low-contrast-text')).toBe(true);
 
+    const alignRoute = (v: typeof beforeView) => ({
+      ...v,
+      url: beforeView.url,
+      ...(v.provenance && beforeView.provenance
+        ? { provenance: { ...v.provenance, urlFingerprint: beforeView.provenance.urlFingerprint } }
+        : {}),
+    });
     const swapped = diffScanFindings(
       [beforeView],
-      [{ ...afterSwapped.results[0], url: beforeView.url }],
+      [alignRoute(afterSwapped.results[0])],
       { sameConfiguration: true },
     ).find((c) => c.before?.rule === 'low-contrast-text' && c.before.subject.selector === '#pay-link');
     expect(swapped?.status).toBe('unverified');
 
     const fixed = diffScanFindings(
       [beforeView],
-      [{ ...afterFixed.results[0], url: beforeView.url }],
+      [alignRoute(afterFixed.results[0])],
       { sameConfiguration: true },
     ).find((c) => c.before?.rule === 'low-contrast-text' && c.before.subject.selector === '#pay-link');
     expect(fixed?.status).toBe('resolved');

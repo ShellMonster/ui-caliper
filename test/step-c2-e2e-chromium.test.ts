@@ -386,7 +386,13 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
       extendedChecks: true,
       analyzerOptions: { guidelines: 'off' },
     });
-    const afterView = { ...after.results[0], url: beforeView.url };
+    const afterView = {
+      ...after.results[0],
+      url: beforeView.url,
+      ...(after.results[0].provenance && beforeView.provenance
+        ? { provenance: { ...after.results[0].provenance, urlFingerprint: beforeView.provenance.urlFingerprint } }
+        : {}),
+    };
     const changes = diffScanFindings([beforeView], [afterView], { sameConfiguration: true });
     expect(
       changes.some((c) => c.before?.subject.selector === '#pay-link' && c.status === 'resolved'),
