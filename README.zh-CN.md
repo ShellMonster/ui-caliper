@@ -9,9 +9,9 @@
 
 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 iOS + 原生 Android + 原生 macOS 14+ 窗口** 的**全局隐形像素导轨、像素墨迹光学与多图层布局测量工具**（CLI · stdio MCP Server · TypeScript SDK）。
 
-> **版本范围（`v0.8.1`）**：`ui-caliper@0.8.1` 包含 Web（`px`）、iOS（`pt`）、Android（`dp`）与原生 macOS 14+ 窗口扫描（`pt`）、运行时覆盖率与原生安全区/边界证据摘要、遮挡超限降级、Wave 1–4 实站精度治理、Web 就绪选项、MCP 分页、P0 证据与口径校准，以及三层隔离的 T1/T2 规范检查（5 条四端权威行业规范参考 + `layoutSpec` v1 项目边距契约）。
+> **版本范围（`v0.8.2`）**：`ui-caliper@0.8.2` 基于五层零豁免架构 DAG（L0 确定性规则、L1 几何、L2 `LayoutSpecV2` 与 W3C DTCG 2025.10 令牌导入、L3 AI Slop/Craft/跨页一致性共识引擎）与全仓 SSOT 防腐守卫，发布 Web（`px`）、iOS（`pt`）、Android（`dp`）与原生 macOS 14+ 窗口扫描（`pt`），新增 `--extended-checks` 六大实检（无框操作链接对比度、空图表画布、黏连按钮、遮挡/裁切/断词，由零依赖只读 loopback CDP 代理支撑）、二代零依赖光学（APCA/Halo/图标质心）与动态探针（`:focus-visible`/断点扫掠/浮层与网格）、9 类确定性 CSS 根因归因与 `layout_probe_diff` MCP 工具，并含企业后台实战 dogfood 精修与冻结 v1 `WireAtom` 完全兼容。
 
-> **npm 包内容说明**：npm tarball 仅包含 `dist/`（四端编译产物：`caliper` CLI、stdio MCP Server 与 SDK 的 JS/TS 入口）、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 tarball 未附带的内容：[`tools/macos-capture/`](./tools/macos-capture/) 下按需自建的 Swift 采集 helper（在线 macOS 窗口采集必需；离线 `caliper macos --capture` 不依赖它）、[`tools/native-fixtures/`](./tools/native-fixtures/) 下的原生样例、[`evaluation/`](./evaluation/) 下的确定性四端合成评测框架（[文档](./docs/CROSS_PLATFORM_EVALUATION.md)）、339 站线上语料库（[`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)）、[`scripts/`](./scripts/) 下的语料批跑与同步脚本以及完整测试套件。获取 `v0.8.1` 对应源码：`git clone --depth 1 --branch v0.8.1 https://github.com/ShellMonster/ui-caliper.git` 或下载 [v0.8.1.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.8.1.tar.gz)；`npm pack ui-caliper@0.8.1` 与 Release 附件 `ui-caliper-0.8.1.tgz` 仅为安装包，不包含源码树（不含 `docs/corpus/` 与 `scripts/`）。
+> **npm 包内容说明**：npm tarball 仅包含 `dist/`（四端编译产物：`caliper` CLI、stdio MCP Server 与 SDK 的 JS/TS 入口）、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 tarball 未附带的内容：[`tools/macos-capture/`](./tools/macos-capture/) 下按需自建的 Swift 采集 helper（在线 macOS 窗口采集必需；离线 `caliper macos --capture` 不依赖它）、[`tools/native-fixtures/`](./tools/native-fixtures/) 下的原生样例、[`evaluation/`](./evaluation/) 下的确定性四端合成评测框架（[文档](./docs/CROSS_PLATFORM_EVALUATION.md)）、339 站线上语料库（[`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)）、[`scripts/`](./scripts/) 下的语料批跑与同步脚本以及完整测试套件。获取 `v0.8.2` 对应源码：`git clone --depth 1 --branch v0.8.2 https://github.com/ShellMonster/ui-caliper.git` 或下载 [v0.8.2.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.8.2.tar.gz)；`npm pack ui-caliper@0.8.2` 与 Release 附件 `ui-caliper-0.8.2.tgz` 仅为安装包，不包含源码树（不含 `docs/corpus/` 与 `scripts/`）。
 
 不依赖脆弱的整页像素 diff，直接基于**运行态真实逻辑坐标（`px` / `pt` / `dp`）+ 高清截图局部像素墨迹**，自动捕捉肉眼看着别扭但人工走查耗时的问题：微偏 2~10px 的对齐漂移、兄弟间距不匀、卡片内边距不对称、胶囊/按钮/输入框文字上下或左右偏位、图文不居中、元素碰撞溢出、下拉浮层错位、以及移动端安全区与触控热区违规，并自动生成带**问题局部高清红线特写并列墙**的中文 HTML 报告。
 
@@ -26,12 +26,12 @@
 npm i -g ui-caliper
 
 # 方式二：从 GitHub Release 安装指定版本
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.8.1/ui-caliper-0.8.1.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.8.2/ui-caliper-0.8.2.tgz
 
 # 方式三：在当前源码目录安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link
 
-# 首次使用 UI Caliper v0.8.1 扫描 Web 页面前，安装匹配的 Chromium
+# 首次使用 UI Caliper v0.8.2 扫描 Web 页面前，安装匹配的 Chromium
 npx playwright@1.64.0 install chromium
 
 # 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境
