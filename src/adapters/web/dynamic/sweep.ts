@@ -56,6 +56,10 @@ export interface ResponsiveSweepRunResult {
   readonly trailingWindowSize: number;
 }
 
+/**
+ * Strictly self-contained browser callback with ZERO nested named functions or variable-assigned
+ * arrows so `tsx` / esbuild `keepNames` never injects `__name(...)` references inside the body.
+ */
 function defaultMediaExtractorInPage(): DynamicCollectResult {
   const MAX_SHEETS = 32;
   const MAX_RULES = 2000;
@@ -63,107 +67,129 @@ function defaultMediaExtractorInPage(): DynamicCollectResult {
   const MAX_BREAKPOINTS = 64;
   const MEDIA_INITIAL_FONT_SIZE_PX = 16;
 
-  const isSameOrigin = (sheet: CSSStyleSheet): boolean => {
-    const href = sheet.href;
-    if (!href) return true;
-    try {
-      const base = document.baseURI || document.location?.href || 'about:blank';
-      const parsed = new URL(href, base);
-      const docOrigin = document.location?.origin;
-      if (!docOrigin || docOrigin === 'null') return false;
-      return parsed.origin === docOrigin;
-    } catch {
-      return false;
-    }
-  };
-
-  const toPx = (value: number, unit: string): number | null => {
-    if (!Number.isFinite(value) || value <= 0) return null;
-    const u = unit.toLowerCase();
-    if (u === 'px') return Math.round(value);
-    if (u === 'em' || u === 'rem') return Math.round(value * MEDIA_INITIAL_FONT_SIZE_PX);
-    return null;
-  };
-
   const widths = new Set<number>();
   let sheetsScanned = 0;
   let skippedCrossOriginSheets = 0;
   let rulesScanned = 0;
   let truncated = false;
 
-  const push = (px: number | null, delta: -1 | 1) => {
-    if (px === null) return;
-    if (px >= 200 && px <= 3840) widths.add(px);
-    const adj = px + delta;
-    if (adj >= 200 && adj <= 3840) widths.add(adj);
-  };
-
-  const scanText = (text: string) => {
-    const classicRe = /\(\s*(min-width|max-width)\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*(px|em|rem)\s*\)/gi;
-    let m: RegExpExecArray | null;
-    while ((m = classicRe.exec(text)) !== null) {
-      push(toPx(Number(m[2]), m[3]), m[1].toLowerCase() === 'min-width' ? -1 : 1);
-    }
-    const rangeRightRe = /\bwidth\s*(>=|<=|>|<)\s*([0-9]+(?:\.[0-9]+)?)\s*(px|em|rem)\b/gi;
-    while ((m = rangeRightRe.exec(text)) !== null) {
-      push(toPx(Number(m[2]), m[3]), m[1] === '>=' || m[1] === '<' ? -1 : 1);
-    }
-    const rangeLeftRe = /\b([0-9]+(?:\.[0-9]+)?)\s*(px|em|rem)\s*(<=|>=|<|>)\s*width\b/gi;
-    while ((m = rangeLeftRe.exec(text)) !== null) {
-      push(toPx(Number(m[1]), m[2]), m[3] === '<=' || m[3] === '>' ? -1 : 1);
-    }
-  };
-
-  const visitRules = (rules: CSSRuleList, depth: number): void => {
-    if (depth > MAX_DEPTH) {
-      truncated = true;
-      return;
-    }
-    for (let j = 0; j < rules.length; j++) {
-      if (rulesScanned >= MAX_RULES) {
-        truncated = true;
-        return;
-      }
-      rulesScanned++;
-      const r = rules[j];
-      if (!r) continue;
-      if (r.type === 4) {
-        const mr = r as CSSMediaRule;
-        const text = mr.conditionText ?? mr.media?.mediaText ?? '';
-        if (text) scanText(text);
-        try {
-          if (mr.cssRules && mr.cssRules.length > 0) visitRules(mr.cssRules, depth + 1);
-        } catch {
-          // Ignore inaccessible nested rules
-        }
-      } else if ('cssRules' in r) {
-        try {
-          const nested = (r as CSSGroupingRule).cssRules;
-          if (nested && nested.length > 0) visitRules(nested, depth + 1);
-        } catch {
-          // Ignore inaccessible grouping rules
-        }
-      }
-    }
-  };
-
+  const pendingTexts: string[] = [];
   const sheets = document.styleSheets;
   if (sheets.length > MAX_SHEETS) truncated = true;
   const sheetCount = Math.min(sheets.length, MAX_SHEETS);
+  const base = document.baseURI || document.location?.href || 'about:blank';
+  const docOrigin = document.location?.origin;
+
   for (let i = 0; i < sheetCount; i++) {
     const sheet = sheets[i];
     if (!sheet || sheet.disabled) continue;
-    if (!isSameOrigin(sheet)) {
+    const href = sheet.href;
+    let sameOrigin = true;
+    if (href) {
+      try {
+        const parsed = new URL(href, base);
+        sameOrigin = Boolean(docOrigin && docOrigin !== 'null' && parsed.origin === docOrigin);
+      } catch {
+        sameOrigin = false;
+      }
+    }
+    if (!sameOrigin) {
       skippedCrossOriginSheets++;
       continue;
     }
-    if (sheet.media?.mediaText) scanText(sheet.media.mediaText);
+    if (sheet.media?.mediaText) pendingTexts.push(sheet.media.mediaText);
     try {
-      const rules = sheet.cssRules;
+      const rootRules = sheet.cssRules;
       sheetsScanned++;
-      if (rules) visitRules(rules, 0);
+      if (rootRules) {
+        const stack: Array<{ readonly list: CSSRuleList; readonly depth: number }> = [
+          { list: rootRules, depth: 0 },
+        ];
+        while (stack.length > 0) {
+          const item = stack.pop()!;
+          if (item.depth > MAX_DEPTH) {
+            truncated = true;
+            continue;
+          }
+          const rules = item.list;
+          for (let j = 0; j < rules.length; j++) {
+            if (rulesScanned >= MAX_RULES) {
+              truncated = true;
+              break;
+            }
+            rulesScanned++;
+            const r = rules[j];
+            if (!r) continue;
+            if (r.type === 4) {
+              const mr = r as CSSMediaRule;
+              const text = mr.conditionText ?? mr.media?.mediaText ?? '';
+              if (text) pendingTexts.push(text);
+              try {
+                if (mr.cssRules && mr.cssRules.length > 0) {
+                  stack.push({ list: mr.cssRules, depth: item.depth + 1 });
+                }
+              } catch {
+                // Ignore inaccessible nested rules
+              }
+            } else if ('cssRules' in r) {
+              try {
+                const nested = (r as CSSGroupingRule).cssRules;
+                if (nested && nested.length > 0) {
+                  stack.push({ list: nested, depth: item.depth + 1 });
+                }
+              } catch {
+                // Ignore inaccessible grouping rules
+              }
+            }
+          }
+          if (rulesScanned >= MAX_RULES) break;
+        }
+      }
     } catch {
       skippedCrossOriginSheets++;
+    }
+  }
+
+  for (let t = 0; t < pendingTexts.length; t++) {
+    const text = pendingTexts[t];
+    const matches: Array<{ readonly raw: number; readonly unit: string; readonly delta: -1 | 1 }> = [];
+    const classicRe = /\(\s*(min-width|max-width)\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*(px|em|rem)\s*\)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = classicRe.exec(text)) !== null) {
+      matches.push({
+        raw: Number(m[2]),
+        unit: m[3].toLowerCase(),
+        delta: m[1].toLowerCase() === 'min-width' ? -1 : 1,
+      });
+    }
+    const rangeRightRe = /\bwidth\s*(>=|<=|>|<)\s*([0-9]+(?:\.[0-9]+)?)\s*(px|em|rem)\b/gi;
+    while ((m = rangeRightRe.exec(text)) !== null) {
+      matches.push({
+        raw: Number(m[2]),
+        unit: m[3].toLowerCase(),
+        delta: m[1] === '>=' || m[1] === '<' ? -1 : 1,
+      });
+    }
+    const rangeLeftRe = /\b([0-9]+(?:\.[0-9]+)?)\s*(px|em|rem)\s*(<=|>=|<|>)\s*width\b/gi;
+    while ((m = rangeLeftRe.exec(text)) !== null) {
+      matches.push({
+        raw: Number(m[1]),
+        unit: m[2].toLowerCase(),
+        delta: m[3] === '<=' || m[3] === '>' ? -1 : 1,
+      });
+    }
+    for (let k = 0; k < matches.length; k++) {
+      const entry = matches[k];
+      if (!Number.isFinite(entry.raw) || entry.raw <= 0) continue;
+      let px: number | null = null;
+      if (entry.unit === 'px') px = Math.round(entry.raw);
+      else if (entry.unit === 'em' || entry.unit === 'rem') {
+        px = Math.round(entry.raw * MEDIA_INITIAL_FONT_SIZE_PX);
+      }
+      if (px === null) continue;
+      if (px >= 200 && px <= 3840) widths.add(px);
+      const adj = px + entry.delta;
+      if (adj >= 200 && adj <= 3840) widths.add(adj);
     }
   }
 

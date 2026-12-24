@@ -142,40 +142,26 @@ export async function handleConsentSurface(
         if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') continue;
         if (btn.closest('[inert], fieldset[disabled], a[href]')) continue;
 
-        // Walk self + ancestors to block ANY effective <form> submit OR reset button
-        // (HTMLButtonElement.type normalizes missing, "", "submit", AND unknown "other" to "submit"!).
-        let isSubmitOrNestedBtn = false;
-        let anc: Element | null = btn;
-        let hops = 0;
-        while (anc && hops < 12) {
-          hops++;
-          if (anc !== btn && anc.tagName === 'BUTTON') {
+        // Block ANY effective <form> submit/reset button or element nested inside another <button>
+        // (unlimited ancestor depth via native Element.closest()).
+        let isSubmitOrNestedBtn = Boolean(btn.parentElement?.closest('button'));
+        if (!isSubmitOrNestedBtn && btn.tagName === 'INPUT') {
+          const inpType = (btn.getAttribute('type') ?? '').toLowerCase();
+          if (inpType === 'submit' || inpType === 'reset' || inpType === 'image') {
             isSubmitOrNestedBtn = true;
-            break;
           }
-          if (anc.tagName === 'INPUT') {
-            const inpType = (anc.getAttribute('type') ?? '').toLowerCase();
-            if (inpType === 'submit' || inpType === 'reset' || inpType === 'image') {
-              isSubmitOrNestedBtn = true;
-              break;
-            }
+        }
+        if (!isSubmitOrNestedBtn && btn.tagName === 'BUTTON') {
+          const effType = (btn as HTMLButtonElement).type;
+          const attrType = (btn.getAttribute('type') ?? '').trim().toLowerCase();
+          const inForm = Boolean(
+            (btn as HTMLButtonElement).form || btn.closest('form') || btn.hasAttribute('form'),
+          );
+          if (effType === 'reset' || attrType === 'reset') {
+            isSubmitOrNestedBtn = true;
+          } else if ((effType === 'submit' && inForm) || attrType === 'submit') {
+            isSubmitOrNestedBtn = true;
           }
-          if (anc.tagName === 'BUTTON') {
-            const effType = (anc as HTMLButtonElement).type;
-            const attrType = (anc.getAttribute('type') ?? '').trim().toLowerCase();
-            const inForm = Boolean(
-              (anc as HTMLButtonElement).form || anc.closest('form') || anc.hasAttribute('form'),
-            );
-            if (effType === 'reset' || attrType === 'reset') {
-              isSubmitOrNestedBtn = true;
-              break;
-            }
-            if ((effType === 'submit' && inForm) || attrType === 'submit') {
-              isSubmitOrNestedBtn = true;
-              break;
-            }
-          }
-          anc = anc.parentElement;
         }
         if (isSubmitOrNestedBtn) continue;
 
@@ -223,18 +209,17 @@ export async function handleConsentSurface(
         }
         if (hasDangerous) continue;
 
-        // Primary reject match: when visible text exists, visible text ITSELF must match REJECT_BTN_RE
-        // (never allow `title="Reject all"` to authorize clicking `"Purchase"`!).
-        // Only icon-only buttons (no visible text) may match via aria-label / aria-labelledby / input value.
+        // Primary reject match: when visible label exists (including <input type="button" value="...">),
+        // the visible label ITSELF must match REJECT_BTN_RE (never let aria-label/title override
+        // visible "Manage settings" or "Purchase"!).
+        const effectiveVisible = btn.tagName === 'INPUT' ? valAttr : visibleText;
         let primaryMatches = false;
-        if (visibleText.length > 0) {
-          primaryMatches = REJECT_BTN_RE.test(visibleText);
+        if (effectiveVisible.length > 0) {
+          primaryMatches = REJECT_BTN_RE.test(effectiveVisible);
         } else if (ariaLabel.length > 0) {
           primaryMatches = REJECT_BTN_RE.test(ariaLabel);
         } else if (labelledByText.length > 0) {
           primaryMatches = REJECT_BTN_RE.test(labelledByText);
-        } else if (btn.tagName === 'INPUT' && valAttr.length > 0) {
-          primaryMatches = REJECT_BTN_RE.test(valAttr);
         }
         if (!primaryMatches) continue;
 
@@ -397,97 +382,111 @@ export async function handleConsentSurface(
       // then synchronously re-verify ALL safety invariants (container, CAPTCHA, submit/reset, names) BEFORE clicking!
       await btnEl.hover({ timeout });
 
-      const stillSafe = await page.evaluate(
-        ([btn, banner]: [Element, Element]) => {
-          if (!btn.isConnected || !banner.isConnected || !banner.contains(btn)) return false;
-          if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') return false;
-          if (btn.closest('[inert], fieldset[disabled], a[href]')) return false;
+      const verifyStillSafe = (): Promise<{ readonly safe: boolean; readonly safeOutX: number; readonly safeOutY: number }> =>
+        page.evaluate(
+          ([btn, banner]: [Element, Element]) => {
+            const rect = btn.getBoundingClientRect();
+            const safeOutX = rect.left > 4 ? 1 : Math.min((window.innerWidth || 800) - 1, Math.ceil(rect.right + 8));
+            const safeOutY = rect.top > 4 ? 1 : Math.min((window.innerHeight || 600) - 1, Math.ceil(rect.bottom + 8));
+            const fail = { safe: false, safeOutX, safeOutY };
+            if (!btn.isConnected || !banner.isConnected || !banner.contains(btn)) return fail;
+            if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') return fail;
+            if (btn.closest('[inert], fieldset[disabled], a[href]')) return fail;
 
-          // Re-check CAPTCHA on page/dialog in case hover revealed a challenge.
-          const CAPTCHA_RE =
-            /(?:\bcaptcha\b|verify\s+(?:you\s+are\s+)?human|i\s+am\s+not\s+a\s+robot|are\s+you\s+a\s+robot|human\s+verification|recaptcha|hcaptcha|turnstile|cloudflare\s+challenge|人机验证|安全验证)/i;
-          if (
-            document.querySelector(
-              'iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], [data-sitekey], .g-recaptcha, .h-captcha, .cf-turnstile',
-            ) ||
-            CAPTCHA_RE.test((banner.textContent ?? '').slice(0, 1200))
-          ) {
-            return false;
-          }
-
-          // Re-verify submit/reset invariants across self & ancestors (catches `onmouseenter="this.type='submit'"`!).
-          let anc: Element | null = btn;
-          let hops = 0;
-          while (anc && hops < 12) {
-            hops++;
-            if (anc !== btn && anc.tagName === 'BUTTON') return false;
-            if (anc.tagName === 'INPUT') {
-              const t = (anc.getAttribute('type') ?? '').toLowerCase();
-              if (t === 'submit' || t === 'reset' || t === 'image') return false;
+            // Re-check CAPTCHA across BOTH the dialog AND the full visible page (catches hover/mousedown-injected challenges).
+            const CAPTCHA_RE =
+              /(?:\bcaptcha\b|verify\s+(?:you\s+are\s+)?human|i\s+am\s+not\s+a\s+robot|are\s+you\s+a\s+robot|human\s+verification|recaptcha|hcaptcha|turnstile|cloudflare\s+challenge|人机验证|安全验证)/i;
+            const visiblePageText = (document.body?.innerText ?? '').slice(0, 8000);
+            if (
+              document.querySelector(
+                'iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], [data-sitekey], .g-recaptcha, .h-captcha, .cf-turnstile',
+              ) ||
+              CAPTCHA_RE.test((banner.textContent ?? '').slice(0, 1200)) ||
+              CAPTCHA_RE.test(visiblePageText)
+            ) {
+              return fail;
             }
-            if (anc.tagName === 'BUTTON') {
-              const effType = (anc as HTMLButtonElement).type;
-              const attrType = (anc.getAttribute('type') ?? '').trim().toLowerCase();
+
+            // Unlimited-depth submit/reset/nested-button check (catches deep forms & onmouseenter/onmousedown type='submit').
+            if (btn.parentElement?.closest('button')) return fail;
+            if (btn.tagName === 'INPUT') {
+              const t = (btn.getAttribute('type') ?? '').toLowerCase();
+              if (t === 'submit' || t === 'reset' || t === 'image') return fail;
+            }
+            if (btn.tagName === 'BUTTON') {
+              const effType = (btn as HTMLButtonElement).type;
+              const attrType = (btn.getAttribute('type') ?? '').trim().toLowerCase();
               const inForm = Boolean(
-                (anc as HTMLButtonElement).form || anc.closest('form') || anc.hasAttribute('form'),
+                (btn as HTMLButtonElement).form || btn.closest('form') || btn.hasAttribute('form'),
               );
-              if (effType === 'reset' || attrType === 'reset') return false;
-              if ((effType === 'submit' && inForm) || attrType === 'submit') return false;
+              if (effType === 'reset' || attrType === 'reset') return fail;
+              if ((effType === 'submit' && inForm) || attrType === 'submit') return fail;
             }
-            anc = anc.parentElement;
-          }
 
-          const REJECT_RE =
-            /^(?:reject all|decline all|decline|reject|essential only|only necessary|necessary only|use necessary cookies only|refuse|deny|全部拒绝|仅必要|拒绝)$/i;
-          const DANGER_RE =
-            /(?:accept|agree|allow|continue|ok|got it|confirm|submit|buy|purchase|pay|checkout|order|subscribe|sign up|delete|remove|captcha|human|robot|verify|同意|接受|允许|确认|购买|支付|下单|删除)/i;
-          const visibleText = (
-            (btn instanceof HTMLElement ? btn.innerText : '') ||
-            btn.textContent ||
-            ''
-          )
-            .trim()
-            .replace(/\s+/g, ' ');
-          const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
-          const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
-          const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
-          let labelledByText = '';
-          const labelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim();
-          if (labelledBy) {
-            const ids = labelledBy.split(/\s+/);
-            const parts: string[] = [];
-            for (let i = 0; i < ids.length && i < 8; i++) {
-              const ref = document.getElementById(ids[i]);
-              if (ref) {
-                const rt = (ref.textContent ?? '').trim().replace(/\s+/g, ' ');
-                if (rt) parts.push(rt);
+            const REJECT_RE =
+              /^(?:reject all|decline all|decline|reject|essential only|only necessary|necessary only|use necessary cookies only|refuse|deny|全部拒绝|仅必要|拒绝)$/i;
+            const DANGER_RE =
+              /(?:accept|agree|allow|continue|ok|got it|confirm|submit|buy|purchase|pay|checkout|order|subscribe|sign up|delete|remove|captcha|human|robot|verify|同意|接受|允许|确认|购买|支付|下单|删除)/i;
+            const visibleText = (
+              (btn instanceof HTMLElement ? btn.innerText : '') ||
+              btn.textContent ||
+              ''
+            )
+              .trim()
+              .replace(/\s+/g, ' ');
+            const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
+            const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
+            const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
+            let labelledByText = '';
+            const labelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim();
+            if (labelledBy) {
+              const ids = labelledBy.split(/\s+/);
+              const parts: string[] = [];
+              for (let i = 0; i < ids.length && i < 8; i++) {
+                const ref = document.getElementById(ids[i]);
+                if (ref) {
+                  const rt = (ref.textContent ?? '').trim().replace(/\s+/g, ' ');
+                  if (rt) parts.push(rt);
+                }
               }
+              labelledByText = parts.join(' ');
             }
-            labelledByText = parts.join(' ');
-          }
 
-          const all = [visibleText, ariaLabel, labelledByText, titleAttr, valAttr].filter(Boolean);
-          if (all.length === 0) return false;
-          for (let i = 0; i < all.length; i++) {
-            if (DANGER_RE.test(all[i])) return false;
-          }
-          return visibleText.length > 0
-            ? REJECT_RE.test(visibleText)
-            : ariaLabel.length > 0
-              ? REJECT_RE.test(ariaLabel)
-              : labelledByText.length > 0
-                ? REJECT_RE.test(labelledByText)
-                : btn.tagName === 'INPUT' && REJECT_RE.test(valAttr);
-        },
-        [btnEl, bannerHandle] as [ElementHandle<Element>, ElementHandle<Element>],
-      );
+            const all = [visibleText, ariaLabel, labelledByText, titleAttr, valAttr].filter(Boolean);
+            if (all.length === 0) return fail;
+            for (let i = 0; i < all.length; i++) {
+              if (DANGER_RE.test(all[i])) return fail;
+            }
+            const effectiveVisible = btn.tagName === 'INPUT' ? valAttr : visibleText;
+            const ok =
+              effectiveVisible.length > 0
+                ? REJECT_RE.test(effectiveVisible)
+                : ariaLabel.length > 0
+                  ? REJECT_RE.test(ariaLabel)
+                  : labelledByText.length > 0
+                    ? REJECT_RE.test(labelledByText)
+                    : false;
+            return { safe: ok, safeOutX, safeOutY };
+          },
+          [btnEl, bannerHandle] as [ElementHandle<Element>, ElementHandle<Element>],
+        );
 
-      if (!stillSafe) {
+      const hoverCheck = await verifyStillSafe();
+      if (!hoverCheck.safe) {
         abortedMutated = true;
       } else {
         await page.mouse.down();
-        await page.mouse.up();
-        await page.waitForTimeout(150);
+        // Defend against post-mousedown mutation (e.g. onmousedown="this.type='submit'" or CAPTCHA injection):
+        // move pointer outside the button before releasing mouseup so no click event fires on the button!
+        const downCheck = await verifyStillSafe();
+        if (!downCheck.safe) {
+          await page.mouse.move(downCheck.safeOutX, downCheck.safeOutY);
+          await page.mouse.up();
+          abortedMutated = true;
+        } else {
+          await page.mouse.up();
+          await page.waitForTimeout(150);
+        }
       }
     } catch {
       return {

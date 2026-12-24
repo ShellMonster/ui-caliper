@@ -13,6 +13,47 @@ export function normalizeDynamicId(value: string | null): string | null {
     );
 }
 
+interface ParentSiblingIndex {
+  readonly count: number;
+  readonly firstChild: Element | null;
+  readonly lastChild: Element | null;
+  readonly sameTagIndex: WeakMap<Element, number>;
+  readonly sameTagCount: Map<string, number>;
+  readonly childIndex: WeakMap<Element, number>;
+}
+
+const parentSiblingIndexCache = new WeakMap<ParentNode, ParentSiblingIndex>();
+
+function getParentSiblingIndex(parent: ParentNode, children: HTMLCollection): ParentSiblingIndex {
+  const len = children.length;
+  const first = len > 0 ? children[0] : null;
+  const last = len > 0 ? children[len - 1] : null;
+  const cached = parentSiblingIndexCache.get(parent);
+  if (cached && cached.count === len && cached.firstChild === first && cached.lastChild === last) {
+    return cached;
+  }
+  const sameTagIndex = new WeakMap<Element, number>();
+  const sameTagCount = new Map<string, number>();
+  const childIndex = new WeakMap<Element, number>();
+  for (let i = 0; i < len; i++) {
+    const child = children[i];
+    childIndex.set(child, i + 1);
+    const nextCount = (sameTagCount.get(child.tagName) ?? 0) + 1;
+    sameTagCount.set(child.tagName, nextCount);
+    sameTagIndex.set(child, nextCount);
+  }
+  const built: ParentSiblingIndex = {
+    count: len,
+    firstChild: first,
+    lastChild: last,
+    sameTagIndex,
+    sameTagCount,
+    childIndex,
+  };
+  parentSiblingIndexCache.set(parent, built);
+  return built;
+}
+
 export function selectorPosition(
   el: Element,
   parent: ParentNode,
@@ -21,17 +62,10 @@ export function selectorPosition(
 ): string {
   const children = parent.children;
   if (!children) return tag;
-  let sameTagIndex = 0;
-  let sameTagCount = 0;
-  let childIndex = 0;
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    if (child === el) childIndex = i + 1;
-    if (child.tagName === el.tagName) {
-      sameTagCount++;
-      if (child === el) sameTagIndex = sameTagCount;
-    }
-  }
+  const index = getParentSiblingIndex(parent, children);
+  const sameTagCount = index.sameTagCount.get(el.tagName) ?? 0;
+  const sameTagIndex = index.sameTagIndex.get(el) ?? 0;
+  const childIndex = index.childIndex.get(el) ?? 0;
   const suffix = sameTagCount > 1 ? `:nth-of-type(${sameTagIndex})` : '';
   return `${selectorPrefix}${tag}${suffix}` || `${tag}:nth-child(${childIndex})`;
 }

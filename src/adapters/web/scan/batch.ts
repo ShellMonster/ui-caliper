@@ -322,8 +322,7 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
           verifyMainDocument(main, options.allowHttpErrorStatus);
         }
         const authRedirect = detectAuthRedirect(url, main.url, resolvedLang);
-        const safeMainUrl =
-          baseEnhancedMeta !== undefined ? redactEndpointUrl(main.url) : main.url;
+        const safeMainUrl = redactEndpointUrl(main.url);
         const recordedBase = {
           ...base,
           url: safeMainUrl,

@@ -128,58 +128,93 @@ export interface ReadOnlyCdpLease {
 export function redactEndpointUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '<redacted-url>';
+  const redactDevtools = (p: string): string =>
+    p.replace(/(\/devtools\/(?:browser|page)\/)[^/?#]+/gi, '$1<redacted>');
+
+  if (trimmed.startsWith('//')) {
+    try {
+      const u = new URL(`https:${trimmed}`);
+      return `//${u.host}${redactDevtools(u.pathname)}`;
+    } catch {
+      return '<redacted-url>';
+    }
+  }
   try {
     const u = new URL(trimmed);
-    if (u.protocol === 'about:') {
-      return `${u.protocol}${u.pathname}`;
+    if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
+      return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
     }
-    const safePath = u.pathname.replace(/(\/devtools\/(?:browser|page)\/)[^/]+/gi, '$1<redacted>');
-    return `${u.protocol}//${u.host}${safePath}`;
+    return `${u.protocol}//${u.host}${redactDevtools(u.pathname)}`;
   } catch {
     return '<redacted-url>';
   }
 }
 
+function stripTrailingPunct(rawMatch: string, wrappedInSingleQuote: boolean): {
+  readonly urlPart: string;
+  readonly trailing: string;
+} {
+  let urlPart = rawMatch;
+  let trailing = '';
+  while (urlPart.length > 0) {
+    const last = urlPart[urlPart.length - 1];
+    if (
+      last === '.' ||
+      last === ',' ||
+      last === ';' ||
+      last === ':' ||
+      last === '!' ||
+      last === ']'
+    ) {
+      trailing = last + trailing;
+      urlPart = urlPart.slice(0, -1);
+    } else if (last === "'" && wrappedInSingleQuote) {
+      trailing = last + trailing;
+      urlPart = urlPart.slice(0, -1);
+    } else if (last === ')') {
+      const opens = (urlPart.match(/\(/g) ?? []).length;
+      const closes = (urlPart.match(/\)/g) ?? []).length;
+      if (closes > opens) {
+        trailing = last + trailing;
+        urlPart = urlPart.slice(0, -1);
+        continue;
+      }
+      break;
+    } else {
+      break;
+    }
+  }
+  return { urlPart, trailing };
+}
+
 /**
  * Strips credentials, query strings, fragments, and `/devtools/(browser|page)/<secret>` tokens
- * from any URL embedded inside error messages or diagnostic logs.
+ * from any URL embedded inside error messages or diagnostic logs (including `about:` and
+ * protocol-relative `//user:pass@host/path?q#h` forms).
  */
 export function redactSecretsInText(rawText: string): string {
   return rawText
-    .replace(/(?:https?|wss?):\/\/[^\s"`<>]+/gi, (rawMatch, offset: number, full: string) => {
-      let urlPart = rawMatch;
-      let trailing = '';
-      const wrappedInSingleQuote = offset > 0 && full[offset - 1] === "'";
-      while (urlPart.length > 0) {
-        const last = urlPart[urlPart.length - 1];
-        if (
-          last === '.' ||
-          last === ',' ||
-          last === ';' ||
-          last === ':' ||
-          last === '!' ||
-          last === ']'
-        ) {
-          trailing = last + trailing;
-          urlPart = urlPart.slice(0, -1);
-        } else if (last === "'" && wrappedInSingleQuote) {
-          trailing = last + trailing;
-          urlPart = urlPart.slice(0, -1);
-        } else if (last === ')') {
-          const opens = (urlPart.match(/\(/g) ?? []).length;
-          const closes = (urlPart.match(/\)/g) ?? []).length;
-          if (closes > opens) {
-            trailing = last + trailing;
-            urlPart = urlPart.slice(0, -1);
-            continue;
-          }
-          break;
-        } else {
-          break;
-        }
-      }
-      return redactEndpointUrl(urlPart) + trailing;
-    })
+    .replace(
+      /(?:(?:https?|wss?|file):\/\/|about:)[^\s"`<>]+/gi,
+      (rawMatch, offset: number, full: string) => {
+        const { urlPart, trailing } = stripTrailingPunct(
+          rawMatch,
+          offset > 0 && full[offset - 1] === "'",
+        );
+        return redactEndpointUrl(urlPart) + trailing;
+      },
+    )
+    .replace(
+      /(^|[\s([{"'`])(\/\/[^\s"`<>]+)/g,
+      (fullMatch, lead: string, rawUrl: string, offset: number, full: string) => {
+        const start = offset + lead.length;
+        const { urlPart, trailing } = stripTrailingPunct(
+          rawUrl,
+          start > 0 && full[start - 1] === "'",
+        );
+        return lead + redactEndpointUrl(urlPart) + trailing;
+      },
+    )
     .replace(/(\/devtools\/(?:browser|page)\/)[^\s'"`/?#]+/gi, '$1<redacted>')
     .replace(
       /([?&][^=&\s'"`#]*?(?:token|key|auth|secret|session|password|sig|jwt|code|state|nonce)[^=&\s'"`#]*=)[^&\s'"`#)]+/gi,
@@ -213,7 +248,8 @@ function sanitizeCdpTransportError(err: unknown): string {
  */
 export async function loadProtectedStorageState(filePath: string): Promise<LoadedStorageState> {
   const absPath = resolve(filePath);
-  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  const openFlags =
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const handle = await open(absPath, openFlags);
   try {
     const info = await handle.stat({ bigint: true });

@@ -1,4 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 
 export const DEFAULT_MAX_NATIVE_TREE_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_NATIVE_TREE_NODES = 50_000;
@@ -63,7 +64,12 @@ export function scanBoundedXmlTree(
   }
 
   const roots: BoundedXmlNode[] = [];
-  const stack: Array<{ readonly tag: string; readonly node: BoundedXmlNode | null }> = [];
+  const stack: Array<{
+    readonly tag: string;
+    readonly node: BoundedXmlNode | null;
+    readonly isWrapper?: boolean;
+  }> = [];
+  let elementDepth = 0;
   let parsedNodes = 0;
   let truncatedByLimit = false;
 
@@ -114,17 +120,17 @@ export function scanBoundedXmlTree(
 
     if (rawTag.startsWith('/')) {
       const closeName = rawTag.slice(1).trim();
-      if (options.wrapperTags?.has(closeName)) continue;
       if (stack.length === 0) {
         throw new Error(`Malformed ${label} XML: unexpected closing tag </${closeName}>`);
       }
       const top = stack[stack.length - 1];
       if (top.tag !== closeName) {
         throw new Error(
-          `Malformed ${label} XML: mismatched closing tag </${closeName}>, expected </${top.tag}>`,
+          `Malformed ${label} XML: mismatched closing tag </${closeName}>, unclosed tag <${top.tag}>`,
         );
       }
       stack.pop();
+      if (!top.isWrapper) elementDepth = Math.max(0, elementDepth - 1);
       continue;
     }
 
@@ -134,16 +140,28 @@ export function scanBoundedXmlTree(
     const tagName = spaceIdx >= 0 ? body.slice(0, spaceIdx) : body;
     const attrPart = spaceIdx >= 0 ? body.slice(spaceIdx + 1) : '';
 
-    if (options.wrapperTags?.has(tagName)) continue;
-    if (options.acceptTag && !options.acceptTag(tagName)) continue;
+    if (options.wrapperTags?.has(tagName)) {
+      if (!isSelfClosing) {
+        stack.push({ tag: tagName, node: null, isWrapper: true });
+      }
+      continue;
+    }
+    if (options.acceptTag && !options.acceptTag(tagName)) {
+      if (!isSelfClosing) {
+        stack.push({ tag: tagName, node: null });
+        elementDepth++;
+      }
+      continue;
+    }
 
     if (parsedNodes >= maxNodes) {
       truncatedByLimit = true;
       break;
     }
-    if (stack.length >= maxDepth) {
+    if (elementDepth >= maxDepth) {
       if (!isSelfClosing) {
         stack.push({ tag: tagName, node: null });
+        elementDepth++;
       }
       continue;
     }
@@ -157,11 +175,12 @@ export function scanBoundedXmlTree(
     const parentEntry = stack.length > 0 ? stack[stack.length - 1] : null;
     if (parentEntry?.node) {
       parentEntry.node.children.push(node);
-    } else if (!parentEntry) {
+    } else if (!parentEntry || parentEntry.isWrapper) {
       roots.push(node);
     }
     if (!isSelfClosing) {
       stack.push({ tag: tagName, node });
+      elementDepth++;
     }
   }
 
@@ -173,9 +192,12 @@ export function scanBoundedXmlTree(
   return roots;
 }
 
+const READ_CHUNK_BYTES = 64 * 1024;
+
 /**
- * Reads a file into a Buffer with upfront `stat()` + post-read bounds checks.
- * Rejects 0-byte files (unless `allowEmpty: true`) and files exceeding `maxBytes`.
+ * Reads a regular file into a Buffer via a bounded chunked fd read (`O_NONBLOCK | O_NOFOLLOW`,
+ * reading at most `maxBytes + 1` bytes) so concurrent file growth after `fstat()` or a FIFO
+ * never causes unbounded memory allocation or hangs.
  */
 export async function readBoundedFileBuffer(
   filePath: string,
@@ -184,23 +206,45 @@ export async function readBoundedFileBuffer(
   options?: { readonly allowEmpty?: boolean },
 ): Promise<Buffer> {
   const allowEmpty = options?.allowEmpty ?? false;
-  const info = await stat(filePath);
-  if (!allowEmpty && info.size === 0) {
-    throw new RangeError(`${label} "${filePath}" is empty (0 bytes)`);
+  const openFlags =
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const handle = await open(filePath, openFlags);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new TypeError(`${label} "${filePath}" is not a regular file`);
+    }
+    if (!allowEmpty && info.size === 0) {
+      throw new RangeError(`${label} "${filePath}" is empty (0 bytes)`);
+    }
+    if (info.size > maxBytes) {
+      throw new RangeError(
+        `${label} "${filePath}" (${info.size} bytes) exceeds limit ${maxBytes}`,
+      );
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    const scratch = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, Math.max(1, maxBytes + 1)));
+    while (true) {
+      const remainingAllow = maxBytes - totalBytes + 1;
+      const toRead = Math.min(scratch.length, remainingAllow);
+      const { bytesRead } = await handle.read(scratch, 0, toRead, null);
+      if (bytesRead === 0) break;
+      totalBytes += bytesRead;
+      if (totalBytes > maxBytes) {
+        throw new RangeError(
+          `${label} "${filePath}" (${totalBytes}+ bytes) exceeds limit ${maxBytes}`,
+        );
+      }
+      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
+    }
+
+    if (!allowEmpty && totalBytes === 0) {
+      throw new RangeError(`${label} "${filePath}" is empty (0 bytes)`);
+    }
+    return Buffer.concat(chunks, totalBytes);
+  } finally {
+    await handle.close();
   }
-  if (info.size > maxBytes) {
-    throw new RangeError(
-      `${label} "${filePath}" (${info.size} bytes) exceeds limit ${maxBytes}`,
-    );
-  }
-  const buf = await readFile(filePath);
-  if (!allowEmpty && buf.length === 0) {
-    throw new RangeError(`${label} "${filePath}" is empty (0 bytes)`);
-  }
-  if (buf.length > maxBytes) {
-    throw new RangeError(
-      `${label} "${filePath}" (${buf.length} bytes) exceeds limit ${maxBytes}`,
-    );
-  }
-  return buf;
 }

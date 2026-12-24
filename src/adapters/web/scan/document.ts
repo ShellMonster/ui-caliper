@@ -106,13 +106,27 @@ function isAuthRoute(url: URL): boolean {
 }
 
 function sanitizeRedirectDisplayUrl(raw: string): string {
+  const trimmed = raw.trim();
+  const redactDevtools = (p: string): string =>
+    p.replace(/(\/devtools\/(?:browser|page)\/)[^/?#]+/gi, '$1<redacted>');
+  if (trimmed.startsWith('//')) {
+    try {
+      const u = new URL(`https:${trimmed}`);
+      return `//${u.host}${redactDevtools(u.pathname)}`;
+    } catch {
+      return redactDevtools(trimmed.replace(/^\/\/[^/@\s]+@/, '//').replace(/[?#].*$/, ''));
+    }
+  }
   try {
-    const u = new URL(raw);
-    const safePath = u.pathname.replace(/(\/devtools\/(?:browser|page)\/)[^/?#]+/gi, '$1<redacted>');
-    const safeHash = u.hash.startsWith('#/') ? u.hash.split('?')[0] : '';
-    return `${u.protocol}//${u.host}${safePath}${safeHash}`;
+    const u = new URL(trimmed);
+    if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
+      return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
+    }
+    return `${u.protocol}//${u.host}${redactDevtools(u.pathname)}`;
   } catch {
-    return raw.replace(/^([a-z][a-z0-9+.-]*:\/\/|\/\/)[^/@\s]+@/i, '$1').replace(/\?[^#]*/, '');
+    return redactDevtools(
+      trimmed.replace(/^([a-z][a-z0-9+.-]*:\/\/|\/\/)[^/@\s]+@/i, '$1').replace(/[?#].*$/, ''),
+    );
   }
 }
 

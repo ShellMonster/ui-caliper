@@ -48,6 +48,10 @@ import { collectStyleFactsInBrowser } from './dynamic/style.js';
 import type { BoundedTreeSnapshot } from './standards/bounds.js';
 import { collectStyleTelemetry } from './standards/telemetry.js';
 import { collectWorkspaceFacts } from './standards/workspace.js';
+import {
+  createWireExtraBudget,
+  measureJsonUtf8Bytes,
+} from './wire-budget.js';
 
 const MAX_WITNESSES_WIRE = 280;
 const MAX_FRAME_SKIPS_WIRE = 32;
@@ -401,12 +405,18 @@ function projectAtomFacts(
   atoms: readonly VisualAtom[],
   scopeId: string,
   budget: SharedCoverageBudget,
-): AtomFact[] {
+  remainingBytes: number,
+): { readonly facts: AtomFact[]; readonly bytesUsed: number; readonly truncatedByBytes: boolean } {
   const out: AtomFact[] = [];
   const safeScope = clampFactStr(scopeId, () => {
     budget.stringTruncated = true;
   });
+  let bytesUsed = 2; // []
+  let truncatedByBytes = false;
   const limit = Math.min(atoms.length, MAX_ATOM_FACTS_WIRE);
+  if (atoms.length > MAX_ATOM_FACTS_WIRE) {
+    truncatedByBytes = true;
+  }
   for (let i = 0; i < limit; i++) {
     const atom = atoms[i];
     const safeId = clampFactStr(atom.id, () => {
@@ -420,14 +430,28 @@ function projectAtomFacts(
     if (rawIdentity && !safeIdentity) {
       budget.stringTruncated = true;
     }
-    out.push({
+    let entry: AtomFact = {
       scope: safeScope,
       id: safeId,
       ...(safeIdentity ? { identity: safeIdentity } : {}),
       role: 'subject',
-    });
+    };
+    let entryBytes = measureJsonUtf8Bytes(entry, remainingBytes - bytesUsed + 1) + (out.length > 0 ? 1 : 0);
+    if (bytesUsed + entryBytes > remainingBytes && safeIdentity) {
+      // Retry without identity first so we preserve core fact mapping within budget.
+      entry = { scope: safeScope, id: safeId, role: 'subject' };
+      entryBytes = measureJsonUtf8Bytes(entry, remainingBytes - bytesUsed + 1) + (out.length > 0 ? 1 : 0);
+      budget.stringTruncated = true;
+      truncatedByBytes = true;
+    }
+    if (bytesUsed + entryBytes > remainingBytes) {
+      truncatedByBytes = true;
+      break;
+    }
+    bytesUsed += entryBytes;
+    out.push(entry);
   }
-  return out;
+  return { facts: out, bytesUsed, truncatedByBytes };
 }
 
 export function buildV2EnvelopeFromUnifiedWalk(params: {
@@ -696,20 +720,50 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     });
   }
 
+  // Enforce incremental JSON-escaped UTF-8 byte budget safely under 2 MiB BEFORE emitting
+  // optional v2 columns so escaping expansion (e.g. control-char testIds) never trips wire decode.
+  const wireBudget = createWireExtraBudget();
+  wireBudget.charge(scopes);
+
+  const budgetedWitnesses = wireBudget.trimArray(witnesses, 'paint', truncatedChannels);
+  const budgetedButtonCorners =
+    options.includeCoverage === true
+      ? wireBudget.trimArray(buttonCorners, 'recall', truncatedChannels)
+      : [];
+  const budgetedRecallFacts =
+    options.includeCoverage === true
+      ? wireBudget.trimArray(recallFacts, 'recall', truncatedChannels)
+      : [];
+  const budgetedFrameSkips =
+    options.includeCoverage === true
+      ? wireBudget.trimArray(frameSkips, 'frames', truncatedChannels)
+      : [];
+
+  const projectedFacts = projectAtomFacts(
+    capture.atoms,
+    rootScopeId,
+    budget,
+    wireBudget.remaining(),
+  );
+  wireBudget.charge(projectedFacts.facts);
+  const facts = projectedFacts.facts;
+  if (budget.stringTruncated || projectedFacts.truncatedByBytes) {
+    truncatedChannels.push('facts');
+  }
+
+  workspace = wireBudget.fitOptional(workspace, 'facts', truncatedChannels);
+  styles = wireBudget.fitOptional(styles, 'facts', truncatedChannels);
+  dynamicStyles = wireBudget.fitOptional(dynamicStyles, 'facts', truncatedChannels);
+
   const coverageExtras: WireV2CoverageExtras | undefined =
     options.includeCoverage === true
       ? {
-          buttonCorners,
-          recallFacts,
+          buttonCorners: budgetedButtonCorners,
+          recallFacts: budgetedRecallFacts,
           modalScope,
-          frameSkips,
+          frameSkips: budgetedFrameSkips,
         }
       : undefined;
-
-  const facts = projectAtomFacts(capture.atoms, rootScopeId, budget);
-  if (budget.stringTruncated) {
-    truncatedChannels.push('facts');
-  }
 
   return {
     wireVersion: 2,
@@ -717,7 +771,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     capture,
     scopes,
     facts,
-    witnesses,
+    witnesses: budgetedWitnesses,
     ...(coverageExtras ? { coverage: coverageExtras } : {}),
     ...(workspace ? { workspace } : {}),
     ...(styles ? { styles } : {}),

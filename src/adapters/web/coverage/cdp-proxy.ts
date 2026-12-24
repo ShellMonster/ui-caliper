@@ -565,6 +565,10 @@ export async function startReadOnlyCdpProxy(
           sendToClient(0xA, payload);
           return;
         }
+        if (opcode === 0xA) {
+          // Legal RFC 6455 Pong control frame — accept without disconnecting.
+          return;
+        }
         if (opcode !== 0x1) {
           // Binary frames are never valid CDP JSON-RPC messages.
           cleanup();

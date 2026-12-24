@@ -10,6 +10,7 @@ import type {
 
 export const PAGE_MAX_STYLE_TARGETS = 128;
 export const PAGE_MAX_STYLE_ANCESTORS = 5;
+const PAGE_MAX_SELECTOR_LEN = 512;
 const MAX_INLINE_ATTR_LEN = 256;
 const MAX_AUTHORED_RULE_SHEETS = 16;
 const MAX_AUTHORED_RULE_SCAN = 600;
@@ -66,13 +67,28 @@ type AuthoredPropKey =
 
 type Specificity = readonly [number, number, number];
 
-const UNLAYERED_RANK = Number.POSITIVE_INFINITY;
+const UNLAYERED_PATH: readonly number[] = [Number.POSITIVE_INFINITY];
+
+/**
+ * Compares two hierarchical CSS Cascade Level 5 layer paths (`[topRank, subRank, ...]`).
+ * Returns `< 0` when `a` is an earlier/lower-precedence normal layer than `b`, `> 0` when later/higher.
+ * Per CSS Cascade 5, sublayers (`[0, 0]` = `a.sub`) belong inside outer layer `a` (`[0]`),
+ * so `a.sub` loses to later outer layer `b` (`[1]`) AND loses to un-sublayered rules directly in `a` (`[0]`).
+ */
+function compareLayerPath(a: readonly number[], b: readonly number[]): number {
+  const minLen = Math.min(a.length, b.length);
+  for (let i = 0; i < minLen; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  // Shorter path (parent layer) beats longer path (nested sublayer) for normal rules.
+  return b.length - a.length;
+}
 
 interface CascadeWinner {
   readonly value: string;
   readonly important: boolean;
   readonly inline: boolean;
-  readonly layerRank: number;
+  readonly layerPath: readonly number[];
   readonly spec: Specificity;
   readonly order: number;
 }
@@ -264,8 +280,9 @@ function beatsCurrentWinner(next: CascadeWinner, cur: CascadeWinner | undefined)
   if (next.important !== cur.important) return next.important;
   if (next.inline !== cur.inline) return next.inline;
   if (!next.inline) {
-    if (next.layerRank !== cur.layerRank) {
-      return next.important ? next.layerRank < cur.layerRank : next.layerRank > cur.layerRank;
+    const layerCmp = compareLayerPath(next.layerPath, cur.layerPath);
+    if (layerCmp !== 0) {
+      return next.important ? layerCmp < 0 : layerCmp > 0;
     }
     const cmp = compareSpecificity(next.spec, cur.spec);
     if (cmp !== 0) return cmp > 0;
@@ -300,7 +317,7 @@ function readInlineCascade(el: Element): ElementCascadeMap {
       value: val,
       important,
       inline: true,
-      layerRank: UNLAYERED_RANK,
+      layerPath: UNLAYERED_PATH,
       spec: [0, 0, 0],
       order: i,
     };
@@ -324,17 +341,29 @@ function collectSameOriginAuthoredHints(
   const sheets = doc.styleSheets;
   let scannedRules = 0;
   let ruleOrder = 0;
-  const layerOrder = new Map<string, number>();
-  let nextLayerRank = 0;
+  const layerPathByName = new Map<string, readonly number[]>();
+  const childCountByParent = new Map<string, number>();
   let anonLayerCounter = 0;
 
-  const registerLayer = (fullName: string): number => {
-    let rank = layerOrder.get(fullName);
-    if (rank === undefined) {
-      rank = nextLayerRank++;
-      layerOrder.set(fullName, rank);
+  const registerLayer = (fullName: string): readonly number[] => {
+    const existing = layerPathByName.get(fullName);
+    if (existing) return existing;
+    const segments = fullName.split('.').filter(Boolean);
+    let prefix = '';
+    let path: readonly number[] = [];
+    for (let s = 0; s < segments.length; s++) {
+      const parentKey = prefix;
+      prefix = prefix ? `${prefix}.${segments[s]}` : segments[s];
+      let segPath = layerPathByName.get(prefix);
+      if (!segPath) {
+        const nextIdx = childCountByParent.get(parentKey) ?? 0;
+        childCountByParent.set(parentKey, nextIdx + 1);
+        segPath = [...path, nextIdx];
+        layerPathByName.set(prefix, segPath);
+      }
+      path = segPath;
     }
-    return rank;
+    return path.length > 0 ? path : UNLAYERED_PATH;
   };
 
   if (sheets && typeof sheets.length === 'number') {
@@ -345,7 +374,7 @@ function collectSameOriginAuthoredHints(
       key: AuthoredPropKey,
       decl: CSSStyleDeclaration,
       cssProp: string,
-      layerRank: number,
+      layerPath: readonly number[],
       spec: Specificity,
       order: number,
     ): void => {
@@ -356,7 +385,7 @@ function collectSameOriginAuthoredHints(
         value: val,
         important,
         inline: false,
-        layerRank,
+        layerPath,
         spec,
         order,
       };
@@ -369,7 +398,7 @@ function collectSameOriginAuthoredHints(
       rules: CSSRuleList,
       depth: number,
       layerPrefix: string,
-      currentLayerRank: number,
+      currentLayerPath: readonly number[],
     ): void => {
       if (depth > 4 || scannedRules >= MAX_AUTHORED_RULE_SCAN) return;
       for (let i = 0; i < rules.length && scannedRules < MAX_AUTHORED_RULE_SCAN; i++) {
@@ -396,11 +425,11 @@ function collectSameOriginAuthoredHints(
             const spec = matchingSpecificityForElement(el, sel);
             if (!spec) continue;
             const elMap = cascadeByEl.get(el)!;
-            applyProp(elMap, 'gridTemplateColumns', decl, 'grid-template-columns', currentLayerRank, spec, ruleOrder);
-            applyProp(elMap, 'width', decl, 'width', currentLayerRank, spec, ruleOrder);
-            applyProp(elMap, 'height', decl, 'height', currentLayerRank, spec, ruleOrder);
-            applyProp(elMap, 'minWidth', decl, 'min-width', currentLayerRank, spec, ruleOrder);
-            applyProp(elMap, 'scrollbarGutter', decl, 'scrollbar-gutter', currentLayerRank, spec, ruleOrder);
+            applyProp(elMap, 'gridTemplateColumns', decl, 'grid-template-columns', currentLayerPath, spec, ruleOrder);
+            applyProp(elMap, 'width', decl, 'width', currentLayerPath, spec, ruleOrder);
+            applyProp(elMap, 'height', decl, 'height', currentLayerPath, spec, ruleOrder);
+            applyProp(elMap, 'minWidth', decl, 'min-width', currentLayerPath, spec, ruleOrder);
+            applyProp(elMap, 'scrollbarGutter', decl, 'scrollbar-gutter', currentLayerPath, spec, ruleOrder);
           }
         } else if (rule.type === 4) {
           const mediaRule = rule as CSSMediaRule;
@@ -408,7 +437,7 @@ function collectSameOriginAuthoredHints(
           if (!matchesMediaCondition(win, cond)) continue;
           try {
             if (mediaRule.cssRules && mediaRule.cssRules.length > 0) {
-              scanRuleList(mediaRule.cssRules, depth + 1, layerPrefix, currentLayerRank);
+              scanRuleList(mediaRule.cssRules, depth + 1, layerPrefix, currentLayerPath);
             }
           } catch {
             // Inaccessible nested rules
@@ -425,7 +454,7 @@ function collectSameOriginAuthoredHints(
           }
           try {
             if (supportsRule.cssRules && supportsRule.cssRules.length > 0) {
-              scanRuleList(supportsRule.cssRules, depth + 1, layerPrefix, currentLayerRank);
+              scanRuleList(supportsRule.cssRules, depth + 1, layerPrefix, currentLayerPath);
             }
           } catch {
             // Inaccessible nested rules
@@ -449,11 +478,11 @@ function collectSameOriginAuthoredHints(
           const rawName = trimScalar((rule as unknown as { name?: string }).name);
           const seg = rawName || `__anon_${++anonLayerCounter}`;
           const fullName = layerPrefix ? `${layerPrefix}.${seg}` : seg;
-          const rank = registerLayer(fullName);
+          const path = registerLayer(fullName);
           try {
             const nested = (rule as CSSGroupingRule).cssRules;
             if (nested && nested.length > 0) {
-              scanRuleList(nested, depth + 1, fullName, rank);
+              scanRuleList(nested, depth + 1, fullName, path);
             }
           } catch {
             // Inaccessible layer block
@@ -472,7 +501,7 @@ function collectSameOriginAuthoredHints(
       if (!matchesMediaCondition(win, sheet.media?.mediaText)) continue;
       try {
         const rules = sheet.cssRules;
-        if (rules) scanRuleList(rules, 0, '', UNLAYERED_RANK);
+        if (rules) scanRuleList(rules, 0, '', UNLAYERED_PATH);
       } catch {
         // Inaccessible stylesheet — skip safely
       }
@@ -685,13 +714,23 @@ export function collectStyleFactsInBrowser(
   const elementToSelector = new Map<Element, string>();
   const usedSelectors = new Set<string>();
   const targetChains: Array<{ readonly target: Element; readonly ancestors: Element[] }> = [];
+  let selectorTruncated = false;
 
   const registerElement = (el: Element): string => {
     let sel = elementToSelector.get(el);
     if (!sel) {
       let candidate = buildSelector(el);
+      if (candidate.length > PAGE_MAX_SELECTOR_LEN) {
+        selectorTruncated = true;
+        const suffix = `@${uniqueElements.length}`;
+        candidate = `${candidate.slice(0, PAGE_MAX_SELECTOR_LEN - suffix.length)}${suffix}`;
+      }
       if (usedSelectors.has(candidate)) {
-        candidate = `${candidate}@${uniqueElements.length}`;
+        const suffix = `@${uniqueElements.length}`;
+        candidate =
+          candidate.length + suffix.length <= PAGE_MAX_SELECTOR_LEN
+            ? `${candidate}${suffix}`
+            : `${candidate.slice(0, PAGE_MAX_SELECTOR_LEN - suffix.length)}${suffix}`;
       }
       sel = candidate;
       usedSelectors.add(sel);
@@ -748,7 +787,7 @@ export function collectStyleFactsInBrowser(
   return {
     targets,
     nodes,
-    truncated,
+    truncated: truncated || selectorTruncated,
     viewportScrollbar: {
       innerWidth,
       clientWidth: docClientWidth,

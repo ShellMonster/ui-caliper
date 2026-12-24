@@ -355,17 +355,45 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
   }
   const facts = parsed.facts as readonly AtomFact[];
   const scopeIds = new Set(decodedCoverage.scopes.map((s) => s.id));
-  const validFactIds = new Set<string>();
-  for (const atom of capture.atoms) validFactIds.add(atom.id);
-  for (const w of decodedCoverage.witnesses) validFactIds.add(w.subject.id);
+  const rootScopeId =
+    decodedCoverage.scopes.find((s) => s.parent === undefined)?.id ??
+    decodedCoverage.scopes[0]?.id;
+  const atomScopeById = new Map<string, string>();
+  if (rootScopeId !== undefined) {
+    for (const atom of capture.atoms) atomScopeById.set(atom.id, rootScopeId);
+  }
+  const witnessScopesById = new Map<string, Set<string>>();
+  for (const w of decodedCoverage.witnesses) {
+    let set = witnessScopesById.get(w.subject.id);
+    if (!set) {
+      set = new Set<string>();
+      witnessScopesById.set(w.subject.id, set);
+    }
+    set.add(w.subject.scope);
+  }
   const seenFactKeys = new Set<string>();
   for (let i = 0; i < facts.length; i++) {
     const f = facts[i];
     if (!scopeIds.has(f.scope)) {
       throw new TypeError(`wireV2.facts[${i}] references unknown scope "${f.scope}"`);
     }
-    if (!validFactIds.has(f.id)) {
-      throw new TypeError(`wireV2.facts[${i}] references unknown id "${f.id}"`);
+    const expectedAtomScope = atomScopeById.get(f.id);
+    if (expectedAtomScope !== undefined) {
+      if (f.scope !== expectedAtomScope) {
+        throw new TypeError(
+          `wireV2.facts[${i}] remaps main-document atom "${f.id}" from scope "${expectedAtomScope}" to "${f.scope}"`,
+        );
+      }
+    } else {
+      const allowedWitnessScopes = witnessScopesById.get(f.id);
+      if (!allowedWitnessScopes) {
+        throw new TypeError(`wireV2.facts[${i}] references unknown id "${f.id}"`);
+      }
+      if (!allowedWitnessScopes.has(f.scope)) {
+        throw new TypeError(
+          `wireV2.facts[${i}] remaps witness "${f.id}" to mismatched scope "${f.scope}"`,
+        );
+      }
     }
     const fk = `${f.scope}|${f.id}`;
     if (seenFactKeys.has(fk)) {
