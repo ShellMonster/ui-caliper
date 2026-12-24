@@ -28,8 +28,15 @@ export { loadOptionalConfig };
 
 async function main() {
   const argv = process.argv.slice(2);
-  if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-V')) {
-    console.log(readPackageVersion('0.0.0'));
+  const isVersionFlag = (a: string) => a === '--version' || a === '-V';
+  if (
+    (argv.length === 1 && isVersionFlag(argv[0])) ||
+    (argv.length === 2 &&
+      ((isVersionFlag(argv[0]) && argv[1] === '--json') ||
+        (argv[0] === '--json' && isVersionFlag(argv[1]))))
+  ) {
+    const version = readPackageVersion('0.0.0');
+    console.log(argv.includes('--json') ? JSON.stringify({ version }, null, 2) : version);
     return;
   }
   if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
@@ -206,6 +213,11 @@ async function main() {
       timeoutMs: parsed.timeoutMs,
     });
   } else if (subcommand === 'dev') {
+    if (parsed.explicitMobileFlagsUsed) {
+      throw new RangeError(
+        'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper dev (use `caliper mobile` instead)',
+      );
+    }
     const devCommand = parsed.positionals[0] ?? fileCfg.devCommand;
     if (!devCommand) {
       throw new Error('caliper dev requires a server command, e.g. caliper dev "pnpm dev" --port 5173');
@@ -242,6 +254,11 @@ async function main() {
       waitAfterLoadMs: parsed.waitAfterLoadMs,
     });
   } else {
+    if (parsed.explicitMobileFlagsUsed) {
+      throw new RangeError(
+        'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper scan (use `caliper mobile` instead)',
+      );
+    }
     if (parsed.positionals.length === 0) {
       throw new Error('At least one URL is required. Run with --help for usage.');
     }

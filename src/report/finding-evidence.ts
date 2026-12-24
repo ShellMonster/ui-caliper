@@ -271,11 +271,20 @@ type IndexedVerdict = {
 function indexViews(views: readonly (ScanView | ExtendedScanView)[]) {
   const groups = new Map<string, (ScanView | ExtendedScanView)[]>();
   for (const view of views) {
-    const { layer, analysis } = view;
+    const { layer, analysis, provenance } = view;
     const key = JSON.stringify([
-      view.url, view.platform ?? 'web', view.unit, view.scaleFactor,
-      analysis.viewport.width, analysis.viewport.height,
-      layer?.kind ?? 'base', layer?.label, layer?.anchor?.triggerSelector,
+      view.url,
+      provenance?.urlFingerprint ?? '',
+      view.platform ?? 'web',
+      view.unit,
+      view.scaleFactor,
+      analysis.viewport.width,
+      analysis.viewport.height,
+      provenance?.key?.scheme ?? view.colorScheme ?? 'no-preference',
+      provenance?.key?.fold ?? view.foldIndex ?? 0,
+      layer?.kind ?? 'base',
+      layer?.label,
+      layer?.anchor?.triggerSelector,
     ]);
     const group = groups.get(key) ?? [];
     group.push(view);
@@ -365,6 +374,8 @@ function comparableCoverage(view: ScanView | ExtendedScanView) {
     c.optical.disabledReason,
     view.provenance?.detectorVersion,
     view.provenance?.configurationKey,
+    view.provenance?.urlFingerprint,
+    view.provenance?.sessionFingerprint,
   ]);
 }
 

@@ -88,6 +88,7 @@ export type {
 } from './core/tokens/v2/types.js';
 export type {
   AdvisoryItemBase,
+  AdvisoryMode,
   AdvisoryProfile,
   AdvisoryResult,
   AiSlopSignal,

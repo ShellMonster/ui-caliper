@@ -73,7 +73,7 @@ else {
     const distSpec=join(base,'dist/index.js').replace(/\\/g,'/')
     writeFileSync(join(tmp,'consumer.ts'),[
       `import type { Page } from 'playwright';`,
-      `import { analyzeAtomsAndOptical, analyzeCrossViewConsistency, analyzeOpenPage, analyzeRailGrid, buildHtmlReport, buildOverlayDto, diffScanFindings, extractVisualAtomsInBrowser, mergeAdditionalFindings, parseDtcgTokens, parseInputSpec, scanPlan, scanUrls, toReportFinding, EXTENDED_FINDING_RULES, EXTENDED_RULE_CATALOG, FINDING_RULES, type AdvisoryMode083, type AdvisoryProfile, type AdvisoryResult, type AnalyzerOptions, type AnalyzerOptions084, type CaptureSnapshot, type CoreAtomAnalysisInput, type CrossViewConsistencyResult, type CssRootCauseHint, type ExtendedFindingRule, type ExtendedRailGridAnalysis, type ExtendedScanRequest, type ExtendedScanView, type FindingRule, type GuidelineAnalysisV2, type InputSpecDocument, type LayoutFinding, type LayoutSpec, type LayoutSpecV2Document, type MacOSScanOptions, type MobileScanOptions, type OpticalV2Metrics, type ParsedDtcgTokens, type ProbeVerdict, type ScanPlanResult, type ScanTargetOptions, type StateComparisonResult, type WireV2DomExtractResult } from ${JSON.stringify(distSpec)};`,
+      `import { analyzeAtomsAndOptical, analyzeCrossViewConsistency, analyzeOpenPage, analyzeRailGrid, buildHtmlReport, buildOverlayDto, diffScanFindings, extractVisualAtomsInBrowser, mergeAdditionalFindings, parseDtcgTokens, parseInputSpec, scanPlan, scanUrls, toReportFinding, EXTENDED_FINDING_RULES, EXTENDED_RULE_CATALOG, FINDING_RULES, type AdvisoryMode, type AdvisoryMode083, type AdvisoryProfile, type AdvisoryResult, type AnalyzerOptions, type AnalyzerOptions084, type CaptureSnapshot, type CoreAtomAnalysisInput, type CrossViewConsistencyResult, type CssRootCauseHint, type ExtendedFindingRule, type ExtendedRailGridAnalysis, type ExtendedScanRequest, type ExtendedScanView, type FindingRule, type GuidelineAnalysisV2, type InputSpecDocument, type LayoutFinding, type LayoutSpec, type LayoutSpecV2Document, type MacOSScanOptions, type MobileScanOptions, type OpticalV2Metrics, type ParsedDtcgTokens, type ProbeVerdict, type ScanPlanResult, type ScanTargetOptions, type StateComparisonResult, type WireV2DomExtractResult } from ${JSON.stringify(distSpec)};`,
       '// Legacy 0.8.1 / 0.8.3 strict compatibility checks (Round 1 #6 + Round 2 #3)',
       'declare const legacyAnalyzerOpts: AnalyzerOptions;',
       'const legacySpecRead: LayoutSpec | undefined = legacyAnalyzerOpts.layoutSpec;',
@@ -164,7 +164,7 @@ else {
       '  analyzerOptions: { advisories: "invalid-profile" },',
       '};',
       'void badAdvisories;',
-      'type _AdvCheck = AdvisoryResult | AdvisoryProfile | undefined;',
+      'type _AdvCheck = AdvisoryResult | AdvisoryProfile | AdvisoryMode | undefined;',
       'type _VerdictCheck = ProbeVerdict | CssRootCauseHint | OpticalV2Metrics | GuidelineAnalysisV2 | LayoutSpecV2Document | StateComparisonResult;',
       'type SnapDropped = NonNullable<NonNullable<NonNullable<CaptureSnapshot["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
       'type InputDropped = NonNullable<NonNullable<NonNullable<CoreAtomAnalysisInput["stats"]>["truncation"]>["findings"]>["droppedByRule"];',

@@ -81,7 +81,7 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 
 #### 增强覆盖、会话模式、光学 v2 与动态探针
 
-参数严格按 **`显式 CLI/SDK > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。默认扫描保持 100% 兼容旧版 `report.json`（零新增键）；增强扫描输出 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性。所有凭据、Token、userinfo、查询串与 `/devtools/browser/<secret>` 路径在错误、日志、清单及 `redirectedFrom` 中统一脱敏。
+CLI 参数严格按 **`显式 CLI 参数 > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。CLI 会自动加载当前工作目录的 `caliper.config.json`（包含 `advisories` 与 `surface` 等配置），而编程 SDK（`scanUrls` / `scanPlan`）仅接收显式传入参数、**不会**自动读取当前工作目录的 `caliper.config.json`。默认扫描保持 100% 兼容旧版 `report.json`（零新增键）；增强扫描输出 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性。所有凭据、Token、userinfo、查询串与 `/devtools/browser/<secret>` 路径在错误、日志、清单及 `redirectedFrom` 中统一脱敏。
 
 | CLI 参数（`scan` / `dev`） | 用途与安全边界 |
 | --- | --- |
@@ -164,7 +164,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | T2 / L2 · 项目规格 | `--layout-spec <path>`（支持 `version: 1` 与 `version: 2`） | `specViolations[]` 记录边距/令牌/组件约定偏差、`specSkips`，以及作用域限定的 `passedProofs`（T2→T3）。 |
 | T3 / L3 · 工艺与设计建议 | `--advisories off\|craft\|ai-slop` + `--surface auto\|marketing-landing\|app-workspace` | `advisories` 独立通道（非扣分工艺建议 / 10 信号 S1–S10 `ai-slop` 共现门控），另支持离线跨视图 `caliper consistency`。 |
 
-全部可选层级与动态观测（`comparisons` 通道：`overlay-scroll-lock-shift`、`heading-hierarchy-inversion`、`grid-unexpected-hole`，以及 `--focus-probe` 与 `--responsive-sweep` 观测——均不属于 L0 扩展规则）**与 L0 彻底隔离**：绝不污染 `findings`、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding` 退出码；开启 `--advisories`、`--guidelines` 或 `LayoutSpecV2` 绝不会隐式开启额外 T0 检查或改动 UA。请通过 CLI 参数或 SDK `analyzerOptions` 传入（不写入 `caliper.config.json`）。
+全部可选层级与动态观测（`comparisons` 通道：`overlay-scroll-lock-shift`、`heading-hierarchy-inversion`、`grid-unexpected-hole`，以及 `--focus-probe` 与 `--responsive-sweep` 观测——均不属于 L0 扩展规则）**与 L0 彻底隔离**：绝不污染 `findings`、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding` 退出码；开启 `--advisories`、`--guidelines` 或 `LayoutSpecV2` 绝不会隐式开启额外 T0 检查或改动 UA。CLI 中 `advisories` 与 `surface` 亦可在 `caliper.config.json` 中配置（`--guidelines`、`--layout-spec` 通过 CLI 参数传入）；SDK（`scanUrls` / `scanPlan`）则通过 `analyzerOptions` 显式传入，不会自动读取 `caliper.config.json`。
 
 #### T1 平台参考
 

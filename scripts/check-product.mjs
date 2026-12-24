@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import compiler from './link-browser.cjs'
-const read = (exe,args)=>execFileSync(exe,args,{encoding:'utf8',maxBuffer:16*1024*1024})
+const read = (exe,args,env)=>execFileSync(exe,args,{encoding:'utf8',maxBuffer:16*1024*1024,...(env?{env}:{})})
 const expr = (rel,name) => 'import { '+name+' as f } from '+JSON.stringify(rel)+
   ';if(Object.hasOwn(f,"toString") || String(f)!==Function.prototype.toString.call(f)) throw Error("spoofed");process.stdout.write(String(f))'
 const programs=new Map()
@@ -70,7 +70,13 @@ for (const [file,body] of programs) {
     if ([2304,2552,2580,2591,2663,2686,18004].includes(d.code))
       throw Error(ts.flattenDiagnosticMessageText(d.messageText,'\n'))
 }
-const [pack]=JSON.parse(read('npm',['pack','--dry-run','--ignore-scripts','--json']))
+const [pack]=JSON.parse(read('npm',['pack','--dry-run','--ignore-scripts','--json'],{
+  ...process.env,
+  npm_config_update_notifier:'false',
+  npm_config_offline:'true',
+  npm_config_audit:'false',
+  npm_config_fund:'false',
+}))
 const paths=new Set(pack.files.map(f=>f.path))
 const top=['LICENSE','README.md','README.zh-CN.md','package.json']
 const allowedDistCoverage = /^dist\/(?:report|core|core\/rules|adapters\/web|adapters\/web\/extractor\/wire|interfaces\/requests)\/coverage\/[^/]+\.(?:js|js\.map|d\.ts)$/

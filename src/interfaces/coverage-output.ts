@@ -127,6 +127,9 @@ export function buildCliSummaryJson(
       ...layoutResults(r),
       error: r.error,
       ...(r.analysis.advisories ? { advisories: r.analysis.advisories } : {}),
+      ...('comparisons' in r.analysis && r.analysis.comparisons
+        ? { comparisons: r.analysis.comparisons }
+        : {}),
       ...(r.provenance ? { provenance: r.provenance } : {}),
       ...(r.probeVerdicts ? { probeVerdicts: r.probeVerdicts } : {}),
       metrics: r.analysis.metrics,
@@ -233,6 +236,17 @@ export function formatCliViewCoverageLines(
       );
       for (const item of advisories.items) {
         lines.push(`       · [${item.id}] ${item.message}`);
+      }
+    } else if (advisories.mode === 'ai-slop') {
+      const surfaceTag = advisories.surface ? ` · ${advisories.surface}` : '';
+      lines.push(
+        en
+          ? `     L3 advisories (ai-slop${surfaceTag} · non-scoring/non-gating): ${advisories.items.length} item(s)`
+          : `     L3 建议（ai-slop${surfaceTag} · 不计分/不阻断）：${advisories.items.length} 项`,
+      );
+      for (const item of advisories.items) {
+        const sigIds = item.signals.map((s) => s.id).join(', ');
+        lines.push(`       · [${sigIds || 'ai-slop'}] ${item.message}`);
       }
     }
   }
