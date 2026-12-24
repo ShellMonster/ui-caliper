@@ -1,6 +1,7 @@
 import type { Page, Request } from 'playwright';
 import { pickLang } from '../../../core/i18n.js';
 import type { ReportLang } from '../../../core/types/base.js';
+import { sanitizeUrlForDisplay } from '../../../core/url-sanitize.js';
 
 export interface MainDocument {
   url: string;
@@ -106,28 +107,7 @@ function isAuthRoute(url: URL): boolean {
 }
 
 function sanitizeRedirectDisplayUrl(raw: string): string {
-  const trimmed = raw.trim();
-  const redactDevtools = (p: string): string =>
-    p.replace(/(\/devtools\/(?:browser|page)\/)[^/?#]+/gi, '$1<redacted>');
-  if (trimmed.startsWith('//')) {
-    try {
-      const u = new URL(`https:${trimmed}`);
-      return `//${u.host}${redactDevtools(u.pathname)}`;
-    } catch {
-      return redactDevtools(trimmed.replace(/^\/\/[^/@\s]+@/, '//').replace(/[?#].*$/, ''));
-    }
-  }
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
-      return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
-    }
-    return `${u.protocol}//${u.host}${redactDevtools(u.pathname)}`;
-  } catch {
-    return redactDevtools(
-      trimmed.replace(/^([a-z][a-z0-9+.-]*:\/\/|\/\/)[^/@\s]+@/i, '$1').replace(/[?#].*$/, ''),
-    );
-  }
+  return sanitizeUrlForDisplay(raw, { invalidFallback: 'strip' });
 }
 
 export function detectAuthRedirect(

@@ -61,6 +61,189 @@ export function intersectBoxRects(a: BoxRect, b: BoxRect): BoxRect | null {
 }
 
 /**
+ * Returns the tight axis-aligned bounding box of a non-empty list of rectangles,
+ * or `null` when empty (or when `requirePositiveSize` filters out all entries).
+ */
+export function boundingBoxOfRects(
+  rects: readonly Readonly<{
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+    readonly width?: number;
+    readonly height?: number;
+  }>[],
+  requirePositiveSize = false,
+): BoxRect | null {
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    if (requirePositiveSize) {
+      const w = r.width ?? r.right - r.left;
+      const h = r.height ?? r.bottom - r.top;
+      if (w <= 0 || h <= 0) continue;
+    }
+    if (r.left < left) left = r.left;
+    if (r.top < top) top = r.top;
+    if (r.right > right) right = r.right;
+    if (r.bottom > bottom) bottom = r.bottom;
+  }
+  if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
+    return null;
+  }
+  return makeBoxRect(left, top, right, bottom);
+}
+
+function lowerBoundSorted(arr: readonly number[], value: number): number {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Exact 2D axis-aligned union area of `masks` clipped to `target`.
+ * - Ignores clipped intersections narrower/shorter than `minClipExtentPx` (strictly `<= 0` when 0).
+ * - Uses O(M^2) zero-tree sweep for `<= 16` masks and O(M log M) coordinate-compressed segment-tree
+ *   sweep for larger sets.
+ */
+export function computeClippedUnionArea(
+  target: BoxRect,
+  masks: readonly BoxRect[],
+  minClipExtentPx = 0,
+): number {
+  const targetArea = target.width * target.height;
+  if (targetArea <= 0 || masks.length === 0) return 0;
+
+  const clipped: Array<{ left: number; top: number; right: number; bottom: number }> = [];
+  for (let i = 0; i < masks.length; i++) {
+    const m = masks[i];
+    const left = Math.max(target.left, m.left);
+    const top = Math.max(target.top, m.top);
+    const right = Math.min(target.right, m.right);
+    const bottom = Math.min(target.bottom, m.bottom);
+    const w = right - left;
+    const h = bottom - top;
+    const passes = minClipExtentPx > 0 ? w >= minClipExtentPx && h >= minClipExtentPx : w > 0 && h > 0;
+    if (!passes) continue;
+    if (
+      left <= target.left + 1e-6 &&
+      right >= target.right - 1e-6 &&
+      top <= target.top + 1e-6 &&
+      bottom >= target.bottom - 1e-6
+    ) {
+      return targetArea;
+    }
+    clipped.push({ left, top, right, bottom });
+  }
+
+  if (clipped.length === 0) return 0;
+  if (clipped.length === 1) {
+    const r = clipped[0];
+    return (r.right - r.left) * (r.bottom - r.top);
+  }
+
+  if (clipped.length <= 16) {
+    const xs = new Set<number>();
+    for (let i = 0; i < clipped.length; i++) {
+      xs.add(clipped[i].left);
+      xs.add(clipped[i].right);
+    }
+    const sortedX = [...xs].sort((a, b) => a - b);
+    let unionArea = 0;
+    for (let i = 0; i + 1 < sortedX.length; i++) {
+      const x0 = sortedX[i];
+      const x1 = sortedX[i + 1];
+      if (x1 <= x0) continue;
+      const intervals: Array<[number, number]> = [];
+      for (let k = 0; k < clipped.length; k++) {
+        const r = clipped[k];
+        if (r.left <= x0 && r.right >= x1) intervals.push([r.top, r.bottom]);
+      }
+      if (intervals.length === 0) continue;
+      intervals.sort((a, b) => a[0] - b[0]);
+      let curStart = intervals[0][0];
+      let curEnd = intervals[0][1];
+      let coveredY = 0;
+      for (let j = 1; j < intervals.length; j++) {
+        if (intervals[j][0] <= curEnd) curEnd = Math.max(curEnd, intervals[j][1]);
+        else {
+          coveredY += curEnd - curStart;
+          curStart = intervals[j][0];
+          curEnd = intervals[j][1];
+        }
+      }
+      coveredY += curEnd - curStart;
+      unionArea += (x1 - x0) * coveredY;
+    }
+    return Math.min(targetArea, unionArea);
+  }
+
+  const rawYs = new Float64Array(clipped.length * 2);
+  for (let i = 0; i < clipped.length; i++) {
+    rawYs[i * 2] = clipped[i].top;
+    rawYs[i * 2 + 1] = clipped[i].bottom;
+  }
+  rawYs.sort();
+  const uniqueYs: number[] = [rawYs[0]];
+  for (let i = 1; i < rawYs.length; i++) {
+    if (rawYs[i] - uniqueYs[uniqueYs.length - 1] > 1e-9) uniqueYs.push(rawYs[i]);
+  }
+  const numSegs = uniqueYs.length - 1;
+  if (numSegs <= 0) return 0;
+
+  const events: Array<{ x: number; y0: number; y1: number; delta: number }> = [];
+  for (let i = 0; i < clipped.length; i++) {
+    const r = clipped[i];
+    const y0 = lowerBoundSorted(uniqueYs, r.top - 1e-9);
+    const y1 = lowerBoundSorted(uniqueYs, r.bottom - 1e-9);
+    if (y0 < y1) {
+      events.push({ x: r.left, y0, y1, delta: 1 });
+      events.push({ x: r.right, y0, y1, delta: -1 });
+    }
+  }
+  if (events.length === 0) return 0;
+  events.sort((a, b) => a.x - b.x || b.delta - a.delta);
+
+  const treeSize = Math.max(4, numSegs * 4);
+  const coverCount = new Int32Array(treeSize);
+  const coveredLen = new Float64Array(treeSize);
+  const update = (node: number, start: number, end: number, l: number, r: number, delta: number): void => {
+    if (l >= end || r <= start) return;
+    if (l <= start && end <= r) {
+      coverCount[node] += delta;
+    } else {
+      const mid = (start + end) >> 1;
+      update(node * 2, start, mid, l, r, delta);
+      update(node * 2 + 1, mid, end, l, r, delta);
+    }
+    if (coverCount[node] > 0) coveredLen[node] = uniqueYs[end] - uniqueYs[start];
+    else if (end - start === 1) coveredLen[node] = 0;
+    else coveredLen[node] = coveredLen[node * 2] + coveredLen[node * 2 + 1];
+  };
+
+  let unionArea = 0;
+  let prevX = events[0].x;
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    const dx = ev.x - prevX;
+    if (dx > 1e-9) {
+      unionArea += dx * coveredLen[1];
+      prevX = ev.x;
+    }
+    update(1, 0, numSegs, ev.y0, ev.y1, ev.delta);
+  }
+  return Math.min(targetArea, unionArea);
+}
+
+/**
  * Validates that a `BoxRect` contains finite, geometrically consistent coordinates.
  */
 export function validateBoxRect(name: string, rect: BoxRect): void {

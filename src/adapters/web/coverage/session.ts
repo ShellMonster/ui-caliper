@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import {
+  redactSecretsInText,
+  sanitizeUrlForDisplay,
+  validateLocalCdpUrl,
+} from '../../../core/url-sanitize.js';
 import type { ProtectedInput } from '../../../runtime/report-writer.js';
+import { readBoundedRegularFile } from '../../../runtime/safe-fs.js';
 import { startReadOnlyCdpProxy, type ReadOnlyCdpProxyHandle } from './cdp-proxy.js';
 
 export const MAX_STORAGE_STATE_BYTES = 2 * 1024 * 1024;
-const READ_CHUNK_BYTES = 64 * 1024;
-const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
 export interface StorageStateData {
   readonly cookies: readonly Record<string, unknown>[];
@@ -125,101 +126,14 @@ export interface ReadOnlyCdpLease {
  * Strips credentials, query parameters, fragments, and sensitive DevTools browser UUIDs
  * from a URL before including it in errors, logs, or manifests.
  */
-export function redactEndpointUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return '<redacted-url>';
-  const redactDevtools = (p: string): string =>
-    p.replace(/(\/devtools\/(?:browser|page)\/)[^/?#]+/gi, '$1<redacted>');
-
-  if (trimmed.startsWith('//')) {
-    try {
-      const u = new URL(`https:${trimmed}`);
-      return `//${u.host}${redactDevtools(u.pathname)}`;
-    } catch {
-      return '<redacted-url>';
-    }
-  }
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
-      return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
-    }
-    return `${u.protocol}//${u.host}${redactDevtools(u.pathname)}`;
-  } catch {
-    return '<redacted-url>';
-  }
-}
-
-function stripTrailingPunct(rawMatch: string, wrappedInSingleQuote: boolean): {
-  readonly urlPart: string;
-  readonly trailing: string;
-} {
-  let urlPart = rawMatch;
-  let trailing = '';
-  while (urlPart.length > 0) {
-    const last = urlPart[urlPart.length - 1];
-    if (
-      last === '.' ||
-      last === ',' ||
-      last === ';' ||
-      last === ':' ||
-      last === '!' ||
-      last === ']'
-    ) {
-      trailing = last + trailing;
-      urlPart = urlPart.slice(0, -1);
-    } else if (last === "'" && wrappedInSingleQuote) {
-      trailing = last + trailing;
-      urlPart = urlPart.slice(0, -1);
-    } else if (last === ')') {
-      const opens = (urlPart.match(/\(/g) ?? []).length;
-      const closes = (urlPart.match(/\)/g) ?? []).length;
-      if (closes > opens) {
-        trailing = last + trailing;
-        urlPart = urlPart.slice(0, -1);
-        continue;
-      }
-      break;
-    } else {
-      break;
-    }
-  }
-  return { urlPart, trailing };
-}
+export { redactSecretsInText };
 
 /**
- * Strips credentials, query strings, fragments, and `/devtools/(browser|page)/<secret>` tokens
- * from any URL embedded inside error messages or diagnostic logs (including `about:` and
- * protocol-relative `//user:pass@host/path?q#h` forms).
+ * Strips credentials, query parameters, fragments, and sensitive DevTools browser UUIDs
+ * from a URL before including it in errors, logs, or manifests.
  */
-export function redactSecretsInText(rawText: string): string {
-  return rawText
-    .replace(
-      /(?:(?:https?|wss?|file):\/\/|about:)[^\s"`<>]+/gi,
-      (rawMatch, offset: number, full: string) => {
-        const { urlPart, trailing } = stripTrailingPunct(
-          rawMatch,
-          offset > 0 && full[offset - 1] === "'",
-        );
-        return redactEndpointUrl(urlPart) + trailing;
-      },
-    )
-    .replace(
-      /(^|[\s([{"'`])(\/\/[^\s"`<>]+)/g,
-      (fullMatch, lead: string, rawUrl: string, offset: number, full: string) => {
-        const start = offset + lead.length;
-        const { urlPart, trailing } = stripTrailingPunct(
-          rawUrl,
-          start > 0 && full[start - 1] === "'",
-        );
-        return lead + redactEndpointUrl(urlPart) + trailing;
-      },
-    )
-    .replace(/(\/devtools\/(?:browser|page)\/)[^\s'"`/?#]+/gi, '$1<redacted>')
-    .replace(
-      /([?&][^=&\s'"`#]*?(?:token|key|auth|secret|session|password|sig|jwt|code|state|nonce)[^=&\s'"`#]*=)[^&\s'"`#)]+/gi,
-      '$1<redacted>',
-    );
+export function redactEndpointUrl(rawUrl: string): string {
+  return sanitizeUrlForDisplay(rawUrl);
 }
 
 /**
@@ -233,12 +147,7 @@ function sanitizeCdpTransportError(err: unknown): string {
   if (/Unexpected token|is not valid JSON/i.test(raw)) {
     return 'Invalid CDP JSON response';
   }
-  return raw
-    .replace(/(?:https?|wss?):\/\/[^\s'"`]+/gi, '<redacted-endpoint>')
-    .replace(/\/\/[^\s'"`]+/gi, '<redacted-endpoint>')
-    .replace(/\b(?:127\.0\.0\.1|localhost|\[?::1\]?):\d+\b/gi, '<local-cdp-host>')
-    .replace(/\/devtools\/(?:browser|page)\/[^\s'"`]+/gi, '/devtools/<redacted>')
-    .replace(/([?&](?:token|key|auth|secret|session|password)=)[^&\s'"`]+/gi, '$1<redacted>');
+  return redactSecretsInText(raw, { collapseEndpoints: true, maskLocalCdpHost: true });
 }
 
 /**
@@ -247,86 +156,35 @@ function sanitizeCdpTransportError(err: unknown): string {
  * bytes so concurrent growth after `stat()` never causes unbounded allocation.
  */
 export async function loadProtectedStorageState(filePath: string): Promise<LoadedStorageState> {
-  const absPath = resolve(filePath);
-  const openFlags =
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-  const handle = await open(absPath, openFlags);
+  const { buffer, pinned } = await readBoundedRegularFile(filePath, {
+    maxBytes: MAX_STORAGE_STATE_BYTES,
+    label: 'storageState file',
+    allowEmpty: true,
+  });
+  let parsed: unknown;
   try {
-    const info = await handle.stat({ bigint: true });
-    if (!info.isFile()) {
-      throw new TypeError(`storageState path is not a regular file: ${absPath}`);
-    }
-    if (info.size > BigInt(MAX_STORAGE_STATE_BYTES)) {
-      throw new RangeError(
-        `storageState file exceeds maximum allowed size (${MAX_STORAGE_STATE_BYTES} bytes)`,
-      );
-    }
-
-    const chunks: Buffer[] = [];
-    let totalBytes = 0;
-    const scratch = Buffer.allocUnsafe(READ_CHUNK_BYTES);
-    while (true) {
-      const remainingAllow = MAX_STORAGE_STATE_BYTES - totalBytes + 1;
-      const toRead = Math.min(READ_CHUNK_BYTES, remainingAllow);
-      const { bytesRead } = await handle.read(scratch, 0, toRead, null);
-      if (bytesRead === 0) break;
-      totalBytes += bytesRead;
-      if (totalBytes > MAX_STORAGE_STATE_BYTES) {
-        throw new RangeError(
-          `storageState content exceeds maximum allowed size (${MAX_STORAGE_STATE_BYTES} bytes)`,
-        );
-      }
-      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
-    }
-
-    const rawBuf = Buffer.concat(chunks, totalBytes);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawBuf.toString('utf8'));
-    } catch {
-      throw new TypeError('storageState file is not valid JSON');
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new TypeError('storageState JSON root must be an object');
-    }
-    const obj = parsed as Record<string, unknown>;
-    if (!Array.isArray(obj.cookies) || !Array.isArray(obj.origins)) {
-      throw new TypeError('storageState JSON must contain cookies[] and origins[] arrays');
-    }
-    const canonicalPath = await realpath(absPath);
-    return {
-      state: {
-        cookies: obj.cookies as readonly Record<string, unknown>[],
-        origins: obj.origins as readonly Record<string, unknown>[],
-      },
-      protectedInput: {
-        dev: info.dev,
-        ino: info.ino,
-        path: absPath,
-        canonicalPath,
-      },
-    };
-  } finally {
-    await handle.close();
+    parsed = JSON.parse(buffer.toString('utf8'));
+  } catch {
+    throw new TypeError('storageState file is not valid JSON');
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new TypeError('storageState JSON root must be an object');
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.cookies) || !Array.isArray(obj.origins)) {
+    throw new TypeError('storageState JSON must contain cookies[] and origins[] arrays');
+  }
+  return {
+    state: {
+      cookies: obj.cookies as readonly Record<string, unknown>[],
+      origins: obj.origins as readonly Record<string, unknown>[],
+    },
+    protectedInput: pinned,
+  };
 }
 
 function assertLocalCdpEndpoint(cdpUrl: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(cdpUrl);
-  } catch {
-    throw new RangeError('Invalid local CDP URL');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'ws:') {
-    throw new RangeError('CDP URL must use http: or ws: protocol');
-  }
-  if (parsed.username || parsed.password) {
-    throw new RangeError('CDP URL must not include embedded credentials');
-  }
-  if (!LOCAL_CDP_HOSTS.has(parsed.hostname.toLowerCase())) {
-    throw new RangeError('CDP URL must target a local loopback host (127.0.0.1 or localhost)');
-  }
+  validateLocalCdpUrl(cdpUrl);
   return cdpUrl;
 }
 

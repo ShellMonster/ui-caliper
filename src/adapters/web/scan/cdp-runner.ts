@@ -9,7 +9,7 @@ import {
   type ProtectedInput,
 } from '../../../runtime/report-writer.js';
 import type { CoverageExecutionPlan } from '../coverage/plan.js';
-import { acquireReadOnlyCdpLease, redactEndpointUrl } from '../coverage/session.js';
+import { acquireReadOnlyCdpLease } from '../coverage/session.js';
 import {
   createTargetDeadline,
   newTimings,
@@ -92,7 +92,7 @@ export async function runReadOnlyCdpPlan(
           ordinal,
           planned: options.urls.length,
           planKey: `web:cdp:${vp.width}x${vp.height}`,
-          requestedUrl: redactEndpointUrl(url),
+          requestedUrl: url,
           enableComparisons: plan.coverageMode === 'enhanced',
           forceProvenance: true,
         },

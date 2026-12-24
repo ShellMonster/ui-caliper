@@ -1,5 +1,7 @@
 import {
+  boundingBoxOfRects,
   clamp,
+  computeClippedUnionArea,
   intersectBoxRects,
   makeBoxRect,
   round2,
@@ -123,30 +125,18 @@ export function sanitizeBorderlessNavLinkInkRect(
   const minExpectedW = Math.max(8, textLen >= 2 ? fontSize * 0.9 : fontSize * 0.6);
   const minExpectedH = Math.max(7, fontSize * 0.45);
 
-  const lineUnion =
+  const rawLineBox =
     atom.textLineRects && atom.textLineRects.length > 0
-      ? (() => {
-          let left = Number.POSITIVE_INFINITY;
-          let top = Number.POSITIVE_INFINITY;
-          let right = Number.NEGATIVE_INFINITY;
-          let bottom = Number.NEGATIVE_INFINITY;
-          for (const lr of atom.textLineRects) {
-            if (lr.width <= 0 || lr.height <= 0) continue;
-            if (lr.left < left) left = lr.left;
-            if (lr.top < top) top = lr.top;
-            if (lr.right > right) right = lr.right;
-            if (lr.bottom > bottom) bottom = lr.bottom;
-          }
-          return Number.isFinite(left) && right > left && bottom > top
-            ? makeBoxRect(
-                clamp(left, atom.rect.left, atom.rect.right),
-                clamp(top, atom.rect.top, atom.rect.bottom),
-                clamp(right, atom.rect.left, atom.rect.right),
-                clamp(bottom, atom.rect.top, atom.rect.bottom),
-              )
-            : null;
-        })()
+      ? boundingBoxOfRects(atom.textLineRects, true)
       : null;
+  const lineUnion = rawLineBox
+    ? makeBoxRect(
+        clamp(rawLineBox.left, atom.rect.left, atom.rect.right),
+        clamp(rawLineBox.top, atom.rect.top, atom.rect.bottom),
+        clamp(rawLineBox.right, atom.rect.left, atom.rect.right),
+        clamp(rawLineBox.bottom, atom.rect.top, atom.rect.bottom),
+      )
+    : null;
 
   const expectedRefW = lineUnion ? lineUnion.width : atom.rect.width;
   const collapsedW =
@@ -183,52 +173,7 @@ export function computeUnionMaskCoverageRatio(
   if (!masks || masks.length === 0) return 0;
   const area = rect.width * rect.height;
   if (area <= 0) return 0;
-
-  const clipped: BoxRect[] = [];
-  for (let i = 0; i < masks.length; i++) {
-    const inter = intersectBoxRects(rect, masks[i]);
-    if (inter && inter.width > 0 && inter.height > 0) {
-      clipped.push(inter);
-    }
-  }
-  if (clipped.length === 0) return 0;
-
-  const xs = new Set<number>();
-  for (const r of clipped) {
-    xs.add(r.left);
-    xs.add(r.right);
-  }
-  const sortedX = [...xs].sort((a, b) => a - b);
-  let coveredArea = 0;
-  for (let i = 0; i + 1 < sortedX.length; i++) {
-    const x0 = sortedX[i];
-    const x1 = sortedX[i + 1];
-    if (x1 <= x0) continue;
-    const intervals: Array<[number, number]> = [];
-    for (const r of clipped) {
-      if (r.left <= x0 && r.right >= x1) {
-        intervals.push([r.top, r.bottom]);
-      }
-    }
-    if (intervals.length === 0) continue;
-    intervals.sort((a, b) => a[0] - b[0]);
-    let curStart = intervals[0][0];
-    let curEnd = intervals[0][1];
-    let coveredY = 0;
-    for (let j = 1; j < intervals.length; j++) {
-      if (intervals[j][0] <= curEnd) {
-        curEnd = Math.max(curEnd, intervals[j][1]);
-      } else {
-        coveredY += curEnd - curStart;
-        curStart = intervals[j][0];
-        curEnd = intervals[j][1];
-      }
-    }
-    coveredY += curEnd - curStart;
-    coveredArea += (x1 - x0) * coveredY;
-  }
-
-  return clamp(coveredArea / area, 0, 1);
+  return clamp(computeClippedUnionArea(rect, masks) / area, 0, 1);
 }
 
 /**

@@ -1,5 +1,4 @@
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { readBoundedRegularFile } from '../runtime/safe-fs.js';
 
 export const DEFAULT_MAX_NATIVE_TREE_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_NATIVE_TREE_NODES = 50_000;
@@ -192,12 +191,9 @@ export function scanBoundedXmlTree(
   return roots;
 }
 
-const READ_CHUNK_BYTES = 64 * 1024;
-
 /**
- * Reads a regular file into a Buffer via a bounded chunked fd read (`O_NONBLOCK | O_NOFOLLOW`,
- * reading at most `maxBytes + 1` bytes) so concurrent file growth after `fstat()` or a FIFO
- * never causes unbounded memory allocation or hangs.
+ * Reads a regular file into a Buffer via `runtime/safe-fs.ts` bounded chunked fd read
+ * (`O_NONBLOCK | O_NOFOLLOW`, reading at most `maxBytes + 1` bytes).
  */
 export async function readBoundedFileBuffer(
   filePath: string,
@@ -205,46 +201,10 @@ export async function readBoundedFileBuffer(
   label: string,
   options?: { readonly allowEmpty?: boolean },
 ): Promise<Buffer> {
-  const allowEmpty = options?.allowEmpty ?? false;
-  const openFlags =
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-  const handle = await open(filePath, openFlags);
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) {
-      throw new TypeError(`${label} "${filePath}" is not a regular file`);
-    }
-    if (!allowEmpty && info.size === 0) {
-      throw new RangeError(`${label} "${filePath}" is empty (0 bytes)`);
-    }
-    if (info.size > maxBytes) {
-      throw new RangeError(
-        `${label} "${filePath}" (${info.size} bytes) exceeds limit ${maxBytes}`,
-      );
-    }
-
-    const chunks: Buffer[] = [];
-    let totalBytes = 0;
-    const scratch = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, Math.max(1, maxBytes + 1)));
-    while (true) {
-      const remainingAllow = maxBytes - totalBytes + 1;
-      const toRead = Math.min(scratch.length, remainingAllow);
-      const { bytesRead } = await handle.read(scratch, 0, toRead, null);
-      if (bytesRead === 0) break;
-      totalBytes += bytesRead;
-      if (totalBytes > maxBytes) {
-        throw new RangeError(
-          `${label} "${filePath}" (${totalBytes}+ bytes) exceeds limit ${maxBytes}`,
-        );
-      }
-      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
-    }
-
-    if (!allowEmpty && totalBytes === 0) {
-      throw new RangeError(`${label} "${filePath}" is empty (0 bytes)`);
-    }
-    return Buffer.concat(chunks, totalBytes);
-  } finally {
-    await handle.close();
-  }
+  const { buffer } = await readBoundedRegularFile(filePath, {
+    maxBytes,
+    label,
+    allowEmpty: options?.allowEmpty ?? false,
+  });
+  return buffer;
 }

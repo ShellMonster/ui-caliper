@@ -1,15 +1,8 @@
-import {
-  closeSync,
-  constants as fsConstants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync,
-  realpathSync,
-  statSync,
-} from 'node:fs';
-import { dirname, relative, resolve, sep } from 'node:path';
 import type { DiffableScanView } from '../../../report/dynamic/diff.js';
+import {
+  assertOutputDirSafeFromBaselineSync,
+  readBoundedRegularFileInRootSync,
+} from '../../../runtime/safe-fs.js';
 import { isRecord, McpInvalidParamsError } from '../protocol.js';
 
 export const MAX_BEFORE_REPORT_BYTES = 32 * 1024 * 1024;
@@ -30,9 +23,13 @@ export interface ReadBeforeReportOptions {
   readonly maxBytes?: number;
 }
 
-function isPathInsideRoot(candidateReal: string, rootReal: string): boolean {
-  const rel = relative(rootReal, candidateReal);
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep) && rel !== '..');
+function withInvalidParams<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof McpInvalidParamsError) throw err;
+    throw new McpInvalidParamsError(err instanceof Error ? err.message : String(err));
+  }
 }
 
 function validateBoxRectLike(rect: unknown, path: string): void {
@@ -251,63 +248,6 @@ function validateCoverage(cov: unknown, path: string): void {
   }
 }
 
-function assertNoSymlinkEscapeInPath(
-  targetPath: string,
-  allowedRealRoot: string,
-  label: string,
-): string {
-  const abs = resolve(targetPath);
-  // Walk upward to the deepest existing ancestor, collecting trailing missing segments
-  const missingSegments: string[] = [];
-  let cursor = abs;
-  while (true) {
-    try {
-      lstatSync(cursor);
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        throw new McpInvalidParamsError(
-          `Cannot inspect ${label}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-      const parent = dirname(cursor);
-      if (parent === cursor) break;
-      missingSegments.unshift(relative(parent, cursor));
-      cursor = parent;
-    }
-  }
-
-  // Verify every component between allowedRealRoot and `cursor` contains zero symlinks
-  const relFromRoot = relative(allowedRealRoot, cursor);
-  if (!relFromRoot.startsWith('..') && relFromRoot !== '..') {
-    const parts = relFromRoot ? relFromRoot.split(sep).filter(Boolean) : [];
-    let walk = allowedRealRoot;
-    for (const part of parts) {
-      walk = resolve(walk, part);
-      const st = lstatSync(walk);
-      if (st.isSymbolicLink()) {
-        throw new McpInvalidParamsError(
-          `${label} traverses symbolic link "${walk}"; refusing symlink path`,
-        );
-      }
-    }
-  }
-
-  const realExisting = realpathSync(cursor);
-  if (!isPathInsideRoot(realExisting, allowedRealRoot)) {
-    throw new McpInvalidParamsError(
-      `${label} escapes authorized directory "${allowedRealRoot}"`,
-    );
-  }
-  const effectiveReal = missingSegments.length > 0 ? resolve(realExisting, ...missingSegments) : realExisting;
-  if (!isPathInsideRoot(effectiveReal, allowedRealRoot)) {
-    throw new McpInvalidParamsError(
-      `${label} escapes authorized directory "${allowedRealRoot}"`,
-    );
-  }
-  return effectiveReal;
-}
-
 function assertFullReportViews(parsed: unknown): readonly DiffableScanView[] {
   if (!Array.isArray(parsed)) {
     if (isRecord(parsed) && ('views' in parsed || 'truncated' in parsed || 'findings' in parsed)) {
@@ -464,185 +404,32 @@ export function readBeforeReportFile(
     1024,
     Math.min(MAX_BEFORE_REPORT_BYTES, Math.floor(options.maxBytes ?? MAX_BEFORE_REPORT_BYTES)),
   );
-  const resolvedPath = resolve(rawPath);
-  const effectiveRoot = resolve(options.allowedRootDir ?? process.cwd());
+  const loaded = withInvalidParams(() =>
+    readBoundedRegularFileInRootSync(rawPath, {
+      allowedRootDir: options.allowedRootDir ?? process.cwd(),
+      maxBytes,
+      label: 'beforeReportJsonPath',
+    }),
+  );
 
-  let allowedReal: string;
+  let parsed: unknown;
   try {
-    allowedReal = realpathSync(effectiveRoot);
+    parsed = JSON.parse(loaded.buffer.toString('utf8'));
   } catch (err) {
     throw new McpInvalidParamsError(
-      `Authorized root directory "${effectiveRoot}" is not accessible: ${err instanceof Error ? err.message : String(err)}`,
+      `beforeReportJsonPath contains invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 
-  // Reject symlinks and non-regular files (including mkfifo named pipes) BEFORE openSync
-  let linkStat;
-  try {
-    linkStat = lstatSync(resolvedPath);
-  } catch (err) {
-    throw new McpInvalidParamsError(
-      `Cannot access beforeReportJsonPath "${rawPath}": ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  if (linkStat.isSymbolicLink()) {
-    throw new McpInvalidParamsError(
-      `Symbolic links are not allowed for beforeReportJsonPath: "${rawPath}"`,
-    );
-  }
-  if (!linkStat.isFile()) {
-    throw new McpInvalidParamsError(
-      `beforeReportJsonPath must be a regular file (rejected non-regular file/FIFO/directory): "${rawPath}"`,
-    );
-  }
-
-  const realPath = assertNoSymlinkEscapeInPath(resolvedPath, allowedReal, 'beforeReportJsonPath');
-
-  const noFollowFlag = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
-  const nonBlockFlag = typeof fsConstants.O_NONBLOCK === 'number' ? fsConstants.O_NONBLOCK : 0;
-  let fd: number;
-  try {
-    fd = openSync(realPath, fsConstants.O_RDONLY | noFollowFlag | nonBlockFlag);
-  } catch (err) {
-    throw new McpInvalidParamsError(
-      `Cannot open beforeReportJsonPath "${rawPath}": ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-
-  try {
-    const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isFile()) {
-      throw new McpInvalidParamsError(
-        `beforeReportJsonPath must be a regular file: "${rawPath}"`,
-      );
-    }
-    if (stat.size > BigInt(maxBytes)) {
-      throw new McpInvalidParamsError(
-        `beforeReportJsonPath size (${stat.size.toString()} bytes) exceeds limit (${maxBytes} bytes)`,
-      );
-    }
-
-    const chunks: Buffer[] = [];
-    const buf = Buffer.allocUnsafe(64 * 1024);
-    let totalBytes = 0;
-    while (true) {
-      const n = readSync(fd, buf, 0, buf.length, null);
-      if (n <= 0) break;
-      totalBytes += n;
-      if (totalBytes > maxBytes) {
-        throw new McpInvalidParamsError(
-          `beforeReportJsonPath exceeded maximum size (${maxBytes} bytes) during read`,
-        );
-      }
-      chunks.push(Buffer.from(buf.subarray(0, n)));
-    }
-
-    const rawText = Buffer.concat(chunks, totalBytes).toString('utf8');
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch (err) {
-      throw new McpInvalidParamsError(
-        `beforeReportJsonPath contains invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-
-    const views = assertFullReportViews(parsed);
-    return {
-      views,
-      originalPath: resolvedPath,
-      realPath,
-      dev: stat.dev,
-      ino: stat.ino,
-      byteLength: totalBytes,
-    };
-  } finally {
-    closeSync(fd);
-  }
-}
-
-function checkCandidateOutputPath(
-  candidatePath: string,
-  baseline: PinnedBeforeReport,
-  label: string,
-): void {
-  if (candidatePath === baseline.originalPath || candidatePath === baseline.realPath) {
-    throw new McpInvalidParamsError(
-      `${label} would overwrite beforeReportJsonPath; choose a separate output directory`,
-    );
-  }
-
-  let lstat;
-  try {
-    lstat = lstatSync(candidatePath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      // Also check whether the parent directory is a symlink pointing to baseline's directory
-      try {
-        const parentReal = realpathSync(dirname(candidatePath));
-        const resolvedViaParent = resolve(parentReal, relative(dirname(candidatePath), candidatePath));
-        if (resolvedViaParent === baseline.realPath || resolvedViaParent === baseline.originalPath) {
-          throw new McpInvalidParamsError(
-            `${label} resolves through directory alias to beforeReportJsonPath`,
-          );
-        }
-      } catch (innerErr) {
-        if (innerErr instanceof McpInvalidParamsError) throw innerErr;
-      }
-      return;
-    }
-    throw new McpInvalidParamsError(
-      `Cannot inspect ${label}: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-
-  if (lstat.isSymbolicLink()) {
-    throw new McpInvalidParamsError(
-      `${label} is a symbolic link; refusing to write report through symlink`,
-    );
-  }
-  if (!lstat.isFile()) {
-    throw new McpInvalidParamsError(`${label} exists and is not a regular file`);
-  }
-
-  const targetReal = realpathSync(candidatePath);
-  if (targetReal === baseline.realPath || targetReal === baseline.originalPath) {
-    throw new McpInvalidParamsError(
-      `${label} resolves to beforeReportJsonPath; choose a separate output directory`,
-    );
-  }
-
-  const targetStat = statSync(candidatePath, { bigint: true });
-  if (targetStat.dev === baseline.dev && targetStat.ino === baseline.ino) {
-    throw new McpInvalidParamsError(
-      `${label} shares the same inode as beforeReportJsonPath (hardlink/alias conflict)`,
-    );
-  }
-}
-
-function checkOutputSubdirectory(
-  dirPath: string,
-  allowedReal: string,
-  label: string,
-): void {
-  assertNoSymlinkEscapeInPath(dirPath, allowedReal, label);
-  let st;
-  try {
-    st = lstatSync(dirPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw new McpInvalidParamsError(
-      `Cannot inspect ${label}: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  if (st.isSymbolicLink()) {
-    throw new McpInvalidParamsError(
-      `${label} is a symbolic link; refusing to write artifacts through symlink`,
-    );
-  }
-  if (!st.isDirectory()) {
-    throw new McpInvalidParamsError(`${label} exists and is not a directory`);
-  }
+  const views = assertFullReportViews(parsed);
+  return {
+    views,
+    originalPath: loaded.originalPath,
+    realPath: loaded.realPath,
+    dev: loaded.dev,
+    ino: loaded.ino,
+    byteLength: loaded.byteLength,
+  };
 }
 
 /**
@@ -655,40 +442,12 @@ export function assertOutputDoesNotOverwriteBaseline(
   options: { readonly allowedRootDir?: string } = {},
 ): void {
   if (!outDir) return;
-  const resolvedOut = resolve(outDir);
-  const effectiveRoot = resolve(options.allowedRootDir ?? process.cwd());
-  const allowedReal = realpathSync(effectiveRoot);
-
-  // Reject symlink traversal at ANY ancestor component (even when leaf `outDir` does not exist yet!)
-  const effectiveOutReal = assertNoSymlinkEscapeInPath(resolvedOut, allowedReal, 'scan.outDir');
-
-  let outDirStat;
-  try {
-    outDirStat = lstatSync(resolvedOut);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw new McpInvalidParamsError(
-        `Cannot inspect scan.outDir "${outDir}": ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  }
-  if (outDirStat) {
-    if (outDirStat.isSymbolicLink()) {
-      throw new McpInvalidParamsError(
-        `scan.outDir "${outDir}" is a symbolic link; refusing to write through symlink`,
-      );
-    }
-    if (!outDirStat.isDirectory()) {
-      throw new McpInvalidParamsError(`scan.outDir "${outDir}" exists and is not a directory`);
-    }
-  }
-
-  checkCandidateOutputPath(resolve(effectiveOutReal, 'report.json'), baseline, 'scan.outDir/report.json');
-  checkCandidateOutputPath(resolve(effectiveOutReal, 'report.html'), baseline, 'scan.outDir/report.html');
-  checkOutputSubdirectory(resolve(effectiveOutReal, 'screenshots'), allowedReal, 'scan.outDir/screenshots');
-  checkOutputSubdirectory(
-    resolve(effectiveOutReal, 'screenshots', 'crops'),
-    allowedReal,
-    'scan.outDir/screenshots/crops',
+  withInvalidParams(() =>
+    assertOutputDirSafeFromBaselineSync(
+      outDir,
+      baseline,
+      options.allowedRootDir ?? process.cwd(),
+      'beforeReportJsonPath',
+    ),
   );
 }

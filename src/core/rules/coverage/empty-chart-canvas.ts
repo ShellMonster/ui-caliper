@@ -1,4 +1,4 @@
-import { intersectBoxRects, round2 } from '../../geometry.js';
+import { computeClippedUnionArea, round2 } from '../../geometry.js';
 import { compareCanonicalStrings } from '../../order.js';
 import { inspectChartPlotPixels } from '../../pixel-fallback.js';
 import type { PixelImage } from '../../png-codec.js';
@@ -16,51 +16,6 @@ const UNIFORMITY_THRESHOLD = 0.99;
 
 function round4(n: number): number {
   return Math.round(n * 10_000) / 10_000;
-}
-
-function computeClippedUnionArea(
-  plot: PlotWitness['plot'],
-  excludes: readonly PlotWitness['plot'][],
-): number {
-  const clipped: PlotWitness['plot'][] = [];
-  for (const ex of excludes) {
-    const ov = intersectBoxRects(plot, ex);
-    if (ov && ov.width > 0 && ov.height > 0) clipped.push(ov);
-  }
-  if (clipped.length === 0) return 0;
-  const xs = new Set<number>();
-  for (const r of clipped) {
-    xs.add(r.left);
-    xs.add(r.right);
-  }
-  const sortedX = [...xs].sort((a, b) => a - b);
-  let unionArea = 0;
-  for (let i = 0; i + 1 < sortedX.length; i++) {
-    const x0 = sortedX[i];
-    const x1 = sortedX[i + 1];
-    if (x1 <= x0) continue;
-    const intervals: Array<[number, number]> = [];
-    for (const r of clipped) {
-      if (r.left <= x0 && r.right >= x1) intervals.push([r.top, r.bottom]);
-    }
-    if (intervals.length === 0) continue;
-    intervals.sort((a, b) => a[0] - b[0]);
-    let curStart = intervals[0][0];
-    let curEnd = intervals[0][1];
-    let coveredY = 0;
-    for (let j = 1; j < intervals.length; j++) {
-      if (intervals[j][0] <= curEnd) {
-        curEnd = Math.max(curEnd, intervals[j][1]);
-      } else {
-        coveredY += curEnd - curStart;
-        curStart = intervals[j][0];
-        curEnd = intervals[j][1];
-      }
-    }
-    coveredY += curEnd - curStart;
-    unionArea += (x1 - x0) * coveredY;
-  }
-  return unionArea;
 }
 
 /**

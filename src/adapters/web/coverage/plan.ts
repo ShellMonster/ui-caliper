@@ -1,5 +1,6 @@
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../../../core/geometry.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
+import { validateLocalCdpUrl } from '../../../core/url-sanitize.js';
 
 export type CoverageMode = 'legacy' | 'enhanced';
 export type CoverageColorScheme = 'light' | 'dark' | 'both';
@@ -10,7 +11,6 @@ export const FULL_PAGE_DEFAULT_FOLDS = 5;
 export const MAX_ALLOWED_FOLDS = 8;
 
 const MOBILE_PRESET_IDS = new Set(['iphone-15', 'pixel-8']);
-const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
 export interface PlanCoverageInput {
   readonly urls: readonly string[];
@@ -74,21 +74,7 @@ function resolveViewport(vp: string | ViewportPreset): ViewportPreset {
 }
 
 function validateCdpUrl(raw: string): string {
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw new RangeError('cdpUrl must be a valid local URL');
-  }
-  if (u.protocol !== 'http:' && u.protocol !== 'ws:') {
-    throw new RangeError('cdpUrl must use http: or ws: protocol');
-  }
-  if (u.username || u.password) {
-    throw new RangeError('cdpUrl must not contain credentials');
-  }
-  if (!LOCAL_CDP_HOSTS.has(u.hostname.toLowerCase())) {
-    throw new RangeError('cdpUrl must point to a local loopback host (127.0.0.1 or localhost)');
-  }
+  validateLocalCdpUrl(raw);
   return raw;
 }
 

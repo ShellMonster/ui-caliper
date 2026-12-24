@@ -3,6 +3,8 @@
  * Zero `node:fs` and zero `adapters` imports — safe for CLI, SDK, and MCP schema sharing.
  */
 
+import { validateLocalCdpUrl as validateLocalCdpEndpointUrl } from '../../../core/url-sanitize.js';
+
 export type CoverageMode = 'legacy' | 'enhanced';
 export type CoverageColorScheme = 'light' | 'dark' | 'both';
 export type CoverageConsentMode = 'isolate' | 'dismiss';
@@ -45,8 +47,6 @@ export interface ParsedCoverageOptions {
   readonly mobileEmulation?: boolean;
   readonly maxObservations: number;
 }
-
-const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
 function parseBool(value: unknown, field: string, fallback: boolean): boolean {
   if (value === undefined) return fallback;
@@ -92,21 +92,7 @@ function parseIntRange(value: unknown, field: string, min: number, max: number):
  * (`127.0.0.1` or `localhost`). Never embeds credentials or raw tokens in errors.
  */
 export function validateLocalCdpUrl(rawUrl: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new RangeError('cdpUrl must be a valid local http:// or ws:// URL');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'ws:') {
-    throw new RangeError('cdpUrl must use http: or ws: protocol on localhost');
-  }
-  if (parsed.username || parsed.password) {
-    throw new RangeError('cdpUrl must not embed credentials');
-  }
-  if (!LOCAL_CDP_HOSTS.has(parsed.hostname.toLowerCase())) {
-    throw new RangeError('cdpUrl must target a local loopback host (127.0.0.1 or localhost)');
-  }
+  validateLocalCdpEndpointUrl(rawUrl);
   return rawUrl;
 }
 

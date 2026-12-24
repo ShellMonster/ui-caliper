@@ -1,4 +1,4 @@
-import { round2 } from '../../geometry.js';
+import { boundingBoxOfRects, round2 } from '../../geometry.js';
 import { compareCanonicalStrings } from '../../order.js';
 import type { CoordUnit } from '../../types/base.js';
 import type { BoxRect } from '../../types/bounds.js';
@@ -27,27 +27,15 @@ function countDistinctRenderedLines(lines: readonly BoxRect[]): number {
 }
 
 function unionRects(rects: readonly BoxRect[]): BoxRect {
-  let l = Infinity;
-  let t = Infinity;
-  let r = -Infinity;
-  let b = -Infinity;
-  for (const box of rects) {
-    if (box.left < l) l = box.left;
-    if (box.top < t) t = box.top;
-    if (box.right > r) r = box.right;
-    if (box.bottom > b) b = box.bottom;
-  }
-  const w = round2(Math.max(0, r - l));
-  const h = round2(Math.max(0, b - t));
-  return {
-    left: round2(l),
-    top: round2(t),
-    right: round2(r),
-    bottom: round2(b),
-    width: w,
-    height: h,
-    midX: round2(l + w / 2),
-    midY: round2(t + h / 2),
+  return boundingBoxOfRects(rects) ?? {
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    width: 0,
+    height: 0,
+    midX: 0,
+    midY: 0,
   };
 }
 

@@ -2,6 +2,7 @@ import { normalizeReportLang } from '../../core/i18n.js';
 import type { PixelFallbackProjection } from '../../core/coverage/render-evidence.js';
 import type { ReportLang } from '../../core/types/base.js';
 import type { ReadState, UnscorableReason } from '../../core/types/observation.js';
+import { redactSecretsInText, sanitizeUrlForDisplay } from '../../core/url-sanitize.js';
 import { escapeHtml } from '../html/escape.js';
 
 export interface FoldContextSummary {
@@ -48,37 +49,11 @@ const UNSCORABLE_LABELS: Record<UnscorableReason, Readonly<{ zh: string; en: str
  * and protocol-relative `//user:pass@host/path`) before projecting into JSON or HTML reports.
  */
 export function sanitizeReportUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return trimmed;
-  const redactDevtools = (p: string): string =>
-    p.replace(/(\/devtools\/(?:browser|page)\/)[^/?#]+/gi, '$1<redacted>');
-
-  // Protocol-relative URL: //user:pass@host/devtools/browser/SECRET?q#h
-  if (trimmed.startsWith('//')) {
-    try {
-      const u = new URL(`https:${trimmed}`);
-      return `//${u.host}${redactDevtools(u.pathname)}`;
-    } catch {
-      return redactDevtools(trimmed.replace(/^\/\/[^/@\s]+@/, '//').replace(/[?#].*$/, ''));
-    }
-  }
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
-      return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
-    }
-    return `${u.protocol}//${u.host}${redactDevtools(u.pathname)}`;
-  } catch {
-    return redactDevtools(
-      trimmed.replace(/^([a-z][a-z0-9+.-]*:\/\/|\/\/)[^/@\s]+@/i, '$1').replace(/[?#].*$/, ''),
-    );
-  }
+  return sanitizeUrlForDisplay(raw, { invalidFallback: 'strip' });
 }
 
 function sanitizeFreeTextUrls(text: string): string {
-  return text
-    .replace(/(?:(?:https?|wss?|file|about):[^\s'"<>]+|\/\/[^\s'"<>]+)/gi, (m) => sanitizeReportUrl(m))
-    .replace(/([?&](?:token|key|auth|secret|session|password|code|jwt)=)[^&\s'"<>]+/gi, '$1<redacted>');
+  return redactSecretsInText(text, { invalidUrlFallback: 'strip' });
 }
 
 export function formatUnscorableReason(

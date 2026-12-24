@@ -1,5 +1,5 @@
 import { resolveFindingRect } from './evidence/bounds.js';
-import { clamp } from './geometry.js';
+import { boundingBoxOfRects, clamp } from './geometry.js';
 import type { BoxRect, CropRect } from './types/bounds.js';
 import type { ExtendedLayoutFinding } from './types/l0/extensions.js';
 import type { LayoutFinding } from './types/l0/finding.js';
@@ -133,12 +133,7 @@ function computeClipForBox(
 }
 
 function unionRects(a: Bounds, b: Bounds) {
-  return {
-    left: Math.min(a.left, b.left),
-    top: Math.min(a.top, b.top),
-    right: Math.max(a.right, b.right),
-    bottom: Math.max(a.bottom, b.bottom),
-  };
+  return boundingBoxOfRects([a, b])!;
 }
 
 function clipOverlapRatio(a: CropRect, b: CropRect): number {

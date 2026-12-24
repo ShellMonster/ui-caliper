@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { LOCAL_CDP_HOSTS, validateLocalCdpUrl } from '../../../core/url-sanitize.js';
 
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const LOCAL_CDP_HOSTS = new Set(['127.0.0.1', 'localhost']);
 const MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024;
 const MAX_PENDING_MESSAGES = 256;
 const MAX_PENDING_BYTES = 4 * 1024 * 1024;
@@ -334,25 +334,11 @@ function validateUpstreamWsUrl(
  * local upstream WebSocket URL (rejecting HTTP 3xx redirects and cross-host/port URLs).
  */
 async function resolveUpstreamWsEndpoint(endpoint: string, timeoutMs: number): Promise<string> {
-  let parsed: URL;
-  try {
-    parsed = new URL(endpoint);
-  } catch {
-    throw new RangeError('Invalid local CDP endpoint URL');
-  }
-  if (parsed.username || parsed.password || parsed.hash) {
-    throw new RangeError('CDP endpoint URL must not include credentials or fragment');
-  }
+  const parsed = validateLocalCdpUrl(endpoint);
   const expectedHost = parsed.hostname.toLowerCase();
-  if (!LOCAL_CDP_HOSTS.has(expectedHost)) {
-    throw new RangeError('CDP endpoint must target 127.0.0.1 or localhost');
-  }
 
   if (parsed.protocol === 'ws:') {
     return validateUpstreamWsUrl(endpoint, expectedHost, parsed.port);
-  }
-  if (parsed.protocol !== 'http:') {
-    throw new RangeError('CDP endpoint must use http: or ws: protocol');
   }
 
   const versionUrl = new URL('/json/version', parsed.origin);

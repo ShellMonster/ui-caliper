@@ -1,0 +1,432 @@
+/**
+ * Canonical Single Source of Truth (SSOT) for cross-scan view slot grouping,
+ * target semantic identity, scoped probe-verdict indexing, and finding diffing.
+ *
+ * Shared by both `diffScanFindings` (`report/finding-evidence.ts`) and
+ * `diffExtendedScanViews` (`report/dynamic/diff.ts`) so both paths agree on
+ * cross-frame scope isolation, multi-scheme/multi-fold slot keys, pixel-rule
+ * catalog lookup (`EXTENDED_RULE_CATALOG`), and target identity/label verification.
+ */
+
+import { EXTENDED_RULE_CATALOG } from '../core/rule-catalog.js';
+import {
+  ADDED_FINDING_RULES_083,
+  type ExtendedFindingRule,
+  type ExtendedLayoutFinding,
+  type ProbeVerdict,
+} from '../core/types/l0/extensions.js';
+import type { LayoutFinding } from '../core/types/l0/finding.js';
+import type { AtomDecision } from '../core/types/l0/rail.js';
+import type { ExtendedScanView, ScanView, ViewProvenance } from '../core/types/scan.js';
+
+export type AnyDiffFinding = LayoutFinding | ExtendedLayoutFinding;
+
+export type DiffStatus = 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
+
+export type AnyDiffView =
+  | ScanView
+  | ExtendedScanView
+  | (Omit<ScanView, 'analysis'> & {
+      readonly analysis: Omit<ScanView['analysis'], 'findings' | 'guidelines' | 'specViolations'> & {
+        readonly findings: readonly AnyDiffFinding[];
+      };
+      readonly colorScheme?: 'light' | 'dark';
+      readonly foldIndex?: number;
+      readonly scrollY?: number;
+      readonly provenance?: ViewProvenance;
+      readonly probeVerdicts?: readonly ProbeVerdict[];
+    });
+
+export interface UnifiedDiffChange<F extends AnyDiffFinding = AnyDiffFinding> {
+  readonly status: DiffStatus;
+  readonly before?: F;
+  readonly after?: F;
+  readonly url: string;
+  readonly viewport: ScanView['viewport'];
+  readonly layer?: ScanView['layer'];
+  readonly reason?: string;
+}
+
+export interface IndexedScopedVerdict {
+  readonly state: ProbeVerdict['state'] | 'ambiguous';
+  readonly label?: string;
+  readonly labelTruncated?: boolean;
+}
+
+export interface IndexedViewEvidence<F extends AnyDiffFinding = AnyDiffFinding> {
+  readonly targets: Map<string, AtomDecision | null>;
+  readonly probed: Set<string>;
+  readonly contrastPassed: Set<string>;
+  readonly scopedVerdicts: Map<string, IndexedScopedVerdict>;
+  readonly witnessScopes: Map<string, string>;
+  readonly scopesByRuleSelector: Map<string, Set<string>>;
+  readonly findings: Map<string, F[]>;
+}
+
+const ADDED_RULE_SET = new Set<string>(ADDED_FINDING_RULES_083);
+
+export function semanticTarget(atom: { readonly testId?: string; readonly selector: string }): string {
+  return atom.testId ? `test:${atom.testId}` : `selector:${atom.selector}`;
+}
+
+export function isStableSelector(atom: { readonly testId?: string; readonly selector: string }): boolean {
+  return Boolean(atom.testId?.trim()) || /^#[^\s>+~:]+$/.test(atom.selector);
+}
+
+export function normalizeTargetLabel(label?: string): string {
+  return typeof label === 'string' ? label.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+}
+
+export function sameTarget(before?: AtomDecision | null, after?: AtomDecision | null): boolean {
+  if (!before || !after) return false;
+  if (isStableSelector(before)) return true;
+  if (typeof before.label !== 'string' || typeof after.label !== 'string') return false;
+  const normalize = (label: string) => label.trim().replace(/\s+/g, ' ');
+  const label = normalize(before.label);
+  return (
+    Boolean(before.kind) &&
+    before.kind === after.kind &&
+    Boolean(label) &&
+    label === normalize(after.label)
+  );
+}
+
+/**
+ * Verifies cross-run identity for an extended/witness finding's subject or anchor.
+ * - When decisions exist on either side, requires `sameTarget(before, after)` (matching kind
+ *   and non-empty normalized label for any non-ID/non-testId selector).
+ * - When atom-less on both sides (no decisions), ONLY a stable `#id` or `testId` selector
+ *   can prove the element was not replaced (positional selectors like `a:nth-of-type(1)` fail).
+ */
+export function verifyExtendedTargetIdentity(
+  atom: { readonly testId?: string; readonly selector: string },
+  beforeDecision: AtomDecision | null | undefined,
+  afterDecision: AtomDecision | null | undefined,
+): boolean {
+  if (beforeDecision !== undefined || afterDecision !== undefined) {
+    return sameTarget(beforeDecision, afterDecision);
+  }
+  return isStableSelector(atom);
+}
+
+/**
+ * Canonical view slot key shared by both `diffScanFindings` and `diffExtendedScanViews`.
+ * Preserves multi-scheme, multi-fold, URL fingerprint, and layer isolation without
+ * breaking legacy 0.8.1 views that omit `provenance`.
+ */
+export function viewSlotKey(view: AnyDiffView, includeProfileAndLayerPath = false): string {
+  const { layer, analysis, provenance } = view;
+  return JSON.stringify([
+    view.url,
+    provenance?.urlFingerprint ?? '',
+    view.platform ?? 'web',
+    view.unit ?? 'px',
+    view.scaleFactor ?? 1,
+    analysis.viewport.width,
+    analysis.viewport.height,
+    includeProfileAndLayerPath ? (provenance?.key?.profile ?? view.viewport.id) : '',
+    provenance?.key?.scheme ?? view.colorScheme ?? 'no-preference',
+    provenance?.key?.step ?? 0,
+    provenance?.key?.fold ?? view.foldIndex ?? 0,
+    layer?.kind ?? 'base',
+    layer?.label ?? '',
+    layer?.anchor?.triggerSelector ?? '',
+    includeProfileAndLayerPath ? (provenance?.key?.layerPath ?? [layer?.kind ?? 'base']) : '',
+  ]);
+}
+
+export function indexViewsBySlot<V extends AnyDiffView>(
+  views: readonly V[],
+  includeProfileAndLayerPath = false,
+): Map<string, V[]> {
+  const groups = new Map<string, V[]>();
+  for (const view of views) {
+    const key = viewSlotKey(view, includeProfileAndLayerPath);
+    const list = groups.get(key) ?? [];
+    list.push(view);
+    groups.set(key, list);
+  }
+  return groups;
+}
+
+export function isPixelRule(
+  rule: string,
+  items: readonly AnyDiffFinding[],
+): boolean {
+  const catalogEntry = EXTENDED_RULE_CATALOG[rule as ExtendedFindingRule];
+  if (catalogEntry?.defaultMeasurement === 'pixels') return true;
+  return items.some(
+    (item) =>
+      Boolean(item.opticalMetrics) ||
+      item.evidence?.measurement === 'pixels' ||
+      item.evidence?.measurement === 'pixel-estimate',
+  );
+}
+
+export function indexViewEvidence<F extends AnyDiffFinding>(
+  views: readonly AnyDiffView[],
+): IndexedViewEvidence<F> {
+  const targets = new Map<string, AtomDecision | null>();
+  const probed = new Set<string>();
+  const contrastPassed = new Set<string>();
+  const scopedVerdicts = new Map<string, IndexedScopedVerdict>();
+  const witnessScopes = new Map<string, string>();
+  const scopesByRuleSelector = new Map<string, Set<string>>();
+  const findings = new Map<string, F[]>();
+
+  for (const view of views) {
+    const { analysis } = view;
+    const optical = analysis.coverage?.optical;
+    const probes = new Set(
+      Array.isArray(optical?.probedOpticalAtomIds) ? optical.probedOpticalAtomIds : [],
+    );
+    const passed = new Set(
+      Array.isArray(optical?.contrastPassedAtomIds) ? optical.contrastPassedAtomIds : [],
+    );
+
+    for (const decision of analysis.decisions) {
+      const key = semanticTarget(decision);
+      targets.set(key, targets.has(key) ? null : decision);
+      if (optical?.executed && probes.has(decision.atomId)) {
+        probed.add(key);
+        if (passed.has(decision.atomId)) contrastPassed.add(key);
+      }
+    }
+
+    if (Array.isArray(view.probeVerdicts)) {
+      for (const verdict of view.probeVerdicts) {
+        const rawScope = verdict?.subject?.scope;
+        const scope = typeof rawScope === 'string' ? rawScope.trim() : '';
+        if (!scope) continue;
+        const scopedKey = `${verdict.rule}|scope:${scope}|selector:${verdict.subject.selector}`;
+        const normLabel = normalizeTargetLabel(verdict.subject.label);
+        const isTruncated = verdict.subject.labelTruncated === true;
+        // Conservative conflict handling: any duplicate scoped verdict for the same
+        // (rule, scope, selector) becomes ambiguous rather than guessing which entry wins.
+        scopedVerdicts.set(
+          scopedKey,
+          scopedVerdicts.has(scopedKey)
+            ? { state: 'ambiguous' }
+            : {
+                state: verdict.state,
+                ...(normLabel ? { label: normLabel } : {}),
+                ...(isTruncated ? { labelTruncated: true } : {}),
+              },
+        );
+        witnessScopes.set(verdict.subject.id, scope);
+        const rsKey = `${verdict.rule}|selector:${verdict.subject.selector}`;
+        const scopes = scopesByRuleSelector.get(rsKey) ?? new Set<string>();
+        scopes.add(scope);
+        scopesByRuleSelector.set(rsKey, scopes);
+      }
+    }
+
+    for (const f of analysis.findings as readonly F[]) {
+      const witnessId = (f as { readonly witnessId?: string }).witnessId;
+      const resolvedScope =
+        (witnessId ? witnessScopes.get(witnessId) : undefined) ??
+        (() => {
+          const scopes = scopesByRuleSelector.get(`${f.rule}|selector:${f.subject.selector}`);
+          return scopes && scopes.size === 1 ? [...scopes][0] : undefined;
+        })();
+      const key = JSON.stringify([
+        f.rule,
+        f.axis,
+        resolvedScope ?? '',
+        semanticTarget(f.subject),
+        semanticTarget(f.anchor),
+      ]);
+      const group = findings.get(key) ?? [];
+      group.push(f);
+      findings.set(key, group);
+    }
+  }
+
+  return {
+    targets,
+    probed,
+    contrastPassed,
+    scopedVerdicts,
+    witnessScopes,
+    scopesByRuleSelector,
+    findings,
+  };
+}
+
+function checkVerdictLabelMatch(
+  f: AnyDiffFinding,
+  subjectKey: string,
+  beforeVerdict: IndexedScopedVerdict | undefined,
+  afterVerdict: IndexedScopedVerdict | undefined,
+  a: IndexedViewEvidence<AnyDiffFinding>,
+  b: IndexedViewEvidence<AnyDiffFinding>,
+): boolean {
+  const anyLabelTruncated =
+    beforeVerdict?.labelTruncated === true || afterVerdict?.labelTruncated === true;
+  if (anyLabelTruncated) return false;
+  const beforeVLabel = beforeVerdict?.label ?? '';
+  const afterVLabel = afterVerdict?.label ?? '';
+  const beforeLabel =
+    beforeVLabel ||
+    normalizeTargetLabel(f.subject.label) ||
+    normalizeTargetLabel(a.targets.get(subjectKey)?.label);
+  const afterLabel =
+    afterVLabel || normalizeTargetLabel(b.targets.get(subjectKey)?.label);
+  return beforeVLabel || afterVLabel
+    ? Boolean(beforeLabel) && beforeLabel === afterLabel
+    : !beforeLabel || !afterLabel || beforeLabel === afterLabel;
+}
+
+/**
+ * Evaluates all finding transitions within a single matched `(left, right)` view slot.
+ */
+export function diffSlotFindings<F extends AnyDiffFinding>(params: {
+  readonly left: readonly AnyDiffView[];
+  readonly right: readonly AnyDiffView[];
+  readonly slotComparable: boolean;
+  readonly fallbackReason?: string;
+  readonly includeReason: boolean;
+  readonly sortFindingKeys?: boolean;
+}): UnifiedDiffChange<F>[] {
+  const { left, right, slotComparable, fallbackReason, includeReason, sortFindingKeys } = params;
+  const sampleView = right[0] ?? left[0];
+  const { url, viewport, layer } = sampleView;
+  const a = indexViewEvidence<F>(left);
+  const b = indexViewEvidence<F>(right);
+  const rawKeys = [...new Set([...a.findings.keys(), ...b.findings.keys()])];
+  const findingKeys = sortFindingKeys ? rawKeys.sort() : rawKeys;
+  const changes: UnifiedDiffChange<F>[] = [];
+
+  for (const fKey of findingKeys) {
+    const old = a.findings.get(fKey) ?? [];
+    const next = b.findings.get(fKey) ?? [];
+    const f = old[0] ?? next[0];
+    const subjectKey = semanticTarget(f.subject);
+    const anchorKey = semanticTarget(f.anchor);
+    const targets = [subjectKey, anchorKey];
+
+    const ambiguous =
+      left.length > 1 ||
+      right.length > 1 ||
+      old.length > 1 ||
+      next.length > 1 ||
+      targets.some((t) => a.targets.get(t) === null || b.targets.get(t) === null);
+
+    if (ambiguous) {
+      for (const item of old) changes.push({ url, viewport, layer, status: 'ambiguous', before: item });
+      for (const item of next) changes.push({ url, viewport, layer, status: 'ambiguous', after: item });
+      continue;
+    }
+
+    const witnessId = (f as { readonly witnessId?: string }).witnessId;
+    const isWitnessBacked = Boolean(witnessId) || ADDED_RULE_SET.has(f.rule);
+    const needsPixels = isPixelRule(f.rule, [...old, ...next]);
+
+    const rsKey = `${f.rule}|selector:${f.subject.selector}`;
+    const beforeScopes = a.scopesByRuleSelector.get(rsKey);
+    const afterScopes = b.scopesByRuleSelector.get(rsKey);
+    const targetScope =
+      (witnessId ? a.witnessScopes.get(witnessId) ?? b.witnessScopes.get(witnessId) : undefined) ??
+      (beforeScopes && beforeScopes.size === 1 ? [...beforeScopes][0] : undefined) ??
+      (afterScopes && afterScopes.size === 1 ? [...afterScopes][0] : undefined);
+
+    const beforeVerdict = targetScope
+      ? a.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.subject.selector}`)
+      : undefined;
+    const afterVerdict = targetScope
+      ? b.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.subject.selector}`)
+      : undefined;
+
+    let verified = slotComparable;
+    let unverifiedReason: string | undefined;
+
+    if (!verified) {
+      unverifiedReason = fallbackReason ?? 'not-comparable';
+    } else if (isWitnessBacked) {
+      const subjectOk = verifyExtendedTargetIdentity(
+        f.subject,
+        a.targets.get(subjectKey),
+        b.targets.get(subjectKey),
+      );
+      const anchorOk =
+        anchorKey === subjectKey ||
+        verifyExtendedTargetIdentity(
+          f.anchor,
+          a.targets.get(anchorKey),
+          b.targets.get(anchorKey),
+        );
+
+      if (!subjectOk || !anchorOk) {
+        verified = false;
+        unverifiedReason = 'target-identity-mismatch';
+      } else if (old.length > 0 && next.length === 0) {
+        const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
+        verified =
+          Boolean(targetScope) &&
+          beforeVerdict?.state === 'failed' &&
+          afterVerdict?.state === 'passed' &&
+          labelMatches;
+        if (!verified) {
+          unverifiedReason = !labelMatches
+            ? 'target-label-mismatch'
+            : 'missing-same-scope-pass-verdict';
+        }
+      } else if (old.length === 0 && next.length > 0) {
+        verified = afterVerdict?.state === 'failed' || afterVerdict === undefined;
+      }
+    } else {
+      const targetsMatch = targets.every((t) => sameTarget(a.targets.get(t), b.targets.get(t)));
+      if (!targetsMatch) {
+        verified = false;
+        unverifiedReason = 'target-identity-mismatch';
+      } else if (needsPixels) {
+        const contrastFixedByAtom =
+          f.rule === 'low-contrast-text' &&
+          old.length > 0 &&
+          next.length === 0 &&
+          a.probed.has(subjectKey) &&
+          b.contrastPassed.has(subjectKey);
+        const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
+        const contrastFixedByVerdict =
+          f.rule === 'low-contrast-text' &&
+          old.length > 0 &&
+          next.length === 0 &&
+          Boolean(targetScope) &&
+          beforeVerdict?.state === 'failed' &&
+          afterVerdict?.state === 'passed' &&
+          labelMatches;
+        const opticalExecuted = right[0]?.analysis.coverage?.optical.executed === true;
+        const persistingWithOptical = old.length > 0 && next.length > 0 && opticalExecuted;
+        const newWithOptical = old.length === 0 && next.length > 0 && opticalExecuted;
+        verified =
+          contrastFixedByAtom ||
+          contrastFixedByVerdict ||
+          persistingWithOptical ||
+          newWithOptical;
+        if (!verified) unverifiedReason = 'missing-pixel-pass-evidence';
+      }
+    }
+
+    const status: DiffStatus = !verified
+      ? 'unverified'
+      : old.length === 0
+        ? 'new'
+        : next.length > 0
+          ? 'persisting'
+          : 'resolved';
+
+    changes.push({
+      url,
+      viewport,
+      layer,
+      status,
+      before: old[0],
+      after: next[0],
+      ...(includeReason && status === 'unverified' && unverifiedReason
+        ? { reason: unverifiedReason }
+        : {}),
+    });
+  }
+
+  return changes;
+}

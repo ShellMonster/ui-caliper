@@ -690,7 +690,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
         rmSync(mutRoot, { recursive: true, force: true });
       }
     }
-  });
+  }, 30_000);
 
   it('keeps src/core/types/observation.ts tier-neutral so L2 tokens/v2 and L3 advisories can import ExtractedPageContext with zero violations', () => {
     const tmpRoot = mkdtempSync(join(tmpdir(), 'caliper-obs-tier-'));

@@ -1,11 +1,19 @@
-import { constants, type BigIntStats } from 'node:fs';
-import { mkdir, open, stat, writeFile, type FileHandle } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { normalizeReportLang } from '../core/i18n.js';
 import type { ReportLang } from '../core/types/base.js';
 import type { ExtendedScanView, ScanView } from '../core/types/scan.js';
 import { buildHtmlReport, type HtmlReportOptions } from '../report/html-report.js';
 import { serializeReportJson } from '../report/project.js';
+import {
+  fileIdentityKey,
+  writeProtectedRegularFile,
+  type FileIdentity,
+  type OutputPathChecker,
+} from './safe-fs.js';
+
+export type { OutputPathChecker };
 
 export interface WriteReportResult {
   readonly reportJsonPath?: string;
@@ -13,18 +21,14 @@ export interface WriteReportResult {
   readonly errors: readonly string[];
 }
 
-export type OutputPathChecker = (path: string, file: BigIntStats) => void | Promise<void>;
-
-type FileIdentity = Pick<BigIntStats, 'dev' | 'ino'>;
-
 /** A path can change between reading a CLI input and starting a scan. */
 export type ProtectedInput = string | (FileIdentity & {
   readonly path: string;
   readonly canonicalPath: string;
 });
 
-function identity({ dev, ino }: FileIdentity): string {
-  return `${dev}:${ino}`;
+function identity(info: FileIdentity): string {
+  return fileIdentityKey(info);
 }
 
 /** Pin read-time identities and recheck both names when publishing each artifact. */
@@ -60,30 +64,7 @@ export async function writeNativeFile(
   data: Buffer | string,
   checkOutputPath: OutputPathChecker | undefined,
 ): Promise<string> {
-  // Never truncate by pathname. Pin the file first, even if it appeared during rendering.
-  let file: FileHandle;
-  let existing = false;
-  try {
-    file = await open(target, 'wx');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-    file = await open(target, constants.O_WRONLY | constants.O_NONBLOCK);
-    existing = true;
-  }
-  try {
-    const info = await file.stat({ bigint: true });
-    if (!info.isFile()) throw new Error(`Output ${target} is not a regular file`);
-    await checkOutputPath?.(target, info);
-    if (existing) await file.truncate(0);
-    await writeFile(file, data);
-    // A renamed descriptor is safe to write, but its old path is no longer our artifact.
-    if (identity(await stat(target, { bigint: true })) !== identity(info)) {
-      throw new Error(`Output ${target} changed during write`);
-    }
-    return identity(info);
-  } finally {
-    await file.close();
-  }
+  return writeProtectedRegularFile(target, data, checkOutputPath);
 }
 
 export function nativeArtifactWriter(

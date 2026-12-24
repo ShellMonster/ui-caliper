@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { open, readFile, realpath, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { InputSpecDocument } from '../../core/tokens/v2/types.js';
 import { parseInputSpec } from '../../core/tokens/v2/validate.js';
 import type { ProtectedInput } from '../../runtime/node-pipeline.js';
+import { readBoundedJsonFile } from '../../runtime/safe-fs.js';
 import { parseConfigFile, type ConfigFile } from '../request-schema.js';
+
+const MAX_LAYOUT_SPEC_BYTES = 10 * 1024 * 1024;
 
 export async function loadOptionalConfig(cwd: string): Promise<ConfigFile> {
   const cfgPath = resolve(cwd, 'caliper.config.json');
@@ -37,20 +40,16 @@ export async function writeDefaultConfigFile(cwd: string, force: boolean): Promi
 export async function readProtectedLayoutSpec(
   rawPath: string,
 ): Promise<{ readonly spec: InputSpecDocument; readonly protectedInput: ProtectedInput }> {
-  const path = resolve(rawPath);
-  const canonicalPath = await realpath(path);
-  const file = await open(canonicalPath, 'r');
-  try {
-    const { dev, ino } = await file.stat({ bigint: true });
-    const raw: unknown = JSON.parse(await file.readFile('utf8'));
-    const spec = parseInputSpec(raw);
-    return {
-      spec,
-      protectedInput: { path, canonicalPath, dev, ino },
-    };
-  } finally {
-    await file.close();
-  }
+  const { parsed, pinned } = await readBoundedJsonFile(rawPath, {
+    maxBytes: MAX_LAYOUT_SPEC_BYTES,
+    label: 'layout-spec file',
+    allowSymlinkLeaf: true,
+  });
+  const spec = parseInputSpec(parsed);
+  return {
+    spec,
+    protectedInput: pinned,
+  };
 }
 
 export function openFileInBrowser(targetPath: string): void {
