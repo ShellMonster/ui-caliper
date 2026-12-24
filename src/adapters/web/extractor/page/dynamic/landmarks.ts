@@ -5,7 +5,12 @@ import type {
   DynamicLandmarkEntry,
   DynamicLandmarkSnapshot,
 } from '../../wire/dynamic/decode.js';
-import { MAX_LANDMARKS, MAX_STYLE_SELECTOR_LEN } from '../../wire/limits.js';
+import {
+  MAX_LANDMARK_ROLE_LEN,
+  MAX_LANDMARK_TAG_LEN,
+  MAX_LANDMARKS,
+  MAX_STYLE_SELECTOR_LEN,
+} from '../../wire/limits.js';
 
 const LANDMARK_SELECTOR = [
   'header',
@@ -140,10 +145,20 @@ export function collectLandmarksInBrowser(
       const suffix = `#L${landmarks.length}`;
       selector = `${selector.slice(0, MAX_STYLE_SELECTOR_LEN - suffix.length)}${suffix}`;
     }
+    let role = resolveLandmarkRole(el);
+    if (role.length > MAX_LANDMARK_ROLE_LEN) {
+      truncated = true;
+      role = role.slice(0, MAX_LANDMARK_ROLE_LEN);
+    }
+    let tag = el.tagName.toLowerCase();
+    if (tag.length > MAX_LANDMARK_TAG_LEN) {
+      truncated = true;
+      tag = tag.slice(0, MAX_LANDMARK_TAG_LEN);
+    }
     landmarks.push({
       selector,
-      role: resolveLandmarkRole(el),
-      tag: el.tagName.toLowerCase(),
+      role,
+      tag,
       position: (style.position || 'static').trim(),
       rect: toBoxRect(rawRect),
     });

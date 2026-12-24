@@ -223,6 +223,11 @@ async function main() {
         'macOS-only flags (--capture, --pid, --bundle-id, --window-id, --window-title, --include-screenshot, --geometry-mode, --max-depth, --max-nodes, --no-redact-inputs) are not supported by caliper dev (use `caliper macos` instead)',
       );
     }
+    if (parsed.explicitNativeScreenshotFlagUsed) {
+      throw new RangeError(
+        'Native offline flag --screenshot <file> is not supported by caliper dev (use --screenshots always|on-finding|never for Web, or `caliper mobile` / `caliper macos` for offline native screenshots)',
+      );
+    }
     const devCommand = parsed.positionals[0] ?? fileCfg.devCommand;
     if (!devCommand) {
       throw new Error('caliper dev requires a server command, e.g. caliper dev "pnpm dev" --port 5173');
@@ -272,6 +277,11 @@ async function main() {
     if (parsed.explicitDevFlagsUsed) {
       throw new RangeError(
         'Dev-only flags (--port, --routes, --cwd) are not supported by caliper scan (use `caliper dev` instead)',
+      );
+    }
+    if (parsed.explicitNativeScreenshotFlagUsed) {
+      throw new RangeError(
+        'Native offline flag --screenshot <file> is not supported by caliper scan (use --screenshots always|on-finding|never for Web, or `caliper mobile` / `caliper macos` for offline native screenshots)',
       );
     }
     if (parsed.positionals.length === 0) {

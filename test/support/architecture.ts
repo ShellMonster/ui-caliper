@@ -178,7 +178,9 @@ export function violations(root:string) {
           ts.isStringLiteralLike(n.argumentExpression) &&
           n.argumentExpression.text === 'O_NOFOLLOW') ||
         (ts.isBindingElement(n) &&
-          ((n.propertyName && ts.isIdentifier(n.propertyName) && n.propertyName.text === 'O_NOFOLLOW') ||
+          ((n.propertyName &&
+            ((ts.isIdentifier(n.propertyName) && n.propertyName.text === 'O_NOFOLLOW') ||
+              (ts.isStringLiteralLike(n.propertyName) && n.propertyName.text === 'O_NOFOLLOW'))) ||
             (!n.propertyName && ts.isIdentifier(n.name) && n.name.text === 'O_NOFOLLOW')))
       if (isNoFollowAccess && !SSOT_OWNERS.safeFsFlags.has(id)) {
         report('ssot: O_NOFOLLOW fd I/O must go through runtime/safe-fs.ts')
@@ -194,8 +196,10 @@ export function violations(root:string) {
         ts.isIdentifier(n.expression) &&
         n.expression.text === 'RegExp' &&
         Boolean(n.arguments?.[0]) &&
-        ts.isStringLiteralLike(n.arguments![0]) &&
-        /\/devtools\//.test((n.arguments![0] as ts.StringLiteralLike).text)
+        ((ts.isStringLiteralLike(n.arguments![0]) &&
+          /\/devtools\//.test((n.arguments![0] as ts.StringLiteralLike).text)) ||
+          (n.arguments![0].kind === ts.SyntaxKind.RegularExpressionLiteral &&
+            /\\\/devtools\\\//.test((n.arguments![0] as ts.RegularExpressionLiteral).text)))
       if ((isDevtoolsRegexLiteral || isDevtoolsRegExpCtor) && !SSOT_OWNERS.urlSanitize.has(id)) {
         report('ssot: DevTools URL redaction regex must live in core/url-sanitize.ts')
       }
@@ -203,23 +207,42 @@ export function violations(root:string) {
         const owner = SSOT_OWNERS.ownedFns.get(n.name.text)
         if (owner && id !== owner) report(`ssot: ${n.name.text} must live in ${owner}`)
       }
-      if (
-        ts.isVariableDeclaration(n) &&
-        ts.isIdentifier(n.name) &&
-        n.initializer &&
-        (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
-      ) {
-        const owner = SSOT_OWNERS.ownedFns.get(n.name.text)
-        if (owner && id !== owner) report(`ssot: ${n.name.text} must live in ${owner}`)
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+        let init: ts.Expression = n.initializer
+        while (ts.isParenthesizedExpression(init)) init = init.expression
+        if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+          const owner = SSOT_OWNERS.ownedFns.get(n.name.text)
+          if (owner && id !== owner) report(`ssot: ${n.name.text} must live in ${owner}`)
+        }
       }
-      if (
-        /^adapters\/web\/extractor\/wire\/(?:.+\/)?decode(?:-extended)?\.ts$/.test(id) &&
-        ts.isPropertyAccessExpression(n) &&
-        ts.isIdentifier(n.expression) &&
-        n.expression.text === 'JSON' &&
-        n.name.text === 'stringify'
-      ) {
-        report('ssot: wire decoders must use assertWirePayloadByteBudget from wire/record.ts instead of JSON.stringify')
+      if (/^adapters\/web\/extractor\/wire\/(?:.+\/)?decode(?:-extended)?\.ts$/.test(id)) {
+        const isJsonStringifyAccess =
+          (ts.isPropertyAccessExpression(n) &&
+            ts.isIdentifier(n.expression) &&
+            n.expression.text === 'JSON' &&
+            n.name.text === 'stringify') ||
+          (ts.isElementAccessExpression(n) &&
+            ts.isIdentifier(n.expression) &&
+            n.expression.text === 'JSON' &&
+            ts.isStringLiteralLike(n.argumentExpression) &&
+            n.argumentExpression.text === 'stringify') ||
+          (ts.isVariableDeclaration(n) &&
+            ts.isObjectBindingPattern(n.name) &&
+            Boolean(n.initializer) &&
+            ts.isIdentifier(n.initializer!) &&
+            n.initializer!.text === 'JSON' &&
+            n.name.elements.some((el) => {
+              if (el.propertyName) {
+                return (
+                  (ts.isIdentifier(el.propertyName) && el.propertyName.text === 'stringify') ||
+                  (ts.isStringLiteralLike(el.propertyName) && el.propertyName.text === 'stringify')
+                )
+              }
+              return ts.isIdentifier(el.name) && el.name.text === 'stringify'
+            }))
+        if (isJsonStringifyAccess) {
+          report('ssot: wire decoders must use assertWirePayloadByteBudget from wire/record.ts instead of JSON.stringify')
+        }
       }
       if (
         /^adapters\/web\/extractor\/page\//.test(id) &&

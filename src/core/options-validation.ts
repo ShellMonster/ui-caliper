@@ -218,12 +218,13 @@ export interface ExtendedWebRequestOptionInput {
   readonly waitForFonts?: unknown;
   readonly sharedSession?: unknown;
   readonly mobileEmulation?: unknown;
+  readonly concurrency?: unknown;
   readonly waitAfterLoadMs?: unknown;
   readonly timeoutMs?: unknown;
   readonly budgetMs?: unknown;
   readonly advisories?: unknown;
   readonly surface?: unknown;
-  readonly cdpUrl?: string;
+  readonly cdpUrl?: unknown;
   readonly beforeScan?: unknown;
   readonly localStorageInit?: Readonly<Record<string, string>>;
   readonly layerInteractions?: readonly unknown[];
@@ -253,6 +254,17 @@ export function validateExtendedWebRequestOptions(input: ExtendedWebRequestOptio
       throw new TypeError(`${key} must be a boolean, got ${typeof v}`);
     }
   }
+  if (input.concurrency !== undefined) {
+    const c = input.concurrency;
+    if (typeof c !== 'number' || !Number.isInteger(c) || c < 1 || c > 4) {
+      throw new RangeError('concurrency must be an integer in [1, 4]');
+    }
+  }
+  if (input.cdpUrl !== undefined) {
+    if (typeof input.cdpUrl !== 'string' || !input.cdpUrl.trim()) {
+      throw new RangeError('cdpUrl must be a non-empty string');
+    }
+  }
   validateCoverageModeOption(input.coverageMode);
   validateColorSchemeOption(input.colorScheme);
   validateConsentModeOption(input.consentMode);
@@ -267,7 +279,7 @@ export function validateExtendedWebRequestOptions(input: ExtendedWebRequestOptio
     budgetMs: input.budgetMs,
   });
   validateReadOnlyCdpConflicts({
-    cdpUrl: input.cdpUrl,
+    cdpUrl: typeof input.cdpUrl === 'string' ? input.cdpUrl : undefined,
     beforeScan: input.beforeScan,
     localStorageInit: input.localStorageInit,
     layerInteractions: input.layerInteractions,

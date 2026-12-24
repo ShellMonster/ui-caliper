@@ -35,7 +35,7 @@
     | 受保护有界 fd 读写（`O_NONBLOCK\|O_NOFOLLOW`）与符号链接/根目录防护 | `src/runtime/safe-fs.ts` | `adapters`/`runtime`/`interfaces` 统一经此读写，禁裸 `open` 或 `stat+readFile` |
     | 跨次扫描槽位、目标身份匹配与证据可比性 Diff | `src/report/diff-core.ts` | `diffScanFindings` 与 `diffExtendedScanViews` 共用同一身份与 provenance 校验 |
     | L2 规格/Token/约定违规文本与 HTML 格式化 | `src/report/standards/tokens.ts` | CLI 摘要与 HTML 报告共用，禁在 `interfaces` 手写断言分支 |
-    | Web 浏览器 DOM 可见性/禁用惰性态/四边框/选择器/同源样式表 | `src/adapters/web/page-shared/*` | 10 个链接浏览器程序唯一共享库，跨 realm 与原型污染安全 |
+    | Web 浏览器 DOM 可见性/禁用惰性态/四边框/跨 realm 选择器/同源样式表 | `src/adapters/web/page-shared/*` | 10 个链接浏览器程序唯一共享库，跨 iframe/ShadowRoot 与原型污染安全 |
     | Web 浏览器 v2 覆盖率域遍历与动态采集（`@media`/地标） | `src/adapters/web/extractor/page/coverage/index.ts`, `src/adapters/web/extractor/page/dynamic/{media-queries,landmarks}.ts` | `v2-collect.ts` 与 `dynamic/{sweep,lock-shift}.ts` 直接复用，禁内联副本 |
     | Browser<->Node Wire 限额与 Node 零分配字节预算 | `src/adapters/web/extractor/wire/limits.ts`（前后端）, `src/adapters/web/extractor/wire/record.ts`（仅 Node） | 前后端共用限额，Node 解码器共用 `assertObjectByteBudget`（不进浏览器包） |
     | 离线打包干净 `npm` 环境与 SDK 严格 TS 消费者夹具 | `scripts/lib/pack-env.mjs` | `smoke-pack`/`check-product`/`sdk-surface` 共用 |
@@ -67,7 +67,7 @@
   - CLI 文本/JSON 与 MCP 直接输出 `coverageSummary`，SDK 用 `summarizeReportCoverage`/`summarizeViewCoverage` 共用计算并保持 `completeCoverageClaimed: false`；严格区分 measured、not-run（附原因）与 unknown，缺失或历史视图禁填 0，单位按平台归一。
   - 原生安全区逐边按 `explicit-config > window-insets > accessibility-tree > heuristic-default`（仅采信贴边系统栏，禁猜键盘/应用导航/刘海/灵动岛/Home Indicator）；仅上下边允许默认估算（`confirmed: false`，全估算标 `inferred-default`，macOS 为 `not-applicable`），混合来源经 `edgeSources` 逐边保留 `source`/`confirmed`，`mixed` 不得覆盖单边证据。
   - `touch-target-too-small` 默认采用 iOS 推荐值 44×44pt（Apple HIG 最小尺寸 28×28pt）与 Android 建议值 48×48dp。判定、红线、裁图和报告坐标统一优先 `hitRect`，缺失回退 `rect`。区分实测、`heuristic-default` 推断和布局回退，只有实测热区写入 `spacingMetrics.measuredPx`。
-  - `diffScanFindings` 只比较完整扫描，复核配置、视图覆盖、主体和锚点。位置选择器还须匹配类型与归一化非空标签。消失的对比度问题仅在原目标有探针、复扫同目标有 `contrastPassedAtomIds` 像素通过证据时才可能标为 `resolved`。不得从同位置其他控件或可见性探针推断已修复。
+  - `diffScanFindings` 与 `diffExtendedScanViews` 共用整份计划的 v2 provenance 可比性校验（缺槽/失配/`complete: false` 均整体不可比），并复核主体与锚点（位置选择器须匹配类型与归一化非空标签）。消失的 T0 atom 对比度问题仅在原目标有探针、复扫同目标有 `contrastPassedAtomIds` 像素通过证据时可标 `resolved`（不借用 `probeVerdicts`）；带 `witnessId` 的扩展光学项按同作用域 `probeVerdicts`（`failed -> passed` 且标签匹配）核验。
   - 当原生图层生成的遮挡掩码超过 `MAX_OPTICAL_OCCLUSIONS`（256）时，必须保守降级为 `not-run`（`disabledReason: 'occlusion-limit-exceeded'`，保留 `occlusionCount`/`occlusionLimit`），保留几何检测而光学缺陷保持未验证。
 
 ## 3. 性能、虚拟列表与低 CPU/内存硬边界
@@ -96,7 +96,7 @@
   - `caliper macos` 默认纯几何，用 `--include-screenshot` 开启，不支持 `--geometry-only`。独立 helper 默认尝试截图，纯几何须传 `--geometry-only`。AX 安全输入恒脱敏，可编辑输入默认脱敏，范围仅 JSON 字段与子树，不改变 PNG。离线跨平台，禁止按 `screenshot.filePath` 自动读盘。MCP 白名单拒绝可执行路径覆写和移动专属参数。详见[采集细则](docs/ENGINEERING_REFERENCE.md#覆盖率与原生采集)。
 - **异常清理与报告落盘保障**：
   - `scanUrls` 默认按 URL × 视口隔离 `BrowserContext`，并发 1–4（默认 1），同时约束 DPR 2 像素总量并保持结果顺序。`sharedSession` 按浏览器配置串行复用页面，SDK 提供 `localStorageInit` 时默认共享。主文档提交与就绪后均校验导航结果，单页预算覆盖图层和截图，超时后禁止迟到截图覆盖后续扫描。`dev-runner.ts` 在退出、异常、`SIGINT` / `SIGTERM` 时清理自己启动的进程树，POSIX 使用独立进程组，必要时从 `SIGTERM` 升级为 `SIGKILL`，最终移除信号监听。
-  - **防止输出覆盖输入（`src/runtime/safe-fs.ts`）**：原生树、采集 JSON、截图、`--storage-state`、MCP 基线与 DTCG 输入均经 `O_NONBLOCK|O_NOFOLLOW` 有界 fd（DTCG 另检全前缀无软链）锁定 `dev/ino`、原路径与规范路径；`--layout-spec` 走有界 fd（允许叶软链并同时锁定原/规范路径防写回覆写）。输出前校验全前缀无软链，在 `O_NOFOLLOW` fd 核实普通文件且不与受保护输入冲突后写入，写后 `lstat` 复核。Web 截图用独立临时文件校验后重命名；`browser.close()` 与报告落盘用嵌套 `try/catch/finally` 隔离并显式返回 `errors`；Web `<canvas>` 叠加层置于内层 `try/finally` 清理。
+  - **防止输出覆盖输入（`src/runtime/safe-fs.ts`）**：原生树（含 `extraLayers`）、采集 JSON、截图、`--storage-state`、MCP 基线与 DTCG 输入均经 `O_NONBLOCK|O_NOFOLLOW` 有界 fd（DTCG 另检全前缀无软链）即时锁定 `dev/ino`、原路径与规范路径；`--layout-spec` 走有界 fd（允许叶软链并同时锁定原/规范路径防写回覆写）。输出前校验全前缀无软链，在 `O_NOFOLLOW` fd 核实普通文件且不与受保护输入冲突后写入，写后 `lstat` 复核。Web 截图用独立临时文件校验后重命名；`browser.close()` 与报告落盘用嵌套 `try/catch/finally` 隔离并显式返回 `errors`；Web `<canvas>` 叠加层置于内层 `try/finally` 清理。
   - MCP 标准输入按行与队列限 1 MiB，串行处理并等待 `callback+drain` 背压；`maxFindings`（1–10000）与 `findingOffset` 仅对紧凑投影分页，不截断落盘报告，每次调用重扫。
 - **HTML 报告防 XSS（`src/report/html/*`）**：所有动态文本、URL、selector、标题、图层标签、错误信息须经 `escapeHtml`，截图路径须经 `basename`，样式类（`severity`/`platform`/`unit`/`layerKind`）须经白名单函数映射。
 

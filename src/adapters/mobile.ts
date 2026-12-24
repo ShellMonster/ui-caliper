@@ -247,6 +247,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
                 screenHeightPx: extra.screenHeightPx ?? baseSnap.screenSizePx?.height,
                 splitDetectedLayers: true,
                 nativeMeasurements: extra.nativeMeasurements,
+                pinnedInputs,
               })
             : await loadIosDumpSnapshots({
                 ...frame.options,
@@ -257,7 +258,15 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
                 screenHeightPt: extra.screenHeightPt ?? baseSnap.viewport.height,
                 splitDetectedLayers: true,
                 nativeMeasurements: extra.nativeMeasurements,
+                pinnedInputs,
               });
+        if (outDir) {
+          checkOutputPath = await protectNativeInputs([
+            ...(options.protectedInputPaths ?? []),
+            ...pinnedInputs,
+            ...(options.extraLayers ?? []).flatMap((layer) => [layer.treePath, layer.screenshotPath]),
+          ]);
+        }
 
         // Prefer a detected overlay layer inside the extra frame; otherwise treat the whole frame as the target layer
         const overlaySnap = loaded.length > 1 ? loaded[loaded.length - 1] : loaded[0];

@@ -3,7 +3,11 @@ import type {
   ProbeVerdict,
 } from '../../core/types/l0/extensions.js';
 import type { ScanView, ViewProvenance } from '../../core/types/scan.js';
-import { diffSlotFindings, indexViewsBySlot, verifyProvenancePair } from '../diff-core.js';
+import {
+  diffSlotFindings,
+  evaluateV2PlanComparability,
+  type AnyDiffView,
+} from '../diff-core.js';
 import type { FindingChange } from '../finding-evidence.js';
 
 export type { ViewProvenance };
@@ -188,64 +192,19 @@ export function diffExtendedScanViews(
   before: readonly DiffableScanView[],
   after: readonly DiffableScanView[],
 ): StrictDiffResult {
-  const globalReasons = new Set<string>();
   const changes: ExtendedFindingChange[] = [];
+  const plan = evaluateV2PlanComparability(
+    before,
+    after,
+    (view: AnyDiffView, side, reasons) =>
+      evaluateViewCoverageSignature(view as DiffableScanView, side, reasons),
+  );
+  const firstGlobalReason = plan.reasons[0];
 
-  if (before.length === 0) globalReasons.add('before-report-empty');
-  if (after.length === 0) globalReasons.add('after-report-empty');
-
-  const previous = indexViewsBySlot(before, true);
-  const current = indexViewsBySlot(after, true);
-  const allKeys = [...new Set([...previous.keys(), ...current.keys()])].sort();
-
-  const slotComparableMap = new Map<string, boolean>();
-  let allSlotsMatched = before.length > 0 && after.length > 0;
-
-  for (const key of allKeys) {
-    const left = previous.get(key) ?? [];
-    const right = current.get(key) ?? [];
-
-    if (left.length === 0) {
-      globalReasons.add('slot-missing-in-before');
-      allSlotsMatched = false;
-    }
-    if (right.length === 0) {
-      globalReasons.add('slot-missing-in-after');
-      allSlotsMatched = false;
-    }
-    if (left.length > 1) {
-      globalReasons.add('duplicate-slot-in-before');
-      allSlotsMatched = false;
-    }
-    if (right.length > 1) {
-      globalReasons.add('duplicate-slot-in-after');
-      allSlotsMatched = false;
-    }
-
-    let slotOk = left.length === 1 && right.length === 1;
-    if (slotOk) {
-      const lv = left[0];
-      const rv = right[0];
-      const provOk = verifyProvenancePair(lv, rv, before.length, after.length, globalReasons);
-      const leftCov = evaluateViewCoverageSignature(lv, 'before', globalReasons);
-      const rightCov = evaluateViewCoverageSignature(rv, 'after', globalReasons);
-      if (!provOk || !leftCov || !rightCov) {
-        slotOk = false;
-      } else if (leftCov !== rightCov) {
-        globalReasons.add('coverage-mismatch');
-        slotOk = false;
-      }
-    }
-    slotComparableMap.set(key, slotOk);
-  }
-
-  const planComparable = allSlotsMatched && globalReasons.size === 0;
-  const firstGlobalReason = [...globalReasons].sort()[0];
-
-  for (const key of allKeys) {
-    const left = previous.get(key) ?? [];
-    const right = current.get(key) ?? [];
-    const slotComparable = planComparable && slotComparableMap.get(key) === true;
+  for (const key of plan.allKeys) {
+    const left = plan.previous.get(key) ?? [];
+    const right = plan.current.get(key) ?? [];
+    const slotComparable = plan.planComparable && plan.slotComparableMap.get(key) === true;
     changes.push(
       ...diffSlotFindings<ExtendedLayoutFinding>({
         left,
@@ -258,10 +217,9 @@ export function diffExtendedScanViews(
     );
   }
 
-  const reasonList = [...globalReasons].sort();
   return {
-    comparable: reasonList.length === 0,
-    reasons: reasonList,
+    comparable: plan.reasons.length === 0,
+    reasons: plan.reasons,
     summary: summarizeChanges(changes),
     changes,
   };

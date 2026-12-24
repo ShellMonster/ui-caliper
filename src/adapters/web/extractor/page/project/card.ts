@@ -356,7 +356,9 @@ export function measureCardContentBounds(
 
 const DIALOG_CONTAINER_SEL = '[role="dialog"], [role="alertdialog"], dialog, [aria-modal="true"]';
 const EXPLICIT_DISMISS_LABEL_RE =
-  /(?:^|[\s\-_/()[\]])(close|dismiss|cancel|fermer|schlie(?:ß|ss)en|cerrar)(?=$|[\s\-_/()[\]])|(?:关闭|關閉|閉じる|닫기)/i;
+  /(?:^|[\s\-_/()[\]])(close|dismiss|cancel|fermer|schlie(?:ß|ss)en|cerrar|fechar|chiudi|sluiten|stäng|lukk|zamknij|kapat)(?=$|[\s\-_/()[\]])|(?:关闭|關閉|閉じる|닫기|закрыть)/i;
+const NON_DISMISS_LABEL_RE =
+  /(?:^|[\s\-_/()[\]])(help|info|information|more|menu|settings|options|edit|share|expand|collapse|pin|minimize|maximize|refresh|reload|search|filter|sort|delete|remove|trash|add|new|plus|faq)(?=$|[\s\-_/()[\]])|\?/i;
 
 function collectDescendantIconLabels(el: HTMLElement): string[] {
   const out: string[] = [];
@@ -443,14 +445,24 @@ export function resolveCornerDismissButton(
   const iconLabels = collectDescendantIconLabels(item.el);
   const labelText = [aria, title, ...iconLabels].filter(Boolean).join(' ').trim();
   const hasExplicitDismissLabel = EXPLICIT_DISMISS_LABEL_RE.test(labelText);
+  const hasExplicitNonDismissLabel = NON_DISMISS_LABEL_RE.test(labelText);
   const isUnicodeDismissGlyph = /^[×✕✖✗✘⨯]$/.test(trimmed);
   const isAsciiCloseGlyph = /^[xX]$/.test(trimmed) && hasExplicitDismissLabel;
   const hasNonDismissText = trimmed.length > 0 && !isUnicodeDismissGlyph && !isAsciiCloseGlyph;
-  const hasNonDismissLabel = labelText.length > 0 && !hasExplicitDismissLabel;
-  if (hasNonDismissText || hasNonDismissLabel) {
+  // Language-independent rule: a corner-anchored small button displaying a strict Unicode
+  // close glyph (`×`/`✕`/`✖`) is a dismiss button in ANY language unless its accessible label
+  // explicitly names a non-close action (e.g. `Help`, `Info`, `Menu`, `Settings`, `?`).
+  if (hasNonDismissText || hasExplicitNonDismissLabel) {
     return undefined;
   }
-  if (hasExplicitDismissLabel || isUnicodeDismissGlyph || isAsciiCloseGlyph) {
+  if (isUnicodeDismissGlyph) {
+    return true;
+  }
+  const hasNonDismissLabel = labelText.length > 0 && !hasExplicitDismissLabel;
+  if (hasNonDismissLabel) {
+    return undefined;
+  }
+  if (hasExplicitDismissLabel || isAsciiCloseGlyph) {
     return true;
   }
   // Unlabeled pure icon button inside a dialog corner (e.g. `<button><svg/></button>` with no text/aria/title)

@@ -20,6 +20,8 @@ function makeComparableView(opts: {
   urlFingerprint?: string;
   sessionFingerprint?: string;
   withFinding?: boolean;
+  ordinal?: number;
+  planned?: number;
 }): ScanView {
   const baseButtons = Array.from({ length: 5 }, (_, i) =>
     makeFrozenAtom(`B-${i}`, makeBoxRect(40, 40 + i * 60, 120, 36), {
@@ -59,13 +61,13 @@ function makeComparableView(opts: {
       detectorVersion: '0.8.4',
       configurationKey: 'cfg-1',
       planKey: 'plan-1',
-      ordinal: 0,
-      planned: 1,
+      ordinal: opts.ordinal ?? 0,
+      planned: opts.planned ?? 1,
       complete: true,
       urlFingerprint: opts.urlFingerprint ?? 'fp-default',
       sessionFingerprint: opts.sessionFingerprint ?? 'sess-default',
       key: {
-        ordinal: 0,
+        ordinal: opts.ordinal ?? 0,
         requested: opts.url ?? 'https://app.test/q',
         effective: opts.url ?? 'https://app.test/q',
         platform: 'web',
@@ -112,8 +114,8 @@ describe('Audit Group C — Diff Provenance, SDK Surface, CLI Output & Packaging
     expect(sessDiff.some((c) => c.status === 'unverified')).toBe(true);
 
     // 2-query self-diff [?x=1, ?x=2] both redacted to /q but distinct urlFingerprints -> 0 ambiguous!
-    const q1 = makeComparableView({ urlFingerprint: 'fp-x1', withFinding: true });
-    const q2 = makeComparableView({ urlFingerprint: 'fp-x2', withFinding: true });
+    const q1 = makeComparableView({ urlFingerprint: 'fp-x1', withFinding: true, ordinal: 0, planned: 2 });
+    const q2 = makeComparableView({ urlFingerprint: 'fp-x2', withFinding: true, ordinal: 1, planned: 2 });
     const selfDiff = diffScanFindings([q1, q2], [q1, q2], { sameConfiguration: true });
     expect(selfDiff.length).toBeGreaterThan(0);
     expect(selfDiff.every((c) => c.status === 'persisting')).toBe(true);

@@ -108,10 +108,16 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
   const apcaEntries: Array<{
     readonly index: number;
     readonly atomId?: string;
+    readonly scope?: string;
     readonly selector?: string;
     readonly rect?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number };
     lc: number;
   }> = [];
+
+  const rootDocScopeId =
+    input.context.scopes.find((s) => s.kind === 'document' && s.parent === undefined)?.id ??
+    input.context.scopes[0]?.id ??
+    input.context.frameId;
 
   const rectOverlapIoU = (
     a: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number },
@@ -129,6 +135,7 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
     ref: ApcaReadabilityReferenceItem,
     identity: {
       readonly atomId?: string;
+      readonly scope?: string;
       readonly selector?: string;
       readonly rect?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number };
       readonly lc: number;
@@ -136,6 +143,11 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
   ): void => {
     const existing = apcaEntries.find((e) => {
       if (identity.atomId && e.atomId && identity.atomId === e.atomId) return true;
+      const sameScope =
+        identity.scope !== undefined && e.scope !== undefined
+          ? identity.scope === e.scope
+          : true;
+      if (!sameScope) return false;
       if (identity.selector && e.selector && identity.selector === e.selector) return true;
       if (identity.rect && e.rect && rectOverlapIoU(identity.rect, e.rect) >= 0.8) return true;
       return false;
@@ -146,6 +158,7 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
       apcaEntries.push({
         index: idx,
         atomId: identity.atomId,
+        scope: identity.scope,
         selector: identity.selector,
         rect: identity.rect,
         lc: identity.lc,
@@ -202,6 +215,7 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
         if (ref) {
           pushOrUpdateApcaReference(ref, {
             atomId: witness.subject.atomId,
+            scope: witness.subject.scope || witness.frameId,
             selector: witness.subject.selector,
             rect: witness.subject.rect,
             lc: evaluated.worstApcaLc,
@@ -287,6 +301,7 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
         if (ref) {
           pushOrUpdateApcaReference(ref, {
             atomId: m.atom.id,
+            scope: rootDocScopeId,
             selector: m.atom.selector,
             rect: m.atom.rect,
             lc: apcaLc,

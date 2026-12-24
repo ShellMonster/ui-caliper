@@ -394,8 +394,15 @@ export function createFormProjector(
           visibleInputs.push(item.el as HTMLInputElement | HTMLTextAreaElement);
         }
       } else {
+        let inspected = 0;
+        let budgetHit = false;
         const walker = document.createTreeWalker(item.el, NodeFilter.SHOW_ELEMENT, {
           acceptNode(n) {
+            if (inspected >= maxWalk) {
+              budgetHit = true;
+              return NodeFilter.FILTER_ACCEPT;
+            }
+            inspected++;
             const el = n as HTMLElement;
             if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
               return NodeFilter.FILTER_REJECT;
@@ -407,10 +414,8 @@ export function createFormProjector(
             return NodeFilter.FILTER_ACCEPT;
           },
         });
-        let walked = 0;
         let cur = walker.nextNode() as HTMLElement | null;
-        while (cur && walked < maxWalk) {
-          walked++;
+        while (cur && !budgetHit) {
           const tag = cur.tagName;
           if (
             (tag === 'INPUT' && (cur.getAttribute('type') ?? 'text').toLowerCase() !== 'hidden') ||
@@ -565,8 +570,15 @@ export function createFormProjector(
       // so thousands of hidden disabled inputs are never walked and never disable a wrapper,
       // AND a multi-input wrapper is only disabled when ALL visible primary controls are disabled.
       const MAX_INNER_WALK = Math.min(64, Math.max(1, ctx.maxDomNodesVisited));
+      let inspected = 0;
+      let truncated = false;
       const walker = document.createTreeWalker(item.el, NodeFilter.SHOW_ELEMENT, {
         acceptNode(n) {
+          if (inspected >= MAX_INNER_WALK) {
+            truncated = true;
+            return NodeFilter.FILTER_ACCEPT;
+          }
+          inspected++;
           const el = n as HTMLElement;
           if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
             return NodeFilter.FILTER_REJECT;
@@ -578,17 +590,10 @@ export function createFormProjector(
           return NodeFilter.FILTER_ACCEPT;
         },
       });
-      let visited = 0;
       let visibleControls = 0;
       let allVisibleDisabled = true;
-      let truncated = false;
       let cur = walker.nextNode() as HTMLElement | null;
-      while (cur) {
-        visited++;
-        if (visited > MAX_INNER_WALK) {
-          truncated = true;
-          break;
-        }
+      while (cur && !truncated) {
         if (isPrimaryFieldControl(cur)) {
           visibleControls++;
           if (!isElDisabled(cur)) {

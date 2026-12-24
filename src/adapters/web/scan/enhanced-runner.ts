@@ -15,7 +15,7 @@ import { sanitizeArtifactSlug } from '../../../runtime/node-pipeline.js';
 import type { ProtectedInput } from '../../../runtime/report-writer.js';
 import { handleConsentSurface } from '../coverage/consent.js';
 import { traversePageFolds } from '../coverage/folds.js';
-import { planCoverage, resolveMobileEmulationForPreset } from '../coverage/plan.js';
+import { planCoverage } from '../coverage/plan.js';
 import { restoreAnimationShield, waitForCoverageQuiescence } from '../coverage/quiescence.js';
 import { captureSpaBaseline, createSpaRecoveryStack } from '../coverage/recovery.js';
 import {
@@ -194,53 +194,38 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const shared = options.sharedSession ?? !!options.localStorageInit;
   const storageStateKeys = loadedStorage ? summarizeStorageStateKeys(loadedStorage.state) : undefined;
   const localStorageInitKeys = summarizeLocalStorageInitDigests(options.localStorageInit);
-  const schemesToRun: readonly ('light' | 'dark' | undefined)[] =
-    options.colorScheme !== undefined ? plan.schemes : [undefined];
 
-  // Group planned fold slots by (url, scheme, viewport) respecting plan.maxObservations
+  // Execute the EXACT planned observations from `planCoverage` in planned order
+  // (single source of truth for viewport ordering, scheme ordering, folds, mobileEmulation, and layer quotas).
   interface TargetGroup {
     readonly url: string;
     readonly scheme?: 'light' | 'dark';
     readonly viewport: ViewportPreset;
     readonly mobile: boolean;
-    readonly plannedFolds: number;
-    readonly grantedLayerSlots: number;
+    plannedFolds: number;
+    grantedLayerSlots: number;
   }
   const groups: TargetGroup[] = [];
+  const groupByKey = new Map<string, TargetGroup>();
   let anyBudgetTruncated = plan.truncated;
-  for (const url of options.urls) {
-    let usedSlots = 0;
-    for (const scheme of schemesToRun) {
-      for (const vp of viewports) {
-        if (usedSlots >= plan.maxObservations) {
-          anyBudgetTruncated = true;
-          break;
-        }
-        const remainingSlots = plan.maxObservations - usedSlots;
-        const mobile = resolveMobileEmulationForPreset(
-          vp,
-          plan.coverageMode,
-          options.mobileEmulation,
-          Boolean(options.responsiveSweep),
-        );
-        const plannedFolds = Math.max(
-          1,
-          Math.min(plan.folds, Math.floor(remainingSlots / Math.min(requestedSlotsPerFold, remainingSlots))),
-        );
-        const grantedLayerSlots = Math.min(requestedSlotsPerFold, remainingSlots);
-        if (grantedLayerSlots < requestedSlotsPerFold || plannedFolds < plan.folds) {
-          anyBudgetTruncated = true;
-        }
-        usedSlots += plannedFolds * grantedLayerSlots;
-        groups.push({
-          url,
-          scheme,
-          viewport: vp,
-          mobile,
-          plannedFolds,
-          grantedLayerSlots,
-        });
-      }
+  for (const obs of plan.observations) {
+    const schemeForContext = options.colorScheme !== undefined ? obs.scheme : undefined;
+    const gKey = `${obs.url}|${schemeForContext ?? ''}|${obs.viewport.id}|${obs.viewport.width}x${obs.viewport.height}`;
+    const existing = groupByKey.get(gKey);
+    if (existing) {
+      existing.plannedFolds += 1;
+      existing.grantedLayerSlots = Math.min(existing.grantedLayerSlots, obs.layerSlots);
+    } else {
+      const created: TargetGroup = {
+        url: obs.url,
+        scheme: schemeForContext,
+        viewport: obs.viewport,
+        mobile: obs.mobileEmulation,
+        plannedFolds: 1,
+        grantedLayerSlots: obs.layerSlots,
+      };
+      groupByKey.set(gKey, created);
+      groups.push(created);
     }
   }
 

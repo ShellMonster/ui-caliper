@@ -25,9 +25,7 @@ const FILTER_RESET_BTN_RE = /\b(?:reset|clear)\b/i;
 function isPersistenceFormContainer(
   container: Element,
   toolbarButtons: readonly Element[],
-  cache: ElementReadCache,
-  containerRect: DOMRect,
-): boolean {
+): { readonly isPersistenceForm: boolean; readonly hasExplicitQueryToolbarCues: boolean } {
   const enclosingForm =
     (container.tagName || '').toUpperCase() === 'FORM'
       ? container
@@ -40,12 +38,14 @@ function isPersistenceFormContainer(
     typeof scope.querySelector === 'function' &&
     scope.querySelector('textarea, input[type="password"], input[type="file"], fieldset') !== null
   ) {
-    return true;
+    return { isPersistenceForm: true, hasExplicitQueryToolbarCues: false };
   }
   const scopeButtons = toolbarButtons.filter(
     (btn) => typeof scope.contains === 'function' && scope.contains(btn),
   );
-  if (scopeButtons.length === 0) return false;
+  if (scopeButtons.length === 0) {
+    return { isPersistenceForm: false, hasExplicitQueryToolbarCues: false };
+  }
 
   const isSearchRole =
     (scope.getAttribute('role') ?? '').toLowerCase() === 'search' ||
@@ -57,10 +57,24 @@ function isPersistenceFormContainer(
   const hasResetButton = scopeButtons.some((btn) => {
     const t = (btn.getAttribute('type') ?? '').toLowerCase();
     if (t === 'reset') return true;
-    const lbl = ((btn.tagName === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ?? btn.getAttribute('aria-label') ?? '')
+    const lbl = (
+      (btn.tagName === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ??
+      btn.getAttribute('aria-label') ??
+      ''
+    )
       .replace(/\s+/g, ' ')
       .trim();
     return FILTER_RESET_BTN_RE.test(lbl);
+  });
+  const hasQueryButton = scopeButtons.some((btn) => {
+    const lbl = (
+      (btn.tagName === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ??
+      btn.getAttribute('aria-label') ??
+      ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    return FILTER_QUERY_BTN_RE.test(lbl);
   });
   const hasFollowingTable = (() => {
     let sib = scope.nextElementSibling;
@@ -77,6 +91,9 @@ function isPersistenceFormContainer(
     return false;
   })();
 
+  const hasExplicitQueryToolbarCues =
+    isSearchRole || isGetForm || hasSearchInput || hasResetButton || hasQueryButton || hasFollowingTable;
+
   for (const btn of scopeButtons) {
     const tag = (btn.tagName || '').toUpperCase();
     const label = (
@@ -86,34 +103,21 @@ function isPersistenceFormContainer(
     )
       .replace(/\s+/g, ' ')
       .trim();
+    // Explicit save/create/submit-data verbs ALWAYS mark a persistence form regardless of height.
     if (FORM_PERSIST_BTN_RE.test(label) && !FILTER_QUERY_BTN_RE.test(label)) {
-      return true;
+      return { isPersistenceForm: true, hasExplicitQueryToolbarCues: false };
     }
     const rawType = (btn.getAttribute('type') ?? '').trim().toLowerCase();
-    const isInForm = enclosingForm !== null || (typeof btn.closest === 'function' && btn.closest('form') !== null);
+    const isInForm =
+      enclosingForm !== null || (typeof btn.closest === 'function' && btn.closest('form') !== null);
     const isImplicitOrExplicitSubmit =
       (tag === 'INPUT' && rawType === 'submit') ||
       (tag === 'BUTTON' && (rawType === 'submit' || (rawType === '' && isInForm)));
-    if (isImplicitOrExplicitSubmit) {
-      const btnRect = cache.getRect(btn);
-      const inlineWithCompactBar =
-        containerRect.height <= 96 &&
-        btnRect.top >= containerRect.top - 8 &&
-        btnRect.bottom <= containerRect.bottom + 8;
-      const hasFilterToolbarCues =
-        isSearchRole ||
-        isGetForm ||
-        hasSearchInput ||
-        hasResetButton ||
-        hasFollowingTable ||
-        FILTER_QUERY_BTN_RE.test(label) ||
-        inlineWithCompactBar;
-      if (!hasFilterToolbarCues) {
-        return true;
-      }
+    if (isImplicitOrExplicitSubmit && !hasExplicitQueryToolbarCues) {
+      return { isPersistenceForm: true, hasExplicitQueryToolbarCues: false };
     }
   }
-  return false;
+  return { isPersistenceForm: false, hasExplicitQueryToolbarCues };
 }
 
 function isNeutralFieldBg(style: CSSStyleDeclaration, el: Element, cache: ElementReadCache): boolean {
@@ -384,7 +388,8 @@ export function collectPeerFilterGroups(
 
     const cr = cache.getRect(container);
     if (cr.width < 320 || cr.height > MAX_WRAPPED_TOOLBAR_HEIGHT) continue;
-    if (isPersistenceFormContainer(container, toolbarButtons, cache, cr)) continue;
+    const formCheck = isPersistenceFormContainer(container, toolbarButtons);
+    if (formCheck.isPersistenceForm) continue;
 
     const withRects = slots
       .map(({ host, ctrl }) => ({ host, ctrl, rect: cache.getRect(host) }))
@@ -407,7 +412,7 @@ export function collectPeerFilterGroups(
       filterRows.length <= 4 &&
       cr.height <= MAX_WRAPPED_TOOLBAR_HEIGHT &&
       cr.width >= 560 &&
-      filterRows[0].length >= 3;
+      (filterRows[0].length >= 3 || (formCheck.hasExplicitQueryToolbarCues && filterRows[0].length >= 2));
     if (!isSingleRowToolbar && !isWrappedToolbarCandidate) continue;
 
     const groupHosts = new Set(slots.map((s) => s.host));

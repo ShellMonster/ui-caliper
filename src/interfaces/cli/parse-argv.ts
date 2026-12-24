@@ -60,6 +60,7 @@ export interface ParsedCliInvocation {
   readonly explicitMobileFlagsUsed: boolean;
   readonly explicitMacosFlagsUsed: boolean;
   readonly explicitDevFlagsUsed: boolean;
+  readonly explicitNativeScreenshotFlagUsed: boolean;
   readonly captureJsonPath?: string;
   readonly macosPid?: number;
   readonly macosBundleId?: string;
@@ -154,6 +155,7 @@ export async function parseCliScanArgs(
   let explicitMobileFlagsUsed = false;
   let explicitMacosFlagsUsed = false;
   let explicitDevFlagsUsed = false;
+  let explicitNativeScreenshotFlagUsed = false;
   let explicitWebOnly083FlagsUsed = false;
   const cliBoolFlags = new Map<string, boolean>();
   const setCliBool = (name: string, nextValue: boolean, webOnly = false): boolean => {
@@ -370,6 +372,7 @@ export async function parseCliScanArgs(
       explicitMacosFlagsUsed = true;
       macosRedactInputValues = false;
     } else if (arg === '--screenshot') {
+      explicitNativeScreenshotFlagUsed = true;
       screenshotPath = consumeFlagValue(arg);
     } else if (arg === '--density' || arg === '--scale') {
       explicitMobileFlagsUsed = true;
@@ -542,6 +545,7 @@ export async function parseCliScanArgs(
     explicitMobileFlagsUsed,
     explicitMacosFlagsUsed,
     explicitDevFlagsUsed,
+    explicitNativeScreenshotFlagUsed,
     captureJsonPath,
     macosPid,
     macosBundleId,

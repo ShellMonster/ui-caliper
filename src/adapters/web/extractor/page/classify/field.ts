@@ -89,8 +89,15 @@ export function resolveInputVisualShell(
       let hasBlockContent = false;
       let hasWideButton = false;
       let seenTargetEl = false;
+      let inspected = 0;
+      let budgetHit = false;
       const walker = document.createTreeWalker(anc, NodeFilter.SHOW_ELEMENT, {
         acceptNode(n) {
+          if (inspected >= maxShellWalk) {
+            budgetHit = true;
+            return NodeFilter.FILTER_ACCEPT;
+          }
+          inspected++;
           const node = n as HTMLElement;
           if (node.hidden || node.getAttribute('aria-hidden') === 'true') {
             return NodeFilter.FILTER_REJECT;
@@ -102,10 +109,8 @@ export function resolveInputVisualShell(
           return NodeFilter.FILTER_ACCEPT;
         },
       });
-      let walked = 0;
       let cur = walker.nextNode() as HTMLElement | null;
-      while (cur && walked < maxShellWalk) {
-        walked++;
+      while (cur && !budgetHit) {
         const tag = cur.tagName;
         if (tag === 'INPUT') {
           const t = (cur.getAttribute('type') ?? 'text').toLowerCase();

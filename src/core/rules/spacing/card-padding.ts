@@ -199,6 +199,7 @@ export function evaluateCardPaddings(
 
     const depth = cardDepthById.get(card.id) ?? 0;
     const stretchMatchedRow = stretchMatchedIds.has(card.id);
+    const stretchUnverified = unverifiedStretchIds.has(card.id);
 
     const leftBand = makeBoxRect(card.rect.left, card.rect.top, minLeft, card.rect.bottom);
     const rightBand = makeBoxRect(maxRight, card.rect.top, card.rect.right, card.rect.bottom);
@@ -217,6 +218,7 @@ export function evaluateCardPaddings(
       topBand,
       bottomBand,
       stretchMatchedRow,
+      ...(stretchUnverified ? { stretchUnverified: true } : {}),
     };
     cardPaddings.push(stat);
 
@@ -290,7 +292,7 @@ export function evaluateCardPaddings(
 
     // Rule 2a-v (P0): Single-card vertical padding asymmetry & cramped top/bottom edge
     const isStretchedBottomSpace =
-      (stretchMatchedRow || unverifiedStretchIds.has(card.id)) && padBottom > padTop && padTop >= 4;
+      (stretchMatchedRow || stretchUnverified) && padBottom > padTop && padTop >= 4;
     const bothVertInBand =
       padTop >= 4 && padBottom >= 4 && padTop <= 48 && padBottom <= 48 && !isStretchedBottomSpace;
     const oneVertCramped =

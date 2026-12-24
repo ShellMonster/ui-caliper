@@ -394,9 +394,34 @@ export async function handleConsentSurface(
           const state = {
             abortedReason: 'none' as 'none' | 'mutated' | 'captcha',
             active: true,
+            neutralized: false,
+            origDisabled: false,
+            capturedPointerId: undefined as number | undefined,
+            neutralize(pointerId?: number) {
+              if (!state.neutralized) {
+                state.neutralized = true;
+                if (btn instanceof HTMLButtonElement || btn instanceof HTMLInputElement) {
+                  state.origDisabled = btn.disabled;
+                  btn.disabled = true;
+                }
+              }
+              const pid = pointerId ?? state.capturedPointerId;
+              if (pid !== undefined && typeof btn.releasePointerCapture === 'function') {
+                try {
+                  btn.releasePointerCapture(pid);
+                } catch {
+                  // Ignore when pointer capture was not active on btn
+                }
+              }
+            },
             checkSafe(): 'ok' | 'mutated' | 'captcha' {
               if (!btn.isConnected || !banner.isConnected || !banner.contains(btn)) return 'mutated';
-              if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') return 'mutated';
+              if (
+                !state.neutralized &&
+                (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true')
+              ) {
+                return 'mutated';
+              }
               if (btn.closest('[inert], fieldset[disabled], a[href]')) return 'mutated';
               if (document.querySelector(pat.captchaSelector)) return 'captcha';
               if (CAPTCHA_RE.test((banner.textContent ?? '').slice(0, 4096))) return 'captcha';
@@ -458,11 +483,35 @@ export async function handleConsentSurface(
               if (labelledByText.length > 0) return REJECT_RE.test(labelledByText) ? 'ok' : 'mutated';
               return 'mutated';
             },
-            onClickCapture(e: Event) {
+            onDownBubble(e: Event) {
               if (!state.active) return;
+              const pid = typeof PointerEvent !== 'undefined' && e instanceof PointerEvent ? e.pointerId : undefined;
+              if (pid !== undefined) state.capturedPointerId = pid;
               const verdict = state.checkSafe();
               if (verdict !== 'ok') {
                 state.abortedReason = verdict;
+                state.neutralize(pid);
+              }
+            },
+            checkAfterDown(): 'ok' | 'mutated' | 'captcha' {
+              if (state.abortedReason !== 'none') {
+                state.neutralize();
+                return state.abortedReason;
+              }
+              const verdict = state.checkSafe();
+              if (verdict !== 'ok') {
+                state.abortedReason = verdict;
+                state.neutralize();
+                return verdict;
+              }
+              return 'ok';
+            },
+            onClickCapture(e: Event) {
+              if (!state.active) return;
+              const verdict = state.abortedReason !== 'none' ? state.abortedReason : state.checkSafe();
+              if (verdict !== 'ok') {
+                state.abortedReason = verdict;
+                state.neutralize();
                 e.preventDefault();
                 e.stopImmediatePropagation();
               }
@@ -475,11 +524,21 @@ export async function handleConsentSurface(
             },
             cleanup() {
               state.active = false;
+              window.removeEventListener('pointerdown', state.onDownBubble, false);
+              window.removeEventListener('mousedown', state.onDownBubble, false);
               window.removeEventListener('click', state.onClickCapture, true);
               window.removeEventListener('submit', state.onSubmitCapture, true);
               window.removeEventListener('reset', state.onSubmitCapture, true);
+              if (state.neutralized) {
+                if (btn instanceof HTMLButtonElement || btn instanceof HTMLInputElement) {
+                  btn.disabled = state.origDisabled;
+                }
+                state.neutralized = false;
+              }
             },
           };
+          window.addEventListener('pointerdown', state.onDownBubble, false);
+          window.addEventListener('mousedown', state.onDownBubble, false);
           window.addEventListener('click', state.onClickCapture, true);
           window.addEventListener('submit', state.onSubmitCapture, true);
           window.addEventListener('reset', state.onSubmitCapture, true);
@@ -497,9 +556,33 @@ export async function handleConsentSurface(
         if (hoverVerdict !== 'ok') {
           abortedReason = hoverVerdict;
         } else {
-          await btnEl.click({ timeout });
-          await page.waitForTimeout(150);
-          abortedReason = await guardHandle.evaluate((g) => g.abortedReason);
+          const box = await btnEl.boundingBox();
+          if (!box || box.width <= 0 || box.height <= 0) {
+            abortedReason = 'mutated';
+          } else {
+            const cx = box.x + box.width / 2;
+            const cy = box.y + box.height / 2;
+            await page.mouse.move(cx, cy);
+            await page.mouse.down();
+            try {
+              const downVerdict = await guardHandle.evaluate((g) => g.checkAfterDown());
+              if (downVerdict !== 'ok') {
+                abortedReason = downVerdict;
+                // Keep pointer over the neutralized (disabled) button when releasing mouse.up()
+                // so Blink's IsDisabledFormControl check suppresses click synthesis completely
+                // (delivering 0 click events even to pre-registered window capture listeners).
+                await page.mouse.up();
+              } else {
+                await page.mouse.up();
+                await page.waitForTimeout(150);
+                abortedReason = await guardHandle.evaluate((g) => g.abortedReason);
+              }
+            } catch (clickErr) {
+              await page.mouse.move(-10, -10).catch(() => {});
+              await page.mouse.up().catch(() => {});
+              throw clickErr;
+            }
+          }
         }
       } finally {
         await guardHandle.evaluate((g) => g.cleanup()).catch(() => {});

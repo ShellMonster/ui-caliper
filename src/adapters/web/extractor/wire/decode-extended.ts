@@ -112,8 +112,33 @@ const atomFactsArrayCheck = array(atomFactCheck, MAX_ATOM_FACTS);
  * - Delegates `capture` to v1 `unpackExtractedVisualAtomsResult`, coverage/witnesses/scopes/budgets
  *   to B1 `decodeCoverage`, and `workspace` to B3 `decodeStandards`.
  */
-export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtractResult {
+export interface DecodeExtendedOptions {
+  /**
+   * When true (standards-only v2 extraction), optional `workspace`/`styles` decode errors
+   * degrade gracefully to L0 `capture` AFTER full byte-budget (16 MiB total / 2 MiB extra),
+   * closed-envelope, `frameId`, `capture`, and `coverage` validation succeed.
+   */
+  readonly allowOptionalStandardsFallback?: boolean;
+}
+
+export function decodeExtendedExtractResult(
+  raw: unknown,
+  options: DecodeExtendedOptions = {},
+): DecodedExtendedExtractResult {
   const parsed = assertWirePayloadByteBudget(raw, MAX_WIRE_V2_TOTAL_BYTES, 'Wire v2 payload');
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new TypeError('wireV2 must be a plain object');
+  }
+  // Enforce the 2 MiB extra-section byte budget BEFORE structural field checks so an oversized
+  // malformed workspace or unknown-field coverage payload always fails with a RangeError budget error.
+  const rawRecord = parsed as Record<string, unknown>;
+  const rawExtra: Record<string, unknown> = Object.create(null);
+  for (const key of Object.keys(rawRecord)) {
+    if (key === 'wireVersion' || key === 'capture') continue;
+    rawExtra[key] = rawRecord[key];
+  }
+  assertObjectByteBudget(rawExtra, MAX_WIRE_V2_EXTRA_BYTES, 'Wire v2 extra payload');
 
   assertClosedPlainObject(parsed, 'wireV2', ALLOWED_TOP_KEYS, 'Unknown wireVersion 2 field');
 
@@ -243,13 +268,22 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
   let workspace: StandardsWorkspaceFacts | undefined;
   let styles: StandardsStyleFacts | undefined;
   if (parsed.workspace !== undefined || parsed.styles !== undefined) {
-    const decodedStd = decodeStandards({
-      version: 1,
-      ...(parsed.workspace !== undefined ? { workspace: parsed.workspace } : {}),
-      ...(parsed.styles !== undefined ? { styles: parsed.styles } : {}),
-    });
-    workspace = decodedStd.workspace;
-    styles = decodedStd.styles;
+    try {
+      const decodedStd = decodeStandards({
+        version: 1,
+        ...(parsed.workspace !== undefined ? { workspace: parsed.workspace } : {}),
+        ...(parsed.styles !== undefined ? { styles: parsed.styles } : {}),
+      });
+      workspace = decodedStd.workspace;
+      styles = decodedStd.styles;
+    } catch (err) {
+      if (
+        !options.allowOptionalStandardsFallback ||
+        (err instanceof RangeError && /exceeds limit/i.test(err.message))
+      ) {
+        throw err;
+      }
+    }
   }
 
   let dynamicStyles: DynamicStyleFacts | undefined;

@@ -1,6 +1,8 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import {
   MAX_DYNAMIC_WIRE_BYTES,
+  MAX_LANDMARK_ROLE_LEN,
+  MAX_LANDMARK_TAG_LEN,
   MAX_LANDMARKS,
   MAX_MEDIA_BREAKPOINTS,
   MAX_MEDIA_CRITICAL_WIDTH,
@@ -155,7 +157,7 @@ const nonNegFinite: Check = (value) => finite(value, '') && (value as number) >=
 const styleNodeCheck = record(
   {
     selector: nonEmptyBoundedString(MAX_STYLE_SELECTOR_LEN),
-    tag: nonEmptyBoundedString(64),
+    tag: nonEmptyBoundedString(MAX_LANDMARK_TAG_LEN),
     display: scalarStr,
     position: scalarStr,
     minWidth: scalarStr,
@@ -213,8 +215,8 @@ const styleFactsCheck = record({
 
 const landmarkEntryCheck = record({
   selector: nonEmptyBoundedString(MAX_STYLE_SELECTOR_LEN),
-  role: nonEmptyBoundedString(64),
-  tag: nonEmptyBoundedString(64),
+  role: nonEmptyBoundedString(MAX_LANDMARK_ROLE_LEN),
+  tag: nonEmptyBoundedString(MAX_LANDMARK_TAG_LEN),
   position: scalarStr,
   rect: box,
 });

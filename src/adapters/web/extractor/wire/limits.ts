@@ -84,7 +84,6 @@ export const STANDARDS_MAX_COLOR_SAMPLES = 256;
 export const STANDARDS_MAX_NESTED_CHAINS = 32;
 export const STANDARDS_MAX_FORM_PAIRS = 256;
 export const STANDARDS_MAX_STRING_LEN = 512;
-export const STANDARDS_MAX_DECODE_LIST = 256;
 
 // --- v2 Dynamic Collector Wire Limits ---
 export const MAX_STYLE_TARGETS = 128;
@@ -92,6 +91,8 @@ export const MAX_STYLE_ANCESTORS = 5;
 export const MAX_STYLE_NODES = MAX_STYLE_TARGETS * (MAX_STYLE_ANCESTORS + 1);
 export const MAX_STYLE_SELECTOR_LEN = 512;
 export const MAX_LANDMARKS = 32;
+export const MAX_LANDMARK_ROLE_LEN = 64;
+export const MAX_LANDMARK_TAG_LEN = 64;
 export const MAX_MEDIA_BREAKPOINTS = 64;
 export const MAX_MEDIA_SHEETS = 32;
 export const MAX_MEDIA_RULES = 2000;

@@ -136,7 +136,15 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
   const schemes: readonly ('light' | 'dark')[] =
     colorScheme === 'both' ? ['light', 'dark'] : [colorScheme];
 
-  const cdpUrl = input.cdpUrl ? validateCdpUrl(input.cdpUrl) : undefined;
+  if (input.mobileEmulation !== undefined && typeof input.mobileEmulation !== 'boolean') {
+    throw new TypeError(
+      `mobileEmulation must be a boolean, got ${typeof input.mobileEmulation}`,
+    );
+  }
+  if (input.cdpUrl !== undefined && (typeof input.cdpUrl !== 'string' || !input.cdpUrl.trim())) {
+    throw new RangeError('cdpUrl must be a non-empty string');
+  }
+  const cdpUrl = input.cdpUrl !== undefined ? validateCdpUrl(input.cdpUrl) : undefined;
   validateReadOnlyCdpConflicts({
     cdpUrl,
     storageState: input.storageState,

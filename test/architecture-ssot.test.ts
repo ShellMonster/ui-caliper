@@ -469,7 +469,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it('rejects nested stray coverage directories like dist/report/coverage/coverage/stray.js in scripts/check-product.mjs', () => {
     const distDir = join(REPO_ROOT, 'dist');

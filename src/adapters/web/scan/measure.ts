@@ -31,8 +31,6 @@ import {
   type DecodedExtendedExtractResult,
 } from '../extractor/wire/decode-extended.js';
 import { unpackExtractedVisualAtomsResult } from '../extractor/wire/decode.js';
-import { MAX_WIRE_V2_TOTAL_BYTES } from '../extractor/wire/limits.js';
-import { assertWirePayloadByteBudget } from '../extractor/wire/record.js';
 import type { DomExtractOptions, DomExtractResult } from '../extractor/wire/types.js';
 import type { LayerPixelIsolationPlan } from '../pixel-shields.js';
 import { extractVisualAtomsInBrowser } from '../programs/extractVisualAtomsInBrowser.js';
@@ -126,39 +124,11 @@ export async function extractView(
     includeStyles,
     includeDynamicStyles,
   });
-  if (!includeCoverage && !includeDynamicStyles && (includeWorkspace || includeStyles)) {
-    try {
-      const extended = decodeExtendedExtractResult(raw);
-      return { capture: extended.capture, extended };
-    } catch (err) {
-      // Never bypass byte-budget enforcement via the optional standards fallback.
-      if (err instanceof RangeError && /exceeds limit/i.test(err.message)) {
-        throw err;
-      }
-      // Optional L2/L3 style/workspace evidence must never drop L0 capture/atoms.
-      const parsed: unknown = assertWirePayloadByteBudget(
-        raw,
-        MAX_WIRE_V2_TOTAL_BYTES,
-        'Wire v2 payload',
-      );
-      if (
-        parsed &&
-        typeof parsed === 'object' &&
-        !Array.isArray(parsed) &&
-        (parsed as Record<string, unknown>).wireVersion === 2 &&
-        typeof (parsed as Record<string, unknown>).capture === 'object' &&
-        (parsed as Record<string, unknown>).capture !== null &&
-        !Array.isArray((parsed as Record<string, unknown>).capture)
-      ) {
-        const capture = unpackExtractedVisualAtomsResult(
-          (parsed as { readonly capture: DomExtractResult }).capture,
-        );
-        return { capture };
-      }
-      throw new RangeError('Invalid v2 wire envelope in standards extraction');
-    }
-  }
-  const extended = decodeExtendedExtractResult(raw);
+  const allowOptionalStandardsFallback =
+    !includeCoverage && !includeDynamicStyles && (includeWorkspace || includeStyles);
+  const extended = decodeExtendedExtractResult(raw, {
+    allowOptionalStandardsFallback,
+  });
   return { capture: extended.capture, extended };
 }
 

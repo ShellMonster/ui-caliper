@@ -185,7 +185,7 @@ function inspectChartMetadata(
         } else if (isNumericOrAxisTick(txt)) {
           domTicks++;
           const r = cache.getRect(parentEl);
-          if (r.width > 0 && r.height > 0 && exclude.length < 16) {
+          if (r.width > 0 && r.height > 0 && exclude.length < MAX_PLOT_EXCLUDE_BOXES) {
             exclude.push(toBoxRect(r));
           }
         } else if (

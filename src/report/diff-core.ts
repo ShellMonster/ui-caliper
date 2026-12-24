@@ -386,6 +386,90 @@ function checkVerdictLabelMatch(
     : !beforeLabel || !afterLabel || beforeLabel === afterLabel;
 }
 
+export interface PlanComparabilityResult {
+  readonly allKeys: readonly string[];
+  readonly previous: Map<string, AnyDiffView[]>;
+  readonly current: Map<string, AnyDiffView[]>;
+  readonly slotComparableMap: Map<string, boolean>;
+  readonly planComparable: boolean;
+  readonly reasons: readonly string[];
+}
+
+/**
+ * Canonical whole-plan v2 comparability evaluator shared by BOTH `diffExtendedScanViews`
+ * (MCP `layout_probe_diff`) and `diffScanFindings` (SDK) whenever views carry v2 provenance.
+ * Any missing, duplicate, failed, or incomplete sibling slot invalidates the entire plan so
+ * neither SDK nor MCP leaks a false `resolved`.
+ */
+export function evaluateV2PlanComparability(
+  before: readonly AnyDiffView[],
+  after: readonly AnyDiffView[],
+  evaluateViewCoverage: (
+    view: AnyDiffView,
+    side: 'before' | 'after',
+    reasons: Set<string>,
+  ) => string | undefined,
+): PlanComparabilityResult {
+  const globalReasons = new Set<string>();
+  if (before.length === 0) globalReasons.add('before-report-empty');
+  if (after.length === 0) globalReasons.add('after-report-empty');
+
+  const previous = indexViewsBySlot(before, true);
+  const current = indexViewsBySlot(after, true);
+  const allKeys = [...new Set([...previous.keys(), ...current.keys()])].sort();
+
+  const slotComparableMap = new Map<string, boolean>();
+  let allSlotsMatched = before.length > 0 && after.length > 0;
+
+  for (const key of allKeys) {
+    const left = previous.get(key) ?? [];
+    const right = current.get(key) ?? [];
+
+    if (left.length === 0) {
+      globalReasons.add('slot-missing-in-before');
+      allSlotsMatched = false;
+    }
+    if (right.length === 0) {
+      globalReasons.add('slot-missing-in-after');
+      allSlotsMatched = false;
+    }
+    if (left.length > 1) {
+      globalReasons.add('duplicate-slot-in-before');
+      allSlotsMatched = false;
+    }
+    if (right.length > 1) {
+      globalReasons.add('duplicate-slot-in-after');
+      allSlotsMatched = false;
+    }
+
+    let slotOk = left.length === 1 && right.length === 1;
+    if (slotOk) {
+      const lv = left[0];
+      const rv = right[0];
+      const provOk = verifyProvenancePair(lv, rv, before.length, after.length, globalReasons, true);
+      const leftCov = evaluateViewCoverage(lv, 'before', globalReasons);
+      const rightCov = evaluateViewCoverage(rv, 'after', globalReasons);
+      if (!provOk || !leftCov || !rightCov) {
+        slotOk = false;
+      } else if (leftCov !== rightCov) {
+        globalReasons.add('coverage-mismatch');
+        slotOk = false;
+      }
+    }
+    slotComparableMap.set(key, slotOk);
+  }
+
+  const reasons = [...globalReasons].sort();
+  return {
+    allKeys,
+    previous,
+    current,
+    slotComparableMap,
+    planComparable: allSlotsMatched && reasons.length === 0,
+    reasons,
+  };
+}
+
 /**
  * Evaluates all finding transitions within a single matched `(left, right)` view slot.
  */

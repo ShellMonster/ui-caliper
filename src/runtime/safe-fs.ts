@@ -177,49 +177,12 @@ export async function readBoundedJsonFile(
   return { parsed, pinned };
 }
 
-/**
- * Walks EVERY existing prefix from filesystem root down to `absPath` and rejects any symlink
- * component (except depth-1 macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
- */
-export async function assertNoSymlinkPathPrefix(
+async function walkPathPrefixNoSymlinks(
   absPath: string,
-  label = 'path',
-): Promise<void> {
+  options: { readonly mode: 'input' | 'output'; readonly label?: string },
+): Promise<{ readonly root: string; readonly deepestExistingDir?: string }> {
   const { root } = parsePath(absPath);
   const tail = absPath.slice(root.length);
-  const segments = tail.split(sep).filter(Boolean);
-
-  let cur = root;
-  for (let i = 0; i < segments.length; i++) {
-    const isLeaf = i === segments.length - 1;
-    cur = i === 0 ? `${root}${segments[i]}` : `${cur}${sep}${segments[i]}`;
-    try {
-      const info = await lstat(cur);
-      if (info.isSymbolicLink()) {
-        if (!isLeaf && i === 0 && (await isMacOsSystemRootSymlink(cur))) {
-          continue;
-        }
-        throw new RangeError(`Refusing symlink in ${label}: "${cur}"`);
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        break;
-      }
-      throw err;
-    }
-  }
-}
-
-/**
- * Walks EVERY prefix from filesystem root down to `absOutPath` and rejects any symlink component
- * (except depth-1 macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
- */
-export async function assertNoSymlinkOutputPath(
-  rawOutPath: string,
-  absOutPath: string,
-): Promise<void> {
-  const { root } = parsePath(absOutPath);
-  const tail = absOutPath.slice(root.length);
   const segments = tail.split(sep).filter(Boolean);
 
   let cur = root;
@@ -235,16 +198,23 @@ export async function assertNoSymlinkOutputPath(
           deepestExistingDir = cur;
           continue;
         }
+        if (options.mode === 'input') {
+          throw new RangeError(`Refusing symlink in ${options.label ?? 'path'}: "${cur}"`);
+        }
         throw new Error(`Refusing to write output through symlink "${cur}"`);
       }
-      if (isLeaf) {
-        if (!info.isFile()) {
-          throw new Error(`Output "${cur}" is not a regular file`);
+      if (options.mode === 'output') {
+        if (isLeaf) {
+          if (!info.isFile()) {
+            throw new Error(`Output "${cur}" is not a regular file`);
+          }
+        } else {
+          if (!info.isDirectory()) {
+            throw new Error(`Output parent "${cur}" is not a directory`);
+          }
+          deepestExistingDir = cur;
         }
-      } else {
-        if (!info.isDirectory()) {
-          throw new Error(`Output parent "${cur}" is not a directory`);
-        }
+      } else if (!isLeaf && info.isDirectory()) {
         deepestExistingDir = cur;
       }
     } catch (err) {
@@ -254,6 +224,31 @@ export async function assertNoSymlinkOutputPath(
       throw err;
     }
   }
+  return { root, deepestExistingDir };
+}
+
+/**
+ * Walks EVERY existing prefix from filesystem root down to `absPath` and rejects any symlink
+ * component (except depth-1 macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
+ */
+export async function assertNoSymlinkPathPrefix(
+  absPath: string,
+  label = 'path',
+): Promise<void> {
+  await walkPathPrefixNoSymlinks(absPath, { mode: 'input', label });
+}
+
+/**
+ * Walks EVERY prefix from filesystem root down to `absOutPath` and rejects any symlink component
+ * (except depth-1 macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
+ */
+export async function assertNoSymlinkOutputPath(
+  rawOutPath: string,
+  absOutPath: string,
+): Promise<void> {
+  const { root, deepestExistingDir } = await walkPathPrefixNoSymlinks(absOutPath, {
+    mode: 'output',
+  });
 
   const isRelativeUnderCwd =
     !rawOutPath.startsWith(root) && !relative(process.cwd(), absOutPath).startsWith('..');

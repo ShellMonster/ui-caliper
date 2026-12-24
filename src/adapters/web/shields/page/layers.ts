@@ -1,3 +1,5 @@
+import { isComposedDescendantOrSame, MAX_SHADOW_DEPTH } from '../../page-shared/composed.js';
+import { buildStructuralPath, matchesPiercedSelector } from '../../page-shared/selectors.js';
 import type {
   IsolateOtherOverlaySurfacesArgs,
   IsolateOtherOverlaySurfacesResult,
@@ -11,27 +13,6 @@ export async function isolateOtherOverlaySurfacesInBrowser(args: IsolateOtherOve
     : null;
   if (args.currentSurfaceSelector && !currentSurface) return 'layer-isolation-failed';
   const SKIP_TAGS = new Set(['HTML', 'HEAD', 'BODY']);
-
-  const buildStructuralPath = (el: Element): string => {
-    const parts: string[] = [];
-    let current: Element | null = el;
-    while (current && current !== document.documentElement) {
-      const parent: Element | null = current.parentElement;
-      const tag = current.tagName.toLowerCase();
-      if (!parent) {
-        parts.unshift(tag);
-        break;
-      }
-      const siblings = Array.from(parent.children);
-      const index = siblings.indexOf(current) + 1;
-      parts.unshift(`${tag}:nth-child(${index})`);
-      current = parent;
-    }
-    if (parts.length > 0 && parts[0] !== 'html') {
-      parts.unshift('html');
-    }
-    return parts.join(' > ');
-  };
 
   const targets = new Set<Element>();
   for (const selector of args.knownSurfaceSelectors) {
@@ -108,28 +89,6 @@ export async function isolateOtherOverlaySurfacesInBrowser(args: IsolateOtherOve
           return 'backdrop';
         }
       }
-      const MAX_SHADOW_DEPTH = 6;
-      const MAX_COMPOSED_HOPS = 48;
-      const getComposedParent = (el: Element): Element | null => {
-        const assignedSlot = (el as HTMLElement & { assignedSlot?: HTMLSlotElement | null })
-          .assignedSlot;
-        if (assignedSlot instanceof Element) return assignedSlot;
-        if (el.parentElement) return el.parentElement;
-        const root = el.getRootNode();
-        if (root instanceof ShadowRoot) return root.host;
-        return null;
-      };
-      const isComposedDescendantOrSame = (ancestor: Element, node: Element): boolean => {
-        if (ancestor === node) return true;
-        let cur: Element | null = node;
-        let hops = 0;
-        while (cur && hops < MAX_COMPOSED_HOPS) {
-          if (cur === ancestor) return true;
-          cur = getComposedParent(cur);
-          hops++;
-        }
-        return cur ? ancestor.contains(cur) : false;
-      };
       const getPiercedStackAt = (x: number, y: number): Element[] => {
         const raw = document.elementsFromPoint(x, y);
         const seen = new Set<Element>();
@@ -154,33 +113,6 @@ export async function isolateOtherOverlaySurfacesInBrowser(args: IsolateOtherOve
           pushWithShadow(el, 0);
         }
         return out;
-      };
-      const safeMatches = (el: Element, cssSelector: string): boolean => {
-        if (!cssSelector) return false;
-        try {
-          return el.matches(cssSelector);
-        } catch {
-          return false;
-        }
-      };
-      const matchesPiercedSelector = (node: Element, rawSelector: string): boolean => {
-        if (!rawSelector.includes('>>>')) {
-          return safeMatches(node, rawSelector);
-        }
-        const segments = rawSelector
-          .split('>>>')
-          .map((seg) => seg.trim().replace(/^>\s*/, '').replace(/\s*>$/, '').trim());
-        const leafSelector = segments[segments.length - 1];
-        if (!leafSelector || !safeMatches(node, leafSelector)) return false;
-        let curRoot: Node = node.getRootNode();
-        for (let i = segments.length - 2; i >= 0; i--) {
-          if (!(curRoot instanceof ShadowRoot)) return false;
-          const host = curRoot.host;
-          const seg = segments[i];
-          if (seg && !safeMatches(host, seg)) return false;
-          curRoot = host.getRootNode();
-        }
-        return true;
       };
       for (const { selector, rect } of args.probes) {
         const overlapping = remaining.filter(
@@ -208,7 +140,7 @@ export async function isolateOtherOverlaySurfacesInBrowser(args: IsolateOtherOve
 
   if (targets.size === 0) return 'none';
 
-  const selectors = Array.from(targets, buildStructuralPath).filter(Boolean);
+  const selectors = Array.from(targets, (el) => buildStructuralPath(el)).filter(Boolean);
   const win = window as unknown as {
     __lrpLayerPixelShields?: Record<string, HTMLStyleElement[]>;
   };

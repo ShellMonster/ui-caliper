@@ -1,6 +1,7 @@
 import type { Page } from 'playwright';
 import { assertNoUnsupportedDeferredOptions } from '../../core/evidence/confidence.js';
 import { VIEWPORT_PRESETS } from '../../core/geometry.js';
+import { validateExtendedWebRequestOptions } from '../../core/options-validation.js';
 import type { ViewportPreset } from '../../core/types/base.js';
 import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
 import { runScanBatch } from './scan/batch.js';
@@ -41,16 +42,15 @@ export async function analyzeOpenPage(
   assertNoUnsupportedDeferredOptions(options.analyzerOptions, 'analyzeOpenPage analyzerOptions');
   assertNoUnsupportedDeferredOptions(options.extractOptions, 'analyzeOpenPage extractOptions');
   validateViewport(viewport);
-  if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
-    throw new TypeError(
-      `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
-    );
-  }
-  if (options.extendedChecks !== undefined && typeof options.extendedChecks !== 'boolean') {
-    throw new TypeError(
-      `extendedChecks must be a boolean, got ${typeof options.extendedChecks}`,
-    );
-  }
+  validateExtendedWebRequestOptions({
+    coverageMode: options.coverageMode,
+    opticalV2: options.opticalV2,
+    rootCause: options.rootCause,
+    extendedChecks: options.extendedChecks,
+    isolateWatermarks: options.isolateWatermarks,
+    advisories: options.analyzerOptions?.advisories,
+    surface: options.analyzerOptions?.surface,
+  });
   const start = performance.now();
   const timings = newTimings();
   const dpr = await page.evaluate(() => window.devicePixelRatio || 1);

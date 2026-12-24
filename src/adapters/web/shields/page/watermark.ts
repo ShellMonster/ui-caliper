@@ -1,3 +1,4 @@
+import { buildStructuralPath } from '../../page-shared/selectors.js';
 import type { IsolateWatermarkArgs, IsolateWatermarkResult } from '../types.js';
 
 export function isolateWatermarkOverlaysInBrowser(args: IsolateWatermarkArgs): IsolateWatermarkResult {
@@ -122,33 +123,6 @@ export function isolateWatermarkOverlaysInBrowser(args: IsolateWatermarkArgs): I
       return false;
     };
     return checkEl(el) || checkEl(el.parentElement);
-  };
-
-  const buildStructuralPath = (el: Element, root: Document | ShadowRoot): string => {
-    const parts: string[] = [];
-    let cur: Element | null = el;
-    while (cur && cur !== document.documentElement) {
-      const tag = cur.tagName.toLowerCase();
-      const parent: Element | null = cur.parentElement;
-      if (!parent) {
-        if (cur.parentNode === root && root instanceof ShadowRoot) {
-          const sibs = Array.from(root.children);
-          const idx = sibs.indexOf(cur) + 1;
-          parts.unshift(`:host > ${tag}:nth-child(${idx})`);
-        } else {
-          parts.unshift(tag);
-        }
-        break;
-      }
-      const sibs = Array.from(parent.children);
-      const idx = sibs.indexOf(cur) + 1;
-      parts.unshift(`${tag}:nth-child(${idx})`);
-      cur = parent;
-    }
-    if (root === document && parts.length > 0 && parts[0] !== 'html') {
-      parts.unshift('html');
-    }
-    return parts.join(' > ');
   };
 
   const selectorsByRoot = new Map<Document | ShadowRoot, string[]>();
