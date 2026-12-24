@@ -12,8 +12,19 @@ export const finite: Check = Number.isFinite;
 export const count: Check = (value) => Number.isSafeInteger(value) && (value as number) >= 0;
 export const boundedCount = (max: number): Check => (value, path) =>
   count(value, path) && (value as number) <= max;
+export const boundedInt = (min: number, max: number): Check => (value) =>
+  Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max;
 export const oneOf = (...values: string[]): Check => (value) =>
   typeof value === 'string' && values.includes(value);
+
+/** Reads an own non-accessor data property without walking the prototype chain. */
+export function readOwnDataProp<T = unknown>(obj: object, key: string): T | undefined {
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    return undefined;
+  }
+  return desc.value as T;
+}
 
 function assertNoOwnSymbolsOrAccessors(obj: object, path: string): void {
   if (Object.getOwnPropertySymbols(obj).length > 0) {
@@ -284,9 +295,6 @@ export function assertObjectByteBudget(root: unknown, maxBytes: number, label: s
     let emitted = 0;
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
-      if (FORBIDDEN_WIRE_KEYS.has(k)) {
-        throw new TypeError(`Forbidden prototype key ${k} in ${label}`);
-      }
       const desc = Object.getOwnPropertyDescriptor(obj, k);
       if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
         throw new TypeError(`Accessor property ${k} is not allowed in ${label}`);

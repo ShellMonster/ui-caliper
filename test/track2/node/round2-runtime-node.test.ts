@@ -19,60 +19,6 @@ import {
 import { extractView } from '../../../src/adapters/web/scan/measure.js';
 import { redactSecretsInText } from '../../../src/core/url-sanitize.js';
 
-function makeMinimalV1Capture(extra?: Record<string, unknown>) {
-  return {
-    viewportWidth: 1280,
-    viewportHeight: 800,
-    devicePixelRatio: 1,
-    atoms: [
-      {
-        id: 'A-1',
-        kind: 'control',
-        subKind: 'button',
-        selector: '#btn',
-        tag: 'button',
-        label: 'OK',
-        rect: {
-          left: 10,
-          top: 10,
-          right: 90,
-          bottom: 42,
-          width: 80,
-          height: 32,
-          midX: 50,
-          midY: 26,
-        },
-        textAlign: 'center',
-        region: 'main',
-      },
-    ],
-    separators: [],
-    tableHeaderDrifts: [],
-    distortedImages: [],
-    containerOverflows: [],
-    occludedControls: [],
-    floatingBadgeRects: [],
-    opticalOcclusions: [],
-    perf: {
-      domNodesVisited: 10,
-      visibilityNodesVisited: 10,
-      supplementalNodesVisited: 0,
-      textNodesScanned: 1,
-      clipCandidatesScanned: 0,
-      atomCount: 1,
-      separatorCount: 0,
-      opticalOcclusionCount: 0,
-      truncated: false,
-      stopReason: 'complete',
-      maxDomNodes: 15000,
-      maxAtoms: 1200,
-      maxRowsPerTable: 20,
-      durationMs: 1,
-    },
-    ...(extra ?? {}),
-  };
-}
-
 describe('Round 2 Group 2 Node regressions (#7, #9, #10, #11)', () => {
   it('#7 redacts protocol-relative URLs after = or : and handles 800 trailing ) in linear time', () => {
     const out1 = redactSecretsInText(

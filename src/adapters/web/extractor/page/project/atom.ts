@@ -4,6 +4,7 @@ import { getComposedClosest, isComposedDescendantOrSame } from '../../../page-sh
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ExtractorContext } from '../context.js';
+import { parseStrictAriaHeadingLevel } from '../classify/heading.js';
 import type { TextReader } from '../read/text.js';
 import type { CandidateElement, SampleResult } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
@@ -240,8 +241,9 @@ export function projectAtoms(
       inNavContainer,
       asideEl,
       isUnpaintedOverlay,
+      isCornerDismissButton,
     );
-    const isFloatingTool = floatingAndEdge.isFloatingTool;
+    const isFloatingTool = isCornerDismissButton ? undefined : floatingAndEdge.isFloatingTool;
     const isEdgeHandle = floatingAndEdge.isEdgeHandle;
     const rawRole = item.el.getAttribute('role')?.trim().toLowerCase() || undefined;
     let headingLevel: number | undefined;
@@ -249,13 +251,7 @@ export function projectAtoms(
     if (tagHeadingMatch) {
       headingLevel = Number(tagHeadingMatch[1]);
     } else if (rawRole === 'heading') {
-      const ariaLevelRaw = item.el.getAttribute('aria-level');
-      if (ariaLevelRaw !== null) {
-        const parsedLevel = Number.parseInt(ariaLevelRaw.trim(), 10);
-        if (Number.isInteger(parsedLevel) && parsedLevel >= 1 && parsedLevel <= 6) {
-          headingLevel = parsedLevel;
-        }
-      }
+      headingLevel = parseStrictAriaHeadingLevel(item.el);
     }
     const embeddedInFieldId = forms.resolveEmbeddedInFieldId(item, rawText);
     const textLineRects = extractTextLineRects(ctx, item, st);

@@ -2,6 +2,7 @@ import type {
   StandardsStyleFacts,
   StandardsWorkspaceFacts,
 } from '../../../../core/advisories/types.js';
+import type { BoxRect } from '../../../../core/types/bounds.js';
 import { validateViewportDimensions } from '../../../../core/geometry.js';
 import { atomCheck } from './atom.js';
 import { decodeCoverage, type DecodedCoveragePayload } from './coverage/decode.js';
@@ -24,6 +25,7 @@ import {
   boundedCount,
   box,
   count,
+  readOwnDataProp,
   record,
   type Check,
 } from './record.js';
@@ -149,7 +151,12 @@ export function decodeDomExtractResult(
       throw new TypeError(`Accessor property result.${key} is not allowed`);
     }
     if (desc.value !== undefined) {
-      rawExtra[key] = desc.value;
+      Object.defineProperty(rawExtra, key, {
+        value: desc.value,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
       hasNonCoreKey = true;
       if (EXTENDED_TOP_KEYS.has(key)) hasExtendedChannel = true;
     }
@@ -183,19 +190,27 @@ export function decodeDomExtractResult(
   if (ids.size !== result.atoms.length) {
     throw new TypeError('Duplicate atoms[].id');
   }
-  const targets = result.webTargets;
-  if (targets || result.webTargetsTruncated || result.webTargetBudget) {
+  const targets = readOwnDataProp<DomExtractResult['webTargets']>(parsed, 'webTargets');
+  const webTargetsTruncated = readOwnDataProp<DomExtractResult['webTargetsTruncated']>(
+    parsed,
+    'webTargetsTruncated',
+  );
+  const webTargetBudget = readOwnDataProp<DomExtractResult['webTargetBudget']>(
+    parsed,
+    'webTargetBudget',
+  );
+  if (targets || webTargetsTruncated || webTargetBudget) {
     if (!targets) throw new TypeError('webTargetsTruncated requires webTargets');
     const indexed = Math.min(stats.signalNodesIndexed, stats.domNodesVisited);
     const limit = stats.stopReason === 'max-atoms' ? stats.candidatesSampled : HARD_MAX_ATOMS;
     if (targets.length > indexed || targets.length > limit) {
       throw new RangeError('webTargets.length exceeds indexed nodes or maxAtoms');
     }
-    if (result.webTargetBudget) {
-      const { attempted, probes } = result.webTargetBudget;
+    if (webTargetBudget) {
+      const { attempted, probes } = webTargetBudget;
       const minProbes = (attempted - targets.length) * 5 + targets.length;
       if (
-        !result.webTargetsTruncated ||
+        !webTargetsTruncated ||
         attempted < targets.length ||
         attempted >= indexed ||
         targets.length >= limit ||
@@ -206,7 +221,7 @@ export function decodeDomExtractResult(
         throw new TypeError('Inconsistent webTargetBudget and target sampling counts');
       }
     } else if (
-      result.webTargetsTruncated &&
+      webTargetsTruncated &&
       (!targets.length ||
         targets.length >= indexed ||
         (stats.stopReason === 'max-atoms'
@@ -221,7 +236,10 @@ export function decodeDomExtractResult(
         throw new TypeError('Empty or duplicate webTargets[].id');
       }
       targetIds.add(target.id);
-      for (const r of [target.rect, target.hitRect, target.visibleRect, target.visualRect]) {
+      const hitRect = readOwnDataProp<BoxRect>(target, 'hitRect');
+      const visibleRect = readOwnDataProp<BoxRect>(target, 'visibleRect');
+      const visualRect = readOwnDataProp<BoxRect>(target, 'visualRect');
+      for (const r of [target.rect, hitRect, visibleRect, visualRect]) {
         if (r && (r.width <= 0 || r.height <= 0 || r.left >= r.right || r.top >= r.bottom)) {
           throw new RangeError('webTargets[] bounds must have positive area');
         }
@@ -234,23 +252,28 @@ export function decodeDomExtractResult(
     return result;
   }
 
+  const rawCoverageProp = readOwnDataProp<unknown>(parsed, 'coverage');
   let rawCoverageExtras: Record<string, unknown> | undefined;
-  if (parsed.coverage !== undefined) {
-    assertClosedPlainObject(parsed.coverage, 'result.coverage', ALLOWED_COVERAGE_KEYS);
-    rawCoverageExtras = parsed.coverage;
+  if (rawCoverageProp !== undefined) {
+    assertClosedPlainObject(rawCoverageProp, 'result.coverage', ALLOWED_COVERAGE_KEYS);
+    rawCoverageExtras = rawCoverageProp;
   }
 
   const decodedCoverage: DecodedCoveragePayload = decodeCoverage({
     frameId: result.frameId,
-    scopes: parsed.scopes,
-    witnesses: parsed.witnesses,
-    buttonCorners: rawCoverageExtras ? rawCoverageExtras.buttonCorners : [],
-    recallFacts: rawCoverageExtras ? rawCoverageExtras.recallFacts : [],
+    scopes: readOwnDataProp(parsed, 'scopes'),
+    witnesses: readOwnDataProp(parsed, 'witnesses'),
+    buttonCorners: rawCoverageExtras ? (readOwnDataProp(rawCoverageExtras, 'buttonCorners') ?? []) : [],
+    recallFacts: rawCoverageExtras ? (readOwnDataProp(rawCoverageExtras, 'recallFacts') ?? []) : [],
     modalScope: rawCoverageExtras
-      ? rawCoverageExtras.modalScope
+      ? (readOwnDataProp(rawCoverageExtras, 'modalScope') ?? {
+          scopedToModal: false,
+          modalKind: 'none',
+          hasBackdrop: false,
+        })
       : { scopedToModal: false, modalKind: 'none', hasBackdrop: false },
-    frameSkips: rawCoverageExtras ? rawCoverageExtras.frameSkips : [],
-    budgets: parsed.budgets,
+    frameSkips: rawCoverageExtras ? (readOwnDataProp(rawCoverageExtras, 'frameSkips') ?? []) : [],
+    budgets: readOwnDataProp(parsed, 'budgets'),
   });
 
   const rootDocScopes = decodedCoverage.scopes.filter(
@@ -270,14 +293,16 @@ export function decodeDomExtractResult(
     }
   }
 
+  const rawWorkspace = readOwnDataProp<unknown>(parsed, 'workspace');
+  const rawStyles = readOwnDataProp<unknown>(parsed, 'styles');
   let workspace: StandardsWorkspaceFacts | undefined;
   let styles: StandardsStyleFacts | undefined;
-  if (parsed.workspace !== undefined || parsed.styles !== undefined) {
+  if (rawWorkspace !== undefined || rawStyles !== undefined) {
     try {
       const decodedStd = decodeStandards({
         version: 1,
-        ...(parsed.workspace !== undefined ? { workspace: parsed.workspace } : {}),
-        ...(parsed.styles !== undefined ? { styles: parsed.styles } : {}),
+        ...(rawWorkspace !== undefined ? { workspace: rawWorkspace } : {}),
+        ...(rawStyles !== undefined ? { styles: rawStyles } : {}),
       });
       workspace = decodedStd.workspace;
       styles = decodedStd.styles;
@@ -291,28 +316,31 @@ export function decodeDomExtractResult(
     }
   }
 
+  const rawDynamicStyles = readOwnDataProp<unknown>(parsed, 'dynamicStyles');
   let dynamicStyles: DynamicStyleFacts | undefined;
-  if (parsed.dynamicStyles !== undefined) {
+  if (rawDynamicStyles !== undefined) {
     const decodedDyn = decodeDynamic({
-      styles: parsed.dynamicStyles,
+      styles: rawDynamicStyles,
     });
     dynamicStyles = decodedDyn.styles;
   }
+
+  const pageMeta = readOwnDataProp<DomExtractResult['pageMeta']>(parsed, 'pageMeta');
+  const opticalOcclusions = readOwnDataProp<DomExtractResult['opticalOcclusions']>(
+    parsed,
+    'opticalOcclusions',
+  );
 
   return {
     frameId: decodedCoverage.frameId,
     viewport: result.viewport,
     atoms: result.atoms,
     stats: result.stats,
-    ...(result.pageMeta !== undefined ? { pageMeta: result.pageMeta } : {}),
-    ...(result.opticalOcclusions !== undefined
-      ? { opticalOcclusions: result.opticalOcclusions }
-      : {}),
-    ...(result.webTargets !== undefined ? { webTargets: result.webTargets } : {}),
-    ...(result.webTargetsTruncated !== undefined
-      ? { webTargetsTruncated: result.webTargetsTruncated }
-      : {}),
-    ...(result.webTargetBudget !== undefined ? { webTargetBudget: result.webTargetBudget } : {}),
+    ...(pageMeta !== undefined ? { pageMeta } : {}),
+    ...(opticalOcclusions !== undefined ? { opticalOcclusions } : {}),
+    ...(targets !== undefined ? { webTargets: targets } : {}),
+    ...(webTargetsTruncated !== undefined ? { webTargetsTruncated } : {}),
+    ...(webTargetBudget !== undefined ? { webTargetBudget } : {}),
     scopes: decodedCoverage.scopes,
     witnesses: decodedCoverage.witnesses,
     ...(rawCoverageExtras !== undefined

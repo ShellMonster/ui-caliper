@@ -31,6 +31,7 @@ import {
   assertWirePayloadByteBudget,
   boolean,
   boundedCount,
+  boundedInt,
   box,
   finite,
   oneOf,
@@ -299,7 +300,7 @@ const recallFactCheck = record(
     rect: box,
   },
   {
-    headingLevel: boundedCount(6),
+    headingLevel: boundedInt(1, 6),
     multiline: boolean,
     role: boundedString,
   },

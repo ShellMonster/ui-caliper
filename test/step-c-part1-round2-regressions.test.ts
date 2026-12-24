@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { decodeCoverage } from '../src/adapters/web/extractor/wire/coverage/decode.js';
 import {
   decodeDomExtractResult,
   MAX_WIRE_EXTRA_BYTES,
@@ -422,5 +423,92 @@ describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
     expect(Buffer.byteLength(quoteLabel9MiB, 'utf8')).toBeLessThan(MAX_WIRE_TOTAL_BYTES);
     expect(() => decodeDomExtractResult(envQuotes)).toThrow(/exceeds limit/i);
     expect(() => decodeDomExtractResult(JSON.stringify(envQuotes))).toThrow(/exceeds limit/i);
+  });
+
+  it('[Astra PR1 #3, #4, #5] rejects recallFacts[].headingLevel outside 1..6, throws RangeError on oversized constructor key, and ignores Object.prototype.webTargets getters', () => {
+    // #3: recallFacts[].headingLevel MUST be integer 1..6 (reject 0, 7, 1.5 in both object and JSON forms)
+    const makeRecallCoverage = (headingLevel: unknown) => ({
+      frameId: 'frame:0',
+      scopes: [
+        {
+          id: 'doc:0',
+          kind: 'document',
+          compareGroup: 'doc:0',
+          transform: [1, 0, 0, 1, 0, 0],
+          clip: makeBoxRect(0, 0, 1280, 800),
+        },
+      ],
+      witnesses: [],
+      buttonCorners: [],
+      recallFacts: [
+        {
+          id: 'R-1',
+          kind: 'heading-h4-or-aria',
+          selector: '#h',
+          rect: makeBoxRect(10, 10, 200, 36),
+          headingLevel,
+        },
+      ],
+      modalScope: { scopedToModal: false, modalKind: 'none', hasBackdrop: false },
+      frameSkips: [],
+      budgets: {
+        coverCandidates: 0,
+        coverRays: 0,
+        tokenRangeProbes: 0,
+        truncated: false,
+        truncatedChannels: [],
+      },
+    });
+    expect(decodeCoverage(makeRecallCoverage(4)).recallFacts[0]?.headingLevel).toBe(4);
+    for (const badLevel of [0, 7, 1.5]) {
+      const badCov = makeRecallCoverage(badLevel);
+      expect(() => decodeCoverage(badCov)).toThrow(TypeError);
+      expect(() => decodeCoverage(JSON.stringify(badCov))).toThrow(TypeError);
+    }
+
+    // #4: { styles: { constructor: "x".repeat(2097153) } } MUST throw RangeError (2 MiB budget), NOT TypeError!
+    const oversizedProtoKey = { styles: { constructor: 'x'.repeat(MAX_WIRE_EXTRA_BYTES + 1) } };
+    expect(() => decodeDomExtractResult(oversizedProtoKey)).toThrow(RangeError);
+    expect(() => decodeDomExtractResult(oversizedProtoKey)).toThrow(/exceeds limit/i);
+    expect(() => decodeDomExtractResult(JSON.stringify(oversizedProtoKey))).toThrow(RangeError);
+    expect(() => decodeDomExtractResult(JSON.stringify(oversizedProtoKey))).toThrow(/exceeds limit/i);
+
+    // #5: Missing optional keys like webTargets MUST NEVER invoke Object.prototype getters
+    let protoGetterInvoked = 0;
+    Object.defineProperty(Object.prototype, 'webTargets', {
+      configurable: true,
+      get() {
+        protoGetterInvoked++;
+        throw new Error('Object.prototype.webTargets getter invoked');
+      },
+    });
+    try {
+      const coreOnly = {
+        frameId: 'frame:0',
+        viewport: { width: 1280, height: 800 },
+        atoms: [],
+        stats: {
+          domNodesVisited: 5,
+          prunedSubtrees: 0,
+          tableRowsSampled: 0,
+          virtualItemsSampled: 0,
+          extractTimeMs: 1,
+          budgetReached: false,
+          stopReason: 'complete',
+          candidatesSampled: 0,
+          probedOpticalAtomIds: [],
+          supplementalNodesVisited: 0,
+          supplementalBudgetReached: false,
+          signalNodesIndexed: 2,
+          textNodesScanned: 0,
+          clipScanned: 0,
+        },
+      };
+      expect(decodeDomExtractResult(coreOnly).atoms).toEqual([]);
+      expect(decodeDomExtractResult(makeValidPayload()).atoms).toHaveLength(2);
+      expect(protoGetterInvoked).toBe(0);
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).webTargets;
+    }
   });
 });

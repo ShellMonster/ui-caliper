@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
+import { analyzeHeadingHierarchyInversions } from '../../../src/core/dynamic/heading.js';
 import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { decodePng } from '../../../src/core/png-codec.js';
@@ -182,6 +183,70 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
               (f.subject.selector === '#long-modal-title' && f.anchor.selector === '#dlg-close')),
         ),
       ).toBe(true);
+
+      // Fixed-position corner dismiss button MUST ALSO keep isFloatingTool=undefined and catch element-overlap!
+      await page.setContent(`<!doctype html><html><head><style>
+        * { box-sizing: border-box; }
+        body { margin: 24px; font-family: sans-serif; background: #fff; }
+        .modal { position: relative; width: 320px; padding: 16px 20px; border: 1px solid #cbd5e1; background: #fff; }
+        .modal h2 { margin: 0 0 12px; font-size: 18px; line-height: 24px; white-space: nowrap; }
+        .fixed-close { position: fixed; top: 39px; left: 303px; width: 28px; height: 28px; border: 1px solid #cbd5e1; background: #fff; }
+      </style></head><body>
+        <div role="dialog" aria-modal="true" id="fixed-overlap-dlg" class="modal">
+          <h2 id="fixed-modal-title">Very Long Fixed Modal Configuration Header Title</h2>
+          <button id="dlg-close" class="fixed-close" type="button" aria-label="Close">×</button>
+          <p style="margin:0;font-size:14px;">Dialog body text.</p>
+        </div>
+      </body></html>`);
+      const fixedCap = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const fixedClose = fixedCap.atoms.find((a) => a.selector === '#dlg-close');
+      expect(fixedClose?.isCornerDismissButton).toBe(true);
+      expect(fixedClose?.isFloatingTool).toBeUndefined();
+      const fixedAnalysis = analyzeAtomsAndOptical({
+        ...fixedCap,
+        checkPillOptical: false,
+      });
+      expect(
+        fixedAnalysis.findings.some(
+          (f) =>
+            f.rule === 'element-overlap' &&
+            ((f.subject.selector === '#dlg-close' && f.anchor.selector === '#fixed-modal-title') ||
+              (f.subject.selector === '#fixed-modal-title' && f.anchor.selector === '#dlg-close')),
+        ),
+      ).toBe(true);
+
+      // Strict ARIA heading projection: div[role="heading"][aria-level="1..6"] projects headingLevel & triggers heading-inversion; invalid levels ("1.5","0","7") rejected!
+      await page.setContent(`<!doctype html><html><body style="margin:24px;font-family:sans-serif;">
+        <section id="aria-sec">
+          <div id="aria-h1" role="heading" aria-level="1" style="font-size:18px;line-height:24px;">Section Title</div>
+          <div id="aria-h2" role="heading" aria-level="2" style="font-size:30px;line-height:36px;margin-top:8px;">Larger Subheading</div>
+          <div id="aria-bad-float" role="heading" aria-level="1.5" style="font-size:20px;">Bad Float</div>
+          <div id="aria-bad-zero" role="heading" aria-level="0" style="font-size:20px;">Bad Zero</div>
+          <div id="aria-bad-seven" role="heading" aria-level="7" style="font-size:20px;">Bad Seven</div>
+        </section>
+      </body></html>`);
+      const ariaCap = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const h1Atom = ariaCap.atoms.find((a) => a.selector === '#aria-h1');
+      const h2Atom = ariaCap.atoms.find((a) => a.selector === '#aria-h2');
+      expect(h1Atom).toMatchObject({ kind: 'heading', subKind: 'heading', headingLevel: 1 });
+      expect(h2Atom).toMatchObject({ kind: 'heading', subKind: 'heading', headingLevel: 2 });
+      expect(ariaCap.atoms.find((a) => a.selector === '#aria-bad-float')).toBeUndefined();
+      expect(ariaCap.atoms.find((a) => a.selector === '#aria-bad-zero')).toBeUndefined();
+      expect(ariaCap.atoms.find((a) => a.selector === '#aria-bad-seven')).toBeUndefined();
+
+      const ariaInversions = analyzeHeadingHierarchyInversions(ariaCap.atoms, 'en');
+      expect(ariaInversions).toHaveLength(1);
+      expect(ariaInversions[0]).toMatchObject({
+        kind: 'heading-hierarchy-inversion',
+        higherLevel: 1,
+        lowerLevel: 2,
+        higherLevelSelector: '#aria-h1',
+        lowerLevelSelector: '#aria-h2',
+      });
     } finally {
       await page.close();
     }

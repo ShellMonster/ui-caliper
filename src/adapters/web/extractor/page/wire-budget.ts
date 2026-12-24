@@ -53,7 +53,6 @@ export function measureJsonUtf8Bytes(root: unknown, limit: number): number {
 }
 
 export interface WireExtraBudget {
-  readonly remaining: () => number;
   readonly charge: (value: unknown) => void;
   readonly trimArray: <T>(items: T[], channel: string, truncatedChannels: string[]) => T[];
   readonly fitOptional: <T>(
@@ -69,7 +68,6 @@ export function createWireExtraBudget(
 ): WireExtraBudget {
   let used = initialOverheadBytes;
   return {
-    remaining: () => Math.max(0, maxBytes - used),
     charge: (value: unknown) => {
       used += measureJsonUtf8Bytes(value, maxBytes);
     },

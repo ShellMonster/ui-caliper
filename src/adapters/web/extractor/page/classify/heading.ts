@@ -1,13 +1,27 @@
 import { toBoxRect } from '../../../page-shared/realm.js';
 import type { CandidateElement } from '../context.js';
 
+/** Parses ARIA `aria-level` strictly as an integer `"1".."6"` (rejecting `"1.5"`, `"0"`, `"7"`). */
+export function parseStrictAriaHeadingLevel(el: Element): number | undefined {
+  const raw = el.getAttribute('aria-level');
+  if (raw === null) return undefined;
+  const trimmed = raw.trim();
+  if (!/^[1-6]$/.test(trimmed)) return undefined;
+  return Number(trimmed);
+}
+
 export function tryClassifyHeading(
   el: HTMLElement,
   rect: DOMRect,
   seenAtomElements: Set<HTMLElement>,
   candidateElements: CandidateElement[],
 ): boolean {
-  if (el.tagName !== 'H1' && el.tagName !== 'H2' && el.tagName !== 'H3') return false;
+  const isNativeHeading = el.tagName === 'H1' || el.tagName === 'H2' || el.tagName === 'H3';
+  const isAriaHeading =
+    !isNativeHeading &&
+    (el.getAttribute('role') ?? '').trim().toLowerCase() === 'heading' &&
+    parseStrictAriaHeadingLevel(el) !== undefined;
+  if (!isNativeHeading && !isAriaHeading) return false;
   if (
     rect.width >= 20 &&
     rect.height >= 14 &&

@@ -390,11 +390,13 @@ export function resolveFloatingAndEdgeHandle(
   inNavContainer: boolean,
   asideEl: HTMLElement | null,
   isUnpaintedOverlay: boolean,
+  isCornerDismissButton?: boolean,
 ): { isFloatingTool?: boolean; isEdgeHandle?: boolean } {
   const { rootScope, vw, vh, getRect, getStyle } = ctx;
   let isFloatingTool: boolean | undefined;
   let isEdgeHandle: boolean | undefined;
   if (
+    isCornerDismissButton ||
     item.kind !== 'control' ||
     closestPageHeader ||
     inPageHeader ||

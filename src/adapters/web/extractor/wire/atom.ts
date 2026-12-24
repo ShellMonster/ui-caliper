@@ -6,6 +6,7 @@ import {
 import {
   array,
   boolean,
+  boundedInt,
   box,
   count,
   edges,
@@ -75,8 +76,7 @@ export const atomCheck = record(
     inPageHeader: boolean,
     isFloatingTool: boolean,
     isCornerDismissButton: boolean,
-    headingLevel: (value) =>
-      Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 6,
+    headingLevel: boundedInt(1, 6),
     isEdgeHandle: boolean,
     clipsOverflow: boolean,
     isUnpaintedOverlay: boolean,
