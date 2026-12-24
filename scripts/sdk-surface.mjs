@@ -38,49 +38,24 @@ const sdk = await import(pathToFileURL(join(base, 'dist/index.js')).href);
 const report = {
   values: Object.keys(sdk).sort(),
   types: distTypes,
+  coreRules: sdk.CORE_FINDING_RULES,
+  extendedOnlyRules: sdk.EXTENDED_ONLY_FINDING_RULES,
   rules: sdk.FINDING_RULES,
-  extendedRules: sdk.EXTENDED_FINDING_RULES,
   guidelineKeys: Object.keys(sdk.GUIDELINE_CATALOG).sort(),
 };
 if (process.argv.includes('--capture')) {
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 } else {
-  // 1. Strict superset backwards-compatibility against frozen 0.8.1 public API
-  const want081 = JSON.parse(readFileSync('test/fixtures/public-api-081.json', 'utf8'));
-  for (const key of ['values', 'types']) {
-    const missing = want081[key].filter((x) => !report[key].includes(x));
-    assert.deepEqual(missing, [], 'missing 0.8.1 ' + key);
+  const want = JSON.parse(readFileSync('test/fixtures/public-api.json', 'utf8'));
+  for (const key of ['values', 'types', 'coreRules', 'extendedOnlyRules', 'rules', 'guidelineKeys']) {
+    assert.deepEqual(report[key], want[key], 'public-api ' + key);
   }
-  assert.deepEqual(report.rules, want081.rules, '0.8.1 FINDING_RULES must stay exact 42');
-  assert.deepEqual(
-    report.guidelineKeys,
-    want081.guidelineKeys,
-    '0.8.1 GUIDELINE_CATALOG keys must stay exact',
-  );
-  assert.equal(report.rules.length, 42);
+  assert.equal(report.coreRules.length, 42);
+  assert.equal(report.extendedOnlyRules.length, 4);
+  assert.equal(report.rules.length, 46);
   assert.deepEqual(Object.keys(sdk.RULE_CATALOG).sort(), [...report.rules].sort());
 
-  // 2. Strict superset backwards-compatibility against frozen 0.8.3 public API
-  const want083 = JSON.parse(readFileSync('test/fixtures/public-api-083.json', 'utf8'));
-  for (const key of ['values', 'types']) {
-    const missing = want083[key].filter((x) => !report[key].includes(x));
-    assert.deepEqual(missing, [], 'missing 0.8.3 ' + key);
-  }
-  assert.deepEqual(
-    report.extendedRules,
-    want083.extendedRules,
-    '0.8.3 EXTENDED_FINDING_RULES must stay exact 46',
-  );
-  assert.equal(report.extendedRules.length, 46);
-  assert.deepEqual(Object.keys(sdk.EXTENDED_RULE_CATALOG).sort(), [...report.extendedRules].sort());
-
-  // 3. Exact equality against 0.8.4 public API golden (catches any accidental leaks immediately)
-  const want084 = JSON.parse(readFileSync('test/fixtures/public-api-084.json', 'utf8'));
-  for (const key of ['values', 'types', 'rules', 'extendedRules', 'guidelineKeys']) {
-    assert.deepEqual(report[key], want084[key], '0.8.4 ' + key);
-  }
-
-  // 4. Strict TypeScript consumer compile check for 0.8.1 legacy, 0.8.3 additive, and 0.8.4 additive signatures
+  // Strict TypeScript consumer compile check against unified v0.9.0 SDK surface
   const tmp = mkdtempSync(join(tmpdir(), 'caliper-sdk-surface-'));
   try {
     symlinkSync(join(base, 'node_modules'), join(tmp, 'node_modules'));

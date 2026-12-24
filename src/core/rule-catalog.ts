@@ -1,7 +1,8 @@
-import { LEGACY_RULE_COPY_081, type RuleBilingualCopy } from './rule-copy.js';
+import { CORE_RULE_COPY, type RuleBilingualCopy } from './rule-copy.js';
 import type { FindingAxis, PlatformKind, ReportLang } from './types/base.js';
 
-export const FINDING_RULES = [
+/** Core L0 rules enabled by default (42 rules). */
+export const CORE_FINDING_RULES = [
   // 1. Sparse Pixel Rails & Dimension Alignment (6 rules)
   'x-rail-left-drift',
   'x-rail-right-drift',
@@ -51,7 +52,27 @@ export const FINDING_RULES = [
   'popover-viewport-overflow',
 ] as const;
 
+export type CoreFindingRule = (typeof CORE_FINDING_RULES)[number];
+
+/** Opt-in Web L0 rules enabled via `--extended-checks` (4 rules). */
+export const EXTENDED_ONLY_FINDING_RULES = [
+  'sibling-text-occluded',
+  'empty-chart-canvas',
+  'token-mid-break',
+  'sticky-column-mid-clip',
+] as const;
+
+export type ExtendedOnlyFindingRule = (typeof EXTENDED_ONLY_FINDING_RULES)[number];
+
+/** Complete canonical L0 rule list (42 core + 4 opt-in extended = 46 rules). */
+export const FINDING_RULES = [
+  ...CORE_FINDING_RULES,
+  ...EXTENDED_ONLY_FINDING_RULES,
+] as const;
+
 export type FindingRule = (typeof FINDING_RULES)[number];
+
+export type RuleTier = 'core' | 'extended';
 
 export type RuleDeltaKind =
   | 'unit'
@@ -59,7 +80,8 @@ export type RuleDeltaKind =
   | 'contrast-ratio'
   | 'surface-luminance'
   | 'aspect-ratio'
-  | 'line-count';
+  | 'line-count'
+  | 'ratio';
 
 export type RuleEvidenceMeasurement = 'geometry' | 'pixels' | 'pixel-estimate' | 'none';
 
@@ -75,6 +97,7 @@ export type RuleLimitationKey =
 
 export interface RuleDescriptor {
   readonly rule: FindingRule;
+  readonly tier: RuleTier;
   readonly axis: FindingAxis;
   readonly applicablePlatforms: readonly PlatformKind[];
   readonly deltaKind: RuleDeltaKind;
@@ -84,6 +107,19 @@ export interface RuleDescriptor {
   readonly defaultLimitations: readonly RuleLimitationKey[];
   /** Suppress the redundant `spacing:` debug line in HTML when the diagnosis already displays its exact unit. */
   readonly hideSpacingNoteInHtml?: boolean;
+  readonly label: Readonly<Record<ReportLang, string>>;
+  readonly remediation: Readonly<Record<ReportLang, string>>;
+}
+
+interface CoreRuleBase {
+  readonly rule: CoreFindingRule;
+  readonly axis: FindingAxis;
+  readonly applicablePlatforms: readonly PlatformKind[];
+  readonly deltaKind: RuleDeltaKind;
+  readonly spacingMeasuredUnitKind?: 'unit' | 'area-unit';
+  readonly defaultMeasurement: RuleEvidenceMeasurement;
+  readonly defaultLimitations: readonly RuleLimitationKey[];
+  readonly hideSpacingNoteInHtml?: boolean;
 }
 
 const ALL_PLATFORMS: readonly PlatformKind[] = ['web', 'ios', 'android', 'macos'];
@@ -91,7 +127,19 @@ const MOBILE_PLATFORMS: readonly PlatformKind[] = ['ios', 'android'];
 const DESKTOP_PLATFORMS: readonly PlatformKind[] = ['web', 'macos'];
 const WEB_ONLY: readonly PlatformKind[] = ['web'];
 
-function defineRule(descriptor: RuleDescriptor): RuleDescriptor {
+const VERIFIED_CORE_COPY: Readonly<Record<CoreFindingRule, RuleBilingualCopy>> = CORE_RULE_COPY;
+
+function defineRule(descriptor: CoreRuleBase): RuleDescriptor {
+  const copy = VERIFIED_CORE_COPY[descriptor.rule];
+  return {
+    ...descriptor,
+    tier: 'core',
+    label: copy.label,
+    remediation: copy.remediation,
+  };
+}
+
+function defineExtendedRule(descriptor: RuleDescriptor): RuleDescriptor {
   return descriptor;
 }
 
@@ -446,50 +494,11 @@ export const RULE_CATALOG: Readonly<Record<FindingRule, RuleDescriptor>> = {
     defaultMeasurement: 'geometry',
     defaultLimitations: [],
   }),
-};
 
-/** 0.8.3 additive L0 web rules (kept separate from frozen 42-rule `FINDING_RULES`). */
-export const ADDED_FINDING_RULES_083 = [
-  'sibling-text-occluded',
-  'empty-chart-canvas',
-  'token-mid-break',
-  'sticky-column-mid-clip',
-] as const;
-
-export type AddedFindingRule083 = (typeof ADDED_FINDING_RULES_083)[number];
-
-/** Complete read-only 0.8.3 L0 rule list (42 legacy + 4 added = 46 rules). */
-export const EXTENDED_FINDING_RULES = [
-  ...FINDING_RULES,
-  ...ADDED_FINDING_RULES_083,
-] as const;
-
-export type ExtendedFindingRule = (typeof EXTENDED_FINDING_RULES)[number];
-
-export type ExtendedRuleDeltaKind = RuleDeltaKind | 'ratio';
-
-export interface ExtendedRuleDescriptor {
-  readonly rule: ExtendedFindingRule;
-  readonly introducedIn: '0.8.1' | '0.8.3';
-  readonly axis: FindingAxis;
-  readonly applicablePlatforms: readonly PlatformKind[];
-  readonly deltaKind: ExtendedRuleDeltaKind;
-  readonly spacingMeasuredUnitKind?: 'unit' | 'area-unit';
-  readonly defaultMeasurement: RuleEvidenceMeasurement;
-  readonly defaultLimitations: readonly RuleLimitationKey[];
-  readonly hideSpacingNoteInHtml?: boolean;
-  readonly label: Readonly<Record<ReportLang, string>>;
-  readonly remediation: Readonly<Record<ReportLang, string>>;
-}
-
-function defineExtendedRule(descriptor: ExtendedRuleDescriptor): ExtendedRuleDescriptor {
-  return descriptor;
-}
-
-const ADDED_RULE_DESCRIPTORS_083: Readonly<Record<AddedFindingRule083, ExtendedRuleDescriptor>> = {
+  // 6. Opt-In Extended Web L0 Rules (--extended-checks)
   'sibling-text-occluded': defineExtendedRule({
     rule: 'sibling-text-occluded',
-    introducedIn: '0.8.3',
+    tier: 'extended',
     axis: 'spacing',
     applicablePlatforms: WEB_ONLY,
     deltaKind: 'unit',
@@ -507,7 +516,7 @@ const ADDED_RULE_DESCRIPTORS_083: Readonly<Record<AddedFindingRule083, ExtendedR
   }),
   'empty-chart-canvas': defineExtendedRule({
     rule: 'empty-chart-canvas',
-    introducedIn: '0.8.3',
+    tier: 'extended',
     axis: 'optical',
     applicablePlatforms: WEB_ONLY,
     deltaKind: 'ratio',
@@ -525,7 +534,7 @@ const ADDED_RULE_DESCRIPTORS_083: Readonly<Record<AddedFindingRule083, ExtendedR
   }),
   'token-mid-break': defineExtendedRule({
     rule: 'token-mid-break',
-    introducedIn: '0.8.3',
+    tier: 'extended',
     axis: 'spacing',
     applicablePlatforms: WEB_ONLY,
     deltaKind: 'line-count',
@@ -543,7 +552,7 @@ const ADDED_RULE_DESCRIPTORS_083: Readonly<Record<AddedFindingRule083, ExtendedR
   }),
   'sticky-column-mid-clip': defineExtendedRule({
     rule: 'sticky-column-mid-clip',
-    introducedIn: '0.8.3',
+    tier: 'extended',
     axis: 'spacing',
     applicablePlatforms: WEB_ONLY,
     deltaKind: 'unit',
@@ -558,24 +567,4 @@ const ADDED_RULE_DESCRIPTORS_083: Readonly<Record<AddedFindingRule083, ExtendedR
       en: 'Adjust adjacent column widths, header copy, or sticky offset so the pinned column does not slice header text at initial scroll.',
     },
   }),
-};
-
-const VERIFIED_LEGACY_COPY: Readonly<Record<FindingRule, RuleBilingualCopy>> = LEGACY_RULE_COPY_081;
-
-const legacyEntries = Object.fromEntries(
-  FINDING_RULES.map((rule) => [
-    rule,
-    {
-      ...RULE_CATALOG[rule],
-      introducedIn: '0.8.1' as const,
-      label: VERIFIED_LEGACY_COPY[rule].label,
-      remediation: VERIFIED_LEGACY_COPY[rule].remediation,
-    },
-  ]),
-) as Record<FindingRule, ExtendedRuleDescriptor>;
-
-/** Single-source-of-truth read-only catalog covering all 46 L0 rules (42 legacy + 4 0.8.3). */
-export const EXTENDED_RULE_CATALOG: Readonly<Record<ExtendedFindingRule, ExtendedRuleDescriptor>> = {
-  ...legacyEntries,
-  ...ADDED_RULE_DESCRIPTORS_083,
 };

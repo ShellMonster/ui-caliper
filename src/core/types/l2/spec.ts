@@ -1,10 +1,15 @@
 import type { CoordUnit, LayoutDirection, PlatformKind } from '../base.js';
 import type { BodyMargins } from '../bounds.js';
+import type {
+  DesignTokenSet,
+  LayoutScope,
+  LayoutWidthRange,
+  SiteConventionsSpec,
+} from './tokens.js';
+
+export type { LayoutScope, LayoutWidthRange };
 
 export type LayoutReference = 'viewport' | 'contentPane' | 'safeContentPane';
-
-/** Exact metadata match only. Selectors are never executed. */
-export type LayoutScope = string | { readonly testId: string } | { readonly regionId: string } | { readonly selector: string };
 
 export interface PageMarginSpec {
   readonly unit: CoordUnit;
@@ -23,14 +28,17 @@ export interface LayoutSpecRule {
   readonly reference: LayoutReference;
   readonly direction?: LayoutDirection;
   /** Window width in platform logical units. */
-  readonly width?: { readonly min?: number; readonly maxExclusive?: number };
+  readonly width?: LayoutWidthRange;
   readonly pageMargin: PageMarginSpec;
   readonly excludeRoles?: readonly string[];
 }
 
+/** Canonical L2 layout, design-token, and convention specification (`version: 2`). */
 export interface LayoutSpec {
-  readonly version: 1;
-  readonly rules: readonly LayoutSpecRule[];
+  readonly version: 2;
+  readonly rules?: readonly LayoutSpecRule[];
+  readonly designTokens?: readonly DesignTokenSet[];
+  readonly conventions?: SiteConventionsSpec;
 }
 
 export interface SpecViolation {

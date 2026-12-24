@@ -15,7 +15,7 @@ import {
   sanitizeBorderlessNavLinkInkRect,
 } from '../../../src/core/optical/v2/action-text.js';
 import {
-  runActionTextSlice083,
+  runActionTextContrast,
   runOpticalV2,
 } from '../../../src/core/optical/v2/run.js';
 import {
@@ -405,7 +405,7 @@ describe('Optical Engine v2 — Borderless Action Text & Nav-Link Guard', () => 
       witnesses: { state: 'measured', data: [witness], truncated: false },
     });
 
-    const slice083 = runActionTextSlice083(ctx, img);
+    const slice083 = runActionTextContrast(ctx, img);
     expect(slice083.findings).toHaveLength(1);
     expect(slice083.probeVerdicts[0].state).toBe('failed');
     // True WCAG contrast of #555 on #222 is 2.13:1 (must NOT jump to white page and report 15.91!)

@@ -6,24 +6,23 @@ import { describe, expect, it } from 'vitest';
 import { collectActionWitnesses } from '../src/adapters/web/extractor/page/coverage/action.js';
 import { createSharedCoverageBudget } from '../src/adapters/web/extractor/page/coverage/safe-proto.js';
 import { decodeDomExtractResult } from '../src/adapters/web/extractor/wire/decode.js';
-import { UNSUPPORTED_DEFERRED_OPTIONS_084 } from '../src/core/evidence/confidence.js';
+import { UNSUPPORTED_DEFERRED_OPTIONS } from '../src/core/options-validation.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import { inspectChartPlotPixels } from '../src/core/pixel-fallback.js';
 import {
   analyzeAtomsAndOptical,
   analyzeOpenPage,
+  CORE_FINDING_RULES,
   createPixelImage,
   diffScanFindings,
-  EXTENDED_FINDING_RULES,
-  EXTENDED_RULE_CATALOG,
   FINDING_RULES,
   handleMcpJsonRpc,
   RULE_CATALOG,
   runDevAndScan,
   scanUrls,
-  type ExtendedScanView,
   type PixelImage,
   type ProbeVerdict,
+  type ScanView,
   type VisualAtom,
 } from '../src/index.js';
 import { parseCliScanArgs } from '../src/interfaces/cli/parse-argv.js';
@@ -289,7 +288,7 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
       label: string,
       state: 'failed' | 'passed',
       includeFinding: boolean,
-    ): ExtendedScanView => {
+    ): ScanView => {
       const rect = makeBoxRect(40, 120, 130, 146);
       const subject: VisualAtom = {
         id: 'ACT-1',
@@ -545,7 +544,7 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
       { extendedChecks: true },
     );
     expect(overridden.webOptions.extendedChecks).toBe(false);
-    expect(overridden.explicitWebOnly083FlagsUsed).toBe(true);
+    expect(overridden.explicitWebOnlyExtendedFlagsUsed).toBe(true);
 
     // Preserves config true when CLI omits flag
     const inherited = await parseCliScanArgs('scan', ['http://127.0.0.1:4173'], {
@@ -560,7 +559,7 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
   });
 
   it('[#9] actively rejects unimplemented unknown options across SDK, schema, and privileged options in MCP', async () => {
-    for (const key of UNSUPPORTED_DEFERRED_OPTIONS_084) {
+    for (const key of UNSUPPORTED_DEFERRED_OPTIONS) {
       const value = true;
 
       // scanUrls rejects immediately before launching Chromium
@@ -624,14 +623,13 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
     }
   });
 
-  it('[#10] populates complete bilingual label & remediation for all 46 rules in EXTENDED_RULE_CATALOG', () => {
-    expect(FINDING_RULES).toHaveLength(42);
-    expect(Object.keys(RULE_CATALOG)).toHaveLength(42);
-    expect(EXTENDED_FINDING_RULES).toHaveLength(46);
-    expect(Object.keys(EXTENDED_RULE_CATALOG)).toHaveLength(46);
+  it('[#10] populates complete bilingual label & remediation for all 46 rules in RULE_CATALOG', () => {
+    expect(CORE_FINDING_RULES).toHaveLength(42);
+    expect(FINDING_RULES).toHaveLength(46);
+    expect(Object.keys(RULE_CATALOG)).toHaveLength(46);
 
-    for (const rule of EXTENDED_FINDING_RULES) {
-      const desc = EXTENDED_RULE_CATALOG[rule];
+    for (const rule of FINDING_RULES) {
+      const desc = RULE_CATALOG[rule];
       expect(desc, `missing descriptor for ${rule}`).toBeDefined();
       expect(desc.label.en.trim().length, `${rule} label.en`).toBeGreaterThan(2);
       expect(desc.label.zh.trim().length, `${rule} label.zh`).toBeGreaterThan(2);

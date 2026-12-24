@@ -19,8 +19,8 @@ import {
   handleMcpJsonRpc,
   runDevAndScan,
   scanUrls,
-  type ExtendedScanView,
   type ProbeVerdict,
+  type ScanView,
   type VisualAtom,
 } from '../src/index.js';
 import { parseScanRequest } from '../src/interfaces/request-schema.js';
@@ -97,7 +97,7 @@ function makeTruncatedLabelView(
   state: 'failed' | 'passed',
   includeFinding: boolean,
   labelTruncated: boolean,
-): ExtendedScanView {
+): ScanView {
   const rect = makeBoxRect(40, 120, 150, 146);
   const subject: VisualAtom = {
     id: 'ACT-1',

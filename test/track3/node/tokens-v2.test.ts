@@ -7,13 +7,13 @@ import { parseDtcgTokens } from '../../../src/core/tokens/v2/dtcg.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
 import { findNearestToken, matchTokenValue, prepareSortedScale } from '../../../src/core/tokens/v2/nearest.js';
 import { buildPassedSpecProofs } from '../../../src/core/tokens/v2/proofs.js';
-import type { LayoutSpecV2Document } from '../../../src/core/tokens/v2/types.js';
-import { parseInputSpec, validateLayoutSpecV2 } from '../../../src/core/tokens/v2/validate.js';
+import type { LayoutSpec } from '../../../src/core/types/l2/spec.js';
+import { parseLayoutSpec } from '../../../src/core/tokens/v2/validate.js';
 import { importTokens } from '../../../src/interfaces/tokens/import.js';
 
 describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
   it('validates LayoutSpecV2 with designTokens and single-view conventions', () => {
-    const spec: LayoutSpecV2Document = {
+    const spec: LayoutSpec = {
       version: 2,
       rules: [
         {
@@ -62,14 +62,14 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
         },
       },
     };
-    expect(() => validateLayoutSpecV2(spec)).not.toThrow();
-    expect(parseInputSpec(spec)).toEqual(spec);
+    expect(() => parseLayoutSpec(spec)).not.toThrow();
+    expect(parseLayoutSpec(spec)).toEqual(spec);
   });
 
   it('rejects conflicting identical-scope token sets and drawerActions unit without matching platform', () => {
     // Blocker #4: conflicting identical-scope sets + canonical scope equivalence ("testId:foo" vs { testId: 'foo' })
     expect(() =>
-      validateLayoutSpecV2({
+      parseLayoutSpec({
         version: 2,
         rules: [],
         designTokens: [
@@ -95,7 +95,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
 
     // Blocker #4: two sets targeting same (platform=web, scope=page, borderRadius)
     expect(() =>
-      validateLayoutSpecV2({
+      parseLayoutSpec({
         version: 2,
         rules: [],
         designTokens: [
@@ -121,7 +121,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
 
     // Blocker #4: drawerActions unit='pt' without platform is rejected so Web px is never labeled pt
     expect(() =>
-      validateLayoutSpecV2({
+      parseLayoutSpec({
         version: 2,
         rules: [],
         designTokens: [],
@@ -136,7 +136,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
 
     // Round 3 Blocker #5: bare "foo" (radius 12) vs { testId: "bar:foo" } (radius 8) have exact parity
     // between validateLayoutSpecV2 and evaluateTokensV2: runtime token 'testId:bar:foo' matches ONLY { testId: 'bar:foo' }!
-    const colonScopeSpec: LayoutSpecV2Document = {
+    const colonScopeSpec: LayoutSpec = {
       version: 2,
       rules: [],
       designTokens: [
@@ -158,7 +158,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
         },
       ],
     };
-    expect(() => validateLayoutSpecV2(colonScopeSpec)).not.toThrow();
+    expect(() => parseLayoutSpec(colonScopeSpec)).not.toThrow();
     const colonEval = evaluateTokensV2({
       spec: colonScopeSpec,
       platform: 'web',
@@ -174,7 +174,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
 
     // Non-overlapping width ranges on same platform/metric remain valid
     expect(() =>
-      validateLayoutSpecV2({
+      parseLayoutSpec({
         version: 2,
         rules: [],
         designTokens: [
@@ -203,7 +203,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
 
   it('rejects unit mismatches, negatives, non-finite numbers, prototype keys, and exceeding caps', () => {
     expect(() =>
-      validateLayoutSpecV2({
+      parseLayoutSpec({
         version: 2,
         rules: [],
         designTokens: [
@@ -220,7 +220,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
     ).toThrow(/unit must be dp/);
 
     expect(() =>
-      validateLayoutSpecV2({
+      parseLayoutSpec({
         version: 2,
         rules: [],
         designTokens: [
@@ -237,7 +237,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
     ).toThrow(/non-negative/);
 
     const protoPolluted = JSON.parse('{"version":2,"rules":[],"designTokens":[],"__proto__":{"polluted":true}}');
-    expect(() => validateLayoutSpecV2(protoPolluted)).toThrow(/Forbidden prototype key/);
+    expect(() => parseLayoutSpec(protoPolluted)).toThrow(/Forbidden prototype key/);
 
     const sets = Array.from({ length: 33 }, (_, i) => ({
       id: `set-${i}`,
@@ -247,7 +247,7 @@ describe('L2 LayoutSpecV2 Validation, Conflicting Sets & Precision', () => {
       tolerance: 1,
       values: { spacing: Array.from({ length: 250 }, (_, j) => j) },
     }));
-    expect(() => validateLayoutSpecV2({ version: 2, rules: [], designTokens: sets })).toThrow(/8192|8,192/);
+    expect(() => parseLayoutSpec({ version: 2, rules: [], designTokens: sets })).toThrow(/8192|8,192/);
   });
 
   it('preserves precision on sub-cent violations (8.004 vs [8] tol 0 never reports measured=8 delta=0)', () => {
@@ -406,8 +406,8 @@ describe('W3C DTCG 2025.10 Compiler & Edge-Case Hardening', () => {
         },
       ],
     });
-    expect(compiled.spec.designTokens[0].values.spacing).toEqual([8, 16]);
-    expect(compiled.spec.designTokens[1].unit).toBe('dp');
+    expect(compiled.spec.designTokens![0].values.spacing).toEqual([8, 16]);
+    expect(compiled.spec.designTokens![1].unit).toBe('dp');
   });
 
   it('rejects 64-hop ascending/descending alias chains, #/a.b misresolution, hybrid $ref+$value, and preserves alpha=0', () => {
@@ -440,7 +440,7 @@ describe('W3C DTCG 2025.10 Compiler & Edge-Case Hardening', () => {
         ],
       },
     );
-    expect(compiledPrecise.spec.designTokens[0].values.spacing).toEqual([8.004]);
+    expect(compiledPrecise.spec.designTokens![0].values.spacing).toEqual([8.004]);
 
     // Blocker #5a: 64-hop chain in ASCENDING key order (t00 -> literal, t01 -> t00, ..., t63 -> t62)
     const ascendingChain: Record<string, unknown> = {
@@ -508,7 +508,7 @@ describe('W3C DTCG 2025.10 Compiler & Edge-Case Hardening', () => {
         ],
       },
     );
-    expect(compiledAlpha.spec.designTokens[0].brandColors).toEqual(['#ff000000']);
+    expect(compiledAlpha.spec.designTokens![0].brandColors).toEqual(['#ff000000']);
   });
 
   it('rejects cycles, $extends, composite types, external $ref, missing remBase, and implicit px->dp', () => {
@@ -558,7 +558,7 @@ describe('W3C DTCG 2025.10 Compiler & Edge-Case Hardening', () => {
 });
 
 describe('L2 evaluateTokensV2 (Discrete Tokens, Conventions & PassedProofs)', () => {
-  const baseSpec: LayoutSpecV2Document = {
+  const baseSpec: LayoutSpec = {
     version: 2,
     rules: [],
     designTokens: [

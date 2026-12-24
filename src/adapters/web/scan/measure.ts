@@ -8,13 +8,13 @@ import type { LockShiftComparison } from '../../../core/dynamic/lock-shift.js';
 import type { ResponsiveSweepAnalysis } from '../../../core/dynamic/sweep.js';
 import { normalizeReportLang } from '../../../core/i18n.js';
 import { validateAdvisoryProfileOption } from '../../../core/options-validation.js';
-import { analyzeAtomsAndOptical084 } from '../../../core/pipeline.js';
+import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
 import { analyzePixelFallback } from '../../../core/pixel-fallback.js';
 import { MAX_PNG_DIMENSION, MAX_PNG_PIXELS } from '../../../core/png-codec.js';
 import type { RailGridAnalysis } from '../../../core/types/analysis.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
 import type { BoxRect } from '../../../core/types/bounds.js';
-import type { AnalyzerOptions084 } from '../../../core/types/config.js';
+import type { AnalyzerOptions } from '../../../core/types/config.js';
 import type { ProbeVerdict } from '../../../core/types/l0/extensions.js';
 import type { FindingCropArtifact } from '../../../core/types/l0/finding.js';
 import type { FocusReadabilityReferenceItem } from '../../../core/types/l1/focus.js';
@@ -45,8 +45,8 @@ import {
 export interface ExtractViewV2Flags {
   readonly extendedChecks?: boolean;
   readonly coverageMode?: 'standard' | 'enhanced';
-  readonly advisories?: AnalyzerOptions084['advisories'];
-  readonly layoutSpecVersion?: 1 | 2;
+  readonly advisories?: AnalyzerOptions['advisories'];
+  readonly layoutSpecVersion?: 2;
   readonly rootCause?: boolean;
   readonly opticalV2?: boolean;
 }
@@ -84,7 +84,7 @@ export interface MeasureEnhancedMeta {
 export async function extractView(
   page: Page,
   options: DomExtractOptions | undefined,
-  profile: AnalyzerOptions084['guidelines'],
+  profile: AnalyzerOptions['guidelines'],
   v2Flags?: ExtractViewV2Flags,
 ): Promise<DomExtractResult> {
   const includeCoverage =
@@ -454,8 +454,8 @@ export async function measureView(
   const viewKey = `${safeEffectiveUrl}|${viewport.id}|${observationKey.scheme}|fold:${observationKey.fold}|${layer?.id ?? 'base'}`;
   const scopeId = extracted.scopes?.[0]?.id ?? 'doc:0';
 
-  let analysis = (await timed(timings, 'coreMs', () =>
-    analyzeAtomsAndOptical084({
+  let analysis = await timed(timings, 'coreMs', () =>
+    analyzeAtomsAndOptical({
       atoms: extracted.atoms,
       webTargets: extracted.webTargets,
       webTargetsTruncated: extracted.webTargetsTruncated,
@@ -491,7 +491,7 @@ export async function measureView(
       viewKey,
       scopeId,
     }),
-  )) as RailGridAnalysis;
+  );
 
   // 0-DOM pixel fallback & unscorable reason classification in enhanced mode
   let pixelFallback: ReadState<PixelFallbackProjection> | undefined;

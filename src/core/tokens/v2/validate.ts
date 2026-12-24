@@ -1,33 +1,34 @@
 import { defaultUnitForPlatform } from '../../evidence/confidence.js';
 import {
-  assertNonOverlappingWidthRanges,
-  validatePageMarginConfig,
-  type WidthRangeEntry,
+  assertNonNegativeFinite,
+  assertRecordKeys,
+  assertSpecName,
+  assertSpecPlatform,
+  assertSpecScope,
+  assertSpecWidthRange,
+  isPlainObject,
+  MAX_SPEC_RULES,
+  validateLayoutSpecRules,
 } from '../../spec-validation.js';
 import type { CoordUnit, PlatformKind } from '../../types/base.js';
-import type { LayoutScope, LayoutSpec, LayoutSpecRule } from '../../types/l2/spec.js';
+import type { LayoutScope, LayoutSpec } from '../../types/l2/spec.js';
 import type { DesignTokenSet, TokenMetric } from '../../types/l2/tokens.js';
 import {
   ACTION_BAR_SLOTS,
-  FORBIDDEN_OBJECT_KEYS,
   TOKEN_METRICS,
   type ActionBarConventionRule,
   type ActionBarSlot,
   type FormLabelsConventionRule,
-  type InputSpecDocument,
-  type LayoutSpecV2Document,
   type SiteConventionsSpec,
 } from './types.js';
 
-export const MAX_SPEC_RULES = 256;
+export { assertRecordKeys, isPlainObject, MAX_SPEC_RULES };
 export const MAX_TOKEN_SETS = 256;
 export const MAX_VALUES_PER_METRIC = 256;
 export const MAX_TOTAL_TOKEN_NUMBERS = 8_192;
 export const MAX_BRAND_COLORS_PER_SET = 64;
 
-const PLATFORMS: ReadonlySet<string> = new Set(['web', 'android', 'ios', 'macos']);
 const UNITS: ReadonlySet<string> = new Set(['px', 'dp', 'pt']);
-const SCOPE_KEYS = ['testId', 'regionId', 'selector'] as const;
 const VALID_SLOTS: ReadonlySet<string> = new Set(ACTION_BAR_SLOTS);
 const VALID_PRIMARY_SIDES: ReadonlySet<string> = new Set(['left', 'right', 'start', 'end']);
 const VALID_FORM_LABEL_LAYOUTS: ReadonlySet<string> = new Set([
@@ -36,82 +37,6 @@ const VALID_FORM_LABEL_LAYOUTS: ReadonlySet<string> = new Set([
   'vertical-top',
 ]);
 const VALID_FORM_LABEL_COLONS: ReadonlySet<string> = new Set(['required', 'forbidden', 'any']);
-const FORBIDDEN_KEYS = FORBIDDEN_OBJECT_KEYS;
-
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
-export function assertRecordKeys(
-  value: unknown,
-  path: string,
-  allowedKeys: readonly string[],
-): asserts value is Record<string, unknown> {
-  if (!isPlainObject(value)) {
-    throw new TypeError(`${path} must be a plain object`);
-  }
-  if (Object.getOwnPropertySymbols(value).length > 0) {
-    throw new TypeError(`${path} must not contain symbol keys`);
-  }
-  for (const key of Object.keys(value)) {
-    if (FORBIDDEN_KEYS.has(key)) {
-      throw new TypeError(`Forbidden prototype key ${path}.${key}`);
-    }
-    if (!allowedKeys.includes(key)) {
-      throw new TypeError(`Unknown field ${path}.${key}`);
-    }
-  }
-}
-
-function assertName(value: unknown, path: string): asserts value is string {
-  if (typeof value !== 'string' || !value.trim() || value.length > 1024) {
-    throw new TypeError(`${path} must be a non-empty string of at most 1024 characters`);
-  }
-}
-
-function assertNonNegativeFinite(value: unknown, path: string): asserts value is number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new RangeError(`${path} must be a finite non-negative number`);
-  }
-}
-
-function assertPlatform(value: unknown, path: string): asserts value is PlatformKind {
-  if (typeof value !== 'string' || !PLATFORMS.has(value)) {
-    throw new TypeError(`${path} must be web, android, ios or macos`);
-  }
-}
-
-function assertScope(value: unknown, path: string): asserts value is LayoutScope {
-  if (typeof value === 'string') {
-    assertName(value, path);
-    return;
-  }
-  assertRecordKeys(value, path, SCOPE_KEYS);
-  if (Object.keys(value).length !== 1) {
-    throw new TypeError(`${path} needs exactly one match key`);
-  }
-  assertName(Object.values(value)[0], path);
-}
-
-function assertWidthRange(
-  value: unknown,
-  path: string,
-): { readonly min: number; readonly max: number } {
-  const width = value === undefined ? {} : value;
-  assertRecordKeys(width, path, ['min', 'maxExclusive']);
-  if (width.min !== undefined) assertNonNegativeFinite(width.min, `${path}.min`);
-  if (width.maxExclusive !== undefined) {
-    assertNonNegativeFinite(width.maxExclusive, `${path}.maxExclusive`);
-  }
-  const min = (width.min as number | undefined) ?? 0;
-  const max = (width.maxExclusive as number | undefined) ?? Infinity;
-  if (min >= max) {
-    throw new RangeError(`${path}.min must be less than ${path}.maxExclusive`);
-  }
-  return { min, max };
-}
 
 /**
  * Normalizes hex color strings (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`):
@@ -206,67 +131,6 @@ export function matchesCanonicalScopeToken(
   return false;
 }
 
-function validateV1Rules(rules: unknown, pathPrefix: string): asserts rules is readonly LayoutSpecRule[] {
-  if (!Array.isArray(rules) || rules.length > MAX_SPEC_RULES) {
-    throw new TypeError(`${pathPrefix} must be an array of at most ${MAX_SPEC_RULES} rules`);
-  }
-  const ids = new Set<string>();
-  const ranges = new Map<string, { min: number; max: number; path: string }[]>();
-
-  for (const [index, entry] of rules.entries()) {
-    const path = `${pathPrefix}[${index}]`;
-    assertRecordKeys(entry, path, [
-      'id',
-      'platform',
-      'scope',
-      'reference',
-      'direction',
-      'width',
-      'pageMargin',
-      'excludeRoles',
-    ]);
-    assertName(entry.id, `${path}.id`);
-    if (ids.has(entry.id)) throw new RangeError(`${path}.id is duplicated`);
-    ids.add(entry.id);
-
-    assertPlatform(entry.platform, `${path}.platform`);
-    assertScope(entry.scope, `${path}.scope`);
-
-    if (
-      entry.reference !== 'viewport' &&
-      entry.reference !== 'contentPane' &&
-      entry.reference !== 'safeContentPane'
-    ) {
-      throw new TypeError(`${path}.reference must be viewport, contentPane or safeContentPane`);
-    }
-    if (entry.direction !== undefined && entry.direction !== 'ltr' && entry.direction !== 'rtl') {
-      throw new TypeError(`${path}.direction must be ltr or rtl`);
-    }
-    if (entry.excludeRoles !== undefined) {
-      if (!Array.isArray(entry.excludeRoles) || entry.excludeRoles.length > 64) {
-        throw new TypeError(`${path}.excludeRoles must be an array of at most 64 roles`);
-      }
-      for (const role of entry.excludeRoles) assertName(role, `${path}.excludeRoles`);
-    }
-
-    const { min, max } = assertWidthRange(entry.width, `${path}.width`);
-    const groupKey = JSON.stringify([entry.platform, entry.scope]);
-    const list = ranges.get(groupKey) ?? [];
-    list.push({ min, max, path });
-    ranges.set(groupKey, list);
-
-    validatePageMarginConfig(
-      entry.pageMargin as Record<string, unknown>,
-      entry.platform,
-      `${path}.pageMargin`,
-      assertRecordKeys,
-      assertNonNegativeFinite,
-    );
-  }
-
-  assertNonOverlappingWidthRanges(ranges as Map<string, WidthRangeEntry[]>);
-}
-
 interface TokenCoverageEntry {
   readonly id: string;
   readonly path: string;
@@ -302,13 +166,13 @@ function validateDesignTokenSets(
       'values',
       'brandColors',
     ]);
-    assertName(entry.id, `${path}.id`);
+    assertSpecName(entry.id, `${path}.id`);
     if (ids.has(entry.id)) throw new RangeError(`${path}.id is duplicated`);
     ids.add(entry.id);
 
-    assertPlatform(entry.platform, `${path}.platform`);
-    assertScope(entry.scope, `${path}.scope`);
-    const { min, max } = assertWidthRange(entry.width, `${path}.width`);
+    assertSpecPlatform(entry.platform, `${path}.platform`);
+    assertSpecScope(entry.scope, `${path}.scope`);
+    const { min, max } = assertSpecWidthRange(entry.width, `${path}.width`);
     if (entry.scheme !== undefined && entry.scheme !== 'light' && entry.scheme !== 'dark') {
       throw new TypeError(`${path}.scheme must be light or dark`);
     }
@@ -365,7 +229,7 @@ function validateDesignTokenSets(
       id: entry.id,
       path,
       platform: entry.platform,
-      scope: canonicalizeScope(entry.scope),
+      scope: canonicalizeScope(entry.scope as LayoutScope),
       scheme: entry.scheme as 'light' | 'dark' | undefined,
       min,
       max,
@@ -410,10 +274,10 @@ function validateActionBarConvention(
     'tolerance',
     'unit',
   ]);
-  if (raw.id !== undefined) assertName(raw.id, `${path}.id`);
-  if (raw.platform !== undefined) assertPlatform(raw.platform, `${path}.platform`);
-  if (raw.scope !== undefined) assertScope(raw.scope, `${path}.scope`);
-  if (raw.width !== undefined) assertWidthRange(raw.width, `${path}.width`);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
 
   let hasExpectation = false;
   if (raw.slot !== undefined) {
@@ -483,10 +347,10 @@ function validateFormLabelsConvention(
   path: string,
 ): asserts raw is FormLabelsConventionRule {
   assertRecordKeys(raw, path, ['id', 'platform', 'scope', 'width', 'layout', 'colon']);
-  if (raw.id !== undefined) assertName(raw.id, `${path}.id`);
-  if (raw.platform !== undefined) assertPlatform(raw.platform, `${path}.platform`);
-  if (raw.scope !== undefined) assertScope(raw.scope, `${path}.scope`);
-  if (raw.width !== undefined) assertWidthRange(raw.width, `${path}.width`);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
 
   let hasExpectation = false;
   if (raw.layout !== undefined) {
@@ -519,44 +383,42 @@ function validateConventions(raw: unknown, path: string): asserts raw is SiteCon
   }
 }
 
-export function validateLayoutSpecV2(value: unknown): asserts value is LayoutSpecV2Document {
+/**
+ * Validates and normalizes the canonical `LayoutSpec` (`version: 2`) document.
+ * Requires `version === 2` and at least one non-empty section among `rules`, `designTokens`, or `conventions`.
+ */
+export function parseLayoutSpec(value: unknown): LayoutSpec {
   assertRecordKeys(value, 'layoutSpec', ['version', 'rules', 'designTokens', 'conventions']);
   if (value.version !== 2) {
-    throw new RangeError('layoutSpec.version must be 2');
+    throw new RangeError(`layoutSpec.version must be 2, got ${String(value.version)}`);
   }
-  const hasConventions = value.conventions !== undefined;
-  if (hasConventions) {
-    validateConventions(value.conventions, 'layoutSpec.conventions');
+  if (value.rules !== undefined) {
+    validateLayoutSpecRules(value.rules, 'layoutSpec.rules');
   }
-  if (value.rules !== undefined || !hasConventions) {
-    validateV1Rules(value.rules, 'layoutSpec.rules');
-  }
-  if (value.designTokens !== undefined || !hasConventions) {
+  if (value.designTokens !== undefined) {
     validateDesignTokenSets(value.designTokens, 'layoutSpec.designTokens');
   }
-}
-
-export function parseInputSpec(value: unknown): InputSpecDocument {
-  if (!isPlainObject(value)) {
-    throw new TypeError('layoutSpec must be a plain object');
+  if (value.conventions !== undefined) {
+    validateConventions(value.conventions, 'layoutSpec.conventions');
   }
-  if (value.version === 1) {
-    assertRecordKeys(value, 'layoutSpec', ['version', 'rules']);
-    validateV1Rules(value.rules, 'layoutSpec.rules');
-    return value as unknown as LayoutSpec;
+  if (
+    value.rules === undefined &&
+    value.designTokens === undefined &&
+    value.conventions === undefined
+  ) {
+    throw new TypeError(
+      'layoutSpec must define at least one of rules, designTokens, or conventions',
+    );
   }
-  if (value.version === 2) {
-    validateLayoutSpecV2(value);
-    if (value.rules === undefined || value.designTokens === undefined) {
-      return {
-        ...value,
-        rules: value.rules ?? [],
-        designTokens: value.designTokens ?? [],
-      };
-    }
-    return value;
-  }
-  throw new RangeError(`Unsupported layoutSpec.version: ${String(value.version)}`);
+  const rules = (value.rules as LayoutSpec['rules']) ?? [];
+  const designTokens = (value.designTokens as LayoutSpec['designTokens']) ?? [];
+  const conventions = value.conventions as SiteConventionsSpec | undefined;
+  return {
+    version: 2,
+    rules,
+    designTokens,
+    ...(conventions !== undefined ? { conventions } : {}),
+  };
 }
 
 export type { ActionBarSlot, CoordUnit };

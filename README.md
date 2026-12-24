@@ -9,9 +9,9 @@
 
 A cross-platform **invisible pixel-rail geometry, pixel-ink optical centering, spacing, and multi-layer layout analyzer** for **Web (React / Vue / native HTML / Electron / Wails), native iOS, native Android, and native macOS 14+ windows** (CLI · stdio MCP Server · TypeScript SDK).
 
-> **Release scope (`v0.8.2`)**: Published `ui-caliper@0.8.2` ships Web (`px`), iOS (`pt`), Android (`dp`), and native macOS 14+ window scanning (`pt`) on a five-layer zero-exemption architecture DAG (L0 deterministic rules, L1 geometry, L2 `LayoutSpecV2` + W3C DTCG 2025.10 token imports, L3 AI Slop/Craft/cross-page consensus) with full-repo SSOT guards, `--extended-checks` six live audits (unframed link contrast, empty chart canvas, stuck buttons, occlusion/clipping/word-break) via a zero-dependency read-only loopback CDP proxy, second-generation zero-dependency optics (APCA / halo / icon centroid) and dynamic probes (`:focus-visible`, responsive sweep, overlay & grid), 9-category deterministic CSS root-cause attribution with the `layout_probe_diff` MCP tool, and enterprise-back-office dogfood hardening with frozen v1 `WireAtom` compatibility.
+> **Release scope (`v0.9.0`)**: `ui-caliper@0.9.0` ships Web (`px`), iOS (`pt`), Android (`dp`), and native macOS 14+ window scanning (`pt`) on a five-layer zero-exemption architecture DAG (L0 unified 46-rule catalog, L1 geometry, L2 single `LayoutSpec` v2 + W3C DTCG 2025.10 token imports, L3 AI Slop/Craft/cross-page consensus) with full-repo SSOT guards, single flat DOM wire schema (`DomExtractResult`), unified Web scan runner (`scan/runner.ts` + read-only loopback CDP `scan/cdp-runner.ts`), `--extended-checks` live audits, second-generation zero-dependency optics (APCA / halo / icon centroid) and dynamic probes (`:focus-visible`, responsive sweep, overlay & grid), 9-category deterministic CSS root-cause attribution, and the `layout_probe_diff` MCP tool.
 
-> **What the npm tarball contains**: Only `dist/` (the compiled four-platform JS/TS entry points for `caliper` CLI, stdio MCP server, and the SDK), `README.md`, `README.zh-CN.md`, `LICENSE`, and `package.json`. The source repository adds what the tarball omits: the self-built Swift capture helper under [`tools/macos-capture/`](./tools/macos-capture/) (required for live macOS window capture; offline `caliper macos --capture` works without it), the native fixture samples under [`tools/native-fixtures/`](./tools/native-fixtures/), the deterministic four-platform synthetic evaluation harness under [`evaluation/`](./evaluation/) ([docs](./docs/CROSS_PLATFORM_EVALUATION.md)), the 339-site online corpus ([`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)), the corpus benchmark runner under [`scripts/`](./scripts/), and the full test suite. To get the `v0.8.2` source: `git clone --depth 1 --branch v0.8.2 https://github.com/ShellMonster/ui-caliper.git` or download [v0.8.2.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.8.2.tar.gz). `npm pack ui-caliper@0.8.2` and the Release asset `ui-caliper-0.8.2.tgz` are install packages only — they do not contain the source tree (including `docs/corpus/` and `scripts/`).
+> **What the npm tarball contains**: Only `dist/` (the compiled four-platform JS/TS entry points for `caliper` CLI, stdio MCP server, and the SDK), `README.md`, `README.zh-CN.md`, `LICENSE`, and `package.json`. The source repository adds what the tarball omits: the self-built Swift capture helper under [`tools/macos-capture/`](./tools/macos-capture/) (required for live macOS window capture; offline `caliper macos --capture` works without it), the native fixture samples under [`tools/native-fixtures/`](./tools/native-fixtures/), the deterministic four-platform synthetic evaluation harness under [`evaluation/`](./evaluation/) ([docs](./docs/CROSS_PLATFORM_EVALUATION.md)), the 339-site online corpus ([`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)), the corpus benchmark runner under [`scripts/`](./scripts/), and the full test suite. To get the `v0.9.0` source: `git clone --depth 1 --branch v0.9.0 https://github.com/ShellMonster/ui-caliper.git` or download [v0.9.0.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.9.0.tar.gz). `npm pack ui-caliper@0.9.0` and the Release asset `ui-caliper-0.9.0.tgz` are install packages only — they do not contain the source tree (including `docs/corpus/` and `scripts/`).
 
 Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runtime logical coordinates (`px` / `pt` / `dp`) combined with high-DPI local pixel ink** to automatically catch subtle visual defects that look "off" to the human eye yet are tedious to audit manually: 2–10 px near-miss alignment drifts, uneven sibling gaps, asymmetric card padding, vertically or horizontally off-center text inside pills/buttons/inputs, icon-to-text misalignment, element collisions & clipping, misaligned dropdown/popover layers, and mobile safe-area or touch-target violations — and generates an interactive HTML report featuring a **side-by-side high-DPI redline close-up wall**.
 
@@ -26,12 +26,12 @@ Instead of relying on brittle full-page pixel diffs, UI Caliper measures **runti
 npm i -g ui-caliper
 
 # Option B: Install a specific version from GitHub Releases
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.8.2/ui-caliper-0.8.2.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.9.0/ui-caliper-0.9.0.tgz
 
 # Option C: In this checkout, build and link the global `caliper` command from source
 pnpm install && pnpm build && npm link
 
-# Before the first Web scan with UI Caliper v0.8.2, install the matching Chromium build
+# Before the first Web scan with UI Caliper v0.9.0, install the matching Chromium build
 npx playwright@1.64.0 install chromium
 
 # Verify Node / Playwright Chromium / adb / xcrun simctl / idb / WDA toolchain
@@ -159,12 +159,12 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 | Tier | Enabled by | Per-view output |
 | --- | --- | --- |
-| T0 / L0 · Defects | Default analysis (42 rules) + optional `--extended-checks` (+4 checks) | `findings[]` for geometry, layers, and available pixel evidence. Only L0 affects `gridScore`, redlines/crops, and `--fail-on-finding`. |
+| T0 / L0 · Defects | Default analysis (42 core rules) + optional `--extended-checks` (+4 extended rules, 46 total in `RULE_CATALOG`) | `findings[]` for geometry, layers, and available pixel evidence. Only L0 affects `gridScore`, redlines/crops, and `--fail-on-finding`. |
 | T1 / L1 · Platform references | `--guidelines <profile>` (default `off`) | `guidelines.items[]` for review only (`level: "info"`, `autoFix: false`, plus optional v2 focus/APCA references), or `state: "skipped"` with `skipReason`. |
-| T2 / L2 · Project contract | `--layout-spec <path>` (`version: 1` or `version: 2`) | `specViolations[]` for margin/token/convention deviations, `specSkips`, and scoped `passedProofs` (T2→T3). |
-| T3 / L3 · Craft & design advisories | `--advisories off\|craft\|ai-slop` + `--surface auto\|marketing-landing\|app-workspace` | `advisories` channel (non-scoring craft / 10-signal S1–S10 `ai-slop` co-occurrence advisories) plus offline cross-view `caliper consistency`. |
+| T2 / L2 · Project contract | `--layout-spec <path>` (`LayoutSpec` `version: 2`) | `specViolations[]` for margin/token/convention deviations, `specSkips`, and scoped `passedProofs` (T2→T3). |
+| T3 / L3 · Craft & design advisories | `--advisories off\|craft\|ai-slop\|all` + `--surface auto\|marketing-landing\|app-workspace` | `advisories` channel (non-scoring craft / 10-signal S1–S10 `ai-slop` co-occurrence advisories) plus offline cross-view `caliper consistency`. |
 
-All optional tiers and dynamic observations (`comparisons` channel: `overlay-scroll-lock-shift`, `heading-hierarchy-inversion`, `grid-unexpected-hole`, plus `--focus-probe` and `--responsive-sweep` results — never L0 extended rules) are **strictly isolated from L0**: they never pollute `findings`, `findingCount`, `gridScore`, redlines/crops, `--screenshots on-finding`, MCP legacy pagination, or `--fail-on-finding` exit codes, and enabling `--advisories`, `--guidelines`, or `LayoutSpecV2` never silently enables extra T0 checks or alters the browser User-Agent. In the CLI, `advisories` and `surface` may also be configured via `caliper.config.json` (`--guidelines` and `--layout-spec` are passed as CLI flags); in the SDK (`scanUrls`), pass them explicitly via `analyzerOptions` without auto-loading `caliper.config.json`.
+All optional tiers and dynamic observations (`comparisons` channel: `overlay-scroll-lock-shift`, `heading-hierarchy-inversion`, `grid-unexpected-hole`, plus `--focus-probe` and `--responsive-sweep` results — never L0 extended rules) are **strictly isolated from L0**: they never pollute `findings`, `findingCount`, `gridScore`, redlines/crops, `--screenshots on-finding`, MCP legacy pagination, or `--fail-on-finding` exit codes, and enabling `--advisories`, `--guidelines`, or `LayoutSpec` never silently enables extra T0 checks or alters the browser User-Agent. In the CLI, `advisories` and `surface` may also be configured via `caliper.config.json` (`--guidelines` and `--layout-spec` are passed as CLI flags); in the SDK (`scanUrls`), pass them explicitly via `analyzerOptions` without auto-loading `caliper.config.json`.
 
 #### T1 platform references
 
@@ -190,7 +190,7 @@ Save this as `layout.json`. It requires at least 16 dp on each side of the main 
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "rules": [{
     "id": "orders",
     "platform": "android",
@@ -212,12 +212,12 @@ Version 1 accepts up to 256 rules with unique IDs. For the same platform and sco
 - `reference` accepts `viewport`, `contentPane` or `safeContentPane`. The last intersects the pane with the safe area and skips checks missing trusted insets on required sides. `direction` can override the reading order (`ltr` or `rtl`).
 - `pageMargin.unit` must match the platform (Web `px`, Android `dp`, iOS/macOS `pt`). Choose `exact` for both edges or one or more of `startMin`, `startMax`, `endMin`, `endMax`. Optional `tolerance` defaults to 0.
 
-#### T2 `LayoutSpecV2`, DTCG token import & T3 offline consistency
+#### T2 `LayoutSpec` (version 2), DTCG token import & T3 offline consistency
 
-`LayoutSpecV2` (`version: 2`) extends v1 margin rules with `designTokens` (spacing/radius/font-size/control-height/brand colors), single-view `drawerActions` / `modalActions` / `formLabels` conventions, and scoped T2→T3 brand proofs (e.g., exempting intentional brand palette signals in `--advisories ai-slop`).
+`LayoutSpec` (`version: 2`) combines page margin `rules` with `designTokens` (spacing/radius/font-size/control-height/brand colors), single-view `drawerActions` / `modalActions` / `formLabels` conventions, and scoped T2→T3 brand proofs (e.g., exempting intentional brand palette signals in `--advisories ai-slop`).
 
 ```bash
-# Compile W3C DTCG 2025.10 tokens into a validated LayoutSpecV2 file
+# Compile W3C DTCG 2025.10 tokens into a validated LayoutSpec (version 2) file
 caliper tokens import ./design.tokens.json --mapping ./mapping.json --out ./layout-spec.v2.json
 
 # Run L2 token/convention checks + L3 ai-slop advisories (zero effect on L0 gridScore or --fail-on-finding)
@@ -270,7 +270,7 @@ All three scan tools accept `guidelines` and an inline `layoutSpec` object. For 
     "platform": "android", "treePath": "./window_dump.xml", "density": 3,
     "guidelines": "auto", "maxFindings": 20, "findingOffset": 0,
     "layoutSpec": {
-      "version": 1,
+      "version": 2,
       "rules": [{
         "id": "orders", "platform": "android", "scope": "main",
         "reference": "viewport", "width": { "maxExclusive": 600 },
@@ -374,7 +374,7 @@ Web calls `analyzeAtomsAndOptical` directly. Native adapters pass `CaptureSnapsh
                      ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │               core/ (100% Platform-Agnostic Kernel · No Reverse Deps)            │
-│  rule-catalog.ts   Single-source runtime metadata catalog for all 42 rules        │
+│  rule-catalog.ts   Single-source runtime metadata catalog for all 46 rules (42+4) │
 │  guideline-catalog.ts / guidelines.ts  Versioned T1 references and T2 checks      │
 │  target-guidelines.ts  T1 target size and spacing for Web, Android and macOS      │
 │  geometry.ts       Shared geometry, BoxRect validation, viewport presets & WCAG   │
@@ -517,7 +517,7 @@ Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` e
 
 In `scanUrls`, elements matching `extractOptions.cardSelectors` must still pass the visibility and geometry checks for cards.
 
-The SDK also exports `UI_CALIPER_VERSION` (package version SSOT), `parseInputSpec` (`LayoutSpec` v1 & `LayoutSpecV2`), `parseDtcgTokens` (W3C DTCG 2025.10 compiler), `analyzeCrossViewConsistency` (offline cross-view consistency engine), the 42-rule + extended runtime catalogs and shared helpers (`FINDING_RULES`, `RULE_CATALOG`, `EXTENDED_FINDING_RULES`, `deriveExtractionConfidence`, `formatConfidenceScoreLabel`, `parseViewportSpec`), `scanMacOSWindow` (offline Protocol `1.0.0` and live macOS `pt`; see [macOS usage](./docs/MACOS_USAGE.md)), caller-supplied native measurements via `MobileScanOptions['nativeMeasurements']` for Android/iOS safe-area and view bounds (`NativeCaptureMeasurements` is not a top-level package export; see [native bounds evidence](./docs/NATIVE_BOUNDS.md)), and shared coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`; see [interface coverage contract](./docs/INTERFACE_COVERAGE.md)). `scanMacOSWindow` returns `MacOSScanOutcome` without a `coverageSummary` field—compute it via `summarizeReportCoverage(result.results)` (only CLI JSON/text and MCP responses embed `coverageSummary` directly):
+The SDK also exports `UI_CALIPER_VERSION` (package version SSOT), `parseLayoutSpec` (`LayoutSpec` `version: 2`), `parseDtcgTokens` (W3C DTCG 2025.10 compiler), `analyzeCrossViewConsistency` (offline cross-view consistency engine), the unified 46-rule runtime catalog and shared helpers (`CORE_FINDING_RULES`, `EXTENDED_ONLY_FINDING_RULES`, `FINDING_RULES`, `RULE_CATALOG`, `deriveExtractionConfidence`, `formatConfidenceScoreLabel`, `parseViewportSpec`), `scanMacOSWindow` (offline Protocol `1.0.0` and live macOS `pt`; see [macOS usage](./docs/MACOS_USAGE.md)), caller-supplied native measurements via `MobileScanOptions['nativeMeasurements']` for Android/iOS safe-area and view bounds (`NativeCaptureMeasurements` is not a top-level package export; see [native bounds evidence](./docs/NATIVE_BOUNDS.md)), and shared coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`; see [interface coverage contract](./docs/INTERFACE_COVERAGE.md)). `scanMacOSWindow` returns `MacOSScanOutcome` without a `coverageSummary` field—compute it via `summarizeReportCoverage(result.results)` (only CLI JSON/text and MCP responses embed `coverageSummary` directly):
 
 ```ts
 import {
@@ -595,7 +595,7 @@ pnpm exec tsx evaluation/cli.ts --preset four-platform-scaled
 node scripts/run-corpus-benchmark.mjs --tier tier0-golden --limit 5
 ```
 
-`pnpm test` includes `test/architecture-ssot.test.ts` for recursive `src/core/` import checks, 42-rule `RULE_CATALOG` parity, English labels and descriptions under `--lang en`, and byte-for-byte sync between `docs/corpus/sites.json` and `docs/ONLINE_SITE_CORPUS.md`.
+`pnpm test` includes `test/architecture-ssot.test.ts` for recursive `src/core/` import checks, 46-rule `RULE_CATALOG` parity, English labels and descriptions under `--lang en`, and byte-for-byte sync between `docs/corpus/sites.json` and `docs/ONLINE_SITE_CORPUS.md`.
 
 Check the **exit code** of each command. The full suite requires 7 unique performance samples, and `pnpm test:perf` requires all 35 across five rounds. Local budgets are <80 ms for core grid and dense-overlap scenarios and <50 ms for the Chromium virtual list and 5,000-atom form-indexing checks. Missing, duplicate or failed samples produce a nonzero exit even if Vitest JSON says `success: true`. See [performance budgets and verification](./docs/PERFORMANCE.md).
 

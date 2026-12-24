@@ -121,7 +121,9 @@ import * as sdk from 'ui-caliper';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(new URL('./node_modules/ui-caliper/dist/index.js', import.meta.url))('playwright');
-assert.equal(sdk.FINDING_RULES.length, 42);
+assert.equal(sdk.FINDING_RULES.length, 46);
+assert.equal(sdk.CORE_FINDING_RULES.length, 42);
+assert.equal(sdk.EXTENDED_ONLY_FINDING_RULES.length, 4);
 
 const rpc = async (method, params = {}) => sdk.handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method, params });
 const init = await rpc('initialize', {

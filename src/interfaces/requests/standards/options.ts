@@ -4,13 +4,13 @@ import {
 } from '../../../core/options-validation.js';
 import type { SurfaceOption } from '../../../core/types/config.js';
 import type { AdvisoryProfile } from '../../../core/types/l3/advisory.js';
-import type { InputSpecDocument } from '../../../core/tokens/v2/types.js';
-import { parseInputSpec } from '../../../core/tokens/v2/validate.js';
+import type { LayoutSpec } from '../../../core/types/l2/spec.js';
+import { parseLayoutSpec } from '../../../core/tokens/v2/validate.js';
 
 export interface StandardsRequestOptions {
   readonly advisories: AdvisoryProfile;
   readonly surface?: SurfaceOption;
-  readonly layoutSpec?: InputSpecDocument;
+  readonly layoutSpec?: LayoutSpec;
 }
 
 export interface TokenImportCliOptions {
@@ -39,7 +39,7 @@ export function normalizeStandardsRequestOptions(raw: {
   const advisories = validateAdvisoryProfile(raw.advisories);
   const surface = validateSurfaceKind(raw.surface);
   const layoutSpec =
-    raw.layoutSpec !== undefined ? parseInputSpec(raw.layoutSpec) : undefined;
+    raw.layoutSpec !== undefined ? parseLayoutSpec(raw.layoutSpec) : undefined;
   return {
     advisories,
     ...(surface ? { surface } : {}),

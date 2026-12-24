@@ -1,15 +1,14 @@
 import { HIT_BOUNDS_LABELS, hitBoundsKind, resolveFindingRect, resolveHitRect } from '../core/evidence/bounds.js';
 import { visibleBounds } from '../core/crops.js';
 import {
-  EXTENDED_RULE_CATALOG,
-  type ExtendedFindingRule,
+  RULE_CATALOG,
+  type FindingRule,
   type RuleEvidenceMeasurement,
   type RuleLimitationKey,
 } from '../core/rule-catalog.js';
 import type { CoordUnit, ReportLang } from '../core/types/base.js';
-import type { ExtendedLayoutFinding } from '../core/types/l0/extensions.js';
-import type { FindingReview, FindingRule, LayoutFinding } from '../core/types/l0/finding.js';
-import type { ExtendedScanView, ScanView } from '../core/types/scan.js';
+import type { FindingReview, LayoutFinding } from '../core/types/l0/finding.js';
+import type { ScanView } from '../core/types/scan.js';
 import { formatEvidenceSource } from './coverage/format.js';
 import {
   diffSlotFindings,
@@ -59,26 +58,19 @@ export interface FindingEvidence {
   readonly limitations: readonly RuleLimitationKey[];
 }
 
-export type ReportFinding<R extends FindingRule | ExtendedFindingRule = FindingRule> = Omit<
-  LayoutFinding,
-  'rule' | 'deltaPx' | 'evidence'
-> & {
-  readonly rule: R;
+export type ReportFinding = Omit<LayoutFinding, 'deltaPx' | 'evidence'> & {
   readonly deltaPx: number | null;
   readonly evidence: FindingEvidence;
   readonly reviewStatus: 'unreviewed' | 'reviewed';
 };
 
-export function formatSpacingMeasuredUnit(
-  rule: FindingRule | ExtendedFindingRule,
-  unit: CoordUnit,
-): string {
-  const descriptor = EXTENDED_RULE_CATALOG[rule as ExtendedFindingRule];
+export function formatSpacingMeasuredUnit(rule: FindingRule, unit: CoordUnit): string {
+  const descriptor = RULE_CATALOG[rule];
   return descriptor?.spacingMeasuredUnitKind === 'area-unit' ? `${unit}²` : unit;
 }
 
 export function formatFindingDelta(
-  f: Pick<ReportFinding, 'deltaPx' | 'spacingMetrics'> & { readonly rule: FindingRule | ExtendedFindingRule },
+  f: Pick<ReportFinding, 'rule' | 'deltaPx' | 'spacingMetrics'>,
   lang: ReportLang,
   unit: CoordUnit,
 ): string {
@@ -89,7 +81,7 @@ export function formatFindingDelta(
   ) {
     return '—';
   }
-  const deltaKind = EXTENDED_RULE_CATALOG[f.rule as ExtendedFindingRule]?.deltaKind ?? 'unit';
+  const deltaKind = RULE_CATALOG[f.rule]?.deltaKind ?? 'unit';
   if (deltaKind === 'ratio') {
     const pct = Math.round(deltaPx * 10_000) / 100;
     return `${pct > 0 ? '+' : ''}${pct}%`;
@@ -107,10 +99,7 @@ export function formatFindingDelta(
 }
 
 /** Project a scan occurrence without changing the analyzer's numeric contract or ranking. */
-export function toReportFinding<F extends LayoutFinding | ExtendedLayoutFinding = LayoutFinding>(
-  f: F,
-  view: ScanView | ExtendedScanView,
-): ReportFinding<F['rule']> {
+export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding {
   const { review, rule, spacingMetrics } = f;
   if (review !== undefined && (
     !review || typeof review.outcome !== 'string' || !Object.hasOwn(outcomes, review.outcome) ||
@@ -119,7 +108,7 @@ export function toReportFinding<F extends LayoutFinding | ExtendedLayoutFinding 
     throw new TypeError('Finding review requires a known outcome and a non-empty source');
   }
 
-  const descriptor = EXTENDED_RULE_CATALOG[rule as ExtendedFindingRule];
+  const descriptor = RULE_CATALOG[rule];
   const gaps: RuleLimitationKey[] = [];
   const pushGap = (gap: RuleLimitationKey) => {
     if (!gaps.includes(gap)) gaps.push(gap);
@@ -169,8 +158,8 @@ export function toReportFinding<F extends LayoutFinding | ExtendedLayoutFinding 
   // Missing measurement details alone do not invalidate other deltas.
   const focusPlaceholder = unknownFocus && f.deltaPx === 0;
   return {
-    ...(f as LayoutFinding),
-    rule: f.rule as F['rule'],
+    ...f,
+    rule: f.rule,
     deltaPx: contact ? contactGap : focusPlaceholder ? null : f.deltaPx,
     evidence: { measurement, limitations: gaps },
     reviewStatus: review ? 'reviewed' : 'unreviewed',
@@ -178,26 +167,19 @@ export function toReportFinding<F extends LayoutFinding | ExtendedLayoutFinding 
 }
 
 /** Shared compact JSON projection for CLI and both MCP scan tools. */
-export function summarizeFinding(
-  finding: LayoutFinding | ExtendedLayoutFinding,
-  view: ScanView | ExtendedScanView,
-) {
+export function summarizeFinding(finding: LayoutFinding, view: ScanView) {
   const { id, rule, severity, deltaPx, crossRegion, message, subject, anchor, opticalMetrics,
     spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review } = toReportFinding(finding, view);
   return {
     id, rule, severity, deltaPx, crossRegion, message,
-    axis: finding.axis, deltaKind: EXTENDED_RULE_CATALOG[rule as ExtendedFindingRule]?.deltaKind,
+    axis: finding.axis, deltaKind: RULE_CATALOG[rule]?.deltaKind,
     testId: subject.testId, anchorTestId: anchor.testId, subjectRect: resolveFindingRect(rule, subject),
     subjectSelector: subject.selector, anchorSelector: anchor.selector,
     opticalMetrics, spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review,
   };
 }
 
-export function describeFinding<R extends FindingRule | ExtendedFindingRule = FindingRule>(
-  f: ReportFinding<R>,
-  lang: ReportLang,
-  unit: CoordUnit,
-) {
+export function describeFinding(f: ReportFinding, lang: ReportLang, unit: CoordUnit) {
   const { evidence, review } = f;
   const basis = [measurements[evidence.measurement][lang]];
   if (f.rule === 'touch-target-too-small' && f.subject.hitRect) {
@@ -224,34 +206,29 @@ export interface ScanDiffOptions {
   readonly sameConfiguration: boolean;
 }
 
-export interface FindingChange<
-  F extends LayoutFinding | ExtendedLayoutFinding = LayoutFinding,
-> {
+export interface FindingChange {
   readonly status: 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
-  readonly before?: F;
-  readonly after?: F;
+  readonly before?: LayoutFinding;
+  readonly after?: LayoutFinding;
   readonly url: string;
   readonly viewport: ScanView['viewport'];
   readonly layer?: ScanView['layer'];
+  readonly reason?: string;
 }
 
 /** Compare full scans, retaining original reviews. Occurrence IDs and layer ordinals are run-local. */
-export function diffScanFindings<
-  B extends ScanView | ExtendedScanView = ScanView,
-  A extends ScanView | ExtendedScanView = B,
->(
-  before: readonly B[],
-  after: readonly A[],
+export function diffScanFindings(
+  before: readonly ScanView[],
+  after: readonly ScanView[],
   options: ScanDiffOptions,
-): FindingChange<B['analysis']['findings'][number] | A['analysis']['findings'][number]>[] {
-  type ChangeFinding = B['analysis']['findings'][number] | A['analysis']['findings'][number];
+): FindingChange[] {
   const anyProvenance =
     before.some((v) => v.provenance !== undefined) ||
     after.some((v) => v.provenance !== undefined);
 
   if (anyProvenance) {
     const plan = evaluateV2PlanComparability(before, after);
-    const changes: FindingChange<ChangeFinding>[] = [];
+    const changes: FindingChange[] = [];
     for (const key of plan.allKeys) {
       const left = plan.previous.get(key) ?? [];
       const right = plan.current.get(key) ?? [];
@@ -260,7 +237,7 @@ export function diffScanFindings<
         plan.planComparable &&
         plan.slotComparableMap.get(key) === true;
       changes.push(
-        ...diffSlotFindings<ChangeFinding>({
+        ...diffSlotFindings({
           left,
           right,
           slotComparable: comparable,
@@ -273,7 +250,7 @@ export function diffScanFindings<
 
   const previous = indexViewsBySlot(before, false);
   const current = indexViewsBySlot(after, false);
-  const changes: FindingChange<ChangeFinding>[] = [];
+  const changes: FindingChange[] = [];
   for (const key of new Set([...previous.keys(), ...current.keys()])) {
     const left = previous.get(key) ?? [];
     const right = current.get(key) ?? [];
@@ -288,7 +265,7 @@ export function diffScanFindings<
     const comparable =
       options.sameConfiguration === true && Boolean(leftSig) && leftSig === rightSig;
     changes.push(
-      ...diffSlotFindings<ChangeFinding>({
+      ...diffSlotFindings({
         left,
         right,
         slotComparable: comparable,

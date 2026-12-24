@@ -4,11 +4,7 @@ import type { FocusProbeEvaluation } from '../dynamic/focus.js';
 import type { LockShiftComparison } from '../dynamic/lock-shift.js';
 import type { ResponsiveSweepAnalysis } from '../dynamic/sweep.js';
 import { validateAtomBoundsEvidence } from '../evidence/bounds.js';
-import {
-  assertNoUnsupportedDeferredOptions,
-  defaultUnitForPlatform,
-  validatePlatformKind,
-} from '../evidence/confidence.js';
+import { defaultUnitForPlatform, validatePlatformKind } from '../evidence/confidence.js';
 import {
   createOpticalOcclusionIndex,
   validateOpticalOcclusionOverflow,
@@ -19,6 +15,7 @@ import { validateViewportDimensions } from '../geometry.js';
 import { validateLayoutMargins } from '../guidelines.js';
 import { normalizeReportLang } from '../i18n.js';
 import {
+  assertNoUnsupportedDeferredOptions,
   validateAdvisoryProfileOption,
   validateSurfaceOption,
 } from '../options-validation.js';
@@ -30,7 +27,7 @@ import type { SpacingRuleOptions } from '../rules/spacing/context.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit, PlatformKind, ReportLang } from '../types/base.js';
 import type { BoxRect, LayoutMargins, SafeAreaInsets, SnapshotSafeArea } from '../types/bounds.js';
-import type { AnalyzerOptions, AnalyzerOptions084 } from '../types/config.js';
+import type { AnalyzerOptions } from '../types/config.js';
 import type { ProbeVerdict } from '../types/l0/extensions.js';
 import type { PerfStats } from '../types/l0/metrics.js';
 import type { FocusReadabilityReferenceItem } from '../types/l1/focus.js';
@@ -68,21 +65,21 @@ export interface CoreAtomAnalysisInput {
   readonly spacingOptions?: SpacingRuleOptions;
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
-  /** Opt-in 0.8.3 extended L0 checks (4 coverage rules + borderless action-link contrast). Default: false */
+  /** Opt-in extended L0 checks (4 coverage rules + borderless action-link contrast). Default: false */
   readonly extendedChecks?: boolean;
-  /** Opt-in 0.8.4 Optical v2 enrichment (APCA Lc experimental ref + Halo P15 + 2D icon centroid). Default: false */
+  /** Opt-in Optical v2 enrichment (APCA Lc experimental ref + Halo P15 + 2D icon centroid). Default: false */
   readonly opticalV2?: boolean;
-  /** Opt-in 0.8.4 deterministic CSS root-cause attribution attached after finding ID assignment. Default: false */
+  /** Opt-in deterministic CSS root-cause attribution attached after finding ID assignment. Default: false */
   readonly rootCause?: boolean;
-  /** Opt-in 0.8.4 non-scoring dynamic structural comparisons (heading inversion, grid hole, sweep, lock shift, focus). */
+  /** Opt-in non-scoring dynamic structural comparisons (heading inversion, grid hole, sweep, lock shift, focus). */
   readonly enableComparisons?: boolean;
-  /** Read-only v2 observation context supplied by Web adapter when `extendedChecks` / `opticalV2` is enabled. */
+  /** Read-only observation context supplied by Web adapter when `extendedChecks` / `opticalV2` is enabled. */
   readonly extendedContext?: ExtractedPageContext;
   /** Per-corner button radii facts supplied by Web adapter for glued double-V button checks. */
   readonly buttonCorners?: readonly GluedButtonItem[];
-  /** Bounded workspace facts supplied by Web adapter when advisories or LayoutSpecV2 conventions are enabled. */
+  /** Bounded workspace facts supplied by Web adapter when advisories or LayoutSpec conventions are enabled. */
   readonly workspaceFacts?: StandardsWorkspaceFacts;
-  /** Bounded style telemetry supplied by Web adapter when `advisories === 'ai-slop'` or `LayoutSpecV2` is enabled. */
+  /** Bounded style telemetry supplied by Web adapter when `advisories === 'ai-slop'` or `LayoutSpec` designTokens are enabled. */
   readonly styleFacts?: StandardsStyleFacts;
   /** Bounded computed/authored CSS style index supplied by Web adapter when `rootCause: true`. */
   readonly dynamicStyles?: StyleFactsIndex;
@@ -103,11 +100,6 @@ export interface CoreAtomAnalysisInput {
   readonly probeVerdictsOut?: ProbeVerdict[];
 }
 
-/** 0.8.4 widened pipeline input accepting LayoutSpecV2 and `'ai-slop'` advisories. */
-export interface CoreAtomAnalysisInput084 extends Omit<CoreAtomAnalysisInput, 'analyzerOptions'> {
-  readonly analyzerOptions?: AnalyzerOptions084;
-}
-
 export function mergeSafeAreaInsets(
   base?: SafeAreaInsets,
   override?: SafeAreaInsets,
@@ -126,7 +118,7 @@ export function mergeSafeAreaInsets(
 }
 
 export interface PreparedPipelineContext {
-  readonly input: CoreAtomAnalysisInput | CoreAtomAnalysisInput084;
+  readonly input: CoreAtomAnalysisInput;
   readonly platform: PlatformKind;
   readonly unit: CoordUnit;
   readonly lang: ReportLang;
@@ -142,9 +134,7 @@ export interface PreparedPipelineContext {
 /**
  * Validates all top-level pipeline inputs once and computes canonical pre-retained atoms.
  */
-export function preparePipelineInput(
-  input: CoreAtomAnalysisInput | CoreAtomAnalysisInput084,
-): PreparedPipelineContext {
+export function preparePipelineInput(input: CoreAtomAnalysisInput): PreparedPipelineContext {
   assertNoUnsupportedDeferredOptions(input, 'analyzeAtomsAndOptical input');
   assertNoUnsupportedDeferredOptions(input.analyzerOptions, 'analyzeAtomsAndOptical analyzerOptions');
   validateViewportDimensions(input.viewport);
@@ -203,7 +193,7 @@ export function preparePipelineInput(
     'advisories',
   );
   validateSurfaceOption(input.analyzerOptions?.surface, 'surface');
-  const normalizedInput: CoreAtomAnalysisInput084 =
+  const normalizedInput: CoreAtomAnalysisInput =
     normalizedAdvisories !== undefined &&
     input.analyzerOptions &&
     normalizedAdvisories !== input.analyzerOptions.advisories

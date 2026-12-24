@@ -7,9 +7,9 @@ export interface RuleBilingualCopy {
 
 /**
  * Single-source-of-truth bilingual (`zh` + `en`) labels and remediation guidance
- * for all 42 legacy 0.8.1 L0 finding rules, used to populate `EXTENDED_RULE_CATALOG`.
+ * for all 42 core L0 finding rules, used to populate `RULE_CATALOG`.
  */
-export const LEGACY_RULE_COPY_081 = {
+export const CORE_RULE_COPY = {
   // 1. Sparse Pixel Rails & Dimension Alignment (6 rules)
   'x-rail-left-drift': {
     label: { zh: '左边缘像素导轨偏移', en: 'Left Edge X-Rail Drift' },

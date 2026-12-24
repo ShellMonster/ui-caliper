@@ -58,8 +58,8 @@ export async function runTokensSubcommand(rest: readonly string[]): Promise<void
           outPath: result.outPath,
           version: result.spec.version,
           formatVersion: result.formatVersion,
-          ruleCount: result.spec.rules.length,
-          designTokenSetCount: result.spec.designTokens.length,
+          ruleCount: result.spec.rules?.length ?? 0,
+          designTokenSetCount: result.spec.designTokens?.length ?? 0,
           matchedTokenCount: result.matchedTokenCount,
           totalSourceTokens: result.totalSourceTokens,
         },
@@ -69,7 +69,7 @@ export async function runTokensSubcommand(rest: readonly string[]): Promise<void
     );
   } else {
     console.log(
-      `[caliper tokens import] wrote LayoutSpecV2 (${result.spec.designTokens.length} token set(s), ${result.matchedTokenCount}/${result.totalSourceTokens} token(s)) -> ${result.outPath}`,
+      `[caliper tokens import] wrote LayoutSpec (${result.spec.designTokens?.length ?? 0} token set(s), ${result.matchedTokenCount}/${result.totalSourceTokens} token(s)) -> ${result.outPath}`,
     );
   }
 }

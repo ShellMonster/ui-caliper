@@ -1,4 +1,4 @@
-import type { DiffableScanView } from '../../../report/dynamic/diff.js';
+import type { ScanView } from '../../../core/types/scan.js';
 import {
   assertOutputDirSafeFromBaselineSync,
   readBoundedRegularFileInRootSync,
@@ -8,7 +8,7 @@ import { isRecord, McpInvalidParamsError } from '../protocol.js';
 export const MAX_BEFORE_REPORT_BYTES = 32 * 1024 * 1024;
 
 export interface PinnedBeforeReport {
-  readonly views: readonly DiffableScanView[];
+  readonly views: readonly ScanView[];
   readonly originalPath: string;
   readonly realPath: string;
   readonly dev: bigint;
@@ -248,7 +248,7 @@ function validateCoverage(cov: unknown, path: string): void {
   }
 }
 
-function assertFullReportViews(parsed: unknown): readonly DiffableScanView[] {
+function assertFullReportViews(parsed: unknown): readonly ScanView[] {
   if (!Array.isArray(parsed)) {
     if (isRecord(parsed) && ('views' in parsed || 'truncated' in parsed || 'findings' in parsed)) {
       throw new McpInvalidParamsError(
@@ -381,7 +381,7 @@ function assertFullReportViews(parsed: unknown): readonly DiffableScanView[] {
     }
   }
 
-  return parsed as DiffableScanView[];
+  return parsed as ScanView[];
 }
 
 /**

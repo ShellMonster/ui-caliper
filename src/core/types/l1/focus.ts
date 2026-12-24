@@ -1,6 +1,4 @@
-import type { GuidelineAnalysis, GuidelineItem } from './guideline.js';
-
-/** Private Step B L1 focus/readability reference item (not re-exported from root SDK until Step C). */
+/** L1 focus & readability reference item (WCAG 2.2 SC 2.4.11 / 2.4.13 & APCA experimental ref). */
 export interface FocusReadabilityReferenceItem {
   readonly autoFix: false;
   readonly affectsScore: false;
@@ -21,9 +19,3 @@ export interface FocusReadabilityReferenceItem {
     lc?: number;
   }>;
 }
-
-export type GuidelineAnalysisV2 = Omit<GuidelineAnalysis, 'version' | 'items'> &
-  Readonly<{
-    version: 2;
-    items: readonly (GuidelineItem | FocusReadabilityReferenceItem)[];
-  }>;

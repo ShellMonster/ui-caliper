@@ -11,7 +11,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ExtendedLayoutFinding, ProbeVerdict } from '../../../src/core/types/l0/extensions.js';
+import type { ProbeVerdict } from '../../../src/core/types/l0/extensions.js';
+import type { LayoutFinding } from '../../../src/core/types/l0/finding.js';
+import type { ScanView } from '../../../src/core/types/scan.js';
 import { handleDiff } from '../../../src/interfaces/mcp/diff/handle.js';
 import {
   assertOutputDoesNotOverwriteBaseline,
@@ -25,7 +27,6 @@ import { McpInvalidParamsError } from '../../../src/interfaces/mcp/protocol.js';
 import {
   diffExtendedScanViews,
   paginateDiffChanges,
-  type DiffableScanView,
   type ViewProvenance,
 } from '../../../src/report/dynamic/diff.js';
 import { makeBoxRect, makeFrozenAtom, makeFrozenPaintRef } from '../../support/step-b-fixtures.js';
@@ -76,12 +77,12 @@ function makeProvenance(overrides: Partial<ViewProvenance> = {}): ViewProvenance
 
 function makeView(options: {
   url?: string;
-  findings?: ExtendedLayoutFinding[];
+  findings?: LayoutFinding[];
   provenance?: ViewProvenance;
   probedAtomIds?: string[];
   contrastPassedAtomIds?: string[];
   probeVerdicts?: ProbeVerdict[];
-}): DiffableScanView {
+}): ScanView {
   const btn = makeFrozenAtom('A-1', makeBoxRect(100, 100, 120, 36), {
     selector: '#submit-btn',
     testId: 'submit-btn',
@@ -324,7 +325,7 @@ describe('MCP layout_probe_diff — schema & security boundaries', () => {
           outDir,
           guidelines: 'web-wcag',
           layoutSpec: {
-            version: 1,
+            version: 2,
             rules: [
               {
                 id: 'desktop-margin',
@@ -350,7 +351,7 @@ describe('MCP layout_probe_diff — schema & security boundaries', () => {
       | { guidelines?: string; layoutSpec?: { version: number; rules: unknown[] } }
       | undefined;
     expect(analyzerOpts?.guidelines).toBe('web-wcag');
-    expect(analyzerOpts?.layoutSpec?.version).toBe(1);
+    expect(analyzerOpts?.layoutSpec?.version).toBe(2);
     expect(analyzerOpts?.layoutSpec?.rules).toHaveLength(1);
     expect(Array.isArray(capturedOpts?.protectedInputPaths)).toBe(true);
     expect((capturedOpts?.protectedInputPaths as unknown[]).length).toBe(1);
@@ -366,7 +367,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
       selector: '#submit-btn',
       testId: 'submit-btn',
     });
-    const finding: ExtendedLayoutFinding = {
+    const finding: LayoutFinding = {
       id: 'R-1',
       rule: 'x-rail-left-drift',
       axis: 'x',
@@ -390,7 +391,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
       selector: '#submit-btn',
       testId: 'submit-btn',
     });
-    const contrastFinding: ExtendedLayoutFinding = {
+    const contrastFinding: LayoutFinding = {
       id: 'OPT-1',
       rule: 'low-contrast-text',
       axis: 'optical',
@@ -418,7 +419,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
     const ref = makeFrozenPaintRef('W-action-1', makeBoxRect(10, 10, 60, 20), {
       selector: '#del-action',
     });
-    const actionFinding: ExtendedLayoutFinding = {
+    const actionFinding: LayoutFinding = {
       id: 'OPT2-1',
       rule: 'low-contrast-text',
       axis: 'optical',
@@ -455,7 +456,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
       selector: '#submit-btn',
       testId: 'submit-btn',
     });
-    const f1: ExtendedLayoutFinding = {
+    const f1: LayoutFinding = {
       id: 'F-1',
       rule: 'x-rail-left-drift',
       axis: 'x',
@@ -466,7 +467,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
       crossRegion: false,
       message: 'Drift 1',
     };
-    const f2: ExtendedLayoutFinding = {
+    const f2: LayoutFinding = {
       id: 'F-2',
       rule: 'y-rail-row-misalign',
       axis: 'y',
@@ -546,7 +547,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
       scope: 'frame:right',
       selector: '#pay',
     });
-    const payFinding: ExtendedLayoutFinding = {
+    const payFinding: LayoutFinding = {
       id: 'OPT2-pay',
       rule: 'low-contrast-text',
       axis: 'optical',
@@ -582,7 +583,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
       selector: '#submit-btn',
       testId: 'submit-btn',
     });
-    const drift: ExtendedLayoutFinding = {
+    const drift: LayoutFinding = {
       id: 'R-1',
       rule: 'x-rail-left-drift',
       axis: 'x',
@@ -679,7 +680,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
       selector: '#submit-btn',
       testId: 'submit-btn',
     });
-    const drift: ExtendedLayoutFinding = {
+    const drift: LayoutFinding = {
       id: 'R-1',
       rule: 'x-rail-left-drift',
       axis: 'x',
@@ -716,7 +717,7 @@ describe('MCP layout_probe_diff — strict comparability, pixel proof & paginati
       selector: 'button:nth-of-type(1)',
       label: 'button "Pay"',
     });
-    const posFinding: ExtendedLayoutFinding = {
+    const posFinding: LayoutFinding = {
       id: 'OPT2-pos',
       rule: 'low-contrast-text',
       axis: 'optical',

@@ -16,7 +16,7 @@ import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { decodePng } from '../../../src/core/png-codec.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
-import { parseInputSpec } from '../../../src/core/tokens/v2/validate.js';
+import { parseLayoutSpec } from '../../../src/core/tokens/v2/validate.js';
 import { scanUrls } from '../../../src/index.js';
 import { makeBoxRect, makeFrozenPageContext } from '../../support/step-b-fixtures.js';
 
@@ -414,7 +414,7 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
       expect(grp?.colonRatio).toBe(1);
       expect(grp?.pairCount).toBe(4);
 
-      const spec = parseInputSpec({
+      const spec = parseLayoutSpec({
         version: 2,
         conventions: {
           formLabels: { layout: 'horizontal-end', colon: 'required' },

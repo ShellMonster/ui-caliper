@@ -128,9 +128,7 @@ export function buildCliSummaryJson(
       ...layoutResults(r),
       error: r.error,
       ...(r.analysis.advisories ? { advisories: r.analysis.advisories } : {}),
-      ...('comparisons' in r.analysis && r.analysis.comparisons
-        ? { comparisons: r.analysis.comparisons }
-        : {}),
+      ...(r.analysis.comparisons ? { comparisons: r.analysis.comparisons } : {}),
       ...(r.provenance ? { provenance: r.provenance } : {}),
       ...(r.probeVerdicts ? { probeVerdicts: r.probeVerdicts } : {}),
       metrics: r.analysis.metrics,

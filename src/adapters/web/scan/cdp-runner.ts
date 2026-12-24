@@ -1,7 +1,7 @@
 import type { Page } from 'playwright';
 import { normalizeReportLang } from '../../../core/i18n.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
-import type { ExtendedScanView, ScanView } from '../../../core/types/scan.js';
+import type { ScanView } from '../../../core/types/scan.js';
 import type { ProtectedInput } from '../../../runtime/report-writer.js';
 import type { CoverageExecutionPlan } from '../coverage/plan.js';
 import { acquireReadOnlyCdpLease } from '../coverage/session.js';
@@ -9,8 +9,7 @@ import {
   createTargetDeadline,
   newTimings,
   timed,
-  type ExtendedScanRequest,
-  type ScanPlanResult,
+  type ScanTargetOptions,
 } from './budget.js';
 import { extractView, measureView } from './measure.js';
 import {
@@ -20,12 +19,17 @@ import {
 } from './persist.js';
 
 export async function runReadOnlyCdpPlan(
-  options: ExtendedScanRequest,
+  options: ScanTargetOptions,
   plan: CoverageExecutionPlan,
   navTimeoutMs: number,
   outDir: string | undefined,
   protectedInputs: readonly ProtectedInput[],
-): Promise<ScanPlanResult> {
+): Promise<{
+  readonly results: ScanView[];
+  readonly reportJsonPath?: string;
+  readonly reportHtmlPath?: string;
+  readonly reportWriteErrors?: readonly string[];
+}> {
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
   const results: ScanView[] = [];
   const tracker = await createProtectedOutputTracker(outDir, protectedInputs);
@@ -113,7 +117,7 @@ export async function runReadOnlyCdpPlan(
   );
 
   return {
-    results: results as unknown as readonly ExtendedScanView[],
+    results,
     reportJsonPath,
     reportHtmlPath,
     reportWriteErrors,

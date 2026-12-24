@@ -3,7 +3,7 @@ import { createPixelImage, type PixelImage } from '../../../src/core/png-codec.j
 import {
   computeUnionMaskCoverageRatio,
   evaluateActionTextWitness,
-  runActionTextSlice083,
+  runActionTextContrast,
   sanitizeBorderlessNavLinkInkRect,
 } from '../../../src/core/optical/v2/action-text.js';
 import {
@@ -56,7 +56,7 @@ describe('0.8.3 Slice — Borderless Interactive Action-Link Contrast', () => {
     const line = fixture.witness.lines[0];
     drawGlyphStrokes(img, line.left, line.top, line.width, line.height, [0xbb, 0xbb, 0xbb, 255]);
 
-    const slice = runActionTextSlice083(fixture.context, img, { lang: 'en' });
+    const slice = runActionTextContrast(fixture.context, img, { lang: 'en' });
     expect(slice.findings).toHaveLength(1);
     expect(slice.findings[0].rule).toBe('low-contrast-text');
     expect(slice.findings[0].witnessId).toBe(fixture.witness.subject.id);
@@ -91,7 +91,7 @@ describe('0.8.3 Slice — Borderless Interactive Action-Link Contrast', () => {
       witnesses: { state: 'measured', data: [witness], truncated: false },
     });
 
-    const slice = runActionTextSlice083(ctx, img, { lang: 'en' });
+    const slice = runActionTextContrast(ctx, img, { lang: 'en' });
     expect(slice.findings).toHaveLength(1);
     expect(slice.probeVerdicts[0].state).toBe('failed');
     const ratio = slice.findings[0].opticalMetrics?.contrastRatio ?? 99;
@@ -181,13 +181,13 @@ describe('0.8.3 Slice — Borderless Interactive Action-Link Contrast', () => {
       witnesses: { state: 'measured', data: [witness], truncated: true },
       masks: { state: 'measured', data: [], truncated: false },
     });
-    expect(runActionTextSlice083(ctxTruncWitnesses, img).truncated).toBe(true);
+    expect(runActionTextContrast(ctxTruncWitnesses, img).truncated).toBe(true);
 
     const ctxTruncMasks = makeFrozenPageContext({
       witnesses: { state: 'measured', data: [witness], truncated: false },
       masks: { state: 'measured', data: [], truncated: true },
     });
-    expect(runActionTextSlice083(ctxTruncMasks, img).truncated).toBe(true);
+    expect(runActionTextContrast(ctxTruncMasks, img).truncated).toBe(true);
   });
 
   it('Round 3 Blocker 2: excludes <10% logical occlusion mask pixels BEFORE peak selection so 100x1 black line never flips #bbb "Pay now" from 1.92 failed to 21 passed', () => {

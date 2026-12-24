@@ -10,7 +10,7 @@ import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
 import { evaluateFocusProbePixels } from '../../../src/core/dynamic/focus.js';
 import { detectSweepCrushesInTriple, type SweepWidthSummary } from '../../../src/core/dynamic/sweep.js';
 import { validateAdvisoryProfileOption } from '../../../src/core/options-validation.js';
-import { analyzeAtomsAndOptical084 } from '../../../src/core/pipeline.js';
+import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { createPixelImage, decodePng, encodePng, type PixelImage } from '../../../src/core/png-codec.js';
 import { sanitizeRouteUrlForProvenance } from '../../../src/core/url-sanitize.js';
 import { scanUrls, VIEWPORT_PRESETS } from '../../../src/index.js';
@@ -241,7 +241,7 @@ describe('PR 3 P1 Regressions — Sweep identity, Focus AA tolerance, Partial oc
         await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const occShot = decodePng(await page.screenshot());
-      const occAnalysis = analyzeAtomsAndOptical084({
+      const occAnalysis = analyzeAtomsAndOptical({
         atoms: occExtract.atoms,
         viewport: occExtract.viewport,
         platform: 'web',
@@ -268,7 +268,7 @@ describe('PR 3 P1 Regressions — Sweep identity, Focus AA tolerance, Partial oc
         await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const tpShot = decodePng(await page.screenshot());
-      const tpAnalysis = analyzeAtomsAndOptical084({
+      const tpAnalysis = analyzeAtomsAndOptical({
         atoms: tpExtract.atoms,
         viewport: tpExtract.viewport,
         platform: 'web',

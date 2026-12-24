@@ -1,4 +1,4 @@
-import type { InputSpecDocument } from '../../core/tokens/v2/types.js';
+import type { LayoutSpec } from '../../core/types/l2/spec.js';
 import type { GuidelineProfile } from '../../core/types/l1/guideline.js';
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
@@ -15,7 +15,7 @@ export interface JsonRpcRequest {
 
 export interface McpStandardsParams {
   readonly guidelines?: GuidelineProfile;
-  readonly layoutSpec?: InputSpecDocument;
+  readonly layoutSpec?: LayoutSpec;
 }
 
 export interface McpPaginationParams {

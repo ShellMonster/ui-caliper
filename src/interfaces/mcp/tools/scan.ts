@@ -1,4 +1,4 @@
-import { scanUrls, type ExtendedScanRequest, type ScanTargetOptions } from '../../../adapters/web/browser.js';
+import { scanUrls, type ScanTargetOptions } from '../../../adapters/web/browser.js';
 import type { ReportLang } from '../../../core/types/base.js';
 import type { AnalyzerOptions } from '../../../core/types/config.js';
 import { buildCompactMcpScanPayload } from '../../coverage-output.js';
@@ -75,8 +75,8 @@ export function buildMcpWebScanUrlsRequest(
   urls: readonly string[],
   parsed: ParsedScanRequest,
   standards: McpStandardsParams,
-  extra?: Partial<Pick<ExtendedScanRequest, 'protectedInputPaths' | 'lang'>>,
-): ExtendedScanRequest {
+  extra?: Partial<Pick<ScanTargetOptions, 'protectedInputPaths' | 'lang'>>,
+): ScanTargetOptions {
   const baseAnalyzerOptions = buildAnalyzerOptionsFromInput(parsed, { includeMobile: false });
   const analyzerOptions =
     baseAnalyzerOptions || standards.guidelines !== undefined || standards.layoutSpec !== undefined

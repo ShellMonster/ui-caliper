@@ -1,7 +1,6 @@
-import { EXTENDED_RULE_CATALOG, type ExtendedFindingRule } from '../../core/rule-catalog.js';
+import { RULE_CATALOG } from '../../core/rule-catalog.js';
 import type { ReportLang } from '../../core/types/base.js';
-import type { ExtendedLayoutFinding, OpticalV2Metrics } from '../../core/types/l0/extensions.js';
-import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
+import type { ScanView } from '../../core/types/scan.js';
 import {
   formatEvidenceSource,
   safeUnitLabel,
@@ -16,7 +15,7 @@ import {
 import { escapeHtml, safeSeverityClass } from './escape.js';
 
 export function renderFindingsSection(
-  res: ScanView | ExtendedScanView,
+  res: ScanView,
   viewCoverage: ViewCoverageSummary,
   lang: ReportLang,
 ): string {
@@ -62,7 +61,7 @@ export function renderFindingsSection(
                       lang,
                       fUnit,
                     );
-                    const om = f.opticalMetrics as OpticalV2Metrics | undefined;
+                    const om = f.opticalMetrics;
                     const iconPart =
                       om?.iconRect &&
                       om.iconTextGap !== undefined &&
@@ -86,7 +85,7 @@ export function renderFindingsSection(
                               : `optical: 上留白 ${om.topGap}${fUnit} / 下留白 ${om.bottomGap}${fUnit} | 左留白 ${om.leftGap}${fUnit} / 右留白 ${om.rightGap}${fUnit} | textInset ${om.textLeftInset}${fUnit}${iconPart}${contrastPart}${v2OpticalPart} (墨迹 ${om.inkRect.width}×${om.inkRect.height}${fUnit} / 容器 ${om.pillRect.width}×${om.pillRect.height}${fUnit})`,
                           )}</div>`
                         : '';
-                    const rootCauseHint = (f as ExtendedLayoutFinding).rootCause;
+                    const rootCauseHint = f.rootCause;
                     const rootCauseHtml = rootCauseHint ? renderRootCauseHtml(rootCauseHint, lang) : '';
                     const sm = f.spacingMetrics;
                     const spacingUnit = formatSpacingMeasuredUnit(f.rule, fUnit);
@@ -101,8 +100,7 @@ export function renderFindingsSection(
                           : ' | 默认推断'
                         : '';
                     // These diagnoses already label clearance, line count, aspect or luminance.
-                    const hideSpacingNote =
-                      EXTENDED_RULE_CATALOG[f.rule as ExtendedFindingRule]?.hideSpacingNoteInHtml === true;
+                    const hideSpacingNote = RULE_CATALOG[f.rule]?.hideSpacingNoteInHtml === true;
                     const spacingNote =
                       sm && !hideSpacingNote
                         ? `<div class="sub mono">spacing: ${escapeHtml(sm.kind)}${sm.direction ? `(${escapeHtml(sm.direction)})` : ''}${typeof sm.measuredPx === 'number' ? (en ? ` measured ${sm.measuredPx}${spacingUnit}` : ` 实测 ${sm.measuredPx}${spacingUnit}`) : ''}${typeof sm.expectedPx === 'number' ? (en ? ` / expected ${sm.expectedPx}${spacingUnit}` : ` / 基准 ${sm.expectedPx}${spacingUnit}`) : ''}${escapeHtml(smSourcePart)}</div>`

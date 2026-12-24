@@ -3,21 +3,17 @@ import { attachRootCausesToFindings } from '../attribution/resolve.js';
 import { compareStates, type StateComparisonResult } from '../dynamic/compare.js';
 import { intersectBoxRects, round2 } from '../geometry.js';
 import { pickLang } from '../i18n.js';
-import { runActionTextSlice083 } from '../optical/v2/action-text.js';
+import { runActionTextContrast } from '../optical/v2/action-text.js';
 import { runOpticalV2 } from '../optical/v2/run.js';
 import { mergeAdditionalFindings } from '../rails/score.js';
+import type { FindingRule } from '../rule-catalog.js';
 import { runCoverage, type CoverageFindingCandidate } from '../rules/coverage/run.js';
 import type { RailGridAnalysis } from '../types/analysis.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { ReportLang } from '../types/base.js';
 import type { BoxRect } from '../types/bounds.js';
-import type {
-  ExtendedFindingRule,
-  ExtendedLayoutFinding,
-  OpticalV2Metrics,
-  ProbeVerdict,
-} from '../types/l0/extensions.js';
-import type { LayoutFinding } from '../types/l0/finding.js';
+import type { ProbeVerdict } from '../types/l0/extensions.js';
+import type { LayoutFinding, OpticalV2Metrics } from '../types/l0/finding.js';
 import type { FocusReadabilityReferenceItem } from '../types/l1/focus.js';
 import type { PassedSpecProof } from '../types/l2/tokens.js';
 import type { AdvisoryResult } from '../types/l3/advisory.js';
@@ -76,7 +72,7 @@ function extractTestIdFromSelector(selector: string): string | undefined {
 
 function paintRefToFindingAtom(
   ref: PaintRef,
-  rule: ExtendedFindingRule,
+  rule: FindingRule,
   atomById: ReadonlyMap<string, VisualAtom>,
 ): VisualAtom {
   if (ref.atomId) {
@@ -138,7 +134,7 @@ function candidateToFinding(
   lang: ReportLang,
   atomById: ReadonlyMap<string, VisualAtom>,
   idx: number,
-): ExtendedLayoutFinding {
+): LayoutFinding {
   const subject = paintRefToFindingAtom(c.subject, c.rule, atomById);
   const anchor =
     c.anchor.id === c.subject.id && c.anchor.selector === c.subject.selector
@@ -204,12 +200,13 @@ function buildFallbackContext(ctx: PreparedPipelineContext, l0: L0StageResult): 
 }
 
 /**
- * Runs opt-in 0.8.3 / 0.8.4 extensions:
- * 1. `extendedChecks: true`: B1 coverage rules + B2 borderless action-link contrast slice.
+ * Runs opt-in extended checks, Optical v2 enrichment, root-cause attribution,
+ * dynamic state comparisons, and L3 advisories:
+ * 1. `extendedChecks: true`: coverage rules + borderless action-link contrast.
  * 2. `opticalV2: true`: APCA Lc experimental ref + Halo P15 + 2D icon centroid (never replaces WCAG).
  * 3. `rootCause: true`: 9 deterministic CSS root-cause hints attached AFTER finding ID assignment.
  * 4. Dynamic & structural comparisons: dedicated `comparisons` channel (never alters L0 findings/gridScore).
- * 5. L3 `advisories`: `'craft'` or `'ai-slop'` (with scoped L2 `passedProofs`), strictly isolated from L0.
+ * 5. L3 `advisories`: `'craft'`, `'ai-slop'`, or `'all'` (with scoped L2 `passedProofs`), strictly isolated from L0.
  */
 export function runExtensionsStage(
   ctx: PreparedPipelineContext,
@@ -225,7 +222,7 @@ export function runExtensionsStage(
       : undefined;
 
   let opticalV2EnrichmentByAtomId: Map<string, OpticalV2Metrics> | undefined;
-  let actionFindingsFromV2: readonly ExtendedLayoutFinding[] | undefined;
+  let actionFindingsFromV2: readonly LayoutFinding[] | undefined;
   let actionTruncatedFromV2 = false;
   let geometryTruncated = false;
 
@@ -280,7 +277,7 @@ export function runExtensionsStage(
             probeVerdicts: [] as readonly ProbeVerdict[],
             truncated: actionTruncatedFromV2,
           }
-        : runActionTextSlice083(input.extendedContext, pixels, {
+        : runActionTextContrast(input.extendedContext, pixels, {
             lang,
             unit,
             scaleFactor,
@@ -362,10 +359,7 @@ export function runExtensionsStage(
     const extraFindings = [...dedupedCoverage, ...dedupedAction];
     if (extraFindings.length > 0 || removedBase) {
       const baseAnalysis = removedBase ? { ...analysis, findings: baseFindings } : analysis;
-      analysis = mergeAdditionalFindings(
-        baseAnalysis,
-        extraFindings as unknown as readonly LayoutFinding[],
-      );
+      analysis = mergeAdditionalFindings(baseAnalysis, extraFindings);
     }
 
     if (extraCoverageTruncated) {
@@ -430,13 +424,12 @@ export function runExtensionsStage(
 
   // Decorate findings with deterministic CSS root-cause attribution AFTER finding ID assignment
   if (input.rootCause === true && analysis.findings.length > 0) {
-    const decorated = attachRootCausesToFindings(
-      analysis.findings as unknown as readonly ExtendedLayoutFinding[],
-      input.dynamicStyles,
-      { lockShift: input.lockShift, lang },
-    );
-    if (decorated !== (analysis.findings as unknown as readonly ExtendedLayoutFinding[])) {
-      analysis = { ...analysis, findings: decorated as unknown as readonly LayoutFinding[] };
+    const decorated = attachRootCausesToFindings(analysis.findings, input.dynamicStyles, {
+      lockShift: input.lockShift,
+      lang,
+    });
+    if (decorated !== analysis.findings) {
+      analysis = { ...analysis, findings: decorated };
     }
   }
 

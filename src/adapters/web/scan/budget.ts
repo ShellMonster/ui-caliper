@@ -9,8 +9,8 @@ import {
 } from '../../../core/geometry.js';
 import type { PillOpticalOptions } from '../../../core/optical/primitives.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang, type ViewportPreset } from '../../../core/types/base.js';
-import type { AnalyzerOptions, AnalyzerOptions084 } from '../../../core/types/config.js';
-import type { ExtendedScanView, ScanView, WebScanTimings } from '../../../core/types/scan.js';
+import type { AnalyzerOptions } from '../../../core/types/config.js';
+import type { ScanView, WebScanTimings } from '../../../core/types/scan.js';
 import type { protectNativeInputs, ProtectedInput } from '../../../runtime/report-writer.js';
 import type { DomExtractOptions } from '../extractor/wire/types.js';
 
@@ -54,7 +54,7 @@ export interface ScanTargetOptions {
   /** Measure optical vertical text spacing inside pills/chips/buttons via rendered pixels. Default: true */
   readonly checkPillOptical?: boolean;
   readonly pillOpticalOptions?: PillOpticalOptions;
-  /** Enable opt-in 0.8.3 extended L0 checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast). Default: false */
+  /** Enable opt-in extended Web L0 checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast). Default: false */
   readonly extendedChecks?: boolean;
   /** Coverage runtime mode: `'standard'` (default) or `'enhanced'` (quiescence, consent, folds, pixel fallback, auto mobile emulation for phone presets). */
   readonly coverageMode?: 'standard' | 'enhanced';
@@ -93,22 +93,9 @@ export interface ScanTargetOptions {
   readonly beforeScan?: (page: Page, url: string) => Promise<void>;
 }
 
-/** Unified extended scan request accepted by `scanUrls`. */
-export interface ExtendedScanRequest extends Omit<ScanTargetOptions, 'analyzerOptions'> {
-  readonly analyzerOptions?: AnalyzerOptions084;
-}
-
-/** Extended scan result payload. */
-export interface ScanPlanResult {
-  readonly results: readonly ExtendedScanView[];
-  readonly reportJsonPath?: string;
-  readonly reportHtmlPath?: string;
-  readonly reportWriteErrors?: readonly string[];
-}
-
 export interface OpenPageOptions
   extends Pick<
-    ExtendedScanRequest,
+    ScanTargetOptions,
     | 'extractOptions'
     | 'analyzerOptions'
     | 'checkPillOptical'

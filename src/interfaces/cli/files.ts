@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { InputSpecDocument } from '../../core/tokens/v2/types.js';
-import { parseInputSpec } from '../../core/tokens/v2/validate.js';
+import type { LayoutSpec } from '../../core/types/l2/spec.js';
+import { parseLayoutSpec } from '../../core/tokens/v2/validate.js';
 import type { ProtectedInput } from '../../runtime/node-pipeline.js';
 import { readBoundedJsonFile } from '../../runtime/safe-fs.js';
 import { parseConfigFile, type ConfigFile } from '../request-schema.js';
@@ -39,13 +39,13 @@ export async function writeDefaultConfigFile(cwd: string, force: boolean): Promi
 
 export async function readProtectedLayoutSpec(
   rawPath: string,
-): Promise<{ readonly spec: InputSpecDocument; readonly protectedInput: ProtectedInput }> {
+): Promise<{ readonly spec: LayoutSpec; readonly protectedInput: ProtectedInput }> {
   const { parsed, pinned } = await readBoundedJsonFile(rawPath, {
     maxBytes: MAX_LAYOUT_SPEC_BYTES,
     label: 'layout-spec file',
     allowSymlinkLeaf: true,
   });
-  const spec = parseInputSpec(parsed);
+  const spec = parseLayoutSpec(parsed);
   return {
     spec,
     protectedInput: pinned,

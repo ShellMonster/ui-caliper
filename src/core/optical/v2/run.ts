@@ -1,17 +1,14 @@
 import { clamp, round2 } from '../../geometry.js';
 import type { PixelImage } from '../../png-codec.js';
 import type { CoordUnit, ReportLang } from '../../types/base.js';
-import type {
-  ExtendedLayoutFinding,
-  OpticalV2Metrics,
-  ProbeVerdict,
-} from '../../types/l0/extensions.js';
+import type { ProbeVerdict } from '../../types/l0/extensions.js';
+import type { LayoutFinding, OpticalV2Metrics } from '../../types/l0/finding.js';
 import type { ExtractedPageContext } from '../../types/observation.js';
 import { reportedContrastRatio } from '../contrast-wcag.js';
 import { medianRgb, rgbAt, rgbDist, type PillOpticalMeasurement, type Rgb } from '../primitives.js';
 import {
   evaluateActionTextWitness,
-  runActionTextSlice083,
+  runActionTextContrast,
   sanitizeBorderlessNavLinkInkRect,
   type ActionWitness,
   type ActionWitnessEvaluation,
@@ -24,7 +21,7 @@ import {
 import { measureHaloAnnulusContrast } from './halo.js';
 import { measureIconVisualCentroid, type IconCentroidMeasurement } from './icon-centroid.js';
 
-export { runActionTextSlice083 };
+export { runActionTextContrast };
 
 export interface RunOpticalV2Options {
   readonly lang?: ReportLang;
@@ -54,7 +51,7 @@ export interface OpticalV2MeasurementEnrichment {
 
 export interface OpticalV2RunResult {
   /** Additional L0 findings emitted by v2 (e.g. borderless action-text `low-contrast-text`). */
-  readonly findings: readonly ExtendedLayoutFinding[];
+  readonly findings: readonly LayoutFinding[];
   /** Independent probe verdicts for action witnesses (never fabricating contrastPassedAtomIds). */
   readonly probeVerdicts: readonly ProbeVerdict[];
   /** Detailed per-action evaluations. */
@@ -70,7 +67,7 @@ export interface OpticalV2RunResult {
 const DEFAULT_MAX_ACTION_WITNESSES = 48;
 
 /**
- * Pure, non-mutating Optical Engine v2 runner (0.8.4 slice):
+ * Pure, non-mutating Optical Engine v2 runner:
  * - Evaluates borderless interactive `action` witnesses for WCAG 2.2 contrast + independent verdicts
  *   with frame alignment (`context.frameId`), multi-mask union occlusion (`context.masks`), and
  *   honest truncation propagation (`witnesses.truncated || masks.truncated || cap`).
@@ -100,7 +97,7 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
     (input.context.witnesses.state === 'measured' && input.context.witnesses.truncated === true) ||
     (input.context.masks.state === 'measured' && input.context.masks.truncated === true);
 
-  const findings: ExtendedLayoutFinding[] = [];
+  const findings: LayoutFinding[] = [];
   const probeVerdicts: ProbeVerdict[] = [];
   const actionEvaluations: ActionWitnessEvaluation[] = [];
   const enrichedMeasurements: OpticalV2MeasurementEnrichment[] = [];

@@ -1,5 +1,5 @@
 import { validateGuidelineProfile } from '../../../core/guidelines.js';
-import { parseInputSpec } from '../../../core/tokens/v2/validate.js';
+import { parseLayoutSpec } from '../../../core/tokens/v2/validate.js';
 import type { ReportLang } from '../../../core/types/base.js';
 import type { GuidelineProfile } from '../../../core/types/l1/guideline.js';
 import {
@@ -161,7 +161,7 @@ export function parseMcpDiffParams(rawArgs: unknown): ParsedMcpDiffParams {
   const standards: McpStandardsParams = withInvalidParams(() => {
     const { guidelines, layoutSpec } = rawScan;
     if (guidelines !== undefined) validateGuidelineProfile(guidelines);
-    const parsedSpec = layoutSpec !== undefined ? parseInputSpec(layoutSpec) : undefined;
+    const parsedSpec = layoutSpec !== undefined ? parseLayoutSpec(layoutSpec) : undefined;
     return {
       ...(guidelines !== undefined ? { guidelines: guidelines as GuidelineProfile } : {}),
       ...(parsedSpec !== undefined ? { layoutSpec: parsedSpec } : {}),

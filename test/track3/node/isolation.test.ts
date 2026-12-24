@@ -11,7 +11,6 @@ import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import type { PixelImage } from '../../../src/core/png-codec.js';
 import { buildOverlayDto } from '../../../src/core/rails/overlay-dto.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
-import type { LayoutSpecV2Document } from '../../../src/core/tokens/v2/types.js';
 import type { RailGridAnalysis } from '../../../src/core/types/analysis.js';
 import type { LayoutFinding } from '../../../src/core/types/l0/finding.js';
 import type { LayoutSpec } from '../../../src/core/types/l2/spec.js';
@@ -198,7 +197,7 @@ describe('L3 Runtime, Pixel-Immutability & Compile-Time Isolation Proof (§7.2)'
   ]);
 
   const l2LayoutSpec: LayoutSpec = deepFreeze({
-    version: 1,
+    version: 2,
     rules: [
       {
         id: 'main-margins',
@@ -210,7 +209,7 @@ describe('L3 Runtime, Pixel-Immutability & Compile-Time Isolation Proof (§7.2)'
     ],
   });
 
-  const l2V2Spec: LayoutSpecV2Document = deepFreeze({
+  const l2V2Spec: LayoutSpec = deepFreeze({
     version: 2,
     rules: l2LayoutSpec.rules,
     designTokens: [

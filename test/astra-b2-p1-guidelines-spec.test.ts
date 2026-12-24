@@ -10,9 +10,9 @@ import { decodeDomExtractResult } from '../src/adapters/web/extractor/wire/decod
 import { describe, expect, it } from 'vitest';
 import {
   analyzeAtomsAndOptical, buildHtmlReport, buildOverlayDto, GUIDELINE_CATALOG, handleMcpJsonRpc,
-  measureBodyMargins, planFindingCrops, validateLayoutSpec, parseAndroidUiAutomatorXml, createPixelImage, encodePng,
-  type AnalyzerOptions, type CoreAtomAnalysisInput, type LayoutSpec, type LayoutSpecRule,
-  type PageMarginSpec, type PageScanResult, type VisualAtom,
+  measureBodyMargins, planFindingCrops, parseLayoutSpec, parseAndroidUiAutomatorXml, createPixelImage, encodePng,
+  type AnalyzerOptions, type CoreAtomAnalysisInput, type GuidelineItem, type LayoutSpec, type LayoutSpecRule,
+  type PageMarginSpec, type PageScanResult, type SpecViolation, type VisualAtom,
 } from '../src/index.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import { buildCliSummaryJson, buildCompactMcpView } from '../src/interfaces/coverage-output.js';
@@ -33,7 +33,7 @@ function view(analysis: PageScanResult['analysis']): PageScanResult {
     viewport: { ...viewport, label: 'test', id: 'mobile' } };
 }
 function spec(margin: Omit<PageMarginSpec, 'unit'>, rule: Partial<LayoutSpecRule> = {}): LayoutSpec {
-  return { version: 1, rules: [{ id: 'orders', platform: 'android', scope: 'main', reference: 'viewport',
+  return { version: 2, rules: [{ id: 'orders', platform: 'android', scope: 'main', reference: 'viewport',
     pageMargin: { unit: 'dp', ...margin }, ...rule }] };
 }
 
@@ -126,9 +126,9 @@ describe('layoutSpec v1', () => {
     }
     const result = scan({ layoutSpec, guidelines: 'auto' }, { atoms: cards(15.4, 24) });
     expect(result.specViolations).toMatchObject([{ ruleId: 'orders', scope: 'main', measured: { start: 15.4, end: 24 },
-      expected: layoutSpec.rules[0].pageMargin, unit: 'dp', basis: 'project-spec', delta: { end: 0 } }]);
-    expect(result.specViolations![0].delta.start).toBeCloseTo(-0.6);
-    expect(result.guidelines?.items[0].reviewSides).toEqual(['start']);
+      expected: layoutSpec.rules![0].pageMargin, unit: 'dp', basis: 'project-spec', delta: { end: 0 } }]);
+    expect((result.specViolations![0] as SpecViolation).delta.start).toBeCloseTo(-0.6);
+    expect((result.guidelines?.items[0] as GuidelineItem | undefined)?.reviewSides).toEqual(['start']);
     const passed = scan({ layoutSpec: spec({ startMin: 8, endMin: 8 }), guidelines: 'auto' });
     expect(passed.specViolations).toEqual([]);
     expect(passed.guidelines).toMatchObject({ skipReason: 'project-spec', items: [] });
@@ -141,9 +141,9 @@ describe('layoutSpec v1', () => {
       const range = spec({ startMin: 8, startMax: 10, endMax: 12 }, rule);
       expect(scan({ layoutSpec: range }, { atoms }).specSkips).toBeUndefined();
       expect(scan({ layoutSpec: range }, { atoms }).specViolations).toEqual([]);
-      expect(scan({ layoutSpec: range, direction: 'rtl' }, { atoms }).specViolations?.[0].delta.start).toBe(2);
+      expect((scan({ layoutSpec: range, direction: 'rtl' }, { atoms }).specViolations?.[0] as SpecViolation | undefined)?.delta.start).toBe(2);
       const exact = spec({ exact: 10, tolerance: 1 }, rule);
-      expect(scan({ layoutSpec: exact }, { atoms }).specViolations?.[0].delta).toEqual({ start: -2, end: 2 });
+      expect((scan({ layoutSpec: exact }, { atoms }).specViolations?.[0] as SpecViolation | undefined)?.delta).toEqual({ start: -2, end: 2 });
       expect(scan({ layoutSpec: exact }, { atoms, viewport: { ...viewport, width: 391 } }).specSkips?.[0].skipReason).toBe('not-applicable');
     }
     const excluded = spec({ exact: 16 }, { scope: 'orders.0', excludeRoles: ['fullBleed'] });
@@ -160,7 +160,7 @@ describe('layoutSpec v1', () => {
     const atoms = [{ ...cards()[0], role: 'main' }];
     const direct = scan({ layoutSpec: spec({ exact: 10 }), guidelines: 'auto' }, { atoms });
     expect(direct.guidelines?.skipReason).toBe('low-coverage');
-    expect(direct.specViolations?.[0].delta).toEqual({ start: -2, end: -2 });
+    expect((direct.specViolations?.[0] as SpecViolation | undefined)?.delta).toEqual({ start: -2, end: -2 });
     expect(scan({ layoutSpec: spec({ exact: 10 }) }, { atoms: cards().slice(0, 2) }).specSkips?.[0].skipReason)
       .toBe('low-coverage');
   });
@@ -175,18 +175,18 @@ describe('layoutSpec v1', () => {
   });
 
   it('rejects malformed fields and overlapping breakpoints before evaluation', () => {
-    const rule = spec({ exact: 8 }).rules[0];
+    const rule = spec({ exact: 8 }).rules![0];
     const bad: [unknown, RegExp][] = [
-      [{ version: 2 }, /version/], [{ rules: [rule, rule] }, /id/],
+      [{ version: 1, rules: [rule] }, /version/], [{ rules: [rule, rule] }, /id/],
       [{ rules: [rule, { ...rule, id: 'other' }] }, /width overlaps/],
       [{ rules: [{ ...rule, width: { min: 600, maxExclusive: 600 } }] }, /width.min/],
       [{ rules: [{ ...rule, scope: { testId: 'a', selector: 'b' } }] }, /scope/],
       [{ rules: [{ ...rule, extra: true }] }, /extra/],
     ];
-    for (const [fields, error] of bad) expect(() => validateLayoutSpec({ version: 1, ...fields as object })).toThrow(error);
+    for (const [fields, error] of bad) expect(() => parseLayoutSpec({ version: 2, ...fields as object })).toThrow(error);
     for (const margin of [{ exact: NaN }, { exact: Infinity }, { exact: 8, tolerance: -1 }, { exact: 8, unit: 'pt' },
       { startMin: 12, startMax: 11 }, { exact: 4, endMin: 6 }, {}, { typo: 4 }]) {
-      expect(() => validateLayoutSpec({ version: 1, rules: [{ ...rule, pageMargin: { unit: 'dp', ...margin } }] })).toThrow(/pageMargin/);
+      expect(() => parseLayoutSpec({ version: 2, rules: [{ ...rule, pageMargin: { unit: 'dp', ...margin } }] })).toThrow(/pageMargin/);
     }
   });
 });
@@ -287,7 +287,7 @@ describe('margin evidence and per-side overrides', () => {
     expect(result.specViolations).toEqual([]);
     expect(result.guidelines?.items).toMatchObject([{ measured: { start: 24, end: 8 }, reviewSides: ['end'] }]);
     const rtl = spec({ startMin: 8 }, { direction: 'rtl' });
-    expect(scan({ layoutSpec: rtl, guidelines: 'auto' }).guidelines?.items[0].reviewSides).toEqual(['start']);
+    expect((scan({ layoutSpec: rtl, guidelines: 'auto' }).guidelines?.items[0] as GuidelineItem | undefined)?.reviewSides).toEqual(['start']);
     expect(scan({ layoutSpec: rtl, guidelines: 'auto' }, { atoms: cards(24, 8) }).guidelines?.items).toEqual([]);
   });
 
@@ -397,7 +397,7 @@ it.each(['startup', 'symlink', 'route'])('protects both spec identities during d
     const original = JSON.stringify(spec({}, {
       platform: 'web', scope: 'save', pageMargin: { exact: 80, unit: 'px' },
     }));
-    const replacement = JSON.stringify({ version: 1, rules: [] });
+    const replacement = JSON.stringify({ version: 2, rules: [] });
     const source = rotation === 'symlink' ? join(dir, 'base.json') : input;
     writeFileSync(source, original);
     if (source !== input) symlinkSync(source, input);

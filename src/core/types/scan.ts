@@ -1,6 +1,6 @@
 import type { CrossViewObservation } from '../advisories/types.js';
 import type { PixelFallbackProjection } from '../coverage/render-evidence.js';
-import type { ExtendedRailGridAnalysis, RailGridAnalysis } from './analysis.js';
+import type { RailGridAnalysis } from './analysis.js';
 import type { CoordUnit, DeviceInfo, PlatformKind, ViewportPreset } from './base.js';
 import type { SurfaceOption } from './config.js';
 import type { ProbeVerdict } from './l0/extensions.js';
@@ -101,9 +101,4 @@ export interface ScanView extends PageScanResult {
   readonly pixelFallback?: ReadState<PixelFallbackProjection>;
   /** Present only when enhanced/standards workspace observations are collected for offline `caliper consistency`. */
   readonly consistencyObservations?: readonly CrossViewObservation[];
-}
-
-/** Scan view returned when extended checks or enhanced options are active. */
-export interface ExtendedScanView extends Omit<ScanView, 'analysis'> {
-  readonly analysis: ExtendedRailGridAnalysis;
 }

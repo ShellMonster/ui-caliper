@@ -14,9 +14,9 @@ const standardProperties = {
   },
   layoutSpec: {
     type: 'object',
-    required: ['version', 'rules'],
+    required: ['version'],
     properties: {
-      version: { enum: [1, 2] },
+      version: { enum: [2] },
       rules: {
         type: 'array',
         maxItems: 256,
@@ -67,11 +67,11 @@ const standardProperties = {
       designTokens: {
         type: 'array',
         maxItems: 256,
-        description: 'LayoutSpecV2 (version: 2) discrete design-token scales and brand colors.',
+        description: 'LayoutSpec (version: 2) discrete design-token scales and brand colors.',
       },
       conventions: {
         type: 'object',
-        description: 'LayoutSpecV2 (version: 2) single-view drawerActions/modalActions/formLabels conventions.',
+        description: 'LayoutSpec (version: 2) single-view drawerActions/modalActions/formLabels conventions.',
       },
     },
   },
@@ -95,7 +95,7 @@ export const MCP_TOOLS = [
   {
     name: 'layout_probe_scan',
     description:
-      'Scan one or more web URLs with UI Caliper (42 rules across global 2D pixel-rails, spacing/padding/collision/overflow, DOM integrity, pixel-ink optical centering/contrast, and multi-layer popover checks), capturing zoomed redline crops + HTML/JSON reports.',
+      'Scan one or more web URLs with UI Caliper (46 rules: 42 core + 4 opt-in extended across global 2D pixel-rails, spacing/padding/collision/overflow, DOM integrity, pixel-ink optical centering/contrast, and multi-layer popover checks), capturing zoomed redline crops + HTML/JSON reports.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -136,7 +136,7 @@ export const MCP_TOOLS = [
         extendedChecks: {
           type: 'boolean',
           description:
-            'Enable opt-in 0.8.3+ extended Web checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast; default false).',
+            'Enable opt-in extended Web checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast; default false).',
         },
         coverageMode: {
           type: 'string',

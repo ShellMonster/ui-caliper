@@ -6,7 +6,7 @@ import { createCaliperSession } from '../../../src/core/advisories/consistency.j
 import { evaluateColorSignals } from '../../../src/core/advisories/color.js';
 import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
-import type { LayoutSpecV2Document } from '../../../src/core/tokens/v2/types.js';
+import type { LayoutSpec } from '../../../src/core/types/l2/spec.js';
 
 const extractorSource = Function.prototype.toString.call(extractVisualAtomsInBrowser);
 
@@ -233,7 +233,7 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
       expect(selfRootDecoded.workspace?.actionBars).toHaveLength(1);
       expect(selfRootDecoded.workspace?.actionBars[0]?.containerId).toBe('#member-drawer');
 
-      const spec: LayoutSpecV2Document = {
+      const spec: LayoutSpec = {
         version: 2,
         rules: [],
         designTokens: [],

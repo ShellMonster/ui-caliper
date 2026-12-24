@@ -9,11 +9,10 @@ import {
   summarizeStorageStateKeys,
 } from '../src/adapters/web/coverage/session.js';
 import {
-  ADDED_FINDING_RULES_083,
+  EXTENDED_ONLY_FINDING_RULES,
   scanUrls,
-  type AdvisoryMode083,
+  type AdvisoryProfile,
   type AnalyzerOptions,
-  type AnalyzerOptions084,
   type CoreAtomAnalysisInput,
   type LayoutSpec,
   type MacOSScanOptions,
@@ -72,24 +71,25 @@ function makeMinimalValidView() {
 }
 
 describe('Step C-Part2 Blind Review Regressions (Node)', () => {
-  it('[#6] keeps legacy 0.8.1/0.8.3 AnalyzerOptions strict types intact alongside widened AnalyzerOptions084', () => {
-    const legacyOpts: AnalyzerOptions = {
+  it('[#6] keeps unified v0.9.0 AnalyzerOptions strict types for LayoutSpec v2 and AdvisoryProfile', () => {
+    const opts: AnalyzerOptions = {
       guidelines: 'auto',
-      layoutSpec: { version: 1, rules: [] },
+      layoutSpec: { version: 2, rules: [] },
       advisories: 'craft',
     };
-    const specRead: LayoutSpec | undefined = legacyOpts.layoutSpec;
-    const advRead: AdvisoryMode083 | undefined = legacyOpts.advisories;
-    expect(specRead?.version).toBe(1);
+    const specRead: LayoutSpec | undefined = opts.layoutSpec;
+    const advRead: AdvisoryProfile | undefined = opts.advisories;
+    expect(specRead?.version).toBe(2);
     expect(advRead).toBe('craft');
 
-    const widened: AnalyzerOptions084 = {
-      ...legacyOpts,
+    const withTokens: AnalyzerOptions = {
+      ...opts,
       advisories: 'ai-slop',
       layoutSpec: { version: 2, rules: [], designTokens: [] },
     };
-    expect(widened.advisories).toBe('ai-slop');
-    expect(widened.layoutSpec?.version).toBe(2);
+    expect(withTokens.advisories).toBe('ai-slop');
+    expect(withTokens.layoutSpec?.version).toBe(2);
+    expect(EXTENDED_ONLY_FINDING_RULES.length).toBe(4);
   });
 
   it('[#9] rejects invalid baseline viewport (width <= 0 / height <= 0) and empty metrics/perf BEFORE launching browser scan', async () => {
@@ -283,7 +283,7 @@ describe('Step C-Part2 Blind Review Regressions (Node)', () => {
     const readmeEn = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8');
     const readmeZh = readFileSync(join(REPO_ROOT, 'README.zh-CN.md'), 'utf8');
 
-    for (const ruleId of ADDED_FINDING_RULES_083) {
+    for (const ruleId of EXTENDED_ONLY_FINDING_RULES) {
       expect(readmeEn, `README.md missing real 0.8.3 extended rule ${ruleId}`).toContain(ruleId);
       expect(readmeZh, `README.zh-CN.md missing real 0.8.3 extended rule ${ruleId}`).toContain(ruleId);
     }

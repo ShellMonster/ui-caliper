@@ -5,42 +5,29 @@
  * Shared by both `diffScanFindings` (`report/finding-evidence.ts`) and
  * `diffExtendedScanViews` (`report/dynamic/diff.ts`) so both paths agree on
  * cross-frame scope isolation, multi-scheme/multi-fold slot keys, pixel-rule
- * catalog lookup (`EXTENDED_RULE_CATALOG`), and target identity/label verification.
+ * catalog lookup (`RULE_CATALOG`), and target identity/label verification.
  */
 
-import { EXTENDED_RULE_CATALOG } from '../core/rule-catalog.js';
 import {
-  ADDED_FINDING_RULES_083,
-  type ExtendedFindingRule,
-  type ExtendedLayoutFinding,
-  type ProbeVerdict,
-} from '../core/types/l0/extensions.js';
+  EXTENDED_ONLY_FINDING_RULES,
+  RULE_CATALOG,
+  type FindingRule,
+} from '../core/rule-catalog.js';
+import type { ProbeVerdict } from '../core/types/l0/extensions.js';
 import type { LayoutFinding } from '../core/types/l0/finding.js';
 import type { AtomDecision } from '../core/types/l0/rail.js';
-import type { ExtendedScanView, ScanView, ViewProvenance } from '../core/types/scan.js';
+import type { ScanView, ViewProvenance } from '../core/types/scan.js';
 
-export type AnyDiffFinding = LayoutFinding | ExtendedLayoutFinding;
+export type AnyDiffFinding = LayoutFinding;
 
 export type DiffStatus = 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
 
-export type AnyDiffView =
-  | ScanView
-  | ExtendedScanView
-  | (Omit<ScanView, 'analysis'> & {
-      readonly analysis: Omit<ScanView['analysis'], 'findings' | 'guidelines' | 'specViolations'> & {
-        readonly findings: readonly AnyDiffFinding[];
-      };
-      readonly colorScheme?: 'light' | 'dark';
-      readonly foldIndex?: number;
-      readonly scrollY?: number;
-      readonly provenance?: ViewProvenance;
-      readonly probeVerdicts?: readonly ProbeVerdict[];
-    });
+export type AnyDiffView = ScanView;
 
-export interface UnifiedDiffChange<F extends AnyDiffFinding = AnyDiffFinding> {
+export interface UnifiedDiffChange {
   readonly status: DiffStatus;
-  readonly before?: F;
-  readonly after?: F;
+  readonly before?: LayoutFinding;
+  readonly after?: LayoutFinding;
   readonly url: string;
   readonly viewport: ScanView['viewport'];
   readonly layer?: ScanView['layer'];
@@ -53,17 +40,17 @@ export interface IndexedScopedVerdict {
   readonly labelTruncated?: boolean;
 }
 
-export interface IndexedViewEvidence<F extends AnyDiffFinding = AnyDiffFinding> {
+export interface IndexedViewEvidence {
   readonly targets: Map<string, AtomDecision | null>;
   readonly probed: Set<string>;
   readonly contrastPassed: Set<string>;
   readonly scopedVerdicts: Map<string, IndexedScopedVerdict>;
   readonly witnessScopes: Map<string, string>;
   readonly scopesByRuleSelector: Map<string, Set<string>>;
-  readonly findings: Map<string, F[]>;
+  readonly findings: Map<string, LayoutFinding[]>;
 }
 
-const ADDED_RULE_SET = new Set<string>(ADDED_FINDING_RULES_083);
+const EXTENDED_ONLY_RULE_SET = new Set<string>(EXTENDED_ONLY_FINDING_RULES);
 
 export function semanticTarget(atom: { readonly testId?: string; readonly selector: string }): string {
   return atom.testId ? `test:${atom.testId}` : `selector:${atom.selector}`;
@@ -220,8 +207,8 @@ export function verifyProvenancePair(
 
 /**
  * Canonical view slot key shared by both `diffScanFindings` and `diffExtendedScanViews`.
- * Preserves multi-scheme, multi-fold, URL fingerprint, and layer isolation without
- * breaking legacy 0.8.1 views that omit `provenance`.
+ * Preserves multi-scheme, multi-fold, URL fingerprint, and layer isolation while
+ * supporting native/historical views that omit `provenance`.
  */
 export function viewSlotKey(view: AnyDiffView, includeProfileAndLayerPath = false): string {
   const { layer, analysis, provenance } = view;
@@ -260,9 +247,9 @@ export function indexViewsBySlot<V extends AnyDiffView>(
 
 export function isPixelRule(
   rule: string,
-  items: readonly AnyDiffFinding[],
+  items: readonly LayoutFinding[],
 ): boolean {
-  const catalogEntry = EXTENDED_RULE_CATALOG[rule as ExtendedFindingRule];
+  const catalogEntry = RULE_CATALOG[rule as FindingRule];
   if (catalogEntry?.defaultMeasurement === 'pixels') return true;
   return items.some(
     (item) =>
@@ -272,16 +259,16 @@ export function isPixelRule(
   );
 }
 
-export function indexViewEvidence<F extends AnyDiffFinding>(
-  views: readonly AnyDiffView[],
-): IndexedViewEvidence<F> {
+export function indexViewEvidence(
+  views: readonly ScanView[],
+): IndexedViewEvidence {
   const targets = new Map<string, AtomDecision | null>();
   const probed = new Set<string>();
   const contrastPassed = new Set<string>();
   const scopedVerdicts = new Map<string, IndexedScopedVerdict>();
   const witnessScopes = new Map<string, string>();
   const scopesByRuleSelector = new Map<string, Set<string>>();
-  const findings = new Map<string, F[]>();
+  const findings = new Map<string, LayoutFinding[]>();
 
   for (const view of views) {
     const { analysis } = view;
@@ -330,7 +317,7 @@ export function indexViewEvidence<F extends AnyDiffFinding>(
       }
     }
 
-    for (const f of analysis.findings as readonly F[]) {
+    for (const f of analysis.findings) {
       const witnessId = (f as { readonly witnessId?: string }).witnessId;
       const resolvedScope =
         (witnessId ? witnessScopes.get(witnessId) : undefined) ??
@@ -367,8 +354,8 @@ function checkVerdictLabelMatch(
   subjectKey: string,
   beforeVerdict: IndexedScopedVerdict | undefined,
   afterVerdict: IndexedScopedVerdict | undefined,
-  a: IndexedViewEvidence<AnyDiffFinding>,
-  b: IndexedViewEvidence<AnyDiffFinding>,
+  a: IndexedViewEvidence,
+  b: IndexedViewEvidence,
 ): boolean {
   const anyLabelTruncated =
     beforeVerdict?.labelTruncated === true || afterVerdict?.labelTruncated === true;
@@ -563,22 +550,22 @@ export function evaluateV2PlanComparability(
 /**
  * Evaluates all finding transitions within a single matched `(left, right)` view slot.
  */
-export function diffSlotFindings<F extends AnyDiffFinding>(params: {
-  readonly left: readonly AnyDiffView[];
-  readonly right: readonly AnyDiffView[];
+export function diffSlotFindings(params: {
+  readonly left: readonly ScanView[];
+  readonly right: readonly ScanView[];
   readonly slotComparable: boolean;
   readonly fallbackReason?: string;
   readonly includeReason: boolean;
   readonly sortFindingKeys?: boolean;
-}): UnifiedDiffChange<F>[] {
+}): UnifiedDiffChange[] {
   const { left, right, slotComparable, fallbackReason, includeReason, sortFindingKeys } = params;
   const sampleView = right[0] ?? left[0];
   const { url, viewport, layer } = sampleView;
-  const a = indexViewEvidence<F>(left);
-  const b = indexViewEvidence<F>(right);
+  const a = indexViewEvidence(left);
+  const b = indexViewEvidence(right);
   const rawKeys = [...new Set([...a.findings.keys(), ...b.findings.keys()])];
   const findingKeys = sortFindingKeys ? rawKeys.sort() : rawKeys;
-  const changes: UnifiedDiffChange<F>[] = [];
+  const changes: UnifiedDiffChange[] = [];
 
   for (const fKey of findingKeys) {
     const old = a.findings.get(fKey) ?? [];
@@ -601,8 +588,8 @@ export function diffSlotFindings<F extends AnyDiffFinding>(params: {
       continue;
     }
 
-    const witnessId = (f as { readonly witnessId?: string }).witnessId;
-    const isWitnessBacked = Boolean(witnessId) || ADDED_RULE_SET.has(f.rule);
+    const witnessId = f.witnessId;
+    const isWitnessBacked = Boolean(witnessId) || EXTENDED_ONLY_RULE_SET.has(f.rule);
     const needsPixels = isPixelRule(f.rule, [...old, ...next]);
 
     const rsKey = `${f.rule}|selector:${f.subject.selector}`;

@@ -13,9 +13,9 @@ import {
   diffScanFindings,
   handleMcpJsonRpc,
   parseDtcgTokens,
-  parseInputSpec,
+  parseLayoutSpec,
   type CrossViewObservation,
-  type LayoutSpecV2Document,
+  type LayoutSpec,
   type ScanView,
   type VisualAtom,
 } from '../src/index.js';
@@ -202,7 +202,7 @@ describe('Step C3: CLI option precedence, --no-* negation, mutual exclusions & S
 
   it('evaluates LayoutSpecV2 tokens + ai-slop advisories with strict L0 isolation in core pipeline', () => {
     const atoms = [makeAtom('a1', 24, 40, 100, 36), makeAtom('a2', 136, 40, 100, 36)];
-    const v2Spec: LayoutSpecV2Document = {
+    const v2Spec: LayoutSpec = {
       version: 2,
       rules: [],
       designTokens: [
@@ -217,7 +217,7 @@ describe('Step C3: CLI option precedence, --no-* negation, mutual exclusions & S
         },
       ],
     };
-    const parsed = parseInputSpec(v2Spec);
+    const parsed = parseLayoutSpec(v2Spec);
     expect(parsed.version).toBe(2);
 
     const dtcg = parseDtcgTokens({
@@ -401,7 +401,7 @@ describe('Step C3: CLI option precedence, --no-* negation, mutual exclusions & S
       expect(tokJson.version).toBe(2);
       expect(tokJson.designTokenSetCount).toBe(1);
       expect(existsSync(specOutPath)).toBe(true);
-      const compiledSpec = parseInputSpec(JSON.parse(readFileSync(specOutPath, 'utf8')));
+      const compiledSpec = parseLayoutSpec(JSON.parse(readFileSync(specOutPath, 'utf8')));
       expect(compiledSpec.version).toBe(2);
 
       // 2. caliper consistency across multi-view drawer reports (10 footer-end + 1 outlier footer-start)

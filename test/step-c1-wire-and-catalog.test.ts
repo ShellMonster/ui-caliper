@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ADDED_FINDING_RULES_083,
-  EXTENDED_FINDING_RULES,
-  EXTENDED_RULE_CATALOG,
+  CORE_FINDING_RULES,
+  EXTENDED_ONLY_FINDING_RULES,
   FINDING_RULES,
   RULE_CATALOG,
   analyzeAtomsAndOptical,
@@ -111,32 +110,31 @@ function makeMinimalExtendedPayload(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Step C1 — Extended Rule Catalog, Wire v2, PixelDemand, Dedup & Diff', () => {
-  it('keeps legacy FINDING_RULES / RULE_CATALOG frozen at 42 while deriving 46-rule EXTENDED catalog', () => {
-    expect(FINDING_RULES).toHaveLength(42);
-    expect(Object.keys(RULE_CATALOG)).toHaveLength(42);
-    expect(ADDED_FINDING_RULES_083).toEqual([
+  it('unifies FINDING_RULES / RULE_CATALOG to 46 rules (42 core + 4 opt-in extended) with full bilingual copy', () => {
+    expect(CORE_FINDING_RULES).toHaveLength(42);
+    expect(EXTENDED_ONLY_FINDING_RULES).toEqual([
       'sibling-text-occluded',
       'empty-chart-canvas',
       'token-mid-break',
       'sticky-column-mid-clip',
     ]);
-    expect(EXTENDED_FINDING_RULES).toHaveLength(46);
-    expect(Object.keys(EXTENDED_RULE_CATALOG)).toHaveLength(46);
+    expect(FINDING_RULES).toHaveLength(46);
+    expect(Object.keys(RULE_CATALOG)).toHaveLength(46);
 
-    for (const rule of FINDING_RULES) {
-      expect(EXTENDED_RULE_CATALOG[rule].introducedIn).toBe('0.8.1');
+    for (const rule of CORE_FINDING_RULES) {
+      expect(RULE_CATALOG[rule].tier).toBe('core');
     }
-    for (const rule of ADDED_FINDING_RULES_083) {
-      const desc = EXTENDED_RULE_CATALOG[rule];
-      expect(desc.introducedIn).toBe('0.8.3');
+    for (const rule of EXTENDED_ONLY_FINDING_RULES) {
+      const desc = RULE_CATALOG[rule];
+      expect(desc.tier).toBe('extended');
       expect(desc.applicablePlatforms).toEqual(['web']);
-      expect(desc.label?.zh).toBeTruthy();
-      expect(desc.label?.en).toBeTruthy();
-      expect(desc.remediation?.zh).toBeTruthy();
-      expect(desc.remediation?.en).toBeTruthy();
+      expect(desc.label.zh).toBeTruthy();
+      expect(desc.label.en).toBeTruthy();
+      expect(desc.remediation.zh).toBeTruthy();
+      expect(desc.remediation.en).toBeTruthy();
     }
-    expect(EXTENDED_RULE_CATALOG['empty-chart-canvas'].deltaKind).toBe('ratio');
-    expect(EXTENDED_RULE_CATALOG['sibling-text-occluded'].spacingMeasuredUnitKind).toBe('area-unit');
+    expect(RULE_CATALOG['empty-chart-canvas'].deltaKind).toBe('ratio');
+    expect(RULE_CATALOG['sibling-text-occluded'].spacingMeasuredUnitKind).toBe('area-unit');
   });
 
   it('strictly decodes unified flat DomExtractResult (core + extended) and rejects unknown keys, legacy wireVersion, and getters', () => {

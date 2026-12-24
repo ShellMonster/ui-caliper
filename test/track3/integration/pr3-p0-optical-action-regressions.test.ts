@@ -4,7 +4,7 @@ import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { evaluateActionTextWitness } from '../../../src/core/optical/v2/action-text.js';
 import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
-import { analyzeAtomsAndOptical084 } from '../../../src/core/pipeline.js';
+import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { createPixelImage, decodePng, type PixelImage } from '../../../src/core/png-codec.js';
 import {
   deepFreeze,
@@ -264,7 +264,7 @@ describe('PR 3 P0 Regressions — APCA Lc consistency & action-text FP filters',
       // Positive TP: real visible low-contrast borderless action link IS collected!
       expect(actionSelectors).toContain('#real-low');
 
-      const analysis = analyzeAtomsAndOptical084({
+      const analysis = analyzeAtomsAndOptical({
         atoms: extracted.atoms,
         viewport: extracted.viewport,
         platform: 'web',

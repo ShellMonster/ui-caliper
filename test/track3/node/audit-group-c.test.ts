@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { AdvisoryMode, AdvisoryProfile } from '../../../src/index.js';
+import type { AdvisoryProfile } from '../../../src/index.js';
 import { VIEWPORT_PRESETS } from '../../../src/core/geometry.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import type { ScanView } from '../../../src/core/types/scan.js';
@@ -122,9 +122,8 @@ describe('Audit Group C — Diff Provenance, SDK Surface, CLI Output & Packaging
     expect(selfDiff.some((c) => c.status === 'ambiguous')).toBe(false);
   });
 
-  it('#25: AdvisoryMode is exported as an exact type alias of AdvisoryProfile', () => {
-    const mode: AdvisoryMode = 'ai-slop';
-    const profile: AdvisoryProfile = mode;
+  it('#25: AdvisoryProfile includes all canonical L3 advisory profiles', () => {
+    const profile: AdvisoryProfile = 'ai-slop';
     expect(profile).toBe('ai-slop');
   });
 
@@ -158,12 +157,13 @@ describe('Audit Group C — Diff Provenance, SDK Surface, CLI Output & Packaging
           ],
         },
         comparisons: {
-          version: 1,
-          state: 'measured',
-          items: [],
-          coverage: { evaluated: 7, skipped: 0 },
+          affectsScore: false,
+          affectsGate: false,
+          headingInversions: [],
+          gridHoles: [],
+          totalObservations: 7,
         },
-      } as ScanView['analysis'],
+      },
     };
 
     const lines = formatCliViewCoverageLines(extendedView, 'en');
@@ -173,8 +173,8 @@ describe('Audit Group C — Diff Provenance, SDK Surface, CLI Output & Packaging
 
     const summary = buildCliSummaryJson([extendedView], { lang: 'en' });
     expect(
-      (summary.views[0] as unknown as { comparisons?: { coverage?: { evaluated?: number } } })
-        .comparisons?.coverage?.evaluated,
+      (summary.views[0].comparisons as { readonly totalObservations?: number } | undefined)
+        ?.totalObservations,
     ).toBe(7);
   });
 

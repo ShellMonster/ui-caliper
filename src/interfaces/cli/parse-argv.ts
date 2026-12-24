@@ -1,8 +1,8 @@
 import { resolve } from 'node:path';
 import { validateGuidelineProfile } from '../../core/guidelines.js';
-import type { InputSpecDocument } from '../../core/tokens/v2/types.js';
+import type { LayoutSpec } from '../../core/types/l2/spec.js';
 import type { ReportLang, ViewportPreset } from '../../core/types/base.js';
-import type { AnalyzerOptions084 } from '../../core/types/config.js';
+import type { AnalyzerOptions } from '../../core/types/config.js';
 import type { GuidelineProfile } from '../../core/types/l1/guideline.js';
 import type { ProtectedInput } from '../../runtime/node-pipeline.js';
 import {
@@ -25,7 +25,7 @@ export type ParsedCliWebOptions = WebRequestOptions;
 export interface ParsedCliInvocation {
   readonly positionals: readonly string[];
   readonly webOptions: ParsedCliWebOptions;
-  readonly explicitWebOnly083FlagsUsed: boolean;
+  readonly explicitWebOnlyExtendedFlagsUsed: boolean;
   readonly viewports: readonly ViewportPreset[];
   readonly outDir?: string;
   readonly screenshots: 'always' | 'on-finding' | 'never';
@@ -42,7 +42,7 @@ export interface ParsedCliInvocation {
   readonly asJson: boolean;
   readonly openReport: boolean;
   readonly failOnFinding: boolean;
-  readonly analyzerOptions?: AnalyzerOptions084;
+  readonly analyzerOptions?: AnalyzerOptions;
   readonly explicitViewports: boolean;
   readonly protectedInputPaths: readonly ProtectedInput[];
   readonly port?: number;
@@ -112,7 +112,7 @@ export async function parseCliScanArgs(
   let exploreLayers = fileCfg.exploreLayers ?? false;
   let maxLayersPerPage = fileCfg.maxLayersPerPage ?? 6;
   let guidelines: GuidelineProfile | undefined;
-  let layoutSpec: InputSpecDocument | undefined;
+  let layoutSpec: LayoutSpec | undefined;
   const protectedInputPaths: ProtectedInput[] = [];
   let gridStepPx: number | undefined = fileCfg.gridStepPx;
   let minTouchTargetPx: number | undefined = fileCfg.minTouchTargetPx;
@@ -156,7 +156,7 @@ export async function parseCliScanArgs(
   let explicitMacosFlagsUsed = false;
   let explicitDevFlagsUsed = false;
   let explicitNativeScreenshotFlagUsed = false;
-  let explicitWebOnly083FlagsUsed = false;
+  let explicitWebOnlyExtendedFlagsUsed = false;
   const cliBoolFlags = new Map<string, boolean>();
   const setCliBool = (name: string, nextValue: boolean, webOnly = false): boolean => {
     const prev = cliBoolFlags.get(name);
@@ -166,7 +166,7 @@ export async function parseCliScanArgs(
       );
     }
     cliBoolFlags.set(name, nextValue);
-    if (webOnly) explicitWebOnly083FlagsUsed = true;
+    if (webOnly) explicitWebOnlyExtendedFlagsUsed = true;
     return nextValue;
   };
 
@@ -221,32 +221,32 @@ export async function parseCliScanArgs(
     } else if (arg === '--no-extended-checks') {
       extendedChecks = setCliBool('extended-checks', false, true);
     } else if (arg === '--coverage-mode') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       coverageMode = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--folds') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       folds = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--full-page') {
       fullPage = setCliBool('full-page', true, true);
     } else if (arg === '--no-full-page') {
       fullPage = setCliBool('full-page', false, true);
     } else if (arg === '--color-scheme') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       colorScheme = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--consent-mode') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       consentMode = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--storage-state') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       storageState = consumeFlagValue(arg);
     } else if (arg === '--cdp-url') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       cdpUrl = consumeFlagValue(arg);
     } else if (arg === '--max-observations') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       maxObservations = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--budget-ms') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       budgetMs = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--optical-v2') {
       opticalV2 = setCliBool('optical-v2', true, true);
@@ -265,10 +265,10 @@ export async function parseCliScanArgs(
     } else if (arg === '--no-root-cause') {
       rootCause = setCliBool('root-cause', false, true);
     } else if (arg === '--advisories') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       advisories = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--surface') {
-      explicitWebOnly083FlagsUsed = true;
+      explicitWebOnlyExtendedFlagsUsed = true;
       surface = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--explore-layers') {
       exploreLayers = setCliBool('explore-layers', true);
@@ -504,13 +504,13 @@ export async function parseCliScanArgs(
   const baseOptions = buildAnalyzerOptionsFromInput(parsedRequest, {
     includeMobile: subcommand !== 'macos',
   });
-  const analyzerOptions: AnalyzerOptions084 | undefined =
+  const analyzerOptions: AnalyzerOptions | undefined =
     guidelines || layoutSpec ? { ...baseOptions, guidelines, layoutSpec } : baseOptions;
 
   return {
     positionals,
     webOptions,
-    explicitWebOnly083FlagsUsed,
+    explicitWebOnlyExtendedFlagsUsed,
     explicitViewports,
     viewports: parsedRequest.viewports,
     outDir: parsedRequest.outDir,

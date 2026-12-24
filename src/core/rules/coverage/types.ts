@@ -1,13 +1,14 @@
+import type { FindingRule } from '../../rule-catalog.js';
 import type { CoordUnit, FindingAxis } from '../../types/base.js';
 import type { BoxRect } from '../../types/bounds.js';
-import type { ExtendedFindingRule, ProbeVerdict } from '../../types/l0/extensions.js';
+import type { ProbeVerdict } from '../../types/l0/extensions.js';
 import type { SpacingAnnotation } from '../../types/l0/finding.js';
 import type { PaintRef } from '../../types/paint.js';
 
 export type CoverageDeltaKind = 'unit' | 'ratio' | 'line-count';
 
 export interface CoverageFindingCandidate {
-  readonly rule: ExtendedFindingRule;
+  readonly rule: FindingRule;
   readonly axis: FindingAxis;
   readonly severity: 'error' | 'warn';
   readonly subject: PaintRef;
@@ -29,7 +30,7 @@ export interface CoverageFindingCandidate {
 }
 
 export interface CoverageRuleSkip {
-  readonly rule: ExtendedFindingRule;
+  readonly rule: FindingRule;
   readonly witnessId?: string;
   readonly reason: string;
 }

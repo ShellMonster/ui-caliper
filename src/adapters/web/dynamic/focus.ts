@@ -11,7 +11,7 @@ import { decodePng } from '../../../core/png-codec.js';
 import type { VisualAtom } from '../../../core/types/atom.js';
 import type { ReportLang } from '../../../core/types/base.js';
 import type { BoxRect } from '../../../core/types/bounds.js';
-import type { ExtendedLayoutFinding } from '../../../core/types/l0/extensions.js';
+import type { LayoutFinding } from '../../../core/types/l0/finding.js';
 import { waitAnimationFramesInBrowser } from '../programs/waitAnimationFramesInBrowser.js';
 
 export type FocusProbeLandmark = 'header-nav' | 'main' | 'other';
@@ -37,7 +37,7 @@ export interface RunFocusProbeOptions {
 
 export interface FocusProbeRunResult {
   readonly evaluations: readonly FocusProbeEvaluation[];
-  readonly findings: readonly ExtendedLayoutFinding[];
+  readonly findings: readonly LayoutFinding[];
   readonly referenceItems: readonly FocusReferenceItem[];
   readonly probedCount: number;
   readonly totalPixelsCaptured: number;
@@ -386,7 +386,7 @@ export async function runFocusProbe(
     }
 
     const evaluations: FocusProbeEvaluation[] = [];
-    const findings: ExtendedLayoutFinding[] = [];
+    const findings: LayoutFinding[] = [];
     const referenceItems: FocusReferenceItem[] = [];
     let totalPixelsUsed = 0;
 

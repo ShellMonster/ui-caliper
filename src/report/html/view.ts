@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import type { ReportLang } from '../../core/types/base.js';
-import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
+import type { ScanView } from '../../core/types/scan.js';
 import {
   formatConfidenceScoreLabel,
   type ViewCoverageSummary,
@@ -89,7 +89,7 @@ export function renderCoveragePanel(summary: ViewCoverageSummary, lang: ReportLa
 }
 
 export function renderViewSection(
-  res: ScanView | ExtendedScanView,
+  res: ScanView,
   idx: number,
   viewCoverage: ViewCoverageSummary,
   lang: ReportLang,

@@ -2,14 +2,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runActionTextSlice083 } from '../../../src/core/optical/v2/action-text.js';
+import { runActionTextContrast } from '../../../src/core/optical/v2/action-text.js';
 import { createPixelImage, type PixelImage } from '../../../src/core/png-codec.js';
-import type { ExtendedLayoutFinding, ProbeVerdict } from '../../../src/core/types/l0/extensions.js';
+import type { ProbeVerdict } from '../../../src/core/types/l0/extensions.js';
+import type { LayoutFinding } from '../../../src/core/types/l0/finding.js';
+import type { ScanView } from '../../../src/core/types/scan.js';
 import { handleDiff } from '../../../src/interfaces/mcp/diff/handle.js';
 import { McpInvalidParamsError } from '../../../src/interfaces/mcp/protocol.js';
 import {
   diffExtendedScanViews,
-  type DiffableScanView,
   type ViewProvenance,
 } from '../../../src/report/dynamic/diff.js';
 import {
@@ -84,10 +85,10 @@ function makeProvenance(): ViewProvenance {
 }
 
 function makeBaseView(options: {
-  findings?: readonly ExtendedLayoutFinding[];
+  findings?: readonly LayoutFinding[];
   probeVerdicts?: readonly ProbeVerdict[];
-  decisions?: DiffableScanView['analysis']['decisions'];
-}): DiffableScanView {
+  decisions?: ScanView['analysis']['decisions'];
+}): ScanView {
   return {
     url: 'https://r3.test/',
     title: 'R3',
@@ -173,13 +174,13 @@ describe('Round 3 Blocker 1 — Positional target/anchor identity & strict pre-s
 
     const imgBefore = createPixelImage(300, 120, [255, 255, 255, 255]);
     paintStrokes(imgBefore, 40, 40, 80, 20, [0xbb, 0xbb, 0xbb, 255]);
-    const sliceBefore = runActionTextSlice083(ctx, imgBefore, { lang: 'en' });
+    const sliceBefore = runActionTextContrast(ctx, imgBefore, { lang: 'en' });
     expect(sliceBefore.findings).toHaveLength(1);
     expect(sliceBefore.probeVerdicts[0].state).toBe('failed');
 
     const imgAfter = createPixelImage(300, 120, [255, 255, 255, 255]);
     paintStrokes(imgAfter, 40, 40, 80, 20, [0x11, 0x11, 0x11, 255]);
-    const sliceAfter = runActionTextSlice083(ctx, imgAfter, { lang: 'en' });
+    const sliceAfter = runActionTextContrast(ctx, imgAfter, { lang: 'en' });
     expect(sliceAfter.findings).toHaveLength(0);
     expect(sliceAfter.probeVerdicts[0].state).toBe('passed');
 
@@ -224,7 +225,7 @@ describe('Round 3 Blocker 1 — Positional target/anchor identity & strict pre-s
       kind: 'card',
     });
     const subjRef = makeFrozenPaintRef('W-cover-1', subjRect, { selector: '#caption', scope: 'doc:0' });
-    const finding: ExtendedLayoutFinding = {
+    const finding: LayoutFinding = {
       id: 'EXT-cover-1',
       rule: 'sibling-text-occluded',
       axis: 'spacing',

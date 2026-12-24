@@ -1,16 +1,8 @@
-import type {
-  ExtendedLayoutFinding,
-  ProbeVerdict,
-} from '../../core/types/l0/extensions.js';
 import type { ScanView, ViewProvenance } from '../../core/types/scan.js';
-import {
-  diffSlotFindings,
-  evaluateV2PlanComparability,
-  type AnyDiffView,
-} from '../diff-core.js';
+import { diffSlotFindings, evaluateV2PlanComparability } from '../diff-core.js';
 import type { FindingChange } from '../finding-evidence.js';
 
-export type { ViewProvenance };
+export type { FindingChange, ViewProvenance };
 
 export type DiffChangeStatus = FindingChange['status'];
 
@@ -21,27 +13,6 @@ export const VALID_DIFF_STATUSES: readonly DiffChangeStatus[] = [
   'unverified',
   'ambiguous',
 ];
-
-export type DiffableScanView = Omit<ScanView, 'analysis'> & {
-  readonly analysis: Omit<ScanView['analysis'], 'findings' | 'guidelines' | 'specViolations'> & {
-    readonly findings: readonly ExtendedLayoutFinding[];
-  };
-  readonly colorScheme?: 'light' | 'dark';
-  readonly foldIndex?: number;
-  readonly scrollY?: number;
-  readonly provenance?: ViewProvenance;
-  readonly probeVerdicts?: readonly ProbeVerdict[];
-};
-
-export interface ExtendedFindingChange {
-  readonly status: DiffChangeStatus;
-  readonly before?: ExtendedLayoutFinding;
-  readonly after?: ExtendedLayoutFinding;
-  readonly url: string;
-  readonly viewport: ScanView['viewport'];
-  readonly layer?: ScanView['layer'];
-  readonly reason?: string;
-}
 
 export interface DiffSummaryCounts {
   readonly total: number;
@@ -56,19 +27,19 @@ export interface StrictDiffResult {
   readonly comparable: boolean;
   readonly reasons: readonly string[];
   readonly summary: DiffSummaryCounts;
-  readonly changes: readonly ExtendedFindingChange[];
+  readonly changes: readonly FindingChange[];
 }
 
 export interface PaginatedDiffResult {
   readonly comparable: boolean;
   readonly reasons: readonly string[];
   readonly summary: DiffSummaryCounts;
-  readonly changes: readonly ExtendedFindingChange[];
+  readonly changes: readonly FindingChange[];
   readonly truncated: boolean;
   readonly nextChangeOffset?: number;
 }
 
-function summarizeChanges(changes: readonly ExtendedFindingChange[]): DiffSummaryCounts {
+function summarizeChanges(changes: readonly FindingChange[]): DiffSummaryCounts {
   let nNew = 0;
   let nPersisting = 0;
   let nResolved = 0;
@@ -101,14 +72,11 @@ function summarizeChanges(changes: readonly ExtendedFindingChange[]): DiffSummar
  * isolation for probe verdicts, and per-rule pixel/verdict proof.
  */
 export function diffExtendedScanViews(
-  before: readonly DiffableScanView[],
-  after: readonly DiffableScanView[],
+  before: readonly ScanView[],
+  after: readonly ScanView[],
 ): StrictDiffResult {
-  const changes: ExtendedFindingChange[] = [];
-  const plan = evaluateV2PlanComparability(
-    before as readonly AnyDiffView[],
-    after as readonly AnyDiffView[],
-  );
+  const changes: FindingChange[] = [];
+  const plan = evaluateV2PlanComparability(before, after);
   const firstGlobalReason = plan.reasons[0];
 
   for (const key of plan.allKeys) {
@@ -116,7 +84,7 @@ export function diffExtendedScanViews(
     const right = plan.current.get(key) ?? [];
     const slotComparable = plan.planComparable && plan.slotComparableMap.get(key) === true;
     changes.push(
-      ...diffSlotFindings<ExtendedLayoutFinding>({
+      ...diffSlotFindings({
         left,
         right,
         slotComparable,

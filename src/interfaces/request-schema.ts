@@ -1,6 +1,6 @@
-import { assertNoUnsupportedDeferredOptions } from '../core/evidence/confidence.js';
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../core/geometry.js';
 import {
+  assertNoUnsupportedDeferredOptions,
   DEFAULT_DEV_TIMEOUT_MS,
   DEFAULT_WEB_NAV_TIMEOUT_MS,
   DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
@@ -8,7 +8,7 @@ import {
   validateSurfaceOption,
 } from '../core/options-validation.js';
 import type { ReportLang, ViewportPreset } from '../core/types/base.js';
-import type { AnalyzerOptions084, SurfaceOption } from '../core/types/config.js';
+import type { AnalyzerOptions, SurfaceOption } from '../core/types/config.js';
 import type { AdvisoryProfile } from '../core/types/l3/advisory.js';
 import {
   parseCoverageOptions,
@@ -351,7 +351,7 @@ export function buildAnalyzerOptionsFromInput(
     'gridStepPx' | 'minTouchTargetPx' | 'safeAreaTop' | 'safeAreaBottom' | 'lang' | 'advisories' | 'surface'
   >,
   options: { readonly includeMobile?: boolean } = {},
-): AnalyzerOptions084 | undefined {
+): AnalyzerOptions | undefined {
   const includeMobile = options.includeMobile ?? true;
   const gridStepPx = input.gridStepPx;
   const lang = input.lang;

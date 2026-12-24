@@ -1,9 +1,9 @@
+import type { FindingRule } from '../rule-catalog.js';
 import type { ReportLang } from '../types/base.js';
 import type {
   CssPropertyName,
   CssRootCauseHint,
   CssRootCausePatternId,
-  ExtendedFindingRule,
 } from '../types/l0/extensions.js';
 import type { OpticalTextMetrics } from '../types/l0/finding.js';
 import type { LockShiftComparison } from '../dynamic/lock-shift.js';
@@ -54,7 +54,7 @@ export interface AttributionViewportScrollbar {
 }
 
 export interface AttributionInput {
-  readonly rule: ExtendedFindingRule | 'overlay-scroll-lock-shift';
+  readonly rule: FindingRule | 'overlay-scroll-lock-shift';
   readonly subjectSelector: string;
   readonly deltaPx: number;
   readonly subjectRect?: Readonly<{ readonly width: number; readonly height: number }>;

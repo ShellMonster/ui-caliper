@@ -7,7 +7,7 @@ import { evaluateActionTextWitness } from '../../../src/core/optical/v2/action-t
 import { createPixelImage, type PixelImage } from '../../../src/core/png-codec.js';
 import { analyzeSpacingAndGeometry } from '../../../src/core/rules/spacing/analyze.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
-import { parseInputSpec, validateLayoutSpecV2 } from '../../../src/core/tokens/v2/validate.js';
+import { parseLayoutSpec } from '../../../src/core/tokens/v2/validate.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { FocusReadabilityReferenceItem } from '../../../src/core/types/l1/focus.js';
 import type { GuidelineItem } from '../../../src/core/types/l1/guideline.js';
@@ -251,8 +251,8 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
         formLabels: { layout: 'horizontal-end', colon: 'required' },
       },
     };
-    expect(() => validateLayoutSpecV2(conventionsOnly)).not.toThrow();
-    const parsed = parseInputSpec(conventionsOnly);
+    expect(() => parseLayoutSpec(conventionsOnly)).not.toThrow();
+    const parsed = parseLayoutSpec(conventionsOnly);
     expect(parsed.version).toBe(2);
     if (parsed.version === 2) {
       expect(parsed.rules).toEqual([]);
@@ -292,12 +292,13 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
 
     // Malformed non-array rules / designTokens are still strictly rejected
     expect(() =>
-      parseInputSpec({ ...conventionsOnly, rules: 'bad' }),
+      parseLayoutSpec({ ...conventionsOnly, rules: 'bad' }),
     ).toThrow(TypeError);
     expect(() =>
-      parseInputSpec({ ...conventionsOnly, designTokens: 123 }),
+      parseLayoutSpec({ ...conventionsOnly, designTokens: 123 }),
     ).toThrow(TypeError);
-    expect(() => parseInputSpec({ version: 2 })).toThrow(TypeError);
+    expect(() => parseLayoutSpec({ version: 2 })).toThrow(TypeError);
+    expect(() => parseLayoutSpec({ version: 1, rules: [] })).toThrow(RangeError);
   });
 
   it('Fix 7: action-text evaluates bordered danger CTA with action-button wording, skips single-glyph dismiss icons, and fails real borderless links', () => {

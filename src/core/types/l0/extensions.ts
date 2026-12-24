@@ -1,16 +1,6 @@
-import {
-  ADDED_FINDING_RULES_083,
-  EXTENDED_FINDING_RULES,
-  type AddedFindingRule083,
-  type ExtendedFindingRule,
-} from '../../rule-catalog.js';
+import type { FindingRule } from '../../rule-catalog.js';
 import type { PaintRef } from '../paint.js';
-import type { LayoutFinding, OpticalTextMetrics } from './finding.js';
 
-export { ADDED_FINDING_RULES_083, EXTENDED_FINDING_RULES };
-export type { AddedFindingRule083, ExtendedFindingRule };
-
-/** Private Step B CSS root-cause vocabulary (not re-exported from root SDK until Step C). */
 export const CSS_ROOT_CAUSE_PATTERNS = [
   'flex-min-width-auto-overflow',
   'grid-1fr-min-width-auto-overflow',
@@ -54,24 +44,9 @@ export interface CssRootCauseHint {
   readonly autoFix: false;
 }
 
-export type OpticalV2Metrics = OpticalTextMetrics &
-  Readonly<{
-    apcaLc?: number;
-    haloContrastRatio?: number;
-    iconVisualCentroid?: Readonly<{ x: number; y: number }>;
-  }>;
-
-export type ExtendedLayoutFinding = Omit<LayoutFinding, 'rule' | 'opticalMetrics'> &
-  Readonly<{
-    rule: ExtendedFindingRule;
-    rootCause?: CssRootCauseHint;
-    opticalMetrics?: OpticalV2Metrics;
-    witnessId?: string;
-  }>;
-
 export interface ProbeVerdict {
   readonly subject: PaintRef;
-  readonly rule: ExtendedFindingRule;
+  readonly rule: FindingRule;
   readonly state: 'passed' | 'failed' | 'unverified';
   readonly reason?: string;
 }

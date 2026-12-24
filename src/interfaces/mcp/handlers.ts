@@ -1,5 +1,5 @@
 import { validateGuidelineProfile } from '../../core/guidelines.js';
-import { parseInputSpec } from '../../core/tokens/v2/validate.js';
+import { parseLayoutSpec } from '../../core/tokens/v2/validate.js';
 import { parseBoundedNumber } from '../request-schema.js';
 import { UI_CALIPER_VERSION } from '../../core/version.js';
 import { handleDiff } from './diff/handle.js';
@@ -94,7 +94,7 @@ export async function handleMcpJsonRpc(req: unknown): Promise<Record<string, unk
       const standards = withInvalidParams(() => {
         const { guidelines, layoutSpec } = args;
         if (guidelines !== undefined) validateGuidelineProfile(guidelines);
-        const parsedSpec = layoutSpec !== undefined ? parseInputSpec(layoutSpec) : undefined;
+        const parsedSpec = layoutSpec !== undefined ? parseLayoutSpec(layoutSpec) : undefined;
         return { guidelines, layoutSpec: parsedSpec };
       });
       const pagination = withInvalidParams(() => ({

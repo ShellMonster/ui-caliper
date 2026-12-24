@@ -9,7 +9,7 @@ import {
   errorText,
   newTimings,
   timed,
-  type ExtendedScanRequest,
+  type ScanTargetOptions,
   type LayerInteractionStep,
   type OpenPageOptions,
   type TargetDeadlineController,
@@ -28,7 +28,7 @@ export interface ExplorePageLayersInput {
   readonly vp: ViewportPreset;
   readonly main: MainDocument;
   readonly base: ScanView;
-  readonly options: ExtendedScanRequest;
+  readonly options: ScanTargetOptions;
   readonly exploreLayers: boolean;
   readonly maxLayersPerPage: number;
   readonly layerInteractions: readonly LayerInteractionStep[];

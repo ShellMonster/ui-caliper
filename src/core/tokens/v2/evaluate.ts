@@ -28,7 +28,7 @@ import {
   canonicalizeScope,
   matchesCanonicalScopeToken,
   normalizeHexColor,
-  validateLayoutSpecV2,
+  parseLayoutSpec,
 } from './validate.js';
 
 function matchesWidth(width: LayoutSpecRule['width'] | undefined, viewportWidth: number): boolean {
@@ -389,11 +389,11 @@ function evaluateFormLabelsRule(
 }
 
 /**
- * Evaluates L2 `LayoutSpecV2` discrete tokens and single-view `conventions` on real measurements.
+ * Evaluates L2 `LayoutSpec` discrete tokens and single-view `conventions` on real measurements.
  * Never infers measurements from T0 findings; emits `PassedSpecProof` ONLY for verified passing samples.
  */
 export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2Result {
-  validateLayoutSpecV2(input.spec);
+  const validatedSpec = parseLayoutSpec(input.spec);
 
   const violations: TokensV2Violation[] = [];
   const specSkips: SpecSkipEntry[] = [];
@@ -404,7 +404,7 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
   const numericSamples = input.samples ?? [];
   const brandSamples = input.brandColorSamples ?? [];
 
-  for (const set of input.spec.designTokens ?? []) {
+  for (const set of validatedSpec.designTokens ?? []) {
     if (!matchesPlatformAndScheme(set, input.platform, input.unit, input.viewportWidth, input.scheme)) {
       continue;
     }

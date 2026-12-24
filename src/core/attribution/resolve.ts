@@ -1,5 +1,6 @@
 import type { ReportLang } from '../types/base.js';
-import type { CssRootCauseHint, ExtendedLayoutFinding } from '../types/l0/extensions.js';
+import type { CssRootCauseHint } from '../types/l0/extensions.js';
+import type { LayoutFinding } from '../types/l0/finding.js';
 import type { LockShiftComparison } from '../dynamic/lock-shift.js';
 import {
   candidateToHint,
@@ -39,13 +40,13 @@ export function resolveCause(input: AttributionInput): CssRootCauseHint | undefi
  * `DynamicStyleFacts` index and decorate findings non-mutatingly with `rootCause`.
  */
 export function attachRootCausesToFindings(
-  findings: readonly ExtendedLayoutFinding[],
+  findings: readonly LayoutFinding[],
   styles: StyleFactsIndex | undefined,
   options: {
     readonly lockShift?: LockShiftComparison;
     readonly lang?: ReportLang;
   } = {},
-): readonly ExtendedLayoutFinding[] {
+): readonly LayoutFinding[] {
   if (!styles && !options.lockShift) return findings;
 
   const nodeBySelector = new Map<string, AttributionStyleNode>();

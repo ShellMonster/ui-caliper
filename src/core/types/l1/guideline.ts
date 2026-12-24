@@ -1,5 +1,6 @@
 import type { CoordUnit, LayoutDirection } from '../base.js';
 import type { BodyMargins, LayoutMargins } from '../bounds.js';
+import type { FocusReadabilityReferenceItem } from './focus.js';
 
 export type GuidelineProfile = 'off' | 'auto' | 'material3' | 'ios-hig' | 'web-wcag' | 'macos-hig';
 
@@ -42,11 +43,11 @@ export type GuidelineItem = GuidelineBase & ({
 });
 
 export interface GuidelineAnalysis {
-  readonly version: 1;
+  readonly version: 1 | 2;
   readonly profile: Exclude<GuidelineProfile, 'off' | 'auto'>;
   readonly state: 'measured' | 'skipped';
   readonly skipReason?: string;
-  readonly items: readonly GuidelineItem[];
+  readonly items: readonly (GuidelineItem | FocusReadabilityReferenceItem)[];
   readonly ruleSkips?: readonly { readonly ruleId: string; readonly skipReason: string }[];
   readonly coverage: {
     readonly eligible: number;

@@ -1,19 +1,34 @@
 import type { CoordUnit, LayoutDirection, PlatformKind } from '../../types/base.js';
 import type { LayoutScope, LayoutSpec, LayoutSpecRule } from '../../types/l2/spec.js';
-import type {
-  DesignTokenSet,
-  LayoutSpecV2,
-  PassedSpecProof,
-  TokenMetric,
-  TokenViolation,
+import {
+  ACTION_BAR_SLOTS,
+  type ActionBarConventionRule,
+  type ActionBarPrimarySide,
+  type ActionBarSlot,
+  type DesignTokenSet,
+  type FormLabelColonPolicy,
+  type FormLabelLayoutKind,
+  type FormLabelsConventionRule,
+  type PassedSpecProof,
+  type SiteConventionsSpec,
+  type TokenMetric,
+  type TokenViolation,
 } from '../../types/l2/tokens.js';
 
+export { ACTION_BAR_SLOTS };
 export type {
+  ActionBarConventionRule,
+  ActionBarPrimarySide,
+  ActionBarSlot,
   DesignTokenSet,
+  FormLabelColonPolicy,
+  FormLabelLayoutKind,
+  FormLabelsConventionRule,
+  LayoutScope,
   LayoutSpec,
   LayoutSpecRule,
-  LayoutSpecV2,
   PassedSpecProof,
+  SiteConventionsSpec,
   TokenMetric,
   TokenViolation,
 };
@@ -30,80 +45,6 @@ export const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set([
   'constructor',
   'prototype',
 ]);
-
-export const ACTION_BAR_SLOTS = [
-  'footer-right',
-  'footer-left',
-  'footer-center',
-  'footer-stretch',
-  'header-right',
-  'header-left',
-  'header-center',
-  'header-stretch',
-  'inline-form-left',
-  'inline-form-right',
-  'inline-form-center',
-  'inline-form-stretch',
-  'footer-end',
-  'footer-start',
-  'header-end',
-  'header-start',
-  'inline-form-start',
-  'inline-form-end',
-  'sticky-footer-end',
-  'sticky-footer-start',
-  'sticky-footer-center',
-  'sticky-footer-stretch',
-  'footer-between',
-  'any-footer-end',
-  'any-footer-start',
-] as const;
-
-export type ActionBarSlot = (typeof ACTION_BAR_SLOTS)[number];
-
-export type ActionBarPrimarySide = 'left' | 'right' | 'start' | 'end';
-
-export type FormLabelLayoutKind =
-  | 'horizontal-start'
-  | 'horizontal-end'
-  | 'horizontal-neutral'
-  | 'vertical-top';
-
-export type FormLabelColonPolicy = 'required' | 'forbidden' | 'any';
-
-export interface ActionBarConventionRule {
-  readonly id?: string;
-  readonly platform?: PlatformKind;
-  readonly scope?: LayoutScope;
-  readonly width?: LayoutSpecRule['width'];
-  readonly slot?: ActionBarSlot | readonly ActionBarSlot[];
-  readonly primarySide?: ActionBarPrimarySide;
-  readonly minGapPx?: number;
-  readonly maxGapPx?: number;
-  readonly tolerance?: number;
-  readonly unit?: CoordUnit;
-}
-
-export interface FormLabelsConventionRule {
-  readonly id?: string;
-  readonly platform?: PlatformKind;
-  readonly scope?: LayoutScope;
-  readonly width?: LayoutSpecRule['width'];
-  readonly layout?: Exclude<FormLabelLayoutKind, 'horizontal-neutral'>;
-  readonly colon?: FormLabelColonPolicy;
-}
-
-export interface SiteConventionsSpec {
-  readonly drawerActions?: ActionBarConventionRule;
-  readonly modalActions?: ActionBarConventionRule;
-  readonly formLabels?: FormLabelsConventionRule;
-}
-
-export interface LayoutSpecV2Document extends LayoutSpecV2 {
-  readonly conventions?: SiteConventionsSpec;
-}
-
-export type InputSpecDocument = LayoutSpec | LayoutSpecV2Document;
 
 export type ConventionKind = 'drawerActions' | 'modalActions' | 'formLabels';
 
@@ -191,7 +132,7 @@ export interface FormLabelObservation {
 }
 
 export interface EvaluateTokensV2Input {
-  readonly spec: LayoutSpecV2Document;
+  readonly spec: LayoutSpec;
   readonly platform: PlatformKind;
   readonly unit: CoordUnit;
   readonly viewportWidth: number;

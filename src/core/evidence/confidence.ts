@@ -66,35 +66,3 @@ export function validatePlatformKind(platform: PlatformKind): void {
     );
   }
 }
-
-/**
- * Unimplemented or aliased option names explicitly rejected so callers never pass an option
- * that is silently ignored.
- */
-export const UNSUPPORTED_DEFERRED_OPTIONS_084 = [
-  'reducedMotion',
-  'scrollStepPx',
-  'maxFolds',
-  'aiSlop',
-  'tokens',
-  'designTokens',
-  'consistency',
-  'attribution',
-  'includeStyles',
-  'includeRootCause',
-  'emulateMedia',
-] as const;
-
-const DEFERRED_OPTION_SET_084: ReadonlySet<string> = new Set(UNSUPPORTED_DEFERRED_OPTIONS_084);
-
-export function assertNoUnsupportedDeferredOptions(value: unknown, context: string): void {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (DEFERRED_OPTION_SET_084.has(key) && record[key] !== undefined) {
-      throw new RangeError(
-        `Unsupported option "${key}" in ${context}: option is not accepted`,
-      );
-    }
-  }
-}

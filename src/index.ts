@@ -1,11 +1,10 @@
 import { analyzeRailGrid as analyzeRailGridCore } from './core/rails/analyze.js';
 import { buildOverlayDto as buildOverlayDtoCore } from './core/rails/overlay-dto.js';
 import { mergeAdditionalFindings as mergeAdditionalFindingsCore } from './core/rails/score.js';
-import type { ExtendedRailGridAnalysis, RailGridAnalysis } from './core/types/analysis.js';
+import type { RailGridAnalysis } from './core/types/analysis.js';
 import type { VisualAtom } from './core/types/atom.js';
 import type { CoordUnit } from './core/types/base.js';
 import type { AnalyzerOptions } from './core/types/config.js';
-import type { ExtendedLayoutFinding } from './core/types/l0/extensions.js';
 import type { LayoutFinding } from './core/types/l0/finding.js';
 import type { OverlayDto } from './core/types/l0/overlay.js';
 import type { LayerMeta } from './core/types/scope.js';
@@ -50,8 +49,6 @@ export * from './core/types/l0/finding.js';
 export type {
   CssRootCauseHint,
   CssRootCausePatternId,
-  ExtendedLayoutFinding,
-  OpticalV2Metrics,
   ProbeVerdict,
 } from './core/types/l0/extensions.js';
 export type {
@@ -65,29 +62,21 @@ export type { GridMetrics, PerfStats, TruncationDiagnostics } from './core/types
 export type { PopoverLayerRuleOptions } from './core/types/l0/options.js';
 export * from './core/types/l0/overlay.js';
 export * from './core/types/l1/guideline.js';
-export type {
-  FocusReadabilityReferenceItem,
-  GuidelineAnalysisV2,
-} from './core/types/l1/focus.js';
+export type { FocusReadabilityReferenceItem } from './core/types/l1/focus.js';
 export * from './core/types/l2/spec.js';
 export type {
   DesignTokenSet,
-  InputLayoutSpec,
-  LayoutSpecV2,
   PassedSpecProof,
   TokenMetric,
   TokenViolation,
 } from './core/types/l2/tokens.js';
 export type {
   ConventionViolation,
-  InputSpecDocument,
-  LayoutSpecV2Document,
   SiteConventionsSpec,
   TokensV2Violation,
 } from './core/tokens/v2/types.js';
 export type {
   AdvisoryItemBase,
-  AdvisoryMode,
   AdvisoryProfile,
   AdvisoryResult,
   AiSlopSignal,
@@ -102,27 +91,25 @@ export type {
 } from './core/advisories/types.js';
 export type { StateComparisonResult } from './core/dynamic/compare.js';
 export { GUIDELINE_CATALOG, GUIDELINE_PROFILES } from './core/guideline-catalog.js';
-export { measureBodyMargins, validateGuidelineProfile, validateLayoutSpec } from './core/guidelines.js';
-export { parseInputSpec } from './core/tokens/v2/validate.js';
+export { measureBodyMargins, validateGuidelineProfile } from './core/guidelines.js';
+export { parseLayoutSpec } from './core/tokens/v2/validate.js';
 export { parseDtcgTokens } from './core/tokens/v2/dtcg.js';
 export type { ParsedDtcgTokens, ResolvedDtcgToken } from './core/tokens/v2/dtcg.js';
 export { analyzeCrossViewConsistency } from './core/advisories/consistency.js';
 export {
-  ADDED_FINDING_RULES_083,
-  EXTENDED_FINDING_RULES,
-  EXTENDED_RULE_CATALOG,
+  CORE_FINDING_RULES,
+  EXTENDED_ONLY_FINDING_RULES,
   FINDING_RULES,
   RULE_CATALOG,
 } from './core/rule-catalog.js';
 export type {
-  AddedFindingRule083,
-  ExtendedFindingRule,
-  ExtendedRuleDeltaKind,
-  ExtendedRuleDescriptor,
+  CoreFindingRule,
+  ExtendedOnlyFindingRule,
   RuleDeltaKind,
   RuleDescriptor,
   RuleEvidenceMeasurement,
   RuleLimitationKey,
+  RuleTier,
 } from './core/rule-catalog.js';
 export {
   VIEWPORT_PRESETS,
@@ -145,15 +132,12 @@ export function analyzeRailGrid(
   return analyzeRailGridCore(rawAtoms, viewport, userOptions, internalContext);
 }
 
-export function buildOverlayDto<
-  A extends RailGridAnalysis | ExtendedRailGridAnalysis = RailGridAnalysis,
-  F extends LayoutFinding | ExtendedLayoutFinding = A['findings'][number],
->(
-  analysis: A,
-  subsetFindings?: readonly F[],
+export function buildOverlayDto(
+  analysis: RailGridAnalysis,
+  subsetFindings?: readonly LayoutFinding[],
   unit: CoordUnit = 'px',
   layer?: LayerMeta,
-): OverlayDto<F['rule']> {
+): OverlayDto {
   return buildOverlayDtoCore(analysis, subsetFindings, unit, layer);
 }
 
@@ -305,9 +289,7 @@ export type { OverlayRenderOptions, OverlayRenderPayload } from './adapters/web/
 export { UI_CALIPER_VERSION } from './core/version.js';
 export { analyzeOpenPage, scanUrls } from './adapters/web/browser.js';
 export type {
-  ExtendedScanRequest,
   LayerInteractionStep,
-  ScanPlanResult,
   ScanTargetOptions,
 } from './adapters/web/browser.js';
 export { runDevAndScan } from './adapters/web/dev-runner.js';

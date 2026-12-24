@@ -3,7 +3,7 @@ import { mkdir, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { normalizeReportLang } from '../core/i18n.js';
 import type { ReportLang } from '../core/types/base.js';
-import type { ExtendedScanView, ScanView } from '../core/types/scan.js';
+import type { ScanView } from '../core/types/scan.js';
 import { buildHtmlReport, type HtmlReportOptions } from '../report/html-report.js';
 import { serializeReportJson } from '../report/project.js';
 import {
@@ -99,7 +99,7 @@ export function nativeArtifactWriter(
 }
 
 export async function writeNativeReports(
-  results: readonly (ScanView | ExtendedScanView)[],
+  results: readonly ScanView[],
   outDir: string | undefined,
   lang: ReportLang | undefined,
   checkOutputPath: OutputPathChecker | undefined,
@@ -133,7 +133,7 @@ export async function writeNativeReports(
  * never blocks persisting `report.json`, and returns explicit error details instead of swallowing them.
  */
 export async function writeScanReportFiles(
-  results: readonly (ScanView | ExtendedScanView)[],
+  results: readonly ScanView[],
   outDir: string,
   options: HtmlReportOptions = {},
 ): Promise<WriteReportResult> {

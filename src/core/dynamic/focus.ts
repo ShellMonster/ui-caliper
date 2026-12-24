@@ -4,7 +4,7 @@ import type { PixelImage } from '../png-codec.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit, ReportLang } from '../types/base.js';
 import type { BoxRect } from '../types/bounds.js';
-import type { ExtendedLayoutFinding } from '../types/l0/extensions.js';
+import type { LayoutFinding } from '../types/l0/finding.js';
 import { rgbAt, rgbDist } from '../optical/primitives.js';
 
 export const MAX_FOCUS_PROBE_CANDIDATES = 12;
@@ -90,7 +90,7 @@ export interface FocusProbeEvaluation {
   readonly visibleFraction: number;
   readonly clippedEdges: readonly ('top' | 'right' | 'bottom' | 'left')[];
   readonly focusBounds?: BoxRect;
-  readonly clipFinding?: ExtendedLayoutFinding;
+  readonly clipFinding?: LayoutFinding;
   readonly referenceItems: readonly FocusReferenceItem[];
 }
 
@@ -479,7 +479,7 @@ export function evaluateFocusProbePixels(
             : Math.max(0, round2(clip.right - input.targetRect.right));
     const subjectAtom = buildSyntheticFocusAtom(input);
 
-    const clipFinding: ExtendedLayoutFinding = {
+    const clipFinding: LayoutFinding = {
       id: `DYN-FOCUS-${subjectAtom.id}`,
       rule: 'focus-ring-clipped',
       axis: 'spacing',

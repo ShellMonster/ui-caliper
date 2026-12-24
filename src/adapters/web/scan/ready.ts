@@ -6,7 +6,7 @@ import type { DiscoveredInitialOverlay } from '../layer-probe/types.js';
 import { waitAnimationFramesInBrowser } from '../programs/waitAnimationFramesInBrowser.js';
 import {
   timed,
-  type ExtendedScanRequest,
+  type ScanTargetOptions,
   type TargetDeadlineController,
 } from './budget.js';
 import { documentFailure, type MainDocument } from './document.js';
@@ -16,7 +16,7 @@ export interface BaselineLoadContext {
   readonly page: Page;
   readonly url: string;
   readonly main: MainDocument;
-  readonly options: ExtendedScanRequest;
+  readonly options: ScanTargetOptions;
   readonly waitMs: number;
   readonly timings: WebScanTimings;
   readonly deadline: TargetDeadlineController;
@@ -87,7 +87,7 @@ export async function loadBaselinePage(ctx: BaselineLoadContext): Promise<void> 
 export async function extractBaseWithHydrationGuard(params: {
   readonly page: Page;
   readonly main: MainDocument;
-  readonly options: ExtendedScanRequest;
+  readonly options: ScanTargetOptions;
   readonly baseExtractOptions: DomExtractOptions;
   readonly multiLayerEnabled: boolean;
   readonly maxLayersPerPage: number;

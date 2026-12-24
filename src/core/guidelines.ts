@@ -2,17 +2,14 @@ import { validateAtomBoundsEvidence } from './evidence/bounds.js';
 import { defaultUnitForPlatform } from './evidence/confidence.js';
 import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
-import {
-  assertNonOverlappingWidthRanges,
-  validatePageMarginConfig,
-  type WidthRangeEntry,
-} from './spec-validation.js';
+import { SCOPE_KEYS, validateDirection } from './spec-validation.js';
 import { evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
+import { parseLayoutSpec } from './tokens/v2/validate.js';
 import type { RailGridAnalysis } from './types/analysis.js';
 import type { VisualAtom } from './types/atom.js';
 import type { CoordUnit, LayoutDirection, PlatformKind, ReportLang } from './types/base.js';
 import type { BodyMargins, BoxRect, LayoutMargins, SafeAreaInsets } from './types/bounds.js';
-import type { AnalyzerOptions, AnalyzerOptions084 } from './types/config.js';
+import type { AnalyzerOptions } from './types/config.js';
 import type { AnalysisCoverage } from './types/evidence.js';
 import type { LayoutFinding } from './types/l0/finding.js';
 import type { GuidelineAnalysis, GuidelineItem, GuidelineProfile } from './types/l1/guideline.js';
@@ -29,86 +26,10 @@ function record(value: unknown, path: string, keys: readonly string[]): asserts 
   }
 }
 
-function name(value: unknown, path: string): asserts value is string {
-  if (typeof value !== 'string' || !value.trim() || value.length > 1024) {
-    throw new TypeError(`${path} must be a non-empty string of at most 1024 characters`);
-  }
-}
-
-function numbers(obj: Record<string, unknown>, path: string) {
-  for (const [key, value] of Object.entries(obj)) {
-    if (key !== 'unit' && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
-      throw new RangeError(`${path}.${key} must be a finite non-negative number`);
-    }
-  }
-}
-
-function validateDirection(value: unknown, path: string) {
-  if (value !== undefined && value !== 'ltr' && value !== 'rtl') throw new TypeError(`${path} must be ltr or rtl`);
-}
-
 export function validateGuidelineProfile(value: unknown): asserts value is GuidelineProfile {
   if (!GUIDELINE_PROFILES.some(p => p === value)) {
     throw new RangeError(`guidelines must be one of ${GUIDELINE_PROFILES.join(', ')}`);
   }
-}
-
-const scopeKeys = ['testId', 'regionId', 'selector'] as const;
-
-export function validateLayoutSpec(value: unknown): asserts value is LayoutSpec {
-  record(value, 'layoutSpec', ['version', 'rules']);
-  if (value.version !== 1) throw new RangeError('layoutSpec.version must be 1');
-  if (!Array.isArray(value.rules) || value.rules.length > 256) throw new TypeError('layoutSpec.rules must be an array of at most 256 rules');
-  const ids = new Set<string>();
-  const ranges = new Map<string, WidthRangeEntry[]>();
-  for (const [index, entry] of value.rules.entries()) {
-    const path = `layoutSpec.rules[${index}]`;
-    const rule: unknown = entry;
-    record(rule, path, ['id', 'platform', 'scope', 'reference', 'direction', 'width', 'pageMargin', 'excludeRoles']);
-    name(rule.id, path + '.id');
-    if (ids.has(rule.id)) throw new RangeError(`${path}.id is duplicated`);
-    ids.add(rule.id);
-    if (typeof rule.platform !== 'string' || !Object.hasOwn(PLATFORM_PROFILES, rule.platform)) {
-      throw new TypeError(`${path}.platform must be web, android, ios or macos`);
-    }
-    if (typeof rule.scope === 'string') name(rule.scope, path + '.scope');
-    else {
-      record(rule.scope, path + '.scope', scopeKeys);
-      if (Object.keys(rule.scope).length !== 1) throw new TypeError(`${path}.scope needs exactly one match key`);
-      name(Object.values(rule.scope)[0], path + '.scope');
-    }
-    if (!['viewport', 'contentPane', 'safeContentPane'].some(ref => ref === rule.reference)) {
-      throw new TypeError(`${path}.reference must be viewport, contentPane or safeContentPane`);
-    }
-    validateDirection(rule.direction, path + '.direction');
-    if (rule.excludeRoles !== undefined) {
-      if (!Array.isArray(rule.excludeRoles) || rule.excludeRoles.length > 64) throw new TypeError(`${path}.excludeRoles must be an array of at most 64 roles`);
-      for (const role of rule.excludeRoles) name(role, path + '.excludeRoles');
-    }
-    const width = rule.width === undefined ? {} : rule.width;
-    record(width, path + '.width', ['min', 'maxExclusive']);
-    numbers(width, path + '.width');
-    const min = (width.min as number | undefined) ?? 0;
-    const max = (width.maxExclusive as number | undefined) ?? Infinity;
-    if (min >= max) throw new RangeError(`${path}.width.min must be less than width.maxExclusive`);
-    const key = JSON.stringify([rule.platform, rule.scope]);
-    const group = ranges.get(key) ?? [];
-    group.push({ min, max, path });
-    ranges.set(key, group);
-
-    validatePageMarginConfig(
-      rule.pageMargin as Record<string, unknown>,
-      rule.platform as PlatformKind,
-      `${path}.pageMargin`,
-      record,
-      (v, p) => {
-        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
-          throw new RangeError(`${p} must be a finite non-negative number`);
-        }
-      },
-    );
-  }
-  assertNonOverlappingWidthRanges(ranges);
 }
 
 export function measureBodyMargins(
@@ -127,7 +48,11 @@ export function validateLayoutMargins(value: unknown): asserts value is LayoutMa
   if (source !== undefined && source !== 'layout-margins-guide' && source !== 'readable-content-guide' && source !== 'explicit') {
     throw new TypeError('Invalid layoutMargins.source');
   }
-  numbers(edges, 'layoutMargins');
+  for (const [key, value] of Object.entries(edges)) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new RangeError(`layoutMargins.${key} must be a finite non-negative number`);
+    }
+  }
 }
 
 interface Context {
@@ -140,7 +65,7 @@ interface Context {
   readonly unit: CoordUnit;
   readonly lang: ReportLang;
   readonly pageMeta?: PageDomMeta;
-  readonly options: AnalyzerOptions | AnalyzerOptions084;
+  readonly options: AnalyzerOptions;
   readonly coverage: AnalysisCoverage;
   readonly findings: readonly LayoutFinding[];
   readonly overlay: boolean;
@@ -223,7 +148,7 @@ function inferMain(ctx: Context, pane: BoxRect): Body {
 function indexScopes(atoms: readonly VisualAtom[]) {
   const index = new Map<string, VisualAtom | null>();
   for (const atom of atoms) {
-    for (const key of scopeKeys) {
+    for (const key of SCOPE_KEYS) {
       const value = atom[key];
       if (!value) continue;
       for (const token of [key + ':' + value, '*' + value]) {
@@ -258,7 +183,7 @@ type Results = Pick<RailGridAnalysis, 'guidelines' | 'specViolations' | 'specSki
 
 function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport: BoxRect, pane: BoxRect,
   covered: CoveredEdges): Results {
-  validateLayoutSpec(spec);
+  const parsedSpec = parseLayoutSpec(spec);
   const specViolations: SpecViolation[] = [];
   const specSkips: { ruleId: string; skipReason: string }[] = [];
   const lookup = indexScopes(ctx.atoms);
@@ -275,7 +200,7 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
     const gap = evidenceGap(ctx);
     return gap ? { skipReason: gap } : main();
   };
-  for (const rule of spec.rules) {
+  for (const rule of parsedSpec.rules ?? []) {
     const skip = (skipReason: string) => specSkips.push({ ruleId: rule.id, skipReason });
     if (rule.platform !== ctx.platform || viewport.width < (rule.width?.min ?? 0) ||
         viewport.width >= (rule.width?.maxExclusive ?? Infinity)) {
@@ -467,14 +392,7 @@ export function analyzeLayoutStandards(ctx: Context): Results {
   const spec =
     layoutSpec === undefined
       ? {}
-      : evaluateSpec(
-          ctx,
-          layoutSpec.version === 1 ? layoutSpec : { version: 1, rules: layoutSpec.rules },
-          main,
-          viewport,
-          pane,
-          covered,
-        );
+      : evaluateSpec(ctx, layoutSpec, main, viewport, pane, covered);
   if (!guidelines || guidelines === 'off') return spec;
   return { ...spec, guidelines: evaluateGuidelines(ctx, guidelines, main, viewport, pane, covered) };
 }

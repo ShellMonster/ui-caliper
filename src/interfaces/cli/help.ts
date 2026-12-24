@@ -10,7 +10,7 @@ Usage:
   caliper macos (--capture <json> | --pid <n> | --bundle-id <id> | --window-id <n>) [options]
                                               扫描原生 macOS 单窗口（离线 JSON+可选PNG 或在线纯几何/显式截图）
   caliper tokens import <file.tokens.json> --mapping <mapping.json> --out <spec.json> [--json]
-                                              离线编译 DTCG 2025.10 Token 文件为 LayoutSpecV2 JSON
+                                              离线编译 DTCG 2025.10 Token 文件为 LayoutSpec (version 2) JSON
   caliper consistency <report1.json> [report2.json ...] [--out <dir>] [--lang zh|en] [--json]
                                               离线跨视图/跨抽屉结构一致性分析（L3 非门禁建议）
   caliper doctor [--json]                     检测 Node / Playwright / iOS / Android / macOS 环境
@@ -23,7 +23,7 @@ Common Options:
   --screenshots <mode>   always | on-finding | never（默认: on-finding）
   --[no-]crops           开启/关闭问题区域局部高清红线裁剪（默认开启）
   --[no-]pill-optical    开启/关闭胶囊/按钮/输入框内文字像素墨迹光学检测（默认开启）
-  --[no-]extended-checks 开启/关闭 0.8.3+ 扩展 Web 物理检查（兄弟遮挡、空图表、词中断行、固定列切表头、双V按钮与无框操作对比度；默认关闭）
+  --[no-]extended-checks 开启/关闭扩展 Web 物理检查（兄弟遮挡、空图表、词中断行、固定列切表头、双V按钮与无框操作对比度；默认关闭）
   --coverage-mode <standard|enhanced>  采集运行模式（默认 standard；--folds > 1 或 --full-page 自动进入 enhanced）
   --folds <1..8>         多屏滚动巡检折数（默认 1，与 --full-page 互斥）
   --[no-]full-page       全页多屏巡检快捷模式（等价上限 5 屏，与 --folds 互斥）
@@ -40,7 +40,7 @@ Common Options:
   --advisories <off|craft|ai-slop>  L3 设计建议（默认 off；不影响评分、红线、裁图或 --fail-on-finding）
   --surface <auto|app-workspace|marketing-landing>  可选页面形态提示（默认 auto）
   --guidelines <off|auto|material3|ios-hig|web-wcag|macos-hig>  平台参考（默认 off，不计分）
-  --layout-spec <path>   项目布局规格 JSON（支持 version 1 与 LayoutSpecV2 version 2）
+  --layout-spec <path>   项目布局规格 JSON（LayoutSpec version 2）
   --grid-step <n>        开启严格间距网格节奏校验（如 4 或 8，范围 2..32，默认关闭）
   --max-crops <n>        每页最多截取的局部红线特写数 1..50（默认: 12）
   --[no-]explore-layers  自动安全展开可见下拉选择器、菜单与未激活 Tab 面板做多图层隔离巡检（默认关闭）

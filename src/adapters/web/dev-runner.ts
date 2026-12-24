@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { assertNoUnsupportedDeferredOptions } from '../../core/evidence/confidence.js';
-import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
+import { assertNoUnsupportedDeferredOptions } from '../../core/options-validation.js';
+import type { ScanView } from '../../core/types/scan.js';
 import { scanUrls, type ScanTargetOptions } from './browser.js';
 
 export interface DevScanOptions extends Omit<ScanTargetOptions, 'urls'> {
@@ -91,22 +91,8 @@ function buildRouteUrl(origin: string, route: string): string {
   return `${origin}/${trimmed}`;
 }
 
-export async function runDevAndScan(
-  options: DevScanOptions & { readonly extendedChecks: true },
-): Promise<{
-  results: ExtendedScanView[];
-  reportJsonPath?: string;
-  reportHtmlPath?: string;
-  reportWriteErrors?: readonly string[];
-}>;
 export async function runDevAndScan(options: DevScanOptions): Promise<{
   results: ScanView[];
-  reportJsonPath?: string;
-  reportHtmlPath?: string;
-  reportWriteErrors?: readonly string[];
-}>;
-export async function runDevAndScan(options: DevScanOptions): Promise<{
-  results: ScanView[] | ExtendedScanView[];
   reportJsonPath?: string;
   reportHtmlPath?: string;
   reportWriteErrors?: readonly string[];

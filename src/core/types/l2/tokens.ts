@@ -1,14 +1,25 @@
-import type { CoordUnit, PlatformKind } from '../base.js';
-import type { LayoutScope, LayoutSpec, LayoutSpecRule } from './spec.js';
+import type { CoordUnit, LayoutDirection, PlatformKind } from '../base.js';
 
-/** Private Step B L2 design-token contract (not re-exported from root SDK until Step C). */
+/** Exact metadata match only. Selectors are never executed. */
+export type LayoutScope =
+  | string
+  | { readonly testId: string }
+  | { readonly regionId: string }
+  | { readonly selector: string };
+
+/** Window width range in platform logical units. */
+export interface LayoutWidthRange {
+  readonly min?: number;
+  readonly maxExclusive?: number;
+}
+
 export type TokenMetric = 'spacing' | 'borderRadius' | 'fontSize' | 'controlHeight';
 
 export interface DesignTokenSet {
   readonly id: string;
   readonly platform: PlatformKind;
   readonly scope: LayoutScope;
-  readonly width?: LayoutSpecRule['width'];
+  readonly width?: LayoutWidthRange;
   readonly scheme?: 'light' | 'dark';
   readonly unit: CoordUnit;
   readonly tolerance: number;
@@ -16,13 +27,73 @@ export interface DesignTokenSet {
   readonly brandColors?: readonly string[];
 }
 
-export interface LayoutSpecV2 {
-  readonly version: 2;
-  readonly rules: readonly LayoutSpecRule[];
-  readonly designTokens: readonly DesignTokenSet[];
+export const ACTION_BAR_SLOTS = [
+  'footer-right',
+  'footer-left',
+  'footer-center',
+  'footer-stretch',
+  'header-right',
+  'header-left',
+  'header-center',
+  'header-stretch',
+  'inline-form-left',
+  'inline-form-right',
+  'inline-form-center',
+  'inline-form-stretch',
+  'footer-end',
+  'footer-start',
+  'header-end',
+  'header-start',
+  'inline-form-start',
+  'inline-form-end',
+  'sticky-footer-end',
+  'sticky-footer-start',
+  'sticky-footer-center',
+  'sticky-footer-stretch',
+  'footer-between',
+  'any-footer-end',
+  'any-footer-start',
+] as const;
+
+export type ActionBarSlot = (typeof ACTION_BAR_SLOTS)[number];
+
+export type ActionBarPrimarySide = 'left' | 'right' | 'start' | 'end';
+
+export type FormLabelLayoutKind =
+  | 'horizontal-start'
+  | 'horizontal-end'
+  | 'horizontal-neutral'
+  | 'vertical-top';
+
+export type FormLabelColonPolicy = 'required' | 'forbidden' | 'any';
+
+export interface ActionBarConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope?: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly slot?: ActionBarSlot | readonly ActionBarSlot[];
+  readonly primarySide?: ActionBarPrimarySide;
+  readonly minGapPx?: number;
+  readonly maxGapPx?: number;
+  readonly tolerance?: number;
+  readonly unit?: CoordUnit;
 }
 
-export type InputLayoutSpec = LayoutSpec | LayoutSpecV2;
+export interface FormLabelsConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope?: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly layout?: Exclude<FormLabelLayoutKind, 'horizontal-neutral'>;
+  readonly colon?: FormLabelColonPolicy;
+}
+
+export interface SiteConventionsSpec {
+  readonly drawerActions?: ActionBarConventionRule;
+  readonly modalActions?: ActionBarConventionRule;
+  readonly formLabels?: FormLabelsConventionRule;
+}
 
 export type TokenViolation = Readonly<{
   basis: 'project-token-spec';
@@ -55,3 +126,5 @@ export interface PassedSpecProof {
   readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius';
   readonly value: number | string;
 }
+
+export type { LayoutDirection };

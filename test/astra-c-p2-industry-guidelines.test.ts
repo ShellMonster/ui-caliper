@@ -123,7 +123,7 @@ describe('UIKit guide insets', () => {
     expect(ios(20 - 1e-10).items).toEqual([]);
     expect(ios(12, 18, { direction: 'rtl', layoutMargins: { left: 10, right: 20 } }).items)
       .toMatchObject([{ measured: { start: 18, end: 12 }, referenceValue: { start: 20, end: 10 }, reviewSides: ['start'] }]);
-    expect(ios(12, 12, { direction: 'rtl', layoutSpec: { version: 1, rules: [{ platform: 'ios', id: 'override',
+    expect(ios(12, 12, { direction: 'rtl', layoutSpec: { version: 2, rules: [{ platform: 'ios', id: 'override',
       reference: 'viewport', scope: 'main', direction: 'ltr', pageMargin: { unit: 'pt', startMin: 10 } }] } }).items)
       .toMatchObject([{ reviewSides: ['start'] }]);
   });
@@ -156,7 +156,7 @@ for (const platform of ['web', 'ios', 'android', 'macos'] as const) {
     const options = { layoutMargins, guidelines: ({ web: 'web-wcag', ios: 'ios-hig', android: 'material3', macos: 'macos-hig' } as const)[platform] };
     const off = scan(platform, atoms, { guidelines: 'off' }, { lang: 'en' });
     const on = scan(platform, atoms, options, { lang: 'en' });
-    expect(Object.keys(RULE_CATALOG)).toHaveLength(42);
+    expect(Object.keys(RULE_CATALOG)).toHaveLength(46);
     expect(off).not.toHaveProperty('guidelines');
     expect(on.findings).toStrictEqual(off.findings);
     expect(on.metrics).toEqual(off.metrics);

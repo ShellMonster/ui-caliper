@@ -12,11 +12,8 @@ import type { PixelImage } from '../../png-codec.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { CoordUnit, ReportLang } from '../../types/base.js';
 import type { BoxRect } from '../../types/bounds.js';
-import type {
-  ExtendedLayoutFinding,
-  OpticalV2Metrics,
-  ProbeVerdict,
-} from '../../types/l0/extensions.js';
+import type { ProbeVerdict } from '../../types/l0/extensions.js';
+import type { LayoutFinding, OpticalV2Metrics } from '../../types/l0/finding.js';
 import type { ExtractedPageContext } from '../../types/observation.js';
 import type { Witness } from '../../types/paint.js';
 import {
@@ -45,9 +42,9 @@ export interface ActionTextEvalOptions {
   readonly lang?: ReportLang;
   readonly unit?: CoordUnit;
   readonly inkDiffThreshold?: number;
-  /** Optional 0.8.4 APCA enrichment callback (omitted in 0.8.3 slice). */
+  /** Optional APCA enrichment callback. */
   readonly computeApcaLc?: (fg: Rgb, bg: Rgb) => number;
-  /** Optional 0.8.4 Halo Annulus enrichment callback (omitted in 0.8.3 slice). */
+  /** Optional Halo Annulus enrichment callback. */
   readonly computeHaloContrast?: (
     img: PixelImage,
     roi: BoxRect,
@@ -83,13 +80,13 @@ export interface ActionWitnessEvaluation {
   readonly witness: ActionWitness;
   readonly verdict: ProbeVerdict;
   readonly lines: readonly ActionLineMeasurement[];
-  readonly finding?: ExtendedLayoutFinding;
+  readonly finding?: LayoutFinding;
   readonly worstApcaLc?: number;
   readonly worstWcagRatio?: number;
 }
 
 export interface ActionSliceRunResult {
-  readonly findings: readonly ExtendedLayoutFinding[];
+  readonly findings: readonly LayoutFinding[];
   readonly probeVerdicts: readonly ProbeVerdict[];
   readonly actionEvaluations: readonly ActionWitnessEvaluation[];
   readonly truncated: boolean;
@@ -583,7 +580,7 @@ export function evaluateActionTextWitness(
         : {}),
     };
 
-    const finding: ExtendedLayoutFinding = {
+    const finding: LayoutFinding = {
       id: `OPT2-ACT-${witness.subject.id}`,
       rule: 'low-contrast-text',
       axis: 'optical',
@@ -655,10 +652,9 @@ export function evaluateActionTextWitness(
 }
 
 /**
- * 0.8.3 acceptance slice: evaluates borderless interactive `action` witnesses only
- * (zero experimental APCA / Halo / centroid dependencies) with honest truncation propagation.
+ * Evaluates interactive `action` witnesses for WCAG 2.2 contrast with honest truncation propagation.
  */
-export function runActionTextSlice083(
+export function runActionTextContrast(
   context: ExtractedPageContext,
   screenshot: PixelImage | undefined,
   options: {
@@ -681,7 +677,7 @@ export function runActionTextSlice083(
     (context.masks.state === 'measured' && context.masks.truncated === true);
 
   const occlusionMasks = context.masks.state === 'measured' ? context.masks.data : undefined;
-  const findings: ExtendedLayoutFinding[] = [];
+  const findings: LayoutFinding[] = [];
   const probeVerdicts: ProbeVerdict[] = [];
   const actionEvaluations: ActionWitnessEvaluation[] = [];
 

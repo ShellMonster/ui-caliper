@@ -1,8 +1,8 @@
-import { scanUrls, type ExtendedScanRequest, type ScanTargetOptions } from '../../../adapters/web/browser.js';
+import { scanUrls, type ScanTargetOptions } from '../../../adapters/web/browser.js';
+import type { ScanView } from '../../../core/types/scan.js';
 import {
   diffExtendedScanViews,
   paginateDiffChanges,
-  type DiffableScanView,
   type PaginatedDiffResult,
 } from '../../../report/dynamic/diff.js';
 import { withInvalidParams, type McpStandardsParams } from '../protocol.js';
@@ -15,13 +15,13 @@ import {
 import { parseMcpDiffParams } from './schema.js';
 
 export interface DiffScanRunnerResult {
-  readonly results: readonly DiffableScanView[];
+  readonly results: readonly ScanView[];
   readonly reportJsonPath?: string;
   readonly reportHtmlPath?: string;
   readonly reportWriteErrors?: readonly string[];
 }
 
-export type DiffWebScanRunner = (options: ExtendedScanRequest) => Promise<DiffScanRunnerResult>;
+export type DiffWebScanRunner = (options: ScanTargetOptions) => Promise<DiffScanRunnerResult>;
 
 export interface HandleDiffDependencies {
   readonly runWebScan?: DiffWebScanRunner;
@@ -71,8 +71,7 @@ export async function handleDiff(
     ...(deps.standards ?? {}),
     ...params.standards,
   };
-  const runner: DiffWebScanRunner =
-    deps.runWebScan ?? ((opts) => scanUrls(opts as ScanTargetOptions));
+  const runner: DiffWebScanRunner = deps.runWebScan ?? ((opts) => scanUrls(opts));
   const fresh = await runner(
     buildMcpWebScanUrlsRequest(params.urls, params.scan, mergedStandards, {
       protectedInputPaths: [

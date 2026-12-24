@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeBoxRect } from '../../../src/core/geometry.js';
 import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
-import { analyzeAtomsAndOptical084 } from '../../../src/core/pipeline.js';
+import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import type { PixelImage } from '../../../src/core/png-codec.js';
 import { evaluateGluedDoubleVButtons, type GluedButtonItem } from '../../../src/core/rules/coverage/glued-buttons.js';
 import { analyzeSpacingAndGeometry } from '../../../src/core/rules/spacing/analyze.js';
@@ -185,7 +185,7 @@ describe('Round 2 Core Polish (Group 1, Items 1-6)', () => {
 
     // End-to-end pipeline propagation: geometry.truncated must be true
     const ctx = makeCtx(1280, 800, [], []);
-    const res = analyzeAtomsAndOptical084({
+    const res = analyzeAtomsAndOptical({
       atoms: [],
       viewport: { width: 1280, height: 800 },
       platform: 'web',
@@ -261,7 +261,7 @@ describe('Round 2 Core Polish (Group 1, Items 1-6)', () => {
         }),
       );
     }
-    const res = analyzeAtomsAndOptical084({
+    const res = analyzeAtomsAndOptical({
       atoms: siblings,
       viewport: { width: 2000, height: 800 },
       platform: 'web',
@@ -340,7 +340,7 @@ describe('Round 2 Core Polish (Group 1, Items 1-6)', () => {
       right: 572,
       bottom: 188,
     });
-    const res = analyzeAtomsAndOptical084({
+    const res = analyzeAtomsAndOptical({
       atoms: [baseCard],
       viewport: { width: 1280, height: 800 },
       platform: 'web',

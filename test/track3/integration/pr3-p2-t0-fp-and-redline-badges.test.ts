@@ -5,7 +5,7 @@ import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/
 import { evaluatePeerOpticalFindings } from '../../../src/core/optical/peers.js';
 import { normalizePillOpticalOptions, type PillOpticalMeasurement } from '../../../src/core/optical/primitives.js';
 import { placeRedlineBadge, type PlacedBadgeRect } from '../../../src/core/offscreen-redline.js';
-import { analyzeAtomsAndOptical084 } from '../../../src/core/pipeline.js';
+import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { decodePng } from '../../../src/core/png-codec.js';
 import type { LayoutFinding } from '../../../src/core/types/l0/finding.js';
 import { makeBoxRect, makeFrozenAtom } from '../../support/step-b-fixtures.js';
@@ -71,7 +71,7 @@ describe('PR 3 P2 Regressions — Split-button/collapsed dropdowns, Pill bars/CJ
       const ext = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
-      const analysis = analyzeAtomsAndOptical084({
+      const analysis = analyzeAtomsAndOptical({
         atoms: ext.atoms,
         viewport: ext.viewport,
         platform: 'web',
@@ -207,7 +207,7 @@ describe('PR 3 P2 Regressions — Split-button/collapsed dropdowns, Pill bars/CJ
         await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const shot = decodePng(await page.screenshot());
-      const analysis = analyzeAtomsAndOptical084({
+      const analysis = analyzeAtomsAndOptical({
         atoms: ext.atoms,
         viewport: ext.viewport,
         platform: 'web',
@@ -270,7 +270,7 @@ describe('PR 3 P2 Regressions — Split-button/collapsed dropdowns, Pill bars/CJ
       expect(ext.atoms.find((a) => a.selector === '#code-card')?.isMediaOrCodeCard).toBe(true);
       expect(ext.atoms.find((a) => a.selector === '#kpi-1')?.isMediaOrCodeCard).toBeUndefined();
 
-      const analysis = analyzeAtomsAndOptical084({
+      const analysis = analyzeAtomsAndOptical({
         atoms: ext.atoms,
         viewport: ext.viewport,
         platform: 'web',
@@ -297,7 +297,7 @@ describe('PR 3 P2 Regressions — Split-button/collapsed dropdowns, Pill bars/CJ
       const tpExt = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
-      const tpAnalysis = analyzeAtomsAndOptical084({
+      const tpAnalysis = analyzeAtomsAndOptical({
         atoms: tpExt.atoms,
         viewport: tpExt.viewport,
         platform: 'web',

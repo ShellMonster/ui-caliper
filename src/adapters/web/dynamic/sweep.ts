@@ -13,9 +13,9 @@ import {
   type SweepScalarMetrics,
   type SweepWidthSummary,
 } from '../../../core/dynamic/sweep.js';
-import { analyzeAtomsAndOptical084 } from '../../../core/pipeline.js';
+import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
 import type { ReportLang } from '../../../core/types/base.js';
-import type { AnalyzerOptions084 } from '../../../core/types/config.js';
+import type { AnalyzerOptions } from '../../../core/types/config.js';
 import { decodeDomExtractResult } from '../extractor/wire/decode.js';
 import {
   decodeDynamic,
@@ -36,7 +36,7 @@ export interface RunResponsiveSweepOptions {
   /** Extra settle wait after each viewport resize in ms (default 50). */
   readonly settleMs?: number;
   /** Optional analyzer options passed to geometry analysis at each width. */
-  readonly analyzerOptions?: AnalyzerOptions084;
+  readonly analyzerOptions?: AnalyzerOptions;
   readonly lang?: ReportLang;
   /**
    * Optional `collectDynamic` browser function override (defaults to the linked `collectDynamic` program).
@@ -143,7 +143,7 @@ export async function runResponsiveSweep(
       });
       const extracted = decodeDomExtractResult(rawExtract);
 
-      const core = analyzeAtomsAndOptical084({
+      const core = analyzeAtomsAndOptical({
         atoms: extracted.atoms,
         viewport: extracted.viewport,
         platform: 'web',

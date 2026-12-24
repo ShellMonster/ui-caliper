@@ -7,16 +7,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   scanUrls,
   VIEWPORT_PRESETS,
-  type AdvisoryMode,
   type AdvisoryProfile,
-  type ExtendedScanView,
+  type ScanView,
 } from '../../../src/index.js';
 import { runResponsiveSweep } from '../../../src/adapters/web/dynamic/sweep.js';
 import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
 import { placeRedlineBadge, type PlacedBadgeRect } from '../../../src/core/offscreen-redline.js';
-import { analyzeAtomsAndOptical084 } from '../../../src/core/pipeline.js';
+import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { sanitizeRouteUrlForProvenance } from '../../../src/core/url-sanitize.js';
 
 describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
@@ -234,13 +233,13 @@ describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
 
   it('Item 3 (Strict TS + Runtime): AdvisoryProfile/AdvisoryMode includes all, ai-slop,craft, craft,ai-slop and scanUrls compiles cleanly', async () => {
     const p1: AdvisoryProfile = 'all';
-    const p2: AdvisoryMode = 'ai-slop,craft';
-    const p3: AdvisoryMode = 'craft,ai-slop';
+    const p2: AdvisoryProfile = 'ai-slop,craft';
+    const p3: AdvisoryProfile = 'craft,ai-slop';
     const comboUnion: 'all' | 'ai-slop,craft' | 'craft,ai-slop' = p2;
     expect([p1, p2, p3, comboUnion]).toHaveLength(4);
 
     // Compile-time + runtime check on scanUrls with strict TS union values
-    const res1: { results: ExtendedScanView[] } = await scanUrls({
+    const res1: { results: ScanView[] } = await scanUrls({
       urls: [baseUrl],
       viewports: [VIEWPORT_PRESETS['13inch']],
       captureScreenshots: 'never',
@@ -620,7 +619,7 @@ describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
       expect(kpiBad?.isMediaOrCodeCard).toBeUndefined();
       expect(chartReal?.isMediaOrCodeCard).toBe(true);
 
-      const analysis = analyzeAtomsAndOptical084({
+      const analysis = analyzeAtomsAndOptical({
         atoms: ext.atoms,
         viewport: ext.viewport,
         platform: 'web',

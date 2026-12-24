@@ -266,7 +266,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
   });
 
   it('guarantees RULE_CATALOG covers 100% of FINDING_RULES and --lang en core labels/descriptions have zero leaked Chinese', () => {
-    expect(FINDING_RULES.length).toBe(42);
+    expect(FINDING_RULES.length).toBe(46);
     const catalogKeys = Object.keys(RULE_CATALOG).sort();
     const expectedKeys = [...FINDING_RULES].sort();
     expect(catalogKeys).toEqual(expectedKeys);
@@ -534,26 +534,15 @@ describe('Architecture & SSOT Permanent Guards', () => {
     expect(invalidated).toEqual([programId]);
   });
 
-  it('preserves exact 0.8.1 & 0.8.3 superset and 0.8.4 root SDK surface and strict TS consumer signatures without requiring pre-built dist', async () => {
-    const baseline081 = JSON.parse(
-      readFileSync(join(REPO_ROOT, 'test/fixtures/public-api-081.json'), 'utf8'),
-    ) as { values: string[]; types: string[]; rules: string[]; guidelineKeys: string[] };
-    const baseline083 = JSON.parse(
-      readFileSync(join(REPO_ROOT, 'test/fixtures/public-api-083.json'), 'utf8'),
+  it('preserves exact v0.9.0 root SDK surface and strict TS consumer signatures without requiring pre-built dist', async () => {
+    const baseline = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'test/fixtures/public-api.json'), 'utf8'),
     ) as {
       values: string[];
       types: string[];
+      coreRules: string[];
+      extendedOnlyRules: string[];
       rules: string[];
-      extendedRules: string[];
-      guidelineKeys: string[];
-    };
-    const baseline084 = JSON.parse(
-      readFileSync(join(REPO_ROOT, 'test/fixtures/public-api-084.json'), 'utf8'),
-    ) as {
-      values: string[];
-      types: string[];
-      rules: string[];
-      extendedRules: string[];
       guidelineKeys: string[];
     };
 
@@ -574,7 +563,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
       }) => void;
     };
 
-    // 1. Exact 0.8.1 & 0.8.3 superset + 0.8.4 parity directly against src/index.ts (works on cold checkouts with no dist/)
+    // 1. Exact v0.9.0 public API parity directly against src/index.ts (works on cold checkouts with no dist/)
     const parsedCfg = ts.parseJsonConfigFileContent(
       ts.readConfigFile(join(REPO_ROOT, 'tsconfig.json'), ts.sys.readFile).config,
       ts.sys,
@@ -588,18 +577,13 @@ describe('Architecture & SSOT Permanent Guards', () => {
     );
     const rootSdk = await import('../src/index.js');
     const exportedValues = Object.keys(rootSdk).sort();
-    expect(baseline081.values.filter((v) => !exportedValues.includes(v))).toEqual([]);
-    expect(baseline081.types.filter((t) => !exportedTypes.includes(t))).toEqual([]);
-    expect(baseline083.values.filter((v) => !exportedValues.includes(v))).toEqual([]);
-    expect(baseline083.types.filter((t) => !exportedTypes.includes(t))).toEqual([]);
-    expect(rootSdk.FINDING_RULES).toEqual(baseline081.rules);
-    expect(Object.keys(rootSdk.GUIDELINE_CATALOG).sort()).toEqual(baseline081.guidelineKeys);
-    expect(exportedValues).toEqual(baseline084.values);
-    expect(exportedTypes).toEqual(baseline084.types);
-    expect(rootSdk.EXTENDED_FINDING_RULES).toEqual(baseline084.extendedRules);
-    expect(Object.keys(rootSdk.EXTENDED_RULE_CATALOG).sort()).toEqual(
-      [...baseline084.extendedRules].sort(),
-    );
+    expect(exportedValues).toEqual(baseline.values);
+    expect(exportedTypes).toEqual(baseline.types);
+    expect(rootSdk.CORE_FINDING_RULES).toEqual(baseline.coreRules);
+    expect(rootSdk.EXTENDED_ONLY_FINDING_RULES).toEqual(baseline.extendedOnlyRules);
+    expect(rootSdk.FINDING_RULES).toEqual(baseline.rules);
+    expect(Object.keys(rootSdk.RULE_CATALOG).sort()).toEqual([...baseline.rules].sort());
+    expect(Object.keys(rootSdk.GUIDELINE_CATALOG).sort()).toEqual(baseline.guidelineKeys);
 
     // 2. Runtime check for 4-argument analyzeRailGrid forwarding internalContext
     const atom = makeSyntheticAtom('a1');

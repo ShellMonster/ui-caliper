@@ -3,7 +3,7 @@ import type { TokensV2Violation } from '../../core/tokens/v2/types.js';
 import type { FocusReadabilityReferenceItem } from '../../core/types/l1/focus.js';
 import type { GuidelineItem } from '../../core/types/l1/guideline.js';
 import type { SpecViolation } from '../../core/types/l2/spec.js';
-import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
+import type { ScanView } from '../../core/types/scan.js';
 import { formatGuidelineEvidence } from '../guideline-evidence.js';
 import { renderAdvisoriesHtmlSection } from '../standards/advisories.js';
 import { formatSpecViolationSummary } from '../standards/tokens.js';
@@ -23,7 +23,7 @@ function renderSpecViolationRow(
   return `<p>${escapeHtml(formatSpecViolationSummary(v, en ? 'en' : 'zh'))}</p>${evidence(v.atomIds)}`;
 }
 
-export function renderStandards({ analysis }: ScanView | ExtendedScanView, en: boolean): string {
+export function renderStandards({ analysis }: ScanView, en: boolean): string {
   const { guidelines, specViolations, specSkips, advisories } = analysis;
   if (!guidelines && !specViolations && !advisories) return '';
   const decisions = new Map(analysis.decisions.map((d) => [d.atomId, d]));

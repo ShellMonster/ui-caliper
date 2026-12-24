@@ -116,7 +116,7 @@ async function main() {
         'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper macos',
       );
     }
-    if (parsed.explicitWebOnly083FlagsUsed) {
+    if (parsed.explicitWebOnlyExtendedFlagsUsed) {
       throw new RangeError(
         'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper macos',
       );
@@ -180,7 +180,7 @@ async function main() {
       throw err;
     }
   } else if (subcommand === 'mobile') {
-    if (parsed.explicitWebOnly083FlagsUsed) {
+    if (parsed.explicitWebOnlyExtendedFlagsUsed) {
       throw new RangeError(
         'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper mobile',
       );

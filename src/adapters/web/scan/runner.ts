@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { BrowserContext } from 'playwright';
-import { assertNoUnsupportedDeferredOptions } from '../../../core/evidence/confidence.js';
 import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
 import {
+  assertNoUnsupportedDeferredOptions,
   DEFAULT_WEB_NAV_TIMEOUT_MS,
   validateExtendedWebRequestOptions,
 } from '../../../core/options-validation.js';
@@ -44,8 +44,8 @@ import {
   newTimings,
   validateLayerOptions,
   validateViewport,
-  type ExtendedScanRequest,
   type OpenPageOptions,
+  type ScanTargetOptions,
 } from './budget.js';
 import { runReadOnlyCdpPlan } from './cdp-runner.js';
 import { detectAuthRedirect, documentFailure, type MainDocument } from './document.js';
@@ -94,7 +94,7 @@ function selectFocusProbeTargets(
   return out;
 }
 
-export async function runWebScan(options: ExtendedScanRequest): Promise<{
+export async function runWebScan(options: ScanTargetOptions): Promise<{
   results: ScanView[];
   reportJsonPath?: string;
   reportHtmlPath?: string;

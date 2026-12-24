@@ -1,11 +1,12 @@
 import type { StateComparisonResult } from '../dynamic/compare.js';
 import { deriveExtractionConfidence, isMobilePlatform } from '../evidence/confidence.js';
 import { PLATFORM_PROFILES } from '../guideline-catalog.js';
-import type { ExtendedRailGridAnalysis, RailGridAnalysis } from '../types/analysis.js';
+import type { RailGridAnalysis } from '../types/analysis.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { ExtractionConfidence } from '../types/base.js';
 import type { AnalysisCoverage } from '../types/evidence.js';
-import type { FocusReadabilityReferenceItem, GuidelineAnalysisV2 } from '../types/l1/focus.js';
+import type { FocusReadabilityReferenceItem } from '../types/l1/focus.js';
+import type { GuidelineAnalysis } from '../types/l1/guideline.js';
 import type { AdvisoryResult } from '../types/l3/advisory.js';
 import type { PreparedPipelineContext } from './prepare.js';
 import type { L0StageResult } from './run-l0.js';
@@ -111,8 +112,8 @@ export function buildAnalysisCoverage(
 }
 
 /**
- * Assembles the final `RailGridAnalysis` / `ExtendedRailGridAnalysis` from L0 output,
- * coverage, optional L1/L2 standards, dynamic comparisons, and L3 advisories.
+ * Assembles the final `RailGridAnalysis` from L0 output, coverage,
+ * optional L1/L2 standards, dynamic comparisons, and L3 advisories.
  */
 export function assemblePipelineAnalysis(
   ctx: PreparedPipelineContext,
@@ -123,7 +124,7 @@ export function assemblePipelineAnalysis(
   comparisons?: StateComparisonResult,
   l1References?: readonly FocusReadabilityReferenceItem[],
   geometryTruncated?: boolean,
-): RailGridAnalysis | ExtendedRailGridAnalysis {
+): RailGridAnalysis {
   const { analysis, totalAnalysisMs } = l0;
   const effectiveCoverage: AnalysisCoverage =
     geometryTruncated || (analysis.perf.truncation && !coverage.geometry.truncated)
@@ -168,8 +169,7 @@ export function assemblePipelineAnalysis(
   };
 
   const MAX_GUIDELINE_ITEMS = 20;
-  let guidelinesOut: RailGridAnalysis['guidelines'] | GuidelineAnalysisV2 | undefined =
-    standards?.guidelines;
+  let guidelinesOut: GuidelineAnalysis | undefined = standards?.guidelines;
   if (l1References && l1References.length > 0) {
     if (guidelinesOut) {
       const { skipReason: _staleSkip, ...restGuidelines } = guidelinesOut;
@@ -211,5 +211,5 @@ export function assemblePipelineAnalysis(
     ...(standards?.specSkips ? { specSkips: standards.specSkips } : {}),
     ...(comparisons ? { comparisons } : {}),
     ...(advisories ? { advisories } : {}),
-  } as RailGridAnalysis | ExtendedRailGridAnalysis;
+  };
 }

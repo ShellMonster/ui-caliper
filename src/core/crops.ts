@@ -1,7 +1,6 @@
 import { resolveFindingRect } from './evidence/bounds.js';
 import { boundingBoxOfRects, clamp } from './geometry.js';
 import type { BoxRect, CropRect } from './types/bounds.js';
-import type { ExtendedLayoutFinding } from './types/l0/extensions.js';
 import type { LayoutFinding } from './types/l0/finding.js';
 
 export interface CropPlanOptions {
@@ -150,7 +149,7 @@ function clipOverlapRatio(a: CropRect, b: CropRect): number {
  * deduplicated local crop regions ready for Playwright `page.screenshot({ clip })`.
  */
 export function planFindingCrops(
-  findings: readonly (LayoutFinding | ExtendedLayoutFinding)[],
+  findings: readonly LayoutFinding[],
   viewport: { readonly width: number; readonly height: number },
   userOptions: CropPlanOptions = {},
 ): PlannedFindingCrop[] {

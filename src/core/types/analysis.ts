@@ -3,10 +3,8 @@ import type { TokensV2Violation } from '../tokens/v2/types.js';
 import type { VisualAtom } from './atom.js';
 import type { CoordUnit, DeviceInfo, PlatformKind, ViewportPreset } from './base.js';
 import type { BoxRect, LayoutMargins, SnapshotSafeArea } from './bounds.js';
-import type { ExtendedLayoutFinding } from './l0/extensions.js';
 import type { PerfStats } from './l0/metrics.js';
 import type { RailGridResult } from './l0/rail.js';
-import type { GuidelineAnalysisV2 } from './l1/focus.js';
 import type { GuidelineAnalysis } from './l1/guideline.js';
 import type { SpecViolation } from './l2/spec.js';
 import type { AdvisoryResult } from './l3/advisory.js';
@@ -44,18 +42,10 @@ export interface CaptureSnapshot {
 
 export interface RailGridAnalysis extends RailGridResult {
   readonly guidelines?: GuidelineAnalysis;
-  readonly specViolations?: readonly SpecViolation[];
+  readonly specViolations?: readonly (SpecViolation | TokensV2Violation)[];
   readonly specSkips?: readonly { readonly ruleId: string; readonly skipReason: string }[];
   /** Independent L3 design advisories (omitted when off; never scored, redlined, cropped, or gated). */
   readonly advisories?: AdvisoryResult;
-}
-
-/** Analysis result returned when 0.8.3/0.8.4 extended checks, L1/L2 v2, or dynamic comparisons are active. */
-export interface ExtendedRailGridAnalysis
-  extends Omit<RailGridAnalysis, 'findings' | 'guidelines' | 'specViolations'> {
-  readonly findings: readonly ExtendedLayoutFinding[];
-  readonly guidelines?: GuidelineAnalysis | GuidelineAnalysisV2;
-  readonly specViolations?: readonly (SpecViolation | TokensV2Violation)[];
   /** Dedicated non-scoring dynamic & structural state comparison channel (never pollutes L0 findings or gridScore). */
   readonly comparisons?: StateComparisonResult;
 }

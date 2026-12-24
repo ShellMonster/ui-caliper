@@ -6,10 +6,10 @@ import { DTCG_FORMAT_VERSION, parseDtcgTokens, type ResolvedDtcgToken } from './
 import { prepareSortedScale } from './nearest.js';
 import {
   TOKEN_METRICS,
-  type LayoutSpecV2Document,
+  type LayoutSpec,
   type SiteConventionsSpec,
 } from './types.js';
-import { assertRecordKeys, isPlainObject, validateLayoutSpecV2 } from './validate.js';
+import { assertRecordKeys, isPlainObject, parseLayoutSpec } from './validate.js';
 
 export interface TokenMappingSetConfig {
   readonly id: string;
@@ -40,7 +40,7 @@ export interface TokenMappingConfig {
 }
 
 export interface CompileDtcgResult {
-  readonly spec: LayoutSpecV2Document;
+  readonly spec: LayoutSpec;
   readonly formatVersion: typeof DTCG_FORMAT_VERSION;
   readonly matchedTokenCount: number;
   readonly totalSourceTokens: number;
@@ -179,7 +179,7 @@ function convertDimensionToTargetUnit(
 }
 
 /**
- * Offline compiler from W3C DTCG 2025.10 + explicit platform mapping to a validated `LayoutSpecV2Document`.
+ * Offline compiler from W3C DTCG 2025.10 + explicit platform mapping to a validated `LayoutSpec` (version 2).
  */
 export function compileDtcgToLayoutSpecV2(
   dtcgRaw: unknown,
@@ -254,14 +254,12 @@ export function compileDtcgToLayoutSpecV2(
     });
   }
 
-  const spec: LayoutSpecV2Document = {
+  const spec: LayoutSpec = parseLayoutSpec({
     version: 2,
     rules: mappingRaw.rules ?? [],
     designTokens,
     ...(mappingRaw.conventions ? { conventions: mappingRaw.conventions } : {}),
-  };
-
-  validateLayoutSpecV2(spec);
+  });
 
   return {
     spec,

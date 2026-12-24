@@ -8,7 +8,7 @@ import type {
   PassedSpecProof,
   TokensV2Violation,
 } from '../tokens/v2/types.js';
-import { parseInputSpec } from '../tokens/v2/validate.js';
+import { parseLayoutSpec } from '../tokens/v2/validate.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { AnalysisCoverage } from '../types/evidence.js';
 import type { LayoutFinding } from '../types/l0/finding.js';
@@ -167,7 +167,7 @@ function collectRealTokenSamples(
 }
 
 /**
- * Runs independent L1 (`guidelines`) and L2 (`layoutSpec` v1 & v2) standards evaluation
+ * Runs independent L1 (`guidelines`) and L2 (`layoutSpec` v2) standards evaluation
  * strictly outside L0 findings/score/gates.
  */
 export function runStandardsStage(
@@ -186,10 +186,10 @@ export function runStandardsStage(
     return undefined;
   }
 
-  const parsedSpec = options.layoutSpec !== undefined ? parseInputSpec(options.layoutSpec) : undefined;
-  const v1Options =
+  const parsedSpec = options.layoutSpec !== undefined ? parseLayoutSpec(options.layoutSpec) : undefined;
+  const standardsOptions =
     parsedSpec !== undefined
-      ? { ...options, layoutSpec: { version: 1 as const, rules: parsedSpec.rules } }
+      ? { ...options, layoutSpec: parsedSpec }
       : { ...options, layoutSpec: undefined };
 
   const isSamplingTruncated =
@@ -210,7 +210,7 @@ export function runStandardsStage(
     lang,
     pageMeta: input.pageMeta,
     samplingTruncated: isSamplingTruncated,
-    options: v1Options,
+    options: standardsOptions,
     coverage,
     findings: rawL0Findings,
     overlay: !!input.layer && input.layer.kind !== 'base',
@@ -220,7 +220,7 @@ export function runStandardsStage(
     ),
   });
 
-  if (!parsedSpec || parsedSpec.version !== 2) {
+  if (!parsedSpec) {
     return v1Result;
   }
 

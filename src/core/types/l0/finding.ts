@@ -11,6 +11,7 @@ import type {
   GeometryEvidenceSource,
   SafeAreaEvidenceSource,
 } from '../bounds.js';
+import type { CssRootCauseHint } from './extensions.js';
 
 export type { FindingRule };
 
@@ -61,6 +62,13 @@ export interface OpticalTextMetrics {
   readonly hasPixelSurface?: boolean;
   readonly unit: CoordUnit;
 }
+
+export type OpticalV2Metrics = OpticalTextMetrics &
+  Readonly<{
+    apcaLc?: number;
+    haloContrastRatio?: number;
+    iconVisualCentroid?: Readonly<{ x: number; y: number }>;
+  }>;
 
 /**
  * Structured geometric annotation for spacing, padding, margin, overlap, overflow,
@@ -124,10 +132,14 @@ export interface LayoutFinding {
   readonly message: string;
   /** Optional explicit measurement/limitation evidence emitted directly by a detector. */
   readonly evidence?: FindingEvidenceHint;
-  /** Optical ink-bounds measurements populated for pill/button/field optical findings. */
-  readonly opticalMetrics?: OpticalTextMetrics;
+  /** Optical ink-bounds measurements populated for pill/button/field optical findings (with optional Optical v2 fields). */
+  readonly opticalMetrics?: OpticalV2Metrics;
   /** Geometric spacing/padding/overlap/safe-area metadata for redline rendering & reporting. */
   readonly spacingMetrics?: SpacingAnnotation;
+  /** Deterministic CSS root-cause hint attached when `rootCause: true`. */
+  readonly rootCause?: CssRootCauseHint;
+  /** Coverage/action witness ID linking this finding to its `ProbeVerdict`. */
+  readonly witnessId?: string;
   /** Local cropped redline screenshot path populated during capture (when available). */
   readonly cropScreenshotPath?: string;
   /** Supplied by the report author after review. */
