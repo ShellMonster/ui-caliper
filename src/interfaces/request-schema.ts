@@ -71,6 +71,7 @@ export interface ConfigFile extends WebRequestOptions {
 
 export interface ParsedScanRequest extends WebRequestOptions {
   readonly viewports: ViewportPreset[];
+  readonly explicitViewports: boolean;
   readonly outDir?: string;
   readonly screenshots: CaptureScreenshots;
   readonly captureCrops: boolean;
@@ -455,6 +456,7 @@ export function parseScanRequest(
   }> = {},
 ): ParsedScanRequest {
   assertNoUnsupportedDeferredOptions(input, 'parseScanRequest input');
+  const explicitViewports = input.explicitViewports ?? input.viewports !== undefined;
   const viewports =
     input.viewports === undefined
       ? parseViewportSpec(defaults.viewports ?? DEFAULT_VIEWPORTS)
@@ -480,6 +482,7 @@ export function parseScanRequest(
   return {
     ...parseWebOptions(input),
     viewports,
+    explicitViewports,
     outDir,
     screenshots,
     captureCrops:

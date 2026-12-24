@@ -338,13 +338,12 @@ describe('MCP stdio JSON-RPC handler', () => {
     expect(emptyViewports?.error).toBeUndefined();
     expect(webScanMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        viewports: [
-          expect.objectContaining({ id: '13inch' }),
-          expect.objectContaining({ id: '27inch-1080p' }),
-        ],
         timeoutMs: 25_000,
       }),
     );
+    // Omitted / empty viewports MUST stay undefined so scanUrls -> planCoverage preserves
+    // canonical default order ['13inch', '27inch-1080p'] instead of treating defaults as explicit.
+    expect(webScanMock.mock.calls[0]?.[0]?.viewports).toBeUndefined();
 
     webScanMock.mockClear();
     const customTimeout = await handleMcpJsonRpc({

@@ -89,7 +89,7 @@ export function buildMcpWebScanUrlsRequest(
 
   return {
     urls: [...urls],
-    viewports: parsed.viewports,
+    ...(parsed.explicitViewports ? { viewports: parsed.viewports } : {}),
     outDir: parsed.outDir,
     ...(extra?.protectedInputPaths ? { protectedInputPaths: extra.protectedInputPaths } : {}),
     captureScreenshots: parsed.outDir ? parsed.screenshots : 'never',

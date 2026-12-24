@@ -16,6 +16,7 @@ const TSX_IMPORT = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).
 
 let server: Server;
 let baseUrl = '';
+let defaultOverlapFixed = false;
 
 async function runCliSubprocess(
   args: string[],
@@ -134,6 +135,32 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
         res.end(`<!DOCTYPE html><html style="scroll-snap-type:y mandatory;"><body style="margin:0;height:3000px;background:#fff;scroll-snap-type:y mandatory;"><section style="height:1000px;scroll-snap-align:start;padding:24px;"><button type="button">Snap 1</button></section><section style="height:1000px;scroll-snap-align:start;padding:24px;"><button type="button">Snap 2</button></section></body></html>`);
       } else if (p === '/normal-tall') {
         res.end(`<!DOCTYPE html><html><body style="margin:0;height:3000px;background:#fff;"><section style="height:1000px;padding:24px;"><button type="button">Tall 1</button></section><section style="height:1000px;padding:24px;"><button type="button">Tall 2</button></section></body></html>`);
+      } else if (p === '/default-vp-overlap') {
+        const rightLeft = defaultOverlapFixed ? 180 : 90;
+        res.end(`<!DOCTYPE html><html><head><meta charset="utf-8" /><style>
+          * { box-sizing: border-box; font-family: sans-serif; }
+          body { margin: 0; padding: 32px; background: #fff; color: #111827; }
+          header { display: flex; align-items: center; justify-content: space-between; width: 960px; padding: 12px 16px; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 24px; }
+          nav { display: flex; gap: 16px; }
+          nav a { color: #1f2937; text-decoration: none; font-size: 14px; padding: 6px 10px; }
+          .cards { display: grid; grid-template-columns: repeat(3, 304px); gap: 24px; width: 960px; margin-bottom: 24px; }
+          .card { padding: 16px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f8fafc; }
+          .card h2 { margin: 0 0 8px; font-size: 16px; }
+          .actions { position: relative; width: 960px; height: 72px; border: 1px solid #e5e7eb; border-radius: 8px; }
+        </style></head><body>
+          <header><strong>Workspace</strong><nav><a href="#a">Overview</a><a href="#b">Billing</a><a href="#c">Team</a></nav></header>
+          <main>
+            <div class="cards">
+              <article class="card"><h2>Plan</h2><p>Pro Tier</p></article>
+              <article class="card"><h2>Usage</h2><p>42% quota</p></article>
+              <article class="card"><h2>Region</h2><p>us-west-2</p></article>
+            </div>
+            <div class="actions">
+              <button id="ov-btn-a" style="position:absolute;left:24px;top:16px;width:120px;height:40px;background:#1d4ed8;color:#fff;border:0;border-radius:6px;">Save</button>
+              <button id="ov-btn-b" style="position:absolute;left:${rightLeft}px;top:16px;width:120px;height:40px;background:#0f172a;color:#fff;border:0;border-radius:6px;">Cancel</button>
+            </div>
+          </main>
+        </body></html>`);
       } else {
         res.end('<!DOCTYPE html><html><body><p>ok</p></body></html>');
       }
@@ -405,8 +432,52 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
         ? readdirSync(shotsDir).filter((f) => f.endsWith('.png'))
         : [];
       expect(savedPngs).toEqual([]);
+
+      // (PR2 Astra Round 2 #1) Omitted viewports order MUST be 100% identical across SDK, CLI, and MCP:
+      // default SDK scanUrls({ urls, outDir }) -> MCP layout_probe_diff({ beforeReportJsonPath, scan: { urls } })
+      // MUST return comparable=true and resolved=2 (both 13inch and 27inch-1080p), and CLI --max-observations 1 scans 13inch!
+      defaultOverlapFixed = false;
+      const sdkBaselineDir = join(root, 'sdk-default-vp-before');
+      const sdkBaseline = await scanUrls({
+        urls: [`${baseUrl}/default-vp-overlap`],
+        outDir: sdkBaselineDir,
+      });
+      expect(sdkBaseline.results.map((v) => v.viewport.id)).toEqual(['13inch', '27inch-1080p']);
+      expect(sdkBaseline.results.map((v) => v.provenance?.ordinal)).toEqual([1, 2]);
+      expect(sdkBaseline.results.every((v) => v.provenance?.planned === 2)).toBe(true);
+
+      defaultOverlapFixed = true;
+      const mcpDefaultDiff = await handleDiff(
+        99,
+        {
+          beforeReportJsonPath: sdkBaseline.reportJsonPath!,
+          scan: {
+            urls: [`${baseUrl}/default-vp-overlap`],
+          },
+          lang: 'en',
+        },
+        { readOptions: { allowedRootDir: root } },
+      );
+      const mcpDiffPayload = JSON.parse(
+        (mcpDefaultDiff.result as { content: { text: string }[] }).content[0].text,
+      );
+      expect(mcpDiffPayload.comparable, JSON.stringify(mcpDiffPayload.reasons)).toBe(true);
+      expect(mcpDiffPayload.reasons).toEqual([]);
+      expect(mcpDiffPayload.summary.resolved).toBe(2);
+
+      const cliMax1 = await runCliSubprocess(
+        ['scan', `${baseUrl}/clean-prose`, '--max-observations', '1', '--screenshots', 'never', '--json'],
+        root,
+      );
+      expect(cliMax1.status).toBe(0);
+      const cliMax1Json = JSON.parse(cliMax1.stdout) as {
+        views: Array<{ viewport: string; provenance?: { key?: { profile?: string } } }>;
+      };
+      expect(cliMax1Json.views).toHaveLength(1);
+      expect(cliMax1Json.views[0].viewport).toContain('13inch');
+      expect(cliMax1Json.views[0].provenance?.key?.profile).toBe('13inch');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 90_000);
 });

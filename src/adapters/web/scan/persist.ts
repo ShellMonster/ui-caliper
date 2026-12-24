@@ -99,3 +99,41 @@ export function buildFailedScanView(params: {
     ...(params.provenance ? { provenance: params.provenance } : {}),
   };
 }
+
+/**
+ * Canonical whole-plan v2 provenance finalizer shared by `runner.ts` and `cdp-runner.ts`.
+ * Propagates plan-level incompleteness (`planTruncated`, any error view, incomplete layer
+ * attempts, or any truncated view) across every view in the plan, and normalizes sequential
+ * `ordinal` / `planned` / `key.ordinal` BEFORE report persistence.
+ */
+export function finalizePlanProvenance(
+  results: ScanView[],
+  planTruncated = false,
+): void {
+  if (results.length === 0 || !results.some((v) => v.provenance)) return;
+  const hasAnyErrorOrIncomplete =
+    planTruncated ||
+    results.some(
+      (v) =>
+        Boolean(v.error) ||
+        Boolean(v.layerAttempts?.some((a) => a.status !== 'succeeded')) ||
+        Boolean(v.analysis.coverage?.geometry.truncated) ||
+        Boolean(v.analysis.coverage?.atoms.truncated) ||
+        Boolean(v.analysis.perf.truncation) ||
+        v.provenance?.complete === false,
+    );
+  for (let i = 0; i < results.length; i++) {
+    const v = results[i];
+    if (!v.provenance) continue;
+    results[i] = {
+      ...v,
+      provenance: {
+        ...v.provenance,
+        ordinal: i + 1,
+        planned: results.length,
+        complete: hasAnyErrorOrIncomplete ? false : v.provenance.complete,
+        key: { ...v.provenance.key, ordinal: i + 1 },
+      },
+    };
+  }
+}

@@ -13,7 +13,11 @@ import {
   type ScanPlanResult,
 } from './budget.js';
 import { extractView, measureView } from './measure.js';
-import { createProtectedOutputTracker, persistWebScanReports } from './persist.js';
+import {
+  createProtectedOutputTracker,
+  finalizePlanProvenance,
+  persistWebScanReports,
+} from './persist.js';
 
 export async function runReadOnlyCdpPlan(
   options: ExtendedScanRequest,
@@ -96,6 +100,8 @@ export async function runReadOnlyCdpPlan(
       await lease.release();
     }
   }
+
+  finalizePlanProvenance(results, plan.truncated);
 
   const { reportJsonPath, reportHtmlPath, reportWriteErrors } = await persistWebScanReports(
     results,

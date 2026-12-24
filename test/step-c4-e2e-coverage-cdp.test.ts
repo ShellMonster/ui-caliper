@@ -217,7 +217,16 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
       else if (pathOnly === '/same-name-child') res.end(SAME_NAME_CHILD_HTML);
       else if (pathOnly === '/canvas-only') res.end(CHART_ONLY_CANVAS_HTML);
       else if (pathOnly === '/cdp-page') res.end(CDP_FONT_TEST_HTML);
-      else res.end('<!DOCTYPE html><html><body><p>ok</p></body></html>');
+      else if (pathOnly === '/cdp-normal') {
+        res.end('<!DOCTYPE html><html><body style="margin:24px;background:#fff;"><button id="n1" type="button">OK</button><button id="n2" type="button">Cancel</button></body></html>');
+      } else if (pathOnly === '/cdp-fifty') {
+        const btns = Array.from(
+          { length: 50 },
+          (_, i) =>
+            `<button id="cf-${i}" type="button" style="display:inline-block;margin:4px;padding:6px 10px;background:#1d4ed8;color:#fff;border:0;border-radius:4px;">B${i}</button>`,
+        ).join('');
+        res.end(`<!DOCTYPE html><html><body style="margin:24px;background:#fff;">${btns}</body></html>`);
+      } else res.end('<!DOCTYPE html><html><body><p>ok</p></body></html>');
     });
     await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
     const addr = server.address() as { port: number };
@@ -429,4 +438,97 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
       rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   }, 45_000);
+
+  it('[PR2 Astra Round 2 #2] propagates whole-plan truncation completeness across all read-only CDP tabs in both standard and enhanced modes', async () => {
+    const userDataDir = mkdtempSync(join(tmpdir(), 'caliper-c4-cdp-trunc-'));
+    const outRoot = mkdtempSync(join(tmpdir(), 'caliper-c4-cdp-trunc-out-'));
+    const tab1Url = `${baseUrl}/cdp-normal`;
+    const tab2Url = `${baseUrl}/cdp-fifty`;
+    const chromeProc: ChildProcess = spawn(
+      chromium.executablePath(),
+      [
+        '--headless=new',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--remote-debugging-port=0',
+        `--user-data-dir=${userDataDir}`,
+        '--window-size=1280,800',
+        tab1Url,
+      ],
+      {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        detached: process.platform !== 'win32',
+      },
+    );
+
+    try {
+      const rawWsUrl = await waitForDevToolsPort(chromeProc, 15_000);
+      const parsedWs = new URL(rawWsUrl);
+      const httpEndpoint = `http://127.0.0.1:${parsedWs.port}`;
+
+      // Wait for tab 1 and open tab 2 in the same headless Chromium instance
+      const observer = await chromium.connectOverCDP(rawWsUrl, { noDefaults: true });
+      try {
+        const ctx = observer.contexts()[0];
+        const p2 = await ctx.newPage();
+        await p2.goto(tab2Url, { waitUntil: 'domcontentloaded' });
+        for (let attempt = 0; attempt < 40; attempt++) {
+          const pages = ctx.pages();
+          const p1 = pages.find((p) => p.url() === tab1Url);
+          if (p1) {
+            const ok1 = await p1.evaluate(() => Boolean(document.getElementById('n1'))).catch(() => false);
+            const ok2 = await p2.evaluate(() => Boolean(document.getElementById('cf-49'))).catch(() => false);
+            if (ok1 && ok2) break;
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      } finally {
+        await observer.close().catch(() => {});
+      }
+
+      for (const mode of ['standard', 'enhanced'] as const) {
+        const modeOutDir = join(outRoot, mode);
+        const cdpRes = await scanUrls({
+          urls: [tab1Url, tab2Url],
+          cdpUrl: httpEndpoint,
+          coverageMode: mode,
+          extractOptions: { maxAtoms: 4 },
+          outDir: modeOutDir,
+        });
+        expect(cdpRes.results).toHaveLength(2);
+        expect(cdpRes.results.map((v) => v.analysis.coverage?.geometry.truncated)).toEqual([false, true]);
+        expect(cdpRes.results.map((v) => v.provenance?.complete)).toEqual([false, false]);
+        expect(cdpRes.results.map((v) => v.provenance?.ordinal)).toEqual([1, 2]);
+        expect(cdpRes.results.map((v) => v.provenance?.planned)).toEqual([2, 2]);
+
+        const persisted = JSON.parse(readFileSync(cdpRes.reportJsonPath!, 'utf8')) as Array<{
+          provenance?: { complete?: boolean; ordinal?: number; planned?: number };
+        }>;
+        expect(persisted.map((v) => v.provenance?.complete)).toEqual([false, false]);
+        expect(persisted.map((v) => v.provenance?.ordinal)).toEqual([1, 2]);
+        expect(persisted.map((v) => v.provenance?.planned)).toEqual([2, 2]);
+      }
+    } finally {
+      const exited = new Promise<void>((resolveExit) => {
+        if (chromeProc.exitCode !== null || chromeProc.killed) {
+          resolveExit();
+          return;
+        }
+        chromeProc.once('exit', () => resolveExit());
+        setTimeout(resolveExit, 2000);
+      });
+      if (process.platform !== 'win32' && chromeProc.pid) {
+        try {
+          process.kill(-chromeProc.pid, 'SIGKILL');
+        } catch {
+          chromeProc.kill('SIGKILL');
+        }
+      } else {
+        chromeProc.kill('SIGKILL');
+      }
+      await exited;
+      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      rmSync(outRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  }, 60_000);
 });

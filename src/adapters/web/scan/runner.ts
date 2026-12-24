@@ -60,6 +60,7 @@ import { buildViewProvenance, computeUrlFingerprint, measureView } from './measu
 import {
   buildFailedScanView,
   createProtectedOutputTracker,
+  finalizePlanProvenance,
   persistWebScanReports,
 } from './persist.js';
 import { extractBaseWithHydrationGuard, loadBaselinePage, verifyMainDocument } from './ready.js';
@@ -632,33 +633,7 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
       if (groupViews) results.push(...groupViews);
     }
 
-    if (results.length > 0 && results.some((v) => v.provenance)) {
-      const hasAnyErrorOrIncomplete =
-        anyBudgetTruncated ||
-        results.some(
-          (v) =>
-            Boolean(v.error) ||
-            Boolean(v.layerAttempts?.some((a) => a.status !== 'succeeded')) ||
-            Boolean(v.analysis.coverage?.geometry.truncated) ||
-            Boolean(v.analysis.coverage?.atoms.truncated) ||
-            Boolean(v.analysis.perf.truncation) ||
-            v.provenance?.complete === false,
-        );
-      for (let i = 0; i < results.length; i++) {
-        const v = results[i];
-        if (!v.provenance) continue;
-        results[i] = {
-          ...v,
-          provenance: {
-            ...v.provenance,
-            ordinal: i + 1,
-            planned: results.length,
-            complete: hasAnyErrorOrIncomplete ? false : v.provenance.complete,
-            key: { ...v.provenance.key, ordinal: i + 1 },
-          },
-        };
-      }
-    }
+    finalizePlanProvenance(results, anyBudgetTruncated);
   } finally {
     try {
       await browser?.close();
