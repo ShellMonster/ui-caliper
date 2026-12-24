@@ -14,13 +14,15 @@ import { evaluateTypographySignals } from './typography.js';
  * - Never touches L0 findings, `gridScore`, redlines, crops, or exit gates.
  */
 export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult | undefined {
-  if (input.mode === 'off') {
+  const mode =
+    input.mode === 'ai-slop,craft' || input.mode === 'craft,ai-slop' ? 'all' : input.mode;
+  if (mode === 'off') {
     return undefined;
   }
 
   const lang = input.lang ?? 'en';
 
-  if (input.mode === 'all') {
+  if (mode === 'all') {
     const aiSlop = analyzeAdvisories({ ...input, mode: 'ai-slop' })!;
     const craft = analyzeAdvisories({ ...input, mode: 'craft' })!;
     const surface = aiSlop.surface ?? craft.surface;
@@ -71,7 +73,7 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
     };
   }
 
-  if (input.mode === 'craft') {
+  if (mode === 'craft') {
     const eligible = CRAFT_ADVISORY_IDS.length;
     if (!input.workspace) {
       return {

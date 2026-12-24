@@ -1,5 +1,11 @@
+import { getComposedParentElement } from '../../../page-shared/composed.js';
 import { parseCssRgba, rgbColorDist } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
+import {
+  getEffectiveOpacity,
+  isClipPathCollapsed,
+  isTransformScaleCollapsed,
+} from '../../../page-shared/state.js';
 import { MIN_VISIBLE_OPACITY, SKIP_TAGS, type ExtractorContext } from '../context.js';
 import type { CandidateElement } from '../sample.js';
 
@@ -677,6 +683,38 @@ export function resolveCornerDismissButton(
   return undefined;
 }
 
+function hasHiddenMediaAncestor(
+  node: Element,
+  cardEl: Element,
+  ctx: ExtractorContext,
+): boolean {
+  if (getEffectiveOpacity(node, ctx.getStyle) < MIN_VISIBLE_OPACITY) return true;
+  let cur: Element | null = node;
+  let hops = 0;
+  while (cur && hops < 24) {
+    hops++;
+    if (cur.hasAttribute('hidden')) return true;
+    const cs = ctx.getStyle(cur);
+    if (
+      cs.display === 'none' ||
+      cs.visibility === 'hidden' ||
+      cs.visibility === 'collapse' ||
+      Number.parseFloat(cs.opacity) < MIN_VISIBLE_OPACITY ||
+      isClipPathCollapsed(cs) ||
+      isTransformScaleCollapsed(cs)
+    ) {
+      return true;
+    }
+    if (cur !== cardEl && /(hidden|clip)/.test(`${cs.overflowX} ${cs.overflowY}`)) {
+      const cr = ctx.getRect(cur);
+      if (cr.width <= 1 || cr.height <= 1) return true;
+    }
+    if (cur === cardEl) break;
+    cur = getComposedParentElement(cur);
+  }
+  return false;
+}
+
 /**
  * Classifies cards hosting visible chart surfaces (`<canvas>`, sparkline `<svg>`) or
  * code-demo blocks (`<pre><code>` / `<pre>`) so `card-padding-inconsistent` stratifies
@@ -691,15 +729,16 @@ export function resolveMediaOrCodeCard(
   const limit = Math.min(nodes.length, 8);
   for (let i = 0; i < limit; i++) {
     const node = nodes[i];
-    const cs = ctx.getStyle(node);
+    if (hasHiddenMediaAncestor(node, item.el, ctx)) continue;
+    const r = ctx.getRect(node);
     if (
-      cs.display === 'none' ||
-      cs.visibility === 'hidden' ||
-      Number.parseFloat(cs.opacity) < MIN_VISIBLE_OPACITY
+      r.right <= item.rect.left + 1 ||
+      r.left >= item.rect.right - 1 ||
+      r.bottom <= item.rect.top + 1 ||
+      r.top >= item.rect.bottom - 1
     ) {
       continue;
     }
-    const r = ctx.getRect(node);
     const tag = node.tagName.toUpperCase();
     if (tag === 'CANVAS' && r.width >= 48 && r.height >= 24) return true;
     if (tag === 'SVG' && r.width >= 60 && r.height >= 24) return true;

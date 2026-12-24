@@ -1,7 +1,13 @@
 /** Private Step B L3 advisory contract (not re-exported from root SDK until Step C). */
-export type AdvisoryProfile = 'off' | 'ai-slop' | 'craft' | 'all';
+export type AdvisoryProfile =
+  | 'off'
+  | 'ai-slop'
+  | 'craft'
+  | 'all'
+  | 'ai-slop,craft'
+  | 'craft,ai-slop';
 
-/** Public alias for `AdvisoryProfile` (`'off' | 'ai-slop' | 'craft' | 'all'`). */
+/** Public alias for `AdvisoryProfile`. */
 export type AdvisoryMode = AdvisoryProfile;
 
 export type SurfaceKind = 'marketing-landing' | 'app-workspace';

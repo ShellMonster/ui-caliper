@@ -98,6 +98,31 @@ function readHoistedFieldName(
   return {};
 }
 
+interface SweepIdentityStore {
+  sessionId: string;
+  map: WeakMap<Element, string>;
+  nextId: number;
+}
+
+const SWEEP_IDENTITY_SYMBOL = Symbol.for('ui-caliper.sweepIdentity');
+
+function resolvePersistentDomNodeId(el: Element, sessionId: string | undefined): string | undefined {
+  if (!sessionId) return undefined;
+  const host = globalThis as Record<symbol, SweepIdentityStore | undefined>;
+  let store = host[SWEEP_IDENTITY_SYMBOL];
+  if (!store || store.sessionId !== sessionId) {
+    store = { sessionId, map: new WeakMap<Element, string>(), nextId: 0 };
+    host[SWEEP_IDENTITY_SYMBOL] = store;
+  }
+  let id = store.map.get(el);
+  if (!id) {
+    store.nextId++;
+    id = `EL-${store.nextId}`;
+    store.map.set(el, id);
+  }
+  return id;
+}
+
 export function projectAtoms(
   ctx: ExtractorContext,
   sample: SampleResult,
@@ -351,6 +376,9 @@ export function projectAtoms(
       text: rawText || undefined,
       selector: buildSelector(item.el),
       testId: item.el.getAttribute('data-testid') ?? undefined,
+      ...(ctx.options.sweepSessionId
+        ? { domNodeId: resolvePersistentDomNodeId(item.el, ctx.options.sweepSessionId) }
+        : {}),
       role: rawRole,
       regionId: relations.getRegionId(item.el),
       ancestorAtomIds,

@@ -261,6 +261,7 @@ export function collectCoverageAcrossScopes(
         cache: scopeCache,
         domIndex,
         budget,
+        maxDomNodes: maxCoverageNodes,
       });
       if (actionRes.truncated) truncatedChannels.push('action');
       for (const w of actionRes.witnesses) {

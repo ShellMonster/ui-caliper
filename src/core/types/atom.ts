@@ -28,6 +28,8 @@ export interface VisualAtom {
   readonly text?: string;
   readonly selector: string;
   readonly testId?: string;
+  /** Persistent in-page live DOM Element identity assigned across responsive sweep widths (never mutates DOM). */
+  readonly domNodeId?: string;
   readonly regionId: string;
   readonly ancestorAtomIds: readonly string[];
   readonly inCardHeader?: boolean;

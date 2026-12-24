@@ -46,6 +46,8 @@ export interface DomExtractOptions {
   readonly includeWorkspace?: boolean;
   readonly includeStyles?: boolean;
   readonly includeDynamicStyles?: boolean;
+  /** Ephemeral per-sweep session key enabling persistent WeakMap<Element, string> `domNodeId` across resizes. */
+  readonly sweepSessionId?: string;
 }
 
 export interface SamplingEvidence {

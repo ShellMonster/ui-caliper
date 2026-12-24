@@ -61,7 +61,13 @@ function strEndsWith(s: string, suffix: string): boolean {
  */
 export function isClipPathCollapsed(style: CSSStyleDeclaration): boolean {
   const legacyClip = typeof style.clip === 'string' ? style.clip.trim().toLowerCase() : '';
-  if (strStartsWith(legacyClip, 'rect(') && strEndsWith(legacyClip, ')')) {
+  const pos = typeof style.position === 'string' ? style.position.trim().toLowerCase() : '';
+  // CSS 2.1 §11.1.2: `clip` applies ONLY to `position: absolute` or `position: fixed`.
+  if (
+    (pos === 'absolute' || pos === 'fixed') &&
+    strStartsWith(legacyClip, 'rect(') &&
+    strEndsWith(legacyClip, ')')
+  ) {
     const nums = legacyClip
       .slice(5, -1)
       .split(/[\s,]+/)

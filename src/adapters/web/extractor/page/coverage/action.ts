@@ -12,7 +12,12 @@ import {
 } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { MAX_ACTION_LINES, MAX_ACTION_WITNESSES, MAX_WIRE_LABEL_LEN } from '../../wire/limits.js';
+import {
+  MAX_ACTION_LINES,
+  MAX_ACTION_WITNESSES,
+  MAX_COVERAGE_DOM_NODES,
+  MAX_WIRE_LABEL_LEN,
+} from '../../wire/limits.js';
 import {
   buildRealmSelector,
   clampWireString,
@@ -43,6 +48,7 @@ export interface CollectActionOptions {
   readonly domIndex: ScopeDomIndex;
   readonly budget: SharedCoverageBudget;
   readonly maxWitnesses?: number;
+  readonly maxDomNodes?: number;
 }
 
 export interface CollectActionResult {
@@ -121,15 +127,23 @@ function isInlineProseLink(
   return hasProse;
 }
 
-function isFullCardLink(el: Element, rect: DOMRect): boolean {
-  if (el.tagName !== 'A') return false;
-  if (rect.height > 64 || rect.width > 280) return true;
-  if (el.querySelector('h1, h2, h3, h4, h5, h6, article, img, picture, figure')) return true;
-  return false;
-}
-
+const FULL_CARD_DESCENDANT_TAGS = new Set([
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'ARTICLE',
+  'FIGURE',
+]);
+const MEDIA_ICON_TAGS = new Set(['IMG', 'SVG', 'PICTURE', 'VIDEO', 'CANVAS']);
 const HAS_ALPHANUMERIC_RE = /[\p{L}\p{N}]/u;
-const MEDIA_ICON_SELECTOR = 'img, svg, picture, video, canvas';
+
+function isFullCardLinkSize(el: Element, rect: DOMRect): boolean {
+  if (el.tagName !== 'A') return false;
+  return rect.height > 64 || rect.width > 280;
+}
 
 function isHiddenTextAncestor(
   start: Element | null,
@@ -149,8 +163,12 @@ function isHiddenTextAncestor(
     const op = Number.parseFloat(cs.opacity);
     if (Number.isFinite(op) && op < 0.05) return true;
     if (isClipPathCollapsed(cs)) return true;
-    const fs = Number.parseFloat(cs.fontSize);
-    if (Number.isFinite(fs) && fs < 8) return true;
+    // Only check `fontSize < 8` on the text node's direct parent (`cur === start`) so a visible
+    // 16px child span inside a `font-size: 0` whitespace-collapsing wrapper is never skipped.
+    if (cur === start) {
+      const fs = Number.parseFloat(cs.fontSize);
+      if (Number.isFinite(fs) && fs < 8) return true;
+    }
     if (cur !== boundary && /(hidden|clip)/.test(`${cs.overflowX} ${cs.overflowY}`)) {
       const cr = cache.getRect(cur);
       if (cr.width <= 2 || cr.height <= 2) return true;
@@ -161,20 +179,47 @@ function isHiddenTextAncestor(
   return false;
 }
 
-function collectChildMediaBoxes(el: Element, cache: ElementReadCache): BoxRect[] {
-  if (typeof el.querySelectorAll !== 'function') return [];
-  const boxes: BoxRect[] = [];
-  const media = el.querySelectorAll(MEDIA_ICON_SELECTOR);
-  for (let i = 0; i < media.length && boxes.length < 12; i++) {
-    const m = media[i];
-    const ms = cache.getStyle(m);
-    if (ms.display === 'none' || ms.visibility === 'hidden') continue;
-    const mr = cache.getRect(m);
-    if (mr.width >= 4 && mr.height >= 4) {
-      boxes.push(toBoxRect(mr));
-    }
+function inspectActionChildSubtree(
+  el: Element,
+  doc: Document,
+  cache: ElementReadCache,
+  budget: SharedCoverageBudget,
+  maxDomNodes: number,
+): { mediaBoxes: BoxRect[]; hasCardDescendant: boolean; truncated: boolean } {
+  const mediaBoxes: BoxRect[] = [];
+  if (el.childElementCount === 0) {
+    return { mediaBoxes, hasCardDescendant: false, truncated: false };
   }
-  return boxes;
+  const checkCardTag = el.tagName === 'A';
+  let hasCardDescendant = false;
+  let truncated = false;
+  const walker = doc.createTreeWalker(el, 1 /* SHOW_ELEMENT */);
+  let child = walker.nextNode() as Element | null;
+  let localSteps = 0;
+  while (child) {
+    if (budget.domNodesVisited >= maxDomNodes || localSteps >= MAX_ACTION_TEXT_WALK_STEPS) {
+      truncated = true;
+      break;
+    }
+    budget.domNodesVisited++;
+    localSteps++;
+    const tag = child.tagName.toUpperCase();
+    if (checkCardTag && FULL_CARD_DESCENDANT_TAGS.has(tag)) {
+      hasCardDescendant = true;
+      break;
+    }
+    if (MEDIA_ICON_TAGS.has(tag) && mediaBoxes.length < 12) {
+      const ms = cache.getStyle(child);
+      if (ms.display !== 'none' && ms.visibility !== 'hidden' && ms.visibility !== 'collapse') {
+        const mr = cache.getRect(child);
+        if (mr.width >= 4 && mr.height >= 4) {
+          mediaBoxes.push(toBoxRect(mr));
+        }
+      }
+    }
+    child = walker.nextNode() as Element | null;
+  }
+  return { mediaBoxes, hasCardDescendant, truncated };
 }
 
 function trimLineRectOutsideMedia(line: BoxRect, mediaBoxes: readonly BoxRect[]): BoxRect | null {
@@ -209,14 +254,22 @@ function extractActionTextLines(
   doc: Document,
   cache: ElementReadCache,
   visibleElBox: BoxRect,
-): { text: string; lines: BoxRect[]; labelTruncated: boolean } {
+  mediaBoxes: readonly BoxRect[],
+): {
+  text: string;
+  lines: BoxRect[];
+  labelTruncated: boolean;
+  measuredFontSize?: number;
+  measuredFontWeight?: number;
+} {
   const lines: BoxRect[] = [];
   const parts: string[] = [];
-  const mediaBoxes = collectChildMediaBoxes(el, cache);
   const walker = doc.createTreeWalker(el, 4 /* SHOW_TEXT */);
   let node = walker.nextNode();
   let steps = 0;
   let labelTruncated = false;
+  let measuredFontSize: number | undefined;
+  let measuredFontWeight: number | undefined;
 
   while (node) {
     if (steps >= MAX_ACTION_TEXT_WALK_STEPS) {
@@ -258,11 +311,19 @@ function extractActionTextLines(
     if (nodeLines.length > 0) {
       parts.push(text);
       for (let i = 0; i < nodeLines.length; i++) lines.push(nodeLines[i]);
+      if (measuredFontSize === undefined && node.parentElement) {
+        const ps = cache.getStyle(node.parentElement);
+        const pfs = Number.parseFloat(ps.fontSize);
+        if (Number.isFinite(pfs) && pfs >= 8) {
+          measuredFontSize = pfs;
+          measuredFontWeight = parseNumericWeight(ps.fontWeight);
+        }
+      }
     }
     node = walker.nextNode();
   }
   const collapsed = parts.join(' ').replace(/\s+/g, ' ').trim();
-  return { text: collapsed, lines, labelTruncated };
+  return { text: collapsed, lines, labelTruncated, measuredFontSize, measuredFontWeight };
 }
 
 function isHiddenBehindNonOverlaySurface(
@@ -429,6 +490,7 @@ function parseNumericWeight(raw: string): number {
 export function collectActionWitnesses(options: CollectActionOptions): CollectActionResult {
   const { doc, vw, vh, scopeId, frameId, cache, domIndex, budget } = options;
   const maxWitnesses = Math.min(MAX_ACTION_WITNESSES, Math.max(1, options.maxWitnesses ?? MAX_ACTION_WITNESSES));
+  const maxDomNodes = Math.max(1, Math.floor(options.maxDomNodes ?? MAX_COVERAGE_DOM_NODES));
 
   const witnesses: ActionWitness[] = [];
   const parentProseCache = new WeakMap<Element, boolean>();
@@ -457,21 +519,27 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     if (!visibleElBox || visibleElBox.width < 6 || visibleElBox.height < 6) continue;
     if (visibleElBox.width * visibleElBox.height < rect.width * rect.height * 0.25) continue;
 
-    if (isFullCardLink(node, rect) || isInlineProseLink(node, cache, parentProseCache)) continue;
+    if (isFullCardLinkSize(node, rect) || isInlineProseLink(node, cache, parentProseCache)) continue;
 
-    const { text, lines, labelTruncated: walkTruncated } = extractActionTextLines(
-      node,
-      doc,
-      cache,
-      visibleElBox,
-    );
+    const subtree = inspectActionChildSubtree(node, doc, cache, budget, maxDomNodes);
+    if (subtree.truncated) truncated = true;
+    if (subtree.hasCardDescendant) continue;
+
+    const {
+      text,
+      lines,
+      labelTruncated: walkTruncated,
+      measuredFontSize,
+      measuredFontWeight,
+    } = extractActionTextLines(node, doc, cache, visibleElBox, subtree.mediaBoxes);
     if (text.length === 0 || text.length > 40 || lines.length === 0) continue;
     if (!HAS_ALPHANUMERIC_RE.test(text)) continue;
     if (isAuxiliaryClearOrDismissIcon(node, text, rect, cache)) continue;
     if (isHiddenBehindNonOverlaySurface(node, lines[0], doc, vw, vh, cache)) continue;
 
-    const fontSize = Number.parseFloat(style.fontSize);
+    const fontSize = measuredFontSize ?? Number.parseFloat(style.fontSize);
     if (!Number.isFinite(fontSize) || fontSize < 8) continue;
+    const fontWeight = measuredFontWeight ?? parseNumericWeight(style.fontWeight);
 
     const wall = hasDistinctVisualWall(node, style, cache.getStyle);
     if (isBorderedFieldPlaceholderTrigger(node, style, rect, wall)) continue;
@@ -499,7 +567,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
       },
       lines,
       size: round2(fontSize),
-      weight: parseNumericWeight(style.fontWeight),
+      weight: fontWeight,
       wall,
       enabled: true,
     });

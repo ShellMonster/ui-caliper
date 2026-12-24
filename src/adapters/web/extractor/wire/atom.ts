@@ -45,6 +45,7 @@ export const atomCheck = record(
     text: string,
     role: string,
     testId: string,
+    domNodeId: string,
     navGroupId: string,
     directParentId: string,
     siblingContainerId: string,

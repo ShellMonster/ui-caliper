@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Page } from 'playwright';
 import {
   buildResponsiveSweepWidths,
@@ -57,6 +58,7 @@ export interface ResponsiveSweepRunResult {
 }
 
 function buildSweepAtomIdentity(atom: {
+  domNodeId?: string;
   testId?: string;
   selector: string;
   kind: string;
@@ -64,6 +66,7 @@ function buildSweepAtomIdentity(atom: {
   text?: string;
   label?: string;
 }): string {
+  if (atom.domNodeId) return `el:${atom.domNodeId}`;
   if (atom.testId) return `test:${atom.testId}`;
   if (atom.selector.startsWith('#') && !atom.selector.includes(' ')) {
     return `${atom.kind}:${atom.selector}`;
@@ -121,6 +124,7 @@ export async function runResponsiveSweep(
   const widthMetrics: SweepScalarMetrics[] = [];
   const crushes: SweepNonMonotonicCrush[] = [];
   const seenCrushes = new Set<string>();
+  const sweepSessionId = randomUUID();
 
   try {
     for (const width of plannedWidths) {
@@ -133,6 +137,7 @@ export async function runResponsiveSweep(
       const rawExtract = await page.evaluate(extractVisualAtomsInBrowser<true>, {
         returnJsonString: true as const,
         includeWebTargets: false,
+        sweepSessionId,
       });
       const extracted = decodeDomExtractResult(rawExtract);
 

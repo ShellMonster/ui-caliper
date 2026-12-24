@@ -11,15 +11,28 @@ export const LOCAL_CDP_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'local
 
 const DEVTOOLS_PATH_RE = /(\/devtools\/(?:browser|page)\/)[^/?#\s'"`]+/gi;
 const SENSITIVE_QUERY_PARAM_RE =
-  /([?&][^=&\s'"`#<>]*?(?:token|key|auth|secret|session|password|sig|jwt|code|state|nonce)[^=&\s'"`#<>]*=)[^&\s'"`#<>)]+/gi;
+  /([?&][^=&\s'"`#<>]*?(?:email|e[-_]?mail|apikey|api[_-]?key|token|key|auth|secret|session|password|passwd|pwd|sig|signature|jwt|code|state|nonce|cookie|credential|bearer|oauth|otp)[^=&\s'"`#<>]*=)[^&\s'"`#<>)]+/gi;
 const SENSITIVE_PARAM_NAME_RE =
-  /(?:token|secret|password|passwd|pwd|auth|api[_-]?key|jwt|bearer|session|sess|cookie|credential|cred|sig|signature|nonce|private|client[_-]?secret|access|refresh|oauth|otp|code|state)/i;
+  /(?:^|[_.-])(?:email|e[-_]?mail|key|api[-_]?key|apikey|token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret|password|passwd|pwd|pass|auth|authorization|jwt|bearer|session|sess|sid|cookie|credential|cred|sig|signature|hmac|nonce|private|client[-_]?secret|access|refresh|oauth|otp|code|state|csrf|xsrf|ticket|pin|ssn|phone|tel|mobile)(?:$|[_.-])|(?:email|e[-_]?mail|token|secret|password|passwd|pwd|auth|api[_-]?key|apikey|jwt|bearer|session|cookie|credential|signature|nonce|oauth|private|access[_-]?key|secret[_-]?key|client[_-]?key)/i;
+const EMAIL_VALUE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+const EMAIL_GLOBAL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const AUTH_SCHEME_VALUE_RE = /^(?:bearer|basic)\s+\S+/i;
 const JWT_VALUE_RE = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
 const HIGH_ENTROPY_SECRET_RE = /^[A-Za-z0-9._~+/-]{24,}=*$/;
 const LOCAL_CDP_HOST_PORT_RE = /\b(?:127\.0\.0\.1|localhost|\[?::1\]?):\d+\b/gi;
 
-function isSensitiveParam(key: string, value: string): boolean {
-  if (SENSITIVE_PARAM_NAME_RE.test(key)) return true;
+function safeDecodeComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function isSensitiveValue(value: string): boolean {
+  if (!value) return false;
+  if (EMAIL_VALUE_RE.test(value)) return true;
+  if (AUTH_SCHEME_VALUE_RE.test(value)) return true;
   if (JWT_VALUE_RE.test(value)) return true;
   if (HIGH_ENTROPY_SECRET_RE.test(value) && /[A-Za-z]/.test(value) && /[0-9]/.test(value)) {
     return true;
@@ -27,39 +40,84 @@ function isSensitiveParam(key: string, value: string): boolean {
   return false;
 }
 
+function isSensitiveParam(key: string, value: string): boolean {
+  const decodedKey = safeDecodeComponent(key);
+  const decodedVal = safeDecodeComponent(value);
+  if (SENSITIVE_PARAM_NAME_RE.test(key) || SENSITIVE_PARAM_NAME_RE.test(decodedKey)) return true;
+  if (isSensitiveValue(value) || isSensitiveValue(decodedVal)) return true;
+  return false;
+}
+
+function sanitizeParamList(rawQuery: string): string {
+  if (!rawQuery) return '';
+  const safePairs: string[] = [];
+  for (const pair of rawQuery.split('&')) {
+    if (!pair) continue;
+    const eqIdx = pair.indexOf('=');
+    const rawKey = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;
+    const rawVal = eqIdx >= 0 ? pair.slice(eqIdx + 1) : '';
+    if (isSensitiveParam(rawKey, rawVal)) continue;
+    safePairs.push(pair);
+  }
+  return safePairs.join('&');
+}
+
+function sanitizePathLikeSegment(segment: string): string {
+  if (!segment) return '';
+  let out = redactDevtoolsSegments(segment);
+  const decoded = safeDecodeComponent(out);
+  if (EMAIL_VALUE_RE.test(decoded)) {
+    out = decoded.replace(EMAIL_GLOBAL_RE, '<redacted>');
+  } else {
+    out = out.replace(EMAIL_GLOBAL_RE, '<redacted>');
+  }
+  // Redact inline key=value tokens embedded in slash/semicolon path segments (e.g. `#/cb/token=SECRET`)
+  if (out.includes('=')) {
+    out = out
+      .split('/')
+      .map((part) => {
+        if (!part.includes('=')) return part;
+        const cleaned = sanitizeParamList(part);
+        return cleaned || '<redacted>';
+      })
+      .join('/');
+  }
+  return out;
+}
+
 function sanitizeHashRoute(rawHash: string): string {
   if (!rawHash || rawHash === '#') return '';
   const body = rawHash.slice(1);
-  // Strip sensitive query segment inside SPA hash routes like `#/cb?token=SECRET&tab=1`
-  const qIdx = body.indexOf('?');
-  if (qIdx >= 0) {
-    const hashPath = redactDevtoolsSegments(body.slice(0, qIdx));
-    const params = new URLSearchParams(body.slice(qIdx + 1));
-    const safePairs: string[] = [];
-    for (const [k, v] of params.entries()) {
-      if (isSensitiveParam(k, v)) continue;
-      safePairs.push(v === '' ? encodeURIComponent(k) : `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+  const parts = body.split('?');
+  const rawHead = parts[0] ?? '';
+  const rawQueries = parts.slice(1);
+
+  let safeHead = '';
+  if (rawHead) {
+    // OAuth-style `#access_token=SECRET` or `#access_token=SECRET?tab=ok` (no leading slash)
+    if (rawHead.includes('=') && !rawHead.startsWith('/')) {
+      safeHead = sanitizeParamList(rawHead);
+    } else {
+      safeHead = sanitizePathLikeSegment(rawHead);
     }
-    const qs = safePairs.length > 0 ? `?${safePairs.join('&')}` : '';
-    return hashPath || qs ? `#${hashPath}${qs}` : '';
   }
-  // Handle OAuth-style `#access_token=SECRET&state=XYZ` fragments
-  if (body.includes('=')) {
-    const params = new URLSearchParams(body);
-    const safePairs: string[] = [];
-    for (const [k, v] of params.entries()) {
-      if (isSensitiveParam(k, v)) continue;
-      safePairs.push(v === '' ? encodeURIComponent(k) : `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
-    }
-    return safePairs.length > 0 ? `#${safePairs.join('&')}` : '';
+
+  const safeQueryParts: string[] = [];
+  for (const q of rawQueries) {
+    const cleaned = sanitizeParamList(q);
+    if (cleaned) safeQueryParts.push(cleaned);
   }
-  return `#${redactDevtoolsSegments(body)}`;
+  const safeQuery = safeQueryParts.length > 0 ? `?${safeQueryParts.join('&')}` : '';
+
+  if (!safeHead && !safeQuery) return '';
+  return `#${safeHead}${safeQuery}`;
 }
 
 /**
  * Sanitizes a URL for `provenance.key.requested` / route identity:
  * - Always strips embedded credentials (`user:pass@`) and `/devtools/(browser|page)/<secret>` tokens.
- * - Drops sensitive query/hash parameters (tokens, keys, auth, secrets, passwords, JWTs, high-entropy secrets).
+ * - Drops sensitive query/hash parameters (emails, keys, tokens, auth, secrets, codes, passwords,
+ *   sessions, signatures, JWTs, high-entropy secrets) across both query strings and fragments.
  * - Preserves non-sensitive route queries and SPA hash routes (e.g. `?q=http`, `#/en-US/form`) so distinct
  *   routes do not collapse onto the same provenance key.
  */
@@ -71,28 +129,9 @@ export function sanitizeRouteUrlForProvenance(rawUrl: string): string {
     if (u.protocol === 'about:' || u.protocol === 'data:' || u.protocol === 'blob:') {
       return `${u.protocol}${u.pathname}`.replace(/[?#].*$/, '');
     }
-    const safePath = redactDevtoolsSegments(u.pathname);
-    const safeQueryPairs: string[] = [];
-    if (u.search.length > 1) {
-      const rawPairs = u.search.slice(1).split('&');
-      for (const pair of rawPairs) {
-        if (!pair) continue;
-        const eqIdx = pair.indexOf('=');
-        const rawKey = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;
-        const rawVal = eqIdx >= 0 ? pair.slice(eqIdx + 1) : '';
-        let decodedKey = rawKey;
-        let decodedVal = rawVal;
-        try {
-          decodedKey = decodeURIComponent(rawKey);
-          decodedVal = decodeURIComponent(rawVal);
-        } catch {
-          // keep raw tokens when malformed percent-encoding is present
-        }
-        if (isSensitiveParam(decodedKey, decodedVal)) continue;
-        safeQueryPairs.push(pair);
-      }
-    }
-    const safeSearch = safeQueryPairs.length > 0 ? `?${safeQueryPairs.join('&')}` : '';
+    const safePath = sanitizePathLikeSegment(u.pathname);
+    const cleanedSearch = u.search.length > 1 ? sanitizeParamList(u.search.slice(1)) : '';
+    const safeSearch = cleanedSearch ? `?${cleanedSearch}` : '';
     const safeHash = sanitizeHashRoute(u.hash);
     const prefix = trimmed.startsWith('//') ? `//${u.host}` : `${u.protocol}//${u.host}`;
     return `${prefix}${safePath}${safeSearch}${safeHash}`;

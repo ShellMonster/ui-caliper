@@ -105,43 +105,81 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
     const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
     const baseBx = clampX(anchorX);
     const gap = 4;
-    const stepY = badgeH + gap;
     const stepX = badgeW + gap;
     const pad = 2;
 
-    const overlapArea = (cx: number, cy: number): number => {
+    const overlapArea = (cx: number, cy: number, margin: number): number => {
       let total = 0;
       for (let bi = 0; bi < placedBadges.length; bi++) {
         const p = placedBadges[bi];
-        const ox = Math.min(cx + badgeW + pad, p.x + p.w) - Math.max(cx - pad, p.x);
-        const oy = Math.min(cy + badgeH + pad, p.y + p.h) - Math.max(cy - pad, p.y);
+        const ox = Math.min(cx + badgeW + margin, p.x + p.w) - Math.max(cx - margin, p.x);
+        const oy = Math.min(cy + badgeH + margin, p.y + p.h) - Math.max(cy - margin, p.y);
         if (ox > 0 && oy > 0) total += ox * oy;
       }
       return total;
     };
+    const overlapsAnchor = (cy: number): boolean => cy < anchorBottom && cy + badgeH > anchorTop;
 
     const rawAbove = anchorTop - badgeH - gap;
     const rawBelow = anchorBottom + gap;
+    const xCols: number[] = [];
     const xOffsets = [0, stepX, -stepX, stepX * 2, -stepX * 2];
-    const candidates: Array<readonly [number, number]> = [];
     for (let xi = 0; xi < xOffsets.length; xi++) {
       const cx = clampX(baseBx + xOffsets[xi]);
-      candidates.push([cx, clampY(rawAbove)]);
-      candidates.push([cx, clampY(rawBelow)]);
-      for (let k = 1; k <= 12; k++) {
-        candidates.push([cx, clampY(rawAbove - k * stepY)]);
-        candidates.push([cx, clampY(rawBelow + k * stepY)]);
-        candidates.push([cx, clampY(minY + k * stepY)]);
-      }
+      if (xCols.indexOf(cx) === -1) xCols.push(cx);
     }
 
+    const candidates: Array<readonly [number, number]> = [];
+    for (let xi = 0; xi < xCols.length; xi++) {
+      const cx = xCols[xi];
+      const seenY = new Set<number>();
+      const ys: number[] = [];
+      const addY = (y: number) => {
+        const cy = clampY(y);
+        if (!seenY.has(cy)) {
+          seenY.add(cy);
+          ys.push(cy);
+        }
+      };
+      addY(rawAbove);
+      addY(rawBelow);
+      for (let pi = 0; pi < placedBadges.length; pi++) {
+        const p = placedBadges[pi];
+        if (cx + badgeW + pad <= p.x || cx - pad >= p.x + p.w) continue;
+        addY(p.y - badgeH - gap);
+        addY(p.y + p.h + gap);
+        addY(p.y - badgeH - pad);
+        addY(p.y + p.h + pad);
+        addY(p.y - badgeH);
+        addY(p.y + p.h);
+      }
+      addY(minY);
+      addY(maxY);
+      ys.sort((a, b) => {
+        const oa = overlapsAnchor(a) ? 1 : 0;
+        const ob = overlapsAnchor(b) ? 1 : 0;
+        if (oa !== ob) return oa - ob;
+        const da = Math.min(Math.abs(a - rawAbove), Math.abs(a - rawBelow));
+        const db = Math.min(Math.abs(b - rawAbove), Math.abs(b - rawBelow));
+        return da - db || a - b;
+      });
+      for (let yi = 0; yi < ys.length; yi++) candidates.push([cx, ys[yi]]);
+    }
+
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const [cx, cy] = candidates[ci];
+      if (overlapArea(cx, cy, pad) === 0) return { x: cx, y: cy };
+    }
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const [cx, cy] = candidates[ci];
+      if (overlapArea(cx, cy, 0) === 0) return { x: cx, y: cy };
+    }
     let bestX = baseBx;
     let bestY = clampY(rawAbove);
     let bestArea = Number.POSITIVE_INFINITY;
     for (let ci = 0; ci < candidates.length; ci++) {
       const [cx, cy] = candidates[ci];
-      const area = overlapArea(cx, cy);
-      if (area === 0) return { x: cx, y: cy };
+      const area = overlapArea(cx, cy, 0);
       if (area < bestArea) {
         bestArea = area;
         bestX = cx;

@@ -548,12 +548,11 @@ export async function measureView(
       }
       return;
     }
+    const minShotBudgetMs = 1500;
     if (saveOverview && options.screenshotPath) {
       try {
         const rem = budget?.remaining();
-        const minShotBudgetMs =
-          budget?.totalMs !== undefined ? Math.min(1500, Math.floor(budget.totalMs * 0.5)) : 0;
-        if (rem !== undefined && minShotBudgetMs > 0 && rem < minShotBudgetMs) {
+        if (rem !== undefined && rem < minShotBudgetMs) {
           imageErrors.push(
             `overview: skipped (tight remaining budget ${rem}ms < ${minShotBudgetMs}ms)`,
           );
@@ -575,9 +574,7 @@ export async function measureView(
     if (options.cropsDir && hasFindings && !enhanced?.readOnlyCdp) {
       try {
         const rem = budget?.remaining();
-        const minShotBudgetMs =
-          budget?.totalMs !== undefined ? Math.min(1500, Math.floor(budget.totalMs * 0.5)) : 0;
-        if (rem !== undefined && minShotBudgetMs > 0 && rem < minShotBudgetMs) {
+        if (rem !== undefined && rem < minShotBudgetMs) {
           imageErrors.push(
             `crops: skipped (tight remaining budget ${rem}ms < ${minShotBudgetMs}ms)`,
           );

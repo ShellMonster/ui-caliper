@@ -419,7 +419,7 @@ it.runIf(process.platform !== 'win32')('refuses an overview FIFO without waiting
   vi.mocked(randomUUID).mockReturnValueOnce(scanId);
   const fifo = join(shots, `13inch_1_${sanitizeArtifactSlug(url)}_${scanId}.png`);
   await promisify(execFile)('mkfifo', [fifo]);
-  const { results: [view] } = await scanUrls({ ...light, urls: [url], outDir, timeoutMs: 1000, captureScreenshots: 'always' });
+  const { results: [view] } = await scanUrls({ ...light, urls: [url], outDir, timeoutMs: 2500, captureScreenshots: 'always' });
   expect(view.analysis.metrics.totalAtoms).toBe(1);
   expect(view.imageErrors).toEqual([expect.stringContaining('Not a regular file')]);
   expect(view.screenshotPath).toBeUndefined();
@@ -435,7 +435,7 @@ it('retains geometry and never publishes a late screenshot after the shared dead
   const late = new Promise<Buffer>(resolve => { release = resolve; });
   let timeout: number | undefined;
   let path: string | undefined;
-  const { results: [view] } = await scanUrls({ ...light, urls: [url], outDir, timeoutMs: 1000,
+  const { results: [view] } = await scanUrls({ ...light, urls: [url], outDir, timeoutMs: 2500,
     captureScreenshots: 'always', beforeScan: async page => {
       page.screenshot = async opts => {
         timeout = opts?.timeout;
@@ -444,11 +444,11 @@ it('retains geometry and never publishes a late screenshot after the shared dead
       };
     } });
   expect(timeout).toBeGreaterThan(0);
-  expect(timeout).toBeLessThanOrEqual(1000);
+  expect(timeout).toBeLessThanOrEqual(2500);
   expect(path).toBeUndefined();
   expect(view).toMatchObject({ phase: 'analysis', analysis: { metrics: { totalAtoms: 1 } } });
   expect(view.imageErrors?.join(' ')).toMatch(/Timed out/);
-  expect(view.timings!.totalMs).toBeLessThan(2000);
+  expect(view.timings!.totalMs).toBeLessThan(4000);
   const snapshot = JSON.stringify(view);
   release(Buffer.from('late'));
   await new Promise<void>(resolve => setImmediate(resolve));
@@ -511,7 +511,7 @@ it('isolates a delayed rename from a later scan writing the same target', async 
     return delayed;
   });
   try {
-    const { results: [first] } = await scanUrls({ ...opts, timeoutMs: 1000,
+    const { results: [first] } = await scanUrls({ ...opts, timeoutMs: 2500,
       beforeScan: async page => { page.screenshot = async () => Buffer.from('old'); } });
     expect(delayed).toBeDefined();
     expect(first.screenshotPath).toBeUndefined();

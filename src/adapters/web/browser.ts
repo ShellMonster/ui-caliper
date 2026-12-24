@@ -81,7 +81,11 @@ export async function scanUrls(
       | { readonly folds: number }
       | { readonly fullPage: true }
       | { readonly colorScheme: 'light' | 'dark' | 'both' }
-      | { readonly analyzerOptions: { readonly advisories: 'ai-slop' } }
+      | {
+          readonly analyzerOptions: {
+            readonly advisories: 'ai-slop' | 'all' | 'ai-slop,craft' | 'craft,ai-slop';
+          };
+        }
       | { readonly analyzerOptions: { readonly layoutSpec: InputSpecDocument } }
     ),
 ): Promise<{
