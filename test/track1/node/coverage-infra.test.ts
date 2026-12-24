@@ -41,7 +41,6 @@ import {
 
 function makeValidWirePayload(): DecodedCoveragePayload {
   return {
-    wireVersion: 2,
     frameId: 'frame:0',
     scopes: [makeFrozenObservationScope('doc:0', 1280, 800)],
     witnesses: [

@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  decodeExtendedExtractResult,
-  MAX_WIRE_V2_EXTRA_BYTES,
-  MAX_WIRE_V2_TOTAL_BYTES,
-} from '../src/adapters/web/extractor/wire/decode-extended.js';
+  decodeDomExtractResult,
+  MAX_WIRE_EXTRA_BYTES,
+  MAX_WIRE_TOTAL_BYTES,
+} from '../src/adapters/web/extractor/wire/decode.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import {
   analyzeAtomsAndOptical,
@@ -25,52 +25,49 @@ import { diffExtendedScanViews } from '../src/report/dynamic/diff.js';
 
 const REPO_ROOT = resolve(__dirname, '..');
 
-function makeValidEnvelope() {
+function makeValidPayload() {
   const sharedRect = makeBoxRect(10, 10, 90, 44);
   return {
-    wireVersion: 2,
     frameId: 'frame:0',
-    capture: {
-      viewport: { width: 1280, height: 800 },
-      atoms: [
-        {
-          id: 'atom-1',
-          kind: 'control',
-          tag: 'button',
-          label: 'Save',
-          selector: '#save',
-          regionId: 'main',
-          ancestorAtomIds: [],
-          rect: sharedRect,
-        },
-        {
-          id: 'atom-2',
-          kind: 'control',
-          tag: 'button',
-          label: 'Reset',
-          selector: '#reset',
-          regionId: 'main',
-          ancestorAtomIds: [],
-          // Shared DAG object reference (non-cyclic) MUST remain valid
-          rect: sharedRect,
-        },
-      ],
-      stats: {
-        domNodesVisited: 5,
-        prunedSubtrees: 0,
-        tableRowsSampled: 0,
-        virtualItemsSampled: 0,
-        extractTimeMs: 1,
-        budgetReached: false,
-        stopReason: 'complete',
-        candidatesSampled: 2,
-        probedOpticalAtomIds: [],
-        supplementalNodesVisited: 0,
-        supplementalBudgetReached: false,
-        signalNodesIndexed: 2,
-        textNodesScanned: 2,
-        clipScanned: 2,
+    viewport: { width: 1280, height: 800 },
+    atoms: [
+      {
+        id: 'atom-1',
+        kind: 'control',
+        tag: 'button',
+        label: 'Save',
+        selector: '#save',
+        regionId: 'main',
+        ancestorAtomIds: [],
+        rect: sharedRect,
       },
+      {
+        id: 'atom-2',
+        kind: 'control',
+        tag: 'button',
+        label: 'Reset',
+        selector: '#reset',
+        regionId: 'main',
+        ancestorAtomIds: [],
+        // Shared DAG object reference (non-cyclic) MUST remain valid
+        rect: sharedRect,
+      },
+    ],
+    stats: {
+      domNodesVisited: 5,
+      prunedSubtrees: 0,
+      tableRowsSampled: 0,
+      virtualItemsSampled: 0,
+      extractTimeMs: 1,
+      budgetReached: false,
+      stopReason: 'complete',
+      candidatesSampled: 2,
+      probedOpticalAtomIds: [],
+      supplementalNodesVisited: 0,
+      supplementalBudgetReached: false,
+      signalNodesIndexed: 2,
+      textNodesScanned: 2,
+      clipScanned: 2,
     },
     scopes: [
       {
@@ -81,14 +78,13 @@ function makeValidEnvelope() {
         clip: makeBoxRect(0, 0, 1280, 800),
       },
     ],
-    facts: [{ scope: 'doc:0', id: 'atom-1', role: 'subject' }],
-    witnesses: [],
+    witnesses: [] as unknown[],
     budgets: {
       coverCandidates: 0,
       coverRays: 0,
       tokenRangeProbes: 0,
       truncated: false,
-      truncatedChannels: [],
+      truncatedChannels: [] as string[],
     },
   };
 }
@@ -236,12 +232,12 @@ function makeTruncatedLabelView(
 
 describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
   it('[R2 #1] accepts "facts" in coverage.budgets.truncatedChannels without failing decode', () => {
-    const env = makeValidEnvelope();
+    const env = makeValidPayload();
     env.budgets.truncated = true;
-    (env.budgets.truncatedChannels as string[]).push('facts');
-    const decoded = decodeExtendedExtractResult(env);
-    expect(decoded.budgets.truncated).toBe(true);
-    expect(decoded.budgets.truncatedChannels).toEqual(['facts']);
+    env.budgets.truncatedChannels.push('facts');
+    const decoded = decodeDomExtractResult(env);
+    expect(decoded.budgets?.truncated).toBe(true);
+    expect(decoded.budgets?.truncatedChannels).toEqual(['facts']);
   });
 
   it('[R2 #2] never marks a disappearing finding resolved when either verdict label is truncated', () => {
@@ -343,15 +339,12 @@ describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
           '  const f0 = scan.results[0]?.analysis.findings[0];',
           '  const rf = f0 ? toReportFinding(f0, scan.results[0]) : undefined;',
           '  const rfHasToken: boolean = rf?.rule === "token-mid-break";',
-          '  const v1Eval = await page.evaluate(extractVisualAtomsInBrowser<false>, { includeWebTargets: true, maxAtoms: 5000, returnJsonString: false as const });',
-          '  const v1Count: number = v1Eval.atoms.length;',
-          '  const v1EvalJson: string = await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const });',
-          '  const v2Eval = await page.evaluate(extractVisualAtomsInBrowser<false, 2>, { wireVersion: 2 as const, returnJsonString: false as const });',
-          '  const v2Count: number = v2Eval.capture.atoms.length;',
-          '  const v2EvalJson: string = await page.evaluate(extractVisualAtomsInBrowser<true, 2>, { wireVersion: 2 as const, returnJsonString: true as const });',
-          '  const directV2 = extractVisualAtomsInBrowser({ wireVersion: 2, returnJsonString: false });',
-          '  const directV2Count: number = directV2.capture.atoms.length;',
-          '  void dtoHasToken; void diffHasToken; void rfHasToken; void v1Count; void v1EvalJson; void v2Count; void v2EvalJson; void directV2Count;',
+          '  const evalObj = await page.evaluate(extractVisualAtomsInBrowser<false>, { includeWebTargets: true, includeCoverage: true, maxAtoms: 5000, returnJsonString: false as const });',
+          '  const objCount: number = evalObj.atoms.length;',
+          '  const evalJson: string = await page.evaluate(extractVisualAtomsInBrowser<true>, { includeCoverage: true, returnJsonString: true as const });',
+          '  const directObj = extractVisualAtomsInBrowser({ includeCoverage: true, returnJsonString: false });',
+          '  const directCount: number = directObj.atoms.length;',
+          '  void dtoHasToken; void diffHasToken; void rfHasToken; void objCount; void evalJson; void directCount;',
           '}',
           'void verify;',
         ].join('\n'),
@@ -382,86 +375,52 @@ describe('Step C-Part1 Round 2 Blind-Review P1 Regressions (Node)', () => {
 
   it('[R2 #7] enforces 16 MiB total & 2 MiB extra byte limits on pre-parsed JS object inputs without JSON.stringify bypass', () => {
     // Baseline shared-rect DAG decodes cleanly
-    const valid = makeValidEnvelope();
-    expect(decodeExtendedExtractResult(valid).capture.atoms).toHaveLength(2);
+    const valid = makeValidPayload();
+    expect(decodeDomExtractResult(valid).atoms).toHaveLength(2);
 
     // 17 MiB label inside pre-parsed JS object MUST throw RangeError (> 16 MiB total)
-    const oversizedTotal = makeValidEnvelope();
-    oversizedTotal.capture.atoms[0].label = 'a'.repeat(MAX_WIRE_V2_TOTAL_BYTES + 1024 * 1024);
-    expect(() => decodeExtendedExtractResult(oversizedTotal)).toThrow(/exceeds limit/i);
+    const oversizedTotal = makeValidPayload();
+    oversizedTotal.atoms[0].label = 'a'.repeat(MAX_WIRE_TOTAL_BYTES + 1024 * 1024);
+    expect(() => decodeDomExtractResult(oversizedTotal)).toThrow(/exceeds limit/i);
 
     // > 2 MiB extra section inside pre-parsed JS object MUST throw RangeError
-    const oversizedExtra = makeValidEnvelope();
-    const bigFacts = Array.from({ length: 4500 }, (_, i) => ({
-      scope: 'doc:0',
-      id: `atom-${i}`,
-      identity: 'k'.repeat(500),
-      role: 'subject',
-    }));
-    oversizedExtra.facts = bigFacts;
-    expect(Buffer.byteLength(JSON.stringify(bigFacts), 'utf8')).toBeGreaterThan(
-      MAX_WIRE_V2_EXTRA_BYTES,
+    const oversizedExtra: Record<string, unknown> = makeValidPayload();
+    const bigWorkspace = { padding: 'k'.repeat(MAX_WIRE_EXTRA_BYTES + 1024) };
+    oversizedExtra.workspace = bigWorkspace;
+    expect(Buffer.byteLength(JSON.stringify(bigWorkspace), 'utf8')).toBeGreaterThan(
+      MAX_WIRE_EXTRA_BYTES,
     );
-    expect(() => decodeExtendedExtractResult(oversizedExtra)).toThrow(/exceeds limit/i);
+    expect(() => decodeDomExtractResult(oversizedExtra)).toThrow(/exceeds limit/i);
 
     // Cyclic object input MUST throw TypeError
-    const cyclic: Record<string, unknown> = makeValidEnvelope();
+    const cyclic: Record<string, unknown> = makeValidPayload();
     cyclic.self = cyclic;
-    expect(() => decodeExtendedExtractResult(cyclic)).toThrow(/cyclic/i);
+    expect(() => decodeDomExtractResult(cyclic)).toThrow(/cyclic/i);
   });
 
-  it('[R3 #2] accounts for exact JSON escape expansion (700x control-char facts > 2 MiB & 9 MiB quote label > 16 MiB) on BOTH object and JSON inputs', () => {
-    // (a) 700 visible buttons with data-testid = "\x01".repeat(500) + i -> serialized facts > 2 MiB
-    const ctrlTestIdPrefix = String.fromCharCode(1).repeat(500);
-    const sharedRect = makeBoxRect(10, 10, 90, 44);
-    const atoms700 = Array.from({ length: 700 }, (_, i) => ({
-      id: `b${i}`,
-      kind: 'control' as const,
-      tag: 'button',
-      label: `B${i}`,
-      selector: `#b${i}`,
-      testId: `${ctrlTestIdPrefix}${i}`,
-      regionId: 'main',
-      ancestorAtomIds: [],
-      rect: sharedRect,
-    }));
-    const facts700 = atoms700.map((a) => ({
-      scope: 'doc:0',
-      id: a.id,
-      identity: `test:${a.testId}`,
-      role: 'subject' as const,
-    }));
-    const env700 = {
-      ...makeValidEnvelope(),
-      capture: {
-        ...makeValidEnvelope().capture,
-        atoms: atoms700,
-        stats: {
-          ...makeValidEnvelope().capture.stats,
-          domNodesVisited: 705,
-          candidatesSampled: 700,
-          signalNodesIndexed: 700,
-          textNodesScanned: 2,
-          clipScanned: 2,
-        },
-      },
-      facts: facts700,
+  it('[R3 #2] accounts for exact JSON escape expansion (control-char extra > 2 MiB & 9 MiB quote label > 16 MiB) on BOTH object and JSON inputs', () => {
+    // (a) 700 entries with 500x "\x01" control chars in extra section -> serialized > 2 MiB via \u0001 expansion
+    const ctrlStr = String.fromCharCode(1).repeat(500);
+    const extraCtrl = Array.from({ length: 700 }, (_, i) => `${ctrlStr}${i}`);
+    const payloadCtrl = {
+      ...makeValidPayload(),
+      workspace: { blob: extraCtrl },
     };
-    const serializedFactsBytes = Buffer.byteLength(JSON.stringify(facts700), 'utf8');
-    expect(serializedFactsBytes).toBeGreaterThan(MAX_WIRE_V2_EXTRA_BYTES);
-    const json700 = JSON.stringify(env700);
-    expect(Buffer.byteLength(json700, 'utf8')).toBeLessThan(MAX_WIRE_V2_TOTAL_BYTES);
+    const serializedExtraBytes = Buffer.byteLength(JSON.stringify(payloadCtrl.workspace), 'utf8');
+    expect(serializedExtraBytes).toBeGreaterThan(MAX_WIRE_EXTRA_BYTES);
+    const jsonCtrl = JSON.stringify(payloadCtrl);
+    expect(Buffer.byteLength(jsonCtrl, 'utf8')).toBeLessThan(MAX_WIRE_TOTAL_BYTES);
 
     // BOTH object AND JSON-string inputs MUST reject > 2 MiB extra cap!
-    expect(() => decodeExtendedExtractResult(env700)).toThrow(/exceeds limit/i);
-    expect(() => decodeExtendedExtractResult(json700)).toThrow(/exceeds limit/i);
+    expect(() => decodeDomExtractResult(payloadCtrl)).toThrow(/exceeds limit/i);
+    expect(() => decodeDomExtractResult(jsonCtrl)).toThrow(/exceeds limit/i);
 
     // (b) 9 MiB double-quote label -> serialized > 18 MiB JSON UTF-8 bytes > 16 MiB total cap
     const quoteLabel9MiB = '"'.repeat(9 * 1024 * 1024);
-    const envQuotes = makeValidEnvelope();
-    envQuotes.capture.atoms[0].label = quoteLabel9MiB;
-    expect(Buffer.byteLength(quoteLabel9MiB, 'utf8')).toBeLessThan(MAX_WIRE_V2_TOTAL_BYTES);
-    expect(() => decodeExtendedExtractResult(envQuotes)).toThrow(/exceeds limit/i);
-    expect(() => decodeExtendedExtractResult(JSON.stringify(envQuotes))).toThrow(/exceeds limit/i);
+    const envQuotes = makeValidPayload();
+    envQuotes.atoms[0].label = quoteLabel9MiB;
+    expect(Buffer.byteLength(quoteLabel9MiB, 'utf8')).toBeLessThan(MAX_WIRE_TOTAL_BYTES);
+    expect(() => decodeDomExtractResult(envQuotes)).toThrow(/exceeds limit/i);
+    expect(() => decodeDomExtractResult(JSON.stringify(envQuotes))).toThrow(/exceeds limit/i);
   });
 });

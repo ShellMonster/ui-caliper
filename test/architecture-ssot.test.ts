@@ -29,7 +29,6 @@ import { extractVisualAtomsInBrowser as browserEntry } from '../src/index.js';
 import { describeFinding, toReportFinding } from '../src/report/finding-evidence.js';
 import { violations } from './support/architecture.js';
 import {
-  compileTestBrowserEntry,
   makeFrozenActionFixture,
   makeFrozenBreakFixture,
   makeFrozenCoverFixture,
@@ -700,15 +699,12 @@ describe('Architecture & SSOT Permanent Guards', () => {
     }
   });
 
-  it('provides a test-only browser compiler and deeply frozen Step B witness fixtures', () => {
-    const compiled = compileTestBrowserEntry<
-      { rootSelector?: string; returnJsonString?: boolean },
-      string
-    >('src/adapters/web/extractor/page/run.ts', 'extractVisualAtomsInBrowser');
-    expect(Object.hasOwn(compiled.fn, 'toString')).toBe(false);
-    expect(Function.prototype.toString.call(compiled.fn)).toBe(compiled.source);
+  it('links browser entries cleanly into null-prototype VMs and provides deeply frozen Step B witness fixtures', () => {
+    const source = Function.prototype.toString.call(browserEntry);
+    expect(Object.hasOwn(browserEntry, 'toString')).toBe(false);
+    expect(String(browserEntry)).toBe(source);
 
-    const vmFn = runInNewContext(`(${compiled.source})`, Object.create(null), {
+    const vmFn = runInNewContext(`(${source})`, Object.create(null), {
       timeout: 1500,
       contextCodeGeneration: { strings: false, wasm: false },
     });
@@ -720,15 +716,13 @@ describe('Architecture & SSOT Permanent Guards', () => {
       document: { documentElement: {}, body: {}, querySelector: () => null },
     };
     const raw = runInNewContext(
-      `(${compiled.source})({rootSelector:"#absent",returnJsonString:true})`,
+      `(${source})({rootSelector:"#absent",returnJsonString:true})`,
       env,
       { timeout: 1500, contextCodeGeneration: { strings: false, wasm: false } },
     ) as string;
-    expect(JSON.parse(raw).atoms).toEqual([]);
-
-    expect(() =>
-      compileTestBrowserEntry('src/core/rails/analyze.ts', 'analyzeRailGrid'),
-    ).toThrow(/Disallowed test browser entry path/);
+    const parsed = JSON.parse(raw);
+    expect(parsed.frameId).toBe('frame:0');
+    expect(parsed.atoms).toEqual([]);
 
     const action = makeFrozenActionFixture();
     const cover = makeFrozenCoverFixture();

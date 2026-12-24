@@ -26,11 +26,7 @@ import {
   computeSessionPartitionFingerprint,
   redactEndpointUrl,
 } from '../coverage/session.js';
-import {
-  decodeExtendedExtractResult,
-  type DecodedExtendedExtractResult,
-} from '../extractor/wire/decode-extended.js';
-import { unpackExtractedVisualAtomsResult } from '../extractor/wire/decode.js';
+import { decodeDomExtractResult } from '../extractor/wire/decode.js';
 import type { DomExtractOptions, DomExtractResult } from '../extractor/wire/types.js';
 import type { LayerPixelIsolationPlan } from '../pixel-shields.js';
 import { extractVisualAtomsInBrowser } from '../programs/extractVisualAtomsInBrowser.js';
@@ -81,17 +77,12 @@ export interface MeasureEnhancedMeta {
   readonly forceProvenance?: boolean;
 }
 
-export interface ExtractedViewBundle {
-  readonly capture: DomExtractResult;
-  readonly extended?: DecodedExtendedExtractResult;
-}
-
 export async function extractView(
   page: Page,
   options: DomExtractOptions | undefined,
   profile: AnalyzerOptions084['guidelines'],
   v2Flags?: ExtractViewV2Flags,
-): Promise<ExtractedViewBundle> {
+): Promise<DomExtractResult> {
   const includeCoverage =
     v2Flags?.extendedChecks === true ||
     v2Flags?.coverageMode === 'enhanced' ||
@@ -105,31 +96,20 @@ export async function extractView(
     v2Flags?.advisories === 'ai-slop' || v2Flags?.layoutSpecVersion === 2;
   const includeDynamicStyles = v2Flags?.rootCause === true;
 
-  if (!includeCoverage && !includeWorkspace && !includeStyles && !includeDynamicStyles) {
-    const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
-      ...options,
-      returnJsonString: true as const,
-      includeWebTargets: profile === 'auto' || profile === 'web-wcag',
-    });
-    return { capture: unpackExtractedVisualAtomsResult(raw) };
-  }
-
-  const raw = await page.evaluate(extractVisualAtomsInBrowser<true, 2>, {
+  const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
     ...options,
-    wireVersion: 2 as const,
     returnJsonString: true as const,
     includeWebTargets: profile === 'auto' || profile === 'web-wcag',
-    includeCoverage,
-    includeWorkspace,
-    includeStyles,
-    includeDynamicStyles,
+    ...(includeCoverage ? { includeCoverage: true } : {}),
+    ...(includeWorkspace ? { includeWorkspace: true } : {}),
+    ...(includeStyles ? { includeStyles: true } : {}),
+    ...(includeDynamicStyles ? { includeDynamicStyles: true } : {}),
   });
   const allowOptionalStandardsFallback =
     !includeCoverage && !includeDynamicStyles && (includeWorkspace || includeStyles);
-  const extended = decodeExtendedExtractResult(raw, {
+  return decodeDomExtractResult(raw, {
     allowOptionalStandardsFallback,
   });
-  return { capture: extended.capture, extended };
 }
 
 function normalizeUrlForFingerprint(rawUrl: string): string {
@@ -284,7 +264,7 @@ async function probeZeroAtomSurfaceHints(page: Page): Promise<{
 export async function measureView(
   page: Page,
   viewport: ViewportPreset,
-  extractedBundle: ExtractedViewBundle,
+  extracted: DomExtractResult,
   options: OpenPageOptions,
   timings: WebScanTimings,
   dpr: number,
@@ -293,8 +273,6 @@ export async function measureView(
   budget?: ScanBudget,
   enhanced?: MeasureEnhancedMeta,
 ): Promise<ScanView> {
-  const extracted = extractedBundle.capture;
-  const extended = extractedBundle.extended;
   const { width, height } = extracted.viewport;
   const physicalWidth = Math.ceil(width * dpr);
   const physicalHeight = Math.ceil(height * dpr);
@@ -316,11 +294,11 @@ export async function measureView(
     extendedChecks,
     opticalV2,
     pixelFallback: wantPixelFallback,
-    witnesses: extended?.witnesses,
+    witnesses: extracted.witnesses,
   });
   const extraProbes =
-    (extendedChecks || opticalV2) && extended
-      ? extended.witnesses
+    (extendedChecks || opticalV2) && extracted.witnesses
+      ? extracted.witnesses
           .filter((w) => w.kind === 'action' || (extendedChecks && w.kind === 'plot'))
           .map((w) => ({ selector: w.subject.selector, rect: w.subject.rect }))
       : undefined;
@@ -396,18 +374,21 @@ export async function measureView(
     layerPath: layer ? [layer.id] : ['base'],
   };
 
+  const hasExtendedTelemetry =
+    extracted.scopes !== undefined &&
+    extracted.witnesses !== undefined &&
+    extracted.budgets !== undefined;
   const extendedContext: ExtractedPageContext | undefined =
-    (extendedChecks || opticalV2 || coverageMode === 'enhanced') && extended
+    (extendedChecks || opticalV2 || coverageMode === 'enhanced') && hasExtendedTelemetry
       ? {
           key: observationKey,
           generation: 1,
-          frameId: extended.frameId,
+          frameId: extracted.frameId,
           unit: 'px',
           scaleFactor,
-          scopes: extended.scopes,
+          scopes: extracted.scopes,
           layer,
           atoms: extracted.atoms,
-          facts: extended.facts,
           targets: extracted.webTargets
             ? {
                 state: 'measured',
@@ -422,21 +403,21 @@ export async function measureView(
           },
           witnesses: {
             state: 'measured',
-            data: extended.witnesses,
-            truncated: extended.budgets.truncated,
+            data: extracted.witnesses,
+            truncated: extracted.budgets.truncated,
           },
-          styles: extended.styles
+          styles: extracted.styles
             ? {
                 state: 'measured',
-                data: extended.styles,
-                truncated: extended.styles.truncated,
+                data: extracted.styles,
+                truncated: extracted.styles.truncated,
               }
             : { state: 'not-run', reason: 'not-requested' },
-          workspace: extended.workspace
+          workspace: extracted.workspace
             ? {
                 state: 'measured',
-                data: extended.workspace,
-                truncated: extended.workspace.truncated,
+                data: extracted.workspace,
+                truncated: extracted.workspace.truncated,
               }
             : { state: 'not-run', reason: 'advisories-off' },
           pageMeta,
@@ -448,7 +429,7 @@ export async function measureView(
     extendedChecks || opticalV2 ? [] : undefined;
 
   const viewKey = `${safeEffectiveUrl}|${viewport.id}|${observationKey.scheme}|fold:${observationKey.fold}|${layer?.id ?? 'base'}`;
-  const scopeId = extended?.scopes[0]?.id ?? 'doc:0';
+  const scopeId = extracted.scopes?.[0]?.id ?? 'doc:0';
 
   let analysis = (await timed(timings, 'coreMs', () =>
     analyzeAtomsAndOptical084({
@@ -470,12 +451,14 @@ export async function measureView(
       pillOpticalOptions: options.pillOpticalOptions,
       ...(extendedChecks ? { extendedChecks: true } : {}),
       ...(opticalV2 ? { opticalV2: true } : {}),
-      ...(rootCause ? { rootCause: true, dynamicStyles: extended?.dynamicStyles } : {}),
+      ...(rootCause ? { rootCause: true, dynamicStyles: extracted.dynamicStyles } : {}),
       ...(extendedContext ? { extendedContext } : {}),
-      ...(extended?.buttonCorners ? { buttonCorners: extended.buttonCorners } : {}),
+      ...(extracted.coverage?.buttonCorners
+        ? { buttonCorners: extracted.coverage.buttonCorners }
+        : {}),
       ...(probeVerdictsOut ? { probeVerdictsOut } : {}),
-      ...(extended?.workspace ? { workspaceFacts: extended.workspace } : {}),
-      ...(extended?.styles ? { styleFacts: extended.styles } : {}),
+      ...(extracted.workspace ? { workspaceFacts: extracted.workspace } : {}),
+      ...(extracted.styles ? { styleFacts: extracted.styles } : {}),
       ...(enhanced?.lockShift ? { lockShift: enhanced.lockShift } : {}),
       ...(enhanced?.focusEvaluations ? { focusEvaluations: enhanced.focusEvaluations } : {}),
       ...(enhanced?.focusReferences ? { focusReferences: enhanced.focusReferences } : {}),
@@ -641,8 +624,8 @@ export async function measureView(
   let consistencyObservations: ScanView['consistencyObservations'];
   if (
     isEnhancedOrExtended &&
-    extended?.workspace &&
-    extended.workspace.actionBars.length > 0
+    extracted.workspace &&
+    extracted.workspace.actionBars.length > 0
   ) {
     const sess = new CaliperSession();
     const pageKey = (() => {
@@ -661,9 +644,9 @@ export async function measureView(
         viewportWidth: viewport.width,
         scheme: enhanced?.colorScheme ?? 'no-preference',
         templateKey: `${pageKey}#${layer?.id ?? 'base'}`,
-        complete: !extended.workspace.truncated && !budget?.signal.aborted,
+        complete: !extracted.workspace.truncated && !budget?.signal.aborted,
       },
-      extended.workspace,
+      extracted.workspace,
     );
     const obs = sess.getObservations();
     if (obs.length > 0) consistencyObservations = obs;

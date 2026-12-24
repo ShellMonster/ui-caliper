@@ -1,48 +1,38 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
+import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 
 describe('Standards Browser Collector VM Closure & Strict Wire Decoder (Blocker #3)', () => {
-  it('executes collectStandards directly inside a null-prototype VM WITHOUT global window and passes decodeStandards', () => {
-    const compiled = compileTestBrowserEntry(
-      'src/adapters/web/extractor/page/standards/workspace.ts',
-      'collectStandards',
-    );
+  it('links extractVisualAtomsInBrowser cleanly into a null-prototype VM and decodes unified standards channels', () => {
+    const source = Function.prototype.toString.call(extractVisualAtomsInBrowser);
+    expect(Object.hasOwn(extractVisualAtomsInBrowser, 'toString')).toBe(false);
+    expect(String(extractVisualAtomsInBrowser)).toBe(source);
+    expect(source).not.toMatch(/\b(__name|__vite_ssr|__commonJS|__toESM|require)\b/);
 
-    expect(Object.hasOwn(compiled.fn, 'toString')).toBe(false);
-    expect(String(compiled.fn)).toBe(Function.prototype.toString.call(compiled.fn));
-    expect(compiled.source).not.toMatch(/\b(__name|__vite_ssr|__commonJS|__toESM|require)\b/);
-
-    // Null-prototype VM with NO global `window` — MUST invoke without ReferenceError!
-    const nullProtoCtx = Object.create(null);
-    const vmFn = runInNewContext(`(${compiled.source})`, nullProtoCtx, {
+    // Null-prototype VM with NO global `window` — compiles cleanly without ReferenceError
+    const vmFn = runInNewContext(`(${source})`, Object.create(null), {
       timeout: 1500,
       contextCodeGeneration: { strings: false, wasm: false },
     }) as (arg: object) => unknown;
     expect(typeof vmFn).toBe('function');
 
-    const rawNoWindowJson = runInNewContext(`JSON.stringify((${compiled.source})({}))`, Object.create(null), {
-      timeout: 1500,
-      contextCodeGeneration: { strings: false, wasm: false },
-    }) as string;
-    const decodedNoWindow = decodeStandards(JSON.parse(rawNoWindowJson));
-    expect(decodedNoWindow.version).toBe(1);
-    expect(decodedNoWindow.styles?.nodesVisited).toBe(0);
-    expect(decodedNoWindow.workspace?.nodesVisited).toBe(0);
-
-    // Null-prototype VM with minimal stubbed document (still NO global `window`!)
-    const minimalDocCtx = Object.assign(Object.create(null), {
-      document: { documentElement: { tagName: 'HTML', children: [] }, body: { tagName: 'BODY', children: [] } },
+    // Null-prototype VM with minimal stubbed globals + absent rootSelector -> valid empty standards channels
+    const minimalEnv = Object.assign(Object.create(null), {
+      performance: { now: () => 1 },
+      window: { innerWidth: 1024, innerHeight: 768, getComputedStyle: () => ({}) },
+      document: { documentElement: {}, body: {}, querySelector: () => null },
     });
-    const rawMinDocJson = runInNewContext(`JSON.stringify((${compiled.source})({}))`, minimalDocCtx, {
-      timeout: 1500,
-      contextCodeGeneration: { strings: false, wasm: false },
-    }) as string;
-    const decodedMinDoc = decodeStandards(JSON.parse(rawMinDocJson));
-    expect(decodedMinDoc.version).toBe(1);
-    expect(decodedMinDoc.styles?.nodesVisited).toBe(1);
-    expect(decodedMinDoc.workspace?.nodesVisited).toBe(1);
+    const rawJson = runInNewContext(
+      `(${source})({ rootSelector: "#missing", includeWorkspace: true, includeStyles: true, returnJsonString: true })`,
+      minimalEnv,
+      { timeout: 1500, contextCodeGeneration: { strings: false, wasm: false } },
+    ) as string;
+    const decoded = decodeDomExtractResult(rawJson);
+    expect(decoded.frameId).toBe('frame:0');
+    expect(decoded.workspace?.nodesVisited).toBe(0);
+    expect(decoded.budgets?.truncated).toBe(false);
   });
 
   it('rejects getters without invoking them, Symbol keys, sparse arrays, arbitrary logicalSlot, and prototype keys', () => {

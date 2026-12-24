@@ -1,28 +1,16 @@
 import { createServer, type Server } from 'node:http';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CollectCoverageOptions, CollectCoveragePayload } from '../../../src/adapters/web/extractor/page/coverage/index.js';
-import { decodeCoverage } from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
-import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
 import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { decodePng } from '../../../src/core/png-codec.js';
 import { scanPlan } from '../../../src/index.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
 import { makeFrozenPageContext } from '../../support/step-b-fixtures.js';
 
 describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regressions (Items 1, 30-35)', () => {
-  const compiledStandards = compileTestBrowserEntry(
-    'src/adapters/web/extractor/page/standards/workspace.ts',
-    'collectStandards',
-  );
-  const compiledCoverage = compileTestBrowserEntry<
-    CollectCoverageOptions,
-    CollectCoveragePayload | string
-  >('src/adapters/web/extractor/page/coverage/index.ts', 'collectCoverage');
-
   let browser: Browser;
   let server: Server;
   let baseUrl = '';
@@ -89,10 +77,15 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
         </main>
       </body></html>`);
 
-      const raw = await page.evaluate(compiledCoverage.fn, { frameId: 'frame:0', scopeId: 'doc:0' });
-      const dec = decodeCoverage(raw);
-      const payWitness = dec.witnesses.find((w) => w.kind === 'action' && w.subject.selector === '#pay-now');
-      const delWitness = dec.witnesses.find((w) => w.kind === 'action' && w.subject.selector === '#delete-acct');
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        frameId: 'frame:0',
+        scopeId: 'doc:0',
+        returnJsonString: true as const,
+      });
+      const dec = decodeDomExtractResult(raw);
+      const payWitness = (dec.witnesses ?? []).find((w) => w.kind === 'action' && w.subject.selector === '#pay-now');
+      const delWitness = (dec.witnesses ?? []).find((w) => w.kind === 'action' && w.subject.selector === '#delete-acct');
       expect(payWitness).toBeDefined();
       expect(payWitness?.kind === 'action' && payWitness.wall).toBe(false);
       expect(delWitness).toBeDefined();
@@ -100,8 +93,8 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
 
       const shot = decodePng(await page.screenshot({ type: 'png' }));
       const ctx = makeFrozenPageContext({
-        witnesses: { state: 'measured', data: dec.witnesses, truncated: false },
-        scopes: dec.scopes,
+        witnesses: { state: 'measured', data: dec.witnesses ?? [], truncated: false },
+        scopes: dec.scopes ?? [],
         width: 1024,
         height: 480,
       });
@@ -119,7 +112,7 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
     }
   });
 
-  it('#30 & #31: never leaks input .value (OTP) into atom labels, omits falsy isCornerDismissButton on wire, and strips it from public findingAtom', async () => {
+  it('#30 & #31: never leaks input .value (OTP) into atom labels, emits first-class isCornerDismissButton (without aliasing isFloatingTool), and catches long modal title overlapping #dlg-close as element-overlap', async () => {
     const page = await browser.newPage({ viewport: { width: 1024, height: 600 } });
     try {
       await page.setContent(`<!doctype html><html><head><style>
@@ -148,22 +141,47 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
       expect(otpAtom!.label).toContain('otpCode');
       expect(otpAtom!.text).toBeUndefined();
 
-      // Frozen 0.8.1 v1 WireAtom compatibility: zero unknown keys on normal OR corner-dismiss atoms
+      // Normal button omits isCornerDismissButton; corner dismiss button sets isCornerDismissButton=true and leaves isFloatingTool undefined
       const normalAtom = cap.atoms.find((a) => a.selector === '#normal-btn');
       expect(normalAtom).toBeDefined();
       expect(Object.prototype.hasOwnProperty.call(normalAtom, 'isCornerDismissButton')).toBe(false);
 
       const closeAtom = cap.atoms.find((a) => a.selector === '#dlg-close');
-      expect(closeAtom?.isFloatingTool).toBe(true);
-      expect(Object.prototype.hasOwnProperty.call(closeAtom, 'isCornerDismissButton')).toBe(false);
-      const analysis = analyzeAtomsAndOptical({
-        ...cap,
+      expect(closeAtom?.isCornerDismissButton).toBe(true);
+      expect(closeAtom?.isFloatingTool).toBeUndefined();
+
+      // Positive overlap regression: a long modal title colliding with #dlg-close MUST be caught as element-overlap!
+      await page.setContent(`<!doctype html><html><head><style>
+        * { box-sizing: border-box; }
+        body { margin: 24px; font-family: sans-serif; background: #fff; }
+        .modal { position: relative; width: 320px; padding: 16px 20px; border: 1px solid #cbd5e1; background: #fff; }
+        .modal h2 { margin: 0 0 12px; font-size: 18px; line-height: 24px; white-space: nowrap; }
+        .close { position: absolute; top: 14px; right: 12px; width: 28px; height: 28px; border: 1px solid #cbd5e1; background: #fff; }
+      </style></head><body>
+        <div role="dialog" aria-modal="true" id="overlap-dlg" class="modal">
+          <h2 id="long-modal-title">Very Long Modal Configuration Header Title</h2>
+          <button id="dlg-close" class="close" type="button" aria-label="Close">×</button>
+          <p style="margin:0;font-size:14px;">Dialog body text.</p>
+        </div>
+      </body></html>`);
+      const overlapCap = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const overlapClose = overlapCap.atoms.find((a) => a.selector === '#dlg-close');
+      expect(overlapClose?.isCornerDismissButton).toBe(true);
+      expect(overlapClose?.isFloatingTool).toBeUndefined();
+      const overlapAnalysis = analyzeAtomsAndOptical({
+        ...overlapCap,
         checkPillOptical: false,
       });
-      for (const f of analysis.findings) {
-        expect(Object.prototype.hasOwnProperty.call(f.subject, 'isCornerDismissButton')).toBe(false);
-        expect(Object.prototype.hasOwnProperty.call(f.anchor, 'isCornerDismissButton')).toBe(false);
-      }
+      expect(
+        overlapAnalysis.findings.some(
+          (f) =>
+            f.rule === 'element-overlap' &&
+            ((f.subject.selector === '#dlg-close' && f.anchor.selector === '#long-modal-title') ||
+              (f.subject.selector === '#long-modal-title' && f.anchor.selector === '#dlg-close')),
+        ),
+      ).toBe(true);
     } finally {
       await page.close();
     }
@@ -250,7 +268,13 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
         </section>
       </body></html>`);
 
-      const dec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const dec = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       const bar = dec.workspace?.actionBars.find((b) => b.containerId === '#cat-picker');
       expect(bar?.archetype).toBe('picker-drawer');
     } finally {
@@ -277,7 +301,13 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
           <button type="submit">Save</button>
         </form>
       </body></html>`);
-      const negDec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const negDec = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       const negCraft = analyzeAdvisories({
         mode: 'craft',
         workspace: negDec.workspace,
@@ -311,7 +341,13 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
           <button type="button">Reset</button>
         </form>
       </body></html>`);
-      const posDec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const posDec = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       const posCraft = analyzeAdvisories({
         mode: 'craft',
         workspace: posDec.workspace,

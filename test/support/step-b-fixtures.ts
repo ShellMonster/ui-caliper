@@ -8,11 +8,6 @@ import type {
 import type { PaintRef, PixelDemand, Witness } from '../../src/core/types/paint.js';
 import type { ObservationScope } from '../../src/core/types/scope.js';
 
-export {
-  compileTestBrowserEntry,
-  type CompiledTestBrowserEntry,
-} from './browser-test-compiler.js';
-
 export function deepFreeze<T>(value: T): Readonly<T> {
   if (value && typeof value === 'object') {
     Object.freeze(value);
@@ -142,7 +137,6 @@ export function makeFrozenPageContext<StyleFacts = unknown, WorkspaceFacts = unk
     scopes: overrides.scopes ?? [makeFrozenObservationScope('doc:0', width, height)],
     layer: overrides.layer,
     atoms: overrides.atoms ?? [],
-    facts: overrides.facts ?? [],
     targets: overrides.targets ?? { state: 'not-run', reason: 'disabled' },
     masks: overrides.masks ?? { state: 'measured', data: [], truncated: false },
     witnesses: overrides.witnesses ?? { state: 'not-run', reason: 'disabled' },

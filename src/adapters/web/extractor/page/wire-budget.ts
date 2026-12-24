@@ -1,4 +1,4 @@
-import { MAX_WIRE_V2_EXTRA_BYTES, measureJsonStringUtf8Bytes } from '../wire/limits.js';
+import { MAX_WIRE_EXTRA_BYTES, measureJsonStringUtf8Bytes } from '../wire/limits.js';
 
 export { measureJsonStringUtf8Bytes };
 
@@ -7,9 +7,9 @@ export { measureJsonStringUtf8Bytes };
  * `assertObjectByteBudget` (zero `JSON.stringify` allocations; accounts for JSON
  * escape expansion including `< 0x20` control chars = 6 bytes `\uXXXX` and lone
  * surrogates = 6 bytes). Used inside the browser extractor to enforce the 2 MiB
- * extra-section wire budget BEFORE emitting optional v2 columns.
+ * extra-channel wire budget BEFORE emitting optional extended channels.
  */
-export const WIRE_V2_EXTRA_BUDGET_BYTES = MAX_WIRE_V2_EXTRA_BYTES - 64 * 1024;
+export const WIRE_EXTRA_BUDGET_BYTES = MAX_WIRE_EXTRA_BYTES - 64 * 1024;
 
 /**
  * Estimates exact JSON-serialized UTF-8 byte size of `value`, aborting early once
@@ -64,7 +64,7 @@ export interface WireExtraBudget {
 }
 
 export function createWireExtraBudget(
-  maxBytes: number = WIRE_V2_EXTRA_BUDGET_BYTES,
+  maxBytes: number = WIRE_EXTRA_BUDGET_BYTES,
   initialOverheadBytes = 4096,
 ): WireExtraBudget {
   let used = initialOverheadBytes;

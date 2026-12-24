@@ -139,7 +139,6 @@ export interface DynamicCollectOptions {
 }
 
 export interface DynamicCollectResult {
-  readonly wireVersion: 2;
   readonly styles?: DynamicStyleFacts;
   readonly landmarks?: DynamicLandmarkSnapshot;
   readonly mediaQueries?: DynamicMediaQueriesFacts;
@@ -249,12 +248,8 @@ const mediaQueriesCheck = record({
   truncated: boolean,
 });
 
-const wireVersionCheck: Check = (value) => value === 2;
-
 const dynamicResultCheck = record(
-  {
-    wireVersion: wireVersionCheck,
-  },
+  {},
   {
     styles: styleFactsCheck,
     landmarks: landmarksCheck,

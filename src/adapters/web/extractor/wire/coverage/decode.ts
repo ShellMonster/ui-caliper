@@ -112,7 +112,6 @@ export interface WireCoverageBudgets {
 }
 
 export interface DecodedCoveragePayload {
-  readonly wireVersion: 2;
   readonly frameId: string;
   readonly scopes: readonly ObservationScope[];
   readonly witnesses: readonly Witness[];
@@ -136,8 +135,6 @@ const nonEmptyString: Check = (value, path) =>
 
 const nonNegativeFinite: Check = (value) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
-
-const wireVersion2: Check = (value) => value === 2;
 
 const boundedLabelString: Check = (value, path) => {
   if (!string(value, path)) return false;
@@ -337,7 +334,6 @@ const budgetsCheck = record({
 });
 
 const payloadCheck = record({
-  wireVersion: wireVersion2,
   frameId: nonEmptyString,
   scopes: array(scopeCheck, MAX_SCOPES),
   witnesses: array(witnessCheck, MAX_WITNESSES_TOTAL),
@@ -505,7 +501,7 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
 }
 
 /**
- * Strictly decodes and validates a wireVersion 2 coverage payload from JSON string or plain object.
+ * Strictly decodes and validates a coverage payload from JSON string or plain object.
  */
 export function decodeCoverage(input: unknown): DecodedCoveragePayload {
   const raw =

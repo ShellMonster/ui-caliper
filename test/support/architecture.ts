@@ -268,7 +268,7 @@ export function violations(root:string) {
           if (owner && id !== owner) report(`ssot: ${n.name.text} must live in ${owner}`)
         }
       }
-      if (/^adapters\/web\/extractor\/wire\/(?:.+\/)?decode(?:-extended)?\.ts$/.test(id)) {
+      if (/^adapters\/web\/extractor\/wire\/(?:.+\/)?decode\.ts$/.test(id)) {
         const isJsonStringifyAccess =
           (ts.isPropertyAccessExpression(n) &&
             ts.isIdentifier(n.expression) &&

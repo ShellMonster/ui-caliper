@@ -14,7 +14,7 @@ import {
 import { makeBoxRect } from '../src/core/geometry.js';
 import { buildCliSummaryJson, buildCompactMcpView, formatCliViewCoverageLines } from '../src/interfaces/coverage-output.js';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
-import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
+import { decodeDomExtractResult } from '../src/adapters/web/extractor/wire/decode.js';
 
 const viewport = { id: 'mobile', label: 'Mobile', width: 390, height: 844 };
 const layoutMargins = { left: 20, right: 20, source: 'layout-margins-guide' } as const;
@@ -73,9 +73,9 @@ describe('WCAG 2.2 target geometry, separate from rail extraction', () => {
       const page = await browser.newPage({ viewport });
       await page.setContent(webPage);
       const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const });
-      const data = unpackExtractedVisualAtomsResult(raw);
+      const data = decodeDomExtractResult(raw);
       expect(data.webTargets?.map(a => a.tag)).toEqual(['BUTTON', 'BUTTON', 'DIV']);
-      expect(() => unpackExtractedVisualAtomsResult(raw.replace('"webTargets":[{', '"webTargets":[{"bad":0,'))).toThrow();
+      expect(() => decodeDomExtractResult(raw.replace('"webTargets":[{', '"webTargets":[{"bad":0,'))).toThrow();
       const off = await analyzeOpenPage(page, viewport, { checkPillOptical: false });
       const on = await analyzeOpenPage(page, viewport, { checkPillOptical: false, analyzerOptions: { guidelines: 'auto' } });
       expect(on.analysis.guidelines).toMatchObject({ profile: 'web-wcag', state: 'measured', items: [
@@ -83,9 +83,6 @@ describe('WCAG 2.2 target geometry, separate from rail extraction', () => {
       ] });
       expect(on.analysis.metrics).toEqual(off.analysis.metrics);
       expect(on.analysis.findings).toStrictEqual(off.analysis.findings);
-      const legacy = { viewport: data.viewport, atoms: data.atoms, stats: { domNodesVisited: 20,
-        prunedSubtrees: 0, tableRowsSampled: 0, virtualItemsSampled: 0, extractTimeMs: 1 } };
-      expect(unpackExtractedVisualAtomsResult(legacy)).toEqual(legacy);
     } finally { await browser.close(); }
   });
 });

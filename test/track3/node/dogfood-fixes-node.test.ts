@@ -180,7 +180,7 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
     expect(enLines.join('\n')).not.toContain('undefined');
   });
 
-  it('Fix 3: excludes out-of-flow corner dismiss (isFloatingTool) children from card-padding symmetry while keeping real asymmetric flow content', () => {
+  it('Fix 3: excludes out-of-flow corner dismiss (isCornerDismissButton) children from card-padding symmetry while keeping real asymmetric flow content', () => {
     const modalCard: VisualAtom = {
       id: 'A-modal',
       kind: 'card',
@@ -205,7 +205,7 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
       selector: '#modal-close',
       regionId: 'main',
       ancestorAtomIds: ['A-modal'],
-      isFloatingTool: true,
+      isCornerDismissButton: true,
       rect: makeBoxRect(876, 162, 32, 32), // top: 12px, right: 12px vs card padding 20px / 24px
     };
     const saveBtn: VisualAtom = {

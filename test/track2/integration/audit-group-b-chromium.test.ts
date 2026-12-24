@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { VIEWPORT_PRESETS } from '../../../src/core/geometry.js';
 import { handleConsentSurface } from '../../../src/adapters/web/coverage/consent.js';
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
-import { decodeExtendedExtractResult } from '../../../src/adapters/web/extractor/wire/decode-extended.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { scanUrls } from '../../../src/adapters/web/browser.js';
 
 let browser: Browser;
@@ -154,16 +154,12 @@ describe('Audit Group B — Real Chromium Consent, URL Redaction, Wire Budget, @
         </main>
       </body></html>`);
 
-      const raw = await page.evaluate(
-        extractVisualAtomsInBrowser as unknown as (opts: Record<string, unknown>) => string,
-        {
-          wireVersion: 2,
-          returnJsonString: true,
-          includeCoverage: true,
-          includeDynamicStyles: true,
-        },
-      );
-      const decoded = decodeExtendedExtractResult(raw);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        returnJsonString: true as const,
+        includeCoverage: true,
+        includeDynamicStyles: true,
+      });
+      const decoded = decodeDomExtractResult(raw);
       expect(decoded.dynamicStyles).toBeDefined();
       expect(decoded.dynamicStyles!.truncated).toBe(true);
       for (const t of decoded.dynamicStyles!.targets) {
@@ -190,19 +186,15 @@ describe('Audit Group B — Real Chromium Consent, URL Redaction, Wire Budget, @
           host.appendChild(btn);
         }
       });
-      const rawCtrl = await pageCtrl.evaluate(
-        extractVisualAtomsInBrowser as unknown as (opts: Record<string, unknown>) => string,
-        {
-          wireVersion: 2,
-          returnJsonString: true,
-          includeCoverage: true,
-          includeWorkspace: true,
-          includeStyles: true,
-          includeDynamicStyles: true,
-        },
-      );
-      const decodedCtrl = decodeExtendedExtractResult(rawCtrl);
-      expect(decodedCtrl.budgets.truncated).toBe(true);
+      const rawCtrl = await pageCtrl.evaluate(extractVisualAtomsInBrowser<true>, {
+        returnJsonString: true as const,
+        includeCoverage: true,
+        includeWorkspace: true,
+        includeStyles: true,
+        includeDynamicStyles: true,
+      });
+      const decodedCtrl = decodeDomExtractResult(rawCtrl);
+      expect(decodedCtrl.budgets?.truncated).toBe(true);
     } finally {
       await pageCtrl.close();
     }

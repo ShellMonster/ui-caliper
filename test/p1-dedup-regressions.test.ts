@@ -12,7 +12,6 @@ import {
 } from '../src/adapters/native-xml-scanner.js';
 import {
   HARD_MAX_ATOMS as WIRE_HARD_MAX_ATOMS,
-  MAX_ATOM_FACTS,
 } from '../src/adapters/web/extractor/wire/limits.js';
 import { HARD_MAX_ATOMS as CORE_HARD_MAX_ATOMS } from '../src/core/rails/canonical.js';
 import { launchScanBrowser, scanUrls } from '../src/adapters/web/browser.js';
@@ -286,9 +285,8 @@ describe('P1 SSOT & Deduplication Regressions', () => {
     }
   });
 
-  it('SSOT parity: core, wire, and fact atom caps remain strictly identical', () => {
+  it('SSOT parity: core and wire atom caps remain strictly identical', () => {
     expect(CORE_HARD_MAX_ATOMS).toBe(WIRE_HARD_MAX_ATOMS);
-    expect(MAX_ATOM_FACTS).toBe(CORE_HARD_MAX_ATOMS);
     expect(DEFAULT_MAX_NATIVE_TREE_BYTES).toBe(20 * 1024 * 1024);
   });
 });

@@ -1,7 +1,7 @@
-// Single Source of Truth for all Browser <-> Node wire protocol limits (v1 & v2).
+// Single Source of Truth for all Browser <-> Node wire protocol limits.
 // Browser-linker safe: pure constants only, zero runtime or Node imports.
 
-// --- v1 DOM Extraction Limits ---
+// --- Core DOM Extraction Limits ---
 export const DEFAULT_MAX_ATOMS = 1200;
 export const HARD_MAX_ATOMS = 5000;
 
@@ -37,16 +37,14 @@ export const STOP_REASONS = [
   'max-visibility-nodes',
 ] as const;
 
-// --- v2 Envelope & Byte Budget Limits ---
-export const MAX_WIRE_V2_TOTAL_BYTES = 16 * 1024 * 1024;
-export const MAX_WIRE_V2_EXTRA_BYTES = 2 * 1024 * 1024;
-export const MAX_COVERAGE_JSON_BYTES = MAX_WIRE_V2_EXTRA_BYTES;
-export const MAX_DYNAMIC_WIRE_BYTES = MAX_WIRE_V2_EXTRA_BYTES;
-export const MAX_STANDARDS_WIRE_BYTES = MAX_WIRE_V2_EXTRA_BYTES;
+// --- Unified Wire Byte Budget & ID Limits ---
+export const MAX_WIRE_TOTAL_BYTES = 16 * 1024 * 1024;
+export const MAX_WIRE_EXTRA_BYTES = 2 * 1024 * 1024;
+export const MAX_COVERAGE_JSON_BYTES = MAX_WIRE_EXTRA_BYTES;
+export const MAX_DYNAMIC_WIRE_BYTES = MAX_WIRE_EXTRA_BYTES;
+export const MAX_STANDARDS_WIRE_BYTES = MAX_WIRE_EXTRA_BYTES;
 
-/** Aligned with HARD_MAX_ATOMS (5000) so facts never silently truncate before atoms do. */
-export const MAX_ATOM_FACTS = HARD_MAX_ATOMS;
-export const MAX_FACT_STR_LEN = 512;
+export const MAX_WIRE_ID_LEN = 512;
 export const MAX_DIRECT_CHILD_SCAN = 256;
 
 // --- v2 Coverage Wire Limits ---

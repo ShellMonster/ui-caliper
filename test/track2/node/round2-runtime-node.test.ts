@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import {
-  decodeExtendedExtractResult,
-} from '../../../src/adapters/web/extractor/wire/decode-extended.js';
-import { unpackExtractedVisualAtomsResult } from '../../../src/adapters/web/extractor/wire/decode.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import {
   MAX_ACTION_LINES,
   MAX_BREAK_LINES,
   MAX_COVER_LINES,
   MAX_MEDIA_CRITICAL_WIDTH,
   MAX_PLOT_EXCLUDE_BOXES,
-  MAX_WIRE_V2_TOTAL_BYTES,
+  MAX_WIRE_TOTAL_BYTES,
   MIN_MEDIA_CRITICAL_WIDTH,
   STANDARDS_MAX_ATOM_IDS,
   STANDARDS_MAX_NESTED_CHAINS,
@@ -100,89 +97,119 @@ describe('Round 2 Group 2 Node regressions (#7, #9, #10, #11)', () => {
     expect(dt).toBeLessThan(100);
   });
 
-  it('#9A rejects a parentless kind=frame scope placed at scopes[0] rebinding main-document A-1', () => {
+  it('#9A rejects a parentless kind=frame scope placed at scopes[0] with main-document A-1', () => {
     const payload = {
-      wireVersion: 2 as const,
-      capture: makeMinimalV1Capture(),
-      coverage: {
-        wireVersion: 2 as const,
-        frameId: 'main',
-        scopes: [
-          {
-            id: 'S-frame-0',
-            kind: 'frame',
-            compareGroup: 'frame-0',
-            transform: [1, 0, 0, 1, 0, 0],
-            clip: {
-              left: 0,
-              top: 0,
-              right: 800,
-              bottom: 600,
-              width: 800,
-              height: 600,
-              midX: 400,
-              midY: 300,
-            },
+      frameId: 'main',
+      viewport: { width: 1280, height: 800 },
+      atoms: [
+        {
+          id: 'A-1',
+          kind: 'control',
+          subKind: 'button',
+          selector: '#btn',
+          tag: 'button',
+          label: 'OK',
+          regionId: 'main',
+          ancestorAtomIds: [],
+          rect: {
+            left: 10,
+            top: 10,
+            right: 90,
+            bottom: 42,
+            width: 80,
+            height: 32,
+            midX: 50,
+            midY: 26,
           },
-        ],
-        witnesses: [
-          {
-            kind: 'action',
-            frameId: 'iframe-1',
-            subject: {
-              id: 'W-1',
-              scope: 'S-frame-0',
-              container: 'body',
-              selector: '#btn',
-              atomId: 'A-1',
-              rect: {
-                left: 10,
-                top: 10,
-                right: 90,
-                bottom: 42,
-                width: 80,
-                height: 32,
-                midX: 50,
-                midY: 26,
-              },
-            },
-            lines: [
-              {
-                left: 12,
-                top: 14,
-                right: 88,
-                bottom: 38,
-                width: 76,
-                height: 24,
-                midX: 50,
-                midY: 26,
-              },
-            ],
-            size: 14,
-            weight: 400,
-            wall: false,
-            enabled: true,
-          },
-        ],
-        buttonCorners: [],
-        recallFacts: [],
-        modalScope: { scopedToModal: false, modalKind: 'none', hasBackdrop: false },
-        frameSkips: [],
-        budgets: {
-          coverCandidates: 0,
-          coverRays: 0,
-          tokenRangeProbes: 0,
-          truncated: false,
-          truncatedChannels: [],
         },
+      ],
+      stats: {
+        domNodesVisited: 10,
+        prunedSubtrees: 0,
+        tableRowsSampled: 0,
+        virtualItemsSampled: 0,
+        extractTimeMs: 1,
+        budgetReached: false,
+        stopReason: 'complete',
+        candidatesSampled: 1,
+        probedOpticalAtomIds: [],
+        supplementalNodesVisited: 0,
+        supplementalBudgetReached: false,
+        signalNodesIndexed: 2,
+        textNodesScanned: 1,
+        clipScanned: 0,
+      },
+      scopes: [
+        {
+          id: 'S-frame-0',
+          kind: 'frame',
+          compareGroup: 'frame-0',
+          transform: [1, 0, 0, 1, 0, 0],
+          clip: {
+            left: 0,
+            top: 0,
+            right: 800,
+            bottom: 600,
+            width: 800,
+            height: 600,
+            midX: 400,
+            midY: 300,
+          },
+        },
+      ],
+      witnesses: [
+        {
+          kind: 'action',
+          frameId: 'main',
+          subject: {
+            id: 'W-1',
+            scope: 'S-frame-0',
+            container: 'body',
+            selector: '#btn',
+            atomId: 'A-1',
+            rect: {
+              left: 10,
+              top: 10,
+              right: 90,
+              bottom: 42,
+              width: 80,
+              height: 32,
+              midX: 50,
+              midY: 26,
+            },
+          },
+          lines: [
+            {
+              left: 12,
+              top: 14,
+              right: 88,
+              bottom: 38,
+              width: 76,
+              height: 24,
+              midX: 50,
+              midY: 26,
+            },
+          ],
+          size: 14,
+          weight: 400,
+          wall: false,
+          enabled: true,
+        },
+      ],
+      budgets: {
+        coverCandidates: 0,
+        coverRays: 0,
+        tokenRangeProbes: 0,
+        truncated: false,
+        truncatedChannels: [],
       },
     };
-    expect(() => decodeExtendedExtractResult(payload)).toThrow(/scope|frame|document/i);
+    expect(() => decodeDomExtractResult(payload)).toThrow(/scope|frame|document/i);
   });
 
-  it('#9B rejects >16MiB wire payloads on v1 decode AND craft standards fallback in extractView', async () => {
-    const oversizedString = `{"wireVersion":2,"pad":"${'a'.repeat(MAX_WIRE_V2_TOTAL_BYTES + 128)}"}`;
-    expect(() => unpackExtractedVisualAtomsResult(oversizedString)).toThrow(/exceeds limit/i);
+  it('#9B rejects >16MiB wire payloads on unified decode AND craft standards fallback in extractView', async () => {
+    const oversizedString = `{"frameId":"frame:0","pad":"${'a'.repeat(MAX_WIRE_TOTAL_BYTES + 128)}"}`;
+    expect(() => decodeDomExtractResult(oversizedString)).toThrow(/exceeds limit/i);
 
     const fakePage = {
       evaluate: async () => oversizedString,

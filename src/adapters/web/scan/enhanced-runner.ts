@@ -341,10 +341,10 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
                       ...(options.focusProbe === true
                         ? {
                             focusOptions: {
-                              targets: selectFocusProbeTargets(extracted.capture.atoms),
-                              viewport: extracted.capture.viewport,
+                              targets: selectFocusProbeTargets(extracted.atoms),
+                              viewport: extracted.viewport,
                               scaleFactor: 2,
-                              occlusionMasks: extracted.capture.opticalOcclusions,
+                              occlusionMasks: extracted.opticalOcclusions,
                             },
                           }
                         : {}),

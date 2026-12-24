@@ -38,7 +38,6 @@ export type {
   Witness,
 } from './core/types/paint.js';
 export type {
-  AtomFact,
   ObservationKey,
   ReadState,
   UnscorableReason,
@@ -299,8 +298,6 @@ export { extractVisualAtomsInBrowser } from './adapters/web/programs/extractVisu
 export type {
   DomExtractOptions,
   DomExtractResult,
-  ExtractVisualAtomsV2Options,
-  WireV2DomExtractResult,
 } from './adapters/web/extractor/wire/types.js';
 export { renderRailCanvasOverlayInBrowser } from './adapters/web/programs/renderRailCanvasOverlayInBrowser.js';
 export { clearRailCanvasOverlayInBrowser } from './adapters/web/programs/clearRailCanvasOverlayInBrowser.js';

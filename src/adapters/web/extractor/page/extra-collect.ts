@@ -2,26 +2,22 @@ import type {
   StandardsStyleFacts,
   StandardsWorkspaceFacts,
 } from '../../../../core/advisories/types.js';
-import type { VisualAtom } from '../../../../core/types/atom.js';
-import type { AtomFact } from '../../../../core/types/observation.js';
 import type { Witness } from '../../../../core/types/paint.js';
 import type { ObservationScope } from '../../../../core/types/scope.js';
 import type { ElementReadCache } from '../../page-shared/rect-style.js';
 import type { DynamicStyleFacts } from '../wire/dynamic/decode.js';
 import {
-  MAX_ATOM_FACTS,
   MAX_COVERAGE_DOM_NODES,
   MAX_DIRECT_CHILD_SCAN,
-  MAX_FACT_STR_LEN,
   MAX_STYLE_ANCESTORS,
   MAX_STYLE_TARGETS,
+  MAX_WIRE_ID_LEN,
   WORKSPACE_MAX_NODES,
 } from '../wire/limits.js';
 import type {
-  CurrentDomExtractResult,
-  ExtractVisualAtomsV2Options,
-  WireV2CoverageExtras,
-  WireV2DomExtractResult,
+  DomExtractOptions,
+  DomExtractResult,
+  WireCoverageExtras,
 } from '../wire/types.js';
 import type { ExtractorContext } from './context.js';
 import type { FrameSkipRecord } from './coverage/frames.js';
@@ -48,14 +44,11 @@ import {
   collectWorkspaceFacts,
   type StandardsWorkspaceWireFacts,
 } from './standards/workspace.js';
-import {
-  createWireExtraBudget,
-  measureJsonUtf8Bytes,
-} from './wire-budget.js';
+import { createWireExtraBudget } from './wire-budget.js';
 
-export { buildRootScope };
+export { buildRootScope, createSharedCoverageBudget };
 
-export interface V2DomCollector {
+export interface ExtraDomCollector {
   readonly recordElement: (el: Element) => void;
   readonly recordSurface: (el: Element) => void;
   readonly recordIframe: (el: HTMLIFrameElement) => void;
@@ -64,14 +57,20 @@ export interface V2DomCollector {
   readonly toWorkspaceSnapshot: () => BoundedTreeSnapshot;
 }
 
-export function createV2DomCollector(
+export function createExtraDomCollector(
   budget: SharedCoverageBudget,
   includeCoverage: boolean,
   includeWorkspace: boolean,
   maxDomNodesBudget: number = MAX_COVERAGE_DOM_NODES,
-): V2DomCollector {
-  const maxCoverageNodes = Math.max(1, Math.min(MAX_COVERAGE_DOM_NODES, Math.floor(maxDomNodesBudget)));
-  const maxWorkspaceNodes = Math.max(1, Math.min(WORKSPACE_MAX_NODES, Math.floor(maxDomNodesBudget)));
+): ExtraDomCollector {
+  const maxCoverageNodes = Math.max(
+    1,
+    Math.min(MAX_COVERAGE_DOM_NODES, Math.floor(maxDomNodesBudget)),
+  );
+  const maxWorkspaceNodes = Math.max(
+    1,
+    Math.min(WORKSPACE_MAX_NODES, Math.floor(maxDomNodesBudget)),
+  );
   const elements: Element[] = [];
   const textNodes: Text[] = [];
   const iframes: HTMLIFrameElement[] = [];
@@ -150,15 +149,25 @@ export function createV2DomCollector(
       }
     },
     recordSurface(el: Element): void {
-      if (!includeCoverage) return;
+      if (!includeCoverage && !includeWorkspace) return;
       if (seen.has(el)) return;
       seen.add(el);
-      if (budget.domNodesVisited < maxCoverageNodes) {
-        budget.domNodesVisited++;
-        coverageNodesVisited++;
-        surfaces.push(el);
-      } else {
-        coverageTruncated = true;
+      if (includeWorkspace && safeLower(el.tagName) === 'svg') {
+        if (workspaceNodesVisited < maxWorkspaceNodes) {
+          workspaceNodesVisited++;
+          workspaceElements.push(el);
+        } else {
+          workspaceTruncated = true;
+        }
+      }
+      if (includeCoverage) {
+        if (budget.domNodesVisited < maxCoverageNodes) {
+          budget.domNodesVisited++;
+          coverageNodesVisited++;
+          surfaces.push(el);
+        } else {
+          coverageTruncated = true;
+        }
       }
     },
     recordIframe(el: HTMLIFrameElement): void {
@@ -218,23 +227,25 @@ export function maybeScopeToSideDrawerModal(
   return detected.modalScope;
 }
 
-export function buildEmptyV2Envelope(
-  options: ExtractVisualAtomsV2Options,
-  capture: CurrentDomExtractResult,
-): WireV2DomExtractResult {
-  const frameId =
-    typeof options.frameId === 'string' && options.frameId.length > 0 ? options.frameId : 'frame:0';
-  const scopeId =
-    typeof options.scopeId === 'string' && options.scopeId.length > 0 ? options.scopeId : 'doc:0';
-  const rootScope = buildRootScope(capture.viewport.width, capture.viewport.height, scopeId);
+function clampWireId(raw: string, onTruncate?: () => void): string {
+  if (raw.length <= MAX_WIRE_ID_LEN) return raw;
+  onTruncate?.();
+  return raw.slice(0, MAX_WIRE_ID_LEN);
+}
+
+export function attachEmptyExtendedChannels(
+  options: DomExtractOptions,
+  base: DomExtractResult,
+): DomExtractResult {
+  const scopeId = clampWireId(
+    typeof options.scopeId === 'string' && options.scopeId.length > 0 ? options.scopeId : 'doc:0',
+  );
+  const rootScope = buildRootScope(base.viewport.width, base.viewport.height, scopeId);
   return {
-    wireVersion: 2,
-    frameId,
-    capture,
+    ...base,
     scopes: [rootScope],
-    facts: [],
     witnesses: [],
-    ...(options.includeCoverage
+    ...(options.includeCoverage === true
       ? {
           coverage: {
             buttonCorners: [],
@@ -244,7 +255,7 @@ export function buildEmptyV2Envelope(
           },
         }
       : {}),
-    ...(options.includeWorkspace
+    ...(options.includeWorkspace === true
       ? {
           workspace: {
             hasDockedPrimarySidebar: false,
@@ -272,92 +283,21 @@ export function buildEmptyV2Envelope(
   };
 }
 
-export function finishV2Envelope(
-  options: ExtractVisualAtomsV2Options,
-  envelope: WireV2DomExtractResult,
-): WireV2DomExtractResult | string {
-  if (options.returnJsonString !== true) return envelope;
-  return JSON.stringify(envelope, (key, value) => {
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      throw new RangeError(`Non-finite DOM v2 measurement: ${key}`);
-    }
-    return value;
-  });
-}
-
-function clampFactStr(raw: string, onTruncate?: () => void): string {
-  if (raw.length <= MAX_FACT_STR_LEN) return raw;
-  onTruncate?.();
-  return raw.slice(0, MAX_FACT_STR_LEN);
-}
-
-function projectAtomFacts(
-  atoms: readonly VisualAtom[],
-  scopeId: string,
-  budget: SharedCoverageBudget,
-  remainingBytes: number,
-): { readonly facts: AtomFact[]; readonly bytesUsed: number; readonly truncatedByBytes: boolean } {
-  const out: AtomFact[] = [];
-  const safeScope = clampFactStr(scopeId, () => {
-    budget.stringTruncated = true;
-  });
-  let bytesUsed = 2; // []
-  let truncatedByBytes = false;
-  const limit = Math.min(atoms.length, MAX_ATOM_FACTS);
-  if (atoms.length > MAX_ATOM_FACTS) {
-    truncatedByBytes = true;
-  }
-  for (let i = 0; i < limit; i++) {
-    const atom = atoms[i];
-    const safeId = clampFactStr(atom.id, () => {
-      budget.stringTruncated = true;
-    });
-    const rawIdentity = atom.testId ? `test:${atom.testId}` : undefined;
-    const safeIdentity =
-      rawIdentity && rawIdentity.length <= MAX_FACT_STR_LEN ? rawIdentity : undefined;
-    if (rawIdentity && !safeIdentity) {
-      budget.stringTruncated = true;
-    }
-    let entry: AtomFact = {
-      scope: safeScope,
-      id: safeId,
-      ...(safeIdentity ? { identity: safeIdentity } : {}),
-      role: 'subject',
-    };
-    let entryBytes = measureJsonUtf8Bytes(entry, remainingBytes - bytesUsed + 1) + (out.length > 0 ? 1 : 0);
-    if (bytesUsed + entryBytes > remainingBytes && safeIdentity) {
-      entry = { scope: safeScope, id: safeId, role: 'subject' };
-      entryBytes = measureJsonUtf8Bytes(entry, remainingBytes - bytesUsed + 1) + (out.length > 0 ? 1 : 0);
-      budget.stringTruncated = true;
-      truncatedByBytes = true;
-    }
-    if (bytesUsed + entryBytes > remainingBytes) {
-      truncatedByBytes = true;
-      break;
-    }
-    bytesUsed += entryBytes;
-    out.push(entry);
-  }
-  return { facts: out, bytesUsed, truncatedByBytes };
-}
-
-export function buildV2EnvelopeFromUnifiedWalk(params: {
+export function attachExtendedChannelsFromUnifiedWalk(params: {
   readonly ctx: ExtractorContext;
-  readonly options: ExtractVisualAtomsV2Options;
-  readonly capture: CurrentDomExtractResult;
-  readonly collector: V2DomCollector;
+  readonly options: DomExtractOptions;
+  readonly result: DomExtractResult;
+  readonly collector: ExtraDomCollector;
   readonly budget: SharedCoverageBudget;
   readonly modalScope: ModalScopeResult;
-}): WireV2DomExtractResult {
-  const { ctx, options, capture, collector, budget, modalScope } = params;
-  const rawFrameId =
-    typeof options.frameId === 'string' && options.frameId.length > 0 ? options.frameId : 'frame:0';
+}): DomExtractResult {
+  const { ctx, options, result, collector, budget, modalScope } = params;
+  if (ctx.frameIdTruncated) {
+    budget.stringTruncated = true;
+  }
   const rawScopeId =
     typeof options.scopeId === 'string' && options.scopeId.length > 0 ? options.scopeId : 'doc:0';
-  const frameId = clampFactStr(rawFrameId, () => {
-    budget.stringTruncated = true;
-  });
-  const rootScopeId = clampFactStr(rawScopeId, () => {
+  const rootScopeId = clampWireId(rawScopeId, () => {
     budget.stringTruncated = true;
   });
   const rootScope = buildRootScope(ctx.vw, ctx.vh, rootScopeId);
@@ -382,7 +322,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
       vw: ctx.vw,
       vh: ctx.vh,
       rootScope,
-      frameId,
+      frameId: ctx.frameId,
       cache,
       budget,
       maxCoverageNodes,
@@ -396,6 +336,10 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     truncatedChannels.push(...collected.truncatedChannels);
   }
 
+  const maxWorkspaceNodes = Math.max(
+    1,
+    Math.min(WORKSPACE_MAX_NODES, Math.floor(ctx.maxDomNodesVisited)),
+  );
   const sharedSnapshot =
     options.includeWorkspace === true || options.includeStyles === true
       ? collector.toWorkspaceSnapshot()
@@ -404,7 +348,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
   let workspace: StandardsWorkspaceWireFacts | undefined;
   if (options.includeWorkspace === true && sharedSnapshot) {
     workspace = collectWorkspaceFacts(ctx.rootScope, {
-      maxNodes: WORKSPACE_MAX_NODES,
+      maxNodes: maxWorkspaceNodes,
       cache,
       snapshot: sharedSnapshot,
     });
@@ -413,7 +357,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
   let styles: StandardsStyleFacts | undefined;
   if (options.includeStyles === true && sharedSnapshot) {
     styles = collectStyleTelemetry(ctx.rootScope, {
-      maxNodes: WORKSPACE_MAX_NODES,
+      maxNodes: maxWorkspaceNodes,
       cache,
       snapshot: sharedSnapshot,
     });
@@ -423,8 +367,8 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
   if (options.includeDynamicStyles === true) {
     const selectors: string[] = [];
     const seenSel = new Set<string>();
-    for (let i = 0; i < capture.atoms.length && selectors.length < MAX_STYLE_TARGETS; i++) {
-      const sel = capture.atoms[i].selector;
+    for (let i = 0; i < result.atoms.length && selectors.length < MAX_STYLE_TARGETS; i++) {
+      const sel = result.atoms[i].selector;
       if (sel && !seenSel.has(sel)) {
         seenSel.add(sel);
         selectors.push(sel);
@@ -455,15 +399,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
       ? wireBudget.trimArray(frameSkips, 'frames', truncatedChannels)
       : [];
 
-  const projectedFacts = projectAtomFacts(
-    capture.atoms,
-    rootScopeId,
-    budget,
-    wireBudget.remaining(),
-  );
-  wireBudget.charge(projectedFacts.facts);
-  const facts = projectedFacts.facts;
-  if (budget.stringTruncated || projectedFacts.truncatedByBytes) {
+  if (budget.stringTruncated) {
     truncatedChannels.push('facts');
   }
 
@@ -471,7 +407,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
   styles = wireBudget.fitOptional(styles, 'facts', truncatedChannels);
   dynamicStyles = wireBudget.fitOptional(dynamicStyles, 'facts', truncatedChannels);
 
-  const coverageExtras: WireV2CoverageExtras | undefined =
+  const coverageExtras: WireCoverageExtras | undefined =
     options.includeCoverage === true
       ? {
           buttonCorners: budgetedButtonCorners,
@@ -482,11 +418,8 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
       : undefined;
 
   return {
-    wireVersion: 2,
-    frameId,
-    capture,
+    ...result,
     scopes,
-    facts,
     witnesses: budgetedWitnesses,
     ...(coverageExtras ? { coverage: coverageExtras } : {}),
     ...(workspace ? { workspace: workspace as unknown as StandardsWorkspaceFacts } : {}),
@@ -501,5 +434,3 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     },
   };
 }
-
-export { createSharedCoverageBudget };

@@ -3,20 +3,13 @@ import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanPlan } from '../../../src/adapters/web/browser.js';
 import { handleConsentSurface } from '../../../src/adapters/web/coverage/consent.js';
-import { unpackExtractedVisualAtomsResult } from '../../../src/adapters/web/extractor/wire/decode.js';
-import { decodeExtendedExtractResult } from '../../../src/adapters/web/extractor/wire/decode-extended.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { decodeDynamic } from '../../../src/adapters/web/extractor/wire/dynamic/decode.js';
 import { MAX_LANDMARK_ROLE_LEN, MAX_LANDMARK_TAG_LEN } from '../../../src/adapters/web/extractor/wire/limits.js';
-import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
+import { buildSelector } from '../../../src/adapters/web/page-shared/selectors.js';
 import { collectDynamic } from '../../../src/adapters/web/programs/collectDynamic.js';
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
-
-const compiledStandards = compileTestBrowserEntry(
-  'src/adapters/web/extractor/page/standards/workspace.ts',
-  'collectStandards',
-);
 
 let server: http.Server;
 let baseUrl = '';
@@ -170,7 +163,7 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
       // Bounded O(budget), NEVER 12,000+ style reads!
       expect(gcsCount).toBeLessThan(1000);
 
-      const fullCap = unpackExtractedVisualAtomsResult(
+      const fullCap = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser, {}),
       );
       expect(fullCap.atoms.some((a) => a.selector === '#span-wrap')).toBe(true);
@@ -193,7 +186,13 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
           <button style="height:32px;padding:0 14px;">Save</button>
         </form>
       </body></html>`);
-      const saveDec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const saveDec = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       expect(saveDec.workspace?.peerFilterGroups ?? []).toEqual([]);
 
       // 160px-tall wrapped 4+1 Query filter bar (2+2+1 rows) with <button type="submit">: MUST detect
@@ -207,7 +206,13 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
           <div><button type="submit" style="height:32px;padding:0 16px;">Query</button></div>
         </form>
       </body></html>`);
-      const queryDec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const queryDec = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       expect((queryDec.workspace?.peerFilterGroups ?? []).length).toBeGreaterThanOrEqual(1);
     } finally {
       await page.close();
@@ -237,10 +242,12 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
         '<button id="cbtn" class="corner" type="button" aria-label="Sulje">×</button>',
       ]) {
         await page.setContent(renderModal(btnHtml));
-        const cap = unpackExtractedVisualAtomsResult(
+        const cap = decodeDomExtractResult(
           await page.evaluate(extractVisualAtomsInBrowser, {}),
         );
-        expect(cap.atoms.find((a) => a.selector === '#cbtn')?.isFloatingTool).toBe(true);
+        const cbtn = cap.atoms.find((a) => a.selector === '#cbtn');
+        expect(cbtn?.isCornerDismissButton).toBe(true);
+        expect(cbtn?.isFloatingTool).toBeUndefined();
         const res = analyzeAtomsAndOptical({ ...cap, checkPillOptical: false });
         expect(
           res.findings.filter(
@@ -257,10 +264,12 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
           '<button id="cbtn" class="corner" type="button"><svg width="16" height="16" aria-label="Help"><circle cx="8" cy="8" r="7"/></svg></button>',
         ),
       );
-      const helpCap = unpackExtractedVisualAtomsResult(
+      const helpCap = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser, {}),
       );
-      expect(helpCap.atoms.find((a) => a.selector === '#cbtn')?.isFloatingTool).toBeUndefined();
+      const helpBtn = helpCap.atoms.find((a) => a.selector === '#cbtn');
+      expect(helpBtn?.isCornerDismissButton).toBeUndefined();
+      expect(helpBtn?.isFloatingTool).toBeUndefined();
     } finally {
       await page.close();
     }
@@ -294,18 +303,45 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
       expect(decDyn.landmarks!.landmarks[0].role.length).toBeLessThanOrEqual(MAX_LANDMARK_ROLE_LEN);
 
       await page.goto(`${baseUrl}/iframe-shadow-parent`, { waitUntil: 'networkidle' });
-      const compiledSel = compileTestBrowserEntry<void, string>(
-        'src/adapters/web/page-shared/selectors.ts',
-        'buildSelector',
+      const childFrame = page.frame({ url: /iframe-shadow-child/ });
+      expect(childFrame).toBeTruthy();
+      const childCap = decodeDomExtractResult(
+        await childFrame!.evaluate(extractVisualAtomsInBrowser<true>, {
+          returnJsonString: true as const,
+        }),
       );
-      const sel = await page.evaluate((fnSrc) => {
-        const iframe = document.getElementById('child-frame') as HTMLIFrameElement;
-        const host = iframe.contentDocument!.getElementById('host')!;
-        const target = host.shadowRoot!.getElementById('target')!;
-        const build = new Function(`return (${fnSrc})`)() as (el: Element) => string;
-        return build(target);
-      }, compiledSel.fn.toString());
-      expect(sel).toBe('#host >>> #target');
+      expect(childCap.atoms.some((a) => a.selector === '#target')).toBe(true);
+      // Direct cross-realm ShadowRoot check on page-shared/selectors buildSelector (no instanceof ShadowRoot)
+      const foreignDoc = {
+        nodeType: 9,
+        querySelectorAll: () => [foreignHost],
+      };
+      const foreignHost = {
+        nodeType: 1,
+        id: 'host',
+        tagName: 'DIV',
+        localName: 'div',
+        parentElement: null,
+        ownerDocument: foreignDoc,
+        getAttribute: () => null,
+        getRootNode: () => foreignDoc,
+      };
+      const foreignShadow = {
+        nodeType: 11,
+        host: foreignHost,
+        querySelectorAll: () => [foreignTarget],
+      };
+      const foreignTarget = {
+        nodeType: 1,
+        id: 'target',
+        tagName: 'BUTTON',
+        localName: 'button',
+        parentElement: null,
+        ownerDocument: foreignDoc,
+        getAttribute: () => null,
+        getRootNode: () => foreignShadow,
+      };
+      expect(buildSelector(foreignTarget as unknown as Element)).toBe('#host >>> #target');
     } finally {
       await page.close();
     }
@@ -339,10 +375,12 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
         `<button id="cbtn" class="corner" type="button" aria-label="Sulje">${xSvg}</button>`,
       ]) {
         await page.setContent(renderDialog(btnHtml));
-        const cap = unpackExtractedVisualAtomsResult(
+        const cap = decodeDomExtractResult(
           await page.evaluate(extractVisualAtomsInBrowser, {}),
         );
-        expect(cap.atoms.find((a) => a.selector === '#cbtn')?.isFloatingTool).toBe(true);
+        const cbtn = cap.atoms.find((a) => a.selector === '#cbtn');
+        expect(cbtn?.isCornerDismissButton).toBe(true);
+        expect(cbtn?.isFloatingTool).toBeUndefined();
         const res = analyzeAtomsAndOptical({ ...cap, checkPillOptical: false });
         expect(
           res.findings.filter(
@@ -373,8 +411,12 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
             <button style="width:${btnWidth}px;height:32px;">Save</button>
           </form>
         </body></html>`);
-        const raw = await page.evaluate(compiledStandards.fn, { includeWorkspace: true, includeStyle: false });
-        const decoded = decodeStandards(raw);
+        const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        });
+        const decoded = decodeDomExtractResult(raw);
         expect(decoded.workspace?.peerFilterGroups ?? []).toHaveLength(0);
       }
 
@@ -396,8 +438,12 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
             <div>${fc.btnHtml}</div>
           </form>
         </body></html>`);
-        const raw = await page.evaluate(compiledStandards.fn, { includeWorkspace: true, includeStyle: false });
-        const decoded = decodeStandards(raw);
+        const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        });
+        const decoded = decodeDomExtractResult(raw);
         expect(decoded.workspace?.peerFilterGroups.length).toBeGreaterThanOrEqual(1);
       }
     } finally {
@@ -489,10 +535,12 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
           '<button id="cbtn" class="corner" type="button" aria-label="下一项"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M5 2L11 8M11 8L5 14" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>',
         ),
       );
-      const chevronCap = unpackExtractedVisualAtomsResult(
+      const chevronCap = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser, {}),
       );
-      expect(chevronCap.atoms.find((a) => a.selector === '#cbtn')?.isFloatingTool).toBeUndefined();
+      const chevronBtn = chevronCap.atoms.find((a) => a.selector === '#cbtn');
+      expect(chevronBtn?.isCornerDismissButton).toBeUndefined();
+      expect(chevronBtn?.isFloatingTool).toBeUndefined();
 
       // Real interior-crossing X path MUST still pass
       await page.setContent(
@@ -500,10 +548,12 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
           '<button id="cbtn" class="corner" type="button" aria-label="Sulje"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 3L13 13M13 3L3 13" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>',
         ),
       );
-      const xCap = unpackExtractedVisualAtomsResult(
+      const xCap = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser, {}),
       );
-      expect(xCap.atoms.find((a) => a.selector === '#cbtn')?.isFloatingTool).toBe(true);
+      const xBtn = xCap.atoms.find((a) => a.selector === '#cbtn');
+      expect(xBtn?.isCornerDismissButton).toBe(true);
+      expect(xBtn?.isFloatingTool).toBeUndefined();
     } finally {
       await page.close();
     }
@@ -523,8 +573,12 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
             <div><button type="submit" aria-label="Query" style="width:${w}px;height:32px;"><svg aria-hidden="true" width="16" height="16"><title>Magnifier</title><circle cx="7" cy="7" r="5"/></svg></button></div>
           </form>
         </body></html>`);
-        const raw = await page.evaluate(compiledStandards.fn, { includeWorkspace: true, includeStyle: false });
-        const decoded = decodeStandards(raw);
+        const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        });
+        const decoded = decodeDomExtractResult(raw);
         expect(decoded.workspace?.peerFilterGroups.length).toBeGreaterThanOrEqual(1);
       }
     } finally {
@@ -563,19 +617,18 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
     }
   });
 
-  it('Round 4 #6: CSS-escapes special #id selectors (<button id="a:b">, <button id="abc.123">) so wireVersion=2 includeDynamicStyles yields valid targets', async () => {
+  it('Round 4 #6: CSS-escapes special #id selectors (<button id="a:b">, <button id="abc.123">) so includeDynamicStyles yields valid targets', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     try {
       await page.setContent(`<!doctype html><html><body style="margin:24px;">
         <button id="a:b" style="width:120px;height:36px;">Colon ID</button>
         <button id="abc.123" style="width:120px;height:36px;margin-left:16px;">Dot ID</button>
       </body></html>`);
-      const raw = await page.evaluate(extractVisualAtomsInBrowser<true, 2>, {
-        wireVersion: 2 as const,
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
         includeDynamicStyles: true,
         returnJsonString: true as const,
       });
-      const decoded = decodeExtendedExtractResult(raw);
+      const decoded = decodeDomExtractResult(raw);
       const targetSelectors = (decoded.dynamicStyles?.targets ?? []).map((t) => t.selector);
       expect(targetSelectors).toContain('#a\\:b');
       expect(targetSelectors).toContain('#abc\\.123');

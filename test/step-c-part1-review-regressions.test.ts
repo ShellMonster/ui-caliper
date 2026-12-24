@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { collectActionWitnesses } from '../src/adapters/web/extractor/page/coverage/action.js';
 import { createSharedCoverageBudget } from '../src/adapters/web/extractor/page/coverage/safe-proto.js';
-import { decodeExtendedExtractResult } from '../src/adapters/web/extractor/wire/decode-extended.js';
+import { decodeDomExtractResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { UNSUPPORTED_DEFERRED_OPTIONS_084 } from '../src/core/evidence/confidence.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import { inspectChartPlotPixels } from '../src/core/pixel-fallback.js';
@@ -218,10 +218,9 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
         clipScanned: 1,
       },
     };
-    const baseEnvelope = {
-      wireVersion: 2,
+    const basePayload = {
       frameId: 'frame:0',
-      capture: validCapture,
+      ...validCapture,
       scopes: [
         {
           id: 'doc:0',
@@ -231,7 +230,6 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
           clip: makeBoxRect(0, 0, 1280, 800),
         },
       ],
-      facts: [{ scope: 'doc:0', id: 'atom-1', role: 'subject' }],
       witnesses: [],
       budgets: {
         coverCandidates: 0,
@@ -242,32 +240,48 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
       },
     };
 
-    // Valid baseline decodes cleanly
-    expect(decodeExtendedExtractResult(baseEnvelope).facts).toHaveLength(1);
+    // Valid flat payload decodes cleanly
+    expect(decodeDomExtractResult(basePayload).atoms).toHaveLength(1);
 
-    // Raw string `capture` MUST throw
+    // Legacy nested `capture` or `wireVersion` keys MUST throw
     expect(() =>
-      decodeExtendedExtractResult({
-        ...baseEnvelope,
-        capture: JSON.stringify(validCapture),
+      decodeDomExtractResult({
+        ...basePayload,
+        capture: validCapture,
       }),
-    ).toThrow(/capture/i);
+    ).toThrow(/Unknown DOM extraction field/i);
 
-    // Non-existent `fact.id` cross-reference MUST throw
     expect(() =>
-      decodeExtendedExtractResult({
-        ...baseEnvelope,
-        facts: [{ scope: 'doc:0', id: 'non-existent-atom-404', role: 'subject' }],
-      }),
-    ).toThrow(/unknown id/i);
-
-    // Unknown wireVersion MUST throw
-    expect(() =>
-      decodeExtendedExtractResult({
-        ...baseEnvelope,
+      decodeDomExtractResult({
+        ...basePayload,
         wireVersion: 3,
       }),
-    ).toThrow(/wireVersion/i);
+    ).toThrow(/Unknown DOM extraction field/i);
+
+    // Non-existent witness scope cross-reference MUST throw
+    expect(() =>
+      decodeDomExtractResult({
+        ...basePayload,
+        witnesses: [
+          {
+            kind: 'action',
+            frameId: 'frame:0',
+            subject: {
+              id: 'W-1',
+              scope: 'unknown-scope',
+              container: 'main',
+              selector: '#a',
+              rect: makeBoxRect(10, 10, 80, 32),
+            },
+            lines: [makeBoxRect(12, 12, 76, 20)],
+            size: 14,
+            weight: 400,
+            wall: false,
+            enabled: true,
+          },
+        ],
+      }),
+    ).toThrow(/unknown scope/i);
   });
 
   it('[#4] does not mark borderless #pay-link resolved when text swaps "Pay now" -> "Cancel"', () => {
@@ -471,7 +485,7 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
     }
   });
 
-  it('[#6 & #7] compiles strict TS consumers for extendedChecks: true and wireVersion: 2 returnJsonString: false', () => {
+  it('[#6 & #7] compiles strict TS consumers for extendedChecks: true and unified DomExtractResult returnJsonString: false', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'caliper-strict-types-'));
     try {
       symlinkSync(join(REPO_ROOT, 'node_modules'), join(tmp, 'node_modules'));
@@ -480,7 +494,7 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
       writeFileSync(
         join(tmp, 'check.ts'),
         [
-          `import { analyzeAtomsAndOptical, analyzeOpenPage, extractVisualAtomsInBrowser, scanUrls, type WireV2DomExtractResult } from ${JSON.stringify(indexSpec)};`,
+          `import { analyzeAtomsAndOptical, analyzeOpenPage, extractVisualAtomsInBrowser, scanUrls, type DomExtractResult } from ${JSON.stringify(indexSpec)};`,
           'const coreRes = analyzeAtomsAndOptical({ atoms: [], viewport: { width: 1280, height: 800 }, extendedChecks: true });',
           'const hasToken = coreRes.findings.some((f) => f.rule === "token-mid-break");',
           'void hasToken;',
@@ -490,15 +504,14 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
           '  void ok;',
           '}',
           'void checkWeb; void analyzeOpenPage;',
-          'function checkV2() {',
-          '  const env: WireV2DomExtractResult = extractVisualAtomsInBrowser({ wireVersion: 2, returnJsonString: false });',
-          '  const ver: 2 = env.wireVersion;',
-          '  const n: number = env.capture.atoms.length;',
-          '  // @ts-expect-error wireVersion 2 envelope has .capture.atoms, not top-level .atoms',
-          '  const wrong = env.atoms;',
-          '  void ver; void n; void wrong;',
+          'function checkUnified() {',
+          '  const res: DomExtractResult = extractVisualAtomsInBrowser({ includeCoverage: true, returnJsonString: false });',
+          '  const fid: string = res.frameId;',
+          '  const n: number = res.atoms.length;',
+          '  const json: string = extractVisualAtomsInBrowser({ includeCoverage: true, returnJsonString: true });',
+          '  void fid; void n; void json;',
           '}',
-          'void checkV2;',
+          'void checkUnified;',
         ].join('\n'),
       );
       writeFileSync(

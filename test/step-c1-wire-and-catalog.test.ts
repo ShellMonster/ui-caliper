@@ -17,8 +17,7 @@ import {
   type Witness,
 } from '../src/index.js';
 import type { ExtractedPageContext } from '../src/core/types/observation.js';
-import { decodeExtendedExtractResult } from '../src/adapters/web/extractor/wire/decode-extended.js';
-import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
+import { decodeDomExtractResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { computePixelDemand, needsCleanPixelCapture } from '../src/adapters/web/scan/images.js';
 import { parseConfigFile, parseScanRequest } from '../src/interfaces/request-schema.js';
 
@@ -52,25 +51,38 @@ function makeAtom(id: string, overrides: Partial<VisualAtom> = {}): VisualAtom {
   };
 }
 
-function makeMinimalV1Capture() {
+function makeMinimalStats() {
   return {
-    viewport: { width: 1280, height: 800 },
-    atoms: [],
-    stats: {
-      domNodesVisited: 5,
-      prunedSubtrees: 0,
-      tableRowsSampled: 0,
-      virtualItemsSampled: 0,
-      extractTimeMs: 1.2,
-    },
+    domNodesVisited: 5,
+    prunedSubtrees: 0,
+    tableRowsSampled: 0,
+    virtualItemsSampled: 0,
+    extractTimeMs: 1.2,
+    budgetReached: false,
+    stopReason: 'complete' as const,
+    candidatesSampled: 0,
+    probedOpticalAtomIds: [] as string[],
+    supplementalNodesVisited: 0,
+    supplementalBudgetReached: false,
+    signalNodesIndexed: 2,
+    textNodesScanned: 0,
+    clipScanned: 0,
   };
 }
 
-function makeMinimalV2Payload(overrides: Record<string, unknown> = {}) {
+function makeMinimalCoreCapture(overrides: Record<string, unknown> = {}) {
   return {
-    wireVersion: 2,
     frameId: 'frame:0',
-    capture: makeMinimalV1Capture(),
+    viewport: { width: 1280, height: 800 },
+    atoms: [],
+    stats: makeMinimalStats(),
+    ...overrides,
+  };
+}
+
+function makeMinimalExtendedPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    ...makeMinimalCoreCapture(),
     scopes: [
       {
         id: 'doc:0',
@@ -80,7 +92,6 @@ function makeMinimalV2Payload(overrides: Record<string, unknown> = {}) {
         clip: box(0, 0, 1280, 800),
       },
     ],
-    facts: [],
     witnesses: [],
     coverage: {
       buttonCorners: [],
@@ -128,50 +139,42 @@ describe('Step C1 — Extended Rule Catalog, Wire v2, PixelDemand, Dedup & Diff'
     expect(EXTENDED_RULE_CATALOG['sibling-text-occluded'].spacingMeasuredUnitKind).toBe('area-unit');
   });
 
-  it('strictly decodes wireVersion 2 and NEVER silently falls back to v1 on invalid/unknown versions', () => {
-    const valid = makeMinimalV2Payload();
-    const fromObj = decodeExtendedExtractResult(valid);
-    expect(fromObj.wireVersion).toBe(2);
+  it('strictly decodes unified flat DomExtractResult (core + extended) and rejects unknown keys, legacy wireVersion, and getters', () => {
+    const core = makeMinimalCoreCapture();
+    expect(decodeDomExtractResult(core).frameId).toBe('frame:0');
+    expect(decodeDomExtractResult(JSON.stringify(core)).scopes).toBeUndefined();
+
+    const valid = makeMinimalExtendedPayload();
+    const fromObj = decodeDomExtractResult(valid);
     expect(fromObj.frameId).toBe('frame:0');
     expect(fromObj.scopes).toHaveLength(1);
 
-    const fromJson = decodeExtendedExtractResult(JSON.stringify(valid));
-    expect(fromJson.wireVersion).toBe(2);
+    const fromJson = decodeDomExtractResult(JSON.stringify(valid));
+    expect(fromJson.frameId).toBe('frame:0');
 
-    // Unknown or missing wireVersion MUST throw (never fall back to v1)
-    expect(() => decodeExtendedExtractResult(makeMinimalV1Capture())).toThrow();
-    expect(() => decodeExtendedExtractResult(makeMinimalV2Payload({ wireVersion: 1 }))).toThrow();
-    expect(() => decodeExtendedExtractResult(makeMinimalV2Payload({ wireVersion: 3 }))).toThrow();
-    expect(() => decodeExtendedExtractResult(makeMinimalV2Payload({ wireVersion: '2' }))).toThrow();
+    // Legacy wireVersion / capture / facts keys MUST be rejected by closed top-level schema
+    expect(() => decodeDomExtractResult(makeMinimalExtendedPayload({ wireVersion: 2 }))).toThrow(/Unknown DOM extraction field/);
+    expect(() => decodeDomExtractResult(makeMinimalExtendedPayload({ capture: core }))).toThrow(/Unknown DOM extraction field/);
+    expect(() => decodeDomExtractResult(makeMinimalExtendedPayload({ facts: [] }))).toThrow(/Unknown DOM extraction field/);
 
-    // v1 decoder MUST reject v2 payloads
-    expect(() => unpackExtractedVisualAtomsResult(valid as never)).toThrow();
-
-    // Reject unknown top-level keys, accessor getters, unknown scope refs, and invalid workspace
-    expect(() => decodeExtendedExtractResult(makeMinimalV2Payload({ strayKey: 1 }))).toThrow();
+    // Reject unknown top-level keys, accessor getters, and invalid workspace
+    expect(() => decodeDomExtractResult(makeMinimalExtendedPayload({ strayKey: 1 }))).toThrow();
     expect(() =>
-      decodeExtendedExtractResult(
-        makeMinimalV2Payload({
-          facts: [{ scope: 'unknown-scope', id: 'A-1', role: 'subject' }],
-        }),
-      ),
-    ).toThrow(/unknown scope/);
-    expect(() =>
-      decodeExtendedExtractResult(
-        makeMinimalV2Payload({
+      decodeDomExtractResult(
+        makeMinimalExtendedPayload({
           workspace: { invalidField: true },
         }),
       ),
     ).toThrow();
 
-    const withGetter = makeMinimalV2Payload();
+    const withGetter = makeMinimalExtendedPayload();
     Object.defineProperty(withGetter, 'workspace', {
       enumerable: true,
       get() {
         throw new Error('getter invoked');
       },
     });
-    expect(() => decodeExtendedExtractResult(withGetter)).toThrow(/Accessor property/);
+    expect(() => decodeDomExtractResult(withGetter)).toThrow(/Accessor property/);
   });
 
   it('computes PixelDemand so extended action/chart request pixels while craft alone does not', () => {
@@ -318,7 +321,6 @@ describe('Step C1 — Extended Rule Catalog, Wire v2, PixelDemand, Dedup & Diff'
         },
       ],
       atoms,
-      facts: [],
       targets: { state: 'not-run', reason: 'guidelines-off' },
       masks: { state: 'measured', data: [], truncated: false },
       witnesses: { state: 'measured', data: witnesses, truncated: false },

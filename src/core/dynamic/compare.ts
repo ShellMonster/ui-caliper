@@ -1,6 +1,5 @@
 import type { VisualAtom } from '../types/atom.js';
 import type { ReportLang } from '../types/base.js';
-import type { AtomFact } from '../types/observation.js';
 import type { FocusProbeEvaluation } from './focus.js';
 import {
   analyzeGridUnexpectedHoles,
@@ -24,7 +23,6 @@ import {
 export interface CompareStatesInput {
   readonly lang?: ReportLang;
   readonly atoms?: readonly VisualAtom[];
-  readonly facts?: readonly AtomFact[];
   readonly sweepSummaries?: readonly SweepWidthSummary[];
   readonly lockShift?: Readonly<{
     readonly before: LockShiftSnapshot;
@@ -59,7 +57,7 @@ export function compareStates(input: CompareStatesInput): StateComparisonResult 
   const lang: ReportLang = input.lang === 'en' ? 'en' : 'zh';
   const headingInversions =
     input.atoms && input.atoms.length > 0
-      ? analyzeHeadingHierarchyInversions(input.atoms, input.facts, lang)
+      ? analyzeHeadingHierarchyInversions(input.atoms, lang)
       : [];
   const gridHoles =
     input.atoms && input.atoms.length > 0

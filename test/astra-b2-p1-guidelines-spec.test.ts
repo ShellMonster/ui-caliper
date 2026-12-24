@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
-import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
+import { decodeDomExtractResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeAtomsAndOptical, buildHtmlReport, buildOverlayDto, GUIDELINE_CATALOG, handleMcpJsonRpc,
@@ -357,9 +357,9 @@ describe('adapter evidence completeness', () => {
       const button = '<button role="checkbox" data-testid="agree">Agree</button>';
       await page.setContent(button);
       const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const });
-      const extracted = unpackExtractedVisualAtomsResult(raw);
+      const extracted = decodeDomExtractResult(raw);
       expect(extracted.atoms[0].role).toBe('checkbox');
-      expect(() => unpackExtractedVisualAtomsResult({ ...extracted, atoms: [{ ...extracted.atoms[0], role: 1 }] } as never)).toThrow(/role/);
+      expect(() => decodeDomExtractResult({ ...extracted, atoms: [{ ...extracted.atoms[0], role: 1 }] } as never)).toThrow(/role/);
       const check = (excludeRoles: string[]) => spec({}, {
         platform: 'web', scope: 'agree', excludeRoles, pageMargin: { exact: 80, unit: 'px' },
       });
@@ -373,7 +373,7 @@ describe('adapter evidence completeness', () => {
         ('<div role="listitem">' + button + '</div>').repeat(2),
       ]) {
         await page.setContent(markup);
-        const sampled = unpackExtractedVisualAtomsResult(await page.evaluate(extractVisualAtomsInBrowser, { maxRowsPerTable: 1 }));
+        const sampled = decodeDomExtractResult(await page.evaluate(extractVisualAtomsInBrowser, { maxRowsPerTable: 1 }));
         expect(sampled.stats.samplingTruncated).toBe(true);
         expect(analyzeAtomsAndOptical({ ...sampled, analyzerOptions: { layoutSpec: check([]) } }).specSkips?.[0].skipReason)
           .toBe('candidates-truncated');

@@ -9,23 +9,17 @@ import {
   MIN_DOM_NODES,
   STOP_REASONS,
 } from './limits.js';
-import { array, boolean, boundedCount, oneOf, record, string, type Check } from './record.js';
-import type { ExtractedVisualAtomsResult } from './types.js';
+import { array, boolean, boundedCount, oneOf, record, string } from './record.js';
+import type { DomExtractStats } from './types.js';
 
-export const baseStats = {
-  domNodesVisited: boundedCount(HARD_MAX_DOM_NODES),
-  prunedSubtrees: boundedCount(MAX_SIGNAL_NODES),
-  tableRowsSampled: boundedCount(HARD_MAX_DOM_NODES),
-  virtualItemsSampled: boundedCount(HARD_MAX_DOM_NODES),
-  extractTimeMs: (value: unknown) =>
-    typeof value === 'number' && Number.isFinite(value) && value >= 0,
-};
-
-export const legacyStats = record(baseStats);
-
-export const currentStats = record(
+export const statsCheck = record(
   {
-    ...baseStats,
+    domNodesVisited: boundedCount(HARD_MAX_DOM_NODES),
+    prunedSubtrees: boundedCount(MAX_SIGNAL_NODES),
+    tableRowsSampled: boundedCount(HARD_MAX_DOM_NODES),
+    virtualItemsSampled: boundedCount(HARD_MAX_DOM_NODES),
+    extractTimeMs: (value: unknown) =>
+      typeof value === 'number' && Number.isFinite(value) && value >= 0,
     budgetReached: boolean,
     stopReason: oneOf(...STOP_REASONS),
     candidatesSampled: boundedCount(HARD_MAX_ATOMS),
@@ -39,22 +33,11 @@ export const currentStats = record(
   { samplingTruncated: boolean },
 );
 
-export const statsCheck: Check = (value, path) => {
-  // Only the complete five-field legacy shape lacks sampling evidence. Never
-  // fill in a stop reason or infer which atoms were probed from an old view.
-  const legacy =
-    value &&
-    typeof value === 'object' &&
-    Object.keys(value).every((key) => Object.hasOwn(baseStats, key));
-  return (legacy ? legacyStats : currentStats)(value, path);
-};
-
 export function validateSamplingStatsInvariants(
-  stats: ExtractedVisualAtomsResult['stats'],
+  stats: DomExtractStats,
   atomIds: ReadonlySet<string>,
   visited: number,
 ): void {
-  if (stats.stopReason === undefined) return;
   // An explicitly scoped root can contribute one atom outside the descendant index.
   if (
     stats.candidatesSampled > stats.signalNodesIndexed + 1 ||

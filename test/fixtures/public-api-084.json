@@ -138,7 +138,6 @@
     "AndroidParseResult",
     "AtomBoundsEvidence",
     "AtomDecision",
-    "AtomFact",
     "AtomKind",
     "Axis",
     "BodyMargins",
@@ -176,7 +175,6 @@
     "ExtendedRuleDescriptor",
     "ExtendedScanRequest",
     "ExtendedScanView",
-    "ExtractVisualAtomsV2Options",
     "ExtractionConfidence",
     "FindingAxis",
     "FindingChange",
@@ -316,7 +314,6 @@
     "ViewportPreset",
     "VisualAtom",
     "WebScanTimings",
-    "WireV2DomExtractResult",
     "Witness",
     "WriteReportResult"
   ],

@@ -2,7 +2,6 @@ import { round2 } from '../geometry.js';
 import { pickLang } from '../i18n.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { ReportLang } from '../types/base.js';
-import type { AtomFact } from '../types/observation.js';
 
 export interface HeadingInversionComparison {
   readonly kind: 'heading-hierarchy-inversion';
@@ -25,28 +24,26 @@ const MIN_INVERSION_DELTA_PX = 2;
 const MIN_INVERSION_RATIO = 1.1;
 export const MAX_HEADING_INVERSIONS = 64;
 
-function resolveHeadingLevel(atom: VisualAtom, fact?: AtomFact): number | null {
+function resolveHeadingLevel(atom: VisualAtom): number | null {
   if (
-    fact &&
-    typeof fact.headingLevel === 'number' &&
-    Number.isInteger(fact.headingLevel) &&
-    fact.headingLevel >= 1 &&
-    fact.headingLevel <= 6
+    typeof atom.headingLevel === 'number' &&
+    Number.isInteger(atom.headingLevel) &&
+    atom.headingLevel >= 1 &&
+    atom.headingLevel <= 6
   ) {
-    return fact.headingLevel;
+    return atom.headingLevel;
   }
   const m = /^h([1-6])$/i.exec(atom.tag);
   if (m) return Number(m[1]);
   return null;
 }
 
-function sectionGroupKey(atom: VisualAtom, fact?: AtomFact): string {
-  const scope = fact?.scope ?? 'doc:0';
+function sectionGroupKey(atom: VisualAtom): string {
   const nearestContainer =
     atom.ancestorAtomIds.length > 0
       ? atom.ancestorAtomIds[atom.ancestorAtomIds.length - 1]
       : atom.directParentId ?? atom.regionId;
-  return `${scope}|${atom.regionId}|${nearestContainer}`;
+  return `doc:0|${atom.regionId}|${nearestContainer}`;
 }
 
 interface HeadingEntry {
@@ -74,12 +71,8 @@ function compareHeadingTie(a: HeadingEntry, b: HeadingEntry): number {
  */
 export function analyzeHeadingHierarchyInversions(
   atoms: readonly VisualAtom[],
-  facts: readonly AtomFact[] = [],
   lang: ReportLang = 'zh',
 ): readonly HeadingInversionComparison[] {
-  const factById = new Map<string, AtomFact>();
-  for (const f of facts) factById.set(f.id, f);
-
   // Per section: track smallest-font and largest-font heading for each level 1..6 (O(n))
   interface LevelExtrema {
     minEntry: HeadingEntry;
@@ -88,17 +81,22 @@ export function analyzeHeadingHierarchyInversions(
   const bySection = new Map<string, Map<number, LevelExtrema>>();
 
   for (const atom of atoms) {
-    if (atom.subKind !== 'heading' && !/^h[1-6]$/i.test(atom.tag)) continue;
+    if (
+      atom.subKind !== 'heading' &&
+      atom.headingLevel === undefined &&
+      !/^h[1-6]$/i.test(atom.tag)
+    ) {
+      continue;
+    }
     const fontSizePx = atom.fontSizePx;
     if (typeof fontSizePx !== 'number' || !Number.isFinite(fontSizePx) || fontSizePx <= 0) {
       continue;
     }
-    const fact = factById.get(atom.id);
-    const level = resolveHeadingLevel(atom, fact);
+    const level = resolveHeadingLevel(atom);
     if (level === null) continue;
 
     const entry: HeadingEntry = { atom, level, fontSizePx };
-    const key = sectionGroupKey(atom, fact);
+    const key = sectionGroupKey(atom);
     let levels = bySection.get(key);
     if (!levels) {
       levels = new Map<number, LevelExtrema>();

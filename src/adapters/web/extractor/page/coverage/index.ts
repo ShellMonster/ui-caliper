@@ -19,54 +19,17 @@ import {
 import { collectPaintWitnesses } from './paint.js';
 import {
   collectRecallFacts,
-  detectModalOverlayRoot,
   type ButtonCornerFact,
   type EnhancedRecallFact,
-  type ModalScopeResult,
 } from './recall.js';
 import {
   buildScopeDomIndex,
-  createSharedCoverageBudget,
   intersectBoxRectsInRealm,
   type ScopeDomIndex,
   type SharedCoverageBudget,
 } from './safe-proto.js';
 import { collectStickyPinWitnesses } from './sticky.js';
 import { collectTokenBreakWitnesses } from './token.js';
-
-export interface CollectCoverageOptions {
-  readonly rootSelector?: string;
-  readonly frameId?: string;
-  readonly scopeId?: string;
-  readonly includeFrames?: boolean;
-  readonly includePaint?: boolean;
-  readonly includeAction?: boolean;
-  readonly includeChart?: boolean;
-  readonly includeToken?: boolean;
-  readonly includeSticky?: boolean;
-  readonly includeRecall?: boolean;
-  readonly returnJsonString?: boolean;
-}
-
-export interface CoverageCollectionBudgets {
-  readonly coverCandidates: number;
-  readonly coverRays: number;
-  readonly tokenRangeProbes: number;
-  readonly truncated: boolean;
-  readonly truncatedChannels: readonly string[];
-}
-
-export interface CollectCoveragePayload {
-  readonly wireVersion: 2;
-  readonly frameId: string;
-  readonly scopes: readonly ObservationScope[];
-  readonly witnesses: readonly Witness[];
-  readonly buttonCorners: readonly ButtonCornerFact[];
-  readonly recallFacts: readonly EnhancedRecallFact[];
-  readonly modalScope: ModalScopeResult;
-  readonly frameSkips: readonly FrameSkipRecord[];
-  readonly budgets: CoverageCollectionBudgets;
-}
 
 export interface CollectCoverageAcrossScopesParams {
   readonly rootScopeEl: Element;
@@ -207,8 +170,7 @@ export function mapWitnessWithMatrix(
 }
 
 /**
- * Canonical cross-scope & cross-iframe coverage collector shared by standalone `collectCoverage`
- * and unified v2 extraction (`v2-collect.ts`).
+ * Canonical cross-scope & cross-iframe coverage collector invoked by unified DOM extraction (`extra-collect.ts`).
  */
 export function collectCoverageAcrossScopes(
   params: CollectCoverageAcrossScopesParams,
@@ -437,118 +399,4 @@ export function collectCoverageAcrossScopes(
   }
 
   return { scopes, witnesses, buttonCorners, recallFacts, frameSkips, truncatedChannels };
-}
-
-/**
- * Pure browser coverage collector for Track B1.
- * - Single shared bounded read-only DOM walk per scope + shared global budget & monotonic IDs across frames.
- * - Strictly isolates active modal/side-drawer root when present (never leaking base-page controls).
- * - Recurses same-origin readable `<iframe>`s up to `MAX_FRAME_DEPTH = 2`, clipping child coordinates
- *   against all ancestor overflow containers and parent frame clip.
- * - Zero DOM writes, prototype-pollution safe, executable in null-prototype VM and unshimmed Chromium.
- */
-export function collectCoverage(
-  options: CollectCoverageOptions & { readonly returnJsonString: true },
-): string;
-export function collectCoverage(
-  options?: CollectCoverageOptions & { readonly returnJsonString?: false },
-): CollectCoveragePayload;
-export function collectCoverage(
-  options?: CollectCoverageOptions,
-): CollectCoveragePayload | string;
-export function collectCoverage(
-  options: CollectCoverageOptions = {},
-): CollectCoveragePayload | string {
-  const doc = document;
-  const win = window;
-  const vw = Math.max(1, Number(win.innerWidth) || 0);
-  const vh = Math.max(1, Number(win.innerHeight) || 0);
-  const frameId = typeof options.frameId === 'string' && options.frameId.length > 0 ? options.frameId : 'frame:0';
-  const rootScopeId = typeof options.scopeId === 'string' && options.scopeId.length > 0 ? options.scopeId : 'doc:0';
-  const rootScope = buildRootScope(vw, vh, rootScopeId);
-
-  let explicitRoot: Element | null = null;
-  if (typeof options.rootSelector === 'string' && options.rootSelector.length > 0) {
-    try {
-      explicitRoot = doc.querySelector(options.rootSelector);
-    } catch {
-      explicitRoot = null;
-    }
-  }
-
-  const baseRoot = explicitRoot ?? doc.body ?? doc.documentElement ?? null;
-  if (
-    (typeof options.rootSelector === 'string' && options.rootSelector.length > 0 && !explicitRoot) ||
-    !baseRoot ||
-    typeof doc.createTreeWalker !== 'function'
-  ) {
-    const empty: CollectCoveragePayload = {
-      wireVersion: 2,
-      frameId,
-      scopes: [rootScope],
-      witnesses: [],
-      buttonCorners: [],
-      recallFacts: [],
-      modalScope: { scopedToModal: false, modalKind: 'none', hasBackdrop: false },
-      frameSkips: [],
-      budgets: {
-        coverCandidates: 0,
-        coverRays: 0,
-        tokenRangeProbes: 0,
-        truncated: false,
-        truncatedChannels: [],
-      },
-    };
-    return options.returnJsonString ? JSON.stringify(empty) : empty;
-  }
-
-  const cache = createElementReadCache(win);
-  const budget = createSharedCoverageBudget();
-
-  // Detect active modal/drawer root BEFORE walking so base-page controls never leak into modal-scoped checks.
-  const modalDetection = detectModalOverlayRoot(doc, vw, vh, cache, budget);
-  const modalScope = modalDetection.modalScope;
-  const effectiveRoot =
-    !explicitRoot && modalScope.scopedToModal && modalDetection.modalElement
-      ? modalDetection.modalElement
-      : baseRoot;
-
-  const collected = collectCoverageAcrossScopes({
-    rootScopeEl: effectiveRoot,
-    doc,
-    win,
-    vw,
-    vh,
-    rootScope,
-    frameId,
-    cache,
-    budget,
-    includeFrames: options.includeFrames,
-    includePaint: options.includePaint,
-    includeAction: options.includeAction,
-    includeChart: options.includeChart,
-    includeToken: options.includeToken,
-    includeSticky: options.includeSticky,
-    includeRecall: options.includeRecall,
-  });
-
-  const payload: CollectCoveragePayload = {
-    wireVersion: 2,
-    frameId,
-    scopes: collected.scopes,
-    witnesses: collected.witnesses,
-    buttonCorners: collected.buttonCorners,
-    recallFacts: collected.recallFacts,
-    modalScope,
-    frameSkips: collected.frameSkips,
-    budgets: {
-      coverCandidates: budget.coverCandidates,
-      coverRays: budget.coverRays,
-      tokenRangeProbes: budget.tokenRangeProbes,
-      truncated: collected.truncatedChannels.length > 0,
-      truncatedChannels: Array.from(new Set(collected.truncatedChannels)),
-    },
-  };
-
-  return options.returnJsonString ? JSON.stringify(payload) : payload;
 }

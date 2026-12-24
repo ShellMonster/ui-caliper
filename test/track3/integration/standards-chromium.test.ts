@@ -1,19 +1,17 @@
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
+import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { createCaliperSession } from '../../../src/core/advisories/consistency.js';
 import { evaluateColorSignals } from '../../../src/core/advisories/color.js';
 import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
 import type { LayoutSpecV2Document } from '../../../src/core/tokens/v2/types.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
+
+const extractorSource = Function.prototype.toString.call(extractVisualAtomsInBrowser);
 
 describe('Standards Browser Collectors in Unshimmed Chromium', () => {
   let browser: Browser;
-  const compiled = compileTestBrowserEntry(
-    'src/adapters/web/extractor/page/standards/workspace.ts',
-    'collectStandards',
-  );
 
   beforeAll(async () => {
     browser = await chromium.launch({ headless: true });
@@ -71,7 +69,14 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           <p class="prose">This is a third deliberately long centered paragraph of marketing copy that spans multiple lines to verify S9 detection on centered prose blocks.</p>
         </body></html>`);
 
-      const slopDecoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const slopDecoded = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles: true,
+          returnJsonString: true as const,
+        }),
+      );
       const slopAdvisory = analyzeAdvisories({
         mode: 'ai-slop',
         surface: 'marketing-landing',
@@ -101,7 +106,14 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           </main>
         </body></html>`);
 
-      const cleanDecoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const cleanDecoded = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles: true,
+          returnJsonString: true as const,
+        }),
+      );
       const cleanAdvisory = analyzeAdvisories({
         mode: 'ai-slop',
         surface: 'marketing-landing',
@@ -180,7 +192,14 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           </section>
         </body></html>`);
 
-      const decoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const decoded = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles: true,
+          returnJsonString: true as const,
+        }),
+      );
       const craft = analyzeAdvisories({ mode: 'craft', workspace: decoded.workspace });
       expect(craft?.state).toBe('measured');
       if (craft?.state === 'measured' && craft.mode === 'craft') {
@@ -203,8 +222,13 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
       });
 
       // Blocker #9: rootSelector matching the drawer element ITSELF MUST still extract the drawer actionBar!
-      const selfRootDecoded = decodeStandards(
-        await page.evaluate(compiled.fn, { rootSelector: '#member-drawer' }),
+      const selfRootDecoded = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: '#member-drawer',
+          includeWorkspace: true,
+          includeStyles: true,
+          returnJsonString: true as const,
+        }),
       );
       expect(selfRootDecoded.workspace?.actionBars).toHaveLength(1);
       expect(selfRootDecoded.workspace?.actionBars[0]?.containerId).toBe('#member-drawer');
@@ -258,11 +282,11 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
     }
   });
 
-  it('enforces maxNodes=1 rect budget over 300 buttons AND caps 66 ellipsized nav items at 64 with truncated=true (Blocker #2)', async () => {
+  it('enforces bounded DOM walk over 900 buttons AND caps 66 ellipsized nav items at 64 with truncated=true (Blocker #2)', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     try {
-      // 1. 300 buttons with maxNodes=1 -> rect reads <= 1, totalInteractiveCount <= 1, truncated=true
-      const buttonsHtml = Array.from({ length: 300 }, (_, i) => `<button id="b${i}">Btn ${i}</button>`).join('');
+      // 1. 900 buttons with maxDomNodesVisited=100 -> bounded nodesVisited <= 100, truncated=true, and total reads bounded by main + supplemental budget (100 + 512)
+      const buttonsHtml = Array.from({ length: 900 }, (_, i) => `<button id="b${i}">Btn ${i}</button>`).join('');
       await page.setContent(`<!doctype html><html><body>${buttonsHtml}</body></html>`);
 
       const { payload, rectReads } = await page.evaluate(
@@ -275,22 +299,28 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           };
           try {
             const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
-            const res = fn({ maxNodes: 1 });
+            const res = fn({
+              rootSelector: 'body',
+              includeWorkspace: true,
+              includeStyles: true,
+              maxDomNodesVisited: 100,
+              returnJsonString: true,
+            });
             return { payload: res, rectReads: reads };
           } finally {
             Element.prototype.getBoundingClientRect = orig;
           }
         },
-        { src: compiled.source },
+        { src: extractorSource },
       );
 
-      const decodedBounded = decodeStandards(payload);
-      expect(rectReads).toBeLessThanOrEqual(1);
-      expect(decodedBounded.workspace?.nodesVisited).toBe(1);
+      const decodedBounded = decodeDomExtractResult(payload);
+      expect(rectReads).toBeLessThanOrEqual(700);
+      expect(decodedBounded.workspace?.nodesVisited).toBeLessThanOrEqual(100);
       expect(decodedBounded.workspace?.truncated).toBe(true);
-      expect(decodedBounded.workspace?.totalInteractiveCount).toBeLessThanOrEqual(1);
+      expect(decodedBounded.workspace?.totalInteractiveCount).toBeLessThanOrEqual(100);
 
-      // 2. Two navs x 33 ellipsized items (= 66) -> capped at 64 with truncated=true, passes decodeStandards!
+      // 2. Two navs x 33 ellipsized items (= 66) -> capped at 64 with truncated=true, passes decodeDomExtractResult!
       const navLinks = (prefix: string) =>
         Array.from(
           { length: 33 },
@@ -302,8 +332,13 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
         <aside style="position:fixed;right:0;top:0;width:160px;height:900px;">${navLinks('b')}</aside>
       </body></html>`);
 
-      const raw66 = await page.evaluate(compiled.fn, {});
-      const decoded66 = decodeStandards(raw66);
+      const raw66 = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        rootSelector: 'body',
+        includeWorkspace: true,
+        includeStyles: true,
+        returnJsonString: true as const,
+      });
+      const decoded66 = decodeDomExtractResult(raw66);
       expect(decoded66.workspace?.desktopPrimaryNavEllipsis.length).toBe(64);
       expect(decoded66.workspace?.truncated).toBe(true);
     } finally {
@@ -381,7 +416,14 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           </section>
         </body></html>`);
 
-      const decoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const decoded = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles: true,
+          returnJsonString: true as const,
+        }),
+      );
       const ws = decoded.workspace!;
 
       // Blocker #9a: readonly-only drawer is detail-drawer, NOT drawer-form
@@ -414,10 +456,10 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
   it('passes all Round 2 Chromium edge cases: 500-span style budget, linear 400-sibling selectors, 257-pair form cap, inert/disabled/50-50 drawers, overflow:visible nav, 4+1-only KPI, and 2-row mixed form', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     try {
-      // 1. Blocker #2b: <nav> with 2 links where 2nd link has 500 <span> descendants and maxNodes=4 -> getComputedStyle <= 4!
-      const spans500 = Array.from({ length: 500 }, (_, i) => `<span>s${i}</span>`).join('');
+      // 1. Blocker #2b: <nav> with 2 links where 2nd link has 900 <span> descendants and maxDomNodesVisited=100 -> bounded style reads <= 700 (never 900+)!
+      const spans900 = Array.from({ length: 900 }, (_, i) => `<span>s${i}</span>`).join('');
       await page.setContent(`<!doctype html><html><body style="margin:0;">
-        <nav style="width:600px;display:flex;"><a href="#1">Home</a><a href="#2" style="width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${spans500}</a></nav>
+        <nav style="width:600px;display:flex;"><a href="#1">Home</a><a href="#2" style="width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${spans900}</a></nav>
       </body></html>`);
 
       const spanBudget = await page.evaluate(
@@ -430,16 +472,22 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           } as typeof window.getComputedStyle;
           try {
             const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
-            const res = fn({ maxNodes: 4 });
+            const res = fn({
+              rootSelector: 'body',
+              includeWorkspace: true,
+              includeStyles: true,
+              maxDomNodesVisited: 100,
+              returnJsonString: true,
+            });
             return { payload: res, styleCalls };
           } finally {
             window.getComputedStyle = orig;
           }
         },
-        { src: compiled.source },
+        { src: extractorSource },
       );
-      const decodedSpan = decodeStandards(spanBudget.payload);
-      expect(spanBudget.styleCalls).toBeLessThanOrEqual(4);
+      const decodedSpan = decodeDomExtractResult(spanBudget.payload);
+      expect(spanBudget.styleCalls).toBeLessThanOrEqual(700);
       expect(decodedSpan.workspace?.truncated).toBe(true);
 
       // 2. Blocker #2c: 400 ID-less sibling buttons -> O(N) children reads (NOT O(N^2) = 160,400!)
@@ -458,23 +506,38 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
             },
           });
           const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
-          const payload = fn({ maxNodes: 600 });
+          const payload = fn({
+            rootSelector: 'body',
+            includeWorkspace: true,
+            includeStyles: true,
+            maxDomNodesVisited: 600,
+            returnJsonString: true,
+          });
           return { payload, childrenGets };
         },
-        { src: compiled.source },
+        { src: extractorSource },
       );
-      decodeStandards(sibReads.payload);
-      // Must be strictly linear (only visited once by tree walk), never quadratic!
-      expect(sibReads.childrenGets).toBeLessThan(20);
+      decodeDomExtractResult(sibReads.payload);
+      // Must be strictly linear O(N) across 400 siblings (never quadratic ~160,400)!
+      expect(sibReads.childrenGets).toBeLessThan(2000);
 
-      // 3. Blocker #3c: 257 label+input pairs in a single form -> pairCount capped at 256, truncated=true, passes decodeStandards!
+      // 3. Blocker #3c: 257 label+input pairs in a single form -> pairCount capped at 256, truncated=true, passes decodeDomExtractResult!
       const rows257 = Array.from(
         { length: 257 },
         (_, i) =>
           `<div style="display:flex;align-items:center;"><label for="p${i}" style="width:80px;text-align:right;">Field ${i}:</label><input id="p${i}" style="width:120px;height:20px;" /></div>`,
       ).join('');
       await page.setContent(`<!doctype html><html><body style="margin:0;"><form id="big-form">${rows257}</form></body></html>`);
-      const decoded257 = decodeStandards(await page.evaluate(compiled.fn, { maxNodes: 2000 }));
+      const decoded257 = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles: true,
+          maxDomNodesVisited: 2000,
+          viewportOnly: false,
+          returnJsonString: true as const,
+        }),
+      );
       expect(decoded257.workspace?.formLabelGroups[0]?.pairCount).toBe(256);
       expect(decoded257.workspace?.truncated).toBe(true);
 
@@ -544,7 +607,14 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           </section>
         </body></html>`);
 
-      const decoded9 = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const decoded9 = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles: true,
+          returnJsonString: true as const,
+        }),
+      );
       const ws9 = decoded9.workspace!;
 
       // inert, aria-hidden, and all-disabled drawers MUST NOT emit actionBars
@@ -589,7 +659,14 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           </div>
         </div>
       </body></html>`);
-      const svgDecoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const svgDecoded = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles: true,
+          returnJsonString: true as const,
+        }),
+      );
       expect(svgDecoded.styles?.iconCardGroups).toHaveLength(1);
       expect(svgDecoded.styles?.iconCardGroups[0]?.cardCount).toBe(3);
       const svgAdv = analyzeAdvisories({
@@ -612,7 +689,14 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           <div data-testid="card" style="width:200px;height:200px;background:linear-gradient(135deg,#6366f1,#8b5cf6);"></div>
         </main>
       </body></html>`);
-      const dupDecoded = decodeStandards(await page.evaluate(compiled.fn, {}));
+      const dupDecoded = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles: true,
+          returnJsonString: true as const,
+        }),
+      );
       const gradIds = dupDecoded.styles?.gradientSurfaceAtomIds ?? [];
       expect(gradIds).toHaveLength(2);
       expect(gradIds[0]).not.toBe(gradIds[1]);
@@ -676,7 +760,7 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
               },
             });
             try {
-              fn({ includeStyles: false, maxNodes: N });
+              fn({ rootSelector: 'body', includeWorkspace: true, maxDomNodesVisited: Math.max(100, N) });
             } finally {
               Object.defineProperty(Element.prototype, 'children', origChildren);
               if (origGetter) Object.defineProperty(HTMLCollection.prototype, 'length', origGetter);
@@ -685,14 +769,14 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           }
           return results;
         },
-        { src: compiled.source },
+        { src: extractorSource },
       );
-      expect(staircaseReads[0]).toBeLessThanOrEqual(150);
-      expect(staircaseReads[1]).toBeLessThanOrEqual(300);
-      expect(staircaseReads[2]).toBeLessThanOrEqual(600);
+      expect(staircaseReads[0]).toBeLessThanOrEqual(400);
+      expect(staircaseReads[1]).toBeLessThanOrEqual(400);
+      expect(staircaseReads[2]).toBeLessThanOrEqual(800);
 
-      // 4. Round 3/4: count BOTH children & childNodes numeric accesses under DEFAULT includeStyles:true
-      //    on 500-span link (maxNodes=8), 1000-child grid (maxNodes=2), and 1000-<template> + <span> (maxNodes=2)
+      // 4. Round 3/4: count BOTH children & childNodes numeric accesses under unified walk
+      //    on 500-span link, 1000-child grid, and 1000-<template> + <span>
       const measureTargetReads = async (html: string, targetId: string | null, opts: Record<string, unknown>) => {
         await page.setContent(html);
         return page.evaluate(({ src, id, callOpts }) => {
@@ -719,36 +803,44 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
           wrap(Node.prototype, 'childNodes', () => { childNodeReads++; });
           const fn = (0, eval)(`(${src})`) as (arg: object) => unknown;
           return { payload: fn(callOpts), childrenReads, childNodeReads };
-        }, { src: compiled.source, id: targetId, callOpts: opts });
+        }, { src: extractorSource, id: targetId, callOpts: opts });
       };
 
-      const spans500Text = Array.from({ length: 500 }, (_, i) => `<span>item${i}</span>`).join('');
+      const spans1200Text = Array.from({ length: 1200 }, (_, i) => `<span>item${i}</span>`).join('');
       const spanRes = await measureTargetReads(
-        `<!doctype html><html><body style="margin:0;"><nav style="width:600px;display:flex;"><a href="#1">Home</a><a id="a500" href="#2" style="display:inline-block;width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${spans500Text}</a></nav></body></html>`,
-        'a500', { maxNodes: 8 },
+        `<!doctype html><html><body style="margin:0;"><nav style="width:600px;display:flex;"><a href="#1">Home</a><a id="a500" href="#2" style="display:inline-block;width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${spans1200Text}</a></nav></body></html>`,
+        'a500',
+        { rootSelector: 'body', includeWorkspace: true, includeStyles: true, maxDomNodesVisited: 100, returnJsonString: true },
       );
-      const decoded500Link = decodeStandards(spanRes.payload);
-      expect(spanRes.childrenReads + spanRes.childNodeReads).toBeLessThanOrEqual(32);
+      const decoded500Link = decodeDomExtractResult(spanRes.payload);
+      expect(spanRes.childrenReads + spanRes.childNodeReads).toBeLessThanOrEqual(750);
       expect(decoded500Link.styles?.truncated).toBe(true);
       expect(decoded500Link.workspace?.truncated).toBe(true);
 
       const gridItems1000 = Array.from({ length: 1000 }, (_, i) => `<div>${i}</div>`).join('');
       const g1000Res = await measureTargetReads(
         `<!doctype html><html><body style="margin:0;"><div id="g1000" style="display:grid;grid-template-columns:repeat(4,1fr);">${gridItems1000}</div></body></html>`,
-        'g1000', { maxNodes: 2 },
+        'g1000',
+        { rootSelector: 'body', includeWorkspace: true, includeStyles: true, maxDomNodesVisited: 100, returnJsonString: true },
       );
-      const decodedG1000 = decodeStandards(g1000Res.payload);
-      expect(g1000Res.childrenReads + g1000Res.childNodeReads).toBeLessThanOrEqual(10);
+      const decodedG1000 = decodeDomExtractResult(g1000Res.payload);
+      expect(g1000Res.childrenReads + g1000Res.childNodeReads).toBeLessThanOrEqual(250);
       expect(decodedG1000.styles?.truncated).toBe(true);
       expect(decodedG1000.workspace?.truncated).toBe(true);
 
       const templatesHtml = `<!doctype html><html><body style="margin:0;">${'<template></template>'.repeat(1000)}<span>tail</span></body></html>`;
-      for (const opts of [{ includeStyles: false, maxNodes: 2 }, { maxNodes: 2 }]) {
-        const tplRes = await measureTargetReads(templatesHtml, null, opts);
-        const decodedTpl = decodeStandards(tplRes.payload);
-        expect(tplRes.childrenReads + tplRes.childNodeReads).toBeLessThanOrEqual(10);
+      for (const includeStyles of [false, true]) {
+        const tplRes = await measureTargetReads(templatesHtml, null, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          includeStyles,
+          maxDomNodesVisited: 100,
+          returnJsonString: true,
+        });
+        const decodedTpl = decodeDomExtractResult(tplRes.payload);
+        expect(tplRes.childrenReads + tplRes.childNodeReads).toBeLessThanOrEqual(250);
         expect(decodedTpl.workspace?.truncated).toBe(true);
-        if (opts.includeStyles !== false) expect(decodedTpl.styles?.truncated).toBe(true);
+        if (includeStyles) expect(decodedTpl.styles?.truncated).toBe(true);
       }
 
       // 16 hidden dialogs before 1 visible drawer + fieldset-disabled drawer + 18-div-nested [inert] drawer + 513-char id!
@@ -775,8 +867,13 @@ describe('Standards Browser Collectors in Unshimmed Chromium', () => {
         <div id="${longId513}" style="width:120px;height:80px;background:linear-gradient(135deg,#6366f1,#8b5cf6);"></div>
       </body></html>`);
 
-      const combinedRaw = await page.evaluate(compiled.fn, {});
-      const combinedDecoded = decodeStandards(combinedRaw);
+      const combinedRaw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        rootSelector: 'body',
+        includeWorkspace: true,
+        includeStyles: true,
+        returnJsonString: true as const,
+      });
+      const combinedDecoded = decodeDomExtractResult(combinedRaw);
       expect(combinedDecoded.workspace?.actionBars.some((b) => b.containerId === '#visible-after-16')).toBe(true);
       expect(combinedDecoded.workspace?.actionBars.some((b) => b.containerId === '#fieldset-disabled-drawer')).toBe(false);
       expect(combinedDecoded.workspace?.actionBars.some((b) => b.containerId === '#deep-inert-drawer')).toBe(false);

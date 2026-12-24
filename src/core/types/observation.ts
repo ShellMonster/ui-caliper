@@ -95,17 +95,6 @@ export interface ObservationKey {
   readonly layerPath: readonly string[];
 }
 
-/** Private Step B per-atom structural fact (not re-exported from root SDK until Step C). */
-export interface AtomFact {
-  readonly scope: string;
-  readonly id: string;
-  readonly identity?: string;
-  readonly role: 'subject' | 'mask-only' | 'subject-and-mask';
-  readonly headingLevel?: number;
-  readonly multiline?: boolean;
-  readonly unclippedTarget?: BoxRect;
-}
-
 /** Private Step B unscorable page classification (not re-exported from root SDK until Step C). */
 export type UnscorableReason =
   | 'blocked-bot-defense'
@@ -129,7 +118,6 @@ export interface ExtractedPageContext<StyleFacts = unknown, WorkspaceFacts = unk
   readonly scopes: readonly ObservationScope[];
   readonly layer?: LayerMeta;
   readonly atoms: readonly VisualAtom[];
-  readonly facts: readonly AtomFact[];
   readonly targets: ReadState<readonly VisualAtom[]>;
   readonly masks: ReadState<readonly BoxRect[]>;
   readonly witnesses: ReadState<readonly Witness[]>;

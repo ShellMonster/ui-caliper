@@ -1,7 +1,6 @@
 import type {
   KpiGridFact,
   PrimaryNavEllipsisFact,
-  StandardsStyleFacts,
   StandardsWorkspaceFacts,
 } from '../../../../../core/advisories/types.js';
 import { round2 } from '../../../page-shared/realm.js';
@@ -28,24 +27,10 @@ import {
   type ScanBudget,
 } from './bounds.js';
 import { collectPeerFilterGroups } from './peer-filters.js';
-import { collectStyleTelemetry } from './telemetry.js';
-
-export interface CollectStandardsOptions {
-  readonly includeStyles?: boolean;
-  readonly includeWorkspace?: boolean;
-  readonly maxNodes?: number;
-  readonly rootSelector?: string;
-}
 
 export type StandardsWorkspaceWireFacts = Omit<StandardsWorkspaceFacts, 'actionBars'> & {
   readonly actionBars: readonly ExtractedActionBarWireFact[];
 };
-
-export interface StandardsWirePayload {
-  readonly version: 1;
-  readonly styles?: StandardsStyleFacts;
-  readonly workspace?: StandardsWorkspaceWireFacts;
-}
 
 const DEFAULT_MAX_NODES = WORKSPACE_MAX_NODES;
 const NAV_SEL = 'nav, aside, [role="navigation"], [role="complementary"]';
@@ -557,43 +542,5 @@ export function collectWorkspaceFacts(
     formLabelGroups: formLabelsRes.groups.slice(0, WIRE_CAP_LIST),
     truncated,
     nodesVisited: snapshot.nodesVisited,
-  };
-}
-
-/**
- * Self-contained browser entry for collecting bounded L2/L3 standards telemetry & workspace facts.
- * Runs ONE bounded DOM traversal and ONE O(N) selector index shared across all collectors.
- */
-export function collectStandards(options: CollectStandardsOptions = {}): StandardsWirePayload {
-  const includeStyles = options.includeStyles !== false;
-  const includeWorkspace = options.includeWorkspace !== false;
-  const maxNodes =
-    typeof options.maxNodes === 'number' && Number.isFinite(options.maxNodes) && options.maxNodes > 0
-      ? Math.min(10_000, Math.floor(options.maxNodes))
-      : DEFAULT_MAX_NODES;
-
-  const doc = getSafeDocument(null);
-  let root: Element | null = null;
-  if (doc) {
-    if (options.rootSelector && typeof doc.querySelector === 'function') {
-      root = doc.querySelector(options.rootSelector);
-    } else {
-      root = (doc.body as Element | null) ?? (doc.documentElement as Element | null) ?? null;
-    }
-  }
-
-  const cache = createSafeElementReadCache(root, maxNodes);
-  const scanBudget = createScanBudget(maxNodes * 2);
-  const snapshot = collectBoundedTree(root, maxNodes);
-  const getSelector = createFastSelectorBuilder(snapshot.elements);
-
-  return {
-    version: 1,
-    ...(includeStyles
-      ? { styles: collectStyleTelemetry(root, { maxNodes, cache, snapshot, getSelector, scanBudget }) }
-      : {}),
-    ...(includeWorkspace
-      ? { workspace: collectWorkspaceFacts(root, { maxNodes, cache, snapshot, getSelector, scanBudget }) }
-      : {}),
   };
 }

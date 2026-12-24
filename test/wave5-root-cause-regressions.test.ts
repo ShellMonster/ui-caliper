@@ -13,7 +13,7 @@ import {
   VIEWPORT_PRESETS,
 } from '../src/adapters/web/browser.js';
 import { extractVisualAtomsInBrowser } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
-import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
+import { decodeDomExtractResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import { analyzePillOpticalAlignment } from '../src/core/optical/analyze.js';
 import { measurePillOpticalInImage } from '../src/core/optical/measure-pill.js';
@@ -533,8 +533,9 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
     ).toEqual(['braille-btn', 'circled-btn']);
   });
 
-  it('preserves old 5-field IPC backward compatibility in unpackExtractedVisualAtomsResult', () => {
+  it('rejects old 5-field pre-0.8.1 IPC stats in decodeDomExtractResult', () => {
     const legacyPayload = {
+      frameId: 'frame:0',
       viewport: { width: 1280, height: 800 },
       atoms: [makeAtom('legacy-1', 20, 20, 100, 36)],
       stats: {
@@ -545,11 +546,8 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
         extractTimeMs: 4.2,
       },
     };
-    const unpackedObj = unpackExtractedVisualAtomsResult(legacyPayload);
-    const unpackedJson = unpackExtractedVisualAtomsResult(JSON.stringify(legacyPayload));
-    expect(unpackedObj.atoms).toHaveLength(1);
-    expect(unpackedJson.atoms).toHaveLength(1);
-    expect(unpackedObj.stats.domNodesVisited).toBe(42);
+    expect(() => decodeDomExtractResult(legacyPayload)).toThrow(/stats/);
+    expect(() => decodeDomExtractResult(JSON.stringify(legacyPayload))).toThrow(/stats/);
   });
 
   it('verifies extractVisualAtomsInBrowser compiles in an empty VM context under BOTH tsx AND dist/', async () => {
@@ -621,7 +619,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         <button id="cookie-ok" class="main-btn">Accept</button>
       </div>`);
 
-      const extracted = unpackExtractedVisualAtomsResult(
+      const extracted = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       // Non-modal bottom cookie role="dialog" MUST NOT hijack rootScope: main page atoms survive!
@@ -698,7 +696,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <input id="half-field" class="half-covered-field" value="Selected value" />
       <footer class="sticky-footer"></footer>`);
 
-      const extracted = unpackExtractedVisualAtomsResult(
+      const extracted = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const d1 = extracted.atoms.find((a) => a.selector === '#d-1');
@@ -785,7 +783,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         #full { position: fixed; left: 40px; top: 744px; width: 12px; height: 12px; background: #111; }
         #clipped { position: fixed; left: 30px; top: 757px; width: 32px; height: 32px; background: #2563eb; }
       </style>${'<h2>Heading</h2>'.repeat(6)}<button id="full"></button><button id="clipped"></button>`);
-      const ex1 = unpackExtractedVisualAtomsResult(
+      const ex1 = decodeDomExtractResult(
         await p1.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
       );
       expect(ex1.webTargets?.map((t) => t.selector)).toEqual(['#full', '#clipped']);
@@ -854,7 +852,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         <button id="aside-edge" aria-label="Collapse"><svg width="12" height="12"><path d="M8 2L4 6l4 4" stroke="#334155" fill="none"/></svg></button>
       </aside>`);
 
-      const ex2 = unpackExtractedVisualAtomsResult(
+      const ex2 = decodeDomExtractResult(
         await p2.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const res2 = analyzeAtomsAndOptical({
@@ -938,7 +936,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <div id="tldraw-bar"></div>
       <button id="td-1" class="t-icon" aria-label="Undo"><div style="width:15px;height:15px;background:#111"></div></button>
       <button id="td-2" class="t-icon" aria-label="Redo"><div style="width:15px;height:15px;background:#111"></div></button>`);
-      const ex6 = unpackExtractedVisualAtomsResult(
+      const ex6 = decodeDomExtractResult(
         await p6.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const res6 = analyzeAtomsAndOptical({
@@ -976,7 +974,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <div id="wrapper">
         <div id="modal-br" role="dialog" aria-modal="true"><button id="modal-ok">Confirm</button></div>
       </div>`);
-      const ex4a = unpackExtractedVisualAtomsResult(
+      const ex4a = decodeDomExtractResult(
         await p4a.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       expect(ex4a.atoms.some((a) => a.selector === '#modal-ok')).toBe(true);
@@ -994,7 +992,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       </style>
       <main><button id="main-cta">Main CTA</button></main>
       <div id="corner-banner" role="dialog" aria-modal="false"><button id="banner-ok">Got it</button></div>`);
-      const ex4b = unpackExtractedVisualAtomsResult(
+      const ex4b = decodeDomExtractResult(
         await p4b.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       expect(ex4b.atoms.some((a) => a.selector === '#main-cta')).toBe(true);
@@ -1012,7 +1010,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <main><button id="page-btn">Behind Modal</button></main>
       <dialog id="native-dlg"><button id="dlg-btn">Inside Native Dialog</button></dialog>
       <script>document.getElementById('native-dlg').showModal();</script>`);
-      const ex4c = unpackExtractedVisualAtomsResult(
+      const ex4c = decodeDomExtractResult(
         await p4c.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       expect(ex4c.atoms.some((a) => a.selector === '#dlg-btn')).toBe(true);
@@ -1110,7 +1108,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <main><button id="bg-small">Behind</button></main>
       <dialog id="small-dlg"><button id="small-ok">Confirm</button></dialog>
       <script>document.getElementById('small-dlg').showModal();</script>`);
-      const exSmall = unpackExtractedVisualAtomsResult(
+      const exSmall = decodeDomExtractResult(
         await pSmallModal.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       expect(exSmall.atoms.some((a) => a.selector === '#small-ok')).toBe(true);
@@ -1134,7 +1132,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         document.getElementById('d-low').showModal();
         document.getElementById('d-top').showModal();
       </script>`);
-      const exStack = unpackExtractedVisualAtomsResult(
+      const exStack = decodeDomExtractResult(
         await pStack.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
       );
       expect(exStack.atoms.some((a) => a.selector === '#top-btn')).toBe(true);
@@ -1155,7 +1153,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       </style>
       <main><button id="app-btn">App Action</button></main>
       <div id="corner-dlg" role="dialog" aria-modal="true"><button id="dlg-close">Close</button></div>`);
-      const exFixedTrue = unpackExtractedVisualAtomsResult(
+      const exFixedTrue = decodeDomExtractResult(
         await pFixedMain.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       expect(exFixedTrue.atoms.some((a) => a.selector === '#app-btn')).toBe(true);
@@ -1163,7 +1161,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       await pFixedMain.evaluate(() => {
         document.getElementById('corner-dlg')?.setAttribute('aria-modal', 'false');
       });
-      const exFixedFalse = unpackExtractedVisualAtomsResult(
+      const exFixedFalse = decodeDomExtractResult(
         await pFixedMain.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       expect(exFixedFalse.atoms.some((a) => a.selector === '#app-btn')).toBe(true);
@@ -1188,7 +1186,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <button id="pb-1" class="p-btn" aria-label="One"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#fff"/></svg></button>
       <button id="pb-2" class="p-btn" aria-label="Two"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#fff"/></svg></button>
       <div id="neg-indent">Hidden left-shifted label text that still overflows past the 120px right boundary</div>`);
-      const exPseudo = unpackExtractedVisualAtomsResult(
+      const exPseudo = decodeDomExtractResult(
         await pPseudo.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const resPseudo = analyzeAtomsAndOptical({
@@ -1224,7 +1222,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         #sub-1 { position: fixed; left: 40px; top: 720.25px; width: 32px; height: 24px; background: #111; }
         #sub-2 { position: fixed; left: 40px; top: 744.25px; width: 32px; height: 24px; background: #2563eb; }
       </style>${'<h2>Heading</h2>'.repeat(6)}<button id="sub-1"></button><button id="sub-2"></button>`);
-      const exSubpx = unpackExtractedVisualAtomsResult(
+      const exSubpx = decodeDomExtractResult(
         await pSubpx.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
       );
       const sub2 = exSubpx.webTargets?.find((t) => t.selector === '#sub-2');
@@ -1270,7 +1268,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
           <footer><button id="dlg-lm-ok">OK</button></footer>
         </div>
       </div>`);
-      const exWrapLm = unpackExtractedVisualAtomsResult(
+      const exWrapLm = decodeDomExtractResult(
         await pWrapLm.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       expect(exWrapLm.atoms.some((a) => a.selector === '#dlg-lm-ok')).toBe(true);
@@ -1295,7 +1293,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         document.getElementById('outer-m').showModal();
         document.getElementById('inner-m').showModal();
       </script>`);
-      const exNested = unpackExtractedVisualAtomsResult(
+      const exNested = decodeDomExtractResult(
         await pNested.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
       );
       expect(exNested.atoms.some((a) => a.selector === '#inner-btn')).toBe(true);
@@ -1320,7 +1318,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         <button id="ico-2" aria-label="Reject"></button>
       </dialog>
       <script>document.getElementById('icon-dlg').showModal();</script>`);
-      const exIcon = unpackExtractedVisualAtomsResult(
+      const exIcon = decodeDomExtractResult(
         await pIconModal.evaluate(extractVisualAtomsInBrowser<true>, { includeWebTargets: true, returnJsonString: true as const }),
       );
       expect(exIcon.atoms.some((a) => a.selector === '#bg-icon-btn')).toBe(false);
@@ -1359,7 +1357,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <div class="tp-bar"></div>
       <button id="tp-1" class="tp-btn" aria-label="Undo"><div style="width:15px;height:15px;background:#111"></div></button>
       <button id="tp-2" class="tp-btn" aria-label="Redo"><div style="width:15px;height:15px;background:#111"></div></button>`);
-      const exTp = unpackExtractedVisualAtomsResult(
+      const exTp = decodeDomExtractResult(
         await pTransPseudo.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const resTp = analyzeAtomsAndOptical({
@@ -1385,6 +1383,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
         enumerable: false,
       });
       const payload = {
+        frameId: 'frame:0',
         viewport: { width: 1024, height: 768 },
         atoms: [],
         pageMeta: poisonedPageMeta,
@@ -1394,9 +1393,18 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
           tableRowsSampled: 0,
           virtualItemsSampled: 0,
           extractTimeMs: 1,
+          budgetReached: false,
+          stopReason: 'complete',
+          candidatesSampled: 0,
+          probedOpticalAtomIds: [],
+          supplementalNodesVisited: 0,
+          supplementalBudgetReached: false,
+          signalNodesIndexed: 0,
+          textNodesScanned: 0,
+          clipScanned: 0,
         },
       };
-      expect(() => unpackExtractedVisualAtomsResult(payload)).toThrow(TypeError);
+      expect(() => decodeDomExtractResult(payload)).toThrow(TypeError);
     }
 
     // #1b: Native iOS / Android / macOS 1-atom inputs MUST stay low-coverage even with pageMeta.scopedToModal=true
@@ -1579,7 +1587,7 @@ describe('Wave 5 Root-Cause Fixes — Real Chromium Integration Regressions', ()
       <button id="z-2" class="c4-btn c4-zero" aria-label="Redo"><div style="width:15px;height:15px;background:#111"></div></button>
       <button id="m-b1" class="c4-btn c4-mixed" aria-label="One"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#111"/></svg></button>
       <button id="m-b2" class="c4-btn c4-mixed" aria-label="Two"><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#111"/></svg></button>`);
-      const exC4 = unpackExtractedVisualAtomsResult(
+      const exC4 = decodeDomExtractResult(
         await pC4.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const resC4 = analyzeAtomsAndOptical({

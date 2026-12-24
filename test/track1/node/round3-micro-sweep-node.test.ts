@@ -5,8 +5,8 @@ import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { analyzeOpenPage, scanPlan, scanUrls } from '../../../src/adapters/web/browser.js';
 import { groupPlannedObservations, planCoverage } from '../../../src/adapters/web/coverage/plan.js';
-import { decodeExtendedExtractResult } from '../../../src/adapters/web/extractor/wire/decode-extended.js';
-import { MAX_WIRE_V2_EXTRA_BYTES } from '../../../src/adapters/web/extractor/wire/limits.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
+import { MAX_WIRE_EXTRA_BYTES } from '../../../src/adapters/web/extractor/wire/limits.js';
 import { extractView } from '../../../src/adapters/web/scan/measure.js';
 import { importTokens } from '../../../src/interfaces/tokens/import.js';
 import { writeNativeReports, writeScanReportFiles } from '../../../src/runtime/report-writer.js';
@@ -291,14 +291,14 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
   });
 
   it('#9 enforces 2 MiB extra budget BEFORE structural checks and blocks malformed coverage in craft-only extractView', async () => {
-    const hugePad = 'x'.repeat(MAX_WIRE_V2_EXTRA_BYTES + 256);
+    const hugePad = 'x'.repeat(MAX_WIRE_EXTRA_BYTES + 256);
     // Oversized malformed workspace (missing frameId!) must still fail with RangeError budget error first
     const oversizedMalformed = {
-      wireVersion: 2,
-      capture: {},
+      viewport: { width: 1280, height: 800 },
+      atoms: [],
       workspace: { bad: hugePad },
     };
-    expect(() => decodeExtendedExtractResult(oversizedMalformed)).toThrow(/exceeds limit/i);
+    expect(() => decodeDomExtractResult(oversizedMalformed)).toThrow(/exceeds limit/i);
 
     const fakePageOversized = {
       evaluate: async () => oversizedMalformed,
@@ -309,21 +309,34 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
 
     // Unknown field in coverage must NOT be swallowed by craft fallback
     const unknownCoverageField = {
-      wireVersion: 2,
       frameId: 'main',
-      capture: {
-        viewport: { width: 1280, height: 800 },
-        atoms: [],
-        stats: {
-          domNodesVisited: 1,
-          prunedSubtrees: 0,
-          tableRowsSampled: 0,
-          virtualItemsSampled: 0,
-          extractTimeMs: 1,
-        },
+      viewport: { width: 1280, height: 800 },
+      atoms: [],
+      stats: {
+        domNodesVisited: 1,
+        prunedSubtrees: 0,
+        tableRowsSampled: 0,
+        virtualItemsSampled: 0,
+        extractTimeMs: 1,
+        budgetReached: false,
+        stopReason: 'complete',
+        candidatesSampled: 0,
+        probedOpticalAtomIds: [],
+        supplementalNodesVisited: 0,
+        supplementalBudgetReached: false,
+        signalNodesIndexed: 1,
+        textNodesScanned: 0,
+        clipScanned: 0,
       },
-      scopes: [],
-      facts: [],
+      scopes: [
+        {
+          id: 'doc:0',
+          kind: 'document',
+          compareGroup: 'doc:0',
+          transform: [1, 0, 0, 1, 0, 0],
+          clip: makeBoxRect(0, 0, 1280, 800),
+        },
+      ],
       witnesses: [],
       budgets: { coverCandidates: 0, coverRays: 0, tokenRangeProbes: 0, truncated: false, truncatedChannels: [] },
       coverage: { rogueField: true },

@@ -303,7 +303,7 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
     for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('[#1, #2a, #3] enforces O(N) prose scan, bounded 15k-span walk, and wireVersion: 3 rejection in real Chromium', async () => {
+  it('[#1, #2a] enforces O(N) prose scan and bounded 15k-span walk in real Chromium', async () => {
     const browser = await chromium.launch({ headless: true });
     try {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -323,56 +323,44 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
           },
         });
       });
-      const v2Prose = await page.evaluate(
+      const proseOut = await page.evaluate(
         (fnSrc) => {
           const fn = new Function(`return (${fnSrc})`)();
-          const res = fn({ wireVersion: 2, includeCoverage: true, returnJsonString: false });
+          const res = fn({ includeCoverage: true, returnJsonString: false });
           return {
-            wireVersion: res.wireVersion,
+            frameId: res.frameId,
             nextSiblingReads: (window as unknown as { __nsCount: () => number }).__nsCount(),
           };
         },
         extractVisualAtomsInBrowser.toString(),
       );
-      expect(v2Prose.wireVersion).toBe(2);
-      expect(v2Prose.nextSiblingReads).toBeLessThan(10_000);
+      expect(proseOut.frameId).toBe('frame:0');
+      expect(proseOut.nextSiblingReads).toBeLessThan(10_000);
 
       // #2a: 15,000 spans with maxDomNodesVisited: 100 must bound the walk & flag truncated
       await page.goto(`${baseUrl}/spans-15000`, { waitUntil: 'load' });
-      const v2Spans = await page.evaluate(
+      const spansOut = await page.evaluate(
         (fnSrc) => {
           const fn = new Function(`return (${fnSrc})`)();
           const t0 = performance.now();
           const res = fn({
-            wireVersion: 2,
             includeCoverage: true,
             maxDomNodesVisited: 100,
             returnJsonString: false,
           });
           return {
             elapsedMs: performance.now() - t0,
-            domNodesVisited: res.capture.stats.domNodesVisited,
+            domNodesVisited: res.stats.domNodesVisited,
             coverRays: res.budgets.coverRays,
             budgetsTruncated: res.budgets.truncated,
           };
         },
         extractVisualAtomsInBrowser.toString(),
       );
-      expect(v2Spans.domNodesVisited).toBeLessThanOrEqual(150);
-      expect(v2Spans.coverRays).toBeLessThanOrEqual(5);
-      expect(v2Spans.budgetsTruncated).toBe(true);
-      expect(v2Spans.elapsedMs).toBeLessThan(process.env.CI ? 6000 : 2000);
-
-      // #3: wireVersion: 3 must throw (never silently fall back to v1)
-      await expect(
-        page.evaluate(
-          (fnSrc) => {
-            const fn = new Function(`return (${fnSrc})`)();
-            return fn({ wireVersion: 3, returnJsonString: false });
-          },
-          extractVisualAtomsInBrowser.toString(),
-        ),
-      ).rejects.toThrow(/Unsupported wireVersion/i);
+      expect(spansOut.domNodesVisited).toBeLessThanOrEqual(150);
+      expect(spansOut.coverRays).toBeLessThanOrEqual(5);
+      expect(spansOut.budgetsTruncated).toBe(true);
+      expect(spansOut.elapsedMs).toBeLessThan(process.env.CI ? 6000 : 2000);
 
       await ctx.close();
     } finally {
@@ -687,18 +675,19 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await ctx.newPage();
       await page.goto(`${baseUrl}/iframe-host-200`, { waitUntil: 'load' });
-      const v2 = await page.evaluate(extractVisualAtomsInBrowser<false, 2>, {
-        wireVersion: 2 as const,
+      const extracted = await page.evaluate(extractVisualAtomsInBrowser<false>, {
         includeCoverage: true,
         maxDomNodesVisited: 100,
         returnJsonString: false as const,
       });
-      expect(v2.wireVersion).toBe(2);
-      expect(Array.isArray(v2.capture.atoms)).toBe(true);
-      expect(v2.budgets.truncated).toBe(true);
-      expect(v2.budgets.truncatedChannels).toContain('dom-walk');
+      expect(extracted.frameId).toBe('frame:0');
+      expect(Array.isArray(extracted.atoms)).toBe(true);
+      expect(extracted.budgets?.truncated).toBe(true);
+      expect(extracted.budgets?.truncatedChannels).toContain('dom-walk');
       expect(
-        v2.witnesses.some((w) => w.kind === 'action' && w.subject.selector.includes('late-link')),
+        (extracted.witnesses ?? []).some(
+          (w) => w.kind === 'action' && w.subject.selector.includes('late-link'),
+        ),
       ).toBe(false);
       await ctx.close();
     } finally {

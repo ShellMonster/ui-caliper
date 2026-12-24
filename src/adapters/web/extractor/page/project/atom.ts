@@ -241,10 +241,22 @@ export function projectAtoms(
       asideEl,
       isUnpaintedOverlay,
     );
-    // Reuse frozen 0.8.1 v1 `isFloatingTool` wire field for out-of-flow corner dismiss buttons
-    // so zero new keys are emitted onto v1 WireAtom (100% 18752214 wire compatibility).
-    const isFloatingTool = floatingAndEdge.isFloatingTool || isCornerDismissButton || undefined;
+    const isFloatingTool = floatingAndEdge.isFloatingTool;
     const isEdgeHandle = floatingAndEdge.isEdgeHandle;
+    const rawRole = item.el.getAttribute('role')?.trim().toLowerCase() || undefined;
+    let headingLevel: number | undefined;
+    const tagHeadingMatch = /^H([1-6])$/.exec(item.el.tagName);
+    if (tagHeadingMatch) {
+      headingLevel = Number(tagHeadingMatch[1]);
+    } else if (rawRole === 'heading') {
+      const ariaLevelRaw = item.el.getAttribute('aria-level');
+      if (ariaLevelRaw !== null) {
+        const parsedLevel = Number.parseInt(ariaLevelRaw.trim(), 10);
+        if (Number.isInteger(parsedLevel) && parsedLevel >= 1 && parsedLevel <= 6) {
+          headingLevel = parsedLevel;
+        }
+      }
+    }
     const embeddedInFieldId = forms.resolveEmbeddedInFieldId(item, rawText);
     const textLineRects = extractTextLineRects(ctx, item, st);
 
@@ -341,7 +353,7 @@ export function projectAtoms(
       text: rawText || undefined,
       selector: buildSelector(item.el),
       testId: item.el.getAttribute('data-testid') ?? undefined,
-      role: item.el.getAttribute('role')?.trim().toLowerCase() || undefined,
+      role: rawRole,
       regionId: relations.getRegionId(item.el),
       ancestorAtomIds,
       inCardHeader: Boolean(getComposedClosest(item.el, defaultHeaderSelector)),
@@ -350,6 +362,8 @@ export function projectAtoms(
       inAsideContainer: inAsideContainer || undefined,
       inPageHeader: inPageHeader || undefined,
       isFloatingTool,
+      ...(isCornerDismissButton ? { isCornerDismissButton: true } : {}),
+      ...(headingLevel !== undefined ? { headingLevel } : {}),
       isEdgeHandle,
       clipsOverflow,
       isUnpaintedOverlay: isUnpaintedOverlay || undefined,

@@ -15,7 +15,7 @@ import {
 import { analyzeAtomsAndOptical084 } from '../../../core/pipeline.js';
 import type { ReportLang } from '../../../core/types/base.js';
 import type { AnalyzerOptions084 } from '../../../core/types/config.js';
-import { unpackExtractedVisualAtomsResult } from '../extractor/wire/decode.js';
+import { decodeDomExtractResult } from '../extractor/wire/decode.js';
 import {
   decodeDynamic,
   type DynamicCollectOptions,
@@ -38,8 +38,7 @@ export interface RunResponsiveSweepOptions {
   readonly analyzerOptions?: AnalyzerOptions084;
   readonly lang?: ReportLang;
   /**
-   * Optional compiled `collectDynamic` browser function (injected from linked program in Step C
-   * or `compileTestBrowserEntry` in tests). Falls back to reading media widths cleanly when omitted.
+   * Optional `collectDynamic` browser function override (defaults to the linked `collectDynamic` program).
    */
   readonly collectDynamicFn?: (opts?: DynamicCollectOptions) => DynamicCollectResult;
 }
@@ -124,7 +123,7 @@ export async function runResponsiveSweep(
         returnJsonString: true as const,
         includeWebTargets: false,
       });
-      const extracted = unpackExtractedVisualAtomsResult(rawExtract);
+      const extracted = decodeDomExtractResult(rawExtract);
 
       const core = analyzeAtomsAndOptical084({
         atoms: extracted.atoms,

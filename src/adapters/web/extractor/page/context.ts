@@ -13,9 +13,10 @@ import {
   HARD_MAX_ATOMS,
   HARD_MAX_DOM_NODES,
   HARD_MAX_ROWS_PER_TABLE,
+  MAX_WIRE_ID_LEN,
   MIN_DOM_NODES,
 } from '../wire/limits.js';
-import type { CurrentDomExtractResult, ExtractVisualAtomsOptions } from '../wire/types.js';
+import type { DomExtractOptions, DomExtractResult } from '../wire/types.js';
 
 export interface StickyPaneBounds {
   readonly leftMaxRight: number;
@@ -75,8 +76,12 @@ export const SEMANTIC_CARD_SELECTOR = 'article, fieldset, [role="region"]';
 export const OVERLAY_PRUNE_SELECTOR =
   '[role="dialog"]:not([data-toast-item]), [role="alertdialog"]:not([data-toast-item]), [data-drawer-stack-layer="true"], [role="listbox"], [role="menu"]';
 
+export type BrowserExtractOptions = DomExtractOptions & { readonly returnJsonString?: boolean };
+
 export interface ExtractorContext {
-  readonly options: ExtractVisualAtomsOptions;
+  readonly options: BrowserExtractOptions;
+  readonly frameId: string;
+  readonly frameIdTruncated: boolean;
   readonly start: number;
   readonly viewportOnly: boolean;
   readonly overscanPx: number;
@@ -98,7 +103,7 @@ export interface ExtractorContext {
   readonly defaultHeaderSelector: string;
   readonly getRect: (el: Element) => DOMRect;
   readonly getStyle: (el: Element, pseudo?: '::before' | '::after') => CSSStyleDeclaration;
-  readonly finish: (result: CurrentDomExtractResult) => CurrentDomExtractResult | string;
+  readonly finish: (result: DomExtractResult) => DomExtractResult | string;
   readonly getTableStickyPaneBounds: (tbl: Element) => StickyPaneBounds;
   readonly clippingParent: (node: HTMLElement) => HTMLElement | null;
   readonly clipVisibleBox: (el: HTMLElement, exact: boolean, r?: DOMRect) => boolean | BoxRect;
@@ -123,8 +128,12 @@ function clampLimit(value: number | undefined, fallback: number, min: number, ma
   return Math.min(max, Math.max(min, Math.floor(value)));
 }
 
-export function createExtractorContext(options: ExtractVisualAtomsOptions = {}): ExtractorContext {
+export function createExtractorContext(options: BrowserExtractOptions = {}): ExtractorContext {
   const start = performance.now();
+  const rawFrameId =
+    typeof options.frameId === 'string' && options.frameId.length > 0 ? options.frameId : 'frame:0';
+  const frameIdTruncated = rawFrameId.length > MAX_WIRE_ID_LEN;
+  const frameId = frameIdTruncated ? rawFrameId.slice(0, MAX_WIRE_ID_LEN) : rawFrameId;
   const viewportOnly = options.viewportOnly ?? true;
   const overscanPx = options.overscanPx ?? 120;
   const maxAtoms = clampLimit(options.maxAtoms, DEFAULT_MAX_ATOMS, 1, HARD_MAX_ATOMS);
@@ -155,7 +164,7 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
 
   const { getRect, getStyle } = createElementReadCache(window);
 
-  const finish = (result: CurrentDomExtractResult): CurrentDomExtractResult | string => {
+  const finish = (result: DomExtractResult): DomExtractResult | string => {
     if (options.returnJsonString !== true) return result;
     return JSON.stringify(result, (key, value) => {
       // Optional undefined properties are omitted. Reject bad measurements before
@@ -491,6 +500,8 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
 
   return {
     options,
+    frameId,
+    frameIdTruncated,
     start,
     viewportOnly,
     overscanPx,

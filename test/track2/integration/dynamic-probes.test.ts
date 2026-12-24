@@ -7,21 +7,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runFocusProbe } from '../../../src/adapters/web/dynamic/focus.js';
 import { runOverlayScrollLockShiftProbe } from '../../../src/adapters/web/dynamic/lock-shift.js';
 import { runResponsiveSweep } from '../../../src/adapters/web/dynamic/sweep.js';
-import type {
-  DynamicCollectOptions,
-  DynamicCollectResult,
-} from '../../../src/adapters/web/extractor/wire/dynamic/decode.js';
+import { collectDynamic } from '../../../src/adapters/web/programs/collectDynamic.js';
 import { handleDiff } from '../../../src/interfaces/mcp/diff/handle.js';
 import { McpInvalidParamsError } from '../../../src/interfaces/mcp/protocol.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
 import { makeBoxRect } from '../../support/step-b-fixtures.js';
 
 describe('Track 2 Integration — Real Chromium Dynamic Probes', () => {
-  const compiledDynamic = compileTestBrowserEntry<
-    DynamicCollectOptions | undefined,
-    DynamicCollectResult
-  >('src/adapters/web/extractor/page/dynamic/index.ts', 'collectDynamic');
-
   let browser: Browser;
 
   beforeAll(async () => {
@@ -221,7 +212,7 @@ describe('Track 2 Integration — Real Chromium Dynamic Probes', () => {
         maxWidths: 10,
         settleMs: 30,
         lang: 'en',
-        collectDynamicFn: compiledDynamic.fn,
+        collectDynamicFn: collectDynamic,
       });
 
       // Zero reload confirmed: page JS token survived the entire sweep
@@ -285,7 +276,7 @@ describe('Track 2 Integration — Real Chromium Dynamic Probes', () => {
 
       const resShift = await runOverlayScrollLockShiftProbe(page, {
         lang: 'en',
-        collectDynamicFn: compiledDynamic.fn,
+        collectDynamicFn: collectDynamic,
         openOverlay: async () => {
           await page.evaluate(() => {
             document.body.classList.add('locked');
@@ -313,7 +304,7 @@ describe('Track 2 Integration — Real Chromium Dynamic Probes', () => {
       await page.addStyleTag({ content: 'html { scrollbar-gutter: stable; }' });
       const resStable = await runOverlayScrollLockShiftProbe(page, {
         lang: 'en',
-        collectDynamicFn: compiledDynamic.fn,
+        collectDynamicFn: collectDynamic,
         openOverlay: async () => {
           await page.evaluate(() => {
             document.body.classList.add('locked');

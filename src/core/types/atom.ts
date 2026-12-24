@@ -41,6 +41,10 @@ export interface VisualAtom {
   readonly inPageHeader?: boolean;
   /** An independently positioned tool outside the normal flow of stacked content. */
   readonly isFloatingTool?: boolean;
+  /** An out-of-flow corner-anchored dismiss/close icon button inside a dialog/modal/card (exempt from card-padding bounds only, never overlap/crowding). */
+  readonly isCornerDismissButton?: boolean;
+  /** Semantic heading level (`1..6`) derived from `h1..h6` or `[role="heading"][aria-level]`. */
+  readonly headingLevel?: number;
   /** An out-of-flow sidebar boundary collapse handle excluded from flow Y-rails (never suppresses overlap). */
   readonly isEdgeHandle?: boolean;
   /** True when this container/control clips overflow via overflow:hidden|clip. */

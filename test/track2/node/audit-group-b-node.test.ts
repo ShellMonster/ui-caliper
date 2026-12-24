@@ -20,7 +20,7 @@ import {
   createWireExtraBudget,
   measureJsonUtf8Bytes,
 } from '../../../src/adapters/web/extractor/page/wire-budget.js';
-import { decodeExtendedExtractResult } from '../../../src/adapters/web/extractor/wire/decode-extended.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { selectorPosition } from '../../../src/adapters/web/page-shared/selectors.js';
 import { detectAuthRedirect } from '../../../src/adapters/web/scan/document.js';
 
@@ -96,7 +96,7 @@ describe('Audit Group B — Node Runtime, Wire IPC, XML Scanner & CDP Proxy (Ite
     expect(Buffer.byteLength(JSON.stringify(kept), 'utf8')).toBeLessThanOrEqual(50_000);
   });
 
-  it('#18: decodeExtendedWirePayload rejects facts remapping a main-document atom A-1 into a child-frame scope', () => {
+  it('#18: decodeDomExtractResult rejects child frame scope without parent and rejects legacy facts side-table', () => {
     const atom = {
       id: 'A-1',
       kind: 'control',
@@ -116,30 +116,35 @@ describe('Audit Group B — Node Runtime, Wire IPC, XML Scanner & CDP Proxy (Ite
       transform: [1, 0, 0, 1, 0, 0],
       clip: { left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800, midX: 640, midY: 400 },
     };
-    const childScope = {
+    const orphanChildScope = {
       id: 'frame:1',
-      parent: 'doc:0',
       kind: 'frame',
       compareGroup: 'frame:1',
       transform: [1, 0, 0, 1, 20, 20],
       clip: { left: 20, top: 20, right: 420, bottom: 320, width: 400, height: 300, midX: 220, midY: 170 },
     };
-    const payload = {
-      wireVersion: 2,
+    const stats = {
+      domNodesVisited: 10,
+      prunedSubtrees: 0,
+      tableRowsSampled: 0,
+      virtualItemsSampled: 0,
+      extractTimeMs: 1,
+      budgetReached: false,
+      stopReason: 'complete',
+      candidatesSampled: 1,
+      probedOpticalAtomIds: [],
+      supplementalNodesVisited: 0,
+      supplementalBudgetReached: false,
+      signalNodesIndexed: 2,
+      textNodesScanned: 0,
+      clipScanned: 0,
+    };
+    const payloadOrphanFrame = {
       frameId: 'frame:0',
-      capture: {
-        atoms: [atom],
-        viewport: { width: 1280, height: 800 },
-        stats: {
-          domNodesVisited: 10,
-          prunedSubtrees: 0,
-          tableRowsSampled: 0,
-          virtualItemsSampled: 0,
-          extractTimeMs: 1,
-        },
-      },
-      scopes: [rootScope, childScope],
-      facts: [{ scope: 'frame:1', id: 'A-1', role: 'subject' }],
+      atoms: [atom],
+      viewport: { width: 1280, height: 800 },
+      stats,
+      scopes: [rootScope, orphanChildScope],
       witnesses: [],
       budgets: {
         coverCandidates: 0,
@@ -149,7 +154,14 @@ describe('Audit Group B — Node Runtime, Wire IPC, XML Scanner & CDP Proxy (Ite
         truncatedChannels: [],
       },
     };
-    expect(() => decodeExtendedExtractResult(payload)).toThrow(/remaps main-document atom/i);
+    expect(() => decodeDomExtractResult(payloadOrphanFrame)).toThrow(/must declare a parent scope/i);
+    expect(() =>
+      decodeDomExtractResult({
+        ...payloadOrphanFrame,
+        scopes: [rootScope],
+        facts: [{ scope: 'doc:0', id: 'A-1', role: 'subject' }],
+      }),
+    ).toThrow(/Unknown DOM extraction field/i);
   });
 
   it('#19: loadProtectedStorageState rejects a writer-less FIFO immediately without blocking', async () => {

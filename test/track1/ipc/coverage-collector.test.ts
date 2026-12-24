@@ -1,22 +1,16 @@
 import { runInNewContext } from 'node:vm';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CollectCoverageOptions, CollectCoveragePayload } from '../../../src/adapters/web/extractor/page/coverage/index.js';
-import { decodeCoverage } from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
+import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { decodePng } from '../../../src/core/png-codec.js';
 import {
   evaluateGluedDoubleVButtons,
   runCoverage,
 } from '../../../src/core/rules/coverage/run.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
 import { makeFrozenPageContext } from '../../support/step-b-fixtures.js';
 
-const compiled = compileTestBrowserEntry<CollectCoverageOptions, CollectCoveragePayload | string>(
-  'src/adapters/web/extractor/page/coverage/index.ts',
-  'collectCoverage',
-);
-
-describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Chromium)', () => {
+describe('Track B1 — Unified Browser Coverage Collection (Null-Prototype VM & Unshimmed Chromium)', () => {
   let browser: Browser;
 
   beforeAll(async () => {
@@ -27,27 +21,29 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
     await browser?.close();
   });
 
-  it('compiles to a genuine closed browser function executable in null-prototype VM', () => {
-    expect(Object.hasOwn(compiled.fn, 'toString')).toBe(false);
-    expect(Function.prototype.toString.call(compiled.fn)).toBe(compiled.source);
+  it('links to a genuine closed browser function executable in null-prototype VM', () => {
+    const source = Function.prototype.toString.call(extractVisualAtomsInBrowser);
+    expect(Object.hasOwn(extractVisualAtomsInBrowser, 'toString')).toBe(false);
+    expect(String(extractVisualAtomsInBrowser)).toBe(source);
 
-    const vmFn = runInNewContext(`(${compiled.source})`, Object.create(null), {
+    const vmFn = runInNewContext(`(${source})`, Object.create(null), {
       timeout: 1500,
       contextCodeGeneration: { strings: false, wasm: false },
     });
     expect(typeof vmFn).toBe('function');
 
     const env = {
-      window: { innerWidth: 1024, innerHeight: 768 },
+      performance: { now: () => 1 },
+      window: { innerWidth: 1024, innerHeight: 768, getComputedStyle: () => ({}) },
       document: { documentElement: {}, body: {}, querySelector: () => null },
     };
     const raw = runInNewContext(
-      `(${compiled.source})({ rootSelector: "#missing", returnJsonString: true })`,
+      `(${source})({ rootSelector: "#missing", includeCoverage: true, returnJsonString: true })`,
       env,
       { timeout: 1500, contextCodeGeneration: { strings: false, wasm: false } },
     ) as string;
-    const decoded = decodeCoverage(raw);
-    expect(decoded.wireVersion).toBe(2);
+    const decoded = decodeDomExtractResult(raw);
+    expect(decoded.frameId).toBe('frame:0');
     expect(decoded.witnesses).toEqual([]);
   });
 
@@ -75,17 +71,20 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
         <div class="thumb-alpha"></div>
       </article>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      const covers = decoded.witnesses.filter((w) => w.kind === 'cover');
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      const covers = (decoded.witnesses ?? []).filter((w) => w.kind === 'cover');
       expect(covers).toHaveLength(1);
       expect(covers[0].subject.selector).toContain('#buried-tag');
       expect(covers[0].front.selector).toContain('#opaque-front');
 
       const evalOut = runCoverage(
         makeFrozenPageContext({
-          scopes: decoded.scopes,
-          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+          scopes: decoded.scopes ?? [],
+          witnesses: { state: 'measured', data: decoded.witnesses ?? [], truncated: false },
         }),
       );
       expect(evalOut.candidates.filter((c) => c.rule === 'sibling-text-occluded')).toHaveLength(1);
@@ -107,9 +106,12 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
       </div>
       <p>This is a longer running paragraph with an <a id="prose-link" href="#docs">inline link</a> inside body copy.</p>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      const actions = decoded.witnesses.filter((w) => w.kind === 'action');
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      const actions = (decoded.witnesses ?? []).filter((w) => w.kind === 'action');
       expect(actions.some((a) => a.subject.selector === '#del-link')).toBe(true);
       expect(actions.some((a) => a.subject.selector === '#prose-link')).toBe(false);
       expect(actions.some((a) => a.subject.selector === '#disabled-btn')).toBe(false);
@@ -151,9 +153,12 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
         ctx2.fillRect(150, 75, 4, 4);
       </script>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      const plots = decoded.witnesses.filter((w) => w.kind === 'plot');
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      const plots = (decoded.witnesses ?? []).filter((w) => w.kind === 'plot');
       expect(plots).toHaveLength(2);
 
       const pngBuf = await page.screenshot({ type: 'png' });
@@ -163,8 +168,8 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
           width: 1024,
           height: 768,
           scaleFactor: 1,
-          scopes: decoded.scopes,
-          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+          scopes: decoded.scopes ?? [],
+          witnesses: { state: 'measured', data: decoded.witnesses ?? [], truncated: false },
         }),
         { pixels: img },
       );
@@ -189,9 +194,12 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
       <div id="ok-date" class="wide">2026-10-31</div>
       <code id="code-date" class="narrow" style="display:block">2026-10-31</code>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      const breaks = decoded.witnesses.filter((w) => w.kind === 'break');
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      const breaks = (decoded.witnesses ?? []).filter((w) => w.kind === 'break');
       expect(breaks.some((b) => b.subject.selector === '#broken-date' && b.token === 'date')).toBe(true);
       expect(breaks.some((b) => b.subject.selector === '#ok-date')).toBe(false);
       expect(breaks.some((b) => b.subject.selector === '#code-date')).toBe(false);
@@ -220,9 +228,12 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
         </tr></thead><tbody><tr><td>Row</td><td>100</td><td>编辑</td></tr></tbody></table>
       </div>`);
 
-      const raw0 = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const dec0 = decodeCoverage(raw0);
-      const pins0 = dec0.witnesses.filter((w) => w.kind === 'pin');
+      const raw0 = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const dec0 = decodeDomExtractResult(raw0);
+      const pins0 = (dec0.witnesses ?? []).filter((w) => w.kind === 'pin');
       expect(pins0).toHaveLength(1);
       expect(pins0[0].side).toBe('right');
       expect(pins0[0].subject.selector).toBe('#th-threshold');
@@ -231,9 +242,12 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
       await page.evaluate(() => {
         document.getElementById('scroller')!.scrollLeft = 40;
       });
-      const raw1 = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const dec1 = decodeCoverage(raw1);
-      expect(dec1.witnesses.filter((w) => w.kind === 'pin')).toHaveLength(0);
+      const raw1 = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const dec1 = decodeDomExtractResult(raw1);
+      expect((dec1.witnesses ?? []).filter((w) => w.kind === 'pin')).toHaveLength(0);
     } finally {
       await page.close();
     }
@@ -271,14 +285,17 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
         </section>
       </div>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
 
-      expect(decoded.modalScope.scopedToModal).toBe(true);
-      expect(decoded.modalScope.modalKind).toBe('side-drawer');
-      expect(decoded.modalScope.hasBackdrop).toBe(true);
+      expect(decoded.coverage?.modalScope.scopedToModal).toBe(true);
+      expect(decoded.coverage?.modalScope.modalKind).toBe('side-drawer');
+      expect(decoded.coverage?.modalScope.hasBackdrop).toBe(true);
 
-      const gluedOut = evaluateGluedDoubleVButtons(decoded.buttonCorners);
+      const gluedOut = evaluateGluedDoubleVButtons(decoded.coverage?.buttonCorners ?? []);
       expect(gluedOut.candidates).toHaveLength(1);
       expect(gluedOut.candidates[0].anchor.selector).toBe('#btn-cancel');
       expect(gluedOut.candidates[0].subject.selector).toBe('#btn-edit');
@@ -316,11 +333,14 @@ describe('Track B1 — Browser collectCoverage (Null-Prototype VM & Unshimmed Ch
         };
       });
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
 
-      expect(decoded.scopes.some((s) => s.kind === 'frame')).toBe(true);
-      const frameAction = decoded.witnesses.find(
+      expect((decoded.scopes ?? []).some((s) => s.kind === 'frame')).toBe(true);
+      const frameAction = (decoded.witnesses ?? []).find(
         (w) => w.kind === 'action' && w.subject.selector === '#frame-del',
       );
       expect(frameAction).toBeDefined();

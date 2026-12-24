@@ -1,6 +1,6 @@
 import { parseCssRgba } from '../../page-shared/paint.js';
 import { round2 } from '../../page-shared/realm.js';
-import type { CurrentDomExtractResult } from '../wire/types.js';
+import type { DomExtractResult } from '../wire/types.js';
 import type { ExtractorContext } from './context.js';
 
 const APP_LANDMARK_SEL =
@@ -142,7 +142,7 @@ function isModalRootOverlay(ctx: ExtractorContext, el: HTMLElement): boolean {
  * Resolves `ctx.rootScope`, `ctx.hasExplicitRoot`, and `ctx.scopedToModal`.
  * Returns an early empty result when an explicit `rootSelector` matches nothing.
  */
-export function resolveExtractionRoot(ctx: ExtractorContext): CurrentDomExtractResult | null {
+export function resolveExtractionRoot(ctx: ExtractorContext): DomExtractResult | null {
   let rootScope: HTMLElement | null = null;
   let hasExplicitRoot = false;
   if (ctx.rootSelector) {
@@ -154,6 +154,7 @@ export function resolveExtractionRoot(ctx: ExtractorContext): CurrentDomExtractR
     }
     if (!rootScope) {
       return {
+        frameId: ctx.frameId,
         viewport: { width: ctx.vw, height: ctx.vh },
         atoms: [],
         stats: {

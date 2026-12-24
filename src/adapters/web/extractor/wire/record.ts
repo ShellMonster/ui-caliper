@@ -245,15 +245,28 @@ export function assertObjectByteBudget(root: unknown, maxBytes: number, label: s
     addBytes(2);
 
     if (Array.isArray(obj)) {
+      if (Object.getPrototypeOf(obj) !== Array.prototype) {
+        throw new TypeError(`Non-plain array prototype in ${label}`);
+      }
       if (Object.getOwnPropertySymbols(obj).length > 0) {
         throw new TypeError(`${label} must not contain symbol keys`);
       }
       const n = obj.length;
+      for (const key of Object.getOwnPropertyNames(obj)) {
+        if (key === 'length') continue;
+        const idx = Number(key);
+        if (!Number.isSafeInteger(idx) || idx < 0 || idx >= n || String(idx) !== key) {
+          throw new TypeError(`Unexpected extra property ${key} in ${label}`);
+        }
+      }
       if (n > 1) addBytes(n - 1);
       for (let i = n - 1; i >= 0; i--) {
+        if (!Object.prototype.hasOwnProperty.call(obj, i)) {
+          throw new TypeError(`Sparse array hole not allowed in ${label}`);
+        }
         const desc = Object.getOwnPropertyDescriptor(obj, i);
         if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-          throw new TypeError(`${label} contains sparse array hole or accessor entry`);
+          throw new TypeError(`Accessor property not allowed in ${label}`);
         }
         stack.push(desc.value);
       }

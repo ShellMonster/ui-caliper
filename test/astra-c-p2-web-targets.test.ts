@@ -1,7 +1,7 @@
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractVisualAtomsInBrowser as extract } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
-import { unpackExtractedVisualAtomsResult as unpack } from '../src/adapters/web/extractor/wire/decode.js';
+import { decodeDomExtractResult as unpack } from '../src/adapters/web/extractor/wire/decode.js';
 import type { DomExtractResult } from '../src/adapters/web/extractor/wire/types.js';
 import { analyzeAtomsAndOptical, type VisualAtom } from '../src/index.js';
 import { makeBoxRect } from '../src/core/geometry.js';
@@ -199,7 +199,7 @@ const stats = {
 
 it.each(['object', 'JSON'])('rejects impossible Web target evidence over %s IPC', transport => {
   const check = (patch: Partial<DomExtractResult>) => {
-    const result = { viewport, atoms: [], stats, ...patch };
+    const result = { frameId: 'frame:0', viewport, atoms: [], stats, ...patch };
     return unpack(transport === 'object' ? result : JSON.stringify(result));
   };
   expect(check({ webTargets: targets.slice(0, 8) }).webTargets).toHaveLength(8);

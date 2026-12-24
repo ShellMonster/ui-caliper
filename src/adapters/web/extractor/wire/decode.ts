@@ -1,27 +1,95 @@
+import type {
+  StandardsStyleFacts,
+  StandardsWorkspaceFacts,
+} from '../../../../core/advisories/types.js';
 import { validateViewportDimensions } from '../../../../core/geometry.js';
 import { atomCheck } from './atom.js';
+import { decodeCoverage, type DecodedCoveragePayload } from './coverage/decode.js';
+import { decodeDynamic, type DynamicStyleFacts } from './dynamic/decode.js';
 import {
   HARD_MAX_ATOMS,
   MAX_OPTICAL_OCCLUSIONS_WEB,
   MAX_TARGET_ATTEMPTS,
   MAX_TARGET_PROBES,
-  MAX_WIRE_V2_TOTAL_BYTES,
+  MAX_WIRE_EXTRA_BYTES,
+  MAX_WIRE_ID_LEN,
+  MAX_WIRE_TOTAL_BYTES,
 } from './limits.js';
 import {
   array,
+  assertClosedPlainObject,
+  assertObjectByteBudget,
   assertWirePayloadByteBudget,
   boolean,
   boundedCount,
   box,
   count,
   record,
+  type Check,
 } from './record.js';
 import { pageSignalsCheck } from './signals.js';
+import { decodeStandards } from './standards/decode.js';
 import { statsCheck, validateSamplingStatsInvariants } from './stats.js';
-import type { ExtractedVisualAtomsResult } from './types.js';
+import type { DomExtractResult } from './types.js';
 
-const extractedResult = record(
+export { MAX_WIRE_EXTRA_BYTES, MAX_WIRE_TOTAL_BYTES };
+
+export interface DecodeDomExtractOptions {
+  /**
+   * When true (standards-only extraction), optional `workspace`/`styles` decode errors
+   * degrade gracefully to core extraction AFTER full byte-budget (16 MiB total / 2 MiB extra),
+   * closed-object, `frameId`, core geometry/stats, and `coverage` validation succeed.
+   */
+  readonly allowOptionalStandardsFallback?: boolean;
+}
+
+const CORE_TOP_KEYS: ReadonlySet<string> = new Set([
+  'frameId',
+  'viewport',
+  'atoms',
+  'stats',
+  'pageMeta',
+  'opticalOcclusions',
+  'webTargets',
+  'webTargetsTruncated',
+  'webTargetBudget',
+]);
+
+const EXTENDED_TOP_KEYS: ReadonlySet<string> = new Set([
+  'scopes',
+  'witnesses',
+  'coverage',
+  'workspace',
+  'styles',
+  'dynamicStyles',
+  'budgets',
+]);
+
+const ALLOWED_TOP_KEYS: ReadonlySet<string> = new Set([
+  ...CORE_TOP_KEYS,
+  ...EXTENDED_TOP_KEYS,
+]);
+
+const ALLOWED_COVERAGE_KEYS: ReadonlySet<string> = new Set([
+  'buttonCorners',
+  'recallFacts',
+  'modalScope',
+  'frameSkips',
+]);
+
+const nonEmptyFrameId: Check = (value, path) => {
+  if (typeof value !== 'string' || value.length === 0) return false;
+  if (value.length > MAX_WIRE_ID_LEN) {
+    throw new RangeError(`${path} exceeds max length ${MAX_WIRE_ID_LEN}`);
+  }
+  return true;
+};
+
+const passThrough: Check = () => true;
+
+const extractedResultCheck = record(
   {
+    frameId: nonEmptyFrameId,
     viewport: record({ width: count, height: count }),
     stats: statsCheck,
     atoms: array(atomCheck, HARD_MAX_ATOMS),
@@ -35,33 +103,74 @@ const extractedResult = record(
     }),
     pageMeta: pageSignalsCheck,
     opticalOcclusions: array(box, MAX_OPTICAL_OCCLUSIONS_WEB),
+    scopes: passThrough,
+    witnesses: passThrough,
+    coverage: passThrough,
+    workspace: passThrough,
+    styles: passThrough,
+    dynamicStyles: passThrough,
+    budgets: passThrough,
   },
 );
 
-/** Node-side boundary for both structured and string evaluate results. */
-export function unpackExtractedVisualAtomsResult(
-  raw: ExtractedVisualAtomsResult | string,
-): ExtractedVisualAtomsResult {
-  const parsed =
-    typeof raw === 'string'
-      ? assertWirePayloadByteBudget(raw, MAX_WIRE_V2_TOTAL_BYTES, 'DOM extraction wire payload')
-      : raw;
-  const result = parsed as ExtractedVisualAtomsResult;
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
-    throw new TypeError('Invalid DOM extraction atoms');
-  }
-  if (!extractedResult(result, 'result')) {
+/**
+ * Unified Node-side boundary for both structured and JSON-string DOM extraction results.
+ * - Enforces 16 MiB total & 2 MiB extended-channel byte budgets on BOTH JSON strings and plain objects.
+ * - Enforces the 2 MiB extra budget ONCE before structural errors so oversized malformed sections fail with RangeError.
+ * - Validates closed top-level keys, core atoms/viewport/stats/targets, and optional extended channels in one pass.
+ */
+export function decodeDomExtractResult(
+  raw: unknown,
+  options: DecodeDomExtractOptions = {},
+): DomExtractResult {
+  const parsed = assertWirePayloadByteBudget(
+    raw,
+    MAX_WIRE_TOTAL_BYTES,
+    'DOM extraction wire payload',
+  );
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new TypeError('Invalid DOM extraction result');
   }
-  if (typeof raw !== 'string') {
-    assertWirePayloadByteBudget(result, MAX_WIRE_V2_TOTAL_BYTES, 'DOM extraction wire payload');
+  const proto = Object.getPrototypeOf(parsed);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError('DOM extraction result must have Object or null prototype');
   }
+
+  // Enforce the 2 MiB extra-channel byte budget BEFORE structural key/field checks so an oversized
+  // malformed workspace or unknown-field extended payload always fails with a RangeError budget error.
+  const rawRecord = parsed as Record<string, unknown>;
+  const rawExtra: Record<string, unknown> = Object.create(null);
+  let hasNonCoreKey = false;
+  let hasExtendedChannel = false;
+  for (const key of Object.getOwnPropertyNames(rawRecord)) {
+    if (CORE_TOP_KEYS.has(key)) continue;
+    const desc = Object.getOwnPropertyDescriptor(rawRecord, key);
+    if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+      throw new TypeError(`Accessor property result.${key} is not allowed`);
+    }
+    if (desc.value !== undefined) {
+      rawExtra[key] = desc.value;
+      hasNonCoreKey = true;
+      if (EXTENDED_TOP_KEYS.has(key)) hasExtendedChannel = true;
+    }
+  }
+  if (hasNonCoreKey) {
+    assertObjectByteBudget(rawExtra, MAX_WIRE_EXTRA_BYTES, 'DOM extraction extra wire payload');
+  }
+
+  assertClosedPlainObject(parsed, 'result', ALLOWED_TOP_KEYS, 'Unknown DOM extraction field');
+
+  if (!extractedResultCheck(parsed, 'result')) {
+    throw new TypeError('Invalid DOM extraction result');
+  }
+
+  const result = parsed as unknown as DomExtractResult;
   validateViewportDimensions(result.viewport);
   const stats = result.stats;
-  if (stats.candidatesSampled !== undefined && stats.candidatesSampled < result.atoms.length) {
+  if (stats.candidatesSampled < result.atoms.length) {
     throw new RangeError('stats.candidatesSampled is less than atoms.length');
   }
-  const visited = stats.domNodesVisited + (stats.supplementalNodesVisited ?? 0);
+  const visited = stats.domNodesVisited + stats.supplementalNodesVisited;
   if (stats.prunedSubtrees > visited) {
     throw new RangeError('stats.prunedSubtrees exceeds visited nodes');
   }
@@ -76,26 +185,17 @@ export function unpackExtractedVisualAtomsResult(
   }
   const targets = result.webTargets;
   if (targets || result.webTargetsTruncated || result.webTargetBudget) {
-    // The T1 index shares the primary walk and maxAtoms, never supplemental visits.
-    // A completed visual walk only puts a lower bound on the configured cap.
-    // Truncation requires an additional indexed target beyond that cap.
     if (!targets) throw new TypeError('webTargetsTruncated requires webTargets');
-    const indexed = Math.min(
-      stats.signalNodesIndexed ?? stats.domNodesVisited,
-      stats.domNodesVisited,
-    );
+    const indexed = Math.min(stats.signalNodesIndexed, stats.domNodesVisited);
     const limit = stats.stopReason === 'max-atoms' ? stats.candidatesSampled : HARD_MAX_ATOMS;
     if (targets.length > indexed || targets.length > limit) {
       throw new RangeError('webTargets.length exceeds indexed nodes or maxAtoms');
     }
     if (result.webTargetBudget) {
       const { attempted, probes } = result.webTargetBudget;
-      // A miss consumes all five rays. The next target must exist and either
-      // the attempt cap was reached or fewer than five probes remained.
       const minProbes = (attempted - targets.length) * 5 + targets.length;
       if (
         !result.webTargetsTruncated ||
-        stats.stopReason === undefined ||
         attempted < targets.length ||
         attempted >= indexed ||
         targets.length >= limit ||
@@ -111,7 +211,7 @@ export function unpackExtractedVisualAtomsResult(
         targets.length >= indexed ||
         (stats.stopReason === 'max-atoms'
           ? targets.length !== limit
-          : targets.length <= (stats.candidatesSampled ?? 0)))
+          : targets.length <= stats.candidatesSampled))
     ) {
       throw new TypeError('Inconsistent webTargetsTruncated and target sampling counts');
     }
@@ -121,7 +221,6 @@ export function unpackExtractedVisualAtomsResult(
         throw new TypeError('Empty or duplicate webTargets[].id');
       }
       targetIds.add(target.id);
-      // The wire box validator already checks finiteness and geometric consistency.
       for (const r of [target.rect, target.hitRect, target.visibleRect, target.visualRect]) {
         if (r && (r.width <= 0 || r.height <= 0 || r.left >= r.right || r.top >= r.bottom)) {
           throw new RangeError('webTargets[] bounds must have positive area');
@@ -130,5 +229,105 @@ export function unpackExtractedVisualAtomsResult(
     }
   }
   validateSamplingStatsInvariants(stats, ids, visited);
-  return result;
+
+  if (!hasExtendedChannel) {
+    return result;
+  }
+
+  let rawCoverageExtras: Record<string, unknown> | undefined;
+  if (parsed.coverage !== undefined) {
+    assertClosedPlainObject(parsed.coverage, 'result.coverage', ALLOWED_COVERAGE_KEYS);
+    rawCoverageExtras = parsed.coverage;
+  }
+
+  const decodedCoverage: DecodedCoveragePayload = decodeCoverage({
+    frameId: result.frameId,
+    scopes: parsed.scopes,
+    witnesses: parsed.witnesses,
+    buttonCorners: rawCoverageExtras ? rawCoverageExtras.buttonCorners : [],
+    recallFacts: rawCoverageExtras ? rawCoverageExtras.recallFacts : [],
+    modalScope: rawCoverageExtras
+      ? rawCoverageExtras.modalScope
+      : { scopedToModal: false, modalKind: 'none', hasBackdrop: false },
+    frameSkips: rawCoverageExtras ? rawCoverageExtras.frameSkips : [],
+    budgets: parsed.budgets,
+  });
+
+  const rootDocScopes = decodedCoverage.scopes.filter(
+    (s) => s.kind === 'document' && s.parent === undefined,
+  );
+  if (rootDocScopes.length > 1) {
+    throw new TypeError('result.scopes must contain at most one root document scope');
+  }
+  if (result.atoms.length > 0 && rootDocScopes.length === 0) {
+    throw new TypeError(
+      'result.scopes must contain a root scope with kind "document" and no parent for main-document atoms',
+    );
+  }
+  for (const s of decodedCoverage.scopes) {
+    if (s.kind === 'frame' && s.parent === undefined) {
+      throw new TypeError(`Child frame scope "${s.id}" must declare a parent scope`);
+    }
+  }
+
+  let workspace: StandardsWorkspaceFacts | undefined;
+  let styles: StandardsStyleFacts | undefined;
+  if (parsed.workspace !== undefined || parsed.styles !== undefined) {
+    try {
+      const decodedStd = decodeStandards({
+        version: 1,
+        ...(parsed.workspace !== undefined ? { workspace: parsed.workspace } : {}),
+        ...(parsed.styles !== undefined ? { styles: parsed.styles } : {}),
+      });
+      workspace = decodedStd.workspace;
+      styles = decodedStd.styles;
+    } catch (err) {
+      if (
+        !options.allowOptionalStandardsFallback ||
+        (err instanceof RangeError && /exceeds limit/i.test(err.message))
+      ) {
+        throw err;
+      }
+    }
+  }
+
+  let dynamicStyles: DynamicStyleFacts | undefined;
+  if (parsed.dynamicStyles !== undefined) {
+    const decodedDyn = decodeDynamic({
+      styles: parsed.dynamicStyles,
+    });
+    dynamicStyles = decodedDyn.styles;
+  }
+
+  return {
+    frameId: decodedCoverage.frameId,
+    viewport: result.viewport,
+    atoms: result.atoms,
+    stats: result.stats,
+    ...(result.pageMeta !== undefined ? { pageMeta: result.pageMeta } : {}),
+    ...(result.opticalOcclusions !== undefined
+      ? { opticalOcclusions: result.opticalOcclusions }
+      : {}),
+    ...(result.webTargets !== undefined ? { webTargets: result.webTargets } : {}),
+    ...(result.webTargetsTruncated !== undefined
+      ? { webTargetsTruncated: result.webTargetsTruncated }
+      : {}),
+    ...(result.webTargetBudget !== undefined ? { webTargetBudget: result.webTargetBudget } : {}),
+    scopes: decodedCoverage.scopes,
+    witnesses: decodedCoverage.witnesses,
+    ...(rawCoverageExtras !== undefined
+      ? {
+          coverage: {
+            buttonCorners: decodedCoverage.buttonCorners,
+            recallFacts: decodedCoverage.recallFacts,
+            modalScope: decodedCoverage.modalScope,
+            frameSkips: decodedCoverage.frameSkips,
+          },
+        }
+      : {}),
+    ...(workspace !== undefined ? { workspace } : {}),
+    ...(styles !== undefined ? { styles } : {}),
+    ...(dynamicStyles !== undefined ? { dynamicStyles } : {}),
+    budgets: decodedCoverage.budgets,
+  };
 }

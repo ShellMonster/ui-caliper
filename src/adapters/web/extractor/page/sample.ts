@@ -20,7 +20,7 @@ import type { SvgReader } from './read/svg.js';
 import type { TextReader } from './read/text.js';
 import { canDescendShadow, shouldPruneUnassignedLightDomChild } from './shadow.js';
 import { createSvgIslandVisitor } from './svg-islands.js';
-import type { V2DomCollector } from './v2-collect.js';
+import type { ExtraDomCollector } from './extra-collect.js';
 import { createRowBudgetTracker } from './virtual.js';
 import {
   createNoticeContentTracker,
@@ -69,7 +69,7 @@ export function sampleDom(
   ctx: ExtractorContext,
   svg: SvgReader,
   textReader: TextReader,
-  v2Collector?: V2DomCollector,
+  v2Collector?: ExtraDomCollector,
 ): SampleResult {
   const { rootScope, hasExplicitRoot, vw, vh, minX, maxX, minY, maxY, viewportOnly, getRect, getStyle } = ctx;
   if (v2Collector && rootScope) {

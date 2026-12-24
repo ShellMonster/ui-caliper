@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { extractVisualAtomsInBrowser as extract } from '../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
-import { unpackExtractedVisualAtomsResult as unpack } from '../src/adapters/web/extractor/wire/decode.js';
+import { decodeDomExtractResult as unpack } from '../src/adapters/web/extractor/wire/decode.js';
 import type { DomExtractResult } from '../src/adapters/web/extractor/wire/types.js';
 import { evalLayerProbe, validateLayerProbeResult } from '../src/adapters/web/layer-probe/invoke.js';
 import { runLayerBrowserProbe } from '../src/adapters/web/programs/runLayerBrowserProbe.js';
@@ -265,16 +265,14 @@ describe('single-evaluate DOM transport and sampling', () => {
     expect((await page.evaluate(extract, { maxAtoms: 1 })).atoms).toEqual([]);
   });
 
-  it('preserves unknown evidence on legacy objects and rejects partial sampling stats', async () => {
+  it('rejects pre-0.8.1 5-field legacy stats and partial sampling stats unconditionally', async () => {
     await page.setContent(button);
     const result = await page.evaluate(extract, {});
     const { domNodesVisited, prunedSubtrees, tableRowsSampled, virtualItemsSampled, extractTimeMs } = result.stats;
     const stats = { domNodesVisited, prunedSubtrees, tableRowsSampled, virtualItemsSampled, extractTimeMs };
-    const legacy: DomExtractResult = { ...result, stats };
-    expect(unpack(legacy)).toBe(legacy);
-    expect(unpack(JSON.stringify(legacy)).stats).toStrictEqual(stats);
-    expect(unpack(legacy).stats.stopReason).toBeUndefined();
-    expect(unpack(legacy).stats.probedOpticalAtomIds).toBeUndefined();
+    const legacy = { ...result, stats };
+    expect(() => unpack(legacy)).toThrow(/stats/);
+    expect(() => unpack(JSON.stringify(legacy))).toThrow(/stats/);
     for (const patch of [{ budgetReached: false }, { stopReason: 'complete' }, { probedOpticalAtomIds: [] },
       { extractTimeMs: null }, { domNodesVisited: '1' }]) {
       expect(() => unpack(JSON.stringify({ ...legacy, stats: { ...stats, ...patch } }))).toThrow(/stats/);
@@ -366,15 +364,15 @@ describe('single-evaluate DOM transport and sampling', () => {
           [builtEntry, builtDecode],
         ]) {
           const { extractVisualAtomsInBrowser } = await import(entryPath);
-          const { unpackExtractedVisualAtomsResult } = await import(decodePath);
+          const { decodeDomExtractResult } = await import(decodePath);
           const page = await browser.newPage();
           await page.setContent('<button>Button</button>');
           const raw = await page.evaluate(extractVisualAtomsInBrowser, { returnJsonString: true });
           assert.equal(typeof raw, 'string');
-          assert.equal(unpackExtractedVisualAtomsResult(raw).atoms.length, 1);
-          assert.equal(unpackExtractedVisualAtomsResult(raw).webTargets, undefined);
+          assert.equal(decodeDomExtractResult(raw).atoms.length, 1);
+          assert.equal(decodeDomExtractResult(raw).webTargets, undefined);
           const targets = await page.evaluate(extractVisualAtomsInBrowser, { includeWebTargets: true, returnJsonString: true });
-          assert.equal(unpackExtractedVisualAtomsResult(targets).webTargets.length, 1);
+          assert.equal(decodeDomExtractResult(targets).webTargets.length, 1);
         }
       } finally {
         rmSync(root, { recursive: true, force: true });

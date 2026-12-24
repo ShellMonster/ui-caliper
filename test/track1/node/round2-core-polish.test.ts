@@ -104,7 +104,6 @@ function makeCtx(
       },
     ],
     atoms,
-    facts: [],
     witnesses: { state: 'measured', data: witnesses, truncated: false },
     masks: { state: 'measured', data: [], truncated: false },
     targets: { state: 'not-run', reason: 'test' },

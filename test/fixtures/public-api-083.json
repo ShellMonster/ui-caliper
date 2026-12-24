@@ -158,7 +158,6 @@
     "ExtendedRuleDeltaKind",
     "ExtendedRuleDescriptor",
     "ExtendedScanView",
-    "ExtractVisualAtomsV2Options",
     "ExtractionConfidence",
     "FindingAxis",
     "FindingChange",
@@ -278,7 +277,6 @@
     "ViewportPreset",
     "VisualAtom",
     "WebScanTimings",
-    "WireV2DomExtractResult",
     "Witness",
     "WriteReportResult"
   ],

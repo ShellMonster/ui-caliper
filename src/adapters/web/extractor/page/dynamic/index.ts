@@ -27,7 +27,6 @@ export function collectDynamic(options?: DynamicCollectOptions): DynamicCollectR
   const doc = typeof document !== 'undefined' ? document : null;
   if (!doc) {
     return {
-      wireVersion: 2,
       ...(includeStyles
         ? {
             styles: {
@@ -81,7 +80,6 @@ export function collectDynamic(options?: DynamicCollectOptions): DynamicCollectR
   const cache = createElementReadCache(win);
 
   return {
-    wireVersion: 2,
     ...(includeStyles
       ? {
           styles: collectStyleFactsInBrowser(doc, {

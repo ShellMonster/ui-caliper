@@ -1,22 +1,13 @@
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type {
-  CollectCoverageOptions,
-  CollectCoveragePayload,
-} from '../../../src/adapters/web/extractor/page/coverage/index.js';
-import { decodeCoverage } from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
+import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { decodePng } from '../../../src/core/png-codec.js';
 import {
   evaluateGluedDoubleVButtons,
   runCoverage,
 } from '../../../src/core/rules/coverage/run.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
 import { makeFrozenPageContext } from '../../support/step-b-fixtures.js';
-
-const compiled = compileTestBrowserEntry<CollectCoverageOptions, CollectCoveragePayload | string>(
-  'src/adapters/web/extractor/page/coverage/index.ts',
-  'collectCoverage',
-);
 
 describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)', () => {
   let browser: Browser;
@@ -68,16 +59,19 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
       });
       await page.frameLocator('#f-depth1').frameLocator('#f-depth2').locator('#d2-link').waitFor({ state: 'visible' });
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      // decodeCoverage enforces unique witness subject IDs AND unique recall IDs across all frames!
-      const decoded = decodeCoverage(raw);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      // decodeDomExtractResult enforces unique witness subject IDs AND unique recall IDs across all frames!
+      const decoded = decodeDomExtractResult(raw);
 
       // Depth-1 and Depth-2 frame scopes both discovered
-      expect(decoded.scopes.some((s) => s.id === 'doc:0/frame:1')).toBe(true);
-      expect(decoded.scopes.some((s) => s.parent === 'doc:0/frame:1' && s.kind === 'frame')).toBe(true);
+      expect((decoded.scopes ?? []).some((s) => s.id === 'doc:0/frame:1')).toBe(true);
+      expect((decoded.scopes ?? []).some((s) => s.parent === 'doc:0/frame:1' && s.kind === 'frame')).toBe(true);
 
       // Parent + depth-1 + depth-2 actions all extracted with unique IDs
-      const actions = decoded.witnesses.filter((w) => w.kind === 'action');
+      const actions = (decoded.witnesses ?? []).filter((w) => w.kind === 'action');
       expect(actions.some((a) => a.subject.selector === '#parent-btn')).toBe(true);
       expect(actions.some((a) => a.subject.selector === '#d1-link')).toBe(true);
       expect(actions.some((a) => a.subject.selector === '#d2-link')).toBe(true);
@@ -87,12 +81,18 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
 
       // Rotated ancestor iframe skipped cleanly
       expect(
-        decoded.frameSkips.some((s) => s.selector === '#f-rotated' && s.reason === 'rotated-or-perspective'),
+        (decoded.coverage?.frameSkips ?? []).some(
+          (s) => s.selector === '#f-rotated' && s.reason === 'rotated-or-perspective',
+        ),
       ).toBe(true);
       expect(actions.some((a) => a.subject.selector === '#rot-link')).toBe(false);
 
       // Cross-realm <li> card in child iframe detected (proves cross-realm HTMLElement fix)
-      expect(decoded.recallFacts.some((r) => r.kind === 'li-card' && r.selector === '#d1-card')).toBe(true);
+      expect(
+        (decoded.coverage?.recallFacts ?? []).some(
+          (r) => r.kind === 'li-card' && r.selector === '#d1-card',
+        ),
+      ).toBe(true);
     } finally {
       await page.close();
     }
@@ -110,10 +110,13 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         }
         host.appendChild(frag);
       });
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      expect(decoded.budgets.truncated).toBe(true);
-      expect(decoded.budgets.truncatedChannels).toContain('dom-walk');
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      expect(decoded.budgets?.truncated).toBe(true);
+      expect(decoded.budgets?.truncatedChannels).toContain('dom-walk');
     } finally {
       await page.close();
     }
@@ -139,9 +142,12 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         <div class="filter-alpha-box"></div>
       </article>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      expect(decoded.witnesses.filter((w) => w.kind === 'cover')).toHaveLength(0);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      expect((decoded.witnesses ?? []).filter((w) => w.kind === 'cover')).toHaveLength(0);
     } finally {
       await page.close();
     }
@@ -175,9 +181,12 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         ctx2.fillRect(0, 0, 320, 160);
       </script>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      const plots = decoded.witnesses.filter((w) => w.kind === 'plot');
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      const plots = (decoded.witnesses ?? []).filter((w) => w.kind === 'plot');
       const noDataPlot = plots.find((p) => p.subject.selector === '#c-nodata');
       expect(noDataPlot?.empty).toBe('yes');
 
@@ -187,8 +196,8 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
           width: 1024,
           height: 600,
           scaleFactor: 1,
-          scopes: decoded.scopes,
-          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+          scopes: decoded.scopes ?? [],
+          witnesses: { state: 'measured', data: decoded.witnesses ?? [], truncated: false },
         }),
         { pixels: img },
       );
@@ -235,10 +244,13 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         </tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody></table>
       </div>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      expect(decoded.witnesses.filter((w) => w.kind === 'break')).toHaveLength(0);
-      expect(decoded.witnesses.filter((w) => w.kind === 'pin')).toHaveLength(0);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      expect((decoded.witnesses ?? []).filter((w) => w.kind === 'break')).toHaveLength(0);
+      expect((decoded.witnesses ?? []).filter((w) => w.kind === 'pin')).toHaveLength(0);
     } finally {
       await page.close();
     }
@@ -281,17 +293,20 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         </section>
       </div>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      expect(decoded.modalScope.scopedToModal).toBe(true);
-      expect(decoded.modalScope.modalKind).toBe('side-drawer');
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      expect(decoded.coverage?.modalScope.scopedToModal).toBe(true);
+      expect(decoded.coverage?.modalScope.modalKind).toBe('side-drawer');
 
       // Base page glued buttons, opacity:0, fieldset[disabled], and [inert] buttons all excluded!
-      expect(decoded.buttonCorners).toHaveLength(0);
-      expect(evaluateGluedDoubleVButtons(decoded.buttonCorners).candidates).toHaveLength(0);
+      expect(decoded.coverage?.buttonCorners ?? []).toHaveLength(0);
+      expect(evaluateGluedDoubleVButtons(decoded.coverage?.buttonCorners ?? []).candidates).toHaveLength(0);
 
       // Inline prose <a> inside <div> excluded from actions
-      const actions = decoded.witnesses.filter((w) => w.kind === 'action');
+      const actions = (decoded.witnesses ?? []).filter((w) => w.kind === 'action');
       expect(actions.some((a) => a.subject.selector === '#div-prose')).toBe(false);
     } finally {
       await page.close();
@@ -342,29 +357,36 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
       });
       await page.frameLocator('#f-d1').frameLocator('#f-d2').locator('#f-d3').waitFor({ state: 'attached' });
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
       // MUST survive our own wire decoder despite 33 hidden iframes & >8 line break-all date!
-      const decoded = decodeCoverage(raw);
+      const decoded = decodeDomExtractResult(raw);
 
       // Cross-frame adjacent buttons MUST NOT collide across scopes!
-      expect(evaluateGluedDoubleVButtons(decoded.buttonCorners).candidates).toHaveLength(0);
+      expect(evaluateGluedDoubleVButtons(decoded.coverage?.buttonCorners ?? []).candidates).toHaveLength(0);
 
       // Clipped iframe date (2nd line outside 16px parent clip) MUST NOT emit break witness!
-      expect(decoded.witnesses.some((w) => w.kind === 'break' && w.subject.selector === '#cf-date')).toBe(false);
+      expect((decoded.witnesses ?? []).some((w) => w.kind === 'break' && w.subject.selector === '#cf-date')).toBe(false);
 
       // Standalone CSS `rotate: 12deg` iframe skipped
-      expect(decoded.frameSkips.some((s) => s.selector === '#rot-css' && s.reason === 'rotated-or-perspective')).toBe(true);
+      expect(
+        (decoded.coverage?.frameSkips ?? []).some(
+          (s) => s.selector === '#rot-css' && s.reason === 'rotated-or-perspective',
+        ),
+      ).toBe(true);
 
       // Depth-3 frame recorded as depth-limit (or truncated when 33 skips cap at 32)
-      expect(decoded.frameSkips.length).toBeLessThanOrEqual(32);
-      expect(decoded.budgets.truncated).toBe(true);
-      expect(decoded.budgets.truncatedChannels).toContain('frames');
+      expect((decoded.coverage?.frameSkips ?? []).length).toBeLessThanOrEqual(32);
+      expect(decoded.budgets?.truncated).toBe(true);
+      expect(decoded.budgets?.truncatedChannels).toContain('frames');
 
       // 10px break-all date capped to <= 8 lines and flagged truncated
-      const breakAll = decoded.witnesses.find((w) => w.kind === 'break' && w.subject.selector === '#break-all');
+      const breakAll = (decoded.witnesses ?? []).find((w) => w.kind === 'break' && w.subject.selector === '#break-all');
       expect(breakAll).toBeDefined();
       expect(breakAll!.kind === 'break' && breakAll!.lines.length <= 8).toBe(true);
-      expect(decoded.budgets.truncatedChannels).toContain('token');
+      expect(decoded.budgets?.truncatedChannels).toContain('token');
     } finally {
       await page.close();
     }
@@ -425,16 +447,19 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         ctx3.fillStyle = '#000'; ctx3.fillRect(200, 60, 20, 40);
       </script>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
       const img = decodePng(await page.screenshot({ type: 'png' }));
       const evalOut = runCoverage(
         makeFrozenPageContext({
           width: 1024,
           height: 700,
           scaleFactor: 1,
-          scopes: decoded.scopes,
-          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+          scopes: decoded.scopes ?? [],
+          witnesses: { state: 'measured', data: decoded.witnesses ?? [], truncated: false },
         }),
         { pixels: img },
       );
@@ -442,9 +467,9 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
       // None of the three charts should false-positive as empty-chart-canvas!
       expect(evalOut.candidates.filter((c) => c.rule === 'empty-chart-canvas')).toHaveLength(0);
       // Clipped 60px canvas was skipped from plot witnesses
-      expect(decoded.witnesses.some((w) => w.kind === 'plot' && w.subject.selector === '#c-clipped')).toBe(false);
+      expect((decoded.witnesses ?? []).some((w) => w.kind === 'plot' && w.subject.selector === '#c-clipped')).toBe(false);
       // opacity:0.1 sticky column MUST NOT emit pin witness!
-      expect(decoded.witnesses.filter((w) => w.kind === 'pin')).toHaveLength(0);
+      expect((decoded.witnesses ?? []).filter((w) => w.kind === 'pin')).toHaveLength(0);
     } finally {
       await page.close();
     }
@@ -504,17 +529,20 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         cy1.fillStyle = '#000'; cy1.fillRect(40, 1, 200, 1);
       </script>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      expect(decoded.budgets.truncated).toBe(true);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      expect(decoded.budgets?.truncated).toBe(true);
 
       // 130-char semver token capped cleanly to length <= 128
-      const longBreak = decoded.witnesses.find((w) => w.kind === 'break' && w.subject.selector === '#long-break');
+      const longBreak = (decoded.witnesses ?? []).find((w) => w.kind === 'break' && w.subject.selector === '#long-break');
       expect(longBreak).toBeDefined();
       expect(longBreak!.kind === 'break' && longBreak!.length <= 128).toBe(true);
 
       // 2049-char id button fell back to compact structural selector <= 2048 chars
-      expect(decoded.buttonCorners.some((b) => b.selector.length <= 2048)).toBe(true);
+      expect((decoded.coverage?.buttonCorners ?? []).some((b) => b.selector.length <= 2048)).toBe(true);
 
       const img = decodePng(await page.screenshot({ type: 'png' }));
       const evalOut = runCoverage(
@@ -522,8 +550,8 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
           width: 1200,
           height: 800,
           scaleFactor: 1,
-          scopes: decoded.scopes,
-          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+          scopes: decoded.scopes ?? [],
+          witnesses: { state: 'measured', data: decoded.witnesses ?? [], truncated: false },
         }),
         { pixels: img },
       );
@@ -579,16 +607,19 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         cc.fillStyle = '#000'; cc.fillRect(40, 0, 200, 1);
       </script>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
       const img = decodePng(await page.screenshot({ type: 'png' }));
       const evalOut = runCoverage(
         makeFrozenPageContext({
           width: 1200,
           height: 600,
           scaleFactor: 1,
-          scopes: decoded.scopes,
-          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+          scopes: decoded.scopes ?? [],
+          witnesses: { state: 'measured', data: decoded.witnesses ?? [], truncated: false },
         }),
         { pixels: img },
       );
@@ -668,16 +699,19 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
         }
       </script>`);
 
-      const raw = (await page.evaluate(compiled.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
       const img = decodePng(await page.screenshot({ type: 'png' }));
       const evalOut = runCoverage(
         makeFrozenPageContext({
           width: 1200,
           height: 600,
           scaleFactor: 1,
-          scopes: decoded.scopes,
-          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+          scopes: decoded.scopes ?? [],
+          witnesses: { state: 'measured', data: decoded.witnesses ?? [], truncated: false },
         }),
         { pixels: img },
       );

@@ -64,12 +64,33 @@ describe('Independent Structural Comparisons & Request Validation', () => {
       directParentId: 'sec-2',
     });
 
-    const inversions = analyzeHeadingHierarchyInversions([h2, h3, h3Other], [], 'en');
+    const inversions = analyzeHeadingHierarchyInversions([h2, h3, h3Other], 'en');
     expect(inversions).toHaveLength(1);
     expect(inversions[0].kind).toBe('heading-hierarchy-inversion');
     expect(inversions[0].affectsScore).toBe(false);
     expect(inversions[0].higherLevel).toBe(2);
     expect(inversions[0].lowerLevel).toBe(3);
+
+    // First-class atom.headingLevel (e.g. ARIA [role="heading"][aria-level="2"]) works without AtomFact side-table
+    const ariaH2 = makeFrozenAtom('A-aria-h2', makeBoxRect(20, 20, 200, 20), {
+      kind: 'heading',
+      subKind: 'heading',
+      tag: 'div',
+      role: 'heading',
+      headingLevel: 2,
+      fontSizePx: 14,
+      directParentId: 'sec-aria',
+    });
+    const ariaH3 = makeFrozenAtom('A-aria-h3', makeBoxRect(20, 60, 240, 28), {
+      kind: 'heading',
+      subKind: 'heading',
+      tag: 'div',
+      role: 'heading',
+      headingLevel: 3,
+      fontSizePx: 22,
+      directParentId: 'sec-aria',
+    });
+    expect(analyzeHeadingHierarchyInversions([ariaH2, ariaH3], 'en')).toHaveLength(1);
 
     const manyHeadings = [];
     for (let i = 0; i < 200; i++) {
@@ -90,7 +111,7 @@ describe('Independent Structural Comparisons & Request Validation', () => {
         }),
       );
     }
-    expect(analyzeHeadingHierarchyInversions(manyHeadings, [], 'en')).toHaveLength(1);
+    expect(analyzeHeadingHierarchyInversions(manyHeadings, 'en')).toHaveLength(1);
   });
 
   it('detects grid-unexpected-hole on non-last row, ignores orphan/masonry/staggered flow, and runs 5000 cards in O(n log n)', () => {

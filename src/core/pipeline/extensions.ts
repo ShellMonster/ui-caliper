@@ -189,7 +189,6 @@ function buildFallbackContext(ctx: PreparedPipelineContext, l0: L0StageResult): 
     scopes: [],
     layer: input.layer,
     atoms: l0.retainedAtoms,
-    facts: [],
     targets: { state: 'not-run', reason: 'not-requested' },
     masks: {
       state: 'measured',
@@ -455,7 +454,6 @@ export function runExtensionsStage(
     const baseCmp = compareStates({
       lang,
       atoms: l0.retainedAtoms,
-      facts: input.extendedContext?.facts,
       focusEvaluations: input.focusEvaluations,
     });
     const sweep = input.responsiveSweep ?? baseCmp.responsiveSweep;

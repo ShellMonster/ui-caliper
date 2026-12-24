@@ -8,17 +8,17 @@ import {
   scanUrls, summarizeReportCoverage, summarizeViewCoverage, VIEWPORT_PRESETS,
   type PageScanResult, type ScanView, type VisualAtom,
 } from '../src/index.js';
-import { unpackExtractedVisualAtomsResult } from '../src/adapters/web/extractor/wire/decode.js';
+import { decodeDomExtractResult } from '../src/adapters/web/extractor/wire/decode.js';
 import { buildCliSummaryJson } from '../src/interfaces/coverage-output.js';
 import { writeNativeReports } from '../src/runtime/node-pipeline.js';
 
 vi.mock(import('../src/adapters/web/extractor/wire/decode.js'), async original => {
   const mod = await original();
-  return { ...mod, unpackExtractedVisualAtomsResult: vi.fn(mod.unpackExtractedVisualAtomsResult) };
+  return { ...mod, decodeDomExtractResult: vi.fn(mod.decodeDomExtractResult) };
 });
 
 it('uses JSON IPC for base and overlay, records budgets and verifies contrast per semantic target', async () => {
-  vi.mocked(unpackExtractedVisualAtomsResult).mockClear();
+  vi.mocked(decodeDomExtractResult).mockClear();
   const buttons = Array.from({ length: 10 }, (_, i) => `<button data-testid="b${i}">Button ${i}</button>`).join('');
   const server = createServer((_, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -79,7 +79,7 @@ it('uses JSON IPC for base and overlay, records budgets and verifies contrast pe
       atoms: { retained: 7, stopReason: 'max-atoms', budgetReached: true },
     });
     expect(layered.results[1].analysis.coverage?.atoms).toMatchObject({ stopReason: 'complete', budgetReached: false });
-    const calls = vi.mocked(unpackExtractedVisualAtomsResult).mock.calls;
+    const calls = vi.mocked(decodeDomExtractResult).mock.calls;
     expect(calls).toHaveLength(4);
     expect(calls.every(([raw]) => typeof raw === 'string')).toBe(true);
   } finally {

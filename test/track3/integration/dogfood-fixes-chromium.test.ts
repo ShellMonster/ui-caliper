@@ -9,9 +9,7 @@ import { promisify } from 'node:util';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runFocusProbe } from '../../../src/adapters/web/dynamic/focus.js';
-import type { CollectCoverageOptions, CollectCoveragePayload } from '../../../src/adapters/web/extractor/page/coverage/index.js';
-import { decodeCoverage } from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
-import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
 import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
@@ -20,7 +18,6 @@ import { decodePng } from '../../../src/core/png-codec.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
 import { parseInputSpec } from '../../../src/core/tokens/v2/validate.js';
 import { scanPlan } from '../../../src/index.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
 import { makeBoxRect, makeFrozenPageContext } from '../../support/step-b-fixtures.js';
 
 const execFileAsync = promisify(execFile);
@@ -29,15 +26,6 @@ const CLI_ENTRY = join(REPO_ROOT, 'src/interfaces/cli.ts');
 const TSX_IMPORT = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
 
 describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-8)', () => {
-  const compiledStandards = compileTestBrowserEntry(
-    'src/adapters/web/extractor/page/standards/workspace.ts',
-    'collectStandards',
-  );
-  const compiledCoverage = compileTestBrowserEntry<
-    CollectCoverageOptions,
-    CollectCoveragePayload | string
-  >('src/adapters/web/extractor/page/coverage/index.ts', 'collectCoverage');
-
   let browser: Browser;
   let server: Server;
   let baseUrl = '';
@@ -168,7 +156,13 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
         </section>
       </body></html>`);
 
-      const dec1 = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const dec1 = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       const scrollBar = dec1.workspace?.actionBars.find((b) => b.containerId === '#scroll-drawer');
       expect(scrollBar).toMatchObject({
         containerKind: 'drawer',
@@ -226,7 +220,13 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
         </section>
       </body></html>`);
 
-      const dec2 = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const dec2 = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       const bars = dec2.workspace?.actionBars ?? [];
       expect(bars.some((b) => b.archetype === 'page-form-footer')).toBe(false);
       expect(bars.find((b) => b.containerId === '#picker-drawer')?.archetype).toBe('picker-drawer');
@@ -273,8 +273,8 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
 
       const cap = await page.evaluate(extractVisualAtomsInBrowser, {});
       const closeAtom = cap.atoms.find((a) => a.selector === '#modal-close');
-      expect(closeAtom?.isFloatingTool).toBe(true);
-      expect(Object.prototype.hasOwnProperty.call(closeAtom, 'isCornerDismissButton')).toBe(false);
+      expect(closeAtom?.isCornerDismissButton).toBe(true);
+      expect(closeAtom?.isFloatingTool).toBeUndefined();
 
       const res = analyzeAtomsAndOptical(cap);
       const padFindings = res.findings.filter(
@@ -401,7 +401,13 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
         </form>
       </body></html>`);
 
-      const decoded = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const decoded = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       const grp = decoded.workspace?.formLabelGroups.find((g) => g.containerId === '#css-colon-form');
       expect(grp).toBeDefined();
       expect(grp?.layout).toBe('horizontal-end');
@@ -467,7 +473,13 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
         </form>
       </body></html>`);
 
-      const decPos = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const decPos = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       const craftPos = analyzeAdvisories({ mode: 'craft', workspace: decPos.workspace });
       expect(craftPos?.state).toBe('measured');
       if (craftPos?.state === 'measured' && craftPos.mode === 'craft') {
@@ -492,7 +504,13 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
         </div>
       </body></html>`);
 
-      const decNeg = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const decNeg = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       const craftNeg = analyzeAdvisories({ mode: 'craft', workspace: decNeg.workspace });
       if (craftNeg?.state === 'measured' && craftNeg.mode === 'craft') {
         expect(craftNeg.items.map((i) => i.id)).not.toContain('peer-filter-label-inconsistency');
@@ -538,9 +556,12 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
         </div>
       </body></html>`);
 
-      const raw = (await page.evaluate(compiledCoverage.fn, { returnJsonString: true })) as string;
-      const decoded = decodeCoverage(raw);
-      const actionSelectors = decoded.witnesses
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+        includeCoverage: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeDomExtractResult(raw);
+      const actionSelectors = (decoded.witnesses ?? [])
         .filter((w) => w.kind === 'action')
         .map((w) => w.subject.selector);
       expect(actionSelectors).not.toContain('#bordered-picker');
@@ -553,8 +574,8 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
           width: 1024,
           height: 400,
           scaleFactor: 1,
-          scopes: decoded.scopes,
-          witnesses: { state: 'measured', data: decoded.witnesses, truncated: false },
+          scopes: decoded.scopes ?? [],
+          witnesses: { state: 'measured', data: decoded.witnesses ?? [], truncated: false },
         }),
         screenshot,
         options: { lang: 'en' },

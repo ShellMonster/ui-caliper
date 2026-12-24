@@ -2,16 +2,9 @@ import http from 'node:http';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanUrls } from '../../../src/adapters/web/browser.js';
-import { unpackExtractedVisualAtomsResult } from '../../../src/adapters/web/extractor/wire/decode.js';
-import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
-
-const compiledStandards = compileTestBrowserEntry(
-  'src/adapters/web/extractor/page/standards/workspace.ts',
-  'collectStandards',
-);
 
 let server: http.Server;
 let baseUrl = '';
@@ -80,13 +73,12 @@ describe('Round 2 Group 4 Dogfood & Legacy Wire regressions (#17-#21)', () => {
       const rawJson = await page.evaluate(extractVisualAtomsInBrowser<true>, {
         returnJsonString: true as const,
       });
-      const decObj = unpackExtractedVisualAtomsResult(rawObj);
-      const decJson = unpackExtractedVisualAtomsResult(rawJson);
+      const decObj = decodeDomExtractResult(rawObj);
+      const decJson = decodeDomExtractResult(rawJson);
       expect(decObj.atoms.length).toBe(decJson.atoms.length);
-      for (const atom of decObj.atoms) {
-        expect(Object.prototype.hasOwnProperty.call(atom, 'isCornerDismissButton')).toBe(false);
-      }
-      expect(decObj.atoms.find((a) => a.selector === '#btn-zh-close')?.isFloatingTool).toBe(true);
+      const zhClose = decObj.atoms.find((a) => a.selector === '#btn-zh-close');
+      expect(zhClose?.isCornerDismissButton).toBe(true);
+      expect(zhClose?.isFloatingTool).toBeUndefined();
       const zhAnalysis = analyzeAtomsAndOptical({ ...decObj, checkPillOptical: false });
       expect(
         zhAnalysis.findings.filter(
@@ -104,10 +96,12 @@ describe('Round 2 Group 4 Dogfood & Legacy Wire regressions (#17-#21)', () => {
           'Confirm',
         ),
       );
-      const decX = unpackExtractedVisualAtomsResult(
+      const decX = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser, {}),
       );
-      expect(decX.atoms.find((a) => a.selector === '#btn-ascii-x')?.isFloatingTool).toBe(true);
+      const xClose = decX.atoms.find((a) => a.selector === '#btn-ascii-x');
+      expect(xClose?.isCornerDismissButton).toBe(true);
+      expect(xClose?.isFloatingTool).toBeUndefined();
 
       // 3) Corner button with <svg aria-label="Help"> must NOT be exempted as close/dismiss
       await page.setContent(
@@ -117,10 +111,12 @@ describe('Round 2 Group 4 Dogfood & Legacy Wire regressions (#17-#21)', () => {
           'Settings',
         ),
       );
-      const decHelp = unpackExtractedVisualAtomsResult(
+      const decHelp = decodeDomExtractResult(
         await page.evaluate(extractVisualAtomsInBrowser, {}),
       );
-      expect(decHelp.atoms.find((a) => a.selector === '#btn-svg-help')?.isFloatingTool).toBeUndefined();
+      const helpAtom = decHelp.atoms.find((a) => a.selector === '#btn-svg-help');
+      expect(helpAtom?.isCornerDismissButton).toBeUndefined();
+      expect(helpAtom?.isFloatingTool).toBeUndefined();
     } finally {
       await page.close();
     }
@@ -208,7 +204,13 @@ describe('Round 2 Group 4 Dogfood & Legacy Wire regressions (#17-#21)', () => {
           <div style="margin-top:16px;"><button>Save</button></div>
         </form>
       </body></html>`);
-      const negDec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const negDec = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       expect(negDec.workspace?.peerFilterGroups ?? []).toEqual([]);
 
       // Positive control: <button type="submit">Query</button> filter toolbar
@@ -222,7 +224,13 @@ describe('Round 2 Group 4 Dogfood & Legacy Wire regressions (#17-#21)', () => {
           <button type="submit" style="height:32px;padding:0 16px;">Query</button>
         </form>
       </body></html>`);
-      const posDec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const posDec = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          rootSelector: 'body',
+          includeWorkspace: true,
+          returnJsonString: true as const,
+        }),
+      );
       expect((posDec.workspace?.peerFilterGroups ?? []).length).toBeGreaterThanOrEqual(1);
     } finally {
       await page.close();

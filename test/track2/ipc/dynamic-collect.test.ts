@@ -7,14 +7,9 @@ import {
   type DynamicCollectOptions,
   type DynamicCollectResult,
 } from '../../../src/adapters/web/extractor/wire/dynamic/decode.js';
-import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
+import { collectDynamic } from '../../../src/adapters/web/programs/collectDynamic.js';
 
 describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimmed Chromium)', () => {
-  const compiled = compileTestBrowserEntry<DynamicCollectOptions | undefined, DynamicCollectResult>(
-    'src/adapters/web/extractor/page/dynamic/index.ts',
-    'collectDynamic',
-  );
-
   let browser: Browser;
 
   beforeAll(async () => {
@@ -25,8 +20,8 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
     await browser?.close();
   });
 
-  it('compiles to a single genuine strict-mode function that runs in a null-prototype VM without toString spoofing', () => {
-    const fn = compiled.fn;
+  it('links to a single genuine strict-mode function that runs in a null-prototype VM without toString spoofing', () => {
+    const fn = collectDynamic;
     const text = Function.prototype.toString.call(fn);
     expect(Object.hasOwn(fn, 'toString')).toBe(false);
     expect(String(fn)).toBe(text);
@@ -42,7 +37,6 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
 
     const emptyRes = vmFn({ includeStyles: true, includeLandmarks: true, includeMediaQueries: true });
     const decoded = decodeDynamic(JSON.stringify(emptyRes));
-    expect(decoded.wireVersion).toBe(2);
     expect(decoded.styles?.targets).toEqual([]);
     expect(decoded.landmarks?.landmarks).toEqual([]);
     expect(decoded.mediaQueries?.criticalWidths).toEqual([]);
@@ -86,7 +80,7 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
 
       // Observe DOM mutations during collectDynamic (via Playwright evaluate on clean page)
       const beforeCount = await page.evaluate(() => document.querySelectorAll('*').length);
-      const rawResult = await page.evaluate(compiled.fn, {
+      const rawResult = await page.evaluate(collectDynamic, {
         includeStyles: true,
         includeLandmarks: true,
         includeMediaQueries: true,
@@ -128,12 +122,11 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
   });
 
   it('rejects malformed, dangling, sparse, or unknown-key dynamic wire payloads', () => {
-    expect(() => decodeDynamic({ wireVersion: 1 })).toThrow(TypeError);
-    expect(() => decodeDynamic({ wireVersion: 2, extraKey: true })).toThrow(TypeError);
+    expect(() => decodeDynamic({ wireVersion: 2 })).toThrow(TypeError);
+    expect(() => decodeDynamic({ extraKey: true })).toThrow(TypeError);
     expect(() => decodeDynamic('{invalid json')).toThrow(TypeError);
     expect(() =>
       decodeDynamic({
-        wireVersion: 2,
         styles: {
           targets: [{ selector: '#missing', ancestorSelectors: [] }],
           nodes: [],
@@ -151,7 +144,6 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
     ).toThrow(/Dangling style target selector/);
     expect(() =>
       decodeDynamic({
-        wireVersion: 2,
         mediaQueries: {
           criticalWidths: [768, 768],
           sheetsScanned: 1,
@@ -199,7 +191,6 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
     };
     expect(() =>
       decodeDynamic({
-        wireVersion: 2,
         styles: {
           targets: [{ selector: '#self', ancestorSelectors: ['#self'] }],
           nodes: [sampleNode('#self')],
@@ -212,7 +203,6 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
     // 2-node ancestor cycle (A -> B and B -> A) rejected
     expect(() =>
       decodeDynamic({
-        wireVersion: 2,
         styles: {
           targets: [
             { selector: '#a', ancestorSelectors: ['#b'] },
@@ -242,7 +232,6 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
     }));
     expect(() =>
       decodeDynamic({
-        wireVersion: 2,
         styles: {
           targets: [],
           nodes: hugeNodes,
@@ -255,7 +244,6 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
     // Round 2 Blocker 5: rulesScanned > 2000 (e.g. 80000) and sheets > 32 rejected!
     expect(() =>
       decodeDynamic({
-        wireVersion: 2,
         mediaQueries: {
           criticalWidths: [768],
           sheetsScanned: 1,
@@ -267,7 +255,6 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
     ).toThrow(TypeError);
     expect(() =>
       decodeDynamic({
-        wireVersion: 2,
         mediaQueries: {
           criticalWidths: [768],
           sheetsScanned: 20,
@@ -333,7 +320,7 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
 
       // 1. Default walk with 1501 divs before #late-btn must report truncated=true honestly
       const walkRes = decodeDynamic(
-        await page.evaluate(compiled.fn, {
+        await page.evaluate(collectDynamic, {
           includeStyles: true,
           includeLandmarks: false,
           includeMediaQueries: true,
@@ -351,7 +338,7 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
 
       // 4. At 1280px viewport, inactive @media (max-width: 400px) must NOT attribute authored 1fr to #col!
       const targetedRes = decodeDynamic(
-        await page.evaluate(compiled.fn, {
+        await page.evaluate(collectDynamic, {
           includeStyles: true,
           includeLandmarks: false,
           includeMediaQueries: false,
@@ -411,7 +398,7 @@ describe('Track 2 IPC — Browser Dynamic Collector (null-prototype VM + unshimm
         </html>`);
 
       const decoded = decodeDynamic(
-        await page.evaluate(compiled.fn, {
+        await page.evaluate(collectDynamic, {
           includeStyles: true,
           includeLandmarks: false,
           includeMediaQueries: false,

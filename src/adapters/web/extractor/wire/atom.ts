@@ -74,6 +74,9 @@ export const atomCheck = record(
     inAsideContainer: boolean,
     inPageHeader: boolean,
     isFloatingTool: boolean,
+    isCornerDismissButton: boolean,
+    headingLevel: (value) =>
+      Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 6,
     isEdgeHandle: boolean,
     clipsOverflow: boolean,
     isUnpaintedOverlay: boolean,
