@@ -476,6 +476,8 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
       chromium.executablePath(),
       [
         '--headless=new',
+        '--no-sandbox',
+        '--disable-gpu',
         '--no-first-run',
         '--no-default-browser-check',
         '--remote-debugging-port=0',

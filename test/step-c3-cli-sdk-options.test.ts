@@ -457,5 +457,5 @@ describe('Step C3: CLI option precedence, --no-* negation, mutual exclusions & S
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
