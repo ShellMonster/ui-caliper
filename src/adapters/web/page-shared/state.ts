@@ -45,14 +45,23 @@ export function getEffectiveOpacity(
   return effective;
 }
 
+function strStartsWith(s: string, prefix: string): boolean {
+  return s.length >= prefix.length && s.slice(0, prefix.length) === prefix;
+}
+
+function strEndsWith(s: string, suffix: string): boolean {
+  return s.length >= suffix.length && s.slice(s.length - suffix.length) === suffix;
+}
+
 /**
  * Detects zero-area `clip-path` (`inset(50%)`, `inset(0 0 100% 0)`, `circle(0)`,
  * `ellipse(0)`, degenerate `polygon`) and legacy `clip: rect(0px, 0px, 0px, 0px)`
  * commonly used to hide hover dropdowns and sr-only labels.
+ * Prototype-pollution safe (never calls `String.prototype.startsWith/endsWith`).
  */
 export function isClipPathCollapsed(style: CSSStyleDeclaration): boolean {
   const legacyClip = typeof style.clip === 'string' ? style.clip.trim().toLowerCase() : '';
-  if (legacyClip.startsWith('rect(') && legacyClip.endsWith(')')) {
+  if (strStartsWith(legacyClip, 'rect(') && strEndsWith(legacyClip, ')')) {
     const nums = legacyClip
       .slice(5, -1)
       .split(/[\s,]+/)
@@ -63,13 +72,13 @@ export function isClipPathCollapsed(style: CSSStyleDeclaration): boolean {
   }
   const cp = typeof style.clipPath === 'string' ? style.clipPath.trim().toLowerCase() : '';
   if (!cp || cp === 'none') return false;
-  if (cp.startsWith('inset(')) {
+  if (strStartsWith(cp, 'inset(')) {
     const body = cp.slice(6).split('round')[0]?.replace(/\)$/, '').trim() ?? '';
     const tokens = body.split(/\s+/).filter(Boolean);
     if (tokens.length >= 1 && tokens.length <= 4) {
       const pct = (tok: string): number | null => {
         if (tok === '0' || tok === '0px') return 0;
-        if (tok.endsWith('%')) {
+        if (strEndsWith(tok, '%')) {
           const v = Number.parseFloat(tok.slice(0, -1));
           return Number.isFinite(v) ? v : null;
         }
@@ -88,7 +97,7 @@ export function isClipPathCollapsed(style: CSSStyleDeclaration): boolean {
   if (/^(?:circle|ellipse)\(\s*0(?:px|%|em|rem|vw|vh)?(?:\s|,|\))/.test(cp)) {
     return true;
   }
-  if (cp.startsWith('polygon(') && cp.endsWith(')')) {
+  if (strStartsWith(cp, 'polygon(') && strEndsWith(cp, ')')) {
     const pts = cp
       .slice(8, -1)
       .split(',')
@@ -110,7 +119,7 @@ export function isClipPathCollapsed(style: CSSStyleDeclaration): boolean {
 export function isTransformScaleCollapsed(style: CSSStyleDeclaration): boolean {
   const tf = typeof style.transform === 'string' ? style.transform.trim().toLowerCase() : '';
   if (!tf || tf === 'none') return false;
-  if (tf.startsWith('matrix(') && tf.endsWith(')')) {
+  if (strStartsWith(tf, 'matrix(') && strEndsWith(tf, ')')) {
     const vals = tf
       .slice(7, -1)
       .split(',')
@@ -120,7 +129,7 @@ export function isTransformScaleCollapsed(style: CSSStyleDeclaration): boolean {
       const sy = Math.hypot(vals[2], vals[3]);
       if (sx < 0.05 || sy < 0.05) return true;
     }
-  } else if (tf.startsWith('matrix3d(') && tf.endsWith(')')) {
+  } else if (strStartsWith(tf, 'matrix3d(') && strEndsWith(tf, ')')) {
     const vals = tf
       .slice(9, -1)
       .split(',')

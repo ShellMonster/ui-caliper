@@ -96,11 +96,23 @@ export function collectOpticalOcclusionMasks(
           bestPanel = occ;
           break;
         }
+        const isAbsoluteOverlayPanel =
+          os.position === 'absolute' &&
+          occ.tagName !== 'BUTTON' &&
+          occ.tagName !== 'A' &&
+          occ.tagName !== 'INPUT' &&
+          occ.tagName !== 'SELECT' &&
+          occ.tagName !== 'TEXTAREA' &&
+          occ.tagName !== 'LABEL' &&
+          (() => {
+            const or = getRect(occ);
+            return or.width >= 80 && or.height >= 40;
+          })();
         if (
           !bestPanel &&
           hasOpaquePaint &&
           Number.parseFloat(os.opacity) >= 0.2 &&
-          (os.position === 'absolute' ||
+          (isAbsoluteOverlayPanel ||
             (os.zIndex !== 'auto' && (Number.parseInt(os.zIndex, 10) || 0) > 0))
         ) {
           bestPanel = occ;
