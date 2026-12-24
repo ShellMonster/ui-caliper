@@ -136,7 +136,9 @@ export function assemblePipelineAnalysis(
               ? {
                   truncation: {
                     ...(coverage.geometry.truncation ?? {}),
-                    ...(analysis.perf.truncation ? { spacing: analysis.perf.truncation } : {}),
+                    ...(coverage.geometry.truncation?.spacing
+                      ? {}
+                      : { spacing: analysis.perf.truncation }),
                   },
                 }
               : {}),

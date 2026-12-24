@@ -178,21 +178,19 @@ function parseDimensionValue(
   };
 }
 
-function decodeJsonPointerSegment(seg: string, ref: string, path: string): string {
-  // RFC 6901 §6 (URI Fragment Representation): percent-decode octets FIRST, then unescape ~1 -> / and ~0 -> ~
-  let pctDecoded: string;
-  try {
-    pctDecoded = decodeURIComponent(seg);
-  } catch {
-    throw new RangeError(`Malformed percent-encoding in JSON Pointer $ref "${ref}" at "${path}"`);
+function unescapeJsonPointerSegment(seg: string, ref: string, path: string): string {
+  // RFC 6901 §3: ONLY `~0` and `~1` are valid tilde escape sequences.
+  if (/~(?![01])/.test(seg)) {
+    throw new RangeError(`Invalid tilde escape in JSON Pointer $ref "${ref}" at "${path}"`);
   }
-  return pctDecoded.replace(/~1/g, '/').replace(/~0/g, '~');
+  return seg.replace(/~1/g, '/').replace(/~0/g, '~');
 }
 
 /**
- * Strictly parses a local RFC 6901 JSON Pointer (`#/...`) into exact segment keys.
- * Dots inside a segment (e.g. `#/a.b`) stay a SINGLE segment `["a.b"]` and never
- * misresolve to nested `["a", "b"]`.
+ * Strictly parses a local RFC 6901 §6 URI Fragment JSON Pointer (`#/...`) into exact segment keys.
+ * - Percent-decodes the fragment BEFORE splitting on `/` per RFC 6901 §6 (`#/a%2Fb` -> `["a", "b"]`).
+ * - Rejects malformed percent-encoding and illegal `~` escapes (`~2`, trailing `~`).
+ * - Dots inside a segment (e.g. `#/a.b`) stay a SINGLE segment `["a.b"]`.
  */
 function resolveLocalJsonPointerSegments(ref: string, path: string): readonly string[] {
   if (!ref.startsWith('#/')) {
@@ -200,13 +198,22 @@ function resolveLocalJsonPointerSegments(ref: string, path: string): readonly st
       `External or non-local JSON Pointer $ref "${ref}" at "${path}" is not allowed`,
     );
   }
-  const rawSegments = ref.slice(2).split('/');
+  let pctDecodedFragment: string;
+  try {
+    pctDecodedFragment = decodeURIComponent(ref.slice(1));
+  } catch {
+    throw new RangeError(`Malformed percent-encoding in JSON Pointer $ref "${ref}" at "${path}"`);
+  }
+  if (!pctDecodedFragment.startsWith('/')) {
+    throw new RangeError(`Invalid JSON Pointer $ref "${ref}" at "${path}"`);
+  }
+  const rawSegments = pctDecodedFragment.slice(1).split('/');
   if (rawSegments.length === 0 || rawSegments.length > MAX_DTCG_DEPTH) {
     throw new RangeError(`Invalid JSON Pointer $ref "${ref}" at "${path}"`);
   }
   const decoded: string[] = [];
   for (const rawSeg of rawSegments) {
-    const seg = decodeJsonPointerSegment(rawSeg, ref, path);
+    const seg = unescapeJsonPointerSegment(rawSeg, ref, path);
     if (!seg || FORBIDDEN_KEYS.has(seg)) {
       throw new RangeError(`Forbidden or empty segment in $ref "${ref}" at "${path}"`);
     }

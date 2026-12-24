@@ -83,6 +83,12 @@ export function prepareSortedScale(values: readonly number[]): readonly number[]
  * Ties strictly select the smaller token value.
  * `delta = measured - nearest`.
  */
+const FLOAT_NOISE_EPSILON = 1e-9;
+
+function snapFloatDelta(rawDelta: number): number {
+  return Math.abs(rawDelta) <= FLOAT_NOISE_EPSILON ? 0 : rawDelta;
+}
+
 export function findNearestToken(
   sortedValues: readonly number[],
   measured: number,
@@ -98,7 +104,7 @@ export function findNearestToken(
   let hi = sortedValues.length - 1;
   if (measured <= sortedValues[0]) {
     const nearest = sortedValues[0];
-    const rawDelta = measured - nearest;
+    const rawDelta = snapFloatDelta(measured - nearest);
     return {
       nearest,
       delta: roundDeltaForTolerance(rawDelta, 0),
@@ -107,7 +113,7 @@ export function findNearestToken(
   }
   if (measured >= sortedValues[hi]) {
     const nearest = sortedValues[hi];
-    const rawDelta = measured - nearest;
+    const rawDelta = snapFloatDelta(measured - nearest);
     return {
       nearest,
       delta: roundDeltaForTolerance(rawDelta, 0),
@@ -133,7 +139,7 @@ export function findNearestToken(
   const distLower = measured - lower;
   const distUpper = upper - measured;
   const nearest = distLower <= distUpper ? lower : upper;
-  const rawDelta = measured - nearest;
+  const rawDelta = snapFloatDelta(measured - nearest);
   return {
     nearest,
     delta: roundDeltaForTolerance(rawDelta, 0),
@@ -143,8 +149,9 @@ export function findNearestToken(
 
 /**
  * Evaluates a measured numeric value against a pre-sorted token scale.
- * Violation occurs strictly iff `|measured - nearest| > tolerance` (unrounded comparison),
- * and reported `delta` preserves sufficient precision to remain strictly `> tolerance`.
+ * Violation occurs strictly iff `|measured - nearest| > tolerance` (unrounded comparison
+ * after snapping IEEE-754 subtraction noise `<= 1e-9`), and reported `delta` preserves
+ * sufficient precision to remain strictly `> tolerance`.
  */
 export function matchTokenValue(
   sortedValues: readonly number[],
@@ -155,7 +162,7 @@ export function matchTokenValue(
     throw new RangeError(`tolerance must be a finite non-negative number, got ${String(tolerance)}`);
   }
   const { nearest, absDelta } = findNearestToken(sortedValues, measured);
-  const rawDelta = measured - nearest;
+  const rawDelta = snapFloatDelta(measured - nearest);
   const passed = absDelta <= tolerance;
   return {
     nearest,

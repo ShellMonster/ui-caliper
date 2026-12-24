@@ -373,24 +373,36 @@ export function runExtensionsStage(
       const prevTrunc = analysis.perf.truncation;
       const prevF = prevTrunc?.findings;
       const droppedCov = Math.max(0, covRes.attemptedCandidates - covRes.candidates.length);
-      const nextAttempted = (prevF?.attempted ?? analysis.findings.length) + droppedCov;
-      const nextRetained = prevF?.retained ?? analysis.findings.length;
-      const nextLimit = prevF?.limit ?? covRes.candidateLimit;
-      analysis = {
-        ...analysis,
-        perf: {
-          ...analysis.perf,
-          truncation: {
-            ...prevTrunc,
-            findings: {
-              ...(prevF ?? {}),
-              limit: nextLimit,
-              attempted: nextAttempted,
-              retained: nextRetained,
+      if (prevF) {
+        analysis = {
+          ...analysis,
+          perf: {
+            ...analysis.perf,
+            truncation: {
+              ...prevTrunc,
+              findings: {
+                ...prevF,
+                attempted: prevF.attempted + droppedCov,
+              },
             },
           },
-        },
-      };
+        };
+      } else if (droppedCov > 0) {
+        analysis = {
+          ...analysis,
+          perf: {
+            ...analysis.perf,
+            truncation: {
+              ...prevTrunc,
+              findings: {
+                limit: covRes.candidateLimit,
+                attempted: covRes.attemptedCandidates,
+                retained: covRes.candidates.length,
+              },
+            },
+          },
+        };
+      }
     }
   }
 

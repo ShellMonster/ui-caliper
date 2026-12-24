@@ -250,6 +250,7 @@ export function runStandardsStage(
     }),
   );
 
+  const baseTruncated = isSamplingTruncated || coverage.atoms.truncated > 0;
   const v2Result = evaluateTokensV2({
     spec: parsedSpec,
     platform,
@@ -263,12 +264,9 @@ export function runStandardsStage(
     brandColorSamples,
     actionBars,
     formLabels,
-    truncated:
-      isSamplingTruncated ||
-      coverage.atoms.truncated > 0 ||
-      input.styleFacts?.truncated === true ||
-      input.workspaceFacts?.truncated === true ||
-      tokenSamplesTruncated,
+    tokenTruncated:
+      baseTruncated || input.styleFacts?.truncated === true || tokenSamplesTruncated,
+    conventionsTruncated: baseTruncated || input.workspaceFacts?.truncated === true,
   });
 
   const combinedViolations: (SpecViolation | TokensV2Violation)[] = [

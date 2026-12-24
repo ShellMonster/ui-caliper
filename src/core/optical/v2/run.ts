@@ -105,6 +105,59 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
   const actionEvaluations: ActionWitnessEvaluation[] = [];
   const enrichedMeasurements: OpticalV2MeasurementEnrichment[] = [];
   const apcaReferences: ApcaReadabilityReferenceItem[] = [];
+  const apcaEntries: Array<{
+    readonly index: number;
+    readonly atomId?: string;
+    readonly selector?: string;
+    readonly rect?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number };
+    lc: number;
+  }> = [];
+
+  const rectOverlapIoU = (
+    a: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number },
+    b: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number },
+  ): number => {
+    const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+    const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    const inter = ix * iy;
+    if (inter <= 0) return 0;
+    const union = a.width * a.height + b.width * b.height - inter;
+    return union > 0 ? inter / union : 0;
+  };
+
+  const pushOrUpdateApcaReference = (
+    ref: ApcaReadabilityReferenceItem,
+    identity: {
+      readonly atomId?: string;
+      readonly selector?: string;
+      readonly rect?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number };
+      readonly lc: number;
+    },
+  ): void => {
+    const existing = apcaEntries.find((e) => {
+      if (identity.atomId && e.atomId && identity.atomId === e.atomId) return true;
+      if (identity.selector && e.selector && identity.selector === e.selector) return true;
+      if (identity.rect && e.rect && rectOverlapIoU(identity.rect, e.rect) >= 0.8) return true;
+      return false;
+    });
+    if (!existing) {
+      const idx = apcaReferences.length;
+      apcaReferences.push(ref);
+      apcaEntries.push({
+        index: idx,
+        atomId: identity.atomId,
+        selector: identity.selector,
+        rect: identity.rect,
+        lc: identity.lc,
+      });
+      return;
+    }
+    // Prefer real measured non-zero Lc over a 0-Lc fallback when both channels inspected the same control.
+    if (Math.abs(existing.lc) < 0.01 && Math.abs(identity.lc) >= 0.01) {
+      apcaReferences[existing.index] = ref;
+      existing.lc = identity.lc;
+    }
+  };
 
   // 1. Borderless interactive action-text witnesses
   if (enableActionText && input.context.witnesses.state === 'measured') {
@@ -146,7 +199,14 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
           fontWeight: witness.weight,
           lang,
         });
-        if (ref) apcaReferences.push(ref);
+        if (ref) {
+          pushOrUpdateApcaReference(ref, {
+            atomId: witness.subject.atomId,
+            selector: witness.subject.selector,
+            rect: witness.subject.rect,
+            lc: evaluated.worstApcaLc,
+          });
+        }
       }
     }
   }
@@ -224,7 +284,14 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
           fontWeight: m.atom.fontWeight,
           lang,
         });
-        if (ref) apcaReferences.push(ref);
+        if (ref) {
+          pushOrUpdateApcaReference(ref, {
+            atomId: m.atom.id,
+            selector: m.atom.selector,
+            rect: m.atom.rect,
+            lc: apcaLc,
+          });
+        }
       }
     }
   }

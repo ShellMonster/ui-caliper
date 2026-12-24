@@ -267,9 +267,11 @@ export function evaluateGluedDoubleVButtons(
       }
     }
 
-    // Only emit a budget-exhausted skip when scanning stopped without resolving a valid neighbor
-    // so the same subject NEVER emits both a finding and a contradictory skip!
-    if (probeBudgetExhausted && !nearestRight) {
+    // Whenever bounded STR retrieval or neighbor probe budget was exhausted, an unvisited
+    // nearer exempt neighbor (e.g. tab/radio/split button) could exist. Withdraw any
+    // unverified further crowded candidate and emit an explicit budget skip instead.
+    if (probeBudgetExhausted) {
+      nearestRight = null;
       const skipKey = `${scopeA}|${a.selector}|${entryA.idx}`;
       if (!exhaustedSkips.has(skipKey)) {
         exhaustedSkips.add(skipKey);
@@ -279,6 +281,7 @@ export function evaluateGluedDoubleVButtons(
           reason: 'neighbor-probe-budget-exhausted',
         });
       }
+      continue;
     }
 
     if (!nearestRight || nearestRightGap > MAX_GLUED_GAP_PX) continue;

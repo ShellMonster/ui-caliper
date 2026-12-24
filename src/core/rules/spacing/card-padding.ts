@@ -11,21 +11,58 @@ import {
 
 interface StretchRowBucket {
   readonly byRight: VisualAtom[];
-  readonly byLeftDesc: VisualAtom[];
+  readonly byLeft: VisualAtom[];
   minRight: number;
   maxLeft: number;
 }
 
+const MAX_STRETCH_PEER_PROBES = 64;
+
+/** Index of first element in ascending `arr` with `key(arr[i]) > target`. */
+function upperBoundBy(
+  arr: readonly VisualAtom[],
+  target: number,
+  key: (a: VisualAtom) => number,
+): number {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (key(arr[mid]) <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Index of first element in ascending `arr` with `key(arr[i]) >= target`. */
+function lowerBoundBy(
+  arr: readonly VisualAtom[],
+  target: number,
+  key: (a: VisualAtom) => number,
+): number {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (key(arr[mid]) < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /**
  * O(N log N) exact peer-row stretch detector (replaces O(N²) `cardAtoms.some(...)`).
- * Buckets cards by `(depth, floor(top/2), floor(bottom/2))` and skips entire buckets in O(1)
- * whenever `minRight > card.left + 2 && maxLeft < card.right - 2`.
+ * Buckets cards by `(depth, floor(top/2), floor(bottom/2))`, binary-searches nearest
+ * left/right disjoint peers first (never dropping the closest peer behind 64 distant ones),
+ * and explicitly marks unverified cards + records truncation if the bounded probe cap is hit.
  */
 function buildStretchMatchedCardIds(
   cardAtoms: readonly VisualAtom[],
   cardDepthById: ReadonlyMap<string, number>,
-): Set<string> {
+  session: SpacingEvalSession,
+): { readonly matched: Set<string>; readonly unverified: Set<string> } {
   const matched = new Set<string>();
+  const unverified = new Set<string>();
   const buckets = new Map<string, StretchRowBucket>();
 
   for (const card of cardAtoms) {
@@ -37,7 +74,7 @@ function buildStretchMatchedCardIds(
     if (!b) {
       b = {
         byRight: [],
-        byLeftDesc: [],
+        byLeft: [],
         minRight: Number.POSITIVE_INFINITY,
         maxLeft: Number.NEGATIVE_INFINITY,
       };
@@ -50,8 +87,8 @@ function buildStretchMatchedCardIds(
 
   for (const b of buckets.values()) {
     b.byRight.sort((a, c) => a.rect.right - c.rect.right);
-    b.byLeftDesc.push(...b.byRight);
-    b.byLeftDesc.sort((a, c) => c.rect.left - a.rect.left);
+    b.byLeft.push(...b.byRight);
+    b.byLeft.sort((a, c) => a.rect.left - c.rect.left);
   }
 
   for (const card of cardAtoms) {
@@ -63,6 +100,8 @@ function buildStretchMatchedCardIds(
     const tb = Math.floor(card.rect.top / 2);
     const bb = Math.floor(card.rect.bottom / 2);
     let found = false;
+    let truncated = false;
+    let examined = 0;
     outer: for (let dt = -1; dt <= 1; dt++) {
       for (let db = -1; db <= 1; db++) {
         const b = buckets.get(`${depth}|${tb + dt}|${bb + db}`);
@@ -71,10 +110,12 @@ function buildStretchMatchedCardIds(
         if (b.minRight > card.rect.left + 2 && b.maxLeft < card.rect.right - 2) continue;
 
         if (b.minRight <= card.rect.left + 2) {
-          const limit = Math.min(b.byRight.length, 64);
-          for (let i = 0; i < limit; i++) {
+          // Binary-search nearest left peer (largest `peer.rect.right <= card.rect.left + 2`) and walk leftwards.
+          const upper = upperBoundBy(b.byRight, card.rect.left + 2, (c) => c.rect.right);
+          const stopIdx = Math.max(0, upper - MAX_STRETCH_PEER_PROBES);
+          for (let i = upper - 1; i >= stopIdx; i--) {
+            examined++;
             const peer = b.byRight[i];
-            if (peer.rect.right > card.rect.left + 2) break;
             if (
               peer.id !== card.id &&
               Math.abs(peer.rect.top - card.rect.top) <= 2 &&
@@ -85,12 +126,15 @@ function buildStretchMatchedCardIds(
               break outer;
             }
           }
+          if (stopIdx > 0) truncated = true;
         }
         if (b.maxLeft >= card.rect.right - 2) {
-          const limit = Math.min(b.byLeftDesc.length, 64);
-          for (let i = 0; i < limit; i++) {
-            const peer = b.byLeftDesc[i];
-            if (peer.rect.left < card.rect.right - 2) break;
+          // Binary-search nearest right peer (smallest `peer.rect.left >= card.rect.right - 2`) and walk rightwards.
+          const lower = lowerBoundBy(b.byLeft, card.rect.right - 2, (c) => c.rect.left);
+          const stopIdx = Math.min(b.byLeft.length, lower + MAX_STRETCH_PEER_PROBES);
+          for (let i = lower; i < stopIdx; i++) {
+            examined++;
+            const peer = b.byLeft[i];
             if (
               peer.id !== card.id &&
               Math.abs(peer.rect.top - card.rect.top) <= 2 &&
@@ -101,13 +145,19 @@ function buildStretchMatchedCardIds(
               break outer;
             }
           }
+          if (stopIdx < b.byLeft.length) truncated = true;
         }
       }
     }
-    if (found) matched.add(card.id);
+    if (found) {
+      matched.add(card.id);
+    } else if (truncated) {
+      unverified.add(card.id);
+      session.consumeSpatialQueryStats(examined, 'max-results', MAX_STRETCH_PEER_PROBES);
+    }
   }
 
-  return matched;
+  return { matched, unverified };
 }
 
 /**
@@ -121,7 +171,8 @@ export function evaluateCardPaddings(
   const { atomById, gridStepPx, lang, unit } = session;
   const { cardAtoms, cardChildren, cardDepthById } = ownership;
   const cardPaddings: CardPaddingStat[] = [];
-  const stretchMatchedIds = buildStretchMatchedCardIds(cardAtoms, cardDepthById);
+  const { matched: stretchMatchedIds, unverified: unverifiedStretchIds } =
+    buildStretchMatchedCardIds(cardAtoms, cardDepthById, session);
 
   for (const card of cardAtoms) {
     const children = cardChildren.get(card.id) ?? [];
@@ -238,7 +289,8 @@ export function evaluateCardPaddings(
     }
 
     // Rule 2a-v (P0): Single-card vertical padding asymmetry & cramped top/bottom edge
-    const isStretchedBottomSpace = stretchMatchedRow && padBottom > padTop && padTop >= 4;
+    const isStretchedBottomSpace =
+      (stretchMatchedRow || unverifiedStretchIds.has(card.id)) && padBottom > padTop && padTop >= 4;
     const bothVertInBand =
       padTop >= 4 && padBottom >= 4 && padTop <= 48 && padBottom <= 48 && !isStretchedBottomSpace;
     const oneVertCramped =

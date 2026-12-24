@@ -168,7 +168,7 @@ function evaluateActionBarRule(
     );
   }
   if (!matchesWidth(rule.width, input.viewportWidth)) return;
-  if (input.truncated) {
+  if (input.conventionsTruncated ?? input.truncated) {
     specSkips.push({ ruleId, metric: 'actionBar', reason: 'candidates-truncated' });
     return;
   }
@@ -341,7 +341,7 @@ function evaluateFormLabelsRule(
   const ruleId = rule.id ?? 'conventions.formLabels';
   if (rule.platform && rule.platform !== input.platform) return;
   if (!matchesWidth(rule.width, input.viewportWidth)) return;
-  if (input.truncated) {
+  if (input.conventionsTruncated ?? input.truncated) {
     specSkips.push({ ruleId, metric: 'formLabels', reason: 'candidates-truncated' });
     return;
   }
@@ -440,7 +440,7 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
       continue;
     }
 
-    if (input.truncated) {
+    if (input.tokenTruncated ?? input.truncated) {
       specSkips.push({ ruleId: set.id, metric: 'designTokens', reason: 'candidates-truncated' });
       continue;
     }

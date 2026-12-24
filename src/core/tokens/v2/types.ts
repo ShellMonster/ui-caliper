@@ -204,6 +204,10 @@ export interface EvaluateTokensV2Input {
   readonly actionBars?: readonly ActionBarObservation[];
   readonly formLabels?: readonly FormLabelObservation[];
   readonly truncated?: boolean;
+  /** Optional channel-scoped truncation override for `designTokens` rules. */
+  readonly tokenTruncated?: boolean;
+  /** Optional channel-scoped truncation override for `conventions` (`drawerActions`/`modalActions`/`formLabels`). */
+  readonly conventionsTruncated?: boolean;
 }
 
 export interface CoveredConventionProof {
