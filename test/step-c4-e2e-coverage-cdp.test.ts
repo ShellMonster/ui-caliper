@@ -232,14 +232,14 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
         const rightLeft = cdpOverlapFixed ? 180 : 90;
         res.end(`<!DOCTYPE html><html><head><meta charset="utf-8" /><style>
           * { box-sizing: border-box; font-family: sans-serif; }
-          body { margin: 0; padding: 32px; background: #fff; color: #111827; }
-          header { display: flex; align-items: center; justify-content: space-between; width: 960px; padding: 12px 16px; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 24px; }
+          body { margin: 0; padding: 24px; background: #fff; color: #111827; }
+          header { display: flex; align-items: center; justify-content: space-between; width: 680px; padding: 12px 16px; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 20px; }
           nav { display: flex; gap: 16px; }
           nav a { color: #1f2937; text-decoration: none; font-size: 14px; padding: 6px 10px; }
-          .cards { display: grid; grid-template-columns: repeat(3, 304px); gap: 24px; width: 960px; margin-bottom: 24px; }
+          .cards { display: grid; grid-template-columns: repeat(3, 216px); gap: 16px; width: 680px; margin-bottom: 20px; }
           .card { padding: 16px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f8fafc; }
           .card h2 { margin: 0 0 8px; font-size: 16px; }
-          .actions { position: relative; width: 960px; height: 72px; border: 1px solid #e5e7eb; border-radius: 8px; }
+          .actions { position: relative; width: 680px; height: 72px; border: 1px solid #e5e7eb; border-radius: 8px; }
         </style></head><body>
           <header><strong>CDP Workspace</strong><nav><a href="#a">Overview</a><a href="#b">Billing</a><a href="#c">Team</a></nav></header>
           <main>
