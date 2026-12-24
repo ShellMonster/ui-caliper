@@ -14,6 +14,7 @@ import { formatEvidenceSource } from './coverage/format.js';
 import {
   diffSlotFindings,
   evaluateV2PlanComparability,
+  evaluateViewCoverageSignature,
   indexViewsBySlot,
   type AnyDiffView,
 } from './diff-core.js';
@@ -234,26 +235,6 @@ export interface FindingChange<
   readonly layer?: ScanView['layer'];
 }
 
-function comparableCoverage(view: ScanView | ExtendedScanView) {
-  const c = view.analysis.coverage;
-  if (!c || view.error || view.opticalSkipReason || view.imageErrors?.length ||
-      view.layerAttempts?.some(a => a.status !== 'succeeded') ||
-      c.extractionConfidence !== 'normal' || c.geometry.truncated || c.atoms.truncated ||
-      c.optical.skippedOccluded || c.optical.skippedTruncated || c.optical.insufficientEvidence ||
-      view.analysis.perf.truncation) return undefined;
-  return JSON.stringify([
-    view.httpStatus,
-    c.geometry,
-    c.safeArea,
-    c.optical.executed,
-    c.optical.disabledReason,
-    view.provenance?.detectorVersion,
-    view.provenance?.configurationKey,
-    view.provenance?.urlFingerprint,
-    view.provenance?.sessionFingerprint,
-  ]);
-}
-
 /** Compare full scans, retaining original reviews. Occurrence IDs and layer ordinals are run-local. */
 export function diffScanFindings<
   B extends ScanView | ExtendedScanView = ScanView,
@@ -269,12 +250,7 @@ export function diffScanFindings<
     after.some((v) => v.provenance !== undefined);
 
   if (anyProvenance) {
-    const evalCov = (view: AnyDiffView, side: 'before' | 'after', reasons: Set<string>) => {
-      const sig = comparableCoverage(view as ScanView | ExtendedScanView);
-      if (!sig) reasons.add(`${side}-non-comparable-coverage`);
-      return sig;
-    };
-    const plan = evaluateV2PlanComparability(before, after, evalCov);
+    const plan = evaluateV2PlanComparability(before, after);
     const changes: FindingChange<ChangeFinding>[] = [];
     for (const key of plan.allKeys) {
       const left = plan.previous.get(key) ?? [];
@@ -301,12 +277,16 @@ export function diffScanFindings<
   for (const key of new Set([...previous.keys(), ...current.keys()])) {
     const left = previous.get(key) ?? [];
     const right = current.get(key) ?? [];
-    const coverage = left.length === 1 && comparableCoverage(left[0]);
+    const leftSig =
+      left.length === 1
+        ? evaluateViewCoverageSignature(left[0] as AnyDiffView, 'before', new Set())
+        : undefined;
+    const rightSig =
+      right.length === 1
+        ? evaluateViewCoverageSignature(right[0] as AnyDiffView, 'after', new Set())
+        : undefined;
     const comparable =
-      options.sameConfiguration === true &&
-      Boolean(coverage) &&
-      right.length === 1 &&
-      coverage === comparableCoverage(right[0]);
+      options.sameConfiguration === true && Boolean(leftSig) && leftSig === rightSig;
     changes.push(
       ...diffSlotFindings<ChangeFinding>({
         left,

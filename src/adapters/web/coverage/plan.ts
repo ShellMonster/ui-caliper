@@ -55,6 +55,54 @@ export interface PlannedObservation {
   readonly layerSlots: number;
 }
 
+export interface PlannedTargetGroup {
+  readonly url: string;
+  readonly scheme: 'light' | 'dark';
+  readonly viewport: ViewportPreset;
+  readonly mobileEmulation: boolean;
+  readonly folds: readonly PlannedObservation[];
+}
+
+/**
+ * Groups consecutive planned fold observations belonging to the same plan target instance
+ * without ever collapsing duplicate URLs or duplicate viewports or discarding per-fold `layerSlots`.
+ */
+export function groupPlannedObservations(
+  plan: CoverageExecutionPlan,
+): readonly PlannedTargetGroup[] {
+  const groups: Array<{
+    readonly url: string;
+    readonly scheme: 'light' | 'dark';
+    readonly viewport: ViewportPreset;
+    readonly mobileEmulation: boolean;
+    readonly folds: PlannedObservation[];
+  }> = [];
+  for (const obs of plan.observations) {
+    const prev = groups.length > 0 ? groups[groups.length - 1] : undefined;
+    const sameInstance =
+      prev !== undefined &&
+      obs.fold > 0 &&
+      obs.fold === prev.folds.length &&
+      prev.url === obs.url &&
+      prev.scheme === obs.scheme &&
+      prev.viewport.id === obs.viewport.id &&
+      prev.viewport.width === obs.viewport.width &&
+      prev.viewport.height === obs.viewport.height;
+    if (sameInstance) {
+      prev.folds.push(obs);
+    } else {
+      groups.push({
+        url: obs.url,
+        scheme: obs.scheme,
+        viewport: obs.viewport,
+        mobileEmulation: obs.mobileEmulation,
+        folds: [obs],
+      });
+    }
+  }
+  return groups;
+}
+
 export interface CoverageExecutionPlan {
   readonly coverageMode: CoverageMode;
   readonly consentMode: CoverageConsentMode;

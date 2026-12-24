@@ -68,94 +68,6 @@ export interface PaginatedDiffResult {
   readonly nextChangeOffset?: number;
 }
 
-function evaluateViewCoverageSignature(
-  view: DiffableScanView,
-  side: 'before' | 'after',
-  reasons: Set<string>,
-): string | undefined {
-  const c = view.analysis.coverage;
-  if (view.error) {
-    reasons.add(`${side}-view-error`);
-    return undefined;
-  }
-  if (view.opticalSkipReason) {
-    reasons.add(`${side}-optical-skipped:${view.opticalSkipReason}`);
-    return undefined;
-  }
-  if (view.imageErrors !== undefined) {
-    if (!Array.isArray(view.imageErrors)) {
-      reasons.add(`${side}-malformed-image-errors`);
-      return undefined;
-    }
-    if (view.imageErrors.length > 0) {
-      reasons.add(`${side}-image-errors`);
-      return undefined;
-    }
-  }
-  if (view.layerAttempts !== undefined) {
-    if (!Array.isArray(view.layerAttempts)) {
-      reasons.add(`${side}-malformed-layer-attempts`);
-      return undefined;
-    }
-    if (view.layerAttempts.some((a) => !a || a.status !== 'succeeded')) {
-      reasons.add(`${side}-incomplete-layers`);
-      return undefined;
-    }
-  }
-  if (view.probeVerdicts !== undefined) {
-    if (
-      !Array.isArray(view.probeVerdicts) ||
-      view.probeVerdicts.some(
-        (v) => !v?.subject || typeof v.subject.scope !== 'string' || !v.subject.scope.trim(),
-      )
-    ) {
-      reasons.add(`${side}-malformed-probe-verdicts`);
-      return undefined;
-    }
-  }
-  if (!c || typeof c !== 'object') {
-    reasons.add(`${side}-missing-coverage`);
-    return undefined;
-  }
-  if (
-    !c.atoms ||
-    typeof c.atoms !== 'object' ||
-    !c.geometry ||
-    typeof c.geometry !== 'object' ||
-    !c.safeArea ||
-    typeof c.safeArea !== 'object' ||
-    !c.optical ||
-    typeof c.optical !== 'object' ||
-    (c.optical.probedOpticalAtomIds !== undefined && !Array.isArray(c.optical.probedOpticalAtomIds)) ||
-    (c.optical.contrastPassedAtomIds !== undefined && !Array.isArray(c.optical.contrastPassedAtomIds))
-  ) {
-    reasons.add(`${side}-malformed-coverage`);
-    return undefined;
-  }
-  if (c.extractionConfidence !== 'normal') {
-    reasons.add(`${side}-extraction-confidence:${c.extractionConfidence}`);
-    return undefined;
-  }
-  if (
-    c.geometry.truncated ||
-    c.atoms.truncated ||
-    c.optical.skippedOccluded ||
-    c.optical.skippedTruncated ||
-    c.optical.insufficientEvidence ||
-    view.analysis.perf.truncation
-  ) {
-    reasons.add(`${side}-truncated-or-incomplete`);
-    return undefined;
-  }
-  return JSON.stringify([
-    view.httpStatus,
-    c.geometry,
-    c.safeArea,
-    c.optical.executed,
-    c.optical.disabledReason,
-  ]);
-}
-
 function summarizeChanges(changes: readonly ExtendedFindingChange[]): DiffSummaryCounts {
   let nNew = 0;
   let nPersisting = 0;
@@ -194,10 +106,8 @@ export function diffExtendedScanViews(
 ): StrictDiffResult {
   const changes: ExtendedFindingChange[] = [];
   const plan = evaluateV2PlanComparability(
-    before,
-    after,
-    (view: AnyDiffView, side, reasons) =>
-      evaluateViewCoverageSignature(view as DiffableScanView, side, reasons),
+    before as readonly AnyDiffView[],
+    after as readonly AnyDiffView[],
   );
   const firstGlobalReason = plan.reasons[0];
 

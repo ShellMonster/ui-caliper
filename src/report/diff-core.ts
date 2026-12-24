@@ -396,6 +396,98 @@ export interface PlanComparabilityResult {
 }
 
 /**
+ * Canonical coverage & `probeVerdicts` validator shared by BOTH `diffScanFindings` (SDK)
+ * and `diffExtendedScanViews` (MCP `layout_probe_diff`).
+ */
+export function evaluateViewCoverageSignature(
+  view: AnyDiffView,
+  side: 'before' | 'after',
+  reasons: Set<string>,
+): string | undefined {
+  const c = view.analysis.coverage;
+  if (view.error) {
+    reasons.add(`${side}-view-error`);
+    return undefined;
+  }
+  if (view.opticalSkipReason) {
+    reasons.add(`${side}-optical-skipped:${view.opticalSkipReason}`);
+    return undefined;
+  }
+  if (view.imageErrors !== undefined) {
+    if (!Array.isArray(view.imageErrors)) {
+      reasons.add(`${side}-malformed-image-errors`);
+      return undefined;
+    }
+    if (view.imageErrors.length > 0) {
+      reasons.add(`${side}-image-errors`);
+      return undefined;
+    }
+  }
+  if (view.layerAttempts !== undefined) {
+    if (!Array.isArray(view.layerAttempts)) {
+      reasons.add(`${side}-malformed-layer-attempts`);
+      return undefined;
+    }
+    if (view.layerAttempts.some((a) => !a || a.status !== 'succeeded')) {
+      reasons.add(`${side}-incomplete-layers`);
+      return undefined;
+    }
+  }
+  if (view.probeVerdicts !== undefined) {
+    if (
+      !Array.isArray(view.probeVerdicts) ||
+      view.probeVerdicts.some(
+        (v) => !v?.subject || typeof v.subject.scope !== 'string' || !v.subject.scope.trim(),
+      )
+    ) {
+      reasons.add(`${side}-malformed-probe-verdicts`);
+      return undefined;
+    }
+  }
+  if (!c || typeof c !== 'object') {
+    reasons.add(`${side}-missing-coverage`);
+    return undefined;
+  }
+  if (
+    !c.atoms ||
+    typeof c.atoms !== 'object' ||
+    !c.geometry ||
+    typeof c.geometry !== 'object' ||
+    !c.safeArea ||
+    typeof c.safeArea !== 'object' ||
+    !c.optical ||
+    typeof c.optical !== 'object' ||
+    (c.optical.probedOpticalAtomIds !== undefined && !Array.isArray(c.optical.probedOpticalAtomIds)) ||
+    (c.optical.contrastPassedAtomIds !== undefined && !Array.isArray(c.optical.contrastPassedAtomIds))
+  ) {
+    reasons.add(`${side}-malformed-coverage`);
+    return undefined;
+  }
+  if (c.extractionConfidence !== 'normal') {
+    reasons.add(`${side}-extraction-confidence:${c.extractionConfidence}`);
+    return undefined;
+  }
+  if (
+    c.geometry.truncated ||
+    c.atoms.truncated ||
+    c.optical.skippedOccluded ||
+    c.optical.skippedTruncated ||
+    c.optical.insufficientEvidence ||
+    view.analysis.perf.truncation
+  ) {
+    reasons.add(`${side}-truncated-or-incomplete`);
+    return undefined;
+  }
+  return JSON.stringify([
+    view.httpStatus,
+    c.geometry,
+    c.safeArea,
+    c.optical.executed,
+    c.optical.disabledReason,
+  ]);
+}
+
+/**
  * Canonical whole-plan v2 comparability evaluator shared by BOTH `diffExtendedScanViews`
  * (MCP `layout_probe_diff`) and `diffScanFindings` (SDK) whenever views carry v2 provenance.
  * Any missing, duplicate, failed, or incomplete sibling slot invalidates the entire plan so
@@ -404,11 +496,6 @@ export interface PlanComparabilityResult {
 export function evaluateV2PlanComparability(
   before: readonly AnyDiffView[],
   after: readonly AnyDiffView[],
-  evaluateViewCoverage: (
-    view: AnyDiffView,
-    side: 'before' | 'after',
-    reasons: Set<string>,
-  ) => string | undefined,
 ): PlanComparabilityResult {
   const globalReasons = new Set<string>();
   if (before.length === 0) globalReasons.add('before-report-empty');
@@ -447,8 +534,8 @@ export function evaluateV2PlanComparability(
       const lv = left[0];
       const rv = right[0];
       const provOk = verifyProvenancePair(lv, rv, before.length, after.length, globalReasons, true);
-      const leftCov = evaluateViewCoverage(lv, 'before', globalReasons);
-      const rightCov = evaluateViewCoverage(rv, 'after', globalReasons);
+      const leftCov = evaluateViewCoverageSignature(lv, 'before', globalReasons);
+      const rightCov = evaluateViewCoverageSignature(rv, 'after', globalReasons);
       if (!provOk || !leftCov || !rightCov) {
         slotOk = false;
       } else if (leftCov !== rightCov) {

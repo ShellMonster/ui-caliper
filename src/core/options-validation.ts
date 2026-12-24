@@ -225,6 +225,8 @@ export interface ExtendedWebRequestOptionInput {
   readonly advisories?: unknown;
   readonly surface?: unknown;
   readonly cdpUrl?: unknown;
+  readonly readySelector?: unknown;
+  readonly waitForReady?: unknown;
   readonly beforeScan?: unknown;
   readonly localStorageInit?: Readonly<Record<string, string>>;
   readonly layerInteractions?: readonly unknown[];
@@ -264,6 +266,15 @@ export function validateExtendedWebRequestOptions(input: ExtendedWebRequestOptio
     if (typeof input.cdpUrl !== 'string' || !input.cdpUrl.trim()) {
       throw new RangeError('cdpUrl must be a non-empty string');
     }
+  }
+  if (
+    input.readySelector !== undefined &&
+    (typeof input.readySelector !== 'string' || !input.readySelector.trim())
+  ) {
+    throw new TypeError('readySelector must be a non-empty string');
+  }
+  if (input.waitForReady !== undefined && typeof input.waitForReady !== 'function') {
+    throw new TypeError('waitForReady must be a function');
   }
   validateCoverageModeOption(input.coverageMode);
   validateColorSchemeOption(input.colorScheme);

@@ -13,11 +13,9 @@ import type { ExtendedScanView, LayerAttempt, ScanView } from '../../../core/typ
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { sanitizeArtifactSlug } from '../../../runtime/node-pipeline.js';
 import type { ProtectedInput } from '../../../runtime/report-writer.js';
-import { handleConsentSurface } from '../coverage/consent.js';
-import { traversePageFolds } from '../coverage/folds.js';
-import { planCoverage } from '../coverage/plan.js';
-import { restoreAnimationShield, waitForCoverageQuiescence } from '../coverage/quiescence.js';
-import { captureSpaBaseline, createSpaRecoveryStack } from '../coverage/recovery.js';
+import { runCoverageOnPage } from '../coverage/dispatch.js';
+import { groupPlannedObservations, planCoverage } from '../coverage/plan.js';
+import { restoreAnimationShield } from '../coverage/quiescence.js';
 import {
   loadProtectedStorageState,
   redactEndpointUrl,
@@ -196,40 +194,11 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const localStorageInitKeys = summarizeLocalStorageInitDigests(options.localStorageInit);
 
   // Execute the EXACT planned observations from `planCoverage` in planned order
-  // (single source of truth for viewport ordering, scheme ordering, folds, mobileEmulation, and layer quotas).
-  interface TargetGroup {
-    readonly url: string;
-    readonly scheme?: 'light' | 'dark';
-    readonly viewport: ViewportPreset;
-    readonly mobile: boolean;
-    plannedFolds: number;
-    grantedLayerSlots: number;
-  }
-  const groups: TargetGroup[] = [];
-  const groupByKey = new Map<string, TargetGroup>();
+  // without collapsing duplicate URL/viewport instances or taking `Math.min` across per-fold `layerSlots`.
+  const groups = groupPlannedObservations(plan);
   let anyBudgetTruncated = plan.truncated;
-  for (const obs of plan.observations) {
-    const schemeForContext = options.colorScheme !== undefined ? obs.scheme : undefined;
-    const gKey = `${obs.url}|${schemeForContext ?? ''}|${obs.viewport.id}|${obs.viewport.width}x${obs.viewport.height}`;
-    const existing = groupByKey.get(gKey);
-    if (existing) {
-      existing.plannedFolds += 1;
-      existing.grantedLayerSlots = Math.min(existing.grantedLayerSlots, obs.layerSlots);
-    } else {
-      const created: TargetGroup = {
-        url: obs.url,
-        scheme: schemeForContext,
-        viewport: obs.viewport,
-        mobile: obs.mobileEmulation,
-        plannedFolds: 1,
-        grantedLayerSlots: obs.layerSlots,
-      };
-      groupByKey.set(gKey, created);
-      groups.push(created);
-    }
-  }
 
-  const totalPlannedObservations = groups.reduce((s, g) => s + g.plannedFolds, 0);
+  const totalPlannedObservations = plan.observations.length;
   const results: ScanView[] = [];
   let reportJsonPath: string | undefined;
   let reportHtmlPath: string | undefined;
@@ -242,7 +211,10 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
     let globalOrdinal = 0;
 
     for (const group of groups) {
-      const { url, scheme, viewport: vp, mobile, plannedFolds, grantedLayerSlots } = group;
+      const { url, viewport: vp, mobileEmulation: mobile, folds: plannedFoldEntries } = group;
+      const scheme = options.colorScheme !== undefined ? group.scheme : undefined;
+      const plannedFolds = plannedFoldEntries.length;
+      const fold0LayerSlots = plannedFoldEntries[0]?.layerSlots ?? 1;
       const targetOrigin = parseTargetOrigin(url);
       const localOriginKey =
         options.localStorageInit && Object.keys(options.localStorageInit).length > 0
@@ -297,36 +269,6 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
 
         await doLoadBaseline();
 
-        // Enhanced quiescence + consent handling + LIFO SPA recovery stack
-        const spaBaseline =
-          plan.coverageMode === 'enhanced' ? await captureSpaBaseline(page) : undefined;
-        const spaStack = spaBaseline ? createSpaRecoveryStack(spaBaseline, true) : undefined;
-
-        if (plan.coverageMode === 'enhanced') {
-          const q = await waitForCoverageQuiescence(page, {
-            maxWaitMs: Math.min(3500, deadline.budget.remaining()),
-            ownedPage: true,
-            animationShield: false,
-          });
-          if (q.animationShieldToken) {
-            animShieldToken = q.animationShieldToken;
-            spaStack?.push({
-              label: 'restore-animation-shield',
-              undo: () => restoreAnimationShield(page, q.animationShieldToken),
-            });
-          }
-        }
-
-        const consent =
-          plan.coverageMode === 'enhanced' || plan.consentMode === 'dismiss'
-            ? await handleConsentSurface(page, {
-                mode: plan.consentMode,
-                ownedPage: true,
-                timeoutMs: Math.min(1200, deadline.budget.remaining()),
-              })
-            : undefined;
-
-        deadline.setPhase('extraction');
         const baseLayer: LayerMeta | undefined = multiLayerEnabled
           ? {
               id: 'layer-0',
@@ -335,200 +277,211 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
               index: 0,
             }
           : undefined;
-
-        let initialOverlays: DiscoveredInitialOverlay[] = multiLayerEnabled
-          ? await evalLayerProbe(page, {
-              op: 'discover-initial-overlays',
-              maxOverlays: grantedLayerSlots,
-            })
-          : [];
-        const knownLayerSurfaceSelectors = new Set<string>(
-          multiLayerEnabled
-            ? ['[data-lrp-overlay-shell]', ...initialOverlays.map((overlay) => overlay.selector)]
-            : [],
-        );
+        let initialOverlays: DiscoveredInitialOverlay[] = [];
+        let knownLayerSurfaceSelectors = new Set<string>();
         const baseExtractOptions: DomExtractOptions = {
           ...options.extractOptions,
           excludeOverlays: multiLayerEnabled ? true : options.extractOptions?.excludeOverlays,
         };
 
-        const runSingleFoldObservation = async (foldIndex: number, scrollX: number, scrollY: number) => {
-          const ord = ++globalOrdinal;
-          const hydration = await extractBaseWithHydrationGuard({
-            page,
-            main,
-            options: { ...options, coverageMode: plan.coverageMode },
-            baseExtractOptions,
-            multiLayerEnabled,
-            maxLayersPerPage: grantedLayerSlots,
-            initialOverlays,
-            knownLayerSurfaceSelectors,
-            timings,
-          });
-          const extracted = hydration.extracted;
-          initialOverlays = hydration.initialOverlays;
-
-          verifyMainDocument(main, options.allowHttpErrorStatus);
-          deadline.setPhase('analysis');
-
-          // Optional focus probe & responsive sweep on fold 0 via shared dynamic dispatcher
-          const dynamicRes =
-            foldIndex === 0 && (options.focusProbe === true || options.responsiveSweep === true)
-              ? await dispatchDynamicProbes(page, {
-                  focusProbe: options.focusProbe === true,
-                  responsiveSweep: options.responsiveSweep === true,
-                  folds: plan.folds,
-                  exploreLayers: options.exploreLayers,
-                  cdpUrl: options.cdpUrl,
-                  lang: resolvedLang,
-                  collectDynamicFn: collectDynamic,
-                  ...(options.focusProbe === true
-                    ? {
-                        focusOptions: {
-                          targets: selectFocusProbeTargets(extracted.capture.atoms),
-                          viewport: extracted.capture.viewport,
-                          scaleFactor: 2,
-                          occlusionMasks: extracted.capture.opticalOcclusions,
-                        },
-                      }
-                    : {}),
-                  ...(options.responsiveSweep === true
-                    ? {
-                        sweepOptions: {
-                          height: vp.height,
-                          analyzerOptions: options.analyzerOptions,
-                        },
-                      }
-                    : {}),
-                })
-              : undefined;
-          let focusResult = dynamicRes?.focus;
-          const sweepResult = dynamicRes?.sweep;
-
-          const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${scheme ?? 'def'}_f${foldIndex}_${ord}_${sanitizeArtifactSlug(redactEndpointUrl(url))}_${scanId}`;
-          const viewOptions = (prefix: string): OpenPageOptions => ({
-            ...options,
-            coverageMode: plan.coverageMode,
-            screenshotPath:
-              shotsDir && captureMode !== 'never' ? resolve(shotsDir, `${prefix}.png`) : undefined,
-            cropsDir: captureCropsEnabled ? cropsDir : undefined,
-            cropFilePrefix: prefix,
-          });
-          const remainingForLayers = Math.max(0, grantedLayerSlots - 1);
-          const layerBudgetTruncated =
-            multiLayerEnabled && remainingForLayers < desiredChildLayers;
-          const authRedirect = detectAuthRedirect(url, main.url, resolvedLang);
-          const sharedEnhancedFields = {
-            coverageMode: plan.coverageMode,
-            foldIndex,
-            totalFolds: plannedFolds,
-            scrollX,
-            scrollY,
-            colorScheme: scheme,
-            requestedColorScheme: options.colorScheme,
-            consentMode: plan.consentMode,
-            mobileEmulation: mobile,
-            storageStateKeys,
-            localStorageInitKeys,
-            planKey: `web:${vp.id}:${vp.width}x${vp.height}:${scheme ?? 'no-preference'}:f${plannedFolds}`,
-            requestedUrl: url,
-            httpStatus: main.httpStatus,
-            redirectedFrom: authRedirect?.redirectedFrom,
-            complete: !anyBudgetTruncated && !layerBudgetTruncated,
-            enableComparisons:
-              plan.coverageMode === 'enhanced' ||
-              options.focusProbe === true ||
-              options.responsiveSweep === true,
-            forceProvenance: true,
-          };
-          const base = await measureView(
-            page,
-            vp,
-            extracted,
-            viewOptions(filePrefix),
-            timings,
-            2,
-            baseLayer,
-            multiLayerEnabled
-              ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) }
-              : undefined,
-            deadline.budget,
-            {
-              ...sharedEnhancedFields,
-              ordinal: ord,
-              planned: totalPlannedObservations,
-              hasConsentWall: consent?.detected && !consent.dismissed,
-              extraOpticalOcclusions: consent?.isolationRects,
-              focusEvaluations: focusResult?.evaluations,
-              focusReferences: focusResult?.referenceItems,
-              responsiveSweep: sweepResult?.analysis,
+        const runRes = await runCoverageOnPage(
+          page,
+          plan,
+          {
+            beforeFolds: async () => {
+              deadline.setPhase('extraction');
+              initialOverlays = multiLayerEnabled
+                ? await evalLayerProbe(page, {
+                    op: 'discover-initial-overlays',
+                    maxOverlays: fold0LayerSlots,
+                  })
+                : [];
+              knownLayerSurfaceSelectors = new Set<string>(
+                multiLayerEnabled
+                  ? ['[data-lrp-overlay-shell]', ...initialOverlays.map((overlay) => overlay.selector)]
+                  : [],
+              );
             },
-          );
-          if (!deadline.isExpired() && !page.isClosed()) {
-            verifyMainDocument(main, options.allowHttpErrorStatus);
-          }
-          const redactedBase: ScanView = {
-            ...base,
-            url: redactEndpointUrl(main.url),
-            httpStatus: main.httpStatus,
-            ...authRedirect,
-          };
-          targetResults.push(redactedBase);
+            observe: async ({ fold, consent }) => {
+              const { foldIndex, scrollX, scrollY } = fold;
+              const foldLayerSlots = plannedFoldEntries[foldIndex]?.layerSlots ?? 1;
+              const ord = ++globalOrdinal;
+              const hydration = await extractBaseWithHydrationGuard({
+                page,
+                main,
+                options: { ...options, coverageMode: plan.coverageMode },
+                baseExtractOptions,
+                multiLayerEnabled,
+                maxLayersPerPage: foldLayerSlots,
+                initialOverlays,
+                knownLayerSurfaceSelectors,
+                timings,
+              });
+              const extracted = hydration.extracted;
+              initialOverlays = hydration.initialOverlays;
 
-          if (
-            foldIndex === 0 &&
-            multiLayerEnabled &&
-            remainingForLayers > 0 &&
-            !deadline.isExpired()
-          ) {
-            deadline.setPhase('layers');
-            await explorePageLayers({
-              page,
-              vp,
-              main,
-              base: redactedBase,
-              options: { ...options, coverageMode: plan.coverageMode },
-              exploreLayers,
-              maxLayersPerPage: remainingForLayers,
-              layerInteractions,
-              initialOverlays,
-              knownLayerSurfaceSelectors,
-              filePrefix,
-              viewOptions,
-              buildLayerEnhancedMeta: () => ({
-                ...sharedEnhancedFields,
-                ordinal: ++globalOrdinal,
-                planned: totalPlannedObservations,
-              }),
-              timings,
-              deadline,
-              loadBaselinePage: doLoadBaseline,
-              results: targetResults,
-              attempts,
-              initialFailures,
-            });
-          }
-          focusResult = undefined;
-        };
+              verifyMainDocument(main, options.allowHttpErrorStatus);
+              deadline.setPhase('analysis');
 
-        if (plannedFolds > 1) {
-          await traversePageFolds(page, {
-            maxFolds: plannedFolds,
-            observeFold: async (step) => {
-              await runSingleFoldObservation(step.foldIndex, step.scrollX, step.scrollY);
+              // Optional focus probe & responsive sweep on fold 0 via shared dynamic dispatcher
+              const dynamicRes =
+                foldIndex === 0 && (options.focusProbe === true || options.responsiveSweep === true)
+                  ? await dispatchDynamicProbes(page, {
+                      focusProbe: options.focusProbe === true,
+                      responsiveSweep: options.responsiveSweep === true,
+                      folds: plan.folds,
+                      exploreLayers: options.exploreLayers,
+                      cdpUrl: options.cdpUrl,
+                      lang: resolvedLang,
+                      collectDynamicFn: collectDynamic,
+                      ...(options.focusProbe === true
+                        ? {
+                            focusOptions: {
+                              targets: selectFocusProbeTargets(extracted.capture.atoms),
+                              viewport: extracted.capture.viewport,
+                              scaleFactor: 2,
+                              occlusionMasks: extracted.capture.opticalOcclusions,
+                            },
+                          }
+                        : {}),
+                      ...(options.responsiveSweep === true
+                        ? {
+                            sweepOptions: {
+                              height: vp.height,
+                              analyzerOptions: options.analyzerOptions,
+                            },
+                          }
+                        : {}),
+                    })
+                  : undefined;
+              let focusResult = dynamicRes?.focus;
+              const sweepResult = dynamicRes?.sweep;
+
+              const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${scheme ?? 'def'}_f${foldIndex}_${ord}_${sanitizeArtifactSlug(redactEndpointUrl(url))}_${scanId}`;
+              const viewOptions = (prefix: string): OpenPageOptions => ({
+                ...options,
+                coverageMode: plan.coverageMode,
+                screenshotPath:
+                  shotsDir && captureMode !== 'never' ? resolve(shotsDir, `${prefix}.png`) : undefined,
+                cropsDir: captureCropsEnabled ? cropsDir : undefined,
+                cropFilePrefix: prefix,
+              });
+              const remainingForLayers = Math.max(0, foldLayerSlots - 1);
+              const layerBudgetTruncated =
+                multiLayerEnabled && remainingForLayers < desiredChildLayers;
+              const authRedirect = detectAuthRedirect(url, main.url, resolvedLang);
+              const sharedEnhancedFields = {
+                coverageMode: plan.coverageMode,
+                foldIndex,
+                totalFolds: plannedFolds,
+                scrollX,
+                scrollY,
+                colorScheme: scheme,
+                requestedColorScheme: options.colorScheme,
+                consentMode: plan.consentMode,
+                mobileEmulation: mobile,
+                storageStateKeys,
+                localStorageInitKeys,
+                planKey: `web:${vp.id}:${vp.width}x${vp.height}:${scheme ?? 'no-preference'}:f${plannedFolds}`,
+                requestedUrl: url,
+                httpStatus: main.httpStatus,
+                redirectedFrom: authRedirect?.redirectedFrom,
+                complete: !anyBudgetTruncated && !layerBudgetTruncated,
+                enableComparisons:
+                  plan.coverageMode === 'enhanced' ||
+                  options.focusProbe === true ||
+                  options.responsiveSweep === true,
+                forceProvenance: true,
+              };
+              const base = await measureView(
+                page,
+                vp,
+                extracted,
+                viewOptions(filePrefix),
+                timings,
+                2,
+                baseLayer,
+                multiLayerEnabled
+                  ? { knownSurfaceSelectors: Array.from(knownLayerSurfaceSelectors) }
+                  : undefined,
+                deadline.budget,
+                {
+                  ...sharedEnhancedFields,
+                  ordinal: ord,
+                  planned: totalPlannedObservations,
+                  hasConsentWall: consent.detected && !consent.dismissed,
+                  extraOpticalOcclusions: consent.isolationRects,
+                  focusEvaluations: focusResult?.evaluations,
+                  focusReferences: focusResult?.referenceItems,
+                  responsiveSweep: sweepResult?.analysis,
+                },
+              );
+              if (!deadline.isExpired() && !page.isClosed()) {
+                verifyMainDocument(main, options.allowHttpErrorStatus);
+              }
+              const redactedBase: ScanView = {
+                ...base,
+                url: redactEndpointUrl(main.url),
+                httpStatus: main.httpStatus,
+                ...authRedirect,
+              };
+              targetResults.push(redactedBase);
+
+              if (
+                foldIndex === 0 &&
+                multiLayerEnabled &&
+                remainingForLayers > 0 &&
+                !deadline.isExpired()
+              ) {
+                deadline.setPhase('layers');
+                await explorePageLayers({
+                  page,
+                  vp,
+                  main,
+                  base: redactedBase,
+                  options: { ...options, coverageMode: plan.coverageMode },
+                  exploreLayers,
+                  maxLayersPerPage: remainingForLayers,
+                  layerInteractions,
+                  initialOverlays,
+                  knownLayerSurfaceSelectors,
+                  filePrefix,
+                  viewOptions,
+                  buildLayerEnhancedMeta: () => ({
+                    ...sharedEnhancedFields,
+                    ordinal: ++globalOrdinal,
+                    planned: totalPlannedObservations,
+                  }),
+                  timings,
+                  deadline,
+                  loadBaselinePage: doLoadBaseline,
+                  results: targetResults,
+                  attempts,
+                  initialFailures,
+                });
+              }
+              focusResult = undefined;
             },
-          });
-        } else {
-          await runSingleFoldObservation(0, 0, 0);
-        }
+          },
+          {
+            plannedFolds,
+            runQuiescence: plan.coverageMode === 'enhanced',
+            runConsent: plan.coverageMode === 'enhanced' || plan.consentMode === 'dismiss',
+            runSpaRecovery: plan.coverageMode === 'enhanced',
+            maxWaitMs: Math.min(3500, deadline.budget.remaining()),
+            animationShield: false,
+            consentTimeoutMs: Math.min(1200, deadline.budget.remaining()),
+            onAnimationShieldToken: (token) => {
+              animShieldToken = token;
+            },
+          },
+        );
 
-        if (spaStack) {
-          const recovery = await spaStack
-            .unwindAndVerify(page)
-            .catch(() => ({ status: 'failed' as const, mismatches: ['recovery-error'], sessionInvalidated: true }));
-          if (recovery.status !== 'restored' || recovery.sessionInvalidated) {
-            pool.sessions.delete(poolKey);
-          }
+        if (
+          plan.coverageMode === 'enhanced' &&
+          (runRes.recovery.status !== 'restored' || runRes.recovery.sessionInvalidated)
+        ) {
+          pool.sessions.delete(poolKey);
         }
       } catch (err) {
         if (shared) pool.sessions.delete(poolKey);

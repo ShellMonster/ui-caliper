@@ -22,11 +22,31 @@ const SSOT_OWNERS = {
     ['viewSlotKey', 'report/diff-core.ts'],
     ['verifyExtendedTargetIdentity', 'report/diff-core.ts'],
     ['verifyProvenancePair', 'report/diff-core.ts'],
+    ['evaluateViewCoverageSignature', 'report/diff-core.ts'],
     ['computeClippedUnionArea', 'core/geometry.ts'],
     ['formatSpecViolationSummary', 'report/standards/tokens.ts'],
     ['isSameOriginStylesheet', 'adapters/web/page-shared/state.ts'],
     ['hasFourVisibleBorders', 'adapters/web/page-shared/paint.ts'],
   ]),
+}
+
+function loadWireLimitNames(root: string): Set<string> {
+  const limitsPath = join(root, 'src', 'adapters', 'web', 'extractor', 'wire', 'limits.ts')
+  const names = new Set<string>(['MAX_DIRECT_CHILD_SCAN', 'MAX_COVER_LINES'])
+  if (!existsSync(limitsPath)) return names
+  const sf = ts.createSourceFile(limitsPath, readFileSync(limitsPath, 'utf8'), ts.ScriptTarget.Latest, true)
+  for (const stmt of sf.statements) {
+    if (!ts.isVariableStatement(stmt)) continue
+    if (!stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue
+    for (const decl of stmt.declarationList.declarations) {
+      if (ts.isIdentifier(decl.name)) names.add(decl.name.text)
+    }
+  }
+  return names
+}
+
+function isSensitiveQueryPattern(text: string): boolean {
+  return /access_token/i.test(text) && /(?:id_token|api_?key|password|secret|authorization|token)/i.test(text)
 }
 
 function loadRegisteredPrograms(root: string): Set<string> {
@@ -82,6 +102,7 @@ export function violations(root:string) {
   if (config.error) throw Error('invalid tsconfig')
   const opts=ts.parseJsonConfigFileContent(config.config,ts.sys,root).options
   const registeredPrograms = loadRegisteredPrograms(root)
+  const wireLimitNames = loadWireLimitNames(root)
   const graph=new Map<string,Set<string>>()
   function scan(dir:string) {
     for (const d of readdirSync(dir,{withFileTypes:true})) {
@@ -190,18 +211,35 @@ export function violations(root:string) {
       }
       const isDevtoolsRegexLiteral =
         n.kind === ts.SyntaxKind.RegularExpressionLiteral &&
-        /\\\/devtools\\\//.test((n as ts.RegularExpressionLiteral).text)
+        /(?:\\\/|\/)?devtools(?:\\\/|\/)/i.test((n as ts.RegularExpressionLiteral).text)
       const isDevtoolsRegExpCtor =
         (ts.isNewExpression(n) || ts.isCallExpression(n)) &&
         ts.isIdentifier(n.expression) &&
         n.expression.text === 'RegExp' &&
         Boolean(n.arguments?.[0]) &&
         ((ts.isStringLiteralLike(n.arguments![0]) &&
-          /\/devtools\//.test((n.arguments![0] as ts.StringLiteralLike).text)) ||
-          (n.arguments![0].kind === ts.SyntaxKind.RegularExpressionLiteral &&
-            /\\\/devtools\\\//.test((n.arguments![0] as ts.RegularExpressionLiteral).text)))
+          /devtools/i.test((n.arguments![0] as ts.StringLiteralLike).text)) ||
+          (ts.isRegularExpressionLiteral(n.arguments![0]) &&
+            /devtools/i.test(n.arguments![0].text)))
       if ((isDevtoolsRegexLiteral || isDevtoolsRegExpCtor) && !SSOT_OWNERS.urlSanitize.has(id)) {
         report('ssot: DevTools URL redaction regex must live in core/url-sanitize.ts')
+      }
+      const isSensitiveQueryRegex =
+        (n.kind === ts.SyntaxKind.RegularExpressionLiteral &&
+          isSensitiveQueryPattern((n as ts.RegularExpressionLiteral).text)) ||
+        ((ts.isNewExpression(n) || ts.isCallExpression(n)) &&
+          ts.isIdentifier(n.expression) &&
+          n.expression.text === 'RegExp' &&
+          Boolean(n.arguments?.[0]) &&
+          ((ts.isStringLiteralLike(n.arguments![0]) &&
+            isSensitiveQueryPattern((n.arguments![0] as ts.StringLiteralLike).text)) ||
+            (ts.isRegularExpressionLiteral(n.arguments![0]) &&
+              isSensitiveQueryPattern(n.arguments![0].text)))) ||
+        (ts.isVariableDeclaration(n) &&
+          ts.isIdentifier(n.name) &&
+          /^SENSITIVE_QUERY_.*RE$/.test(n.name.text))
+      if (isSensitiveQueryRegex && !SSOT_OWNERS.urlSanitize.has(id)) {
+        report('ssot: sensitive query redaction regex must live in core/url-sanitize.ts')
       }
       if (ts.isFunctionDeclaration(n) && n.name) {
         const owner = SSOT_OWNERS.ownedFns.get(n.name.text)
@@ -248,7 +286,7 @@ export function violations(root:string) {
         /^adapters\/web\/extractor\/page\//.test(id) &&
         ts.isVariableDeclaration(n) &&
         ts.isIdentifier(n.name) &&
-        /^(?:MAX_.*_WIRE|WIRE_CAP_|PAGE_MAX_)/.test(n.name.text)
+        (/^(?:MAX_.*_WIRE|WIRE_CAP_|PAGE_MAX_)/.test(n.name.text) || wireLimitNames.has(n.name.text))
       ) {
         report(`ssot: wire limit ${n.name.text} must be defined in adapters/web/extractor/wire/limits.ts`)
       }

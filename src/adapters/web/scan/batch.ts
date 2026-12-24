@@ -105,28 +105,6 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
   const shotsDir = outDir ? resolve(outDir, 'screenshots') : undefined;
   const cropsDir = shotsDir ? resolve(shotsDir, 'crops') : undefined;
   const concurrency = options.concurrency === undefined ? 1 : options.concurrency;
-  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
-    throw new RangeError('concurrency must be an integer in [1, 4]');
-  }
-  for (const key of [
-    'allowHttpErrorStatus',
-    'waitForFonts',
-    'sharedSession',
-    'mobileEmulation',
-  ] as const) {
-    if (options[key] !== undefined && typeof options[key] !== 'boolean') {
-      throw new TypeError(`${key} must be a boolean`);
-    }
-  }
-  if (
-    options.readySelector !== undefined &&
-    (typeof options.readySelector !== 'string' || !options.readySelector.trim())
-  ) {
-    throw new TypeError('readySelector must be a non-empty string');
-  }
-  if (options.waitForReady !== undefined && typeof options.waitForReady !== 'function') {
-    throw new TypeError('waitForReady must be a function');
-  }
   const shared = options.sharedSession ?? !!options.localStorageInit;
   const results: ScanView[] = [];
   let reportJsonPath: string | undefined;

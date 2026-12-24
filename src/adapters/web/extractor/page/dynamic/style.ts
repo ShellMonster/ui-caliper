@@ -9,6 +9,7 @@ import type {
   DynamicStyleTarget,
 } from '../../wire/dynamic/decode.js';
 import {
+  MAX_LANDMARK_TAG_LEN,
   MAX_STYLE_ANCESTORS,
   MAX_STYLE_SELECTOR_LEN,
   MAX_STYLE_TARGETS,
@@ -540,7 +541,7 @@ function readStyleNode(
 
   return {
     selector,
-    tag: el.tagName.toLowerCase(),
+    tag: el.tagName.toLowerCase().slice(0, MAX_LANDMARK_TAG_LEN),
     display: trimScalar(cs.display),
     position: trimScalar(cs.position),
     minWidth: trimScalar(cs.minWidth),
