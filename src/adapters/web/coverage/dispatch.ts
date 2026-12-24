@@ -3,9 +3,7 @@ import { handleConsentSurface, type ConsentHandlingResult } from './consent.js';
 import { traversePageFolds, type FoldStepRecord, type FoldTraversalResult } from './folds.js';
 import {
   groupPlannedObservations,
-  planCoverage,
   type CoverageExecutionPlan,
-  type PlanCoverageInput,
 } from './plan.js';
 import {
   restoreAnimationShield,
@@ -18,12 +16,6 @@ import {
   createSpaRecoveryStack,
   type SpaRecoveryVerification,
 } from './recovery.js';
-import {
-  acquireReadOnlyCdpLease,
-  loadProtectedStorageState,
-  type LoadedStorageState,
-  type ReadOnlyCdpLease,
-} from './session.js';
 
 export { planCoverage } from './plan.js';
 export {
@@ -38,7 +30,7 @@ export {
   restoreAnimationShield,
 } from './quiescence.js';
 export { handleConsentSurface } from './consent.js';
-export { traversePageFolds, deduplicateCrossFoldFindings } from './folds.js';
+export { traversePageFolds } from './folds.js';
 export { captureSpaBaseline, compareSpaBaseline, createSpaRecoveryStack } from './recovery.js';
 
 export interface CoverageDispatchHooks<T> {
@@ -90,7 +82,7 @@ function resolvePlannedFoldsForRun(
 }
 
 /**
- * Composable page-level coverage runtime dispatcher shared by Step C callers and `enhanced-runner.ts`.
+ * Composable page-level coverage runtime dispatcher shared by unified `runner.ts` and tests.
  * Executes bounded quiescence -> consent handling -> multi-fold observation (strictly bounded
  * by `plan.observations`) -> LIFO SPA recovery, restoring only our own animation shield token.
  */
@@ -208,30 +200,4 @@ export async function runCoverageOnPage<T>(
         }))
     : { status: 'restored', mismatches: [], sessionInvalidated: false };
   return { quiescence, consent, folds, recovery };
-}
-
-/** Prepares plan + optional storage state or read-only CDP lease for Step C callers. */
-export async function prepareCoverageSession(input: PlanCoverageInput): Promise<{
-  readonly plan: CoverageExecutionPlan;
-  readonly storageState?: LoadedStorageState;
-  readonly cdpLease?: ReadOnlyCdpLease;
-}> {
-  const plan = planCoverage(input);
-  let storageState: LoadedStorageState | undefined;
-  let cdpLease: ReadOnlyCdpLease | undefined;
-
-  if (plan.storageState) {
-    storageState = await loadProtectedStorageState(plan.storageState);
-  } else if (plan.cdpUrl) {
-    cdpLease = await acquireReadOnlyCdpLease({
-      cdpUrl: plan.cdpUrl,
-      targetUrlMatch: input.urls[0],
-    });
-  }
-
-  return {
-    plan,
-    ...(storageState ? { storageState } : {}),
-    ...(cdpLease ? { cdpLease } : {}),
-  };
 }

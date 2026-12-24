@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { analyzeOpenPage, scanPlan, scanUrls } from '../../../src/adapters/web/browser.js';
+import { analyzeOpenPage, scanUrls } from '../../../src/adapters/web/browser.js';
 import { groupPlannedObservations, planCoverage } from '../../../src/adapters/web/coverage/plan.js';
 import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { MAX_WIRE_EXTRA_BYTES } from '../../../src/adapters/web/extractor/wire/limits.js';
@@ -510,7 +510,7 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
     expect(mcpDiff.summary.resolved).toBe(0);
   });
 
-  it('B3: rejects empty readySelector uniformly across legacy scanUrls, enhanced scanUrls, and scanPlan', async () => {
+  it('B3: rejects empty readySelector uniformly across standard and enhanced scanUrls', async () => {
     await expect(
       scanUrls({ urls: ['http://127.0.0.1:1/'], readySelector: '' }),
     ).rejects.toThrow(/readySelector/i);
@@ -518,7 +518,7 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
       scanUrls({ urls: ['http://127.0.0.1:1/'], coverageMode: 'enhanced', readySelector: '   ' }),
     ).rejects.toThrow(/readySelector/i);
     await expect(
-      scanPlan({ urls: ['http://127.0.0.1:1/'], coverageMode: 'enhanced', readySelector: '' }),
+      scanUrls({ urls: ['http://127.0.0.1:1/'], coverageMode: 'standard', readySelector: '' }),
     ).rejects.toThrow(/readySelector/i);
   });
 

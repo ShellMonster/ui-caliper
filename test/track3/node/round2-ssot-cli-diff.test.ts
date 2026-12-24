@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { scanPlan, scanUrls } from '../../../src/adapters/web/browser.js';
+import { scanUrls } from '../../../src/adapters/web/browser.js';
 import { planCoverage } from '../../../src/adapters/web/coverage/plan.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { makeBoxRect } from '../../../src/core/geometry.js';
@@ -188,7 +188,7 @@ describe('Round 2 Group 3 SSOT, CLI, Safe-FS & AST anti-rot regressions (#12-#16
     expect(mcpDiff.changes[0].status).toBe('unverified');
   });
 
-  it('#13A enforces options-validation SSOT across scanUrls, scanPlan, and direct planCoverage', async () => {
+  it('#13A enforces options-validation SSOT across scanUrls and direct planCoverage', async () => {
     await expect(
       scanUrls({
         urls: ['http://127.0.0.1:1/'],
@@ -204,7 +204,7 @@ describe('Round 2 Group 3 SSOT, CLI, Safe-FS & AST anti-rot regressions (#12-#16
     ).rejects.toThrow(/opticalV2 must be a boolean/i);
 
     await expect(
-      scanPlan({
+      scanUrls({
         urls: ['http://127.0.0.1:1/'],
         timeoutMs: Number.NaN,
         budgetMs: 10_000,

@@ -143,7 +143,7 @@ function validateCdpUrl(raw: string): string {
  * Resolves mobile emulation policy:
  * - Explicit `mobileEmulation` boolean ALWAYS takes precedence.
  * - In `enhanced` mode, known mobile presets (`iphone-15`, `pixel-8`) auto-enable emulation.
- * - In `legacy` mode, narrow desktops, or responsive sweep, never auto-switches UA.
+ * - In `standard` mode, narrow desktops, or responsive sweep, never auto-switches UA.
  */
 export function resolveMobileEmulationForPreset(
   preset: ViewportPreset,
@@ -160,7 +160,7 @@ export function resolveMobileEmulationForPreset(
 /**
  * Deterministic Track B1 coverage planner (`planCoverage`).
  * - Exact ordering: `scheme -> width -> fold -> layer`.
- * - `--full-page` or `--folds > 1` enters `enhanced` coverageMode unless caller explicitly pins `legacy`.
+ * - `--full-page` or `--folds > 1` enters `enhanced` coverageMode unless caller explicitly pins `standard`.
  * - Mutual exclusions: `--folds` vs `--full-page`; `--cdp-url` vs mutating/multi-fold/sweep options.
  * - Hard `<= 32` observations-per-target cap accounting for BOTH folds AND reserved `layerSlots`!
  */
@@ -171,11 +171,11 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
 
   const { folds } = normalizeCoverageFolds(input.folds, input.fullPage);
 
-  // Per contract §8 Step C3: `--full-page` or `--folds > 1` explicitly enters enhanced mode
-  // unless caller explicitly passed `coverageMode: 'legacy'`.
+  // `--full-page` or `--folds > 1` explicitly enters enhanced mode
+  // unless caller explicitly passed `coverageMode: 'standard'`.
   const validatedCoverageMode = validateCoverageModeOption(input.coverageMode);
   const coverageMode: CoverageMode =
-    validatedCoverageMode ?? (input.fullPage || folds > 1 ? 'enhanced' : 'legacy');
+    validatedCoverageMode ?? (input.fullPage || folds > 1 ? 'enhanced' : 'standard');
   const consentMode: CoverageConsentMode =
     validateConsentModeOption(input.consentMode) ?? 'isolate';
 
@@ -216,7 +216,8 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     throw new RangeError(`maxObservations must be an integer in 1..${MAX_OBSERVATIONS_PER_TARGET}`);
   }
 
-  const rawViewports = input.viewports && input.viewports.length > 0 ? input.viewports : ['13inch'];
+  const rawViewports =
+    input.viewports && input.viewports.length > 0 ? input.viewports : ['13inch', '27inch-1080p'];
   const viewports = rawViewports
     .map(resolveViewport)
     .sort((a, b) => b.width - a.width || b.height - a.height);

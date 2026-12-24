@@ -761,4 +761,14 @@ describe('Architecture & SSOT Permanent Guards', () => {
     };
     expect(typeof verifyReadonly).toBe('function');
   });
+
+  it('keeps UI_CALIPER_VERSION in src/core/version.ts and root SDK strictly equal to package.json#version', async () => {
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    const coreVersion = await import('../src/core/version.js');
+    const rootSdk = await import('../src/index.js');
+    expect(coreVersion.UI_CALIPER_VERSION).toBe(pkg.version);
+    expect(rootSdk.UI_CALIPER_VERSION).toBe(pkg.version);
+  });
 });

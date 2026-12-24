@@ -8,7 +8,6 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   buildHtmlReport,
-  scanPlan,
   scanUrls,
   VIEWPORT_PRESETS,
   type CrossViewObservation,
@@ -21,6 +20,37 @@ const TSX_IMPORT = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).
 let server: Server;
 let baseUrl = '';
 let ctaFixed = false;
+let standardOverlapFixed = false;
+
+function buildStandardOverlapHtml(fixed: boolean): string {
+  const rightBtnStyle = fixed
+    ? 'position:absolute; left:180px; top:16px; width:120px; height:40px; background:#0f172a; color:#ffffff; border:0; border-radius:6px;'
+    : 'position:absolute; left:90px; top:16px; width:120px; height:40px; background:#0f172a; color:#ffffff; border:0; border-radius:6px;';
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>
+    * { box-sizing: border-box; font-family: sans-serif; }
+    body { margin: 0; padding: 32px; background: #fff; color: #111827; }
+    header { display: flex; align-items: center; justify-content: space-between; width: 960px; padding: 12px 16px; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 24px; }
+    nav { display: flex; gap: 16px; }
+    nav a { color: #1f2937; text-decoration: none; font-size: 14px; padding: 6px 10px; }
+    .cards { display: grid; grid-template-columns: repeat(3, 304px); gap: 24px; width: 960px; margin-bottom: 24px; }
+    .card { padding: 16px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f8fafc; }
+    .card h2 { margin: 0 0 8px; font-size: 16px; }
+    .actions { position: relative; width: 960px; height: 72px; border: 1px solid #e5e7eb; border-radius: 8px; }
+  </style></head><body>
+    <header><strong>Workspace</strong><nav><a href="#a">Overview</a><a href="#b">Billing</a><a href="#c">Team</a></nav></header>
+    <main>
+      <div class="cards">
+        <article class="card"><h2>Plan</h2><p>Pro Tier</p></article>
+        <article class="card"><h2>Usage</h2><p>42% quota</p></article>
+        <article class="card"><h2>Region</h2><p>us-west-2</p></article>
+      </div>
+      <div class="actions">
+        <button id="std-btn-a" style="position:absolute;left:24px;top:16px;width:120px;height:40px;background:#1d4ed8;color:#fff;border:0;border-radius:6px;">Save</button>
+        <button id="std-btn-b" style="${rightBtnStyle}">Cancel</button>
+      </div>
+    </main>
+  </body></html>`;
+}
 
 function buildBorderlessCtaHtml(fixed: boolean): string {
   const linkColor = fixed ? '#1d4ed8' : '#c7c7c7';
@@ -245,6 +275,7 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
       const pathOnly = (req.url ?? '/').split('?')[0];
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       if (pathOnly === '/cta') res.end(buildBorderlessCtaHtml(ctaFixed));
+      else if (pathOnly === '/standard-overlap') res.end(buildStandardOverlapHtml(standardOverlapFixed));
       else if (pathOnly === '/ai-slop') res.end(AI_SLOP_LANDING_HTML);
       else if (pathOnly === '/drawer') res.end(FOCUS_SWEEP_DRAWER_HTML);
       else res.end('<!DOCTYPE html><html><body><p>ok</p></body></html>');
@@ -258,19 +289,23 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
   });
 
-  it('Combo 3 & 6: real MCP stdio layout_probe_diff (borderless CTA fix -> resolved, baseline protection, legacy 0.8.1 report -> unverified)', async () => {
+  it('Combo 3 & 6: real MCP stdio layout_probe_diff (default standard scan -> resolved, borderless CTA fix -> resolved, baseline protection, historical provenance-less 0.8.1 report -> unverified)', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'caliper-c4-mcp-diff-'));
     try {
       const beforeDir = join(tmp, 'before');
       const afterDir = join(tmp, 'after');
+      const stdBeforeDir = join(tmp, 'std-before');
+      const stdAfterDir = join(tmp, 'std-after');
       const legacyDir = join(tmp, 'legacy');
       mkdirSync(beforeDir, { recursive: true });
       mkdirSync(afterDir, { recursive: true });
+      mkdirSync(stdBeforeDir, { recursive: true });
+      mkdirSync(stdAfterDir, { recursive: true });
       mkdirSync(legacyDir, { recursive: true });
 
       // 1. Capture baseline with broken borderless CTA (#c7c7c7 on #fff) via extendedChecks
       ctaFixed = false;
-      const beforeScan = await scanPlan({
+      const beforeScan = await scanUrls({
         urls: [`${baseUrl}/cta`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         extendedChecks: true,
@@ -285,17 +320,33 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
         ),
       ).toBe(true);
 
-      // Also capture a legacy 0.8.1-style report (NO provenance!)
-      const legacyScan = await scanUrls({
-        urls: [`${baseUrl}/cta`],
+      // 1b. Default standard scanUrls (no extendedChecks, no coverageMode:'enhanced') MUST emit v2 provenance
+      //     and work out-of-the-box with MCP layout_probe_diff!
+      standardOverlapFixed = false;
+      const stdBeforeScan = await scanUrls({
+        urls: [`${baseUrl}/standard-overlap`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         captureScreenshots: 'never',
-        outDir: legacyDir,
+        outDir: stdBeforeDir,
       });
-      expect(legacyScan.results[0].provenance).toBeUndefined();
+      expect(stdBeforeScan.results[0].provenance?.reportSchemaVersion).toBe(2);
+      expect(stdBeforeScan.results[0].provenance?.effectiveConfig?.coverageMode).toBe('standard');
+      expect(
+        stdBeforeScan.results[0].analysis.findings.some(
+          (f) => f.rule === 'element-overlap',
+        ),
+      ).toBe(true);
 
-      // 2. Fix borderless CTA (#1d4ed8 on #fff) and invoke real MCP stdio server!
+      // 1c. Synthesize a historical 0.8.1 report JSON (no provenance field) to verify fail-closed diff guard
+      const legacyReportPath = join(legacyDir, 'report.json');
+      const strippedViews = (
+        JSON.parse(readFileSync(stdBeforeScan.reportJsonPath!, 'utf8')) as Array<Record<string, unknown>>
+      ).map(({ provenance: _drop, ...rest }) => rest);
+      writeFileSync(legacyReportPath, JSON.stringify(strippedViews));
+
+      // 2. Fix both pages and invoke real MCP stdio server!
       ctaFixed = true;
+      standardOverlapFixed = true;
       const responses = await sendMcpStdioRequests(tmp, [
         {
           jsonrpc: '2.0',
@@ -342,7 +393,7 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
             },
           },
         },
-        // Combo 6: Legacy 0.8.1 report (no provenance) -> comparable: false, never false resolved!
+        // Combo 6: Historical 0.8.1 report (no provenance) -> comparable: false, never false resolved!
         {
           jsonrpc: '2.0',
           id: 4,
@@ -350,10 +401,28 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
           params: {
             name: 'layout_probe_diff',
             arguments: {
-              beforeReportJsonPath: legacyScan.reportJsonPath!,
+              beforeReportJsonPath: legacyReportPath,
               scan: {
-                urls: [`${baseUrl}/cta`],
+                urls: [`${baseUrl}/standard-overlap`],
                 viewports: ['13inch'],
+              },
+              lang: 'en',
+            },
+          },
+        },
+        // PR 2 universal v2 provenance: default standard scanUrls -> default MCP layout_probe_diff resolves overlap!
+        {
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: {
+            name: 'layout_probe_diff',
+            arguments: {
+              beforeReportJsonPath: stdBeforeScan.reportJsonPath!,
+              scan: {
+                urls: [`${baseUrl}/standard-overlap`],
+                viewports: ['13inch'],
+                outDir: stdAfterDir,
               },
               lang: 'en',
             },
@@ -361,7 +430,7 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
         },
       ]);
 
-      expect(responses).toHaveLength(4);
+      expect(responses).toHaveLength(5);
       // Baseline overwrite rejected
       expect((responses[1].error as { code: number }).code).toBe(-32602);
 
@@ -380,13 +449,29 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
         ),
       ).toBe(true);
 
-      // Legacy 0.8.1 diff is NOT comparable and emits 0 resolved
+      // Historical 0.8.1 diff without provenance is NOT comparable and emits 0 resolved
       const legacyDiffPayload = JSON.parse(
         (responses[3].result as { content: { text: string }[] }).content[0].text,
       );
       expect(legacyDiffPayload.comparable).toBe(false);
       expect(legacyDiffPayload.reasons).toContain('missing-configuration-provenance');
       expect(legacyDiffPayload.summary.resolved).toBe(0);
+
+      // Default standard scanUrls -> default MCP layout_probe_diff resolves element-overlap with comparable: true!
+      const stdDiffPayload = JSON.parse(
+        (responses[4].result as { content: { text: string }[] }).content[0].text,
+      );
+      expect(
+        stdDiffPayload.comparable,
+        JSON.stringify({ reasons: stdDiffPayload.reasons, summary: stdDiffPayload.summary }),
+      ).toBe(true);
+      expect(stdDiffPayload.summary.resolved).toBeGreaterThanOrEqual(1);
+      expect(
+        stdDiffPayload.changes.some(
+          (c: { status: string; before?: { rule: string } }) =>
+            c.status === 'resolved' && c.before?.rule === 'element-overlap',
+        ),
+      ).toBe(true);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -449,7 +534,7 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
         viewports: [VIEWPORT_PRESETS['13inch']],
         captureScreenshots: 'never',
       });
-      const withSpecAndAiSlop = await scanPlan({
+      const withSpecAndAiSlop = await scanUrls({
         urls: [`${baseUrl}/ai-slop`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         captureScreenshots: 'never',
@@ -483,7 +568,7 @@ describe('Step C4 E2E (Chromium): MCP layout_probe_diff, LayoutSpecV2/ai-slop Is
   it('Combo 8 & Dynamic Probes: opticalV2 + rootCause + focusProbe + responsiveSweep + consistency CLI', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'caliper-c4-combo8-'));
     try {
-      const scanRes = await scanPlan({
+      const scanRes = await scanUrls({
         urls: [`${baseUrl}/drawer`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',

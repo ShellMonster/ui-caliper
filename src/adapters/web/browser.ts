@@ -3,8 +3,8 @@ import { assertNoUnsupportedDeferredOptions } from '../../core/evidence/confiden
 import { VIEWPORT_PRESETS } from '../../core/geometry.js';
 import { validateExtendedWebRequestOptions } from '../../core/options-validation.js';
 import type { ViewportPreset } from '../../core/types/base.js';
+import type { InputSpecDocument } from '../../core/tokens/v2/types.js';
 import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
-import { runScanBatch } from './scan/batch.js';
 import {
   newTimings,
   timed,
@@ -16,9 +16,9 @@ import {
   type ScanTargetOptions,
 } from './scan/budget.js';
 import { detectAuthRedirect } from './scan/document.js';
-import { runEnhancedScanPlan } from './scan/enhanced-runner.js';
 import { launchScanBrowser } from './scan/lease.js';
 import { extractView, measureView } from './scan/measure.js';
+import { runWebScan } from './scan/runner.js';
 
 export { VIEWPORT_PRESETS, detectAuthRedirect, launchScanBrowser };
 export type { ExtendedScanRequest, LayerInteractionStep, ScanPlanResult, ScanTargetOptions };
@@ -70,7 +70,20 @@ export async function analyzeOpenPage(
 }
 
 export async function scanUrls(
-  options: ScanTargetOptions & { readonly extendedChecks: true },
+  options: ExtendedScanRequest &
+    (
+      | { readonly extendedChecks: true }
+      | { readonly coverageMode: 'enhanced' }
+      | { readonly opticalV2: true }
+      | { readonly focusProbe: true }
+      | { readonly responsiveSweep: true }
+      | { readonly rootCause: true }
+      | { readonly folds: number }
+      | { readonly fullPage: true }
+      | { readonly colorScheme: 'light' | 'dark' | 'both' }
+      | { readonly analyzerOptions: { readonly advisories: 'ai-slop' } }
+      | { readonly analyzerOptions: { readonly layoutSpec: InputSpecDocument } }
+    ),
 ): Promise<{
   results: ExtendedScanView[];
   reportJsonPath?: string;
@@ -83,23 +96,11 @@ export async function scanUrls(options: ScanTargetOptions): Promise<{
   reportHtmlPath?: string;
   reportWriteErrors?: readonly string[];
 }>;
-export async function scanUrls(options: ScanTargetOptions): Promise<{
+export async function scanUrls(options: ExtendedScanRequest): Promise<{
   results: ScanView[] | ExtendedScanView[];
   reportJsonPath?: string;
   reportHtmlPath?: string;
   reportWriteErrors?: readonly string[];
 }> {
-  return runScanBatch(options);
-}
-
-/**
- * 0.8.4 unified scan plan entrypoint supporting enhanced coverage runtime (folds, color schemes,
- * consent, storageState, read-only CDP borrow), Optical v2, dynamic probes, CSS root-cause
- * attribution, LayoutSpecV2, and L3 advisories (`craft` | `ai-slop`).
- */
-export async function scanPlan(request: ExtendedScanRequest): Promise<ScanPlanResult> {
-  assertNoUnsupportedDeferredOptions(request, 'scanPlan request');
-  assertNoUnsupportedDeferredOptions(request.analyzerOptions, 'scanPlan analyzerOptions');
-  assertNoUnsupportedDeferredOptions(request.extractOptions, 'scanPlan extractOptions');
-  return runEnhancedScanPlan(request);
+  return runWebScan(options);
 }

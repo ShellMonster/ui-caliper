@@ -22,7 +22,7 @@ import { runTokensSubcommand } from './cli/tokens-cmd.js';
 import { runDoctor } from './mcp/doctor.js';
 import { startStdioMcpServer } from './mcp/stdio.js';
 import { parseBoundedNumber } from './request-schema.js';
-import { readPackageVersion } from './version.js';
+import { UI_CALIPER_VERSION } from '../core/version.js';
 
 export { loadOptionalConfig };
 
@@ -35,7 +35,7 @@ async function main() {
       ((isVersionFlag(argv[0]) && argv[1] === '--json') ||
         (argv[0] === '--json' && isVersionFlag(argv[1]))))
   ) {
-    const version = readPackageVersion('0.0.0');
+    const version = UI_CALIPER_VERSION;
     console.log(argv.includes('--json') ? JSON.stringify({ version }, null, 2) : version);
     return;
   }

@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deduplicateCrossFoldFindings } from '../../../src/adapters/web/coverage/folds.js';
 import { planCoverage } from '../../../src/adapters/web/coverage/plan.js';
 import { compareSpaBaseline } from '../../../src/adapters/web/coverage/recovery.js';
 import { loadProtectedStorageState } from '../../../src/adapters/web/coverage/session.js';
@@ -24,11 +23,6 @@ import {
   projectCoverageContext,
   renderCoverageContextHtml,
 } from '../../../src/report/coverage-features/context.js';
-import {
-  projectProbeVerdicts,
-  projectWitnessEvidence,
-  renderPaintWitnessListHtml,
-} from '../../../src/report/coverage-features/paint.js';
 import {
   makeBoxRect,
   makeFrozenActionFixture,
@@ -319,75 +313,7 @@ describe('Track B1 — Coverage Infrastructure, Wire Decoder, Planner, Options &
     });
   });
 
-  describe('cross-fold dedup, SPA baseline compare & protected storage state', () => {
-    it('deduplicates sticky self-findings while keeping sticky-vs-new-fold-subject collisions', () => {
-      const idx = deduplicateCrossFoldFindings([
-        {
-          foldIndex: 0,
-          scope: 'doc:0',
-          stableKey: 'hdr',
-          rule: 'low-contrast-text',
-          axis: 'optical',
-          subjectSelector: 'header',
-          anchorSelector: 'header',
-          isStickyOrFixed: true,
-          anchorIsStickyOrFixed: true,
-          visibilityRatio: 1,
-        },
-        {
-          foldIndex: 1,
-          scope: 'doc:0',
-          stableKey: 'hdr',
-          rule: 'low-contrast-text',
-          axis: 'optical',
-          subjectSelector: 'header',
-          anchorSelector: 'header',
-          isStickyOrFixed: true,
-          anchorIsStickyOrFixed: true,
-          visibilityRatio: 1,
-        },
-        {
-          foldIndex: 1,
-          scope: 'doc:0',
-          stableKey: 'card-5',
-          rule: 'element-overlap',
-          axis: 'spacing',
-          subjectSelector: '#card-5',
-          anchorSelector: 'header',
-          isStickyOrFixed: false,
-          anchorIsStickyOrFixed: true,
-          visibilityRatio: 0.9,
-        },
-        {
-          foldIndex: 0,
-          scope: 'doc:0',
-          stableKey: 'card-3',
-          rule: 'element-crowded',
-          axis: 'spacing',
-          subjectSelector: '#card-3',
-          anchorSelector: '#card-2',
-          isStickyOrFixed: false,
-          visibilityRatio: 0.4,
-        },
-        {
-          foldIndex: 1,
-          scope: 'doc:0',
-          stableKey: 'card-3',
-          rule: 'element-crowded',
-          axis: 'spacing',
-          subjectSelector: '#card-3',
-          anchorSelector: '#card-2',
-          isStickyOrFixed: false,
-          visibilityRatio: 0.95,
-        },
-      ]);
-      expect(idx.rawCount).toBe(5);
-      expect(idx.uniqueCount).toBe(3);
-      // Normal card-3 picked fold 1 (higher visibility 0.95 vs 0.40)
-      const card3 = idx.retained.find((r) => r.subjectSelector === '#card-3');
-      expect(card3?.foldIndex).toBe(1);
-    });
-
+  describe('SPA baseline compare & protected storage state', () => {
     it('detects SPA route mismatch vs recoverable scroll drift', () => {
       const base = {
         origin: 'https://app.test',
@@ -453,24 +379,6 @@ describe('Track B1 — Coverage Infrastructure, Wire Decoder, Planner, Options &
       );
       expect(html).not.toContain('<img');
       expect(html).toContain('&lt;img');
-
-      const witnesses = [
-        makeFrozenCoverFixture().witness,
-        makeFrozenActionFixture().witness,
-        makeFrozenPlotFixture().witness,
-        makeFrozenBreakFixture().witness,
-        makeFrozenPinFixture().witness,
-      ];
-      for (const w of witnesses) {
-        expect(CJK.test(projectWitnessEvidence(w, 'en').summary)).toBe(false);
-      }
-      const listHtml = renderPaintWitnessListHtml(witnesses, 'en');
-      expect(listHtml).toContain('paint-witness-cover');
-
-      const verdicts = projectProbeVerdicts([
-        { subject: makeFrozenCoverFixture().witness.subject, rule: 'sibling-text-occluded', state: 'failed', reason: 'occluded-solid' },
-      ]);
-      expect(verdicts).toHaveLength(1);
     });
   });
 });

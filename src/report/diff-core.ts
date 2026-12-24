@@ -500,6 +500,9 @@ export function evaluateV2PlanComparability(
   const globalReasons = new Set<string>();
   if (before.length === 0) globalReasons.add('before-report-empty');
   if (after.length === 0) globalReasons.add('after-report-empty');
+  if (before.some((v) => !v.provenance) || after.some((v) => !v.provenance)) {
+    globalReasons.add('missing-configuration-provenance');
+  }
 
   const previous = indexViewsBySlot(before, true);
   const current = indexViewsBySlot(after, true);

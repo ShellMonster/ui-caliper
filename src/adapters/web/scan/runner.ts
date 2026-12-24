@@ -1,21 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { BrowserContext } from 'playwright';
+import { assertNoUnsupportedDeferredOptions } from '../../../core/evidence/confidence.js';
 import { VIEWPORT_PRESETS } from '../../../core/geometry.js';
+import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
+import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
 import {
   DEFAULT_WEB_NAV_TIMEOUT_MS,
   validateExtendedWebRequestOptions,
 } from '../../../core/options-validation.js';
-import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
-import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
-import type { ViewportPreset } from '../../../core/types/base.js';
-import type { ExtendedScanView, LayerAttempt, ScanView } from '../../../core/types/scan.js';
+import { MAX_PNG_PIXELS } from '../../../core/png-codec.js';
+import type { LayerAttempt, ScanView } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { sanitizeArtifactSlug } from '../../../runtime/node-pipeline.js';
 import type { ProtectedInput } from '../../../runtime/report-writer.js';
 import { assertNoSymlinkPathPrefix } from '../../../runtime/safe-fs.js';
 import { runCoverageOnPage } from '../coverage/dispatch.js';
-import { groupPlannedObservations, planCoverage } from '../coverage/plan.js';
+import {
+  groupPlannedObservations,
+  planCoverage,
+  type PlannedTargetGroup,
+} from '../coverage/plan.js';
 import { restoreAnimationShield } from '../coverage/quiescence.js';
 import {
   loadProtectedStorageState,
@@ -40,7 +45,6 @@ import {
   validateViewport,
   type ExtendedScanRequest,
   type OpenPageOptions,
-  type ScanPlanResult,
 } from './budget.js';
 import { runReadOnlyCdpPlan } from './cdp-runner.js';
 import { detectAuthRedirect, documentFailure, type MainDocument } from './document.js';
@@ -60,40 +64,12 @@ import {
 } from './persist.js';
 import { extractBaseWithHydrationGuard, loadBaselinePage, verifyMainDocument } from './ready.js';
 
-export function hasEnhancedOr084Options(options: ExtendedScanRequest): boolean {
-  return (
-    options.coverageMode === 'enhanced' ||
-    options.folds !== undefined ||
-    options.fullPage === true ||
-    options.colorScheme !== undefined ||
-    options.cdpUrl !== undefined ||
-    options.storageState !== undefined ||
-    options.consentMode !== undefined ||
-    options.maxObservations !== undefined ||
-    options.budgetMs !== undefined ||
-    options.opticalV2 === true ||
-    options.focusProbe === true ||
-    options.responsiveSweep === true ||
-    options.rootCause === true
-  );
-}
-
-function validateEnhancedOptionTypes(options: ExtendedScanRequest): void {
-  validateExtendedWebRequestOptions({
-    ...options,
-    advisories: options.analyzerOptions?.advisories,
-    surface: options.analyzerOptions?.surface,
-  });
-}
-
 function selectFocusProbeTargets(
   atoms: readonly {
     readonly id: string;
     readonly kind: string;
     readonly selector: string;
-    readonly regionId?: string;
     readonly inPageHeader?: boolean;
-    readonly inNavContainer?: boolean;
     readonly isDisabled?: boolean;
     readonly rect: FocusProbeTarget['targetRect'];
   }[],
@@ -104,9 +80,6 @@ function selectFocusProbeTargets(
     if (atom.kind !== 'control' || atom.isDisabled) continue;
     if (!atom.selector || seen.has(atom.selector)) continue;
     seen.add(atom.selector);
-    // Only pre-tag unambiguous header/nav atoms; leave other controls as `landmark: undefined`
-    // so `runFocusProbe` performs live DOM `<header>` / `[role="banner"]` / `<main>` lookup
-    // (catching tall/padded `<header>` elements without `<nav>` children cleanly).
     const landmark: FocusProbeTarget['landmark'] | undefined = atom.inPageHeader
       ? 'header-nav'
       : undefined;
@@ -119,12 +92,35 @@ function selectFocusProbeTargets(
   return out;
 }
 
-export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise<ScanPlanResult> {
-  validateEnhancedOptionTypes(options);
+export async function runWebScan(options: ExtendedScanRequest): Promise<{
+  results: ScanView[];
+  reportJsonPath?: string;
+  reportHtmlPath?: string;
+  reportWriteErrors?: readonly string[];
+}> {
+  assertNoUnsupportedDeferredOptions(options, 'scanUrls options');
+  assertNoUnsupportedDeferredOptions(options.analyzerOptions, 'scanUrls analyzerOptions');
+  assertNoUnsupportedDeferredOptions(options.extractOptions, 'scanUrls extractOptions');
+  if (!options.urls || options.urls.length === 0) {
+    throw new RangeError('scanUrls requires at least one URL');
+  }
+
+  const waitMs = options.waitAfterLoadMs ?? 0;
+  const navTimeoutMs = options.budgetMs ?? options.timeoutMs ?? DEFAULT_WEB_NAV_TIMEOUT_MS;
+  validateExtendedWebRequestOptions({
+    ...options,
+    waitAfterLoadMs: waitMs,
+    timeoutMs: options.timeoutMs ?? DEFAULT_WEB_NAV_TIMEOUT_MS,
+    advisories: options.analyzerOptions?.advisories,
+    surface: options.analyzerOptions?.surface,
+  });
 
   const explicitViewports =
     options.viewports && options.viewports.length > 0 ? options.viewports : undefined;
-  const viewports = explicitViewports ?? [VIEWPORT_PRESETS['13inch'], VIEWPORT_PRESETS['27inch-1080p']];
+  const viewports = explicitViewports ?? [
+    VIEWPORT_PRESETS['13inch'],
+    VIEWPORT_PRESETS['27inch-1080p'],
+  ];
   for (const vp of viewports) validateViewport(vp);
 
   const maxLayersPerPage = validateLayerOptions({
@@ -138,7 +134,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const layerInteractions = options.layerInteractions ?? [];
   const multiLayerEnabled = exploreLayers || layerInteractions.length > 0;
   const desiredChildLayers = multiLayerEnabled ? maxLayersPerPage : 0;
-  const requestedSlotsPerFold = 1 + desiredChildLayers;
+  const totalSlotsPerFold = 1 + desiredChildLayers;
 
   const plan = planCoverage({
     urls: options.urls,
@@ -153,7 +149,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
     consentMode: options.consentMode,
     mobileEmulation: options.mobileEmulation,
     exploreLayers: multiLayerEnabled,
-    maxLayersPerPage: multiLayerEnabled ? Math.min(32, requestedSlotsPerFold) : undefined,
+    maxLayersPerPage: multiLayerEnabled ? Math.min(32, totalSlotsPerFold) : undefined,
     focusProbe: options.focusProbe,
     responsiveSweep: options.responsiveSweep,
     maxObservations: options.maxObservations,
@@ -167,9 +163,6 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
     cdpUrl: options.cdpUrl,
   });
 
-  const navTimeoutMs = options.budgetMs ?? options.timeoutMs ?? DEFAULT_WEB_NAV_TIMEOUT_MS;
-  const waitMs = options.waitAfterLoadMs ?? 0;
-
   if (options.outDir) {
     await assertNoSymlinkPathPrefix(options.outDir, 'output directory');
   }
@@ -177,7 +170,13 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const protectedInputs: ProtectedInput[] = [...(options.protectedInputPaths ?? [])];
 
   if (plan.cdpUrl) {
-    return runReadOnlyCdpPlan(options, plan, navTimeoutMs, outDir, protectedInputs);
+    const cdpRes = await runReadOnlyCdpPlan(options, plan, navTimeoutMs, outDir, protectedInputs);
+    return {
+      results: [...cdpRes.results] as unknown as ScanView[],
+      reportJsonPath: cdpRes.reportJsonPath,
+      reportHtmlPath: cdpRes.reportHtmlPath,
+      reportWriteErrors: cdpRes.reportWriteErrors,
+    };
   }
 
   let loadedStorage: LoadedStorageState | undefined;
@@ -193,15 +192,13 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const checkOutputPath = tracker.checkOutputPath;
   const shotsDir = outDir ? resolve(outDir, 'screenshots') : undefined;
   const cropsDir = shotsDir ? resolve(shotsDir, 'crops') : undefined;
+  const concurrency = options.concurrency === undefined ? 1 : options.concurrency;
   const shared = options.sharedSession ?? !!options.localStorageInit;
   const storageStateKeys = loadedStorage ? summarizeStorageStateKeys(loadedStorage.state) : undefined;
   const localStorageInitKeys = summarizeLocalStorageInitDigests(options.localStorageInit);
 
-  // Execute the EXACT planned observations from `planCoverage` in planned order
-  // without collapsing duplicate URL/viewport instances or taking `Math.min` across per-fold `layerSlots`.
   const groups = groupPlannedObservations(plan);
   let anyBudgetTruncated = plan.truncated;
-
   const totalPlannedObservations = plan.observations.length;
   const results: ScanView[] = [];
   let reportJsonPath: string | undefined;
@@ -212,13 +209,12 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   try {
     const pool = createSessionPool();
     const scanId = randomUUID();
-    let globalOrdinal = 0;
 
-    for (const group of groups) {
+    const scanGroup = async (group: PlannedTargetGroup, groupIdx: number): Promise<ScanView[]> => {
       const { url, viewport: vp, mobileEmulation: mobile, folds: plannedFoldEntries } = group;
       const scheme = options.colorScheme !== undefined ? group.scheme : undefined;
       const plannedFolds = plannedFoldEntries.length;
-      const fold0LayerSlots = plannedFoldEntries[0]?.layerSlots ?? 1;
+      const fold0ChildLayers = Math.max(0, (plannedFoldEntries[0]?.layerSlots ?? 1) - 1);
       const targetOrigin = parseTargetOrigin(url);
       const localOriginKey =
         options.localStorageInit && Object.keys(options.localStorageInit).length > 0
@@ -287,6 +283,9 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
           ...options.extractOptions,
           excludeOverlays: multiLayerEnabled ? true : options.extractOptions?.excludeOverlays,
         };
+        const slugUrl = sanitizeArtifactSlug(redactEndpointUrl(url));
+        const slugVp = sanitizeArtifactSlug(vp.id);
+        const runEnhancedHooks = plan.coverageMode === 'enhanced';
 
         const runRes = await runCoverageOnPage(
           page,
@@ -294,12 +293,13 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
           {
             beforeFolds: async () => {
               deadline.setPhase('extraction');
-              initialOverlays = multiLayerEnabled
-                ? await evalLayerProbe(page, {
-                    op: 'discover-initial-overlays',
-                    maxOverlays: fold0LayerSlots,
-                  })
-                : [];
+              initialOverlays =
+                multiLayerEnabled && fold0ChildLayers > 0
+                  ? await evalLayerProbe(page, {
+                      op: 'discover-initial-overlays',
+                      maxOverlays: fold0ChildLayers,
+                    })
+                  : [];
               knownLayerSurfaceSelectors = new Set<string>(
                 multiLayerEnabled
                   ? ['[data-lrp-overlay-shell]', ...initialOverlays.map((overlay) => overlay.selector)]
@@ -308,15 +308,17 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
             },
             observe: async ({ fold, consent }) => {
               const { foldIndex, scrollX, scrollY } = fold;
-              const foldLayerSlots = plannedFoldEntries[foldIndex]?.layerSlots ?? 1;
-              const ord = ++globalOrdinal;
+              const plannedEntry = plannedFoldEntries[foldIndex];
+              const foldLayerSlots = plannedEntry?.layerSlots ?? 1;
+              const maxChildLayers = Math.max(0, foldLayerSlots - 1);
+              const foldOrd = (plannedEntry?.ordinal ?? groupIdx) + 1;
               const hydration = await extractBaseWithHydrationGuard({
                 page,
                 main,
                 options: { ...options, coverageMode: plan.coverageMode },
                 baseExtractOptions,
                 multiLayerEnabled,
-                maxLayersPerPage: foldLayerSlots,
+                maxLayersPerPage: maxChildLayers,
                 initialOverlays,
                 knownLayerSurfaceSelectors,
                 timings,
@@ -327,7 +329,6 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
               verifyMainDocument(main, options.allowHttpErrorStatus);
               deadline.setPhase('analysis');
 
-              // Optional focus probe & responsive sweep on fold 0 via shared dynamic dispatcher
               const dynamicRes =
                 foldIndex === 0 && (options.focusProbe === true || options.responsiveSweep === true)
                   ? await dispatchDynamicProbes(page, {
@@ -361,7 +362,10 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
               let focusResult = dynamicRes?.focus;
               const sweepResult = dynamicRes?.sweep;
 
-              const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${scheme ?? 'def'}_f${foldIndex}_${ord}_${sanitizeArtifactSlug(redactEndpointUrl(url))}_${scanId}`;
+              const filePrefix =
+                options.colorScheme === undefined && plannedFolds === 1
+                  ? `${slugVp}_${foldOrd}_${slugUrl}_${scanId}`
+                  : `${slugVp}_${scheme ?? 'def'}_f${foldIndex}_${foldOrd}_${slugUrl}_${scanId}`;
               const viewOptions = (prefix: string): OpenPageOptions => ({
                 ...options,
                 coverageMode: plan.coverageMode,
@@ -370,9 +374,8 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
                 cropsDir: captureCropsEnabled ? cropsDir : undefined,
                 cropFilePrefix: prefix,
               });
-              const remainingForLayers = Math.max(0, foldLayerSlots - 1);
               const layerBudgetTruncated =
-                multiLayerEnabled && remainingForLayers < desiredChildLayers;
+                multiLayerEnabled && maxChildLayers < desiredChildLayers;
               const authRedirect = detectAuthRedirect(url, main.url, resolvedLang);
               const sharedEnhancedFields = {
                 coverageMode: plan.coverageMode,
@@ -392,7 +395,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
                 redirectedFrom: authRedirect?.redirectedFrom,
                 complete: !anyBudgetTruncated && !layerBudgetTruncated,
                 enableComparisons:
-                  plan.coverageMode === 'enhanced' ||
+                  runEnhancedHooks ||
                   options.focusProbe === true ||
                   options.responsiveSweep === true,
                 forceProvenance: true,
@@ -411,7 +414,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
                 deadline.budget,
                 {
                   ...sharedEnhancedFields,
-                  ordinal: ord,
+                  ordinal: foldOrd,
                   planned: totalPlannedObservations,
                   hasConsentWall: consent.detected && !consent.dismissed,
                   extraOpticalOcclusions: consent.isolationRects,
@@ -434,7 +437,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
               if (
                 foldIndex === 0 &&
                 multiLayerEnabled &&
-                remainingForLayers > 0 &&
+                maxChildLayers > 0 &&
                 !deadline.isExpired()
               ) {
                 deadline.setPhase('layers');
@@ -445,7 +448,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
                   base: redactedBase,
                   options: { ...options, coverageMode: plan.coverageMode },
                   exploreLayers,
-                  maxLayersPerPage: remainingForLayers,
+                  maxLayersPerPage: maxChildLayers,
                   layerInteractions,
                   initialOverlays,
                   knownLayerSurfaceSelectors,
@@ -453,7 +456,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
                   viewOptions,
                   buildLayerEnhancedMeta: () => ({
                     ...sharedEnhancedFields,
-                    ordinal: ++globalOrdinal,
+                    ordinal: foldOrd,
                     planned: totalPlannedObservations,
                   }),
                   timings,
@@ -469,9 +472,9 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
           },
           {
             plannedFolds,
-            runQuiescence: plan.coverageMode === 'enhanced',
-            runConsent: plan.coverageMode === 'enhanced' || plan.consentMode === 'dismiss',
-            runSpaRecovery: plan.coverageMode === 'enhanced',
+            runQuiescence: runEnhancedHooks,
+            runConsent: runEnhancedHooks || plan.consentMode === 'dismiss',
+            runSpaRecovery: runEnhancedHooks,
             maxWaitMs: Math.min(3500, deadline.budget.remaining()),
             animationShield: false,
             consentTimeoutMs: Math.min(1200, deadline.budget.remaining()),
@@ -482,7 +485,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
         );
 
         if (
-          plan.coverageMode === 'enhanced' &&
+          runEnhancedHooks &&
           (runRes.recovery.status !== 'restored' || runRes.recovery.sessionInvalidated)
         ) {
           pool.sessions.delete(poolKey);
@@ -538,16 +541,61 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
         if (!shared || !pool.sessions.has(poolKey)) await context?.close().catch(() => {});
         timings.totalMs = performance.now() - started;
       }
+      return targetResults;
+    };
 
-      results.push(...targetResults);
+    // Bound simultaneous DPR=2 frame area as well as page count; preserve planned slot ordering.
+    const resultsByGroup: ScanView[][] = new Array(groups.length);
+    let batch: Promise<void>[] = [];
+    let pixels = 0;
+    const flush = async () => {
+      await Promise.all(batch);
+      batch = [];
+      pixels = 0;
+    };
+    for (let groupIdx = 0; groupIdx < groups.length; groupIdx++) {
+      const group = groups[groupIdx];
+      const cost = group.viewport.width * group.viewport.height * 4;
+      if (
+        batch.length > 0 &&
+        (shared || batch.length >= concurrency || pixels + cost > MAX_PNG_PIXELS)
+      ) {
+        await flush();
+      }
+      batch.push(
+        scanGroup(group, groupIdx).then((groupViews) => {
+          resultsByGroup[groupIdx] = groupViews;
+        }),
+      );
+      pixels += cost;
+    }
+    await flush();
+    for (const groupViews of resultsByGroup) {
+      if (groupViews) results.push(...groupViews);
     }
 
-    if (!anyBudgetTruncated && results.length > totalPlannedObservations && results.every((v) => !v.error)) {
+    if (results.length > 0 && results.some((v) => v.provenance)) {
+      const hasAnyErrorOrIncomplete =
+        anyBudgetTruncated ||
+        results.some(
+          (v) =>
+            Boolean(v.error) ||
+            Boolean(v.layerAttempts?.some((a) => a.status !== 'succeeded')) ||
+            v.provenance?.complete === false,
+        );
       for (let i = 0; i < results.length; i++) {
         const v = results[i];
-        if (v.provenance) {
-          results[i] = { ...v, provenance: { ...v.provenance, planned: results.length } };
-        }
+        if (!v.provenance) continue;
+        results[i] = {
+          ...v,
+          provenance: {
+            ...v.provenance,
+            ordinal: i + 1,
+            planned: results.length,
+            complete: hasAnyErrorOrIncomplete ? false : v.provenance.complete,
+            key: { ...v.provenance.key, ordinal: i + 1 },
+          },
+        };
       }
     }
   } finally {
@@ -566,7 +614,7 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   }
 
   return {
-    results: results as unknown as readonly ExtendedScanView[],
+    results,
     reportJsonPath,
     reportHtmlPath,
     reportWriteErrors,

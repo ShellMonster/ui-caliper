@@ -8,7 +8,7 @@ import { analyzeHeadingHierarchyInversions } from '../../../src/core/dynamic/hea
 import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { decodePng } from '../../../src/core/png-codec.js';
-import { scanPlan } from '../../../src/index.js';
+import { scanUrls } from '../../../src/index.js';
 import { makeFrozenPageContext } from '../../support/step-b-fixtures.js';
 
 describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regressions (Items 1, 30-35)', () => {
@@ -452,7 +452,7 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
   });
 
   it('#35: padded <header> without <nav> stratifies focus-probe 15+15 -> 4/8 & 15+2 -> 10/2, and corner Help (?) icon is NOT treated as close/dismiss', async () => {
-    const plan15 = await scanPlan({
+    const plan15 = await scanUrls({
       urls: [`${baseUrl}/focus-15-15`],
       viewports: [{ id: '13inch', label: '13inch', width: 1280, height: 800 }],
       focusProbe: true,

@@ -1,5 +1,4 @@
 import type { Page } from 'playwright';
-import { compareCanonicalStrings } from '../../../core/order.js';
 
 export const FOLD_OVERLAP_PX = 64;
 export const MIN_NET_VIEWPORT_STEP_PX = 120;
@@ -30,81 +29,6 @@ export interface FoldTraversalResult<T> {
   readonly stopReason: FoldStopReason;
   readonly restoredScroll: Readonly<{ x: number; y: number }>;
   readonly scrolled: boolean;
-}
-
-export interface FoldFindingEntry {
-  readonly foldIndex: number;
-  readonly scope: string;
-  readonly stableKey: string;
-  readonly rule: string;
-  readonly axis: string;
-  readonly subjectSelector: string;
-  readonly anchorSelector: string;
-  readonly isStickyOrFixed: boolean;
-  readonly anchorIsStickyOrFixed?: boolean;
-  /** Unclipped visibility fraction `[0..1]` inside the fold viewport. */
-  readonly visibilityRatio: number;
-}
-
-export interface CrossFoldDedupIndex {
-  readonly rawCount: number;
-  readonly uniqueCount: number;
-  readonly retained: readonly FoldFindingEntry[];
-  readonly deduplicatedCount: number;
-}
-
-/**
- * Pure cross-fold deduplication honoring dual-role sticky/fixed elements.
- */
-export function deduplicateCrossFoldFindings(
-  entries: readonly FoldFindingEntry[],
-): CrossFoldDedupIndex {
-  const bestByKey = new Map<string, FoldFindingEntry>();
-
-  for (const entry of entries) {
-    const key = [
-      entry.scope,
-      entry.stableKey,
-      entry.rule,
-      entry.axis,
-      entry.subjectSelector,
-      entry.anchorSelector,
-    ].join('|');
-
-    const prev = bestByKey.get(key);
-    if (!prev) {
-      bestByKey.set(key, entry);
-      continue;
-    }
-
-    if (entry.isStickyOrFixed && (!entry.anchorSelector || entry.anchorIsStickyOrFixed)) {
-      if (entry.foldIndex < prev.foldIndex) bestByKey.set(key, entry);
-      continue;
-    }
-
-    if (
-      entry.visibilityRatio > prev.visibilityRatio + 1e-4 ||
-      (Math.abs(entry.visibilityRatio - prev.visibilityRatio) <= 1e-4 &&
-        entry.foldIndex < prev.foldIndex)
-    ) {
-      bestByKey.set(key, entry);
-    }
-  }
-
-  const retained = [...bestByKey.values()].sort(
-    (a, b) =>
-      a.foldIndex - b.foldIndex ||
-      compareCanonicalStrings(a.rule, b.rule) ||
-      compareCanonicalStrings(a.subjectSelector, b.subjectSelector) ||
-      compareCanonicalStrings(a.anchorSelector, b.anchorSelector),
-  );
-
-  return {
-    rawCount: entries.length,
-    uniqueCount: retained.length,
-    retained,
-    deduplicatedCount: entries.length - retained.length,
-  };
 }
 
 /**

@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { scanPlan } from '../../../src/adapters/web/browser.js';
+import { scanUrls } from '../../../src/adapters/web/browser.js';
 import { handleConsentSurface } from '../../../src/adapters/web/coverage/consent.js';
 import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { decodeDynamic } from '../../../src/adapters/web/extractor/wire/dynamic/decode.js';
@@ -276,7 +276,7 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
   });
 
   it('#10 executes exact planned viewport from planCoverage (1200, not 600) when maxObservations=1', async () => {
-    const planRes = await scanPlan({
+    const planRes = await scanUrls({
       urls: [`${baseUrl}/plan-order`],
       viewports: [
         { id: 'narrow', label: 'Narrow', width: 600, height: 800 },
@@ -452,7 +452,7 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
   });
 
   it('B1 E2E: preserves duplicate URL/viewport fold=[0,0] on 3200px page and fold-0 menu layer slot under maxObservations=3', async () => {
-    const dupUrlRes = await scanPlan({
+    const dupUrlRes = await scanUrls({
       urls: [`${baseUrl}/tall-3200`, `${baseUrl}/tall-3200`],
       viewports: [{ id: 'sq', label: '600x600', width: 600, height: 600 }],
       coverageMode: 'enhanced',
@@ -463,7 +463,7 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
     expect(dupUrlRes.results.map((v) => v.foldIndex ?? 0)).toEqual([0, 0]);
     expect(dupUrlRes.results.map((v) => v.scrollY ?? 0)).toEqual([0, 0]);
 
-    const dupVpRes = await scanPlan({
+    const dupVpRes = await scanUrls({
       urls: [`${baseUrl}/tall-3200`],
       viewports: [
         { id: 'sq', label: '600x600', width: 600, height: 600 },
@@ -476,7 +476,7 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
     expect(dupVpRes.results).toHaveLength(2);
     expect(dupVpRes.results.map((v) => v.foldIndex ?? 0)).toEqual([0, 0]);
 
-    const menuRes = await scanPlan({
+    const menuRes = await scanUrls({
       urls: [`${baseUrl}/tall-menu`],
       viewports: [{ id: 'desk', label: '1280x800', width: 1280, height: 800 }],
       coverageMode: 'enhanced',

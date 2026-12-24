@@ -24,7 +24,7 @@ Common Options:
   --[no-]crops           开启/关闭问题区域局部高清红线裁剪（默认开启）
   --[no-]pill-optical    开启/关闭胶囊/按钮/输入框内文字像素墨迹光学检测（默认开启）
   --[no-]extended-checks 开启/关闭 0.8.3+ 扩展 Web 物理检查（兄弟遮挡、空图表、词中断行、固定列切表头、双V按钮与无框操作对比度；默认关闭）
-  --coverage-mode <legacy|enhanced>  采集运行模式（默认 legacy；--folds > 1 或 --full-page 自动进入 enhanced）
+  --coverage-mode <standard|enhanced>  采集运行模式（默认 standard；--folds > 1 或 --full-page 自动进入 enhanced）
   --folds <1..8>         多屏滚动巡检折数（默认 1，与 --full-page 互斥）
   --[no-]full-page       全页多屏巡检快捷模式（等价上限 5 屏，与 --folds 互斥）
   --color-scheme <light|dark|both>  独立上下文主题模式（light / dark / both）

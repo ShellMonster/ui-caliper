@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { scanPlan, VIEWPORT_PRESETS } from '../src/index.js';
+import { scanUrls, VIEWPORT_PRESETS } from '../src/index.js';
 
 let server: Server;
 let baseUrl = '';
@@ -231,7 +231,7 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
   it('Combo 1: sticky-column-mid-clip + scaled same-origin iframe + --color-scheme dark and both', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'caliper-c4-combo1-'));
     try {
-      const darkRes = await scanPlan({
+      const darkRes = await scanUrls({
         urls: [`${baseUrl}/scaled-iframe`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -252,7 +252,7 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
       ).toBe(true);
 
       // Verify --color-scheme both executes light AND dark in isolated contexts
-      const bothRes = await scanPlan({
+      const bothRes = await scanUrls({
         urls: [`${baseUrl}/scaled-iframe`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -279,7 +279,7 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
   }, 45_000);
 
   it('Combo 2: SPA LIFO multi-fold traversal & recovery + same-name scopes', async () => {
-    const res = await scanPlan({
+    const res = await scanUrls({
       urls: [`${baseUrl}/spa-folds`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       folds: 3,
@@ -300,7 +300,7 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
   }, 45_000);
 
   it('Combo 4: chart-only / 0-DOM pixel-fallback in enhanced mode never fabricates atoms or L0 findings', async () => {
-    const res = await scanPlan({
+    const res = await scanUrls({
       urls: [`${baseUrl}/canvas-only`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       coverageMode: 'enhanced',
@@ -373,7 +373,7 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
       }
 
       // Now run UI Caliper scanPlan over --cdp-url read-only proxy!
-      const cdpRes = await scanPlan({
+      const cdpRes = await scanUrls({
         urls: [`${baseUrl}/cdp-page`],
         cdpUrl: httpEndpoint,
         coverageMode: 'enhanced',

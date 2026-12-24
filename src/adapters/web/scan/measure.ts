@@ -21,6 +21,7 @@ import type { AdvisoryProfile } from '../../../core/types/l3/advisory.js';
 import type { ExtractedPageContext, ReadState, UnscorableReason } from '../../../core/types/observation.js';
 import type { ScanView, ViewProvenance, WebScanTimings } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
+import { UI_CALIPER_VERSION } from '../../../core/version.js';
 import { attachCropPathsToAnalysis } from '../../../runtime/node-pipeline.js';
 import {
   computeSessionPartitionFingerprint,
@@ -40,7 +41,7 @@ import {
 
 export interface ExtractViewV2Flags {
   readonly extendedChecks?: boolean;
-  readonly coverageMode?: 'legacy' | 'enhanced';
+  readonly coverageMode?: 'standard' | 'enhanced';
   readonly advisories?: AnalyzerOptions084['advisories'];
   readonly layoutSpecVersion?: 1 | 2;
   readonly rootCause?: boolean;
@@ -48,7 +49,7 @@ export interface ExtractViewV2Flags {
 }
 
 export interface MeasureEnhancedMeta {
-  readonly coverageMode?: 'legacy' | 'enhanced';
+  readonly coverageMode?: 'standard' | 'enhanced';
   readonly foldIndex?: number;
   readonly totalFolds?: number;
   readonly scrollX?: number;
@@ -171,7 +172,7 @@ function buildViewProvenance(
   const configurationKey = JSON.stringify(effectiveConfig);
   return {
     reportSchemaVersion: 2,
-    detectorVersion: '0.8.4',
+    detectorVersion: UI_CALIPER_VERSION,
     configurationKey,
     urlFingerprint,
     sessionFingerprint,
@@ -283,7 +284,7 @@ export async function measureView(
   const extendedChecks = options.extendedChecks === true;
   const opticalV2 = options.opticalV2 === true;
   const rootCause = options.rootCause === true;
-  const coverageMode = enhanced?.coverageMode ?? options.coverageMode ?? 'legacy';
+  const coverageMode = enhanced?.coverageMode ?? options.coverageMode ?? 'standard';
   const advisoriesMode: AdvisoryProfile = options.analyzerOptions?.advisories ?? 'off';
   const wantPixelFallback =
     coverageMode === 'enhanced' && extracted.atoms.length === 0;

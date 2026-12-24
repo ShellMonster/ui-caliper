@@ -131,7 +131,7 @@ export async function extractBaseWithHydrationGuard(params: {
         await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
         extracted = await extractBase();
         if (extracted.atoms.length > 0) {
-          if (multiLayerEnabled && initialOverlays.length === 0) {
+          if (multiLayerEnabled && maxLayersPerPage > 0 && initialOverlays.length === 0) {
             initialOverlays = await evalLayerProbe(page, {
               op: 'discover-initial-overlays',
               maxOverlays: maxLayersPerPage,

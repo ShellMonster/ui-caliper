@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { scanPlan, scanUrls, VIEWPORT_PRESETS } from '../src/index.js';
+import { scanUrls, VIEWPORT_PRESETS } from '../src/index.js';
 import { handleDiff } from '../src/interfaces/mcp/diff/handle.js';
 import { diffExtendedScanViews } from '../src/report/dynamic/diff.js';
 
@@ -165,7 +165,7 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
     const tmp = mkdtempSync(join(tmpdir(), 'caliper-r3-sess-'));
     try {
       // 1. localStorageInit: { token: 'userA' } vs { token: 'userB' }
-      const lsA = await scanPlan({
+      const lsA = await scanUrls({
         urls: [`${baseUrl}/ls-auth`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -173,7 +173,7 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
         localStorageInit: { token: 'userA' },
         captureScreenshots: 'never',
       });
-      const lsB = await scanPlan({
+      const lsB = await scanUrls({
         urls: [`${baseUrl}/ls-auth`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -215,7 +215,7 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
       writeFileSync(stateAPath, mkState('userA_cookie'));
       writeFileSync(stateBPath, mkState('userB_cookie'));
 
-      const stA = await scanPlan({
+      const stA = await scanUrls({
         urls: [`${baseUrl}/cookie-auth`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -223,7 +223,7 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
         storageState: stateAPath,
         captureScreenshots: 'never',
       });
-      const stB = await scanPlan({
+      const stB = await scanUrls({
         urls: [`${baseUrl}/cookie-auth`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -252,7 +252,7 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
     };
 
     // Case A: default maxLayersPerPage=6 -> scans base + initial dialog + explicit Second Modal, complete:true
-    const full = await scanPlan({
+    const full = await scanUrls({
       urls: [`${baseUrl}/init-and-explicit`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       coverageMode: 'enhanced',
@@ -264,7 +264,7 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
     expect(full.results.every((v) => v.provenance?.complete === true)).toBe(true);
 
     // Case B: maxLayersPerPage=1 -> initial dialog uses the single layer slot, explicit interaction is skipped -> complete MUST be false!
-    const skipped = await scanPlan({
+    const skipped = await scanUrls({
       urls: [`${baseUrl}/init-and-explicit`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       coverageMode: 'enhanced',

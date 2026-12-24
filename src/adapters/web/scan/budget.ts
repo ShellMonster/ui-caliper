@@ -56,8 +56,8 @@ export interface ScanTargetOptions {
   readonly pillOpticalOptions?: PillOpticalOptions;
   /** Enable opt-in 0.8.3 extended L0 checks (sibling-text-occluded, empty-chart-canvas, token-mid-break, sticky-column-mid-clip, glued double-V buttons, borderless action-link contrast). Default: false */
   readonly extendedChecks?: boolean;
-  /** Coverage runtime mode: `'legacy'` (default) or `'enhanced'` (quiescence, consent, folds, pixel fallback, auto mobile emulation for phone presets). */
-  readonly coverageMode?: 'legacy' | 'enhanced';
+  /** Coverage runtime mode: `'standard'` (default) or `'enhanced'` (quiescence, consent, folds, pixel fallback, auto mobile emulation for phone presets). */
+  readonly coverageMode?: 'standard' | 'enhanced';
   /** Number of viewport folds to traverse (1..8, default 1). Mutually exclusive with `fullPage`. Values > 1 enter enhanced mode. */
   readonly folds?: number;
   /** Multi-fold preset equivalent to `folds: 5` (enters enhanced mode). Mutually exclusive with `folds`. */
@@ -93,12 +93,12 @@ export interface ScanTargetOptions {
   readonly beforeScan?: (page: Page, url: string) => Promise<void>;
 }
 
-/** 0.8.4 unified scan plan request accepted by `scanPlan` and `scanUrls` extended overload. */
+/** Unified extended scan request accepted by `scanUrls`. */
 export interface ExtendedScanRequest extends Omit<ScanTargetOptions, 'analyzerOptions'> {
   readonly analyzerOptions?: AnalyzerOptions084;
 }
 
-/** Return payload for `scanPlan`. */
+/** Extended scan result payload. */
 export interface ScanPlanResult {
   readonly results: readonly ExtendedScanView[];
   readonly reportJsonPath?: string;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import compiler from './link-browser.cjs'
 import { createCleanNpmEnv, runCleanCommand } from './lib/pack-env.mjs'
@@ -87,4 +88,7 @@ for (const file of paths) {
 for (const file of ['dist/index.js','dist/index.d.ts','dist/interfaces/cli.js',
   ...compiler.names.map(x=>'dist/adapters/web/programs/'+x+'.js')]) assert(paths.has(file),file)
 assert(readFileSync('dist/interfaces/cli.js','utf8').startsWith('#!/usr/bin/env node'))
-assert.deepEqual(Object.keys(JSON.parse(readFileSync('package.json','utf8')).dependencies),['playwright'])
+const pkgJson = JSON.parse(readFileSync('package.json', 'utf8'))
+assert.deepEqual(Object.keys(pkgJson.dependencies), ['playwright'])
+const versionMod = await import(pathToFileURL(resolve('dist/core/version.js')).href)
+assert.equal(versionMod.UI_CALIPER_VERSION, pkgJson.version, 'UI_CALIPER_VERSION must equal package.json#version')

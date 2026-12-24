@@ -22,7 +22,7 @@ import { scanMobileTarget } from '../src/adapters/mobile.js';
 import { scanUrls } from '../src/adapters/web/browser.js';
 import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
 import { MAX_MCP_REQUEST_BYTES } from '../src/interfaces/mcp/protocol.js';
-import { UI_CALIPER_VERSION } from '../src/interfaces/version.js';
+import { UI_CALIPER_VERSION } from '../src/core/version.js';
 import {
   parseConfigFile,
   parseMobileDensity,

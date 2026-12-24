@@ -140,8 +140,8 @@ export const MCP_TOOLS = [
         },
         coverageMode: {
           type: 'string',
-          enum: ['legacy', 'enhanced'],
-          description: 'Coverage runtime mode ("legacy" default, or "enhanced").',
+          enum: ['standard', 'enhanced'],
+          description: 'Coverage runtime mode ("standard" default, or "enhanced").',
         },
         folds: {
           type: 'integer',

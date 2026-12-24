@@ -12,6 +12,7 @@ import {
   diffScanFindings,
   encodePng,
   scanUrls,
+  UI_CALIPER_VERSION,
   type ViewportPreset,
 } from '../src/index.js';
 import { buildCompactMcpScanPayload } from '../src/interfaces/coverage-output.js';
@@ -320,7 +321,9 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     }
   });
 
-  it('preserves exact 0.8.1 default legacy parity with zero new keys when extendedChecks/advisories are off', async () => {
+  it('emits lightweight v2 provenance with SSOT detectorVersion on default standard scans while keeping extended checks/advisories off', async () => {
+    const pkgVersion = (JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string }).version;
+    expect(UI_CALIPER_VERSION).toBe(pkgVersion);
     const { results } = await scanUrls({
       urls: [`${baseUrl}/sibling-occluded`, `${baseUrl}/chart-empty`],
       viewports: [DESKTOP_VP],
@@ -328,7 +331,9 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     });
     expect(results).toHaveLength(2);
     for (const view of results) {
-      expect(view.provenance).toBeUndefined();
+      expect(view.provenance?.reportSchemaVersion).toBe(2);
+      expect(view.provenance?.detectorVersion).toBe(UI_CALIPER_VERSION);
+      expect(view.provenance?.effectiveConfig?.coverageMode).toBe('standard');
       expect(view.probeVerdicts).toBeUndefined();
       expect(view.analysis.advisories).toBeUndefined();
       expect(view.analysis.findings.map((f) => f.rule as string)).not.toContain('sibling-text-occluded');
@@ -357,7 +362,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     expect(view.analysis.decisions.some((d) => d.selector === '#img-tag')).toBe(false);
     expect(view.crops?.length).toBeGreaterThan(0);
     expect(finding!.cropScreenshotPath && existsSync(finding!.cropScreenshotPath)).toBe(true);
-    expect(view.provenance?.detectorVersion).toBe('0.8.4');
+    expect(view.provenance?.detectorVersion).toBe(UI_CALIPER_VERSION);
     expect(view.probeVerdicts?.some((v) => v.rule === 'sibling-text-occluded' && v.state === 'failed')).toBe(true);
   }, 30_000);
 
@@ -507,7 +512,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     };
     expect(jsonEn.totalFindings).toBeGreaterThan(0);
     expect(jsonEn.views[0].findings.some((f) => f.rule === 'sibling-text-occluded')).toBe(true);
-    expect(jsonEn.views[0].provenance?.detectorVersion).toBe('0.8.4');
+    expect(jsonEn.views[0].provenance?.detectorVersion).toBe(UI_CALIPER_VERSION);
     const htmlEn = readFileSync(join(outEn, 'report.html'), 'utf8');
     expect(htmlEn).toContain('sibling-text-occluded');
 

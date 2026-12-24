@@ -129,7 +129,7 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
 
   const coverageMode: CoverageMode =
     validateCoverageModeOption(input.coverageMode) ??
-    (fullPage || folds > 1 ? 'enhanced' : 'legacy');
+    (fullPage || folds > 1 ? 'enhanced' : 'standard');
 
   const colorScheme: CoverageColorScheme =
     validateColorSchemeOption(input.colorScheme) ?? 'light';

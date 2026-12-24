@@ -152,7 +152,7 @@ it('skips idle waiting on 100ms heartbeat pages and bounds SDK callbacks', async
   expect(timeout.timings!.totalMs).toBeLessThan(2500);
 }, 20000);
 
-it('isolates four same-origin views, preserves order, and emulates touch only for phone presets', async () => {
+it('isolates four same-origin views, preserves order, honors concurrency in standard & enhanced modes, and emulates touch only for phone presets', async () => {
   const urls = ['/first', '/second'].map(path => origin + path);
   const gates = Array.from({ length: 2 }, () => {
     let release!: () => void;
@@ -165,7 +165,7 @@ it('isolates four same-origin views, preserves order, and emulates touch only fo
     ...light, urls, viewports: [...light.viewports, VIEWPORT_PRESETS['iphone-15']],
     concurrency: 2, mobileEmulation: true, beforeScan: async page => {
       peak = Math.max(peak, ++active);
-      const gate = gates[page.viewportSize()!.width === 393 ? 1 : 0];
+      const gate = gates[page.url().includes('/second') ? 1 : 0];
       if (++gate.arrived === 2) gate.release();
       await gate.paired;
       active--;
@@ -173,12 +173,38 @@ it('isolates four same-origin views, preserves order, and emulates touch only fo
   });
   expect(peak).toBe(2);
   expect(results.map(r => r.title)).toEqual([
-    '/first|new|0|false', '/second|new|0|false', '/first|new|1|true', '/second|new|1|true',
+    '/first|new|0|false', '/first|new|1|true', '/second|new|0|false', '/second|new|1|true',
   ]);
   expect(results.every(r => r.platform === 'web' && r.unit === 'px')).toBe(true);
+  expect(results.every(r => r.provenance?.reportSchemaVersion === 2)).toBe(true);
+
+  // Enhanced coverageMode MUST also honor concurrency: 2 (previously ignored in dual-runner enhanced-runner.ts)
+  let enhPeak = 0;
+  let enhActive = 0;
+  let releaseEnh!: () => void;
+  const enhPaired = new Promise<void>(resolve => { releaseEnh = resolve; });
+  let enhArrived = 0;
+  const enhanced = await scanUrls({
+    ...light,
+    urls,
+    coverageMode: 'enhanced',
+    concurrency: 2,
+    beforeScan: async () => {
+      enhPeak = Math.max(enhPeak, ++enhActive);
+      if (++enhArrived === 2) releaseEnh();
+      await enhPaired;
+      enhActive--;
+    },
+  });
+  expect(enhPeak).toBe(2);
+  expect(enhanced.results.map(r => r.title)).toEqual([
+    '/first|new|0|false', '/second|new|0|false',
+  ]);
+  expect(enhanced.results.every(r => r.provenance?.effectiveConfig?.coverageMode === 'enhanced')).toBe(true);
+
   const shared = await scanUrls({ ...light, urls, sharedSession: true, concurrency: 2 });
   expect(shared.results[1].title).toContain('|seen|');
-}, 10000);
+}, 15000);
 
 it('returns compact findings, an explicit global page limit, and full evidence on disk', async () => {
   const full = await mcp(['/many'], { checkPillOptical: true });

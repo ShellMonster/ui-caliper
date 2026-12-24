@@ -17,7 +17,7 @@ import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { decodePng } from '../../../src/core/png-codec.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
 import { parseInputSpec } from '../../../src/core/tokens/v2/validate.js';
-import { scanPlan } from '../../../src/index.js';
+import { scanUrls } from '../../../src/index.js';
 import { makeBoxRect, makeFrozenPageContext } from '../../support/step-b-fixtures.js';
 
 const execFileAsync = promisify(execFile);
@@ -628,7 +628,7 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
       await page.close();
     }
 
-    const planRes = await scanPlan({
+    const planRes = await scanUrls({
       urls: [`${baseUrl}/focus-landmarks`],
       viewports: [{ id: 'desk', label: 'desk', width: 1440, height: 900 }],
       focusProbe: true,

@@ -6,7 +6,7 @@
  * Zero `node:*` imports and zero L1/L2/L3 imports.
  */
 
-export type CanonicalCoverageMode = 'legacy' | 'enhanced';
+export type CanonicalCoverageMode = 'standard' | 'enhanced';
 export type CanonicalColorScheme = 'light' | 'dark' | 'both';
 export type CanonicalConsentMode = 'isolate' | 'dismiss';
 export type CanonicalAdvisoryProfile = 'off' | 'craft' | 'ai-slop';
@@ -33,7 +33,7 @@ export const VALID_SURFACE_OPTIONS: ReadonlySet<string> = new Set([
   'marketing-landing',
 ]);
 
-export const VALID_COVERAGE_MODES: ReadonlySet<string> = new Set(['legacy', 'enhanced']);
+export const VALID_COVERAGE_MODES: ReadonlySet<string> = new Set(['standard', 'enhanced']);
 export const VALID_COLOR_SCHEMES: ReadonlySet<string> = new Set(['light', 'dark', 'both']);
 export const VALID_CONSENT_MODES: ReadonlySet<string> = new Set(['isolate', 'dismiss']);
 
@@ -70,7 +70,7 @@ export function validateSurfaceOption(
 export function validateCoverageModeOption(value: unknown): CanonicalCoverageMode | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || !VALID_COVERAGE_MODES.has(value)) {
-    throw new RangeError('coverageMode must be "legacy" or "enhanced"');
+    throw new RangeError('coverageMode must be "standard" or "enhanced"');
   }
   return value as CanonicalCoverageMode;
 }
@@ -233,7 +233,7 @@ export interface ExtendedWebRequestOptionInput {
 }
 
 /**
- * Shared validation for `scanUrls` (`batch.ts`) and `scanPlan` (`enhanced-runner.ts`) so
+ * Shared validation for `scanUrls` (`runner.ts`) and `analyzeOpenPage` so
  * invalid enums, non-boolean flags, `NaN` timing values, and read-only CDP conflicts are
  * always rejected regardless of which SDK entrypoint is called.
  */

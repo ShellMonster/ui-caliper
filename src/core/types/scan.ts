@@ -24,7 +24,7 @@ export interface ViewProvenance {
   readonly sessionFingerprint?: string;
   readonly effectiveConfig?: Readonly<{
     readonly extendedChecks: boolean;
-    readonly coverageMode?: 'legacy' | 'enhanced';
+    readonly coverageMode?: 'standard' | 'enhanced';
     readonly folds?: number;
     readonly colorScheme?: 'light' | 'dark' | 'both';
     readonly consentMode?: 'isolate' | 'dismiss';
@@ -88,7 +88,7 @@ export interface ScanView extends PageScanResult {
   readonly timings?: WebScanTimings;
   readonly layerAttempts?: readonly LayerAttempt[];
   readonly imageErrors?: readonly string[];
-  /** Present only when 0.8.3+ extended checks, enhanced coverage, or L3 advisories are enabled. */
+  /** Structured v2 configuration, slot, and session-partition provenance for comparability & diffing. */
   readonly provenance?: ViewProvenance;
   /** Present only when extended checks produce per-target witness verdicts (for diffScanFindings). */
   readonly probeVerdicts?: readonly ProbeVerdict[];
@@ -103,7 +103,7 @@ export interface ScanView extends PageScanResult {
   readonly consistencyObservations?: readonly CrossViewObservation[];
 }
 
-/** Scan view returned when 0.8.3/0.8.4 extended checks or `scanPlan` are active. */
+/** Scan view returned when extended checks or enhanced options are active. */
 export interface ExtendedScanView extends Omit<ScanView, 'analysis'> {
   readonly analysis: ExtendedRailGridAnalysis;
 }

@@ -302,7 +302,8 @@ export type {
 export { renderRailCanvasOverlayInBrowser } from './adapters/web/programs/renderRailCanvasOverlayInBrowser.js';
 export { clearRailCanvasOverlayInBrowser } from './adapters/web/programs/clearRailCanvasOverlayInBrowser.js';
 export type { OverlayRenderOptions, OverlayRenderPayload } from './adapters/web/redline/types.js';
-export { analyzeOpenPage, scanPlan, scanUrls } from './adapters/web/browser.js';
+export { UI_CALIPER_VERSION } from './core/version.js';
+export { analyzeOpenPage, scanUrls } from './adapters/web/browser.js';
 export type {
   ExtendedScanRequest,
   LayerInteractionStep,

@@ -1,7 +1,7 @@
 import { validateGuidelineProfile } from '../../core/guidelines.js';
 import { parseInputSpec } from '../../core/tokens/v2/validate.js';
 import { parseBoundedNumber } from '../request-schema.js';
-import { UI_CALIPER_VERSION } from '../version.js';
+import { UI_CALIPER_VERSION } from '../../core/version.js';
 import { handleDiff } from './diff/handle.js';
 import { MCP_DIFF_TOOL_SCHEMA } from './diff/schema.js';
 import { runDoctor } from './doctor.js';

@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { savePng } from '../src/adapters/web/scan/images.js';
-import { parseViewportSpec, scanPlan, scanUrls, VIEWPORT_PRESETS } from '../src/index.js';
+import { parseViewportSpec, scanUrls, VIEWPORT_PRESETS } from '../src/index.js';
 import { handleDiff } from '../src/interfaces/mcp/diff/handle.js';
 import { diffExtendedScanViews } from '../src/report/dynamic/diff.js';
 
@@ -299,7 +299,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
   it('[#2] strips ?token=TEST from screenshot paths, child layer URLs, and navigation failure errors', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'caliper-b2-redact-'));
     try {
-      const res = await scanPlan({
+      const res = await scanUrls({
         urls: [
           `${urlA}/token-page?auth_secret=TEST_SECRET_999`,
           'http://127.0.0.1:1/unreachable?auth_secret=TEST_SECRET_999',
@@ -359,7 +359,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
       mkdirSync(beforeDir, { recursive: true });
       mkdirSync(afterDir, { recursive: true });
 
-      const before = await scanPlan({
+      const before = await scanUrls({
         urls: [`${urlA}/pay?bad`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -402,7 +402,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
   }, 45_000);
 
   it('[#4] rejects comparability when ONLY query string (?bad -> ?good) or ONLY mobileEmulation changes (never false resolved)', async () => {
-    const beforeBadDesktop = await scanPlan({
+    const beforeBadDesktop = await scanUrls({
       urls: [`${urlA}/pay?bad`],
       viewports: [VIEWPORT_PRESETS['iphone-15']],
       coverageMode: 'enhanced',
@@ -420,7 +420,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
     expect(beforeBadDesktop.results[0].provenance?.urlFingerprint).toMatch(/^[0-9a-f]{64}$/);
 
     // Case A: Only query changed (?bad -> ?good)
-    const afterGoodDesktop = await scanPlan({
+    const afterGoodDesktop = await scanUrls({
       urls: [`${urlA}/pay?good`],
       viewports: [VIEWPORT_PRESETS['iphone-15']],
       coverageMode: 'enhanced',
@@ -437,7 +437,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
     );
 
     // Case B: Only mobileEmulation changed (false -> true) on same ?bad URL
-    const afterBadMobile = await scanPlan({
+    const afterBadMobile = await scanUrls({
       urls: [`${urlA}/pay?bad`],
       viewports: [VIEWPORT_PRESETS['iphone-15']],
       coverageMode: 'enhanced',
@@ -504,7 +504,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
 
   it('[#7] enforces shared maxObservations=1 cap (honest complete:false) and propagates colorScheme=dark onto child layers', async () => {
     // 1. maxObservations: 1 with open <dialog> MUST emit <= 1 view and NOT claim complete: true
-    const capped = await scanPlan({
+    const capped = await scanUrls({
       urls: [`${urlA}/dialog-dark`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       colorScheme: 'dark',
@@ -517,7 +517,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
     expect(capped.results[0].provenance?.complete).toBe(false);
 
     // 2. With room for child layers (maxObservations: 4), child layer inherits colorScheme: 'dark'
-    const expanded = await scanPlan({
+    const expanded = await scanUrls({
       urls: [`${urlA}/dialog-dark`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       colorScheme: 'dark',
@@ -534,7 +534,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
 
   it('[#8] closes and recreates sharedSession context when recovery.sessionInvalidated is true (zero sessionStorage leak)', async () => {
     page2SeenSessionStorage = 'UNSET';
-    await scanPlan({
+    await scanUrls({
       urls: [`${urlA}/spa-dirty`, `${urlA}/spa-clean`],
       viewports: parseViewportSpec('1024x768'),
       sharedSession: true,
@@ -579,7 +579,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
 
   it('[R2 #2] executes explicit layerInteractions in enhanced mode and reports complete:true for uncapped multi-scheme multi-layer scans', async () => {
     // 1. Explicit layerInteractions without exploreLayers MUST execute in enhanced mode
-    const explicit = await scanPlan({
+    const explicit = await scanUrls({
       urls: [`${urlA}/explicit-layer`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       coverageMode: 'enhanced',
@@ -600,7 +600,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
     expect(explicit.results.every((v) => v.provenance?.planned === 2)).toBe(true);
 
     // 2. light + dark with base + open dialog (4 views, well within maxObservations=32) MUST report complete:true on all 4 views
-    const multi = await scanPlan({
+    const multi = await scanUrls({
       urls: [`${urlA}/dialog-dark`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       colorScheme: 'both',
@@ -637,7 +637,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
         }),
       );
 
-      const stateful = await scanPlan({
+      const stateful = await scanUrls({
         urls: [`${urlA}/auth-pay`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -652,7 +652,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
       ).toBe(true);
       expect(JSON.stringify(stateful.results[0])).not.toContain('SUPER_SECRET_COOKIE_VAL');
 
-      const stateless = await scanPlan({
+      const stateless = await scanUrls({
         urls: [`${urlA}/auth-pay`],
         viewports: [VIEWPORT_PRESETS['13inch']],
         coverageMode: 'enhanced',
@@ -669,7 +669,7 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
   }, 45_000);
 
   it('[R2 #6] keeps redacted same-pathname different-query URLs (/q?x=1 vs /q?x=2) distinct during self-diff with zero ambiguous findings', async () => {
-    const res = await scanPlan({
+    const res = await scanUrls({
       urls: [`${urlA}/q?x=1`, `${urlA}/q?x=2`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       coverageMode: 'enhanced',
