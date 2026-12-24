@@ -253,7 +253,6 @@ function isBorderedFieldPlaceholderTrigger(
   const hp = safeLower(el.getAttribute('aria-haspopup'));
   if (
     role === 'combobox' ||
-    hp === 'dialog' ||
     hp === 'listbox' ||
     hp === 'tree' ||
     hp === 'grid' ||

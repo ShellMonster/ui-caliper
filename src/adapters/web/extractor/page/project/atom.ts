@@ -231,7 +231,7 @@ export function projectAtoms(
 
     const isDisabled = forms.resolveDisabledState(item, st);
     const isCornerDismissButton = resolveCornerDismissButton(ctx, item, st, rawText);
-    const { isFloatingTool, isEdgeHandle } = resolveFloatingAndEdgeHandle(
+    const floatingAndEdge = resolveFloatingAndEdgeHandle(
       ctx,
       item,
       st,
@@ -241,6 +241,10 @@ export function projectAtoms(
       asideEl,
       isUnpaintedOverlay,
     );
+    // Reuse frozen 0.8.1 v1 `isFloatingTool` wire field for out-of-flow corner dismiss buttons
+    // so zero new keys are emitted onto v1 WireAtom (100% 18752214 wire compatibility).
+    const isFloatingTool = floatingAndEdge.isFloatingTool || isCornerDismissButton || undefined;
+    const isEdgeHandle = floatingAndEdge.isEdgeHandle;
     const embeddedInFieldId = forms.resolveEmbeddedInFieldId(item, rawText);
     const textLineRects = extractTextLineRects(ctx, item, st);
 
@@ -349,7 +353,6 @@ export function projectAtoms(
       isEdgeHandle,
       clipsOverflow,
       isUnpaintedOverlay: isUnpaintedOverlay || undefined,
-      ...(isCornerDismissButton ? { isCornerDismissButton } : {}),
       isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
       floatingBadgeRects: item.floatingBadgeRects,
       isPillCandidate: item.isPillCandidate,

@@ -355,6 +355,35 @@ export function measureCardContentBounds(
 }
 
 const DIALOG_CONTAINER_SEL = '[role="dialog"], [role="alertdialog"], dialog, [aria-modal="true"]';
+const EXPLICIT_DISMISS_LABEL_RE =
+  /(?:^|[\s\-_/()[\]])(close|dismiss|cancel|fermer|schlie(?:ß|ss)en|cerrar)(?=$|[\s\-_/()[\]])|(?:关闭|關閉|閉じる|닫기)/i;
+
+function collectDescendantIconLabels(el: HTMLElement): string[] {
+  const out: string[] = [];
+  const svgs = el.querySelectorAll('svg');
+  const limit = Math.min(svgs.length, 4);
+  for (let i = 0; i < limit; i++) {
+    const svg = svgs[i];
+    const aria = (svg.getAttribute('aria-label') ?? '').trim();
+    if (aria) out.push(aria);
+    const titleAttr = (svg.getAttribute('title') ?? '').trim();
+    if (titleAttr) out.push(titleAttr);
+    const titleEl = svg.querySelector('title');
+    const titleText = (titleEl?.textContent ?? '').trim();
+    if (titleText) out.push(titleText);
+  }
+  const labeledIcons = el.querySelectorAll('[aria-label], [title]');
+  const iconLimit = Math.min(labeledIcons.length, 4);
+  for (let i = 0; i < iconLimit; i++) {
+    const node = labeledIcons[i];
+    if (node.tagName.toLowerCase() === 'svg') continue;
+    const aria = (node.getAttribute('aria-label') ?? '').trim();
+    if (aria) out.push(aria);
+    const titleAttr = (node.getAttribute('title') ?? '').trim();
+    if (titleAttr) out.push(titleAttr);
+  }
+  return out;
+}
 
 /**
  * Detects an out-of-flow (`position: absolute|fixed`) small corner-anchored dismiss/close
@@ -379,7 +408,7 @@ export function resolveCornerDismissButton(
   let cardEl: HTMLElement | null = null;
   let cur: HTMLElement | null = item.el.parentElement;
   for (let hops = 0; cur && hops < 6; hops++, cur = cur.parentElement) {
-    if (ctx.detectedCardSet.has(cur)) {
+    if (ctx.detectedCardSet.has(cur) || cur.matches(DIALOG_CONTAINER_SEL)) {
       cardEl = cur;
       break;
     }
@@ -411,15 +440,17 @@ export function resolveCornerDismissButton(
   const inDialog = Boolean(cardEl.closest(DIALOG_CONTAINER_SEL));
   const aria = (item.el.getAttribute('aria-label') ?? '').trim();
   const title = (item.el.getAttribute('title') ?? '').trim();
-  const labelText = `${aria} ${title}`.trim();
-  const hasExplicitDismissLabel = /\b(close|dismiss)\b/i.test(labelText);
+  const iconLabels = collectDescendantIconLabels(item.el);
+  const labelText = [aria, title, ...iconLabels].filter(Boolean).join(' ').trim();
+  const hasExplicitDismissLabel = EXPLICIT_DISMISS_LABEL_RE.test(labelText);
   const isUnicodeDismissGlyph = /^[×✕✖✗✘⨯]$/.test(trimmed);
-  const hasNonDismissText = trimmed.length > 0 && !isUnicodeDismissGlyph;
+  const isAsciiCloseGlyph = /^[xX]$/.test(trimmed) && hasExplicitDismissLabel;
+  const hasNonDismissText = trimmed.length > 0 && !isUnicodeDismissGlyph && !isAsciiCloseGlyph;
   const hasNonDismissLabel = labelText.length > 0 && !hasExplicitDismissLabel;
   if (hasNonDismissText || hasNonDismissLabel) {
     return undefined;
   }
-  if (hasExplicitDismissLabel || isUnicodeDismissGlyph) {
+  if (hasExplicitDismissLabel || isUnicodeDismissGlyph || isAsciiCloseGlyph) {
     return true;
   }
   // Unlabeled pure icon button inside a dialog corner (e.g. `<button><svg/></button>` with no text/aria/title)

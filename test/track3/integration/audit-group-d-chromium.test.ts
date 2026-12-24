@@ -148,14 +148,14 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
       expect(otpAtom!.label).toContain('otpCode');
       expect(otpAtom!.text).toBeUndefined();
 
-      // Falsy isCornerDismissButton must be omitted completely as an own key
+      // Frozen 0.8.1 v1 WireAtom compatibility: zero unknown keys on normal OR corner-dismiss atoms
       const normalAtom = cap.atoms.find((a) => a.selector === '#normal-btn');
       expect(normalAtom).toBeDefined();
       expect(Object.prototype.hasOwnProperty.call(normalAtom, 'isCornerDismissButton')).toBe(false);
 
-      // Even if a corner-dismiss atom participates in a finding, public findingAtom must strip isCornerDismissButton
       const closeAtom = cap.atoms.find((a) => a.selector === '#dlg-close');
-      expect(closeAtom?.isCornerDismissButton).toBe(true);
+      expect(closeAtom?.isFloatingTool).toBe(true);
+      expect(Object.prototype.hasOwnProperty.call(closeAtom, 'isCornerDismissButton')).toBe(false);
       const analysis = analyzeAtomsAndOptical({
         ...cap,
         checkPillOptical: false,
@@ -358,7 +358,7 @@ describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regre
       const cap = await page.evaluate(extractVisualAtomsInBrowser, {});
       const helpAtom = cap.atoms.find((a) => a.selector === '#corner-help');
       expect(helpAtom).toBeDefined();
-      expect(helpAtom?.isCornerDismissButton).toBeUndefined();
+      expect(helpAtom?.isFloatingTool).toBeUndefined();
       expect(Object.prototype.hasOwnProperty.call(helpAtom, 'isCornerDismissButton')).toBe(false);
     } finally {
       await page.close();

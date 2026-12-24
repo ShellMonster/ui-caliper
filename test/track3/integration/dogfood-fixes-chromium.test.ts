@@ -273,7 +273,8 @@ describe('Dogfood Fixes — Real Chromium & CLI Subprocess Regressions (Fixes 1-
 
       const cap = await page.evaluate(extractVisualAtomsInBrowser, {});
       const closeAtom = cap.atoms.find((a) => a.selector === '#modal-close');
-      expect(closeAtom?.isCornerDismissButton).toBe(true);
+      expect(closeAtom?.isFloatingTool).toBe(true);
+      expect(Object.prototype.hasOwnProperty.call(closeAtom, 'isCornerDismissButton')).toBe(false);
 
       const res = analyzeAtomsAndOptical(cap);
       const padFindings = res.findings.filter(

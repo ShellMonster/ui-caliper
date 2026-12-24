@@ -82,14 +82,72 @@ export function resolveInputVisualShell(
     const ancHasBg = !isTransparentBg(ps.backgroundColor);
     const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
     if ((ancHasBorder || ancHasBg || ancHasShadow) && pr.height >= 24 && pr.height <= 72) {
-      const visibleInputs = Array.from(
-        anc.querySelectorAll<HTMLInputElement>('input:not([type="hidden"])'),
-      ).filter((inp) => {
-        if (inp.hidden || inp.getAttribute('aria-hidden') === 'true') return false;
-        const is = getStyle(inp);
-        return is.display !== 'none' && is.visibility !== 'hidden';
+      // Single bounded TreeWalker pruning `display:none` / `[hidden]` / `aria-hidden` subtrees
+      // via FILTER_REJECT so hidden disabled inputs never bloat `visibleInputs` or burn O(N) reads.
+      const maxShellWalk = Math.min(64, Math.max(1, ctx.maxDomNodesVisited));
+      const visibleInputs: HTMLInputElement[] = [];
+      let hasBlockContent = false;
+      let hasWideButton = false;
+      let seenTargetEl = false;
+      const walker = document.createTreeWalker(anc, NodeFilter.SHOW_ELEMENT, {
+        acceptNode(n) {
+          const node = n as HTMLElement;
+          if (node.hidden || node.getAttribute('aria-hidden') === 'true') {
+            return NodeFilter.FILTER_REJECT;
+          }
+          const ns = getStyle(node);
+          if (ns.display === 'none' || ns.visibility === 'hidden') {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        },
       });
-      const hasBlockContent = Boolean(anc.querySelector('table, h1, h2, h3, nav, ul, ol'));
+      let walked = 0;
+      let cur = walker.nextNode() as HTMLElement | null;
+      while (cur && walked < maxShellWalk) {
+        walked++;
+        const tag = cur.tagName;
+        if (tag === 'INPUT') {
+          const t = (cur.getAttribute('type') ?? 'text').toLowerCase();
+          if (
+            t !== 'hidden' &&
+            t !== 'checkbox' &&
+            t !== 'radio' &&
+            t !== 'button' &&
+            t !== 'submit' &&
+            t !== 'reset' &&
+            t !== 'image'
+          ) {
+            visibleInputs.push(cur as HTMLInputElement);
+            if (cur === el) seenTargetEl = true;
+          }
+        } else if (
+          tag === 'TABLE' ||
+          tag === 'H1' ||
+          tag === 'H2' ||
+          tag === 'H3' ||
+          tag === 'NAV' ||
+          tag === 'UL' ||
+          tag === 'OL'
+        ) {
+          hasBlockContent = true;
+          break;
+        } else if (
+          cur !== el &&
+          (tag === 'BUTTON' ||
+            tag === 'A' ||
+            cur.getAttribute('role') === 'button' ||
+            cur.getAttribute('role') === 'tab')
+        ) {
+          if (getRect(cur).width > 32) {
+            hasWideButton = true;
+          }
+        }
+        cur = walker.nextNode() as HTMLElement | null;
+      }
+      if (!seenTargetEl && el.tagName === 'INPUT') {
+        visibleInputs.push(el as HTMLInputElement);
+      }
       const ancHasFourBorders =
         (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 &&
         ps.borderTopStyle !== 'none' &&
@@ -99,15 +157,6 @@ export function resolveInputVisualShell(
         ps.borderLeftStyle !== 'none' &&
         (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 &&
         ps.borderRightStyle !== 'none';
-      const nestedActionControls = Array.from(
-        anc.querySelectorAll<HTMLElement>('button, a, [role="button"], [role="tab"]'),
-      );
-      const hasWideButton = nestedActionControls.some((b) => {
-        if (b === el || b.hidden || b.getAttribute('aria-hidden') === 'true') return false;
-        const bs = getStyle(b);
-        if (bs.display === 'none' || bs.visibility === 'hidden') return false;
-        return getRect(b).width > 32;
-      });
       if (visibleInputs.length === 1 && !hasBlockContent && !hasWideButton) {
         const singleWidthOk =
           pr.width <= Math.max(rect.width * 2.5, rect.width + 160) ||

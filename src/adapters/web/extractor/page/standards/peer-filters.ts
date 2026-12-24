@@ -20,26 +20,64 @@ const ACTION_BTN_SEL =
 const FORM_PERSIST_BTN_RE =
   /\b(?:save|submit|create|register|sign\s*up|update|publish|checkout|confirm|send|next|continue|finish|pay|order|login|log\s*in)\b/i;
 const FILTER_QUERY_BTN_RE = /\b(?:search|query|filter|find|apply|reset|clear)\b/i;
+const FILTER_RESET_BTN_RE = /\b(?:reset|clear)\b/i;
 
 function isPersistenceFormContainer(
   container: Element,
   toolbarButtons: readonly Element[],
+  cache: ElementReadCache,
+  containerRect: DOMRect,
 ): boolean {
+  const enclosingForm =
+    (container.tagName || '').toUpperCase() === 'FORM'
+      ? container
+      : typeof container.closest === 'function'
+        ? container.closest('form')
+        : null;
+  const scope = enclosingForm ?? container;
+
   if (
-    typeof container.querySelector === 'function' &&
-    container.querySelector('textarea, input[type="password"], input[type="file"], fieldset') !==
-      null
+    typeof scope.querySelector === 'function' &&
+    scope.querySelector('textarea, input[type="password"], input[type="file"], fieldset') !== null
   ) {
     return true;
   }
-  const containerButtons = toolbarButtons.filter(
-    (btn) => typeof container.contains === 'function' && container.contains(btn),
+  const scopeButtons = toolbarButtons.filter(
+    (btn) => typeof scope.contains === 'function' && scope.contains(btn),
   );
-  if (containerButtons.length === 0) return false;
+  if (scopeButtons.length === 0) return false;
+
   const isSearchRole =
-    (container.getAttribute('role') ?? '').toLowerCase() === 'search' ||
-    (typeof container.closest === 'function' && container.closest('[role="search"]') !== null);
-  for (const btn of containerButtons) {
+    (scope.getAttribute('role') ?? '').toLowerCase() === 'search' ||
+    (typeof scope.closest === 'function' && scope.closest('[role="search"]') !== null);
+  const isGetForm =
+    enclosingForm !== null && (enclosingForm.getAttribute('method') ?? '').toLowerCase() === 'get';
+  const hasSearchInput =
+    typeof scope.querySelector === 'function' && scope.querySelector('input[type="search"]') !== null;
+  const hasResetButton = scopeButtons.some((btn) => {
+    const t = (btn.getAttribute('type') ?? '').toLowerCase();
+    if (t === 'reset') return true;
+    const lbl = ((btn.tagName === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ?? btn.getAttribute('aria-label') ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return FILTER_RESET_BTN_RE.test(lbl);
+  });
+  const hasFollowingTable = (() => {
+    let sib = scope.nextElementSibling;
+    for (let i = 0; sib && i < 3; i++, sib = sib.nextElementSibling) {
+      const tag = (sib.tagName || '').toUpperCase();
+      if (tag === 'TABLE') return true;
+      if (
+        typeof sib.querySelector === 'function' &&
+        sib.querySelector('table, [role="grid"], [role="table"]') !== null
+      ) {
+        return true;
+      }
+    }
+    return false;
+  })();
+
+  for (const btn of scopeButtons) {
     const tag = (btn.tagName || '').toUpperCase();
     const label = (
       (tag === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ??
@@ -51,11 +89,28 @@ function isPersistenceFormContainer(
     if (FORM_PERSIST_BTN_RE.test(label) && !FILTER_QUERY_BTN_RE.test(label)) {
       return true;
     }
-    const isNativeSubmit =
-      (tag === 'INPUT' && (btn.getAttribute('type') ?? '').toLowerCase() === 'submit') ||
-      (tag === 'BUTTON' && (btn.getAttribute('type') ?? '').toLowerCase() === 'submit');
-    if (isNativeSubmit && !isSearchRole && !FILTER_QUERY_BTN_RE.test(label)) {
-      return true;
+    const rawType = (btn.getAttribute('type') ?? '').trim().toLowerCase();
+    const isInForm = enclosingForm !== null || (typeof btn.closest === 'function' && btn.closest('form') !== null);
+    const isImplicitOrExplicitSubmit =
+      (tag === 'INPUT' && rawType === 'submit') ||
+      (tag === 'BUTTON' && (rawType === 'submit' || (rawType === '' && isInForm)));
+    if (isImplicitOrExplicitSubmit) {
+      const btnRect = cache.getRect(btn);
+      const inlineWithCompactBar =
+        containerRect.height <= 96 &&
+        btnRect.top >= containerRect.top - 8 &&
+        btnRect.bottom <= containerRect.bottom + 8;
+      const hasFilterToolbarCues =
+        isSearchRole ||
+        isGetForm ||
+        hasSearchInput ||
+        hasResetButton ||
+        hasFollowingTable ||
+        FILTER_QUERY_BTN_RE.test(label) ||
+        inlineWithCompactBar;
+      if (!hasFilterToolbarCues) {
+        return true;
+      }
     }
   }
   return false;
@@ -326,10 +381,10 @@ export function collectPeerFilterGroups(
   for (const [container, slots] of slotsByContainer.entries()) {
     if (slots.length < 5 || slots.length > 24) continue;
     if (typeof container.closest === 'function' && container.closest(DIALOG_ANCESTOR_SEL)) continue;
-    if (isPersistenceFormContainer(container, toolbarButtons)) continue;
 
     const cr = cache.getRect(container);
     if (cr.width < 320 || cr.height > MAX_WRAPPED_TOOLBAR_HEIGHT) continue;
+    if (isPersistenceFormContainer(container, toolbarButtons, cache, cr)) continue;
 
     const withRects = slots
       .map(({ host, ctrl }) => ({ host, ctrl, rect: cache.getRect(host) }))

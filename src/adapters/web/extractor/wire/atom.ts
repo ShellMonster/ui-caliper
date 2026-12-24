@@ -77,7 +77,6 @@ export const atomCheck = record(
     isEdgeHandle: boolean,
     clipsOverflow: boolean,
     isUnpaintedOverlay: boolean,
-    isCornerDismissButton: boolean,
     isMainWorkspaceCanvas: boolean,
     isPillCandidate: boolean,
     isWrappedActionLink: boolean,

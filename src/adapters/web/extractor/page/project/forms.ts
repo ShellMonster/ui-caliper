@@ -377,19 +377,59 @@ export function createFormProjector(
     getHasVisibleKbd: () => boolean,
   ): boolean | undefined => {
     if (item.subKind === 'field') {
-      const rawInputs =
-        item.el.tagName === 'INPUT' || item.el.tagName === 'TEXTAREA'
-          ? [item.el as HTMLInputElement | HTMLTextAreaElement]
-          : Array.from(
-              item.el.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-                'input:not([type="hidden"]), textarea',
-              ),
-            );
-      const visibleInputs = rawInputs.filter((inp) => {
-        if (inp.hidden || inp.getAttribute('aria-hidden') === 'true') return false;
-        const is = getStyle(inp);
-        return is.display !== 'none' && is.visibility !== 'hidden';
-      });
+      const maxWalk = Math.min(64, Math.max(1, ctx.maxDomNodesVisited));
+      const visibleInputs: Array<HTMLInputElement | HTMLTextAreaElement> = [];
+      let hasDataPlaceholder = item.el.hasAttribute('data-placeholder');
+      let selectEl: HTMLSelectElement | null =
+        item.el.tagName === 'SELECT' ? (item.el as HTMLSelectElement) : null;
+      let hasComboboxRole = item.el.getAttribute('role') === 'combobox';
+
+      if (item.el.tagName === 'INPUT' || item.el.tagName === 'TEXTAREA') {
+        if (
+          !item.el.hidden &&
+          item.el.getAttribute('aria-hidden') !== 'true' &&
+          st.display !== 'none' &&
+          st.visibility !== 'hidden'
+        ) {
+          visibleInputs.push(item.el as HTMLInputElement | HTMLTextAreaElement);
+        }
+      } else {
+        const walker = document.createTreeWalker(item.el, NodeFilter.SHOW_ELEMENT, {
+          acceptNode(n) {
+            const el = n as HTMLElement;
+            if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+              return NodeFilter.FILTER_REJECT;
+            }
+            const cs = getStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') {
+              return NodeFilter.FILTER_REJECT;
+            }
+            return NodeFilter.FILTER_ACCEPT;
+          },
+        });
+        let walked = 0;
+        let cur = walker.nextNode() as HTMLElement | null;
+        while (cur && walked < maxWalk) {
+          walked++;
+          const tag = cur.tagName;
+          if (
+            (tag === 'INPUT' && (cur.getAttribute('type') ?? 'text').toLowerCase() !== 'hidden') ||
+            tag === 'TEXTAREA'
+          ) {
+            visibleInputs.push(cur as HTMLInputElement | HTMLTextAreaElement);
+          } else if (tag === 'SELECT' && !selectEl) {
+            selectEl = cur as HTMLSelectElement;
+          }
+          if (!hasDataPlaceholder && cur.hasAttribute('data-placeholder')) {
+            hasDataPlaceholder = true;
+          }
+          if (!hasComboboxRole && cur.getAttribute('role') === 'combobox') {
+            hasComboboxRole = true;
+          }
+          cur = walker.nextNode() as HTMLElement | null;
+        }
+      }
+
       if (
         visibleInputs.length > 0 &&
         visibleInputs.every((inp) => (inp.value ?? '').trim() === '') &&
@@ -400,19 +440,9 @@ export function createFormProjector(
       ) {
         return true;
       }
-      if (
-        item.el.hasAttribute('data-placeholder') ||
-        Boolean(item.el.querySelector('[data-placeholder]'))
-      ) {
+      if (hasDataPlaceholder) {
         return true;
       }
-      const selectEl =
-        item.el.tagName === 'SELECT'
-          ? (item.el as HTMLSelectElement)
-          : item.el.querySelector<HTMLSelectElement>('select');
-      const hasComboboxRole =
-        item.el.getAttribute('role') === 'combobox' ||
-        Boolean(item.el.querySelector('[role="combobox"]'));
       const allInputsEmpty =
         visibleInputs.length === 0 || visibleInputs.every((inp) => (inp.value ?? '').trim() === '');
       const selectEmpty = !selectEl || !selectEl.value;
@@ -534,7 +564,7 @@ export function createFormProjector(
       // Bounded TreeWalker that prunes hidden / display:none subtrees via FILTER_REJECT
       // so thousands of hidden disabled inputs are never walked and never disable a wrapper,
       // AND a multi-input wrapper is only disabled when ALL visible primary controls are disabled.
-      const MAX_INNER_WALK = 64;
+      const MAX_INNER_WALK = Math.min(64, Math.max(1, ctx.maxDomNodesVisited));
       const walker = document.createTreeWalker(item.el, NodeFilter.SHOW_ELEMENT, {
         acceptNode(n) {
           const el = n as HTMLElement;

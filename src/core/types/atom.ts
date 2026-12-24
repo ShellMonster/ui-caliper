@@ -47,8 +47,6 @@ export interface VisualAtom {
   readonly clipsOverflow?: boolean;
   /** An out-of-flow hit box with no paint. It contributes no visual card padding bounds. */
   readonly isUnpaintedOverlay?: boolean;
-  /** An out-of-flow corner-anchored dismiss/close icon button excluded from card padding symmetry envelopes. */
-  readonly isCornerDismissButton?: boolean;
   /** True when a card container represents the primary `<main>` / inset app workspace canvas shell. */
   readonly isMainWorkspaceCanvas?: boolean;
   /** Absolute-positioned floating corner badges/counters inside a button/pill (excluded from optical ink-centering bounds). */
