@@ -2,12 +2,7 @@ import type { Page } from 'playwright';
 import { normalizeReportLang } from '../../../core/i18n.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
 import type { ExtendedScanView, ScanView } from '../../../core/types/scan.js';
-import {
-  protectNativeInputs,
-  writeNativeReports,
-  writeScanReportFiles,
-  type ProtectedInput,
-} from '../../../runtime/report-writer.js';
+import type { ProtectedInput } from '../../../runtime/report-writer.js';
 import type { CoverageExecutionPlan } from '../coverage/plan.js';
 import { acquireReadOnlyCdpLease } from '../coverage/session.js';
 import {
@@ -18,6 +13,7 @@ import {
   type ScanPlanResult,
 } from './budget.js';
 import { extractView, measureView } from './measure.js';
+import { createProtectedOutputTracker, persistWebScanReports } from './persist.js';
 
 export async function runReadOnlyCdpPlan(
   options: ExtendedScanRequest,
@@ -28,11 +24,7 @@ export async function runReadOnlyCdpPlan(
 ): Promise<ScanPlanResult> {
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
   const results: ScanView[] = [];
-  const protectedErrors: string[] = [];
-  const protect =
-    outDir && protectedInputs.length > 0
-      ? await protectNativeInputs(protectedInputs)
-      : undefined;
+  const tracker = await createProtectedOutputTracker(outDir, protectedInputs);
 
   let ordinal = 0;
   for (const url of options.urls) {
@@ -105,25 +97,12 @@ export async function runReadOnlyCdpPlan(
     }
   }
 
-  let reportJsonPath: string | undefined;
-  let reportHtmlPath: string | undefined;
-  let reportWriteErrors: readonly string[] | undefined;
-  if (outDir && results.length > 0) {
-    if (protect) {
-      ({ reportJsonPath, reportHtmlPath, reportWriteErrors } = await writeNativeReports(
-        results,
-        outDir,
-        resolvedLang,
-        protect,
-        protectedErrors,
-      ));
-    } else {
-      const written = await writeScanReportFiles(results, outDir, { lang: resolvedLang });
-      reportJsonPath = written.reportJsonPath;
-      reportHtmlPath = written.reportHtmlPath;
-      if (written.errors.length > 0) reportWriteErrors = written.errors;
-    }
-  }
+  const { reportJsonPath, reportHtmlPath, reportWriteErrors } = await persistWebScanReports(
+    results,
+    outDir,
+    resolvedLang,
+    tracker,
+  );
 
   return {
     results: results as unknown as readonly ExtendedScanView[],

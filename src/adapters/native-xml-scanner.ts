@@ -4,6 +4,19 @@ export const DEFAULT_MAX_NATIVE_TREE_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_NATIVE_TREE_NODES = 50_000;
 export const DEFAULT_MAX_NATIVE_TREE_DEPTH = 128;
 
+export function validateOptionalPositive(
+  name: string,
+  val: number | undefined,
+  min: number,
+  max: number,
+): number | undefined {
+  if (val === undefined) return undefined;
+  if (typeof val !== 'number' || !Number.isFinite(val) || val < min || val > max) {
+    throw new RangeError(`${name} must be a finite number in [${min}, ${max}], got ${String(val)}`);
+  }
+  return val;
+}
+
 export interface BoundedXmlNode {
   readonly tag: string;
   readonly attrs: Record<string, string>;

@@ -1,5 +1,5 @@
 import { validateSafeAreaInsets } from '../evidence/safe-area.js';
-import { round2 } from '../geometry.js';
+import { round2, validateFiniteRange as validateCoreFiniteRange } from '../geometry.js';
 import { normalizeReportLang } from '../i18n.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { Axis, ReportLang } from '../types/base.js';
@@ -32,13 +32,7 @@ function validateFiniteRange(
   min: number,
   max: number,
 ): number {
-  if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(
-      `AnalyzerOptions.${name} must be a finite number in [${min}, ${max}], got ${String(value)}`,
-    );
-  }
-  return value;
+  return validateCoreFiniteRange('AnalyzerOptions', name, value, fallback, min, max);
 }
 
 export interface NormalizedRailOptions {

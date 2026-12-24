@@ -18,6 +18,19 @@ export type {
   TokenViolation,
 };
 
+export const TOKEN_METRICS: readonly TokenMetric[] = [
+  'spacing',
+  'borderRadius',
+  'fontSize',
+  'controlHeight',
+];
+
+export const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 export const ACTION_BAR_SLOTS = [
   'footer-right',
   'footer-left',

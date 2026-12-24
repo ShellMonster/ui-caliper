@@ -9,6 +9,7 @@ import {
   DEFAULT_MAX_NATIVE_TREE_BYTES,
   DEFAULT_MAX_NATIVE_TREE_DEPTH,
   DEFAULT_MAX_NATIVE_TREE_NODES,
+  validateOptionalPositive,
 } from '../native-xml-scanner.js';
 
 export const MAX_IOS_TREE_BYTES = DEFAULT_MAX_NATIVE_TREE_BYTES;
@@ -92,18 +93,7 @@ export interface NormalizedIosNode {
   readonly children: NormalizedIosNode[];
 }
 
-export function validateOptionalPositive(
-  name: string,
-  val: number | undefined,
-  min: number,
-  max: number,
-): number | undefined {
-  if (val === undefined) return undefined;
-  if (typeof val !== 'number' || !Number.isFinite(val) || val < min || val > max) {
-    throw new RangeError(`${name} must be a finite number in [${min}, ${max}], got ${String(val)}`);
-  }
-  return val;
-}
+export { validateOptionalPositive };
 
 export function toBoxRect(f: { x: number; y: number; width: number; height: number }): BoxRect {
   const left = round2(f.x);

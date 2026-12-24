@@ -13,6 +13,20 @@ const allowed:Record<string,readonly string[]> = {
 const LINKER_SPEC = '../../../../scripts/link-browser.cjs'
 const FORBIDDEN_LOADERS = new Set(['require', 'createRequire', 'eval'])
 
+const SSOT_OWNERS = {
+  safeFsFlags: new Set(['runtime/safe-fs.ts']),
+  urlSanitize: new Set(['core/url-sanitize.ts']),
+  diffIdentityFns: new Map<string, string>([
+    ['semanticTarget', 'report/diff-core.ts'],
+    ['viewSlotKey', 'report/diff-core.ts'],
+    ['verifyExtendedTargetIdentity', 'report/diff-core.ts'],
+  ]),
+  browserSharedFns: new Map<string, string>([
+    ['isSameOriginStylesheet', 'adapters/web/page-shared/state.ts'],
+    ['hasFourVisibleBorders', 'adapters/web/page-shared/paint.ts'],
+  ]),
+}
+
 function loadRegisteredPrograms(root: string): Set<string> {
   const linkerPath = join(root, 'scripts', 'link-browser.cjs')
   if (!existsSync(linkerPath)) return new Set()
@@ -155,6 +169,39 @@ export function violations(root:string) {
       if ((ts.isNewExpression(n)||ts.isCallExpression(n)) && ts.isIdentifier(n.expression)&&n.expression.text==='Function')
         report('Function constructor')
       if (ts.isMetaProperty(n)&&browser.test(id)) report('import.meta')
+      // Zero-overhead SSOT anti-rot AST ownership rules
+      if (ts.isPropertyAccessExpression(n) && n.name.text === 'O_NOFOLLOW' && !SSOT_OWNERS.safeFsFlags.has(id)) {
+        report('ssot: O_NOFOLLOW fd I/O must go through runtime/safe-fs.ts')
+      }
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'LOCAL_CDP_HOSTS' && !SSOT_OWNERS.urlSanitize.has(id)) {
+        report('ssot: LOCAL_CDP_HOSTS must be imported from core/url-sanitize.ts')
+      }
+      if (n.kind === ts.SyntaxKind.RegularExpressionLiteral && /\\\/devtools\\\//.test((n as ts.RegularExpressionLiteral).text) && !SSOT_OWNERS.urlSanitize.has(id)) {
+        report('ssot: DevTools URL redaction regex must live in core/url-sanitize.ts')
+      }
+      if (ts.isFunctionDeclaration(n) && n.name) {
+        const diffOwner = SSOT_OWNERS.diffIdentityFns.get(n.name.text)
+        if (diffOwner && id !== diffOwner) report(`ssot: ${n.name.text} must live in ${diffOwner}`)
+        const browserOwner = SSOT_OWNERS.browserSharedFns.get(n.name.text)
+        if (browserOwner && id !== browserOwner) report(`ssot: ${n.name.text} must live in ${browserOwner}`)
+      }
+      if (
+        /^adapters\/web\/extractor\/wire\/.+\/decode\.ts$/.test(id) &&
+        ts.isPropertyAccessExpression(n) &&
+        ts.isIdentifier(n.expression) &&
+        n.expression.text === 'JSON' &&
+        n.name.text === 'stringify'
+      ) {
+        report('ssot: wire decoders must use assertWirePayloadByteBudget from wire/record.ts instead of JSON.stringify')
+      }
+      if (
+        /^adapters\/web\/extractor\/page\//.test(id) &&
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        /^(?:MAX_.*_WIRE|WIRE_CAP_|PAGE_MAX_)/.test(n.name.text)
+      ) {
+        report(`ssot: wire limit ${n.name.text} must be defined in adapters/web/extractor/wire/limits.ts`)
+      }
       ts.forEachChild(n,visit)
     }
     visit(sf)

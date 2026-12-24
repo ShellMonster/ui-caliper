@@ -133,7 +133,10 @@ function describeValueSafe(value: unknown): string {
   const t = typeof value;
   if (t === 'undefined') return 'undefined';
   if (t === 'boolean' || t === 'number') return `${t}(${value})`;
-  if (t === 'string') return `string(${JSON.stringify((value as string).slice(0, 64))})`;
+  if (t === 'string') {
+    const escaped = (value as string).slice(0, 64).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return `string("${escaped}")`;
+  }
   if (Array.isArray(value)) return 'array';
   return t;
 }

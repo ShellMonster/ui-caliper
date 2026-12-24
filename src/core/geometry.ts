@@ -21,6 +21,31 @@ export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+export function validateFiniteRange(
+  prefix: string,
+  name: string,
+  value: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new RangeError(
+      `${prefix}.${name} must be a finite number in [${min}, ${max}], got ${String(value)}`,
+    );
+  }
+  return value;
+}
+
+export function horizontalRectOverlap(a: BoxRect, b: BoxRect): number {
+  return Math.min(a.right, b.right) - Math.max(a.left, b.left);
+}
+
+export function verticalRectOverlap(a: BoxRect, b: BoxRect): number {
+  return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+}
+
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }

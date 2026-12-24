@@ -4,7 +4,11 @@ import type { LayoutScope, LayoutSpecRule } from '../../types/l2/spec.js';
 import type { DesignTokenSet, TokenMetric } from '../../types/l2/tokens.js';
 import { DTCG_FORMAT_VERSION, parseDtcgTokens, type ResolvedDtcgToken } from './dtcg.js';
 import { prepareSortedScale } from './nearest.js';
-import type { LayoutSpecV2Document, SiteConventionsSpec } from './types.js';
+import {
+  TOKEN_METRICS,
+  type LayoutSpecV2Document,
+  type SiteConventionsSpec,
+} from './types.js';
 import { assertRecordKeys, isPlainObject, validateLayoutSpecV2 } from './validate.js';
 
 export interface TokenMappingSetConfig {
@@ -41,13 +45,6 @@ export interface CompileDtcgResult {
   readonly matchedTokenCount: number;
   readonly totalSourceTokens: number;
 }
-
-const TOKEN_METRICS: readonly TokenMetric[] = [
-  'spacing',
-  'borderRadius',
-  'fontSize',
-  'controlHeight',
-];
 
 function validatePathSelectors(raw: unknown, path: string): readonly string[] {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 256) {

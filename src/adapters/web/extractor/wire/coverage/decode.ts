@@ -20,6 +20,7 @@ import {
 } from '../limits.js';
 import {
   array,
+  assertObjectByteBudget,
   assertWirePayloadByteBudget,
   boolean,
   boundedCount,
@@ -500,9 +501,15 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
  * Strictly decodes and validates a wireVersion 2 coverage payload from JSON string or plain object.
  */
 export function decodeCoverage(input: unknown): DecodedCoveragePayload {
-  const raw = assertWirePayloadByteBudget(input, MAX_COVERAGE_JSON_BYTES, 'Coverage wire payload');
+  const raw =
+    typeof input === 'string'
+      ? assertWirePayloadByteBudget(input, MAX_COVERAGE_JSON_BYTES, 'Coverage wire payload')
+      : input;
   if (!payloadCheck(raw, 'coverage')) {
     throw new TypeError('Invalid coverage wire payload');
+  }
+  if (typeof input !== 'string') {
+    assertObjectByteBudget(raw, MAX_COVERAGE_JSON_BYTES, 'Coverage wire payload');
   }
   const decoded = raw as DecodedCoveragePayload;
   validateScopesAndReferences(decoded);

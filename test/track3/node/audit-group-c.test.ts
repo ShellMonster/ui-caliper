@@ -198,8 +198,10 @@ describe('Audit Group C — Diff Provenance, SDK Surface, CLI Output & Packaging
 
   it('#28 & #29: check-product.mjs forces npm offline/no-update-notifier and READMEs accurately document CLI vs SDK config loading', () => {
     const checkProd = readFileSync(resolve(REPO_ROOT, 'scripts/check-product.mjs'), 'utf8');
-    expect(checkProd).toContain("npm_config_update_notifier:'false'");
-    expect(checkProd).toContain("npm_config_offline:'true'");
+    const packEnv = readFileSync(resolve(REPO_ROOT, 'scripts/lib/pack-env.mjs'), 'utf8');
+    expect(checkProd).toContain("./lib/pack-env.mjs");
+    expect(packEnv).toContain("npm_config_update_notifier: 'false'");
+    expect(packEnv).toContain("npm_config_offline: 'true'");
 
     const readmeEn = readFileSync(resolve(REPO_ROOT, 'README.md'), 'utf8');
     const readmeZh = readFileSync(resolve(REPO_ROOT, 'README.zh-CN.md'), 'utf8');

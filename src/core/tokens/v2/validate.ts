@@ -4,6 +4,8 @@ import type { LayoutScope, LayoutSpec, LayoutSpecRule } from '../../types/l2/spe
 import type { DesignTokenSet, TokenMetric } from '../../types/l2/tokens.js';
 import {
   ACTION_BAR_SLOTS,
+  FORBIDDEN_OBJECT_KEYS,
+  TOKEN_METRICS,
   type ActionBarConventionRule,
   type ActionBarSlot,
   type FormLabelsConventionRule,
@@ -22,12 +24,6 @@ const PLATFORMS: ReadonlySet<string> = new Set(['web', 'android', 'ios', 'macos'
 const UNITS: ReadonlySet<string> = new Set(['px', 'dp', 'pt']);
 const SCOPE_KEYS = ['testId', 'regionId', 'selector'] as const;
 const MARGIN_BOUNDS = ['startMin', 'startMax', 'endMin', 'endMax'] as const;
-const TOKEN_METRICS: readonly TokenMetric[] = [
-  'spacing',
-  'borderRadius',
-  'fontSize',
-  'controlHeight',
-];
 const VALID_SLOTS: ReadonlySet<string> = new Set(ACTION_BAR_SLOTS);
 const VALID_PRIMARY_SIDES: ReadonlySet<string> = new Set(['left', 'right', 'start', 'end']);
 const VALID_FORM_LABEL_LAYOUTS: ReadonlySet<string> = new Set([
@@ -36,7 +32,7 @@ const VALID_FORM_LABEL_LAYOUTS: ReadonlySet<string> = new Set([
   'vertical-top',
 ]);
 const VALID_FORM_LABEL_COLONS: ReadonlySet<string> = new Set(['required', 'forbidden', 'any']);
-const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+const FORBIDDEN_KEYS = FORBIDDEN_OBJECT_KEYS;
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;

@@ -1,4 +1,5 @@
 import { clamp } from '../geometry.js';
+import { validateFiniteRange as validateCoreFiniteRange } from '../geometry.js';
 import { normalizeReportLang } from '../i18n.js';
 import type { PixelImage } from '../png-codec.js';
 import type { VisualAtom } from '../types/atom.js';
@@ -106,13 +107,7 @@ export function validateFiniteRange(
   min: number,
   max: number,
 ): number {
-  if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(
-      `PillOpticalOptions.${name} must be a finite number in [${min}, ${max}], got ${String(value)}`,
-    );
-  }
-  return value;
+  return validateCoreFiniteRange('PillOpticalOptions', name, value, fallback, min, max);
 }
 
 export function normalizePillOpticalOptions(

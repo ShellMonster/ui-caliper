@@ -1,3 +1,4 @@
+import { horizontalRectOverlap, verticalRectOverlap } from '../geometry.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { PixelRail } from '../types/l0/rail.js';
 import { MAX_RAIL_MEMBERS_CHECKED } from './canonical.js';
@@ -75,11 +76,11 @@ export function verticalGap(a: VisualAtom, b: VisualAtom): number {
 }
 
 export function horizontalOverlap(a: VisualAtom, b: VisualAtom): number {
-  return Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+  return horizontalRectOverlap(a.rect, b.rect);
 }
 
 export function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
-  return Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+  return verticalRectOverlap(a.rect, b.rect);
 }
 
 export interface MemberScanStats {

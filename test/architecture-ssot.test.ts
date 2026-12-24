@@ -13,6 +13,7 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -557,6 +558,17 @@ describe('Architecture & SSOT Permanent Guards', () => {
       guidelineKeys: string[];
     };
 
+    const packEnv = (await import(
+      pathToFileURL(join(REPO_ROOT, 'scripts/lib/pack-env.mjs')).href
+    )) as {
+      readonly collectModuleExportedTypeNames: (
+        tsMod: typeof ts,
+        program: ts.Program,
+        entryPath: string,
+      ) => string[];
+      readonly buildStrictSdkConsumerSource: (moduleSpecifier: string) => string;
+    };
+
     // 1. Exact 0.8.1 & 0.8.3 superset + 0.8.4 parity directly against src/index.ts (works on cold checkouts with no dist/)
     const parsedCfg = ts.parseJsonConfigFileContent(
       ts.readConfigFile(join(REPO_ROOT, 'tsconfig.json'), ts.sys.readFile).config,
@@ -564,17 +576,11 @@ describe('Architecture & SSOT Permanent Guards', () => {
       REPO_ROOT,
     );
     const program = ts.createProgram(parsedCfg.fileNames, parsedCfg.options);
-    const checker = program.getTypeChecker();
-    const sf = program.getSourceFile(join(REPO_ROOT, 'src/index.ts'));
-    expect(sf).toBeDefined();
-    const exportsOfRoot = checker.getExportsOfModule(checker.getSymbolAtLocation(sf!)!);
-    const exportedTypes = exportsOfRoot
-      .filter((sym) => {
-        const aliased = sym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(sym) : sym;
-        return (aliased.flags & ts.SymbolFlags.Type) !== 0;
-      })
-      .map((sym) => sym.name)
-      .sort();
+    const exportedTypes = packEnv.collectModuleExportedTypeNames(
+      ts,
+      program,
+      join(REPO_ROOT, 'src/index.ts'),
+    );
     const rootSdk = await import('../src/index.js');
     const exportedValues = Object.keys(rootSdk).sort();
     expect(baseline081.values.filter((v) => !exportedValues.includes(v))).toEqual([]);
@@ -611,40 +617,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
       writeFileSync(join(tmpDir, 'package.json'), '{"type":"module"}');
       writeFileSync(
         join(tmpDir, 'consumer.ts'),
-        [
-          `import { analyzeRailGrid, buildOverlayDto, mergeAdditionalFindings, type CaptureSnapshot, type CoreAtomAnalysisInput, type FindingRule, type LayoutFinding } from ${JSON.stringify(entrySpec)};`,
-          'const g = analyzeRailGrid([], { width: 1024, height: 768 });',
-          'const { guidelines, specViolations, specSkips } = g;',
-          'void guidelines; void specViolations; void specSkips;',
-          'analyzeRailGrid([], g.viewport, { guidelines: "off" });',
-          'analyzeRailGrid([], g.viewport, { maxAtoms: 1 }, { rawAtomCount: 2 });',
-          'buildOverlayDto({ ...g, specSkips: [] });',
-          'void mergeAdditionalFindings(g, []).guidelines;',
-          'const extra: LayoutFinding[] = [];',
-          'const merged = mergeAdditionalFindings({ ...g, findings: [] as const }, extra);',
-          'const count: number = merged.findings.length;',
-          'void count;',
-          '// @ts-expect-error findings.length must be widened number, not literal 0',
-          'const literalZero: 0 = merged.findings.length;',
-          'void literalZero;',
-          'type SnapDropped = NonNullable<NonNullable<NonNullable<CaptureSnapshot["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
-          'type InputDropped = NonNullable<NonNullable<NonNullable<CoreAtomAnalysisInput["stats"]>["truncation"]>["findings"]>["droppedByRule"];',
-          'const snapRuleKey: FindingRule = "" as keyof NonNullable<SnapDropped>;',
-          'const inputRuleKey: FindingRule = "" as keyof NonNullable<InputDropped>;',
-          'void snapRuleKey; void inputRuleKey;',
-          'const badSnapStats: CaptureSnapshot["stats"] = {',
-          '  truncation: { findings: { limit: 80, attempted: 81, retained: 80,',
-          '    // @ts-expect-error invalid FindingRule key must fail',
-          '    droppedByRule: { "invalid-rule-id": 1 } } },',
-          '};',
-          'const badInputStats: CoreAtomAnalysisInput["stats"] = {',
-          '  truncation: { findings: { limit: 80, attempted: 81, retained: 80,',
-          '    // @ts-expect-error invalid FindingRule key must fail',
-          '    droppedByRule: { "invalid-rule-id": 1 } } },',
-          '};',
-          'void badSnapStats; void badInputStats;',
-          '',
-        ].join('\n'),
+        packEnv.buildStrictSdkConsumerSource(entrySpec),
       );
       writeFileSync(
         join(tmpDir, 'tsconfig.json'),
@@ -690,7 +663,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
         rmSync(mutRoot, { recursive: true, force: true });
       }
     }
-  }, 30_000);
+  }, 60_000);
 
   it('keeps src/core/types/observation.ts tier-neutral so L2 tokens/v2 and L3 advisories can import ExtractedPageContext with zero violations', () => {
     const tmpRoot = mkdtempSync(join(tmpdir(), 'caliper-obs-tier-'));

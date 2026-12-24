@@ -1,15 +1,12 @@
 import { GUIDELINE_CATALOG } from '../../core/guideline-catalog.js';
-import type {
-  ConventionViolation,
-  TokensV2Violation,
-  TokenViolation,
-} from '../../core/tokens/v2/types.js';
+import type { TokensV2Violation } from '../../core/tokens/v2/types.js';
 import type { FocusReadabilityReferenceItem } from '../../core/types/l1/focus.js';
 import type { GuidelineItem } from '../../core/types/l1/guideline.js';
 import type { SpecViolation } from '../../core/types/l2/spec.js';
 import type { ExtendedScanView, ScanView } from '../../core/types/scan.js';
 import { formatGuidelineEvidence } from '../guideline-evidence.js';
 import { renderAdvisoriesHtmlSection } from '../standards/advisories.js';
+import { formatSpecViolationSummary } from '../standards/tokens.js';
 import { escapeHtml } from './escape.js';
 
 function isV1GuidelineItem(
@@ -23,25 +20,7 @@ function renderSpecViolationRow(
   en: boolean,
   evidence: (ids: readonly string[]) => string,
 ): string {
-  const scopeText = typeof v.scope === 'string' ? v.scope : JSON.stringify(v.scope);
-  if (v.basis === 'project-spec') {
-    return `<p>${escapeHtml(v.ruleId)} · ${escapeHtml(scopeText)}
-      · ${escapeHtml(v.reference)} · ${escapeHtml(v.direction)} · ${en ? 'Start / end' : '起止距'}
-      ${escapeHtml(v.measured.start ?? '—')} / ${escapeHtml(v.measured.end ?? '—')}${escapeHtml(v.unit)}
-      · ${en ? 'Expected' : '约定'} <code>${escapeHtml(JSON.stringify(v.expected))}</code>
-      · Δ ${escapeHtml(v.delta.start)} / ${escapeHtml(v.delta.end)}${escapeHtml(v.unit)}</p>${evidence(v.atomIds)}`;
-  }
-  if (v.basis === 'project-token-spec') {
-    const tv = v as TokenViolation;
-    const detail =
-      tv.metric === 'brandColor'
-        ? `brandColor ${tv.measured} vs [${tv.expected.join(', ')}]`
-        : `${tv.metric} ${tv.measured}${tv.unit} (nearest ${tv.nearest}${tv.unit}, Δ ${tv.delta}${tv.unit}, tol ${tv.tolerance}${tv.unit})`;
-    return `<p><code>${escapeHtml(tv.ruleId)}</code> · ${escapeHtml(scopeText)} · ${escapeHtml(detail)}</p>${evidence(tv.atomIds)}`;
-  }
-  const cv = v as ConventionViolation;
-  const u = cv.unit ?? '';
-  return `<p><code>${escapeHtml(cv.ruleId)}</code> · ${escapeHtml(cv.kind)}.${escapeHtml(cv.metric)} (${escapeHtml(cv.direction)}) · ${escapeHtml(String(cv.measured))}${escapeHtml(u)} vs ${escapeHtml(String(cv.expected))}${escapeHtml(u)}</p>${evidence(cv.atomIds)}`;
+  return `<p>${escapeHtml(formatSpecViolationSummary(v, en ? 'en' : 'zh'))}</p>${evidence(v.atomIds)}`;
 }
 
 export function renderStandards({ analysis }: ScanView | ExtendedScanView, en: boolean): string {

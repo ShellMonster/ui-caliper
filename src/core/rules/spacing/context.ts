@@ -7,7 +7,13 @@ import {
   type ResolvedSafeArea,
 } from '../../evidence/safe-area.js';
 import { finalizeFindings } from '../../finding-collector.js';
-import { round2, validateViewportDimensions } from '../../geometry.js';
+import {
+  horizontalRectOverlap,
+  round2,
+  validateFiniteRange as validateCoreFiniteRange,
+  validateViewportDimensions,
+  verticalRectOverlap,
+} from '../../geometry.js';
 import { normalizeReportLang } from '../../i18n.js';
 import { retainCanonicalAtoms } from '../../order.js';
 import {
@@ -127,13 +133,7 @@ function validateFiniteRange(
   min: number,
   max: number,
 ): number {
-  if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(
-      `SpacingRuleOptions.${name} must be a finite number in [${min}, ${max}], got ${String(value)}`,
-    );
-  }
-  return value;
+  return validateCoreFiniteRange('SpacingRuleOptions', name, value, fallback, min, max);
 }
 
 function validateOptionalRange(
@@ -143,20 +143,15 @@ function validateOptionalRange(
   max: number,
 ): number | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(
-      `SpacingRuleOptions.${name} must be a finite number in [${min}, ${max}], got ${String(value)}`,
-    );
-  }
-  return value;
+  return validateCoreFiniteRange('SpacingRuleOptions', name, value, min, min, max);
 }
 
 export function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
-  return Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+  return verticalRectOverlap(a.rect, b.rect);
 }
 
 export function horizontalOverlap(a: VisualAtom, b: VisualAtom): number {
-  return Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+  return horizontalRectOverlap(a.rect, b.rect);
 }
 
 export function areAncestorRelated(

@@ -15,12 +15,7 @@ import type { ViewportPreset } from '../../../core/types/base.js';
 import type { ExtendedScanView, LayerAttempt, ScanView } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { sanitizeArtifactSlug } from '../../../runtime/node-pipeline.js';
-import {
-  protectNativeInputs,
-  writeNativeReports,
-  writeScanReportFiles,
-  type ProtectedInput,
-} from '../../../runtime/report-writer.js';
+import type { ProtectedInput } from '../../../runtime/report-writer.js';
 import { handleConsentSurface } from '../coverage/consent.js';
 import { traversePageFolds } from '../coverage/folds.js';
 import { planCoverage, resolveMobileEmulationForPreset } from '../coverage/plan.js';
@@ -29,7 +24,6 @@ import { captureSpaBaseline, createSpaRecoveryStack } from '../coverage/recovery
 import {
   loadProtectedStorageState,
   redactEndpointUrl,
-  redactSecretsInText,
   summarizeLocalStorageInitDigests,
   summarizeStorageStateKeys,
   type LoadedStorageState,
@@ -43,7 +37,6 @@ import type { DiscoveredInitialOverlay } from '../layer-probe/types.js';
 import { collectDynamic } from '../programs/collectDynamic.js';
 import {
   createTargetDeadline,
-  errorText,
   newTimings,
   validateLayerOptions,
   validateViewport,
@@ -61,7 +54,12 @@ import {
   parseTargetOrigin,
   sessionPoolKey,
 } from './lease.js';
-import { createEmptyAnalysis, measureView } from './measure.js';
+import { measureView } from './measure.js';
+import {
+  buildFailedScanView,
+  createProtectedOutputTracker,
+  persistWebScanReports,
+} from './persist.js';
 import { extractBaseWithHydrationGuard, loadBaselinePage, verifyMainDocument } from './ready.js';
 
 export function hasEnhancedOr084Options(options: ExtendedScanRequest): boolean {
@@ -221,21 +219,8 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
   const captureMode = options.captureScreenshots ?? 'on-finding';
   const captureCropsEnabled = (options.captureCrops ?? true) && captureMode !== 'never';
-  const protectedErrors: string[] = [];
-  const protect =
-    outDir && protectedInputs.length > 0
-      ? await protectNativeInputs(protectedInputs)
-      : undefined;
-  const checkOutputPath: typeof protect =
-    protect &&
-    (async (path, file) => {
-      try {
-        await protect(path, file);
-      } catch (err) {
-        protectedErrors.push(errorText(err));
-        throw err;
-      }
-    });
+  const tracker = await createProtectedOutputTracker(outDir, protectedInputs);
+  const checkOutputPath = tracker.checkOutputPath;
   const shotsDir = outDir ? resolve(outDir, 'screenshots') : undefined;
   const cropsDir = shotsDir ? resolve(shotsDir, 'crops') : undefined;
   const shared = options.sharedSession ?? !!options.localStorageInit;
@@ -582,24 +567,19 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
         }
       } catch (err) {
         if (shared) pool.sessions.delete(poolKey);
-        const message = redactSecretsInText(
-          errorText(deadline.isExpired() ? deadline.budget.signal.reason : err),
-        );
         const failure = current && documentFailure(current, options.allowHttpErrorStatus);
-        const safeFailure = failure ? redactSecretsInText(failure) : undefined;
-        targetResults.push({
-          url: redactEndpointUrl(current?.url ?? url),
-          title: '',
-          platform: 'web',
-          unit: 'px',
-          viewport: vp,
-          phase: deadline.getPhase(),
-          httpStatus: current?.httpStatus,
-          timings,
-          analysis: createEmptyAnalysis(vp),
-          error: safeFailure && !message.includes(safeFailure) ? `${safeFailure}. ${message}` : message,
-          scannedAt: new Date().toISOString(),
-        });
+        targetResults.push(
+          buildFailedScanView({
+            url,
+            currentUrl: current?.url,
+            httpStatus: current?.httpStatus,
+            viewport: vp,
+            phase: deadline.getPhase(),
+            timings,
+            err: deadline.isExpired() ? deadline.budget.signal.reason : err,
+            failure,
+          }),
+        );
       } finally {
         deadline.dispose();
         if (animShieldToken && context) {
@@ -654,22 +634,12 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
     } catch {
       // Ignore close error so report persistence still executes
     } finally {
-      if (outDir && results.length > 0) {
-        if (protect) {
-          ({ reportJsonPath, reportHtmlPath, reportWriteErrors } = await writeNativeReports(
-            results,
-            outDir,
-            resolvedLang,
-            protect,
-            protectedErrors,
-          ));
-        } else {
-          const written = await writeScanReportFiles(results, outDir, { lang: resolvedLang });
-          reportJsonPath = written.reportJsonPath;
-          reportHtmlPath = written.reportHtmlPath;
-          if (written.errors.length > 0) reportWriteErrors = written.errors;
-        }
-      }
+      ({ reportJsonPath, reportHtmlPath, reportWriteErrors } = await persistWebScanReports(
+        results,
+        outDir,
+        resolvedLang,
+        tracker,
+      ));
     }
   }
 

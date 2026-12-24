@@ -8,6 +8,7 @@ import {
   DEFAULT_MAX_NATIVE_TREE_BYTES,
   DEFAULT_MAX_NATIVE_TREE_DEPTH,
   DEFAULT_MAX_NATIVE_TREE_NODES,
+  validateOptionalPositive,
   type BoundedXmlNode,
 } from '../native-xml-scanner.js';
 
@@ -67,15 +68,4 @@ export interface AndroidCaptureOptions {
 export type AndroidXmlNode = BoundedXmlNode;
 export type AndroidHeaderContext = 'none' | 'explicit' | 'inferred';
 
-export function validateOptionalPositive(
-  name: string,
-  val: number | undefined,
-  min: number,
-  max: number,
-): number | undefined {
-  if (val === undefined) return undefined;
-  if (typeof val !== 'number' || !Number.isFinite(val) || val < min || val > max) {
-    throw new RangeError(`${name} must be a finite number in [${min}, ${max}], got ${String(val)}`);
-  }
-  return val;
-}
+export { validateOptionalPositive };

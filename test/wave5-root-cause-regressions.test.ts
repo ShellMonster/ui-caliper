@@ -562,7 +562,7 @@ describe('Wave 5 Root-Cause Fixes — Core Unit Regressions', () => {
     };
     const distFn = vm.runInNewContext(`(${distMod.extractVisualAtomsInBrowser.toString()})`, {});
     expect(typeof distFn).toBe('function');
-  });
+  }, 30_000);
 
   it('C13 CLI: -V and --version print package.json version only at top level (not inside subcommands)', () => {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as {

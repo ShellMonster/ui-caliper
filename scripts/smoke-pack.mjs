@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildStrictSdkConsumerSource, runCleanCommand } from './lib/pack-env.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const distEntry = join(repoRoot, 'dist/index.js');
@@ -23,21 +23,8 @@ assert(
 assert.deepEqual(Object.keys(pkg.dependencies ?? {}), ['playwright']);
 
 const tmp = mkdtempSync(join(tmpdir(), 'caliper-smoke-pack-'));
-const cleanEnv = {
-  ...process.env,
-  npm_config_update_notifier: 'false',
-  npm_config_offline: 'true',
-};
-delete cleanEnv.NODE_OPTIONS;
 
-const run = (cmd, args, cwd, input) =>
-  execFileSync(cmd, [...args], {
-    cwd,
-    env: cleanEnv,
-    encoding: 'utf8',
-    input,
-    maxBuffer: 16 * 1024 * 1024,
-  });
+const run = (cmd, args, cwd, input) => runCleanCommand(cmd, args, { cwd, input });
 
 function collectProdDepDirs(rootPkgDir) {
   const visited = new Map();
@@ -169,72 +156,7 @@ try {
 `;
   run(process.execPath, ['--input-type=module'], consumerDir, runtimeCheckScript);
 
-  writeFileSync(
-    join(consumerDir, 'consumer.ts'),
-    [
-      "import {",
-      "  analyzeRailGrid,",
-      "  buildOverlayDto,",
-      "  extractVisualAtomsInBrowser,",
-      "  mergeAdditionalFindings,",
-      "  validateLayoutSpec,",
-      "  type CaptureSnapshot,",
-      "  type CoreAtomAnalysisInput,",
-      "  type FindingRule,",
-      "  type LayoutFinding,",
-      "  type LayoutSpec,",
-      "  type SpecViolation,",
-      "} from 'ui-caliper';",
-      "const g = analyzeRailGrid([], { width: 1024, height: 768 });",
-      "const { guidelines, specViolations, specSkips } = g;",
-      "void guidelines; void specViolations; void specSkips;",
-      "analyzeRailGrid([], g.viewport, { guidelines: 'off' });",
-      "analyzeRailGrid([], g.viewport, { maxAtoms: 1 }, { rawAtomCount: 2 });",
-      "buildOverlayDto({ ...g, specSkips: [] });",
-      "void mergeAdditionalFindings(g, []).guidelines;",
-      "const extra: LayoutFinding[] = [];",
-      "const merged = mergeAdditionalFindings({ ...g, findings: [] as const }, extra);",
-      "const count: number = merged.findings.length;",
-      "void count;",
-      "// @ts-expect-error findings.length must be widened number, not literal 0",
-      "const literalZero: 0 = merged.findings.length;",
-      "void literalZero;",
-      "const spec: LayoutSpec = { version: 1, rules: [] };",
-      "validateLayoutSpec(spec);",
-      "const ruleMap: Partial<Record<FindingRule, number>> = { 'x-rail-left-drift': 1 };",
-      "void ruleMap;",
-      "declare const v: SpecViolation;",
-      "const s: number | undefined = v.measured.start;",
-      "void s;",
-      "type SnapDropped = NonNullable<NonNullable<NonNullable<CaptureSnapshot['stats']>['truncation']>['findings']>['droppedByRule'];",
-      "type InputDropped = NonNullable<NonNullable<NonNullable<CoreAtomAnalysisInput['stats']>['truncation']>['findings']>['droppedByRule'];",
-      "const snapRuleKey: FindingRule = '' as keyof NonNullable<SnapDropped>;",
-      "const inputRuleKey: FindingRule = '' as keyof NonNullable<InputDropped>;",
-      "void snapRuleKey; void inputRuleKey;",
-      "const badSnapStats: CaptureSnapshot['stats'] = {",
-      "  truncation: {",
-      "    findings: {",
-      "      limit: 80, attempted: 81, retained: 80,",
-      "      // @ts-expect-error invalid FindingRule key must fail",
-      "      droppedByRule: { 'invalid-rule-id': 1 },",
-      "    },",
-      "  },",
-      "};",
-      "const badInputStats: CoreAtomAnalysisInput['stats'] = {",
-      "  truncation: {",
-      "    findings: {",
-      "      limit: 80, attempted: 81, retained: 80,",
-      "      // @ts-expect-error invalid FindingRule key must fail",
-      "      droppedByRule: { 'invalid-rule-id': 1 },",
-      "    },",
-      "  },",
-      "};",
-      "void badSnapStats; void badInputStats;",
-      "const evalFn = extractVisualAtomsInBrowser;",
-      "void evalFn;",
-      "",
-    ].join('\n'),
-  );
+  writeFileSync(join(consumerDir, 'consumer.ts'), buildStrictSdkConsumerSource('ui-caliper'));
   writeFileSync(
     join(consumerDir, 'tsconfig.json'),
     JSON.stringify({

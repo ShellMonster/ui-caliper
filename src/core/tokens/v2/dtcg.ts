@@ -1,3 +1,4 @@
+import { FORBIDDEN_OBJECT_KEYS } from './types.js';
 import { isPlainObject, normalizeHexColor } from './validate.js';
 
 export const DTCG_FORMAT_VERSION = '2025.10';
@@ -5,7 +6,7 @@ export const MAX_DTCG_DEPTH = 32;
 export const MAX_DTCG_TOKENS = 4_096;
 export const MAX_DTCG_EXPANSIONS = 8_192;
 
-const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+const FORBIDDEN_KEYS = FORBIDDEN_OBJECT_KEYS;
 const SUPPORTED_TYPES: ReadonlySet<string> = new Set(['dimension', 'color']);
 const SUPPORTED_DIM_UNITS: ReadonlySet<string> = new Set(['px', 'rem']);
 const UNSUPPORTED_COMPOSITE_TYPES: ReadonlySet<string> = new Set([
