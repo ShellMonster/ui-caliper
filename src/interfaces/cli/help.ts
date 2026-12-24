@@ -37,7 +37,7 @@ Common Options:
   --[no-]focus-probe     专有 Chromium 只读 CDP :focus-visible 焦点探针（≤12 候选，A/B/A' 校验）
   --[no-]responsive-sweep 单页响应式宽度扫描（1440..320 + @media ±1 最多 12 宽；与 folds>1/explore-layers 互斥）
   --[no-]root-cause      在编号后附加 9 项确定性 CSS 根因提示（autoFix: false，零自动改写）
-  --advisories <off|craft|ai-slop>  L3 设计建议（默认 off；不影响评分、红线、裁图或 --fail-on-finding）
+  --advisories <off|craft|ai-slop|all|ai-slop,craft>  L3 设计建议（支持 all 或逗号组合，默认 off；不影响评分、红线、裁图或 --fail-on-finding）
   --surface <auto|app-workspace|marketing-landing>  可选页面形态提示（默认 auto）
   --guidelines <off|auto|material3|ios-hig|web-wcag|macos-hig>  平台参考（默认 off，不计分）
   --layout-spec <path>   项目布局规格 JSON（LayoutSpec version 2）

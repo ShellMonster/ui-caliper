@@ -1,6 +1,9 @@
 import type { ScanView, ViewProvenance } from '../../core/types/scan.js';
-import { diffSlotFindings, evaluateV2PlanComparability } from '../diff-core.js';
-import type { FindingChange } from '../finding-evidence.js';
+import {
+  diffSlotFindings,
+  evaluateV2PlanComparability,
+  type FindingChange,
+} from '../diff-core.js';
 
 export type { FindingChange, ViewProvenance };
 

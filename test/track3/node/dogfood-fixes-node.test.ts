@@ -1,9 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   stratifyFocusProbeTargets,
   type FocusProbeTarget,
 } from '../../../src/adapters/web/dynamic/focus.js';
 import { evaluateActionTextWitness } from '../../../src/core/optical/v2/action-text.js';
+import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import { createPixelImage, type PixelImage } from '../../../src/core/png-codec.js';
 import { analyzeSpacingAndGeometry } from '../../../src/core/rules/spacing/analyze.js';
 import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
@@ -12,7 +16,9 @@ import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { FocusReadabilityReferenceItem } from '../../../src/core/types/l1/focus.js';
 import type { GuidelineItem } from '../../../src/core/types/l1/guideline.js';
 import type { ScanView } from '../../../src/core/types/scan.js';
+import { parseCliScanArgs } from '../../../src/interfaces/cli/parse-argv.js';
 import { formatCliViewCoverageLines } from '../../../src/interfaces/coverage-output.js';
+import { handleMcpJsonRpc } from '../../../src/interfaces/mcp/handlers.js';
 import { formatGuidelineEvidence } from '../../../src/report/guideline-evidence.js';
 import {
   deepFreeze,
@@ -299,6 +305,50 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
     ).toThrow(TypeError);
     expect(() => parseLayoutSpec({ version: 2 })).toThrow(TypeError);
     expect(() => parseLayoutSpec({ version: 1, rules: [] })).toThrow(RangeError);
+  });
+
+  it('PR 4 Item 1: rejects empty LayoutSpec v2 sections across parseLayoutSpec, analyzeAtomsAndOptical, CLI --layout-spec, and MCP layout_probe_scan', async () => {
+    const emptySpecs = [
+      { version: 2, rules: [] },
+      { version: 2, designTokens: [] },
+      { version: 2, conventions: {} },
+      { version: 2, rules: [], designTokens: [], conventions: {} },
+    ];
+    const tmpDir = mkdtempSync(join(tmpdir(), 'caliper-empty-spec-'));
+    try {
+      for (const [idx, badSpec] of emptySpecs.entries()) {
+        expect(() => parseLayoutSpec(badSpec)).toThrow(/non-empty rules, designTokens, or conventions/);
+        expect(() =>
+          analyzeAtomsAndOptical({
+            atoms: [],
+            viewport: { width: 1280, height: 800 },
+            platform: 'web',
+            unit: 'px',
+            analyzerOptions: { layoutSpec: badSpec as never },
+          }),
+        ).toThrow(/non-empty rules, designTokens, or conventions/);
+
+        const specPath = join(tmpDir, `empty-${idx}.json`);
+        writeFileSync(specPath, JSON.stringify(badSpec));
+        await expect(
+          parseCliScanArgs('scan', ['http://127.0.0.1:4173/', '--layout-spec', specPath], {}),
+        ).rejects.toThrow(/non-empty rules, designTokens, or conventions/);
+
+        const mcpRes = (await handleMcpJsonRpc({
+          jsonrpc: '2.0',
+          id: 100 + idx,
+          method: 'tools/call',
+          params: {
+            name: 'layout_probe_scan',
+            arguments: { urls: ['http://127.0.0.1:4173/'], layoutSpec: badSpec },
+          },
+        })) as { error?: { code?: number; message?: string } };
+        expect(mcpRes?.error?.code).toBe(-32602);
+        expect(mcpRes?.error?.message).toMatch(/non-empty rules, designTokens, or conventions/);
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it('Fix 7: action-text evaluates bordered danger CTA with action-button wording, skips single-glyph dismiss icons, and fails real borderless links', () => {

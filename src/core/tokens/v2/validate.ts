@@ -401,18 +401,15 @@ export function parseLayoutSpec(value: unknown): LayoutSpec {
   if (value.conventions !== undefined) {
     validateConventions(value.conventions, 'layoutSpec.conventions');
   }
-  if (
-    value.rules === undefined &&
-    value.designTokens === undefined &&
-    value.conventions === undefined
-  ) {
-    throw new TypeError(
-      'layoutSpec must define at least one of rules, designTokens, or conventions',
-    );
-  }
   const rules = (value.rules as LayoutSpec['rules']) ?? [];
   const designTokens = (value.designTokens as LayoutSpec['designTokens']) ?? [];
   const conventions = value.conventions as SiteConventionsSpec | undefined;
+  const hasConventions = conventions !== undefined && Object.keys(conventions).length > 0;
+  if (rules.length === 0 && designTokens.length === 0 && !hasConventions) {
+    throw new TypeError(
+      'layoutSpec must define at least one non-empty rules, designTokens, or conventions section',
+    );
+  }
   return {
     version: 2,
     rules,

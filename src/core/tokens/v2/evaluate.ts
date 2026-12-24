@@ -393,7 +393,7 @@ function evaluateFormLabelsRule(
  * Never infers measurements from T0 findings; emits `PassedSpecProof` ONLY for verified passing samples.
  */
 export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2Result {
-  const validatedSpec = parseLayoutSpec(input.spec);
+  const validatedSpec = input.specAlreadyValidated ? input.spec : parseLayoutSpec(input.spec);
 
   const violations: TokensV2Violation[] = [];
   const specSkips: SpecSkipEntry[] = [];

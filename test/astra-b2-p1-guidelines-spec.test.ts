@@ -397,7 +397,9 @@ it.each(['startup', 'symlink', 'route'])('protects both spec identities during d
     const original = JSON.stringify(spec({}, {
       platform: 'web', scope: 'save', pageMargin: { exact: 80, unit: 'px' },
     }));
-    const replacement = JSON.stringify({ version: 2, rules: [] });
+    const replacement = JSON.stringify(spec({}, {
+      platform: 'web', scope: 'save', pageMargin: { exact: 16, unit: 'px' },
+    }));
     const source = rotation === 'symlink' ? join(dir, 'base.json') : input;
     writeFileSync(source, original);
     if (source !== input) symlinkSync(source, input);

@@ -74,7 +74,10 @@ describe('Step C-Part2 Blind Review Regressions (Node)', () => {
   it('[#6] keeps unified v0.9.0 AnalyzerOptions strict types for LayoutSpec v2 and AdvisoryProfile', () => {
     const opts: AnalyzerOptions = {
       guidelines: 'auto',
-      layoutSpec: { version: 2, rules: [] },
+      layoutSpec: {
+        version: 2,
+        rules: [{ id: 'm', platform: 'web', scope: 'main', reference: 'viewport', pageMargin: { unit: 'px', exact: 16 } }],
+      },
       advisories: 'craft',
     };
     const specRead: LayoutSpec | undefined = opts.layoutSpec;
@@ -85,7 +88,10 @@ describe('Step C-Part2 Blind Review Regressions (Node)', () => {
     const withTokens: AnalyzerOptions = {
       ...opts,
       advisories: 'ai-slop',
-      layoutSpec: { version: 2, rules: [], designTokens: [] },
+      layoutSpec: {
+        version: 2,
+        designTokens: [{ id: 't', platform: 'web', scope: 'page', unit: 'px', tolerance: 1, values: { spacing: [8, 16] } }],
+      },
     };
     expect(withTokens.advisories).toBe('ai-slop');
     expect(withTokens.layoutSpec?.version).toBe(2);

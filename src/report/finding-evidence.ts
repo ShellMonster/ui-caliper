@@ -15,8 +15,10 @@ import {
   evaluateV2PlanComparability,
   evaluateViewCoverageSignature,
   indexViewsBySlot,
-  type AnyDiffView,
+  type FindingChange,
 } from './diff-core.js';
+
+export type { FindingChange };
 
 const outcomes = {
   'confirmed-defect': { zh: '真实缺陷', en: 'Confirmed defect' },
@@ -206,16 +208,6 @@ export interface ScanDiffOptions {
   readonly sameConfiguration: boolean;
 }
 
-export interface FindingChange {
-  readonly status: 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
-  readonly before?: LayoutFinding;
-  readonly after?: LayoutFinding;
-  readonly url: string;
-  readonly viewport: ScanView['viewport'];
-  readonly layer?: ScanView['layer'];
-  readonly reason?: string;
-}
-
 /** Compare full scans, retaining original reviews. Occurrence IDs and layer ordinals are run-local. */
 export function diffScanFindings(
   before: readonly ScanView[],
@@ -256,11 +248,11 @@ export function diffScanFindings(
     const right = current.get(key) ?? [];
     const leftSig =
       left.length === 1
-        ? evaluateViewCoverageSignature(left[0] as AnyDiffView, 'before', new Set())
+        ? evaluateViewCoverageSignature(left[0], 'before', new Set())
         : undefined;
     const rightSig =
       right.length === 1
-        ? evaluateViewCoverageSignature(right[0] as AnyDiffView, 'after', new Set())
+        ? evaluateViewCoverageSignature(right[0], 'after', new Set())
         : undefined;
     const comparable =
       options.sameConfiguration === true && Boolean(leftSig) && leftSig === rightSig;

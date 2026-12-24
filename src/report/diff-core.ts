@@ -18,13 +18,9 @@ import type { LayoutFinding } from '../core/types/l0/finding.js';
 import type { AtomDecision } from '../core/types/l0/rail.js';
 import type { ScanView, ViewProvenance } from '../core/types/scan.js';
 
-export type AnyDiffFinding = LayoutFinding;
-
 export type DiffStatus = 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
 
-export type AnyDiffView = ScanView;
-
-export interface UnifiedDiffChange {
+export interface FindingChange {
   readonly status: DiffStatus;
   readonly before?: LayoutFinding;
   readonly after?: LayoutFinding;
@@ -101,8 +97,8 @@ export function verifyExtendedTargetIdentity(
  * and `diffScanFindings` (SDK) whenever views carry v2 `provenance`.
  */
 export function verifyProvenancePair(
-  lv: AnyDiffView,
-  rv: AnyDiffView,
+  lv: ScanView,
+  rv: ScanView,
   beforeTotalViews: number,
   afterTotalViews: number,
   reasons: Set<string>,
@@ -210,7 +206,7 @@ export function verifyProvenancePair(
  * Preserves multi-scheme, multi-fold, URL fingerprint, and layer isolation while
  * supporting native/historical views that omit `provenance`.
  */
-export function viewSlotKey(view: AnyDiffView, includeProfileAndLayerPath = false): string {
+export function viewSlotKey(view: ScanView, includeProfileAndLayerPath = false): string {
   const { layer, analysis, provenance } = view;
   return JSON.stringify([
     view.url,
@@ -231,7 +227,7 @@ export function viewSlotKey(view: AnyDiffView, includeProfileAndLayerPath = fals
   ]);
 }
 
-export function indexViewsBySlot<V extends AnyDiffView>(
+export function indexViewsBySlot<V extends ScanView>(
   views: readonly V[],
   includeProfileAndLayerPath = false,
 ): Map<string, V[]> {
@@ -350,7 +346,7 @@ export function indexViewEvidence(
 }
 
 function checkVerdictLabelMatch(
-  f: AnyDiffFinding,
+  f: LayoutFinding,
   subjectKey: string,
   beforeVerdict: IndexedScopedVerdict | undefined,
   afterVerdict: IndexedScopedVerdict | undefined,
@@ -375,8 +371,8 @@ function checkVerdictLabelMatch(
 
 export interface PlanComparabilityResult {
   readonly allKeys: readonly string[];
-  readonly previous: Map<string, AnyDiffView[]>;
-  readonly current: Map<string, AnyDiffView[]>;
+  readonly previous: Map<string, ScanView[]>;
+  readonly current: Map<string, ScanView[]>;
   readonly slotComparableMap: Map<string, boolean>;
   readonly planComparable: boolean;
   readonly reasons: readonly string[];
@@ -387,7 +383,7 @@ export interface PlanComparabilityResult {
  * and `diffExtendedScanViews` (MCP `layout_probe_diff`).
  */
 export function evaluateViewCoverageSignature(
-  view: AnyDiffView,
+  view: ScanView,
   side: 'before' | 'after',
   reasons: Set<string>,
 ): string | undefined {
@@ -481,8 +477,8 @@ export function evaluateViewCoverageSignature(
  * neither SDK nor MCP leaks a false `resolved`.
  */
 export function evaluateV2PlanComparability(
-  before: readonly AnyDiffView[],
-  after: readonly AnyDiffView[],
+  before: readonly ScanView[],
+  after: readonly ScanView[],
 ): PlanComparabilityResult {
   const globalReasons = new Set<string>();
   if (before.length === 0) globalReasons.add('before-report-empty');
@@ -557,7 +553,7 @@ export function diffSlotFindings(params: {
   readonly fallbackReason?: string;
   readonly includeReason: boolean;
   readonly sortFindingKeys?: boolean;
-}): UnifiedDiffChange[] {
+}): FindingChange[] {
   const { left, right, slotComparable, fallbackReason, includeReason, sortFindingKeys } = params;
   const sampleView = right[0] ?? left[0];
   const { url, viewport, layer } = sampleView;
@@ -565,7 +561,7 @@ export function diffSlotFindings(params: {
   const b = indexViewEvidence(right);
   const rawKeys = [...new Set([...a.findings.keys(), ...b.findings.keys()])];
   const findingKeys = sortFindingKeys ? rawKeys.sort() : rawKeys;
-  const changes: UnifiedDiffChange[] = [];
+  const changes: FindingChange[] = [];
 
   for (const fKey of findingKeys) {
     const old = a.findings.get(fKey) ?? [];

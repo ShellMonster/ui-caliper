@@ -149,6 +149,8 @@ export interface EvaluateTokensV2Input {
   readonly tokenTruncated?: boolean;
   /** Optional channel-scoped truncation override for `conventions` (`drawerActions`/`modalActions`/`formLabels`). */
   readonly conventionsTruncated?: boolean;
+  /** Internal fast path when the caller already validated `spec` with `parseLayoutSpec`. */
+  readonly specAlreadyValidated?: boolean;
 }
 
 export interface CoveredConventionProof {

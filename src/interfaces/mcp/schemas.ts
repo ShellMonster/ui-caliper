@@ -15,6 +15,11 @@ const standardProperties = {
   layoutSpec: {
     type: 'object',
     required: ['version'],
+    anyOf: [
+      { required: ['rules'], properties: { rules: { type: 'array', minItems: 1 } } },
+      { required: ['designTokens'], properties: { designTokens: { type: 'array', minItems: 1 } } },
+      { required: ['conventions'], properties: { conventions: { type: 'object', minProperties: 1 } } },
+    ],
     properties: {
       version: { enum: [2] },
       rules: {

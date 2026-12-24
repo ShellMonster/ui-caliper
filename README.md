@@ -207,7 +207,7 @@ caliper mobile --platform android --tree ./window_dump.xml --density 3 \
   --guidelines auto --layout-spec ./layout.json --json --fail-on-finding
 ```
 
-Version 1 accepts up to 256 rules with unique IDs. For the same platform and scope, viewport `width` intervals (`min` inclusive, `maxExclusive` exclusive) must be disjoint. Use `scope: "main"` or match a unique captured value, e.g. `{"testId":"orders"}`, `{"regionId":"body"}` or `{"selector":"#orders"}`. A selector matches stored metadata.
+`LayoutSpec` (`version: 2`) accepts up to 256 margin `rules` with unique IDs (and requires at least one non-empty section among `rules`, `designTokens`, or `conventions`). For the same platform and scope, viewport `width` intervals (`min` inclusive, `maxExclusive` exclusive) must be disjoint. Use `scope: "main"` or match a unique captured value, e.g. `{"testId":"orders"}`, `{"regionId":"body"}` or `{"selector":"#orders"}`. A selector matches stored metadata.
 
 - `reference` accepts `viewport`, `contentPane` or `safeContentPane`. The last intersects the pane with the safe area and skips checks missing trusted insets on required sides. `direction` can override the reading order (`ltr` or `rtl`).
 - `pageMargin.unit` must match the platform (Web `px`, Android `dp`, iOS/macOS `pt`). Choose `exact` for both edges or one or more of `startMin`, `startMax`, `endMin`, `endMax`. Optional `tolerance` defaults to 0.
@@ -251,7 +251,7 @@ UI Caliper ships with a zero-extra-dependency stdio JSON-RPC MCP Server (`calipe
 ```
 
 Exposed MCP tools:
-- `layout_probe_scan`: Scans one or more Web URLs (`urls` required; supports safe Web options including `viewports`, `coverageMode`, `folds`, `fullPage`, `colorScheme`, `maxObservations`, `budgetMs`, `extendedChecks`, `opticalV2`, `focusProbe`, `responsiveSweep`, `rootCause`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `captureCrops`, `waitAfterLoadMs`, `timeoutMs`, `gridStep`, `guidelines`, `layoutSpec` v1/v2, `advisories`, `surface`, `outDir`, `lang`). Strictly rejects privileged options (`cdpUrl`, `storageState`, `consentMode: 'dismiss'`, arbitrary scripts, executable paths).
+- `layout_probe_scan`: Scans one or more Web URLs (`urls` required; supports safe Web options including `viewports`, `coverageMode`, `folds`, `fullPage`, `colorScheme`, `maxObservations`, `budgetMs`, `extendedChecks`, `opticalV2`, `focusProbe`, `responsiveSweep`, `rootCause`, `exploreLayers`, `maxLayersPerPage`, `checkPillOptical`, `captureCrops`, `waitAfterLoadMs`, `timeoutMs`, `gridStep`, `guidelines`, `layoutSpec` (`version: 2`), `advisories`, `surface`, `outDir`, `lang`). Strictly rejects privileged options (`cdpUrl`, `storageState`, `consentMode: 'dismiss'`, arbitrary scripts, executable paths).
 - `layout_probe_diff`: Compares an existing `beforeReportJsonPath` against a fresh Web `scan` (`{ beforeReportJsonPath, scan, maxChanges?, changeOffset?, statusFilter?, lang? }`, pagination `1..10000` default `200`). Reads baselines via `O_NONBLOCK | O_NOFOLLOW` confined to the authorized root (rejecting FIFOs/symlinks), blocks overwriting the baseline report, derives `scan` from the strict MCP Web security whitelist, and enforces full provenance comparability (legacy 0.8.1 reports without provenance return `comparable: false` and `unverified` — never false `resolved`).
 - `layout_probe_mobile_scan`: Set `platform` to `ios` or `android`. For offline scans, supply `treePath` and optionally a matching `screenshotPath`. Options include `density`, `minTouchTarget`, `safeAreaTop`, `safeAreaBottom`, `gridStep`, `checkPillOptical`, `captureCrops`, `timeoutMs`, `outDir`, and `lang`.
 - `layout_probe_macos_scan`: Scans a macOS Protocol `1.0.0` offline capture (`captureJsonPath`, optional explicit `screenshotPath`) or one explicit live window (`pid` / `bundleId` / `windowId`, optional `windowTitle`, `includeScreenshot: false` by default). Rejects executable overrides and mobile-only parameters.
@@ -394,7 +394,7 @@ Web calls `analyzeAtomsAndOptical` directly. Native adapters pass `CaptureSnapsh
 
 ---
 
-## Rule Catalog (42 Rules)
+## Rule Catalog (46 Rules: 42 Core + 4 Extended)
 
 Desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when an explicit screenshot is provided), and layer rules while disabling Web-only DOM rules and mobile-only `safe-area-violation` / `touch-target-too-small`.
 

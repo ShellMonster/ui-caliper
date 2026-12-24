@@ -253,6 +253,7 @@ export function runStandardsStage(
   const baseTruncated = isSamplingTruncated || coverage.atoms.truncated > 0;
   const v2Result = evaluateTokensV2({
     spec: parsedSpec,
+    specAlreadyValidated: true,
     platform,
     unit,
     viewportWidth: input.viewport.width,

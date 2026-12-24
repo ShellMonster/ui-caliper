@@ -4,7 +4,6 @@ import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
 import { SCOPE_KEYS, validateDirection } from './spec-validation.js';
 import { evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
-import { parseLayoutSpec } from './tokens/v2/validate.js';
 import type { RailGridAnalysis } from './types/analysis.js';
 import type { VisualAtom } from './types/atom.js';
 import type { CoordUnit, LayoutDirection, PlatformKind, ReportLang } from './types/base.js';
@@ -183,7 +182,6 @@ type Results = Pick<RailGridAnalysis, 'guidelines' | 'specViolations' | 'specSki
 
 function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport: BoxRect, pane: BoxRect,
   covered: CoveredEdges): Results {
-  const parsedSpec = parseLayoutSpec(spec);
   const specViolations: SpecViolation[] = [];
   const specSkips: { ruleId: string; skipReason: string }[] = [];
   const lookup = indexScopes(ctx.atoms);
@@ -200,7 +198,7 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
     const gap = evidenceGap(ctx);
     return gap ? { skipReason: gap } : main();
   };
-  for (const rule of parsedSpec.rules ?? []) {
+  for (const rule of spec.rules ?? []) {
     const skip = (skipReason: string) => specSkips.push({ ruleId: rule.id, skipReason });
     if (rule.platform !== ctx.platform || viewport.width < (rule.width?.min ?? 0) ||
         viewport.width >= (rule.width?.maxExclusive ?? Infinity)) {

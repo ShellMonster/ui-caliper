@@ -207,7 +207,7 @@ caliper mobile --platform android --tree ./window_dump.xml --density 3 \
   --guidelines auto --layout-spec ./layout.json --json --fail-on-finding
 ```
 
-版本 1 最多接受 256 条规则，ID 必须唯一。同平台同作用域下，视口 `width` 区间（含 `min`，不含 `maxExclusive`）不得重叠。可用 `scope: "main"`，或唯一匹配已采集的值，如 `{"testId":"orders"}`、`{"regionId":"body"}` 或 `{"selector":"#orders"}`。选择器按已存元数据匹配。
+`LayoutSpec`（`version: 2`）的 `rules` 最多接受 256 条边距规则，ID 必须唯一（且 `rules`、`designTokens`、`conventions` 三者至少须定义一项非空节）。同平台同作用域下，视口 `width` 区间（含 `min`，不含 `maxExclusive`）不得重叠。可用 `scope: "main"`，或唯一匹配已采集的值，如 `{"testId":"orders"}`、`{"regionId":"body"}` 或 `{"selector":"#orders"}`。选择器按已存元数据匹配。
 
 - `reference` 可选 `viewport`、`contentPane` 或 `safeContentPane`。最后一种取面板与安全区交集，受约束的边缺少可信 inset 时跳过。可用 `direction` 指定阅读方向（`ltr` 或 `rtl`）。
 - `pageMargin.unit` 须匹配平台（Web `px`、Android `dp`、iOS/macOS `pt`）。可用 `exact` 同时指定两边，或从 `startMin`、`startMax`、`endMin`、`endMax` 中选一项或多项。可选的 `tolerance` 默认为 0。
@@ -251,7 +251,7 @@ caliper consistency ./reports/view-a/report.json ./reports/view-b/report.json \
 ```
 
 暴露的 MCP 工具：
-- `layout_probe_scan`：扫描一个或多个 Web URL（必填 `urls`，支持安全 Web 选项：`viewports`、`coverageMode`、`folds`、`fullPage`、`colorScheme`、`maxObservations`、`budgetMs`、`extendedChecks`、`opticalV2`、`focusProbe`、`responsiveSweep`、`rootCause`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`captureCrops`、`waitAfterLoadMs`、`timeoutMs`、`gridStep`、`guidelines`、`layoutSpec` v1/v2、`advisories`、`surface`、`outDir`、`lang`）。严格拒绝特权参数（`cdpUrl`、`storageState`、`consentMode: 'dismiss'`、任意脚本及可执行路径）。
+- `layout_probe_scan`：扫描一个或多个 Web URL（必填 `urls`，支持安全 Web 选项：`viewports`、`coverageMode`、`folds`、`fullPage`、`colorScheme`、`maxObservations`、`budgetMs`、`extendedChecks`、`opticalV2`、`focusProbe`、`responsiveSweep`、`rootCause`、`exploreLayers`、`maxLayersPerPage`、`checkPillOptical`、`captureCrops`、`waitAfterLoadMs`、`timeoutMs`、`gridStep`、`guidelines`、`layoutSpec`（`version: 2`）、`advisories`、`surface`、`outDir`、`lang`）。严格拒绝特权参数（`cdpUrl`、`storageState`、`consentMode: 'dismiss'`、任意脚本及可执行路径）。
 - `layout_probe_diff`：将已有 `beforeReportJsonPath` 与本次 Web `scan` 复扫做严格差异对比（`{ beforeReportJsonPath, scan, maxChanges?, changeOffset?, statusFilter?, lang? }`，分页 `1..10000` 默认 `200`）。以 `O_NONBLOCK | O_NOFOLLOW` 限制在授权根目录内读取基线（拒绝 FIFO/符号链接），阻止覆写基线报告，`scan` 严格沿用 MCP Web 安全白名单，并校验完整 provenance 可比性（无 provenance 的 0.8.1 历史报告返回 `comparable: false` 与 `unverified`，绝不误标 `resolved`）。
 - `layout_probe_mobile_scan`：必填 `platform`（`ios` 或 `android`）。离线扫描传入 `treePath`，可选配同帧 `screenshotPath`。支持 `density`、`minTouchTarget`、`safeAreaTop`、`safeAreaBottom`、`gridStep`、`checkPillOptical`、`captureCrops`、`timeoutMs`、`outDir` 和 `lang`。
 - `layout_probe_macos_scan`：扫描 macOS Protocol `1.0.0` 离线采集文件（`captureJsonPath`，可选显式 `screenshotPath`）或显式单窗在线采集（`pid` / `bundleId` / `windowId`，可选 `windowTitle`，默认 `includeScreenshot: false`），拒绝可执行路径覆写及移动端专属参数。
@@ -394,7 +394,7 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 
 ---
 
-## 检测规则全景（42 条规则）
+## 检测规则全景（46 条规则：42 核心 + 4 扩展）
 
 桌面端 `macos`（`pt`）复用平台无关的导轨、间距、光学（提供显式截图时）与浮层规则，并禁用 Web 专属 DOM 规则以及移动端专属的 `safe-area-violation` 与 `touch-target-too-small`。
 
