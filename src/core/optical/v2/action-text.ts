@@ -24,6 +24,7 @@ import {
   minimumContrastForFont,
   NORMAL_TEXT_CONTRAST,
   reportedContrastRatio,
+  resolveBinnedContrastOutcome,
 } from '../contrast-wcag.js';
 import {
   extractRawText,
@@ -396,30 +397,9 @@ function evaluateSingleActionLine(
   }
 
   const measuredInkRect = makeBoxRect(inkMinX / s, inkMinY / s, inkMaxX / s, inkMaxY / s);
-
-  const fgMedian = medianRgb(peaks.map((p) => p.rgb));
-  const supported = peaks.filter((p) => rgbDist(p.rgb, fgMedian) <= 32);
-
-  let rawRatio: number | undefined;
-  let fgRgb: Rgb = fgMedian;
-  if (supported.length * 3 >= peaks.length * 2) {
-    fgRgb = medianRgb(supported.map((p) => p.rgb));
-    rawRatio = wcagContrastRatio(fgRgb, bgRgb);
-  } else {
-    let bestRatio = 0;
-    let bestRgb: Rgb = fgMedian;
-    for (const p of peaks) {
-      const r = wcagContrastRatio(p.rgb, bgRgb);
-      if (r > bestRatio) {
-        bestRatio = r;
-        bestRgb = p.rgb;
-      }
-    }
-    if (bestRatio < minWcag) {
-      rawRatio = bestRatio;
-      fgRgb = bestRgb;
-    }
-  }
+  const outcome = resolveBinnedContrastOutcome(peaks, bgRgb, minWcag);
+  const rawRatio = outcome?.ratio;
+  const fgRgb: Rgb = outcome?.fgRgb ?? medianRgb(peaks.map((p) => p.rgb));
 
   if (rawRatio === undefined || rawRatio <= 1.05) {
     return {

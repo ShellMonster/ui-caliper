@@ -3,7 +3,7 @@ import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { MAX_PLOT_EXCLUDE_BOXES } from '../../wire/limits.js';
+import { MAX_PLOT_EXCLUDE_BOXES, MAX_PLOT_WITNESSES } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
@@ -11,7 +11,6 @@ import {
   getEffectiveOpacity,
   intersectBoxRectsInRealm,
   isDisabledOrInertInRealm,
-  MAX_PLOT_WITNESSES_GLOBAL,
   parseCssPx,
   safeIncludes,
   safeLower,
@@ -20,7 +19,7 @@ import {
   type SharedCoverageBudget,
 } from './safe-proto.js';
 
-export const MAX_PLOT_WITNESSES = MAX_PLOT_WITNESSES_GLOBAL;
+export { MAX_PLOT_WITNESSES };
 const MIN_PLOT_WIDTH = 120;
 const MIN_PLOT_HEIGHT = 60;
 

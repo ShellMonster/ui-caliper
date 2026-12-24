@@ -1,4 +1,6 @@
-import { MAX_WIRE_V2_EXTRA_BYTES } from '../wire/limits.js';
+import { MAX_WIRE_V2_EXTRA_BYTES, measureJsonStringUtf8Bytes } from '../wire/limits.js';
+
+export { measureJsonStringUtf8Bytes };
 
 /**
  * Exact JSON-serialized UTF-8 byte counter matching `wire/record.ts`'s
@@ -8,49 +10,6 @@ import { MAX_WIRE_V2_EXTRA_BYTES } from '../wire/limits.js';
  * extra-section wire budget BEFORE emitting optional v2 columns.
  */
 export const WIRE_V2_EXTRA_BUDGET_BYTES = MAX_WIRE_V2_EXTRA_BYTES - 64 * 1024;
-
-export function measureJsonStringUtf8Bytes(str: string): number {
-  let bytes = 2; // quotes
-  for (let i = 0; i < str.length; i++) {
-    const c = str.charCodeAt(i);
-    if (c < 0x80) {
-      if (
-        c === 0x22 ||
-        c === 0x5c ||
-        c === 0x08 ||
-        c === 0x09 ||
-        c === 0x0a ||
-        c === 0x0c ||
-        c === 0x0d
-      ) {
-        bytes += 2;
-      } else if (c < 0x20) {
-        bytes += 6;
-      } else {
-        bytes += 1;
-      }
-    } else if (c < 0x800) {
-      bytes += 2;
-    } else if (c >= 0xd800 && c <= 0xdbff) {
-      if (i + 1 < str.length) {
-        const next = str.charCodeAt(i + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          bytes += 4;
-          i++;
-        } else {
-          bytes += 6;
-        }
-      } else {
-        bytes += 6;
-      }
-    } else if (c >= 0xdc00 && c <= 0xdfff) {
-      bytes += 6;
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-}
 
 /**
  * Estimates exact JSON-serialized UTF-8 byte size of `value`, aborting early once

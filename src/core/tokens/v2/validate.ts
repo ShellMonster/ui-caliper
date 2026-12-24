@@ -1,4 +1,9 @@
 import { defaultUnitForPlatform } from '../../evidence/confidence.js';
+import {
+  assertNonOverlappingWidthRanges,
+  validatePageMarginConfig,
+  type WidthRangeEntry,
+} from '../../spec-validation.js';
 import type { CoordUnit, PlatformKind } from '../../types/base.js';
 import type { LayoutScope, LayoutSpec, LayoutSpecRule } from '../../types/l2/spec.js';
 import type { DesignTokenSet, TokenMetric } from '../../types/l2/tokens.js';
@@ -23,7 +28,6 @@ export const MAX_BRAND_COLORS_PER_SET = 64;
 const PLATFORMS: ReadonlySet<string> = new Set(['web', 'android', 'ios', 'macos']);
 const UNITS: ReadonlySet<string> = new Set(['px', 'dp', 'pt']);
 const SCOPE_KEYS = ['testId', 'regionId', 'selector'] as const;
-const MARGIN_BOUNDS = ['startMin', 'startMax', 'endMin', 'endMax'] as const;
 const VALID_SLOTS: ReadonlySet<string> = new Set(ACTION_BAR_SLOTS);
 const VALID_PRIMARY_SIDES: ReadonlySet<string> = new Set(['left', 'right', 'start', 'end']);
 const VALID_FORM_LABEL_LAYOUTS: ReadonlySet<string> = new Set([
@@ -251,35 +255,16 @@ function validateV1Rules(rules: unknown, pathPrefix: string): asserts rules is r
     list.push({ min, max, path });
     ranges.set(groupKey, list);
 
-    const margin = entry.pageMargin;
-    assertRecordKeys(margin, `${path}.pageMargin`, ['unit', 'exact', 'tolerance', ...MARGIN_BOUNDS]);
-    const expectedUnit = defaultUnitForPlatform(entry.platform);
-    if (margin.unit !== expectedUnit) {
-      throw new RangeError(`${path}.pageMargin.unit must be ${expectedUnit} for ${entry.platform}`);
-    }
-    for (const [k, v] of Object.entries(margin)) {
-      if (k !== 'unit') assertNonNegativeFinite(v, `${path}.pageMargin.${k}`);
-    }
-    if ((margin.exact !== undefined) === MARGIN_BOUNDS.some((b) => margin[b] !== undefined)) {
-      throw new RangeError(`${path}.pageMargin requires either exact or min/max bounds`);
-    }
-    for (const side of ['start', 'end'] as const) {
-      const low = margin[`${side}Min`] as number | undefined;
-      const high = margin[`${side}Max`] as number | undefined;
-      if (low !== undefined && high !== undefined && low > high) {
-        throw new RangeError(`${path}.pageMargin.${side}Min must not exceed ${side}Max`);
-      }
-    }
+    validatePageMarginConfig(
+      entry.pageMargin as Record<string, unknown>,
+      entry.platform,
+      `${path}.pageMargin`,
+      assertRecordKeys,
+      assertNonNegativeFinite,
+    );
   }
 
-  for (const group of ranges.values()) {
-    group.sort((a, b) => a.min - b.min);
-    for (let i = 1; i < group.length; i++) {
-      if (group[i].min < group[i - 1].max) {
-        throw new RangeError(`${group[i].path}.width overlaps ${group[i - 1].path}.width`);
-      }
-    }
-  }
+  assertNonOverlappingWidthRanges(ranges as Map<string, WidthRangeEntry[]>);
 }
 
 interface TokenCoverageEntry {

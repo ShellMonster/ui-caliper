@@ -35,6 +35,8 @@ interface ConsentScanHandlePayload {
     readonly bannerEl: Element;
     readonly rejectButtons: readonly Element[];
   }[];
+  readonly hasCaptchaOnPage: (banner?: Element) => boolean;
+  readonly isSafeRejectButton: (btn: Element, checkDisabled: boolean) => boolean;
 }
 
 /** Single source of truth for consent / reject / danger / CAPTCHA browser regex patterns. */
@@ -88,18 +90,85 @@ export async function handleConsentSurface(
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
 
-    let captchaDetected = Boolean(document.querySelector(pat.captchaSelector));
-    if (!captchaDetected) {
-      const fullText = document.body?.innerText || document.body?.textContent || '';
-      if (fullText.length <= pat.maxPageTextChunk * 2) {
-        if (CAPTCHA_TEXT_RE.test(fullText)) captchaDetected = true;
-      } else if (
-        CAPTCHA_TEXT_RE.test(fullText.slice(0, pat.maxPageTextChunk)) ||
-        CAPTCHA_TEXT_RE.test(fullText.slice(-pat.maxPageTextChunk))
-      ) {
-        captchaDetected = true;
-      }
-    }
+    // Shared in-page helper methods (object shorthand avoids tsx `__name` injection)
+    const helper = {
+      hasCaptchaOnPage(banner?: Element): boolean {
+        if (document.querySelector(pat.captchaSelector)) return true;
+        if (banner && CAPTCHA_TEXT_RE.test((banner.textContent ?? '').slice(0, 4096))) return true;
+        const fullText = document.body?.innerText || document.body?.textContent || '';
+        if (fullText.length <= pat.maxPageTextChunk * 2) {
+          return CAPTCHA_TEXT_RE.test(fullText);
+        }
+        return (
+          CAPTCHA_TEXT_RE.test(fullText.slice(0, pat.maxPageTextChunk)) ||
+          CAPTCHA_TEXT_RE.test(fullText.slice(-pat.maxPageTextChunk))
+        );
+      },
+      isSafeRejectButton(btn: Element, checkDisabled: boolean): boolean {
+        if (btn.tagName === 'A' || btn.hasAttribute('href')) return false;
+        if (
+          checkDisabled &&
+          (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true')
+        ) {
+          return false;
+        }
+        if (btn.closest('[inert], fieldset[disabled], a[href]')) return false;
+        if (btn.parentElement?.closest('button')) return false;
+
+        if (btn.tagName === 'INPUT') {
+          const inpType = (btn.getAttribute('type') ?? '').toLowerCase();
+          if (inpType === 'submit' || inpType === 'reset' || inpType === 'image') return false;
+        }
+        if (btn.tagName === 'BUTTON') {
+          const effType = (btn as HTMLButtonElement).type;
+          const attrType = (btn.getAttribute('type') ?? '').trim().toLowerCase();
+          const inForm = Boolean(
+            (btn as HTMLButtonElement).form || btn.closest('form') || btn.hasAttribute('form'),
+          );
+          if (effType === 'reset' || attrType === 'reset') return false;
+          if ((effType === 'submit' && inForm) || attrType === 'submit') return false;
+        }
+
+        const visibleText = (
+          (btn instanceof HTMLElement ? btn.innerText : '') ||
+          btn.textContent ||
+          ''
+        )
+          .trim()
+          .replace(/\s+/g, ' ');
+        const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
+        const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
+        const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
+        let labelledByText = '';
+        const labelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim();
+        if (labelledBy) {
+          const refIds = labelledBy.split(/\s+/);
+          const refParts: string[] = [];
+          for (let k = 0; k < refIds.length && k < 8; k++) {
+            const refEl = document.getElementById(refIds[k]);
+            if (refEl) {
+              const rt = (refEl.textContent ?? '').trim().replace(/\s+/g, ' ');
+              if (rt) refParts.push(rt);
+            }
+          }
+          labelledByText = refParts.join(' ');
+        }
+
+        const allSources = [visibleText, ariaLabel, labelledByText, titleAttr, valAttr].filter(Boolean);
+        if (allSources.length === 0) return false;
+        for (let k = 0; k < allSources.length; k++) {
+          if (DANGEROUS_RE.test(allSources[k])) return false;
+        }
+
+        const effectiveVisible = btn.tagName === 'INPUT' ? valAttr : visibleText;
+        if (effectiveVisible.length > 0) return REJECT_BTN_RE.test(effectiveVisible);
+        if (ariaLabel.length > 0) return REJECT_BTN_RE.test(ariaLabel);
+        if (labelledByText.length > 0) return REJECT_BTN_RE.test(labelledByText);
+        return false;
+      },
+    };
+
+    let captchaDetected = helper.hasCaptchaOnPage();
 
     const banners: Array<{
       selector: string;
@@ -149,79 +218,13 @@ export async function handleConsentSurface(
       for (let j = 0; j < buttons.length && j < 24; j++) {
         const btn = buttons[j];
         if (!el.contains(btn)) continue;
-        if (btn.tagName === 'A' || btn.hasAttribute('href')) continue;
-        if (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true') continue;
-        if (btn.closest('[inert], fieldset[disabled], a[href]')) continue;
-        if (btn.parentElement?.closest('button')) continue;
-
-        if (btn.tagName === 'INPUT') {
-          const inpType = (btn.getAttribute('type') ?? '').toLowerCase();
-          if (inpType === 'submit' || inpType === 'reset' || inpType === 'image') continue;
-        }
-        if (btn.tagName === 'BUTTON') {
-          const effType = (btn as HTMLButtonElement).type;
-          const attrType = (btn.getAttribute('type') ?? '').trim().toLowerCase();
-          const inForm = Boolean(
-            (btn as HTMLButtonElement).form || btn.closest('form') || btn.hasAttribute('form'),
-          );
-          if (effType === 'reset' || attrType === 'reset') continue;
-          if ((effType === 'submit' && inForm) || attrType === 'submit') continue;
-        }
-
         const bs = window.getComputedStyle(btn);
         if (bs.display === 'none' || bs.visibility === 'hidden' || bs.visibility === 'collapse') {
           continue;
         }
         const bop = Number.parseFloat(bs.opacity);
         if (Number.isFinite(bop) && bop < 0.05) continue;
-
-        const visibleText = (
-          (btn instanceof HTMLElement ? btn.innerText : '') ||
-          btn.textContent ||
-          ''
-        )
-          .trim()
-          .replace(/\s+/g, ' ');
-        const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
-        const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
-        const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
-        let labelledByText = '';
-        const labelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim();
-        if (labelledBy) {
-          const refIds = labelledBy.split(/\s+/);
-          const refParts: string[] = [];
-          for (let k = 0; k < refIds.length && k < 8; k++) {
-            const refEl = document.getElementById(refIds[k]);
-            if (refEl) {
-              const rt = (refEl.textContent ?? '').trim().replace(/\s+/g, ' ');
-              if (rt) refParts.push(rt);
-            }
-          }
-          labelledByText = refParts.join(' ');
-        }
-
-        const allSources = [visibleText, ariaLabel, labelledByText, titleAttr, valAttr].filter(Boolean);
-        if (allSources.length === 0) continue;
-        let hasDangerous = false;
-        for (let k = 0; k < allSources.length; k++) {
-          if (DANGEROUS_RE.test(allSources[k])) {
-            hasDangerous = true;
-            break;
-          }
-        }
-        if (hasDangerous) continue;
-
-        const effectiveVisible = btn.tagName === 'INPUT' ? valAttr : visibleText;
-        let primaryMatches = false;
-        if (effectiveVisible.length > 0) {
-          primaryMatches = REJECT_BTN_RE.test(effectiveVisible);
-        } else if (ariaLabel.length > 0) {
-          primaryMatches = REJECT_BTN_RE.test(ariaLabel);
-        } else if (labelledByText.length > 0) {
-          primaryMatches = REJECT_BTN_RE.test(labelledByText);
-        }
-        if (!primaryMatches) continue;
-
+        if (!helper.isSafeRejectButton(btn, true)) continue;
         rejectButtons.push(btn);
       }
 
@@ -281,7 +284,12 @@ export async function handleConsentSurface(
       if (banners.length >= 4) break;
     }
 
-    return { captchaDetected, banners };
+    return {
+      captchaDetected,
+      banners,
+      hasCaptchaOnPage: helper.hasCaptchaOnPage,
+      isSafeRejectButton: helper.isSafeRejectButton,
+    };
   }, CONSENT_PATTERNS);
 
   try {
@@ -386,11 +394,10 @@ export async function handleConsentSurface(
       //    default `<button type="submit">` activation, defeating BOTH `mousedown` type='submit'
       //    and `pointerdown` `setPointerCapture` traps,
       // 3) unconditionally blocks `submit` / `reset` during the reject gesture.
-      const guardHandle = await page.evaluateHandle(
-        ([btn, banner, pat]: [Element, Element, typeof CONSENT_PATTERNS]) => {
-          const REJECT_RE = new RegExp(pat.rejectBtn, 'i');
-          const DANGER_RE = new RegExp(pat.dangerous, 'i');
-          const CAPTCHA_RE = new RegExp(pat.captchaText, 'i');
+      const guardHandle = await scanHandle.evaluateHandle(
+        (data: ConsentScanHandlePayload) => {
+          const banner = data.banners[0].bannerEl;
+          const btn = data.banners[0].rejectButtons[0];
           const state = {
             abortedReason: 'none' as 'none' | 'mutated' | 'captcha',
             active: true,
@@ -416,72 +423,8 @@ export async function handleConsentSurface(
             },
             checkSafe(): 'ok' | 'mutated' | 'captcha' {
               if (!btn.isConnected || !banner.isConnected || !banner.contains(btn)) return 'mutated';
-              if (
-                !state.neutralized &&
-                (btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true')
-              ) {
-                return 'mutated';
-              }
-              if (btn.closest('[inert], fieldset[disabled], a[href]')) return 'mutated';
-              if (document.querySelector(pat.captchaSelector)) return 'captcha';
-              if (CAPTCHA_RE.test((banner.textContent ?? '').slice(0, 4096))) return 'captcha';
-              const pageTxt = document.body?.innerText || document.body?.textContent || '';
-              if (pageTxt.length <= pat.maxPageTextChunk * 2) {
-                if (CAPTCHA_RE.test(pageTxt)) return 'captcha';
-              } else if (
-                CAPTCHA_RE.test(pageTxt.slice(0, pat.maxPageTextChunk)) ||
-                CAPTCHA_RE.test(pageTxt.slice(-pat.maxPageTextChunk))
-              ) {
-                return 'captcha';
-              }
-              if (btn.parentElement?.closest('button')) return 'mutated';
-              if (btn.tagName === 'INPUT') {
-                const t = (btn.getAttribute('type') ?? '').toLowerCase();
-                if (t === 'submit' || t === 'reset' || t === 'image') return 'mutated';
-              }
-              if (btn.tagName === 'BUTTON') {
-                const effType = (btn as HTMLButtonElement).type;
-                const attrType = (btn.getAttribute('type') ?? '').trim().toLowerCase();
-                const inForm = Boolean(
-                  (btn as HTMLButtonElement).form || btn.closest('form') || btn.hasAttribute('form'),
-                );
-                if (effType === 'reset' || attrType === 'reset') return 'mutated';
-                if ((effType === 'submit' && inForm) || attrType === 'submit') return 'mutated';
-              }
-              const visibleText = (
-                (btn instanceof HTMLElement ? btn.innerText : '') ||
-                btn.textContent ||
-                ''
-              )
-                .trim()
-                .replace(/\s+/g, ' ');
-              const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim().replace(/\s+/g, ' ');
-              const titleAttr = (btn.getAttribute('title') ?? '').trim().replace(/\s+/g, ' ');
-              const valAttr = (btn.getAttribute('value') ?? '').trim().replace(/\s+/g, ' ');
-              let labelledByText = '';
-              const labelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim();
-              if (labelledBy) {
-                const ids = labelledBy.split(/\s+/);
-                const parts: string[] = [];
-                for (let i = 0; i < ids.length && i < 8; i++) {
-                  const ref = document.getElementById(ids[i]);
-                  if (ref) {
-                    const rt = (ref.textContent ?? '').trim().replace(/\s+/g, ' ');
-                    if (rt) parts.push(rt);
-                  }
-                }
-                labelledByText = parts.join(' ');
-              }
-              const all = [visibleText, ariaLabel, labelledByText, titleAttr, valAttr].filter(Boolean);
-              if (all.length === 0) return 'mutated';
-              for (let i = 0; i < all.length; i++) {
-                if (DANGER_RE.test(all[i])) return 'mutated';
-              }
-              const effectiveVisible = btn.tagName === 'INPUT' ? valAttr : visibleText;
-              if (effectiveVisible.length > 0) return REJECT_RE.test(effectiveVisible) ? 'ok' : 'mutated';
-              if (ariaLabel.length > 0) return REJECT_RE.test(ariaLabel) ? 'ok' : 'mutated';
-              if (labelledByText.length > 0) return REJECT_RE.test(labelledByText) ? 'ok' : 'mutated';
-              return 'mutated';
+              if (data.hasCaptchaOnPage(banner)) return 'captcha';
+              return data.isSafeRejectButton(btn, !state.neutralized) ? 'ok' : 'mutated';
             },
             onDownBubble(e: Event) {
               if (!state.active) return;
@@ -544,11 +487,6 @@ export async function handleConsentSurface(
           window.addEventListener('reset', state.onSubmitCapture, true);
           return state;
         },
-        [btnEl, bannerHandle, CONSENT_PATTERNS] as [
-          ElementHandle<Element>,
-          ElementHandle<Element>,
-          typeof CONSENT_PATTERNS,
-        ],
       );
 
       try {

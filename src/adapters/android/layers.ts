@@ -4,15 +4,12 @@ import type { LayerKind } from '../../core/types/base.js';
 import type { BoxRect } from '../../core/types/bounds.js';
 import {
   applyNativeElementBoundsAcrossLayers,
-  normalizeNativeCaptureMeasurements,
   resolveNativeSafeArea,
 } from '../native-bounds-evidence.js';
 import type { NativeLayerOcclusionNode } from '../native-layer-occlusions.js';
-import { extractAndroidSubtreeAtoms } from './extract.js';
+import { extractAndroidSubtreeAtoms, prepareAndroidParseContext } from './extract.js';
 import { isSystemNoiseNode, parseBounds, toDpBoxRect } from './geometry.js';
-import { parseUiAutomatorXmlTree } from './parse.js';
 import {
-  validateOptionalPositive,
   type AndroidLayerParseResult,
   type AndroidParseOptions,
   type AndroidXmlNode,
@@ -20,7 +17,6 @@ import {
 import {
   detectAndroidOverlayKind,
   extractAndroidSafeAreaFromRoots,
-  findMainAndroidRoot,
   inferWindowOverlayKind,
 } from './window.js';
 
@@ -33,53 +29,20 @@ export function parseAndroidLayersWithRelations(
   xml: string,
   options: AndroidParseOptions = {},
 ): AndroidParsedLayersBundle {
-  const start = performance.now();
-  const density =
-    validateOptionalPositive('AndroidParseOptions.density', options.density, 0.25, 20) ?? 3;
-  const optScreenW = validateOptionalPositive(
-    'AndroidParseOptions.screenWidthPx',
-    options.screenWidthPx,
-    100,
-    16_384,
-  );
-  const optScreenH = validateOptionalPositive(
-    'AndroidParseOptions.screenHeightPx',
-    options.screenHeightPx,
-    100,
-    16_384,
-  );
-  const maxRowsPerList = Math.floor(
-    validateOptionalPositive('AndroidParseOptions.maxRowsPerList', options.maxRowsPerList, 1, 200) ??
-      20,
-  );
-  const maxAtoms = Math.floor(
-    validateOptionalPositive('AndroidParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
-  );
-  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
-    options.nativeMeasurements,
+  const {
+    start,
     density,
-  );
-
-  const rawRoots = parseUiAutomatorXmlTree(xml);
-  const roots = rawRoots.filter(
-    (r) => r.attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(r.attrs),
-  );
-
-  const mainRoot = findMainAndroidRoot(roots, optScreenW, optScreenH);
-  let screenW = optScreenW ?? 0;
-  let screenH = optScreenH ?? 0;
-  if (screenW <= 0 || screenH <= 0) {
-    const b = parseBounds(mainRoot?.attrs.bounds);
-    if (b) {
-      screenW ||= b.right;
-      screenH ||= b.bottom;
-    }
-  }
-  if (screenW <= 0) screenW = Math.round(390 * density);
-  if (screenH <= 0) screenH = Math.round(844 * density);
-
-  const vw = round2(screenW / density);
-  const vh = round2(screenH / density);
+    maxRowsPerList,
+    maxAtoms,
+    normalizedMeasurements,
+    rawRoots,
+    roots,
+    mainRoot,
+    screenW,
+    screenH,
+    vw,
+    vh,
+  } = prepareAndroidParseContext(xml, options, true);
 
   interface FoundOverlay {
     readonly node: AndroidXmlNode;

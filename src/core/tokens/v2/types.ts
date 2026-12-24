@@ -226,3 +226,21 @@ export interface EvaluateTokensV2Result {
   readonly coveredConventions: readonly CoveredConventionProof[];
   readonly evaluatedSampleCount: number;
 }
+
+/**
+ * Canonical mapping from physical action-bar slot (`*-left`/`*-right`) to writing-direction-aware
+ * logical slot (`*-start`/`*-end`). Shared by `tokens/v2/evaluate.ts` and `wire/standards/decode.ts`.
+ */
+export function physicalToLogicalActionBarSlot(
+  physical: ActionBarObservation['physicalSlot'],
+  direction: LayoutDirection,
+): string {
+  const rtl = direction === 'rtl';
+  if (physical.endsWith('-right')) {
+    return `${physical.slice(0, -6)}-${rtl ? 'start' : 'end'}`;
+  }
+  if (physical.endsWith('-left')) {
+    return `${physical.slice(0, -5)}-${rtl ? 'end' : 'start'}`;
+  }
+  return physical;
+}

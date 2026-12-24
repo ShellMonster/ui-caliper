@@ -286,13 +286,23 @@ export function extractIosSubtreeAtoms(
   return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated };
 }
 
-/**
- * Pure parser converting iOS Accessibility trees into logical-pt `VisualAtom[]`.
- */
-export function parseIosAccessibilityTree(
+export interface PreparedIosParseContext {
+  readonly start: number;
+  readonly maxRowsPerList: number;
+  readonly maxAtoms: number;
+  readonly scaleFactor: number;
+  readonly normalizedMeasurements: ReturnType<typeof normalizeNativeCaptureMeasurements>;
+  readonly roots: readonly NormalizedIosNode[];
+  readonly layoutMargins: ReturnType<typeof normalizeIosInput>['layoutMargins'];
+  readonly vw: number;
+  readonly vh: number;
+}
+
+/** Shared iOS option validation + root normalization + viewport inference for `extract.ts` and `layers.ts`. */
+export function prepareIosParseContext(
   rawTree: unknown,
   options: IosParseOptions = {},
-): IosParseResult {
+): PreparedIosParseContext {
   const start = performance.now();
   const optVw = validateOptionalPositive(
     'IosParseOptions.screenWidthPt',
@@ -326,6 +336,38 @@ export function parseIosAccessibilityTree(
   let vh = optVh ?? inferred.vh;
   if (vw <= 0) vw = 393;
   if (vh <= 0) vh = 852;
+
+  return {
+    start,
+    maxRowsPerList,
+    maxAtoms,
+    scaleFactor,
+    normalizedMeasurements,
+    roots,
+    layoutMargins,
+    vw,
+    vh,
+  };
+}
+
+/**
+ * Pure parser converting iOS Accessibility trees into logical-pt `VisualAtom[]`.
+ */
+export function parseIosAccessibilityTree(
+  rawTree: unknown,
+  options: IosParseOptions = {},
+): IosParseResult {
+  const {
+    start,
+    maxRowsPerList,
+    maxAtoms,
+    scaleFactor,
+    normalizedMeasurements,
+    roots,
+    layoutMargins,
+    vw,
+    vh,
+  } = prepareIosParseContext(rawTree, options);
 
   const extracted = extractIosSubtreeAtoms(roots, {
     vw,

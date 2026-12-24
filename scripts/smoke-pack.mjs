@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildStrictSdkConsumerSource, runCleanCommand } from './lib/pack-env.mjs';
+import { runCleanCommand, runStrictSdkConsumerTypecheck } from './lib/pack-env.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const distEntry = join(repoRoot, 'dist/index.js');
@@ -156,26 +156,12 @@ try {
 `;
   run(process.execPath, ['--input-type=module'], consumerDir, runtimeCheckScript);
 
-  writeFileSync(join(consumerDir, 'consumer.ts'), buildStrictSdkConsumerSource('ui-caliper'));
-  writeFileSync(
-    join(consumerDir, 'tsconfig.json'),
-    JSON.stringify({
-      compilerOptions: {
-        target: 'ES2022',
-        module: 'NodeNext',
-        moduleResolution: 'NodeNext',
-        strict: true,
-        noEmit: true,
-        skipLibCheck: true,
-      },
-      files: ['consumer.ts'],
-    }),
-  );
-  run(
-    process.execPath,
-    [join(repoRoot, 'node_modules/typescript/bin/tsc'), '-p', join(consumerDir, 'tsconfig.json')],
+  runStrictSdkConsumerTypecheck({
     consumerDir,
-  );
+    repoRoot,
+    moduleSpecifier: 'ui-caliper',
+    useCleanEnv: true,
+  });
 
   console.log(`smoke-pack OK (offline): ${packInfo.filename} (version ${expectedVersion})`);
 } finally {

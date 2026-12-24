@@ -36,6 +36,45 @@ export function reportedContrastRatio(raw: number): number {
   return rounded;
 }
 
+export interface BinnedContrastOutcome {
+  readonly ratio: number;
+  readonly fgRgb: Rgb;
+}
+
+/**
+ * Shared 2/3-bin foreground consensus WCAG contrast evaluator used by both T0
+ * (`evaluateBinnedContrastRatio`) and extended optical action-text (`optical/v2/action-text.ts`).
+ */
+export function resolveBinnedContrastOutcome(
+  peaks: ReadonlyArray<{ readonly rgb: Rgb }>,
+  bgRgb: Rgb,
+  minThreshold: number,
+): BinnedContrastOutcome | undefined {
+  if (peaks.length === 0) return undefined;
+  const fgMedian = medianRgb(peaks.map((p) => p.rgb));
+  // Only a common foreground across at least two thirds of bins can prove a pass.
+  const supported = peaks.filter((p) => rgbDist(p.rgb, fgMedian) <= 32);
+  if (supported.length * 3 >= peaks.length * 2) {
+    const fgRgb = medianRgb(supported.map((p) => p.rgb));
+    return { ratio: wcagContrastRatio(fgRgb, bgRgb), fgRgb };
+  }
+  // Thin antialiased strokes can lack color consensus. If even the
+  // highest-contrast peak fails, report that conservative estimate.
+  let bestRatio = 0;
+  let bestRgb: Rgb = fgMedian;
+  for (const p of peaks) {
+    const r = wcagContrastRatio(p.rgb, bgRgb);
+    if (r > bestRatio) {
+      bestRatio = r;
+      bestRgb = p.rgb;
+    }
+  }
+  if (bestRatio < minThreshold) {
+    return { ratio: bestRatio, fgRgb: bestRgb };
+  }
+  return undefined;
+}
+
 /**
  * Evaluates unrounded WCAG 2.2 contrast ratio from 28-bin horizontal peak samples.
  * Requires >= 2/3 of non-empty bins to agree on a common foreground color before
@@ -50,16 +89,5 @@ export function evaluateBinnedContrastRatio(
 ): number | undefined {
   if (sampleCount < 6) return undefined;
   const peaks = inkBins.filter((b): b is { dist: number; rgb: Rgb } => Boolean(b));
-  if (peaks.length === 0) return undefined;
-  const fg = medianRgb(peaks.map((p) => p.rgb));
-  // Only a common foreground across at least two thirds of bins can prove a pass.
-  const supported = peaks.filter((p) => rgbDist(p.rgb, fg) <= 32);
-  if (supported.length * 3 >= peaks.length * 2) {
-    return wcagContrastRatio(medianRgb(supported.map((p) => p.rgb)), pillBg);
-  }
-  // Thin antialiased strokes can lack color consensus. If even the
-  // highest-contrast peak fails, report that conservative estimate.
-  const bestRatio = Math.max(...peaks.map((p) => wcagContrastRatio(p.rgb, pillBg)));
-  if (bestRatio < minimumContrastRatio(atom, unit)) return bestRatio;
-  return undefined;
+  return resolveBinnedContrastOutcome(peaks, pillBg, minimumContrastRatio(atom, unit))?.ratio;
 }

@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import {
-  buildStrictSdkConsumerSource,
   collectModuleExportedTypeNames,
+  runStrictSdkConsumerTypecheck,
 } from './lib/pack-env.mjs';
 
 const base = process.cwd();
@@ -86,26 +86,11 @@ if (process.argv.includes('--capture')) {
     symlinkSync(join(base, 'node_modules'), join(tmp, 'node_modules'));
     writeFileSync(join(tmp, 'package.json'), '{"type":"module"}');
     const distSpec = join(base, 'dist/index.js').replace(/\\/g, '/');
-    writeFileSync(join(tmp, 'consumer.ts'), buildStrictSdkConsumerSource(distSpec));
-    writeFileSync(
-      join(tmp, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: {
-          target: 'ES2022',
-          module: 'NodeNext',
-          moduleResolution: 'NodeNext',
-          strict: true,
-          noEmit: true,
-          skipLibCheck: true,
-        },
-        files: ['consumer.ts'],
-      }),
-    );
-    execFileSync(
-      process.execPath,
-      [join(base, 'node_modules/typescript/bin/tsc'), '-p', join(tmp, 'tsconfig.json')],
-      { cwd: tmp, stdio: 'pipe' },
-    );
+    runStrictSdkConsumerTypecheck({
+      consumerDir: tmp,
+      repoRoot: base,
+      moduleSpecifier: distSpec,
+    });
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

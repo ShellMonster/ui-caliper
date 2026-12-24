@@ -3,13 +3,13 @@ import type { ObservationScope } from '../../../../../core/types/scope.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { MAX_VISIBLE_FRAMES } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
   getEffectiveClipRectInRealm,
   getEffectiveOpacity,
   intersectBoxRectsInRealm,
-  MAX_VISIBLE_FRAMES_GLOBAL,
   parseCssPx,
   safeIncludes,
   safeStartsWith,
@@ -18,7 +18,7 @@ import {
 } from './safe-proto.js';
 
 export const MAX_FRAME_DEPTH = 2;
-export const MAX_VISIBLE_FRAMES = MAX_VISIBLE_FRAMES_GLOBAL;
+export { MAX_VISIBLE_FRAMES };
 
 export type AffineMatrix = readonly [number, number, number, number, number, number];
 

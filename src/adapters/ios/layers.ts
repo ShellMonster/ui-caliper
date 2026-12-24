@@ -4,15 +4,12 @@ import type { LayerKind } from '../../core/types/base.js';
 import type { BoxRect } from '../../core/types/bounds.js';
 import {
   applyNativeElementBoundsAcrossLayers,
-  normalizeNativeCaptureMeasurements,
   resolveNativeSafeArea,
 } from '../native-bounds-evidence.js';
 import type { NativeLayerOcclusionNode } from '../native-layer-occlusions.js';
-import { extractIosSubtreeAtoms } from './extract.js';
-import { normalizeIosInput } from './json.js';
+import { extractIosSubtreeAtoms, prepareIosParseContext } from './extract.js';
 import {
   toBoxRect,
-  validateOptionalPositive,
   type IosLayerParseResult,
   type IosParseOptions,
   type NormalizedIosNode,
@@ -20,7 +17,6 @@ import {
 import {
   detectIosOverlayKind,
   extractIosSafeAreaFromRoots,
-  inferIosViewportFromBaseRoots,
   isIosNoiseType,
   shortIosType,
 } from './window.js';
@@ -34,39 +30,17 @@ export function parseIosLayersWithRelations(
   rawTree: unknown,
   options: IosParseOptions = {},
 ): IosParsedLayersBundle {
-  const start = performance.now();
-  const optVw = validateOptionalPositive(
-    'IosParseOptions.screenWidthPt',
-    options.screenWidthPt,
-    100,
-    16_384,
-  );
-  const optVh = validateOptionalPositive(
-    'IosParseOptions.screenHeightPt',
-    options.screenHeightPt,
-    100,
-    16_384,
-  );
-  const maxRowsPerList = Math.floor(
-    validateOptionalPositive('IosParseOptions.maxRowsPerList', options.maxRowsPerList, 1, 200) ??
-      20,
-  );
-  const maxAtoms = Math.floor(
-    validateOptionalPositive('IosParseOptions.maxAtoms', options.maxAtoms, 1, 5000) ?? 1200,
-  );
-  const scaleFactor =
-    validateOptionalPositive('IosParseOptions.scaleFactor', options.scaleFactor, 0.5, 10) ?? 3;
-  const normalizedMeasurements = normalizeNativeCaptureMeasurements(
-    options.nativeMeasurements,
+  const {
+    start,
+    maxRowsPerList,
+    maxAtoms,
     scaleFactor,
-  );
-
-  const { roots, layoutMargins } = normalizeIosInput(rawTree, options.layoutMargins);
-  const inferred = optVw && optVh ? { vw: optVw, vh: optVh } : inferIosViewportFromBaseRoots(roots);
-  let vw = optVw ?? inferred.vw;
-  let vh = optVh ?? inferred.vh;
-  if (vw <= 0) vw = 393;
-  if (vh <= 0) vh = 852;
+    normalizedMeasurements,
+    roots,
+    layoutMargins,
+    vw,
+    vh,
+  } = prepareIosParseContext(rawTree, options);
 
   interface FoundOverlay {
     readonly node: NormalizedIosNode;

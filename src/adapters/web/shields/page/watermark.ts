@@ -1,3 +1,4 @@
+import { hasRotation, parseCssColorAlpha } from '../../page-shared/paint.js';
 import { buildStructuralPath } from '../../page-shared/selectors.js';
 import type { IsolateWatermarkArgs, IsolateWatermarkResult } from '../types.js';
 
@@ -79,29 +80,7 @@ export function isolateWatermarkOverlaysInBrowser(args: IsolateWatermarkArgs): I
 
   const WM_SEMANTIC_RE = /(watermark|water[-_]?mark|\bwm[-_]|anti[-_]?leak|水印)/i;
 
-  const isTransparentBg = (bg: string): boolean => {
-    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
-    const m = bg.match(
-      /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i,
-    );
-    if (!m) return false;
-    if (m[1] === undefined) return false;
-    const a = m[1].endsWith('%') ? Number.parseFloat(m[1]) / 100 : Number.parseFloat(m[1]);
-    return Number.isFinite(a) && a < 0.01;
-  };
-
-  const hasRotation = (tf: string): boolean => {
-    if (!tf || tf === 'none' || !tf.startsWith('matrix(')) return false;
-    const nums = tf
-      .slice(7, -1)
-      .split(',')
-      .map((v) => Number.parseFloat(v.trim()));
-    return (
-      nums.length === 6 &&
-      nums.every((n) => Number.isFinite(n)) &&
-      (Math.abs(nums[1]) > 1e-3 || Math.abs(nums[2]) > 1e-3)
-    );
-  };
+  const isTransparentBg = (bg: string): boolean => parseCssColorAlpha(bg) < 0.01;
 
   const hasWatermarkSemanticClue = (el: Element): boolean => {
     const checkEl = (node: Element | null): boolean => {

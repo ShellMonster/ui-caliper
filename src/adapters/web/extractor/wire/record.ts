@@ -1,4 +1,5 @@
 import { validateBoxRect } from '../../../../core/geometry.js';
+import { measureJsonStringUtf8Bytes } from './limits.js';
 import type { BoxRect } from '../../../../core/types/bounds.js';
 
 // The wire format has no nullable fields. Optional properties may be absent (JSON) or
@@ -196,54 +197,12 @@ export function assertObjectByteBudget(root: unknown, maxBytes: number, label: s
     }
   };
   const addJsonStringBytes = (str: string): void => {
-    const len = str.length;
-    if (len + 2 > maxBytes - bytes) {
+    const remaining = maxBytes - bytes;
+    const strBytes = measureJsonStringUtf8Bytes(str, remaining);
+    if (strBytes > remaining) {
       throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
     }
-    addBytes(2);
-    for (let i = 0; i < len; i++) {
-      const c = str.charCodeAt(i);
-      let charBytes: number;
-      if (c < 0x80) {
-        if (
-          c === 0x22 ||
-          c === 0x5c ||
-          c === 0x08 ||
-          c === 0x09 ||
-          c === 0x0a ||
-          c === 0x0c ||
-          c === 0x0d
-        ) {
-          charBytes = 2;
-        } else if (c < 0x20) {
-          charBytes = 6;
-        } else {
-          charBytes = 1;
-        }
-      } else if (c < 0x800) {
-        charBytes = 2;
-      } else if (c >= 0xd800 && c <= 0xdbff) {
-        if (i + 1 < len) {
-          const next = str.charCodeAt(i + 1);
-          if (next >= 0xdc00 && next <= 0xdfff) {
-            charBytes = 4;
-            i++;
-          } else {
-            charBytes = 6;
-          }
-        } else {
-          charBytes = 6;
-        }
-      } else if (c >= 0xdc00 && c <= 0xdfff) {
-        charBytes = 6;
-      } else {
-        charBytes = 3;
-      }
-      bytes += charBytes;
-      if (bytes > maxBytes) {
-        throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
-      }
-    }
+    bytes += strBytes;
   };
 
   const ancestors = new Set<object>();

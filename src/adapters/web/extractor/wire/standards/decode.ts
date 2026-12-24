@@ -16,6 +16,7 @@ import type {
   StandardsStyleFacts,
   StandardsWorkspaceFacts,
 } from '../../../../../core/advisories/types.js';
+import { physicalToLogicalActionBarSlot } from '../../../../../core/tokens/v2/types.js';
 import type { LayoutDirection } from '../../../../../core/types/base.js';
 import {
   MAX_STANDARDS_WIRE_BYTES,
@@ -151,39 +152,7 @@ function expectedLogicalSlot(
   physical: ActionBarPhysicalSlot,
   direction: LayoutDirection,
 ): ActionBarLogicalSlot {
-  if (
-    physical === 'unknown' ||
-    physical === 'footer-between' ||
-    physical === 'footer-center' ||
-    physical === 'footer-stretch' ||
-    physical === 'sticky-footer-center' ||
-    physical === 'sticky-footer-stretch' ||
-    physical === 'header-center' ||
-    physical === 'header-stretch' ||
-    physical === 'inline-form-center' ||
-    physical === 'inline-form-stretch'
-  ) {
-    return physical;
-  }
-  const rtl = direction === 'rtl';
-  switch (physical) {
-    case 'footer-right':
-      return rtl ? 'footer-start' : 'footer-end';
-    case 'footer-left':
-      return rtl ? 'footer-end' : 'footer-start';
-    case 'sticky-footer-right':
-      return rtl ? 'sticky-footer-start' : 'sticky-footer-end';
-    case 'sticky-footer-left':
-      return rtl ? 'sticky-footer-end' : 'sticky-footer-start';
-    case 'header-right':
-      return rtl ? 'header-start' : 'header-end';
-    case 'header-left':
-      return rtl ? 'header-end' : 'header-start';
-    case 'inline-form-right':
-      return rtl ? 'inline-form-start' : 'inline-form-end';
-    case 'inline-form-left':
-      return rtl ? 'inline-form-end' : 'inline-form-start';
-  }
+  return physicalToLogicalActionBarSlot(physical, direction) as ActionBarLogicalSlot;
 }
 
 function expectedPrimaryLogicalSide(

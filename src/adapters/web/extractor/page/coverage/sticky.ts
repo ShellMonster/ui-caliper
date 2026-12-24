@@ -4,18 +4,18 @@ import { intersectsViewport } from '../../../page-shared/clip.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { MAX_PIN_WITNESSES } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
   getEffectiveOpacity,
   isHtmlElementInRealm,
-  MAX_PIN_WITNESSES_GLOBAL,
   safeLower,
   type ScopeDomIndex,
   type SharedCoverageBudget,
 } from './safe-proto.js';
 
-export const MAX_PIN_WITNESSES = MAX_PIN_WITNESSES_GLOBAL;
+export { MAX_PIN_WITNESSES };
 const INITIAL_SCROLL_EPSILON_PX = 0.5;
 
 export type PinWitness = Extract<Witness, { readonly kind: 'pin' }>;

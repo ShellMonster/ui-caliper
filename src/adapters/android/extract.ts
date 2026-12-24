@@ -527,13 +527,27 @@ export function extractAndroidSubtreeAtoms(
   return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated };
 }
 
-/**
- * Pure parser turning Android `uiautomator dump` XML into logical-dp `VisualAtom[]`.
- */
-export function parseAndroidUiAutomatorXml(
+export interface PreparedAndroidParseContext {
+  readonly start: number;
+  readonly density: number;
+  readonly maxRowsPerList: number;
+  readonly maxAtoms: number;
+  readonly normalizedMeasurements: ReturnType<typeof normalizeNativeCaptureMeasurements>;
+  readonly rawRoots: readonly AndroidXmlNode[];
+  readonly roots: readonly AndroidXmlNode[];
+  readonly mainRoot: AndroidXmlNode | undefined;
+  readonly screenW: number;
+  readonly screenH: number;
+  readonly vw: number;
+  readonly vh: number;
+}
+
+/** Shared Android option validation + XML parse + viewport inference for `extract.ts` and `layers.ts`. */
+export function prepareAndroidParseContext(
   xml: string,
   options: AndroidParseOptions = {},
-): AndroidParseResult {
+  filterSystemNoise = false,
+): PreparedAndroidParseContext {
   const start = performance.now();
   const density =
     validateOptionalPositive('AndroidParseOptions.density', options.density, 0.25, 20) ?? 3;
@@ -561,11 +575,17 @@ export function parseAndroidUiAutomatorXml(
     density,
   );
 
-  const roots = parseUiAutomatorXmlTree(xml);
+  const rawRoots = parseUiAutomatorXmlTree(xml);
+  const roots = filterSystemNoise
+    ? rawRoots.filter(
+        (r) => r.attrs['visible-to-user'] !== 'false' && !isSystemNoiseNode(r.attrs),
+      )
+    : rawRoots;
+  const mainRoot = findMainAndroidRoot(roots, optScreenW, optScreenH);
   let screenW = optScreenW ?? 0;
   let screenH = optScreenH ?? 0;
   if (screenW <= 0 || screenH <= 0) {
-    const b = parseBounds(findMainAndroidRoot(roots, optScreenW, optScreenH)?.attrs.bounds);
+    const b = parseBounds(mainRoot?.attrs.bounds);
     if (b) {
       screenW ||= b.right;
       screenH ||= b.bottom;
@@ -576,6 +596,42 @@ export function parseAndroidUiAutomatorXml(
 
   const vw = round2(screenW / density);
   const vh = round2(screenH / density);
+
+  return {
+    start,
+    density,
+    maxRowsPerList,
+    maxAtoms,
+    normalizedMeasurements,
+    rawRoots,
+    roots,
+    mainRoot,
+    screenW,
+    screenH,
+    vw,
+    vh,
+  };
+}
+
+/**
+ * Pure parser turning Android `uiautomator dump` XML into logical-dp `VisualAtom[]`.
+ */
+export function parseAndroidUiAutomatorXml(
+  xml: string,
+  options: AndroidParseOptions = {},
+): AndroidParseResult {
+  const {
+    start,
+    density,
+    maxRowsPerList,
+    maxAtoms,
+    normalizedMeasurements,
+    roots,
+    screenW,
+    screenH,
+    vw,
+    vh,
+  } = prepareAndroidParseContext(xml, options, false);
 
   const extracted = extractAndroidSubtreeAtoms(roots, {
     density,

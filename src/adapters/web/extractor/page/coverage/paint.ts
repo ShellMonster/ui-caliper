@@ -6,7 +6,7 @@ import { createHitStackCache } from '../../../page-shared/hit.js';
 import { parseCssColorAlpha, parseCssRgba } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { MAX_COVER_LINES } from '../../wire/limits.js';
+import { MAX_COVER_LINES, MAX_COVER_RAYS, MAX_DIRECT_CHILD_SCAN } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
@@ -14,7 +14,6 @@ import {
   getEffectiveOpacity,
   intersectBoxRectsInRealm,
   MAX_COVER_CANDIDATES_GLOBAL,
-  MAX_COVER_RAYS_GLOBAL,
   safeIncludes,
   safeLower,
   safeStartsWith,
@@ -23,8 +22,8 @@ import {
   type SharedCoverageBudget,
 } from './safe-proto.js';
 
+export { MAX_COVER_RAYS };
 export const MAX_COVER_CANDIDATES = MAX_COVER_CANDIDATES_GLOBAL;
-export const MAX_COVER_RAYS = MAX_COVER_RAYS_GLOBAL;
 const MIN_DISPERSED_HITS = 3;
 const MIN_LINE_COVERAGE = 0.9;
 
@@ -246,7 +245,6 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
   let truncated = false;
   const paintStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
   const MAX_PAINT_MS = 500;
-  const MAX_DIRECT_CHILD_SCAN = 256;
 
   for (let i = 0; i < domIndex.elements.length; i++) {
     const node = domIndex.elements[i];

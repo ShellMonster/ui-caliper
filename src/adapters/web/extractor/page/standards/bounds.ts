@@ -1,4 +1,5 @@
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { createPreIndexedSelectorPosition, escapeCssId } from '../../../page-shared/selectors.js';
 import { isInertOrAriaHidden } from '../../../page-shared/state.js';
 import {
   STANDARDS_MAX_ATOM_IDS,
@@ -265,9 +266,7 @@ export function collectBoundedTree(root: Element | null, maxNodes: number): Boun
  * - Caps emitted strings strictly to `WIRE_MAX_STRING_LEN` (512 chars) and tracks truncation.
  */
 export function createFastSelectorBuilder(elements: readonly Element[]): FastSelectorBuilder {
-  const perParentTagCounts = new Map<Element, Map<string, number>>();
-  const elementTagIndex = new WeakMap<Element, number>();
-  const elementTagTotals = new WeakMap<Element, Map<string, number>>();
+  const formatPreIndexedPosition = createPreIndexedSelectorPosition(elements);
   const elementOrdinal = new WeakMap<Element, number>();
   const idCounts = new Map<string, number>();
   const testIdCounts = new Map<string, number>();
@@ -276,7 +275,7 @@ export function createFastSelectorBuilder(elements: readonly Element[]): FastSel
   let selectorTruncated = false;
   let nextOrdinal = 1;
 
-  // Single linear pass over visited elements to compute per-parent tag ordinals and id/testid uniqueness.
+  // Single linear pass over visited elements to compute id/testid uniqueness and ordinals.
   for (const el of elements) {
     elementOrdinal.set(el, nextOrdinal++);
     if (el.id) {
@@ -286,22 +285,9 @@ export function createFastSelectorBuilder(elements: readonly Element[]): FastSel
     if (testId) {
       testIdCounts.set(testId, (testIdCounts.get(testId) ?? 0) + 1);
     }
-    const parent = el.parentElement;
-    if (!parent) continue;
-    let tagCounts = perParentTagCounts.get(parent);
-    if (!tagCounts) {
-      tagCounts = new Map<string, number>();
-      perParentTagCounts.set(parent, tagCounts);
-      elementTagTotals.set(parent, tagCounts);
-    }
-    const tag = (el.tagName || 'el').toLowerCase();
-    const nextIdx = (tagCounts.get(tag) ?? 0) + 1;
-    tagCounts.set(tag, nextIdx);
-    elementTagIndex.set(el, nextIdx);
   }
 
-  const escapeId = (id: string): string =>
-    typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id;
+  const escapeId = (id: string): string => escapeCssId(id);
 
   const buildStructuralPath = (target: Element): string => {
     const parts: string[] = [];
@@ -320,11 +306,7 @@ export function createFastSelectorBuilder(elements: readonly Element[]): FastSel
         parts.unshift(tag);
         break;
       }
-      const idx = elementTagIndex.get(cur);
-      const totals = elementTagTotals.get(parent);
-      const total = totals?.get(tag) ?? 1;
-      const suffix = idx !== undefined && total > 1 ? `:nth-of-type(${idx})` : '';
-      parts.unshift(`${tag}${suffix}`);
+      parts.unshift(formatPreIndexedPosition(cur, parent, tag));
       cur = parent;
       depth++;
     }

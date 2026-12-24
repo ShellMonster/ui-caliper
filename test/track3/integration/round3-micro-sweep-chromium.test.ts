@@ -5,7 +5,7 @@ import { scanPlan } from '../../../src/adapters/web/browser.js';
 import { handleConsentSurface } from '../../../src/adapters/web/coverage/consent.js';
 import { unpackExtractedVisualAtomsResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { decodeDynamic } from '../../../src/adapters/web/extractor/wire/dynamic/decode.js';
-import { MAX_LANDMARK_ROLE_LEN } from '../../../src/adapters/web/extractor/wire/limits.js';
+import { MAX_LANDMARK_ROLE_LEN, MAX_LANDMARK_TAG_LEN } from '../../../src/adapters/web/extractor/wire/limits.js';
 import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
 import { collectDynamic } from '../../../src/adapters/web/programs/collectDynamic.js';
 import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
@@ -56,6 +56,23 @@ const pages: Record<string, string> = {
     </script>
   </body></html>`,
   '/plan-order': `<!doctype html><html><body style="margin:24px;"><main><button style="width:120px;height:36px;">Action</button></main></body></html>`,
+  '/tall-3200': `<!doctype html><html><body style="margin:0;height:3200px;"><main style="padding:24px;"><button style="width:120px;height:36px;">Top CTA</button></main></body></html>`,
+  '/tall-menu': `<!doctype html><html><body style="margin:0;height:2000px;"><main style="padding:24px;">
+    <button id="menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="action-menu" style="width:120px;height:36px;">Actions</button>
+    <div id="action-menu" role="menu" hidden style="position:fixed;top:72px;left:24px;width:180px;background:#fff;border:1px solid #d9d9d9;padding:8px;">
+      <button role="menuitem" type="button" style="display:block;width:100%;height:32px;">Export CSV</button>
+      <button role="menuitem" type="button" style="display:block;width:100%;height:32px;">Duplicate</button>
+    </div>
+    <script>
+      const trig = document.getElementById('menu-trigger');
+      const menu = document.getElementById('action-menu');
+      trig.addEventListener('click', () => {
+        const open = menu.hasAttribute('hidden');
+        if (open) menu.removeAttribute('hidden'); else menu.setAttribute('hidden', '');
+        trig.setAttribute('aria-expanded', String(open));
+      });
+    </script>
+  </main></body></html>`,
   '/iframe-shadow-parent': `<!doctype html><html><body style="margin:16px;">
     <iframe id="child-frame" src="/iframe-shadow-child" style="width:400px;height:200px;border:1px solid #ccc;"></iframe>
   </body></html>`,
@@ -288,6 +305,160 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
         return build(target);
       }, compiledSel.fn.toString());
       expect(sel).toBe('#host >>> #target');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('A1: recognizes Close settings (× & SVG), Fechar configurações (× & SVG), and Finnish Sulje + X-SVG with 0 card-padding FP', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      const renderDialog = (btnHtml: string) => `<!doctype html><html><head><style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f5f5f5; }
+        #dlg { position: relative; width: 480px; margin: 40px auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 20px 24px; }
+        .corner { position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; }
+        h2, p { margin: 0; }
+      </style></head><body>
+        <div id="dlg" role="dialog" aria-modal="true">
+          ${btnHtml}
+          <h2 style="font-size:18px;margin-bottom:12px;">Dialog Settings</h2>
+          <p style="font-size:14px;line-height:1.5;">Symmetric 20px 24px dialog body.</p>
+        </div>
+      </body></html>`;
+
+      const xSvg = '<svg width="14" height="14" viewBox="0 0 14 14"><line x1="2" y1="2" x2="12" y2="12" stroke="currentColor" stroke-width="2"/><line x1="12" y1="2" x2="2" y2="12" stroke="currentColor" stroke-width="2"/></svg>';
+      const xPathSvg = '<svg width="14" height="14" viewBox="0 0 14 14"><path d="M2 2L12 12M12 2L2 12" stroke="currentColor" stroke-width="2"/></svg>';
+
+      for (const btnHtml of [
+        '<button id="cbtn" class="corner" type="button" aria-label="Close settings">×</button>',
+        `<button id="cbtn" class="corner" type="button" aria-label="Close settings">${xSvg}</button>`,
+        '<button id="cbtn" class="corner" type="button" aria-label="Fechar configurações">×</button>',
+        `<button id="cbtn" class="corner" type="button" aria-label="Fechar configurações">${xPathSvg}</button>`,
+        `<button id="cbtn" class="corner" type="button" aria-label="Sulje">${xSvg}</button>`,
+      ]) {
+        await page.setContent(renderDialog(btnHtml));
+        const cap = unpackExtractedVisualAtomsResult(
+          await page.evaluate(extractVisualAtomsInBrowser, {}),
+        );
+        expect(cap.atoms.find((a) => a.selector === '#cbtn')?.isFloatingTool).toBe(true);
+        const res = analyzeAtomsAndOptical({ ...cap, checkPillOptical: false });
+        expect(
+          res.findings.filter(
+            (f) =>
+              f.subject.selector === '#dlg' &&
+              (f.rule === 'card-padding-asymmetry' || f.rule === 'card-padding-vertical-asymmetry'),
+          ),
+        ).toEqual([]);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('A2: eliminates 160px/161px button-width cliff and detects Chinese 查询 and SVG aria-label="Query" filter bars', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      // 1) 88px-tall single-row Save form at BOTH 160px and 161px button width -> 0 FP
+      for (const btnWidth of [160, 161]) {
+        await page.setContent(`<!doctype html><html><body style="margin:24px;">
+          <form id="save-form" style="display:flex;gap:8px;align-items:center;height:88px;width:960px;">
+            <input style="width:120px;height:32px;" placeholder="A"/>
+            <input style="width:120px;height:32px;" placeholder="B"/>
+            <input style="width:120px;height:32px;" placeholder="C"/>
+            <input style="width:120px;height:32px;" placeholder="D"/>
+            <label for="e-in" style="font-size:13px;">Name</label>
+            <input id="e-in" style="width:120px;height:32px;"/>
+            <button style="width:${btnWidth}px;height:32px;">Save</button>
+          </form>
+        </body></html>`);
+        const raw = await page.evaluate(compiledStandards.fn, { includeWorkspace: true, includeStyle: false });
+        const decoded = decodeStandards(raw);
+        expect(decoded.workspace?.peerFilterGroups ?? []).toHaveLength(0);
+      }
+
+      // 2) 160px-tall 2-column type="submit" Query filter bar at 160px & 161px, Chinese 查询, and SVG aria-label="Query" -> all detected!
+      const filterCases = [
+        { btnHtml: '<button type="submit" style="width:160px;height:32px;">Query</button>' },
+        { btnHtml: '<button type="submit" style="width:161px;height:32px;">Query</button>' },
+        { btnHtml: '<button type="submit" style="width:120px;height:32px;">查询</button>' },
+        { btnHtml: '<button type="submit" aria-label="Query" style="width:40px;height:32px;"><svg width="16" height="16"><circle cx="7" cy="7" r="5"/></svg></button>' },
+      ];
+      for (const fc of filterCases) {
+        await page.setContent(`<!doctype html><html><body style="margin:24px;">
+          <form id="filter-bar" style="display:grid;grid-template-columns:repeat(2,280px);gap:12px;width:620px;height:160px;align-content:start;">
+            <div style="display:flex;align-items:center;gap:6px;"><label for="f1">Status</label><input id="f1" style="width:160px;height:32px;"/></div>
+            <div><input placeholder="Owner" style="width:180px;height:32px;"/></div>
+            <div><input placeholder="Keyword" style="width:180px;height:32px;"/></div>
+            <div><input placeholder="Region" style="width:180px;height:32px;"/></div>
+            <div><input placeholder="Tag" style="width:180px;height:32px;"/></div>
+            <div>${fc.btnHtml}</div>
+          </form>
+        </body></html>`);
+        const raw = await page.evaluate(compiledStandards.fn, { includeWorkspace: true, includeStyle: false });
+        const decoded = decodeStandards(raw);
+        expect(decoded.workspace?.peerFilterGroups.length).toBeGreaterThanOrEqual(1);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('B1 E2E: preserves duplicate URL/viewport fold=[0,0] on 3200px page and fold-0 menu layer slot under maxObservations=3', async () => {
+    const dupUrlRes = await scanPlan({
+      urls: [`${baseUrl}/tall-3200`, `${baseUrl}/tall-3200`],
+      viewports: [{ id: 'sq', label: '600x600', width: 600, height: 600 }],
+      coverageMode: 'enhanced',
+      folds: 1,
+      captureScreenshots: 'never',
+    });
+    expect(dupUrlRes.results).toHaveLength(2);
+    expect(dupUrlRes.results.map((v) => v.foldIndex ?? 0)).toEqual([0, 0]);
+    expect(dupUrlRes.results.map((v) => v.scrollY ?? 0)).toEqual([0, 0]);
+
+    const dupVpRes = await scanPlan({
+      urls: [`${baseUrl}/tall-3200`],
+      viewports: [
+        { id: 'sq', label: '600x600', width: 600, height: 600 },
+        { id: 'sq', label: '600x600', width: 600, height: 600 },
+      ],
+      coverageMode: 'enhanced',
+      folds: 1,
+      captureScreenshots: 'never',
+    });
+    expect(dupVpRes.results).toHaveLength(2);
+    expect(dupVpRes.results.map((v) => v.foldIndex ?? 0)).toEqual([0, 0]);
+
+    const menuRes = await scanPlan({
+      urls: [`${baseUrl}/tall-menu`],
+      viewports: [{ id: 'desk', label: '1280x800', width: 1280, height: 800 }],
+      coverageMode: 'enhanced',
+      folds: 2,
+      exploreLayers: true,
+      maxLayersPerPage: 1,
+      maxObservations: 3,
+      captureScreenshots: 'never',
+    });
+    // Fold 0 gets layerSlots=2 (base + menu layer!), fold 1 gets layerSlots=1 (base only)
+    expect(menuRes.results.some((v) => v.layer && v.layer.kind !== 'base')).toBe(true);
+  }, 30_000);
+
+  it('B3 E2E: caps 65-char custom element tag cleanly in collectDynamic style & landmark channels', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      const longTag = `x-${'a'.repeat(63)}`;
+      await page.setContent(`<!doctype html><html><body>
+        <${longTag} id="t" role="main" style="display:block;width:400px;height:120px;background:#eef;">Custom Tag</${longTag}>
+      </body></html>`);
+      const rawDyn = await page.evaluate(collectDynamic, {
+        includeStyles: true,
+        includeLandmarks: true,
+        targetSelectors: ['#t'],
+      });
+      const decDyn = decodeDynamic(rawDyn);
+      expect(decDyn.styles?.nodes.length).toBeGreaterThan(0);
+      expect(decDyn.styles!.nodes[0].tag.length).toBeLessThanOrEqual(MAX_LANDMARK_TAG_LEN);
+      expect(decDyn.landmarks!.landmarks[0].tag.length).toBeLessThanOrEqual(MAX_LANDMARK_TAG_LEN);
     } finally {
       await page.close();
     }

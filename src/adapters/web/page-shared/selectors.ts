@@ -1,5 +1,16 @@
 import { isShadowRootInRealm, MAX_SHADOW_DEPTH } from './composed.js';
 
+/** Cross-realm safe `CSS.escape` wrapper shared by DOM/coverage/standards selector builders. */
+export function escapeCssId(id: string, win?: Window | null): string {
+  const w = (win ?? (typeof window !== 'undefined' ? window : undefined)) as
+    | (Window & { readonly CSS?: { escape?: (s: string) => string } })
+    | undefined;
+  if (w && typeof w.CSS !== 'undefined' && typeof w.CSS.escape === 'function') {
+    return w.CSS.escape(id);
+  }
+  return id.replace(/([^\w-])/g, '\\$1');
+}
+
 /** Unified ephemeral framework ID normalizer shared by trigger discovery and layer state tracking. */
 export function normalizeDynamicId(value: string | null): string | null {
   if (!value) return value;
@@ -68,6 +79,37 @@ export function selectorPosition(
   const childIndex = index.childIndex.get(el) ?? 0;
   const suffix = sameTagCount > 1 ? `:nth-of-type(${sameTagIndex})` : '';
   return `${selectorPrefix}${tag}${suffix}` || `${tag}:nth-child(${childIndex})`;
+}
+
+/**
+ * Builds a zero-DOM-read (`O(N)`, zero `parent.children` getter reads) per-parent
+ * `:nth-of-type(...)` lookup table from a pre-collected element list.
+ * Shared by `standards/bounds.ts` so linear sibling scans never touch `parent.children`.
+ */
+export function createPreIndexedSelectorPosition(
+  elements: readonly Element[],
+): (el: Element, parent: Element, tag: string) => string {
+  const perParentTagCounts = new WeakMap<Element, Map<string, number>>();
+  const elementTagIndex = new WeakMap<Element, number>();
+  for (const el of elements) {
+    const parent = el.parentElement;
+    if (!parent) continue;
+    let tagCounts = perParentTagCounts.get(parent);
+    if (!tagCounts) {
+      tagCounts = new Map<string, number>();
+      perParentTagCounts.set(parent, tagCounts);
+    }
+    const tag = (el.tagName || 'el').toLowerCase();
+    const nextIdx = (tagCounts.get(tag) ?? 0) + 1;
+    tagCounts.set(tag, nextIdx);
+    elementTagIndex.set(el, nextIdx);
+  }
+  return (el: Element, parent: Element, tag: string): string => {
+    const idx = elementTagIndex.get(el);
+    const total = perParentTagCounts.get(parent)?.get(tag) ?? 1;
+    const suffix = idx !== undefined && total > 1 ? `:nth-of-type(${idx})` : '';
+    return `${tag}${suffix}`;
+  };
 }
 
 export function buildSelector(el: Element): string {

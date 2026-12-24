@@ -10,18 +10,19 @@ import {
   roundPreservingNonZero,
 } from './nearest.js';
 import { buildPassedSpecProofs, type PassedProofCandidate } from './proofs.js';
-import type {
-  ActionBarConventionRule,
-  ActionBarObservation,
-  ActionBarPrimarySide,
-  ActionBarSlot,
-  CoveredConventionProof,
-  EvaluateTokensV2Input,
-  EvaluateTokensV2Result,
-  FormLabelObservation,
-  FormLabelsConventionRule,
-  SpecSkipEntry,
-  TokensV2Violation,
+import {
+  physicalToLogicalActionBarSlot,
+  type ActionBarConventionRule,
+  type ActionBarObservation,
+  type ActionBarPrimarySide,
+  type ActionBarSlot,
+  type CoveredConventionProof,
+  type EvaluateTokensV2Input,
+  type EvaluateTokensV2Result,
+  type FormLabelObservation,
+  type FormLabelsConventionRule,
+  type SpecSkipEntry,
+  type TokensV2Violation,
 } from './types.js';
 import {
   canonicalizeScope,
@@ -67,39 +68,7 @@ function physicalToLogicalSlot(
   physicalSlot: ActionBarObservation['physicalSlot'],
   direction: LayoutDirection,
 ): string {
-  if (
-    physicalSlot === 'unknown' ||
-    physicalSlot === 'footer-between' ||
-    physicalSlot === 'footer-center' ||
-    physicalSlot === 'footer-stretch' ||
-    physicalSlot === 'sticky-footer-center' ||
-    physicalSlot === 'sticky-footer-stretch' ||
-    physicalSlot === 'header-center' ||
-    physicalSlot === 'header-stretch' ||
-    physicalSlot === 'inline-form-center' ||
-    physicalSlot === 'inline-form-stretch'
-  ) {
-    return physicalSlot;
-  }
-  const isRtl = direction === 'rtl';
-  switch (physicalSlot) {
-    case 'footer-right':
-      return isRtl ? 'footer-start' : 'footer-end';
-    case 'footer-left':
-      return isRtl ? 'footer-end' : 'footer-start';
-    case 'sticky-footer-right':
-      return isRtl ? 'sticky-footer-start' : 'sticky-footer-end';
-    case 'sticky-footer-left':
-      return isRtl ? 'sticky-footer-end' : 'sticky-footer-start';
-    case 'header-right':
-      return isRtl ? 'header-start' : 'header-end';
-    case 'header-left':
-      return isRtl ? 'header-end' : 'header-start';
-    case 'inline-form-right':
-      return isRtl ? 'inline-form-start' : 'inline-form-end';
-    case 'inline-form-left':
-      return isRtl ? 'inline-form-end' : 'inline-form-start';
-  }
+  return physicalToLogicalActionBarSlot(physicalSlot, direction);
 }
 
 function expectedSlotToLogicalSet(slot: ActionBarSlot, direction: LayoutDirection): ReadonlySet<string> {

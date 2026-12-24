@@ -165,39 +165,14 @@ function buttonVisualTier(
 }
 
 function toLogicalSlot(physical: ActionBarPhysicalSlot, dir: LayoutDirection): ActionBarLogicalSlot {
-  if (
-    physical === 'unknown' ||
-    physical === 'footer-between' ||
-    physical === 'footer-center' ||
-    physical === 'footer-stretch' ||
-    physical === 'sticky-footer-center' ||
-    physical === 'sticky-footer-stretch' ||
-    physical === 'header-center' ||
-    physical === 'header-stretch' ||
-    physical === 'inline-form-center' ||
-    physical === 'inline-form-stretch'
-  ) {
-    return physical;
-  }
   const rtl = dir === 'rtl';
-  switch (physical) {
-    case 'footer-right':
-      return rtl ? 'footer-start' : 'footer-end';
-    case 'footer-left':
-      return rtl ? 'footer-end' : 'footer-start';
-    case 'sticky-footer-right':
-      return rtl ? 'sticky-footer-start' : 'sticky-footer-end';
-    case 'sticky-footer-left':
-      return rtl ? 'sticky-footer-end' : 'sticky-footer-start';
-    case 'header-right':
-      return rtl ? 'header-start' : 'header-end';
-    case 'header-left':
-      return rtl ? 'header-end' : 'header-start';
-    case 'inline-form-right':
-      return rtl ? 'inline-form-start' : 'inline-form-end';
-    case 'inline-form-left':
-      return rtl ? 'inline-form-end' : 'inline-form-start';
+  if (physical.endsWith('-right')) {
+    return `${physical.slice(0, -6)}-${rtl ? 'start' : 'end'}` as ActionBarLogicalSlot;
   }
+  if (physical.endsWith('-left')) {
+    return `${physical.slice(0, -5)}-${rtl ? 'end' : 'start'}` as ActionBarLogicalSlot;
+  }
+  return physical as ActionBarLogicalSlot;
 }
 
 const FIELD_SEL =

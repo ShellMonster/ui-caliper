@@ -1,10 +1,7 @@
 import { median, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
-import type { VisualAtom } from '../../types/atom.js';
 import {
-  areAncestorRelated,
-  MAX_ACTIVE_WINDOW,
-  verticalOverlap,
+  clusterAtomsIntoBands,
   type CardOwnershipState,
   type SpacingEvalSession,
 } from './context.js';
@@ -17,53 +14,19 @@ export function checkGridColumnWidthDrift(
   session: SpacingEvalSession,
   ownership: CardOwnershipState,
 ): void {
-  const { ancestorSets, lang, unit } = session;
+  const { lang, unit } = session;
   const { cardAtoms, cardDepthById } = ownership;
   if (cardAtoms.length < 2) return;
 
-  const cardsByTop = [...cardAtoms].sort(
-    (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
+  const completedCardRows = clusterAtomsIntoBands(
+    cardAtoms,
+    'horizontal',
+    session,
+    (ref, c) =>
+      ref.regionId === c.regionId &&
+      (ref.fixedOverlayGroupId ?? '') === (c.fixedOverlayGroupId ?? '') &&
+      (cardDepthById.get(ref.id) ?? 0) === (cardDepthById.get(c.id) ?? 0),
   );
-  const activeCardRows: Array<{ items: VisualAtom[]; maxBottom: number; ref: VisualAtom }> = [];
-  const completedCardRows: VisualAtom[][] = [];
-
-  for (const c of cardsByTop) {
-    let placed = false;
-    for (let i = activeCardRows.length - 1; i >= 0; i--) {
-      const row = activeCardRows[i];
-      if (row.maxBottom < c.rect.top) {
-        if (row.items.length >= 2) completedCardRows.push(row.items);
-        activeCardRows.splice(i, 1);
-        continue;
-      }
-      const vOv = verticalOverlap(row.ref, c);
-      const minH = Math.min(row.ref.rect.height, c.rect.height);
-      if (
-        minH > 0 &&
-        vOv >= minH * 0.5 &&
-        row.ref.regionId === c.regionId &&
-        (row.ref.fixedOverlayGroupId ?? '') === (c.fixedOverlayGroupId ?? '') &&
-        (cardDepthById.get(row.ref.id) ?? 0) === (cardDepthById.get(c.id) ?? 0) &&
-        !areAncestorRelated(row.ref, c, ancestorSets)
-      ) {
-        row.items.push(c);
-        if (c.rect.bottom > row.maxBottom) row.maxBottom = c.rect.bottom;
-        placed = true;
-        break;
-      }
-    }
-    if (!placed) {
-      if (activeCardRows.length >= MAX_ACTIVE_WINDOW) {
-        session.consumeCandidateStats(activeCardRows.length, true, MAX_ACTIVE_WINDOW);
-        const evicted = activeCardRows.shift();
-        if (evicted && evicted.items.length >= 2) completedCardRows.push(evicted.items);
-      }
-      activeCardRows.push({ items: [c], maxBottom: c.rect.bottom, ref: c });
-    }
-  }
-  for (const row of activeCardRows) {
-    if (row.items.length >= 2) completedCardRows.push(row.items);
-  }
 
   for (const row of completedCardRows) {
     if (session.isFindingsFull()) break;

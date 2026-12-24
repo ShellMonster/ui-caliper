@@ -2,6 +2,11 @@ import { validateAtomBoundsEvidence } from './evidence/bounds.js';
 import { defaultUnitForPlatform } from './evidence/confidence.js';
 import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
+import {
+  assertNonOverlappingWidthRanges,
+  validatePageMarginConfig,
+  type WidthRangeEntry,
+} from './spec-validation.js';
 import { evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
 import type { RailGridAnalysis } from './types/analysis.js';
 import type { VisualAtom } from './types/atom.js';
@@ -49,14 +54,13 @@ export function validateGuidelineProfile(value: unknown): asserts value is Guide
 }
 
 const scopeKeys = ['testId', 'regionId', 'selector'] as const;
-const bounds = ['startMin', 'startMax', 'endMin', 'endMax'] as const;
 
 export function validateLayoutSpec(value: unknown): asserts value is LayoutSpec {
   record(value, 'layoutSpec', ['version', 'rules']);
   if (value.version !== 1) throw new RangeError('layoutSpec.version must be 1');
   if (!Array.isArray(value.rules) || value.rules.length > 256) throw new TypeError('layoutSpec.rules must be an array of at most 256 rules');
   const ids = new Set<string>();
-  const ranges = new Map<string, { min: number; max: number; path: string }[]>();
+  const ranges = new Map<string, WidthRangeEntry[]>();
   for (const [index, entry] of value.rules.entries()) {
     const path = `layoutSpec.rules[${index}]`;
     const rule: unknown = entry;
@@ -92,28 +96,19 @@ export function validateLayoutSpec(value: unknown): asserts value is LayoutSpec 
     group.push({ min, max, path });
     ranges.set(key, group);
 
-    const margin = rule.pageMargin;
-    record(margin, path + '.pageMargin', ['unit', 'exact', 'tolerance', ...bounds]);
-    const unit = defaultUnitForPlatform(rule.platform as PlatformKind);
-    if (margin.unit !== unit) throw new RangeError(`${path}.pageMargin.unit must be ${unit} for ${rule.platform}`);
-    numbers(margin, path + '.pageMargin');
-    if ((margin.exact !== undefined) === bounds.some(b => margin[b] !== undefined)) {
-      throw new RangeError(`${path}.pageMargin requires either exact or min/max bounds`);
-    }
-    for (const side of ['start', 'end']) {
-      const low = margin[side + 'Min'] as number | undefined;
-      const high = margin[side + 'Max'] as number | undefined;
-      if (low !== undefined && high !== undefined && low > high) {
-        throw new RangeError(`${path}.pageMargin.${side}Min must not exceed ${side}Max`);
-      }
-    }
+    validatePageMarginConfig(
+      rule.pageMargin as Record<string, unknown>,
+      rule.platform as PlatformKind,
+      `${path}.pageMargin`,
+      record,
+      (v, p) => {
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+          throw new RangeError(`${p} must be a finite non-negative number`);
+        }
+      },
+    );
   }
-  for (const group of ranges.values()) {
-    group.sort((a, b) => a.min - b.min);
-    for (let i = 1; i < group.length; i++) {
-      if (group[i].min < group[i - 1].max) throw new RangeError(`${group[i].path}.width overlaps ${group[i - 1].path}.width`);
-    }
-  }
+  assertNonOverlappingWidthRanges(ranges);
 }
 
 export function measureBodyMargins(

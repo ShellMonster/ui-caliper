@@ -6,6 +6,7 @@ import {
 } from '../../../page-shared/composed.js';
 import { hasVisualChrome } from '../../../page-shared/paint.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { escapeCssId, selectorPosition } from '../../../page-shared/selectors.js';
 import {
   getEffectiveOpacity,
   isDisabledOrInert,
@@ -406,25 +407,6 @@ export function clampWireString(
 export function buildRealmSelector(el: Element, budget?: SharedCoverageBudget): string {
   const doc = el.ownerDocument ?? document;
   const win = doc.defaultView ?? window;
-  const cssEscape =
-    win && typeof win.CSS !== 'undefined' && typeof win.CSS.escape === 'function'
-      ? (s: string) => win.CSS.escape(s)
-      : (s: string) => s.replace(/([^\w-])/g, '\\$1');
-
-  const localPos = (node: Element, parent: ParentNode): string => {
-    const tag = safeLower(node.tagName);
-    const children = parent.children;
-    if (!children) return tag;
-    let same = 0;
-    let idx = 0;
-    for (let i = 0; i < children.length; i++) {
-      if (children[i].tagName === node.tagName) {
-        same++;
-        if (children[i] === node) idx = same;
-      }
-    }
-    return same > 1 ? `${tag}:nth-of-type(${idx})` : tag;
-  };
 
   const buildLocal = (node: Element, boundary: Document | ShadowRoot): string => {
     if (node.id) {
@@ -433,7 +415,7 @@ export function buildRealmSelector(el: Element, budget?: SharedCoverageBudget): 
           budget.stringTruncated = true;
         }
       } else {
-        const esc = cssEscape(node.id);
+        const esc = escapeCssId(node.id, win);
         if (esc.length + 1 <= MAX_SHORTCUT_ID_LEN) {
           try {
             const m = boundary.querySelectorAll(`#${esc}`);
@@ -469,11 +451,12 @@ export function buildRealmSelector(el: Element, budget?: SharedCoverageBudget): 
     let depth = 0;
     while (cur && cur !== doc.body && cur !== doc.documentElement && depth < 5) {
       const parent: Element | null = cur.parentElement;
+      const tag = safeLower(cur.tagName);
       if (!parent) {
-        parts.unshift(localPos(cur, boundary));
+        parts.unshift(selectorPosition(cur, boundary, '', tag));
         break;
       }
-      parts.unshift(localPos(cur, parent));
+      parts.unshift(selectorPosition(cur, parent, '', tag));
       cur = parent;
       depth++;
     }

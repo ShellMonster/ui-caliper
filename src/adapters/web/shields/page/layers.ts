@@ -1,4 +1,5 @@
-import { isComposedDescendantOrSame, MAX_SHADOW_DEPTH } from '../../page-shared/composed.js';
+import { isComposedDescendantOrSame } from '../../page-shared/composed.js';
+import { getPiercedStackAt } from '../../page-shared/hit.js';
 import { buildStructuralPath, matchesPiercedSelector } from '../../page-shared/selectors.js';
 import type {
   IsolateOtherOverlaySurfacesArgs,
@@ -89,31 +90,6 @@ export async function isolateOtherOverlaySurfacesInBrowser(args: IsolateOtherOve
           return 'backdrop';
         }
       }
-      const getPiercedStackAt = (x: number, y: number): Element[] => {
-        const raw = document.elementsFromPoint(x, y);
-        const seen = new Set<Element>();
-        const out: Element[] = [];
-        const pushWithShadow = (el: Element, depth: number) => {
-          if (
-            el.shadowRoot &&
-            typeof el.shadowRoot.elementsFromPoint === 'function' &&
-            depth < MAX_SHADOW_DEPTH
-          ) {
-            const innerHits = el.shadowRoot.elementsFromPoint(x, y);
-            for (const inner of innerHits) {
-              if (inner !== el) pushWithShadow(inner, depth + 1);
-            }
-          }
-          if (!seen.has(el)) {
-            seen.add(el);
-            out.push(el);
-          }
-        };
-        for (const el of raw) {
-          pushWithShadow(el, 0);
-        }
-        return out;
-      };
       for (const { selector, rect } of args.probes) {
         const overlapping = remaining.filter(
           ({ bounds: r }) =>

@@ -4,6 +4,7 @@ import type { VisualAtom } from '../../types/atom.js';
 import type { BoxRect } from '../../types/bounds.js';
 import {
   areAncestorRelated,
+  clusterAtomsIntoBands,
   horizontalOverlap,
   MAX_ACTIVE_WINDOW,
   verticalOverlap,
@@ -308,84 +309,12 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
     if (shardAtoms.length < 2) continue;
 
     // 1a. Cluster into horizontal visual rows using bounded active groups (O(N log N))
-    const byTop = [...shardAtoms].sort(
-      (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
-    );
-    const activeRows: Array<{ items: VisualAtom[]; maxBottom: number; ref: VisualAtom }> = [];
-    const completedRows: VisualAtom[][] = [];
-
-    for (const cur of byTop) {
-      let placed = false;
-      for (let i = activeRows.length - 1; i >= 0; i--) {
-        const row = activeRows[i];
-        if (row.maxBottom < cur.rect.top) {
-          if (row.items.length >= 2) completedRows.push(row.items);
-          activeRows.splice(i, 1);
-          continue;
-        }
-        const vOv = verticalOverlap(row.ref, cur);
-        const minH = Math.min(row.ref.rect.height, cur.rect.height);
-        if (minH > 0 && vOv >= minH * 0.5 && !areAncestorRelated(row.ref, cur, ancestorSets)) {
-          row.items.push(cur);
-          if (cur.rect.bottom > row.maxBottom) row.maxBottom = cur.rect.bottom;
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) {
-        if (activeRows.length >= MAX_ACTIVE_WINDOW) {
-          session.consumeCandidateStats(activeRows.length, true, MAX_ACTIVE_WINDOW);
-          const evicted = activeRows.shift();
-          if (evicted && evicted.items.length >= 2) completedRows.push(evicted.items);
-        }
-        activeRows.push({ items: [cur], maxBottom: cur.rect.bottom, ref: cur });
-      }
-    }
-    for (const row of activeRows) {
-      if (row.items.length >= 2) completedRows.push(row.items);
-    }
-    for (const rowItems of completedRows) {
+    for (const rowItems of clusterAtomsIntoBands(shardAtoms, 'horizontal', session)) {
       analyzeGapRuns(rowItems, 'horizontal');
     }
 
     // 1b. Cluster into vertical visual columns using bounded active groups (O(N log N))
-    const byLeft = [...shardAtoms].sort(
-      (a, b) => a.rect.left - b.rect.left || a.rect.top - b.rect.top,
-    );
-    const activeCols: Array<{ items: VisualAtom[]; maxRight: number; ref: VisualAtom }> = [];
-    const completedCols: VisualAtom[][] = [];
-
-    for (const cur of byLeft) {
-      let placed = false;
-      for (let i = activeCols.length - 1; i >= 0; i--) {
-        const col = activeCols[i];
-        if (col.maxRight < cur.rect.left) {
-          if (col.items.length >= 2) completedCols.push(col.items);
-          activeCols.splice(i, 1);
-          continue;
-        }
-        const hOv = horizontalOverlap(col.ref, cur);
-        const minW = Math.min(col.ref.rect.width, cur.rect.width);
-        if (minW > 0 && hOv >= minW * 0.5 && !areAncestorRelated(col.ref, cur, ancestorSets)) {
-          col.items.push(cur);
-          if (cur.rect.right > col.maxRight) col.maxRight = cur.rect.right;
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) {
-        if (activeCols.length >= MAX_ACTIVE_WINDOW) {
-          session.consumeCandidateStats(activeCols.length, true, MAX_ACTIVE_WINDOW);
-          const evicted = activeCols.shift();
-          if (evicted && evicted.items.length >= 2) completedCols.push(evicted.items);
-        }
-        activeCols.push({ items: [cur], maxRight: cur.rect.right, ref: cur });
-      }
-    }
-    for (const col of activeCols) {
-      if (col.items.length >= 2) completedCols.push(col.items);
-    }
-    for (const colItems of completedCols) {
+    for (const colItems of clusterAtomsIntoBands(shardAtoms, 'vertical', session)) {
       analyzeGapRuns(colItems, 'vertical');
     }
   }

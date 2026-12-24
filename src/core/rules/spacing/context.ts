@@ -9,6 +9,7 @@ import {
 import { finalizeFindings } from '../../finding-collector.js';
 import {
   horizontalRectOverlap,
+  makeBoxRect,
   round2,
   validateFiniteRange as validateCoreFiniteRange,
   validateViewportDimensions,
@@ -21,6 +22,7 @@ import {
   DEFAULT_SPATIAL_MAX_ENTRIES,
   DEFAULT_SPATIAL_MAX_NODES,
   DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
+  obbIntersects,
   type BoundedSpatialIndex,
   type SpatialIndex,
   type SpatialQueryBudget,
@@ -579,4 +581,139 @@ export class SpacingEvalSession {
       resolvedSafeArea: this.resolvedSafeArea,
     };
   }
+}
+
+export interface AtomOverlapMatch {
+  readonly hitOx: number;
+  readonly hitOy: number;
+  readonly penetrationDepth: number;
+  readonly overlapRect: BoxRect;
+}
+
+/**
+ * Shared exact overlap resolver (line-box + OBB/SAT) used by both `collision.ts` and `blocks.ts`.
+ */
+export function resolveExactAtomOverlap(
+  cur: VisualAtom,
+  peer: VisualAtom,
+  curHasLines: boolean,
+  peerHasLines: boolean,
+  ox: number,
+  oy: number,
+  minDim: number,
+  minArea: number,
+): AtomOverlapMatch | null {
+  if (curHasLines || peerHasLines) {
+    const curRects = curHasLines ? cur.textLineRects! : [cur.rect];
+    const peerRects = peerHasLines ? peer.textLineRects! : [peer.rect];
+    let bestArea = 0;
+    let best: AtomOverlapMatch | null = null;
+    for (let ai = 0; ai < curRects.length; ai++) {
+      const ra = curRects[ai];
+      for (let bi = 0; bi < peerRects.length; bi++) {
+        const rb = peerRects[bi];
+        const lOx = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+        const lOy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+        if (lOx >= minDim && lOy >= minDim && lOx * lOy >= minArea) {
+          const sat = obbIntersects(
+            ra,
+            curHasLines ? undefined : cur.orientedQuad,
+            rb,
+            peerHasLines ? undefined : peer.orientedQuad,
+          );
+          if (sat.intersects && sat.penetrationDepth >= minDim && lOx * lOy > bestArea) {
+            bestArea = lOx * lOy;
+            best = {
+              hitOx: lOx,
+              hitOy: lOy,
+              penetrationDepth: sat.penetrationDepth,
+              overlapRect: makeBoxRect(
+                Math.max(ra.left, rb.left),
+                Math.max(ra.top, rb.top),
+                Math.min(ra.right, rb.right),
+                Math.min(ra.bottom, rb.bottom),
+              ),
+            };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
+  if (!sat.intersects || sat.penetrationDepth < minDim) return null;
+  return {
+    hitOx: ox,
+    hitOy: oy,
+    penetrationDepth: sat.penetrationDepth,
+    overlapRect: makeBoxRect(
+      Math.max(cur.rect.left, peer.rect.left),
+      Math.max(cur.rect.top, peer.rect.top),
+      Math.min(cur.rect.right, peer.rect.right),
+      Math.min(cur.rect.bottom, peer.rect.bottom),
+    ),
+  };
+}
+
+/**
+ * Shared bounded-active-window row/column band clustering (`O(N log N)`) used by
+ * `gaps.ts` (sibling rows & columns) and `grid-columns.ts` (peer card rows).
+ */
+export function clusterAtomsIntoBands(
+  atoms: readonly VisualAtom[],
+  axis: 'horizontal' | 'vertical',
+  session: SpacingEvalSession,
+  extraCanJoin?: (ref: VisualAtom, cur: VisualAtom) => boolean,
+): VisualAtom[][] {
+  const { ancestorSets } = session;
+  const sorted =
+    axis === 'horizontal'
+      ? [...atoms].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left)
+      : [...atoms].sort((a, b) => a.rect.left - b.rect.left || a.rect.top - b.rect.top);
+  const active: Array<{ items: VisualAtom[]; maxEnd: number; ref: VisualAtom }> = [];
+  const completed: VisualAtom[][] = [];
+
+  for (const cur of sorted) {
+    const start = axis === 'horizontal' ? cur.rect.top : cur.rect.left;
+    const end = axis === 'horizontal' ? cur.rect.bottom : cur.rect.right;
+    let placed = false;
+    for (let i = active.length - 1; i >= 0; i--) {
+      const band = active[i];
+      if (band.maxEnd < start) {
+        if (band.items.length >= 2) completed.push(band.items);
+        active.splice(i, 1);
+        continue;
+      }
+      const ov =
+        axis === 'horizontal' ? verticalOverlap(band.ref, cur) : horizontalOverlap(band.ref, cur);
+      const minSpan =
+        axis === 'horizontal'
+          ? Math.min(band.ref.rect.height, cur.rect.height)
+          : Math.min(band.ref.rect.width, cur.rect.width);
+      if (
+        minSpan > 0 &&
+        ov >= minSpan * 0.5 &&
+        (!extraCanJoin || extraCanJoin(band.ref, cur)) &&
+        !areAncestorRelated(band.ref, cur, ancestorSets)
+      ) {
+        band.items.push(cur);
+        if (end > band.maxEnd) band.maxEnd = end;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      if (active.length >= MAX_ACTIVE_WINDOW) {
+        session.consumeCandidateStats(active.length, true, MAX_ACTIVE_WINDOW);
+        const evicted = active.shift();
+        if (evicted && evicted.items.length >= 2) completed.push(evicted.items);
+      }
+      active.push({ items: [cur], maxEnd: end, ref: cur });
+    }
+  }
+  for (const band of active) {
+    if (band.items.length >= 2) completed.push(band.items);
+  }
+  return completed;
 }

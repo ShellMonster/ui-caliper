@@ -1,12 +1,13 @@
 import { makeBoxRect, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
-import { obbIntersects, querySpatialBounded } from '../../spatial-index.js';
+import { querySpatialBounded } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { BoxRect } from '../../types/bounds.js';
 import {
   areAncestorRelated,
   horizontalOverlap,
   MAX_BLOCK_COMPARISONS,
+  resolveExactAtomOverlap,
   verticalOverlap,
   type FrameAtomIndexEntry,
   type SpacingEvalSession,
@@ -135,53 +136,18 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
             peer.hasDistinctSurface !== true &&
             peer.textLineRects !== undefined &&
             peer.textLineRects.length > 0;
-          let hitOx = ox;
-          let hitOy = oy;
-          let hitDepth = 0;
-          let overlapRect: BoxRect | null = null;
-          if (curHeadingLines || peerHeadingLines) {
-            const curRects = curHeadingLines ? cur.textLineRects! : [cur.rect];
-            const peerRects = peerHeadingLines ? peer.textLineRects! : [peer.rect];
-            let bestArea = 0;
-            for (let ai = 0; ai < curRects.length; ai++) {
-              const ra = curRects[ai];
-              for (let bi = 0; bi < peerRects.length; bi++) {
-                const rb = peerRects[bi];
-                const lOx = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
-                const lOy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
-                if (lOx >= 4 && lOy >= 4 && lOx * lOy >= 32) {
-                  const sat = obbIntersects(
-                    ra,
-                    curHeadingLines ? undefined : cur.orientedQuad,
-                    rb,
-                    peerHeadingLines ? undefined : peer.orientedQuad,
-                  );
-                  if (sat.intersects && sat.penetrationDepth >= 4 && lOx * lOy > bestArea) {
-                    bestArea = lOx * lOy;
-                    hitOx = lOx;
-                    hitOy = lOy;
-                    hitDepth = sat.penetrationDepth;
-                    overlapRect = makeBoxRect(
-                      Math.max(ra.left, rb.left),
-                      Math.max(ra.top, rb.top),
-                      Math.min(ra.right, rb.right),
-                      Math.min(ra.bottom, rb.bottom),
-                    );
-                  }
-                }
-              }
-            }
-            if (!overlapRect) continue;
-          } else {
-            const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
-            if (!sat.intersects || sat.penetrationDepth < 4) continue;
-            hitDepth = sat.penetrationDepth;
-            const interLeft = Math.max(cur.rect.left, peer.rect.left);
-            const interTop = Math.max(cur.rect.top, peer.rect.top);
-            const interRight = Math.min(cur.rect.right, peer.rect.right);
-            const interBottom = Math.min(cur.rect.bottom, peer.rect.bottom);
-            overlapRect = makeBoxRect(interLeft, interTop, interRight, interBottom);
-          }
+          const match = resolveExactAtomOverlap(
+            cur,
+            peer,
+            curHeadingLines,
+            peerHeadingLines,
+            ox,
+            oy,
+            4,
+            32,
+          );
+          if (!match) continue;
+          const { hitOx, hitOy, penetrationDepth: hitDepth, overlapRect } = match;
           const [anchorBlk, subjectBlk] =
             cur.rect.top < peer.rect.top ||
             (cur.rect.top === peer.rect.top && cur.rect.left <= peer.rect.left)

@@ -1,10 +1,11 @@
 import type { VisualAtom } from '../../../../core/types/atom.js';
 import type { AtomKind } from '../../../../core/types/base.js';
 import type { BoxRect } from '../../../../core/types/bounds.js';
-import { getComposedParent } from '../../page-shared/composed.js';
+import { getComposedParent, isShadowRootInRealm } from '../../page-shared/composed.js';
 import { isTransparentBg } from '../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../page-shared/realm.js';
 import { createElementReadCache } from '../../page-shared/rect-style.js';
+import { selectorPosition as sharedSelectorPosition } from '../../page-shared/selectors.js';
 import {
   DEFAULT_MAX_ATOMS,
   DEFAULT_MAX_DOM_NODES,
@@ -425,23 +426,6 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
     siblingPosition.set(el, position);
   };
 
-  const selectorPosition = (el: Element): number => {
-    const indexed = siblingPosition.get(el);
-    if (indexed !== undefined && indexed > 1) return indexed;
-    if (el.matches(':only-of-type')) return 0;
-    if (indexed !== undefined) return indexed;
-    let position = 1;
-    let sibling = el.previousElementSibling;
-    for (let i = 0; sibling && i < 100000; i++, sibling = sibling.previousElementSibling) {
-      if (sibling.namespaceURI === el.namespaceURI && sibling.localName === el.localName) {
-        position++;
-      }
-    }
-    if (sibling) return 0;
-    siblingPosition.set(el, position);
-    return position;
-  };
-
   const buildSelector = (el: HTMLElement): string => {
     const testId = el.getAttribute('data-testid');
     if (testId) return `[data-testid="${testId}"]`;
@@ -453,13 +437,18 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
     let depth = 0;
     while (cur && cur !== document.body && depth < 4) {
       const tag = cur.localName;
-      const idx = selectorPosition(cur);
-      const part = idx ? `${tag}:nth-of-type(${idx})` : tag;
       const parent: HTMLElement | null = cur.parentElement;
+      const indexed = siblingPosition.get(cur);
+      const part =
+        indexed !== undefined && indexed > 1
+          ? `${tag}:nth-of-type(${indexed})`
+          : parent
+            ? sharedSelectorPosition(cur, parent, '', tag)
+            : tag;
       if (!parent) {
         const root = cur.getRootNode();
-        if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
-          parts.unshift(`>>> ${part}`);
+        if (isShadowRootInRealm(root) && root.host instanceof HTMLElement) {
+          parts.unshift(`>>> ${sharedSelectorPosition(cur, root, '', tag)}`);
           cur = root.host;
           depth++;
           continue;

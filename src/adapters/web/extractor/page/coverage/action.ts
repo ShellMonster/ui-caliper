@@ -12,7 +12,7 @@ import {
 } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { MAX_ACTION_LINES } from '../../wire/limits.js';
+import { MAX_ACTION_LINES, MAX_ACTION_WITNESSES, MAX_WIRE_LABEL_LEN } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   clampWireString,
@@ -20,14 +20,13 @@ import {
   getEffectiveOpacity,
   hasVisualChromeInRealm,
   isDisabledOrInertInRealm,
-  MAX_ACTION_WITNESSES_GLOBAL,
   safeLower,
   safeTrim,
   type ScopeDomIndex,
   type SharedCoverageBudget,
 } from './safe-proto.js';
 
-export const MAX_ACTION_WITNESSES = MAX_ACTION_WITNESSES_GLOBAL;
+export { MAX_ACTION_WITNESSES };
 
 export type ActionWitness = Extract<Witness, { readonly kind: 'action' }>;
 
@@ -357,8 +356,8 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     const beforeStrTrunc = budget.stringTruncated;
     const containerSel = containerEl ? buildRealmSelector(containerEl, budget) : 'root';
     const nodeSel = buildRealmSelector(node, budget);
-    const labelCapped = text.length > 128;
-    const normalizedLabel = clampWireString(text, budget, 128);
+    const labelCapped = text.length > MAX_WIRE_LABEL_LEN;
+    const normalizedLabel = clampWireString(text, budget, MAX_WIRE_LABEL_LEN);
     const labelTruncated = walkTruncated || labelCapped;
     if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
 

@@ -99,3 +99,58 @@ export const MAX_MEDIA_RULES = 2000;
 export const MAX_MEDIA_RULE_DEPTH = 4;
 export const MIN_MEDIA_CRITICAL_WIDTH = 200;
 export const MAX_MEDIA_CRITICAL_WIDTH = 7680;
+
+/**
+ * Pure JSON-serialized UTF-8 byte length estimator for strings.
+ * Browser-linker safe and shared between browser wire-budgeting (`page/wire-budget.ts`)
+ * and Node wire decoders (`wire/record.ts`) with zero allocations.
+ */
+export function measureJsonStringUtf8Bytes(str: string, maxRemaining?: number): number {
+  const len = str.length;
+  if (maxRemaining !== undefined && len + 2 > maxRemaining) {
+    return maxRemaining + 1;
+  }
+  let bytes = 2; // surrounding quotes
+  for (let i = 0; i < len; i++) {
+    const c = str.charCodeAt(i);
+    if (c < 0x80) {
+      if (
+        c === 0x22 ||
+        c === 0x5c ||
+        c === 0x08 ||
+        c === 0x09 ||
+        c === 0x0a ||
+        c === 0x0c ||
+        c === 0x0d
+      ) {
+        bytes += 2;
+      } else if (c < 0x20) {
+        bytes += 6;
+      } else {
+        bytes += 1;
+      }
+    } else if (c < 0x800) {
+      bytes += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff) {
+      if (i + 1 < len) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i++;
+        } else {
+          bytes += 6;
+        }
+      } else {
+        bytes += 6;
+      }
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      bytes += 6;
+    } else {
+      bytes += 3;
+    }
+    if (maxRemaining !== undefined && bytes > maxRemaining) {
+      return bytes;
+    }
+  }
+  return bytes;
+}

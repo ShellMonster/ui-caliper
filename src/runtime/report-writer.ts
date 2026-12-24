@@ -1,5 +1,5 @@
 import type { BigIntStats } from 'node:fs';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { normalizeReportLang } from '../core/i18n.js';
 import type { ReportLang } from '../core/types/base.js';
@@ -7,6 +7,7 @@ import type { ExtendedScanView, ScanView } from '../core/types/scan.js';
 import { buildHtmlReport, type HtmlReportOptions } from '../report/html-report.js';
 import { serializeReportJson } from '../report/project.js';
 import {
+  assertNoSymlinkPathPrefix,
   fileIdentityKey,
   writeProtectedRegularFile,
   type FileIdentity,
@@ -82,7 +83,10 @@ export function nativeArtifactWriter(
     : checkOutputPath;
   return async (target: string, render: () => Buffer | string): Promise<string | undefined> => {
     try {
-      await mkdir(dirname(target), { recursive: true });
+      const parentDir = dirname(resolve(target));
+      await assertNoSymlinkPathPrefix(parentDir, 'output directory');
+      await mkdir(parentDir, { recursive: true });
+      await assertNoSymlinkPathPrefix(parentDir, 'output directory');
       const id = await writeNativeFile(target, render(), check);
       written?.set(id, target);
       return target;
@@ -131,7 +135,9 @@ export async function writeScanReportFiles(
   let reportHtmlPath: string | undefined;
 
   try {
+    await assertNoSymlinkPathPrefix(absOut, 'output directory');
     await mkdir(absOut, { recursive: true });
+    await assertNoSymlinkPathPrefix(absOut, 'output directory');
   } catch (err) {
     errors.push(`mkdir(${absOut}): ${err instanceof Error ? err.message : String(err)}`);
     return { errors };
@@ -140,7 +146,7 @@ export async function writeScanReportFiles(
   const lang: ReportLang = normalizeReportLang(options.lang);
   const jsonTarget = resolve(absOut, 'report.json');
   try {
-    await writeFile(jsonTarget, serializeReportJson(results, lang), 'utf8');
+    await writeProtectedRegularFile(jsonTarget, serializeReportJson(results, lang));
     reportJsonPath = jsonTarget;
   } catch (err) {
     errors.push(`write report.json: ${err instanceof Error ? err.message : String(err)}`);
@@ -148,7 +154,7 @@ export async function writeScanReportFiles(
 
   const htmlTarget = resolve(absOut, 'report.html');
   try {
-    await writeFile(htmlTarget, buildHtmlReport(results, options), 'utf8');
+    await writeProtectedRegularFile(htmlTarget, buildHtmlReport(results, options));
     reportHtmlPath = htmlTarget;
   } catch (err) {
     errors.push(`write report.html: ${err instanceof Error ? err.message : String(err)}`);

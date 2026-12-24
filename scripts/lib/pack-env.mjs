@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /**
  * Returns a clean, 100% offline npm/Node subprocess environment:
@@ -172,4 +174,41 @@ export function buildStrictSdkConsumerSource(moduleSpecifier) {
     'void badSnapStats; void badInputStats;',
     '',
   ].join('\n');
+}
+
+/**
+ * Writes `consumer.ts` + strict ESM `tsconfig.json` and runs `tsc --noEmit` inside `consumerDir`.
+ * Shared by `scripts/sdk-surface.mjs`, `scripts/smoke-pack.mjs`, and `test/architecture-ssot.test.ts`.
+ */
+export function runStrictSdkConsumerTypecheck({
+  consumerDir,
+  repoRoot,
+  moduleSpecifier,
+  useCleanEnv = false,
+}) {
+  writeFileSync(join(consumerDir, 'consumer.ts'), buildStrictSdkConsumerSource(moduleSpecifier));
+  writeFileSync(
+    join(consumerDir, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+      },
+      files: ['consumer.ts'],
+    }),
+  );
+  const tscArgs = [
+    join(repoRoot, 'node_modules/typescript/bin/tsc'),
+    '-p',
+    join(consumerDir, 'tsconfig.json'),
+  ];
+  if (useCleanEnv) {
+    runCleanCommand(process.execPath, tscArgs, { cwd: consumerDir });
+  } else {
+    execFileSync(process.execPath, tscArgs, { cwd: consumerDir, stdio: 'pipe' });
+  }
 }

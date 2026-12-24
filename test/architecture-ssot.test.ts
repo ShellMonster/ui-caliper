@@ -567,6 +567,12 @@ describe('Architecture & SSOT Permanent Guards', () => {
         entryPath: string,
       ) => string[];
       readonly buildStrictSdkConsumerSource: (moduleSpecifier: string) => string;
+      readonly runStrictSdkConsumerTypecheck: (opts: {
+        consumerDir: string;
+        repoRoot: string;
+        moduleSpecifier: string;
+        useCleanEnv?: boolean;
+      }) => void;
     };
 
     // 1. Exact 0.8.1 & 0.8.3 superset + 0.8.4 parity directly against src/index.ts (works on cold checkouts with no dist/)
@@ -615,29 +621,11 @@ describe('Architecture & SSOT Permanent Guards', () => {
     try {
       symlinkSync(join(REPO_ROOT, 'node_modules'), join(tmpDir, 'node_modules'));
       writeFileSync(join(tmpDir, 'package.json'), '{"type":"module"}');
-      writeFileSync(
-        join(tmpDir, 'consumer.ts'),
-        packEnv.buildStrictSdkConsumerSource(entrySpec),
-      );
-      writeFileSync(
-        join(tmpDir, 'tsconfig.json'),
-        JSON.stringify({
-          compilerOptions: {
-            target: 'ES2022',
-            module: 'NodeNext',
-            moduleResolution: 'NodeNext',
-            strict: true,
-            noEmit: true,
-            skipLibCheck: true,
-          },
-          files: ['consumer.ts'],
-        }),
-      );
-      execFileSync(
-        process.execPath,
-        [join(REPO_ROOT, 'node_modules/typescript/bin/tsc'), '-p', join(tmpDir, 'tsconfig.json')],
-        { cwd: tmpDir, stdio: 'pipe' },
-      );
+      packEnv.runStrictSdkConsumerTypecheck({
+        consumerDir: tmpDir,
+        repoRoot: REPO_ROOT,
+        moduleSpecifier: entrySpec,
+      });
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { analyzeOpenPage, scanUrls } from '../../../src/adapters/web/browser.js';
-import { planCoverage } from '../../../src/adapters/web/coverage/plan.js';
+import { analyzeOpenPage, scanPlan, scanUrls } from '../../../src/adapters/web/browser.js';
+import { groupPlannedObservations, planCoverage } from '../../../src/adapters/web/coverage/plan.js';
 import { decodeExtendedExtractResult } from '../../../src/adapters/web/extractor/wire/decode-extended.js';
 import { MAX_WIRE_V2_EXTRA_BYTES } from '../../../src/adapters/web/extractor/wire/limits.js';
 import { extractView } from '../../../src/adapters/web/scan/measure.js';
@@ -403,6 +403,147 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
       expect(found.some((v) => v.includes('DevTools URL redaction regex'))).toBe(true);
       expect(found.some((v) => v.includes('O_NOFOLLOW fd I/O'))).toBe(true);
       expect(found.some((v) => v.includes('assertWirePayloadByteBudget'))).toBe(true);
+    } finally {
+      rmSync(fakeRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('B1 unit: groupPlannedObservations preserves duplicate URL/viewport instances and per-fold layerSlots', () => {
+    const dupUrlPlan = planCoverage({
+      urls: ['http://127.0.0.1/tall', 'http://127.0.0.1/tall'],
+      viewports: [{ id: 'sq', label: '600x600', width: 600, height: 600 }],
+      coverageMode: 'enhanced',
+      folds: 1,
+    });
+    const dupUrlGroups = groupPlannedObservations(dupUrlPlan);
+    expect(dupUrlGroups).toHaveLength(2);
+    expect(dupUrlGroups.map((g) => g.folds.map((f) => f.fold))).toEqual([[0], [0]]);
+
+    const dupVpPlan = planCoverage({
+      urls: ['http://127.0.0.1/tall'],
+      viewports: [
+        { id: 'sq', label: '600x600', width: 600, height: 600 },
+        { id: 'sq', label: '600x600', width: 600, height: 600 },
+      ],
+      coverageMode: 'enhanced',
+      folds: 1,
+    });
+    const dupVpGroups = groupPlannedObservations(dupVpPlan);
+    expect(dupVpGroups).toHaveLength(2);
+    expect(dupVpGroups.map((g) => g.folds.map((f) => f.fold))).toEqual([[0], [0]]);
+
+    const layerBudgetPlan = planCoverage({
+      urls: ['http://127.0.0.1/menu'],
+      viewports: [{ id: 'desk', label: '1280x800', width: 1280, height: 800 }],
+      coverageMode: 'enhanced',
+      folds: 2,
+      exploreLayers: true,
+      maxLayersPerPage: 2, // base + 1 child layer
+      maxObservations: 3,
+    });
+    const layerGroups = groupPlannedObservations(layerBudgetPlan);
+    expect(layerGroups).toHaveLength(1);
+    expect(layerGroups[0].folds.map((f) => f.layerSlots)).toEqual([2, 1]);
+  });
+
+  it('B2: whitespace-only after.probeVerdicts[0].subject.scope on page 2 yields identical unverified in both diffScanFindings and diffExtendedScanViews', () => {
+    const atom = makeButtonAtom('A-1', '#pay');
+    const finding: LayoutFinding = {
+      id: 'F-1',
+      rule: 'low-contrast-text',
+      axis: 'optical',
+      severity: 'error',
+      subject: atom,
+      anchor: atom,
+      deltaPx: -2.2,
+      crossRegion: false,
+      message: 'Low contrast',
+      evidence: { measurement: 'pixels', limitations: [] },
+    };
+    const p1 = makeProv({ ordinal: 1, planned: 2 });
+    const p2 = makeProv({
+      ordinal: 2,
+      planned: 2,
+      urlFingerprint: 'fp-2',
+      key: { ...p1.key, ordinal: 2, requested: 'http://127.0.0.1/p2', effective: 'http://127.0.0.1/p2' },
+    });
+    const before = [
+      makeV2View({ url: 'http://127.0.0.1/p1', findings: [finding], provenance: p1, contrastPassedAtomIds: [] }),
+      makeV2View({ url: 'http://127.0.0.1/p2', findings: [], provenance: p2 }),
+    ];
+    const malformedAfterPage2 = {
+      ...makeV2View({ url: 'http://127.0.0.1/p2', findings: [], provenance: p2 }),
+      probeVerdicts: [
+        {
+          rule: 'low-contrast-text' as const,
+          state: 'passed' as const,
+          subject: { id: 'W-1', scope: '   ', container: 'body', selector: '#x', rect: makeBoxRect(0, 0, 10, 10) },
+        },
+      ],
+    };
+    const after = [
+      makeV2View({ url: 'http://127.0.0.1/p1', findings: [], provenance: p1, contrastPassedAtomIds: ['A-1'] }),
+      malformedAfterPage2,
+    ];
+    const sdkDiff = diffScanFindings(before, after, { sameConfiguration: true });
+    const mcpDiff = diffExtendedScanViews(before, after);
+    expect(sdkDiff[0].status).toBe('unverified');
+    expect(sdkDiff.filter((c) => c.status === 'resolved')).toHaveLength(0);
+    expect(mcpDiff.comparable).toBe(false);
+    expect(mcpDiff.reasons).toContain('after-malformed-probe-verdicts');
+    expect(mcpDiff.changes[0].status).toBe('unverified');
+    expect(mcpDiff.summary.resolved).toBe(0);
+  });
+
+  it('B3: rejects empty readySelector uniformly across legacy scanUrls, enhanced scanUrls, and scanPlan', async () => {
+    await expect(
+      scanUrls({ urls: ['http://127.0.0.1:1/'], readySelector: '' }),
+    ).rejects.toThrow(/readySelector/i);
+    await expect(
+      scanUrls({ urls: ['http://127.0.0.1:1/'], coverageMode: 'enhanced', readySelector: '   ' }),
+    ).rejects.toThrow(/readySelector/i);
+    await expect(
+      scanPlan({ urls: ['http://127.0.0.1:1/'], coverageMode: 'enhanced', readySelector: '' }),
+    ).rejects.toThrow(/readySelector/i);
+  });
+
+  it('B4: hardened AST SSOT guards catch literal new RegExp(/devtools/), MAX_DIRECT_CHILD_SCAN/MAX_COVER_LINES, and sensitive query regex duplication', () => {
+    const fakeRoot = mkdtempSync(join(tmpdir(), 'caliper-b4-ast-'));
+    try {
+      mkdirSync(join(fakeRoot, 'src/core'), { recursive: true });
+      mkdirSync(join(fakeRoot, 'src/adapters/web/extractor/wire'), { recursive: true });
+      mkdirSync(join(fakeRoot, 'src/adapters/web/extractor/page/coverage'), { recursive: true });
+      writeFileSync(join(fakeRoot, 'AGENTS.md'), '# ok\n');
+      writeFileSync(
+        join(fakeRoot, 'tsconfig.json'),
+        JSON.stringify({ compilerOptions: { moduleResolution: 'NodeNext', module: 'NodeNext', target: 'ES2022' } }),
+      );
+      writeFileSync(join(fakeRoot, 'src/index.ts'), 'export const ok = 1;\n');
+      writeFileSync(
+        join(fakeRoot, 'src/adapters/web/extractor/wire/limits.ts'),
+        'export const MAX_DIRECT_CHILD_SCAN = 256;\nexport const MAX_COVER_LINES = 12;\n',
+      );
+      writeFileSync(
+        join(fakeRoot, 'src/core/dup-regex.ts'),
+        [
+          'export const r1 = new RegExp(/devtools/);',
+          'export const r2 = /([?&](?:access_token|id_token|secret)=)[^&]+/gi;',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(fakeRoot, 'src/adapters/web/extractor/page/coverage/dup-limits.ts'),
+        [
+          'const MAX_DIRECT_CHILD_SCAN = 256;',
+          'const MAX_COVER_LINES = 12;',
+          'export const sum = MAX_DIRECT_CHILD_SCAN + MAX_COVER_LINES;',
+        ].join('\n'),
+      );
+
+      const found = violations(fakeRoot);
+      expect(found.some((v) => v.includes('DevTools URL redaction regex'))).toBe(true);
+      expect(found.some((v) => v.includes('sensitive query redaction regex'))).toBe(true);
+      expect(found.some((v) => v.includes('wire limit MAX_DIRECT_CHILD_SCAN'))).toBe(true);
+      expect(found.some((v) => v.includes('wire limit MAX_COVER_LINES'))).toBe(true);
     } finally {
       rmSync(fakeRoot, { recursive: true, force: true });
     }
