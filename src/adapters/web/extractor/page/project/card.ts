@@ -356,9 +356,138 @@ export function measureCardContentBounds(
 
 const DIALOG_CONTAINER_SEL = '[role="dialog"], [role="alertdialog"], dialog, [aria-modal="true"]';
 const EXPLICIT_DISMISS_LABEL_RE =
-  /(?:^|[\s\-_/()[\]])(close|dismiss|cancel|fermer|schlie(?:ß|ss)en|cerrar|fechar|chiudi|sluiten|stäng|lukk|zamknij|kapat)(?=$|[\s\-_/()[\]])|(?:关闭|關閉|閉じる|닫기|закрыть)/i;
+  /(?:^|[\s\-_/()[\]])(close|dismiss|cancel|fermer|schlie(?:ß|ss)en|cerrar|fechar|chiudi|sluiten|stäng|lukk|zamknij|kapat|sulje|zavřít|bezár|luk|stänga)(?=$|[\s\-_/()[\]])|(?:关闭|關閉|閉じる|닫기|закрыть)/i;
 const NON_DISMISS_LABEL_RE =
-  /(?:^|[\s\-_/()[\]])(help|info|information|more|menu|settings|options|edit|share|expand|collapse|pin|minimize|maximize|refresh|reload|search|filter|sort|delete|remove|trash|add|new|plus|faq)(?=$|[\s\-_/()[\]])|\?/i;
+  /(?:^|[\s\-_/()[\]])(help|info|information|more|menu|settings|options|edit|share|expand|collapse|pin|minimize|maximize|refresh|reload|search|filter|sort|delete|remove|trash|add|new|plus|faq|back|previous|next)(?=$|[\s\-_/()[\]])|\?/i;
+
+function classifyDiagonalStroke(dx: number, dy: number): 1 | -1 | 0 {
+  const adx = Math.abs(dx);
+  const ady = Math.abs(dy);
+  if (adx < 1e-3 || ady < 1e-3) return 0;
+  const ratio = adx > ady ? adx / ady : ady / adx;
+  if (ratio > 2.5) return 0;
+  return dx * dy > 0 ? 1 : -1;
+}
+
+/**
+ * Language-independent geometric check for an X-shaped close icon inside an `<svg>`:
+ * - Rejects SVGs containing `<circle>`, `<ellipse>`, or `<text>` (help/info/settings/more icons).
+ * - Matches two crossing diagonal `<line>` elements or `<path>` commands with both positive
+ *   and negative diagonal segments (covering Lucide, Heroicons, Material, AntD, and hand-coded X icons)
+ *   while rejecting horizontal/vertical icons like hamburger menus or plus signs.
+ */
+function hasCloseSvgGeometry(el: HTMLElement): boolean {
+  const svg = el.querySelector('svg');
+  if (!svg) return false;
+  if (svg.querySelector('circle, ellipse, text, rect, polygon') !== null) return false;
+
+  const lines = svg.querySelectorAll('line');
+  const paths = svg.querySelectorAll('path');
+  if (lines.length === 2 && paths.length === 0) {
+    let pos = 0;
+    let neg = 0;
+    for (let i = 0; i < 2; i++) {
+      const ln = lines[i];
+      const dx = Number(ln.getAttribute('x2')) - Number(ln.getAttribute('x1'));
+      const dy = Number(ln.getAttribute('y2')) - Number(ln.getAttribute('y1'));
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+      const dir = classifyDiagonalStroke(dx, dy);
+      if (dir === 1) pos++;
+      else if (dir === -1) neg++;
+    }
+    return pos === 1 && neg === 1;
+  }
+
+  if (paths.length >= 1 && paths.length <= 2 && lines.length === 0) {
+    let posDiag = 0;
+    let negDiag = 0;
+    let axisAligned = 0;
+    let moveCount = 0;
+    let hasCloseZ = false;
+    const tokenRe = /([MmLlHhVvZzCcSsQqTtAa])|(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)/g;
+    for (let p = 0; p < paths.length; p++) {
+      const d = paths[p].getAttribute('d') ?? '';
+      if (!d || d.length > 2048) return false;
+      let cmd = '';
+      let cx = 0;
+      let cy = 0;
+      let sx = 0;
+      let sy = 0;
+      const nums: number[] = [];
+      const flush = () => {
+        if (!cmd) return;
+        const up = cmd.toUpperCase();
+        const rel = cmd !== up;
+        if (up === 'Z') {
+          hasCloseZ = true;
+          const dir = classifyDiagonalStroke(sx - cx, sy - cy);
+          if (dir === 1) posDiag++;
+          else if (dir === -1) negDiag++;
+          cx = sx;
+          cy = sy;
+          return;
+        }
+        if (up === 'H') {
+          for (const v of nums) {
+            const nx = rel ? cx + v : v;
+            if (Math.abs(nx - cx) > 1e-3) axisAligned++;
+            cx = nx;
+          }
+          return;
+        }
+        if (up === 'V') {
+          for (const v of nums) {
+            const ny = rel ? cy + v : v;
+            if (Math.abs(ny - cy) > 1e-3) axisAligned++;
+            cy = ny;
+          }
+          return;
+        }
+        if (up === 'M' || up === 'L') {
+          for (let i = 0; i + 1 < nums.length; i += 2) {
+            const nx = rel ? cx + nums[i] : nums[i];
+            const ny = rel ? cy + nums[i + 1] : nums[i + 1];
+            if (up === 'M' && i === 0) {
+              moveCount++;
+              sx = nx;
+              sy = ny;
+            } else {
+              const dx = nx - cx;
+              const dy = ny - cy;
+              const dir = classifyDiagonalStroke(dx, dy);
+              if (dir === 1) posDiag++;
+              else if (dir === -1) negDiag++;
+              else if (Math.abs(dx) > 1e-3 || Math.abs(dy) > 1e-3) axisAligned++;
+            }
+            cx = nx;
+            cy = ny;
+          }
+        }
+      };
+      let m: RegExpExecArray | null;
+      while ((m = tokenRe.exec(d)) !== null) {
+        if (m[1]) {
+          flush();
+          cmd = m[1];
+          nums.length = 0;
+          if (cmd === 'Z' || cmd === 'z') {
+            flush();
+            cmd = '';
+          }
+        } else if (m[2]) {
+          nums.push(Number(m[2]));
+        }
+      }
+      flush();
+    }
+    if (axisAligned > 2) return false;
+    // Two crossing diagonal strokes (e.g. `M4 4L12 12M12 4L4 12` or two `<path>` elements)
+    if (moveCount >= 2 && posDiag >= 1 && negDiag >= 1) return true;
+    // Single closed X silhouette path (e.g. Material/AntD Close icon with >=2 positive & >=2 negative diagonals)
+    if (hasCloseZ && posDiag >= 2 && negDiag >= 2) return true;
+  }
+  return false;
+}
 
 function collectDescendantIconLabels(el: HTMLElement): string[] {
   const out: string[] = [];
@@ -449,25 +578,30 @@ export function resolveCornerDismissButton(
   const isUnicodeDismissGlyph = /^[×✕✖✗✘⨯]$/.test(trimmed);
   const isAsciiCloseGlyph = /^[xX]$/.test(trimmed) && hasExplicitDismissLabel;
   const hasNonDismissText = trimmed.length > 0 && !isUnicodeDismissGlyph && !isAsciiCloseGlyph;
-  // Language-independent rule: a corner-anchored small button displaying a strict Unicode
-  // close glyph (`×`/`✕`/`✖`) is a dismiss button in ANY language unless its accessible label
-  // explicitly names a non-close action (e.g. `Help`, `Info`, `Menu`, `Settings`, `?`).
-  if (hasNonDismissText || hasExplicitNonDismissLabel) {
+  if (hasNonDismissText) {
     return undefined;
   }
+  // An explicit dismiss verb (e.g. "Close settings", "Dismiss menu") takes precedence over
+  // object nouns like "settings" or "menu" that appear in NON_DISMISS_LABEL_RE.
+  if (hasExplicitDismissLabel) {
+    return true;
+  }
+  if (hasExplicitNonDismissLabel) {
+    return undefined;
+  }
+  // Language-independent structural/geometric close icon cues:
+  // 1) Strict Unicode close glyph (`×`/`✕`/`✖`) in any language.
   if (isUnicodeDismissGlyph) {
     return true;
   }
-  const hasNonDismissLabel = labelText.length > 0 && !hasExplicitDismissLabel;
-  if (hasNonDismissLabel) {
-    return undefined;
-  }
-  if (hasExplicitDismissLabel || isAsciiCloseGlyph) {
-    return true;
-  }
-  // Unlabeled pure icon button inside a dialog corner (e.g. `<button><svg/></button>` with no text/aria/title)
-  if (inDialog && trimmed.length === 0 && labelText.length === 0) {
-    return true;
+  // 2) Pure icon button with X-cross SVG geometry (or unlabeled icon button in a dialog corner).
+  if (trimmed.length === 0) {
+    if (hasCloseSvgGeometry(item.el)) {
+      return true;
+    }
+    if (inDialog && labelText.length === 0) {
+      return true;
+    }
   }
   return undefined;
 }

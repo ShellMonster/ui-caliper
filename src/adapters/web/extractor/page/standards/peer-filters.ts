@@ -18,9 +18,23 @@ const DIALOG_ANCESTOR_SEL = '[role="dialog"], [role="alertdialog"], dialog';
 const ACTION_BTN_SEL =
   'button:not([role="switch"]):not([role="combobox"]), input[type="submit"], input[type="button"]';
 const FORM_PERSIST_BTN_RE =
-  /\b(?:save|submit|create|register|sign\s*up|update|publish|checkout|confirm|send|next|continue|finish|pay|order|login|log\s*in)\b/i;
-const FILTER_QUERY_BTN_RE = /\b(?:search|query|filter|find|apply|reset|clear)\b/i;
-const FILTER_RESET_BTN_RE = /\b(?:reset|clear)\b/i;
+  /\b(?:save|submit|create|register|sign\s*up|update|publish|checkout|confirm|send|next|continue|finish|pay|order|login|log\s*in)\b|(?:保存|提交|确定|確定|确认|確認|创建|創建|新建|注册|註冊|登录|登錄|发布|發布|下一步|继续|繼續|完成|支付|下单|下單)/i;
+const FILTER_QUERY_BTN_RE =
+  /\b(?:search|query|filter|find|apply|reset|clear)\b|(?:查询|查詢|搜索|筛选|篩選|检索|檢索|查找|过滤|過濾|重置|清空)/i;
+const FILTER_RESET_BTN_RE = /\b(?:reset|clear)\b|(?:重置|清空)/i;
+
+function getButtonSemanticLabel(btn: Element): string {
+  const tag = (btn.tagName || '').toUpperCase();
+  const visible = ((tag === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (visible) return visible;
+  const aria = (btn.getAttribute('aria-label') ?? '').replace(/\s+/g, ' ').trim();
+  if (aria) return aria;
+  const title = (btn.getAttribute('title') ?? '').replace(/\s+/g, ' ').trim();
+  if (title) return title;
+  return '';
+}
 
 function isPersistenceFormContainer(
   container: Element,
@@ -57,25 +71,11 @@ function isPersistenceFormContainer(
   const hasResetButton = scopeButtons.some((btn) => {
     const t = (btn.getAttribute('type') ?? '').toLowerCase();
     if (t === 'reset') return true;
-    const lbl = (
-      (btn.tagName === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ??
-      btn.getAttribute('aria-label') ??
-      ''
-    )
-      .replace(/\s+/g, ' ')
-      .trim();
-    return FILTER_RESET_BTN_RE.test(lbl);
+    return FILTER_RESET_BTN_RE.test(getButtonSemanticLabel(btn));
   });
-  const hasQueryButton = scopeButtons.some((btn) => {
-    const lbl = (
-      (btn.tagName === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ??
-      btn.getAttribute('aria-label') ??
-      ''
-    )
-      .replace(/\s+/g, ' ')
-      .trim();
-    return FILTER_QUERY_BTN_RE.test(lbl);
-  });
+  const hasQueryButton = scopeButtons.some((btn) =>
+    FILTER_QUERY_BTN_RE.test(getButtonSemanticLabel(btn)),
+  );
   const hasFollowingTable = (() => {
     let sib = scope.nextElementSibling;
     for (let i = 0; sib && i < 3; i++, sib = sib.nextElementSibling) {
@@ -96,13 +96,7 @@ function isPersistenceFormContainer(
 
   for (const btn of scopeButtons) {
     const tag = (btn.tagName || '').toUpperCase();
-    const label = (
-      (tag === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ??
-      btn.getAttribute('aria-label') ??
-      ''
-    )
-      .replace(/\s+/g, ' ')
-      .trim();
+    const label = getButtonSemanticLabel(btn);
     // Explicit save/create/submit-data verbs ALWAYS mark a persistence form regardless of height.
     if (FORM_PERSIST_BTN_RE.test(label) && !FILTER_QUERY_BTN_RE.test(label)) {
       return { isPersistenceForm: true, hasExplicitQueryToolbarCues: false };
@@ -168,6 +162,12 @@ export function isBorderedPickerButton(
   }
   const role = (el.getAttribute('role') ?? '').toLowerCase();
   if (role === 'switch' || role === 'tab' || role === 'menuitem') return false;
+  const btnType = (el.getAttribute('type') ?? '').trim().toLowerCase();
+  if (btnType === 'submit' || btnType === 'reset') return false;
+  const semLabel = getButtonSemanticLabel(el);
+  if (semLabel && (FORM_PERSIST_BTN_RE.test(semLabel) || FILTER_QUERY_BTN_RE.test(semLabel))) {
+    return false;
+  }
   if (
     typeof el.closest === 'function' &&
     el.closest('td, th, [role="cell"], [role="gridcell"], [role="tablist"], nav, [role="navigation"]')
@@ -349,7 +349,7 @@ export function collectPeerFilterGroups(
       } else if (safeElementMatches(el, ACTION_BTN_SEL)) {
         const r = cache.getRect(el);
         const s = cache.getStyle(el);
-        if (isVisibleBox(r, s) && r.height >= 20 && r.height <= 44 && r.width >= 32 && r.width <= 160) {
+        if (isVisibleBox(r, s) && r.height >= 16 && r.height <= 64 && r.width >= 20) {
           toolbarButtons.push(el);
         }
       }
