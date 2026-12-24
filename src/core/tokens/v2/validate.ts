@@ -370,17 +370,31 @@ function validateFormLabelsConvention(
   }
 }
 
-function validateConventions(raw: unknown, path: string): asserts raw is SiteConventionsSpec {
+function parseConventions(raw: unknown, path: string): SiteConventionsSpec | undefined {
   assertRecordKeys(raw, path, ['drawerActions', 'modalActions', 'formLabels']);
+  let drawerActions: ActionBarConventionRule | undefined;
+  let modalActions: ActionBarConventionRule | undefined;
+  let formLabels: FormLabelsConventionRule | undefined;
   if (raw.drawerActions !== undefined) {
     validateActionBarConvention(raw.drawerActions, `${path}.drawerActions`);
+    drawerActions = raw.drawerActions;
   }
   if (raw.modalActions !== undefined) {
     validateActionBarConvention(raw.modalActions, `${path}.modalActions`);
+    modalActions = raw.modalActions;
   }
   if (raw.formLabels !== undefined) {
     validateFormLabelsConvention(raw.formLabels, `${path}.formLabels`);
+    formLabels = raw.formLabels;
   }
+  if (drawerActions === undefined && modalActions === undefined && formLabels === undefined) {
+    return undefined;
+  }
+  return {
+    ...(drawerActions !== undefined ? { drawerActions } : {}),
+    ...(modalActions !== undefined ? { modalActions } : {}),
+    ...(formLabels !== undefined ? { formLabels } : {}),
+  };
 }
 
 /**
@@ -398,14 +412,13 @@ export function parseLayoutSpec(value: unknown): LayoutSpec {
   if (value.designTokens !== undefined) {
     validateDesignTokenSets(value.designTokens, 'layoutSpec.designTokens');
   }
-  if (value.conventions !== undefined) {
-    validateConventions(value.conventions, 'layoutSpec.conventions');
-  }
+  const conventions =
+    value.conventions !== undefined
+      ? parseConventions(value.conventions, 'layoutSpec.conventions')
+      : undefined;
   const rules = (value.rules as LayoutSpec['rules']) ?? [];
   const designTokens = (value.designTokens as LayoutSpec['designTokens']) ?? [];
-  const conventions = value.conventions as SiteConventionsSpec | undefined;
-  const hasConventions = conventions !== undefined && Object.keys(conventions).length > 0;
-  if (rules.length === 0 && designTokens.length === 0 && !hasConventions) {
+  if (rules.length === 0 && designTokens.length === 0 && conventions === undefined) {
     throw new TypeError(
       'layoutSpec must define at least one non-empty rules, designTokens, or conventions section',
     );

@@ -346,6 +346,37 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
         expect(mcpRes?.error?.code).toBe(-32602);
         expect(mcpRes?.error?.message).toMatch(/non-empty rules, designTokens, or conventions/);
       }
+
+      // Undefined convention sub-fields MUST also be rejected identically in JS object form (matching JSON round-trip)
+      const undefinedConventionSpecs = [
+        { version: 2, conventions: { formLabels: undefined } },
+        { version: 2, conventions: { drawerActions: undefined } },
+        { version: 2, conventions: { modalActions: undefined } },
+        {
+          version: 2,
+          rules: [],
+          designTokens: [],
+          conventions: {
+            drawerActions: undefined,
+            modalActions: undefined,
+            formLabels: undefined,
+          },
+        },
+      ];
+      for (const badSpec of undefinedConventionSpecs) {
+        expect(() => parseLayoutSpec(badSpec)).toThrow(
+          /non-empty rules, designTokens, or conventions/,
+        );
+        expect(() =>
+          analyzeAtomsAndOptical({
+            atoms: [],
+            viewport: { width: 1280, height: 800 },
+            platform: 'web',
+            unit: 'px',
+            analyzerOptions: { layoutSpec: badSpec as never },
+          }),
+        ).toThrow(/non-empty rules, designTokens, or conventions/);
+      }
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
