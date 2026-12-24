@@ -110,6 +110,115 @@ export function verifyExtendedTargetIdentity(
 }
 
 /**
+ * Canonical provenance pair verifier shared by `diffExtendedScanViews` (MCP `layout_probe_diff`)
+ * and `diffScanFindings` (SDK) whenever views carry v2 `provenance`.
+ */
+export function verifyProvenancePair(
+  lv: AnyDiffView,
+  rv: AnyDiffView,
+  beforeTotalViews: number,
+  afterTotalViews: number,
+  reasons: Set<string>,
+  checkPlannedTotals = true,
+): boolean {
+  const lp = lv.provenance;
+  const rp = rv.provenance;
+  if (!lp || !rp) {
+    reasons.add('missing-configuration-provenance');
+    return false;
+  }
+
+  let ok = true;
+  if ((lp.reportSchemaVersion as number) !== 2 || (rp.reportSchemaVersion as number) !== 2) {
+    reasons.add('unsupported-report-schema-version');
+    ok = false;
+  }
+  if (typeof lp.complete !== 'boolean' || typeof rp.complete !== 'boolean' || !lp.complete || !rp.complete) {
+    reasons.add('incomplete-plan-provenance');
+    ok = false;
+  }
+  const checkEq = (a: unknown, b: unknown, reason: string): void => {
+    if (a !== b) {
+      reasons.add(reason);
+      ok = false;
+    }
+  };
+  if (!Number.isInteger(lp.ordinal) || !Number.isInteger(rp.ordinal) || lp.ordinal !== rp.ordinal) {
+    reasons.add('ordinal-mismatch');
+    ok = false;
+  }
+  if (
+    !Number.isInteger(lp.planned) ||
+    !Number.isInteger(rp.planned) ||
+    lp.planned !== rp.planned ||
+    (checkPlannedTotals && (lp.planned !== beforeTotalViews || rp.planned !== afterTotalViews))
+  ) {
+    reasons.add('planned-count-mismatch');
+    ok = false;
+  }
+  checkEq(lp.configurationKey, rp.configurationKey, 'configuration-mismatch');
+  checkEq(lp.detectorVersion, rp.detectorVersion, 'detector-version-mismatch');
+  checkEq(lp.planKey, rp.planKey, 'plan-key-mismatch');
+  checkEq(lp.urlFingerprint, rp.urlFingerprint, 'url-fingerprint-mismatch');
+  checkEq(lp.sessionFingerprint, rp.sessionFingerprint, 'session-state-mismatch');
+
+  const lk = lp.key;
+  const rk = rp.key;
+  if (!lk || !rk || typeof lk !== 'object' || typeof rk !== 'object') {
+    reasons.add('missing-observation-key');
+    return false;
+  }
+  if (!Number.isInteger(lk.ordinal) || !Number.isInteger(rk.ordinal) || lk.ordinal !== rk.ordinal) {
+    reasons.add('ordinal-mismatch');
+    ok = false;
+  }
+  checkEq(lk.requested, rk.requested, 'requested-url-mismatch');
+  checkEq(lk.effective, rk.effective, 'effective-url-mismatch');
+  checkEq(lk.platform, rk.platform, 'platform-mismatch');
+  checkEq(lk.profile, rk.profile, 'profile-mismatch');
+  if (
+    lk.width !== rk.width ||
+    lk.height !== rk.height ||
+    (lv.scaleFactor ?? 1) !== (rv.scaleFactor ?? 1)
+  ) {
+    reasons.add('viewport-or-dpr-mismatch');
+    ok = false;
+  }
+  checkEq(lk.scheme, rk.scheme, 'color-scheme-mismatch');
+  checkEq(lk.motion, rk.motion, 'motion-preference-mismatch');
+  if (!Number.isInteger(lk.step) || !Number.isInteger(rk.step) || lk.step !== rk.step) {
+    reasons.add('step-mismatch');
+    ok = false;
+  }
+  if (!Number.isInteger(lk.fold) || !Number.isInteger(rk.fold) || lk.fold !== rk.fold) {
+    reasons.add('fold-mismatch');
+    ok = false;
+  }
+  if (
+    typeof lk.scrollX !== 'number' ||
+    !Number.isFinite(lk.scrollX) ||
+    typeof rk.scrollX !== 'number' ||
+    !Number.isFinite(rk.scrollX) ||
+    typeof lk.scrollY !== 'number' ||
+    !Number.isFinite(lk.scrollY) ||
+    typeof rk.scrollY !== 'number' ||
+    !Number.isFinite(rk.scrollY)
+  ) {
+    reasons.add('invalid-scroll-position');
+    ok = false;
+  } else if (Math.abs(lk.scrollX - rk.scrollX) > 4 || Math.abs(lk.scrollY - rk.scrollY) > 4) {
+    reasons.add('scroll-position-mismatch');
+    ok = false;
+  }
+  if (JSON.stringify(lk.layerPath) !== JSON.stringify(rk.layerPath)) {
+    reasons.add('layer-path-mismatch');
+    ok = false;
+  }
+
+  return ok;
+}
+
+/**
  * Canonical view slot key shared by both `diffScanFindings` and `diffExtendedScanViews`.
  * Preserves multi-scheme, multi-fold, URL fingerprint, and layer isolation without
  * breaking legacy 0.8.1 views that omit `provenance`.
@@ -380,29 +489,19 @@ export function diffSlotFindings<F extends AnyDiffFinding>(params: {
         verified = false;
         unverifiedReason = 'target-identity-mismatch';
       } else if (needsPixels) {
+        // Atom-backed T0 optical findings require atom-level pixel pass evidence
+        // (`probedOpticalAtomIds` + `contrastPassedAtomIds`); atom-less `probeVerdicts`
+        // apply exclusively to witness-backed findings above.
         const contrastFixedByAtom =
           f.rule === 'low-contrast-text' &&
           old.length > 0 &&
           next.length === 0 &&
           a.probed.has(subjectKey) &&
           b.contrastPassed.has(subjectKey);
-        const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
-        const contrastFixedByVerdict =
-          f.rule === 'low-contrast-text' &&
-          old.length > 0 &&
-          next.length === 0 &&
-          Boolean(targetScope) &&
-          beforeVerdict?.state === 'failed' &&
-          afterVerdict?.state === 'passed' &&
-          labelMatches;
         const opticalExecuted = right[0]?.analysis.coverage?.optical.executed === true;
         const persistingWithOptical = old.length > 0 && next.length > 0 && opticalExecuted;
         const newWithOptical = old.length === 0 && next.length > 0 && opticalExecuted;
-        verified =
-          contrastFixedByAtom ||
-          contrastFixedByVerdict ||
-          persistingWithOptical ||
-          newWithOptical;
+        verified = contrastFixedByAtom || persistingWithOptical || newWithOptical;
         if (!verified) unverifiedReason = 'missing-pixel-pass-evidence';
       }
     }

@@ -11,7 +11,7 @@ import type { ExtendedLayoutFinding } from '../core/types/l0/extensions.js';
 import type { FindingReview, FindingRule, LayoutFinding } from '../core/types/l0/finding.js';
 import type { ExtendedScanView, ScanView } from '../core/types/scan.js';
 import { formatEvidenceSource } from './coverage/format.js';
-import { diffSlotFindings, indexViewsBySlot } from './diff-core.js';
+import { diffSlotFindings, indexViewsBySlot, verifyProvenancePair } from './diff-core.js';
 
 const outcomes = {
   'confirmed-defect': { zh: '真实缺陷', en: 'Confirmed defect' },
@@ -259,18 +259,32 @@ export function diffScanFindings<
   options: ScanDiffOptions,
 ): FindingChange<B['analysis']['findings'][number] | A['analysis']['findings'][number]>[] {
   type ChangeFinding = B['analysis']['findings'][number] | A['analysis']['findings'][number];
-  const previous = indexViewsBySlot(before, false);
-  const current = indexViewsBySlot(after, false);
+  const anyProvenance =
+    before.some((v) => v.provenance !== undefined) ||
+    after.some((v) => v.provenance !== undefined);
+  const previous = indexViewsBySlot(before, anyProvenance);
+  const current = indexViewsBySlot(after, anyProvenance);
   const changes: FindingChange<ChangeFinding>[] = [];
   for (const key of new Set([...previous.keys(), ...current.keys()])) {
     const left = previous.get(key) ?? [];
     const right = current.get(key) ?? [];
     const coverage = left.length === 1 && comparableCoverage(left[0]);
-    const comparable =
+    let comparable =
       options.sameConfiguration === true &&
       Boolean(coverage) &&
       right.length === 1 &&
       coverage === comparableCoverage(right[0]);
+    if (comparable && (left[0].provenance !== undefined || right[0].provenance !== undefined)) {
+      const reasons = new Set<string>();
+      comparable = verifyProvenancePair(
+        left[0],
+        right[0],
+        before.length,
+        after.length,
+        reasons,
+        false,
+      );
+    }
     changes.push(
       ...diffSlotFindings<ChangeFinding>({
         left,

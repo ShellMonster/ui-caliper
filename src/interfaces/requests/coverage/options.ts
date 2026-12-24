@@ -8,6 +8,7 @@ import {
   MAX_FOLDS,
   MAX_OBSERVATIONS_PER_TARGET,
   MIN_FOLDS,
+  normalizeCoverageFolds,
   validateColorSchemeOption,
   validateConsentModeOption,
   validateCoverageModeOption,
@@ -121,12 +122,10 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
 
   const extendedChecks = parseBool(input.extendedChecks, 'extendedChecks', false);
 
-  const rawFolds = parseIntRange(input.folds, 'folds', MIN_FOLDS, MAX_FOLDS);
-  const fullPage = parseBool(input.fullPage, 'fullPage', false);
-  if (rawFolds !== undefined && fullPage) {
-    throw new RangeError('folds and fullPage are mutually exclusive; specify only one');
-  }
-  const folds = fullPage ? FULL_PAGE_FOLD_CAP : (rawFolds ?? MIN_FOLDS);
+  const { folds, fullPageApplied: fullPage } = normalizeCoverageFolds(
+    input.folds,
+    input.fullPage,
+  );
 
   const coverageMode: CoverageMode =
     validateCoverageModeOption(input.coverageMode) ??

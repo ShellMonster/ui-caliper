@@ -21,6 +21,7 @@ import type { ExtractedPageContext } from '../../types/observation.js';
 import type { Witness } from '../../types/paint.js';
 import {
   LARGE_TEXT_CONTRAST,
+  minimumContrastForFont,
   NORMAL_TEXT_CONTRAST,
   reportedContrastRatio,
 } from '../contrast-wcag.js';
@@ -98,9 +99,7 @@ export function minimumActionContrastRatio(
   fontWeight: number,
   unit: CoordUnit,
 ): number {
-  const points = fontWeight >= 700 ? 14 : 18;
-  const thresholdSize = unit === 'px' ? (points * 96) / 72 : points;
-  return fontSizePx >= thresholdSize ? LARGE_TEXT_CONTRAST : NORMAL_TEXT_CONTRAST;
+  return minimumContrastForFont(fontSizePx, fontWeight, unit, false);
 }
 
 /**

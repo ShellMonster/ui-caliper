@@ -7,6 +7,7 @@ import {
 import { protectNativeInputs } from '../../runtime/report-writer.js';
 import {
   assertNoSymlinkOutputPath,
+  assertNoSymlinkPathPrefix,
   readBoundedJsonFile,
   writeProtectedRegularFile,
 } from '../../runtime/safe-fs.js';
@@ -47,6 +48,10 @@ export async function importTokens(options: ImportTokensOptions): Promise<Import
     throw new TypeError('outPath must be a non-empty string');
   }
 
+  await Promise.all([
+    assertNoSymlinkPathPrefix(resolve(options.tokensPath), 'tokens file'),
+    assertNoSymlinkPathPrefix(resolve(options.mappingPath), 'mapping file'),
+  ]);
   const [tokensInput, mappingInput] = await Promise.all([
     readBoundedJsonFile(options.tokensPath, { label: 'tokens file', maxBytes }),
     readBoundedJsonFile(options.mappingPath, { label: 'mapping file', maxBytes }),

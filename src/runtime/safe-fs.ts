@@ -178,6 +178,39 @@ export async function readBoundedJsonFile(
 }
 
 /**
+ * Walks EVERY existing prefix from filesystem root down to `absPath` and rejects any symlink
+ * component (except depth-1 macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
+ */
+export async function assertNoSymlinkPathPrefix(
+  absPath: string,
+  label = 'path',
+): Promise<void> {
+  const { root } = parsePath(absPath);
+  const tail = absPath.slice(root.length);
+  const segments = tail.split(sep).filter(Boolean);
+
+  let cur = root;
+  for (let i = 0; i < segments.length; i++) {
+    const isLeaf = i === segments.length - 1;
+    cur = i === 0 ? `${root}${segments[i]}` : `${cur}${sep}${segments[i]}`;
+    try {
+      const info = await lstat(cur);
+      if (info.isSymbolicLink()) {
+        if (!isLeaf && i === 0 && (await isMacOsSystemRootSymlink(cur))) {
+          continue;
+        }
+        throw new RangeError(`Refusing symlink in ${label}: "${cur}"`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        break;
+      }
+      throw err;
+    }
+  }
+}
+
+/**
  * Walks EVERY prefix from filesystem root down to `absOutPath` and rejects any symlink component
  * (except depth-1 macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
  */

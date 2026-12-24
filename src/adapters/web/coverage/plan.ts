@@ -3,6 +3,10 @@ import {
   FULL_PAGE_FOLD_CAP,
   MAX_FOLDS,
   MAX_OBSERVATIONS_PER_TARGET,
+  normalizeCoverageFolds,
+  validateColorSchemeOption,
+  validateConsentModeOption,
+  validateCoverageModeOption,
   validateReadOnlyCdpConflicts,
   type CanonicalColorScheme,
   type CanonicalConsentMode,
@@ -117,23 +121,18 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     throw new RangeError('planCoverage requires at least one URL');
   }
 
-  if (input.folds !== undefined && input.fullPage === true) {
-    throw new RangeError('folds and fullPage are mutually exclusive');
-  }
-  if (input.folds !== undefined) {
-    if (!Number.isInteger(input.folds) || input.folds < 1 || input.folds > MAX_ALLOWED_FOLDS) {
-      throw new RangeError(`folds must be an integer in 1..${MAX_ALLOWED_FOLDS}`);
-    }
-  }
-  const folds = input.fullPage ? FULL_PAGE_DEFAULT_FOLDS : (input.folds ?? 1);
+  const { folds } = normalizeCoverageFolds(input.folds, input.fullPage);
 
   // Per contract §8 Step C3: `--full-page` or `--folds > 1` explicitly enters enhanced mode
   // unless caller explicitly passed `coverageMode: 'legacy'`.
+  const validatedCoverageMode = validateCoverageModeOption(input.coverageMode);
   const coverageMode: CoverageMode =
-    input.coverageMode ?? (input.fullPage || folds > 1 ? 'enhanced' : 'legacy');
-  const consentMode: CoverageConsentMode = input.consentMode ?? 'isolate';
+    validatedCoverageMode ?? (input.fullPage || folds > 1 ? 'enhanced' : 'legacy');
+  const consentMode: CoverageConsentMode =
+    validateConsentModeOption(input.consentMode) ?? 'isolate';
 
-  const colorScheme: CoverageColorScheme = input.colorScheme ?? 'light';
+  const colorScheme: CoverageColorScheme =
+    validateColorSchemeOption(input.colorScheme) ?? 'light';
   const schemes: readonly ('light' | 'dark')[] =
     colorScheme === 'both' ? ['light', 'dark'] : [colorScheme];
 

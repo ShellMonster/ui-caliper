@@ -16,12 +16,14 @@ const FORBIDDEN_LOADERS = new Set(['require', 'createRequire', 'eval'])
 const SSOT_OWNERS = {
   safeFsFlags: new Set(['runtime/safe-fs.ts']),
   urlSanitize: new Set(['core/url-sanitize.ts']),
-  diffIdentityFns: new Map<string, string>([
+  ownedFns: new Map<string, string>([
     ['semanticTarget', 'report/diff-core.ts'],
+    ['sameTarget', 'report/diff-core.ts'],
     ['viewSlotKey', 'report/diff-core.ts'],
     ['verifyExtendedTargetIdentity', 'report/diff-core.ts'],
-  ]),
-  browserSharedFns: new Map<string, string>([
+    ['verifyProvenancePair', 'report/diff-core.ts'],
+    ['computeClippedUnionArea', 'core/geometry.ts'],
+    ['formatSpecViolationSummary', 'report/standards/tokens.ts'],
     ['isSameOriginStylesheet', 'adapters/web/page-shared/state.ts'],
     ['hasFourVisibleBorders', 'adapters/web/page-shared/paint.ts'],
   ]),
@@ -170,23 +172,48 @@ export function violations(root:string) {
         report('Function constructor')
       if (ts.isMetaProperty(n)&&browser.test(id)) report('import.meta')
       // Zero-overhead SSOT anti-rot AST ownership rules
-      if (ts.isPropertyAccessExpression(n) && n.name.text === 'O_NOFOLLOW' && !SSOT_OWNERS.safeFsFlags.has(id)) {
+      const isNoFollowAccess =
+        (ts.isPropertyAccessExpression(n) && n.name.text === 'O_NOFOLLOW') ||
+        (ts.isElementAccessExpression(n) &&
+          ts.isStringLiteralLike(n.argumentExpression) &&
+          n.argumentExpression.text === 'O_NOFOLLOW') ||
+        (ts.isBindingElement(n) &&
+          ((n.propertyName && ts.isIdentifier(n.propertyName) && n.propertyName.text === 'O_NOFOLLOW') ||
+            (!n.propertyName && ts.isIdentifier(n.name) && n.name.text === 'O_NOFOLLOW')))
+      if (isNoFollowAccess && !SSOT_OWNERS.safeFsFlags.has(id)) {
         report('ssot: O_NOFOLLOW fd I/O must go through runtime/safe-fs.ts')
       }
       if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'LOCAL_CDP_HOSTS' && !SSOT_OWNERS.urlSanitize.has(id)) {
         report('ssot: LOCAL_CDP_HOSTS must be imported from core/url-sanitize.ts')
       }
-      if (n.kind === ts.SyntaxKind.RegularExpressionLiteral && /\\\/devtools\\\//.test((n as ts.RegularExpressionLiteral).text) && !SSOT_OWNERS.urlSanitize.has(id)) {
+      const isDevtoolsRegexLiteral =
+        n.kind === ts.SyntaxKind.RegularExpressionLiteral &&
+        /\\\/devtools\\\//.test((n as ts.RegularExpressionLiteral).text)
+      const isDevtoolsRegExpCtor =
+        (ts.isNewExpression(n) || ts.isCallExpression(n)) &&
+        ts.isIdentifier(n.expression) &&
+        n.expression.text === 'RegExp' &&
+        Boolean(n.arguments?.[0]) &&
+        ts.isStringLiteralLike(n.arguments![0]) &&
+        /\/devtools\//.test((n.arguments![0] as ts.StringLiteralLike).text)
+      if ((isDevtoolsRegexLiteral || isDevtoolsRegExpCtor) && !SSOT_OWNERS.urlSanitize.has(id)) {
         report('ssot: DevTools URL redaction regex must live in core/url-sanitize.ts')
       }
       if (ts.isFunctionDeclaration(n) && n.name) {
-        const diffOwner = SSOT_OWNERS.diffIdentityFns.get(n.name.text)
-        if (diffOwner && id !== diffOwner) report(`ssot: ${n.name.text} must live in ${diffOwner}`)
-        const browserOwner = SSOT_OWNERS.browserSharedFns.get(n.name.text)
-        if (browserOwner && id !== browserOwner) report(`ssot: ${n.name.text} must live in ${browserOwner}`)
+        const owner = SSOT_OWNERS.ownedFns.get(n.name.text)
+        if (owner && id !== owner) report(`ssot: ${n.name.text} must live in ${owner}`)
       }
       if (
-        /^adapters\/web\/extractor\/wire\/.+\/decode\.ts$/.test(id) &&
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.initializer &&
+        (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+      ) {
+        const owner = SSOT_OWNERS.ownedFns.get(n.name.text)
+        if (owner && id !== owner) report(`ssot: ${n.name.text} must live in ${owner}`)
+      }
+      if (
+        /^adapters\/web\/extractor\/wire\/(?:.+\/)?decode(?:-extended)?\.ts$/.test(id) &&
         ts.isPropertyAccessExpression(n) &&
         ts.isIdentifier(n.expression) &&
         n.expression.text === 'JSON' &&
@@ -215,7 +242,7 @@ export function violations(root:string) {
     active.delete(f);done.add(f)
   }
   const tier=(id:string)=>{
-    if (/^core\/(rails[./]|rules\/|optical\/|dynamic\/|attribution\/|types\/l0\/|(?:rule-catalog|finding-collector|crops|offscreen-redline|pixel-fallback|spacing-rules|dom-rules|layer-rules|pill-optical)\.ts$)/.test(id)) return 0
+    if (/^core\/(rails[./]|rules\/|optical\/|dynamic\/|attribution\/|types\/l0\/|(?:rule-catalog|rule-copy|finding-collector|crops|offscreen-redline|pixel-fallback|spacing-rules|dom-rules|layer-rules|pill-optical)\.ts$)/.test(id)) return 0
     if (/^core\/(guidelines\/|types\/l1\/|(?:guideline-catalog|target-guidelines)\.ts$)/.test(id)) return 1
     if (/^core\/(tokens\/|types\/l2\/)/.test(id)) return 2
     if (/^core\/(advisories\/|types\/l3\/)/.test(id)) return 3

@@ -218,6 +218,11 @@ async function main() {
         'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper dev (use `caliper mobile` instead)',
       );
     }
+    if (parsed.explicitMacosFlagsUsed) {
+      throw new RangeError(
+        'macOS-only flags (--capture, --pid, --bundle-id, --window-id, --window-title, --include-screenshot, --geometry-mode, --max-depth, --max-nodes, --no-redact-inputs) are not supported by caliper dev (use `caliper macos` instead)',
+      );
+    }
     const devCommand = parsed.positionals[0] ?? fileCfg.devCommand;
     if (!devCommand) {
       throw new Error('caliper dev requires a server command, e.g. caliper dev "pnpm dev" --port 5173');
@@ -257,6 +262,16 @@ async function main() {
     if (parsed.explicitMobileFlagsUsed) {
       throw new RangeError(
         'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper scan (use `caliper mobile` instead)',
+      );
+    }
+    if (parsed.explicitMacosFlagsUsed) {
+      throw new RangeError(
+        'macOS-only flags (--capture, --pid, --bundle-id, --window-id, --window-title, --include-screenshot, --geometry-mode, --max-depth, --max-nodes, --no-redact-inputs) are not supported by caliper scan (use `caliper macos` instead)',
+      );
+    }
+    if (parsed.explicitDevFlagsUsed) {
+      throw new RangeError(
+        'Dev-only flags (--port, --routes, --cwd) are not supported by caliper scan (use `caliper dev` instead)',
       );
     }
     if (parsed.positionals.length === 0) {

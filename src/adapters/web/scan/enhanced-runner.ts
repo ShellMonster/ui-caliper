@@ -3,11 +3,8 @@ import { resolve } from 'node:path';
 import type { BrowserContext } from 'playwright';
 import { VIEWPORT_PRESETS } from '../../../core/geometry.js';
 import {
-  validateColorSchemeOption,
-  validateConsentModeOption,
-  validateCoverageModeOption,
-  validateReadOnlyCdpConflicts,
-  validateWebTimingBounds,
+  DEFAULT_WEB_NAV_TIMEOUT_MS,
+  validateExtendedWebRequestOptions,
 } from '../../../core/options-validation.js';
 import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
@@ -28,9 +25,11 @@ import {
   summarizeStorageStateKeys,
   type LoadedStorageState,
 } from '../coverage/session.js';
-import { validateDynamicDispatchPlan } from '../dynamic/dispatch.js';
-import { runFocusProbe, type FocusProbeTarget } from '../dynamic/focus.js';
-import { runResponsiveSweep } from '../dynamic/sweep.js';
+import {
+  dispatchDynamicProbes,
+  validateDynamicDispatchPlan,
+} from '../dynamic/dispatch.js';
+import type { FocusProbeTarget } from '../dynamic/focus.js';
 import type { DomExtractOptions } from '../extractor/wire/types.js';
 import { evalLayerProbe } from '../layer-probe/invoke.js';
 import type { DiscoveredInitialOverlay } from '../layer-probe/types.js';
@@ -81,26 +80,10 @@ export function hasEnhancedOr084Options(options: ExtendedScanRequest): boolean {
 }
 
 function validateEnhancedOptionTypes(options: ExtendedScanRequest): void {
-  for (const key of [
-    'fullPage',
-    'opticalV2',
-    'focusProbe',
-    'responsiveSweep',
-    'rootCause',
-  ] as const) {
-    if (options[key] !== undefined && typeof options[key] !== 'boolean') {
-      throw new TypeError(`${key} must be a boolean, got ${typeof options[key]}`);
-    }
-  }
-  validateCoverageModeOption(options.coverageMode);
-  validateColorSchemeOption(options.colorScheme);
-  validateConsentModeOption(options.consentMode);
-  validateWebTimingBounds({ budgetMs: options.budgetMs });
-  validateReadOnlyCdpConflicts({
-    cdpUrl: options.cdpUrl,
-    beforeScan: options.beforeScan,
-    localStorageInit: options.localStorageInit,
-    layerInteractions: options.layerInteractions,
+  validateExtendedWebRequestOptions({
+    ...options,
+    advisories: options.analyzerOptions?.advisories,
+    surface: options.analyzerOptions?.surface,
   });
 }
 
@@ -185,23 +168,8 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
     cdpUrl: options.cdpUrl,
   });
 
-  const navTimeoutMs = options.budgetMs ?? options.timeoutMs ?? 25_000;
-  if (
-    typeof navTimeoutMs !== 'number' ||
-    !Number.isFinite(navTimeoutMs) ||
-    navTimeoutMs < 1_000 ||
-    navTimeoutMs > 120_000
-  ) {
-    throw new RangeError(
-      `timeoutMs/budgetMs must be a finite number in [1000, 120000], got ${String(navTimeoutMs)}`,
-    );
-  }
+  const navTimeoutMs = options.budgetMs ?? options.timeoutMs ?? DEFAULT_WEB_NAV_TIMEOUT_MS;
   const waitMs = options.waitAfterLoadMs ?? 0;
-  if (typeof waitMs !== 'number' || !Number.isFinite(waitMs) || waitMs < 0 || waitMs > 60_000) {
-    throw new RangeError(
-      `waitAfterLoadMs must be a finite number in [0, 60000], got ${String(waitMs)}`,
-    );
-  }
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;
   const protectedInputs: ProtectedInput[] = [...(options.protectedInputPaths ?? [])];
@@ -418,27 +386,39 @@ export async function runEnhancedScanPlan(options: ExtendedScanRequest): Promise
           verifyMainDocument(main, options.allowHttpErrorStatus);
           deadline.setPhase('analysis');
 
-          // Optional focus probe & responsive sweep on fold 0
-          let focusResult =
-            foldIndex === 0 && options.focusProbe === true
-              ? await runFocusProbe(page, {
-                  targets: selectFocusProbeTargets(extracted.capture.atoms),
-                  viewport: extracted.capture.viewport,
-                  scaleFactor: 2,
-                  occlusionMasks: extracted.capture.opticalOcclusions,
-                  lang: resolvedLang,
-                })
-              : undefined;
-
-          const sweepResult =
-            foldIndex === 0 && options.responsiveSweep === true
-              ? await runResponsiveSweep(page, {
-                  height: vp.height,
-                  analyzerOptions: options.analyzerOptions,
+          // Optional focus probe & responsive sweep on fold 0 via shared dynamic dispatcher
+          const dynamicRes =
+            foldIndex === 0 && (options.focusProbe === true || options.responsiveSweep === true)
+              ? await dispatchDynamicProbes(page, {
+                  focusProbe: options.focusProbe === true,
+                  responsiveSweep: options.responsiveSweep === true,
+                  folds: plan.folds,
+                  exploreLayers: options.exploreLayers,
+                  cdpUrl: options.cdpUrl,
                   lang: resolvedLang,
                   collectDynamicFn: collectDynamic,
+                  ...(options.focusProbe === true
+                    ? {
+                        focusOptions: {
+                          targets: selectFocusProbeTargets(extracted.capture.atoms),
+                          viewport: extracted.capture.viewport,
+                          scaleFactor: 2,
+                          occlusionMasks: extracted.capture.opticalOcclusions,
+                        },
+                      }
+                    : {}),
+                  ...(options.responsiveSweep === true
+                    ? {
+                        sweepOptions: {
+                          height: vp.height,
+                          analyzerOptions: options.analyzerOptions,
+                        },
+                      }
+                    : {}),
                 })
               : undefined;
+          let focusResult = dynamicRes?.focus;
+          const sweepResult = dynamicRes?.sweep;
 
           const filePrefix = `${sanitizeArtifactSlug(vp.id)}_${scheme ?? 'def'}_f${foldIndex}_${ord}_${sanitizeArtifactSlug(redactEndpointUrl(url))}_${scanId}`;
           const viewOptions = (prefix: string): OpenPageOptions => ({

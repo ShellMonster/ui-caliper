@@ -3,7 +3,7 @@ import type {
   ProbeVerdict,
 } from '../../core/types/l0/extensions.js';
 import type { ScanView, ViewProvenance } from '../../core/types/scan.js';
-import { diffSlotFindings, indexViewsBySlot } from '../diff-core.js';
+import { diffSlotFindings, indexViewsBySlot, verifyProvenancePair } from '../diff-core.js';
 import type { FindingChange } from '../finding-evidence.js';
 
 export type { ViewProvenance };
@@ -150,111 +150,6 @@ function evaluateViewCoverageSignature(
     c.optical.executed,
     c.optical.disabledReason,
   ]);
-}
-
-function verifyProvenancePair(
-  lv: DiffableScanView,
-  rv: DiffableScanView,
-  beforeTotalViews: number,
-  afterTotalViews: number,
-  reasons: Set<string>,
-): boolean {
-  const lp = lv.provenance;
-  const rp = rv.provenance;
-  if (!lp || !rp) {
-    reasons.add('missing-configuration-provenance');
-    return false;
-  }
-
-  let ok = true;
-  if ((lp.reportSchemaVersion as number) !== 2 || (rp.reportSchemaVersion as number) !== 2) {
-    reasons.add('unsupported-report-schema-version');
-    ok = false;
-  }
-  if (typeof lp.complete !== 'boolean' || typeof rp.complete !== 'boolean' || !lp.complete || !rp.complete) {
-    reasons.add('incomplete-plan-provenance');
-    ok = false;
-  }
-  const checkEq = (a: unknown, b: unknown, reason: string): void => {
-    if (a !== b) {
-      reasons.add(reason);
-      ok = false;
-    }
-  };
-  if (!Number.isInteger(lp.ordinal) || !Number.isInteger(rp.ordinal) || lp.ordinal !== rp.ordinal) {
-    reasons.add('ordinal-mismatch');
-    ok = false;
-  }
-  if (
-    !Number.isInteger(lp.planned) ||
-    !Number.isInteger(rp.planned) ||
-    lp.planned !== rp.planned ||
-    lp.planned !== beforeTotalViews ||
-    rp.planned !== afterTotalViews
-  ) {
-    reasons.add('planned-count-mismatch');
-    ok = false;
-  }
-  checkEq(lp.configurationKey, rp.configurationKey, 'configuration-mismatch');
-  checkEq(lp.detectorVersion, rp.detectorVersion, 'detector-version-mismatch');
-  checkEq(lp.planKey, rp.planKey, 'plan-key-mismatch');
-  checkEq(lp.urlFingerprint, rp.urlFingerprint, 'url-fingerprint-mismatch');
-  checkEq(lp.sessionFingerprint, rp.sessionFingerprint, 'session-state-mismatch');
-
-  const lk = lp.key;
-  const rk = rp.key;
-  if (!lk || !rk || typeof lk !== 'object' || typeof rk !== 'object') {
-    reasons.add('missing-observation-key');
-    return false;
-  }
-  if (!Number.isInteger(lk.ordinal) || !Number.isInteger(rk.ordinal) || lk.ordinal !== rk.ordinal) {
-    reasons.add('ordinal-mismatch');
-    ok = false;
-  }
-  checkEq(lk.requested, rk.requested, 'requested-url-mismatch');
-  checkEq(lk.effective, rk.effective, 'effective-url-mismatch');
-  checkEq(lk.platform, rk.platform, 'platform-mismatch');
-  checkEq(lk.profile, rk.profile, 'profile-mismatch');
-  if (
-    lk.width !== rk.width ||
-    lk.height !== rk.height ||
-    (lv.scaleFactor ?? 1) !== (rv.scaleFactor ?? 1)
-  ) {
-    reasons.add('viewport-or-dpr-mismatch');
-    ok = false;
-  }
-  checkEq(lk.scheme, rk.scheme, 'color-scheme-mismatch');
-  checkEq(lk.motion, rk.motion, 'motion-preference-mismatch');
-  if (!Number.isInteger(lk.step) || !Number.isInteger(rk.step) || lk.step !== rk.step) {
-    reasons.add('step-mismatch');
-    ok = false;
-  }
-  if (!Number.isInteger(lk.fold) || !Number.isInteger(rk.fold) || lk.fold !== rk.fold) {
-    reasons.add('fold-mismatch');
-    ok = false;
-  }
-  if (
-    typeof lk.scrollX !== 'number' ||
-    !Number.isFinite(lk.scrollX) ||
-    typeof rk.scrollX !== 'number' ||
-    !Number.isFinite(rk.scrollX) ||
-    typeof lk.scrollY !== 'number' ||
-    !Number.isFinite(lk.scrollY) ||
-    typeof rk.scrollY !== 'number' ||
-    !Number.isFinite(rk.scrollY)
-  ) {
-    reasons.add('invalid-scroll-position');
-    ok = false;
-  } else if (Math.abs(lk.scrollX - rk.scrollX) > 4 || Math.abs(lk.scrollY - rk.scrollY) > 4) {
-    reasons.add('scroll-position-mismatch');
-    ok = false;
-  }
-  if (JSON.stringify(lk.layerPath) !== JSON.stringify(rk.layerPath)) {
-    reasons.add('layer-path-mismatch');
-    ok = false;
-  }
-
-  return ok;
 }
 
 function summarizeChanges(changes: readonly ExtendedFindingChange[]): DiffSummaryCounts {

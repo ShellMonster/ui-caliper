@@ -5,9 +5,7 @@ import { assertNoUnsupportedDeferredOptions } from '../../../core/evidence/confi
 import { VIEWPORT_PRESETS } from '../../../core/geometry.js';
 import {
   DEFAULT_WEB_NAV_TIMEOUT_MS,
-  validateAdvisoryProfileOption,
-  validateSurfaceOption,
-  validateWebTimingBounds,
+  validateExtendedWebRequestOptions,
 } from '../../../core/options-validation.js';
 import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
@@ -64,20 +62,14 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
   }
   const waitMs = options.waitAfterLoadMs ?? 0;
   const navTimeoutMs = options.timeoutMs ?? DEFAULT_WEB_NAV_TIMEOUT_MS;
-  validateWebTimingBounds({ waitAfterLoadMs: waitMs, timeoutMs: navTimeoutMs });
+  validateExtendedWebRequestOptions({
+    ...options,
+    waitAfterLoadMs: waitMs,
+    timeoutMs: navTimeoutMs,
+    advisories: options.analyzerOptions?.advisories,
+    surface: options.analyzerOptions?.surface,
+  });
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
-  if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
-    throw new TypeError(
-      `isolateWatermarks must be a boolean, got ${typeof options.isolateWatermarks}`,
-    );
-  }
-  if (options.extendedChecks !== undefined && typeof options.extendedChecks !== 'boolean') {
-    throw new TypeError(
-      `extendedChecks must be a boolean, got ${typeof options.extendedChecks}`,
-    );
-  }
-  validateAdvisoryProfileOption(options.analyzerOptions?.advisories, 'advisories');
-  validateSurfaceOption(options.analyzerOptions?.surface, 'surface');
 
   if (hasEnhancedOr084Options(options)) {
     const planRes = await runEnhancedScanPlan(options);

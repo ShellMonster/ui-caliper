@@ -7,8 +7,9 @@ import {
   resolveNativeSafeArea,
   type NativeCaptureMeasurements,
 } from '../native-bounds-evidence.js';
+import type { PinnedFileIdentity } from '../../runtime/safe-fs.js';
 import { computeSharedFrameOpticalOcclusions } from '../native-layer-occlusions.js';
-import { readBoundedFileBuffer } from '../native-xml-scanner.js';
+import { readBoundedFileWithIdentity } from '../native-xml-scanner.js';
 import { parseIosAccessibilityTree } from './extract.js';
 import { parseIosLayersWithRelations } from './layers.js';
 import {
@@ -53,6 +54,7 @@ export async function loadIosDumpSnapshots(options: {
   readonly parseOptions?: Omit<IosParseOptions, 'screenWidthPt' | 'screenHeightPt'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
   readonly layoutMargins?: LayoutMargins;
+  readonly pinnedInputs?: PinnedFileIdentity[];
 }): Promise<CaptureSnapshot[]> {
   const validatedTopScale = validateOptionalPositive(
     options.splitDetectedLayers === false
@@ -70,17 +72,23 @@ export async function loadIosDumpSnapshots(options: {
   );
   const explicitScale = validatedTopScale ?? validatedParseScale;
 
-  const rawTree = (
-    await readBoundedFileBuffer(options.treePath, MAX_IOS_TREE_BYTES, 'iOS tree file')
-  ).toString('utf8');
+  const treeRead = await readBoundedFileWithIdentity(
+    options.treePath,
+    MAX_IOS_TREE_BYTES,
+    'iOS tree file',
+  );
+  options.pinnedInputs?.push(treeRead.pinned);
+  const rawTree = treeRead.buffer.toString('utf8');
 
   let rawScreenshotPng: Buffer | undefined;
   if (options.screenshotPath) {
-    rawScreenshotPng = await readBoundedFileBuffer(
+    const pngRead = await readBoundedFileWithIdentity(
       options.screenshotPath,
       MAX_PNG_INPUT_BYTES,
       'iOS screenshot file',
     );
+    options.pinnedInputs?.push(pngRead.pinned);
+    rawScreenshotPng = pngRead.buffer;
   }
 
   const img = rawScreenshotPng ? decodePng(rawScreenshotPng) : undefined;

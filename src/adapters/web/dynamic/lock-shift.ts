@@ -11,6 +11,7 @@ import {
   type DynamicCollectResult,
   type DynamicLandmarkSnapshot,
 } from '../extractor/wire/dynamic/decode.js';
+import { collectDynamic } from '../programs/collectDynamic.js';
 import { waitAnimationFramesInBrowser } from '../programs/waitAnimationFramesInBrowser.js';
 
 export interface RunLockShiftProbeOptions {
@@ -30,77 +31,6 @@ export interface LockShiftProbeRunResult {
   readonly before: LockShiftSnapshot;
   readonly open: LockShiftSnapshot;
   readonly restored: LockShiftSnapshot;
-}
-
-function defaultLandmarksCollectorInPage(): DynamicCollectResult {
-  const docEl = document.documentElement;
-  const bodyEl = document.body;
-  const rootStyle = docEl ? window.getComputedStyle(docEl) : null;
-  const bodyStyle = bodyEl ? window.getComputedStyle(bodyEl) : null;
-  const r2 = (n: number) => Math.round(n * 100) / 100;
-  const matched = document.querySelectorAll(
-    'header,nav,main,aside,footer,[role="banner"],[role="navigation"],[role="main"],[role="complementary"],[role="contentinfo"]',
-  );
-  const landmarks: Array<{
-    selector: string;
-    role: string;
-    tag: string;
-    position: string;
-    rect: {
-      left: number;
-      top: number;
-      right: number;
-      bottom: number;
-      width: number;
-      height: number;
-      midX: number;
-      midY: number;
-    };
-  }> = [];
-  for (let i = 0; i < matched.length && landmarks.length < 32; i++) {
-    const el = matched[i];
-    if (el.closest('dialog[open],[role="dialog"],[role="alertdialog"]')) continue;
-    const cs = window.getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
-    const r = el.getBoundingClientRect();
-    if (r.width < 16 || r.height < 16) continue;
-    const sel = el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}:nth-of-type(${i + 1})`;
-    landmarks.push({
-      selector: sel,
-      role: el.getAttribute('role') || el.tagName.toLowerCase(),
-      tag: el.tagName.toLowerCase(),
-      position: cs.position || 'static',
-      rect: {
-        left: r2(r.left),
-        top: r2(r.top),
-        right: r2(r.right),
-        bottom: r2(r.bottom),
-        width: r2(r.width),
-        height: r2(r.height),
-        midX: r2(r.left + r.width / 2),
-        midY: r2(r.top + r.height / 2),
-      },
-    });
-  }
-  const innerWidth = r2(window.innerWidth);
-  const clientWidth = r2(docEl ? docEl.clientWidth : innerWidth);
-  return {
-    wireVersion: 2,
-    landmarks: {
-      innerWidth,
-      innerHeight: r2(window.innerHeight),
-      clientWidth,
-      scrollbarWidthPx: r2(Math.max(0, innerWidth - clientWidth)),
-      scrollX: r2(window.scrollX),
-      scrollY: r2(window.scrollY),
-      direction: rootStyle?.direction === 'rtl' ? 'rtl' : 'ltr',
-      rootScrollbarGutter: (rootStyle?.getPropertyValue('scrollbar-gutter') ?? '').trim(),
-      rootOverflowY: (rootStyle?.overflowY ?? '').trim(),
-      bodyOverflowY: (bodyStyle?.overflowY ?? '').trim(),
-      landmarks,
-      truncated: false,
-    },
-  };
 }
 
 function toLockShiftSnapshot(url: string, snap: DynamicLandmarkSnapshot): LockShiftSnapshot {
@@ -124,13 +54,11 @@ async function captureLandmarkSnapshot(
   page: Page,
   collectDynamicFn?: (opts?: DynamicCollectOptions) => DynamicCollectResult,
 ): Promise<LockShiftSnapshot> {
-  const raw = collectDynamicFn
-    ? await page.evaluate(collectDynamicFn, {
-        includeStyles: false,
-        includeLandmarks: true,
-        includeMediaQueries: false,
-      })
-    : await page.evaluate(defaultLandmarksCollectorInPage);
+  const raw = await page.evaluate(collectDynamicFn ?? collectDynamic, {
+    includeStyles: false,
+    includeLandmarks: true,
+    includeMediaQueries: false,
+  });
   const decoded = decodeDynamic(raw);
   if (!decoded.landmarks) {
     throw new Error('Dynamic landmarks collector returned no landmark snapshot');

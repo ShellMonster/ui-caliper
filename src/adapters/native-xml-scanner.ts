@@ -1,4 +1,7 @@
-import { readBoundedRegularFile } from '../runtime/safe-fs.js';
+import {
+  readBoundedRegularFile,
+  type BoundedReadResult,
+} from '../runtime/safe-fs.js';
 
 export const DEFAULT_MAX_NATIVE_TREE_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_NATIVE_TREE_NODES = 50_000;
@@ -205,6 +208,23 @@ export function scanBoundedXmlTree(
 }
 
 /**
+ * Reads a regular file into a Buffer + pinned `dev:ino` identity via `runtime/safe-fs.ts`
+ * bounded chunked fd read (`O_NONBLOCK | O_NOFOLLOW`, reading at most `maxBytes + 1` bytes).
+ */
+export async function readBoundedFileWithIdentity(
+  filePath: string,
+  maxBytes: number,
+  label: string,
+  options?: { readonly allowEmpty?: boolean },
+): Promise<BoundedReadResult> {
+  return readBoundedRegularFile(filePath, {
+    maxBytes,
+    label,
+    allowEmpty: options?.allowEmpty ?? false,
+  });
+}
+
+/**
  * Reads a regular file into a Buffer via `runtime/safe-fs.ts` bounded chunked fd read
  * (`O_NONBLOCK | O_NOFOLLOW`, reading at most `maxBytes + 1` bytes).
  */
@@ -214,10 +234,6 @@ export async function readBoundedFileBuffer(
   label: string,
   options?: { readonly allowEmpty?: boolean },
 ): Promise<Buffer> {
-  const { buffer } = await readBoundedRegularFile(filePath, {
-    maxBytes,
-    label,
-    allowEmpty: options?.allowEmpty ?? false,
-  });
+  const { buffer } = await readBoundedFileWithIdentity(filePath, maxBytes, label, options);
   return buffer;
 }

@@ -2,7 +2,8 @@ import { resolve } from 'node:path';
 import { framePixels, MAX_PNG_INPUT_BYTES } from '../../../core/png-codec.js';
 import type { DeviceInfo } from '../../../core/types/base.js';
 import type { PerfStats } from '../../../core/types/l0/metrics.js';
-import { readBoundedFileBuffer } from '../../native-xml-scanner.js';
+import type { PinnedFileIdentity } from '../../../runtime/safe-fs.js';
+import { readBoundedFileWithIdentity } from '../../native-xml-scanner.js';
 import { redactMacOSAXNodeTree } from '../protocol/ax.js';
 import { parseMacOSCaptureResponse } from '../protocol/parse.js';
 import {
@@ -237,17 +238,20 @@ export function adaptMacOSCaptureResponse(
  * `screenshot.filePath` embedded inside the JSON is treated as untrusted metadata and is never opened.
  */
 export async function loadMacOSOfflineSnapshot(
-  options: MacOSOfflineLoadOptions,
+  options: MacOSOfflineLoadOptions & { readonly pinnedInputs?: PinnedFileIdentity[] },
 ): Promise<MacOSCaptureSnapshot> {
   const jsonPath = resolve(options.captureJsonPath);
   const maxBytes = options.parseOptions?.maxBytes ?? MAX_MACOS_CAPTURE_BYTES;
   let rawJson: string;
   try {
-    rawJson = (
-      await readBoundedFileBuffer(jsonPath, maxBytes, 'macOS capture JSON file', {
-        allowEmpty: true,
-      })
-    ).toString('utf8');
+    const jsonRead = await readBoundedFileWithIdentity(
+      jsonPath,
+      maxBytes,
+      'macOS capture JSON file',
+      { allowEmpty: true },
+    );
+    options.pinnedInputs?.push(jsonRead.pinned);
+    rawJson = jsonRead.buffer.toString('utf8');
   } catch (err) {
     if (err instanceof RangeError) {
       throw new MacOSCaptureAdapterError('payload_too_large', err.message);
@@ -265,11 +269,13 @@ export async function loadMacOSOfflineSnapshot(
   if (options.screenshotPath !== undefined) {
     const pngPath = resolve(options.screenshotPath);
     try {
-      screenshotPng = await readBoundedFileBuffer(
+      const pngRead = await readBoundedFileWithIdentity(
         pngPath,
         MAX_PNG_INPUT_BYTES,
         'Explicit screenshot PNG file',
       );
+      options.pinnedInputs?.push(pngRead.pinned);
+      screenshotPng = pngRead.buffer;
     } catch (err) {
       if (err instanceof RangeError) {
         throw new MacOSCaptureAdapterError('invalid_screenshot_png', err.message);

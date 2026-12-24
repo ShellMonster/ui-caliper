@@ -8,6 +8,7 @@ import {
   validatePopoverLayerRuleOptions,
 } from '../core/layer-rules.js';
 import type { PillOpticalOptions } from '../core/optical/primitives.js';
+import type { PinnedFileIdentity } from '../runtime/safe-fs.js';
 import { analyzeCaptureSnapshot, protectNativeInputs, type ProtectedInput, writeNativeReports } from '../runtime/node-pipeline.js';
 import type { SpacingRuleOptions } from '../core/rules/spacing/context.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang } from '../core/types/base.js';
@@ -120,6 +121,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
   let snapshots: CaptureSnapshot[];
   let outDir: string | undefined;
   let checkOutputPath: Awaited<ReturnType<typeof protectNativeInputs>> | undefined;
+  const pinnedInputs: PinnedFileIdentity[] = [];
   const artifactErrors: string[] = [];
   const results: PageScanResult[] = [];
   async function analyzeLayer(snapshot: CaptureSnapshot) {
@@ -161,6 +163,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
           splitDetectedLayers,
           parseOptions: { lang: resolvedLang },
           nativeMeasurements: options.nativeMeasurements,
+          pinnedInputs,
         });
       } else {
         snapshots = await loadIosDumpSnapshots({
@@ -171,6 +174,7 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
           splitDetectedLayers,
           parseOptions: { lang: resolvedLang },
           nativeMeasurements: options.nativeMeasurements,
+          pinnedInputs,
         });
       }
     } else if (options.platform === 'android') {
@@ -200,8 +204,8 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
     checkOutputPath = outDir
       ? await protectNativeInputs([
           ...(options.protectedInputPaths ?? []),
-          options.treePath,
-          options.screenshotPath,
+          ...pinnedInputs,
+          ...(pinnedInputs.length === 0 ? [options.treePath, options.screenshotPath] : []),
           ...(options.extraLayers ?? []).flatMap((layer) => [layer.treePath, layer.screenshotPath]),
         ])
       : undefined;

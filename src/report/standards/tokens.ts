@@ -91,7 +91,7 @@ export function renderTokensV2HtmlSection(
   const rows = result.violations
     .map(
       (v) =>
-        `<tr><td><code>${escapeHtml(v.ruleId)}</code></td><td>${escapeHtml(v.basis)}</td><td>${escapeHtml(formatViolationDetail(v))}</td><td><code>${escapeHtml(v.atomIds.join(', '))}</code></td></tr>`,
+        `<tr><td><code>${escapeHtml(v.ruleId)}</code></td><td>${escapeHtml(v.basis)}</td><td>${escapeHtml(formatViolationDetail(v, lang))}</td><td><code>${escapeHtml(v.atomIds.join(', '))}</code></td></tr>`,
     )
     .join('');
 

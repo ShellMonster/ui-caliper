@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
+import { readBoundedRegularFile } from '../../runtime/safe-fs.js';
 import { buildMacOSSnapshot } from './mapper/snapshot.js';
 import { parseMacOSCaptureResponse } from './protocol/parse.js';
 import { validateMacOSTargetEvidence } from './protocol/target.js';
@@ -339,15 +340,20 @@ export async function captureMacOSWindow(
 
     let screenshotPng: Buffer | undefined;
     if (ownedTempPngPath && response.screenshot.status === 'captured') {
-      const pngStat = await stat(ownedTempPngPath);
-      if (pngStat.size === 0 || pngStat.size > MAX_PNG_INPUT_BYTES) {
-        throw new MacOSCaptureAdapterError(
-          'invalid_screenshot_png',
-          `Captured PNG size ${pngStat.size} bytes is outside (0, ${MAX_PNG_INPUT_BYTES}]`,
-          { captureResponse: response },
-        );
+      try {
+        const readRes = await readBoundedRegularFile(ownedTempPngPath, {
+          maxBytes: MAX_PNG_INPUT_BYTES,
+          label: 'Captured macOS PNG',
+        });
+        screenshotPng = readRes.buffer;
+      } catch (err) {
+        if (err instanceof RangeError || err instanceof TypeError) {
+          throw new MacOSCaptureAdapterError('invalid_screenshot_png', err.message, {
+            captureResponse: response,
+          });
+        }
+        throw err;
       }
-      screenshotPng = await readFile(ownedTempPngPath);
     }
 
     const snapshot = buildMacOSSnapshot(response, {

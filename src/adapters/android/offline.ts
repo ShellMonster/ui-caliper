@@ -1,8 +1,9 @@
 import { decodePng, framePixels, MAX_PNG_INPUT_BYTES } from '../../core/png-codec.js';
 import type { CaptureSnapshot } from '../../core/types/analysis.js';
+import type { PinnedFileIdentity } from '../../runtime/safe-fs.js';
 import type { NativeCaptureMeasurements } from '../native-bounds-evidence.js';
 import { computeSharedFrameOpticalOcclusions } from '../native-layer-occlusions.js';
-import { readBoundedFileBuffer } from '../native-xml-scanner.js';
+import { readBoundedFileWithIdentity } from '../native-xml-scanner.js';
 import { parseAndroidUiAutomatorXml } from './extract.js';
 import { parseAndroidLayersWithRelations } from './layers.js';
 import { MAX_ANDROID_TREE_BYTES, type AndroidParseOptions } from './types.js';
@@ -41,20 +42,27 @@ export async function loadAndroidDumpSnapshots(options: {
   readonly splitDetectedLayers?: boolean;
   readonly parseOptions?: Omit<AndroidParseOptions, 'density' | 'screenWidthPx' | 'screenHeightPx'>;
   readonly nativeMeasurements?: NativeCaptureMeasurements;
+  readonly pinnedInputs?: PinnedFileIdentity[];
 }): Promise<CaptureSnapshot[]> {
-  const xml = (
-    await readBoundedFileBuffer(options.treePath, MAX_ANDROID_TREE_BYTES, 'Android tree file')
-  ).toString('utf8');
+  const treeRead = await readBoundedFileWithIdentity(
+    options.treePath,
+    MAX_ANDROID_TREE_BYTES,
+    'Android tree file',
+  );
+  options.pinnedInputs?.push(treeRead.pinned);
+  const xml = treeRead.buffer.toString('utf8');
 
   let rawScreenshotPng: Buffer | undefined;
   let screenWidthPx: number | undefined = options.screenWidthPx;
   let screenHeightPx: number | undefined = options.screenHeightPx;
   if (options.screenshotPath) {
-    rawScreenshotPng = await readBoundedFileBuffer(
+    const pngRead = await readBoundedFileWithIdentity(
       options.screenshotPath,
       MAX_PNG_INPUT_BYTES,
       'Android screenshot file',
     );
+    options.pinnedInputs?.push(pngRead.pinned);
+    rawScreenshotPng = pngRead.buffer;
     const img = decodePng(rawScreenshotPng);
     framePixels(options)?.set(rawScreenshotPng, img);
     screenWidthPx = img.width;

@@ -172,6 +172,108 @@ export function validateReadOnlyCdpConflicts(input: ReadOnlyCdpConflictInput): v
   }
 }
 
+/**
+ * Shared fold normalization & mutual-exclusion check for `planCoverage` and `parseCoverageOptions`.
+ */
+export function normalizeCoverageFolds(
+  folds: unknown,
+  fullPage: unknown,
+): { readonly folds: number; readonly fullPageApplied: boolean } {
+  if (fullPage !== undefined && typeof fullPage !== 'boolean') {
+    throw new TypeError(`fullPage must be a boolean, got ${typeof fullPage}`);
+  }
+  if (folds !== undefined && fullPage === true) {
+    throw new RangeError('folds and fullPage are mutually exclusive');
+  }
+  if (folds !== undefined) {
+    if (
+      typeof folds !== 'number' ||
+      !Number.isInteger(folds) ||
+      folds < MIN_FOLDS ||
+      folds > MAX_FOLDS
+    ) {
+      throw new RangeError(`folds must be an integer in ${MIN_FOLDS}..${MAX_FOLDS}`);
+    }
+    return { folds, fullPageApplied: false };
+  }
+  if (fullPage === true) {
+    return { folds: FULL_PAGE_FOLD_CAP, fullPageApplied: true };
+  }
+  return { folds: 1, fullPageApplied: false };
+}
+
+export interface ExtendedWebRequestOptionInput {
+  readonly coverageMode?: unknown;
+  readonly colorScheme?: unknown;
+  readonly consentMode?: unknown;
+  readonly folds?: unknown;
+  readonly fullPage?: unknown;
+  readonly opticalV2?: unknown;
+  readonly focusProbe?: unknown;
+  readonly responsiveSweep?: unknown;
+  readonly rootCause?: unknown;
+  readonly extendedChecks?: unknown;
+  readonly isolateWatermarks?: unknown;
+  readonly allowHttpErrorStatus?: unknown;
+  readonly waitForFonts?: unknown;
+  readonly sharedSession?: unknown;
+  readonly mobileEmulation?: unknown;
+  readonly waitAfterLoadMs?: unknown;
+  readonly timeoutMs?: unknown;
+  readonly budgetMs?: unknown;
+  readonly advisories?: unknown;
+  readonly surface?: unknown;
+  readonly cdpUrl?: string;
+  readonly beforeScan?: unknown;
+  readonly localStorageInit?: Readonly<Record<string, string>>;
+  readonly layerInteractions?: readonly unknown[];
+}
+
+/**
+ * Shared validation for `scanUrls` (`batch.ts`) and `scanPlan` (`enhanced-runner.ts`) so
+ * invalid enums, non-boolean flags, `NaN` timing values, and read-only CDP conflicts are
+ * always rejected regardless of which SDK entrypoint is called.
+ */
+export function validateExtendedWebRequestOptions(input: ExtendedWebRequestOptionInput): void {
+  for (const key of [
+    'fullPage',
+    'opticalV2',
+    'focusProbe',
+    'responsiveSweep',
+    'rootCause',
+    'extendedChecks',
+    'isolateWatermarks',
+    'allowHttpErrorStatus',
+    'waitForFonts',
+    'sharedSession',
+    'mobileEmulation',
+  ] as const) {
+    const v = input[key];
+    if (v !== undefined && typeof v !== 'boolean') {
+      throw new TypeError(`${key} must be a boolean, got ${typeof v}`);
+    }
+  }
+  validateCoverageModeOption(input.coverageMode);
+  validateColorSchemeOption(input.colorScheme);
+  validateConsentModeOption(input.consentMode);
+  validateAdvisoryProfileOption(input.advisories, 'advisories');
+  validateSurfaceOption(input.surface, 'surface');
+  if (input.folds !== undefined || input.fullPage === true) {
+    normalizeCoverageFolds(input.folds, input.fullPage);
+  }
+  validateWebTimingBounds({
+    waitAfterLoadMs: input.waitAfterLoadMs,
+    timeoutMs: input.timeoutMs,
+    budgetMs: input.budgetMs,
+  });
+  validateReadOnlyCdpConflicts({
+    cdpUrl: input.cdpUrl,
+    beforeScan: input.beforeScan,
+    localStorageInit: input.localStorageInit,
+    layerInteractions: input.layerInteractions,
+  });
+}
+
 export interface DynamicProbeConflictInput {
   readonly cdpUrl?: unknown;
   readonly focusProbe?: boolean;

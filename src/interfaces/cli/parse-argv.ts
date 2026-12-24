@@ -58,6 +58,8 @@ export interface ParsedCliInvocation {
   readonly screenshotPath?: string;
   readonly validatedDensity?: number;
   readonly explicitMobileFlagsUsed: boolean;
+  readonly explicitMacosFlagsUsed: boolean;
+  readonly explicitDevFlagsUsed: boolean;
   readonly captureJsonPath?: string;
   readonly macosPid?: number;
   readonly macosBundleId?: string;
@@ -150,6 +152,8 @@ export async function parseCliScanArgs(
   let macosRedactInputValues: boolean | undefined;
   let explicitTimeout = false;
   let explicitMobileFlagsUsed = false;
+  let explicitMacosFlagsUsed = false;
+  let explicitDevFlagsUsed = false;
   let explicitWebOnly083FlagsUsed = false;
   const cliBoolFlags = new Map<string, boolean>();
   const setCliBool = (name: string, nextValue: boolean, webOnly = false): boolean => {
@@ -318,16 +322,22 @@ export async function parseCliScanArgs(
       explicitMobileFlagsUsed = true;
       treePath = consumeFlagValue(arg);
     } else if (arg === '--capture') {
+      explicitMacosFlagsUsed = true;
       captureJsonPath = consumeFlagValue(arg);
     } else if (arg === '--pid') {
+      explicitMacosFlagsUsed = true;
       macosPid = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--bundle-id') {
+      explicitMacosFlagsUsed = true;
       macosBundleId = consumeFlagValue(arg);
     } else if (arg === '--window-id') {
+      explicitMacosFlagsUsed = true;
       macosWindowId = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--window-title') {
+      explicitMacosFlagsUsed = true;
       macosWindowTitle = consumeFlagValue(arg);
     } else if (arg === '--include-screenshot') {
+      explicitMacosFlagsUsed = true;
       const next = rest[i + 1];
       if (next !== undefined && !next.startsWith('-')) {
         setMacosIncludeScreenshot(parseIncludeScreenshotValue(rest[++i]));
@@ -335,12 +345,15 @@ export async function parseCliScanArgs(
         setMacosIncludeScreenshot(true);
       }
     } else if (arg.startsWith('--include-screenshot=')) {
+      explicitMacosFlagsUsed = true;
       setMacosIncludeScreenshot(
         parseIncludeScreenshotValue(arg.slice('--include-screenshot='.length)),
       );
     } else if (arg === '--no-include-screenshot') {
+      explicitMacosFlagsUsed = true;
       setMacosIncludeScreenshot(false);
     } else if (arg === '--geometry-mode') {
+      explicitMacosFlagsUsed = true;
       const val = consumeFlagValue(arg).toLowerCase();
       if (val === 'clipped' || val === 'unclipped') {
         macosGeometryMode = val;
@@ -348,10 +361,13 @@ export async function parseCliScanArgs(
         throw new Error('--geometry-mode must be clipped | unclipped');
       }
     } else if (arg === '--max-depth') {
+      explicitMacosFlagsUsed = true;
       macosMaxDepth = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--max-nodes') {
+      explicitMacosFlagsUsed = true;
       macosMaxNodes = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--no-redact-inputs') {
+      explicitMacosFlagsUsed = true;
       macosRedactInputValues = false;
     } else if (arg === '--screenshot') {
       screenshotPath = consumeFlagValue(arg);
@@ -383,10 +399,13 @@ export async function parseCliScanArgs(
     } else if (arg === '--wait') {
       waitMs = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--port') {
+      explicitDevFlagsUsed = true;
       port = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--routes') {
+      explicitDevFlagsUsed = true;
       routesRaw = consumeFlagValue(arg);
     } else if (arg === '--cwd') {
+      explicitDevFlagsUsed = true;
       devCwd = resolve(consumeFlagValue(arg));
     } else if (arg === '--timeout') {
       explicitTimeout = true;
@@ -521,6 +540,8 @@ export async function parseCliScanArgs(
     screenshotPath,
     validatedDensity,
     explicitMobileFlagsUsed,
+    explicitMacosFlagsUsed,
+    explicitDevFlagsUsed,
     captureJsonPath,
     macosPid,
     macosBundleId,

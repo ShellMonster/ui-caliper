@@ -9,14 +9,14 @@
   - `src/core/` 仅可导入 `node:` 和解析后仍在内核内的相对路径，含类型和动态导入。禁止跨层模块扩充。`src/interfaces/request-schema.ts` 禁止导入适配器。递归 AST 守卫见 `test/architecture-ssot.test.ts`。
   - `src/adapters/` 的 Web 直接调用 `analyzeAtomsAndOptical`。原生端经 `src/runtime/node-pipeline.ts` 的 `analyzeCaptureSnapshot` 传入同一内核。runtime 负责原生图像及保护输入的报告写入，report 负责渲染、证据与覆盖率，interfaces 提供 CLI、MCP，`src/index.ts` 导出 SDK。
 - **四层输出严格隔离（L0 / L1 / L2 / L3）**。
-  - T0/L0 的 42 条缺陷规则以 `src/core/rule-catalog.ts` 的 `FINDING_RULES` 与 `RULE_CATALOG` 为单一真源，另支持 `--extended-checks` 启用的 4 条扩展 L0 检查（`EXTENDED_FINDING_RULES`）。规则适用端、轴、偏差类型与证据须同步。`responsive-stretch-overflow` 仅限 Web 和 macOS。
+  - T0/L0 的 42 条缺陷规则以 `src/core/rule-catalog.ts` 的 `FINDING_RULES`、`RULE_CATALOG` 与 `src/core/rule-copy.ts` 为单一真源，另支持 `--extended-checks` 启用的 4 条扩展 L0 检查（`EXTENDED_FINDING_RULES`）。规则适用端、轴、偏差类型与证据须同步。`responsive-stretch-overflow` 仅限 Web 和 macOS。
   - T1/L1 独立版本化，`GUIDELINE_CATALOG` v1 共 5 条（含可选 v2 焦点与 APCA 参考），默认 off，auto 按平台选取。仅 info、`autoFix: false`，不作合规认证。每视图上限 20，超限和因候选截断跳过的规则计入 `coverage.truncated`。评估任一条即 measured，保留 `ruleSkips`，全跳过须 skipped 和 `skipReason`。
   - Android 紧凑单栏（宽 <600 dp）参考 16 dp 正文边距，热区仅提示实测正间距 <8 dp。Web 按 WCAG 2.2 SC 2.5.8 复核 24×24 CSS px 目标，保留直径 24 px 间距圆例外，允许相切。两端目标搜索截断或超预算须整条规则跳过（`candidates-truncated`）。
   - iOS 单栏优先用 `analyzerOptions.layoutMargins`，再取快照，缺指南时以 `missing-layout-margins-guide` 跳过。macOS 最小 20×20 pt，建议 28×28 pt，区分实测、推断和回退。详见[平台细则](docs/ENGINEERING_REFERENCE.md#平台规范与项目规格)。
   - `guidelines.ts` 执行 T1 与 T2 `layoutSpec` v1，`src/core/tokens/v2/` 支持 `LayoutSpecV2`（`version: 2`，含 `designTokens`、`drawerActions`/`modalActions`/`formLabels` 与作用域限定 T2→T3 `passedProofs`），`caliper tokens import` 编译 W3C DTCG 2025.10（32 跳上限、`O_NOFOLLOW` 全前缀符号链接防护与授权根目录约束）。`validateLayoutSpec` 保持严格 v1 兼容，`parseInputSpec` 接受 v1/v2。目标检查交给 `target-guidelines.ts`。T2 按逻辑起止边和方向判断，`safeContentPane` 受约束边须有可信 inset。独立输出 `specViolations` 与按需 `specSkips`，仅通过的规格可按覆盖边抑制 T1 正文边距提示。
   - T3/L3 通过 `--advisories off|craft|ai-slop` + `--surface auto|marketing-landing|app-workspace` 与离线 `caliper consistency`（分层、顺序无关、BH 校正精确对数二项检验）输出独立建议通道。L1、L2、L3 与动态观测（`comparisons`）均不得进入 T0 目录、LayoutFinding、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding`；启用可选层绝不隐式启用额外 T0 检查或改变 UA。
 - **增强覆盖、光学 v2、动态探针与 MCP `layout_probe_diff`**：
-  - 选项优先级严格遵循 `显式 CLI/SDK > caliper.config.json > 固定默认值`（区分 `false`/`0`/`undefined`，布尔项配 `--no-*`），禁止静默忽略未实现选项。默认 legacy 扫描保持 `report.json` 零新增键；增强扫描产出 `provenance.reportSchemaVersion: 2`。
+  - CLI 选项优先级严格遵循 `显式 CLI > caliper.config.json > 固定默认值`（区分 `false`/`0`/`undefined`，布尔项配 `--no-*`），SDK `scanUrls`/`scanPlan` 仅用显式入参、不自动读 cwd 配置，禁止静默忽略未实现或跨端选项。默认 legacy 扫描保持 `report.json` 零新增键；增强扫描产出 `provenance.reportSchemaVersion: 2`。
   - 增强模式（`--coverage-mode enhanced`、`--folds 1..8`、`--full-page` 上限 5、`--color-scheme light|dark|both` 独立上下文、`--consent-mode isolate|dismiss`、`--[no-]mobile-emulation`、`--storage-state` 有界 `O_NOFOLLOW` 受保护输入、`--max-observations`、`--budget-ms`）支持同源 `<iframe>`（深度 2）、SPA LIFO 恢复与 0-DOM `pixel-fallback`，全链脱敏凭据/Token/userinfo/查询串与 `/devtools/browser/<secret>`。
   - `--cdp-url` 经零依赖本地回环只读 CDP 过滤代理（`cdp-proxy.ts`）借用标签页，与 `storageState`/`sharedSession`/滚动/视口或配色修改/`dismiss`/`exploreLayers`/`focusProbe`/`responsiveSweep` 互斥，绝不发送 `Browser.close` 或 `Page.setFontFamilies`，断开/取消后原标签页保持存活。
   - `--optical-v2`（APCA Lc + Halo P15 + 2D 图标质心，绝不替换 WCAG 比值/通过/严重度）、`--focus-probe`（自有 Chromium CDP `:focus-visible` ≤12 候选 + A/B/A' 不变性）、`--responsive-sweep`（单自有页 1440..320 + 同源 `@media` ±1，与 `folds > 1`/`exploreLayers` 互斥）、`--root-cause`（9 条确定性 CSS 归因在 ID 分配后附加，零自动改写）。
@@ -31,13 +31,13 @@
     | URL/错误文本凭据脱敏与本地 CDP 端点校验 | `src/core/url-sanitize.ts` | Tier-neutral（零 `node:*`），全五层共用 |
     | 2D 矩形并集面积/覆盖率、包围盒与数值范围校验 | `src/core/geometry.ts` | Tier-neutral，统一遮挡/焦点/图表排除区并集与范围原语 |
     | 扫描选项默认值、枚举白名单与跨项互斥规则 | `src/core/options-validation.ts` | Tier-neutral，CLI/Config/SDK/MCP/Planner 共用 |
-    | T0/L0 42+4 条规则元数据与双语文案 | `src/core/rule-catalog.ts` | L0 唯一目录；报告/Diff/HTML 统一查 `EXTENDED_RULE_CATALOG` |
+    | T0/L0 42+4 条规则元数据与双语文案 | `src/core/rule-catalog.ts`, `src/core/rule-copy.ts` | L0 唯一目录与文案；报告/Diff/HTML 统一查 `EXTENDED_RULE_CATALOG` |
     | 受保护有界 fd 读写（`O_NONBLOCK\|O_NOFOLLOW`）与符号链接/根目录防护 | `src/runtime/safe-fs.ts` | `adapters`/`runtime`/`interfaces` 统一经此读写，禁裸 `open` 或 `stat+readFile` |
-    | 跨次扫描槽位、目标身份匹配与证据可比性 Diff | `src/report/diff-core.ts` | `diffScanFindings` 与 `diffExtendedScanViews` 共用同一身份与作用域引擎 |
+    | 跨次扫描槽位、目标身份匹配与证据可比性 Diff | `src/report/diff-core.ts` | `diffScanFindings` 与 `diffExtendedScanViews` 共用同一身份与 provenance 校验 |
     | L2 规格/Token/约定违规文本与 HTML 格式化 | `src/report/standards/tokens.ts` | CLI 摘要与 HTML 报告共用，禁在 `interfaces` 手写断言分支 |
     | Web 浏览器 DOM 可见性/禁用惰性态/四边框/选择器/同源样式表 | `src/adapters/web/page-shared/*` | 10 个链接浏览器程序唯一共享库，跨 realm 与原型污染安全 |
-    | Web 浏览器 v2 覆盖率域遍历与 `@media` 断点提取 | `extractor/page/coverage/index.ts`, `page/dynamic/media-queries.ts` | `v2-collect.ts` 与 `dynamic/sweep.ts` 直接复用，禁内联副本 |
-    | Browser<->Node Wire 限额常量与零分配对象字节预算 | `extractor/wire/limits.ts`, `extractor/wire/record.ts` | 前后端共用限额与 `assertObjectByteBudget`，禁魔法数字 |
+    | Web 浏览器 v2 覆盖率域遍历与动态采集（`@media`/地标） | `src/adapters/web/extractor/page/coverage/index.ts`, `src/adapters/web/extractor/page/dynamic/{media-queries,landmarks}.ts` | `v2-collect.ts` 与 `dynamic/{sweep,lock-shift}.ts` 直接复用，禁内联副本 |
+    | Browser<->Node Wire 限额与 Node 零分配字节预算 | `src/adapters/web/extractor/wire/limits.ts`（前后端）, `src/adapters/web/extractor/wire/record.ts`（仅 Node） | 前后端共用限额，Node 解码器共用 `assertObjectByteBudget`（不进浏览器包） |
     | 离线打包干净 `npm` 环境与 SDK 严格 TS 消费者夹具 | `scripts/lib/pack-env.mjs` | `smoke-pack`/`check-product`/`sdk-surface` 共用 |
 
 ## 2. 数学模型、光学引擎与多图层不变量
@@ -96,7 +96,7 @@
   - `caliper macos` 默认纯几何，用 `--include-screenshot` 开启，不支持 `--geometry-only`。独立 helper 默认尝试截图，纯几何须传 `--geometry-only`。AX 安全输入恒脱敏，可编辑输入默认脱敏，范围仅 JSON 字段与子树，不改变 PNG。离线跨平台，禁止按 `screenshot.filePath` 自动读盘。MCP 白名单拒绝可执行路径覆写和移动专属参数。详见[采集细则](docs/ENGINEERING_REFERENCE.md#覆盖率与原生采集)。
 - **异常清理与报告落盘保障**：
   - `scanUrls` 默认按 URL × 视口隔离 `BrowserContext`，并发 1–4（默认 1），同时约束 DPR 2 像素总量并保持结果顺序。`sharedSession` 按浏览器配置串行复用页面，SDK 提供 `localStorageInit` 时默认共享。主文档提交与就绪后均校验导航结果，单页预算覆盖图层和截图，超时后禁止迟到截图覆盖后续扫描。`dev-runner.ts` 在退出、异常、`SIGINT` / `SIGTERM` 时清理自己启动的进程树，POSIX 使用独立进程组，必要时从 `SIGTERM` 升级为 `SIGKILL`，最终移除信号监听。
-  - **防止输出覆盖输入（`src/runtime/safe-fs.ts`）**：原生树、采集 JSON、截图、`--storage-state`、MCP 基线报告、DTCG 输入与 `--layout-spec` 读取均经 `O_NONBLOCK|O_NOFOLLOW` 有界 fd 记录 `dev/ino`、原路径与规范路径；输出前校验全前缀无符号链接逃逸，在同一 `O_NOFOLLOW` fd 上核实普通文件且不与受保护输入冲突后截断写入，写后 `lstat` 复核身份。Web 截图用独立临时文件校验后重命名；`browser.close()` 与 `report.json`/`report.html` 落盘用嵌套 `try/catch/finally` 隔离并显式返回 `errors`；Web `<canvas>` 叠加层置于内层 `try/finally` 清理。
+  - **防止输出覆盖输入（`src/runtime/safe-fs.ts`）**：原生树、采集 JSON、截图、`--storage-state`、MCP 基线与 DTCG 输入均经 `O_NONBLOCK|O_NOFOLLOW` 有界 fd（DTCG 另检全前缀无软链）锁定 `dev/ino`、原路径与规范路径；`--layout-spec` 走有界 fd（允许叶软链并同时锁定原/规范路径防写回覆写）。输出前校验全前缀无软链，在 `O_NOFOLLOW` fd 核实普通文件且不与受保护输入冲突后写入，写后 `lstat` 复核。Web 截图用独立临时文件校验后重命名；`browser.close()` 与报告落盘用嵌套 `try/catch/finally` 隔离并显式返回 `errors`；Web `<canvas>` 叠加层置于内层 `try/finally` 清理。
   - MCP 标准输入按行与队列限 1 MiB，串行处理并等待 `callback+drain` 背压；`maxFindings`（1–10000）与 `findingOffset` 仅对紧凑投影分页，不截断落盘报告，每次调用重扫。
 - **HTML 报告防 XSS（`src/report/html/*`）**：所有动态文本、URL、selector、标题、图层标签、错误信息须经 `escapeHtml`，截图路径须经 `basename`，样式类（`severity`/`platform`/`unit`/`layerKind`）须经白名单函数映射。
 

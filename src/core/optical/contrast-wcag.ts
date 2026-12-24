@@ -6,11 +6,25 @@ import { medianRgb, rgbDist, type Rgb } from './primitives.js';
 export const LARGE_TEXT_CONTRAST = 3;
 export const NORMAL_TEXT_CONTRAST = 4.5;
 
-export function minimumContrastRatio(atom: VisualAtom, unit: CoordUnit): number {
+export function minimumContrastForFont(
+  fontSizePx: number,
+  fontWeight: number,
+  unit: CoordUnit,
+  isGraphicControl = false,
+): number {
   // SC 1.4.3 uses print points. Web font sizes are CSS px, independent of screenshot scale.
-  const points = (atom.fontWeight ?? 400) >= 700 ? 14 : 18;
-  const isLargeText = (atom.fontSizePx ?? 14) >= (unit === 'px' ? (points * 96) / 72 : points);
-  return isLargeText || atom.isGraphicControl === true ? LARGE_TEXT_CONTRAST : NORMAL_TEXT_CONTRAST;
+  const points = fontWeight >= 700 ? 14 : 18;
+  const isLargeText = fontSizePx >= (unit === 'px' ? (points * 96) / 72 : points);
+  return isLargeText || isGraphicControl ? LARGE_TEXT_CONTRAST : NORMAL_TEXT_CONTRAST;
+}
+
+export function minimumContrastRatio(atom: VisualAtom, unit: CoordUnit): number {
+  return minimumContrastForFont(
+    atom.fontSizePx ?? 14,
+    atom.fontWeight ?? 400,
+    unit,
+    atom.isGraphicControl === true,
+  );
 }
 
 export function reportedContrastRatio(raw: number): number {

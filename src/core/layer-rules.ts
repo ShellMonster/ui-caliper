@@ -3,6 +3,7 @@ import {
   makeBoxRect,
   round2,
   validateBoxRect,
+  validateFiniteRange,
   validateViewportDimensions,
 } from './geometry.js';
 import { normalizeReportLang, pickLang } from './i18n.js';
@@ -53,13 +54,7 @@ function validateRange(
   min: number,
   max: number,
 ): number {
-  if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(
-      `PopoverLayerRuleOptions.${name} must be a finite number in [${min}, ${max}], got ${String(value)}`,
-    );
-  }
-  return value;
+  return validateFiniteRange('PopoverLayerRuleOptions', name, value, fallback, min, max);
 }
 
 /**
