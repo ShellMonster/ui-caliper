@@ -7,6 +7,7 @@ import {
   resolveEffectiveOpaqueBg,
 } from '../../../page-shared/paint.js';
 import { toBoxRect } from '../../../page-shared/realm.js';
+import { isDisabledControl } from '../../../page-shared/state.js';
 import { SKIP_TAGS, type ExtractorContext } from '../context.js';
 import type { CandidateElement } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
@@ -505,22 +506,8 @@ export function createFormProjector(
     return undefined;
   };
 
-  const isElDisabled = (node: HTMLElement): boolean => {
-    if (
-      Boolean((node as HTMLButtonElement | HTMLInputElement).disabled) ||
-      node.hasAttribute('disabled') ||
-      node.getAttribute('aria-disabled') === 'true' ||
-      Boolean(node.closest('[aria-disabled="true"], fieldset[disabled]'))
-    ) {
-      return true;
-    }
-    try {
-      if (node.matches(':disabled')) return true;
-    } catch {
-      // Ignore unsupported pseudo-selector
-    }
-    return false;
-  };
+  const isElDisabled = (node: HTMLElement): boolean =>
+    Boolean((node as HTMLButtonElement | HTMLInputElement).disabled) || isDisabledControl(node);
 
   const isPrimaryFieldControl = (node: HTMLElement): boolean => {
     const tag = node.tagName;

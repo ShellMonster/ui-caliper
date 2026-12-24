@@ -2,6 +2,9 @@ import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
 import {
+  hasFourVisibleBorders,
+  hasOpaqueBoxShadow,
+  hasPaintedBorderSide,
   parseCssColorAlpha,
   parseCssRgba,
   resolveEffectiveOpaqueBg,
@@ -198,23 +201,6 @@ const FIELD_WRAPPER_CTRL_SEL =
   'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], [role="searchbox"], [role="textbox"]';
 const CLEAR_DISMISS_GLYPH_RE = /^[×✕✖✗✘⨯]$/;
 
-function hasAllFourBorders(style: CSSStyleDeclaration): boolean {
-  return (
-    (Number.parseFloat(style.borderTopWidth) || 0) >= 0.5 &&
-    style.borderTopStyle !== 'none' &&
-    parseCssColorAlpha(style.borderTopColor) >= 0.15 &&
-    (Number.parseFloat(style.borderRightWidth) || 0) >= 0.5 &&
-    style.borderRightStyle !== 'none' &&
-    parseCssColorAlpha(style.borderRightColor) >= 0.15 &&
-    (Number.parseFloat(style.borderBottomWidth) || 0) >= 0.5 &&
-    style.borderBottomStyle !== 'none' &&
-    parseCssColorAlpha(style.borderBottomColor) >= 0.15 &&
-    (Number.parseFloat(style.borderLeftWidth) || 0) >= 0.5 &&
-    style.borderLeftStyle !== 'none' &&
-    parseCssColorAlpha(style.borderLeftColor) >= 0.15
-  );
-}
-
 function isNeutralColor(raw: string): boolean {
   const rgba = parseCssRgba(raw);
   if (!rgba) return true;
@@ -227,12 +213,12 @@ function hasDistinctVisualWall(
   getStyle: ElementReadCache['getStyle'],
 ): boolean {
   if (!hasVisualChromeInRealm(el, getStyle)) return false;
-  if (hasAllFourBorders(style)) return true;
+  if (hasFourVisibleBorders(style, 0.15)) return true;
   const hasAnyPaintedBorder =
-    ((Number.parseFloat(style.borderTopWidth) || 0) >= 0.5 && style.borderTopStyle !== 'none' && parseCssColorAlpha(style.borderTopColor) >= 0.05) ||
-    ((Number.parseFloat(style.borderRightWidth) || 0) >= 0.5 && style.borderRightStyle !== 'none' && parseCssColorAlpha(style.borderRightColor) >= 0.05) ||
-    ((Number.parseFloat(style.borderBottomWidth) || 0) >= 0.5 && style.borderBottomStyle !== 'none' && parseCssColorAlpha(style.borderBottomColor) >= 0.05) ||
-    ((Number.parseFloat(style.borderLeftWidth) || 0) >= 0.5 && style.borderLeftStyle !== 'none' && parseCssColorAlpha(style.borderLeftColor) >= 0.05);
+    hasPaintedBorderSide(style.borderTopWidth, style.borderTopStyle, style.borderTopColor, 0.05) ||
+    hasPaintedBorderSide(style.borderRightWidth, style.borderRightStyle, style.borderRightColor, 0.05) ||
+    hasPaintedBorderSide(style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor, 0.05) ||
+    hasPaintedBorderSide(style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor, 0.05);
   if (hasAnyPaintedBorder) return true;
   const bg = parseCssRgba(style.backgroundColor);
   if (bg && bg[3] >= 0.02) {
@@ -246,23 +232,7 @@ function hasDistinctVisualWall(
     ];
     if (rgbColorDist(comp, parentBg) >= 8) return true;
   }
-  // Remaining chrome comes only from opaque box-shadow (hasVisualChromeInRealm already excludes transparent shadows).
-  const hasShadow = Boolean(style.boxShadow && style.boxShadow !== 'none' && style.boxShadow.length > 4);
-  if (hasShadow) {
-    // Only true when hasVisualChromeInRealm returned true without bg/border.
-    if (!bg || bg[3] < 0.02) return true;
-    const layers = style.boxShadow.split(/,(?![^(]*\))/);
-    for (const layer of layers) {
-      const m = /(?:rgba?|hsla?)\([^)]*\)/i.exec(layer);
-      if (m) {
-        const p = parseCssRgba(m[0]);
-        if (!p || p[3] >= 0.05) return true;
-      } else if (!/\btransparent\b/i.test(layer) && safeTrim(layer).length > 0) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return hasOpaqueBoxShadow(style.boxShadow);
 }
 
 /**
@@ -277,7 +247,7 @@ function isBorderedFieldPlaceholderTrigger(
 ): boolean {
   if (!wall) return false;
   if (rect.height < 24 || rect.height > 48 || rect.width < 80) return false;
-  if (!hasAllFourBorders(style)) return false;
+  if (!hasFourVisibleBorders(style, 0.15)) return false;
   const role = safeLower(el.getAttribute('role'));
   const hp = safeLower(el.getAttribute('aria-haspopup'));
   if (

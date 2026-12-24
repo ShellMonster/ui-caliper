@@ -1,4 +1,5 @@
-import { scanUrls } from '../../../adapters/web/browser.js';
+import { scanUrls, type ExtendedScanRequest, type ScanTargetOptions } from '../../../adapters/web/browser.js';
+import type { ReportLang } from '../../../core/types/base.js';
 import type { AnalyzerOptions } from '../../../core/types/config.js';
 import { buildCompactMcpScanPayload } from '../../coverage-output.js';
 import {
@@ -6,6 +7,7 @@ import {
   DEFAULT_WEB_NAV_TIMEOUT_MS,
   DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
   parseScanRequest,
+  type ParsedScanRequest,
 } from '../../request-schema.js';
 import {
   McpInvalidParamsError,
@@ -14,6 +16,110 @@ import {
   type McpStandardsParams,
 } from '../protocol.js';
 import { assertAllowedMcpKeys } from '../schemas.js';
+
+/**
+ * Canonical MCP safe Web scan parameter parser shared by `layout_probe_scan` and `layout_probe_diff`.
+ */
+export function parseMcpSafeWebScanInput(
+  rawArgs: Record<string, unknown>,
+  fallbackLang?: ReportLang,
+): ParsedScanRequest {
+  return withInvalidParams(() =>
+    parseScanRequest(
+      {
+        viewports:
+          Array.isArray(rawArgs.viewports) && rawArgs.viewports.length === 0
+            ? undefined
+            : rawArgs.viewports,
+        outDir: rawArgs.outDir,
+        captureCrops: rawArgs.captureCrops,
+        checkPillOptical: rawArgs.checkPillOptical,
+        maxLayersPerPage: rawArgs.maxLayersPerPage,
+        readySelector: rawArgs.readySelector,
+        waitForFonts: rawArgs.waitForFonts,
+        allowHttpErrorStatus: rawArgs.allowHttpErrorStatus,
+        sharedSession: rawArgs.sharedSession,
+        mobileEmulation: rawArgs.mobileEmulation,
+        concurrency: rawArgs.concurrency,
+        waitAfterLoadMs: rawArgs.waitAfterLoadMs,
+        timeoutMs: rawArgs.timeoutMs,
+        exploreLayers: rawArgs.exploreLayers,
+        extendedChecks: rawArgs.extendedChecks,
+        coverageMode: rawArgs.coverageMode,
+        folds: rawArgs.folds,
+        fullPage: rawArgs.fullPage,
+        colorScheme: rawArgs.colorScheme,
+        maxObservations: rawArgs.maxObservations,
+        budgetMs: rawArgs.budgetMs,
+        opticalV2: rawArgs.opticalV2,
+        focusProbe: rawArgs.focusProbe,
+        responsiveSweep: rawArgs.responsiveSweep,
+        rootCause: rawArgs.rootCause,
+        advisories: rawArgs.advisories,
+        surface: rawArgs.surface,
+        gridStepPx: rawArgs.gridStep,
+        lang: rawArgs.lang ?? fallbackLang,
+      },
+      {
+        waitAfterLoadMs: DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
+        timeoutMs: DEFAULT_WEB_NAV_TIMEOUT_MS,
+      },
+    ),
+  );
+}
+
+/**
+ * Canonical MCP safe Web `scanUrls` request builder shared by `layout_probe_scan` and `layout_probe_diff`.
+ */
+export function buildMcpWebScanUrlsRequest(
+  urls: readonly string[],
+  parsed: ParsedScanRequest,
+  standards: McpStandardsParams,
+  extra?: Partial<Pick<ExtendedScanRequest, 'protectedInputPaths' | 'lang'>>,
+): ExtendedScanRequest {
+  const baseAnalyzerOptions = buildAnalyzerOptionsFromInput(parsed, { includeMobile: false });
+  const analyzerOptions =
+    baseAnalyzerOptions || standards.guidelines !== undefined || standards.layoutSpec !== undefined
+      ? ({
+          ...(baseAnalyzerOptions ?? {}),
+          ...(standards.guidelines !== undefined ? { guidelines: standards.guidelines } : {}),
+          ...(standards.layoutSpec !== undefined ? { layoutSpec: standards.layoutSpec } : {}),
+        } as AnalyzerOptions)
+      : undefined;
+
+  return {
+    urls: [...urls],
+    viewports: parsed.viewports,
+    outDir: parsed.outDir,
+    ...(extra?.protectedInputPaths ? { protectedInputPaths: extra.protectedInputPaths } : {}),
+    captureScreenshots: parsed.outDir ? parsed.screenshots : 'never',
+    captureCrops: Boolean(parsed.outDir) && parsed.captureCrops,
+    analyzerOptions,
+    lang: extra?.lang ?? parsed.lang,
+    checkPillOptical: parsed.checkPillOptical,
+    ...(parsed.extendedChecks !== undefined ? { extendedChecks: parsed.extendedChecks } : {}),
+    ...(parsed.coverageMode !== undefined ? { coverageMode: parsed.coverageMode } : {}),
+    ...(parsed.folds !== undefined ? { folds: parsed.folds } : {}),
+    ...(parsed.fullPage !== undefined ? { fullPage: parsed.fullPage } : {}),
+    ...(parsed.colorScheme !== undefined ? { colorScheme: parsed.colorScheme } : {}),
+    ...(parsed.maxObservations !== undefined ? { maxObservations: parsed.maxObservations } : {}),
+    ...(parsed.budgetMs !== undefined ? { budgetMs: parsed.budgetMs } : {}),
+    ...(parsed.opticalV2 !== undefined ? { opticalV2: parsed.opticalV2 } : {}),
+    ...(parsed.focusProbe !== undefined ? { focusProbe: parsed.focusProbe } : {}),
+    ...(parsed.responsiveSweep !== undefined ? { responsiveSweep: parsed.responsiveSweep } : {}),
+    ...(parsed.rootCause !== undefined ? { rootCause: parsed.rootCause } : {}),
+    exploreLayers: parsed.exploreLayers,
+    maxLayersPerPage: parsed.maxLayersPerPage,
+    readySelector: parsed.readySelector,
+    waitForFonts: parsed.waitForFonts,
+    allowHttpErrorStatus: parsed.allowHttpErrorStatus,
+    sharedSession: parsed.sharedSession,
+    mobileEmulation: parsed.mobileEmulation,
+    concurrency: parsed.concurrency,
+    waitAfterLoadMs: parsed.waitAfterLoadMs,
+    timeoutMs: parsed.timeoutMs,
+  };
+}
 
 export async function executeMcpWebScanTool(
   id: unknown,
@@ -33,84 +139,12 @@ export async function executeMcpWebScanTool(
       return url;
     });
   });
-  const common = withInvalidParams(() =>
-    parseScanRequest(
-      {
-        viewports:
-          Array.isArray(args.viewports) && args.viewports.length === 0
-            ? undefined
-            : args.viewports,
-        outDir: args.outDir,
-        captureCrops: args.captureCrops,
-        checkPillOptical: args.checkPillOptical,
-        maxLayersPerPage: args.maxLayersPerPage,
-        readySelector: args.readySelector,
-        waitForFonts: args.waitForFonts,
-        allowHttpErrorStatus: args.allowHttpErrorStatus,
-        sharedSession: args.sharedSession,
-        mobileEmulation: args.mobileEmulation,
-        concurrency: args.concurrency,
-        waitAfterLoadMs: args.waitAfterLoadMs,
-        timeoutMs: args.timeoutMs,
-        exploreLayers: args.exploreLayers,
-        extendedChecks: args.extendedChecks,
-        coverageMode: args.coverageMode,
-        folds: args.folds,
-        fullPage: args.fullPage,
-        colorScheme: args.colorScheme,
-        maxObservations: args.maxObservations,
-        budgetMs: args.budgetMs,
-        opticalV2: args.opticalV2,
-        focusProbe: args.focusProbe,
-        responsiveSweep: args.responsiveSweep,
-        rootCause: args.rootCause,
-        advisories: args.advisories,
-        surface: args.surface,
-        gridStepPx: args.gridStep,
-        lang: args.lang,
-      },
-      {
-        waitAfterLoadMs: DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
-        timeoutMs: DEFAULT_WEB_NAV_TIMEOUT_MS,
-      },
-    ),
-  );
-  const analyzerOptions = {
-    ...buildAnalyzerOptionsFromInput(common, { includeMobile: false }),
-    ...standards,
-  };
+  const common = parseMcpSafeWebScanInput(args);
+  const request = buildMcpWebScanUrlsRequest(urls, common, standards);
 
-  const { results, reportJsonPath, reportHtmlPath, reportWriteErrors } = await scanUrls({
-    urls,
-    viewports: common.viewports,
-    outDir: common.outDir,
-    captureScreenshots: common.outDir ? common.screenshots : 'never',
-    captureCrops: Boolean(common.outDir) && common.captureCrops,
-    analyzerOptions: analyzerOptions as AnalyzerOptions,
-    lang: common.lang,
-    checkPillOptical: common.checkPillOptical,
-    ...(common.extendedChecks !== undefined ? { extendedChecks: common.extendedChecks } : {}),
-    ...(common.coverageMode !== undefined ? { coverageMode: common.coverageMode } : {}),
-    ...(common.folds !== undefined ? { folds: common.folds } : {}),
-    ...(common.fullPage !== undefined ? { fullPage: common.fullPage } : {}),
-    ...(common.colorScheme !== undefined ? { colorScheme: common.colorScheme } : {}),
-    ...(common.maxObservations !== undefined ? { maxObservations: common.maxObservations } : {}),
-    ...(common.budgetMs !== undefined ? { budgetMs: common.budgetMs } : {}),
-    ...(common.opticalV2 !== undefined ? { opticalV2: common.opticalV2 } : {}),
-    ...(common.focusProbe !== undefined ? { focusProbe: common.focusProbe } : {}),
-    ...(common.responsiveSweep !== undefined ? { responsiveSweep: common.responsiveSweep } : {}),
-    ...(common.rootCause !== undefined ? { rootCause: common.rootCause } : {}),
-    exploreLayers: common.exploreLayers,
-    maxLayersPerPage: common.maxLayersPerPage,
-    readySelector: common.readySelector,
-    waitForFonts: common.waitForFonts,
-    allowHttpErrorStatus: common.allowHttpErrorStatus,
-    sharedSession: common.sharedSession,
-    mobileEmulation: common.mobileEmulation,
-    concurrency: common.concurrency,
-    waitAfterLoadMs: common.waitAfterLoadMs,
-    timeoutMs: common.timeoutMs,
-  });
+  const { results, reportJsonPath, reportHtmlPath, reportWriteErrors } = await scanUrls(
+    request as ScanTargetOptions,
+  );
 
   const writeErrors = reportWriteErrors ?? [];
   const hasReportWriteErrors = writeErrors.length > 0;

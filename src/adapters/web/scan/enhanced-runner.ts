@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { BrowserContext } from 'playwright';
 import { VIEWPORT_PRESETS } from '../../../core/geometry.js';
+import {
+  validateColorSchemeOption,
+  validateConsentModeOption,
+  validateCoverageModeOption,
+  validateReadOnlyCdpConflicts,
+  validateWebTimingBounds,
+} from '../../../core/options-validation.js';
 import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
@@ -87,55 +94,16 @@ function validateEnhancedOptionTypes(options: ExtendedScanRequest): void {
       throw new TypeError(`${key} must be a boolean, got ${typeof options[key]}`);
     }
   }
-  if (
-    options.coverageMode !== undefined &&
-    options.coverageMode !== 'legacy' &&
-    options.coverageMode !== 'enhanced'
-  ) {
-    throw new RangeError(`coverageMode must be "legacy" or "enhanced"`);
-  }
-  if (
-    options.colorScheme !== undefined &&
-    options.colorScheme !== 'light' &&
-    options.colorScheme !== 'dark' &&
-    options.colorScheme !== 'both'
-  ) {
-    throw new RangeError(`colorScheme must be "light", "dark", or "both"`);
-  }
-  if (
-    options.consentMode !== undefined &&
-    options.consentMode !== 'isolate' &&
-    options.consentMode !== 'dismiss'
-  ) {
-    throw new RangeError(`consentMode must be "isolate" or "dismiss"`);
-  }
-  if (options.budgetMs !== undefined) {
-    if (
-      typeof options.budgetMs !== 'number' ||
-      !Number.isFinite(options.budgetMs) ||
-      options.budgetMs < 1_000 ||
-      options.budgetMs > 120_000
-    ) {
-      throw new RangeError(
-        `budgetMs must be a finite number in [1000, 120000], got ${String(options.budgetMs)}`,
-      );
-    }
-  }
-  if (options.cdpUrl) {
-    const extraConflicts: string[] = [];
-    if (options.beforeScan) extraConflicts.push('beforeScan');
-    if (options.localStorageInit && Object.keys(options.localStorageInit).length > 0) {
-      extraConflicts.push('localStorageInit');
-    }
-    if (options.layerInteractions && options.layerInteractions.length > 0) {
-      extraConflicts.push('layerInteractions');
-    }
-    if (extraConflicts.length > 0) {
-      throw new RangeError(
-        `cdpUrl is strictly read-only and cannot be combined with: ${extraConflicts.join(', ')}`,
-      );
-    }
-  }
+  validateCoverageModeOption(options.coverageMode);
+  validateColorSchemeOption(options.colorScheme);
+  validateConsentModeOption(options.consentMode);
+  validateWebTimingBounds({ budgetMs: options.budgetMs });
+  validateReadOnlyCdpConflicts({
+    cdpUrl: options.cdpUrl,
+    beforeScan: options.beforeScan,
+    localStorageInit: options.localStorageInit,
+    layerInteractions: options.layerInteractions,
+  });
 }
 
 function selectFocusProbeTargets(

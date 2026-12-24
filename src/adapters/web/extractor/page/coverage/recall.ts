@@ -1,7 +1,12 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
 import { createHitStackCache } from '../../../page-shared/hit.js';
-import { parseCssRgba, resolveEffectiveOpaqueBg, rgbColorDist } from '../../../page-shared/paint.js';
+import {
+  hasFourVisibleBorders,
+  parseCssRgba,
+  resolveEffectiveOpaqueBg,
+  rgbColorDist,
+} from '../../../page-shared/paint.js';
 import { toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import {
@@ -74,22 +79,6 @@ export interface CollectRecallResult {
   readonly recallFacts: readonly EnhancedRecallFact[];
   readonly buttonCorners: readonly ButtonCornerFact[];
   readonly truncated: boolean;
-}
-
-function hasFourVisibleBorders(style: CSSStyleDeclaration): boolean {
-  const sides: Array<[string, string, string]> = [
-    [style.borderTopWidth, style.borderTopStyle, style.borderTopColor],
-    [style.borderRightWidth, style.borderRightStyle, style.borderRightColor],
-    [style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor],
-    [style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor],
-  ];
-  for (const [w, s, c] of sides) {
-    if (parseCssPx(w) < 0.5) return false;
-    if (!s || s === 'none' || s === 'hidden') return false;
-    const rgba = parseCssRgba(c);
-    if (rgba && rgba[3] < 0.05) return false;
-  }
-  return true;
 }
 
 /**
@@ -296,7 +285,7 @@ export function shouldRejectSegmentedTrackForButtons(
 function isDistinctButtonSurface(el: Element, cache: ElementReadCache): boolean {
   if (!hasVisualChromeInRealm(el, cache.getStyle)) return false;
   const style = cache.getStyle(el);
-  if (hasFourVisibleBorders(style)) return true;
+  if (hasFourVisibleBorders(style, 0.05)) return true;
   const bg = parseCssRgba(style.backgroundColor);
   if (bg && bg[3] >= 0.15) {
     const parentBg = resolveEffectiveOpaqueBg(getComposedParentInRealm(el), cache.getStyle);
@@ -372,7 +361,7 @@ export function collectRecallFacts(options: {
             rect: toBoxRect(r),
             radii,
             hasDistinctSurface: isDistinctButtonSurface(node, cache),
-            hasFourVisibleBorders: hasFourVisibleBorders(style),
+            hasFourVisibleBorders: hasFourVisibleBorders(style, 0.05),
             inTabOrRadioGroup,
             isPaginationItem,
             parentSelector: parentSel,

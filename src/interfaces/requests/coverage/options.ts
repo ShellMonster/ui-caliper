@@ -3,17 +3,28 @@
  * Zero `node:fs` and zero `adapters` imports — safe for CLI, SDK, and MCP schema sharing.
  */
 
+import {
+  FULL_PAGE_FOLD_CAP,
+  MAX_FOLDS,
+  MAX_OBSERVATIONS_PER_TARGET,
+  MIN_FOLDS,
+  validateColorSchemeOption,
+  validateConsentModeOption,
+  validateCoverageModeOption,
+  validateReadOnlyCdpConflicts,
+  type CanonicalColorScheme,
+  type CanonicalConsentMode,
+  type CanonicalCoverageMode,
+} from '../../../core/options-validation.js';
 import { validateLocalCdpUrl as validateLocalCdpEndpointUrl } from '../../../core/url-sanitize.js';
 
-export type CoverageMode = 'legacy' | 'enhanced';
-export type CoverageColorScheme = 'light' | 'dark' | 'both';
-export type CoverageConsentMode = 'isolate' | 'dismiss';
+export type CoverageMode = CanonicalCoverageMode;
+export type CoverageColorScheme = CanonicalColorScheme;
+export type CoverageConsentMode = CanonicalConsentMode;
 
-export const MIN_FOLDS = 1;
-export const MAX_FOLDS = 8;
-export const FULL_PAGE_FOLD_CAP = 5;
-export const DEFAULT_MAX_OBSERVATIONS = 32;
-export const HARD_MAX_OBSERVATIONS = 32;
+export { FULL_PAGE_FOLD_CAP, MAX_FOLDS, MIN_FOLDS };
+export const DEFAULT_MAX_OBSERVATIONS = MAX_OBSERVATIONS_PER_TARGET;
+export const HARD_MAX_OBSERVATIONS = MAX_OBSERVATIONS_PER_TARGET;
 
 export interface CoverageOptionsInput {
   readonly extendedChecks?: unknown;
@@ -117,29 +128,15 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
   }
   const folds = fullPage ? FULL_PAGE_FOLD_CAP : (rawFolds ?? MIN_FOLDS);
 
-  let coverageMode: CoverageMode = fullPage || folds > 1 ? 'enhanced' : 'legacy';
-  if (input.coverageMode !== undefined) {
-    if (input.coverageMode !== 'legacy' && input.coverageMode !== 'enhanced') {
-      throw new RangeError('coverageMode must be "legacy" or "enhanced"');
-    }
-    coverageMode = input.coverageMode;
-  }
+  const coverageMode: CoverageMode =
+    validateCoverageModeOption(input.coverageMode) ??
+    (fullPage || folds > 1 ? 'enhanced' : 'legacy');
 
-  let colorScheme: CoverageColorScheme = 'light';
-  if (input.colorScheme !== undefined) {
-    if (input.colorScheme !== 'light' && input.colorScheme !== 'dark' && input.colorScheme !== 'both') {
-      throw new RangeError('colorScheme must be "light", "dark", or "both"');
-    }
-    colorScheme = input.colorScheme;
-  }
+  const colorScheme: CoverageColorScheme =
+    validateColorSchemeOption(input.colorScheme) ?? 'light';
 
-  let consentMode: CoverageConsentMode = 'isolate';
-  if (input.consentMode !== undefined) {
-    if (input.consentMode !== 'isolate' && input.consentMode !== 'dismiss') {
-      throw new RangeError('consentMode must be "isolate" or "dismiss"');
-    }
-    consentMode = input.consentMode;
-  }
+  const consentMode: CoverageConsentMode =
+    validateConsentModeOption(input.consentMode) ?? 'isolate';
 
   const rawCdpUrl = parseOptionalNonEmptyString(input.cdpUrl, 'cdpUrl');
   const cdpUrl = rawCdpUrl ? validateLocalCdpUrl(rawCdpUrl) : undefined;
@@ -149,23 +146,19 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
     parseIntRange(input.maxObservations, 'maxObservations', 1, HARD_MAX_OBSERVATIONS) ??
     DEFAULT_MAX_OBSERVATIONS;
 
-  if (cdpUrl) {
-    const conflicts: string[] = [];
-    if (storageState) conflicts.push('storageState');
-    if (input.sharedSession === true) conflicts.push('sharedSession');
-    if (folds > 1 || fullPage) conflicts.push(fullPage ? 'fullPage' : 'folds > 1');
-    if (input.colorScheme !== undefined) conflicts.push(`colorScheme="${colorScheme}"`);
-    if (input.explicitViewports === true) conflicts.push('viewports');
-    if (consentMode === 'dismiss') conflicts.push('consentMode="dismiss"');
-    if (input.exploreLayers === true) conflicts.push('exploreLayers');
-    if (input.focusProbe === true) conflicts.push('focusProbe');
-    if (input.responsiveSweep === true) conflicts.push('responsiveSweep');
-    if (conflicts.length > 0) {
-      throw new RangeError(
-        `cdpUrl is read-only and cannot be combined with: ${conflicts.join(', ')}`,
-      );
-    }
-  }
+  validateReadOnlyCdpConflicts({
+    cdpUrl,
+    storageState,
+    sharedSession: input.sharedSession,
+    folds,
+    fullPage,
+    colorScheme: input.colorScheme !== undefined ? colorScheme : undefined,
+    explicitViewports: input.explicitViewports === true,
+    consentMode,
+    exploreLayers: input.exploreLayers,
+    focusProbe: input.focusProbe,
+    responsiveSweep: input.responsiveSweep,
+  });
 
   return {
     extendedChecks,

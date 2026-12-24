@@ -2,7 +2,25 @@ import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { PaintRef, Witness } from '../../../../../core/types/paint.js';
 import type { ObservationScope } from '../../../../../core/types/scope.js';
 import {
+  MAX_ACTION_WITNESSES,
+  MAX_BREAK_WITNESSES,
+  MAX_BUTTON_CORNERS,
+  MAX_COVER_RAYS,
+  MAX_COVER_WITNESSES,
+  MAX_COVERAGE_JSON_BYTES,
+  MAX_FRAME_SKIPS,
+  MAX_PIN_WITNESSES,
+  MAX_PLOT_WITNESSES,
+  MAX_RECALL_FACTS,
+  MAX_SCOPE_DEPTH,
+  MAX_SCOPES,
+  MAX_TOKEN_RANGE_PROBES,
+  MAX_WIRE_STRING_LEN,
+  MAX_WITNESSES_TOTAL,
+} from '../limits.js';
+import {
   array,
+  assertWirePayloadByteBudget,
   boolean,
   boundedCount,
   box,
@@ -13,19 +31,20 @@ import {
   type Check,
 } from '../record.js';
 
-export const MAX_COVERAGE_JSON_BYTES = 2 * 1024 * 1024;
-export const MAX_SCOPES = 64;
-export const MAX_SCOPE_DEPTH = 8;
-export const MAX_WITNESSES_TOTAL = 280;
-export const MAX_COVER_WITNESSES = 64;
-export const MAX_ACTION_WITNESSES = 48;
-export const MAX_PLOT_WITNESSES = 8;
-export const MAX_BREAK_WITNESSES = 128;
-export const MAX_PIN_WITNESSES = 32;
-export const MAX_BUTTON_CORNERS = 128;
-export const MAX_RECALL_FACTS = 128;
-export const MAX_FRAME_SKIPS = 32;
-const MAX_STRING_LEN = 2048;
+export {
+  MAX_ACTION_WITNESSES,
+  MAX_BREAK_WITNESSES,
+  MAX_BUTTON_CORNERS,
+  MAX_COVER_WITNESSES,
+  MAX_COVERAGE_JSON_BYTES,
+  MAX_FRAME_SKIPS,
+  MAX_PIN_WITNESSES,
+  MAX_PLOT_WITNESSES,
+  MAX_RECALL_FACTS,
+  MAX_SCOPE_DEPTH,
+  MAX_SCOPES,
+  MAX_WITNESSES_TOTAL,
+};
 
 export interface WireFourCornerRadii {
   readonly tl: number;
@@ -98,8 +117,8 @@ export interface DecodedCoveragePayload {
 
 const boundedString: Check = (value, path) => {
   if (!string(value, path)) return false;
-  if ((value as string).length > MAX_STRING_LEN) {
-    throw new RangeError(`${path} exceeds max string length ${MAX_STRING_LEN}`);
+  if ((value as string).length > MAX_WIRE_STRING_LEN) {
+    throw new RangeError(`${path} exceeds max string length ${MAX_WIRE_STRING_LEN}`);
   }
   return true;
 };
@@ -300,8 +319,8 @@ const frameSkipCheck = record({
 
 const budgetsCheck = record({
   coverCandidates: boundedCount(MAX_COVER_WITNESSES),
-  coverRays: boundedCount(320),
-  tokenRangeProbes: boundedCount(1024),
+  coverRays: boundedCount(MAX_COVER_RAYS),
+  tokenRangeProbes: boundedCount(MAX_TOKEN_RANGE_PROBES),
   truncated: boolean,
   truncatedChannels: array(
     oneOf('dom-walk', 'paint', 'action', 'chart', 'token', 'sticky', 'recall', 'frames', 'facts'),
@@ -481,16 +500,7 @@ function validateScopesAndReferences(payload: DecodedCoveragePayload): void {
  * Strictly decodes and validates a wireVersion 2 coverage payload from JSON string or plain object.
  */
 export function decodeCoverage(input: unknown): DecodedCoveragePayload {
-  let raw: unknown = input;
-  if (typeof input === 'string') {
-    const byteLen = Buffer.byteLength(input, 'utf8');
-    if (byteLen > MAX_COVERAGE_JSON_BYTES) {
-      throw new RangeError(
-        `Coverage wire payload (${byteLen} bytes) exceeds limit ${MAX_COVERAGE_JSON_BYTES}`,
-      );
-    }
-    raw = JSON.parse(input);
-  }
+  const raw = assertWirePayloadByteBudget(input, MAX_COVERAGE_JSON_BYTES, 'Coverage wire payload');
   if (!payloadCheck(raw, 'coverage')) {
     throw new TypeError('Invalid coverage wire payload');
   }

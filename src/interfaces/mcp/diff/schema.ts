@@ -7,11 +7,8 @@ import {
   type DiffChangeStatus,
 } from '../../../report/dynamic/diff.js';
 import {
-  DEFAULT_WEB_NAV_TIMEOUT_MS,
-  DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
   parseBoundedNumber,
   parseLanguage,
-  parseScanRequest,
   type ParsedScanRequest,
 } from '../../request-schema.js';
 import {
@@ -23,6 +20,7 @@ import {
   type McpStandardsParams,
 } from '../protocol.js';
 import { MCP_TOOLS } from '../schemas.js';
+import { parseMcpSafeWebScanInput } from '../tools/scan.js';
 
 export const DEFAULT_MAX_DIFF_CHANGES = 200;
 export const MIN_DIFF_CHANGES = 1;
@@ -173,48 +171,7 @@ export function parseMcpDiffParams(rawArgs: unknown): ParsedMcpDiffParams {
   const topLang = withInvalidParams(() => parseLanguage(args.lang, 'lang'));
   const scanLang = withInvalidParams(() => parseLanguage(rawScan.lang, 'scan.lang'));
 
-  const scan = withInvalidParams(() =>
-    parseScanRequest(
-      {
-        viewports:
-          Array.isArray(rawScan.viewports) && rawScan.viewports.length === 0
-            ? undefined
-            : rawScan.viewports,
-        outDir: rawScan.outDir,
-        captureCrops: rawScan.captureCrops,
-        checkPillOptical: rawScan.checkPillOptical,
-        maxLayersPerPage: rawScan.maxLayersPerPage,
-        readySelector: rawScan.readySelector,
-        waitForFonts: rawScan.waitForFonts,
-        allowHttpErrorStatus: rawScan.allowHttpErrorStatus,
-        sharedSession: rawScan.sharedSession,
-        mobileEmulation: rawScan.mobileEmulation,
-        concurrency: rawScan.concurrency,
-        waitAfterLoadMs: rawScan.waitAfterLoadMs,
-        timeoutMs: rawScan.timeoutMs,
-        exploreLayers: rawScan.exploreLayers,
-        extendedChecks: rawScan.extendedChecks,
-        coverageMode: rawScan.coverageMode,
-        folds: rawScan.folds,
-        fullPage: rawScan.fullPage,
-        colorScheme: rawScan.colorScheme,
-        maxObservations: rawScan.maxObservations,
-        budgetMs: rawScan.budgetMs,
-        opticalV2: rawScan.opticalV2,
-        focusProbe: rawScan.focusProbe,
-        responsiveSweep: rawScan.responsiveSweep,
-        rootCause: rawScan.rootCause,
-        advisories: rawScan.advisories,
-        surface: rawScan.surface,
-        gridStepPx: rawScan.gridStep,
-        lang: scanLang ?? topLang,
-      },
-      {
-        waitAfterLoadMs: DEFAULT_WEB_WAIT_AFTER_LOAD_MS,
-        timeoutMs: DEFAULT_WEB_NAV_TIMEOUT_MS,
-      },
-    ),
-  );
+  const scan = parseMcpSafeWebScanInput({ ...rawScan, lang: scanLang ?? topLang });
 
   const maxChanges =
     withInvalidParams(() =>

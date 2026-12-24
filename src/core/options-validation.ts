@@ -1,0 +1,202 @@
+/**
+ * Canonical, tier-neutral scan option defaults, enum allowlists, timing bounds,
+ * and cross-option mutual-exclusion rules shared across CLI, Config, SDK, MCP,
+ * Coverage Planner, and Dynamic Probe Dispatcher.
+ *
+ * Zero `node:*` imports and zero L1/L2/L3 imports.
+ */
+
+export type CanonicalCoverageMode = 'legacy' | 'enhanced';
+export type CanonicalColorScheme = 'light' | 'dark' | 'both';
+export type CanonicalConsentMode = 'isolate' | 'dismiss';
+export type CanonicalAdvisoryProfile = 'off' | 'craft' | 'ai-slop';
+export type CanonicalSurfaceOption = 'auto' | 'app-workspace' | 'marketing-landing';
+
+export const MIN_FOLDS = 1;
+export const MAX_FOLDS = 8;
+export const FULL_PAGE_FOLD_CAP = 5;
+export const MAX_OBSERVATIONS_PER_TARGET = 32;
+
+export const DEFAULT_WEB_WAIT_AFTER_LOAD_MS = 300;
+export const DEFAULT_WEB_NAV_TIMEOUT_MS = 25_000;
+export const DEFAULT_DEV_TIMEOUT_MS = 30_000;
+
+export const VALID_ADVISORY_PROFILES: ReadonlySet<string> = new Set([
+  'off',
+  'craft',
+  'ai-slop',
+]);
+
+export const VALID_SURFACE_OPTIONS: ReadonlySet<string> = new Set([
+  'auto',
+  'app-workspace',
+  'marketing-landing',
+]);
+
+export const VALID_COVERAGE_MODES: ReadonlySet<string> = new Set(['legacy', 'enhanced']);
+export const VALID_COLOR_SCHEMES: ReadonlySet<string> = new Set(['light', 'dark', 'both']);
+export const VALID_CONSENT_MODES: ReadonlySet<string> = new Set(['isolate', 'dismiss']);
+
+function displayOptionValue(value: unknown): string {
+  return typeof value === 'string' ? `"${value}"` : String(value);
+}
+
+export function validateAdvisoryProfileOption(
+  value: unknown,
+  fieldName = 'advisories',
+): CanonicalAdvisoryProfile | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !VALID_ADVISORY_PROFILES.has(value)) {
+    throw new RangeError(
+      `${fieldName} must be "off", "craft", or "ai-slop", got ${displayOptionValue(value)}`,
+    );
+  }
+  return value as CanonicalAdvisoryProfile;
+}
+
+export function validateSurfaceOption(
+  value: unknown,
+  fieldName = 'surface',
+): CanonicalSurfaceOption | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !VALID_SURFACE_OPTIONS.has(value)) {
+    throw new RangeError(
+      `${fieldName} must be "auto", "app-workspace", or "marketing-landing", got ${displayOptionValue(value)}`,
+    );
+  }
+  return value as CanonicalSurfaceOption;
+}
+
+export function validateCoverageModeOption(value: unknown): CanonicalCoverageMode | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !VALID_COVERAGE_MODES.has(value)) {
+    throw new RangeError('coverageMode must be "legacy" or "enhanced"');
+  }
+  return value as CanonicalCoverageMode;
+}
+
+export function validateColorSchemeOption(value: unknown): CanonicalColorScheme | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !VALID_COLOR_SCHEMES.has(value)) {
+    throw new RangeError('colorScheme must be "light", "dark", or "both"');
+  }
+  return value as CanonicalColorScheme;
+}
+
+export function validateConsentModeOption(value: unknown): CanonicalConsentMode | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !VALID_CONSENT_MODES.has(value)) {
+    throw new RangeError('consentMode must be "isolate" or "dismiss"');
+  }
+  return value as CanonicalConsentMode;
+}
+
+export function validateWebTimingBounds(options: {
+  readonly waitAfterLoadMs?: unknown;
+  readonly timeoutMs?: unknown;
+  readonly budgetMs?: unknown;
+}): void {
+  if (options.waitAfterLoadMs !== undefined) {
+    const v = options.waitAfterLoadMs;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 60_000) {
+      throw new RangeError(
+        `waitAfterLoadMs must be a finite number in [0, 60000], got ${String(v)}`,
+      );
+    }
+  }
+  if (options.timeoutMs !== undefined) {
+    const v = options.timeoutMs;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 1_000 || v > 120_000) {
+      throw new RangeError(
+        `timeoutMs must be a finite number in [1000, 120000], got ${String(v)}`,
+      );
+    }
+  }
+  if (options.budgetMs !== undefined) {
+    const v = options.budgetMs;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 1_000 || v > 120_000) {
+      throw new RangeError(
+        `budgetMs must be a finite number in [1000, 120000], got ${String(v)}`,
+      );
+    }
+  }
+}
+
+export interface ReadOnlyCdpConflictInput {
+  readonly cdpUrl?: string;
+  readonly storageState?: string;
+  readonly sharedSession?: unknown;
+  readonly folds?: number;
+  readonly fullPage?: boolean;
+  readonly colorScheme?: unknown;
+  readonly explicitViewports?: boolean;
+  readonly consentMode?: unknown;
+  readonly exploreLayers?: unknown;
+  readonly focusProbe?: unknown;
+  readonly responsiveSweep?: unknown;
+  readonly beforeScan?: unknown;
+  readonly localStorageInit?: Readonly<Record<string, string>>;
+  readonly layerInteractions?: readonly unknown[];
+}
+
+/**
+ * Enforces the complete 12-item read-only `--cdp-url` mutual-exclusion contract.
+ */
+export function validateReadOnlyCdpConflicts(input: ReadOnlyCdpConflictInput): void {
+  if (!input.cdpUrl) return;
+  const conflicts: string[] = [];
+  if (input.storageState) conflicts.push('storageState');
+  if (input.sharedSession === true) conflicts.push('sharedSession');
+  if ((input.folds !== undefined && input.folds > 1) || input.fullPage === true) {
+    conflicts.push(input.fullPage === true ? 'fullPage' : 'folds > 1');
+  }
+  if (input.colorScheme !== undefined) {
+    conflicts.push(`colorScheme="${String(input.colorScheme)}"`);
+  }
+  if (input.explicitViewports === true) conflicts.push('viewports');
+  if (input.consentMode === 'dismiss') conflicts.push('consentMode="dismiss"');
+  if (input.exploreLayers === true) conflicts.push('exploreLayers');
+  if (input.focusProbe === true) conflicts.push('focusProbe');
+  if (input.responsiveSweep === true) conflicts.push('responsiveSweep');
+  if (input.beforeScan) conflicts.push('beforeScan');
+  if (input.localStorageInit && Object.keys(input.localStorageInit).length > 0) {
+    conflicts.push('localStorageInit');
+  }
+  if (input.layerInteractions && input.layerInteractions.length > 0) {
+    conflicts.push('layerInteractions');
+  }
+  if (conflicts.length > 0) {
+    throw new RangeError(
+      `cdpUrl cannot be combined with (read-only): ${conflicts.join(', ')}`,
+    );
+  }
+}
+
+export interface DynamicProbeConflictInput {
+  readonly cdpUrl?: unknown;
+  readonly focusProbe?: boolean;
+  readonly responsiveSweep?: boolean;
+  readonly lockShift?: boolean;
+  readonly folds?: unknown;
+  readonly exploreLayers?: unknown;
+}
+
+/**
+ * Enforces Track B2 dynamic-probe mutual-exclusion guardrails (`cdpUrl`, `folds > 1`, `exploreLayers`).
+ */
+export function validateDynamicProbeConflicts(input: DynamicProbeConflictInput): void {
+  const hasCdpUrl = typeof input.cdpUrl === 'string' && input.cdpUrl.trim().length > 0;
+  if (hasCdpUrl && (input.focusProbe || input.responsiveSweep || input.lockShift)) {
+    throw new RangeError(
+      'Dynamic probes (focusProbe, responsiveSweep, lockShift) cannot be combined with cdpUrl',
+    );
+  }
+  if (input.responsiveSweep) {
+    if (typeof input.folds === 'number' && Number.isFinite(input.folds) && input.folds > 1) {
+      throw new RangeError('responsiveSweep cannot be combined with folds > 1');
+    }
+    if (input.exploreLayers === true) {
+      throw new RangeError('responsiveSweep cannot be combined with exploreLayers');
+    }
+  }
+}

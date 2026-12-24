@@ -1,4 +1,5 @@
 import type { Page } from 'playwright';
+import { validateDynamicProbeConflicts } from '../../../core/options-validation.js';
 import type { ReportLang } from '../../../core/types/base.js';
 import type { DynamicCollectOptions, DynamicCollectResult } from '../extractor/wire/dynamic/decode.js';
 import {
@@ -43,19 +44,14 @@ export interface DynamicDispatchResult {
  * dynamic Web probes on an exclusive Page.
  */
 export function validateDynamicDispatchPlan(plan: DynamicDispatchPlan): void {
-  if (plan.cdpUrl && (plan.focusProbe || plan.responsiveSweep || plan.lockShift)) {
-    throw new RangeError(
-      'Dynamic probes (focusProbe, responsiveSweep, lockShift) cannot be combined with cdpUrl',
-    );
-  }
-  if (plan.responsiveSweep) {
-    if (plan.folds !== undefined && plan.folds > 1) {
-      throw new RangeError('responsiveSweep cannot be combined with folds > 1');
-    }
-    if (plan.exploreLayers === true) {
-      throw new RangeError('responsiveSweep cannot be combined with exploreLayers');
-    }
-  }
+  validateDynamicProbeConflicts({
+    cdpUrl: plan.cdpUrl,
+    focusProbe: plan.focusProbe,
+    responsiveSweep: plan.responsiveSweep,
+    lockShift: plan.lockShift,
+    folds: plan.folds,
+    exploreLayers: plan.exploreLayers,
+  });
 }
 
 /**

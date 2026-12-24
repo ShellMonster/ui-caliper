@@ -5,8 +5,7 @@ import type {
   DynamicLandmarkEntry,
   DynamicLandmarkSnapshot,
 } from '../../wire/dynamic/decode.js';
-
-export const PAGE_MAX_LANDMARKS = 32;
+import { MAX_LANDMARKS } from '../../wire/limits.js';
 
 const LANDMARK_SELECTOR = [
   'header',
@@ -77,7 +76,7 @@ export function collectLandmarksInBrowser(
   const cache = options.cache ?? createElementReadCache(win);
   const maxLandmarks = Math.max(
     1,
-    Math.min(PAGE_MAX_LANDMARKS, Math.floor(options.maxLandmarks ?? PAGE_MAX_LANDMARKS)),
+    Math.min(MAX_LANDMARKS, Math.floor(options.maxLandmarks ?? MAX_LANDMARKS)),
   );
 
   const docEl = doc.documentElement;

@@ -1,11 +1,13 @@
 import type { PeerFilterGroupFact } from '../../../../../core/advisories/types.js';
 import {
   cssContrast,
+  hasFourVisibleBorders,
   parseCssRgba,
   resolveEffectiveOpaqueBg,
 } from '../../../page-shared/paint.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { isSrOnlyBox, isVisibleBox } from './action-bars.js';
+import { isVisibleBox } from '../../../page-shared/state.js';
+import { isSrOnlyBox } from './action-bars.js';
 import { safeElementMatches, WIRE_CAP_LIST } from './bounds.js';
 
 const MAX_FILTER_CLIMB_DEPTH = 6;
@@ -57,20 +59,6 @@ function isPersistenceFormContainer(
     }
   }
   return false;
-}
-
-function hasFourVisibleBorders(style: CSSStyleDeclaration): boolean {
-  const edges = [
-    [style.borderTopWidth, style.borderTopStyle, style.borderTopColor],
-    [style.borderRightWidth, style.borderRightStyle, style.borderRightColor],
-    [style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor],
-    [style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor],
-  ];
-  return edges.every(([w, s, c]) => {
-    const px = Number.parseFloat(w) || 0;
-    const rgba = parseCssRgba(c);
-    return px >= 0.5 && s !== 'none' && s !== 'hidden' && (!rgba || rgba[3] >= 0.15);
-  });
 }
 
 function isNeutralFieldBg(style: CSSStyleDeclaration, el: Element, cache: ElementReadCache): boolean {

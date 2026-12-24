@@ -1,3 +1,5 @@
+import { validateDynamicProbeConflicts } from '../../../core/options-validation.js';
+
 export interface DynamicRequestInput {
   readonly opticalV2?: unknown;
   readonly focusProbe?: unknown;
@@ -43,21 +45,13 @@ export function parseDynamicRequestOptions(
   const responsiveSweep = parseOptionalBool(input.responsiveSweep, 'responsiveSweep') ?? false;
   const rootCause = parseOptionalBool(input.rootCause, 'rootCause') ?? false;
 
-  const hasCdpUrl = typeof input.cdpUrl === 'string' && input.cdpUrl.trim().length > 0;
-  if (hasCdpUrl && (focusProbe || responsiveSweep)) {
-    throw new RangeError(
-      'focusProbe and responsiveSweep cannot be combined with cdpUrl',
-    );
-  }
-
-  if (responsiveSweep) {
-    if (typeof input.folds === 'number' && Number.isFinite(input.folds) && input.folds > 1) {
-      throw new RangeError('responsiveSweep cannot be combined with folds > 1');
-    }
-    if (input.exploreLayers === true) {
-      throw new RangeError('responsiveSweep cannot be combined with exploreLayers');
-    }
-  }
+  validateDynamicProbeConflicts({
+    cdpUrl: input.cdpUrl,
+    focusProbe,
+    responsiveSweep,
+    folds: input.folds,
+    exploreLayers: input.exploreLayers,
+  });
 
   return {
     opticalV2,

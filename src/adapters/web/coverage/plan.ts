@@ -1,14 +1,23 @@
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../../../core/geometry.js';
+import {
+  FULL_PAGE_FOLD_CAP,
+  MAX_FOLDS,
+  MAX_OBSERVATIONS_PER_TARGET,
+  validateReadOnlyCdpConflicts,
+  type CanonicalColorScheme,
+  type CanonicalConsentMode,
+  type CanonicalCoverageMode,
+} from '../../../core/options-validation.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
 import { validateLocalCdpUrl } from '../../../core/url-sanitize.js';
 
-export type CoverageMode = 'legacy' | 'enhanced';
-export type CoverageColorScheme = 'light' | 'dark' | 'both';
-export type CoverageConsentMode = 'isolate' | 'dismiss';
+export type CoverageMode = CanonicalCoverageMode;
+export type CoverageColorScheme = CanonicalColorScheme;
+export type CoverageConsentMode = CanonicalConsentMode;
 
-export const MAX_OBSERVATIONS_PER_TARGET = 32;
-export const FULL_PAGE_DEFAULT_FOLDS = 5;
-export const MAX_ALLOWED_FOLDS = 8;
+export { MAX_OBSERVATIONS_PER_TARGET };
+export const FULL_PAGE_DEFAULT_FOLDS = FULL_PAGE_FOLD_CAP;
+export const MAX_ALLOWED_FOLDS = MAX_FOLDS;
 
 const MOBILE_PRESET_IDS = new Set(['iphone-15', 'pixel-8']);
 
@@ -129,21 +138,19 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     colorScheme === 'both' ? ['light', 'dark'] : [colorScheme];
 
   const cdpUrl = input.cdpUrl ? validateCdpUrl(input.cdpUrl) : undefined;
-  if (cdpUrl) {
-    const conflicts: string[] = [];
-    if (input.storageState) conflicts.push('storageState');
-    if (input.sharedSession) conflicts.push('sharedSession');
-    if (folds > 1 || input.fullPage) conflicts.push('folds/fullPage');
-    if (input.colorScheme !== undefined) conflicts.push(`colorScheme=${input.colorScheme}`);
-    if (input.viewports !== undefined && input.viewports.length > 0) conflicts.push('viewports');
-    if (consentMode === 'dismiss') conflicts.push('consentMode=dismiss');
-    if (input.exploreLayers) conflicts.push('exploreLayers');
-    if (input.focusProbe) conflicts.push('focusProbe');
-    if (input.responsiveSweep) conflicts.push('responsiveSweep');
-    if (conflicts.length > 0) {
-      throw new RangeError(`cdpUrl cannot be combined with ${conflicts.join(', ')}`);
-    }
-  }
+  validateReadOnlyCdpConflicts({
+    cdpUrl,
+    storageState: input.storageState,
+    sharedSession: input.sharedSession,
+    folds,
+    fullPage: input.fullPage === true,
+    colorScheme: input.colorScheme,
+    explicitViewports: input.viewports !== undefined && input.viewports.length > 0,
+    consentMode,
+    exploreLayers: input.exploreLayers,
+    focusProbe: input.focusProbe,
+    responsiveSweep: input.responsiveSweep,
+  });
 
   const maxObservations = input.maxObservations ?? MAX_OBSERVATIONS_PER_TARGET;
   if (

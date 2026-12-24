@@ -1,6 +1,31 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
-import { parseCssRgba } from '../../../page-shared/paint.js';
+import {
+  getComposedParentElement,
+  isHtmlElementInRealm,
+  isShadowRootInRealm,
+} from '../../../page-shared/composed.js';
+import { hasVisualChrome } from '../../../page-shared/paint.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import {
+  getEffectiveOpacity,
+  isDisabledOrInert,
+  parseFilterOpacity,
+} from '../../../page-shared/state.js';
+import {
+  MAX_ACTION_WITNESSES,
+  MAX_BREAK_WITNESSES,
+  MAX_BUTTON_CORNERS,
+  MAX_COVER_RAYS,
+  MAX_COVER_WITNESSES,
+  MAX_COVERAGE_DOM_NODES,
+  MAX_PIN_WITNESSES,
+  MAX_PLOT_WITNESSES,
+  MAX_RECALL_FACTS,
+  MAX_TOKEN_RANGE_PROBES,
+  MAX_VISIBLE_FRAMES,
+  MAX_WIRE_BREAK_LEN,
+  MAX_WIRE_STRING_LEN,
+} from '../../wire/limits.js';
 
 /**
  * Prototype-pollution-safe and cross-realm-safe primitives for browser page coverage collectors.
@@ -8,19 +33,21 @@ import type { ElementReadCache } from '../../../page-shared/rect-style.js';
  * and cross-realm `<iframe>` elements must never crash or fail `instanceof` checks.
  */
 
-export const MAX_COVERAGE_DOM_NODES = 4000;
-export const MAX_COVER_CANDIDATES_GLOBAL = 64;
-export const MAX_COVER_RAYS_GLOBAL = 320;
-export const MAX_ACTION_WITNESSES_GLOBAL = 48;
-export const MAX_PLOT_WITNESSES_GLOBAL = 8;
-export const MAX_TOKEN_WITNESSES_GLOBAL = 128;
-export const MAX_TOKEN_RANGE_PROBES_GLOBAL = 512;
-export const MAX_PIN_WITNESSES_GLOBAL = 32;
-export const MAX_BUTTON_CORNERS_GLOBAL = 128;
-export const MAX_RECALL_FACTS_GLOBAL = 128;
-export const MAX_VISIBLE_FRAMES_GLOBAL = 4;
-export const MAX_WIRE_STRING_LEN = 2048;
-export const MAX_WIRE_BREAK_LEN = 128;
+export {
+  MAX_ACTION_WITNESSES as MAX_ACTION_WITNESSES_GLOBAL,
+  MAX_BREAK_WITNESSES as MAX_TOKEN_WITNESSES_GLOBAL,
+  MAX_BUTTON_CORNERS as MAX_BUTTON_CORNERS_GLOBAL,
+  MAX_COVER_RAYS as MAX_COVER_RAYS_GLOBAL,
+  MAX_COVER_WITNESSES as MAX_COVER_CANDIDATES_GLOBAL,
+  MAX_COVERAGE_DOM_NODES,
+  MAX_PIN_WITNESSES as MAX_PIN_WITNESSES_GLOBAL,
+  MAX_PLOT_WITNESSES as MAX_PLOT_WITNESSES_GLOBAL,
+  MAX_RECALL_FACTS as MAX_RECALL_FACTS_GLOBAL,
+  MAX_TOKEN_RANGE_PROBES as MAX_TOKEN_RANGE_PROBES_GLOBAL,
+  MAX_VISIBLE_FRAMES as MAX_VISIBLE_FRAMES_GLOBAL,
+  MAX_WIRE_BREAK_LEN,
+  MAX_WIRE_STRING_LEN,
+};
 const MAX_SHORTCUT_ID_LEN = 256;
 
 export interface FourCornerRadii {
@@ -135,164 +162,15 @@ export function parseCssPx(value: string | null | undefined): number {
   return Number.isFinite(num) && num >= 0 ? num : 0;
 }
 
-export function isHtmlElementInRealm(node: Node | null | undefined): node is HTMLElement {
-  if (!node || node.nodeType !== 1) return false;
-  const win = node.ownerDocument?.defaultView;
-  if (win && typeof (win as Window & { HTMLElement?: unknown }).HTMLElement === 'function') {
-    return node instanceof (win as Window & { HTMLElement: typeof HTMLElement }).HTMLElement;
-  }
-  return typeof (node as HTMLElement).offsetWidth === 'number';
-}
-
-export function isShadowRootInRealm(node: Node | null | undefined): node is ShadowRoot {
-  return Boolean(node && node.nodeType === 11 && 'host' in node);
-}
-
-export function getComposedParentInRealm(el: Element): Element | null {
-  const assignedSlot = (el as HTMLElement & { assignedSlot?: Element | null }).assignedSlot;
-  if (assignedSlot && assignedSlot.nodeType === 1) return assignedSlot;
-  if (el.parentElement) return el.parentElement;
-  const root = el.getRootNode();
-  if (isShadowRootInRealm(root) && root.host && root.host.nodeType === 1) {
-    return root.host;
-  }
-  return null;
-}
-
-function hasOpaqueBoxShadow(boxShadow: string | null | undefined): boolean {
-  if (typeof boxShadow !== 'string') return false;
-  const trimmed = safeTrim(boxShadow);
-  if (trimmed.length <= 4 || trimmed === 'none') return false;
-  const layers = trimmed.split(/,(?![^(]*\))/);
-  for (let i = 0; i < layers.length; i++) {
-    const layer = safeTrim(layers[i]);
-    if (!layer) continue;
-    const rgbaMatch = /(?:rgba?|hsla?)\([^)]*\)/i.exec(layer);
-    if (rgbaMatch) {
-      const parsed = parseCssRgba(rgbaMatch[0]);
-      if (!parsed || parsed[3] >= 0.05) return true;
-      continue;
-    }
-    if (/\btransparent\b/i.test(layer)) continue;
-    const hexMatch = /#([0-9a-f]{3,8})\b/i.exec(layer);
-    if (hexMatch) {
-      const h = hexMatch[1];
-      if (h.length === 4 && h[3] === '0') continue;
-      if (h.length === 8 && h.slice(6, 8) === '00') continue;
-      return true;
-    }
-    return true;
-  }
-  return false;
-}
-
-function hasPaintedBorderSide(
-  width: string | null | undefined,
-  style: string | null | undefined,
-  color: string | null | undefined,
-): boolean {
-  if (parseCssPx(width) < 0.5 || style === 'none' || style === 'hidden') return false;
-  const parsed = parseCssRgba(color ?? '');
-  return !parsed || parsed[3] >= 0.05;
-}
-
-export function hasVisualChromeInRealm(
-  el: Element,
-  getStyle: ElementReadCache['getStyle'],
-): boolean {
-  const ns = getStyle(el);
-  const hasBorder =
-    hasPaintedBorderSide(ns.borderTopWidth, ns.borderTopStyle, ns.borderTopColor) ||
-    hasPaintedBorderSide(ns.borderBottomWidth, ns.borderBottomStyle, ns.borderBottomColor) ||
-    hasPaintedBorderSide(ns.borderLeftWidth, ns.borderLeftStyle, ns.borderLeftColor) ||
-    hasPaintedBorderSide(ns.borderRightWidth, ns.borderRightStyle, ns.borderRightColor);
-  const hasShadow = hasOpaqueBoxShadow(ns.boxShadow);
-  const bg = parseCssRgba(ns.backgroundColor);
-  const hasBg = bg !== null && bg[3] >= 0.02;
-  return hasBg || hasBorder || hasShadow;
-}
-
-/**
- * Parses all `opacity(...)` functions inside a CSS `filter` string (e.g. `opacity(0.1)` or `opacity(10%)`)
- * and returns their product in `[0, 1]`.
- */
-export function parseFilterOpacity(filterValue: string | null | undefined): number {
-  if (typeof filterValue !== 'string' || filterValue.length === 0 || filterValue === 'none') {
-    return 1;
-  }
-  if (!safeIncludes(safeLower(filterValue), 'opacity(')) return 1;
-  const re = /opacity\(\s*([\d.]+)(%?)\s*\)/gi;
-  let product = 1;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(filterValue)) !== null) {
-    const raw = Number.parseFloat(m[1]);
-    if (!Number.isFinite(raw)) continue;
-    const val = m[2] === '%' ? raw / 100 : raw;
-    product *= Math.max(0, Math.min(1, val));
-  }
-  return product;
-}
-
-/**
- * Computes effective composited opacity along the composed ancestor chain,
- * multiplying BOTH `style.opacity` AND `filter: opacity(...)`.
- */
-export function getEffectiveOpacity(
-  el: Element,
-  getStyle: ElementReadCache['getStyle'],
-): number {
-  let effective = 1;
-  let cur: Element | null = el;
-  let hops = 0;
-  while (cur && hops < 24) {
-    hops++;
-    const cs = getStyle(cur);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') {
-      return 0;
-    }
-    const op = Number.parseFloat(cs.opacity);
-    if (Number.isFinite(op)) effective *= Math.max(0, Math.min(1, op));
-    effective *= parseFilterOpacity(cs.filter);
-    if (effective <= 0.001) return 0;
-    if (cur === cur.ownerDocument?.documentElement) break;
-    cur = getComposedParentInRealm(cur);
-  }
-  return effective;
-}
-
-/**
- * Checks if an element is disabled, hidden, inside `[inert]`, or inside a disabled `<fieldset>`
- * (respecting the HTML spec exception for the fieldset's first `<legend>` child).
- */
-export function isDisabledOrInertInRealm(el: Element): boolean {
-  if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return true;
-  let cur: Element | null = el;
-  let prev: Element | null = null;
-  let hops = 0;
-  while (cur && hops < 24) {
-    hops++;
-    if (cur.hasAttribute('hidden') || cur.hasAttribute('inert') || cur.getAttribute('aria-hidden') === 'true') {
-      return true;
-    }
-    if (cur.tagName === 'FIELDSET' && cur.hasAttribute('disabled') && prev !== null) {
-      // Find first direct `<legend>` child of this `<fieldset>`.
-      let firstLegend: Element | null = null;
-      for (let c = cur.firstElementChild; c; c = c.nextElementSibling) {
-        if (c.tagName === 'LEGEND') {
-          firstLegend = c;
-          break;
-        }
-      }
-      if (!firstLegend || (prev !== firstLegend && !firstLegend.contains(el))) {
-        return true;
-      }
-    }
-    prev = cur;
-    if (cur === cur.ownerDocument?.documentElement) break;
-    cur = getComposedParentInRealm(cur);
-  }
-  return false;
-}
+export {
+  getComposedParentElement as getComposedParentInRealm,
+  getEffectiveOpacity,
+  hasVisualChrome as hasVisualChromeInRealm,
+  isDisabledOrInert as isDisabledOrInertInRealm,
+  isHtmlElementInRealm,
+  isShadowRootInRealm,
+  parseFilterOpacity,
+};
 
 export function intersectBoxRectsInRealm(a: BoxRect, b: BoxRect): BoxRect | null {
   const left = Math.max(a.left, b.left);
@@ -346,7 +224,7 @@ export function getEffectiveClipRectInRealm(
         next = op;
       }
     } else {
-      next = getComposedParentInRealm(cur);
+      next = getComposedParentElement(cur);
     }
     if (!next || next === doc?.body || next === doc?.documentElement) break;
 

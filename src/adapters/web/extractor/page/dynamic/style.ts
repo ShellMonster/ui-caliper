@@ -2,15 +2,18 @@ import { getComposedParentElement } from '../../../page-shared/composed.js';
 import { getRealmWindow, round2 } from '../../../page-shared/realm.js';
 import { createElementReadCache, type ElementReadCache } from '../../../page-shared/rect-style.js';
 import { buildSelector } from '../../../page-shared/selectors.js';
+import { isSameOriginStylesheet } from '../../../page-shared/state.js';
 import type {
   DynamicStyleFacts,
   DynamicStyleNode,
   DynamicStyleTarget,
 } from '../../wire/dynamic/decode.js';
+import {
+  MAX_STYLE_ANCESTORS,
+  MAX_STYLE_SELECTOR_LEN,
+  MAX_STYLE_TARGETS,
+} from '../../wire/limits.js';
 
-export const PAGE_MAX_STYLE_TARGETS = 128;
-export const PAGE_MAX_STYLE_ANCESTORS = 5;
-const PAGE_MAX_SELECTOR_LEN = 512;
 const MAX_INLINE_ATTR_LEN = 256;
 const MAX_AUTHORED_RULE_SHEETS = 16;
 const MAX_AUTHORED_RULE_SCAN = 600;
@@ -28,23 +31,6 @@ function trimScalar(val: string | null | undefined, maxLen = 128): string {
   if (typeof val !== 'string') return '';
   const trimmed = val.trim();
   return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
-}
-
-function isSameOriginStylesheet(sheet: CSSStyleSheet, doc: Document): boolean {
-  const href = sheet.href;
-  if (!href) return true; // Inline <style> element
-  try {
-    const base = doc.baseURI || doc.location?.href || 'about:blank';
-    const parsed = new URL(href, base);
-    const docOrigin = doc.location?.origin;
-    if (!docOrigin || docOrigin === 'null') {
-      // Opaque document origin: reject external http(s) stylesheets even if CORS-readable
-      return false;
-    }
-    return parsed.origin === docOrigin;
-  } catch {
-    return false;
-  }
 }
 
 function matchesMediaCondition(win: Window, mediaText: string | undefined): boolean {
@@ -696,11 +682,11 @@ export function collectStyleFactsInBrowser(
   const cache = options.cache ?? createElementReadCache(win);
   const maxTargets = Math.max(
     1,
-    Math.min(PAGE_MAX_STYLE_TARGETS, Math.floor(options.maxTargets ?? PAGE_MAX_STYLE_TARGETS)),
+    Math.min(MAX_STYLE_TARGETS, Math.floor(options.maxTargets ?? MAX_STYLE_TARGETS)),
   );
   const maxAncestors = Math.max(
     0,
-    Math.min(PAGE_MAX_STYLE_ANCESTORS, Math.floor(options.maxAncestors ?? PAGE_MAX_STYLE_ANCESTORS)),
+    Math.min(MAX_STYLE_ANCESTORS, Math.floor(options.maxAncestors ?? MAX_STYLE_ANCESTORS)),
   );
 
   const { elements, truncated } = queryElementsForStyleSampling(
@@ -720,17 +706,17 @@ export function collectStyleFactsInBrowser(
     let sel = elementToSelector.get(el);
     if (!sel) {
       let candidate = buildSelector(el);
-      if (candidate.length > PAGE_MAX_SELECTOR_LEN) {
+      if (candidate.length > MAX_STYLE_SELECTOR_LEN) {
         selectorTruncated = true;
         const suffix = `@${uniqueElements.length}`;
-        candidate = `${candidate.slice(0, PAGE_MAX_SELECTOR_LEN - suffix.length)}${suffix}`;
+        candidate = `${candidate.slice(0, MAX_STYLE_SELECTOR_LEN - suffix.length)}${suffix}`;
       }
       if (usedSelectors.has(candidate)) {
         const suffix = `@${uniqueElements.length}`;
         candidate =
-          candidate.length + suffix.length <= PAGE_MAX_SELECTOR_LEN
+          candidate.length + suffix.length <= MAX_STYLE_SELECTOR_LEN
             ? `${candidate}${suffix}`
-            : `${candidate.slice(0, PAGE_MAX_SELECTOR_LEN - suffix.length)}${suffix}`;
+            : `${candidate.slice(0, MAX_STYLE_SELECTOR_LEN - suffix.length)}${suffix}`;
       }
       sel = candidate;
       usedSelectors.add(sel);

@@ -3,13 +3,20 @@ import type {
   StandardsWorkspaceFacts,
 } from '../../../../core/advisories/types.js';
 import type { VisualAtom } from '../../../../core/types/atom.js';
-import type { BoxRect } from '../../../../core/types/bounds.js';
 import type { AtomFact } from '../../../../core/types/observation.js';
 import type { Witness } from '../../../../core/types/paint.js';
 import type { ObservationScope } from '../../../../core/types/scope.js';
-import { round2 } from '../../page-shared/realm.js';
-import { createElementReadCache, type ElementReadCache } from '../../page-shared/rect-style.js';
+import type { ElementReadCache } from '../../page-shared/rect-style.js';
 import type { DynamicStyleFacts } from '../wire/dynamic/decode.js';
+import {
+  MAX_ATOM_FACTS,
+  MAX_COVERAGE_DOM_NODES,
+  MAX_DIRECT_CHILD_SCAN,
+  MAX_FACT_STR_LEN,
+  MAX_STYLE_ANCESTORS,
+  MAX_STYLE_TARGETS,
+  WORKSPACE_MAX_NODES,
+} from '../wire/limits.js';
 import type {
   CurrentDomExtractResult,
   ExtractVisualAtomsV2Options,
@@ -17,33 +24,23 @@ import type {
   WireV2DomExtractResult,
 } from '../wire/types.js';
 import type { ExtractorContext } from './context.js';
-import { collectActionWitnesses } from './coverage/action.js';
-import { collectChartWitnesses } from './coverage/chart.js';
+import type { FrameSkipRecord } from './coverage/frames.js';
 import {
-  discoverReadableFrames,
-  mapRectWithAffine,
-  MAX_FRAME_DEPTH,
-  type FrameSkipRecord,
-} from './coverage/frames.js';
-import { collectPaintWitnesses } from './coverage/paint.js';
+  buildRootScope,
+  collectCoverageAcrossScopes,
+} from './coverage/index.js';
 import {
-  collectRecallFacts,
   detectModalOverlayRoot,
   type ButtonCornerFact,
   type EnhancedRecallFact,
   type ModalScopeResult,
 } from './coverage/recall.js';
 import {
-  buildScopeDomIndex,
   createSharedCoverageBudget,
-  intersectBoxRectsInRealm,
-  MAX_COVERAGE_DOM_NODES,
   safeLower,
   type ScopeDomIndex,
   type SharedCoverageBudget,
 } from './coverage/safe-proto.js';
-import { collectStickyPinWitnesses } from './coverage/sticky.js';
-import { collectTokenBreakWitnesses } from './coverage/token.js';
 import { collectStyleFactsInBrowser } from './dynamic/style.js';
 import type { BoundedTreeSnapshot } from './standards/bounds.js';
 import { collectStyleTelemetry } from './standards/telemetry.js';
@@ -53,12 +50,7 @@ import {
   measureJsonUtf8Bytes,
 } from './wire-budget.js';
 
-const MAX_WITNESSES_WIRE = 280;
-const MAX_FRAME_SKIPS_WIRE = 32;
-const WORKSPACE_MAX_NODES = 3_000;
-const MAX_ATOM_FACTS_WIRE = 1200;
-const MAX_FACT_STR_LEN = 512;
-const MAX_DIRECT_CHILD_SCAN = 256;
+export { buildRootScope };
 
 export interface V2DomCollector {
   readonly recordElement: (el: Element) => void;
@@ -203,25 +195,6 @@ export function createV2DomCollector(
   };
 }
 
-export function buildRootScope(vw: number, vh: number, scopeId: string): ObservationScope {
-  return {
-    id: scopeId,
-    kind: 'document',
-    compareGroup: scopeId,
-    transform: [1, 0, 0, 1, 0, 0],
-    clip: {
-      left: 0,
-      top: 0,
-      right: round2(vw),
-      bottom: round2(vh),
-      width: round2(vw),
-      height: round2(vh),
-      midX: round2(vw / 2),
-      midY: round2(vh / 2),
-    },
-  };
-}
-
 export function maybeScopeToSideDrawerModal(
   ctx: ExtractorContext,
   budget: SharedCoverageBudget,
@@ -240,92 +213,6 @@ export function maybeScopeToSideDrawerModal(
     ctx.scopedToModal = true;
   }
   return detected.modalScope;
-}
-
-function countDistinctMappedLines(lines: readonly BoxRect[]): number {
-  if (lines.length === 0) return 0;
-  const sorted = [...lines].sort((a, b) => a.top - b.top || a.left - b.left);
-  let count = 1;
-  let curMidY = sorted[0].midY;
-  let curH = sorted[0].height;
-  for (let i = 1; i < sorted.length; i++) {
-    const r = sorted[i];
-    const threshold = Math.max(2, Math.min(curH, r.height) * 0.5);
-    if (Math.abs(r.midY - curMidY) >= threshold) {
-      count++;
-      curMidY = r.midY;
-      curH = r.height;
-    }
-  }
-  return count;
-}
-
-function mapWitnessWithMatrix(
-  w: Witness,
-  matrix: ObservationScope['transform'],
-  clip: BoxRect,
-): Witness | null {
-  const mappedSubj = mapRectWithAffine(w.subject.rect, matrix);
-  if (!intersectBoxRectsInRealm(mappedSubj, clip)) return null;
-  const mapRef = (ref: Witness['subject']) => ({
-    ...ref,
-    rect: mapRectWithAffine(ref.rect, matrix),
-  });
-  switch (w.kind) {
-    case 'cover':
-      return {
-        ...w,
-        subject: mapRef(w.subject),
-        front: mapRef(w.front),
-        lines: w.lines.map((l) => mapRectWithAffine(l, matrix)),
-        overlap: mapRectWithAffine(w.overlap, matrix),
-      };
-    case 'action':
-      return {
-        ...w,
-        subject: mapRef(w.subject),
-        lines: w.lines.map((l) => mapRectWithAffine(l, matrix)),
-      };
-    case 'plot': {
-      const mappedPlot = mapRectWithAffine(w.plot, matrix);
-      const visiblePlot = intersectBoxRectsInRealm(mappedPlot, clip);
-      if (
-        !visiblePlot ||
-        visiblePlot.width < mappedPlot.width - 2 ||
-        visiblePlot.height < mappedPlot.height - 2
-      ) {
-        return null;
-      }
-      return {
-        ...w,
-        subject: mapRef(w.subject),
-        plot: mappedPlot,
-        exclude: w.exclude.map((e) => mapRectWithAffine(e, matrix)),
-      };
-    }
-    case 'break': {
-      const clippedLines: BoxRect[] = [];
-      for (const l of w.lines) {
-        const mapped = mapRectWithAffine(l, matrix);
-        const vis = intersectBoxRectsInRealm(mapped, clip);
-        if (vis && vis.height >= 2 && vis.width >= 0.5) clippedLines.push(vis);
-      }
-      if (countDistinctMappedLines(clippedLines) < 2) return null;
-      return {
-        ...w,
-        subject: mapRef(w.subject),
-        lines: clippedLines.slice(0, 8),
-      };
-    }
-    case 'pin':
-      return {
-        ...w,
-        subject: mapRef(w.subject),
-        pin: mapRef(w.pin),
-        run: mapRectWithAffine(w.run, matrix),
-        cut: mapRectWithAffine(w.cut, matrix),
-      };
-  }
 }
 
 export function buildEmptyV2Envelope(
@@ -413,8 +300,8 @@ function projectAtomFacts(
   });
   let bytesUsed = 2; // []
   let truncatedByBytes = false;
-  const limit = Math.min(atoms.length, MAX_ATOM_FACTS_WIRE);
-  if (atoms.length > MAX_ATOM_FACTS_WIRE) {
+  const limit = Math.min(atoms.length, MAX_ATOM_FACTS);
+  if (atoms.length > MAX_ATOM_FACTS) {
     truncatedByBytes = true;
   }
   for (let i = 0; i < limit; i++) {
@@ -422,8 +309,6 @@ function projectAtomFacts(
     const safeId = clampFactStr(atom.id, () => {
       budget.stringTruncated = true;
     });
-    // Enforce 512-char wire cap AFTER prepending "test:" — omit overlong identity rather
-    // than emitting >512 chars (which fails wire decode) or truncating into a colliding prefix.
     const rawIdentity = atom.testId ? `test:${atom.testId}` : undefined;
     const safeIdentity =
       rawIdentity && rawIdentity.length <= MAX_FACT_STR_LEN ? rawIdentity : undefined;
@@ -438,7 +323,6 @@ function projectAtomFacts(
     };
     let entryBytes = measureJsonUtf8Bytes(entry, remainingBytes - bytesUsed + 1) + (out.length > 0 ? 1 : 0);
     if (bytesUsed + entryBytes > remainingBytes && safeIdentity) {
-      // Retry without identity first so we preserve core fact mapping within budget.
       entry = { scope: safeScope, id: safeId, role: 'subject' };
       entryBytes = measureJsonUtf8Bytes(entry, remainingBytes - bytesUsed + 1) + (out.length > 0 ? 1 : 0);
       budget.stringTruncated = true;
@@ -480,202 +364,33 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     Math.min(MAX_COVERAGE_DOM_NODES, Math.floor(ctx.maxDomNodesVisited)),
   );
 
-  const scopes: ObservationScope[] = [rootScope];
-  const witnesses: Witness[] = [];
-  const buttonCorners: ButtonCornerFact[] = [];
-  const recallFacts: EnhancedRecallFact[] = [];
-  const frameSkips: FrameSkipRecord[] = [];
+  let scopes: ObservationScope[] = [rootScope];
+  let witnesses: Witness[] = [];
+  let buttonCorners: ButtonCornerFact[] = [];
+  let recallFacts: EnhancedRecallFact[] = [];
+  let frameSkips: FrameSkipRecord[] = [];
   const truncatedChannels: string[] = [];
 
   if (options.includeCoverage === true) {
-    const runCoverageOnScope = (
-      scopeRoot: Element,
-      scopeDoc: Document,
-      scopeWin: Window,
-      scopeVw: number,
-      scopeVh: number,
-      scope: ObservationScope,
-      depth: number,
-      prebuiltIndex?: ScopeDomIndex,
-    ): void => {
-      const isChildFrame = depth > 0;
-      const scopeCache = isChildFrame ? createElementReadCache(scopeWin) : cache;
-      const matrix = scope.transform;
-      const domIndex =
-        prebuiltIndex ?? buildScopeDomIndex(scopeRoot, scopeDoc, budget, maxCoverageNodes);
-      if (domIndex.truncated) truncatedChannels.push('dom-walk');
-
-      const pushWitness = (w: Witness, channel: string): void => {
-        if (witnesses.length >= MAX_WITNESSES_WIRE) {
-          truncatedChannels.push(channel);
-          return;
-        }
-        witnesses.push(w);
-      };
-
-      const paintRes = collectPaintWitnesses({
-        root: scopeRoot,
-        doc: scopeDoc,
-        win: scopeWin,
-        vw: scopeVw,
-        vh: scopeVh,
-        scopeId: scope.id,
-        frameId,
-        cache: scopeCache,
-        domIndex,
-        budget,
-      });
-      if (paintRes.truncated) truncatedChannels.push('paint');
-      for (const w of paintRes.witnesses) {
-        const mapped = isChildFrame ? mapWitnessWithMatrix(w, matrix, scope.clip) : w;
-        if (mapped) pushWitness(mapped, 'paint');
-      }
-
-      const actionRes = collectActionWitnesses({
-        doc: scopeDoc,
-        vw: scopeVw,
-        vh: scopeVh,
-        scopeId: scope.id,
-        frameId,
-        cache: scopeCache,
-        domIndex,
-        budget,
-      });
-      if (actionRes.truncated) truncatedChannels.push('action');
-      for (const w of actionRes.witnesses) {
-        const mapped = isChildFrame ? mapWitnessWithMatrix(w, matrix, scope.clip) : w;
-        if (mapped) pushWitness(mapped, 'action');
-      }
-
-      const chartRes = collectChartWitnesses({
-        root: scopeRoot,
-        doc: scopeDoc,
-        vw: scopeVw,
-        vh: scopeVh,
-        scopeId: scope.id,
-        frameId,
-        cache: scopeCache,
-        domIndex,
-        budget,
-      });
-      if (chartRes.truncated) truncatedChannels.push('chart');
-      for (const w of chartRes.witnesses) {
-        const mapped = isChildFrame ? mapWitnessWithMatrix(w, matrix, scope.clip) : w;
-        if (mapped) pushWitness(mapped, 'chart');
-      }
-
-      const tokenRes = collectTokenBreakWitnesses({
-        doc: scopeDoc,
-        vw: scopeVw,
-        vh: scopeVh,
-        scopeId: scope.id,
-        frameId,
-        cache: scopeCache,
-        domIndex,
-        budget,
-      });
-      if (tokenRes.truncated) truncatedChannels.push('token');
-      for (const w of tokenRes.witnesses) {
-        const mapped = isChildFrame ? mapWitnessWithMatrix(w, matrix, scope.clip) : w;
-        if (mapped) pushWitness(mapped, 'token');
-      }
-
-      const stickyRes = collectStickyPinWitnesses({
-        doc: scopeDoc,
-        vw: scopeVw,
-        vh: scopeVh,
-        scopeId: scope.id,
-        frameId,
-        cache: scopeCache,
-        domIndex,
-        budget,
-      });
-      if (stickyRes.truncated) truncatedChannels.push('sticky');
-      for (const w of stickyRes.witnesses) {
-        const mapped = isChildFrame ? mapWitnessWithMatrix(w, matrix, scope.clip) : w;
-        if (mapped) pushWitness(mapped, 'sticky');
-      }
-
-      const recallRes = collectRecallFacts({
-        scopeId: scope.id,
-        vw: scopeVw,
-        vh: scopeVh,
-        cache: scopeCache,
-        domIndex,
-        budget,
-      });
-      if (recallRes.truncated) truncatedChannels.push('recall');
-      for (const bc of recallRes.buttonCorners) {
-        if (!isChildFrame) {
-          buttonCorners.push(bc);
-        } else {
-          const mapped = mapRectWithAffine(bc.rect, matrix);
-          if (intersectBoxRectsInRealm(mapped, scope.clip)) {
-            buttonCorners.push({ ...bc, rect: mapped });
-          }
-        }
-      }
-      for (const rf of recallRes.recallFacts) {
-        if (!isChildFrame) {
-          recallFacts.push(rf);
-        } else {
-          const mapped = mapRectWithAffine(rf.rect, matrix);
-          if (intersectBoxRectsInRealm(mapped, scope.clip)) {
-            recallFacts.push({ ...rf, rect: mapped });
-          }
-        }
-      }
-
-      if (domIndex.iframes.length > 0) {
-        const frameDiscovery = discoverReadableFrames({
-          parentScope: scope,
-          vw: scopeVw,
-          vh: scopeVh,
-          cache: scopeCache,
-          domIndex,
-          budget,
-          depth,
-          maxDepth: MAX_FRAME_DEPTH,
-        });
-        if (frameDiscovery.truncated) truncatedChannels.push('frames');
-        for (const skip of frameDiscovery.skips) {
-          if (frameSkips.length >= MAX_FRAME_SKIPS_WIRE) {
-            truncatedChannels.push('frames');
-            break;
-          }
-          frameSkips.push(skip);
-        }
-        for (const f of frameDiscovery.frames) {
-          scopes.push(f.scope);
-          const childRoot = f.doc.body ?? f.doc.documentElement;
-          if (childRoot) {
-            runCoverageOnScope(
-              childRoot,
-              f.doc,
-              f.win,
-              Math.max(1, f.win.innerWidth || f.iframe.clientWidth || 1),
-              Math.max(1, f.win.innerHeight || f.iframe.clientHeight || 1),
-              f.scope,
-              f.depth,
-            );
-          }
-        }
-      }
-    };
-
-    runCoverageOnScope(
-      ctx.rootScope,
-      document,
-      window,
-      ctx.vw,
-      ctx.vh,
+    const collected = collectCoverageAcrossScopes({
+      rootScopeEl: ctx.rootScope,
+      doc: document,
+      win: window,
+      vw: ctx.vw,
+      vh: ctx.vh,
       rootScope,
-      0,
-      collector.toScopeDomIndex(),
-    );
-    if (budget.stringTruncated && truncatedChannels.length === 0) {
-      truncatedChannels.push('recall');
-    }
+      frameId,
+      cache,
+      budget,
+      maxCoverageNodes,
+      prebuiltRootIndex: collector.toScopeDomIndex(),
+    });
+    scopes = collected.scopes;
+    witnesses = collected.witnesses;
+    buttonCorners = collected.buttonCorners;
+    recallFacts = collected.recallFacts;
+    frameSkips = collected.frameSkips;
+    truncatedChannels.push(...collected.truncatedChannels);
   }
 
   const sharedSnapshot =
@@ -705,7 +420,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
   if (options.includeDynamicStyles === true) {
     const selectors: string[] = [];
     const seenSel = new Set<string>();
-    for (let i = 0; i < capture.atoms.length && selectors.length < 128; i++) {
+    for (let i = 0; i < capture.atoms.length && selectors.length < MAX_STYLE_TARGETS; i++) {
       const sel = capture.atoms[i].selector;
       if (sel && !seenSel.has(sel)) {
         seenSel.add(sel);
@@ -714,14 +429,12 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     }
     dynamicStyles = collectStyleFactsInBrowser(document, {
       targetSelectors: selectors.length > 0 ? selectors : undefined,
-      maxTargets: 128,
-      maxAncestors: 5,
+      maxTargets: MAX_STYLE_TARGETS,
+      maxAncestors: MAX_STYLE_ANCESTORS,
       cache,
     });
   }
 
-  // Enforce incremental JSON-escaped UTF-8 byte budget safely under 2 MiB BEFORE emitting
-  // optional v2 columns so escaping expansion (e.g. control-char testIds) never trips wire decode.
   const wireBudget = createWireExtraBudget();
   wireBudget.charge(scopes);
 

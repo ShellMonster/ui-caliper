@@ -16,14 +16,29 @@ import {
 } from './coverage/decode.js';
 import { unpackExtractedVisualAtomsResult } from './decode.js';
 import { decodeDynamic, type DynamicStyleFacts } from './dynamic/decode.js';
-import { array, boolean, boundedCount, box, oneOf, record, string, type Check } from './record.js';
+import {
+  MAX_ATOM_FACTS,
+  MAX_FACT_STR_LEN,
+  MAX_WIRE_V2_EXTRA_BYTES,
+  MAX_WIRE_V2_TOTAL_BYTES,
+} from './limits.js';
+import {
+  array,
+  assertClosedPlainObject,
+  assertObjectByteBudget,
+  assertWirePayloadByteBudget,
+  boolean,
+  boundedCount,
+  box,
+  oneOf,
+  record,
+  string,
+  type Check,
+} from './record.js';
 import { decodeStandards } from './standards/decode.js';
 import type { ExtractedVisualAtomsResult } from './types.js';
 
-export const MAX_WIRE_V2_TOTAL_BYTES = 16 * 1024 * 1024;
-export const MAX_WIRE_V2_EXTRA_BYTES = 2 * 1024 * 1024;
-const MAX_ATOM_FACTS = 5_000;
-const MAX_FACT_STR_LEN = 512;
+export { MAX_WIRE_V2_EXTRA_BYTES, MAX_WIRE_V2_TOTAL_BYTES };
 
 export interface DecodedExtendedExtractResult {
   readonly wireVersion: 2;
@@ -63,8 +78,6 @@ const ALLOWED_COVERAGE_KEYS: ReadonlySet<string> = new Set([
   'frameSkips',
 ]);
 
-const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
-
 const factString: Check = (value, path) => {
   if (!string(value, path)) return false;
   if ((value as string).length > MAX_FACT_STR_LEN) {
@@ -92,184 +105,6 @@ const atomFactCheck = record(
 
 const atomFactsArrayCheck = array(atomFactCheck, MAX_ATOM_FACTS);
 
-function assertClosedPlainObject(
-  value: unknown,
-  path: string,
-  allowedKeys: ReadonlySet<string>,
-): asserts value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${path} must be a plain object`);
-  }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) {
-    throw new TypeError(`${path} must have Object or null prototype`);
-  }
-  if (Object.getOwnPropertySymbols(value).length > 0) {
-    throw new TypeError(`${path} must not contain symbol keys`);
-  }
-  for (const key of Object.getOwnPropertyNames(value)) {
-    if (FORBIDDEN_KEYS.has(key)) {
-      throw new TypeError(`Forbidden prototype key ${path}.${key}`);
-    }
-    const desc = Object.getOwnPropertyDescriptor(value, key);
-    if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-      throw new TypeError(`Accessor property ${path}.${key} is not allowed`);
-    }
-    if (!allowedKeys.has(key)) {
-      throw new TypeError(`Unknown wireVersion 2 field ${path}.${key}`);
-    }
-  }
-}
-
-/**
- * Iterative, cycle-safe, getter-safe EXACT JSON-serialized UTF-8 byte budget enforcement
- * (zero `JSON.stringify` allocations; accounts for JSON escape expansion `\"`, `\\`, `\b`/`\f`/
- * `\n`/`\r`/`\t` = 2 bytes, other `< 0x20` control chars & lone surrogates = 6 bytes `\uXXXX`,
- * UTF-8 multi-byte code points, quotes, keys, colons, commas, and brackets).
- */
-function assertObjectByteBudget(root: unknown, maxBytes: number, label: string): void {
-  let bytes = 0;
-  const addBytes = (delta: number): void => {
-    bytes += delta;
-    if (bytes > maxBytes) {
-      throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
-    }
-  };
-  const addJsonStringBytes = (str: string): void => {
-    const len = str.length;
-    // Fast lower-bound abort before scanning characters
-    if (len + 2 > maxBytes - bytes) {
-      throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
-    }
-    addBytes(2); // surrounding double quotes
-    for (let i = 0; i < len; i++) {
-      const c = str.charCodeAt(i);
-      let charBytes: number;
-      if (c < 0x80) {
-        if (
-          c === 0x22 || // "
-          c === 0x5c || // \
-          c === 0x08 || // \b
-          c === 0x09 || // \t
-          c === 0x0a || // \n
-          c === 0x0c || // \f
-          c === 0x0d // \r
-        ) {
-          charBytes = 2;
-        } else if (c < 0x20) {
-          charBytes = 6; // \uXXXX
-        } else {
-          charBytes = 1;
-        }
-      } else if (c < 0x800) {
-        charBytes = 2;
-      } else if (c >= 0xd800 && c <= 0xdbff) {
-        if (i + 1 < len) {
-          const next = str.charCodeAt(i + 1);
-          if (next >= 0xdc00 && next <= 0xdfff) {
-            charBytes = 4; // valid UTF-8 4-byte surrogate pair
-            i++;
-          } else {
-            charBytes = 6; // lone high surrogate -> \udXXX
-          }
-        } else {
-          charBytes = 6;
-        }
-      } else if (c >= 0xdc00 && c <= 0xdfff) {
-        charBytes = 6; // lone low surrogate -> \udXXX
-      } else {
-        charBytes = 3;
-      }
-      bytes += charBytes;
-      if (bytes > maxBytes) {
-        throw new RangeError(`${label} exceeds limit ${maxBytes} bytes`);
-      }
-    }
-  };
-
-  const ancestors = new Set<object>();
-  const POP_MARKER = Symbol('pop');
-  const stack: Array<unknown> = [root];
-  while (stack.length > 0) {
-    const cur = stack.pop();
-    if (cur === POP_MARKER) {
-      const done = stack.pop() as object;
-      ancestors.delete(done);
-      continue;
-    }
-    if (cur === null || cur === undefined) {
-      addBytes(4); // null
-      continue;
-    }
-    const t = typeof cur;
-    if (t === 'string') {
-      addJsonStringBytes(cur as string);
-      continue;
-    }
-    if (t === 'boolean') {
-      addBytes(cur ? 4 : 5);
-      continue;
-    }
-    if (t === 'number') {
-      const n = cur as number;
-      addBytes(Number.isFinite(n) ? String(n).length : 4);
-      continue;
-    }
-    if (t !== 'object') {
-      throw new TypeError(`${label} contains non-JSON value of type ${t}`);
-    }
-    const obj = cur as object;
-    if (ancestors.has(obj)) {
-      throw new TypeError(`${label} contains cyclic object reference`);
-    }
-    ancestors.add(obj);
-    stack.push(obj, POP_MARKER);
-    addBytes(2); // [] or {}
-
-    if (Array.isArray(obj)) {
-      if (Object.getOwnPropertySymbols(obj).length > 0) {
-        throw new TypeError(`${label} must not contain symbol keys`);
-      }
-      const n = obj.length;
-      if (n > 1) addBytes(n - 1); // commas
-      for (let i = n - 1; i >= 0; i--) {
-        const desc = Object.getOwnPropertyDescriptor(obj, i);
-        if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-          throw new TypeError(`${label} contains sparse or accessor array entry`);
-        }
-        stack.push(desc.value);
-      }
-      continue;
-    }
-
-    const proto = Object.getPrototypeOf(obj);
-    if (proto !== Object.prototype && proto !== null) {
-      throw new TypeError(`${label} must contain plain objects only`);
-    }
-    if (Object.getOwnPropertySymbols(obj).length > 0) {
-      throw new TypeError(`${label} must not contain symbol keys`);
-    }
-    const keys = Object.getOwnPropertyNames(obj);
-    let emitted = 0;
-    for (let i = keys.length - 1; i >= 0; i--) {
-      const k = keys[i];
-      if (FORBIDDEN_KEYS.has(k)) {
-        throw new TypeError(`Forbidden prototype key ${k} in ${label}`);
-      }
-      const desc = Object.getOwnPropertyDescriptor(obj, k);
-      if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-        throw new TypeError(`Accessor property ${k} is not allowed in ${label}`);
-      }
-      if (desc.value === undefined) continue;
-      if (emitted > 0) addBytes(1); // comma
-      emitted++;
-      addJsonStringBytes(k);
-      addBytes(1); // colon
-      stack.push(desc.value);
-    }
-  }
-}
-
 /**
  * Strictly decodes a `wireVersion: 2` DOM extraction payload (JSON string or plain object).
  * - Rejects unknown `wireVersion` or malformed envelopes (NEVER silently falls back to v1).
@@ -278,20 +113,9 @@ function assertObjectByteBudget(root: unknown, maxBytes: number, label: string):
  *   to B1 `decodeCoverage`, and `workspace` to B3 `decodeStandards`.
  */
 export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtractResult {
-  let parsed: unknown = raw;
-  if (typeof raw === 'string') {
-    const byteLen = Buffer.byteLength(raw, 'utf8');
-    if (byteLen > MAX_WIRE_V2_TOTAL_BYTES) {
-      throw new RangeError(
-        `Wire v2 payload (${byteLen} bytes) exceeds limit ${MAX_WIRE_V2_TOTAL_BYTES}`,
-      );
-    }
-    parsed = JSON.parse(raw);
-  } else {
-    assertObjectByteBudget(raw, MAX_WIRE_V2_TOTAL_BYTES, 'Wire v2 payload');
-  }
+  const parsed = assertWirePayloadByteBudget(raw, MAX_WIRE_V2_TOTAL_BYTES, 'Wire v2 payload');
 
-  assertClosedPlainObject(parsed, 'wireV2', ALLOWED_TOP_KEYS);
+  assertClosedPlainObject(parsed, 'wireV2', ALLOWED_TOP_KEYS, 'Unknown wireVersion 2 field');
 
   if (parsed.wireVersion !== 2) {
     throw new RangeError(

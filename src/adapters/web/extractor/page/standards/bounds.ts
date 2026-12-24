@@ -1,12 +1,24 @@
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { isInertOrAriaHidden } from '../../../page-shared/state.js';
+import {
+  STANDARDS_MAX_ATOM_IDS,
+  STANDARDS_MAX_COLOR_SAMPLES,
+  STANDARDS_MAX_FORM_PAIRS,
+  STANDARDS_MAX_LIST,
+  STANDARDS_MAX_NESTED_CHAINS,
+  STANDARDS_MAX_RADIUS_SAMPLES,
+  STANDARDS_MAX_STRING_LEN,
+} from '../../wire/limits.js';
 
-export const WIRE_CAP_LIST = 64;
-export const WIRE_CAP_ATOM_IDS = 32;
-export const WIRE_CAP_RADIUS_SAMPLES = 256;
-export const WIRE_CAP_COLOR_SAMPLES = 256;
-export const WIRE_CAP_NESTED_CHAINS = 32;
-export const WIRE_CAP_FORM_PAIRS = 256;
-export const WIRE_MAX_STRING_LEN = 512;
+export {
+  STANDARDS_MAX_ATOM_IDS as WIRE_CAP_ATOM_IDS,
+  STANDARDS_MAX_COLOR_SAMPLES as WIRE_CAP_COLOR_SAMPLES,
+  STANDARDS_MAX_FORM_PAIRS as WIRE_CAP_FORM_PAIRS,
+  STANDARDS_MAX_LIST as WIRE_CAP_LIST,
+  STANDARDS_MAX_NESTED_CHAINS as WIRE_CAP_NESTED_CHAINS,
+  STANDARDS_MAX_RADIUS_SAMPLES as WIRE_CAP_RADIUS_SAMPLES,
+  STANDARDS_MAX_STRING_LEN as WIRE_MAX_STRING_LEN,
+};
 
 export interface FastSelectorBuilder {
   (el: Element): string;
@@ -322,17 +334,17 @@ export function createFastSelectorBuilder(elements: readonly Element[]): FastSel
   const finalizeSelector = (el: Element, raw: string): string => {
     const ord = elementOrdinal.get(el) ?? nextOrdinal++;
     let sel = raw;
-    if (sel.length > WIRE_MAX_STRING_LEN) {
+    if (sel.length > STANDARDS_MAX_STRING_LEN) {
       selectorTruncated = true;
       const tagSuffix = `~${ord}`;
-      sel = `${sel.slice(0, WIRE_MAX_STRING_LEN - tagSuffix.length)}${tagSuffix}`;
+      sel = `${sel.slice(0, STANDARDS_MAX_STRING_LEN - tagSuffix.length)}${tagSuffix}`;
     }
     const owner = emittedOwner.get(sel);
     if (owner && owner !== el) {
       const disambig = `#${ord}`;
-      if (sel.length + disambig.length > WIRE_MAX_STRING_LEN) {
+      if (sel.length + disambig.length > STANDARDS_MAX_STRING_LEN) {
         selectorTruncated = true;
-        sel = `${sel.slice(0, WIRE_MAX_STRING_LEN - disambig.length)}${disambig}`;
+        sel = `${sel.slice(0, STANDARDS_MAX_STRING_LEN - disambig.length)}${disambig}`;
       } else {
         sel = `${sel}${disambig}`;
       }
@@ -395,25 +407,4 @@ export function isElementInViewport(rect: DOMRect, vw: number, vh: number, minRa
   return fullArea > 0 && interArea / fullArea >= minRatio;
 }
 
-export function isInertOrAriaHidden(el: Element): boolean {
-  // Prefer native `Element.prototype.closest` so deep (> 16-level) [inert] / [aria-hidden="true"]
-  // ancestors are always detected without an artificial hop ceiling.
-  if (typeof el.closest === 'function') {
-    try {
-      return el.closest('[inert], [aria-hidden="true"]') !== null;
-    } catch {
-      // Fallback to bounded parent walk for minimal non-DOM mocks
-    }
-  }
-  let cur: Element | null = el;
-  let hops = 0;
-  while (cur && hops < 256) {
-    if (typeof cur.hasAttribute === 'function') {
-      if (cur.hasAttribute('inert')) return true;
-      if (cur.getAttribute('aria-hidden') === 'true') return true;
-    }
-    cur = cur.parentElement;
-    hops++;
-  }
-  return false;
-}
+export { isInertOrAriaHidden };

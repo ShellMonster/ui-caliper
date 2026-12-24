@@ -5,7 +5,9 @@ import type {
   StandardsStyleFacts,
   StandardsWorkspaceFacts,
 } from '../../../../../core/advisories/types.js';
+import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { WORKSPACE_MAX_NODES } from '../../wire/limits.js';
 import {
   collectFormLabelGroups,
   extractActionBarsFromContainer,
@@ -41,7 +43,7 @@ export interface StandardsWirePayload {
   readonly workspace?: StandardsWorkspaceFacts;
 }
 
-const DEFAULT_MAX_NODES = 3_000;
+const DEFAULT_MAX_NODES = WORKSPACE_MAX_NODES;
 const NAV_SEL = 'nav, aside, [role="navigation"], [role="complementary"]';
 const NAV_ITEM_SEL = 'a, button, [role="menuitem"], [role="treeitem"]';
 const FILTER_CTRL_SEL =
@@ -50,10 +52,6 @@ const FORM_CTRL_SEL = 'input:not([type="hidden"]), select, textarea, [role="comb
 const INTERACTIVE_SEL =
   'a, button, input:not([type="hidden"]), select, textarea, [role="button"], [role="combobox"]';
 const DIALOG_SEL = '[role="dialog"], [role="alertdialog"], dialog[open]';
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
 
 function measureActualTextRangeOverflow(
   textHost: Element,

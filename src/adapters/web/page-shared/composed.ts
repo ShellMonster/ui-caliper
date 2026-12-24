@@ -1,23 +1,38 @@
 export const MAX_SHADOW_DEPTH = 6;
 export const MAX_COMPOSED_HOPS = 48;
 
+export function isShadowRootInRealm(node: Node | null | undefined): node is ShadowRoot {
+  return Boolean(node && node.nodeType === 11 && 'host' in node);
+}
+
+export function isHtmlElementInRealm(node: Node | null | undefined): node is HTMLElement {
+  if (!node || node.nodeType !== 1) return false;
+  const win = node.ownerDocument?.defaultView;
+  if (win && typeof (win as Window & { HTMLElement?: unknown }).HTMLElement === 'function') {
+    return node instanceof (win as Window & { HTMLElement: typeof HTMLElement }).HTMLElement;
+  }
+  return typeof (node as HTMLElement).offsetWidth === 'number';
+}
+
 export function getComposedParent(el: Element): HTMLElement | null {
   const assignedSlot = (el as HTMLElement & { assignedSlot?: HTMLSlotElement | null }).assignedSlot;
-  if (assignedSlot instanceof HTMLElement) return assignedSlot;
+  if (isHtmlElementInRealm(assignedSlot)) return assignedSlot;
   if (el.parentElement) return el.parentElement;
   const root = el.getRootNode();
-  if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
+  if (isShadowRootInRealm(root) && isHtmlElementInRealm(root.host)) {
     return root.host;
   }
   return null;
 }
 
 export function getComposedParentElement(el: Element): Element | null {
-  const assignedSlot = (el as HTMLElement & { assignedSlot?: HTMLSlotElement | null }).assignedSlot;
-  if (assignedSlot instanceof Element) return assignedSlot;
+  const assignedSlot = (el as HTMLElement & { assignedSlot?: Element | null }).assignedSlot;
+  if (assignedSlot && assignedSlot.nodeType === 1) return assignedSlot;
   if (el.parentElement) return el.parentElement;
   const root = el.getRootNode();
-  if (root instanceof ShadowRoot) return root.host;
+  if (isShadowRootInRealm(root) && root.host && root.host.nodeType === 1) {
+    return root.host;
+  }
   return null;
 }
 
@@ -25,13 +40,13 @@ export function getComposedClosest(el: Element, selector: string): HTMLElement |
   let cur: Element | null = el;
   let hops = 0;
   while (cur && hops < MAX_COMPOSED_HOPS) {
-    if (cur instanceof HTMLElement && cur.matches(selector)) return cur;
+    if (isHtmlElementInRealm(cur) && cur.matches(selector)) return cur;
     cur = getComposedParent(cur);
     hops++;
   }
   if (cur) {
     const fallback = cur.closest(selector);
-    if (fallback instanceof HTMLElement) return fallback;
+    if (isHtmlElementInRealm(fallback)) return fallback;
   }
   return null;
 }

@@ -1,9 +1,11 @@
+import { isSameOriginStylesheet } from '../../../page-shared/state.js';
 import type { DynamicMediaQueriesFacts } from '../../wire/dynamic/decode.js';
-
-export const PAGE_MAX_STYLESHEETS = 32;
-export const PAGE_MAX_CSS_RULES = 2000;
-export const PAGE_MAX_RULE_DEPTH = 4;
-export const PAGE_MAX_MEDIA_BREAKPOINTS = 64;
+import {
+  MAX_MEDIA_BREAKPOINTS,
+  MAX_MEDIA_RULE_DEPTH,
+  MAX_MEDIA_RULES,
+  MAX_MEDIA_SHEETS,
+} from '../../wire/limits.js';
 
 const MIN_CRITICAL_WIDTH = 200;
 const MAX_CRITICAL_WIDTH = 3840;
@@ -12,22 +14,6 @@ const MAX_CRITICAL_WIDTH = 3840;
  * the browser's initial font-size (16px), NEVER author declarations on `html` / `:root`.
  */
 const MEDIA_INITIAL_FONT_SIZE_PX = 16;
-
-function isSameOriginStylesheet(sheet: CSSStyleSheet, doc: Document): boolean {
-  const href = sheet.href;
-  if (!href) return true; // Inline <style> element
-  try {
-    const base = doc.baseURI || doc.location?.href || 'about:blank';
-    const parsed = new URL(href, base);
-    const docOrigin = doc.location?.origin;
-    if (!docOrigin || docOrigin === 'null') {
-      return false;
-    }
-    return parsed.origin === docOrigin;
-  } catch {
-    return false;
-  }
-}
 
 function toPx(value: number, unit: string): number | null {
   if (!Number.isFinite(value) || value <= 0) return null;
@@ -93,21 +79,21 @@ export function collectMediaQueryBreakpointsInBrowser(
 ): DynamicMediaQueriesFacts {
   const maxSheets = Math.max(
     1,
-    Math.min(PAGE_MAX_STYLESHEETS, Math.floor(options.maxSheets ?? PAGE_MAX_STYLESHEETS)),
+    Math.min(MAX_MEDIA_SHEETS, Math.floor(options.maxSheets ?? MAX_MEDIA_SHEETS)),
   );
   const maxRules = Math.max(
     1,
-    Math.min(PAGE_MAX_CSS_RULES, Math.floor(options.maxRules ?? PAGE_MAX_CSS_RULES)),
+    Math.min(MAX_MEDIA_RULES, Math.floor(options.maxRules ?? MAX_MEDIA_RULES)),
   );
   const maxDepth = Math.max(
     1,
-    Math.min(PAGE_MAX_RULE_DEPTH, Math.floor(options.maxDepth ?? PAGE_MAX_RULE_DEPTH)),
+    Math.min(MAX_MEDIA_RULE_DEPTH, Math.floor(options.maxDepth ?? MAX_MEDIA_RULE_DEPTH)),
   );
   const maxBreakpoints = Math.max(
     1,
     Math.min(
-      PAGE_MAX_MEDIA_BREAKPOINTS,
-      Math.floor(options.maxBreakpoints ?? PAGE_MAX_MEDIA_BREAKPOINTS),
+      MAX_MEDIA_BREAKPOINTS,
+      Math.floor(options.maxBreakpoints ?? MAX_MEDIA_BREAKPOINTS),
     ),
   );
 

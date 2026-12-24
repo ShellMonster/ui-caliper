@@ -8,11 +8,14 @@ import type {
 import type { LayoutDirection } from '../../../../../core/types/base.js';
 import {
   cssContrast,
+  hasFourVisibleBorders,
   parseCssRgba,
   resolveEffectiveOpaqueBg,
   rgbColorDist,
 } from '../../../page-shared/paint.js';
+import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { isDisabledControl, isVisibleBox } from '../../../page-shared/state.js';
 import {
   getSafeDocument,
   getViewportSize,
@@ -22,16 +25,7 @@ import {
   WIRE_CAP_FORM_PAIRS,
 } from './bounds.js';
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-export function isVisibleBox(rect: DOMRect, style: CSSStyleDeclaration): boolean {
-  if (style.display === 'none' || style.visibility === 'hidden') return false;
-  const op = Number.parseFloat(style.opacity);
-  if (Number.isFinite(op) && op < 0.05) return false;
-  return rect.width > 1 && rect.height > 1;
-}
+export { isVisibleBox };
 
 export function isSrOnlyBox(rect: DOMRect, style: CSSStyleDeclaration): boolean {
   return (
@@ -123,30 +117,6 @@ function parseCssPseudoText(raw: string | undefined): string {
     parts.push((m[1] ?? m[2] ?? '').replace(/\\(.)/g, '$1'));
   }
   return parts.join('').trim();
-}
-
-function isDisabledControl(el: Element): boolean {
-  // `:disabled` natively handles `<fieldset disabled>` descendants (and the first `<legend>` exception).
-  if (safeElementMatches(el, ':disabled')) return true;
-  if (typeof el.hasAttribute === 'function' && el.hasAttribute('disabled')) return true;
-  if (typeof el.getAttribute === 'function' && el.getAttribute('aria-disabled') === 'true') {
-    return true;
-  }
-  return false;
-}
-
-function hasFourVisibleBorders(style: CSSStyleDeclaration): boolean {
-  const edges = [
-    [style.borderTopWidth, style.borderTopStyle, style.borderTopColor],
-    [style.borderRightWidth, style.borderRightStyle, style.borderRightColor],
-    [style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor],
-    [style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor],
-  ];
-  return edges.every(([w, s, c]) => {
-    const px = Number.parseFloat(w) || 0;
-    const rgba = parseCssRgba(c);
-    return px >= 0.5 && s !== 'none' && s !== 'hidden' && (!rgba || rgba[3] >= 0.15);
-  });
 }
 
 function compositeOverBg(

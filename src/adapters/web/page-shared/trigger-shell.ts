@@ -1,4 +1,4 @@
-import { isTransparentRgbaBg } from './paint.js';
+import { hasFourVisibleBorders, hasOpaqueBoxShadow, hasPaintedBorderSide, isTransparentRgbaBg } from './paint.js';
 
 /** Single-source visual trigger shell climber (aligned with dom-extractor height <= 72). */
 export function resolveVisualTriggerRect(trigEl: HTMLElement, vw = window.innerWidth): DOMRect {
@@ -47,19 +47,11 @@ export function resolveVisualTriggerRect(trigEl: HTMLElement, vw = window.innerW
     const ps = window.getComputedStyle(anc);
     const pr = anc.getBoundingClientRect();
     const ancHasBorder =
-      ((Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 && ps.borderTopStyle !== 'none') ||
-      ((Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 && ps.borderBottomStyle !== 'none');
-    const ancHasFourBorders =
-      (Number.parseFloat(ps.borderTopWidth) || 0) >= 0.5 &&
-      ps.borderTopStyle !== 'none' &&
-      (Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 &&
-      ps.borderBottomStyle !== 'none' &&
-      (Number.parseFloat(ps.borderLeftWidth) || 0) >= 0.5 &&
-      ps.borderLeftStyle !== 'none' &&
-      (Number.parseFloat(ps.borderRightWidth) || 0) >= 0.5 &&
-      ps.borderRightStyle !== 'none';
+      hasPaintedBorderSide(ps.borderTopWidth, ps.borderTopStyle, ps.borderTopColor, 0.05) ||
+      hasPaintedBorderSide(ps.borderBottomWidth, ps.borderBottomStyle, ps.borderBottomColor, 0.05);
+    const ancHasFourBorders = hasFourVisibleBorders(ps, 0.05);
     const ancHasBg = !isTransparentRgbaBg(ps.backgroundColor);
-    const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
+    const ancHasShadow = hasOpaqueBoxShadow(ps.boxShadow);
     if (
       (ancHasBorder || ancHasBg || ancHasShadow) &&
       pr.height >= 24 &&
@@ -139,16 +131,7 @@ export function resolveVisualTriggerRect(trigEl: HTMLElement, vw = window.innerW
         for (const inp of visibleInputs) {
           const is = window.getComputedStyle(inp);
           const ir = inp.getBoundingClientRect();
-          const hasFourBorders =
-            (Number.parseFloat(is.borderTopWidth) || 0) >= 0.5 &&
-            is.borderTopStyle !== 'none' &&
-            (Number.parseFloat(is.borderBottomWidth) || 0) >= 0.5 &&
-            is.borderBottomStyle !== 'none' &&
-            (Number.parseFloat(is.borderLeftWidth) || 0) >= 0.5 &&
-            is.borderLeftStyle !== 'none' &&
-            (Number.parseFloat(is.borderRightWidth) || 0) >= 0.5 &&
-            is.borderRightStyle !== 'none';
-          if (hasFourBorders) {
+          if (hasFourVisibleBorders(is, 0.05)) {
             allInputsBorderless = false;
             break;
           }

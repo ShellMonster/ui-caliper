@@ -1,3 +1,7 @@
+// Single Source of Truth for all Browser <-> Node wire protocol limits (v1 & v2).
+// Browser-linker safe: pure constants only, zero runtime or Node imports.
+
+// --- v1 DOM Extraction Limits ---
 export const DEFAULT_MAX_ATOMS = 1200;
 export const HARD_MAX_ATOMS = 5000;
 
@@ -32,3 +36,56 @@ export const STOP_REASONS = [
   'max-dom-nodes',
   'max-visibility-nodes',
 ] as const;
+
+// --- v2 Envelope & Byte Budget Limits ---
+export const MAX_WIRE_V2_TOTAL_BYTES = 16 * 1024 * 1024;
+export const MAX_WIRE_V2_EXTRA_BYTES = 2 * 1024 * 1024;
+export const MAX_COVERAGE_JSON_BYTES = MAX_WIRE_V2_EXTRA_BYTES;
+export const MAX_DYNAMIC_WIRE_BYTES = MAX_WIRE_V2_EXTRA_BYTES;
+export const MAX_STANDARDS_WIRE_BYTES = MAX_WIRE_V2_EXTRA_BYTES;
+
+/** Aligned with HARD_MAX_ATOMS (5000) so facts never silently truncate before atoms do. */
+export const MAX_ATOM_FACTS = HARD_MAX_ATOMS;
+export const MAX_FACT_STR_LEN = 512;
+export const MAX_DIRECT_CHILD_SCAN = 256;
+
+// --- v2 Coverage Wire Limits ---
+export const MAX_COVERAGE_DOM_NODES = 4000;
+export const MAX_SCOPES = 64;
+export const MAX_SCOPE_DEPTH = 8;
+export const MAX_WITNESSES_TOTAL = 280;
+export const MAX_COVER_WITNESSES = 64;
+export const MAX_COVER_RAYS = 320;
+export const MAX_ACTION_WITNESSES = 48;
+export const MAX_PLOT_WITNESSES = 8;
+export const MAX_BREAK_WITNESSES = 128;
+export const MAX_TOKEN_RANGE_PROBES = 512;
+export const MAX_PIN_WITNESSES = 32;
+export const MAX_BUTTON_CORNERS = 128;
+export const MAX_RECALL_FACTS = 128;
+export const MAX_FRAME_SKIPS = 32;
+export const MAX_VISIBLE_FRAMES = 4;
+export const MAX_WIRE_STRING_LEN = 2048;
+export const MAX_WIRE_BREAK_LEN = 128;
+
+// --- v2 Standards (Workspace & Style Telemetry) Wire Limits ---
+export const WORKSPACE_MAX_NODES = 3_000;
+export const STANDARDS_MAX_LIST = 64;
+export const STANDARDS_MAX_ATOM_IDS = 32;
+export const STANDARDS_MAX_RADIUS_SAMPLES = 256;
+export const STANDARDS_MAX_COLOR_SAMPLES = 256;
+export const STANDARDS_MAX_NESTED_CHAINS = 32;
+export const STANDARDS_MAX_FORM_PAIRS = 256;
+export const STANDARDS_MAX_STRING_LEN = 512;
+export const STANDARDS_MAX_DECODE_LIST = 256;
+
+// --- v2 Dynamic Collector Wire Limits ---
+export const MAX_STYLE_TARGETS = 128;
+export const MAX_STYLE_ANCESTORS = 5;
+export const MAX_STYLE_NODES = MAX_STYLE_TARGETS * (MAX_STYLE_ANCESTORS + 1);
+export const MAX_STYLE_SELECTOR_LEN = 512;
+export const MAX_LANDMARKS = 32;
+export const MAX_MEDIA_BREAKPOINTS = 64;
+export const MAX_MEDIA_SHEETS = 32;
+export const MAX_MEDIA_RULES = 2000;
+export const MAX_MEDIA_RULE_DEPTH = 4;

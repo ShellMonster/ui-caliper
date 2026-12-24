@@ -8,7 +8,10 @@ import type {
   StandardsStyleFacts,
 } from '../../../../../core/advisories/types.js';
 import { hasVisualChrome, parseCssRgba } from '../../../page-shared/paint.js';
+import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { isVisibleBox } from '../../../page-shared/state.js';
+import { WORKSPACE_MAX_NODES } from '../../wire/limits.js';
 import {
   collectBoundedTree,
   createFastSelectorBuilder,
@@ -34,7 +37,7 @@ export interface CollectStyleTelemetryOptions {
   readonly scanBudget?: ScanBudget;
 }
 
-const DEFAULT_MAX_NODES = 3_000;
+const DEFAULT_MAX_NODES = WORKSPACE_MAX_NODES;
 
 const STRUCTURAL_EMOJI_TAGS: ReadonlySet<string> = new Set([
   'BUTTON',
@@ -49,10 +52,6 @@ const STRUCTURAL_EMOJI_TAGS: ReadonlySet<string> = new Set([
   'DIV',
   'LI',
 ]);
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
 
 function rgbToHex(r: number, g: number, b: number): string {
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
@@ -187,10 +186,7 @@ function isCardLikeContainer(el: Element, rect: DOMRect, style: CSSStyleDeclarat
 }
 
 function isVisibleElement(rect: DOMRect, style: CSSStyleDeclaration): boolean {
-  if (style.display === 'none' || style.visibility === 'hidden') return false;
-  const opacity = Number.parseFloat(style.opacity);
-  if (Number.isFinite(opacity) && opacity < 0.05) return false;
-  return rect.width > 0.5 && rect.height > 0.5;
+  return isVisibleBox(rect, style, 0.5);
 }
 
 function isHorizontallyCentered(rect: DOMRect, vw: number): boolean {

@@ -17,6 +17,17 @@ import type {
   StandardsWorkspaceFacts,
 } from '../../../../../core/advisories/types.js';
 import type { LayoutDirection } from '../../../../../core/types/base.js';
+import {
+  MAX_STANDARDS_WIRE_BYTES,
+  STANDARDS_MAX_DECODE_LIST,
+  STANDARDS_MAX_STRING_LEN,
+} from '../limits.js';
+import {
+  assertClosedPlainObject,
+  assertDensePlainArray,
+  assertObjectByteBudget,
+  assertWirePayloadByteBudget,
+} from '../record.js';
 
 export interface DecodedStandards {
   readonly version: 1;
@@ -24,9 +35,8 @@ export interface DecodedStandards {
   readonly workspace?: StandardsWorkspaceFacts;
 }
 
-const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
-const MAX_STRING_LEN = 512;
-const MAX_LIST_LEN = 256;
+const MAX_STRING_LEN = STANDARDS_MAX_STRING_LEN;
+const MAX_LIST_LEN = STANDARDS_MAX_DECODE_LIST;
 
 const VALID_ARCHETYPES: ReadonlySet<string> = new Set([
   'drawer-form',
@@ -181,50 +191,11 @@ function assertPlainRecord(
   path: string,
   allowedKeys: readonly string[],
 ): asserts value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${path} must be a plain object`);
-  }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) {
-    throw new TypeError(`${path} must have Object or null prototype`);
-  }
-  if (Object.getOwnPropertySymbols(value).length > 0) {
-    throw new TypeError(`${path} must not contain symbol keys`);
-  }
-  const ownNames = Object.getOwnPropertyNames(value);
-  for (const key of ownNames) {
-    if (FORBIDDEN_KEYS.has(key)) {
-      throw new TypeError(`Forbidden prototype key ${path}.${key}`);
-    }
-    const desc = Object.getOwnPropertyDescriptor(value, key);
-    if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-      throw new TypeError(`Accessor property ${path}.${key} is not allowed on wire payload`);
-    }
-    if (!allowedKeys.includes(key)) {
-      throw new TypeError(`Unknown standards wire field ${path}.${key}`);
-    }
-  }
+  assertClosedPlainObject(value, path, allowedKeys, 'Unknown standards wire field');
 }
 
 function assertDenseArray(value: unknown, path: string, maxLen: number): readonly unknown[] {
-  if (!Array.isArray(value) || value.length > maxLen) {
-    throw new TypeError(`${path} must be an array of at most ${maxLen} items`);
-  }
-  if (Object.getOwnPropertySymbols(value).length > 0) {
-    throw new TypeError(`${path} must not contain symbol keys`);
-  }
-  const out: unknown[] = new Array(value.length);
-  for (let i = 0; i < value.length; i++) {
-    if (!Object.prototype.hasOwnProperty.call(value, i)) {
-      throw new TypeError(`${path}[${i}] is a sparse array hole`);
-    }
-    const desc = Object.getOwnPropertyDescriptor(value, i);
-    if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-      throw new TypeError(`${path}[${i}] must be a plain data element`);
-    }
-    out[i] = desc.value;
-  }
-  return out;
+  return assertDensePlainArray(value, path, maxLen);
 }
 
 function asNonNegInt(value: unknown, path: string, max = 100_000): number {
@@ -665,13 +636,20 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
  * containerKind/archetype or physical/logical slot combos, prototype keys, and out-of-range values.
  */
 export function decodeStandards(raw: unknown): DecodedStandards {
-  assertPlainRecord(raw, 'standards', ['version', 'styles', 'workspace']);
-  if (typeof raw.version !== 'number' || raw.version !== 1) {
-    throw new RangeError(`Unsupported standards wire version: ${describeValueSafe(raw.version)}`);
+  const parsed =
+    typeof raw === 'string'
+      ? assertWirePayloadByteBudget(raw, MAX_STANDARDS_WIRE_BYTES, 'Standards wire payload')
+      : raw;
+  assertPlainRecord(parsed, 'standards', ['version', 'styles', 'workspace']);
+  if (typeof parsed.version !== 'number' || parsed.version !== 1) {
+    throw new RangeError(`Unsupported standards wire version: ${describeValueSafe(parsed.version)}`);
+  }
+  if (typeof raw !== 'string') {
+    assertObjectByteBudget(parsed, MAX_STANDARDS_WIRE_BYTES, 'Standards wire payload');
   }
   return {
     version: 1,
-    ...(raw.styles !== undefined ? { styles: decodeStyles(raw.styles) } : {}),
-    ...(raw.workspace !== undefined ? { workspace: decodeWorkspace(raw.workspace) } : {}),
+    ...(parsed.styles !== undefined ? { styles: decodeStyles(parsed.styles) } : {}),
+    ...(parsed.workspace !== undefined ? { workspace: decodeWorkspace(parsed.workspace) } : {}),
   };
 }

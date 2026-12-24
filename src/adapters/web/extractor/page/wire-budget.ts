@@ -1,11 +1,13 @@
+import { MAX_WIRE_V2_EXTRA_BYTES } from '../wire/limits.js';
+
 /**
- * Exact JSON-serialized UTF-8 byte counter matching `wire/decode-extended.ts`'s
+ * Exact JSON-serialized UTF-8 byte counter matching `wire/record.ts`'s
  * `assertObjectByteBudget` (zero `JSON.stringify` allocations; accounts for JSON
  * escape expansion including `< 0x20` control chars = 6 bytes `\uXXXX` and lone
  * surrogates = 6 bytes). Used inside the browser extractor to enforce the 2 MiB
  * extra-section wire budget BEFORE emitting optional v2 columns.
  */
-export const WIRE_V2_EXTRA_BUDGET_BYTES = 2 * 1024 * 1024 - 64 * 1024;
+export const WIRE_V2_EXTRA_BUDGET_BYTES = MAX_WIRE_V2_EXTRA_BYTES - 64 * 1024;
 
 export function measureJsonStringUtf8Bytes(str: string): number {
   let bytes = 2; // quotes

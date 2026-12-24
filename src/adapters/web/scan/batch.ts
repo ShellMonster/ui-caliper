@@ -3,6 +3,12 @@ import { resolve } from 'node:path';
 import type { BrowserContext } from 'playwright';
 import { assertNoUnsupportedDeferredOptions } from '../../../core/evidence/confidence.js';
 import { VIEWPORT_PRESETS } from '../../../core/geometry.js';
+import {
+  DEFAULT_WEB_NAV_TIMEOUT_MS,
+  validateAdvisoryProfileOption,
+  validateSurfaceOption,
+  validateWebTimingBounds,
+} from '../../../core/options-validation.js';
 import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
 import { MAX_PNG_PIXELS } from '../../../core/png-codec.js';
@@ -59,22 +65,8 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
     throw new RangeError('scanUrls requires at least one URL');
   }
   const waitMs = options.waitAfterLoadMs ?? 0;
-  if (typeof waitMs !== 'number' || !Number.isFinite(waitMs) || waitMs < 0 || waitMs > 60_000) {
-    throw new RangeError(
-      `waitAfterLoadMs must be a finite number in [0, 60000], got ${String(waitMs)}`,
-    );
-  }
-  const navTimeoutMs = options.timeoutMs ?? 25_000;
-  if (
-    typeof navTimeoutMs !== 'number' ||
-    !Number.isFinite(navTimeoutMs) ||
-    navTimeoutMs < 1_000 ||
-    navTimeoutMs > 120_000
-  ) {
-    throw new RangeError(
-      `timeoutMs must be a finite number in [1000, 120000], got ${String(navTimeoutMs)}`,
-    );
-  }
+  const navTimeoutMs = options.timeoutMs ?? DEFAULT_WEB_NAV_TIMEOUT_MS;
+  validateWebTimingBounds({ waitAfterLoadMs: waitMs, timeoutMs: navTimeoutMs });
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
   if (options.isolateWatermarks !== undefined && typeof options.isolateWatermarks !== 'boolean') {
     throw new TypeError(
@@ -86,28 +78,8 @@ export async function runScanBatch(options: ExtendedScanRequest): Promise<{
       `extendedChecks must be a boolean, got ${typeof options.extendedChecks}`,
     );
   }
-  const rawAdvisories = options.analyzerOptions?.advisories as unknown;
-  if (
-    rawAdvisories !== undefined &&
-    rawAdvisories !== 'off' &&
-    rawAdvisories !== 'craft' &&
-    rawAdvisories !== 'ai-slop'
-  ) {
-    throw new RangeError(
-      `advisories must be "off", "craft", or "ai-slop", got ${typeof rawAdvisories === 'string' ? `"${rawAdvisories}"` : String(rawAdvisories)}`,
-    );
-  }
-  const rawSurface = options.analyzerOptions?.surface as unknown;
-  if (
-    rawSurface !== undefined &&
-    rawSurface !== 'auto' &&
-    rawSurface !== 'app-workspace' &&
-    rawSurface !== 'marketing-landing'
-  ) {
-    throw new RangeError(
-      `surface must be "auto", "app-workspace", or "marketing-landing", got ${typeof rawSurface === 'string' ? `"${rawSurface}"` : String(rawSurface)}`,
-    );
-  }
+  validateAdvisoryProfileOption(options.analyzerOptions?.advisories, 'advisories');
+  validateSurfaceOption(options.analyzerOptions?.surface, 'surface');
 
   if (hasEnhancedOr084Options(options)) {
     const planRes = await runEnhancedScanPlan(options);

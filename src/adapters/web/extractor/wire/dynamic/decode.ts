@@ -1,6 +1,18 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import {
+  MAX_DYNAMIC_WIRE_BYTES,
+  MAX_LANDMARKS,
+  MAX_MEDIA_BREAKPOINTS,
+  MAX_MEDIA_RULES,
+  MAX_MEDIA_SHEETS,
+  MAX_STYLE_ANCESTORS,
+  MAX_STYLE_NODES,
+  MAX_STYLE_SELECTOR_LEN,
+  MAX_STYLE_TARGETS,
+} from '../limits.js';
+import {
   array,
+  assertWirePayloadByteBudget,
   boolean,
   boundedCount,
   box,
@@ -12,15 +24,16 @@ import {
   type Check,
 } from '../record.js';
 
-export const MAX_DYNAMIC_WIRE_BYTES = 2 * 1024 * 1024;
-export const MAX_STYLE_TARGETS = 128;
-export const MAX_STYLE_ANCESTORS = 5;
-export const MAX_STYLE_NODES = MAX_STYLE_TARGETS * (MAX_STYLE_ANCESTORS + 1);
-export const MAX_LANDMARKS = 32;
-export const MAX_MEDIA_BREAKPOINTS = 64;
-export const MAX_MEDIA_SHEETS = 32;
-export const MAX_MEDIA_RULES = 2000;
-const MAX_SCALAR_STR_LEN = 512;
+export {
+  MAX_DYNAMIC_WIRE_BYTES,
+  MAX_LANDMARKS,
+  MAX_MEDIA_BREAKPOINTS,
+  MAX_MEDIA_RULES,
+  MAX_MEDIA_SHEETS,
+  MAX_STYLE_ANCESTORS,
+  MAX_STYLE_NODES,
+  MAX_STYLE_TARGETS,
+};
 
 export interface DynamicStyleNode {
   readonly selector: string;
@@ -134,12 +147,12 @@ const boundedString = (maxLen: number): Check => (value) =>
 const nonEmptyBoundedString = (maxLen: number): Check => (value) =>
   typeof value === 'string' && value.length > 0 && value.length <= maxLen;
 
-const scalarStr = boundedString(MAX_SCALAR_STR_LEN);
+const scalarStr = boundedString(MAX_STYLE_SELECTOR_LEN);
 const nonNegFinite: Check = (value) => finite(value, '') && (value as number) >= 0;
 
 const styleNodeCheck = record(
   {
-    selector: nonEmptyBoundedString(MAX_SCALAR_STR_LEN),
+    selector: nonEmptyBoundedString(MAX_STYLE_SELECTOR_LEN),
     tag: nonEmptyBoundedString(64),
     display: scalarStr,
     position: scalarStr,
@@ -176,8 +189,8 @@ const styleNodeCheck = record(
 );
 
 const styleTargetCheck = record({
-  selector: nonEmptyBoundedString(MAX_SCALAR_STR_LEN),
-  ancestorSelectors: array(nonEmptyBoundedString(MAX_SCALAR_STR_LEN), MAX_STYLE_ANCESTORS),
+  selector: nonEmptyBoundedString(MAX_STYLE_SELECTOR_LEN),
+  ancestorSelectors: array(nonEmptyBoundedString(MAX_STYLE_SELECTOR_LEN), MAX_STYLE_ANCESTORS),
 });
 
 const viewportScrollbarCheck = record({
@@ -197,7 +210,7 @@ const styleFactsCheck = record({
 });
 
 const landmarkEntryCheck = record({
-  selector: nonEmptyBoundedString(MAX_SCALAR_STR_LEN),
+  selector: nonEmptyBoundedString(MAX_STYLE_SELECTOR_LEN),
   role: nonEmptyBoundedString(64),
   tag: nonEmptyBoundedString(64),
   position: scalarStr,
@@ -250,35 +263,10 @@ const dynamicResultCheck = record(
  * selector references, self-ancestors, and ancestor cycles.
  */
 export function decodeDynamic(raw: unknown): DynamicCollectResult {
-  let parsed: unknown = raw;
-  if (typeof raw === 'string') {
-    const byteLength = Buffer.byteLength(raw, 'utf8');
-    if (byteLength > MAX_DYNAMIC_WIRE_BYTES) {
-      throw new RangeError(
-        `Dynamic wire payload ${byteLength} bytes exceeds limit ${MAX_DYNAMIC_WIRE_BYTES}`,
-      );
-    }
-    try {
-      parsed = JSON.parse(raw);
-    } catch (err) {
-      throw new TypeError(
-        `Malformed JSON in dynamic wire payload: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  }
+  const parsed = assertWirePayloadByteBudget(raw, MAX_DYNAMIC_WIRE_BYTES, 'Dynamic wire payload');
 
   if (!dynamicResultCheck(parsed, 'dynamic')) {
     throw new TypeError('Invalid dynamic wire payload');
-  }
-
-  // Enforce the exact 2 MiB wire ceiling for object payloads as well (not only JSON strings)
-  if (typeof raw !== 'string') {
-    const serializedBytes = Buffer.byteLength(JSON.stringify(parsed), 'utf8');
-    if (serializedBytes > MAX_DYNAMIC_WIRE_BYTES) {
-      throw new RangeError(
-        `Dynamic wire object payload ${serializedBytes} bytes exceeds limit ${MAX_DYNAMIC_WIRE_BYTES}`,
-      );
-    }
   }
 
   const decoded = parsed as DynamicCollectResult;

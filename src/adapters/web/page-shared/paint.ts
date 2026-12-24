@@ -64,17 +64,68 @@ export function cssContrast(
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
+export function hasPaintedBorderSide(
+  width: string | null | undefined,
+  style: string | null | undefined,
+  color: string | null | undefined,
+  minAlpha = 0.05,
+): boolean {
+  if ((Number.parseFloat(width ?? '') || 0) < 0.5) return false;
+  if (!style || style === 'none' || style === 'hidden') return false;
+  const rgba = parseCssRgba(color ?? '');
+  return !rgba || rgba[3] >= minAlpha;
+}
+
+export function hasFourVisibleBorders(
+  style: CSSStyleDeclaration,
+  minAlpha = 0.15,
+): boolean {
+  return (
+    hasPaintedBorderSide(style.borderTopWidth, style.borderTopStyle, style.borderTopColor, minAlpha) &&
+    hasPaintedBorderSide(style.borderRightWidth, style.borderRightStyle, style.borderRightColor, minAlpha) &&
+    hasPaintedBorderSide(style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor, minAlpha) &&
+    hasPaintedBorderSide(style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor, minAlpha)
+  );
+}
+
+export function hasOpaqueBoxShadow(boxShadow: string | null | undefined): boolean {
+  if (typeof boxShadow !== 'string') return false;
+  const trimmed = boxShadow.trim();
+  if (trimmed.length <= 4 || trimmed === 'none') return false;
+  const layers = trimmed.split(/,(?![^(]*\))/);
+  for (let i = 0; i < layers.length; i++) {
+    const layer = layers[i].trim();
+    if (!layer) continue;
+    const rgbaMatch = /(?:rgba?|hsla?)\([^)]*\)/i.exec(layer);
+    if (rgbaMatch) {
+      const parsed = parseCssRgba(rgbaMatch[0]);
+      if (!parsed || parsed[3] >= 0.05) return true;
+      continue;
+    }
+    if (/\btransparent\b/i.test(layer)) continue;
+    const hexMatch = /#([0-9a-f]{3,8})\b/i.exec(layer);
+    if (hexMatch) {
+      const h = hexMatch[1];
+      if (h.length === 4 && h[3] === '0') continue;
+      if (h.length === 8 && h.slice(6, 8) === '00') continue;
+      return true;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function hasVisualChrome(
-  node: HTMLElement,
+  node: Element,
   getStyle: (el: Element) => CSSStyleDeclaration = (el) => window.getComputedStyle(el),
 ): boolean {
   const ns = getStyle(node);
   const hasBorder =
-    ((Number.parseFloat(ns.borderTopWidth) || 0) >= 0.5 && ns.borderTopStyle !== 'none') ||
-    ((Number.parseFloat(ns.borderBottomWidth) || 0) >= 0.5 && ns.borderBottomStyle !== 'none') ||
-    ((Number.parseFloat(ns.borderLeftWidth) || 0) >= 0.5 && ns.borderLeftStyle !== 'none') ||
-    ((Number.parseFloat(ns.borderRightWidth) || 0) >= 0.5 && ns.borderRightStyle !== 'none');
-  const hasShadow = ns.boxShadow !== 'none' && ns.boxShadow.length > 4;
+    hasPaintedBorderSide(ns.borderTopWidth, ns.borderTopStyle, ns.borderTopColor, 0.05) ||
+    hasPaintedBorderSide(ns.borderBottomWidth, ns.borderBottomStyle, ns.borderBottomColor, 0.05) ||
+    hasPaintedBorderSide(ns.borderLeftWidth, ns.borderLeftStyle, ns.borderLeftColor, 0.05) ||
+    hasPaintedBorderSide(ns.borderRightWidth, ns.borderRightStyle, ns.borderRightColor, 0.05);
+  const hasShadow = hasOpaqueBoxShadow(ns.boxShadow);
   return !isTransparentRgbaBg(ns.backgroundColor) || hasBorder || hasShadow;
 }
 
