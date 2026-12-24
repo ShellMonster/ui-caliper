@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { scanUrls, VIEWPORT_PRESETS } from '../src/index.js';
+import { scanUrls, UI_CALIPER_VERSION, VIEWPORT_PRESETS } from '../src/index.js';
 import { handleDiff } from '../src/interfaces/mcp/diff/handle.js';
 import { diffExtendedScanViews } from '../src/report/dynamic/diff.js';
 
@@ -72,6 +72,11 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
     server = createServer((req, res) => {
       const full = new URL(req.url ?? '/', 'http://127.0.0.1');
       const p = full.pathname;
+      if (p === '/fail-503') {
+        res.writeHead(503, { 'content-type': 'text/html; charset=utf-8' });
+        res.end('<!DOCTYPE html><html><body><h1>Service Unavailable</h1></body></html>');
+        return;
+      }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       if (p === '/ls-auth') {
         res.end(
@@ -116,6 +121,19 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
       } else if (p === '/q') {
         const variant = full.searchParams.get('x') ?? '1';
         res.end(buildEightButtonsPage(variant === '1' ? '#c7c7c7' : '#c0c0c0'));
+      } else if (p === '/fifty-buttons') {
+        const buttons = Array.from(
+          { length: 50 },
+          (_, i) =>
+            `<button id="b-${i}" type="button" style="display:inline-block;margin:4px;padding:8px 12px;background:#1d4ed8;color:#fff;border:0;border-radius:6px;">Btn ${i}</button>`,
+        ).join('');
+        res.end(`<!DOCTYPE html><html><body style="margin:24px;background:#fff;">${buttons}</body></html>`);
+      } else if (p === '/clean-prose') {
+        res.end('<!DOCTYPE html><html><body style="margin:24px;background:#fff;color:#111827;"><p>Pure prose page with zero findings.</p></body></html>');
+      } else if (p === '/snap-tall') {
+        res.end(`<!DOCTYPE html><html style="scroll-snap-type:y mandatory;"><body style="margin:0;height:3000px;background:#fff;scroll-snap-type:y mandatory;"><section style="height:1000px;scroll-snap-align:start;padding:24px;"><button type="button">Snap 1</button></section><section style="height:1000px;scroll-snap-align:start;padding:24px;"><button type="button">Snap 2</button></section></body></html>`);
+      } else if (p === '/normal-tall') {
+        res.end(`<!DOCTYPE html><html><body style="margin:0;height:3000px;background:#fff;"><section style="height:1000px;padding:24px;"><button type="button">Tall 1</button></section><section style="height:1000px;padding:24px;"><button type="button">Tall 2</button></section></body></html>`);
       } else {
         res.end('<!DOCTYPE html><html><body><p>ok</p></body></html>');
       }
@@ -323,4 +341,72 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
       rmSync(root, { recursive: true, force: true });
     }
   }, 45_000);
+
+  it('[PR2 Astra #1a/#1b/#1c/#3] propagates truncation & scroll-snap early fold stop into plan complete=false, attaches provenance to HTTP-503 views, and defaults captureScreenshots to on-finding', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'caliper-pr2-astra-'));
+    try {
+      // (1a) geometry.truncated=true (maxAtoms=4 on 50 buttons) MUST propagate complete=false across ALL views in the plan
+      const truncRes = await scanUrls({
+        urls: [`${baseUrl}/fifty-buttons`, `${baseUrl}/clean-prose`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        extractOptions: { maxAtoms: 4 },
+        captureScreenshots: 'never',
+      });
+      expect(truncRes.results).toHaveLength(2);
+      expect(truncRes.results[0].analysis.coverage?.geometry.truncated).toBe(true);
+      expect(truncRes.results.map((v) => v.provenance?.complete)).toEqual([false, false]);
+
+      // (1b) scroll-snap-type:y mandatory aborting fold 2 (3/4 views captured) MUST set complete=false across the plan
+      const snapRes = await scanUrls({
+        urls: [`${baseUrl}/snap-tall`, `${baseUrl}/normal-tall`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        folds: 2,
+        captureScreenshots: 'never',
+      });
+      expect(snapRes.results).toHaveLength(3);
+      expect(snapRes.results.every((v) => v.provenance?.complete === false)).toBe(true);
+
+      // (1c) Failed HTTP-503 view MUST carry consistent ViewProvenance (complete:false, ordinal, planned, detectorVersion:UI_CALIPER_VERSION)
+      const errRes = await scanUrls({
+        urls: [`${baseUrl}/clean-prose`, `${baseUrl}/fail-503`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        captureScreenshots: 'never',
+      });
+      expect(errRes.results).toHaveLength(2);
+      expect(errRes.results[1].error).toBeDefined();
+      expect(errRes.results[0].provenance).toMatchObject({
+        reportSchemaVersion: 2,
+        detectorVersion: UI_CALIPER_VERSION,
+        ordinal: 1,
+        planned: 2,
+        complete: false,
+      });
+      expect(errRes.results[1].provenance).toMatchObject({
+        reportSchemaVersion: 2,
+        detectorVersion: UI_CALIPER_VERSION,
+        ordinal: 2,
+        planned: 2,
+        complete: false,
+      });
+
+      // (3) SDK scanUrls({ urls, outDir }) with omitted captureScreenshots defaults to 'on-finding':
+      //     pure <p> page with 0 findings MUST save 0 overview screenshots!
+      const outDir = join(root, 'default-on-finding');
+      const cleanRes = await scanUrls({
+        urls: [`${baseUrl}/clean-prose`],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        outDir,
+      });
+      expect(cleanRes.results).toHaveLength(1);
+      expect(cleanRes.results[0].analysis.findings).toHaveLength(0);
+      expect(cleanRes.results[0].screenshotPath).toBeUndefined();
+      const shotsDir = join(outDir, 'screenshots');
+      const savedPngs = existsSync(shotsDir)
+        ? readdirSync(shotsDir).filter((f) => f.endsWith('.png'))
+        : [];
+      expect(savedPngs).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

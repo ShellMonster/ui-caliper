@@ -124,7 +124,7 @@ function normalizeUrlForFingerprint(rawUrl: string): string {
   }
 }
 
-function computeUrlFingerprint(rawRequestedUrl: string, rawEffectiveUrl: string): string {
+export function computeUrlFingerprint(rawRequestedUrl: string, rawEffectiveUrl: string): string {
   return createHash('sha256')
     .update(
       JSON.stringify([
@@ -135,7 +135,7 @@ function computeUrlFingerprint(rawRequestedUrl: string, rawEffectiveUrl: string)
     .digest('hex');
 }
 
-function buildViewProvenance(
+export function buildViewProvenance(
   options: OpenPageOptions,
   extendedChecks: boolean,
   advisoriesMode: AdvisoryProfile,
@@ -534,7 +534,7 @@ export async function measureView(
     const saveOverview =
       options.screenshotPath &&
       !enhanced?.readOnlyCdp &&
-      (options.captureScreenshots !== 'on-finding' || hasFindings);
+      ((options.captureScreenshots ?? 'on-finding') !== 'on-finding' || hasFindings);
     if (tooLarge) {
       if (saveOverview || (options.cropsDir && hasFindings)) {
         imageErrors.push(`image size exceeds capture limit: ${physicalWidth}x${physicalHeight}`);
@@ -606,6 +606,13 @@ export async function measureView(
       })
     : undefined;
 
+  const isViewTruncated =
+    Boolean(analysis.coverage?.geometry.truncated) ||
+    Boolean(analysis.coverage?.atoms.truncated) ||
+    Boolean(analysis.perf.truncation) ||
+    Boolean(extracted.budgets?.truncated);
+  const viewComplete = !budget?.signal.aborted && imageErrors.length === 0 && !isViewTruncated;
+
   const provenance =
     isEnhancedOrExtended && sessionFingerprint
       ? buildViewProvenance(
@@ -615,7 +622,7 @@ export async function measureView(
           checkPillOptical,
           Boolean(layer),
           observationKey,
-          !budget?.signal.aborted && imageErrors.length === 0,
+          viewComplete,
           urlFingerprint,
           sessionFingerprint,
           enhanced,

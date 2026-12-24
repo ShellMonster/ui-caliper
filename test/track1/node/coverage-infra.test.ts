@@ -287,6 +287,19 @@ describe('Track B1 — Coverage Infrastructure, Wire Decoder, Planner, Options &
       });
       expect(capped.totalPlanned).toBe(32);
       expect(capped.truncated).toBe(true);
+
+      // PR 2 Astra #2: omitted viewports preserve canonical default order ['13inch', '27inch-1080p']
+      // (13inch first when maxObservations=1), while explicit viewports still sort width-descending!
+      const defaultOrder = planCoverage({ urls: ['https://example.test/'] });
+      expect(defaultOrder.observations.map((o) => o.viewport.id)).toEqual(['13inch', '27inch-1080p']);
+      const defaultCappedOne = planCoverage({ urls: ['https://example.test/'], maxObservations: 1 });
+      expect(defaultCappedOne.observations.map((o) => o.viewport.id)).toEqual(['13inch']);
+      expect(defaultCappedOne.truncated).toBe(true);
+      const explicitSorted = planCoverage({
+        urls: ['https://example.test/'],
+        viewports: ['600x800', '1200x800'],
+      });
+      expect(explicitSorted.observations.map((o) => o.viewport.width)).toEqual([1200, 600]);
     });
 
     it('enforces mutual exclusions in both planCoverage and parseCoverageOptions', () => {

@@ -81,11 +81,11 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 
 #### 增强覆盖、会话模式、光学 v2 与动态探针
 
-CLI 参数严格按 **`显式 CLI 参数 > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。CLI 会自动加载当前工作目录的 `caliper.config.json`（包含 `advisories` 与 `surface` 等配置），而编程 SDK（`scanUrls` / `scanPlan`）仅接收显式传入参数、**不会**自动读取当前工作目录的 `caliper.config.json`。默认扫描保持 100% 兼容旧版 `report.json`（零新增键）；增强扫描输出 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性。所有凭据、Token、userinfo、查询串与 `/devtools/browser/<secret>` 路径在错误、日志、清单及 `redirectedFrom` 中统一脱敏。
+CLI 参数严格按 **`显式 CLI 参数 > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。CLI 会自动加载当前工作目录的 `caliper.config.json`（包含 `advisories` 与 `surface` 等配置），而编程 SDK（`scanUrls`）仅接收显式传入参数、**不会**自动读取当前工作目录的 `caliper.config.json`。默认 `standard` 与 `enhanced` Web 扫描均输出轻量 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性（默认 `standard` 扫描零额外等待与截图开销）。所有凭据、Token、userinfo、查询串与 `/devtools/browser/<secret>` 路径在错误、日志、清单及 `redirectedFrom` 中统一脱敏。
 
 | CLI 参数（`scan` / `dev`） | 用途与安全边界 |
 | --- | --- |
-| `--coverage-mode legacy\|enhanced` | 默认 `legacy`。开启增强静默等待、同源 `<iframe>`（深度 2）、SPA LIFO 恢复与 0-DOM `pixel-fallback`。 |
+| `--coverage-mode standard\|enhanced` | 默认 `standard`。`enhanced` 开启静默等待、同源 `<iframe>`（深度 2）、SPA LIFO 恢复与 0-DOM `pixel-fallback`。 |
 | `--folds <1..8>` / `--[no-]full-page` | 多折页滚动采样（`--full-page` 上限 5 折，与 `--folds` 互斥）。传入 `--folds > 1` 或 `--full-page` 会自动进入 `enhanced` 覆盖模式。 |
 | `--color-scheme light\|dark\|both` | 每种配色方案在独立 `BrowserContext` 中运行。 |
 | `--consent-mode isolate\|dismiss` | 默认 `isolate`（零点击）；`dismiss` 仅在自有页面使用受限的反验证码/反提交安全处理器（绝不暴露给 MCP）。 |
@@ -164,7 +164,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 | T2 / L2 · 项目规格 | `--layout-spec <path>`（支持 `version: 1` 与 `version: 2`） | `specViolations[]` 记录边距/令牌/组件约定偏差、`specSkips`，以及作用域限定的 `passedProofs`（T2→T3）。 |
 | T3 / L3 · 工艺与设计建议 | `--advisories off\|craft\|ai-slop` + `--surface auto\|marketing-landing\|app-workspace` | `advisories` 独立通道（非扣分工艺建议 / 10 信号 S1–S10 `ai-slop` 共现门控），另支持离线跨视图 `caliper consistency`。 |
 
-全部可选层级与动态观测（`comparisons` 通道：`overlay-scroll-lock-shift`、`heading-hierarchy-inversion`、`grid-unexpected-hole`，以及 `--focus-probe` 与 `--responsive-sweep` 观测——均不属于 L0 扩展规则）**与 L0 彻底隔离**：绝不污染 `findings`、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding` 退出码；开启 `--advisories`、`--guidelines` 或 `LayoutSpecV2` 绝不会隐式开启额外 T0 检查或改动 UA。CLI 中 `advisories` 与 `surface` 亦可在 `caliper.config.json` 中配置（`--guidelines`、`--layout-spec` 通过 CLI 参数传入）；SDK（`scanUrls` / `scanPlan`）则通过 `analyzerOptions` 显式传入，不会自动读取 `caliper.config.json`。
+全部可选层级与动态观测（`comparisons` 通道：`overlay-scroll-lock-shift`、`heading-hierarchy-inversion`、`grid-unexpected-hole`，以及 `--focus-probe` 与 `--responsive-sweep` 观测——均不属于 L0 扩展规则）**与 L0 彻底隔离**：绝不污染 `findings`、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding` 退出码；开启 `--advisories`、`--guidelines` 或 `LayoutSpecV2` 绝不会隐式开启额外 T0 检查或改动 UA。CLI 中 `advisories` 与 `surface` 亦可在 `caliper.config.json` 中配置（`--guidelines`、`--layout-spec` 通过 CLI 参数传入）；SDK（`scanUrls`）则通过 `analyzerOptions` 显式传入，不会自动读取 `caliper.config.json`。
 
 #### T1 平台参考
 
@@ -517,7 +517,7 @@ export function analyzeSnapshot(snapshot: CaptureSnapshot) {
 
 在 `scanUrls` 中，匹配 `extractOptions.cardSelectors` 的元素仍须通过卡片的可见性和几何条件检查。
 
-SDK 还导出 `scanPlan`（统一增强覆盖与动态探针 Web 入口）、`parseInputSpec`（`LayoutSpec` v1 与 `LayoutSpecV2`）、`parseDtcgTokens`（W3C DTCG 2025.10 编译器）、`analyzeCrossViewConsistency`（离线跨视图一致性引擎）、42 条规则与扩展目录及共享辅助函数（`FINDING_RULES`、`RULE_CATALOG`、`EXTENDED_FINDING_RULES`、`deriveExtractionConfidence`、`formatConfidenceScoreLabel`、`parseViewportSpec`）、`scanMacOSWindow`（离线 Protocol `1.0.0` 与在线 macOS `pt`，见 [macOS 使用说明](./docs/MACOS_USAGE.md)）、调用方原生测量输入 `MobileScanOptions['nativeMeasurements']`（包顶层未导出 `NativeCaptureMeasurements` 类型，用于传入 Android/iOS 安全区与视图边界，见[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)），以及共享覆盖率辅助函数（`summarizeViewCoverage`、`summarizeReportCoverage`、`safePlatformLabel`、`safeUnitLabel`、`formatEvidenceSource`、`coverageDisclaimer`，见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)）。`scanMacOSWindow` 的返回值 `MacOSScanOutcome` 不含 `coverageSummary` 字段，需调用 `summarizeReportCoverage(result.results)` 计算（仅 CLI `--json`/文本与 MCP 直接包含 `coverageSummary`）：
+SDK 还导出 `UI_CALIPER_VERSION`（包版本单一真源）、`parseInputSpec`（`LayoutSpec` v1 与 `LayoutSpecV2`）、`parseDtcgTokens`（W3C DTCG 2025.10 编译器）、`analyzeCrossViewConsistency`（离线跨视图一致性引擎）、42 条规则与扩展目录及共享辅助函数（`FINDING_RULES`、`RULE_CATALOG`、`EXTENDED_FINDING_RULES`、`deriveExtractionConfidence`、`formatConfidenceScoreLabel`、`parseViewportSpec`）、`scanMacOSWindow`（离线 Protocol `1.0.0` 与在线 macOS `pt`，见 [macOS 使用说明](./docs/MACOS_USAGE.md)）、调用方原生测量输入 `MobileScanOptions['nativeMeasurements']`（包顶层未导出 `NativeCaptureMeasurements` 类型，用于传入 Android/iOS 安全区与视图边界，见[原生安全区与边界证据](./docs/NATIVE_BOUNDS.md)），以及共享覆盖率辅助函数（`summarizeViewCoverage`、`summarizeReportCoverage`、`safePlatformLabel`、`safeUnitLabel`、`formatEvidenceSource`、`coverageDisclaimer`，见[接口覆盖率契约](./docs/INTERFACE_COVERAGE.md)）。`scanMacOSWindow` 的返回值 `MacOSScanOutcome` 不含 `coverageSummary` 字段，需调用 `summarizeReportCoverage(result.results)` 计算（仅 CLI `--json`/文本与 MCP 直接包含 `coverageSummary`）：
 
 ```ts
 import {

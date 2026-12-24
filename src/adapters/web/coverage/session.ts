@@ -68,7 +68,7 @@ export function summarizeLocalStorageInitDigests(
  * so zero raw cookie/token material ever appears in reports).
  */
 export async function computeSessionPartitionFingerprint(params: {
-  readonly page: Page;
+  readonly page?: Page;
   readonly rawPageUrl: string;
   readonly readOnlyCdp?: boolean;
   readonly storageStateKeys?: readonly string[];
@@ -77,7 +77,7 @@ export async function computeSessionPartitionFingerprint(params: {
   const { page, rawPageUrl, readOnlyCdp, storageStateKeys, localStorageInitKeys } = params;
   const cookieEntries: string[] = [];
   let cookieState: 'measured' | 'unavailable' = 'measured';
-  if (readOnlyCdp) {
+  if (readOnlyCdp || !page) {
     cookieState = 'unavailable';
   } else {
     try {

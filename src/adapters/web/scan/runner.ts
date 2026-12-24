@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { BrowserContext } from 'playwright';
 import { assertNoUnsupportedDeferredOptions } from '../../../core/evidence/confidence.js';
-import { VIEWPORT_PRESETS } from '../../../core/geometry.js';
 import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
 import {
@@ -23,6 +22,7 @@ import {
 } from '../coverage/plan.js';
 import { restoreAnimationShield } from '../coverage/quiescence.js';
 import {
+  computeSessionPartitionFingerprint,
   loadProtectedStorageState,
   redactEndpointUrl,
   summarizeLocalStorageInitDigests,
@@ -56,7 +56,7 @@ import {
   parseTargetOrigin,
   sessionPoolKey,
 } from './lease.js';
-import { measureView } from './measure.js';
+import { buildViewProvenance, computeUrlFingerprint, measureView } from './measure.js';
 import {
   buildFailedScanView,
   createProtectedOutputTracker,
@@ -117,11 +117,9 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
 
   const explicitViewports =
     options.viewports && options.viewports.length > 0 ? options.viewports : undefined;
-  const viewports = explicitViewports ?? [
-    VIEWPORT_PRESETS['13inch'],
-    VIEWPORT_PRESETS['27inch-1080p'],
-  ];
-  for (const vp of viewports) validateViewport(vp);
+  if (explicitViewports) {
+    for (const vp of explicitViewports) validateViewport(vp);
+  }
 
   const maxLayersPerPage = validateLayerOptions({
     exploreLayers: options.exploreLayers,
@@ -138,7 +136,7 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
 
   const plan = planCoverage({
     urls: options.urls,
-    viewports: options.cdpUrl ? explicitViewports : viewports,
+    viewports: explicitViewports,
     coverageMode: options.coverageMode,
     folds: options.folds,
     fullPage: options.fullPage,
@@ -368,6 +366,7 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
                   : `${slugVp}_${scheme ?? 'def'}_f${foldIndex}_${foldOrd}_${slugUrl}_${scanId}`;
               const viewOptions = (prefix: string): OpenPageOptions => ({
                 ...options,
+                captureScreenshots: captureMode,
                 coverageMode: plan.coverageMode,
                 screenshotPath:
                   shotsDir && captureMode !== 'never' ? resolve(shotsDir, `${prefix}.png`) : undefined,
@@ -484,6 +483,15 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
           },
         );
 
+        const earlyFoldAbort =
+          runRes.folds.stopReason === 'scroll-snap-detected' ||
+          runRes.folds.stopReason === 'no-scroll-progress' ||
+          runRes.folds.stopReason === 'insufficient-net-viewport' ||
+          runRes.folds.stopReason === 'infinite-scroll-cap';
+        if (earlyFoldAbort) {
+          anyBudgetTruncated = true;
+        }
+
         if (
           runEnhancedHooks &&
           (runRes.recovery.status !== 'restored' || runRes.recovery.sessionInvalidated)
@@ -493,6 +501,55 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
       } catch (err) {
         if (shared) pool.sessions.delete(poolKey);
         const failure = current && documentFailure(current, options.allowHttpErrorStatus);
+        const rawEffUrl = current?.url ?? url;
+        const failedOrd = (plannedFoldEntries[0]?.ordinal ?? groupIdx) + 1;
+        const failedSessionFp = await computeSessionPartitionFingerprint({
+          rawPageUrl: rawEffUrl,
+          storageStateKeys,
+          localStorageInitKeys,
+        });
+        const failedProvenance = buildViewProvenance(
+          {
+            ...options,
+            captureScreenshots: captureMode,
+            coverageMode: plan.coverageMode,
+          },
+          options.extendedChecks === true,
+          options.analyzerOptions?.advisories ?? 'off',
+          options.checkPillOptical ?? true,
+          multiLayerEnabled,
+          {
+            ordinal: failedOrd,
+            requested: redactEndpointUrl(url),
+            effective: redactEndpointUrl(rawEffUrl),
+            platform: 'web',
+            profile: vp.id,
+            width: vp.width,
+            height: vp.height,
+            scheme: scheme ?? 'no-preference',
+            motion: 'no-preference',
+            step: 0,
+            fold: 0,
+            scrollX: 0,
+            scrollY: 0,
+            layerPath: ['base'],
+          },
+          false,
+          computeUrlFingerprint(url, rawEffUrl),
+          failedSessionFp,
+          {
+            coverageMode: plan.coverageMode,
+            totalFolds: plannedFolds,
+            colorScheme: scheme,
+            requestedColorScheme: options.colorScheme,
+            consentMode: plan.consentMode,
+            mobileEmulation: mobile,
+            planKey: `web:${vp.id}:${vp.width}x${vp.height}:${scheme ?? 'no-preference'}:f${plannedFolds}`,
+            ordinal: failedOrd,
+            planned: totalPlannedObservations,
+            complete: false,
+          },
+        );
         targetResults.push(
           buildFailedScanView({
             url,
@@ -503,6 +560,7 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
             timings,
             err: deadline.isExpired() ? deadline.budget.signal.reason : err,
             failure,
+            provenance: failedProvenance,
           }),
         );
       } finally {
@@ -581,6 +639,9 @@ export async function runWebScan(options: ExtendedScanRequest): Promise<{
           (v) =>
             Boolean(v.error) ||
             Boolean(v.layerAttempts?.some((a) => a.status !== 'succeeded')) ||
+            Boolean(v.analysis.coverage?.geometry.truncated) ||
+            Boolean(v.analysis.coverage?.atoms.truncated) ||
+            Boolean(v.analysis.perf.truncation) ||
             v.provenance?.complete === false,
         );
       for (let i = 0; i < results.length; i++) {

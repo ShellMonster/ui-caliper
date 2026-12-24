@@ -1,5 +1,5 @@
 import type { ReportLang, ViewportPreset } from '../../../core/types/base.js';
-import type { ScanView } from '../../../core/types/scan.js';
+import type { ScanView, ViewProvenance } from '../../../core/types/scan.js';
 import { redactSecretsInText, sanitizeUrlForDisplay } from '../../../core/url-sanitize.js';
 import {
   protectNativeInputs,
@@ -79,6 +79,7 @@ export function buildFailedScanView(params: {
   readonly timings: ScanView['timings'];
   readonly err: unknown;
   readonly failure?: string;
+  readonly provenance?: ViewProvenance;
 }): ScanView {
   const rawMessage = params.err instanceof Error ? params.err.message : String(params.err);
   const message = redactSecretsInText(rawMessage);
@@ -95,5 +96,6 @@ export function buildFailedScanView(params: {
     analysis: createEmptyAnalysis(params.viewport),
     error: safeFailure && !message.includes(safeFailure) ? `${safeFailure}. ${message}` : message,
     scannedAt: new Date().toISOString(),
+    ...(params.provenance ? { provenance: params.provenance } : {}),
   };
 }

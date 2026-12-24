@@ -120,7 +120,12 @@ export interface CoverageExecutionPlan {
 function resolveViewport(vp: string | ViewportPreset): ViewportPreset {
   if (typeof vp === 'string') {
     const preset = VIEWPORT_PRESETS[vp];
-    return preset ?? parseViewportSpec(vp);
+    if (preset) return preset;
+    const parsed = parseViewportSpec(vp);
+    if (parsed.length !== 1) {
+      throw new RangeError(`Expected single viewport spec in planCoverage, got "${vp}"`);
+    }
+    return parsed[0];
   }
   if (
     !vp ||
@@ -216,11 +221,12 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     throw new RangeError(`maxObservations must be an integer in 1..${MAX_OBSERVATIONS_PER_TARGET}`);
   }
 
-  const rawViewports =
-    input.viewports && input.viewports.length > 0 ? input.viewports : ['13inch', '27inch-1080p'];
-  const viewports = rawViewports
-    .map(resolveViewport)
-    .sort((a, b) => b.width - a.width || b.height - a.height);
+  const hasExplicitViewports = input.viewports !== undefined && input.viewports.length > 0;
+  const viewports = hasExplicitViewports
+    ? input.viewports!
+        .map(resolveViewport)
+        .sort((a, b) => b.width - a.width || b.height - a.height)
+    : ['13inch', '27inch-1080p'].map(resolveViewport);
 
   if (input.maxLayersPerPage !== undefined) {
     if (
