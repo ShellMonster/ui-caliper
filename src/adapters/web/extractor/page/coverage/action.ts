@@ -189,6 +189,90 @@ function extractActionTextLines(
   return { text: collapsed, lines, labelTruncated };
 }
 
+const FIELD_WRAPPER_CTRL_SEL =
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], [role="searchbox"], [role="textbox"]';
+const CLEAR_DISMISS_GLYPH_RE = /^[×✕✖✗✘⨯]$/;
+
+function hasAllFourBorders(style: CSSStyleDeclaration): boolean {
+  return (
+    (Number.parseFloat(style.borderTopWidth) || 0) >= 0.5 &&
+    style.borderTopStyle !== 'none' &&
+    parseCssColorAlpha(style.borderTopColor) >= 0.15 &&
+    (Number.parseFloat(style.borderRightWidth) || 0) >= 0.5 &&
+    style.borderRightStyle !== 'none' &&
+    parseCssColorAlpha(style.borderRightColor) >= 0.15 &&
+    (Number.parseFloat(style.borderBottomWidth) || 0) >= 0.5 &&
+    style.borderBottomStyle !== 'none' &&
+    parseCssColorAlpha(style.borderBottomColor) >= 0.15 &&
+    (Number.parseFloat(style.borderLeftWidth) || 0) >= 0.5 &&
+    style.borderLeftStyle !== 'none' &&
+    parseCssColorAlpha(style.borderLeftColor) >= 0.15
+  );
+}
+
+/**
+ * Excludes bordered form-field / combobox / input-placeholder trigger buttons from
+ * borderless action-link contrast checks (bordered controls already run through T0
+ * optical eligibility with full placeholder exemptions).
+ */
+function isBorderedFieldPlaceholderTrigger(
+  el: Element,
+  style: CSSStyleDeclaration,
+  rect: DOMRect,
+  wall: boolean,
+): boolean {
+  if (!wall) return false;
+  if (rect.height < 24 || rect.height > 48 || rect.width < 80) return false;
+  if (!hasAllFourBorders(style)) return false;
+  const role = safeLower(el.getAttribute('role'));
+  const hp = safeLower(el.getAttribute('aria-haspopup'));
+  if (
+    role === 'combobox' ||
+    hp === 'dialog' ||
+    hp === 'listbox' ||
+    hp === 'tree' ||
+    hp === 'grid' ||
+    el.hasAttribute('data-placeholder') ||
+    el.querySelector('[data-placeholder]') !== null
+  ) {
+    return true;
+  }
+  return (
+    style.justifyContent === 'space-between' ||
+    style.justifyContent === 'flex-start' ||
+    style.justifyContent === 'start' ||
+    style.textAlign === 'left' ||
+    style.textAlign === 'start'
+  );
+}
+
+/**
+ * Excludes auxiliary single-glyph clear/dismiss icon buttons (e.g. `×`, `✕`, or input-interior
+ * clear icons nested inside an input/select wrapper) from 4.5:1 text-contrast checks.
+ */
+function isAuxiliaryClearOrDismissIcon(
+  el: Element,
+  text: string,
+  rect: DOMRect,
+  cache: ElementReadCache,
+): boolean {
+  if (CLEAR_DISMISS_GLYPH_RE.test(text)) return true;
+  if (rect.width > 36 || rect.height > 36) return false;
+  const isSingleClearGlyph = /^[×✕✖✗✘⨯xX]$/.test(text);
+  const meta = `${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('title') ?? ''}`;
+  const hasClearMeta = /\b(clear|close|dismiss|remove|reset)\b/i.test(meta);
+  if (!isSingleClearGlyph && !(text.length <= 2 && hasClearMeta)) return false;
+
+  let anc = getComposedParentInRealm(el);
+  for (let hops = 0; anc && hops < 4; hops++, anc = getComposedParentInRealm(anc)) {
+    const ar = cache.getRect(anc);
+    if (ar.height > 72) break;
+    const peerCtrl = anc.querySelector(FIELD_WRAPPER_CTRL_SEL);
+    if (peerCtrl && peerCtrl !== el) return true;
+  }
+  return false;
+}
+
 function parseNumericWeight(raw: string): number {
   const n = Number.parseInt(raw, 10);
   if (Number.isFinite(n) && n >= 100 && n <= 1000) return n;
@@ -230,11 +314,13 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
 
     const { text, lines, labelTruncated: walkTruncated } = extractActionTextLines(node, doc, cache);
     if (text.length === 0 || text.length > 40 || lines.length === 0) continue;
+    if (isAuxiliaryClearOrDismissIcon(node, text, rect, cache)) continue;
 
     const fontSize = Number.parseFloat(style.fontSize);
     if (!Number.isFinite(fontSize) || fontSize < 8) continue;
 
     const wall = hasVisualChromeInRealm(node, cache.getStyle);
+    if (isBorderedFieldPlaceholderTrigger(node, style, rect, wall)) continue;
     const containerEl = getComposedParentInRealm(node);
     const beforeStrTrunc = budget.stringTruncated;
     const containerSel = containerEl ? buildRealmSelector(containerEl, budget) : 'root';

@@ -138,18 +138,35 @@ function validateEnhancedOptionTypes(options: ExtendedScanRequest): void {
   }
 }
 
-function selectFocusProbeTargets(atoms: readonly { readonly id: string; readonly kind: string; readonly selector: string; readonly isDisabled?: boolean; readonly rect: FocusProbeTarget['targetRect'] }[]): FocusProbeTarget[] {
+function selectFocusProbeTargets(
+  atoms: readonly {
+    readonly id: string;
+    readonly kind: string;
+    readonly selector: string;
+    readonly regionId?: string;
+    readonly inPageHeader?: boolean;
+    readonly inNavContainer?: boolean;
+    readonly isDisabled?: boolean;
+    readonly rect: FocusProbeTarget['targetRect'];
+  }[],
+): FocusProbeTarget[] {
   const out: FocusProbeTarget[] = [];
   const seen = new Set<string>();
   for (const atom of atoms) {
     if (atom.kind !== 'control' || atom.isDisabled) continue;
     if (!atom.selector || seen.has(atom.selector)) continue;
     seen.add(atom.selector);
+    const landmark: FocusProbeTarget['landmark'] =
+      atom.inPageHeader || (atom.inNavContainer && atom.regionId !== 'main')
+        ? 'header-nav'
+        : atom.regionId === 'main'
+          ? 'main'
+          : 'other';
     out.push({
       selector: atom.selector,
       targetRect: atom.rect,
+      landmark,
     });
-    if (out.length >= 12) break;
   }
   return out;
 }

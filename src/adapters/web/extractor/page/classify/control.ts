@@ -385,6 +385,7 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
   seenAtomElements.add(visualEl);
   candidateElements.push({
     el: visualEl,
+    primaryControlEl: visualEl !== el ? el : undefined,
     kind: 'control',
     subKind: isButton ? 'button' : 'field',
     isPillCandidate: isButtonPill || undefined,

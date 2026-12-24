@@ -543,10 +543,15 @@ export function validateLayoutSpecV2(value: unknown): asserts value is LayoutSpe
   if (value.version !== 2) {
     throw new RangeError('layoutSpec.version must be 2');
   }
-  validateV1Rules(value.rules, 'layoutSpec.rules');
-  validateDesignTokenSets(value.designTokens, 'layoutSpec.designTokens');
-  if (value.conventions !== undefined) {
+  const hasConventions = value.conventions !== undefined;
+  if (hasConventions) {
     validateConventions(value.conventions, 'layoutSpec.conventions');
+  }
+  if (value.rules !== undefined || !hasConventions) {
+    validateV1Rules(value.rules, 'layoutSpec.rules');
+  }
+  if (value.designTokens !== undefined || !hasConventions) {
+    validateDesignTokenSets(value.designTokens, 'layoutSpec.designTokens');
   }
 }
 
@@ -561,6 +566,13 @@ export function parseInputSpec(value: unknown): InputSpecDocument {
   }
   if (value.version === 2) {
     validateLayoutSpecV2(value);
+    if (value.rules === undefined || value.designTokens === undefined) {
+      return {
+        ...value,
+        rules: value.rules ?? [],
+        designTokens: value.designTokens ?? [],
+      };
+    }
     return value;
   }
   throw new RangeError(`Unsupported layoutSpec.version: ${String(value.version)}`);

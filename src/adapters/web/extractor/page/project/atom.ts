@@ -9,6 +9,7 @@ import type { CandidateElement, SampleResult } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
 import {
   measureCardContentBounds,
+  resolveCornerDismissButton,
   resolveFlexStretched,
   resolveMainWorkspaceCanvas,
 } from './card.js';
@@ -60,6 +61,44 @@ function extractOrientedQuad(
   ];
 }
 
+function readHoistedFieldName(
+  el: HTMLElement,
+  primaryControlEl: HTMLElement,
+): { readonly labelText?: string; readonly rawText?: string; readonly isPlaceholderLabel?: boolean } {
+  const aria =
+    (primaryControlEl.getAttribute('aria-label') ?? el.getAttribute('aria-label') ?? '').trim();
+  if (aria) return { labelText: aria, rawText: aria };
+
+  const labelledBy = primaryControlEl.getAttribute('aria-labelledby');
+  if (labelledBy) {
+    const root = primaryControlEl.getRootNode();
+    if (root instanceof Document || root instanceof ShadowRoot) {
+      const refEl = root.getElementById(labelledBy.split(/\s+/)[0] ?? '');
+      const refText = (refEl?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (refText) return { labelText: refText, rawText: refText };
+    }
+  }
+
+  const ctrlLabels = (primaryControlEl as HTMLInputElement).labels;
+  if (ctrlLabels && ctrlLabels.length > 0) {
+    const lblText = (ctrlLabels[0]?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (lblText) return { labelText: lblText };
+  }
+
+  const isPassword =
+    primaryControlEl.tagName === 'INPUT' &&
+    (primaryControlEl.getAttribute('type') ?? '').toLowerCase() === 'password';
+  const rawVal =
+    !isPassword &&
+    (primaryControlEl instanceof HTMLInputElement || primaryControlEl instanceof HTMLTextAreaElement)
+      ? (primaryControlEl.value ?? '').replace(/\s+/g, ' ').trim()
+      : '';
+  const placeholder = (primaryControlEl.getAttribute('placeholder') ?? '').trim();
+  if (rawVal) return { labelText: rawVal, rawText: rawVal };
+  if (placeholder) return { labelText: placeholder, rawText: placeholder, isPlaceholderLabel: true };
+  return {};
+}
+
 export function projectAtoms(
   ctx: ExtractorContext,
   sample: SampleResult,
@@ -104,10 +143,14 @@ export function projectAtoms(
     };
 
     const { ancestorAtomIds, insideScrollWrapper } = relations.resolveAncestors(item);
+    const hoistedFieldName = item.primaryControlEl
+      ? readHoistedFieldName(item.el, item.primaryControlEl)
+      : undefined;
     const rawText = (
       item.inputBtnText ??
       item.buttonContent?.text ??
-      (item.el.textContent ?? '').replace(/\s+/g, ' ').trim()
+      hoistedFieldName?.rawText ??
+      (item.primaryControlEl ? '' : (item.el.textContent ?? '').replace(/\s+/g, ' ').trim())
     ).slice(0, 48);
     const st = getStyle(item.el);
     const fontSizeNum = Number.parseFloat(st.fontSize);
@@ -190,6 +233,7 @@ export function projectAtoms(
       getStyle(item.el, '::after').content === 'none';
 
     const isDisabled = forms.resolveDisabledState(item, st);
+    const isCornerDismissButton = resolveCornerDismissButton(ctx, item, st, rawText);
     const { isFloatingTool, isEdgeHandle } = resolveFloatingAndEdgeHandle(
       ctx,
       item,
@@ -279,7 +323,13 @@ export function projectAtoms(
     const resolvedLabel =
       item.inputBtnText && !item.el.getAttribute('aria-label')
         ? `${item.el.tagName.toLowerCase()} "${item.inputBtnText.slice(0, 28)}"`
-        : buildLabel(item.el, item.buttonContent);
+        : hoistedFieldName?.labelText
+          ? hoistedFieldName.isPlaceholderLabel
+            ? `${item.el.tagName.toLowerCase()} [${hoistedFieldName.labelText.slice(0, 28)}]`
+            : `${item.el.tagName.toLowerCase()} "${hoistedFieldName.labelText.slice(0, 28)}"`
+          : item.primaryControlEl
+            ? item.el.tagName.toLowerCase()
+            : buildLabel(item.el, item.buttonContent);
 
     return {
       id: `A-${idx + 1}`,
@@ -302,6 +352,7 @@ export function projectAtoms(
       isEdgeHandle,
       clipsOverflow,
       isUnpaintedOverlay: isUnpaintedOverlay || undefined,
+      isCornerDismissButton,
       isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
       floatingBadgeRects: item.floatingBadgeRects,
       isPillCandidate: item.isPillCandidate,

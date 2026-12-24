@@ -546,65 +546,31 @@ export function evaluateActionTextWitness(
   const unit: CoordUnit = options.unit ?? 'px';
   const inkDiffThreshold = options.inkDiffThreshold ?? 14;
 
-  if (!witness.enabled) {
-    return {
-      witness,
-      lines: [],
-      verdict: {
-        subject: witness.subject,
-        rule: 'low-contrast-text',
-        state: 'unverified',
-        reason: 'disabled',
-      },
-    };
+  const unverifiedEval = (reason: string): ActionWitnessEvaluation => ({
+    witness,
+    lines: [],
+    verdict: {
+      subject: witness.subject,
+      rule: 'low-contrast-text',
+      state: 'unverified',
+      reason,
+    },
+  });
+
+  if (!witness.enabled) return unverifiedEval('disabled');
+  // Bordered controls (`wall: true`) are evaluated by T0 optical checks with placeholder/surface rules,
+  // never reported as borderless action text.
+  if (witness.wall) return unverifiedEval('bordered-control');
+  if (witness.subject.label && /^[×✕✖✗✘⨯]$/.test(witness.subject.label.trim())) {
+    return unverifiedEval('icon-symbol-only');
   }
   if (options.expectedFrameId !== undefined && witness.frameId !== options.expectedFrameId) {
-    return {
-      witness,
-      lines: [],
-      verdict: {
-        subject: witness.subject,
-        rule: 'low-contrast-text',
-        state: 'unverified',
-        reason: 'frame-mismatch',
-      },
-    };
+    return unverifiedEval('frame-mismatch');
   }
-  if (!img) {
-    return {
-      witness,
-      lines: [],
-      verdict: {
-        subject: witness.subject,
-        rule: 'low-contrast-text',
-        state: 'unverified',
-        reason: 'no-screenshot',
-      },
-    };
-  }
-  if (witness.lines.length === 0) {
-    return {
-      witness,
-      lines: [],
-      verdict: {
-        subject: witness.subject,
-        rule: 'low-contrast-text',
-        state: 'unverified',
-        reason: 'no-text-lines',
-      },
-    };
-  }
+  if (!img) return unverifiedEval('no-screenshot');
+  if (witness.lines.length === 0) return unverifiedEval('no-text-lines');
   if (computeUnionMaskCoverageRatio(witness.subject.rect, options.occlusionMasks) >= 0.1) {
-    return {
-      witness,
-      lines: [],
-      verdict: {
-        subject: witness.subject,
-        rule: 'low-contrast-text',
-        state: 'unverified',
-        reason: 'occluded',
-      },
-    };
+    return unverifiedEval('occluded');
   }
 
   const minWcag = minimumActionContrastRatio(witness.size, witness.weight, unit);

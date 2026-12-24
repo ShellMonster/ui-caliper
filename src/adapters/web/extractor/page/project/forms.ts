@@ -505,18 +505,48 @@ export function createFormProjector(
     return undefined;
   };
 
+  const isElDisabled = (node: HTMLElement): boolean => {
+    if (
+      Boolean((node as HTMLButtonElement | HTMLInputElement).disabled) ||
+      node.hasAttribute('disabled') ||
+      node.getAttribute('aria-disabled') === 'true' ||
+      Boolean(node.closest('[aria-disabled="true"], fieldset[disabled]'))
+    ) {
+      return true;
+    }
+    try {
+      if (node.matches(':disabled')) return true;
+    } catch {
+      // Ignore unsupported pseudo-selector
+    }
+    return false;
+  };
+
   const resolveDisabledState = (
     item: CandidateElement,
     st: CSSStyleDeclaration,
   ): boolean | undefined => {
     if (item.kind !== 'control') return undefined;
+    if (isElDisabled(item.el)) return true;
+    if (item.primaryControlEl && isElDisabled(item.primaryControlEl)) return true;
     if (
-      Boolean((item.el as HTMLButtonElement | HTMLInputElement).disabled) ||
-      item.el.hasAttribute('disabled') ||
-      item.el.getAttribute('aria-disabled') === 'true' ||
-      Boolean(item.el.closest('[aria-disabled="true"], fieldset[disabled]'))
+      item.subKind === 'field' &&
+      item.el.tagName !== 'INPUT' &&
+      item.el.tagName !== 'SELECT' &&
+      item.el.tagName !== 'TEXTAREA'
     ) {
-      return true;
+      const innerControls = Array.from(
+        item.el.querySelectorAll<HTMLElement>(
+          'input:not([type="hidden"]), select, textarea, [role="combobox"], [role="textbox"], [role="spinbutton"]',
+        ),
+      ).filter((c) => {
+        if (c.hidden || c.getAttribute('aria-hidden') === 'true') return false;
+        const cs = getStyle(c);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      });
+      if (innerControls.length > 0 && innerControls.every((c) => isElDisabled(c))) {
+        return true;
+      }
     }
     if (st.pointerEvents === 'none') {
       let effOp = 1;

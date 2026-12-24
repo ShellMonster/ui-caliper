@@ -1,7 +1,6 @@
 import type {
   ExtractedActionBarFact,
   KpiGridFact,
-  PeerFilterGroupFact,
   PrimaryNavEllipsisFact,
   StandardsStyleFacts,
   StandardsWorkspaceFacts,
@@ -10,7 +9,6 @@ import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import {
   collectFormLabelGroups,
   extractActionBarsFromContainer,
-  isSrOnlyBox,
   isVisibleBox,
 } from './action-bars.js';
 import {
@@ -20,12 +18,14 @@ import {
   createScanBudget,
   getSafeDocument,
   getViewportSize,
+  isInertOrAriaHidden,
   safeElementMatches,
   WIRE_CAP_LIST,
   type BoundedTreeSnapshot,
   type FastSelectorBuilder,
   type ScanBudget,
 } from './bounds.js';
+import { collectPeerFilterGroups } from './peer-filters.js';
 import { collectStyleTelemetry } from './telemetry.js';
 
 export interface CollectStandardsOptions {
@@ -359,105 +359,15 @@ export function collectWorkspaceFacts(
     }
   }
 
-  // 3. Peer filter label inconsistency: strictly SAME single horizontal filter row
-  //    (excludes 2+2+1 regular forms AND excludes 4 unlabeled row-1 + 1 labeled row-2 forms!)
-  const peerFilterGroups: PeerFilterGroupFact[] = [];
-  const controlsByParent = new Map<Element, Element[]>();
-  for (const ctrl of visibleFilterControls) {
-    const p1 = ctrl.parentElement;
-    if (p1) {
-      const l1 = controlsByParent.get(p1) ?? [];
-      l1.push(ctrl);
-      controlsByParent.set(p1, l1);
-    }
-    const p2 = p1?.parentElement;
-    if (p2) {
-      const l2 = controlsByParent.get(p2) ?? [];
-      l2.push(ctrl);
-      controlsByParent.set(p2, l2);
-    }
-  }
-
-  for (const [container, controlsInGroup] of controlsByParent.entries()) {
-    if (controlsInGroup.length < 5 || controlsInGroup.length > 24) continue;
-    const cr = cache.getRect(container);
-    if (cr.height > 120 || cr.width < 320) continue;
-
-    const withRects = controlsInGroup
-      .map((el) => ({ el, rect: cache.getRect(el) }))
-      .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-    const filterRows: (typeof withRects)[] = [];
-    for (const item of withRects) {
-      const tail = filterRows.length > 0 ? filterRows[filterRows.length - 1] : undefined;
-      if (tail && Math.abs(tail[0].rect.top - item.rect.top) <= 16) {
-        tail.push(item);
-      } else {
-        filterRows.push([item]);
-      }
-    }
-    // Strictly require a single horizontal peer row so multi-row forms (4 unlabeled row 1 + 1 labeled row 2) do not fire!
-    if (filterRows.length !== 1 || filterRows[0].length < 5) continue;
-
-    let unlabeledCount = 0;
-    let bareLabelCount = 0;
-    const atomIds: string[] = [];
-    const bareLabelAtomIds: string[] = [];
-
-    for (const { el: ctrl, rect: ctrlRect } of withRects) {
-      atomIds.push(getSelector(ctrl));
-      const prev = ctrl.previousElementSibling;
-      const prevTag = (prev?.tagName || '').toUpperCase();
-      let hasBareLabel = false;
-      if (prev && (prevTag === 'LABEL' || prevTag === 'SPAN')) {
-        const pr = cache.getRect(prev);
-        const ps = cache.getStyle(prev);
-        const pt = (prev.textContent ?? '').trim();
-        if (
-          isVisibleBox(pr, ps) &&
-          !isSrOnlyBox(pr, ps) &&
-          pt.length >= 2 &&
-          pt.length <= 24 &&
-          !/^[-~至to%¥$€]+$/i.test(pt) &&
-          pr.right <= ctrlRect.left + 8
-        ) {
-          hasBareLabel = true;
-          bareLabelAtomIds.push(getSelector(prev));
-        }
-      }
-      if (!hasBareLabel && ctrl.parentElement && ctrl.parentElement !== container) {
-        const wrapperPrev =
-          typeof ctrl.parentElement.querySelector === 'function'
-            ? ctrl.parentElement.querySelector(':scope > label')
-            : null;
-        if (wrapperPrev) {
-          const wr = cache.getRect(wrapperPrev);
-          const ws = cache.getStyle(wrapperPrev);
-          const wt = (wrapperPrev.textContent ?? '').trim();
-          if (isVisibleBox(wr, ws) && !isSrOnlyBox(wr, ws) && wt.length >= 2 && wt.length <= 24) {
-            hasBareLabel = true;
-            bareLabelAtomIds.push(getSelector(wrapperPrev));
-          }
-        }
-      }
-      if (hasBareLabel) bareLabelCount++;
-      else unlabeledCount++;
-    }
-
-    if (unlabeledCount >= 4 && bareLabelCount === 1) {
-      if (peerFilterGroups.length >= WIRE_CAP_LIST) {
-        truncated = true;
-        break;
-      }
-      peerFilterGroups.push({
-        containerId: getSelector(container),
-        unlabeledCount,
-        bareLabelCount,
-        atomIds: atomIds.slice(0, 12),
-        bareLabelAtomIds,
-      });
-      break;
-    }
-  }
+  // 3. Peer filter label inconsistency (bounded up to 6 wrapper levels, single or wrapped filter toolbars)
+  const peerFilterRes = collectPeerFilterGroups(
+    elements,
+    visibleFilterControls,
+    cache,
+    getSelector,
+  );
+  const peerFilterGroups = peerFilterRes.groups;
+  if (peerFilterRes.truncated) truncated = true;
 
   // 4. KPI orphan last row: strictly static uniform 4+1 KPI metric grid (row1=4, row2=1, total=5)
   const kpiGrids: KpiGridFact[] = [];
@@ -532,7 +442,7 @@ export function collectWorkspaceFacts(
 
   // 5. Action bars & form label groups
   const actionBars: ExtractedActionBarFact[] = [];
-  const seenDialogs = new Set<Element>();
+  const visibleDialogs = new Set<Element>();
   const MAX_VISIBLE_DIALOGS = 16;
   const MAX_DIALOG_CANDIDATES = 128;
   let visibleDialogCount = 0;
@@ -554,6 +464,11 @@ export function collectWorkspaceFacts(
       break;
     }
     visibleDialogCount++;
+    // Any visible non-inert dialog/drawer owns its inner <form> elements so they NEVER
+    // leak out as `page-form-footer` even when the drawer's submit footer is scrolled offscreen.
+    if (!isInertOrAriaHidden(dlg)) {
+      visibleDialogs.add(dlg);
+    }
     const isEdgeDockedDrawer =
       (r.left <= 24 || vw - r.right <= 24) &&
       r.height >= vh * 0.7 &&
@@ -573,12 +488,11 @@ export function collectWorkspaceFacts(
         break;
       }
       actionBars.push(bar);
-      seenDialogs.add(dlg);
     }
   }
 
   const standaloneForms = formContainers.filter((f) => {
-    for (const dlg of seenDialogs) {
+    for (const dlg of visibleDialogs) {
       if (dlg === f || (typeof dlg.contains === 'function' && dlg.contains(f))) return false;
     }
     return true;

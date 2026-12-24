@@ -30,7 +30,7 @@ export function evaluateCardPaddings(
     let maxBottom = cb ? cb.bottom : Number.NEGATIVE_INFINITY;
 
     for (const ch of children) {
-      if (ch.isUnpaintedOverlay) continue;
+      if (ch.isUnpaintedOverlay || ch.isCornerDismissButton) continue;
       if (ch.rect.left < minLeft) minLeft = ch.rect.left;
       if (ch.rect.right > maxRight) maxRight = ch.rect.right;
       if (ch.rect.top < minTop) minTop = ch.rect.top;

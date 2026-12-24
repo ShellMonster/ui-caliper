@@ -435,7 +435,7 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
   const numericSamples = input.samples ?? [];
   const brandSamples = input.brandColorSamples ?? [];
 
-  for (const set of input.spec.designTokens) {
+  for (const set of input.spec.designTokens ?? []) {
     if (!matchesPlatformAndScheme(set, input.platform, input.unit, input.viewportWidth, input.scheme)) {
       continue;
     }

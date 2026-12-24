@@ -14,11 +14,14 @@ import type { BoxRect } from '../../../core/types/bounds.js';
 import type { ExtendedLayoutFinding } from '../../../core/types/l0/extensions.js';
 import { waitAnimationFramesInBrowser } from '../programs/waitAnimationFramesInBrowser.js';
 
+export type FocusProbeLandmark = 'header-nav' | 'main' | 'other';
+
 export interface FocusProbeTarget {
   readonly selector: string;
   readonly atom?: VisualAtom;
   readonly targetRect: BoxRect;
   readonly clipAncestorRect?: BoxRect;
+  readonly landmark?: FocusProbeLandmark;
 }
 
 export interface RunFocusProbeOptions {
@@ -201,6 +204,73 @@ function buildClipRect(
   return makeBoxRect(left, top, right, bottom);
 }
 
+function inferLandmarkFromAtom(atom: VisualAtom | undefined): FocusProbeLandmark | undefined {
+  if (!atom) return undefined;
+  if (atom.inPageHeader || (atom.inNavContainer && atom.regionId !== 'main')) return 'header-nav';
+  if (atom.regionId === 'main') return 'main';
+  return 'other';
+}
+
+function classifyFocusTargetLandmarksInBrowser(selectors: readonly string[]): FocusProbeLandmark[] {
+  return selectors.map((sel) => {
+    let el: Element | null = null;
+    try {
+      el = document.querySelector(sel);
+    } catch {
+      el = null;
+    }
+    if (!el) return 'other';
+    const inHeader = el.closest('header, [role="banner"]') !== null;
+    const inMain = el.closest('main, [role="main"]') !== null;
+    if (inHeader) return 'header-nav';
+    if (el.closest('nav, [role="navigation"]') !== null && !inMain) return 'header-nav';
+    if (inMain) return 'main';
+    return 'other';
+  });
+}
+
+/**
+ * Deterministically stratifies focus-probe candidates across page landmarks so global
+ * `<header>` / `<nav>` links never starve `<main>` / primary body content:
+ * - Reserves at least `Math.ceil(maxCandidates * 2 / 3)` slots for primary content (`main` + non-header body)
+ *   and caps `<header>` / `<nav>` to `Math.floor(maxCandidates / 3)` when primary candidates exist.
+ * - Cleanly reclaims unused slots in either direction while preserving relative input order.
+ */
+export function stratifyFocusProbeTargets(
+  targets: readonly FocusProbeTarget[],
+  maxCandidates: number,
+): FocusProbeTarget[] {
+  const cap = Math.max(0, Math.floor(maxCandidates));
+  if (cap === 0 || targets.length === 0) return [];
+  if (targets.length <= cap) return [...targets];
+
+  const headerIndices: number[] = [];
+  const mainIndices: number[] = [];
+  const otherIndices: number[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const lm = targets[i].landmark ?? inferLandmarkFromAtom(targets[i].atom) ?? 'other';
+    if (lm === 'header-nav') headerIndices.push(i);
+    else if (lm === 'main') mainIndices.push(i);
+    else otherIndices.push(i);
+  }
+
+  const primaryIndices = [...mainIndices, ...otherIndices];
+  const primaryReserve = Math.ceil((cap * 2) / 3);
+  const primaryBase = Math.min(primaryIndices.length, primaryReserve);
+  const headerTake = Math.min(headerIndices.length, cap - primaryBase);
+  const primaryTake = Math.min(primaryIndices.length, cap - headerTake);
+
+  const selected = new Set<number>();
+  for (let i = 0; i < headerTake; i++) selected.add(headerIndices[i]);
+  for (let i = 0; i < primaryTake; i++) selected.add(primaryIndices[i]);
+
+  const out: FocusProbeTarget[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    if (selected.has(i)) out.push(targets[i]);
+  }
+  return out;
+}
+
 /**
  * Read-only CDP `:focus` + `:focus-visible` A → B → clear → A' pixel-diff probe.
  *
@@ -256,7 +326,25 @@ export async function runFocusProbe(
   );
 
   let truncated = visibleTargets.length > maxCandidates;
-  const candidates = visibleTargets.slice(0, maxCandidates);
+  let stratifiedTargets: readonly FocusProbeTarget[] = visibleTargets;
+  if (visibleTargets.length > maxCandidates) {
+    const needsDomLookup = visibleTargets.some(
+      (t) => t.landmark === undefined && inferLandmarkFromAtom(t.atom) === undefined,
+    );
+    if (needsDomLookup) {
+      const domLandmarks = await page
+        .evaluate(
+          classifyFocusTargetLandmarksInBrowser,
+          visibleTargets.map((t) => t.selector),
+        )
+        .catch(() => visibleTargets.map(() => 'other' as FocusProbeLandmark));
+      stratifiedTargets = visibleTargets.map((t, idx) => ({
+        ...t,
+        landmark: t.landmark ?? inferLandmarkFromAtom(t.atom) ?? domLandmarks[idx] ?? 'other',
+      }));
+    }
+  }
+  const candidates = stratifyFocusProbeTargets(stratifiedTargets, maxCandidates);
 
   if (candidates.length === 0) {
     return {

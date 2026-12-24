@@ -32,6 +32,8 @@ export interface ButtonContentResult {
 
 export interface CandidateElement {
   readonly el: HTMLElement;
+  /** Original wrapped `<input>`/`<select>`/`<textarea>` when hoisted to an outer visual wrapper shell. */
+  readonly primaryControlEl?: HTMLElement;
   readonly kind: AtomKind;
   readonly subKind: VisualAtom['subKind'];
   readonly isPillCandidate?: boolean;

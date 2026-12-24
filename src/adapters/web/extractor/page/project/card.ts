@@ -353,3 +353,68 @@ export function measureCardContentBounds(
 
   return { contentBounds, hasFlushTopMedia };
 }
+
+const DIALOG_CONTAINER_SEL = '[role="dialog"], [role="alertdialog"], dialog, [aria-modal="true"]';
+
+/**
+ * Detects an out-of-flow (`position: absolute|fixed`) small corner-anchored dismiss/close
+ * icon button inside a dialog/modal/card container so it does not skew card padding symmetry.
+ */
+export function resolveCornerDismissButton(
+  ctx: ExtractorContext,
+  item: CandidateElement,
+  st: CSSStyleDeclaration,
+  rawText: string,
+): boolean | undefined {
+  if (item.kind !== 'control' || item.subKind !== 'button') return undefined;
+  if (st.pointerEvents === 'none') return undefined;
+  if (item.rect.width > 48 || item.rect.height > 48) return undefined;
+
+  const trimmed = rawText.trim();
+  const isCloseGlyph = trimmed.length === 0 || /^[×✕✖✗✘⨯xX]$/.test(trimmed);
+  if (item.controlTag !== 'icon-button' && !isCloseGlyph) return undefined;
+
+  // Walk up at most 6 ancestors to verify out-of-flow positioning and find the enclosing card/dialog.
+  let isOutOfFlow = st.position === 'absolute' || st.position === 'fixed';
+  let cardEl: HTMLElement | null = null;
+  let cur: HTMLElement | null = item.el.parentElement;
+  for (let hops = 0; cur && hops < 6; hops++, cur = cur.parentElement) {
+    if (ctx.detectedCardSet.has(cur)) {
+      cardEl = cur;
+      break;
+    }
+    if (!isOutOfFlow) {
+      const cs = ctx.getStyle(cur);
+      if (cs.position === 'absolute' || cs.position === 'fixed') {
+        const cr = ctx.getRect(cur);
+        if (cr.width <= 56 && cr.height <= 56) isOutOfFlow = true;
+      }
+    }
+  }
+  if (!isOutOfFlow || !cardEl) return undefined;
+
+  const cardRect = ctx.getRect(cardEl);
+  if (cardRect.width < 160 || cardRect.height < 64) return undefined;
+
+  const topInset = item.rect.top - cardRect.top;
+  if (topInset < -4 || topInset > 28) return undefined;
+
+  const isRtl = ctx.getStyle(cardEl).direction === 'rtl';
+  const endInset = isRtl
+    ? item.rect.left - cardRect.left
+    : cardRect.right - item.rect.right;
+  const inEndHalf = isRtl
+    ? item.rect.right <= cardRect.left + cardRect.width * 0.5
+    : item.rect.left >= cardRect.left + cardRect.width * 0.5;
+  if (endInset < -4 || endInset > 28 || !inEndHalf) return undefined;
+
+  const inDialog = Boolean(cardEl.closest(DIALOG_CONTAINER_SEL));
+  const aria = (item.el.getAttribute('aria-label') ?? '').trim();
+  const title = (item.el.getAttribute('title') ?? '').trim();
+  const hasExplicitDismissLabel = /\b(close|dismiss)\b/i.test(`${aria} ${title}`);
+  const isUnicodeDismissGlyph = /^[×✕✖✗✘⨯]$/.test(trimmed) && !aria;
+  if (inDialog || hasExplicitDismissLabel || isUnicodeDismissGlyph) {
+    return true;
+  }
+  return undefined;
+}

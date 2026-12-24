@@ -187,7 +187,33 @@ export function formatCliViewCoverageLines(
     }
     if (guidelines?.coverage.truncated) lines.push(`     ${en ? 'Truncated' : '已截断'} · ${guidelines.coverage.truncated}`);
     for (const v of specViolations ?? []) {
-      lines.push(`     ${v.ruleId} · ${v.measured.start ?? '—'}/${v.measured.end ?? '—'}${v.unit} · ${JSON.stringify(v.expected)}`);
+      const violation = v as unknown as {
+        readonly basis?: string;
+        readonly ruleId: string;
+        readonly kind?: string;
+        readonly metric?: string;
+        readonly measured?: { readonly start?: number; readonly end?: number } | string | number;
+        readonly nearest?: number;
+        readonly expected?: unknown;
+        readonly unit?: string;
+      };
+      if (violation.basis === 'project-convention-spec') {
+        const u = violation.unit ?? '';
+        lines.push(
+          `     ${violation.ruleId} · ${violation.kind}.${violation.metric} · ${String(violation.measured)}${u} vs ${String(violation.expected)}${u}`,
+        );
+      } else if (violation.basis === 'project-token-spec') {
+        const detail =
+          violation.metric === 'brandColor'
+            ? `brandColor ${String(violation.measured)} vs ${JSON.stringify(violation.expected)}`
+            : `${violation.metric} ${String(violation.measured)}${violation.unit ?? ''} (${en ? 'nearest' : '最近'} ${String(violation.nearest)}${violation.unit ?? ''})`;
+        lines.push(`     ${violation.ruleId} · ${detail}`);
+      } else {
+        const m = violation.measured as { readonly start?: number; readonly end?: number } | undefined;
+        lines.push(
+          `     ${violation.ruleId} · ${m?.start ?? '—'}/${m?.end ?? '—'}${violation.unit ?? ''} · ${JSON.stringify(violation.expected)}`,
+        );
+      }
     }
     for (const skip of specSkips ?? []) lines.push(`     ${skip.ruleId} · ${en ? 'skipped' : '已跳过'} (${skip.skipReason})`);
   }

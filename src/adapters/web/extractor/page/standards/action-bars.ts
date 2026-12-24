@@ -41,11 +41,88 @@ export function isSrOnlyBox(rect: DOMRect, style: CSSStyleDeclaration): boolean 
 }
 
 function isEditableField(el: Element): boolean {
-  if (safeElementMatches(el, ':disabled')) return false;
-  if (el.hasAttribute('readonly') || el.hasAttribute('disabled')) return false;
+  if (isDisabledControl(el)) return false;
   if (el.getAttribute('aria-readonly') === 'true') return false;
-  if (el.getAttribute('aria-disabled') === 'true') return false;
+  // Non-searchable custom dropdowns (e.g. `<input role="combobox" readonly>`) use HTML `readonly`
+  // only to block free-text typing while remaining editable selectors.
+  const role = (el.getAttribute('role') ?? '').toLowerCase();
+  if (el.hasAttribute('readonly') && role !== 'combobox') return false;
   return true;
+}
+
+function isRadioOrCheckboxControl(el: Element | null): boolean {
+  if (!el) return false;
+  const tag = (el.tagName || '').toUpperCase();
+  if (tag === 'INPUT') {
+    const t = (el.getAttribute('type') ?? 'text').toLowerCase();
+    return t === 'radio' || t === 'checkbox';
+  }
+  const role = (el.getAttribute('role') ?? '').toLowerCase();
+  return role === 'radio' || role === 'checkbox';
+}
+
+function isVisibleFieldControl(
+  el: Element,
+  rect: DOMRect,
+  style: CSSStyleDeclaration,
+  cache: ElementReadCache,
+): { readonly visible: boolean; readonly rect: DOMRect } {
+  if (isVisibleBox(rect, style)) return { visible: true, rect };
+  if (style.display === 'none' || style.visibility === 'hidden') {
+    return { visible: false, rect };
+  }
+  const role = (el.getAttribute('role') ?? '').toLowerCase();
+  const isSkinnedControl = role === 'combobox' || isRadioOrCheckboxControl(el);
+  if (isSkinnedControl && el.parentElement) {
+    const pr = cache.getRect(el.parentElement);
+    const ps = cache.getStyle(el.parentElement);
+    if (isVisibleBox(pr, ps)) {
+      return { visible: true, rect: rect.width > 1 && rect.height > 1 ? rect : pr };
+    }
+  }
+  return { visible: false, rect };
+}
+
+function effectiveFieldVisibleBottom(
+  el: Element,
+  rect: DOMRect,
+  container: Element,
+  cRect: DOMRect,
+  cache: ElementReadCache,
+): number {
+  let clipBottom = cRect.bottom;
+  let cur: Element | null = el.parentElement;
+  let hops = 0;
+  while (cur && cur !== container && hops < 16) {
+    const cs = cache.getStyle(cur);
+    if (
+      cs.overflowY === 'auto' ||
+      cs.overflowY === 'scroll' ||
+      cs.overflowY === 'hidden' ||
+      cs.overflowY === 'clip'
+    ) {
+      const cr = cache.getRect(cur);
+      if (cr.bottom < clipBottom) clipBottom = cr.bottom;
+    }
+    cur = cur.parentElement;
+    hops++;
+  }
+  if (rect.top >= clipBottom - 1) return -Infinity;
+  return Math.min(rect.bottom, clipBottom);
+}
+
+function parseCssPseudoText(raw: string | undefined): string {
+  if (!raw) return '';
+  let s = raw.trim();
+  if (!s || s === 'none' || s === 'normal' || s === '""' || s === "''") return '';
+  s = s.replace(/\s*\/\s*(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*')\s*$/, '').trim();
+  const parts: string[] = [];
+  const re = /"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(s)) !== null) {
+    parts.push((m[1] ?? m[2] ?? '').replace(/\\(.)/g, '$1'));
+  }
+  return parts.join('').trim();
 }
 
 function isDisabledControl(el: Element): boolean {
@@ -154,9 +231,10 @@ function toLogicalSlot(physical: ActionBarPhysicalSlot, dir: LayoutDirection): A
 }
 
 const FIELD_SEL =
-  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], [role="spinbutton"]';
+  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], [role="spinbutton"], [role="switch"], [role="textbox"], [role="searchbox"], [role="slider"], [role="checkbox"], [role="radio"]';
 const TABLE_SEL = 'table, [role="table"], [role="grid"]';
-const BTN_SEL = 'button, [role="button"], input[type="submit"], input[type="button"]';
+const BTN_SEL =
+  'button:not([role="switch"]):not([role="combobox"]):not([role="checkbox"]):not([role="radio"]), [role="button"], input[type="submit"], input[type="button"]';
 
 export function extractActionBarsFromContainer(
   container: Element,
@@ -176,7 +254,13 @@ export function extractActionBarsFromContainer(
 
   const dir: LayoutDirection = cStyle.direction === 'rtl' ? 'rtl' : 'ltr';
 
-  const allFields: { el: Element; rect: DOMRect; editable: boolean }[] = [];
+  const allFields: {
+    el: Element;
+    rect: DOMRect;
+    editable: boolean;
+    isTableSelection: boolean;
+    isSearch: boolean;
+  }[] = [];
   const tables: Element[] = [];
   const rawButtons: { el: Element; rect: DOMRect; style: CSSStyleDeclaration; disabled: boolean }[] = [];
 
@@ -186,8 +270,23 @@ export function extractActionBarsFromContainer(
     if (safeElementMatches(el, FIELD_SEL)) {
       const r = cache.getRect(el);
       const s = cache.getStyle(el);
-      if (isVisibleBox(r, s)) {
-        allFields.push({ el, rect: r, editable: isEditableField(el) });
+      const vis = isVisibleFieldControl(el, r, s, cache);
+      if (vis.visible) {
+        const isTableSelection =
+          isRadioOrCheckboxControl(el) &&
+          typeof el.closest === 'function' &&
+          el.closest('table, [role="table"], [role="grid"], [role="listbox"], [role="tree"]') !== null;
+        const tag = (el.tagName || '').toUpperCase();
+        const type = (el.getAttribute('type') ?? '').toLowerCase();
+        const elRole = (el.getAttribute('role') ?? '').toLowerCase();
+        const isSearch = (tag === 'INPUT' && type === 'search') || elRole === 'searchbox';
+        allFields.push({
+          el,
+          rect: vis.rect,
+          editable: isEditableField(el),
+          isTableSelection,
+          isSearch,
+        });
       }
       continue;
     }
@@ -237,10 +336,15 @@ export function extractActionBarsFromContainer(
   }
 
   let maxFieldBottom = -Infinity;
-  let editableFieldCount = 0;
+  let editableFormFieldCount = 0;
+  let editableNonSearchFieldCount = 0;
   for (const f of allFields) {
-    if (f.rect.bottom > maxFieldBottom) maxFieldBottom = f.rect.bottom;
-    if (f.editable) editableFieldCount++;
+    const effBottom = effectiveFieldVisibleBottom(f.el, f.rect, container, cRect, cache);
+    if (effBottom > maxFieldBottom) maxFieldBottom = effBottom;
+    if (f.editable && !f.isTableSelection) {
+      editableFormFieldCount++;
+      if (!f.isSearch) editableNonSearchFieldCount++;
+    }
   }
 
   const candidateRows = rows
@@ -264,9 +368,74 @@ export function extractActionBarsFromContainer(
       const inHeader = bottom <= cRect.top + Math.min(96, cRect.height * 0.22);
       const belowFields = maxFieldBottom === -Infinity || top >= maxFieldBottom - 4;
       const visibleInViewport = isElementInViewport(unionRect, vw, vh, 0.5);
-      return { row, left, right, top, bottom, inHeader, belowFields, visibleInViewport };
+
+      let hasStickyFooterAncestor = false;
+      let hasFooterDivider = false;
+      let insideScrollBody = false;
+      let footerSiblingCandidate: Element | null = null;
+      let anc: Element | null = row[0].el.parentElement;
+      let hops = 0;
+      while (anc && anc !== container && hops < 5) {
+        const as = cache.getStyle(anc);
+        const ar = cache.getRect(anc);
+        if (as.overflowY === 'auto' || as.overflowY === 'scroll') {
+          insideScrollBody = true;
+        }
+        if (
+          (as.position === 'sticky' || as.position === 'fixed') &&
+          ar.width >= cRect.width * 0.7 &&
+          cRect.bottom - ar.bottom <= 24
+        ) {
+          hasStickyFooterAncestor = true;
+        }
+        if (
+          ar.width >= cRect.width * 0.78 &&
+          (Number.parseFloat(as.borderTopWidth) || 0) >= 0.5 &&
+          as.borderTopStyle !== 'none' &&
+          cRect.bottom - bottom <= 64
+        ) {
+          hasFooterDivider = true;
+        }
+        if (
+          !footerSiblingCandidate &&
+          !insideScrollBody &&
+          ar.width >= cRect.width * 0.7 &&
+          cRect.bottom - bottom <= 56 &&
+          ar.height <= 120 &&
+          ar.top >= cRect.top + cRect.height * 0.5
+        ) {
+          footerSiblingCandidate = anc;
+        }
+        anc = anc.parentElement;
+        hops++;
+      }
+      const inNonScrollingFooterSibling =
+        footerSiblingCandidate !== null &&
+        !insideScrollBody &&
+        allFields.every(
+          (f) =>
+            typeof footerSiblingCandidate!.contains !== 'function' ||
+            !footerSiblingCandidate!.contains(f.el),
+        );
+      const isDedicatedFooter =
+        hasStickyFooterAncestor || hasFooterDivider || inNonScrollingFooterSibling;
+
+      return {
+        row,
+        left,
+        right,
+        top,
+        bottom,
+        inHeader,
+        belowFields,
+        visibleInViewport,
+        hasStickyFooterAncestor,
+        hasFooterDivider,
+        inNonScrollingFooterSibling,
+        isDedicatedFooter,
+      };
     })
-    .filter((r) => r.visibleInViewport && (r.belowFields || r.inHeader));
+    .filter((r) => r.visibleInViewport && (r.belowFields || r.inHeader || r.isDedicatedFooter));
 
   if (candidateRows.length === 0) return null;
 
@@ -274,48 +443,26 @@ export function extractActionBarsFromContainer(
     const aMulti = a.row.length >= 2 ? 1 : 0;
     const bMulti = b.row.length >= 2 ? 1 : 0;
     if (aMulti !== bMulti) return bMulti - aMulti;
-    if (a.belowFields !== b.belowFields) return a.belowFields ? -1 : 1;
+    const aFooterish = a.isDedicatedFooter || a.belowFields ? 1 : 0;
+    const bFooterish = b.isDedicatedFooter || b.belowFields ? 1 : 0;
+    if (aFooterish !== bFooterish) return bFooterish - aFooterish;
     return b.bottom - a.bottom;
   });
 
   const chosen = candidateRows[0];
   const clusterW = chosen.right - chosen.left;
 
-  let hasStickyFooterAncestor = false;
-  let hasFooterDivider = false;
-  let anc: Element | null = chosen.row[0].el.parentElement;
-  let hops = 0;
-  while (anc && anc !== container && hops < 5) {
-    const as = cache.getStyle(anc);
-    const ar = cache.getRect(anc);
-    if (
-      (as.position === 'sticky' || as.position === 'fixed') &&
-      ar.width >= cRect.width * 0.7 &&
-      cRect.bottom - ar.bottom <= 24
-    ) {
-      hasStickyFooterAncestor = true;
-    }
-    if (
-      ar.width >= cRect.width * 0.78 &&
-      (Number.parseFloat(as.borderTopWidth) || 0) >= 0.5 &&
-      as.borderTopStyle !== 'none'
-    ) {
-      hasFooterDivider = true;
-    }
-    anc = anc.parentElement;
-    hops++;
-  }
-
   let zone: 'header' | 'sticky-footer' | 'footer' | 'inline-form';
   const distToBottom = cRect.bottom - chosen.bottom;
   const distAfterFields = maxFieldBottom === -Infinity ? 0 : chosen.top - maxFieldBottom;
 
-  if (chosen.inHeader && !chosen.belowFields) {
+  if (chosen.inHeader && !chosen.belowFields && !chosen.isDedicatedFooter) {
     zone = 'header';
-  } else if (hasStickyFooterAncestor) {
+  } else if (chosen.hasStickyFooterAncestor) {
     zone = 'sticky-footer';
   } else if (
-    hasFooterDivider ||
+    chosen.hasFooterDivider ||
+    chosen.inNonScrollingFooterSibling ||
     (distToBottom <= 44 && (maxFieldBottom === -Infinity || distAfterFields >= 60 || cRect.height <= 460))
   ) {
     zone = 'footer';
@@ -423,16 +570,13 @@ export function extractActionBarsFromContainer(
   let archetype: ContainerArchetype = 'unknown';
   const role = (container.getAttribute('role') ?? '').toLowerCase();
   if (containerKind === 'drawer') {
-    if (tables.length >= 1) archetype = 'picker-drawer';
-    else if (editableFieldCount >= 1) archetype = 'drawer-form';
+    if (tables.length >= 1 && editableNonSearchFieldCount === 0) archetype = 'picker-drawer';
+    else if (editableFormFieldCount >= 1) archetype = 'drawer-form';
     else archetype = 'detail-drawer';
   } else if (containerKind === 'modal') {
-    if (
-      role === 'alertdialog' ||
-      (editableFieldCount === 0 && tables.length === 0 && cRect.width <= 580 && cRect.height <= 360)
-    ) {
+    if (role === 'alertdialog') {
       archetype = 'modal-confirm';
-    } else if (editableFieldCount >= 1) {
+    } else if (editableFormFieldCount >= 1) {
       archetype = 'modal-form';
     } else {
       archetype = 'modal-confirm';
@@ -474,6 +618,13 @@ export function collectFormLabelGroups(
     const members = descendantsByForm.get(form) ?? [];
     const labels = members.filter((el) => {
       if ((el.tagName || '').toUpperCase() !== 'LABEL') return false;
+      // Exclude option-wrapper <label> elements wrapping radio or checkbox controls
+      if (
+        typeof el.querySelector === 'function' &&
+        el.querySelector('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]')
+      ) {
+        return false;
+      }
       const r = cache.getRect(el);
       const s = cache.getStyle(el);
       return isVisibleBox(r, s) && !isSrOnlyBox(r, s);
@@ -508,7 +659,7 @@ export function collectFormLabelGroups(
         (typeof label.querySelector === 'function' ? label.querySelector('input, select, textarea') : null) ??
         label.nextElementSibling?.querySelector?.('input, select, textarea') ??
         label.nextElementSibling;
-      if (!ctrl) continue;
+      if (!ctrl || isRadioOrCheckboxControl(ctrl)) continue;
       const cr = cache.getRect(ctrl);
       if (cr.width <= 0 || cr.height <= 0) continue;
 
@@ -529,7 +680,20 @@ export function collectFormLabelGroups(
       if (!matched) continue;
 
       countedPairs++;
-      if (/[:：]\s*$/.test(text)) colonCount++;
+      let hasColon = /[:：]\s*$/.test(text);
+      if (!hasColon) {
+        const afterStyle = cache.getStyle(label, '::after');
+        const afterOp = Number.parseFloat(afterStyle.opacity);
+        if (
+          afterStyle.display !== 'none' &&
+          afterStyle.visibility !== 'hidden' &&
+          (!Number.isFinite(afterOp) || afterOp >= 0.05) &&
+          /[:：]\s*$/.test(parseCssPseudoText(afterStyle.content))
+        ) {
+          hasColon = true;
+        }
+      }
+      if (hasColon) colonCount++;
       widths.push(lr.width);
       if (atomIds.length < 12) atomIds.push(getSelector(label));
     }
