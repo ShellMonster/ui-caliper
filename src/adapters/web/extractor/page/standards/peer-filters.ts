@@ -23,14 +23,63 @@ const FILTER_QUERY_BTN_RE =
   /\b(?:search|query|filter|find|apply|reset|clear)\b|(?:查询|查詢|搜索|筛选|篩選|检索|檢索|查找|过滤|過濾|重置|清空)/i;
 const FILTER_RESET_BTN_RE = /\b(?:reset|clear)\b|(?:重置|清空)/i;
 
+function extractVisibleNonIconText(root: Element): string {
+  const parts: string[] = [];
+  const stack: Node[] = [];
+  const children = root.childNodes;
+  for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+  let visited = 0;
+  while (stack.length > 0 && visited < 64) {
+    visited++;
+    const node = stack.pop()!;
+    if (node.nodeType === 3) {
+      const txt = (node.nodeValue ?? '').trim();
+      if (txt) parts.push(txt);
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+    const el = node as Element;
+    const tag = (el.tagName || '').toUpperCase();
+    if (tag === 'SVG' || tag === 'STYLE' || tag === 'SCRIPT' || tag === 'TITLE') continue;
+    if ((el.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true') continue;
+    const kids = el.childNodes;
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Resolves a button's semantic label following W3C AccName 1.2 precedence:
+ * `aria-labelledby` > `aria-label` > `<input value>` > visible non-SVG/non-aria-hidden text > `title`.
+ * Ensures `aria-label="Query"` is NEVER overridden by child `<svg><title>Magnifier</title></svg>`.
+ */
 function getButtonSemanticLabel(btn: Element): string {
-  const tag = (btn.tagName || '').toUpperCase();
-  const visible = ((tag === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ?? '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (visible) return visible;
+  const labelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim();
+  if (labelledBy) {
+    const doc = btn.ownerDocument;
+    if (doc && typeof doc.getElementById === 'function') {
+      const ids = labelledBy.split(/\s+/);
+      const parts: string[] = [];
+      for (let i = 0; i < ids.length && i < 8; i++) {
+        const ref = doc.getElementById(ids[i]);
+        if (ref) {
+          const rt = (ref.textContent ?? '').replace(/\s+/g, ' ').trim();
+          if (rt) parts.push(rt);
+        }
+      }
+      if (parts.length > 0) return parts.join(' ');
+    }
+  }
   const aria = (btn.getAttribute('aria-label') ?? '').replace(/\s+/g, ' ').trim();
   if (aria) return aria;
+  const tag = (btn.tagName || '').toUpperCase();
+  if (tag === 'INPUT') {
+    const val = (btn.getAttribute('value') ?? '').replace(/\s+/g, ' ').trim();
+    if (val) return val;
+  } else {
+    const visible = extractVisibleNonIconText(btn);
+    if (visible) return visible;
+  }
   const title = (btn.getAttribute('title') ?? '').replace(/\s+/g, ' ').trim();
   if (title) return title;
   return '';

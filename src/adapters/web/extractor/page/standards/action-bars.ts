@@ -1,5 +1,4 @@
 import type {
-  ActionBarLogicalSlot,
   ActionBarPhysicalSlot,
   ContainerArchetype,
   ExtractedActionBarFact,
@@ -164,16 +163,10 @@ function buttonVisualTier(
   return { tier, isNativeSubmit, textChroma, fontWeight };
 }
 
-function toLogicalSlot(physical: ActionBarPhysicalSlot, dir: LayoutDirection): ActionBarLogicalSlot {
-  const rtl = dir === 'rtl';
-  if (physical.endsWith('-right')) {
-    return `${physical.slice(0, -6)}-${rtl ? 'start' : 'end'}` as ActionBarLogicalSlot;
-  }
-  if (physical.endsWith('-left')) {
-    return `${physical.slice(0, -5)}-${rtl ? 'end' : 'start'}` as ActionBarLogicalSlot;
-  }
-  return physical as ActionBarLogicalSlot;
-}
+/** Wire-level action bar fact: `logicalSlot` is derived canonically on Node via `physicalToLogicalActionBarSlot`. */
+export type ExtractedActionBarWireFact = Omit<ExtractedActionBarFact, 'logicalSlot'> & {
+  readonly logicalSlot?: ExtractedActionBarFact['logicalSlot'];
+};
 
 const FIELD_SEL =
   'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], [role="spinbutton"], [role="switch"], [role="textbox"], [role="searchbox"], [role="slider"], [role="checkbox"], [role="radio"]';
@@ -187,7 +180,7 @@ export function extractActionBarsFromContainer(
   boundedDescendants: readonly Element[],
   cache: ElementReadCache,
   getSelector: (el: Element) => string,
-): ExtractedActionBarFact | null {
+): ExtractedActionBarWireFact | null {
   // Never cast consensus votes from inert or aria-hidden containers/subtrees!
   if (isInertOrAriaHidden(container)) return null;
 
@@ -572,7 +565,6 @@ export function extractActionBarsFromContainer(
     archetype,
     direction: dir,
     physicalSlot,
-    logicalSlot: toLogicalSlot(physicalSlot, dir),
     primaryPhysicalSide,
     primaryLogicalSide,
     ...(chosen.row.length >= 2 && Number.isFinite(minInternalGap) ? { gapPx: round2(minInternalGap) } : {}),

@@ -28,10 +28,18 @@ interface AuthoredHints {
   scrollbarGutter?: string;
 }
 
-function trimScalar(val: string | null | undefined, maxLen = 128): string {
+function trimScalar(
+  val: string | null | undefined,
+  maxLen = 128,
+  onTruncate?: () => void,
+): string {
   if (typeof val !== 'string') return '';
   const trimmed = val.trim();
-  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+  if (trimmed.length > maxLen) {
+    onTruncate?.();
+    return trimmed.slice(0, maxLen);
+  }
+  return trimmed;
 }
 
 function matchesMediaCondition(win: Window, mediaText: string | undefined): boolean {
@@ -511,68 +519,57 @@ function collectSameOriginAuthoredHints(
   return out;
 }
 
+function finiteDim(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? round2(v) : round2(fallback);
+}
+
 function readStyleNode(
   el: Element,
   selector: string,
   cache: ElementReadCache,
   authored?: AuthoredHints,
+  onTruncate?: () => void,
 ): DynamicStyleNode {
   const cs = cache.getStyle(el);
   const rect = cache.getRect(el);
   const htmlEl = el as HTMLElement;
   const imgEl = el.tagName === 'IMG' ? (el as HTMLImageElement) : null;
-
-  const scrollWidth =
-    typeof htmlEl.scrollWidth === 'number' && Number.isFinite(htmlEl.scrollWidth)
-      ? round2(htmlEl.scrollWidth)
-      : round2(rect.width);
-  const clientWidth =
-    typeof htmlEl.clientWidth === 'number' && Number.isFinite(htmlEl.clientWidth)
-      ? round2(htmlEl.clientWidth)
-      : round2(rect.width);
-  const scrollHeight =
-    typeof htmlEl.scrollHeight === 'number' && Number.isFinite(htmlEl.scrollHeight)
-      ? round2(htmlEl.scrollHeight)
-      : round2(rect.height);
-  const clientHeight =
-    typeof htmlEl.clientHeight === 'number' && Number.isFinite(htmlEl.clientHeight)
-      ? round2(htmlEl.clientHeight)
-      : round2(rect.height);
+  const rawTag = el.tagName.toLowerCase();
+  const tag =
+    rawTag.length > MAX_LANDMARK_TAG_LEN
+      ? (onTruncate?.(), rawTag.slice(0, MAX_LANDMARK_TAG_LEN))
+      : rawTag;
+  const t = (v: string | null | undefined) => trimScalar(v, 128, onTruncate);
 
   return {
     selector,
-    tag: el.tagName.toLowerCase().slice(0, MAX_LANDMARK_TAG_LEN),
-    display: trimScalar(cs.display),
-    position: trimScalar(cs.position),
-    minWidth: trimScalar(cs.minWidth),
-    overflow: trimScalar(cs.overflow),
-    overflowX: trimScalar(cs.overflowX),
-    overflowY: trimScalar(cs.overflowY),
-    flexShrink: trimScalar(cs.flexShrink),
-    flexWrap: trimScalar(cs.flexWrap),
-    flexDirection: trimScalar(cs.flexDirection),
-    gridTemplateColumns: trimScalar(cs.gridTemplateColumns),
-    lineHeight: trimScalar(cs.lineHeight),
-    paddingTop: trimScalar(cs.paddingTop),
-    paddingBottom: trimScalar(cs.paddingBottom),
-    width: trimScalar(cs.width),
-    height: trimScalar(cs.height),
-    objectFit: trimScalar(cs.objectFit),
-    scrollbarGutter: trimScalar(cs.getPropertyValue?.('scrollbar-gutter') ?? ''),
-    fontSize: trimScalar(cs.fontSize),
-    scrollWidth,
-    clientWidth,
-    scrollHeight,
-    clientHeight,
+    tag,
+    display: t(cs.display),
+    position: t(cs.position),
+    minWidth: t(cs.minWidth),
+    overflow: t(cs.overflow),
+    overflowX: t(cs.overflowX),
+    overflowY: t(cs.overflowY),
+    flexShrink: t(cs.flexShrink),
+    flexWrap: t(cs.flexWrap),
+    flexDirection: t(cs.flexDirection),
+    gridTemplateColumns: t(cs.gridTemplateColumns),
+    lineHeight: t(cs.lineHeight),
+    paddingTop: t(cs.paddingTop),
+    paddingBottom: t(cs.paddingBottom),
+    width: t(cs.width),
+    height: t(cs.height),
+    objectFit: t(cs.objectFit),
+    scrollbarGutter: t(cs.getPropertyValue?.('scrollbar-gutter') ?? ''),
+    fontSize: t(cs.fontSize),
+    scrollWidth: finiteDim(htmlEl.scrollWidth, rect.width),
+    clientWidth: finiteDim(htmlEl.clientWidth, rect.width),
+    scrollHeight: finiteDim(htmlEl.scrollHeight, rect.height),
+    clientHeight: finiteDim(htmlEl.clientHeight, rect.height),
     ...(imgEl && Number.isFinite(imgEl.naturalWidth) && Number.isFinite(imgEl.naturalHeight)
-      ? {
-          naturalWidth: Math.max(0, Math.round(imgEl.naturalWidth)),
-          naturalHeight: Math.max(0, Math.round(imgEl.naturalHeight)),
-        }
+      ? { naturalWidth: Math.max(0, Math.round(imgEl.naturalWidth)), naturalHeight: Math.max(0, Math.round(imgEl.naturalHeight)) }
       : {}),
-    ...(authored?.gridTemplateColumns
-      ? { authoredGridTemplateColumns: authored.gridTemplateColumns }
-      : {}),
+    ...(authored?.gridTemplateColumns ? { authoredGridTemplateColumns: authored.gridTemplateColumns } : {}),
     ...(authored?.width ? { authoredWidth: authored.width } : {}),
     ...(authored?.height ? { authoredHeight: authored.height } : {}),
     ...(authored?.minWidth ? { authoredMinWidth: authored.minWidth } : {}),
@@ -747,10 +744,14 @@ export function collectStyleFactsInBrowser(
 
   const authoredHints = collectSameOriginAuthoredHints(doc, win, uniqueElements);
 
+  let stringTruncated = false;
+  const markStringTruncated = () => {
+    stringTruncated = true;
+  };
   const nodes: DynamicStyleNode[] = [];
   for (const el of uniqueElements) {
     const sel = elementToSelector.get(el)!;
-    nodes.push(readStyleNode(el, sel, cache, authoredHints.get(el)));
+    nodes.push(readStyleNode(el, sel, cache, authoredHints.get(el), markStringTruncated));
   }
 
   const targets: DynamicStyleTarget[] = targetChains.map(({ target, ancestors }) => ({
@@ -771,17 +772,25 @@ export function collectStyleFactsInBrowser(
       ? round2(docEl.clientWidth)
       : innerWidth;
 
+  const rootScrollbarGutter = trimScalar(
+    rootStyle?.getPropertyValue?.('scrollbar-gutter') ?? '',
+    128,
+    markStringTruncated,
+  );
+  const rootOverflowY = trimScalar(rootStyle?.overflowY ?? '', 128, markStringTruncated);
+  const bodyOverflowY = trimScalar(bodyStyle?.overflowY ?? '', 128, markStringTruncated);
+
   return {
     targets,
     nodes,
-    truncated: truncated || selectorTruncated,
+    truncated: truncated || selectorTruncated || stringTruncated,
     viewportScrollbar: {
       innerWidth,
       clientWidth: docClientWidth,
       scrollbarWidthPx: round2(Math.max(0, innerWidth - docClientWidth)),
-      rootScrollbarGutter: trimScalar(rootStyle?.getPropertyValue?.('scrollbar-gutter') ?? ''),
-      rootOverflowY: trimScalar(rootStyle?.overflowY ?? ''),
-      bodyOverflowY: trimScalar(bodyStyle?.overflowY ?? ''),
+      rootScrollbarGutter,
+      rootOverflowY,
+      bodyOverflowY,
     },
   };
 }

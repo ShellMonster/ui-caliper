@@ -564,17 +564,19 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     if (typeof entry.physicalSlot !== 'string' || !VALID_PHYSICAL_SLOTS.has(entry.physicalSlot)) {
       throw new RangeError(`${p}.physicalSlot is invalid: ${describeValueSafe(entry.physicalSlot)}`);
     }
-    if (typeof entry.logicalSlot !== 'string' || !VALID_LOGICAL_SLOTS.has(entry.logicalSlot)) {
-      throw new RangeError(`${p}.logicalSlot is invalid: ${describeValueSafe(entry.logicalSlot)}`);
-    }
     const wantLogical = expectedLogicalSlot(
       entry.physicalSlot as ActionBarPhysicalSlot,
       entry.direction,
     );
-    if (entry.logicalSlot !== wantLogical) {
-      throw new RangeError(
-        `${p} contradicts physicalSlot "${entry.physicalSlot}" (${entry.direction}) with logicalSlot "${entry.logicalSlot}" (expected "${wantLogical}")`,
-      );
+    if (entry.logicalSlot !== undefined) {
+      if (typeof entry.logicalSlot !== 'string' || !VALID_LOGICAL_SLOTS.has(entry.logicalSlot)) {
+        throw new RangeError(`${p}.logicalSlot is invalid: ${describeValueSafe(entry.logicalSlot)}`);
+      }
+      if (entry.logicalSlot !== wantLogical) {
+        throw new RangeError(
+          `${p} contradicts physicalSlot "${entry.physicalSlot}" (${entry.direction}) with logicalSlot "${entry.logicalSlot}" (expected "${wantLogical}")`,
+        );
+      }
     }
     if (
       typeof entry.primaryPhysicalSide !== 'string' ||
@@ -603,7 +605,7 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       archetype: entry.archetype as ContainerArchetype,
       direction: entry.direction as LayoutDirection,
       physicalSlot: entry.physicalSlot as ActionBarPhysicalSlot,
-      logicalSlot: entry.logicalSlot as ActionBarLogicalSlot,
+      logicalSlot: wantLogical,
       primaryPhysicalSide: entry.primaryPhysicalSide as ExtractedActionBarFact['primaryPhysicalSide'],
       primaryLogicalSide: entry.primaryLogicalSide as ExtractedActionBarFact['primaryLogicalSide'],
       ...(entry.gapPx !== undefined ? { gapPx: asFiniteNum(entry.gapPx, `${p}.gapPx`, -256, 4096) } : {}),

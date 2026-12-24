@@ -44,7 +44,10 @@ import {
 import { collectStyleFactsInBrowser } from './dynamic/style.js';
 import type { BoundedTreeSnapshot } from './standards/bounds.js';
 import { collectStyleTelemetry } from './standards/telemetry.js';
-import { collectWorkspaceFacts } from './standards/workspace.js';
+import {
+  collectWorkspaceFacts,
+  type StandardsWorkspaceWireFacts,
+} from './standards/workspace.js';
 import {
   createWireExtraBudget,
   measureJsonUtf8Bytes,
@@ -398,7 +401,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
       ? collector.toWorkspaceSnapshot()
       : undefined;
 
-  let workspace: StandardsWorkspaceFacts | undefined;
+  let workspace: StandardsWorkspaceWireFacts | undefined;
   if (options.includeWorkspace === true && sharedSnapshot) {
     workspace = collectWorkspaceFacts(ctx.rootScope, {
       maxNodes: WORKSPACE_MAX_NODES,
@@ -486,7 +489,7 @@ export function buildV2EnvelopeFromUnifiedWalk(params: {
     facts,
     witnesses: budgetedWitnesses,
     ...(coverageExtras ? { coverage: coverageExtras } : {}),
-    ...(workspace ? { workspace } : {}),
+    ...(workspace ? { workspace: workspace as unknown as StandardsWorkspaceFacts } : {}),
     ...(styles ? { styles } : {}),
     ...(dynamicStyles ? { dynamicStyles } : {}),
     budgets: {

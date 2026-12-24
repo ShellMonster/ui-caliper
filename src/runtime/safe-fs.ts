@@ -239,29 +239,69 @@ export async function assertNoSymlinkPathPrefix(
 }
 
 /**
- * Walks EVERY prefix from filesystem root down to `absOutPath` and rejects any symlink component
- * (except depth-1 macOS system aliases `/tmp`, `/var`, `/etc` -> `private/*`).
+ * Walks EVERY prefix from filesystem root down to `absOutPath` (and any uncollapsed `..`
+ * segments in `rawOutPath`), verifying zero symlink ancestors regardless of whether `outPath`
+ * is inside or outside `process.cwd()` (except depth-1 macOS aliases `/tmp`, `/var`, `/etc`).
  */
 export async function assertNoSymlinkOutputPath(
   rawOutPath: string,
   absOutPath: string,
 ): Promise<void> {
-  const { root, deepestExistingDir } = await walkPathPrefixNoSymlinks(absOutPath, {
+  const { root } = parsePath(absOutPath);
+
+  // Check raw segments BEFORE lexical `..` collapse so `./sym-dir/../outside/file` cannot bypass.
+  const rawSegments = rawOutPath.split(/[/\\]/).filter(Boolean);
+  if (rawSegments.includes('..')) {
+    let rawCur = rawOutPath.startsWith(root) ? root : process.cwd();
+    for (let i = 0; i < rawSegments.length; i++) {
+      const seg = rawSegments[i];
+      if (seg === '.') continue;
+      if (seg === '..') {
+        rawCur = dirname(rawCur);
+        continue;
+      }
+      const next = rawCur === root ? `${root}${seg}` : `${rawCur}${sep}${seg}`;
+      try {
+        const info = await lstat(next);
+        if (info.isSymbolicLink()) {
+          if (!(rawCur === root && (await isMacOsSystemRootSymlink(next)))) {
+            throw new Error(`Refusing to write output through symlink "${next}"`);
+          }
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') break;
+        throw err;
+      }
+      rawCur = next;
+    }
+  }
+
+  const { deepestExistingDir } = await walkPathPrefixNoSymlinks(absOutPath, {
     mode: 'output',
   });
 
-  const isRelativeUnderCwd =
-    !rawOutPath.startsWith(root) && !relative(process.cwd(), absOutPath).startsWith('..');
-  if (isRelativeUnderCwd && deepestExistingDir) {
-    const [realCwd, realAncestor] = await Promise.all([
-      realpath(process.cwd()),
-      realpath(deepestExistingDir),
-    ]);
-    const rel = relative(realCwd, realAncestor);
-    if (rel.startsWith('..')) {
-      throw new Error(
-        `Refusing to write output outside working directory via "${deepestExistingDir}"`,
-      );
+  if (deepestExistingDir) {
+    const realAncestor = await realpath(deepestExistingDir);
+    const firstSeg = deepestExistingDir.slice(root.length).split(sep).filter(Boolean)[0];
+    const firstPath = firstSeg ? `${root}${firstSeg}` : undefined;
+    const expectedCanonical =
+      firstPath && (await isMacOsSystemRootSymlink(firstPath))
+        ? `${await realpath(firstPath)}${deepestExistingDir.slice(firstPath.length)}`
+        : deepestExistingDir;
+    if (realAncestor !== expectedCanonical) {
+      throw new Error(`Refusing to write output through symlink "${deepestExistingDir}"`);
+    }
+
+    const isRelativeUnderCwd =
+      !rawOutPath.startsWith(root) && !relative(process.cwd(), absOutPath).startsWith('..');
+    if (isRelativeUnderCwd) {
+      const realCwd = await realpath(process.cwd());
+      const rel = relative(realCwd, realAncestor);
+      if (rel.startsWith('..')) {
+        throw new Error(
+          `Refusing to write output outside working directory via "${deepestExistingDir}"`,
+        );
+      }
     }
   }
 }

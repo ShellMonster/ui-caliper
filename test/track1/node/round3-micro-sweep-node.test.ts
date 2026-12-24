@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { analyzeOpenPage, scanPlan, scanUrls } from '../../../src/adapters/web/browser.js';
 import { groupPlannedObservations, planCoverage } from '../../../src/adapters/web/coverage/plan.js';
 import { decodeExtendedExtractResult } from '../../../src/adapters/web/extractor/wire/decode-extended.js';
 import { MAX_WIRE_V2_EXTRA_BYTES } from '../../../src/adapters/web/extractor/wire/limits.js';
 import { extractView } from '../../../src/adapters/web/scan/measure.js';
+import { importTokens } from '../../../src/interfaces/tokens/import.js';
 import { makeBoxRect } from '../../../src/core/geometry.js';
 import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
@@ -546,6 +547,69 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
       expect(found.some((v) => v.includes('wire limit MAX_COVER_LINES'))).toBe(true);
     } finally {
       rmSync(fakeRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('Round 4 #4 & #5: structural sensitive-query AST guard catches verbatim url-sanitize copy & token/api_key regex; importTokens rejects .. symlink traversal outside cwd', async () => {
+    const fakeRoot = mkdtempSync(join(tmpdir(), 'caliper-r4-ast-'));
+    try {
+      mkdirSync(join(fakeRoot, 'src/core'), { recursive: true });
+      mkdirSync(join(fakeRoot, 'src/runtime'), { recursive: true });
+      writeFileSync(join(fakeRoot, 'AGENTS.md'), '# ok\n');
+      writeFileSync(
+        join(fakeRoot, 'tsconfig.json'),
+        JSON.stringify({ compilerOptions: { moduleResolution: 'NodeNext', module: 'NodeNext', target: 'ES2022' } }),
+      );
+      writeFileSync(join(fakeRoot, 'src/index.ts'), 'export const ok = 1;\n');
+      // Verbatim copy of url-sanitize.ts:14 under an unrelated identifier name
+      writeFileSync(
+        join(fakeRoot, 'src/runtime/copy.ts'),
+        `export const queryRedactor = /([?&][^=&\\s'"\`#<>]*?(?:token|key|auth|secret|session|password|sig|jwt|code|state|nonce)[^=&\\s'"\`#<>]*=)[^&\\s'"\`#<>)]+/gi;\n`,
+      );
+      writeFileSync(
+        join(fakeRoot, 'src/core/short-copy.ts'),
+        `export const r = /([?&](?:token|api_key)=)[^&]+/;\n`,
+      );
+      const found = violations(fakeRoot);
+      expect(found.some((v) => v.startsWith('runtime/copy.ts') && v.includes('sensitive query redaction regex'))).toBe(true);
+      expect(found.some((v) => v.startsWith('core/short-copy.ts') && v.includes('sensitive query redaction regex'))).toBe(true);
+    } finally {
+      rmSync(fakeRoot, { recursive: true, force: true });
+    }
+
+    // #5: Reject rawOutPath traversing a symlink via `..` even when outPath is outside cwd
+    const dir = mkdtempSync(join(tmpdir(), 'caliper-r4-sym-'));
+    try {
+      const realSub = join(dir, 'real-sub');
+      const otherDir = join(dir, 'other');
+      mkdirSync(realSub, { recursive: true });
+      mkdirSync(otherDir, { recursive: true });
+      const symLink = join(dir, 'sym-link');
+      symlinkSync(realSub, symLink);
+
+      const tokensPath = join(dir, 'tokens.json');
+      const mappingPath = join(dir, 'mapping.json');
+      writeFileSync(
+        tokensPath,
+        JSON.stringify({ space: { $type: 'dimension', sm: { $value: { value: 8, unit: 'px' } } } }),
+      );
+      writeFileSync(
+        mappingPath,
+        JSON.stringify({
+          version: 1,
+          sets: [{ id: 's', platform: 'web', scope: 'page', unit: 'px', tolerance: 1, metrics: { spacing: ['space.*'] } }],
+        }),
+      );
+
+      // Relative path outside cwd that steps through sym-link then `..` (constructed without path.join collapsing `..`)
+      const relViaSym = `${relative(process.cwd(), symLink)}/../other/out.json`;
+      await expect(importTokens({ tokensPath, mappingPath, outPath: relViaSym })).rejects.toThrow(/symlink/i);
+      // Direct symlink ancestor outside cwd is also rejected
+      await expect(
+        importTokens({ tokensPath, mappingPath, outPath: join(symLink, 'nested', 'out.json') }),
+      ).rejects.toThrow(/symlink/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

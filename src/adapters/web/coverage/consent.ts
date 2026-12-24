@@ -403,15 +403,9 @@ export async function handleConsentSurface(
             active: true,
             neutralized: false,
             origDisabled: false,
+            detachedPlaceholder: null as Comment | null,
             capturedPointerId: undefined as number | undefined,
             neutralize(pointerId?: number) {
-              if (!state.neutralized) {
-                state.neutralized = true;
-                if (btn instanceof HTMLButtonElement || btn instanceof HTMLInputElement) {
-                  state.origDisabled = btn.disabled;
-                  btn.disabled = true;
-                }
-              }
               const pid = pointerId ?? state.capturedPointerId;
               if (pid !== undefined && typeof btn.releasePointerCapture === 'function') {
                 try {
@@ -420,8 +414,24 @@ export async function handleConsentSurface(
                   // Ignore when pointer capture was not active on btn
                 }
               }
+              if (!state.neutralized) {
+                state.neutralized = true;
+                if (btn instanceof HTMLButtonElement || btn instanceof HTMLInputElement) {
+                  state.origDisabled = btn.disabled;
+                  btn.disabled = true;
+                } else if (btn.parentNode) {
+                  // For non-native role="button" elements (e.g. <div role="button">), temporarily
+                  // swap with a placeholder Comment during mouse.up() so Blink's CommonAncestor
+                  // between mousedownTarget (disconnected) and mouseupTarget is null and ZERO
+                  // click events are synthesized even for pre-registered window capture listeners.
+                  const ph = document.createComment('caliper-consent-guard');
+                  btn.parentNode.replaceChild(ph, btn);
+                  state.detachedPlaceholder = ph;
+                }
+              }
             },
             checkSafe(): 'ok' | 'mutated' | 'captcha' {
+              if (state.abortedReason !== 'none') return state.abortedReason;
               if (!btn.isConnected || !banner.isConnected || !banner.contains(btn)) return 'mutated';
               if (data.hasCaptchaOnPage(banner)) return 'captcha';
               return data.isSafeRejectButton(btn, !state.neutralized) ? 'ok' : 'mutated';
@@ -475,7 +485,10 @@ export async function handleConsentSurface(
               if (state.neutralized) {
                 if (btn instanceof HTMLButtonElement || btn instanceof HTMLInputElement) {
                   btn.disabled = state.origDisabled;
+                } else if (state.detachedPlaceholder && state.detachedPlaceholder.parentNode) {
+                  state.detachedPlaceholder.parentNode.replaceChild(btn, state.detachedPlaceholder);
                 }
+                state.detachedPlaceholder = null;
                 state.neutralized = false;
               }
             },

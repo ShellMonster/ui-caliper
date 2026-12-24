@@ -5,7 +5,7 @@ import { getComposedParent, isShadowRootInRealm } from '../../page-shared/compos
 import { isTransparentBg } from '../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../page-shared/realm.js';
 import { createElementReadCache } from '../../page-shared/rect-style.js';
-import { selectorPosition as sharedSelectorPosition } from '../../page-shared/selectors.js';
+import { escapeCssId, selectorPosition as sharedSelectorPosition } from '../../page-shared/selectors.js';
 import {
   DEFAULT_MAX_ATOMS,
   DEFAULT_MAX_DOM_NODES,
@@ -428,8 +428,11 @@ export function createExtractorContext(options: ExtractVisualAtomsOptions = {}):
 
   const buildSelector = (el: HTMLElement): string => {
     const testId = el.getAttribute('data-testid');
-    if (testId) return `[data-testid="${testId}"]`;
-    if (el.id) return `#${el.id}`;
+    if (testId) {
+      const escTestId = testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      return `[data-testid="${escTestId}"]`;
+    }
+    if (el.id) return `#${escapeCssId(el.id, el.ownerDocument?.defaultView)}`;
     const aria = el.getAttribute('aria-label');
     if (aria) return `${el.tagName.toLowerCase()}[aria-label="${aria.slice(0, 40)}"]`;
     const parts: string[] = [];

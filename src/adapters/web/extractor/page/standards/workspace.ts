@@ -1,5 +1,4 @@
 import type {
-  ExtractedActionBarFact,
   KpiGridFact,
   PrimaryNavEllipsisFact,
   StandardsStyleFacts,
@@ -12,6 +11,7 @@ import {
   collectFormLabelGroups,
   extractActionBarsFromContainer,
   isVisibleBox,
+  type ExtractedActionBarWireFact,
 } from './action-bars.js';
 import {
   collectBoundedTree,
@@ -37,10 +37,14 @@ export interface CollectStandardsOptions {
   readonly rootSelector?: string;
 }
 
+export type StandardsWorkspaceWireFacts = Omit<StandardsWorkspaceFacts, 'actionBars'> & {
+  readonly actionBars: readonly ExtractedActionBarWireFact[];
+};
+
 export interface StandardsWirePayload {
   readonly version: 1;
   readonly styles?: StandardsStyleFacts;
-  readonly workspace?: StandardsWorkspaceFacts;
+  readonly workspace?: StandardsWorkspaceWireFacts;
 }
 
 const DEFAULT_MAX_NODES = WORKSPACE_MAX_NODES;
@@ -140,7 +144,7 @@ export function collectWorkspaceFacts(
     readonly getSelector?: (el: Element) => string;
     readonly scanBudget?: ScanBudget;
   } = {},
-): StandardsWorkspaceFacts {
+): StandardsWorkspaceWireFacts {
   const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES;
   const cache = options.cache ?? createSafeElementReadCache(root, maxNodes);
   const scanBudget = options.scanBudget ?? createScanBudget(maxNodes * 2);
@@ -439,7 +443,7 @@ export function collectWorkspaceFacts(
   }
 
   // 5. Action bars & form label groups
-  const actionBars: ExtractedActionBarFact[] = [];
+  const actionBars: ExtractedActionBarWireFact[] = [];
   const visibleDialogs = new Set<Element>();
   const MAX_VISIBLE_DIALOGS = 16;
   const MAX_DIALOG_CANDIDATES = 128;

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanPlan } from '../../../src/adapters/web/browser.js';
 import { handleConsentSurface } from '../../../src/adapters/web/coverage/consent.js';
 import { unpackExtractedVisualAtomsResult } from '../../../src/adapters/web/extractor/wire/decode.js';
+import { decodeExtendedExtractResult } from '../../../src/adapters/web/extractor/wire/decode-extended.js';
 import { decodeDynamic } from '../../../src/adapters/web/extractor/wire/dynamic/decode.js';
 import { MAX_LANDMARK_ROLE_LEN, MAX_LANDMARK_TAG_LEN } from '../../../src/adapters/web/extractor/wire/limits.js';
 import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
@@ -457,8 +458,127 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
       });
       const decDyn = decodeDynamic(rawDyn);
       expect(decDyn.styles?.nodes.length).toBeGreaterThan(0);
+      expect(decDyn.styles!.truncated).toBe(true);
       expect(decDyn.styles!.nodes[0].tag.length).toBeLessThanOrEqual(MAX_LANDMARK_TAG_LEN);
       expect(decDyn.landmarks!.landmarks[0].tag.length).toBeLessThanOrEqual(MAX_LANDMARK_TAG_LEN);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Round 4 #1: rejects endpoint-touching chevron M5 2L11 8M11 8L5 14 (aria-label="下一项") while keeping real crossing X icons', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      const renderDlg = (btnHtml: string) => `<!doctype html><html><head><style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f5f5f5; }
+        #dlg { position: relative; width: 480px; margin: 40px auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 20px 24px; }
+        .corner { position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; }
+        h2, p { margin: 0; }
+      </style></head><body>
+        <div id="dlg" role="dialog" aria-modal="true">
+          ${btnHtml}
+          <h2 style="font-size:18px;margin-bottom:12px;">Dialog</h2>
+          <p style="font-size:14px;line-height:1.5;">Body text.</p>
+        </div>
+      </body></html>`;
+
+      // Chevron arrow touching only at endpoint (11,8) MUST NOT be treated as corner dismiss icon
+      await page.setContent(
+        renderDlg(
+          '<button id="cbtn" class="corner" type="button" aria-label="下一项"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M5 2L11 8M11 8L5 14" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>',
+        ),
+      );
+      const chevronCap = unpackExtractedVisualAtomsResult(
+        await page.evaluate(extractVisualAtomsInBrowser, {}),
+      );
+      expect(chevronCap.atoms.find((a) => a.selector === '#cbtn')?.isFloatingTool).toBeUndefined();
+
+      // Real interior-crossing X path MUST still pass
+      await page.setContent(
+        renderDlg(
+          '<button id="cbtn" class="corner" type="button" aria-label="Sulje"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 3L13 13M13 3L3 13" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>',
+        ),
+      );
+      const xCap = unpackExtractedVisualAtomsResult(
+        await page.evaluate(extractVisualAtomsInBrowser, {}),
+      );
+      expect(xCap.atoms.find((a) => a.selector === '#cbtn')?.isFloatingTool).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Round 4 #2: AccName precedence keeps button aria-label="Query" over child <svg aria-hidden="true"><title>Magnifier</title></svg> across 40/160/161px', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      for (const w of [40, 160, 161]) {
+        await page.setContent(`<!doctype html><html><body style="margin:24px;">
+          <form id="filter-bar" style="display:grid;grid-template-columns:repeat(2,280px);gap:12px;width:620px;height:160px;align-content:start;">
+            <div style="display:flex;align-items:center;gap:6px;"><label for="f1">Status</label><input id="f1" style="width:160px;height:32px;"/></div>
+            <div><input placeholder="Owner" style="width:180px;height:32px;"/></div>
+            <div><input placeholder="Keyword" style="width:180px;height:32px;"/></div>
+            <div><input placeholder="Region" style="width:180px;height:32px;"/></div>
+            <div><input placeholder="Tag" style="width:180px;height:32px;"/></div>
+            <div><button type="submit" aria-label="Query" style="width:${w}px;height:32px;"><svg aria-hidden="true" width="16" height="16"><title>Magnifier</title><circle cx="7" cy="7" r="5"/></svg></button></div>
+          </form>
+        </body></html>`);
+        const raw = await page.evaluate(compiledStandards.fn, { includeWorkspace: true, includeStyle: false });
+        const decoded = decodeStandards(raw);
+        expect(decoded.workspace?.peerFilterGroups.length).toBeGreaterThanOrEqual(1);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Round 4 #3: non-native div[role="button"] mutating on mousedown produces 0 window-capture click events and restores DOM cleanly', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.setContent(`<!doctype html><html><body>
+        <script>
+          window.__windowClicks = 0;
+          window.addEventListener('click', () => { window.__windowClicks++; }, true);
+        </script>
+        <div role="dialog" aria-modal="true" style="position:fixed;inset:20px;background:#fff;z-index:100;padding:24px;">
+          <p>We use cookies for analytics.</p>
+          <div id="div-reject" role="button" tabindex="0" style="display:inline-block;padding:8px 16px;border:1px solid #ccc;cursor:pointer;">Reject all</div>
+        </div>
+        <script>
+          const d = document.getElementById('div-reject');
+          d.addEventListener('mousedown', () => { d.textContent = 'Accept all'; });
+        </script>
+      </body></html>`);
+      const res = await handleConsentSurface(page, { mode: 'dismiss', ownedPage: true });
+      expect(res.dismissed).toBe(false);
+      expect(res.actionTaken).toBe('aborted-mutated');
+      const state = await page.evaluate(() => ({
+        clicks: (window as unknown as { __windowClicks: number }).__windowClicks,
+        connected: Boolean(document.getElementById('div-reject')?.isConnected),
+      }));
+      expect(state.clicks).toBe(0);
+      expect(state.connected).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Round 4 #6: CSS-escapes special #id selectors (<button id="a:b">, <button id="abc.123">) so wireVersion=2 includeDynamicStyles yields valid targets', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.setContent(`<!doctype html><html><body style="margin:24px;">
+        <button id="a:b" style="width:120px;height:36px;">Colon ID</button>
+        <button id="abc.123" style="width:120px;height:36px;margin-left:16px;">Dot ID</button>
+      </body></html>`);
+      const raw = await page.evaluate(extractVisualAtomsInBrowser<true, 2>, {
+        wireVersion: 2 as const,
+        includeDynamicStyles: true,
+        returnJsonString: true as const,
+      });
+      const decoded = decodeExtendedExtractResult(raw);
+      const targetSelectors = (decoded.dynamicStyles?.targets ?? []).map((t) => t.selector);
+      expect(targetSelectors).toContain('#a\\:b');
+      expect(targetSelectors).toContain('#abc\\.123');
     } finally {
       await page.close();
     }

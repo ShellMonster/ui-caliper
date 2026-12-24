@@ -369,12 +369,39 @@ function classifyDiagonalStroke(dx: number, dy: number): 1 | -1 | 0 {
   return dx * dy > 0 ? 1 : -1;
 }
 
+interface DiagSegment {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  readonly dir: 1 | -1;
+}
+
+/**
+ * Returns true ONLY when two opposite-slope segments strictly cross in their interior
+ * (`t, u` strictly inside `(0.15, 0.85)`), rejecting endpoint-touching chevrons/arrows
+ * like `M5 2L11 8M11 8L5 14` where `t = 1, u = 0`.
+ */
+function segmentsIntersectInterior(a: DiagSegment, b: DiagSegment): boolean {
+  if (a.dir === b.dir) return false;
+  const dxa = a.x2 - a.x1;
+  const dya = a.y2 - a.y1;
+  const dxb = b.x2 - b.x1;
+  const dyb = b.y2 - b.y1;
+  const denom = dxa * dyb - dya * dxb;
+  if (Math.abs(denom) < 1e-6) return false;
+  const t = ((b.x1 - a.x1) * dyb - (b.y1 - a.y1) * dxb) / denom;
+  const u = ((b.x1 - a.x1) * dya - (b.y1 - a.y1) * dxa) / denom;
+  return t > 0.15 && t < 0.85 && u > 0.15 && u < 0.85;
+}
+
 /**
  * Language-independent geometric check for an X-shaped close icon inside an `<svg>`:
- * - Rejects SVGs containing `<circle>`, `<ellipse>`, or `<text>` (help/info/settings/more icons).
- * - Matches two crossing diagonal `<line>` elements or `<path>` commands with both positive
- *   and negative diagonal segments (covering Lucide, Heroicons, Material, AntD, and hand-coded X icons)
- *   while rejecting horizontal/vertical icons like hamburger menus or plus signs.
+ * - Rejects SVGs containing `<circle>`, `<ellipse>`, `<text>`, `<rect>`, or `<polygon>`.
+ * - For 2-stroke `<line>` or `<path>` icons, requires strict interior intersection (`t, u ∈ (0.15, 0.85)`)
+ *   between a positive-slope and negative-slope diagonal segment (rejecting chevrons/arrows!).
+ * - For closed single-path X silhouettes (Material/AntD Close icon), requires `>= 2` positive and
+ *   `>= 2` negative diagonal segments spanning all 4 quadrants around the shape centroid.
  */
 function hasCloseSvgGeometry(el: HTMLElement): boolean {
   const svg = el.querySelector('svg');
@@ -384,23 +411,25 @@ function hasCloseSvgGeometry(el: HTMLElement): boolean {
   const lines = svg.querySelectorAll('line');
   const paths = svg.querySelectorAll('path');
   if (lines.length === 2 && paths.length === 0) {
-    let pos = 0;
-    let neg = 0;
+    const segs: DiagSegment[] = [];
     for (let i = 0; i < 2; i++) {
       const ln = lines[i];
-      const dx = Number(ln.getAttribute('x2')) - Number(ln.getAttribute('x1'));
-      const dy = Number(ln.getAttribute('y2')) - Number(ln.getAttribute('y1'));
-      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
-      const dir = classifyDiagonalStroke(dx, dy);
-      if (dir === 1) pos++;
-      else if (dir === -1) neg++;
+      const x1 = Number(ln.getAttribute('x1'));
+      const y1 = Number(ln.getAttribute('y1'));
+      const x2 = Number(ln.getAttribute('x2'));
+      const y2 = Number(ln.getAttribute('y2'));
+      if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) {
+        return false;
+      }
+      const dir = classifyDiagonalStroke(x2 - x1, y2 - y1);
+      if (dir === 0) return false;
+      segs.push({ x1, y1, x2, y2, dir });
     }
-    return pos === 1 && neg === 1;
+    return segmentsIntersectInterior(segs[0], segs[1]);
   }
 
   if (paths.length >= 1 && paths.length <= 2 && lines.length === 0) {
-    let posDiag = 0;
-    let negDiag = 0;
+    const diagSegs: DiagSegment[] = [];
     let axisAligned = 0;
     let moveCount = 0;
     let hasCloseZ = false;
@@ -421,8 +450,7 @@ function hasCloseSvgGeometry(el: HTMLElement): boolean {
         if (up === 'Z') {
           hasCloseZ = true;
           const dir = classifyDiagonalStroke(sx - cx, sy - cy);
-          if (dir === 1) posDiag++;
-          else if (dir === -1) negDiag++;
+          if (dir !== 0) diagSegs.push({ x1: cx, y1: cy, x2: sx, y2: sy, dir });
           cx = sx;
           cy = sy;
           return;
@@ -455,8 +483,7 @@ function hasCloseSvgGeometry(el: HTMLElement): boolean {
               const dx = nx - cx;
               const dy = ny - cy;
               const dir = classifyDiagonalStroke(dx, dy);
-              if (dir === 1) posDiag++;
-              else if (dir === -1) negDiag++;
+              if (dir !== 0) diagSegs.push({ x1: cx, y1: cy, x2: nx, y2: ny, dir });
               else if (Math.abs(dx) > 1e-3 || Math.abs(dy) > 1e-3) axisAligned++;
             }
             cx = nx;
@@ -481,10 +508,54 @@ function hasCloseSvgGeometry(el: HTMLElement): boolean {
       flush();
     }
     if (axisAligned > 2) return false;
-    // Two crossing diagonal strokes (e.g. `M4 4L12 12M12 4L4 12` or two `<path>` elements)
-    if (moveCount >= 2 && posDiag >= 1 && negDiag >= 1) return true;
-    // Single closed X silhouette path (e.g. Material/AntD Close icon with >=2 positive & >=2 negative diagonals)
-    if (hasCloseZ && posDiag >= 2 && negDiag >= 2) return true;
+    const posSegs = diagSegs.filter((s) => s.dir === 1);
+    const negSegs = diagSegs.filter((s) => s.dir === -1);
+    if (posSegs.length === 0 || negSegs.length === 0) return false;
+    // Two crossing diagonal strokes: require strict interior segment intersection (0.15 < t, u < 0.85)
+    if (moveCount >= 2) {
+      for (let i = 0; i < posSegs.length; i++) {
+        for (let j = 0; j < negSegs.length; j++) {
+          if (segmentsIntersectInterior(posSegs[i], negSegs[j])) return true;
+        }
+      }
+    }
+    // Single closed X silhouette path (e.g. Material/AntD Close icon): require >= 2 positive &
+    // >= 2 negative diagonals with arm midpoints spanning all 4 quadrants around the bounding center
+    // (rejecting closed chevron arrows whose diagonals stay on one side of the centroid).
+    if (hasCloseZ && posSegs.length >= 2 && negSegs.length >= 2) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const s of diagSegs) {
+        if (s.x1 < minX) minX = s.x1;
+        if (s.x2 < minX) minX = s.x2;
+        if (s.x1 > maxX) maxX = s.x1;
+        if (s.x2 > maxX) maxX = s.x2;
+        if (s.y1 < minY) minY = s.y1;
+        if (s.y2 < minY) minY = s.y2;
+        if (s.y1 > maxY) maxY = s.y1;
+        if (s.y2 > maxY) maxY = s.y2;
+      }
+      const w = maxX - minX;
+      const h = maxY - minY;
+      if (w > 1e-3 && h > 1e-3 && Math.max(w / h, h / w) <= 1.4) {
+        const midX = (minX + maxX) / 2;
+        const midY = (minY + maxY) / 2;
+        const epsX = w * 0.1;
+        const epsY = h * 0.1;
+        let qMask = 0;
+        for (const s of diagSegs) {
+          const sx = (s.x1 + s.x2) / 2;
+          const sy = (s.y1 + s.y2) / 2;
+          if (sx < midX - epsX && sy < midY - epsY) qMask |= 1;
+          else if (sx > midX + epsX && sy < midY - epsY) qMask |= 2;
+          else if (sx < midX - epsX && sy > midY + epsY) qMask |= 4;
+          else if (sx > midX + epsX && sy > midY + epsY) qMask |= 8;
+        }
+        if (qMask === 15) return true;
+      }
+    }
   }
   return false;
 }

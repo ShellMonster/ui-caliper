@@ -46,7 +46,15 @@ function loadWireLimitNames(root: string): Set<string> {
 }
 
 function isSensitiveQueryPattern(text: string): boolean {
-  return /access_token/i.test(text) && /(?:id_token|api_?key|password|secret|authorization|token)/i.test(text)
+  const hasQueryDelimiter = /\[\s*\?&\s*\]|\[\s*&\?\s*\]|\\?\?[^/]*=/.test(text) && /=/.test(text)
+  if (!hasQueryDelimiter) return false
+  const matches = text.match(
+    /(?:^|[^a-zA-Z0-9_])(?:access_token|id_token|api_?key|token|secret|password|auth|authorization|session|jwt|bearer|sig|nonce)(?=$|[^a-zA-Z0-9_])/gi,
+  )
+  return (
+    (matches?.length ?? 0) >= 2 ||
+    /(?:^|[^a-zA-Z0-9_])(?:access_token|id_token|api_?key|secret|password)(?=$|[^a-zA-Z0-9_])/i.test(text)
+  )
 }
 
 function loadRegisteredPrograms(root: string): Set<string> {
