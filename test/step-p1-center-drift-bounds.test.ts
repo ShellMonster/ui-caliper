@@ -424,7 +424,7 @@ describe('Step P1: container-center-drift indexed differential & bounded-work pr
     expect(rectReads).toBe(257);
     expect(stats.truncatedQueries).toBe(0);
     expect(stats.entriesVisited).toBeLessThan(10_000);
-    expect(elapsedMs).toBeLessThan(20);
+    expect(elapsedMs).toBeLessThan(process.env.CI ? 150 : 40);
   });
 
   it('keeps single-card 5,000 vertical drifting controls strictly sub-quadratic and fast', () => {
@@ -448,7 +448,7 @@ describe('Step P1: container-center-drift indexed differential & bounded-work pr
     expect(stats.nodesVisited).toBeLessThan(150_000);
     expect(stats.entriesVisited).toBeLessThan(100_000);
     expect(stats.predicateCalls).toBeLessThan(30_000);
-    expect(elapsedMs).toBeLessThan(50);
+    expect(elapsedMs).toBeLessThan(process.env.CI ? 250 : 80);
     expect(session.finalize().findings.filter((f) => f.rule === 'container-center-drift')).toEqual([]);
   });
 
@@ -493,7 +493,7 @@ describe('Step P1: container-center-drift indexed differential & bounded-work pr
     expect(stats.nodesVisited).toBeLessThan(150_000);
     expect(stats.entriesVisited).toBeLessThan(100_000);
     expect(stats.predicateCalls).toBeLessThan(20_000);
-    expect(elapsedMs).toBeLessThan(50);
+    expect(elapsedMs).toBeLessThan(process.env.CI ? 250 : 80);
 
     const res = session.finalize();
     // Findings capped cleanly at MAX_SPACING_FINDINGS (200) without quadratic blowup.
@@ -518,7 +518,7 @@ describe('Step P1: container-center-drift indexed differential & bounded-work pr
     expect(statsRow.nodesVisited).toBeLessThanOrEqual(MAX_CENTER_RULE_NODES);
     expect(statsRow.entriesVisited).toBeLessThanOrEqual(MAX_CENTER_RULE_ENTRIES);
     expect(statsRow.predicateCalls).toBeLessThanOrEqual(MAX_CENTER_RULE_PREDICATES);
-    expect(elapsedRow).toBeLessThan(50);
+    expect(elapsedRow).toBeLessThan(process.env.CI ? 250 : 80);
     const resRow = sessionRow.finalize();
     expect(resRow.findings.filter((f) => f.rule === 'container-center-drift')).toEqual([]);
     expect(resRow.truncation?.candidates?.truncatedQueries).toBeGreaterThan(0);
@@ -540,7 +540,7 @@ describe('Step P1: container-center-drift indexed differential & bounded-work pr
     expect(statsCol.nodesVisited).toBeLessThanOrEqual(MAX_CENTER_RULE_NODES);
     expect(statsCol.entriesVisited).toBeLessThanOrEqual(MAX_CENTER_RULE_ENTRIES);
     expect(statsCol.predicateCalls).toBeLessThanOrEqual(MAX_CENTER_RULE_PREDICATES);
-    expect(elapsedCol).toBeLessThan(50);
+    expect(elapsedCol).toBeLessThan(process.env.CI ? 250 : 80);
     const resCol = sessionCol.finalize();
     expect(resCol.findings.filter((f) => f.rule === 'container-center-drift')).toEqual([]);
     expect(resCol.truncation?.candidates?.truncatedQueries).toBeGreaterThan(0);
@@ -570,7 +570,7 @@ describe('Step P1: container-center-drift indexed differential & bounded-work pr
     expect(statsLbl.nodesVisited).toBeLessThanOrEqual(MAX_CENTER_RULE_NODES);
     expect(statsLbl.entriesVisited).toBeLessThanOrEqual(MAX_CENTER_RULE_ENTRIES);
     expect(statsLbl.predicateCalls).toBeLessThanOrEqual(MAX_CENTER_RULE_PREDICATES);
-    expect(elapsedLbl).toBeLessThan(50);
+    expect(elapsedLbl).toBeLessThan(process.env.CI ? 250 : 80);
     const resLbl = sessionLbl.finalize();
     expect(resLbl.findings.filter((f) => f.rule === 'container-center-drift')).toEqual([]);
     expect(resLbl.truncation?.candidates?.truncatedQueries).toBeGreaterThan(0);

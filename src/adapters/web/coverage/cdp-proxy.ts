@@ -1,5 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+} from 'node:http';
 import type { Duplex } from 'node:stream';
 import { LOCAL_CDP_HOSTS, validateLocalCdpUrl } from '../../../core/url-sanitize.js';
 
@@ -342,78 +347,92 @@ async function resolveUpstreamWsEndpoint(endpoint: string, timeoutMs: number): P
   }
 
   const versionUrl = new URL('/json/version', parsed.origin);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let res: Response | undefined;
-  let bodyConsumed = false;
-  try {
-    // Reject HTTP redirects (`redirect: 'manual'` + explicit status check) so a local server
-    // cannot bounce `/json/version` to another host or endpoint!
-    res = await fetch(versionUrl, { signal: controller.signal, redirect: 'manual' });
-    if (res.status >= 300 && res.status < 400) {
-      controller.abort();
-      await res.body?.cancel().catch(() => {});
-      bodyConsumed = true;
-      throw new Error(`CDP /json/version redirect (${res.status}) rejected`);
-    }
-    if (res.status !== 200) {
-      controller.abort();
-      await res.body?.cancel().catch(() => {});
-      bodyConsumed = true;
-      throw new Error(`CDP /json/version HTTP ${res.status}`);
-    }
-
-    // Bounded stream read so malformed/oversized responses never OOM or leak raw body text in errors.
-    let rawText = '';
-    if (res.body) {
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
-          total += value.byteLength;
-          if (total > MAX_VERSION_BODY_BYTES) {
-            controller.abort();
-            await reader.cancel().catch(() => {});
-            throw new Error('CDP /json/version response exceeded maximum size');
-          }
-          chunks.push(value);
-        }
-      } finally {
-        reader.releaseLock();
+  // Use `node:http` directly with `agent: false` and `connection: close` so redirects,
+  // non-200 responses, oversized bodies, and timeouts immediately destroy the underlying
+  // TCP socket without undici/fetch keep-alive or stream-cancel races.
+  const rawText = await new Promise<string>((resolveBody, rejectBody) => {
+    let settled = false;
+    let activeRes: IncomingMessage | undefined;
+    const finish = (err?: Error, body?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        activeRes?.destroy();
+        req.destroy();
+        rejectBody(err);
+      } else {
+        resolveBody(body ?? '');
       }
-      rawText = Buffer.concat(chunks, total).toString('utf8');
-      bodyConsumed = true;
-    } else {
-      rawText = await res.text();
-      bodyConsumed = true;
-    }
+    };
 
-    let json: unknown;
-    try {
-      json = JSON.parse(rawText);
-    } catch {
-      // NEVER echo raw response text (which could contain auth tokens or secrets) in the error!
-      throw new Error('CDP /json/version returned invalid JSON');
-    }
-    if (!json || typeof json !== 'object' || Array.isArray(json)) {
-      throw new Error('CDP /json/version payload must be a JSON object');
-    }
-    const wsField = (json as { webSocketDebuggerUrl?: unknown }).webSocketDebuggerUrl;
-    if (typeof wsField !== 'string') {
-      throw new Error('CDP /json/version missing webSocketDebuggerUrl');
-    }
-    return validateUpstreamWsUrl(wsField, expectedHost, parsed.port);
-  } finally {
-    clearTimeout(timer);
-    if (!bodyConsumed) {
-      controller.abort();
-      await res?.body?.cancel().catch(() => {});
-    }
+    const req = httpRequest(
+      versionUrl,
+      {
+        method: 'GET',
+        agent: false,
+        headers: { connection: 'close' },
+      },
+      (res) => {
+        activeRes = res;
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          finish(new Error(`CDP /json/version redirect (${status}) rejected`));
+          return;
+        }
+        if (status !== 200) {
+          finish(new Error(`CDP /json/version HTTP ${status}`));
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on('data', (chunk: Buffer | string) => {
+          const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+          total += buf.byteLength;
+          if (total > MAX_VERSION_BODY_BYTES) {
+            finish(new Error('CDP /json/version response exceeded maximum size'));
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on('end', () => {
+          finish(undefined, Buffer.concat(chunks, total).toString('utf8'));
+        });
+        res.on('error', (err) => {
+          finish(err instanceof Error ? err : new Error(String(err)));
+        });
+        res.on('aborted', () => {
+          finish(new Error('CDP /json/version connection aborted'));
+        });
+      },
+    );
+
+    const timer = setTimeout(() => {
+      finish(new Error(`CDP /json/version request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    req.on('error', (err) => {
+      finish(err instanceof Error ? err : new Error(String(err)));
+    });
+    req.end();
+  });
+
+  let json: unknown;
+  try {
+    json = JSON.parse(rawText);
+  } catch {
+    // NEVER echo raw response text (which could contain auth tokens or secrets) in the error!
+    throw new Error('CDP /json/version returned invalid JSON');
   }
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    throw new Error('CDP /json/version payload must be a JSON object');
+  }
+  const wsField = (json as { webSocketDebuggerUrl?: unknown }).webSocketDebuggerUrl;
+  if (typeof wsField !== 'string') {
+    throw new Error('CDP /json/version missing webSocketDebuggerUrl');
+  }
+  return validateUpstreamWsUrl(wsField, expectedHost, parsed.port);
 }
 
 /**

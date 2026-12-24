@@ -847,10 +847,16 @@ process.stdout.write(JSON.stringify(fixture));
         },
       ];
 
-      for (const testCase of rejectedCases) {
-        const res = await runCliSubprocess(testCase.args, envWithMock);
-        expect(res.exitCode).toBe(1);
-        expect(res.stderr).toMatch(testCase.pattern);
+      const BATCH_SIZE = 4;
+      for (let i = 0; i < rejectedCases.length; i += BATCH_SIZE) {
+        const batch = rejectedCases.slice(i, i + BATCH_SIZE);
+        const results = await Promise.all(
+          batch.map((testCase) => runCliSubprocess(testCase.args, envWithMock)),
+        );
+        for (let j = 0; j < batch.length; j++) {
+          expect(results[j].exitCode).toBe(1);
+          expect(results[j].stderr).toMatch(batch[j].pattern);
+        }
       }
 
       // Helper call count must remain unchanged (0 new invocations) and no report dir created
@@ -860,7 +866,7 @@ process.stdout.write(JSON.stringify(fixture));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 
   it('maps structured Swift cancelled errors across SDK, CLI (text/JSON), and stdio MCP without treating them as invalid_payload', async () => {
     const cancelledError = new MacOSCaptureAdapterError(

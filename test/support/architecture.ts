@@ -109,6 +109,13 @@ export function violations(root:string) {
   const config=ts.readConfigFile(join(root,'tsconfig.json'),ts.sys.readFile)
   if (config.error) throw Error('invalid tsconfig')
   const opts=ts.parseJsonConfigFileContent(config.config,ts.sys,root).options
+  const moduleResolutionCache=ts.createModuleResolutionCache(root,(s)=>s,opts)
+  const realpathMemo=new Map<string,string>()
+  const cachedRealpath=(p:string)=>{
+    let r=realpathMemo.get(p)
+    if (r===undefined) {r=realpathSync(p); realpathMemo.set(p,r)}
+    return r
+  }
   const registeredPrograms = loadRegisteredPrograms(root)
   const wireLimitNames = loadWireLimitNames(root)
   const graph=new Map<string,Set<string>>()
@@ -160,9 +167,9 @@ export function violations(root:string) {
         }
         report('external '+spec);return
       }
-      const found=ts.resolveModuleName(spec,path,opts,ts.sys).resolvedModule
+      const found=ts.resolveModuleName(spec,path,opts,ts.sys,moduleResolutionCache).resolvedModule
       if (!found) {report('unresolved '+spec);return}
-      const dest=key(realpathSync(found.resolvedFileName))
+      const dest=key(cachedRealpath(found.resolvedFileName))
       if (!graph.has(dest) || !refs.includes(group(dest))) report('forbidden -> '+dest)
       if (browser.test(id) && !erased && !browser.test(dest)) report('browser leak '+dest)
       edges.add(dest)

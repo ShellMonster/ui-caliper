@@ -336,7 +336,7 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
         `--user-data-dir=${userDataDir}`,
         targetUrl,
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'] },
+      { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' },
     );
 
     try {
@@ -416,9 +416,17 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
         chromeProc.once('exit', () => resolveExit());
         setTimeout(resolveExit, 2000);
       });
-      chromeProc.kill('SIGKILL');
+      if (process.platform !== 'win32' && chromeProc.pid) {
+        try {
+          process.kill(-chromeProc.pid, 'SIGKILL');
+        } catch {
+          chromeProc.kill('SIGKILL');
+        }
+      } else {
+        chromeProc.kill('SIGKILL');
+      }
       await exited;
-      rmSync(userDataDir, { recursive: true, force: true });
+      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   }, 45_000);
 });

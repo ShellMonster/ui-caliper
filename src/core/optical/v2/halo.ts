@@ -174,19 +174,44 @@ export function measureHaloAnnulusContrast(
   // Build foreground pixel map inside ROI.
   // Also detect enclosed halo-wrapped glyph cores (e.g. white text surrounded by a dark
   // text-shadow over a bright background, where the shadow contrasts more against distantBg
-  // than the glyph itself): an interior pixel flanked on both horizontal sides (2..4px) by a
-  // cohesive contrasting ring that itself differs strongly from distantBg is a halo-wrapped glyph!
-  const inkMask = new Uint8Array(padW * padH);
-  const binPeaks: Array<{
+  // than the glyph itself). Keep normal peaks and 4-way enclosed core candidates in separate
+  // arrays so white letter counters inside normal text ('o', 'n', 'e') NEVER overwrite or
+  // contaminate real glyph strokes!
+  type PeakCandidate = {
     x: number;
     y: number;
     rgb: Rgb;
     dist: number;
     refBg: Rgb;
     isEnclosedCore: boolean;
-  } | null> = new Array(binCount).fill(null);
+  };
+  const inkMask = new Uint8Array(padW * padH);
+  const normalPeaks: Array<PeakCandidate | null> = new Array(binCount).fill(null);
+  const enclosedPeakBins: Array<PeakCandidate | null> = new Array(binCount).fill(null);
 
   const explicitFg = options.foregroundRgb;
+
+  const isVerticallyEnclosedByHalo = (
+    cx: number,
+    cy: number,
+    coreRgb: Rgb,
+    haloRgb: Rgb,
+  ): boolean => {
+    let topFound = false;
+    for (let sy = cy - 1; sy >= padY0; sy--) {
+      const p = rgbAt(img, cx, sy);
+      if (rgbDist(p, coreRgb) <= 32) continue;
+      topFound = rgbDist(p, haloRgb) <= 40;
+      break;
+    }
+    if (!topFound) return false;
+    for (let sy = cy + 1; sy < padY1; sy++) {
+      const p = rgbAt(img, cx, sy);
+      if (rgbDist(p, coreRgb) <= 32) continue;
+      return rgbDist(p, haloRgb) <= 40;
+    }
+    return false;
+  };
 
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
@@ -198,9 +223,9 @@ export function measureHaloAnnulusContrast(
         if (rgbDist(rgb, explicitFg) > 36) continue;
         const binIdx = clamp(Math.floor(((x - x0) * binCount) / roiW), 0, binCount - 1);
         const dFromBg = Math.max(rgbDist(rgb, localColBg), 1);
-        const prev = binPeaks[binIdx];
+        const prev = normalPeaks[binIdx];
         if (!prev || rgbDist(rgb, explicitFg) < prev.dist) {
-          binPeaks[binIdx] = {
+          normalPeaks[binIdx] = {
             x,
             y,
             rgb,
@@ -212,9 +237,9 @@ export function measureHaloAnnulusContrast(
         continue;
       }
 
-      // Check for enclosed glyph core flanked on left & right (within rMin..rMax) by a cohesive halo
-      let isEnclosedCore = false;
-      let enclosedContrast = 0;
+      const binIdx = clamp(Math.floor(((x - x0) * binCount) / roiW), 0, binCount - 1);
+
+      // Check for 4-way enclosed glyph core flanked left, right, top & bottom by a cohesive halo
       if (x - rMax >= padX0 && x + rMax < padX1) {
         const leftHalo = rgbAt(img, x - rMin - 1, y);
         const rightHalo = rgbAt(img, x + rMin + 1, y);
@@ -225,10 +250,26 @@ export function measureHaloAnnulusContrast(
           const dLeft = rgbDist(rgb, leftHalo);
           const dRight = rgbDist(rgb, rightHalo);
           const dCenterBg = rgbDist(rgb, distantBg);
-          // Core pixel contrasts sharply with BOTH flanking halo sides and is closer to distantBg than the halo is
-          if (dLeft >= 60 && dRight >= 60 && dCenterBg < rgbDist(leftHalo, distantBg) * 0.5) {
-            isEnclosedCore = true;
-            enclosedContrast = Math.min(dLeft, dRight);
+          // Core pixel contrasts sharply with BOTH flanking halo sides, is closer to distantBg
+          // than the halo is, AND is bounded above and below by the same halo color.
+          if (
+            dLeft >= 60 &&
+            dRight >= 60 &&
+            dCenterBg < rgbDist(leftHalo, distantBg) * 0.5 &&
+            isVerticallyEnclosedByHalo(x, y, rgb, leftHalo)
+          ) {
+            const enclosedContrast = Math.min(dLeft, dRight);
+            const prevEnc = enclosedPeakBins[binIdx];
+            if (!prevEnc || enclosedContrast > prevEnc.dist) {
+              enclosedPeakBins[binIdx] = {
+                x,
+                y,
+                rgb,
+                dist: enclosedContrast,
+                refBg: localColBg,
+                isEnclosedCore: true,
+              };
+            }
           }
         }
       }
@@ -236,23 +277,11 @@ export function measureHaloAnnulusContrast(
       const distLocal = rgbDist(rgb, localColBg);
       const distGlobal = rgbDist(rgb, distantBg);
       const bestDist = Math.max(distLocal, distGlobal);
-      if (!isEnclosedCore && bestDist < inkThresh) continue;
+      if (bestDist < inkThresh) continue;
 
-      const binIdx = clamp(Math.floor(((x - x0) * binCount) / roiW), 0, binCount - 1);
-      const prev = binPeaks[binIdx];
-      if (isEnclosedCore) {
-        if (!prev || !prev.isEnclosedCore || enclosedContrast > prev.dist) {
-          binPeaks[binIdx] = {
-            x,
-            y,
-            rgb,
-            dist: enclosedContrast,
-            refBg: localColBg,
-            isEnclosedCore: true,
-          };
-        }
-      } else if (!prev || (!prev.isEnclosedCore && distLocal > prev.dist)) {
-        binPeaks[binIdx] = {
+      const prevNorm = normalPeaks[binIdx];
+      if (!prevNorm || distLocal > prevNorm.dist) {
+        normalPeaks[binIdx] = {
           x,
           y,
           rgb,
@@ -264,22 +293,17 @@ export function measureHaloAnnulusContrast(
     }
   }
 
-  // Mark strong glyph pixels matching the consensus foreground color (excluding halo pixels)
-  const validPeaks = binPeaks.filter((p): p is NonNullable<typeof p> => p !== null);
-  if (validPeaks.length === 0) return null;
-  const enclosedPeaks = validPeaks.filter((p) => p.isEnclosedCore);
-  const useEnclosed = enclosedPeaks.length >= Math.max(2, Math.ceil(validPeaks.length * 0.3));
-  const consensusFg =
-    explicitFg ?? medianRgb((useEnclosed ? enclosedPeaks : validPeaks).map((p) => p.rgb));
-
-  // If enclosed halo-wrapped glyph cores were found, drop non-core shadow peaks so bins measure the glyph against its halo
-  if (useEnclosed) {
-    for (let b = 0; b < binCount; b++) {
-      if (binPeaks[b] && !binPeaks[b]!.isEnclosedCore) {
-        binPeaks[b] = null;
-      }
-    }
-  }
+  // Choose enclosed halo-wrapped glyph cores ONLY when a substantial fraction (>= 45%) of
+  // ink-bearing bins exhibit true 4-way halo enclosure (never triggered by isolated 'o'/'e' counters).
+  const validNormalPeaks = normalPeaks.filter((p): p is PeakCandidate => p !== null);
+  const validEnclosedPeaks = enclosedPeakBins.filter((p): p is PeakCandidate => p !== null);
+  const useEnclosed =
+    !explicitFg &&
+    validEnclosedPeaks.length >= Math.max(2, Math.ceil(validNormalPeaks.length * 0.45));
+  const binPeaks = useEnclosed ? enclosedPeakBins : normalPeaks;
+  const activePeaks = useEnclosed ? validEnclosedPeaks : validNormalPeaks;
+  if (activePeaks.length === 0) return null;
+  const consensusFg = explicitFg ?? medianRgb(activePeaks.map((p) => p.rgb));
 
   for (let y = padY0; y < padY1; y++) {
     const rowOff = (y - padY0) * padW;

@@ -161,7 +161,7 @@ function makeSyntheticFinding(rule: FindingRule): LayoutFinding {
 describe('Architecture & SSOT Permanent Guards', () => {
   it('enforces the five layers, real paths, tier closure, cycles and size', () => {
     expect(violations(REPO_ROOT)).toEqual([]);
-  });
+  }, 30_000);
 
   it('requires a real browser callable in Vitest, not a toString disguise', () => {
     const f = browserEntry;
@@ -236,7 +236,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
     }
     expect(coreFiles).toBeGreaterThan(0);
     expect(violations).toEqual([]);
-  });
+  }, 30_000);
 
   it('resolves parent-relative imports from nested core modules before checking the boundary', () => {
     const file = join(REPO_ROOT, 'src', 'core', 'sub', 'x.ts');

@@ -186,6 +186,24 @@ describe('Optical Engine v2 — Per-bin Halo Annulus Contrast', () => {
     expect(res!.provesWholeTextPass).toBe(false);
   });
 
+  it('does not confuse normal text letter counters on white background with enclosed halo cores', () => {
+    // Reproduces DPR=2 14px #767676 glyphs on #ffffff where strokes are ~6px apart
+    // (horizontal white counters flanked left & right by #767676 strokes, open vertically).
+    const img = createPixelImage(200, 60, [255, 255, 255, 255]);
+    for (let x = 24; x < 176; x += 6) {
+      fillRect(img, x, 18, 2, 22, [0x76, 0x76, 0x76, 255]);
+    }
+    const res = measureHaloAnnulusContrast(img, makeBoxRect(20, 18, 160, 22), 1);
+    expect(res).not.toBeNull();
+    expect(res!.protectiveHaloDetected).toBe(false);
+    expect(res!.haloContrastRatio).toBeGreaterThan(4.0);
+    expect(res!.haloContrastRatio).toBeLessThan(5.0);
+    const worstBin = res!.bins.find((b) => b.binIndex === res!.worstBinIndex)!;
+    const lc = apcaContrastLc(worstBin.fgRgb, worstBin.annulusBgRgb);
+    expect(lc).toBeGreaterThan(68);
+    expect(lc).toBeLessThan(75);
+  });
+
   it('rejects low-coherence checkerboard backgrounds (cohesion ~0.13) as indeterminate null', () => {
     const img = createPixelImage(200, 60, [255, 255, 255, 255]);
     // Paint a high-frequency 2x2 black/white/red/blue checkerboard across the entire background

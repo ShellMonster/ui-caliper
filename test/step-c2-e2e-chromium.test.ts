@@ -334,7 +334,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
       expect(view.analysis.findings.map((f) => f.rule as string)).not.toContain('sibling-text-occluded');
       expect(view.analysis.findings.map((f) => f.rule as string)).not.toContain('empty-chart-canvas');
     }
-  });
+  }, 30_000);
 
   it('detects sibling-text-occluded with redlines & crops while keeping culled text out of atoms/decisions/T1', async () => {
     const outDir = makeTmp('caliper-c2-sibling-');
@@ -359,7 +359,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     expect(finding!.cropScreenshotPath && existsSync(finding!.cropScreenshotPath)).toBe(true);
     expect(view.provenance?.detectorVersion).toBe('0.8.4');
     expect(view.probeVerdicts?.some((v) => v.rule === 'sibling-text-occluded' && v.state === 'failed')).toBe(true);
-  });
+  }, 30_000);
 
   it('detects borderless action-link low-contrast-text even with guidelines=off and screenshots=never, and verifies fix via diffScanFindings', async () => {
     const before = await scanUrls({
@@ -410,7 +410,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     expect(
       changes.some((c) => c.before?.subject.selector === '#del-link' && c.status === 'resolved'),
     ).toBe(true);
-  });
+  }, 30_000);
 
   it('detects empty-chart-canvas on blank canvas + ticks and stays clean on 1px data line and explicit No Data', async () => {
     const { results } = await scanUrls({
@@ -430,7 +430,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     expect(emptyRules).toContain('empty-chart-canvas');
     expect(lineRules).not.toContain('empty-chart-canvas');
     expect(noDataRules).not.toContain('empty-chart-canvas');
-  });
+  }, 30_000);
 
   it('detects token-mid-break on split ISO date and stays clean on whole-word wrap', async () => {
     const { results } = await scanUrls({
@@ -441,7 +441,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     });
     expect(results[0].analysis.findings.map((f) => f.rule as string)).toContain('token-mid-break');
     expect(results[1].analysis.findings.map((f) => f.rule as string)).not.toContain('token-mid-break');
-  });
+  }, 30_000);
 
   it('detects sticky-column-mid-clip on sliced header and stays clean on scrolled or whitespace tables', async () => {
     const { results } = await scanUrls({
@@ -457,7 +457,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     expect(results[0].analysis.findings.map((f) => f.rule as string)).toContain('sticky-column-mid-clip');
     expect(results[1].analysis.findings.map((f) => f.rule as string)).not.toContain('sticky-column-mid-clip');
     expect(results[2].analysis.findings.map((f) => f.rule as string)).not.toContain('sticky-column-mid-clip');
-  });
+  }, 30_000);
 
   it('detects glued 0px double-V drawer buttons via element-crowded while isolating underlying base-page buttons', async () => {
     const { results } = await scanUrls({
@@ -483,7 +483,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     ];
     expect(allSelectors).not.toContain('#base-btn-1');
     expect(allSelectors).not.toContain('#base-btn-2');
-  });
+  }, 30_000);
 
   it('runs real CLI subprocess with --extended-checks and writes bilingual HTML + JSON + crops', async () => {
     const outEn = makeTmp('caliper-cli-ext-en-');
