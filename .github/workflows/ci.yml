@@ -69,6 +69,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           chromium: ${{ matrix.shard != 'node' }}
+      - name: Build dist for tests that spawn the compiled CLI or SDK
+        run: rm -rf dist && pnpm build
       - name: Run test shard
         run: node --import tsx scripts/ci-tests.mjs ${{ matrix.shard }} ${{ strategy.job-total }}
       - name: Evaluate all four platforms including the Chromium DOM driver
