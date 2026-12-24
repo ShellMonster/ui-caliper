@@ -159,17 +159,54 @@ export function getComposedParentInRealm(el: Element): Element | null {
   return null;
 }
 
+function hasOpaqueBoxShadow(boxShadow: string | null | undefined): boolean {
+  if (typeof boxShadow !== 'string') return false;
+  const trimmed = safeTrim(boxShadow);
+  if (trimmed.length <= 4 || trimmed === 'none') return false;
+  const layers = trimmed.split(/,(?![^(]*\))/);
+  for (let i = 0; i < layers.length; i++) {
+    const layer = safeTrim(layers[i]);
+    if (!layer) continue;
+    const rgbaMatch = /(?:rgba?|hsla?)\([^)]*\)/i.exec(layer);
+    if (rgbaMatch) {
+      const parsed = parseCssRgba(rgbaMatch[0]);
+      if (!parsed || parsed[3] >= 0.05) return true;
+      continue;
+    }
+    if (/\btransparent\b/i.test(layer)) continue;
+    const hexMatch = /#([0-9a-f]{3,8})\b/i.exec(layer);
+    if (hexMatch) {
+      const h = hexMatch[1];
+      if (h.length === 4 && h[3] === '0') continue;
+      if (h.length === 8 && h.slice(6, 8) === '00') continue;
+      return true;
+    }
+    return true;
+  }
+  return false;
+}
+
+function hasPaintedBorderSide(
+  width: string | null | undefined,
+  style: string | null | undefined,
+  color: string | null | undefined,
+): boolean {
+  if (parseCssPx(width) < 0.5 || style === 'none' || style === 'hidden') return false;
+  const parsed = parseCssRgba(color ?? '');
+  return !parsed || parsed[3] >= 0.05;
+}
+
 export function hasVisualChromeInRealm(
   el: Element,
   getStyle: ElementReadCache['getStyle'],
 ): boolean {
   const ns = getStyle(el);
   const hasBorder =
-    (parseCssPx(ns.borderTopWidth) >= 0.5 && ns.borderTopStyle !== 'none' && ns.borderTopStyle !== 'hidden') ||
-    (parseCssPx(ns.borderBottomWidth) >= 0.5 && ns.borderBottomStyle !== 'none' && ns.borderBottomStyle !== 'hidden') ||
-    (parseCssPx(ns.borderLeftWidth) >= 0.5 && ns.borderLeftStyle !== 'none' && ns.borderLeftStyle !== 'hidden') ||
-    (parseCssPx(ns.borderRightWidth) >= 0.5 && ns.borderRightStyle !== 'none' && ns.borderRightStyle !== 'hidden');
-  const hasShadow = Boolean(ns.boxShadow && ns.boxShadow !== 'none' && ns.boxShadow.length > 4);
+    hasPaintedBorderSide(ns.borderTopWidth, ns.borderTopStyle, ns.borderTopColor) ||
+    hasPaintedBorderSide(ns.borderBottomWidth, ns.borderBottomStyle, ns.borderBottomColor) ||
+    hasPaintedBorderSide(ns.borderLeftWidth, ns.borderLeftStyle, ns.borderLeftColor) ||
+    hasPaintedBorderSide(ns.borderRightWidth, ns.borderRightStyle, ns.borderRightColor);
+  const hasShadow = hasOpaqueBoxShadow(ns.boxShadow);
   const bg = parseCssRgba(ns.backgroundColor);
   const hasBg = bg !== null && bg[3] >= 0.02;
   return hasBg || hasBorder || hasShadow;

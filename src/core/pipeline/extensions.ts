@@ -31,6 +31,7 @@ export interface ExtensionsStageResult {
   readonly advisories?: AdvisoryResult;
   readonly comparisons?: StateComparisonResult;
   readonly l1References?: readonly FocusReadabilityReferenceItem[];
+  readonly geometryTruncated?: boolean;
 }
 
 function boxIoU(a: BoxRect, b: BoxRect): number {
@@ -226,6 +227,8 @@ export function runExtensionsStage(
 
   let opticalV2EnrichmentByAtomId: Map<string, OpticalV2Metrics> | undefined;
   let actionFindingsFromV2: readonly ExtendedLayoutFinding[] | undefined;
+  let actionTruncatedFromV2 = false;
+  let geometryTruncated = false;
 
   if (input.opticalV2 === true) {
     const effectiveContext = input.extendedContext ?? buildFallbackContext(ctx, l0);
@@ -254,6 +257,7 @@ export function runExtensionsStage(
     }
     if (input.extendedChecks === true) {
       actionFindingsFromV2 = v2Res.findings;
+      actionTruncatedFromV2 = v2Res.truncated;
       if (input.probeVerdictsOut) {
         for (const v of v2Res.probeVerdicts) input.probeVerdictsOut.push(v);
       }
@@ -272,7 +276,11 @@ export function runExtensionsStage(
     });
     const actRes =
       actionFindingsFromV2 !== undefined
-        ? { findings: actionFindingsFromV2, probeVerdicts: [] as readonly ProbeVerdict[] }
+        ? {
+            findings: actionFindingsFromV2,
+            probeVerdicts: [] as readonly ProbeVerdict[],
+            truncated: actionTruncatedFromV2,
+          }
         : runActionTextSlice083(input.extendedContext, pixels, {
             lang,
             unit,
@@ -281,9 +289,30 @@ export function runExtensionsStage(
 
     if (input.probeVerdictsOut) {
       const allVerdicts: ProbeVerdict[] = [...covRes.verdicts, ...actRes.probeVerdicts];
+      for (const skip of covRes.skips) {
+        if (skip.reason === 'neighbor-probe-budget-exhausted' || skip.reason.includes('truncated')) {
+          allVerdicts.push({
+            subject: {
+              id: skip.witnessId ?? `skip:${skip.rule}:${skip.reason}`,
+              scope: input.extendedContext.scopes[0]?.id ?? 'doc:0',
+              container: 'document',
+              selector: skip.witnessId ?? skip.rule,
+              rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, midX: 0, midY: 0 },
+            },
+            rule: skip.rule,
+            state: 'unverified',
+            reason: skip.reason,
+          });
+        }
+      }
       for (const v of allVerdicts) {
         input.probeVerdictsOut.push(v);
       }
+    }
+
+    const extraCoverageTruncated = covRes.truncated || actRes.truncated;
+    if (extraCoverageTruncated) {
+      geometryTruncated = true;
     }
 
     const rawCoverageFindings = covRes.candidates.map((c, i) =>
@@ -338,6 +367,30 @@ export function runExtensionsStage(
         baseAnalysis,
         extraFindings as unknown as readonly LayoutFinding[],
       );
+    }
+
+    if (extraCoverageTruncated) {
+      const prevTrunc = analysis.perf.truncation;
+      const prevF = prevTrunc?.findings;
+      const droppedCov = Math.max(0, covRes.attemptedCandidates - covRes.candidates.length);
+      const nextAttempted = (prevF?.attempted ?? analysis.findings.length) + droppedCov;
+      const nextRetained = prevF?.retained ?? analysis.findings.length;
+      const nextLimit = prevF?.limit ?? covRes.candidateLimit;
+      analysis = {
+        ...analysis,
+        perf: {
+          ...analysis.perf,
+          truncation: {
+            ...prevTrunc,
+            findings: {
+              ...(prevF ?? {}),
+              limit: nextLimit,
+              attempted: nextAttempted,
+              retained: nextRetained,
+            },
+          },
+        },
+      };
     }
   }
 
@@ -436,5 +489,6 @@ export function runExtensionsStage(
     ...(advisories ? { advisories } : {}),
     ...(comparisons ? { comparisons } : {}),
     ...(l1References.length > 0 ? { l1References } : {}),
+    ...(geometryTruncated ? { geometryTruncated: true } : {}),
   };
 }

@@ -187,14 +187,13 @@ export function evaluateFocusProbePixels(
   }
 
   const requiredAreaCssPx2 = round2(4 * (input.targetRect.width + input.targetRect.height));
-  const visibleFraction = round2(
-    computeVisibleFraction(input.targetRect, input.occlusionMasks ?? []),
-  );
+  const rawVisibleFraction = computeVisibleFraction(input.targetRect, input.occlusionMasks ?? []);
+  const visibleFraction = round2(rawVisibleFraction);
   const referenceItems: FocusReferenceItem[] = [];
   const atomIds = input.atom ? [input.atom.id] : [];
 
-  // SC 2.4.11 (AA): Focus Not Obscured (Minimum)
-  if (visibleFraction <= 0.01) {
+  // SC 2.4.11 (AA): Focus Not Obscured (Minimum) — strictly 100% completely obscured (not 99% partial)
+  if (rawVisibleFraction <= 1e-6) {
     referenceItems.push({
       autoFix: false,
       affectsScore: false,
@@ -396,11 +395,9 @@ export function evaluateFocusProbePixels(
       ? contrastSamples[Math.floor(contrastSamples.length / 2)]
       : undefined;
 
-  // SC 2.4.13 (AAA): Exact high-contrast area across entire perimeter vs 2 CSS px perimeter area
-  if (
-    highContrastAreaCssPx2 < requiredAreaCssPx2 ||
-    (medianContrast !== undefined && medianContrast < FOCUS_APPEARANCE_MIN_CONTRAST)
-  ) {
+  // SC 2.4.13 (AAA): Passes whenever pixels changing with >= 3:1 contrast cover >= 2x perimeter area
+  // regardless of any additional low-contrast interior hover/focus tint.
+  if (highContrastAreaCssPx2 < requiredAreaCssPx2) {
     referenceItems.push({
       autoFix: false,
       affectsScore: false,

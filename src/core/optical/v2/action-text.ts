@@ -558,9 +558,6 @@ export function evaluateActionTextWitness(
   });
 
   if (!witness.enabled) return unverifiedEval('disabled');
-  // Bordered controls (`wall: true`) are evaluated by T0 optical checks with placeholder/surface rules,
-  // never reported as borderless action text.
-  if (witness.wall) return unverifiedEval('bordered-control');
   if (witness.subject.label && /^[×✕✖✗✘⨯]$/.test(witness.subject.label.trim())) {
     return unverifiedEval('icon-symbol-only');
   }
@@ -647,11 +644,17 @@ export function evaluateActionTextWitness(
         measurement: 'pixels',
         limitations: [],
       },
-      message: pickLang(
-        lang,
-        `无边框操作文字对比度不足：${witness.subject.selector} 实测 WCAG 对比度 ${reported}:1，低于 AA 标准 ${minWcag}:1`,
-        `Low borderless action text contrast: ${witness.subject.selector} measured WCAG ${reported}:1, below AA minimum ${minWcag}:1`,
-      ),
+      message: witness.wall
+        ? pickLang(
+            lang,
+            `操作按钮对比度不足：${witness.subject.selector} 实测 WCAG 对比度 ${reported}:1，低于 AA 标准 ${minWcag}:1`,
+            `Action button text contrast below threshold: ${witness.subject.selector} measured WCAG ${reported}:1, below AA minimum ${minWcag}:1`,
+          )
+        : pickLang(
+            lang,
+            `无边框操作文字对比度不足：${witness.subject.selector} 实测 WCAG 对比度 ${reported}:1，低于 AA 标准 ${minWcag}:1`,
+            `Low borderless action text contrast: ${witness.subject.selector} measured WCAG ${reported}:1, below AA minimum ${minWcag}:1`,
+          ),
     };
 
     return {

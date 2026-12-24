@@ -1,5 +1,9 @@
 import { round2 } from '../../geometry.js';
 import { compareCanonicalStrings } from '../../order.js';
+import {
+  buildBoundedSpatialIndex,
+  type BoundedSpatialIndex,
+} from '../../spatial-index.js';
 import type { CoordUnit } from '../../types/base.js';
 import type { BoxRect } from '../../types/bounds.js';
 import type { ProbeVerdict } from '../../types/l0/extensions.js';
@@ -44,7 +48,6 @@ const EXPECTED_BUTTON_GAP_PX = 4;
 const MAX_ROW_HEIGHT_DIFF_PX = 6;
 const DEFAULT_MAX_BUTTONS = 5000;
 const MAX_NEIGHBOR_PROBES = 24;
-const ROW_BAND_PX = 24;
 
 export function hasDoubleVNotch(left: ButtonCornerRadiiInput, right: ButtonCornerRadiiInput): boolean {
   const leftFacingMin = Math.min(left.tr, left.br);
@@ -166,7 +169,8 @@ export function evaluateGluedDoubleVButtons(
     }
   }
 
-  // Group into scope -> vertical band buckets sorted by visual left coordinate (O(n log n)).
+  // Index each scope in an STR R-Tree keyed by (vis.left, vis.left, vis.top, vis.bottom)
+  // so neighbor queries are O(log n), safe for ANY height (e.g. 60x400) and ANY extreme coordinate (e.g. 2^58).
   interface IndexedButton {
     readonly item: GluedButtonItem;
     readonly vis: BoxRect;
@@ -174,39 +178,37 @@ export function evaluateGluedDoubleVButtons(
     readonly scope: string;
   }
 
-  const byScope = new Map<string, Map<number, IndexedButton[]>>();
-
   const ordered: IndexedButton[] = sortedRaw.map((entry, canonicalIndex) => ({
     ...entry,
     idx: canonicalIndex + 1,
   }));
 
-  for (let i = 0; i < ordered.length; i++) {
-    const entry = ordered[i];
-    let bands = byScope.get(entry.scope);
-    if (!bands) {
-      bands = new Map<number, IndexedButton[]>();
-      byScope.set(entry.scope, bands);
+  const byScopeEntries = new Map<string, IndexedButton[]>();
+  for (const entry of ordered) {
+    let arr = byScopeEntries.get(entry.scope);
+    if (!arr) {
+      arr = [];
+      byScopeEntries.set(entry.scope, arr);
     }
-    const minBand = Math.floor(entry.vis.top / ROW_BAND_PX);
-    const maxBand = Math.floor(entry.vis.bottom / ROW_BAND_PX);
-    // Cap bands per tall button to avoid excess duplication.
-    const bandCap = Math.min(maxBand, minBand + 6);
-    for (let b = minBand; b <= bandCap; b++) {
-      let arr = bands.get(b);
-      if (!arr) {
-        arr = [];
-        bands.set(b, arr);
-      }
-      arr.push(entry);
-    }
+    arr.push(entry);
   }
 
-  // Sort each band by visual left so horizontal sweep breaks immediately past MAX_GLUED_GAP_PX.
-  for (const bands of byScope.values()) {
-    for (const arr of bands.values()) {
-      arr.sort((a, b) => a.vis.left - b.vis.left || a.vis.top - b.vis.top);
-    }
+  const treeByScope = new Map<string, BoundedSpatialIndex<IndexedButton>>();
+  for (const [scopeKey, arr] of byScopeEntries) {
+    if (arr.length < 2) continue;
+    treeByScope.set(
+      scopeKey,
+      buildBoundedSpatialIndex(
+        arr.map((entry) => ({
+          minX: entry.vis.left,
+          maxX: entry.vis.left,
+          minY: entry.vis.top,
+          maxY: entry.vis.bottom,
+          orderKey: entry.idx,
+          value: entry,
+        })),
+      ),
+    );
   }
 
   const seenPairs = new Set<string>();
@@ -214,62 +216,36 @@ export function evaluateGluedDoubleVButtons(
 
   for (const entryA of ordered) {
     const { item: a, vis: visA, scope: scopeA } = entryA;
-    const bands = byScope.get(scopeA);
-    if (!bands) continue;
+    const scopeTree = treeByScope.get(scopeA);
+    if (!scopeTree) continue;
 
-    const midBand = Math.floor(visA.midY / ROW_BAND_PX);
+    const minTargetLeft = visA.right + MIN_GLUED_GAP_PX - 1;
+    const maxTargetLeft = visA.right + MAX_GLUED_GAP_PX + 1;
+    const queryRes = scopeTree.queryBounded(
+      minTargetLeft,
+      visA.top,
+      maxTargetLeft,
+      visA.bottom,
+      {
+        maxResults: MAX_NEIGHBOR_PROBES * 4,
+        maxNodesVisited: 256,
+        maxEntriesVisited: 256,
+      },
+    );
+
+    const candidatesSorted = queryRes.items
+      .filter((b) => b !== entryA)
+      .sort((x, y) => x.vis.left - y.vis.left || x.idx - y.idx);
+
     let nearestRight: IndexedButton | null = null;
     let nearestRightGap = Infinity;
-    let probeBudgetExhausted = false;
-
-    // K-way sorted cursor merge across the 3 adjacent vertical bands (`midBand - 1 .. midBand + 1`)
-    // so neighbors are inspected strictly in ascending `vis.left` order with a single per-subject probe budget.
-    const minTargetLeft = visA.right + MIN_GLUED_GAP_PX - 1;
-    const cursors: Array<{ arr: IndexedButton[]; pos: number }> = [];
-    for (let bIdx = midBand - 1; bIdx <= midBand + 1; bIdx++) {
-      const bandArr = bands.get(bIdx);
-      if (!bandArr || bandArr.length < 2) continue;
-      let lo = 0;
-      let hi = bandArr.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (bandArr[mid].vis.left < minTargetLeft) lo = mid + 1;
-        else hi = mid;
-      }
-      if (lo < bandArr.length) {
-        cursors.push({ arr: bandArr, pos: lo });
-      }
-    }
-
-    const seenNeighbors = new Set<IndexedButton>();
+    let probeBudgetExhausted = !queryRes.complete;
     let probes = 0;
 
-    while (cursors.length > 0) {
-      let bestCursorIdx = -1;
-      let bestEntry: IndexedButton | null = null;
-      for (let c = 0; c < cursors.length; c++) {
-        const cur = cursors[c];
-        if (cur.pos >= cur.arr.length) continue;
-        const cand = cur.arr[cur.pos];
-        if (
-          !bestEntry ||
-          cand.vis.left < bestEntry.vis.left ||
-          (cand.vis.left === bestEntry.vis.left && cand.idx < bestEntry.idx)
-        ) {
-          bestEntry = cand;
-          bestCursorIdx = c;
-        }
-      }
-      if (bestCursorIdx === -1 || !bestEntry) break;
-      cursors[bestCursorIdx].pos++;
-
-      if (bestEntry === entryA || seenNeighbors.has(bestEntry)) continue;
-      seenNeighbors.add(bestEntry);
-
-      const visB = bestEntry.vis;
+    for (const cand of candidatesSorted) {
+      const visB = cand.vis;
       const gapX = round2(visB.left - visA.right);
       if (gapX > MAX_GLUED_GAP_PX) break;
-      // Strict global ascending `vis.left` guarantees no remaining candidate can be strictly nearer.
       if (nearestRight !== null && gapX >= nearestRightGap) break;
 
       if (probes >= MAX_NEIGHBOR_PROBES) {
@@ -287,7 +263,7 @@ export function evaluateGluedDoubleVButtons(
 
       if (gapX < nearestRightGap) {
         nearestRightGap = gapX;
-        nearestRight = bestEntry;
+        nearestRight = cand;
       }
     }
 

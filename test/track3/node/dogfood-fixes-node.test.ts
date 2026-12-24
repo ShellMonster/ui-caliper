@@ -300,16 +300,16 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
     expect(() => parseInputSpec({ version: 2 })).toThrow(TypeError);
   });
 
-  it('Fix 7: action-text skips bordered controls (wall=true) and single-glyph dismiss icons while still failing real borderless links', () => {
+  it('Fix 7: action-text evaluates bordered danger CTA with action-button wording, skips single-glyph dismiss icons, and fails real borderless links', () => {
     const img = createPixelImage(400, 120, [255, 255, 255, 255]);
     const rect = makeBoxRect(40, 30, 140, 24);
     drawStrokes(img, 40, 30, 140, 24, [0xbf, 0xbf, 0xbf, 255]); // ~1.84:1 on white
 
-    const borderedPlaceholder = deepFreeze({
+    const borderedDanger = deepFreeze({
       kind: 'action' as const,
       subject: makeFrozenPaintRef('W-bordered', rect, {
-        selector: '#picker-trigger',
-        label: 'Select Application',
+        selector: '#delete-account',
+        label: 'Delete account',
       }),
       frameId: 'frame:0',
       lines: [rect],
@@ -318,10 +318,10 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
       wall: true,
       enabled: true,
     });
-    const borderedRes = evaluateActionTextWitness(borderedPlaceholder, img, 1, { lang: 'en' });
-    expect(borderedRes.verdict.state).toBe('unverified');
-    expect(borderedRes.verdict.reason).toBe('bordered-control');
-    expect(borderedRes.finding).toBeUndefined();
+    const borderedRes = evaluateActionTextWitness(borderedDanger, img, 1, { lang: 'en' });
+    expect(borderedRes.verdict.state).toBe('failed');
+    expect(borderedRes.finding?.message).toContain('Action button text contrast below threshold');
+    expect(borderedRes.finding?.message).not.toContain('borderless');
 
     const clearIconRect = makeBoxRect(220, 30, 16, 16);
     drawStrokes(img, 220, 30, 16, 16, [0xbf, 0xbf, 0xbf, 255]);
@@ -344,13 +344,14 @@ describe('Dogfood Fixes — Pure Node Unit Regressions', () => {
     expect(clearRes.finding).toBeUndefined();
 
     const realBorderless = deepFreeze({
-      ...borderedPlaceholder,
+      ...borderedDanger,
       subject: makeFrozenPaintRef('W-del', rect, { selector: '#delete-link', label: 'Delete Rule' }),
       wall: false,
     });
     const borderlessRes = evaluateActionTextWitness(realBorderless, img, 1, { lang: 'en' });
     expect(borderlessRes.verdict.state).toBe('failed');
     expect(borderlessRes.finding?.rule).toBe('low-contrast-text');
+    expect(borderlessRes.finding?.message).toContain('Low borderless action text contrast');
   });
 
   it('Fix 8: stratifies focus-probe budget across header-nav (max 4/12) and main/primary (at least 8/12) with clean slot reclamation', () => {

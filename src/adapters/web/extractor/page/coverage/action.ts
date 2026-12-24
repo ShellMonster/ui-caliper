@@ -1,7 +1,12 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
-import { parseCssColorAlpha } from '../../../page-shared/paint.js';
+import {
+  parseCssColorAlpha,
+  parseCssRgba,
+  resolveEffectiveOpaqueBg,
+  rgbColorDist,
+} from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import {
@@ -210,10 +215,59 @@ function hasAllFourBorders(style: CSSStyleDeclaration): boolean {
   );
 }
 
+function isNeutralColor(raw: string): boolean {
+  const rgba = parseCssRgba(raw);
+  if (!rgba) return true;
+  return Math.max(rgba[0], rgba[1], rgba[2]) - Math.min(rgba[0], rgba[1], rgba[2]) <= 28;
+}
+
+function hasDistinctVisualWall(
+  el: Element,
+  style: CSSStyleDeclaration,
+  getStyle: ElementReadCache['getStyle'],
+): boolean {
+  if (!hasVisualChromeInRealm(el, getStyle)) return false;
+  if (hasAllFourBorders(style)) return true;
+  const hasAnyPaintedBorder =
+    ((Number.parseFloat(style.borderTopWidth) || 0) >= 0.5 && style.borderTopStyle !== 'none' && parseCssColorAlpha(style.borderTopColor) >= 0.05) ||
+    ((Number.parseFloat(style.borderRightWidth) || 0) >= 0.5 && style.borderRightStyle !== 'none' && parseCssColorAlpha(style.borderRightColor) >= 0.05) ||
+    ((Number.parseFloat(style.borderBottomWidth) || 0) >= 0.5 && style.borderBottomStyle !== 'none' && parseCssColorAlpha(style.borderBottomColor) >= 0.05) ||
+    ((Number.parseFloat(style.borderLeftWidth) || 0) >= 0.5 && style.borderLeftStyle !== 'none' && parseCssColorAlpha(style.borderLeftColor) >= 0.05);
+  if (hasAnyPaintedBorder) return true;
+  const bg = parseCssRgba(style.backgroundColor);
+  if (bg && bg[3] >= 0.02) {
+    const parent = getComposedParentInRealm(el);
+    const parentBg = resolveEffectiveOpaqueBg(parent, getStyle);
+    const a = bg[3];
+    const comp: [number, number, number] = [
+      Math.round(bg[0] * a + parentBg[0] * (1 - a)),
+      Math.round(bg[1] * a + parentBg[1] * (1 - a)),
+      Math.round(bg[2] * a + parentBg[2] * (1 - a)),
+    ];
+    if (rgbColorDist(comp, parentBg) >= 8) return true;
+  }
+  // Remaining chrome comes only from opaque box-shadow (hasVisualChromeInRealm already excludes transparent shadows).
+  const hasShadow = Boolean(style.boxShadow && style.boxShadow !== 'none' && style.boxShadow.length > 4);
+  if (hasShadow) {
+    // Only true when hasVisualChromeInRealm returned true without bg/border.
+    if (!bg || bg[3] < 0.02) return true;
+    const layers = style.boxShadow.split(/,(?![^(]*\))/);
+    for (const layer of layers) {
+      const m = /(?:rgba?|hsla?)\([^)]*\)/i.exec(layer);
+      if (m) {
+        const p = parseCssRgba(m[0]);
+        if (!p || p[3] >= 0.05) return true;
+      } else if (!/\btransparent\b/i.test(layer) && safeTrim(layer).length > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
- * Excludes bordered form-field / combobox / input-placeholder trigger buttons from
- * borderless action-link contrast checks (bordered controls already run through T0
- * optical eligibility with full placeholder exemptions).
+ * Excludes ONLY bordered input-like placeholder/combobox trigger buttons (neutral field
+ * border + placeholder/combobox cues), NEVER dropping real bordered CTA/danger buttons.
  */
 function isBorderedFieldPlaceholderTrigger(
   el: Element,
@@ -236,6 +290,14 @@ function isBorderedFieldPlaceholderTrigger(
     el.querySelector('[data-placeholder]') !== null
   ) {
     return true;
+  }
+  // Neutral field-like border + left/space-between layout (never excludes chromatic danger/CTA buttons).
+  if (
+    !isNeutralColor(style.borderTopColor) ||
+    !isNeutralColor(style.backgroundColor) ||
+    !isNeutralColor(style.color)
+  ) {
+    return false;
   }
   return (
     style.justifyContent === 'space-between' ||
@@ -319,7 +381,7 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     const fontSize = Number.parseFloat(style.fontSize);
     if (!Number.isFinite(fontSize) || fontSize < 8) continue;
 
-    const wall = hasVisualChromeInRealm(node, cache.getStyle);
+    const wall = hasDistinctVisualWall(node, style, cache.getStyle);
     if (isBorderedFieldPlaceholderTrigger(node, style, rect, wall)) continue;
     const containerEl = getComposedParentInRealm(node);
     const beforeStrTrunc = budget.stringTruncated;

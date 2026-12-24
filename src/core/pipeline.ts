@@ -52,6 +52,7 @@ export function analyzeAtomsAndOptical(
     extensions.advisories,
     extensions.comparisons,
     extensions.l1References,
+    extensions.geometryTruncated,
   );
 }
 

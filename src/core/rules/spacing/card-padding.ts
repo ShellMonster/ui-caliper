@@ -1,5 +1,6 @@
 import { makeBoxRect, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
+import type { VisualAtom } from '../../types/atom.js';
 import type { BoxRect } from '../../types/bounds.js';
 import {
   horizontalOverlap,
@@ -7,6 +8,107 @@ import {
   type CardPaddingStat,
   type SpacingEvalSession,
 } from './context.js';
+
+interface StretchRowBucket {
+  readonly byRight: VisualAtom[];
+  readonly byLeftDesc: VisualAtom[];
+  minRight: number;
+  maxLeft: number;
+}
+
+/**
+ * O(N log N) exact peer-row stretch detector (replaces O(N²) `cardAtoms.some(...)`).
+ * Buckets cards by `(depth, floor(top/2), floor(bottom/2))` and skips entire buckets in O(1)
+ * whenever `minRight > card.left + 2 && maxLeft < card.right - 2`.
+ */
+function buildStretchMatchedCardIds(
+  cardAtoms: readonly VisualAtom[],
+  cardDepthById: ReadonlyMap<string, number>,
+): Set<string> {
+  const matched = new Set<string>();
+  const buckets = new Map<string, StretchRowBucket>();
+
+  for (const card of cardAtoms) {
+    const depth = cardDepthById.get(card.id) ?? 0;
+    const tb = Math.floor(card.rect.top / 2);
+    const bb = Math.floor(card.rect.bottom / 2);
+    const key = `${depth}|${tb}|${bb}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = {
+        byRight: [],
+        byLeftDesc: [],
+        minRight: Number.POSITIVE_INFINITY,
+        maxLeft: Number.NEGATIVE_INFINITY,
+      };
+      buckets.set(key, b);
+    }
+    b.byRight.push(card);
+    if (card.rect.right < b.minRight) b.minRight = card.rect.right;
+    if (card.rect.left > b.maxLeft) b.maxLeft = card.rect.left;
+  }
+
+  for (const b of buckets.values()) {
+    b.byRight.sort((a, c) => a.rect.right - c.rect.right);
+    b.byLeftDesc.push(...b.byRight);
+    b.byLeftDesc.sort((a, c) => c.rect.left - a.rect.left);
+  }
+
+  for (const card of cardAtoms) {
+    if (card.isFlexStretched === true) {
+      matched.add(card.id);
+      continue;
+    }
+    const depth = cardDepthById.get(card.id) ?? 0;
+    const tb = Math.floor(card.rect.top / 2);
+    const bb = Math.floor(card.rect.bottom / 2);
+    let found = false;
+    outer: for (let dt = -1; dt <= 1; dt++) {
+      for (let db = -1; db <= 1; db++) {
+        const b = buckets.get(`${depth}|${tb + dt}|${bb + db}`);
+        if (!b) continue;
+        // O(1) fast rejection when no card in the entire bucket can be horizontally disjoint
+        if (b.minRight > card.rect.left + 2 && b.maxLeft < card.rect.right - 2) continue;
+
+        if (b.minRight <= card.rect.left + 2) {
+          const limit = Math.min(b.byRight.length, 64);
+          for (let i = 0; i < limit; i++) {
+            const peer = b.byRight[i];
+            if (peer.rect.right > card.rect.left + 2) break;
+            if (
+              peer.id !== card.id &&
+              Math.abs(peer.rect.top - card.rect.top) <= 2 &&
+              Math.abs(peer.rect.bottom - card.rect.bottom) <= 2 &&
+              horizontalOverlap(card, peer) <= 2
+            ) {
+              found = true;
+              break outer;
+            }
+          }
+        }
+        if (b.maxLeft >= card.rect.right - 2) {
+          const limit = Math.min(b.byLeftDesc.length, 64);
+          for (let i = 0; i < limit; i++) {
+            const peer = b.byLeftDesc[i];
+            if (peer.rect.left < card.rect.right - 2) break;
+            if (
+              peer.id !== card.id &&
+              Math.abs(peer.rect.top - card.rect.top) <= 2 &&
+              Math.abs(peer.rect.bottom - card.rect.bottom) <= 2 &&
+              horizontalOverlap(card, peer) <= 2
+            ) {
+              found = true;
+              break outer;
+            }
+          }
+        }
+      }
+    }
+    if (found) matched.add(card.id);
+  }
+
+  return matched;
+}
 
 /**
  * Rule 2a & 2a-v: Single-card horizontal and vertical padding asymmetry
@@ -19,6 +121,7 @@ export function evaluateCardPaddings(
   const { atomById, gridStepPx, lang, unit } = session;
   const { cardAtoms, cardChildren, cardDepthById } = ownership;
   const cardPaddings: CardPaddingStat[] = [];
+  const stretchMatchedIds = buildStretchMatchedCardIds(cardAtoms, cardDepthById);
 
   for (const card of cardAtoms) {
     const children = cardChildren.get(card.id) ?? [];
@@ -44,16 +147,7 @@ export function evaluateCardPaddings(
     const padBottom = round2(Math.max(0, card.rect.bottom - maxBottom));
 
     const depth = cardDepthById.get(card.id) ?? 0;
-    const stretchMatchedRow =
-      card.isFlexStretched === true ||
-      cardAtoms.some(
-        (peer) =>
-          peer.id !== card.id &&
-          (cardDepthById.get(peer.id) ?? 0) === depth &&
-          Math.abs(peer.rect.top - card.rect.top) <= 2 &&
-          Math.abs(peer.rect.bottom - card.rect.bottom) <= 2 &&
-          horizontalOverlap(card, peer) <= 2,
-      );
+    const stretchMatchedRow = stretchMatchedIds.has(card.id);
 
     const leftBand = makeBoxRect(card.rect.left, card.rect.top, minLeft, card.rect.bottom);
     const rightBand = makeBoxRect(maxRight, card.rect.top, card.rect.right, card.rect.bottom);
@@ -116,7 +210,7 @@ export function evaluateCardPaddings(
     if (!isIndentedMenuCard && padLeft >= 4 && padRight >= 4 && padLeft <= 48 && padRight <= 48) {
       const diff = round2(padLeft - padRight);
       const absDiff = Math.abs(diff);
-      if (absDiff >= 2.5 && absDiff <= 16) {
+      if (absDiff >= 2.5 && absDiff <= 24) {
         session.pushFinding(
           'card-padding-asymmetry',
           'spacing',

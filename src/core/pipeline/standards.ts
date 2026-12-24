@@ -1,4 +1,3 @@
-import { round2 } from '../geometry.js';
 import { analyzeLayoutStandards } from '../guidelines.js';
 import { evaluateTokensV2 } from '../tokens/v2/evaluate.js';
 import type {
@@ -42,16 +41,21 @@ function collectRealTokenSamples(
 ): {
   readonly samples: readonly NumericTokenSample[];
   readonly brandColorSamples: readonly BrandColorSample[];
+  readonly truncated: boolean;
 } {
   const samples: NumericTokenSample[] = [];
   const brandColorSamples: BrandColorSample[] = [];
   const MAX_SAMPLES = 1024;
+  let truncated = false;
 
   // 1. Border radii & brand colors from bounded style telemetry
   const styles = ctx.input.styleFacts;
   if (styles) {
     for (const r of styles.radiusSamples) {
-      if (samples.length >= MAX_SAMPLES) break;
+      if (samples.length >= MAX_SAMPLES) {
+        truncated = true;
+        break;
+      }
       if (Number.isFinite(r.radiusPx) && r.radiusPx >= 0) {
         samples.push({
           metric: 'borderRadius',
@@ -72,52 +76,55 @@ function collectRealTokenSamples(
     }
   }
 
-  // 2. Font size & control height from retained atoms
+  // 2. Font size & control height from retained atoms (preserve full unrounded precision)
   const byParent = new Map<string, VisualAtom[]>();
   for (const atom of retainedAtoms) {
     const scopeTokens = atomScopeTokens(atom);
     if (
-      samples.length < MAX_SAMPLES &&
       typeof atom.fontSizePx === 'number' &&
       Number.isFinite(atom.fontSizePx) &&
       atom.fontSizePx > 0
     ) {
-      samples.push({
-        metric: 'fontSize',
-        value: round2(atom.fontSizePx),
-        atomId: atom.id,
-        scopeTokens,
-      });
+      if (samples.length < MAX_SAMPLES) {
+        samples.push({
+          metric: 'fontSize',
+          value: atom.fontSizePx,
+          atomId: atom.id,
+          scopeTokens,
+        });
+      } else {
+        truncated = true;
+      }
     }
-    if (
-      samples.length < MAX_SAMPLES &&
-      atom.kind === 'control' &&
-      Number.isFinite(atom.rect.height) &&
-      atom.rect.height > 0
-    ) {
-      samples.push({
-        metric: 'controlHeight',
-        value: round2(atom.rect.height),
-        atomId: atom.id,
-        scopeTokens,
-      });
+    if (atom.kind === 'control' && Number.isFinite(atom.rect.height) && atom.rect.height > 0) {
+      if (samples.length < MAX_SAMPLES) {
+        samples.push({
+          metric: 'controlHeight',
+          value: atom.rect.height,
+          atomId: atom.id,
+          scopeTokens,
+        });
+      } else {
+        truncated = true;
+      }
     }
     if (atom.rect.width > 0 && atom.rect.height > 0) {
       const groupKey = atom.directParentId ?? atom.regionId ?? 'root';
       const list = byParent.get(groupKey);
       if (list) {
         if (list.length < 64) list.push(atom);
+        else truncated = true;
       } else {
         byParent.set(groupKey, [atom]);
       }
     }
   }
 
-  // 3. Real adjacent sibling spacing gaps (including 0px gaps) within same directParentId/regionId
+  // 3. Real adjacent sibling spacing gaps (including 0px gaps, unrounded precision) within same directParentId/regionId
   for (const group of byParent.values()) {
-    if (group.length < 2 || samples.length >= MAX_SAMPLES) continue;
+    if (group.length < 2) continue;
     const sorted = [...group].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-    for (let i = 1; i < sorted.length && samples.length < MAX_SAMPLES; i++) {
+    for (let i = 1; i < sorted.length; i++) {
       const prev = sorted[i - 1];
       const cur = sorted[i];
       const overlapY = Math.min(prev.rect.bottom, cur.rect.bottom) - Math.max(prev.rect.top, cur.rect.top);
@@ -125,30 +132,38 @@ function collectRealTokenSamples(
       const overlapX = Math.min(prev.rect.right, cur.rect.right) - Math.max(prev.rect.left, cur.rect.left);
       const minW = Math.min(prev.rect.width, cur.rect.width);
       if (overlapY >= minH * 0.5) {
-        const hGap = round2(cur.rect.left - prev.rect.right);
+        const hGap = cur.rect.left - prev.rect.right;
         if (hGap >= 0 && hGap <= 256) {
-          samples.push({
-            metric: 'spacing',
-            value: hGap,
-            atomId: cur.id,
-            scopeTokens: atomScopeTokens(cur),
-          });
+          if (samples.length < MAX_SAMPLES) {
+            samples.push({
+              metric: 'spacing',
+              value: hGap,
+              atomId: cur.id,
+              scopeTokens: atomScopeTokens(cur),
+            });
+          } else {
+            truncated = true;
+          }
         }
       } else if (overlapX >= minW * 0.5) {
-        const vGap = round2(cur.rect.top - prev.rect.bottom);
+        const vGap = cur.rect.top - prev.rect.bottom;
         if (vGap >= 0 && vGap <= 256) {
-          samples.push({
-            metric: 'spacing',
-            value: vGap,
-            atomId: cur.id,
-            scopeTokens: atomScopeTokens(cur),
-          });
+          if (samples.length < MAX_SAMPLES) {
+            samples.push({
+              metric: 'spacing',
+              value: vGap,
+              atomId: cur.id,
+              scopeTokens: atomScopeTokens(cur),
+            });
+          } else {
+            truncated = true;
+          }
         }
       }
     }
   }
 
-  return { samples, brandColorSamples };
+  return { samples, brandColorSamples, truncated };
 }
 
 /**
@@ -209,7 +224,10 @@ export function runStandardsStage(
     return v1Result;
   }
 
-  const { samples, brandColorSamples } = collectRealTokenSamples(ctx, l0.retainedAtoms);
+  const { samples, brandColorSamples, truncated: tokenSamplesTruncated } = collectRealTokenSamples(
+    ctx,
+    l0.retainedAtoms,
+  );
   const actionBars: ActionBarObservation[] = (input.workspaceFacts?.actionBars ?? []).map((b) => ({
     containerKind: b.containerKind,
     containerId: b.containerId,
@@ -245,7 +263,12 @@ export function runStandardsStage(
     brandColorSamples,
     actionBars,
     formLabels,
-    truncated: isSamplingTruncated || coverage.atoms.truncated > 0 || input.styleFacts?.truncated === true,
+    truncated:
+      isSamplingTruncated ||
+      coverage.atoms.truncated > 0 ||
+      input.styleFacts?.truncated === true ||
+      input.workspaceFacts?.truncated === true ||
+      tokenSamplesTruncated,
   });
 
   const combinedViolations: (SpecViolation | TokensV2Violation)[] = [

@@ -56,10 +56,22 @@ function computeFlowRunsByAtomId(
       (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
     );
     const rows: VisualAtom[][] = [];
+    // Active open rows whose `ref.rect.bottom > atom.rect.top`, bounded to <= 64 entries so
+    // dense subpixel vertical stacks stay O(N) instead of O(N²).
+    const activeRows: VisualAtom[][] = [];
     for (const atom of byTop) {
+      let writeIdx = 0;
+      for (let i = 0; i < activeRows.length; i++) {
+        if (activeRows[i][0].rect.bottom > atom.rect.top) {
+          activeRows[writeIdx++] = activeRows[i];
+        }
+      }
+      activeRows.length = writeIdx;
+
       let placed = false;
-      for (let ri = rows.length - 1; ri >= 0; ri--) {
-        const row = rows[ri];
+      const scanStart = Math.max(0, activeRows.length - 64);
+      for (let ri = activeRows.length - 1; ri >= scanStart; ri--) {
+        const row = activeRows[ri];
         const ref = row[0];
         const minH = Math.min(ref.rect.height, atom.rect.height);
         if (minH > 0 && verticalOverlap(ref, atom) >= minH * 0.45) {
@@ -67,9 +79,13 @@ function computeFlowRunsByAtomId(
           placed = true;
           break;
         }
-        if (atom.rect.top - ref.rect.bottom > 40) break;
       }
-      if (!placed) rows.push([atom]);
+      if (!placed) {
+        const nextRow = [atom];
+        rows.push(nextRow);
+        if (activeRows.length >= 64) activeRows.shift();
+        activeRows.push(nextRow);
+      }
     }
 
     // Compute region-wide width spread across multi-item horizontal rows (for 2-item rows whose

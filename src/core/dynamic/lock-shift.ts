@@ -146,15 +146,41 @@ export function analyzeOverlayScrollLockShift(
         out.set(key, list[0]);
         continue;
       }
-      const ref = list[0];
-      const allSame = list.every(
-        (item) =>
-          Math.abs(item.rect.left - ref.rect.left) <= 0.01 &&
-          Math.abs(item.rect.top - ref.rect.top) <= 0.01 &&
-          Math.abs(item.rect.width - ref.rect.width) <= 0.01 &&
-          Math.abs(item.rect.height - ref.rect.height) <= 0.01,
-      );
-      out.set(key, allSame ? ref : null);
+      let minLeft = Number.POSITIVE_INFINITY;
+      let maxLeft = Number.NEGATIVE_INFINITY;
+      let minTop = Number.POSITIVE_INFINITY;
+      let maxTop = Number.NEGATIVE_INFINITY;
+      let minW = Number.POSITIVE_INFINITY;
+      let maxW = Number.NEGATIVE_INFINITY;
+      let minH = Number.POSITIVE_INFINITY;
+      let maxH = Number.NEGATIVE_INFINITY;
+      for (const item of list) {
+        if (item.rect.left < minLeft) minLeft = item.rect.left;
+        if (item.rect.left > maxLeft) maxLeft = item.rect.left;
+        if (item.rect.top < minTop) minTop = item.rect.top;
+        if (item.rect.top > maxTop) maxTop = item.rect.top;
+        if (item.rect.width < minW) minW = item.rect.width;
+        if (item.rect.width > maxW) maxW = item.rect.width;
+        if (item.rect.height < minH) minH = item.rect.height;
+        if (item.rect.height > maxH) maxH = item.rect.height;
+      }
+      const allSame =
+        maxLeft - minLeft <= 0.01 &&
+        maxTop - minTop <= 0.01 &&
+        maxW - minW <= 0.01 &&
+        maxH - minH <= 0.01;
+      if (!allSame) {
+        out.set(key, null);
+      } else {
+        const canonical = [...list].sort(
+          (a, b) =>
+            a.rect.left - b.rect.left ||
+            a.rect.top - b.rect.top ||
+            a.rect.width - b.rect.width ||
+            a.rect.height - b.rect.height,
+        )[0];
+        out.set(key, canonical);
+      }
     }
     return out;
   };

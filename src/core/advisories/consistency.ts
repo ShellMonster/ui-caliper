@@ -197,7 +197,7 @@ export function analyzeCrossViewConsistency(
   for (const [stratumKey, stratum] of sortedStrata) {
     const byInstance = new Map<string, CrossViewObservation[]>();
     for (const obs of stratum.items) {
-      const instKey = `${stratumKey}|${obs.pageKey}|${obs.surfaceKey}`;
+      const instKey = JSON.stringify([stratumKey, obs.pageKey, obs.surfaceKey]);
       const list = byInstance.get(instKey);
       if (list) list.push(obs);
       else byInstance.set(instKey, [obs]);
@@ -372,7 +372,7 @@ export function analyzeCrossViewConsistency(
             tplState.atomIdsByValue.set(onlyVal, valAtoms);
           }
           for (const it of measuredItems) {
-            valPairs.set(`${it.pageKey}\0${it.surfaceKey}`, {
+            valPairs.set(JSON.stringify([it.pageKey, it.surfaceKey]), {
               pageKey: it.pageKey,
               surfaceKey: it.surfaceKey,
             });

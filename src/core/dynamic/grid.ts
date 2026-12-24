@@ -154,6 +154,17 @@ export function analyzeGridUnexpectedHoles(
     }
     if (staggeredRows) continue;
 
+    // 1b. Reject staggered brick-layout horizontal tracks where adjacent column tracks overlap
+    //     within a single card width (e.g. row 0 at [0, 120, 240] and row 1 at [60, 180, 300]).
+    let overlappingCols = false;
+    for (let c = 1; c < colTracks.length; c++) {
+      if (colTracks[c] < colTracks[c - 1] + medW - ALIGN_TOL_PX) {
+        overlappingCols = true;
+        break;
+      }
+    }
+    if (overlappingCols) continue;
+
     // 2. Reject irregular column pitches
     if (colTracks.length >= 3) {
       const colPitches: number[] = [];
@@ -205,6 +216,31 @@ export function analyzeGridUnexpectedHoles(
       if (r > highestOccupiedRow) highestOccupiedRow = r;
     }
     if (hasCollision || occupiedCells.size !== group.length) continue;
+
+    // Reject staggered/offset-row brick layouts with zero cross-row vertical column alignment
+    // (every column populated by at most 1 row, or consecutive multi-item rows sharing 0 columns).
+    let maxColOcc = 0;
+    for (let c = 0; c < colCount; c++) {
+      if (colCounts[c] > maxColOcc) maxColOcc = colCounts[c];
+    }
+    if (maxColOcc < 2) continue;
+
+    let hasStaggeredDisjointRows = false;
+    for (let r = 1; r < rowCount; r++) {
+      if (rowCounts[r - 1] < 2 || rowCounts[r] < 2) continue;
+      let sharedCols = 0;
+      for (let c = 0; c < colCount; c++) {
+        if (occupiedCells.has((r - 1) * colCount + c) && occupiedCells.has(r * colCount + c)) {
+          sharedCols++;
+          break;
+        }
+      }
+      if (sharedCols === 0) {
+        hasStaggeredDisjointRows = true;
+        break;
+      }
+    }
+    if (hasStaggeredDisjointRows) continue;
 
     // Inspect non-last rows strictly within bounded cell-check budget
     let containerHoleCount = 0;

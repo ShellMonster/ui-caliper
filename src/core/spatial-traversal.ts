@@ -172,6 +172,12 @@ export interface TraversalSummary {
   readonly predicateCalls: number;
 }
 
+export function normalizeBudgetRemaining(value: number): number {
+  if (value === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.floor(value);
+}
+
 /**
  * Shared visit-bounded STR R-Tree traversal core backing `queryBounded`,
  * `nearestBounded`, and legacy `queryRectWithStats`.
@@ -181,13 +187,13 @@ export function runBoundedTraversal<T>(
   cfg: TraversalCallbacks<T>,
 ): TraversalSummary {
   const effMaxNodes = cfg.budget
-    ? Math.min(cfg.maxNodes, Math.max(0, Math.floor(cfg.budget.nodesRemaining)))
+    ? Math.min(cfg.maxNodes, normalizeBudgetRemaining(cfg.budget.nodesRemaining))
     : cfg.maxNodes;
   const effMaxEntries = cfg.budget
-    ? Math.min(cfg.maxEntries, Math.max(0, Math.floor(cfg.budget.entriesRemaining)))
+    ? Math.min(cfg.maxEntries, normalizeBudgetRemaining(cfg.budget.entriesRemaining))
     : cfg.maxEntries;
   const effMaxPredicateCalls = cfg.budget
-    ? Math.min(cfg.maxPredicateCalls, Math.max(0, Math.floor(cfg.budget.predicateCallsRemaining)))
+    ? Math.min(cfg.maxPredicateCalls, normalizeBudgetRemaining(cfg.budget.predicateCallsRemaining))
     : cfg.maxPredicateCalls;
 
   let nodesVisited = 0;
@@ -289,11 +295,17 @@ export function runBoundedTraversal<T>(
   }
 
   if (cfg.budget) {
-    cfg.budget.nodesRemaining = Math.max(0, cfg.budget.nodesRemaining - nodesVisited);
-    cfg.budget.entriesRemaining = Math.max(0, cfg.budget.entriesRemaining - entriesVisited);
+    cfg.budget.nodesRemaining = Math.max(
+      0,
+      normalizeBudgetRemaining(cfg.budget.nodesRemaining) - nodesVisited,
+    );
+    cfg.budget.entriesRemaining = Math.max(
+      0,
+      normalizeBudgetRemaining(cfg.budget.entriesRemaining) - entriesVisited,
+    );
     cfg.budget.predicateCallsRemaining = Math.max(
       0,
-      cfg.budget.predicateCallsRemaining - predicateCalls,
+      normalizeBudgetRemaining(cfg.budget.predicateCallsRemaining) - predicateCalls,
     );
   }
 
@@ -327,9 +339,9 @@ export function resolveEffectiveSpatialCaps(options: {
   const b = options.budget;
   if (!b) return { maxNodes: baseNodes, maxEntries: baseEntries, maxPred: basePred };
   return {
-    maxNodes: Math.min(baseNodes, Math.max(0, Math.floor(b.nodesRemaining))),
-    maxEntries: Math.min(baseEntries, Math.max(0, Math.floor(b.entriesRemaining))),
-    maxPred: Math.min(basePred, Math.max(0, Math.floor(b.predicateCallsRemaining))),
+    maxNodes: Math.min(baseNodes, normalizeBudgetRemaining(b.nodesRemaining)),
+    maxEntries: Math.min(baseEntries, normalizeBudgetRemaining(b.entriesRemaining)),
+    maxPred: Math.min(basePred, normalizeBudgetRemaining(b.predicateCallsRemaining)),
   };
 }
 
@@ -452,11 +464,17 @@ export function runForeignRectBounded<T>(
   const entriesVisited = Math.max(res.examined, entriesChecked);
   const predicateCalls = innerPred ? Math.max(res.predicateCalls, wrappedPredCalls) : 0;
   if (options.budget) {
-    options.budget.nodesRemaining = Math.max(0, options.budget.nodesRemaining - nodesVisited);
-    options.budget.entriesRemaining = Math.max(0, options.budget.entriesRemaining - entriesVisited);
+    options.budget.nodesRemaining = Math.max(
+      0,
+      normalizeBudgetRemaining(options.budget.nodesRemaining) - nodesVisited,
+    );
+    options.budget.entriesRemaining = Math.max(
+      0,
+      normalizeBudgetRemaining(options.budget.entriesRemaining) - entriesVisited,
+    );
     options.budget.predicateCallsRemaining = Math.max(
       0,
-      options.budget.predicateCallsRemaining - predicateCalls,
+      normalizeBudgetRemaining(options.budget.predicateCallsRemaining) - predicateCalls,
     );
   }
 
@@ -542,12 +560,20 @@ export function runForeignNearestBounded<T>(
   };
 
   const hit = index.queryNearestInDirection(origin, direction, wrappedPredicate, options.maxDistance);
+  const nodesAccounted = index.size > 0 ? 1 : 0;
   const entriesAccounted = Math.max(entriesChecked, index.size);
   if (options.budget) {
-    options.budget.entriesRemaining = Math.max(0, options.budget.entriesRemaining - entriesAccounted);
+    options.budget.nodesRemaining = Math.max(
+      0,
+      normalizeBudgetRemaining(options.budget.nodesRemaining) - nodesAccounted,
+    );
+    options.budget.entriesRemaining = Math.max(
+      0,
+      normalizeBudgetRemaining(options.budget.entriesRemaining) - entriesAccounted,
+    );
     options.budget.predicateCallsRemaining = Math.max(
       0,
-      options.budget.predicateCallsRemaining - predCalls,
+      normalizeBudgetRemaining(options.budget.predicateCallsRemaining) - predCalls,
     );
   }
 
@@ -557,7 +583,7 @@ export function runForeignNearestBounded<T>(
       best: null,
       complete: false,
       reason: entriesExceeded ? 'max-entries' : 'max-predicate-calls',
-      nodesVisited: 0,
+      nodesVisited: nodesAccounted,
       entriesVisited: entriesChecked,
       predicateCalls: predCalls,
     };
@@ -567,7 +593,7 @@ export function runForeignNearestBounded<T>(
     items: hit ? [hit] : [],
     best: hit,
     complete: true,
-    nodesVisited: 0,
+    nodesVisited: nodesAccounted,
     entriesVisited: entriesAccounted,
     predicateCalls: predCalls,
   };

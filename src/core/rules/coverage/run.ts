@@ -34,6 +34,8 @@ export interface RunCoverageResult {
   readonly verdicts: readonly ProbeVerdict[];
   readonly skips: readonly CoverageRuleSkip[];
   readonly truncated: boolean;
+  readonly attemptedCandidates: number;
+  readonly candidateLimit: number;
 }
 
 const DEFAULT_MAX_COVERAGE_CANDIDATES = 128;
@@ -111,11 +113,19 @@ export function runCoverage(
       compareCanonicalStrings(a.witnessId, b.witnessId),
   );
 
-  const truncated = allCandidates.length > maxCandidates || (ctx.witnesses.state === 'measured' && ctx.witnesses.truncated);
+  const budgetSkip = allSkips.some(
+    (s) => s.reason.includes('truncated') || s.reason.includes('budget-exhausted'),
+  );
+  const truncated =
+    allCandidates.length > maxCandidates ||
+    (ctx.witnesses.state === 'measured' && ctx.witnesses.truncated) ||
+    budgetSkip;
   return {
     candidates: allCandidates.slice(0, maxCandidates),
     verdicts: allVerdicts,
     skips: allSkips,
     truncated,
+    attemptedCandidates: allCandidates.length,
+    candidateLimit: maxCandidates,
   };
 }

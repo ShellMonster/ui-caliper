@@ -122,8 +122,27 @@ export function assemblePipelineAnalysis(
   advisories?: AdvisoryResult,
   comparisons?: StateComparisonResult,
   l1References?: readonly FocusReadabilityReferenceItem[],
+  geometryTruncated?: boolean,
 ): RailGridAnalysis | ExtendedRailGridAnalysis {
   const { analysis, totalAnalysisMs } = l0;
+  const effectiveCoverage: AnalysisCoverage =
+    geometryTruncated || (analysis.perf.truncation && !coverage.geometry.truncated)
+      ? {
+          ...coverage,
+          geometry: {
+            ...coverage.geometry,
+            truncated: true,
+            ...(analysis.perf.truncation
+              ? {
+                  truncation: {
+                    ...(coverage.geometry.truncation ?? {}),
+                    ...(analysis.perf.truncation ? { spacing: analysis.perf.truncation } : {}),
+                  },
+                }
+              : {}),
+          },
+        }
+      : coverage;
   // Findings embed full atom objects. Keep new adapter hints out of existing
   // T0 payloads while retaining the original atoms for the independent checks.
   const findingAtom = (atom: VisualAtom): VisualAtom => {
@@ -141,35 +160,41 @@ export function assemblePipelineAnalysis(
       })),
     }),
     perf: { ...analysis.perf, analysisTimeMs: totalAnalysisMs },
-    coverage,
+    coverage: effectiveCoverage,
   };
 
+  const MAX_GUIDELINE_ITEMS = 20;
   let guidelinesOut: RailGridAnalysis['guidelines'] | GuidelineAnalysisV2 | undefined =
     standards?.guidelines;
   if (l1References && l1References.length > 0) {
     if (guidelinesOut) {
+      const { skipReason: _staleSkip, ...restGuidelines } = guidelinesOut;
+      const mergedItems = [...guidelinesOut.items, ...l1References];
+      const overflow = Math.max(0, mergedItems.length - MAX_GUIDELINE_ITEMS);
       guidelinesOut = {
-        ...guidelinesOut,
+        ...restGuidelines,
         version: 2,
         state: 'measured',
-        items: [...guidelinesOut.items, ...l1References],
+        items: overflow > 0 ? mergedItems.slice(0, MAX_GUIDELINE_ITEMS) : mergedItems,
         coverage: {
           ...guidelinesOut.coverage,
           eligible: guidelinesOut.coverage.eligible + 1,
           evaluated: guidelinesOut.coverage.evaluated + 1,
+          truncated: guidelinesOut.coverage.truncated + overflow,
         },
       };
     } else {
+      const overflow = Math.max(0, l1References.length - MAX_GUIDELINE_ITEMS);
       guidelinesOut = {
         version: 2,
         profile: PLATFORM_PROFILES[ctx.platform],
         state: 'measured',
-        items: [...l1References],
+        items: overflow > 0 ? l1References.slice(0, MAX_GUIDELINE_ITEMS) : [...l1References],
         coverage: {
           eligible: 1,
           evaluated: 1,
           skipped: 0,
-          truncated: 0,
+          truncated: overflow,
         },
       };
     }

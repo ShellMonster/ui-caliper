@@ -177,9 +177,15 @@ function parseDimensionValue(
   };
 }
 
-function decodeJsonPointerSegment(seg: string): string {
-  // RFC 6901: unescape ~1 to / first, then ~0 to ~
-  return seg.replace(/~1/g, '/').replace(/~0/g, '~');
+function decodeJsonPointerSegment(seg: string, ref: string, path: string): string {
+  // RFC 6901 §6 (URI Fragment Representation): percent-decode octets FIRST, then unescape ~1 -> / and ~0 -> ~
+  let pctDecoded: string;
+  try {
+    pctDecoded = decodeURIComponent(seg);
+  } catch {
+    throw new RangeError(`Malformed percent-encoding in JSON Pointer $ref "${ref}" at "${path}"`);
+  }
+  return pctDecoded.replace(/~1/g, '/').replace(/~0/g, '~');
 }
 
 /**
@@ -199,7 +205,7 @@ function resolveLocalJsonPointerSegments(ref: string, path: string): readonly st
   }
   const decoded: string[] = [];
   for (const rawSeg of rawSegments) {
-    const seg = decodeJsonPointerSegment(rawSeg);
+    const seg = decodeJsonPointerSegment(rawSeg, ref, path);
     if (!seg || FORBIDDEN_KEYS.has(seg)) {
       throw new RangeError(`Forbidden or empty segment in $ref "${ref}" at "${path}"`);
     }
