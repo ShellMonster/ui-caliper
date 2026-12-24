@@ -23,13 +23,17 @@ import { restoreWatermarkOverlaysInBrowser } from '../programs/restoreWatermarkO
 import { waitAnimationFramesInBrowser } from '../programs/waitAnimationFramesInBrowser.js';
 import { withinBudget, type ScanBudget } from './budget.js';
 
+/** Minimum remaining view budget (ms) required before starting optional optical/overview/crop screenshots. */
+export const MIN_SCREENSHOT_BUDGET_MS = 1500;
+
 export async function capturePng(
   page: Page,
   budget?: ScanBudget,
   clip?: FindingCropArtifact['clip'],
   softReserveMs = 0,
+  enforceSoftTimeout = false,
 ) {
-  return withinBudget(budget, () => {
+  return withinBudget(budget, async () => {
     const rem = budget?.remaining();
     const timeout =
       rem !== undefined
@@ -37,7 +41,24 @@ export async function capturePng(
           ? rem - softReserveMs
           : rem
         : undefined;
-    return page.screenshot({ type: 'png', clip, timeout });
+    const shotPromise = page.screenshot({ type: 'png', clip, timeout });
+    if (!enforceSoftTimeout || timeout === undefined || softReserveMs <= 0 || rem === undefined || timeout >= rem) {
+      return shotPromise;
+    }
+    shotPromise.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        shotPromise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Screenshot timed out after ${timeout}ms (soft budget reserve)`));
+          }, timeout);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   });
 }
 
@@ -192,7 +213,7 @@ export async function captureDecodedForOpticalIfNeeded(
         return { scaleFactor: fallbackScaleFactor, watermarksIsolated, opticalSkipReason: outcome };
       }
     }
-    const rawPng = await capturePng(page, budget);
+    const rawPng = await capturePng(page, budget, undefined, 250, true);
     const decodedScreenshot = decodePng(rawPng);
     const scaleFactor =
       viewportWidth > 0 ? round2(decodedScreenshot.width / viewportWidth) : fallbackScaleFactor;

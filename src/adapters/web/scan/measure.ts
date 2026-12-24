@@ -38,6 +38,7 @@ import { errorText, timed, type OpenPageOptions, type ScanBudget } from './budge
 import {
   captureDecodedForOpticalIfNeeded,
   computePixelDemand,
+  MIN_SCREENSHOT_BUDGET_MS,
   needsCleanPixelCapture,
 } from './images.js';
 
@@ -320,12 +321,26 @@ export async function measureView(
     timings,
     'imageMs',
     async (): Promise<Awaited<ReturnType<typeof captureDecodedForOpticalIfNeeded>>> => {
+      const needsOpticalCapture = needsCleanPixelCapture(pixelDemand);
       if (tooLarge) {
         return {
           scaleFactor: dpr,
           watermarksIsolated: 0,
-          opticalSkipReason: needsCleanPixelCapture(pixelDemand) ? 'pixel-limit-exceeded' : undefined,
+          opticalSkipReason: needsOpticalCapture ? 'pixel-limit-exceeded' : undefined,
         };
+      }
+      if (needsOpticalCapture) {
+        const rem = budget?.remaining();
+        if (rem !== undefined && rem < MIN_SCREENSHOT_BUDGET_MS) {
+          imageErrors.push(
+            `optical: skipped (tight remaining budget ${rem}ms < ${MIN_SCREENSHOT_BUDGET_MS}ms)`,
+          );
+          return {
+            scaleFactor: dpr,
+            watermarksIsolated: 0,
+            opticalSkipReason: 'screenshot-failed',
+          };
+        }
       }
       try {
         return await captureDecodedForOpticalIfNeeded(
@@ -548,7 +563,7 @@ export async function measureView(
       }
       return;
     }
-    const minShotBudgetMs = 1500;
+    const minShotBudgetMs = MIN_SCREENSHOT_BUDGET_MS;
     if (saveOverview && options.screenshotPath) {
       try {
         const rem = budget?.remaining();

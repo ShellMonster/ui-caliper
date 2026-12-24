@@ -63,9 +63,27 @@ describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
     const fragBeforeQ = sanitizeRouteUrlForProvenance(
       'https://app.example.test/app#access_token=FAKEFRAG?tab=ok',
     );
-    expect(fragBeforeQ).not.toContain('FAKEFRAG');
-    expect(fragBeforeQ).not.toContain('access_token');
-    expect(fragBeforeQ).toContain('tab=ok');
+    expect(fragBeforeQ).toBe('https://app.example.test/app');
+
+    const bareOpaqueFrag = sanitizeRouteUrlForProvenance(
+      'https://app.example.test/app#longOpaqueFragmentToken1234567890',
+    );
+    expect(bareOpaqueFrag).toBe('https://app.example.test/app');
+
+    const smsResetCodes = sanitizeRouteUrlForProvenance(
+      'https://app.example.test/search?q=http&verificationCode=FAKESMS&resetCode=FAKERESET',
+    );
+    expect(smsResetCodes).toBe('https://app.example.test/search?q=http');
+
+    const nestedRedirects = sanitizeRouteUrlForProvenance(
+      'https://app.example.test/app?next=%2Fcb%3Faccess_token%3DFAKENESTED#/route?returnTo=%2Fcb%3Fcode%3DFAKECODE',
+    );
+    expect(nestedRedirects).toBe('https://app.example.test/app#/route');
+
+    const cleanSpaRoute = sanitizeRouteUrlForProvenance(
+      'https://app.example.test/app?q=http#/en-US/form',
+    );
+    expect(cleanSpaRoute).toBe('https://app.example.test/app?q=http#/en-US/form');
 
     const fragAfterQ = sanitizeRouteUrlForProvenance(
       'https://app.example.test/app#/route?email=sample@example.test&tab=ok',
@@ -84,8 +102,8 @@ describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
     // Real Chromium end-to-end 200 + 503 report.json verification
     const outDir = mkdtempSync(join(tmpdir(), 'caliper-pr3-privacy-'));
     try {
-      const okUrl = `${baseUrl}/ok?email=sample@example.test&key=SECRETKEY&tab=ok#access_token=FAKEFRAG?email=frag@example.test&view=2`;
-      const failUrl = `${baseUrl}/fail-503?api_key=SECRET503&email=err@example.test&tab=err#access_token=FRAG503?email=errfrag@example.test&view=5`;
+      const okUrl = `${baseUrl}/ok?q=http&verificationCode=FAKESMS&resetCode=FAKERESET&next=%2Fcb%3Faccess_token%3DFAKENESTED#/en-US/form?returnTo=%2Fcb%3Fcode%3DFAKECODE&view=2`;
+      const failUrl = `${baseUrl}/fail-503?api_key=SECRET503&email=err@example.test&tab=err#longOpaqueFragmentToken1234567890`;
       const res = await scanUrls({
         urls: [okUrl, failUrl],
         viewports: [VIEWPORT_PRESETS['13inch']],
@@ -96,24 +114,24 @@ describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
       expect(res.reportJsonPath).toBeTruthy();
       const rawJson = readFileSync(res.reportJsonPath!, 'utf8');
       for (const forbidden of [
-        'sample@example.test',
-        'frag@example.test',
+        'FAKESMS',
+        'FAKERESET',
+        'FAKENESTED',
+        'FAKECODE',
         'err@example.test',
-        'errfrag@example.test',
-        'SECRETKEY',
         'SECRET503',
-        'FAKEFRAG',
-        'FRAG503',
+        'longOpaqueFragmentToken1234567890',
+        'verificationCode',
+        'resetCode',
+        'returnTo',
         'access_token',
         'api_key',
       ]) {
         expect(rawJson).not.toContain(forbidden);
       }
-      expect(res.results[0].provenance?.key.requested).toContain('tab=ok');
-      expect(res.results[0].provenance?.key.requested).toContain('view=2');
+      expect(res.results[0].provenance?.key.requested).toContain('?q=http#/en-US/form?view=2');
       expect(res.results[1].httpStatus).toBe(503);
-      expect(res.results[1].provenance?.key.requested).toContain('tab=err');
-      expect(res.results[1].provenance?.key.requested).toContain('view=5');
+      expect(res.results[1].provenance?.key.requested).toBe(`${baseUrl}/fail-503?tab=err`);
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }
@@ -304,34 +322,95 @@ describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
       });
       expect(tpSweep.analysis.crushes.length).toBe(1);
       expect(tpSweep.analysis.crushes[0].crushedAtWidth).toBe(768);
+
+      // Positive TP with cloneNode(true) replacement of unique #save across 1024/768/430 (340 -> 140 -> 320)
+      await page.setContent(`
+        <!doctype html>
+        <html>
+          <head>
+            <style>
+              body { margin: 24px; font-family: sans-serif; }
+              #save { width: 340px; height: 36px; }
+              @media (max-width: 900px) and (min-width: 600px) {
+                #save { width: 140px; }
+              }
+              @media (max-width: 599px) {
+                #save { width: 320px; }
+              }
+            </style>
+          </head>
+          <body>
+            <main>
+              <div id="host"><button id="save" data-testid="save" type="button">Save</button></div>
+            </main>
+            <script>
+              window.addEventListener('resize', () => {
+                const oldBtn = document.getElementById('save');
+                if (oldBtn && oldBtn.parentNode) {
+                  oldBtn.parentNode.replaceChild(oldBtn.cloneNode(true), oldBtn);
+                }
+              });
+            </script>
+          </body>
+        </html>
+      `);
+      const clonedSweep = await runResponsiveSweep(page, {
+        baseWidths: [1024, 768, 430],
+        maxWidths: 3,
+        settleMs: 10,
+        lang: 'en',
+      });
+      expect(clonedSweep.analysis.crushes.length).toBe(1);
+      expect(clonedSweep.analysis.crushes[0].crushedAtWidth).toBe(768);
     } finally {
       await page.close();
     }
   }, 25_000);
 
-  it('Item 5 (Real Chromium): timeoutMs=1300 + captureScreenshots=always honors <1500ms screenshot budget threshold cleanly', async () => {
+  it('Item 5 (Real Chromium): timeoutMs=1300 (with default optical enabled!) and stalled optical screenshot both degrade gracefully into imageErrors + phase:complete', async () => {
     const outDir = mkdtempSync(join(tmpdir(), 'caliper-pr3-budget1300-'));
     try {
+      // (a) timeoutMs=1300 with default checkPillOptical=true + captureScreenshots='always'
       const res = await scanUrls({
         urls: [baseUrl],
         viewports: [VIEWPORT_PRESETS['13inch']],
         outDir,
         timeoutMs: 1300,
         captureScreenshots: 'always',
-        checkPillOptical: false,
       });
       const view = res.results[0];
       expect(view.phase).toBe('complete');
       expect(view.error).toBeUndefined();
       expect(view.screenshotPath).toBeUndefined();
+      expect(view.opticalSkipReason).toBe('screenshot-failed');
       expect(view.analysis.metrics.totalAtoms).toBeGreaterThan(0);
+      expect(
+        view.imageErrors?.some((e) => /optical: skipped \(tight remaining budget .* < 1500ms\)/.test(e)),
+      ).toBe(true);
       expect(
         view.imageErrors?.some((e) => /overview: skipped \(tight remaining budget .* < 1500ms\)/.test(e)),
       ).toBe(true);
+
+      // (b) Stalled optical screenshot at timeoutMs=2500 with default optical enabled degrades via soft reserve
+      const stalledRes = await scanUrls({
+        urls: [baseUrl],
+        viewports: [VIEWPORT_PRESETS['13inch']],
+        timeoutMs: 2500,
+        captureScreenshots: 'never',
+        beforeScan: async (p) => {
+          p.screenshot = () => new Promise<Buffer>(() => {});
+        },
+      });
+      const stalledView = stalledRes.results[0];
+      expect(stalledView.phase).toBe('complete');
+      expect(stalledView.error).toBeUndefined();
+      expect(stalledView.opticalSkipReason).toBe('screenshot-failed');
+      expect(stalledView.analysis.metrics.totalAtoms).toBeGreaterThan(0);
+      expect(stalledView.imageErrors?.some((e) => /optical:.*timed out/i.test(e))).toBe(true);
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }
-  }, 20_000);
+  }, 25_000);
 
   it('Item 6 (Real Chromium): hidden-ancestor <canvas> inside KPI card never sets isMediaOrCodeCard or suppresses card-padding-inconsistent', async () => {
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });

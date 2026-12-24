@@ -11,14 +11,15 @@ export const LOCAL_CDP_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'local
 
 const DEVTOOLS_PATH_RE = /(\/devtools\/(?:browser|page)\/)[^/?#\s'"`]+/gi;
 const SENSITIVE_QUERY_PARAM_RE =
-  /([?&][^=&\s'"`#<>]*?(?:email|e[-_]?mail|apikey|api[_-]?key|token|key|auth|secret|session|password|passwd|pwd|sig|signature|jwt|code|state|nonce|cookie|credential|bearer|oauth|otp)[^=&\s'"`#<>]*=)[^&\s'"`#<>)]+/gi;
+  /([?&][^=&\s'"`#<>]*?(?:code|token|secret|key|pass|pwd|auth|otp|pin|email|mail|phone|user|session|sid|cookie|jwt|sig|nonce|state|ticket|grant|cred|bearer|csrf|xsrf|verify|reset|invite|magic|next|return|redirect|continue|callback|url|uri|oauth|private)[^=&\s'"`#<>]*=)[^&\s'"`#<>)]+/gi;
 const SENSITIVE_PARAM_NAME_RE =
-  /(?:^|[_.-])(?:email|e[-_]?mail|key|api[-_]?key|apikey|token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret|password|passwd|pwd|pass|auth|authorization|jwt|bearer|session|sess|sid|cookie|credential|cred|sig|signature|hmac|nonce|private|client[-_]?secret|access|refresh|oauth|otp|code|state|csrf|xsrf|ticket|pin|ssn|phone|tel|mobile)(?:$|[_.-])|(?:email|e[-_]?mail|token|secret|password|passwd|pwd|auth|api[_-]?key|apikey|jwt|bearer|session|cookie|credential|signature|nonce|oauth|private|access[_-]?key|secret[_-]?key|client[_-]?key)/i;
+  /(?:code|token|secret|key|pass|pwd|auth|otp|pin|email|mail|phone|tel|mobile|user|session|sid|cookie|jwt|sig|nonce|state|ticket|grant|cred|bearer|csrf|xsrf|verify|reset|invite|magic|next|return|redirect|continue|callback|url|uri|oauth|private|access|refresh|ssn|hmac|login|account)/i;
 const EMAIL_VALUE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const EMAIL_GLOBAL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const NESTED_OR_PII_VALUE_RE = /[?=@]|:\/\//;
 const AUTH_SCHEME_VALUE_RE = /^(?:bearer|basic)\s+\S+/i;
 const JWT_VALUE_RE = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
-const HIGH_ENTROPY_SECRET_RE = /^[A-Za-z0-9._~+/-]{24,}=*$/;
+const OPAQUE_TOKEN_VALUE_RE = /^[A-Za-z0-9._~+/-]{24,}=*$/;
 const LOCAL_CDP_HOST_PORT_RE = /\b(?:127\.0\.0\.1|localhost|\[?::1\]?):\d+\b/gi;
 
 function safeDecodeComponent(raw: string): string {
@@ -31,20 +32,22 @@ function safeDecodeComponent(raw: string): string {
 
 function isSensitiveValue(value: string): boolean {
   if (!value) return false;
+  if (NESTED_OR_PII_VALUE_RE.test(value)) return true;
   if (EMAIL_VALUE_RE.test(value)) return true;
   if (AUTH_SCHEME_VALUE_RE.test(value)) return true;
   if (JWT_VALUE_RE.test(value)) return true;
-  if (HIGH_ENTROPY_SECRET_RE.test(value) && /[A-Za-z]/.test(value) && /[0-9]/.test(value)) {
-    return true;
-  }
+  if (OPAQUE_TOKEN_VALUE_RE.test(value)) return true;
   return false;
 }
 
 function isSensitiveParam(key: string, value: string): boolean {
   const decodedKey = safeDecodeComponent(key);
   const decodedVal = safeDecodeComponent(value);
+  const doubleDecodedVal = safeDecodeComponent(decodedVal);
   if (SENSITIVE_PARAM_NAME_RE.test(key) || SENSITIVE_PARAM_NAME_RE.test(decodedKey)) return true;
-  if (isSensitiveValue(value) || isSensitiveValue(decodedVal)) return true;
+  if (isSensitiveValue(value) || isSensitiveValue(decodedVal) || isSensitiveValue(doubleDecodedVal)) {
+    return true;
+  }
   return false;
 }
 
@@ -71,7 +74,7 @@ function sanitizePathLikeSegment(segment: string): string {
   } else {
     out = out.replace(EMAIL_GLOBAL_RE, '<redacted>');
   }
-  // Redact inline key=value tokens embedded in slash/semicolon path segments (e.g. `#/cb/token=SECRET`)
+  // Redact inline key=value tokens embedded in slash path segments (e.g. `#/cb/token=SECRET`)
   if (out.includes('=')) {
     out = out
       .split('/')
@@ -88,20 +91,14 @@ function sanitizePathLikeSegment(segment: string): string {
 function sanitizeHashRoute(rawHash: string): string {
   if (!rawHash || rawHash === '#') return '';
   const body = rawHash.slice(1);
+  // Only preserve clean SPA route paths starting with `#/`; strip all bare non-route fragments
+  // (`#access_token=...`, `#longOpaqueToken`, `#section`, etc.).
+  if (!body.startsWith('/')) return '';
   const parts = body.split('?');
-  const rawHead = parts[0] ?? '';
+  const rawRoutePath = parts[0] ?? '';
   const rawQueries = parts.slice(1);
 
-  let safeHead = '';
-  if (rawHead) {
-    // OAuth-style `#access_token=SECRET` or `#access_token=SECRET?tab=ok` (no leading slash)
-    if (rawHead.includes('=') && !rawHead.startsWith('/')) {
-      safeHead = sanitizeParamList(rawHead);
-    } else {
-      safeHead = sanitizePathLikeSegment(rawHead);
-    }
-  }
-
+  const safeHead = sanitizePathLikeSegment(rawRoutePath);
   const safeQueryParts: string[] = [];
   for (const q of rawQueries) {
     const cleaned = sanitizeParamList(q);

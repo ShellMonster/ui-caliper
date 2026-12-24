@@ -57,20 +57,31 @@ export interface ResponsiveSweepRunResult {
   readonly trailingWindowSize: number;
 }
 
-function buildSweepAtomIdentity(atom: {
-  domNodeId?: string;
-  testId?: string;
-  selector: string;
-  kind: string;
-  regionId?: string;
-  text?: string;
-  label?: string;
-}): string {
-  if (atom.domNodeId) return `el:${atom.domNodeId}`;
-  if (atom.testId) return `test:${atom.testId}`;
-  if (atom.selector.startsWith('#') && !atom.selector.includes(' ')) {
+function buildSweepAtomIdentity(
+  atom: {
+    domNodeId?: string;
+    testId?: string;
+    selector: string;
+    kind: string;
+    regionId?: string;
+    text?: string;
+    label?: string;
+  },
+  uniqueTestIds: ReadonlySet<string>,
+  uniqueIdSelectors: ReadonlySet<string>,
+): string {
+  // Prioritize document-unique `data-testid` or `#id` FIRST (verified unique at this width) so
+  // framework/cloneNode replacements of a unique control remain matched across widths, falling
+  // back to persistent live `WeakMap<Element, string>` identity when no unique id/testId exists.
+  if (atom.testId && uniqueTestIds.has(atom.testId)) return `test:${atom.testId}`;
+  if (
+    atom.selector.startsWith('#') &&
+    !atom.selector.includes(' ') &&
+    uniqueIdSelectors.has(atom.selector)
+  ) {
     return `${atom.kind}:${atom.selector}`;
   }
+  if (atom.domNodeId) return `el:${atom.domNodeId}`;
   const normText = (atom.text ?? atom.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
   const region = atom.regionId ?? '';
   return normText
@@ -186,13 +197,29 @@ export async function runResponsiveSweep(
       };
       widthMetrics.push(scalarMetrics);
 
+      // Count `data-testid` and `#id` occurrences across ALL extracted atoms at this width
+      // so only strictly unique explicit identifiers take precedence over live Element identity.
+      const testIdCounts = new Map<string, number>();
+      const idSelCounts = new Map<string, number>();
+      for (let i = 0; i < extracted.atoms.length; i++) {
+        const a = extracted.atoms[i];
+        if (a.testId) testIdCounts.set(a.testId, (testIdCounts.get(a.testId) ?? 0) + 1);
+        if (a.selector.startsWith('#') && !a.selector.includes(' ')) {
+          idSelCounts.set(a.selector, (idSelCounts.get(a.selector) ?? 0) + 1);
+        }
+      }
+      const uniqueTestIds = new Set<string>();
+      for (const [k, c] of testIdCounts) if (c === 1) uniqueTestIds.add(k);
+      const uniqueIdSelectors = new Set<string>();
+      for (const [k, c] of idSelCounts) if (c === 1) uniqueIdSelectors.add(k);
+
       // Keep bounded atom summaries (at most 128 primary controls/cards) ONLY inside the 3-slot sliding window
       const atomSummaries: SweepAtomSummary[] = [];
       for (let i = 0; i < extracted.atoms.length && atomSummaries.length < 128; i++) {
         const a = extracted.atoms[i];
         if (a.kind !== 'card' && a.kind !== 'control') continue;
         atomSummaries.push({
-          identity: buildSweepAtomIdentity(a),
+          identity: buildSweepAtomIdentity(a, uniqueTestIds, uniqueIdSelectors),
           selector: a.selector,
           kind: a.kind,
           rect: a.rect,
