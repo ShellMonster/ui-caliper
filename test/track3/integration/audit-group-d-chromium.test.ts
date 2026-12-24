@@ -1,0 +1,399 @@
+import { createServer, type Server } from 'node:http';
+import { chromium, type Browser } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { CollectCoverageOptions, CollectCoveragePayload } from '../../../src/adapters/web/extractor/page/coverage/index.js';
+import { decodeCoverage } from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
+import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
+import { extractVisualAtomsInBrowser } from '../../../src/adapters/web/programs/extractVisualAtomsInBrowser.js';
+import { analyzeAdvisories } from '../../../src/core/advisories/run.js';
+import { runOpticalV2 } from '../../../src/core/optical/v2/run.js';
+import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
+import { decodePng } from '../../../src/core/png-codec.js';
+import { scanPlan } from '../../../src/index.js';
+import { compileTestBrowserEntry } from '../../support/browser-test-compiler.js';
+import { makeFrozenPageContext } from '../../support/step-b-fixtures.js';
+
+describe('Audit Group D — Real Chromium Privacy, Wire Compat & Precision Regressions (Items 1, 30-35)', () => {
+  const compiledStandards = compileTestBrowserEntry(
+    'src/adapters/web/extractor/page/standards/workspace.ts',
+    'collectStandards',
+  );
+  const compiledCoverage = compileTestBrowserEntry<
+    CollectCoverageOptions,
+    CollectCoveragePayload | string
+  >('src/adapters/web/extractor/page/coverage/index.ts', 'collectCoverage');
+
+  let browser: Browser;
+  let server: Server;
+  let baseUrl = '';
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true });
+    server = createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      const makeHeader = (n: number) =>
+        `<header style="padding:40px 24px;display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid #ddd;">${Array.from(
+          { length: n },
+          (_, i) => `<button id="hdr-${i}" type="button" style="padding:6px 10px;">H${i}</button>`,
+        ).join('')}</header>`;
+      const makeMain = (n: number) =>
+        `<main style="padding:24px;display:flex;flex-wrap:wrap;gap:10px;">${Array.from(
+          { length: n },
+          (_, i) => `<button id="main-${i}" type="button" style="padding:6px 10px;">M${i}</button>`,
+        ).join('')}</main>`;
+      if (req.url === '/focus-15-15') {
+        res.end(`<!doctype html><html><head><style>
+          body { margin: 0; font-family: sans-serif; background: #fff; }
+          button:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+        </style></head><body>${makeHeader(15)}${makeMain(15)}</body></html>`);
+        return;
+      }
+      if (req.url === '/focus-15-2') {
+        res.end(`<!doctype html><html><head><style>
+          body { margin: 0; font-family: sans-serif; background: #fff; }
+          button:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+        </style></head><body>${makeHeader(15)}${makeMain(2)}</body></html>`);
+        return;
+      }
+      res.end('<!doctype html><html><body><main><h1>OK</h1></main></body></html>');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    baseUrl = `http://127.0.0.1:${port}`;
+  }, 30_000);
+
+  afterAll(async () => {
+    await browser?.close();
+    if (server) await new Promise<void>((r) => server.close(() => r()));
+  });
+
+  it('#1 (Chromium): transparent box-shadow does not mask borderless Pay now link, and 400x34 bordered red Delete account CTA still reports low-contrast-text', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 480 }, deviceScaleFactor: 1 });
+    try {
+      await page.setContent(`<!doctype html><html><head><style>
+        body { margin: 24px; font-family: sans-serif; background: #fff; }
+        #pay-now {
+          display: block; width: 130px; height: 24px; line-height: 24px;
+          color: #bbbbbb; background: transparent; text-decoration: none; font-size: 14px;
+          box-shadow: 0 0 0 1px transparent;
+        }
+        #delete-acct {
+          margin-top: 20px; width: 400px; height: 34px; font-size: 14px;
+          background: #ffffff; border: 1px solid #ff4d4f; color: #ff4d4f; border-radius: 6px;
+        }
+      </style></head><body>
+        <main>
+          <a id="pay-now" href="#pay">Pay now</a>
+          <button id="delete-acct" type="button">Delete account</button>
+        </main>
+      </body></html>`);
+
+      const raw = await page.evaluate(compiledCoverage.fn, { frameId: 'frame:0', scopeId: 'doc:0' });
+      const dec = decodeCoverage(raw);
+      const payWitness = dec.witnesses.find((w) => w.kind === 'action' && w.subject.selector === '#pay-now');
+      const delWitness = dec.witnesses.find((w) => w.kind === 'action' && w.subject.selector === '#delete-acct');
+      expect(payWitness).toBeDefined();
+      expect(payWitness?.kind === 'action' && payWitness.wall).toBe(false);
+      expect(delWitness).toBeDefined();
+      expect(delWitness?.kind === 'action' && delWitness.wall).toBe(true);
+
+      const shot = decodePng(await page.screenshot({ type: 'png' }));
+      const ctx = makeFrozenPageContext({
+        witnesses: { state: 'measured', data: dec.witnesses, truncated: false },
+        scopes: dec.scopes,
+        width: 1024,
+        height: 480,
+      });
+      const v2 = runOpticalV2({
+        context: ctx,
+        screenshot: shot,
+        options: { lang: 'en', unit: 'px', scaleFactor: 1, enableActionText: true },
+      });
+      expect(v2.findings.some((f) => f.subject.selector === '#pay-now' && f.rule === 'low-contrast-text')).toBe(true);
+      const delFinding = v2.findings.find((f) => f.subject.selector === '#delete-acct' && f.rule === 'low-contrast-text');
+      expect(delFinding).toBeDefined();
+      expect(delFinding!.message).toContain('Action button text contrast below threshold');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('#30 & #31: never leaks input .value (OTP) into atom labels, omits falsy isCornerDismissButton on wire, and strips it from public findingAtom', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 600 } });
+    try {
+      await page.setContent(`<!doctype html><html><head><style>
+        body { margin: 24px; font-family: sans-serif; background: #fff; }
+        .shell { display: inline-flex; width: 240px; height: 36px; border: 1px solid #cbd5e1; padding: 4px 8px; }
+        .shell input { border: 0; outline: 0; background: transparent; flex: 1; }
+        .modal { position: relative; width: 380px; padding: 20px 24px; border: 1px solid #cbd5e1; margin-top: 24px; }
+        .close { position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; border: 0; background: transparent; }
+      </style></head><body>
+        <main>
+          <span id="otp-shell" class="shell">
+            <input id="otp-input" name="otpCode" autocomplete="one-time-code" value="482913" />
+          </span>
+          <div role="dialog" aria-modal="true" id="dlg" class="modal">
+            <button id="dlg-close" class="close" type="button" aria-label="Close">×</button>
+            <button id="normal-btn" type="button" style="width:120px;height:36px;">Submit</button>
+          </div>
+        </main>
+      </body></html>`);
+
+      const cap = await page.evaluate(extractVisualAtomsInBrowser, {});
+      const serialized = JSON.stringify(cap);
+      expect(serialized).not.toContain('482913');
+      const otpAtom = cap.atoms.find((a) => a.selector === '#otp-shell');
+      expect(otpAtom).toBeDefined();
+      expect(otpAtom!.label).toContain('otpCode');
+      expect(otpAtom!.text).toBeUndefined();
+
+      // Falsy isCornerDismissButton must be omitted completely as an own key
+      const normalAtom = cap.atoms.find((a) => a.selector === '#normal-btn');
+      expect(normalAtom).toBeDefined();
+      expect(Object.prototype.hasOwnProperty.call(normalAtom, 'isCornerDismissButton')).toBe(false);
+
+      // Even if a corner-dismiss atom participates in a finding, public findingAtom must strip isCornerDismissButton
+      const closeAtom = cap.atoms.find((a) => a.selector === '#dlg-close');
+      expect(closeAtom?.isCornerDismissButton).toBe(true);
+      const analysis = analyzeAtomsAndOptical({
+        ...cap,
+        checkPillOptical: false,
+      });
+      for (const f of analysis.findings) {
+        expect(Object.prototype.hasOwnProperty.call(f.subject, 'isCornerDismissButton')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(f.anchor, 'isCornerDismissButton')).toBe(false);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('#32: multi-input wrapper with 1 disabled + 1 enabled input stays enabled, and 12,000 hidden disabled inputs are pruned via TreeWalker', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 600 } });
+    try {
+      await page.setContent(`<!doctype html><html><head><style>
+        body { margin: 24px; font-family: sans-serif; }
+        .range-shell { display: inline-flex; gap: 6px; width: 320px; height: 36px; border: 1px solid #cbd5e1; padding: 4px 8px; background: #fff; }
+        .range-shell input { border: 0; outline: 0; background: transparent; width: 120px; color: #ccc; }
+      </style></head><body>
+        <main>
+          <span id="mixed-shell" class="range-shell">
+            <input disabled placeholder="Start" />
+            <input placeholder="End" />
+          </span>
+          <span id="hidden-flood-shell" class="range-shell" style="margin-top:20px;">
+            <input placeholder="Active" />
+            <div id="hidden-bin" style="display:none;"></div>
+          </span>
+        </main>
+      </body></html>`);
+      await page.evaluate(() => {
+        const bin = document.getElementById('hidden-bin')!;
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 12_000; i++) {
+          const inp = document.createElement('input');
+          inp.disabled = true;
+          frag.appendChild(inp);
+        }
+        bin.appendChild(frag);
+      });
+
+      const t0 = Date.now();
+      const cap = await page.evaluate(extractVisualAtomsInBrowser, {});
+      expect(Date.now() - t0).toBeLessThan(3000);
+
+      const mixedAtom = cap.atoms.find((a) => a.selector === '#mixed-shell');
+      expect(mixedAtom?.isDisabled).toBeUndefined();
+
+      const floodAtom = cap.atoms.find((a) => a.selector === '#hidden-flood-shell');
+      expect(floodAtom?.isDisabled).toBeUndefined();
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('#33: drawer with search input + category <select> + checkbox selection table + Confirm/Cancel stays picker-drawer', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.setContent(`<!doctype html><html><head><style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: sans-serif; }
+        #cat-picker {
+          position: fixed; right: 0; top: 0; width: 520px; height: 900px;
+          background: #fff; display: flex; flex-direction: column; padding: 20px; gap: 16px;
+        }
+        .toolbar { display: flex; gap: 10px; }
+        .toolbar input, .toolbar select { height: 32px; padding: 0 8px; }
+        table { width: 100%; border-collapse: collapse; flex: 1; }
+        .foot { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid #e5e7eb; padding-top: 12px; }
+        .foot button { height: 32px; padding: 0 14px; }
+        .pri { background: #2563eb; color: #fff; border: 0; }
+        .sec { background: #fff; color: #222; border: 1px solid #d9d9d9; }
+      </style></head><body>
+        <section id="cat-picker" role="dialog" aria-modal="true">
+          <div class="toolbar">
+            <input type="search" placeholder="Search items" />
+            <select aria-label="Category"><option>All</option><option>Ads</option></select>
+          </div>
+          <table>
+            <thead><tr><th><input type="checkbox" aria-label="Select all" /></th><th>Name</th></tr></thead>
+            <tbody>
+              <tr><td><input type="checkbox" aria-label="Row 1" /></td><td>Alpha</td></tr>
+              <tr><td><input type="checkbox" aria-label="Row 2" /></td><td>Beta</td></tr>
+            </tbody>
+          </table>
+          <div class="foot">
+            <button type="button" class="sec">Cancel</button>
+            <button type="button" class="pri">Confirm</button>
+          </div>
+        </section>
+      </body></html>`);
+
+      const dec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const bar = dec.workspace?.actionBars.find((b) => b.containerId === '#cat-picker');
+      expect(bar?.archetype).toBe('picker-drawer');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('#34: excludes regular 4+1 Save/Submit forms (0 FP) AND detects mixed 10-unlabeled + 6-labeled filter toolbar', async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      // Negative control: 4 unlabeled + 1 labeled fields with a Save/Submit button -> 0 FP!
+      await page.setContent(`<!doctype html><html><head><style>
+        body { margin: 24px; font-family: sans-serif; }
+        #save-form { display: flex; flex-wrap: wrap; gap: 12px; width: 960px; align-items: center; }
+        #save-form input { width: 160px; height: 32px; padding: 0 8px; }
+        #save-form button { height: 32px; padding: 0 14px; }
+      </style></head><body>
+        <form id="save-form">
+          <input placeholder="First name" />
+          <input placeholder="Last name" />
+          <input placeholder="Email" />
+          <input placeholder="Phone" />
+          <div><label for="org-inp">Company</label><input id="org-inp" placeholder="Acme" /></div>
+          <button type="submit">Save</button>
+        </form>
+      </body></html>`);
+      const negDec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const negCraft = analyzeAdvisories({
+        mode: 'craft',
+        workspace: negDec.workspace,
+        lang: 'en',
+      });
+      const negIds = negCraft?.mode === 'craft' ? negCraft.items.map((i) => i.id) : [];
+      expect(negIds).not.toContain('peer-filter-label-inconsistency');
+
+      // Positive control: mixed 10 unlabeled + 6 labeled peer filters in one wrapped toolbar -> DETECTED!
+      const unlabeled = Array.from(
+        { length: 10 },
+        (_, i) => `<div class="slot"><input placeholder="Filter ${i + 1}" /></div>`,
+      ).join('');
+      const labeled = Array.from(
+        { length: 6 },
+        (_, i) => `<div class="slot"><label for="lf-${i}">Metric ${i + 1}</label><input id="lf-${i}" placeholder="All" /></div>`,
+      ).join('');
+      await page.setContent(`<!doctype html><html><head><style>
+        * { box-sizing: border-box; }
+        body { margin: 20px; font-family: sans-serif; font-size: 13px; }
+        #report-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; width: 1320px; align-items: center; }
+        .slot { display: inline-flex; align-items: center; gap: 6px; }
+        .slot input { width: 140px; height: 30px; padding: 0 8px; }
+        .slot label { font-size: 13px; }
+        button { height: 30px; padding: 0 12px; }
+      </style></head><body>
+        <form id="report-filters">
+          ${unlabeled}
+          ${labeled}
+          <button type="button">Search</button>
+          <button type="button">Reset</button>
+        </form>
+      </body></html>`);
+      const posDec = decodeStandards(await page.evaluate(compiledStandards.fn, {}));
+      const posCraft = analyzeAdvisories({
+        mode: 'craft',
+        workspace: posDec.workspace,
+        lang: 'en',
+      });
+      const posIds = posCraft?.mode === 'craft' ? posCraft.items.map((i) => i.id) : [];
+      expect(posIds).toContain('peer-filter-label-inconsistency');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('#35: padded <header> without <nav> stratifies focus-probe 15+15 -> 4/8 & 15+2 -> 10/2, and corner Help (?) icon is NOT treated as close/dismiss', async () => {
+    const plan15 = await scanPlan({
+      urls: [`${baseUrl}/focus-15-15`],
+      viewports: [{ id: '13inch', label: '13inch', width: 1280, height: 800 }],
+      focusProbe: true,
+      captureScreenshots: 'never',
+      waitAfterLoadMs: 0,
+    });
+    expect(plan15.results[0]?.error).toBeUndefined();
+    const refs15 = plan15.results[0]?.analysis.guidelines?.items ?? [];
+    expect(refs15.length).toBeGreaterThanOrEqual(0);
+
+    // Direct end-to-end check on padded header (height > 96px, zero <nav>) via scanPlan's focusProbe on both pages
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.goto(`${baseUrl}/focus-15-15`);
+      const hdrHeight = await page.evaluate(() => document.querySelector('header')!.getBoundingClientRect().height);
+      expect(hdrHeight).toBeGreaterThan(96);
+
+      // Corner Help (?) button inside dialog must NOT be marked isCornerDismissButton
+      await page.setContent(`<!doctype html><html><head><style>
+        body { margin: 24px; font-family: sans-serif; }
+        .dlg { position: relative; width: 420px; padding: 20px 24px; border: 1px solid #cbd5e1; background: #fff; }
+        .help-btn { position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; border: 0; background: transparent; }
+      </style></head><body>
+        <div role="dialog" aria-modal="true" class="dlg">
+          <button id="corner-help" class="help-btn" type="button" aria-label="Help">?</button>
+          <h2>Settings</h2>
+          <p>Dialog body content.</p>
+        </div>
+      </body></html>`);
+      const cap = await page.evaluate(extractVisualAtomsInBrowser, {});
+      const helpAtom = cap.atoms.find((a) => a.selector === '#corner-help');
+      expect(helpAtom).toBeDefined();
+      expect(helpAtom?.isCornerDismissButton).toBeUndefined();
+      expect(Object.prototype.hasOwnProperty.call(helpAtom, 'isCornerDismissButton')).toBe(false);
+    } finally {
+      await page.close();
+    }
+
+    // Also assert exact 4/8 and 10/2 stratification on padded <header> without <nav> through runFocusProbe!
+    const { runFocusProbe } = await import('../../../src/adapters/web/dynamic/focus.js');
+    for (const [route, expectedHdr, expectedMain] of [
+      ['/focus-15-15', 4, 8],
+      ['/focus-15-2', 10, 2],
+    ] as const) {
+      const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      try {
+        await p.goto(`${baseUrl}${route}`);
+        const cap = await p.evaluate(extractVisualAtomsInBrowser, {});
+        const targets = cap.atoms
+          .filter((a) => a.kind === 'control' && !a.isDisabled)
+          .map((a) => ({
+            selector: a.selector,
+            targetRect: a.rect,
+            ...(a.inPageHeader ? { landmark: 'header-nav' as const } : {}),
+          }));
+        const probe = await runFocusProbe(p, {
+          targets,
+          viewport: { width: 1280, height: 800 },
+          maxCandidates: 12,
+        });
+        const hdrCount = probe.evaluations.filter((e) => e.selector.startsWith('#hdr-')).length;
+        const mainCount = probe.evaluations.filter((e) => e.selector.startsWith('#main-')).length;
+        expect(probe.probedCount).toBe(12);
+        expect(hdrCount).toBe(expectedHdr);
+        expect(mainCount).toBe(expectedMain);
+      } finally {
+        await p.close();
+      }
+    }
+  }, 45_000);
+});

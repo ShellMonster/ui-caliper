@@ -522,31 +522,70 @@ export function createFormProjector(
     return false;
   };
 
+  const isPrimaryFieldControl = (node: HTMLElement): boolean => {
+    const tag = node.tagName;
+    if (tag === 'INPUT') {
+      return (node.getAttribute('type') ?? 'text').toLowerCase() !== 'hidden';
+    }
+    if (tag === 'SELECT' || tag === 'TEXTAREA') return true;
+    const role = (node.getAttribute('role') ?? '').toLowerCase();
+    return role === 'combobox' || role === 'textbox' || role === 'spinbutton';
+  };
+
   const resolveDisabledState = (
     item: CandidateElement,
     st: CSSStyleDeclaration,
   ): boolean | undefined => {
     if (item.kind !== 'control') return undefined;
     if (isElDisabled(item.el)) return true;
-    if (item.primaryControlEl && isElDisabled(item.primaryControlEl)) return true;
-    if (
+    const isFieldWrapper =
       item.subKind === 'field' &&
       item.el.tagName !== 'INPUT' &&
       item.el.tagName !== 'SELECT' &&
-      item.el.tagName !== 'TEXTAREA'
-    ) {
-      const innerControls = Array.from(
-        item.el.querySelectorAll<HTMLElement>(
-          'input:not([type="hidden"]), select, textarea, [role="combobox"], [role="textbox"], [role="spinbutton"]',
-        ),
-      ).filter((c) => {
-        if (c.hidden || c.getAttribute('aria-hidden') === 'true') return false;
-        const cs = getStyle(c);
-        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      item.el.tagName !== 'TEXTAREA';
+    if (isFieldWrapper) {
+      // Bounded TreeWalker that prunes hidden / display:none subtrees via FILTER_REJECT
+      // so thousands of hidden disabled inputs are never walked and never disable a wrapper,
+      // AND a multi-input wrapper is only disabled when ALL visible primary controls are disabled.
+      const MAX_INNER_WALK = 64;
+      const walker = document.createTreeWalker(item.el, NodeFilter.SHOW_ELEMENT, {
+        acceptNode(n) {
+          const el = n as HTMLElement;
+          if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+            return NodeFilter.FILTER_REJECT;
+          }
+          const cs = getStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden') {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        },
       });
-      if (innerControls.length > 0 && innerControls.every((c) => isElDisabled(c))) {
+      let visited = 0;
+      let visibleControls = 0;
+      let allVisibleDisabled = true;
+      let truncated = false;
+      let cur = walker.nextNode() as HTMLElement | null;
+      while (cur) {
+        visited++;
+        if (visited > MAX_INNER_WALK) {
+          truncated = true;
+          break;
+        }
+        if (isPrimaryFieldControl(cur)) {
+          visibleControls++;
+          if (!isElDisabled(cur)) {
+            allVisibleDisabled = false;
+            break;
+          }
+        }
+        cur = walker.nextNode() as HTMLElement | null;
+      }
+      if (!truncated && visibleControls > 0 && allVisibleDisabled) {
         return true;
       }
+    } else if (item.primaryControlEl && isElDisabled(item.primaryControlEl)) {
+      return true;
     }
     if (st.pointerEvents === 'none') {
       let effOp = 1;

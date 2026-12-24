@@ -10,11 +10,54 @@ import { safeElementMatches, WIRE_CAP_LIST } from './bounds.js';
 
 const MAX_FILTER_CLIMB_DEPTH = 6;
 const MAX_SINGLE_ROW_HEIGHT = 120;
-const MAX_WRAPPED_TOOLBAR_HEIGHT = 220;
-const RANGE_OR_UNIT_RE = /^[-~至to%¥$€]+$/i;
+const MAX_WRAPPED_TOOLBAR_HEIGHT = 260;
+const RANGE_OR_UNIT_RE = /^[-~%¥$€]+$/i;
 const DIALOG_ANCESTOR_SEL = '[role="dialog"], [role="alertdialog"], dialog';
 const ACTION_BTN_SEL =
   'button:not([role="switch"]):not([role="combobox"]), input[type="submit"], input[type="button"]';
+const FORM_PERSIST_BTN_RE =
+  /\b(?:save|submit|create|register|sign\s*up|update|publish|checkout|confirm|send|next|continue|finish|pay|order|login|log\s*in)\b/i;
+const FILTER_QUERY_BTN_RE = /\b(?:search|query|filter|find|apply|reset|clear)\b/i;
+
+function isPersistenceFormContainer(
+  container: Element,
+  toolbarButtons: readonly Element[],
+): boolean {
+  if (
+    typeof container.querySelector === 'function' &&
+    container.querySelector('textarea, input[type="password"], input[type="file"], fieldset') !==
+      null
+  ) {
+    return true;
+  }
+  const containerButtons = toolbarButtons.filter(
+    (btn) => typeof container.contains === 'function' && container.contains(btn),
+  );
+  if (containerButtons.length === 0) return false;
+  const isSearchRole =
+    (container.getAttribute('role') ?? '').toLowerCase() === 'search' ||
+    (typeof container.closest === 'function' && container.closest('[role="search"]') !== null);
+  for (const btn of containerButtons) {
+    const tag = (btn.tagName || '').toUpperCase();
+    const label = (
+      (tag === 'INPUT' ? btn.getAttribute('value') : btn.textContent) ??
+      btn.getAttribute('aria-label') ??
+      ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (FORM_PERSIST_BTN_RE.test(label) && !FILTER_QUERY_BTN_RE.test(label)) {
+      return true;
+    }
+    const isNativeSubmit =
+      (tag === 'INPUT' && (btn.getAttribute('type') ?? '').toLowerCase() === 'submit') ||
+      (tag === 'BUTTON' && (btn.getAttribute('type') ?? '').toLowerCase() === 'submit');
+    if (isNativeSubmit && !isSearchRole && !FILTER_QUERY_BTN_RE.test(label)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function hasFourVisibleBorders(style: CSSStyleDeclaration): boolean {
   const edges = [
@@ -295,6 +338,7 @@ export function collectPeerFilterGroups(
   for (const [container, slots] of slotsByContainer.entries()) {
     if (slots.length < 5 || slots.length > 24) continue;
     if (typeof container.closest === 'function' && container.closest(DIALOG_ANCESTOR_SEL)) continue;
+    if (isPersistenceFormContainer(container, toolbarButtons)) continue;
 
     const cr = cache.getRect(container);
     if (cr.width < 320 || cr.height > MAX_WRAPPED_TOOLBAR_HEIGHT) continue;
@@ -317,7 +361,7 @@ export function collectPeerFilterGroups(
       filterRows.length === 1 && filterRows[0].length >= 5 && cr.height <= MAX_SINGLE_ROW_HEIGHT;
     const isWrappedToolbarCandidate =
       filterRows.length >= 2 &&
-      filterRows.length <= 3 &&
+      filterRows.length <= 4 &&
       cr.height <= MAX_WRAPPED_TOOLBAR_HEIGHT &&
       cr.width >= 560 &&
       filterRows[0].length >= 3;
@@ -350,23 +394,28 @@ export function collectPeerFilterGroups(
       }
     }
 
-    if (unlabeledCount < 4 || bareLabelCount !== 1) continue;
+    // Require at least 4 unlabeled peer filters + at least 1 bare visible label,
+    // with unlabeled peers remaining at least half of all peers (avoids flagging
+    // regular forms that label nearly every field).
+    if (unlabeledCount < 4 || bareLabelCount < 1) continue;
+    if (bareLabelCount > 1 && unlabeledCount < bareLabelCount) continue;
 
+    const hasToolbarActionButtons = toolbarButtons.some(
+      (btn) => typeof container.contains === 'function' && container.contains(btn),
+    );
+    const hasSameRowLabelMix = filterRows.some((row) => {
+      let rowLabeled = 0;
+      let rowUnlabeled = 0;
+      for (const item of row) {
+        if (labeledSlotSet.has(item.host)) rowLabeled++;
+        else rowUnlabeled++;
+      }
+      return rowLabeled >= 1 && rowUnlabeled >= 2;
+    });
     if (!isSingleRowToolbar) {
-      const hasToolbarActionButtons = toolbarButtons.some(
-        (btn) => typeof container.contains === 'function' && container.contains(btn),
-      );
-      const hasSameRowLabelMix = filterRows.some((row) => {
-        let rowLabeled = 0;
-        let rowUnlabeled = 0;
-        for (const item of row) {
-          if (labeledSlotSet.has(item.host)) rowLabeled++;
-          else rowUnlabeled++;
-        }
-        return rowLabeled >= 1 && rowUnlabeled >= 2;
-      });
       if (!hasToolbarActionButtons && !hasSameRowLabelMix) continue;
     }
+    if (bareLabelCount > 1 && !hasToolbarActionButtons && !hasSameRowLabelMix) continue;
 
     if (peerFilterGroups.length >= WIRE_CAP_LIST) {
       truncated = true;
@@ -377,7 +426,7 @@ export function collectPeerFilterGroups(
       unlabeledCount,
       bareLabelCount,
       atomIds: atomIds.slice(0, 12),
-      bareLabelAtomIds,
+      bareLabelAtomIds: bareLabelAtomIds.slice(0, 12),
     });
     break;
   }

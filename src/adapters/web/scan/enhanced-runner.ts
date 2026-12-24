@@ -156,16 +156,16 @@ function selectFocusProbeTargets(
     if (atom.kind !== 'control' || atom.isDisabled) continue;
     if (!atom.selector || seen.has(atom.selector)) continue;
     seen.add(atom.selector);
-    const landmark: FocusProbeTarget['landmark'] =
-      atom.inPageHeader || (atom.inNavContainer && atom.regionId !== 'main')
-        ? 'header-nav'
-        : atom.regionId === 'main'
-          ? 'main'
-          : 'other';
+    // Only pre-tag unambiguous header/nav atoms; leave other controls as `landmark: undefined`
+    // so `runFocusProbe` performs live DOM `<header>` / `[role="banner"]` / `<main>` lookup
+    // (catching tall/padded `<header>` elements without `<nav>` children cleanly).
+    const landmark: FocusProbeTarget['landmark'] | undefined = atom.inPageHeader
+      ? 'header-nav'
+      : undefined;
     out.push({
       selector: atom.selector,
       targetRect: atom.rect,
-      landmark,
+      ...(landmark ? { landmark } : {}),
     });
   }
   return out;

@@ -227,7 +227,13 @@ export function preparePipelineInput(
   let hasLayoutHints = false;
   for (const atom of input.atoms) {
     validateAtomBoundsEvidence(atom);
-    if (atom.role !== undefined || atom.horizontalScroll !== undefined) hasLayoutHints = true;
+    if (
+      atom.role !== undefined ||
+      atom.horizontalScroll !== undefined ||
+      atom.isCornerDismissButton !== undefined
+    ) {
+      hasLayoutHints = true;
+    }
   }
 
   const { samplingTruncated, ...stats } = input.stats ?? {};

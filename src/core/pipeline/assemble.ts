@@ -146,8 +146,14 @@ export function assemblePipelineAnalysis(
   // Findings embed full atom objects. Keep new adapter hints out of existing
   // T0 payloads while retaining the original atoms for the independent checks.
   const findingAtom = (atom: VisualAtom): VisualAtom => {
-    if (atom.role === undefined && atom.horizontalScroll === undefined) return atom;
-    const { role, horizontalScroll, ...geometry } = atom;
+    if (
+      atom.role === undefined &&
+      atom.horizontalScroll === undefined &&
+      atom.isCornerDismissButton === undefined
+    ) {
+      return atom;
+    }
+    const { role, horizontalScroll, isCornerDismissButton, ...geometry } = atom;
     return geometry;
   };
   const baseResult: RailGridAnalysis = {

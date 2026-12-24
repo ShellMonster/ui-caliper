@@ -35,12 +35,13 @@ export function evaluateCraftAdvisories(
   // 1. peer-filter-label-inconsistency
   evaluatedCount++;
   const filterHit = workspace.peerFilterGroups.find(
-    (g) => g.unlabeledCount >= 4 && g.bareLabelCount === 1,
+    (g) => g.unlabeledCount >= 4 && g.bareLabelCount >= 1 && g.unlabeledCount >= g.bareLabelCount,
   );
   if (filterHit) {
     const atomIds = [...new Set([...filterHit.bareLabelAtomIds, ...filterHit.atomIds])]
       .sort(compareCanonicalStrings)
       .slice(0, 12);
+    const lblCount = filterHit.bareLabelCount;
     items.push({
       id: 'peer-filter-label-inconsistency',
       autoFix: false,
@@ -50,8 +51,8 @@ export function evaluateCraftAdvisories(
       action: 'design-taste-review',
       message:
         lang === 'zh'
-          ? `筛选栏（${filterHit.containerId}）中存在 ${filterHit.unlabeledCount} 个无外置标签的同类筛选器，但有且仅有 1 个带裸露外置标签，建议统一筛选控件标签形态。`
-          : `Filter bar (${filterHit.containerId}) has ${filterHit.unlabeledCount} unlabeled peer filters alongside 1 bare visible label; consider making filter labeling consistent.`,
+          ? `筛选栏（${filterHit.containerId}）中存在 ${filterHit.unlabeledCount} 个无外置标签的同类筛选器，同时混用 ${lblCount} 个带裸露外置标签的筛选器，建议统一筛选控件标签形态。`
+          : `Filter bar (${filterHit.containerId}) mixes ${filterHit.unlabeledCount} unlabeled peer filters with ${lblCount} bare visible label${lblCount === 1 ? '' : 's'}; consider making filter labeling consistent.`,
       atomIds,
     });
   }

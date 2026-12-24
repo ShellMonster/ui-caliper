@@ -411,9 +411,19 @@ export function resolveCornerDismissButton(
   const inDialog = Boolean(cardEl.closest(DIALOG_CONTAINER_SEL));
   const aria = (item.el.getAttribute('aria-label') ?? '').trim();
   const title = (item.el.getAttribute('title') ?? '').trim();
-  const hasExplicitDismissLabel = /\b(close|dismiss)\b/i.test(`${aria} ${title}`);
-  const isUnicodeDismissGlyph = /^[×✕✖✗✘⨯]$/.test(trimmed) && !aria;
-  if (inDialog || hasExplicitDismissLabel || isUnicodeDismissGlyph) {
+  const labelText = `${aria} ${title}`.trim();
+  const hasExplicitDismissLabel = /\b(close|dismiss)\b/i.test(labelText);
+  const isUnicodeDismissGlyph = /^[×✕✖✗✘⨯]$/.test(trimmed);
+  const hasNonDismissText = trimmed.length > 0 && !isUnicodeDismissGlyph;
+  const hasNonDismissLabel = labelText.length > 0 && !hasExplicitDismissLabel;
+  if (hasNonDismissText || hasNonDismissLabel) {
+    return undefined;
+  }
+  if (hasExplicitDismissLabel || isUnicodeDismissGlyph) {
+    return true;
+  }
+  // Unlabeled pure icon button inside a dialog corner (e.g. `<button><svg/></button>` with no text/aria/title)
+  if (inDialog && trimmed.length === 0 && labelText.length === 0) {
     return true;
   }
   return undefined;

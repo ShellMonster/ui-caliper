@@ -85,17 +85,14 @@ function readHoistedFieldName(
     if (lblText) return { labelText: lblText };
   }
 
-  const isPassword =
-    primaryControlEl.tagName === 'INPUT' &&
-    (primaryControlEl.getAttribute('type') ?? '').toLowerCase() === 'password';
-  const rawVal =
-    !isPassword &&
-    (primaryControlEl instanceof HTMLInputElement || primaryControlEl instanceof HTMLTextAreaElement)
-      ? (primaryControlEl.value ?? '').replace(/\s+/g, ' ').trim()
-      : '';
   const placeholder = (primaryControlEl.getAttribute('placeholder') ?? '').trim();
-  if (rawVal) return { labelText: rawVal, rawText: rawVal };
   if (placeholder) return { labelText: placeholder, rawText: placeholder, isPlaceholderLabel: true };
+
+  const title = (primaryControlEl.getAttribute('title') ?? '').replace(/\s+/g, ' ').trim();
+  if (title) return { labelText: title };
+
+  const name = (primaryControlEl.getAttribute('name') ?? '').replace(/\s+/g, ' ').trim();
+  if (name) return { labelText: name };
   return {};
 }
 
@@ -352,7 +349,7 @@ export function projectAtoms(
       isEdgeHandle,
       clipsOverflow,
       isUnpaintedOverlay: isUnpaintedOverlay || undefined,
-      isCornerDismissButton,
+      ...(isCornerDismissButton ? { isCornerDismissButton } : {}),
       isMainWorkspaceCanvas: isMainWorkspaceCanvas || undefined,
       floatingBadgeRects: item.floatingBadgeRects,
       isPillCandidate: item.isPillCandidate,

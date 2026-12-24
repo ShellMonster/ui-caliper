@@ -338,12 +338,35 @@ export function extractActionBarsFromContainer(
   let maxFieldBottom = -Infinity;
   let editableFormFieldCount = 0;
   let editableNonSearchFieldCount = 0;
+  let tableSelectionCount = 0;
+  const firstTableTop =
+    tables.length > 0 ? Math.min(...tables.map((t) => cache.getRect(t).top)) : Infinity;
+  let hasPickerDisqualifyingControl = false;
+  let allEditableNonSearchAboveTable = true;
   for (const f of allFields) {
     const effBottom = effectiveFieldVisibleBottom(f.el, f.rect, container, cRect, cache);
     if (effBottom > maxFieldBottom) maxFieldBottom = effBottom;
-    if (f.editable && !f.isTableSelection) {
+    if (f.isTableSelection) {
+      tableSelectionCount++;
+      continue;
+    }
+    if (f.editable) {
       editableFormFieldCount++;
-      if (!f.isSearch) editableNonSearchFieldCount++;
+      if (!f.isSearch) {
+        editableNonSearchFieldCount++;
+        const tag = (f.el.tagName || '').toUpperCase();
+        const role = (f.el.getAttribute('role') ?? '').toLowerCase();
+        if (
+          tag === 'TEXTAREA' ||
+          role === 'switch' ||
+          isRadioOrCheckboxControl(f.el)
+        ) {
+          hasPickerDisqualifyingControl = true;
+        }
+        if (f.rect.bottom > firstTableTop + 12) {
+          allEditableNonSearchAboveTable = false;
+        }
+      }
     }
   }
 
@@ -570,9 +593,22 @@ export function extractActionBarsFromContainer(
   let archetype: ContainerArchetype = 'unknown';
   const role = (container.getAttribute('role') ?? '').toLowerCase();
   if (containerKind === 'drawer') {
-    if (tables.length >= 1 && editableNonSearchFieldCount === 0) archetype = 'picker-drawer';
-    else if (editableFormFieldCount >= 1) archetype = 'drawer-form';
-    else archetype = 'detail-drawer';
+    const isFilterBarAboveSelectionTable =
+      tables.length >= 1 &&
+      tableSelectionCount >= 1 &&
+      !hasPickerDisqualifyingControl &&
+      allEditableNonSearchAboveTable &&
+      editableNonSearchFieldCount <= 3;
+    if (
+      tables.length >= 1 &&
+      (editableNonSearchFieldCount === 0 || isFilterBarAboveSelectionTable)
+    ) {
+      archetype = 'picker-drawer';
+    } else if (editableFormFieldCount >= 1) {
+      archetype = 'drawer-form';
+    } else {
+      archetype = 'detail-drawer';
+    }
   } else if (containerKind === 'modal') {
     if (role === 'alertdialog') {
       archetype = 'modal-confirm';
