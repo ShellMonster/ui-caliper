@@ -468,6 +468,68 @@ describe('PR 3 Codex blind-review root-cause regressions (Items 1–7)', () => {
         lang: 'en',
       });
       expect(altDupTestIdWithIds.analysis.crushes).toEqual([]);
+
+      // Bounded complexity check: 1,024 unique data-testid buttons + 80,000 display:none data-testid="hidden" spans
+      // must execute with 0 per-value document.querySelectorAll calls and stay fast (WeakMap fallback when root > 4096).
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await page.setContent('<!doctype html><html><body style="margin:8px"><main id="grid"></main><div id="hidden-pool" style="display:none"></div></body></html>');
+      const complexity = await page.evaluate(
+        ({ fnSrc }) => {
+          const grid = document.getElementById('grid')!;
+          const hiddenPool = document.getElementById('hidden-pool')!;
+          const btnFrag = document.createDocumentFragment();
+          for (let i = 0; i < 1024; i++) {
+            const b = document.createElement('button');
+            b.setAttribute('data-testid', `btn-${i}`);
+            b.textContent = `B${i}`;
+            b.style.cssText = 'display:inline-block;width:30px;height:22px;font-size:10px;padding:0;margin:1px';
+            btnFrag.appendChild(b);
+          }
+          grid.appendChild(btnFrag);
+          const spanFrag = document.createDocumentFragment();
+          for (let i = 0; i < 80000; i++) {
+            const s = document.createElement('span');
+            s.setAttribute('data-testid', 'hidden');
+            s.style.display = 'none';
+            spanFrag.appendChild(s);
+          }
+          hiddenPool.appendChild(spanFrag);
+
+          const fn = (0, eval)(`(${fnSrc})`);
+          const t0Base = performance.now();
+          fn({ includeWebTargets: false });
+          const baseMs = performance.now() - t0Base;
+
+          let idOrTestIdQsaCalls = 0;
+          const origQsa = Document.prototype.querySelectorAll;
+          Document.prototype.querySelectorAll = function (sel: string) {
+            if (sel.includes('data-testid=') || sel.includes('[id=')) {
+              idOrTestIdQsaCalls++;
+            }
+            return origQsa.call(this, sel);
+          };
+          let sweepMs = 0;
+          let fallbackWeakCount = 0;
+          try {
+            const t0Sweep = performance.now();
+            const res = fn({ includeWebTargets: false, sweepSessionId: 'bench-sweep' });
+            sweepMs = performance.now() - t0Sweep;
+            for (const a of res.atoms) {
+              if (typeof a.domNodeId === 'string' && a.domNodeId.startsWith('el:EL-')) {
+                fallbackWeakCount++;
+              }
+            }
+          } finally {
+            Document.prototype.querySelectorAll = origQsa;
+          }
+          return { baseMs, sweepMs, idOrTestIdQsaCalls, fallbackWeakCount };
+        },
+        { fnSrc: extractVisualAtomsInBrowser.toString() },
+      );
+      expect(complexity.idOrTestIdQsaCalls).toBe(0);
+      expect(complexity.fallbackWeakCount).toBeGreaterThan(0);
+      // Bounded single pass (<=4096 nodes) adds only a few ms over baseline (never 200ms+ O(K*N))
+      expect(complexity.sweepMs).toBeLessThan(Math.max(120, complexity.baseMs * 2.5));
     } finally {
       await page.close();
     }

@@ -108,12 +108,14 @@ interface SweepIdentityStore {
   nextId: number;
 }
 
-const SWEEP_IDENTITY_SYMBOL = Symbol.for('ui-caliper.sweepIdentity');
-
-function escapeAttrSelectorValue(raw: string): string | null {
-  if (/[\r\n\0]/.test(raw)) return null;
-  return raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+interface SweepRootIdIndex {
+  readonly idCounts: Map<string, number>;
+  readonly testIdCounts: Map<string, number>;
+  readonly complete: boolean;
 }
+
+const SWEEP_IDENTITY_SYMBOL = Symbol.for('ui-caliper.sweepIdentity');
+const MAX_SWEEP_ROOT_INDEX_NODES = 4096;
 
 function getWeakElementId(el: Element, store: SweepIdentityStore): string {
   let id = store.map.get(el);
@@ -125,7 +127,10 @@ function getWeakElementId(el: Element, store: SweepIdentityStore): string {
   return id;
 }
 
-function createSweepIdentityResolver(sessionId: string | undefined): (el: Element) => string | undefined {
+function createSweepIdentityResolver(
+  sessionId: string | undefined,
+  maxDomNodesVisited: number,
+): (el: Element) => string | undefined {
   if (!sessionId) return () => undefined;
   const host = globalThis as Record<symbol, SweepIdentityStore | undefined>;
   let store = host[SWEEP_IDENTITY_SYMBOL];
@@ -134,56 +139,71 @@ function createSweepIdentityResolver(sessionId: string | undefined): (el: Elemen
     host[SWEEP_IDENTITY_SYMBOL] = store;
   }
   const activeStore = store;
-  const idCountCache = new WeakMap<Node, Map<string, number>>();
-  const testIdCountCache = new WeakMap<Node, Map<string, number>>();
+  const maxWalkNodes = Math.max(
+    1,
+    Math.min(MAX_SWEEP_ROOT_INDEX_NODES, Math.floor(maxDomNodesVisited)),
+  );
+  const rootIndexCache = new WeakMap<Node, SweepRootIdIndex>();
 
-  const countInRoot = (
-    root: Node,
-    cacheMap: WeakMap<Node, Map<string, number>>,
-    attr: 'id' | 'data-testid',
-    value: string,
-  ): number => {
-    let perRoot = cacheMap.get(root);
-    if (!perRoot) {
-      perRoot = new Map<string, number>();
-      cacheMap.set(root, perRoot);
+  const getRootIndex = (root: Node, ownerDoc: Document | null): SweepRootIdIndex => {
+    const cached = rootIndexCache.get(root);
+    if (cached) return cached;
+    const idCounts = new Map<string, number>();
+    const testIdCounts = new Map<string, number>();
+    if (!ownerDoc || typeof ownerDoc.createTreeWalker !== 'function') {
+      const empty: SweepRootIdIndex = { idCounts, testIdCounts, complete: false };
+      rootIndexCache.set(root, empty);
+      return empty;
     }
-    const cached = perRoot.get(value);
-    if (cached !== undefined) return cached;
-    const escaped = escapeAttrSelectorValue(value);
-    let count = 2;
-    if (escaped !== null && typeof (root as ParentNode).querySelectorAll === 'function') {
-      try {
-        count = (root as ParentNode).querySelectorAll(`[${attr}="${escaped}"]`).length;
-      } catch {
-        count = 2;
+    let visited = 0;
+    let complete = true;
+    const walker = ownerDoc.createTreeWalker(root, 1 /* SHOW_ELEMENT */);
+    let node = walker.nextNode() as Element | null;
+    while (node) {
+      if (visited >= maxWalkNodes) {
+        complete = false;
+        break;
       }
+      visited++;
+      const nid = node.getAttribute('id');
+      if (nid && nid.length > 0) {
+        const c = idCounts.get(nid) ?? 0;
+        if (c < 2) idCounts.set(nid, c + 1);
+      }
+      const ntid = node.getAttribute('data-testid');
+      if (ntid && ntid.length > 0) {
+        const c = testIdCounts.get(ntid) ?? 0;
+        if (c < 2) testIdCounts.set(ntid, c + 1);
+      }
+      node = walker.nextNode() as Element | null;
     }
-    perRoot.set(value, count);
-    return count;
+    const built: SweepRootIdIndex = { idCounts, testIdCounts, complete };
+    rootIndexCache.set(root, built);
+    return built;
   };
 
   return (el: Element): string => {
-    const root = el.getRootNode();
-    const scopePrefix =
-      isShadowRootInRealm(root) && root.host
-        ? `sr:${getWeakElementId(root.host, activeStore)}:`
-        : '';
-    // 1. Root-wide unique `id` (including hidden `display:none` siblings)
     const rawId = el.getAttribute('id');
-    if (rawId && rawId.length > 0 && countInRoot(root, idCountCache, 'id', rawId) === 1) {
-      return `${scopePrefix}id:${rawId}`;
-    }
-    // 2. Root-wide unique `data-testid` (including hidden `display:none` siblings)
     const rawTestId = el.getAttribute('data-testid');
-    if (
-      rawTestId &&
-      rawTestId.length > 0 &&
-      countInRoot(root, testIdCountCache, 'data-testid', rawTestId) === 1
-    ) {
-      return `${scopePrefix}test:${rawTestId}`;
+    if ((rawId && rawId.length > 0) || (rawTestId && rawTestId.length > 0)) {
+      const root = el.getRootNode();
+      const idx = getRootIndex(root, el.ownerDocument);
+      if (idx.complete) {
+        const scopePrefix =
+          isShadowRootInRealm(root) && root.host
+            ? `sr:${getWeakElementId(root.host, activeStore)}:`
+            : '';
+        // 1. Root-wide unique `id` (including hidden `display:none` siblings)
+        if (rawId && rawId.length > 0 && idx.idCounts.get(rawId) === 1) {
+          return `${scopePrefix}id:${rawId}`;
+        }
+        // 2. Root-wide unique `data-testid` (including hidden `display:none` siblings)
+        if (rawTestId && rawTestId.length > 0 && idx.testIdCounts.get(rawTestId) === 1) {
+          return `${scopePrefix}test:${rawTestId}`;
+        }
+      }
     }
-    // 3. Persistent live `WeakMap<Element, string>` fallback
+    // 3. Persistent live `WeakMap<Element, string>` fallback (O(1), also used when root exceeds walk cap)
     return `el:${getWeakElementId(el, activeStore)}`;
   };
 }
@@ -207,7 +227,10 @@ export function projectAtoms(
 
   const relations = createRelationResolvers(ctx, sample, visibility);
   const forms = createFormProjector(ctx, visibility, relations);
-  const resolveSweepDomNodeId = createSweepIdentityResolver(ctx.options.sweepSessionId);
+  const resolveSweepDomNodeId = createSweepIdentityResolver(
+    ctx.options.sweepSessionId,
+    ctx.maxDomNodesVisited,
+  );
 
   return candidateElements.map((item, idx) => {
     let cachedHasVisibleKbd: boolean | undefined;
