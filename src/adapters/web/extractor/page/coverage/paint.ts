@@ -6,6 +6,7 @@ import { createHitStackCache } from '../../../page-shared/hit.js';
 import { parseCssColorAlpha, parseCssRgba } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { MAX_COVER_LINES } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
@@ -111,7 +112,7 @@ function getVisibleTextLineRects(el: Element, clip: BoxRect, doc: Document): Box
       const range = doc.createRange();
       range.selectNodeContents(node);
       const rects = range.getClientRects();
-      for (let i = 0; i < rects.length && lines.length < 8; i++) {
+      for (let i = 0; i < rects.length && lines.length < MAX_COVER_LINES; i++) {
         const r = rects[i];
         if (r.width < 1 || r.height < 1) continue;
         const box: BoxRect = {

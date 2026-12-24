@@ -45,9 +45,11 @@ export function getEffectiveOpacity(
   return effective;
 }
 
-function isDisabledByFieldset(el: Element, fieldset: Element, directChildOnPath: Element | null): boolean {
-  if (fieldset.tagName !== 'FIELDSET' || !fieldset.hasAttribute('disabled') || !directChildOnPath) {
-    return false;
+const firstLegendByFieldset = new WeakMap<Element, Element | null>();
+
+function getFirstLegendChild(fieldset: Element): Element | null {
+  if (firstLegendByFieldset.has(fieldset)) {
+    return firstLegendByFieldset.get(fieldset) ?? null;
   }
   let firstLegend: Element | null = null;
   for (let c = fieldset.firstElementChild; c; c = c.nextElementSibling) {
@@ -56,6 +58,15 @@ function isDisabledByFieldset(el: Element, fieldset: Element, directChildOnPath:
       break;
     }
   }
+  firstLegendByFieldset.set(fieldset, firstLegend);
+  return firstLegend;
+}
+
+function isDisabledByFieldset(el: Element, fieldset: Element, directChildOnPath: Element | null): boolean {
+  if (fieldset.tagName !== 'FIELDSET' || !fieldset.hasAttribute('disabled') || !directChildOnPath) {
+    return false;
+  }
+  const firstLegend = getFirstLegendChild(fieldset);
   return !firstLegend || (directChildOnPath !== firstLegend && !firstLegend.contains(el));
 }
 
@@ -119,8 +130,9 @@ export function isDisabledControl(el: Element): boolean {
 }
 
 /**
- * Checks if an element is disabled, hidden, inside `[inert]` / `[aria-hidden="true"]`,
- * or inside a disabled `<fieldset>` (respecting the HTML spec first-`<legend>` exception).
+ * Checks if an element is disabled (including ancestor `aria-disabled="true"`), hidden,
+ * inside `[inert]` / `[aria-hidden="true"]`, or inside a disabled `<fieldset>`
+ * (respecting the HTML spec first-`<legend>` exception with O(1) cached legend lookup).
  */
 export function isDisabledOrInert(el: Element): boolean {
   if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return true;
@@ -132,7 +144,8 @@ export function isDisabledOrInert(el: Element): boolean {
     if (
       cur.hasAttribute('hidden') ||
       cur.hasAttribute('inert') ||
-      cur.getAttribute('aria-hidden') === 'true'
+      cur.getAttribute('aria-hidden') === 'true' ||
+      cur.getAttribute('aria-disabled') === 'true'
     ) {
       return true;
     }

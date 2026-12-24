@@ -95,7 +95,7 @@ describe('Audit Group B — Real Chromium Consent, URL Redaction, Wire Budget, @
       </body></html>`);
       const res3 = await handleConsentSurface(page3, { mode: 'dismiss', ownedPage: true });
       expect(res3.dismissed).toBe(false);
-      expect(res3.actionTaken).toBe('aborted-mutated');
+      expect(res3.actionTaken).toBe('captcha-blocked');
       expect(await page3.evaluate(() => Boolean((window as unknown as { __clicked?: boolean }).__clicked))).toBe(false);
     } finally {
       await page3.close();

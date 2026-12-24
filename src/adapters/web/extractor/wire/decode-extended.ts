@@ -179,9 +179,23 @@ export function decodeExtendedExtractResult(raw: unknown): DecodedExtendedExtrac
   }
   const facts = parsed.facts as readonly AtomFact[];
   const scopeIds = new Set(decodedCoverage.scopes.map((s) => s.id));
-  const rootScopeId =
-    decodedCoverage.scopes.find((s) => s.parent === undefined)?.id ??
-    decodedCoverage.scopes[0]?.id;
+  const rootDocScopes = decodedCoverage.scopes.filter(
+    (s) => s.kind === 'document' && s.parent === undefined,
+  );
+  if (rootDocScopes.length > 1) {
+    throw new TypeError('wireV2.scopes must contain at most one root document scope');
+  }
+  const rootScopeId = rootDocScopes[0]?.id;
+  if (capture.atoms.length > 0 && rootScopeId === undefined) {
+    throw new TypeError(
+      'wireV2.scopes must contain a root scope with kind "document" and no parent for main-document atoms',
+    );
+  }
+  for (const s of decodedCoverage.scopes) {
+    if (s.kind === 'frame' && s.parent === undefined) {
+      throw new TypeError(`Child frame scope "${s.id}" must declare a parent scope`);
+    }
+  }
   const atomScopeById = new Map<string, string>();
   if (rootScopeId !== undefined) {
     for (const atom of capture.atoms) atomScopeById.set(atom.id, rootScopeId);

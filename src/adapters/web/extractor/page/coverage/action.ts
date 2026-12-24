@@ -12,6 +12,7 @@ import {
 } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { MAX_ACTION_LINES } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   clampWireString,
@@ -180,11 +181,11 @@ function extractActionTextLines(
       break;
     }
     parts.push(text);
-    if (lines.length < 4) {
+    if (lines.length < MAX_ACTION_LINES) {
       const range = doc.createRange();
       range.selectNodeContents(node);
       const rects = range.getClientRects();
-      for (let i = 0; i < rects.length && lines.length < 4; i++) {
+      for (let i = 0; i < rects.length && lines.length < MAX_ACTION_LINES; i++) {
         const r = rects[i];
         if (r.width >= 1 && r.height >= 1) {
           lines.push(toBoxRect(r));

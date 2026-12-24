@@ -3,6 +3,7 @@ import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
 import { toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { MAX_BREAK_LINES } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
@@ -243,8 +244,8 @@ export function collectTokenBreakWitnesses(options: CollectTokenOptions): Collec
       }
       let lineBoxes = groupRectsByRenderedLine(visibleRects);
       if (lineBoxes.length < 2) continue;
-      if (lineBoxes.length > 8) {
-        lineBoxes = lineBoxes.slice(0, 8);
+      if (lineBoxes.length > MAX_BREAK_LINES) {
+        lineBoxes = lineBoxes.slice(0, MAX_BREAK_LINES);
         truncated = true;
       }
 

@@ -19,7 +19,14 @@ import type {
 import type { LayoutDirection } from '../../../../../core/types/base.js';
 import {
   MAX_STANDARDS_WIRE_BYTES,
-  STANDARDS_MAX_DECODE_LIST,
+  MAX_WIRE_LABEL_LEN,
+  STANDARDS_MAX_ACTION_BAR_BUTTONS,
+  STANDARDS_MAX_ATOM_IDS,
+  STANDARDS_MAX_COLOR_SAMPLES,
+  STANDARDS_MAX_FORM_PAIRS,
+  STANDARDS_MAX_LIST,
+  STANDARDS_MAX_NESTED_CHAINS,
+  STANDARDS_MAX_RADIUS_SAMPLES,
   STANDARDS_MAX_STRING_LEN,
 } from '../limits.js';
 import {
@@ -36,7 +43,6 @@ export interface DecodedStandards {
 }
 
 const MAX_STRING_LEN = STANDARDS_MAX_STRING_LEN;
-const MAX_LIST_LEN = STANDARDS_MAX_DECODE_LIST;
 
 const VALID_ARCHETYPES: ReadonlySet<string> = new Set([
   'drawer-form',
@@ -236,7 +242,7 @@ function asString(value: unknown, path: string, maxLen = MAX_STRING_LEN): string
   return value;
 }
 
-function asStringList(value: unknown, path: string, maxLen = MAX_LIST_LEN): readonly string[] {
+function asStringList(value: unknown, path: string, maxLen = STANDARDS_MAX_LIST): readonly string[] {
   const arr = assertDenseArray(value, path, maxLen);
   return arr.map((item, i) => asString(item, `${path}[${i}]`));
 }
@@ -274,18 +280,22 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     'nodesVisited',
   ]);
 
-  const rawChains = assertDenseArray(raw.nestedCardChains, 'standards.styles.nestedCardChains', MAX_LIST_LEN);
+  const rawChains = assertDenseArray(
+    raw.nestedCardChains,
+    'standards.styles.nestedCardChains',
+    STANDARDS_MAX_NESTED_CHAINS,
+  );
   const nestedCardChains: NestedCardChainFact[] = rawChains.map((entry, i) => {
     const p = `standards.styles.nestedCardChains[${i}]`;
     assertPlainRecord(entry, p, ['depth', 'atomIds', 'isWorkspaceCanvasShell']);
     return {
       depth: asNonNegInt(entry.depth, `${p}.depth`, 64),
-      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, 32),
+      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ATOM_IDS),
       isWorkspaceCanvasShell: asBool(entry.isWorkspaceCanvasShell, `${p}.isWorkspaceCanvasShell`),
     };
   });
 
-  const rawGroups = assertDenseArray(raw.iconCardGroups, 'standards.styles.iconCardGroups', MAX_LIST_LEN);
+  const rawGroups = assertDenseArray(raw.iconCardGroups, 'standards.styles.iconCardGroups', STANDARDS_MAX_LIST);
   const iconCardGroups: IconCardGroupFact[] = rawGroups.map((entry, i) => {
     const p = `standards.styles.iconCardGroups[${i}]`;
     assertPlainRecord(entry, p, ['groupId', 'cardCount', 'isMediaOrCatalog', 'atomIds']);
@@ -293,7 +303,7 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
       groupId: asString(entry.groupId, `${p}.groupId`),
       cardCount: asNonNegInt(entry.cardCount, `${p}.cardCount`, 1024),
       isMediaOrCatalog: asBool(entry.isMediaOrCatalog, `${p}.isMediaOrCatalog`),
-      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, 32),
+      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ATOM_IDS),
     };
   });
 
@@ -316,10 +326,14 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
       raw.heroSlots.centeredPreviewMedia,
       'standards.styles.heroSlots.centeredPreviewMedia',
     ),
-    atomIds: asStringList(raw.heroSlots.atomIds, 'standards.styles.heroSlots.atomIds', 32),
+    atomIds: asStringList(raw.heroSlots.atomIds, 'standards.styles.heroSlots.atomIds', STANDARDS_MAX_ATOM_IDS),
   };
 
-  const rawRadii = assertDenseArray(raw.radiusSamples, 'standards.styles.radiusSamples', MAX_LIST_LEN);
+  const rawRadii = assertDenseArray(
+    raw.radiusSamples,
+    'standards.styles.radiusSamples',
+    STANDARDS_MAX_RADIUS_SAMPLES,
+  );
   const radiusSamples: RadiusSampleFact[] = rawRadii.map((entry, i) => {
     const p = `standards.styles.radiusSamples[${i}]`;
     assertPlainRecord(entry, p, ['atomId', 'radiusPx']);
@@ -329,7 +343,7 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     };
   });
 
-  const rawPairs = assertDenseArray(raw.concentricPairs, 'standards.styles.concentricPairs', MAX_LIST_LEN);
+  const rawPairs = assertDenseArray(raw.concentricPairs, 'standards.styles.concentricPairs', STANDARDS_MAX_LIST);
   const concentricPairs: ConcentricCornerPairFact[] = rawPairs.map((entry, i) => {
     const p = `standards.styles.concentricPairs[${i}]`;
     assertPlainRecord(entry, p, [
@@ -352,7 +366,11 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
 
   let colorSamples: ColorSurfaceSampleFact[] | undefined;
   if (raw.colorSamples !== undefined) {
-    const rawColors = assertDenseArray(raw.colorSamples, 'standards.styles.colorSamples', MAX_LIST_LEN);
+    const rawColors = assertDenseArray(
+      raw.colorSamples,
+      'standards.styles.colorSamples',
+      STANDARDS_MAX_COLOR_SAMPLES,
+    );
     colorSamples = rawColors.map((entry, i) => {
       const p = `standards.styles.colorSamples[${i}]`;
       assertPlainRecord(entry, p, ['atomId', 'hex', 'weight']);
@@ -370,9 +388,17 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
 
   return {
     gradientCount: asNonNegInt(raw.gradientCount, 'standards.styles.gradientCount'),
-    gradientSurfaceAtomIds: asStringList(raw.gradientSurfaceAtomIds, 'standards.styles.gradientSurfaceAtomIds', 64),
+    gradientSurfaceAtomIds: asStringList(
+      raw.gradientSurfaceAtomIds,
+      'standards.styles.gradientSurfaceAtomIds',
+      STANDARDS_MAX_ATOM_IDS,
+    ),
     gradientTextCount: asNonNegInt(raw.gradientTextCount, 'standards.styles.gradientTextCount'),
-    gradientTextAtomIds: asStringList(raw.gradientTextAtomIds, 'standards.styles.gradientTextAtomIds', 64),
+    gradientTextAtomIds: asStringList(
+      raw.gradientTextAtomIds,
+      'standards.styles.gradientTextAtomIds',
+      STANDARDS_MAX_ATOM_IDS,
+    ),
     stackedGradientButtonCount: asNonNegInt(
       raw.stackedGradientButtonCount,
       'standards.styles.stackedGradientButtonCount',
@@ -380,22 +406,46 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     stackedGradientButtonAtomIds: asStringList(
       raw.stackedGradientButtonAtomIds,
       'standards.styles.stackedGradientButtonAtomIds',
-      64,
+      STANDARDS_MAX_ATOM_IDS,
     ),
     blurOrbCount: asNonNegInt(raw.blurOrbCount, 'standards.styles.blurOrbCount'),
-    blurOrbAtomIds: asStringList(raw.blurOrbAtomIds, 'standards.styles.blurOrbAtomIds', 64),
+    blurOrbAtomIds: asStringList(
+      raw.blurOrbAtomIds,
+      'standards.styles.blurOrbAtomIds',
+      STANDARDS_MAX_ATOM_IDS,
+    ),
     restingGlowCount: asNonNegInt(raw.restingGlowCount, 'standards.styles.restingGlowCount'),
-    restingGlowAtomIds: asStringList(raw.restingGlowAtomIds, 'standards.styles.restingGlowAtomIds', 64),
-    restingGlowColors: asStringList(raw.restingGlowColors, 'standards.styles.restingGlowColors', 64),
+    restingGlowAtomIds: asStringList(
+      raw.restingGlowAtomIds,
+      'standards.styles.restingGlowAtomIds',
+      STANDARDS_MAX_ATOM_IDS,
+    ),
+    restingGlowColors: asStringList(
+      raw.restingGlowColors,
+      'standards.styles.restingGlowColors',
+      STANDARDS_MAX_ATOM_IDS,
+    ),
     nestedCardChains,
     iconCardGroups,
     eyebrowPillCount: asNonNegInt(raw.eyebrowPillCount, 'standards.styles.eyebrowPillCount'),
-    eyebrowPillAtomIds: asStringList(raw.eyebrowPillAtomIds, 'standards.styles.eyebrowPillAtomIds', 64),
+    eyebrowPillAtomIds: asStringList(
+      raw.eyebrowPillAtomIds,
+      'standards.styles.eyebrowPillAtomIds',
+      STANDARDS_MAX_ATOM_IDS,
+    ),
     infinitePingDotCount: asNonNegInt(raw.infinitePingDotCount, 'standards.styles.infinitePingDotCount'),
-    infinitePingDotAtomIds: asStringList(raw.infinitePingDotAtomIds, 'standards.styles.infinitePingDotAtomIds', 64),
+    infinitePingDotAtomIds: asStringList(
+      raw.infinitePingDotAtomIds,
+      'standards.styles.infinitePingDotAtomIds',
+      STANDARDS_MAX_ATOM_IDS,
+    ),
     heroSlots,
     structuralEmojiCount: asNonNegInt(raw.structuralEmojiCount, 'standards.styles.structuralEmojiCount'),
-    structuralEmojiAtomIds: asStringList(raw.structuralEmojiAtomIds, 'standards.styles.structuralEmojiAtomIds', 64),
+    structuralEmojiAtomIds: asStringList(
+      raw.structuralEmojiAtomIds,
+      'standards.styles.structuralEmojiAtomIds',
+      STANDARDS_MAX_ATOM_IDS,
+    ),
     ...(raw.h1FontSizePx !== undefined
       ? { h1FontSizePx: asNonNegNum(raw.h1FontSizePx, 'standards.styles.h1FontSizePx', 512) }
       : {}),
@@ -406,7 +456,7 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     centeredLongProseAtomIds: asStringList(
       raw.centeredLongProseAtomIds,
       'standards.styles.centeredLongProseAtomIds',
-      64,
+      STANDARDS_MAX_ATOM_IDS,
     ),
     radiusSamples,
     concentricPairs,
@@ -432,7 +482,11 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     'nodesVisited',
   ]);
 
-  const rawFilters = assertDenseArray(raw.peerFilterGroups, 'standards.workspace.peerFilterGroups', 64);
+  const rawFilters = assertDenseArray(
+    raw.peerFilterGroups,
+    'standards.workspace.peerFilterGroups',
+    STANDARDS_MAX_LIST,
+  );
   const peerFilterGroups: PeerFilterGroupFact[] = rawFilters.map((entry, i) => {
     const p = `standards.workspace.peerFilterGroups[${i}]`;
     assertPlainRecord(entry, p, [
@@ -446,12 +500,12 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       containerId: asString(entry.containerId, `${p}.containerId`),
       unlabeledCount: asNonNegInt(entry.unlabeledCount, `${p}.unlabeledCount`, 256),
       bareLabelCount: asNonNegInt(entry.bareLabelCount, `${p}.bareLabelCount`, 256),
-      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, 32),
-      bareLabelAtomIds: asStringList(entry.bareLabelAtomIds, `${p}.bareLabelAtomIds`, 32),
+      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ATOM_IDS),
+      bareLabelAtomIds: asStringList(entry.bareLabelAtomIds, `${p}.bareLabelAtomIds`, STANDARDS_MAX_ATOM_IDS),
     };
   });
 
-  const rawKpis = assertDenseArray(raw.kpiGrids, 'standards.workspace.kpiGrids', 64);
+  const rawKpis = assertDenseArray(raw.kpiGrids, 'standards.workspace.kpiGrids', STANDARDS_MAX_LIST);
   const kpiGrids: KpiGridFact[] = rawKpis.map((entry, i) => {
     const p = `standards.workspace.kpiGrids[${i}]`;
     assertPlainRecord(entry, p, [
@@ -470,14 +524,14 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       lastRowItems: asNonNegInt(entry.lastRowItems, `${p}.lastRowItems`, 32),
       uniformWidth: asBool(entry.uniformWidth, `${p}.uniformWidth`),
       isStaticGrid: asBool(entry.isStaticGrid, `${p}.isStaticGrid`),
-      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, 32),
+      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ATOM_IDS),
     };
   });
 
   const rawNavs = assertDenseArray(
     raw.desktopPrimaryNavEllipsis,
     'standards.workspace.desktopPrimaryNavEllipsis',
-    64,
+    STANDARDS_MAX_LIST,
   );
   const desktopPrimaryNavEllipsis: PrimaryNavEllipsisFact[] = rawNavs.map((entry, i) => {
     const p = `standards.workspace.desktopPrimaryNavEllipsis[${i}]`;
@@ -496,14 +550,14 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       isDockedPrimarySidebar: asBool(entry.isDockedPrimarySidebar, `${p}.isDockedPrimarySidebar`),
       viewportWidth: asNonNegNum(entry.viewportWidth, `${p}.viewportWidth`, 16_384),
       itemAtomId: asString(entry.itemAtomId, `${p}.itemAtomId`),
-      label: asString(entry.label, `${p}.label`, 128),
+      label: asString(entry.label, `${p}.label`, MAX_WIRE_LABEL_LEN),
       scrollWidth: asNonNegNum(entry.scrollWidth, `${p}.scrollWidth`, 32_768),
       clientWidth: asNonNegNum(entry.clientWidth, `${p}.clientWidth`, 32_768),
       rangeOverflowPx: asNonNegNum(entry.rangeOverflowPx, `${p}.rangeOverflowPx`, 32_768),
     };
   });
 
-  const rawBars = assertDenseArray(raw.actionBars, 'standards.workspace.actionBars', 64);
+  const rawBars = assertDenseArray(raw.actionBars, 'standards.workspace.actionBars', STANDARDS_MAX_LIST);
   const actionBars: ExtractedActionBarFact[] = rawBars.map((entry, i) => {
     const p = `standards.workspace.actionBars[${i}]`;
     assertPlainRecord(entry, p, [
@@ -587,12 +641,16 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       ...(entry.isSplitBetween !== undefined
         ? { isSplitBetween: asBool(entry.isSplitBetween, `${p}.isSplitBetween`) }
         : {}),
-      buttonCount: asNonNegInt(entry.buttonCount, `${p}.buttonCount`, 16),
-      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, 16),
+      buttonCount: asNonNegInt(entry.buttonCount, `${p}.buttonCount`, STANDARDS_MAX_ACTION_BAR_BUTTONS),
+      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ACTION_BAR_BUTTONS),
     };
   });
 
-  const rawForms = assertDenseArray(raw.formLabelGroups, 'standards.workspace.formLabelGroups', 64);
+  const rawForms = assertDenseArray(
+    raw.formLabelGroups,
+    'standards.workspace.formLabelGroups',
+    STANDARDS_MAX_LIST,
+  );
   const formLabelGroups: ExtractedFormLabelFact[] = rawForms.map((entry, i) => {
     const p = `standards.workspace.formLabelGroups[${i}]`;
     assertPlainRecord(entry, p, ['containerId', 'layout', 'colonRatio', 'pairCount', 'atomIds']);
@@ -603,8 +661,8 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       containerId: asString(entry.containerId, `${p}.containerId`),
       layout: entry.layout as ExtractedFormLabelFact['layout'],
       colonRatio: asNonNegNum(entry.colonRatio, `${p}.colonRatio`, 1),
-      pairCount: asNonNegInt(entry.pairCount, `${p}.pairCount`, 256),
-      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, 32),
+      pairCount: asNonNegInt(entry.pairCount, `${p}.pairCount`, STANDARDS_MAX_FORM_PAIRS),
+      atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ATOM_IDS),
     };
   });
 

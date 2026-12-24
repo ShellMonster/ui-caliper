@@ -3,6 +3,7 @@ import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
+import { MAX_PLOT_EXCLUDE_BOXES } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
@@ -151,7 +152,7 @@ function inspectChartMetadata(
       else if (isNumericOrAxisTick(txt)) {
         svgTicks++;
         const r = cache.getRect(t);
-        if (r.width > 0 && r.height > 0 && exclude.length < 16) {
+        if (r.width > 0 && r.height > 0 && exclude.length < MAX_PLOT_EXCLUDE_BOXES) {
           exclude.push(toBoxRect(r));
         }
       }

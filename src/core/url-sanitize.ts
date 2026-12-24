@@ -22,10 +22,16 @@ function stripTrailingUrlPunctuation(
   rawMatch: string,
   wrappedInSingleQuote: boolean,
 ): { readonly urlPart: string; readonly trailing: string } {
-  let urlPart = rawMatch;
-  let trailing = '';
-  while (urlPart.length > 0) {
-    const last = urlPart[urlPart.length - 1];
+  let opens = 0;
+  let closes = 0;
+  for (let i = 0; i < rawMatch.length; i++) {
+    const ch = rawMatch.charCodeAt(i);
+    if (ch === 40 /* ( */) opens++;
+    else if (ch === 41 /* ) */) closes++;
+  }
+  let end = rawMatch.length;
+  while (end > 0) {
+    const last = rawMatch[end - 1];
     if (
       last === '.' ||
       last === ',' ||
@@ -34,17 +40,13 @@ function stripTrailingUrlPunctuation(
       last === '!' ||
       last === ']'
     ) {
-      trailing = last + trailing;
-      urlPart = urlPart.slice(0, -1);
+      end--;
     } else if (last === "'" && wrappedInSingleQuote) {
-      trailing = last + trailing;
-      urlPart = urlPart.slice(0, -1);
+      end--;
     } else if (last === ')') {
-      const opens = (urlPart.match(/\(/g) ?? []).length;
-      const closes = (urlPart.match(/\)/g) ?? []).length;
       if (closes > opens) {
-        trailing = last + trailing;
-        urlPart = urlPart.slice(0, -1);
+        closes--;
+        end--;
         continue;
       }
       break;
@@ -52,7 +54,7 @@ function stripTrailingUrlPunctuation(
       break;
     }
   }
-  return { urlPart, trailing };
+  return { urlPart: rawMatch.slice(0, end), trailing: rawMatch.slice(end) };
 }
 
 export interface SanitizeUrlOptions {
@@ -139,7 +141,7 @@ export function redactSecretsInText(
       },
     )
     .replace(
-      /(^|[\s([{"'`])(\/\/[^\s"`<>]+)/g,
+      /(^|[\s([{"'`=,]|(?<!\b(?:https?|wss?|file)):)(\/\/[^\s"`<>]+)/gi,
       (_fullMatch, lead: string, rawUrl: string, offset: number, full: string) => {
         const start = offset + lead.length;
         const { urlPart, trailing } = stripTrailingUrlPunctuation(

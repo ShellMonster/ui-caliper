@@ -5,8 +5,17 @@ import {
   MAX_OPTICAL_OCCLUSIONS_WEB,
   MAX_TARGET_ATTEMPTS,
   MAX_TARGET_PROBES,
+  MAX_WIRE_V2_TOTAL_BYTES,
 } from './limits.js';
-import { array, boolean, boundedCount, box, count, record } from './record.js';
+import {
+  array,
+  assertWirePayloadByteBudget,
+  boolean,
+  boundedCount,
+  box,
+  count,
+  record,
+} from './record.js';
 import { pageSignalsCheck } from './signals.js';
 import { statsCheck, validateSamplingStatsInvariants } from './stats.js';
 import type { ExtractedVisualAtomsResult } from './types.js';
@@ -33,12 +42,19 @@ const extractedResult = record(
 export function unpackExtractedVisualAtomsResult(
   raw: ExtractedVisualAtomsResult | string,
 ): ExtractedVisualAtomsResult {
-  const result: ExtractedVisualAtomsResult = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  const parsed =
+    typeof raw === 'string'
+      ? assertWirePayloadByteBudget(raw, MAX_WIRE_V2_TOTAL_BYTES, 'DOM extraction wire payload')
+      : raw;
+  const result = parsed as ExtractedVisualAtomsResult;
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     throw new TypeError('Invalid DOM extraction atoms');
   }
   if (!extractedResult(result, 'result')) {
     throw new TypeError('Invalid DOM extraction result');
+  }
+  if (typeof raw !== 'string') {
+    assertWirePayloadByteBudget(result, MAX_WIRE_V2_TOTAL_BYTES, 'DOM extraction wire payload');
   }
   validateViewportDimensions(result.viewport);
   const stats = result.stats;

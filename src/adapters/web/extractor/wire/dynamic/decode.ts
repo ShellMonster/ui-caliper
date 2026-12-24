@@ -3,12 +3,14 @@ import {
   MAX_DYNAMIC_WIRE_BYTES,
   MAX_LANDMARKS,
   MAX_MEDIA_BREAKPOINTS,
+  MAX_MEDIA_CRITICAL_WIDTH,
   MAX_MEDIA_RULES,
   MAX_MEDIA_SHEETS,
   MAX_STYLE_ANCESTORS,
   MAX_STYLE_NODES,
   MAX_STYLE_SELECTOR_LEN,
   MAX_STYLE_TARGETS,
+  MIN_MEDIA_CRITICAL_WIDTH,
 } from '../limits.js';
 import {
   array,
@@ -233,7 +235,9 @@ const landmarksCheck = record({
 });
 
 const widthIntCheck: Check = (value) =>
-  Number.isSafeInteger(value) && (value as number) >= 200 && (value as number) <= 7680;
+  Number.isSafeInteger(value) &&
+  (value as number) >= MIN_MEDIA_CRITICAL_WIDTH &&
+  (value as number) <= MAX_MEDIA_CRITICAL_WIDTH;
 
 const mediaQueriesCheck = record({
   criticalWidths: array(widthIntCheck, MAX_MEDIA_BREAKPOINTS),

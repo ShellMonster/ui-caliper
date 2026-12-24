@@ -2,13 +2,15 @@ import { isSameOriginStylesheet } from '../../../page-shared/state.js';
 import type { DynamicMediaQueriesFacts } from '../../wire/dynamic/decode.js';
 import {
   MAX_MEDIA_BREAKPOINTS,
+  MAX_MEDIA_CRITICAL_WIDTH,
   MAX_MEDIA_RULE_DEPTH,
   MAX_MEDIA_RULES,
   MAX_MEDIA_SHEETS,
+  MIN_MEDIA_CRITICAL_WIDTH,
 } from '../../wire/limits.js';
 
-const MIN_CRITICAL_WIDTH = 200;
-const MAX_CRITICAL_WIDTH = 3840;
+const MIN_CRITICAL_WIDTH = MIN_MEDIA_CRITICAL_WIDTH;
+const MAX_CRITICAL_WIDTH = MAX_MEDIA_CRITICAL_WIDTH;
 /**
  * Per CSS Media Queries Level 4 §1.2, `em` and `rem` in `@media` ALWAYS evaluate against
  * the browser's initial font-size (16px), NEVER author declarations on `html` / `:root`.

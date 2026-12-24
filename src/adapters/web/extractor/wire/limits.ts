@@ -66,12 +66,19 @@ export const MAX_RECALL_FACTS = 128;
 export const MAX_FRAME_SKIPS = 32;
 export const MAX_VISIBLE_FRAMES = 4;
 export const MAX_WIRE_STRING_LEN = 2048;
+export const MAX_WIRE_LABEL_LEN = 128;
 export const MAX_WIRE_BREAK_LEN = 128;
+export const MAX_COVER_LINES = 12;
+export const MAX_COVER_RAYS_PER_WITNESS = 16;
+export const MAX_ACTION_LINES = 8;
+export const MAX_BREAK_LINES = 8;
+export const MAX_PLOT_EXCLUDE_BOXES = 32;
 
 // --- v2 Standards (Workspace & Style Telemetry) Wire Limits ---
 export const WORKSPACE_MAX_NODES = 3_000;
 export const STANDARDS_MAX_LIST = 64;
 export const STANDARDS_MAX_ATOM_IDS = 32;
+export const STANDARDS_MAX_ACTION_BAR_BUTTONS = 16;
 export const STANDARDS_MAX_RADIUS_SAMPLES = 256;
 export const STANDARDS_MAX_COLOR_SAMPLES = 256;
 export const STANDARDS_MAX_NESTED_CHAINS = 32;
@@ -89,3 +96,5 @@ export const MAX_MEDIA_BREAKPOINTS = 64;
 export const MAX_MEDIA_SHEETS = 32;
 export const MAX_MEDIA_RULES = 2000;
 export const MAX_MEDIA_RULE_DEPTH = 4;
+export const MIN_MEDIA_CRITICAL_WIDTH = 200;
+export const MAX_MEDIA_CRITICAL_WIDTH = 7680;

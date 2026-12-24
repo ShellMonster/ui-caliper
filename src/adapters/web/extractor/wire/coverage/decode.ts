@@ -2,19 +2,26 @@ import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { PaintRef, Witness } from '../../../../../core/types/paint.js';
 import type { ObservationScope } from '../../../../../core/types/scope.js';
 import {
+  MAX_ACTION_LINES,
   MAX_ACTION_WITNESSES,
+  MAX_BREAK_LINES,
   MAX_BREAK_WITNESSES,
   MAX_BUTTON_CORNERS,
+  MAX_COVER_LINES,
   MAX_COVER_RAYS,
+  MAX_COVER_RAYS_PER_WITNESS,
   MAX_COVER_WITNESSES,
   MAX_COVERAGE_JSON_BYTES,
   MAX_FRAME_SKIPS,
   MAX_PIN_WITNESSES,
+  MAX_PLOT_EXCLUDE_BOXES,
   MAX_PLOT_WITNESSES,
   MAX_RECALL_FACTS,
   MAX_SCOPE_DEPTH,
   MAX_SCOPES,
   MAX_TOKEN_RANGE_PROBES,
+  MAX_WIRE_BREAK_LEN,
+  MAX_WIRE_LABEL_LEN,
   MAX_WIRE_STRING_LEN,
   MAX_WITNESSES_TOTAL,
 } from '../limits.js';
@@ -134,8 +141,8 @@ const wireVersion2: Check = (value) => value === 2;
 
 const boundedLabelString: Check = (value, path) => {
   if (!string(value, path)) return false;
-  if ((value as string).length > 128) {
-    throw new RangeError(`${path} exceeds max label length 128`);
+  if ((value as string).length > MAX_WIRE_LABEL_LEN) {
+    throw new RangeError(`${path} exceeds max label length ${MAX_WIRE_LABEL_LEN}`);
   }
   return true;
 };
@@ -179,10 +186,10 @@ const coverWitnessCheck = record({
   frameId: nonEmptyString,
   subject: paintRefCheck,
   front: paintRefCheck,
-  lines: array(box, 12),
+  lines: array(box, MAX_COVER_LINES),
   overlap: box,
-  rays: boundedCount(16),
-  sameFront: boundedCount(16),
+  rays: boundedCount(MAX_COVER_RAYS_PER_WITNESS),
+  sameFront: boundedCount(MAX_COVER_RAYS_PER_WITNESS),
   opaque: oneOf('solid', 'decoded-alpha'),
 });
 
@@ -190,7 +197,7 @@ const actionWitnessCheck = record({
   kind: oneOf('action'),
   frameId: nonEmptyString,
   subject: paintRefCheck,
-  lines: array(box, 8),
+  lines: array(box, MAX_ACTION_LINES),
   size: nonNegativeFinite,
   weight: boundedCount(1000),
   wall: boolean,
@@ -206,7 +213,7 @@ const plotWitnessCheck = record({
   legend: boolean,
   axis: oneOf('dom', 'svg', 'raster-confirmed', 'explicit'),
   empty: oneOf('yes', 'no', 'unknown'),
-  exclude: array(box, 32),
+  exclude: array(box, MAX_PLOT_EXCLUDE_BOXES),
 });
 
 const breakWitnessCheck = record({
@@ -214,9 +221,9 @@ const breakWitnessCheck = record({
   frameId: nonEmptyString,
   subject: paintRefCheck,
   token: oneOf('date', 'number', 'currency', 'semver'),
-  length: boundedCount(128),
-  offset: boundedCount(128),
-  lines: array(box, 8),
+  length: boundedCount(MAX_WIRE_BREAK_LEN),
+  offset: boundedCount(MAX_WIRE_BREAK_LEN),
+  lines: array(box, MAX_BREAK_LINES),
 });
 
 const pinWitnessCheck = record({

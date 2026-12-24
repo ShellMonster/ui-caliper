@@ -31,6 +31,8 @@ import {
   type DecodedExtendedExtractResult,
 } from '../extractor/wire/decode-extended.js';
 import { unpackExtractedVisualAtomsResult } from '../extractor/wire/decode.js';
+import { MAX_WIRE_V2_TOTAL_BYTES } from '../extractor/wire/limits.js';
+import { assertWirePayloadByteBudget } from '../extractor/wire/record.js';
 import type { DomExtractOptions, DomExtractResult } from '../extractor/wire/types.js';
 import type { LayerPixelIsolationPlan } from '../pixel-shields.js';
 import { extractVisualAtomsInBrowser } from '../programs/extractVisualAtomsInBrowser.js';
@@ -128,9 +130,17 @@ export async function extractView(
     try {
       const extended = decodeExtendedExtractResult(raw);
       return { capture: extended.capture, extended };
-    } catch {
+    } catch (err) {
+      // Never bypass byte-budget enforcement via the optional standards fallback.
+      if (err instanceof RangeError && /exceeds limit/i.test(err.message)) {
+        throw err;
+      }
       // Optional L2/L3 style/workspace evidence must never drop L0 capture/atoms.
-      const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const parsed: unknown = assertWirePayloadByteBudget(
+        raw,
+        MAX_WIRE_V2_TOTAL_BYTES,
+        'Wire v2 payload',
+      );
       if (
         parsed &&
         typeof parsed === 'object' &&
