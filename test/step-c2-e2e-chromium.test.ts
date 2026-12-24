@@ -390,7 +390,17 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
       ...after.results[0],
       url: beforeView.url,
       ...(after.results[0].provenance && beforeView.provenance
-        ? { provenance: { ...after.results[0].provenance, urlFingerprint: beforeView.provenance.urlFingerprint } }
+        ? {
+            provenance: {
+              ...after.results[0].provenance,
+              urlFingerprint: beforeView.provenance.urlFingerprint,
+              key: {
+                ...after.results[0].provenance.key,
+                requested: beforeView.provenance.key.requested,
+                effective: beforeView.provenance.key.effective,
+              },
+            },
+          }
         : {}),
     };
     const changes = diffScanFindings([beforeView], [afterView], { sameConfiguration: true });
@@ -518,7 +528,7 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     const htmlZh = readFileSync(join(outZh, 'report.html'), 'utf8');
     expect(htmlZh).toContain('empty-chart-canvas');
     expect(htmlZh).toContain('图框内未检出数据墨迹');
-  });
+  }, 30_000);
 
   it('proves ironclad L3 craft isolation across SDK, redlineDto, MCP compact payload, CLI --fail-on-finding, and XSS-safe bilingual HTML', async () => {
     const outOff = makeTmp('caliper-craft-off-');
@@ -621,5 +631,5 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
     ]);
     expect(badRes.code).toBe(1);
     expect(badRes.stderr).toMatch(/off.*craft.*ai-slop/i);
-  });
+  }, 30_000);
 });

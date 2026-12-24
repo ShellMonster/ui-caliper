@@ -431,21 +431,26 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
     const beforeView = before.results[0];
     expect(beforeView.analysis.findings.some((f) => f.rule === 'low-contrast-text')).toBe(true);
 
-    // Align URL + urlFingerprint to simulate before/after scans of the same route
-    const swappedView = {
-      ...afterSwapped.results[0],
+    // Align URL + provenance route identity to simulate before/after scans of the same route
+    const alignRoute = (v: typeof beforeView) => ({
+      ...v,
       url: beforeView.url,
-      ...(afterSwapped.results[0].provenance && beforeView.provenance
-        ? { provenance: { ...afterSwapped.results[0].provenance, urlFingerprint: beforeView.provenance.urlFingerprint } }
+      ...(v.provenance && beforeView.provenance
+        ? {
+            provenance: {
+              ...v.provenance,
+              urlFingerprint: beforeView.provenance.urlFingerprint,
+              key: {
+                ...v.provenance.key,
+                requested: beforeView.provenance.key.requested,
+                effective: beforeView.provenance.key.effective,
+              },
+            },
+          }
         : {}),
-    };
-    const fixedView = {
-      ...afterFixed.results[0],
-      url: beforeView.url,
-      ...(afterFixed.results[0].provenance && beforeView.provenance
-        ? { provenance: { ...afterFixed.results[0].provenance, urlFingerprint: beforeView.provenance.urlFingerprint } }
-        : {}),
-    };
+    });
+    const swappedView = alignRoute(afterSwapped.results[0]);
+    const fixedView = alignRoute(afterFixed.results[0]);
 
     const swappedChanges = diffScanFindings([beforeView], [swappedView], {
       sameConfiguration: true,
@@ -634,7 +639,17 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
       ...v,
       url: beforeView.url,
       ...(v.provenance && beforeView.provenance
-        ? { provenance: { ...v.provenance, urlFingerprint: beforeView.provenance.urlFingerprint } }
+        ? {
+            provenance: {
+              ...v.provenance,
+              urlFingerprint: beforeView.provenance.urlFingerprint,
+              key: {
+                ...v.provenance.key,
+                requested: beforeView.provenance.key.requested,
+                effective: beforeView.provenance.key.effective,
+              },
+            },
+          }
         : {}),
     });
     const swapped = diffScanFindings(
