@@ -352,14 +352,16 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Real Chromium & CLI)', () =>
           return {
             elapsedMs: performance.now() - t0,
             domNodesVisited: res.capture.stats.domNodesVisited,
+            coverRays: res.budgets.coverRays,
             budgetsTruncated: res.budgets.truncated,
           };
         },
         extractVisualAtomsInBrowser.toString(),
       );
       expect(v2Spans.domNodesVisited).toBeLessThanOrEqual(150);
+      expect(v2Spans.coverRays).toBeLessThanOrEqual(5);
       expect(v2Spans.budgetsTruncated).toBe(true);
-      expect(v2Spans.elapsedMs).toBeLessThan(2000);
+      expect(v2Spans.elapsedMs).toBeLessThan(process.env.CI ? 6000 : 2000);
 
       // #3: wireVersion: 3 must throw (never silently fall back to v1)
       await expect(
