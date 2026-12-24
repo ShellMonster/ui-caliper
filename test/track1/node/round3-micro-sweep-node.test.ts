@@ -703,6 +703,43 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
         outPath: '../sibling/files/spec.json',
       });
       expect(JSON.parse(readFileSync(okTokens.outPath, 'utf8')).version).toBe(2);
+
+      // 5) POSIX literal backslash filenames (never treated as path separator on POSIX)
+      if (process.platform !== 'win32') {
+        // (a) Symlink literally named "alias\part" -> "../sibling/alias\part/../files/out" MUST be rejected
+        symlinkSync(targetDir, join(siblingDir, 'alias\\part'));
+        const viaBackslashSymlink = '../sibling/alias\\part/../files/out-bs';
+        await expect(
+          scanUrls({ urls: ['http://127.0.0.1:1/'], outDir: viaBackslashSymlink }),
+        ).rejects.toThrow(/symlink/i);
+        await expect(
+          scanUrls({ urls: ['http://127.0.0.1:1/'], coverageMode: 'enhanced', outDir: viaBackslashSymlink }),
+        ).rejects.toThrow(/symlink/i);
+        const bsNative = await writeNativeReports([], viaBackslashSymlink, undefined, undefined, []);
+        expect(bsNative.reportJsonPath).toBeUndefined();
+        expect(bsNative.reportWriteErrors?.some((e) => /symlink/i.test(e))).toBe(true);
+        await expect(
+          importTokens({
+            tokensPath: 'tokens.json',
+            mappingPath: 'mapping.json',
+            outPath: '../sibling/alias\\part/../files/bs-spec.json',
+          }),
+        ).rejects.toThrow(/symlink/i);
+
+        // (b) Ordinary dir literally named "link\reports" alongside symlink "link" -> writing SUCCEEDS
+        mkdirSync(join(siblingDir, 'link\\reports'), { recursive: true });
+        const okBsNative = await writeNativeReports([], '../sibling/link\\reports/out', undefined, undefined, []);
+        expect(okBsNative.reportWriteErrors).toBeUndefined();
+        expect(okBsNative.reportJsonPath).toBeDefined();
+        expect(existsSync(join(siblingDir, 'link\\reports', 'out', 'report.json'))).toBe(true);
+
+        const okBsTokens = await importTokens({
+          tokensPath: 'tokens.json',
+          mappingPath: 'mapping.json',
+          outPath: '../sibling/link\\reports/spec.json',
+        });
+        expect(JSON.parse(readFileSync(okBsTokens.outPath, 'utf8')).version).toBe(2);
+      }
     } finally {
       process.chdir(origCwd);
       rmSync(rootTmp, { recursive: true, force: true });

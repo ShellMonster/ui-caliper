@@ -271,15 +271,17 @@ async function assertNoSymlinkInRawPath(
   options: { readonly mode: 'input' | 'output'; readonly label?: string },
 ): Promise<void> {
   const { root } = parsePath(absPath);
-  const startsAtRoot = rawPath.startsWith(root) || (root === '/' && rawPath.startsWith('/'));
+  const isWin32 = process.platform === 'win32';
+  const rawRoot = parsePath(rawPath).root;
+  const startsAtRoot = rawRoot.length > 0;
   const basePath = startsAtRoot ? root : process.cwd();
   const stack: string[] = basePath.slice(root.length).split(sep).filter(Boolean);
 
   const buildCurrentPath = (): string =>
     stack.length === 0 ? root : `${root}${stack.join(sep)}`;
 
-  const rawTail = startsAtRoot ? rawPath.slice(root.length) : rawPath;
-  const rawSegments = rawTail.split(/[/\\]/).filter(Boolean);
+  const rawTail = startsAtRoot ? rawPath.slice(rawRoot.length) : rawPath;
+  const rawSegments = (isWin32 ? rawTail.split(/[/\\]/) : rawTail.split('/')).filter(Boolean);
   let missingDepth = 0;
 
   for (let i = 0; i < rawSegments.length; i++) {
