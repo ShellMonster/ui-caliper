@@ -648,8 +648,8 @@ export function diffSlotFindings(params: {
         // Atom-backed T0 optical findings require atom-level pixel evidence:
         // - Disappearing `low-contrast-text` requires `a.probed.has(subjectKey)` and
         //   `b.contrastPassed.has(subjectKey)` (atom-less `probeVerdicts` apply only to witness-backed rules).
-        // - Persisting/new control pixel findings on views that explicitly report `probedOpticalAtomIds`
-        //   also require `b.probed.has(subjectKey)` so unprobed/empty-probed after-views stay `unverified`.
+        // - Persisting/new control pixel findings require `b.probed.has(subjectKey)` regardless of
+        //   whether `probedOpticalAtomIds` is `[]` or omitted, so unprobed after-views stay `unverified`.
         const contrastFixedByAtom =
           f.rule === 'low-contrast-text' &&
           old.length > 0 &&
@@ -658,8 +658,7 @@ export function diffSlotFindings(params: {
           b.contrastPassed.has(subjectKey);
         const rightOptical = right[0]?.analysis.coverage?.optical;
         const opticalExecuted = rightOptical?.executed === true;
-        const needsAfterProbe =
-          f.subject.kind === 'control' && Array.isArray(rightOptical?.probedOpticalAtomIds);
+        const needsAfterProbe = f.subject.kind === 'control';
         const afterProbedSatisfied = !needsAfterProbe || b.probed.has(subjectKey);
         const persistingWithOptical =
           old.length > 0 && next.length > 0 && opticalExecuted && afterProbedSatisfied;

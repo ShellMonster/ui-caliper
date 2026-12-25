@@ -232,10 +232,19 @@ function resolveUniformOpaqueTextStyle(
   } else if (item.el.tagName !== 'INPUT' && item.el.tagName !== 'SELECT') {
     const doc = item.el.ownerDocument;
     if (doc && typeof doc.createTreeWalker === 'function') {
+      const MAX_TEXT_STYLE_WALK_STEPS = 64;
       const tw = doc.createTreeWalker(item.el, NodeFilter.SHOW_TEXT);
       let seen = 0;
-      let node = tw.nextNode();
-      while (node) {
+      let steps = 0;
+      let walkExceeded = false;
+      while (steps < MAX_TEXT_STYLE_WALK_STEPS) {
+        steps++;
+        const node = tw.nextNode();
+        if (!node) break;
+        if (steps === MAX_TEXT_STYLE_WALK_STEPS) {
+          walkExceeded = true;
+          break;
+        }
         if ((node.nodeValue ?? '').trim().length > 0) {
           seen++;
           if (seen > 32) return {};
@@ -247,8 +256,8 @@ function resolveUniformOpaqueTextStyle(
             }
           }
         }
-        node = tw.nextNode();
       }
+      if (walkExceeded) return {};
     }
     if (hosts.length === 0) hosts.push(item.el);
   }

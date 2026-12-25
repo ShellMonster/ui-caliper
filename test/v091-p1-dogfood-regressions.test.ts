@@ -384,7 +384,7 @@ describe('v0.9.1 P1 dogfood root-cause fixes', () => {
       expect(optChange?.reason).toBe('missing-pixel-pass-evidence');
 
       // Negative control 1b: retaining the same low-contrast-text finding while after.probedOpticalAtomIds is empty
-      // MUST also stay `unverified` (never falsely confirmed without target optical probe evidence)!
+      // OR omitted MUST stay `unverified` (never falsely confirmed without target optical probe evidence)!
       const afterRetainedUnprobed: ScanView = {
         ...afterFixed.results[0],
         analysis: {
@@ -407,6 +407,29 @@ describe('v0.9.1 P1 dogfood root-cause fixes', () => {
       );
       expect(retainedChange?.status).toBe('unverified');
       expect(retainedChange?.reason).toBe('missing-pixel-pass-evidence');
+
+      const { probedOpticalAtomIds: _omitted, ...opticalWithoutProbed } =
+        afterFixed.results[0].analysis.coverage!.optical;
+      const afterRetainedOmittedProbed: ScanView = {
+        ...afterRetainedUnprobed,
+        analysis: {
+          ...afterRetainedUnprobed.analysis,
+          coverage: {
+            ...afterRetainedUnprobed.analysis.coverage!,
+            optical: { ...opticalWithoutProbed, contrastPassedAtomIds: [] },
+          },
+        },
+      };
+      const omittedProbedRetainedDiff = diffExtendedScanViews(
+        [beforeWithOptical],
+        [afterRetainedOmittedProbed],
+      );
+      expect(omittedProbedRetainedDiff.comparable).toBe(true);
+      const omittedChange = omittedProbedRetainedDiff.changes.find(
+        (c) => c.before?.rule === 'low-contrast-text',
+      );
+      expect(omittedChange?.status).toBe('unverified');
+      expect(omittedChange?.reason).toBe('missing-pixel-pass-evidence');
 
       // Negative control 2: true whole-page truncation still blocks comparability!
       const truncatedAfter: ScanView = {

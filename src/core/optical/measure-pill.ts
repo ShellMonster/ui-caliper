@@ -5,6 +5,7 @@ import type { CoordUnit } from '../types/base.js';
 import type { BoxRect } from '../types/bounds.js';
 import type { OpticalTextMetrics } from '../types/l0/finding.js';
 import { buildSafeRowContours } from './contour.js';
+import { minimumContrastRatio, resolveBinnedContrastOutcome } from './contrast-wcag.js';
 import { measureIconTextBoundary, validateIconTextHint } from './icon-contact.js';
 import { extractAndSeparateInkRuns } from './ink-runs.js';
 import {
@@ -215,15 +216,18 @@ export function measurePillOpticalDetails(
 
   // Verify uniform solid background inside the actual text box region (not just outer margins),
   // so centered gradient/color patches behind text inside a white button cannot pass as uniform solid
-  // and contrast is measured against the real local backdrop when the text sits on a distinct patch.
+  // and contrast is measured directly against the real local backdrop (without requiring outer-border
+  // foreground consensus to succeed first).
   let bgUniformSolid = wall.bgUniformSolid;
   let effectiveContrastRatio = textV.contrastRatio;
+  let effectiveFgRgb = textV.contrastFgRgb;
   let effectiveBgRgb: Rgb = pillBg;
   {
-    const tx0 = Math.max(scanLeft + 1, inkLeftPx - Math.round(2 * s));
-    const tx1 = Math.min(wall.scanRight - 1, inkRightPx + Math.round(2 * s));
-    const ty0 = Math.max(scanTop + 1, textV.topPx - Math.round(2 * s));
-    const ty1 = Math.min(wall.scanBottom - 1, textV.botPx + Math.round(2 * s));
+    const pad = Math.round(1 * s);
+    const tx0 = Math.max(scanLeft + 1, inkLeftPx - pad);
+    const tx1 = Math.min(wall.scanRight - 1, inkRightPx + pad);
+    const ty0 = Math.max(scanTop + 1, textV.topPx - pad);
+    const ty1 = Math.min(wall.scanBottom - 1, textV.botPx + pad);
     let flatCount = 0;
     let matchingFlat = 0;
     const foreignBgSamples: Rgb[] = [];
@@ -259,18 +263,102 @@ export function measurePillOpticalDetails(
         foreignBgSamples.length / flatCount <= 0.05;
     }
     if (
-      fgRef &&
-      effectiveContrastRatio !== undefined &&
       foreignBgSamples.length >= 8 &&
       flatCount > 0 &&
       foreignBgSamples.length / flatCount >= 0.5
     ) {
       const localBg = medianRgb(foreignBgSamples);
-      const localRatio = wcagContrastRatio(fgRef, localBg);
-      if (localRatio < effectiveContrastRatio) {
-        effectiveContrastRatio = localRatio;
-        effectiveBgRgb = localBg;
-        bgUniformSolid = false;
+      let coherent = 0;
+      for (let i = 0; i < foreignBgSamples.length; i++) {
+        if (rgbDist(foreignBgSamples[i], localBg) <= 28) coherent++;
+      }
+      if (coherent / foreignBgSamples.length >= 0.5 && rgbDist(localBg, pillBg) >= 24) {
+        const segDr = pillBg[0] - localBg[0];
+        const segDg = pillBg[1] - localBg[1];
+        const segDb = pillBg[2] - localBg[2];
+        const segLenSq = segDr * segDr + segDg * segDg + segDb * segDb;
+        const isLocalToOuterTransition = (c: Rgb): boolean => {
+          if (segLenSq <= 0) return false;
+          const t =
+            ((c[0] - localBg[0]) * segDr +
+              (c[1] - localBg[1]) * segDg +
+              (c[2] - localBg[2]) * segDb) /
+            segLenSq;
+          if (t <= 0.15) return false;
+          const tc = t >= 1 ? 1 : t;
+          const dr = c[0] - (localBg[0] + tc * segDr);
+          const dg = c[1] - (localBg[1] + tc * segDg);
+          const db = c[2] - (localBg[2] + tc * segDb);
+          return dr * dr + dg * dg + db * db <= 24 * 24;
+        };
+
+        const localInkThresh = opts.inkDiffThreshold;
+        let localLeft = Number.POSITIVE_INFINITY;
+        let localRight = -1;
+        for (let y = textV.topPx; y < textV.botPx; y++) {
+          const row = y - scanTop;
+          const xStart = Math.max(inkLeftPx, rowSafeLeft[row]);
+          const xEnd = Math.min(inkRightPx, rowSafeRight[row]);
+          for (let x = xStart; x < xEnd; x++) {
+            if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
+            const c = rgbAt(img, x, y);
+            if (rgbDist(c, localBg) >= localInkThresh && !isLocalToOuterTransition(c)) {
+              if (x < localLeft) localLeft = x;
+              if (x + 1 > localRight) localRight = x + 1;
+            }
+          }
+        }
+
+        let localOutcome: { readonly ratio: number; readonly fgRgb: Rgb } | undefined;
+        if (localRight > localLeft) {
+          const localSpan = localRight - localLeft;
+          const localBins: Array<{ dist: number; rgb: Rgb }> = [];
+          let localSampleCount = 0;
+          for (let y = textV.topPx; y < textV.botPx; y++) {
+            const row = y - scanTop;
+            const xStart = Math.max(localLeft, rowSafeLeft[row]);
+            const xEnd = Math.min(localRight, rowSafeRight[row]);
+            let lastBin = -1;
+            for (let x = xStart; x < xEnd; x++) {
+              if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
+              const c = rgbAt(img, x, y);
+              const dist = rgbDist(c, localBg);
+              if (dist >= localInkThresh && !isLocalToOuterTransition(c)) {
+                const bin = Math.floor(((x - localLeft) * 28) / localSpan);
+                if (bin !== lastBin) {
+                  localSampleCount++;
+                  lastBin = bin;
+                }
+                if (!localBins[bin] || dist > localBins[bin].dist) {
+                  localBins[bin] = { dist, rgb: c };
+                }
+              }
+            }
+          }
+          if (localSampleCount >= 6) {
+            localOutcome = resolveBinnedContrastOutcome(
+              localBins.filter((b): b is { dist: number; rgb: Rgb } => Boolean(b)),
+              localBg,
+              minimumContrastRatio(atom, unit),
+            );
+          }
+        }
+
+        if (localOutcome && localOutcome.ratio > 1.05) {
+          if (effectiveContrastRatio === undefined || localOutcome.ratio < effectiveContrastRatio) {
+            effectiveContrastRatio = localOutcome.ratio;
+            effectiveFgRgb = localOutcome.fgRgb;
+            effectiveBgRgb = localBg;
+            bgUniformSolid = false;
+          }
+        } else if (fgRef && effectiveContrastRatio !== undefined) {
+          const localRatio = wcagContrastRatio(fgRef, localBg);
+          if (localRatio < effectiveContrastRatio) {
+            effectiveContrastRatio = localRatio;
+            effectiveBgRgb = localBg;
+            bgUniformSolid = false;
+          }
+        }
       }
     }
   }
@@ -313,7 +401,7 @@ export function measurePillOpticalDetails(
       hasPixelSurface: hasDistinctSurface,
       unit,
     },
-    measuredFgRgb: textV.contrastFgRgb,
+    measuredFgRgb: effectiveFgRgb,
     measuredBgRgb: effectiveBgRgb,
     bgUniformSolid,
   };

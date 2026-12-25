@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium } from 'playwright';
 import { extractActionBarsFromContainer } from '../src/adapters/web/extractor/page/standards/action-bars.js';
 import { waitAnimationFramesInBrowser } from '../src/adapters/web/readiness/page/frames.js';
-import { scanUrls } from '../src/adapters/web/browser.js';
+import { analyzeOpenPage, scanUrls } from '../src/adapters/web/browser.js';
 import { runResponsiveSweep } from '../src/adapters/web/dynamic/sweep.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
@@ -36,10 +36,11 @@ const CJK_CONTRAST_HTML = `<!doctype html>
       color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px;
     }
     .cjk-centered-gradient {
-      width: 100px; height: 24px; padding: 0; border: none;
+      width: 100px; height: 24px; padding: 0 8px; border: none;
       background: linear-gradient(#f99, #f99 80%, #fff) center / 60px 18px no-repeat #ffffff;
       color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px;
     }
+    .cjk-w100 { font-weight: 100; }
     .cjk-split-opacity {
       height: 24px; padding: 0 8px; border: none; background: #ffffff;
       color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px;
@@ -49,11 +50,56 @@ const CJK_CONTRAST_HTML = `<!doctype html>
 <body>
   <div class="row">
     <button id="cjk-pass" class="cjk-pass"><span>删除规则</span></button>
+    <button id="cjk-pass-save-400" class="cjk-pass">保存</button>
+    <button id="cjk-pass-save-100" class="cjk-pass cjk-w100">保存</button>
+    <button id="cjk-pass-123-400" class="cjk-pass">一二三</button>
+    <button id="cjk-pass-query-100" class="cjk-pass cjk-w100">查询</button>
+  </div>
+  <div class="row">
     <button id="cjk-low-gray" class="cjk-low-gray"><span>删除规则</span></button>
     <button id="cjk-red-on-red" class="cjk-red-on-red"><span>删除规则</span></button>
-    <button id="cjk-centered-gradient" class="cjk-centered-gradient"><span>删除规则</span></button>
     <button id="cjk-split-opacity" class="cjk-split-opacity"><span>删</span><span style="opacity:0.45">除规则测试</span></button>
   </div>
+  <div class="row">
+    <button id="cjk-centered-gradient" class="cjk-centered-gradient"><span>删除规则</span></button>
+    <button id="cjk-grad-save-400" class="cjk-centered-gradient">保存</button>
+    <button id="cjk-grad-save-100" class="cjk-centered-gradient cjk-w100">保存</button>
+    <button id="cjk-grad-123-400" class="cjk-centered-gradient">一二三</button>
+    <button id="cjk-grad-123-100" class="cjk-centered-gradient cjk-w100">一二三</button>
+    <button id="cjk-grad-query-400" class="cjk-centered-gradient">查询</button>
+    <button id="cjk-grad-query-100" class="cjk-centered-gradient cjk-w100">查询</button>
+  </div>
+</body>
+</html>`;
+
+const TEXTBOX_WHITESPACE_HTML = `<!doctype html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:24px;background:#ffffff;">
+  <div id="huge-tb" role="textbox" style="width:200px;height:36px;border:1px solid #cbd5e1;padding:6px 8px;font-size:12px;color:#cf1322;background:#ffffff;overflow:hidden;">测试</div>
+  <script>
+    const tb = document.getElementById('huge-tb');
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < 10000; i++) {
+      const s = document.createElement('span');
+      s.textContent = ' ';
+      frag.appendChild(s);
+    }
+    tb.appendChild(frag);
+    window.__tbTextWalkerSteps = 0;
+    const origCreate = Document.prototype.createTreeWalker;
+    Document.prototype.createTreeWalker = function(root, whatToShow, filter) {
+      const tw = origCreate.call(this, root, whatToShow, filter);
+      if (root === tb && whatToShow === NodeFilter.SHOW_TEXT) {
+        const origNext = tw.nextNode.bind(tw);
+        tw.nextNode = function() {
+          window.__tbTextWalkerSteps++;
+          return origNext();
+        };
+      }
+      return tw;
+    };
+  </script>
 </body>
 </html>`;
 
@@ -338,6 +384,7 @@ beforeAll(async () => {
     const routes: Record<string, string> = {
       '/cjk-contrast': CJK_CONTRAST_HTML,
       '/cjk-html-opacity': CJK_HTML_OPACITY_HTML,
+      '/textbox-whitespace': TEXTBOX_WHITESPACE_HTML,
       '/flex-wrap-toolbar': FLEX_WRAP_TOOLBAR_HTML,
       '/vertical-form-tp': VERTICAL_FORM_DRIFT_TP_HTML,
       '/grid-form-tp': GRID_FORM_DRIFT_TP_HTML,
@@ -374,11 +421,29 @@ describe('v0.9.1 P2 dogfood root-cause fixes', () => {
     });
     const findings = res.results[0].analysis.findings.filter((f) => f.rule === 'low-contrast-text');
     const selectors = findings.map((f) => f.subject.selector);
-    expect(selectors).not.toContain('#cjk-pass');
-    expect(selectors).toContain('#cjk-low-gray');
-    expect(selectors).toContain('#cjk-red-on-red');
-    expect(selectors).toContain('#cjk-centered-gradient');
-    expect(selectors).toContain('#cjk-split-opacity');
+    for (const passSel of [
+      '#cjk-pass',
+      '#cjk-pass-save-400',
+      '#cjk-pass-save-100',
+      '#cjk-pass-123-400',
+      '#cjk-pass-query-100',
+    ]) {
+      expect(selectors).not.toContain(passSel);
+    }
+    for (const failSel of [
+      '#cjk-low-gray',
+      '#cjk-red-on-red',
+      '#cjk-split-opacity',
+      '#cjk-centered-gradient',
+      '#cjk-grad-save-400',
+      '#cjk-grad-save-100',
+      '#cjk-grad-123-400',
+      '#cjk-grad-123-100',
+      '#cjk-grad-query-400',
+      '#cjk-grad-query-100',
+    ]) {
+      expect(selectors).toContain(failSel);
+    }
 
     // <html style="opacity: 0.45"> must also fail-closed (never bypassed by CJK AA guard)!
     const htmlDimRes = await scanUrls({
@@ -689,5 +754,25 @@ describe('v0.9.1 P2 dogfood root-cause fixes', () => {
       (globalThis as unknown as { document: unknown }).document = prevDoc;
       (globalThis as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = prevRaf;
     }
-  });
+
+    // 3. 200x36 role="textbox" with "测试" + 10,000 <span> </span> whitespace nodes:
+    //    resolveUniformOpaqueTextStyle TreeWalker.nextNode() strictly capped at <= 64 calls!
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 800, height: 600 } });
+      const page = await ctx.newPage();
+      await page.goto(`${baseUrl}/textbox-whitespace`, { waitUntil: 'domcontentloaded' });
+      await analyzeOpenPage(page, { id: 'desk', label: 'Desk', width: 800, height: 600 }, {
+        captureScreenshots: 'never',
+      });
+      const steps = await page.evaluate(
+        () => (window as unknown as { __tbTextWalkerSteps: number }).__tbTextWalkerSteps,
+      );
+      expect(steps).toBeGreaterThan(0);
+      expect(steps).toBeLessThanOrEqual(64);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
 });
