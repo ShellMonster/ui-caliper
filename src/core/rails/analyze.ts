@@ -15,6 +15,7 @@ import {
   normalizeRailOptions,
 } from './canonical.js';
 import { buildSparseRails, indexRails } from './cluster.js';
+import { MAX_ROW_CONFLICTS_PER_SHARD } from './row-conflicts.js';
 import { computeGridScore } from './score.js';
 import { evaluateAllXEdges } from './x.js';
 import { buildYDecision, evaluateYShards } from './y.js';
@@ -51,6 +52,7 @@ export function analyzeRailGrid(
   const rawAtomCount = internalContext?.rawAtomCount ?? rawAtoms.length;
   const railMembers = { limit: MAX_RAIL_MEMBERS_CHECKED, examined: 0, truncatedQueries: 0 };
   const activeWindowStats = { limit: MAX_ACTIVE_WINDOW_COMPARE, examined: 0, truncatedQueries: 0 };
+  const rowConflictStats = { limit: MAX_ROW_CONFLICTS_PER_SHARD, examined: 0, truncatedQueries: 0 };
   const atomTruncated = rawAtomCount > opts.maxAtoms;
 
   const atomById = new Map<string, VisualAtom>();
@@ -116,6 +118,7 @@ export function analyzeRailGrid(
     atomById,
     ancestorSets,
     activeWindowStats,
+    rowConflictStats,
     ledger,
   });
 
@@ -213,7 +216,15 @@ export function analyzeRailGrid(
   };
 
   const analysisTimeMs = round2(performance.now() - startTime);
-  const truncatedQueries = railMembers.truncatedQueries + activeWindowStats.truncatedQueries;
+  const truncatedQueries =
+    railMembers.truncatedQueries +
+    activeWindowStats.truncatedQueries +
+    rowConflictStats.truncatedQueries;
+  const candidateLimit = Math.max(
+    railMembers.truncatedQueries ? railMembers.limit : 0,
+    activeWindowStats.truncatedQueries ? activeWindowStats.limit : 0,
+    rowConflictStats.truncatedQueries ? rowConflictStats.limit : 0,
+  );
   const truncation: TruncationDiagnostics | undefined =
     atomTruncated || truncatedQueries > 0 || ledger.findingsTruncated
       ? {
@@ -229,11 +240,10 @@ export function analyzeRailGrid(
           ...(truncatedQueries > 0
             ? {
                 candidates: {
-                  limit: activeWindowStats.truncatedQueries
-                    ? activeWindowStats.limit
-                    : railMembers.limit,
+                  limit: candidateLimit,
                   truncatedQueries,
-                  examined: railMembers.examined + activeWindowStats.examined,
+                  examined:
+                    railMembers.examined + activeWindowStats.examined + rowConflictStats.examined,
                   railMembers,
                   activeWindow: activeWindowStats,
                 },

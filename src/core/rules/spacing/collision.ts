@@ -299,6 +299,7 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
           oy,
           2,
           8,
+          session,
         );
         if (!match) continue;
         const { hitOx, hitOy, penetrationDepth: hitPenetration, overlapRect } = match;
@@ -351,17 +352,13 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
               peerRect: BoxRect,
               side: 'left' | 'right',
             ): number => {
-              if (
-                atom.kind !== 'heading' ||
-                !atom.textLineRects ||
-                atom.textLineRects.length === 0
-              ) {
-                return fallbackRect[side];
-              }
-              const overlapping = atom.textLineRects.filter(
+              if (atom.kind !== 'heading') return fallbackRect[side];
+              const lineRects = session.getBoundedTextLineRects(atom);
+              if (lineRects.length === 0) return fallbackRect[side];
+              const overlapping = lineRects.filter(
                 (ln) => Math.min(ln.bottom, peerRect.bottom) - Math.max(ln.top, peerRect.top) > 0,
               );
-              const pool = overlapping.length > 0 ? overlapping : atom.textLineRects;
+              const pool = overlapping.length > 0 ? overlapping : lineRects;
               if (side === 'right') {
                 let maxR = Number.NEGATIVE_INFINITY;
                 for (let li = 0; li < pool.length; li++) {

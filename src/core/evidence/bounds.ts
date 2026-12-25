@@ -2,6 +2,8 @@ import { intersectBoxRects, validateBoxRect } from '../geometry.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { BoxRect, GeometryEvidenceSource } from '../types/bounds.js';
 
+export const MAX_TEXT_LINE_RECTS_PER_ATOM = 64;
+
 const VALID_GEOMETRY_SOURCES: ReadonlySet<GeometryEvidenceSource> = new Set([
   'dom-layout',
   'dom-paint',
@@ -27,12 +29,14 @@ export function validateAtomBoundsEvidence(atom: VisualAtom): void {
   if (atom.visibleRect !== undefined) {
     validateBoxRect(`atom(${atom.id}).visibleRect`, atom.visibleRect);
   }
-  if (atom.textLineRects !== undefined) {
-    if (!Array.isArray(atom.textLineRects)) {
+  const textLineRects = atom.textLineRects;
+  if (textLineRects !== undefined) {
+    if (!Array.isArray(textLineRects)) {
       throw new TypeError(`atom(${atom.id}).textLineRects must be an array of BoxRect`);
     }
-    for (let i = 0; i < atom.textLineRects.length; i++) {
-      validateBoxRect(`atom(${atom.id}).textLineRects[${i}]`, atom.textLineRects[i]);
+    const lineCheckLimit = Math.min(textLineRects.length, MAX_TEXT_LINE_RECTS_PER_ATOM);
+    for (let i = 0; i < lineCheckLimit; i++) {
+      validateBoxRect(`atom(${atom.id}).textLineRects[${i}]`, textLineRects[i]);
     }
   }
   if (atom.floatingBadgeRects !== undefined) {

@@ -21,6 +21,23 @@ export function lowerBoundRail(rails: readonly PixelRail[], target: number): num
 }
 
 /**
+ * Binary search: first index i where rails[i].coord > target. O(log R).
+ */
+export function upperBoundRail(rails: readonly PixelRail[], target: number): number {
+  let lo = 0;
+  let hi = rails.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (rails[mid].coord <= target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/**
  * Deterministic complete-linkage sparse 1D coordinate rail builder.
  *
  * Every member in a rail is guaranteed to be within `maxSpan = alignTolerancePx * 2`

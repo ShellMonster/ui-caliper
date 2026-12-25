@@ -5,9 +5,8 @@ import type { BoxRect } from '../../types/bounds.js';
 import {
   areAncestorRelated,
   clusterAtomsIntoBands,
-  horizontalOverlap,
   MAX_ACTIVE_WINDOW,
-  verticalOverlap,
+  MAX_COMPARISONS_PER_ATOM,
   type SpacingEvalSession,
 } from './context.js';
 
@@ -38,6 +37,33 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
     siblingShards.set(shardKey, list);
   }
 
+  const sepsByLeft =
+    separators.length > 0 ? [...separators].sort((a, b) => a.left - b.left || a.top - b.top) : [];
+  const sepsByTop =
+    separators.length > 0 ? [...separators].sort((a, b) => a.top - b.top || a.left - b.left) : [];
+
+  const lowerBoundSepLeft = (target: number): number => {
+    let lo = 0;
+    let hi = sepsByLeft.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sepsByLeft[mid].left < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  const lowerBoundSepTop = (target: number): number => {
+    let lo = 0;
+    let hi = sepsByTop.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sepsByTop[mid].top < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
   const hasSeparatorBetween = (
     prevRect: BoxRect,
     nextRect: BoxRect,
@@ -45,26 +71,46 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
   ): boolean => {
     if (separators.length === 0) return false;
     if (orientation === 'horizontal') {
+      const minLeft = prevRect.right - 2;
+      const maxRight = nextRect.left + 2;
       const bandTop = Math.min(prevRect.top, nextRect.top);
       const bandBot = Math.max(prevRect.bottom, nextRect.bottom);
       const minH = Math.min(prevRect.height, nextRect.height);
-      for (let i = 0; i < separators.length; i++) {
-        const sep = separators[i];
-        if (sep.left >= prevRect.right - 2 && sep.right <= nextRect.left + 2) {
+      const minVOv = Math.min(6, Math.max(2, minH * 0.4));
+      let checked = 0;
+      for (let i = lowerBoundSepLeft(minLeft); i < sepsByLeft.length; i++) {
+        const sep = sepsByLeft[i];
+        if (sep.left > maxRight) break;
+        if (checked >= MAX_COMPARISONS_PER_ATOM) {
+          session.consumeCandidateStats(checked, true, MAX_COMPARISONS_PER_ATOM);
+          break;
+        }
+        checked++;
+        if (sep.right <= maxRight) {
           const vOv = Math.min(bandBot, sep.bottom) - Math.max(bandTop, sep.top);
-          if (vOv >= Math.min(6, Math.max(2, minH * 0.4))) return true;
+          if (vOv >= minVOv) return true;
         }
       }
       return false;
     }
+    const minTop = prevRect.bottom - 2;
+    const maxBot = nextRect.top + 2;
     const bandLeft = Math.min(prevRect.left, nextRect.left);
     const bandRight = Math.max(prevRect.right, nextRect.right);
     const minW = Math.min(prevRect.width, nextRect.width);
-    for (let i = 0; i < separators.length; i++) {
-      const sep = separators[i];
-      if (sep.top >= prevRect.bottom - 2 && sep.bottom <= nextRect.top + 2) {
+    const minHOv = Math.min(12, Math.max(4, minW * 0.4));
+    let checked = 0;
+    for (let i = lowerBoundSepTop(minTop); i < sepsByTop.length; i++) {
+      const sep = sepsByTop[i];
+      if (sep.top > maxBot) break;
+      if (checked >= MAX_COMPARISONS_PER_ATOM) {
+        session.consumeCandidateStats(checked, true, MAX_COMPARISONS_PER_ATOM);
+        break;
+      }
+      checked++;
+      if (sep.bottom <= maxBot) {
         const hOv = Math.min(bandRight, sep.right) - Math.max(bandLeft, sep.left);
-        if (hOv >= Math.min(12, Math.max(4, minW * 0.4))) return true;
+        if (hOv >= minHOv) return true;
       }
     }
     return false;

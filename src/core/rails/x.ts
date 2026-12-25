@@ -3,8 +3,12 @@ import { pickLang } from '../i18n.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { FindingRule } from '../types/l0/finding.js';
 import type { EdgeEvaluation, PixelRail } from '../types/l0/rail.js';
-import type { NormalizedRailOptions, RailFindingLedger } from './canonical.js';
-import { lowerBoundRail } from './cluster.js';
+import {
+  MAX_X_CANDIDATE_RAILS_CHECKED,
+  type NormalizedRailOptions,
+  type RailFindingLedger,
+} from './canonical.js';
+import { lowerBoundRail, upperBoundRail } from './cluster.js';
 import {
   areAncestorRelated,
   countCompatibleMembers,
@@ -279,7 +283,10 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
       return;
     }
 
-    const lo = lowerBoundRail(rails, coord - opts.xCaptureRadiusPx);
+    const minCoord = coord - opts.xCaptureRadiusPx;
+    const maxCoord = coord + opts.xCaptureRadiusPx;
+    let leftIdx = upperBoundRail(rails, coord - opts.nearMissMinPx) - 1;
+    let rightIdx = lowerBoundRail(rails, coord + opts.nearMissMinPx);
     let bestAnchor: {
       rail: PixelRail;
       anchorAtom: VisualAtom;
@@ -290,13 +297,39 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
       sameRegion: boolean;
     } | null = null;
 
-    for (let i = lo; i < rails.length; i++) {
-      const candidateRail = rails[i];
-      if (candidateRail.coord > coord + opts.xCaptureRadiusPx) break;
+    // Expand outward nearest-first from `coord` with a hard cap on candidate rails so
+    // `alignTolerancePx = 0` with thousands of subpixel-unique rails stays O(N log N).
+    let checkedCandidateRails = 0;
+    while (true) {
+      const leftValid = leftIdx >= 0 && rails[leftIdx].coord >= minCoord;
+      const rightValid = rightIdx < rails.length && rails[rightIdx].coord <= maxCoord;
+      if (!leftValid && !rightValid) break;
+
+      let candidateRail: PixelRail;
+      if (leftValid && rightValid) {
+        const leftDist = coord - rails[leftIdx].coord;
+        const rightDist = rails[rightIdx].coord - coord;
+        if (leftDist <= rightDist) {
+          candidateRail = rails[leftIdx--];
+        } else {
+          candidateRail = rails[rightIdx++];
+        }
+      } else if (leftValid) {
+        candidateRail = rails[leftIdx--];
+      } else {
+        candidateRail = rails[rightIdx++];
+      }
+
       if (candidateRail.id === ownRail.id) continue;
 
       const dist = Math.abs(coord - candidateRail.coord);
       if (dist < opts.nearMissMinPx || dist > opts.xCaptureRadiusPx) continue;
+
+      if (checkedCandidateRails >= MAX_X_CANDIDATE_RAILS_CHECKED) {
+        railMembers.truncatedQueries++;
+        break;
+      }
+      checkedCandidateRails++;
 
       let compatSame: { count: number; distinctRegions: number } | undefined;
       let compatCross: { count: number; distinctRegions: number } | undefined;

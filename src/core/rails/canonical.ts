@@ -23,6 +23,7 @@ export const DEFAULT_RAIL_OPTIONS = {
 export const HARD_MAX_ATOMS = 5000;
 export const MAX_ACTIVE_WINDOW_COMPARE = 64;
 export const MAX_RAIL_MEMBERS_CHECKED = 48;
+export const MAX_X_CANDIDATE_RAILS_CHECKED = 64;
 export const MAX_FINDINGS = 300;
 
 function validateFiniteRange(

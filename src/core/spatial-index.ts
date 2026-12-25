@@ -1,10 +1,14 @@
 import { compareCanonicalStrings } from './order.js';
 import {
+  clipConvexPolygonToRect,
+  clippedObbIntersects,
+  convexPolygonsIntersect,
   obbIntersects,
   rectToOrientedQuad,
   sdRoundedBox,
   type ObbIntersectionResult,
   type OrientedQuad,
+  type Point2D,
 } from './spatial-geometry.js';
 import {
   computeDirectionalCorridor,
@@ -27,6 +31,9 @@ import {
 import type { BoxRect } from './types/bounds.js';
 
 export {
+  clipConvexPolygonToRect,
+  clippedObbIntersects,
+  convexPolygonsIntersect,
   DEFAULT_SPATIAL_MAX_ENTRIES,
   DEFAULT_SPATIAL_MAX_NODES,
   DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
@@ -38,6 +45,7 @@ export {
 export type {
   ObbIntersectionResult,
   OrientedQuad,
+  Point2D,
   SpatialItem,
   SpatialQueryBudget,
   SpatialStopReason,

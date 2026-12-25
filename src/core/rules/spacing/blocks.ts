@@ -153,6 +153,7 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
             visOy,
             4,
             32,
+            session,
           );
           if (!match) continue;
           const { hitOx, hitOy, penetrationDepth: hitDepth, overlapRect } = match;
@@ -218,7 +219,8 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
       const hasComplementarySquaredJoin =
         upper.bottomBorderRadiusPx === 0 &&
         lower.topBorderRadiusPx === 0 &&
-        ((upper.topBorderRadiusPx ?? 0) > 0 || (lower.bottomBorderRadiusPx ?? 0) > 0);
+        (upper.topBorderRadiusPx ?? 0) > 0 &&
+        (lower.bottomBorderRadiusPx ?? 0) > 0;
       if (
         sharesSameDirectParent &&
         sameWidthAligned &&

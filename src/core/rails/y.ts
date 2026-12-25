@@ -40,6 +40,7 @@ export interface EvaluateYShardsInput {
   readonly atomById: Map<string, VisualAtom>;
   readonly ancestorSets: Map<string, Set<string>>;
   readonly activeWindowStats: { limit: number; examined: number; truncatedQueries: number };
+  readonly rowConflictStats: { limit: number; examined: number; truncatedQueries: number };
   readonly ledger: RailFindingLedger;
 }
 
@@ -60,6 +61,7 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
     atomById,
     ancestorSets,
     activeWindowStats,
+    rowConflictStats,
     ledger,
   } = input;
 
@@ -85,11 +87,89 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
     const yRowConflicts: YRowConflict[] = [];
     const heightConflicts: HeightConflict[] = [];
 
+    const flushShardConflicts = () => {
+      if (yRowConflicts.length > 0) {
+        resolveRowConflicts(
+          yRowConflicts,
+          railByAtomEdge.bottom,
+          (a, b) =>
+            Math.abs(a.rect.midY - b.rect.midY) <= opts.alignTolerancePx ||
+            (Math.abs(a.rect.bottom - b.rect.bottom) <= opts.alignTolerancePx &&
+              Math.abs(a.rect.top - b.rect.top) <= opts.alignTolerancePx),
+          true,
+          (subject, anchor, c) => {
+            const anchorBottomRail = railByAtomEdge.bottom.get(anchor.id)!;
+            const bottomDelta = round2(subject.rect.bottom - anchor.rect.bottom);
+            bottomOffRailByAtom.set(subject.id, {
+              anchor,
+              rail: anchorBottomRail,
+              deltaPx: bottomDelta,
+            });
+
+            const anchorMidRail = railByAtomEdge.midY.get(anchor.id)!;
+            const midDelta = round2(subject.rect.midY - anchor.rect.midY);
+            midYOffRailByAtom.set(subject.id, {
+              anchor,
+              rail: anchorMidRail,
+              deltaPx: midDelta,
+            });
+
+            ledger.addFinding(
+              'y-rail-row-misalign',
+              'y',
+              'error',
+              subject,
+              anchor,
+              bottomDelta,
+              pickLang(
+                opts.lang,
+                `同一视觉行内 ${subject.label} 与 ${anchor.label} 未共线（底边差 ${round2(c.bottomDiff)}px，中线差 ${round2(c.midDiff)}px）`,
+                `Same-row controls ${subject.label} and ${anchor.label} are misaligned (bottom Δ ${round2(c.bottomDiff)}px, center Δ ${round2(c.midDiff)}px)`,
+              ),
+              anchorBottomRail,
+            );
+          },
+        );
+        yRowConflicts.length = 0;
+      }
+
+      if (heightConflicts.length > 0) {
+        resolveRowConflicts(
+          heightConflicts,
+          railByAtomEdge.bottom,
+          (a, b) => Math.abs(a.rect.height - b.rect.height) < opts.heightNearMissMinPx,
+          false,
+          (subject, anchor, c) => {
+            ledger.addFinding(
+              'row-height-inconsistent',
+              'size',
+              'warn',
+              subject,
+              anchor,
+              round2(subject.rect.height - anchor.rect.height),
+              pickLang(
+                opts.lang,
+                `同行控件高度不统一：${anchor.label} (${anchor.rect.height}px) vs ${subject.label} (${subject.rect.height}px)，差 ${round2(c.heightDiff)}px`,
+                `Inconsistent control heights in row: ${anchor.label} (${anchor.rect.height}px) vs ${subject.label} (${subject.rect.height}px), Δ ${round2(c.heightDiff)}px`,
+              ),
+            );
+          },
+        );
+        heightConflicts.length = 0;
+      }
+    };
+
     for (const cur of sorted) {
       for (let i = activeWindow.length - 1; i >= 0; i--) {
         if (activeWindow[i].rect.bottom < cur.rect.top) {
           activeWindow.splice(i, 1);
         }
+      }
+      // Once the active sweep band drains completely, all earlier conflict components are
+      // mathematically closed and independent of subsequent rows; resolve them now so
+      // separate visual rows do not starve each other's per-band conflict budget.
+      if (activeWindow.length === 0 && (yRowConflicts.length > 0 || heightConflicts.length > 0)) {
+        flushShardConflicts();
       }
 
       // The window is capped on insertion, after naturally expired peers are removed.
@@ -155,6 +235,9 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
           ) {
             if (yRowConflicts.length < MAX_ROW_CONFLICTS_PER_SHARD) {
               yRowConflicts.push({ left: leftAtom, right: rightAtom, bottomDiff, midDiff, gapX });
+              rowConflictStats.examined++;
+            } else {
+              rowConflictStats.truncatedQueries++;
             }
           }
 
@@ -206,6 +289,9 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
           ) {
             if (heightConflicts.length < MAX_ROW_CONFLICTS_PER_SHARD) {
               heightConflicts.push({ left: leftAtom, right: rightAtom, heightDiff, gapX });
+              rowConflictStats.examined++;
+            } else {
+              rowConflictStats.truncatedQueries++;
             }
           }
         } else if (cur.kind === 'card') {
@@ -264,70 +350,8 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
       activeWindow.push(cur);
     }
 
-    // Resolve shard-level row conflicts with per-outlier deduplication
-    resolveRowConflicts(
-      yRowConflicts,
-      railByAtomEdge.bottom,
-      (a, b) =>
-        Math.abs(a.rect.midY - b.rect.midY) <= opts.alignTolerancePx ||
-        (Math.abs(a.rect.bottom - b.rect.bottom) <= opts.alignTolerancePx &&
-          Math.abs(a.rect.top - b.rect.top) <= opts.alignTolerancePx),
-      true,
-      (subject, anchor, c) => {
-        const anchorBottomRail = railByAtomEdge.bottom.get(anchor.id)!;
-        const bottomDelta = round2(subject.rect.bottom - anchor.rect.bottom);
-        bottomOffRailByAtom.set(subject.id, {
-          anchor,
-          rail: anchorBottomRail,
-          deltaPx: bottomDelta,
-        });
-
-        const anchorMidRail = railByAtomEdge.midY.get(anchor.id)!;
-        const midDelta = round2(subject.rect.midY - anchor.rect.midY);
-        midYOffRailByAtom.set(subject.id, {
-          anchor,
-          rail: anchorMidRail,
-          deltaPx: midDelta,
-        });
-
-        ledger.addFinding(
-          'y-rail-row-misalign',
-          'y',
-          'error',
-          subject,
-          anchor,
-          bottomDelta,
-          pickLang(
-            opts.lang,
-            `同一视觉行内 ${subject.label} 与 ${anchor.label} 未共线（底边差 ${round2(c.bottomDiff)}px，中线差 ${round2(c.midDiff)}px）`,
-            `Same-row controls ${subject.label} and ${anchor.label} are misaligned (bottom Δ ${round2(c.bottomDiff)}px, center Δ ${round2(c.midDiff)}px)`,
-          ),
-          anchorBottomRail,
-        );
-      },
-    );
-
-    resolveRowConflicts(
-      heightConflicts,
-      railByAtomEdge.bottom,
-      (a, b) => Math.abs(a.rect.height - b.rect.height) < opts.heightNearMissMinPx,
-      false,
-      (subject, anchor, c) => {
-        ledger.addFinding(
-          'row-height-inconsistent',
-          'size',
-          'warn',
-          subject,
-          anchor,
-          round2(subject.rect.height - anchor.rect.height),
-          pickLang(
-            opts.lang,
-            `同行控件高度不统一：${anchor.label} (${anchor.rect.height}px) vs ${subject.label} (${subject.rect.height}px)，差 ${round2(c.heightDiff)}px`,
-            `Inconsistent control heights in row: ${anchor.label} (${anchor.rect.height}px) vs ${subject.label} (${subject.rect.height}px), Δ ${round2(c.heightDiff)}px`,
-          ),
-        );
-      },
-    );
+    // Resolve any remaining shard-level row conflicts with per-outlier deduplication
+    flushShardConflicts();
   }
 
   return { bottomOffRailByAtom, midYOffRailByAtom };

@@ -1,4 +1,8 @@
-import { resolveSpatialBounds, validateAtomBoundsEvidence } from '../../evidence/bounds.js';
+import {
+  MAX_TEXT_LINE_RECTS_PER_ATOM,
+  resolveSpatialBounds,
+  validateAtomBoundsEvidence,
+} from '../../evidence/bounds.js';
 import { defaultUnitForPlatform, validatePlatformKind } from '../../evidence/confidence.js';
 import {
   resolveSafeAreaInsets,
@@ -10,7 +14,6 @@ import { finalizeFindings } from '../../finding-collector.js';
 import {
   horizontalRectOverlap,
   intersectBoxRects,
-  makeBoxRect,
   round2,
   validateFiniteRange as validateCoreFiniteRange,
   validateViewportDimensions,
@@ -23,7 +26,6 @@ import {
   DEFAULT_SPATIAL_MAX_ENTRIES,
   DEFAULT_SPATIAL_MAX_NODES,
   DEFAULT_SPATIAL_MAX_PREDICATE_CALLS,
-  obbIntersects,
   type BoundedSpatialIndex,
   type SpatialIndex,
   type SpatialQueryBudget,
@@ -124,6 +126,7 @@ export const MAX_SPACING_FINDINGS = 200;
 export const MAX_GRID_CHECK_ITEMS = 250;
 export const MAX_COMPARISONS_PER_ATOM = 96;
 export const MAX_BLOCK_COMPARISONS = 64;
+export const MAX_SEPARATORS = 2048;
 export const MAX_FORM_CANDIDATES = 96;
 export const MAX_FORM_NODES = 512;
 export const MAX_RULE_SPATIAL_BUDGET = 262_144;
@@ -155,15 +158,6 @@ export function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
 
 export function horizontalOverlap(a: VisualAtom, b: VisualAtom): number {
   return horizontalRectOverlap(a.rect, b.rect);
-}
-
-/**
- * Returns the effective visible bounds for `element-overlap` collision checks:
- * when an element is clipped by a scroll/overflow ancestor (`visibleRect`),
- * only its visible region can visibly overlap another element.
- */
-export function resolveOverlapRect(atom: VisualAtom): BoxRect {
-  return atom.visibleRect ?? atom.rect;
 }
 
 export function areAncestorRelated(
@@ -256,6 +250,7 @@ export class SpacingEvalSession {
   private readonly findings: LayoutFinding[] = [];
   private readonly seenKeys = new Set<string>();
   private readonly recordedGridItems: RecordedGridMeasurement[] = [];
+  private readonly boundedLineRectsCache = new Map<VisualAtom, readonly BoxRect[]>();
   private gridCandidates = 0;
   private gridSkipped = 0;
   private truncatedLimit = 0;
@@ -318,7 +313,26 @@ export class SpacingEvalSession {
       16,
       96,
     );
-    this.separators = userOptions.separators ?? [];
+    const rawSeps = userOptions.separators ?? [];
+    if (rawSeps.length > MAX_SEPARATORS) {
+      this.consumeCandidateStats(MAX_SEPARATORS, true, MAX_SEPARATORS);
+    }
+    const sepLimit = Math.min(rawSeps.length, MAX_SEPARATORS);
+    const copiedSeps: BoxRect[] = new Array(sepLimit);
+    for (let i = 0; i < sepLimit; i++) {
+      const s = rawSeps[i];
+      copiedSeps[i] = {
+        left: s.left,
+        top: s.top,
+        right: s.right,
+        bottom: s.bottom,
+        width: s.width,
+        height: s.height,
+        midX: s.midX,
+        midY: s.midY,
+      };
+    }
+    this.separators = copiedSeps;
     validateSafeAreaInsets('SpacingRuleOptions.safeAreaInsets', userOptions.safeAreaInsets);
     validateSnapshotSafeArea(userOptions.snapshotSafeArea);
     if (!Array.isArray(rawAtoms)) {
@@ -434,6 +448,39 @@ export class SpacingEvalSession {
 
   getRecordedGridItems(): readonly RecordedGridMeasurement[] {
     return this.recordedGridItems;
+  }
+
+  /**
+   * Returns capped, visible-clipped, Y-sorted line rects for an atom (reading each
+   * element at most once across the entire session and recording truncation when capped).
+   */
+  getBoundedTextLineRects(atom: VisualAtom): readonly BoxRect[] {
+    const cached = this.boundedLineRectsCache.get(atom);
+    if (cached) return cached;
+    const raw = atom.textLineRects;
+    if (!raw || raw.length === 0) {
+      this.boundedLineRectsCache.set(atom, []);
+      return [];
+    }
+    const truncated = raw.length > MAX_TEXT_LINE_RECTS_PER_ATOM;
+    const limit = truncated ? MAX_TEXT_LINE_RECTS_PER_ATOM : raw.length;
+    if (truncated) {
+      this.consumeCandidateStats(limit, true, MAX_TEXT_LINE_RECTS_PER_ATOM);
+    }
+    const clip = atom.visibleRect;
+    const out: BoxRect[] = [];
+    for (let i = 0; i < limit; i++) {
+      const r = raw[i];
+      if (!clip) {
+        out.push(r);
+      } else {
+        const inter = intersectBoxRects(r, clip);
+        if (inter) out.push(inter);
+      }
+    }
+    out.sort((a, b) => a.top - b.top || a.left - b.left);
+    this.boundedLineRectsCache.set(atom, out);
+    return out;
   }
 
   createRuleSpatialBudget(ruleCap = MAX_RULE_SPATIAL_BUDGET): SpatialQueryBudget {
@@ -593,95 +640,11 @@ export class SpacingEvalSession {
   }
 }
 
-export interface AtomOverlapMatch {
-  readonly hitOx: number;
-  readonly hitOy: number;
-  readonly penetrationDepth: number;
-  readonly overlapRect: BoxRect;
-}
-
-/**
- * Shared exact overlap resolver (line-box + OBB/SAT + scroll-clipped visible bounds)
- * used by both `collision.ts` and `blocks.ts`.
- */
-export function resolveExactAtomOverlap(
-  cur: VisualAtom,
-  peer: VisualAtom,
-  curHasLines: boolean,
-  peerHasLines: boolean,
-  ox: number,
-  oy: number,
-  minDim: number,
-  minArea: number,
-): AtomOverlapMatch | null {
-  const curEff = resolveOverlapRect(cur);
-  const peerEff = resolveOverlapRect(peer);
-  if (curHasLines || peerHasLines) {
-    const clipRects = (rects: readonly BoxRect[], clip: BoxRect | undefined): readonly BoxRect[] => {
-      if (!clip) return rects;
-      const out: BoxRect[] = [];
-      for (let i = 0; i < rects.length; i++) {
-        const inter = intersectBoxRects(rects[i], clip);
-        if (inter) out.push(inter);
-      }
-      return out;
-    };
-    const curRects = curHasLines ? clipRects(cur.textLineRects!, cur.visibleRect) : [curEff];
-    const peerRects = peerHasLines ? clipRects(peer.textLineRects!, peer.visibleRect) : [peerEff];
-    let bestArea = 0;
-    let best: AtomOverlapMatch | null = null;
-    for (let ai = 0; ai < curRects.length; ai++) {
-      const ra = curRects[ai];
-      for (let bi = 0; bi < peerRects.length; bi++) {
-        const rb = peerRects[bi];
-        const lOx = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
-        const lOy = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
-        if (lOx >= minDim && lOy >= minDim && lOx * lOy >= minArea) {
-          const sat = obbIntersects(
-            ra,
-            curHasLines || cur.visibleRect ? undefined : cur.orientedQuad,
-            rb,
-            peerHasLines || peer.visibleRect ? undefined : peer.orientedQuad,
-          );
-          if (sat.intersects && sat.penetrationDepth >= minDim && lOx * lOy > bestArea) {
-            bestArea = lOx * lOy;
-            best = {
-              hitOx: lOx,
-              hitOy: lOy,
-              penetrationDepth: sat.penetrationDepth,
-              overlapRect: makeBoxRect(
-                Math.max(ra.left, rb.left),
-                Math.max(ra.top, rb.top),
-                Math.min(ra.right, rb.right),
-                Math.min(ra.bottom, rb.bottom),
-              ),
-            };
-          }
-        }
-      }
-    }
-    return best;
-  }
-
-  const sat =
-    cur.orientedQuad || peer.orientedQuad
-      ? obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad)
-      : obbIntersects(curEff, undefined, peerEff, undefined);
-  if (!sat.intersects || sat.penetrationDepth < minDim) return null;
-  const effPenetration = Math.min(sat.penetrationDepth, ox, oy);
-  if (effPenetration < minDim) return null;
-  return {
-    hitOx: ox,
-    hitOy: oy,
-    penetrationDepth: effPenetration,
-    overlapRect: makeBoxRect(
-      Math.max(curEff.left, peerEff.left),
-      Math.max(curEff.top, peerEff.top),
-      Math.min(curEff.right, peerEff.right),
-      Math.min(curEff.bottom, peerEff.bottom),
-    ),
-  };
-}
+export {
+  resolveExactAtomOverlap,
+  resolveOverlapRect,
+  type AtomOverlapMatch,
+} from './overlap-exact.js';
 
 /**
  * Shared bounded-active-window row/column band clustering (`O(N log N)`) used by
