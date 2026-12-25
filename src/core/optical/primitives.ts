@@ -252,19 +252,84 @@ export function rgbDistSqAt(img: PixelImage, x: number, y: number, ref: Rgb): nu
   return dr * dr + dg * dg + db * db;
 }
 
+const MEDIAN_HIST_R = new Uint32Array(256);
+const MEDIAN_HIST_G = new Uint32Array(256);
+const MEDIAN_HIST_B = new Uint32Array(256);
+const PACK_U8 = new Uint8Array(4);
+const PACK_U32 = new Uint32Array(PACK_U8.buffer);
+
+/**
+ * Returns a zero-copy 32-bit RGBA view over `img.data` when 4-byte aligned.
+ */
+export function getRgba32View(img: PixelImage): Uint32Array | null {
+  const d = img.data;
+  if ((d.byteOffset & 3) !== 0 || (d.byteLength & 3) !== 0) return null;
+  return new Uint32Array(d.buffer, d.byteOffset, d.byteLength >>> 2);
+}
+
+/**
+ * Packs an opaque `[r, g, b, 255]` pixel in host endianness for fast exact-background skips.
+ */
+export function packRgbOpaque32(rgb: Rgb): number {
+  PACK_U8[0] = rgb[0];
+  PACK_U8[1] = rgb[1];
+  PACK_U8[2] = rgb[2];
+  PACK_U8[3] = 255;
+  return PACK_U32[0];
+}
+
+function medianFromHist256(hist: Uint32Array, mid: number): number {
+  let acc = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc > mid) return v;
+  }
+  return 255;
+}
+
 export function medianRgb(
   samples: readonly (readonly [number, number, number])[],
 ): [number, number, number] {
-  if (samples.length === 0) return [255, 255, 255];
-  if (samples.length === 1) return [samples[0][0], samples[0][1], samples[0][2]];
+  const n = samples.length;
+  if (n === 0) return [255, 255, 255];
+  if (n === 1) return [samples[0][0], samples[0][1], samples[0][2]];
 
-  const rs = samples.map((s) => s[0]).sort((a, b) => a - b);
-  const gs = samples.map((s) => s[1]).sort((a, b) => a - b);
-  const bs = samples.map((s) => s[2]).sort((a, b) => a - b);
-  const mid = Math.floor(samples.length / 2);
-  const mr = rs[mid];
-  const mg = gs[mid];
-  const mb = bs[mid];
+  const mid = n >>> 1;
+  let mr = 0;
+  let mg = 0;
+  let mb = 0;
+  let allByteInts = true;
+  for (let i = 0; i < n; i++) {
+    const s = samples[i];
+    const r = s[0];
+    const g = s[1];
+    const b = s[2];
+    if ((r | 0) !== r || r < 0 || r > 255 || (g | 0) !== g || g < 0 || g > 255 || (b | 0) !== b || b < 0 || b > 255) {
+      allByteInts = false;
+      break;
+    }
+  }
+  if (allByteInts) {
+    MEDIAN_HIST_R.fill(0);
+    MEDIAN_HIST_G.fill(0);
+    MEDIAN_HIST_B.fill(0);
+    for (let i = 0; i < n; i++) {
+      const s = samples[i];
+      MEDIAN_HIST_R[s[0]]++;
+      MEDIAN_HIST_G[s[1]]++;
+      MEDIAN_HIST_B[s[2]]++;
+    }
+    mr = medianFromHist256(MEDIAN_HIST_R, mid);
+    mg = medianFromHist256(MEDIAN_HIST_G, mid);
+    mb = medianFromHist256(MEDIAN_HIST_B, mid);
+  } else {
+    const rs = samples.map((s) => s[0]).sort((a, b) => a - b);
+    const gs = samples.map((s) => s[1]).sort((a, b) => a - b);
+    const bs = samples.map((s) => s[2]).sort((a, b) => a - b);
+    mr = rs[mid];
+    mg = gs[mid];
+    mb = bs[mid];
+  }
 
   // Never synthesize a non-existent RGB tuple by combining independent channel medians.
   // Pick the real sampled pixel closest to the channel-wise median (breaking distance ties

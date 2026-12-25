@@ -1,8 +1,14 @@
 import type { PixelImage } from '../png-codec.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { PillContourBounds } from './contour.js';
-import { isInBadgeMask, type OpticalRun } from './primitives.js';
+import { getRgba32View, isInBadgeMask, packRgbOpaque32, type OpticalRun } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
+
+const SCRATCH_P95_HIST = new Uint32Array(443);
+const MAX_RECORDED_INK_PIXELS = 65_536;
+const SCRATCH_INK_COL = new Int32Array(MAX_RECORDED_INK_PIXELS);
+const SCRATCH_INK_Y = new Int32Array(MAX_RECORDED_INK_PIXELS);
+const SCRATCH_INK_DSQ = new Int32Array(MAX_RECORDED_INK_PIXELS);
 
 export interface SeparatedInkRuns {
   readonly geomInkThreshold: number;
@@ -42,38 +48,67 @@ export function extractAndSeparateInkRuns(
   const { rowSafeLeft, rowSafeRight, effectiveRadiusPx } = contour;
   const imgData = img.data;
   const imgW = img.width;
+  const pixels32 = getRgba32View(img);
   const bgR = pillBg[0];
   const bgG = pillBg[1];
   const bgB = pillBg[2];
+  const bg32 = pixels32 ? packRgbOpaque32(pillBg) : -1;
 
   const computeZoneP95Dist = (
     colStart: number,
     colEnd: number,
     minDist = inkDiffThreshold,
-  ): { p95: number; count: number } => {
+    recordInkPixels = false,
+  ): { p95: number; count: number; recorded: boolean } => {
     const xMin = scanLeft + Math.max(0, colStart);
     const xMax = scanLeft + Math.min(scanW, colEnd);
-    if (xMax <= xMin) return { p95: minDist, count: 0 };
-    const hist = new Uint32Array(443);
+    if (xMax <= xMin) return { p95: minDist, count: 0, recorded: false };
+    const hist = SCRATCH_P95_HIST;
+    hist.fill(0);
     const minDistSq = minDist * minDist;
+    const canFastSkip = pixels32 !== null && minDistSq > 0;
     let count = 0;
+    let recorded = recordInkPixels;
+    let prevDSq = -1;
+    let prevBin = 0;
     for (let row = 0; row < scanH; row++) {
       const y = scanTop + row;
       const rL = Math.max(xMin, rowSafeLeft[row]);
       const rR = Math.min(xMax, rowSafeRight[row]);
-      for (let x = rL, pIdx = (y * imgW + rL) * 4; x < rR; x++, pIdx += 4) {
+      if (rR <= rL) continue;
+      let px = y * imgW + rL;
+      for (let x = rL; x < rR; x++, px++) {
+        if (canFastSkip && pixels32![px] === bg32) continue;
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
+        const pIdx = px << 2;
         const dr = imgData[pIdx] - bgR;
         const dg = imgData[pIdx + 1] - bgG;
         const db = imgData[pIdx + 2] - bgB;
         const dSq = dr * dr + dg * dg + db * db;
         if (dSq >= minDistSq) {
-          hist[Math.min(442, Math.round(Math.sqrt(dSq)))]++;
+          let bin: number;
+          if (dSq === prevDSq) {
+            bin = prevBin;
+          } else {
+            bin = Math.min(442, Math.round(Math.sqrt(dSq)));
+            prevDSq = dSq;
+            prevBin = bin;
+          }
+          hist[bin]++;
+          if (recorded) {
+            if (count < MAX_RECORDED_INK_PIXELS) {
+              SCRATCH_INK_COL[count] = x - xMin;
+              SCRATCH_INK_Y[count] = y;
+              SCRATCH_INK_DSQ[count] = dSq;
+            } else {
+              recorded = false;
+            }
+          }
           count++;
         }
       }
     }
-    if (count === 0) return { p95: minDist, count: 0 };
+    if (count === 0) return { p95: minDist, count: 0, recorded: false };
     const target = Math.max(1, Math.ceil(count * 0.95));
     let acc = 0;
     let p95 = minDist;
@@ -84,10 +119,10 @@ export function extractAndSeparateInkRuns(
         break;
       }
     }
-    return { p95, count };
+    return { p95, count, recorded };
   };
 
-  let globalZone = computeZoneP95Dist(0, scanW);
+  let globalZone = computeZoneP95Dist(0, scanW, inkDiffThreshold, true);
   let effectiveMinInkDist = inkDiffThreshold;
   if (
     globalZone.count === 0 &&
@@ -96,7 +131,7 @@ export function extractAndSeparateInkRuns(
     !atom.isDisabled
   ) {
     const lowFloor = Math.min(inkDiffThreshold, 8);
-    const lowZone = computeZoneP95Dist(0, scanW, lowFloor);
+    const lowZone = computeZoneP95Dist(0, scanW, lowFloor, true);
     if (lowZone.count >= Math.round(6 * s * s) && lowZone.p95 >= lowFloor) {
       globalZone = lowZone;
       effectiveMinInkDist = lowFloor;
@@ -112,6 +147,7 @@ export function extractAndSeparateInkRuns(
     colStart: number,
     colEnd: number,
     threshold: number,
+    useRecordedGlobalInk = false,
   ): { tightRuns: OpticalRun[]; groups: OpticalRun[] } => {
     const cStart = Math.max(0, colStart);
     const cEnd = Math.min(scanW, colEnd);
@@ -123,20 +159,38 @@ export function extractAndSeparateInkRuns(
     const colMin = new Int32Array(zoneW).fill(-1);
     const colMax = new Int32Array(zoneW).fill(-1);
     const thresholdSq = threshold * threshold;
-    for (let row = 0; row < scanH; row++) {
-      const y = scanTop + row;
-      const rL = Math.max(xMin, rowSafeLeft[row]);
-      const rR = Math.min(xMax, rowSafeRight[row]);
-      for (let x = rL, pIdx = (y * imgW + rL) * 4; x < rR; x++, pIdx += 4) {
-        if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-        const dr = imgData[pIdx] - bgR;
-        const dg = imgData[pIdx + 1] - bgG;
-        const db = imgData[pIdx + 2] - bgB;
-        if (dr * dr + dg * dg + db * db >= thresholdSq) {
-          const idx = x - xMin;
+    if (useRecordedGlobalInk && globalZone.recorded && cStart === 0 && cEnd === scanW) {
+      const nInk = globalZone.count;
+      for (let i = 0; i < nInk; i++) {
+        if (SCRATCH_INK_DSQ[i] >= thresholdSq) {
+          const idx = SCRATCH_INK_COL[i];
+          const y = SCRATCH_INK_Y[i];
           colCounts[idx]++;
           if (colMin[idx] === -1) colMin[idx] = y;
           colMax[idx] = y;
+        }
+      }
+    } else {
+      const canFastSkip = pixels32 !== null && thresholdSq > 0;
+      for (let row = 0; row < scanH; row++) {
+        const y = scanTop + row;
+        const rL = Math.max(xMin, rowSafeLeft[row]);
+        const rR = Math.min(xMax, rowSafeRight[row]);
+        if (rR <= rL) continue;
+        let px = y * imgW + rL;
+        for (let x = rL; x < rR; x++, px++) {
+          if (canFastSkip && pixels32![px] === bg32) continue;
+          if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
+          const pIdx = px << 2;
+          const dr = imgData[pIdx] - bgR;
+          const dg = imgData[pIdx + 1] - bgG;
+          const db = imgData[pIdx + 2] - bgB;
+          if (dr * dr + dg * dg + db * db >= thresholdSq) {
+            const idx = x - xMin;
+            colCounts[idx]++;
+            if (colMin[idx] === -1) colMin[idx] = y;
+            colMax[idx] = y;
+          }
         }
       }
     }
@@ -191,7 +245,7 @@ export function extractAndSeparateInkRuns(
     return { tightRuns, groups };
   };
 
-  const { tightRuns, groups } = extractRunsInZone(0, scanW, geomInkThreshold);
+  const { tightRuns, groups } = extractRunsInZone(0, scanW, geomInkThreshold, true);
   if (tightRuns.length === 0) return null;
 
   const isLikelyIconRun = (

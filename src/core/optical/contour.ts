@@ -2,7 +2,7 @@ import { wcagContrastRatio } from '../geometry.js';
 import type { PixelImage } from '../png-codec.js';
 import { sdRoundedBox } from '../spatial-index.js';
 import type { VisualAtom } from '../types/atom.js';
-import { isInBadgeMask, medianRgb, rgbDist } from './primitives.js';
+import { getRgba32View, isInBadgeMask, medianRgb, packRgbOpaque32, rgbDist } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
 export interface PillContourBounds {
@@ -79,12 +79,15 @@ export function buildSafeRowContours(
   const inkDiffThresholdSq = opts.inkDiffThreshold * opts.inkDiffThreshold;
   const imgData = img.data;
   const imgW = img.width;
+  const pixels32 = getRgba32View(img);
   const outR = outerBg[0];
   const outG = outerBg[1];
   const outB = outerBg[2];
   const bgR = pillBg[0];
   const bgG = pillBg[1];
   const bgB = pillBg[2];
+  const bg32 = pixels32 ? packRgbOpaque32(pillBg) : -1;
+  const canFastSkipBg = pixels32 !== null && inkDiffThresholdSq > 0;
   for (let row = 0; row < scanH; row++) {
     const y = scanTop + row;
     let rLeft = scanLeft;
@@ -257,9 +260,11 @@ export function buildSafeRowContours(
       let inkCount = 0;
       const samples: [number, number, number][] = [];
       const sampleStride = Math.max(1, Math.floor(safeW / 32));
-      for (let x = rL, idx = (y * imgW + rL) * 4; x < rR; x++, idx += 4) {
+      for (let x = rL, px = y * imgW + rL; x < rR; x++, px++) {
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
         validW++;
+        if (canFastSkipBg && pixels32![px] === bg32) continue;
+        const idx = px << 2;
         const r = imgData[idx];
         const g = imgData[idx + 1];
         const b = imgData[idx + 2];

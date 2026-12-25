@@ -4,7 +4,7 @@ import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit } from '../types/base.js';
 import type { PillContourBounds } from './contour.js';
 import { minimumContrastRatio, resolveBinnedContrastOutcome } from './contrast-wcag.js';
-import { isInBadgeMask, type Rgb } from './primitives.js';
+import { getRgba32View, isInBadgeMask, packRgbOpaque32, type Rgb } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
 export interface VerticalBandMeasurement {
@@ -60,9 +60,13 @@ export function measureVerticalBounds(
   const inkThresholdSq = inkThreshold * inkThreshold;
   const imgData = img.data;
   const imgW = img.width;
+  const pixels32 = getRgba32View(img);
   const bgR = pillBg[0];
   const bgG = pillBg[1];
   const bgB = pillBg[2];
+  const bg32 = pixels32 ? packRgbOpaque32(pillBg) : -1;
+  const canFastSkip = pixels32 !== null && inkThresholdSq > 0;
+  const binSpan = Math.max(1, xRightPx - xLeftPx);
 
   for (let row = 0; row < scanH; row++) {
     const y = scanTop + row;
@@ -73,8 +77,11 @@ export function measureVerticalBounds(
     let rowFirstX = -1;
     let rowLastX = -1;
     let lastBin = -1;
-    for (let x = xStart, pIdx = (y * imgW + xStart) * 4; x < xEnd; x++, pIdx += 4) {
+    let px = y * imgW + xStart;
+    for (let x = xStart; x < xEnd; x++, px++) {
+      if (canFastSkip && pixels32![px] === bg32) continue;
       if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
+      const pIdx = px << 2;
       const dr = imgData[pIdx] - bgR;
       const dg = imgData[pIdx + 1] - bgG;
       const db = imgData[pIdx + 2] - bgB;
@@ -84,7 +91,7 @@ export function measureVerticalBounds(
         if (rowFirstX === -1) rowFirstX = x;
         rowLastX = x;
         if (collectContrast) {
-          const bin = Math.floor(((x - xLeftPx) * 28) / (xRightPx - xLeftPx));
+          const bin = Math.floor(((x - xLeftPx) * 28) / binSpan);
           if (bin !== lastBin) {
             sampleCount++;
             lastBin = bin;
