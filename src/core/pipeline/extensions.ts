@@ -29,6 +29,7 @@ export interface ExtensionsStageResult {
   readonly l1References?: readonly FocusReadabilityReferenceItem[];
   readonly geometryTruncated?: boolean;
   readonly mergedFindingsDropped?: number;
+  readonly revokedContrastPassAtomIds?: ReadonlySet<string>;
   readonly analysisTimeMs: number;
 }
 
@@ -229,6 +230,25 @@ export function runExtensionsStage(
   let actionTruncatedFromV2 = false;
   let geometryTruncated = false;
   let mergedFindingsDropped = 0;
+  const revokedContrastPassAtomIds = new Set<string>();
+
+  const recordRevokedContrastPasses = (
+    verdicts: readonly ProbeVerdict[],
+    extraFindings?: readonly LayoutFinding[],
+  ): void => {
+    for (const v of verdicts) {
+      if (v.rule === 'low-contrast-text' && (v.state === 'failed' || v.state === 'unverified')) {
+        if (v.subject.atomId) revokedContrastPassAtomIds.add(v.subject.atomId);
+      }
+    }
+    if (extraFindings) {
+      for (const f of extraFindings) {
+        if (f.rule === 'low-contrast-text' && f.subject.id) {
+          revokedContrastPassAtomIds.add(f.subject.id);
+        }
+      }
+    }
+  };
 
   const recordLineRectsTruncation = (lr: {
     readonly limit: number;
@@ -294,6 +314,7 @@ export function runExtensionsStage(
     if (input.extendedChecks === true) {
       actionFindingsFromV2 = v2Res.findings;
       actionTruncatedFromV2 = v2Res.truncated;
+      recordRevokedContrastPasses(v2Res.probeVerdicts, v2Res.findings);
       if (input.probeVerdictsOut) {
         for (const v of v2Res.probeVerdicts) input.probeVerdictsOut.push(v);
       }
@@ -326,6 +347,7 @@ export function runExtensionsStage(
     if (actRes.lineRectsTruncation) {
       recordLineRectsTruncation(actRes.lineRectsTruncation);
     }
+    recordRevokedContrastPasses(actRes.probeVerdicts, actRes.findings);
 
     if (input.probeVerdictsOut) {
       const allVerdicts: ProbeVerdict[] = [...covRes.verdicts, ...actRes.probeVerdicts];
@@ -540,6 +562,7 @@ export function runExtensionsStage(
     ...(l1References.length > 0 ? { l1References } : {}),
     ...(geometryTruncated ? { geometryTruncated: true } : {}),
     ...(mergedFindingsDropped > 0 ? { mergedFindingsDropped } : {}),
+    ...(revokedContrastPassAtomIds.size > 0 ? { revokedContrastPassAtomIds } : {}),
     analysisTimeMs: round2(performance.now() - stageStart),
   };
 }

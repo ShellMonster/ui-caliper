@@ -29,5 +29,6 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
     extensions.l1References,
     extensions.geometryTruncated,
     extensions.mergedFindingsDropped,
+    extensions.revokedContrastPassAtomIds,
   );
 }

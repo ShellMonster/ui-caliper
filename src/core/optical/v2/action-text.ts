@@ -553,7 +553,7 @@ export function evaluateActionTextWitness(
     return { ...unverifiedEval('no-text-lines'), ...lineTruncMeta };
   }
   if (computeUnionMaskCoverageRatio(witness.subject.rect, options.occlusionMasks) >= 0.1) {
-    return unverifiedEval('occluded');
+    return { ...unverifiedEval('occluded'), ...lineTruncMeta };
   }
 
   const minWcag = minimumActionContrastRatio(witness.size, witness.weight, unit);

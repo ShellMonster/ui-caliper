@@ -504,6 +504,73 @@ describe('v0.9.2 PR1 Review Fixes', () => {
     expect(simplexVisits).toBeLessThan(10_000);
   });
 
+  const makeActionContext = (opts: {
+    width: number;
+    height: number;
+    scaleFactor?: number;
+    atoms?: VisualAtom[];
+    masks?: BoxRect[];
+    id: string;
+    atomId: string;
+    selector: string;
+    label: string;
+    rect: BoxRect;
+    lines: BoxRect[];
+    probedOpticalAtomIds?: string[];
+  }): ExtractedPageContext => ({
+    key: {
+      ordinal: 0,
+      requested: `http://127.0.0.1/${opts.id}`,
+      effective: `http://127.0.0.1/${opts.id}`,
+      platform: 'web',
+      profile: 'default',
+      width: opts.width,
+      height: opts.height,
+      scheme: 'no-preference',
+      motion: 'no-preference',
+      step: 0,
+      fold: 0,
+      scrollX: 0,
+      scrollY: 0,
+      layerPath: [],
+    },
+    generation: 1,
+    frameId: 'frame:0',
+    unit: 'px',
+    scaleFactor: opts.scaleFactor ?? 1,
+    scopes: [],
+    atoms: opts.atoms ?? [],
+    targets: { state: 'not-run', reason: 'not-requested' },
+    masks: { state: 'measured', data: opts.masks ?? [], truncated: false },
+    witnesses: {
+      state: 'measured',
+      truncated: false,
+      data: [
+        {
+          kind: 'action',
+          frameId: 'frame:0',
+          subject: {
+            id: opts.id,
+            atomId: opts.atomId,
+            scope: 'doc:0',
+            container: 'main',
+            selector: opts.selector,
+            label: opts.label,
+            rect: opts.rect,
+          },
+          lines: opts.lines,
+          size: 14,
+          weight: 400,
+          wall: false,
+          enabled: true,
+        },
+      ],
+    },
+    styles: { state: 'not-run', reason: 'not-requested' },
+    workspace: { state: 'not-run', reason: 'not-requested' },
+    stats: opts.probedOpticalAtomIds ? { probedOpticalAtomIds: opts.probedOpticalAtomIds } : {},
+  });
+
   it('[Review-R2-2] never emits passed verdict when action textLineRects exceed 64 and propagates truncation regardless of opticalV2', () => {
     const buildScenario = (failLineIdx: number) => {
       const width = 300;
@@ -513,76 +580,27 @@ describe('v0.9.2 PR1 Review Fixes', () => {
       for (let i = 0; i < 65; i++) {
         const top = 8 + 24 * i;
         lines.push(makeRect(40, top, 200, 20));
-        const isFail = i === failLineIdx;
-        const c = isFail ? 0xaa : 0x00;
-        // Draw 4x12 glyph bars across each line
+        const c = i === failLineIdx ? 0xaa : 0x00;
         for (let bar = 0; bar < 6; bar++) {
           const bx = 48 + bar * 28;
           for (let y = top + 4; y < top + 16; y++) {
-            for (let x = bx; x < bx + 4; x++) {
-              setPixel(img, x, y, c, c, c);
-            }
+            for (let x = bx; x < bx + 4; x++) setPixel(img, x, y, c, c, c);
           }
         }
       }
-      const actionRect = makeRect(40, 8, 200, 65 * 24);
-      const context: ExtractedPageContext = {
-        key: {
-          ordinal: 0,
-          requested: 'http://127.0.0.1/lines',
-          effective: 'http://127.0.0.1/lines',
-          platform: 'web',
-          profile: 'default',
-          width,
-          height,
-          scheme: 'no-preference',
-          motion: 'no-preference',
-          step: 0,
-          fold: 0,
-          scrollX: 0,
-          scrollY: 0,
-          layerPath: [],
-        },
-        generation: 1,
-        frameId: 'frame:0',
-        unit: 'px',
-        scaleFactor: 1,
-        scopes: [],
-        atoms: [],
-        targets: { state: 'not-run', reason: 'not-requested' },
-        masks: { state: 'measured', data: [], truncated: false },
-        witnesses: {
-          state: 'measured',
-          truncated: false,
-          data: [
-            {
-              kind: 'action',
-              frameId: 'frame:0',
-              subject: {
-                id: 'act-65',
-                atomId: 'A-act-65',
-                scope: 'doc:0',
-                container: 'main',
-                selector: '#long-action',
-                label: 'Long Action Link',
-                rect: actionRect,
-              },
-              lines,
-              size: 14,
-              weight: 400,
-              wall: false,
-              enabled: true,
-            },
-          ],
-        },
-        styles: { state: 'not-run', reason: 'not-requested' },
-        workspace: { state: 'not-run', reason: 'not-requested' },
-        stats: {},
-      };
+      const context = makeActionContext({
+        width,
+        height,
+        id: 'act-65',
+        atomId: 'A-act-65',
+        selector: '#long-action',
+        label: 'Long Action Link',
+        rect: makeRect(40, 8, 200, 65 * 24),
+        lines,
+      });
       return { img, context, viewport: { width, height } };
     };
 
-    // Failing line at index 64 (65th line, past cap): must NEVER report passed, MUST report truncated
     const tailFail = buildScenario(64);
     for (const opticalV2 of [false, true]) {
       const verdicts: ProbeVerdict[] = [];
@@ -604,7 +622,6 @@ describe('v0.9.2 PR1 Review Fixes', () => {
       expect(res.coverage?.optical.contrastPassedAtomIds ?? []).not.toContain('A-act-65');
     }
 
-    // Positive control: failing line at index 10 (inside first 64) still emits failure AND truncated=true
     const headFail = buildScenario(10);
     for (const opticalV2 of [false, true]) {
       const verdicts: ProbeVerdict[] = [];
@@ -621,6 +638,150 @@ describe('v0.9.2 PR1 Review Fixes', () => {
       expect(res.findings.some((f) => f.rule === 'low-contrast-text')).toBe(true);
       expect(verdicts).toHaveLength(1);
       expect(verdicts[0].state).toBe('failed');
+    }
+  });
+
+  it('[Review-R3-1] prunes unique-upper + 2-color-lower adversarial column in O(H log H) with exact parity', () => {
+    const buildSplitImg = (roiH: number) => {
+      const pad = 6;
+      const roiW = 12;
+      const img = makeSolidImage(roiW + pad * 2, roiH + pad * 2, 255, 255, 255);
+      const half = Math.floor(roiH / 2);
+      const colColors: Array<[number, number, number]> = [];
+      for (let ry = 0; ry < roiH; ry++) {
+        const j = Math.max(0, ry - 2);
+        const light: [number, number, number] =
+          ry < half
+            ? [216 + (j % 8), 216 + (Math.floor(j / 8) % 8), 212 + (Math.floor(j / 64) % 16)]
+            : ry % 2 === 0
+              ? [246, 220, 220]
+              : [220, 246, 220];
+        colColors.push(ry < 2 ? [0, 0, 0] : light);
+        for (let rx = 0; rx < roiW; rx++) {
+          const isBlack = ry < 2 || Math.floor(rx / 3) % 2 === 0;
+          const c = isBlack ? ([0, 0, 0] as const) : light;
+          setPixel(img, pad + rx, pad + ry, c[0], c[1], c[2]);
+        }
+      }
+      return { img, colColors, pad, roiW, roiH };
+    };
+
+    const visits: Record<number, number> = {};
+    for (const roiH of [512, 1024, 2048]) {
+      const { img, colColors, pad, roiW } = buildSplitImg(roiH);
+      let nodeVisits = 0;
+      const q = createColumnVerticalEnclosureIndex(img, pad, roiW, pad - 4, roiH + 8, () => {
+        nodeVisits++;
+      });
+      for (let ry = 2; ry < roiH; ry++) {
+        expect(q(pad + 4, pad + ry, colColors[ry], [0, 0, 0])).toBe(false);
+      }
+      visits[roiH] = nodeVisits;
+    }
+    expect(visits[2048]).toBeLessThan(80_000);
+    expect(visits[2048] / Math.max(1, visits[1024])).toBeLessThan(2.6);
+    expect(visits[1024] / Math.max(1, visits[512])).toBeLessThan(2.6);
+  });
+
+  it('[Review-R3-2] revokes contrastPassedAtomIds when same atomId is unverified or failed in action-text', () => {
+    const runDpr5 = (grayLineIdx: number, opticalV2: boolean) => {
+      const dpr = 5;
+      const vw = 300;
+      const vh = 200;
+      const img = makeSolidImage(vw * dpr, vh * dpr, 255, 255, 255);
+      const lines: BoxRect[] = [];
+      for (let i = 0; i < 65; i++) {
+        lines.push(makeRect(45, 26 + i, 190, 1));
+        const c = i === grayLineIdx ? 0xaa : 0x00;
+        const pyBase = (26 + i) * dpr;
+        for (let py = pyBase + 1; py < pyBase + 4; py++) {
+          for (let px = 250; px <= 1149; px++) {
+            if (px % 6 < 2) setPixel(img, px, py, c, c, c);
+          }
+        }
+      }
+      const navAtom = makeAtom('a', 30, 20, 240, 82, {
+        subKind: 'nav-link',
+        tag: 'a',
+        hasDistinctSurface: false,
+        text: 'Link A',
+        label: 'Link A',
+        fontSizePx: 14,
+        textLineRects: lines,
+      });
+      const context = makeActionContext({
+        width: vw,
+        height: vh,
+        scaleFactor: dpr,
+        atoms: [navAtom],
+        id: 'act-a',
+        atomId: 'a',
+        selector: '#a',
+        label: 'Link A',
+        rect: navAtom.rect,
+        lines,
+        probedOpticalAtomIds: ['a'],
+      });
+      const verdicts: ProbeVerdict[] = [];
+      const res = analyzeAtomsAndOptical({
+        atoms: [navAtom],
+        viewport: { width: vw, height: vh },
+        scaleFactor: dpr,
+        decodedScreenshot: img,
+        stats: { probedOpticalAtomIds: ['a'] },
+        extendedChecks: true,
+        opticalV2,
+        extendedContext: context,
+        probeVerdictsOut: verdicts,
+      });
+      return { res, verdicts };
+    };
+
+    for (const opticalV2 of [false, true]) {
+      const truncCase = runDpr5(64, opticalV2);
+      expect(truncCase.verdicts[0]?.state).toBe('unverified');
+      expect(truncCase.res.coverage?.optical.contrastPassedAtomIds ?? []).not.toContain('a');
+      expect(truncCase.res.coverage?.geometry.truncated).toBe(true);
+
+      const failCase = runDpr5(63, opticalV2);
+      expect(failCase.verdicts[0]?.state).toBe('failed');
+      expect(failCase.res.findings.some((f) => f.rule === 'low-contrast-text')).toBe(true);
+      expect(failCase.res.coverage?.optical.contrastPassedAtomIds ?? []).not.toContain('a');
+    }
+  });
+
+  it('[Review-R3-3] preserves 65-line truncation metadata even when occluded early-return fires', () => {
+    const width = 300;
+    const height = 1600;
+    const img = makeSolidImage(width, height, 255, 255, 255);
+    const lines = Array.from({ length: 65 }, (_, i) => makeRect(40, 8 + 24 * i, 200, 20));
+    const context = makeActionContext({
+      width,
+      height,
+      masks: [makeRect(0, 0, 300, 200)],
+      id: 'act-occ',
+      atomId: 'A-occ',
+      selector: '#occ-action',
+      label: 'Occluded Action',
+      rect: makeRect(40, 8, 200, 65 * 24),
+      lines,
+    });
+    for (const opticalV2 of [false, true]) {
+      const verdicts: ProbeVerdict[] = [];
+      const res = analyzeAtomsAndOptical({
+        atoms: [],
+        viewport: { width, height },
+        decodedScreenshot: img,
+        extendedChecks: true,
+        opticalV2,
+        extendedContext: context,
+        probeVerdictsOut: verdicts,
+      });
+      expect(verdicts[0]?.state).toBe('unverified');
+      expect(verdicts[0]?.reason).toBe('occluded');
+      expect(res.coverage?.geometry.truncated).toBe(true);
+      expect(res.perf.truncation?.candidates?.limit).toBeGreaterThanOrEqual(64);
+      expect(res.perf.truncation?.candidates?.truncatedQueries).toBeGreaterThanOrEqual(1);
     }
   });
 });

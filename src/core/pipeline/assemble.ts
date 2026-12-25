@@ -125,27 +125,50 @@ export function assemblePipelineAnalysis(
   l1References?: readonly FocusReadabilityReferenceItem[],
   geometryTruncated?: boolean,
   extensionMergedFindingsDropped = 0,
+  revokedContrastPassAtomIds?: ReadonlySet<string>,
 ): RailGridAnalysis {
   const { analysis, totalAnalysisMs } = l0;
   const totalMergedDropped = l0.mergedFindingsDropped + extensionMergedFindingsDropped;
-  const effectiveCoverage: AnalysisCoverage =
-    geometryTruncated ||
+  const shouldRevokeOpticalPasses =
+    revokedContrastPassAtomIds !== undefined &&
+    revokedContrastPassAtomIds.size > 0 &&
+    coverage.optical.contrastPassedAtomIds !== undefined &&
+    coverage.optical.contrastPassedAtomIds.some((id) => revokedContrastPassAtomIds.has(id));
+  const nextOpticalCoverage = shouldRevokeOpticalPasses
+    ? {
+        ...coverage.optical,
+        contrastPassedAtomIds: coverage.optical.contrastPassedAtomIds!.filter(
+          (id) => !revokedContrastPassAtomIds!.has(id),
+        ),
+      }
+    : coverage.optical;
+  const needsGeometryUpdate =
+    Boolean(geometryTruncated) ||
     extensionMergedFindingsDropped > 0 ||
-    (analysis.perf.truncation && !coverage.geometry.truncated)
+    Boolean(analysis.perf.truncation && !coverage.geometry.truncated);
+  const effectiveCoverage: AnalysisCoverage =
+    needsGeometryUpdate || shouldRevokeOpticalPasses
       ? {
           ...coverage,
-          geometry: {
-            ...coverage.geometry,
-            truncated: true,
-            ...(coverage.geometry.truncation || totalMergedDropped > 0
-              ? {
-                  truncation: {
-                    ...(coverage.geometry.truncation ?? {}),
-                    ...(totalMergedDropped > 0 ? { mergedFindingsDropped: totalMergedDropped } : {}),
-                  },
-                }
-              : {}),
-          },
+          ...(needsGeometryUpdate
+            ? {
+                geometry: {
+                  ...coverage.geometry,
+                  truncated: true,
+                  ...(coverage.geometry.truncation || totalMergedDropped > 0
+                    ? {
+                        truncation: {
+                          ...(coverage.geometry.truncation ?? {}),
+                          ...(totalMergedDropped > 0
+                            ? { mergedFindingsDropped: totalMergedDropped }
+                            : {}),
+                        },
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(shouldRevokeOpticalPasses ? { optical: nextOpticalCoverage } : {}),
         }
       : coverage;
   // Findings embed full atom objects. Keep new adapter hints out of existing
