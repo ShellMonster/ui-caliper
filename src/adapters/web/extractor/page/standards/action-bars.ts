@@ -103,12 +103,6 @@ function effectiveFieldVisibleBottom(
   return Math.min(rect.bottom, clipBottom);
 }
 
-/**
- * Intersects a candidate button rect against all clipping/scrolling ancestors inside
- * `container` (plus viewport bounds) and records its nearest vertical scroll container
- * so scrolled-out invisible body buttons are dropped and visible body buttons are never
- * merged into a sibling footer action row.
- */
 function resolveVisibleButtonPlacement(
   el: Element,
   rect: DOMRect,
@@ -123,9 +117,7 @@ function resolveVisibleButtonPlacement(
   let clipR = Math.min(vw, cRect.right);
   let clipB = Math.min(vh, cRect.bottom);
   let scrollBodyAncestor: Element | null = null;
-  let cur: Element | null = el.parentElement;
-  let hops = 0;
-  while (cur && cur !== container && hops < 32) {
+  for (let cur = el.parentElement, hops = 0; cur && cur !== container && hops < 32; cur = cur.parentElement, hops++) {
     const cs = cache.getStyle(cur);
     const clipsX = isClippingOverflowValue(cs.overflowX);
     const clipsY = isClippingOverflowValue(cs.overflowY);
@@ -143,8 +135,6 @@ function resolveVisibleButtonPlacement(
         if (cr.bottom < clipB) clipB = cr.bottom;
       }
     }
-    cur = cur.parentElement;
-    hops++;
   }
   const visL = Math.max(rect.left, clipL);
   const visT = Math.max(rect.top, clipT);
@@ -161,20 +151,14 @@ function resolveVisibleButtonPlacement(
   ) {
     return null;
   }
-  const visibleRect = {
-    left: visL,
-    top: visT,
-    right: visR,
-    bottom: visB,
-    width: visW,
-    height: visH,
-    x: visL,
-    y: visT,
-    toJSON() {
-      return this;
-    },
-  } as DOMRect;
-  return { visibleRect, scrollBodyAncestor };
+  return {
+    visibleRect: {
+      left: visL, top: visT, right: visR, bottom: visB,
+      width: visW, height: visH, x: visL, y: visT,
+      toJSON() { return this; },
+    } as DOMRect,
+    scrollBodyAncestor,
+  };
 }
 
 function parseCssPseudoText(raw: string | undefined): string {
@@ -343,28 +327,30 @@ export function extractActionBarsFromContainer(
 
   if (rawButtons.length === 0) return null;
 
-  // O(n log n) sorted sweep row grouping, strictly isolating scrolling-body buttons from
-  // separate sibling footer containers so cross-container buttons never merge into one row.
-  rawButtons.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-  const rows: (typeof rawButtons)[] = [];
+  // O(N log N) grouping: partition by scrollBodyAncestor first so buttons in separate
+  // overflow-y:auto containers never merge and row clustering stays strictly O(N) per bucket.
+  const byScrollBucket = new Map<Element | null, typeof rawButtons>();
   for (const item of rawButtons) {
-    let matchedRow: typeof rawButtons | undefined;
-    for (let ri = rows.length - 1; ri >= 0; ri--) {
-      const candidate = rows[ri];
-      const ref = candidate[0].rect;
-      if (item.rect.top > ref.bottom) break;
-      if (candidate[0].scrollBodyAncestor !== item.scrollBodyAncestor) continue;
-      const overlap = Math.min(ref.bottom, item.rect.bottom) - Math.max(ref.top, item.rect.top);
-      const minH = Math.min(ref.height, item.rect.height);
-      if (overlap >= minH * 0.6 && Math.abs(ref.height - item.rect.height) <= 8) {
-        matchedRow = candidate;
-        break;
+    const bucket = byScrollBucket.get(item.scrollBodyAncestor);
+    if (bucket) bucket.push(item);
+    else byScrollBucket.set(item.scrollBodyAncestor, [item]);
+  }
+  const rows: (typeof rawButtons)[] = [];
+  for (const bucket of byScrollBucket.values()) {
+    bucket.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+    let tail: typeof rawButtons | undefined;
+    for (const item of bucket) {
+      if (tail) {
+        const ref = tail[0].rect;
+        const overlap = Math.min(ref.bottom, item.rect.bottom) - Math.max(ref.top, item.rect.top);
+        const minH = Math.min(ref.height, item.rect.height);
+        if (overlap >= minH * 0.6 && Math.abs(ref.height - item.rect.height) <= 8) {
+          tail.push(item);
+          continue;
+        }
       }
-    }
-    if (matchedRow) {
-      matchedRow.push(item);
-    } else {
-      rows.push([item]);
+      tail = [item];
+      rows.push(tail);
     }
   }
 

@@ -1,4 +1,4 @@
-import { makeBoxRect, round2 } from '../geometry.js';
+import { makeBoxRect, round2, wcagContrastRatio } from '../geometry.js';
 import type { PixelImage } from '../png-codec.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit } from '../types/base.js';
@@ -11,7 +11,9 @@ import {
   classifyTextDescenders,
   extractRawText,
   isInBadgeMask,
+  medianRgb,
   rgbAt,
+  rgbDist,
   type OpticalRun,
   type Rgb,
 } from './primitives.js';
@@ -211,6 +213,68 @@ export function measurePillOpticalDetails(
   const minSdfWallDist =
     textV.minSdfPx !== undefined ? round2(Math.max(0, textV.minSdfPx / s)) : undefined;
 
+  // Verify uniform solid background inside the actual text box region (not just outer margins),
+  // so centered gradient/color patches behind text inside a white button cannot pass as uniform solid
+  // and contrast is measured against the real local backdrop when the text sits on a distinct patch.
+  let bgUniformSolid = wall.bgUniformSolid;
+  let effectiveContrastRatio = textV.contrastRatio;
+  let effectiveBgRgb: Rgb = pillBg;
+  {
+    const tx0 = Math.max(scanLeft + 1, inkLeftPx - Math.round(2 * s));
+    const tx1 = Math.min(wall.scanRight - 1, inkRightPx + Math.round(2 * s));
+    const ty0 = Math.max(scanTop + 1, textV.topPx - Math.round(2 * s));
+    const ty1 = Math.min(wall.scanBottom - 1, textV.botPx + Math.round(2 * s));
+    let flatCount = 0;
+    let matchingFlat = 0;
+    const foreignBgSamples: Rgb[] = [];
+    const fgRef = textV.contrastFgRgb;
+    const step = Math.max(1, Math.floor(s));
+    for (let y = ty0; y < ty1; y += step) {
+      const row = y - scanTop;
+      const xStart = Math.max(tx0, rowSafeLeft[row] + 1);
+      const xEnd = Math.min(tx1, rowSafeRight[row] - 1);
+      for (let x = xStart; x < xEnd; x += step) {
+        if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
+        const c = rgbAt(img, x, y);
+        const maxN = Math.max(
+          rgbDist(c, rgbAt(img, x - 1, y)),
+          rgbDist(c, rgbAt(img, x + 1, y)),
+          rgbDist(c, rgbAt(img, x, y - 1)),
+          rgbDist(c, rgbAt(img, x, y + 1)),
+        );
+        if (maxN > 10) continue;
+        flatCount++;
+        const dBg = rgbDist(c, pillBg);
+        if (dBg <= 12) {
+          matchingFlat++;
+        } else if (dBg >= 24 && (!fgRef || rgbDist(c, fgRef) > 36)) {
+          foreignBgSamples.push(c);
+        }
+      }
+    }
+    if (bgUniformSolid) {
+      bgUniformSolid =
+        flatCount >= 8 &&
+        matchingFlat / flatCount >= 0.85 &&
+        foreignBgSamples.length / flatCount <= 0.05;
+    }
+    if (
+      fgRef &&
+      effectiveContrastRatio !== undefined &&
+      foreignBgSamples.length >= 8 &&
+      flatCount > 0 &&
+      foreignBgSamples.length / flatCount >= 0.5
+    ) {
+      const localBg = medianRgb(foreignBgSamples);
+      const localRatio = wcagContrastRatio(fgRef, localBg);
+      if (localRatio < effectiveContrastRatio) {
+        effectiveContrastRatio = localRatio;
+        effectiveBgRgb = localBg;
+        bgUniformSolid = false;
+      }
+    }
+  }
+
   return {
     metrics: {
       pillRect,
@@ -245,13 +309,13 @@ export function measurePillOpticalDetails(
       inkCentroidOffsetY,
       minSdfWallDist,
       hasDescender,
-      contrastRatio: textV.contrastRatio,
+      contrastRatio: effectiveContrastRatio,
       hasPixelSurface: hasDistinctSurface,
       unit,
     },
     measuredFgRgb: textV.contrastFgRgb,
-    measuredBgRgb: pillBg,
-    bgUniformSolid: wall.bgUniformSolid,
+    measuredBgRgb: effectiveBgRgb,
+    bgUniformSolid,
   };
 }
 

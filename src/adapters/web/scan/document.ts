@@ -1,7 +1,7 @@
 import type { Page, Request } from 'playwright';
 import { pickLang } from '../../../core/i18n.js';
 import type { ReportLang } from '../../../core/types/base.js';
-import { redactSecretsInText, sanitizeUrlForDisplay } from '../../../core/url-sanitize.js';
+import { sanitizeUrlForDisplay } from '../../../core/url-sanitize.js';
 
 export interface MainDocument {
   url: string;
@@ -10,23 +10,35 @@ export interface MainDocument {
   pageErrorCount: number;
   consoleErrorCount: number;
   serviceWorkerBlockedHint: boolean;
-  errorSamples: string[];
+  errorCategories: string[];
 }
 
-const MAX_RUNTIME_ERROR_SAMPLES = 3;
-const MAX_RUNTIME_ERROR_SAMPLE_LEN = 140;
+const MAX_ERROR_CATEGORIES = 4;
 const SW_ERROR_RE = /\b(?:service[\s_-]*worker|mockserviceworker|msw)\b|navigator\.serviceworker/i;
-const BEARER_OR_BASIC_RE = /\b(bearer|basic)\s+[^\s'"`,;)]+/gi;
-const JWT_TOKEN_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?\b/g;
+const STANDARD_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'Error',
+  'TypeError',
+  'ReferenceError',
+  'SyntaxError',
+  'RangeError',
+  'URIError',
+  'EvalError',
+  'AggregateError',
+  'DOMException',
+  'SecurityError',
+  'NetworkError',
+  'AbortError',
+  'NotAllowedError',
+  'InvalidStateError',
+  'QuotaExceededError',
+  'ChunkLoadError',
+]);
 
-function redactRuntimeErrorSample(raw: string): string {
-  const oneLine = raw.replace(/\s+/g, ' ').trim();
-  const safe = redactSecretsInText(oneLine, { invalidUrlFallback: 'strip' })
-    .replace(BEARER_OR_BASIC_RE, '$1 <redacted>')
-    .replace(JWT_TOKEN_RE, '<redacted-jwt>');
-  return safe.length > MAX_RUNTIME_ERROR_SAMPLE_LEN
-    ? `${safe.slice(0, MAX_RUNTIME_ERROR_SAMPLE_LEN - 3)}...`
-    : safe;
+function normalizeStandardErrorCategory(rawName: unknown): string {
+  if (typeof rawName === 'string' && STANDARD_ERROR_NAMES.has(rawName)) {
+    return rawName;
+  }
+  return 'RuntimeError';
 }
 
 export function isBrowserErrorPage(url: string): boolean {
@@ -41,32 +53,37 @@ export function trackMainDocument(page: Page): MainDocument {
     pageErrorCount: 0,
     consoleErrorCount: 0,
     serviceWorkerBlockedHint: false,
-    errorSamples: [],
+    errorCategories: [],
   };
   let pending: Request | undefined;
   let status: number | undefined;
 
-  const recordRuntimeError = (rawMessage: string, kind: 'pageerror' | 'console'): void => {
-    if (kind === 'pageerror') document.pageErrorCount++;
-    else document.consoleErrorCount++;
-    if (SW_ERROR_RE.test(rawMessage)) {
-      document.serviceWorkerBlockedHint = true;
-    }
-    if (document.errorSamples.length < MAX_RUNTIME_ERROR_SAMPLES) {
-      const sample = redactRuntimeErrorSample(rawMessage);
-      if (sample && !document.errorSamples.includes(sample)) {
-        document.errorSamples.push(sample);
-      }
+  const recordCategory = (category: string): void => {
+    if (
+      document.errorCategories.length < MAX_ERROR_CATEGORIES &&
+      !document.errorCategories.includes(category)
+    ) {
+      document.errorCategories.push(category);
     }
   };
 
   page.on('pageerror', (err) => {
-    recordRuntimeError(err instanceof Error ? err.message : String(err), 'pageerror');
+    document.pageErrorCount++;
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (SW_ERROR_RE.test(rawMsg)) {
+      document.serviceWorkerBlockedHint = true;
+    }
+    // Never retain raw error message text (may contain tokens/passwords/PII); record only allowlisted Error.name.
+    recordCategory(normalizeStandardErrorCategory(err instanceof Error ? err.name : undefined));
   });
   page.on('console', (msg) => {
     const type = msg.type();
     if (type === 'error') {
-      recordRuntimeError(msg.text(), 'console');
+      document.consoleErrorCount++;
+      if (SW_ERROR_RE.test(msg.text())) {
+        document.serviceWorkerBlockedHint = true;
+      }
+      recordCategory('ConsoleError');
     } else if (type === 'warning' && SW_ERROR_RE.test(msg.text())) {
       document.serviceWorkerBlockedHint = true;
     }
@@ -78,7 +95,7 @@ export function trackMainDocument(page: Page): MainDocument {
     document.pageErrorCount = 0;
     document.consoleErrorCount = 0;
     document.serviceWorkerBlockedHint = false;
-    document.errorSamples = [];
+    document.errorCategories = [];
   });
   page.on('response', (response) => {
     if (response.request() !== pending) return;
@@ -124,8 +141,9 @@ export function trackMainDocument(page: Page): MainDocument {
 }
 
 /**
- * Builds a concise, secret-redacted diagnostic hint when a page extracts 0 atoms
- * after encountering runtime page/console errors or blocked Service Worker attempts.
+ * Builds a concise diagnostic hint containing ONLY structured error counts,
+ * allowlisted standard Error.name categories, and static Service Worker guidance
+ * (NEVER echoes raw pageerror or console.error message text).
  */
 export function buildZeroAtomDiagnosticHint(
   doc: MainDocument,
@@ -148,26 +166,26 @@ export function buildZeroAtomDiagnosticHint(
     `页面加载期间检测到 ${doc.pageErrorCount} 条未捕获异常、${doc.consoleErrorCount} 条控制台错误`,
     `Detected ${doc.pageErrorCount} uncaught pageerror(s) and ${doc.consoleErrorCount} console error(s) during page load`,
   );
-  const samplePart =
-    doc.errorSamples.length > 0
+  const categoryPart =
+    doc.errorCategories.length > 0
       ? pickLang(
           lang,
-          `（示例：${doc.errorSamples.slice(0, 2).join('；')}）`,
-          ` (e.g. ${doc.errorSamples.slice(0, 2).join('; ')})`,
+          `（错误类别：${doc.errorCategories.join('、')}）`,
+          ` (categories: ${doc.errorCategories.join(', ')})`,
         )
       : '';
   const swPart = !allowServiceWorkers
     ? pickLang(
         lang,
         doc.serviceWorkerBlockedHint
-          ? '；检测到 Service Worker / MSW 相关报错（默认阻止 Service Worker），若应用依赖本地 Mock/SW 请传入 --allow-service-workers 或 allowServiceWorkers: true 后重试。'
+          ? '；检测到 Service Worker / MSW 相关拦截或报错（默认阻止 Service Worker），若应用依赖本地 Mock/SW 请传入 --allow-service-workers 或 allowServiceWorkers: true 后重试。'
           : '；当前默认阻止 Service Worker，若应用依赖 MSW/Service Worker 渲染请传入 --allow-service-workers 或 allowServiceWorkers: true。',
         doc.serviceWorkerBlockedHint
-          ? '; Service Worker / MSW failure detected while Service Workers are blocked by default — re-run with --allow-service-workers or allowServiceWorkers: true if this app relies on SW/MSW.'
+          ? '; Service Worker / MSW block or failure detected while Service Workers are blocked by default — re-run with --allow-service-workers or allowServiceWorkers: true if this app relies on SW/MSW.'
           : '; Service Workers are blocked by default — pass --allow-service-workers or allowServiceWorkers: true if this app depends on MSW/Service Workers.',
       )
     : '';
-  return `${counts}${samplePart}${swPart}`;
+  return `${counts}${categoryPart}${swPart}`;
 }
 
 export function documentFailure(

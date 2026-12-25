@@ -23,9 +23,11 @@ export function waitAnimationFramesInBrowser(args: {
       return;
     }
     const pending: Promise<unknown>[] = [];
+    const MAX_ANIMATIONS_INSPECTED = 128;
     try {
       const anims = document.getAnimations();
-      for (let i = 0; i < anims.length && pending.length < 32; i++) {
+      const limit = Math.min(anims.length, MAX_ANIMATIONS_INSPECTED);
+      for (let i = 0; i < limit && pending.length < 32; i++) {
         const anim = anims[i];
         if (!anim || anim.playState !== 'running') continue;
         const timing = anim.effect?.getComputedTiming?.();

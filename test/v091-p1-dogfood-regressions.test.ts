@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -80,7 +80,7 @@ const SCROLL_DRAWER_CLEAN_HTML = `<!doctype html>
       padding: 16px; margin-bottom: 16px;
     }
     .tall-section {
-      height: 260px; margin-top: 460px;
+      height: 260px; margin-top: 508px;
       display: flex; flex-direction: column; justify-content: space-between;
     }
     .body-field {
@@ -206,7 +206,8 @@ const PAGEERROR_BLANK_HTML = `<!doctype html>
 <body>
   <div id="root"></div>
   <script>
-    throw new Error('Boot failed fetching https://alice:s3cr3t@mock.local/api?token=TOP_SECRET_123 with Bearer SUPER_SECRET_BEARER');
+    console.error(JSON.stringify({ access_token: 'SECRET_ACCESS_TOKEN', apiKey: 'SECRET_API_KEY', token: 'TEST_TOKEN', password: 'TEST_PASSWORD' }));
+    throw new TypeError('Boot failed with token=TEST_TOKEN password=TEST_PASSWORD https://alice:s3cr3t@mock.local/api?token=TOP_SECRET_123 Bearer SUPER_SECRET_BEARER');
   </script>
 </body>
 </html>`;
@@ -382,6 +383,31 @@ describe('v0.9.1 P1 dogfood root-cause fixes', () => {
       expect(optChange?.status).toBe('unverified');
       expect(optChange?.reason).toBe('missing-pixel-pass-evidence');
 
+      // Negative control 1b: retaining the same low-contrast-text finding while after.probedOpticalAtomIds is empty
+      // MUST also stay `unverified` (never falsely confirmed without target optical probe evidence)!
+      const afterRetainedUnprobed: ScanView = {
+        ...afterFixed.results[0],
+        analysis: {
+          ...afterFixed.results[0].analysis,
+          findings: [...afterFixed.results[0].analysis.findings, fakeOpticalFinding],
+          coverage: {
+            ...afterFixed.results[0].analysis.coverage!,
+            optical: {
+              ...afterFixed.results[0].analysis.coverage!.optical,
+              probedOpticalAtomIds: [],
+              contrastPassedAtomIds: [],
+            },
+          },
+        },
+      };
+      const emptyProbedRetainedDiff = diffExtendedScanViews([beforeWithOptical], [afterRetainedUnprobed]);
+      expect(emptyProbedRetainedDiff.comparable).toBe(true);
+      const retainedChange = emptyProbedRetainedDiff.changes.find(
+        (c) => c.before?.rule === 'low-contrast-text',
+      );
+      expect(retainedChange?.status).toBe('unverified');
+      expect(retainedChange?.reason).toBe('missing-pixel-pass-evidence');
+
       // Negative control 2: true whole-page truncation still blocks comparability!
       const truncatedAfter: ScanView = {
         ...afterFixed.results[0],
@@ -406,13 +432,29 @@ describe('v0.9.1 P1 dogfood root-cause fixes', () => {
   }, 60_000);
 
   it('P1-2: clips scrollable drawer body against sibling footer for both element-overlap and action-bars while preserving genuine visible overlap', async () => {
+    let scrolledOutTop = 0;
+    let bodyBottom = 0;
+    let sectionBottom = 0;
     const cleanRes = await scanUrls({
       urls: [`${baseUrl}/scroll-drawer-clean`],
       viewports: [{ id: 'desk', label: 'Desk', width: 1440, height: 900 }],
       coverageMode: 'enhanced',
       captureScreenshots: 'never',
       analyzerOptions: { advisories: 'craft' },
+      beforeScan: async (page) => {
+        const geom = await page.evaluate(() => ({
+          bodyBottom: document.querySelector('.drawer-body')!.getBoundingClientRect().bottom,
+          sectionBottom: document.querySelector('.tall-section')!.getBoundingClientRect().bottom,
+          btnTop: document.querySelector('#body-add-row')!.getBoundingClientRect().top,
+        }));
+        bodyBottom = geom.bodyBottom;
+        sectionBottom = geom.sectionBottom;
+        scrolledOutTop = geom.btnTop;
+      },
     });
+    expect(bodyBottom).toBeCloseTo(851, 0);
+    expect(sectionBottom).toBeGreaterThan(bodyBottom + 20);
+    expect(scrolledOutTop).toBeGreaterThan(bodyBottom);
     const cleanView = cleanRes.results[0];
     const cleanOverlaps = cleanView.analysis.findings.filter((f) => f.rule === 'element-overlap');
     expect(cleanOverlaps).toEqual([]);
@@ -466,20 +508,46 @@ describe('v0.9.1 P1 dogfood root-cause fixes', () => {
     const covSummary = summarizeViewCoverage(blockedView, 'en');
     expect(covSummary.notes.some((n) => /allow-service-workers|allowServiceWorkers/i.test(n.text))).toBe(true);
 
-    // Chromium 0-atoms page with runtime pageerror containing credentials/tokens: hint surfaces with secrets redacted!
-    const errRes = await scanUrls({
-      urls: [`${baseUrl}/pageerror-blank`],
-      viewports: [{ id: 'desk', label: 'Desk', width: 1024, height: 768 }],
-      captureScreenshots: 'never',
-      lang: 'en',
-    });
-    const errView = errRes.results[0];
-    expect(errView.analysis.metrics.totalAtoms).toBe(0);
-    expect(errView.extractionDiagnosticHint).toBeDefined();
-    expect(errView.extractionDiagnosticHint).toMatch(/pageerror/i);
-    expect(errView.extractionDiagnosticHint).not.toContain('TOP_SECRET_123');
-    expect(errView.extractionDiagnosticHint).not.toContain('s3cr3t');
-    expect(errView.extractionDiagnosticHint).not.toContain('SUPER_SECRET_BEARER');
+    // Chromium 0-atoms page with runtime pageerror + console.error containing plaintext/JSON secrets:
+    // NEVER echo freeform message payload into extractionDiagnosticHint, report.json, or report.html!
+    const errOutDir = mkdtempSync(join(tmpdir(), 'caliper-p1-3-privacy-'));
+    try {
+      const errRes = await scanUrls({
+        urls: [`${baseUrl}/pageerror-blank`],
+        viewports: [{ id: 'desk', label: 'Desk', width: 1024, height: 768 }],
+        outDir: errOutDir,
+        captureScreenshots: 'never',
+        lang: 'en',
+      });
+      const errView = errRes.results[0];
+      expect(errView.analysis.metrics.totalAtoms).toBe(0);
+      expect(errView.extractionDiagnosticHint).toBeDefined();
+      expect(errView.extractionDiagnosticHint).toMatch(/1 uncaught pageerror/i);
+      expect(errView.extractionDiagnosticHint).toMatch(/1 console error/i);
+      expect(errView.extractionDiagnosticHint).toContain('TypeError');
+      expect(errView.extractionDiagnosticHint).toMatch(/allow-service-workers|allowServiceWorkers/i);
+
+      const reportJsonRaw = readFileSync(errRes.reportJsonPath!, 'utf8');
+      const reportHtmlRaw = readFileSync(errRes.reportHtmlPath!, 'utf8');
+      const leakedTokens = [
+        'TEST_TOKEN',
+        'TEST_PASSWORD',
+        'access_token',
+        'SECRET_ACCESS_TOKEN',
+        'apiKey',
+        'SECRET_API_KEY',
+        'TOP_SECRET_123',
+        's3cr3t',
+        'SUPER_SECRET_BEARER',
+      ];
+      for (const secret of leakedTokens) {
+        expect(errView.extractionDiagnosticHint).not.toContain(secret);
+        expect(reportJsonRaw).not.toContain(secret);
+        expect(reportHtmlRaw).not.toContain(secret);
+      }
+    } finally {
+      rmSync(errOutDir, { recursive: true, force: true });
+    }
 
     // Chromium opt-in (allowServiceWorkers: true): Service Worker registers and app renders all atoms cleanly!
     const allowedRes = await scanUrls({

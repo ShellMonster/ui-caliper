@@ -2,6 +2,7 @@ import type { VisualAtom } from '../../../../../core/types/atom.js';
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import {
   getComposedClosest,
+  getComposedParent,
   isComposedDescendantOrSame,
   isShadowRootInRealm,
 } from '../../../page-shared/composed.js';
@@ -219,26 +220,51 @@ function resolveUniformOpaqueTextStyle(
   readonly textFontWeight?: number;
 } {
   if (item.kind !== 'control' || rawText.length === 0) return {};
+  if (item.buttonContent && item.buttonContent.complete === false) return {};
   const hosts: Element[] = [];
   const textNodes = item.buttonContent?.textNodes;
   if (textNodes && textNodes.length > 0) {
-    for (let i = 0; i < textNodes.length && i < 16; i++) {
+    if (textNodes.length > 32) return {};
+    for (let i = 0; i < textNodes.length; i++) {
       const parent = textNodes[i].parentElement;
       if (parent && !hosts.includes(parent)) hosts.push(parent);
     }
   } else if (item.el.tagName !== 'INPUT' && item.el.tagName !== 'SELECT') {
-    hosts.push(item.el);
+    const doc = item.el.ownerDocument;
+    if (doc && typeof doc.createTreeWalker === 'function') {
+      const tw = doc.createTreeWalker(item.el, NodeFilter.SHOW_TEXT);
+      let seen = 0;
+      let node = tw.nextNode();
+      while (node) {
+        if ((node.nodeValue ?? '').trim().length > 0) {
+          seen++;
+          if (seen > 32) return {};
+          const p = node.parentElement;
+          if (p) {
+            const ps = p === item.el ? st : getStyle(p);
+            if (ps.display !== 'none' && ps.visibility !== 'hidden' && !hosts.includes(p)) {
+              hosts.push(p);
+            }
+          }
+        }
+        node = tw.nextNode();
+      }
+    }
+    if (hosts.length === 0) hosts.push(item.el);
   }
   if (hosts.length === 0) return {};
+  if (st.backgroundImage && st.backgroundImage !== 'none') return {};
 
   let agreedRgb: readonly [number, number, number] | undefined;
   let minFontSize = Number.POSITIVE_INFINITY;
   let firstFontWeight: number | undefined;
+  const checkedVisualAncestors = new Set<Element>();
 
   for (let i = 0; i < hosts.length; i++) {
     const host = hosts[i];
     const hs = host === item.el ? st : getStyle(host);
     if (hs.backgroundClip.includes('text')) return {};
+    if (hs.backgroundImage && hs.backgroundImage !== 'none') return {};
     const fillStr = (hs as CSSStyleDeclaration & { webkitTextFillColor?: string }).webkitTextFillColor;
     const rgba = parseCssRgba(fillStr && fillStr !== hs.color ? fillStr : hs.color);
     if (!rgba || rgba[3] < 0.99) return {};
@@ -258,21 +284,35 @@ function resolveUniformOpaqueTextStyle(
       const fw = Number.parseInt(hs.fontWeight, 10);
       if (Number.isFinite(fw)) firstFontWeight = fw;
     }
+
+    // Check EVERY text host and EVERY ancestor all the way up through documentElement (<html>)
+    // for opacity===1, mixBlendMode==='normal', filter==='none', and no painted backgroundImage
+    // before/on the first opaque solid background layer.
+    let cur: Element | null = host;
+    let hops = 0;
+    let hitOpaqueBg = false;
+    while (cur) {
+      if (hops >= 64) return {};
+      const cs = cur === item.el ? st : getStyle(cur);
+      if (!hitOpaqueBg) {
+        if (cs.backgroundImage && cs.backgroundImage !== 'none') return {};
+        const bgRgba = parseCssRgba(cs.backgroundColor);
+        if (bgRgba && bgRgba[3] >= 0.99) hitOpaqueBg = true;
+      }
+      if (!checkedVisualAncestors.has(cur)) {
+        const op = Number.parseFloat(cs.opacity);
+        if (Number.isFinite(op) && op < 0.99) return {};
+        if (cs.mixBlendMode && cs.mixBlendMode !== 'normal') return {};
+        if (cs.filter && cs.filter !== 'none') return {};
+        checkedVisualAncestors.add(cur);
+      } else if (hitOpaqueBg) {
+        break;
+      }
+      cur = getComposedParent(cur);
+      hops++;
+    }
   }
   if (!agreedRgb) return {};
-
-  // Ensure no ancestor applies opacity attenuation, blend mode, or CSS filter over the text.
-  let cur: Element | null = hosts[0];
-  let hops = 0;
-  while (cur && cur !== document.documentElement && hops < 16) {
-    const cs = cur === item.el ? st : getStyle(cur);
-    const op = Number.parseFloat(cs.opacity);
-    if (Number.isFinite(op) && op < 0.99) return {};
-    if (cs.mixBlendMode && cs.mixBlendMode !== 'normal') return {};
-    if (cs.filter && cs.filter !== 'none') return {};
-    cur = cur.parentElement;
-    hops++;
-  }
 
   return {
     textColorRgb: agreedRgb,

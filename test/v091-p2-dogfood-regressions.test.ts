@@ -1,6 +1,8 @@
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium } from 'playwright';
+import { extractActionBarsFromContainer } from '../src/adapters/web/extractor/page/standards/action-bars.js';
+import { waitAnimationFramesInBrowser } from '../src/adapters/web/readiness/page/frames.js';
 import { scanUrls } from '../src/adapters/web/browser.js';
 import { runResponsiveSweep } from '../src/adapters/web/dynamic/sweep.js';
 import { makeBoxRect } from '../src/core/geometry.js';
@@ -33,6 +35,15 @@ const CJK_CONTRAST_HTML = `<!doctype html>
       height: 24px; padding: 0 8px; border: none; background: #b91c1c;
       color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px;
     }
+    .cjk-centered-gradient {
+      width: 100px; height: 24px; padding: 0; border: none;
+      background: linear-gradient(#f99, #f99 80%, #fff) center / 60px 18px no-repeat #ffffff;
+      color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px;
+    }
+    .cjk-split-opacity {
+      height: 24px; padding: 0 8px; border: none; background: #ffffff;
+      color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px;
+    }
   </style>
 </head>
 <body>
@@ -40,7 +51,23 @@ const CJK_CONTRAST_HTML = `<!doctype html>
     <button id="cjk-pass" class="cjk-pass"><span>删除规则</span></button>
     <button id="cjk-low-gray" class="cjk-low-gray"><span>删除规则</span></button>
     <button id="cjk-red-on-red" class="cjk-red-on-red"><span>删除规则</span></button>
+    <button id="cjk-centered-gradient" class="cjk-centered-gradient"><span>删除规则</span></button>
+    <button id="cjk-split-opacity" class="cjk-split-opacity"><span>删</span><span style="opacity:0.45">除规则测试</span></button>
   </div>
+</body>
+</html>`;
+
+const CJK_HTML_OPACITY_HTML = `<!doctype html>
+<html style="opacity: 0.45">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { margin: 0; padding: 32px; background: #ffffff; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+    .cjk-btn { height: 24px; padding: 0 8px; border: none; background: #ffffff; color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px; }
+  </style>
+</head>
+<body>
+  <button id="cjk-html-dim" class="cjk-btn"><span>删除规则</span></button>
 </body>
 </html>`;
 
@@ -109,6 +136,37 @@ const VERTICAL_FORM_DRIFT_TP_HTML = `<!doctype html>
     <div class="row"><input id="v1" class="field" value="One" /></div>
     <div class="row"><input id="v2" class="field" value="Two" /></div>
     <div class="row"><button id="v-submit" class="submit-drift">Submit</button></div>
+  </form>
+</body>
+</html>`;
+
+const GRID_FORM_DRIFT_TP_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px; background: #fff; font-family: system-ui, sans-serif; }
+    .grid-form {
+      display: grid; grid-template-columns: 160px 200px; gap: 10px 16px;
+      width: 420px; padding: 20px; border: 1px solid #e5e7eb;
+    }
+    .g-field { width: 100%; height: 32px; border: 1px solid #cbd5e1; padding: 0 8px; }
+    .g-submit {
+      width: 100px; height: 32px; margin-left: 8px;
+      background: #1d4ed8; color: #fff; border: none; border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <form class="grid-form">
+    <input id="g-r1-c1" class="g-field" value="R1C1" />
+    <input id="g-r1-c2" class="g-field" value="R1C2" />
+    <input id="g-r2-c1" class="g-field" value="R2C1" />
+    <input id="g-r2-c2" class="g-field" value="R2C2" />
+    <input id="g-r3-c1" class="g-field" value="R3C1" />
+    <input id="g-r3-c2" class="g-field" value="R3C2" />
+    <button id="g-submit" type="submit" class="g-submit">Submit</button>
   </form>
 </body>
 </html>`;
@@ -279,8 +337,10 @@ beforeAll(async () => {
     const path = (req.url ?? '/').split('?')[0];
     const routes: Record<string, string> = {
       '/cjk-contrast': CJK_CONTRAST_HTML,
+      '/cjk-html-opacity': CJK_HTML_OPACITY_HTML,
       '/flex-wrap-toolbar': FLEX_WRAP_TOOLBAR_HTML,
       '/vertical-form-tp': VERTICAL_FORM_DRIFT_TP_HTML,
+      '/grid-form-tp': GRID_FORM_DRIFT_TP_HTML,
       '/sweep-transition-clean': SWEEP_TRANSITION_CLEAN_HTML,
       '/sweep-static-tp': SWEEP_STATIC_FRACTURE_TP_HTML,
       '/tabpanel-drawer': TABPANEL_DRAWER_HTML,
@@ -317,9 +377,22 @@ describe('v0.9.1 P2 dogfood root-cause fixes', () => {
     expect(selectors).not.toContain('#cjk-pass');
     expect(selectors).toContain('#cjk-low-gray');
     expect(selectors).toContain('#cjk-red-on-red');
+    expect(selectors).toContain('#cjk-centered-gradient');
+    expect(selectors).toContain('#cjk-split-opacity');
+
+    // <html style="opacity: 0.45"> must also fail-closed (never bypassed by CJK AA guard)!
+    const htmlDimRes = await scanUrls({
+      urls: [`${baseUrl}/cjk-html-opacity`],
+      viewports: [{ id: 'desk', label: 'Desk', width: 1024, height: 600 }],
+      captureScreenshots: 'never',
+    });
+    const htmlDimFindings = htmlDimRes.results[0].analysis.findings.filter(
+      (f) => f.rule === 'low-contrast-text',
+    );
+    expect(htmlDimFindings.map((f) => f.subject.selector)).toContain('#cjk-html-dim');
   }, 60_000);
 
-  it('P2-2A: suppresses flex-wrap cross-row heterogeneous button-vs-select X-rail FP while preserving vertical form X-rail drift TP', async () => {
+  it('P2-2A: suppresses flex-wrap cross-row heterogeneous button-vs-select X-rail FP while preserving vertical and CSS Grid form X-rail drift TP', async () => {
     const fpRes = await scanUrls({
       urls: [`${baseUrl}/flex-wrap-toolbar`],
       viewports: [{ id: 'compact', label: 'Compact', width: 1024, height: 768 }],
@@ -339,6 +412,17 @@ describe('v0.9.1 P2 dogfood root-cause fixes', () => {
       (f) => f.rule === 'x-rail-left-drift' && f.subject.selector === '#v-submit',
     );
     expect(formDrifts.length).toBeGreaterThanOrEqual(1);
+
+    // CSS Grid form (160px / 200px columns, row-4 100px Submit button margin-left: 8px) MUST NOT be exempted!
+    const gridTpRes = await scanUrls({
+      urls: [`${baseUrl}/grid-form-tp`],
+      viewports: [{ id: 'compact', label: 'Compact', width: 1024, height: 768 }],
+      captureScreenshots: 'never',
+    });
+    const gridDrifts = gridTpRes.results[0].analysis.findings.filter(
+      (f) => f.rule === 'x-rail-left-drift' && f.subject.selector === '#g-submit',
+    );
+    expect(gridDrifts.length).toBeGreaterThanOrEqual(1);
   }, 60_000);
 
   it('P2-2B: waits for short CSS layout transitions during responsive-sweep while still catching genuine static 1024px fractures', async () => {
@@ -519,5 +603,91 @@ describe('v0.9.1 P2 dogfood root-cause fixes', () => {
     }
     expect(redOrWhiteCount).toBeGreaterThan(60);
     expect(blueStrokeCount).toBe(0);
+  });
+
+  it('bounds action-bars multi-scroll-container row clustering (1,400 buttons) and waitAnimationFramesInBrowser getAnimations() (10,000 infinite animations)', async () => {
+    // 1. 1,400 same-height buttons in 1,400 distinct overflow-y:auto containers: O(N) grouping, not 979,300 O(N^2) checks
+    const cRect = { left: 0, top: 0, right: 1200, bottom: 900, width: 1200, height: 900, x: 0, y: 0, toJSON() { return this; } } as DOMRect;
+    const baseStyle = {
+      display: 'block', visibility: 'visible', opacity: '1', direction: 'ltr',
+      overflowX: 'visible', overflowY: 'visible', position: 'static',
+      borderTopWidth: '0px', borderTopStyle: 'none', paddingLeft: '0px', paddingRight: '0px',
+      backgroundColor: 'rgb(255, 255, 255)', backgroundImage: 'none', color: 'rgb(0, 0, 0)',
+      fontWeight: '400',
+    } as CSSStyleDeclaration;
+    const scrollStyle = { ...baseStyle, overflowY: 'auto' } as CSSStyleDeclaration;
+    const container = {
+      tagName: 'DIV',
+      getAttribute: () => 'dialog',
+      hasAttribute: () => false,
+      matches: () => false,
+      contains: () => true,
+      parentElement: null,
+      getRootNode: () => ({}),
+      ownerDocument: { defaultView: { innerWidth: 1280, innerHeight: 900 } },
+    } as unknown as Element;
+    const rects = new WeakMap<Element, DOMRect>();
+    const styles = new WeakMap<Element, CSSStyleDeclaration>();
+    rects.set(container, cRect);
+    styles.set(container, baseStyle);
+
+    const descendants: Element[] = [];
+    for (let i = 0; i < 1400; i++) {
+      const scroller = {
+        tagName: 'DIV',
+        parentElement: container,
+        getRootNode: () => ({}),
+        getAttribute: () => null,
+        hasAttribute: () => false,
+        matches: () => false,
+      } as unknown as Element;
+      const btn = {
+        tagName: 'BUTTON',
+        parentElement: scroller,
+        getRootNode: () => ({}),
+        textContent: `B${i}`,
+        getAttribute: () => null,
+        hasAttribute: () => false,
+        matches: (sel: string) => sel.includes('button'),
+        closest: () => null,
+      } as unknown as Element;
+      const bRect = { left: 20, top: 400, right: 100, bottom: 432, width: 80, height: 32, x: 20, y: 400, toJSON() { return this; } } as DOMRect;
+      rects.set(scroller, cRect);
+      styles.set(scroller, scrollStyle);
+      rects.set(btn, bRect);
+      styles.set(btn, baseStyle);
+      descendants.push(btn);
+    }
+    const cache = {
+      getRect: (el: Element) => rects.get(el) ?? cRect,
+      getStyle: (el: Element) => styles.get(el) ?? baseStyle,
+    };
+    const t0 = performance.now();
+    extractActionBarsFromContainer(container, 'drawer', descendants, cache, () => 'btn');
+    expect(performance.now() - t0).toBeLessThan(250);
+
+    // 2. 10,000 infinite animations: getAnimations() inspection strictly capped at <= 128!
+    let inspectedCount = 0;
+    const fakeAnims = Array.from({ length: 10_000 }, () => ({
+      playState: 'running',
+      effect: {
+        getComputedTiming() {
+          inspectedCount++;
+          return { iterations: Number.POSITIVE_INFINITY, activeDuration: Number.POSITIVE_INFINITY, localTime: 10, endTime: Number.POSITIVE_INFINITY };
+        },
+      },
+      finished: new Promise(() => {}),
+    }));
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    try {
+      (globalThis as unknown as { document: unknown }).document = { getAnimations: () => fakeAnims };
+      (globalThis as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = (cb: () => void) => setTimeout(cb, 0);
+      await waitAnimationFramesInBrowser({ frames: 1, settleTransitionsMs: 200 });
+      expect(inspectedCount).toBe(128);
+    } finally {
+      (globalThis as unknown as { document: unknown }).document = prevDoc;
+      (globalThis as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = prevRaf;
+    }
   });
 });

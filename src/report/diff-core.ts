@@ -645,18 +645,26 @@ export function diffSlotFindings(params: {
         verified = false;
         unverifiedReason = 'target-identity-mismatch';
       } else if (needsPixels) {
-        // Atom-backed T0 optical findings require atom-level pixel pass evidence
-        // (`probedOpticalAtomIds` + `contrastPassedAtomIds`); atom-less `probeVerdicts`
-        // apply exclusively to witness-backed findings above.
+        // Atom-backed T0 optical findings require atom-level pixel evidence:
+        // - Disappearing `low-contrast-text` requires `a.probed.has(subjectKey)` and
+        //   `b.contrastPassed.has(subjectKey)` (atom-less `probeVerdicts` apply only to witness-backed rules).
+        // - Persisting/new control pixel findings on views that explicitly report `probedOpticalAtomIds`
+        //   also require `b.probed.has(subjectKey)` so unprobed/empty-probed after-views stay `unverified`.
         const contrastFixedByAtom =
           f.rule === 'low-contrast-text' &&
           old.length > 0 &&
           next.length === 0 &&
           a.probed.has(subjectKey) &&
           b.contrastPassed.has(subjectKey);
-        const opticalExecuted = right[0]?.analysis.coverage?.optical.executed === true;
-        const persistingWithOptical = old.length > 0 && next.length > 0 && opticalExecuted;
-        const newWithOptical = old.length === 0 && next.length > 0 && opticalExecuted;
+        const rightOptical = right[0]?.analysis.coverage?.optical;
+        const opticalExecuted = rightOptical?.executed === true;
+        const needsAfterProbe =
+          f.subject.kind === 'control' && Array.isArray(rightOptical?.probedOpticalAtomIds);
+        const afterProbedSatisfied = !needsAfterProbe || b.probed.has(subjectKey);
+        const persistingWithOptical =
+          old.length > 0 && next.length > 0 && opticalExecuted && afterProbedSatisfied;
+        const newWithOptical =
+          old.length === 0 && next.length > 0 && opticalExecuted && afterProbedSatisfied;
         verified = contrastFixedByAtom || persistingWithOptical || newWithOptical;
         if (!verified) unverifiedReason = 'missing-pixel-pass-evidence';
       }
