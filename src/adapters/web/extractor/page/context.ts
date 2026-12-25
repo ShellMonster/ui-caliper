@@ -6,6 +6,7 @@ import {
   computeOverflowClipBounds,
 } from '../../page-shared/clip.js';
 import { isShadowRootInRealm } from '../../page-shared/composed.js';
+import { extractSanitizedImageStem, formatTruncatedLabelText } from '../../page-shared/hash.js';
 import { isTransparentBg } from '../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../page-shared/realm.js';
 import { createElementReadCache } from '../../page-shared/rect-style.js';
@@ -476,12 +477,22 @@ export function createExtractorContext(options: BrowserExtractOptions = {}): Ext
   ): string => {
     const tag = el.tagName.toLowerCase();
     const aria = el.getAttribute('aria-label');
-    if (aria) return `${tag} "${aria.slice(0, 32)}"`;
+    if (aria) return `${tag} "${formatTruncatedLabelText(aria, 32, true)}"`;
     const placeholder = el.getAttribute('placeholder');
-    if (placeholder) return `${tag} [${placeholder.slice(0, 28)}]`;
+    if (placeholder) return `${tag} [${formatTruncatedLabelText(placeholder, 28, true)}]`;
+    if (tag === 'img') {
+      const alt = (el.getAttribute('alt') ?? '').replace(/\s+/g, ' ').trim();
+      if (alt) return `${tag} "${formatTruncatedLabelText(alt, 28, true)}"`;
+      const imgEl = el as HTMLImageElement;
+      const stem = extractSanitizedImageStem(imgEl.currentSrc || el.getAttribute('src') || '');
+      if (stem) return `${tag} "${formatTruncatedLabelText(stem, 28, true)}"`;
+      return tag;
+    }
     const name = buttonContent?.text || (buttonContent?.complete === false ? '' : el.textContent);
-    const text = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 28);
-    return text ? `${tag} "${text}"` : tag;
+    const fullText = (name ?? '').replace(/\s+/g, ' ').trim();
+    if (!fullText) return tag;
+    const isComplete = buttonContent ? buttonContent.complete : true;
+    return `${tag} "${formatTruncatedLabelText(fullText, 28, isComplete)}"`;
   };
 
   const detectedCardSet = new Set<HTMLElement>();

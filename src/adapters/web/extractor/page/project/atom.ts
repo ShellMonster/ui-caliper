@@ -6,6 +6,7 @@ import {
   isComposedDescendantOrSame,
   isShadowRootInRealm,
 } from '../../../page-shared/composed.js';
+import { formatTruncatedLabelText } from '../../../page-shared/hash.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ExtractorContext } from '../context.js';
@@ -571,11 +572,11 @@ export function projectAtoms(
     const opticalOccludedRatio = opticalOccludedRatioByEl.get(item.el);
     const resolvedLabel =
       item.inputBtnText && !item.el.getAttribute('aria-label')
-        ? `${item.el.tagName.toLowerCase()} "${item.inputBtnText.slice(0, 28)}"`
+        ? `${item.el.tagName.toLowerCase()} "${formatTruncatedLabelText(item.inputBtnText, 28, true)}"`
         : hoistedFieldName?.labelText
           ? hoistedFieldName.isPlaceholderLabel
-            ? `${item.el.tagName.toLowerCase()} [${hoistedFieldName.labelText.slice(0, 28)}]`
-            : `${item.el.tagName.toLowerCase()} "${hoistedFieldName.labelText.slice(0, 28)}"`
+            ? `${item.el.tagName.toLowerCase()} [${formatTruncatedLabelText(hoistedFieldName.labelText, 28, true)}]`
+            : `${item.el.tagName.toLowerCase()} "${formatTruncatedLabelText(hoistedFieldName.labelText, 28, true)}"`
           : item.primaryControlEl
             ? item.el.tagName.toLowerCase()
             : buildLabel(item.el, item.buttonContent);

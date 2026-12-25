@@ -28,6 +28,11 @@ export interface DistortedImageSignal {
   readonly aspectRatioFactor: number;
 }
 
+export interface HealthyImageSample {
+  readonly selector: string;
+  readonly label: string;
+}
+
 export interface ContainerOverflowSignal {
   readonly kind: 'text-protrusion' | 'row-protrusion' | 'silent-clip';
   readonly containerSelector: string;
@@ -69,6 +74,10 @@ export interface PageDomMeta {
   readonly tableColumnDrifts?: readonly TableColumnDriftSignal[];
   /** Broken or aspect-ratio-distorted `<img>` elements observed in viewport. */
   readonly distortedImages?: readonly DistortedImageSignal[];
+  /** Bounded sample (<= 40) of visible, loaded, non-distorted `<img>` elements for diff resolution proofs. */
+  readonly healthyImages?: readonly HealthyImageSample[];
+  /** True when visible `<img>` elements exceeded the sampling cap. */
+  readonly imagesTruncated?: boolean;
   /** Text, table row, or silently clipped content overflowing its enclosing card/table/cell container. */
   readonly containerOverflows?: readonly ContainerOverflowSignal[];
   /** Controls or headings visually occluded by a sticky/fixed bar or higher stacking-context element verified via 2D ray-casting (`elementsFromPoint`). */

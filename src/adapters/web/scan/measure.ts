@@ -114,10 +114,11 @@ export async function extractView(
     ...(includeStyles ? { includeStyles: true } : {}),
     ...(includeDynamicStyles ? { includeDynamicStyles: true } : {}),
   });
-  const allowOptionalStandardsFallback =
-    !includeCoverage && !includeDynamicStyles && (includeWorkspace || includeStyles);
+  const allowOptionalStandardsFallback = includeWorkspace || includeStyles;
+  const allowOptionalDynamicFallback = includeDynamicStyles;
   return decodeDomExtractResult(raw, {
     allowOptionalStandardsFallback,
+    allowOptionalDynamicFallback,
   });
 }
 

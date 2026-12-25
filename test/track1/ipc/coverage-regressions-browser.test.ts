@@ -66,9 +66,13 @@ describe('Track B1 — Review Regression Suite (IPC Chromium: Blockers #7–#12)
       // decodeDomExtractResult enforces unique witness subject IDs AND unique recall IDs across all frames!
       const decoded = decodeDomExtractResult(raw);
 
-      // Depth-1 and Depth-2 frame scopes both discovered
-      expect((decoded.scopes ?? []).some((s) => s.id === 'doc:0/frame:1')).toBe(true);
-      expect((decoded.scopes ?? []).some((s) => s.parent === 'doc:0/frame:1' && s.kind === 'frame')).toBe(true);
+      // Depth-1 and Depth-2 frame scopes both discovered with stable identity
+      expect((decoded.scopes ?? []).some((s) => s.id === 'doc:0/frame:id-f-depth1')).toBe(true);
+      expect(
+        (decoded.scopes ?? []).some(
+          (s) => s.parent === 'doc:0/frame:id-f-depth1' && s.kind === 'frame',
+        ),
+      ).toBe(true);
 
       // Parent + depth-1 + depth-2 actions all extracted with unique IDs
       const actions = (decoded.witnesses ?? []).filter((w) => w.kind === 'action');

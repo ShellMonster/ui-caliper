@@ -1,9 +1,10 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { ObservationScope } from '../../../../../core/types/scope.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
+import { fnv1a32Hex, sanitizeFrameUrlForHash } from '../../../page-shared/hash.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
-import { MAX_VISIBLE_FRAMES } from '../../wire/limits.js';
+import { MAX_VISIBLE_FRAMES, MAX_WIRE_ID_LEN } from '../../wire/limits.js';
 import {
   buildRealmSelector,
   getComposedParentInRealm,
@@ -42,16 +43,20 @@ export interface DiscoverFramesResult {
   readonly truncated: boolean;
 }
 
+function round6(n: number): number {
+  return Number.isFinite(n) ? Math.round(n * 1e6) / 1e6 : 0;
+}
+
 export function composeAffine(parent: AffineMatrix, child: AffineMatrix): AffineMatrix {
   const [a1, b1, c1, d1, e1, f1] = parent;
   const [a2, b2, c2, d2, e2, f2] = child;
   return [
-    round2(a1 * a2 + c1 * b2),
-    round2(b1 * a2 + d1 * b2),
-    round2(a1 * c2 + c1 * d2),
-    round2(b1 * c2 + d1 * d2),
-    round2(a1 * e2 + c1 * f2 + e1),
-    round2(b1 * e2 + d1 * f2 + f1),
+    round6(a1 * a2 + c1 * b2),
+    round6(b1 * a2 + d1 * b2),
+    round6(a1 * c2 + c1 * d2),
+    round6(b1 * c2 + d1 * d2),
+    round6(a1 * e2 + c1 * f2 + e1),
+    round6(b1 * e2 + d1 * f2 + f1),
   ];
 }
 
@@ -100,24 +105,114 @@ function hasNonAxisTransformOnElement(style: CSSStyleDeclaration): boolean {
   );
 }
 
-/** Checks the `<iframe>` AND every composed ancestor for rotation, skew, or perspective transforms. */
-function hasNonAxisTransformInChain(el: Element, cache: ElementReadCache): boolean {
+/**
+ * Inspects the `<iframe>` and every composed ancestor for rotation/skew/perspective transforms,
+ * while also accumulating exact axis flip signs (`scaleX(-1)`, `scaleY(-1)`, standalone `scale`).
+ */
+function inspectTransformChain(
+  el: Element,
+  cache: ElementReadCache,
+): { readonly nonAxis: boolean; readonly signX: 1 | -1; readonly signY: 1 | -1 } {
+  let signX: 1 | -1 = 1;
+  let signY: 1 | -1 = 1;
   let cur: Element | null = el;
   let hops = 0;
   while (cur && hops < 24) {
     hops++;
-    if (hasNonAxisTransformOnElement(cache.getStyle(cur))) return true;
+    const st = cache.getStyle(cur);
+    if (hasNonAxisTransformOnElement(st)) {
+      return { nonAxis: true, signX, signY };
+    }
+    const tf = st.transform;
+    if (tf && safeStartsWith(tf, 'matrix(')) {
+      const nums = tf
+        .slice(7, -1)
+        .split(',')
+        .map((v) => Number.parseFloat(v.trim()));
+      if (nums.length === 6 && nums.every((n) => Number.isFinite(n))) {
+        if (nums[0] < 0) signX = signX === 1 ? -1 : 1;
+        if (nums[3] < 0) signY = signY === 1 ? -1 : 1;
+      }
+    }
+    const cssScale = (st as CSSStyleDeclaration & { scale?: string }).scale;
+    if (cssScale && cssScale !== 'none') {
+      const parts = cssScale.trim().split(/\s+/);
+      const sxVal = Number.parseFloat(parts[0] ?? '');
+      const syVal = Number.parseFloat(parts[1] ?? parts[0] ?? '');
+      if (Number.isFinite(sxVal) && sxVal < 0) signX = signX === 1 ? -1 : 1;
+      if (Number.isFinite(syVal) && syVal < 0) signY = signY === 1 ? -1 : 1;
+    }
     if (cur === cur.ownerDocument?.documentElement) break;
     cur = getComposedParentInRealm(cur);
   }
-  return false;
+  return { nonAxis: false, signX, signY };
+}
+
+function sanitizeScopeToken(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+}
+
+/**
+ * 4-tier deterministic same-origin iframe identity ladder (independent of discovery order):
+ * 1. Explicit `data-testid` / `id` / `name`
+ * 2. Sanitized `src` URL hash (strips userinfo, query, non-route fragment)
+ * 3. `srcdoc` content hash
+ * 4. `about:blank` structure fingerprint
+ */
+function resolveStableFrameToken(
+  iframe: HTMLIFrameElement,
+  childDoc: Document,
+  selector: string,
+): string {
+  const testId = iframe.getAttribute('data-testid');
+  if (testId) {
+    const clean = sanitizeScopeToken(testId);
+    if (clean) return `tid-${clean}`;
+  }
+  const idAttr = iframe.getAttribute('id');
+  if (idAttr) {
+    const clean = sanitizeScopeToken(idAttr);
+    if (clean) return `id-${clean}`;
+  }
+  const nameAttr = iframe.getAttribute('name');
+  if (nameAttr) {
+    const clean = sanitizeScopeToken(nameAttr);
+    if (clean) return `name-${clean}`;
+  }
+  const rawSrc = (iframe.getAttribute('src') ?? '').trim();
+  if (
+    rawSrc &&
+    !/^(about:blank|javascript:)/i.test(rawSrc)
+  ) {
+    const normalized = sanitizeFrameUrlForHash(rawSrc);
+    if (normalized) return `src-${fnv1a32Hex(normalized)}`;
+  }
+  if (iframe.hasAttribute('srcdoc')) {
+    const srcdoc = (iframe.getAttribute('srcdoc') ?? '').slice(0, 4096);
+    return `srcdoc-${fnv1a32Hex(srcdoc)}`;
+  }
+  const title = (childDoc.title ?? '').trim().slice(0, 64);
+  const bodyChildren = childDoc.body?.children;
+  const childTags: string[] = [];
+  if (bodyChildren) {
+    for (let i = 0; i < bodyChildren.length && i < 8; i++) {
+      childTags.push(bodyChildren[i].tagName.toLowerCase());
+    }
+  }
+  const fingerprint = `${title}|${childTags.join(',')}|${selector}`;
+  return `blank-${fnv1a32Hex(fingerprint)}`;
 }
 
 /**
  * Discovers visible same-origin readable `<iframe>` scopes (depth <= 2, global max 4 frames).
  * - Checks BOTH the iframe AND all ancestor containers for rotation/skew/perspective transforms.
- * - Intersects content clip with ALL `overflow: hidden/auto/scroll/clip` ancestors and parent scope clip.
- * - Uses shared `ScopeDomIndex.iframes` and `SharedCoverageBudget.framesVisited`.
+ * - Handles horizontal/vertical flips (`scaleX(-1)`) and fractional scales (`scale(0.66666667)`) without precision loss.
+ * - Intersects content clip with ALL `overflow: hidden/auto/scroll/clip` ancestors (including fixed-CB transformed ancestors).
+ * - Assigns deterministic 4-tier stable `scope.id` with clone disambiguation.
  */
 export function discoverReadableFrames(options: {
   readonly parentScope: ObservationScope;
@@ -137,6 +232,7 @@ export function discoverReadableFrames(options: {
 
   const frames: DiscoveredFrame[] = [];
   const skips: FrameSkipRecord[] = [];
+  const usedTokens = new Map<string, number>();
   let truncated = false;
 
   for (let i = 0; i < domIndex.iframes.length; i++) {
@@ -160,7 +256,8 @@ export function discoverReadableFrames(options: {
       skips.push({ selector, reason: 'hidden' });
       continue;
     }
-    if (hasNonAxisTransformInChain(iframe, cache)) {
+    const tfInfo = inspectTransformChain(iframe, cache);
+    if (tfInfo.nonAxis) {
       skips.push({ selector, reason: 'rotated-or-perspective' });
       continue;
     }
@@ -192,12 +289,14 @@ export function discoverReadableFrames(options: {
     const style = cache.getStyle(iframe);
     const ow = iframe.offsetWidth || rawRect.width || 1;
     const oh = iframe.offsetHeight || rawRect.height || 1;
-    const sx = rawRect.width / ow;
-    const sy = rawRect.height / oh;
-    if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) {
+    const magSx = rawRect.width / ow;
+    const magSy = rawRect.height / oh;
+    if (!Number.isFinite(magSx) || !Number.isFinite(magSy) || magSx <= 0 || magSy <= 0) {
       skips.push({ selector, reason: 'rotated-or-perspective' });
       continue;
     }
+    const sx = tfInfo.signX * magSx;
+    const sy = tfInfo.signY * magSy;
 
     const padLeft = parseCssPx(style.paddingLeft);
     const padTop = parseCssPx(style.paddingTop);
@@ -206,20 +305,31 @@ export function discoverReadableFrames(options: {
     const borderRight = parseCssPx(style.borderRightWidth);
     const borderBottom = parseCssPx(style.borderBottomWidth);
 
-    const originX = rawRect.left + sx * (iframe.clientLeft + padLeft);
-    const originY = rawRect.top + sy * (iframe.clientTop + padTop);
-    const contentW = Math.max(0, rawRect.width - sx * (iframe.clientLeft + borderRight + padLeft + padRight));
-    const contentH = Math.max(0, rawRect.height - sy * (iframe.clientTop + borderBottom + padTop + padBottom));
+    const innerLocalW = Math.max(0, ow - iframe.clientLeft - borderRight - padLeft - padRight);
+    const innerLocalH = Math.max(0, oh - iframe.clientTop - borderBottom - padTop - padBottom);
+    const borderOriginX = sx >= 0 ? rawRect.left : rawRect.right;
+    const borderOriginY = sy >= 0 ? rawRect.top : rawRect.bottom;
+    const originX = borderOriginX + sx * (iframe.clientLeft + padLeft);
+    const originY = borderOriginY + sy * (iframe.clientTop + padTop);
+    const endX = originX + sx * innerLocalW;
+    const endY = originY + sy * innerLocalH;
+
+    const clipL = Math.min(originX, endX);
+    const clipR = Math.max(originX, endX);
+    const clipT = Math.min(originY, endY);
+    const clipB = Math.max(originY, endY);
+    const contentW = Math.max(0, clipR - clipL);
+    const contentH = Math.max(0, clipB - clipT);
 
     const contentClipLocal: BoxRect = {
-      left: round2(originX),
-      top: round2(originY),
-      right: round2(originX + contentW),
-      bottom: round2(originY + contentH),
+      left: round2(clipL),
+      top: round2(clipT),
+      right: round2(clipR),
+      bottom: round2(clipB),
       width: round2(contentW),
       height: round2(contentH),
-      midX: round2(originX + contentW / 2),
-      midY: round2(originY + contentH / 2),
+      midX: round2(clipL + contentW / 2),
+      midY: round2(clipT + contentH / 2),
     };
 
     // Intersect with ALL ancestor overflow clipping containers in the iframe's own document first!
@@ -238,10 +348,27 @@ export function discoverReadableFrames(options: {
       continue;
     }
 
-    const localMatrix: AffineMatrix = [round2(sx), 0, 0, round2(sy), round2(originX), round2(originY)];
+    const localMatrix: AffineMatrix = [
+      round6(sx),
+      0,
+      0,
+      round6(sy),
+      round6(originX),
+      round6(originY),
+    ];
     const transform = composeAffine(parentScope.transform, localMatrix);
     budget.framesVisited++;
-    const scopeId = `${parentScope.id}/frame:${budget.framesVisited}`;
+
+    const baseToken = resolveStableFrameToken(iframe, childDoc, selector);
+    const seenCount = (usedTokens.get(baseToken) ?? 0) + 1;
+    usedTokens.set(baseToken, seenCount);
+    const uniqueToken = seenCount === 1 ? baseToken : `${baseToken}~${seenCount}`;
+    const rawScopeId = `${parentScope.id}/frame:${uniqueToken}`;
+    const scopeId =
+      rawScopeId.length <= MAX_WIRE_ID_LEN
+        ? rawScopeId
+        : `${rawScopeId.slice(0, MAX_WIRE_ID_LEN - 9)}-${fnv1a32Hex(rawScopeId)}`;
+
     const scope: ObservationScope = {
       id: scopeId,
       parent: parentScope.id,

@@ -1,23 +1,38 @@
-import type { DistortedImageSignal } from '../../../../../core/types/signals.js';
+import type { DistortedImageSignal, HealthyImageSample } from '../../../../../core/types/signals.js';
 import { getComposedParent, isComposedDescendantOrSame } from '../../../page-shared/composed.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
-import { MAX_DISTORTED_IMAGES } from '../../wire/limits.js';
+import { MAX_DISTORTED_IMAGES, MAX_HEALTHY_IMAGES } from '../../wire/limits.js';
 import { MIN_VISIBLE_OPACITY, type ExtractorContext } from '../context.js';
 import type { SampleResult } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
 
-export function collectDistortedImages(
+export interface ImageSignalsResult {
+  readonly distortedImages: DistortedImageSignal[];
+  readonly healthyImages: HealthyImageSample[];
+  readonly imagesTruncated: boolean;
+}
+
+const IMAGE_SCAN_CAP = MAX_DISTORTED_IMAGES + MAX_HEALTHY_IMAGES + 40;
+
+export function collectImageSignals(
   ctx: ExtractorContext,
   sample: SampleResult,
   visibility: VisibilityResult,
-): DistortedImageSignal[] {
+): ImageSignalsResult {
   const { vw, vh, getRect, getStyle, isVisibleWithinClippingAncestors, buildSelector, buildLabel } = ctx;
   const { getHitElementsAt } = visibility;
   const distortedImages: DistortedImageSignal[] = [];
-  const imgs = sample.select<HTMLImageElement>('img', MAX_DISTORTED_IMAGES);
+  const healthyImages: HealthyImageSample[] = [];
+  let imagesTruncated = false;
+  const imgs = sample.select<HTMLImageElement>('img', IMAGE_SCAN_CAP + 1);
+  if (imgs.length > IMAGE_SCAN_CAP) {
+    imagesTruncated = true;
+  }
+  const scanLimit = Math.min(imgs.length, IMAGE_SCAN_CAP);
 
-  for (const imgEl of imgs) {
+  for (let ii = 0; ii < scanLimit; ii++) {
+    const imgEl = imgs[ii];
     if (imgEl.hidden || imgEl.getAttribute('aria-hidden') === 'true') continue;
     let imgHiddenByStyle = false;
     let curImgAnc: HTMLElement | null = imgEl;
@@ -93,47 +108,67 @@ export function collectDistortedImages(
           continue;
         }
       }
-      distortedImages.push({
-        selector: buildSelector(imgEl),
-        label: buildLabel(imgEl),
-        rect: toBoxRect(ir),
-        naturalWidth: 0,
-        naturalHeight: 0,
-        renderedWidth: round2(ir.width),
-        renderedHeight: round2(ir.height),
-        broken: true,
-        aspectRatioFactor: 0,
-      });
+      if (distortedImages.length < MAX_DISTORTED_IMAGES) {
+        distortedImages.push({
+          selector: buildSelector(imgEl),
+          label: buildLabel(imgEl),
+          rect: toBoxRect(ir),
+          naturalWidth: 0,
+          naturalHeight: 0,
+          renderedWidth: round2(ir.width),
+          renderedHeight: round2(ir.height),
+          broken: true,
+          aspectRatioFactor: 0,
+        });
+      } else {
+        imagesTruncated = true;
+      }
       continue;
     }
     if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
       const is = getStyle(imgEl);
       const fit = is.objectFit;
-      if (fit === 'cover' || fit === 'contain' || fit === 'scale-down' || fit === 'none') {
-        continue;
-      }
       const imgSrc = (imgEl.currentSrc || imgEl.src || '').trim().toLowerCase();
       const imgPath = imgSrc.split(/[?#]/, 1)[0];
-      if (imgSrc.startsWith('data:image/svg+xml') || imgPath.endsWith('.svg')) {
-        continue;
+      const isSvg = imgSrc.startsWith('data:image/svg+xml') || imgPath.endsWith('.svg');
+      const isFitPreserved =
+        fit === 'cover' || fit === 'contain' || fit === 'scale-down' || fit === 'none';
+
+      let distorted = false;
+      if (!isFitPreserved && !isSvg) {
+        const natRatio = imgEl.naturalWidth / imgEl.naturalHeight;
+        const renRatio = ir.width / ir.height;
+        const factor = round2(Math.max(natRatio / renRatio, renRatio / natRatio));
+        if (factor >= 1.18) {
+          distorted = true;
+          if (distortedImages.length < MAX_DISTORTED_IMAGES) {
+            distortedImages.push({
+              selector: buildSelector(imgEl),
+              label: buildLabel(imgEl),
+              rect: toBoxRect(ir),
+              naturalWidth: imgEl.naturalWidth,
+              naturalHeight: imgEl.naturalHeight,
+              renderedWidth: round2(ir.width),
+              renderedHeight: round2(ir.height),
+              broken: false,
+              aspectRatioFactor: factor,
+            });
+          } else {
+            imagesTruncated = true;
+          }
+        }
       }
-      const natRatio = imgEl.naturalWidth / imgEl.naturalHeight;
-      const renRatio = ir.width / ir.height;
-      const factor = round2(Math.max(natRatio / renRatio, renRatio / natRatio));
-      if (factor >= 1.18) {
-        distortedImages.push({
-          selector: buildSelector(imgEl),
-          label: buildLabel(imgEl),
-          rect: toBoxRect(ir),
-          naturalWidth: imgEl.naturalWidth,
-          naturalHeight: imgEl.naturalHeight,
-          renderedWidth: round2(ir.width),
-          renderedHeight: round2(ir.height),
-          broken: false,
-          aspectRatioFactor: factor,
-        });
+      if (!distorted) {
+        if (healthyImages.length < MAX_HEALTHY_IMAGES) {
+          healthyImages.push({
+            selector: buildSelector(imgEl),
+            label: buildLabel(imgEl),
+          });
+        } else {
+          imagesTruncated = true;
+        }
       }
     }
   }
-  return distortedImages;
+  return { distortedImages, healthyImages, imagesTruncated };
 }

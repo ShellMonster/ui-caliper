@@ -24,6 +24,7 @@ import {
   STANDARDS_MAX_ACTION_BAR_BUTTONS,
   STANDARDS_MAX_ATOM_IDS,
   STANDARDS_MAX_COLOR_SAMPLES,
+  STANDARDS_MAX_FONT_SIZE_PX,
   STANDARDS_MAX_FORM_PAIRS,
   STANDARDS_MAX_LIST,
   STANDARDS_MAX_NESTED_CHAINS,
@@ -429,10 +430,22 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
       STANDARDS_MAX_ATOM_IDS,
     ),
     ...(rawH1FontSizePx !== undefined
-      ? { h1FontSizePx: asNonNegNum(rawH1FontSizePx, 'standards.styles.h1FontSizePx', 512) }
+      ? {
+          h1FontSizePx: asNonNegNum(
+            rawH1FontSizePx,
+            'standards.styles.h1FontSizePx',
+            STANDARDS_MAX_FONT_SIZE_PX,
+          ),
+        }
       : {}),
     ...(rawBodyFontSizePx !== undefined
-      ? { bodyFontSizePx: asNonNegNum(rawBodyFontSizePx, 'standards.styles.bodyFontSizePx', 512) }
+      ? {
+          bodyFontSizePx: asNonNegNum(
+            rawBodyFontSizePx,
+            'standards.styles.bodyFontSizePx',
+            STANDARDS_MAX_FONT_SIZE_PX,
+          ),
+        }
       : {}),
     centeredLongProseCount: asNonNegInt(raw.centeredLongProseCount, 'standards.styles.centeredLongProseCount'),
     centeredLongProseAtomIds: asStringList(

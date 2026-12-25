@@ -11,7 +11,7 @@ import { hasVisualChrome, parseCssRgba } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import { isVisibleBox } from '../../../page-shared/state.js';
-import { WORKSPACE_MAX_NODES } from '../../wire/limits.js';
+import { STANDARDS_MAX_FONT_SIZE_PX, WORKSPACE_MAX_NODES } from '../../wire/limits.js';
 import {
   collectBoundedTree,
   createFastSelectorBuilder,
@@ -351,7 +351,9 @@ export function collectStyleTelemetry(
   if (doc?.body && snapshot.elements.includes(doc.body)) {
     const bs = cache.getStyle(doc.body);
     const bfs = Number.parseFloat(bs.fontSize);
-    if (Number.isFinite(bfs) && bfs > 0) bodyFontSizePx = round2(bfs);
+    if (Number.isFinite(bfs) && bfs > 0) {
+      bodyFontSizePx = Math.min(STANDARDS_MAX_FONT_SIZE_PX, round2(bfs));
+    }
   }
 
   for (const el of snapshot.elements) {
@@ -531,8 +533,11 @@ export function collectStyleTelemetry(
 
     if (tag === 'H1') {
       const fs = Number.parseFloat(style.fontSize);
-      if (Number.isFinite(fs) && fs > 0 && (h1FontSizePx === undefined || fs > h1FontSizePx)) {
-        h1FontSizePx = round2(fs);
+      const clampedFs = Number.isFinite(fs) && fs > 0
+        ? Math.min(STANDARDS_MAX_FONT_SIZE_PX, round2(fs))
+        : 0;
+      if (clampedFs > 0 && (h1FontSizePx === undefined || clampedFs > h1FontSizePx)) {
+        h1FontSizePx = clampedFs;
         h1TopPx = rect.top;
       }
       if (rect.top < vh * 0.75 && isHorizontallyCentered(rect, vw) && style.textAlign === 'center') {

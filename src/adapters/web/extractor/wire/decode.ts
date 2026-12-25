@@ -38,11 +38,16 @@ export { MAX_WIRE_EXTRA_BYTES, MAX_WIRE_TOTAL_BYTES };
 
 export interface DecodeDomExtractOptions {
   /**
-   * When true (standards-only extraction), optional `workspace`/`styles` decode errors
-   * degrade gracefully to core extraction AFTER full byte-budget (16 MiB total / 2 MiB extra),
-   * closed-object, `frameId`, core geometry/stats, and `coverage` validation succeed.
+   * When true, optional `workspace`/`styles` decode errors degrade independently per channel
+   * AFTER full byte-budget (16 MiB total / 2 MiB extra), closed-object, `frameId`, core
+   * geometry/stats, and `coverage` validation succeed.
    */
   readonly allowOptionalStandardsFallback?: boolean;
+  /**
+   * When true, optional `dynamicStyles` decode errors degrade independently without failing
+   * core or coverage extraction (still rethrowing byte-budget RangeError).
+   */
+  readonly allowOptionalDynamicFallback?: boolean;
 }
 
 const CORE_TOP_KEYS: ReadonlySet<string> = new Set([
@@ -293,15 +298,23 @@ export function decodeDomExtractResult(
   const rawStyles = readOwnDataProp<unknown>(parsed, 'styles');
   let workspace: StandardsWorkspaceFacts | undefined;
   let styles: StandardsStyleFacts | undefined;
-  if (rawWorkspace !== undefined || rawStyles !== undefined) {
+  if (rawWorkspace !== undefined) {
     try {
-      const decodedStd = decodeStandards({
-        version: 1,
-        ...(rawWorkspace !== undefined ? { workspace: rawWorkspace } : {}),
-        ...(rawStyles !== undefined ? { styles: rawStyles } : {}),
-      });
-      workspace = readOwnDataProp<StandardsWorkspaceFacts>(decodedStd, 'workspace');
-      styles = readOwnDataProp<StandardsStyleFacts>(decodedStd, 'styles');
+      const decodedWs = decodeStandards({ version: 1, workspace: rawWorkspace });
+      workspace = readOwnDataProp<StandardsWorkspaceFacts>(decodedWs, 'workspace');
+    } catch (err) {
+      if (
+        !options.allowOptionalStandardsFallback ||
+        (err instanceof RangeError && /exceeds limit/i.test(err.message))
+      ) {
+        throw err;
+      }
+    }
+  }
+  if (rawStyles !== undefined) {
+    try {
+      const decodedSt = decodeStandards({ version: 1, styles: rawStyles });
+      styles = readOwnDataProp<StandardsStyleFacts>(decodedSt, 'styles');
     } catch (err) {
       if (
         !options.allowOptionalStandardsFallback ||
@@ -315,10 +328,19 @@ export function decodeDomExtractResult(
   const rawDynamicStyles = readOwnDataProp<unknown>(parsed, 'dynamicStyles');
   let dynamicStyles: DynamicStyleFacts | undefined;
   if (rawDynamicStyles !== undefined) {
-    const decodedDyn = decodeDynamic({
-      styles: rawDynamicStyles,
-    });
-    dynamicStyles = readOwnDataProp<DynamicStyleFacts>(decodedDyn, 'styles');
+    try {
+      const decodedDyn = decodeDynamic({
+        styles: rawDynamicStyles,
+      });
+      dynamicStyles = readOwnDataProp<DynamicStyleFacts>(decodedDyn, 'styles');
+    } catch (err) {
+      if (
+        !options.allowOptionalDynamicFallback ||
+        (err instanceof RangeError && /exceeds limit/i.test(err.message))
+      ) {
+        throw err;
+      }
+    }
   }
 
   const pageMeta = readOwnDataProp<DomExtractResult['pageMeta']>(parsed, 'pageMeta');

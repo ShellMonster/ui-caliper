@@ -30,6 +30,7 @@ export const MAX_DEFERRED_FIXED_NODES = 1024;
 export const MAX_SEPARATOR_RECTS = 64;
 export const MAX_TABLE_DRIFTS = 72;
 export const MAX_DISTORTED_IMAGES = 40;
+export const MAX_HEALTHY_IMAGES = 40;
 export const MAX_CONTAINER_OVERFLOWS = 40;
 export const MAX_OCCLUDED_CONTROLS = 12;
 export const MAX_FLOATING_BADGE_RECTS = 24;
@@ -87,6 +88,7 @@ export const STANDARDS_MAX_COLOR_SAMPLES = 256;
 export const STANDARDS_MAX_NESTED_CHAINS = 32;
 export const STANDARDS_MAX_FORM_PAIRS = 256;
 export const STANDARDS_MAX_STRING_LEN = 512;
+export const STANDARDS_MAX_FONT_SIZE_PX = 4096;
 
 // --- v2 Dynamic Collector Wire Limits ---
 export const MAX_STYLE_TARGETS = 128;

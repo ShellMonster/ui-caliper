@@ -1,6 +1,7 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { Witness } from '../../../../../core/types/paint.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
+import { isComposedDescendantOrSame } from '../../../page-shared/composed.js';
 import {
   hasFourVisibleBorders,
   hasOpaqueBoxShadow,
@@ -346,7 +347,7 @@ function isHiddenBehindNonOverlaySurface(
   if (!hits || hits.length === 0) return false;
   for (let i = 0; i < hits.length; i++) {
     const h = hits[i];
-    if (h === node || node.contains(h) || h.contains(node)) return false;
+    if (isComposedDescendantOrSame(node, h) || isComposedDescendantOrSame(h, node)) return false;
     const hs = cache.getStyle(h);
     if (hs.display === 'none' || hs.visibility === 'hidden') continue;
     const op = Number.parseFloat(hs.opacity);

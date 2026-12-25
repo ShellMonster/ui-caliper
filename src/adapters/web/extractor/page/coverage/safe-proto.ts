@@ -1,8 +1,13 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import {
+  computeOverflowClipBounds,
+  establishesFixedContainingBlock,
+} from '../../../page-shared/clip.js';
+import {
   getComposedParentElement,
   isHtmlElementInRealm,
   isShadowRootInRealm,
+  MAX_SHADOW_DEPTH,
 } from '../../../page-shared/composed.js';
 import { hasVisualChrome } from '../../../page-shared/paint.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
@@ -212,52 +217,70 @@ export function getEffectiveClipRectInRealm(
   let right = vw;
   let bottom = vh;
   const doc = el.ownerDocument;
-  let cur: Element | null = el;
-  let hops = 0;
-  while (cur && hops < 64) {
-    hops++;
-    const cs = cache.getStyle(cur);
-    const pos = cs.position;
-    let next: Element | null;
-    if (pos === 'fixed') {
-      next = null;
-    } else if (pos === 'absolute' && isHtmlElementInRealm(cur)) {
-      const op: Element | null = cur.offsetParent;
-      if (op && op === doc?.body && cache.getStyle(op).position === 'static') {
-        next = null;
-      } else {
-        next = op;
-      }
-    } else {
-      next = getComposedParentElement(cur);
-    }
-    if (!next || next === doc?.body || next === doc?.documentElement) break;
+  const docEl = doc?.documentElement;
+  const rootDocStyle = docEl ? cache.getStyle(docEl) : undefined;
+  const bodyOverflowPropagatesToViewport =
+    rootDocStyle !== undefined &&
+    rootDocStyle.overflowX === 'visible' &&
+    rootDocStyle.overflowY === 'visible';
 
-    const ns = cache.getStyle(next);
+  const nextClipAncestor = (node: Element): Element | null => {
+    const cs = cache.getStyle(node);
+    const pos = cs.position;
+    if (pos !== 'fixed' && pos !== 'absolute') {
+      return getComposedParentElement(node);
+    }
+    let anc = getComposedParentElement(node);
+    let innerHops = 0;
+    while (anc && anc !== docEl && innerHops < 64) {
+      innerHops++;
+      const as = cache.getStyle(anc);
+      if (pos === 'fixed') {
+        if (establishesFixedContainingBlock(as)) return anc;
+      } else if (as.position !== 'static' || establishesFixedContainingBlock(as)) {
+        return anc;
+      }
+      anc = getComposedParentElement(anc);
+    }
+    return null;
+  };
+
+  let cur: Element | null = nextClipAncestor(el);
+  let hops = 0;
+  while (cur && cur !== docEl && hops < 64) {
+    hops++;
+    if (cur === doc?.body && bodyOverflowPropagatesToViewport) {
+      cur = nextClipAncestor(cur);
+      continue;
+    }
+
+    const ns = cache.getStyle(cur);
     const clipsX = /(auto|scroll|hidden|clip)/.test(ns.overflowX);
     const clipsY = /(auto|scroll|hidden|clip)/.test(ns.overflowY);
     if ((clipsX || clipsY) && ns.display !== 'contents' && ns.display !== 'inline') {
-      const cr = cache.getRect(next);
-      const ow = isHtmlElementInRealm(next) ? next.offsetWidth || cr.width || 1 : cr.width || 1;
-      const oh = isHtmlElementInRealm(next) ? next.offsetHeight || cr.height || 1 : cr.height || 1;
-      const cl = isHtmlElementInRealm(next) ? next.clientLeft : 0;
-      const ct = isHtmlElementInRealm(next) ? next.clientTop : 0;
-      const cw = isHtmlElementInRealm(next) ? next.clientWidth : cr.width;
-      const ch = isHtmlElementInRealm(next) ? next.clientHeight : cr.height;
-      if (clipsX) {
-        const sx = cr.width / ow;
-        const l = cr.left + cl * sx;
-        left = Math.max(left, l);
-        right = Math.min(right, l + cw * sx);
-      }
-      if (clipsY) {
-        const sy = cr.height / oh;
-        const t = cr.top + ct * sy;
-        top = Math.max(top, t);
-        bottom = Math.min(bottom, t + ch * sy);
+      const cr = cache.getRect(cur);
+      if (isHtmlElementInRealm(cur)) {
+        const bounds = computeOverflowClipBounds(cur, ns, cr, false);
+        if (bounds.clipsX) {
+          left = Math.max(left, bounds.clipLeft);
+          right = Math.min(right, bounds.clipRight);
+        }
+        if (bounds.clipsY) {
+          top = Math.max(top, bounds.clipTop);
+          bottom = Math.min(bottom, bounds.clipBottom);
+        }
+      } else {
+        if (clipsX) {
+          left = Math.max(left, cr.left);
+          right = Math.min(right, cr.right);
+        }
+        if (clipsY) {
+          top = Math.max(top, cr.top);
+          bottom = Math.min(bottom, cr.bottom);
+        }
       }
     }
-    cur = next;
+    cur = nextClipAncestor(cur);
   }
   const width = safeRound2(Math.max(0, right - left));
   const height = safeRound2(Math.max(0, bottom - top));
@@ -276,7 +299,8 @@ export function getEffectiveClipRectInRealm(
 /**
  * Single bounded read-only DOM walk per scope producing a shared `ScopeDomIndex`
  * consumed by all coverage collectors (paint, action, chart, token, sticky, frames, recall).
- * Guarantees `truncated === true` whenever unvisited nodes remain beyond `budget`.
+ * Traverses open shadow roots up to `MAX_SHADOW_DEPTH` and guarantees `truncated === true`
+ * whenever unvisited nodes remain beyond `budget`.
  */
 export function buildScopeDomIndex(
   root: Element,
@@ -291,42 +315,58 @@ export function buildScopeDomIndex(
   const tables: Element[] = [];
   let nodesVisited = 0;
   let truncated = false;
+  const visitedRoots = new WeakSet<Node>();
 
-  const walker = doc.createTreeWalker(root, 5 /* SHOW_ELEMENT | SHOW_TEXT */);
-  let node = walker.nextNode();
-  while (node) {
-    if (budget.domNodesVisited >= maxTotalNodes) {
-      truncated = true;
-      break;
-    }
-    budget.domNodesVisited++;
-    nodesVisited++;
+  const walkScope = (scopeNode: Node, shadowDepth: number): void => {
+    if (visitedRoots.has(scopeNode)) return;
+    visitedRoots.add(scopeNode);
+    const walker = doc.createTreeWalker(scopeNode, 5 /* SHOW_ELEMENT | SHOW_TEXT */);
+    let node = walker.nextNode();
+    while (node) {
+      if (budget.domNodesVisited >= maxTotalNodes) {
+        truncated = true;
+        break;
+      }
+      budget.domNodesVisited++;
+      nodesVisited++;
 
-    if (node.nodeType === 1) {
-      const el = node as Element;
-      const tag = el.tagName;
-      if (tag !== 'SCRIPT' && tag !== 'STYLE' && tag !== 'NOSCRIPT') {
-        elements.push(el);
-        if (tag === 'IFRAME') {
-          iframes.push(el as HTMLIFrameElement);
-        } else if (tag === 'CANVAS' || tag === 'svg' || tag === 'SVG') {
-          surfaces.push(el);
-        } else if (tag === 'TABLE') {
-          tables.push(el);
-        } else {
-          const role = safeLower(el.getAttribute('role'));
-          if (role === 'table' || role === 'grid' || role === 'treegrid') {
+      if (node.nodeType === 1) {
+        const el = node as Element;
+        const tag = el.tagName;
+        if (tag !== 'SCRIPT' && tag !== 'STYLE' && tag !== 'NOSCRIPT') {
+          elements.push(el);
+          if (tag === 'IFRAME') {
+            iframes.push(el as HTMLIFrameElement);
+          } else if (tag === 'CANVAS' || tag === 'svg' || tag === 'SVG') {
+            surfaces.push(el);
+          } else if (tag === 'TABLE') {
             tables.push(el);
+          } else {
+            const role = safeLower(el.getAttribute('role'));
+            if (role === 'table' || role === 'grid' || role === 'treegrid') {
+              tables.push(el);
+            }
+          }
+          if (shadowDepth < MAX_SHADOW_DEPTH && el.shadowRoot) {
+            walkScope(el.shadowRoot, shadowDepth + 1);
+            if (truncated) break;
           }
         }
+      } else if (node.nodeType === 3) {
+        const txt = node as Text;
+        if (txt.nodeValue && txt.nodeValue.length >= 4) {
+          textNodes.push(txt);
+        }
       }
-    } else if (node.nodeType === 3) {
-      const txt = node as Text;
-      if (txt.nodeValue && txt.nodeValue.length >= 4) {
-        textNodes.push(txt);
-      }
+      node = walker.nextNode();
     }
-    node = walker.nextNode();
+  };
+
+  if (root.shadowRoot) {
+    walkScope(root.shadowRoot, 1);
+  }
+  if (!truncated) {
+    walkScope(root, 0);
   }
 
   return { elements, textNodes, iframes, surfaces, tables, nodesVisited, truncated };

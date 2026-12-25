@@ -1,6 +1,7 @@
 import {
   MAX_CONTAINER_OVERFLOWS,
   MAX_DISTORTED_IMAGES,
+  MAX_HEALTHY_IMAGES,
   MAX_OCCLUDED_CONTROLS,
   MAX_SEPARATOR_RECTS,
   MAX_TABLE_DRIFTS,
@@ -45,6 +46,14 @@ export const pageSignalsCheck = record(
       }),
       MAX_DISTORTED_IMAGES,
     ),
+    healthyImages: array(
+      record({
+        selector: string,
+        label: string,
+      }),
+      MAX_HEALTHY_IMAGES,
+    ),
+    imagesTruncated: boolean,
     containerOverflows: array(
       record({
         kind: oneOf('text-protrusion', 'row-protrusion', 'silent-clip'),

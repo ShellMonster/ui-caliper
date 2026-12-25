@@ -7,7 +7,7 @@ import { SKIP_TAGS, type ExtractorContext } from '../context.js';
 import type { SampleResult } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
 import { collectSilentClips } from './clipped.js';
-import { collectDistortedImages } from './media.js';
+import { collectImageSignals } from './media.js';
 import { collectOccludedControls } from './occlusion.js';
 import { collectProtrusionOverflows } from './overflow.js';
 import { collectTableColumnDrifts } from './table.js';
@@ -57,7 +57,11 @@ export function collectPageSignals(
     }
 
     const tableColumnDrifts = collectTableColumnDrifts(ctx, sample);
-    const distortedImages = collectDistortedImages(ctx, sample, visibility);
+    const { distortedImages, healthyImages, imagesTruncated } = collectImageSignals(
+      ctx,
+      sample,
+      visibility,
+    );
 
     let hasDockedSidebar = false;
     const sidebarCandidates = select('aside, nav[aria-label], [role="navigation"]', 12);
@@ -90,6 +94,8 @@ export function collectPageSignals(
       hasDockedSidebar ||
       tableColumnDrifts.length > 0 ||
       distortedImages.length > 0 ||
+      healthyImages.length > 0 ||
+      imagesTruncated ||
       occludedControls.length > 0
     ) {
       pageMeta = {
@@ -100,6 +106,8 @@ export function collectPageSignals(
         hasDockedSidebar: hasDockedSidebar || undefined,
         tableColumnDrifts: tableColumnDrifts.length > 0 ? tableColumnDrifts : undefined,
         distortedImages: distortedImages.length > 0 ? distortedImages : undefined,
+        healthyImages: healthyImages.length > 0 ? healthyImages : undefined,
+        imagesTruncated: imagesTruncated || undefined,
         occludedControls: occludedControls.length > 0 ? occludedControls : undefined,
       };
     }

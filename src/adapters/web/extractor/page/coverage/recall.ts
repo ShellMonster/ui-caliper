@@ -15,12 +15,13 @@ import {
   clampWireString,
   extractFourCornerRadii,
   getComposedParentInRealm,
+  getEffectiveClipRectInRealm,
   getEffectiveOpacity,
   hasVisualChromeInRealm,
+  intersectBoxRectsInRealm,
   isDisabledOrInertInRealm,
   MAX_BUTTON_CORNERS_GLOBAL,
   MAX_RECALL_FACTS_GLOBAL,
-  parseCssPx,
   safeIncludes,
   safeLower,
   safeTrim,
@@ -328,6 +329,12 @@ export function collectRecallFacts(options: {
     const style = cache.getStyle(node);
     const r = cache.getRect(node);
     if (r.width < 2 || r.height < 2 || !intersectsViewport(r.left, r.top, r.right, r.bottom, vw, vh)) {
+      continue;
+    }
+    const rawBox = toBoxRect(r);
+    const clipRect = getEffectiveClipRectInRealm(node, vw, vh, cache);
+    const visibleBox = intersectBoxRectsInRealm(rawBox, clipRect);
+    if (!visibleBox || visibleBox.width < 2 || visibleBox.height < 2) {
       continue;
     }
 
