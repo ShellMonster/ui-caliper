@@ -36,6 +36,7 @@ export interface PlanCoverageInput {
   readonly storageState?: string;
   readonly sharedSession?: boolean;
   readonly consentMode?: CoverageConsentMode;
+  readonly allowServiceWorkers?: boolean;
   readonly mobileEmulation?: boolean;
   readonly exploreLayers?: boolean;
   readonly maxLayersPerPage?: number;
@@ -202,6 +203,7 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     cdpUrl,
     storageState: input.storageState,
     sharedSession: input.sharedSession,
+    allowServiceWorkers: input.allowServiceWorkers,
     folds,
     fullPage: input.fullPage === true,
     colorScheme: input.colorScheme,

@@ -80,6 +80,9 @@ export function printScanSummary(
     if (res.authRedirectWarning) {
       console.log(`  [${res.viewport.id}] ${lang === 'en' ? '[WARN]' : '[警告]'} ${res.authRedirectWarning}`);
     }
+    if (res.extractionDiagnosticHint) {
+      console.log(`  [${res.viewport.id}] ${lang === 'en' ? '[WARN]' : '[警告]'} ${res.extractionDiagnosticHint}`);
+    }
     for (const step of res.layerAttempts ?? []) {
       if (step.error) console.log(`  [${res.viewport.id}] ${step.triggerSelector} -> ERROR: ${step.error}`);
     }

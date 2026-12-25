@@ -76,6 +76,10 @@ function isVisibleFieldControl(
   return { visible: false, rect };
 }
 
+function isClippingOverflowValue(v: string | undefined): boolean {
+  return v === 'auto' || v === 'scroll' || v === 'hidden' || v === 'clip';
+}
+
 function effectiveFieldVisibleBottom(
   el: Element,
   rect: DOMRect,
@@ -86,14 +90,9 @@ function effectiveFieldVisibleBottom(
   let clipBottom = cRect.bottom;
   let cur: Element | null = el.parentElement;
   let hops = 0;
-  while (cur && cur !== container && hops < 16) {
+  while (cur && cur !== container && hops < 32) {
     const cs = cache.getStyle(cur);
-    if (
-      cs.overflowY === 'auto' ||
-      cs.overflowY === 'scroll' ||
-      cs.overflowY === 'hidden' ||
-      cs.overflowY === 'clip'
-    ) {
+    if (isClippingOverflowValue(cs.overflowY)) {
       const cr = cache.getRect(cur);
       if (cr.bottom < clipBottom) clipBottom = cr.bottom;
     }
@@ -102,6 +101,80 @@ function effectiveFieldVisibleBottom(
   }
   if (rect.top >= clipBottom - 1) return -Infinity;
   return Math.min(rect.bottom, clipBottom);
+}
+
+/**
+ * Intersects a candidate button rect against all clipping/scrolling ancestors inside
+ * `container` (plus viewport bounds) and records its nearest vertical scroll container
+ * so scrolled-out invisible body buttons are dropped and visible body buttons are never
+ * merged into a sibling footer action row.
+ */
+function resolveVisibleButtonPlacement(
+  el: Element,
+  rect: DOMRect,
+  container: Element,
+  cRect: DOMRect,
+  vw: number,
+  vh: number,
+  cache: ElementReadCache,
+): { readonly visibleRect: DOMRect; readonly scrollBodyAncestor: Element | null } | null {
+  let clipL = Math.max(0, cRect.left);
+  let clipT = Math.max(0, cRect.top);
+  let clipR = Math.min(vw, cRect.right);
+  let clipB = Math.min(vh, cRect.bottom);
+  let scrollBodyAncestor: Element | null = null;
+  let cur: Element | null = el.parentElement;
+  let hops = 0;
+  while (cur && cur !== container && hops < 32) {
+    const cs = cache.getStyle(cur);
+    const clipsX = isClippingOverflowValue(cs.overflowX);
+    const clipsY = isClippingOverflowValue(cs.overflowY);
+    if (!scrollBodyAncestor && (cs.overflowY === 'auto' || cs.overflowY === 'scroll')) {
+      scrollBodyAncestor = cur;
+    }
+    if (clipsX || clipsY) {
+      const cr = cache.getRect(cur);
+      if (clipsX) {
+        if (cr.left > clipL) clipL = cr.left;
+        if (cr.right < clipR) clipR = cr.right;
+      }
+      if (clipsY) {
+        if (cr.top > clipT) clipT = cr.top;
+        if (cr.bottom < clipB) clipB = cr.bottom;
+      }
+    }
+    cur = cur.parentElement;
+    hops++;
+  }
+  const visL = Math.max(rect.left, clipL);
+  const visT = Math.max(rect.top, clipT);
+  const visR = Math.min(rect.right, clipR);
+  const visB = Math.min(rect.bottom, clipB);
+  const visW = visR - visL;
+  const visH = visB - visT;
+  const fullArea = rect.width * rect.height;
+  if (
+    visW < Math.min(16, rect.width * 0.5) ||
+    visH < Math.min(10, rect.height * 0.5) ||
+    fullArea <= 0 ||
+    (visW * visH) / fullArea < 0.5
+  ) {
+    return null;
+  }
+  const visibleRect = {
+    left: visL,
+    top: visT,
+    right: visR,
+    bottom: visB,
+    width: visW,
+    height: visH,
+    x: visL,
+    y: visT,
+    toJSON() {
+      return this;
+    },
+  } as DOMRect;
+  return { visibleRect, scrollBodyAncestor };
 }
 
 function parseCssPseudoText(raw: string | undefined): string {
@@ -200,7 +273,13 @@ export function extractActionBarsFromContainer(
     isSearch: boolean;
   }[] = [];
   const tables: Element[] = [];
-  const rawButtons: { el: Element; rect: DOMRect; style: CSSStyleDeclaration; disabled: boolean }[] = [];
+  const rawButtons: {
+    el: Element;
+    rect: DOMRect;
+    style: CSSStyleDeclaration;
+    disabled: boolean;
+    scrollBodyAncestor: Element | null;
+  }[] = [];
 
   for (const el of boundedDescendants) {
     if (el === container) continue;
@@ -249,28 +328,44 @@ export function extractActionBarsFromContainer(
         r.top <= cRect.top + 64;
       if (isTinyCornerClose) continue;
       if (r.width >= 32 && r.height >= 18) {
-        rawButtons.push({ el, rect: r, style: s, disabled: isDisabledControl(el) });
+        const placement = resolveVisibleButtonPlacement(el, r, container, cRect, vw, vh, cache);
+        if (!placement) continue;
+        rawButtons.push({
+          el,
+          rect: placement.visibleRect,
+          style: s,
+          disabled: isDisabledControl(el),
+          scrollBodyAncestor: placement.scrollBodyAncestor,
+        });
       }
     }
   }
 
   if (rawButtons.length === 0) return null;
 
-  // O(n log n) sorted sweep row grouping
+  // O(n log n) sorted sweep row grouping, strictly isolating scrolling-body buttons from
+  // separate sibling footer containers so cross-container buttons never merge into one row.
   rawButtons.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
   const rows: (typeof rawButtons)[] = [];
   for (const item of rawButtons) {
-    const tail = rows.length > 0 ? rows[rows.length - 1] : undefined;
-    if (tail) {
-      const ref = tail[0].rect;
+    let matchedRow: typeof rawButtons | undefined;
+    for (let ri = rows.length - 1; ri >= 0; ri--) {
+      const candidate = rows[ri];
+      const ref = candidate[0].rect;
+      if (item.rect.top > ref.bottom) break;
+      if (candidate[0].scrollBodyAncestor !== item.scrollBodyAncestor) continue;
       const overlap = Math.min(ref.bottom, item.rect.bottom) - Math.max(ref.top, item.rect.top);
       const minH = Math.min(ref.height, item.rect.height);
       if (overlap >= minH * 0.6 && Math.abs(ref.height - item.rect.height) <= 8) {
-        tail.push(item);
-        continue;
+        matchedRow = candidate;
+        break;
       }
     }
-    rows.push([item]);
+    if (matchedRow) {
+      matchedRow.push(item);
+    } else {
+      rows.push([item]);
+    }
   }
 
   let maxFieldBottom = -Infinity;

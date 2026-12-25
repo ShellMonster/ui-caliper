@@ -38,6 +38,7 @@ export function parseMcpSafeWebScanInput(
         readySelector: rawArgs.readySelector,
         waitForFonts: rawArgs.waitForFonts,
         allowHttpErrorStatus: rawArgs.allowHttpErrorStatus,
+        allowServiceWorkers: rawArgs.allowServiceWorkers,
         sharedSession: rawArgs.sharedSession,
         mobileEmulation: rawArgs.mobileEmulation,
         concurrency: rawArgs.concurrency,
@@ -113,6 +114,9 @@ export function buildMcpWebScanUrlsRequest(
     readySelector: parsed.readySelector,
     waitForFonts: parsed.waitForFonts,
     allowHttpErrorStatus: parsed.allowHttpErrorStatus,
+    ...(parsed.allowServiceWorkers !== undefined
+      ? { allowServiceWorkers: parsed.allowServiceWorkers }
+      : {}),
     sharedSession: parsed.sharedSession,
     mobileEmulation: parsed.mobileEmulation,
     concurrency: parsed.concurrency,

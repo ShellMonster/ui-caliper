@@ -89,6 +89,7 @@ export async function parseCliScanArgs(
   let readySelector = fileCfg.readySelector;
   let waitForFonts = fileCfg.waitForFonts;
   let allowHttpErrorStatus = fileCfg.allowHttpErrorStatus;
+  let allowServiceWorkers = fileCfg.allowServiceWorkers;
   let sharedSession = fileCfg.sharedSession;
   let mobileEmulation = fileCfg.mobileEmulation;
   let concurrency = fileCfg.concurrency;
@@ -389,6 +390,10 @@ export async function parseCliScanArgs(
       allowHttpErrorStatus = setCliBool('allow-http-error-status', true);
     } else if (arg === '--no-allow-http-error-status') {
       allowHttpErrorStatus = setCliBool('allow-http-error-status', false);
+    } else if (arg === '--allow-service-workers') {
+      allowServiceWorkers = setCliBool('allow-service-workers', true, true);
+    } else if (arg === '--no-allow-service-workers') {
+      allowServiceWorkers = setCliBool('allow-service-workers', false, true);
     } else if (arg === '--shared-session') {
       sharedSession = setCliBool('shared-session', true);
     } else if (arg === '--no-shared-session') {
@@ -432,6 +437,7 @@ export async function parseCliScanArgs(
     readySelector,
     waitForFonts,
     allowHttpErrorStatus,
+    allowServiceWorkers,
     sharedSession,
     mobileEmulation,
     concurrency,
@@ -475,6 +481,7 @@ export async function parseCliScanArgs(
     readySelector: parsedRequest.readySelector,
     waitForFonts: parsedRequest.waitForFonts,
     allowHttpErrorStatus: parsedRequest.allowHttpErrorStatus,
+    allowServiceWorkers: parsedRequest.allowServiceWorkers,
     sharedSession: parsedRequest.sharedSession,
     mobileEmulation: parsedRequest.mobileEmulation,
     concurrency: parsedRequest.concurrency,

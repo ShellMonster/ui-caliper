@@ -9,6 +9,7 @@ import {
 import { finalizeFindings } from '../../finding-collector.js';
 import {
   horizontalRectOverlap,
+  intersectBoxRects,
   makeBoxRect,
   round2,
   validateFiniteRange as validateCoreFiniteRange,
@@ -154,6 +155,15 @@ export function verticalOverlap(a: VisualAtom, b: VisualAtom): number {
 
 export function horizontalOverlap(a: VisualAtom, b: VisualAtom): number {
   return horizontalRectOverlap(a.rect, b.rect);
+}
+
+/**
+ * Returns the effective visible bounds for `element-overlap` collision checks:
+ * when an element is clipped by a scroll/overflow ancestor (`visibleRect`),
+ * only its visible region can visibly overlap another element.
+ */
+export function resolveOverlapRect(atom: VisualAtom): BoxRect {
+  return atom.visibleRect ?? atom.rect;
 }
 
 export function areAncestorRelated(
@@ -591,7 +601,8 @@ export interface AtomOverlapMatch {
 }
 
 /**
- * Shared exact overlap resolver (line-box + OBB/SAT) used by both `collision.ts` and `blocks.ts`.
+ * Shared exact overlap resolver (line-box + OBB/SAT + scroll-clipped visible bounds)
+ * used by both `collision.ts` and `blocks.ts`.
  */
 export function resolveExactAtomOverlap(
   cur: VisualAtom,
@@ -603,9 +614,20 @@ export function resolveExactAtomOverlap(
   minDim: number,
   minArea: number,
 ): AtomOverlapMatch | null {
+  const curEff = resolveOverlapRect(cur);
+  const peerEff = resolveOverlapRect(peer);
   if (curHasLines || peerHasLines) {
-    const curRects = curHasLines ? cur.textLineRects! : [cur.rect];
-    const peerRects = peerHasLines ? peer.textLineRects! : [peer.rect];
+    const clipRects = (rects: readonly BoxRect[], clip: BoxRect | undefined): readonly BoxRect[] => {
+      if (!clip) return rects;
+      const out: BoxRect[] = [];
+      for (let i = 0; i < rects.length; i++) {
+        const inter = intersectBoxRects(rects[i], clip);
+        if (inter) out.push(inter);
+      }
+      return out;
+    };
+    const curRects = curHasLines ? clipRects(cur.textLineRects!, cur.visibleRect) : [curEff];
+    const peerRects = peerHasLines ? clipRects(peer.textLineRects!, peer.visibleRect) : [peerEff];
     let bestArea = 0;
     let best: AtomOverlapMatch | null = null;
     for (let ai = 0; ai < curRects.length; ai++) {
@@ -617,9 +639,9 @@ export function resolveExactAtomOverlap(
         if (lOx >= minDim && lOy >= minDim && lOx * lOy >= minArea) {
           const sat = obbIntersects(
             ra,
-            curHasLines ? undefined : cur.orientedQuad,
+            curHasLines || cur.visibleRect ? undefined : cur.orientedQuad,
             rb,
-            peerHasLines ? undefined : peer.orientedQuad,
+            peerHasLines || peer.visibleRect ? undefined : peer.orientedQuad,
           );
           if (sat.intersects && sat.penetrationDepth >= minDim && lOx * lOy > bestArea) {
             bestArea = lOx * lOy;
@@ -641,17 +663,22 @@ export function resolveExactAtomOverlap(
     return best;
   }
 
-  const sat = obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad);
+  const sat =
+    cur.orientedQuad || peer.orientedQuad
+      ? obbIntersects(cur.rect, cur.orientedQuad, peer.rect, peer.orientedQuad)
+      : obbIntersects(curEff, undefined, peerEff, undefined);
   if (!sat.intersects || sat.penetrationDepth < minDim) return null;
+  const effPenetration = Math.min(sat.penetrationDepth, ox, oy);
+  if (effPenetration < minDim) return null;
   return {
     hitOx: ox,
     hitOy: oy,
-    penetrationDepth: sat.penetrationDepth,
+    penetrationDepth: effPenetration,
     overlapRect: makeBoxRect(
-      Math.max(cur.rect.left, peer.rect.left),
-      Math.max(cur.rect.top, peer.rect.top),
-      Math.min(cur.rect.right, peer.rect.right),
-      Math.min(cur.rect.bottom, peer.rect.bottom),
+      Math.max(curEff.left, peerEff.left),
+      Math.max(curEff.top, peerEff.top),
+      Math.min(curEff.right, peerEff.right),
+      Math.min(curEff.bottom, peerEff.bottom),
     ),
   };
 }

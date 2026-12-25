@@ -38,6 +38,8 @@ export interface ScanTargetOptions {
   readonly waitForReady?: (page: Page, url: string) => Promise<void>;
   readonly waitForFonts?: boolean;
   readonly allowHttpErrorStatus?: boolean;
+  /** Allow Service Workers in Playwright browser contexts (e.g. local MSW mock apps). Default: false (`serviceWorkers: 'block'`). */
+  readonly allowServiceWorkers?: boolean;
   /** Reuse a page serially. Defaults to true when localStorageInit is supplied. */
   readonly sharedSession?: boolean;
   /** Maximum independent pages in flight (1..4). */

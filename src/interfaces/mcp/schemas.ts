@@ -109,6 +109,10 @@ export const MCP_TOOLS = [
         readySelector: { type: 'string', description: 'Wait for this visible selector instead of network idle.' },
         waitForFonts: { type: 'boolean', description: 'Wait up to 1500ms for document fonts.' },
         allowHttpErrorStatus: { type: 'boolean', description: 'Measure HTTP error pages intentionally.' },
+        allowServiceWorkers: {
+          type: 'boolean',
+          description: 'Allow Service Workers in browser contexts (e.g. MSW local mock apps). Default: false (blocked).',
+        },
         mobileEmulation: {
           type: 'boolean',
           description: 'Enable touch, mobile layout and mobile UA on phone presets (Web px).',

@@ -1,5 +1,6 @@
 import { deriveExtractionConfidence } from '../../core/evidence/confidence.js';
 import { normalizeReportLang } from '../../core/i18n.js';
+import { redactSecretsInText } from '../../core/url-sanitize.js';
 import type { ExtractionConfidence, ReportLang } from '../../core/types/base.js';
 import type { AnalysisCoverage } from '../../core/types/evidence.js';
 import type { OpticalDisabledReason, OpticalOcclusionSkip } from '../../core/types/paint.js';
@@ -19,6 +20,7 @@ import {
 
 export interface CoverageView extends Pick<PageScanResult, 'platform' | 'unit'> {
   readonly analysis: Pick<PageScanResult['analysis'], 'coverage' | 'perf'>;
+  readonly extractionDiagnosticHint?: string;
 }
 
 function summarizeOptical(
@@ -296,6 +298,12 @@ export function summarizeViewCoverage(
       text: en
         ? `Low extraction coverage (${retained} atom(s) retained); layout score is low-confidence.`
         : `提取覆盖率偏低（仅保留 ${retained} 个原子），布局评分仅供参考。`,
+    });
+  }
+  if (retained === 0 && view.extractionDiagnosticHint) {
+    notes.push({
+      kind: 'warn',
+      text: redactSecretsInText(view.extractionDiagnosticHint, { invalidUrlFallback: 'strip' }),
     });
   }
   if (truncated > 0 || geometryTruncated) {

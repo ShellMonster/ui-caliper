@@ -167,18 +167,20 @@ export interface ReadOnlyCdpConflictInput {
   readonly focusProbe?: unknown;
   readonly responsiveSweep?: unknown;
   readonly beforeScan?: unknown;
+  readonly allowServiceWorkers?: unknown;
   readonly localStorageInit?: Readonly<Record<string, string>>;
   readonly layerInteractions?: readonly unknown[];
 }
 
 /**
- * Enforces the complete 12-item read-only `--cdp-url` mutual-exclusion contract.
+ * Enforces the complete read-only `--cdp-url` mutual-exclusion contract.
  */
 export function validateReadOnlyCdpConflicts(input: ReadOnlyCdpConflictInput): void {
   if (!input.cdpUrl) return;
   const conflicts: string[] = [];
   if (input.storageState) conflicts.push('storageState');
   if (input.sharedSession === true) conflicts.push('sharedSession');
+  if (input.allowServiceWorkers === true) conflicts.push('allowServiceWorkers');
   if ((input.folds !== undefined && input.folds > 1) || input.fullPage === true) {
     conflicts.push(input.fullPage === true ? 'fullPage' : 'folds > 1');
   }
@@ -247,6 +249,7 @@ export interface ExtendedWebRequestOptionInput {
   readonly extendedChecks?: unknown;
   readonly isolateWatermarks?: unknown;
   readonly allowHttpErrorStatus?: unknown;
+  readonly allowServiceWorkers?: unknown;
   readonly waitForFonts?: unknown;
   readonly sharedSession?: unknown;
   readonly mobileEmulation?: unknown;
@@ -279,6 +282,7 @@ export function validateExtendedWebRequestOptions(input: ExtendedWebRequestOptio
     'extendedChecks',
     'isolateWatermarks',
     'allowHttpErrorStatus',
+    'allowServiceWorkers',
     'waitForFonts',
     'sharedSession',
     'mobileEmulation',
@@ -324,6 +328,7 @@ export function validateExtendedWebRequestOptions(input: ExtendedWebRequestOptio
   validateReadOnlyCdpConflicts({
     cdpUrl: typeof input.cdpUrl === 'string' ? input.cdpUrl : undefined,
     beforeScan: input.beforeScan,
+    allowServiceWorkers: input.allowServiceWorkers,
     localStorageInit: input.localStorageInit,
     layerInteractions: input.layerInteractions,
   });

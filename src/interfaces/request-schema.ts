@@ -27,6 +27,7 @@ export interface WebRequestOptions {
   readonly readySelector?: string;
   readonly waitForFonts?: boolean;
   readonly allowHttpErrorStatus?: boolean;
+  readonly allowServiceWorkers?: boolean;
   readonly sharedSession?: boolean;
   readonly mobileEmulation?: boolean;
   readonly concurrency?: number;
@@ -143,6 +144,7 @@ function parseWebOptions(
         cdpUrl: raw.cdpUrl,
         storageState: raw.storageState,
         consentMode: raw.consentMode,
+        allowServiceWorkers: raw.allowServiceWorkers,
         mobileEmulation: raw.mobileEmulation,
         sharedSession: raw.sharedSession,
         exploreLayers: raw.exploreLayers,
@@ -178,6 +180,7 @@ function parseWebOptions(
     readySelector: parseOptionalString(raw.readySelector, 'readySelector'),
     waitForFonts: parseOptionalBoolean(raw.waitForFonts, 'waitForFonts'),
     allowHttpErrorStatus: parseOptionalBoolean(raw.allowHttpErrorStatus, 'allowHttpErrorStatus'),
+    allowServiceWorkers: parseOptionalBoolean(raw.allowServiceWorkers, 'allowServiceWorkers'),
     sharedSession: parseOptionalBoolean(raw.sharedSession, 'sharedSession'),
     mobileEmulation: parseOptionalBoolean(raw.mobileEmulation, 'mobileEmulation'),
     concurrency: parseBoundedNumber(raw.concurrency, 'concurrency', 1, 4, true),
@@ -213,7 +216,7 @@ function parseWebOptions(
 }
 
 const CONFIG_KEYS = new Set([
-  'readySelector', 'waitForFonts', 'allowHttpErrorStatus', 'sharedSession', 'mobileEmulation', 'concurrency',
+  'readySelector', 'waitForFonts', 'allowHttpErrorStatus', 'allowServiceWorkers', 'sharedSession', 'mobileEmulation', 'concurrency',
   'extendedChecks',
   'coverageMode',
   'folds',

@@ -60,6 +60,7 @@ export interface MeasureEnhancedMeta {
   readonly colorScheme?: 'light' | 'dark';
   readonly requestedColorScheme?: 'light' | 'dark' | 'both';
   readonly consentMode?: 'isolate' | 'dismiss';
+  readonly allowServiceWorkers?: boolean;
   readonly mobileEmulation?: boolean;
   readonly storageStateKeys?: readonly string[];
   readonly localStorageInitKeys?: readonly string[];
@@ -162,6 +163,7 @@ export function buildViewProvenance(
     ...(enhanced?.consentMode && enhanced.consentMode !== 'isolate'
       ? { consentMode: enhanced.consentMode }
       : {}),
+    ...(enhanced?.allowServiceWorkers ? { allowServiceWorkers: true } : {}),
     mobileEmulation: Boolean(enhanced?.mobileEmulation),
     ...(options.opticalV2 ? { opticalV2: true } : {}),
     ...(enhanced?.focusEvaluations ? { focusProbe: true } : {}),

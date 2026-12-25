@@ -118,7 +118,7 @@ async function main() {
     }
     if (parsed.explicitWebOnlyExtendedFlagsUsed) {
       throw new RangeError(
-        'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper macos',
+        'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper macos',
       );
     }
     const validatedPid = parseBoundedNumber(parsed.macosPid, 'pid', 1, 2_147_483_647, true);
@@ -182,7 +182,7 @@ async function main() {
   } else if (subcommand === 'mobile') {
     if (parsed.explicitWebOnlyExtendedFlagsUsed) {
       throw new RangeError(
-        'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper mobile',
+        'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper mobile',
       );
     }
     if (!parsed.mobilePlatform) {

@@ -57,6 +57,7 @@ export async function acquireTargetPage(
     readonly colorScheme?: 'light' | 'dark';
     readonly storageState?: StorageStateData;
     readonly targetOrigin?: string;
+    readonly allowServiceWorkers?: boolean;
   },
 ): Promise<PageLease> {
   const hasLocalStorageInit = Boolean(localStorageInit && Object.keys(localStorageInit).length > 0);
@@ -68,7 +69,7 @@ export async function acquireTargetPage(
     context = await browser.newContext({
       viewport: { width: vp.width, height: vp.height },
       deviceScaleFactor: 2,
-      serviceWorkers: 'block',
+      serviceWorkers: extra?.allowServiceWorkers === true ? 'allow' : 'block',
       ...(extra?.colorScheme ? { colorScheme: extra.colorScheme } : {}),
       ...(extra?.storageState
         ? { storageState: extra.storageState as unknown as Parameters<Browser['newContext']>[0] extends infer O ? O extends { storageState?: infer S } ? S : never : never }

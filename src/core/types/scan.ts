@@ -28,6 +28,7 @@ export interface ViewProvenance {
     readonly folds?: number;
     readonly colorScheme?: 'light' | 'dark' | 'both';
     readonly consentMode?: 'isolate' | 'dismiss';
+    readonly allowServiceWorkers?: boolean;
     readonly mobileEmulation?: boolean;
     readonly opticalV2?: boolean;
     readonly focusProbe?: boolean;
@@ -84,6 +85,8 @@ export interface ScanView extends PageScanResult {
   readonly httpStatus?: number;
   readonly redirectedFrom?: string;
   readonly authRedirectWarning?: string;
+  /** Bounded, secret-redacted runtime diagnostic hint emitted when 0 atoms are extracted alongside page/SW errors. */
+  readonly extractionDiagnosticHint?: string;
   readonly phase?: 'setup' | 'navigation' | 'readiness' | 'extraction' | 'analysis' | 'layers' | 'complete';
   readonly timings?: WebScanTimings;
   readonly layerAttempts?: readonly LayerAttempt[];

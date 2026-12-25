@@ -455,7 +455,6 @@ export function evaluateViewCoverageSignature(
     c.atoms.truncated ||
     c.optical.skippedOccluded ||
     c.optical.skippedTruncated ||
-    c.optical.insufficientEvidence ||
     view.analysis.perf.truncation
   ) {
     reasons.add(`${side}-truncated-or-incomplete`);

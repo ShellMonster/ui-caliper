@@ -1,4 +1,4 @@
-import { makeBoxRect, round2 } from '../../geometry.js';
+import { horizontalRectOverlap, makeBoxRect, round2, verticalRectOverlap } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
 import { querySpatialBounded } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
@@ -8,6 +8,7 @@ import {
   horizontalOverlap,
   MAX_BLOCK_COMPARISONS,
   resolveExactAtomOverlap,
+  resolveOverlapRect,
   verticalOverlap,
   type FrameAtomIndexEntry,
   type SpacingEvalSession,
@@ -120,11 +121,18 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
       const ox = horizontalOverlap(cur, peer);
       const oy = verticalOverlap(cur, peer);
 
-      // 1. Block-level overlap check
+      // 1. Block-level overlap check (strictly intersected with scroll/clip visible bounds)
       if (cur.isFloatingTool || peer.isFloatingTool) continue;
-      if (ox >= 4 && oy >= 4 && ox * oy >= 32) {
+      const curEffRect = resolveOverlapRect(cur);
+      const peerEffRect = resolveOverlapRect(peer);
+      const visOx = horizontalRectOverlap(curEffRect, peerEffRect);
+      const visOy = verticalRectOverlap(curEffRect, peerEffRect);
+      if (visOx >= 4 && visOy >= 4 && visOx * visOy >= 32) {
         const contained =
-          isStrictlyContained(cur.rect, peer.rect) || isStrictlyContained(peer.rect, cur.rect);
+          isStrictlyContained(cur.rect, peer.rect) ||
+          isStrictlyContained(peer.rect, cur.rect) ||
+          isStrictlyContained(curEffRect, peerEffRect) ||
+          isStrictlyContained(peerEffRect, curEffRect);
         if (!contained) {
           const curHeadingLines =
             cur.kind === 'heading' &&
@@ -141,8 +149,8 @@ export function checkBlockGapsAndOverlaps(session: SpacingEvalSession): void {
             peer,
             curHeadingLines,
             peerHeadingLines,
-            ox,
-            oy,
+            visOx,
+            visOy,
             4,
             32,
           );

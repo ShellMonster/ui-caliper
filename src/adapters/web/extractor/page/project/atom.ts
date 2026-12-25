@@ -425,10 +425,7 @@ export function projectAtoms(
     const { directParentId, siblingContainerId } = relations.resolveCardParentIds(item);
 
     let visibleRect: BoxRect | undefined;
-    if (
-      item.kind === 'control' &&
-      (item.subKind === 'field' || item.subKind === 'button' || item.subKind === 'pill')
-    ) {
+    {
       const clipped = clipVisibleBox(item.el, true);
       if (
         typeof clipped !== 'boolean' &&

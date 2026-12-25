@@ -48,6 +48,7 @@ Common Options:
   --ready-selector <css> 等待可见元素，跳过 networkidle
   --[no-]wait-for-fonts  等待字体就绪（上限 1500ms）
   --[no-]allow-http-error-status  允许测量 HTTP 错误页
+  --[no-]allow-service-workers  允许页面注册 Service Worker（如本地 MSW Mock 应用；默认阻止）
   --[no-]shared-session  串行复用同一浏览器会话
   --[no-]mobile-emulation 手机预设启用触摸、移动布局和移动 UA（enhanced 下手机预设默认开启，显式开关优先）
   --concurrency <n>      独立页面并发上限 1..4（默认 1）

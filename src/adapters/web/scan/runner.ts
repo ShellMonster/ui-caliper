@@ -48,7 +48,12 @@ import {
   type ScanTargetOptions,
 } from './budget.js';
 import { runReadOnlyCdpPlan } from './cdp-runner.js';
-import { detectAuthRedirect, documentFailure, type MainDocument } from './document.js';
+import {
+  buildZeroAtomDiagnosticHint,
+  detectAuthRedirect,
+  documentFailure,
+  type MainDocument,
+} from './document.js';
 import { explorePageLayers } from './layers.js';
 import {
   acquireTargetPage,
@@ -147,6 +152,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
     storageState: options.storageState,
     sharedSession: options.sharedSession,
     consentMode: options.consentMode,
+    allowServiceWorkers: options.allowServiceWorkers,
     mobileEmulation: options.mobileEmulation,
     exploreLayers: multiLayerEnabled,
     maxLayersPerPage: multiLayerEnabled ? Math.min(32, totalSlotsPerFold) : undefined,
@@ -250,6 +256,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
             colorScheme: scheme,
             storageState: loadedStorage?.state,
             targetOrigin,
+            allowServiceWorkers: options.allowServiceWorkers,
           },
         );
         const { page, main } = lease;
@@ -387,6 +394,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                 colorScheme: scheme,
                 requestedColorScheme: options.colorScheme,
                 consentMode: plan.consentMode,
+                allowServiceWorkers: options.allowServiceWorkers,
                 mobileEmulation: mobile,
                 storageStateKeys,
                 localStorageInitKeys,
@@ -427,11 +435,20 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
               if (!deadline.isExpired() && !page.isClosed()) {
                 verifyMainDocument(main, options.allowHttpErrorStatus);
               }
+              const extractionDiagnosticHint =
+                extracted.atoms.length === 0
+                  ? buildZeroAtomDiagnosticHint(
+                      main,
+                      options.allowServiceWorkers === true,
+                      resolvedLang,
+                    )
+                  : undefined;
               const redactedBase: ScanView = {
                 ...base,
                 url: redactEndpointUrl(main.url),
                 httpStatus: main.httpStatus,
                 ...authRedirect,
+                ...(extractionDiagnosticHint ? { extractionDiagnosticHint } : {}),
               };
               targetResults.push(redactedBase);
 

@@ -1,15 +1,14 @@
 import { resolveSpatialBounds, resolveVisualRect } from '../../evidence/bounds.js';
-import { makeBoxRect, round2 } from '../../geometry.js';
+import { horizontalRectOverlap, makeBoxRect, round2, verticalRectOverlap } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
 import { querySpatialBounded } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { BoxRect } from '../../types/bounds.js';
 import {
   areAncestorRelated,
-  horizontalOverlap,
   MAX_COMPARISONS_PER_ATOM,
   resolveExactAtomOverlap,
-  verticalOverlap,
+  resolveOverlapRect,
   type FrameAtomIndexEntry,
   type SpacingEvalSession,
 } from './context.js';
@@ -253,8 +252,10 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
         if (sameTableOrRow) continue;
       }
 
-      const ox = horizontalOverlap(cur, peer);
-      const oy = verticalOverlap(cur, peer);
+      const curEffRect = resolveOverlapRect(cur);
+      const peerEffRect = resolveOverlapRect(peer);
+      const ox = horizontalRectOverlap(curEffRect, peerEffRect);
+      const oy = verticalRectOverlap(curEffRect, peerEffRect);
 
       if (ox >= 2 && oy >= 2 && ox * oy >= 8) {
         const bothSurfacelessNavLinks =

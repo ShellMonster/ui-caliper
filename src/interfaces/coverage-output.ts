@@ -40,11 +40,22 @@ function layoutResults({ analysis }: ScanView) {
 }
 
 function diagnostics(view: ScanView) {
-  const { httpStatus, redirectedFrom, authRedirectWarning, phase, layerAttempts, opticalSkipReason, timings, imageErrors } = view;
+  const {
+    httpStatus,
+    redirectedFrom,
+    authRedirectWarning,
+    extractionDiagnosticHint,
+    phase,
+    layerAttempts,
+    opticalSkipReason,
+    timings,
+    imageErrors,
+  } = view;
   return {
     httpStatus,
     ...(redirectedFrom !== undefined ? { redirectedFrom } : {}),
     ...(authRedirectWarning !== undefined ? { authRedirectWarning } : {}),
+    ...(extractionDiagnosticHint !== undefined ? { extractionDiagnosticHint } : {}),
     phase,
     layerAttempts,
     opticalSkipReason,

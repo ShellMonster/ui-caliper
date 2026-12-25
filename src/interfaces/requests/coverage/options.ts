@@ -36,6 +36,7 @@ export interface CoverageOptionsInput {
   readonly cdpUrl?: unknown;
   readonly storageState?: unknown;
   readonly consentMode?: unknown;
+  readonly allowServiceWorkers?: unknown;
   readonly mobileEmulation?: unknown;
   readonly sharedSession?: unknown;
   readonly exploreLayers?: unknown;
@@ -149,6 +150,7 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
     cdpUrl,
     storageState,
     sharedSession: input.sharedSession,
+    allowServiceWorkers: input.allowServiceWorkers,
     folds,
     fullPage,
     colorScheme: input.colorScheme !== undefined ? colorScheme : undefined,
