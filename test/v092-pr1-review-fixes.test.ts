@@ -446,11 +446,11 @@ describe('v0.9.2 PR1 Review Fixes', () => {
         const y = pad + ry;
         const c = cycle3[(ry - 2) % 3];
         const got = query(cx, y, c, [0, 0, 0]);
-        if (roiH === 512) {
-          expect(got).toBe(naiveEnclosed(img, cx, y, pad - 4, roiH + 8, c, [0, 0, 0]));
-        } else {
-          expect(got).toBe((ry - 2) % 3 === 0);
-        }
+        const expected =
+          roiH === 512
+            ? naiveEnclosed(img, cx, y, pad - 4, roiH + 8, c, [0, 0, 0])
+            : (ry - 2) % 3 === 0;
+        expect(got).toBe(expected ? 'enclosed' : 'not-enclosed');
       }
       visitsByH[roiH] = nodeVisits;
 
@@ -499,72 +499,33 @@ describe('v0.9.2 PR1 Review Fixes', () => {
     for (let ry = 2; ry < roiH - 2; ry++) {
       const y = pad + ry;
       const got = simQuery(pad + 4, y, simplexCols[ry], [0, 0, 0]);
-      expect(got).toBe(naiveEnclosed(simImg, pad + 4, y, pad - 4, roiH + 8, simplexCols[ry], [0, 0, 0]));
+      const expected = naiveEnclosed(simImg, pad + 4, y, pad - 4, roiH + 8, simplexCols[ry], [0, 0, 0]);
+      expect(got).toBe(expected ? 'enclosed' : 'not-enclosed');
     }
     expect(simplexVisits).toBeLessThan(10_000);
   });
 
   const makeActionContext = (opts: {
-    width: number;
-    height: number;
-    scaleFactor?: number;
-    atoms?: VisualAtom[];
-    masks?: BoxRect[];
-    id: string;
-    atomId: string;
-    selector: string;
-    label: string;
-    rect: BoxRect;
-    lines: BoxRect[];
+    width: number; height: number; scaleFactor?: number; atoms?: VisualAtom[]; masks?: BoxRect[];
+    id: string; atomId: string; selector: string; label: string; rect: BoxRect; lines: BoxRect[];
     probedOpticalAtomIds?: string[];
   }): ExtractedPageContext => ({
     key: {
-      ordinal: 0,
-      requested: `http://127.0.0.1/${opts.id}`,
-      effective: `http://127.0.0.1/${opts.id}`,
-      platform: 'web',
-      profile: 'default',
-      width: opts.width,
-      height: opts.height,
-      scheme: 'no-preference',
-      motion: 'no-preference',
-      step: 0,
-      fold: 0,
-      scrollX: 0,
-      scrollY: 0,
-      layerPath: [],
+      ordinal: 0, requested: `http://127.0.0.1/${opts.id}`, effective: `http://127.0.0.1/${opts.id}`,
+      platform: 'web', profile: 'default', width: opts.width, height: opts.height,
+      scheme: 'no-preference', motion: 'no-preference', step: 0, fold: 0, scrollX: 0, scrollY: 0, layerPath: [],
     },
-    generation: 1,
-    frameId: 'frame:0',
-    unit: 'px',
-    scaleFactor: opts.scaleFactor ?? 1,
-    scopes: [],
+    generation: 1, frameId: 'frame:0', unit: 'px', scaleFactor: opts.scaleFactor ?? 1, scopes: [],
     atoms: opts.atoms ?? [],
     targets: { state: 'not-run', reason: 'not-requested' },
     masks: { state: 'measured', data: opts.masks ?? [], truncated: false },
     witnesses: {
-      state: 'measured',
-      truncated: false,
-      data: [
-        {
-          kind: 'action',
-          frameId: 'frame:0',
-          subject: {
-            id: opts.id,
-            atomId: opts.atomId,
-            scope: 'doc:0',
-            container: 'main',
-            selector: opts.selector,
-            label: opts.label,
-            rect: opts.rect,
-          },
-          lines: opts.lines,
-          size: 14,
-          weight: 400,
-          wall: false,
-          enabled: true,
-        },
-      ],
+      state: 'measured', truncated: false,
+      data: [{
+        kind: 'action', frameId: 'frame:0',
+        subject: { id: opts.id, atomId: opts.atomId, scope: 'doc:0', container: 'main', selector: opts.selector, label: opts.label, rect: opts.rect },
+        lines: opts.lines, size: 14, weight: 400, wall: false, enabled: true,
+      }],
     },
     styles: { state: 'not-run', reason: 'not-requested' },
     workspace: { state: 'not-run', reason: 'not-requested' },
@@ -674,7 +635,7 @@ describe('v0.9.2 PR1 Review Fixes', () => {
         nodeVisits++;
       });
       for (let ry = 2; ry < roiH; ry++) {
-        expect(q(pad + 4, pad + ry, colColors[ry], [0, 0, 0])).toBe(false);
+        expect(q(pad + 4, pad + ry, colColors[ry], [0, 0, 0])).toBe('not-enclosed');
       }
       visits[roiH] = nodeVisits;
     }
@@ -683,7 +644,7 @@ describe('v0.9.2 PR1 Review Fixes', () => {
     expect(visits[1024] / Math.max(1, visits[512])).toBeLessThan(2.6);
   });
 
-  it('[Review-R3-2] revokes contrastPassedAtomIds when same atomId is unverified or failed in action-text', () => {
+  it('[Review-R3-2] revokes contrastPassedAtomIds when same atomId is unverified or failed while keeping passing peer', () => {
     const runDpr5 = (grayLineIdx: number, opticalV2: boolean) => {
       const dpr = 5;
       const vw = 300;
@@ -700,35 +661,49 @@ describe('v0.9.2 PR1 Review Fixes', () => {
           }
         }
       }
+      // Passing control atom 'b' in lower half with dark black text bars
+      for (let py = 135 * dpr; py < 150 * dpr; py++) {
+        for (let px = 50 * dpr; px < 220 * dpr; px++) {
+          if (px % 6 < 2) setPixel(img, px, py, 0, 0, 0);
+        }
+      }
       const navAtom = makeAtom('a', 30, 20, 240, 82, {
         subKind: 'nav-link',
         tag: 'a',
         hasDistinctSurface: false,
         text: 'Link A',
         label: 'Link A',
-        fontSizePx: 14,
+        fontSizePx: 1,
         textLineRects: lines,
+      });
+      const passAtom = makeAtom('b', 30, 120, 240, 50, {
+        subKind: 'nav-link',
+        tag: 'a',
+        hasDistinctSurface: false,
+        text: 'Link B',
+        label: 'Link B',
+        fontSizePx: 14,
       });
       const context = makeActionContext({
         width: vw,
         height: vh,
         scaleFactor: dpr,
-        atoms: [navAtom],
+        atoms: [navAtom, passAtom],
         id: 'act-a',
         atomId: 'a',
         selector: '#a',
         label: 'Link A',
         rect: navAtom.rect,
         lines,
-        probedOpticalAtomIds: ['a'],
+        probedOpticalAtomIds: ['a', 'b'],
       });
       const verdicts: ProbeVerdict[] = [];
       const res = analyzeAtomsAndOptical({
-        atoms: [navAtom],
+        atoms: [navAtom, passAtom],
         viewport: { width: vw, height: vh },
         scaleFactor: dpr,
         decodedScreenshot: img,
-        stats: { probedOpticalAtomIds: ['a'] },
+        stats: { probedOpticalAtomIds: ['a', 'b'] },
         extendedChecks: true,
         opticalV2,
         extendedContext: context,
@@ -740,13 +715,13 @@ describe('v0.9.2 PR1 Review Fixes', () => {
     for (const opticalV2 of [false, true]) {
       const truncCase = runDpr5(64, opticalV2);
       expect(truncCase.verdicts[0]?.state).toBe('unverified');
-      expect(truncCase.res.coverage?.optical.contrastPassedAtomIds ?? []).not.toContain('a');
+      expect(truncCase.res.coverage?.optical.contrastPassedAtomIds).toEqual(['b']);
       expect(truncCase.res.coverage?.geometry.truncated).toBe(true);
 
       const failCase = runDpr5(63, opticalV2);
       expect(failCase.verdicts[0]?.state).toBe('failed');
       expect(failCase.res.findings.some((f) => f.rule === 'low-contrast-text')).toBe(true);
-      expect(failCase.res.coverage?.optical.contrastPassedAtomIds ?? []).not.toContain('a');
+      expect(failCase.res.coverage?.optical.contrastPassedAtomIds).toEqual(['b']);
     }
   });
 

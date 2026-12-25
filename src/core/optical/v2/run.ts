@@ -193,12 +193,17 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
         unit,
         computeApcaLc: enableApca ? apcaContrastLc : undefined,
         computeHaloContrast: enableHalo
-          ? (img, roi, s, distantBg, excludeMasks) =>
-              measureHaloAnnulusContrast(img, roi, s, {
+          ? (img, roi, s, distantBg, excludeMasks) => {
+              const h = measureHaloAnnulusContrast(img, roi, s, {
                 inkDiffThreshold: 12,
                 distantBg,
                 excludeMasks,
-              })?.haloContrastRatio
+              });
+              if (h?.truncated) truncated = true;
+              return h && !(h.truncated && !h.protectiveHaloDetected)
+                ? h.haloContrastRatio
+                : undefined;
+            }
           : undefined,
         expectedFrameId: input.context.frameId,
         occlusionMasks,
@@ -277,7 +282,10 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
           scaleFactor,
           m.measuredBgRgb ? { distantBg: m.measuredBgRgb } : undefined,
         );
-        if (halo) {
+        if (halo?.truncated) {
+          truncated = true;
+        }
+        if (halo && !(halo.truncated && !halo.protectiveHaloDetected)) {
           haloContrastRatio = reportedContrastRatio(halo.haloContrastRatio);
           if (enableApca && halo.bins.length > 0) {
             const sortedBins = [...halo.bins].sort(

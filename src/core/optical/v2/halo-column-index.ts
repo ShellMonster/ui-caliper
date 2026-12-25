@@ -1,6 +1,8 @@
 import type { PixelImage } from '../../png-codec.js';
 import type { Rgb } from '../primitives.js';
 
+export type VerticalEnclosureVerdict = 'enclosed' | 'not-enclosed' | 'budget-exhausted';
+
 interface ColumnRgbCacheEntry {
   topIdx: number;
   botIdx: number;
@@ -27,9 +29,17 @@ interface ColumnRgbTree {
   readonly ancG: Uint8Array;
   readonly ancB: Uint8Array;
   readonly ancRad: Float32Array;
+  readonly sub1R: Float32Array;
+  readonly sub1G: Float32Array;
+  readonly sub1B: Float32Array;
+  readonly sub1Rad: Float32Array;
+  readonly sub2R: Float32Array;
+  readonly sub2G: Float32Array;
+  readonly sub2B: Float32Array;
+  readonly sub2Rad: Float32Array;
   readonly rgbCache: Map<number, ColumnRgbCacheEntry>;
-  readonly maxColumnVisits: number;
-  columnVisits: number;
+  readonly maxQueryVisits: number;
+  queryVisits: number;
 }
 
 const CORE_TOL_SQ = 1024; // 32^2
@@ -54,8 +64,14 @@ export function createColumnVerticalEnclosureIndex(
   padY0: number,
   padH: number,
   onNodeVisit?: () => void,
-): (cx: number, cy: number, coreRgb: Rgb, haloRgb: Rgb) => boolean {
+  maxQueryVisitsOverride?: number,
+): (cx: number, cy: number, coreRgb: Rgb, haloRgb: Rgb) => VerticalEnclosureVerdict {
   const colTrees: Array<ColumnRgbTree | undefined> = new Array(roiW);
+  const defaultMaxQueryVisits = Math.max(256, Math.ceil(Math.log2(Math.max(2, padH)) * 24));
+  const maxQueryVisits =
+    maxQueryVisitsOverride !== undefined && maxQueryVisitsOverride > 0
+      ? Math.floor(maxQueryVisitsOverride)
+      : defaultMaxQueryVisits;
 
   const buildColumnTree = (cx: number): ColumnRgbTree => {
     const colR = new Uint8Array(padH);
@@ -96,6 +112,14 @@ export function createColumnVerticalEnclosureIndex(
     const ancG = new Uint8Array(treeSize);
     const ancB = new Uint8Array(treeSize);
     const ancRad = new Float32Array(treeSize);
+    const sub1R = new Float32Array(treeSize);
+    const sub1G = new Float32Array(treeSize);
+    const sub1B = new Float32Array(treeSize);
+    const sub1Rad = new Float32Array(treeSize);
+    const sub2R = new Float32Array(treeSize);
+    const sub2G = new Float32Array(treeSize);
+    const sub2B = new Float32Array(treeSize);
+    const sub2Rad = new Float32Array(treeSize);
 
     const build = (node: number, l: number, r: number): void => {
       if (l === r) {
@@ -112,6 +136,8 @@ export function createColumnVerticalEnclosureIndex(
         meanB[node] = cb;
         rad[node] = 0;
         ancRad[node] = 0;
+        sub1Rad[node] = 999;
+        sub2Rad[node] = 999;
         return;
       }
       const mid = (l + r) >>> 1;
@@ -160,6 +186,8 @@ export function createColumnVerticalEnclosureIndex(
       if (distinctCount[node] <= MAX_NODE_DISTINCT_COLORS) {
         rad[node] = 999;
         ancRad[node] = 999;
+        sub1Rad[node] = 999;
+        sub2Rad[node] = 999;
         return;
       }
 
@@ -202,8 +230,54 @@ export function createColumnVerticalEnclosureIndex(
           if (dSq > maxASq) maxASq = dSq;
         }
         ancRad[node] = Math.sqrt(maxASq) + 1e-4;
+
+        // 2-sub-ball split along the widest RGB channel midpoint for bimodal micro-perturbed clusters
+        const spanR = maxR[node] - minR[node];
+        const spanG = maxG[node] - minG[node];
+        const spanB = maxB[node] - minB[node];
+        const splitAxis = spanR >= spanG && spanR >= spanB ? 0 : spanG >= spanB ? 1 : 2;
+        const splitVal =
+          splitAxis === 0
+            ? (minR[node] + maxR[node]) * 0.5
+            : splitAxis === 1
+              ? (minG[node] + maxG[node]) * 0.5
+              : (minB[node] + maxB[node]) * 0.5;
+        let s1R = 0, s1G = 0, s1B = 0, n1 = 0;
+        let s2R = 0, s2G = 0, s2B = 0, n2 = 0;
+        for (let i = l; i <= r; i++) {
+          const v = splitAxis === 0 ? colR[i] : splitAxis === 1 ? colG[i] : colB[i];
+          if (v <= splitVal) {
+            s1R += colR[i]; s1G += colG[i]; s1B += colB[i]; n1++;
+          } else {
+            s2R += colR[i]; s2G += colG[i]; s2B += colB[i]; n2++;
+          }
+        }
+        if (n1 > 0 && n2 > 0) {
+          const c1R = s1R / n1, c1G = s1G / n1, c1B = s1B / n1;
+          const c2R = s2R / n2, c2G = s2G / n2, c2B = s2B / n2;
+          let r1Sq = 0, r2Sq = 0;
+          for (let i = l; i <= r; i++) {
+            const v = splitAxis === 0 ? colR[i] : splitAxis === 1 ? colG[i] : colB[i];
+            if (v <= splitVal) {
+              const dSq = (colR[i] - c1R) ** 2 + (colG[i] - c1G) ** 2 + (colB[i] - c1B) ** 2;
+              if (dSq > r1Sq) r1Sq = dSq;
+            } else {
+              const dSq = (colR[i] - c2R) ** 2 + (colG[i] - c2G) ** 2 + (colB[i] - c2B) ** 2;
+              if (dSq > r2Sq) r2Sq = dSq;
+            }
+          }
+          sub1R[node] = c1R; sub1G[node] = c1G; sub1B[node] = c1B;
+          sub1Rad[node] = Math.sqrt(r1Sq) + 1e-4;
+          sub2R[node] = c2R; sub2G[node] = c2G; sub2B[node] = c2B;
+          sub2Rad[node] = Math.sqrt(r2Sq) + 1e-4;
+        } else {
+          sub1Rad[node] = 999;
+          sub2Rad[node] = 999;
+        }
       } else {
         ancRad[node] = 999;
+        sub1Rad[node] = 999;
+        sub2Rad[node] = 999;
       }
     };
     build(1, 0, padH - 1);
@@ -227,9 +301,17 @@ export function createColumnVerticalEnclosureIndex(
       ancG,
       ancB,
       ancRad,
+      sub1R,
+      sub1G,
+      sub1B,
+      sub1Rad,
+      sub2R,
+      sub2G,
+      sub2B,
+      sub2Rad,
       rgbCache: new Map<number, ColumnRgbCacheEntry>(),
-      maxColumnVisits: Math.max(8192, padH * 64),
-      columnVisits: 0,
+      maxQueryVisits,
+      queryVisits: 0,
     };
   };
 
@@ -240,7 +322,7 @@ export function createColumnVerticalEnclosureIndex(
     cg: number,
     cb: number,
   ): boolean => {
-    tree.columnVisits++;
+    tree.queryVisits++;
     if (onNodeVisit) onNodeVisit();
     const loR = tree.minR[node];
     const hiR = tree.maxR[node];
@@ -278,6 +360,19 @@ export function createColumnVerticalEnclosureIndex(
       const adb = cb - tree.ancB[node];
       if (Math.sqrt(adr * adr + adg * adg + adb * adb) + rAnc <= CORE_TOL) return true;
     }
+    const r1 = tree.sub1Rad[node];
+    const r2 = tree.sub2Rad[node];
+    if (r1 <= CORE_TOL && r2 <= CORE_TOL) {
+      const d1 = Math.sqrt(
+        (cr - tree.sub1R[node]) ** 2 + (cg - tree.sub1G[node]) ** 2 + (cb - tree.sub1B[node]) ** 2,
+      );
+      if (d1 + r1 <= CORE_TOL) {
+        const d2 = Math.sqrt(
+          (cr - tree.sub2R[node]) ** 2 + (cg - tree.sub2G[node]) ** 2 + (cb - tree.sub2B[node]) ** 2,
+        );
+        if (d2 + r2 <= CORE_TOL) return true;
+      }
+    }
     return false;
   };
 
@@ -293,7 +388,7 @@ export function createColumnVerticalEnclosureIndex(
     cb: number,
   ): number => {
     if (r < qLo || l > qHi) return -1;
-    if (tree.columnVisits >= tree.maxColumnVisits) return BUDGET_EXHAUSTED;
+    if (tree.queryVisits >= tree.maxQueryVisits) return BUDGET_EXHAUSTED;
     if (allWithinCoreTol(tree, node, cr, cg, cb)) return -1;
     if (l === r) {
       const dr = tree.colR[l] - cr;
@@ -326,7 +421,7 @@ export function createColumnVerticalEnclosureIndex(
     cb: number,
   ): number => {
     if (r < qLo || l > qHi) return -1;
-    if (tree.columnVisits >= tree.maxColumnVisits) return BUDGET_EXHAUSTED;
+    if (tree.queryVisits >= tree.maxQueryVisits) return BUDGET_EXHAUSTED;
     if (allWithinCoreTol(tree, node, cr, cg, cb)) return -1;
     if (l === r) {
       const dr = tree.colR[l] - cr;
@@ -389,13 +484,15 @@ export function createColumnVerticalEnclosureIndex(
       : -1;
   };
 
-  return (cx: number, cy: number, coreRgb: Rgb, haloRgb: Rgb): boolean => {
+  return (cx: number, cy: number, coreRgb: Rgb, haloRgb: Rgb): VerticalEnclosureVerdict => {
     const dx = cx - x0;
     let tree = colTrees[dx];
     if (!tree) {
       tree = buildColumnTree(cx);
       colTrees[dx] = tree;
     }
+    // Independent per-query budget so early high-entropy rows never starve later enclosed pockets.
+    tree.queryVisits = 0;
     const relY = cy - padY0;
     const cr = coreRgb[0];
     const cg = coreRgb[1];
@@ -408,31 +505,31 @@ export function createColumnVerticalEnclosureIndex(
       topIdx = entry.topIdx;
     } else if (entry && relY > entry.checkedUpTo) {
       const hit = searchLastOutside(tree, entry.checkedUpTo + 1, relY - 1, cr, cg, cb);
-      if (hit === BUDGET_EXHAUSTED) return false;
+      if (hit === BUDGET_EXHAUSTED) return 'budget-exhausted';
       topIdx = hit >= 0 ? hit : entry.topIdx;
       entry.topIdx = topIdx;
       entry.checkedUpTo = relY;
       entry.botIdx = -2;
     } else {
       const hit = searchLastOutside(tree, 0, relY - 1, cr, cg, cb);
-      if (hit === BUDGET_EXHAUSTED) return false;
+      if (hit === BUDGET_EXHAUSTED) return 'budget-exhausted';
       topIdx = hit;
       entry = { topIdx, botIdx: -2, checkedUpTo: relY };
       tree.rgbCache.set(key, entry);
     }
 
-    if (topIdx < 0) return false;
+    if (topIdx < 0) return 'not-enclosed';
     const tdr = tree.colR[topIdx] - haloRgb[0];
     const tdg = tree.colG[topIdx] - haloRgb[1];
     const tdb = tree.colB[topIdx] - haloRgb[2];
-    if (tdr * tdr + tdg * tdg + tdb * tdb > HALO_MATCH_TOL_SQ) return false;
+    if (tdr * tdr + tdg * tdg + tdb * tdb > HALO_MATCH_TOL_SQ) return 'not-enclosed';
 
     let botIdx: number;
     if (entry.botIdx !== -2 && relY < entry.botIdx) {
       botIdx = entry.botIdx;
     } else {
       const rawBot = searchFirstOutside(tree, relY + 1, padH - 1, cr, cg, cb);
-      if (rawBot === BUDGET_EXHAUSTED) return false;
+      if (rawBot === BUDGET_EXHAUSTED) return 'budget-exhausted';
       botIdx = rawBot < 0 ? padH : rawBot;
       entry.botIdx = botIdx;
       if (botIdx - 1 > entry.checkedUpTo) {
@@ -440,10 +537,10 @@ export function createColumnVerticalEnclosureIndex(
       }
     }
 
-    if (botIdx >= padH) return false;
+    if (botIdx >= padH) return 'not-enclosed';
     const bdr = tree.colR[botIdx] - haloRgb[0];
     const bdg = tree.colG[botIdx] - haloRgb[1];
     const bdb = tree.colB[botIdx] - haloRgb[2];
-    return bdr * bdr + bdg * bdg + bdb * bdb <= HALO_MATCH_TOL_SQ;
+    return bdr * bdr + bdg * bdg + bdb * bdb <= HALO_MATCH_TOL_SQ ? 'enclosed' : 'not-enclosed';
   };
 }

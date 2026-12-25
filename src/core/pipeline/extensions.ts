@@ -232,20 +232,10 @@ export function runExtensionsStage(
   let mergedFindingsDropped = 0;
   const revokedContrastPassAtomIds = new Set<string>();
 
-  const recordRevokedContrastPasses = (
-    verdicts: readonly ProbeVerdict[],
-    extraFindings?: readonly LayoutFinding[],
-  ): void => {
+  const recordRevokedContrastPasses = (verdicts: readonly ProbeVerdict[]): void => {
     for (const v of verdicts) {
       if (v.rule === 'low-contrast-text' && (v.state === 'failed' || v.state === 'unverified')) {
         if (v.subject.atomId) revokedContrastPassAtomIds.add(v.subject.atomId);
-      }
-    }
-    if (extraFindings) {
-      for (const f of extraFindings) {
-        if (f.rule === 'low-contrast-text' && f.subject.id) {
-          revokedContrastPassAtomIds.add(f.subject.id);
-        }
       }
     }
   };
@@ -314,7 +304,7 @@ export function runExtensionsStage(
     if (input.extendedChecks === true) {
       actionFindingsFromV2 = v2Res.findings;
       actionTruncatedFromV2 = v2Res.truncated;
-      recordRevokedContrastPasses(v2Res.probeVerdicts, v2Res.findings);
+      recordRevokedContrastPasses(v2Res.probeVerdicts);
       if (input.probeVerdictsOut) {
         for (const v of v2Res.probeVerdicts) input.probeVerdictsOut.push(v);
       }
@@ -347,7 +337,7 @@ export function runExtensionsStage(
     if (actRes.lineRectsTruncation) {
       recordLineRectsTruncation(actRes.lineRectsTruncation);
     }
-    recordRevokedContrastPasses(actRes.probeVerdicts, actRes.findings);
+    recordRevokedContrastPasses(actRes.probeVerdicts);
 
     if (input.probeVerdictsOut) {
       const allVerdicts: ProbeVerdict[] = [...covRes.verdicts, ...actRes.probeVerdicts];

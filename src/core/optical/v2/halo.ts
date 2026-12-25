@@ -60,6 +60,8 @@ export interface HaloContrastResult {
   readonly bins: readonly HaloBinSample[];
   /** Contract invariant: halo alone never fabricates a whole-text WCAG pass. */
   readonly provesWholeTextPass: false;
+  /** True when any vertical halo-enclosure query hit its per-query visit budget. */
+  readonly truncated?: boolean;
 }
 
 function isMasked(masks: readonly BadgeMask[] | undefined, x: number, y: number): boolean {
@@ -191,13 +193,14 @@ export function measureHaloAnnulusContrast(
   const enclosedPeakBins: Array<PeakCandidate | null> = new Array(binCount).fill(null);
 
   const explicitFg = options.foregroundRgb;
-  const isVerticallyEnclosedByHalo = createColumnVerticalEnclosureIndex(
+  const checkVerticallyEnclosedByHalo = createColumnVerticalEnclosureIndex(
     img,
     x0,
     roiW,
     padY0,
     padH,
   );
+  let verticalEnclosureTruncated = false;
 
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
@@ -244,17 +247,21 @@ export function measureHaloAnnulusContrast(
             dLeft >= 60 &&
             dRight >= 60 &&
             dCenterBg < rgbDist(leftHalo, distantBg) * 0.5 &&
-            (!prevEnc || enclosedContrast > prevEnc.dist) &&
-            isVerticallyEnclosedByHalo(x, y, rgb, leftHalo)
+            (!prevEnc || enclosedContrast > prevEnc.dist)
           ) {
-            enclosedPeakBins[binIdx] = {
-              x,
-              y,
-              rgb,
-              dist: enclosedContrast,
-              refBg: localColBg,
-              isEnclosedCore: true,
-            };
+            const verdict = checkVerticallyEnclosedByHalo(x, y, rgb, leftHalo);
+            if (verdict === 'enclosed') {
+              enclosedPeakBins[binIdx] = {
+                x,
+                y,
+                rgb,
+                dist: enclosedContrast,
+                refBg: localColBg,
+                isEnclosedCore: true,
+              };
+            } else if (verdict === 'budget-exhausted') {
+              verticalEnclosureTruncated = true;
+            }
           }
         }
       }
@@ -450,5 +457,6 @@ export function measureHaloAnnulusContrast(
     distantBg,
     bins,
     provesWholeTextPass: false,
+    ...(verticalEnclosureTruncated ? { truncated: true } : {}),
   };
 }
