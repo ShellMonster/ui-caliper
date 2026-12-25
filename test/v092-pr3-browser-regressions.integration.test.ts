@@ -585,72 +585,64 @@ describe('v0.9.2 PR 3 Browser Regressions (Chromium)', () => {
     }
   }, 30_000);
 
-  it('[R1-1] fullscreen <dialog>.showModal() falls back to offscreen redline when showPopover throws or beforetoggle calls preventDefault()', async () => {
-    const modalHtml = `<!doctype html>
-      <html><head><style>
-        ::backdrop { background: rgba(0,0,0,0.65); }
-        #modal {
-          position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none;
-          margin: 0; padding: 32px; border: none; background: #ffffff; box-sizing: border-box;
-        }
-      </style></head>
-      <body>
-        <dialog id="modal">
-          <div style="display:flex;gap:12px;align-items:center">
-            <button id="b1" style="height:36px;padding:0 16px;background:#fff;color:#111;border:1px solid #333">Save</button>
-            <button id="b2" style="height:40px;padding:0 16px;background:#fff;color:#111;border:1px solid #333">Cancel</button>
-          </div>
-        </dialog>
-        <script>document.getElementById('modal').showModal();</script>
-      </body></html>`;
-    routes.set('/r1-1-modal', { contentType: 'text/html; charset=utf-8', body: modalHtml });
+  it('[R1-1] fullscreen <dialog>.showModal() (light DOM & 510-<i> open ShadowRoot) falls back offscreen when showPopover throws or beforetoggle cancels', async () => {
+    const dialogStyle = `::backdrop{background:rgba(0,0,0,0.65)}#modal{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:32px;border:none;background:#fff;box-sizing:border-box}`;
+    const dialogMarkup = `<dialog id="modal"><div style="display:flex;gap:12px;align-items:center"><button id="b1" style="height:36px;padding:0 16px;background:#fff;color:#111;border:1px solid #333">Save</button><button id="b2" style="height:40px;padding:0 16px;background:#fff;color:#111;border:1px solid #333">Cancel</button></div></dialog>`;
+    const lightHtml = `<!doctype html><html><head><style>${dialogStyle}</style></head><body>${dialogMarkup}<script>document.getElementById('modal').showModal();</script></body></html>`;
+    const shadowHtml = `<!doctype html><html><body><div id="host"></div>${'<i></i>'.repeat(510)}<script>
+      const sr = document.getElementById('host').attachShadow({ mode: 'open' });
+      sr.innerHTML = ${JSON.stringify(`<style>${dialogStyle}</style>${dialogMarkup}`)};
+      sr.getElementById('modal').showModal();
+    </script></body></html>`;
+    routes.set('/r1-1-modal', { contentType: 'text/html; charset=utf-8', body: lightHtml });
+    routes.set('/r1-1-shadow-modal', { contentType: 'text/html; charset=utf-8', body: shadowHtml });
     const dir = createTempDir();
 
-    // Case A: showPopover() throws
-    const throwRes = await scanUrls({
-      urls: [`${baseUrl}/r1-1-modal`],
-      viewports: VP_640,
-      captureScreenshots: 'always',
-      captureCrops: true,
-      outDir: join(dir, 'throw'),
-      beforeScan: async (page) => {
-        await page.evaluate(() => {
-          HTMLCanvasElement.prototype.showPopover = () => {
-            throw new DOMException('blocked', 'NotAllowedError');
-          };
-        });
-      },
-    });
-    expect(throwRes.results[0].imageErrors ?? []).toEqual([]);
-    expect(countRedlineAccentPixels(readFileSync(throwRes.results[0].screenshotPath!)).amber).toBeGreaterThan(500);
-    expect(countRedlineAccentPixels(readFileSync(throwRes.results[0].crops![0].screenshotPath)).amber).toBeGreaterThan(500);
+    const hooks: Array<readonly [string, (page: import('playwright').Page) => Promise<void>]> = [
+      [
+        'throw',
+        async (page) => {
+          await page.evaluate(() => {
+            HTMLCanvasElement.prototype.showPopover = () => {
+              throw new DOMException('blocked', 'NotAllowedError');
+            };
+          });
+        },
+      ],
+      [
+        'cancel',
+        async (page) => {
+          await page.evaluate(() => {
+            document.addEventListener(
+              'beforetoggle',
+              (ev) => {
+                if ((ev.target as Element | null)?.getAttribute('data-spatial-redline-layer') === 'true') {
+                  ev.preventDefault();
+                }
+              },
+              true,
+            );
+          });
+        },
+      ],
+    ];
 
-    // Case B: beforetoggle cancels opening via preventDefault()
-    const cancelRes = await scanUrls({
-      urls: [`${baseUrl}/r1-1-modal`],
-      viewports: VP_640,
-      captureScreenshots: 'always',
-      captureCrops: true,
-      outDir: join(dir, 'cancel'),
-      beforeScan: async (page) => {
-        await page.evaluate(() => {
-          document.addEventListener(
-            'beforetoggle',
-            (ev) => {
-              const target = ev.target as Element | null;
-              if (target?.getAttribute('data-spatial-redline-layer') === 'true') {
-                ev.preventDefault();
-              }
-            },
-            true,
-          );
+    for (const [routeKey, routePath] of [['light', '/r1-1-modal'], ['shadow510', '/r1-1-shadow-modal']] as const) {
+      for (const [hookName, beforeScan] of hooks) {
+        const res = await scanUrls({
+          urls: [`${baseUrl}${routePath}`],
+          viewports: VP_640,
+          captureScreenshots: 'always',
+          captureCrops: true,
+          outDir: join(dir, `${routeKey}-${hookName}`),
+          beforeScan,
         });
-      },
-    });
-    expect(cancelRes.results[0].imageErrors ?? []).toEqual([]);
-    expect(countRedlineAccentPixels(readFileSync(cancelRes.results[0].screenshotPath!)).amber).toBeGreaterThan(500);
-    expect(countRedlineAccentPixels(readFileSync(cancelRes.results[0].crops![0].screenshotPath)).amber).toBeGreaterThan(500);
-  }, 45_000);
+        expect(res.results[0].imageErrors ?? [], `${routeKey}-${hookName}`).toEqual([]);
+        expect(countRedlineAccentPixels(readFileSync(res.results[0].screenshotPath!)).amber, `${routeKey}-${hookName} overview`).toBeGreaterThan(500);
+        expect(countRedlineAccentPixels(readFileSync(res.results[0].crops![0].screenshotPath)).amber, `${routeKey}-${hookName} crop`).toBeGreaterThan(500);
+      }
+    }
+  }, 60_000);
 
   it('[R1-2] real Chromium 2100-A placeholder alpha->beta on non-stable div > input stays unverified (never false resolved)', async () => {
     const makeHtml = (suffix: string, inputHeight: number) => `<!doctype html>
