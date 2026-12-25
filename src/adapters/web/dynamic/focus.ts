@@ -178,8 +178,48 @@ function computeFocusAddedOutwardEdges(
   return { top, right, bottom, left };
 }
 
-function readElementFocusStyleInBrowser(sel: string): RawFocusVisualStyle | undefined {
-  const el = document.querySelector(sel);
+function readElementFocusStyleInBrowser(args: {
+  readonly sel: string;
+  readonly targetRect?: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
+}): RawFocusVisualStyle | undefined {
+  let el: Element | null = null;
+  try {
+    const matches = document.querySelectorAll(args.sel);
+    if (matches.length === 1) {
+      el = matches[0];
+    } else if (matches.length > 1) {
+      let bestScore = Number.POSITIVE_INFINITY;
+      const cap = Math.min(matches.length, 32);
+      for (let i = 0; i < cap; i++) {
+        const m = matches[i];
+        const cs = window.getComputedStyle(m);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        const r = m.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (!args.targetRect) {
+          el = m;
+          break;
+        }
+        const dist =
+          Math.abs(r.left - args.targetRect.left) +
+          Math.abs(r.top - args.targetRect.top) +
+          Math.abs(r.right - args.targetRect.right) +
+          Math.abs(r.bottom - args.targetRect.bottom);
+        if (dist < bestScore) {
+          bestScore = dist;
+          el = m;
+        }
+      }
+      if (!el) el = matches[0];
+    }
+  } catch {
+    el = null;
+  }
   if (!el) return undefined;
   const cs = window.getComputedStyle(el);
   return {
@@ -299,14 +339,19 @@ export async function runFocusProbe(
     ),
   );
   const clipPadPx = Math.max(4, Math.min(24, Math.floor(options.clipPadPx ?? 10)));
-  // Always inspect actual browser devicePixelRatio regardless of caller's scaleFactor
+  // Always inspect actual browser devicePixelRatio and scroll offset regardless of caller's scaleFactor
   // so physical screenshot pixel budgets can never be bypassed by passing `scaleFactor: 1` on DPR2+!
-  const browserDpr = await page
+  const browserMetrics = await page
     .evaluate(() => {
       const dpr = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
-      return Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+      return {
+        dpr: Number.isFinite(dpr) && dpr > 0 ? dpr : 1,
+        scrollX: typeof window !== 'undefined' && Number.isFinite(window.scrollX) ? window.scrollX : 0,
+        scrollY: typeof window !== 'undefined' && Number.isFinite(window.scrollY) ? window.scrollY : 0,
+      };
     })
-    .catch(() => 1);
+    .catch(() => ({ dpr: 1, scrollX: 0, scrollY: 0 }));
+  const browserDpr = browserMetrics.dpr;
   const requestedScale =
     options.scaleFactor !== undefined && Number.isFinite(options.scaleFactor) && options.scaleFactor > 0
       ? options.scaleFactor
@@ -406,11 +451,47 @@ export async function runFocusProbe(
 
       let nodeId = 0;
       try {
-        const q = (await cdp.send('DOM.querySelector', {
+        const qa = (await cdp.send('DOM.querySelectorAll', {
           nodeId: rootNodeId,
           selector: candidate.selector,
-        })) as { nodeId?: number };
-        nodeId = q.nodeId ?? 0;
+        })) as { nodeIds?: number[] };
+        const matchedIds = Array.isArray(qa.nodeIds)
+          ? qa.nodeIds.filter((id) => typeof id === 'number' && id > 0)
+          : [];
+        if (matchedIds.length === 1) {
+          nodeId = matchedIds[0];
+        } else if (matchedIds.length > 1) {
+          let bestId = 0;
+          let bestDist = Number.POSITIVE_INFINITY;
+          const cap = Math.min(matchedIds.length, 24);
+          for (let mi = 0; mi < cap; mi++) {
+            const cid = matchedIds[mi];
+            try {
+              const box = (await cdp.send('DOM.getBoxModel', { nodeId: cid })) as {
+                model?: { border?: number[] };
+              };
+              const qd = box.model?.border;
+              if (!qd || qd.length < 8) continue;
+              const bLeft = Math.min(qd[0], qd[2], qd[4], qd[6]) - browserMetrics.scrollX;
+              const bRight = Math.max(qd[0], qd[2], qd[4], qd[6]) - browserMetrics.scrollX;
+              const bTop = Math.min(qd[1], qd[3], qd[5], qd[7]) - browserMetrics.scrollY;
+              const bBottom = Math.max(qd[1], qd[3], qd[5], qd[7]) - browserMetrics.scrollY;
+              if (bRight - bLeft <= 0 || bBottom - bTop <= 0) continue;
+              const dist =
+                Math.abs(bLeft - candidate.targetRect.left) +
+                Math.abs(bTop - candidate.targetRect.top) +
+                Math.abs(bRight - candidate.targetRect.right) +
+                Math.abs(bBottom - candidate.targetRect.bottom);
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestId = cid;
+              }
+            } catch {
+              // Unrendered/hidden node (`display:none`) throws on getBoxModel — skip it!
+            }
+          }
+          nodeId = bestId > 0 ? bestId : matchedIds[0];
+        }
       } catch {
         nodeId = 0;
       }
@@ -440,9 +521,19 @@ export async function runFocusProbe(
         height: clipRect.height,
       };
 
+      const styleQueryArgs = {
+        sel: candidate.selector,
+        targetRect: {
+          left: candidate.targetRect.left,
+          top: candidate.targetRect.top,
+          right: candidate.targetRect.right,
+          bottom: candidate.targetRect.bottom,
+        },
+      };
+
       // A: Baseline capture + read resting outline/box-shadow styles (strictly read-only)
       const restingStyle = await page
-        .evaluate(readElementFocusStyleInBrowser, candidate.selector)
+        .evaluate(readElementFocusStyleInBrowser, styleQueryArgs)
         .catch(() => undefined);
       const pngA = await page.screenshot({ clip, animations: 'disabled' });
 
@@ -456,7 +547,7 @@ export async function runFocusProbe(
 
       // Read focused outline/box-shadow strictly read-only while `:focus-visible` is forced
       const focusedStyle = await page
-        .evaluate(readElementFocusStyleInBrowser, candidate.selector)
+        .evaluate(readElementFocusStyleInBrowser, styleQueryArgs)
         .catch(() => undefined);
       const expectedOutwardRingEdges = computeFocusAddedOutwardEdges(restingStyle, focusedStyle);
 

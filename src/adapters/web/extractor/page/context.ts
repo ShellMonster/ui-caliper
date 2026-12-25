@@ -439,7 +439,22 @@ export function createExtractorContext(options: BrowserExtractOptions = {}): Ext
     }
     if (el.id) return `#${escapeCssId(el.id, el.ownerDocument?.defaultView)}`;
     const aria = el.getAttribute('aria-label');
-    if (aria) return `${el.tagName.toLowerCase()}[aria-label="${aria.slice(0, 40)}"]`;
+    if (aria && aria.length <= 40) {
+      const escAria = aria.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const ariaSel = `${el.tagName.toLowerCase()}[aria-label="${escAria}"]`;
+      const root = el.getRootNode();
+      const queryRoot =
+        root === document || isShadowRootInRealm(root)
+          ? (root as Document | ShadowRoot)
+          : document;
+      try {
+        if (queryRoot.querySelector(ariaSel) === el) {
+          return ariaSel;
+        }
+      } catch {
+        // Fall back to structural selector when attribute contains unusual selector syntax
+      }
+    }
     const parts: string[] = [];
     let cur: HTMLElement | null = el;
     let depth = 0;

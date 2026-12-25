@@ -155,11 +155,26 @@ export async function runCoverageOnPage<T>(
     }
 
     if (plannedFolds <= 1) {
+      const pos = await page
+        .evaluate(() => ({
+          scrollX: Math.max(0, Math.round(window.scrollX || 0)),
+          scrollY: Math.max(0, Math.round(window.scrollY || 0)),
+          documentHeight: Math.max(
+            0,
+            Math.round(
+              Math.max(
+                document.documentElement?.scrollHeight ?? 0,
+                document.body?.scrollHeight ?? 0,
+              ),
+            ),
+          ),
+        }))
+        .catch(() => ({ scrollX: 0, scrollY: 0, documentHeight: 0 }));
       const step: FoldStepRecord = {
         foldIndex: 0,
-        scrollX: 0,
-        scrollY: 0,
-        documentHeight: 0,
+        scrollX: pos.scrollX,
+        scrollY: pos.scrollY,
+        documentHeight: pos.documentHeight,
         stickyTopInset: 0,
         stickyBottomInset: 0,
         netStepPx: 0,
@@ -169,7 +184,7 @@ export async function runCoverageOnPage<T>(
         steps: [step],
         observations: [obs],
         stopReason: 'completed-requested-folds',
-        restoredScroll: { x: 0, y: 0 },
+        restoredScroll: { x: pos.scrollX, y: pos.scrollY },
         scrolled: false,
       };
     } else {

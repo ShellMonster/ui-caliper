@@ -17,23 +17,35 @@ const MAX_CRITICAL_WIDTH = MAX_MEDIA_CRITICAL_WIDTH;
  */
 const MEDIA_INITIAL_FONT_SIZE_PX = 16;
 
-function toPx(value: number, unit: string): number | null {
+function toExactPx(value: number, unit: string): number | null {
   if (!Number.isFinite(value) || value <= 0) return null;
   const u = unit.toLowerCase();
-  if (u === 'px') return Math.round(value);
-  if (u === 'em' || u === 'rem') return Math.round(value * MEDIA_INITIAL_FONT_SIZE_PX);
+  if (u === 'px') return value;
+  if (u === 'em' || u === 'rem') return value * MEDIA_INITIAL_FONT_SIZE_PX;
   return null;
 }
 
 function extractWidthsFromMediaText(mediaText: string, targetSet: Set<number>): void {
-  const pushCritical = (px: number | null, delta: -1 | 1): void => {
+  const pushPair = (a: number, b: number): void => {
+    if (a >= MIN_CRITICAL_WIDTH && a <= MAX_CRITICAL_WIDTH) targetSet.add(a);
+    if (b >= MIN_CRITICAL_WIDTH && b <= MAX_CRITICAL_WIDTH) targetSet.add(b);
+  };
+
+  /**
+   * Aligns integer viewport sampling pairs with `window.matchMedia` transitions for fractional values:
+   * - `>=` / `min-width`: match at `ceil(px)`, miss at `ceil(px) - 1`
+   * - `<=` / `max-width`: match at `floor(px)`, miss at `floor(px) + 1`
+   * - `>`: match at `floor(px) + 1`, miss at `floor(px)`
+   * - `<`: match at `ceil(px) - 1`, miss at `ceil(px)`
+   */
+  const pushForOp = (px: number | null, op: '>=' | '<=' | '>' | '<'): void => {
     if (px === null) return;
-    if (px >= MIN_CRITICAL_WIDTH && px <= MAX_CRITICAL_WIDTH) {
-      targetSet.add(px);
-    }
-    const adjacent = px + delta;
-    if (adjacent >= MIN_CRITICAL_WIDTH && adjacent <= MAX_CRITICAL_WIDTH) {
-      targetSet.add(adjacent);
+    if (op === '>=' || op === '<') {
+      const c = Math.ceil(px);
+      pushPair(c, c - 1);
+    } else {
+      const f = Math.floor(px);
+      pushPair(f, f + 1);
     }
   };
 
@@ -42,24 +54,27 @@ function extractWidthsFromMediaText(mediaText: string, targetSet: Set<number>): 
   let match: RegExpExecArray | null;
   while ((match = classicRe.exec(mediaText)) !== null) {
     const kind = match[1].toLowerCase();
-    const px = toPx(Number(match[2]), match[3]);
-    pushCritical(px, kind === 'min-width' ? -1 : 1);
+    const px = toExactPx(Number(match[2]), match[3]);
+    pushForOp(px, kind === 'min-width' ? '>=' : '<=');
   }
 
   // Range syntax: (width >= 768px), (width <= 1023px), (width > 768px), (width < 768px)
   const rangeRightRe = /\bwidth\s*(>=|<=|>|<)\s*([0-9]+(?:\.[0-9]+)?)\s*(px|em|rem)\b/gi;
   while ((match = rangeRightRe.exec(mediaText)) !== null) {
-    const op = match[1];
-    const px = toPx(Number(match[2]), match[3]);
-    pushCritical(px, op === '>=' || op === '<' ? -1 : 1);
+    const op = match[1] as '>=' | '<=' | '>' | '<';
+    const px = toExactPx(Number(match[2]), match[3]);
+    pushForOp(px, op);
   }
 
   // Reversed range syntax: (768px <= width), (1024px >= width)
   const rangeLeftRe = /\b([0-9]+(?:\.[0-9]+)?)\s*(px|em|rem)\s*(<=|>=|<|>)\s*width\b/gi;
   while ((match = rangeLeftRe.exec(mediaText)) !== null) {
-    const px = toPx(Number(match[1]), match[2]);
+    const px = toExactPx(Number(match[1]), match[2]);
     const op = match[3];
-    pushCritical(px, op === '<=' || op === '>' ? -1 : 1);
+    // Reverse operator so `width <op> px` holds: `px <= width` <=> `width >= px`, etc.
+    const normalizedOp: '>=' | '<=' | '>' | '<' =
+      op === '<=' ? '>=' : op === '>=' ? '<=' : op === '<' ? '>' : '<';
+    pushForOp(px, normalizedOp);
   }
 }
 

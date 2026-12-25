@@ -43,6 +43,37 @@ export interface StateComparisonResult {
   readonly totalObservations: number;
 }
 
+export function mergeDynamicComparisonResults(
+  base: StateComparisonResult | undefined,
+  patch: {
+    readonly focusEvaluations?: readonly FocusProbeEvaluation[];
+    readonly responsiveSweep?: ResponsiveSweepAnalysis;
+    readonly lockShift?: LockShiftComparison;
+  },
+): StateComparisonResult {
+  const headingInversions = base?.headingInversions ?? [];
+  const gridHoles = base?.gridHoles ?? [];
+  const focusProbes = patch.focusEvaluations ?? base?.focusProbes;
+  const responsiveSweep = patch.responsiveSweep ?? base?.responsiveSweep;
+  const lockShift = patch.lockShift ?? base?.lockShift;
+  const totalObservations =
+    headingInversions.length +
+    gridHoles.length +
+    (responsiveSweep ? responsiveSweep.fractures.length + responsiveSweep.crushes.length : 0) +
+    (lockShift?.detected ? 1 : 0) +
+    (focusProbes ? focusProbes.filter((f) => f.state === 'clipped').length : 0);
+  return {
+    affectsScore: false,
+    affectsGate: false,
+    headingInversions,
+    gridHoles,
+    ...(responsiveSweep ? { responsiveSweep } : {}),
+    ...(lockShift ? { lockShift } : {}),
+    ...(focusProbes ? { focusProbes } : {}),
+    totalObservations,
+  };
+}
+
 /**
  * Pure multi-state & structural comparator composing independent non-scoring observations:
  * - `heading-hierarchy-inversion`

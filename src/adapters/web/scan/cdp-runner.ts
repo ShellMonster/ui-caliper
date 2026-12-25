@@ -42,12 +42,13 @@ export async function runReadOnlyCdpPlan(
     const timings = newTimings();
     const started = performance.now();
     const deadline = createTargetDeadline(navTimeoutMs, started);
-    const lease = await acquireReadOnlyCdpLease({
-      cdpUrl: plan.cdpUrl!,
-      targetUrlMatch: url,
-      timeoutMs: navTimeoutMs,
-    });
+    let lease: Awaited<ReturnType<typeof acquireReadOnlyCdpLease>> | undefined;
     try {
+      lease = await acquireReadOnlyCdpLease({
+        cdpUrl: plan.cdpUrl!,
+        targetUrlMatch: url,
+        timeoutMs: navTimeoutMs,
+      });
       const page: Page = lease.page;
       const pageInfo = await page.evaluate(() => ({
         width: Math.max(200, Math.round(window.innerWidth || 1280)),
@@ -103,7 +104,7 @@ export async function runReadOnlyCdpPlan(
       results.push(view);
     } finally {
       deadline.dispose();
-      await lease.release();
+      await lease?.release();
     }
   }
 

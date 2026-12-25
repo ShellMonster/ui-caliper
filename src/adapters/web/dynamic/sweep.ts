@@ -231,6 +231,7 @@ export async function runResponsiveSweep(
     }
   } finally {
     await page.setViewportSize(originalViewport).catch(() => {});
+    await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
   }
 
   const fractures = detectSweepFractures(widthMetrics, lang);

@@ -336,38 +336,9 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
               verifyMainDocument(main, options.allowHttpErrorStatus);
               deadline.setPhase('analysis');
 
-              const dynamicRes =
-                foldIndex === 0 && (options.focusProbe === true || options.responsiveSweep === true)
-                  ? await dispatchDynamicProbes(page, {
-                      focusProbe: options.focusProbe === true,
-                      responsiveSweep: options.responsiveSweep === true,
-                      folds: plan.folds,
-                      exploreLayers: options.exploreLayers,
-                      cdpUrl: options.cdpUrl,
-                      lang: resolvedLang,
-                      collectDynamicFn: collectDynamic,
-                      ...(options.focusProbe === true
-                        ? {
-                            focusOptions: {
-                              targets: selectFocusProbeTargets(extracted.atoms),
-                              viewport: extracted.viewport,
-                              scaleFactor: 2,
-                              occlusionMasks: extracted.opticalOcclusions,
-                            },
-                          }
-                        : {}),
-                      ...(options.responsiveSweep === true
-                        ? {
-                            sweepOptions: {
-                              height: vp.height,
-                              analyzerOptions: options.analyzerOptions,
-                            },
-                          }
-                        : {}),
-                    })
-                  : undefined;
-              let focusResult = dynamicRes?.focus;
-              const sweepResult = dynamicRes?.sweep;
+              const shouldRunDynamicProbes =
+                foldIndex === 0 &&
+                (options.focusProbe === true || options.responsiveSweep === true);
 
               const filePrefix =
                 options.colorScheme === undefined && plannedFolds === 1
@@ -383,7 +354,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                 cropFilePrefix: prefix,
               });
               const layerBudgetTruncated =
-                multiLayerEnabled && maxChildLayers < desiredChildLayers;
+                foldIndex === 0 && multiLayerEnabled && maxChildLayers < desiredChildLayers;
               const authRedirect = detectAuthRedirect(url, main.url, resolvedLang);
               const sharedEnhancedFields = {
                 coverageMode: plan.coverageMode,
@@ -407,6 +378,8 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                   runEnhancedHooks ||
                   options.focusProbe === true ||
                   options.responsiveSweep === true,
+                ...(options.focusProbe === true ? { focusProbeEnabled: true } : {}),
+                ...(options.responsiveSweep === true ? { responsiveSweepEnabled: true } : {}),
                 forceProvenance: true,
               };
               const base = await measureView(
@@ -427,9 +400,44 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                   planned: totalPlannedObservations,
                   hasConsentWall: consent.detected && !consent.dismissed,
                   extraOpticalOcclusions: consent.isolationRects,
-                  focusEvaluations: focusResult?.evaluations,
-                  focusReferences: focusResult?.referenceItems,
-                  responsiveSweep: sweepResult?.analysis,
+                  ...(shouldRunDynamicProbes
+                    ? {
+                        runAfterBaselineCapture: async () => {
+                          const dynamicRes = await dispatchDynamicProbes(page, {
+                            focusProbe: options.focusProbe === true,
+                            responsiveSweep: options.responsiveSweep === true,
+                            folds: plan.folds,
+                            exploreLayers: options.exploreLayers,
+                            cdpUrl: options.cdpUrl,
+                            lang: resolvedLang,
+                            collectDynamicFn: collectDynamic,
+                            ...(options.focusProbe === true
+                              ? {
+                                  focusOptions: {
+                                    targets: selectFocusProbeTargets(extracted.atoms),
+                                    viewport: extracted.viewport,
+                                    scaleFactor: 2,
+                                    occlusionMasks: extracted.opticalOcclusions,
+                                  },
+                                }
+                              : {}),
+                            ...(options.responsiveSweep === true
+                              ? {
+                                  sweepOptions: {
+                                    height: vp.height,
+                                    analyzerOptions: options.analyzerOptions,
+                                  },
+                                }
+                              : {}),
+                          });
+                          return {
+                            focusEvaluations: dynamicRes.focus?.evaluations,
+                            focusReferences: dynamicRes.focus?.referenceItems,
+                            responsiveSweep: dynamicRes.sweep?.analysis,
+                          };
+                        },
+                      }
+                    : {}),
                 },
               );
               if (!deadline.isExpired() && !page.isClosed()) {
@@ -485,7 +493,6 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                   initialFailures,
                 });
               }
-              focusResult = undefined;
             },
           },
           {
@@ -566,6 +573,8 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
             planKey: `web:${vp.id}:${vp.width}x${vp.height}:${scheme ?? 'no-preference'}:f${plannedFolds}`,
             ordinal: failedOrd,
             planned: totalPlannedObservations,
+            ...(options.focusProbe === true ? { focusProbeEnabled: true } : {}),
+            ...(options.responsiveSweep === true ? { responsiveSweepEnabled: true } : {}),
             complete: false,
           },
         );
@@ -621,32 +630,54 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
       return targetResults;
     };
 
-    // Bound simultaneous DPR=2 frame area as well as page count; preserve planned slot ordering.
+    // Sliding pixel-quota scheduler: bounds simultaneous DPR=2 frame area and concurrency
+    // while immediately backfilling freed slots and preserving deterministic planned slot order.
     const resultsByGroup: ScanView[][] = new Array(groups.length);
-    let batch: Promise<void>[] = [];
-    let pixels = 0;
-    const flush = async () => {
-      await Promise.all(batch);
-      batch = [];
-      pixels = 0;
-    };
-    for (let groupIdx = 0; groupIdx < groups.length; groupIdx++) {
-      const group = groups[groupIdx];
-      const cost = group.viewport.width * group.viewport.height * 4;
-      if (
-        batch.length > 0 &&
-        (shared || batch.length >= concurrency || pixels + cost > MAX_PNG_PIXELS)
-      ) {
-        await flush();
-      }
-      batch.push(
-        scanGroup(group, groupIdx).then((groupViews) => {
-          resultsByGroup[groupIdx] = groupViews;
-        }),
-      );
-      pixels += cost;
+    const effectiveConcurrency = shared ? 1 : Math.max(1, concurrency);
+    if (groups.length > 0) {
+      let nextIdx = 0;
+      let inFlightCount = 0;
+      let inFlightPixels = 0;
+      let completed = 0;
+      await new Promise<void>((resolveAll, rejectAll) => {
+        let settled = false;
+        const pump = () => {
+          if (settled) return;
+          if (completed === groups.length) {
+            settled = true;
+            resolveAll();
+            return;
+          }
+          while (nextIdx < groups.length && inFlightCount < effectiveConcurrency) {
+            const groupIdx = nextIdx;
+            const group = groups[groupIdx];
+            const cost = group.viewport.width * group.viewport.height * 4;
+            if (inFlightCount > 0 && inFlightPixels + cost > MAX_PNG_PIXELS) {
+              break;
+            }
+            nextIdx++;
+            inFlightCount++;
+            inFlightPixels += cost;
+            void scanGroup(group, groupIdx).then(
+              (groupViews) => {
+                resultsByGroup[groupIdx] = groupViews;
+                inFlightCount--;
+                inFlightPixels -= cost;
+                completed++;
+                pump();
+              },
+              (err) => {
+                if (!settled) {
+                  settled = true;
+                  rejectAll(err);
+                }
+              },
+            );
+          }
+        };
+        pump();
+      });
     }
-    await flush();
     for (const groupViews of resultsByGroup) {
       if (groupViews) results.push(...groupViews);
     }

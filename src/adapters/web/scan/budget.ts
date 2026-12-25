@@ -277,6 +277,7 @@ export function createTargetDeadline(
   const expire = () => {
     if (expired) return;
     expired = true;
+    clearTimeout(deadline);
     controller.abort(timeoutError());
     onExpireClose?.();
     rejectCallback(controller.signal.reason);

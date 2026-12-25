@@ -1,6 +1,10 @@
 import { analyzeAdvisories } from '../advisories/run.js';
 import { attachRootCausesToFindings } from '../attribution/resolve.js';
-import { compareStates, type StateComparisonResult } from '../dynamic/compare.js';
+import {
+  compareStates,
+  mergeDynamicComparisonResults,
+  type StateComparisonResult,
+} from '../dynamic/compare.js';
 import { intersectBoxRects, round2 } from '../geometry.js';
 import { pickLang } from '../i18n.js';
 import { runActionTextContrast } from '../optical/v2/action-text.js';
@@ -507,20 +511,11 @@ export function runExtensionsStage(
       atoms: l0.retainedAtoms,
       focusEvaluations: input.focusEvaluations,
     });
-    const sweep = input.responsiveSweep ?? baseCmp.responsiveSweep;
-    const lockShift = input.lockShift ?? baseCmp.lockShift;
-    const totalObservations =
-      baseCmp.headingInversions.length +
-      baseCmp.gridHoles.length +
-      (sweep ? sweep.fractures.length + sweep.crushes.length : 0) +
-      (lockShift?.detected ? 1 : 0) +
-      (baseCmp.focusProbes ? baseCmp.focusProbes.filter((f) => f.state === 'clipped').length : 0);
-    comparisons = {
-      ...baseCmp,
-      ...(sweep ? { responsiveSweep: sweep } : {}),
-      ...(lockShift ? { lockShift } : {}),
-      totalObservations,
-    };
+    comparisons = mergeDynamicComparisonResults(baseCmp, {
+      focusEvaluations: input.focusEvaluations,
+      responsiveSweep: input.responsiveSweep,
+      lockShift: input.lockShift,
+    });
   }
 
   let advisories: AdvisoryResult | undefined;

@@ -111,6 +111,59 @@ export function buildAnalysisCoverage(
   };
 }
 
+const MAX_GUIDELINE_ITEMS = 20;
+
+/**
+ * Non-destructively merges opt-in L1 reference items (e.g., focus readability references)
+ * into an existing `GuidelineAnalysis`, preserving `profile-mismatch` / `unit-mismatch` skips.
+ */
+export function mergeL1GuidelineReferences(
+  existing: GuidelineAnalysis | undefined,
+  platform: keyof typeof PLATFORM_PROFILES,
+  l1References: readonly FocusReadabilityReferenceItem[] | undefined,
+): GuidelineAnalysis | undefined {
+  let guidelinesOut: GuidelineAnalysis | undefined = existing;
+  const hasIncompatibleGuidelineProfile =
+    guidelinesOut !== undefined &&
+    guidelinesOut.state === 'skipped' &&
+    (guidelinesOut.skipReason === 'profile-mismatch' ||
+      guidelinesOut.skipReason === 'unit-mismatch');
+  if (l1References && l1References.length > 0 && !hasIncompatibleGuidelineProfile) {
+    if (guidelinesOut) {
+      const { skipReason: _staleSkip, ...restGuidelines } = guidelinesOut;
+      const mergedItems = [...guidelinesOut.items, ...l1References];
+      const overflow = Math.max(0, mergedItems.length - MAX_GUIDELINE_ITEMS);
+      guidelinesOut = {
+        ...restGuidelines,
+        version: 2,
+        state: 'measured',
+        items: overflow > 0 ? mergedItems.slice(0, MAX_GUIDELINE_ITEMS) : mergedItems,
+        coverage: {
+          ...guidelinesOut.coverage,
+          eligible: guidelinesOut.coverage.eligible + 1,
+          evaluated: guidelinesOut.coverage.evaluated + 1,
+          truncated: guidelinesOut.coverage.truncated + overflow,
+        },
+      };
+    } else {
+      const overflow = Math.max(0, l1References.length - MAX_GUIDELINE_ITEMS);
+      guidelinesOut = {
+        version: 2,
+        profile: PLATFORM_PROFILES[platform],
+        state: 'measured',
+        items: overflow > 0 ? l1References.slice(0, MAX_GUIDELINE_ITEMS) : [...l1References],
+        coverage: {
+          eligible: 1,
+          evaluated: 1,
+          skipped: 0,
+          truncated: overflow,
+        },
+      };
+    }
+  }
+  return guidelinesOut;
+}
+
 /**
  * Assembles the final `RailGridAnalysis` from L0 output, coverage,
  * optional L1/L2 standards, dynamic comparisons, and L3 advisories.
@@ -193,46 +246,11 @@ export function assemblePipelineAnalysis(
     coverage: effectiveCoverage,
   };
 
-  const MAX_GUIDELINE_ITEMS = 20;
-  let guidelinesOut: GuidelineAnalysis | undefined = standards?.guidelines;
-  const hasIncompatibleGuidelineProfile =
-    guidelinesOut !== undefined &&
-    guidelinesOut.state === 'skipped' &&
-    (guidelinesOut.skipReason === 'profile-mismatch' ||
-      guidelinesOut.skipReason === 'unit-mismatch');
-  if (l1References && l1References.length > 0 && !hasIncompatibleGuidelineProfile) {
-    if (guidelinesOut) {
-      const { skipReason: _staleSkip, ...restGuidelines } = guidelinesOut;
-      const mergedItems = [...guidelinesOut.items, ...l1References];
-      const overflow = Math.max(0, mergedItems.length - MAX_GUIDELINE_ITEMS);
-      guidelinesOut = {
-        ...restGuidelines,
-        version: 2,
-        state: 'measured',
-        items: overflow > 0 ? mergedItems.slice(0, MAX_GUIDELINE_ITEMS) : mergedItems,
-        coverage: {
-          ...guidelinesOut.coverage,
-          eligible: guidelinesOut.coverage.eligible + 1,
-          evaluated: guidelinesOut.coverage.evaluated + 1,
-          truncated: guidelinesOut.coverage.truncated + overflow,
-        },
-      };
-    } else {
-      const overflow = Math.max(0, l1References.length - MAX_GUIDELINE_ITEMS);
-      guidelinesOut = {
-        version: 2,
-        profile: PLATFORM_PROFILES[ctx.platform],
-        state: 'measured',
-        items: overflow > 0 ? l1References.slice(0, MAX_GUIDELINE_ITEMS) : [...l1References],
-        coverage: {
-          eligible: 1,
-          evaluated: 1,
-          skipped: 0,
-          truncated: overflow,
-        },
-      };
-    }
-  }
+  const guidelinesOut = mergeL1GuidelineReferences(
+    standards?.guidelines,
+    ctx.platform,
+    l1References,
+  );
 
   return {
     ...baseResult,

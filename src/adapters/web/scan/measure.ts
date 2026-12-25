@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { Page } from 'playwright';
 import { CaliperSession } from '../../../core/advisories/consistency.js';
-import { classifyUnscorableReason } from '../../../core/coverage/classify.js';
 import type { PixelFallbackProjection } from '../../../core/coverage/render-evidence.js';
+import { mergeDynamicComparisonResults } from '../../../core/dynamic/compare.js';
 import type { FocusProbeEvaluation } from '../../../core/dynamic/focus.js';
 import type { LockShiftComparison } from '../../../core/dynamic/lock-shift.js';
 import type { ResponsiveSweepAnalysis } from '../../../core/dynamic/sweep.js';
 import { normalizeReportLang } from '../../../core/i18n.js';
 import { validateAdvisoryProfileOption } from '../../../core/options-validation.js';
 import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
-import { analyzePixelFallback } from '../../../core/pixel-fallback.js';
+import { mergeL1GuidelineReferences } from '../../../core/pipeline/assemble.js';
 import { MAX_PNG_DIMENSION, MAX_PNG_PIXELS } from '../../../core/png-codec.js';
 import type { RailGridAnalysis } from '../../../core/types/analysis.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
@@ -41,6 +41,13 @@ import {
   MIN_SCREENSHOT_BUDGET_MS,
   needsCleanPixelCapture,
 } from './images.js';
+import { evaluateZeroAtomFallback } from './zero-atom.js';
+
+export interface PostBaselineDynamicResult {
+  readonly focusEvaluations?: readonly FocusProbeEvaluation[];
+  readonly focusReferences?: readonly FocusReadabilityReferenceItem[];
+  readonly responsiveSweep?: ResponsiveSweepAnalysis;
+}
 
 export interface ExtractViewV2Flags {
   readonly extendedChecks?: boolean;
@@ -77,9 +84,16 @@ export interface MeasureEnhancedMeta {
   readonly focusEvaluations?: readonly FocusProbeEvaluation[];
   readonly focusReferences?: readonly FocusReadabilityReferenceItem[];
   readonly responsiveSweep?: ResponsiveSweepAnalysis;
+  readonly focusProbeEnabled?: boolean;
+  readonly responsiveSweepEnabled?: boolean;
   readonly lockShift?: LockShiftComparison;
   readonly enableComparisons?: boolean;
   readonly forceProvenance?: boolean;
+  /**
+   * Optional dynamic probe callback executed strictly AFTER baseline DOM extraction,
+   * clean optical screenshot capture, baseline analysis, and baseline redline/crop screenshots.
+   */
+  readonly runAfterBaselineCapture?: () => Promise<PostBaselineDynamicResult | undefined>;
 }
 
 export async function extractView(
@@ -167,8 +181,10 @@ export function buildViewProvenance(
     ...(enhanced?.allowServiceWorkers ? { allowServiceWorkers: true } : {}),
     mobileEmulation: Boolean(enhanced?.mobileEmulation),
     ...(options.opticalV2 ? { opticalV2: true } : {}),
-    ...(enhanced?.focusEvaluations ? { focusProbe: true } : {}),
-    ...(enhanced?.responsiveSweep ? { responsiveSweep: true } : {}),
+    ...(enhanced?.focusProbeEnabled || enhanced?.focusEvaluations ? { focusProbe: true } : {}),
+    ...(enhanced?.responsiveSweepEnabled || enhanced?.responsiveSweep
+      ? { responsiveSweep: true }
+      : {}),
     ...(options.rootCause ? { rootCause: true } : {}),
     advisories: advisoriesMode,
     ...(options.analyzerOptions?.surface ? { surface: options.analyzerOptions.surface } : {}),
@@ -195,81 +211,6 @@ export function buildViewProvenance(
     key: observationKey,
     effectiveConfig,
   };
-}
-
-async function probeZeroAtomSurfaceHints(page: Page): Promise<{
-  readonly hasCanvas: boolean;
-  readonly hasWebgl: boolean;
-  readonly hasVideo: boolean;
-  readonly hasScripts: boolean;
-  readonly hasAuthForm: boolean;
-  readonly hasBotChallengeMarkers: boolean;
-  readonly hasCrossOriginMainIframe: boolean;
-  readonly visibleTextSample: string;
-}> {
-  return page
-    .evaluate(() => {
-      const canvases = document.querySelectorAll('canvas');
-      let hasCanvas = canvases.length > 0;
-      let hasWebgl = false;
-      for (let i = 0; i < canvases.length && i < 8; i++) {
-        const c = canvases[i] as HTMLCanvasElement;
-        if (c.getAttribute('data-engine') || c.className.toLowerCase().includes('webgl')) {
-          hasWebgl = true;
-        }
-        try {
-          if (c.getContext('webgl2') || c.getContext('webgl')) hasWebgl = true;
-        } catch {
-          // ignore
-        }
-      }
-      const hasVideo = document.querySelectorAll('video').length > 0;
-      const hasScripts = document.scripts.length > 0;
-      const hasAuthForm = Boolean(document.querySelector('input[type="password"]'));
-      const hasBotChallengeMarkers = Boolean(
-        document.querySelector(
-          'iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], .cf-turnstile, .g-recaptcha, .h-captcha, #challenge-form',
-        ),
-      );
-      let hasCrossOriginMainIframe = false;
-      const iframes = document.querySelectorAll('iframe');
-      const vw = window.innerWidth || 1;
-      const vh = window.innerHeight || 1;
-      for (let i = 0; i < iframes.length && i < 8; i++) {
-        const ifr = iframes[i];
-        const r = ifr.getBoundingClientRect();
-        if (r.width >= vw * 0.5 && r.height >= vh * 0.4) {
-          try {
-            if (!ifr.contentDocument) hasCrossOriginMainIframe = true;
-          } catch {
-            hasCrossOriginMainIframe = true;
-          }
-        }
-      }
-      const visibleTextSample = (document.body?.innerText || document.body?.textContent || '')
-        .trim()
-        .slice(0, 600);
-      return {
-        hasCanvas,
-        hasWebgl,
-        hasVideo,
-        hasScripts,
-        hasAuthForm,
-        hasBotChallengeMarkers,
-        hasCrossOriginMainIframe,
-        visibleTextSample,
-      };
-    })
-    .catch(() => ({
-      hasCanvas: false,
-      hasWebgl: false,
-      hasVideo: false,
-      hasScripts: false,
-      hasAuthForm: false,
-      hasBotChallengeMarkers: false,
-      hasCrossOriginMainIframe: false,
-      visibleTextSample: '',
-    }));
 }
 
 export async function measureView(
@@ -320,7 +261,7 @@ export async function measureView(
   const isolateWatermarks = enhanced?.readOnlyCdp ? false : options.isolateWatermarks;
   const effectiveIsolation = enhanced?.readOnlyCdp ? undefined : isolation;
 
-  const { decodedScreenshot, scaleFactor, watermarksIsolated, opticalSkipReason } = await timed(
+  const opticalCapture = await timed(
     timings,
     'imageMs',
     async (): Promise<Awaited<ReturnType<typeof captureDecodedForOpticalIfNeeded>>> => {
@@ -364,6 +305,8 @@ export async function measureView(
       }
     },
   );
+  let decodedScreenshot = opticalCapture.decodedScreenshot;
+  const { scaleFactor, watermarksIsolated, opticalSkipReason } = opticalCapture;
 
   const rawPageUrl = page.url();
   const safeRequestedUrl = sanitizeRouteUrlForProvenance(enhanced?.requestedUrl ?? rawPageUrl);
@@ -383,6 +326,19 @@ export async function measureView(
       ? [...(extracted.opticalOcclusions ?? []), ...enhanced.extraOpticalOcclusions]
       : extracted.opticalOcclusions;
 
+  let resolvedScrollX = enhanced?.scrollX;
+  let resolvedScrollY = enhanced?.scrollY;
+  if (resolvedScrollX === undefined || resolvedScrollY === undefined) {
+    const scrollPos = await page
+      .evaluate(() => ({
+        x: Math.max(0, Math.round(window.scrollX || 0)),
+        y: Math.max(0, Math.round(window.scrollY || 0)),
+      }))
+      .catch(() => ({ x: 0, y: 0 }));
+    if (resolvedScrollX === undefined) resolvedScrollX = scrollPos.x;
+    if (resolvedScrollY === undefined) resolvedScrollY = scrollPos.y;
+  }
+
   const observationKey: ExtractedPageContext['key'] = {
     ordinal: enhanced?.ordinal ?? 1,
     requested: safeRequestedUrl,
@@ -395,8 +351,8 @@ export async function measureView(
     motion: 'no-preference',
     step: 0,
     fold: enhanced?.foldIndex ?? 0,
-    scrollX: enhanced?.scrollX ?? 0,
-    scrollY: enhanced?.scrollY ?? 0,
+    scrollX: resolvedScrollX,
+    scrollY: resolvedScrollY,
     layerPath: layer ? [layer.id] : ['base'],
   };
 
@@ -502,55 +458,25 @@ export async function measureView(
   const title = await page.title().catch(() => '');
 
   if (coverageMode === 'enhanced' && extracted.atoms.length === 0) {
-    const hints = await probeZeroAtomSurfaceHints(page);
-    let nonUniformInkRatio: number | undefined;
-    if (decodedScreenshot) {
-      const fb = analyzePixelFallback(decodedScreenshot, {
-        hasCanvas: hints.hasCanvas,
-        hasWebgl: hints.hasWebgl,
-        hasVideo: hints.hasVideo,
-        scaleFactor,
-      });
-      nonUniformInkRatio = fb.nonUniformInkRatio;
-      pixelFallback = {
-        state: 'measured',
-        data: {
-          dominantSurface: fb.dominantSurface,
-          nonUniformInkRatio: fb.nonUniformInkRatio,
-          ...(fb.estimatedContentBounds
-            ? { estimatedContentBounds: fb.estimatedContentBounds }
-            : {}),
-        },
-        truncated: false,
-      };
-    } else {
-      pixelFallback = {
-        state: 'not-run',
-        reason: opticalSkipReason ?? 'no-screenshot',
-      };
-    }
-
-    const cls = classifyUnscorableReason({
+    const fbRes = await evaluateZeroAtomFallback({
+      page,
+      decodedScreenshot,
+      opticalSkipReason,
+      scaleFactor,
       atomCount: extracted.atoms.length,
       domNodesVisited: extracted.stats.domNodesVisited,
       httpStatus: enhanced?.httpStatus,
       title,
-      visibleTextSample: hints.visibleTextSample,
       redirectedFrom: enhanced?.redirectedFrom,
-      effectiveUrl: safeEffectiveUrl,
-      hasAuthForm: hints.hasAuthForm,
+      safeEffectiveUrl,
       hasConsentWall: enhanced?.hasConsentWall,
-      hasBotChallengeMarkers: hints.hasBotChallengeMarkers,
-      hasCrossOriginMainIframe: hints.hasCrossOriginMainIframe,
-      hasCanvas: hints.hasCanvas,
-      hasWebgl: hints.hasWebgl,
-      hasScripts: hints.hasScripts,
-      nonUniformInkRatio,
     });
-    if (cls.unscorable && cls.reason) {
-      unscorableReason = cls.reason;
-    }
+    pixelFallback = fbRes.pixelFallback;
+    unscorableReason = fbRes.unscorableReason;
   }
+
+  // Release full-frame decoded pixel buffer before running baseline screenshots or dynamic probes.
+  decodedScreenshot = undefined;
 
   let screenshotPath: string | undefined;
   let crops: FindingCropArtifact[] | undefined;
@@ -620,29 +546,68 @@ export async function measureView(
     imageErrors.push(errorText(budget.signal.reason));
   }
 
+  // Step 5–6: Execute dynamic probes AFTER clean baseline capture/screenshots and attach
+  // comparisons + L1 references non-destructively without altering baseline findings or gridScore.
+  let postDynamic: PostBaselineDynamicResult | undefined;
+  if (enhanced?.runAfterBaselineCapture && !budget?.signal.aborted && !page.isClosed()) {
+    postDynamic = await enhanced.runAfterBaselineCapture();
+    if (postDynamic) {
+      const nextComparisons =
+        postDynamic.focusEvaluations !== undefined || postDynamic.responsiveSweep !== undefined
+          ? mergeDynamicComparisonResults(analysis.comparisons, {
+              focusEvaluations: postDynamic.focusEvaluations,
+              responsiveSweep: postDynamic.responsiveSweep,
+              lockShift: enhanced.lockShift,
+            })
+          : analysis.comparisons;
+      const nextGuidelines =
+        postDynamic.focusReferences && postDynamic.focusReferences.length > 0
+          ? mergeL1GuidelineReferences(analysis.guidelines, 'web', postDynamic.focusReferences)
+          : analysis.guidelines;
+      if (nextComparisons !== analysis.comparisons || nextGuidelines !== analysis.guidelines) {
+        analysis = {
+          ...analysis,
+          ...(nextComparisons ? { comparisons: nextComparisons } : {}),
+          ...(nextGuidelines ? { guidelines: nextGuidelines } : {}),
+        };
+      }
+    }
+  }
+
+  const effectiveEnhanced: MeasureEnhancedMeta | undefined = postDynamic
+    ? {
+        ...enhanced,
+        ...(postDynamic.focusEvaluations ? { focusEvaluations: postDynamic.focusEvaluations } : {}),
+        ...(postDynamic.focusReferences ? { focusReferences: postDynamic.focusReferences } : {}),
+        ...(postDynamic.responsiveSweep ? { responsiveSweep: postDynamic.responsiveSweep } : {}),
+      }
+    : enhanced;
+
   const isEnhancedOrExtended =
     extendedChecks ||
     opticalV2 ||
     rootCause ||
+    effectiveEnhanced?.focusProbeEnabled === true ||
+    effectiveEnhanced?.responsiveSweepEnabled === true ||
     coverageMode === 'enhanced' ||
     advisoriesMode === 'craft' ||
     advisoriesMode === 'ai-slop' ||
     advisoriesMode === 'all' ||
     options.analyzerOptions?.layoutSpec?.version === 2 ||
-    enhanced?.forceProvenance === true ||
-    enhanced?.colorScheme !== undefined ||
-    (enhanced?.totalFolds !== undefined && enhanced.totalFolds > 1) ||
-    enhanced?.focusEvaluations !== undefined ||
-    enhanced?.responsiveSweep !== undefined ||
-    enhanced?.readOnlyCdp === true;
+    effectiveEnhanced?.forceProvenance === true ||
+    effectiveEnhanced?.colorScheme !== undefined ||
+    (effectiveEnhanced?.totalFolds !== undefined && effectiveEnhanced.totalFolds > 1) ||
+    effectiveEnhanced?.focusEvaluations !== undefined ||
+    effectiveEnhanced?.responsiveSweep !== undefined ||
+    effectiveEnhanced?.readOnlyCdp === true;
 
   const sessionFingerprint = isEnhancedOrExtended
     ? await computeSessionPartitionFingerprint({
         page,
         rawPageUrl,
-        readOnlyCdp: enhanced?.readOnlyCdp,
-        storageStateKeys: enhanced?.storageStateKeys,
-        localStorageInitKeys: enhanced?.localStorageInitKeys,
+        readOnlyCdp: effectiveEnhanced?.readOnlyCdp,
+        storageStateKeys: effectiveEnhanced?.storageStateKeys,
+        localStorageInitKeys: effectiveEnhanced?.localStorageInitKeys,
       })
     : undefined;
 
@@ -665,7 +630,7 @@ export async function measureView(
           viewComplete,
           urlFingerprint,
           sessionFingerprint,
-          enhanced,
+          effectiveEnhanced,
         )
       : undefined;
 

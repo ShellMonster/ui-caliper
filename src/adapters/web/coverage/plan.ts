@@ -256,7 +256,9 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
       break;
     }
     let targetSlotsUsed = 0;
-    const targetDemand = schemes.length * viewports.length * folds * requestedLayerSlots;
+    // Overlay layer exploration only executes on fold 0; subsequent folds consume 1 slot each.
+    const slotsPerViewportScheme = requestedLayerSlots + Math.max(0, folds - 1);
+    const targetDemand = schemes.length * viewports.length * slotsPerViewportScheme;
     if (targetDemand > maxObservations) {
       truncated = true;
     }
@@ -276,8 +278,9 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
             truncated = true;
             break;
           }
-          const grantedLayerSlots = Math.min(requestedLayerSlots, remainingSlots);
-          if (grantedLayerSlots < requestedLayerSlots) {
+          const foldRequestedSlots = fold === 0 ? requestedLayerSlots : 1;
+          const grantedLayerSlots = Math.min(foldRequestedSlots, remainingSlots);
+          if (grantedLayerSlots < foldRequestedSlots) {
             truncated = true;
           }
           observations.push({
