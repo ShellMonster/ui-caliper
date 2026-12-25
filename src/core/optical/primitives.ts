@@ -237,18 +237,68 @@ export function rgbDist(
   const dr = a[0] - b[0];
   const dg = a[1] - b[1];
   const db = a[2] - b[2];
-  return Math.hypot(dr, dg, db);
+  return Math.sqrt(dr * dr + dg * dg + db * db);
+}
+
+/**
+ * Allocation-free squared RGB Euclidean distance for pre-clamped integer pixel coordinates.
+ */
+export function rgbDistSqAt(img: PixelImage, x: number, y: number, ref: Rgb): number {
+  const idx = (y * img.width + x) * 4;
+  const d = img.data;
+  const dr = d[idx] - ref[0];
+  const dg = d[idx + 1] - ref[1];
+  const db = d[idx + 2] - ref[2];
+  return dr * dr + dg * dg + db * db;
 }
 
 export function medianRgb(
   samples: readonly (readonly [number, number, number])[],
 ): [number, number, number] {
   if (samples.length === 0) return [255, 255, 255];
+  if (samples.length === 1) return [samples[0][0], samples[0][1], samples[0][2]];
+
   const rs = samples.map((s) => s[0]).sort((a, b) => a - b);
   const gs = samples.map((s) => s[1]).sort((a, b) => a - b);
   const bs = samples.map((s) => s[2]).sort((a, b) => a - b);
   const mid = Math.floor(samples.length / 2);
-  return [rs[mid], gs[mid], bs[mid]];
+  const mr = rs[mid];
+  const mg = gs[mid];
+  const mb = bs[mid];
+
+  // Never synthesize a non-existent RGB tuple by combining independent channel medians.
+  // Pick the real sampled pixel closest to the channel-wise median (breaking distance ties
+  // deterministically by relative luminance median so multi-color samples never invert WCAG).
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  let tied: (readonly [number, number, number])[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const dr = s[0] - mr;
+    const dg = s[1] - mg;
+    const db = s[2] - mb;
+    const dSq = dr * dr + dg * dg + db * db;
+    if (dSq === 0) return [s[0], s[1], s[2]];
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      tied = [s];
+    } else if (dSq === bestDistSq) {
+      tied.push(s);
+    }
+  }
+
+  if (tied.length === 1) {
+    return [tied[0][0], tied[0][1], tied[0][2]];
+  }
+  tied.sort(
+    (a, b) =>
+      0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2] -
+        (0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2]) ||
+      a[0] - b[0] ||
+      a[1] - b[1] ||
+      a[2] - b[2],
+  );
+  const chosen = tied[Math.floor((tied.length - 1) / 2)];
+  return [chosen[0], chosen[1], chosen[2]];
 }
 
 export function extractRawText(atom: VisualAtom): string {

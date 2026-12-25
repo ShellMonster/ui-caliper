@@ -191,26 +191,119 @@ export function measureHaloAnnulusContrast(
 
   const explicitFg = options.foregroundRgb;
 
+  type VerticalSpanEntry = {
+    topY: number;
+    topRgb: Rgb | null;
+    botY: number;
+    botRgb: Rgb | null;
+  };
+  type VerticalSegmentBox = {
+    topY: number;
+    botY: number;
+    minR: number;
+    maxR: number;
+    minG: number;
+    maxG: number;
+    minB: number;
+    maxB: number;
+  };
+  const colExactCache: Array<Map<number, VerticalSpanEntry> | undefined> = new Array(roiW);
+  const colLastSeg: Array<VerticalSegmentBox | undefined> = new Array(roiW);
+
   const isVerticallyEnclosedByHalo = (
     cx: number,
     cy: number,
     coreRgb: Rgb,
     haloRgb: Rgb,
   ): boolean => {
-    let topFound = false;
-    for (let sy = cy - 1; sy >= padY0; sy--) {
+    const dx = cx - x0;
+    const colorKey = (coreRgb[0] << 16) | (coreRgb[1] << 8) | coreRgb[2];
+    let exactMap = colExactCache[dx];
+    const cached = exactMap?.get(colorKey);
+    if (cached && cy > cached.topY && cy < cached.botY) {
+      return (
+        cached.topRgb !== null &&
+        cached.botRgb !== null &&
+        rgbDist(cached.topRgb, haloRgb) <= 40 &&
+        rgbDist(cached.botRgb, haloRgb) <= 40
+      );
+    }
+
+    let startUp = cy - 1;
+    let startDown = cy + 1;
+    let minR = coreRgb[0];
+    let maxR = coreRgb[0];
+    let minG = coreRgb[1];
+    let maxG = coreRgb[1];
+    let minB = coreRgb[2];
+    let maxB = coreRgb[2];
+
+    const prevSeg = colLastSeg[dx];
+    if (prevSeg && cy > prevSeg.topY && cy < prevSeg.botY) {
+      const dr = Math.max(Math.abs(coreRgb[0] - prevSeg.minR), Math.abs(coreRgb[0] - prevSeg.maxR));
+      const dg = Math.max(Math.abs(coreRgb[1] - prevSeg.minG), Math.abs(coreRgb[1] - prevSeg.maxG));
+      const db = Math.max(Math.abs(coreRgb[2] - prevSeg.minB), Math.abs(coreRgb[2] - prevSeg.maxB));
+      if (dr * dr + dg * dg + db * db <= 32 * 32) {
+        startUp = prevSeg.topY;
+        startDown = prevSeg.botY;
+        if (prevSeg.minR < minR) minR = prevSeg.minR;
+        if (prevSeg.maxR > maxR) maxR = prevSeg.maxR;
+        if (prevSeg.minG < minG) minG = prevSeg.minG;
+        if (prevSeg.maxG > maxG) maxG = prevSeg.maxG;
+        if (prevSeg.minB < minB) minB = prevSeg.minB;
+        if (prevSeg.maxB > maxB) maxB = prevSeg.maxB;
+      }
+    }
+
+    let topY = padY0 - 1;
+    let topRgb: Rgb | null = null;
+    for (let sy = startUp; sy >= padY0; sy--) {
       const p = rgbAt(img, cx, sy);
-      if (rgbDist(p, coreRgb) <= 32) continue;
-      topFound = rgbDist(p, haloRgb) <= 40;
+      if (rgbDist(p, coreRgb) <= 32) {
+        if (p[0] < minR) minR = p[0];
+        if (p[0] > maxR) maxR = p[0];
+        if (p[1] < minG) minG = p[1];
+        if (p[1] > maxG) maxG = p[1];
+        if (p[2] < minB) minB = p[2];
+        if (p[2] > maxB) maxB = p[2];
+        continue;
+      }
+      topY = sy;
+      topRgb = p;
       break;
     }
-    if (!topFound) return false;
-    for (let sy = cy + 1; sy < padY1; sy++) {
+
+    let botY = padY1;
+    let botRgb: Rgb | null = null;
+    for (let sy = startDown; sy < padY1; sy++) {
       const p = rgbAt(img, cx, sy);
-      if (rgbDist(p, coreRgb) <= 32) continue;
-      return rgbDist(p, haloRgb) <= 40;
+      if (rgbDist(p, coreRgb) <= 32) {
+        if (p[0] < minR) minR = p[0];
+        if (p[0] > maxR) maxR = p[0];
+        if (p[1] < minG) minG = p[1];
+        if (p[1] > maxG) maxG = p[1];
+        if (p[2] < minB) minB = p[2];
+        if (p[2] > maxB) maxB = p[2];
+        continue;
+      }
+      botY = sy;
+      botRgb = p;
+      break;
     }
-    return false;
+
+    if (!exactMap) {
+      exactMap = new Map();
+      colExactCache[dx] = exactMap;
+    }
+    exactMap.set(colorKey, { topY, topRgb, botY, botRgb });
+    colLastSeg[dx] = { topY, botY, minR, maxR, minG, maxG, minB, maxB };
+
+    return (
+      topRgb !== null &&
+      botRgb !== null &&
+      rgbDist(topRgb, haloRgb) <= 40 &&
+      rgbDist(botRgb, haloRgb) <= 40
+    );
   };
 
   for (let y = y0; y < y1; y++) {

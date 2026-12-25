@@ -2,7 +2,7 @@ import { wcagContrastRatio } from '../geometry.js';
 import type { PixelImage } from '../png-codec.js';
 import { sdRoundedBox } from '../spatial-index.js';
 import type { VisualAtom } from '../types/atom.js';
-import { isInBadgeMask, medianRgb, rgbAt, rgbDist } from './primitives.js';
+import { isInBadgeMask, medianRgb, rgbAt, rgbDist, rgbDistSqAt } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
 export interface PillContourBounds {
@@ -75,6 +75,8 @@ export function buildSafeRowContours(
   const pillHalfWPx = pillW / 2;
   const pillHalfHPx = pillH / 2;
 
+  const bgDiffThresholdSq = opts.bgDiffThreshold * opts.bgDiffThreshold;
+  const inkDiffThresholdSq = opts.inkDiffThreshold * opts.inkDiffThreshold;
   for (let row = 0; row < scanH; row++) {
     const y = scanTop + row;
     let rLeft = scanLeft;
@@ -112,14 +114,14 @@ export function buildSafeRowContours(
     if (hasDistinctSurface) {
       let foundL = -1;
       for (let x = pillLeftPx; x < pillRightPx; x++) {
-        if (rgbDist(rgbAt(img, x, y), outerBg) >= opts.bgDiffThreshold) {
+        if (rgbDistSqAt(img, x, y, outerBg) >= bgDiffThresholdSq) {
           foundL = x;
           break;
         }
       }
       let foundR = -1;
       for (let x = pillRightPx - 1; x >= pillLeftPx; x--) {
-        if (rgbDist(rgbAt(img, x, y), outerBg) >= opts.bgDiffThreshold) {
+        if (rgbDistSqAt(img, x, y, outerBg) >= bgDiffThresholdSq) {
           foundR = x + 1;
           break;
         }
@@ -136,12 +138,12 @@ export function buildSafeRowContours(
       if (hasAnyHorizBorder && inCornerZone) {
         let innerL = foundL;
         const limitL = Math.min(foundR, foundL + maxCornerWalkPx);
-        while (innerL < limitL && rgbDist(rgbAt(img, innerL, y), pillBg) >= opts.bgDiffThreshold) {
+        while (innerL < limitL && rgbDistSqAt(img, innerL, y, pillBg) >= bgDiffThresholdSq) {
           innerL++;
         }
         let innerR = foundR;
         const limitR = Math.max(innerL, foundR - maxCornerWalkPx);
-        while (innerR > limitR && rgbDist(rgbAt(img, innerR - 1, y), pillBg) >= opts.bgDiffThreshold) {
+        while (innerR > limitR && rgbDistSqAt(img, innerR - 1, y, pillBg) >= bgDiffThresholdSq) {
           innerR--;
         }
         if (innerL >= limitL || innerR <= limitR) {
@@ -185,9 +187,9 @@ export function buildSafeRowContours(
       const rR = rowSafeRight[row] - edgeZoneX;
       for (let x = rL; x < rR; x++) {
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-        const d = rgbDist(rgbAt(img, x, y), pillBg);
-        if (d >= opts.inkDiffThreshold) {
-          intHist[Math.min(442, Math.round(d))]++;
+        const dSq = rgbDistSqAt(img, x, y, pillBg);
+        if (dSq >= inkDiffThresholdSq) {
+          intHist[Math.min(442, Math.round(Math.sqrt(dSq)))]++;
           intCount++;
         }
       }

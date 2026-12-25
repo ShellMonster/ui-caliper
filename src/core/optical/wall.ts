@@ -7,6 +7,7 @@ import {
   medianRgb,
   rgbAt,
   rgbDist,
+  rgbDistSqAt,
   type BadgeMask,
 } from './primitives.js';
 
@@ -83,13 +84,14 @@ export function probePillWallAndFill(
   const midXStart = rawX0 + Math.floor(rawW * 0.25);
   const midXEnd = Math.max(midXStart + 1, rawX1 - Math.floor(rawW * 0.25));
   const midBandW = midXEnd - midXStart;
+  const bgDiffThresholdSq = bgDiffThreshold * bgDiffThreshold;
 
   let pillTopPx = -1;
   let pillBottomPx = -1;
   for (let y = rawY0; y < rawY1; y++) {
     let diffCount = 0;
     for (let x = midXStart; x < midXEnd; x++) {
-      if (rgbDist(rgbAt(img, x, y), outerBg) >= bgDiffThreshold) {
+      if (rgbDistSqAt(img, x, y, outerBg) >= bgDiffThresholdSq) {
         diffCount++;
       }
     }
@@ -115,7 +117,7 @@ export function probePillWallAndFill(
     for (let x = rawX0; x < rawX1; x++) {
       let diffCount = 0;
       for (let y = midYStart; y < midYEnd; y++) {
-        if (rgbDist(rgbAt(img, x, y), outerBg) >= bgDiffThreshold) {
+        if (rgbDistSqAt(img, x, y, outerBg) >= bgDiffThresholdSq) {
           diffCount++;
         }
       }

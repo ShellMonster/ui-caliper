@@ -233,26 +233,50 @@ export function measurePillOpticalDetails(
     const foreignBgSamples: Rgb[] = [];
     const fgRef = textV.contrastFgRgb;
     const step = Math.max(1, Math.floor(s));
+    const imgData = img.data;
+    const imgW = img.width;
+    const bgR = pillBg[0];
+    const bgG = pillBg[1];
+    const bgB = pillBg[2];
+    const fgR = fgRef ? fgRef[0] : 0;
+    const fgG = fgRef ? fgRef[1] : 0;
+    const fgB = fgRef ? fgRef[2] : 0;
     for (let y = ty0; y < ty1; y += step) {
       const row = y - scanTop;
       const xStart = Math.max(tx0, rowSafeLeft[row] + 1);
       const xEnd = Math.min(tx1, rowSafeRight[row] - 1);
+      const rowOff = y * imgW;
       for (let x = xStart; x < xEnd; x += step) {
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-        const c = rgbAt(img, x, y);
-        const maxN = Math.max(
-          rgbDist(c, rgbAt(img, x - 1, y)),
-          rgbDist(c, rgbAt(img, x + 1, y)),
-          rgbDist(c, rgbAt(img, x, y - 1)),
-          rgbDist(c, rgbAt(img, x, y + 1)),
-        );
-        if (maxN > 10) continue;
+        const pIdx = (rowOff + x) * 4;
+        const r = imgData[pIdx];
+        const g = imgData[pIdx + 1];
+        const b = imgData[pIdx + 2];
+        const lIdx = pIdx - 4;
+        const rIdx = pIdx + 4;
+        const uIdx = pIdx - imgW * 4;
+        const dIdx = pIdx + imgW * 4;
+        const dL =
+          (r - imgData[lIdx]) ** 2 + (g - imgData[lIdx + 1]) ** 2 + (b - imgData[lIdx + 2]) ** 2;
+        if (dL > 100) continue;
+        const dR =
+          (r - imgData[rIdx]) ** 2 + (g - imgData[rIdx + 1]) ** 2 + (b - imgData[rIdx + 2]) ** 2;
+        if (dR > 100) continue;
+        const dU =
+          (r - imgData[uIdx]) ** 2 + (g - imgData[uIdx + 1]) ** 2 + (b - imgData[uIdx + 2]) ** 2;
+        if (dU > 100) continue;
+        const dD =
+          (r - imgData[dIdx]) ** 2 + (g - imgData[dIdx + 1]) ** 2 + (b - imgData[dIdx + 2]) ** 2;
+        if (dD > 100) continue;
         flatCount++;
-        const dBg = rgbDist(c, pillBg);
-        if (dBg <= 12) {
+        const dBgSq = (r - bgR) ** 2 + (g - bgG) ** 2 + (b - bgB) ** 2;
+        if (dBgSq <= 144) {
           matchingFlat++;
-        } else if (dBg >= 24 && (!fgRef || rgbDist(c, fgRef) > 36)) {
-          foreignBgSamples.push(c);
+        } else if (
+          dBgSq >= 576 &&
+          (!fgRef || (r - fgR) ** 2 + (g - fgG) ** 2 + (b - fgB) ** 2 > 1296)
+        ) {
+          foreignBgSamples.push([r, g, b]);
         }
       }
     }

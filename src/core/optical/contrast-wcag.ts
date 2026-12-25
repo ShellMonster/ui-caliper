@@ -51,17 +51,28 @@ export function resolveBinnedContrastOutcome(
   minThreshold: number,
 ): BinnedContrastOutcome | undefined {
   if (peaks.length === 0) return undefined;
-  const fgMedian = medianRgb(peaks.map((p) => p.rgb));
+  const fgSeed = medianRgb(peaks.map((p) => p.rgb));
   // Only a common foreground across at least two thirds of bins can prove a pass.
-  const supported = peaks.filter((p) => rgbDist(p.rgb, fgMedian) <= 32);
+  const supported = peaks.filter((p) => rgbDist(p.rgb, fgSeed) <= 32);
   if (supported.length * 3 >= peaks.length * 2) {
-    const fgRgb = medianRgb(supported.map((p) => p.rgb));
-    return { ratio: wcagContrastRatio(fgRgb, bgRgb), fgRgb };
+    // Select a real sampled foreground pixel ordered by actual contrast ratio against bgRgb
+    // (never synthesizing an artificial RGB color from independent channel medians).
+    const ranked = supported
+      .map((p) => ({ rgb: p.rgb, ratio: wcagContrastRatio(p.rgb, bgRgb) }))
+      .sort(
+        (a, b) =>
+          a.ratio - b.ratio ||
+          a.rgb[0] - b.rgb[0] ||
+          a.rgb[1] - b.rgb[1] ||
+          a.rgb[2] - b.rgb[2],
+      );
+    const chosen = ranked[Math.floor((ranked.length - 1) / 2)];
+    return { ratio: chosen.ratio, fgRgb: chosen.rgb };
   }
   // Thin antialiased strokes can lack color consensus. If even the
   // highest-contrast peak fails, report that conservative estimate.
   let bestRatio = 0;
-  let bestRgb: Rgb = fgMedian;
+  let bestRgb: Rgb = fgSeed;
   for (const p of peaks) {
     const r = wcagContrastRatio(p.rgb, bgRgb);
     if (r > bestRatio) {

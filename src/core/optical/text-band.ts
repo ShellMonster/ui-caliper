@@ -4,7 +4,7 @@ import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit } from '../types/base.js';
 import type { PillContourBounds } from './contour.js';
 import { minimumContrastRatio, resolveBinnedContrastOutcome } from './contrast-wcag.js';
-import { isInBadgeMask, rgbAt, rgbDist, type Rgb } from './primitives.js';
+import { isInBadgeMask, rgbDistSqAt, type Rgb } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
 export interface VerticalBandMeasurement {
@@ -55,8 +55,11 @@ export function measureVerticalBounds(
   let maxRowInk = 0;
   let minSdfPx = Number.POSITIVE_INFINITY;
   const rowProfile = new Int32Array(scanH);
-  const inkBins: Array<{ dist: number; rgb: Rgb }> = [];
+  const inkBins: Array<{ distSq: number; rgb: Rgb }> = [];
   let sampleCount = 0;
+  const inkThresholdSq = inkThreshold * inkThreshold;
+  const imgData = img.data;
+  const imgW = img.width;
 
   for (let row = 0; row < scanH; row++) {
     const y = scanTop + row;
@@ -69,9 +72,8 @@ export function measureVerticalBounds(
     let lastBin = -1;
     for (let x = xStart; x < xEnd; x++) {
       if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-      const pxRgb = rgbAt(img, x, y);
-      const dist = rgbDist(pxRgb, pillBg);
-      if (dist >= inkThreshold) {
+      const distSq = rgbDistSqAt(img, x, y, pillBg);
+      if (distSq >= inkThresholdSq) {
         rowCount++;
         if (rowFirstX === -1) rowFirstX = x;
         rowLastX = x;
@@ -81,7 +83,10 @@ export function measureVerticalBounds(
             sampleCount++;
             lastBin = bin;
           }
-          if (!inkBins[bin] || dist > inkBins[bin].dist) inkBins[bin] = { dist, rgb: pxRgb };
+          if (!inkBins[bin] || distSq > inkBins[bin].distSq) {
+            const pIdx = (y * imgW + x) * 4;
+            inkBins[bin] = { distSq, rgb: [imgData[pIdx], imgData[pIdx + 1], imgData[pIdx + 2]] };
+          }
         }
       }
     }
@@ -150,7 +155,7 @@ export function measureVerticalBounds(
   const contrastOutcome =
     collectContrast && sampleCount >= 6
       ? resolveBinnedContrastOutcome(
-          inkBins.filter((b): b is { dist: number; rgb: Rgb } => Boolean(b)),
+          inkBins.filter((b): b is { distSq: number; rgb: Rgb } => Boolean(b)),
           pillBg,
           minimumContrastRatio(atom, unit),
         )

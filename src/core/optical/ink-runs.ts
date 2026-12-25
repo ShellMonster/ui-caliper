@@ -1,7 +1,7 @@
 import type { PixelImage } from '../png-codec.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { PillContourBounds } from './contour.js';
-import { isInBadgeMask, rgbAt, rgbDist, type OpticalRun } from './primitives.js';
+import { isInBadgeMask, rgbDistSqAt, type OpticalRun } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
 export interface SeparatedInkRuns {
@@ -50,6 +50,7 @@ export function extractAndSeparateInkRuns(
     const xMax = scanLeft + Math.min(scanW, colEnd);
     if (xMax <= xMin) return { p95: minDist, count: 0 };
     const hist = new Uint32Array(443);
+    const minDistSq = minDist * minDist;
     let count = 0;
     for (let row = 0; row < scanH; row++) {
       const y = scanTop + row;
@@ -57,9 +58,9 @@ export function extractAndSeparateInkRuns(
       const rR = Math.min(xMax, rowSafeRight[row]);
       for (let x = rL; x < rR; x++) {
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-        const dist = rgbDist(rgbAt(img, x, y), pillBg);
-        if (dist >= minDist) {
-          hist[Math.min(442, Math.round(dist))]++;
+        const dSq = rgbDistSqAt(img, x, y, pillBg);
+        if (dSq >= minDistSq) {
+          hist[Math.min(442, Math.round(Math.sqrt(dSq)))]++;
           count++;
         }
       }
@@ -113,13 +114,14 @@ export function extractAndSeparateInkRuns(
     const colCounts = new Uint16Array(zoneW);
     const colMin = new Int32Array(zoneW).fill(-1);
     const colMax = new Int32Array(zoneW).fill(-1);
+    const thresholdSq = threshold * threshold;
     for (let row = 0; row < scanH; row++) {
       const y = scanTop + row;
       const rL = Math.max(xMin, rowSafeLeft[row]);
       const rR = Math.min(xMax, rowSafeRight[row]);
       for (let x = rL; x < rR; x++) {
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-        if (rgbDist(rgbAt(img, x, y), pillBg) >= threshold) {
+        if (rgbDistSqAt(img, x, y, pillBg) >= thresholdSq) {
           const idx = x - xMin;
           colCounts[idx]++;
           if (colMin[idx] === -1) colMin[idx] = y;
