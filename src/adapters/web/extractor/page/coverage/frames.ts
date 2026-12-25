@@ -169,19 +169,71 @@ function formatAttrScopeToken(prefix: 'tid' | 'id' | 'name', rawValue: string | 
   return `${prefix}-h-${fnv1a64Hex(material || trimmed)}`;
 }
 
+const FINGERPRINT_SKIP_TEXT_TAGS = new Set(['script', 'style', 'noscript', 'template', 'svg']);
+
+const FINGERPRINT_TEXT_TAGS = new Set([
+  'button',
+  'a',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'label',
+  'legend',
+  'summary',
+  'option',
+  'th',
+  'caption',
+]);
+
+const FINGERPRINT_TEXT_ROLES = new Set([
+  'button',
+  'link',
+  'heading',
+  'tab',
+  'menuitem',
+  'option',
+]);
+
+/**
+ * Strips URLs/queries/fragments, emails, key=secret pairs, and high-entropy random tokens from
+ * short visible control/heading labels before hashing into a frame fingerprint.
+ * Never emitted verbatim; only feeds `fnv1a64Hex`.
+ */
+function sanitizeFingerprintText(raw: string): string {
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '';
+  const cleaned = collapsed
+    .replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (m) => sanitizeFrameUrlForHash(m) || '<url>')
+    .replace(/\b[^\s@]+@[^\s@]+\.[^\s@]+\b/g, '<email>')
+    .replace(/\b[A-Za-z_][A-Za-z0-9_.-]{0,24}=[^\s&;#]+/g, '<kv>')
+    .replace(
+      /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+      '<uuid>',
+    )
+    .replace(/\b(?=[A-Za-z0-9_-]{16,}\b)(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+\b/g, '<tok>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, 32);
+}
+
 /**
  * Builds an order-independent, secret-free structural skeleton of a parsed document
- * (title + first 32 element tags, safe/hashed ids/testids, and roles).
- * Deliberately excludes URL query strings, href/src secret tokens, and positional `:nth-of-type` selectors.
+ * (title + first 32 element tags, safe/hashed ids/testids, roles, and up to 12 sanitized short
+ * control/heading labels). Deliberately excludes href/src URL query strings, secret tokens,
+ * and positional `:nth-of-type` selectors.
  */
 function buildDocumentStructureFingerprint(childDoc: Document): string {
-  const title = (childDoc.title ?? '').trim().slice(0, 64);
+  const title = sanitizeFingerprintText(childDoc.title ?? '');
   const parts: string[] = [`t:${title}`];
   const body = childDoc.body ?? childDoc.documentElement;
   if (body) {
     const walker = childDoc.createTreeWalker(body, 1 /* SHOW_ELEMENT */);
     let node = walker.nextNode() as Element | null;
     let count = 0;
+    let textCount = 0;
     while (node && count < 32) {
       count++;
       const tag = node.tagName.toLowerCase();
@@ -190,8 +242,25 @@ function buildDocumentStructureFingerprint(childDoc: Document): string {
       const testId = (node.getAttribute('data-testid') ?? '').trim();
       const idPart = id ? (SIMPLE_SCOPE_TOKEN_RE.test(id) ? id : fnv1a32Hex(id)) : '';
       const tidPart = testId ? (SIMPLE_SCOPE_TOKEN_RE.test(testId) ? testId : fnv1a32Hex(testId)) : '';
+      let textPart = '';
+      if (
+        textCount < 12 &&
+        !FINGERPRINT_SKIP_TEXT_TAGS.has(tag) &&
+        (FINGERPRINT_TEXT_TAGS.has(tag) || FINGERPRINT_TEXT_ROLES.has(role) || !node.firstElementChild)
+      ) {
+        const rawText = (
+          node.getAttribute('aria-label') ||
+          node.textContent ||
+          ''
+        ).slice(0, 128);
+        const sanitized = sanitizeFingerprintText(rawText);
+        if (sanitized) {
+          textPart = `=${sanitized}`;
+          textCount++;
+        }
+      }
       parts.push(
-        `${tag}${idPart ? `#${idPart}` : ''}${tidPart ? `@${tidPart}` : ''}${role ? `:${role}` : ''}`,
+        `${tag}${idPart ? `#${idPart}` : ''}${tidPart ? `@${tidPart}` : ''}${role ? `:${role}` : ''}${textPart}`,
       );
       node = walker.nextNode() as Element | null;
     }

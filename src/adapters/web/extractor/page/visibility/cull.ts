@@ -44,7 +44,46 @@ function encodeRoundedHitKey(qx: number, qy: number): number {
   return (qx + 32768) * 65536 + (qy + 32768);
 }
 
-function solidCoreInsetRadius(st: CSSStyleDeclaration): number | null {
+function parseCornerRadiusComponent(token: string, refSize: number): number | null {
+  const trimmed = token.trim();
+  if (!trimmed) return 0;
+  if (trimmed === '0') return 0;
+  if (trimmed.endsWith('%')) {
+    const pct = Number.parseFloat(trimmed.slice(0, -1));
+    if (!Number.isFinite(pct) || pct < 0) return null;
+    return (pct / 100) * refSize;
+  }
+  if (trimmed.endsWith('px')) {
+    const px = Number.parseFloat(trimmed.slice(0, -2));
+    if (!Number.isFinite(px) || px < 0) return null;
+    return px;
+  }
+  return null;
+}
+
+function parseCornerRadiusPx(
+  raw: string | undefined,
+  width: number,
+  height: number,
+): { readonly rx: number; readonly ry: number } | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed || trimmed === '0px' || trimmed === '0') return { rx: 0, ry: 0 };
+  const parts = trimmed.split(/\s+/);
+  if (parts.length > 2) return null;
+  const rx = parseCornerRadiusComponent(parts[0], width);
+  const ry = parseCornerRadiusComponent(parts[1] ?? parts[0], height);
+  if (rx === null || ry === null) return null;
+  return {
+    rx: Math.min(rx, width / 2),
+    ry: Math.min(ry, height / 2),
+  };
+}
+
+function solidCoreInsetAxes(
+  st: CSSStyleDeclaration,
+  width: number,
+  height: number,
+): { readonly insetX: number; readonly insetY: number } | null {
   if (st.pointerEvents === 'none') return null;
   if (st.clipPath && st.clipPath !== 'none') return null;
   if (st.maskImage && st.maskImage !== 'none') return null;
@@ -59,13 +98,18 @@ function solidCoreInsetRadius(st: CSSStyleDeclaration): number | null {
       .map((v) => Number.parseFloat(v.trim()));
     if (nums.length !== 6 || Math.abs(nums[1]) > 1e-3 || Math.abs(nums[2]) > 1e-3) return null;
   }
-  const maxRadius = Math.max(
-    Number.parseFloat(st.borderTopLeftRadius) || 0,
-    Number.parseFloat(st.borderTopRightRadius) || 0,
-    Number.parseFloat(st.borderBottomRightRadius) || 0,
-    Number.parseFloat(st.borderBottomLeftRadius) || 0,
-  );
-  return maxRadius <= 1 ? 0 : Math.ceil(maxRadius);
+  const tl = parseCornerRadiusPx(st.borderTopLeftRadius, width, height);
+  const tr = parseCornerRadiusPx(st.borderTopRightRadius, width, height);
+  const br = parseCornerRadiusPx(st.borderBottomRightRadius, width, height);
+  const bl = parseCornerRadiusPx(st.borderBottomLeftRadius, width, height);
+  if (!tl || !tr || !br || !bl) return null;
+  const maxRx = Math.max(tl.rx, tr.rx, br.rx, bl.rx);
+  const maxRy = Math.max(tl.ry, tr.ry, br.ry, bl.ry);
+  if (maxRx <= 1 && maxRy <= 1) return { insetX: 0, insetY: 0 };
+  // Ellipses / capsules (e.g. `border-radius: 50%`) have no safe inscribed unrounded core covering
+  // corners — return null so candidates fall back to exact `elementsFromPoint` hit-testing.
+  if (maxRx >= width / 2 - 1 || maxRy >= height / 2 - 1) return null;
+  return { insetX: Math.ceil(maxRx), insetY: Math.ceil(maxRy) };
 }
 
 export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): VisibilityResult {
@@ -192,13 +236,13 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
           effectiveRect = clipped;
         }
       }
-      const coreInset = hasMaskedAncestor(h) ? null : solidCoreInsetRadius(hs);
+      const coreInset = hasMaskedAncestor(h) ? null : solidCoreInsetAxes(hs, hr.width, hr.height);
       let isSolidUnmasked = false;
       if (coreInset !== null) {
-        const coreL = effectiveRect.left + coreInset;
-        const coreT = effectiveRect.top + coreInset;
-        const coreR = effectiveRect.right - coreInset;
-        const coreB = effectiveRect.bottom - coreInset;
+        const coreL = Math.max(effectiveRect.left, hr.left + coreInset.insetX);
+        const coreT = Math.max(effectiveRect.top, hr.top + coreInset.insetY);
+        const coreR = Math.min(effectiveRect.right, hr.right - coreInset.insetX);
+        const coreB = Math.min(effectiveRect.bottom, hr.bottom - coreInset.insetY);
         if (coreR > coreL && coreB > coreT) {
           effectiveRect = { left: coreL, top: coreT, right: coreR, bottom: coreB };
           isSolidUnmasked = true;

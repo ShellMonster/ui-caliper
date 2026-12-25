@@ -196,14 +196,17 @@ export function sampleDom(
     return true;
   };
 
+  const indexedTargetSet = new WeakSet<HTMLElement>();
   const indexTarget = (el: HTMLElement, targetOnly = false): boolean => {
     if (!targetNodes || supplementing) return false;
+    if (indexedTargetSet.has(el)) return false;
     if (
       !el.matches('button, a[href], input:not([type="hidden"]), select, textarea, summary') &&
       !TARGET_ROLES_RE.test(el.getAttribute('role')?.trim() ?? '')
     ) {
       return false;
     }
+    indexedTargetSet.add(el);
     targetNodes.push(el);
     if (targetOnly) targetOnlyCount++;
     return true;
@@ -409,45 +412,43 @@ export function sampleDom(
   if (!supplementalBudgetReached) walkRoot(rootScope, 0);
 
   // Rescue viewport-anchored `position: fixed` elements nested inside pruned offscreen or 0-size
-  // overflow containers whose containing block is NOT that container. Every TreeWalker step is
-  // strictly accounted against `domNodesVisited` / `maxDomNodesVisited` (no silent fixed cutoff).
+  // overflow containers whose containing block is NOT that container. Uses an explicit pre-order
+  // DFS stack so every visited node is strictly charged once against `domNodesVisited` /
+  // `maxDomNodesVisited`, and once a `fixed` root is handed to `walkRoot(el)`, its subtree is
+  // skipped completely by the outer scan (zero duplicate traversal or duplicate target IDs).
   if (deferredFixed.length > 0 && stopReason() === 'complete' && !supplementalBudgetReached) {
-    const scanForFixed = (branchRoot: Node, shadowDepth: number): void => {
-      const fw = document.createTreeWalker(branchRoot, NodeFilter.SHOW_ELEMENT, {
-        acceptNode(node) {
-          if (stopReason() !== 'complete' || supplementalBudgetReached) {
-            return NodeFilter.FILTER_ACCEPT;
-          }
-          if (!claimVisit() || supplementing) {
-            return NodeFilter.FILTER_ACCEPT;
-          }
-          const el = node as HTMLElement;
-          if (SKIP_TAGS.has(el.localName.toUpperCase()) && !(el instanceof SVGSVGElement)) {
-            return NodeFilter.FILTER_REJECT;
-          }
-          if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
-            return NodeFilter.FILTER_REJECT;
-          }
-          if (shouldExcludeOverlay(el)) return NodeFilter.FILTER_REJECT;
-          const st = getStyle(el);
-          if (
-            st.display === 'none' ||
-            Number.parseFloat(st.opacity) < MIN_VISIBLE_OPACITY ||
-            isClipPathCollapsed(st) ||
-            isTransformScaleCollapsed(st)
-          ) {
-            return NodeFilter.FILTER_REJECT;
-          }
-          if (st.position === 'fixed') return NodeFilter.FILTER_ACCEPT;
-          if (establishesFixedContainingBlock(st)) return NodeFilter.FILTER_REJECT;
-          return el.shadowRoot ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-        },
-      });
-      let cur = fw.nextNode();
-      while (cur && !supplementalBudgetReached) {
-        if (supplementing || stopReason() !== 'complete') break;
-        const el = cur as HTMLElement;
+    const visitedFixedBranches = new WeakSet<Node>();
+    const scanForFixed = (branchRoot: ParentNode, shadowDepth: number): void => {
+      if (visitedFixedBranches.has(branchRoot)) return;
+      visitedFixedBranches.add(branchRoot);
+      const stack: Element[] = [];
+      const pushChildrenReverse = (parent: ParentNode): void => {
+        let child = parent.lastElementChild;
+        while (child) {
+          stack.push(child);
+          child = child.previousElementSibling;
+        }
+      };
+      pushChildrenReverse(branchRoot);
+      while (stack.length > 0 && stopReason() === 'complete' && !supplementalBudgetReached) {
+        const el = stack.pop() as HTMLElement;
+        if (!claimVisit() || supplementing) break;
+        if (SKIP_TAGS.has(el.localName.toUpperCase()) && !(el instanceof SVGSVGElement)) {
+          continue;
+        }
+        if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+          continue;
+        }
+        if (shouldExcludeOverlay(el)) continue;
         const st = getStyle(el);
+        if (
+          st.display === 'none' ||
+          Number.parseFloat(st.opacity) < MIN_VISIBLE_OPACITY ||
+          isClipPathCollapsed(st) ||
+          isTransformScaleCollapsed(st)
+        ) {
+          continue;
+        }
         if (st.position === 'fixed') {
           const r = getRect(el);
           if (
@@ -462,15 +463,20 @@ export function sampleDom(
             classifyAndRecordElement(classifyState, el);
             if (ctx.pageNotices.size) trackNoticeContent(el);
           }
+          // Hand `el`'s subtree to `walkRoot` and DO NOT push `el`'s children onto `stack`.
           if (el.firstElementChild && stopReason() === 'complete') walkRoot(el, shadowDepth);
           if (canDescendShadow(el, shadowDepth) && stopReason() === 'complete') {
             walkRoot(el.shadowRoot, shadowDepth + 1);
           }
-        } else if (canDescendShadow(el, shadowDepth)) {
+          continue;
+        }
+        if (establishesFixedContainingBlock(st)) continue;
+        // Pre-order: shadow subtree first, then light DOM children.
+        if (canDescendShadow(el, shadowDepth)) {
           scanForFixed(el.shadowRoot, shadowDepth + 1);
         }
         if (stopReason() !== 'complete' || supplementalBudgetReached) break;
-        cur = fw.nextNode();
+        pushChildrenReverse(el);
       }
     };
     for (

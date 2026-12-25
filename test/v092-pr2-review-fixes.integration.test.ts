@@ -424,4 +424,190 @@ describe('v0.9.2 PR 2 — Codex Review Adversarial Boundary Regressions (Chromiu
       await page.close();
     }
   });
+
+  it('[Review R2 #1] percentage border-radius (50%) preserves visible corner buttons AND Top Layer showPopover() survives non-Top-Layer curtain', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      // ① 1280x800 with center (520,320) & corner (54,52) buttons under absolute inset:0 z:10 border-radius:50% curtain
+      await page.setContent(`<!doctype html><style>
+        body { margin: 0; position: relative; width: 1280px; height: 800px; }
+        button { position: absolute; width: 96px; height: 36px; border: 1px solid #333; background: #eee; }
+        #btn-center { left: 520px; top: 320px; }
+        #btn-corner { left: 54px; top: 52px; }
+        .ellipse-curtain { position: absolute; inset: 0; background: #fff; z-index: 10; border-radius: 50%; }
+      </style>
+      <button id="btn-center">Center</button>
+      <button id="btn-corner">Corner</button>
+      <div class="ellipse-curtain"></div>`);
+
+      const dec1 = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(dec1.atoms.some((a) => a.selector === '#btn-center')).toBe(false);
+      expect(dec1.atoms.some((a) => a.selector === '#btn-corner')).toBe(true);
+
+      // ② Plain square z-index:10 curtain (verified by an occluded button) MUST NOT cull Top Layer showPopover() buttons
+      await page.setContent(`<!doctype html><style>
+        body { margin: 0; position: relative; width: 1280px; height: 800px; }
+        #btn-under { position: absolute; left: 200px; top: 200px; width: 96px; height: 36px; }
+        .curtain { position: absolute; inset: 0; background: #fff; z-index: 10; }
+        #pop-btn { position: fixed; inset: auto; left: 400px; top: 200px; width: 110px; height: 36px; margin: 0; border: 1px solid #222; background: #fff; }
+        #pop-wrap { position: fixed; inset: auto; left: 400px; top: 280px; width: 140px; height: 60px; margin: 0; padding: 8px; border: 1px solid #222; background: #fff; }
+        #pop-child { width: 110px; height: 36px; }
+      </style>
+      <button id="btn-under">Under</button>
+      <div class="curtain"></div>
+      <button id="pop-btn" popover="manual">TopBtn</button>
+      <div id="pop-wrap" popover="manual"><button id="pop-child">TopChild</button></div>
+      <script>(() => {
+        document.getElementById('pop-btn')?.showPopover?.();
+        document.getElementById('pop-wrap')?.showPopover?.();
+      })();</script>`);
+
+      const dec2 = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      expect(dec2.atoms.some((a) => a.selector === '#btn-under')).toBe(false);
+      expect(dec2.atoms.some((a) => a.selector === '#pop-btn')).toBe(true);
+      expect(dec2.atoms.some((a) => a.selector === '#pop-child')).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('[Review R2 #2] deferredFixed never re-traverses fixed subtrees (preserves sibling under budget=100, zero duplicate A-1 target IDs)', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+    try {
+      // ① fixed div with 60 <i> followed by sibling fixed Save inside 0x0 overflow:hidden under maxDomNodesVisited=100
+      await page.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        .z { width: 0; height: 0; overflow: hidden; }
+        .fx-box { position: fixed; left: 20px; top: 20px; width: 120px; height: 40px; }
+        #sib-save { position: fixed; left: 200px; top: 20px; width: 100px; height: 36px; }
+      </style>
+      <div class="z" id="z">
+        <div class="fx-box" id="fx-box"></div>
+        <button id="sib-save">Save</button>
+      </div>
+      <script>(() => {
+        const box = document.getElementById('fx-box')!;
+        for (let i = 0; i < 60; i++) box.appendChild(document.createElement('i'));
+      })();</script>`);
+
+      const dec1 = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          maxDomNodesVisited: 100,
+          includeWebTargets: true,
+          returnJsonString: true as const,
+        }),
+      );
+      expect(dec1.stats.stopReason).toBe('complete');
+      expect(dec1.stats.domNodesVisited).toBeLessThan(90);
+      expect(dec1.atoms.some((a) => a.selector === '#sib-save')).toBe(true);
+      expect(dec1.webTargets?.some((t) => t.selector === '#sib-save')).toBe(true);
+
+      // ② Save button nested inside fixed div (both static & fixed child) produces zero duplicate target IDs
+      await page.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        .z { width: 0; height: 0; overflow: hidden; }
+        .fx-box { position: fixed; left: 20px; top: 20px; width: 220px; height: 80px; }
+        #nested-save { width: 100px; height: 36px; }
+        #nested-fixed-save { position: fixed; left: 160px; top: 30px; width: 100px; height: 36px; }
+      </style>
+      <div class="z">
+        <div class="fx-box">
+          <button id="nested-save">Save</button>
+          <button id="nested-fixed-save">FixedSave</button>
+        </div>
+      </div>`);
+
+      const dec2 = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          includeWebTargets: true,
+          returnJsonString: true as const,
+        }),
+      );
+      const saveAtoms = dec2.atoms.filter((a) => a.selector === '#nested-save');
+      const fixedSaveAtoms = dec2.atoms.filter((a) => a.selector === '#nested-fixed-save');
+      expect(saveAtoms).toHaveLength(1);
+      expect(fixedSaveAtoms).toHaveLength(1);
+      const targetIds = (dec2.webTargets ?? []).map((t) => t.id);
+      expect(new Set(targetIds).size).toBe(targetIds.length);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('[Review R2 #3] untitled id-less srcdoc iframes distinguish button labels order-independently while staying secret-invariant', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+    try {
+      const htmlAB = `<!doctype html><body style="margin:0;display:flex;gap:12px;">
+        <iframe srcdoc="<button>A</button>" style="width:180px;height:80px;border:0;"></iframe>
+        <iframe srcdoc="<button>B</button>" style="width:180px;height:80px;border:0;"></iframe>
+      </body>`;
+      const htmlBA = `<!doctype html><body style="margin:0;display:flex;gap:12px;">
+        <iframe srcdoc="<button>B</button>" style="width:180px;height:80px;border:0;"></iframe>
+        <iframe srcdoc="<button>A</button>" style="width:180px;height:80px;border:0;"></iframe>
+      </body>`;
+
+      await page.setContent(htmlAB);
+      const decAB = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          includeCoverage: true,
+          returnJsonString: true as const,
+        }),
+      );
+      await page.setContent(htmlBA);
+      const decBA = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          includeCoverage: true,
+          returnJsonString: true as const,
+        }),
+      );
+      const getIdByLabel = (dec: ReturnType<typeof decodeDomExtractResult>, label: string): string => {
+        const w = (dec.witnesses ?? []).find(
+          (x) => x.kind === 'action' && x.subject.label === label,
+        );
+        expect(w).toBeDefined();
+        return w!.subject.scope;
+      };
+      const idA_AB = getIdByLabel(decAB, 'A');
+      const idB_AB = getIdByLabel(decAB, 'B');
+      const idA_BA = getIdByLabel(decBA, 'A');
+      const idB_BA = getIdByLabel(decBA, 'B');
+      expect(idA_AB).not.toBe(idB_AB);
+      expect(idA_AB).not.toContain('~');
+      expect(idB_AB).not.toContain('~');
+      expect(idA_AB).toBe(idA_BA);
+      expect(idB_AB).toBe(idB_BA);
+
+      // Secret-invariance preserved: <a href="...?token=ONE">Pay</a> vs token=TWO produce identical scope.id with zero secret leak
+      await page.setContent(`<!doctype html><body style="margin:0">
+        <iframe srcdoc='<a href="https://example.com/pay?token=ONE#SECRET">Pay</a>' style="width:200px;height:80px;border:0;"></iframe>
+      </body>`);
+      const decOne = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          includeCoverage: true,
+          returnJsonString: true as const,
+        }),
+      );
+      await page.setContent(`<!doctype html><body style="margin:0">
+        <iframe srcdoc='<a href="https://example.com/pay?token=TWO#OTHER">Pay</a>' style="width:200px;height:80px;border:0;"></iframe>
+      </body>`);
+      const decTwo = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, {
+          includeCoverage: true,
+          returnJsonString: true as const,
+        }),
+      );
+      const idOne = (decOne.scopes ?? []).find((s) => s.kind === 'frame')!.id;
+      const idTwo = (decTwo.scopes ?? []).find((s) => s.kind === 'frame')!.id;
+      expect(idOne).toBe(idTwo);
+      expect(idOne).not.toContain('ONE');
+      expect(idOne).not.toContain('TWO');
+      expect(idOne).not.toContain('SECRET');
+    } finally {
+      await page.close();
+    }
+  });
 });

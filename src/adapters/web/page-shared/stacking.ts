@@ -129,11 +129,40 @@ function compareComposedTreeOrder(
   return 0;
 }
 
+const TOP_LAYER_PSEUDOS: readonly string[] = [':popover-open', ':modal', ':fullscreen'];
+
+function isTopLayerNode(el: Element): boolean {
+  if (typeof el.matches !== 'function') return false;
+  for (let i = 0; i < TOP_LAYER_PSEUDOS.length; i++) {
+    try {
+      if (el.matches(TOP_LAYER_PSEUDOS[i])) return true;
+    } catch {
+      // Ignore individual unsupported pseudo-class in older engines.
+    }
+  }
+  return false;
+}
+
+function findTopLayerRoot(chain: readonly Element[]): Element | null {
+  for (let i = chain.length - 1; i >= 0; i--) {
+    if (isTopLayerNode(chain[i])) return chain[i];
+  }
+  return null;
+}
+
+/**
+ * Returns true if `el` or any composed ancestor is promoted to the HTML Top Layer
+ * (`:popover-open`, `:modal`, or `:fullscreen`).
+ */
+export function isInTopLayer(el: Element): boolean {
+  return findTopLayerRoot(getComposedChainRootToLeaf(el)) !== null;
+}
+
 /**
  * Compares CSS Appendix E paint order between two non-nested elements `a` and `b`:
  * - Returns `> 0` if `a` is painted ABOVE `b`.
  * - Returns `< 0` if `a` is painted BELOW `b`.
- * - Returns `0` if identical or order is indeterminate.
+ * - Returns `0` if identical or order is indeterminate (including two distinct Top Layer roots).
  */
 export function comparePaintOrder(
   a: Element,
@@ -143,6 +172,17 @@ export function comparePaintOrder(
   if (a === b) return 0;
   const chainA = getComposedChainRootToLeaf(a);
   const chainB = getComposedChainRootToLeaf(b);
+
+  // HTML Top Layer elements (`:popover-open`, `:modal`, `:fullscreen`) always paint above all
+  // non-Top-Layer content regardless of `z-index`. Relative order between two distinct Top Layer
+  // roots depends on runtime open order (not static DOM/CSS), so return 0 (indeterminate).
+  const topA = findTopLayerRoot(chainA);
+  const topB = findTopLayerRoot(chainB);
+  if (topA !== topB) {
+    if (topA && !topB) return 1;
+    if (!topA && topB) return -1;
+    return 0;
+  }
 
   // Find deepest common ancestor, then walk back to deepest common stacking context.
   let commonIdx = -1;
