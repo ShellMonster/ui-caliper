@@ -7,7 +7,12 @@ import {
   MIN_VIEWPORT_WIDTH,
   validateViewportDimensions,
 } from '../../../core/geometry.js';
-import type { PillOpticalOptions } from '../../../core/optical/primitives.js';
+import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
+import {
+  normalizePillOpticalOptions,
+  type PillOpticalOptions,
+} from '../../../core/optical/primitives.js';
+import { normalizeRailOptions } from '../../../core/rails/canonical.js';
 import { VALID_LAYER_KINDS, type LayerKind, type ReportLang, type ViewportPreset } from '../../../core/types/base.js';
 import type { AnalyzerOptions } from '../../../core/types/config.js';
 import type { ScanView, WebScanTimings } from '../../../core/types/scan.js';
@@ -310,4 +315,85 @@ export function createTargetDeadline(
       clearTimeout(deadline);
     },
   };
+}
+
+const DEFAULT_NORMALIZED_RAILS = normalizeRailOptions({});
+const DEFAULT_NORMALIZED_OPTICAL = normalizePillOpticalOptions({});
+const DEFAULT_NORMALIZED_POPOVER = validatePopoverLayerRuleOptions(undefined);
+
+function diffNormalizedRecord<T extends object>(
+  current: T,
+  defaults: T,
+  ignoreKeys: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  const diff: Record<string, unknown> = {};
+  for (const key of Object.keys(defaults).sort()) {
+    if (ignoreKeys.has(key)) continue;
+    const curVal = (current as Record<string, unknown>)[key];
+    const defVal = (defaults as Record<string, unknown>)[key];
+    if (curVal !== defVal) diff[key] = curVal;
+  }
+  return Object.keys(diff).length > 0 ? diff : undefined;
+}
+
+const IGNORE_LANG_KEY = new Set<string>(['lang']);
+
+/**
+ * Computes canonical non-default L0 analyzer & optical threshold overrides for
+ * `ViewProvenance.effectiveConfig.l0Thresholds` & `configurationKey` using the
+ * exact core SSOT normalizers (`normalizeRailOptions`, `normalizePillOpticalOptions`,
+ * `validatePopoverLayerRuleOptions`).
+ */
+export function normalizeEffectiveL0Thresholds(
+  opts: OpenPageOptions['analyzerOptions'],
+  pillOpticalOpts?: OpenPageOptions['pillOpticalOptions'],
+): Readonly<Record<string, unknown>> | undefined {
+  const out: Record<string, unknown> = {};
+  if (opts) {
+    if (opts.direction && opts.direction !== 'ltr') out.direction = opts.direction;
+    if (opts.contentPane) {
+      out.contentPane = {
+        left: opts.contentPane.left,
+        top: opts.contentPane.top,
+        right: opts.contentPane.right,
+        bottom: opts.contentPane.bottom,
+      };
+    }
+    const railDiff = diffNormalizedRecord(
+      normalizeRailOptions(opts),
+      DEFAULT_NORMALIZED_RAILS,
+      IGNORE_LANG_KEY,
+    );
+    if (railDiff) Object.assign(out, railDiff);
+    if (typeof opts.minTouchTargetPx === 'number' && Number.isFinite(opts.minTouchTargetPx)) {
+      out.minTouchTargetPx = opts.minTouchTargetPx;
+    }
+    if (opts.safeAreaInsets) {
+      const sa: Record<string, number> = {};
+      for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+        const v = opts.safeAreaInsets[side];
+        if (typeof v === 'number' && Number.isFinite(v)) sa[side] = v;
+      }
+      if (Object.keys(sa).length > 0) out.safeAreaInsets = sa;
+    }
+    if (opts.enableSpacingRules === false) out.enableSpacingRules = false;
+    if (opts.enableDomRules === false) out.enableDomRules = false;
+    if (opts.popoverRules) {
+      const popDiff = diffNormalizedRecord(
+        validatePopoverLayerRuleOptions(opts.popoverRules),
+        DEFAULT_NORMALIZED_POPOVER,
+        IGNORE_LANG_KEY,
+      );
+      if (popDiff) out.popoverRules = popDiff;
+    }
+  }
+  if (pillOpticalOpts) {
+    const optDiff = diffNormalizedRecord(
+      normalizePillOpticalOptions(pillOpticalOpts),
+      DEFAULT_NORMALIZED_OPTICAL,
+      IGNORE_LANG_KEY,
+    );
+    if (optDiff) out.pillOptical = optDiff;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }

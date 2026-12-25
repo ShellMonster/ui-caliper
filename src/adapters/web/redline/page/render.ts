@@ -3,7 +3,16 @@ import type { OverlayRenderPayload } from '../types.js';
 export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload): void {
   const { dto, options = {} } = payload;
   const existing = document.querySelector('[data-spatial-redline-layer="true"]');
-  if (existing) existing.remove();
+  if (existing) {
+    try {
+      (existing as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+    } catch {
+      // Ignore if not currently in top layer.
+    }
+    existing.remove();
+  }
+  const existingStyle = document.querySelector('[data-spatial-redline-style="true"]');
+  if (existingStyle) existingStyle.remove();
 
   const showGlobalRails = options.showGlobalRails ?? true;
   const minWeight = options.minGlobalRailWeight ?? 2;
@@ -14,18 +23,23 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
   const vh = window.innerHeight;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+  // Neutralize site-global `::backdrop` rules on our popover="manual" redline layer.
+  const styleEl = document.createElement('style');
+  styleEl.setAttribute('data-spatial-redline-style', 'true');
+  styleEl.textContent =
+    '[data-spatial-redline-layer="true"]::backdrop{display:none!important;background:transparent!important;backdrop-filter:none!important;pointer-events:none!important;}';
+  (document.head ?? document.documentElement ?? document.body)?.appendChild(styleEl);
+
   const canvas = document.createElement('canvas');
   canvas.setAttribute('data-spatial-redline-layer', 'true');
   canvas.width = Math.round(vw * dpr);
   canvas.height = Math.round(vh * dpr);
-  Object.assign(canvas.style, {
-    position: 'fixed',
-    inset: '0',
-    width: `${vw}px`,
-    height: `${vh}px`,
-    pointerEvents: 'none',
-    zIndex: '2147483647',
-  });
+  canvas.style.cssText =
+    `all:initial!important;position:fixed!important;inset:0!important;margin:0!important;padding:0!important;` +
+    `border:0!important;outline:0!important;background:transparent!important;box-shadow:none!important;` +
+    `transform:none!important;filter:none!important;opacity:1!important;overflow:visible!important;` +
+    `max-width:none!important;max-height:none!important;width:${vw}px!important;height:${vh}px!important;` +
+    `pointer-events:none!important;z-index:2147483647!important;display:block!important;`;
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -88,7 +102,20 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
   const clipTop = focusClip ? focusClip.y : 0;
   const clipRight = focusClip ? focusClip.x + focusClip.width : vw;
   const clipBottom = focusClip ? focusClip.y + focusClip.height : vh;
-  const placedBadges: Array<{ x: number; y: number; w: number; h: number }> = [];
+  // Precompute bottom-right telemetry HUD rectangle so badges avoid it and HUD draws UNDER badges.
+  const hudSpec = showHud
+    ? (() => {
+        const hud = dto.hudTitle;
+        ctx.save();
+        ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const hudW = ctx.measureText(hud).width + 16;
+        ctx.restore();
+        return { hud, x: vw - hudW - 12, y: vh - 30, w: hudW, h: 22 };
+      })()
+    : undefined;
+  const placedBadges: Array<{ x: number; y: number; w: number; h: number }> = hudSpec
+    ? [{ x: hudSpec.x, y: hudSpec.y, w: hudSpec.w, h: hudSpec.h }]
+    : [];
   const badgeQueue: Array<{
     readonly x: number;
     readonly y: number;
@@ -113,7 +140,7 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
     const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
     const baseBx = clampX(anchorX);
     const gap = 4;
-    const stepX = badgeW + gap;
+    const stepX = Math.max(12, badgeW + gap);
     const pad = 2;
 
     const overlapArea = (cx: number, cy: number, margin: number): number => {
@@ -130,12 +157,33 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
 
     const rawAbove = anchorTop - badgeH - gap;
     const rawBelow = anchorBottom + gap;
+    const maxCols = 32;
     const xCols: number[] = [];
-    const xOffsets = [0, stepX, -stepX, stepX * 2, -stepX * 2];
-    for (let xi = 0; xi < xOffsets.length; xi++) {
-      const cx = clampX(baseBx + xOffsets[xi]);
-      if (xCols.indexOf(cx) === -1) xCols.push(cx);
+    const seenX = new Set<number>();
+    const addX = (x: number) => {
+      if (xCols.length >= maxCols) return;
+      const cx = clampX(x);
+      if (!seenX.has(cx)) {
+        seenX.add(cx);
+        xCols.push(cx);
+      }
+    };
+    addX(baseBx);
+    const maxSteps = Math.max(
+      2,
+      Math.ceil(Math.max(maxX - baseBx, baseBx - minX) / stepX) + 1,
+    );
+    for (let k = 1; k <= maxSteps && xCols.length < maxCols; k++) {
+      addX(baseBx + stepX * k);
+      addX(baseBx - stepX * k);
     }
+    for (let pi = 0; pi < placedBadges.length && xCols.length < maxCols; pi++) {
+      const p = placedBadges[pi];
+      addX(p.x + p.w + gap);
+      addX(p.x - badgeW - gap);
+    }
+    addX(minX);
+    addX(maxX);
 
     const candidates: Array<readonly [number, number]> = [];
     for (let xi = 0; xi < xCols.length; xi++) {
@@ -507,7 +555,18 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
     ctx.restore();
   }
 
-  // 2b. Dedicated topmost badge pass AFTER all highlight boxes/outlines so borders never strike through text
+  // 2b. Bottom-right compact telemetry HUD drawn BEFORE topmost badges so HUD never obscures badge text
+  if (hudSpec) {
+    ctx.save();
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fillRect(hudSpec.x, hudSpec.y, hudSpec.w, hudSpec.h);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(hudSpec.hud, hudSpec.x + 8, hudSpec.y + 15);
+    ctx.restore();
+  }
+
+  // 3. Dedicated topmost badge pass AFTER all highlight boxes/outlines & HUD so borders/HUD never strike through text
   if (badgeQueue.length > 0) {
     ctx.save();
     ctx.setLineDash([]);
@@ -522,18 +581,17 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
     ctx.restore();
   }
 
-  // 3. Bottom-right compact telemetry HUD (full-page overview only; precomputed in buildOverlayDto)
-  if (showHud) {
-    ctx.save();
-    const hud = dto.hudTitle;
-    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const hudW = ctx.measureText(hud).width + 16;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    ctx.fillRect(vw - hudW - 12, vh - 30, hudW, 22);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(hud, vw - hudW - 4, vh - 15);
-    ctx.restore();
+  const mountHost =
+    (document.fullscreenElement instanceof HTMLElement ? document.fullscreenElement : null) ??
+    document.documentElement ??
+    document.body;
+  mountHost.appendChild(canvas);
+  if (typeof (canvas as HTMLElement & { showPopover?: () => void }).showPopover === 'function') {
+    try {
+      canvas.setAttribute('popover', 'manual');
+      (canvas as HTMLElement & { showPopover: () => void }).showPopover();
+    } catch {
+      // Keep fixed z-index overlay if popover promotion is unavailable.
+    }
   }
-
-  document.body.appendChild(canvas);
 }

@@ -603,12 +603,19 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
       }
       const leftX = Math.max(1, Math.min(vw - 1, visL + Math.min(8, visW * 0.2)));
       const rightX = Math.max(1, Math.min(vw - 1, visR - Math.min(8, visW * 0.2)));
-      const beforeSides = cullRayCalls;
+      const beforeLeft = cullRayCalls;
       const leftOcc = findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, leftX, midY);
-      const rightOcc = leftOcc
-        ? findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, rightX, midY)
-        : null;
-      verifyRays += cullRayCalls - beforeSides;
+      verifyRays += cullRayCalls - beforeLeft;
+      let rightOcc: Element | null = null;
+      if (leftOcc) {
+        if (verifyRays >= MAX_VISIBILITY_CULL_RAYS) {
+          cullTruncated = true;
+          continue;
+        }
+        const beforeRight = cullRayCalls;
+        rightOcc = findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, rightX, midY);
+        verifyRays += cullRayCalls - beforeRight;
+      }
       let fullyOccluded = Boolean(leftOcc && rightOcc);
       let uniformOcc: Element | null =
         leftOcc === midOcc && rightOcc === midOcc ? midOcc : null;
@@ -619,12 +626,19 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         }
         const topY = Math.max(1, Math.min(vh - 1, visT + Math.min(8, visH * 0.2)));
         const botY = Math.max(1, Math.min(vh - 1, visB - Math.min(8, visH * 0.2)));
-        const beforeVert = cullRayCalls;
+        const beforeTop = cullRayCalls;
         const topOcc = findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, midX, topY);
-        const botOcc = topOcc
-          ? findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, midX, botY)
-          : null;
-        verifyRays += cullRayCalls - beforeVert;
+        verifyRays += cullRayCalls - beforeTop;
+        let botOcc: Element | null = null;
+        if (topOcc) {
+          if (verifyRays >= MAX_VISIBILITY_CULL_RAYS) {
+            cullTruncated = true;
+            continue;
+          }
+          const beforeBot = cullRayCalls;
+          botOcc = findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, midX, botY);
+          verifyRays += cullRayCalls - beforeBot;
+        }
         fullyOccluded = Boolean(topOcc && botOcc);
         if (topOcc !== uniformOcc || botOcc !== uniformOcc) uniformOcc = null;
       }

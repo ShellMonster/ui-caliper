@@ -274,120 +274,9 @@ function drawBitmapText(
   }
 }
 
-export interface PlacedBadgeRect {
-  readonly x: number;
-  readonly y: number;
-  readonly w: number;
-  readonly h: number;
-}
+import { placeRedlineBadge, type PlacedBadgeRect } from './redline-badge-layout.js';
 
-/**
- * Deterministic collision-avoiding badge placement inside `[minX..maxX, minY..maxY]`.
- * Tries above anchor, below anchor, alternating vertical nudge steps, and horizontal
- * column shifts so >= 2 badges sharing a crop or overview never stack on top of each other.
- */
-export function placeRedlineBadge(params: {
-  readonly anchorX: number;
-  readonly anchorTop: number;
-  readonly anchorBottom: number;
-  readonly badgeW: number;
-  readonly badgeH: number;
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minY: number;
-  readonly maxY: number;
-  readonly gap: number;
-  readonly placed: readonly PlacedBadgeRect[];
-}): PlacedBadgeRect {
-  const { anchorX, anchorTop, anchorBottom, badgeW, badgeH, minX, maxX, minY, maxY, gap, placed } =
-    params;
-  const clampX = (x: number) => Math.max(minX, Math.min(maxX, x));
-  const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
-  const baseBx = clampX(anchorX);
-  const stepX = badgeW + gap;
-  const pad = Math.max(1, Math.round(gap * 0.5));
-
-  const overlapArea = (cx: number, cy: number, margin: number): number => {
-    let total = 0;
-    for (let i = 0; i < placed.length; i++) {
-      const p = placed[i];
-      const ox = Math.min(cx + badgeW + margin, p.x + p.w) - Math.max(cx - margin, p.x);
-      const oy = Math.min(cy + badgeH + margin, p.y + p.h) - Math.max(cy - margin, p.y);
-      if (ox > 0 && oy > 0) total += ox * oy;
-    }
-    return total;
-  };
-  const overlapsAnchor = (cy: number): boolean => cy < anchorBottom && cy + badgeH > anchorTop;
-
-  const rawAbove = anchorTop - badgeH - gap;
-  const rawBelow = anchorBottom + gap;
-  const xCols: number[] = [];
-  for (const dx of [0, stepX, -stepX, stepX * 2, -stepX * 2]) {
-    const cx = clampX(baseBx + dx);
-    if (!xCols.includes(cx)) xCols.push(cx);
-  }
-
-  // Exact 1D interval slot search per X column: every free vertical slot in [minY, maxY]
-  // is witnessed by {rawAbove, rawBelow, minY, maxY} or an obstacle edge +/- {gap, pad, 0}.
-  const candidates: Array<readonly [number, number]> = [];
-  for (let xi = 0; xi < xCols.length; xi++) {
-    const cx = xCols[xi];
-    const seenY = new Set<number>();
-    const ys: number[] = [];
-    const addY = (y: number) => {
-      const cy = clampY(y);
-      if (!seenY.has(cy)) {
-        seenY.add(cy);
-        ys.push(cy);
-      }
-    };
-    addY(rawAbove);
-    addY(rawBelow);
-    for (let pi = 0; pi < placed.length; pi++) {
-      const p = placed[pi];
-      if (cx + badgeW + pad <= p.x || cx - pad >= p.x + p.w) continue;
-      addY(p.y - badgeH - gap);
-      addY(p.y + p.h + gap);
-      addY(p.y - badgeH - pad);
-      addY(p.y + p.h + pad);
-      addY(p.y - badgeH);
-      addY(p.y + p.h);
-    }
-    addY(minY);
-    addY(maxY);
-    ys.sort((a, b) => {
-      const oa = overlapsAnchor(a) ? 1 : 0;
-      const ob = overlapsAnchor(b) ? 1 : 0;
-      if (oa !== ob) return oa - ob;
-      const da = Math.min(Math.abs(a - rawAbove), Math.abs(a - rawBelow));
-      const db = Math.min(Math.abs(b - rawAbove), Math.abs(b - rawBelow));
-      return da - db || a - b;
-    });
-    for (let yi = 0; yi < ys.length; yi++) candidates.push([cx, ys[yi]]);
-  }
-
-  for (let i = 0; i < candidates.length; i++) {
-    const [cx, cy] = candidates[i];
-    if (overlapArea(cx, cy, pad) === 0) return { x: cx, y: cy, w: badgeW, h: badgeH };
-  }
-  for (let i = 0; i < candidates.length; i++) {
-    const [cx, cy] = candidates[i];
-    if (overlapArea(cx, cy, 0) === 0) return { x: cx, y: cy, w: badgeW, h: badgeH };
-  }
-  let bestX = baseBx;
-  let bestY = clampY(rawAbove);
-  let bestArea = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < candidates.length; i++) {
-    const [cx, cy] = candidates[i];
-    const area = overlapArea(cx, cy, 0);
-    if (area < bestArea) {
-      bestArea = area;
-      bestX = cx;
-      bestY = cy;
-    }
-  }
-  return { x: bestX, y: bestY, w: badgeW, h: badgeH };
-}
+export { placeRedlineBadge, type PlacedBadgeRect };
 
 /**
  * Draws dual-color blue/red alignment rails, optical pill ink bounds, and pixel-delta callouts
@@ -472,7 +361,22 @@ function paintRedline(
   const fontScale = Math.max(1, Math.round(scale >= 2.5 ? 2 : scale >= 1.5 ? 2 : 1));
   const padX = Math.round(5 * scale);
   const padY = Math.round(3 * scale);
-  const placedBadges: PlacedBadgeRect[] = [];
+  // Precompute bottom-right telemetry HUD box so badge placement avoids it and HUD draws UNDER badges.
+  const hudSpec = showHud
+    ? (() => {
+        const hud = dto.hudTitle;
+        const dim = measureBitmapText(hud, fontScale);
+        const hudW = dim.width + padX * 2;
+        const hudH = dim.height + padY * 2;
+        const margin = Math.round(10 * scale);
+        const hx = Math.max(margin, frame.width - hudW - margin);
+        const hy = Math.max(margin, frame.height - hudH - margin);
+        return { hud, x: hx, y: hy, w: hudW, h: hudH };
+      })()
+    : undefined;
+  const placedBadges: PlacedBadgeRect[] = hudSpec
+    ? [{ x: hudSpec.x, y: hudSpec.y, w: hudSpec.w, h: hudSpec.h }]
+    : [];
   const badgeQueue: Array<{
     readonly rect: PlacedBadgeRect;
     readonly label: string;
@@ -716,7 +620,13 @@ function paintRedline(
     badgeQueue.push({ rect: placedBadge, label: fittedLabel, bgColor: strokeRgba });
   }
 
-  // 2b. Dedicated topmost badge pass AFTER all highlight boxes/outlines so borders never strike through text
+  // 2b. Compact bottom-right telemetry HUD drawn BEFORE topmost badges so HUD never erases badge labels
+  if (hudSpec) {
+    fillRectPx(img, hudSpec.x, hudSpec.y, hudSpec.w, hudSpec.h, [15, 23, 42, 224]);
+    drawBitmapText(img, hudSpec.hud, hudSpec.x + padX, hudSpec.y + padY, fontScale, [248, 250, 252, 255]);
+  }
+
+  // 3. Dedicated topmost badge pass AFTER all highlight boxes/outlines & HUD so borders/HUD never strike through text
   for (let i = 0; i < badgeQueue.length; i++) {
     const b = badgeQueue[i];
     fillRectPx(img, b.rect.x, b.rect.y, b.rect.w, b.rect.h, b.bgColor);
@@ -728,19 +638,6 @@ function paintRedline(
       fontScale,
       [255, 255, 255, 255],
     );
-  }
-
-  // 3. Compact bottom-right telemetry HUD (full-page overview only; precomputed in buildOverlayDto)
-  if (showHud) {
-    const hud = dto.hudTitle;
-    const dim = measureBitmapText(hud, fontScale);
-    const hudW = dim.width + padX * 2;
-    const hudH = dim.height + padY * 2;
-    const margin = Math.round(10 * scale);
-    const hx = Math.max(margin, frame.width - hudW - margin);
-    const hy = Math.max(margin, frame.height - hudH - margin);
-    fillRectPx(img, hx, hy, hudW, hudH, [15, 23, 42, 224]);
-    drawBitmapText(img, hud, hx + padX, hy + padY, fontScale, [248, 250, 252, 255]);
   }
 }
 

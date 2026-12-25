@@ -110,6 +110,16 @@ export function buildAnalysisCoverage(
         contrastPassedAtomIds: optical.contrastPassedAtomIds,
       }),
     },
+    ...(input.pageMeta?.healthyImages?.length || input.pageMeta?.imagesTruncated
+      ? {
+          media: {
+            ...(input.pageMeta.healthyImages?.length
+              ? { healthyImages: input.pageMeta.healthyImages }
+              : {}),
+            ...(input.pageMeta.imagesTruncated ? { imagesTruncated: true } : {}),
+          },
+        }
+      : {}),
   };
 }
 

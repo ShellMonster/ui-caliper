@@ -1,9 +1,26 @@
+import { validateBoxRect } from '../../../core/geometry.js';
+import { RULE_CATALOG, type FindingRule } from '../../../core/rule-catalog.js';
+import type { BoxRect } from '../../../core/types/bounds.js';
 import type { ScanView } from '../../../core/types/scan.js';
 import {
   assertOutputDirSafeFromBaselineSync,
   readBoundedRegularFileInRootSync,
 } from '../../../runtime/safe-fs.js';
 import { isRecord, McpInvalidParamsError } from '../protocol.js';
+
+const EXTRA_ALLOWED_AXES_BY_RULE: Readonly<Record<string, readonly string[]>> = {
+  'content-clipped-or-overflow': ['optical'],
+  'form-label-control-misalign': ['y', 'x'],
+  'popover-anchor-misalign': ['y'],
+};
+
+function isAllowedAxisForRule(rule: FindingRule, axis: string): boolean {
+  const descriptor = RULE_CATALOG[rule];
+  if (!descriptor) return false;
+  if (descriptor.axis === axis) return true;
+  const extras = EXTRA_ALLOWED_AXES_BY_RULE[rule];
+  return Boolean(extras && extras.includes(axis));
+}
 
 export const MAX_BEFORE_REPORT_BYTES = 32 * 1024 * 1024;
 
@@ -36,14 +53,13 @@ function validateBoxRectLike(rect: unknown, path: string): void {
   if (!isRecord(rect)) {
     throw new McpInvalidParamsError(`${path} must be an object`);
   }
-  for (const key of ['left', 'top', 'right', 'bottom', 'width', 'height', 'midX', 'midY'] as const) {
-    const val = rect[key];
-    if (typeof val !== 'number' || !Number.isFinite(val)) {
-      throw new McpInvalidParamsError(`${path}.${key} must be a finite number`);
-    }
-  }
-  if ((rect.width as number) < 0 || (rect.height as number) < 0) {
-    throw new McpInvalidParamsError(`${path}.width and height must be non-negative`);
+  try {
+    validateBoxRect(path, rect as unknown as BoxRect);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new McpInvalidParamsError(
+      msg.replace(`${path} width and height `, `${path}.width and height `),
+    );
   }
 }
 
@@ -73,8 +89,18 @@ function validateFindingEntry(finding: unknown, path: string): void {
   if (typeof finding.rule !== 'string' || !finding.rule.trim()) {
     throw new McpInvalidParamsError(`${path}.rule must be a non-empty string`);
   }
+  if (!Object.prototype.hasOwnProperty.call(RULE_CATALOG, finding.rule)) {
+    throw new McpInvalidParamsError(
+      `${path}.rule "${finding.rule}" is not a valid L0 finding rule`,
+    );
+  }
   if (typeof finding.axis !== 'string' || !finding.axis.trim()) {
     throw new McpInvalidParamsError(`${path}.axis must be a non-empty string`);
+  }
+  if (!isAllowedAxisForRule(finding.rule as FindingRule, finding.axis)) {
+    throw new McpInvalidParamsError(
+      `${path}.axis "${finding.axis}" is not valid for rule "${finding.rule}"`,
+    );
   }
   if (finding.severity !== 'error' && finding.severity !== 'warn') {
     throw new McpInvalidParamsError(`${path}.severity must be "error" or "warn"`);

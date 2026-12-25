@@ -39,6 +39,7 @@ export interface ViewProvenance {
     readonly checkPillOptical: boolean;
     readonly guidelines: string;
     readonly gridStepPx?: number;
+    readonly l0Thresholds?: Readonly<Record<string, unknown>>;
     readonly exploreLayers: boolean;
   }>;
 }

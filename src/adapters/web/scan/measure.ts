@@ -34,7 +34,13 @@ import type { DomExtractOptions, DomExtractResult } from '../extractor/wire/type
 import type { LayerPixelIsolationPlan } from '../pixel-shields.js';
 import { extractVisualAtomsInBrowser } from '../programs/extractVisualAtomsInBrowser.js';
 import { captureFindingCrops, captureOverlayScreenshot } from './artifacts.js';
-import { errorText, timed, type OpenPageOptions, type ScanBudget } from './budget.js';
+import {
+  errorText,
+  normalizeEffectiveL0Thresholds,
+  timed,
+  type OpenPageOptions,
+  type ScanBudget,
+} from './budget.js';
 import {
   captureDecodedForOpticalIfNeeded,
   computePixelDemand,
@@ -170,6 +176,10 @@ export function buildViewProvenance(
   sessionFingerprint: string,
   enhanced?: MeasureEnhancedMeta,
 ): ViewProvenance {
+  const l0Thresholds = normalizeEffectiveL0Thresholds(
+    options.analyzerOptions,
+    options.pillOpticalOptions,
+  );
   const effectiveConfig = {
     extendedChecks,
     ...(enhanced?.coverageMode ? { coverageMode: enhanced.coverageMode } : {}),
@@ -193,6 +203,7 @@ export function buildViewProvenance(
     ...(options.analyzerOptions?.gridStepPx !== undefined
       ? { gridStepPx: options.analyzerOptions.gridStepPx }
       : {}),
+    ...(l0Thresholds ? { l0Thresholds } : {}),
     exploreLayers,
   };
   const configurationKey = JSON.stringify(effectiveConfig);

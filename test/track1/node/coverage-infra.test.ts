@@ -253,7 +253,7 @@ describe('Track B1 — Coverage Infrastructure, Wire Decoder, Planner, Options &
   });
 
   describe('planCoverage & parseCoverageOptions', () => {
-    it('orders observations strictly scheme -> width -> fold -> layer and enforces 32 cap', () => {
+    it('orders observations strictly scheme -> caller viewport order -> fold -> layer and enforces 32 cap', () => {
       const plan = planCoverage({
         urls: ['https://example.test/'],
         viewports: ['iphone-15', '14inch'],
@@ -263,20 +263,20 @@ describe('Track B1 — Coverage Infrastructure, Wire Decoder, Planner, Options &
       });
       expect(plan.totalPlanned).toBe(8);
       expect(plan.truncated).toBe(false);
-      // Light before dark; wider (1440) before narrower (393); fold 0 before fold 1.
+      // Light before dark; preserves explicit caller viewport order (393 then 1440); fold 0 before fold 1.
       expect(plan.observations.map((o) => `${o.scheme}:${o.viewport.width}:f${o.fold}`)).toEqual([
-        'light:1440:f0',
-        'light:1440:f1',
         'light:393:f0',
         'light:393:f1',
-        'dark:1440:f0',
-        'dark:1440:f1',
+        'light:1440:f0',
+        'light:1440:f1',
         'dark:393:f0',
         'dark:393:f1',
+        'dark:1440:f0',
+        'dark:1440:f1',
       ]);
       // Enhanced mode auto-emulates mobile preset iphone-15 but NOT 14inch desktop.
-      expect(plan.observations[0].mobileEmulation).toBe(false);
-      expect(plan.observations[2].mobileEmulation).toBe(true);
+      expect(plan.observations[0].mobileEmulation).toBe(true);
+      expect(plan.observations[2].mobileEmulation).toBe(false);
 
       // Cap at 32 observations per target
       const capped = planCoverage({
@@ -288,18 +288,31 @@ describe('Track B1 — Coverage Infrastructure, Wire Decoder, Planner, Options &
       expect(capped.totalPlanned).toBe(32);
       expect(capped.truncated).toBe(true);
 
-      // PR 2 Astra #2: omitted viewports preserve canonical default order ['13inch', '27inch-1080p']
-      // (13inch first when maxObservations=1), while explicit viewports still sort width-descending!
+      // Omitted viewports and explicit ['13inch', '27inch-1080p'] share identical order and maxObservations=1 behavior.
       const defaultOrder = planCoverage({ urls: ['https://example.test/'] });
       expect(defaultOrder.observations.map((o) => o.viewport.id)).toEqual(['13inch', '27inch-1080p']);
+      const explicitDefaultOrder = planCoverage({
+        urls: ['https://example.test/'],
+        viewports: ['13inch', '27inch-1080p'],
+      });
+      expect(explicitDefaultOrder.observations.map((o) => o.viewport.id)).toEqual([
+        '13inch',
+        '27inch-1080p',
+      ]);
       const defaultCappedOne = planCoverage({ urls: ['https://example.test/'], maxObservations: 1 });
       expect(defaultCappedOne.observations.map((o) => o.viewport.id)).toEqual(['13inch']);
       expect(defaultCappedOne.truncated).toBe(true);
-      const explicitSorted = planCoverage({
+      const explicitCappedOne = planCoverage({
+        urls: ['https://example.test/'],
+        viewports: ['13inch', '27inch-1080p'],
+        maxObservations: 1,
+      });
+      expect(explicitCappedOne.observations.map((o) => o.viewport.id)).toEqual(['13inch']);
+      const explicitOrder = planCoverage({
         urls: ['https://example.test/'],
         viewports: ['600x800', '1200x800'],
       });
-      expect(explicitSorted.observations.map((o) => o.viewport.width)).toEqual([1200, 600]);
+      expect(explicitOrder.observations.map((o) => o.viewport.width)).toEqual([600, 1200]);
 
       // PR 2 Astra Round 3: read-only CDP plans 1 native-viewport slot per URL (never 2 default viewports!)
       const cdpSingle = planCoverage({

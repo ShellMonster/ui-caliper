@@ -171,13 +171,14 @@ export function toReportFinding(f: LayoutFinding, view: ScanView): ReportFinding
 /** Shared compact JSON projection for CLI and both MCP scan tools. */
 export function summarizeFinding(finding: LayoutFinding, view: ScanView) {
   const { id, rule, severity, deltaPx, crossRegion, message, subject, anchor, opticalMetrics,
-    spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review } = toReportFinding(finding, view);
+    spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review, rootCause } = toReportFinding(finding, view);
   return {
     id, rule, severity, deltaPx, crossRegion, message,
     axis: finding.axis, deltaKind: RULE_CATALOG[rule]?.deltaKind,
     testId: subject.testId, anchorTestId: anchor.testId, subjectRect: resolveFindingRect(rule, subject),
     subjectSelector: subject.selector, anchorSelector: anchor.selector,
     opticalMetrics, spacingMetrics, cropScreenshotPath, evidence, reviewStatus, review,
+    ...(rootCause !== undefined ? { rootCause } : {}),
   };
 }
 

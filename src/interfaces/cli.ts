@@ -1,32 +1,19 @@
 #!/usr/bin/env node
-import { MacOSCaptureAdapterError } from '../adapters/macos/index.js';
-import {
-  formatMacOSCaptureErrorGuidance,
-  scanMacOSWindow,
-  summarizeMacOSCaptureError,
-  type MacOSScanOutcome,
-} from '../adapters/macos/scan.js';
-import { scanMobileTarget } from '../adapters/mobile.js';
-import { scanUrls, type ScanTargetOptions } from '../adapters/web/browser.js';
-import { runDevAndScan, type DevScanOptions } from '../adapters/web/dev-runner.js';
+import type { MacOSAnalyzerOptions, MacOSScanOutcome } from '../adapters/macos/scan.js';
+import type { ScanTargetOptions } from '../adapters/web/browser.js';
+import type { DevScanOptions } from '../adapters/web/dev-runner.js';
 import type { AnalyzerOptions } from '../core/types/config.js';
-import type { MacOSAnalyzerOptions } from '../adapters/macos/scan.js';
 import type { ScanView } from '../core/types/scan.js';
-import { shouldFailCliRun } from './cli/exit.js';
-import { runConsistencySubcommand } from './cli/consistency-cmd.js';
-import { loadOptionalConfig, openFileInBrowser, writeDefaultConfigFile } from './cli/files.js';
-import { printHelp } from './cli/help.js';
-import { parseCliScanArgs, type ScanSubcommand } from './cli/parse-argv.js';
-import { printDoctorSummary, printScanSummary } from './cli/summary.js';
-import { runTokensSubcommand } from './cli/tokens-cmd.js';
-import { runDoctor } from './mcp/doctor.js';
-import { startStdioMcpServer } from './mcp/stdio.js';
-import { parseBoundedNumber } from './request-schema.js';
 import { UI_CALIPER_VERSION } from '../core/version.js';
+import type { ScanSubcommand } from './cli/parse-argv.js';
+import type { ConfigFile } from './request-schema.js';
 
-export { loadOptionalConfig };
+export async function loadOptionalConfig(cwd: string): Promise<ConfigFile> {
+  const { loadOptionalConfig: load } = await import('./cli/files.js');
+  return load(cwd);
+}
 
-async function main() {
+async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const isVersionFlag = (a: string) => a === '--version' || a === '-V';
   if (
@@ -40,6 +27,7 @@ async function main() {
     return;
   }
   if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
+    const { printHelp } = await import('./cli/help.js');
     printHelp();
     return;
   }
@@ -61,22 +49,29 @@ async function main() {
   const rest = subcommand === first ? argv.slice(1) : argv;
 
   if (subcommand === 'mcp') {
+    const { startStdioMcpServer } = await import('./mcp/stdio.js');
     await startStdioMcpServer();
     return;
   }
 
   if (subcommand === 'tokens') {
+    const { runTokensSubcommand } = await import('./cli/tokens-cmd.js');
     await runTokensSubcommand(rest);
     return;
   }
 
   if (subcommand === 'consistency') {
+    const { runConsistencySubcommand } = await import('./cli/consistency-cmd.js');
     await runConsistencySubcommand(rest);
     return;
   }
 
   if (subcommand === 'doctor') {
     const asJson = rest.includes('--json');
+    const [{ runDoctor }, { printDoctorSummary }] = await Promise.all([
+      import('./mcp/doctor.js'),
+      import('./cli/summary.js'),
+    ]);
     const diag = await runDoctor();
     printDoctorSummary(diag, asJson);
     if (!diag.ok) process.exitCode = 1;
@@ -88,13 +83,18 @@ async function main() {
     if (unknownInitArgs.length > 0) {
       throw new Error(`Unknown option for init: ${unknownInitArgs[0]}`);
     }
+    const { writeDefaultConfigFile } = await import('./cli/files.js');
     const targetPath = await writeDefaultConfigFile(process.cwd(), rest.includes('--force'));
     console.log(`[caliper init] 已创建配置文件：${targetPath}`);
     console.log(`[caliper init] 接下来可直接运行：caliper dev "pnpm dev" --port 5173 --open`);
     return;
   }
 
-  const fileCfg = await loadOptionalConfig(process.cwd());
+  const [{ loadOptionalConfig: loadCfg }, { parseCliScanArgs }] = await Promise.all([
+    import('./cli/files.js'),
+    import('./cli/parse-argv.js'),
+  ]);
+  const fileCfg = await loadCfg(process.cwd());
   const parsed = await parseCliScanArgs(subcommand as ScanSubcommand, rest, fileCfg);
 
   let scanOutcome: {
@@ -116,11 +116,17 @@ async function main() {
         'Mobile-only flags (--platform, --serial, --udid, --ios-driver, --wda-url, --tree, --density, --min-touch-target, --safe-area-top, --safe-area-bottom) are not supported by caliper macos',
       );
     }
-    if (parsed.explicitWebOnlyExtendedFlagsUsed) {
+    if (parsed.explicitDevFlagsUsed) {
       throw new RangeError(
-        'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper macos',
+        'Dev-only flags (--port, --routes, --cwd) are not supported by caliper macos',
       );
     }
+    if (parsed.explicitWebCliFlagsUsed || parsed.explicitWebOnlyExtendedFlagsUsed) {
+      throw new RangeError(
+        'Web-only flags (--viewports, --ready-selector, --wait-for-fonts, --allow-http-error-status, --shared-session, --mobile-emulation, --concurrency, --wait, --explore-layers, --max-layers, --extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper macos',
+      );
+    }
+    const { parseBoundedNumber } = await import('./request-schema.js');
     const validatedPid = parseBoundedNumber(parsed.macosPid, 'pid', 1, 2_147_483_647, true);
     const validatedWindowId = parseBoundedNumber(
       parsed.macosWindowId,
@@ -140,6 +146,13 @@ async function main() {
         `[caliper macos] scanning (${parsed.captureJsonPath ? `offline capture: ${parsed.captureJsonPath}` : 'live window'})...`,
       );
     }
+    const [
+      { MacOSCaptureAdapterError },
+      { formatMacOSCaptureErrorGuidance, scanMacOSWindow, summarizeMacOSCaptureError },
+    ] = await Promise.all([
+      import('../adapters/macos/index.js'),
+      import('../adapters/macos/scan.js'),
+    ]);
     try {
       macosOutcome = await scanMacOSWindow({
         captureJsonPath: parsed.captureJsonPath,
@@ -180,9 +193,24 @@ async function main() {
       throw err;
     }
   } else if (subcommand === 'mobile') {
-    if (parsed.explicitWebOnlyExtendedFlagsUsed) {
+    if (parsed.positionals.length > 0) {
       throw new RangeError(
-        'Web-only flags (--extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper mobile',
+        `caliper mobile does not accept unexpected positional arguments: ${parsed.positionals.join(' ')}`,
+      );
+    }
+    if (parsed.explicitMacosFlagsUsed) {
+      throw new RangeError(
+        'macOS-only flags (--capture, --pid, --bundle-id, --window-id, --window-title, --include-screenshot, --geometry-mode, --max-depth, --max-nodes, --no-redact-inputs) are not supported by caliper mobile',
+      );
+    }
+    if (parsed.explicitDevFlagsUsed) {
+      throw new RangeError(
+        'Dev-only flags (--port, --routes, --cwd) are not supported by caliper mobile',
+      );
+    }
+    if (parsed.explicitWebCliFlagsUsed || parsed.explicitWebOnlyExtendedFlagsUsed) {
+      throw new RangeError(
+        'Web-only flags (--viewports, --ready-selector, --wait-for-fonts, --allow-http-error-status, --shared-session, --mobile-emulation, --concurrency, --wait, --explore-layers, --max-layers, --extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper mobile',
       );
     }
     if (!parsed.mobilePlatform) {
@@ -193,6 +221,7 @@ async function main() {
         `[caliper mobile] scanning ${parsed.mobilePlatform} (${parsed.treePath ? `offline dump: ${parsed.treePath}` : 'live device'})...`,
       );
     }
+    const { scanMobileTarget } = await import('../adapters/mobile.js');
     scanOutcome = await scanMobileTarget({
       platform: parsed.mobilePlatform,
       serial: parsed.serial,
@@ -244,6 +273,7 @@ async function main() {
         `[caliper dev] starting "${devCommand}" on port ${parsed.port} for ${routes.length} route(s)...`,
       );
     }
+    const { runDevAndScan } = await import('../adapters/web/dev-runner.js');
     scanOutcome = await runDevAndScan({
       ...parsed.webOptions,
       command: devCommand,
@@ -292,6 +322,7 @@ async function main() {
         `[caliper scan] scanning ${parsed.positionals.length} URL(s) across ${parsed.viewports.map((v) => `${v.id}(${v.width}x${v.height})`).join(', ')}...`,
       );
     }
+    const { scanUrls } = await import('../adapters/web/browser.js');
     scanOutcome = await scanUrls({
       ...parsed.webOptions,
       urls: parsed.positionals,
@@ -310,6 +341,11 @@ async function main() {
     });
   }
 
+  const [{ printScanSummary }, { shouldFailCliRun }] = await Promise.all([
+    import('./cli/summary.js'),
+    import('./cli/exit.js'),
+  ]);
+
   const { totalFindings, totalErrors, hasReportWriteErrors } = printScanSummary(
     scanOutcome.results,
     scanOutcome.reportJsonPath,
@@ -321,6 +357,7 @@ async function main() {
   );
 
   if (parsed.openReport && scanOutcome.reportHtmlPath) {
+    const { openFileInBrowser } = await import('./cli/files.js');
     openFileInBrowser(scanOutcome.reportHtmlPath);
   }
 
@@ -336,7 +373,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+await main().catch((err) => {
   console.error('[caliper] error:', err instanceof Error ? err.message : err);
   process.exitCode = 1;
 });

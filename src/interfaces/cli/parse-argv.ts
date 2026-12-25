@@ -1,5 +1,4 @@
 import { resolve } from 'node:path';
-import { validateGuidelineProfile } from '../../core/guidelines.js';
 import type { LayoutSpec } from '../../core/types/l2/spec.js';
 import type { ReportLang, ViewportPreset } from '../../core/types/base.js';
 import type { AnalyzerOptions } from '../../core/types/config.js';
@@ -16,7 +15,6 @@ import {
   type ConfigFile,
   type WebRequestOptions,
 } from '../request-schema.js';
-import { readProtectedLayoutSpec } from './files.js';
 
 export type ScanSubcommand = 'scan' | 'dev' | 'mobile' | 'macos';
 
@@ -25,6 +23,7 @@ export type ParsedCliWebOptions = WebRequestOptions;
 export interface ParsedCliInvocation {
   readonly positionals: readonly string[];
   readonly webOptions: ParsedCliWebOptions;
+  readonly explicitWebCliFlagsUsed: boolean;
   readonly explicitWebOnlyExtendedFlagsUsed: boolean;
   readonly viewports: readonly ViewportPreset[];
   readonly outDir?: string;
@@ -157,6 +156,7 @@ export async function parseCliScanArgs(
   let explicitMacosFlagsUsed = false;
   let explicitDevFlagsUsed = false;
   let explicitNativeScreenshotFlagUsed = false;
+  let explicitWebCliFlagsUsed = false;
   let explicitWebOnlyExtendedFlagsUsed = false;
   const cliBoolFlags = new Map<string, boolean>();
   const setCliBool = (name: string, nextValue: boolean, webOnly = false): boolean => {
@@ -204,6 +204,7 @@ export async function parseCliScanArgs(
 
     if (arg === '--viewports') {
       explicitViewports = true;
+      explicitWebCliFlagsUsed = true;
       viewportsRaw = consumeFlagValue(arg);
     } else if (arg === '--out') {
       outDir = consumeFlagValue(arg);
@@ -272,16 +273,23 @@ export async function parseCliScanArgs(
       explicitWebOnlyExtendedFlagsUsed = true;
       surface = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--explore-layers') {
+      explicitWebCliFlagsUsed = true;
       exploreLayers = setCliBool('explore-layers', true);
     } else if (arg === '--no-explore-layers') {
+      explicitWebCliFlagsUsed = true;
       exploreLayers = setCliBool('explore-layers', false);
     } else if (arg === '--max-layers') {
+      explicitWebCliFlagsUsed = true;
       maxLayersPerPage = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--guidelines') {
       const profile = consumeFlagValue(arg);
+      const validateGuidelineProfile: (value: unknown) => asserts value is GuidelineProfile = (
+        await import('../../core/guidelines.js')
+      ).validateGuidelineProfile;
       validateGuidelineProfile(profile);
       guidelines = profile;
     } else if (arg === '--layout-spec') {
+      const { readProtectedLayoutSpec } = await import('./files.js');
       const loaded = await readProtectedLayoutSpec(consumeFlagValue(arg));
       protectedInputPaths.push(loaded.protectedInput);
       layoutSpec = loaded.spec;
@@ -381,30 +389,41 @@ export async function parseCliScanArgs(
     } else if (arg === '--max-crops') {
       maxCropsPerPage = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--ready-selector') {
+      explicitWebCliFlagsUsed = true;
       readySelector = consumeFlagValue(arg);
     } else if (arg === '--wait-for-fonts') {
+      explicitWebCliFlagsUsed = true;
       waitForFonts = setCliBool('wait-for-fonts', true);
     } else if (arg === '--no-wait-for-fonts') {
+      explicitWebCliFlagsUsed = true;
       waitForFonts = setCliBool('wait-for-fonts', false);
     } else if (arg === '--allow-http-error-status') {
+      explicitWebCliFlagsUsed = true;
       allowHttpErrorStatus = setCliBool('allow-http-error-status', true);
     } else if (arg === '--no-allow-http-error-status') {
+      explicitWebCliFlagsUsed = true;
       allowHttpErrorStatus = setCliBool('allow-http-error-status', false);
     } else if (arg === '--allow-service-workers') {
       allowServiceWorkers = setCliBool('allow-service-workers', true, true);
     } else if (arg === '--no-allow-service-workers') {
       allowServiceWorkers = setCliBool('allow-service-workers', false, true);
     } else if (arg === '--shared-session') {
+      explicitWebCliFlagsUsed = true;
       sharedSession = setCliBool('shared-session', true);
     } else if (arg === '--no-shared-session') {
+      explicitWebCliFlagsUsed = true;
       sharedSession = setCliBool('shared-session', false);
     } else if (arg === '--mobile-emulation') {
+      explicitWebCliFlagsUsed = true;
       mobileEmulation = setCliBool('mobile-emulation', true);
     } else if (arg === '--no-mobile-emulation') {
+      explicitWebCliFlagsUsed = true;
       mobileEmulation = setCliBool('mobile-emulation', false);
     } else if (arg === '--concurrency') {
+      explicitWebCliFlagsUsed = true;
       concurrency = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--wait') {
+      explicitWebCliFlagsUsed = true;
       waitMs = parseCliNumber(consumeFlagValue(arg));
     } else if (arg === '--port') {
       explicitDevFlagsUsed = true;
@@ -517,6 +536,7 @@ export async function parseCliScanArgs(
   return {
     positionals,
     webOptions,
+    explicitWebCliFlagsUsed,
     explicitWebOnlyExtendedFlagsUsed,
     explicitViewports,
     viewports: parsedRequest.viewports,

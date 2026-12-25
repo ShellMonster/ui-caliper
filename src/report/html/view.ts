@@ -114,6 +114,14 @@ export function renderViewSection(
     ? `<div class="err-box">${en ? 'Scan Error: ' : '扫描异常：'}${escapeHtml(res.error)}</div>`
     : '';
 
+  const encodeRelUrl = (relPath: string): string =>
+    escapeHtml(
+      relPath
+        .split('/')
+        .map((seg) => encodeURIComponent(seg))
+        .join('/'),
+    );
+
   const cropsHtml =
     res.crops && res.crops.length > 0
       ? `<div class="crop-section">
@@ -125,7 +133,7 @@ export function renderViewSection(
               <div class="crop-grid">
                 ${res.crops
                   .map((crop) => {
-                    const relSrc = `screenshots/crops/${escapeHtml(basename(crop.screenshotPath))}`;
+                    const relSrc = encodeRelUrl(`screenshots/crops/${basename(crop.screenshotPath)}`);
                     const ruleTags = crop.rules
                       .map((r) => `<span class="tag ${safeSeverityClass(crop.severity)}">${escapeHtml(r)}</span>`)
                       .join(' ');
@@ -154,7 +162,7 @@ export function renderViewSection(
     ? `<details class="full-shot" ${res.crops && res.crops.length > 0 ? '' : 'open'}>
             <summary>${en ? 'Full-Page Global Rail Overlay (Click to expand)' : '整页蓝/红全局网格透视全览图'}</summary>
             <div class="shot-wrap">
-              <img src="screenshots/${escapeHtml(basename(res.screenshotPath))}" alt="grid overlay ${idx + 1}" loading="lazy" />
+              <img src="${encodeRelUrl(`screenshots/${basename(res.screenshotPath)}`)}" alt="grid overlay ${idx + 1}" loading="lazy" />
             </div>
           </details>`
     : '';

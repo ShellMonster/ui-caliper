@@ -224,11 +224,13 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
   }
 
   const hasExplicitViewports = input.viewports !== undefined && input.viewports.length > 0;
-  const viewports = hasExplicitViewports
-    ? input.viewports!
-        .map(resolveViewport)
-        .sort((a, b) => b.width - a.width || b.height - a.height)
-    : (cdpUrl ? ['13inch'] : ['13inch', '27inch-1080p']).map(resolveViewport);
+  const viewports = (
+    hasExplicitViewports
+      ? input.viewports!
+      : cdpUrl
+        ? ['13inch']
+        : ['13inch', '27inch-1080p']
+  ).map(resolveViewport);
 
   if (input.maxLayersPerPage !== undefined) {
     if (

@@ -17,6 +17,16 @@ import type { ProbeVerdict } from '../core/types/l0/extensions.js';
 import type { LayoutFinding } from '../core/types/l0/finding.js';
 import type { AtomDecision } from '../core/types/l0/rail.js';
 import type { ScanView, ViewProvenance } from '../core/types/scan.js';
+import {
+  canonicalJson,
+  extractChangeSlotMeta,
+  hasHealthyImageResolutionProof,
+  isPopoverLayerRule,
+  isSingletonViewRule,
+  isSyntheticDomFinding,
+  isTruncatedLabelSuffix,
+  sameSyntheticAtom,
+} from './diff-helpers.js';
 
 export type DiffStatus = 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
 
@@ -27,6 +37,8 @@ export interface FindingChange {
   readonly url: string;
   readonly viewport: ScanView['viewport'];
   readonly layer?: ScanView['layer'];
+  readonly colorScheme?: 'light' | 'dark';
+  readonly foldIndex?: number;
   readonly reason?: string;
 }
 
@@ -66,11 +78,13 @@ export function sameTarget(before?: AtomDecision | null, after?: AtomDecision | 
   if (typeof before.label !== 'string' || typeof after.label !== 'string') return false;
   const normalize = (label: string) => label.trim().replace(/\s+/g, ' ');
   const label = normalize(before.label);
+  const afterLabel = normalize(after.label);
+  if (isTruncatedLabelSuffix(label) || isTruncatedLabelSuffix(afterLabel)) return false;
   return (
     Boolean(before.kind) &&
     before.kind === after.kind &&
     Boolean(label) &&
-    label === normalize(after.label)
+    label === afterLabel
   );
 }
 
@@ -321,13 +335,15 @@ export function indexViewEvidence(
           const scopes = scopesByRuleSelector.get(`${f.rule}|selector:${f.subject.selector}`);
           return scopes && scopes.size === 1 ? [...scopes][0] : undefined;
         })();
-      const key = JSON.stringify([
-        f.rule,
-        f.axis,
-        resolvedScope ?? '',
-        semanticTarget(f.subject),
-        semanticTarget(f.anchor),
-      ]);
+      const key = isSingletonViewRule(f.rule)
+        ? JSON.stringify([f.rule, f.axis, '', 'singleton:document', 'singleton:viewport'])
+        : JSON.stringify([
+            f.rule,
+            f.axis,
+            resolvedScope ?? '',
+            semanticTarget(f.subject),
+            semanticTarget(f.anchor),
+          ]);
       const group = findings.get(key) ?? [];
       group.push(f);
       findings.set(key, group);
@@ -354,7 +370,13 @@ function checkVerdictLabelMatch(
   b: IndexedViewEvidence,
 ): boolean {
   const anyLabelTruncated =
-    beforeVerdict?.labelTruncated === true || afterVerdict?.labelTruncated === true;
+    beforeVerdict?.labelTruncated === true ||
+    afterVerdict?.labelTruncated === true ||
+    isTruncatedLabelSuffix(beforeVerdict?.label) ||
+    isTruncatedLabelSuffix(afterVerdict?.label) ||
+    isTruncatedLabelSuffix(f.subject.label) ||
+    isTruncatedLabelSuffix(a.targets.get(subjectKey)?.label) ||
+    isTruncatedLabelSuffix(b.targets.get(subjectKey)?.label);
   if (anyLabelTruncated) return false;
   const beforeVLabel = beforeVerdict?.label ?? '';
   const afterVLabel = afterVerdict?.label ?? '';
@@ -460,7 +482,7 @@ export function evaluateViewCoverageSignature(
     reasons.add(`${side}-truncated-or-incomplete`);
     return undefined;
   }
-  return JSON.stringify([
+  return canonicalJson([
     view.httpStatus,
     c.geometry,
     c.safeArea,
@@ -556,6 +578,7 @@ export function diffSlotFindings(params: {
   const { left, right, slotComparable, fallbackReason, includeReason, sortFindingKeys } = params;
   const sampleView = right[0] ?? left[0];
   const { url, viewport, layer } = sampleView;
+  const slotMeta = extractChangeSlotMeta(sampleView);
   const a = indexViewEvidence(left);
   const b = indexViewEvidence(right);
   const rawKeys = [...new Set([...a.findings.keys(), ...b.findings.keys()])];
@@ -578,8 +601,8 @@ export function diffSlotFindings(params: {
       targets.some((t) => a.targets.get(t) === null || b.targets.get(t) === null);
 
     if (ambiguous) {
-      for (const item of old) changes.push({ url, viewport, layer, status: 'ambiguous', before: item });
-      for (const item of next) changes.push({ url, viewport, layer, status: 'ambiguous', after: item });
+      for (const item of old) changes.push({ url, viewport, layer, ...slotMeta, status: 'ambiguous', before: item });
+      for (const item of next) changes.push({ url, viewport, layer, ...slotMeta, status: 'ambiguous', after: item });
       continue;
     }
 
@@ -607,6 +630,32 @@ export function diffSlotFindings(params: {
 
     if (!verified) {
       unverifiedReason = fallbackReason ?? 'not-comparable';
+    } else if (isSingletonViewRule(f.rule)) {
+      const domOk = right[0]?.analysis.coverage?.geometry.domRulesExecuted === true;
+      verified = domOk;
+      if (!verified) unverifiedReason = 'dom-rules-not-executed';
+    } else if (isPopoverLayerRule(f.rule)) {
+      verified = true;
+    } else if (isSyntheticDomFinding(f) && !isWitnessBacked) {
+      const domOk = right[0]?.analysis.coverage?.geometry.domRulesExecuted === true;
+      if (!domOk) {
+        verified = false;
+        unverifiedReason = 'dom-rules-not-executed';
+      } else if (old.length === 0 && next.length > 0) {
+        verified = true;
+      } else if (old.length > 0 && next.length > 0) {
+        const subjOk = sameSyntheticAtom(old[0].subject, next[0].subject);
+        const anchOk =
+          anchorKey === subjectKey || sameSyntheticAtom(old[0].anchor, next[0].anchor);
+        verified = subjOk && anchOk;
+        if (!verified) unverifiedReason = 'target-identity-mismatch';
+      } else if (f.rule === 'image-aspect-distortion') {
+        verified = hasHealthyImageResolutionProof(old[0].subject, right);
+        if (!verified) unverifiedReason = 'missing-healthy-image-proof';
+      } else {
+        verified = false;
+        unverifiedReason = 'target-identity-mismatch';
+      }
     } else if (isWitnessBacked) {
       const subjectOk = verifyExtendedTargetIdentity(
         f.subject,
@@ -681,6 +730,7 @@ export function diffSlotFindings(params: {
       url,
       viewport,
       layer,
+      ...slotMeta,
       status,
       before: old[0],
       after: next[0],

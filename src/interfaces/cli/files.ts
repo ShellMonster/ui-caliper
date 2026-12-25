@@ -3,17 +3,18 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { LayoutSpec } from '../../core/types/l2/spec.js';
-import { parseLayoutSpec } from '../../core/tokens/v2/validate.js';
 import type { ProtectedInput } from '../../runtime/node-pipeline.js';
-import { readBoundedJsonFile } from '../../runtime/safe-fs.js';
-import { parseConfigFile, type ConfigFile } from '../request-schema.js';
+import type { ConfigFile } from '../request-schema.js';
 
 const MAX_LAYOUT_SPEC_BYTES = 10 * 1024 * 1024;
 
 export async function loadOptionalConfig(cwd: string): Promise<ConfigFile> {
   const cfgPath = resolve(cwd, 'caliper.config.json');
   if (!existsSync(cfgPath)) return {};
-  const raw = await readFile(cfgPath, 'utf8');
+  const [raw, { parseConfigFile }] = await Promise.all([
+    readFile(cfgPath, 'utf8'),
+    import('../request-schema.js'),
+  ]);
   return parseConfigFile(JSON.parse(raw) as unknown);
 }
 
@@ -40,6 +41,10 @@ export async function writeDefaultConfigFile(cwd: string, force: boolean): Promi
 export async function readProtectedLayoutSpec(
   rawPath: string,
 ): Promise<{ readonly spec: LayoutSpec; readonly protectedInput: ProtectedInput }> {
+  const [{ readBoundedJsonFile }, { parseLayoutSpec }] = await Promise.all([
+    import('../../runtime/safe-fs.js'),
+    import('../../core/tokens/v2/validate.js'),
+  ]);
   const { parsed, pinned } = await readBoundedJsonFile(rawPath, {
     maxBytes: MAX_LAYOUT_SPEC_BYTES,
     label: 'layout-spec file',

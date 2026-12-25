@@ -275,7 +275,7 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
     }
   });
 
-  it('#10 executes exact planned viewport from planCoverage (1200, not 600) when maxObservations=1', async () => {
+  it('#10 executes exact planned viewport from planCoverage (600, matching explicit order) when maxObservations=1', async () => {
     const planRes = await scanUrls({
       urls: [`${baseUrl}/plan-order`],
       viewports: [
@@ -287,7 +287,7 @@ describe('Round 3 Micro-Sweep Chromium Regressions (#3, #6, #7, #8, #10, #11)', 
       captureScreenshots: 'never',
     });
     expect(planRes.results).toHaveLength(1);
-    expect(planRes.results[0].viewport.width).toBe(1200);
+    expect(planRes.results[0].viewport.width).toBe(600);
   });
 
   it('#11 caps 65-char landmark role to <= 64 chars (passes decodeDynamic) and builds cross-realm #host >>> #target inside same-origin iframe', async () => {

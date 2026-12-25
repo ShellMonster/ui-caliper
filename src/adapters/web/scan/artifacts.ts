@@ -2,6 +2,12 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Page } from 'playwright';
 import { planFindingCrops, type CropPlanOptions } from '../../../core/crops.js';
+import { round2 } from '../../../core/geometry.js';
+import {
+  renderFindingCropPngFromImage,
+  renderRedlinePngBuffer,
+} from '../../../core/offscreen-redline.js';
+import { decodePng } from '../../../core/png-codec.js';
 import { buildOverlayDto } from '../../../core/rails/overlay-dto.js';
 import type { RailGridAnalysis } from '../../../core/types/analysis.js';
 import type { ReportLang } from '../../../core/types/base.js';
@@ -14,6 +20,24 @@ import { waitAnimationFramesInBrowser } from '../programs/waitAnimationFramesInB
 import { errorText, withinBudget, type ScanBudget } from './budget.js';
 import { capturePng, savePng } from './images.js';
 
+async function needsOffscreenModalFallback(page: Page): Promise<boolean> {
+  try {
+    return await page.evaluate(() => {
+      const hasPopoverApi =
+        typeof (HTMLCanvasElement.prototype as HTMLElement & { showPopover?: unknown })
+          .showPopover === 'function';
+      if (hasPopoverApi) return false;
+      try {
+        return Boolean(document.querySelector(':modal, :fullscreen'));
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function captureOverlayScreenshot(
   page: Page,
   analysis: RailGridAnalysis,
@@ -23,6 +47,23 @@ export async function captureOverlayScreenshot(
   budget?: ScanBudget,
 ): Promise<void> {
   const dto = buildOverlayDto(analysis, undefined, 'px', layer);
+  const useOffscreenFallback = async (): Promise<void> => {
+    const rawPng = await capturePng(page, budget, undefined, 250);
+    const decoded = decodePng(rawPng);
+    const scaleFactor =
+      analysis.viewport.width > 0 ? round2(decoded.width / analysis.viewport.width) : 1;
+    const composed = renderRedlinePngBuffer(rawPng, dto, {
+      scaleFactor: Math.max(0.5, scaleFactor),
+      showGlobalRails,
+      showHud: true,
+    });
+    await savePng(screenshotPath, composed, budget);
+  };
+
+  if (await needsOffscreenModalFallback(page)) {
+    await useOffscreenFallback();
+    return;
+  }
   try {
     await page.evaluate(renderRailCanvasOverlayInBrowser, {
       dto,
@@ -30,6 +71,10 @@ export async function captureOverlayScreenshot(
     });
     await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
     await savePng(screenshotPath, await capturePng(page, budget, undefined, 250), budget);
+  } catch (err) {
+    if (budget?.signal.aborted || page.isClosed()) throw err;
+    await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
+    await useOffscreenFallback();
   } finally {
     await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
   }
@@ -54,6 +99,29 @@ export async function captureFindingCrops(
   await withinBudget(budget, () => mkdir(cropsDir, { recursive: true }));
   const crops: FindingCropArtifact[] = [];
   const findingToCropPath = new Map<string, string>();
+  const forceOffscreen = await needsOffscreenModalFallback(page);
+  let cachedDecodedFull: { decoded: ReturnType<typeof decodePng>; scaleFactor: number } | undefined;
+
+  const renderCropOffscreen = async (
+    dto: ReturnType<typeof buildOverlayDto>,
+    clip: (typeof planned)[number]['clip'],
+    shotPath: string,
+  ): Promise<void> => {
+    if (!cachedDecodedFull) {
+      const rawPng = await capturePng(page, budget, undefined, 250);
+      const decoded = decodePng(rawPng);
+      const scaleFactor =
+        analysis.viewport.width > 0 ? round2(decoded.width / analysis.viewport.width) : 1;
+      cachedDecodedFull = { decoded, scaleFactor: Math.max(0.5, scaleFactor) };
+    }
+    const composed = renderFindingCropPngFromImage(
+      cachedDecodedFull.decoded,
+      dto,
+      clip,
+      cachedDecodedFull.scaleFactor,
+    );
+    await savePng(shotPath, composed, budget);
+  };
 
   for (const item of planned) {
     const primaryRule = item.findings[0]?.rule ?? 'finding';
@@ -61,16 +129,26 @@ export async function captureFindingCrops(
     const dto = buildOverlayDto(analysis, item.findings, 'px', layer);
 
     try {
-      await page.evaluate(renderRailCanvasOverlayInBrowser, {
-        dto,
-        options: {
-          showGlobalRails: false,
-          showHud: false,
-          focusClip: item.clip,
-        },
-      });
-      await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-      await savePng(shotPath, await capturePng(page, budget, item.clip, 250), budget);
+      if (forceOffscreen) {
+        await renderCropOffscreen(dto, item.clip, shotPath);
+      } else {
+        try {
+          await page.evaluate(renderRailCanvasOverlayInBrowser, {
+            dto,
+            options: {
+              showGlobalRails: false,
+              showHud: false,
+              focusClip: item.clip,
+            },
+          });
+          await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+          await savePng(shotPath, await capturePng(page, budget, item.clip, 250), budget);
+        } catch (browserErr) {
+          if (budget?.signal.aborted || page.isClosed()) throw browserErr;
+          await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
+          await renderCropOffscreen(dto, item.clip, shotPath);
+        }
+      }
     } catch (err) {
       imageErrors.push(`crop ${item.id}: ${errorText(err)}`);
       if (budget?.signal.aborted || page.isClosed()) break;

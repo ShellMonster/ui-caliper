@@ -484,6 +484,9 @@ export function parseScanRequest(
           return input.screenshots;
         })();
 
+  const pickOrDefault = (raw: unknown, fallback: number): unknown =>
+    raw === undefined ? fallback : raw;
+
   return {
     ...parseWebOptions(input),
     viewports,
@@ -500,7 +503,7 @@ export function parseScanRequest(
         : parseOptionalBoolean(input.checkPillOptical, 'checkPillOptical')!,
     maxCropsPerPage:
       parseBoundedNumber(
-        input.maxCropsPerPage ?? defaults.maxCropsPerPage ?? DEFAULT_MAX_CROPS_PER_PAGE,
+        pickOrDefault(input.maxCropsPerPage, defaults.maxCropsPerPage ?? DEFAULT_MAX_CROPS_PER_PAGE),
         'maxCropsPerPage',
         1,
         50,
@@ -508,14 +511,14 @@ export function parseScanRequest(
       )!,
     waitAfterLoadMs:
       parseBoundedNumber(
-        input.waitAfterLoadMs ?? defaults.waitAfterLoadMs ?? DEFAULT_WAIT_AFTER_LOAD_MS,
+        pickOrDefault(input.waitAfterLoadMs, defaults.waitAfterLoadMs ?? DEFAULT_WAIT_AFTER_LOAD_MS),
         'waitAfterLoadMs',
         0,
         60_000,
       )!,
     timeoutMs:
       parseBoundedNumber(
-        input.timeoutMs ?? defaults.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        pickOrDefault(input.timeoutMs, defaults.timeoutMs ?? DEFAULT_TIMEOUT_MS),
         'timeoutMs',
         1_000,
         120_000,
@@ -526,7 +529,10 @@ export function parseScanRequest(
         : parseOptionalBoolean(input.exploreLayers, 'exploreLayers')!,
     maxLayersPerPage:
       parseBoundedNumber(
-        input.maxLayersPerPage ?? defaults.maxLayersPerPage ?? DEFAULT_MAX_LAYERS_PER_PAGE,
+        pickOrDefault(
+          input.maxLayersPerPage,
+          defaults.maxLayersPerPage ?? DEFAULT_MAX_LAYERS_PER_PAGE,
+        ),
         'maxLayersPerPage',
         1,
         20,

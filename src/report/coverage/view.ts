@@ -337,13 +337,31 @@ export function summarizeViewCoverage(
         : `采集或分析触发了上限截断${extraParts.length > 0 ? `（${extraParts.join('；')}）` : ''}；被截断项未参与检测。`,
     });
   }
-  if (!spacingExecuted) {
+  const domRulesApplicable = cov.geometry?.domRulesApplicable ?? ((view.platform ?? 'web') === 'web');
+  if (!spacingExecuted && domRulesApplicable && !domRulesExecuted) {
     notes.push({
       kind: 'warn',
       text: en
         ? 'Spacing and DOM layout rules were not executed; zero findings in those categories does not mean verified.'
         : '间距与 DOM 布局规则未执行；相关规则 0 告警不代表已验证通过。',
     });
+  } else {
+    if (!spacingExecuted) {
+      notes.push({
+        kind: 'warn',
+        text: en
+          ? 'Spacing layout rules were not executed; zero findings in spacing categories does not mean verified.'
+          : '间距布局规则未执行；间距类规则 0 告警不代表已验证通过。',
+      });
+    }
+    if (domRulesApplicable && !domRulesExecuted) {
+      notes.push({
+        kind: 'warn',
+        text: en
+          ? 'DOM layout rules were not executed; zero findings in DOM categories does not mean verified.'
+          : 'DOM 布局规则未执行；DOM 类规则 0 告警不代表已验证通过。',
+      });
+    }
   }
   if (optical.state === 'not-run') {
     const occlusionRatio =

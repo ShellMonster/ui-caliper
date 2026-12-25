@@ -24,6 +24,11 @@ export function parseMcpSafeWebScanInput(
   rawArgs: Record<string, unknown>,
   fallbackLang?: ReportLang,
 ): ParsedScanRequest {
+  if (rawArgs.viewports !== undefined && !Array.isArray(rawArgs.viewports)) {
+    throw new McpInvalidParamsError(
+      'viewports must be an array of viewport preset strings (e.g. ["13inch", "640x480"])',
+    );
+  }
   return withInvalidParams(() =>
     parseScanRequest(
       {
@@ -59,7 +64,7 @@ export function parseMcpSafeWebScanInput(
         advisories: rawArgs.advisories,
         surface: rawArgs.surface,
         gridStepPx: rawArgs.gridStep,
-        lang: rawArgs.lang ?? fallbackLang,
+        lang: rawArgs.lang !== undefined ? rawArgs.lang : fallbackLang,
       },
       {
         waitAfterLoadMs: DEFAULT_WEB_WAIT_AFTER_LOAD_MS,

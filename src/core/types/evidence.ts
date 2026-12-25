@@ -63,4 +63,9 @@ export interface AnalysisCoverage {
     /** Controls that passed the pixel contrast rule, excluding exemptions and missing ink. */
     readonly contrastPassedAtomIds?: readonly string[];
   };
+  /** Healthy visible image evidence for proving `image-aspect-distortion` resolution across diffs. */
+  readonly media?: {
+    readonly healthyImages?: readonly { readonly selector: string; readonly label: string }[];
+    readonly imagesTruncated?: boolean;
+  };
 }
