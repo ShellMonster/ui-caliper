@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Zero-dependency 339-site online corpus benchmark runner.
+ * Zero-dependency 1,216-site online corpus benchmark runner.
  *
  * Reads `docs/corpus/sites.json`, filters to `status === 'active'` only, runs
  * `caliper scan` in isolated worker processes with bounded concurrency, and
@@ -12,7 +12,15 @@
  */
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -445,8 +453,14 @@ async function main() {
   }
 }
 
-const isDirectRun =
-  process.argv[1] && resolve(process.argv[1]) === resolve(__filename);
+const isDirectRun = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(__filename);
+  } catch {
+    return resolve(process.argv[1]) === resolve(__filename);
+  }
+})();
 
 if (isDirectRun) {
   main().catch((err) => {

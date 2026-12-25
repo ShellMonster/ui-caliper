@@ -834,6 +834,33 @@ describe('Architecture & SSOT Permanent Guards', () => {
       write('src/report/bad-redact.ts', "import { PAT } from '../core/url-sanitize.js';\nexport const r = PAT;\n");
       makeBaseRepo();
       expect(violations(tmpRoot)).toEqual([]);
+
+      // Additional bypass variants hardened in PR 4 review:
+      // (a) Arbitrary path & nested >800-line test files
+      const longTestBody = Array.from({ length: 801 }, () => '// line').join('\n');
+      write('test/new-case.test.ts', longTestBody);
+      write('test/track3/node/v092-deep.test.ts', longTestBody);
+      // (b) const alias process[op]("node:os") and dynamic process[k]
+      write('src/core/proc-alias.ts', 'const op = "getBuiltinModule" as const;\nexport const m = (process as unknown as Record<string, (s: string) => unknown>)[op]("node:os");\n');
+      write('src/core/proc-computed.ts', 'export const pick = (k: string) => (process as unknown as Record<string, unknown>)[k];\n');
+      // (c) fs["constants"][flag] and local alias const fsBits = constants; fsBits[flag]
+      write('src/runtime/fs-bracket.ts', 'import * as fs from "node:fs";\nexport const read = (flag: string) => (fs["constants"] as unknown as Record<string, number>)[flag];\n');
+      write('src/runtime/fs-alias.ts', 'import { constants } from "node:fs";\nconst fsBits = constants;\nexport const read = (flag: string) => (fsBits as unknown as Record<string, number>)[flag];\n');
+      // (d) meta["detectorVersion"], { ["detectorVersion"]: ... }, class field detectorVersion = ...
+      write('src/report/ver-bracket.ts', 'export const meta: Record<string, string> = {};\nmeta["detectorVersion"] = "0.9.2";\n');
+      write('src/report/ver-computed.ts', 'export const meta = { ["detectorVersion"]: "0.9.2" };\n');
+      write('src/report/ver-class.ts', 'export class Meta { detectorVersion = "0.9.2"; }\n');
+
+      const bypasses = violations(tmpRoot);
+      expect(bypasses).toContain('test/new-case.test.ts lines 801');
+      expect(bypasses).toContain('test/track3/node/v092-deep.test.ts lines 801');
+      expect(bypasses.some((v) => v.includes('core/proc-alias.ts') && v.includes('getBuiltinModule'))).toBe(true);
+      expect(bypasses.some((v) => v.includes('core/proc-computed.ts') && v.includes('process[computed]'))).toBe(true);
+      expect(bypasses.some((v) => v.includes('runtime/fs-bracket.ts') && v.includes('dynamic fs.constants'))).toBe(true);
+      expect(bypasses.some((v) => v.includes('runtime/fs-alias.ts') && v.includes('dynamic fs.constants'))).toBe(true);
+      expect(bypasses.some((v) => v.includes('report/ver-bracket.ts') && v.includes('detectorVersion'))).toBe(true);
+      expect(bypasses.some((v) => v.includes('report/ver-computed.ts') && v.includes('detectorVersion'))).toBe(true);
+      expect(bypasses.some((v) => v.includes('report/ver-class.ts') && v.includes('detectorVersion'))).toBe(true);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

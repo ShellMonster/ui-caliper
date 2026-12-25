@@ -31,7 +31,7 @@
   | T0/L0 46 条规则元数据与双语文案 | `src/core/rule-catalog.ts`, `src/core/rule-copy.ts` | L0 唯一真源；报告/Diff/HTML 统一查 `RULE_CATALOG` |
   | 受保护有界 fd 读写与软链/路径防护 | `src/runtime/safe-fs.ts` | 唯一 `O_NONBLOCK\|O_NOFOLLOW` 读写入口 |
   | 跨次扫描槽位/覆盖率/provenance Diff | `src/report/diff-core.ts`, `src/report/diff-helpers.ts` | `diffScanFindings` 与 `diffExtendedScanViews` 共用 |
-  | 光学 Halo 列索引与红线避让布局 | `src/core/optical/v2/halo-column-index.ts`, `src/core/redline-badge-layout.ts` | L0 内核；Halo 列分段索引与 Web/Node 红线标签避让共用 |
+  | 光学 Halo 列索引与红线避让布局 | `src/core/optical/v2/halo-column-index.ts`, `src/core/redline-badge-layout.ts` | L0 内核；Halo 列分段索引，离屏红线标签避让布局（`src/adapters/web/redline/page/render.ts` 保持同步镜像） |
   | L2 规格/Token/约定文本与 HTML 格式化 | `src/report/standards/tokens.ts` | CLI 摘要与 HTML 共用 |
   | Web DOM 可见性/哈希/叠层/边框/跨 realm | `src/adapters/web/page-shared/*`（含 `hash.ts`/`stacking.ts`） | 10 个链接浏览器程序唯一共享库 |
   | Web 覆盖率域遍历与动态采集（`@media`/地标） | `src/adapters/web/extractor/page/coverage/index.ts`, `src/adapters/web/extractor/page/dynamic/{media-queries,landmarks}.ts` | `extractVisualAtomsInBrowser` 与 `dynamic/*` 复用 |

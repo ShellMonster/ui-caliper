@@ -1,11 +1,11 @@
 # Interface Coverage Contract (CLI, MCP & SDK)
 
-This document defines how `src/interfaces/` and `src/index.ts` expose runtime coverage and evidence provenance by reusing `summarizeViewCoverage` and `summarizeReportCoverage` from `src/report/coverage/` (`src/report/coverage/index.ts`) as the single source of truth.
+This document defines how `src/interfaces/` and `src/index.ts` expose runtime coverage and evidence provenance by reusing `summarizeViewCoverage` and `summarizeReportCoverage` from `src/report/coverage/{format,view,report}.ts` as the single source of truth.
 
 ## 1. Shared Single Source of Truth
 
 - `src/interfaces/coverage-output.ts` projects `PageScanResult[]` into CLI JSON, CLI text lines, and compact MCP payloads exclusively through `summarizeViewCoverage`, `summarizeReportCoverage`, and `safeUnitLabel`.
-- `src/index.ts` re-exports `summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`, and their TypeScript types (`ViewCoverageSummary`, `ReportCoverageSummary`, `CoverageSummaryNote`, `SafeAreaEdgeSummary`, `PlatformDisplayLabel`) from `src/report/coverage/index.ts`.
+- `src/index.ts` re-exports `summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`, and their TypeScript types (`ViewCoverageSummary`, `ReportCoverageSummary`, `CoverageSummaryNote`, `SafeAreaEdgeSummary`, `PlatformDisplayLabel`) from `src/report/coverage/{format,view,report}.ts`.
 
 ## 2. Platform & Default Unit Normalization
 

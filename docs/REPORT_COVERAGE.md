@@ -10,7 +10,7 @@ This document describes how `src/report/` projects PR #25 (`core-capture-evidenc
 
 ## 2. Bilingual JSON, HTML & Summary Contract
 
-`src/report/coverage/` (`src/report/coverage/index.ts`) provides `summarizeViewCoverage(view, lang)` and `summarizeReportCoverage(results, lang)` as the single source of truth shared by `buildHtmlReport`, `writeScanReportFiles`, CLI, MCP, and SDK:
+`src/report/coverage/{format,view,report}.ts` provides `summarizeViewCoverage(view, lang)` and `summarizeReportCoverage(results, lang)` as the single source of truth shared by `buildHtmlReport`, `writeScanReportFiles`, CLI, MCP, and SDK:
 
 - **`report.json`**:
   - Keeps the top-level array of views and preserves `analysis.coverage` verbatim when present (and `undefined` on legacy results).
@@ -41,4 +41,4 @@ All interface surfaces now forward runtime coverage and evidence provenance thro
 
 - **CLI (`src/interfaces/cli.ts`)**: `scan`, `dev`, `mobile`, and `macos` emit top-level `coverageSummary` and per-view `platform`, normalized `unit`, `coverage`, and `coverageSummary` in both `--json` and text output, along with localized `evidenceSource` and `'inferred-safe-area'` limitations.
 - **Stdio MCP (`src/interfaces/mcp/`)**: `layout_probe_scan`, `layout_probe_mobile_scan`, and `layout_probe_macos_scan` return compact per-view `coverage` + `coverageSummary` and top-level `coverageSummary`; `layout_probe_diff` additionally validates v2 `provenance` and coverage comparability via `src/report/diff-core.ts`.
-- **SDK (`src/index.ts`)**: Re-exports `summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, and `coverageDisclaimer` directly from `src/report/coverage/index.ts` alongside `scanMacOSWindow` for macOS Protocol `1.0.0` offline and live single-window scans. See [interface coverage contract](./INTERFACE_COVERAGE.md).
+- **SDK (`src/index.ts`)**: Re-exports `summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, and `coverageDisclaimer` directly from `src/report/coverage/{format,view,report}.ts` alongside `scanMacOSWindow` for macOS Protocol `1.0.0` offline and live single-window scans. See [interface coverage contract](./INTERFACE_COVERAGE.md).

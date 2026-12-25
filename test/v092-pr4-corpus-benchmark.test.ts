@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -223,5 +224,42 @@ if (url.includes('503')) {
     expect(actionText.DEFAULT_MAX_ACTION_WITNESSES).toBe(48);
     expect(targetGuidelines.MAX_GUIDELINE_ITEMS).toBe(20);
     expect(optionsValidation.MAX_FOLDS).toBe(8);
+  });
+
+  it('executes main() cleanly when invoked through a symlinked path (e.g. macOS /tmp -> /private/tmp)', () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'ui-caliper-corpus-symlink-'));
+    try {
+      const scriptReal = join(REPO_ROOT, 'scripts', 'run-corpus-benchmark.mjs');
+      const scriptLink = join(tmpDir, 'corpus-link.mjs');
+      symlinkSync(scriptReal, scriptLink);
+
+      // 1. --help invoked via symlink must print non-empty usage
+      const helpOut = execFileSync(process.execPath, [scriptLink, '--help'], {
+        encoding: 'utf8',
+      });
+      expect(helpOut).toContain('UI Caliper Corpus Benchmark Runner');
+      expect(helpOut).toContain('--out <dir|file.json>');
+
+      // 2. Empty corpus invoked via symlink must write --out summary JSON
+      const emptyCorpus = join(tmpDir, 'empty-sites.json');
+      const outJson = join(tmpDir, 'out', 'summary.json');
+      writeFileSync(emptyCorpus, JSON.stringify({ sites: [] }), 'utf8');
+      execFileSync(
+        process.execPath,
+        [scriptLink, '--corpus', emptyCorpus, '--out', outJson],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      expect(existsSync(outJson)).toBe(true);
+      const summary = JSON.parse(readFileSync(outJson, 'utf8')) as {
+        corpus: { totalSites: number; selectedSites: number };
+        totals: { sitesFailed: number; sitesPartialError: number };
+      };
+      expect(summary.corpus.totalSites).toBe(0);
+      expect(summary.corpus.selectedSites).toBe(0);
+      expect(summary.totals.sitesFailed).toBe(0);
+      expect(summary.totals.sitesPartialError).toBe(0);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

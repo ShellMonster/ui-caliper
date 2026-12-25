@@ -5,13 +5,13 @@
 [![Release](https://img.shields.io/github/v/release/ShellMonster/ui-caliper)](https://github.com/ShellMonster/ui-caliper/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-[English](./README.md) | **简体中文** | [339 站线上站点语料库](./docs/ONLINE_SITE_CORPUS.md) | [跨端合成评测](./docs/CROSS_PLATFORM_EVALUATION.md) | [历史评测报告（200+12 题与 11 个线上页面）](./docs/BENCHMARK_REPORT.md)
+[English](./README.md) | **简体中文** | [1,216 站线上站点语料库](./docs/ONLINE_SITE_CORPUS.md) | [跨端合成评测](./docs/CROSS_PLATFORM_EVALUATION.md) | [历史评测报告（200+12 题与 11 个线上页面）](./docs/BENCHMARK_REPORT.md)
 
 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 iOS + 原生 Android + 原生 macOS 14+ 窗口** 的**全局隐形像素导轨、像素墨迹光学与多图层布局测量工具**（CLI · stdio MCP Server · TypeScript SDK）。
 
 > **版本范围（`v0.9.2`）**：`ui-caliper@0.9.2` 基于五层零豁免架构 DAG（L0 统一 46 条规则目录、L1 几何、L2 单一 `LayoutSpec` v2 与 W3C DTCG 2025.10 令牌导入、L3 AI Slop/Craft/跨页一致性共识引擎）与全仓 SSOT 防腐守卫，提供 Web（`px`）、iOS（`pt`）、Android（`dp`）与原生 macOS 14+ 窗口扫描（`pt`），统一单 Schema DOM Wire（`DomExtractResult`）与统一 Web 扫描引擎（`scan/runner.ts` + 零依赖只读 loopback CDP `scan/cdp-runner.ts`），支持 CLI 子命令懒加载与原生参数严格校验、`--extended-checks` 扩展实检、二代零依赖光学（APCA/Halo/图标质心）与动态探针（`:focus-visible`/断点扫掠/浮层与网格）、9 类确定性 CSS 根因归因与 `layout_probe_diff` MCP 工具。
 
-> **npm 包内容说明**：npm tarball 仅包含 `dist/`（四端编译产物：`caliper` CLI、stdio MCP Server 与 SDK 的 JS/TS 入口）、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 tarball 未附带的内容：[`tools/macos-capture/`](./tools/macos-capture/) 下按需自建的 Swift 采集 helper（在线 macOS 窗口采集必需；离线 `caliper macos --capture` 不依赖它）、[`tools/native-fixtures/`](./tools/native-fixtures/) 下的原生样例、[`evaluation/`](./evaluation/) 下的确定性四端合成评测框架（[文档](./docs/CROSS_PLATFORM_EVALUATION.md)）、339 站线上语料库（[`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)）、[`scripts/`](./scripts/) 下的语料批跑与同步脚本以及完整测试套件。获取 `v0.9.2` 对应源码：`git clone --depth 1 --branch v0.9.2 https://github.com/ShellMonster/ui-caliper.git` 或下载 [v0.9.2.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.9.2.tar.gz)；`npm pack ui-caliper@0.9.2` 与 Release 附件 `ui-caliper-0.9.2.tgz` 仅为安装包，不包含源码树（不含 `docs/corpus/` 与 `scripts/`）。
+> **npm 包内容说明**：npm tarball 仅包含 `dist/`（四端编译产物：`caliper` CLI、stdio MCP Server 与 SDK 的 JS/TS 入口）、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 tarball 未附带的内容：[`tools/macos-capture/`](./tools/macos-capture/) 下按需自建的 Swift 采集 helper（在线 macOS 窗口采集必需；离线 `caliper macos --capture` 不依赖它）、[`tools/native-fixtures/`](./tools/native-fixtures/) 下的原生样例、[`evaluation/`](./evaluation/) 下的确定性四端合成评测框架（[文档](./docs/CROSS_PLATFORM_EVALUATION.md)）、1,216 站线上语料库（[`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)）、[`scripts/`](./scripts/) 下的语料批跑与同步脚本以及完整测试套件。获取 `v0.9.2` 对应源码：`git clone --depth 1 --branch v0.9.2 https://github.com/ShellMonster/ui-caliper.git` 或下载 [v0.9.2.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.9.2.tar.gz)；`npm pack ui-caliper@0.9.2` 与 Release 附件 `ui-caliper-0.9.2.tgz` 仅为安装包，不包含源码树（不含 `docs/corpus/` 与 `scripts/`）。
 
 不依赖脆弱的整页像素 diff，直接基于**运行态真实逻辑坐标（`px` / `pt` / `dp`）+ 高清截图局部像素墨迹**，自动捕捉肉眼看着别扭但人工走查耗时的问题：微偏 2~10px 的对齐漂移、兄弟间距不匀、卡片内边距不对称、胶囊/按钮/输入框文字上下或左右偏位、图文不居中、元素碰撞溢出、下拉浮层错位、以及移动端安全区与触控热区违规，并自动生成带**问题局部高清红线特写并列墙**的中文 HTML 报告。
 
@@ -84,7 +84,7 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 
 #### 增强覆盖、会话模式、光学 v2 与动态探针
 
-CLI 参数严格按 **`显式 CLI 参数 > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。CLI 会自动加载当前工作目录的 `caliper.config.json`（包含 `advisories` 与 `surface` 等配置），而编程 SDK（`scanUrls`）仅接收显式传入参数、**不会**自动读取当前工作目录的 `caliper.config.json`。默认 `standard` 与 `enhanced` Web 扫描均输出轻量 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性（默认 `standard` 扫描零额外等待与截图开销）。所有凭据、userinfo、敏感查询参数（auth/token/secret/key/PII/高熵不透明 Token 等）、非路由 fragment 与 `/devtools/browser/<secret>` 路径在错误、日志、清单及 `redirectedFrom` 中统一脱敏（普通非敏感查询参数如 `?sort=asc` 予以保留）。
+CLI 参数严格按 **`显式 CLI 参数 > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。CLI 会自动加载当前工作目录的 `caliper.config.json`（包含 `advisories` 与 `surface` 等配置），而编程 SDK（`scanUrls`）仅接收显式传入参数、**不会**自动读取当前工作目录的 `caliper.config.json`。默认 `standard` 与 `enhanced` Web 扫描均输出轻量 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性（默认 `standard` 扫描零额外等待与截图开销）。所有凭据、userinfo、敏感查询参数（auth/token/secret/key/PII/高熵不透明 Token 等）、非路由 fragment 与 `/devtools/browser/<secret>` 路径均统一脱敏：普通非敏感查询参数（如 `?sort=asc`）在 `provenance` 中保留，而展示 URL、错误摘要与 `redirectedFrom` 会直接去除查询串。
 
 | CLI 参数（`scan` / `dev`） | 用途与安全边界 |
 | --- | --- |
@@ -343,7 +343,7 @@ caliper consistency ./reports/view-a/report.json ./reports/view-b/report.json \
 `pnpm test` 包含[实站离线回归](./docs/REAL_SITE_REGRESSION.md)，重建了 7 次真实命中、4 次历史误报和 1 组漏采，另有 1 个合成漏检对照。不能据这些精选样本推算整体准确率或召回率。[原生离线复验](./docs/NATIVE_VALIDATION.md)用模拟器观察结果重建最小控件树，仅核对几何，未验证物理真机或驱动在线采集。
 
 新增评测与原生样例记录：
-- **339 站线上语料库与 Wave 1–4 实站精度治理**（[docs/ONLINE_SITE_CORPUS.md](./docs/ONLINE_SITE_CORPUS.md)）：以单一真源清单 [`docs/corpus/sites.json`](./docs/corpus/sites.json) 驱动（**339 站 = 326 `active` + 13 `blocked-waf`**，覆盖 18 个行业分类、17 种语言标识含 8 个 `ar`/`he`/`fa` RTL 站点及 Tier 0–3 分层。`rejectedCandidates` 另计 **160 条未入库候选记录**）。经 Wave 1–4 四轮线上盲扫沉淀为 `test/wave1-p0-regressions.test.ts` 至 `test/wave4-r3-algorithm-regressions.test.ts` 回归集，并附零依赖批跑脚本 `node scripts/run-corpus-benchmark.mjs`。
+- **1,216 站线上语料库与 Wave 1–4 实站精度治理**（[docs/ONLINE_SITE_CORPUS.md](./docs/ONLINE_SITE_CORPUS.md)）：以单一真源清单 [`docs/corpus/sites.json`](./docs/corpus/sites.json) 驱动（**1,216 站 = 1,203 `active` + 13 `blocked-waf`**，覆盖 18 个行业分类、18 种语言标识含 8 个 `ar`/`he`/`fa` RTL 站点及 Tier 0–3 分层。`rejectedCandidates` 另计 **741 条未入库候选记录**）。经 Wave 1–4 四轮线上盲扫沉淀为 `test/wave1-p0-regressions.test.ts` 至 `test/wave4-r3-algorithm-regressions.test.ts` 回归集，并附零依赖批跑脚本 `node scripts/run-corpus-benchmark.mjs`。
 - **跨端合成故障注入评测**（[docs/CROSS_PLATFORM_EVALUATION.md](./docs/CROSS_PLATFORM_EVALUATION.md)）：覆盖 Web / Android / iOS 默认三端（`300` / 扩展 `1,500` 用例）与四端扩展预设（`--preset four-platform-scaled`，含离线 macOS Protocol `1.0.0`，文档记录的合成几何基线捕获 **`1,940/1,940` 用例**）。**合成几何分数不代表实站或真机准确率**（仅测纯几何、单图层、合成控件树）。
 - **原生跨状态离线回归矩阵**（[docs/NATIVE_STATE_MATRIX.md](./docs/NATIVE_STATE_MATRIX.md)）：23 项离线测试，基于手工重建的 Android XML 与 iOS WDA/idb 树覆盖语义合并、RTL/大字号控件、滚动复用、横竖屏与非整数缩放。
 - **原生样例验证记录**：[iOS SwiftUI 模拟器样例验证](./docs/IOS_FIXTURE_VALIDATION.md)（[样例 README](./tools/native-fixtures/ios/README.md)）在 iOS 模拟器上通过 `agent-device` 原始树内存重建完成验证，**并非直接在线 WDA 或 `idb` 采集**；[Android View 样例验证](./docs/ANDROID_FIXTURE_VALIDATION.md)（[样例 README](./tools/native-fixtures/android/README.md)）已在 Android 14 模拟器上对自建 View 样例完成 18 次点击，并由 `agent-device` 原始树重建 XML 完成离线复核，**未验证直接 UIAutomator dump、Jetpack Compose 或实体设备**，且不宣称完整热区测定。
@@ -587,7 +587,7 @@ const index = buildSpatialIndex([{ ...item, orderKey: item.value.id }]);
 rm -rf dist && pnpm typecheck && pnpm build && node scripts/sdk-surface.mjs && node scripts/check-product.mjs && node scripts/smoke-pack.mjs && pnpm test
 pnpm test:perf
 
-# 校验 339 站线上语料库 JSON 与 Markdown 逐字节同步（或重新生成统计与文档）
+# 校验 1,216 站线上语料库 JSON 与 Markdown 逐字节同步（或重新生成统计与文档）
 pnpm corpus:check
 pnpm corpus:sync
 

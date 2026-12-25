@@ -13,6 +13,32 @@ const allowed:Record<string,readonly string[]> = {
 const LINKER_SPEC = '../../../../scripts/link-browser.cjs'
 const FORBIDDEN_LOADERS = new Set(['require', 'createRequire', 'eval', 'getBuiltinModule'])
 
+/**
+ * Frozen grandfather list of pre-existing test files exceeding 800 lines.
+ * Never add new entries here; all other `test/**\/*.test.ts` files must stay <= 800 lines.
+ */
+const LEGACY_LONG_TEST_FILES = new Set<string>([
+  'test/android-control-states.test.ts',
+  'test/architecture-ssot.test.ts',
+  'test/browser.integration.test.ts',
+  'test/capture-evidence.test.ts',
+  'test/cross-platform-evaluation.test.ts',
+  'test/interface-coverage.test.ts',
+  'test/ios-control-states.test.ts',
+  'test/layers.test.ts',
+  'test/macos-adapter.test.ts',
+  'test/macos-interfaces.test.ts',
+  'test/mobile-and-optical.test.ts',
+  'test/native-bounds-evidence.test.ts',
+  'test/native-layer-evidence.test.ts',
+  'test/native-state-matrix.test.ts',
+  'test/report-capture-coverage.test.ts',
+  'test/spacing-and-mobile-rules.test.ts',
+  'test/step-p2-spatial-bounds.test.ts',
+  'test/track3/integration/standards-chromium.test.ts',
+  'test/wave5-root-cause-regressions.test.ts',
+])
+
 const SSOT_OWNERS = {
   safeFsFlags: new Set(['runtime/safe-fs.ts']),
   urlSanitize: new Set(['core/url-sanitize.ts']),
@@ -170,14 +196,24 @@ export function violations(root:string) {
   if (!graph.has('index.ts')) fail.push('missing SDK')
   if (readFileSync(join(root,'AGENTS.md')).byteLength>28*1024) fail.push('AGENTS >28KiB')
 
-  // Enforce <= 800 lines on all new v0.9.2+ test files (using CR/LF/CRLF-safe line counting)
+  // Enforce <= 800 lines recursively across all test/**/*.test.ts (except frozen legacy list)
   const testDir = join(root, 'test')
   if (existsSync(testDir)) {
-    for (const entry of readdirSync(testDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !/^v09[2-9].*\.test\.ts$/.test(entry.name)) continue
-      const testLines = countLines(readFileSync(join(testDir, entry.name), 'utf8'))
-      if (testLines > 800) fail.push(`test/${entry.name} lines ${testLines}`)
+    const scanTests = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          scanTests(full)
+          continue
+        }
+        if (!entry.isFile() || !entry.name.endsWith('.test.ts')) continue
+        const relPath = relative(root, full).split(sep).join('/')
+        if (LEGACY_LONG_TEST_FILES.has(relPath)) continue
+        const testLines = countLines(readFileSync(full, 'utf8'))
+        if (testLines > 800) fail.push(`${relPath} lines ${testLines}`)
+      }
     }
+    scanTests(testDir)
   }
 
   const browser=/^adapters\/web\/(?:[\w-]+\/page\/|page-shared\/|extractor\/wire\/limits\.ts$)/
@@ -195,6 +231,93 @@ export function violations(root:string) {
     const isRequestModule = /^interfaces\/(requests\/|request-schema\.ts$)/.test(id)
     const fsNamespaceAliases = new Set<string>()
     const fsConstantsAliases = new Set<string>(['constants', 'fsConstants'])
+    const staticStringBindings = new Map<string, string>()
+
+    const getStaticString = (expr: ts.Expression): string | null => {
+      const cur = unwrapExpr(expr)
+      if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) return cur.text
+      if (ts.isIdentifier(cur)) return staticStringBindings.get(cur.text) ?? null
+      return null
+    }
+    const isFsNamespaceExpr = (expr: ts.Expression): boolean => {
+      const cur = unwrapExpr(expr)
+      return ts.isIdentifier(cur) && fsNamespaceAliases.has(cur.text)
+    }
+    const isFsConstantsExpr = (expr: ts.Expression): boolean => {
+      const cur = unwrapExpr(expr)
+      if (ts.isIdentifier(cur)) return fsConstantsAliases.has(cur.text)
+      if (ts.isPropertyAccessExpression(cur) && cur.name.text === 'constants') {
+        return isFsNamespaceExpr(cur.expression)
+      }
+      if (ts.isElementAccessExpression(cur) && getStaticString(cur.argumentExpression) === 'constants') {
+        return isFsNamespaceExpr(cur.expression)
+      }
+      return false
+    }
+    const isProcessExpr = (expr: ts.Expression): boolean => {
+      const cur = unwrapExpr(expr)
+      if (ts.isIdentifier(cur) && cur.text === 'process') return true
+      if (
+        ts.isPropertyAccessExpression(cur) &&
+        cur.name.text === 'process' &&
+        ts.isIdentifier(unwrapExpr(cur.expression)) &&
+        (unwrapExpr(cur.expression) as ts.Identifier).text === 'globalThis'
+      ) {
+        return true
+      }
+      return false
+    }
+    const isDetectorVersionPropName = (name: ts.PropertyName): boolean => {
+      if (ts.isIdentifier(name)) return name.text === 'detectorVersion'
+      if (ts.isStringLiteralLike(name)) return name.text === 'detectorVersion'
+      if (ts.isComputedPropertyName(name)) return getStaticString(name.expression) === 'detectorVersion'
+      return false
+    }
+
+    // Pre-collect static string const bindings and fs / fs.constants aliases within this file
+    const collectAliases = (node: ts.Node) => {
+      if (ts.isImportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+        const mod = node.moduleSpecifier.text
+        if (mod === 'node:fs' || mod === 'node:fs/promises') {
+          const ic = node.importClause
+          if (ic?.name) fsNamespaceAliases.add(ic.name.text)
+          if (ic?.namedBindings) {
+            if (ts.isNamespaceImport(ic.namedBindings)) {
+              fsNamespaceAliases.add(ic.namedBindings.name.text)
+            } else if (ts.isNamedImports(ic.namedBindings)) {
+              for (const el of ic.namedBindings.elements) {
+                const importedName = el.propertyName ? el.propertyName.text : el.name.text
+                if (importedName === 'constants') fsConstantsAliases.add(el.name.text)
+              }
+            }
+          }
+        }
+      }
+      if (ts.isVariableDeclaration(node) && node.initializer) {
+        const strVal = getStaticString(node.initializer)
+        if (ts.isIdentifier(node.name)) {
+          if (strVal !== null) staticStringBindings.set(node.name.text, strVal)
+          if (isFsNamespaceExpr(node.initializer)) fsNamespaceAliases.add(node.name.text)
+          if (isFsConstantsExpr(node.initializer)) fsConstantsAliases.add(node.name.text)
+        } else if (ts.isObjectBindingPattern(node.name) && isFsNamespaceExpr(node.initializer)) {
+          for (const el of node.name.elements) {
+            const propName = el.propertyName
+              ? ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)
+                ? el.propertyName.text
+                : null
+              : ts.isIdentifier(el.name)
+                ? el.name.text
+                : null
+            if (propName === 'constants' && ts.isIdentifier(el.name)) {
+              fsConstantsAliases.add(el.name.text)
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, collectAliases)
+    }
+    collectAliases(sf)
+    collectAliases(sf)
 
     function edge(spec:string, erased=false) {
       if (!/^\.{1,2}\//.test(spec)) {
@@ -267,12 +390,13 @@ export function violations(root:string) {
           report('dynamic loader ' + n.text)
         }
       }
-      if (
-        ts.isElementAccessExpression(n) &&
-        ts.isStringLiteralLike(n.argumentExpression) &&
-        FORBIDDEN_LOADERS.has(n.argumentExpression.text)
-      ) {
-        report('dynamic loader ' + n.argumentExpression.text)
+      if (ts.isElementAccessExpression(n)) {
+        const resolvedProp = getStaticString(n.argumentExpression)
+        if (resolvedProp !== null && FORBIDDEN_LOADERS.has(resolvedProp)) {
+          report('dynamic loader ' + resolvedProp)
+        } else if (isProcessExpr(n.expression) && !ts.isStringLiteralLike(n.argumentExpression)) {
+          report('dynamic loader process[computed]')
+        }
       }
       if ((ts.isNewExpression(n)||ts.isCallExpression(n)) && ts.isIdentifier(n.expression)&&n.expression.text==='Function')
         report('Function constructor')
@@ -280,9 +404,7 @@ export function violations(root:string) {
       // Zero-overhead SSOT anti-rot AST ownership rules
       const isNoFollowAccess =
         (ts.isPropertyAccessExpression(n) && n.name.text === 'O_NOFOLLOW') ||
-        (ts.isElementAccessExpression(n) &&
-          ts.isStringLiteralLike(n.argumentExpression) &&
-          n.argumentExpression.text === 'O_NOFOLLOW') ||
+        (ts.isElementAccessExpression(n) && getStaticString(n.argumentExpression) === 'O_NOFOLLOW') ||
         (ts.isBindingElement(n) &&
           ((n.propertyName &&
             ((ts.isIdentifier(n.propertyName) && n.propertyName.text === 'O_NOFOLLOW') ||
@@ -291,20 +413,13 @@ export function violations(root:string) {
       if (isNoFollowAccess && !SSOT_OWNERS.safeFsFlags.has(id)) {
         report('ssot: O_NOFOLLOW fd I/O must go through runtime/safe-fs.ts')
       }
-      // Block dynamic computed access `constants[flag]` / `fs.constants[flag]` bypassing O_NOFOLLOW checks
+      // Block dynamic computed access `constants[flag]` / `fs.constants[flag]` / `fs["constants"][flag]` / alias[flag]
       if (
         !SSOT_OWNERS.safeFsFlags.has(id) &&
         ts.isElementAccessExpression(n) &&
         !ts.isStringLiteralLike(n.argumentExpression)
       ) {
-        const targetExpr = unwrapExpr(n.expression)
-        const isConstantsTarget =
-          (ts.isIdentifier(targetExpr) && fsConstantsAliases.has(targetExpr.text)) ||
-          (ts.isPropertyAccessExpression(targetExpr) &&
-            targetExpr.name.text === 'constants' &&
-            ts.isIdentifier(unwrapExpr(targetExpr.expression)) &&
-            fsNamespaceAliases.has((unwrapExpr(targetExpr.expression) as ts.Identifier).text))
-        if (isConstantsTarget) {
+        if (isFsConstantsExpr(n.expression)) {
           report('ssot: dynamic fs.constants access must go through runtime/safe-fs.ts')
         }
       }
@@ -312,9 +427,12 @@ export function violations(root:string) {
       if (!SSOT_OWNERS.version.has(id)) {
         const isHardcodedDetectorVersion =
           (ts.isPropertyAssignment(n) &&
-            ((ts.isIdentifier(n.name) && n.name.text === 'detectorVersion') ||
-              (ts.isStringLiteralLike(n.name) && n.name.text === 'detectorVersion')) &&
+            isDetectorVersionPropName(n.name) &&
             isStaticStringLiteral(n.initializer)) ||
+          (ts.isPropertyDeclaration(n) &&
+            isDetectorVersionPropName(n.name) &&
+            Boolean(n.initializer) &&
+            isStaticStringLiteral(n.initializer!)) ||
           (ts.isVariableDeclaration(n) &&
             ts.isIdentifier(n.name) &&
             n.name.text === 'detectorVersion' &&
@@ -323,7 +441,9 @@ export function violations(root:string) {
           (ts.isBinaryExpression(n) &&
             n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
             ((ts.isIdentifier(n.left) && n.left.text === 'detectorVersion') ||
-              (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'detectorVersion')) &&
+              (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'detectorVersion') ||
+              (ts.isElementAccessExpression(n.left) &&
+                getStaticString(n.left.argumentExpression) === 'detectorVersion')) &&
             isStaticStringLiteral(n.right))
         if (isHardcodedDetectorVersion) {
           report('ssot: detectorVersion must reference UI_CALIPER_VERSION from core/version.ts')

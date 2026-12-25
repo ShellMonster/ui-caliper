@@ -20,7 +20,7 @@
 ## Web 提取与像素隔离
 
 - 任何传入 `page.evaluate(fn, arg)` 的浏览器执行函数（如 `extractVisualAtomsInBrowser`、`renderRailCanvasOverlayInBrowser`、`clearRailCanvasOverlayInBrowser`、`isolateWatermarkOverlaysInBrowser`、`restoreWatermarkOverlaysInBrowser` 以及 `browser.ts` 中所有辅助探针函数）**严禁引用函数外部的模块导入变量或闭包 helper**，且只接收单个可序列化参数对象，避免序列化后在浏览器报 `ReferenceError`。
-- `src/adapters/web/extractor/`（链接入口 `src/adapters/web/programs/extract.ts`）中 `extractVisualAtomsInBrowser` 必须能作为单个函数直接序列化，兼容 `tsc` 构建和 `tsx` 直跑，不依赖页面预装 `__name`。基础页与浮层均经 `returnJsonString: true` 传输，由 Node 侧 `decodeDomExtractResult`（`src/adapters/web/extractor/wire/`）解包并校验几何、集合上限、探针 ID 与采样停止原因。对象返回路径也必须校验，不得用类型断言绕过。
+- `src/adapters/web/extractor/`（链接入口 `src/adapters/web/programs/extractVisualAtomsInBrowser.ts`）中 `extractVisualAtomsInBrowser` 必须能作为单个函数直接序列化，兼容 `tsc` 构建和 `tsx` 直跑，不依赖页面预装 `__name`。基础页与浮层均经 `returnJsonString: true` 传输，由 Node 侧 `decodeDomExtractResult`（`src/adapters/web/extractor/wire/`）解包并校验几何、集合上限、探针 ID 与采样停止原因。对象返回路径也必须校验，不得用类型断言绕过。
 - Web T1（`auto` / `web-wcag`）从同一次有界遍历独立采样小目标，完成 T0 投影后才收集 `webTargets`，不得改变 T0 原子与指标。排除正文行内链接、禁用和不可交互目标，按可见范围裁切。每次提取最多 **2048 次尝试 / 2560 条射线**，每次先预留中心及四边共 5 条射线，中心被挡再探边，完全遮挡的尝试也计入预算。目标上限或探测预算导致截断时标记 `webTargetsTruncated`，探测预算不足时另附 `webTargetBudget`，Node 侧须校验计数。
 - 用指针命中结果识别 `showModal()` 自动禁用的背景，弹窗叠放时还须排除已失活的下层弹窗。按 `fixedOverlayGroupId` 隔离对话框、打开的 popover 和浮动 `menu` / `listbox`，保留组内兄弟比较，禁止跨组与触发器配对。仅浮动列表本身或浮动外壳形成独立菜单组，查找外壳止于主区、导航等地标，不能仅凭菜单项绝对定位或固定导航栏拆组。
 - 使用 `TreeWalker` + `FILTER_REJECT` 剪枝 `display: none`、脚本、样式与视口外裁切子树。有界遍历开放 Shadow DOM（深度上限 6），延后检查 `visibility: hidden` 下重新可见的后代，保留 SVG `foreignObject` 内 HTML 且嵌套内容只计一次。主遍历、可见性与补充检查分别记录预算，探针只记录实际探测的目标。可见性判定必须计算全部 `overflow: auto/scroll/hidden/clip` 祖先交集，并对表格行与 `div` 虚拟列表项执行 `maxRowsPerTable` 采样上限；仅剪枝瞬态轻量 fixed Toast，**严禁剪枝持久 `role="alert"` 错误横幅或表单/主区/弹窗内提示条**。
@@ -62,7 +62,7 @@ src/
 │   ├── evidence/                 # 原生边界/安全区来源证据与遮挡上限（MAX_OPTICAL_OCCLUSIONS=256）校验
 │   ├── crops.ts                  # 问题区域局部裁剪规划器（联合包围盒留白 + 视口钳制 + 高重叠合并 + 上限保护）
 │   ├── png-codec.ts              # 零第三方依赖 PNG 编解码与像素裁剪器（node:zlib + CRC32 + tRNS + OOM/zip-bomb 防护）
-│   ├── redline-badge-layout.ts   # Web/Node 共用红线标签避让布局算法
+│   ├── redline-badge-layout.ts   # 离屏红线标签避让布局算法（浏览器内 `src/adapters/web/redline/page/render.ts` 保持同步镜像实现）
 │   ├── offscreen-redline.ts      # 平台无关 Node 端离线红线合成器（蓝/红框、虚线导轨、间距/内边距/光学标尺、重叠红区、安全区线与局部裁剪）
 │   └── pipeline/                 # 统一平台无关核心分析流水线（analyzeAtomsAndOptical / run-l0 / assemble）
 ├── runtime/                      # Node 运行态管线与受保护有界 I/O（node-pipeline.ts, safe-fs.ts）
