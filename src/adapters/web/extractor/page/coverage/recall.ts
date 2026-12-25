@@ -251,6 +251,7 @@ export function shouldRejectSegmentedTrackForButtons(
   if (role === 'tablist' || role === 'radiogroup') return false;
   if (buttons.length < 2) return true;
 
+  const containerBg = cache.getStyle(container).backgroundColor;
   let hasExplicitSelectionSemantics = false;
   let independentRoundedCount = 0;
   let hasSubmitBtn = false;
@@ -272,7 +273,12 @@ export function shouldRejectSegmentedTrackForButtons(
     const cs = cache.getStyle(btn);
     const rect = cache.getRect(btn);
     const radii = extractFourCornerRadii(cs, rect.width, rect.height);
-    if (radii && Math.min(radii.tl, radii.tr, radii.br, radii.bl) >= 2) {
+    const hasOwnSurface =
+      hasVisualChromeInRealm(btn, cache.getStyle) &&
+      (cs.backgroundColor !== containerBg ||
+        hasFourVisibleBorders(cs, 0.05) ||
+        (Boolean(cs.boxShadow) && cs.boxShadow !== 'none' && cs.boxShadow.length > 4));
+    if (hasOwnSurface && radii && Math.min(radii.tl, radii.tr, radii.br, radii.bl) >= 2) {
       independentRoundedCount++;
     }
   }
