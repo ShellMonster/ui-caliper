@@ -269,7 +269,9 @@ describe('v0.9.2 PR1 Core P1 Regressions', () => {
       alignTolerancePx: 0,
     });
     const elapsedMs = performance.now() - t0;
-    expect(res.perf.truncation?.candidates?.railMembers?.truncatedQueries ?? 0).toBeGreaterThan(0);
+    expect(res.perf.truncation?.candidates?.candidateRails?.truncatedQueries ?? 0).toBeGreaterThan(0);
+    expect(res.perf.truncation?.candidates?.candidateRails?.limit).toBe(64);
+    expect(res.perf.truncation?.candidates?.railMembers?.truncatedQueries ?? 0).toBe(0);
     expect(res.perf.truncation?.candidates?.railMembers?.examined ?? 0).toBeLessThan(5_000_000);
     expect(elapsedMs).toBeLessThan(1500);
 

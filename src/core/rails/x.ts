@@ -202,6 +202,7 @@ export interface EvaluateXRailsInput {
   readonly atomById: Map<string, VisualAtom>;
   readonly ancestorSets: Map<string, Set<string>>;
   readonly railMembers: MemberScanStats;
+  readonly candidateRails: MemberScanStats;
   readonly ledger: RailFindingLedger;
 }
 
@@ -225,6 +226,7 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
     atomById,
     ancestorSets,
     railMembers,
+    candidateRails,
     ledger,
   } = input;
 
@@ -326,10 +328,11 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
       if (dist < opts.nearMissMinPx || dist > opts.xCaptureRadiusPx) continue;
 
       if (checkedCandidateRails >= MAX_X_CANDIDATE_RAILS_CHECKED) {
-        railMembers.truncatedQueries++;
+        candidateRails.truncatedQueries++;
         break;
       }
       checkedCandidateRails++;
+      candidateRails.examined++;
 
       let compatSame: { count: number; distinctRegions: number } | undefined;
       let compatCross: { count: number; distinctRegions: number } | undefined;

@@ -191,24 +191,168 @@ export function measureHaloAnnulusContrast(
 
   const explicitFg = options.foregroundRgb;
 
-  type VerticalSpanEntry = {
-    topY: number;
-    topRgb: Rgb | null;
-    botY: number;
-    botRgb: Rgb | null;
+  // Per-column lazy RGB range segment tree: reads each triggered column from `img.data`
+  // AT MOST ONCE (strictly O(W*H) image reads) and answers arbitrary-color nearest vertical
+  // outside-tolerance (`rgbDist > 32`) queries in O(log H) using both AABB and bounding-sphere
+  // pruning, so slowly drifting / subtly varying columns like `[220..227]^3` never degrade to O(W*H^2).
+  interface ColumnRgbTree {
+    readonly colR: Uint8Array;
+    readonly colG: Uint8Array;
+    readonly colB: Uint8Array;
+    readonly minR: Uint8Array;
+    readonly maxR: Uint8Array;
+    readonly minG: Uint8Array;
+    readonly maxG: Uint8Array;
+    readonly minB: Uint8Array;
+    readonly maxB: Uint8Array;
+    readonly rad: Float32Array;
+  }
+  const colTrees: Array<ColumnRgbTree | undefined> = new Array(roiW);
+
+  const buildColumnTree = (cx: number): ColumnRgbTree => {
+    const colR = new Uint8Array(padH);
+    const colG = new Uint8Array(padH);
+    const colB = new Uint8Array(padH);
+    const imgW = img.width;
+    const data = img.data;
+    for (let i = 0; i < padH; i++) {
+      const idx = ((padY0 + i) * imgW + cx) * 4;
+      colR[i] = data[idx];
+      colG[i] = data[idx + 1];
+      colB[i] = data[idx + 2];
+    }
+    const treeSize = Math.max(4, padH * 4);
+    const minR = new Uint8Array(treeSize);
+    const maxR = new Uint8Array(treeSize);
+    const minG = new Uint8Array(treeSize);
+    const maxG = new Uint8Array(treeSize);
+    const minB = new Uint8Array(treeSize);
+    const maxB = new Uint8Array(treeSize);
+    const rad = new Float32Array(treeSize);
+
+    const build = (node: number, l: number, r: number): void => {
+      if (l === r) {
+        minR[node] = maxR[node] = colR[l];
+        minG[node] = maxG[node] = colG[l];
+        minB[node] = maxB[node] = colB[l];
+        rad[node] = 0;
+        return;
+      }
+      const mid = (l + r) >>> 1;
+      const lc = node << 1;
+      const rc = lc | 1;
+      build(lc, l, mid);
+      build(rc, mid + 1, r);
+      const loR = minR[lc] < minR[rc] ? minR[lc] : minR[rc];
+      const hiR = maxR[lc] > maxR[rc] ? maxR[lc] : maxR[rc];
+      const loG = minG[lc] < minG[rc] ? minG[lc] : minG[rc];
+      const hiG = maxG[lc] > maxG[rc] ? maxG[lc] : maxG[rc];
+      const loB = minB[lc] < minB[rc] ? minB[lc] : minB[rc];
+      const hiB = maxB[lc] > maxB[rc] ? maxB[lc] : maxB[rc];
+      minR[node] = loR;
+      maxR[node] = hiR;
+      minG[node] = loG;
+      maxG[node] = hiG;
+      minB[node] = loB;
+      maxB[node] = hiB;
+      const mR = (loR + hiR) * 0.5;
+      const mG = (loG + hiG) * 0.5;
+      const mB = (loB + hiB) * 0.5;
+      const lMR = (minR[lc] + maxR[lc]) * 0.5;
+      const lMG = (minG[lc] + maxG[lc]) * 0.5;
+      const lMB = (minB[lc] + maxB[lc]) * 0.5;
+      const rMR = (minR[rc] + maxR[rc]) * 0.5;
+      const rMG = (minG[rc] + maxG[rc]) * 0.5;
+      const rMB = (minB[rc] + maxB[rc]) * 0.5;
+      const leftBound =
+        Math.sqrt((mR - lMR) ** 2 + (mG - lMG) ** 2 + (mB - lMB) ** 2) + rad[lc];
+      const rightBound =
+        Math.sqrt((mR - rMR) ** 2 + (mG - rMG) ** 2 + (mB - rMB) ** 2) + rad[rc];
+      rad[node] = leftBound > rightBound ? leftBound : rightBound;
+    };
+    build(1, 0, padH - 1);
+    return { colR, colG, colB, minR, maxR, minG, maxG, minB, maxB, rad };
   };
-  type VerticalSegmentBox = {
-    topY: number;
-    botY: number;
-    minR: number;
-    maxR: number;
-    minG: number;
-    maxG: number;
-    minB: number;
-    maxB: number;
+
+  const allWithinCoreTol = (
+    tree: ColumnRgbTree,
+    node: number,
+    cr: number,
+    cg: number,
+    cb: number,
+  ): boolean => {
+    const loR = tree.minR[node];
+    const hiR = tree.maxR[node];
+    const loG = tree.minG[node];
+    const hiG = tree.maxG[node];
+    const loB = tree.minB[node];
+    const hiB = tree.maxB[node];
+    const dr = Math.max(Math.abs(cr - loR), Math.abs(cr - hiR));
+    const dg = Math.max(Math.abs(cg - loG), Math.abs(cg - hiG));
+    const db = Math.max(Math.abs(cb - loB), Math.abs(cb - hiB));
+    if (dr * dr + dg * dg + db * db <= 1024) return true;
+    const mR = (loR + hiR) * 0.5;
+    const mG = (loG + hiG) * 0.5;
+    const mB = (loB + hiB) * 0.5;
+    const centerDist = Math.sqrt((cr - mR) ** 2 + (cg - mG) ** 2 + (cb - mB) ** 2);
+    return centerDist + tree.rad[node] <= 32;
   };
-  const colExactCache: Array<Map<number, VerticalSpanEntry> | undefined> = new Array(roiW);
-  const colLastSeg: Array<VerticalSegmentBox | undefined> = new Array(roiW);
+
+  const findLastOutside = (
+    tree: ColumnRgbTree,
+    node: number,
+    l: number,
+    r: number,
+    qHi: number,
+    cr: number,
+    cg: number,
+    cb: number,
+  ): number => {
+    if (l > qHi) return -1;
+    if (allWithinCoreTol(tree, node, cr, cg, cb)) return -1;
+    if (l === r) {
+      const dr = tree.colR[l] - cr;
+      const dg = tree.colG[l] - cg;
+      const db = tree.colB[l] - cb;
+      return dr * dr + dg * dg + db * db > 1024 ? l : -1;
+    }
+    const mid = (l + r) >>> 1;
+    const lc = node << 1;
+    const rc = lc | 1;
+    if (qHi > mid) {
+      const rightHit = findLastOutside(tree, rc, mid + 1, r, qHi, cr, cg, cb);
+      if (rightHit >= 0) return rightHit;
+    }
+    return findLastOutside(tree, lc, l, mid, qHi, cr, cg, cb);
+  };
+
+  const findFirstOutside = (
+    tree: ColumnRgbTree,
+    node: number,
+    l: number,
+    r: number,
+    qLo: number,
+    cr: number,
+    cg: number,
+    cb: number,
+  ): number => {
+    if (r < qLo) return -1;
+    if (allWithinCoreTol(tree, node, cr, cg, cb)) return -1;
+    if (l === r) {
+      const dr = tree.colR[l] - cr;
+      const dg = tree.colG[l] - cg;
+      const db = tree.colB[l] - cb;
+      return dr * dr + dg * dg + db * db > 1024 ? l : -1;
+    }
+    const mid = (l + r) >>> 1;
+    const lc = node << 1;
+    const rc = lc | 1;
+    if (qLo <= mid) {
+      const leftHit = findFirstOutside(tree, lc, l, mid, qLo, cr, cg, cb);
+      if (leftHit >= 0) return leftHit;
+    }
+    return findFirstOutside(tree, rc, mid + 1, r, qLo, cr, cg, cb);
+  };
 
   const isVerticallyEnclosedByHalo = (
     cx: number,
@@ -217,93 +361,29 @@ export function measureHaloAnnulusContrast(
     haloRgb: Rgb,
   ): boolean => {
     const dx = cx - x0;
-    const colorKey = (coreRgb[0] << 16) | (coreRgb[1] << 8) | coreRgb[2];
-    let exactMap = colExactCache[dx];
-    const cached = exactMap?.get(colorKey);
-    if (cached && cy > cached.topY && cy < cached.botY) {
-      return (
-        cached.topRgb !== null &&
-        cached.botRgb !== null &&
-        rgbDist(cached.topRgb, haloRgb) <= 40 &&
-        rgbDist(cached.botRgb, haloRgb) <= 40
-      );
+    let tree = colTrees[dx];
+    if (!tree) {
+      tree = buildColumnTree(cx);
+      colTrees[dx] = tree;
     }
+    const relY = cy - padY0;
+    const cr = coreRgb[0];
+    const cg = coreRgb[1];
+    const cb = coreRgb[2];
+    const topIdx = relY > 0 ? findLastOutside(tree, 1, 0, padH - 1, relY - 1, cr, cg, cb) : -1;
+    if (topIdx < 0) return false;
+    const tdr = tree.colR[topIdx] - haloRgb[0];
+    const tdg = tree.colG[topIdx] - haloRgb[1];
+    const tdb = tree.colB[topIdx] - haloRgb[2];
+    if (tdr * tdr + tdg * tdg + tdb * tdb > 1600) return false;
 
-    let startUp = cy - 1;
-    let startDown = cy + 1;
-    let minR = coreRgb[0];
-    let maxR = coreRgb[0];
-    let minG = coreRgb[1];
-    let maxG = coreRgb[1];
-    let minB = coreRgb[2];
-    let maxB = coreRgb[2];
-
-    const prevSeg = colLastSeg[dx];
-    if (prevSeg && cy > prevSeg.topY && cy < prevSeg.botY) {
-      const dr = Math.max(Math.abs(coreRgb[0] - prevSeg.minR), Math.abs(coreRgb[0] - prevSeg.maxR));
-      const dg = Math.max(Math.abs(coreRgb[1] - prevSeg.minG), Math.abs(coreRgb[1] - prevSeg.maxG));
-      const db = Math.max(Math.abs(coreRgb[2] - prevSeg.minB), Math.abs(coreRgb[2] - prevSeg.maxB));
-      if (dr * dr + dg * dg + db * db <= 32 * 32) {
-        startUp = prevSeg.topY;
-        startDown = prevSeg.botY;
-        if (prevSeg.minR < minR) minR = prevSeg.minR;
-        if (prevSeg.maxR > maxR) maxR = prevSeg.maxR;
-        if (prevSeg.minG < minG) minG = prevSeg.minG;
-        if (prevSeg.maxG > maxG) maxG = prevSeg.maxG;
-        if (prevSeg.minB < minB) minB = prevSeg.minB;
-        if (prevSeg.maxB > maxB) maxB = prevSeg.maxB;
-      }
-    }
-
-    let topY = padY0 - 1;
-    let topRgb: Rgb | null = null;
-    for (let sy = startUp; sy >= padY0; sy--) {
-      const p = rgbAt(img, cx, sy);
-      if (rgbDist(p, coreRgb) <= 32) {
-        if (p[0] < minR) minR = p[0];
-        if (p[0] > maxR) maxR = p[0];
-        if (p[1] < minG) minG = p[1];
-        if (p[1] > maxG) maxG = p[1];
-        if (p[2] < minB) minB = p[2];
-        if (p[2] > maxB) maxB = p[2];
-        continue;
-      }
-      topY = sy;
-      topRgb = p;
-      break;
-    }
-
-    let botY = padY1;
-    let botRgb: Rgb | null = null;
-    for (let sy = startDown; sy < padY1; sy++) {
-      const p = rgbAt(img, cx, sy);
-      if (rgbDist(p, coreRgb) <= 32) {
-        if (p[0] < minR) minR = p[0];
-        if (p[0] > maxR) maxR = p[0];
-        if (p[1] < minG) minG = p[1];
-        if (p[1] > maxG) maxG = p[1];
-        if (p[2] < minB) minB = p[2];
-        if (p[2] > maxB) maxB = p[2];
-        continue;
-      }
-      botY = sy;
-      botRgb = p;
-      break;
-    }
-
-    if (!exactMap) {
-      exactMap = new Map();
-      colExactCache[dx] = exactMap;
-    }
-    exactMap.set(colorKey, { topY, topRgb, botY, botRgb });
-    colLastSeg[dx] = { topY, botY, minR, maxR, minG, maxG, minB, maxB };
-
-    return (
-      topRgb !== null &&
-      botRgb !== null &&
-      rgbDist(topRgb, haloRgb) <= 40 &&
-      rgbDist(botRgb, haloRgb) <= 40
-    );
+    const botIdx =
+      relY + 1 < padH ? findFirstOutside(tree, 1, 0, padH - 1, relY + 1, cr, cg, cb) : -1;
+    if (botIdx < 0) return false;
+    const bdr = tree.colR[botIdx] - haloRgb[0];
+    const bdg = tree.colG[botIdx] - haloRgb[1];
+    const bdb = tree.colB[botIdx] - haloRgb[2];
+    return bdr * bdr + bdg * bdg + bdb * bdb <= 1600;
   };
 
   for (let y = y0; y < y1; y++) {

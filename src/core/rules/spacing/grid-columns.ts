@@ -3,7 +3,6 @@ import { pickLang } from '../../i18n.js';
 import type { VisualAtom } from '../../types/atom.js';
 import {
   clusterAtomsIntoBands,
-  horizontalOverlap,
   type CardOwnershipState,
   type SpacingEvalSession,
 } from './context.js';
@@ -34,18 +33,32 @@ export function checkGridColumnWidthDrift(
     if (session.isFindingsFull()) break;
     const sorted = [...row].sort((a, b) => a.rect.left - b.rect.left || a.rect.top - b.rect.top);
 
-    // Exclude horizontally stacked/overlapping cards (e.g. 3+ cards placed at the exact same
-    // coordinates) before grouping truly side-by-side grid columns separated by gapX in [-1, 120].
+    // Exclude horizontally stacked/overlapping cards (overlap > 1) in O(N) using
+    // prefix max-right and suffix min-left sweeps over sorted cards wider than 1px.
+    const n = sorted.length;
+    const lefts = new Float64Array(n);
+    const rights = new Float64Array(n);
+    const overlapsPeer = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const r = sorted[i].rect;
+      lefts[i] = r.left;
+      rights[i] = r.right;
+    }
+    let prefixMaxRight = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < n; i++) {
+      if (rights[i] - lefts[i] <= 1) continue;
+      if (prefixMaxRight > lefts[i] + 1) overlapsPeer[i] = 1;
+      if (rights[i] > prefixMaxRight) prefixMaxRight = rights[i];
+    }
+    let suffixMinLeft = Number.POSITIVE_INFINITY;
+    for (let i = n - 1; i >= 0; i--) {
+      if (rights[i] - lefts[i] <= 1) continue;
+      if (rights[i] > suffixMinLeft + 1) overlapsPeer[i] = 1;
+      if (lefts[i] < suffixMinLeft) suffixMinLeft = lefts[i];
+    }
     const separated: VisualAtom[] = [];
-    for (let i = 0; i < sorted.length; i++) {
-      let overlapsPeer = false;
-      for (let j = 0; j < sorted.length; j++) {
-        if (i !== j && horizontalOverlap(sorted[i], sorted[j]) > 1) {
-          overlapsPeer = true;
-          break;
-        }
-      }
-      if (!overlapsPeer) separated.push(sorted[i]);
+    for (let i = 0; i < n; i++) {
+      if (overlapsPeer[i] === 0) separated.push(sorted[i]);
     }
     if (separated.length < 2) continue;
 

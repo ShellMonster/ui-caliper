@@ -1,6 +1,7 @@
 import {
   MAX_TEXT_LINE_RECTS_PER_ATOM,
   resolveSpatialBounds,
+  sliceBoundedTextLineRects,
   validateAtomBoundsEvidence,
 } from '../../evidence/bounds.js';
 import { defaultUnitForPlatform, validatePlatformKind } from '../../evidence/confidence.js';
@@ -457,20 +458,18 @@ export class SpacingEvalSession {
   getBoundedTextLineRects(atom: VisualAtom): readonly BoxRect[] {
     const cached = this.boundedLineRectsCache.get(atom);
     if (cached) return cached;
-    const raw = atom.textLineRects;
-    if (!raw || raw.length === 0) {
+    const bounded = sliceBoundedTextLineRects(atom.textLineRects);
+    if (bounded.truncated) {
+      this.consumeCandidateStats(bounded.examined, true, MAX_TEXT_LINE_RECTS_PER_ATOM);
+    }
+    if (bounded.rects.length === 0) {
       this.boundedLineRectsCache.set(atom, []);
       return [];
     }
-    const truncated = raw.length > MAX_TEXT_LINE_RECTS_PER_ATOM;
-    const limit = truncated ? MAX_TEXT_LINE_RECTS_PER_ATOM : raw.length;
-    if (truncated) {
-      this.consumeCandidateStats(limit, true, MAX_TEXT_LINE_RECTS_PER_ATOM);
-    }
     const clip = atom.visibleRect;
     const out: BoxRect[] = [];
-    for (let i = 0; i < limit; i++) {
-      const r = raw[i];
+    for (let i = 0; i < bounded.rects.length; i++) {
+      const r = bounded.rects[i];
       if (!clip) {
         out.push(r);
       } else {

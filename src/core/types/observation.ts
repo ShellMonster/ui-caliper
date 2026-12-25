@@ -33,6 +33,8 @@ export interface ObservationTruncationDiagnostics {
   readonly candidates?: CandidateCounts & {
     /** Bounded member scans, including visits before an early match. */
     readonly railMembers?: CandidateCounts;
+    /** Bounded candidate rail searches around an unaligned edge. */
+    readonly candidateRails?: CandidateCounts;
     /** Candidate comparisons and capacity evictions, excluding geometric expiry. */
     readonly activeWindow?: CandidateCounts;
     readonly spacing?: CandidateCounts;

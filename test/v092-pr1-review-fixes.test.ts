@@ -1,0 +1,372 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { decodeStandards } from '../src/adapters/web/extractor/wire/standards/decode.js';
+import { collectStyleTelemetry } from '../src/adapters/web/extractor/page/standards/telemetry.js';
+import { measureHaloAnnulusContrast } from '../src/core/optical/v2/halo.js';
+import { sanitizeBorderlessNavLinkInkRect } from '../src/core/optical/v2/action-text.js';
+import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
+import type { PixelImage } from '../src/core/png-codec.js';
+import { analyzeRailGrid } from '../src/core/rails/analyze.js';
+import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
+import type { BoxRect } from '../src/core/types/bounds.js';
+
+function makeRect(left: number, top: number, width: number, height: number): BoxRect {
+  return {
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+    midX: left + width / 2,
+    midY: top + height / 2,
+  };
+}
+
+function makeAtom(
+  id: string,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  overrides: Partial<VisualAtom> = {},
+): VisualAtom {
+  return {
+    id,
+    kind: 'control',
+    subKind: 'button',
+    tag: 'button',
+    label: id,
+    selector: `#${id}`,
+    regionId: 'reg-1',
+    ancestorAtomIds: [],
+    rect: makeRect(left, top, width, height),
+    ...overrides,
+  };
+}
+
+function makeSolidImage(width: number, height: number, r: number, g: number, b: number): PixelImage {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = r;
+    data[i + 1] = g;
+    data[i + 2] = b;
+    data[i + 3] = 255;
+  }
+  return { width, height, data };
+}
+
+function setPixel(img: PixelImage, x: number, y: number, r: number, g: number, b: number): void {
+  if (x < 0 || y < 0 || x >= img.width || y >= img.height) return;
+  const idx = (y * img.width + x) * 4;
+  img.data[idx] = r;
+  img.data[idx + 1] = g;
+  img.data[idx + 2] = b;
+  img.data[idx + 3] = 255;
+}
+
+describe('v0.9.2 PR1 Review Fixes', () => {
+  it('[Review-1] registers v092-pr1-browser-regressions.integration in CI integration shard', () => {
+    const ciSrc = readFileSync(resolve(process.cwd(), 'scripts/ci-tests.mjs'), 'utf8');
+    expect(ciSrc).toContain("'v092-pr1-browser-regressions.integration'");
+  });
+
+  it('[Review-2] keeps Halo vertical scan O(W*H) even on drifting [220..227]^3 light stripes', () => {
+    const measureForHeight = (roiH: number) => {
+      const pad = 6;
+      const roiW = 12;
+      const width = roiW + pad * 2;
+      const height = roiH + pad * 2;
+      const base = makeSolidImage(width, height, 255, 255, 255);
+      const top3: readonly [number, number, number][] = [
+        [246, 230, 230],
+        [230, 246, 230],
+        [230, 230, 246],
+      ];
+      let seq = 0;
+      for (let ry = 0; ry < roiH; ry++) {
+        for (let rx = 0; rx < roiW; rx++) {
+          const x = pad + rx;
+          const y = pad + ry;
+          const isTopOrBottomBorder = ry < 2 || ry >= roiH - 2;
+          const isDarkStripe = Math.floor(rx / 3) % 2 === 0;
+          if (isTopOrBottomBorder || isDarkStripe) {
+            setPixel(base, x, y, 0, 0, 0);
+          } else if (ry < 5) {
+            const [r, g, b] = top3[(ry - 2) % 3];
+            setPixel(base, x, y, r, g, b);
+          } else {
+            const code = seq++ % 512;
+            const r = 220 + ((code >> 6) & 7);
+            const g = 220 + ((code >> 3) & 7);
+            const b = 220 + (code & 7);
+            setPixel(base, x, y, r, g, b);
+          }
+        }
+      }
+      let dataReads = 0;
+      const countedData = new Proxy(base.data, {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+            dataReads++;
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      const res = measureHaloAnnulusContrast(
+        { width, height, data: countedData },
+        makeRect(pad, pad, roiW, roiH),
+        1,
+        { distantBg: [255, 255, 255] },
+      );
+      return { dataReads, res };
+    };
+
+    const r128 = measureForHeight(128);
+    const r256 = measureForHeight(256);
+    const r512 = measureForHeight(512);
+    expect(r128.res).not.toBeNull();
+    expect(r256.res).not.toBeNull();
+    expect(r512.res).not.toBeNull();
+    // Strictly linear in H instead of O(W*H^2) (~2.44M reads at H=512 before fix)
+    expect(r512.dataReads).toBeLessThan(150_000);
+    expect(r512.dataReads / Math.max(1, r256.dataReads)).toBeLessThan(2.35);
+    expect(r256.dataReads / Math.max(1, r128.dataReads)).toBeLessThan(2.35);
+  });
+
+  it('[Review-3] keeps grid-column overlap check O(N) on wide rows of 250/500/1000 cards', () => {
+    const measureRectReads = (n: number) => {
+      let rectReads = 0;
+      const cards: VisualAtom[] = Array.from({ length: n }, (_, i) => {
+        const raw = makeAtom(`C-${i}`, 20 + 6 * i, 50, 2, 32, {
+          kind: 'card',
+          subKind: 'card',
+          tag: 'div',
+        });
+        return new Proxy(raw, {
+          get(target, prop, receiver) {
+            if (prop === 'rect') rectReads++;
+            return Reflect.get(target, prop, receiver);
+          },
+        });
+      });
+      const res = analyzeSpacingAndGeometry(cards, { width: 7680, height: 800 }, { maxAtoms: 1200 });
+      return { rectReads, findings: res.findings };
+    };
+
+    const r250 = measureRectReads(250);
+    const r500 = measureRectReads(500);
+    const r1000 = measureRectReads(1000);
+    expect(r1000.findings.filter((f) => f.rule === 'grid-column-width-drift')).toHaveLength(0);
+    // Strictly linear in N (~185k reads at n=1000 instead of 4.18M O(N^2))
+    expect(r1000.rectReads).toBeLessThan(350_000);
+    expect(r1000.rectReads / Math.max(1, r500.rectReads)).toBeLessThan(2.35);
+    expect(r500.rectReads / Math.max(1, r250.rectReads)).toBeLessThan(2.35);
+  });
+
+  it('[Review-4] bounds nav-link textLineRects to 64 in opticalV2 without reading tail or crashing on 65th null', () => {
+    const runCase = (count: number, poison65thNull: boolean) => {
+      const baseRect = makeRect(50, 32, 90, 16);
+      const rawLines: unknown[] = Array.from({ length: count }, (_, i) =>
+        poison65thNull && i === 64 ? null : baseRect,
+      );
+      let tailReads = 0;
+      const proxiedLines = new Proxy(rawLines as BoxRect[], {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && /^\d+$/.test(prop) && Number(prop) >= 64) {
+            tailReads++;
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      const navAtom = makeAtom('nav-1', 20, 20, 160, 40, {
+        subKind: 'nav-link',
+        tag: 'a',
+        hasDistinctSurface: false,
+        text: 'Docs',
+        label: 'Docs',
+        fontSizePx: 14,
+        textLineRects: proxiedLines,
+      });
+      const img = makeSolidImage(240, 200, 255, 255, 255);
+      for (let y = 34; y < 46; y++) {
+        for (let x = 54; x < 120; x++) {
+          setPixel(img, x, y, 20, 20, 20);
+        }
+      }
+      const res = analyzeAtomsAndOptical({
+        atoms: [navAtom],
+        viewport: { width: 240, height: 200 },
+        decodedScreenshot: img,
+        opticalV2: true,
+      });
+      return { res, tailReads };
+    };
+
+    const r400 = runCase(400, false);
+    const r4000 = runCase(4000, false);
+    const rNull65 = runCase(100, true);
+
+    expect(r400.tailReads).toBe(0);
+    expect(r4000.tailReads).toBe(0);
+    expect(rNull65.tailReads).toBe(0);
+    expect(r400.res.coverage?.geometry.truncated).toBe(true);
+    expect(r400.res.perf.truncation?.candidates?.limit).toBe(64);
+    expect(r400.res.perf.truncation?.candidates?.truncatedQueries).toBeGreaterThanOrEqual(1);
+    expect(rNull65.res.coverage?.geometry.truncated).toBe(true);
+
+    // Direct call with invalid entry inside first 64 must also filter safely without throwing
+    const direct = sanitizeBorderlessNavLinkInkRect(
+      {
+        subKind: 'nav-link',
+        hasDistinctSurface: false,
+        rect: makeRect(20, 20, 160, 40),
+        fontSizePx: 14,
+        text: 'Docs',
+        label: 'Docs',
+        textLineRects: [null as unknown as BoxRect, makeRect(50, 32, 90, 16)],
+      },
+      makeRect(50, 32, 2, 16),
+    );
+    expect(direct.collapsedFallbackApplied).toBe(true);
+    expect(direct.inkRect.width).toBe(90);
+  });
+
+  it('[Review-5] caps emitted scopeTokens at 512 chars so 503-char id passes wire decode with testId/regionId intact', () => {
+    const longId = 'a'.repeat(503);
+    const fakeEl = {
+      tagName: 'DIV',
+      id: longId,
+      children: [],
+      parentElement: null,
+      getAttribute(name: string) {
+        return name === 'data-testid' ? 'buy' : null;
+      },
+      getBoundingClientRect() {
+        return { left: 20, top: 20, right: 240, bottom: 120, width: 220, height: 100, x: 20, y: 20 } as DOMRect;
+      },
+      ownerDocument: {
+        defaultView: {
+          innerWidth: 600,
+          innerHeight: 400,
+          getComputedStyle() {
+            return {
+              display: 'block',
+              visibility: 'visible',
+              opacity: '1',
+              backgroundColor: 'rgb(255, 0, 0)',
+              backgroundImage: 'none',
+              borderRadius: '10px',
+              borderTopLeftRadius: '10px',
+              borderTopRightRadius: '10px',
+              borderBottomRightRadius: '10px',
+              borderBottomLeftRadius: '10px',
+              borderTopWidth: '0px',
+              borderRightWidth: '0px',
+              borderBottomWidth: '0px',
+              borderLeftWidth: '0px',
+              borderTopStyle: 'none',
+              boxShadow: 'none',
+              color: 'rgb(255, 255, 255)',
+              fontSize: '16px',
+              textAlign: 'left',
+              animationName: 'none',
+              filter: 'none',
+              backdropFilter: 'none',
+              webkitBackgroundClip: 'border-box',
+              backgroundClip: 'border-box',
+              webkitTextFillColor: 'rgb(255, 255, 255)',
+            } as unknown as CSSStyleDeclaration;
+          },
+        },
+      },
+    } as unknown as Element;
+
+    const atomByElement = new WeakMap<
+      Element,
+      { id: string; selector: string; testId?: string; regionId?: string }
+    >();
+    atomByElement.set(fakeEl, {
+      id: 'A-1',
+      selector: '[data-testid="buy"]',
+      testId: 'buy',
+      regionId: 'reg-1',
+    });
+
+    const facts = collectStyleTelemetry(fakeEl, { atomByElement });
+    const decoded = decodeStandards({ version: 1, styles: facts }).styles!;
+    expect(decoded.radiusSamples.length).toBeGreaterThan(0);
+    for (const s of decoded.radiusSamples) {
+      expect(s.scopeTokens).toContain('testId:buy');
+      expect(s.scopeTokens).toContain('regionId:reg-1');
+      for (const tok of s.scopeTokens ?? []) {
+        expect(tok.length).toBeLessThanOrEqual(512);
+      }
+    }
+    for (const c of decoded.colorSamples ?? []) {
+      expect(c.scopeTokens).toContain('testId:buy');
+      for (const tok of c.scopeTokens ?? []) {
+        expect(tok.length).toBeLessThanOrEqual(512);
+      }
+    }
+  });
+
+  it('[Review-6] finds true same-row separator even after 96 off-row separators at same X', () => {
+    const buttons = [
+      makeAtom('B-1', 10, 780, 40, 28),
+      makeAtom('B-2', 58, 780, 40, 28),
+      makeAtom('B-3', 114, 780, 40, 28),
+      makeAtom('B-4', 162, 780, 40, 28),
+    ];
+    const separators: BoxRect[] = [
+      ...Array.from({ length: 96 }, (_, i) => makeRect(104, 8 * i, 1, 6)),
+      makeRect(105, 780, 2, 28),
+    ];
+
+    const withRealSep = analyzeSpacingAndGeometry(
+      buttons,
+      { width: 800, height: 900 },
+      { separators },
+    );
+    expect(withRealSep.findings.filter((f) => f.rule === 'sibling-gap-inconsistent')).toHaveLength(0);
+
+    // Negative control: without the real same-row separator, uneven gap (8 / 16 / 8) is detected
+    const withoutRealSep = analyzeSpacingAndGeometry(
+      buttons,
+      { width: 800, height: 900 },
+      { separators: separators.slice(0, 96) },
+    );
+    expect(
+      withoutRealSep.findings.filter((f) => f.rule === 'sibling-gap-inconsistent').length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('[Review-7] attributes 64-rail X candidate cap to candidateRails (limit=64), not railMembers (limit=48)', () => {
+    const cards: VisualAtom[] = Array.from({ length: 66 }, (_, i) =>
+      makeAtom(`C-${i}`, i === 0 ? 20 : 25 + i / 100, 50 * i, 100, 32, {
+        kind: 'card',
+        subKind: 'card',
+        tag: 'div',
+      }),
+    );
+    const res = analyzeRailGrid(cards, { width: 1440, height: 4000 }, { alignTolerancePx: 0 });
+    const cand = res.perf.truncation?.candidates;
+    expect(cand).toBeDefined();
+    expect(cand?.limit).toBe(64);
+    expect(cand?.truncatedQueries).toBe(2);
+    expect(cand?.candidateRails?.limit).toBe(64);
+    expect(cand?.candidateRails?.truncatedQueries).toBe(2);
+    expect(cand?.railMembers?.limit).toBe(48);
+    expect(cand?.railMembers?.truncatedQueries).toBe(0);
+  });
+
+  it('[Review-8] strict SDK consumer source asserts mergedFindingsDropped, scopeTokens, and candidateRails', () => {
+    const packEnvSrc = readFileSync(resolve(process.cwd(), 'scripts/lib/pack-env.mjs'), 'utf8');
+    expect(packEnvSrc).toContain('mergedFindingsDropped');
+    expect(packEnvSrc).toContain('radiusSampleCheck.scopeTokens');
+    expect(packEnvSrc).toContain('colorSampleCheck.scopeTokens');
+    expect(packEnvSrc).toContain('candidateRails');
+  });
+});

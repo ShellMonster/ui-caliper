@@ -1,4 +1,4 @@
-import { MAX_TEXT_LINE_RECTS_PER_ATOM } from '../../evidence/bounds.js';
+import { sliceBoundedTextLineRects } from '../../evidence/bounds.js';
 import { intersectBoxRects, makeBoxRect } from '../../geometry.js';
 import { clippedObbIntersects } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
@@ -44,12 +44,13 @@ export function resolveExactAtomOverlap(
   if (curHasLines || peerHasLines) {
     const getLines = (atom: VisualAtom): readonly BoxRect[] => {
       if (session) return session.getBoundedTextLineRects(atom);
-      const raw = atom.textLineRects;
-      if (!raw || raw.length === 0) return [];
-      const limit = Math.min(raw.length, MAX_TEXT_LINE_RECTS_PER_ATOM);
+      const bounded = sliceBoundedTextLineRects(atom.textLineRects);
+      if (bounded.rects.length === 0) return [];
       const out: BoxRect[] = [];
-      for (let i = 0; i < limit; i++) {
-        const inter = atom.visibleRect ? intersectBoxRects(raw[i], atom.visibleRect) : raw[i];
+      for (let i = 0; i < bounded.rects.length; i++) {
+        const inter = atom.visibleRect
+          ? intersectBoxRects(bounded.rects[i], atom.visibleRect)
+          : bounded.rects[i];
         if (inter) out.push(inter);
       }
       out.sort((a, b) => a.top - b.top || a.left - b.left);

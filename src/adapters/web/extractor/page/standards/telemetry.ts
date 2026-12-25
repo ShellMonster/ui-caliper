@@ -24,6 +24,7 @@ import {
   WIRE_CAP_LIST,
   WIRE_CAP_NESTED_CHAINS,
   WIRE_CAP_RADIUS_SAMPLES,
+  WIRE_MAX_STRING_LEN,
   type BoundedTreeSnapshot,
   type FastSelectorBuilder,
   type ScanBudget,
@@ -233,24 +234,25 @@ export function collectStyleTelemetry(
 
   const resolveSampleScopeTokens = (el: Element, styleId: string): readonly string[] | undefined => {
     const tokens = new Set<string>();
+    const addToken = (tok: string): void => {
+      if (tok.length > 0 && tok.length <= WIRE_MAX_STRING_LEN) tokens.add(tok);
+    };
     const atom = atomByElement?.get(el);
     if (atom) {
-      tokens.add(atom.id);
-      tokens.add(`selector:${atom.selector}`);
-      if (atom.testId) tokens.add(`testId:${atom.testId}`);
-      if (atom.regionId) tokens.add(`regionId:${atom.regionId}`);
+      addToken(atom.id);
+      addToken(`selector:${atom.selector}`);
+      if (atom.testId) addToken(`testId:${atom.testId}`);
+      if (atom.regionId) addToken(`regionId:${atom.regionId}`);
     } else {
       const testId = typeof el.getAttribute === 'function' ? el.getAttribute('data-testid') : null;
-      if (testId && testId.length <= 256) {
-        tokens.add(`testId:${testId}`);
-      }
+      if (testId && testId.length <= 256) addToken(`testId:${testId}`);
       if (atomByElement) {
         let curP: Element | null = el.parentElement;
         let hops = 0;
         while (curP && hops < 6) {
           const anc = atomByElement.get(curP);
           if (anc?.regionId) {
-            tokens.add(`regionId:${anc.regionId}`);
+            addToken(`regionId:${anc.regionId}`);
             break;
           }
           curP = curP.parentElement;
@@ -259,8 +261,8 @@ export function collectStyleTelemetry(
       }
     }
     if (tokens.size === 0) return undefined;
-    tokens.add(styleId);
-    tokens.add(`selector:${styleId}`);
+    addToken(styleId);
+    addToken(`selector:${styleId}`);
     return [...tokens].slice(0, 8);
   };
 

@@ -12,6 +12,7 @@ import {
   MAX_ACTIVE_WINDOW_COMPARE,
   MAX_FINDINGS,
   MAX_RAIL_MEMBERS_CHECKED,
+  MAX_X_CANDIDATE_RAILS_CHECKED,
   normalizeRailOptions,
 } from './canonical.js';
 import { buildSparseRails, indexRails } from './cluster.js';
@@ -51,6 +52,7 @@ export function analyzeRailGrid(
     : retainCanonicalAtoms(rawAtoms, opts.maxAtoms);
   const rawAtomCount = internalContext?.rawAtomCount ?? rawAtoms.length;
   const railMembers = { limit: MAX_RAIL_MEMBERS_CHECKED, examined: 0, truncatedQueries: 0 };
+  const candidateRails = { limit: MAX_X_CANDIDATE_RAILS_CHECKED, examined: 0, truncatedQueries: 0 };
   const activeWindowStats = { limit: MAX_ACTIVE_WINDOW_COMPARE, examined: 0, truncatedQueries: 0 };
   const rowConflictStats = { limit: MAX_ROW_CONFLICTS_PER_SHARD, examined: 0, truncatedQueries: 0 };
   const atomTruncated = rawAtomCount > opts.maxAtoms;
@@ -105,6 +107,7 @@ export function analyzeRailGrid(
     atomById,
     ancestorSets,
     railMembers,
+    candidateRails,
     ledger,
   });
 
@@ -218,10 +221,12 @@ export function analyzeRailGrid(
   const analysisTimeMs = round2(performance.now() - startTime);
   const truncatedQueries =
     railMembers.truncatedQueries +
+    candidateRails.truncatedQueries +
     activeWindowStats.truncatedQueries +
     rowConflictStats.truncatedQueries;
   const candidateLimit = Math.max(
     railMembers.truncatedQueries ? railMembers.limit : 0,
+    candidateRails.truncatedQueries ? candidateRails.limit : 0,
     activeWindowStats.truncatedQueries ? activeWindowStats.limit : 0,
     rowConflictStats.truncatedQueries ? rowConflictStats.limit : 0,
   );
@@ -243,8 +248,12 @@ export function analyzeRailGrid(
                   limit: candidateLimit,
                   truncatedQueries,
                   examined:
-                    railMembers.examined + activeWindowStats.examined + rowConflictStats.examined,
+                    railMembers.examined +
+                    (candidateRails.truncatedQueries > 0 ? candidateRails.examined : 0) +
+                    activeWindowStats.examined +
+                    rowConflictStats.examined,
                   railMembers,
+                  ...(candidateRails.truncatedQueries > 0 ? { candidateRails } : {}),
                   activeWindow: activeWindowStats,
                 },
               }

@@ -90,6 +90,16 @@ const PAGES: Record<string, string> = {
     </main>
   </body></html>`,
 
+  '/p1-8-long-id': `<!doctype html><html><head><meta charset="utf-8"><style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { padding: 20px; background: #f8fafc; font-family: Arial, sans-serif; }
+    .card { width: 220px; height: 100px; background: #ff0000; border-radius: 10px; padding: 12px; color: #fff; }
+  </style></head><body>
+    <main>
+      <div class="card" id="${'a'.repeat(503)}" data-testid="buy">Buy now</div>
+    </main>
+  </body></html>`,
+
   '/p2-7-attribution': `<!doctype html><html><head><meta charset="utf-8"><style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { width: 320px; font-family: Arial, sans-serif; }
@@ -278,6 +288,44 @@ describe('v0.9.2 PR1 Real Chromium Browser Regressions', () => {
       await ctx.close();
     }
   }, 45_000);
+
+  it('[Review-5 Browser] keeps 503-char element id within 512-char wire scopeToken cap without throwing', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 600, height: 400 } });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`${baseUrl}/p1-8-long-id`, { waitUntil: 'load' });
+      const view = await analyzeOpenPage(
+        page,
+        { id: 'long-id', label: 'long-id', width: 600, height: 400 },
+        {
+          checkPillOptical: false,
+          extendedChecks: true,
+          extractOptions: { cardSelectors: ['.card'] },
+          analyzerOptions: {
+            layoutSpec: {
+              version: 2,
+              rules: [],
+              designTokens: [
+                {
+                  id: 'tok-long-id',
+                  platform: 'web',
+                  scope: { testId: 'buy' },
+                  unit: 'px',
+                  tolerance: 0,
+                  values: { borderRadius: [4] },
+                  brandColors: ['#ffffff'],
+                },
+              ],
+            },
+          },
+        },
+      );
+      expect(view.analysis.specViolations).toHaveLength(2);
+      expect(view.analysis.specSkips ?? []).toHaveLength(0);
+    } finally {
+      await ctx.close();
+    }
+  }, 30_000);
 
   it('[P2-7 Browser] resolves var(--tracks, 1fr) and ignores position:absolute in root-cause attribution', async () => {
     const ctx = await browser.newContext({ viewport: { width: 320, height: 300 } });

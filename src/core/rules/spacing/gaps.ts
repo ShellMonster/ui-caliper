@@ -1,12 +1,12 @@
 import { makeBoxRect, median, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
+import { buildBoundedSpatialIndex, querySpatialBounded } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { BoxRect } from '../../types/bounds.js';
 import {
   areAncestorRelated,
   clusterAtomsIntoBands,
   MAX_ACTIVE_WINDOW,
-  MAX_COMPARISONS_PER_ATOM,
   type SpacingEvalSession,
 } from './context.js';
 
@@ -37,83 +37,74 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
     siblingShards.set(shardKey, list);
   }
 
-  const sepsByLeft =
-    separators.length > 0 ? [...separators].sort((a, b) => a.left - b.left || a.top - b.top) : [];
-  const sepsByTop =
-    separators.length > 0 ? [...separators].sort((a, b) => a.top - b.top || a.left - b.left) : [];
-
-  const lowerBoundSepLeft = (target: number): number => {
-    let lo = 0;
-    let hi = sepsByLeft.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (sepsByLeft[mid].left < target) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
-
-  const lowerBoundSepTop = (target: number): number => {
-    let lo = 0;
-    let hi = sepsByTop.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (sepsByTop[mid].top < target) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
+  const separatorIndex =
+    separators.length > 0
+      ? buildBoundedSpatialIndex(
+          separators.map((sep, idx) => ({
+            minX: sep.left,
+            minY: sep.top,
+            maxX: sep.right,
+            maxY: sep.bottom,
+            orderKey: idx,
+            value: sep,
+          })),
+        )
+      : null;
+  const sepBudget = separatorIndex ? session.createRuleSpatialBudget() : null;
+  const sepAllocated = sepBudget
+    ? {
+        nodes: sepBudget.nodesRemaining,
+        entries: sepBudget.entriesRemaining,
+        predicateCalls: sepBudget.predicateCallsRemaining,
+      }
+    : null;
 
   const hasSeparatorBetween = (
     prevRect: BoxRect,
     nextRect: BoxRect,
     orientation: 'horizontal' | 'vertical',
   ): boolean => {
-    if (separators.length === 0) return false;
+    if (!separatorIndex || !sepBudget) return false;
     if (orientation === 'horizontal') {
       const minLeft = prevRect.right - 2;
       const maxRight = nextRect.left + 2;
+      if (minLeft > maxRight) return false;
       const bandTop = Math.min(prevRect.top, nextRect.top);
       const bandBot = Math.max(prevRect.bottom, nextRect.bottom);
       const minH = Math.min(prevRect.height, nextRect.height);
       const minVOv = Math.min(6, Math.max(2, minH * 0.4));
-      let checked = 0;
-      for (let i = lowerBoundSepLeft(minLeft); i < sepsByLeft.length; i++) {
-        const sep = sepsByLeft[i];
-        if (sep.left > maxRight) break;
-        if (checked >= MAX_COMPARISONS_PER_ATOM) {
-          session.consumeCandidateStats(checked, true, MAX_COMPARISONS_PER_ATOM);
-          break;
-        }
-        checked++;
-        if (sep.right <= maxRight) {
-          const vOv = Math.min(bandBot, sep.bottom) - Math.max(bandTop, sep.top);
-          if (vOv >= minVOv) return true;
-        }
+      const res = querySpatialBounded(separatorIndex, minLeft, bandTop, maxRight, bandBot, {
+        maxResults: 1,
+        budget: sepBudget,
+        predicate: (sep) =>
+          sep.left >= minLeft &&
+          sep.right <= maxRight &&
+          Math.min(bandBot, sep.bottom) - Math.max(bandTop, sep.top) >= minVOv,
+      });
+      if (!res.complete && res.reason && res.reason !== 'max-results') {
+        session.consumeSpatialQueryStats(res.entriesVisited, res.reason, 1);
       }
-      return false;
+      return res.items.length > 0;
     }
     const minTop = prevRect.bottom - 2;
     const maxBot = nextRect.top + 2;
+    if (minTop > maxBot) return false;
     const bandLeft = Math.min(prevRect.left, nextRect.left);
     const bandRight = Math.max(prevRect.right, nextRect.right);
     const minW = Math.min(prevRect.width, nextRect.width);
     const minHOv = Math.min(12, Math.max(4, minW * 0.4));
-    let checked = 0;
-    for (let i = lowerBoundSepTop(minTop); i < sepsByTop.length; i++) {
-      const sep = sepsByTop[i];
-      if (sep.top > maxBot) break;
-      if (checked >= MAX_COMPARISONS_PER_ATOM) {
-        session.consumeCandidateStats(checked, true, MAX_COMPARISONS_PER_ATOM);
-        break;
-      }
-      checked++;
-      if (sep.bottom <= maxBot) {
-        const hOv = Math.min(bandRight, sep.right) - Math.max(bandLeft, sep.left);
-        if (hOv >= minHOv) return true;
-      }
+    const res = querySpatialBounded(separatorIndex, bandLeft, minTop, bandRight, maxBot, {
+      maxResults: 1,
+      budget: sepBudget,
+      predicate: (sep) =>
+        sep.top >= minTop &&
+        sep.bottom <= maxBot &&
+        Math.min(bandRight, sep.right) - Math.max(bandLeft, sep.left) >= minHOv,
+    });
+    if (!res.complete && res.reason && res.reason !== 'max-results') {
+      session.consumeSpatialQueryStats(res.entriesVisited, res.reason, 1);
     }
-    return false;
+    return res.items.length > 0;
   };
 
   const analyzeGapRuns = (
@@ -363,5 +354,9 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
     for (const colItems of clusterAtomsIntoBands(shardAtoms, 'vertical', session)) {
       analyzeGapRuns(colItems, 'vertical');
     }
+  }
+
+  if (sepAllocated && sepBudget) {
+    session.commitRuleSpatialBudget(sepAllocated, sepBudget);
   }
 }

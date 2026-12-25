@@ -1,3 +1,4 @@
+import { sliceBoundedTextLineRects } from '../../evidence/bounds.js';
 import {
   boundingBoxOfRects,
   clamp,
@@ -83,6 +84,8 @@ export interface ActionWitnessEvaluation {
   readonly finding?: LayoutFinding;
   readonly worstApcaLc?: number;
   readonly worstWcagRatio?: number;
+  readonly lineRectsTruncated?: boolean;
+  readonly lineRectsExamined?: number;
 }
 
 export interface ActionSliceRunResult {
@@ -111,9 +114,19 @@ export function sanitizeBorderlessNavLinkInkRect(
     'subKind' | 'hasDistinctSurface' | 'rect' | 'textLineRects' | 'fontSizePx' | 'text' | 'label'
   >,
   candidateInkRect: BoxRect,
-): Readonly<{ readonly inkRect: BoxRect; readonly collapsedFallbackApplied: boolean }> {
+): Readonly<{
+  readonly inkRect: BoxRect;
+  readonly collapsedFallbackApplied: boolean;
+  readonly lineRectsTruncated: boolean;
+  readonly lineRectsExamined: number;
+}> {
   if (atom.subKind !== 'nav-link' || atom.hasDistinctSurface === true) {
-    return { inkRect: candidateInkRect, collapsedFallbackApplied: false };
+    return {
+      inkRect: candidateInkRect,
+      collapsedFallbackApplied: false,
+      lineRectsTruncated: false,
+      lineRectsExamined: 0,
+    };
   }
 
   const fontSize = atom.fontSizePx && atom.fontSizePx > 0 ? atom.fontSizePx : 14;
@@ -122,10 +135,9 @@ export function sanitizeBorderlessNavLinkInkRect(
   const minExpectedW = Math.max(8, textLen >= 2 ? fontSize * 0.9 : fontSize * 0.6);
   const minExpectedH = Math.max(7, fontSize * 0.45);
 
+  const boundedLines = sliceBoundedTextLineRects(atom.textLineRects);
   const rawLineBox =
-    atom.textLineRects && atom.textLineRects.length > 0
-      ? boundingBoxOfRects(atom.textLineRects, true)
-      : null;
+    boundedLines.rects.length > 0 ? boundingBoxOfRects(boundedLines.rects, true) : null;
   const lineUnion = rawLineBox
     ? makeBoxRect(
         clamp(rawLineBox.left, atom.rect.left, atom.rect.right),
@@ -142,11 +154,21 @@ export function sanitizeBorderlessNavLinkInkRect(
   const collapsedH = candidateInkRect.height < minExpectedH;
 
   if (!collapsedW && !collapsedH) {
-    return { inkRect: candidateInkRect, collapsedFallbackApplied: false };
+    return {
+      inkRect: candidateInkRect,
+      collapsedFallbackApplied: false,
+      lineRectsTruncated: boundedLines.truncated,
+      lineRectsExamined: boundedLines.examined,
+    };
   }
 
   if (lineUnion && lineUnion.width >= minExpectedW && lineUnion.height >= minExpectedH) {
-    return { inkRect: lineUnion, collapsedFallbackApplied: true };
+    return {
+      inkRect: lineUnion,
+      collapsedFallbackApplied: true,
+      lineRectsTruncated: boundedLines.truncated,
+      lineRectsExamined: boundedLines.examined,
+    };
   }
 
   const fallbackH = Math.min(atom.rect.height, Math.max(minExpectedH, fontSize * 1.1));
@@ -156,6 +178,8 @@ export function sanitizeBorderlessNavLinkInkRect(
   return {
     inkRect: makeBoxRect(atom.rect.left + insetX, top, atom.rect.right - insetX, bottom),
     collapsedFallbackApplied: true,
+    lineRectsTruncated: boundedLines.truncated,
+    lineRectsExamined: boundedLines.examined,
   };
 }
 
@@ -516,13 +540,14 @@ export function evaluateActionTextWitness(
     return unverifiedEval('frame-mismatch');
   }
   if (!img) return unverifiedEval('no-screenshot');
-  if (witness.lines.length === 0) return unverifiedEval('no-text-lines');
+  const boundedLines = sliceBoundedTextLineRects(witness.lines);
+  if (boundedLines.rects.length === 0) return unverifiedEval('no-text-lines');
   if (computeUnionMaskCoverageRatio(witness.subject.rect, options.occlusionMasks) >= 0.1) {
     return unverifiedEval('occluded');
   }
 
   const minWcag = minimumActionContrastRatio(witness.size, witness.weight, unit);
-  const lineResults = witness.lines.map((lineRect, idx) =>
+  const lineResults = boundedLines.rects.map((lineRect, idx) =>
     evaluateSingleActionLine(lineRect, witness.subject.rect, idx, img, scaleFactor, minWcag, {
       inkDiffThreshold,
       computeApcaLc: options.computeApcaLc,
@@ -531,6 +556,9 @@ export function evaluateActionTextWitness(
       excludeMasks: options.excludeMasks,
     }),
   );
+  const lineTruncMeta = boundedLines.truncated
+    ? { lineRectsTruncated: true as const, lineRectsExamined: boundedLines.examined }
+    : {};
 
   const failedLines = lineResults.filter((l) => l.state === 'failed');
   const unverifiedLines = lineResults.filter((l) => l.state === 'unverified');
@@ -614,6 +642,7 @@ export function evaluateActionTextWitness(
       finding,
       worstApcaLc,
       worstWcagRatio,
+      ...lineTruncMeta,
       verdict: {
         subject: witness.subject,
         rule: 'low-contrast-text',
@@ -629,6 +658,7 @@ export function evaluateActionTextWitness(
       lines: lineResults,
       worstApcaLc,
       worstWcagRatio,
+      ...lineTruncMeta,
       verdict: {
         subject: witness.subject,
         rule: 'low-contrast-text',
@@ -643,6 +673,7 @@ export function evaluateActionTextWitness(
     lines: lineResults,
     worstApcaLc,
     worstWcagRatio,
+    ...lineTruncMeta,
     verdict: {
       subject: witness.subject,
       rule: 'low-contrast-text',

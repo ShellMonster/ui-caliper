@@ -4,6 +4,52 @@ import type { BoxRect, GeometryEvidenceSource } from '../types/bounds.js';
 
 export const MAX_TEXT_LINE_RECTS_PER_ATOM = 64;
 
+export interface BoundedTextLineRectsResult {
+  readonly rects: readonly BoxRect[];
+  readonly truncated: boolean;
+  readonly examined: number;
+}
+
+function isUsableBoxRect(rect: unknown): rect is BoxRect {
+  if (!rect || typeof rect !== 'object') return false;
+  const r = rect as Partial<BoxRect>;
+  return (
+    typeof r.left === 'number' &&
+    typeof r.top === 'number' &&
+    typeof r.right === 'number' &&
+    typeof r.bottom === 'number' &&
+    Number.isFinite(r.left) &&
+    Number.isFinite(r.top) &&
+    Number.isFinite(r.right) &&
+    Number.isFinite(r.bottom) &&
+    r.right >= r.left &&
+    r.bottom >= r.top
+  );
+}
+
+/**
+ * Shared SSOT bounded reader for `textLineRects`: reads at most `MAX_TEXT_LINE_RECTS_PER_ATOM`
+ * (64) entries, never accesses tail indices beyond the cap, filters out invalid/null entries,
+ * and reports whether the array exceeded the cap.
+ */
+export function sliceBoundedTextLineRects(
+  raw: readonly BoxRect[] | undefined,
+): BoundedTextLineRectsResult {
+  if (!raw || !Array.isArray(raw) || raw.length === 0) {
+    return { rects: [], truncated: false, examined: 0 };
+  }
+  const truncated = raw.length > MAX_TEXT_LINE_RECTS_PER_ATOM;
+  const limit = truncated ? MAX_TEXT_LINE_RECTS_PER_ATOM : raw.length;
+  const rects: BoxRect[] = [];
+  for (let i = 0; i < limit; i++) {
+    const entry = raw[i];
+    if (isUsableBoxRect(entry)) {
+      rects.push(entry);
+    }
+  }
+  return { rects, truncated, examined: limit };
+}
+
 const VALID_GEOMETRY_SOURCES: ReadonlySet<GeometryEvidenceSource> = new Set([
   'dom-layout',
   'dom-paint',

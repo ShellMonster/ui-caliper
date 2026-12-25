@@ -1,3 +1,4 @@
+import { MAX_TEXT_LINE_RECTS_PER_ATOM } from '../../evidence/bounds.js';
 import { clamp, round2 } from '../../geometry.js';
 import type { PixelImage } from '../../png-codec.js';
 import type { CoordUnit, ReportLang } from '../../types/base.js';
@@ -60,8 +61,14 @@ export interface OpticalV2RunResult {
   readonly enrichedMeasurements: readonly OpticalV2MeasurementEnrichment[];
   /** Experimental T1 APCA readability reference items (info-only, never affects score or gate). */
   readonly apcaReferences: readonly ApcaReadabilityReferenceItem[];
-  /** True whenever witnesses, masks, or action-witness cap truncated evaluation. */
+  /** True whenever witnesses, masks, line-rects, or action-witness cap truncated evaluation. */
   readonly truncated: boolean;
+  /** Bounded line-rect truncation summary when any atom or action witness exceeded 64 line rects. */
+  readonly lineRectsTruncation?: {
+    readonly limit: number;
+    readonly truncatedQueries: number;
+    readonly examined: number;
+  };
 }
 
 const DEFAULT_MAX_ACTION_WITNESSES = 48;
@@ -96,6 +103,8 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
   let truncated =
     (input.context.witnesses.state === 'measured' && input.context.witnesses.truncated === true) ||
     (input.context.masks.state === 'measured' && input.context.masks.truncated === true);
+  let lineRectsTruncatedQueries = 0;
+  let lineRectsExamined = 0;
 
   const findings: LayoutFinding[] = [];
   const probeVerdicts: ProbeVerdict[] = [];
@@ -195,6 +204,11 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
         occlusionMasks,
       });
       actionEvaluations.push(evaluated);
+      if (evaluated.lineRectsTruncated) {
+        truncated = true;
+        lineRectsTruncatedQueries++;
+        lineRectsExamined += evaluated.lineRectsExamined ?? MAX_TEXT_LINE_RECTS_PER_ATOM;
+      }
       probeVerdicts.push(evaluated.verdict);
       if (evaluated.finding) {
         findings.push(evaluated.finding);
@@ -227,6 +241,11 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
     const img = input.screenshot;
     for (const m of input.baseMeasurements) {
       const guarded = sanitizeBorderlessNavLinkInkRect(m.atom, m.metrics.inkRect);
+      if (guarded.lineRectsTruncated) {
+        truncated = true;
+        lineRectsTruncatedQueries++;
+        lineRectsExamined += guarded.lineRectsExamined;
+      }
       const effectiveInkRect = guarded.inkRect;
       const baseMetrics = guarded.collapsedFallbackApplied
         ? {
@@ -423,5 +442,14 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
     enrichedMeasurements,
     apcaReferences,
     truncated,
+    ...(lineRectsTruncatedQueries > 0
+      ? {
+          lineRectsTruncation: {
+            limit: MAX_TEXT_LINE_RECTS_PER_ATOM,
+            truncatedQueries: lineRectsTruncatedQueries,
+            examined: lineRectsExamined,
+          },
+        }
+      : {}),
   };
 }

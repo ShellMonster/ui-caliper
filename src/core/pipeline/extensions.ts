@@ -255,6 +255,35 @@ export function runExtensionsStage(
     if (v2Res.apcaReferences.length > 0) {
       l1References.push(...v2Res.apcaReferences);
     }
+    if (v2Res.truncated) {
+      geometryTruncated = true;
+    }
+    if (v2Res.lineRectsTruncation) {
+      const lr = v2Res.lineRectsTruncation;
+      const prevTrunc = analysis.perf.truncation;
+      const prevCand = prevTrunc?.candidates;
+      analysis = {
+        ...analysis,
+        perf: {
+          ...analysis.perf,
+          truncation: {
+            ...prevTrunc,
+            candidates: prevCand
+              ? {
+                  ...prevCand,
+                  limit: Math.max(prevCand.limit, lr.limit),
+                  truncatedQueries: prevCand.truncatedQueries + lr.truncatedQueries,
+                  examined: prevCand.examined + lr.examined,
+                }
+              : {
+                  limit: lr.limit,
+                  truncatedQueries: lr.truncatedQueries,
+                  examined: lr.examined,
+                },
+          },
+        },
+      };
+    }
     if (input.extendedChecks === true) {
       actionFindingsFromV2 = v2Res.findings;
       actionTruncatedFromV2 = v2Res.truncated;
