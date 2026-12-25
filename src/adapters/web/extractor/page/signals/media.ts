@@ -1,4 +1,4 @@
-import type { DistortedImageSignal, HealthyImageSample } from '../../../../../core/types/signals.js';
+import type { DistortedImageSignal } from '../../../../../core/types/signals.js';
 import { getComposedParent, isComposedDescendantOrSame } from '../../../page-shared/composed.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
@@ -6,6 +6,11 @@ import { MAX_DISTORTED_IMAGES, MAX_HEALTHY_IMAGES } from '../../wire/limits.js';
 import { MIN_VISIBLE_OPACITY, type ExtractorContext } from '../context.js';
 import type { SampleResult } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
+
+export interface HealthyImageSample {
+  readonly selector: string;
+  readonly label: string;
+}
 
 export interface ImageSignalsResult {
   readonly distortedImages: DistortedImageSignal[];
