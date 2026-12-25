@@ -163,7 +163,48 @@ export function isolateWatermarkOverlaysInBrowser(args: IsolateWatermarkArgs): I
       let isWatermarkSvg = false;
       if (!isTiledBg && upperTag === 'SVG') {
         if (el.querySelector('pattern') !== null) {
-          isWatermarkSvg = true;
+          if (hasWatermarkSemanticClue(el)) {
+            isWatermarkSvg = true;
+          } else {
+            // Distinguish tiled watermark overlays from SVG data charts that use `<pattern>`
+            // for background gridlines alongside non-defs `<polyline>`/`<path>`/`<polygon>` or
+            // opaque unrotated chart titles/axis `<text>`.
+            let hasChartOrFigureContent = false;
+            const figureNodes = el.querySelectorAll('polyline, polygon, path');
+            const figCap = Math.min(figureNodes.length, 32);
+            for (let fi = 0; fi < figCap; fi++) {
+              if (figureNodes[fi].closest('defs, pattern') === null) {
+                hasChartOrFigureContent = true;
+                break;
+              }
+            }
+            if (!hasChartOrFigureContent) {
+              const svgOp = Number.parseFloat(style.opacity);
+              const baseOp = Number.isFinite(svgOp) ? svgOp : 1;
+              const topTexts = el.querySelectorAll('text');
+              const tCap = Math.min(topTexts.length, 24);
+              for (let ti = 0; ti < tCap; ti++) {
+                const tn = topTexts[ti];
+                if (tn.closest('defs, pattern') !== null) continue;
+                const ts = window.getComputedStyle(tn);
+                const tOp = Number.parseFloat(ts.opacity);
+                const fillOp = Number.parseFloat(ts.fillOpacity);
+                const effOp =
+                  baseOp *
+                  (Number.isFinite(tOp) ? tOp : 1) *
+                  (Number.isFinite(fillOp) ? fillOp : 1);
+                const attrTf = tn.getAttribute('transform') ?? '';
+                const isRotated = hasRotation(ts.transform) || /rotate\s*\(/i.test(attrTf);
+                if (effOp > 0.35 && !isRotated && (tn.textContent ?? '').trim().length > 0) {
+                  hasChartOrFigureContent = true;
+                  break;
+                }
+              }
+            }
+            if (!hasChartOrFigureContent) {
+              isWatermarkSvg = true;
+            }
+          }
         } else {
           const svgTexts = el.querySelectorAll('text');
           if (svgTexts.length >= 6) {

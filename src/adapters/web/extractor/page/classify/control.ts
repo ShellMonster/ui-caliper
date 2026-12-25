@@ -1,4 +1,5 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
+import { getComposedClosest, getComposedParent } from '../../../page-shared/composed.js';
 import { isTransparentBg, parseCssRgba } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import { MIN_VISIBLE_OPACITY, SKIP_TAGS, type CandidateElement, type ExtractorContext } from '../context.js';
@@ -25,10 +26,11 @@ export interface ClassifyState {
   readonly navLists: Map<Element, HTMLElement[]>;
   readonly navItemSelector: string;
   readonly maybeRecordSeparator: (el: HTMLElement) => boolean;
+  readonly getRemainingDomBudget?: () => number;
 }
 
 function isInlineOption(el: HTMLElement): boolean {
-  const list = el.closest('[data-lrp-inline-list]');
+  const list = getComposedClosest(el, '[data-lrp-inline-list]');
   if (!list) return false;
   return (
     el.matches('a[href], button, [tabindex]') ||
@@ -140,7 +142,17 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
     navLists.set(el.parentElement, siblings);
   }
 
-  if (tryClassifySegmented(ctx, el, rect, detectedSegmentedSet, seenAtomElements, candidateElements)) {
+  if (
+    tryClassifySegmented(
+      ctx,
+      el,
+      rect,
+      detectedSegmentedSet,
+      seenAtomElements,
+      candidateElements,
+      state.getRemainingDomBudget?.(),
+    )
+  ) {
     return;
   }
   if (tryClassifyCard(ctx, el, rect, style, seenAtomElements, candidateElements)) return;
@@ -148,10 +160,10 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
   if (tryClassifyTable(el, rect, seenAtomElements, candidateElements)) return;
 
   if (detectedOptionSet.size > 0) {
-    let optAncestor = el.parentElement;
+    let optAncestor = getComposedParent(el);
     while (optAncestor && optAncestor !== ctx.rootScope) {
       if (detectedOptionSet.has(optAncestor)) return;
-      optAncestor = optAncestor.parentElement;
+      optAncestor = getComposedParent(optAncestor);
     }
   }
 
@@ -254,10 +266,10 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
   }
 
   if (isButton) {
-    let p = el.parentElement;
+    let p = getComposedParent(el);
     while (p && p !== ctx.rootScope) {
       if (detectedSegmentedSet.has(p)) return;
-      p = p.parentElement;
+      p = getComposedParent(p);
     }
     if (rect.width <= 32 && el.parentElement) {
       const shell = el.parentElement.closest('div, [role="group"]');

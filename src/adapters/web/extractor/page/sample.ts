@@ -1,8 +1,12 @@
 import type { BoxRect } from '../../../../core/types/bounds.js';
+import {
+  establishesFixedContainingBlock,
+  parseOverflowClipMargin,
+} from '../../page-shared/clip.js';
 import { isTransparentBg, parseCssRgba, resolveEffectiveOpaqueBg, rgbColorDist } from '../../page-shared/paint.js';
 import { toBoxRect } from '../../page-shared/realm.js';
 import { isClipPathCollapsed, isTransformScaleCollapsed } from '../../page-shared/state.js';
-import { MAX_SUPPLEMENTAL_NODES } from '../wire/limits.js';
+import { MAX_DEFERRED_FIXED_NODES, MAX_SUPPLEMENTAL_NODES } from '../wire/limits.js';
 import type { SamplingEvidence } from '../wire/types.js';
 import { classifyAndRecordElement } from './classify/control.js';
 import {
@@ -47,6 +51,7 @@ export interface SampleResult {
   ) => T[];
   readonly traversable: WeakSet<Element>;
   readonly signalNodes: HTMLElement[];
+  readonly canvasNodes: HTMLElement[];
   readonly targetNodes: HTMLElement[] | undefined;
   readonly stats: {
     readonly domNodesVisited: number;
@@ -77,6 +82,7 @@ export function sampleDom(
     v2Collector.recordElement(rootScope);
   }
   const signalNodes: HTMLElement[] = [];
+  const canvasNodes: HTMLElement[] = [];
   const targetNodes: HTMLElement[] | undefined = ctx.options.includeWebTargets ? [] : undefined;
   let targetOnlyCount = 0;
   const traversable = new WeakSet<Element>();
@@ -157,6 +163,7 @@ export function sampleDom(
   );
 
   const deferred: DeferredBranch[] = [];
+  const deferredFixed: DeferredBranch[] = [];
   let checkingVisibility = false;
   let visibilityNodes = 0;
   let visibilityBudgetReached = false;
@@ -218,6 +225,7 @@ export function sampleDom(
     navLists,
     navItemSelector,
     maybeRecordSeparator,
+    getRemainingDomBudget: () => Math.max(0, ctx.maxDomNodesVisited - domNodesVisited),
   };
 
   const visitedRoots = new WeakSet<Node>();
@@ -238,10 +246,12 @@ export function sampleDom(
         const el = node as HTMLElement;
         ctx.indexSibling(el);
         if (SKIP_TAGS.has(el.localName.toUpperCase()) && !(el instanceof SVGSVGElement)) {
-          if (v2Collector) {
-            const upper = el.localName.toUpperCase();
-            if (upper === 'CANVAS') v2Collector.recordSurface(el);
-            else if (upper === 'IFRAME') v2Collector.recordIframe(el as unknown as HTMLIFrameElement);
+          const upper = el.localName.toUpperCase();
+          if (upper === 'CANVAS') {
+            canvasNodes.push(el);
+            if (v2Collector) v2Collector.recordSurface(el);
+          } else if (upper === 'IFRAME' && v2Collector) {
+            v2Collector.recordIframe(el as unknown as HTMLIFrameElement);
           }
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
@@ -281,12 +291,29 @@ export function sampleDom(
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
         }
+        const clipMarginPx =
+          style.overflowX === 'clip' || style.overflowY === 'clip'
+            ? parseOverflowClipMargin(
+                (style as CSSStyleDeclaration & { overflowClipMargin?: string }).overflowClipMargin,
+              ).lengthPx
+            : 0;
+        const canContainEscapingFixed = (node: HTMLElement, st: CSSStyleDeclaration): boolean =>
+          !establishesFixedContainingBlock(st) &&
+          Boolean(node.firstElementChild || node.shadowRoot?.firstElementChild);
+
         if (
           style.display !== 'contents' &&
           !el.shadowRoot &&
-          ((rect.height < 1 && (style.overflowY === 'hidden' || style.overflowY === 'clip')) ||
-            (rect.width < 1 && (style.overflowX === 'hidden' || style.overflowX === 'clip')))
+          ((rect.height < 1 &&
+            (style.overflowY === 'hidden' ||
+              (style.overflowY === 'clip' && clipMarginPx <= 0))) ||
+            (rect.width < 1 &&
+              (style.overflowX === 'hidden' ||
+                (style.overflowX === 'clip' && clipMarginPx <= 0))))
         ) {
+          if (!checkingVisibility && canContainEscapingFixed(el, style)) {
+            deferredFixed.push({ el, shadowDepth });
+          }
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
         }
@@ -307,13 +334,17 @@ export function sampleDom(
             style.display === 'contents' ||
             el.shadowRoot ||
             style.overflowX === 'visible' ||
-            style.overflowY === 'visible'
+            style.overflowY === 'visible' ||
+            ((style.overflowX === 'clip' || style.overflowY === 'clip') && clipMarginPx > 0)
           ) {
             traversable.add(el);
             if (style.display === 'contents' && !supplementing && ctx.pageNotices.size) {
               trackNoticeContent(el);
             }
             return el.shadowRoot ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+          }
+          if (!checkingVisibility && canContainEscapingFixed(el, style)) {
+            deferredFixed.push({ el, shadowDepth });
           }
           if (!indexed) prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
@@ -326,9 +357,15 @@ export function sampleDom(
 
         if (
           viewportOnly &&
-          (rect.bottom < minY || rect.top > maxY || rect.right < minX || rect.left > maxX) &&
+          (rect.bottom + clipMarginPx < minY ||
+            rect.top - clipMarginPx > maxY ||
+            rect.right + clipMarginPx < minX ||
+            rect.left - clipMarginPx > maxX) &&
           /(hidden|clip|auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`)
         ) {
+          if (!checkingVisibility && canContainEscapingFixed(el, style)) {
+            deferredFixed.push({ el, shadowDepth });
+          }
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
         }
@@ -370,6 +407,84 @@ export function sampleDom(
 
   if (rootScope.shadowRoot) walkRoot(rootScope.shadowRoot, 1);
   if (!supplementalBudgetReached) walkRoot(rootScope, 0);
+
+  // Bounded pass to rescue viewport-anchored `position: fixed` elements nested inside pruned
+  // offscreen or 0-size overflow containers whose containing block is NOT that container.
+  if (deferredFixed.length > 0 && !supplementalBudgetReached) {
+    let fixedScanNodes = 0;
+    const scanForFixed = (branchRoot: Node, shadowDepth: number): void => {
+      const fw = document.createTreeWalker(branchRoot, NodeFilter.SHOW_ELEMENT, {
+        acceptNode(node) {
+          if (fixedScanNodes >= MAX_DEFERRED_FIXED_NODES || supplementalBudgetReached) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          fixedScanNodes++;
+          const el = node as HTMLElement;
+          if (SKIP_TAGS.has(el.localName.toUpperCase()) && !(el instanceof SVGSVGElement)) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+            return NodeFilter.FILTER_REJECT;
+          }
+          if (shouldExcludeOverlay(el)) return NodeFilter.FILTER_REJECT;
+          const st = getStyle(el);
+          if (
+            st.display === 'none' ||
+            Number.parseFloat(st.opacity) < MIN_VISIBLE_OPACITY ||
+            isClipPathCollapsed(st) ||
+            isTransformScaleCollapsed(st)
+          ) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          if (st.position === 'fixed') return NodeFilter.FILTER_ACCEPT;
+          if (establishesFixedContainingBlock(st)) return NodeFilter.FILTER_REJECT;
+          return el.shadowRoot ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        },
+      });
+      let cur = fw.nextNode();
+      while (cur && fixedScanNodes < MAX_DEFERRED_FIXED_NODES && !supplementalBudgetReached) {
+        const el = cur as HTMLElement;
+        const st = getStyle(el);
+        if (st.position === 'fixed') {
+          if (claimVisit()) {
+            const r = getRect(el);
+            if (
+              st.visibility !== 'hidden' &&
+              (r.width >= 2 || r.height >= 2) &&
+              !isTransientFixedToast(ctx, el, r, st)
+            ) {
+              traversable.add(el);
+              signalNodes.push(el);
+              if (v2Collector) v2Collector.recordElement(el);
+              if (targetNodes) indexTarget(el);
+              if (!supplementing) {
+                classifyAndRecordElement(classifyState, el);
+                if (ctx.pageNotices.size) trackNoticeContent(el);
+              }
+            }
+            if (el.firstElementChild) walkRoot(el, shadowDepth);
+            if (canDescendShadow(el, shadowDepth)) walkRoot(el.shadowRoot, shadowDepth + 1);
+          }
+        } else if (canDescendShadow(el, shadowDepth)) {
+          scanForFixed(el.shadowRoot, shadowDepth + 1);
+        }
+        cur = fw.nextNode();
+      }
+    };
+    for (
+      let fi = 0;
+      fi < deferredFixed.length && fixedScanNodes < MAX_DEFERRED_FIXED_NODES && !supplementalBudgetReached;
+      fi++
+    ) {
+      const branch = deferredFixed[fi];
+      const branchEl = branch.el as HTMLElement;
+      scanForFixed(branchEl, branch.shadowDepth);
+      if (canDescendShadow(branchEl, branch.shadowDepth)) {
+        scanForFixed(branchEl.shadowRoot, branch.shadowDepth + 1);
+      }
+    }
+  }
+
   checkingVisibility = true;
   runDeferredVisibilityPass(
     deferred,
@@ -405,6 +520,7 @@ export function sampleDom(
     select,
     traversable,
     signalNodes,
+    canvasNodes,
     targetNodes,
     stats: {
       domNodesVisited,

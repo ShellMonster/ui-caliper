@@ -3,8 +3,124 @@ import { getComposedParent } from './composed.js';
 import { hasVisualChrome } from './paint.js';
 import { round2, toBoxRect } from './realm.js';
 
-export function inTopLayer(node: HTMLElement): boolean {
-  return node.matches(':modal, :popover-open');
+export function inTopLayer(node: Element): boolean {
+  return typeof node.matches === 'function' && node.matches(':modal, :popover-open');
+}
+
+export function establishesFixedContainingBlock(st: CSSStyleDeclaration): boolean {
+  if (st.transform && st.transform !== 'none') return true;
+  if (st.perspective && st.perspective !== 'none') return true;
+  if (st.filter && st.filter !== 'none') return true;
+  if (st.backdropFilter && st.backdropFilter !== 'none') return true;
+  if (st.contain && /(paint|layout|strict|content)/.test(st.contain)) return true;
+  if (st.willChange && /(transform|perspective|filter|backdrop-filter)/.test(st.willChange)) {
+    return true;
+  }
+  const ct = (st as CSSStyleDeclaration & { containerType?: string }).containerType;
+  if (ct && ct !== 'normal' && ct !== 'none') return true;
+  return false;
+}
+
+export function parseOverflowClipMargin(raw: string | undefined): {
+  readonly box: 'padding-box' | 'border-box' | 'content-box';
+  readonly lengthPx: number;
+} {
+  if (!raw) return { box: 'padding-box', lengthPx: 0 };
+  const trimmed = raw.trim().toLowerCase();
+  let box: 'padding-box' | 'border-box' | 'content-box' = 'padding-box';
+  if (trimmed.includes('border-box')) box = 'border-box';
+  else if (trimmed.includes('content-box')) box = 'content-box';
+  const match = /([0-9]+(?:\.[0-9]+)?)px/.exec(trimmed);
+  const lengthPx = match ? Number.parseFloat(match[1]) : 0;
+  return { box, lengthPx: Number.isFinite(lengthPx) && lengthPx > 0 ? lengthPx : 0 };
+}
+
+export function computeOverflowClipBounds(
+  parent: HTMLElement,
+  ps: CSSStyleDeclaration,
+  pr: DOMRect,
+  svgViewport: boolean,
+): {
+  readonly clipsX: boolean;
+  readonly clipsY: boolean;
+  readonly clipLeft: number;
+  readonly clipRight: number;
+  readonly clipTop: number;
+  readonly clipBottom: number;
+} {
+  const clipsX = /(hidden|clip|auto|scroll)/.test(ps.overflowX);
+  const clipsY = /(hidden|clip|auto|scroll)/.test(ps.overflowY);
+  let clipLeft = pr.left;
+  let clipRight = pr.right;
+  let clipTop = pr.top;
+  let clipBottom = pr.bottom;
+  if (!clipsX && !clipsY) {
+    return { clipsX, clipsY, clipLeft, clipRight, clipTop, clipBottom };
+  }
+  const isClipX = ps.overflowX === 'clip';
+  const isClipY = ps.overflowY === 'clip';
+  const clipMargin =
+    isClipX || isClipY
+      ? parseOverflowClipMargin((ps as CSSStyleDeclaration & { overflowClipMargin?: string }).overflowClipMargin)
+      : null;
+
+  if (clipsX) {
+    const scaleX = pr.width / (parent.offsetWidth || 1);
+    if (svgViewport) {
+      clipLeft = pr.left;
+      clipRight = pr.right;
+    } else if (isClipX && clipMargin?.box === 'border-box') {
+      clipLeft = pr.left;
+      clipRight = pr.right;
+    } else {
+      const padBaseLeft = pr.left + parent.clientLeft * scaleX;
+      const padBaseRight = padBaseLeft + parent.clientWidth * scaleX;
+      if (isClipX && clipMargin?.box === 'content-box') {
+        const padL = (Number.parseFloat(ps.paddingLeft) || 0) * scaleX;
+        const padR = (Number.parseFloat(ps.paddingRight) || 0) * scaleX;
+        clipLeft = padBaseLeft + padL;
+        clipRight = padBaseRight - padR;
+      } else {
+        clipLeft = padBaseLeft;
+        clipRight = padBaseRight;
+      }
+    }
+    if (isClipX && clipMargin && clipMargin.lengthPx > 0) {
+      const marginX = clipMargin.lengthPx * (svgViewport ? 1 : scaleX);
+      clipLeft -= marginX;
+      clipRight += marginX;
+    }
+  }
+
+  if (clipsY) {
+    const scaleY = pr.height / (parent.offsetHeight || 1);
+    if (svgViewport) {
+      clipTop = pr.top;
+      clipBottom = pr.bottom;
+    } else if (isClipY && clipMargin?.box === 'border-box') {
+      clipTop = pr.top;
+      clipBottom = pr.bottom;
+    } else {
+      const padBaseTop = pr.top + parent.clientTop * scaleY;
+      const padBaseBottom = padBaseTop + parent.clientHeight * scaleY;
+      if (isClipY && clipMargin?.box === 'content-box') {
+        const padT = (Number.parseFloat(ps.paddingTop) || 0) * scaleY;
+        const padB = (Number.parseFloat(ps.paddingBottom) || 0) * scaleY;
+        clipTop = padBaseTop + padT;
+        clipBottom = padBaseBottom - padB;
+      } else {
+        clipTop = padBaseTop;
+        clipBottom = padBaseBottom;
+      }
+    }
+    if (isClipY && clipMargin && clipMargin.lengthPx > 0) {
+      const marginY = clipMargin.lengthPx * (svgViewport ? 1 : scaleY);
+      clipTop -= marginY;
+      clipBottom += marginY;
+    }
+  }
+
+  return { clipsX, clipsY, clipLeft, clipRight, clipTop, clipBottom };
 }
 
 export function clippingParent(
@@ -14,12 +130,26 @@ export function clippingParent(
 ): HTMLElement | null {
   if (inTopLayer(node)) return null;
   const pos = getStyle(node).position;
+  const nextParent = (cur: HTMLElement): HTMLElement | null =>
+    useComposedParent ? getComposedParent(cur) : cur.parentElement;
   if (pos !== 'fixed' && pos !== 'absolute') {
-    return useComposedParent ? getComposedParent(node) : node.parentElement;
+    return nextParent(node);
   }
-  const op = node.offsetParent as HTMLElement | null;
-  if (useComposedParent && op === document.body && getStyle(op).position === 'static') return null;
-  return op;
+  const doc = node.ownerDocument ?? document;
+  const docEl = doc.documentElement;
+  let cur = nextParent(node);
+  let hops = 0;
+  while (cur && cur !== docEl && hops < 64) {
+    hops++;
+    const cs = getStyle(cur);
+    if (pos === 'fixed') {
+      if (establishesFixedContainingBlock(cs)) return cur;
+    } else if (cs.position !== 'static' || establishesFixedContainingBlock(cs)) {
+      return cur;
+    }
+    cur = nextParent(cur);
+  }
+  return null;
 }
 
 export function intersectsViewport(

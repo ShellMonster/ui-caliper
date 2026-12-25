@@ -1,7 +1,11 @@
 import type { VisualAtom } from '../../../../core/types/atom.js';
 import type { AtomKind } from '../../../../core/types/base.js';
 import type { BoxRect } from '../../../../core/types/bounds.js';
-import { getComposedParent, isShadowRootInRealm } from '../../page-shared/composed.js';
+import {
+  clippingParent as sharedClippingParent,
+  computeOverflowClipBounds,
+} from '../../page-shared/clip.js';
+import { isShadowRootInRealm } from '../../page-shared/composed.js';
 import { isTransparentBg } from '../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../page-shared/realm.js';
 import { createElementReadCache } from '../../page-shared/rect-style.js';
@@ -329,14 +333,8 @@ export function createExtractorContext(options: BrowserExtractOptions = {}): Ext
     return bounds;
   };
 
-  const clippingParent = (node: HTMLElement): HTMLElement | null => {
-    if (node.matches(':modal, :popover-open')) return null;
-    const pos = getStyle(node).position;
-    if (pos !== 'fixed' && pos !== 'absolute') return getComposedParent(node);
-    const op = node.offsetParent as HTMLElement | null;
-    if (op === document.body && getStyle(op).position === 'static') return null;
-    return op;
-  };
+  const clippingParent = (node: HTMLElement): HTMLElement | null =>
+    sharedClippingParent(node, getStyle, true);
 
   const rootDocStyle = getStyle(document.documentElement);
   const bodyOverflowPropagatesToViewport =
@@ -363,17 +361,14 @@ export function createExtractorContext(options: BrowserExtractOptions = {}): Ext
         /(hidden|clip|auto|scroll)/.test(`${ps.overflowX} ${ps.overflowY}`)
       ) {
         const pr = getRect(parent);
-        if (/(hidden|clip|auto|scroll)/.test(ps.overflowX)) {
-          const scale = pr.width / (parent.offsetWidth || 1);
-          const clipLeft = svgViewport ? pr.left : pr.left + parent.clientLeft * scale;
-          left = Math.max(left, clipLeft);
-          right = Math.min(right, svgViewport ? pr.right : clipLeft + parent.clientWidth * scale);
+        const bounds = computeOverflowClipBounds(parent, ps, pr, svgViewport);
+        if (bounds.clipsX) {
+          left = Math.max(left, bounds.clipLeft);
+          right = Math.min(right, bounds.clipRight);
         }
-        if (/(hidden|clip|auto|scroll)/.test(ps.overflowY)) {
-          const scale = pr.height / (parent.offsetHeight || 1);
-          const clipTop = svgViewport ? pr.top : pr.top + parent.clientTop * scale;
-          top = Math.max(top, clipTop);
-          bottom = Math.min(bottom, svgViewport ? pr.bottom : clipTop + parent.clientHeight * scale);
+        if (bounds.clipsY) {
+          top = Math.max(top, bounds.clipTop);
+          bottom = Math.min(bottom, bounds.clipBottom);
         }
         if (right - left < minSize || bottom - top < minSize) return false;
       }

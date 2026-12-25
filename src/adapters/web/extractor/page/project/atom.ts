@@ -25,10 +25,10 @@ import {
   resolveControlAlignment,
   resolveControlIcons,
   resolveFloatingAndEdgeHandle,
-  resolveFlushTabAndIndicator,
   resolveRatingBadge,
   resolveTranslucentOverMedia,
 } from './control.js';
+import { buildFlushTabSet, resolveBottomIndicatorPx } from './flush-tabs.js';
 import { createFormProjector } from './forms.js';
 import { createRelationResolvers } from './relations.js';
 import {
@@ -349,6 +349,7 @@ export function projectAtoms(
 
   const relations = createRelationResolvers(ctx, sample, visibility);
   const forms = createFormProjector(ctx, visibility, relations);
+  const flushTabSet = buildFlushTabSet(ctx, candidateElements);
   const resolveSweepDomNodeId = createSweepIdentityResolver(
     ctx.options.sweepSessionId,
     ctx.maxDomNodesVisited,
@@ -525,12 +526,8 @@ export function projectAtoms(
       st,
       inPageHeader,
     );
-    const { isFlushTabSegment, bottomIndicatorPx } = resolveFlushTabAndIndicator(
-      ctx,
-      item,
-      st,
-      candidateElements,
-    );
+    const isFlushTabSegment = flushTabSet.has(item.el) ? true : undefined;
+    const bottomIndicatorPx = resolveBottomIndicatorPx(ctx, item, st);
     const isRatingBadge = resolveRatingBadge(ctx, item);
     const isTranslucentOverMedia = resolveTranslucentOverMedia(ctx, item, st, getHitElementsAt);
     const wrapAxis = relations.resolveWrapAxis(item, st);
