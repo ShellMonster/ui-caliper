@@ -9,6 +9,7 @@ import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
 import { encodePng, type PixelImage } from '../src/core/png-codec.js';
 import { buildOverlayDto } from '../src/core/rails/overlay-dto.js';
 import { placeRedlineBadge, type PlacedBadgeRect } from '../src/core/redline-badge-layout.js';
+import { UI_CALIPER_VERSION } from '../src/core/version.js';
 import type { CssRootCauseHint } from '../src/core/types/l0/extensions.js';
 import type { LayoutFinding } from '../src/core/types/l0/finding.js';
 import type { ScanView, ViewProvenance } from '../src/core/types/scan.js';
@@ -538,7 +539,7 @@ describe('v0.9.2 PR 3 Node Regressions (Diff, CLI, MCP, Reports, Redline)', () =
   });
 
   it('[P2-5] CLI lazy-loads subcommands without importing playwright on --version, --help, or invalid args', () => {
-    expect(execFileSync(process.execPath, [CLI_DIST, '--version'], { encoding: 'utf8' }).trim()).toBe('0.9.1');
+    expect(execFileSync(process.execPath, [CLI_DIST, '--version'], { encoding: 'utf8' }).trim()).toBe(UI_CALIPER_VERSION);
     expect(execFileSync(process.execPath, [CLI_DIST, '--help'], { encoding: 'utf8' })).toContain('Usage:');
 
     const dir = createTempDir();
@@ -563,7 +564,7 @@ describe('v0.9.2 PR 3 Node Regressions (Diff, CLI, MCP, Reports, Redline)', () =
       ],
       { encoding: 'utf8' },
     );
-    expect(out.trim()).toBe('0.9.1');
+    expect(out.trim()).toBe(UI_CALIPER_VERSION);
   });
 
   it('[P2-6] caliper mobile and macos reject web, dev, and cross-platform flags instead of silently ignoring them', () => {

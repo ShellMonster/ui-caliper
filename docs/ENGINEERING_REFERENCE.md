@@ -13,14 +13,14 @@
 
 ## 碰撞、卡片与导航识别
 
-- **两阶段游戏引擎式碰撞管线（STR R-Tree + OBB/SAT）**：`element-overlap`、`element-crowded` 与区块碰撞必须使用零依赖静态 **STR-packed R-Tree（`buildSpatialIndex`）** 粗筛（跨区全局覆盖，无视口尺度依赖）+ **OBB/SAT 窄相检验（`obbIntersects`）** 处理旋转/斜切元素（`orientedQuad`），配合有序无重复对与单元素比较上限保证近线性耗时；`heading-proximity-violation` 通过 R-Tree 4 向最近可见邻居（`queryNearestInDirection`）实现 `O(log N)` 查询；Web 端额外结合 `elementsFromPoint` 2D 射线探测固定/粘性遮挡（`dom-rules.ts`）并在像素层通过 `hasVisualOverlapInk` 过滤纯透明空盒。
+- **两阶段游戏引擎式碰撞管线（STR R-Tree + OBB/SAT）**：`element-overlap`、`element-crowded` 与区块碰撞必须使用零依赖静态 **STR-packed R-Tree（`buildSpatialIndex`）** 粗筛（跨区全局覆盖，无视口尺度依赖）+ **OBB/SAT 窄相检验（`obbIntersects`）** 处理旋转/斜切元素（`orientedQuad`），配合有序无重复对与单元素比较上限保证近线性耗时；`heading-proximity-violation` 通过 R-Tree 4 向最近可见邻居（`queryNearestInDirection`）实现 `O(log N)` 查询；Web 端额外结合 `elementsFromPoint` 2D 射线探测固定/粘性遮挡（`src/core/rules/dom/`）并在像素层通过 `hasVisualOverlapInk` 过滤纯透明空盒。
 - **嵌套与侧栏卡片隔离**：每个原子仅归属**最近卡片祖先**（最深嵌套、最小面积）；`card-padding-inconsistent` 按卡片嵌套深度、`<aside>` 归属（`inAsideContainer`）、浮层与是否含非标签、非胶囊控件分层，排除祖先-后代卡片对，仅合并有序主体、锚点与带符号偏差均相同的多边告警；无盒壁透明导航按钮（`hasDistinctSurface === false` 且在导航容器内）豁免 `element-crowded`；自动互补无缝拼接卡片（`block-gap-collapsed` 豁免）必须校验同直接父容器（`directParentId`）与上下互补圆角（`topBorderRadiusPx`/`bottomBorderRadiusPx`），严禁仅因单侧圆角放行独立卡片；单元格内多列兄弟间距按 `tableCellId` 隔离，纵向堆叠项通过 `isVerticallyStackedInCell` 防误报，标题下方真实可见视觉间距通过 `visualBelowGapPx`（含 `tablist`/副标题/列表）校验。
 - **移动端导航栏安全区豁免**：Android（`Toolbar`/`BottomNavigationView`/`TabLayout`/`NavigationBar` 等）、iOS（`NavigationBar`/`TabBar`/`Toolbar`）与 Web（`nav`/`[role="navigation"]`）必须在适配器遍历阶段向下传播 `VisualAtom.inNavContainer`，在 `safe-area-violation` 中豁免导航栏子树。
 
 ## Web 提取与像素隔离
 
 - 任何传入 `page.evaluate(fn, arg)` 的浏览器执行函数（如 `extractVisualAtomsInBrowser`、`renderRailCanvasOverlayInBrowser`、`clearRailCanvasOverlayInBrowser`、`isolateWatermarkOverlaysInBrowser`、`restoreWatermarkOverlaysInBrowser` 以及 `browser.ts` 中所有辅助探针函数）**严禁引用函数外部的模块导入变量或闭包 helper**，且只接收单个可序列化参数对象，避免序列化后在浏览器报 `ReferenceError`。
-- `src/adapters/web/dom-extractor.ts` 中 `extractVisualAtomsInBrowser` 必须能作为单个函数直接序列化，兼容 `tsc` 构建和 `tsx` 直跑，不依赖页面预装 `__name`。基础页与浮层均经 `returnJsonString: true` 传输，由 Node 侧 `unpackExtractedVisualAtomsResult` 解包并校验几何、集合上限、探针 ID 与采样停止原因。对象返回路径也必须校验，不得用类型断言绕过。
+- `src/adapters/web/extractor/`（链接入口 `src/adapters/web/programs/extract.ts`）中 `extractVisualAtomsInBrowser` 必须能作为单个函数直接序列化，兼容 `tsc` 构建和 `tsx` 直跑，不依赖页面预装 `__name`。基础页与浮层均经 `returnJsonString: true` 传输，由 Node 侧 `decodeDomExtractResult`（`src/adapters/web/extractor/wire/`）解包并校验几何、集合上限、探针 ID 与采样停止原因。对象返回路径也必须校验，不得用类型断言绕过。
 - Web T1（`auto` / `web-wcag`）从同一次有界遍历独立采样小目标，完成 T0 投影后才收集 `webTargets`，不得改变 T0 原子与指标。排除正文行内链接、禁用和不可交互目标，按可见范围裁切。每次提取最多 **2048 次尝试 / 2560 条射线**，每次先预留中心及四边共 5 条射线，中心被挡再探边，完全遮挡的尝试也计入预算。目标上限或探测预算导致截断时标记 `webTargetsTruncated`，探测预算不足时另附 `webTargetBudget`，Node 侧须校验计数。
 - 用指针命中结果识别 `showModal()` 自动禁用的背景，弹窗叠放时还须排除已失活的下层弹窗。按 `fixedOverlayGroupId` 隔离对话框、打开的 popover 和浮动 `menu` / `listbox`，保留组内兄弟比较，禁止跨组与触发器配对。仅浮动列表本身或浮动外壳形成独立菜单组，查找外壳止于主区、导航等地标，不能仅凭菜单项绝对定位或固定导航栏拆组。
 - 使用 `TreeWalker` + `FILTER_REJECT` 剪枝 `display: none`、脚本、样式与视口外裁切子树。有界遍历开放 Shadow DOM（深度上限 6），延后检查 `visibility: hidden` 下重新可见的后代，保留 SVG `foreignObject` 内 HTML 且嵌套内容只计一次。主遍历、可见性与补充检查分别记录预算，探针只记录实际探测的目标。可见性判定必须计算全部 `overflow: auto/scroll/hidden/clip` 祖先交集，并对表格行与 `div` 虚拟列表项执行 `maxRowsPerTable` 采样上限；仅剪枝瞬态轻量 fixed Toast，**严禁剪枝持久 `role="alert"` 错误横幅或表单/主区/弹窗内提示条**。
@@ -42,52 +42,58 @@
 ```text
 src/
 ├── core/                         # 100% 平台无关纯计算内核（只允许 node: 与内核内部相对导入）
-│   ├── types.ts                  # 核心数据结构（VisualAtom, PixelRail, OpticalTextMetrics, SpacingAnnotation, LayerMeta, CaptureSnapshot, OverlayDto）
-│   ├── rule-catalog.ts           # T0 缺陷规则及运行时元数据单一真源
+│   ├── types/                    # 核心分层数据结构（base/bounds/atom/l0/l1/l2/l3/observation/analysis/scan）
+│   ├── version.ts                # 包版本单一真源（UI_CALIPER_VERSION）
+│   ├── url-sanitize.ts           # URL/凭据/敏感查询参数脱敏与本地 CDP 校验单一真源
+│   ├── options-validation.ts     # 扫描选项默认值、白名单与互斥单一真源
+│   ├── rule-catalog.ts           # T0 46 条缺陷规则（42 核心 + 4 扩展）及运行时元数据单一真源
 │   ├── guideline-catalog.ts      # T1 版本化平台参考与可信来源链接
 │   ├── guidelines.ts             # T1 参考与 T2 项目边距规格的校验、测量和跳过原因
 │   ├── target-guidelines.ts      # T1 Web / macOS 目标尺寸、Web 间距例外与 Android 实测热区间距
-│   ├── geometry.ts               # 几何校验、视口预设与颜色亮度
+│   ├── geometry.ts               # 几何校验、2D 矩形并集、视口预设与颜色亮度
 │   ├── finding-collector.ts      # 确定性排序、截断优先级和编号
 │   ├── spatial-index.ts          # 零依赖 STR 静态 R-Tree 空间索引 + 4 向最近可见邻居 + OBB/SAT 窄相碰撞 + 解析圆角 SDF (`sdRoundedBox`)
-│   ├── rails.ts                  # 纯数学稀疏导轨引擎（O(N log N) 聚类 + 二分查找 + 分片扫描线 + 指标 + 额外规则合并）
-│   ├── spacing-rules.ts          # 纯数学跨端间距/区块零缝隙/标题亲密性/四边边距/R-Tree+OBB碰撞/网格列宽/居中/表单标签/大屏拉伸/移动端安全区与热区引擎
-│   ├── dom-rules.ts              # 纯数学 DOM 排版完整性与遮挡规则引擎（意外折行、横向滚动溢出、拆分表头列错位、图片拉伸/裂图、焦点环裁切、粘性/固定遮挡）
+│   ├── rails/                    # 纯数学稀疏导轨引擎（O(N log N) 聚类 + 二分查找 + 分片扫描线 + 指标 + OverlayDto）
+│   ├── rules/spacing/            # 纯数学跨端间距/区块零缝隙/标题亲密性/四边边距/R-Tree+OBB碰撞/网格列宽/居中/表单标签/大屏拉伸/移动端安全区与热区引擎
+│   ├── rules/dom/                # 纯数学 DOM 排版完整性与遮挡规则引擎（意外折行、横向滚动溢出、拆分表头列错位、图片拉伸/裂图、焦点环裁切、粘性/固定遮挡）
 │   ├── i18n.ts                   # 零依赖中英双语（zh/en）文案选择与参数校验
 │   ├── layer-rules.ts            # 纯数学跨图层浮层锚点对齐、间隙/遮挡与视口溢出检测引擎
-│   ├── pill-optical.ts           # 跨端胶囊/按钮/输入框 SDF 像素墨迹质心光学对齐 + 像素级重叠墨迹确认 + WCAG 对比度 + 卡片表面边界可见性引擎
-│   ├── capture-evidence.ts       # 原生边界/安全区来源证据与遮挡上限（MAX_OPTICAL_OCCLUSIONS=256）校验
+│   ├── optical/                  # 跨端 SDF 像素墨迹质心光学对齐 + WCAG/APCA v2 对比度 + Halo 列索引 + 表面可见性引擎
+│   ├── evidence/                 # 原生边界/安全区来源证据与遮挡上限（MAX_OPTICAL_OCCLUSIONS=256）校验
 │   ├── crops.ts                  # 问题区域局部裁剪规划器（联合包围盒留白 + 视口钳制 + 高重叠合并 + 上限保护）
 │   ├── png-codec.ts              # 零第三方依赖 PNG 编解码与像素裁剪器（node:zlib + CRC32 + tRNS + OOM/zip-bomb 防护）
+│   ├── redline-badge-layout.ts   # Web/Node 共用红线标签避让布局算法
 │   ├── offscreen-redline.ts      # 平台无关 Node 端离线红线合成器（蓝/红框、虚线导轨、间距/内边距/光学标尺、重叠红区、安全区线与局部裁剪）
-│   └── pipeline.ts               # 统一平台无关核心分析流水线（analyzeAtomsAndOptical）
-├── runtime/node-pipeline.ts       # Node 快照编排与红线图、裁剪图落盘（analyzeCaptureSnapshot）
+│   └── pipeline/                 # 统一平台无关核心分析流水线（analyzeAtomsAndOptical / run-l0 / assemble）
+├── runtime/                      # Node 运行态管线与受保护有界 I/O（node-pipeline.ts, safe-fs.ts）
 ├── adapters/                     # 平台采集适配层（统一产出 CaptureSnapshot 调用 core）
 │   ├── web/
-│   │   ├── dom-extractor.ts      # Web 浏览器运行态只读提取器（WeakMap 缓存 + TreeWalker 剪枝 + 3 层单/多输入壳攀爬 + 粘性列窗扣除 + 旋转 quad + 2D 遮挡探针 + 虚拟列表采样）
-│   │   ├── redline-overlay.ts    # Web 单 <canvas> 蓝/红双色全屏与局部聚焦红线渲染器（严格自包含）
-│   │   ├── layer-browser-probe.ts # 浏览器内图层与触发器探测
-│   │   ├── pixel-shields.ts      # 水印与图层像素隔离、恢复
-│   │   ├── browser.ts            # Web Playwright 扫描编排器（桌面+移动视口、MutationObserver/ShadowRoot 水印隔离盾、2x Retina 局部裁剪、安全多图层自动巡检）
+│   │   ├── extractor/            # Web 浏览器运行态只读提取器（page/ 遍历 + wire/ 单平铺 DomExtractResult 编解码与限额）
+│   │   ├── redline/page/         # Web 单 <canvas> 蓝/红双色全屏与局部聚焦红线渲染器（支持顶层 <dialog> 避让）
+│   │   ├── layers/page/          # 浏览器内图层与触发器探测
+│   │   ├── shields/page/         # 水印与图层像素隔离、恢复
+│   │   ├── page-shared/          # 10 个链接浏览器程序共享 DOM/哈希/叠层/可见性/边框工具库
+│   │   ├── programs/             # 10 个经 scripts/link-browser.cjs 链接的独立浏览器入口
+│   │   ├── scan/                 # 统一 Web 扫描编排器（runner.ts + 只读回环 CDP cdp-runner.ts）
+│   │   ├── browser.ts            # Web Playwright 扫描高层入口与安全多图层自动巡检
 │   │   └── dev-runner.ts         # 一键拉起开发服 -> 等就绪 -> 扫描 -> 自动销毁进程树
-│   ├── android/
-│   │   └── index.ts              # 原生 Android 适配器（UIAutomator XML 有界解析 -> dp 归一 + 嵌套浮层拆分 + ADB 在线/离线抓取）
-│   ├── ios/
-│   │   └── index.ts              # 原生 iOS 适配器（WDA XML 有界解析、WDA/idb JSON 解析后有界归一化 -> pt + 嵌套浮层拆分 + WDA/idb/simctl 抓取）
+│   ├── android/                  # 原生 Android 适配器（extract/layers/parse/offline/adb -> dp 归一 + 嵌套浮层拆分）
+│   ├── ios/                      # 原生 iOS 适配器（extract/layers/json/xml/offline/drivers -> pt + 嵌套浮层拆分）
 │   ├── macos/                    # 原生 macOS 适配器（Protocol 1.0.0 有界解析 -> pt + 单窗 helper 客户端 + scanMacOSWindow）
 │   ├── native-xml-scanner.ts     # 有界 XML 扫描与文件读取
 │   ├── native-layer-occlusions.ts # 原生图层遮挡掩码
 │   ├── native-bounds-evidence.ts # Android/iOS 原生安全区与视图边界证据提取与校验
 │   └── mobile.ts                 # 移动端统一扫描编排入口（单/多图层隔离分析与离线多帧合并）
 ├── report/
-│   ├── html-report.ts            # 自包含交互式双语 HTML 报告生成器与独立落盘（report.json / report.html，含平台/图层徽章、特写并列墙）
+│   ├── html-report.ts            # 自包含交互式双语 HTML 报告生成器入口（配套 report/html/*）
 │   ├── finding-evidence.ts       # 告警证据、紧凑投影与跨扫描目标核验
-│   └── coverage-summary.ts       # 跨端运行时覆盖率、单位与安全区证据单源摘要
+│   ├── diff-core.ts              # 跨次扫描槽位/覆盖率/provenance Diff 单一真源（配套 diff-helpers.ts）
+│   └── coverage/                 # 跨端运行时覆盖率、单位与安全区证据单源摘要
 ├── interfaces/
-│   ├── cli.ts                    # 全局 CLI 入口（caliper scan / dev / mobile / macos / doctor / init / mcp）
+│   ├── cli.ts                    # 全局 CLI 入口（按子命令懒加载：scan / dev / mobile / macos / tokens / consistency / doctor / init / mcp）
 │   ├── request-schema.ts         # 公共参数、配置白名单与范围校验
 │   ├── coverage-output.ts        # CLI / MCP 紧凑覆盖率与单位输出投影
-│   └── mcp.ts                    # 零额外依赖 stdio JSON-RPC MCP Server（Web + Mobile + macOS）与跨端 doctor 诊断
+│   └── mcp/                      # 零额外依赖 stdio JSON-RPC MCP Server（Web + Diff + Mobile + macOS + Doctor）
 └── index.ts                      # 库公共导出（内核层、报告层、平台适配器层与接口层清晰分层）
 tools/                            # 按需自建的 macOS 14+ Swift 采集 helper（macos-capture/）与原生验证样例（native-fixtures/）
 evaluation/                       # 确定性跨端单变量故障注入合成评测（3 端默认 + 可选离线 macOS 4 端预设；合成几何分数不代表实站准确率）

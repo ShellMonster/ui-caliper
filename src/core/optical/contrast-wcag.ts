@@ -43,7 +43,7 @@ export interface BinnedContrastOutcome {
 
 /**
  * Shared 2/3-bin foreground consensus WCAG contrast evaluator used by both T0
- * (`evaluateBinnedContrastRatio`) and extended optical action-text (`optical/v2/action-text.ts`).
+ * (`optical/single.ts`) and extended optical action-text (`optical/v2/action-text.ts`).
  */
 export function resolveBinnedContrastOutcome(
   peaks: ReadonlyArray<{ readonly rgb: Rgb }>,
@@ -84,21 +84,4 @@ export function resolveBinnedContrastOutcome(
     return { ratio: bestRatio, fgRgb: bestRgb };
   }
   return undefined;
-}
-
-/**
- * Evaluates unrounded WCAG 2.2 contrast ratio from 28-bin horizontal peak samples.
- * Requires >= 2/3 of non-empty bins to agree on a common foreground color before
- * returning a passing contrast ratio; otherwise reports the best peak only if all fail.
- */
-export function evaluateBinnedContrastRatio(
-  inkBins: ReadonlyArray<{ dist: number; rgb: Rgb } | undefined>,
-  sampleCount: number,
-  pillBg: Rgb,
-  atom: VisualAtom,
-  unit: CoordUnit,
-): number | undefined {
-  if (sampleCount < 6) return undefined;
-  const peaks = inkBins.filter((b): b is { dist: number; rgb: Rgb } => Boolean(b));
-  return resolveBinnedContrastOutcome(peaks, pillBg, minimumContrastRatio(atom, unit))?.ratio;
 }

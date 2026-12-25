@@ -1,6 +1,6 @@
 # `ui-caliper` 第二梯队渠道推广操作手册
 
-> 面向仓库作者自用的实战发布手册，仅覆盖第二梯队高曝光社区与内容渠道（Show HN / Product Hunt / dev.to & Medium / Reddit 四版）。所有数字与示例均对齐仓库当前状态（`v0.5.0`、MIT、42 条规则、`docs/BENCHMARK_REPORT.md` 200 题盲测 95.1% 召回 / 11 个生产站点实扫 / 内核 `< 6.5ms`、CLI + stdio MCP）。
+> 面向仓库作者自用的实战发布手册，仅覆盖第二梯队高曝光社区与内容渠道（Show HN / Product Hunt / dev.to & Medium / Reddit 四版）。所有数字与示例均对齐仓库当前状态（`v0.9.2`、MIT、46 条规则（42 核心 + 4 扩展）、四端 Web/iOS/Android/macOS 14+、`docs/BENCHMARK_REPORT.md` 历史 200 题盲测 95.1% 召回 / 11 个生产站点实扫 / 内核 `< 6.5ms`、CLI + stdio MCP 5 工具）。
 
 ---
 
@@ -59,7 +59,7 @@ Show HN: UI Caliper – Baseline-free UI geometry & optical linter (CLI + MCP)
 **首评正文（提交后立刻发在评论区）：**
 
 ```text
-Hi HN, I built UI Caliper, an open-source (MIT) CLI and stdio MCP server that audits live Web, iOS, and Android UIs for subtle layout and optical alignment bugs—without maintaining golden baseline screenshots.
+Hi HN, I built UI Caliper, an open-source (MIT) CLI and stdio MCP server that audits live Web, iOS, Android, and macOS 14+ UIs for subtle layout and optical alignment bugs—without maintaining golden baseline screenshots.
 
 Pixel-diff tools break whenever copy, timestamps, or theme tokens change, and they still can't tell you if a brand-new screen is misaligned on day one. UI Caliper instead runs a single read-only pass combining runtime logical coordinates (px/pt/dp) with high-DPI local pixel ink:
 - Sparse O(N log N) pixel-rail clustering to catch 2–10px near-miss alignment drifts across cards and rows
@@ -67,7 +67,7 @@ Pixel-diff tools break whenever copy, timestamps, or theme tokens change, and th
 - Rounded-box SDF + ink-centroid optical centering inside pills/buttons/inputs (handling Latin descenders like g/p/y) and actual rendered WCAG contrast
 - Safe multi-layer exploration for dropdowns/popovers/tabs, outputting an interactive HTML report with high-DPI redline close-ups
 
-The pure-TS core (zero native addons, 42 rules) runs in ~0.5ms on typical screens and <7ms on 2,000-atom stress grids. On a 200-case blind benchmark it reached 95.1% recall (97.5% on 100 unseen cases), and scanning 11 live OSS sites caught real issues like a 1.64x stretched icon on vite.dev and 2–3.8:1 contrast pills on major component docs.
+The pure-TS core (zero native addons, 46 rules: 42 core + 4 extended) runs in ~0.5ms on typical screens and <7ms on 2,000-atom stress grids. On the historical 200-case blind benchmark it reached 95.1% recall (97.5% on 100 unseen cases), and scanning 11 live OSS sites caught real issues like a 1.64x stretched icon on vite.dev and 2–3.8:1 contrast pills on major component docs.
 
 Install via `npm i -g ui-caliper` (Playwright for Web; ADB / WDA / idb or offline XML/JSON dumps for mobile), or plug `caliper mcp` into Claude Code/Cursor so agents can self-check UI changes. Would love feedback on false positives and edge cases!
 ```
@@ -142,7 +142,7 @@ Baseline-free UI layout & optical ink linter (CLI + MCP)
 **Description（237 字符，满足 ≤260 字符限制）：**
 
 ```text
-UI Caliper scans Web, iOS, and Android UIs in one shot—no baseline diffs needed. Using pixel rails, R-Tree + OBB/SAT, and SDF optical ink checks, it catches 2–10px drifts, overlap, and contrast bugs via CLI or MCP with redline close-ups.
+UI Caliper scans Web, iOS, Android, and macOS UIs in one shot—no baseline diffs needed. Using pixel rails, R-Tree + OBB/SAT, and SDF optical ink checks, it catches 2–10px drifts, overlap, and contrast bugs via CLI or MCP with redline close-ups.
 ```
 
 **Maker Comment 英文模板（上线后立刻发第一条评论）：**
@@ -152,10 +152,10 @@ Hey Product Hunt! 👋
 
 I built UI Caliper after getting tired of two things: manually eyeballing PRs for 3–8px alignment drifts, and babysitting brittle screenshot baselines that fail every time copy or timestamps change.
 
-Even AI coding agents struggle here—passing a full screenshot to a vision model rarely catches a 4px off-center pill label or an 8px misaligned dropdown. So I built a deterministic geometry + pixel-ink engine (~24k LOC TypeScript, MIT, zero native addons, 42 rules):
+Even AI coding agents struggle here—passing a full screenshot to a vision model rarely catches a 4px off-center pill label or an 8px misaligned dropdown. So I built a deterministic geometry + pixel-ink engine (TypeScript, MIT, zero native addons, 46 rules: 42 core + 4 extended):
 - Invisible pixel rails + STR R-Tree / OBB-SAT collision detection (handles rotated elements & sticky occlusion)
 - Rounded-box SDF & ink-centroid optical centering inside pills, buttons, and inputs (accounts for g/p/y descenders)
-- Works across Web (Playwright), native iOS (pt), and native Android (dp)
+- Works across Web (Playwright), native iOS (pt), native Android (dp), and native macOS 14+ single-window captures (pt)
 - Ships with a built-in stdio MCP server (`caliper mcp`) for Claude Code, Cursor, and Codex
 
 Try it in 30 seconds:
@@ -168,11 +168,11 @@ I'll be here all day—drop a public URL you want scanned or tell me the nasties
 
 | 序号 | 画廊图主题 | 引用的仓库真实素材（`docs/assets/en/`） | 排版与文字要点 |
 | :---: | :--- | :--- | :--- |
-| **图 1** | **主视觉海报（Hero）** | `docs/assets/en/demo-report-wall.png` | 深色简洁渐变底，顶部大标题 *“Catch 2–10px UI bugs without baseline screenshots”*，居中放报告特写墙斜角投影，左下角贴 `Web · iOS · Android · CLI · MCP · MIT` 胶囊标。 |
+| **图 1** | **主视觉海报（Hero）** | `docs/assets/en/demo-report-wall.png` | 深色简洁渐变底，顶部大标题 *“Catch 2–10px UI bugs without baseline screenshots”*，居中放报告特写墙斜角投影，左下角贴 `Web · iOS · Android · macOS · CLI · MCP · MIT` 胶囊标。 |
 | **图 2** | **几何与光学特写四联拼图** | `docs/assets/en/demo-pill-optical.png`<br>`docs/assets/en/demo-cross-card-drift.png`<br>`docs/assets/en/demo-row-misalign.png`<br>`docs/assets/en/demo-sibling-gap.png` | 2×2 卡片网格，每格配 4–6 词英文短标题（Optical Centering / Invisible X-Rails / Row Baseline Drift / Uneven Sibling Gaps），直观展示蓝红标尺与精确像素差值。 |
 | **图 3** | **多图层自动巡检 + CLI/MCP 工作流** | `docs/assets/en/demo-dropdown-layer.png` + **新录 GIF 1 或终端截图** | 左半边放 `caliper scan --explore-layers --open` 终端/MCP JSON 输出，右半边放 `demo-dropdown-layer.png` 展示自动展开下拉框抓出锚点错位与选项间距问题。 |
 | **图 4** | **跨端原生红线（iOS pt + Android dp）** | `docs/assets/en/demo-ios-overlap.png`<br>`docs/assets/en/demo-android-gap.png` | 左右对称双机框展示：左侧标注 `iOS · 6pt Row Overlap (pt)`，右侧标注 `Android · 8dp Nav Gap (dp)`，底部一行说明支持离线消费 UIAutomator XML / WDA / idb 接入 CI。 |
-| **图 5** | **Benchmark 与真实大站战果数据卡** | 取数自 `docs/BENCHMARK_REPORT.md`（纯信息图重绘） | 四个超大数字 KPI 卡：`95.1% Recall (200 blind cases)`、`0.50ms Core Engine`、`42 Rules / 0 Native Addons`、`11 Live OSS Sites Audited`（小字举 Vite `1.64×` 拉伸图、Tailwind `3.79:1` 对比度真实案例）。 |
+| **图 5** | **Benchmark 与真实大站战果数据卡** | 取数自 `docs/BENCHMARK_REPORT.md`（纯信息图重绘） | 四个超大数字 KPI 卡：`95.1% Recall (historical 200 blind cases)`、`0.50ms Core Engine`、`46 Rules (42+4) / 0 Native Addons`、`11 Live OSS Sites Audited`（小字举 Vite `1.64×` 拉伸图、Tailwind `3.79:1` 对比度真实案例）。 |
 
 ---
 
@@ -275,7 +275,7 @@ Option 2: Building an Optical UI Linter in TypeScript: Sparse Pixel Rails, OBB/S
 ```text
 Hey r/webdev,
 
-I built **UI Caliper** (MIT, TypeScript), a CLI and stdio MCP server that audits live web pages (plus native iOS/Android trees) for subtle layout and optical alignment bugs without needing golden baseline screenshots.
+I built **UI Caliper** (MIT, TypeScript), a CLI and stdio MCP server that audits live web pages (plus native iOS/Android/macOS trees) for subtle layout and optical alignment bugs without needing golden baseline screenshots.
 
 Repo: https://github.com/ShellMonster/ui-caliper
 
@@ -337,12 +337,12 @@ Would love feedback from folks running large Playwright suites—especially on v
 - **入口 URL**：`https://www.reddit.com/r/QualityAssurance/submit`
 - **发布时机**：工作日均可，建议美东 **周三至周四 09:00–12:00 ET**（北京时间 21:00–24:00）。
 - **规则红线**：该版对商业软广零容忍；务必以 **QA 方法论探讨 + 免费 MIT 开源实验** 的口吻发帖，明确说明适用边界（它是传统视觉回归的补充而非替代）。
-- **正文要点**：视觉回归的“基线维护税”痛点 → 42 条无 baseline 几何/光学/移动端规则 → 支持离线消费 Android UIAutomator XML / iOS WDA JSON 接入 CI → 向 QA 同行请教高频漏报场景。
+- **正文要点**：视觉回归的“基线维护税”痛点 → 46 条（42 核心 + 4 扩展）无 baseline 几何/光学/移动端规则 → 支持离线消费 Android UIAutomator XML / iOS WDA JSON / macOS AX Protocol 1.0.0 接入 CI → 向 QA 同行请教高频漏报场景。
 
 **可直接粘贴的标题：**
 
 ```text
-Open-source experiment: Catching 2–10px UI misalignments, overlaps, and contrast bugs without maintaining visual baselines (Web/iOS/Android)
+Open-source experiment: Catching 2–10px UI misalignments, overlaps, and contrast bugs without maintaining visual baselines (Web/iOS/Android/macOS)
 ```
 
 **可直接粘贴的英文正文：**
@@ -356,7 +356,7 @@ I've been working on an open-source (MIT, free) CLI tool called **UI Caliper** t
 
 https://github.com/ShellMonster/ui-caliper
 
-**What it checks (42 rules across Web, iOS, and Android):**
+**What it checks (46 rules: 42 core + 4 extended across Web, iOS, Android, and macOS 14+):**
 - **Alignment & spacing**: 2–10px near-miss drifts off global invisible pixel rails, inconsistent row heights, uneven sibling gaps, asymmetric/inconsistent card padding, collapsed gaps between blocks.
 - **Collisions & layout integrity**: R-Tree + OBB/SAT overlap checks (handles rotated badges), sticky/fixed header occlusion, split table header/body column drift, unexpected button text wrap, distorted/broken images, horizontal page overflow.
 - **Optical & accessibility**: Actual rendered-pixel centering inside pills/buttons/inputs (via rounded-box SDF + ink centroid), rendered WCAG AA contrast, invisible card surfaces.
@@ -378,12 +378,12 @@ For QA engineers here: what kinds of subtle visual/layout bugs slip into product
 - **入口 URL**：`https://www.reddit.com/r/mcp/submit`
 - **发布时机**：工作日均可，建议美东 **周二至周四 09:00–13:00 ET**（北京时间 21:00–01:00）。
 - **规则红线**：选 **`Showcase`** Flair（如有）；直接贴清配置 JSON、暴露工具列表、本地 stdio 权限边界（只读访问、安全浮层恢复）与实测效果图/GIF。
-- **正文要点**：解决“Coding Agent 改完 UI 靠肉眼/整图盲猜”的痛点 → 零额外依赖 stdio MCP 3 个工具 → 6 行配置代码 → 红线特写闭环效果。
+- **正文要点**：解决“Coding Agent 改完 UI 靠肉眼/整图盲猜”的痛点 → 零额外依赖 stdio MCP 5 个工具 → 6 行配置代码 → 红线特写闭环效果。
 
 **可直接粘贴的标题：**
 
 ```text
-[Showcase] ui-caliper: A zero-dep stdio MCP server that lets coding agents geometrically & optically audit Web/iOS/Android UIs
+[Showcase] ui-caliper: A zero-dep stdio MCP server that lets coding agents geometrically & optically audit Web/iOS/Android/macOS UIs
 ```
 
 **可直接粘贴的英文正文（推荐配 `docs/assets/en/demo-report-wall.png` 或 GIF 2）：**
@@ -410,9 +410,11 @@ Repo: https://github.com/ShellMonster/ui-caliper
 ```
 
 **Exposed tools:**
-- `layout_probe_scan`: Scans one or more Web URLs via Playwright across desktop/mobile viewports, with optional safe multi-layer exploration (`exploreLayers`) and 42 geometry/spacing/optical/WCAG rules. Returns structured JSON findings (selectors, pixel deltas, evidence) + focused 2x redline close-up crops.
+- `layout_probe_scan`: Scans one or more Web URLs via Playwright across desktop/mobile viewports, with optional safe multi-layer exploration (`exploreLayers`) and 46 geometry/spacing/optical/WCAG rules (42 core + 4 extended). Returns structured JSON findings (selectors, pixel deltas, evidence) + focused 2x redline close-up crops.
+- `layout_probe_diff`: Compares an existing baseline `report.json` against a fresh Web rescan with strict provenance verification.
 - `layout_probe_mobile_scan`: Audits native iOS (`pt`, WDA/idb/simctl) and Android (`dp`, ADB) screens—or offline exported XML/JSON trees + PNG screenshots.
-- `layout_probe_doctor`: Verifies Node, Playwright Chromium, and mobile toolchain readiness.
+- `layout_probe_macos_scan`: Audits native macOS 14+ single-window captures (`pt`, offline Protocol `1.0.0` or explicit single-window live capture).
+- `layout_probe_doctor`: Verifies Node, Playwright Chromium, mobile, and macOS toolchain readiness.
 
 Install: `npm i -g ui-caliper && npx playwright@1.64.0 install chromium`
 
@@ -456,4 +458,4 @@ Happy to answer questions about the stdio protocol implementation, false-positiv
 | **图 P2** | **PH 画廊图 2：4 格几何+光学特写拼图** | `1270×760` PNG | 拼接 `demo-pill-optical.png` + `demo-cross-card-drift.png` + `demo-row-misalign.png` + `demo-sibling-gap.png` | Product Hunt | **P2（PH 前）** |
 | **图 P3** | **PH 画廊图 3：CLI/MCP + 多图层双栏图** | `1270×760` PNG/GIF | 左侧高清终端/MCP 截图 + 右侧 `demo-dropdown-layer.png`（或直接用 GIF 1 替代） | Product Hunt | **P2（PH 前）** |
 | **图 P4** | **PH 画廊图 4：iOS & Android 跨端红线并列图** | `1270×760` PNG | 左右拼 `demo-ios-overlap.png` + `demo-android-gap.png`，标注 `pt` / `dp` 单位 | Product Hunt | **P2（PH 前）** |
-| **图 P5** | **PH 画廊图 5：Benchmark 信任背书数据卡** | `1270×760` PNG | 可视化 `95.1% Recall / 0.50ms / 42 Rules / 11 OSS Sites`（数据源自 `docs/BENCHMARK_REPORT.md`） | Product Hunt、dev.to 第五幕 | **P1/P2** |
+| **图 P5** | **PH 画廊图 5：Benchmark 信任背书数据卡** | `1270×760` PNG | 可视化 `95.1% Recall (historical 200 cases) / 0.50ms / 46 Rules (42+4) / 11 OSS Sites`（数据源自 `docs/BENCHMARK_REPORT.md`） | Product Hunt、dev.to 第五幕 | **P1/P2** |

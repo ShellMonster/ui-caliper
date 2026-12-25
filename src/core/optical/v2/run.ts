@@ -8,6 +8,7 @@ import type { ExtractedPageContext } from '../../types/observation.js';
 import { reportedContrastRatio } from '../contrast-wcag.js';
 import { medianRgb, rgbAt, rgbDist, type PillOpticalMeasurement, type Rgb } from '../primitives.js';
 import {
+  DEFAULT_MAX_ACTION_WITNESSES,
   evaluateActionTextWitness,
   runActionTextContrast,
   sanitizeBorderlessNavLinkInkRect,
@@ -70,8 +71,6 @@ export interface OpticalV2RunResult {
     readonly examined: number;
   };
 }
-
-const DEFAULT_MAX_ACTION_WITNESSES = 48;
 
 /**
  * Pure, non-mutating Optical Engine v2 runner:

@@ -11,11 +11,12 @@ const allowed:Record<string,readonly string[]> = {
 }
 
 const LINKER_SPEC = '../../../../scripts/link-browser.cjs'
-const FORBIDDEN_LOADERS = new Set(['require', 'createRequire', 'eval'])
+const FORBIDDEN_LOADERS = new Set(['require', 'createRequire', 'eval', 'getBuiltinModule'])
 
 const SSOT_OWNERS = {
   safeFsFlags: new Set(['runtime/safe-fs.ts']),
   urlSanitize: new Set(['core/url-sanitize.ts']),
+  version: new Set(['core/version.ts']),
   ownedFns: new Map<string, string>([
     ['semanticTarget', 'report/diff-core.ts'],
     ['sameTarget', 'report/diff-core.ts'],
@@ -28,6 +29,17 @@ const SSOT_OWNERS = {
     ['isSameOriginStylesheet', 'adapters/web/page-shared/state.ts'],
     ['hasFourVisibleBorders', 'adapters/web/page-shared/paint.ts'],
   ]),
+}
+
+const SENSITIVE_PARAM_TOKEN_RE =
+  /(?:^|[^a-zA-Z0-9_])(access_token|id_token|api_?key|token|secret|password|pass|pwd|auth|authorization|otp|pin|session|sid|cookie|jwt|bearer|sig|nonce|csrf|xsrf|oauth|refresh|ssn|hmac|ticket|grant|cred)(?=$|[^a-zA-Z0-9_])/gi
+
+const EXACT_SENSITIVE_PARAM_NAME =
+  /^(?:access_token|id_token|api_?key|token|secret|password|pass|pwd|auth|authorization|otp|pin|session|sid|cookie|jwt|bearer|sig|nonce|csrf|xsrf|oauth|refresh|ssn|hmac|ticket|grant|cred)$/i
+
+export function countLines(text: string): number {
+  if (text.length === 0) return 0
+  return text.replace(/(?:\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/).length
 }
 
 function loadWireLimitNames(root: string): Set<string> {
@@ -45,7 +57,16 @@ function loadWireLimitNames(root: string): Set<string> {
   return names
 }
 
+function distinctSensitiveTokenCount(text: string): number {
+  const seen = new Set<string>()
+  for (const match of text.matchAll(SENSITIVE_PARAM_TOKEN_RE)) {
+    if (match[1]) seen.add(match[1].toLowerCase())
+  }
+  return seen.size
+}
+
 function isSensitiveQueryPattern(text: string): boolean {
+  if (distinctSensitiveTokenCount(text) >= 4) return true
   const hasQueryDelimiter = /\[\s*\?&\s*\]|\[\s*&\?\s*\]|\\?\?[^/]*=/.test(text) && /=/.test(text)
   if (!hasQueryDelimiter) return false
   const matches = text.match(
@@ -55,6 +76,25 @@ function isSensitiveQueryPattern(text: string): boolean {
     (matches?.length ?? 0) >= 2 ||
     /(?:^|[^a-zA-Z0-9_])(?:access_token|id_token|api_?key|secret|password)(?=$|[^a-zA-Z0-9_])/i.test(text)
   )
+}
+
+function unwrapExpr(expr: ts.Expression): ts.Expression {
+  let cur: ts.Expression = expr
+  while (
+    ts.isParenthesizedExpression(cur) ||
+    ts.isAsExpression(cur) ||
+    ts.isSatisfiesExpression(cur) ||
+    ts.isTypeAssertionExpression(cur) ||
+    ts.isNonNullExpression(cur)
+  ) {
+    cur = cur.expression
+  }
+  return cur
+}
+
+function isStaticStringLiteral(expr: ts.Expression): boolean {
+  const cur = unwrapExpr(expr)
+  return ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)
 }
 
 function loadRegisteredPrograms(root: string): Set<string> {
@@ -69,7 +109,6 @@ function loadRegisteredPrograms(root: string): Set<string> {
 }
 
 function isAllowedProgramCreateRequire(node: ts.Node): boolean {
-  // Allow only `import { createRequire } from 'node:module'`
   if (ts.isImportSpecifier(node.parent) && node.parent.name === node) {
     const decl = node.parent.parent?.parent?.parent
     return (
@@ -79,7 +118,6 @@ function isAllowedProgramCreateRequire(node: ts.Node): boolean {
       decl.moduleSpecifier.text === 'node:module'
     )
   }
-  // Allow only `createRequire(import.meta.url)('../../../../scripts/link-browser.cjs')`
   const call = node.parent
   if (
     !ts.isCallExpression(call) ||
@@ -131,19 +169,33 @@ export function violations(root:string) {
   scan(src)
   if (!graph.has('index.ts')) fail.push('missing SDK')
   if (readFileSync(join(root,'AGENTS.md')).byteLength>28*1024) fail.push('AGENTS >28KiB')
+
+  // Enforce <= 800 lines on all new v0.9.2+ test files (using CR/LF/CRLF-safe line counting)
+  const testDir = join(root, 'test')
+  if (existsSync(testDir)) {
+    for (const entry of readdirSync(testDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !/^v09[2-9].*\.test\.ts$/.test(entry.name)) continue
+      const testLines = countLines(readFileSync(join(testDir, entry.name), 'utf8'))
+      if (testLines > 800) fail.push(`test/${entry.name} lines ${testLines}`)
+    }
+  }
+
   const browser=/^adapters\/web\/(?:[\w-]+\/page\/|page-shared\/|extractor\/wire\/limits\.ts$)/
   for (const [id,edges] of graph) {
     const path=resolve(src,id), layer=group(id), refs=allowed[layer]
     const code=readFileSync(path,'utf8')
     const report=(s:string)=>fail.push(id+' '+s)
     if (!Object.hasOwn(allowed,layer)) {report('unclassified'); continue}
-    const lines=code.split('\n').length-Number(code.endsWith('\n'))
+    const lines=countLines(code)
     if (lines>800) report('lines '+lines)
     const sf=ts.createSourceFile(path,code,ts.ScriptTarget.Latest,true)
     if (sf.referencedFiles.length || sf.typeReferenceDirectives.length || sf.libReferenceDirectives.length)
       report('triple slash reference')
     const isRegisteredProgram = registeredPrograms.has(id)
     const isRequestModule = /^interfaces\/(requests\/|request-schema\.ts$)/.test(id)
+    const fsNamespaceAliases = new Set<string>()
+    const fsConstantsAliases = new Set<string>(['constants', 'fsConstants'])
+
     function edge(spec:string, erased=false) {
       if (!/^\.{1,2}\//.test(spec)) {
         if (browser.test(id)) {report('browser external '+spec);return}
@@ -177,10 +229,28 @@ export function violations(root:string) {
     function visit(n:ts.Node) {
       if (ts.isModuleDeclaration(n) && (ts.isStringLiteral(n.name)||(n.flags&ts.NodeFlags.GlobalAugmentation)))
         report('augmentation')
-      if (ts.isImportDeclaration(n)||ts.isExportDeclaration(n)) {
+      if (ts.isImportDeclaration(n)) {
         const s=n.moduleSpecifier
-        if (s && ts.isStringLiteralLike(s))
-          edge(s.text,ts.isImportDeclaration(n) ? !!n.importClause?.isTypeOnly : n.isTypeOnly)
+        if (s && ts.isStringLiteralLike(s)) {
+          edge(s.text, !!n.importClause?.isTypeOnly)
+          if (s.text === 'node:fs' || s.text === 'node:fs/promises') {
+            const ic = n.importClause
+            if (ic?.name) fsNamespaceAliases.add(ic.name.text)
+            if (ic?.namedBindings) {
+              if (ts.isNamespaceImport(ic.namedBindings)) {
+                fsNamespaceAliases.add(ic.namedBindings.name.text)
+              } else if (ts.isNamedImports(ic.namedBindings)) {
+                for (const el of ic.namedBindings.elements) {
+                  const importedName = el.propertyName ? el.propertyName.text : el.name.text
+                  if (importedName === 'constants') fsConstantsAliases.add(el.name.text)
+                }
+              }
+            }
+          }
+        }
+      } else if (ts.isExportDeclaration(n)) {
+        const s=n.moduleSpecifier
+        if (s && ts.isStringLiteralLike(s)) edge(s.text, n.isTypeOnly)
       } else if (ts.isImportTypeNode(n)) {
         if (ts.isLiteralTypeNode(n.argument)&&ts.isStringLiteralLike(n.argument.literal)) edge(n.argument.literal.text,true)
         else report('nonliteral import type')
@@ -221,6 +291,44 @@ export function violations(root:string) {
       if (isNoFollowAccess && !SSOT_OWNERS.safeFsFlags.has(id)) {
         report('ssot: O_NOFOLLOW fd I/O must go through runtime/safe-fs.ts')
       }
+      // Block dynamic computed access `constants[flag]` / `fs.constants[flag]` bypassing O_NOFOLLOW checks
+      if (
+        !SSOT_OWNERS.safeFsFlags.has(id) &&
+        ts.isElementAccessExpression(n) &&
+        !ts.isStringLiteralLike(n.argumentExpression)
+      ) {
+        const targetExpr = unwrapExpr(n.expression)
+        const isConstantsTarget =
+          (ts.isIdentifier(targetExpr) && fsConstantsAliases.has(targetExpr.text)) ||
+          (ts.isPropertyAccessExpression(targetExpr) &&
+            targetExpr.name.text === 'constants' &&
+            ts.isIdentifier(unwrapExpr(targetExpr.expression)) &&
+            fsNamespaceAliases.has((unwrapExpr(targetExpr.expression) as ts.Identifier).text))
+        if (isConstantsTarget) {
+          report('ssot: dynamic fs.constants access must go through runtime/safe-fs.ts')
+        }
+      }
+      // Block hardcoded detectorVersion string literals outside core/version.ts
+      if (!SSOT_OWNERS.version.has(id)) {
+        const isHardcodedDetectorVersion =
+          (ts.isPropertyAssignment(n) &&
+            ((ts.isIdentifier(n.name) && n.name.text === 'detectorVersion') ||
+              (ts.isStringLiteralLike(n.name) && n.name.text === 'detectorVersion')) &&
+            isStaticStringLiteral(n.initializer)) ||
+          (ts.isVariableDeclaration(n) &&
+            ts.isIdentifier(n.name) &&
+            n.name.text === 'detectorVersion' &&
+            Boolean(n.initializer) &&
+            isStaticStringLiteral(n.initializer!)) ||
+          (ts.isBinaryExpression(n) &&
+            n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ((ts.isIdentifier(n.left) && n.left.text === 'detectorVersion') ||
+              (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'detectorVersion')) &&
+            isStaticStringLiteral(n.right))
+        if (isHardcodedDetectorVersion) {
+          report('ssot: detectorVersion must reference UI_CALIPER_VERSION from core/version.ts')
+        }
+      }
       if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'LOCAL_CDP_HOSTS' && !SSOT_OWNERS.urlSanitize.has(id)) {
         report('ssot: LOCAL_CDP_HOSTS must be imported from core/url-sanitize.ts')
       }
@@ -239,6 +347,17 @@ export function violations(root:string) {
       if ((isDevtoolsRegexLiteral || isDevtoolsRegExpCtor) && !SSOT_OWNERS.urlSanitize.has(id)) {
         report('ssot: DevTools URL redaction regex must live in core/url-sanitize.ts')
       }
+      const isSensitiveParamList =
+        ts.isArrayLiteralExpression(n) &&
+        (() => {
+          const seen = new Set<string>()
+          for (const el of n.elements) {
+            if (ts.isStringLiteralLike(el) && EXACT_SENSITIVE_PARAM_NAME.test(el.text.trim())) {
+              seen.add(el.text.trim().toLowerCase())
+            }
+          }
+          return seen.size >= 4
+        })()
       const isSensitiveQueryRegex =
         (n.kind === ts.SyntaxKind.RegularExpressionLiteral &&
           isSensitiveQueryPattern((n as ts.RegularExpressionLiteral).text)) ||
@@ -252,7 +371,8 @@ export function violations(root:string) {
               isSensitiveQueryPattern(n.arguments![0].text)))) ||
         (ts.isVariableDeclaration(n) &&
           ts.isIdentifier(n.name) &&
-          /^SENSITIVE_QUERY_.*RE$/.test(n.name.text))
+          /^SENSITIVE_(?:QUERY_|PARAM_)/.test(n.name.text)) ||
+        isSensitiveParamList
       if (isSensitiveQueryRegex && !SSOT_OWNERS.urlSanitize.has(id)) {
         report('ssot: sensitive query redaction regex must live in core/url-sanitize.ts')
       }
@@ -298,7 +418,8 @@ export function violations(root:string) {
         }
       }
       if (
-        /^adapters\/web\/extractor\/page\//.test(id) &&
+        /^adapters\/web\/extractor\/(?:page\/|wire\/)/.test(id) &&
+        id !== 'adapters/web/extractor/wire/limits.ts' &&
         ts.isVariableDeclaration(n) &&
         ts.isIdentifier(n.name) &&
         (/^(?:MAX_.*_WIRE|WIRE_CAP_|PAGE_MAX_)/.test(n.name.text) || wireLimitNames.has(n.name.text))
@@ -318,11 +439,23 @@ export function violations(root:string) {
     active.delete(f);done.add(f)
   }
   const tier=(id:string)=>{
-    if (/^core\/(rails[./]|rules\/|optical\/|dynamic\/|attribution\/|types\/l0\/|(?:rule-catalog|rule-copy|finding-collector|crops|offscreen-redline|pixel-fallback|spacing-rules|dom-rules|layer-rules|pill-optical)\.ts$)/.test(id)) return 0
+    if (/^core\/(rails[./]|rules\/|optical\/|attribution\/|types\/l0\/|(?:rule-catalog|rule-copy|finding-collector|crops|offscreen-redline|redline-badge-layout|pixel-fallback|spacing-rules|dom-rules|layer-rules|pill-optical)\.ts$)/.test(id)) return 0
     if (/^core\/(guidelines\/|types\/l1\/|(?:guideline-catalog|target-guidelines)\.ts$)/.test(id)) return 1
     if (/^core\/(tokens\/|types\/l2\/)/.test(id)) return 2
     if (/^core\/(advisories\/|types\/l3\/)/.test(id)) return 3
     return -1
+  }
+  const UNION_BARRIER = new Set(['core/types/analysis.ts', 'core/types/config.ts', 'core/pipeline/prepare.ts'])
+  const reachableExcludingUnion = (start: string): Set<string> => {
+    const out = new Set<string>()
+    const queue = [...(graph.get(start) ?? [])]
+    while (queue.length > 0) {
+      const cur = queue.pop()!
+      if (out.has(cur) || UNION_BARRIER.has(cur)) continue
+      out.add(cur)
+      for (const next of graph.get(cur) ?? []) queue.push(next)
+    }
+    return out
   }
   for (const id of graph.keys()) {
     dfs(id,[])
@@ -335,6 +468,20 @@ export function violations(root:string) {
       if (tier(id)>=0 && ((tier(d)>=0 && tier(id)!==tier(d)) ||
           /^core\/(pipeline[./]|types\/(analysis|options|scan)\.ts$)/.test(d)))
         fail.push(id+' tier -> '+d)
+      if (tier(id)===0 && d==='core/dynamic/compare.ts')
+        fail.push(id+' tier -> '+d)
+    }
+    if (id === 'core/guidelines.ts') {
+      for (const d of reachableExcludingUnion(id)) {
+        if (tier(d) === 3) fail.push(`${id} tier -> ${d}`)
+      }
+    }
+    if (id === 'core/pipeline/run-l0.ts') {
+      for (const d of reachableExcludingUnion(id)) {
+        if (tier(d) >= 1 || d === 'core/dynamic/compare.ts') {
+          fail.push(`${id} tier -> ${d}`)
+        }
+      }
     }
   }
   return [...new Set(fail)].sort()

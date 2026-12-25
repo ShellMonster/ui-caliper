@@ -755,4 +755,87 @@ describe('Architecture & SSOT Permanent Guards', () => {
     expect(coreVersion.UI_CALIPER_VERSION).toBe(pkg.version);
     expect(rootSdk.UI_CALIPER_VERSION).toBe(pkg.version);
   });
+
+  it('catches all 8 v0.9.2 AST & SSOT blind spots on synthetic violations while allowing clean counterparts', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'ui-caliper-arch-blindspots-'));
+    const write = (rel: string, content: string) => {
+      const abs = join(tmpRoot, rel);
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, content, 'utf8');
+    };
+    const makeBaseRepo = () => {
+      write('AGENTS.md', '# tmp\n');
+      write('tsconfig.json', JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          strict: true,
+        },
+      }));
+      write('scripts/link-browser.cjs', 'module.exports = { names: [] };\n');
+      write('src/index.ts', 'export const ok = 1;\n');
+      write('src/core/version.ts', "export const UI_CALIPER_VERSION = '0.9.2';\n");
+      write('src/core/advisories/run.ts', 'export const advisory = 1;\n');
+      write('src/core/dynamic/compare.ts', 'export const compared = 1;\n');
+      write('src/core/guidelines.ts', 'export const g = 1;\n');
+      write('src/core/pipeline/run-l0.ts', 'export const l0 = 1;\n');
+      write('src/core/rules/spacing/check.ts', 'export const s = 1;\n');
+      write('src/core/url-sanitize.ts', "export const PAT = /(?:token|secret|password|apikey)/i;\n");
+      write('src/runtime/safe-fs.ts', "import { constants } from 'node:fs';\nexport const f = constants.O_NOFOLLOW;\n");
+      write('src/adapters/web/extractor/wire/limits.ts', 'export const MAX_COVER_LINES = 12;\n');
+      write('src/adapters/web/extractor/wire/coverage/decode.ts', "import { MAX_COVER_LINES } from '../limits.js';\nexport const cap = MAX_COVER_LINES;\n");
+    };
+
+    try {
+      makeBaseRepo();
+      // Positive (clean) baseline must have zero violations
+      expect(violations(tmpRoot)).toEqual([]);
+
+      // 1a. core/guidelines.ts reaching L3
+      write('src/core/guidelines.ts', "import { advisory } from './advisories/run.js';\nexport const g = advisory;\n");
+      // 1b. core/pipeline/run-l0.ts reaching L3
+      write('src/core/pipeline/run-l0.ts', "import { advisory } from '../advisories/run.js';\nexport const l0 = advisory;\n");
+      // 2. L0 rule reaching core/dynamic/compare.ts
+      write('src/core/rules/spacing/check.ts', "import { compared } from '../../dynamic/compare.js';\nexport const s = compared;\n");
+      // 3. process.getBuiltinModule bypass
+      write('src/core/loader-bypass.ts', "export const osMod = process.getBuiltinModule('node:os');\n");
+      // 4a. CR-only (\r) >800 line source file bypass
+      write('src/core/cr-only-long.ts', Array.from({ length: 805 }, (_, i) => `const x${i} = ${i};`).join('\r'));
+      // 4b. test/v092-*.test.ts >800 lines
+      write('test/v092-too-long.test.ts', Array.from({ length: 805 }, () => '// line').join('\n'));
+      // 5. hardcoded detectorVersion outside core/version.ts
+      write('src/report/bad-version.ts', "export const meta = { detectorVersion: '0.9.1' };\n");
+      // 6. dynamic fs.constants[flag] and constants[flag] outside runtime/safe-fs.ts
+      write('src/runtime/bad-fs.ts', "import * as fs from 'node:fs';\nimport { constants } from 'node:fs';\nexport const a = (fs.constants as Record<string, number>)['O_' + 'NOFOLLOW'];\nexport const b = (constants as Record<string, number>)['O_' + 'NOFOLLOW'];\n");
+      // 7. sensitive param regex & list without [?&]/= outside core/url-sanitize.ts
+      write('src/report/bad-redact.ts', "export const r = /(?:token|secret|password|apikey)/i;\nexport const list = ['token', 'secret', 'password', 'session_id'];\n");
+      // 8. local MAX_COVER_LINES redefinition inside extractor/wire/coverage/decode.ts
+      write('src/adapters/web/extractor/wire/coverage/decode.ts', 'const MAX_COVER_LINES = 12;\nexport const cap = MAX_COVER_LINES;\n');
+
+      const found = violations(tmpRoot);
+      expect(found).toContain('core/guidelines.ts tier -> core/advisories/run.ts');
+      expect(found).toContain('core/pipeline/run-l0.ts tier -> core/advisories/run.ts');
+      expect(found).toContain('core/rules/spacing/check.ts tier -> core/dynamic/compare.ts');
+      expect(found.some((v) => v.includes('core/loader-bypass.ts') && v.includes('getBuiltinModule'))).toBe(true);
+      expect(found.some((v) => v.includes('core/cr-only-long.ts lines 805'))).toBe(true);
+      expect(found).toContain('test/v092-too-long.test.ts lines 805');
+      expect(found.some((v) => v.includes('report/bad-version.ts') && v.includes('detectorVersion'))).toBe(true);
+      expect(found.some((v) => v.includes('runtime/bad-fs.ts') && v.includes('dynamic fs.constants'))).toBe(true);
+      expect(found.some((v) => v.includes('report/bad-redact.ts') && v.includes('sensitive query redaction'))).toBe(true);
+      expect(found.some((v) => v.includes('wire/coverage/decode.ts') && v.includes('MAX_COVER_LINES'))).toBe(true);
+
+      // Clean counterparts using SSOT imports / compliant files must return to zero violations
+      rmSync(join(tmpRoot, 'src/core/loader-bypass.ts'));
+      rmSync(join(tmpRoot, 'src/core/cr-only-long.ts'));
+      rmSync(join(tmpRoot, 'test/v092-too-long.test.ts'));
+      write('src/report/bad-version.ts', "import { UI_CALIPER_VERSION } from '../core/version.js';\nexport const meta = { detectorVersion: UI_CALIPER_VERSION };\n");
+      write('src/runtime/bad-fs.ts', "import { f } from './safe-fs.js';\nexport const readFlag = () => f;\n");
+      write('src/report/bad-redact.ts', "import { PAT } from '../core/url-sanitize.js';\nexport const r = PAT;\n");
+      makeBaseRepo();
+      expect(violations(tmpRoot)).toEqual([]);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

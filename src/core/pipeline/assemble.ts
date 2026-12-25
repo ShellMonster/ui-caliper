@@ -1,6 +1,7 @@
 import type { StateComparisonResult } from '../dynamic/compare.js';
 import { deriveExtractionConfidence, isMobilePlatform } from '../evidence/confidence.js';
 import { PLATFORM_PROFILES } from '../guideline-catalog.js';
+import { MAX_GUIDELINE_ITEMS } from '../target-guidelines.js';
 import type { RailGridAnalysis } from '../types/analysis.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { ExtractionConfidence } from '../types/base.js';
@@ -122,8 +123,6 @@ export function buildAnalysisCoverage(
       : {}),
   };
 }
-
-const MAX_GUIDELINE_ITEMS = 20;
 
 /**
  * Non-destructively merges opt-in L1 reference items (e.g., focus readability references)

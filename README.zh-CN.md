@@ -9,9 +9,9 @@
 
 面向 **Web（React / Vue / 原生 HTML / Electron / Wails）+ 原生 iOS + 原生 Android + 原生 macOS 14+ 窗口** 的**全局隐形像素导轨、像素墨迹光学与多图层布局测量工具**（CLI · stdio MCP Server · TypeScript SDK）。
 
-> **版本范围（`v0.9.0`）**：`ui-caliper@0.9.0` 基于五层零豁免架构 DAG（L0 统一 46 条规则目录、L1 几何、L2 单一 `LayoutSpec` v2 与 W3C DTCG 2025.10 令牌导入、L3 AI Slop/Craft/跨页一致性共识引擎）与全仓 SSOT 防腐守卫，提供 Web（`px`）、iOS（`pt`）、Android（`dp`）与原生 macOS 14+ 窗口扫描（`pt`），统一单 Schema DOM Wire（`DomExtractResult`）与统一 Web 扫描引擎（`scan/runner.ts` + 零依赖只读 loopback CDP `scan/cdp-runner.ts`），支持 `--extended-checks` 扩展实检、二代零依赖光学（APCA/Halo/图标质心）与动态探针（`:focus-visible`/断点扫掠/浮层与网格）、9 类确定性 CSS 根因归因与 `layout_probe_diff` MCP 工具。
+> **版本范围（`v0.9.2`）**：`ui-caliper@0.9.2` 基于五层零豁免架构 DAG（L0 统一 46 条规则目录、L1 几何、L2 单一 `LayoutSpec` v2 与 W3C DTCG 2025.10 令牌导入、L3 AI Slop/Craft/跨页一致性共识引擎）与全仓 SSOT 防腐守卫，提供 Web（`px`）、iOS（`pt`）、Android（`dp`）与原生 macOS 14+ 窗口扫描（`pt`），统一单 Schema DOM Wire（`DomExtractResult`）与统一 Web 扫描引擎（`scan/runner.ts` + 零依赖只读 loopback CDP `scan/cdp-runner.ts`），支持 CLI 子命令懒加载与原生参数严格校验、`--extended-checks` 扩展实检、二代零依赖光学（APCA/Halo/图标质心）与动态探针（`:focus-visible`/断点扫掠/浮层与网格）、9 类确定性 CSS 根因归因与 `layout_probe_diff` MCP 工具。
 
-> **npm 包内容说明**：npm tarball 仅包含 `dist/`（四端编译产物：`caliper` CLI、stdio MCP Server 与 SDK 的 JS/TS 入口）、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 tarball 未附带的内容：[`tools/macos-capture/`](./tools/macos-capture/) 下按需自建的 Swift 采集 helper（在线 macOS 窗口采集必需；离线 `caliper macos --capture` 不依赖它）、[`tools/native-fixtures/`](./tools/native-fixtures/) 下的原生样例、[`evaluation/`](./evaluation/) 下的确定性四端合成评测框架（[文档](./docs/CROSS_PLATFORM_EVALUATION.md)）、339 站线上语料库（[`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)）、[`scripts/`](./scripts/) 下的语料批跑与同步脚本以及完整测试套件。获取 `v0.9.0` 对应源码：`git clone --depth 1 --branch v0.9.0 https://github.com/ShellMonster/ui-caliper.git` 或下载 [v0.9.0.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.9.0.tar.gz)；`npm pack ui-caliper@0.9.0` 与 Release 附件 `ui-caliper-0.9.0.tgz` 仅为安装包，不包含源码树（不含 `docs/corpus/` 与 `scripts/`）。
+> **npm 包内容说明**：npm tarball 仅包含 `dist/`（四端编译产物：`caliper` CLI、stdio MCP Server 与 SDK 的 JS/TS 入口）、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 tarball 未附带的内容：[`tools/macos-capture/`](./tools/macos-capture/) 下按需自建的 Swift 采集 helper（在线 macOS 窗口采集必需；离线 `caliper macos --capture` 不依赖它）、[`tools/native-fixtures/`](./tools/native-fixtures/) 下的原生样例、[`evaluation/`](./evaluation/) 下的确定性四端合成评测框架（[文档](./docs/CROSS_PLATFORM_EVALUATION.md)）、339 站线上语料库（[`docs/ONLINE_SITE_CORPUS.md`](./docs/ONLINE_SITE_CORPUS.md) / [`docs/corpus/sites.json`](./docs/corpus/sites.json)）、[`scripts/`](./scripts/) 下的语料批跑与同步脚本以及完整测试套件。获取 `v0.9.2` 对应源码：`git clone --depth 1 --branch v0.9.2 https://github.com/ShellMonster/ui-caliper.git` 或下载 [v0.9.2.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.9.2.tar.gz)；`npm pack ui-caliper@0.9.2` 与 Release 附件 `ui-caliper-0.9.2.tgz` 仅为安装包，不包含源码树（不含 `docs/corpus/` 与 `scripts/`）。
 
 不依赖脆弱的整页像素 diff，直接基于**运行态真实逻辑坐标（`px` / `pt` / `dp`）+ 高清截图局部像素墨迹**，自动捕捉肉眼看着别扭但人工走查耗时的问题：微偏 2~10px 的对齐漂移、兄弟间距不匀、卡片内边距不对称、胶囊/按钮/输入框文字上下或左右偏位、图文不居中、元素碰撞溢出、下拉浮层错位、以及移动端安全区与触控热区违规，并自动生成带**问题局部高清红线特写并列墙**的中文 HTML 报告。
 
@@ -26,17 +26,19 @@
 npm i -g ui-caliper
 
 # 方式二：从 GitHub Release 安装指定版本
-npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.9.0/ui-caliper-0.9.0.tgz
+npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.9.2/ui-caliper-0.9.2.tgz
 
 # 方式三：在当前源码目录安装依赖、构建并全局链接 `caliper` 命令
 pnpm install && pnpm build && npm link
 
-# 首次使用 UI Caliper v0.9.0 扫描 Web 页面前，安装匹配的 Chromium
+# 首次使用 UI Caliper v0.9.2 扫描 Web 页面前，安装匹配的 Chromium
 npx playwright@1.64.0 install chromium
 
 # 一键体检 Node / Playwright Chromium / adb / xcrun simctl / idb / WDA 环境
 caliper doctor
 ```
+
+> **CLI 子命令懒加载与原生参数校验**：`caliper` 按子命令懒加载，`--version`、`--help` 与参数错误退出时完全不导入 Playwright；`caliper mobile` 与 `caliper macos` 严格执行按端参数白名单校验，遇到 Web/Dev/跨端选项或多余位置参数直接拒绝而非静默忽略。
 
 ### 1. Web 页面扫描（支持多视口、多图层自动展开与严格网格）
 
@@ -82,12 +84,12 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 
 #### 增强覆盖、会话模式、光学 v2 与动态探针
 
-CLI 参数严格按 **`显式 CLI 参数 > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。CLI 会自动加载当前工作目录的 `caliper.config.json`（包含 `advisories` 与 `surface` 等配置），而编程 SDK（`scanUrls`）仅接收显式传入参数、**不会**自动读取当前工作目录的 `caliper.config.json`。默认 `standard` 与 `enhanced` Web 扫描均输出轻量 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性（默认 `standard` 扫描零额外等待与截图开销）。所有凭据、Token、userinfo、查询串与 `/devtools/browser/<secret>` 路径在错误、日志、清单及 `redirectedFrom` 中统一脱敏。
+CLI 参数严格按 **`显式 CLI 参数 > caliper.config.json > 固定默认值`** 生效（明确区分 `false`、`0` 与 `undefined`，全部布尔项均提供 `--no-*` 反向开关）。CLI 会自动加载当前工作目录的 `caliper.config.json`（包含 `advisories` 与 `surface` 等配置），而编程 SDK（`scanUrls`）仅接收显式传入参数、**不会**自动读取当前工作目录的 `caliper.config.json`。默认 `standard` 与 `enhanced` Web 扫描均输出轻量 `provenance.reportSchemaVersion: 2`，记录脱敏后的计划与配置身份及完整性（默认 `standard` 扫描零额外等待与截图开销）。所有凭据、userinfo、敏感查询参数（auth/token/secret/key/PII/高熵不透明 Token 等）、非路由 fragment 与 `/devtools/browser/<secret>` 路径在错误、日志、清单及 `redirectedFrom` 中统一脱敏（普通非敏感查询参数如 `?sort=asc` 予以保留）。
 
 | CLI 参数（`scan` / `dev`） | 用途与安全边界 |
 | --- | --- |
-| `--coverage-mode standard\|enhanced` | 默认 `standard`。`enhanced` 开启静默等待、同源 `<iframe>`（深度 2）、SPA LIFO 恢复与 0-DOM `pixel-fallback`。 |
-| `--folds <1..8>` / `--[no-]full-page` | 多折页滚动采样（`--full-page` 上限 5 折，与 `--folds` 互斥）。传入 `--folds > 1` 或 `--full-page` 会自动进入 `enhanced` 覆盖模式。 |
+| `--coverage-mode standard\|enhanced` | 默认 `standard`。`enhanced` 开启静默等待、同源 `<iframe>`（深度 2）、SPA LIFO 恢复与 0-DOM `pixel-fallback`。显式传入 `--coverage-mode standard` 始终优先，保持 `standard` 模式（不会被 `--folds` 或 `--full-page` 隐式提升）。 |
+| `--folds <1..8>` / `--[no-]full-page` | 多折页滚动采样（`--full-page` 上限 5 折，与 `--folds` 互斥）。未显式指定 `--coverage-mode` 时，传入 `--folds > 1` 或 `--full-page` 自动进入 `enhanced` 覆盖模式。 |
 | `--color-scheme light\|dark\|both` | 每种配色方案在独立 `BrowserContext` 中运行。 |
 | `--consent-mode isolate\|dismiss` | 默认 `isolate`（零点击）；`dismiss` 仅在自有页面使用受限的反验证码/反提交安全处理器（绝不暴露给 MCP）。 |
 | `--[no-]mobile-emulation` | `enhanced` 模式下手机预设自动开启移动模拟；显式 `--mobile-emulation` 或 `--no-mobile-emulation` 始终优先生效。 |
@@ -183,7 +185,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 **正文边距。** 测量基准为内容面板（默认视口）。通过的项目规则仅抑制匹配且已覆盖的边。iOS 可在 JSON 树对象或快照中提供以 pt 为单位的物理边距，例如 `layoutMargins: { left: 20, right: 20, source: 'layout-margins-guide' }`。SDK 的 `analyzerOptions.layoutMargins` 优先于快照。仅比较已提供的 `left` 和 `right` 边。可选的 `source` 接受 `layout-margins-guide`、`readable-content-guide` 或 `explicit`。
 
-**结果解读。** 每个视图的 T1 规则合计最多展示 20 条提示。`guidelines.coverage` 统计候选规则数 `eligible`、已评估数 `evaluated` 和跳过数 `skipped`。`truncated` 合计因候选截断而跳过的规则数和超出展示上限的提示数。只要有一条规则完成评估，`state` 就是 `"measured"`，其他规则仍可能跳过。全部跳过时查看 `guidelines.skipReason`。规范与平台不匹配或单位不匹配时，整个视图的 T1 检查跳过，仅在该字段给出 `profile-mismatch` 或 `unit-mismatch`，不输出 `ruleSkips`。其他情况下，若有规则跳过，`guidelines.ruleSkips[]` 会逐条列出 `ruleId` 和 `skipReason`。
+**结果解读。** 每个视图的 T1 规则合计最多展示 20 条提示。`guidelines.coverage` 统计候选规则数 `eligible`、已评估数 `evaluated` 和跳过数 `skipped`。`truncated` 合计因候选截断而跳过的规则数和超出展示上限的提示数。只要有一条规则完成评估，`state` 就是 `"measured"`，其他规则仍可能跳过。全部跳过时查看 `guidelines.skipReason`。当显式传入跨端规范（例如在 Web 上传入 `--guidelines material3`）或单位与当前平台不匹配时，整个视图跳过全部 T1 检查：`guidelines.state` 为 `"skipped"`，`guidelines.skipReason` 报告 `profile-mismatch` 或 `unit-mismatch`，且不输出 `ruleSkips`。其他情况下，若有规则跳过，`guidelines.ruleSkips[]` 会逐条列出 `ruleId` 和 `skipReason`。
 
 #### T2 项目规格示例
 
@@ -289,7 +291,7 @@ caliper consistency ./reports/view-a/report.json ./reports/view-b/report.json \
 
 ### 比较两次扫描（MCP `layout_probe_diff` 与 SDK）
 
-自动化场景可直接调用 MCP `layout_probe_diff` 完成基线与复扫对比；或在 SDK 中确认配置一致后，对**完整扫描结果**调用 `diffScanFindings(before.results, after.results, { sameConfiguration: true })`。两者均先匹配可比视图，再核对规则、轴及主体和锚点的 `testId` 或选择器。位置型选择器还要求类型一致且归一化后的非空标签相同。重复匹配标记为 `ambiguous`，身份缺失、缺少 provenance（如 `layout_probe_diff` 面对 0.8.1 历史报告）或覆盖不足标记为 `unverified`。
+自动化场景可直接调用 MCP `layout_probe_diff` 完成基线与复扫对比；或在 SDK 中确认配置一致后，对**完整扫描结果**调用 `diffScanFindings(before.results, after.results, { sameConfiguration: true })`。两者均先匹配可比视图，再核对规则、轴及主体和锚点的 `testId` 或选择器。位置型选择器还要求类型一致且归一化后的非空标签相同。重复匹配标记为 `ambiguous`，身份缺失或覆盖不足标记为 `unverified`。当**双方均缺** v2 `provenance`（如历史 0.8.1 报告）时，SDK `diffScanFindings(..., { sameConfiguration: true })` 允许依赖调用方显式担保的 `sameConfiguration: true` 执行对比；而 MCP `layout_probe_diff`（`diffExtendedScanViews`）严格要求双方均带 v2 `provenance`，缺省即返回 `comparable: false` 与 `unverified`（绝不误标 `resolved`）；仅单侧缺 provenance 在两端均判不可比。
 
 `low-contrast-text` 消失后，只有同一目标在前次被探测、复扫时通过像素对比度检查，才可标为 `resolved`（通过各自的决策记录映射 `coverage.optical.probedOpticalAtomIds` 与 `contrastPassedAtomIds`）。仅可见、获得豁免或同位置另一控件通过都无法确认修复。其他仅出现于单次扫描的像素告警仍为 `unverified`。经验证的变化还可标记为 `new` 或 `persisting`。
 
@@ -355,16 +357,16 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 ```text
                       ┌──────────────────────────────────────────────────┐
                       │              interfaces/ (外部入口层)              │
-                      │  cli.ts | mcp.ts | request-schema.ts (白名单校验) │
+                      │  cli.ts | mcp/ | request-schema.ts (白名单校验)   │
                       └───────────────────────┬──────────────────────────┘
                                               │
                  ┌────────────────────────────┴────────────────────────────┐
                  ▼                                                         ▼
 ┌─────────────────────────────────────────────┐       ┌─────────────────────────────────┐
 │            adapters/ (平台采集适配层)          │       │         report/ (报告层)         │
-│  web/     : Playwright DOM (开放 ShadowRoot) │──────▶│ html-report.ts                  │
-│             + Canvas + layer-browser-probe  │ 产出   │ coverage-summary.ts             │
-│             + pixel-shields.ts (水印/浮层盾)  │ 报告   │ (report.json / report.html 落盘) │
+│  web/     : Playwright extractor/ (Shadow)  │──────▶│ html-report.ts + html/          │
+│             + redline/page/ + layers/page/  │ 产出   │ coverage/ + diff-core.ts        │
+│             + shields/page/ (水印/浮层盾)     │ 报告   │ (report.json / report.html 落盘) │
 │  android/ : UIAutomator XML + ADB (dp)      │       └─────────────────────────────────┘
 │  ios/     : WDA / idb + simctl (pt)         │
 │  macos/   : AX Protocol 1.0.0 (pt)          │
@@ -380,16 +382,16 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 │  target-guidelines.ts  Web、Android 和 macOS 的 T1 目标尺寸与间距检查             │
 │  geometry.ts       基础几何、BoxRect 校验、视口预设与 IEC WCAG 亮度单一真源          │
 │  spatial-index.ts  零依赖 STR 静态 R-Tree、4 向最近邻、OBB/SAT 碰撞与解析圆角 SDF     │
-│  rails.ts          稀疏全局隐形像素导轨（O(N log N) 有界聚类 + 三态评估）              │
-│  spacing-rules.ts  间距/边距/R-Tree+OBB碰撞/溢出/移动端安全区与热区/可选网格节奏       │
-│  dom-rules.ts      意外折行、横向滚动、拆分表头、图片变形、焦点环与粘性/固定遮挡        │
+│  rails/            稀疏全局隐形像素导轨（O(N log N) 有界聚类 + 三态评估）              │
+│  rules/spacing/    间距/边距/R-Tree+OBB碰撞/溢出/移动端安全区与热区/可选网格节奏       │
+│  rules/dom/        意外折行、横向滚动、拆分表头、图片变形、焦点环与粘性/固定遮挡        │
 │  layer-rules.ts    跨图层浮层锚点对齐、遮挡/间隙与四边视口溢出                         │
-│  pill-optical.ts   SDF + 墨迹质心光学居中、真实像素 WCAG 对比度与表面边界可见性        │
-│  capture-evidence  边界/安全区来源证据、extractionConfidence 与遮挡上限降级           │
+│  optical/          SDF + 墨迹质心光学居中、WCAG/APCA v2 对比度、Halo 与表面可见性    │
+│  evidence/         边界/安全区来源证据、extractionConfidence 与遮挡上限降级           │
 │  crops.ts          联合包围盒局部特写规划（留白 + 钳制 + 重叠合并）                    │
 │  png-codec.ts      零依赖 PNG 编解码（node:zlib + CRC32 + tRNS + OOM 防护）          │
 │  offscreen-redline Node 端纯像素离线红线合成与裁剪（1x/2x/3x 通用）                    │
-│  i18n.ts / pipeline.ts  双语（zh/en）文案引擎与统一共享分析流水线                     │
+│  i18n.ts / pipeline/  双语（zh/en）文案引擎与统一共享分析流水线                      │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -401,7 +403,7 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 
 **分数比较。** 除文字对比度外，`gridScore` 对规则、严重度、区域、浮层、主体类型和分组均相同的告警依次按全额、½、¼ 等比例扣分。分组优先使用 `controlGroupId`，缺失时使用 `directParentId`，两者均缺失时每条全额扣分。文字对比度按严重度和对比度区间单独分组，累计最多扣 18 分。折扣保留每条告警，历史分数宜在相同分析器版本和配置下比较。
 
-### 1. 稀疏导轨与尺寸对齐（6 条 · `src/core/rails.ts`）
+### 1. 稀疏导轨与尺寸对齐（6 条 · `src/core/rails/`）
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
@@ -412,7 +414,7 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 | `y-rail-card-bottom-drift` | Web / iOS / Android / macOS | 并排卡片底边差一点对齐 |
 | `row-height-inconsistent` | Web / iOS / Android / macOS | 比较同行控件高度，包含输入框与按钮。分段控件、胶囊各自只与同类比较。两按钮分属不同已知组且任一带换行轴时跳过。 |
 
-### 2. 外部间距、区块呼吸感、边距、碰撞溢出、网格与移动端规范（18 条 · `src/core/spacing-rules.ts`）
+### 2. 外部间距、区块呼吸感、边距、碰撞溢出、网格与移动端规范（18 条 · `src/core/rules/spacing/`）
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
@@ -439,7 +441,7 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 
 窗口与无障碍树混合提供 inset 时，快照通过 `snapshot.safeArea.edgeSources` 逐边标注。查看 `coverage.safeArea` 各边的 `source` 和 `confirmed`。显式配置和实测边优先，缺失的上下边采用未确认的 `heuristic-default` 估算，缺失的左右边保持未知。
 
-### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐、真实对比度与边界可见性（10 条 · `src/core/pill-optical.ts`）
+### 3. 胶囊 / 按钮 / 输入框像素墨迹光学对齐、真实对比度与边界可见性（10 条 · `src/core/optical/`）
 
 圆角 SDF 裁剪与墨迹质心帮助区分可见文字和控件留白。`scanUrls` 默认开启光学检测，通过 Chromium 的 `--disable-lcd-text` 请求灰度文字抗锯齿，报告截图也会受影响。`analyzeOpenPage`、外部截图与原生采集沿用原渲染，LCD 抗锯齿可能导致[图文接触检测](./docs/OPTICAL_CONTACT.md)误报或漏报。
 
@@ -456,7 +458,7 @@ Web 直接调用 `analyzeAtomsAndOptical`。原生适配器将 `CaptureSnapshot`
 | `low-contrast-text` | Web / iOS / Android / macOS | 对比度 >1.05:1 的合格文字样本按正文 4.5:1、大字 3:1 检查。按 WCAG 2.2 1.4.3 换算，Web 大字为常规 ≥24 CSS px，粗体（字重 ≥700）≥14 × 96/72 ≈ 18.67 CSS px。原生端常规 ≥18 pt/sp，粗体 ≥14 pt/sp。阈值按未舍入比值判断。若四舍五入会将未达标的比值显示为达标，报告向下截取两位小数。每个有墨迹的横向分箱只取一个峰值颜色。若支持同一前景色的分箱不足三分之二，复扫不记录对比度通过证据。若所有峰值都低于适用阈值，仍按最高实测对比度告警。 |
 | `surface-boundary-invisible` | Web / iOS / Android / macOS | 浅底卡片与页面背景亮度融化（`>= 3/4` 边无可见边框或底色对比） |
 
-### 4. Web DOM 排版完整性与媒体规则（5 条 · `src/core/dom-rules.ts`）
+### 4. Web DOM 排版完整性与媒体规则（5 条 · `src/core/rules/dom/`）
 
 | 规则 ID | 适用端 | 检测内容 |
 | :--- | :---: | :--- |
@@ -598,7 +600,7 @@ node scripts/run-corpus-benchmark.mjs --tier tier0-golden --limit 5
 
 `test/architecture-ssot.test.ts` 已在 `pnpm test` 中自动运行，递归检查 `src/core/` 零反向依赖、46 条规则 `RULE_CATALOG` 对齐、`--lang en` 下的英文标签与说明以及 `docs/corpus/sites.json` 与 `docs/ONLINE_SITE_CORPUS.md` 同步一致。
 
-逐条检查**退出码**。全量测试要求 7 个唯一性能样本，`pnpm test:perf` 要求五轮共 35 个样本。本地内核网格与密集重叠场景须 <80 ms，Chromium 虚拟列表与 5,000 原子表单索引检查须 <50 ms。漏样、重复或失败都会导致非零退出，即使 Vitest JSON 显示 `success: true` 也应判失败。详见[性能预算与验收](./docs/PERFORMANCE.md)。
+逐条检查**退出码**。全量测试要求 8 个唯一性能样本，`pnpm test:perf` 要求五轮共 40 个样本。本地内核网格与密集重叠场景须 <80 ms，Chromium 虚拟列表与 5,000 原子表单索引检查须 <50 ms，5,000 卡片跨态对比须 <40 ms。漏样、重复或失败都会导致非零退出，即使 Vitest JSON 显示 `success: true` 也应判失败。详见[性能预算与验收](./docs/PERFORMANCE.md)。
 
 ## 开源协议
 

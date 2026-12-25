@@ -1,7 +1,5 @@
 import { parseViewportSpec, VIEWPORT_PRESETS } from '../../../core/geometry.js';
 import {
-  FULL_PAGE_FOLD_CAP,
-  MAX_FOLDS,
   MAX_OBSERVATIONS_PER_TARGET,
   normalizeCoverageFolds,
   validateColorSchemeOption,
@@ -20,8 +18,6 @@ export type CoverageColorScheme = CanonicalColorScheme;
 export type CoverageConsentMode = CanonicalConsentMode;
 
 export { MAX_OBSERVATIONS_PER_TARGET };
-export const FULL_PAGE_DEFAULT_FOLDS = FULL_PAGE_FOLD_CAP;
-export const MAX_ALLOWED_FOLDS = MAX_FOLDS;
 
 const MOBILE_PRESET_IDS = new Set(['iphone-15', 'pixel-8']);
 

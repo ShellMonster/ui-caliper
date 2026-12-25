@@ -10,7 +10,7 @@ This document describes how `src/report/` projects PR #25 (`core-capture-evidenc
 
 ## 2. Bilingual JSON, HTML & Summary Contract
 
-`src/report/coverage-summary.ts` provides `summarizeViewCoverage(view, lang)` and `summarizeReportCoverage(results, lang)` as the single source of truth shared by `buildHtmlReport` and `writeScanReportFiles`:
+`src/report/coverage/` (`src/report/coverage/index.ts`) provides `summarizeViewCoverage(view, lang)` and `summarizeReportCoverage(results, lang)` as the single source of truth shared by `buildHtmlReport`, `writeScanReportFiles`, CLI, MCP, and SDK:
 
 - **`report.json`**:
   - Keeps the top-level array of views and preserves `analysis.coverage` verbatim when present (and `undefined` on legacy results).
@@ -35,15 +35,10 @@ This document describes how `src/report/` projects PR #25 (`core-capture-evidenc
 | Optical executed with `0` eligible controls | `optical.state: 'measured'`, `executed: true`, `eligible: 0`, `evaluable: 0`, `evaluated: 0` | `Executed · 0 eligible controls` / `已执行 · 0 个光学候选控件` |
 | Safe-area heuristic fallback (`isInferred: true` / `heuristic-default`) | `safeArea.hasInferredRisk: true`; finding `evidence.limitations` includes `'inferred-safe-area'` | Warning highlight in coverage panel and finding evidence basis |
 
-## 4. Existing CLI / MCP Forwarding & Follow-Up Interface Tasks
+## 4. Current CLI, MCP & SDK Forwarding Status (`v0.9.2`)
 
-Without modifying `src/interfaces/` in this PR, the current forwarding state is:
+All interface surfaces now forward runtime coverage and evidence provenance through the shared SSOT modules (`src/report/coverage/`, `src/report/finding-evidence.ts`, and `src/interfaces/coverage-output.ts`):
 
-- **Already forwarded via `src/report/finding-evidence.ts`**:
-  - `summarizeFinding` (used by `src/interfaces/cli.ts` `--json` and `src/interfaces/mcp.ts` `layout_probe_scan` / `layout_probe_mobile_scan`) already returns `spacingMetrics` (including `evidenceSource` and `isInferred`) and `evidence.limitations` (now including `'inferred-safe-area'`).
-  - `describeFinding` (used by `src/interfaces/cli.ts` text output) now surfaces localized `evidenceSource` and `'inferred-safe-area'` limitation text.
-- **Not yet forwarded (deferred to follow-up `src/interfaces/` PR)**:
-  - `src/interfaces/cli.ts` (`printSummary` JSON views at lines ~108-120 and text summary at lines ~134-149) does not yet include `coverage: r.analysis.coverage` or `coverageSummary`, and its platform/unit fallback defaults to `'web'` / `'px'` when omitted.
-  - `src/interfaces/mcp.ts` (`layout_probe_scan` compact views at lines ~421-438 and `layout_probe_mobile_scan` compact views at lines ~527-547) does not yet forward `coverage: r.analysis.coverage` or `coverageSummary`.
-  - `src/interfaces/mcp.ts` (`layout_probe_mobile_scan` at line ~453) and `src/interfaces/cli.ts` (`mobile` subcommand) only accept `'ios' | 'android'`; exposing macOS scanning requires a dedicated interface/adapter follow-up.
-  - `src/index.ts` does not yet re-export `summarizeViewCoverage` / `summarizeReportCoverage` (deferred if public library consumers need them outside `src/report/coverage-summary.ts`).
+- **CLI (`src/interfaces/cli.ts`)**: `scan`, `dev`, `mobile`, and `macos` emit top-level `coverageSummary` and per-view `platform`, normalized `unit`, `coverage`, and `coverageSummary` in both `--json` and text output, along with localized `evidenceSource` and `'inferred-safe-area'` limitations.
+- **Stdio MCP (`src/interfaces/mcp/`)**: `layout_probe_scan`, `layout_probe_mobile_scan`, and `layout_probe_macos_scan` return compact per-view `coverage` + `coverageSummary` and top-level `coverageSummary`; `layout_probe_diff` additionally validates v2 `provenance` and coverage comparability via `src/report/diff-core.ts`.
+- **SDK (`src/index.ts`)**: Re-exports `summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, and `coverageDisclaimer` directly from `src/report/coverage/index.ts` alongside `scanMacOSWindow` for macOS Protocol `1.0.0` offline and live single-window scans. See [interface coverage contract](./INTERFACE_COVERAGE.md).

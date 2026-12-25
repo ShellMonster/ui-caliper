@@ -17,13 +17,6 @@ export interface ParsedDynamicRequestOptions {
   readonly rootCause: boolean;
 }
 
-const ALLOWED_DYNAMIC_OPTION_KEYS = new Set<string>([
-  'opticalV2',
-  'focusProbe',
-  'responsiveSweep',
-  'rootCause',
-]);
-
 function parseOptionalBool(value: unknown, fieldName: string): boolean | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'boolean') {
@@ -59,13 +52,4 @@ export function parseDynamicRequestOptions(
     responsiveSweep,
     rootCause,
   };
-}
-
-/** Strict key check for callers passing a dynamic options object directly. */
-export function assertAllowedDynamicOptionKeys(raw: Record<string, unknown>): void {
-  for (const key of Object.keys(raw)) {
-    if (!ALLOWED_DYNAMIC_OPTION_KEYS.has(key)) {
-      throw new RangeError(`Unknown dynamic option "${key}"`);
-    }
-  }
 }

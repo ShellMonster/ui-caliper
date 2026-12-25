@@ -35,7 +35,7 @@ import {
 } from '../primitives.js';
 
 export const ACTION_TEXT_BIN_COUNT = 28;
-const DEFAULT_MAX_ACTION_WITNESSES = 48;
+export const DEFAULT_MAX_ACTION_WITNESSES = 48;
 
 export type ActionWitness = Extract<Witness, { readonly kind: 'action' }>;
 

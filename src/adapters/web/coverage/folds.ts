@@ -1,9 +1,8 @@
 import type { Page } from 'playwright';
+import { MAX_FOLDS, MIN_FOLDS } from '../../../core/options-validation.js';
 
 export const FOLD_OVERLAP_PX = 64;
 export const MIN_NET_VIEWPORT_STEP_PX = 120;
-export const MAX_FOLDS_LIMIT = 8;
-export const FULL_PAGE_FOLDS_CAP = 5;
 
 export type FoldStopReason =
   | 'completed-requested-folds'
@@ -48,7 +47,7 @@ export async function traversePageFolds<T>(
     readonly observeFold: (step: FoldStepRecord) => Promise<T>;
   },
 ): Promise<FoldTraversalResult<T>> {
-  const maxFolds = Math.min(MAX_FOLDS_LIMIT, Math.max(1, Math.floor(options.maxFolds)));
+  const maxFolds = Math.min(MAX_FOLDS, Math.max(MIN_FOLDS, Math.floor(options.maxFolds)));
   const overlapPx = Math.max(0, options.overlapPx ?? FOLD_OVERLAP_PX);
   const settleDelayMs = Math.max(0, options.settleDelayMs ?? 80);
 

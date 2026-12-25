@@ -12,7 +12,8 @@
  */
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -173,9 +174,8 @@ function sortRecordKeys(record) {
   return sorted;
 }
 
-function scanSingleSite(site, runner, opts) {
-  const startedAt = Date.now();
-  const args = [
+export function buildSiteScanArgs(site, runner, opts, siteOutDir) {
+  return [
     ...runner.prefixArgs,
     'scan',
     site.url,
@@ -183,12 +183,107 @@ function scanSingleSite(site, runner, opts) {
     opts.viewports,
     '--screenshots',
     'never',
+    '--out',
+    siteOutDir,
     '--timeout',
     String(opts.timeoutMs),
     '--lang',
     opts.lang,
     '--json',
   ];
+}
+
+export function classifySiteScanOutcome(site, stdout, stderr, err, durationMs) {
+  const parsed = parseJsonFromStdout(stdout || '');
+  if (!parsed || !Array.isArray(parsed.views)) {
+    const message =
+      (stderr || '').trim().split('\n').slice(-2).join(' | ') ||
+      (err ? err.message : 'Invalid JSON output from caliper scan');
+    return {
+      id: site.id,
+      url: site.url,
+      tier: site.tier,
+      category: site.category,
+      lang: site.lang,
+      status: 'error',
+      durationMs,
+      error: message,
+      totalFindings: 0,
+      errorFindings: 0,
+      warnFindings: 0,
+      ruleCounts: {},
+      views: [],
+    };
+  }
+
+  const ruleCounts = {};
+  let errorFindings = 0;
+  let warnFindings = 0;
+  let anyViewError = false;
+
+  const views = parsed.views.map((v) => {
+    const viewFindings = Array.isArray(v.findings) ? v.findings : [];
+    for (const f of viewFindings) {
+      ruleCounts[f.rule] = (ruleCounts[f.rule] ?? 0) + 1;
+      if (f.severity === 'error') errorFindings++;
+      else warnFindings++;
+    }
+    if (v.error) anyViewError = true;
+    return {
+      viewport: v.viewport ?? 'unknown',
+      atoms:
+        typeof v.metrics?.totalAtoms === 'number'
+          ? v.metrics.totalAtoms
+          : typeof v.atoms === 'number'
+            ? v.atoms
+            : 0,
+      findings:
+        typeof v.metrics?.findingCount === 'number'
+          ? v.metrics.findingCount
+          : viewFindings.length,
+      gridScore:
+        typeof v.metrics?.gridScore === 'number'
+          ? v.metrics.gridScore
+          : typeof v.gridScore === 'number'
+            ? v.gridScore
+            : null,
+      extractionConfidence:
+        v.coverage?.extractionConfidence ??
+        v.coverageSummary?.extractionConfidence ??
+        v.extractionConfidence ??
+        null,
+      ...(v.error ? { error: v.error } : {}),
+    };
+  });
+
+  const allViewsFailed =
+    parsed.allFailed === true ||
+    views.length === 0 ||
+    views.every((v) => Boolean(v.error));
+  const status = allViewsFailed ? 'error' : anyViewError ? 'partial-error' : 'ok';
+  const firstViewError = views.find((v) => v.error)?.error;
+
+  return {
+    id: site.id,
+    url: site.url,
+    tier: site.tier,
+    category: site.category,
+    lang: site.lang,
+    status,
+    ...(allViewsFailed && firstViewError ? { error: firstViewError } : {}),
+    durationMs,
+    totalFindings: errorFindings + warnFindings,
+    errorFindings,
+    warnFindings,
+    ruleCounts: sortRecordKeys(ruleCounts),
+    views,
+  };
+}
+
+export function scanSingleSite(site, runner, opts) {
+  const startedAt = Date.now();
+  const siteOutDir = mkdtempSync(join(tmpdir(), 'caliper-corpus-site-'));
+  const args = buildSiteScanArgs(site, runner, opts, siteOutDir);
 
   // Allow enough process headroom for multiple viewports + Playwright startup/teardown
   const vpCount = Math.max(1, opts.viewports.split(',').filter(Boolean).length);
@@ -205,84 +300,12 @@ function scanSingleSite(site, runner, opts) {
         encoding: 'utf8',
       },
       (err, stdout, stderr) => {
-        const durationMs = Date.now() - startedAt;
-        const parsed = parseJsonFromStdout(stdout || '');
-        if (!parsed || !Array.isArray(parsed.views)) {
-          const message =
-            (stderr || '').trim().split('\n').slice(-2).join(' | ') ||
-            (err ? err.message : 'Invalid JSON output from caliper scan');
-          resolveSite({
-            id: site.id,
-            url: site.url,
-            tier: site.tier,
-            category: site.category,
-            lang: site.lang,
-            status: 'error',
-            durationMs,
-            error: message,
-            totalFindings: 0,
-            errorFindings: 0,
-            warnFindings: 0,
-            ruleCounts: {},
-            views: [],
-          });
-          return;
+        try {
+          const durationMs = Date.now() - startedAt;
+          resolveSite(classifySiteScanOutcome(site, stdout, stderr, err, durationMs));
+        } finally {
+          rmSync(siteOutDir, { recursive: true, force: true });
         }
-
-        const ruleCounts = {};
-        let errorFindings = 0;
-        let warnFindings = 0;
-        let anyViewError = false;
-
-        const views = parsed.views.map((v) => {
-          const viewFindings = Array.isArray(v.findings) ? v.findings : [];
-          for (const f of viewFindings) {
-            ruleCounts[f.rule] = (ruleCounts[f.rule] ?? 0) + 1;
-            if (f.severity === 'error') errorFindings++;
-            else warnFindings++;
-          }
-          if (v.error) anyViewError = true;
-          return {
-            viewport: v.viewport ?? 'unknown',
-            atoms:
-              typeof v.metrics?.totalAtoms === 'number'
-                ? v.metrics.totalAtoms
-                : typeof v.atoms === 'number'
-                  ? v.atoms
-                  : 0,
-            findings:
-              typeof v.metrics?.findingCount === 'number'
-                ? v.metrics.findingCount
-                : viewFindings.length,
-            gridScore:
-              typeof v.metrics?.gridScore === 'number'
-                ? v.metrics.gridScore
-                : typeof v.gridScore === 'number'
-                  ? v.gridScore
-                  : null,
-            extractionConfidence:
-              v.coverage?.extractionConfidence ??
-              v.coverageSummary?.extractionConfidence ??
-              v.extractionConfidence ??
-              null,
-            ...(v.error ? { error: v.error } : {}),
-          };
-        });
-
-        resolveSite({
-          id: site.id,
-          url: site.url,
-          tier: site.tier,
-          category: site.category,
-          lang: site.lang,
-          status: anyViewError ? 'partial-error' : 'ok',
-          durationMs,
-          totalFindings: errorFindings + warnFindings,
-          errorFindings,
-          warnFindings,
-          ruleCounts: sortRecordKeys(ruleCounts),
-          views,
-        });
       },
     );
   });
@@ -422,7 +445,12 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(`[corpus-benchmark] Fatal error: ${err instanceof Error ? err.message : String(err)}`);
-  process.exit(1);
-});
+const isDirectRun =
+  process.argv[1] && resolve(process.argv[1]) === resolve(__filename);
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error(`[corpus-benchmark] Fatal error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
+}
