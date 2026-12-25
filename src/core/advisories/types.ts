@@ -62,6 +62,7 @@ export interface HeroSlotPresenceFact {
 export interface RadiusSampleFact {
   readonly atomId: string;
   readonly radiusPx: number;
+  readonly scopeTokens?: readonly string[];
 }
 
 export interface ConcentricCornerPairFact {
@@ -77,6 +78,7 @@ export interface ColorSurfaceSampleFact {
   readonly atomId: string;
   readonly hex: string;
   readonly weight: number;
+  readonly scopeTokens?: readonly string[];
 }
 
 export interface StandardsStyleFacts {

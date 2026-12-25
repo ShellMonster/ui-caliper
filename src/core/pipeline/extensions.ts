@@ -28,6 +28,8 @@ export interface ExtensionsStageResult {
   readonly comparisons?: StateComparisonResult;
   readonly l1References?: readonly FocusReadabilityReferenceItem[];
   readonly geometryTruncated?: boolean;
+  readonly mergedFindingsDropped?: number;
+  readonly analysisTimeMs: number;
 }
 
 function boxIoU(a: BoxRect, b: BoxRect): number {
@@ -213,6 +215,7 @@ export function runExtensionsStage(
   l0: L0StageResult,
   passedProofs?: readonly PassedSpecProof[],
 ): ExtensionsStageResult {
+  const stageStart = performance.now();
   const { input, lang, unit, scaleFactor, opticalOcclusionOverflow } = ctx;
   let analysis = l0.analysis;
   const l1References: FocusReadabilityReferenceItem[] = [];
@@ -225,6 +228,7 @@ export function runExtensionsStage(
   let actionFindingsFromV2: readonly LayoutFinding[] | undefined;
   let actionTruncatedFromV2 = false;
   let geometryTruncated = false;
+  let mergedFindingsDropped = 0;
 
   if (input.opticalV2 === true) {
     const effectiveContext = input.extendedContext ?? buildFallbackContext(ctx, l0);
@@ -359,7 +363,9 @@ export function runExtensionsStage(
     const extraFindings = [...dedupedCoverage, ...dedupedAction];
     if (extraFindings.length > 0 || removedBase) {
       const baseAnalysis = removedBase ? { ...analysis, findings: baseFindings } : analysis;
+      const attempted = baseAnalysis.findings.length + extraFindings.length;
       analysis = mergeAdditionalFindings(baseAnalysis, extraFindings);
+      mergedFindingsDropped += Math.max(0, attempted - analysis.findings.length);
     }
 
     if (extraCoverageTruncated) {
@@ -493,5 +499,7 @@ export function runExtensionsStage(
     ...(comparisons ? { comparisons } : {}),
     ...(l1References.length > 0 ? { l1References } : {}),
     ...(geometryTruncated ? { geometryTruncated: true } : {}),
+    ...(mergedFindingsDropped > 0 ? { mergedFindingsDropped } : {}),
+    analysisTimeMs: round2(performance.now() - stageStart),
   };
 }

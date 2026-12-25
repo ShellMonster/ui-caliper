@@ -18,14 +18,16 @@ export function analyzeAtomsAndOptical(input: CoreAtomAnalysisInput): RailGridAn
   const coverage = buildAnalysisCoverage(prepared, l0);
   const standards = runStandardsStage(prepared, l0, coverage, l0.analysis.findings);
   const extensions = runExtensionsStage(prepared, l0, standards?.passedProofs);
+  const totalAnalysisMs = Math.round((l0.totalAnalysisMs + extensions.analysisTimeMs) * 100) / 100;
   return assemblePipelineAnalysis(
     prepared,
-    extensions.analysis === l0.analysis ? l0 : { ...l0, analysis: extensions.analysis },
+    { ...l0, analysis: extensions.analysis, totalAnalysisMs },
     coverage,
     standards,
     extensions.advisories,
     extensions.comparisons,
     extensions.l1References,
     extensions.geometryTruncated,
+    extensions.mergedFindingsDropped,
   );
 }

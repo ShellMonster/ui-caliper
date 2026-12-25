@@ -124,22 +124,24 @@ export function assemblePipelineAnalysis(
   comparisons?: StateComparisonResult,
   l1References?: readonly FocusReadabilityReferenceItem[],
   geometryTruncated?: boolean,
+  extensionMergedFindingsDropped = 0,
 ): RailGridAnalysis {
   const { analysis, totalAnalysisMs } = l0;
+  const totalMergedDropped = l0.mergedFindingsDropped + extensionMergedFindingsDropped;
   const effectiveCoverage: AnalysisCoverage =
-    geometryTruncated || (analysis.perf.truncation && !coverage.geometry.truncated)
+    geometryTruncated ||
+    extensionMergedFindingsDropped > 0 ||
+    (analysis.perf.truncation && !coverage.geometry.truncated)
       ? {
           ...coverage,
           geometry: {
             ...coverage.geometry,
             truncated: true,
-            ...(analysis.perf.truncation
+            ...(coverage.geometry.truncation || totalMergedDropped > 0
               ? {
                   truncation: {
                     ...(coverage.geometry.truncation ?? {}),
-                    ...(coverage.geometry.truncation?.spacing
-                      ? {}
-                      : { spacing: analysis.perf.truncation }),
+                    ...(totalMergedDropped > 0 ? { mergedFindingsDropped: totalMergedDropped } : {}),
                   },
                 }
               : {}),
@@ -170,7 +172,12 @@ export function assemblePipelineAnalysis(
 
   const MAX_GUIDELINE_ITEMS = 20;
   let guidelinesOut: GuidelineAnalysis | undefined = standards?.guidelines;
-  if (l1References && l1References.length > 0) {
+  const hasIncompatibleGuidelineProfile =
+    guidelinesOut !== undefined &&
+    guidelinesOut.state === 'skipped' &&
+    (guidelinesOut.skipReason === 'profile-mismatch' ||
+      guidelinesOut.skipReason === 'unit-mismatch');
+  if (l1References && l1References.length > 0 && !hasIncompatibleGuidelineProfile) {
     if (guidelinesOut) {
       const { skipReason: _staleSkip, ...restGuidelines } = guidelinesOut;
       const mergedItems = [...guidelinesOut.items, ...l1References];

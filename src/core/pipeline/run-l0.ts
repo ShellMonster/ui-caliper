@@ -281,6 +281,7 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
 
   if (opticalRequested && input.decodedScreenshot && !opticalOcclusionOverflow) {
     opticalExecuted = true;
+    const opticalStart = performance.now();
     const unoccludedAtomsForOptical: VisualAtom[] = [];
     for (const atom of retainedAtoms) {
       const isEligible = isOpticalCandidate(atom);
@@ -326,6 +327,8 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
       unit,
       { lang, ...input.pillOpticalOptions },
     );
+    const opticalTimeMs = Math.round((performance.now() - opticalStart) * 100) / 100;
+    totalAnalysisMs = Math.round((totalAnalysisMs + opticalTimeMs) * 100) / 100;
     contrastPassedAtomIds = optical.contrastPassedAtomIds;
     opticalMeasurements = optical.measurements;
     opticalEvaluable = optical.execution.evaluable;

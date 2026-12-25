@@ -137,6 +137,7 @@ export function evaluateTypographySignals(
         });
       }
     } else if (styles.radiusSamples.length > 0 && remainingRadiusSamples.length === 0) {
+      evaluatedCount--;
       skips.push({ id: 'S10', reason: 'all-samples-exempted-by-spec' });
     }
   } else {

@@ -138,7 +138,7 @@ export function findNearestToken(
   const upper = sortedValues[lo];
   const distLower = measured - lower;
   const distUpper = upper - measured;
-  const nearest = distLower <= distUpper ? lower : upper;
+  const nearest = distLower <= distUpper + FLOAT_NOISE_EPSILON ? lower : upper;
   const rawDelta = snapFloatDelta(measured - nearest);
   return {
     nearest,
@@ -163,7 +163,7 @@ export function matchTokenValue(
   }
   const { nearest, absDelta } = findNearestToken(sortedValues, measured);
   const rawDelta = snapFloatDelta(measured - nearest);
-  const passed = absDelta <= tolerance;
+  const passed = absDelta <= tolerance + FLOAT_NOISE_EPSILON;
   return {
     nearest,
     delta: passed ? round2(rawDelta) : roundDeltaForTolerance(rawDelta, tolerance),

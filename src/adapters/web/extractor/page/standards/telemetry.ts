@@ -29,12 +29,20 @@ import {
   type ScanBudget,
 } from './bounds.js';
 
+export interface StyleSampleAtomIdentity {
+  readonly id: string;
+  readonly selector: string;
+  readonly testId?: string;
+  readonly regionId?: string;
+}
+
 export interface CollectStyleTelemetryOptions {
   readonly maxNodes?: number;
   readonly cache?: ElementReadCache;
   readonly snapshot?: BoundedTreeSnapshot;
   readonly getSelector?: (el: Element) => string;
   readonly scanBudget?: ScanBudget;
+  readonly atomByElement?: WeakMap<Element, StyleSampleAtomIdentity>;
 }
 
 const DEFAULT_MAX_NODES = WORKSPACE_MAX_NODES;
@@ -221,6 +229,40 @@ export function collectStyleTelemetry(
   const { vw, vh } = getViewportSize(root);
   const snapshot = options.snapshot ?? collectBoundedTree(root, maxNodes);
   const getSelector = options.getSelector ?? createFastSelectorBuilder(snapshot.elements);
+  const atomByElement = options.atomByElement;
+
+  const resolveSampleScopeTokens = (el: Element, styleId: string): readonly string[] | undefined => {
+    const tokens = new Set<string>();
+    const atom = atomByElement?.get(el);
+    if (atom) {
+      tokens.add(atom.id);
+      tokens.add(`selector:${atom.selector}`);
+      if (atom.testId) tokens.add(`testId:${atom.testId}`);
+      if (atom.regionId) tokens.add(`regionId:${atom.regionId}`);
+    } else {
+      const testId = typeof el.getAttribute === 'function' ? el.getAttribute('data-testid') : null;
+      if (testId && testId.length <= 256) {
+        tokens.add(`testId:${testId}`);
+      }
+      if (atomByElement) {
+        let curP: Element | null = el.parentElement;
+        let hops = 0;
+        while (curP && hops < 6) {
+          const anc = atomByElement.get(curP);
+          if (anc?.regionId) {
+            tokens.add(`regionId:${anc.regionId}`);
+            break;
+          }
+          curP = curP.parentElement;
+          hops++;
+        }
+      }
+    }
+    if (tokens.size === 0) return undefined;
+    tokens.add(styleId);
+    tokens.add(`selector:${styleId}`);
+    return [...tokens].slice(0, 8);
+  };
 
   const emptyHero: HeroSlotPresenceFact = {
     detected: false,
@@ -398,10 +440,12 @@ export function collectStyleTelemetry(
       const gradColors = extractGradientHexColors(bgImg);
       for (const hex of gradColors) {
         if (colorSamples.length < WIRE_CAP_COLOR_SAMPLES) {
+          const scopeTokens = resolveSampleScopeTokens(el, id);
           colorSamples.push({
             atomId: id,
             hex,
             weight: Math.max(1, Math.round((rect.width * rect.height) / 4000)),
+            ...(scopeTokens ? { scopeTokens } : {}),
           });
         } else {
           truncated = true;
@@ -424,10 +468,12 @@ export function collectStyleTelemetry(
         const spread = Math.max(bgRgba[0], bgRgba[1], bgRgba[2]) - Math.min(bgRgba[0], bgRgba[1], bgRgba[2]);
         if (spread >= 24) {
           if (colorSamples.length < WIRE_CAP_COLOR_SAMPLES) {
+            const scopeTokens = resolveSampleScopeTokens(el, id);
             colorSamples.push({
               atomId: id,
               hex: rgbToHex(bgRgba[0], bgRgba[1], bgRgba[2]),
               weight: Math.max(1, Math.round((rect.width * rect.height) / 4000)),
+              ...(scopeTokens ? { scopeTokens } : {}),
             });
           } else {
             truncated = true;
@@ -570,7 +616,12 @@ export function collectStyleTelemetry(
 
       if (radius >= 2 && !isWorkspaceShell) {
         if (radiusSamples.length < WIRE_CAP_RADIUS_SAMPLES) {
-          radiusSamples.push({ atomId: id, radiusPx: radius });
+          const scopeTokens = resolveSampleScopeTokens(el, id);
+          radiusSamples.push({
+            atomId: id,
+            radiusPx: radius,
+            ...(scopeTokens ? { scopeTokens } : {}),
+          });
         } else {
           truncated = true;
         }

@@ -3,6 +3,7 @@ import { getRealmWindow, round2 } from '../../../page-shared/realm.js';
 import { createElementReadCache, type ElementReadCache } from '../../../page-shared/rect-style.js';
 import { buildSelector } from '../../../page-shared/selectors.js';
 import { isSameOriginStylesheet } from '../../../page-shared/state.js';
+import { resolveAuthoredCssVars } from './css-var.js';
 import type {
   DynamicStyleFacts,
   DynamicStyleNode,
@@ -569,7 +570,9 @@ function readStyleNode(
     ...(imgEl && Number.isFinite(imgEl.naturalWidth) && Number.isFinite(imgEl.naturalHeight)
       ? { naturalWidth: Math.max(0, Math.round(imgEl.naturalWidth)), naturalHeight: Math.max(0, Math.round(imgEl.naturalHeight)) }
       : {}),
-    ...(authored?.gridTemplateColumns ? { authoredGridTemplateColumns: authored.gridTemplateColumns } : {}),
+    ...(authored?.gridTemplateColumns
+      ? { authoredGridTemplateColumns: t(resolveAuthoredCssVars(authored.gridTemplateColumns, cs)) }
+      : {}),
     ...(authored?.width ? { authoredWidth: authored.width } : {}),
     ...(authored?.height ? { authoredHeight: authored.height } : {}),
     ...(authored?.minWidth ? { authoredMinWidth: authored.minWidth } : {}),

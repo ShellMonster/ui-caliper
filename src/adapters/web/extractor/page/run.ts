@@ -97,6 +97,18 @@ export function extractVisualAtomsInBrowser(
     return ctx.finish(result);
   }
 
+  const atomByElement =
+    options.includeStyles === true
+      ? (() => {
+          const map = new WeakMap<Element, (typeof atoms)[number]>();
+          const len = Math.min(visibility.candidateElements.length, atoms.length);
+          for (let i = 0; i < len; i++) {
+            map.set(visibility.candidateElements[i].el, atoms[i]);
+          }
+          return map;
+        })()
+      : undefined;
+
   return ctx.finish(
     attachExtendedChannelsFromUnifiedWalk({
       ctx,
@@ -105,6 +117,7 @@ export function extractVisualAtomsInBrowser(
       collector: extraCollector,
       budget: coverageBudget,
       modalScope,
+      atomByElement,
     }),
   );
 }

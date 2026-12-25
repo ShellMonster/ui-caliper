@@ -125,11 +125,49 @@ function isMinWidthAuto(node: AttributionStyleNode): boolean {
   return mw === 'auto' || mw === '';
 }
 
+function isOutOfFlowPosition(node: AttributionStyleNode): boolean {
+  const pos = node.position.trim().toLowerCase();
+  return pos === 'absolute' || pos === 'fixed';
+}
+
+/**
+ * Strips balanced `var(...)` calls so fallback tokens inside unresolved CSS custom properties
+ * (e.g. `var(--tracks, 1fr)` where `--tracks` resolves to `minmax(0, 1fr)`) never trigger
+ * false `supported` attribution.
+ */
+function stripCssVarCalls(raw: string): string {
+  const lower = raw.toLowerCase();
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    if (
+      lower.startsWith('var(', i) &&
+      (i === 0 || !/[a-z0-9_-]/i.test(lower[i - 1]))
+    ) {
+      let depth = 1;
+      let j = i + 4;
+      while (j < raw.length && depth > 0) {
+        const ch = raw[j];
+        if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        j++;
+      }
+      out += ' ';
+      i = j;
+    } else {
+      out += raw[i];
+      i++;
+    }
+  }
+  return out;
+}
+
 function hasExplicitAuthoredFrWithoutMinmaxZero(authored: string | undefined): boolean {
   if (!authored) return false;
-  if (!/\b\d*(?:\.\d+)?fr\b/i.test(authored)) return false;
+  const withoutVars = stripCssVarCalls(authored);
+  if (!/\b\d*(?:\.\d+)?fr\b/i.test(withoutVars)) return false;
   // If every fr track is already wrapped in minmax(0, ...fr), it is safe
-  const strippedSafe = authored.replace(/minmax\(\s*0(?:px|%|rem|em)?\s*,[^)]+\)/gi, '');
+  const strippedSafe = withoutVars.replace(/minmax\(\s*0(?:px|%|rem|em)?\s*,[^)]+\)/gi, '');
   return /\b\d*(?:\.\d+)?fr\b/i.test(strippedSafe);
 }
 
@@ -211,6 +249,7 @@ export function matchRootCausePatterns(input: AttributionInput): readonly Attrib
       const item = chain[i];
       const parent = chain[i + 1];
       if (!isRowFlex(parent)) continue;
+      if (isOutOfFlowPosition(item)) continue;
       if (!isMinWidthAuto(item)) continue;
       const realOverflow = item.scrollWidth > item.clientWidth + 1 || parent.scrollWidth > parent.clientWidth + 1;
       if (!realOverflow && Math.abs(deltaPx) < 2) continue;
@@ -235,6 +274,7 @@ export function matchRootCausePatterns(input: AttributionInput): readonly Attrib
       const item = chain[i];
       const parent = chain[i + 1];
       if (!isGridDisplay(parent.display)) continue;
+      if (isOutOfFlowPosition(item)) continue;
       if (!isMinWidthAuto(item)) continue;
       if (!hasExplicitAuthoredFrWithoutMinmaxZero(parent.authoredGridTemplateColumns)) continue;
       const realOverflow = item.scrollWidth > item.clientWidth + 1 || parent.scrollWidth > parent.clientWidth + 1;
@@ -264,6 +304,7 @@ export function matchRootCausePatterns(input: AttributionInput): readonly Attrib
       const item = chain[i];
       const parent = chain[i + 1];
       if (!isRowFlex(parent)) continue;
+      if (isOutOfFlowPosition(item)) continue;
       if (parent.flexWrap.trim().toLowerCase() !== 'nowrap') continue;
       const shrink = Number.parseFloat(item.flexShrink);
       if (!Number.isFinite(shrink) || shrink <= 0) continue;

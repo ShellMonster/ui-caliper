@@ -126,6 +126,26 @@ function parseColorValue(raw: unknown, path: string): Extract<ResolvedDtcgToken,
   let hex: string;
   if (raw.hex !== undefined) {
     const baseHex = normalizeHexColor(raw.hex, `${path}.$value.hex`);
+    const trimmedRawHex = typeof raw.hex === 'string' ? raw.hex.trim() : '';
+    const rawHasExplicitAlpha = trimmedRawHex.length === 5 || trimmedRawHex.length === 9;
+    const hr = Number.parseInt(baseHex.slice(1, 3), 16);
+    const hg = Number.parseInt(baseHex.slice(3, 5), 16);
+    const hb = Number.parseInt(baseHex.slice(5, 7), 16);
+    const ha = baseHex.length === 9 ? Number.parseInt(baseHex.slice(7, 9), 16) : 255;
+    const er = Math.max(0, Math.min(255, Math.round(comps[0] * 255)));
+    const eg = Math.max(0, Math.min(255, Math.round(comps[1] * 255)));
+    const eb = Math.max(0, Math.min(255, Math.round(comps[2] * 255)));
+    const ea = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+    if (Math.abs(hr - er) > 1 || Math.abs(hg - eg) > 1 || Math.abs(hb - eb) > 1) {
+      throw new RangeError(
+        `DTCG color at "${path}" has contradicting hex "${raw.hex}" vs sRGB components [${comps.join(', ')}]`,
+      );
+    }
+    if (rawHasExplicitAlpha && Math.abs(ha - ea) > 1) {
+      throw new RangeError(
+        `DTCG color at "${path}" has contradicting hex alpha "${raw.hex}" vs alpha ${alpha}`,
+      );
+    }
     if (alpha < 1) {
       // Preserve explicit alpha channel so alpha=0 never collapses to an opaque 6-digit hex.
       const rgb6 = baseHex.slice(0, 7);

@@ -306,10 +306,14 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
   );
   const radiusSamples: RadiusSampleFact[] = rawRadii.map((entry, i) => {
     const p = `standards.styles.radiusSamples[${i}]`;
-    assertPlainRecord(entry, p, ['atomId', 'radiusPx']);
+    assertPlainRecord(entry, p, ['atomId', 'radiusPx', 'scopeTokens']);
+    const rawScopeTokens = readOwnDataProp<unknown>(entry, 'scopeTokens');
     return {
       atomId: asString(entry.atomId, `${p}.atomId`),
       radiusPx: asNonNegNum(entry.radiusPx, `${p}.radiusPx`, 4096),
+      ...(rawScopeTokens !== undefined
+        ? { scopeTokens: asStringList(rawScopeTokens, `${p}.scopeTokens`, 8) }
+        : {}),
     };
   });
 
@@ -344,15 +348,19 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
     );
     colorSamples = rawColors.map((entry, i) => {
       const p = `standards.styles.colorSamples[${i}]`;
-      assertPlainRecord(entry, p, ['atomId', 'hex', 'weight']);
+      assertPlainRecord(entry, p, ['atomId', 'hex', 'weight', 'scopeTokens']);
       const hex = asString(readOwnDataProp(entry, 'hex'), `${p}.hex`, 16);
       if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
         throw new RangeError(`${p}.hex must be #rrggbb`);
       }
+      const rawScopeTokens = readOwnDataProp<unknown>(entry, 'scopeTokens');
       return {
         atomId: asString(readOwnDataProp(entry, 'atomId'), `${p}.atomId`),
         hex: hex.toLowerCase(),
         weight: asNonNegNum(readOwnDataProp(entry, 'weight'), `${p}.weight`, 1_000_000),
+        ...(rawScopeTokens !== undefined
+          ? { scopeTokens: asStringList(rawScopeTokens, `${p}.scopeTokens`, 8) }
+          : {}),
       };
     });
   }

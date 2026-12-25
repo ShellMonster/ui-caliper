@@ -48,6 +48,63 @@ function collectRealTokenSamples(
   const MAX_SAMPLES = 1024;
   let truncated = false;
 
+  const atomById = new Map<string, VisualAtom>();
+  const atomBySelector = new Map<string, VisualAtom>();
+  const atomByTestId = new Map<string, VisualAtom>();
+  const ancestorSets = new Map<string, ReadonlySet<string>>();
+  for (const atom of retainedAtoms) {
+    atomById.set(atom.id, atom);
+    if (atom.selector && !atomBySelector.has(atom.selector)) {
+      atomBySelector.set(atom.selector, atom);
+    }
+    if (atom.testId && !atomByTestId.has(atom.testId)) {
+      atomByTestId.set(atom.testId, atom);
+    }
+    if (atom.ancestorAtomIds.length > 0) {
+      ancestorSets.set(atom.id, new Set(atom.ancestorAtomIds));
+    }
+  }
+
+  const resolveStyleSampleScopeTokens = (
+    sampleAtomId: string,
+    extraTokens?: readonly string[],
+  ): string[] => {
+    const merged = new Set<string>([sampleAtomId, `selector:${sampleAtomId}`]);
+    if (extraTokens) {
+      for (const tok of extraTokens) merged.add(tok);
+    }
+
+    const testIdMatch = /^\[data-testid="([^"]+)"\]$/.exec(sampleAtomId);
+    if (testIdMatch) {
+      merged.add(`testId:${testIdMatch[1]}`);
+    }
+
+    let matchedAtom: VisualAtom | undefined =
+      atomById.get(sampleAtomId) ??
+      atomBySelector.get(sampleAtomId) ??
+      (testIdMatch ? atomByTestId.get(testIdMatch[1]) : undefined);
+
+    if (!matchedAtom && extraTokens) {
+      for (const tok of extraTokens) {
+        if (tok.startsWith('selector:')) {
+          matchedAtom = atomBySelector.get(tok.slice('selector:'.length));
+        } else if (tok.startsWith('testId:')) {
+          matchedAtom = atomByTestId.get(tok.slice('testId:'.length));
+        } else {
+          matchedAtom = atomById.get(tok) ?? atomBySelector.get(tok);
+        }
+        if (matchedAtom) break;
+      }
+    }
+
+    if (matchedAtom) {
+      for (const tok of atomScopeTokens(matchedAtom)) {
+        merged.add(tok);
+      }
+    }
+    return [...merged];
+  };
+
   // 1. Border radii & brand colors from bounded style telemetry
   const styles = ctx.input.styleFacts;
   if (styles) {
@@ -61,7 +118,7 @@ function collectRealTokenSamples(
           metric: 'borderRadius',
           value: r.radiusPx,
           atomId: r.atomId,
-          scopeTokens: [r.atomId, `selector:${r.atomId}`],
+          scopeTokens: resolveStyleSampleScopeTokens(r.atomId, r.scopeTokens),
         });
       }
     }
@@ -70,7 +127,7 @@ function collectRealTokenSamples(
         brandColorSamples.push({
           color: c.hex,
           atomId: c.atomId,
-          scopeTokens: [c.atomId, `selector:${c.atomId}`],
+          scopeTokens: resolveStyleSampleScopeTokens(c.atomId, c.scopeTokens),
         });
       }
     }
@@ -120,44 +177,96 @@ function collectRealTokenSamples(
     }
   }
 
-  // 3. Real adjacent sibling spacing gaps (including 0px gaps, unrounded precision) within same directParentId/regionId
+  const areAncestorRelated = (a: VisualAtom, b: VisualAtom): boolean =>
+    (ancestorSets.get(a.id)?.has(b.id) ?? false) ||
+    (ancestorSets.get(b.id)?.has(a.id) ?? false);
+
+  // 3. Real 2D adjacent sibling spacing gaps (both nearest horizontal right neighbor and
+  // nearest vertical bottom neighbor, including 0px gaps and unrounded precision) within
+  // the same directParentId/regionId. Handles flex-centered differing heights and 2D grids.
   for (const group of byParent.values()) {
     if (group.length < 2) continue;
-    const sorted = [...group].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-    for (let i = 1; i < sorted.length; i++) {
-      const prev = sorted[i - 1];
-      const cur = sorted[i];
-      const overlapY = Math.min(prev.rect.bottom, cur.rect.bottom) - Math.max(prev.rect.top, cur.rect.top);
-      const minH = Math.min(prev.rect.height, cur.rect.height);
-      const overlapX = Math.min(prev.rect.right, cur.rect.right) - Math.max(prev.rect.left, cur.rect.left);
-      const minW = Math.min(prev.rect.width, cur.rect.width);
-      if (overlapY >= minH * 0.5) {
-        const hGap = cur.rect.left - prev.rect.right;
-        if (hGap >= 0 && hGap <= 256) {
-          if (samples.length < MAX_SAMPLES) {
-            samples.push({
-              metric: 'spacing',
-              value: hGap,
-              atomId: cur.id,
-              scopeTokens: atomScopeTokens(cur),
-            });
-          } else {
-            truncated = true;
+    const ordered = [...group].sort(
+      (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+    for (let i = 0; i < ordered.length; i++) {
+      const a = ordered[i];
+      let bestRight: VisualAtom | null = null;
+      let bestRightGap = Number.POSITIVE_INFINITY;
+      let bestRightMidDiff = Number.POSITIVE_INFINITY;
+
+      let bestBottom: VisualAtom | null = null;
+      let bestBottomGap = Number.POSITIVE_INFINITY;
+      let bestBottomMidDiff = Number.POSITIVE_INFINITY;
+
+      for (let j = 0; j < ordered.length; j++) {
+        if (i === j) continue;
+        const b = ordered[j];
+        if (areAncestorRelated(a, b)) continue;
+
+        const overlapY =
+          Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+        const minH = Math.min(a.rect.height, b.rect.height);
+        if (minH > 0 && overlapY >= minH * 0.5) {
+          const hGap = b.rect.left - a.rect.right;
+          if (hGap >= 0 && hGap <= 256) {
+            const midDiff = Math.abs(a.rect.midY - b.rect.midY);
+            if (
+              hGap < bestRightGap ||
+              (hGap === bestRightGap &&
+                (midDiff < bestRightMidDiff ||
+                  (midDiff === bestRightMidDiff && bestRight !== null && b.id < bestRight.id)))
+            ) {
+              bestRight = b;
+              bestRightGap = hGap;
+              bestRightMidDiff = midDiff;
+            }
           }
         }
-      } else if (overlapX >= minW * 0.5) {
-        const vGap = cur.rect.top - prev.rect.bottom;
-        if (vGap >= 0 && vGap <= 256) {
-          if (samples.length < MAX_SAMPLES) {
-            samples.push({
-              metric: 'spacing',
-              value: vGap,
-              atomId: cur.id,
-              scopeTokens: atomScopeTokens(cur),
-            });
-          } else {
-            truncated = true;
+
+        const overlapX =
+          Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+        const minW = Math.min(a.rect.width, b.rect.width);
+        if (minW > 0 && overlapX >= minW * 0.5) {
+          const vGap = b.rect.top - a.rect.bottom;
+          if (vGap >= 0 && vGap <= 256) {
+            const midDiff = Math.abs(a.rect.midX - b.rect.midX);
+            if (
+              vGap < bestBottomGap ||
+              (vGap === bestBottomGap &&
+                (midDiff < bestBottomMidDiff ||
+                  (midDiff === bestBottomMidDiff && bestBottom !== null && b.id < bestBottom.id)))
+            ) {
+              bestBottom = b;
+              bestBottomGap = vGap;
+              bestBottomMidDiff = midDiff;
+            }
           }
+        }
+      }
+
+      if (bestRight) {
+        if (samples.length < MAX_SAMPLES) {
+          samples.push({
+            metric: 'spacing',
+            value: bestRightGap,
+            atomId: bestRight.id,
+            scopeTokens: atomScopeTokens(bestRight),
+          });
+        } else {
+          truncated = true;
+        }
+      }
+      if (bestBottom) {
+        if (samples.length < MAX_SAMPLES) {
+          samples.push({
+            metric: 'spacing',
+            value: bestBottomGap,
+            atomId: bestBottom.id,
+            scopeTokens: atomScopeTokens(bestBottom),
+          });
+        } else {
+          truncated = true;
         }
       }
     }

@@ -195,7 +195,6 @@ export function evaluateColorSignals(
     pixels.height > 0 &&
     pixels.data.length >= pixels.width * pixels.height * 4
   ) {
-    evaluatedCount++;
     const step = computeBoundedPixelStep(pixels.width, pixels.height);
     let chromaticCount = 0;
     let totalChromaEnergy = 0;
@@ -233,6 +232,7 @@ export function evaluateColorSignals(
     if (chromaticCount < S1_MIN_CHROMATIC_SAMPLES) {
       skips.push({ id: 'S1', reason: 'insufficient-chromatic-samples' });
     } else {
+      evaluatedCount++;
       const ratio = totalChromaEnergy > 0 ? indigoChromaEnergy / totalChromaEnergy : 0;
       if (ratio >= S1_INDIGO_ENERGY_THRESHOLD && styles.gradientCount >= S1_MIN_GRADIENTS) {
         signals.push({
@@ -246,7 +246,6 @@ export function evaluateColorSignals(
       }
     }
   } else if (styles.colorSamples && styles.colorSamples.length > 0) {
-    evaluatedCount++;
     let totalChromaEnergy = 0;
     let indigoChromaEnergy = 0;
     let chromaticCount = 0;
@@ -276,6 +275,7 @@ export function evaluateColorSignals(
     if (chromaticCount < 3) {
       skips.push({ id: 'S1', reason: 'insufficient-chromatic-samples' });
     } else {
+      evaluatedCount++;
       const ratio = totalChromaEnergy > 0 ? indigoChromaEnergy / totalChromaEnergy : 0;
       if (ratio >= S1_INDIGO_ENERGY_THRESHOLD && styles.gradientCount >= S1_MIN_GRADIENTS) {
         signals.push({

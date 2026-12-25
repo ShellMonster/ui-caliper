@@ -290,8 +290,17 @@ export function attachExtendedChannelsFromUnifiedWalk(params: {
   readonly collector: ExtraDomCollector;
   readonly budget: SharedCoverageBudget;
   readonly modalScope: ModalScopeResult;
+  readonly atomByElement?: WeakMap<
+    Element,
+    {
+      readonly id: string;
+      readonly selector: string;
+      readonly testId?: string;
+      readonly regionId?: string;
+    }
+  >;
 }): DomExtractResult {
-  const { ctx, options, result, collector, budget, modalScope } = params;
+  const { ctx, options, result, collector, budget, modalScope, atomByElement } = params;
   if (ctx.frameIdTruncated) {
     budget.stringTruncated = true;
   }
@@ -360,6 +369,7 @@ export function attachExtendedChannelsFromUnifiedWalk(params: {
       maxNodes: maxWorkspaceNodes,
       cache,
       snapshot: sharedSnapshot,
+      atomByElement,
     });
   }
 

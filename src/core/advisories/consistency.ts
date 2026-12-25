@@ -71,6 +71,7 @@ interface TestedBucketRecord {
 interface TemplateVote {
   readonly templateKey: string;
   readonly pageKey: string;
+  readonly pageKeys: readonly string[];
   readonly surfaceKey: string;
   readonly value: string;
   readonly viewIds: readonly string[];
@@ -144,6 +145,7 @@ export function analyzeCrossViewConsistency(
   observations: readonly CrossViewObservation[],
   options?: CrossViewConsistencyOptions,
 ): CrossViewConsistencyResult {
+  const explicitMaxOutlierCluster = options?.maxOutlierClusterCount !== undefined;
   const thresholds = resolveThresholds(options);
   const lang: ReportLang = options?.lang ?? 'en';
 
@@ -425,9 +427,11 @@ export function analyzeCrossViewConsistency(
             compareCanonicalStrings(a.surfaceKey, b.surfaceKey),
         );
         const rep = sortedPairs[0];
+        const pageKeys = [...new Set(sortedPairs.map((p) => p.pageKey))];
         templateVotes.push({
           templateKey: tplKey,
           pageKey: rep.pageKey,
+          pageKeys,
           surfaceKey: rep.surfaceKey,
           value: onlyVal,
           viewIds: [...(st.viewIdsByValue.get(onlyVal) ?? [])].sort(compareCanonicalStrings),
@@ -452,7 +456,7 @@ export function analyzeCrossViewConsistency(
       // Honest uncertainty denominator: measured + conflicted/unknown/incomplete + untemplated instances!
       const uncertaintyCount = nonMeasuredTemplateCount + bucketUntemplatedCount;
       const totalDenominator = measuredTemplates + uncertaintyCount;
-      const distinctPages = new Set(templateVotes.map((t) => t.pageKey)).size;
+      const distinctPages = new Set(templateVotes.flatMap((t) => t.pageKeys)).size;
 
       const baseSummary: Omit<
         ConsistencyBucketSummary,
@@ -546,10 +550,9 @@ export function analyzeCrossViewConsistency(
         continue;
       }
 
-      const clusterCap = Math.max(
-        thresholds.maxOutlierClusterCount,
-        Math.floor(totalDenominator * 0.1),
-      );
+      const clusterCap = explicitMaxOutlierCluster
+        ? thresholds.maxOutlierClusterCount
+        : Math.max(thresholds.maxOutlierClusterCount, Math.floor(totalDenominator * 0.1));
       const eligibleOutliers = sortedCounts
         .slice(1)
         .filter(([, list]) => list.length <= clusterCap)
