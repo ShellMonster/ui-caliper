@@ -671,29 +671,33 @@ describe('v0.9.2 PR 2 — Codex Review Adversarial Boundary Regressions (Chromiu
     }
   });
 
-  it('[Review R3 #2] clipping ancestor overflow:hidden + border-radius:50% wrapping square white curtain preserves corner button in BOTH DOM orders', async () => {
+  it('[Review R3 #2] clipping ancestor overflow:hidden + border-radius:50% wrapping square white curtain preserves corner button in BOTH DOM orders (depth 0, 23, and 24)', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     try {
-      for (const centerFirst of [true, false]) {
-        const buttons = centerFirst
-          ? `<button id="btn-center">Center</button><button id="btn-corner">Corner</button>`
-          : `<button id="btn-corner">Corner</button><button id="btn-center">Center</button>`;
-        await page.setContent(`<!doctype html><style>
-          body { margin: 0; position: relative; width: 1280px; height: 800px; }
-          button { position: absolute; width: 96px; height: 36px; border: 1px solid #333; background: #eee; }
-          #btn-center { left: 520px; top: 320px; }
-          #btn-corner { left: 54px; top: 52px; }
-          .outer-clip { position: absolute; inset: 0; overflow: hidden; border-radius: 50%; z-index: 10; }
-          .inner-curtain { position: absolute; inset: 0; background: #fff; border-radius: 0; }
-        </style>
-        ${buttons}
-        <div class="outer-clip"><div class="inner-curtain"></div></div>`);
+      for (const nestDepth of [0, 23, 24]) {
+        const openWraps = '<div style="position:static">'.repeat(nestDepth);
+        const closeWraps = '</div>'.repeat(nestDepth);
+        for (const centerFirst of [true, false]) {
+          const buttons = centerFirst
+            ? `<button id="btn-center">Center</button><button id="btn-corner">Corner</button>`
+            : `<button id="btn-corner">Corner</button><button id="btn-center">Center</button>`;
+          await page.setContent(`<!doctype html><style>
+            body { margin: 0; position: relative; width: 1280px; height: 800px; }
+            button { position: absolute; width: 96px; height: 36px; border: 1px solid #333; background: #eee; }
+            #btn-center { left: 520px; top: 320px; }
+            #btn-corner { left: 54px; top: 52px; }
+            .outer-clip { position: absolute; inset: 0; overflow: hidden; border-radius: 50%; z-index: 10; }
+            .inner-curtain { position: absolute; inset: 0; background: #fff; border-radius: 0; }
+          </style>
+          ${buttons}
+          <div class="outer-clip">${openWraps}<div class="inner-curtain"></div>${closeWraps}</div>`);
 
-        const dec = decodeDomExtractResult(
-          await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
-        );
-        expect(dec.atoms.some((a) => a.selector === '#btn-center')).toBe(false);
-        expect(dec.atoms.some((a) => a.selector === '#btn-corner')).toBe(true);
+          const dec = decodeDomExtractResult(
+            await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+          );
+          expect(dec.atoms.some((a) => a.selector === '#btn-center')).toBe(false);
+          expect(dec.atoms.some((a) => a.selector === '#btn-corner')).toBe(true);
+        }
       }
     } finally {
       await page.close();

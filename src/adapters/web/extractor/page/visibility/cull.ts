@@ -231,6 +231,9 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         anc = getComposedParent(anc);
         depth++;
       }
+      // If the 24-hop ceiling was reached before reaching documentElement, do NOT assume
+      // unchecked outer ancestors are unclipped — return null to fall back to exact ray hit-testing.
+      if (anc && anc !== document.documentElement) return null;
       return { left, top, right, bottom };
     };
 
