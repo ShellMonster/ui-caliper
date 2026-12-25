@@ -547,4 +547,89 @@ describe('v0.9.2 PR 2 — Real Chromium Adapter, Hotspot, Lifecycle & Diff-Infra
       await page.close();
     }
   });
+
+  it('[Review R5] dense 214/300 buttons under 23/24/130-depth square & ellipse curtains never leak occluded buttons and honestly propagate truncation', async () => {
+    const buildHtml = (btnCount: number, depth: number, rounded: boolean): string => {
+      const openW = '<div style="position:static">'.repeat(depth);
+      const closeW = '</div>'.repeat(depth);
+      return `<!doctype html><style>
+        body { margin: 0; position: relative; width: 1280px; height: 800px; }
+        .grid { display: grid; grid-template-columns: repeat(20, 60px); grid-auto-rows: 42px; }
+        button { width: 52px; height: 32px; margin: 0; }
+        .outer { position: absolute; inset: 0; overflow: hidden; z-index: 10; ${rounded ? 'border-radius: 50%;' : ''} }
+        .inner { position: absolute; inset: 0; background: #fff; border-radius: 0; }
+      </style>
+      <div class="grid" id="g"></div>
+      <div class="outer">${openW}<div class="inner"></div>${closeW}</div>
+      <script>(() => {
+        const g = document.getElementById('g');
+        for (let i = 0; i < ${btnCount}; i++) {
+          const b = document.createElement('button');
+          b.textContent = 'B' + i;
+          g.appendChild(b);
+        }
+      })();</script>`;
+    };
+
+    const routes: Record<string, string> = {
+      '/sq-23': buildHtml(300, 23, false),
+      '/sq-24': buildHtml(300, 24, false),
+      '/el-24': buildHtml(300, 24, true),
+      '/sq-130': buildHtml(300, 130, false),
+      '/sq-130-214': buildHtml(214, 130, false),
+    };
+    const server: Server = createServer((req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(routes[req.url ?? '/'] ?? '<!doctype html><body></body>');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as { port: number }).port;
+    const scanOne = async (path: string) =>
+      runWebScan({
+        urls: [`http://127.0.0.1:${port}${path}`],
+        viewports: [{ id: 'desk', label: 'Desktop', width: 1280, height: 800 }],
+        captureScreenshots: 'never',
+        checkPillOptical: false,
+        colorScheme: 'light',
+      });
+
+    try {
+      // ① 23 & 24 wrapper divs + square white curtain (<= 128 memoized cap): fast-cull 300/300 -> 0 buttons, 0 FP, complete=true
+      for (const path of ['/sq-23', '/sq-24']) {
+        const res = await scanOne(path);
+        const view = res.results[0];
+        expect(view.analysis.decisions.filter((d) => d.kind === 'control')).toHaveLength(0);
+        expect(view.analysis.findings.filter((f) => f.rule === 'viewport-edge-flush')).toHaveLength(0);
+        expect(view.analysis.coverage?.geometry.truncated).toBe(false);
+        expect(view.provenance?.complete).toBe(true);
+      }
+
+      // ② 24 wrapper divs + border-radius:50% ellipse curtain + 300 buttons: ray budget exhausts ->
+      //    0 leaked interior occluded buttons, truncated=true, provenance.complete=false
+      const el24 = (await scanOne('/el-24')).results[0];
+      const leakedInterior = el24.analysis.decisions.filter((d) => {
+        if (d.kind !== 'control') return false;
+        const cx = (d.rect.left + d.rect.right) / 2;
+        const cy = (d.rect.top + d.rect.bottom) / 2;
+        const nx = (cx - 640) / 640;
+        const ny = (cy - 400) / 400;
+        return nx * nx + ny * ny < 0.85;
+      });
+      expect(leakedInterior).toHaveLength(0);
+      expect(el24.analysis.coverage?.geometry.truncated).toBe(true);
+      expect(el24.provenance?.complete).toBe(false);
+
+      // ③ 130 wrapper divs (> MAX_CULL_ANCESTOR_DEPTH=128) + square curtain + 214/300 buttons:
+      //    falls back to rays -> exhausts budget -> 0 leaked buttons, 0 viewport-edge-flush FP, truncated=true, complete=false
+      for (const path of ['/sq-130-214', '/sq-130']) {
+        const deep = (await scanOne(path)).results[0];
+        expect(deep.analysis.decisions.filter((d) => d.kind === 'control')).toHaveLength(0);
+        expect(deep.analysis.findings.filter((f) => f.rule === 'viewport-edge-flush')).toHaveLength(0);
+        expect(deep.analysis.coverage?.geometry.truncated).toBe(true);
+        expect(deep.provenance?.complete).toBe(false);
+      }
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  }, 20_000);
 });

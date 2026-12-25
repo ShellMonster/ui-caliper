@@ -19,7 +19,7 @@ export function buildAnalysisCoverage(
   ctx: PreparedPipelineContext,
   l0: L0StageResult,
 ): AnalysisCoverage {
-  const { input, platform } = ctx;
+  const { input, platform, samplingTruncated } = ctx;
   const {
     rawAnalysis,
     analysis,
@@ -71,7 +71,9 @@ export function buildAnalysisCoverage(
       domRulesApplicable,
       domRulesExecuted,
       mobileRulesApplicable: spacingExecuted && isMobilePlatform(platform),
-      truncated: Boolean(analysis.perf.truncation || input.stats?.budgetReached),
+      truncated: Boolean(
+        analysis.perf.truncation || input.stats?.budgetReached || samplingTruncated,
+      ),
       ...(analysis.perf.truncation
         ? {
             truncation: {

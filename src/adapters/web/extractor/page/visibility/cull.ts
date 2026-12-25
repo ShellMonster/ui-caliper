@@ -8,7 +8,11 @@ import {
 } from '../../../page-shared/composed.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { comparePaintOrder } from '../../../page-shared/stacking.js';
-import { MAX_CULL_DISCOVERY_RAYS, MAX_VISIBILITY_CULL_RAYS } from '../../wire/limits.js';
+import {
+  MAX_CULL_ANCESTOR_DEPTH,
+  MAX_CULL_DISCOVERY_RAYS,
+  MAX_VISIBILITY_CULL_RAYS,
+} from '../../wire/limits.js';
 import { OVERLAY_PRUNE_SELECTOR, type ExtractorContext } from '../context.js';
 import type { CandidateElement, SampleResult } from '../sample.js';
 import { createFixedOverlayGrouping } from './groups.js';
@@ -24,6 +28,7 @@ export interface VisibilityResult {
   readonly deepActiveEl: Element | null;
   readonly fixedOverlayRootSet: Set<HTMLElement>;
   readonly getFixedOverlayGroupId: (el: HTMLElement) => string | undefined;
+  readonly cullTruncated: boolean;
 }
 
 interface BlockerEntry {
@@ -132,6 +137,7 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
   const roundedHitCache = new Map<number, Element[]>();
   const preciseHitCache = new Map<string, Element[]>();
   let cullRayCalls = 0;
+  let cullTruncated = false;
 
   const getHitElementsAt: HitElementsQuery = (x: number, y: number, precise = false): Element[] => {
     if (typeof document.elementsFromPoint !== 'function') return [];
@@ -197,43 +203,118 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
       return false;
     };
 
+    type AncestorClip =
+      | null
+      | { readonly bounded: false }
+      | {
+          readonly bounded: true;
+          readonly left: number;
+          readonly top: number;
+          readonly right: number;
+          readonly bottom: number;
+        };
+    interface CachedAncestorClip {
+      readonly clip: AncestorClip;
+      readonly depthToRoot: number;
+    }
+    const ancestorClipCache = new WeakMap<Element, CachedAncestorClip>();
+
+    const intersectClip = (
+      a: AncestorClip,
+      b: AncestorClip,
+    ): AncestorClip => {
+      if (a === null || b === null) return null;
+      if (!a.bounded) return b;
+      if (!b.bounded) return a;
+      const left = Math.max(a.left, b.left);
+      const top = Math.max(a.top, b.top);
+      const right = Math.min(a.right, b.right);
+      const bottom = Math.min(a.bottom, b.bottom);
+      if (right <= left || bottom <= top) return null;
+      return { bounded: true, left, top, right, bottom };
+    };
+
+    const computeSingleAncestorClip = (anc: Element): AncestorClip => {
+      const as = getStyle(anc);
+      if (hasNonRectClipOrMask(as)) return null;
+      if (as.overflowX === 'visible' && as.overflowY === 'visible') {
+        return { bounded: false };
+      }
+      const ar = getRect(anc);
+      const tl = parseCornerRadiusPx(as.borderTopLeftRadius, ar.width, ar.height);
+      const tr = parseCornerRadiusPx(as.borderTopRightRadius, ar.width, ar.height);
+      const br = parseCornerRadiusPx(as.borderBottomRightRadius, ar.width, ar.height);
+      const bl = parseCornerRadiusPx(as.borderBottomLeftRadius, ar.width, ar.height);
+      if (!tl || !tr || !br || !bl) return null;
+      const maxRx = Math.max(tl.rx, tr.rx, br.rx, bl.rx);
+      const maxRy = Math.max(tl.ry, tr.ry, br.ry, bl.ry);
+      if (maxRx <= 1 && maxRy <= 1) return { bounded: false };
+      if (maxRx >= ar.width / 2 - 1 || maxRy >= ar.height / 2 - 1) return null;
+      const left = ar.left + Math.ceil(maxRx);
+      const top = ar.top + Math.ceil(maxRy);
+      const right = ar.right - Math.ceil(maxRx);
+      const bottom = ar.bottom - Math.ceil(maxRy);
+      if (right <= left || bottom <= top) return null;
+      return { bounded: true, left, top, right, bottom };
+    };
+
+    const resolveAncestorChainClip = (startAnc: Element | null): AncestorClip => {
+      if (!startAnc || startAnc === document.documentElement) return { bounded: false };
+      const cachedStart = ancestorClipCache.get(startAnc);
+      if (cachedStart) {
+        return cachedStart.depthToRoot <= MAX_CULL_ANCESTOR_DEPTH ? cachedStart.clip : null;
+      }
+      const path: Element[] = [];
+      let cur: Element | null = startAnc;
+      let baseClip: AncestorClip = { bounded: false };
+      let baseDepth = 0;
+      let hitCachedOrRoot = false;
+      while (cur && cur !== document.documentElement && path.length < MAX_CULL_ANCESTOR_DEPTH) {
+        const cached = ancestorClipCache.get(cur);
+        if (cached) {
+          baseClip = cached.clip;
+          baseDepth = cached.depthToRoot;
+          hitCachedOrRoot = true;
+          break;
+        }
+        path.push(cur);
+        cur = getComposedParent(cur);
+      }
+      if (!hitCachedOrRoot) {
+        if (cur && cur !== document.documentElement) {
+          // Exceeded MAX_CULL_ANCESTOR_DEPTH without reaching documentElement: do NOT assume
+          // unchecked outer ancestors are unclipped — fail-safe to exact ray hit-testing.
+          ancestorClipCache.set(startAnc, { clip: null, depthToRoot: MAX_CULL_ANCESTOR_DEPTH + 1 });
+          return null;
+        }
+      }
+      let runningClip: AncestorClip = baseClip;
+      let runningDepth = baseDepth;
+      for (let i = path.length - 1; i >= 0; i--) {
+        runningDepth++;
+        const node = path[i];
+        if (runningDepth > MAX_CULL_ANCESTOR_DEPTH) {
+          runningClip = null;
+        } else if (runningClip !== null) {
+          runningClip = intersectClip(runningClip, computeSingleAncestorClip(node));
+        }
+        ancestorClipCache.set(node, { clip: runningClip, depthToRoot: runningDepth });
+      }
+      return runningDepth <= MAX_CULL_ANCESTOR_DEPTH ? runningClip : null;
+    };
+
     const constrainSolidCoreByAncestors = (
       el: Element,
       core: { left: number; top: number; right: number; bottom: number },
     ): { left: number; top: number; right: number; bottom: number } | null => {
-      let left = core.left;
-      let top = core.top;
-      let right = core.right;
-      let bottom = core.bottom;
-      let anc = getComposedParent(el);
-      let depth = 0;
-      while (anc && anc !== document.documentElement && depth < 24) {
-        const as = getStyle(anc);
-        if (hasNonRectClipOrMask(as)) return null;
-        if (as.overflowX !== 'visible' || as.overflowY !== 'visible') {
-          const ar = getRect(anc);
-          const tl = parseCornerRadiusPx(as.borderTopLeftRadius, ar.width, ar.height);
-          const tr = parseCornerRadiusPx(as.borderTopRightRadius, ar.width, ar.height);
-          const br = parseCornerRadiusPx(as.borderBottomRightRadius, ar.width, ar.height);
-          const bl = parseCornerRadiusPx(as.borderBottomLeftRadius, ar.width, ar.height);
-          if (!tl || !tr || !br || !bl) return null;
-          const maxRx = Math.max(tl.rx, tr.rx, br.rx, bl.rx);
-          const maxRy = Math.max(tl.ry, tr.ry, br.ry, bl.ry);
-          if (maxRx > 1 || maxRy > 1) {
-            if (maxRx >= ar.width / 2 - 1 || maxRy >= ar.height / 2 - 1) return null;
-            left = Math.max(left, ar.left + Math.ceil(maxRx));
-            top = Math.max(top, ar.top + Math.ceil(maxRy));
-            right = Math.min(right, ar.right - Math.ceil(maxRx));
-            bottom = Math.min(bottom, ar.bottom - Math.ceil(maxRy));
-            if (right <= left || bottom <= top) return null;
-          }
-        }
-        anc = getComposedParent(anc);
-        depth++;
-      }
-      // If the 24-hop ceiling was reached before reaching documentElement, do NOT assume
-      // unchecked outer ancestors are unclipped — return null to fall back to exact ray hit-testing.
-      if (anc && anc !== document.documentElement) return null;
+      const ancClip = resolveAncestorChainClip(getComposedParent(el));
+      if (ancClip === null) return null;
+      if (!ancClip.bounded) return core;
+      const left = Math.max(core.left, ancClip.left);
+      const top = Math.max(core.top, ancClip.top);
+      const right = Math.min(core.right, ancClip.right);
+      const bottom = Math.min(core.bottom, ancClip.bottom);
+      if (right <= left || bottom <= top) return null;
       return { left, top, right, bottom };
     };
 
@@ -405,17 +486,23 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         if (isComposedDescendantOrSame(candEl, b.el) || isComposedDescendantOrSame(b.el, candEl)) {
           continue;
         }
+        const paintOrder = comparePaintOrder(b.el, candEl, getStyle);
+        // Blocker provably painted BELOW candidate (e.g. lower z-index or non-Top-Layer under
+        // Top Layer) cannot occlude `candEl` — skip without spending verification rays.
+        if (paintOrder < 0) {
+          continue;
+        }
         hasCandidateBlocker = true;
         // Fast O(1) cull for candidates strictly covered by a previously ray-verified solid unmasked
         // blocker whose CSS Appendix E stacking order places it strictly above `candEl`.
         if (
+          paintOrder > 0 &&
           b.isSolidUnmasked &&
           verifiedSolidBlockers.has(b.el) &&
           b.effectiveRect.left <= visL + 1 &&
           b.effectiveRect.right >= visR - 1 &&
           b.effectiveRect.top <= visT + 1 &&
-          b.effectiveRect.bottom >= visB - 1 &&
-          comparePaintOrder(b.el, candEl, getStyle) > 0
+          b.effectiveRect.bottom >= visB - 1
         ) {
           return 'verified-occluded';
         }
@@ -496,7 +583,9 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         continue;
       }
       if (verifyRays >= MAX_VISIBILITY_CULL_RAYS) {
-        visibleCandidates.push(cand);
+        // Never leak unverified candidates that lie strictly under a covering potential blocker
+        // as visible; mark cullTruncated so coverage.geometry.truncated & provenance.complete stay honest.
+        cullTruncated = true;
         continue;
       }
       const midX = Math.max(1, Math.min(vw - 1, (visL + visR) / 2));
@@ -509,7 +598,7 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         continue;
       }
       if (verifyRays >= MAX_VISIBILITY_CULL_RAYS) {
-        visibleCandidates.push(cand);
+        cullTruncated = true;
         continue;
       }
       const leftX = Math.max(1, Math.min(vw - 1, visL + Math.min(8, visW * 0.2)));
@@ -523,7 +612,11 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
       let fullyOccluded = Boolean(leftOcc && rightOcc);
       let uniformOcc: Element | null =
         leftOcc === midOcc && rightOcc === midOcc ? midOcc : null;
-      if (fullyOccluded && visH >= 48 && verifyRays < MAX_VISIBILITY_CULL_RAYS) {
+      if (fullyOccluded && visH >= 48) {
+        if (verifyRays >= MAX_VISIBILITY_CULL_RAYS) {
+          cullTruncated = true;
+          continue;
+        }
         const topY = Math.max(1, Math.min(vh - 1, visT + Math.min(8, visH * 0.2)));
         const botY = Math.max(1, Math.min(vh - 1, visB - Math.min(8, visH * 0.2)));
         const beforeVert = cullRayCalls;
@@ -568,5 +661,6 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
     deepActiveEl,
     fixedOverlayRootSet,
     getFixedOverlayGroupId,
+    cullTruncated,
   };
 }

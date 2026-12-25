@@ -23,6 +23,7 @@ export const MAX_TARGET_ATTEMPTS = 2048;
 export const MAX_TARGET_PROBES = 2560;
 export const MAX_VISIBILITY_CULL_RAYS = 640;
 export const MAX_CULL_DISCOVERY_RAYS = 360;
+export const MAX_CULL_ANCESTOR_DEPTH = 128;
 export const MAX_FLUSH_COINCIDENT_PEERS = 16;
 export const MAX_SEGMENTED_CHILDREN = 24;
 

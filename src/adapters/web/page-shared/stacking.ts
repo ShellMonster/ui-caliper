@@ -57,7 +57,7 @@ function getComposedChainRootToLeaf(el: Element): Element[] {
   const chain: Element[] = [];
   let cur: Element | null = el;
   let hops = 0;
-  while (cur && hops < 64) {
+  while (cur && hops < 256) {
     chain.push(cur);
     if (cur === cur.ownerDocument?.documentElement) break;
     cur = getComposedParent(cur);
