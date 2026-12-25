@@ -38,6 +38,8 @@ export function parseIosLayersWithRelations(
     normalizedMeasurements,
     roots,
     layoutMargins,
+    parsePrunedSubtrees,
+    parseTruncated,
     vw,
     vh,
   } = prepareIosParseContext(rawTree, options);
@@ -58,6 +60,11 @@ export function parseIosLayersWithRelations(
     child: NormalizedIosNode,
   ): boolean => {
     if (!parent || !parent.frame || !child.frame) return false;
+    const parentOverlay = detectIosOverlayKind(parent);
+    const childOverlay = detectIosOverlayKind(child);
+    if (!parentOverlay || !childOverlay || parentOverlay.kind !== childOverlay.kind) {
+      return false;
+    }
     const pLeft = parent.frame.x;
     const pTop = parent.frame.y;
     const pRight = parent.frame.x + parent.frame.width;
@@ -150,9 +157,9 @@ export function parseIosLayersWithRelations(
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: baseExtracted.domNodesVisited,
-        prunedSubtrees: baseExtracted.prunedSubtrees,
+        prunedSubtrees: baseExtracted.prunedSubtrees + parsePrunedSubtrees,
         virtualItemsSampled: baseExtracted.virtualItemsSampled,
-        samplingTruncated: baseExtracted.samplingTruncated,
+        samplingTruncated: baseExtracted.samplingTruncated || parseTruncated,
         extractTimeMs: baseExtractTimeMs,
       },
       layer: {

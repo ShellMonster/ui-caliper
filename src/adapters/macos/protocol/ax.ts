@@ -233,6 +233,16 @@ export function readAXNode(
     limits.adapterRedactedCount += 1;
   }
 
+  const rawIsClippedByWindow = readBoolean(obj.isClippedByWindow, `${path}.isClippedByWindow`);
+  const geometricallyClippedByWindow =
+    limits.windowFrameLocalPt !== null &&
+    (frameLocalPt.left < limits.windowFrameLocalPt.left - 0.5 ||
+      frameLocalPt.top < limits.windowFrameLocalPt.top - 0.5 ||
+      frameLocalPt.right > limits.windowFrameLocalPt.right + 0.5 ||
+      frameLocalPt.bottom > limits.windowFrameLocalPt.bottom + 0.5) &&
+    (clippedLocalPt.width < frameLocalPt.width - 0.5 ||
+      clippedLocalPt.height < frameLocalPt.height - 0.5);
+
   return {
     id,
     parentId: readOptionalString(obj.parentId, `${path}.parentId`),
@@ -251,7 +261,7 @@ export function readAXNode(
     frameGlobalPt,
     frameLocalPt,
     clippedLocalPt,
-    isClippedByWindow: readBoolean(obj.isClippedByWindow, `${path}.isClippedByWindow`),
+    isClippedByWindow: rawIsClippedByWindow || geometricallyClippedByWindow,
     inTitlebar: readBoolean(obj.inTitlebar, `${path}.inTitlebar`),
     inToolbar: readBoolean(obj.inToolbar, `${path}.inToolbar`),
     inNavigation: readBoolean(obj.inNavigation, `${path}.inNavigation`),

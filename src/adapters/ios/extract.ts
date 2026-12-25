@@ -253,26 +253,32 @@ export function extractIosSubtreeAtoms(
     }
 
     const thisIsList = isIosListContainer(shortType);
+    const thisIsScrollView = /^ScrollView$/i.test(shortType);
     const nextInControl = inControl || kind === 'control' || isIosControlNode(shortType);
     const childClipBounds =
       nodeRect && isIosClipContainer(shortType) && clipBounds
         ? intersectClipBounds(clipBounds, nodeRect)
         : clipBounds;
+    let scrollCellIndex = 0;
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) {
         samplingTruncated = true;
         break;
       }
+      const child = node.children[i];
+      const childIsScrollCell = thisIsScrollView && /^Cell$/i.test(shortIosType(child.type));
+      const childParentIsList = thisIsList || childIsScrollCell;
+      const childListIndex = thisIsList ? i : childIsScrollCell ? scrollCellIndex++ : 0;
       walk(
-        node.children[i],
+        child,
         `${path}/${shortType}[${i}]`,
         regionId,
         ancestorAtomIds,
         isHeaderNode,
         isNavNode,
         nextInControl,
-        thisIsList,
-        i,
+        childParentIsList,
+        childListIndex,
         childClipBounds,
       );
     }
@@ -294,6 +300,8 @@ export interface PreparedIosParseContext {
   readonly normalizedMeasurements: ReturnType<typeof normalizeNativeCaptureMeasurements>;
   readonly roots: readonly NormalizedIosNode[];
   readonly layoutMargins: ReturnType<typeof normalizeIosInput>['layoutMargins'];
+  readonly parsePrunedSubtrees: number;
+  readonly parseTruncated: boolean;
   readonly vw: number;
   readonly vh: number;
 }
@@ -330,7 +338,12 @@ export function prepareIosParseContext(
     scaleFactor,
   );
 
-  const { roots, layoutMargins } = normalizeIosInput(rawTree, options.layoutMargins);
+  const {
+    roots,
+    layoutMargins,
+    prunedSubtrees: parsePrunedSubtrees,
+    truncated: parseTruncated,
+  } = normalizeIosInput(rawTree, options.layoutMargins);
   const inferred = optVw && optVh ? { vw: optVw, vh: optVh } : inferIosViewportFromBaseRoots(roots);
   let vw = optVw ?? inferred.vw;
   let vh = optVh ?? inferred.vh;
@@ -345,6 +358,8 @@ export function prepareIosParseContext(
     normalizedMeasurements,
     roots,
     layoutMargins,
+    parsePrunedSubtrees,
+    parseTruncated,
     vw,
     vh,
   };
@@ -365,6 +380,8 @@ export function parseIosAccessibilityTree(
     normalizedMeasurements,
     roots,
     layoutMargins,
+    parsePrunedSubtrees,
+    parseTruncated,
     vw,
     vh,
   } = prepareIosParseContext(rawTree, options);
@@ -389,9 +406,9 @@ export function parseIosAccessibilityTree(
     ...(safeArea ? { safeArea } : {}),
     stats: {
       domNodesVisited: extracted.domNodesVisited,
-      prunedSubtrees: extracted.prunedSubtrees,
+      prunedSubtrees: extracted.prunedSubtrees + parsePrunedSubtrees,
       virtualItemsSampled: extracted.virtualItemsSampled,
-      samplingTruncated: extracted.samplingTruncated,
+      samplingTruncated: extracted.samplingTruncated || parseTruncated,
       extractTimeMs: round2(performance.now() - start),
     },
   };

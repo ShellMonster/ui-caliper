@@ -78,6 +78,19 @@ export function parseAndroidLayersWithRelations(
     );
   };
 
+  const isDialogTitleInsideDialog = (
+    parent: AndroidXmlNode | null,
+    child: AndroidXmlNode,
+  ): boolean => {
+    if (!parent || detectAndroidOverlayKind(parent)?.kind !== 'dialog') return false;
+    const fullCls = child.attrs.class ?? '';
+    const resId = child.attrs['resource-id'] ?? '';
+    const isTitleMarker = /(DialogTitle)/i.test(fullCls) || /(alertTitle)/i.test(resId);
+    const isOwnDialogContainer =
+      /(AlertDialog)/i.test(fullCls) || /(parentPanel|dialog_container)/i.test(resId);
+    return isTitleMarker && !isOwnDialogContainer;
+  };
+
   const collectEmbeddedOverlays = (
     node: AndroidXmlNode,
     enclosingOverlay: AndroidXmlNode | null,
@@ -88,7 +101,12 @@ export function parseAndroidLayersWithRelations(
     let currentEnclosing = enclosingOverlay;
     let currentHasWindowRole = enclosingHasWindowRole;
     const detected = detectAndroidOverlayKind(node);
-    if (detected && !overlayNodeSet.has(node) && !isStructuralPopupBody(enclosingOverlay, node)) {
+    if (
+      detected &&
+      !overlayNodeSet.has(node) &&
+      !isStructuralPopupBody(enclosingOverlay, node) &&
+      !isDialogTitleInsideDialog(enclosingOverlay, node)
+    ) {
       const b = parseBounds(node.attrs.bounds);
       const role: 'embedded' | 'window' =
         inSecondaryWindow && !enclosingHasWindowRole ? 'window' : 'embedded';

@@ -398,9 +398,13 @@ export function extractMacOSAtoms(
     const selector = buildSelector(node);
     const displayLabel = buildDisplayLabel(node, safeText);
 
-    if (node.isClippedByWindow && node.roleCategory !== 'window') {
+    if (node.roleCategory !== 'window') {
       const overflowEdges = computeWindowOverflowEdges(node.frameLocalPt, window.frameLocalPt);
-      if (overflowEdges.length > 0) {
+      const clippedByGeometry =
+        overflowEdges.length > 0 &&
+        (node.clippedLocalPt.width < node.frameLocalPt.width - 0.5 ||
+          node.clippedLocalPt.height < node.frameLocalPt.height - 0.5);
+      if ((node.isClippedByWindow || clippedByGeometry) && overflowEdges.length > 0) {
         clippedNodes.push({
           nodeId: node.id,
           role: node.role,

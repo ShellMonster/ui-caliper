@@ -43,11 +43,15 @@ function extractFrameFromJson(
 
 function normalizeJsonNode(
   raw: unknown,
-  state: { count: number },
+  state: { count: number; prunedSubtrees: number; truncated: boolean },
   depth: number,
 ): NormalizedIosNode | null {
   if (!raw || typeof raw !== 'object') return null;
-  if (depth >= MAX_TREE_DEPTH || state.count >= MAX_TREE_NODES) return null;
+  if (depth >= MAX_TREE_DEPTH || state.count >= MAX_TREE_NODES) {
+    state.prunedSubtrees++;
+    state.truncated = true;
+    return null;
+  }
   state.count++;
 
   const obj = raw as Record<string, unknown>;
@@ -58,9 +62,13 @@ function normalizeJsonNode(
       ? obj.elements
       : [];
   const children: NormalizedIosNode[] = [];
-  for (const c of rawChildren) {
-    if (state.count >= MAX_TREE_NODES) break;
-    const norm = normalizeJsonNode(c, state, depth + 1);
+  for (let i = 0; i < rawChildren.length; i++) {
+    if (state.count >= MAX_TREE_NODES) {
+      state.prunedSubtrees += rawChildren.length - i;
+      state.truncated = true;
+      break;
+    }
+    const norm = normalizeJsonNode(rawChildren[i], state, depth + 1);
     if (norm) children.push(norm);
   }
 
@@ -95,9 +103,19 @@ function normalizeJsonNode(
 export function normalizeIosInput(
   raw: unknown,
   margins?: LayoutMargins,
-): { roots: NormalizedIosNode[]; layoutMargins?: LayoutMargins } {
+): {
+  roots: NormalizedIosNode[];
+  layoutMargins?: LayoutMargins;
+  prunedSubtrees: number;
+  truncated: boolean;
+} {
   if (margins !== undefined) validateLayoutMargins(margins);
-  const result = (roots: NormalizedIosNode[]) => ({ roots, layoutMargins: margins });
+  const result = (roots: NormalizedIosNode[], prunedSubtrees = 0, truncated = false) => ({
+    roots,
+    layoutMargins: margins,
+    prunedSubtrees,
+    truncated,
+  });
   if (typeof raw === 'string') {
     if (Buffer.byteLength(raw, 'utf8') > MAX_IOS_TREE_BYTES) {
       throw new RangeError(`iOS tree payload exceeds size limit ${MAX_IOS_TREE_BYTES} bytes`);
@@ -109,15 +127,19 @@ export function normalizeIosInput(
     }
     return normalizeIosInput(JSON.parse(trimmed), margins);
   }
-  const state = { count: 0 };
+  const state = { count: 0, prunedSubtrees: 0, truncated: false };
   if (Array.isArray(raw)) {
     const out: NormalizedIosNode[] = [];
-    for (const item of raw) {
-      if (state.count >= MAX_TREE_NODES) break;
-      const n = normalizeJsonNode(item, state, 0);
+    for (let i = 0; i < raw.length; i++) {
+      if (state.count >= MAX_TREE_NODES) {
+        state.prunedSubtrees += raw.length - i;
+        state.truncated = true;
+        break;
+      }
+      const n = normalizeJsonNode(raw[i], state, 0);
       if (n) out.push(n);
     }
-    return result(out);
+    return result(out, state.prunedSubtrees, state.truncated);
   }
   if (raw && typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
@@ -129,7 +151,7 @@ export function normalizeIosInput(
       return normalizeIosInput(obj.value, margins);
     }
     const single = normalizeJsonNode(obj, state, 0);
-    return result(single ? [single] : []);
+    return result(single ? [single] : [], state.prunedSubtrees, state.truncated);
   }
   return result([]);
 }

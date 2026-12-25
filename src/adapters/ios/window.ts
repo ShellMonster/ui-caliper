@@ -257,22 +257,47 @@ export function detectIosOverlayKind(
 export function inferIosViewportFromBaseRoots(
   roots: readonly NormalizedIosNode[],
 ): { readonly vw: number; readonly vh: number } {
-  let vw = 0;
-  let vh = 0;
-  const scan = (nodes: readonly NormalizedIosNode[]) => {
-    for (const n of nodes) {
-      if (!n.visible || detectIosOverlayKind(n)) continue;
-      if (n.frame) {
-        vw = Math.max(vw, n.frame.x + n.frame.width);
-        vh = Math.max(vh, n.frame.y + n.frame.height);
-        return;
-      }
-      if (vw <= 0 || vh <= 0) scan(n.children);
-      if (vw > 0 && vh > 0) return;
+  type ViewportCand = { readonly vw: number; readonly vh: number; readonly area: number };
+  const best: { app: ViewportCand | null; fallback: ViewportCand | null } = {
+    app: null,
+    fallback: null,
+  };
+
+  const isBetter = (next: ViewportCand, cur: ViewportCand | null): boolean =>
+    cur === null ||
+    next.area > cur.area ||
+    (next.area === cur.area && (next.vw > cur.vw || next.vh > cur.vh));
+
+  const consider = (node: NormalizedIosNode): void => {
+    const f = node.frame;
+    if (!f) return;
+    const vw = f.x + f.width;
+    const vh = f.y + f.height;
+    const area = f.width * f.height;
+    if (vw <= 0 || vh <= 0 || area <= 0) return;
+    const cand: ViewportCand = { vw, vh, area };
+    if (/^(Application|Window)$/i.test(shortIosType(node.type))) {
+      if (isBetter(cand, best.app)) best.app = cand;
+    } else if (isBetter(cand, best.fallback)) {
+      best.fallback = cand;
     }
   };
+
+  const scan = (nodes: readonly NormalizedIosNode[]): void => {
+    for (const n of nodes) {
+      const shortType = shortIosType(n.type);
+      if (!n.visible || isIosNoiseType(shortType) || detectIosOverlayKind(n)) continue;
+      if (n.frame) {
+        consider(n);
+      } else if (n.children.length > 0) {
+        scan(n.children);
+      }
+    }
+  };
+
   scan(roots);
-  return { vw, vh };
+  const chosen = best.app ?? best.fallback;
+  return chosen ? { vw: chosen.vw, vh: chosen.vh } : { vw: 0, vh: 0 };
 }
 
 export function applyIosNativeMeasurements(
