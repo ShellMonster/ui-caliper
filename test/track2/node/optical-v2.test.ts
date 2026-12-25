@@ -477,4 +477,75 @@ describe('Optical Engine v2 — Borderless Action Text & Nav-Link Guard', () => 
     });
     expect(runOpticalV2({ context: truncCtx, screenshot: img }).truncated).toBe(true);
   });
+
+  it('ignores single-bin annulus antialiasing noise on solid fills while preserving gradient P15 APCA detection', () => {
+    // 1. Solid white button with #767676 strokes, a few thin AA-fringe strokes (#bebebe), and one
+    //    lightly shaded annulus patch (#f1f1f1, ~24.25 RGB from #fff). Even without measuredFgRgb
+    //    (e.g. Linux FreeType DPR=1 low-bin-consensus), APCA must reflect the core strokes (>65),
+    //    never dropping to the ~34 AA-fringe P15 bin.
+    const solidImg = createPixelImage(240, 80, [255, 255, 255, 255]);
+    const pillRect = makeBoxRect(20, 20, 180, 56);
+    const inkRect = makeBoxRect(36, 30, 164, 46);
+    // Single isolated annulus noise patch slightly above/below one stroke
+    fillRect(solidImg, 96, 26, 4, 24, [241, 241, 241, 255]);
+    // 3 thin AA fringe bars (#bebebe) + 15 solid #767676 glyph stroke bars across the 128px ROI
+    for (let i = 0; i < 18; i++) {
+      const sx = 38 + i * 7;
+      const color: [number, number, number, number] =
+        i < 3 ? [190, 190, 190, 255] : [118, 118, 118, 255];
+      fillRect(solidImg, sx, 32, 2, 12, color);
+    }
+    const solidAtom = makeFrozenAtom('solid-btn', pillRect, {
+      selector: '#solid-btn',
+      label: 'Details',
+      subKind: 'button',
+      hasDistinctSurface: true,
+      fontSizePx: 14,
+      fontWeight: 400,
+    });
+    const baseMetrics = {
+      pillRect,
+      inkRect,
+      topGap: 10,
+      bottomGap: 10,
+      asymmetry: 0,
+      leftGap: 16,
+      rightGap: 16,
+      horizontalAsymmetry: 0,
+      textLeftInset: 16,
+      hasDescender: false,
+      unit: 'px' as const,
+    };
+    const solidRes = runOpticalV2({
+      context: makeFrozenPageContext({ atoms: [solidAtom] }),
+      screenshot: solidImg,
+      baseMeasurements: [{ atom: solidAtom, metrics: baseMetrics, measuredBgRgb: [255, 255, 255] }],
+      options: { lang: 'en', unit: 'px', scaleFactor: 1 },
+    });
+    expect(Math.abs(solidRes.enrichedMeasurements[0].metrics.apcaLc ?? 0)).toBeGreaterThan(65);
+    expect(solidRes.apcaReferences).toHaveLength(1);
+    expect(Math.abs(solidRes.apcaReferences[0].measured?.lc ?? 0)).toBeGreaterThan(65);
+
+    // 2. Genuine two-tone gradient background (left dark navy, right pale blue) with white text:
+    //    without measuredFgRgb, bgVaries must remain true and report the low-contrast pale-blue
+    //    P15 APCA (< 40) instead of the dark-navy P75 bin (~104).
+    const gradImg = createPixelImage(240, 80, [15, 35, 95, 255]);
+    fillRect(gradImg, 110, 0, 130, 80, [200, 220, 250, 255]);
+    for (let i = 0; i < 18; i++) {
+      fillRect(gradImg, 38 + i * 7, 32, 2, 12, [255, 255, 255, 255]);
+    }
+    const gradRes = runOpticalV2({
+      context: makeFrozenPageContext({ atoms: [solidAtom] }),
+      screenshot: gradImg,
+      baseMeasurements: [
+        {
+          atom: solidAtom,
+          metrics: baseMetrics,
+          measuredBgRgb: [15, 35, 95],
+        },
+      ],
+      options: { lang: 'en', unit: 'px', scaleFactor: 1 },
+    });
+    expect(Math.abs(gradRes.enrichedMeasurements[0].metrics.apcaLc ?? 999)).toBeLessThan(40);
+  });
 });

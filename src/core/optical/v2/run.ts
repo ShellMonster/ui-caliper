@@ -295,18 +295,25 @@ export function runOpticalV2(input: OpticalV2RunInput): OpticalV2RunResult {
             const haloP15ApcaLc = round2(apcaContrastLc(p15Bin.fgRgb, p15Bin.annulusBgRgb));
 
             // Check whether the local background actually varies across bins (gradient / photo)
-            // vs stays uniform (solid pill/page fill where low-contrast bins are just AA fringe).
+            // vs stays uniform (solid pill/page fill where a single noisy AA bin can sit ~24 RGB
+            // units off the solid fill while the rest is flat). Require multiple bins to diverge
+            // from the median annulus background AND confirm the P15 bin itself sits on a distinct
+            // background from either the median or P75 bin before selecting the P15 AA-sensitive bin.
             const medianAnnulusBg = medianRgb(sortedBins.map((b) => b.annulusBgRgb));
-            let bgVaries = false;
+            let varyingBgBins = 0;
             for (let bi = 0; bi < sortedBins.length; bi++) {
               if (rgbDist(sortedBins[bi].annulusBgRgb, medianAnnulusBg) >= 24) {
-                bgVaries = true;
-                break;
+                varyingBgBins++;
               }
             }
             const p75Idx = clamp(Math.floor(0.75 * (sortedBins.length - 1)), 0, sortedBins.length - 1);
             const uniformBin = sortedBins[p75Idx];
             const uniformApcaLc = round2(apcaContrastLc(uniformBin.fgRgb, uniformBin.annulusBgRgb));
+            const minVaryingBgBins = Math.max(3, Math.ceil(sortedBins.length * 0.2));
+            const bgVaries =
+              varyingBgBins >= minVaryingBgBins &&
+              (rgbDist(p15Bin.annulusBgRgb, medianAnnulusBg) >= 24 ||
+                rgbDist(p15Bin.annulusBgRgb, uniformBin.annulusBgRgb) >= 24);
 
             if (halo.protectiveHaloDetected && Math.abs(haloP15ApcaLc) >= 15) {
               apcaLc = haloP15ApcaLc;
