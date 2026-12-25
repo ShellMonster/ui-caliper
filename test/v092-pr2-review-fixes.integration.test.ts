@@ -610,4 +610,131 @@ describe('v0.9.2 PR 2 — Codex Review Adversarial Boundary Regressions (Chromiu
       await page.close();
     }
   });
+
+  it('[Review R3 #1] deferredFixed lazy pre-order cursor reads O(budget) siblings on 20,000 filler nodes (zero 20k reverse pre-scan)', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+    try {
+      await page.setContent(`<!doctype html><style>
+        body { margin: 0; }
+        .z { width: 0; height: 0; overflow: hidden; }
+        #save { position: fixed; left: 40px; top: 40px; width: 100px; height: 36px; }
+      </style><div class="z" id="z"></div>
+      <script>(() => {
+        const z = document.getElementById('z');
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 20000; i++) frag.appendChild(document.createElement('i'));
+        const btn = document.createElement('button');
+        btn.id = 'save';
+        btn.textContent = 'Save';
+        frag.appendChild(btn);
+        z.appendChild(frag);
+      })();</script>`);
+
+      const { raw, nextReads, prevReads } = await page.evaluate(
+        (fnSrc) => {
+          const nextDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'nextElementSibling')!;
+          const prevDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'previousElementSibling')!;
+          let nextCount = 0;
+          let prevCount = 0;
+          Object.defineProperty(Element.prototype, 'nextElementSibling', {
+            configurable: true,
+            get() {
+              nextCount++;
+              return nextDesc.get!.call(this);
+            },
+          });
+          Object.defineProperty(Element.prototype, 'previousElementSibling', {
+            configurable: true,
+            get() {
+              prevCount++;
+              return prevDesc.get!.call(this);
+            },
+          });
+          try {
+            const fn = new Function(`return (${fnSrc})`)() as typeof extractVisualAtomsInBrowser;
+            const res = fn({ maxDomNodesVisited: 100, returnJsonString: true });
+            return { raw: res, nextReads: nextCount, prevReads: prevCount };
+          } finally {
+            Object.defineProperty(Element.prototype, 'nextElementSibling', nextDesc);
+            Object.defineProperty(Element.prototype, 'previousElementSibling', prevDesc);
+          }
+        },
+        extractVisualAtomsInBrowser.toString(),
+      );
+      const dec = decodeDomExtractResult(raw);
+      expect(dec.stats.stopReason).toBe('max-dom-nodes');
+      expect(dec.stats.domNodesVisited).toBe(100);
+      expect(prevReads).toBe(0);
+      expect(nextReads).toBeLessThan(300);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('[Review R3 #2] clipping ancestor overflow:hidden + border-radius:50% wrapping square white curtain preserves corner button in BOTH DOM orders', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      for (const centerFirst of [true, false]) {
+        const buttons = centerFirst
+          ? `<button id="btn-center">Center</button><button id="btn-corner">Corner</button>`
+          : `<button id="btn-corner">Corner</button><button id="btn-center">Center</button>`;
+        await page.setContent(`<!doctype html><style>
+          body { margin: 0; position: relative; width: 1280px; height: 800px; }
+          button { position: absolute; width: 96px; height: 36px; border: 1px solid #333; background: #eee; }
+          #btn-center { left: 520px; top: 320px; }
+          #btn-corner { left: 54px; top: 52px; }
+          .outer-clip { position: absolute; inset: 0; overflow: hidden; border-radius: 50%; z-index: 10; }
+          .inner-curtain { position: absolute; inset: 0; background: #fff; border-radius: 0; }
+        </style>
+        ${buttons}
+        <div class="outer-clip"><div class="inner-curtain"></div></div>`);
+
+        const dec = decodeDomExtractResult(
+          await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+        );
+        expect(dec.atoms.some((a) => a.selector === '#btn-center')).toBe(false);
+        expect(dec.atoms.some((a) => a.selector === '#btn-corner')).toBe(true);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('[Review R3 #3] untitled srcdoc iframes with >32-char shared-prefix button labels distinguish A/B order-independently', async () => {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
+    try {
+      const labelA = 'Review payment details for order A';
+      const labelB = 'Review payment details for order B';
+      const extractOrder = async (first: string, second: string) => {
+        await page.setContent(`<!doctype html><body style="margin:0;display:flex;gap:12px;">
+          <iframe srcdoc="<button>${first}</button>" style="width:280px;height:80px;border:0;"></iframe>
+          <iframe srcdoc="<button>${second}</button>" style="width:280px;height:80px;border:0;"></iframe>
+        </body>`);
+        const dec = decodeDomExtractResult(
+          await page.evaluate(extractVisualAtomsInBrowser<true>, {
+            includeCoverage: true,
+            returnJsonString: true as const,
+          }),
+        );
+        const byLabel = new Map<string, string>();
+        for (const w of dec.witnesses ?? []) {
+          if (w.kind === 'action' && w.subject.label) {
+            byLabel.set(w.subject.label, w.subject.scope);
+          }
+        }
+        return byLabel;
+      };
+      const mapAB = await extractOrder(labelA, labelB);
+      const mapBA = await extractOrder(labelB, labelA);
+      expect(mapAB.get(labelA)).toBeDefined();
+      expect(mapAB.get(labelB)).toBeDefined();
+      expect(mapAB.get(labelA)).not.toBe(mapAB.get(labelB));
+      expect(mapAB.get(labelA)).not.toContain('~');
+      expect(mapAB.get(labelB)).not.toContain('~');
+      expect(mapAB.get(labelA)).toBe(mapBA.get(labelA));
+      expect(mapAB.get(labelB)).toBe(mapBA.get(labelB));
+    } finally {
+      await page.close();
+    }
+  });
 });

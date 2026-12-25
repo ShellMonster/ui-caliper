@@ -1,6 +1,7 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import {
   getComposedClosest,
+  getComposedParent,
   getDeepActiveElement,
   isComposedDescendantOrSame,
   MAX_SHADOW_DEPTH,
@@ -79,25 +80,37 @@ function parseCornerRadiusPx(
   };
 }
 
+function hasNonRectClipOrMask(st: CSSStyleDeclaration): boolean {
+  if (st.clipPath && st.clipPath !== 'none') return true;
+  if (st.maskImage && st.maskImage !== 'none') return true;
+  const ext = st as CSSStyleDeclaration & {
+    mask?: string;
+    webkitMask?: string;
+    webkitMaskImage?: string;
+    rotate?: string;
+  };
+  if (ext.mask && ext.mask !== 'none') return true;
+  if (ext.webkitMask && ext.webkitMask !== 'none') return true;
+  if (ext.webkitMaskImage && ext.webkitMaskImage !== 'none') return true;
+  if (ext.rotate && ext.rotate !== 'none' && ext.rotate !== '0deg') return true;
+  if (st.transform && st.transform !== 'none') {
+    if (!st.transform.startsWith('matrix(')) return true;
+    const nums = st.transform
+      .slice(7, -1)
+      .split(',')
+      .map((v) => Number.parseFloat(v.trim()));
+    if (nums.length !== 6 || Math.abs(nums[1]) > 1e-3 || Math.abs(nums[2]) > 1e-3) return true;
+  }
+  return false;
+}
+
 function solidCoreInsetAxes(
   st: CSSStyleDeclaration,
   width: number,
   height: number,
 ): { readonly insetX: number; readonly insetY: number } | null {
   if (st.pointerEvents === 'none') return null;
-  if (st.clipPath && st.clipPath !== 'none') return null;
-  if (st.maskImage && st.maskImage !== 'none') return null;
-  const ext = st as CSSStyleDeclaration & { mask?: string; rotate?: string };
-  if (ext.mask && ext.mask !== 'none') return null;
-  if (ext.rotate && ext.rotate !== 'none' && ext.rotate !== '0deg') return null;
-  if (st.transform && st.transform !== 'none') {
-    if (!st.transform.startsWith('matrix(')) return null;
-    const nums = st.transform
-      .slice(7, -1)
-      .split(',')
-      .map((v) => Number.parseFloat(v.trim()));
-    if (nums.length !== 6 || Math.abs(nums[1]) > 1e-3 || Math.abs(nums[2]) > 1e-3) return null;
-  }
+  if (hasNonRectClipOrMask(st)) return null;
   const tl = parseCornerRadiusPx(st.borderTopLeftRadius, width, height);
   const tr = parseCornerRadiusPx(st.borderTopRightRadius, width, height);
   const br = parseCornerRadiusPx(st.borderBottomRightRadius, width, height);
@@ -184,23 +197,41 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
       return false;
     };
 
-    const hasMaskedAncestor = (el: Element): boolean => {
-      let anc = el.parentElement;
+    const constrainSolidCoreByAncestors = (
+      el: Element,
+      core: { left: number; top: number; right: number; bottom: number },
+    ): { left: number; top: number; right: number; bottom: number } | null => {
+      let left = core.left;
+      let top = core.top;
+      let right = core.right;
+      let bottom = core.bottom;
+      let anc = getComposedParent(el);
       let depth = 0;
-      while (anc && anc !== document.documentElement && depth < 6) {
+      while (anc && anc !== document.documentElement && depth < 24) {
         const as = getStyle(anc);
-        const aext = as as CSSStyleDeclaration & { mask?: string };
-        if (
-          (as.clipPath && as.clipPath !== 'none') ||
-          (as.maskImage && as.maskImage !== 'none') ||
-          (aext.mask && aext.mask !== 'none')
-        ) {
-          return true;
+        if (hasNonRectClipOrMask(as)) return null;
+        if (as.overflowX !== 'visible' || as.overflowY !== 'visible') {
+          const ar = getRect(anc);
+          const tl = parseCornerRadiusPx(as.borderTopLeftRadius, ar.width, ar.height);
+          const tr = parseCornerRadiusPx(as.borderTopRightRadius, ar.width, ar.height);
+          const br = parseCornerRadiusPx(as.borderBottomRightRadius, ar.width, ar.height);
+          const bl = parseCornerRadiusPx(as.borderBottomLeftRadius, ar.width, ar.height);
+          if (!tl || !tr || !br || !bl) return null;
+          const maxRx = Math.max(tl.rx, tr.rx, br.rx, bl.rx);
+          const maxRy = Math.max(tl.ry, tr.ry, br.ry, bl.ry);
+          if (maxRx > 1 || maxRy > 1) {
+            if (maxRx >= ar.width / 2 - 1 || maxRy >= ar.height / 2 - 1) return null;
+            left = Math.max(left, ar.left + Math.ceil(maxRx));
+            top = Math.max(top, ar.top + Math.ceil(maxRy));
+            right = Math.min(right, ar.right - Math.ceil(maxRx));
+            bottom = Math.min(bottom, ar.bottom - Math.ceil(maxRy));
+            if (right <= left || bottom <= top) return null;
+          }
         }
-        anc = anc.parentElement;
+        anc = getComposedParent(anc);
         depth++;
       }
-      return false;
+      return { left, top, right, bottom };
     };
 
     const qualifyBlocker = (h: Element): BlockerEntry | null => {
@@ -236,7 +267,7 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
           effectiveRect = clipped;
         }
       }
-      const coreInset = hasMaskedAncestor(h) ? null : solidCoreInsetAxes(hs, hr.width, hr.height);
+      const coreInset = solidCoreInsetAxes(hs, hr.width, hr.height);
       let isSolidUnmasked = false;
       if (coreInset !== null) {
         const coreL = Math.max(effectiveRect.left, hr.left + coreInset.insetX);
@@ -244,8 +275,16 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         const coreR = Math.min(effectiveRect.right, hr.right - coreInset.insetX);
         const coreB = Math.min(effectiveRect.bottom, hr.bottom - coreInset.insetY);
         if (coreR > coreL && coreB > coreT) {
-          effectiveRect = { left: coreL, top: coreT, right: coreR, bottom: coreB };
-          isSolidUnmasked = true;
+          const constrained = constrainSolidCoreByAncestors(h, {
+            left: coreL,
+            top: coreT,
+            right: coreR,
+            bottom: coreB,
+          });
+          if (constrained) {
+            effectiveRect = constrained;
+            isSolidUnmasked = true;
+          }
         }
       }
       return {

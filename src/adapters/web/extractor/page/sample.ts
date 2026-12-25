@@ -412,34 +412,46 @@ export function sampleDom(
   if (!supplementalBudgetReached) walkRoot(rootScope, 0);
 
   // Rescue viewport-anchored `position: fixed` elements nested inside pruned offscreen or 0-size
-  // overflow containers whose containing block is NOT that container. Uses an explicit pre-order
-  // DFS stack so every visited node is strictly charged once against `domNodesVisited` /
-  // `maxDomNodesVisited`, and once a `fixed` root is handed to `walkRoot(el)`, its subtree is
-  // skipped completely by the outer scan (zero duplicate traversal or duplicate target IDs).
+  // overflow containers whose containing block is NOT that container. Uses a zero-stack lazy
+  // pre-order cursor (`firstElementChild` / `nextElementSibling`) so budget checks happen BEFORE
+  // advancing across siblings (never pre-scanning 20k-50k siblings) and `fixed` subtrees handed
+  // to `walkRoot` are skipped cleanly with zero duplicate traversal or duplicate target IDs.
   if (deferredFixed.length > 0 && stopReason() === 'complete' && !supplementalBudgetReached) {
     const visitedFixedBranches = new WeakSet<Node>();
+    const advanceFixedCursor = (
+      node: Element,
+      root: ParentNode,
+      descend: boolean,
+    ): Element | null => {
+      if (descend && node.firstElementChild) return node.firstElementChild;
+      let cur: Element | null = node;
+      while (cur && cur !== root) {
+        if (cur.nextElementSibling) return cur.nextElementSibling;
+        const parent: HTMLElement | null = cur.parentElement;
+        if (!parent || parent === root) return null;
+        cur = parent;
+      }
+      return null;
+    };
     const scanForFixed = (branchRoot: ParentNode, shadowDepth: number): void => {
       if (visitedFixedBranches.has(branchRoot)) return;
       visitedFixedBranches.add(branchRoot);
-      const stack: Element[] = [];
-      const pushChildrenReverse = (parent: ParentNode): void => {
-        let child = parent.lastElementChild;
-        while (child) {
-          stack.push(child);
-          child = child.previousElementSibling;
-        }
-      };
-      pushChildrenReverse(branchRoot);
-      while (stack.length > 0 && stopReason() === 'complete' && !supplementalBudgetReached) {
-        const el = stack.pop() as HTMLElement;
+      let cur: Element | null = branchRoot.firstElementChild;
+      while (cur && stopReason() === 'complete' && !supplementalBudgetReached) {
+        const el = cur as HTMLElement;
         if (!claimVisit() || supplementing) break;
         if (SKIP_TAGS.has(el.localName.toUpperCase()) && !(el instanceof SVGSVGElement)) {
+          cur = advanceFixedCursor(el, branchRoot, false);
           continue;
         }
         if (el.hidden || el.getAttribute('aria-hidden') === 'true') {
+          cur = advanceFixedCursor(el, branchRoot, false);
           continue;
         }
-        if (shouldExcludeOverlay(el)) continue;
+        if (shouldExcludeOverlay(el)) {
+          cur = advanceFixedCursor(el, branchRoot, false);
+          continue;
+        }
         const st = getStyle(el);
         if (
           st.display === 'none' ||
@@ -447,6 +459,7 @@ export function sampleDom(
           isClipPathCollapsed(st) ||
           isTransformScaleCollapsed(st)
         ) {
+          cur = advanceFixedCursor(el, branchRoot, false);
           continue;
         }
         if (st.position === 'fixed') {
@@ -463,20 +476,23 @@ export function sampleDom(
             classifyAndRecordElement(classifyState, el);
             if (ctx.pageNotices.size) trackNoticeContent(el);
           }
-          // Hand `el`'s subtree to `walkRoot` and DO NOT push `el`'s children onto `stack`.
+          // Hand `el`'s subtree to `walkRoot` and advance past `el` without descending into its children.
           if (el.firstElementChild && stopReason() === 'complete') walkRoot(el, shadowDepth);
           if (canDescendShadow(el, shadowDepth) && stopReason() === 'complete') {
             walkRoot(el.shadowRoot, shadowDepth + 1);
           }
+          cur = advanceFixedCursor(el, branchRoot, false);
           continue;
         }
-        if (establishesFixedContainingBlock(st)) continue;
-        // Pre-order: shadow subtree first, then light DOM children.
+        if (establishesFixedContainingBlock(st)) {
+          cur = advanceFixedCursor(el, branchRoot, false);
+          continue;
+        }
         if (canDescendShadow(el, shadowDepth)) {
           scanForFixed(el.shadowRoot, shadowDepth + 1);
         }
         if (stopReason() !== 'complete' || supplementalBudgetReached) break;
-        pushChildrenReverse(el);
+        cur = advanceFixedCursor(el, branchRoot, true);
       }
     };
     for (
