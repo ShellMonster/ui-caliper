@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { benchmarks, rounds, scenarios as allScenarios } from './performance-gate.js';
 
@@ -10,6 +10,7 @@ const names = {
   'test/spacing-and-mobile-rules.test.ts': 'keeps combined rail + spacing analysis under budget',
   'test/browser.integration.test.ts': 'caps div virtual lists',
   'test/astra-a1-form-perf.test.ts': 'keeps 5,000 atoms below 50ms for explicit and implicit association',
+  'test/track2/node/compare-perf.test.ts': 'keeps 5,000 grid cards below 40ms in O(n log n)',
 };
 
 // Exercise real discovery and reporter replacement without running any timed workloads.
@@ -24,6 +25,7 @@ function runFixture(missing: keyof typeof names | undefined, ...args: string[]) 
     }
     for (const { file, scenarios } of benchmarks) {
       if (file === missing) continue;
+      mkdirSync(dirname(join(cwd, file)), { recursive: true });
       writeFileSync(join(cwd, file), `
         import { it } from 'vitest';
         it(${JSON.stringify(names[file])}, ({ task }) => {

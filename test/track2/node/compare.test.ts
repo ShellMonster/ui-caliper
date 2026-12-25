@@ -146,16 +146,14 @@ describe('Independent Structural Comparisons & Request Validation', () => {
     ];
     expect(analyzeGridUnexpectedHoles(staggeredMasonry, 'en')).toHaveLength(0);
 
-    // 5,000 cards in the same grid parent cluster in O(n log n) (< 40ms)
+    // 5,000 cards in the same grid parent return 0 holes (wall-clock < 40ms budget runs serially in test/track2/node/compare-perf.test.ts)
     const cards5k = Array.from({ length: 5000 }, (_, i) =>
       makeFrozenAtom(`G-${i}`, makeBoxRect((i % 5) * 100, Math.floor(i / 5) * 60, 80, 48), {
         kind: 'card',
         directParentId: 'huge-grid',
       }),
     );
-    const t0 = performance.now();
     expect(analyzeGridUnexpectedHoles(cards5k, 'en')).toEqual([]);
-    expect(performance.now() - t0).toBeLessThan(40);
   });
 
   it('plans capped descending sweep widths, keeps <= 3 summaries, and detects fracture + crush', () => {

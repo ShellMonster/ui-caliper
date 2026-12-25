@@ -5,6 +5,7 @@ export const benchmarks = [
   { file: 'test/spacing-and-mobile-rules.test.ts', pattern: /keeps combined rail \+ spacing analysis/, scenarios: ['combined.grid', 'combined.dense'] },
   { file: 'test/browser.integration.test.ts', pattern: /caps div virtual lists/, scenarios: ['browser.virtual'] },
   { file: 'test/astra-a1-form-perf.test.ts', pattern: /keeps 5,000 atoms below 50ms/, scenarios: ['form.explicit', 'form.implicit'] },
+  { file: 'test/track2/node/compare-perf.test.ts', pattern: /keeps 5,000 grid cards below 40ms/, scenarios: ['compare.grid5k'] },
 ] as const;
 
 export const performanceFiles = benchmarks.map(b => b.file);
