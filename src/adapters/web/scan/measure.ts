@@ -179,6 +179,7 @@ export function buildViewProvenance(
   const l0Thresholds = normalizeEffectiveL0Thresholds(
     options.analyzerOptions,
     options.pillOpticalOptions,
+    options.extractOptions,
   );
   const effectiveConfig = {
     extendedChecks,

@@ -274,7 +274,12 @@ function drawBitmapText(
   }
 }
 
-import { placeRedlineBadge, type PlacedBadgeRect } from './redline-badge-layout.js';
+import {
+  layoutRedlineBadges,
+  placeRedlineBadge,
+  type BadgeLayoutSpec,
+  type PlacedBadgeRect,
+} from './redline-badge-layout.js';
 
 export { placeRedlineBadge, type PlacedBadgeRect };
 
@@ -374,14 +379,10 @@ function paintRedline(
         return { hud, x: hx, y: hy, w: hudW, h: hudH };
       })()
     : undefined;
-  const placedBadges: PlacedBadgeRect[] = hudSpec
+  const fixedObstacles: PlacedBadgeRect[] = hudSpec
     ? [{ x: hudSpec.x, y: hudSpec.y, w: hudSpec.w, h: hudSpec.h }]
     : [];
-  const badgeQueue: Array<{
-    readonly rect: PlacedBadgeRect;
-    readonly label: string;
-    readonly bgColor: RGBA;
-  }> = [];
+  const badgeSpecs: BadgeLayoutSpec<RGBA>[] = [];
 
   for (let i = 0; i < maxFindings; i++) {
     const f = dto.findings[i];
@@ -593,32 +594,74 @@ function paintRedline(
       }
     }
 
-    // Badge callout (strictly clamped inside focusClip; precomputed in buildOverlayDto)
-    const label = f.badgeText;
-
-    const margin = Math.round(6 * scale);
-    const maxBadgeW = Math.max(48, Math.floor(clipRightPx - clipLeftPx - margin * 2));
-    const fittedLabel = truncateBitmapText(label, Math.max(24, maxBadgeW - padX * 2), fontScale);
-    const textDim = measureBitmapText(fittedLabel, fontScale);
-    const badgeW = Math.min(maxBadgeW, textDim.width + padX * 2);
-    const badgeH = textDim.height + padY * 2;
+    // Collect badge spec for multi-tier zero-overlap layout after drawing highlights
     const refBox = f.opticalMetrics ? f.opticalMetrics.pillRect : f.subjectRect;
-    const placedBadge = placeRedlineBadge({
+    badgeSpecs.push({
+      id: f.id,
+      fullLabel: f.badgeText,
       anchorX: toPx(refBox.left),
       anchorTop: toPx(refBox.top),
       anchorBottom: toPx(refBox.bottom),
-      badgeW,
-      badgeH,
-      minX: clipLeftPx + margin,
-      maxX: Math.max(clipLeftPx + margin, clipRightPx - badgeW - margin),
-      minY: clipTopPx + margin,
-      maxY: Math.max(clipTopPx + margin, clipBottomPx - badgeH - margin),
-      gap: Math.max(3, Math.round(4 * scale)),
-      placed: placedBadges,
+      meta: strokeRgba,
     });
-    placedBadges.push(placedBadge);
-    badgeQueue.push({ rect: placedBadge, label: fittedLabel, bgColor: strokeRgba });
   }
+
+  const clipH = clipBottomPx - clipTopPx;
+  const fullBadgeH = measureBitmapText('Ag', fontScale).height + padY * 2;
+  const isShallowClip = clipH <= 2 * fullBadgeH + Math.round(16 * scale);
+  const fullMarginX = isShallowClip ? Math.max(2, Math.round(2 * scale)) : Math.round(6 * scale);
+  const fullMarginY = isShallowClip ? Math.max(1, Math.round(1 * scale)) : Math.round(6 * scale);
+  const fullGap = isShallowClip ? Math.max(1, Math.round(2 * scale)) : Math.max(3, Math.round(4 * scale));
+  const compactPadX = Math.max(2, Math.round(3 * scale));
+  const compactPadY = Math.max(1, Math.round(2 * scale));
+  const compactFontScale = Math.max(1, fontScale);
+
+  const measureWith = (px: number, py: number, fs: number) => (raw: string, maxW: number) => {
+    const fittedLabel = truncateBitmapText(raw, Math.max(16, maxW - px * 2), fs);
+    const dim = measureBitmapText(fittedLabel, fs);
+    return { fittedLabel, w: Math.min(maxW, dim.width + px * 2), h: dim.height + py * 2 };
+  };
+
+  const laidOutBadges = layoutRedlineBadges({
+    items: badgeSpecs,
+    clipLeft: clipLeftPx,
+    clipTop: clipTopPx,
+    clipRight: clipRightPx,
+    clipBottom: clipBottomPx,
+    fixedObstacles,
+    tiers: [
+      {
+        labelMode: 'full',
+        marginX: fullMarginX,
+        marginY: fullMarginY,
+        gap: fullGap,
+        padX,
+        padY,
+        fontScale,
+        measure: measureWith(padX, padY, fontScale),
+      },
+      {
+        labelMode: 'compact',
+        marginX: Math.max(1, Math.round(2 * scale)),
+        marginY: Math.max(1, Math.round(1 * scale)),
+        gap: Math.max(1, Math.round(2 * scale)),
+        padX: compactPadX,
+        padY: compactPadY,
+        fontScale: compactFontScale,
+        measure: measureWith(compactPadX, compactPadY, compactFontScale),
+      },
+      {
+        labelMode: 'id',
+        marginX: Math.max(1, Math.round(1 * scale)),
+        marginY: Math.max(1, Math.round(1 * scale)),
+        gap: Math.max(1, Math.round(1 * scale)),
+        padX: Math.max(1, Math.round(2 * scale)),
+        padY: Math.max(1, Math.round(1 * scale)),
+        fontScale: 1,
+        measure: measureWith(Math.max(1, Math.round(2 * scale)), Math.max(1, Math.round(1 * scale)), 1),
+      },
+    ],
+  });
 
   // 2b. Compact bottom-right telemetry HUD drawn BEFORE topmost badges so HUD never erases badge labels
   if (hudSpec) {
@@ -627,15 +670,15 @@ function paintRedline(
   }
 
   // 3. Dedicated topmost badge pass AFTER all highlight boxes/outlines & HUD so borders/HUD never strike through text
-  for (let i = 0; i < badgeQueue.length; i++) {
-    const b = badgeQueue[i];
-    fillRectPx(img, b.rect.x, b.rect.y, b.rect.w, b.rect.h, b.bgColor);
+  for (let i = 0; i < laidOutBadges.length; i++) {
+    const b = laidOutBadges[i];
+    fillRectPx(img, b.rect.x, b.rect.y, b.rect.w, b.rect.h, b.meta);
     drawBitmapText(
       img,
       b.label,
-      b.rect.x + padX,
-      b.rect.y + padY,
-      fontScale,
+      b.rect.x + b.padX,
+      b.rect.y + b.padY,
+      b.fontScale,
       [255, 255, 255, 255],
     );
   }

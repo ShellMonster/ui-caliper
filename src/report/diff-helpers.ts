@@ -17,7 +17,7 @@ const POPOVER_ANCHOR_RULES = new Set<string>([
   'popover-anchor-gap',
 ]);
 
-const TRUNCATED_LABEL_RE = /…#trunc"?$/i;
+const TRUNCATED_LABEL_RE = /…#trunc(?:["\])]|$)/i;
 
 export function isTruncatedLabelSuffix(label?: string): boolean {
   return typeof label === 'string' && TRUNCATED_LABEL_RE.test(label.trim());

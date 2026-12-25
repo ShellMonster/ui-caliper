@@ -584,4 +584,191 @@ describe('v0.9.2 PR 3 Browser Regressions (Chromium)', () => {
       await page.close();
     }
   }, 30_000);
+
+  it('[R1-1] fullscreen <dialog>.showModal() falls back to offscreen redline when showPopover throws or beforetoggle calls preventDefault()', async () => {
+    const modalHtml = `<!doctype html>
+      <html><head><style>
+        ::backdrop { background: rgba(0,0,0,0.65); }
+        #modal {
+          position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none;
+          margin: 0; padding: 32px; border: none; background: #ffffff; box-sizing: border-box;
+        }
+      </style></head>
+      <body>
+        <dialog id="modal">
+          <div style="display:flex;gap:12px;align-items:center">
+            <button id="b1" style="height:36px;padding:0 16px;background:#fff;color:#111;border:1px solid #333">Save</button>
+            <button id="b2" style="height:40px;padding:0 16px;background:#fff;color:#111;border:1px solid #333">Cancel</button>
+          </div>
+        </dialog>
+        <script>document.getElementById('modal').showModal();</script>
+      </body></html>`;
+    routes.set('/r1-1-modal', { contentType: 'text/html; charset=utf-8', body: modalHtml });
+    const dir = createTempDir();
+
+    // Case A: showPopover() throws
+    const throwRes = await scanUrls({
+      urls: [`${baseUrl}/r1-1-modal`],
+      viewports: VP_640,
+      captureScreenshots: 'always',
+      captureCrops: true,
+      outDir: join(dir, 'throw'),
+      beforeScan: async (page) => {
+        await page.evaluate(() => {
+          HTMLCanvasElement.prototype.showPopover = () => {
+            throw new DOMException('blocked', 'NotAllowedError');
+          };
+        });
+      },
+    });
+    expect(throwRes.results[0].imageErrors ?? []).toEqual([]);
+    expect(countRedlineAccentPixels(readFileSync(throwRes.results[0].screenshotPath!)).amber).toBeGreaterThan(500);
+    expect(countRedlineAccentPixels(readFileSync(throwRes.results[0].crops![0].screenshotPath)).amber).toBeGreaterThan(500);
+
+    // Case B: beforetoggle cancels opening via preventDefault()
+    const cancelRes = await scanUrls({
+      urls: [`${baseUrl}/r1-1-modal`],
+      viewports: VP_640,
+      captureScreenshots: 'always',
+      captureCrops: true,
+      outDir: join(dir, 'cancel'),
+      beforeScan: async (page) => {
+        await page.evaluate(() => {
+          document.addEventListener(
+            'beforetoggle',
+            (ev) => {
+              const target = ev.target as Element | null;
+              if (target?.getAttribute('data-spatial-redline-layer') === 'true') {
+                ev.preventDefault();
+              }
+            },
+            true,
+          );
+        });
+      },
+    });
+    expect(cancelRes.results[0].imageErrors ?? []).toEqual([]);
+    expect(countRedlineAccentPixels(readFileSync(cancelRes.results[0].screenshotPath!)).amber).toBeGreaterThan(500);
+    expect(countRedlineAccentPixels(readFileSync(cancelRes.results[0].crops![0].screenshotPath)).amber).toBeGreaterThan(500);
+  }, 45_000);
+
+  it('[R1-2] real Chromium 2100-A placeholder alpha->beta on non-stable div > input stays unverified (never false resolved)', async () => {
+    const makeHtml = (suffix: string, inputHeight: number) => `<!doctype html>
+      <html><body style="margin:0;padding:24px;background:#fff;font-family:Arial,sans-serif">
+        <nav style="display:flex;gap:12px;margin-bottom:16px">
+          <a href="#1" style="color:#111;padding:6px 10px">Home</a>
+          <a href="#2" style="color:#111;padding:6px 10px">Docs</a>
+          <a href="#3" style="color:#111;padding:6px 10px">Pricing</a>
+          <a href="#4" style="color:#111;padding:6px 10px">Blog</a>
+          <a href="#5" style="color:#111;padding:6px 10px">About</a>
+        </nav>
+        <div style="display:flex;gap:12px;align-items:center">
+          <input type="text" placeholder="${'A'.repeat(2100)}${suffix}" style="height:${inputHeight}px;width:220px;box-sizing:border-box;padding:0 10px;border:1px solid #333" />
+          <button id="go" style="height:36px;padding:0 16px;background:#111;color:#fff;border:none">Go</button>
+        </div>
+      </body></html>`;
+
+    routes.set('/r1-2-placeholder', { contentType: 'text/html; charset=utf-8', body: makeHtml('alpha', 40) });
+    const before = await scanUrls({ urls: [`${baseUrl}/r1-2-placeholder`], viewports: VP_640, captureScreenshots: 'never' });
+    expect(before.results[0].analysis.findings.some((f) => f.rule === 'row-height-inconsistent')).toBe(true);
+
+    routes.set('/r1-2-placeholder', { contentType: 'text/html; charset=utf-8', body: makeHtml('beta', 36) });
+    const after = await scanUrls({ urls: [`${baseUrl}/r1-2-placeholder`], viewports: VP_640, captureScreenshots: 'never' });
+    const diff = diffScanFindings(before.results, after.results, { sameConfiguration: true }).filter(
+      (c) => (c.before?.rule ?? c.after?.rule) === 'row-height-inconsistent',
+    );
+    expect(diff).toHaveLength(1);
+    expect(diff[0].status).toBe('unverified');
+  }, 45_000);
+
+  it('[R1-4] real Chromium browser canvas renders 4/5/6/7 default buildOverlayDto element-crowded (+2px) badges in 640x40 clip with 0/0/0/0 overlaps', async () => {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+    try {
+      await page.setContent('<!doctype html><html><body style="margin:0;background:#ffffff"></body></html>');
+      const subj = makeFrozenAtom('A-1', makeBoxRect(6, 15, 34, 10), { selector: '#a' });
+      const anchor = makeFrozenAtom('A-2', makeBoxRect(42, 15, 34, 10), { selector: '#b' });
+      const baseMetrics = {
+        totalAtoms: 2,
+        totalXRails: 0,
+        totalYRails: 0,
+        strongXRails: 0,
+        strongYRails: 0,
+        alignedEdgeCount: 0,
+        offRailEdgeCount: 0,
+        newRailEdgeCount: 0,
+        railCoverageRatio: 1,
+        offRailRatio: 0,
+        crossRegionFindingCount: 0,
+      };
+
+      for (const count of [4, 5, 6, 7]) {
+        const findings: LayoutFinding[] = Array.from({ length: count }, (_, i) => ({
+          id: `F-${i + 1}`,
+          rule: 'element-crowded',
+          axis: 'spacing',
+          severity: 'error',
+          subject: subj,
+          anchor,
+          deltaPx: 2,
+          crossRegion: false,
+          message: `Crowded ${i + 1}`,
+        }));
+        const dto = buildOverlayDto(
+          {
+            viewport: { width: 640, height: 480 },
+            xRails: [],
+            yRails: [],
+            decisions: [],
+            findings,
+            metrics: { ...baseMetrics, findingCount: count, gridScore: 60 },
+            perf: { atomsExtracted: 2, analysisTimeMs: 1, xRailCount: 0, yRailCount: 0 },
+          },
+          findings,
+          'px',
+        );
+        expect(dto.findings[0].badgeText).toBe('F-1 element-crowded (+2px)');
+
+        await page.evaluate(() => {
+          const w = window as unknown as {
+            __origFillRect?: CanvasRenderingContext2D['fillRect'];
+            __badgeRects: Array<{ x: number; y: number; w: number; h: number }>;
+          };
+          if (!w.__origFillRect) w.__origFillRect = CanvasRenderingContext2D.prototype.fillRect;
+          w.__badgeRects = [];
+          const orig = w.__origFillRect;
+          CanvasRenderingContext2D.prototype.fillRect = function (x, y, rw, rh) {
+            if (typeof this.fillStyle === 'string' && this.fillStyle.toLowerCase() === '#dc2626') {
+              w.__badgeRects.push({ x, y, w: rw, h: rh });
+            }
+            return orig.call(this, x, y, rw, rh);
+          };
+        });
+
+        await page.evaluate(renderRailCanvasOverlayInBrowser, {
+          dto,
+          options: { showGlobalRails: false, showHud: false, focusClip: { x: 0, y: 0, width: 640, height: 40 } },
+        });
+
+        const rects = await page.evaluate(
+          () => (window as unknown as { __badgeRects: Array<{ x: number; y: number; w: number; h: number }> }).__badgeRects,
+        );
+        expect(rects, `count=${count}`).toHaveLength(count);
+        let overlaps = 0;
+        for (let i = 0; i < rects.length; i++) {
+          const a = rects[i];
+          expect(a.x).toBeGreaterThanOrEqual(0);
+          expect(a.x + a.w).toBeLessThanOrEqual(640);
+          expect(a.y).toBeGreaterThanOrEqual(0);
+          expect(a.y + a.h).toBeLessThanOrEqual(40);
+          for (let j = i + 1; j < rects.length; j++) {
+            const b = rects[j];
+            if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) overlaps++;
+          }
+        }
+        expect(overlaps, `Browser overlap count for ${count} badges in 640x40`).toBe(0);
+      }
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
 });

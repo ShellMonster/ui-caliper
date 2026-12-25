@@ -113,40 +113,60 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
         return { hud, x: vw - hudW - 12, y: vh - 30, w: hudW, h: 22 };
       })()
     : undefined;
-  const placedBadges: Array<{ x: number; y: number; w: number; h: number }> = hudSpec
+  const fixedObstacles: Array<{ x: number; y: number; w: number; h: number }> = hudSpec
     ? [{ x: hudSpec.x, y: hudSpec.y, w: hudSpec.w, h: hudSpec.h }]
     : [];
-  const badgeQueue: Array<{
-    readonly x: number;
-    readonly y: number;
-    readonly w: number;
-    readonly h: number;
-    readonly label: string;
+  const badgeSpecs: Array<{
+    readonly id: string;
+    readonly fullLabel: string;
+    readonly anchorX: number;
+    readonly anchorTop: number;
+    readonly anchorBottom: number;
     readonly strokeColor: string;
   }> = [];
 
-  const placeBrowserBadge = (
+  const compactBadgeLabel = (fullLabel: string, fallbackId: string): string => {
+    const trimmed = fullLabel.trim();
+    const idMatch = /^([A-Z]+-\d+)\b/.exec(trimmed);
+    const id = idMatch ? idMatch[1] : fallbackId.trim() || trimmed.split(/\s+/)[0] || '';
+    const parenDelta = /\([^)]+\)\s*$/.exec(trimmed)?.[0]?.trim();
+    if (parenDelta) {
+      const compact = `${id} ${parenDelta}`;
+      if (compact.length < trimmed.length) return compact;
+    }
+    const metricTail = /(?:[+-]?\d+(?:\.\d+)?(?:px|pt|dp|x|:1|%))\s*$/i.exec(trimmed)?.[0]?.trim();
+    if (metricTail) {
+      const compact = `${id} ${metricTail}`;
+      if (compact.length < trimmed.length) return compact;
+    }
+    return id || trimmed;
+  };
+
+  const placeOneBrowserBadge = (
+    placedList: readonly { x: number; y: number; w: number; h: number }[],
     anchorX: number,
     anchorTop: number,
     anchorBottom: number,
     badgeW: number,
     badgeH: number,
-  ): { x: number; y: number } => {
-    const minX = clipLeft + 6;
-    const maxX = Math.max(minX, clipRight - badgeW - 6);
-    const minY = clipTop + 6;
-    const maxY = Math.max(minY, clipBottom - badgeH - 6);
+    marginX: number,
+    marginY: number,
+    gap: number,
+  ): { x: number; y: number; overlapped: boolean } => {
+    const minX = clipLeft + marginX;
+    const maxX = Math.max(minX, clipRight - badgeW - marginX);
+    const minY = clipTop + marginY;
+    const maxY = Math.max(minY, clipBottom - badgeH - marginY);
     const clampX = (x: number) => Math.max(minX, Math.min(maxX, x));
     const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
     const baseBx = clampX(anchorX);
-    const gap = 4;
     const stepX = Math.max(12, badgeW + gap);
-    const pad = 2;
+    const pad = Math.max(1, Math.round(gap * 0.5));
 
     const overlapArea = (cx: number, cy: number, margin: number): number => {
       let total = 0;
-      for (let bi = 0; bi < placedBadges.length; bi++) {
-        const p = placedBadges[bi];
+      for (let bi = 0; bi < placedList.length; bi++) {
+        const p = placedList[bi];
         const ox = Math.min(cx + badgeW + margin, p.x + p.w) - Math.max(cx - margin, p.x);
         const oy = Math.min(cy + badgeH + margin, p.y + p.h) - Math.max(cy - margin, p.y);
         if (ox > 0 && oy > 0) total += ox * oy;
@@ -157,7 +177,7 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
 
     const rawAbove = anchorTop - badgeH - gap;
     const rawBelow = anchorBottom + gap;
-    const maxCols = 32;
+    const maxCols = 48;
     const xCols: number[] = [];
     const seenX = new Set<number>();
     const addX = (x: number) => {
@@ -169,6 +189,16 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
       }
     };
     addX(baseBx);
+    for (let pi = 0; pi < placedList.length && xCols.length < maxCols; pi++) {
+      const p = placedList[pi];
+      addX(p.x);
+      addX(p.x + p.w + gap);
+      addX(p.x + p.w + pad);
+      addX(p.x + p.w);
+      addX(p.x - badgeW - gap);
+      addX(p.x - badgeW - pad);
+      addX(p.x - badgeW);
+    }
     const maxSteps = Math.max(
       2,
       Math.ceil(Math.max(maxX - baseBx, baseBx - minX) / stepX) + 1,
@@ -176,11 +206,6 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
     for (let k = 1; k <= maxSteps && xCols.length < maxCols; k++) {
       addX(baseBx + stepX * k);
       addX(baseBx - stepX * k);
-    }
-    for (let pi = 0; pi < placedBadges.length && xCols.length < maxCols; pi++) {
-      const p = placedBadges[pi];
-      addX(p.x + p.w + gap);
-      addX(p.x - badgeW - gap);
     }
     addX(minX);
     addX(maxX);
@@ -199,8 +224,10 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
       };
       addY(rawAbove);
       addY(rawBelow);
-      for (let pi = 0; pi < placedBadges.length; pi++) {
-        const p = placedBadges[pi];
+      addY(minY);
+      addY(maxY);
+      for (let pi = 0; pi < placedList.length; pi++) {
+        const p = placedList[pi];
         if (cx + badgeW + pad <= p.x || cx - pad >= p.x + p.w) continue;
         addY(p.y - badgeH - gap);
         addY(p.y + p.h + gap);
@@ -209,8 +236,6 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
         addY(p.y - badgeH);
         addY(p.y + p.h);
       }
-      addY(minY);
-      addY(maxY);
       ys.sort((a, b) => {
         const oa = overlapsAnchor(a) ? 1 : 0;
         const ob = overlapsAnchor(b) ? 1 : 0;
@@ -224,11 +249,11 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
 
     for (let ci = 0; ci < candidates.length; ci++) {
       const [cx, cy] = candidates[ci];
-      if (overlapArea(cx, cy, pad) === 0) return { x: cx, y: cy };
+      if (overlapArea(cx, cy, pad) === 0) return { x: cx, y: cy, overlapped: false };
     }
     for (let ci = 0; ci < candidates.length; ci++) {
       const [cx, cy] = candidates[ci];
-      if (overlapArea(cx, cy, 0) === 0) return { x: cx, y: cy };
+      if (overlapArea(cx, cy, 0) === 0) return { x: cx, y: cy, overlapped: false };
     }
     let bestX = baseBx;
     let bestY = clampY(rawAbove);
@@ -242,7 +267,7 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
         bestY = cy;
       }
     }
-    return { x: bestX, y: bestY };
+    return { x: bestX, y: bestY, overlapped: bestArea > 0 };
   };
 
   for (let i = 0; i < maxFindingsDrawn; i++) {
@@ -540,19 +565,122 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
       }
     }
 
-    // Queue monospace pixel delta badge for topmost pass AFTER all highlight boxes/outlines
-    ctx.setLineDash([]);
-    const label = f.badgeText;
-    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const textW = ctx.measureText(label).width;
-    const padX = 6;
-    const badgeW = textW + padX * 2;
-    const badgeH = 18;
+    // Queue badge spec for multi-tier zero-overlap layout after all highlights
     const refBox = f.opticalMetrics ? f.opticalMetrics.pillRect : f.subjectRect;
-    const pos = placeBrowserBadge(refBox.left, refBox.top, refBox.bottom, badgeW, badgeH);
-    placedBadges.push({ x: pos.x, y: pos.y, w: badgeW, h: badgeH });
-    badgeQueue.push({ x: pos.x, y: pos.y, w: badgeW, h: badgeH, label, strokeColor });
+    badgeSpecs.push({
+      id: f.id,
+      fullLabel: f.badgeText,
+      anchorX: refBox.left,
+      anchorTop: refBox.top,
+      anchorBottom: refBox.bottom,
+      strokeColor,
+    });
     ctx.restore();
+  }
+
+  // Multi-tier badge layout: full labels first (with shallow-clip margin relaxation),
+  // switching to compact labels (`F-1 (+2px)`) or ID-only (`F-1`) only on overlap.
+  const clipH = clipBottom - clipTop;
+  const isShallowClip = clipH <= 2 * 18 + 16;
+  const browserTiers = [
+    {
+      mode: 'full' as const,
+      font: '600 11px ui-monospace, SFMono-Regular, Menlo, monospace',
+      padX: 6,
+      badgeH: 18,
+      textOffsetY: 13,
+      marginX: isShallowClip ? 2 : 6,
+      marginY: isShallowClip ? 1 : 6,
+      gap: isShallowClip ? 2 : 4,
+    },
+    {
+      mode: 'compact' as const,
+      font: '600 11px ui-monospace, SFMono-Regular, Menlo, monospace',
+      padX: 4,
+      badgeH: 16,
+      textOffsetY: 12,
+      marginX: 2,
+      marginY: 1,
+      gap: 2,
+    },
+    {
+      mode: 'id' as const,
+      font: '600 10px ui-monospace, SFMono-Regular, Menlo, monospace',
+      padX: 3,
+      badgeH: 14,
+      textOffsetY: 10.5,
+      marginX: 1,
+      marginY: 1,
+      gap: 1,
+    },
+  ];
+
+  let chosenBadges: Array<{
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+    readonly h: number;
+    readonly label: string;
+    readonly strokeColor: string;
+    readonly font: string;
+    readonly padX: number;
+    readonly textOffsetY: number;
+  }> = [];
+  let bestOverlapCount = Number.POSITIVE_INFINITY;
+
+  for (let ti = 0; ti < browserTiers.length && badgeSpecs.length > 0; ti++) {
+    const tier = browserTiers[ti];
+    ctx.save();
+    ctx.font = tier.font;
+    const placedList = fixedObstacles.map((o) => ({ ...o }));
+    const attempt: typeof chosenBadges = [];
+    let overlapCount = 0;
+    const maxW = Math.max(24, clipRight - clipLeft - tier.marginX * 2);
+
+    for (let i = 0; i < badgeSpecs.length; i++) {
+      const spec = badgeSpecs[i];
+      const label =
+        tier.mode === 'full'
+          ? spec.fullLabel
+          : tier.mode === 'compact'
+            ? compactBadgeLabel(spec.fullLabel, spec.id)
+            : spec.id;
+      const badgeW = Math.min(maxW, Math.ceil(ctx.measureText(label).width) + tier.padX * 2);
+      const pos = placeOneBrowserBadge(
+        placedList,
+        spec.anchorX,
+        spec.anchorTop,
+        spec.anchorBottom,
+        badgeW,
+        tier.badgeH,
+        tier.marginX,
+        tier.marginY,
+        tier.gap,
+      );
+      if (pos.overlapped) overlapCount++;
+      placedList.push({ x: pos.x, y: pos.y, w: badgeW, h: tier.badgeH });
+      attempt.push({
+        x: pos.x,
+        y: pos.y,
+        w: badgeW,
+        h: tier.badgeH,
+        label,
+        strokeColor: spec.strokeColor,
+        font: tier.font,
+        padX: tier.padX,
+        textOffsetY: tier.textOffsetY,
+      });
+    }
+    ctx.restore();
+
+    if (overlapCount === 0) {
+      chosenBadges = attempt;
+      break;
+    }
+    if (overlapCount < bestOverlapCount) {
+      bestOverlapCount = overlapCount;
+      chosenBadges = attempt;
+    }
   }
 
   // 2b. Bottom-right compact telemetry HUD drawn BEFORE topmost badges so HUD never obscures badge text
@@ -567,16 +695,16 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
   }
 
   // 3. Dedicated topmost badge pass AFTER all highlight boxes/outlines & HUD so borders/HUD never strike through text
-  if (badgeQueue.length > 0) {
+  if (chosenBadges.length > 0) {
     ctx.save();
     ctx.setLineDash([]);
-    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-    for (let i = 0; i < badgeQueue.length; i++) {
-      const b = badgeQueue[i];
+    for (let i = 0; i < chosenBadges.length; i++) {
+      const b = chosenBadges[i];
+      ctx.font = b.font;
       ctx.fillStyle = b.strokeColor;
       ctx.fillRect(b.x, b.y, b.w, b.h);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(b.label, b.x + 6, b.y + 13);
+      ctx.fillText(b.label, b.x + b.padX, b.y + b.textOffsetY);
     }
     ctx.restore();
   }

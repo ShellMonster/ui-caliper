@@ -17,6 +17,15 @@ import { VALID_LAYER_KINDS, type LayerKind, type ReportLang, type ViewportPreset
 import type { AnalyzerOptions } from '../../../core/types/config.js';
 import type { ScanView, WebScanTimings } from '../../../core/types/scan.js';
 import type { protectNativeInputs, ProtectedInput } from '../../../runtime/report-writer.js';
+import {
+  DEFAULT_MAX_ATOMS,
+  DEFAULT_MAX_DOM_NODES,
+  DEFAULT_MAX_ROWS_PER_TABLE,
+  HARD_MAX_ATOMS,
+  HARD_MAX_DOM_NODES,
+  HARD_MAX_ROWS_PER_TABLE,
+  MIN_DOM_NODES,
+} from '../extractor/wire/limits.js';
 import type { DomExtractOptions } from '../extractor/wire/types.js';
 
 export interface LayerInteractionStep {
@@ -338,8 +347,56 @@ function diffNormalizedRecord<T extends object>(
 
 const IGNORE_LANG_KEY = new Set<string>(['lang']);
 
+function clampExtractLimit(raw: number | undefined, fallback: number, min: number, max: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(raw)));
+}
+
+function normalizeEffectiveExtractOptions(
+  extractOpts?: OpenPageOptions['extractOptions'],
+): Record<string, unknown> | undefined {
+  if (!extractOpts) return undefined;
+  const out: Record<string, unknown> = {};
+  if (extractOpts.viewportOnly === false) out.viewportOnly = false;
+  if (
+    typeof extractOpts.overscanPx === 'number' &&
+    Number.isFinite(extractOpts.overscanPx) &&
+    extractOpts.overscanPx !== 120
+  ) {
+    out.overscanPx = extractOpts.overscanPx;
+  }
+  const maxAtoms = clampExtractLimit(extractOpts.maxAtoms, DEFAULT_MAX_ATOMS, 1, HARD_MAX_ATOMS);
+  if (maxAtoms !== DEFAULT_MAX_ATOMS) out.maxAtoms = maxAtoms;
+  const maxDomNodesVisited = clampExtractLimit(
+    extractOpts.maxDomNodesVisited,
+    DEFAULT_MAX_DOM_NODES,
+    MIN_DOM_NODES,
+    HARD_MAX_DOM_NODES,
+  );
+  if (maxDomNodesVisited !== DEFAULT_MAX_DOM_NODES) out.maxDomNodesVisited = maxDomNodesVisited;
+  const maxRowsPerTable = clampExtractLimit(
+    extractOpts.maxRowsPerTable,
+    DEFAULT_MAX_ROWS_PER_TABLE,
+    1,
+    HARD_MAX_ROWS_PER_TABLE,
+  );
+  if (maxRowsPerTable !== DEFAULT_MAX_ROWS_PER_TABLE) out.maxRowsPerTable = maxRowsPerTable;
+  if (Array.isArray(extractOpts.cardSelectors) && extractOpts.cardSelectors.length > 0) {
+    out.cardSelectors = [...extractOpts.cardSelectors];
+  }
+  if (Array.isArray(extractOpts.headerSelectors) && extractOpts.headerSelectors.length > 0) {
+    out.headerSelectors = [...extractOpts.headerSelectors];
+  }
+  if (typeof extractOpts.rootSelector === 'string' && extractOpts.rootSelector.trim().length > 0) {
+    out.rootSelector = extractOpts.rootSelector;
+  }
+  if (extractOpts.excludeOverlays === true) out.excludeOverlays = true;
+  if (extractOpts.includeOverlayOptions === true) out.includeOverlayOptions = true;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /**
- * Computes canonical non-default L0 analyzer & optical threshold overrides for
+ * Computes canonical non-default L0 analyzer, optical, and DOM extraction threshold overrides for
  * `ViewProvenance.effectiveConfig.l0Thresholds` & `configurationKey` using the
  * exact core SSOT normalizers (`normalizeRailOptions`, `normalizePillOpticalOptions`,
  * `validatePopoverLayerRuleOptions`).
@@ -347,6 +404,7 @@ const IGNORE_LANG_KEY = new Set<string>(['lang']);
 export function normalizeEffectiveL0Thresholds(
   opts: OpenPageOptions['analyzerOptions'],
   pillOpticalOpts?: OpenPageOptions['pillOpticalOptions'],
+  extractOpts?: OpenPageOptions['extractOptions'],
 ): Readonly<Record<string, unknown>> | undefined {
   const out: Record<string, unknown> = {};
   if (opts) {
@@ -395,5 +453,7 @@ export function normalizeEffectiveL0Thresholds(
     );
     if (optDiff) out.pillOptical = optDiff;
   }
+  const extractDiff = normalizeEffectiveExtractOptions(extractOpts);
+  if (extractDiff) out.extract = extractDiff;
   return Object.keys(out).length > 0 ? out : undefined;
 }

@@ -63,6 +63,18 @@ function validateBoxRectLike(rect: unknown, path: string): void {
   }
 }
 
+function validateOptionalBoxRects(
+  obj: Record<string, unknown>,
+  path: string,
+  keys: readonly string[],
+): void {
+  for (const key of keys) {
+    if (obj[key] !== undefined) {
+      validateBoxRectLike(obj[key], `${path}.${key}`);
+    }
+  }
+}
+
 function validateAtomLike(atom: unknown, path: string): void {
   if (!isRecord(atom)) {
     throw new McpInvalidParamsError(`${path} must be an object`);
@@ -77,6 +89,7 @@ function validateAtomLike(atom: unknown, path: string): void {
     throw new McpInvalidParamsError(`${path}.kind must be a non-empty string`);
   }
   validateBoxRectLike(atom.rect, `${path}.rect`);
+  validateOptionalBoxRects(atom, path, ['visibleRect', 'visualRect', 'hitRect']);
 }
 
 function validateFindingEntry(finding: unknown, path: string): void {
@@ -134,6 +147,8 @@ function validateDecisionEntry(decision: unknown, path: string): void {
   if (typeof decision.label !== 'string') {
     throw new McpInvalidParamsError(`${path}.label must be a string`);
   }
+  validateBoxRectLike(decision.rect, `${path}.rect`);
+  validateOptionalBoxRects(decision, path, ['visibleRect', 'visualRect', 'hitRect']);
 }
 
 function validateProbeVerdictEntry(verdict: unknown, path: string): void {
@@ -152,8 +167,15 @@ function validateProbeVerdictEntry(verdict: unknown, path: string): void {
   if (typeof verdict.subject.selector !== 'string' || !verdict.subject.selector.trim()) {
     throw new McpInvalidParamsError(`${path}.subject.selector must be a non-empty string`);
   }
+  validateBoxRectLike(verdict.subject.rect, `${path}.subject.rect`);
+  validateOptionalBoxRects(verdict.subject, `${path}.subject`, ['visibleRect']);
   if (typeof verdict.rule !== 'string' || !verdict.rule.trim()) {
     throw new McpInvalidParamsError(`${path}.rule must be a non-empty string`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(RULE_CATALOG, verdict.rule)) {
+    throw new McpInvalidParamsError(
+      `${path}.rule "${verdict.rule}" is not a valid L0 finding rule`,
+    );
   }
   if (verdict.state !== 'passed' && verdict.state !== 'failed' && verdict.state !== 'unverified') {
     throw new McpInvalidParamsError(`${path}.state must be passed, failed, or unverified`);

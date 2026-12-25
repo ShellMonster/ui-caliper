@@ -27,11 +27,67 @@ async function needsOffscreenModalFallback(page: Page): Promise<boolean> {
         typeof (HTMLCanvasElement.prototype as HTMLElement & { showPopover?: unknown })
           .showPopover === 'function';
       if (hasPopoverApi) return false;
-      try {
-        return Boolean(document.querySelector(':modal, :fullscreen'));
-      } catch {
+      const hasTopLayerModalOrFullscreen = (): boolean => {
+        if (document.fullscreenElement) return true;
+        const roots: Array<Document | ShadowRoot> = [document];
+        let visited = 0;
+        while (roots.length > 0 && visited < 500) {
+          const root = roots.pop()!;
+          try {
+            if (root.querySelector(':modal, :fullscreen')) return true;
+          } catch {
+            // Ignore unsupported pseudo-class in older engines.
+          }
+          const all = root.querySelectorAll('*');
+          for (let i = 0; i < all.length && visited < 500; i++) {
+            visited++;
+            const sr = all[i].shadowRoot;
+            if (sr) roots.push(sr);
+          }
+        }
         return false;
+      };
+      return hasTopLayerModalOrFullscreen();
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifies after `renderRailCanvasOverlayInBrowser` that if the page has an active `:modal` or
+ * `:fullscreen` Top Layer (light DOM or open Shadow DOM), the injected redline canvas actually
+ * entered `:popover-open`. Catches both thrown `showPopover()` and cancelled `beforetoggle`.
+ */
+async function isRedlineObscuredByTopLayer(page: Page): Promise<boolean> {
+  try {
+    return await page.evaluate(() => {
+      const canvas = document.querySelector('[data-spatial-redline-layer="true"]');
+      if (canvas) {
+        try {
+          if (canvas.matches(':popover-open')) return false;
+        } catch {
+          // Proceed to check whether any top-layer modal/fullscreen obscures it.
+        }
       }
+      if (document.fullscreenElement) return true;
+      const roots: Array<Document | ShadowRoot> = [document];
+      let visited = 0;
+      while (roots.length > 0 && visited < 500) {
+        const root = roots.pop()!;
+        try {
+          if (root.querySelector(':modal, :fullscreen')) return true;
+        } catch {
+          // Ignore unsupported pseudo-class.
+        }
+        const all = root.querySelectorAll('*');
+        for (let i = 0; i < all.length && visited < 500; i++) {
+          visited++;
+          const sr = all[i].shadowRoot;
+          if (sr) roots.push(sr);
+        }
+      }
+      return false;
     });
   } catch {
     return false;
@@ -69,6 +125,11 @@ export async function captureOverlayScreenshot(
       dto,
       options: { showGlobalRails, showHud: true },
     });
+    if (await isRedlineObscuredByTopLayer(page)) {
+      await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
+      await useOffscreenFallback();
+      return;
+    }
     await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
     await savePng(screenshotPath, await capturePng(page, budget, undefined, 250), budget);
   } catch (err) {
@@ -99,7 +160,7 @@ export async function captureFindingCrops(
   await withinBudget(budget, () => mkdir(cropsDir, { recursive: true }));
   const crops: FindingCropArtifact[] = [];
   const findingToCropPath = new Map<string, string>();
-  const forceOffscreen = await needsOffscreenModalFallback(page);
+  let forceOffscreen = await needsOffscreenModalFallback(page);
   let cachedDecodedFull: { decoded: ReturnType<typeof decodePng>; scaleFactor: number } | undefined;
 
   const renderCropOffscreen = async (
@@ -141,8 +202,14 @@ export async function captureFindingCrops(
               focusClip: item.clip,
             },
           });
-          await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
-          await savePng(shotPath, await capturePng(page, budget, item.clip, 250), budget);
+          if (await isRedlineObscuredByTopLayer(page)) {
+            forceOffscreen = true;
+            await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
+            await renderCropOffscreen(dto, item.clip, shotPath);
+          } else {
+            await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 });
+            await savePng(shotPath, await capturePng(page, budget, item.clip, 250), budget);
+          }
         } catch (browserErr) {
           if (budget?.signal.aborted || page.isClosed()) throw browserErr;
           await page.evaluate(clearRailCanvasOverlayInBrowser, {}).catch(() => {});
