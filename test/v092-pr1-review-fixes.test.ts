@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeStandards } from '../src/adapters/web/extractor/wire/standards/decode.js';
 import { collectStyleTelemetry } from '../src/adapters/web/extractor/page/standards/telemetry.js';
 import { measureHaloAnnulusContrast } from '../src/core/optical/v2/halo.js';
+import { createColumnVerticalEnclosureIndex } from '../src/core/optical/v2/halo-column-index.js';
 import { sanitizeBorderlessNavLinkInkRect } from '../src/core/optical/v2/action-text.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import type { PixelImage } from '../src/core/png-codec.js';
@@ -11,6 +12,8 @@ import { analyzeRailGrid } from '../src/core/rails/analyze.js';
 import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { BoxRect } from '../src/core/types/bounds.js';
+import type { ProbeVerdict } from '../src/core/types/l0/extensions.js';
+import type { ExtractedPageContext } from '../src/core/types/observation.js';
 
 function makeRect(left: number, top: number, width: number, height: number): BoxRect {
   return {
@@ -368,5 +371,256 @@ describe('v0.9.2 PR1 Review Fixes', () => {
     expect(packEnvSrc).toContain('radiusSampleCheck.scopeTokens');
     expect(packEnvSrc).toContain('colorSampleCheck.scopeTokens');
     expect(packEnvSrc).toContain('candidateRails');
+  });
+
+  it('[Review-R2-1] avoids quadratic tree descent on 3-color cycling and jittered 4-color simplex columns with 100% exact parity', () => {
+    const cycle3: readonly [number, number, number][] = [
+      [220, 220, 220],
+      [246, 220, 220],
+      [220, 246, 220],
+    ];
+    const buildCycleImage = (roiH: number): PixelImage => {
+      const pad = 6;
+      const roiW = 12;
+      const img = makeSolidImage(roiW + pad * 2, roiH + pad * 2, 255, 255, 255);
+      for (let ry = 0; ry < roiH; ry++) {
+        for (let rx = 0; rx < roiW; rx++) {
+          const x = pad + rx;
+          const y = pad + ry;
+          if (ry < 2 || ry >= roiH - 2 || Math.floor(rx / 3) % 2 === 0) {
+            setPixel(img, x, y, 0, 0, 0);
+          } else {
+            const [r, g, b] = cycle3[(ry - 2) % 3];
+            setPixel(img, x, y, r, g, b);
+          }
+        }
+      }
+      return img;
+    };
+
+    const naiveEnclosed = (
+      img: PixelImage,
+      cx: number,
+      cy: number,
+      padY0: number,
+      padH: number,
+      core: readonly [number, number, number],
+      halo: readonly [number, number, number],
+    ): boolean => {
+      const distSq = (x: number, y: number, c: readonly [number, number, number]) => {
+        const idx = (y * img.width + x) * 4;
+        const dr = img.data[idx] - c[0];
+        const dg = img.data[idx + 1] - c[1];
+        const db = img.data[idx + 2] - c[2];
+        return dr * dr + dg * dg + db * db;
+      };
+      let topY = -1;
+      for (let y = cy - 1; y >= padY0; y--) {
+        if (distSq(cx, y, core) > 1024) {
+          topY = y;
+          break;
+        }
+      }
+      if (topY < 0 || distSq(cx, topY, halo) > 1600) return false;
+      let botY = -1;
+      for (let y = cy + 1; y < padY0 + padH; y++) {
+        if (distSq(cx, y, core) > 1024) {
+          botY = y;
+          break;
+        }
+      }
+      return botY >= 0 && distSq(cx, botY, halo) <= 1600;
+    };
+
+    const visitsByH: Record<number, number> = {};
+    for (const roiH of [512, 1024, 2048]) {
+      const img = buildCycleImage(roiH);
+      const pad = 6;
+      let nodeVisits = 0;
+      const query = createColumnVerticalEnclosureIndex(img, pad, 12, pad - 4, roiH + 8, () => {
+        nodeVisits++;
+      });
+      // Query EVERY row of light-stripe column cx = pad + 4 and verify 100% parity with naive scan
+      const cx = pad + 4;
+      for (let ry = 2; ry < roiH - 2; ry++) {
+        const y = pad + ry;
+        const c = cycle3[(ry - 2) % 3];
+        const got = query(cx, y, c, [0, 0, 0]);
+        if (roiH === 512) {
+          expect(got).toBe(naiveEnclosed(img, cx, y, pad - 4, roiH + 8, c, [0, 0, 0]));
+        } else {
+          expect(got).toBe((ry - 2) % 3 === 0);
+        }
+      }
+      visitsByH[roiH] = nodeVisits;
+
+      // Full measureHaloAnnulusContrast must stay fast and valid
+      const t0 = performance.now();
+      const res = measureHaloAnnulusContrast(img, makeRect(pad, pad, 12, roiH), 1, {
+        distantBg: [255, 255, 255],
+      });
+      const elapsedMs = performance.now() - t0;
+      expect(res).not.toBeNull();
+      expect(elapsedMs).toBeLessThan(200);
+    }
+    // 3-color cycle should visit O(log H) nodes total (<< 2,898,381 quadratic blowup)
+    expect(visitsByH[2048]).toBeLessThan(2000);
+    expect(visitsByH[2048] / Math.max(1, visitsByH[1024])).toBeLessThan(2.5);
+
+    // Adversarial unique-RGB24 jittered 4-color simplex (defeats rgb24 cache + AABB + centroid ball)
+    const roiH = 512;
+    const pad = 6;
+    const simImg = makeSolidImage(24, roiH + pad * 2, 255, 255, 255);
+    const simplexCols: Array<[number, number, number]> = [];
+    for (let ry = 0; ry < roiH; ry++) {
+      const y = pad + ry;
+      if (ry < 2 || ry >= roiH - 2) {
+        setPixel(simImg, pad + 4, y, 0, 0, 0);
+        simplexCols.push([0, 0, 0]);
+      } else {
+        const m = (ry - 2) % 4;
+        const k = Math.floor((ry - 2) / 4);
+        const col: [number, number, number] =
+          m === 0
+            ? [220 + (k & 3), 220 + ((k >> 2) & 3), 220 + ((k >> 4) & 3)]
+            : m === 1
+              ? [246, 220, 220]
+              : m === 2
+                ? [220, 246, 220]
+                : [220, 220, 246];
+        setPixel(simImg, pad + 4, y, col[0], col[1], col[2]);
+        simplexCols.push(col);
+      }
+    }
+    let simplexVisits = 0;
+    const simQuery = createColumnVerticalEnclosureIndex(simImg, pad, 12, pad - 4, roiH + 8, () => {
+      simplexVisits++;
+    });
+    for (let ry = 2; ry < roiH - 2; ry++) {
+      const y = pad + ry;
+      const got = simQuery(pad + 4, y, simplexCols[ry], [0, 0, 0]);
+      expect(got).toBe(naiveEnclosed(simImg, pad + 4, y, pad - 4, roiH + 8, simplexCols[ry], [0, 0, 0]));
+    }
+    expect(simplexVisits).toBeLessThan(10_000);
+  });
+
+  it('[Review-R2-2] never emits passed verdict when action textLineRects exceed 64 and propagates truncation regardless of opticalV2', () => {
+    const buildScenario = (failLineIdx: number) => {
+      const width = 300;
+      const height = 1600;
+      const img = makeSolidImage(width, height, 255, 255, 255);
+      const lines: BoxRect[] = [];
+      for (let i = 0; i < 65; i++) {
+        const top = 8 + 24 * i;
+        lines.push(makeRect(40, top, 200, 20));
+        const isFail = i === failLineIdx;
+        const c = isFail ? 0xaa : 0x00;
+        // Draw 4x12 glyph bars across each line
+        for (let bar = 0; bar < 6; bar++) {
+          const bx = 48 + bar * 28;
+          for (let y = top + 4; y < top + 16; y++) {
+            for (let x = bx; x < bx + 4; x++) {
+              setPixel(img, x, y, c, c, c);
+            }
+          }
+        }
+      }
+      const actionRect = makeRect(40, 8, 200, 65 * 24);
+      const context: ExtractedPageContext = {
+        key: {
+          ordinal: 0,
+          requested: 'http://127.0.0.1/lines',
+          effective: 'http://127.0.0.1/lines',
+          platform: 'web',
+          profile: 'default',
+          width,
+          height,
+          scheme: 'no-preference',
+          motion: 'no-preference',
+          step: 0,
+          fold: 0,
+          scrollX: 0,
+          scrollY: 0,
+          layerPath: [],
+        },
+        generation: 1,
+        frameId: 'frame:0',
+        unit: 'px',
+        scaleFactor: 1,
+        scopes: [],
+        atoms: [],
+        targets: { state: 'not-run', reason: 'not-requested' },
+        masks: { state: 'measured', data: [], truncated: false },
+        witnesses: {
+          state: 'measured',
+          truncated: false,
+          data: [
+            {
+              kind: 'action',
+              frameId: 'frame:0',
+              subject: {
+                id: 'act-65',
+                atomId: 'A-act-65',
+                scope: 'doc:0',
+                container: 'main',
+                selector: '#long-action',
+                label: 'Long Action Link',
+                rect: actionRect,
+              },
+              lines,
+              size: 14,
+              weight: 400,
+              wall: false,
+              enabled: true,
+            },
+          ],
+        },
+        styles: { state: 'not-run', reason: 'not-requested' },
+        workspace: { state: 'not-run', reason: 'not-requested' },
+        stats: {},
+      };
+      return { img, context, viewport: { width, height } };
+    };
+
+    // Failing line at index 64 (65th line, past cap): must NEVER report passed, MUST report truncated
+    const tailFail = buildScenario(64);
+    for (const opticalV2 of [false, true]) {
+      const verdicts: ProbeVerdict[] = [];
+      const res = analyzeAtomsAndOptical({
+        atoms: [],
+        viewport: tailFail.viewport,
+        decodedScreenshot: tailFail.img,
+        extendedChecks: true,
+        opticalV2,
+        extendedContext: tailFail.context,
+        probeVerdictsOut: verdicts,
+      });
+      expect(res.coverage?.geometry.truncated).toBe(true);
+      expect(res.perf.truncation?.candidates?.limit).toBeGreaterThanOrEqual(64);
+      expect(res.perf.truncation?.candidates?.truncatedQueries).toBeGreaterThanOrEqual(1);
+      expect(verdicts).toHaveLength(1);
+      expect(verdicts[0].state).toBe('unverified');
+      expect(verdicts[0].reason).toBe('text-lines-truncated');
+      expect(res.coverage?.optical.contrastPassedAtomIds ?? []).not.toContain('A-act-65');
+    }
+
+    // Positive control: failing line at index 10 (inside first 64) still emits failure AND truncated=true
+    const headFail = buildScenario(10);
+    for (const opticalV2 of [false, true]) {
+      const verdicts: ProbeVerdict[] = [];
+      const res = analyzeAtomsAndOptical({
+        atoms: [],
+        viewport: headFail.viewport,
+        decodedScreenshot: headFail.img,
+        extendedChecks: true,
+        opticalV2,
+        extendedContext: headFail.context,
+        probeVerdictsOut: verdicts,
+      });
+      expect(res.coverage?.geometry.truncated).toBe(true);
+      expect(res.findings.some((f) => f.rule === 'low-contrast-text')).toBe(true);
+      expect(verdicts).toHaveLength(1);
+      expect(verdicts[0].state).toBe('failed');
+    }
   });
 });

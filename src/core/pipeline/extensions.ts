@@ -230,6 +230,36 @@ export function runExtensionsStage(
   let geometryTruncated = false;
   let mergedFindingsDropped = 0;
 
+  const recordLineRectsTruncation = (lr: {
+    readonly limit: number;
+    readonly truncatedQueries: number;
+    readonly examined: number;
+  }): void => {
+    const prevTrunc = analysis.perf.truncation;
+    const prevCand = prevTrunc?.candidates;
+    analysis = {
+      ...analysis,
+      perf: {
+        ...analysis.perf,
+        truncation: {
+          ...prevTrunc,
+          candidates: prevCand
+            ? {
+                ...prevCand,
+                limit: Math.max(prevCand.limit, lr.limit),
+                truncatedQueries: prevCand.truncatedQueries + lr.truncatedQueries,
+                examined: prevCand.examined + lr.examined,
+              }
+            : {
+                limit: lr.limit,
+                truncatedQueries: lr.truncatedQueries,
+                examined: lr.examined,
+              },
+        },
+      },
+    };
+  };
+
   if (input.opticalV2 === true) {
     const effectiveContext = input.extendedContext ?? buildFallbackContext(ctx, l0);
     const v2Res = runOpticalV2({
@@ -259,30 +289,7 @@ export function runExtensionsStage(
       geometryTruncated = true;
     }
     if (v2Res.lineRectsTruncation) {
-      const lr = v2Res.lineRectsTruncation;
-      const prevTrunc = analysis.perf.truncation;
-      const prevCand = prevTrunc?.candidates;
-      analysis = {
-        ...analysis,
-        perf: {
-          ...analysis.perf,
-          truncation: {
-            ...prevTrunc,
-            candidates: prevCand
-              ? {
-                  ...prevCand,
-                  limit: Math.max(prevCand.limit, lr.limit),
-                  truncatedQueries: prevCand.truncatedQueries + lr.truncatedQueries,
-                  examined: prevCand.examined + lr.examined,
-                }
-              : {
-                  limit: lr.limit,
-                  truncatedQueries: lr.truncatedQueries,
-                  examined: lr.examined,
-                },
-          },
-        },
-      };
+      recordLineRectsTruncation(v2Res.lineRectsTruncation);
     }
     if (input.extendedChecks === true) {
       actionFindingsFromV2 = v2Res.findings;
@@ -309,12 +316,16 @@ export function runExtensionsStage(
             findings: actionFindingsFromV2,
             probeVerdicts: [] as readonly ProbeVerdict[],
             truncated: actionTruncatedFromV2,
+            lineRectsTruncation: undefined,
           }
         : runActionTextContrast(input.extendedContext, pixels, {
             lang,
             unit,
             scaleFactor,
           });
+    if (actRes.lineRectsTruncation) {
+      recordLineRectsTruncation(actRes.lineRectsTruncation);
+    }
 
     if (input.probeVerdictsOut) {
       const allVerdicts: ProbeVerdict[] = [...covRes.verdicts, ...actRes.probeVerdicts];

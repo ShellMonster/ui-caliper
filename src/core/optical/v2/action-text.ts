@@ -1,4 +1,4 @@
-import { sliceBoundedTextLineRects } from '../../evidence/bounds.js';
+import { MAX_TEXT_LINE_RECTS_PER_ATOM, sliceBoundedTextLineRects } from '../../evidence/bounds.js';
 import {
   boundingBoxOfRects,
   clamp,
@@ -93,6 +93,11 @@ export interface ActionSliceRunResult {
   readonly probeVerdicts: readonly ProbeVerdict[];
   readonly actionEvaluations: readonly ActionWitnessEvaluation[];
   readonly truncated: boolean;
+  readonly lineRectsTruncation?: {
+    readonly limit: number;
+    readonly truncatedQueries: number;
+    readonly examined: number;
+  };
 }
 
 export function minimumActionContrastRatio(
@@ -541,7 +546,12 @@ export function evaluateActionTextWitness(
   }
   if (!img) return unverifiedEval('no-screenshot');
   const boundedLines = sliceBoundedTextLineRects(witness.lines);
-  if (boundedLines.rects.length === 0) return unverifiedEval('no-text-lines');
+  const lineTruncMeta = boundedLines.truncated
+    ? { lineRectsTruncated: true as const, lineRectsExamined: boundedLines.examined }
+    : {};
+  if (boundedLines.rects.length === 0) {
+    return { ...unverifiedEval('no-text-lines'), ...lineTruncMeta };
+  }
   if (computeUnionMaskCoverageRatio(witness.subject.rect, options.occlusionMasks) >= 0.1) {
     return unverifiedEval('occluded');
   }
@@ -556,9 +566,6 @@ export function evaluateActionTextWitness(
       excludeMasks: options.excludeMasks,
     }),
   );
-  const lineTruncMeta = boundedLines.truncated
-    ? { lineRectsTruncated: true as const, lineRectsExamined: boundedLines.examined }
-    : {};
 
   const failedLines = lineResults.filter((l) => l.state === 'failed');
   const unverifiedLines = lineResults.filter((l) => l.state === 'unverified');
@@ -668,6 +675,22 @@ export function evaluateActionTextWitness(
     };
   }
 
+  if (boundedLines.truncated) {
+    return {
+      witness,
+      lines: lineResults,
+      worstApcaLc,
+      worstWcagRatio,
+      ...lineTruncMeta,
+      verdict: {
+        subject: witness.subject,
+        rule: 'low-contrast-text',
+        state: 'unverified',
+        reason: 'text-lines-truncated',
+      },
+    };
+  }
+
   return {
     witness,
     lines: lineResults,
@@ -711,6 +734,8 @@ export function runActionTextContrast(
   const findings: LayoutFinding[] = [];
   const probeVerdicts: ProbeVerdict[] = [];
   const actionEvaluations: ActionWitnessEvaluation[] = [];
+  let lineRectsTruncatedQueries = 0;
+  let lineRectsExamined = 0;
 
   if (context.witnesses.state === 'measured') {
     const actionWitnesses = context.witnesses.data.filter(
@@ -728,6 +753,11 @@ export function runActionTextContrast(
         occlusionMasks,
       });
       actionEvaluations.push(evaluated);
+      if (evaluated.lineRectsTruncated) {
+        truncated = true;
+        lineRectsTruncatedQueries++;
+        lineRectsExamined += evaluated.lineRectsExamined ?? MAX_TEXT_LINE_RECTS_PER_ATOM;
+      }
       probeVerdicts.push(evaluated.verdict);
       if (evaluated.finding) findings.push(evaluated.finding);
     }
@@ -738,5 +768,14 @@ export function runActionTextContrast(
     probeVerdicts,
     actionEvaluations,
     truncated,
+    ...(lineRectsTruncatedQueries > 0
+      ? {
+          lineRectsTruncation: {
+            limit: MAX_TEXT_LINE_RECTS_PER_ATOM,
+            truncatedQueries: lineRectsTruncatedQueries,
+            examined: lineRectsExamined,
+          },
+        }
+      : {}),
   };
 }
