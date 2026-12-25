@@ -25,18 +25,27 @@ interface FlowRunInfo {
   readonly isEvenGap: boolean;
 }
 
+interface RegionFlowRowBand {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+interface FlowAnalysisResult {
+  readonly flowRunByAtomId: Map<string, FlowRunInfo>;
+  readonly rowsByRegion: Map<string, readonly RegionFlowRowBand[]>;
+}
+
 /**
- * Precomputes horizontal sequential flow runs of variable-width buttons/pills per region
- * (non-table-cell, tightly chained on the same visual row with gap in [0, 28px]).
- * Row-start items (`runIndex === 0`) remain strictly governed by left X-rails, while non-first
- * chained items whose horizontal positions accumulate variable upstream widths are not forced
- * onto cross-row vertical column rails.
+ * Precomputes horizontal sequential flow runs of variable-width buttons/pills/fields per region
+ * (non-table-cell, tightly chained on the same visual row with gap in [0, 28px]) plus sorted
+ * per-region row vertical bands for detecting multi-row flex-wrap separation.
  */
 function computeFlowRunsByAtomId(
   atoms: readonly VisualAtom[],
   ancestorSets: Map<string, Set<string>>,
-): Map<string, FlowRunInfo> {
+): FlowAnalysisResult {
   const flowRunByAtomId = new Map<string, FlowRunInfo>();
+  const rowsByRegion = new Map<string, RegionFlowRowBand[]>();
   const flowByRegion = new Map<string, VisualAtom[]>();
   for (const atom of atoms) {
     if (
@@ -50,7 +59,7 @@ function computeFlowRunsByAtomId(
       flowByRegion.set(atom.regionId, list);
     }
   }
-  for (const [, regionControls] of flowByRegion) {
+  for (const [regionId, regionControls] of flowByRegion) {
     if (regionControls.length < 2) continue;
     const byTop = [...regionControls].sort(
       (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
@@ -93,7 +102,17 @@ function computeFlowRunsByAtomId(
     let regionMinW = Number.POSITIVE_INFINITY;
     let regionMaxW = Number.NEGATIVE_INFINITY;
     let multiItemRowCount = 0;
+    const rowBands: RegionFlowRowBand[] = [];
     for (const row of rows) {
+      let minTop = Number.POSITIVE_INFINITY;
+      let maxBot = Number.NEGATIVE_INFINITY;
+      for (const item of row) {
+        if (item.rect.top < minTop) minTop = item.rect.top;
+        if (item.rect.bottom > maxBot) maxBot = item.rect.bottom;
+      }
+      if (Number.isFinite(minTop) && Number.isFinite(maxBot)) {
+        rowBands.push({ top: minTop, bottom: maxBot });
+      }
       if (row.length < 2) continue;
       multiItemRowCount++;
       for (const item of row) {
@@ -101,6 +120,8 @@ function computeFlowRunsByAtomId(
         if (item.rect.width > regionMaxW) regionMaxW = item.rect.width;
       }
     }
+    rowBands.sort((a, b) => a.top - b.top);
+    rowsByRegion.set(regionId, rowBands);
     const regionHasVariableFlowWidths =
       multiItemRowCount >= 2 && regionMaxW - regionMinW >= 4;
 
@@ -151,7 +172,7 @@ function computeFlowRunsByAtomId(
       }
     }
   }
-  return flowRunByAtomId;
+  return { flowRunByAtomId, rowsByRegion };
 }
 
 export interface EvaluateXRailsInput {
@@ -198,7 +219,23 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
     right: new Map<string, EdgeEvaluation>(),
   };
 
-  const flowRunByAtomId = computeFlowRunsByAtomId(atoms, ancestorSets);
+  const { flowRunByAtomId, rowsByRegion } = computeFlowRunsByAtomId(atoms, ancestorSets);
+
+  const hasInterveningFlowRow = (regionId: string, a: VisualAtom, b: VisualAtom): boolean => {
+    const bands = rowsByRegion.get(regionId);
+    if (!bands || bands.length < 3) return false;
+    const upperBottom = Math.min(a.rect.bottom, b.rect.bottom);
+    const lowerTop = Math.max(a.rect.top, b.rect.top);
+    if (lowerTop - upperBottom < 12) return false;
+    for (let i = 0; i < bands.length; i++) {
+      const band = bands[i];
+      if (band.top >= lowerTop - 2) break;
+      if (band.top >= upperBottom - 4 && band.bottom <= lowerTop + 4) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const evaluateXEdge = (atom: VisualAtom, edge: 'left' | 'right', rails: readonly PixelRail[]) => {
     const ownRail = railByAtomEdge[edge].get(atom.id)!;
@@ -310,6 +347,21 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
         }
         // W3.1: Same-region cross-subKind controls (e.g. field vs button) only link when tightly stacked (<= 64px)
         if (sameRegion && atom.kind === 'control' && atom.subKind !== other.subKind && gapY > 64) {
+          continue;
+        }
+        // In horizontal flex-wrap / variable-width toolbars, heterogeneous control types
+        // (e.g. button vs select/field) separated across >= 2 wrapped rows do not share a column X-rail.
+        if (
+          sameRegion &&
+          atom.kind === 'control' &&
+          other.kind === 'control' &&
+          atom.subKind !== other.subKind &&
+          hasInterveningFlowRow(atom.regionId, atom, other) &&
+          (atom.wrapAxis === 'vertical' ||
+            other.wrapAxis === 'vertical' ||
+            flowRunByAtomId.get(atom.id)?.hasVariableWidths === true ||
+            flowRunByAtomId.get(other.id)?.hasVariableWidths === true)
+        ) {
           continue;
         }
 

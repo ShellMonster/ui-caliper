@@ -98,7 +98,8 @@ export async function runResponsiveSweep(
     1,
     Math.min(MAX_SWEEP_WIDTHS, Math.floor(options.maxWidths ?? MAX_SWEEP_WIDTHS)),
   );
-  const settleMs = Math.max(0, Math.min(2000, Math.floor(options.settleMs ?? 50)));
+  const hasExplicitSettle = options.settleMs !== undefined;
+  const settleMs = Math.max(0, Math.min(2000, Math.floor(options.settleMs ?? 80)));
   const lang: ReportLang = options.lang === 'en' ? 'en' : 'zh';
 
   // 1. Discover same-origin `@media` critical widths once without reloading
@@ -131,9 +132,18 @@ export async function runResponsiveSweep(
   try {
     for (const width of plannedWidths) {
       await page.setViewportSize({ width, height: fixedHeight });
-      await page.evaluate(waitAnimationFramesInBrowser, { frames: 2 });
+      await page.evaluate(waitAnimationFramesInBrowser, {
+        frames: 2,
+        ...(hasExplicitSettle ? {} : { settleTransitionsMs: 260 }),
+      });
       if (settleMs > 0) {
         await page.waitForTimeout(settleMs);
+      }
+      if (!hasExplicitSettle) {
+        await page.evaluate(waitAnimationFramesInBrowser, {
+          frames: 1,
+          settleTransitionsMs: 220,
+        });
       }
 
       const rawExtract = await page.evaluate(extractVisualAtomsInBrowser<true>, {

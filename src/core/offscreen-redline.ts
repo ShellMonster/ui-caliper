@@ -466,13 +466,18 @@ function paintRedline(
     }
   }
 
-  // 2. Per-finding highlights, rails, optical rulers & badges
+  // 2. Per-finding highlights, rails & optical rulers (Pass 1); queue badges for topmost Pass 2
   const maxFindings = Math.min(dto.findings.length, 40);
   const strokeThick = Math.max(1, Math.round((focusClip ? 2 : 1.5) * scale));
   const fontScale = Math.max(1, Math.round(scale >= 2.5 ? 2 : scale >= 1.5 ? 2 : 1));
   const padX = Math.round(5 * scale);
   const padY = Math.round(3 * scale);
   const placedBadges: PlacedBadgeRect[] = [];
+  const badgeQueue: Array<{
+    readonly rect: PlacedBadgeRect;
+    readonly label: string;
+    readonly bgColor: RGBA;
+  }> = [];
 
   for (let i = 0; i < maxFindings; i++) {
     const f = dto.findings[i];
@@ -708,13 +713,18 @@ function paintRedline(
       placed: placedBadges,
     });
     placedBadges.push(placedBadge);
+    badgeQueue.push({ rect: placedBadge, label: fittedLabel, bgColor: strokeRgba });
+  }
 
-    fillRectPx(img, placedBadge.x, placedBadge.y, badgeW, badgeH, strokeRgba);
+  // 2b. Dedicated topmost badge pass AFTER all highlight boxes/outlines so borders never strike through text
+  for (let i = 0; i < badgeQueue.length; i++) {
+    const b = badgeQueue[i];
+    fillRectPx(img, b.rect.x, b.rect.y, b.rect.w, b.rect.h, b.bgColor);
     drawBitmapText(
       img,
-      fittedLabel,
-      placedBadge.x + padX,
-      placedBadge.y + padY,
+      b.label,
+      b.rect.x + padX,
+      b.rect.y + padY,
       fontScale,
       [255, 255, 255, 255],
     );

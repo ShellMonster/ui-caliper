@@ -457,7 +457,7 @@ export function createRelationResolvers(
     st: CSSStyleDeclaration,
   ): VisualAtom['wrapAxis'] => {
     let layoutParent = item.kind === 'control' ? getComposedParent(item.el) : null;
-    for (let depth = 0; layoutParent && depth < 4; depth++) {
+    for (let depth = 0; layoutParent && depth < 6; depth++) {
       const lpStyle = getStyle(layoutParent);
       if (lpStyle.display === 'contents') {
         layoutParent = getComposedParent(layoutParent);
@@ -466,16 +466,19 @@ export function createRelationResolvers(
       if (lpStyle.position === 'absolute' || lpStyle.position === 'fixed') {
         break;
       }
+      if (lpStyle.display.endsWith('flex') && lpStyle.flexWrap !== 'nowrap') {
+        break;
+      }
       if (
-        depth < 3 &&
-        !(lpStyle.display.endsWith('flex') && lpStyle.flexWrap !== 'nowrap') &&
-        layoutParent.children.length <= 2 &&
+        depth < 5 &&
         !isContentContainer(layoutParent) &&
         layoutParent !== rootScope &&
-        layoutParent !== document.body
+        layoutParent !== document.body &&
+        layoutParent.tagName !== 'TABLE' &&
+        layoutParent.tagName !== 'SECTION'
       ) {
         const lpr = getRect(layoutParent);
-        if (lpr.width <= item.rect.width + 64 && lpr.height <= item.rect.height + 36) {
+        if (lpr.height <= item.rect.height + 36 && lpr.width < vw * 0.85) {
           layoutParent = getComposedParent(layoutParent);
           continue;
         }

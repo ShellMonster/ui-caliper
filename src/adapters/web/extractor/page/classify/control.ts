@@ -207,7 +207,9 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
       inputType === 'button' ||
       inputType === 'reset' ||
       inputType === 'image');
-  const isButton = (el.tagName === 'BUTTON' || role === 'button' || isInputButton) && role !== 'tab';
+  const isSwitch = role === 'switch';
+  const isButton =
+    (el.tagName === 'BUTTON' || role === 'button' || isSwitch || isInputButton) && role !== 'tab';
   const isInput =
     (el.tagName === 'INPUT' &&
       !isInputButton &&
@@ -277,7 +279,8 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
     ? resolveInputVisualShell(ctx, el, rect, style)
     : { visualEl: el, visualRect: rect };
 
-  if (visualRect.height < 20 || visualRect.height > (isButton ? 88 : 72) || visualRect.width < 24) {
+  const minCtrlH = isSwitch ? 14 : 20;
+  if (visualRect.height < minCtrlH || visualRect.height > (isButton ? 88 : 72) || visualRect.width < 24) {
     return;
   }
   if (seenAtomElements.has(visualEl)) return;
@@ -306,7 +309,6 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
             : '')
     : '';
   const btnText = isInputButton ? inputBtnText : (buttonContent?.text ?? '');
-  const isSwitch = role === 'switch';
   const ctrlStyle = ctx.getStyle(visualEl);
   const hasSideBorder = (side: 'Top' | 'Bottom' | 'Left' | 'Right'): boolean =>
     Number.parseFloat(ctrlStyle[`border${side}Width`]) >= 0.5 &&

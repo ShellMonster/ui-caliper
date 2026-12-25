@@ -62,7 +62,10 @@ export function analyzeSpacingAndGeometry(
   checkContainerCenterDrift(session, cardOwnership);
 
   const fieldAtoms = session.canonicalAtoms.filter((a) => a.subKind === 'field');
-  checkFormLabelControlMisalign(session, fieldAtoms);
+  const formControlAtoms = session.canonicalAtoms.filter(
+    (a) => a.subKind === 'field' || a.controlTag === 'switch' || a.role === 'switch',
+  );
+  checkFormLabelControlMisalign(session, formControlAtoms);
   checkResponsiveStretchOverflow(session, fieldAtoms);
 
   checkMobileSafeAreaAndTouchTargets(session);

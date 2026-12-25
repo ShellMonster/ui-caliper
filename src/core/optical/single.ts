@@ -1,4 +1,4 @@
-import { round2 } from '../geometry.js';
+import { round2, wcagContrastRatio } from '../geometry.js';
 import { pickLang } from '../i18n.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit } from '../types/base.js';
@@ -9,12 +9,59 @@ import {
   extractRawText,
   isDecorativeSymbolOnly,
   type NormalizedPillOpticalOptions,
+  type Rgb,
 } from './primitives.js';
+
+const CJK_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/;
+
+/**
+ * Verifies whether a thin-stroke small CJK text control's low pixel contrast is solely caused
+ * by anti-aliasing blending against a verified uniform solid background.
+ * Never bypasses gradients, noisy/photo backgrounds, mismatched CSS/pixel colors, or genuinely
+ * low-contrast CSS color pairs.
+ */
+function isThinStrokeCjkAaVerifiedPass(
+  atom: VisualAtom,
+  rawAtomText: string,
+  measuredFgRgb: Rgb | undefined,
+  measuredBgRgb: Rgb | undefined,
+  bgUniformSolid: boolean | undefined,
+  minWcag: number,
+): boolean {
+  if (!bgUniformSolid || !atom.textColorRgb || !measuredFgRgb || !measuredBgRgb) return false;
+  if ((atom.fontSizePx ?? 14) > 14 || (atom.fontWeight ?? 400) > 500) return false;
+  if (!CJK_CHAR_RE.test(rawAtomText)) return false;
+  if (wcagContrastRatio(atom.textColorRgb, measuredBgRgb) < minWcag) return false;
+
+  const vr = atom.textColorRgb[0] - measuredBgRgb[0];
+  const vg = atom.textColorRgb[1] - measuredBgRgb[1];
+  const vb = atom.textColorRgb[2] - measuredBgRgb[2];
+  const vLenSq = vr * vr + vg * vg + vb * vb;
+  if (vLenSq < 400) return false;
+  const ur = measuredFgRgb[0] - measuredBgRgb[0];
+  const ug = measuredFgRgb[1] - measuredBgRgb[1];
+  const ub = measuredFgRgb[2] - measuredBgRgb[2];
+  const t = (ur * vr + ug * vg + ub * vb) / vLenSq;
+  if (t < 0.22 || t > 1.08) return false;
+  const tc = Math.max(0, Math.min(1, t));
+  const projR = measuredBgRgb[0] + tc * vr;
+  const projG = measuredBgRgb[1] + tc * vg;
+  const projB = measuredBgRgb[2] + tc * vb;
+  const perpDist = Math.hypot(
+    measuredFgRgb[0] - projR,
+    measuredFgRgb[1] - projG,
+    measuredFgRgb[2] - projB,
+  );
+  return perpDist <= 28;
+}
 
 export interface SinglePillEvalContext {
   readonly atom: VisualAtom;
   readonly metrics: OpticalTextMetrics;
   readonly contrast?: { readonly raw: number; readonly reported: number };
+  readonly measuredFgRgb?: Rgb;
+  readonly measuredBgRgb?: Rgb;
+  readonly bgUniformSolid?: boolean;
   readonly unit: CoordUnit;
   readonly opts: NormalizedPillOpticalOptions;
   readonly findings: LayoutFinding[];
@@ -35,6 +82,9 @@ export function evaluateSinglePillFindings(ctx: SinglePillEvalContext): void {
     atom,
     metrics,
     contrast,
+    measuredFgRgb,
+    measuredBgRgb,
+    bgUniformSolid,
     unit,
     opts,
     findings,
@@ -147,7 +197,16 @@ export function evaluateSinglePillFindings(ctx: SinglePillEvalContext): void {
     const minWcag = minimumContrastRatio(atom, unit);
     if (contrast.raw >= minWcag) {
       contrastPassedAtomIds.push(atom.id);
-    } else {
+    } else if (
+      !isThinStrokeCjkAaVerifiedPass(
+        atom,
+        rawAtomText,
+        measuredFgRgb,
+        measuredBgRgb,
+        bgUniformSolid,
+        minWcag,
+      )
+    ) {
       findings.push({
         id: `OPT-${findings.length + 1}`,
         rule: 'low-contrast-text',

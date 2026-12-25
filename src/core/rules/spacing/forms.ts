@@ -276,7 +276,10 @@ export function checkFormLabelControlMisalign(
 
     const midYDelta = round2(lbl.rect.midY - bestField.field.rect.midY);
     const absMidY = Math.abs(midYDelta);
-    if (absMidY >= 2.5 && absMidY <= 14) {
+    const isSwitchControl =
+      bestField.field.controlTag === 'switch' || bestField.field.role === 'switch';
+    const maxMidY = isSwitchControl ? 18 : 14;
+    if (absMidY >= 2.5 && absMidY <= maxMidY) {
       session.pushFinding(
         'form-label-control-misalign',
         'y',

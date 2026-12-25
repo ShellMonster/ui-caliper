@@ -82,6 +82,9 @@ export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): st
     if (f.rule === 'control-unexpected-wrap') {
       return `${f.id} wrap:${sm.measuredPx ?? 2}L`;
     }
+    if (f.rule === 'form-label-control-misalign' && f.axis === 'y') {
+      return `${f.id} dy:${sign}${smUnit}`;
+    }
     if (f.rule === 'container-center-drift') {
       return `${f.id} center (${sign}${smUnit})`;
     }

@@ -13,6 +13,7 @@ import {
 export interface PillWallInfo {
   readonly outerBg: [number, number, number];
   readonly pillBg: [number, number, number];
+  readonly bgUniformSolid: boolean;
   readonly hasDistinctSurface: boolean;
   readonly pillLeftPx: number;
   readonly pillTopPx: number;
@@ -247,6 +248,17 @@ export function probePillWallAndFill(
     }
   }
   const pillBg = medianRgb(bgSamples);
+  let bgUniformSolid = false;
+  if (bgSamples.length >= 8) {
+    let inliers = 0;
+    let maxSampleDist = 0;
+    for (let bi = 0; bi < bgSamples.length; bi++) {
+      const d = rgbDist(bgSamples[bi], pillBg);
+      if (d <= 12) inliers++;
+      if (d > maxSampleDist) maxSampleDist = d;
+    }
+    bgUniformSolid = inliers / bgSamples.length >= 0.95 && maxSampleDist <= 18;
+  }
   if (isNavLink && !hasDistinctSurface && bgSamples.length >= 6) {
     let outlierCount = 0;
     for (let bi = 0; bi < bgSamples.length; bi++) {
@@ -303,6 +315,7 @@ export function probePillWallAndFill(
   return {
     outerBg,
     pillBg,
+    bgUniformSolid,
     hasDistinctSurface,
     pillLeftPx,
     pillTopPx,

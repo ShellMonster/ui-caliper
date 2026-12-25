@@ -201,7 +201,7 @@ export function collectWorkspaceFacts(
     let matchedForm = false;
     const isSpan = (el.tagName || '').toUpperCase() === 'SPAN';
 
-    while (cur && hops < 16) {
+    while (cur && hops < 32) {
       if (navSet.has(cur) && safeElementMatches(el, NAV_ITEM_SEL)) {
         const list = navItemsByNav.get(cur) ?? [];
         list.push(el);

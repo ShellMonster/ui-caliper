@@ -129,6 +129,8 @@ export interface VisualAtom {
   readonly fontSizePx?: number;
   /** Computed numeric font weight (e.g., 400, 600, 700). */
   readonly fontWeight?: number;
+  /** Uniform opaque computed CSS text color `[r, g, b]` when unblended, unfiltered, and effective ancestor opacity >= 0.99. */
+  readonly textColorRgb?: readonly [number, number, number];
   /** Edge on which an interactive control sits <= 2px from an overflow:hidden/clip ancestor, clipping outward focus rings. */
   readonly clippedFocusEdge?: 'top' | 'bottom' | 'left' | 'right';
   /** Rect of the clipping ancestor when `clippedFocusEdge` is present. */

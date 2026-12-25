@@ -208,6 +208,79 @@ function createSweepIdentityResolver(
   };
 }
 
+function resolveUniformOpaqueTextStyle(
+  item: CandidateElement,
+  st: CSSStyleDeclaration,
+  rawText: string,
+  getStyle: (el: Element, pseudo?: '::before' | '::after') => CSSStyleDeclaration,
+): {
+  readonly textColorRgb?: readonly [number, number, number];
+  readonly textFontSizePx?: number;
+  readonly textFontWeight?: number;
+} {
+  if (item.kind !== 'control' || rawText.length === 0) return {};
+  const hosts: Element[] = [];
+  const textNodes = item.buttonContent?.textNodes;
+  if (textNodes && textNodes.length > 0) {
+    for (let i = 0; i < textNodes.length && i < 16; i++) {
+      const parent = textNodes[i].parentElement;
+      if (parent && !hosts.includes(parent)) hosts.push(parent);
+    }
+  } else if (item.el.tagName !== 'INPUT' && item.el.tagName !== 'SELECT') {
+    hosts.push(item.el);
+  }
+  if (hosts.length === 0) return {};
+
+  let agreedRgb: readonly [number, number, number] | undefined;
+  let minFontSize = Number.POSITIVE_INFINITY;
+  let firstFontWeight: number | undefined;
+
+  for (let i = 0; i < hosts.length; i++) {
+    const host = hosts[i];
+    const hs = host === item.el ? st : getStyle(host);
+    if (hs.backgroundClip.includes('text')) return {};
+    const fillStr = (hs as CSSStyleDeclaration & { webkitTextFillColor?: string }).webkitTextFillColor;
+    const rgba = parseCssRgba(fillStr && fillStr !== hs.color ? fillStr : hs.color);
+    if (!rgba || rgba[3] < 0.99) return {};
+    const rgb: readonly [number, number, number] = [rgba[0], rgba[1], rgba[2]];
+    if (!agreedRgb) {
+      agreedRgb = rgb;
+    } else if (
+      agreedRgb[0] !== rgb[0] ||
+      agreedRgb[1] !== rgb[1] ||
+      agreedRgb[2] !== rgb[2]
+    ) {
+      return {};
+    }
+    const fs = Number.parseFloat(hs.fontSize);
+    if (Number.isFinite(fs) && fs > 0 && fs < minFontSize) minFontSize = fs;
+    if (firstFontWeight === undefined) {
+      const fw = Number.parseInt(hs.fontWeight, 10);
+      if (Number.isFinite(fw)) firstFontWeight = fw;
+    }
+  }
+  if (!agreedRgb) return {};
+
+  // Ensure no ancestor applies opacity attenuation, blend mode, or CSS filter over the text.
+  let cur: Element | null = hosts[0];
+  let hops = 0;
+  while (cur && cur !== document.documentElement && hops < 16) {
+    const cs = cur === item.el ? st : getStyle(cur);
+    const op = Number.parseFloat(cs.opacity);
+    if (Number.isFinite(op) && op < 0.99) return {};
+    if (cs.mixBlendMode && cs.mixBlendMode !== 'normal') return {};
+    if (cs.filter && cs.filter !== 'none') return {};
+    cur = cur.parentElement;
+    hops++;
+  }
+
+  return {
+    textColorRgb: agreedRgb,
+    ...(Number.isFinite(minFontSize) ? { textFontSizePx: minFontSize } : {}),
+    ...(firstFontWeight !== undefined ? { textFontWeight: firstFontWeight } : {}),
+  };
+}
+
 export function projectAtoms(
   ctx: ExtractorContext,
   sample: SampleResult,
@@ -266,8 +339,16 @@ export function projectAtoms(
       (item.primaryControlEl ? '' : (item.el.textContent ?? '').replace(/\s+/g, ' ').trim())
     ).slice(0, 48);
     const st = getStyle(item.el);
-    const fontSizeNum = Number.parseFloat(st.fontSize);
-    const fontWeightNum = Number.parseInt(st.fontWeight, 10);
+    const uniformTextStyle = resolveUniformOpaqueTextStyle(item, st, rawText, getStyle);
+    const elFontSizeNum = Number.parseFloat(st.fontSize);
+    const fontSizeNum =
+      uniformTextStyle.textFontSizePx !== undefined
+        ? Number.isFinite(elFontSizeNum)
+          ? Math.min(elFontSizeNum, uniformTextStyle.textFontSizePx)
+          : uniformTextStyle.textFontSizePx
+        : elFontSizeNum;
+    const elFontWeightNum = Number.parseInt(st.fontWeight, 10);
+    const fontWeightNum = uniformTextStyle.textFontWeight ?? elFontWeightNum;
     const checkWrap =
       item.kind === 'control' &&
       !item.isWrappedActionLink &&
@@ -515,6 +596,7 @@ export function projectAtoms(
       wrappedLineCount: checkWrap ? textReader.countTextLines(item.el, item.buttonContent) : undefined,
       fontSizePx: Number.isFinite(fontSizeNum) ? round2(fontSizeNum) : undefined,
       fontWeight: Number.isFinite(fontWeightNum) ? fontWeightNum : undefined,
+      ...(uniformTextStyle.textColorRgb ? { textColorRgb: uniformTextStyle.textColorRgb } : {}),
       clippedFocusEdge: focusClip?.edge,
       clippedFocusContainerRect: focusClip?.containerRect,
       insideScrollWrapper: insideScrollWrapper || undefined,

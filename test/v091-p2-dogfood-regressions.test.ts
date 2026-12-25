@@ -1,0 +1,523 @@
+import { createServer, type Server } from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { chromium } from 'playwright';
+import { scanUrls } from '../src/adapters/web/browser.js';
+import { runResponsiveSweep } from '../src/adapters/web/dynamic/sweep.js';
+import { makeBoxRect } from '../src/core/geometry.js';
+import { drawRedlineOnPixelImage } from '../src/core/offscreen-redline.js';
+import type { PixelImage } from '../src/core/png-codec.js';
+import { formatOverlayFindingBadge } from '../src/core/rails/overlay-dto.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
+import type { LayoutFinding } from '../src/core/types/l0/finding.js';
+import type { OverlayDto } from '../src/core/types/l0/overlay.js';
+
+let server: Server;
+let baseUrl = '';
+
+const CJK_CONTRAST_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { margin: 0; padding: 32px; background: #ffffff; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+    .row { display: flex; gap: 24px; align-items: center; margin-bottom: 24px; }
+    .cjk-pass {
+      height: 24px; padding: 0 8px; border: none; background: #ffffff;
+      color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px;
+    }
+    .cjk-low-gray {
+      height: 24px; padding: 0 8px; border: none; background: #ffffff;
+      color: #999999; font-size: 12px; font-weight: 400; line-height: 24px;
+    }
+    .cjk-red-on-red {
+      height: 24px; padding: 0 8px; border: none; background: #b91c1c;
+      color: #cf1322; font-size: 12px; font-weight: 400; line-height: 24px;
+    }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <button id="cjk-pass" class="cjk-pass"><span>删除规则</span></button>
+    <button id="cjk-low-gray" class="cjk-low-gray"><span>删除规则</span></button>
+    <button id="cjk-red-on-red" class="cjk-red-on-red"><span>删除规则</span></button>
+  </div>
+</body>
+</html>`;
+
+const FLEX_WRAP_TOOLBAR_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; background: #ffffff; font-family: system-ui, sans-serif; }
+    .toolbar {
+      width: 780px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+      padding: 16px; border: 1px solid #e5e7eb; border-radius: 8px;
+    }
+    .item-wrap { display: inline-flex; align-items: center; }
+    .f-110 { width: 110px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; }
+    .f-140 { width: 140px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; }
+    .f-160 { width: 160px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; }
+    .f-200 { width: 200px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; }
+    .btn-pair { display: inline-flex; gap: 8px; }
+    .btn {
+      width: 64px; height: 32px; border: 1px solid #d1d5db; border-radius: 4px;
+      background: #fff; color: #111827; font-size: 13px;
+    }
+    .btn-primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="item-wrap"><input class="f-110" value="Row1-A" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row1-B" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row1-C" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row1-D" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row2-A" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row2-B" /></div>
+    <div class="item-wrap"><select id="row2-select" class="f-140"><option>Channel</option></select></div>
+    <div class="item-wrap"><input class="f-140" value="Row2-D" /></div>
+    <div class="item-wrap"><input class="f-160" value="Row2-E" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row3-A" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row3-B" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row3-C" /></div>
+    <div class="item-wrap"><input class="f-140" value="Row3-D" /></div>
+    <div class="item-wrap"><input class="f-200" value="Owner" /></div>
+    <div class="btn-pair">
+      <button id="query-btn" class="btn btn-primary">Query</button>
+      <button id="reset-btn" class="btn">Reset</button>
+    </div>
+  </div>
+</body>
+</html>`;
+
+const VERTICAL_FORM_DRIFT_TP_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { margin: 0; padding: 32px; background: #fff; font-family: system-ui, sans-serif; }
+    .form-box { width: 400px; padding: 20px; border: 1px solid #e5e7eb; }
+    .row { margin-bottom: 12px; }
+    .field { width: 220px; height: 34px; border: 1px solid #cbd5e1; padding: 0 8px; }
+    .submit-drift { margin-left: 8px; width: 100px; height: 34px; background: #1d4ed8; color: #fff; border: none; }
+  </style>
+</head>
+<body>
+  <form class="form-box">
+    <div class="row"><input id="v1" class="field" value="One" /></div>
+    <div class="row"><input id="v2" class="field" value="Two" /></div>
+    <div class="row"><button id="v-submit" class="submit-drift">Submit</button></div>
+  </form>
+</body>
+</html>`;
+
+const SWEEP_TRANSITION_CLEAN_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #f8fafc; }
+    .layout { position: relative; width: 100%; min-height: 600px; }
+    .sidebar {
+      position: fixed; top: 0; left: 0; width: 240px; height: 600px;
+      background: #0f172a; color: #fff; padding: 16px;
+      transition: width 200ms linear;
+    }
+    .sidebar-btn {
+      display: block; width: 100%; height: 36px; margin-bottom: 12px;
+      background: #1e293b; color: #fff; border: 1px solid #334155;
+    }
+    .content {
+      margin-left: 260px; padding: 24px;
+    }
+    .content-btn {
+      height: 36px; width: 140px; background: #1d4ed8; color: #fff; border: none;
+    }
+    @media (max-width: 1100px) {
+      /* Content snaps immediately to left: 100px while sidebar transitions 240px -> 80px over 200ms!
+         Mid-transition (~50ms), sidebar is still ~190px wide and overlaps content at x=100!
+         Once the 200ms transition settles, sidebar is 80px and content at 100px has 0 overlap. */
+      .sidebar { width: 80px; }
+      .content { margin-left: 100px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <button class="sidebar-btn">Nav 1</button>
+      <button class="sidebar-btn">Nav 2</button>
+    </aside>
+    <main class="content">
+      <button id="main-cta" class="content-btn">Create Order</button>
+    </main>
+  </div>
+</body>
+</html>`;
+
+const SWEEP_STATIC_FRACTURE_TP_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+    .bar { position: relative; height: 60px; }
+    .b1 { position: absolute; left: 20px; top: 10px; width: 140px; height: 36px; background: #1d4ed8; color: #fff; border: none; }
+    .b2 { position: absolute; left: 200px; top: 10px; width: 140px; height: 36px; background: #0f766e; color: #fff; border: none; }
+    @media (max-width: 1100px) and (min-width: 900px) {
+      .b2 { left: 80px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <button id="s1" class="b1">Alpha</button>
+    <button id="s2" class="b2">Beta</button>
+  </div>
+</body>
+</html>`;
+
+const TABPANEL_DRAWER_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #f3f4f6; }
+    .drawer {
+      position: fixed; top: 0; right: 0; width: 640px; height: 900px;
+      background: #fff; display: flex; flex-direction: column;
+    }
+    .drawer-body { flex: 1; overflow-y: auto; padding: 24px; }
+    .field { width: 260px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 8px; }
+    .drawer-footer {
+      height: 52px; padding: 10px 24px; border-top: 1px solid #e5e7eb;
+      display: flex; justify-content: flex-end; gap: 12px;
+    }
+    .btn { height: 32px; padding: 0 16px; border: 1px solid #d1d5db; border-radius: 4px; background: #fff; }
+    .btn-primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <div role="dialog" aria-label="Edit Association" class="drawer">
+    <div class="drawer-body">
+      <div class="summary-block">
+        <input disabled class="field" value="ID-901" />
+        <input disabled class="field" value="Media-A" />
+      </div>
+      <div class="w1"><div class="w2"><div class="w3"><div class="w4">
+        <form id="tab-form">
+          <div class="w5"><div class="w6"><div class="w7"><div class="w8">
+            <div role="tablist"><button type="button" role="tab" aria-selected="true">Basic</button></div>
+            <div class="w9"><div class="w10">
+              <div role="tabpanel">
+                <div class="w11"><div class="w12"><div class="w13"><div class="w14"><div class="w15">
+                  <div class="w16"><div class="w17"><div class="w18">
+                    <input id="deep-edit-1" class="field" value="Slot Name" />
+                    <input id="deep-edit-2" class="field" value="Slot Code" />
+                  </div></div></div>
+                </div></div></div></div></div>
+              </div>
+            </div></div>
+          </div></div></div></div>
+        </form>
+      </div></div></div></div>
+    </div>
+    <div class="drawer-footer">
+      <button type="button" class="btn">Cancel</button>
+      <button type="button" class="btn btn-primary">Save</button>
+    </div>
+  </div>
+</body>
+</html>`;
+
+const SWITCH_LABEL_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px; background: #fff; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+    .form-row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 24px; }
+    .lbl-wrap {
+      width: 96px; font-size: 14px; line-height: 22px; text-align: right; color: #111827;
+    }
+    .lbl-single {
+      width: 140px; height: 32px; line-height: 32px; font-size: 14px; text-align: right; color: #111827;
+    }
+    .ctrl-wrap { height: 32px; display: flex; align-items: center; }
+    .sw {
+      width: 44px; height: 22px; border-radius: 11px; border: none;
+      background: #1677ff; position: relative; padding: 0;
+    }
+  </style>
+</head>
+<body>
+  <form>
+    <div class="form-row">
+      <label for="sw-bad" class="lbl-wrap">展示优化开启状态：</label>
+      <div class="ctrl-wrap">
+        <button id="sw-bad" type="button" role="switch" aria-checked="true" class="sw"></button>
+      </div>
+    </div>
+    <div class="form-row">
+      <label for="sw-good" class="lbl-single">启用状态：</label>
+      <div class="ctrl-wrap">
+        <button id="sw-good" type="button" role="switch" aria-checked="true" class="sw"></button>
+      </div>
+    </div>
+  </form>
+</body>
+</html>`;
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0];
+    const routes: Record<string, string> = {
+      '/cjk-contrast': CJK_CONTRAST_HTML,
+      '/flex-wrap-toolbar': FLEX_WRAP_TOOLBAR_HTML,
+      '/vertical-form-tp': VERTICAL_FORM_DRIFT_TP_HTML,
+      '/sweep-transition-clean': SWEEP_TRANSITION_CLEAN_HTML,
+      '/sweep-static-tp': SWEEP_STATIC_FRACTURE_TP_HTML,
+      '/tabpanel-drawer': TABPANEL_DRAWER_HTML,
+      '/switch-label': SWITCH_LABEL_HTML,
+    };
+    const html = routes[path];
+    if (html) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html);
+      return;
+    }
+    res.writeHead(404);
+    res.end('Not Found');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Failed to bind test server');
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+describe('v0.9.1 P2 dogfood root-cause fixes', () => {
+  it('P2-1: avoids 12px thin-stroke CJK AA contrast FP while firing on genuine low-contrast CJK pairs', async () => {
+    const res = await scanUrls({
+      urls: [`${baseUrl}/cjk-contrast`],
+      viewports: [{ id: 'desk', label: 'Desk', width: 1024, height: 600 }],
+      captureScreenshots: 'never',
+    });
+    const findings = res.results[0].analysis.findings.filter((f) => f.rule === 'low-contrast-text');
+    const selectors = findings.map((f) => f.subject.selector);
+    expect(selectors).not.toContain('#cjk-pass');
+    expect(selectors).toContain('#cjk-low-gray');
+    expect(selectors).toContain('#cjk-red-on-red');
+  }, 60_000);
+
+  it('P2-2A: suppresses flex-wrap cross-row heterogeneous button-vs-select X-rail FP while preserving vertical form X-rail drift TP', async () => {
+    const fpRes = await scanUrls({
+      urls: [`${baseUrl}/flex-wrap-toolbar`],
+      viewports: [{ id: 'compact', label: 'Compact', width: 1024, height: 768 }],
+      captureScreenshots: 'never',
+    });
+    const resetDrifts = fpRes.results[0].analysis.findings.filter(
+      (f) => f.rule === 'x-rail-left-drift' && f.subject.selector === '#reset-btn',
+    );
+    expect(resetDrifts).toEqual([]);
+
+    const tpRes = await scanUrls({
+      urls: [`${baseUrl}/vertical-form-tp`],
+      viewports: [{ id: 'compact', label: 'Compact', width: 1024, height: 768 }],
+      captureScreenshots: 'never',
+    });
+    const formDrifts = tpRes.results[0].analysis.findings.filter(
+      (f) => f.rule === 'x-rail-left-drift' && f.subject.selector === '#v-submit',
+    );
+    expect(formDrifts.length).toBeGreaterThanOrEqual(1);
+  }, 60_000);
+
+  it('P2-2B: waits for short CSS layout transitions during responsive-sweep while still catching genuine static 1024px fractures', async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await ctx.newPage();
+
+      await page.goto(`${baseUrl}/sweep-transition-clean`, { waitUntil: 'domcontentloaded' });
+      const cleanSweep = await runResponsiveSweep(page, {
+        baseWidths: [1200, 1024, 768],
+        height: 900,
+      });
+      expect(cleanSweep.analysis.fractures).toEqual([]);
+
+      await page.goto(`${baseUrl}/sweep-static-tp`, { waitUntil: 'domcontentloaded' });
+      const tpSweep = await runResponsiveSweep(page, {
+        baseWidths: [1200, 1024, 768],
+        height: 900,
+      });
+      expect(tpSweep.analysis.fractures.length).toBeGreaterThanOrEqual(1);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
+
+  it('P2-3A: classifies deeply nested TabPanel form drawer with preceding disabled summary fields as drawer-form', async () => {
+    const res = await scanUrls({
+      urls: [`${baseUrl}/tabpanel-drawer`],
+      viewports: [{ id: 'desk', label: 'Desk', width: 1440, height: 900 }],
+      coverageMode: 'enhanced',
+      captureScreenshots: 'never',
+      analyzerOptions: { advisories: 'craft' },
+    });
+    const obs = res.results[0].consistencyObservations ?? [];
+    expect(obs.length).toBeGreaterThanOrEqual(1);
+    expect(obs[0].archetype).toBe('drawer-form');
+    expect(obs[0].logicalSlot).toBe('footer-end');
+  }, 60_000);
+
+  it('P2-3B: catches 2-line wrapped label beside 22px [role="switch"] while keeping single-line aligned Switch label at 0 FP', async () => {
+    const res = await scanUrls({
+      urls: [`${baseUrl}/switch-label`],
+      viewports: [{ id: 'desk', label: 'Desk', width: 1024, height: 600 }],
+      captureScreenshots: 'never',
+    });
+    const misalign = res.results[0].analysis.findings.filter(
+      (f) => f.rule === 'form-label-control-misalign',
+    );
+    expect(misalign.some((f) => f.anchor.selector === '#sw-bad')).toBe(true);
+    expect(misalign.some((f) => f.anchor.selector === '#sw-good')).toBe(false);
+  }, 60_000);
+
+  it('P2-3C: formats vertical form-label-control-misalign badge as dy:+6px and renders all redline badges in a dedicated topmost pass', () => {
+    const atom: VisualAtom = {
+      id: 'A-1',
+      kind: 'control',
+      subKind: 'label',
+      tag: 'label',
+      label: 'label "Field"',
+      selector: '#lbl',
+      regionId: 'r1',
+      ancestorAtomIds: [],
+      rect: makeBoxRect(40, 100, 140, 144),
+    };
+    const field: VisualAtom = {
+      id: 'A-2',
+      kind: 'control',
+      subKind: 'field',
+      tag: 'input',
+      label: 'input "Field"',
+      selector: '#fld',
+      regionId: 'r1',
+      ancestorAtomIds: [],
+      rect: makeBoxRect(150, 100, 350, 132),
+    };
+    const formFinding: LayoutFinding = {
+      id: 'F-1',
+      rule: 'form-label-control-misalign',
+      axis: 'y',
+      severity: 'error',
+      subject: atom,
+      anchor: field,
+      deltaPx: 6,
+      crossRegion: false,
+      message: 'Misaligned',
+      spacingMetrics: {
+        kind: 'gap',
+        direction: 'vertical',
+        measuredPx: 6,
+        expectedPx: 0,
+        highlightRect: atom.rect,
+        unit: 'px',
+      },
+    };
+    expect(formatOverlayFindingBadge(formFinding, 'px')).toBe('F-1 dy:+6px');
+
+    // Verify topmost badge pass: finding 2's blue anchor box edge crosses directly through finding 1's badge!
+    const width = 320;
+    const height = 220;
+    const blank: PixelImage = {
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4).fill(255),
+    };
+    const dto: OverlayDto = {
+      unit: 'px',
+      hudTitle: 'UI Caliper',
+      metrics: {
+        gridScore: 80,
+        strongXRails: 1,
+        strongYRails: 1,
+        findingCount: 2,
+        totalAtoms: 4,
+      },
+      xRails: [],
+      yRails: [],
+      findings: [
+        {
+          id: 'F-1',
+          rule: 'element-overlap',
+          axis: 'spacing',
+          severity: 'error',
+          deltaPx: 10,
+          badgeText: 'F-1 overlap (+10px)',
+          anchorRect: makeBoxRect(40, 100, 120, 140),
+          subjectRect: makeBoxRect(60, 100, 160, 140),
+          spacingMetrics: {
+            kind: 'overlap',
+            measuredPx: 400,
+            expectedPx: 0,
+            highlightRect: makeBoxRect(60, 100, 120, 140),
+            unit: 'px',
+          },
+        },
+        {
+          id: 'F-2',
+          rule: 'element-overlap',
+          axis: 'spacing',
+          severity: 'error',
+          deltaPx: 12,
+          badgeText: 'F-2 overlap (+12px)',
+          // Anchor box top edge at y=86 cuts straight through F-1's badge (placed above y=100, around y=83..96)!
+          anchorRect: makeBoxRect(20, 86, 260, 160),
+          subjectRect: makeBoxRect(180, 120, 250, 155),
+          spacingMetrics: {
+            kind: 'overlap',
+            measuredPx: 400,
+            expectedPx: 0,
+            highlightRect: makeBoxRect(180, 120, 250, 155),
+            unit: 'px',
+          },
+        },
+      ],
+    };
+
+    const painted = drawRedlineOnPixelImage(blank, dto, {
+      scaleFactor: 1,
+      showGlobalRails: false,
+      showHud: false,
+    });
+    // Scan the row y=86 across F-1's badge X range (x=60..140): must contain ONLY red badge fill (220,38,38)
+    // or pure white glyph text (255,255,255) — ZERO blue anchor stroke pixels (37,99,235)!
+    let redOrWhiteCount = 0;
+    let blueStrokeCount = 0;
+    for (let x = 62; x <= 140; x++) {
+      const idx = (86 * width + x) * 4;
+      const r = painted.data[idx];
+      const g = painted.data[idx + 1];
+      const b = painted.data[idx + 2];
+      if ((r === 220 && g === 38 && b === 38) || (r === 255 && g === 255 && b === 255)) {
+        redOrWhiteCount++;
+      }
+      if (b > r + 40) {
+        blueStrokeCount++;
+      }
+    }
+    expect(redOrWhiteCount).toBeGreaterThan(60);
+    expect(blueStrokeCount).toBe(0);
+  });
+});

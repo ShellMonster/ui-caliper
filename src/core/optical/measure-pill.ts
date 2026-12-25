@@ -22,6 +22,7 @@ export interface PillOpticalDetailedMeasurement {
   readonly metrics: OpticalTextMetrics;
   readonly measuredFgRgb?: Rgb;
   readonly measuredBgRgb: Rgb;
+  readonly bgUniformSolid: boolean;
 }
 
 /**
@@ -250,6 +251,7 @@ export function measurePillOpticalDetails(
     },
     measuredFgRgb: textV.contrastFgRgb,
     measuredBgRgb: pillBg,
+    bgUniformSolid: wall.bgUniformSolid,
   };
 }
 

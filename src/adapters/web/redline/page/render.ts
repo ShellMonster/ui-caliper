@@ -89,6 +89,14 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
   const clipRight = focusClip ? focusClip.x + focusClip.width : vw;
   const clipBottom = focusClip ? focusClip.y + focusClip.height : vh;
   const placedBadges: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const badgeQueue: Array<{
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+    readonly h: number;
+    readonly label: string;
+    readonly strokeColor: string;
+  }> = [];
 
   const placeBrowserBadge = (
     anchorX: number,
@@ -484,7 +492,7 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
       }
     }
 
-    // Monospace pixel delta badge (kept strictly inside focusClip; precomputed in buildOverlayDto)
+    // Queue monospace pixel delta badge for topmost pass AFTER all highlight boxes/outlines
     ctx.setLineDash([]);
     const label = f.badgeText;
     ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -495,11 +503,22 @@ export function renderRailCanvasOverlayInBrowser(payload: OverlayRenderPayload):
     const refBox = f.opticalMetrics ? f.opticalMetrics.pillRect : f.subjectRect;
     const pos = placeBrowserBadge(refBox.left, refBox.top, refBox.bottom, badgeW, badgeH);
     placedBadges.push({ x: pos.x, y: pos.y, w: badgeW, h: badgeH });
+    badgeQueue.push({ x: pos.x, y: pos.y, w: badgeW, h: badgeH, label, strokeColor });
+    ctx.restore();
+  }
 
-    ctx.fillStyle = strokeColor;
-    ctx.fillRect(pos.x, pos.y, badgeW, badgeH);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(label, pos.x + padX, pos.y + 13);
+  // 2b. Dedicated topmost badge pass AFTER all highlight boxes/outlines so borders never strike through text
+  if (badgeQueue.length > 0) {
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    for (let i = 0; i < badgeQueue.length; i++) {
+      const b = badgeQueue[i];
+      ctx.fillStyle = b.strokeColor;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(b.label, b.x + 6, b.y + 13);
+    }
     ctx.restore();
   }
 
