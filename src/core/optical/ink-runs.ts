@@ -1,7 +1,7 @@
 import type { PixelImage } from '../png-codec.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { PillContourBounds } from './contour.js';
-import { isInBadgeMask, rgbDistSqAt, type OpticalRun } from './primitives.js';
+import { isInBadgeMask, type OpticalRun } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
 export interface SeparatedInkRuns {
@@ -40,6 +40,11 @@ export function extractAndSeparateInkRuns(
     hasBadgeMasks,
   } = wall;
   const { rowSafeLeft, rowSafeRight, effectiveRadiusPx } = contour;
+  const imgData = img.data;
+  const imgW = img.width;
+  const bgR = pillBg[0];
+  const bgG = pillBg[1];
+  const bgB = pillBg[2];
 
   const computeZoneP95Dist = (
     colStart: number,
@@ -56,9 +61,12 @@ export function extractAndSeparateInkRuns(
       const y = scanTop + row;
       const rL = Math.max(xMin, rowSafeLeft[row]);
       const rR = Math.min(xMax, rowSafeRight[row]);
-      for (let x = rL; x < rR; x++) {
+      for (let x = rL, pIdx = (y * imgW + rL) * 4; x < rR; x++, pIdx += 4) {
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-        const dSq = rgbDistSqAt(img, x, y, pillBg);
+        const dr = imgData[pIdx] - bgR;
+        const dg = imgData[pIdx + 1] - bgG;
+        const db = imgData[pIdx + 2] - bgB;
+        const dSq = dr * dr + dg * dg + db * db;
         if (dSq >= minDistSq) {
           hist[Math.min(442, Math.round(Math.sqrt(dSq)))]++;
           count++;
@@ -119,9 +127,12 @@ export function extractAndSeparateInkRuns(
       const y = scanTop + row;
       const rL = Math.max(xMin, rowSafeLeft[row]);
       const rR = Math.min(xMax, rowSafeRight[row]);
-      for (let x = rL; x < rR; x++) {
+      for (let x = rL, pIdx = (y * imgW + rL) * 4; x < rR; x++, pIdx += 4) {
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-        if (rgbDistSqAt(img, x, y, pillBg) >= thresholdSq) {
+        const dr = imgData[pIdx] - bgR;
+        const dg = imgData[pIdx + 1] - bgG;
+        const db = imgData[pIdx + 2] - bgB;
+        if (dr * dr + dg * dg + db * db >= thresholdSq) {
           const idx = x - xMin;
           colCounts[idx]++;
           if (colMin[idx] === -1) colMin[idx] = y;

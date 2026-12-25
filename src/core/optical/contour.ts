@@ -2,7 +2,7 @@ import { wcagContrastRatio } from '../geometry.js';
 import type { PixelImage } from '../png-codec.js';
 import { sdRoundedBox } from '../spatial-index.js';
 import type { VisualAtom } from '../types/atom.js';
-import { isInBadgeMask, medianRgb, rgbAt, rgbDist, rgbDistSqAt } from './primitives.js';
+import { isInBadgeMask, medianRgb, rgbDist } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
 export interface PillContourBounds {
@@ -77,6 +77,14 @@ export function buildSafeRowContours(
 
   const bgDiffThresholdSq = opts.bgDiffThreshold * opts.bgDiffThreshold;
   const inkDiffThresholdSq = opts.inkDiffThreshold * opts.inkDiffThreshold;
+  const imgData = img.data;
+  const imgW = img.width;
+  const outR = outerBg[0];
+  const outG = outerBg[1];
+  const outB = outerBg[2];
+  const bgR = pillBg[0];
+  const bgG = pillBg[1];
+  const bgB = pillBg[2];
   for (let row = 0; row < scanH; row++) {
     const y = scanTop + row;
     let rLeft = scanLeft;
@@ -112,16 +120,23 @@ export function buildSafeRowContours(
       }
     }
     if (hasDistinctSurface) {
+      const rowOff = y * imgW;
       let foundL = -1;
-      for (let x = pillLeftPx; x < pillRightPx; x++) {
-        if (rgbDistSqAt(img, x, y, outerBg) >= bgDiffThresholdSq) {
+      for (let x = pillLeftPx, idx = (rowOff + pillLeftPx) * 4; x < pillRightPx; x++, idx += 4) {
+        const dr = imgData[idx] - outR;
+        const dg = imgData[idx + 1] - outG;
+        const db = imgData[idx + 2] - outB;
+        if (dr * dr + dg * dg + db * db >= bgDiffThresholdSq) {
           foundL = x;
           break;
         }
       }
       let foundR = -1;
-      for (let x = pillRightPx - 1; x >= pillLeftPx; x--) {
-        if (rgbDistSqAt(img, x, y, outerBg) >= bgDiffThresholdSq) {
+      for (let x = pillRightPx - 1, idx = (rowOff + pillRightPx - 1) * 4; x >= pillLeftPx; x--, idx -= 4) {
+        const dr = imgData[idx] - outR;
+        const dg = imgData[idx + 1] - outG;
+        const db = imgData[idx + 2] - outB;
+        if (dr * dr + dg * dg + db * db >= bgDiffThresholdSq) {
           foundR = x + 1;
           break;
         }
@@ -138,12 +153,22 @@ export function buildSafeRowContours(
       if (hasAnyHorizBorder && inCornerZone) {
         let innerL = foundL;
         const limitL = Math.min(foundR, foundL + maxCornerWalkPx);
-        while (innerL < limitL && rgbDistSqAt(img, innerL, y, pillBg) >= bgDiffThresholdSq) {
+        while (innerL < limitL) {
+          const idx = (rowOff + innerL) * 4;
+          const dr = imgData[idx] - bgR;
+          const dg = imgData[idx + 1] - bgG;
+          const db = imgData[idx + 2] - bgB;
+          if (dr * dr + dg * dg + db * db < bgDiffThresholdSq) break;
           innerL++;
         }
         let innerR = foundR;
         const limitR = Math.max(innerL, foundR - maxCornerWalkPx);
-        while (innerR > limitR && rgbDistSqAt(img, innerR - 1, y, pillBg) >= bgDiffThresholdSq) {
+        while (innerR > limitR) {
+          const idx = (rowOff + innerR - 1) * 4;
+          const dr = imgData[idx] - bgR;
+          const dg = imgData[idx + 1] - bgG;
+          const db = imgData[idx + 2] - bgB;
+          if (dr * dr + dg * dg + db * db < bgDiffThresholdSq) break;
           innerR--;
         }
         if (innerL >= limitL || innerR <= limitR) {
@@ -177,35 +202,45 @@ export function buildSafeRowContours(
     const edgeZoneX = Math.min(Math.floor(scanW * 0.2), Math.ceil(3.5 * s));
     const maxStripThick = Math.max(2, Math.ceil(2.5 * s));
 
-    const intHist = new Uint32Array(443);
-    let intCount = 0;
-    const intRowStart = Math.min(scanH, edgeZoneY);
-    const intRowEnd = Math.max(intRowStart, scanH - edgeZoneY);
-    for (let row = intRowStart; row < intRowEnd; row++) {
-      const y = scanTop + row;
-      const rL = rowSafeLeft[row] + edgeZoneX;
-      const rR = rowSafeRight[row] - edgeZoneX;
-      for (let x = rL; x < rR; x++) {
-        if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-        const dSq = rgbDistSqAt(img, x, y, pillBg);
-        if (dSq >= inkDiffThresholdSq) {
-          intHist[Math.min(442, Math.round(Math.sqrt(dSq)))]++;
-          intCount++;
+    // Compute interiorP95 lazily: only needed if an actual >=72% uniform rim strip is found.
+    let cachedInteriorP95: number | undefined;
+    const getInteriorP95 = (): number => {
+      if (cachedInteriorP95 !== undefined) return cachedInteriorP95;
+      const intHist = new Uint32Array(443);
+      let intCount = 0;
+      const intRowStart = Math.min(scanH, edgeZoneY);
+      const intRowEnd = Math.max(intRowStart, scanH - edgeZoneY);
+      for (let row = intRowStart; row < intRowEnd; row++) {
+        const y = scanTop + row;
+        const rL = rowSafeLeft[row] + edgeZoneX;
+        const rR = rowSafeRight[row] - edgeZoneX;
+        for (let x = rL, idx = (y * imgW + rL) * 4; x < rR; x++, idx += 4) {
+          if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
+          const dr = imgData[idx] - bgR;
+          const dg = imgData[idx + 1] - bgG;
+          const db = imgData[idx + 2] - bgB;
+          const dSq = dr * dr + dg * dg + db * db;
+          if (dSq >= inkDiffThresholdSq) {
+            intHist[Math.min(442, Math.round(Math.sqrt(dSq)))]++;
+            intCount++;
+          }
         }
       }
-    }
-    let interiorP95 = 0;
-    if (intCount > 0) {
-      const target = Math.max(1, Math.ceil(intCount * 0.95));
-      let acc = 0;
-      for (let b = 0; b <= 442; b++) {
-        acc += intHist[b];
-        if (acc >= target) {
-          interiorP95 = b;
-          break;
+      let p95 = 0;
+      if (intCount > 0) {
+        const target = Math.max(1, Math.ceil(intCount * 0.95));
+        let acc = 0;
+        for (let b = 0; b <= 442; b++) {
+          acc += intHist[b];
+          if (acc >= target) {
+            p95 = b;
+            break;
+          }
         }
       }
-    }
+      cachedInteriorP95 = p95;
+      return p95;
+    };
 
     const inspectHorizRow = (row: number) => {
       if (row < 0 || row >= scanH) {
@@ -222,15 +257,19 @@ export function buildSafeRowContours(
       let inkCount = 0;
       const samples: [number, number, number][] = [];
       const sampleStride = Math.max(1, Math.floor(safeW / 32));
-      for (let x = rL; x < rR; x++) {
+      for (let x = rL, idx = (y * imgW + rL) * 4; x < rR; x++, idx += 4) {
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
         validW++;
-        const rgb = rgbAt(img, x, y);
-        const dist = rgbDist(rgb, pillBg);
-        if (dist >= opts.inkDiffThreshold) {
+        const r = imgData[idx];
+        const g = imgData[idx + 1];
+        const b = imgData[idx + 2];
+        const dr = r - bgR;
+        const dg = g - bgG;
+        const db = b - bgB;
+        if (dr * dr + dg * dg + db * db >= inkDiffThresholdSq) {
           inkCount++;
           if (samples.length < 32 && (x - rL) % sampleStride === 0) {
-            samples.push(rgb);
+            samples.push([r, g, b]);
           }
         }
       }
@@ -238,10 +277,15 @@ export function buildSafeRowContours(
         return { safeW: validW, coverage: 0, uniform: false, stripDist: 0, stripContrast: 1 };
       }
       if (samples.length < 4) {
-        for (let x = rL; x < rR && samples.length < 16; x++) {
+        for (let x = rL, idx = (y * imgW + rL) * 4; x < rR && samples.length < 16; x++, idx += 4) {
           if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-          const rgb = rgbAt(img, x, y);
-          if (rgbDist(rgb, pillBg) >= opts.inkDiffThreshold) samples.push(rgb);
+          const r = imgData[idx];
+          const g = imgData[idx + 1];
+          const b = imgData[idx + 2];
+          const dr = r - bgR;
+          const dg = g - bgG;
+          const db = b - bgB;
+          if (dr * dr + dg * dg + db * db >= inkDiffThresholdSq) samples.push([r, g, b]);
         }
       }
       const medRgb = medianRgb(samples);
@@ -294,7 +338,7 @@ export function buildSafeRowContours(
           nextInfo1.stripDist < maxStripDist * 0.8 &&
           nextInfo2.coverage < 0.15);
       const isWeakLowContrastRim =
-        maxStripContrast < 2.8 && interiorP95 > 0 && maxStripDist < interiorP95 * 0.65;
+        maxStripContrast < 2.8 && getInteriorP95() > 0 && maxStripDist < getInteriorP95() * 0.65;
       if (hasCleanGapAfter || isWeakLowContrastRim) {
         for (const r of stripRows) {
           rowSafeLeft[r] = 0;
@@ -381,10 +425,16 @@ export function buildSafeRowContours(
         const y = scanTop + row;
         if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
         validH++;
-        const rgb = rgbAt(img, x, y);
-        if (rgbDist(rgb, pillBg) >= opts.inkDiffThreshold) {
+        const idx = (y * imgW + x) * 4;
+        const r = imgData[idx];
+        const g = imgData[idx + 1];
+        const b = imgData[idx + 2];
+        const dr = r - bgR;
+        const dg = g - bgG;
+        const db = b - bgB;
+        if (dr * dr + dg * dg + db * db >= inkDiffThresholdSq) {
           inkCount++;
-          if (samples.length < 24) samples.push(rgb);
+          if (samples.length < 24) samples.push([r, g, b]);
         }
       }
       if (validH < Math.round(8 * s) || inkCount === 0) {
@@ -433,7 +483,7 @@ export function buildSafeRowContours(
       const nextInfo = inspectVertCol(startX + idx * step);
       const hasCleanGapAfter = nextInfo.coverage < 0.15;
       const isWeakLowContrastRim =
-        maxStripContrast < 2.8 && interiorP95 > 0 && maxStripDist < interiorP95 * 0.65;
+        maxStripContrast < 2.8 && getInteriorP95() > 0 && maxStripDist < getInteriorP95() * 0.65;
       if (hasCleanGapAfter || isWeakLowContrastRim) {
         const cutX = fromLeft ? stripCols[stripCols.length - 1] + 1 : stripCols[stripCols.length - 1];
         for (let row = 0; row < scanH; row++) {

@@ -7,7 +7,6 @@ import {
   medianRgb,
   rgbAt,
   rgbDist,
-  rgbDistSqAt,
   type BadgeMask,
 } from './primitives.js';
 
@@ -85,19 +84,43 @@ export function probePillWallAndFill(
   const midXEnd = Math.max(midXStart + 1, rawX1 - Math.floor(rawW * 0.25));
   const midBandW = midXEnd - midXStart;
   const bgDiffThresholdSq = bgDiffThreshold * bgDiffThreshold;
+  const imgData = img.data;
+  const imgW = img.width;
+  const outR = outerBg[0];
+  const outG = outerBg[1];
+  const outB = outerBg[2];
+  const minRowDiff = Math.ceil(midBandW * 0.45);
+  const rowHasSurface = (y: number): boolean => {
+    let diffCount = 0;
+    let idx = (y * imgW + midXStart) * 4;
+    for (let x = midXStart; x < midXEnd; x++, idx += 4) {
+      const dr = imgData[idx] - outR;
+      const dg = imgData[idx + 1] - outG;
+      const db = imgData[idx + 2] - outB;
+      if (dr * dr + dg * dg + db * db >= bgDiffThresholdSq) {
+        if (++diffCount >= minRowDiff) return true;
+      } else if (diffCount + (midXEnd - 1 - x) < minRowDiff) {
+        return false;
+      }
+    }
+    return false;
+  };
 
   let pillTopPx = -1;
   let pillBottomPx = -1;
   for (let y = rawY0; y < rawY1; y++) {
-    let diffCount = 0;
-    for (let x = midXStart; x < midXEnd; x++) {
-      if (rgbDistSqAt(img, x, y, outerBg) >= bgDiffThresholdSq) {
-        diffCount++;
-      }
+    if (rowHasSurface(y)) {
+      pillTopPx = y;
+      break;
     }
-    if (diffCount / midBandW >= 0.45) {
-      if (pillTopPx === -1) pillTopPx = y;
-      pillBottomPx = y + 1;
+  }
+  if (pillTopPx !== -1) {
+    pillBottomPx = pillTopPx + 1;
+    for (let y = rawY1 - 1; y > pillTopPx; y--) {
+      if (rowHasSurface(y)) {
+        pillBottomPx = y + 1;
+        break;
+      }
     }
   }
 
@@ -112,18 +135,38 @@ export function probePillWallAndFill(
       pillBottomPx - Math.floor((pillBottomPx - pillTopPx) * 0.25),
     );
     const midBandH = midYEnd - midYStart;
+    const minColDiff = Math.ceil(midBandH * 0.45);
+    const rowStride = imgW * 4;
+    const colHasSurface = (x: number): boolean => {
+      let diffCount = 0;
+      let idx = (midYStart * imgW + x) * 4;
+      for (let y = midYStart; y < midYEnd; y++, idx += rowStride) {
+        const dr = imgData[idx] - outR;
+        const dg = imgData[idx + 1] - outG;
+        const db = imgData[idx + 2] - outB;
+        if (dr * dr + dg * dg + db * db >= bgDiffThresholdSq) {
+          if (++diffCount >= minColDiff) return true;
+        } else if (diffCount + (midYEnd - 1 - y) < minColDiff) {
+          return false;
+        }
+      }
+      return false;
+    };
     let foundLeft = -1;
     let foundRight = -1;
     for (let x = rawX0; x < rawX1; x++) {
-      let diffCount = 0;
-      for (let y = midYStart; y < midYEnd; y++) {
-        if (rgbDistSqAt(img, x, y, outerBg) >= bgDiffThresholdSq) {
-          diffCount++;
-        }
+      if (colHasSurface(x)) {
+        foundLeft = x;
+        break;
       }
-      if (diffCount / midBandH >= 0.45) {
-        if (foundLeft === -1) foundLeft = x;
-        foundRight = x + 1;
+    }
+    if (foundLeft !== -1) {
+      foundRight = foundLeft + 1;
+      for (let x = rawX1 - 1; x > foundLeft; x--) {
+        if (colHasSurface(x)) {
+          foundRight = x + 1;
+          break;
+        }
       }
     }
     if (foundLeft !== -1 && foundRight - foundLeft >= Math.round(18 * s)) {

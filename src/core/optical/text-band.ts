@@ -4,7 +4,7 @@ import type { VisualAtom } from '../types/atom.js';
 import type { CoordUnit } from '../types/base.js';
 import type { PillContourBounds } from './contour.js';
 import { minimumContrastRatio, resolveBinnedContrastOutcome } from './contrast-wcag.js';
-import { isInBadgeMask, rgbDistSqAt, type Rgb } from './primitives.js';
+import { isInBadgeMask, type Rgb } from './primitives.js';
 import type { PillWallInfo } from './wall.js';
 
 export interface VerticalBandMeasurement {
@@ -60,6 +60,9 @@ export function measureVerticalBounds(
   const inkThresholdSq = inkThreshold * inkThreshold;
   const imgData = img.data;
   const imgW = img.width;
+  const bgR = pillBg[0];
+  const bgG = pillBg[1];
+  const bgB = pillBg[2];
 
   for (let row = 0; row < scanH; row++) {
     const y = scanTop + row;
@@ -70,9 +73,12 @@ export function measureVerticalBounds(
     let rowFirstX = -1;
     let rowLastX = -1;
     let lastBin = -1;
-    for (let x = xStart; x < xEnd; x++) {
+    for (let x = xStart, pIdx = (y * imgW + xStart) * 4; x < xEnd; x++, pIdx += 4) {
       if (hasBadgeMasks && isInBadgeMask(badgeMasks, x, y)) continue;
-      const distSq = rgbDistSqAt(img, x, y, pillBg);
+      const dr = imgData[pIdx] - bgR;
+      const dg = imgData[pIdx + 1] - bgG;
+      const db = imgData[pIdx + 2] - bgB;
+      const distSq = dr * dr + dg * dg + db * db;
       if (distSq >= inkThresholdSq) {
         rowCount++;
         if (rowFirstX === -1) rowFirstX = x;
@@ -84,7 +90,6 @@ export function measureVerticalBounds(
             lastBin = bin;
           }
           if (!inkBins[bin] || distSq > inkBins[bin].distSq) {
-            const pIdx = (y * imgW + x) * 4;
             inkBins[bin] = { distSq, rgb: [imgData[pIdx], imgData[pIdx + 1], imgData[pIdx + 2]] };
           }
         }
