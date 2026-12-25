@@ -861,6 +861,60 @@ describe('Architecture & SSOT Permanent Guards', () => {
       expect(bypasses.some((v) => v.includes('report/ver-bracket.ts') && v.includes('detectorVersion'))).toBe(true);
       expect(bypasses.some((v) => v.includes('report/ver-computed.ts') && v.includes('detectorVersion'))).toBe(true);
       expect(bypasses.some((v) => v.includes('report/ver-class.ts') && v.includes('detectorVersion'))).toBe(true);
+
+      // Lexical scope stack precision (4 positive/negative pairs):
+      for (const rel of [
+        'test/new-case.test.ts',
+        'test/track3/node/v092-deep.test.ts',
+        'src/core/proc-alias.ts',
+        'src/core/proc-computed.ts',
+        'src/runtime/fs-bracket.ts',
+        'src/runtime/fs-alias.ts',
+        'src/report/ver-bracket.ts',
+        'src/report/ver-computed.ts',
+        'src/report/ver-class.ts',
+      ]) {
+        rmSync(join(tmpRoot, rel));
+      }
+      expect(violations(tmpRoot)).toEqual([]);
+
+      // (1) Outer k="detectorVersion" shadowed by later inner function k="title" must still flag outer meta
+      write(
+        'src/report/scope-outer-bad.ts',
+        'const k = "detectorVersion";\nexport const meta = { [k]: "0.9.2" };\nexport function title() { const k = "title"; return k; }\n',
+      );
+      // (2) Outer k="title" with inner k="detectorVersion" must NOT false-positive on outer meta
+      write(
+        'src/report/scope-outer-clean.ts',
+        'const k = "title";\nexport const meta = { [k]: "0.9.2" };\nexport function inner() { const k = "detectorVersion"; return k; }\n',
+      );
+      // (3) import { constants as values } from "node:fs" shadowed by function param values must NOT false-positive,
+      // while unshadowed outer/sibling usage still flags
+      write(
+        'src/runtime/scope-param-shadow.ts',
+        'import { constants as values } from "node:fs";\nexport const keep = Boolean(values);\nexport function pick(values: number[], i: number) { return values[i]; }\n',
+      );
+      write(
+        'src/runtime/scope-param-unshadowed.ts',
+        'import { constants as values } from "node:fs";\nexport function leak(i: string) { return (values as unknown as Record<string, number>)[i]; }\n',
+      );
+      // (4) Lexical const v = "0.9.2" as const used as detectorVersion value must flag; imported UI_CALIPER_VERSION stays clean
+      write(
+        'src/report/scope-const-val-bad.ts',
+        'const v = "0.9.2" as const;\nexport const meta = { detectorVersion: v };\n',
+      );
+      write(
+        'src/report/scope-const-val-clean.ts',
+        'import { UI_CALIPER_VERSION } from "../core/version.js";\nexport const meta = { detectorVersion: UI_CALIPER_VERSION };\n',
+      );
+
+      const scoped = violations(tmpRoot);
+      expect(scoped.some((v) => v.includes('report/scope-outer-bad.ts') && v.includes('detectorVersion'))).toBe(true);
+      expect(scoped.some((v) => v.includes('report/scope-const-val-bad.ts') && v.includes('detectorVersion'))).toBe(true);
+      expect(scoped.some((v) => v.includes('runtime/scope-param-unshadowed.ts') && v.includes('dynamic fs.constants'))).toBe(true);
+      expect(scoped.some((v) => v.includes('report/scope-outer-clean.ts'))).toBe(false);
+      expect(scoped.some((v) => v.includes('runtime/scope-param-shadow.ts'))).toBe(false);
+      expect(scoped.some((v) => v.includes('report/scope-const-val-clean.ts'))).toBe(false);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

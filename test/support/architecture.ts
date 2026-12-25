@@ -118,11 +118,6 @@ function unwrapExpr(expr: ts.Expression): ts.Expression {
   return cur
 }
 
-function isStaticStringLiteral(expr: ts.Expression): boolean {
-  const cur = unwrapExpr(expr)
-  return ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)
-}
-
 function loadRegisteredPrograms(root: string): Set<string> {
   const linkerPath = join(root, 'scripts', 'link-browser.cjs')
   if (!existsSync(linkerPath)) return new Set()
@@ -229,23 +224,49 @@ export function violations(root:string) {
       report('triple slash reference')
     const isRegisteredProgram = registeredPrograms.has(id)
     const isRequestModule = /^interfaces\/(requests\/|request-schema\.ts$)/.test(id)
-    const fsNamespaceAliases = new Set<string>()
-    const fsConstantsAliases = new Set<string>(['constants', 'fsConstants'])
-    const staticStringBindings = new Map<string, string>()
 
+    type ScopeBinding =
+      | { readonly kind: 'string'; readonly value: string }
+      | { readonly kind: 'fs-namespace' }
+      | { readonly kind: 'fs-constants' }
+      | { readonly kind: 'other' }
+
+    const scopes: Array<Map<string, ScopeBinding>> = []
+    const currentScope = () => scopes[scopes.length - 1]!
+    const lookupBinding = (name: string): ScopeBinding | undefined => {
+      for (let i = scopes.length - 1; i >= 0; i--) {
+        const hit = scopes[i]!.get(name)
+        if (hit !== undefined) return hit
+      }
+      return undefined
+    }
+    const bindPatternOther = (name: ts.BindingName, target: Map<string, ScopeBinding>) => {
+      if (ts.isIdentifier(name)) {
+        target.set(name.text, { kind: 'other' })
+      } else {
+        for (const el of name.elements) {
+          if (ts.isOmittedExpression(el)) continue
+          bindPatternOther(el.name, target)
+        }
+      }
+    }
     const getStaticString = (expr: ts.Expression): string | null => {
       const cur = unwrapExpr(expr)
       if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) return cur.text
-      if (ts.isIdentifier(cur)) return staticStringBindings.get(cur.text) ?? null
+      if (ts.isIdentifier(cur)) {
+        const binding = lookupBinding(cur.text)
+        return binding?.kind === 'string' ? binding.value : null
+      }
       return null
     }
+    const isResolvedStaticString = (expr: ts.Expression): boolean => getStaticString(expr) !== null
     const isFsNamespaceExpr = (expr: ts.Expression): boolean => {
       const cur = unwrapExpr(expr)
-      return ts.isIdentifier(cur) && fsNamespaceAliases.has(cur.text)
+      return ts.isIdentifier(cur) && lookupBinding(cur.text)?.kind === 'fs-namespace'
     }
     const isFsConstantsExpr = (expr: ts.Expression): boolean => {
       const cur = unwrapExpr(expr)
-      if (ts.isIdentifier(cur)) return fsConstantsAliases.has(cur.text)
+      if (ts.isIdentifier(cur)) return lookupBinding(cur.text)?.kind === 'fs-constants'
       if (ts.isPropertyAccessExpression(cur) && cur.name.text === 'constants') {
         return isFsNamespaceExpr(cur.expression)
       }
@@ -256,7 +277,9 @@ export function violations(root:string) {
     }
     const isProcessExpr = (expr: ts.Expression): boolean => {
       const cur = unwrapExpr(expr)
-      if (ts.isIdentifier(cur) && cur.text === 'process') return true
+      if (ts.isIdentifier(cur) && cur.text === 'process') {
+        return lookupBinding('process') === undefined
+      }
       if (
         ts.isPropertyAccessExpression(cur) &&
         cur.name.text === 'process' &&
@@ -273,51 +296,95 @@ export function violations(root:string) {
       if (ts.isComputedPropertyName(name)) return getStaticString(name.expression) === 'detectorVersion'
       return false
     }
-
-    // Pre-collect static string const bindings and fs / fs.constants aliases within this file
-    const collectAliases = (node: ts.Node) => {
-      if (ts.isImportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
-        const mod = node.moduleSpecifier.text
-        if (mod === 'node:fs' || mod === 'node:fs/promises') {
-          const ic = node.importClause
-          if (ic?.name) fsNamespaceAliases.add(ic.name.text)
+    const classifyVarDecl = (decl: ts.VariableDeclaration, target: Map<string, ScopeBinding>) => {
+      if (!decl.initializer) {
+        bindPatternOther(decl.name, target)
+        return
+      }
+      if (ts.isIdentifier(decl.name)) {
+        const strVal = getStaticString(decl.initializer)
+        if (strVal !== null) {
+          target.set(decl.name.text, { kind: 'string', value: strVal })
+        } else if (isFsNamespaceExpr(decl.initializer)) {
+          target.set(decl.name.text, { kind: 'fs-namespace' })
+        } else if (isFsConstantsExpr(decl.initializer)) {
+          target.set(decl.name.text, { kind: 'fs-constants' })
+        } else {
+          target.set(decl.name.text, { kind: 'other' })
+        }
+      } else if (ts.isObjectBindingPattern(decl.name)) {
+        const fromFs = isFsNamespaceExpr(decl.initializer)
+        for (const el of decl.name.elements) {
+          const propName = el.propertyName
+            ? ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)
+              ? el.propertyName.text
+              : ts.isComputedPropertyName(el.propertyName)
+                ? getStaticString(el.propertyName.expression)
+                : null
+            : ts.isIdentifier(el.name)
+              ? el.name.text
+              : null
+          if (fromFs && propName === 'constants' && ts.isIdentifier(el.name)) {
+            target.set(el.name.text, { kind: 'fs-constants' })
+          } else {
+            bindPatternOther(el.name, target)
+          }
+        }
+      } else {
+        bindPatternOther(decl.name, target)
+      }
+    }
+    const registerBlockStatements = (
+      stmts: ts.NodeArray<ts.Statement>,
+      target: Map<string, ScopeBinding>,
+    ) => {
+      // Pass 1: imports, function/class declarations, and non-const declarations (lexical shadowing)
+      for (const stmt of stmts) {
+        if (ts.isImportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteralLike(stmt.moduleSpecifier)) {
+          const mod = stmt.moduleSpecifier.text
+          const isFs = mod === 'node:fs' || mod === 'node:fs/promises'
+          const ic = stmt.importClause
+          if (ic?.name) {
+            target.set(ic.name.text, isFs ? { kind: 'fs-namespace' } : { kind: 'other' })
+          }
           if (ic?.namedBindings) {
             if (ts.isNamespaceImport(ic.namedBindings)) {
-              fsNamespaceAliases.add(ic.namedBindings.name.text)
+              target.set(
+                ic.namedBindings.name.text,
+                isFs ? { kind: 'fs-namespace' } : { kind: 'other' },
+              )
             } else if (ts.isNamedImports(ic.namedBindings)) {
               for (const el of ic.namedBindings.elements) {
                 const importedName = el.propertyName ? el.propertyName.text : el.name.text
-                if (importedName === 'constants') fsConstantsAliases.add(el.name.text)
+                target.set(
+                  el.name.text,
+                  isFs && importedName === 'constants'
+                    ? { kind: 'fs-constants' }
+                    : { kind: 'other' },
+                )
               }
             }
           }
-        }
-      }
-      if (ts.isVariableDeclaration(node) && node.initializer) {
-        const strVal = getStaticString(node.initializer)
-        if (ts.isIdentifier(node.name)) {
-          if (strVal !== null) staticStringBindings.set(node.name.text, strVal)
-          if (isFsNamespaceExpr(node.initializer)) fsNamespaceAliases.add(node.name.text)
-          if (isFsConstantsExpr(node.initializer)) fsConstantsAliases.add(node.name.text)
-        } else if (ts.isObjectBindingPattern(node.name) && isFsNamespaceExpr(node.initializer)) {
-          for (const el of node.name.elements) {
-            const propName = el.propertyName
-              ? ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)
-                ? el.propertyName.text
-                : null
-              : ts.isIdentifier(el.name)
-                ? el.name.text
-                : null
-            if (propName === 'constants' && ts.isIdentifier(el.name)) {
-              fsConstantsAliases.add(el.name.text)
-            }
+        } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) {
+          target.set(stmt.name.text, { kind: 'other' })
+        } else if (ts.isVariableStatement(stmt)) {
+          for (const decl of stmt.declarationList.declarations) {
+            bindPatternOther(decl.name, target)
           }
         }
       }
-      ts.forEachChild(node, collectAliases)
+      // Pass 2 & 3 (fixed-point for same-block const chains, strictly local to this lexical block)
+      for (let pass = 0; pass < 2; pass++) {
+        for (const stmt of stmts) {
+          if (!ts.isVariableStatement(stmt)) continue
+          const isConst = Boolean(stmt.declarationList.flags & ts.NodeFlags.Const)
+          if (!isConst) continue
+          for (const decl of stmt.declarationList.declarations) {
+            classifyVarDecl(decl, target)
+          }
+        }
+      }
     }
-    collectAliases(sf)
-    collectAliases(sf)
 
     function edge(spec:string, erased=false) {
       if (!/^\.{1,2}\//.test(spec)) {
@@ -350,27 +417,52 @@ export function violations(root:string) {
       edges.add(dest)
     }
     function visit(n:ts.Node) {
+      let pushedScope = false
+      if (ts.isSourceFile(n) || ts.isBlock(n) || ts.isModuleBlock(n)) {
+        const frame = new Map<string, ScopeBinding>()
+        scopes.push(frame)
+        pushedScope = true
+        registerBlockStatements(n.statements, frame)
+      } else if (ts.isCaseClause(n) || ts.isDefaultClause(n)) {
+        const frame = new Map<string, ScopeBinding>()
+        scopes.push(frame)
+        pushedScope = true
+        registerBlockStatements(n.statements, frame)
+      } else if (ts.isFunctionLike(n)) {
+        const frame = new Map<string, ScopeBinding>()
+        if ((ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n)) && n.name) {
+          frame.set(n.name.text, { kind: 'other' })
+        }
+        for (const param of n.parameters) {
+          bindPatternOther(param.name, frame)
+        }
+        scopes.push(frame)
+        pushedScope = true
+      } else if (ts.isCatchClause(n)) {
+        const frame = new Map<string, ScopeBinding>()
+        if (n.variableDeclaration) bindPatternOther(n.variableDeclaration.name, frame)
+        scopes.push(frame)
+        pushedScope = true
+      } else if (ts.isForStatement(n) || ts.isForInStatement(n) || ts.isForOfStatement(n)) {
+        const frame = new Map<string, ScopeBinding>()
+        if (n.initializer && ts.isVariableDeclarationList(n.initializer)) {
+          for (const decl of n.initializer.declarations) {
+            bindPatternOther(decl.name, frame)
+          }
+        }
+        scopes.push(frame)
+        pushedScope = true
+      }
+      try {
+      if (ts.isVariableDeclaration(n) && n.parent && ts.isVariableDeclarationList(n.parent)) {
+        const isConst = Boolean(n.parent.flags & ts.NodeFlags.Const)
+        if (!isConst) classifyVarDecl(n, currentScope())
+      }
       if (ts.isModuleDeclaration(n) && (ts.isStringLiteral(n.name)||(n.flags&ts.NodeFlags.GlobalAugmentation)))
         report('augmentation')
       if (ts.isImportDeclaration(n)) {
         const s=n.moduleSpecifier
-        if (s && ts.isStringLiteralLike(s)) {
-          edge(s.text, !!n.importClause?.isTypeOnly)
-          if (s.text === 'node:fs' || s.text === 'node:fs/promises') {
-            const ic = n.importClause
-            if (ic?.name) fsNamespaceAliases.add(ic.name.text)
-            if (ic?.namedBindings) {
-              if (ts.isNamespaceImport(ic.namedBindings)) {
-                fsNamespaceAliases.add(ic.namedBindings.name.text)
-              } else if (ts.isNamedImports(ic.namedBindings)) {
-                for (const el of ic.namedBindings.elements) {
-                  const importedName = el.propertyName ? el.propertyName.text : el.name.text
-                  if (importedName === 'constants') fsConstantsAliases.add(el.name.text)
-                }
-              }
-            }
-          }
-        }
+        if (s && ts.isStringLiteralLike(s)) edge(s.text, !!n.importClause?.isTypeOnly)
       } else if (ts.isExportDeclaration(n)) {
         const s=n.moduleSpecifier
         if (s && ts.isStringLiteralLike(s)) edge(s.text, n.isTypeOnly)
@@ -423,28 +515,28 @@ export function violations(root:string) {
           report('ssot: dynamic fs.constants access must go through runtime/safe-fs.ts')
         }
       }
-      // Block hardcoded detectorVersion string literals outside core/version.ts
+      // Block hardcoded detectorVersion string literals (direct or lexical const) outside core/version.ts
       if (!SSOT_OWNERS.version.has(id)) {
         const isHardcodedDetectorVersion =
           (ts.isPropertyAssignment(n) &&
             isDetectorVersionPropName(n.name) &&
-            isStaticStringLiteral(n.initializer)) ||
+            isResolvedStaticString(n.initializer)) ||
           (ts.isPropertyDeclaration(n) &&
             isDetectorVersionPropName(n.name) &&
             Boolean(n.initializer) &&
-            isStaticStringLiteral(n.initializer!)) ||
+            isResolvedStaticString(n.initializer!)) ||
           (ts.isVariableDeclaration(n) &&
             ts.isIdentifier(n.name) &&
             n.name.text === 'detectorVersion' &&
             Boolean(n.initializer) &&
-            isStaticStringLiteral(n.initializer!)) ||
+            isResolvedStaticString(n.initializer!)) ||
           (ts.isBinaryExpression(n) &&
             n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
             ((ts.isIdentifier(n.left) && n.left.text === 'detectorVersion') ||
               (ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'detectorVersion') ||
               (ts.isElementAccessExpression(n.left) &&
                 getStaticString(n.left.argumentExpression) === 'detectorVersion')) &&
-            isStaticStringLiteral(n.right))
+            isResolvedStaticString(n.right))
         if (isHardcodedDetectorVersion) {
           report('ssot: detectorVersion must reference UI_CALIPER_VERSION from core/version.ts')
         }
@@ -547,6 +639,9 @@ export function violations(root:string) {
         report(`ssot: wire limit ${n.name.text} must be defined in adapters/web/extractor/wire/limits.ts`)
       }
       ts.forEachChild(n,visit)
+      } finally {
+        if (pushedScope) scopes.pop()
+      }
     }
     visit(sf)
   }
