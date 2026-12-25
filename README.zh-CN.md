@@ -73,6 +73,7 @@ caliper dev "pnpm preview --host 127.0.0.1 --port 4173" \
 | `--wait-for-fonts` | `waitForFonts` | 随后等待 `document.fonts.ready`，最多 1500 ms。 |
 | `--timeout <ms>` | `timeoutMs` | 每个 URL 和视口组合的总预算，含图层探索，范围 1000–120000 ms。`scan` 和 MCP 默认 25000，`dev` 默认 30000，开发服启动另用同样的时限。 |
 | `--allow-http-error-status` | `allowHttpErrorStatus` | 主动测量 HTTP 错误页。默认要求已提交的 HTTP 主文档状态码在 200–399 之间。导航失败或缺失响应仍报错。 |
+| `--allow-service-workers` | `allowServiceWorkers` | 显式允许页面注册 Service Worker（如本地 MSW mock 应用）；默认 `false` 阻止 Service Worker。 |
 | `--concurrency <n>` | `concurrency` | 独立页面并发上限为整数 1–4，默认 1，另受像素预算限制。每个目标独享 `BrowserContext`，同视口结果保持输入顺序。 |
 | `--shared-session` | `sharedSession` | 串行扫描，在同一浏览器配置下复用页面。 |
 | `--mobile-emulation` | `mobileEmulation` | 仅为 `iphone-15` 与 `pixel-8` 启用触摸、移动布局和移动 UA，仍按 Web `px` 测量。 |

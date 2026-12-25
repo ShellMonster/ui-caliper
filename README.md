@@ -73,6 +73,7 @@ After each automatic interaction, `--explore-layers` checks the URL, selected ta
 | `--wait-for-fonts` | `waitForFonts` | Then wait for `document.fonts.ready` for up to 1500 ms. |
 | `--timeout <ms>` | `timeoutMs` | Total budget per URL and viewport, including layers, 1000–120000 ms. Default 25000 for `scan` and MCP. `dev` defaults to 30000 and also applies this limit separately to server startup. |
 | `--allow-http-error-status` | `allowHttpErrorStatus` | Measure HTTP error pages intentionally. By default the committed main HTTP document must have status 200–399. Navigation failures and missing responses still fail. |
+| `--allow-service-workers` | `allowServiceWorkers` | Opt in to allowing Service Workers (e.g., local MSW mock apps). Default `false` blocks Service Workers. |
 | `--concurrency <n>` | `concurrency` | Set an integer limit of 1–4 concurrent isolated pages (default 1), subject to the pixel budget. Each target gets its own `BrowserContext`. Results retain input order within each viewport. |
 | `--shared-session` | `sharedSession` | Run serially and reuse a page within each browser profile. |
 | `--mobile-emulation` | `mobileEmulation` | Enable touch, mobile layout and a mobile user agent for `iphone-15` and `pixel-8` only. Measurements remain Web `px`. |
