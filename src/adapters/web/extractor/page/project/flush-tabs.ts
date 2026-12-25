@@ -22,9 +22,33 @@ interface FlushEntry {
   readonly gp: HTMLElement | null;
 }
 
+interface FlushLink {
+  readonly a: FlushEntry;
+  readonly b: FlushEntry;
+}
+
 interface RowBand {
   readonly byLeft: FlushEntry[];
   readonly byRight: FlushEntry[];
+  readonly flushLinks: FlushLink[];
+}
+
+function lowerBoundLinkTop(links: readonly FlushLink[], targetTop: number): number {
+  let lo = 0;
+  let hi = links.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (links[mid].a.top < targetTop) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+const BAND_STEP_PX = 2;
+const BAND_OFFSETS: readonly number[] = [0, -1, 1];
+
+function encodeBandKey(topBand: number, heightBand: number): number {
+  return (topBand + 16384) * 32768 + (heightBand + 16384);
 }
 
 function lowerBoundLeft(entries: readonly FlushEntry[], target: number): number {
@@ -50,8 +74,9 @@ function lowerBoundRight(entries: readonly FlushEntry[], target: number): number
 }
 
 /**
- * Spatial-indexed O(N log N) flush-tab segment detector (replaces O(N^2) pairwise scan).
- * Uses 4px vertical row bands + left/right sorted binary search with bounded coincident peers.
+ * 2D `(topBand, heightBand)` spatial-indexed O(N log N) flush-tab segment detector.
+ * Zero full-band linear scans: both primary neighbor lookups and secondary `>= 2` flush-link
+ * row checks use binary search over `byLeft`/`byRight` and pre-indexed flush links with early exit.
  */
 export function buildFlushTabSet(
   ctx: ExtractorContext,
@@ -98,11 +123,13 @@ export function buildFlushTabSet(
       gp,
     };
     entries.push(entry);
-    const bandKey = Math.floor(entry.top / 4);
-    let band = bands.get(bandKey);
+    const tb = Math.floor(entry.top / BAND_STEP_PX);
+    const hb = Math.floor(entry.height / BAND_STEP_PX);
+    const key = encodeBandKey(tb, hb);
+    let band = bands.get(key);
     if (!band) {
-      band = { byLeft: [], byRight: [] };
-      bands.set(bandKey, band);
+      band = { byLeft: [], byRight: [], flushLinks: [] };
+      bands.set(key, band);
     }
     band.byLeft.push(entry);
     band.byRight.push(entry);
@@ -113,42 +140,89 @@ export function buildFlushTabSet(
     band.byRight.sort((a, b) => a.right - b.right || a.left - b.left);
   }
 
+  // Pre-discover all right-touching flush links in O(N log N) via 2px 2D sub-band binary search.
+  // Each eligible item records at most 1 flush link per right-touching peer (capped by MAX_FLUSH_COINCIDENT_PEERS).
+  for (let i = 0; i < entries.length; i++) {
+    const cur = entries[i];
+    const tb = Math.floor(cur.top / BAND_STEP_PX);
+    const hb = Math.floor(cur.height / BAND_STEP_PX);
+    const curBand = bands.get(encodeBandKey(tb, hb))!;
+    const minLeft = cur.right - 1.5;
+    const maxLeft = cur.right + 0.5;
+    for (let oi = 0; oi < BAND_OFFSETS.length; oi++) {
+      const dt = BAND_OFFSETS[oi];
+      for (let oj = 0; oj < BAND_OFFSETS.length; oj++) {
+        const dh = BAND_OFFSETS[oj];
+        const band = bands.get(encodeBandKey(tb + dt, hb + dh));
+        if (!band) continue;
+        let idx = lowerBoundLeft(band.byLeft, minLeft);
+        let checked = 0;
+        while (idx < band.byLeft.length && checked < MAX_FLUSH_COINCIDENT_PEERS) {
+          const peer = band.byLeft[idx];
+          if (peer.left > maxLeft) break;
+          if (
+            peer.item.el !== cur.item.el &&
+            Math.abs(peer.top - cur.top) <= 2 &&
+            Math.abs(peer.height - cur.height) <= 2
+          ) {
+            curBand.flushLinks.push({ a: cur, b: peer });
+            break;
+          }
+          idx++;
+          checked++;
+        }
+      }
+    }
+  }
+
+  for (const band of bands.values()) {
+    if (band.flushLinks.length > 1) {
+      band.flushLinks.sort((l1, l2) => l1.a.top - l2.a.top || l1.a.height - l2.a.height);
+    }
+  }
+
   const rowMultiFlushCache = new Map<string, boolean>();
   const hasRowMultiFlushChain = (entry: FlushEntry): boolean => {
     const cacheKey = `${Math.round(entry.top * 2)}|${Math.round(entry.height * 2)}`;
     const cached = rowMultiFlushCache.get(cacheKey);
     if (cached !== undefined) return cached;
 
-    const bandKey = Math.floor(entry.top / 4);
-    const rowPeers: FlushEntry[] = [];
-    for (let bk = bandKey - 1; bk <= bandKey + 1; bk++) {
-      const band = bands.get(bk);
-      if (!band) continue;
-      for (let i = 0; i < band.byLeft.length; i++) {
-        const peer = band.byLeft[i];
-        if (
-          Math.abs(peer.top - entry.top) <= 2 &&
-          Math.abs(peer.height - entry.height) <= 2
-        ) {
-          rowPeers.push(peer);
-        }
-      }
-    }
+    const tb = Math.floor(entry.top / BAND_STEP_PX);
+    const hb = Math.floor(entry.height / BAND_STEP_PX);
+    const distinctNodes = new Set<HTMLElement>();
+    let matchedLinks = 0;
     let ok = false;
-    if (rowPeers.length >= 3) {
-      rowPeers.sort((a, b) => a.left - b.left);
-      let flushLinks = 0;
-      for (let ri = 1; ri < rowPeers.length; ri++) {
-        const g = rowPeers[ri].left - rowPeers[ri - 1].right;
-        if (g >= -1.5 && g <= 0.5) {
-          flushLinks++;
-          if (flushLinks >= 2) {
-            ok = true;
-            break;
+    const minTop = entry.top - 2;
+    const maxTop = entry.top + 2;
+
+    outer: for (let oi = 0; oi < BAND_OFFSETS.length; oi++) {
+      const dt = BAND_OFFSETS[oi];
+      for (let oj = 0; oj < BAND_OFFSETS.length; oj++) {
+        const dh = BAND_OFFSETS[oj];
+        const band = bands.get(encodeBandKey(tb + dt, hb + dh));
+        if (!band || band.flushLinks.length === 0) continue;
+        let li = dt === 0 ? 0 : lowerBoundLinkTop(band.flushLinks, minTop);
+        while (li < band.flushLinks.length) {
+          const link = band.flushLinks[li];
+          if (link.a.top > maxTop) break;
+          if (
+            Math.abs(link.a.height - entry.height) <= 2 &&
+            Math.abs(link.b.top - entry.top) <= 2 &&
+            Math.abs(link.b.height - entry.height) <= 2
+          ) {
+            distinctNodes.add(link.a.item.el);
+            distinctNodes.add(link.b.item.el);
+            matchedLinks++;
+            if (matchedLinks >= 2 && distinctNodes.size >= 3) {
+              ok = true;
+              break outer;
+            }
           }
+          li++;
         }
       }
     }
+
     rowMultiFlushCache.set(cacheKey, ok);
     return ok;
   };
@@ -161,7 +235,8 @@ export function buildFlushTabSet(
     let touchCount = 0;
     let joinedOuterRounded = false;
     let hasActiveHint = cur.hasActive;
-    const bandKey = Math.floor(cur.top / 4);
+    const tb = Math.floor(cur.top / BAND_STEP_PX);
+    const hb = Math.floor(cur.height / BAND_STEP_PX);
     const countedPeers = new Set<HTMLElement>();
 
     const visitPeer = (peer: FlushEntry, touchesOnRight: boolean): void => {
@@ -189,33 +264,35 @@ export function buildFlushTabSet(
       if (peer.hasActive) hasActiveHint = true;
     };
 
-    for (let bk = bandKey - 1; bk <= bandKey + 1; bk++) {
-      const band = bands.get(bk);
-      if (!band) continue;
-      if (cur.rightSquared) {
-        const minLeft = cur.right - 1.5;
-        const maxLeft = cur.right + 0.5;
-        let idx = lowerBoundLeft(band.byLeft, minLeft);
-        let checked = 0;
-        while (idx < band.byLeft.length && checked < MAX_FLUSH_COINCIDENT_PEERS) {
-          const peer = band.byLeft[idx];
-          if (peer.left > maxLeft) break;
-          visitPeer(peer, true);
-          idx++;
-          checked++;
+    for (let dt = -1; dt <= 1; dt++) {
+      for (let dh = -1; dh <= 1; dh++) {
+        const band = bands.get(encodeBandKey(tb + dt, hb + dh));
+        if (!band) continue;
+        if (cur.rightSquared) {
+          const minLeft = cur.right - 1.5;
+          const maxLeft = cur.right + 0.5;
+          let idx = lowerBoundLeft(band.byLeft, minLeft);
+          let checked = 0;
+          while (idx < band.byLeft.length && checked < MAX_FLUSH_COINCIDENT_PEERS) {
+            const peer = band.byLeft[idx];
+            if (peer.left > maxLeft) break;
+            visitPeer(peer, true);
+            idx++;
+            checked++;
+          }
         }
-      }
-      if (cur.leftSquared) {
-        const minRight = cur.left - 0.5;
-        const maxRight = cur.left + 1.5;
-        let idx = lowerBoundRight(band.byRight, minRight);
-        let checked = 0;
-        while (idx < band.byRight.length && checked < MAX_FLUSH_COINCIDENT_PEERS) {
-          const peer = band.byRight[idx];
-          if (peer.right > maxRight) break;
-          visitPeer(peer, false);
-          idx++;
-          checked++;
+        if (cur.leftSquared) {
+          const minRight = cur.left - 0.5;
+          const maxRight = cur.left + 1.5;
+          let idx = lowerBoundRight(band.byRight, minRight);
+          let checked = 0;
+          while (idx < band.byRight.length && checked < MAX_FLUSH_COINCIDENT_PEERS) {
+            const peer = band.byRight[idx];
+            if (peer.right > maxRight) break;
+            visitPeer(peer, false);
+            idx++;
+            checked++;
+          }
         }
       }
     }

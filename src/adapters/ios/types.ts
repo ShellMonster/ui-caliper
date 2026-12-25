@@ -91,6 +91,8 @@ export interface NormalizedIosNode {
     readonly height: number;
   } | null;
   readonly children: NormalizedIosNode[];
+  /** Number of descendant subtrees pruned under this node during JSON depth/node normalization. */
+  readonly prunedDescendants?: number;
 }
 
 export { validateOptionalPositive };

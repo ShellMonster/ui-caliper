@@ -1,8 +1,9 @@
 import type { VisualAtom } from '../../../../../core/types/atom.js';
 import type { OccludedControlSignal } from '../../../../../core/types/signals.js';
-import { getComposedParent, isComposedDescendantOrSame } from '../../../page-shared/composed.js';
+import { isComposedDescendantOrSame } from '../../../page-shared/composed.js';
 import { isTransparentBg } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
+import { comparePaintOrder } from '../../../page-shared/stacking.js';
 import { MAX_OCCLUDED_CONTROLS } from '../../wire/limits.js';
 import { OVERLAY_PRUNE_SELECTOR, type ExtractorContext } from '../context.js';
 import type { SampleResult } from '../sample.js';
@@ -22,54 +23,6 @@ interface OverlappingBar {
   readonly interB: number;
   readonly ox: number;
   readonly oy: number;
-}
-
-/**
- * Guard for `pointer-events: none` headings: `elementsFromPoint` omits `pointer-events: none`
- * nodes, so a lower-z-index bar behind a higher-z-index heading would falsely match unless we
- * compare effective stacking-context z-index up to their lowest common ancestor.
- */
-function isPaintedAboveByZIndex(
-  candidateEl: Element,
-  barEl: Element,
-  getStyle: (el: Element) => CSSStyleDeclaration,
-): boolean {
-  const candChain: Element[] = [];
-  let cur: Element | null = candidateEl;
-  while (cur && candChain.length < 32) {
-    candChain.push(cur);
-    cur = getComposedParent(cur);
-  }
-  const candSet = new Set(candChain);
-  let commonAncestor: Element | null = null;
-  cur = barEl;
-  let hops = 0;
-  while (cur && hops < 32) {
-    if (candSet.has(cur)) {
-      commonAncestor = cur;
-      break;
-    }
-    cur = getComposedParent(cur);
-    hops++;
-  }
-  const resolveStackZ = (el: Element): number | null => {
-    let z: number | null = null;
-    let node: Element | null = el;
-    let d = 0;
-    while (node && node !== commonAncestor && d < 32) {
-      const st = getStyle(node);
-      if (st.position !== 'static' && st.zIndex !== 'auto') {
-        const parsed = Number.parseInt(st.zIndex, 10);
-        if (Number.isFinite(parsed)) z = parsed;
-      }
-      node = getComposedParent(node);
-      d++;
-    }
-    return z;
-  };
-  const candZ = resolveStackZ(candidateEl);
-  const barZ = resolveStackZ(barEl);
-  return candZ !== null && barZ !== null && candZ > barZ;
 }
 
 export function collectOccludedControls(
@@ -201,7 +154,7 @@ export function collectOccludedControls(
             }
           }
           if (hitBar) {
-            if (isPointerNoneHeading && isPaintedAboveByZIndex(cand.el, hitBar.bar.el, getStyle)) {
+            if (isPointerNoneHeading && comparePaintOrder(cand.el, hitBar.bar.el, getStyle) > 0) {
               continue;
             }
             matched = hitBar;

@@ -149,6 +149,20 @@ export function parseIosLayersWithRelations(
     normalizedMeasurements?.elementBounds,
   );
 
+  // Attribute JSON normalization pruning counts strictly to each owning layer (base vs each overlay).
+  const directChildOverlaysByParent = new Map<NormalizedIosNode | null, NormalizedIosNode[]>();
+  for (const ov of overlays) {
+    const pKey = ov.parentOverlay ?? null;
+    const list = directChildOverlaysByParent.get(pKey) ?? [];
+    list.push(ov.node);
+    directChildOverlaysByParent.set(pKey, list);
+  }
+  const topLevelOverlayPruned = (directChildOverlaysByParent.get(null) ?? []).reduce(
+    (sum, node) => sum + (node.prunedDescendants ?? 0),
+    0,
+  );
+  const baseParsePruned = Math.max(0, parsePrunedSubtrees - topLevelOverlayPruned);
+
   const results: IosLayerParseResult[] = [
     {
       viewport: { width: round2(vw), height: round2(vh) },
@@ -157,9 +171,12 @@ export function parseIosLayersWithRelations(
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: baseExtracted.domNodesVisited,
-        prunedSubtrees: baseExtracted.prunedSubtrees + parsePrunedSubtrees,
+        prunedSubtrees: baseExtracted.prunedSubtrees + baseParsePruned,
         virtualItemsSampled: baseExtracted.virtualItemsSampled,
-        samplingTruncated: baseExtracted.samplingTruncated || parseTruncated,
+        samplingTruncated:
+          baseExtracted.samplingTruncated ||
+          baseParsePruned > 0 ||
+          (parseTruncated && topLevelOverlayPruned === 0),
         extractTimeMs: baseExtractTimeMs,
       },
       layer: {
@@ -187,15 +204,20 @@ export function parseIosLayersWithRelations(
   for (let i = 0; i < overlayExtractions.length; i++) {
     const { ov, extracted: ovExtracted, extractTimeMs } = overlayExtractions[i];
     const layerIndex = i + 1;
+    const childOvPruned = (directChildOverlaysByParent.get(ov.node) ?? []).reduce(
+      (sum, node) => sum + (node.prunedDescendants ?? 0),
+      0,
+    );
+    const ovParsePruned = Math.max(0, (ov.node.prunedDescendants ?? 0) - childOvPruned);
     results.push({
       viewport: { width: round2(vw), height: round2(vh) },
       atoms: matchedLayerAtoms[layerIndex],
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: ovExtracted.domNodesVisited,
-        prunedSubtrees: ovExtracted.prunedSubtrees,
+        prunedSubtrees: ovExtracted.prunedSubtrees + ovParsePruned,
         virtualItemsSampled: ovExtracted.virtualItemsSampled,
-        samplingTruncated: ovExtracted.samplingTruncated,
+        samplingTruncated: ovExtracted.samplingTruncated || ovParsePruned > 0,
         extractTimeMs,
       },
       layer: {

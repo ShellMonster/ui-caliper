@@ -515,4 +515,74 @@ describe('v0.9.2 PR 2 — Native adapters, Wire, Planner, CDP & Media Queries (N
       decodeDomExtractResult(makeMinimalDomExtract({ pageMeta: { healthyImages: tooMany } })),
     ).toThrow();
   });
+
+  it('[Review #7] iOS prioritizes Application over equal-area Window regardless of root order and propagates Popover depth-128 pruning to popover layer', () => {
+    const app = {
+      type: 'XCUIElementTypeApplication',
+      frame: { x: 0, y: 0, width: 390, height: 844 },
+      children: [
+        {
+          type: 'XCUIElementTypeButton',
+          label: 'Go',
+          frame: { x: 20, y: 100, width: 120, height: 44 },
+        },
+      ],
+    };
+    const win = {
+      type: 'XCUIElementTypeWindow',
+      frame: { x: 0, y: 0, width: 844, height: 390 },
+      children: [],
+    };
+    for (const roots of [
+      [app, win],
+      [win, app],
+    ]) {
+      const parsed = parseIosAccessibilityTree(roots);
+      expect(parsed.viewport).toEqual({ width: 390, height: 844 });
+      const layered = parseIosLayersWithRelations(roots);
+      expect(layered.layers[0].viewport).toEqual({ width: 390, height: 844 });
+    }
+
+    // Popover containing a depth-128 pruned button propagates prunedSubtrees & samplingTruncated onto the popover layer
+    let deepNode: Record<string, unknown> = {
+      type: 'XCUIElementTypeButton',
+      label: 'DeepPopoverBtn',
+      frame: { x: 60, y: 240, width: 120, height: 44 },
+    };
+    for (let d = 0; d < 130; d++) {
+      deepNode = {
+        type: 'XCUIElementTypeOther',
+        frame: { x: 40, y: 200, width: 300, height: 220 },
+        children: [deepNode],
+      };
+    }
+    const popTree = {
+      type: 'XCUIElementTypeApplication',
+      frame: { x: 0, y: 0, width: 390, height: 844 },
+      children: [
+        {
+          type: 'XCUIElementTypeButton',
+          label: 'BaseBtn',
+          frame: { x: 20, y: 80, width: 120, height: 44 },
+        },
+        {
+          type: 'XCUIElementTypePopover',
+          frame: { x: 40, y: 200, width: 300, height: 220 },
+          children: [
+            {
+              type: 'XCUIElementTypeButton',
+              label: 'PopShallowBtn',
+              frame: { x: 60, y: 220, width: 120, height: 44 },
+            },
+            deepNode,
+          ],
+        },
+      ],
+    };
+    const layered = parseIosLayersWithRelations(JSON.stringify(popTree));
+    const popLayer = layered.layers.find((l) => l.layer.kind === 'popover');
+    expect(popLayer).toBeDefined();
+    expect(popLayer!.stats.prunedSubtrees).toBeGreaterThan(0);
+    expect(popLayer!.stats.samplingTruncated).toBe(true);
+  });
 });

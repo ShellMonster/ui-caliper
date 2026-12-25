@@ -9,15 +9,27 @@ export function inTopLayer(node: Element): boolean {
 
 export function establishesFixedContainingBlock(st: CSSStyleDeclaration): boolean {
   if (st.transform && st.transform !== 'none') return true;
+  const ext = st as CSSStyleDeclaration & {
+    translate?: string;
+    rotate?: string;
+    scale?: string;
+  };
+  // CSS Transforms Level 2: non-`none` individual transform properties establish a fixed containing block.
+  if (ext.translate && ext.translate !== 'none') return true;
+  if (ext.rotate && ext.rotate !== 'none') return true;
+  if (ext.scale && ext.scale !== 'none') return true;
   if (st.perspective && st.perspective !== 'none') return true;
   if (st.filter && st.filter !== 'none') return true;
   if (st.backdropFilter && st.backdropFilter !== 'none') return true;
-  if (st.contain && /(paint|layout|strict|content)/.test(st.contain)) return true;
-  if (st.willChange && /(transform|perspective|filter|backdrop-filter)/.test(st.willChange)) {
+  // CSS Containment Level 3: layout/paint containment establishes a fixed containing block;
+  // `container-type: inline-size` / `size` alone does NOT apply layout or paint containment.
+  if (st.contain && /\b(paint|layout|strict|content)\b/.test(st.contain)) return true;
+  if (
+    st.willChange &&
+    /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(st.willChange)
+  ) {
     return true;
   }
-  const ct = (st as CSSStyleDeclaration & { containerType?: string }).containerType;
-  if (ct && ct !== 'normal' && ct !== 'none') return true;
   return false;
 }
 

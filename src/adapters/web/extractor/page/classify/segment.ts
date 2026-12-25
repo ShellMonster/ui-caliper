@@ -45,11 +45,6 @@ export function isSegmentedTrack(
     return active;
   };
 
-  if (el.getAttribute('data-segmented-control') === 'true') {
-    if (rect.width > 480 && !hasSelection(false)) return false;
-    return true;
-  }
-
   const hasBorder =
     (Number.parseFloat(style.borderTopWidth) || 0) >= 1 &&
     (Number.parseFloat(style.borderBottomWidth) || 0) >= 1 &&

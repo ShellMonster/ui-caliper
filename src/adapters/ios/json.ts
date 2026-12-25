@@ -62,6 +62,7 @@ function normalizeJsonNode(
       ? obj.elements
       : [];
   const children: NormalizedIosNode[] = [];
+  const prunedBeforeChildren = state.prunedSubtrees;
   for (let i = 0; i < rawChildren.length; i++) {
     if (state.count >= MAX_TREE_NODES) {
       state.prunedSubtrees += rawChildren.length - i;
@@ -71,6 +72,7 @@ function normalizeJsonNode(
     const norm = normalizeJsonNode(rawChildren[i], state, depth + 1);
     if (norm) children.push(norm);
   }
+  const prunedDescendants = state.prunedSubtrees - prunedBeforeChildren;
 
   const visVal = obj.isVisible ?? obj.visible;
   const visible =
@@ -97,6 +99,7 @@ function normalizeJsonNode(
     enabled,
     frame: extractFrameFromJson(obj),
     children,
+    ...(prunedDescendants > 0 ? { prunedDescendants } : {}),
   };
 }
 

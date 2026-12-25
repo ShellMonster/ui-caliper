@@ -1,6 +1,7 @@
 // Pure synchronous browser-linker-safe hashing and label/URL helpers (zero node:* imports).
 
 const FNV1A_32_OFFSET = 0x811c9dc5;
+const FNV1A_32_OFFSET_ALT = 0x9e3779b9;
 const FNV1A_32_PRIME = 0x01000193;
 
 /**
@@ -19,6 +20,34 @@ export function fnv1a32Hex(input: string): string {
     }
   }
   return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Deterministic 64-bit dual-lane FNV-1a hash formatted as 16 lowercase hex characters.
+ * Pure synchronous and BigInt-free for browser-linker safety and collision resistance.
+ */
+export function fnv1a64Hex(input: string): string {
+  let h1 = FNV1A_32_OFFSET;
+  let h2 = FNV1A_32_OFFSET_ALT;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    const lo = code & 0xff;
+    h1 ^= lo;
+    h1 = Math.imul(h1, FNV1A_32_PRIME);
+    h2 ^= lo ^ ((i + 1) & 0xff);
+    h2 = Math.imul(h2, FNV1A_32_PRIME);
+    if (code > 0xff) {
+      const hi = (code >>> 8) & 0xff;
+      h1 ^= hi;
+      h1 = Math.imul(h1, FNV1A_32_PRIME);
+      h2 ^= hi;
+      h2 = Math.imul(h2, FNV1A_32_PRIME);
+    }
+  }
+  // Cross-mix both lanes so small single-char suffix changes avalanche across all 64 bits.
+  h1 = Math.imul(h1 ^ (h2 >>> 13), FNV1A_32_PRIME);
+  h2 = Math.imul(h2 ^ (h1 >>> 11), FNV1A_32_PRIME);
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 /**

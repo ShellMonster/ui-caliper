@@ -258,15 +258,22 @@ export function inferIosViewportFromBaseRoots(
   roots: readonly NormalizedIosNode[],
 ): { readonly vw: number; readonly vh: number } {
   type ViewportCand = { readonly vw: number; readonly vh: number; readonly area: number };
-  const best: { app: ViewportCand | null; fallback: ViewportCand | null } = {
+  const best: {
+    app: ViewportCand | null;
+    win: ViewportCand | null;
+    fallback: ViewportCand | null;
+  } = {
     app: null,
+    win: null,
     fallback: null,
   };
 
+  // Strict total order: larger area first, then lexicographic (vw, vh) so root order never flips ties.
   const isBetter = (next: ViewportCand, cur: ViewportCand | null): boolean =>
     cur === null ||
     next.area > cur.area ||
-    (next.area === cur.area && (next.vw > cur.vw || next.vh > cur.vh));
+    (next.area === cur.area &&
+      (next.vw > cur.vw || (next.vw === cur.vw && next.vh > cur.vh)));
 
   const consider = (node: NormalizedIosNode): void => {
     const f = node.frame;
@@ -276,8 +283,11 @@ export function inferIosViewportFromBaseRoots(
     const area = f.width * f.height;
     if (vw <= 0 || vh <= 0 || area <= 0) return;
     const cand: ViewportCand = { vw, vh, area };
-    if (/^(Application|Window)$/i.test(shortIosType(node.type))) {
+    const st = shortIosType(node.type);
+    if (/^Application$/i.test(st)) {
       if (isBetter(cand, best.app)) best.app = cand;
+    } else if (/^Window$/i.test(st)) {
+      if (isBetter(cand, best.win)) best.win = cand;
     } else if (isBetter(cand, best.fallback)) {
       best.fallback = cand;
     }
@@ -296,7 +306,7 @@ export function inferIosViewportFromBaseRoots(
   };
 
   scan(roots);
-  const chosen = best.app ?? best.fallback;
+  const chosen = best.app ?? best.win ?? best.fallback;
   return chosen ? { vw: chosen.vw, vh: chosen.vh } : { vw: 0, vh: 0 };
 }
 

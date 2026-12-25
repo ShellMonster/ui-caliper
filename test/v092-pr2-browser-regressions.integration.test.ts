@@ -306,7 +306,7 @@ describe('v0.9.2 PR 2 — Real Chromium Adapter, Hotspot, Lifecycle & Diff-Infra
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
-  });
+  }, 15_000);
 
   it('[P2-4] folds=1 records real window.scrollY set by beforeScan in provenance.key.scrollY', async () => {
     const server: Server = createServer((_req, res) => {

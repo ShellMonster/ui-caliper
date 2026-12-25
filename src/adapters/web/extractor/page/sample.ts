@@ -6,7 +6,7 @@ import {
 import { isTransparentBg, parseCssRgba, resolveEffectiveOpaqueBg, rgbColorDist } from '../../page-shared/paint.js';
 import { toBoxRect } from '../../page-shared/realm.js';
 import { isClipPathCollapsed, isTransformScaleCollapsed } from '../../page-shared/state.js';
-import { MAX_DEFERRED_FIXED_NODES, MAX_SUPPLEMENTAL_NODES } from '../wire/limits.js';
+import { MAX_SUPPLEMENTAL_NODES } from '../wire/limits.js';
 import type { SamplingEvidence } from '../wire/types.js';
 import { classifyAndRecordElement } from './classify/control.js';
 import {
@@ -408,17 +408,19 @@ export function sampleDom(
   if (rootScope.shadowRoot) walkRoot(rootScope.shadowRoot, 1);
   if (!supplementalBudgetReached) walkRoot(rootScope, 0);
 
-  // Bounded pass to rescue viewport-anchored `position: fixed` elements nested inside pruned
-  // offscreen or 0-size overflow containers whose containing block is NOT that container.
-  if (deferredFixed.length > 0 && !supplementalBudgetReached) {
-    let fixedScanNodes = 0;
+  // Rescue viewport-anchored `position: fixed` elements nested inside pruned offscreen or 0-size
+  // overflow containers whose containing block is NOT that container. Every TreeWalker step is
+  // strictly accounted against `domNodesVisited` / `maxDomNodesVisited` (no silent fixed cutoff).
+  if (deferredFixed.length > 0 && stopReason() === 'complete' && !supplementalBudgetReached) {
     const scanForFixed = (branchRoot: Node, shadowDepth: number): void => {
       const fw = document.createTreeWalker(branchRoot, NodeFilter.SHOW_ELEMENT, {
         acceptNode(node) {
-          if (fixedScanNodes >= MAX_DEFERRED_FIXED_NODES || supplementalBudgetReached) {
-            return NodeFilter.FILTER_REJECT;
+          if (stopReason() !== 'complete' || supplementalBudgetReached) {
+            return NodeFilter.FILTER_ACCEPT;
           }
-          fixedScanNodes++;
+          if (!claimVisit() || supplementing) {
+            return NodeFilter.FILTER_ACCEPT;
+          }
           const el = node as HTMLElement;
           if (SKIP_TAGS.has(el.localName.toUpperCase()) && !(el instanceof SVGSVGElement)) {
             return NodeFilter.FILTER_REJECT;
@@ -442,44 +444,44 @@ export function sampleDom(
         },
       });
       let cur = fw.nextNode();
-      while (cur && fixedScanNodes < MAX_DEFERRED_FIXED_NODES && !supplementalBudgetReached) {
+      while (cur && !supplementalBudgetReached) {
+        if (supplementing || stopReason() !== 'complete') break;
         const el = cur as HTMLElement;
         const st = getStyle(el);
         if (st.position === 'fixed') {
-          if (claimVisit()) {
-            const r = getRect(el);
-            if (
-              st.visibility !== 'hidden' &&
-              (r.width >= 2 || r.height >= 2) &&
-              !isTransientFixedToast(ctx, el, r, st)
-            ) {
-              traversable.add(el);
-              signalNodes.push(el);
-              if (v2Collector) v2Collector.recordElement(el);
-              if (targetNodes) indexTarget(el);
-              if (!supplementing) {
-                classifyAndRecordElement(classifyState, el);
-                if (ctx.pageNotices.size) trackNoticeContent(el);
-              }
-            }
-            if (el.firstElementChild) walkRoot(el, shadowDepth);
-            if (canDescendShadow(el, shadowDepth)) walkRoot(el.shadowRoot, shadowDepth + 1);
+          const r = getRect(el);
+          if (
+            st.visibility !== 'hidden' &&
+            (r.width >= 2 || r.height >= 2) &&
+            !isTransientFixedToast(ctx, el, r, st)
+          ) {
+            traversable.add(el);
+            signalNodes.push(el);
+            if (v2Collector) v2Collector.recordElement(el);
+            if (targetNodes) indexTarget(el);
+            classifyAndRecordElement(classifyState, el);
+            if (ctx.pageNotices.size) trackNoticeContent(el);
+          }
+          if (el.firstElementChild && stopReason() === 'complete') walkRoot(el, shadowDepth);
+          if (canDescendShadow(el, shadowDepth) && stopReason() === 'complete') {
+            walkRoot(el.shadowRoot, shadowDepth + 1);
           }
         } else if (canDescendShadow(el, shadowDepth)) {
           scanForFixed(el.shadowRoot, shadowDepth + 1);
         }
+        if (stopReason() !== 'complete' || supplementalBudgetReached) break;
         cur = fw.nextNode();
       }
     };
     for (
       let fi = 0;
-      fi < deferredFixed.length && fixedScanNodes < MAX_DEFERRED_FIXED_NODES && !supplementalBudgetReached;
+      fi < deferredFixed.length && stopReason() === 'complete' && !supplementalBudgetReached;
       fi++
     ) {
       const branch = deferredFixed[fi];
       const branchEl = branch.el as HTMLElement;
       scanForFixed(branchEl, branch.shadowDepth);
-      if (canDescendShadow(branchEl, branch.shadowDepth)) {
+      if (canDescendShadow(branchEl, branch.shadowDepth) && stopReason() === 'complete') {
         scanForFixed(branchEl.shadowRoot, branch.shadowDepth + 1);
       }
     }

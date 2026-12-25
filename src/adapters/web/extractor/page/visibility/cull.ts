@@ -6,6 +6,7 @@ import {
   MAX_SHADOW_DEPTH,
 } from '../../../page-shared/composed.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
+import { comparePaintOrder } from '../../../page-shared/stacking.js';
 import { MAX_CULL_DISCOVERY_RAYS, MAX_VISIBILITY_CULL_RAYS } from '../../wire/limits.js';
 import { OVERLAY_PRUNE_SELECTOR, type ExtractorContext } from '../context.js';
 import type { CandidateElement, SampleResult } from '../sample.js';
@@ -27,7 +28,14 @@ export interface VisibilityResult {
 interface BlockerEntry {
   readonly el: Element;
   readonly rect: DOMRect;
+  readonly effectiveRect: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
   readonly area: number;
+  readonly isSolidUnmasked: boolean;
 }
 
 const BLOCKER_GRID_DIM = 16;
@@ -36,8 +44,32 @@ function encodeRoundedHitKey(qx: number, qy: number): number {
   return (qx + 32768) * 65536 + (qy + 32768);
 }
 
+function solidCoreInsetRadius(st: CSSStyleDeclaration): number | null {
+  if (st.pointerEvents === 'none') return null;
+  if (st.clipPath && st.clipPath !== 'none') return null;
+  if (st.maskImage && st.maskImage !== 'none') return null;
+  const ext = st as CSSStyleDeclaration & { mask?: string; rotate?: string };
+  if (ext.mask && ext.mask !== 'none') return null;
+  if (ext.rotate && ext.rotate !== 'none' && ext.rotate !== '0deg') return null;
+  if (st.transform && st.transform !== 'none') {
+    if (!st.transform.startsWith('matrix(')) return null;
+    const nums = st.transform
+      .slice(7, -1)
+      .split(',')
+      .map((v) => Number.parseFloat(v.trim()));
+    if (nums.length !== 6 || Math.abs(nums[1]) > 1e-3 || Math.abs(nums[2]) > 1e-3) return null;
+  }
+  const maxRadius = Math.max(
+    Number.parseFloat(st.borderTopLeftRadius) || 0,
+    Number.parseFloat(st.borderTopRightRadius) || 0,
+    Number.parseFloat(st.borderBottomRightRadius) || 0,
+    Number.parseFloat(st.borderBottomLeftRadius) || 0,
+  );
+  return maxRadius <= 1 ? 0 : Math.ceil(maxRadius);
+}
+
 export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): VisibilityResult {
-  const { vw, vh, hasExplicitRoot, rootScope, excludeOverlays, getRect, getStyle } = ctx;
+  const { vw, vh, hasExplicitRoot, rootScope, excludeOverlays, getRect, getStyle, clipVisibleBox } = ctx;
   let candidateElements = sample.candidateElements;
 
   const roundedHitCache = new Map<number, Element[]>();
@@ -108,6 +140,25 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
       return false;
     };
 
+    const hasMaskedAncestor = (el: Element): boolean => {
+      let anc = el.parentElement;
+      let depth = 0;
+      while (anc && anc !== document.documentElement && depth < 6) {
+        const as = getStyle(anc);
+        const aext = as as CSSStyleDeclaration & { mask?: string };
+        if (
+          (as.clipPath && as.clipPath !== 'none') ||
+          (as.maskImage && as.maskImage !== 'none') ||
+          (aext.mask && aext.mask !== 'none')
+        ) {
+          return true;
+        }
+        anc = anc.parentElement;
+        depth++;
+      }
+      return false;
+    };
+
     const qualifyBlocker = (h: Element): BlockerEntry | null => {
       if (h === document.body || h === document.documentElement || h === rootScope) return null;
       if (hasExplicitRoot && !isComposedDescendantOrSame(rootScope, h)) return null;
@@ -128,20 +179,51 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
       if (hr.width < 160 || hr.height < 120) return null;
       if (hr.right <= 0 || hr.left >= vw || hr.bottom <= 0 || hr.top >= vh) return null;
       if (hasTranslucentAncestor(h)) return null;
-      return { el: h, rect: hr, area: hr.width * hr.height };
+      let effectiveRect: { left: number; top: number; right: number; bottom: number } = {
+        left: Math.max(0, hr.left),
+        top: Math.max(0, hr.top),
+        right: Math.min(vw, hr.right),
+        bottom: Math.min(vh, hr.bottom),
+      };
+      if (h instanceof HTMLElement) {
+        const clipped = clipVisibleBox(h, true, hr);
+        if (clipped === false) return null;
+        if (typeof clipped !== 'boolean') {
+          effectiveRect = clipped;
+        }
+      }
+      const coreInset = hasMaskedAncestor(h) ? null : solidCoreInsetRadius(hs);
+      let isSolidUnmasked = false;
+      if (coreInset !== null) {
+        const coreL = effectiveRect.left + coreInset;
+        const coreT = effectiveRect.top + coreInset;
+        const coreR = effectiveRect.right - coreInset;
+        const coreB = effectiveRect.bottom - coreInset;
+        if (coreR > coreL && coreB > coreT) {
+          effectiveRect = { left: coreL, top: coreT, right: coreR, bottom: coreB };
+          isSolidUnmasked = true;
+        }
+      }
+      return {
+        el: h,
+        rect: hr,
+        effectiveRect,
+        area: hr.width * hr.height,
+        isSolidUnmasked,
+      };
     };
 
     const blockerGrid: Array<BlockerEntry[] | undefined> = new Array(
       BLOCKER_GRID_DIM * BLOCKER_GRID_DIM,
     );
-    const indexedBlockers = new Set<Element>();
+    const blockerByEl = new Map<Element, BlockerEntry>();
     const cellW = vw / BLOCKER_GRID_DIM;
     const cellH = vh / BLOCKER_GRID_DIM;
     let totalBlockers = 0;
 
     const addBlockerToGrid = (entry: BlockerEntry): void => {
-      if (indexedBlockers.has(entry.el)) return;
-      indexedBlockers.add(entry.el);
+      if (blockerByEl.has(entry.el)) return;
+      blockerByEl.set(entry.el, entry);
       totalBlockers++;
       const c0 = Math.max(0, Math.min(BLOCKER_GRID_DIM - 1, Math.floor(entry.rect.left / cellW)));
       const c1 = Math.max(0, Math.min(BLOCKER_GRID_DIM - 1, Math.floor(entry.rect.right / cellW)));
@@ -196,28 +278,31 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         if (cullRayCalls > beforeCalls) discoveryRays++;
         for (let hi = 0; hi < hits.length; hi++) {
           const h = hits[hi];
-          if (indexedBlockers.has(h)) continue;
+          if (blockerByEl.has(h)) continue;
           const b = qualifyBlocker(h);
           if (b) addBlockerToGrid(b);
         }
       }
     }
 
-    const hasCoveringBlocker = (
+    const verifiedSolidBlockers = new Set<Element>();
+
+    const inspectCoveringBlockers = (
       candEl: HTMLElement,
       candArea: number,
       visL: number,
       visT: number,
       visR: number,
       visB: number,
-    ): boolean => {
-      if (totalBlockers === 0) return false;
+    ): 'none' | 'verified-occluded' | 'needs-ray' => {
+      if (totalBlockers === 0) return 'none';
       const midX = (visL + visR) / 2;
       const midY = (visT + visB) / 2;
       const col = Math.max(0, Math.min(BLOCKER_GRID_DIM - 1, Math.floor(midX / cellW)));
       const row = Math.max(0, Math.min(BLOCKER_GRID_DIM - 1, Math.floor(midY / cellH)));
       const bucket = blockerGrid[row * BLOCKER_GRID_DIM + col];
-      if (!bucket) return false;
+      if (!bucket) return 'none';
+      let hasCandidateBlocker = false;
       for (let bi = 0; bi < bucket.length; bi++) {
         const b = bucket[bi];
         if (
@@ -234,12 +319,25 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         if (isComposedDescendantOrSame(candEl, b.el) || isComposedDescendantOrSame(b.el, candEl)) {
           continue;
         }
-        return true;
+        hasCandidateBlocker = true;
+        // Fast O(1) cull for candidates strictly covered by a previously ray-verified solid unmasked
+        // blocker whose CSS Appendix E stacking order places it strictly above `candEl`.
+        if (
+          b.isSolidUnmasked &&
+          verifiedSolidBlockers.has(b.el) &&
+          b.effectiveRect.left <= visL + 1 &&
+          b.effectiveRect.right >= visR - 1 &&
+          b.effectiveRect.top <= visT + 1 &&
+          b.effectiveRect.bottom >= visB - 1 &&
+          comparePaintOrder(b.el, candEl, getStyle) > 0
+        ) {
+          return 'verified-occluded';
+        }
       }
-      return false;
+      return hasCandidateBlocker ? 'needs-ray' : 'none';
     };
 
-    const isPointBackfaceOccluded = (
+    const findPointBackfaceOccluder = (
       candEl: HTMLElement,
       candArea: number,
       visL: number,
@@ -248,13 +346,13 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
       visB: number,
       px: number,
       py: number,
-    ): boolean => {
+    ): Element | null => {
       const hits = getHitElementsAt(px, py);
-      if (hits.length === 0) return false;
+      if (hits.length === 0) return null;
       for (let hi = 0; hi < hits.length; hi++) {
         const h = hits[hi];
         if (isComposedDescendantOrSame(candEl, h) || isComposedDescendantOrSame(h, candEl)) {
-          return false;
+          return null;
         }
         if (hasExplicitRoot && !isComposedDescendantOrSame(rootScope, h)) continue;
         if (excludeOverlays && getComposedClosest(h, OVERLAY_PRUNE_SELECTOR)) continue;
@@ -283,9 +381,9 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
           continue;
         }
         if (hasTranslucentAncestor(h)) continue;
-        return true;
+        return h;
       }
-      return false;
+      return null;
     };
 
     const visibleCandidates: CandidateElement[] = [];
@@ -303,19 +401,24 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
         continue;
       }
       const candArea = Math.max(1, cand.rect.width * cand.rect.height);
-      if (
-        verifyRays >= MAX_VISIBILITY_CULL_RAYS ||
-        !hasCoveringBlocker(cand.el, candArea, visL, visT, visR, visB)
-      ) {
+      const coverCheck = inspectCoveringBlockers(cand.el, candArea, visL, visT, visR, visB);
+      if (coverCheck === 'none') {
+        visibleCandidates.push(cand);
+        continue;
+      }
+      if (coverCheck === 'verified-occluded') {
+        continue;
+      }
+      if (verifyRays >= MAX_VISIBILITY_CULL_RAYS) {
         visibleCandidates.push(cand);
         continue;
       }
       const midX = Math.max(1, Math.min(vw - 1, (visL + visR) / 2));
       const midY = Math.max(1, Math.min(vh - 1, (visT + visB) / 2));
       const beforeMid = cullRayCalls;
-      const midOccluded = isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, midX, midY);
+      const midOcc = findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, midX, midY);
       verifyRays += cullRayCalls - beforeMid;
-      if (!midOccluded) {
+      if (!midOcc) {
         visibleCandidates.push(cand);
         continue;
       }
@@ -326,20 +429,34 @@ export function resolveVisibility(ctx: ExtractorContext, sample: SampleResult): 
       const leftX = Math.max(1, Math.min(vw - 1, visL + Math.min(8, visW * 0.2)));
       const rightX = Math.max(1, Math.min(vw - 1, visR - Math.min(8, visW * 0.2)));
       const beforeSides = cullRayCalls;
-      let fullyOccluded =
-        isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, leftX, midY) &&
-        isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, rightX, midY);
+      const leftOcc = findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, leftX, midY);
+      const rightOcc = leftOcc
+        ? findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, rightX, midY)
+        : null;
       verifyRays += cullRayCalls - beforeSides;
+      let fullyOccluded = Boolean(leftOcc && rightOcc);
+      let uniformOcc: Element | null =
+        leftOcc === midOcc && rightOcc === midOcc ? midOcc : null;
       if (fullyOccluded && visH >= 48 && verifyRays < MAX_VISIBILITY_CULL_RAYS) {
         const topY = Math.max(1, Math.min(vh - 1, visT + Math.min(8, visH * 0.2)));
         const botY = Math.max(1, Math.min(vh - 1, visB - Math.min(8, visH * 0.2)));
         const beforeVert = cullRayCalls;
-        fullyOccluded =
-          isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, midX, topY) &&
-          isPointBackfaceOccluded(cand.el, candArea, visL, visT, visR, visB, midX, botY);
+        const topOcc = findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, midX, topY);
+        const botOcc = topOcc
+          ? findPointBackfaceOccluder(cand.el, candArea, visL, visT, visR, visB, midX, botY)
+          : null;
         verifyRays += cullRayCalls - beforeVert;
+        fullyOccluded = Boolean(topOcc && botOcc);
+        if (topOcc !== uniformOcc || botOcc !== uniformOcc) uniformOcc = null;
       }
-      if (!fullyOccluded) {
+      if (fullyOccluded) {
+        if (uniformOcc) {
+          const entry = blockerByEl.get(uniformOcc);
+          if (entry && entry.isSolidUnmasked) {
+            verifiedSolidBlockers.add(uniformOcc);
+          }
+        }
+      } else {
         visibleCandidates.push(cand);
       }
     }

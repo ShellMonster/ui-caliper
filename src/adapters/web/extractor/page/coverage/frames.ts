@@ -1,7 +1,7 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import type { ObservationScope } from '../../../../../core/types/scope.js';
 import { intersectsViewport } from '../../../page-shared/clip.js';
-import { fnv1a32Hex, sanitizeFrameUrlForHash } from '../../../page-shared/hash.js';
+import { fnv1a32Hex, fnv1a64Hex, sanitizeFrameUrlForHash } from '../../../page-shared/hash.js';
 import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import { MAX_VISIBLE_FRAMES, MAX_WIRE_ID_LEN } from '../../wire/limits.js';
@@ -148,63 +148,85 @@ function inspectTransformChain(
   return { nonAxis: false, signX, signY };
 }
 
-function sanitizeScopeToken(raw: string): string {
-  return raw
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
+const SIMPLE_SCOPE_TOKEN_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+
+/**
+ * Formats an explicit frame attribute (`data-testid`, `id`, `name`) into a privacy-safe,
+ * collision-free scope token:
+ * - Short simple identifiers (`^[a-zA-Z0-9_-]{1,32}$`) remain readable (`id-f-depth1`).
+ * - Long (>32) or URL/special-char values NEVER leak plaintext or collide on truncated prefixes:
+ *   URL-like values are stripped of userinfo/query/non-route fragments first, then hashed with 64-bit FNV-1a.
+ */
+function formatAttrScopeToken(prefix: 'tid' | 'id' | 'name', rawValue: string | null): string | null {
+  if (!rawValue) return null;
+  const trimmed = rawValue.trim();
+  if (!trimmed) return null;
+  if (SIMPLE_SCOPE_TOKEN_RE.test(trimmed)) {
+    return `${prefix}-${trimmed}`;
+  }
+  const looksUrlLike = /[?#/@=:]/.test(trimmed);
+  const material = looksUrlLike ? sanitizeFrameUrlForHash(trimmed) : trimmed;
+  return `${prefix}-h-${fnv1a64Hex(material || trimmed)}`;
 }
 
 /**
- * 4-tier deterministic same-origin iframe identity ladder (independent of discovery order):
- * 1. Explicit `data-testid` / `id` / `name`
- * 2. Sanitized `src` URL hash (strips userinfo, query, non-route fragment)
- * 3. `srcdoc` content hash
- * 4. `about:blank` structure fingerprint
+ * Builds an order-independent, secret-free structural skeleton of a parsed document
+ * (title + first 32 element tags, safe/hashed ids/testids, and roles).
+ * Deliberately excludes URL query strings, href/src secret tokens, and positional `:nth-of-type` selectors.
+ */
+function buildDocumentStructureFingerprint(childDoc: Document): string {
+  const title = (childDoc.title ?? '').trim().slice(0, 64);
+  const parts: string[] = [`t:${title}`];
+  const body = childDoc.body ?? childDoc.documentElement;
+  if (body) {
+    const walker = childDoc.createTreeWalker(body, 1 /* SHOW_ELEMENT */);
+    let node = walker.nextNode() as Element | null;
+    let count = 0;
+    while (node && count < 32) {
+      count++;
+      const tag = node.tagName.toLowerCase();
+      const role = (node.getAttribute('role') ?? '').trim().toLowerCase().slice(0, 24);
+      const id = (node.getAttribute('id') ?? '').trim();
+      const testId = (node.getAttribute('data-testid') ?? '').trim();
+      const idPart = id ? (SIMPLE_SCOPE_TOKEN_RE.test(id) ? id : fnv1a32Hex(id)) : '';
+      const tidPart = testId ? (SIMPLE_SCOPE_TOKEN_RE.test(testId) ? testId : fnv1a32Hex(testId)) : '';
+      parts.push(
+        `${tag}${idPart ? `#${idPart}` : ''}${tidPart ? `@${tidPart}` : ''}${role ? `:${role}` : ''}`,
+      );
+      node = walker.nextNode() as Element | null;
+    }
+  }
+  return parts.join('|');
+}
+
+/**
+ * 4-tier deterministic same-origin iframe identity ladder (independent of discovery/DOM order):
+ * 1. Explicit `data-testid` / `id` / `name` (simple safe tokens verbatim; long/special/URL values 64-bit hashed)
+ * 2. Sanitized `src` URL 64-bit hash (strips userinfo, query, non-route fragment)
+ * 3. `srcdoc` parsed document structural skeleton 64-bit hash (immune to query-token churn)
+ * 4. `about:blank` parsed document structural skeleton 64-bit hash (independent of DOM position)
  */
 function resolveStableFrameToken(
   iframe: HTMLIFrameElement,
   childDoc: Document,
-  selector: string,
 ): string {
-  const testId = iframe.getAttribute('data-testid');
-  if (testId) {
-    const clean = sanitizeScopeToken(testId);
-    if (clean) return `tid-${clean}`;
-  }
-  const idAttr = iframe.getAttribute('id');
-  if (idAttr) {
-    const clean = sanitizeScopeToken(idAttr);
-    if (clean) return `id-${clean}`;
-  }
-  const nameAttr = iframe.getAttribute('name');
-  if (nameAttr) {
-    const clean = sanitizeScopeToken(nameAttr);
-    if (clean) return `name-${clean}`;
-  }
+  const fromTestId = formatAttrScopeToken('tid', iframe.getAttribute('data-testid'));
+  if (fromTestId) return fromTestId;
+  const fromId = formatAttrScopeToken('id', iframe.getAttribute('id'));
+  if (fromId) return fromId;
+  const fromName = formatAttrScopeToken('name', iframe.getAttribute('name'));
+  if (fromName) return fromName;
+
   const rawSrc = (iframe.getAttribute('src') ?? '').trim();
-  if (
-    rawSrc &&
-    !/^(about:blank|javascript:)/i.test(rawSrc)
-  ) {
+  if (rawSrc && !/^(about:blank|javascript:)/i.test(rawSrc)) {
     const normalized = sanitizeFrameUrlForHash(rawSrc);
-    if (normalized) return `src-${fnv1a32Hex(normalized)}`;
+    if (normalized) return `src-${fnv1a64Hex(normalized)}`;
   }
+  const skeleton = buildDocumentStructureFingerprint(childDoc);
   if (iframe.hasAttribute('srcdoc')) {
-    const srcdoc = (iframe.getAttribute('srcdoc') ?? '').slice(0, 4096);
-    return `srcdoc-${fnv1a32Hex(srcdoc)}`;
+    return `srcdoc-${fnv1a64Hex(skeleton)}`;
   }
-  const title = (childDoc.title ?? '').trim().slice(0, 64);
-  const bodyChildren = childDoc.body?.children;
-  const childTags: string[] = [];
-  if (bodyChildren) {
-    for (let i = 0; i < bodyChildren.length && i < 8; i++) {
-      childTags.push(bodyChildren[i].tagName.toLowerCase());
-    }
-  }
-  const fingerprint = `${title}|${childTags.join(',')}|${selector}`;
-  return `blank-${fnv1a32Hex(fingerprint)}`;
+  return `blank-${fnv1a64Hex(skeleton)}`;
 }
 
 /**
@@ -359,7 +381,7 @@ export function discoverReadableFrames(options: {
     const transform = composeAffine(parentScope.transform, localMatrix);
     budget.framesVisited++;
 
-    const baseToken = resolveStableFrameToken(iframe, childDoc, selector);
+    const baseToken = resolveStableFrameToken(iframe, childDoc);
     const seenCount = (usedTokens.get(baseToken) ?? 0) + 1;
     usedTokens.set(baseToken, seenCount);
     const uniqueToken = seenCount === 1 ? baseToken : `${baseToken}~${seenCount}`;

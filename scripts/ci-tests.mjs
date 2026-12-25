@@ -22,6 +22,7 @@ const groups = {
     'v091-p2-dogfood-regressions',
     'v092-pr1-browser-regressions.integration',
     'v092-pr2-browser-regressions.integration',
+    'v092-pr2-review-fixes.integration',
   ],
   layers: ['web-layer-discovery'],
   reliability: ['astra-a4-web-reliability-mcp'],
