@@ -511,8 +511,69 @@ export function parseDtcgTokens(raw: unknown): ParsedDtcgTokens {
           if (fontSize.value <= 0) {
             throw new RangeError(`DTCG typography fontSize at "${entry.path}" must be > 0`);
           }
+          if (Object.hasOwn(rawVal, 'fontFamily') && rawVal.fontFamily !== undefined) {
+            const ffAlias = extractAliasTargetSegments(rawVal.fontFamily, `${entry.path}.$value.fontFamily`);
+            if (ffAlias !== null) {
+              throw new TypeError(
+                `DTCG typography fontFamily alias at "${entry.path}" is not supported`,
+              );
+            } else if (typeof rawVal.fontFamily === 'string') {
+              if (!rawVal.fontFamily.trim()) {
+                throw new RangeError(`DTCG typography fontFamily at "${entry.path}" must be a non-empty string`);
+              }
+            } else if (Array.isArray(rawVal.fontFamily)) {
+              if (
+                rawVal.fontFamily.length === 0 ||
+                !rawVal.fontFamily.every((f) => typeof f === 'string' && f.trim().length > 0)
+              ) {
+                throw new TypeError(
+                  `DTCG typography fontFamily array at "${entry.path}" must contain non-empty strings`,
+                );
+              }
+            } else {
+              throw new TypeError(
+                `Invalid DTCG typography fontFamily at "${entry.path}": expected non-empty string or string[]`,
+              );
+            }
+          }
+          if (Object.hasOwn(rawVal, 'letterSpacing') && rawVal.letterSpacing !== undefined) {
+            const lsAlias = extractAliasTargetSegments(rawVal.letterSpacing, `${entry.path}.$value.letterSpacing`);
+            if (lsAlias !== null) {
+              const lsRes = resolveEntry(lsAlias, stack);
+              hopDepth = Math.max(hopDepth, lsRes.hopDepth + 1);
+              if (lsRes.token.type !== 'dimension') {
+                throw new TypeError(
+                  `DTCG typography letterSpacing reference at "${entry.path}" must resolve to a dimension token`,
+                );
+              }
+            } else if (isPlainObject(rawVal.letterSpacing)) {
+              const lsObj = rawVal.letterSpacing;
+              for (const k of Object.keys(lsObj)) {
+                if (FORBIDDEN_KEYS.has(k)) {
+                  throw new TypeError(`Forbidden prototype key "${k}" at ${entry.path}.$value.letterSpacing`);
+                }
+                if (k !== 'value' && k !== 'unit') {
+                  throw new TypeError(`Unknown letterSpacing property "${k}" at ${entry.path}.$value.letterSpacing`);
+                }
+              }
+              if (typeof lsObj.value !== 'number' || !Number.isFinite(lsObj.value)) {
+                throw new RangeError(
+                  `DTCG typography letterSpacing value at "${entry.path}" must be a finite number`,
+                );
+              }
+              if (lsObj.unit !== 'px' && lsObj.unit !== 'rem' && lsObj.unit !== 'em') {
+                throw new RangeError(
+                  `Unsupported DTCG typography letterSpacing unit "${String(lsObj.unit)}" at "${entry.path}" (expected px, rem, or em)`,
+                );
+              }
+            } else {
+              throw new TypeError(
+                `Invalid DTCG typography letterSpacing at "${entry.path}": expected a { value, unit } dimension object`,
+              );
+            }
+          }
           let fontWeight: number | undefined;
-          if (rawVal.fontWeight !== undefined) {
+          if (Object.hasOwn(rawVal, 'fontWeight') && rawVal.fontWeight !== undefined) {
             if (typeof rawVal.fontWeight === 'number') {
               if (!Number.isFinite(rawVal.fontWeight) || rawVal.fontWeight < 100 || rawVal.fontWeight > 1000) {
                 throw new RangeError(`DTCG typography fontWeight at "${entry.path}" must be in [100, 1000]`);
@@ -527,7 +588,7 @@ export function parseDtcgTokens(raw: unknown): ParsedDtcgTokens {
             }
           }
           let lineHeight: number | { value: number; unit: 'px' | 'rem' } | undefined;
-          if (rawVal.lineHeight !== undefined) {
+          if (Object.hasOwn(rawVal, 'lineHeight') && rawVal.lineHeight !== undefined) {
             if (typeof rawVal.lineHeight === 'number') {
               if (!Number.isFinite(rawVal.lineHeight) || rawVal.lineHeight <= 0 || rawVal.lineHeight > 10) {
                 throw new RangeError(`DTCG typography lineHeight ratio at "${entry.path}" must be in (0, 10]`);

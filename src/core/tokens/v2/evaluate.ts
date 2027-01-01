@@ -431,6 +431,7 @@ function evaluateTypographyRolesRule(
     for (const s of matched) {
       const atomId = s.atomId ?? s.sampleId;
       let fontSizeFailed = false;
+      let proofValue: number | undefined;
 
       if (allowedScale) {
         const res = matchTokenValue(allowedScale, s.fontSize, tol);
@@ -451,19 +452,11 @@ function evaluateTypographyRolesRule(
             tolerance: tol,
           });
         } else {
-          proofCandidates.push({
-            viewKey: input.viewKey,
-            scopeId: input.scopeId,
-            ruleId,
-            atomIds: [atomId],
-            fact: 'fontSize',
-            value: res.nearest,
-            verified: true,
-          });
+          proofValue = res.nearest;
         }
       }
 
-      if (!fontSizeFailed && rule.minFontSize !== undefined && s.fontSize + tol < rule.minFontSize) {
+      if (rule.minFontSize !== undefined && s.fontSize + tol < rule.minFontSize) {
         fontSizeFailed = true;
         violations.push({
           basis: 'project-convention-spec',
@@ -480,7 +473,7 @@ function evaluateTypographyRolesRule(
           tolerance: tol,
         });
       }
-      if (!fontSizeFailed && rule.maxFontSize !== undefined && s.fontSize - tol > rule.maxFontSize) {
+      if (rule.maxFontSize !== undefined && s.fontSize - tol > rule.maxFontSize) {
         fontSizeFailed = true;
         violations.push({
           basis: 'project-convention-spec',
@@ -497,14 +490,14 @@ function evaluateTypographyRolesRule(
           tolerance: tol,
         });
       }
-      if (!fontSizeFailed && !allowedScale && (rule.minFontSize !== undefined || rule.maxFontSize !== undefined)) {
+      if (!fontSizeFailed && (allowedScale || rule.minFontSize !== undefined || rule.maxFontSize !== undefined)) {
         proofCandidates.push({
           viewKey: input.viewKey,
           scopeId: input.scopeId,
           ruleId,
           atomIds: [atomId],
           fact: 'fontSize',
-          value: s.fontSize,
+          value: proofValue ?? s.fontSize,
           verified: true,
         });
       }

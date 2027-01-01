@@ -5,6 +5,7 @@ import type { TypographySample } from '../../types/typography.js';
 
 export const TYPOGRAPHY_SUBPIXEL_EPS = 0.25;
 export const TYPOGRAPHY_FLOAT_EPS = 1e-6;
+export const MAX_TYPOGRAPHY_PROBE_VERDICTS = 512;
 
 export function sampleToVisualAtom(
   sample: TypographySample,
@@ -71,7 +72,7 @@ export function pushVerdict(
   state: ProbeVerdict['state'],
   reason?: string,
 ): void {
-  if (!out) return;
+  if (!out || out.length >= MAX_TYPOGRAPHY_PROBE_VERDICTS) return;
   out.push({
     subject: sampleToPaintRef(sample, scopeId),
     rule,

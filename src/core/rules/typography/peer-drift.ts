@@ -156,7 +156,8 @@ export function evaluatePeerFontSizeDrift(params: {
     const c = consensusMembers.length;
     const outlierCount = n - c;
     const maxAllowedOutliers = Math.max(1, Math.floor(0.2 * n));
-    if (c / n < 0.75 - TYPOGRAPHY_FLOAT_EPS || outlierCount > maxAllowedOutliers) {
+    const minConsensusMet = n === 3 ? c >= 2 : c / n >= 0.75 - TYPOGRAPHY_FLOAT_EPS;
+    if (!minConsensusMet || outlierCount > maxAllowedOutliers) {
       continue;
     }
     if (outlierCount === 0) {

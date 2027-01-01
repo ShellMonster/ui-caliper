@@ -420,7 +420,7 @@ export async function measureView(
       : undefined;
 
   const probeVerdictsOut: ProbeVerdict[] | undefined =
-    extendedChecks || opticalV2 ? [] : undefined;
+    extendedChecks || opticalV2 || Boolean(extracted.typographySamples?.length) ? [] : undefined;
 
   const viewKey = `${safeEffectiveUrl}|${viewport.id}|${observationKey.scheme}|fold:${observationKey.fold}|${layer?.id ?? 'base'}`;
   const scopeId = extracted.scopes?.[0]?.id ?? 'doc:0';
@@ -700,7 +700,9 @@ export async function measureView(
     scannedAt: new Date().toISOString(),
     ...(imageErrors.length ? { imageErrors } : {}),
     ...(provenance ? { provenance } : {}),
-    ...(probeVerdictsOut ? { probeVerdicts: probeVerdictsOut } : {}),
+    ...(probeVerdictsOut && (extendedChecks || opticalV2 || probeVerdictsOut.length > 0)
+      ? { probeVerdicts: probeVerdictsOut }
+      : {}),
     ...(unscorableReason ? { unscorableReason } : {}),
     ...(enhanced?.totalFolds && enhanced.totalFolds > 1
       ? {

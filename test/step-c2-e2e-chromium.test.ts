@@ -334,7 +334,12 @@ describe('Step C2 — Real Chromium & CLI Subprocess E2E Proof', () => {
       expect(view.provenance?.reportSchemaVersion).toBe(2);
       expect(view.provenance?.detectorVersion).toBe(UI_CALIPER_VERSION);
       expect(view.provenance?.effectiveConfig?.coverageMode).toBe('standard');
-      expect(view.probeVerdicts).toBeUndefined();
+      // Default scans may carry bounded typography probeVerdicts for diff proof,
+      // but MUST NOT emit any extended-only rule verdicts when extendedChecks is off.
+      const extendedVerdicts = (view.probeVerdicts ?? []).filter((v) =>
+        ['sibling-text-occluded', 'empty-chart-canvas', 'token-mid-break', 'sticky-column-mid-clip'].includes(v.rule),
+      );
+      expect(extendedVerdicts).toHaveLength(0);
       expect(view.analysis.advisories).toBeUndefined();
       expect(view.analysis.findings.map((f) => f.rule as string)).not.toContain('sibling-text-occluded');
       expect(view.analysis.findings.map((f) => f.rule as string)).not.toContain('empty-chart-canvas');

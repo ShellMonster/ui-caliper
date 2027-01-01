@@ -70,6 +70,12 @@ export function extractVisualAtomsInBrowser(
     ? collectWebTargets(ctx, sample, visibility)
     : { webTargets: undefined, webTargetsTruncated: undefined, webTargetBudget: undefined };
 
+  const effectiveTypographyTruncated =
+    typographyTruncated ||
+    sample.stats.budgetReached ||
+    sample.stats.samplingTruncated ||
+    visibility.cullTruncated;
+
   const result: DomExtractResult = {
     frameId: ctx.frameId,
     viewport: { width: ctx.vw, height: ctx.vh },
@@ -77,8 +83,8 @@ export function extractVisualAtomsInBrowser(
     ...(webTargets !== undefined ? { webTargets } : {}),
     ...(webTargetsTruncated ? { webTargetsTruncated: true } : {}),
     ...(webTargetBudget ? { webTargetBudget } : {}),
-    ...(typographySamples.length > 0 ? { typographySamples } : {}),
-    ...(typographyTruncated ? { typographyTruncated: true } : {}),
+    typographySamples,
+    ...(effectiveTypographyTruncated ? { typographyTruncated: true } : {}),
     ...(visibility.opticalOcclusions.length > 0
       ? { opticalOcclusions: visibility.opticalOcclusions }
       : {}),

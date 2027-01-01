@@ -87,16 +87,25 @@ export function evaluateTextLineBoxCramped(params: {
     }
 
     if (lineCount === 1 && SINGLE_LINE_CONTROL_ROLES.has(s.role)) {
+      const isVerticallyClipped =
+        s.visibleRect !== undefined &&
+        (s.visibleRect.top > s.rect.top + 1 || s.visibleRect.bottom < s.rect.bottom - 1);
+      if (isVerticallyClipped) {
+        continue;
+      }
+      const unclippedHeight = s.visualRect && s.visualRect.height >= s.rect.height - 1
+        ? s.visualRect.height
+        : s.rect.height;
       const minRequired = round2(s.fontSize * MIN_SINGLE_LINE_HEIGHT_RATIO);
-      if (visualRect.height < s.fontSize * MIN_SINGLE_LINE_HEIGHT_RATIO - TYPOGRAPHY_FLOAT_EPS) {
-        const delta = round2(visualRect.height - minRequired);
+      if (unclippedHeight < s.fontSize * MIN_SINGLE_LINE_HEIGHT_RATIO - TYPOGRAPHY_FLOAT_EPS) {
+        const delta = round2(unclippedHeight - minRequired);
         const atom = sampleToVisualAtom(s, atomById);
         seq++;
         findings.push({
           id: `LB-${seq}`,
           rule: 'text-line-box-cramped',
           axis: 'size',
-          severity: visualRect.height < s.fontSize - TYPOGRAPHY_FLOAT_EPS ? 'error' : 'warn',
+          severity: unclippedHeight < s.fontSize - TYPOGRAPHY_FLOAT_EPS ? 'error' : 'warn',
           subject: atom,
           anchor: atom,
           deltaPx: delta,
@@ -104,13 +113,13 @@ export function evaluateTextLineBoxCramped(params: {
           witnessId: s.sampleId,
           message: pickLang(
             lang,
-            `单行控件高度过紧：${s.label} 字号 ${s.fontSize}${unit}，绘制高 ${round2(visualRect.height)}${unit}（建议 ≥ ${minRequired}${unit}）`,
-            `Cramped single-line control height: "${s.label}" font-size ${s.fontSize}${unit} in ${round2(visualRect.height)}${unit} box (expected >= ${minRequired}${unit})`,
+            `单行控件高度过紧：${s.label} 字号 ${s.fontSize}${unit}，绘制高 ${round2(unclippedHeight)}${unit}（建议 ≥ ${minRequired}${unit}）`,
+            `Cramped single-line control height: "${s.label}" font-size ${s.fontSize}${unit} in ${round2(unclippedHeight)}${unit} box (expected >= ${minRequired}${unit})`,
           ),
           evidence: { measurement: 'geometry', limitations: [] },
           typographyMetrics: {
             measuredFontSize: s.fontSize,
-            measuredHeightOrLineHeight: round2(visualRect.height),
+            measuredHeightOrLineHeight: round2(unclippedHeight),
             expectedMinHeightOrLineHeight: minRequired,
             role: s.role,
             sampleId: s.sampleId,

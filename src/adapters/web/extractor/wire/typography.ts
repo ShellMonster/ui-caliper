@@ -28,6 +28,16 @@ const boundedTypographyString = (maxLen: number): Check => (value, path) => {
   return true;
 };
 
+const nonEmptyTypographyString = (maxLen: number): Check => (value, path) => {
+  if (!boundedTypographyString(maxLen)(value, path)) return false;
+  return (value as string).trim().length > 0;
+};
+
+const validSampleId: Check = (value, path) => {
+  if (!nonEmptyTypographyString(128)(value, path)) return false;
+  return !/[\s\x00-\x1f\x7f]/.test(value as string);
+};
+
 const positiveFontSize: Check = (value, path) => {
   if (!finite(value, path)) return false;
   const n = value as number;
@@ -57,12 +67,12 @@ const optionalFontScale: Check = (value, path) => {
 
 export const typographySampleCheck = record(
   {
-    sampleId: boundedTypographyString(128),
+    sampleId: validSampleId,
     source: oneOf('css-computed', 'ax-attributed', 'native-bridge'),
     unit: oneOf('px', 'pt', 'dp', 'sp'),
     fontSize: positiveFontSize,
     rect: box,
-    selector: boundedTypographyString(MAX_TYPOGRAPHY_SELECTOR_LEN),
+    selector: nonEmptyTypographyString(MAX_TYPOGRAPHY_SELECTOR_LEN),
     label: boundedTypographyString(MAX_TYPOGRAPHY_LABEL_LEN),
     role: oneOf(
       'page-title',
@@ -85,7 +95,7 @@ export const typographySampleCheck = record(
     script: oneOf('cjk', 'latin', 'mixed', 'other'),
   },
   {
-    atomId: boundedTypographyString(128),
+    atomId: nonEmptyTypographyString(128),
     fontScale: optionalFontScale,
     fontWeight: boundedInt(100, 1000),
     lineHeight: optionalLineHeight,
@@ -95,9 +105,9 @@ export const typographySampleCheck = record(
     lineRects: array(box, MAX_TYPOGRAPHY_LINE_RECTS),
     visualRect: box,
     visibleRect: box,
-    regionId: boundedTypographyString(128),
-    fixedOverlayGroupId: boundedTypographyString(128),
-    groupContainerId: boundedTypographyString(256),
+    regionId: nonEmptyTypographyString(128),
+    fixedOverlayGroupId: nonEmptyTypographyString(128),
+    groupContainerId: nonEmptyTypographyString(256),
     slotIndex: boundedInt(0, 64),
     hasDistinctSurface: boolean,
     isSelected: boolean,

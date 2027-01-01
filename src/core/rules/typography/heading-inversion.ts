@@ -15,11 +15,14 @@ import {
 const MIN_INVERSION_DELTA = 2.0;
 const MIN_INVERSION_RATIO = 1.12;
 const MAX_VERTICAL_GAP = 160;
+const MAX_EYEBROW_GAP = 16;
+const MAX_HEADING_LOOKAHEAD = 8;
 const MIN_HORIZONTAL_OVERLAP_RATIO = 0.25;
 
 /**
  * Evaluates L0 `heading-size-inversion` strictly within the same direct card or compact
- * parent container and overlay layer, with deterministic Eyebrow/Kicker exemption.
+ * parent container and overlay layer, with bounded local lookahead (O(N log N)) and
+ * deterministic Eyebrow/Kicker exemption requiring gap <= 16u.
  */
 export function evaluateHeadingSizeInversion(params: {
   readonly samples: readonly TypographySample[];
@@ -53,38 +56,46 @@ export function evaluateHeadingSizeInversion(params: {
 
     for (let i = 0; i < headings.length; i++) {
       const hi = headings[i];
-      for (let j = i + 1; j < headings.length; j++) {
+      let checked = 0;
+      let emittedForHi = false;
+      let sawOkForHi = false;
+      for (let j = i + 1; j < headings.length && checked < MAX_HEADING_LOOKAHEAD; j++) {
         const lo = headings[j];
-        if (hi.headingLevel! >= lo.headingLevel!) continue;
         const verticalGap = lo.rect.top - hi.rect.bottom;
-        if (verticalGap < -4 || verticalGap > MAX_VERTICAL_GAP) continue;
+        if (verticalGap > MAX_VERTICAL_GAP) break;
+        if (verticalGap < -4) continue;
+        if (hi.headingLevel! >= lo.headingLevel!) continue;
 
         const overlapX = Math.min(hi.rect.right, lo.rect.right) - Math.max(hi.rect.left, lo.rect.left);
         const minW = Math.min(hi.rect.width, lo.rect.width);
         if (minW <= 0 || overlapX < minW * MIN_HORIZONTAL_OVERLAP_RATIO) continue;
 
+        checked++;
         const diff = round2(lo.fontSize - hi.fontSize);
         const ratio = lo.fontSize / hi.fontSize;
         if (
           diff < MIN_INVERSION_DELTA - TYPOGRAPHY_FLOAT_EPS ||
           ratio < MIN_INVERSION_RATIO - TYPOGRAPHY_FLOAT_EPS
         ) {
-          pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'passed', 'hierarchy-ok');
+          sawOkForHi = true;
           continue;
         }
 
         const isEyebrow =
-          hi.isEyebrowCandidate === true ||
-          isEyebrowHeadingCandidate({
-            text: hi.label,
-            lineCount: hi.lineCount,
-            fontWeight: hi.fontWeight,
-            textColorRgb: hi.textColorRgb,
-            belowTextColorRgb: lo.textColorRgb,
-            verticalGap,
-          });
+          verticalGap <= MAX_EYEBROW_GAP &&
+          (hi.lineCount ?? 1) === 1 &&
+          hi.label.trim().length <= 24 &&
+          (hi.isEyebrowCandidate === true ||
+            isEyebrowHeadingCandidate({
+              text: hi.label,
+              lineCount: hi.lineCount,
+              fontWeight: hi.fontWeight,
+              textColorRgb: hi.textColorRgb,
+              belowTextColorRgb: lo.textColorRgb,
+              verticalGap,
+            }));
         if (isEyebrow) {
-          pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'passed', 'eyebrow-exempt');
+          sawOkForHi = true;
           continue;
         }
 
@@ -114,6 +125,11 @@ export function evaluateHeadingSizeInversion(params: {
           },
         });
         pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'failed', 'size-inverted');
+        emittedForHi = true;
+        break;
+      }
+      if (!emittedForHi && sawOkForHi) {
+        pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'passed', 'hierarchy-ok');
       }
     }
   }

@@ -157,12 +157,14 @@ function collectRealTokenSamples(
     });
   }
 
-  // Control height from retained atoms + fontSize fallback only for text-bearing non-card atoms
+  // Control height from retained atoms + fontSize fallback ONLY when sidecar typographySamples was omitted
+  const allowAtomFontFallback = ctx.input.typographySamples === undefined;
   const byParent = new Map<string, VisualAtom[]>();
   for (const atom of retainedAtoms) {
     const scopeTokens = atomScopeTokens(atom);
     const hasRealText = Boolean((atom.text ?? '').trim()) || atom.subKind === 'field';
     if (
+      allowAtomFontFallback &&
       atom.kind !== 'card' &&
       atom.kind !== 'table' &&
       hasRealText &&

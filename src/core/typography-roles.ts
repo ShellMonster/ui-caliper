@@ -128,6 +128,9 @@ export function classifyTypographyRole(ctx: TypographyRoleContext): TypographySe
   if (ctx.inTableHeader || tag === 'th' || role === 'columnheader') {
     return 'table-header';
   }
+  if (tag === 'td' || role === 'cell' || role === 'gridcell') {
+    return 'field-value';
+  }
 
   if (ctx.isOption || role === 'option' || role === 'menuitem' || role === 'menuitemcheckbox' || role === 'menuitemradio' || role === 'treeitem') {
     return 'menu-option';

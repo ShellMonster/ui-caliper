@@ -65,6 +65,20 @@ const TYPOGRAPHY_L0_RULE_SET = new Set<string>([
   'text-line-box-cramped',
 ]);
 
+function hasCompleteTypographyCoverage(views: readonly ScanView[]): boolean {
+  if (views.length === 0) return false;
+  return views.every((v) => {
+    const tc = v.analysis.coverage?.typography;
+    return (
+      tc?.state === 'measured' &&
+      tc.truncated === false &&
+      typeof tc.samplesRetained === 'number' &&
+      Number.isInteger(tc.samplesRetained) &&
+      tc.samplesRetained > 0
+    );
+  });
+}
+
 export function semanticTarget(atom: { readonly testId?: string; readonly selector: string }): string {
   return atom.testId ? `test:${atom.testId}` : `selector:${atom.selector}`;
 }
@@ -679,7 +693,10 @@ export function diffSlotFindings(params: {
         verified = false;
         unverifiedReason = 'target-identity-mismatch';
       } else if (old.length > 0 && next.length === 0) {
-        if (TYPOGRAPHY_L0_RULE_SET.has(f.rule) && right[0]?.analysis.coverage?.typography?.state !== 'measured') {
+        if (
+          TYPOGRAPHY_L0_RULE_SET.has(f.rule) &&
+          (!hasCompleteTypographyCoverage(left) || !hasCompleteTypographyCoverage(right))
+        ) {
           verified = false;
           unverifiedReason = 'missing-typography-telemetry';
         } else {

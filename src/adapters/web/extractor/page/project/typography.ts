@@ -1,15 +1,10 @@
 import type { VisualAtom } from '../../../../../core/types/atom.js';
 import type { BoxRect } from '../../../../../core/types/bounds.js';
-import type {
-  TextScriptKind,
-  TypographySample,
-  TypographySemanticRole,
-} from '../../../../../core/types/typography.js';
+import type { TypographySample } from '../../../../../core/types/typography.js';
 import {
   getComposedClosest,
   getComposedParent,
 } from '../../../page-shared/composed.js';
-import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import {
   MAX_TYPOGRAPHY_LABEL_LEN,
@@ -21,344 +16,23 @@ import type { ExtractorContext } from '../context.js';
 import { parseStrictAriaHeadingLevel } from '../classify/heading.js';
 import type { SampleResult } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
-
-const CJK_RE =
-  /[\u2E80-\u2EFF\u3000-\u303F\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF]/;
-const LATIN_LETTER_RE = /[A-Za-z\u00C0-\u024F]/;
-const UPPERCASE_ASCII_RE = /^[A-Z0-9\s·•/:+-]+$/;
-const PUNCT_ONLY_RE = /^[\p{P}\p{S}\s]+$/u;
-const DECORATIVE_TAGS = new Set([
-  'CODE',
-  'KBD',
-  'PRE',
-  'SAMP',
-  'SVG',
-  'SUP',
-  'SUB',
-  'SCRIPT',
-  'STYLE',
-  'NOSCRIPT',
-]);
-const NON_ATOM_TEXT_TAGS = new Set([
-  'P',
-  'H1',
-  'H2',
-  'H3',
-  'H4',
-  'H5',
-  'H6',
-  'TH',
-  'TD',
-  'LI',
-  'LABEL',
-  'SMALL',
-  'FIGCAPTION',
-  'TIME',
-  'BLOCKQUOTE',
-  'DT',
-  'DD',
-  'A',
-  'BUTTON',
-  'SPAN',
-  'DIV',
-  'STRONG',
-  'EM',
-  'B',
-  'I',
-]);
-const GROUP_CONTAINER_SELECTOR =
-  'nav, [role="navigation"], [role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], form, ul, ol, tbody, thead, table, [role="list"], [role="rowgroup"]';
-
-function classifyScript(text: string): TextScriptKind {
-  const trimmed = text.trim();
-  if (!trimmed) return 'other';
-  let hasCjk = false;
-  let hasLatin = false;
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i];
-    if (!hasCjk && CJK_RE.test(ch)) hasCjk = true;
-    else if (!hasLatin && LATIN_LETTER_RE.test(ch)) hasLatin = true;
-    if (hasCjk && hasLatin) return 'mixed';
-  }
-  if (hasCjk) return 'cjk';
-  if (hasLatin) return 'latin';
-  return 'other';
-}
-
-function isUpperAscii(text: string): boolean {
-  const t = text.trim();
-  return t.length > 0 && /[A-Z]/.test(t) && UPPERCASE_ASCII_RE.test(t);
-}
-
-function isPunctOnly(text: string): boolean {
-  const t = text.trim();
-  return t.length === 0 || PUNCT_ONLY_RE.test(t);
-}
-
-function parseLineHeightPx(st: CSSStyleDeclaration): number | undefined {
-  const raw = st.lineHeight;
-  if (!raw || raw === 'normal') return undefined;
-  const n = Number.parseFloat(raw);
-  if (!Number.isFinite(n) || n <= 0 || n > 1024) return undefined;
-  return round2(n);
-}
-
-function parseRgb(st: CSSStyleDeclaration): readonly [number, number, number] | undefined {
-  const fill = (st as CSSStyleDeclaration & { webkitTextFillColor?: string }).webkitTextFillColor;
-  const rgba = parseCssRgba(fill && fill !== st.color ? fill : st.color);
-  if (!rgba || rgba[3] < 0.99) return undefined;
-  return [rgba[0], rgba[1], rgba[2]];
-}
-
-function collectDirectTextNodes(el: Element): { readonly rawText: string; readonly nodes: readonly Text[] } {
-  const nodes: Text[] = [];
-  let raw = '';
-  for (let node = el.firstChild; node; node = node.nextSibling) {
-    if (node.nodeType === 3) {
-      const val = node.nodeValue ?? '';
-      if (val.trim().length > 0) {
-        if (nodes.length < 8) nodes.push(node as Text);
-        if (raw.length < MAX_TYPOGRAPHY_LABEL_LEN) raw += val;
-      }
-    }
-  }
-  return { rawText: raw.replace(/\s+/g, ' ').trim(), nodes };
-}
-
-function hasNonWhitespaceDirectText(el: Element): boolean {
-  for (let node = el.firstChild; node; node = node.nextSibling) {
-    if (node.nodeType === 3 && (node.nodeValue ?? '').trim().length > 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function checkMixedFontSizes(
-  el: Element,
-  baseFontSize: number,
-  getStyle: (e: Element) => CSSStyleDeclaration,
-): boolean {
-  if (!el.firstElementChild) return false;
-  let seen = 0;
-  let cur: Element | null = el.firstElementChild;
-  while (cur && seen < 12) {
-    seen++;
-    if (!DECORATIVE_TAGS.has(cur.tagName)) {
-      const cs = getStyle(cur);
-      if (cs.display !== 'none' && cs.visibility !== 'hidden') {
-        const hasText = hasNonWhitespaceDirectText(cur);
-        if (hasText) {
-          const cfs = Number.parseFloat(cs.fontSize);
-          if (Number.isFinite(cfs) && cfs > 0 && Math.abs(cfs - baseFontSize) > 0.5) {
-            return true;
-          }
-        }
-      }
-    }
-    cur = cur.nextElementSibling;
-  }
-  return false;
-}
-
-function measureTextLineBoxes(
-  el: Element,
-  clip: BoxRect | undefined,
-  prefetchedNodes?: readonly Text[],
-): { readonly lineRects?: readonly BoxRect[]; readonly lineCount?: number; readonly firstLineBaseline?: number } {
-  const doc = el.ownerDocument;
-  if (!doc || typeof doc.createRange !== 'function') return {};
-  const boxes: BoxRect[] = [];
-  const nodes: readonly Text[] = prefetchedNodes ?? collectDirectTextNodes(el).nodes;
-  for (let ni = 0; ni < nodes.length && boxes.length < MAX_TYPOGRAPHY_LINE_RECTS; ni++) {
-    const node = nodes[ni];
-    try {
-      const range = doc.createRange();
-      range.selectNodeContents(node);
-      const rects = range.getClientRects();
-      for (let i = 0; i < rects.length && boxes.length < MAX_TYPOGRAPHY_LINE_RECTS; i++) {
-        const cr = rects[i];
-        if (cr.width < 1 || cr.height < 1) continue;
-        let box = toBoxRect(cr);
-        if (clip) {
-          const l = Math.max(box.left, clip.left);
-          const t = Math.max(box.top, clip.top);
-          const r = Math.min(box.right, clip.right);
-          const b = Math.min(box.bottom, clip.bottom);
-          if (r <= l || b <= t) continue;
-          box = {
-            left: round2(l),
-            top: round2(t),
-            right: round2(r),
-            bottom: round2(b),
-            width: round2(r - l),
-            height: round2(b - t),
-            midX: round2((l + r) / 2),
-            midY: round2((t + b) / 2),
-          };
-        }
-        const last = boxes[boxes.length - 1];
-        if (last && Math.abs(box.midY - last.midY) < Math.min(box.height, last.height) * 0.5) {
-          const l = Math.min(last.left, box.left);
-          const t = Math.min(last.top, box.top);
-          const r = Math.max(last.right, box.right);
-          const b = Math.max(last.bottom, box.bottom);
-          boxes[boxes.length - 1] = {
-            left: round2(l),
-            top: round2(t),
-            right: round2(r),
-            bottom: round2(b),
-            width: round2(r - l),
-            height: round2(b - t),
-            midX: round2((l + r) / 2),
-            midY: round2((t + b) / 2),
-          };
-        } else {
-          boxes.push(box);
-        }
-      }
-    } catch {
-      // Ignore range errors in detached/edge nodes
-    }
-  }
-  if (boxes.length === 0) return {};
-  return {
-    lineRects: boxes,
-    lineCount: boxes.length,
-    firstLineBaseline: boxes[0].bottom,
-  };
-}
-
-function classifyElementRole(params: {
-  readonly tag: string;
-  readonly ariaRole: string;
-  readonly text: string;
-  readonly lineCount?: number;
-  readonly fontSize: number;
-  readonly fontWeight?: number;
-  readonly atom?: VisualAtom;
-  readonly inNav: boolean;
-  readonly inAside: boolean;
-  readonly inCard: boolean;
-  readonly inOverlay: boolean;
-  readonly inTableHeader: boolean;
-  readonly inListRow: boolean;
-  readonly listRowPrimaryFs?: number;
-  readonly slotIndex?: number;
-  readonly headingLevel?: number;
-  readonly hasDistinctSurface?: boolean;
-  readonly isBrandLogo?: boolean;
-  readonly isRatingBadge?: boolean;
-  readonly isGraphicControl?: boolean;
-  readonly ambiguousMixedStyle?: boolean;
-}): TypographySemanticRole {
-  const { tag, ariaRole, text, atom } = params;
-  if (
-    params.isBrandLogo ||
-    params.isRatingBadge ||
-    params.isGraphicControl ||
-    params.ambiguousMixedStyle ||
-    DECORATIVE_TAGS.has(tag) ||
-    isPunctOnly(text)
-  ) {
-    return 'excluded-decorative';
-  }
-  if (params.inTableHeader || tag === 'TH' || ariaRole === 'columnheader') {
-    return 'table-header';
-  }
-  if (
-    ariaRole === 'option' ||
-    ariaRole === 'menuitem' ||
-    ariaRole === 'menuitemcheckbox' ||
-    ariaRole === 'menuitemradio' ||
-    ariaRole === 'treeitem'
-  ) {
-    return 'menu-option';
-  }
-  if (ariaRole === 'tab' || atom?.isFlushTabSegment || atom?.subKind === 'segmented') {
-    return 'segmented-tab';
-  }
-  if (
-    atom?.subKind === 'field' ||
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    ariaRole === 'textbox' ||
-    ariaRole === 'searchbox' ||
-    ariaRole === 'combobox'
-  ) {
-    return 'field-value';
-  }
-  if (atom?.subKind === 'label' || tag === 'LABEL') {
-    return 'form-label';
-  }
-  if (params.headingLevel !== undefined) {
-    if (params.inOverlay && params.headingLevel <= 3) return 'dialog-title';
-    if (params.inCard && (atom?.inCardHeader || params.headingLevel >= 2)) return 'card-title';
-    if (params.headingLevel === 1 && !params.inCard) return 'page-title';
-    if (params.headingLevel <= 3 && !params.inCard) return 'section-heading';
-    return params.inCard ? 'card-title' : 'section-heading';
-  }
-  if (params.inCard && atom?.inCardHeader) return 'card-title';
-  if (
-    (params.inNav || params.inAside) &&
-    (atom?.subKind === 'nav-link' || tag === 'A' || tag === 'BUTTON' || ariaRole === 'link' || ariaRole === 'button')
-  ) {
-    return 'nav-item';
-  }
-  if (atom?.subKind === 'button' || tag === 'BUTTON' || ariaRole === 'button' || atom?.controlTag === 'button') {
-    return params.hasDistinctSurface ? 'button-solid' : 'button-ghost';
-  }
-  if (params.inListRow) {
-    if (
-      typeof params.listRowPrimaryFs === 'number' &&
-      params.listRowPrimaryFs - params.fontSize >= 1.0
-    ) {
-      return 'caption-meta';
-    }
-    if (params.slotIndex !== undefined && params.slotIndex > 0 && (params.fontWeight ?? 400) < 600) {
-      return 'caption-meta';
-    }
-    return 'list-primary';
-  }
-  if (atom?.subKind === 'nav-link') return 'nav-item';
-  if (atom?.subKind === 'pill') return params.hasDistinctSurface ? 'button-solid' : 'button-ghost';
-  const len = text.trim().length;
-  if ((params.lineCount ?? 1) >= 2 || len >= 30 || tag === 'P' || tag === 'BLOCKQUOTE') {
-    return 'body-prose';
-  }
-  if (tag === 'SMALL' || tag === 'FIGCAPTION' || tag === 'TIME') return 'caption-meta';
-  if (params.inCard && (params.fontWeight ?? 400) >= 600 && len <= 60) return 'card-title';
-  return len <= 28 ? 'caption-meta' : 'body-prose';
-}
-
-function resolveRegion(el: Element): string {
-  const landmark = getComposedClosest(
-    el,
-    'header, [role="banner"], nav, [role="navigation"], aside, [role="complementary"], footer, [role="contentinfo"], main, [role="main"]',
-  );
-  if (!landmark) return 'main';
-  const role = (landmark.getAttribute('role') ?? '').toLowerCase();
-  const tag = landmark.tagName;
-  if (tag === 'HEADER' || role === 'banner') return 'header';
-  if (tag === 'NAV' || role === 'navigation') return 'nav';
-  if (tag === 'ASIDE' || role === 'complementary') return 'sidebar';
-  if (tag === 'FOOTER' || role === 'contentinfo') return 'footer';
-  return 'main';
-}
-
-function isSelectedElement(el: Element, atom?: VisualAtom): boolean {
-  if (el.getAttribute('aria-selected') === 'true') return true;
-  const current = el.getAttribute('aria-current');
-  if (current && current !== 'false') return true;
-  if (el.getAttribute('data-state') === 'active') return true;
-  return atom?.isActiveElement === true;
-}
-
-function isFootnoteElement(el: Element): boolean {
-  if (el.tagName === 'SMALL') return true;
-  return Boolean(getComposedClosest(el, 'footer, [role="contentinfo"]'));
-}
+import {
+  checkMixedFontSizes,
+  classifyElementRole,
+  classifyScript,
+  collectDirectTextNodes,
+  DECORATIVE_TAGS,
+  GROUP_BOUNDARY_SELECTOR,
+  isFootnoteElement,
+  isSelectedElement,
+  isTextFullyTransparent,
+  isUpperAscii,
+  measureTextLineBoxes,
+  NON_ATOM_TEXT_TAGS,
+  parseLineHeightPx,
+  parseRgb,
+  resolveRegion,
+} from './typography-helpers.js';
 
 export interface TypographyCollectResult {
   readonly typographySamples: TypographySample[];
@@ -442,6 +116,18 @@ export function collectTypographySamples(
     atomByEl.set(visibility.candidateElements[i].el, atoms[i]);
   }
 
+  const resolveTypographyGroupContainer = (el: Element): Element | null => {
+    let cur = getComposedParent(el);
+    let hops = 0;
+    while (cur && hops < 32) {
+      hops++;
+      if (ctx.detectedCardSet.has(cur as HTMLElement)) return cur;
+      if (typeof cur.matches === 'function' && cur.matches(GROUP_BOUNDARY_SELECTOR)) return cur;
+      cur = getComposedParent(cur);
+    }
+    return getComposedParent(el);
+  };
+
   const pushSample = (s: TypographySample): boolean => {
     if (typographySamples.length >= MAX_TYPOGRAPHY_SAMPLES) {
       typographyTruncated = true;
@@ -522,8 +208,10 @@ export function collectTypographySamples(
     const rawText = (atom.text ?? '').trim();
     if (!rawText && atom.subKind !== 'field') continue;
     const st = getStyle(textEl);
-    const fs = atom.fontSizePx ?? Number.parseFloat(st.fontSize);
-    if (!Number.isFinite(fs) || fs <= 0 || fs > 512) continue;
+    if (isTextFullyTransparent(st)) continue;
+    const rawFs = atom.fontSizePx ?? Number.parseFloat(st.fontSize);
+    const fs = round2(rawFs);
+    if (!Number.isFinite(fs) || fs < 0.5 || fs > 512) continue;
     const rect = toBoxRect(getRect(cand.el));
     const visibleClip = isVisibleAndInViewport(cand.el, rect, st);
     if (!visibleClip) continue;
@@ -557,14 +245,16 @@ export function collectTypographySamples(
     const ariaRole = (cand.el.getAttribute('role') ?? '').trim().toLowerCase();
     const inCard = Boolean(atom.ancestorAtomIds.length > 0 && cand.el.closest('article, [role="article"], [role="region"]'));
     const inOverlay = Boolean(atom.fixedOverlayGroupId);
-    const groupEl = getComposedClosest(cand.el, GROUP_CONTAINER_SELECTOR) ?? getComposedParent(cand.el);
+    const groupEl = resolveTypographyGroupContainer(cand.el);
     const groupContainerId =
-      atom.controlGroupId ??
-      atom.navGroupId ??
-      atom.formId ??
-      atom.siblingContainerId ??
-      atom.directParentId ??
-      getGroupId(groupEl);
+      headingLevel !== undefined
+        ? (getGroupId(groupEl) ?? atom.directParentId)
+        : (atom.controlGroupId ??
+          atom.navGroupId ??
+          getGroupId(groupEl) ??
+          atom.formId ??
+          atom.siblingContainerId ??
+          atom.directParentId);
     const labelText = truncate(rawText || atom.label || cand.el.tagName.toLowerCase(), MAX_TYPOGRAPHY_LABEL_LEN);
     const role = classifyElementRole({
       tag: textEl.tagName,
@@ -618,7 +308,7 @@ export function collectTypographySamples(
       ...(visibleClip !== rect ? { visibleRect: visibleClip } : {}),
       selector: truncate(atom.selector, MAX_TYPOGRAPHY_SELECTOR_LEN),
       label: labelText,
-      regionId: atom.regionId,
+      regionId: headingLevel !== undefined ? resolveRegion(cand.el) : atom.regionId,
       ...(atom.fixedOverlayGroupId ? { fixedOverlayGroupId: atom.fixedOverlayGroupId } : {}),
       ...(groupContainerId ? { groupContainerId: truncate(groupContainerId, 256) } : {}),
       role,
@@ -659,8 +349,9 @@ export function collectTypographySamples(
     // Skip if ancestor is a decorative tag
     if (getComposedClosest(el, 'code, kbd, pre, samp, svg, [aria-hidden="true"]')) continue;
     const st = getStyle(el);
-    const fs = Number.parseFloat(st.fontSize);
-    if (!Number.isFinite(fs) || fs <= 0 || fs > 512) continue;
+    if (isTextFullyTransparent(st)) continue;
+    const fs = round2(Number.parseFloat(st.fontSize));
+    if (!Number.isFinite(fs) || fs < 0.5 || fs > 512) continue;
     const rect = toBoxRect(getRect(el));
     const visibleClip = isVisibleAndInViewport(el, rect, st);
     if (!visibleClip) continue;
@@ -683,7 +374,7 @@ export function collectTypographySamples(
     const inOverlay = Boolean(overlayEl);
     const inTableHeader = tag === 'TH' || ariaRole === 'columnheader';
     const listInfo = detectListRow(el);
-    const groupEl = getComposedClosest(el, GROUP_CONTAINER_SELECTOR) ?? getComposedParent(el);
+    const groupEl = resolveTypographyGroupContainer(el);
     const groupContainerId = getGroupId(groupEl);
     const labelText = truncate(rawText, MAX_TYPOGRAPHY_LABEL_LEN);
     const role = classifyElementRole({
