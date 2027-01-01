@@ -236,6 +236,39 @@ const ICON_ACCNAME_EDGE_HTML = `<!doctype html>
 </body>
 </html>`;
 
+const ICON_ACCNAME_R3_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { margin: 0; padding: 32px; display: flex; gap: 16px; background: #fff; }
+    button { width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #cbd5e1; background: #fff; }
+  </style>
+</head>
+<body>
+  <span id="ref-64i">${'<i></i>'.repeat(64)}Search</span>
+  <button id="btn-64i" aria-labelledby="ref-64i">
+    <svg width="18" height="18" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" stroke="#111" fill="none" stroke-width="2"/></svg>
+  </button>
+  <span id="ref-deep12">${'<i>'.repeat(12)}Search${'</i>'.repeat(12)}</span>
+  <button id="btn-deep12" aria-labelledby="ref-deep12">
+    <svg width="18" height="18" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" stroke="#111" fill="none" stroke-width="2"/></svg>
+  </button>
+  <span id="ref-hidden-attr"><span hidden>HiddenAttr</span></span>
+  <button id="btn-hidden-attr" aria-labelledby="ref-hidden-attr">
+    <svg width="18" height="18" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" stroke="#111" fill="none" stroke-width="2"/></svg>
+  </button>
+  <span id="ref-display-none"><span style="display:none">HiddenDisplay</span></span>
+  <button id="btn-display-none" aria-labelledby="ref-display-none">
+    <svg width="18" height="18" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" stroke="#111" fill="none" stroke-width="2"/></svg>
+  </button>
+  <span id="ref-vis-hidden"><span style="visibility:hidden">HiddenVis</span></span>
+  <button id="btn-vis-hidden" aria-labelledby="ref-vis-hidden">
+    <svg width="18" height="18" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" stroke="#111" fill="none" stroke-width="2"/></svg>
+  </button>
+</body>
+</html>`;
+
 beforeAll(async () => {
   server = createServer((req, res) => {
     res.setHeader('content-type', 'text/html; charset=utf-8');
@@ -249,6 +282,8 @@ beforeAll(async () => {
       res.end(ICON_ACCNAME_EDGE_HTML);
     } else if (req.url === '/sixteen-toasts') {
       res.end(SIXTEEN_TOASTS_HTML);
+    } else if (req.url === '/icon-accname-r3') {
+      res.end(ICON_ACCNAME_R3_HTML);
     } else if (req.url === '/toast-overlap') {
       res.end(TRANSIENT_TOAST_HTML);
     } else if (req.url === '/modal-scrim') {
@@ -528,6 +563,19 @@ describe('PR 4 Chromium Integration — Theme Switch, Transient Chrome Occlusion
     );
     expect(totalTransientRays + 5).toBeLessThanOrEqual(80);
     expect(efpCount).toBeLessThanOrEqual(120);
+
+    // [Review R3 #4a/#4b]: budget/depth exhaustion -> unknown (0 FP); hidden/display:none/visibility:hidden child -> empty (flagged)
+    await page.goto(`${baseUrl}/icon-accname-r3`, { waitUntil: 'load' });
+    const r3View = await analyzeOpenPage(
+      page,
+      { id: 'vp800', label: '800x600', width: 800, height: 600 },
+      { analyzerOptions: { guidelines: 'auto' }, lang: 'en' },
+    );
+    const r3Selectors = (r3View.analysis.guidelines?.items ?? [])
+      .filter((i) => i.id === 'icon-control-accessible-name')
+      .flatMap((i) => ('selectors' in i ? i.selectors : []))
+      .sort();
+    expect(r3Selectors).toEqual(['#btn-display-none', '#btn-hidden-attr', '#btn-vis-hidden']);
     await ctx.close();
   }, 45_000);
 });

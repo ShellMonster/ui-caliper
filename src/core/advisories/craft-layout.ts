@@ -19,6 +19,17 @@ function pairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
+function lowerBoundMidY(sortedBoxes: readonly BoxRect[], minY: number): number {
+  let lo = 0;
+  let hi = sortedBoxes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedBoxes[mid].midY < minY) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function hasBoxBetweenMonotonic(
   a: BoxRect,
   b: BoxRect,
@@ -161,8 +172,9 @@ export function evaluateLayoutCraftAdvisories(params: {
     for (const [parentId, group] of byParent) {
       if (group.length < MIN_ISOMORPHIC_RHYTHM_ITEMS) continue;
       const ordered = [...group].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-      const sepCursor = { idx: 0 };
-      const headCursor = { idx: 0 };
+      const firstMinY = ordered[0].rect.bottom - 1;
+      const sepCursor = { idx: lowerBoundMidY(sortedSeps, firstMinY) };
+      const headCursor = { idx: lowerBoundMidY(sortedHeadings, firstMinY) };
 
       // Partition into maximal consecutive isomorphic runs
       const runs: VisualAtom[][] = [];

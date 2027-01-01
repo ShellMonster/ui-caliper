@@ -562,7 +562,7 @@ export function projectAtoms(
         Boolean(item.isGraphicControl || item.backgroundIcon),
         getStyle,
       )
-        ? resolveAccessibleNameState(item.el, rawText, Boolean(isDisabled))
+        ? resolveAccessibleNameState(item.el, rawText, Boolean(isDisabled), getStyle)
         : undefined;
 
     const isActiveElement =

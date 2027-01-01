@@ -29,20 +29,66 @@ function isAriaHiddenWithin(node: Element, root: Element): boolean {
   return false;
 }
 
+type StyleGetter = (target: Element, pseudo?: '::before' | '::after') => CSSStyleDeclaration;
+
+function isElementHiddenInSubtree(
+  el: Element,
+  getStyle?: StyleGetter,
+  rootVisibilityHidden = false,
+): boolean {
+  if (el.getAttribute('aria-hidden') === 'true') return true;
+  if (el.hasAttribute('hidden')) return true;
+  const st = getStyle
+    ? getStyle(el)
+    : typeof getComputedStyle === 'function'
+      ? getComputedStyle(el)
+      : null;
+  if (st && st.display === 'none') return true;
+  if (!rootVisibilityHidden && st && st.visibility === 'hidden') return true;
+  return false;
+}
+
+function isHiddenDescendantWithin(
+  node: Element,
+  root: Element,
+  getStyle?: StyleGetter,
+  rootVisibilityHidden = false,
+): boolean {
+  let cur: Element | null = node;
+  let hops = 0;
+  while (cur && hops < 16) {
+    if (cur === root) {
+      return cur.getAttribute('aria-hidden') === 'true';
+    }
+    if (isElementHiddenInSubtree(cur, getStyle, rootVisibilityHidden)) return true;
+    cur = cur.parentElement;
+    hops++;
+  }
+  return false;
+}
+
 const MAX_REF_TEXT_NODES = 64;
 const MAX_REF_TEXT_DEPTH = 12;
 
-function hasNonEmptyVisibleRefText(rootEl: Element): boolean {
+function resolveVisibleRefTextState(
+  rootEl: Element,
+  getStyle?: StyleGetter,
+  rootVisibilityHidden = false,
+): AccessibleNameState {
   let visited = 0;
+  let exhausted = false;
   const walk = (node: Node, depth: number): boolean => {
-    if (visited >= MAX_REF_TEXT_NODES || depth > MAX_REF_TEXT_DEPTH) return false;
+    if (visited >= MAX_REF_TEXT_NODES || depth > MAX_REF_TEXT_DEPTH) {
+      exhausted = true;
+      return false;
+    }
     visited++;
     if (node.nodeType === 3) {
       return hasNonEmptyText(node.nodeValue);
     }
     if (node.nodeType !== 1) return false;
     const el = node as Element;
-    if (depth > 0 && el.getAttribute('aria-hidden') === 'true') return false;
+    if (depth > 0 && isElementHiddenInSubtree(el, getStyle, rootVisibilityHidden)) return false;
     const tag = el.tagName.toLowerCase();
     if (tag === 'script' || tag === 'style' || tag === 'noscript') return false;
     if (depth > 0 && hasNonEmptyText(el.getAttribute('aria-label'))) return true;
@@ -52,29 +98,44 @@ function hasNonEmptyVisibleRefText(rootEl: Element): boolean {
     }
     return false;
   };
-  return walk(rootEl, 0);
+  if (walk(rootEl, 0)) return 'present';
+  return exhausted ? 'unknown' : 'empty';
 }
 
-function hasNonEmptyReferencedName(refEl: Element): boolean {
-  if (hasNonEmptyText(refEl.getAttribute('aria-label'))) return true;
-  if (hasNonEmptyVisibleRefText(refEl)) return true;
+function resolveReferencedNameState(
+  refEl: Element,
+  getStyle?: StyleGetter,
+): AccessibleNameState {
+  if (hasNonEmptyText(refEl.getAttribute('aria-label'))) return 'present';
+  const rootStyle = getStyle
+    ? getStyle(refEl)
+    : typeof getComputedStyle === 'function'
+      ? getComputedStyle(refEl)
+      : null;
+  const rootVisibilityHidden = rootStyle?.visibility === 'hidden';
+  const textState = resolveVisibleRefTextState(refEl, getStyle, rootVisibilityHidden);
+  if (textState === 'present') return 'present';
   const imgs = refEl.querySelectorAll('img[alt]');
   for (let i = 0; i < Math.min(imgs.length, MAX_DESCENDANT_MEDIA_SCAN); i++) {
-    if (isAriaHiddenWithin(imgs[i], refEl)) continue;
-    if (hasNonEmptyText(imgs[i].getAttribute('alt'))) return true;
+    if (isHiddenDescendantWithin(imgs[i], refEl, getStyle, rootVisibilityHidden)) continue;
+    if (hasNonEmptyText(imgs[i].getAttribute('alt'))) return 'present';
   }
   const svgs = refEl.querySelectorAll('svg');
   for (let i = 0; i < Math.min(svgs.length, MAX_DESCENDANT_MEDIA_SCAN); i++) {
     const svg = svgs[i];
-    if (isAriaHiddenWithin(svg, refEl)) continue;
-    if (hasNonEmptyText(svg.getAttribute('aria-label'))) return true;
+    if (isHiddenDescendantWithin(svg, refEl, getStyle, rootVisibilityHidden)) continue;
+    if (hasNonEmptyText(svg.getAttribute('aria-label'))) return 'present';
     const svgTitle = svg.querySelector('title');
-    if (svgTitle && !isAriaHiddenWithin(svgTitle, refEl) && hasNonEmptyText(svgTitle.textContent)) {
-      return true;
+    if (
+      svgTitle &&
+      !isHiddenDescendantWithin(svgTitle, refEl, getStyle, rootVisibilityHidden) &&
+      hasNonEmptyText(svgTitle.textContent)
+    ) {
+      return 'present';
     }
   }
-  if (hasNonEmptyText(refEl.getAttribute('title'))) return true;
-  return false;
+  if (hasNonEmptyText(refEl.getAttribute('title'))) return 'present';
+  return textState === 'unknown' ? 'unknown' : 'empty';
 }
 
 /**
@@ -118,6 +179,7 @@ export function resolveAccessibleNameState(
   el: HTMLElement,
   rawText: string,
   isDisabled: boolean,
+  getStyle?: StyleGetter,
 ): AccessibleNameState {
   if (isDisabled) return 'unknown';
   if (el.getAttribute('aria-hidden') === 'true') return 'unknown';
@@ -126,16 +188,21 @@ export function resolveAccessibleNameState(
   if (el.closest('[inert]')) return 'unknown';
 
   // 1. aria-labelledby (traverses referenced hidden/display:none nodes per W3C AccName;
-  // falls through to aria-label & subsequent steps if the combined referenced name trims empty)
+  // falls through to aria-label & subsequent steps if the combined referenced name trims empty,
+  // and conservatively yields 'unknown' if bounded ref-subtree traversal hit node/depth budget)
+  let labelledByUnknown = false;
   const labelledBy = el.getAttribute('aria-labelledby');
   if (labelledBy && labelledBy.trim().length > 0) {
     const root = getQueryRoot(el);
-    const ids = labelledBy.trim().split(/\s+/).slice(0, MAX_LABELLED_BY_IDS);
+    const allIds = labelledBy.trim().split(/\s+/);
+    if (allIds.length > MAX_LABELLED_BY_IDS) labelledByUnknown = true;
+    const ids = allIds.slice(0, MAX_LABELLED_BY_IDS);
     for (let i = 0; i < ids.length; i++) {
       const refEl = root.getElementById(ids[i]);
-      if (refEl && hasNonEmptyReferencedName(refEl)) {
-        return 'present';
-      }
+      if (!refEl) continue;
+      const state = resolveReferencedNameState(refEl, getStyle);
+      if (state === 'present') return 'present';
+      if (state === 'unknown') labelledByUnknown = true;
     }
   }
 
@@ -191,5 +258,5 @@ export function resolveAccessibleNameState(
     return 'present';
   }
 
-  return 'empty';
+  return labelledByUnknown ? 'unknown' : 'empty';
 }

@@ -1,6 +1,7 @@
 import { hitBoundsKind, resolveHitRect } from './evidence/bounds.js';
 import { GUIDELINE_CATALOG } from './guideline-catalog.js';
 import { buildBoundedSpatialIndex, type SpatialQueryBudget } from './spatial-index.js';
+import { isPlainObject, readOwnArrayItem, readOwnDataProp } from './spec-validation.js';
 import type { VisualAtom } from './types/atom.js';
 import type { CoordUnit, ReportLang } from './types/base.js';
 import type { BoxRect } from './types/bounds.js';
@@ -191,6 +192,76 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
  * verified computed accessible name state is `'empty'` (`'unknown'` / redacted nodes skip cleanly).
  * Never exports raw accessible name text.
  */
+function readOwnIconBox(raw: unknown, path: string): BoxRect {
+  if (!isPlainObject(raw)) throw new TypeError(`${path} must be a plain object`);
+  const left = readOwnDataProp<unknown>(raw, 'left', path);
+  const top = readOwnDataProp<unknown>(raw, 'top', path);
+  const right = readOwnDataProp<unknown>(raw, 'right', path);
+  const bottom = readOwnDataProp<unknown>(raw, 'bottom', path);
+  const width = readOwnDataProp<unknown>(raw, 'width', path);
+  const height = readOwnDataProp<unknown>(raw, 'height', path);
+  if (
+    typeof left !== 'number' || !Number.isFinite(left) ||
+    typeof top !== 'number' || !Number.isFinite(top) ||
+    typeof right !== 'number' || !Number.isFinite(right) ||
+    typeof bottom !== 'number' || !Number.isFinite(bottom) ||
+    typeof width !== 'number' || !Number.isFinite(width) ||
+    typeof height !== 'number' || !Number.isFinite(height)
+  ) {
+    throw new RangeError(`${path} must contain finite BoxRect coordinates`);
+  }
+  const midX = readOwnDataProp<unknown>(raw, 'midX', path);
+  const midY = readOwnDataProp<unknown>(raw, 'midY', path);
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width,
+    height,
+    midX: typeof midX === 'number' && Number.isFinite(midX) ? midX : (left + right) / 2,
+    midY: typeof midY === 'number' && Number.isFinite(midY) ? midY : (top + bottom) / 2,
+  };
+}
+
+function readOwnExtraIconTarget(raw: unknown, index: number): {
+  readonly id: string;
+  readonly kind: unknown;
+  readonly isGraphicControl: unknown;
+  readonly controlTag: unknown;
+  readonly isDisabled: unknown;
+  readonly isUnpaintedOverlay: unknown;
+  readonly isBrandLogo: unknown;
+  readonly vis: BoxRect;
+  readonly accessibleNameState: unknown;
+  readonly regionId: string;
+  readonly selector: string;
+} {
+  const path = `unlabeledIconTargets[${index}]`;
+  if (!isPlainObject(raw)) throw new TypeError(`${path} must be a plain object`);
+  const id = readOwnDataProp<unknown>(raw, 'id', path);
+  const selector = readOwnDataProp<unknown>(raw, 'selector', path);
+  if (typeof id !== 'string' || !id) throw new TypeError(`${path}.id must be a non-empty string`);
+  if (typeof selector !== 'string' || !selector) throw new TypeError(`${path}.selector must be a non-empty string`);
+  const rawVis = readOwnDataProp<unknown>(raw, 'visibleRect', path);
+  const rawRect = readOwnDataProp<unknown>(raw, 'rect', path);
+  const vis = readOwnIconBox(rawVis !== undefined ? rawVis : rawRect, rawVis !== undefined ? `${path}.visibleRect` : `${path}.rect`);
+  const regionId = readOwnDataProp<unknown>(raw, 'regionId', path);
+  return {
+    id,
+    kind: readOwnDataProp<unknown>(raw, 'kind', path),
+    isGraphicControl: readOwnDataProp<unknown>(raw, 'isGraphicControl', path),
+    controlTag: readOwnDataProp<unknown>(raw, 'controlTag', path),
+    isDisabled: readOwnDataProp<unknown>(raw, 'isDisabled', path),
+    isUnpaintedOverlay: readOwnDataProp<unknown>(raw, 'isUnpaintedOverlay', path),
+    isBrandLogo: readOwnDataProp<unknown>(raw, 'isBrandLogo', path),
+    vis,
+    accessibleNameState: readOwnDataProp<unknown>(raw, 'accessibleNameState', path),
+    regionId: typeof regionId === 'string' && regionId ? regionId : 'main',
+    selector,
+  };
+}
+
 export function evaluateIconAccessibleNames(
   atoms: readonly VisualAtom[],
   viewport: BoxRect,
@@ -210,16 +281,25 @@ export function evaluateIconAccessibleNames(
   let unknownCount = 0;
   const seenIds = new Set<string>();
 
-  const candidates =
-    extraIconTargets && extraIconTargets.length > 0 ? [...atoms, ...extraIconTargets] : atoms;
-
-  for (const atom of candidates) {
-    if (seenIds.has(atom.id)) continue;
-    seenIds.add(atom.id);
-    if (atom.kind !== 'control') continue;
-    if (atom.isGraphicControl !== true && atom.controlTag !== 'icon-button') continue;
-    if (atom.isDisabled || atom.isUnpaintedOverlay || atom.isBrandLogo) continue;
-    const vis = atom.visibleRect ?? atom.rect;
+  const evaluateCandidate = (cand: {
+    readonly id: string;
+    readonly kind: unknown;
+    readonly isGraphicControl: unknown;
+    readonly controlTag: unknown;
+    readonly isDisabled: unknown;
+    readonly isUnpaintedOverlay: unknown;
+    readonly isBrandLogo: unknown;
+    readonly vis: BoxRect;
+    readonly accessibleNameState: unknown;
+    readonly regionId: string;
+    readonly selector: string;
+  }) => {
+    if (seenIds.has(cand.id)) return;
+    seenIds.add(cand.id);
+    if (cand.kind !== 'control') return;
+    if (cand.isGraphicControl !== true && cand.controlTag !== 'icon-button') return;
+    if (cand.isDisabled || cand.isUnpaintedOverlay || cand.isBrandLogo) return;
+    const vis = cand.vis;
     if (
       vis.width <= 0 ||
       vis.height <= 0 ||
@@ -228,29 +308,56 @@ export function evaluateIconAccessibleNames(
       vis.bottom <= viewport.top ||
       vis.top >= viewport.bottom
     ) {
-      continue;
+      return;
     }
-    if (atom.accessibleNameState === undefined) continue;
-    if (atom.accessibleNameState === 'unknown') {
+    if (cand.accessibleNameState === undefined) return;
+    if (cand.accessibleNameState === 'unknown') {
       unknownCount++;
-      continue;
+      return;
     }
     evaluated++;
-    if (atom.accessibleNameState === 'empty') {
+    if (cand.accessibleNameState === 'empty') {
       if (items.length >= MAX_GUIDELINE_ITEMS) {
         truncated++;
-        continue;
+        return;
       }
       items.push({
         ...meta,
         unit,
-        scope: atom.regionId || 'main',
+        scope: cand.regionId || 'main',
         measured: { accessibleNameState: 'empty' },
-        atomIds: [atom.id],
-        selectors: [atom.selector],
+        atomIds: [cand.id],
+        selectors: [cand.selector],
         message: message[lang],
         exceptions: exceptions[lang],
       });
+    }
+  };
+
+  for (let i = 0; i < atoms.length; i++) {
+    const atom = atoms[i];
+    evaluateCandidate({
+      id: atom.id,
+      kind: atom.kind,
+      isGraphicControl: atom.isGraphicControl,
+      controlTag: atom.controlTag,
+      isDisabled: atom.isDisabled,
+      isUnpaintedOverlay: atom.isUnpaintedOverlay,
+      isBrandLogo: atom.isBrandLogo,
+      vis: atom.visibleRect ?? atom.rect,
+      accessibleNameState: atom.accessibleNameState,
+      regionId: atom.regionId || 'main',
+      selector: atom.selector,
+    });
+  }
+
+  if (extraIconTargets !== undefined) {
+    if (!Array.isArray(extraIconTargets)) {
+      throw new TypeError('unlabeledIconTargets must be an array');
+    }
+    for (let i = 0; i < extraIconTargets.length; i++) {
+      const raw = readOwnArrayItem<unknown>(extraIconTargets, i, 'unlabeledIconTargets');
+      evaluateCandidate(readOwnExtraIconTarget(raw, i));
     }
   }
 

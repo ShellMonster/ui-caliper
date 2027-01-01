@@ -456,4 +456,190 @@ describe('PR 4 Round-2 Blind-Review Regressions (Items #1–#9)', () => {
     expect(accItems).toHaveLength(20);
     expect(analysis.guidelines?.coverage.truncated).toBe(80);
   });
+
+  it('[R3 #1/#2] revokes PassedSpecProof on queryBounded incomplete (129 separators) and across strict/lenient rules & minGap+minSeparatorClearance caps', () => {
+    // R3 #1: 129 separators near single control (10,100,360,32) -> queryBounded().complete === false -> 0 proof + candidates-truncated skip
+    const spec129 = parseLayoutSpec({
+      version: 2,
+      conventions: { siblingSpacing: [{ id: 'sep-129', minSeparatorClearance: 6 }] },
+    });
+    const singleCtrl = makeAtom({ id: 'c0', rect: box(10, 100, 360, 32) });
+    const seps129: BoxRect[] = Array.from({ length: 128 }, (_, i) =>
+      box(10, 141 + (i % 4), 360, 1), // gap >= 9
+    );
+    seps129.push(box(10, 134, 360, 1)); // 129th separator at gap = 2 (< 6)
+    const r129 = evaluateTokensV2({
+      spec: spec129,
+      platform: 'ios',
+      unit: 'pt',
+      viewportWidth: 390,
+      viewKey: 'v1',
+      scopeId: 'doc:0',
+      retainedAtoms: [singleCtrl],
+      separatorRects: seps129,
+    });
+    expect(r129.passedProofs).toHaveLength(0);
+    expect(r129.specSkips.some((s) => s.reason === 'candidates-truncated')).toBe(true);
+
+    // R3 #2a: 65 controls all gap 2, two rules minSeparatorClearance=6 and 1 -> c064 must NOT get lenient proof
+    const specDual = parseLayoutSpec({
+      version: 2,
+      conventions: {
+        siblingSpacing: [
+          { id: 'sep-strict', minSeparatorClearance: 6 },
+          { id: 'sep-lenient', minSeparatorClearance: 1 },
+        ],
+      },
+    });
+    const ctrls65: VisualAtom[] = [];
+    const seps65: BoxRect[] = [];
+    for (let i = 0; i < 65; i++) {
+      const y = 20 + i * 80;
+      ctrls65.push(makeAtom({ id: `c${String(i).padStart(3, '0')}`, directParentId: 'p', rect: box(16, y, 200, 20) }));
+      seps65.push(box(16, y + 22, 200, 1)); // gap = 2
+    }
+    const rDual = evaluateTokensV2({
+      spec: specDual,
+      platform: 'ios',
+      unit: 'pt',
+      viewportWidth: 390,
+      viewKey: 'v1',
+      scopeId: 'doc:0',
+      retainedAtoms: ctrls65,
+      separatorRects: seps65,
+    });
+    expect(rDual.passedProofs.some((p) => p.atomIds.includes('c064'))).toBe(false);
+
+    // R3 #2b: single rule minGap=8 + minSeparatorClearance=6 on 66 controls -> truncated c064/c065 get NO gap proof
+    const specCombo = parseLayoutSpec({
+      version: 2,
+      conventions: {
+        siblingSpacing: [{ id: 'combo', minGap: 8, minSeparatorClearance: 6 }],
+      },
+    });
+    const ctrls66: VisualAtom[] = [];
+    const seps66: BoxRect[] = [];
+    for (let i = 0; i < 66; i++) {
+      const y = 20 + i * 40; // gap between consecutive controls = 20 >= 8 (passes minGap)
+      ctrls66.push(makeAtom({ id: `c${String(i).padStart(3, '0')}`, directParentId: 'p-combo', rect: box(16, y, 200, 20) }));
+      seps66.push(box(16, y + 22, 200, 1)); // gap to sep = 2 (< 6)
+    }
+    const rCombo = evaluateTokensV2({
+      spec: specCombo,
+      platform: 'ios',
+      unit: 'pt',
+      viewportWidth: 390,
+      viewKey: 'v1',
+      scopeId: 'doc:0',
+      retainedAtoms: ctrls66,
+      separatorRects: seps66,
+    });
+    expect(rCombo.passedProofs.some((p) => p.atomIds.includes('c064') || p.atomIds.includes('c065'))).toBe(false);
+  });
+
+  it('[R3 #3] binary-searches preceding headings per parent group (O(G log H) midY reads for 400 headings × 80 groups)', () => {
+    let midYReads = 0;
+    const headings: VisualAtom[] = [];
+    for (let i = 0; i < 400; i++) {
+      const rawRect = box(16, 10 + i * 2, 200, 10);
+      const trackedRect = { ...rawRect };
+      Object.defineProperty(trackedRect, 'midY', {
+        enumerable: true,
+        get() {
+          midYReads++;
+          return rawRect.midY;
+        },
+      });
+      headings.push(makeAtom({ id: `hd-${i}`, kind: 'heading', rect: trackedRect }));
+    }
+    const rows: VisualAtom[] = [];
+    for (let g = 0; g < 80; g++) {
+      for (let j = 0; j < 5; j++) {
+        rows.push(
+          makeAtom({
+            id: `g${g}-r${j}`,
+            directParentId: `grp-${g}`,
+            rect: box(16, 1000 + g * 250 + j * 40, 300, 28),
+          }),
+        );
+      }
+    }
+    analyzeAtomsAndOptical({
+      atoms: [...headings, ...rows],
+      viewport: { width: 390, height: 844 },
+      platform: 'ios',
+      unit: 'pt',
+      analyzerOptions: { advisories: 'craft' },
+      lang: 'en',
+    });
+    // Sort (~400 log 400) + 80 binary searches (~80 * 9) stays far below quadratic 32,798 reads
+    expect(midYReads).toBeLessThan(12_000);
+  });
+
+  it('[R3 #5] rejects unlabeledIconTargets index getters, inherited indices, and Symbol.iterator getters with zero invocations', () => {
+    // 5a: index getter
+    let idxGetterCalls = 0;
+    const getterArr: VisualAtom[] = [];
+    Object.defineProperty(getterArr, '0', {
+      enumerable: true,
+      get() {
+        idxGetterCalls++;
+        return makeAtom({ id: 'ic-g', isGraphicControl: true, accessibleNameState: 'empty', rect: box(10, 10, 32, 32) });
+      },
+    });
+    getterArr.length = 1;
+    expect(() =>
+      analyzeAtomsAndOptical({
+        atoms: [],
+        unlabeledIconTargets: getterArr,
+        viewport: { width: 390, height: 844 },
+        platform: 'android',
+        unit: 'dp',
+        analyzerOptions: { guidelines: 'auto' },
+      }),
+    ).toThrow(TypeError);
+    expect(idxGetterCalls).toBe(0);
+
+    // 5b: inherited prototype index
+    const inheritedArr = new Array<VisualAtom>(1);
+    Object.setPrototypeOf(
+      inheritedArr,
+      Object.assign(Object.create(Array.prototype), {
+        0: makeAtom({ id: 'ic-p', isGraphicControl: true, accessibleNameState: 'empty', rect: box(10, 10, 32, 32) }),
+      }),
+    );
+    expect(() =>
+      analyzeAtomsAndOptical({
+        atoms: [],
+        unlabeledIconTargets: inheritedArr,
+        viewport: { width: 390, height: 844 },
+        platform: 'android',
+        unit: 'dp',
+        analyzerOptions: { guidelines: 'auto' },
+      }),
+    ).toThrow(TypeError);
+
+    // 5c: Symbol.iterator getter
+    let iterCalls = 0;
+    const iterArr = [
+      makeAtom({ id: 'ic-ok', isGraphicControl: true, accessibleNameState: 'empty', rect: box(10, 10, 32, 32) }),
+    ];
+    Object.defineProperty(iterArr, Symbol.iterator, {
+      enumerable: false,
+      get() {
+        iterCalls++;
+        return Array.prototype[Symbol.iterator];
+      },
+    });
+    const res = analyzeAtomsAndOptical({
+      atoms: [],
+      unlabeledIconTargets: iterArr,
+      viewport: { width: 390, height: 844 },
+      platform: 'android',
+      unit: 'dp',
+      analyzerOptions: { guidelines: 'auto' },
+    });
+    expect(iterCalls).toBe(0);
+    expect(res.guidelines?.items.filter((i) => i.id === 'icon-control-accessible-name')).toHaveLength(1);
+  });
 });

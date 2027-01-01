@@ -771,10 +771,14 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
     else if (v.metric === 'siblingSpacing' || v.metric === 'separatorClearance') recordViolationFact('siblingSpacing', v.atomIds);
     else if (v.metric === 'maxTextLines') recordViolationFact('maxTextLines', v.atomIds);
     else if (v.metric === 'safeAreaCoverage') recordViolationFact('edgeToEdgeSurface', v.atomIds);
-    else if (v.metric === 'darkSurfaceLuminance') recordViolationFact('darkSurfaceSlot', v.atomIds);
+    else if (v.metric === 'darkSurfaceLuminance' || v.metric === 'darkSurfaceWhitePatch') recordViolationFact('darkSurfaceSlot', v.atomIds);
     else if (v.metric === 'equalWidth') recordViolationFact('equalWidth', v.atomIds);
   }
+  for (const p of proofCandidates) {
+    if (p.truncated) recordViolationFact(p.fact, p.atomIds);
+  }
   const cleanProofCandidates = proofCandidates.filter((p) => {
+    if (p.truncated) return false;
     const violated = violatedByFact.get(p.fact);
     return !violated || !p.atomIds.some((id) => violated.has(id));
   });

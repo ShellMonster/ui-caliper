@@ -205,12 +205,41 @@ export function evaluateSiblingSpacingRules(
         let sepChecked = 0;
         let sepViolationsEmitted = 0;
         let sepViolationsCapped = false;
+        let sepQueryTruncated = false;
 
-        for (const a of orderedControls) {
-          if (sepViolationsCapped) break;
+        for (let ci = 0; ci < orderedControls.length; ci++) {
+          const a = orderedControls[ci];
+          if (sepViolationsCapped) {
+            proofCandidates.push({
+              viewKey: input.viewKey,
+              scopeId: input.scopeId,
+              ruleId,
+              atomIds: [a.id],
+              fact: 'siblingSpacing',
+              value: 0,
+              verified: false,
+              truncated: true,
+            });
+            continue;
+          }
           const r = a.visualRect ?? a.rect;
           const minOx = Math.min(20, r.width * 0.5);
-          const localSeps = sepIndex.queryBounded(r.left, r.top - 64, r.right, r.bottom + 64).items;
+          const sepQuery = sepIndex.queryBounded(r.left, r.top - 64, r.right, r.bottom + 64);
+          if (!sepQuery.complete) {
+            sepQueryTruncated = true;
+            proofCandidates.push({
+              viewKey: input.viewKey,
+              scopeId: input.scopeId,
+              ruleId,
+              atomIds: [a.id],
+              fact: 'siblingSpacing',
+              value: 0,
+              verified: false,
+              truncated: true,
+            });
+            continue;
+          }
+          const localSeps = sepQuery.items;
           let bestAbove = Number.POSITIVE_INFINITY;
           let bestBelow = Number.POSITIVE_INFINITY;
 
@@ -282,10 +311,13 @@ export function evaluateSiblingSpacingRules(
             });
           }
         }
-        if (sepChecked === 0) {
-          specSkips.push({ ruleId, metric: 'separatorClearance', reason: 'no-adjacent-separators' });
-        } else if (sepViolationsCapped) {
+        if (sepQueryTruncated) {
+          specSkips.push({ ruleId, metric: 'separatorClearance', reason: 'candidates-truncated' });
+        }
+        if (sepViolationsCapped) {
           specSkips.push({ ruleId, metric: 'separatorClearance', reason: 'violations-capped' });
+        } else if (!sepQueryTruncated && sepChecked === 0) {
+          specSkips.push({ ruleId, metric: 'separatorClearance', reason: 'no-adjacent-separators' });
         }
       }
     }

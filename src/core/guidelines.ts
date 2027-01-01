@@ -593,13 +593,16 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
   if (ctx.atoms.some((a) => isCompactInlineControlCandidate(a, ctx.viewport.width))) {
     add('inline-control-visual-height-range', evaluateInlineControlVisualHeight(ctx));
   }
+  if (ctx.unlabeledIconTargets !== undefined && !Array.isArray(ctx.unlabeledIconTargets)) {
+    throw new TypeError('unlabeledIconTargets must be an array');
+  }
   if (
     ctx.atoms.some(
       (a) =>
         (a.isGraphicControl === true || a.controlTag === 'icon-button') &&
         a.accessibleNameState !== undefined,
     ) ||
-    (ctx.unlabeledIconTargets !== undefined && ctx.unlabeledIconTargets.length > 0)
+    (Array.isArray(ctx.unlabeledIconTargets) && ctx.unlabeledIconTargets.length > 0)
   ) {
     add(
       'icon-control-accessible-name',
