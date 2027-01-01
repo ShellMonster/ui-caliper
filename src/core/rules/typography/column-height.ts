@@ -20,12 +20,64 @@ const MAX_VERTICAL_GAP = 160;
 const SUBPIXEL_HEIGHT_EPS = 0.5;
 const MAX_ACTIVE_TRACKS = 32;
 
+const GENERIC_NON_CONTROL_HTML_TAGS = new Set([
+  'div',
+  'span',
+  'li',
+  'article',
+  'section',
+  'p',
+  'td',
+  'dd',
+  'dt',
+  'figure',
+  'header',
+  'footer',
+  'aside',
+]);
+
+const STRUCTURED_FORM_ARIA_ROLES = new Set([
+  'combobox',
+  'listbox',
+  'textbox',
+  'searchbox',
+  'spinbutton',
+  'tab',
+]);
+
 function controlRoleBucket(atom: VisualAtom): string | null {
-  if (atom.role === 'combobox' || atom.controlTag === 'select') return 'select';
+  if (atom.isBrandLogo === true) return null;
+  const tag = atom.tag.toLowerCase();
+  const ariaRole = (atom.role ?? '').toLowerCase();
+  const ctrlTag = (atom.controlTag ?? '').toLowerCase();
+
+  // Exclude plain/logo anchor links (`<a>`) unless explicitly styled as structured select/tab controls with text.
+  if (tag === 'a') {
+    const hasVisibleText = (atom.text ?? '').trim().length > 0;
+    if (!hasVisibleText || !STRUCTURED_FORM_ARIA_ROLES.has(ariaRole)) return null;
+  }
+
+  // Exclude generic non-semantic HTML containers (e.g. calendar event `div` blocks) unless they
+  // carry explicit structured form/select/segmented semantics.
+  if (GENERIC_NON_CONTROL_HTML_TAGS.has(tag)) {
+    const isStructuredFieldOrSelect =
+      STRUCTURED_FORM_ARIA_ROLES.has(ariaRole) ||
+      atom.subKind === 'field' ||
+      atom.subKind === 'segmented' ||
+      ctrlTag === 'select' ||
+      ctrlTag === 'combobox' ||
+      ctrlTag === 'input' ||
+      ctrlTag === 'field';
+    if (!isStructuredFieldOrSelect) return null;
+  }
+
+  if (ariaRole === 'combobox' || ctrlTag === 'select' || ctrlTag === 'combobox') return 'select';
   if (atom.subKind === 'field') return 'field';
-  if (atom.subKind === 'segmented') return 'segmented';
-  if (atom.subKind === 'pill') return 'pill';
-  if (atom.subKind === 'button') return 'button';
+  if (atom.subKind === 'segmented' || ariaRole === 'tab') return 'segmented';
+  if (atom.subKind === 'button') {
+    if (ctrlTag === 'link' || ctrlTag === 'nav-link') return null;
+    return 'button';
+  }
   return null;
 }
 

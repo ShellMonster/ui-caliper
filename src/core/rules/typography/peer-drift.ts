@@ -9,7 +9,7 @@ import type { VisualAtom } from '../../types/atom.js';
 import type { ReportLang } from '../../types/base.js';
 import type { ProbeVerdict } from '../../types/l0/extensions.js';
 import type { LayoutFinding } from '../../types/l0/finding.js';
-import type { TypographySample, TypographyUnit } from '../../types/typography.js';
+import type { TypographySample, TypographySemanticRole, TypographyUnit } from '../../types/typography.js';
 import {
   formatSigned,
   pushVerdict,
@@ -27,6 +27,19 @@ const MIN_SELECTED_ENLARGE_RATIO = 1.12;
 const PAIR_MAX_DRIFT = 2.0;
 const PAIR_MAX_RATIO = 1.2;
 const ERROR_DRIFT_THRESHOLD = 2.0;
+
+/**
+ * Unstructured fallback text roles (`caption-meta` and `body-prose`) legitimately carry
+ * intentional font-size hierarchies within the same container (lead paragraphs, badges,
+ * metadata, KPIs, dates). They remain covered by L1 readability, L2 `typographyRoles`,
+ * and L3 `type-scale-sprawl`, while L0 `peer-font-size-drift` focuses strictly on
+ * high-certainty structured peer roles.
+ */
+const L0_PEER_DRIFT_EXCLUDED_ROLES: ReadonlySet<TypographySemanticRole> = new Set([
+  'excluded-decorative',
+  'caption-meta',
+  'body-prose',
+]);
 
 function compareSampleOrder(a: TypographySample, b: TypographySample): number {
   return (
@@ -54,16 +67,13 @@ export function evaluatePeerFontSizeDrift(params: {
   const groups = new Map<string, TypographySample[]>();
 
   for (const s of samples) {
-    if (s.role === 'excluded-decorative') continue;
+    if (L0_PEER_DRIFT_EXCLUDED_ROLES.has(s.role)) continue;
     if (s.ambiguousMixedStyle || s.isDisabled) continue;
     if (!Number.isFinite(s.fontSize) || s.fontSize <= 0) continue;
     if (!s.groupContainerId) continue;
     // Separate placeholder fields from real-value fields; separate list slots.
     const placeholderTag = s.role === 'field-value' ? (s.isPlaceholder ? '|ph' : '|val') : '';
-    const slotTag =
-      s.role === 'list-primary' || s.role === 'caption-meta'
-        ? `|slot:${s.slotIndex ?? 0}`
-        : '';
+    const slotTag = s.role === 'list-primary' ? `|slot:${s.slotIndex ?? 0}` : '';
     const key = `${buildTypographyPeerKey(s)}${placeholderTag}${slotTag}`;
     const list = groups.get(key);
     if (list) list.push(s);

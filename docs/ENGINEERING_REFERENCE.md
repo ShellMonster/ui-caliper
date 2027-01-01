@@ -4,7 +4,7 @@
 
 ## 平台规范与项目规格
 
-- T1 由 `src/core/guideline-catalog.ts` 的 `GUIDELINE_CATALOG` 独立版本化。`guidelines` 默认 `off`，`auto` 按平台选取规范。v1 共 5 条，均为 `info`、`autoFix: false` 的复核提示。每视图合计最多 20 条，`coverage.truncated` 累计超限提示数和因候选截断跳过的规则数。任一规则已评估即为 `measured`，逐条跳过原因见 `ruleSkips`。全部跳过时返回 `skipped` 和 `skipReason`。
+- T1 由 `src/core/guideline-catalog.ts` 的 `GUIDELINE_CATALOG` 独立版本化。`guidelines` 默认 `off`，`auto` 按平台选取规范。共 12 条（5 条几何/热区 + 5 条四端可读字号 `web-minimum-readable-font-size` / `prose-line-height-and-measure` / `ios-hig-typography-minimum` / `material3-typography-minimum` / `macos-hig-typography-minimum` + `inline-control-visual-height-range` + `icon-control-accessible-name`），均为 `info`、`autoFix: false` 的复核提示。每视图合计最多 20 条，`coverage.truncated` 累计超限提示数和因候选截断跳过的规则数。任一规则已评估即为 `measured`，逐条跳过原因见 `ruleSkips`。全部跳过时返回 `skipped` 和 `skipReason`。
   - Android（`material3`）的 `compact-body-margin` 在宽度 <600 dp 的紧凑单栏基础视图参考 16 dp 正文起止边距。`android-touch-target-spacing` 独立检查相邻实测 `hitRect` 间距，仅提示正间距 <8 dp 的热区对，排除推断、回退、相接与重叠。
   - Web（`web-wcag`）的 `web-target-size-minimum` 按 WCAG 2.2 SC 2.5.8 复核 24×24 CSS px 最小目标及直径 24 CSS px 的间距圆例外，允许相切。未核实同页等效控件、浏览器默认控件、必要呈现等例外，禁止宣称合规认证。
   - iOS（`ios-hig`）的 `ios-layout-margins` 仅比较单栏基础视图中已提供的 UIKit 水平指南边距。`analyzerOptions.layoutMargins` 优先于快照的 `layoutMargins`，按方向将物理边映射为起止边。无可用指南边距时以 `missing-layout-margins-guide` 跳过，禁止猜测 16 或 20 pt。
@@ -46,8 +46,10 @@ src/
 │   ├── version.ts                # 包版本单一真源（UI_CALIPER_VERSION）
 │   ├── url-sanitize.ts           # URL/凭据/敏感查询参数脱敏与本地 CDP 校验单一真源
 │   ├── options-validation.ts     # 扫描选项默认值、白名单与互斥单一真源
-│   ├── rule-catalog.ts           # T0 46 条缺陷规则（42 核心 + 4 扩展）及运行时元数据单一真源
-│   ├── guideline-catalog.ts      # T1 版本化平台参考与可信来源链接
+│   ├── rule-catalog.ts           # T0 50 条缺陷规则（46 核心 + 4 扩展）及运行时元数据单一真源
+│   ├── typography-roles.ts       # 四端字号语义角色、文字脚本分类与 peerKey（含 headingLevel）单一真源
+│   ├── control-visual-metrics.ts # 四端单行紧凑控件视觉高度上限与虚胖判定单一真源
+│   ├── guideline-catalog.ts      # T1 版本化平台参考（12 条）与可信来源链接
 │   ├── guidelines.ts             # T1 参考与 T2 项目边距规格的校验、测量和跳过原因
 │   ├── target-guidelines.ts      # T1 Web / macOS 目标尺寸、Web 间距例外与 Android 实测热区间距
 │   ├── geometry.ts               # 几何校验、2D 矩形并集、视口预设与颜色亮度
@@ -55,10 +57,12 @@ src/
 │   ├── spatial-index.ts          # 零依赖 STR 静态 R-Tree 空间索引 + 4 向最近可见邻居 + OBB/SAT 窄相碰撞 + 解析圆角 SDF (`sdRoundedBox`)
 │   ├── rails/                    # 纯数学稀疏导轨引擎（O(N log N) 聚类 + 二分查找 + 分片扫描线 + 指标 + OverlayDto）
 │   ├── rules/spacing/            # 纯数学跨端间距/区块零缝隙/标题亲密性/四边边距/R-Tree+OBB碰撞/网格列宽/居中/表单标签/大屏拉伸/移动端安全区与热区引擎
+│   ├── rules/typography/         # 四端字号同侪漂移、标题倒挂、行盒挤压与同列控件视觉高度一致规则引擎
 │   ├── rules/dom/                # 纯数学 DOM 排版完整性与遮挡规则引擎（意外折行、横向滚动溢出、拆分表头列错位、图片拉伸/裂图、焦点环裁切、粘性/固定遮挡）
 │   ├── i18n.ts                   # 零依赖中英双语（zh/en）文案选择与参数校验
 │   ├── layer-rules.ts            # 纯数学跨图层浮层锚点对齐、间隙/遮挡与视口溢出检测引擎
-│   ├── optical/                  # 跨端 SDF 像素墨迹质心光学对齐 + WCAG/APCA v2 对比度 + Halo 列索引 + 表面可见性引擎
+│   ├── dynamic/                  # 跨断点扫掠字阶/最窄端退化、热切肤回归与跨态锚点稳定性内核
+│   ├── optical/                  # 跨端 SDF 像素墨迹质心光学对齐 + WCAG/APCA v2 对比度 + Halo 列索引 + 局部 ROI 暗色亮块 + 表面可见性引擎
 │   ├── evidence/                 # 原生边界/安全区来源证据与遮挡上限（MAX_OPTICAL_OCCLUSIONS=256）校验
 │   ├── crops.ts                  # 问题区域局部裁剪规划器（联合包围盒留白 + 视口钳制 + 高重叠合并 + 上限保护）
 │   ├── png-codec.ts              # 零第三方依赖 PNG 编解码与像素裁剪器（node:zlib + CRC32 + tRNS + OOM/zip-bomb 防护）
@@ -87,7 +91,7 @@ src/
 ├── report/
 │   ├── html-report.ts            # 自包含交互式双语 HTML 报告生成器入口（配套 report/html/*）
 │   ├── finding-evidence.ts       # 告警证据、紧凑投影与跨扫描目标核验
-│   ├── diff-core.ts              # 跨次扫描槽位/覆盖率/provenance Diff 单一真源（配套 diff-helpers.ts）
+│   ├── diff-core.ts              # 跨次扫描槽位/覆盖率/provenance Diff 单一真源（配套 diff-helpers.ts 与 dynamic/cross-state-diff.ts）
 │   └── coverage/                 # 跨端运行时覆盖率、单位与安全区证据单源摘要
 ├── interfaces/
 │   ├── cli.ts                    # 全局 CLI 入口（按子命令懒加载：scan / dev / mobile / macos / tokens / consistency / doctor / init / mcp）

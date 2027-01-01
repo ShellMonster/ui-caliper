@@ -375,7 +375,11 @@ describe('v0.10.0 PR1 Blind-Review Fixes (Node)', () => {
     });
     const elapsedMs = performance.now() - t0;
     expect(elapsedMs).toBeLessThan(200);
-    expect(verdicts.length).toBeLessThanOrEqual(512);
+    // Each typography rule enforces its own 512-entry probeVerdicts budget (h4 & h5 now group separately).
+    const headingVerdicts = verdicts.filter((v) => v.rule === 'heading-size-inversion');
+    const peerVerdicts = verdicts.filter((v) => v.rule === 'peer-font-size-drift');
+    expect(headingVerdicts.length).toBeLessThanOrEqual(512);
+    expect(peerVerdicts.length).toBeLessThanOrEqual(512);
     expect(res.findings.some((f) => f.rule === 'heading-size-inversion')).toBe(true);
   });
 

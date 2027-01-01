@@ -33,6 +33,7 @@ const groups = {
     'v0100-pr2-form-id.integration',
     'v0100-pr3-sweep.integration',
     'v0100-pr4-browser.integration',
+    'v0100-pr5-calibration.integration',
   ],
   layers: ['web-layer-discovery'],
   reliability: ['astra-a4-web-reliability-mcp'],

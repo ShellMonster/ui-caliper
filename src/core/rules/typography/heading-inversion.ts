@@ -16,6 +16,9 @@ const MIN_INVERSION_DELTA = 2.0;
 const MIN_INVERSION_RATIO = 1.12;
 const MAX_VERTICAL_GAP = 160;
 const MAX_EYEBROW_GAP = 16;
+const MAX_DISPLAY_EYEBROW_GAP = 24;
+const MIN_DISPLAY_BELOW_FONT_SIZE = 32;
+const MIN_DISPLAY_EYEBROW_RATIO = 2.0;
 const MAX_HEADING_CHECKS_PER_HI = 24;
 const MAX_HEADING_TOTAL_CHECKS = 4096;
 const MIN_HORIZONTAL_OVERLAP_RATIO = 0.25;
@@ -119,19 +122,28 @@ export function evaluateHeadingSizeInversion(params: {
             continue;
           }
 
+          const trimmedHiLabel = hi.label.trim();
+          const isShortSingleLineKicker =
+            (hi.lineCount ?? 1) === 1 && trimmedHiLabel.length > 0 && trimmedHiLabel.length <= 24;
+          const isDisplayEyebrow =
+            isShortSingleLineKicker &&
+            verticalGap >= -4 &&
+            verticalGap <= MAX_DISPLAY_EYEBROW_GAP &&
+            lo.fontSize >= MIN_DISPLAY_BELOW_FONT_SIZE - TYPOGRAPHY_FLOAT_EPS &&
+            ratio >= MIN_DISPLAY_EYEBROW_RATIO - TYPOGRAPHY_FLOAT_EPS;
           const isEyebrow =
-            verticalGap <= MAX_EYEBROW_GAP &&
-            (hi.lineCount ?? 1) === 1 &&
-            hi.label.trim().length <= 24 &&
-            (hi.isEyebrowCandidate === true ||
-              isEyebrowHeadingCandidate({
-                text: hi.label,
-                lineCount: hi.lineCount,
-                fontWeight: hi.fontWeight,
-                textColorRgb: hi.textColorRgb,
-                belowTextColorRgb: lo.textColorRgb,
-                verticalGap,
-              }));
+            isDisplayEyebrow ||
+            (verticalGap <= MAX_EYEBROW_GAP &&
+              isShortSingleLineKicker &&
+              (hi.isEyebrowCandidate === true ||
+                isEyebrowHeadingCandidate({
+                  text: hi.label,
+                  lineCount: hi.lineCount,
+                  fontWeight: hi.fontWeight,
+                  textColorRgb: hi.textColorRgb,
+                  belowTextColorRgb: lo.textColorRgb,
+                  verticalGap,
+                })));
           if (isEyebrow) {
             sawOkForHi = true;
             if (!okAnchors.has(lo.sampleId)) okAnchors.set(lo.sampleId, lo);

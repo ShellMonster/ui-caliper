@@ -13,6 +13,12 @@ import {
 
 const MIN_SINGLE_LINE_HEIGHT_RATIO = 1.15;
 const MIN_MULTI_LINE_HEIGHT_RATIO = 1.05;
+const MIN_MULTI_LINE_NET_GAP = 0.5;
+const DISPLAY_FONT_SIZE_THRESHOLD = 24;
+const MIN_DISPLAY_MULTI_LINE_HEIGHT_RATIO = 0.90;
+const MIN_DISPLAY_MULTI_LINE_NET_GAP = 1.0;
+const TINY_INDICATOR_MAX_SIZE = 16;
+const TINY_INDICATOR_MAX_ASPECT = 1.5;
 
 function isBoxedSingleLineControl(s: TypographySample): boolean {
   if (s.role === 'button-solid' || s.role === 'segmented-tab') return true;
@@ -27,12 +33,36 @@ function isBoxedSingleLineControl(s: TypographySample): boolean {
   return false;
 }
 
+function isTinyIndicatorControl(s: TypographySample, atom: VisualAtom | undefined): boolean {
+  const r =
+    s.visualRect && s.visualRect.width > 0 && s.visualRect.height > 0 ? s.visualRect : s.rect;
+  if (!Number.isFinite(r.width) || !Number.isFinite(r.height) || r.width <= 0 || r.height <= 0) {
+    return false;
+  }
+  if (
+    r.width <= TINY_INDICATOR_MAX_SIZE + TYPOGRAPHY_FLOAT_EPS &&
+    r.height <= TINY_INDICATOR_MAX_SIZE + TYPOGRAPHY_FLOAT_EPS
+  ) {
+    if (atom?.isCircularControl === true) return true;
+    const minDim = Math.min(r.width, r.height);
+    const maxDim = Math.max(r.width, r.height);
+    if (maxDim / minDim <= TINY_INDICATOR_MAX_ASPECT + TYPOGRAPHY_FLOAT_EPS) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Evaluates L0 `text-line-box-cramped`:
- * - Multi-line text: measured `lineHeight < 1.05 * fontSize` (checked even if clipped).
+ * - Multi-line text:
+ *   - Display headings (`fontSize >= 24u`): only flags severe overlap (`lineHeight < 0.90 * fontSize`
+ *     with net deficit `>= 1.0u`), allowing modern `leading-none` (0.95x–1.05x) display titles.
+ *   - Regular text (`fontSize < 24u`): `lineHeight < 1.05 * fontSize` with net deficit `>= 0.5u`
+ *     to suppress sub-pixel rounding jitter (e.g. `44px vs 44.1px`).
  * - Single-line boxed controls: painted height (`visualRect.height` when present and not
- *   parent-clipped, else `rect.height`) `< 1.15 * fontSize`. Plain unboxed text/table cells
- *   such as `16px/18px` `<td>` are NOT flagged by the single-line control box ratio.
+ *   parent-clipped, else `rect.height`) `< 1.15 * fontSize`, skipping tiny indicator dots
+ *   (`<= 16x16` roughly square or circular). Plain unboxed text/table cells are NOT flagged.
  */
 export function evaluateTextLineBoxCramped(params: {
   readonly samples: readonly TypographySample[];
@@ -56,12 +86,24 @@ export function evaluateTextLineBoxCramped(params: {
     ) {
       continue;
     }
+    const matchedAtom = s.atomId ? atomById.get(s.atomId) : undefined;
+    if (isTinyIndicatorControl(s, matchedAtom)) continue;
 
     const lineCount = s.lineCount ?? 1;
     // Multi-line leading squeeze is always checked when lineHeight is measured, even if self-clipped.
     if (lineCount >= 2 && s.lineHeight !== undefined && Number.isFinite(s.lineHeight) && s.lineHeight > 0) {
-      const minRequired = round2(s.fontSize * MIN_MULTI_LINE_HEIGHT_RATIO);
-      if (s.lineHeight < s.fontSize * MIN_MULTI_LINE_HEIGHT_RATIO - TYPOGRAPHY_FLOAT_EPS) {
+      const isDisplaySize = s.fontSize >= DISPLAY_FONT_SIZE_THRESHOLD - TYPOGRAPHY_FLOAT_EPS;
+      const requiredRatio = isDisplaySize
+        ? MIN_DISPLAY_MULTI_LINE_HEIGHT_RATIO
+        : MIN_MULTI_LINE_HEIGHT_RATIO;
+      const minNetGap = isDisplaySize ? MIN_DISPLAY_MULTI_LINE_NET_GAP : MIN_MULTI_LINE_NET_GAP;
+      const rawRequired = s.fontSize * requiredRatio;
+      const minRequired = round2(rawRequired);
+      const netDeficit = rawRequired - s.lineHeight;
+      if (
+        s.lineHeight < rawRequired - TYPOGRAPHY_FLOAT_EPS &&
+        netDeficit >= minNetGap - TYPOGRAPHY_FLOAT_EPS
+      ) {
         const delta = round2(s.lineHeight - minRequired);
         const atom = sampleToVisualAtom(s, atomById);
         seq++;

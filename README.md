@@ -63,7 +63,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 Built-in viewport presets: `13inch` (1280×800), `14inch` (1440×900), `27inch-1080p` (1920×1080), `27inch-2k` (2560×1440), `iphone-15` (393×852), `pixel-8` (412×915), or any custom `WxH` (e.g., `1024x768`).
 
-> **Alternate install & lazy CLI**: Install a release tarball via `npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.9.2/ui-caliper-0.9.2.tgz`, or link from source via `pnpm install && pnpm build && npm link`. `caliper` lazily loads subcommands (`--version`/`--help` never import Playwright), and `caliper mobile` / `caliper macos` enforce strict per-platform flag allowlists.
+> **Alternate install & lazy CLI**: Install a release tarball via `npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.10.0/ui-caliper-0.10.0.tgz`, or link from source via `pnpm install && pnpm build && npm link`. `caliper` lazily loads subcommands (`--version`/`--help` never import Playwright), and `caliper mobile` / `caliper macos` enforce strict per-platform flag allowlists.
 
 ### 2. Connect AI Coding Agents via MCP
 
@@ -82,10 +82,10 @@ Zero-extra-dependency stdio JSON-RPC MCP Server (`caliper mcp`) for **Claude Cod
 
 | MCP Tool | Purpose |
 | :--- | :--- |
-| `layout_probe_scan` | Scan Web URLs with safe options (`viewports`, `coverageMode`, `folds`, `fullPage`, `colorScheme`, `extendedChecks`, `opticalV2`, `focusProbe`, `responsiveSweep`, `rootCause`, `exploreLayers`, `guidelines`, `layoutSpec` v2, `advisories`, `surface`, `outDir`, `lang`). Rejects privileged flags (`cdpUrl`, `storageState`, `consentMode: 'dismiss'`, scripts, executable paths). |
-| `layout_probe_diff` | Compare `beforeReportJsonPath` against a fresh Web `scan` (`maxChanges` 1–10000 default 200, `changeOffset`, `statusFilter`). Reads baselines via `O_NONBLOCK \| O_NOFOLLOW` within the authorized root, prevents baseline overwrite, and enforces full v2 provenance comparability. |
-| `layout_probe_mobile_scan` | Scan native `ios` or `android` targets (live or offline `treePath` + optional `screenshotPath`, `density`, `minTouchTarget`, `safeAreaTop`/`Bottom`, `guidelines`, `layoutSpec`). |
-| `layout_probe_macos_scan` | Scan macOS Protocol `1.0.0` offline captures (`captureJsonPath`, optional explicit `screenshotPath`) or one explicit live window (`pid` / `bundleId` / `windowId`, `includeScreenshot: false` by default). |
+| `layout_probe_scan` | Scan Web URLs with safe options (`viewports`, `coverageMode`, `folds`, `fullPage`, `colorScheme`, `extendedChecks`, `opticalV2`, `focusProbe`, `responsiveSweep`, `themeSwitchProbe`, `rootCause`, `exploreLayers`, `guidelines`, `layoutSpec` v2, `advisories`, `surface`, `outDir`, `lang`). Rejects privileged flags (`cdpUrl`, `storageState`, `consentMode: 'dismiss'`, scripts, executable paths). |
+| `layout_probe_diff` | Compare `beforeReportJsonPath` against a fresh Web `scan` (`mode`: `"regression"` default or `"cross-state"` for paired anchor stability & theme-switch diffs; `maxChanges` 1–10000 default 200, `changeOffset`, `statusFilter`). Reads baselines via `O_NONBLOCK \| O_NOFOLLOW` within the authorized root, prevents baseline overwrite, and enforces full v2 provenance comparability. |
+| `layout_probe_mobile_scan` | Scan native `ios` or `android` targets (live or offline `treePath` + optional `screenshotPath`, `density`, `minTouchTarget`, `safeAreaTop`/`Bottom`, `guidelines`, `layoutSpec`, `advisories: "craft"`). |
+| `layout_probe_macos_scan` | Scan macOS Protocol `1.0.0` offline captures (`captureJsonPath`, optional explicit `screenshotPath`) or one explicit live window (`pid` / `bundleId` / `windowId`, `includeScreenshot: false` by default, `guidelines`, `layoutSpec`, `advisories: "craft"`). |
 | `layout_probe_doctor` | Check Node, Playwright Chromium, `adb` / `simctl` / `idb` / `WDA`, and macOS capture helper / read-only permission status. |
 
 <details>
@@ -121,21 +121,22 @@ All three scan tools accept `guidelines` and an inline `layoutSpec` (`version: 2
 
 ## What It Catches
 
-### 46 Deterministic L0 Rules (42 Core + 4 `--extended-checks`)
+### 50 Deterministic L0 Rules (46 Core + 4 `--extended-checks`)
 
 | Category | Count | Platforms | Example Defects Caught |
 | :--- | :---: | :---: | :--- |
 | **Sparse Pixel Rails & Row Alignment** | 6 | Web / iOS / Android / macOS | 2–10 px cross-card X-rail edge drifts (LTR & RTL), same-row baseline/center misalignment, inconsistent row heights (`x-rail-left-drift`, `y-rail-row-misalign`, `row-height-inconsistent`) |
-| **Spacing, Padding, Collisions & Mobile** | 18 | Web / iOS / Android / macOS* | Uneven sibling gaps, collapsed block gaps, asymmetric/inconsistent card padding, R-Tree + OBB/SAT overlaps, crowding, clipping/overflow, form label misalignment, optional `--grid-step`, plus iOS/Android safe-area & touch-target checks |
+| **Spacing, Padding, Collisions & Mobile** | 18 | Web / iOS / Android / macOS* | Uneven sibling gaps, collapsed block gaps, asymmetric/inconsistent card padding, R-Tree + OBB/SAT overlaps, crowding, clipping/overflow, form label-control/chip misalignment, optional `--grid-step`, plus iOS/Android safe-area & touch-target checks |
+| **Typography & Column Control Heights** | 4 | Web / iOS / Android / macOS | Structured peer font-size drift (`peer-font-size-drift`), same-container heading inversion (`heading-size-inversion`), cramped line/control boxes (`text-line-box-cramped`), and stacked column control visual height drift (`column-control-height-inconsistent`) |
 | **Pixel-Ink Optical & Real Contrast** | 10 | Web / iOS / Android / macOS | Off-center text inside pills/buttons/inputs via rounded-box SDF & ink centroid, icon-text misalignment/contact, real-pixel WCAG 2.2 `low-contrast-text` (4.5:1 / 3:1), invisible card boundaries |
 | **Web DOM Integrity & Media** | 5 | Web | Unexpected button/pill wrap, horizontal page overflow, split `<th>`/`<td>` table misalignment, broken/distorted images (`>= 1.18×`), static focus-ring clipping risk |
 | **Multi-Layer Popovers & Overlays** | 3 | Web / iOS / Android / macOS | Dropdown/popover trigger misalignment, zero-gap/overlapping/floating anchor gap, overlay viewport overflow (`popover-anchor-misalign`, `popover-anchor-gap`, `popover-viewport-overflow`) |
-| **Extended Live Audits (`--extended-checks`)** | 4 | Web | `sibling-text-occluded`, `empty-chart-canvas`, `token-mid-break`, `sticky-column-mid-clip`, plus extended borderless action-link contrast (`low-contrast-text`) and drawer double-V glued buttons (`element-crowded`) |
+| **Extended Live Audits (`--extended-checks`)** | 4 | Web | `sibling-text-occluded`, `empty-chart-canvas`, `token-mid-break` (incl. unit quantities like `1234.0 MB`), `sticky-column-mid-clip`, plus extended borderless action-link contrast (`low-contrast-text`) and drawer double-V glued buttons (`element-crowded`) |
 
 *\* `responsive-stretch-overflow` applies to Web/macOS; `safe-area-violation` and `touch-target-too-small` apply to iOS/Android only.*
 
 <details>
-<summary><strong>Full 46-rule catalog, scoring discounts, optical &amp; layer details</strong></summary>
+<summary><strong>Full 50-rule catalog, scoring discounts, typography, optical &amp; layer details</strong></summary>
 
 Desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when an explicit screenshot is provided), and layer rules while disabling Web-only DOM rules and mobile-only `safe-area-violation` / `touch-target-too-small`.
 
@@ -169,7 +170,7 @@ Desktop `macos` (`pt`) shares the platform-agnostic rail, spacing, optical (when
 | `content-clipped-or-overflow` | Web / iOS / Android / macOS | Child extends beyond parent bounds (geometry), Web DOM text/table overhang or silent hard clipping (`Range` measurement), or glyph ink clips against container edge (pixel) |
 | `grid-column-width-drift` | Web / iOS / Android / macOS | Side-by-side equal-width cards drifting `3–24px` in width (e.g. missing `min-w-0`) |
 | `container-center-drift` | Web / iOS / Android / macOS | Sole centered heading or control inside a card drifting `3–20px` off its parent horizontal center |
-| `form-label-control-misalign` | Web / iOS / Android / macOS | Form `<label>` vertically misaligned with its paired input field or inconsistent horizontal gap across stacked rows (supports both LTR and RTL layouts) |
+| `form-label-control-misalign` | Web / iOS / Android / macOS | Form `<label>` vertically misaligned with its paired input field or centered chip (LTR & RTL) or inconsistent horizontal gap across stacked rows |
 | `responsive-stretch-overflow` | Web / macOS | Field width ≥1200 and ≥72% of viewport width, height ≤56, viewport width ≥1600 (Web px or macOS pt). |
 | `safe-area-violation` | iOS / Android | Control crosses a safe edge by more than one logical unit, excluding navigation subtrees. Check each edge’s source and confirmation before acting on an estimate. |
 | `touch-target-too-small` | iOS / Android | Effective bounds (`hitRect`, else layout `rect`) fall short on either axis by more than 0.5 units. Defaults use the iOS recommendation `44×44pt` (Apple HIG minimum `28×28pt`) and Android recommendation `48×48dp`. Override with `--min-touch-target` (16–96). |
@@ -205,7 +206,7 @@ With optical checks enabled (default), `scanUrls` requests grayscale text antial
 | `focus-ring-clipped` | Web | Static clipping risk near a clipping ancestor. Use the keyboard to focus the control and verify the visible ring. |
 | `sibling-text-occluded` *(extended)* | Web | Enabled via `--extended-checks`: sibling text occluded by neighboring elements |
 | `empty-chart-canvas` *(extended)* | Web | Enabled via `--extended-checks`: visibly empty chart `<canvas>` containers |
-| `token-mid-break` *(extended)* | Web | Enabled via `--extended-checks`: mid-token line breaks inside compact chips/tokens |
+| `token-mid-break` *(extended)* | Web | Enabled via `--extended-checks`: mid-token line breaks inside compact chips/tokens and structured unit quantities (e.g. `1234.0 MB`) |
 | `sticky-column-mid-clip` *(extended)* | Web | Enabled via `--extended-checks`: sticky table columns clipping content mid-glyph |
 
 #### 5. Multi-Layer Popover & Overlay Rules (3 Rules · `src/core/layer-rules.ts`)
@@ -218,16 +219,25 @@ Web exploration verifies original control state, reloads baseline if needed, and
 | `popover-anchor-gap` | Web / iOS / Android / macOS | Dropdown/menu/popover overlaps its trigger, sits flush with zero gap, or floats excessively far away |
 | `popover-viewport-overflow` | Web / iOS / Android / macOS | Expanded popover, dialog, drawer, or sheet overflows any of the four viewport edges |
 
+#### 6. Typography Consistency & Column Control Visual Height (4 Rules · `src/core/rules/typography/`)
+
+| Rule ID | Platforms | What It Detects |
+| :--- | :---: | :--- |
+| `peer-font-size-drift` | Web / iOS / Android / macOS | Structured same-container peer font-size drift (segmented tabs, buttons, nav items, form labels, field values, table headers, card titles, list primaries, and same-level headings isolated by `headingLevel` and surface parity; exempts unique enlarged active tabs and CJK/uppercase-ASCII optical compensation) |
+| `heading-size-inversion` | Web / iOS / Android / macOS | Same-container higher-rank heading rendered smaller than an adjacent lower-rank heading (exempts short single-line eyebrows and display kickers above `>= 32` display titles at `>= 2.0×`) |
+| `text-line-box-cramped` | Web / iOS / Android / macOS | Multi-line leading squeeze (`< 1.05×` with `>= 0.5` deficit for regular text `< 24`; `< 0.90×` with `>= 1.0` deficit for display titles `>= 24`) or cramped single-line boxed controls (`< 1.15×`), skipping `sr-only` text and tiny `<= 16×16` pagination dots |
+| `column-control-height-inconsistent` | Web / iOS / Android / macOS | Vertically aligned structured form/action controls (`button`, `select`, `input`, `segmented`, native controls) drifting in painted visual height within the same form or container |
+
 </details>
 
 ### Four-Layer Strict Isolation (L0 / L1 / L2 / L3)
 
 | Tier | Enabled by | Per-View Output |
 | :--- | :--- | :--- |
-| **T0 / L0 · Defects** | Default (42 core rules) + optional `--extended-checks` (+4 rules, 46 total in `RULE_CATALOG`) | `findings[]` for geometry, layers, and pixel evidence. **Only L0 affects `gridScore`, redlines/crops, and `--fail-on-finding`.** |
-| **T1 / L1 · Platform references** | `--guidelines off\|auto\|material3\|ios-hig\|web-wcag\|macos-hig` (default `off`) | `guidelines.items[]` for review only (`level: "info"`, `autoFix: false`, plus optional v2 focus/APCA references), or `state: "skipped"` with `skipReason`. |
-| **T2 / L2 · Project contract** | `--layout-spec <path>` (`LayoutSpec` `version: 2`) + `caliper tokens import` | `specViolations[]` for margin/token/convention deviations, `specSkips`, and scoped `passedProofs` (T2→T3). |
-| **T3 / L3 · Craft & design advisories** | `--advisories off\|craft\|ai-slop\|all` + `--surface auto\|marketing-landing\|app-workspace` | `advisories` channel (non-scoring craft / 10-signal S1–S10 `ai-slop` co-occurrence advisories) plus offline cross-view `caliper consistency`. |
+| **T0 / L0 · Defects** | Default (46 core rules) + optional `--extended-checks` (+4 rules, 50 total in `RULE_CATALOG`) | `findings[]` for geometry, typography, layers, and pixel evidence. **Only L0 affects `gridScore`, redlines/crops, and `--fail-on-finding`.** |
+| **T1 / L1 · Platform references** | `--guidelines off\|auto\|material3\|ios-hig\|web-wcag\|macos-hig` (default `off`) | `guidelines.items[]` across 12 cataloged checks (5 target/margin + 5 cross-platform readable font size + `inline-control-visual-height-range` + `icon-control-accessible-name`, plus optional v2 focus/APCA references), `level: "info"`, `autoFix: false`, or `state: "skipped"` with `skipReason`. |
+| **T2 / L2 · Project contract** | `--layout-spec <path>` (`LayoutSpec` `version: 2`) + `caliper tokens import` | `specViolations[]` for margin/token (incl. DTCG `$type: "typography"`)/convention (`typographyRoles`, `controlHeights`, `siblingSpacing`, `maxTextLines`, `edgeToEdgeSurfaces`, `darkSurfaceSlots`, `equalWidthGroups`, drawer/modal/form) deviations, `specSkips`, and scoped `passedProofs` (T2→T3). |
+| **T3 / L3 · Craft & design advisories** | `--advisories off\|craft\|ai-slop\|all` (`craft` enabled on Web, Mobile & macOS) + `--surface auto\|marketing-landing\|app-workspace` | `advisories` channel (non-scoring craft advisories incl. `type-scale-sprawl`, `workspace-heading-body-scale-imbalance`, `control-font-proportion-imbalance`, `vertical-rhythm-gap-outlier`, `mobile-list-row-boxed-control-bloat`, `dark-icon-glare-patch`, plus 10-signal S1–S10 `ai-slop` co-occurrence) and offline cross-view `caliper consistency` (incl. 11-dimension cross-view typography consensus). |
 
 All optional tiers and dynamic observations (`comparisons` channel: `overlay-scroll-lock-shift`, `heading-hierarchy-inversion`, `grid-unexpected-hole`, plus `--focus-probe` and `--responsive-sweep` — never L0 extended rules) are **strictly isolated from L0**: they never pollute `findings`, `findingCount`, `gridScore`, redlines/crops, `--screenshots on-finding`, MCP legacy pagination, or `--fail-on-finding` exit codes, and never silently enable extra T0 checks or alter the browser User-Agent. In the CLI, `advisories` and `surface` may also be configured via `caliper.config.json` (`--guidelines` and `--layout-spec` are passed as CLI flags); in the SDK (`scanUrls`), pass them explicitly via `analyzerOptions`.
 
@@ -245,10 +255,13 @@ All optional tiers and dynamic observations (`comparisons` channel: `overlay-scr
 | Web · `web-wcag` | `web-target-size-minimum` | [W3C WCAG 2.2 SC 2.5.8](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum) **24×24 CSS px** minimum with **24 CSS px diameter** spacing-circle exception (tangency allowed). Up to 2,048 hit-test attempts / 2,560 rays (`candidates-truncated` skips the rule); not a WCAG certification. |
 | iOS · `ios-hig` | `ios-layout-margins` | Compare single-column base body margins against measured [UIKit](https://developer.apple.com/documentation/uikit/uiview/layoutmargins) `layoutMarginsGuide` / `readableContentGuide` insets (`analyzerOptions.layoutMargins` takes precedence over snapshot; skips with `missing-layout-margins-guide` if omitted, never guesses 16/20 pt). |
 | macOS · `macos-hig` | `macos-pointer-target-size` | [Apple HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility) **20×20 pt** minimum (**28×28 pt** recommended). Labels layout fallback as `measured.bounds: "layout"` and estimated bounds as `"estimated"`. |
+| Web · `web-wcag` | `web-minimum-readable-font-size` / `prose-line-height-and-measure` | Flags sub-threshold CJK (`< 12 px`) / Latin (`< 11 px`) copy (exempting footnotes) and out-of-range multi-line prose line-height/measure as non-scoring info. |
+| iOS / Android / macOS | `ios-hig-typography-minimum` / `material3-typography-minimum` / `macos-hig-typography-minimum` | Native platform minimum readable font-size references when optional native `typography` telemetry is provided. |
+| All 4 Platforms | `inline-control-visual-height-range` / `icon-control-accessible-name` | Reviews compact inline control painted visual height ranges and icon-only interactive controls missing accessible names. |
 
 #### T2 `LayoutSpec` (`version: 2`), W3C DTCG 2025.10 Token Import & T3 Offline Consistency
 
-`LayoutSpec` (`version: 2`) combines up to 256 disjoint-width margin `rules` (`reference`: `viewport` / `contentPane` / `safeContentPane`; `direction`: `ltr`/`rtl`; `pageMargin.unit` matching platform), `designTokens` (spacing/radius/font-size/control-height/brand colors), single-view `drawerActions`/`modalActions`/`formLabels` conventions, and scoped T2→T3 brand proofs (at least one non-empty section required). Passing project rules suppress only matching covered edges in T1 body-margin hints.
+`LayoutSpec` (`version: 2`) combines up to 256 disjoint-width margin `rules` (`reference`: `viewport` / `contentPane` / `safeContentPane`; `direction`: `ltr`/`rtl`; `pageMargin.unit` matching platform), `designTokens` (spacing/radius/font-size/control-height/brand colors, plus W3C DTCG 2025.10 composite `$type: "typography"` compilation), single-view conventions (`drawerActions`, `modalActions`, `formLabels`, `typographyRoles`, `controlHeights`, `siblingSpacing`, `maxTextLines`, `edgeToEdgeSurfaces`, `darkSurfaceSlots`, `equalWidthGroups`), and scoped T2→T3 proofs (at least one non-empty section required). Passing project rules suppress only matching covered edges in T1 body-margin hints or matching L3 craft advisories.
 
 ```json
 {
@@ -335,7 +348,8 @@ Check `partial`, `allFailed`, `failures`, `httpStatus`, `phase`, `timings`, `lay
 | `--extended-checks` | Enables the 4 additive L0 extended rules (`sibling-text-occluded`, `empty-chart-canvas`, `token-mid-break`, `sticky-column-mid-clip`), plus extended borderless action-link contrast (`low-contrast-text`) and drawer double-V glued buttons (`element-crowded`). |
 | `--[no-]optical-v2` | Adds experimental APCA `Lc`, Halo P15, and 2D icon-centroid telemetry. **Never replaces WCAG contrast ratio, pass/fail, or severity.** |
 | `--[no-]focus-probe` | CDP `:focus-visible` WCAG 2.2 SC 2.4.11/2.4.13 check on owned Chromium only (`<= 12` candidates, A/B/A' invariance). |
-| `--[no-]responsive-sweep` | Single owned page sweep (`1440..320` + same-origin `@media` ±1, up to 12 widths; mutually exclusive with `folds > 1` or `exploreLayers`). |
+| `--[no-]responsive-sweep` | Single owned page sweep (`1440..320` + same-origin `@media` ±1, up to 12 widths) with cross-breakpoint typography scaling and narrow-viewport degradation diagnostics (mutually exclusive with `folds > 1` or `exploreLayers`). |
+| `--[no-]theme-switch-probe` | Same-page live light↔dark theme-switch regression probe (`A -> B -> A'` with restoration check; mutually exclusive with `--cdp-url`; exposed in CLI, SDK, and MCP `layout_probe_scan`). |
 | `--[no-]root-cause` | Attaches deterministic CSS root-cause attribution (9 patterns) as optional `rootCause` metadata after finding ID assignment; zero auto-writes. |
 
 #### Web Extraction Highlights
@@ -354,6 +368,7 @@ Use MCP `layout_probe_diff` for automated baseline-vs-rescan verification, or `d
 - Matches comparable views, rule, axis, subject, and anchor (`testId` or selector; positional selectors also require matching kind and nonempty normalized label). Duplicate matches yield `ambiguous`; missing identity or inadequate coverage yields `unverified`.
 - **Provenance guard**: When **both** scans lack v2 `provenance` (e.g., legacy 0.8.1 reports), SDK `diffScanFindings(..., { sameConfiguration: true })` relies on the caller's explicit attestation, whereas MCP `layout_probe_diff` (`diffExtendedScanViews`) strictly requires v2 `provenance` on both sides and returns `comparable: false` with `unverified` — **never false `resolved`**. One-sided missing provenance is non-comparable in both.
 - **Contrast fix proof**: A disappearing `low-contrast-text` finding is `resolved` only with a previous probe and a subsequent pixel pass for that same target (`probedOpticalAtomIds` and `contrastPassedAtomIds`); other one-sided pixel findings stay `unverified`.
+- **Cross-state anchor & theme diff**: Pass `mode: "cross-state"` to `layout_probe_diff` (or call `compareCrossStateViews` / `compareAnchorStability` / `compareThemeSwitch` in SDK) to verify anchor stability and light↔dark theme regressions across paired states without altering `mode: "regression"` semantics.
 
 ### 3. Native Mobile (Android / iOS) & macOS 14+ Scanning
 
@@ -373,6 +388,7 @@ caliper macos --bundle-id com.example.App --window-title "Settings" --out ./repo
 caliper macos --pid 12345 --window-id 4096 --include-screenshot --out ./reports/macos-optical
 ```
 
+- **Optional native `typography` & `visualBounds` protocol**: Android XML (`font-size`, `font-weight`, `line-height`, `text-color`, `line-count`, `visual-bounds`), iOS Accessibility JSON (`typography`, `visualFrame`), and macOS Protocol `1.0.0` (`typography`, `visualFrameLocalPt`; automatically stripped on redacted secure fields) unlock L0 typography rules, L1 readable minimums, L2 `typographyRoles`/`controlHeights`, and L3 `craft` advisories on native snapshots while remaining 100% backward-compatible when omitted (`coverage.typography.state: "not-run"`).
 - **macOS helper & privacy boundaries**: Live macOS capture uses the optional Swift Package in [`tools/macos-capture/`](./tools/macos-capture/) (`ui-caliper-macos-capture`, Protocol `1.0.0`, logical `pt`), built separately so `npm`/`pnpm` installs need no Swift/Xcode. `caliper macos` does **not** accept `--geometry-only` — it is geometry-only by default (opt in with `--include-screenshot`, opt out with `--no-include-screenshot` / `--include-screenshot=false`), whereas running `ui-caliper-macos-capture capture` directly attempts a screenshot unless `--geometry-only` is passed. Live scans target a single explicit window, never prompt for permissions (Screen Recording denial degrades to geometry-only), and Accessibility text redaction protects JSON only — **not** PNG pixels. Offline `screenshot.filePath` inside JSON is metadata only and never auto-read. See [macOS usage](./docs/MACOS_USAGE.md) and [macOS capture helper](./docs/MACOS_CAPTURE.md).
 
 ### 4. TypeScript SDK
@@ -413,7 +429,7 @@ export function analyzeSnapshot(snapshot: CaptureSnapshot) {
 }
 ```
 
-> Key SDK exports also include `UI_CALIPER_VERSION`, `parseLayoutSpec`, `parseDtcgTokens`, `analyzeCrossViewConsistency`, `CORE_FINDING_RULES`, `EXTENDED_ONLY_FINDING_RULES`, `FINDING_RULES`, `RULE_CATALOG`, `deriveExtractionConfidence`, `formatConfidenceScoreLabel`, `parseViewportSpec`, and coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`). `scanMacOSWindow` returns `MacOSScanOutcome` without `coverageSummary` — compute it via `summarizeReportCoverage(result.results)`. Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` eligible candidates in input order (`analyzeAtomsAndOptical` and `analyzeCaptureSnapshot` canonicalize first); `extractOptions.cardSelectors` matches must still pass card visibility/geometry checks.
+> Key SDK exports also include `UI_CALIPER_VERSION`, `parseLayoutSpec`, `parseDtcgTokens`, `analyzeCrossViewConsistency`, `analyzeCrossViewTypographyConsistency`, `buildCrossViewTypographyObservations`, `detectSweepTypographyScaling`, `detectSweepNarrowDegradations`, `runThemeSwitchProbe`, `compareThemeSwitch`, `compareAnchorStability`, `compareCrossStateViews`, `analyzeDarkSurfaceGlare`, `CORE_FINDING_RULES`, `EXTENDED_ONLY_FINDING_RULES`, `FINDING_RULES`, `RULE_CATALOG`, `deriveExtractionConfidence`, `formatConfidenceScoreLabel`, `parseViewportSpec`, and coverage helpers (`summarizeViewCoverage`, `summarizeReportCoverage`, `safePlatformLabel`, `safeUnitLabel`, `formatEvidenceSource`, `coverageDisclaimer`). `scanMacOSWindow` returns `MacOSScanOutcome` without `coverageSummary` — compute it via `summarizeReportCoverage(result.results)`. Direct calls to `analyzePillOpticalAlignment` take the first `maxPillsChecked` eligible candidates in input order (`analyzeAtomsAndOptical` and `analyzeCaptureSnapshot` canonicalize first); `extractOptions.cardSelectors` matches must still pass card visibility/geometry checks.
 
 ---
 
@@ -469,16 +485,19 @@ Web calls `analyzeAtomsAndOptical` directly. Native adapters pass `CaptureSnapsh
                      ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │               core/ (100% Platform-Agnostic Kernel · No Reverse Deps)            │
-│  rule-catalog.ts   Single-source runtime metadata catalog for all 46 rules (42+4) │
-│  guideline-catalog.ts / guidelines.ts  Versioned T1 references and T2 checks      │
+│  rule-catalog.ts   Single-source runtime metadata catalog for all 50 rules (46+4) │
+│  guideline-catalog.ts / guidelines.ts  Versioned T1 (12 checks) and T2 checks     │
+│  typography-roles.ts / control-visual-metrics.ts  Cross-platform type & height    │
 │  target-guidelines.ts  T1 target size and spacing for Web, Android and macOS      │
 │  geometry.ts       Shared geometry, BoxRect validation, viewport presets & WCAG   │
 │  spatial-index.ts  Zero-dep STR static R-Tree, 4-way nearest, OBB+SAT & SDF       │
 │  rails/            Sparse global pixel rails (O(N log N) bounded clustering)      │
 │  rules/spacing/    Spacing / padding / R-Tree+OBB collisions / mobile safe-area   │
+│  rules/typography/ Peer font drift, heading inversion, line-box & column heights  │
 │  rules/dom/        DOM wrap, horizontal overflow, split tables, media & occlusion │
 │  layer-rules.ts    Cross-layer popover anchor alignment, gap & viewport overflow  │
-│  optical/          SDF + ink-centroid optical centering, WCAG/APCA v2 & halo      │
+│  dynamic/          Cross-breakpoint sweep, theme-switch & anchor stability        │
+│  optical/          SDF + ink-centroid optical centering, WCAG/APCA v2, halo & ROI │
 │  evidence/         Bounds/safe-area provenance, extractionConfidence & occ cap    │
 │  crops.ts          Union-bbox close-up crop planner (padding, clamping, merging)  │
 │  png-codec.ts      Zero-dependency PNG codec (node:zlib + CRC32 + OOM/zip-bomb)   │
@@ -514,15 +533,16 @@ pnpm exec tsx evaluation/cli.ts --preset four-platform-scaled
 node scripts/run-corpus-benchmark.mjs --tier tier0-golden --limit 5
 ```
 
-`pnpm test` runs `test/architecture-ssot.test.ts` (recursive `src/core/` import guards, 46-rule `RULE_CATALOG` parity, `--lang en` copy checks, and byte-for-byte `sites.json` ↔ `ONLINE_SITE_CORPUS.md` sync). Check the **exit code** of each command: full suite requires 8 unique performance samples and `pnpm test:perf` requires 40 across 5 rounds (local budgets: `<80 ms` core grid/overlap, `<50 ms` Chromium virtual list & 5,000-atom form indexing, `<40 ms` 5,000-card comparison).
+`pnpm test` runs `test/architecture-ssot.test.ts` (recursive `src/core/` import guards, 50-rule `RULE_CATALOG` parity, `--lang en` copy checks, and byte-for-byte `sites.json` ↔ `ONLINE_SITE_CORPUS.md` sync). Check the **exit code** of each command: full suite requires 8 unique performance samples and `pnpm test:perf` requires 40 across 5 rounds (local budgets: `<80 ms` core grid/overlap, `<50 ms` Chromium virtual list & 5,000-atom form indexing, `<40 ms` 5,000-card comparison).
 
 </details>
 
 <details>
-<summary><strong>Release scope (v0.9.2), npm tarball contents &amp; upgrade notes (v0.4.1 → v0.7.0)</strong></summary>
+<summary><strong>Release scope (v0.10.0), npm tarball contents &amp; upgrade notes (v0.4.1 → v0.9.2)</strong></summary>
 
-- **Release scope (`v0.9.2`)**: Web (`px`), iOS (`pt`), Android (`dp`), and macOS 14+ (`pt`) on a five-layer zero-exemption architecture DAG (L0 46-rule catalog, L1 geometry, L2 single `LayoutSpec` v2 + W3C DTCG 2025.10 import, L3 AI Slop/Craft/cross-page consensus), full-repo SSOT guards, single flat DOM wire schema (`DomExtractResult`), unified Web scan runner (`scan/runner.ts` + read-only loopback CDP `scan/cdp-runner.ts`), lazy-loaded CLI subcommands, `--extended-checks`, optical v2 (APCA / halo / icon centroid), dynamic probes (`:focus-visible`, responsive sweep, overlay & grid), 9-category CSS root-cause attribution, and `layout_probe_diff` MCP tool.
-- **What the npm tarball contains**: Only `dist/`, `README.md`, `README.zh-CN.md`, `LICENSE`, and `package.json`. The source repo additionally provides [`tools/macos-capture/`](./tools/macos-capture/), [`tools/native-fixtures/`](./tools/native-fixtures/), [`evaluation/`](./evaluation/), [`docs/corpus/sites.json`](./docs/corpus/sites.json), [`scripts/`](./scripts/), and tests. Clone `v0.9.2` via `git clone --depth 1 --branch v0.9.2 https://github.com/ShellMonster/ui-caliper.git` or [v0.9.2.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.9.2.tar.gz) (`npm pack ui-caliper@0.9.2` and `ui-caliper-0.9.2.tgz` are install packages only).
+- **Release scope (`v0.10.0`)**: Web (`px`), iOS (`pt`), Android (`dp`), and macOS 14+ (`pt`) on a five-layer zero-exemption architecture DAG — L0 50-rule catalog (46 core + 4 extended, adding cross-platform typography consistency & column control visual height calibrated against 1,203 live sites), L1 12 platform references (adding cross-platform readable font sizes, inline visual height ranges, and accessible names for icon-only controls), L2 `LayoutSpec` v2 with W3C DTCG 2025.10 composite `$type: "typography"` & 7 new conventions (`typographyRoles`, `controlHeights`, `siblingSpacing`, `maxTextLines`, `edgeToEdgeSurfaces`, `darkSurfaceSlots`, `equalWidthGroups`), L3 craft advisories unlocked for mobile/macOS (type-scale sprawl, control visual bloat, local-ROI dark surface glare, 11-dimension cross-view typography consistency), optional native `typography` + `visualBounds` protocol across Android/iOS/macOS, cross-breakpoint typography scaling & narrow-viewport degradation diagnostics, `--theme-switch-probe` live light↔dark probing, and `layout_probe_diff` `mode: "cross-state"` anchor stability diffing.
+- **What the npm tarball contains**: Only `dist/`, `README.md`, `README.zh-CN.md`, `LICENSE`, and `package.json`. The source repo additionally provides [`tools/macos-capture/`](./tools/macos-capture/), [`tools/native-fixtures/`](./tools/native-fixtures/), [`evaluation/`](./evaluation/), [`docs/corpus/sites.json`](./docs/corpus/sites.json), [`scripts/`](./scripts/), and tests. Clone `v0.10.0` via `git clone --depth 1 --branch v0.10.0 https://github.com/ShellMonster/ui-caliper.git` or [v0.10.0.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.10.0.tar.gz) (`npm pack ui-caliper@0.10.0` and `ui-caliper-0.10.0.tgz` are install packages only).
+- **v0.9.0 → v0.9.2**: Five-layer zero-exemption DAG, single flat DOM wire schema (`DomExtractResult`), unified Web scan runner (`scan/runner.ts` + read-only loopback CDP `scan/cdp-runner.ts`), lazy-loaded CLI, `--extended-checks`, optical v2, dynamic probes, 9-category CSS root-cause attribution, and `layout_probe_diff`.
 - **v0.6.0 → v0.7.0**: Bounded open `ShadowRoot` (`depth <= 6`), RTL X-rails & form labels, Arabic/Persian & descender optical compensation, `fixedOverlayGroupId`, `extractionConfidence`, SPA hydration retry, `tsx` compatibility, strict MCP allowlists, `reportWriteErrors` exit/error signaling, and disabled controls retaining geometry checks across all 4 platforms while exempt from `low-contrast-text` / `touch-target-too-small`.
 - **v0.5.0 → v0.6.0**: Added `macos` platform (`caliper macos`, `layout_probe_macos_scan`, `scanMacOSWindow`) and `coverageSummary` (`completeCoverageClaimed: false`).
 - **v0.4.3 → v0.5.0**: Added evidence & review metadata (`deltaPx: null` means unknown, distinct from measured zero) and `icon-text-contact`.

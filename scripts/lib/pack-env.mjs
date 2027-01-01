@@ -54,8 +54,8 @@ export function collectModuleExportedTypeNames(ts, program, entryPath) {
 }
 
 /**
- * Canonical strict TypeScript consumer source validating unified v0.9.0 public SDK exports
- * and type signatures (46-rule catalog, single `LayoutSpec` v2, unified `ScanTargetOptions` /
+ * Canonical strict TypeScript consumer source validating unified v0.10.0 public SDK exports
+ * and type signatures (50-rule catalog, single `LayoutSpec` v2, unified `ScanTargetOptions` /
  * `ScanView` / `RailGridAnalysis` / `LayoutFinding`, narrowed `extractVisualAtomsInBrowser`,
  * `AdvisoryProfile`, `droppedByRule`, etc.).
  */

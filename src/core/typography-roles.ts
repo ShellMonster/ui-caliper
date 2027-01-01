@@ -320,12 +320,15 @@ export function isEyebrowHeadingCandidate(params: {
 
 /**
  * Returns the canonical peer grouping key for L0 `peer-font-size-drift`.
- * Button surface parity is already encoded in `button-solid` vs `button-ghost`,
- * and `hasDistinctSurface` is appended explicitly for complete parity isolation.
+ * Includes `headingLevel` so distinct heading ranks (e.g. h2 vs h3) in the same
+ * container never compare against each other. Button surface parity is already
+ * encoded in `button-solid` vs `button-ghost`, and `hasDistinctSurface` is appended
+ * explicitly for complete parity isolation.
  */
 export function buildTypographyPeerKey(sample: TypographySample): string {
   const surfaceParity = sample.hasDistinctSurface ? 'solid' : 'ghost';
-  return `${sample.regionId ?? 'main'}|${sample.fixedOverlayGroupId ?? ''}|${sample.groupContainerId ?? ''}|${sample.role}|${surfaceParity}`;
+  const headingSuffix = sample.headingLevel !== undefined ? `:h${sample.headingLevel}` : '';
+  return `${sample.regionId ?? 'main'}|${sample.fixedOverlayGroupId ?? ''}|${sample.groupContainerId ?? ''}|${sample.role}${headingSuffix}|${surfaceParity}`;
 }
 
 export function isStrongBindPairRole(role: TypographySemanticRole): boolean {

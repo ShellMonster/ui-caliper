@@ -25,6 +25,7 @@ import {
   collectDirectTextNodes,
   DECORATIVE_TAGS,
   GROUP_BOUNDARY_SELECTOR,
+  hasOnlyVisuallyHiddenText,
   hasVisiblePaintSurface,
   isFootnoteElement,
   isSelectedElement,
@@ -244,6 +245,14 @@ export function collectTypographySamples(
     if (!rawText && atom.subKind !== 'field') continue;
     const st = getStyle(textEl);
     if (isTextFullyTransparent(st)) continue;
+    if (
+      textEl.tagName !== 'INPUT' &&
+      textEl.tagName !== 'SELECT' &&
+      textEl.tagName !== 'TEXTAREA' &&
+      hasOnlyVisuallyHiddenText(textEl, getStyle, getRect)
+    ) {
+      continue;
+    }
     const rawFs = atom.fontSizePx ?? Number.parseFloat(st.fontSize);
     const fs = round2(rawFs);
     if (!Number.isFinite(fs) || fs < 0.5 || fs > 512) continue;
@@ -403,6 +412,7 @@ export function collectTypographySamples(
     if (getComposedClosest(el, 'code, kbd, pre, samp, svg, [aria-hidden="true"]')) continue;
     const st = getStyle(el);
     if (isTextFullyTransparent(st)) continue;
+    if (hasOnlyVisuallyHiddenText(el, getStyle, getRect)) continue;
     const fs = round2(Number.parseFloat(st.fontSize));
     if (!Number.isFinite(fs) || fs < 0.5 || fs > 512) continue;
     const rect = toBoxRect(getRect(el));

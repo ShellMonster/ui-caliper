@@ -152,6 +152,102 @@ export function isTextFullyTransparent(st: CSSStyleDeclaration): boolean {
   return Boolean(rgba && rgba[3] <= 0.01);
 }
 
+const ZERO_CLIP_RECT_RE =
+  /^rect\(\s*([+-]?\d+(?:\.\d+)?)(?:px)?[\s,]+([+-]?\d+(?:\.\d+)?)(?:px)?[\s,]+([+-]?\d+(?:\.\d+)?)(?:px)?[\s,]+([+-]?\d+(?:\.\d+)?)(?:px)?\s*\)$/i;
+const HIDDEN_CLIP_PATH_RE = /^inset\(\s*(?:50|100)%/i;
+
+/**
+ * Detects standard CSS visually-hidden (`sr-only`) patterns so screen-reader-only text
+ * (e.g. carousel pagination dot labels or off-screen text-indent replacements) is never
+ * sampled as visible typography.
+ */
+export function isVisuallyHiddenStyle(
+  st: CSSStyleDeclaration,
+  rect: { readonly width: number; readonly height: number },
+): boolean {
+  const indent = Number.parseFloat(st.textIndent);
+  if (Number.isFinite(indent) && indent <= -999) return true;
+  const clip = (st.clip ?? '').trim();
+  if (clip && clip !== 'auto') {
+    const m = ZERO_CLIP_RECT_RE.exec(clip);
+    if (m) {
+      const top = Number.parseFloat(m[1]);
+      const right = Number.parseFloat(m[2]);
+      const bottom = Number.parseFloat(m[3]);
+      const left = Number.parseFloat(m[4]);
+      if (right <= left || bottom <= top) return true;
+    }
+  }
+  const clipPath = (st.clipPath ?? '').trim();
+  if (clipPath && clipPath !== 'none' && HIDDEN_CLIP_PATH_RE.test(clipPath)) {
+    return true;
+  }
+  const overflowHidden =
+    st.overflow === 'hidden' ||
+    st.overflow === 'clip' ||
+    st.overflowX === 'hidden' ||
+    st.overflowX === 'clip' ||
+    st.overflowY === 'hidden' ||
+    st.overflowY === 'clip';
+  if (overflowHidden && (rect.width <= 1.5 || rect.height <= 1.5)) {
+    return true;
+  }
+  return false;
+}
+
+const MAX_SR_ONLY_DESCENDANT_STEPS = 24;
+
+export function hasOnlyVisuallyHiddenText(
+  el: Element,
+  getStyle: (e: Element) => CSSStyleDeclaration,
+  getRect: (e: Element) => DOMRect,
+): boolean {
+  if (isVisuallyHiddenStyle(getStyle(el), getRect(el))) return true;
+  let anc: Element | null = el.parentElement;
+  for (let hops = 0; anc && hops < 4; hops++) {
+    const tag = anc.tagName;
+    if (tag === 'BODY' || tag === 'HTML') break;
+    if (isVisuallyHiddenStyle(getStyle(anc), getRect(anc))) return true;
+    anc = anc.parentElement;
+  }
+  if (hasNonWhitespaceDirectText(el)) return false;
+
+  let cur: Element | null = el.firstElementChild;
+  if (!cur) return false;
+  let sawHiddenText = false;
+  let visited = 0;
+  while (cur && visited < MAX_SR_ONLY_DESCENDANT_STEPS) {
+    visited++;
+    const cs = getStyle(cur);
+    const cr = getRect(cur);
+    const isHiddenNode =
+      cs.display === 'none' ||
+      cs.visibility === 'hidden' ||
+      Number.parseFloat(cs.opacity) < 0.05 ||
+      isTextFullyTransparent(cs) ||
+      isVisuallyHiddenStyle(cs, cr);
+    if (isHiddenNode) {
+      if ((cur.textContent ?? '').trim().length > 0) sawHiddenText = true;
+    } else if (hasNonWhitespaceDirectText(cur)) {
+      return false;
+    }
+    if (!isHiddenNode && cur.firstElementChild) {
+      cur = cur.firstElementChild;
+      continue;
+    }
+    while (cur && cur !== el) {
+      const sib: Element | null = cur.nextElementSibling;
+      if (sib) {
+        cur = sib;
+        break;
+      }
+      cur = cur.parentElement;
+    }
+    if (!cur || cur === el) break;
+  }
+  return sawHiddenText;
+}
+
 function isVisibleBorderSide(widthRaw: string, styleRaw: string, colorRaw: string): boolean {
   if (!styleRaw || styleRaw === 'none' || styleRaw === 'hidden') return false;
   const w = Number.parseFloat(widthRaw);
