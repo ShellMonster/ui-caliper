@@ -2,17 +2,33 @@ import { round2 } from '../geometry.js';
 import { compareCanonicalStrings } from '../order.js';
 import type { LayoutDirection, PlatformKind, ReportLang } from '../types/base.js';
 import {
+  applyBenjaminiHochberg,
+  boundConsistencyObservations,
+  evaluateConsensusVotes,
   exactTwoTailedBinomialPValue,
   exactUpperTailConsensusPValue,
-} from './binomial.js';
+  resolveConsistencyAppKey,
+  resolveConsistencyColorScheme,
+} from './bh-consensus.js';
+import {
+  DEFAULT_TYPOGRAPHY_MIN_DELTA,
+  DEFAULT_TYPOGRAPHY_MIN_DISTINCT_PAGES,
+  DEFAULT_TYPOGRAPHY_MIN_TEMPLATES,
+  evaluateCrossViewTypographyBuckets,
+  finalizeTypographyAdvisories,
+} from './consistency-typography.js';
 import type {
   BreakpointTier,
   ConsistencyBucketSummary,
+  ConsistencyColorScheme,
   ConsistencyOutlierAdvisory,
   ContainerArchetype,
+  CrossViewActionBarObservation,
   CrossViewConsistencyOptions,
   CrossViewConsistencyResult,
   CrossViewObservation,
+  CrossViewTypographyAdvisory,
+  CrossViewTypographyObservation,
   StandardsWorkspaceFacts,
 } from './types.js';
 
@@ -44,7 +60,7 @@ export function normalizeSlotFamily(logicalSlot: string): string {
   return logicalSlot;
 }
 
-interface TestedBucketRecord {
+interface TestedActionBarBucket {
   readonly bucketIndex: number;
   readonly bucketKey: string;
   readonly archetype: ContainerArchetype;
@@ -85,6 +101,10 @@ function resolveThresholds(options: CrossViewConsistencyOptions | undefined) {
   const applyMultipleTestingGuard = options?.applyMultipleTestingGuard ?? true;
   const maxOutlierClusterCount = options?.maxOutlierClusterCount ?? DEFAULT_MAX_OUTLIER_CLUSTER;
   const minDistinctPages = options?.minDistinctPages ?? 1;
+  const typographyMinTemplates = options?.typographyMinTemplates ?? DEFAULT_TYPOGRAPHY_MIN_TEMPLATES;
+  const typographyMinDistinctPages =
+    options?.typographyMinDistinctPages ?? DEFAULT_TYPOGRAPHY_MIN_DISTINCT_PAGES;
+  const minTypographyDelta = options?.minTypographyDelta ?? DEFAULT_TYPOGRAPHY_MIN_DELTA;
 
   if (!Number.isInteger(minTemplates) || minTemplates < 2 || minTemplates > 1000) {
     throw new RangeError('minTemplates must be an integer in [2, 1000]');
@@ -101,6 +121,15 @@ function resolveThresholds(options: CrossViewConsistencyOptions | undefined) {
   if (!Number.isInteger(minDistinctPages) || minDistinctPages < 1) {
     throw new RangeError('minDistinctPages must be a positive integer');
   }
+  if (!Number.isInteger(typographyMinTemplates) || typographyMinTemplates < 2 || typographyMinTemplates > 1000) {
+    throw new RangeError('typographyMinTemplates must be an integer in [2, 1000]');
+  }
+  if (!Number.isInteger(typographyMinDistinctPages) || typographyMinDistinctPages < 1) {
+    throw new RangeError('typographyMinDistinctPages must be a positive integer');
+  }
+  if (!Number.isFinite(minTypographyDelta) || minTypographyDelta <= 0) {
+    throw new RangeError('minTypographyDelta must be a positive finite number');
+  }
 
   return {
     minTemplates,
@@ -109,15 +138,24 @@ function resolveThresholds(options: CrossViewConsistencyOptions | undefined) {
     applyMultipleTestingGuard,
     maxOutlierClusterCount,
     minDistinctPages,
+    typographyMinTemplates,
+    typographyMinDistinctPages,
+    minTypographyDelta,
   };
 }
 
-function compareObservationsCanonical(a: CrossViewObservation, b: CrossViewObservation): number {
+function compareActionBarObs(a: CrossViewActionBarObservation, b: CrossViewActionBarObservation): number {
+  const aApp = resolveConsistencyAppKey(a.appKey, a.pageKey);
+  const bApp = resolveConsistencyAppKey(b.appKey, b.pageKey);
+  const aScheme = resolveConsistencyColorScheme(a.colorScheme, a.scheme);
+  const bScheme = resolveConsistencyColorScheme(b.colorScheme, b.scheme);
   return (
+    compareCanonicalStrings(aApp, bApp) ||
     compareCanonicalStrings(a.platform, b.platform) ||
     compareCanonicalStrings(classifyBreakpointTier(a.viewportWidth), classifyBreakpointTier(b.viewportWidth)) ||
     compareCanonicalStrings(a.archetype, b.archetype) ||
     compareCanonicalStrings(a.direction, b.direction) ||
+    compareCanonicalStrings(aScheme, bScheme) ||
     compareCanonicalStrings(a.pageKey, b.pageKey) ||
     compareCanonicalStrings(a.surfaceKey, b.surfaceKey) ||
     compareCanonicalStrings(a.templateKey ?? '', b.templateKey ?? '') ||
@@ -131,15 +169,11 @@ function compareObservationsCanonical(a: CrossViewObservation, b: CrossViewObser
 /**
  * Offline Multi-View Cross-Page / Cross-Drawer Consistency Engine (L3 Advisory).
  *
- * - Strictly stratifies by `(platform, breakpointTier, archetype, direction)` so desktop
- *   (`1440px`), tablet, and mobile (`393px`) or confirm modals vs edit drawers are NEVER mixed.
- * - Keeps `(pageKey, surfaceKey)` bound as atomic tuples so fabricated cross-observation pairs
- *   can never occur.
- * - Counts conflicting, unknown, incomplete (`complete: false`), and untemplated (missing
- *   `templateKey`) observations honestly in the stratum denominator (`totalDenominator = n + u`).
- * - Uses upper-tail consensus p-values (`exactUpperTailConsensusPValue`, NEVER reflecting
- *   `mode <= n/2` to `n - mode`!) with Benjamini-Hochberg multiplicity control across ALL tested
- *   buckets (never pre-filtering low-consensus tests before BH!).
+ * - Action bars stratify strictly by `(appKey, platform, breakpointTier, archetype, direction, colorScheme)`
+ *   so different sites/apps or light/dark schemes are NEVER pooled together (eliminates cross-site 9:1 FP).
+ * - Typography observations delegate to `consistency-typography.ts` with 11-dimensional stratification.
+ * - Both share `bh-consensus.ts` for template-deduped voting, uncertainty denominators, upper-tail
+ *   binomial tests, and joint Benjamini-Hochberg (BH) FDR adjustment across ALL tested buckets.
  */
 export function analyzeCrossViewConsistency(
   observations: readonly CrossViewObservation[],
@@ -149,31 +183,41 @@ export function analyzeCrossViewConsistency(
   const thresholds = resolveThresholds(options);
   const lang: ReportLang = options?.lang ?? 'en';
 
-  // Keep complete===false observations in their stratum so incomplete coverage dilutes denominator!
-  const sortedObs = [...observations]
-    .filter((obs) => !NON_VOTABLE_ARCHETYPES.has(obs.archetype))
-    .sort(compareObservationsCanonical);
+  const bounded = boundConsistencyObservations(observations);
+  const actionBarObs: CrossViewActionBarObservation[] = [];
+  const typographyObs: CrossViewTypographyObservation[] = [];
+  for (const obs of bounded.items) {
+    if (obs.observationKind === 'typography') typographyObs.push(obs);
+    else if (!NON_VOTABLE_ARCHETYPES.has(obs.archetype)) actionBarObs.push(obs);
+  }
+  actionBarObs.sort(compareActionBarObs);
 
   interface StratumGroup {
+    readonly appKey: string;
     readonly platform: PlatformKind;
     readonly breakpointTier: BreakpointTier;
     readonly archetype: ContainerArchetype;
     readonly direction: LayoutDirection;
-    readonly items: CrossViewObservation[];
+    readonly colorScheme: ConsistencyColorScheme;
+    readonly items: CrossViewActionBarObservation[];
   }
 
   const strataMap = new Map<string, StratumGroup>();
-  for (const obs of sortedObs) {
+  for (const obs of actionBarObs) {
+    const appKey = resolveConsistencyAppKey(obs.appKey, obs.pageKey);
+    const colorScheme = resolveConsistencyColorScheme(obs.colorScheme, obs.scheme);
     const breakpointTier = classifyBreakpointTier(obs.viewportWidth);
-    const key = `${obs.platform}|${breakpointTier}|${obs.archetype}|${obs.direction}`;
+    const key = `${appKey}|${obs.platform}|${breakpointTier}|${obs.archetype}|${obs.direction}|${colorScheme}`;
     const group = strataMap.get(key);
     if (group) group.items.push(obs);
     else {
       strataMap.set(key, {
+        appKey,
         platform: obs.platform,
         breakpointTier,
         archetype: obs.archetype,
         direction: obs.direction,
+        colorScheme,
         items: [obs],
       });
     }
@@ -181,23 +225,23 @@ export function analyzeCrossViewConsistency(
 
   const conflicts: {
     readonly canonicalKey: string;
-    readonly trait: 'slot' | 'primarySide' | 'templateKey';
+    readonly trait: 'slot' | 'primarySide' | 'templateKey' | 'fontSize';
     readonly values: readonly string[];
     readonly viewIds: readonly string[];
   }[] = [];
 
   const bucketsOut: ConsistencyBucketSummary[] = [];
-  const allTestedBuckets: TestedBucketRecord[] = [];
+  const testedActionBuckets: TestedActionBarBucket[] = [];
   const traits: readonly ('slot' | 'primarySide')[] = ['slot', 'primarySide'];
 
   let totalDedupedInstances = 0;
   let totalDedupedTemplates = 0;
   let totalUntemplatedObs = 0;
 
-  const sortedStrata = [...strataMap.entries()].sort(([a], [b]) => compareCanonicalStrings(a, b));
-
-  for (const [stratumKey, stratum] of sortedStrata) {
-    const byInstance = new Map<string, CrossViewObservation[]>();
+  for (const [stratumKey, stratum] of [...strataMap.entries()].sort(([a], [b]) =>
+    compareCanonicalStrings(a, b),
+  )) {
+    const byInstance = new Map<string, CrossViewActionBarObservation[]>();
     for (const obs of stratum.items) {
       const instKey = JSON.stringify([stratumKey, obs.pageKey, obs.surfaceKey]);
       const list = byInstance.get(instKey);
@@ -214,9 +258,7 @@ export function analyzeCrossViewConsistency(
         readonly templateKey?: string;
         readonly templateConflict: boolean;
         readonly hasIncomplete: boolean;
-        readonly pageKey: string;
-        readonly surfaceKey: string;
-        readonly items: readonly CrossViewObservation[];
+        readonly items: readonly CrossViewActionBarObservation[];
       }
     >();
 
@@ -241,18 +283,13 @@ export function analyzeCrossViewConsistency(
           templateKey: vals[0],
           templateConflict: true,
           hasIncomplete,
-          pageKey: items[0].pageKey,
-          surfaceKey: items[0].surfaceKey,
           items,
         });
       } else {
-        const [onlyTpl] = [...tplKeys];
         instanceMeta.set(instKey, {
-          templateKey: onlyTpl,
+          templateKey: [...tplKeys][0],
           templateConflict: false,
           hasIncomplete,
-          pageKey: items[0].pageKey,
-          surfaceKey: items[0].surfaceKey,
           items,
         });
       }
@@ -265,14 +302,8 @@ export function analyzeCrossViewConsistency(
       let bucketIncompleteCount = 0;
       let bucketUntemplatedCount = 0;
 
-      // Keep (pageKey, surfaceKey) bound atomically PER measured value so:
-      // 1) `(Alpha, Zed)` + `(Beta, Cool)` NEVER fabricate phantom `(Alpha, Cool)`, AND
-      // 2) an `unknown` observation `(AAA, None)` is NEVER picked as representative of an outlier slot!
       interface TemplateBucketState {
-        readonly pairsByValue: Map<
-          string,
-          Map<string, { readonly pageKey: string; readonly surfaceKey: string }>
-        >;
+        readonly pairsByValue: Map<string, Map<string, { readonly pageKey: string; readonly surfaceKey: string }>>;
         readonly viewIdsByValue: Map<string, Set<string>>;
         readonly atomIdsByValue: Map<string, Set<string>>;
         readonly values: Set<string>;
@@ -303,15 +334,11 @@ export function analyzeCrossViewConsistency(
 
       for (const [instKey, meta] of instanceMeta.entries()) {
         if (!meta.templateKey) {
-          // Untemplated observation cannot inflate consensus votes, AND counts in denominator uncertainty!
           bucketUntemplatedCount++;
           continue;
         }
         const tplState = ensureTpl(meta.templateKey);
-        for (const it of meta.items) {
-          tplState.allViewIds.add(it.viewId);
-        }
-
+        for (const it of meta.items) tplState.allViewIds.add(it.viewId);
         if (meta.hasIncomplete) {
           tplState.hasIncomplete = true;
           continue;
@@ -323,7 +350,7 @@ export function analyzeCrossViewConsistency(
         }
 
         const measuredValues = new Set<string>();
-        const measuredItems: CrossViewObservation[] = [];
+        const measuredItems: CrossViewActionBarObservation[] = [];
         let sawUnknown = false;
         for (const it of meta.items) {
           const val =
@@ -336,9 +363,8 @@ export function analyzeCrossViewConsistency(
                   it.primaryLogicalSide !== 'multi-or-none'
                 ? it.primaryLogicalSide
                 : undefined;
-          if (!val) {
-            sawUnknown = true;
-          } else {
+          if (!val) sawUnknown = true;
+          else {
             measuredValues.add(val);
             measuredItems.push(it);
           }
@@ -359,29 +385,18 @@ export function analyzeCrossViewConsistency(
           const [onlyVal] = [...measuredValues];
           tplState.values.add(onlyVal);
           let valPairs = tplState.pairsByValue.get(onlyVal);
-          if (!valPairs) {
-            valPairs = new Map();
-            tplState.pairsByValue.set(onlyVal, valPairs);
-          }
+          if (!valPairs) tplState.pairsByValue.set(onlyVal, (valPairs = new Map()));
           let valViews = tplState.viewIdsByValue.get(onlyVal);
-          if (!valViews) {
-            valViews = new Set();
-            tplState.viewIdsByValue.set(onlyVal, valViews);
-          }
+          if (!valViews) tplState.viewIdsByValue.set(onlyVal, (valViews = new Set()));
           let valAtoms = tplState.atomIdsByValue.get(onlyVal);
-          if (!valAtoms) {
-            valAtoms = new Set();
-            tplState.atomIdsByValue.set(onlyVal, valAtoms);
-          }
+          if (!valAtoms) tplState.atomIdsByValue.set(onlyVal, (valAtoms = new Set()));
           for (const it of measuredItems) {
             valPairs.set(JSON.stringify([it.pageKey, it.surfaceKey]), {
               pageKey: it.pageKey,
               surfaceKey: it.surfaceKey,
             });
             valViews.add(it.viewId);
-            if (it.atomIds) {
-              for (const aid of it.atomIds) valAtoms.add(aid);
-            }
+            if (it.atomIds) for (const aid of it.atomIds) valAtoms.add(aid);
           }
         }
       }
@@ -427,11 +442,10 @@ export function analyzeCrossViewConsistency(
             compareCanonicalStrings(a.surfaceKey, b.surfaceKey),
         );
         const rep = sortedPairs[0];
-        const pageKeys = [...new Set(sortedPairs.map((p) => p.pageKey))];
         templateVotes.push({
           templateKey: tplKey,
           pageKey: rep.pageKey,
-          pageKeys,
+          pageKeys: [...new Set(sortedPairs.map((p) => p.pageKey))],
           surfaceKey: rep.surfaceKey,
           value: onlyVal,
           viewIds: [...(st.viewIdsByValue.get(onlyVal) ?? [])].sort(compareCanonicalStrings),
@@ -439,24 +453,19 @@ export function analyzeCrossViewConsistency(
         });
       }
 
-      if (trait === 'slot') {
-        totalDedupedTemplates += templateVotes.length;
-      }
+      if (trait === 'slot') totalDedupedTemplates += templateVotes.length;
 
-      const distributionObj: Record<string, number> = {};
-      const templatesByValue = new Map<string, TemplateVote[]>();
-      for (const tv of templateVotes) {
-        distributionObj[tv.value] = (distributionObj[tv.value] ?? 0) + 1;
-        const list = templatesByValue.get(tv.value);
-        if (list) list.push(tv);
-        else templatesByValue.set(tv.value, [tv]);
-      }
-
-      const measuredTemplates = templateVotes.length;
-      // Honest uncertainty denominator: measured + conflicted/unknown/incomplete + untemplated instances!
       const uncertaintyCount = nonMeasuredTemplateCount + bucketUntemplatedCount;
-      const totalDenominator = measuredTemplates + uncertaintyCount;
-      const distinctPages = new Set(templateVotes.flatMap((t) => t.pageKeys)).size;
+      const voteOutcome = evaluateConsensusVotes({
+        templateVotes,
+        uncertaintyCount,
+        untemplatedCount: bucketUntemplatedCount,
+        minTemplates: thresholds.minTemplates,
+        minDistinctPages: thresholds.minDistinctPages,
+        minConsensusRatio: thresholds.minConsensusRatio,
+        explicitMaxOutlierCluster,
+        maxOutlierClusterCount: thresholds.maxOutlierClusterCount,
+      });
 
       const baseSummary: Omit<
         ConsistencyBucketSummary,
@@ -470,230 +479,159 @@ export function analyzeCrossViewConsistency(
         trait,
         rawObservationCount: stratum.items.length,
         canonicalInstanceCount: sortedInstances.length,
-        templateCount: measuredTemplates,
-        totalDenominator,
+        templateCount: voteOutcome.measuredTemplates,
+        totalDenominator: voteOutcome.totalDenominator,
         conflictCount: bucketConflictCount,
         unknownCount: bucketUnknownCount,
         incompleteCount: bucketIncompleteCount,
         untemplatedCount: bucketUntemplatedCount,
-        distribution: distributionObj,
+        distribution: voteOutcome.distribution,
       };
 
-      if (measuredTemplates === 0 && bucketUntemplatedCount > 0) {
+      if (voteOutcome.status === 'skipped') {
         bucketsOut.push({
           ...baseSummary,
           status: 'skipped',
-          skipReason: 'missing-template-key',
+          skipReason: voteOutcome.skipReason,
+          ...(voteOutcome.pValue !== undefined ? { pValue: voteOutcome.pValue } : {}),
         });
+        if (voteOutcome.pValue !== undefined) {
+          testedActionBuckets.push({
+            bucketIndex: bucketsOut.length - 1,
+            bucketKey,
+            archetype: stratum.archetype,
+            trait,
+            pValue: voteOutcome.pValue,
+          });
+        }
         continue;
       }
 
-      if (totalDenominator < thresholds.minTemplates || measuredTemplates < 2) {
-        bucketsOut.push({
-          ...baseSummary,
-          status: 'skipped',
-          skipReason: 'insufficient-templates',
-        });
-        continue;
-      }
-
-      if (distinctPages < thresholds.minDistinctPages) {
-        bucketsOut.push({
-          ...baseSummary,
-          status: 'skipped',
-          skipReason: 'insufficient-distinct-pages',
-        });
-        continue;
-      }
-
-      const sortedCounts = [...templatesByValue.entries()].sort(
-        (a, b) => b[1].length - a[1].length || compareCanonicalStrings(a[0], b[0]),
-      );
-      const [consensusValue, consensusTemplates] = sortedCounts[0];
-      const consensusCount = consensusTemplates.length;
-      const consensusRatio = consensusCount / totalDenominator;
-      // Upper-tail consensus p-value: NEVER reflects mode <= n/2 (e.g. 1/10) into 9/10!
-      const pValue = exactUpperTailConsensusPValue(consensusCount, totalDenominator);
-
-      const bucketIndex = bucketsOut.length;
-
-      if (sortedCounts.length === 1 && uncertaintyCount === 0) {
+      if (voteOutcome.status === 'consistent') {
         bucketsOut.push({
           ...baseSummary,
           status: 'consistent',
-          pValue,
+          pValue: voteOutcome.pValue,
         });
-        allTestedBuckets.push({
-          bucketIndex,
+        testedActionBuckets.push({
+          bucketIndex: bucketsOut.length - 1,
           bucketKey,
           archetype: stratum.archetype,
           trait,
-          pValue,
+          pValue: voteOutcome.pValue,
         });
         continue;
       }
 
-      if (consensusRatio < thresholds.minConsensusRatio) {
-        bucketsOut.push({
-          ...baseSummary,
-          status: 'skipped',
-          skipReason: 'below-consensus-ratio',
-          pValue,
-        });
-        allTestedBuckets.push({
-          bucketIndex,
-          bucketKey,
-          archetype: stratum.archetype,
-          trait,
-          pValue,
-        });
-        continue;
-      }
-
-      const clusterCap = explicitMaxOutlierCluster
-        ? thresholds.maxOutlierClusterCount
-        : Math.max(thresholds.maxOutlierClusterCount, Math.floor(totalDenominator * 0.1));
-      const eligibleOutliers = sortedCounts
-        .slice(1)
-        .filter(([, list]) => list.length <= clusterCap)
-        .map(([value, list]) => ({
-          value,
-          templates: list.map((tv) => ({
-            templateKey: tv.templateKey,
-            pageKey: tv.pageKey,
-            surfaceKey: tv.surfaceKey,
-            viewIds: tv.viewIds,
-            atomIds: tv.atomIds,
-          })),
-        }));
-
-      if (eligibleOutliers.length === 0) {
-        bucketsOut.push({
-          ...baseSummary,
-          status: 'skipped',
-          skipReason:
-            sortedCounts.length === 1 ? 'diluted-by-uncertainty' : 'bimodal-subpattern',
-          pValue,
-        });
-        allTestedBuckets.push({
-          bucketIndex,
-          bucketKey,
-          archetype: stratum.archetype,
-          trait,
-          pValue,
-        });
-        continue;
-      }
-
+      const bucketIndex = bucketsOut.length;
       bucketsOut.push({
         ...baseSummary,
         status: 'skipped',
         skipReason: 'pending-bh-check',
-        pValue,
+        pValue: voteOutcome.pValue,
       });
-      allTestedBuckets.push({
+      testedActionBuckets.push({
         bucketIndex,
         bucketKey,
         archetype: stratum.archetype,
         trait,
-        pValue,
+        pValue: voteOutcome.pValue,
         candidateAdvisory: {
-          consensusValue,
-          consensusCount,
-          totalDenominator,
-          consensusRatio,
-          outlierEntries: eligibleOutliers,
+          consensusValue: voteOutcome.consensusValue,
+          consensusCount: voteOutcome.consensusCount,
+          totalDenominator: voteOutcome.totalDenominator,
+          consensusRatio: voteOutcome.consensusRatio,
+          outlierEntries: voteOutcome.outlierEntries.map((o) => ({
+            value: o.value,
+            templates: o.templates.map((tv) => ({
+              templateKey: tv.templateKey,
+              pageKey: tv.pageKey,
+              surfaceKey: tv.surfaceKey,
+              viewIds: tv.viewIds,
+              atomIds: tv.atomIds,
+            })),
+          })),
         },
       });
     }
   }
 
-  // Benjamini-Hochberg across ALL tested buckets (m = allTestedBuckets.length)
+  // Evaluate 11-dimensional typography buckets and run ONE joint BH correction across ALL tested buckets.
+  const typoEval =
+    typographyObs.length > 0 ? evaluateCrossViewTypographyBuckets(typographyObs, options) : undefined;
+  if (typoEval) {
+    conflicts.push(...typoEval.conflicts);
+    totalDedupedInstances += typoEval.dedupedInstances;
+    totalDedupedTemplates += typoEval.dedupedTemplates;
+    totalUntemplatedObs += typoEval.untemplatedObservations;
+  }
+
+  const jointBhInputs = [
+    ...testedActionBuckets.map((b) => ({ bucketKey: b.bucketKey, pValue: b.pValue })),
+    ...(typoEval ? typoEval.tested.map((b) => ({ bucketKey: b.bucketKey, pValue: b.pValue })) : []),
+  ];
+  const jointBhResults = applyBenjaminiHochberg(
+    jointBhInputs,
+    thresholds.alpha,
+    thresholds.applyMultipleTestingGuard,
+  );
+
   const advisories: ConsistencyOutlierAdvisory[] = [];
-  if (allTestedBuckets.length > 0) {
-    const m = allTestedBuckets.length;
-    const ranked = allTestedBuckets
-      .map((rec, idx) => ({ rec, idx }))
-      .sort(
-        (a, b) =>
-          a.rec.pValue - b.rec.pValue ||
-          compareCanonicalStrings(a.rec.bucketKey, b.rec.bucketKey),
-      );
-
-    const bhAdjusted = new Array<number>(m);
-    let runningMin = 1;
-    for (let rankIdx = m - 1; rankIdx >= 0; rankIdx--) {
-      const rank = rankIdx + 1;
-      const rawAdj = (ranked[rankIdx].rec.pValue * m) / rank;
-      runningMin = Math.min(runningMin, Math.min(1, rawAdj));
-      bhAdjusted[rankIdx] = runningMin;
+  for (let i = 0; i < testedActionBuckets.length; i++) {
+    const rec = testedActionBuckets[i];
+    const bh = jointBhResults[i];
+    const prevBucket = bucketsOut[rec.bucketIndex];
+    if (!rec.candidateAdvisory) {
+      bucketsOut[rec.bucketIndex] = { ...prevBucket, bhAdjustedPValue: bh.bhAdjustedPValue };
+      continue;
     }
-
-    for (let rankIdx = 0; rankIdx < m; rankIdx++) {
-      const { rec } = ranked[rankIdx];
-      const bhP = bhAdjusted[rankIdx];
-      const prevBucket = bucketsOut[rec.bucketIndex];
-
-      if (!rec.candidateAdvisory) {
-        bucketsOut[rec.bucketIndex] = {
-          ...prevBucket,
-          bhAdjustedPValue: bhP,
-        };
-        continue;
-      }
-
-      const effectiveP = thresholds.applyMultipleTestingGuard ? bhP : rec.pValue;
-      const passedSignificance = effectiveP <= thresholds.alpha;
-      if (!passedSignificance) {
-        bucketsOut[rec.bucketIndex] = {
-          ...prevBucket,
-          status: 'skipped',
-          skipReason: 'failed-statistical-gate',
-          pValue: rec.pValue,
-          bhAdjustedPValue: bhP,
-        };
-        continue;
-      }
-
+    if (!bh.significant) {
       bucketsOut[rec.bucketIndex] = {
         ...prevBucket,
-        status: 'advisory-emitted',
-        skipReason: undefined,
+        status: 'skipped',
+        skipReason: 'failed-statistical-gate',
         pValue: rec.pValue,
-        bhAdjustedPValue: bhP,
+        bhAdjustedPValue: bh.bhAdjustedPValue,
       };
+      continue;
+    }
+    bucketsOut[rec.bucketIndex] = {
+      ...prevBucket,
+      status: 'advisory-emitted',
+      skipReason: undefined,
+      pValue: rec.pValue,
+      bhAdjustedPValue: bh.bhAdjustedPValue,
+    };
 
-      const cand = rec.candidateAdvisory;
-      for (const outlier of cand.outlierEntries) {
-        const pct = Math.round(cand.consensusRatio * 100);
-        const traitZh = rec.trait === 'slot' ? '动作栏槽位' : '主次按钮顺序';
-        const traitEn = rec.trait === 'slot' ? 'action-bar slot' : 'primary-button side';
-        const message =
-          lang === 'zh'
-            ? `在同类「${rec.archetype}」中，${cand.consensusCount}/${cand.totalDenominator}（${pct}%）模板采用 ${traitZh}「${cand.consensusValue}」，但 ${outlier.templates.length} 个模板偏离为「${outlier.value}」（L3 跨视图建议，不影响评分与门禁）。`
-            : `Across "${rec.archetype}" templates, ${cand.consensusCount}/${cand.totalDenominator} (${pct}%) use ${traitEn} "${cand.consensusValue}", while ${outlier.templates.length} template(s) diverge with "${outlier.value}" (L3 cross-view advisory; does not affect score or gate).`;
-
-        advisories.push({
-          id: 'cross-view-action-bar-inconsistency',
-          autoFix: false,
-          affectsScore: false,
-          affectsGate: false,
-          level: 'advisory',
-          action: 'design-taste-review',
-          message,
-          bucketKey: rec.bucketKey,
-          archetype: rec.archetype,
-          trait: rec.trait,
-          consensusValue: cand.consensusValue,
-          consensusCount: cand.consensusCount,
-          totalTemplates: cand.totalDenominator,
-          consensusRatio: round2(cand.consensusRatio),
-          pValue: rec.pValue,
-          bhAdjustedPValue: bhP,
-          outlierValue: outlier.value,
-          outlierTemplates: outlier.templates,
-        });
-      }
+    const cand = rec.candidateAdvisory;
+    for (const outlier of cand.outlierEntries) {
+      const pct = Math.round(cand.consensusRatio * 100);
+      const traitZh = rec.trait === 'slot' ? '动作栏槽位' : '主次按钮顺序';
+      const traitEn = rec.trait === 'slot' ? 'action-bar slot' : 'primary-button side';
+      const message =
+        lang === 'zh'
+          ? `在同类「${rec.archetype}」中，${cand.consensusCount}/${cand.totalDenominator}（${pct}%）模板采用 ${traitZh}「${cand.consensusValue}」，但 ${outlier.templates.length} 个模板偏离为「${outlier.value}」（L3 跨视图建议，不影响评分与门禁）。`
+          : `Across "${rec.archetype}" templates, ${cand.consensusCount}/${cand.totalDenominator} (${pct}%) use ${traitEn} "${cand.consensusValue}", while ${outlier.templates.length} template(s) diverge with "${outlier.value}" (L3 cross-view advisory; does not affect score or gate).`;
+      advisories.push({
+        id: 'cross-view-action-bar-inconsistency',
+        autoFix: false,
+        affectsScore: false,
+        affectsGate: false,
+        level: 'advisory',
+        action: 'design-taste-review',
+        message,
+        bucketKey: rec.bucketKey,
+        archetype: rec.archetype,
+        trait: rec.trait,
+        consensusValue: cand.consensusValue,
+        consensusCount: cand.consensusCount,
+        totalTemplates: cand.totalDenominator,
+        consensusRatio: round2(cand.consensusRatio),
+        pValue: rec.pValue,
+        bhAdjustedPValue: bh.bhAdjustedPValue,
+        outlierValue: outlier.value,
+        outlierTemplates: outlier.templates,
+      });
     }
   }
 
@@ -703,8 +641,15 @@ export function analyzeCrossViewConsistency(
       compareCanonicalStrings(a.outlierValue, b.outlierValue),
   );
 
-  const bucketsEvaluated = bucketsOut.filter((b) => b.status !== 'skipped').length;
-  const bucketsSkipped = bucketsOut.length - bucketsEvaluated;
+  const typographyAdvisories: CrossViewTypographyAdvisory[] = typoEval
+    ? finalizeTypographyAdvisories(typoEval, jointBhResults, testedActionBuckets.length, lang)
+    : [];
+
+  const allEvaluated =
+    bucketsOut.filter((b) => b.status !== 'skipped').length +
+    (typoEval ? typoEval.buckets.filter((b) => b.status !== 'skipped').length : 0);
+  const allSkipped =
+    bucketsOut.length + (typoEval ? typoEval.buckets.length : 0) - allEvaluated;
 
   return {
     version: 1,
@@ -712,27 +657,38 @@ export function analyzeCrossViewConsistency(
     affectsGate: false,
     thresholdsUsed: thresholds,
     totals: {
-      rawObservations: observations.length,
+      rawObservations: bounded.totalInput,
       dedupedInstances: totalDedupedInstances,
       dedupedTemplates: totalDedupedTemplates,
       untemplatedObservations: totalUntemplatedObs,
       conflicts: conflicts.length,
-      bucketsEvaluated,
-      bucketsSkipped,
-      advisoriesEmitted: advisories.length,
+      bucketsEvaluated: allEvaluated,
+      bucketsSkipped: allSkipped,
+      advisoriesEmitted: advisories.length + typographyAdvisories.length,
+      ...(bounded.truncated ? { truncated: true, truncatedCount: bounded.truncatedCount } : {}),
+      ...(typographyObs.length > 0
+        ? {
+            typographyObservations: typographyObs.length,
+            typographyAdvisoriesEmitted: typographyAdvisories.length,
+          }
+        : {}),
     },
     buckets: bucketsOut,
+    ...(typoEval ? { typographyBuckets: typoEval.buckets } : {}),
     conflicts,
     advisories,
+    ...(typoEval ? { typographyAdvisories } : {}),
   };
 }
 
 export interface CaliperSessionRecordContext {
   readonly viewId: string;
   readonly pageKey: string;
+  readonly appKey?: string;
   readonly platform: PlatformKind;
   readonly viewportWidth: number;
   readonly scheme?: 'light' | 'dark' | 'no-preference';
+  readonly colorScheme?: ConsistencyColorScheme;
   readonly templateKey?: string;
   readonly complete?: boolean;
 }
@@ -754,13 +710,16 @@ export class CaliperSession {
     let added = 0;
     for (const bar of workspace.actionBars) {
       this.observations.push({
+        observationKind: 'action-bar',
         viewId: ctx.viewId,
         pageKey: ctx.pageKey,
         surfaceKey: bar.containerId,
-        templateKey: ctx.templateKey,
+        ...(ctx.templateKey ? { templateKey: ctx.templateKey } : {}),
+        ...(ctx.appKey ? { appKey: ctx.appKey } : {}),
         platform: ctx.platform,
         viewportWidth: ctx.viewportWidth,
-        scheme: ctx.scheme,
+        ...(ctx.scheme ? { scheme: ctx.scheme } : {}),
+        ...(ctx.colorScheme ? { colorScheme: ctx.colorScheme } : {}),
         direction: bar.direction,
         archetype: bar.archetype,
         logicalSlot: bar.logicalSlot,

@@ -5,6 +5,7 @@ import {
   exactTwoTailedBinomialPValue,
 } from '../../../src/core/advisories/consistency.js';
 import type {
+  CrossViewActionBarObservation,
   CrossViewConsistencyResult,
   CrossViewObservation,
 } from '../../../src/core/advisories/types.js';
@@ -15,8 +16,8 @@ import {
 
 function makeDrawerObs(
   index: number,
-  overrides: Partial<CrossViewObservation> = {},
-): CrossViewObservation {
+  overrides: Partial<CrossViewActionBarObservation> = {},
+): CrossViewActionBarObservation {
   return {
     viewId: `view-${index}`,
     pageKey: `/admin/resource-${index}`,
@@ -279,7 +280,8 @@ describe('Offline Multi-View Cross-Page / Cross-Drawer Consistency Engine (Block
     }
 
     const dedupRes = session.analyze();
-    expect(dedupRes.totals.dedupedTemplates).toBe(2);
+    // light (v-1440 + v-1024 deduplicated to 1) + dark (1) + unknown scheme shared template (1) = 3
+    expect(dedupRes.totals.dedupedTemplates).toBe(3);
     expect(dedupRes.advisories).toEqual([]);
 
     // Clean 9/10 outlier with single tested slot trait (primarySide indistinguishable so m=1)

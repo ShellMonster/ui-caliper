@@ -483,10 +483,13 @@ describe('v0.9.1 P1 dogfood root-cause fixes', () => {
     expect(cleanOverlaps).toEqual([]);
     expect(cleanView.consistencyObservations).toBeDefined();
     expect(cleanView.consistencyObservations!.length).toBeGreaterThanOrEqual(1);
-    const drawerObs = cleanView.consistencyObservations![0];
-    expect(drawerObs.archetype).toBe('drawer-form');
-    expect(drawerObs.logicalSlot).toBe('footer-end');
-    expect(drawerObs.atomIds).toHaveLength(2);
+    const drawerObs = cleanView.consistencyObservations!.find(
+      (o) => o.observationKind !== 'typography',
+    );
+    expect(drawerObs).toBeDefined();
+    expect(drawerObs!.archetype).toBe('drawer-form');
+    expect(drawerObs!.logicalSlot).toBe('footer-end');
+    expect(drawerObs!.atomIds).toHaveLength(2);
 
     // Positive TP control: genuinely overlapping buttons inside the visible scroll viewport STILL emit element-overlap!
     const tpRes = await scanUrls({

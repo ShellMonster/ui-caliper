@@ -59,7 +59,12 @@ export function mergeDynamicComparisonResults(
   const totalObservations =
     headingInversions.length +
     gridHoles.length +
-    (responsiveSweep ? responsiveSweep.fractures.length + responsiveSweep.crushes.length : 0) +
+    (responsiveSweep
+      ? responsiveSweep.fractures.length +
+        responsiveSweep.crushes.length +
+        (responsiveSweep.degradations?.length ?? 0) +
+        (responsiveSweep.typographyScaling?.length ?? 0)
+      : 0) +
     (lockShift?.detected ? 1 : 0) +
     (focusProbes ? focusProbes.filter((f) => f.state === 'clipped').length : 0);
   return {
@@ -112,7 +117,10 @@ export function compareStates(input: CompareStatesInput): StateComparisonResult 
     headingInversions.length +
     gridHoles.length +
     (responsiveSweep
-      ? responsiveSweep.fractures.length + responsiveSweep.crushes.length
+      ? responsiveSweep.fractures.length +
+        responsiveSweep.crushes.length +
+        (responsiveSweep.degradations?.length ?? 0) +
+        (responsiveSweep.typographyScaling?.length ?? 0)
       : 0) +
     (lockShift?.detected ? 1 : 0) +
     (focusProbes ? focusProbes.filter((f) => f.state === 'clipped').length : 0);

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Page } from 'playwright';
 import { CaliperSession } from '../../../core/advisories/consistency.js';
+import { buildCrossViewTypographyObservations } from '../../../core/advisories/consistency-typography.js';
 import type { PixelFallbackProjection } from '../../../core/coverage/render-evidence.js';
 import { mergeDynamicComparisonResults } from '../../../core/dynamic/compare.js';
 import type { FocusProbeEvaluation } from '../../../core/dynamic/focus.js';
@@ -652,20 +653,21 @@ export async function measureView(
       : undefined;
 
   let consistencyObservations: ScanView['consistencyObservations'];
+  const pageKey = (() => {
+    try {
+      const u = new URL(safeEffectiveUrl);
+      return `${u.origin}${u.pathname}`;
+    } catch {
+      return safeEffectiveUrl;
+    }
+  })();
+  const templateKey = `${pageKey}#${layer?.id ?? 'base'}`;
+  const sess = new CaliperSession();
   if (
     isEnhancedOrExtended &&
     extracted.workspace &&
     extracted.workspace.actionBars.length > 0
   ) {
-    const sess = new CaliperSession();
-    const pageKey = (() => {
-      try {
-        const u = new URL(safeEffectiveUrl);
-        return `${u.origin}${u.pathname}`;
-      } catch {
-        return safeEffectiveUrl;
-      }
-    })();
     sess.recordFromWorkspaceFacts(
       {
         viewId: viewKey,
@@ -673,14 +675,31 @@ export async function measureView(
         platform: 'web',
         viewportWidth: viewport.width,
         scheme: enhanced?.colorScheme ?? 'no-preference',
-        templateKey: `${pageKey}#${layer?.id ?? 'base'}`,
+        templateKey,
         complete: !extracted.workspace.truncated && !budget?.signal.aborted,
       },
       extracted.workspace,
     );
-    const obs = sess.getObservations();
-    if (obs.length > 0) consistencyObservations = obs;
   }
+  if (extracted.typographySamples && extracted.typographySamples.length > 0) {
+    const typoObs = buildCrossViewTypographyObservations({
+      viewId: viewKey,
+      pageKey,
+      surfaceKey: layer?.id ?? 'base',
+      templateKey,
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: viewport.width,
+      containerWidth: extracted.viewport.width,
+      scheme: enhanced?.colorScheme ?? 'no-preference',
+      layerKind: layer?.kind ?? 'base',
+      typographySamples: extracted.typographySamples,
+      complete: !extracted.typographyTruncated && !budget?.signal.aborted,
+    });
+    for (const o of typoObs) sess.recordObservation(o);
+  }
+  const collectedObs = sess.getObservations();
+  if (collectedObs.length > 0) consistencyObservations = collectedObs;
 
   return {
     url: pageUrl,

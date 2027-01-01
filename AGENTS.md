@@ -37,6 +37,7 @@
   | Web 覆盖率域遍历与动态采集（`@media`/地标） | `src/adapters/web/extractor/page/coverage/index.ts`, `src/adapters/web/extractor/page/dynamic/{media-queries,landmarks}.ts` | `extractVisualAtomsInBrowser` 与 `dynamic/*` 复用 |
   | Browser<->Node Wire 限额与字节预算 | `src/adapters/web/extractor/wire/{limits,record}.ts` | 前后端共用限额，Node 共用 `assertWirePayloadByteBudget` |
   | 离线打包环境与 SDK 严格 TS 消费者验证 | `scripts/lib/pack-env.mjs` | `smoke-pack`/`check-product`/`sdk-surface`/`architecture-ssot` 共用 |
+  | 跨视图 BH 共识、11 维字号与跨断点扫查 | `src/core/advisories/{bh-consensus,consistency-typography}.ts`, `src/core/dynamic/sweep-diagnostics.ts` | L3/比较纯内核，Web/原生共用 |
 
 ## 2. 数学模型、光学引擎与多图层不变量
 

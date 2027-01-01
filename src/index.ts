@@ -86,17 +86,49 @@ export type {
   SurfaceKind,
 } from './core/types/l3/advisory.js';
 export type {
+  ConsistencyColorScheme,
+  ConsistencyControlState,
+  ConsistencyLayerKind,
+  CrossViewActionBarObservation,
   CrossViewConsistencyOptions,
   CrossViewConsistencyResult,
   CrossViewObservation,
+  CrossViewTypographyAdvisory,
+  CrossViewTypographyBucketSummary,
+  CrossViewTypographyObservation,
+  TypographyViewportBucket,
 } from './core/advisories/types.js';
 export type { StateComparisonResult } from './core/dynamic/compare.js';
+export {
+  detectSweepNarrowDegradations,
+  detectSweepTypographyScaling,
+  analyzeResponsiveSweep,
+} from './core/dynamic/sweep.js';
+export type {
+  CrossBreakpointTypographyFinding,
+  ResponsiveSweepAnalysis,
+  SweepAtomSummary,
+  SweepCollisionPair,
+  SweepNarrowDegradation,
+  SweepWidthSummary,
+} from './core/dynamic/sweep.js';
 export { GUIDELINE_CATALOG, GUIDELINE_PROFILES } from './core/guideline-catalog.js';
 export { measureBodyMargins, validateGuidelineProfile } from './core/guidelines.js';
 export { parseLayoutSpec } from './core/tokens/v2/validate.js';
 export { parseDtcgTokens } from './core/tokens/v2/dtcg.js';
 export type { ParsedDtcgTokens, ResolvedDtcgToken } from './core/tokens/v2/dtcg.js';
 export { analyzeCrossViewConsistency } from './core/advisories/consistency.js';
+export {
+  MAX_CONSISTENCY_OBSERVATIONS,
+  applyBenjaminiHochberg,
+} from './core/advisories/bh-consensus.js';
+export {
+  MAX_TYPOGRAPHY_CROSS_VIEW_OBSERVATIONS,
+  analyzeCrossViewTypographyConsistency,
+  buildCrossViewTypographyObservations,
+  classifyTypographyViewportBucket,
+  parseCrossViewObservation,
+} from './core/advisories/consistency-typography.js';
 export {
   MAX_TYPOGRAPHY_SAMPLES,
   classifyTextScript,

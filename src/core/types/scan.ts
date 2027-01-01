@@ -56,6 +56,8 @@ export interface PageScanResult {
   readonly analysis: RailGridAnalysis;
   /** Per-target witness verdicts produced by extended checks and column-control-height rules (for diffScanFindings). */
   readonly probeVerdicts?: readonly ProbeVerdict[];
+  /** Cross-view consistency observations (action bars and/or 11D typography) collected for offline `caliper consistency`. */
+  readonly consistencyObservations?: readonly CrossViewObservation[];
   /** Geometry is available, but reliable pixel sampling was unavailable. */
   readonly opticalSkipReason?: 'backdrop' | 'layer-isolation-failed' | 'pixel-limit-exceeded' | 'screenshot-failed';
   readonly screenshotPath?: string;
@@ -103,6 +105,4 @@ export interface ScanView extends PageScanResult {
   readonly scrollY?: number;
   readonly colorScheme?: 'light' | 'dark';
   readonly pixelFallback?: ReadState<PixelFallbackProjection>;
-  /** Present only when enhanced/standards workspace observations are collected for offline `caliper consistency`. */
-  readonly consistencyObservations?: readonly CrossViewObservation[];
 }

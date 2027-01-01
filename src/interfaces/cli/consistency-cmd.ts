@@ -3,6 +3,9 @@ import { resolve } from 'node:path';
 import {
   analyzeCrossViewConsistency,
 } from '../../core/advisories/consistency.js';
+import {
+  parseCrossViewObservation,
+} from '../../core/advisories/consistency-typography.js';
 import type {
   CrossViewConsistencyOptions,
   CrossViewConsistencyResult,
@@ -42,27 +45,13 @@ async function readProtectedReportJson(
   return { parsed, protectedInput: pinned };
 }
 
-function isObservationLike(value: unknown): value is CrossViewObservation {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.viewId === 'string' &&
-    typeof value.pageKey === 'string' &&
-    typeof value.surfaceKey === 'string' &&
-    typeof value.platform === 'string' &&
-    typeof value.viewportWidth === 'number' &&
-    Number.isFinite(value.viewportWidth) &&
-    typeof value.direction === 'string' &&
-    typeof value.archetype === 'string' &&
-    typeof value.logicalSlot === 'string'
-  );
-}
-
 function extractObservationsFromReport(parsed: unknown, sourceLabel: string): CrossViewObservation[] {
   const out: CrossViewObservation[] = [];
 
   if (isRecord(parsed) && Array.isArray(parsed.observations)) {
     for (const item of parsed.observations) {
-      if (isObservationLike(item)) out.push(item);
+      const obs = parseCrossViewObservation(item);
+      if (obs) out.push(obs);
     }
     return out;
   }
@@ -74,13 +63,15 @@ function extractObservationsFromReport(parsed: unknown, sourceLabel: string): Cr
   }
 
   for (const entry of parsed) {
-    if (isObservationLike(entry)) {
-      out.push(entry);
+    const direct = parseCrossViewObservation(entry);
+    if (direct) {
+      out.push(direct);
       continue;
     }
     if (isRecord(entry) && Array.isArray(entry.consistencyObservations)) {
-      for (const obs of entry.consistencyObservations) {
-        if (isObservationLike(obs)) out.push(obs);
+      for (const rawObs of entry.consistencyObservations) {
+        const obs = parseCrossViewObservation(rawObs);
+        if (obs) out.push(obs);
       }
     }
   }
@@ -242,6 +233,14 @@ export async function runConsistencySubcommand(rest: readonly string[]): Promise
     );
     for (const adv of result.advisories) {
       console.log(`  - [ADVISORY] ${adv.bucketKey}: ${adv.message}`);
+    }
+    for (const adv of result.typographyAdvisories ?? []) {
+      console.log(`  - [TYPOGRAPHY] ${adv.bucketKey}: ${adv.message}`);
+    }
+    if (result.totals.truncated) {
+      console.log(
+        `[caliper consistency] truncated=${result.totals.truncatedCount ?? 0} observation(s) exceeded cap`,
+      );
     }
     if (reportJsonPath) console.log(`[caliper consistency] JSON report: ${reportJsonPath}`);
     if (reportHtmlPath) console.log(`[caliper consistency] HTML report: ${reportHtmlPath}`);

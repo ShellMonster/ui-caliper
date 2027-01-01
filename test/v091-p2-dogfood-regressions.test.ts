@@ -525,8 +525,10 @@ describe('v0.9.1 P2 dogfood root-cause fixes', () => {
     });
     const obs = res.results[0].consistencyObservations ?? [];
     expect(obs.length).toBeGreaterThanOrEqual(1);
-    expect(obs[0].archetype).toBe('drawer-form');
-    expect(obs[0].logicalSlot).toBe('footer-end');
+    const drawerObs = obs.find((o) => o.observationKind !== 'typography');
+    expect(drawerObs).toBeDefined();
+    expect(drawerObs!.archetype).toBe('drawer-form');
+    expect(drawerObs!.logicalSlot).toBe('footer-end');
   }, 60_000);
 
   it('P2-3B: catches 2-line wrapped label beside 22px [role="switch"] while keeping single-line aligned Switch label at 0 FP', async () => {

@@ -1,7 +1,7 @@
 import type { LayoutDirection, PlatformKind, ReportLang } from '../types/base.js';
 import type { PixelImage } from '../png-codec.js';
 import type { VisualAtom } from '../types/atom.js';
-import type { TypographySample } from '../types/typography.js';
+import type { TextScriptKind, TypographySample, TypographySemanticRole, TypographyUnit } from '../types/typography.js';
 import type {
   AdvisoryItemBase,
   AdvisoryProfile,
@@ -252,14 +252,25 @@ export interface AnalyzeAdvisoriesInput {
 
 export type BreakpointTier = 'compact' | 'medium' | 'expanded';
 
-export interface CrossViewObservation {
+export type TypographyViewportBucket = 'xs' | 'sm' | 'md' | 'lg-tablet' | 'xl' | 'xxl';
+
+export type ConsistencyColorScheme = 'light' | 'dark' | 'unknown';
+
+export type ConsistencyLayerKind = 'base' | 'drawer' | 'modal' | 'popover';
+
+export type ConsistencyControlState = 'default' | 'selected' | 'disabled';
+
+export interface CrossViewActionBarObservation {
+  readonly observationKind?: 'action-bar';
   readonly viewId: string;
   readonly pageKey: string;
   readonly surfaceKey: string;
   readonly templateKey?: string;
+  readonly appKey?: string;
   readonly platform: PlatformKind;
   readonly viewportWidth: number;
   readonly scheme?: 'light' | 'dark' | 'no-preference';
+  readonly colorScheme?: ConsistencyColorScheme;
   readonly direction: LayoutDirection;
   readonly archetype: ContainerArchetype;
   readonly logicalSlot: string;
@@ -269,8 +280,47 @@ export interface CrossViewObservation {
   readonly atomIds?: readonly string[];
 }
 
+/**
+ * 11-dimensional stratified cross-view typography observation (capped at 256 per view).
+ * Stratification dimensions:
+ *   1. appKey  2. platform  3. unit  4. viewportBucket + containerWidthBucket
+ *   5. colorScheme  6. fontScaleBucket  7. script  8. layer  9. role  10. slot  11. state
+ */
+export interface CrossViewTypographyObservation {
+  readonly observationKind: 'typography';
+  readonly viewId: string;
+  readonly pageKey: string;
+  readonly surfaceKey?: string;
+  readonly templateKey?: string;
+  readonly appKey: string;
+  readonly platform: PlatformKind;
+  readonly unit: TypographyUnit;
+  readonly viewportWidth: number;
+  readonly viewportBucket: TypographyViewportBucket;
+  readonly containerWidth?: number;
+  readonly containerWidthBucket: TypographyViewportBucket;
+  readonly colorScheme: ConsistencyColorScheme;
+  readonly fontScaleBucket: string;
+  readonly script: TextScriptKind;
+  readonly layer: ConsistencyLayerKind;
+  readonly role: Exclude<TypographySemanticRole, 'excluded-decorative'>;
+  readonly slot: string;
+  readonly state: ConsistencyControlState;
+  readonly dominantFontSize: number;
+  readonly dominantShare: number;
+  readonly sampleCount: number;
+  readonly isSplit: boolean;
+  readonly complete?: boolean;
+  readonly sampleIds?: readonly string[];
+  readonly atomIds?: readonly string[];
+}
+
+export type CrossViewObservation =
+  | CrossViewActionBarObservation
+  | CrossViewTypographyObservation;
+
 export interface CrossViewConsistencyOptions {
-  /** Conservative default: 10 independent templates. Callers may pass lower explicit values. */
+  /** Conservative default: 10 independent templates for action bars. Callers may pass lower explicit values. */
   readonly minTemplates?: number;
   /** Conservative default: 0.90 (90% consensus). */
   readonly minConsensusRatio?: number;
@@ -280,8 +330,14 @@ export interface CrossViewConsistencyOptions {
   readonly applyMultipleTestingGuard?: boolean;
   /** Cap on a single outlier cluster size to avoid flagging intentional bimodal sub-patterns. */
   readonly maxOutlierClusterCount?: number;
-  /** Minimum distinct pageKey count for site-level outlier advisories. Default: 1. */
+  /** Minimum distinct pageKey count for site-level outlier advisories. Default: 1 (action bar) / 5 (typography). */
   readonly minDistinctPages?: number;
+  /** Minimum font-size delta in native units (`u`) for typography outliers. Default: 0.75. */
+  readonly minTypographyDelta?: number;
+  /** Explicit minTemplates override for typography buckets (default: 12). */
+  readonly typographyMinTemplates?: number;
+  /** Explicit minDistinctPages override for typography buckets (default: 5). */
+  readonly typographyMinDistinctPages?: number;
   readonly lang?: ReportLang;
 }
 
@@ -302,6 +358,43 @@ export interface ConsistencyOutlierAdvisory extends AdvisoryItemBase {
     pageKey: string;
     surfaceKey: string;
     viewIds: readonly string[];
+    atomIds: readonly string[];
+  }>[];
+}
+
+export interface CrossViewTypographyAdvisory extends AdvisoryItemBase {
+  readonly id: 'cross-view-typography-inconsistency';
+  readonly bucketKey: string;
+  readonly dimensions: Readonly<{
+    readonly appKey: string;
+    readonly platform: PlatformKind;
+    readonly unit: TypographyUnit;
+    readonly viewportBucket: TypographyViewportBucket;
+    readonly containerWidthBucket: TypographyViewportBucket;
+    readonly colorScheme: ConsistencyColorScheme;
+    readonly fontScaleBucket: string;
+    readonly script: TextScriptKind;
+    readonly layer: ConsistencyLayerKind;
+    readonly role: Exclude<TypographySemanticRole, 'excluded-decorative'>;
+    readonly slot: string;
+    readonly state: ConsistencyControlState;
+  }>;
+  readonly unit: TypographyUnit;
+  readonly consensusFontSize: number;
+  readonly consensusCount: number;
+  readonly totalTemplates: number;
+  readonly consensusRatio: number;
+  readonly delta: number;
+  readonly pValue: number;
+  readonly bhAdjustedPValue: number;
+  readonly outlierFontSize: number;
+  readonly outlierTemplates: readonly Readonly<{
+    templateKey: string;
+    pageKey: string;
+    surfaceKey: string;
+    fontSize: number;
+    viewIds: readonly string[];
+    sampleIds: readonly string[];
     atomIds: readonly string[];
   }>[];
 }
@@ -328,6 +421,34 @@ export interface ConsistencyBucketSummary {
   readonly bhAdjustedPValue?: number;
 }
 
+export interface CrossViewTypographyBucketSummary {
+  readonly bucketKey: string;
+  readonly platform: PlatformKind;
+  readonly unit: TypographyUnit;
+  readonly viewportBucket: TypographyViewportBucket;
+  readonly containerWidthBucket: TypographyViewportBucket;
+  readonly colorScheme: ConsistencyColorScheme;
+  readonly fontScaleBucket: string;
+  readonly script: TextScriptKind;
+  readonly layer: ConsistencyLayerKind;
+  readonly role: Exclude<TypographySemanticRole, 'excluded-decorative'>;
+  readonly slot: string;
+  readonly state: ConsistencyControlState;
+  readonly rawObservationCount: number;
+  readonly canonicalInstanceCount: number;
+  readonly templateCount: number;
+  readonly totalDenominator: number;
+  readonly conflictCount: number;
+  readonly splitCount: number;
+  readonly incompleteCount: number;
+  readonly untemplatedCount: number;
+  readonly distribution: Readonly<Record<string, number>>;
+  readonly status: 'advisory-emitted' | 'consistent' | 'skipped';
+  readonly skipReason?: string;
+  readonly pValue?: number;
+  readonly bhAdjustedPValue?: number;
+}
+
 export interface CrossViewConsistencyResult {
   readonly version: 1;
   readonly affectsScore: false;
@@ -339,6 +460,9 @@ export interface CrossViewConsistencyResult {
     applyMultipleTestingGuard: boolean;
     maxOutlierClusterCount: number;
     minDistinctPages: number;
+    typographyMinTemplates?: number;
+    typographyMinDistinctPages?: number;
+    minTypographyDelta?: number;
   }>;
   readonly totals: Readonly<{
     rawObservations: number;
@@ -349,13 +473,19 @@ export interface CrossViewConsistencyResult {
     bucketsEvaluated: number;
     bucketsSkipped: number;
     advisoriesEmitted: number;
+    truncated?: boolean;
+    truncatedCount?: number;
+    typographyObservations?: number;
+    typographyAdvisoriesEmitted?: number;
   }>;
   readonly buckets: readonly ConsistencyBucketSummary[];
+  readonly typographyBuckets?: readonly CrossViewTypographyBucketSummary[];
   readonly conflicts: readonly Readonly<{
     canonicalKey: string;
-    trait: 'slot' | 'primarySide' | 'templateKey';
+    trait: 'slot' | 'primarySide' | 'templateKey' | 'fontSize';
     values: readonly string[];
     viewIds: readonly string[];
   }>[];
   readonly advisories: readonly ConsistencyOutlierAdvisory[];
+  readonly typographyAdvisories?: readonly CrossViewTypographyAdvisory[];
 }

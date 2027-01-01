@@ -44,12 +44,27 @@ export function renderConsistencyHtmlSection(
     })
     .join('');
 
-  const advisoryItems = result.advisories
-    .map(
+  const advisoryItems = [
+    ...result.advisories.map(
       (a) =>
         `<li><code>${escapeHtml(a.bucketKey)}</code>: ${escapeHtml(a.message)} — outliers: <code>${escapeHtml(a.outlierTemplates.map((t) => `${t.pageKey}#${t.surfaceKey}`).join(', '))}</code></li>`,
-    )
+    ),
+    ...(result.typographyAdvisories ?? []).map(
+      (a) =>
+        `<li><code>${escapeHtml(a.bucketKey)}</code>: ${escapeHtml(a.message)} — outliers: <code>${escapeHtml(a.outlierTemplates.map((t) => `${t.pageKey}:${t.fontSize}${a.unit}`).join(', '))}</code></li>`,
+    ),
+  ].join('');
+
+  const typoBucketRows = (result.typographyBuckets ?? [])
+    .map((b) => {
+      const dist = Object.entries(b.distribution)
+        .map(([k, v]) => `${k}${b.unit}:${v}`)
+        .join(', ');
+      return `<tr><td><code>${escapeHtml(b.bucketKey)}</code></td><td>${escapeHtml(String(b.templateCount))}</td><td>${escapeHtml(dist || '-')}</td><td>${escapeHtml(b.status)}${b.skipReason ? ` (${escapeHtml(b.skipReason)})` : ''}</td></tr>`;
+    })
     .join('');
+
+  const allBucketRows = `${bucketRows}${typoBucketRows}`;
 
   const summaryLine = [
     `observations=${escapeHtml(String(result.totals.rawObservations))}`,
@@ -57,6 +72,9 @@ export function renderConsistencyHtmlSection(
     `templates=${escapeHtml(String(result.totals.dedupedTemplates))}`,
     `advisories=${escapeHtml(String(result.totals.advisoriesEmitted))}`,
     `conflicts=${escapeHtml(String(result.totals.conflicts))}`,
+    ...(result.totals.truncated
+      ? [`truncated=${escapeHtml(String(result.totals.truncatedCount ?? 0))}`]
+      : []),
   ].join(', ');
 
   return [
@@ -66,8 +84,8 @@ export function renderConsistencyHtmlSection(
     advisoryItems
       ? `<ul class="standards-consistency-advisories">${advisoryItems}</ul>`
       : `<p class="standards-empty">${escapeHtml(lang === 'zh' ? '无跨视图离群建议。' : 'No cross-view outlier advisories.')}</p>`,
-    bucketRows
-      ? `<table><thead><tr><th>Bucket</th><th>Templates</th><th>Distribution</th><th>Status</th></tr></thead><tbody>${bucketRows}</tbody></table>`
+    allBucketRows
+      ? `<table><thead><tr><th>Bucket</th><th>Templates</th><th>Distribution</th><th>Status</th></tr></thead><tbody>${allBucketRows}</tbody></table>`
       : '',
     `</section>`,
   ].join('');

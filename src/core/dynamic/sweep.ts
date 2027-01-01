@@ -1,32 +1,44 @@
 import { MIN_VIEWPORT_WIDTH, MAX_VIEWPORT_WIDTH, round2 } from '../geometry.js';
 import { pickLang } from '../i18n.js';
 import type { ReportLang } from '../types/base.js';
-import type { BoxRect } from '../types/bounds.js';
+import {
+  buildUniqueSweepAtomIndex,
+  detectSweepNarrowDegradations,
+  detectSweepTypographyScaling,
+  MAX_SWEEP_ATOM_SUMMARIES,
+  MAX_SWEEP_COLLISION_PAIRS,
+  SWEEP_TRUNCATION_ROLES,
+  type CrossBreakpointTypographyFinding,
+  type SweepAtomSummary,
+  type SweepCollisionPair,
+  type SweepNarrowDegradation,
+  type SweepScalarMetrics,
+  type SweepTypographyTrackAtom,
+  type SweepTypographyTrackWidth,
+  type SweepWidthSummary,
+} from './sweep-diagnostics.js';
+
+export {
+  detectSweepNarrowDegradations,
+  detectSweepTypographyScaling,
+  MAX_SWEEP_ATOM_SUMMARIES,
+  MAX_SWEEP_COLLISION_PAIRS,
+  SWEEP_TRUNCATION_ROLES,
+};
+export type {
+  CrossBreakpointTypographyFinding,
+  SweepAtomSummary,
+  SweepCollisionPair,
+  SweepNarrowDegradation,
+  SweepScalarMetrics,
+  SweepTypographyTrackAtom,
+  SweepTypographyTrackWidth,
+  SweepWidthSummary,
+};
 
 export const STANDARD_SWEEP_WIDTHS: readonly number[] = [1440, 1280, 1024, 768, 430, 375, 320];
 export const MAX_SWEEP_WIDTHS = 12;
 export const MAX_ADJACENT_SWEEP_SUMMARIES = 3;
-
-export interface SweepAtomSummary {
-  readonly identity: string;
-  readonly selector: string;
-  readonly kind: string;
-  readonly rect: BoxRect;
-}
-
-export interface SweepScalarMetrics {
-  readonly width: number;
-  readonly height: number;
-  readonly findingCount: number;
-  readonly overflowFindingCount: number;
-  readonly collisionFindingCount: number;
-  readonly horizontalOverflowPx: number;
-  readonly gridScore: number;
-}
-
-export interface SweepWidthSummary extends SweepScalarMetrics {
-  readonly atoms: readonly SweepAtomSummary[];
-}
 
 export interface SweepSmallRangeFracture {
   readonly kind: 'small-range-fracture';
@@ -59,8 +71,12 @@ export interface SweepNonMonotonicCrush {
 
 export interface ResponsiveSweepAnalysis {
   readonly widthsEvaluated: readonly number[];
+  readonly skippedWidths?: readonly number[];
+  readonly truncated?: boolean;
   readonly fractures: readonly SweepSmallRangeFracture[];
   readonly crushes: readonly SweepNonMonotonicCrush[];
+  readonly degradations?: readonly SweepNarrowDegradation[];
+  readonly typographyScaling?: readonly CrossBreakpointTypographyFinding[];
   readonly affectsScore: false;
   readonly affectsGate: false;
 }
@@ -200,23 +216,6 @@ export function detectSweepFractures(
   return fractures;
 }
 
-function buildUniqueAtomMap(
-  atoms: readonly SweepAtomSummary[],
-): { readonly unique: Map<string, SweepAtomSummary>; readonly ambiguous: Set<string> } {
-  const unique = new Map<string, SweepAtomSummary>();
-  const ambiguous = new Set<string>();
-  for (const a of atoms) {
-    if (ambiguous.has(a.identity)) continue;
-    if (unique.has(a.identity)) {
-      unique.delete(a.identity);
-      ambiguous.add(a.identity);
-    } else {
-      unique.set(a.identity, a);
-    }
-  }
-  return { unique, ambiguous };
-}
-
 /**
  * Evaluates non-monotonic crushes on a single descending 3-width adjacent sliding window
  * `(wider, mid, narrower)` so callers never need to retain more than 3 full summaries in memory.
@@ -234,9 +233,9 @@ export function detectSweepCrushesInTriple(
   if (!(wSum.width > mSum.width && mSum.width > nSum.width)) return [];
 
   const crushes: SweepNonMonotonicCrush[] = [];
-  const widerIdx = buildUniqueAtomMap(wSum.atoms);
-  const midIdx = buildUniqueAtomMap(mSum.atoms);
-  const narrowerIdx = buildUniqueAtomMap(nSum.atoms);
+  const widerIdx = buildUniqueSweepAtomIndex(wSum);
+  const midIdx = buildUniqueSweepAtomIndex(mSum);
+  const narrowerIdx = buildUniqueSweepAtomIndex(nSum);
 
   for (const m of midIdx.unique.values()) {
     if (widerIdx.ambiguous.has(m.identity) || narrowerIdx.ambiguous.has(m.identity)) continue;
@@ -289,6 +288,8 @@ export function analyzeResponsiveSweep(
   const fractures = detectSweepFractures(ordered, lang);
   const crushes: SweepNonMonotonicCrush[] = [];
   const seenCrushes = new Set<string>();
+  const degradations: SweepNarrowDegradation[] = [];
+  const seenDegradations = new Set<string>();
 
   for (let i = 1; i < ordered.length - 1; i++) {
     crushes.push(
@@ -296,10 +297,22 @@ export function analyzeResponsiveSweep(
     );
   }
 
+  for (let i = 0; i < ordered.length - 1; i++) {
+    degradations.push(
+      ...detectSweepNarrowDegradations(ordered[i], ordered[i + 1], seenDegradations, lang),
+    );
+  }
+
+  const typographyScaling = detectSweepTypographyScaling(ordered, lang);
+  const anyTruncated = ordered.some((s) => s.truncated === true);
+
   return {
     widthsEvaluated: ordered.map((s) => s.width),
+    ...(anyTruncated ? { truncated: true } : {}),
     fractures,
     crushes,
+    degradations,
+    typographyScaling,
     affectsScore: false,
     affectsGate: false,
   };

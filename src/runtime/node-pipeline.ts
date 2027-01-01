@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { buildCrossViewTypographyObservations } from '../core/advisories/consistency-typography.js';
 import { planFindingCrops, type CropPlanOptions, type PlannedFindingCrop } from '../core/crops.js';
 import { drawRedlineOnPixelImage, renderFindingCropPngFromImage } from '../core/offscreen-redline.js';
 import { normalizeReportLang } from '../core/i18n.js';
@@ -192,6 +193,24 @@ export async function analyzeCaptureSnapshot(
     }
   }
 
+  const consistencyObservations =
+    snapshot.typographySamples && snapshot.typographySamples.length > 0
+      ? buildCrossViewTypographyObservations({
+          viewId: `${snapshot.platform}:${snapshot.viewport.id}:${snapshot.target}:${snapshot.layer?.id ?? 'base'}`,
+          pageKey: snapshot.target,
+          surfaceKey: snapshot.layer?.id ?? 'base',
+          templateKey: `${snapshot.target}#${snapshot.layer?.id ?? 'base'}`,
+          appKey: snapshot.deviceInfo?.id ?? snapshot.deviceInfo?.name,
+          platform: snapshot.platform,
+          unit: snapshot.unit,
+          viewportWidth: snapshot.viewport.width,
+          containerWidth: snapshot.viewport.width,
+          layerKind: snapshot.layer?.kind ?? 'base',
+          typographySamples: snapshot.typographySamples,
+          complete: !snapshot.typographyTruncated,
+        })
+      : undefined;
+
   return {
     url: snapshot.target,
     title: snapshot.title,
@@ -203,6 +222,9 @@ export async function analyzeCaptureSnapshot(
     viewport: snapshot.viewport,
     analysis,
     ...(probeVerdictsOut.length > 0 ? { probeVerdicts: probeVerdictsOut } : {}),
+    ...(consistencyObservations && consistencyObservations.length > 0
+      ? { consistencyObservations }
+      : {}),
     screenshotPath,
     crops,
     ...(reportWriteErrors.length ? { reportWriteErrors } : {}),
