@@ -1,5 +1,6 @@
 import type { VisualAtom } from '../../../../../core/types/atom.js';
 import { getComposedClosest, getComposedParent } from '../../../page-shared/composed.js';
+import { fnv1a64Hex } from '../../../page-shared/hash.js';
 import { MIN_VISIBLE_OPACITY, SKIP_TAGS, type ExtractorContext } from '../context.js';
 import type { CandidateElement, SampleResult } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
@@ -235,6 +236,36 @@ export function createRelationResolvers(
     return undefined;
   };
 
+  const encodeFormKeyPart = (raw: string): string =>
+    raw.length <= 64 ? raw : `${raw.slice(0, 32)}#${fnv1a64Hex(raw)}`;
+
+  const getFormCandidateKey = (form: Element): string | undefined => {
+    const idAttr = form.getAttribute('id')?.trim();
+    if (idAttr) return `form#${encodeFormKeyPart(idAttr)}`;
+    const testId = form.getAttribute('data-testid')?.trim();
+    if (testId) return `form[data-testid="${encodeFormKeyPart(testId)}"]`;
+    const nameAttr = form.getAttribute('name')?.trim();
+    if (nameAttr) return `form[name="${encodeFormKeyPart(nameAttr)}"]`;
+    const ariaLabel = form.getAttribute('aria-label')?.trim();
+    if (ariaLabel) return `form[aria-label="${encodeFormKeyPart(ariaLabel)}"]`;
+    return undefined;
+  };
+
+  // Precompute semantic key uniqueness across distinct <form> nodes in candidateElements
+  // (single pass, composed/Shadow-DOM aware) so colliding keys fall back to ephemeral `form-N`.
+  const formCandidateKeys = new WeakMap<Element, string | null>();
+  const formCandidateCounts = new Map<string, number>();
+  const seenForms = new Set<Element>();
+  for (const item of candidateElements) {
+    if (item.kind !== 'control' && item.kind !== 'heading') continue;
+    const form = getComposedClosest(item.el, 'form');
+    if (!form || seenForms.has(form)) continue;
+    seenForms.add(form);
+    const key = getFormCandidateKey(form);
+    formCandidateKeys.set(form, key ?? null);
+    if (key) formCandidateCounts.set(key, (formCandidateCounts.get(key) ?? 0) + 1);
+  }
+
   const formIds = new WeakMap<Element, string>();
   let nextFormNum = 1;
   const getFormId = (el: HTMLElement): string | undefined => {
@@ -242,14 +273,12 @@ export function createRelationResolvers(
     if (!form) return undefined;
     let fid = formIds.get(form);
     if (!fid) {
-      const idAttr = form.getAttribute('id')?.trim();
-      const nameAttr = form.getAttribute('name')?.trim();
-      const ariaLabel = form.getAttribute('aria-label')?.trim();
-      const testId = form.getAttribute('data-testid')?.trim();
-      if (idAttr) fid = `form#${idAttr.slice(0, 64)}`;
-      else if (nameAttr) fid = `form[name="${nameAttr.slice(0, 64)}"]`;
-      else if (ariaLabel) fid = `form[aria-label="${ariaLabel.slice(0, 64)}"]`;
-      else if (testId) fid = `form[data-testid="${testId.slice(0, 64)}"]`;
+      let key = formCandidateKeys.get(form);
+      if (key === undefined) {
+        key = getFormCandidateKey(form) ?? null;
+        formCandidateKeys.set(form, key);
+      }
+      if (key && formCandidateCounts.get(key) === 1) fid = key;
       else fid = `form-${nextFormNum++}`;
       formIds.set(form, fid);
     }

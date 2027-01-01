@@ -30,6 +30,7 @@ const groups = {
     'v0100-pr1-review-r3.integration',
     'v0100-pr1-review-r4.integration',
     'v0100-pr2-nextsibling.integration',
+    'v0100-pr2-form-id.integration',
   ],
   layers: ['web-layer-discovery'],
   reliability: ['astra-a4-web-reliability-mcp'],
