@@ -146,15 +146,23 @@ export function parseIosLayersWithRelations(
     return result;
   };
 
-  const collectOverlayBackdropRects = (ov: FoundOverlay): BoxRect[] | undefined => {
+  const collectOverlayBackdropRects = (
+    ov: FoundOverlay,
+  ): {
+    readonly backdropRects?: BoxRect[];
+    readonly ancestorBackdropRects?: BoxRect[];
+  } => {
     // Only modal layer kinds (sheet/dialog/drawer) may claim backdrop/scrim rects.
-    if (!isModalBackdropLayerKind(ov.kind)) return undefined;
+    if (!isModalBackdropLayerKind(ov.kind)) return {};
     const parent = ov.parentNode;
-    if (!parent) return undefined;
+    if (!parent) return {};
     const viewportObj = { width: round2(vw), height: round2(vh) };
     const parentIsDedicatedOverlayHost = isDedicatedIosOverlayHost(parent);
-    const rects: BoxRect[] = [];
+    const ancestorRects: BoxRect[] = [];
+    const siblingRects: BoxRect[] = [];
 
+    // Dedicated host container background paints behind all children of that host, so it
+    // only occludes ancestor layers (never peer sheets sharing the same host).
     const parentEffectiveAlpha =
       parent.backgroundAlpha !== undefined
         ? parent.backgroundAlpha * (parent.nodeAlpha ?? 1)
@@ -167,7 +175,7 @@ export function parseIosLayersWithRelations(
     ) {
       const pRect = toBoxRect(parent.frame);
       if (isNativeBackdropCoverageRect(pRect, viewportObj, true)) {
-        rects.push(pRect);
+        ancestorRects.push(pRect);
       }
     }
 
@@ -191,7 +199,7 @@ export function parseIosLayersWithRelations(
       if (hasExplicitFill) {
         const sRect = toBoxRect(sib.frame);
         if (isNativeBackdropCoverageRect(sRect, viewportObj, true)) {
-          rects.push(sRect);
+          siblingRects.push(sRect);
         }
       } else if (
         parentIsDedicatedOverlayHost &&
@@ -200,11 +208,14 @@ export function parseIosLayersWithRelations(
       ) {
         const sRect = toBoxRect(sib.frame);
         if (isNativeBackdropCoverageRect(sRect, viewportObj, false)) {
-          rects.push(sRect);
+          siblingRects.push(sRect);
         }
       }
     }
-    return rects.length > 0 ? rects : undefined;
+    return {
+      ...(siblingRects.length > 0 ? { backdropRects: siblingRects } : {}),
+      ...(ancestorRects.length > 0 ? { ancestorBackdropRects: ancestorRects } : {}),
+    };
   };
 
   const baseExtracted = extractIosSubtreeAtoms(roots, {
@@ -365,7 +376,7 @@ export function parseIosLayersWithRelations(
         anchor: ov.surfaceRect ? { surfaceRect: ov.surfaceRect } : undefined,
       },
     });
-    const backdropRects = collectOverlayBackdropRects(ov);
+    const { backdropRects, ancestorBackdropRects } = collectOverlayBackdropRects(ov);
     const parentKey = getParentKey(ov.parentNode);
     occlusionNodes.push({
       parentLayerIndex: ov.parentOverlay
@@ -374,6 +385,7 @@ export function parseIosLayersWithRelations(
       role: 'embedded',
       surfaceRect: ov.surfaceRect,
       ...(backdropRects ? { backdropRects } : {}),
+      ...(ancestorBackdropRects ? { ancestorBackdropRects } : {}),
       ...(parentKey !== undefined
         ? { siblingDrawOrder: { parentKey, childIndex: ov.childIndexInParent } }
         : {}),

@@ -151,10 +151,21 @@ function buildVisualRows(
     const allItems = [...rawRows[r]].sort(compareRowItemsCanonical);
     // Select deterministic non-overlapping items, preferring widths matching the row's
     // dominant width cluster when two controls are stacked at the same (left, top).
+    // Pre-bucket widths in O(M) lazily so 5,000 coincident controls resolve in O(M) instead of O(M^2).
+    let widthBuckets: Map<number, number> | null = null;
     const widthClusterCount = (targetW: number): number => {
+      if (!widthBuckets) {
+        widthBuckets = new Map<number, number>();
+        for (let j = 0; j < allItems.length; j++) {
+          const b = Math.round(allItems[j].rect.width * 2);
+          widthBuckets.set(b, (widthBuckets.get(b) ?? 0) + 1);
+        }
+      }
+      const lo = Math.ceil((targetW - WIDTH_TOL_PX) * 2);
+      const hi = Math.floor((targetW + WIDTH_TOL_PX) * 2);
       let cnt = 0;
-      for (let j = 0; j < allItems.length; j++) {
-        if (Math.abs(allItems[j].rect.width - targetW) <= WIDTH_TOL_PX) cnt++;
+      for (let b = lo; b <= hi; b++) {
+        cnt += widthBuckets.get(b) ?? 0;
       }
       return cnt;
     };
@@ -165,7 +176,10 @@ function buildVisualRows(
       if (areAncestorRelated(prev, cur, ancestorSets)) continue;
       if (cur.rect.left - prev.rect.right >= -0.5) {
         clean.push(cur);
-      } else if (Math.abs(cur.rect.left - prev.rect.left) <= SLOT_TOL_PX) {
+      } else if (
+        Math.abs(cur.rect.left - prev.rect.left) <= SLOT_TOL_PX &&
+        Math.abs(cur.rect.width - prev.rect.width) > 1e-6
+      ) {
         const curScore = widthClusterCount(cur.rect.width);
         const prevScore = widthClusterCount(prev.rect.width);
         if (

@@ -261,7 +261,7 @@ describe('v0.10.1 R1 Blind Review Blockers #1–#3: Modal Backdrop Precision, O(
           frame: { x: 0, y: 0, width: 390, height: 844 },
           visible: true,
           enabled: true,
-          backgroundColor: 'rgba(0,0,0,0.40)',
+          backgroundColor: '#00000066',
           children: [],
         },
         {

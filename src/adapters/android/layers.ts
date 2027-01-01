@@ -209,15 +209,23 @@ export function parseAndroidLayersWithRelations(
     return result;
   };
 
-  const collectAndroidOverlayBackdropRects = (ov: FoundOverlay): BoxRect[] | undefined => {
+  const collectAndroidOverlayBackdropRects = (
+    ov: FoundOverlay,
+  ): {
+    readonly backdropRects?: BoxRect[];
+    readonly ancestorBackdropRects?: BoxRect[];
+  } => {
     // Only modal layer kinds (sheet/dialog/drawer) may claim backdrop/scrim rects.
-    if (!isModalBackdropLayerKind(ov.kind)) return undefined;
+    if (!isModalBackdropLayerKind(ov.kind)) return {};
     const parent = ov.parentNode;
-    if (!parent) return undefined;
+    if (!parent) return {};
     const viewportObj = { width: vw, height: vh };
     const parentIsDedicatedOverlayHost = isDedicatedAndroidOverlayHost(parent);
-    const rects: BoxRect[] = [];
+    const ancestorRects: BoxRect[] = [];
+    const siblingRects: BoxRect[] = [];
 
+    // Dedicated host container background paints behind all children of that host, so it
+    // only occludes ancestor layers (never peer modals sharing the same host).
     const parentBgAlpha = readAndroidBgAlpha(parent);
     const parentNodeAlpha = readAndroidNodeAlpha(parent);
     const parentEffectiveAlpha =
@@ -231,7 +239,7 @@ export function parseAndroidLayersWithRelations(
       if (pb) {
         const pRect = toDpBoxRect(pb, density);
         if (isNativeBackdropCoverageRect(pRect, viewportObj, true)) {
-          rects.push(pRect);
+          ancestorRects.push(pRect);
         }
       }
     }
@@ -257,7 +265,7 @@ export function parseAndroidLayersWithRelations(
         effectiveAlpha !== undefined && effectiveAlpha >= MIN_VISIBLE_BACKDROP_ALPHA;
       if (hasExplicitFill) {
         if (isNativeBackdropCoverageRect(sRect, viewportObj, true)) {
-          rects.push(sRect);
+          siblingRects.push(sRect);
         }
       } else if (
         parentIsDedicatedOverlayHost &&
@@ -265,11 +273,14 @@ export function parseAndroidLayersWithRelations(
         sibNodeAlpha === undefined
       ) {
         if (isNativeBackdropCoverageRect(sRect, viewportObj, false)) {
-          rects.push(sRect);
+          siblingRects.push(sRect);
         }
       }
     }
-    return rects.length > 0 ? rects : undefined;
+    return {
+      ...(siblingRects.length > 0 ? { backdropRects: siblingRects } : {}),
+      ...(ancestorRects.length > 0 ? { ancestorBackdropRects: ancestorRects } : {}),
+    };
   };
 
   const baseExtracted = extractAndroidSubtreeAtoms(baseRoots, {
@@ -422,7 +433,7 @@ export function parseAndroidLayersWithRelations(
         anchor: ov.surfaceRect ? { surfaceRect: ov.surfaceRect } : undefined,
       },
     });
-    const backdropRects = collectAndroidOverlayBackdropRects(ov);
+    const { backdropRects, ancestorBackdropRects } = collectAndroidOverlayBackdropRects(ov);
     const parentKey = getParentKey(ov.parentNode);
     occlusionNodes.push({
       parentLayerIndex:
@@ -434,6 +445,7 @@ export function parseAndroidLayersWithRelations(
       role: ov.role,
       surfaceRect: ov.surfaceRect,
       ...(backdropRects ? { backdropRects } : {}),
+      ...(ancestorBackdropRects ? { ancestorBackdropRects } : {}),
       ...(parentKey !== undefined
         ? { siblingDrawOrder: { parentKey, childIndex: ov.childIndexInParent } }
         : {}),

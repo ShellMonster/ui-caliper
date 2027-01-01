@@ -83,7 +83,8 @@ function normalizeJsonNode(
       state.truncated = true;
       break;
     }
-    const norm = normalizeJsonNode(rawChildren[i], state, depth + 1);
+    const rawChild = readOwnDataProp(rawChildren as unknown as Record<string, unknown>, String(i));
+    const norm = normalizeJsonNode(rawChild, state, depth + 1);
     if (norm) children.push(norm);
   }
   const prunedDescendants = state.prunedSubtrees - prunedBeforeChildren;
@@ -218,19 +219,22 @@ export function normalizeIosInput(
         state.truncated = true;
         break;
       }
-      const n = normalizeJsonNode(raw[i], state, 0);
+      const rawItem = readOwnDataProp(raw as unknown as Record<string, unknown>, String(i));
+      const n = normalizeJsonNode(rawItem, state, 0);
       if (n) out.push(n);
     }
     return result(out, state.prunedSubtrees, state.truncated);
   }
   if (raw && typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
-    if (obj.layoutMargins !== undefined) {
-      validateLayoutMargins(obj.layoutMargins);
-      margins ??= obj.layoutMargins;
+    const rawMargins = readOwnDataProp(obj, 'layoutMargins');
+    if (rawMargins !== undefined) {
+      validateLayoutMargins(rawMargins);
+      margins ??= rawMargins as LayoutMargins;
     }
-    if (obj.value && typeof obj.value === 'object') {
-      return normalizeIosInput(obj.value, margins);
+    const rawValue = readOwnDataProp(obj, 'value');
+    if (rawValue && typeof rawValue === 'object') {
+      return normalizeIosInput(rawValue, margins);
     }
     const single = normalizeJsonNode(obj, state, 0);
     return result(single ? [single] : [], state.prunedSubtrees, state.truncated);

@@ -155,15 +155,35 @@ export function parseNativeColorRgb(raw: unknown): readonly [number, number, num
   return undefined;
 }
 
-const RGB_COLOR_RE =
-  /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i;
-const RGBA_COLOR_RE =
-  /^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*\)$/i;
+const RGB_COMMA_RE =
+  /^rgba?\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)(?:\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?))?\s*\)$/i;
+const RGB_SPACE_RE =
+  /^rgba?\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?)(?:\s*\/\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)%?))?\s*\)$/i;
+
+function isValidRgbChannel(token: string): boolean {
+  if (token.endsWith('%')) {
+    const n = Number(token.slice(0, -1));
+    return Number.isFinite(n) && n >= 0 && n <= 100;
+  }
+  const n = Number(token);
+  return Number.isFinite(n) && n >= 0 && n <= 255;
+}
+
+function parseCssAlphaToken(token: string | undefined): number | undefined {
+  if (token === undefined) return 1;
+  if (token.endsWith('%')) {
+    const n = Number(token.slice(0, -1));
+    return Number.isFinite(n) && n >= 0 && n <= 100 ? n / 100 : undefined;
+  }
+  const n = Number(token);
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : undefined;
+}
 
 /**
- * Parses the alpha channel in `[0, 1]` from a native color string (`#RGB`, `#RRGGBB`,
- * 8-digit hex `#AARRGGBB` (Android `'argb'`) or `#RRGGBBAA` (CSS/iOS `'rgba'`),
- * `rgb(r,g,b)`, or `rgba(r,g,b,a)`). Returns `undefined` when unparseable.
+ * Parses the alpha channel in `[0, 1]` from a native/CSS color string (`transparent`, `#RGB`,
+ * `#RRGGBB`, 8-digit hex `#AARRGGBB` (Android `'argb'`) or `#RRGGBBAA` (CSS/iOS `'rgba'`),
+ * legacy `rgb(r,g,b)` / `rgba(r,g,b,a)`, or CSS Color 4 `rgb(r g b / a)` / `rgba(r g b / a%)`).
+ * Returns `undefined` when unparseable.
  */
 export function parseNativeColorAlpha(
   raw: unknown,
@@ -171,27 +191,23 @@ export function parseNativeColorAlpha(
 ): number | undefined {
   if (typeof raw !== 'string') return undefined;
   const t = raw.trim();
+  if (t.length === 0) return undefined;
+  if (t.toLowerCase() === 'transparent') return 0;
   if (/^#[0-9a-fA-F]{3}$/.test(t) || /^#[0-9a-fA-F]{6}$/.test(t)) return 1;
   if (/^#[0-9a-fA-F]{8}$/.test(t)) {
     const alphaHex = hex8Order === 'rgba' ? t.slice(7, 9) : t.slice(1, 3);
     return Number.parseInt(alphaHex, 16) / 255;
   }
-  const rgbMatch = RGB_COLOR_RE.exec(t);
-  if (rgbMatch) {
-    const r = Number(rgbMatch[1]);
-    const g = Number(rgbMatch[2]);
-    const b = Number(rgbMatch[3]);
-    return r <= 255 && g <= 255 && b <= 255 ? 1 : undefined;
-  }
-  const rgbaMatch = RGBA_COLOR_RE.exec(t);
-  if (rgbaMatch) {
-    const r = Number(rgbaMatch[1]);
-    const g = Number(rgbaMatch[2]);
-    const b = Number(rgbaMatch[3]);
-    const a = Number(rgbaMatch[4]);
-    if (r <= 255 && g <= 255 && b <= 255 && Number.isFinite(a) && a >= 0 && a <= 1) {
-      return a;
+  const match = RGB_COMMA_RE.exec(t) ?? RGB_SPACE_RE.exec(t);
+  if (match) {
+    if (
+      !isValidRgbChannel(match[1]) ||
+      !isValidRgbChannel(match[2]) ||
+      !isValidRgbChannel(match[3])
+    ) {
+      return undefined;
     }
+    return parseCssAlphaToken(match[4]);
   }
   return undefined;
 }

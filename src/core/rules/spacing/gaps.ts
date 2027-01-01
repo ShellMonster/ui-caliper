@@ -211,14 +211,14 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
       const sameCellDimensions =
         Math.abs(prev.rect.height - cur.rect.height) <= 2 &&
         Math.abs(prev.rect.width - cur.rect.width) <= 4;
-      const alignedVerticalCol =
-        orientation === 'vertical' && Math.abs(prev.rect.left - cur.rect.left) <= 2;
+      const minCellWidth = Math.min(prev.rect.width, cur.rect.width);
+      const verticalCrossColumnOffset =
+        orientation === 'vertical' &&
+        Math.abs(prev.rect.left - cur.rect.left) > Math.max(8, minCellWidth * 0.4);
       const gridPartitionBoundary =
         (prevGrid !== undefined || curGrid !== undefined) &&
         (prevGrid?.grid.id !== curGrid?.grid.id || prevGrid?.role !== curGrid?.role) &&
-        (isHeaderBodyTransition ||
-          !sameCellDimensions ||
-          (orientation === 'vertical' && !alignedVerticalCol));
+        (isHeaderBodyTransition || !sameCellDimensions || verticalCrossColumnOffset);
       const splitGroup =
         groupBoundary ||
         cardParentBoundary ||

@@ -1,4 +1,5 @@
 import type { BoxRect } from '../../../core/types/bounds.js';
+import { readOwnDataProp } from '../../native-typography.js';
 import {
   MacOSCaptureAdapterError,
   type MacOSCaptureRequest,
@@ -117,26 +118,26 @@ export function readEnum<T extends string>(
 }
 
 export function readPointPt(value: unknown, path: string): MacOSPointPt {
-  const obj = readRecord(value, path);
+  const obj = readRecord(value, path) as Record<string, unknown>;
   return {
-    x: readFiniteNumber(obj.x, `${path}.x`),
-    y: readFiniteNumber(obj.y, `${path}.y`),
+    x: readFiniteNumber(readOwnDataProp(obj, 'x'), `${path}.x`),
+    y: readFiniteNumber(readOwnDataProp(obj, 'y'), `${path}.y`),
   };
 }
 
 export function readSizePt(value: unknown, path: string): MacOSSizePt {
-  const obj = readRecord(value, path);
+  const obj = readRecord(value, path) as Record<string, unknown>;
   return {
-    width: readNonNegativeNumber(obj.width, `${path}.width`),
-    height: readNonNegativeNumber(obj.height, `${path}.height`),
+    width: readNonNegativeNumber(readOwnDataProp(obj, 'width'), `${path}.width`),
+    height: readNonNegativeNumber(readOwnDataProp(obj, 'height'), `${path}.height`),
   };
 }
 
 export function readSizePx(value: unknown, path: string): MacOSSizePx {
-  const obj = readRecord(value, path);
+  const obj = readRecord(value, path) as Record<string, unknown>;
   return {
-    width: readNonNegativeInteger(obj.width, `${path}.width`),
-    height: readNonNegativeInteger(obj.height, `${path}.height`),
+    width: readNonNegativeInteger(readOwnDataProp(obj, 'width'), `${path}.width`),
+    height: readNonNegativeInteger(readOwnDataProp(obj, 'height'), `${path}.height`),
   };
 }
 
@@ -178,15 +179,15 @@ export function assertConsistentRect(rect: BoxRect, path: string): void {
 }
 
 export function readRectPt(value: unknown, path: string): BoxRect {
-  const obj = readRecord(value, path);
-  const left = readFiniteNumber(obj.left, `${path}.left`);
-  const top = readFiniteNumber(obj.top, `${path}.top`);
-  const right = readFiniteNumber(obj.right, `${path}.right`);
-  const bottom = readFiniteNumber(obj.bottom, `${path}.bottom`);
-  const width = readNonNegativeNumber(obj.width, `${path}.width`);
-  const height = readNonNegativeNumber(obj.height, `${path}.height`);
-  const midX = readFiniteNumber(obj.midX, `${path}.midX`);
-  const midY = readFiniteNumber(obj.midY, `${path}.midY`);
+  const obj = readRecord(value, path) as Record<string, unknown>;
+  const left = readFiniteNumber(readOwnDataProp(obj, 'left'), `${path}.left`);
+  const top = readFiniteNumber(readOwnDataProp(obj, 'top'), `${path}.top`);
+  const right = readFiniteNumber(readOwnDataProp(obj, 'right'), `${path}.right`);
+  const bottom = readFiniteNumber(readOwnDataProp(obj, 'bottom'), `${path}.bottom`);
+  const width = readNonNegativeNumber(readOwnDataProp(obj, 'width'), `${path}.width`);
+  const height = readNonNegativeNumber(readOwnDataProp(obj, 'height'), `${path}.height`);
+  const midX = readFiniteNumber(readOwnDataProp(obj, 'midX'), `${path}.midX`);
+  const midY = readFiniteNumber(readOwnDataProp(obj, 'midY'), `${path}.midY`);
 
   const rect: BoxRect = { left, top, right, bottom, width, height, midX, midY };
   assertConsistentRect(rect, path);
