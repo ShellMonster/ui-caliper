@@ -209,6 +209,14 @@ export function summarizeViewCoverage(
         occludedAtoms: [],
         label: en ? 'Unknown (legacy result)' : '未知（旧版结果）',
       },
+      typography: {
+        state: 'unknown',
+        samplesCollected: null,
+        samplesRetained: null,
+        truncated: null,
+        rolesCovered: [],
+        label: en ? 'Unknown (legacy result)' : '未知（旧版结果）',
+      },
       hasLimitations: true,
       notes: [
         {
@@ -283,6 +291,43 @@ export function summarizeViewCoverage(
       : safeAreaStatusText;
 
   const optical = summarizeOptical(cov.optical, lang);
+  const typoCov = cov.typography;
+  const typography: ViewCoverageSummary['typography'] = !typoCov
+    ? {
+        state: 'unknown',
+        samplesCollected: null,
+        samplesRetained: null,
+        truncated: null,
+        rolesCovered: [],
+        label: en ? 'Unknown (legacy result)' : '未知（旧版结果）',
+      }
+    : typoCov.state === 'measured'
+      ? {
+          state: 'measured',
+          samplesCollected: safeCount(typoCov.samplesCollected),
+          samplesRetained: safeCount(typoCov.samplesRetained),
+          truncated: Boolean(typoCov.truncated),
+          rolesCovered: Array.isArray(typoCov.rolesCovered) ? typoCov.rolesCovered : [],
+          label: en
+            ? `Measured (${safeCount(typoCov.samplesRetained)} sample(s)${typoCov.truncated ? ', truncated' : ''})`
+            : `已实测（${safeCount(typoCov.samplesRetained)} 个样本${typoCov.truncated ? '，已截断' : ''}）`,
+        }
+      : {
+          state: 'not-run',
+          disabledReason: typoCov.disabledReason,
+          samplesCollected: safeCount(typoCov.samplesCollected),
+          samplesRetained: safeCount(typoCov.samplesRetained),
+          truncated: Boolean(typoCov.truncated),
+          rolesCovered: [],
+          label:
+            typoCov.disabledReason === 'no-visible-text'
+              ? en
+                ? 'Not run (no visible text)'
+                : '未执行（无可见文本）'
+              : en
+                ? 'Not run (missing typography telemetry)'
+                : '未执行（缺少字号遥测）',
+        };
 
   const notes: CoverageSummaryNote[] = [];
   if (extractionConfidence === 'unscorable') {
@@ -452,6 +497,7 @@ export function summarizeViewCoverage(
       edges,
     },
     optical,
+    typography,
     hasLimitations: notes.length > 0,
     notes,
   };

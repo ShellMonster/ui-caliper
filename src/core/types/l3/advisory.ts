@@ -14,7 +14,10 @@ export type AiSlopSignalId = 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S6' | 'S7' | 'S
 export type CraftAdvisoryId =
   | 'peer-filter-label-inconsistency'
   | 'kpi-orphan-last-row'
-  | 'desktop-primary-nav-ellipsis';
+  | 'desktop-primary-nav-ellipsis'
+  | 'type-scale-sprawl'
+  | 'workspace-heading-body-scale-imbalance'
+  | 'control-font-proportion-imbalance';
 
 export interface AiSlopSignal {
   readonly id: AiSlopSignalId;

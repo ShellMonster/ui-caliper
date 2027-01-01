@@ -27,6 +27,7 @@ export type {
 } from './core/types/bounds.js';
 export type { LayerAnchorMeta, LayerMeta, ObservationScope } from './core/types/scope.js';
 export * from './core/types/atom.js';
+export * from './core/types/typography.js';
 export * from './core/types/signals.js';
 export type {
   OpticalDisabledReason,
@@ -96,6 +97,12 @@ export { parseLayoutSpec } from './core/tokens/v2/validate.js';
 export { parseDtcgTokens } from './core/tokens/v2/dtcg.js';
 export type { ParsedDtcgTokens, ResolvedDtcgToken } from './core/tokens/v2/dtcg.js';
 export { analyzeCrossViewConsistency } from './core/advisories/consistency.js';
+export {
+  MAX_TYPOGRAPHY_SAMPLES,
+  classifyTextScript,
+  classifyTypographyRole,
+} from './core/typography-roles.js';
+export { analyzeTypographyRules } from './core/rules/typography/run.js';
 export {
   CORE_FINDING_RULES,
   EXTENDED_ONLY_FINDING_RULES,

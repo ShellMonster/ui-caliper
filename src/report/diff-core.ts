@@ -59,6 +59,11 @@ export interface IndexedViewEvidence {
 }
 
 const EXTENDED_ONLY_RULE_SET = new Set<string>(EXTENDED_ONLY_FINDING_RULES);
+const TYPOGRAPHY_L0_RULE_SET = new Set<string>([
+  'peer-font-size-drift',
+  'heading-size-inversion',
+  'text-line-box-cramped',
+]);
 
 export function semanticTarget(atom: { readonly testId?: string; readonly selector: string }): string {
   return atom.testId ? `test:${atom.testId}` : `selector:${atom.selector}`;
@@ -674,16 +679,21 @@ export function diffSlotFindings(params: {
         verified = false;
         unverifiedReason = 'target-identity-mismatch';
       } else if (old.length > 0 && next.length === 0) {
-        const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
-        verified =
-          Boolean(targetScope) &&
-          beforeVerdict?.state === 'failed' &&
-          afterVerdict?.state === 'passed' &&
-          labelMatches;
-        if (!verified) {
-          unverifiedReason = !labelMatches
-            ? 'target-label-mismatch'
-            : 'missing-same-scope-pass-verdict';
+        if (TYPOGRAPHY_L0_RULE_SET.has(f.rule) && right[0]?.analysis.coverage?.typography?.state !== 'measured') {
+          verified = false;
+          unverifiedReason = 'missing-typography-telemetry';
+        } else {
+          const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
+          verified =
+            Boolean(targetScope) &&
+            beforeVerdict?.state === 'failed' &&
+            afterVerdict?.state === 'passed' &&
+            labelMatches;
+          if (!verified) {
+            unverifiedReason = !labelMatches
+              ? 'target-label-mismatch'
+              : 'missing-same-scope-pass-verdict';
+          }
         }
       } else if (old.length === 0 && next.length > 0) {
         verified = afterVerdict?.state === 'failed' || afterVerdict === undefined;

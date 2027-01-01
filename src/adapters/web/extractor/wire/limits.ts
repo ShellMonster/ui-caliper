@@ -36,6 +36,15 @@ export const MAX_OCCLUDED_CONTROLS = 12;
 export const MAX_FLOATING_BADGE_RECTS = 24;
 export const MAX_TEXT_LINE_RECTS = 12;
 
+// --- Typography Sidecar Limits ---
+export const MAX_TYPOGRAPHY_SAMPLES = 512;
+export const MAX_TYPOGRAPHY_LABEL_LEN = 128;
+export const MAX_TYPOGRAPHY_SELECTOR_LEN = 512;
+export const MAX_TYPOGRAPHY_LINE_RECTS = 12;
+export const MAX_TYPOGRAPHY_FONT_SIZE = 512;
+export const MAX_TYPOGRAPHY_LINE_HEIGHT = 1024;
+export const MAX_TYPOGRAPHY_LINE_COUNT = 2000;
+
 export const STOP_REASONS = [
   'complete',
   'max-atoms',

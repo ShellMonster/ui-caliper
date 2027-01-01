@@ -1,7 +1,7 @@
 import { CORE_RULE_COPY, type RuleBilingualCopy } from './rule-copy.js';
 import type { FindingAxis, PlatformKind, ReportLang } from './types/base.js';
 
-/** Core L0 rules enabled by default (42 rules). */
+/** Core L0 rules enabled by default (45 rules). */
 export const CORE_FINDING_RULES = [
   // 1. Sparse Pixel Rails & Dimension Alignment (6 rules)
   'x-rail-left-drift',
@@ -50,6 +50,10 @@ export const CORE_FINDING_RULES = [
   'popover-anchor-misalign',
   'popover-anchor-gap',
   'popover-viewport-overflow',
+  // 6. Typography Consistency & Line-Box Integrity (3 rules)
+  'peer-font-size-drift',
+  'heading-size-inversion',
+  'text-line-box-cramped',
 ] as const;
 
 export type CoreFindingRule = (typeof CORE_FINDING_RULES)[number];
@@ -64,7 +68,7 @@ export const EXTENDED_ONLY_FINDING_RULES = [
 
 export type ExtendedOnlyFindingRule = (typeof EXTENDED_ONLY_FINDING_RULES)[number];
 
-/** Complete canonical L0 rule list (42 core + 4 opt-in extended = 46 rules). */
+/** Complete canonical L0 rule list (45 core + 4 opt-in extended = 49 rules). */
 export const FINDING_RULES = [
   ...CORE_FINDING_RULES,
   ...EXTENDED_ONLY_FINDING_RULES,
@@ -495,7 +499,36 @@ export const RULE_CATALOG: Readonly<Record<FindingRule, RuleDescriptor>> = {
     defaultLimitations: [],
   }),
 
-  // 6. Opt-In Extended Web L0 Rules (--extended-checks)
+  // 6. Typography Consistency & Line-Box Integrity (3 rules)
+  'peer-font-size-drift': defineRule({
+    rule: 'peer-font-size-drift',
+    axis: 'size',
+    applicablePlatforms: ALL_PLATFORMS,
+    deltaKind: 'unit',
+    defaultMeasurement: 'geometry',
+    defaultLimitations: [],
+    hideSpacingNoteInHtml: true,
+  }),
+  'heading-size-inversion': defineRule({
+    rule: 'heading-size-inversion',
+    axis: 'size',
+    applicablePlatforms: ALL_PLATFORMS,
+    deltaKind: 'unit',
+    defaultMeasurement: 'geometry',
+    defaultLimitations: [],
+    hideSpacingNoteInHtml: true,
+  }),
+  'text-line-box-cramped': defineRule({
+    rule: 'text-line-box-cramped',
+    axis: 'size',
+    applicablePlatforms: ALL_PLATFORMS,
+    deltaKind: 'unit',
+    defaultMeasurement: 'geometry',
+    defaultLimitations: [],
+    hideSpacingNoteInHtml: true,
+  }),
+
+  // 7. Opt-In Extended Web L0 Rules (--extended-checks)
   'sibling-text-occluded': defineExtendedRule({
     rule: 'sibling-text-occluded',
     tier: 'extended',

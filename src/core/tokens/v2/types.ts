@@ -13,7 +13,9 @@ import {
   type SiteConventionsSpec,
   type TokenMetric,
   type TokenViolation,
+  type TypographyRoleConventionRule,
 } from '../../types/l2/tokens.js';
+import type { TypographySample } from '../../types/typography.js';
 
 export { ACTION_BAR_SLOTS };
 export type {
@@ -31,6 +33,7 @@ export type {
   SiteConventionsSpec,
   TokenMetric,
   TokenViolation,
+  TypographyRoleConventionRule,
 };
 
 export const TOKEN_METRICS: readonly TokenMetric[] = [
@@ -46,7 +49,7 @@ export const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set([
   'prototype',
 ]);
 
-export type ConventionKind = 'drawerActions' | 'modalActions' | 'formLabels';
+export type ConventionKind = 'drawerActions' | 'modalActions' | 'formLabels' | 'typographyRoles';
 
 export type ConventionMetric =
   | 'slot'
@@ -54,7 +57,10 @@ export type ConventionMetric =
   | 'minGap'
   | 'maxGap'
   | 'labelLayout'
-  | 'labelColon';
+  | 'labelColon'
+  | 'fontSize'
+  | 'fontWeight'
+  | 'lineHeightRatio';
 
 export interface ConventionViolation {
   readonly basis: 'project-convention-spec';
@@ -144,6 +150,8 @@ export interface EvaluateTokensV2Input {
   readonly brandColorSamples?: readonly BrandColorSample[];
   readonly actionBars?: readonly ActionBarObservation[];
   readonly formLabels?: readonly FormLabelObservation[];
+  readonly typographySamples?: readonly TypographySample[];
+  readonly typographyTruncated?: boolean;
   readonly truncated?: boolean;
   /** Optional channel-scoped truncation override for `designTokens` rules. */
   readonly tokenTruncated?: boolean;

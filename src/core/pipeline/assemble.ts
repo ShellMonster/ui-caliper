@@ -121,6 +121,7 @@ export function buildAnalysisCoverage(
           },
         }
       : {}),
+    typography: l0.typographyCoverage,
   };
 }
 

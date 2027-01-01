@@ -146,12 +146,30 @@ export const CRAFT_ADVISORY_CATALOG: Readonly<Record<CraftAdvisoryId, CraftAdvis
     titleEn: 'Wide-desktop primary navigation item truncates with ellipsis',
     titleZh: '宽桌面一级主导航项出现省略号截断',
   },
+  'type-scale-sprawl': {
+    id: 'type-scale-sprawl',
+    titleEn: 'Excessive distinct font sizes with narrow near-duplicate steps',
+    titleZh: '单页字阶数量过多且存在多对微距冲突相邻字号',
+  },
+  'workspace-heading-body-scale-imbalance': {
+    id: 'workspace-heading-body-scale-imbalance',
+    titleEn: 'App workspace heading-to-body font size ratio is outside balanced bounds',
+    titleZh: '应用工作区标题与正文比例失调',
+  },
+  'control-font-proportion-imbalance': {
+    id: 'control-font-proportion-imbalance',
+    titleEn: 'Solid control box or leading icon height is disproportionate to text size',
+    titleZh: '实心按钮视觉盒体膨胀或前导图标与字号比例失调',
+  },
 };
 
 export const CRAFT_ADVISORY_IDS: readonly CraftAdvisoryId[] = [
   'peer-filter-label-inconsistency',
   'kpi-orphan-last-row',
   'desktop-primary-nav-ellipsis',
+  'type-scale-sprawl',
+  'workspace-heading-body-scale-imbalance',
+  'control-font-proportion-imbalance',
 ];
 
 export const CONSISTENCY_ADVISORY_CATALOG: Readonly<{

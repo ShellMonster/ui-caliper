@@ -9,6 +9,7 @@ import {
   maybeScopeToSideDrawerModal,
 } from './extra-collect.js';
 import { projectAtoms } from './project/atom.js';
+import { collectTypographySamples } from './project/typography.js';
 import { createSvgReader } from './read/svg.js';
 import { createTextReader } from './read/text.js';
 import { resolveExtractionRoot } from './root.js';
@@ -53,6 +54,12 @@ export function extractVisualAtomsInBrowser(
   const sample = sampleDom(ctx, svg, textReader, extraCollector);
   const visibility = resolveVisibility(ctx, sample);
   const atoms = projectAtoms(ctx, sample, visibility, textReader);
+  const { typographySamples, typographyTruncated } = collectTypographySamples(
+    ctx,
+    sample,
+    visibility,
+    atoms,
+  );
   const { pageMeta, textNodesScanned, clipScanned } = collectPageSignals(
     ctx,
     sample,
@@ -70,6 +77,8 @@ export function extractVisualAtomsInBrowser(
     ...(webTargets !== undefined ? { webTargets } : {}),
     ...(webTargetsTruncated ? { webTargetsTruncated: true } : {}),
     ...(webTargetBudget ? { webTargetBudget } : {}),
+    ...(typographySamples.length > 0 ? { typographySamples } : {}),
+    ...(typographyTruncated ? { typographyTruncated: true } : {}),
     ...(visibility.opticalOcclusions.length > 0
       ? { opticalOcclusions: visibility.opticalOcclusions }
       : {}),

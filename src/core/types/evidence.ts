@@ -2,6 +2,7 @@ import type { ExtractionConfidence } from './base.js';
 import type { SafeAreaCoverageStatus, SafeAreaEdgeCoverage } from './bounds.js';
 import type { ExtractionBudget, TruncationDiagnostics } from './l0/metrics.js';
 import type { OpticalDisabledReason, OpticalOcclusionSkip } from './paint.js';
+import type { TypographyCoverage } from './typography.js';
 
 export interface AnalysisCoverage {
   /**
@@ -68,4 +69,6 @@ export interface AnalysisCoverage {
     readonly healthyImages?: readonly { readonly selector: string; readonly label: string }[];
     readonly imagesTruncated?: boolean;
   };
+  /** Typography telemetry coverage status (`measured` vs `not-run`). */
+  readonly typography?: TypographyCoverage;
 }

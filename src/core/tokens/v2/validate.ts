@@ -1,4 +1,5 @@
 import { defaultUnitForPlatform } from '../../evidence/confidence.js';
+import { isValidTypographyRole } from '../../typography-roles.js';
 import {
   assertNonNegativeFinite,
   assertRecordKeys,
@@ -20,6 +21,7 @@ import {
   type ActionBarSlot,
   type FormLabelsConventionRule,
   type SiteConventionsSpec,
+  type TypographyRoleConventionRule,
 } from './types.js';
 
 export { assertRecordKeys, isPlainObject, MAX_SPEC_RULES };
@@ -370,11 +372,121 @@ function validateFormLabelsConvention(
   }
 }
 
+function validateTypographyRoleConvention(
+  raw: unknown,
+  path: string,
+): asserts raw is TypographyRoleConventionRule {
+  assertRecordKeys(raw, path, [
+    'id',
+    'platform',
+    'scope',
+    'width',
+    'role',
+    'allowedFontSizes',
+    'minFontSize',
+    'maxFontSize',
+    'allowedFontWeights',
+    'minLineHeightRatio',
+    'maxLineHeightRatio',
+    'tolerance',
+    'unit',
+  ]);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  if (!isValidTypographyRole(raw.role) || raw.role === 'excluded-decorative') {
+    throw new RangeError(`${path}.role must be a valid non-decorative TypographySemanticRole`);
+  }
+  let hasExpectation = false;
+  if (raw.allowedFontSizes !== undefined) {
+    if (!Array.isArray(raw.allowedFontSizes) || raw.allowedFontSizes.length === 0 || raw.allowedFontSizes.length > 64) {
+      throw new RangeError(`${path}.allowedFontSizes must be a non-empty array of at most 64 numbers`);
+    }
+    for (let i = 0; i < raw.allowedFontSizes.length; i++) {
+      const v = raw.allowedFontSizes[i];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 512) {
+        throw new RangeError(`${path}.allowedFontSizes[${i}] must be a finite number in (0, 512]`);
+      }
+    }
+    hasExpectation = true;
+  }
+  if (raw.minFontSize !== undefined) {
+    if (typeof raw.minFontSize !== 'number' || !Number.isFinite(raw.minFontSize) || raw.minFontSize <= 0 || raw.minFontSize > 512) {
+      throw new RangeError(`${path}.minFontSize must be a finite number in (0, 512]`);
+    }
+    hasExpectation = true;
+  }
+  if (raw.maxFontSize !== undefined) {
+    if (typeof raw.maxFontSize !== 'number' || !Number.isFinite(raw.maxFontSize) || raw.maxFontSize <= 0 || raw.maxFontSize > 512) {
+      throw new RangeError(`${path}.maxFontSize must be a finite number in (0, 512]`);
+    }
+    hasExpectation = true;
+  }
+  if (
+    raw.minFontSize !== undefined &&
+    raw.maxFontSize !== undefined &&
+    (raw.minFontSize as number) > (raw.maxFontSize as number)
+  ) {
+    throw new RangeError(`${path}.minFontSize must not exceed maxFontSize`);
+  }
+  if (raw.allowedFontWeights !== undefined) {
+    if (!Array.isArray(raw.allowedFontWeights) || raw.allowedFontWeights.length === 0 || raw.allowedFontWeights.length > 32) {
+      throw new RangeError(`${path}.allowedFontWeights must be a non-empty array of at most 32 numbers`);
+    }
+    for (let i = 0; i < raw.allowedFontWeights.length; i++) {
+      const v = raw.allowedFontWeights[i];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 100 || v > 1000) {
+        throw new RangeError(`${path}.allowedFontWeights[${i}] must be in [100, 1000]`);
+      }
+    }
+    hasExpectation = true;
+  }
+  if (raw.minLineHeightRatio !== undefined) {
+    if (typeof raw.minLineHeightRatio !== 'number' || !Number.isFinite(raw.minLineHeightRatio) || raw.minLineHeightRatio <= 0 || raw.minLineHeightRatio > 10) {
+      throw new RangeError(`${path}.minLineHeightRatio must be in (0, 10]`);
+    }
+    hasExpectation = true;
+  }
+  if (raw.maxLineHeightRatio !== undefined) {
+    if (typeof raw.maxLineHeightRatio !== 'number' || !Number.isFinite(raw.maxLineHeightRatio) || raw.maxLineHeightRatio <= 0 || raw.maxLineHeightRatio > 10) {
+      throw new RangeError(`${path}.maxLineHeightRatio must be in (0, 10]`);
+    }
+    hasExpectation = true;
+  }
+  if (
+    raw.minLineHeightRatio !== undefined &&
+    raw.maxLineHeightRatio !== undefined &&
+    (raw.minLineHeightRatio as number) > (raw.maxLineHeightRatio as number)
+  ) {
+    throw new RangeError(`${path}.minLineHeightRatio must not exceed maxLineHeightRatio`);
+  }
+  if (raw.tolerance !== undefined) {
+    assertNonNegativeFinite(raw.tolerance, `${path}.tolerance`);
+  }
+  if (raw.unit !== undefined) {
+    if (typeof raw.unit !== 'string' || !UNITS.has(raw.unit)) {
+      throw new RangeError(`${path}.unit must be px, dp or pt`);
+    }
+    if (raw.platform === undefined) {
+      throw new RangeError(`${path}.unit requires an explicit ${path}.platform`);
+    }
+    const expectedUnit = defaultUnitForPlatform(raw.platform as PlatformKind);
+    if (raw.unit !== expectedUnit) {
+      throw new RangeError(`${path}.unit must be ${expectedUnit} for ${raw.platform}`);
+    }
+  }
+  if (!hasExpectation) {
+    throw new RangeError(`${path} must specify at least one font-size, weight, or line-height expectation`);
+  }
+}
+
 function parseConventions(raw: unknown, path: string): SiteConventionsSpec | undefined {
-  assertRecordKeys(raw, path, ['drawerActions', 'modalActions', 'formLabels']);
+  assertRecordKeys(raw, path, ['drawerActions', 'modalActions', 'formLabels', 'typographyRoles']);
   let drawerActions: ActionBarConventionRule | undefined;
   let modalActions: ActionBarConventionRule | undefined;
   let formLabels: FormLabelsConventionRule | undefined;
+  let typographyRoles: TypographyRoleConventionRule[] | undefined;
   if (raw.drawerActions !== undefined) {
     validateActionBarConvention(raw.drawerActions, `${path}.drawerActions`);
     drawerActions = raw.drawerActions;
@@ -387,13 +499,32 @@ function parseConventions(raw: unknown, path: string): SiteConventionsSpec | und
     validateFormLabelsConvention(raw.formLabels, `${path}.formLabels`);
     formLabels = raw.formLabels;
   }
-  if (drawerActions === undefined && modalActions === undefined && formLabels === undefined) {
+  if (raw.typographyRoles !== undefined) {
+    if (!Array.isArray(raw.typographyRoles) || raw.typographyRoles.length > 128) {
+      throw new TypeError(`${path}.typographyRoles must be an array of at most 128 rules`);
+    }
+    if (raw.typographyRoles.length > 0) {
+      typographyRoles = [];
+      for (let i = 0; i < raw.typographyRoles.length; i++) {
+        const entry = raw.typographyRoles[i];
+        validateTypographyRoleConvention(entry, `${path}.typographyRoles[${i}]`);
+        typographyRoles.push(entry);
+      }
+    }
+  }
+  if (
+    drawerActions === undefined &&
+    modalActions === undefined &&
+    formLabels === undefined &&
+    typographyRoles === undefined
+  ) {
     return undefined;
   }
   return {
     ...(drawerActions !== undefined ? { drawerActions } : {}),
     ...(modalActions !== undefined ? { modalActions } : {}),
     ...(formLabels !== undefined ? { formLabels } : {}),
+    ...(typographyRoles !== undefined ? { typographyRoles } : {}),
   };
 }
 

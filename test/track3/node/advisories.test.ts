@@ -378,7 +378,7 @@ describe('L3 Signals S1-S10, Scoped T2->T3 Proof Exemption & 4,096 Pixel Cap (Bl
     expect(app?.ruleSkips).toContainEqual({ id: 'S9', reason: 'surface-not-applicable' });
 
     expect(Object.keys(AI_SLOP_SIGNAL_CATALOG)).toHaveLength(10);
-    expect(Object.keys(CRAFT_ADVISORY_CATALOG)).toHaveLength(3);
+    expect(Object.keys(CRAFT_ADVISORY_CATALOG)).toHaveLength(6);
   });
 });
 

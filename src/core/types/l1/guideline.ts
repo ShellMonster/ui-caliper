@@ -40,6 +40,17 @@ export type GuidelineItem = GuidelineBase & ({
     readonly rectangleDistance?: number;
   };
   readonly selectors: readonly string[];
+} | {
+  readonly reference: 'typography';
+  readonly referenceValue: number;
+  readonly reviewSides?: never;
+  readonly measured: {
+    readonly fontSize: number;
+    readonly lineHeight?: number;
+    readonly lineHeightRatio?: number;
+    readonly script: 'cjk' | 'latin' | 'mixed' | 'other';
+  };
+  readonly selectors: readonly string[];
 });
 
 export interface GuidelineAnalysis {

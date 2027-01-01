@@ -67,6 +67,8 @@ export const atomCheck = record(
     wrappedLineCount: count,
     fontSizePx: finite,
     fontWeight: finite,
+    lineHeightPx: finite,
+    lineCount: count,
     textColorRgb: rgb,
     visualBelowGapPx: finite,
     textRightPx: finite,

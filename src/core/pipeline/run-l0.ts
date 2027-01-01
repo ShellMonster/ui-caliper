@@ -13,12 +13,14 @@ import { mergeAdditionalFindings } from '../rails/score.js';
 import { RULE_CATALOG } from '../rule-catalog.js';
 import { analyzeSpacingAndGeometry } from '../rules/spacing/analyze.js';
 import { buildFrameAtomSpatialIndex } from '../rules/spacing/context.js';
+import { analyzeTypographyRules } from '../rules/typography/run.js';
 import type { RailGridAnalysis } from '../types/analysis.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { LayoutFinding } from '../types/l0/finding.js';
 import type { TruncationDiagnostics } from '../types/l0/metrics.js';
 import type { RailGridResult } from '../types/l0/rail.js';
 import type { OpticalDisabledReason, OpticalOcclusionSkip } from '../types/paint.js';
+import type { TypographyCoverage, TypographySample, TypographyUnit } from '../types/typography.js';
 import { mergeSafeAreaInsets, type PreparedPipelineContext } from './prepare.js';
 
 export interface L0StageResult {
@@ -33,6 +35,8 @@ export interface L0StageResult {
   readonly domTruncation?: TruncationDiagnostics;
   readonly mergedFindingsDropped: number;
   readonly resolvedSafeArea: ResolvedSafeArea;
+  readonly typographySamples: readonly TypographySample[];
+  readonly typographyCoverage: TypographyCoverage;
   readonly optical: {
     readonly executed: boolean;
     readonly disabledReason?: OpticalDisabledReason;
@@ -369,6 +373,22 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
     }
   }
 
+  const typoStart = performance.now();
+  const typoRes = analyzeTypographyRules({
+    retainedAtoms,
+    typographySamples: input.typographySamples,
+    typographyTruncated: input.typographyTruncated,
+    platform,
+    unit: unit as TypographyUnit,
+    lang,
+    scopeId: input.scopeId ?? input.extendedContext?.scopes[0]?.id ?? 'doc:0',
+    ...(input.typographySamples !== undefined ? { probeVerdictsOut: input.probeVerdictsOut } : {}),
+  });
+  totalAnalysisMs = Math.round((totalAnalysisMs + (performance.now() - typoStart)) * 100) / 100;
+  if (typoRes.findings.length > 0) {
+    merge(typoRes.findings);
+  }
+
   return {
     rawAnalysis,
     analysis,
@@ -381,6 +401,8 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
     domTruncation,
     mergedFindingsDropped,
     resolvedSafeArea,
+    typographySamples: typoRes.samples,
+    typographyCoverage: typoRes.coverage,
     optical: {
       executed: opticalExecuted,
       disabledReason: opticalDisabledReason,

@@ -14,6 +14,7 @@ import type {
   SafeAreaEvidenceSource,
 } from '../../core/types/bounds.js';
 import type { OpticalDisabledReason, OpticalOcclusionSkip } from '../../core/types/paint.js';
+import type { TypographyDisabledReason } from '../../core/types/typography.js';
 
 export { formatConfidenceScoreLabel };
 
@@ -86,6 +87,15 @@ export interface ViewCoverageSummary {
     readonly skippedTruncated: number | null;
     readonly insufficientEvidence: number | null;
     readonly occludedAtoms: readonly OpticalOcclusionSkip[];
+    readonly label: string;
+  };
+  readonly typography?: {
+    readonly state: 'measured' | 'not-run' | 'unknown';
+    readonly disabledReason?: TypographyDisabledReason;
+    readonly samplesCollected: number | null;
+    readonly samplesRetained: number | null;
+    readonly truncated: boolean | null;
+    readonly rolesCovered: readonly string[];
     readonly label: string;
   };
   readonly hasLimitations: boolean;

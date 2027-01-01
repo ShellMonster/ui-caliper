@@ -1,4 +1,5 @@
 import type { CoordUnit, LayoutDirection, PlatformKind } from '../base.js';
+import type { TypographySemanticRole } from '../typography.js';
 
 /** Exact metadata match only. Selectors are never executed. */
 export type LayoutScope =
@@ -89,10 +90,27 @@ export interface FormLabelsConventionRule {
   readonly colon?: FormLabelColonPolicy;
 }
 
+export interface TypographyRoleConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope?: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly role: TypographySemanticRole;
+  readonly allowedFontSizes?: readonly number[];
+  readonly minFontSize?: number;
+  readonly maxFontSize?: number;
+  readonly allowedFontWeights?: readonly number[];
+  readonly minLineHeightRatio?: number;
+  readonly maxLineHeightRatio?: number;
+  readonly tolerance?: number;
+  readonly unit?: CoordUnit;
+}
+
 export interface SiteConventionsSpec {
   readonly drawerActions?: ActionBarConventionRule;
   readonly modalActions?: ActionBarConventionRule;
   readonly formLabels?: FormLabelsConventionRule;
+  readonly typographyRoles?: readonly TypographyRoleConventionRule[];
 }
 
 export type TokenViolation = Readonly<{
@@ -123,7 +141,7 @@ export interface PassedSpecProof {
   readonly ruleId: string;
   readonly atomIds: readonly string[];
   readonly state: 'passed';
-  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius';
+  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius' | 'fontSize';
   readonly value: number | string;
 }
 

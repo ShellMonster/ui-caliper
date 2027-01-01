@@ -82,6 +82,15 @@ export function renderCoveragePanel(summary: ViewCoverageSummary, lang: ReportLa
       <div class="cov-item ${geoWarn ? 'cov-warn' : ''}"><span>${en ? 'Geometry' : '几何检测'}:</span> ${escapeHtml(summary.geometry.label)}</div>
       <div class="cov-item ${safeAreaWarn ? 'cov-warn' : ''}"><span>${en ? 'Safe Area' : '安全区'}:</span> ${escapeHtml(summary.safeArea.label)}</div>
       <div class="cov-item ${opticalWarn ? 'cov-warn' : ''}"><span>${en ? 'Optical' : '光学检测'}:</span> ${escapeHtml(summary.optical.label)}</div>
+      ${
+        summary.typography
+          ? `<div class="cov-item ${summary.typography.state !== 'measured' ? 'cov-warn' : ''}"><span>${en ? 'Typography' : '字号采集'}:</span> ${escapeHtml(summary.typography.label)}${
+              summary.typography.rolesCovered.length > 0
+                ? ` · ${escapeHtml(summary.typography.rolesCovered.slice(0, 8).join(', '))}`
+                : ''
+            }</div>`
+          : ''
+      }
     </div>
     ${occludedHtml}
     ${notesHtml}

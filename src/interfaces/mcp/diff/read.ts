@@ -294,6 +294,26 @@ function validateCoverage(cov: unknown, path: string): void {
   ) {
     throw new McpInvalidParamsError(`${path}.optical.contrastPassedAtomIds must be a string array`);
   }
+  if (cov.typography !== undefined) {
+    if (!isRecord(cov.typography)) {
+      throw new McpInvalidParamsError(`${path}.typography must be an object`);
+    }
+    if (cov.typography.state !== 'measured' && cov.typography.state !== 'not-run') {
+      throw new McpInvalidParamsError(`${path}.typography.state must be "measured" or "not-run"`);
+    }
+    if (
+      typeof cov.typography.samplesCollected !== 'number' ||
+      !Number.isInteger(cov.typography.samplesCollected) ||
+      cov.typography.samplesCollected < 0 ||
+      typeof cov.typography.samplesRetained !== 'number' ||
+      !Number.isInteger(cov.typography.samplesRetained) ||
+      cov.typography.samplesRetained < 0
+    ) {
+      throw new McpInvalidParamsError(
+        `${path}.typography sample counts must be non-negative integers`,
+      );
+    }
+  }
 }
 
 function assertFullReportViews(parsed: unknown): readonly ScanView[] {

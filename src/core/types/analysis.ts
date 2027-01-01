@@ -10,6 +10,7 @@ import type { SpecViolation } from './l2/spec.js';
 import type { AdvisoryResult } from './l3/advisory.js';
 import type { LayerMeta } from './scope.js';
 import type { PageDomMeta } from './signals.js';
+import type { TypographySample } from './typography.js';
 
 /**
  * Platform-agnostic raw snapshot produced by any Web / iOS / Android / macOS capture adapter.
@@ -38,6 +39,10 @@ export interface CaptureSnapshot {
   readonly rawScreenshotPng?: Buffer;
   readonly stats?: Partial<PerfStats>;
   readonly deviceInfo?: DeviceInfo;
+  /** Sidecar typography samples collected in the same bounded traversal (never inflates VisualAtom[]). */
+  readonly typographySamples?: readonly TypographySample[];
+  /** True when typography sampling exceeded MAX_TYPOGRAPHY_SAMPLES or traversal budget. */
+  readonly typographyTruncated?: boolean;
 }
 
 export interface RailGridAnalysis extends RailGridResult {

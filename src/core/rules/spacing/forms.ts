@@ -197,7 +197,10 @@ export function checkFormLabelControlMisalign(
   const { canonicalAtoms, canonicalIndex, lang, unit } = session;
   const ancestorCache = new Map<readonly string[], ReadonlySet<string>>();
   const labelAtoms = canonicalAtoms.filter((a) => a.subKind === 'label');
-  if (labelAtoms.length === 0 || fieldAtoms.length === 0) return;
+  if (labelAtoms.length === 0) return;
+
+  const matchedLabelIds = new Set<string>();
+  const runFieldLoop = fieldAtoms.length > 0;
 
   interface LabelFieldPair {
     readonly label: VisualAtom;
@@ -206,6 +209,7 @@ export function checkFormLabelControlMisalign(
   }
   const pairsByRegion = new Map<string, LabelFieldPair[]>();
 
+  if (runFieldLoop) {
   const groupKeyFor = (atom: VisualAtom, rtl: boolean) =>
     JSON.stringify([atom.regionId, atom.fixedOverlayGroupId ?? '', rtl]);
   const fieldsById = new Map<string, VisualAtom>();
@@ -264,6 +268,7 @@ export function checkFormLabelControlMisalign(
     }
     const bestField = search.best;
     if (!bestField) continue;
+    matchedLabelIds.add(lbl.id);
     const gapX =
       !bestField.isRtl && lbl.textRightPx !== undefined
         ? round2(bestField.field.rect.left - lbl.textRightPx)
@@ -341,6 +346,95 @@ export function checkFormLabelControlMisalign(
           'form-gap',
         );
       }
+    }
+  }
+  }
+
+  // Key-value row first-line alignment extension:
+  // Catches single-line left label (e.g. 20pt top-aligned) beside a tall chip/button (e.g. 48dp centered)
+  // or multi-line static value when first-line midY/baseline diverges significantly.
+  const kvRightAtoms = canonicalAtoms.filter(
+    (a) =>
+      a.subKind === 'button' ||
+      a.subKind === 'pill' ||
+      a.controlTag === 'chip' ||
+      (a.subKind === 'label' && (a.lineCount ?? a.wrappedLineCount ?? 1) >= 2) ||
+      (a.kind === 'heading' && (a.lineCount ?? a.wrappedLineCount ?? 1) >= 2),
+  );
+  if (kvRightAtoms.length === 0) return;
+
+  for (const lbl of labelAtoms) {
+    if (session.isFindingsFull()) break;
+    if (matchedLabelIds.has(lbl.id)) continue;
+    if ((lbl.lineCount ?? lbl.wrappedLineCount ?? 1) > 1 || lbl.rect.height > 36) continue;
+
+    let best: VisualAtom | undefined;
+    let bestGapX = Number.POSITIVE_INFINITY;
+    for (const rhs of kvRightAtoms) {
+      if (
+        rhs.id === lbl.id ||
+        rhs.regionId !== lbl.regionId ||
+        (rhs.fixedOverlayGroupId ?? '') !== (lbl.fixedOverlayGroupId ?? '') ||
+        hasAncestorId(lbl, rhs.id, ancestorCache) ||
+        hasAncestorId(rhs, lbl.id, ancestorCache)
+      ) {
+        continue;
+      }
+      const isRtl = lbl.isRtl === true && rhs.isRtl === true;
+      const gapX = round2(isRtl ? lbl.rect.left - rhs.rect.right : rhs.rect.left - lbl.rect.right);
+      if (gapX < 0 || gapX > 64) continue;
+      const minH = Math.min(lbl.rect.height, rhs.rect.height);
+      if (minH <= 0 || verticalOverlap(lbl, rhs) < minH * 0.4) continue;
+      const isTallChipOrBtn =
+        (rhs.subKind === 'button' || rhs.subKind === 'pill' || rhs.controlTag === 'chip') &&
+        rhs.rect.height >= lbl.rect.height + 12;
+      const isMultiLineStatic = (rhs.lineCount ?? rhs.wrappedLineCount ?? 1) >= 2;
+      const hasBothLineRects =
+        Boolean(lbl.textLineRects?.length) && Boolean(rhs.textLineRects?.length);
+      if (!isTallChipOrBtn && !isMultiLineStatic && !hasBothLineRects) continue;
+      if (gapX < bestGapX) {
+        bestGapX = gapX;
+        best = rhs;
+      }
+    }
+    if (!best) continue;
+
+    const lhsLineY = lbl.textLineRects?.[0]?.midY ?? lbl.rect.midY;
+    const rhsLineY = best.textLineRects?.[0]?.midY ?? best.rect.midY;
+    const delta = round2(lhsLineY - rhsLineY);
+    const absDelta = Math.abs(delta);
+    const hasExplicitLineEvidence =
+      Boolean(lbl.textLineRects?.length) && Boolean(best.textLineRects?.length);
+    const isTopAlignedVsTallCentered =
+      !hasExplicitLineEvidence &&
+      best.rect.height >= lbl.rect.height + 12 &&
+      lbl.rect.top <= best.rect.top + 8 &&
+      lbl.rect.bottom <= best.rect.bottom - 6;
+    if (!hasExplicitLineEvidence && !isTopAlignedVsTallCentered) continue;
+    if (absDelta >= 4 && absDelta <= 28) {
+      session.pushFinding(
+        'form-label-control-misalign',
+        'y',
+        absDelta >= 8 ? 'error' : 'warn',
+        lbl,
+        best,
+        delta,
+        pickLang(
+          lang,
+          `键值行首行未对齐：${lbl.label} 与 ${best.label} 首行中线偏差 ${delta > 0 ? `+${delta}` : delta}${unit}`,
+          `Key-value row first-line misalignment: ${lbl.label} first line drifts ${delta > 0 ? `+${delta}` : delta}${unit} from ${best.label}`,
+        ),
+        {
+          kind: 'gap',
+          direction: 'vertical',
+          measuredPx: absDelta,
+          expectedPx: 0,
+          highlightRect: lbl.rect,
+          secondaryRect: best.rect,
+          unit,
+        },
+        'kv-first-line',
+      );
     }
   }
 }

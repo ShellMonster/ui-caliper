@@ -35,6 +35,7 @@ import type { ExtractedPageContext } from '../types/observation.js';
 import type { OpticalOcclusionOverflow } from '../types/paint.js';
 import type { LayerMeta } from '../types/scope.js';
 import type { PageDomMeta } from '../types/signals.js';
+import type { TypographySample } from '../types/typography.js';
 
 export interface CoreAtomAnalysisInput {
   readonly layoutMargins?: LayoutMargins;
@@ -96,6 +97,9 @@ export interface CoreAtomAnalysisInput {
   /** View key and scope id used to scope L2 -> L3 `PassedSpecProof` exemptions. */
   readonly viewKey?: string;
   readonly scopeId?: string;
+  /** Sidecar typography samples collected in the same bounded traversal. */
+  readonly typographySamples?: readonly TypographySample[];
+  readonly typographyTruncated?: boolean;
   /** Optional sink populated with per-target `ProbeVerdict`s when `extendedChecks` is enabled. */
   readonly probeVerdictsOut?: ProbeVerdict[];
 }

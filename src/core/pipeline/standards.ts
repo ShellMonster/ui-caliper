@@ -14,6 +14,7 @@ import type { AnalysisCoverage } from '../types/evidence.js';
 import type { LayoutFinding } from '../types/l0/finding.js';
 import type { GuidelineAnalysis } from '../types/l1/guideline.js';
 import type { SpecViolation } from '../types/l2/spec.js';
+import type { TypographySample } from '../types/typography.js';
 import { mergeSafeAreaInsets, type PreparedPipelineContext } from './prepare.js';
 import type { L0StageResult } from './run-l0.js';
 
@@ -38,6 +39,7 @@ function atomScopeTokens(atom: VisualAtom): string[] {
 function collectRealTokenSamples(
   ctx: PreparedPipelineContext,
   retainedAtoms: readonly VisualAtom[],
+  typographySamples: readonly TypographySample[],
 ): {
   readonly samples: readonly NumericTokenSample[];
   readonly brandColorSamples: readonly BrandColorSample[];
@@ -133,11 +135,38 @@ function collectRealTokenSamples(
     }
   }
 
-  // 2. Font size & control height from retained atoms (preserve full unrounded precision)
+  // 2. Font size from verified text-bearing samples (never from empty cards inheriting CSS font-size!)
+  const fontSizeAtomsSeen = new Set<string>();
+  for (const ts of typographySamples) {
+    if (ts.role === 'excluded-decorative' || ts.ambiguousMixedStyle || ts.isDisabled) continue;
+    if (!Number.isFinite(ts.fontSize) || ts.fontSize <= 0) continue;
+    if (samples.length >= MAX_SAMPLES) {
+      truncated = true;
+      break;
+    }
+    const id = ts.atomId ?? ts.sampleId;
+    const matchedAtom = ts.atomId ? atomById.get(ts.atomId) : undefined;
+    if (ts.atomId) fontSizeAtomsSeen.add(ts.atomId);
+    samples.push({
+      metric: 'fontSize',
+      value: ts.fontSize,
+      atomId: id,
+      scopeTokens: matchedAtom
+        ? atomScopeTokens(matchedAtom)
+        : [id, `selector:${ts.selector}`, ...(ts.regionId ? [`regionId:${ts.regionId}`] : [])],
+    });
+  }
+
+  // Control height from retained atoms + fontSize fallback only for text-bearing non-card atoms
   const byParent = new Map<string, VisualAtom[]>();
   for (const atom of retainedAtoms) {
     const scopeTokens = atomScopeTokens(atom);
+    const hasRealText = Boolean((atom.text ?? '').trim()) || atom.subKind === 'field';
     if (
+      atom.kind !== 'card' &&
+      atom.kind !== 'table' &&
+      hasRealText &&
+      !fontSizeAtomsSeen.has(atom.id) &&
       typeof atom.fontSizePx === 'number' &&
       Number.isFinite(atom.fontSizePx) &&
       atom.fontSizePx > 0
@@ -312,6 +341,8 @@ export function runStandardsStage(
     layoutMargins: input.layoutMargins,
     webTargets: input.webTargets,
     webTargetsTruncated: input.webTargetsTruncated,
+    typographySamples: l0.typographySamples,
+    typographyTruncated: l0.typographyCoverage.truncated,
     atoms: l0.retainedAtoms,
     viewport: input.viewport,
     platform,
@@ -336,6 +367,7 @@ export function runStandardsStage(
   const { samples, brandColorSamples, truncated: tokenSamplesTruncated } = collectRealTokenSamples(
     ctx,
     l0.retainedAtoms,
+    l0.typographySamples,
   );
   const actionBars: ActionBarObservation[] = (input.workspaceFacts?.actionBars ?? []).map((b) => ({
     containerKind: b.containerKind,
@@ -374,6 +406,8 @@ export function runStandardsStage(
     brandColorSamples,
     actionBars,
     formLabels,
+    typographySamples: l0.typographySamples,
+    typographyTruncated: l0.typographyCoverage.truncated,
     tokenTruncated:
       baseTruncated || input.styleFacts?.truncated === true || tokenSamplesTruncated,
     conventionsTruncated: baseTruncated || input.workspaceFacts?.truncated === true,

@@ -1,5 +1,6 @@
 import type { LayoutDirection, PlatformKind, ReportLang } from '../types/base.js';
 import type { PixelImage } from '../png-codec.js';
+import type { TypographySample } from '../types/typography.js';
 import type {
   AdvisoryItemBase,
   AdvisoryProfile,
@@ -30,7 +31,7 @@ export interface SpecExemptionProof {
   readonly ruleId: string;
   readonly atomIds: readonly string[];
   readonly state: 'passed';
-  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius';
+  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius' | 'fontSize';
   readonly value: number | string;
   /** Explicit scope kind; defaults to `'element'`. Only `'frame-backdrop'` may exempt raw frame pixels. */
   readonly scopeKind?: 'element' | 'frame-backdrop';
@@ -236,6 +237,7 @@ export interface AnalyzeAdvisoriesInput {
   readonly lang?: ReportLang;
   readonly styles?: StandardsStyleFacts;
   readonly workspace?: StandardsWorkspaceFacts;
+  readonly typographySamples?: readonly TypographySample[];
   /** Already-decoded frame image (borrowed read-only; L3 never requests extra screenshots). */
   readonly pixels?: PixelImage;
   /** Verified passed L2 proofs used for narrow sample exemption before recomputing signals. */

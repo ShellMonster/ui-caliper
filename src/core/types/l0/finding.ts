@@ -12,6 +12,7 @@ import type {
   SafeAreaEvidenceSource,
 } from '../bounds.js';
 import type { CssRootCauseHint } from './extensions.js';
+import type { TypographySemanticRole, TypographyUnit } from '../typography.js';
 
 export type { FindingRule };
 
@@ -118,6 +119,16 @@ export interface FindingEvidenceHint {
   readonly limitations?: readonly RuleLimitationKey[];
 }
 
+export interface TypographyFindingMetrics {
+  readonly measuredFontSize: number;
+  readonly expectedFontSize?: number;
+  readonly measuredHeightOrLineHeight?: number;
+  readonly expectedMinHeightOrLineHeight?: number;
+  readonly role?: TypographySemanticRole;
+  readonly sampleId?: string;
+  readonly unit: TypographyUnit;
+}
+
 export interface LayoutFinding {
   readonly id: string;
   readonly rule: FindingRule;
@@ -136,6 +147,8 @@ export interface LayoutFinding {
   readonly opticalMetrics?: OpticalV2Metrics;
   /** Geometric spacing/padding/overlap/safe-area metadata for redline rendering & reporting. */
   readonly spacingMetrics?: SpacingAnnotation;
+  /** Measured font-size / line-box metrics for typography L0 findings. */
+  readonly typographyMetrics?: TypographyFindingMetrics;
   /** Deterministic CSS root-cause hint attached when `rootCause: true`. */
   readonly rootCause?: CssRootCauseHint;
   /** Coverage/action witness ID linking this finding to its `ProbeVerdict`. */

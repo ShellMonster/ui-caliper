@@ -26,6 +26,19 @@ export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): st
     const smUnit = f.spacingMetrics?.unit ?? unit;
     return `${f.id} sticky-clip:${f.spacingMetrics?.direction ?? ''} (${f.deltaPx}${smUnit})`;
   }
+  if (f.typographyMetrics) {
+    const tm = f.typographyMetrics;
+    const tmUnit = tm.unit;
+    if (f.rule === 'peer-font-size-drift' && tm.expectedFontSize !== undefined) {
+      return `${f.id} ${tm.measuredFontSize}${tmUnit} vs ${tm.expectedFontSize}${tmUnit} (${sign}${tmUnit})`;
+    }
+    if (f.rule === 'heading-size-inversion' && tm.expectedFontSize !== undefined) {
+      return `${f.id} H:${tm.measuredFontSize}${tmUnit} vs ${tm.expectedFontSize}${tmUnit} (${sign}${tmUnit})`;
+    }
+    if (f.rule === 'text-line-box-cramped' && tm.measuredHeightOrLineHeight !== undefined && tm.expectedMinHeightOrLineHeight !== undefined) {
+      return `${f.id} LH:${tm.measuredHeightOrLineHeight}<${tm.expectedMinHeightOrLineHeight}${tmUnit}`;
+    }
+  }
   if (f.rule === 'icon-text-contact') {
     const gap = f.opticalMetrics?.iconTextRowGap;
     const gapUnit = f.opticalMetrics?.unit ?? unit;

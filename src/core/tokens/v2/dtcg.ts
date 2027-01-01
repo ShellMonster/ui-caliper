@@ -7,10 +7,9 @@ export const MAX_DTCG_TOKENS = 4_096;
 export const MAX_DTCG_EXPANSIONS = 8_192;
 
 const FORBIDDEN_KEYS = FORBIDDEN_OBJECT_KEYS;
-const SUPPORTED_TYPES: ReadonlySet<string> = new Set(['dimension', 'color']);
+const SUPPORTED_TYPES: ReadonlySet<string> = new Set(['dimension', 'color', 'typography']);
 const SUPPORTED_DIM_UNITS: ReadonlySet<string> = new Set(['px', 'rem']);
 const UNSUPPORTED_COMPOSITE_TYPES: ReadonlySet<string> = new Set([
-  'typography',
   'shadow',
   'border',
   'transition',
@@ -38,6 +37,13 @@ export type ResolvedDtcgToken =
       alpha: number;
       /** Lowercase `#rrggbb` when opaque (`alpha === 1`), or `#rrggbbaa` when `alpha < 1`. */
       hex: string;
+    }>
+  | Readonly<{
+      path: string;
+      type: 'typography';
+      fontSize: Readonly<{ value: number; unit: 'px' | 'rem' }>;
+      fontWeight?: number;
+      lineHeight?: number | Readonly<{ value: number; unit: 'px' | 'rem' }>;
     }>;
 
 export interface ParsedDtcgTokens {
@@ -313,7 +319,7 @@ export function parseDtcgTokens(raw: unknown): ParsedDtcgTokens {
       }
       if (UNSUPPORTED_COMPOSITE_TYPES.has(node.$type) || !SUPPORTED_TYPES.has(node.$type)) {
         throw new RangeError(
-          `Unsupported DTCG token $type "${node.$type}" at "${curPath}" (supported: dimension, color)`,
+          `Unsupported DTCG token $type "${node.$type}" at "${curPath}" (supported: dimension, color, typography)`,
         );
       }
       currentType = node.$type;
@@ -469,8 +475,79 @@ export function parseDtcgTokens(raw: unknown): ParsedDtcgTokens {
         }
         if (inheritedType === 'dimension') {
           resolved = parseDimensionValue(rawVal, entry.path);
-        } else {
+        } else if (inheritedType === 'color') {
           resolved = parseColorValue(rawVal, entry.path);
+        } else {
+          if (!isPlainObject(rawVal)) {
+            throw new TypeError(`DTCG 2025.10 typography $value at "${entry.path}" must be a plain object`);
+          }
+          const allowedTypoKeys = new Set(['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight']);
+          for (const key of Object.keys(rawVal)) {
+            if (FORBIDDEN_KEYS.has(key)) {
+              throw new TypeError(`Forbidden prototype key "${key}" at ${entry.path}.$value`);
+            }
+            if (!allowedTypoKeys.has(key)) {
+              throw new TypeError(`Unknown typography property "${key}" at ${entry.path}.$value`);
+            }
+          }
+          if (!Object.hasOwn(rawVal, 'fontSize')) {
+            throw new TypeError(`DTCG typography token at "${entry.path}" requires "fontSize"`);
+          }
+          const fsAlias = extractAliasTargetSegments(rawVal.fontSize, `${entry.path}.$value.fontSize`);
+          let fontSize: { value: number; unit: 'px' | 'rem' };
+          if (fsAlias !== null) {
+            const fsRes = resolveEntry(fsAlias, stack);
+            hopDepth = Math.max(hopDepth, fsRes.hopDepth + 1);
+            if (fsRes.token.type !== 'dimension') {
+              throw new TypeError(
+                `DTCG typography fontSize reference at "${entry.path}" must resolve to a dimension token`,
+              );
+            }
+            fontSize = { value: fsRes.token.value, unit: fsRes.token.unit };
+          } else {
+            const fsParsed = parseDimensionValue(rawVal.fontSize, `${entry.path}.$value.fontSize`);
+            fontSize = { value: fsParsed.value, unit: fsParsed.unit };
+          }
+          if (fontSize.value <= 0) {
+            throw new RangeError(`DTCG typography fontSize at "${entry.path}" must be > 0`);
+          }
+          let fontWeight: number | undefined;
+          if (rawVal.fontWeight !== undefined) {
+            if (typeof rawVal.fontWeight === 'number') {
+              if (!Number.isFinite(rawVal.fontWeight) || rawVal.fontWeight < 100 || rawVal.fontWeight > 1000) {
+                throw new RangeError(`DTCG typography fontWeight at "${entry.path}" must be in [100, 1000]`);
+              }
+              fontWeight = rawVal.fontWeight;
+            } else if (rawVal.fontWeight === 'normal') {
+              fontWeight = 400;
+            } else if (rawVal.fontWeight === 'bold') {
+              fontWeight = 700;
+            } else {
+              throw new TypeError(`Invalid DTCG typography fontWeight at "${entry.path}"`);
+            }
+          }
+          let lineHeight: number | { value: number; unit: 'px' | 'rem' } | undefined;
+          if (rawVal.lineHeight !== undefined) {
+            if (typeof rawVal.lineHeight === 'number') {
+              if (!Number.isFinite(rawVal.lineHeight) || rawVal.lineHeight <= 0 || rawVal.lineHeight > 10) {
+                throw new RangeError(`DTCG typography lineHeight ratio at "${entry.path}" must be in (0, 10]`);
+              }
+              lineHeight = rawVal.lineHeight;
+            } else {
+              const lhParsed = parseDimensionValue(rawVal.lineHeight, `${entry.path}.$value.lineHeight`);
+              if (lhParsed.value <= 0) {
+                throw new RangeError(`DTCG typography lineHeight dimension at "${entry.path}" must be > 0`);
+              }
+              lineHeight = { value: lhParsed.value, unit: lhParsed.unit };
+            }
+          }
+          resolved = {
+            path: entry.path,
+            type: 'typography',
+            fontSize,
+            ...(fontWeight !== undefined ? { fontWeight } : {}),
+            ...(lineHeight !== undefined ? { lineHeight } : {}),
+          };
         }
       }
     }

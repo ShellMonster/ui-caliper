@@ -4,6 +4,8 @@ import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
 import { SCOPE_KEYS, validateDirection } from './spec-validation.js';
 import { evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
+import { round2 } from './geometry.js';
+import type { TypographySample } from './types/typography.js';
 import type { RailGridAnalysis } from './types/analysis.js';
 import type { VisualAtom } from './types/atom.js';
 import type { CoordUnit, LayoutDirection, PlatformKind, ReportLang } from './types/base.js';
@@ -58,6 +60,8 @@ interface Context {
   readonly layoutMargins?: LayoutMargins;
   readonly webTargets?: readonly VisualAtom[];
   readonly webTargetsTruncated?: boolean;
+  readonly typographySamples?: readonly TypographySample[];
+  readonly typographyTruncated?: boolean;
   readonly atoms: readonly VisualAtom[];
   readonly viewport: { width: number; height: number };
   readonly platform: PlatformKind;
@@ -307,6 +311,104 @@ function evaluateBody(ctx: Context, main: () => Body, pane: BoxRect, covered: Co
   return { items };
 }
 
+function evaluateWebReadableFontSize(ctx: Context): RuleResult {
+  const samples = ctx.typographySamples;
+  if (!samples || samples.length === 0) return { skipReason: 'missing-typography-telemetry' };
+  const rule = GUIDELINE_CATALOG['web-minimum-readable-font-size'];
+  const { platform: _p, profile: _pr, message, exceptions, ...meta } = rule;
+  const items: GuidelineItem[] = [];
+  let truncated = ctx.typographyTruncated ? 1 : 0;
+  let eligible = 0;
+
+  for (const s of samples) {
+    if (
+      s.role === 'excluded-decorative' ||
+      s.isFootnote ||
+      s.isDisabled ||
+      s.ambiguousMixedStyle ||
+      !Number.isFinite(s.fontSize) ||
+      s.fontSize <= 0
+    ) {
+      continue;
+    }
+    eligible++;
+    const isCjk = s.script === 'cjk';
+    const minPx = isCjk ? 12 : 11;
+    if (s.fontSize < minPx - 1e-6) {
+      if (items.length >= MAX_GUIDELINE_ITEMS) {
+        truncated++;
+        continue;
+      }
+      items.push({
+        ...meta,
+        scope: s.regionId ?? 'main',
+        referenceValue: minPx,
+        measured: { fontSize: s.fontSize, script: s.script },
+        atomIds: [s.atomId ?? s.sampleId],
+        selectors: [s.selector],
+        message: message[ctx.lang],
+        exceptions: exceptions[ctx.lang],
+      });
+    }
+  }
+  if (eligible === 0) return { skipReason: 'no-readable-text-samples' };
+  return { items, ...(truncated > 0 ? { truncated } : {}) };
+}
+
+function evaluateProseLineHeight(ctx: Context): RuleResult {
+  const samples = ctx.typographySamples;
+  if (!samples || samples.length === 0) return { skipReason: 'missing-typography-telemetry' };
+  const rule = GUIDELINE_CATALOG['prose-line-height-and-measure'];
+  const { platform: _p, profile: _pr, message, exceptions, ...meta } = rule;
+  const items: GuidelineItem[] = [];
+  let truncated = ctx.typographyTruncated ? 1 : 0;
+  let eligible = 0;
+
+  for (const s of samples) {
+    if (
+      s.role !== 'body-prose' ||
+      s.isDisabled ||
+      s.ambiguousMixedStyle ||
+      (s.lineCount ?? 1) < 2 ||
+      !Number.isFinite(s.fontSize) ||
+      s.fontSize <= 0 ||
+      s.lineHeight === undefined ||
+      !Number.isFinite(s.lineHeight) ||
+      s.lineHeight <= 0
+    ) {
+      continue;
+    }
+    eligible++;
+    const ratio = s.lineHeight / s.fontSize;
+    const isCjkLike = s.script === 'cjk' || s.script === 'mixed';
+    const minRatio = isCjkLike ? 1.45 : 1.35;
+    const maxRatio = 2.2;
+    if (ratio < minRatio - 1e-6 || ratio > maxRatio + 1e-6) {
+      if (items.length >= MAX_GUIDELINE_ITEMS) {
+        truncated++;
+        continue;
+      }
+      items.push({
+        ...meta,
+        scope: s.regionId ?? 'main',
+        referenceValue: ratio < minRatio ? minRatio : maxRatio,
+        measured: {
+          fontSize: s.fontSize,
+          lineHeight: s.lineHeight,
+          lineHeightRatio: round2(ratio),
+          script: s.script,
+        },
+        atomIds: [s.atomId ?? s.sampleId],
+        selectors: [s.selector],
+        message: message[ctx.lang],
+        exceptions: exceptions[ctx.lang],
+      });
+    }
+  }
+  if (eligible === 0) return { skipReason: 'no-prose-samples' };
+  return { items, ...(truncated > 0 ? { truncated } : {}) };
+}
+
 function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, 'off'>,
   main: () => Body, viewport: BoxRect, pane: BoxRect, covered: CoveredEdges): GuidelineAnalysis {
   const actual = PLATFORM_PROFILES[ctx.platform];
@@ -363,6 +465,20 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
     // A card-only Android view has no spacing candidates. Keep its body-only coverage.
     if (ctx.platform !== 'android' || atoms.some(a => a.kind === 'control' && !a.isDisabled && a.subKind !== 'label')) {
       add(rule.id, gap ? { skipReason: gap } : evaluateTargets(rule, atoms, viewport, ctx.lang));
+    }
+  }
+  if (ctx.platform === 'web' && ctx.typographySamples !== undefined) {
+    const webTruncated =
+      ctx.webTargetsTruncated === true ||
+      ctx.samplingTruncated ||
+      ctx.coverage.geometry.truncated ||
+      ctx.coverage.atoms.truncated > 0;
+    if (webTruncated) {
+      add('web-minimum-readable-font-size', { skipReason: 'candidates-truncated' });
+      add('prose-line-height-and-measure', { skipReason: 'candidates-truncated' });
+    } else {
+      add('web-minimum-readable-font-size', evaluateWebReadableFontSize(ctx));
+      add('prose-line-height-and-measure', evaluateProseLineHeight(ctx));
     }
   }
   const reason = ruleSkips.find(s => s.skipReason === 'missing-measured-hit-rect') ?? ruleSkips[0];

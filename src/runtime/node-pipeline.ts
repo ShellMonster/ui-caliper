@@ -116,6 +116,12 @@ export async function analyzeCaptureSnapshot(
     spacingOptions: options.spacingOptions,
     checkPillOptical: options.checkPillOptical ?? true,
     pillOpticalOptions: options.pillOpticalOptions,
+    ...(snapshot.typographySamples !== undefined
+      ? { typographySamples: snapshot.typographySamples }
+      : {}),
+    ...(snapshot.typographyTruncated !== undefined
+      ? { typographyTruncated: snapshot.typographyTruncated }
+      : {}),
   });
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;

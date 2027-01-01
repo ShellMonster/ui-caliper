@@ -219,7 +219,7 @@ const breakWitnessCheck = record({
   kind: oneOf('break'),
   frameId: nonEmptyString,
   subject: paintRefCheck,
-  token: oneOf('date', 'number', 'currency', 'semver'),
+  token: oneOf('date', 'number', 'currency', 'semver', 'unit-quantity'),
   length: boundedCount(MAX_WIRE_BREAK_LEN),
   offset: boundedCount(MAX_WIRE_BREAK_LEN),
   lines: array(box, MAX_BREAK_LINES),

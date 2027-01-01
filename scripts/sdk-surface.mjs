@@ -50,9 +50,9 @@ if (process.argv.includes('--capture')) {
   for (const key of ['values', 'types', 'coreRules', 'extendedOnlyRules', 'rules', 'guidelineKeys']) {
     assert.deepEqual(report[key], want[key], 'public-api ' + key);
   }
-  assert.equal(report.coreRules.length, 42);
+  assert.equal(report.coreRules.length, 45);
   assert.equal(report.extendedOnlyRules.length, 4);
-  assert.equal(report.rules.length, 46);
+  assert.equal(report.rules.length, 49);
   assert.deepEqual(Object.keys(sdk.RULE_CATALOG).sort(), [...report.rules].sort());
 
   // Strict TypeScript consumer compile check against unified v0.9.0 SDK surface

@@ -266,8 +266,20 @@ function resolveUniformOpaqueTextStyle(
   if (st.backgroundImage && st.backgroundImage !== 'none') return {};
 
   let agreedRgb: readonly [number, number, number] | undefined;
-  let minFontSize = Number.POSITIVE_INFINITY;
-  let firstFontWeight: number | undefined;
+  let dominantChars = -1;
+  let dominantFontSize: number | undefined;
+  let dominantFontWeight: number | undefined;
+  let minSeenFontSize = Number.POSITIVE_INFINITY;
+  let maxSeenFontSize = 0;
+  const hostCharCounts = new Map<Element, number>();
+  if (textNodes && textNodes.length > 0) {
+    for (let i = 0; i < textNodes.length; i++) {
+      const parent = textNodes[i].parentElement;
+      if (!parent) continue;
+      const len = (textNodes[i].nodeValue ?? '').trim().length;
+      hostCharCounts.set(parent, (hostCharCounts.get(parent) ?? 0) + len);
+    }
+  }
   const checkedVisualAncestors = new Set<Element>();
 
   for (let i = 0; i < hosts.length; i++) {
@@ -289,10 +301,18 @@ function resolveUniformOpaqueTextStyle(
       return {};
     }
     const fs = Number.parseFloat(hs.fontSize);
-    if (Number.isFinite(fs) && fs > 0 && fs < minFontSize) minFontSize = fs;
-    if (firstFontWeight === undefined) {
-      const fw = Number.parseInt(hs.fontWeight, 10);
-      if (Number.isFinite(fw)) firstFontWeight = fw;
+    const fw = Number.parseInt(hs.fontWeight, 10);
+    if (Number.isFinite(fs) && fs > 0) {
+      if (fs < minSeenFontSize) minSeenFontSize = fs;
+      if (fs > maxSeenFontSize) maxSeenFontSize = fs;
+      const weightChars = hostCharCounts.get(host) ?? 0;
+      if (weightChars > dominantChars || dominantFontSize === undefined) {
+        dominantChars = weightChars;
+        dominantFontSize = fs;
+        dominantFontWeight = Number.isFinite(fw) ? fw : undefined;
+      }
+    } else if (dominantFontWeight === undefined && Number.isFinite(fw)) {
+      dominantFontWeight = fw;
     }
 
     // Check EVERY text host and EVERY ancestor all the way up through documentElement (<html>)
@@ -326,8 +346,12 @@ function resolveUniformOpaqueTextStyle(
 
   return {
     textColorRgb: agreedRgb,
-    ...(Number.isFinite(minFontSize) ? { textFontSizePx: minFontSize } : {}),
-    ...(firstFontWeight !== undefined ? { textFontWeight: firstFontWeight } : {}),
+    ...(dominantFontSize !== undefined && (maxSeenFontSize - minSeenFontSize <= 0.5 || dominantChars > 0)
+      ? { textFontSizePx: dominantFontSize }
+      : Number.isFinite(minSeenFontSize)
+        ? { textFontSizePx: minSeenFontSize }
+        : {}),
+    ...(dominantFontWeight !== undefined ? { textFontWeight: dominantFontWeight } : {}),
   };
 }
 
@@ -390,16 +414,21 @@ export function projectAtoms(
       (item.primaryControlEl ? '' : (item.el.textContent ?? '').replace(/\s+/g, ' ').trim())
     ).slice(0, 48);
     const st = getStyle(item.el);
+    const primaryStyle = item.primaryControlEl ? getStyle(item.primaryControlEl) : st;
     const uniformTextStyle = resolveUniformOpaqueTextStyle(item, st, rawText, getStyle);
-    const elFontSizeNum = Number.parseFloat(st.fontSize);
-    const fontSizeNum =
-      uniformTextStyle.textFontSizePx !== undefined
-        ? Number.isFinite(elFontSizeNum)
-          ? Math.min(elFontSizeNum, uniformTextStyle.textFontSizePx)
-          : uniformTextStyle.textFontSizePx
+    const elFontSizeNum = Number.parseFloat(primaryStyle.fontSize);
+    const fontSizeNum = item.primaryControlEl
+      ? elFontSizeNum
+      : uniformTextStyle.textFontSizePx !== undefined
+        ? uniformTextStyle.textFontSizePx
         : elFontSizeNum;
-    const elFontWeightNum = Number.parseInt(st.fontWeight, 10);
-    const fontWeightNum = uniformTextStyle.textFontWeight ?? elFontWeightNum;
+    const elFontWeightNum = Number.parseInt(primaryStyle.fontWeight, 10);
+    const fontWeightNum = item.primaryControlEl
+      ? elFontWeightNum
+      : uniformTextStyle.textFontWeight ?? elFontWeightNum;
+    const rawLineHeight = primaryStyle.lineHeight;
+    const lineHeightNum =
+      rawLineHeight && rawLineHeight !== 'normal' ? Number.parseFloat(rawLineHeight) : Number.NaN;
     const checkWrap =
       item.kind === 'control' &&
       !item.isWrappedActionLink &&
@@ -643,6 +672,10 @@ export function projectAtoms(
       wrappedLineCount: checkWrap ? textReader.countTextLines(item.el, item.buttonContent) : undefined,
       fontSizePx: Number.isFinite(fontSizeNum) ? round2(fontSizeNum) : undefined,
       fontWeight: Number.isFinite(fontWeightNum) ? fontWeightNum : undefined,
+      ...(Number.isFinite(lineHeightNum) && lineHeightNum > 0
+        ? { lineHeightPx: round2(lineHeightNum) }
+        : {}),
+      ...(textLineRects && textLineRects.length > 0 ? { lineCount: textLineRects.length } : {}),
       ...(uniformTextStyle.textColorRgb ? { textColorRgb: uniformTextStyle.textColorRgb } : {}),
       clippedFocusEdge: focusClip?.edge,
       clippedFocusContainerRect: focusClip?.containerRect,

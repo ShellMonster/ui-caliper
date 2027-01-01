@@ -2,6 +2,7 @@ import type { AdvisoryResult, AiSlopSignalId, CraftAdvisoryId } from '../types/l
 import { AI_SLOP_SIGNAL_IDS, CRAFT_ADVISORY_IDS } from './catalog.js';
 import { evaluateColorSignals } from './color.js';
 import { evaluateCraftAdvisories } from './craft.js';
+import { evaluateTypographyCraftAdvisories } from './craft-typography.js';
 import { applyCoOccurrenceGate } from './gate.js';
 import { classifySurfaceProfile } from './profile.js';
 import { evaluateStructureSignals } from './structure.js';
@@ -75,7 +76,8 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
 
   if (mode === 'craft') {
     const eligible = CRAFT_ADVISORY_IDS.length;
-    if (!input.workspace) {
+    const hasTypography = Boolean(input.typographySamples && input.typographySamples.length > 0);
+    if (!input.workspace && !hasTypography) {
       return {
         version: 1,
         state: 'skipped',
@@ -87,7 +89,7 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
         items: [],
       };
     }
-    if (input.workspace.truncated) {
+    if (input.workspace?.truncated && !hasTypography) {
       return {
         version: 1,
         state: 'skipped',
@@ -100,8 +102,36 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
       };
     }
 
-    const surfaceInfo = classifySurfaceProfile(input.workspace, input.surface);
-    const craft = evaluateCraftAdvisories(input.workspace, lang);
+    const surfaceInfo = input.workspace
+      ? classifySurfaceProfile(input.workspace, input.surface)
+      : { surface: input.surface };
+    const wsCraft =
+      input.workspace && !input.workspace.truncated
+        ? evaluateCraftAdvisories(input.workspace, lang)
+        : {
+            items: [],
+            skips: [
+              { id: 'peer-filter-label-inconsistency' as const, reason: input.workspace?.truncated ? 'workspace-facts-truncated' : 'missing-workspace-facts' },
+              { id: 'kpi-orphan-last-row' as const, reason: input.workspace?.truncated ? 'workspace-facts-truncated' : 'missing-workspace-facts' },
+              { id: 'desktop-primary-nav-ellipsis' as const, reason: input.workspace?.truncated ? 'workspace-facts-truncated' : 'missing-workspace-facts' },
+            ],
+            evaluatedCount: 0,
+          };
+    const scopedProofs = (input.passedProofs ?? []).filter((proof) => {
+      if (proof.state !== 'passed') return false;
+      if (input.viewKey && proof.viewKey !== input.viewKey) return false;
+      if (input.scopeId && proof.scopeId !== input.scopeId) return false;
+      return true;
+    });
+    const typoCraft = evaluateTypographyCraftAdvisories({
+      samples: input.typographySamples,
+      surface: surfaceInfo.surface,
+      passedProofs: scopedProofs,
+      lang,
+    });
+    const items = [...wsCraft.items, ...typoCraft.items];
+    const skips = [...wsCraft.skips, ...typoCraft.skips];
+    const evaluated = wsCraft.evaluatedCount + typoCraft.evaluatedCount;
 
     return {
       version: 1,
@@ -110,13 +140,13 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
       mode: 'craft',
       coverage: {
         eligible,
-        evaluated: craft.evaluatedCount,
-        skipped: craft.skips.length,
-        truncated: 0,
+        evaluated,
+        skipped: skips.length,
+        truncated: input.workspace?.truncated ? 1 : 0,
       },
-      ruleSkips: craft.skips,
+      ruleSkips: skips,
       excludedBySpec: [],
-      items: craft.items,
+      items,
     };
   }
 

@@ -32,6 +32,7 @@ import {
 import { pageSignalsCheck } from './signals.js';
 import { decodeStandards } from './standards/decode.js';
 import { statsCheck, validateSamplingStatsInvariants } from './stats.js';
+import { typographySamplesCheck } from './typography.js';
 import type { DomExtractResult } from './types.js';
 
 export { MAX_WIRE_EXTRA_BYTES, MAX_WIRE_TOTAL_BYTES };
@@ -60,6 +61,8 @@ const CORE_TOP_KEYS: ReadonlySet<string> = new Set([
   'webTargets',
   'webTargetsTruncated',
   'webTargetBudget',
+  'typographySamples',
+  'typographyTruncated',
 ]);
 
 const EXTENDED_TOP_KEYS: ReadonlySet<string> = new Set([
@@ -110,6 +113,8 @@ const extractedResultCheck = record(
     }),
     pageMeta: pageSignalsCheck,
     opticalOcclusions: array(box, MAX_OPTICAL_OCCLUSIONS_WEB),
+    typographySamples: typographySamplesCheck,
+    typographyTruncated: boolean,
     scopes: passThrough,
     witnesses: passThrough,
     coverage: passThrough,
@@ -194,6 +199,29 @@ export function decodeDomExtractResult(
   const ids = new Set(result.atoms.map((item) => item.id));
   if (ids.size !== result.atoms.length) {
     throw new TypeError('Duplicate atoms[].id');
+  }
+  const typographySamples = readOwnDataProp<DomExtractResult['typographySamples']>(
+    parsed,
+    'typographySamples',
+  );
+  const typographyTruncated = readOwnDataProp<DomExtractResult['typographyTruncated']>(
+    parsed,
+    'typographyTruncated',
+  );
+  if (typographyTruncated && !typographySamples) {
+    throw new TypeError('typographyTruncated requires typographySamples');
+  }
+  if (typographySamples) {
+    const sampleIds = new Set<string>();
+    for (const s of typographySamples) {
+      if (!s.sampleId.trim() || sampleIds.has(s.sampleId)) {
+        throw new TypeError('Empty or duplicate typographySamples[].sampleId');
+      }
+      sampleIds.add(s.sampleId);
+      if (s.rect.width < 0 || s.rect.height < 0 || s.rect.left > s.rect.right || s.rect.top > s.rect.bottom) {
+        throw new RangeError('typographySamples[].rect must be non-inverted');
+      }
+    }
   }
   const targets = readOwnDataProp<DomExtractResult['webTargets']>(parsed, 'webTargets');
   const webTargetsTruncated = readOwnDataProp<DomExtractResult['webTargetsTruncated']>(
@@ -359,6 +387,8 @@ export function decodeDomExtractResult(
     ...(targets !== undefined ? { webTargets: targets } : {}),
     ...(webTargetsTruncated !== undefined ? { webTargetsTruncated } : {}),
     ...(webTargetBudget !== undefined ? { webTargetBudget } : {}),
+    ...(typographySamples !== undefined ? { typographySamples } : {}),
+    ...(typographyTruncated !== undefined ? { typographyTruncated } : {}),
     scopes: decodedCoverage.scopes,
     witnesses: decodedCoverage.witnesses,
     ...(rawCoverageExtras !== undefined

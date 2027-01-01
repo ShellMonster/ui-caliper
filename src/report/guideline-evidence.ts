@@ -36,6 +36,16 @@ export function formatGuidelineEvidence(
     parts.push(item.direction, `${en ? 'Start / end' : '起止距'} ${item.measured.start}/${item.measured.end}${unit}`,
       `${en ? 'Reference' : '参考值'} ${expected}${unit}`, item.reviewSides.join('/'));
     if (item.guideSource) parts.push(item.guideSource);
+  } else if (item.reference === 'typography') {
+    const m = item.measured;
+    parts.push(item.selectors.join(' / '), `${m.fontSize}${unit}`);
+    if (m.lineHeight !== undefined) {
+      parts.push(`${en ? 'Line height' : '行高'} ${m.lineHeight}${unit}`);
+    }
+    if (m.lineHeightRatio !== undefined) {
+      parts.push(`${en ? 'Ratio' : '行高比'} ${m.lineHeightRatio}x`);
+    }
+    parts.push(`${en ? 'Reference' : '参考值'} ${referenceValue}${m.lineHeightRatio !== undefined ? 'x' : unit}`);
   } else if ('selectors' in item && Array.isArray(item.selectors)) {
     const m = item.measured;
     const bounds = m.bounds === 'layout' ? (en ? 'Layout fallback' : '布局框回退')

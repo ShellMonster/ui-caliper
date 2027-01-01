@@ -205,13 +205,23 @@ export function compileDtcgToLayoutSpecV2(
         const collected: number[] = [];
         for (const token of allTokens) {
           if (!selectors.some((sel) => matchesTokenSelector(token.path, sel))) continue;
-          if (token.type !== 'dimension') {
+          if (token.type === 'dimension') {
+            collected.push(convertDimensionToTargetUnit(token, setConfig, mappingRaw.remBase));
+            matchedPaths.add(token.path);
+          } else if (token.type === 'typography' && metric === 'fontSize') {
+            collected.push(
+              convertDimensionToTargetUnit(
+                { path: token.path, type: 'dimension', value: token.fontSize.value, unit: token.fontSize.unit },
+                setConfig,
+                mappingRaw.remBase,
+              ),
+            );
+            matchedPaths.add(token.path);
+          } else {
             throw new TypeError(
-              `Metric "${metric}" in set "${setConfig.id}" matched non-dimension token "${token.path}" (${token.type})`,
+              `Metric "${metric}" in set "${setConfig.id}" matched incompatible token "${token.path}" (${token.type})`,
             );
           }
-          collected.push(convertDimensionToTargetUnit(token, setConfig, mappingRaw.remBase));
-          matchedPaths.add(token.path);
         }
         if (collected.length === 0) {
           throw new RangeError(

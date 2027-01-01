@@ -23,7 +23,9 @@ import {
   type FormLabelsConventionRule,
   type SpecSkipEntry,
   type TokensV2Violation,
+  type TypographyRoleConventionRule,
 } from './types.js';
+import type { TypographySample } from '../../types/typography.js';
 import {
   canonicalizeScope,
   matchesCanonicalScopeToken,
@@ -388,6 +390,173 @@ function evaluateFormLabelsRule(
   }
 }
 
+function evaluateTypographyRolesRule(
+  rules: readonly TypographyRoleConventionRule[],
+  samples: readonly TypographySample[],
+  input: EvaluateTokensV2Input,
+  violations: TokensV2Violation[],
+  specSkips: SpecSkipEntry[],
+  proofCandidates: PassedProofCandidate[],
+): void {
+  for (const [idx, rule] of rules.entries()) {
+    const ruleId = rule.id ?? `conventions.typographyRoles[${idx}]`;
+    if (rule.platform && rule.platform !== input.platform) continue;
+    if (rule.unit !== undefined && rule.unit !== input.unit) {
+      throw new RangeError(
+        `Convention "${ruleId}" unit "${rule.unit}" does not match platform "${input.platform}" unit "${input.unit}"`,
+      );
+    }
+    if (!matchesWidth(rule.width, input.viewportWidth)) continue;
+    if (input.typographyTruncated || input.conventionsTruncated || input.truncated) {
+      specSkips.push({ ruleId, metric: 'typographyRoles', reason: 'candidates-truncated' });
+      continue;
+    }
+
+    const matched = samples.filter((s) => {
+      if (s.role !== rule.role || s.ambiguousMixedStyle || s.isDisabled) return false;
+      if (!Number.isFinite(s.fontSize) || s.fontSize <= 0) return false;
+      const scopeTokens = [s.atomId ?? s.sampleId, `selector:${s.selector}`, ...(s.regionId ? [`regionId:${s.regionId}`] : [])];
+      return matchesScope(rule.scope, scopeTokens, input.scopeId);
+    });
+    if (matched.length === 0) {
+      specSkips.push({ ruleId, metric: 'typographyRoles', reason: 'no-matching-samples' });
+      continue;
+    }
+
+    const tol = rule.tolerance ?? 0.25;
+    const dir = input.direction ?? 'ltr';
+    const scope = rule.scope ?? rule.role;
+    const allowedScale = rule.allowedFontSizes ? prepareSortedScale(rule.allowedFontSizes) : undefined;
+
+    for (const s of matched) {
+      const atomId = s.atomId ?? s.sampleId;
+      let fontSizeFailed = false;
+
+      if (allowedScale) {
+        const res = matchTokenValue(allowedScale, s.fontSize, tol);
+        if (!res.passed) {
+          fontSizeFailed = true;
+          violations.push({
+            basis: 'project-convention-spec',
+            ruleId,
+            kind: 'typographyRoles',
+            metric: 'fontSize',
+            scope,
+            direction: dir,
+            atomIds: [atomId],
+            expected: res.nearest,
+            measured: formatMeasuredAgainstNearest(s.fontSize, res.nearest, false, tol),
+            unit: input.unit,
+            delta: res.delta,
+            tolerance: tol,
+          });
+        } else {
+          proofCandidates.push({
+            viewKey: input.viewKey,
+            scopeId: input.scopeId,
+            ruleId,
+            atomIds: [atomId],
+            fact: 'fontSize',
+            value: res.nearest,
+            verified: true,
+          });
+        }
+      }
+
+      if (!fontSizeFailed && rule.minFontSize !== undefined && s.fontSize + tol < rule.minFontSize) {
+        fontSizeFailed = true;
+        violations.push({
+          basis: 'project-convention-spec',
+          ruleId,
+          kind: 'typographyRoles',
+          metric: 'fontSize',
+          scope,
+          direction: dir,
+          atomIds: [atomId],
+          expected: rule.minFontSize,
+          measured: s.fontSize,
+          unit: input.unit,
+          delta: round2(s.fontSize - rule.minFontSize),
+          tolerance: tol,
+        });
+      }
+      if (!fontSizeFailed && rule.maxFontSize !== undefined && s.fontSize - tol > rule.maxFontSize) {
+        fontSizeFailed = true;
+        violations.push({
+          basis: 'project-convention-spec',
+          ruleId,
+          kind: 'typographyRoles',
+          metric: 'fontSize',
+          scope,
+          direction: dir,
+          atomIds: [atomId],
+          expected: rule.maxFontSize,
+          measured: s.fontSize,
+          unit: input.unit,
+          delta: round2(s.fontSize - rule.maxFontSize),
+          tolerance: tol,
+        });
+      }
+      if (!fontSizeFailed && !allowedScale && (rule.minFontSize !== undefined || rule.maxFontSize !== undefined)) {
+        proofCandidates.push({
+          viewKey: input.viewKey,
+          scopeId: input.scopeId,
+          ruleId,
+          atomIds: [atomId],
+          fact: 'fontSize',
+          value: s.fontSize,
+          verified: true,
+        });
+      }
+
+      if (rule.allowedFontWeights && s.fontWeight !== undefined) {
+        if (!rule.allowedFontWeights.some((w) => Math.abs(w - s.fontWeight!) <= 1)) {
+          violations.push({
+            basis: 'project-convention-spec',
+            ruleId,
+            kind: 'typographyRoles',
+            metric: 'fontWeight',
+            scope,
+            direction: dir,
+            atomIds: [atomId],
+            expected: rule.allowedFontWeights.join(' | '),
+            measured: s.fontWeight,
+          });
+        }
+      }
+
+      if ((rule.minLineHeightRatio !== undefined || rule.maxLineHeightRatio !== undefined) && s.lineHeight !== undefined && s.lineHeight > 0) {
+        const ratio = round2(s.lineHeight / s.fontSize);
+        if (rule.minLineHeightRatio !== undefined && ratio + 1e-6 < rule.minLineHeightRatio) {
+          violations.push({
+            basis: 'project-convention-spec',
+            ruleId,
+            kind: 'typographyRoles',
+            metric: 'lineHeightRatio',
+            scope,
+            direction: dir,
+            atomIds: [atomId],
+            expected: rule.minLineHeightRatio,
+            measured: ratio,
+          });
+        } else if (rule.maxLineHeightRatio !== undefined && ratio - 1e-6 > rule.maxLineHeightRatio) {
+          violations.push({
+            basis: 'project-convention-spec',
+            ruleId,
+            kind: 'typographyRoles',
+            metric: 'lineHeightRatio',
+            scope,
+            direction: dir,
+            atomIds: [atomId],
+            expected: rule.maxLineHeightRatio,
+            measured: ratio,
+          });
+        }
+      }
+    }
+  }
+}
+
 /**
  * Evaluates L2 `LayoutSpec` discrete tokens and single-view `conventions` on real measurements.
  * Never infers measurements from T0 findings; emits `PassedSpecProof` ONLY for verified passing samples.
@@ -422,6 +591,8 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
       }
     }
 
+    let evaluatedFontSizeForSet = 0;
+
     for (const sample of numericSamples) {
       const scale = sortedByMetric.get(sample.metric);
       if (!scale) continue;
@@ -429,15 +600,16 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
       if (!Number.isFinite(sample.value) || sample.value < 0) continue;
 
       evaluatedSampleCount++;
+      if (sample.metric === 'fontSize') evaluatedFontSizeForSet++;
       const match = matchTokenValue(scale, sample.value, set.tolerance);
       if (match.passed) {
-        if (sample.metric === 'borderRadius') {
+        if (sample.metric === 'borderRadius' || sample.metric === 'fontSize') {
           proofCandidates.push({
             viewKey: input.viewKey,
             scopeId: input.scopeId,
             ruleId: set.id,
             atomIds: [sample.atomId],
-            fact: 'borderRadius',
+            fact: sample.metric,
             value: match.nearest,
             verified: true,
           });
@@ -457,6 +629,9 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
         };
         violations.push(violation);
       }
+    }
+    if (sortedByMetric.has('fontSize') && evaluatedFontSizeForSet === 0) {
+      specSkips.push({ ruleId: set.id, metric: 'fontSize', reason: 'no-font-size-samples' });
     }
 
     if (set.brandColors && set.brandColors.length > 0) {
@@ -533,6 +708,16 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
         violations,
         specSkips,
         coveredConventions,
+      );
+    }
+    if (conventions.typographyRoles && conventions.typographyRoles.length > 0) {
+      evaluateTypographyRolesRule(
+        conventions.typographyRoles,
+        input.typographySamples ?? [],
+        input,
+        violations,
+        specSkips,
+        proofCandidates,
       );
     }
   }

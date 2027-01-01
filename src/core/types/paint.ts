@@ -63,7 +63,7 @@ export type Witness = Readonly<{ subject: PaintRef; frameId: string }> &
       }>
     | Readonly<{
         kind: 'break';
-        token: 'date' | 'number' | 'currency' | 'semver';
+        token: 'date' | 'number' | 'currency' | 'semver' | 'unit-quantity';
         length: number;
         offset: number;
         lines: readonly BoxRect[];

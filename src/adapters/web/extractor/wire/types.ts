@@ -7,6 +7,7 @@ import type { BoxRect } from '../../../../core/types/bounds.js';
 import type { Witness } from '../../../../core/types/paint.js';
 import type { ObservationScope } from '../../../../core/types/scope.js';
 import type { PageDomMeta } from '../../../../core/types/signals.js';
+import type { TypographySample } from '../../../../core/types/typography.js';
 import type {
   WireButtonCornerFact,
   WireCoverageBudgets,
@@ -91,6 +92,9 @@ export interface DomExtractResult {
   readonly webTargetsTruncated?: boolean;
   /** Present only when the pre-cull T1 budget stopped the scan. Probes include cached rays. */
   readonly webTargetBudget?: { readonly attempted: number; readonly probes: number };
+  /** Sidecar typography samples collected in the same bounded traversal. */
+  readonly typographySamples?: TypographySample[];
+  readonly typographyTruncated?: boolean;
   // Present when extended single-walk channels are requested:
   readonly scopes?: readonly ObservationScope[];
   readonly witnesses?: readonly Witness[];

@@ -28,6 +28,9 @@ export function summarizeReportCoverage(
   let inferredSafeAreaViews = 0;
   let lowCoverageViews = 0;
   let unscorableViews = 0;
+  let typographyMeasuredViews = 0;
+  let typographyNotRunViews = 0;
+  let typographySamplesRetained = 0;
 
   for (const summary of viewSummaries) {
     if (!summary.available) {
@@ -36,6 +39,12 @@ export function summarizeReportCoverage(
       continue;
     }
     viewsWithCoverage++;
+    if (summary.typography?.state === 'measured') {
+      typographyMeasuredViews++;
+      typographySamplesRetained += summary.typography.samplesRetained ?? 0;
+    } else if (summary.typography?.state === 'not-run') {
+      typographyNotRunViews++;
+    }
     if (summary.extractionConfidence === 'unscorable') unscorableViews++;
     else if (summary.extractionConfidence === 'low-coverage') lowCoverageViews++;
     atomsCollected += summary.atoms.collected ?? 0;
@@ -139,6 +148,19 @@ export function summarizeReportCoverage(
       en
         ? `Inferred safe-area risk: ${inferredSafeAreaViews} view(s)`
         : `安全区默认推断风险：${inferredSafeAreaViews} 个视图`,
+    );
+  }
+  if (typographyMeasuredViews > 0) {
+    parts.push(
+      en
+        ? `Typography: measured (${typographySamplesRetained} samples across ${typographyMeasuredViews} view(s))`
+        : `字号采集：已实测（${typographyMeasuredViews} 个视图，${typographySamplesRetained} 个样本）`,
+    );
+  } else if (typographyNotRunViews > 0) {
+    parts.push(
+      en
+        ? `Typography: not run on ${typographyNotRunViews} view(s)`
+        : `字号采集：${typographyNotRunViews} 个视图未执行`,
     );
   }
   if (unscorableViews > 0 || lowCoverageViews > 0) {

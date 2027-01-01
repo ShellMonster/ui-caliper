@@ -156,7 +156,7 @@ for (const platform of ['web', 'ios', 'android', 'macos'] as const) {
     const options = { layoutMargins, guidelines: ({ web: 'web-wcag', ios: 'ios-hig', android: 'material3', macos: 'macos-hig' } as const)[platform] };
     const off = scan(platform, atoms, { guidelines: 'off' }, { lang: 'en' });
     const on = scan(platform, atoms, options, { lang: 'en' });
-    expect(Object.keys(RULE_CATALOG)).toHaveLength(46);
+    expect(Object.keys(RULE_CATALOG)).toHaveLength(49);
     expect(off).not.toHaveProperty('guidelines');
     expect(on.findings).toStrictEqual(off.findings);
     expect(on.metrics).toEqual(off.metrics);

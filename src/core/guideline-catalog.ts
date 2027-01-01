@@ -90,4 +90,30 @@ export const GUIDELINE_CATALOG = Object.freeze({
       en: 'Layout fallback or estimated bounds do not establish the actual clickable area.',
     },
   } as const),
+  'web-minimum-readable-font-size': Object.freeze({
+    ...review, id: 'web-minimum-readable-font-size', platform: 'web', profile: 'web-wcag',
+    unit: 'px', reference: 'typography', referenceValue: 12,
+    source: 'https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation',
+    message: {
+      zh: 'Web 可读字号建议：中文（CJK）宜 ≥ 12px，拉丁文字宜 ≥ 11px，请结合上下文复核。',
+      en: 'Review readable font size on Web: recommended floor is >= 12px for CJK and >= 11px for Latin text.',
+    },
+    exceptions: {
+      zh: '不适用于装饰性文字、角标、代码、脚注或法律声明微字。',
+      en: 'Excludes decorative text, badges, code, footnotes, and legal fine print.',
+    },
+  } as const),
+  'prose-line-height-and-measure': Object.freeze({
+    ...review, id: 'prose-line-height-and-measure', platform: 'web', profile: 'web-wcag',
+    unit: 'px', reference: 'typography', referenceValue: 1.45,
+    source: 'https://www.w3.org/WAI/WCAG22/Understanding/text-spacing',
+    message: {
+      zh: '多行正文行高比偏紧或过松（拉丁建议 1.35–2.2，中文建议 1.45–2.2），请复核阅读舒适度。',
+      en: 'Review multi-line body prose line-height ratio (recommended 1.35-2.2 for Latin, 1.45-2.2 for CJK).',
+    },
+    exceptions: {
+      zh: '仅检查至少两行的正文段落，不适用于标题、按钮或紧凑表格单元格。',
+      en: 'Applies only to multi-line body prose paragraphs, excluding headings, buttons, and table cells.',
+    },
+  } as const),
 } as const);

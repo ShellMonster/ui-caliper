@@ -313,4 +313,27 @@ export const CORE_RULE_COPY = {
       en: 'Enable viewport flip/shift collision handling so popovers and menus stay fully within the viewport.',
     },
   },
+
+  // 6. Typography Consistency & Line-Box Integrity (3 rules)
+  'peer-font-size-drift': {
+    label: { zh: '同类元素字号不一致', en: 'Peer Font Size Drift' },
+    remediation: {
+      zh: '统一同组、同角色元素的字号 token，消除无意的字号微漂移或静态样式覆盖。',
+      en: 'Apply a consistent font-size token across peer elements sharing the same container and role.',
+    },
+  },
+  'heading-size-inversion': {
+    label: { zh: '同容器标题字号倒挂', en: 'Heading Size Inversion' },
+    remediation: {
+      zh: '确保同一容器内上级标题字号不小于紧邻下级标题；如为眉标装饰，可使用全大写或胶囊短标签。',
+      en: 'Ensure higher-rank headings are larger than adjacent lower-rank headings within the same container.',
+    },
+  },
+  'text-line-box-cramped': {
+    label: { zh: '文本行盒过紧或高度不足', en: 'Cramped Text Line Box' },
+    remediation: {
+      zh: '增大单行控件绘制高度（至少 1.15× 字号）或多行文本行高（至少 1.05× 字号），避免字形被挤压裁切。',
+      en: 'Increase single-line control height (>= 1.15x font size) or multi-line line-height (>= 1.05x font size).',
+    },
+  },
 } as const satisfies Record<string, RuleBilingualCopy>;

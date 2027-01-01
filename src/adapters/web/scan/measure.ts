@@ -459,6 +459,12 @@ export async function measureView(
       ...(enhanced?.responsiveSweep ? { responsiveSweep: enhanced.responsiveSweep } : {}),
       ...(enhanced?.enableComparisons ? { enableComparisons: true } : {}),
       ...(enhanced?.colorScheme ? { colorScheme: enhanced.colorScheme } : {}),
+      ...(extracted.typographySamples !== undefined
+        ? { typographySamples: extracted.typographySamples }
+        : {}),
+      ...(extracted.typographyTruncated !== undefined
+        ? { typographyTruncated: extracted.typographyTruncated }
+        : {}),
       viewKey,
       scopeId,
     }),

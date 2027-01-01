@@ -526,13 +526,14 @@ export function runExtensionsStage(
     advisories = analyzeAdvisories({
       mode: advisoryMode,
       workspace: input.workspaceFacts,
+      typographySamples: l0.typographySamples,
+      passedProofs,
+      viewKey: input.viewKey ?? input.extendedContext?.key.effective,
+      scopeId: input.scopeId ?? input.extendedContext?.scopes[0]?.id,
       ...(advisoryMode === 'ai-slop' || advisoryMode === 'all'
         ? {
             styles: input.styleFacts,
             pixels: input.decodedScreenshot,
-            passedProofs,
-            viewKey: input.viewKey ?? input.extendedContext?.key.effective,
-            scopeId: input.scopeId ?? input.extendedContext?.scopes[0]?.id,
           }
         : {}),
       surface,

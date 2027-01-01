@@ -102,7 +102,7 @@ export function matchStructuredTokens(text: string): MatchedToken[] {
   const out: MatchedToken[] = [];
   if (text.length < 4 || text.length > 4096) return out;
   const combined =
-    /(?<![A-Za-z0-9._-])(?:(\d{4}-\d{2}-\d{2})|(v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)|([$¥€£]\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,4})?|\d{1,3}(?:,\d{3})*(?:\.\d{1,4})?\s?(?:USD|EUR|CNY|RMB|GBP|JPY))|([-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|[-+]?\d+\.\d+%?|[-+]?\d{3,}%))(?![A-Za-z0-9._-])/g;
+    /(?<![A-Za-z0-9._-])(?:(\d{4}-\d{2}-\d{2})|(v?\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?)|((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s+(?:KB|MB|GB|TB|PB|KiB|MiB|GiB|TiB|ms|Hz|kHz|MHz|GHz|fps|px|pt|dp|sp|em|rem|kg|mg|cm|mm|km|%|B|s|m))|([$¥€£]\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,4})?|\d{1,3}(?:,\d{3})*(?:\.\d{1,4})?\s?(?:USD|EUR|CNY|RMB|GBP|JPY))|([-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|[-+]?\d+\.\d+%?|[-+]?\d{3,}%))(?![A-Za-z0-9._-])/g;
 
   let m: RegExpExecArray | null;
   while ((m = combined.exec(text)) !== null && out.length < 16) {
@@ -116,8 +116,10 @@ export function matchStructuredTokens(text: string): MatchedToken[] {
     } else if (m[2]) {
       kind = 'semver';
     } else if (m[3]) {
-      kind = 'currency';
+      kind = 'unit-quantity';
     } else if (m[4]) {
+      kind = 'currency';
+    } else if (m[5]) {
       kind = 'number';
     }
 
