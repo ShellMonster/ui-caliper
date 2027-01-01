@@ -13,7 +13,7 @@ import {
   RULE_CATALOG,
   type FindingRule,
 } from '../core/rule-catalog.js';
-import { MAX_TYPOGRAPHY_SAMPLES } from '../core/typography-roles.js';
+import { isCompleteTypographyCoverage } from '../core/typography-roles.js';
 import type { ProbeVerdict } from '../core/types/l0/extensions.js';
 import type { LayoutFinding } from '../core/types/l0/finding.js';
 import type { AtomDecision } from '../core/types/l0/rail.js';
@@ -68,20 +68,7 @@ const TYPOGRAPHY_L0_RULE_SET = new Set<string>([
 
 function hasCompleteTypographyCoverage(views: readonly ScanView[]): boolean {
   if (views.length === 0) return false;
-  return views.every((v) => {
-    const tc = v.analysis.coverage?.typography;
-    return (
-      tc?.state === 'measured' &&
-      tc.truncated === false &&
-      typeof tc.samplesCollected === 'number' &&
-      Number.isInteger(tc.samplesCollected) &&
-      typeof tc.samplesRetained === 'number' &&
-      Number.isInteger(tc.samplesRetained) &&
-      tc.samplesRetained > 0 &&
-      tc.samplesCollected >= tc.samplesRetained &&
-      tc.samplesRetained <= MAX_TYPOGRAPHY_SAMPLES
-    );
-  });
+  return views.every((v) => isCompleteTypographyCoverage(v.analysis.coverage?.typography));
 }
 
 export function semanticTarget(atom: { readonly testId?: string; readonly selector: string }): string {
@@ -706,15 +693,34 @@ export function diffSlotFindings(params: {
           unverifiedReason = 'missing-typography-telemetry';
         } else {
           const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
+          const pairAnchorProofOk = (() => {
+            if (f.rule !== 'heading-size-inversion' || anchorKey === subjectKey) return true;
+            const afterAnchorVerdict = targetScope
+              ? b.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.anchor.selector}`)
+              : undefined;
+            if (!afterAnchorVerdict) return false;
+            if (afterAnchorVerdict.state !== 'passed' && afterAnchorVerdict.state !== 'failed') {
+              return false;
+            }
+            const beforeAnchorLabel = normalizeTargetLabel(f.anchor.label);
+            const afterAnchorLabel = afterAnchorVerdict.label ?? '';
+            if (beforeAnchorLabel && afterAnchorLabel && beforeAnchorLabel !== afterAnchorLabel) {
+              return false;
+            }
+            return true;
+          })();
           verified =
             Boolean(targetScope) &&
             beforeVerdict?.state === 'failed' &&
             afterVerdict?.state === 'passed' &&
-            labelMatches;
+            labelMatches &&
+            pairAnchorProofOk;
           if (!verified) {
             unverifiedReason = !labelMatches
               ? 'target-label-mismatch'
-              : 'missing-same-scope-pass-verdict';
+              : !pairAnchorProofOk
+                ? 'missing-pair-anchor-proof'
+                : 'missing-same-scope-pass-verdict';
           }
         }
       } else if (old.length === 0 && next.length > 0) {

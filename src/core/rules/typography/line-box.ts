@@ -49,6 +49,13 @@ export function evaluateTextLineBoxCramped(params: {
   for (const s of samples) {
     if (s.role === 'excluded-decorative' || s.ambiguousMixedStyle || s.isDisabled) continue;
     if (!Number.isFinite(s.fontSize) || s.fontSize <= 0) continue;
+    if (!Number.isFinite(s.rect.height) || s.rect.height <= 0) continue;
+    if (
+      s.visibleRect !== undefined &&
+      (!Number.isFinite(s.visibleRect.height) || s.visibleRect.height <= 0)
+    ) {
+      continue;
+    }
 
     const lineCount = s.lineCount ?? 1;
     // Multi-line leading squeeze is always checked when lineHeight is measured, even if self-clipped.
@@ -96,10 +103,7 @@ export function evaluateTextLineBoxCramped(params: {
       // Skip only when a parent scroll/viewport container actually clipped the painted box.
       const isParentClipped =
         s.visibleRect !== undefined &&
-        (s.visibleRect.top > s.rect.top + 1 || s.visibleRect.bottom < s.rect.bottom - 1) &&
-        (s.visualRect === undefined ||
-          (Math.abs(s.visibleRect.top - s.visualRect.top) <= 1 &&
-            Math.abs(s.visibleRect.bottom - s.visualRect.bottom) <= 1));
+        (s.visibleRect.top > paintRect.top + 1 || s.visibleRect.bottom < paintRect.bottom - 1);
       if (isParentClipped) continue;
 
       const paintHeight = paintRect.height;

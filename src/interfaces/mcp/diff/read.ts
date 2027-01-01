@@ -1,6 +1,6 @@
 import { validateBoxRect } from '../../../core/geometry.js';
 import { RULE_CATALOG, type FindingRule } from '../../../core/rule-catalog.js';
-import { isValidTypographyRole, MAX_TYPOGRAPHY_SAMPLES } from '../../../core/typography-roles.js';
+import { validateTypographyCoverageShape } from '../../../core/typography-roles.js';
 import type { BoxRect } from '../../../core/types/bounds.js';
 import type { ScanView } from '../../../core/types/scan.js';
 import {
@@ -296,43 +296,9 @@ function validateCoverage(cov: unknown, path: string): void {
     throw new McpInvalidParamsError(`${path}.optical.contrastPassedAtomIds must be a string array`);
   }
   if (cov.typography !== undefined) {
-    if (!isRecord(cov.typography)) {
-      throw new McpInvalidParamsError(`${path}.typography must be an object`);
-    }
-    if (cov.typography.state !== 'measured' && cov.typography.state !== 'not-run') {
-      throw new McpInvalidParamsError(`${path}.typography.state must be "measured" or "not-run"`);
-    }
-    if (
-      cov.typography.disabledReason !== undefined &&
-      cov.typography.disabledReason !== 'missing-typography-telemetry' &&
-      cov.typography.disabledReason !== 'no-visible-text'
-    ) {
-      throw new McpInvalidParamsError(`${path}.typography.disabledReason is invalid`);
-    }
-    if (
-      typeof cov.typography.samplesCollected !== 'number' ||
-      !Number.isInteger(cov.typography.samplesCollected) ||
-      cov.typography.samplesCollected < 0 ||
-      cov.typography.samplesCollected > MAX_TYPOGRAPHY_SAMPLES ||
-      typeof cov.typography.samplesRetained !== 'number' ||
-      !Number.isInteger(cov.typography.samplesRetained) ||
-      cov.typography.samplesRetained < 0 ||
-      cov.typography.samplesRetained > cov.typography.samplesCollected
-    ) {
-      throw new McpInvalidParamsError(
-        `${path}.typography sample counts must be finite integers with 0 <= samplesRetained <= samplesCollected <= ${MAX_TYPOGRAPHY_SAMPLES}`,
-      );
-    }
-    if (typeof cov.typography.truncated !== 'boolean') {
-      throw new McpInvalidParamsError(`${path}.typography.truncated must be a boolean`);
-    }
-    if (
-      !Array.isArray(cov.typography.rolesCovered) ||
-      !cov.typography.rolesCovered.every((role) => isValidTypographyRole(role))
-    ) {
-      throw new McpInvalidParamsError(
-        `${path}.typography.rolesCovered must be an array of valid TypographySemanticRole values`,
-      );
+    const err = validateTypographyCoverageShape(cov.typography);
+    if (err) {
+      throw new McpInvalidParamsError(`${path}.${err}`);
     }
   }
 }

@@ -24,6 +24,7 @@ import {
   collectDirectTextNodes,
   DECORATIVE_TAGS,
   GROUP_BOUNDARY_SELECTOR,
+  hasVisiblePaintSurface,
   isFootnoteElement,
   isSelectedElement,
   isTextFullyTransparent,
@@ -265,6 +266,10 @@ export function collectTypographySamples(
           atom.siblingContainerId ??
           atom.directParentId);
     const labelText = truncate(rawText || atom.label || cand.el.tagName.toLowerCase(), MAX_TYPOGRAPHY_LABEL_LEN);
+    const hasSurface =
+      atom.hasDistinctSurface === true ||
+      ((textEl.tagName === 'BUTTON' || ariaRole === 'button' || atom.subKind === 'button') &&
+        hasVisiblePaintSurface(getStyle(cand.el)));
     const role = classifyElementRole({
       tag: textEl.tagName,
       ariaRole,
@@ -284,7 +289,7 @@ export function collectTypographySamples(
       ),
       inListRow: false,
       headingLevel,
-      hasDistinctSurface: atom.hasDistinctSurface,
+      hasDistinctSurface: hasSurface,
       isBrandLogo: atom.isBrandLogo,
       isRatingBadge: atom.isRatingBadge,
       isGraphicControl: atom.isGraphicControl,
@@ -326,7 +331,7 @@ export function collectTypographySamples(
       ...(groupContainerId ? { groupContainerId: truncate(groupContainerId, 256) } : {}),
       role,
       script: classifyScript(labelText),
-      ...(atom.hasDistinctSurface !== undefined ? { hasDistinctSurface: atom.hasDistinctSurface } : {}),
+      ...(hasSurface || atom.hasDistinctSurface !== undefined ? { hasDistinctSurface: hasSurface } : {}),
       ...(isSelected ? { isSelected: true } : {}),
       ...(atom.isPlaceholder ? { isPlaceholder: true } : {}),
       ...(atom.isDisabled ? { isDisabled: true } : {}),
@@ -405,6 +410,9 @@ export function collectTypographySamples(
     const groupEl = resolveTypographyGroupContainer(el);
     const groupContainerId = getGroupId(groupEl);
     const labelText = truncate(rawText, MAX_TYPOGRAPHY_LABEL_LEN);
+    const hasSurface =
+      (tag === 'BUTTON' || ariaRole === 'button' || ariaRole === 'tab') &&
+      hasVisiblePaintSurface(st);
     const role = classifyElementRole({
       tag,
       ariaRole,
@@ -422,7 +430,7 @@ export function collectTypographySamples(
       listRowPrimaryFs: listInfo.primaryFs,
       slotIndex: listInfo.slotIndex,
       headingLevel,
-      hasDistinctSurface: false,
+      hasDistinctSurface: hasSurface,
       ambiguousMixedStyle: mixed,
     });
     if (role === 'excluded-decorative' && !mixed) continue;
@@ -463,6 +471,7 @@ export function collectTypographySamples(
       role,
       ...(listInfo.slotIndex !== undefined ? { slotIndex: listInfo.slotIndex } : {}),
       script: classifyScript(labelText),
+      ...(hasSurface ? { hasDistinctSurface: true } : {}),
       ...(isSelected ? { isSelected: true } : {}),
       ...(isFootnoteElement(el) ? { isFootnote: true } : {}),
       ...(headingLevel !== undefined ? { headingLevel } : {}),

@@ -99,6 +99,7 @@ function considerField(
     field.regionId !== label.regionId ||
     field.id === label.id ||
     (field.fixedOverlayGroupId ?? '') !== (label.fixedOverlayGroupId ?? '') ||
+    (field.formId ?? '') !== (label.formId ?? '') ||
     hasAncestorId(label, field.id, ancestorCache) ||
     hasAncestorId(field, label.id, ancestorCache)
   ) {
@@ -403,12 +404,14 @@ export function checkFormLabelControlMisalign(
       }
       active.length = writeIdx;
 
-      while (nextRhsIdx < bucketRhs.length && bucketRhs[nextRhsIdx].rect.top <= lbl.rect.bottom) {
+      while (
+        nextRhsIdx < bucketRhs.length &&
+        bucketRhs[nextRhsIdx].rect.top <= lbl.rect.bottom &&
+        active.length < MAX_KV_ACTIVE
+      ) {
         const candidate = bucketRhs[nextRhsIdx++];
         if (candidate.rect.bottom < lbl.rect.top) continue;
-        if (active.length < MAX_KV_ACTIVE) {
-          active.push(candidate);
-        }
+        active.push(candidate);
       }
 
       let best: VisualAtom | undefined;

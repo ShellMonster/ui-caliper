@@ -26,6 +26,71 @@ export const VALID_TYPOGRAPHY_ROLES: ReadonlySet<TypographySemanticRole> = new S
   'excluded-decorative',
 ]);
 
+/**
+ * Single Source of Truth (SSOT) validator for `AnalysisCoverage.typography`.
+ * Shared by `src/interfaces/mcp/diff/read.ts` and `src/report/diff-core.ts`.
+ * Returns an error description string on violation, or `null` when valid.
+ */
+export function validateTypographyCoverageShape(tc: unknown): string | null {
+  if (!tc || typeof tc !== 'object' || Array.isArray(tc)) {
+    return 'typography must be an object';
+  }
+  const obj = tc as Record<string, unknown>;
+  if (obj.state !== 'measured' && obj.state !== 'not-run') {
+    return 'typography.state must be "measured" or "not-run"';
+  }
+  if (
+    obj.disabledReason !== undefined &&
+    obj.disabledReason !== 'missing-typography-telemetry' &&
+    obj.disabledReason !== 'no-visible-text'
+  ) {
+    return 'typography.disabledReason is invalid';
+  }
+  if (typeof obj.truncated !== 'boolean') {
+    return 'typography.truncated must be a boolean';
+  }
+  if (
+    typeof obj.samplesCollected !== 'number' ||
+    !Number.isInteger(obj.samplesCollected) ||
+    obj.samplesCollected < 0 ||
+    typeof obj.samplesRetained !== 'number' ||
+    !Number.isInteger(obj.samplesRetained) ||
+    obj.samplesRetained < 0 ||
+    obj.samplesRetained > obj.samplesCollected ||
+    obj.samplesRetained > MAX_TYPOGRAPHY_SAMPLES ||
+    (obj.truncated === false && obj.samplesCollected > MAX_TYPOGRAPHY_SAMPLES)
+  ) {
+    return `typography sample counts must be finite integers with 0 <= samplesRetained <= samplesCollected, samplesRetained <= ${MAX_TYPOGRAPHY_SAMPLES}, and samplesCollected <= ${MAX_TYPOGRAPHY_SAMPLES} when truncated=false`;
+  }
+  if (
+    !Array.isArray(obj.rolesCovered) ||
+    !obj.rolesCovered.every((role) => isValidTypographyRole(role))
+  ) {
+    return 'typography.rolesCovered must be an array of valid TypographySemanticRole values';
+  }
+  return null;
+}
+
+/**
+ * Returns `true` only when `AnalysisCoverage.typography` is structurally valid,
+ * measured, untruncated, non-empty, and covers at least one valid semantic role.
+ */
+export function isCompleteTypographyCoverage(tc: unknown): boolean {
+  if (validateTypographyCoverageShape(tc) !== null) return false;
+  const obj = tc as {
+    readonly state: string;
+    readonly truncated: boolean;
+    readonly samplesRetained: number;
+    readonly rolesCovered: readonly unknown[];
+  };
+  return (
+    obj.state === 'measured' &&
+    obj.truncated === false &&
+    obj.samplesRetained > 0 &&
+    obj.rolesCovered.length > 0
+  );
+}
+
 const CJK_RE = /[\u2E80-\u2EFF\u3000-\u303F\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF]/;
 const LATIN_LETTER_RE = /[A-Za-z\u00C0-\u024F]/;
 const UPPERCASE_ASCII_RE = /^[A-Z0-9\s·•/:+-]+$/;

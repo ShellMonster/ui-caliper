@@ -138,6 +138,24 @@ export function isTextFullyTransparent(st: CSSStyleDeclaration): boolean {
   return Boolean(rgba && rgba[3] <= 0.01);
 }
 
+export function hasVisiblePaintSurface(st: CSSStyleDeclaration): boolean {
+  const bg = parseCssRgba(st.backgroundColor);
+  if (bg && bg[3] > 0.05) return true;
+  if (st.backgroundImage && st.backgroundImage !== 'none') return true;
+  const bw =
+    Number.parseFloat(st.borderTopWidth) +
+    Number.parseFloat(st.borderRightWidth) +
+    Number.parseFloat(st.borderBottomWidth) +
+    Number.parseFloat(st.borderLeftWidth);
+  if (Number.isFinite(bw) && bw > 0) {
+    const bc = parseCssRgba(st.borderTopColor || st.borderColor);
+    if (bc && bc[3] > 0.05) return true;
+  }
+  return false;
+}
+
+const MAX_MIXED_CHECK_NODES = 64;
+
 export function checkMixedFontSizes(
   el: Element,
   getStyle: (e: Element) => CSSStyleDeclaration,
@@ -146,8 +164,7 @@ export function checkMixedFontSizes(
   let minFs = Number.POSITIVE_INFINITY;
   let maxFs = 0;
   let textHostCount = 0;
-  const selfHasDirectText = hasNonWhitespaceDirectText(el);
-  if (selfHasDirectText) {
+  if (hasNonWhitespaceDirectText(el)) {
     const hostFs = Number.parseFloat(getStyle(el).fontSize);
     if (Number.isFinite(hostFs) && hostFs >= 0.5) {
       minFs = hostFs;
@@ -155,17 +172,21 @@ export function checkMixedFontSizes(
       textHostCount = 1;
     }
   }
-  const stack: Array<{ readonly node: Element; readonly depth: number }> = [];
+  // Bounded iterative DFS with NO hard depth cap; if the step budget is exhausted before
+  // inspecting the full subtree, conservatively return true (ambiguousMixedStyle) so we
+  // never emit a false peer-font-size-drift.
+  const stack: Element[] = [];
   let first: Element | null = el.firstElementChild;
-  let pushCount = 0;
-  while (first && pushCount < 16) {
-    stack.push({ node: first, depth: 1 });
-    pushCount++;
+  while (first) {
+    stack.push(first);
     first = first.nextElementSibling;
   }
   let visited = 0;
-  while (stack.length > 0 && visited < 24) {
-    const { node: cur, depth } = stack.pop()!;
+  while (stack.length > 0) {
+    if (visited >= MAX_MIXED_CHECK_NODES) {
+      return true;
+    }
+    const cur = stack.pop()!;
     visited++;
     if (DECORATIVE_TAGS.has(cur.tagName)) continue;
     const cs = getStyle(cur);
@@ -188,14 +209,10 @@ export function checkMixedFontSizes(
         }
       }
     }
-    if (depth < 6 && cur.firstElementChild) {
-      let child: Element | null = cur.firstElementChild;
-      let added = 0;
-      while (child && added < 12) {
-        stack.push({ node: child, depth: depth + 1 });
-        added++;
-        child = child.nextElementSibling;
-      }
+    let child: Element | null = cur.firstElementChild;
+    while (child) {
+      stack.push(child);
+      child = child.nextElementSibling;
     }
   }
   return false;
@@ -307,9 +324,6 @@ export function classifyElementRole(params: {
   if (params.inTableHeader || tag === 'TH' || ariaRole === 'columnheader') {
     return 'table-header';
   }
-  if (params.inTableCell || tag === 'TD' || ariaRole === 'cell' || ariaRole === 'gridcell') {
-    return 'field-value';
-  }
   if (
     ariaRole === 'option' ||
     ariaRole === 'menuitem' ||
@@ -367,6 +381,10 @@ export function classifyElementRole(params: {
   }
   if (atom?.subKind === 'nav-link') return 'nav-item';
   if (atom?.subKind === 'pill') return params.hasDistinctSurface ? 'button-solid' : 'button-ghost';
+  // Plain non-interactive text inside table cells never falls into `body-prose`.
+  if (params.inTableCell || tag === 'TD' || ariaRole === 'cell' || ariaRole === 'gridcell') {
+    return 'field-value';
+  }
   const len = text.trim().length;
   if ((params.lineCount ?? 1) >= 2 || len >= 30 || tag === 'P' || tag === 'BLOCKQUOTE') {
     return 'body-prose';

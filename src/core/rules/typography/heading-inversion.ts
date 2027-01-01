@@ -63,6 +63,8 @@ export function evaluateHeadingSizeInversion(params: {
 
   let seq = 0;
   let totalChecks = 0;
+  const emittedSubjectIds = new Set<string>();
+  const okAnchors = new Map<string, TypographySample>();
   for (const key of [...byContainer.keys()].sort()) {
     const allHeadings = byContainer
       .get(key)!
@@ -113,6 +115,7 @@ export function evaluateHeadingSizeInversion(params: {
             ratio < MIN_INVERSION_RATIO - TYPOGRAPHY_FLOAT_EPS
           ) {
             sawOkForHi = true;
+            if (!okAnchors.has(lo.sampleId)) okAnchors.set(lo.sampleId, lo);
             continue;
           }
 
@@ -131,6 +134,7 @@ export function evaluateHeadingSizeInversion(params: {
               }));
           if (isEyebrow) {
             sawOkForHi = true;
+            if (!okAnchors.has(lo.sampleId)) okAnchors.set(lo.sampleId, lo);
             continue;
           }
 
@@ -160,6 +164,7 @@ export function evaluateHeadingSizeInversion(params: {
             },
           });
           pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'failed', 'size-inverted');
+          emittedSubjectIds.add(hi.sampleId);
           emittedForHi = true;
           break;
         }
@@ -169,10 +174,21 @@ export function evaluateHeadingSizeInversion(params: {
       if (!emittedForHi) {
         if (truncatedForHi) {
           pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'unverified', 'heading-budget-exhausted');
+          emittedSubjectIds.add(hi.sampleId);
         } else if (sawOkForHi) {
           pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'passed', 'hierarchy-ok');
+          emittedSubjectIds.add(hi.sampleId);
         }
       }
+    }
+  }
+
+  // Emit deduplicated anchor presence verdicts for lower-rank headings verified in non-inverted pairs
+  // so diff can distinguish a genuine fix from deleting/replacing the lower heading (`#details -> #other`).
+  if (probeVerdictsOut) {
+    for (const [sampleId, lo] of okAnchors) {
+      if (emittedSubjectIds.has(sampleId)) continue;
+      pushVerdict(probeVerdictsOut, lo, scopeId, 'heading-size-inversion', 'passed', 'hierarchy-anchor-ok');
     }
   }
 
