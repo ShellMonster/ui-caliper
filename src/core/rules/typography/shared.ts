@@ -56,7 +56,7 @@ export function sampleToPaintRef(
   return {
     id: sample.sampleId,
     scope: scopeId,
-    container: sample.groupContainerId ?? sample.regionId ?? 'main',
+    container: `${sample.regionId ?? 'main'}|${sample.fixedOverlayGroupId ?? ''}|${sample.groupContainerId ?? ''}`,
     selector: sample.selector,
     rect: sample.rect,
     ...(sample.atomId ? { atomId: sample.atomId } : {}),

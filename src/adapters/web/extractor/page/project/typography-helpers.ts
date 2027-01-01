@@ -138,20 +138,24 @@ export function isTextFullyTransparent(st: CSSStyleDeclaration): boolean {
   return Boolean(rgba && rgba[3] <= 0.01);
 }
 
+function isVisibleBorderSide(widthRaw: string, styleRaw: string, colorRaw: string): boolean {
+  if (!styleRaw || styleRaw === 'none' || styleRaw === 'hidden') return false;
+  const w = Number.parseFloat(widthRaw);
+  if (!Number.isFinite(w) || w <= 0) return false;
+  const c = parseCssRgba(colorRaw);
+  return Boolean(c && c[3] > 0.05);
+}
+
 export function hasVisiblePaintSurface(st: CSSStyleDeclaration): boolean {
   const bg = parseCssRgba(st.backgroundColor);
   if (bg && bg[3] > 0.05) return true;
   if (st.backgroundImage && st.backgroundImage !== 'none') return true;
-  const bw =
-    Number.parseFloat(st.borderTopWidth) +
-    Number.parseFloat(st.borderRightWidth) +
-    Number.parseFloat(st.borderBottomWidth) +
-    Number.parseFloat(st.borderLeftWidth);
-  if (Number.isFinite(bw) && bw > 0) {
-    const bc = parseCssRgba(st.borderTopColor || st.borderColor);
-    if (bc && bc[3] > 0.05) return true;
-  }
-  return false;
+  return (
+    isVisibleBorderSide(st.borderTopWidth, st.borderTopStyle, st.borderTopColor) ||
+    isVisibleBorderSide(st.borderRightWidth, st.borderRightStyle, st.borderRightColor) ||
+    isVisibleBorderSide(st.borderBottomWidth, st.borderBottomStyle, st.borderBottomColor) ||
+    isVisibleBorderSide(st.borderLeftWidth, st.borderLeftStyle, st.borderLeftColor)
+  );
 }
 
 const MAX_MIXED_CHECK_NODES = 64;
@@ -160,7 +164,8 @@ export function checkMixedFontSizes(
   el: Element,
   getStyle: (e: Element) => CSSStyleDeclaration,
 ): boolean {
-  if (!el.firstElementChild) return false;
+  let cur: Element | null = el.firstElementChild;
+  if (!cur) return false;
   let minFs = Number.POSITIVE_INFINITY;
   let maxFs = 0;
   let textHostCount = 0;
@@ -172,48 +177,51 @@ export function checkMixedFontSizes(
       textHostCount = 1;
     }
   }
-  // Bounded iterative DFS with NO hard depth cap; if the step budget is exhausted before
-  // inspecting the full subtree, conservatively return true (ambiguousMixedStyle) so we
-  // never emit a false peer-font-size-drift.
-  const stack: Element[] = [];
-  let first: Element | null = el.firstElementChild;
-  while (first) {
-    stack.push(first);
-    first = first.nextElementSibling;
-  }
+  // True lazy pre-order cursor: NEVER pre-pushes siblings, reads at most MAX_MIXED_CHECK_NODES
+  // steps even inside a 10,000-span element, and conservatively returns true on budget cutoff.
   let visited = 0;
-  while (stack.length > 0) {
+  while (cur) {
     if (visited >= MAX_MIXED_CHECK_NODES) {
       return true;
     }
-    const cur = stack.pop()!;
     visited++;
-    if (DECORATIVE_TAGS.has(cur.tagName)) continue;
-    const cs = getStyle(cur);
-    if (
-      cs.display === 'none' ||
-      cs.visibility === 'hidden' ||
-      Number.parseFloat(cs.opacity) < 0.05 ||
-      isTextFullyTransparent(cs)
-    ) {
-      continue;
-    }
-    if (hasNonWhitespaceDirectText(cur)) {
-      const cfs = Number.parseFloat(cs.fontSize);
-      if (Number.isFinite(cfs) && cfs >= 0.5) {
-        textHostCount++;
-        if (cfs < minFs) minFs = cfs;
-        if (cfs > maxFs) maxFs = cfs;
-        if (textHostCount >= 2 && maxFs - minFs >= 0.5 - 1e-6) {
-          return true;
+    let descend = true;
+    if (DECORATIVE_TAGS.has(cur.tagName)) {
+      descend = false;
+    } else {
+      const cs = getStyle(cur);
+      if (
+        cs.display === 'none' ||
+        cs.visibility === 'hidden' ||
+        Number.parseFloat(cs.opacity) < 0.05 ||
+        isTextFullyTransparent(cs)
+      ) {
+        descend = false;
+      } else if (hasNonWhitespaceDirectText(cur)) {
+        const cfs = Number.parseFloat(cs.fontSize);
+        if (Number.isFinite(cfs) && cfs >= 0.5) {
+          textHostCount++;
+          if (cfs < minFs) minFs = cfs;
+          if (cfs > maxFs) maxFs = cfs;
+          if (textHostCount >= 2 && maxFs - minFs >= 0.5 - 1e-6) {
+            return true;
+          }
         }
       }
     }
-    let child: Element | null = cur.firstElementChild;
-    while (child) {
-      stack.push(child);
-      child = child.nextElementSibling;
+    if (descend && cur.firstElementChild) {
+      cur = cur.firstElementChild;
+      continue;
     }
+    while (cur && cur !== el) {
+      const sib: Element | null = cur.nextElementSibling;
+      if (sib) {
+        cur = sib;
+        break;
+      }
+      cur = cur.parentElement;
+    }
+    if (!cur || cur === el) break;
   }
   return false;
 }

@@ -117,6 +117,40 @@ export function hasHealthyImageResolutionProof(
   return matches === 1;
 }
 
+export function normalizeHeadingAnchorLabel(label?: string): string {
+  if (typeof label !== 'string') return '';
+  let t = label.trim().replace(/\s+/g, ' ');
+  const m = /^(?:h[1-6]|p|div|span|button|a|label)\s+"(.*)"$/i.exec(t);
+  if (m) t = m[1].trim().replace(/\s+/g, ' ');
+  return t.toLowerCase();
+}
+
+export function verifyHeadingPairAnchorProof(params: {
+  readonly afterVerdict?: { readonly state: string; readonly container?: string };
+  readonly afterAnchorVerdict?: { readonly state: string; readonly label?: string; readonly container?: string };
+  readonly beforeAnchorLabel?: string;
+}): boolean {
+  const { afterVerdict, afterAnchorVerdict, beforeAnchorLabel } = params;
+  if (!afterAnchorVerdict) return false;
+  if (afterAnchorVerdict.state !== 'passed' && afterAnchorVerdict.state !== 'failed') {
+    return false;
+  }
+  // Both headings must STILL belong to the exact same (regionId, fixedOverlayGroupId, groupContainerId).
+  if (
+    !afterVerdict?.container ||
+    !afterAnchorVerdict.container ||
+    afterVerdict.container !== afterAnchorVerdict.container
+  ) {
+    return false;
+  }
+  const bNorm = normalizeHeadingAnchorLabel(beforeAnchorLabel);
+  const aNorm = normalizeHeadingAnchorLabel(afterAnchorVerdict.label);
+  if (bNorm && aNorm && bNorm !== aNorm) {
+    return false;
+  }
+  return true;
+}
+
 export function extractChangeSlotMeta(sampleView: ScanView): {
   readonly colorScheme?: 'light' | 'dark';
   readonly foldIndex?: number;

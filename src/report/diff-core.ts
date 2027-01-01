@@ -27,6 +27,7 @@ import {
   isSyntheticDomFinding,
   isTruncatedLabelSuffix,
   sameSyntheticAtom,
+  verifyHeadingPairAnchorProof,
 } from './diff-helpers.js';
 
 export type DiffStatus = 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
@@ -47,6 +48,7 @@ export interface IndexedScopedVerdict {
   readonly state: ProbeVerdict['state'] | 'ambiguous';
   readonly label?: string;
   readonly labelTruncated?: boolean;
+  readonly container?: string;
 }
 
 export interface IndexedViewEvidence {
@@ -318,6 +320,10 @@ export function indexViewEvidence(
         const scopedKey = `${verdict.rule}|scope:${scope}|selector:${verdict.subject.selector}`;
         const normLabel = normalizeTargetLabel(verdict.subject.label);
         const isTruncated = verdict.subject.labelTruncated === true;
+        const container =
+          typeof verdict.subject.container === 'string' && verdict.subject.container.trim()
+            ? verdict.subject.container.trim()
+            : undefined;
         // Conservative conflict handling: any duplicate scoped verdict for the same
         // (rule, scope, selector) becomes ambiguous rather than guessing which entry wins.
         scopedVerdicts.set(
@@ -328,6 +334,7 @@ export function indexViewEvidence(
                 state: verdict.state,
                 ...(normLabel ? { label: normLabel } : {}),
                 ...(isTruncated ? { labelTruncated: true } : {}),
+                ...(container ? { container } : {}),
               },
         );
         witnessScopes.set(verdict.subject.id, scope);
@@ -693,22 +700,16 @@ export function diffSlotFindings(params: {
           unverifiedReason = 'missing-typography-telemetry';
         } else {
           const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
-          const pairAnchorProofOk = (() => {
-            if (f.rule !== 'heading-size-inversion' || anchorKey === subjectKey) return true;
-            const afterAnchorVerdict = targetScope
-              ? b.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.anchor.selector}`)
-              : undefined;
-            if (!afterAnchorVerdict) return false;
-            if (afterAnchorVerdict.state !== 'passed' && afterAnchorVerdict.state !== 'failed') {
-              return false;
-            }
-            const beforeAnchorLabel = normalizeTargetLabel(f.anchor.label);
-            const afterAnchorLabel = afterAnchorVerdict.label ?? '';
-            if (beforeAnchorLabel && afterAnchorLabel && beforeAnchorLabel !== afterAnchorLabel) {
-              return false;
-            }
-            return true;
-          })();
+          const pairAnchorProofOk =
+            f.rule !== 'heading-size-inversion' ||
+            anchorKey === subjectKey ||
+            verifyHeadingPairAnchorProof({
+              afterVerdict,
+              afterAnchorVerdict: targetScope
+                ? b.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.anchor.selector}`)
+                : undefined,
+              beforeAnchorLabel: f.anchor.label,
+            });
           verified =
             Boolean(targetScope) &&
             beforeVerdict?.state === 'failed' &&
