@@ -8,7 +8,9 @@ import { analyzeCrossViewConsistency } from '../src/core/advisories/consistency.
 import {
   analyzeCrossViewTypographyConsistency,
   buildCrossViewTypographyObservations,
+  clusterDominantFontSize,
 } from '../src/core/advisories/consistency-typography.js';
+import type { VisualAtom } from '../src/core/types/atom.js';
 import type {
   CrossViewActionBarObservation,
   CrossViewTypographyObservation,
@@ -264,5 +266,74 @@ describe('PR 3 Round-2 Blind-Review Regressions (Node: #5, #6, #7, #8)', () => {
     expect(EXTENDED_ONLY_FINDING_RULES.length).toBe(4);
     expect(FINDING_RULES.length).toBe(CORE_FINDING_RULES.length + EXTENDED_ONLY_FINDING_RULES.length);
     expect(Object.keys(RULE_CATALOG).length).toBe(FINDING_RULES.length);
+  });
+
+  it('#3 R3: ancestorAtomIds index getters and sizes array index getters trigger 0 getter calls', () => {
+    let ancIdxHits = 0;
+    const ancestorAtomIds: string[] = ['CARD-1'];
+    Object.defineProperty(ancestorAtomIds, '0', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        ancIdxHits++;
+        return 'CARD-1';
+      },
+    });
+    const cardAtom = {
+      id: 'CARD-1',
+      kind: 'card',
+      rect: makeBoxRect(0, 0, 250, 200),
+      selector: '#card',
+      label: 'Card',
+      ancestorAtomIds: [],
+    } as unknown as VisualAtom;
+    const btnAtom = {
+      id: 'BTN-1',
+      kind: 'control',
+      rect: makeBoxRect(16, 16, 120, 56),
+      selector: '#btn',
+      label: 'OK',
+      ancestorAtomIds,
+    } as unknown as VisualAtom;
+
+    const obs = buildCrossViewTypographyObservations({
+      viewId: 'v-anc',
+      pageKey: 'https://app.example/anc',
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: 1280,
+      atoms: [cardAtom, btnAtom],
+      typographySamples: [
+        {
+          sampleId: 'TS-1',
+          atomId: 'BTN-1',
+          source: 'css-computed',
+          unit: 'px',
+          fontSize: 14,
+          rect: makeBoxRect(16, 16, 120, 56),
+          selector: '#btn',
+          label: 'OK',
+          role: 'button-solid',
+          script: 'latin',
+        },
+      ],
+    });
+    expect(ancIdxHits).toBe(0);
+    expect(obs).toHaveLength(1);
+    expect(obs[0].containerWidth).toBe(1280);
+
+    let sizeIdxHits = 0;
+    const sizes = [14];
+    Object.defineProperty(sizes, '0', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        sizeIdxHits++;
+        return 14;
+      },
+    });
+    const res = clusterDominantFontSize(sizes);
+    expect(sizeIdxHits).toBe(0);
+    expect(res.sampleCount).toBe(0);
   });
 });

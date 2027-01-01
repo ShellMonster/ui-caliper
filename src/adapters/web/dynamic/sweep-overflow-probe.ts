@@ -33,6 +33,7 @@ export function probeSweepElementOverflowsInBrowser(
     Math.round(document.documentElement?.clientWidth || window.innerWidth || 0);
   const vw = actualLayoutWidth || window.innerWidth || 0;
   const entries: SweepOverflowProbeEntry[] = [];
+  const styleCache = new Map<Element, CSSStyleDeclaration>();
   const store = (
     globalThis as Record<
       symbol,
@@ -44,6 +45,15 @@ export function probeSweepElementOverflowsInBrowser(
     >
   )[Symbol.for('ui-caliper.sweepIdentity')];
   const liveMap = store && store.sessionId === payload.sessionId ? store.byDomNodeId : undefined;
+  const ELLIPSIS_TAGS: Record<string, 1> = {
+    SPAN: 1,
+    DIV: 1,
+    P: 1,
+    A: 1,
+    STRONG: 1,
+    EM: 1,
+    LABEL: 1,
+  };
 
   const targets = payload.targets;
   for (let i = 0; i < targets.length; i++) {
@@ -75,24 +85,42 @@ export function probeSweepElementOverflowsInBrowser(
     let isEllipsisTruncated = false;
     let ellipsisOverflowPx = 0;
     let hasHorizontalScrollAncestor = false;
+    // Unified per-control DOM traversal budget (every nextNode() deducts 1, visible or not).
+    let stepsRemaining = 64;
+    const ownerDoc = el.ownerDocument ?? document;
 
-    // 1. Inspect self and up to 8 descendant text-bearing boxes for real nowrap+ellipsis Range edge overflow.
+    // 1. Inspect self and up to 8 lazily discovered descendant text-bearing boxes for real
+    //    nowrap+ellipsis Range edge overflow (zero unbounded querySelectorAll).
     const checkEllipsisCandidates: Element[] = [el];
-    if (el.children.length > 0) {
-      const desc = el.querySelectorAll('span, div, p, a, strong, em, label');
-      for (let si = 0; si < Math.min(desc.length, 8); si++) {
-        checkEllipsisCandidates.push(desc[si]);
+    if (el.firstElementChild && stepsRemaining > 0) {
+      try {
+        const elWalker = ownerDoc.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
+        while (checkEllipsisCandidates.length < 9 && stepsRemaining > 0) {
+          stepsRemaining--;
+          const dNode = elWalker.nextNode() as Element | null;
+          if (!dNode) break;
+          if (dNode.tagName in ELLIPSIS_TAGS) {
+            checkEllipsisCandidates.push(dNode);
+          }
+        }
+      } catch {
+        // Ignore cross-realm walk failures
       }
     }
     for (let ci = 0; ci < checkEllipsisCandidates.length; ci++) {
       const cand = checkEllipsisCandidates[ci];
-      const cs = getComputedStyle(cand);
+      let cs = styleCache.get(cand);
+      if (!cs) {
+        cs = getComputedStyle(cand);
+        styleCache.set(cand, cs);
+      }
       const clipsX = cs.overflowX === 'hidden' || cs.overflowX === 'clip';
       if (
         cs.whiteSpace === 'nowrap' &&
         cs.textOverflow === 'ellipsis' &&
         clipsX &&
-        cand.scrollWidth > cand.clientWidth + 1
+        cand.scrollWidth > cand.clientWidth + 1 &&
+        stepsRemaining > 0
       ) {
         const candRtl = cs.direction === 'rtl';
         const padL = Number.parseFloat(cs.paddingLeft) || 0;
@@ -104,42 +132,51 @@ export function probeSweepElementOverflowsInBrowser(
         const contentLeft = cr.left + bL + padL;
         let rangeOver = 0;
         try {
-          const ownerDoc = cand.ownerDocument ?? document;
-          const tw = ownerDoc.createTreeWalker(cand, NodeFilter.SHOW_TEXT);
-          const rng = ownerDoc.createRange();
-          let node = tw.nextNode();
-          let count = 0;
-          while (node && count < 32) {
+          const candDoc = cand.ownerDocument ?? document;
+          const tw = candDoc.createTreeWalker(cand, NodeFilter.SHOW_TEXT);
+          const rng = candDoc.createRange();
+          let visibleCount = 0;
+          while (stepsRemaining > 0 && visibleCount < 32) {
+            stepsRemaining--;
+            const node = tw.nextNode();
+            if (!node) break;
             const val = node.nodeValue ?? '';
             if (val.trim().length > 0) {
+              // CSS visibility spec: check `visibility === 'visible'` ONLY on the target element itself
+              // (descendant `visibility: visible` overrides hidden ancestors); check unrecoverable
+              // `display: none` and `opacity < 0.05` across the entire flattened ancestor chain.
               let visCur: Element | null = node.parentElement;
               let visible = true;
               let visDepth = 0;
               while (visCur && visDepth < 32) {
                 visDepth++;
-                const ps = getComputedStyle(visCur);
+                let ps = styleCache.get(visCur);
+                if (!ps) {
+                  ps = getComputedStyle(visCur);
+                  styleCache.set(visCur, ps);
+                }
                 if (
                   ps.display === 'none' ||
-                  ps.visibility === 'hidden' ||
-                  Number.parseFloat(ps.opacity) < 0.05
+                  Number.parseFloat(ps.opacity) < 0.05 ||
+                  (visDepth === 1 && ps.visibility !== 'visible')
                 ) {
                   visible = false;
                   break;
                 }
                 if (visCur === document.documentElement) break;
-                const slot = visCur.assignedSlot;
+                const slot: HTMLSlotElement | null = visCur.assignedSlot;
                 if (slot) {
                   visCur = slot;
                 } else if (visCur.parentElement) {
                   visCur = visCur.parentElement;
                 } else {
-                  const pn = visCur.parentNode;
+                  const pn: ParentNode | null = visCur.parentNode;
                   visCur =
                     pn && pn.nodeType === 11 && 'host' in pn ? (pn as ShadowRoot).host : null;
                 }
               }
               if (visible) {
-                count++;
+                visibleCount++;
                 rng.selectNodeContents(node);
                 const rects = rng.getClientRects();
                 if (rects.length > 0) {
@@ -158,7 +195,6 @@ export function probeSweepElementOverflowsInBrowser(
                 }
               }
             }
-            node = tw.nextNode();
           }
         } catch {
           rangeOver = 0;
@@ -180,11 +216,15 @@ export function probeSweepElementOverflowsInBrowser(
       let elVisDepth = 0;
       while (elVisCur && elVisDepth < 32) {
         elVisDepth++;
-        const evs = getComputedStyle(elVisCur);
+        let evs = styleCache.get(elVisCur);
+        if (!evs) {
+          evs = getComputedStyle(elVisCur);
+          styleCache.set(elVisCur, evs);
+        }
         if (
           evs.display === 'none' ||
-          evs.visibility === 'hidden' ||
-          Number.parseFloat(evs.opacity) < 0.05
+          Number.parseFloat(evs.opacity) < 0.05 ||
+          (elVisDepth === 1 && evs.visibility !== 'visible')
         ) {
           elVisible = false;
           break;
@@ -203,7 +243,11 @@ export function probeSweepElementOverflowsInBrowser(
 
       if (elVisible) {
         const er = el.getBoundingClientRect();
-        const es = getComputedStyle(el);
+        let es = styleCache.get(el);
+        if (!es) {
+          es = getComputedStyle(el);
+          styleCache.set(el, es);
+        }
         const elRtl = es.direction === 'rtl';
         const selfClipsX = es.overflowX === 'hidden' || es.overflowX === 'clip';
         let hardClipOverflowPx = 0;
@@ -216,102 +260,121 @@ export function probeSweepElementOverflowsInBrowser(
           const contentRight = er.right - bR - padR;
           const contentLeft = er.left + bL + padL;
           let selfTextOver = 0;
-          try {
-            const ownerDoc = el.ownerDocument ?? document;
-            const tw = ownerDoc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-            const rng = ownerDoc.createRange();
-            let node = tw.nextNode();
-            let count = 0;
-            while (node && count < 32) {
-              const val = node.nodeValue ?? '';
-              if (val.trim().length > 0) {
-                let visCur: Element | null = node.parentElement;
-                let visible = true;
-                let visDepth = 0;
-                while (visCur && visDepth < 32) {
-                  visDepth++;
-                  const ps = getComputedStyle(visCur);
+          if (stepsRemaining > 0) {
+            try {
+              const tw = ownerDoc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+              const rng = ownerDoc.createRange();
+              let visibleCount = 0;
+              while (stepsRemaining > 0 && visibleCount < 32) {
+                stepsRemaining--;
+                const node = tw.nextNode();
+                if (!node) break;
+                const val = node.nodeValue ?? '';
+                if (val.trim().length > 0) {
+                  let visCur: Element | null = node.parentElement;
+                  let visible = true;
+                  let visDepth = 0;
+                  while (visCur && visDepth < 32) {
+                    visDepth++;
+                    let ps = styleCache.get(visCur);
+                    if (!ps) {
+                      ps = getComputedStyle(visCur);
+                      styleCache.set(visCur, ps);
+                    }
+                    if (
+                      ps.display === 'none' ||
+                      Number.parseFloat(ps.opacity) < 0.05 ||
+                      (visDepth === 1 && ps.visibility !== 'visible')
+                    ) {
+                      visible = false;
+                      break;
+                    }
+                    if (visCur === document.documentElement) break;
+                    const slot: HTMLSlotElement | null = visCur.assignedSlot;
+                    if (slot) {
+                      visCur = slot;
+                    } else if (visCur.parentElement) {
+                      visCur = visCur.parentElement;
+                    } else {
+                      const pn: ParentNode | null = visCur.parentNode;
+                      visCur =
+                        pn && pn.nodeType === 11 && 'host' in pn ? (pn as ShadowRoot).host : null;
+                    }
+                  }
+                  if (visible) {
+                    visibleCount++;
+                    rng.selectNodeContents(node);
+                    const rects = rng.getClientRects();
+                    if (rects.length > 0) {
+                      for (let ri = 0; ri < rects.length; ri++) {
+                        const rr = rects[ri];
+                        if (rr.width <= 0 || rr.height <= 0) continue;
+                        const over = elRtl ? contentLeft - rr.left : rr.right - contentRight;
+                        if (over > selfTextOver) selfTextOver = over;
+                      }
+                    } else {
+                      const rr = rng.getBoundingClientRect();
+                      if (rr.width > 0 && rr.height > 0) {
+                        const over = elRtl ? contentLeft - rr.left : rr.right - contentRight;
+                        if (over > selfTextOver) selfTextOver = over;
+                      }
+                    }
+                  }
+                }
+              }
+            } catch {
+              selfTextOver = 0;
+            }
+          }
+          let selfChildOver = 0;
+          if (el.firstElementChild && stepsRemaining > 0) {
+            try {
+              const descWalker = ownerDoc.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
+              let checked = 0;
+              while (stepsRemaining > 0 && checked < 32) {
+                stepsRemaining--;
+                const de = descWalker.nextNode() as Element | null;
+                if (!de) break;
+                checked++;
+                let dVisCur: Element | null = de;
+                let dVis = true;
+                let dVisDepth = 0;
+                while (dVisCur && dVisDepth < 32) {
+                  dVisDepth++;
+                  let dps = styleCache.get(dVisCur);
+                  if (!dps) {
+                    dps = getComputedStyle(dVisCur);
+                    styleCache.set(dVisCur, dps);
+                  }
                   if (
-                    ps.display === 'none' ||
-                    ps.visibility === 'hidden' ||
-                    Number.parseFloat(ps.opacity) < 0.05
+                    dps.display === 'none' ||
+                    Number.parseFloat(dps.opacity) < 0.05 ||
+                    (dVisDepth === 1 && dps.visibility !== 'visible')
                   ) {
-                    visible = false;
+                    dVis = false;
                     break;
                   }
-                  if (visCur === document.documentElement) break;
-                  const slot = visCur.assignedSlot;
+                  if (dVisCur === el || dVisCur === document.documentElement) break;
+                  const slot: HTMLSlotElement | null = dVisCur.assignedSlot;
                   if (slot) {
-                    visCur = slot;
-                  } else if (visCur.parentElement) {
-                    visCur = visCur.parentElement;
+                    dVisCur = slot;
+                  } else if (dVisCur.parentElement) {
+                    dVisCur = dVisCur.parentElement;
                   } else {
-                    const pn = visCur.parentNode;
-                    visCur =
+                    const pn: ParentNode | null = dVisCur.parentNode;
+                    dVisCur =
                       pn && pn.nodeType === 11 && 'host' in pn ? (pn as ShadowRoot).host : null;
                   }
                 }
-                if (visible) {
-                  count++;
-                  rng.selectNodeContents(node);
-                  const rects = rng.getClientRects();
-                  if (rects.length > 0) {
-                    for (let ri = 0; ri < rects.length; ri++) {
-                      const rr = rects[ri];
-                      if (rr.width <= 0 || rr.height <= 0) continue;
-                      const over = elRtl ? contentLeft - rr.left : rr.right - contentRight;
-                      if (over > selfTextOver) selfTextOver = over;
-                    }
-                  } else {
-                    const rr = rng.getBoundingClientRect();
-                    if (rr.width > 0 && rr.height > 0) {
-                      const over = elRtl ? contentLeft - rr.left : rr.right - contentRight;
-                      if (over > selfTextOver) selfTextOver = over;
-                    }
-                  }
-                }
+                if (!dVis) continue;
+                const dr = de.getBoundingClientRect();
+                if (dr.width <= 0 || dr.height <= 0) continue;
+                const over = elRtl ? contentLeft - dr.left : dr.right - contentRight;
+                if (over > selfChildOver) selfChildOver = over;
               }
-              node = tw.nextNode();
+            } catch {
+              selfChildOver = 0;
             }
-          } catch {
-            selfTextOver = 0;
-          }
-          let selfChildOver = 0;
-          const descEls = el.querySelectorAll('*');
-          const descCap = Math.min(descEls.length, 32);
-          for (let di = 0; di < descCap; di++) {
-            const de = descEls[di];
-            let dVisCur: Element | null = de;
-            let dVis = true;
-            let dVisDepth = 0;
-            while (dVisCur && dVisDepth < 32) {
-              dVisDepth++;
-              const dps = getComputedStyle(dVisCur);
-              if (
-                dps.display === 'none' ||
-                dps.visibility === 'hidden' ||
-                Number.parseFloat(dps.opacity) < 0.05
-              ) {
-                dVis = false;
-                break;
-              }
-              if (dVisCur === el || dVisCur === document.documentElement) break;
-              const slot: HTMLSlotElement | null = dVisCur.assignedSlot;
-              if (slot) {
-                dVisCur = slot;
-              } else if (dVisCur.parentElement) {
-                dVisCur = dVisCur.parentElement;
-              } else {
-                const pn: ParentNode | null = dVisCur.parentNode;
-                dVisCur =
-                  pn && pn.nodeType === 11 && 'host' in pn ? (pn as ShadowRoot).host : null;
-              }
-            }
-            if (!dVis) continue;
-            const dr = de.getBoundingClientRect();
-            if (dr.width <= 0 || dr.height <= 0) continue;
-            const over = elRtl ? contentLeft - dr.left : dr.right - contentRight;
-            if (over > selfChildOver) selfChildOver = over;
           }
           const selfOver = Math.max(selfTextOver, selfChildOver);
           if (selfOver > 2.5) hardClipOverflowPx = Math.max(hardClipOverflowPx, selfOver);
@@ -326,7 +389,11 @@ export function probeSweepElementOverflowsInBrowser(
         let depth = 0;
         while (anc && anc !== document.documentElement && depth < 32) {
           depth++;
-          const as = getComputedStyle(anc);
+          let as = styleCache.get(anc);
+          if (!as) {
+            as = getComputedStyle(anc);
+            styleCache.set(anc, as);
+          }
           const isScrollableX =
             (as.overflowX === 'auto' || as.overflowX === 'scroll') &&
             anc.scrollWidth > anc.clientWidth + 1;

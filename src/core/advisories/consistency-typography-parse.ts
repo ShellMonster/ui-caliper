@@ -108,8 +108,10 @@ export function clusterDominantFontSize(sizes: readonly number[]): {
   const counts = new Map<number, number>();
   let totalCount = 0;
   for (let i = 0; i < sizes.length; i++) {
-    const s = sizes[i];
-    if (!Number.isFinite(s) || s <= 0) continue;
+    const item = readOwnArrayItem(sizes, i);
+    if (!item.ok) continue;
+    const s = item.value;
+    if (typeof s !== 'number' || !Number.isFinite(s) || s <= 0) continue;
     counts.set(s, (counts.get(s) ?? 0) + 1);
     totalCount++;
   }
@@ -226,26 +228,43 @@ export interface BuildTypographyObservationsInput {
 function buildAtomContainerWidthMap(atoms: readonly VisualAtom[] | undefined): Map<string, number> {
   const out = new Map<string, number>();
   if (!Array.isArray(atoms) || atoms.length === 0) return out;
-  const byId = new Map<string, VisualAtom>();
+  const containerWidthsById = new Map<string, number>();
+  const pendingAncestors: { readonly id: string; readonly ancestorAtomIds: readonly unknown[] }[] = [];
+
   for (let i = 0; i < atoms.length; i++) {
     const item = readOwnArrayItem(atoms, i);
-    if (!item.ok || !item.value) continue;
-    byId.set(item.value.id, item.value);
-  }
-  for (let i = 0; i < atoms.length; i++) {
-    const item = readOwnArrayItem(atoms, i);
-    if (!item.ok || !item.value) continue;
-    const a = item.value;
-    if (!a.ancestorAtomIds || a.ancestorAtomIds.length === 0) continue;
-    let bestWidth = Number.POSITIVE_INFINITY;
-    for (let j = 0; j < a.ancestorAtomIds.length; j++) {
-      const anc = byId.get(a.ancestorAtomIds[j]);
-      if (!anc) continue;
-      if (anc.kind !== 'card' && anc.kind !== 'table') continue;
-      const w = anc.rect.width;
-      if (Number.isFinite(w) && w > 0 && w < bestWidth) bestWidth = w;
+    if (!item.ok || !isPlainDataObject(item.value)) continue;
+    const idRead = readOwnDataPropStrict(item.value, 'id');
+    const kindRead = readOwnDataPropStrict(item.value, 'kind');
+    const rectRead = readOwnDataPropStrict(item.value, 'rect');
+    const ancRead = readOwnDataPropStrict(item.value, 'ancestorAtomIds');
+    if (!idRead.ok || typeof idRead.value !== 'string' || !idRead.value) continue;
+    if (
+      kindRead.ok &&
+      (kindRead.value === 'card' || kindRead.value === 'table') &&
+      rectRead.ok &&
+      isPlainDataObject(rectRead.value)
+    ) {
+      const wRead = readOwnDataPropStrict(rectRead.value, 'width');
+      if (wRead.ok && typeof wRead.value === 'number' && Number.isFinite(wRead.value) && wRead.value > 0) {
+        containerWidthsById.set(idRead.value, wRead.value);
+      }
     }
-    if (Number.isFinite(bestWidth)) out.set(a.id, round2(bestWidth));
+    if (ancRead.ok && Array.isArray(ancRead.value) && ancRead.value.length > 0) {
+      pendingAncestors.push({ id: idRead.value, ancestorAtomIds: ancRead.value });
+    }
+  }
+
+  for (let i = 0; i < pendingAncestors.length; i++) {
+    const entry = pendingAncestors[i];
+    let bestWidth = Number.POSITIVE_INFINITY;
+    for (let j = 0; j < entry.ancestorAtomIds.length; j++) {
+      const ancIdItem = readOwnArrayItem(entry.ancestorAtomIds, j);
+      if (!ancIdItem.ok || typeof ancIdItem.value !== 'string') continue;
+      const w = containerWidthsById.get(ancIdItem.value);
+      if (w !== undefined && w < bestWidth) bestWidth = w;
+    }
+    if (Number.isFinite(bestWidth)) out.set(entry.id, round2(bestWidth));
   }
   return out;
 }

@@ -3,6 +3,7 @@ import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanUrls } from '../src/adapters/web/browser.js';
 import { runResponsiveSweep } from '../src/adapters/web/dynamic/sweep.js';
+import { probeSweepElementOverflowsInBrowser } from '../src/adapters/web/dynamic/sweep-overflow-probe.js';
 import { analyzeCrossViewConsistency } from '../src/core/advisories/consistency.js';
 
 describe('PR 3 Chromium Integration: responsive sweep degradations, typography scaling, and 11D consistencyObservations', () => {
@@ -477,6 +478,170 @@ describe('PR 3 Chromium Integration: responsive sweep degradations, typography s
             d.overflowPx >= 35,
         ),
       ).toBe(true);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it('#1 R3 Chromium: visibility:hidden ancestor with visibility:visible descendants catches ellipsis, self hard-clip, and 280->240 box clip', async () => {
+    const html = `<!doctype html><html><head><style>
+      body { margin: 0; padding: 12px; font-family: Arial, sans-serif; box-sizing: border-box; }
+      .vis-hidden-anc { visibility: hidden; }
+      #vis-ellip {
+        visibility: visible;
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        height: 36px;
+        line-height: 36px;
+        padding: 0 8px;
+        font-size: 14px;
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-align: left;
+        box-sizing: border-box;
+      }
+      #vis-self-clip {
+        visibility: visible;
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        height: 36px;
+        line-height: 36px;
+        padding: 0 8px;
+        margin-top: 8px;
+        font-size: 14px;
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-align: left;
+        box-sizing: border-box;
+      }
+      .vis-frame {
+        visibility: hidden;
+        width: 320px;
+        overflow: hidden;
+        margin-top: 8px;
+        border: 1px solid #94a3b8;
+        box-sizing: border-box;
+      }
+      @media (max-width: 360px) {
+        .vis-frame { width: 240px; }
+      }
+      #vis-box-clip {
+        visibility: visible;
+        display: block;
+        width: 280px;
+        height: 36px;
+        font-size: 14px;
+        border: 1px solid #64748b;
+        background: #fff;
+        box-sizing: border-box;
+      }
+    </style></head><body>
+      <div class="vis-hidden-anc">
+        <button id="vis-ellip"><span style="visibility:hidden"><em style="visibility:visible;font-style:normal">Workspace billing notification preferences long visible text</em></span></button>
+        <button id="vis-self-clip"><span style="visibility:hidden"><em style="visibility:visible;font-style:normal">Workspace billing notification preferences hard clipped visible text</em></span></button>
+      </div>
+      <div class="vis-frame">
+        <button id="vis-box-clip">Visible inside hidden frame</button>
+      </div>
+    </body></html>`;
+
+    const page = await browser.newPage({ viewport: { width: 640, height: 600 } });
+    try {
+      await page.setContent(html);
+      const res = await runResponsiveSweep(page, {
+        baseWidths: [640, 320],
+        maxWidths: 2,
+        settleMs: 30,
+        lang: 'en',
+      });
+      const degs = res.analysis.degradations ?? [];
+      expect(
+        degs.some((d) => d.kind === 'breakpoint-new-truncation' && d.selector.includes('#vis-ellip')),
+      ).toBe(true);
+      expect(
+        degs.some(
+          (d) => d.kind === 'breakpoint-right-edge-clip' && d.selector.includes('#vis-self-clip'),
+        ),
+      ).toBe(true);
+      expect(
+        degs.some(
+          (d) =>
+            d.kind === 'breakpoint-right-edge-clip' &&
+            d.selector.includes('#vis-box-clip') &&
+            d.overflowPx >= 35,
+        ),
+      ).toBe(true);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it('#2 R3 Chromium: two buttons with 8,192 transparent nodes each stay strictly constant-bounded in nextNode and getComputedStyle', async () => {
+    const html = `<!doctype html><html><head><style>
+      body { margin: 0; padding: 12px; font-family: Arial, sans-serif; }
+      .heavy { display: block; width: 240px; height: 36px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 1px solid #cbd5e1; background: #fff; }
+      .heavy-clip { display: block; width: 240px; height: 36px; overflow: hidden; white-space: nowrap; border: 1px solid #cbd5e1; background: #fff; margin-top: 8px; }
+    </style></head><body>
+      <button id="heavy-ellip" class="heavy"></button>
+      <button id="heavy-clip" class="heavy-clip"></button>
+      <script>
+        for (const id of ['heavy-ellip', 'heavy-clip']) {
+          const btn = document.getElementById(id);
+          const frag = document.createDocumentFragment();
+          for (let i = 0; i < 8192; i++) {
+            const sp = document.createElement('span');
+            sp.style.opacity = '0';
+            sp.textContent = 'ghost ';
+            frag.appendChild(sp);
+          }
+          btn.appendChild(frag);
+        }
+      </script>
+    </body></html>`;
+
+    const page = await browser.newPage({ viewport: { width: 320, height: 400 } });
+    try {
+      await page.setContent(html);
+      const metrics = await page.evaluate((probeSrc: string) => {
+        let nextNodeCalls = 0;
+        let gcsCalls = 0;
+        const origNext = TreeWalker.prototype.nextNode;
+        const origGcs = window.getComputedStyle;
+        TreeWalker.prototype.nextNode = function (...args) {
+          nextNodeCalls++;
+          return origNext.apply(this, args);
+        };
+        window.getComputedStyle = function (el, pseudo) {
+          gcsCalls++;
+          return origGcs.call(window, el, pseudo);
+        } as typeof window.getComputedStyle;
+        try {
+          const fn = new Function(`return (${probeSrc});`)() as typeof probeSweepElementOverflowsInBrowser;
+          const out = fn({
+            sessionId: 'bench-8k',
+            targets: [
+              { selector: '#heavy-ellip', isRtl: false },
+              { selector: '#heavy-clip', isRtl: false },
+            ],
+          });
+          return { nextNodeCalls, gcsCalls, entries: out.entries };
+        } finally {
+          TreeWalker.prototype.nextNode = origNext;
+          window.getComputedStyle = origGcs;
+        }
+      }, probeSweepElementOverflowsInBrowser.toString());
+
+      // Strictly bounded per control (<= 64 nextNode steps per control -> <= 128 across 2 buttons, never 16,388!)
+      expect(metrics.nextNodeCalls).toBeLessThanOrEqual(160);
+      expect(metrics.gcsCalls).toBeLessThanOrEqual(320);
+      expect(metrics.entries.every((e) => !e.isEllipsisTruncated && e.rightClipOverflowPx === 0)).toBe(true);
     } finally {
       await page.close();
     }
