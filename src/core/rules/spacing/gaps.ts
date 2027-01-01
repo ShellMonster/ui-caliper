@@ -17,6 +17,7 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
   const {
     canonicalAtoms,
     ancestorSets,
+    regularGrids,
     separators,
     platform,
     gridStepPx,
@@ -26,6 +27,7 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
     lang,
     unit,
   } = session;
+  const gridMembership = regularGrids.membershipByAtomId;
 
   const siblingShards = new Map<string, VisualAtom[]>();
   for (const atom of canonicalAtoms) {
@@ -194,9 +196,29 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
         prevCardParent !== curCardParent;
       const acrossLines =
         controls && (prev.wrapAxis === orientation || cur.wrapAxis === orientation);
+      const prevGrid = gridMembership.get(prev.id);
+      const curGrid = gridMembership.get(cur.id);
+      const isDriftedGridBodyOutlier = (
+        member: typeof prevGrid,
+        other: VisualAtom,
+      ): boolean => {
+        if (!member || member.role !== 'body') return false;
+        const b = member.grid.bodyBounds;
+        return (
+          other.rect.left >= b.left - 4 &&
+          other.rect.right <= b.right + 4 &&
+          other.rect.top >= b.top - 2 &&
+          other.rect.bottom <= b.bottom + 2
+        );
+      };
+      const gridPartitionBoundary =
+        (prevGrid?.grid.id !== curGrid?.grid.id || prevGrid?.role !== curGrid?.role) &&
+        !(prevGrid && !curGrid && isDriftedGridBodyOutlier(prevGrid, cur)) &&
+        !(!prevGrid && curGrid && isDriftedGridBodyOutlier(curGrid, prev));
       const splitGroup =
         groupBoundary ||
         cardParentBoundary ||
+        gridPartitionBoundary ||
         isControlFamilyChange ||
         isTableCellBoundary ||
         crossedNavBoundary ||

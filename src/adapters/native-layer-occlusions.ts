@@ -1,7 +1,35 @@
 import { clamp, round2 } from '../core/geometry.js';
 import { buildBoundedSpatialIndex } from '../core/spatial-index.js';
 import type { VisualAtom } from '../core/types/atom.js';
+import type { LayerKind } from '../core/types/base.js';
 import type { BoxRect } from '../core/types/bounds.js';
+
+export const MIN_VISIBLE_BACKDROP_ALPHA = 0.05;
+
+export function isModalBackdropLayerKind(kind: LayerKind): boolean {
+  return kind === 'sheet' || kind === 'dialog' || kind === 'drawer';
+}
+
+/**
+ * Shared SSOT geometric threshold classifying whether a dimming/scrim node covers enough
+ * of the viewport to act as a modal overlay backdrop occluding underlying pixels.
+ */
+export function isNativeBackdropCoverageRect(
+  rect: BoxRect,
+  viewport: { readonly width: number; readonly height: number },
+  hasExplicitFill: boolean,
+): boolean {
+  if (viewport.width <= 0 || viewport.height <= 0) return false;
+  const clamped = clampRectToViewport(rect, viewport);
+  if (!clamped) return false;
+  const widthRatio = clamped.width / viewport.width;
+  const heightRatio = clamped.height / viewport.height;
+  const areaRatio = (clamped.width * clamped.height) / (viewport.width * viewport.height);
+  if (hasExplicitFill) {
+    return areaRatio >= 0.5 || (widthRatio >= 0.85 && heightRatio >= 0.5);
+  }
+  return widthRatio >= 0.85 && heightRatio >= 0.85;
+}
 
 export interface NativeLayerOcclusionNode {
   /** Index of the enclosing parent layer in the same frame (`null` for root-level layers). */
@@ -18,6 +46,8 @@ export interface NativeLayerOcclusionNode {
   readonly role: 'base' | 'embedded' | 'window' | 'peer-window';
   /** Overlay painted surface bounds in viewport logical coordinates (`dp` / `pt`), when known. */
   readonly surfaceRect?: BoxRect;
+  /** Painted modal dimming/scrim backdrop rects associated with this overlay (occludes parent layers only). */
+  readonly backdropRects?: readonly BoxRect[];
   /** Extracted atoms for this layer, used individually when `surfaceRect` is absent. */
   readonly atoms: readonly VisualAtom[];
 }
@@ -250,16 +280,23 @@ export function computeSharedFrameOpticalOcclusions(
   const nodeCount = nodes.length;
   const effectiveRects: ReadonlyArray<readonly BoxRect[]> = nodes.map((node, idx) => {
     if (idx === 0 || node.role === 'base') return [];
+    const collected: BoxRect[] = [];
     if (node.surfaceRect) {
       const clamped = clampRectToViewport(node.surfaceRect, viewport);
-      return clamped ? [clamped] : [];
+      if (clamped) collected.push(clamped);
+    } else {
+      for (const atom of node.atoms) {
+        const clamped = clampRectToViewport(atom.rect, viewport);
+        if (clamped) collected.push(clamped);
+      }
     }
-    const atomRects: BoxRect[] = [];
-    for (const atom of node.atoms) {
-      const clamped = clampRectToViewport(atom.rect, viewport);
-      if (clamped) atomRects.push(clamped);
+    if (node.backdropRects && node.backdropRects.length > 0) {
+      for (const bRect of node.backdropRects) {
+        const clamped = clampRectToViewport(bRect, viewport);
+        if (clamped) collected.push(clamped);
+      }
     }
-    return pruneSubsumedRects(atomRects) ?? [];
+    return pruneSubsumedRects(collected) ?? [];
   });
 
   // Memoize root role and window-chain membership in O(L) with cycle protection.

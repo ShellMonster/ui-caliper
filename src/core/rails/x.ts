@@ -1,5 +1,6 @@
 import { round2 } from '../geometry.js';
 import { pickLang } from '../i18n.js';
+import { detectRegularGrids } from '../regular-grid.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { FindingRule } from '../types/l0/finding.js';
 import type { EdgeEvaluation, PixelRail } from '../types/l0/rail.js';
@@ -239,6 +240,7 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
     atoms,
     ancestorSets,
   );
+  const regularGrids = detectRegularGrids(atoms, ancestorSets);
 
   const hasInterveningFlowRow = (regionId: string, a: VisualAtom, b: VisualAtom): boolean => {
     const bands = rowsByRegion.get(regionId);
@@ -346,6 +348,23 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
         const sameRegion = atom.regionId === other.regionId;
         // Cross-region matching MUST strictly match subKind for controls (never match input vs button across cards!)
         if (!isPeerCompatible(atom, other, !sameRegion, true)) continue;
+
+        // Controls stacked vertically outside a regular 2D matrix/grid only align to the grid's
+        // outer left/right silhouette edges, never to its internal column tracks.
+        const otherGridMem = regularGrids.membershipByAtomId.get(other.id);
+        if (otherGridMem) {
+          const atomGridMem = regularGrids.membershipByAtomId.get(atom.id);
+          const grid = otherGridMem.grid;
+          const atomOutsideGridVertically =
+            atom.rect.bottom <= grid.bounds.top + 2 || atom.rect.top >= grid.bounds.bottom - 2;
+          if (atomGridMem?.grid.id !== grid.id && atomOutsideGridVertically) {
+            const isOuterGridEdge =
+              edge === 'left'
+                ? Math.abs(other.rect.left - grid.bounds.left) <= opts.alignTolerancePx
+                : Math.abs(other.rect.right - grid.bounds.right) <= opts.alignTolerancePx;
+            if (!isOuterGridEdge) continue;
+          }
+        }
 
         // Cross-region uses tighter capture radius (default 8px) so standard 12px/16px nested box padding isn't misflagged
         if (!sameRegion && dist > opts.crossRegionXCaptureRadiusPx) continue;

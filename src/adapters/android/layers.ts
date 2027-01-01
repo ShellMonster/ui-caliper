@@ -7,7 +7,13 @@ import {
   resolveNativeSafeArea,
 } from '../native-bounds-evidence.js';
 import { collectNativeTransientChromeOcclusions } from '../native-chrome-occlusion.js';
-import type { NativeLayerOcclusionNode } from '../native-layer-occlusions.js';
+import {
+  isModalBackdropLayerKind,
+  isNativeBackdropCoverageRect,
+  MIN_VISIBLE_BACKDROP_ALPHA,
+  type NativeLayerOcclusionNode,
+} from '../native-layer-occlusions.js';
+import { ownStringAttr, parseNativeColorAlpha } from '../native-typography.js';
 import { extractAndroidSubtreeAtoms, prepareAndroidParseContext } from './extract.js';
 import { isSystemNoiseNode, parseBounds, toDpBoxRect } from './geometry.js';
 import {
@@ -52,6 +58,8 @@ export function parseAndroidLayersWithRelations(
     readonly label: string;
     readonly surfaceRect?: BoxRect;
     readonly parentOverlay: AndroidXmlNode | null;
+    readonly parentNode: AndroidXmlNode | null;
+    readonly childIndexInParent: number;
     readonly role: 'embedded' | 'window' | 'peer-window';
   }
 
@@ -96,6 +104,8 @@ export function parseAndroidLayersWithRelations(
   const collectEmbeddedOverlays = (
     node: AndroidXmlNode,
     enclosingOverlay: AndroidXmlNode | null,
+    parentNode: AndroidXmlNode | null,
+    childIndexInParent: number,
     inSecondaryWindow = false,
     enclosingHasWindowRole = false,
   ) => {
@@ -119,22 +129,32 @@ export function parseAndroidLayersWithRelations(
         label: detected.label,
         surfaceRect: b ? toDpBoxRect(b, density) : undefined,
         parentOverlay: enclosingOverlay,
+        parentNode,
+        childIndexInParent,
         role,
       });
       currentEnclosing = node;
       if (role === 'window') currentHasWindowRole = true;
     }
-    for (const child of node.children) {
-      collectEmbeddedOverlays(child, currentEnclosing, inSecondaryWindow, currentHasWindowRole);
+    for (let i = 0; i < node.children.length; i++) {
+      collectEmbeddedOverlays(
+        node.children[i],
+        currentEnclosing,
+        node,
+        i,
+        inSecondaryWindow,
+        currentHasWindowRole,
+      );
     }
   };
 
   if (roots.length > 0) {
     if (mainRoot) {
       baseRoots.push(mainRoot);
-      collectEmbeddedOverlays(mainRoot, null);
+      collectEmbeddedOverlays(mainRoot, null, null, 0);
     }
-    for (const r of roots) {
+    for (let ri = 0; ri < roots.length; ri++) {
+      const r = roots[ri];
       if (r === mainRoot) continue;
       const b = parseBounds(r.attrs.bounds);
       const directOverlay = detectAndroidOverlayKind(r);
@@ -147,13 +167,78 @@ export function parseAndroidLayersWithRelations(
         label: info.label,
         surfaceRect: b ? toDpBoxRect(b, density) : undefined,
         parentOverlay: null,
+        parentNode: null,
+        childIndexInParent: ri,
         role: rootRole,
       });
-      for (const child of r.children) {
-        collectEmbeddedOverlays(child, r, true, directOverlay !== null);
+      for (let i = 0; i < r.children.length; i++) {
+        collectEmbeddedOverlays(r.children[i], r, r, i, true, directOverlay !== null);
       }
     }
   }
+
+  const readAndroidBgAlpha = (node: AndroidXmlNode): number | undefined => {
+    const rawBg =
+      ownStringAttr(node.attrs, 'background-color') ?? ownStringAttr(node.attrs, 'backgroundColor');
+    return parseNativeColorAlpha(rawBg);
+  };
+
+  const isPlainAndroidBackdropNode = (node: AndroidXmlNode): boolean => {
+    if (node.attrs['visible-to-user'] === 'false' || overlayNodeSet.has(node)) return false;
+    if (isSystemNoiseNode(node.attrs)) return false;
+    if (node.attrs.text?.trim()) return false;
+    const cls = node.attrs.class ?? '';
+    return /(^|\.)(View|FrameLayout|ViewGroup|CoordinatorLayout)$/i.test(cls);
+  };
+
+  const collectAndroidOverlayBackdropRects = (ov: FoundOverlay): BoxRect[] | undefined => {
+    const parent = ov.parentNode;
+    if (!parent) return undefined;
+    const viewportObj = { width: vw, height: vh };
+    const isModal = isModalBackdropLayerKind(ov.kind);
+    const parentIsDedicatedOverlayHost = parent.children.every(
+      (child) =>
+        overlayNodeSet.has(child) ||
+        (isPlainAndroidBackdropNode(child) && child.children.length === 0),
+    );
+    const rects: BoxRect[] = [];
+
+    const parentAlpha = readAndroidBgAlpha(parent);
+    if (
+      parentIsDedicatedOverlayHost &&
+      parentAlpha !== undefined &&
+      parentAlpha >= MIN_VISIBLE_BACKDROP_ALPHA
+    ) {
+      const pb = parseBounds(parent.attrs.bounds);
+      if (pb) {
+        const pRect = toDpBoxRect(pb, density);
+        if (isNativeBackdropCoverageRect(pRect, viewportObj, true)) {
+          rects.push(pRect);
+        }
+      }
+    }
+
+    for (let i = 0; i < ov.childIndexInParent; i++) {
+      const sib = parent.children[i];
+      if (!isPlainAndroidBackdropNode(sib) || sib.children.length > 0) continue;
+      const sb = parseBounds(sib.attrs.bounds);
+      if (!sb) continue;
+      const sRect = toDpBoxRect(sb, density);
+      const sibAlpha = readAndroidBgAlpha(sib);
+      const hasExplicitFill =
+        sibAlpha !== undefined && sibAlpha >= MIN_VISIBLE_BACKDROP_ALPHA;
+      if (hasExplicitFill) {
+        if (isNativeBackdropCoverageRect(sRect, viewportObj, true)) {
+          rects.push(sRect);
+        }
+      } else if (isModal && parentIsDedicatedOverlayHost) {
+        if (isNativeBackdropCoverageRect(sRect, viewportObj, false)) {
+          rects.push(sRect);
+        }
+      }
+    }
+    return rects.length > 0 ? rects : undefined;
+  };
 
   const baseExtracted = extractAndroidSubtreeAtoms(baseRoots, {
     density,
@@ -294,6 +379,7 @@ export function parseAndroidLayersWithRelations(
         anchor: ov.surfaceRect ? { surfaceRect: ov.surfaceRect } : undefined,
       },
     });
+    const backdropRects = collectAndroidOverlayBackdropRects(ov);
     occlusionNodes.push({
       parentLayerIndex:
         ov.parentOverlay !== null
@@ -303,6 +389,7 @@ export function parseAndroidLayersWithRelations(
             : 0,
       role: ov.role,
       surfaceRect: ov.surfaceRect,
+      ...(backdropRects ? { backdropRects } : {}),
       atoms: matchedLayerAtoms[layerIndex],
     });
   }

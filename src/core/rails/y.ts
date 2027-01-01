@@ -251,6 +251,23 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
             (leftAtom.controlTag === 'icon-button') !== (rightAtom.controlTag === 'icon-button') &&
             (widthRatio >= 2.0 ||
               (gapX > opts.maxHeightCompareGapPx && midDiff <= opts.alignTolerancePx));
+          const isEmbeddedCompactIconVsExternalControl = (() => {
+            if (
+              (leftAtom.controlTag === 'icon-button') === (rightAtom.controlTag === 'icon-button')
+            ) {
+              return false;
+            }
+            if (midDiff > opts.alignTolerancePx || widthRatio < 1.5) return false;
+            if (
+              leftAtom.directParentId === undefined ||
+              rightAtom.directParentId === undefined ||
+              leftAtom.directParentId === rightAtom.directParentId
+            ) {
+              return false;
+            }
+            const iconAtom = leftAtom.controlTag === 'icon-button' ? leftAtom : rightAtom;
+            return iconAtom.rect.width <= 40 && iconAtom.rect.height <= 40;
+          })();
           const isWebPillVsWideButton =
             widthRatio >= 2.5 &&
             ((leftAtom.controlTag === 'pill' && rightAtom.subKind === 'button') ||
@@ -280,6 +297,7 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
             ) &&
             !isCircularVsNonCircularCentered &&
             !isIconVsWide &&
+            !isEmbeddedCompactIconVsExternalControl &&
             !isWebPillVsWideButton &&
             !isBorderlessHeaderChromeControls &&
             !isNavLinkCrossForm &&

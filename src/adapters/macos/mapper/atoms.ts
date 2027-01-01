@@ -261,6 +261,43 @@ function classifyAtomMapping(
   }
 }
 
+function inspectMacOSButtonGraphicContent(
+  node: MacOSAXNodeSnapshot,
+): { readonly hasImage: boolean; readonly hasVisibleTextChild: boolean } {
+  let hasImage = false;
+  let hasVisibleTextChild = false;
+  let remaining = 32;
+  const visit = (children: readonly MacOSAXNodeSnapshot[]): void => {
+    for (let i = 0; i < children.length && remaining > 0; i++) {
+      remaining--;
+      const child = children[i];
+      if (
+        child.roleCategory === 'button' ||
+        child.roleCategory === 'field' ||
+        child.roleCategory === 'segmented'
+      ) {
+        continue;
+      }
+      if (child.role === 'AXImage' || child.roleCategory === 'image') {
+        hasImage = true;
+      } else if (child.role === 'AXStaticText' || child.roleCategory === 'text') {
+        const text =
+          (child.title?.trim() ?? '') ||
+          (child.label?.trim() ?? '') ||
+          (child.value?.trim() ?? '');
+        if (text.length > 0) {
+          hasVisibleTextChild = true;
+        }
+      }
+      if (child.children.length > 0 && !(hasImage && hasVisibleTextChild)) {
+        visit(child.children);
+      }
+    }
+  };
+  visit(node.children);
+  return { hasImage, hasVisibleTextChild };
+}
+
 function hasDirectInteractiveChild(node: MacOSAXNodeSnapshot): boolean {
   for (const child of node.children) {
     if (
@@ -452,6 +489,8 @@ export function extractMacOSAtoms(
     let nextAncestors = ctx.ancestorAtomIds;
     let nextInsideInteractiveOwner = ctx.insideInteractiveOwner;
     let emittedAtomId: string | undefined;
+    let emittedControlTag: string | undefined = mapping?.controlTag;
+    let emittedIsGraphicControl = false;
     const visualRect = node.visualFrameLocalPt ?? undefined;
     const typo = !shouldRedact && node.typography ? node.typography : undefined;
 
@@ -486,10 +525,28 @@ export function extractMacOSAtoms(
         const hasMacAccessibleName = Boolean(
           (node.title?.trim() ?? '') || (node.label?.trim() ?? '') || rawHelp,
         );
-        const isMacIconButton =
+        const buttonGraphic =
+          node.role === 'AXButton' ? inspectMacOSButtonGraphicContent(node) : undefined;
+        const isNamelessMacIcon =
           isMacButtonLike &&
           !hasMacAccessibleName &&
           !(safeText && safeText.trim().length > 0);
+        const isImageOnlyMacButton =
+          node.role === 'AXButton' &&
+          buttonGraphic?.hasImage === true &&
+          buttonGraphic.hasVisibleTextChild === false &&
+          rect.width <= 64 &&
+          rect.height <= 64 &&
+          rect.width <= rect.height * 1.6;
+        const isMacIconButton = isNamelessMacIcon || isImageOnlyMacButton;
+        const effectiveControlTag = isMacIconButton ? 'icon-button' : mapping.controlTag;
+        emittedControlTag = effectiveControlTag;
+        emittedIsGraphicControl = isMacIconButton;
+        const isMacCircularIcon =
+          isMacIconButton &&
+          rect.width <= 64 &&
+          rect.height <= 64 &&
+          Math.abs(rect.width - rect.height) <= 4;
         const macAccessibleNameState: 'present' | 'empty' | 'unknown' | undefined =
           isMacButtonLike
             ? shouldRedact || node.valueRedacted || !node.enabled
@@ -517,8 +574,9 @@ export function extractMacOSAtoms(
           ...(nextInAsideContainer ? { inAsideContainer: true } : {}),
           ...(ctx.inListContainer && mapping.kind === 'control' ? { insideScrollWrapper: true } : {}),
           ...(node.focused ? { isActiveElement: true } : {}),
-          ...(mapping.controlTag ? { controlTag: mapping.controlTag } : {}),
+          ...(effectiveControlTag ? { controlTag: effectiveControlTag } : {}),
           ...(isMacIconButton ? { isGraphicControl: true } : {}),
+          ...(isMacCircularIcon ? { isCircularControl: true } : {}),
           ...(macAccessibleNameState !== undefined
             ? { accessibleNameState: macAccessibleNameState }
             : {}),
@@ -574,7 +632,7 @@ export function extractMacOSAtoms(
         regionId: nextRegionId,
         groupContainerId: ctx.directParentId,
         subKind: mapping?.subKind,
-        controlTag: mapping?.controlTag,
+        controlTag: emittedControlTag,
         inNavContainer: nextInNavContainer,
         inAsideContainer: nextInAsideContainer,
         inOverlay: node.roleCategory === 'overlay',
@@ -583,6 +641,7 @@ export function extractMacOSAtoms(
         hasDistinctSurface: mapping?.hasDistinctSurface ?? (visualRect ? true : undefined),
         isSelected: node.selected === true,
         isDisabled: !node.enabled,
+        ...(emittedIsGraphicControl ? { isGraphicControl: true } : {}),
       });
     }
 

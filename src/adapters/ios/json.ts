@@ -2,6 +2,7 @@ import { validateLayoutMargins } from '../../core/guidelines.js';
 import type { LayoutMargins } from '../../core/types/bounds.js';
 import {
   isExplicitlyOpaqueNativeColor,
+  parseNativeColorAlpha,
   parseNativeTypographyObject,
   parseNativeVisualBoundsObject,
   readOwnDataProp,
@@ -106,6 +107,7 @@ function normalizeJsonNode(
       ? undefined
       : focusedVal === true || focusedVal === 1 || focusedVal === '1' || focusedVal === 'true';
   const bgColor = readOwnDataProp(obj, 'backgroundColor');
+  const backgroundAlpha = parseNativeColorAlpha(bgColor);
   const isOpaque =
     readOwnDataProp(obj, 'isOpaque') === true ||
     readOwnDataProp(obj, 'opaque') === true ||
@@ -151,6 +153,7 @@ function normalizeJsonNode(
     ...(selected !== undefined ? { selected } : {}),
     ...(focused !== undefined ? { focused } : {}),
     ...(isOpaque ? { isOpaque: true } : {}),
+    ...(backgroundAlpha !== undefined ? { backgroundAlpha } : {}),
     ...(typography ? { typography } : {}),
     ...(visualFrame ? { visualFrame } : {}),
     frame: extractFrameFromJson(obj),

@@ -155,18 +155,50 @@ export function parseNativeColorRgb(raw: unknown): readonly [number, number, num
   return undefined;
 }
 
+const RGB_COLOR_RE =
+  /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i;
+const RGBA_COLOR_RE =
+  /^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*\)$/i;
+
 /**
- * Returns `true` ONLY when a color string explicitly encodes alpha === 1 (`#RGB`, `#RRGGBB`, or `#FFxxxxxx`).
- * Rejects translucent colors such as `#80222222` so partially transparent overlays never prune hidden siblings.
+ * Parses the alpha channel in `[0, 1]` from a native color string (`#RGB`, `#RRGGBB`,
+ * `#AARRGGBB`, `rgb(r,g,b)`, or `rgba(r,g,b,a)`). Returns `undefined` when unparseable.
+ */
+export function parseNativeColorAlpha(raw: unknown): number | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const t = raw.trim();
+  if (/^#[0-9a-fA-F]{3}$/.test(t) || /^#[0-9a-fA-F]{6}$/.test(t)) return 1;
+  if (/^#[0-9a-fA-F]{8}$/.test(t)) {
+    return Number.parseInt(t.slice(1, 3), 16) / 255;
+  }
+  const rgbMatch = RGB_COLOR_RE.exec(t);
+  if (rgbMatch) {
+    const r = Number(rgbMatch[1]);
+    const g = Number(rgbMatch[2]);
+    const b = Number(rgbMatch[3]);
+    return r <= 255 && g <= 255 && b <= 255 ? 1 : undefined;
+  }
+  const rgbaMatch = RGBA_COLOR_RE.exec(t);
+  if (rgbaMatch) {
+    const r = Number(rgbaMatch[1]);
+    const g = Number(rgbaMatch[2]);
+    const b = Number(rgbaMatch[3]);
+    const a = Number(rgbaMatch[4]);
+    if (r <= 255 && g <= 255 && b <= 255 && Number.isFinite(a) && a >= 0 && a <= 1) {
+      return a;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Returns `true` ONLY when a color string explicitly encodes alpha === 1 (`#RGB`, `#RRGGBB`,
+ * `#FFxxxxxx`, `rgb(...)`, or `rgba(..., 1)`).
+ * Rejects translucent colors such as `#80222222` or `rgba(0,0,0,0.4)` so partially transparent
+ * overlays never prune hidden siblings.
  */
 export function isExplicitlyOpaqueNativeColor(raw: unknown): boolean {
-  if (typeof raw !== 'string') return false;
-  const t = raw.trim();
-  if (/^#[0-9a-fA-F]{3}$/.test(t) || /^#[0-9a-fA-F]{6}$/.test(t)) return true;
-  if (/^#[0-9a-fA-F]{8}$/.test(t)) {
-    return Number.parseInt(t.slice(1, 3), 16) === 255;
-  }
-  return false;
+  return parseNativeColorAlpha(raw) === 1;
 }
 
 /**

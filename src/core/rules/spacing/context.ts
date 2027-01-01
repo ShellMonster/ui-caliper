@@ -22,6 +22,7 @@ import {
 } from '../../geometry.js';
 import { normalizeReportLang } from '../../i18n.js';
 import { retainCanonicalAtoms } from '../../order.js';
+import { detectRegularGrids, type RegularGridDetectionResult } from '../../regular-grid.js';
 import {
   buildBoundedSpatialIndex,
   DEFAULT_SPATIAL_MAX_ENTRIES,
@@ -241,6 +242,7 @@ export class SpacingEvalSession {
   readonly canonicalIndex: ReadonlyMap<VisualAtom, number>;
   readonly atomById: ReadonlyMap<string, VisualAtom>;
   readonly ancestorSets: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly regularGrids: RegularGridDetectionResult;
   readonly sharedAtomIndex: SpatialIndex<FrameAtomIndexEntry> | null;
 
   private readonly frameSpatialBudget: SpatialQueryBudget = {
@@ -380,6 +382,7 @@ export class SpacingEvalSession {
     this.canonicalIndex = canonicalIndex;
     this.atomById = atomById;
     this.ancestorSets = ancestorSets;
+    this.regularGrids = detectRegularGrids(this.canonicalAtoms, this.ancestorSets);
 
     this.sharedAtomIndex =
       this.canonicalAtoms.length >= 2
