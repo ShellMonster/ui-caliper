@@ -4,7 +4,7 @@ import type { ReportLang } from '../types/base.js';
 import {
   applyBenjaminiHochberg,
   boundConsistencyObservations,
-  evaluateConsensusVotes,
+  evaluateStratifiedConsensus,
   type BhTestBucketResult,
 } from './bh-consensus.js';
 import {
@@ -110,18 +110,17 @@ export function evaluateCrossViewTypographyBuckets(
   const maxOutlierClusterCount = options?.maxOutlierClusterCount ?? 2;
   const minDelta = options?.minTypographyDelta ?? DEFAULT_TYPOGRAPHY_MIN_DELTA;
 
-  const strata = new Map<
-    string,
-    { readonly dimensions: CrossViewTypographyAdvisory['dimensions']; readonly items: CrossViewTypographyObservation[] }
-  >();
-
-  for (const obs of observations) {
-    if ((obs.role as string) === 'excluded-decorative') continue;
-    const key = makeTypographyBucketKey(obs);
-    let grp = strata.get(key);
-    if (!grp) {
-      grp = {
-        dimensions: {
+  const stratified = evaluateStratifiedConsensus<
+    CrossViewTypographyObservation,
+    CrossViewTypographyAdvisory['dimensions'],
+    'fontSize',
+    'fontSize'
+  >(observations, {
+    getStratum: (obs) => {
+      if ((obs.role as string) === 'excluded-decorative') return null;
+      return {
+        key: makeTypographyBucketKey(obs),
+        meta: {
           appKey: obs.appKey,
           platform: obs.platform,
           unit: obs.unit,
@@ -135,217 +134,39 @@ export function evaluateCrossViewTypographyBuckets(
           slot: obs.slot,
           state: obs.state,
         },
-        items: [],
       };
-      strata.set(key, grp);
-    }
-    grp.items.push(obs);
-  }
+    },
+    getPageKey: (obs) => obs.pageKey,
+    getSurfaceKey: (obs) => obs.surfaceKey ?? obs.layer,
+    getTemplateKey: (obs) => obs.templateKey,
+    getViewId: (obs) => obs.viewId,
+    isIncomplete: (obs) => obs.complete === false || obs.truncated === true,
+    isSplit: (obs) => obs.isSplit || obs.dominantShare < DEFAULT_TYPOGRAPHY_SPLIT_SHARE - 1e-9,
+    traits: ['fontSize'] as const,
+    primaryTemplateCountTrait: 'fontSize',
+    getTraitBucketKey: (stratumKey) => stratumKey,
+    getConflictTrait: () => 'fontSize',
+    extractTraitValue: (obs) => round2(obs.dominantFontSize).toFixed(2),
+    getSampleIds: (obs) => obs.sampleIds,
+    getAtomIds: (obs) => obs.atomIds,
+    minTemplates,
+    minDistinctPages,
+    minConsensusRatio,
+    explicitMaxOutlierCluster: explicitMaxOutlier,
+    maxOutlierClusterCount,
+  });
 
   const buckets: CrossViewTypographyBucketSummary[] = [];
   const tested: TypographyConsistencyEvaluation['tested'] = [];
-  const conflicts: TypographyConflictRecord[] = [];
-  let dedupedInstances = 0;
-  let dedupedTemplates = 0;
-  let untemplatedObservations = 0;
 
-  for (const bucketKey of [...strata.keys()].sort(compareCanonicalStrings)) {
-    const stratum = strata.get(bucketKey)!;
-    const d = stratum.dimensions;
-    const byInstance = new Map<string, CrossViewTypographyObservation[]>();
-    for (const obs of stratum.items) {
-      const surface = obs.surfaceKey ?? obs.layer;
-      const instKey = JSON.stringify([bucketKey, obs.pageKey, surface]);
-      const list = byInstance.get(instKey);
-      if (list) list.push(obs);
-      else byInstance.set(instKey, [obs]);
-    }
-    dedupedInstances += byInstance.size;
-
-    let conflictCount = 0;
-    let splitCount = 0;
-    let incompleteCount = 0;
-    let untemplatedCount = 0;
-
-    interface TplState {
-      readonly values: Set<string>;
-      readonly numericByVal: Map<string, number>;
-      readonly pairsByVal: Map<string, Map<string, { pageKey: string; surfaceKey: string }>>;
-      readonly viewsByVal: Map<string, Set<string>>;
-      readonly samplesByVal: Map<string, Set<string>>;
-      readonly atomsByVal: Map<string, Set<string>>;
-      readonly allViews: Set<string>;
-      hasConflict: boolean;
-      hasSplit: boolean;
-      hasIncomplete: boolean;
-    }
-
-    const byTemplate = new Map<string, TplState>();
-    const ensureTpl = (tpl: string): TplState => {
-      let st = byTemplate.get(tpl);
-      if (!st) {
-        st = {
-          values: new Set(),
-          numericByVal: new Map(),
-          pairsByVal: new Map(),
-          viewsByVal: new Map(),
-          samplesByVal: new Map(),
-          atomsByVal: new Map(),
-          allViews: new Set(),
-          hasConflict: false,
-          hasSplit: false,
-          hasIncomplete: false,
-        };
-        byTemplate.set(tpl, st);
-      }
-      return st;
-    };
-
-    for (const instKey of [...byInstance.keys()].sort(compareCanonicalStrings)) {
-      const items = byInstance.get(instKey)!;
-      const tplKeys = new Set<string>();
-      let hasIncomplete = false;
-      let hasSplit = false;
-      const measuredVals = new Set<string>();
-      for (const it of items) {
-        if (it.complete === false) hasIncomplete = true;
-        if (it.isSplit || it.dominantShare < DEFAULT_TYPOGRAPHY_SPLIT_SHARE - 1e-9) hasSplit = true;
-        const tpl = it.templateKey?.trim();
-        if (tpl) tplKeys.add(tpl);
-        else untemplatedObservations++;
-        measuredVals.add(round2(it.dominantFontSize).toFixed(2));
-      }
-
-      if (tplKeys.size === 0) {
-        untemplatedCount++;
-        continue;
-      }
-      if (tplKeys.size > 1) {
-        const vals = [...tplKeys].sort(compareCanonicalStrings);
-        conflicts.push({
-          canonicalKey: instKey,
-          trait: 'templateKey',
-          values: vals,
-          viewIds: [...new Set(items.map((i) => i.viewId))].sort(compareCanonicalStrings),
-        });
-        ensureTpl(vals[0]).hasConflict = true;
-        conflictCount++;
-        continue;
-      }
-
-      const [tplKey] = [...tplKeys];
-      const st = ensureTpl(tplKey);
-      for (const it of items) st.allViews.add(it.viewId);
-      if (hasIncomplete) {
-        st.hasIncomplete = true;
-        continue;
-      }
-      if (hasSplit) {
-        st.hasSplit = true;
-        continue;
-      }
-      if (measuredVals.size > 1) {
-        st.hasConflict = true;
-        conflictCount++;
-        conflicts.push({
-          canonicalKey: instKey,
-          trait: 'fontSize',
-          values: [...measuredVals].sort(compareCanonicalStrings),
-          viewIds: [...new Set(items.map((i) => i.viewId))].sort(compareCanonicalStrings),
-        });
-        continue;
-      }
-
-      const [onlyVal] = [...measuredVals];
-      st.values.add(onlyVal);
-      st.numericByVal.set(onlyVal, round2(items[0].dominantFontSize));
-      let pairs = st.pairsByVal.get(onlyVal);
-      if (!pairs) st.pairsByVal.set(onlyVal, (pairs = new Map()));
-      let views = st.viewsByVal.get(onlyVal);
-      if (!views) st.viewsByVal.set(onlyVal, (views = new Set()));
-      let sIds = st.samplesByVal.get(onlyVal);
-      if (!sIds) st.samplesByVal.set(onlyVal, (sIds = new Set()));
-      let aIds = st.atomsByVal.get(onlyVal);
-      if (!aIds) st.atomsByVal.set(onlyVal, (aIds = new Set()));
-      for (const it of items) {
-        const surf = it.surfaceKey ?? it.layer;
-        pairs.set(JSON.stringify([it.pageKey, surf]), { pageKey: it.pageKey, surfaceKey: surf });
-        views.add(it.viewId);
-        if (it.sampleIds) for (const sid of it.sampleIds) sIds.add(sid);
-        if (it.atomIds) for (const aid of it.atomIds) aIds.add(aid);
-      }
-    }
-
-    const templateVotes: {
-      templateKey: string;
-      pageKey: string;
-      pageKeys: string[];
-      surfaceKey: string;
-      value: string;
-      fontSize: number;
-      viewIds: string[];
-      sampleIds: string[];
-      atomIds: string[];
-    }[] = [];
-    let nonMeasuredCount = 0;
-
-    for (const tplKey of [...byTemplate.keys()].sort(compareCanonicalStrings)) {
-      const st = byTemplate.get(tplKey)!;
-      if (st.hasIncomplete) {
-        incompleteCount++;
-        nonMeasuredCount++;
-        continue;
-      }
-      if (st.hasSplit) {
-        splitCount++;
-        nonMeasuredCount++;
-        continue;
-      }
-      if (st.hasConflict || st.values.size > 1) {
-        if (!st.hasConflict && st.values.size > 1) {
-          conflictCount++;
-          conflicts.push({
-            canonicalKey: `template:${tplKey}`,
-            trait: 'fontSize',
-            values: [...st.values].sort(compareCanonicalStrings),
-            viewIds: [...st.allViews].sort(compareCanonicalStrings),
-          });
-        }
-        nonMeasuredCount++;
-        continue;
-      }
-      if (st.values.size === 0) continue;
-      const [onlyVal] = [...st.values];
-      const sortedPairs = [...st.pairsByVal.get(onlyVal)!.values()].sort(
-        (a, b) => compareCanonicalStrings(a.pageKey, b.pageKey) || compareCanonicalStrings(a.surfaceKey, b.surfaceKey),
-      );
-      templateVotes.push({
-        templateKey: tplKey,
-        pageKey: sortedPairs[0].pageKey,
-        pageKeys: [...new Set(sortedPairs.map((p) => p.pageKey))],
-        surfaceKey: sortedPairs[0].surfaceKey,
-        value: onlyVal,
-        fontSize: st.numericByVal.get(onlyVal)!,
-        viewIds: [...(st.viewsByVal.get(onlyVal) ?? [])].sort(compareCanonicalStrings),
-        sampleIds: [...(st.samplesByVal.get(onlyVal) ?? [])].sort(compareCanonicalStrings),
-        atomIds: [...(st.atomsByVal.get(onlyVal) ?? [])].sort(compareCanonicalStrings),
-      });
-    }
-
-    dedupedTemplates += templateVotes.length;
-    const voteOutcome = evaluateConsensusVotes({
-      templateVotes,
-      uncertaintyCount: nonMeasuredCount + untemplatedCount,
-      untemplatedCount,
-      minTemplates,
-      minDistinctPages,
-      minConsensusRatio,
-      explicitMaxOutlierCluster: explicitMaxOutlier,
-      maxOutlierClusterCount,
-    });
-
-    const baseSummary: Omit<CrossViewTypographyBucketSummary, 'status' | 'skipReason' | 'pValue' | 'bhAdjustedPValue'> = {
-      bucketKey,
+  for (const evalBucket of stratified.buckets) {
+    const d = evalBucket.meta;
+    const voteOutcome = evalBucket.outcome;
+    const baseSummary: Omit<
+      CrossViewTypographyBucketSummary,
+      'status' | 'skipReason' | 'pValue' | 'bhAdjustedPValue'
+    > = {
+      bucketKey: evalBucket.bucketKey,
       platform: d.platform,
       unit: d.unit,
       viewportBucket: d.viewportBucket,
@@ -357,14 +178,14 @@ export function evaluateCrossViewTypographyBuckets(
       role: d.role,
       slot: d.slot,
       state: d.state,
-      rawObservationCount: stratum.items.length,
-      canonicalInstanceCount: byInstance.size,
+      rawObservationCount: evalBucket.rawObservationCount,
+      canonicalInstanceCount: evalBucket.canonicalInstanceCount,
       templateCount: voteOutcome.measuredTemplates,
       totalDenominator: voteOutcome.totalDenominator,
-      conflictCount,
-      splitCount,
-      incompleteCount,
-      untemplatedCount,
+      conflictCount: evalBucket.conflictCount,
+      splitCount: evalBucket.splitCount,
+      incompleteCount: evalBucket.incompleteCount,
+      untemplatedCount: evalBucket.untemplatedCount,
       distribution: voteOutcome.distribution,
     };
 
@@ -380,7 +201,11 @@ export function evaluateCrossViewTypographyBuckets(
             },
       );
       if (voteOutcome.pValue !== undefined) {
-        tested.push({ bucketIndex: buckets.length - 1, bucketKey, pValue: voteOutcome.pValue });
+        tested.push({
+          bucketIndex: buckets.length - 1,
+          bucketKey: evalBucket.bucketKey,
+          pValue: voteOutcome.pValue,
+        });
       }
       continue;
     }
@@ -392,7 +217,12 @@ export function evaluateCrossViewTypographyBuckets(
         ? voteOutcome.outlierEntries
             .map((e) => {
               const fontSize = Number.parseFloat(e.value);
-              return { value: e.value, fontSize, delta: round2(fontSize - consensusFontSize), templates: e.templates };
+              return {
+                value: e.value,
+                fontSize,
+                delta: round2(fontSize - consensusFontSize),
+                templates: e.templates,
+              };
             })
             .filter((e) => Math.abs(e.delta) >= minDelta - 1e-6)
         : [];
@@ -401,22 +231,32 @@ export function evaluateCrossViewTypographyBuckets(
       buckets.push({
         ...baseSummary,
         status: 'skipped',
-        skipReason: totalOutliers > maxOutlierClusterCount ? 'too-many-outliers' : 'below-font-size-delta',
+        skipReason:
+          totalOutliers > maxOutlierClusterCount ? 'too-many-outliers' : 'below-font-size-delta',
         pValue: voteOutcome.pValue,
       });
-      tested.push({ bucketIndex: buckets.length - 1, bucketKey, pValue: voteOutcome.pValue });
+      tested.push({
+        bucketIndex: buckets.length - 1,
+        bucketKey: evalBucket.bucketKey,
+        pValue: voteOutcome.pValue,
+      });
       continue;
     }
 
     const bucketIndex = buckets.length;
-    buckets.push({ ...baseSummary, status: 'skipped', skipReason: 'pending-bh-check', pValue: voteOutcome.pValue });
+    buckets.push({
+      ...baseSummary,
+      status: 'skipped',
+      skipReason: 'pending-bh-check',
+      pValue: voteOutcome.pValue,
+    });
     tested.push({
       bucketIndex,
-      bucketKey,
+      bucketKey: evalBucket.bucketKey,
       pValue: voteOutcome.pValue,
       candidate: {
         bucketIndex,
-        bucketKey,
+        bucketKey: evalBucket.bucketKey,
         pValue: voteOutcome.pValue,
         dimensions: d,
         consensusFontSize,
@@ -431,7 +271,7 @@ export function evaluateCrossViewTypographyBuckets(
             templateKey: tv.templateKey,
             pageKey: tv.pageKey,
             surfaceKey: tv.surfaceKey,
-            fontSize: tv.fontSize,
+            fontSize: Number.parseFloat(tv.value),
             viewIds: tv.viewIds,
             sampleIds: tv.sampleIds,
             atomIds: tv.atomIds,
@@ -441,7 +281,14 @@ export function evaluateCrossViewTypographyBuckets(
     });
   }
 
-  return { buckets, tested, conflicts, dedupedInstances, dedupedTemplates, untemplatedObservations };
+  return {
+    buckets,
+    tested,
+    conflicts: stratified.conflicts,
+    dedupedInstances: stratified.dedupedInstances,
+    dedupedTemplates: stratified.dedupedTemplates,
+    untemplatedObservations: stratified.untemplatedObservations,
+  };
 }
 
 export function buildTypographyAdvisoryMessage(
@@ -524,14 +371,25 @@ export function finalizeTypographyAdvisories(
 
 /**
  * Standalone entry point for 11-dimensional cross-view typography consistency analysis.
+ * Uses prototype-safe single-read validation (`parseCrossViewObservation`) and order-independent
+ * abstention when input exceeds `MAX_CONSISTENCY_OBSERVATIONS`.
  */
 export function analyzeCrossViewTypographyConsistency(
   observations: readonly CrossViewTypographyObservation[],
   options?: CrossViewConsistencyOptions,
 ) {
   const bounded = boundConsistencyObservations(observations);
-  const evalRes = evaluateCrossViewTypographyBuckets(bounded.items, options);
-  const bh = applyBenjaminiHochberg(evalRes.tested, options?.alpha ?? 0.05, options?.applyMultipleTestingGuard ?? true);
+  const sanitized: CrossViewTypographyObservation[] = [];
+  for (let i = 0; i < bounded.items.length; i++) {
+    const parsed = parseCrossViewObservation(bounded.items[i]);
+    if (parsed && parsed.observationKind === 'typography') sanitized.push(parsed);
+  }
+  const evalRes = evaluateCrossViewTypographyBuckets(sanitized, options);
+  const bh = applyBenjaminiHochberg(
+    evalRes.tested,
+    options?.alpha ?? 0.05,
+    options?.applyMultipleTestingGuard ?? true,
+  );
   const advisories = finalizeTypographyAdvisories(evalRes, bh, 0, options?.lang ?? 'en');
   return {
     version: 1 as const,

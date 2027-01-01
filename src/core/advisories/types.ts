@@ -311,6 +311,7 @@ export interface CrossViewTypographyObservation {
   readonly sampleCount: number;
   readonly isSplit: boolean;
   readonly complete?: boolean;
+  readonly truncated?: boolean;
   readonly sampleIds?: readonly string[];
   readonly atomIds?: readonly string[];
 }

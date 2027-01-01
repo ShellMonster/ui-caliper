@@ -39,6 +39,7 @@ export interface AndroidParseResult {
   readonly viewport: { readonly width: number; readonly height: number };
   readonly screenSizePx: NonNullable<CaptureSnapshot['screenSizePx']>;
   readonly density: number;
+  readonly packageName?: string;
   readonly atoms: VisualAtom[];
   readonly typographySamples?: readonly TypographySample[];
   readonly typographyTruncated?: boolean;

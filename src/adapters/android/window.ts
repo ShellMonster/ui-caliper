@@ -284,3 +284,39 @@ export function inferWindowOverlayKind(
   const label = (root.attrs['content-desc'] ?? '').trim() || (root.attrs.text ?? '').trim() || cls;
   return { kind: 'popover', label };
 }
+
+/**
+ * Extracts the dominant non-system Android `package` attribute from parsed UIAutomator roots.
+ */
+export function extractAndroidPackageName(
+  mainRoot: AndroidXmlNode | undefined,
+  roots: readonly AndroidXmlNode[],
+): string | undefined {
+  const counts = new Map<string, number>();
+  const scan = (node: AndroidXmlNode, budget: { left: number }) => {
+    if (budget.left <= 0) return;
+    budget.left--;
+    if (node.attrs['visible-to-user'] === 'false' || isSystemNoiseNode(node.attrs)) return;
+    const rawPkg = (node.attrs.package ?? '').trim();
+    if (rawPkg && rawPkg !== 'com.android.systemui' && rawPkg !== 'android') {
+      counts.set(rawPkg, (counts.get(rawPkg) ?? 0) + 1);
+    }
+    for (let i = 0; i < node.children.length && budget.left > 0; i++) {
+      scan(node.children[i], budget);
+    }
+  };
+  const budget = { left: 2048 };
+  if (mainRoot) scan(mainRoot, budget);
+  if (counts.size === 0) {
+    for (const r of roots) scan(r, budget);
+  }
+  let bestPkg: string | undefined;
+  let bestCount = 0;
+  for (const [pkg, cnt] of counts) {
+    if (cnt > bestCount || (cnt === bestCount && bestPkg !== undefined && pkg < bestPkg)) {
+      bestPkg = pkg;
+      bestCount = cnt;
+    }
+  }
+  return bestPkg;
+}

@@ -132,12 +132,20 @@ function normalizeJsonNode(
   const value = String(
     readOwnDataProp(obj, 'AXValue') ?? readOwnDataProp(obj, 'value') ?? '',
   ).trim();
+  const rawBundleId =
+    readOwnDataProp(obj, 'bundleId') ??
+    readOwnDataProp(obj, 'bundleID') ??
+    readOwnDataProp(obj, 'bundle_id') ??
+    readOwnDataProp(obj, 'AXBundleId') ??
+    readOwnDataProp(obj, 'CFBundleIdentifier');
+  const bundleId = typeof rawBundleId === 'string' && rawBundleId.trim() ? rawBundleId.trim() : undefined;
 
   return {
     type: rawType,
     name,
     label,
     value,
+    ...(bundleId ? { bundleId } : {}),
     visible,
     enabled,
     ...(selected !== undefined ? { selected } : {}),

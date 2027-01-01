@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Page } from 'playwright';
+import { buildNormalizedTemplateKey } from '../../../core/advisories/bh-consensus.js';
 import { CaliperSession } from '../../../core/advisories/consistency.js';
 import { buildCrossViewTypographyObservations } from '../../../core/advisories/consistency-typography.js';
 import type { PixelFallbackProjection } from '../../../core/coverage/render-evidence.js';
@@ -661,7 +662,7 @@ export async function measureView(
       return safeEffectiveUrl;
     }
   })();
-  const templateKey = `${pageKey}#${layer?.id ?? 'base'}`;
+  const templateKey = buildNormalizedTemplateKey(pageKey, layer?.id ?? 'base');
   const sess = new CaliperSession();
   if (
     isEnhancedOrExtended &&
@@ -690,10 +691,10 @@ export async function measureView(
       platform: 'web',
       unit: 'px',
       viewportWidth: viewport.width,
-      containerWidth: extracted.viewport.width,
       scheme: enhanced?.colorScheme ?? 'no-preference',
       layerKind: layer?.kind ?? 'base',
       typographySamples: extracted.typographySamples,
+      atoms: extracted.atoms,
       complete: !extracted.typographyTruncated && !budget?.signal.aborted,
     });
     for (const o of typoObs) sess.recordObservation(o);

@@ -5,13 +5,17 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   applyBenjaminiHochberg,
+  buildNormalizedTemplateKey,
   MAX_CONSISTENCY_OBSERVATIONS,
+  normalizeRouteTemplatePathname,
 } from '../src/core/advisories/bh-consensus.js';
 import { analyzeCrossViewConsistency } from '../src/core/advisories/consistency.js';
 import {
   analyzeCrossViewTypographyConsistency,
   buildCrossViewTypographyObservations,
   classifyTypographyViewportBucket,
+  clusterDominantFontSize,
+  MAX_TYPOGRAPHY_CROSS_VIEW_OBSERVATIONS,
   parseCrossViewObservation,
 } from '../src/core/advisories/consistency-typography.js';
 import type {
@@ -22,11 +26,16 @@ import {
   analyzeResponsiveSweep,
   detectSweepNarrowDegradations,
   detectSweepTypographyScaling,
+  MAX_SWEEP_COLLISION_PAIRS,
   type SweepWidthSummary,
 } from '../src/core/dynamic/sweep.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import type { TypographySample } from '../src/core/types/typography.js';
-import { renderConsistencyHtmlSection } from '../src/report/standards/consistency.js';
+import { loadAndroidDumpSnapshot } from '../src/adapters/android/offline.js';
+import {
+  projectConsistencySummary,
+  renderConsistencyHtmlSection,
+} from '../src/report/standards/consistency.js';
 import { analyzeCaptureSnapshot } from '../src/runtime/node-pipeline.js';
 
 const CJK_RE = /[\u4e00-\u9fff]/;
@@ -332,8 +341,8 @@ describe('PR 3 Module B: 11D stratified cross-view typography consistency', () =
   });
 });
 
-describe('PR 3 Module C: Pure cross-breakpoint sweep diagnostics (P0-2 + typography scaling)', () => {
-  const mkSum = (width: number, overrides: Partial<SweepWidthSummary> = {}): SweepWidthSummary => ({
+function mkSum(width: number, overrides: Partial<SweepWidthSummary> = {}): SweepWidthSummary {
+  return {
     width,
     height: 800,
     findingCount: 0,
@@ -343,7 +352,10 @@ describe('PR 3 Module C: Pure cross-breakpoint sweep diagnostics (P0-2 + typogra
     gridScore: 100,
     atoms: [],
     ...overrides,
-  });
+  };
+}
+
+describe('PR 3 Module C: Pure cross-breakpoint sweep diagnostics (P0-2 + typography scaling)', () => {
 
   it('catches narrowest-edge (320px) truncation, hard clip, and same-count different-pair collisions while ignoring prose/scroll/ambiguous', () => {
     const w393 = mkSum(393, {
@@ -441,5 +453,335 @@ describe('PR 3 Module C: Pure cross-breakpoint sweep diagnostics (P0-2 + typogra
     expect(scaling.some((s) => s.reason === 'missed-downscale' && s.identity === 'lbl')).toBe(true);
     expect(analysis.affectsScore).toBe(false);
     expect(analysis.affectsGate).toBe(false);
+  });
+});
+
+describe('PR 3 Blind-Review Regression Guards (All 11 Blockers)', () => {
+  it('#1a/#1b: normalizes dynamic route segments (/products/0..11 -> /products/:id) and preserves per-sample 250px containerWidth', () => {
+    expect(normalizeRouteTemplatePathname('/products/0')).toBe('/products/:id');
+    expect(normalizeRouteTemplatePathname('/products/11')).toBe('/products/:id');
+    expect(
+      normalizeRouteTemplatePathname('/users/550e8400-e29b-41d4-a716-446655440000/orders/a1b2c3d4e5f6'),
+    ).toBe('/users/:id/orders/:id');
+    expect(buildNormalizedTemplateKey('https://shop.example/products/7', 'base')).toBe(
+      'https://shop.example/products/:id#base',
+    );
+
+    const obs = buildCrossViewTypographyObservations({
+      viewId: 'v-cw',
+      pageKey: 'https://shop.example/products/7',
+      templateKey: buildNormalizedTemplateKey('https://shop.example/products/7', 'base'),
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: 1280,
+      typographySamples: [
+        makeTypoSample('narrow-box', { unit: 'px', fontSize: 14, containerWidth: 250 }),
+        makeTypoSample('full-vp', { unit: 'px', fontSize: 16 }),
+      ],
+    });
+    const narrow = obs.find((o) => o.containerWidthBucket === 'xs');
+    const wide = obs.find((o) => o.containerWidthBucket === 'xl');
+    expect(narrow?.containerWidth).toBe(250);
+    expect(narrow?.dominantFontSize).toBe(14);
+    expect(wide?.containerWidth).toBe(1280);
+    expect(wide?.dominantFontSize).toBe(16);
+  });
+
+  it('#2: isolates 12 distinct Android packages (never merged into android://dump) and isolates unidentified dumps', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'caliper-pr3-android-pkg-'));
+    try {
+      const makeXml = (pkg: string | null, fontSizeSp: number) =>
+        `<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node index="0" text="" class="android.widget.FrameLayout" ${pkg ? `package="${pkg}"` : ''} bounds="[0,0][1080,2400]">
+    <node index="0" text="Submit" class="android.widget.Button" ${pkg ? `package="${pkg}"` : ''} clickable="true" enabled="true" font-size="${fontSizeSp}" bounds="[48,200][360,332]" />
+  </node>
+</hierarchy>`;
+
+      // 12 distinct Android packages -> 12 distinct appKeys -> 0 advisories!
+      const distinctObs = [];
+      for (let i = 0; i < 12; i++) {
+        const xmlPath = join(dir, `dump-${i}.xml`);
+        writeFileSync(xmlPath, makeXml(`com.vendor.app${i}`, i < 11 ? 14 : 16));
+        const snap = await loadAndroidDumpSnapshot({ treePath: xmlPath, density: 3 });
+        expect(snap.appId).toBe(`com.vendor.app${i}`);
+        const res = await analyzeCaptureSnapshot(snap);
+        distinctObs.push(...(res.consistencyObservations ?? []));
+      }
+      expect(new Set(distinctObs.map((o) => o.appKey)).size).toBe(12);
+      expect(distinctObs.some((o) => o.appKey === 'android://dump')).toBe(false);
+      expect(analyzeCrossViewConsistency(distinctObs, { lang: 'en' }).typographyAdvisories ?? []).toHaveLength(0);
+
+      // 12 dumps missing `package` attribute -> still never pooled into `android://dump` -> 0 advisories!
+      const missingPkgObs = [];
+      for (let i = 0; i < 12; i++) {
+        const xmlPath = join(dir, `anon-${i}.xml`);
+        writeFileSync(xmlPath, makeXml(null, i < 11 ? 14 : 16));
+        const snap = await loadAndroidDumpSnapshot({ treePath: xmlPath, density: 3 });
+        const res = await analyzeCaptureSnapshot(snap);
+        missingPkgObs.push(...(res.consistencyObservations ?? []));
+      }
+      expect(missingPkgObs.some((o) => o.appKey === 'android://dump')).toBe(false);
+      expect(new Set(missingPkgObs.map((o) => o.appKey)).size).toBe(12);
+      expect(analyzeCrossViewConsistency(missingPkgObs, { lang: 'en' }).typographyAdvisories ?? []).toHaveLength(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('#3a/#3b/#3c: keeps dp/sp separated, marks >256 groups complete=false/truncated=true, clusters 40k linearly, and rejects Infinity/string complete/illegal enums/getters with 0 getter calls', () => {
+    // 3a: dp vs sp never mixed
+    const mixedUnits = buildCrossViewTypographyObservations({
+      viewId: 'v-unit',
+      pageKey: 'android://screen-1',
+      templateKey: 'tpl-u',
+      appKey: 'com.app.units',
+      platform: 'android',
+      unit: 'dp',
+      viewportWidth: 393,
+      typographySamples: [
+        makeTypoSample('s-dp', { unit: 'dp', fontSize: 14 }),
+        makeTypoSample('s-sp', { unit: 'sp', fontSize: 18 }),
+      ],
+    });
+    expect(mixedUnits).toHaveLength(2);
+    expect(mixedUnits.map((o) => `${o.unit}:${o.dominantFontSize}`).sort()).toEqual(['dp:14', 'sp:18']);
+
+    // 3a: 257 distinct groups truncated to 256 -> complete=false & truncated=true
+    const samples257: TypographySample[] = Array.from({ length: 257 }, (_, idx) =>
+      makeTypoSample(`g-${idx}`, { unit: 'px', fontSize: 14, slotIndex: idx }),
+    );
+    const obs257 = buildCrossViewTypographyObservations({
+      viewId: 'v-257',
+      pageKey: 'https://app.example/many',
+      templateKey: 'tpl-257',
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: 1280,
+      typographySamples: samples257,
+    });
+    expect(obs257).toHaveLength(MAX_TYPOGRAPHY_CROSS_VIEW_OBSERVATIONS);
+    expect(obs257.every((o) => o.complete === false && o.truncated === true)).toBe(true);
+
+    // 3b: 40,000 identical font sizes cluster in O(N) (< 100ms, never quadratic)
+    const sizes40k = new Array<number>(40_000).fill(14);
+    const t0 = performance.now();
+    const clustered40k = clusterDominantFontSize(sizes40k);
+    const elapsed40k = performance.now() - t0;
+    expect(clustered40k.dominantFontSize).toBe(14);
+    expect(clustered40k.sampleCount).toBe(40_000);
+    expect(clustered40k.isSplit).toBe(false);
+    expect(elapsed40k).toBeLessThan(100);
+
+    // 3c: parseCrossViewObservation rejects Infinity containerWidth, string "false" complete, illegal action enums
+    const baseTypo = makeTypoObs(1);
+    expect(parseCrossViewObservation({ ...baseTypo, containerWidth: Number.POSITIVE_INFINITY })).toBeNull();
+    expect(parseCrossViewObservation({ ...baseTypo, complete: 'false' })).toBeNull();
+    expect(parseCrossViewObservation({ ...baseTypo, truncated: 'true' })).toBeNull();
+    const baseAct = makeActionBar(1);
+    expect(parseCrossViewObservation({ ...baseAct, direction: 'diagonal' })).toBeNull();
+    expect(parseCrossViewObservation({ ...baseAct, archetype: 'evil-archetype' })).toBeNull();
+    expect(parseCrossViewObservation({ ...baseAct, logicalSlot: 'evil-slot' })).toBeNull();
+    expect(parseCrossViewObservation({ ...baseAct, primaryLogicalSide: 'diagonal' })).toBeNull();
+    expect(parseCrossViewObservation({ ...baseAct, complete: 'false' })).toBeNull();
+
+    // 3c: zero getter calls across buildCrossViewTypographyObservations + both SDK entrypoints
+    let sampleGetterHits = 0;
+    const getterSample = { ...makeTypoSample('evil-s') } as Record<string, unknown>;
+    Object.defineProperty(getterSample, 'fontSize', {
+      enumerable: true,
+      get() {
+        sampleGetterHits++;
+        return 14;
+      },
+    });
+    const built = buildCrossViewTypographyObservations({
+      viewId: 'v-g',
+      pageKey: 'https://app.example/g',
+      platform: 'web',
+      unit: 'px',
+      viewportWidth: 1280,
+      typographySamples: [getterSample as unknown as TypographySample],
+    });
+    expect(built).toHaveLength(0);
+    expect(sampleGetterHits).toBe(0);
+
+    let obsGetterHits = 0;
+    const getterObs = { ...makeTypoObs(1) } as Record<string, unknown>;
+    Object.defineProperty(getterObs, 'dominantFontSize', {
+      enumerable: true,
+      get() {
+        obsGetterHits++;
+        return 14;
+      },
+    });
+    analyzeCrossViewConsistency([getterObs as unknown as CrossViewTypographyObservation]);
+    analyzeCrossViewTypographyConsistency([getterObs as unknown as CrossViewTypographyObservation]);
+    expect(obsGetterHits).toBe(0);
+  });
+
+  it('#4: 100,001 observations truncation is strictly order-independent under reversal', () => {
+    const base11 = Array.from({ length: 11 }, (_, i) =>
+      makeTypoObs(i + 1, { appKey: 'https://order.example', dominantFontSize: 14 }),
+    );
+    const filler = makeTypoObs(1, { appKey: 'https://order.example', dominantFontSize: 14 });
+    const outlier = makeTypoObs(12, { appKey: 'https://order.example', dominantFontSize: 16 });
+    const stream = [
+      ...base11,
+      ...Array.from({ length: MAX_CONSISTENCY_OBSERVATIONS - 11 }, () => filler),
+      outlier,
+    ];
+    expect(stream).toHaveLength(MAX_CONSISTENCY_OBSERVATIONS + 1);
+
+    const fwd = analyzeCrossViewConsistency(stream, { lang: 'en' });
+    const rev = analyzeCrossViewConsistency([...stream].reverse(), { lang: 'en' });
+    expect(fwd.totals.truncated).toBe(true);
+    expect(fwd.totals.truncatedCount).toBe(1);
+    expect(rev.totals.truncated).toBe(true);
+    expect(rev.totals.truncatedCount).toBe(1);
+    expect(fwd.advisories).toHaveLength(0);
+    expect(rev.advisories).toHaveLength(0);
+    expect(fwd.typographyAdvisories ?? []).toHaveLength(0);
+    expect(rev.typographyAdvisories ?? []).toHaveLength(0);
+    expect(fwd).toEqual(rev);
+
+    const typoFwd = analyzeCrossViewTypographyConsistency(stream, { lang: 'en' });
+    const typoRev = analyzeCrossViewTypographyConsistency([...stream].reverse(), { lang: 'en' });
+    expect(typoFwd.truncated).toBe(true);
+    expect(typoFwd.advisories).toHaveLength(0);
+    expect(typoFwd).toEqual(typoRev);
+  });
+
+  it('#6/#7: CLI handles 130,000 observations without stack overflow and reports buckets>=1 / advisoryCount=1 for typography-only advisories', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'caliper-pr3-cli-reg-'));
+    try {
+      // #7: Pure typography 1 advisory -> buckets>=1, advisoryCount=1 in both summary/JSON and text output
+      const typoOnly = Array.from({ length: 12 }, (_, i) =>
+        makeTypoObs(i + 1, { dominantFontSize: i < 11 ? 14 : 16 }),
+      );
+      const directRes = analyzeCrossViewConsistency(typoOnly, { lang: 'en' });
+      expect(projectConsistencySummary(directRes).advisoryCount).toBe(1);
+
+      const typoPath = join(dir, 'typo-only.json');
+      writeFileSync(typoPath, JSON.stringify({ observations: typoOnly }));
+      const textOut = execFileSync(
+        process.execPath,
+        [resolve('dist/interfaces/cli.js'), 'consistency', typoPath, '--lang', 'en'],
+        { encoding: 'utf8' },
+      );
+      expect(textOut).toContain('buckets=1');
+      expect(textOut).toContain('advisories=1');
+      const jsonOut = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [resolve('dist/interfaces/cli.js'), 'consistency', typoPath, '--lang', 'en', '--json'],
+          { encoding: 'utf8' },
+        ),
+      ) as { summary: { advisoryCount: number }; result: { typographyBuckets: unknown[] } };
+      expect(jsonOut.summary.advisoryCount).toBe(1);
+      expect(jsonOut.result.typographyBuckets.length).toBeGreaterThanOrEqual(1);
+
+      // #6: 130,000 observations (~21MB, within 32MiB limit) in CLI -> zero stack overflow!
+      const line = JSON.stringify({
+        viewId: 'v1',
+        pageKey: '/p',
+        surfaceKey: 's1',
+        templateKey: 't1',
+        platform: 'web',
+        viewportWidth: 1280,
+        direction: 'ltr',
+        archetype: 'drawer-form',
+        logicalSlot: 'footer-end',
+      });
+      const hugeJson = `{"observations":[${Array.from({ length: 130_000 }, () => line).join(',')}]}`;
+      const hugePath = join(dir, 'huge-130k.json');
+      writeFileSync(hugePath, hugeJson);
+      const hugeOut = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [resolve('dist/interfaces/cli.js'), 'consistency', hugePath, '--lang', 'en', '--json'],
+          { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+        ),
+      ) as { result: { totals: { rawObservations: number; truncated: boolean; truncatedCount: number } } };
+      expect(hugeOut.result.totals.rawObservations).toBe(130_000);
+      expect(hugeOut.result.totals.truncated).toBe(true);
+      expect(hugeOut.result.totals.truncatedCount).toBe(30_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('#10/#11: wide-frame 12 overlapping buttons (>64 pairs) never misflags pre-existing #x/#y as new collision, and tablet 17.7 vs phone 15 / desktop 17.5 fires tablet-overscale', () => {
+    // #10: 12 overlapping buttons (66 pairs > 64 cap) + pre-existing colliding #x/#y
+    const overlap12 = Array.from({ length: 12 }, (_, i) => ({
+      identity: `ov-${i}`,
+      selector: `#ov-${i}`,
+      kind: 'control',
+      role: 'button-solid' as const,
+      rect: makeBoxRect(10 + i, 10, 110 + i, 50),
+    }));
+    const atomX = {
+      identity: 'id:x',
+      selector: '#x',
+      kind: 'control',
+      role: 'button-solid' as const,
+      rect: makeBoxRect(10, 200, 110, 240),
+    };
+    const atomY = {
+      identity: 'id:y',
+      selector: '#y',
+      kind: 'control',
+      role: 'button-solid' as const,
+      rect: makeBoxRect(50, 200, 150, 240),
+    };
+    // Simulate wide-frame collisionPairs truncated to 64 pairs (excluding #x/#y)
+    const widePairs64 = [];
+    for (let i = 0; i < 12 && widePairs64.length < MAX_SWEEP_COLLISION_PAIRS; i++) {
+      for (let j = i + 1; j < 12 && widePairs64.length < MAX_SWEEP_COLLISION_PAIRS; j++) {
+        widePairs64.push({
+          idA: `ov-${i}`,
+          idB: `ov-${j}`,
+          selectorA: `#ov-${i}`,
+          selectorB: `#ov-${j}`,
+        });
+      }
+    }
+    expect(widePairs64).toHaveLength(64);
+
+    const wide = mkSum(1280, {
+      atoms: [...overlap12, atomX, atomY],
+      collisionPairs: widePairs64,
+    });
+    const narrow = mkSum(393, {
+      atoms: [...overlap12, atomX, atomY],
+      // In narrow frame, (#x, #y) lands inside the first 64 pairs
+      collisionPairs: [{ idA: 'id:x', idB: 'id:y', selectorA: '#x', selectorB: '#y' }],
+    });
+    const degs = detectSweepNarrowDegradations(wide, narrow, new Set(), 'en');
+    expect(degs.filter((d) => d.kind === 'breakpoint-inline-collision')).toHaveLength(0);
+
+    // #11: phone 15 / tablet 17.7 (1.18x) / desktop 17.5 (tablet > desktop by 0.2) -> MUST fire!
+    const scaling = detectSweepTypographyScaling(
+      [
+        {
+          width: 1280,
+          atoms: [{ identity: 'cta', selector: '#cta', role: 'button-solid', fontSizePx: 17.5 }],
+        },
+        {
+          width: 834,
+          atoms: [{ identity: 'cta', selector: '#cta', role: 'button-solid', fontSizePx: 17.7 }],
+        },
+        {
+          width: 393,
+          atoms: [{ identity: 'cta', selector: '#cta', role: 'button-solid', fontSizePx: 15 }],
+        },
+      ],
+      'en',
+    );
+    expect(scaling).toHaveLength(1);
+    expect(scaling[0].reason).toBe('tablet-overscale');
+    expect(scaling[0].phoneFontSize).toBe(15);
+    expect(scaling[0].tabletFontSize).toBe(17.7);
+    expect(scaling[0].desktopFontSize).toBe(17.5);
   });
 });

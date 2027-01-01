@@ -108,6 +108,7 @@ function readHoistedFieldName(
 interface SweepIdentityStore {
   sessionId: string;
   map: WeakMap<Element, string>;
+  byDomNodeId: Map<string, WeakRef<Element>>;
   nextId: number;
 }
 
@@ -138,8 +139,15 @@ function createSweepIdentityResolver(
   const host = globalThis as Record<symbol, SweepIdentityStore | undefined>;
   let store = host[SWEEP_IDENTITY_SYMBOL];
   if (!store || store.sessionId !== sessionId) {
-    store = { sessionId, map: new WeakMap<Element, string>(), nextId: 0 };
+    store = {
+      sessionId,
+      map: new WeakMap<Element, string>(),
+      byDomNodeId: new Map<string, WeakRef<Element>>(),
+      nextId: 0,
+    };
     host[SWEEP_IDENTITY_SYMBOL] = store;
+  } else {
+    store.byDomNodeId = new Map<string, WeakRef<Element>>();
   }
   const activeStore = store;
   const maxWalkNodes = Math.max(
@@ -188,6 +196,7 @@ function createSweepIdentityResolver(
   return (el: Element): string => {
     const rawId = el.getAttribute('id');
     const rawTestId = el.getAttribute('data-testid');
+    let domNodeId: string | undefined;
     if ((rawId && rawId.length > 0) || (rawTestId && rawTestId.length > 0)) {
       const root = el.getRootNode();
       const idx = getRootIndex(root, el.ownerDocument);
@@ -198,16 +207,19 @@ function createSweepIdentityResolver(
             : '';
         // 1. Root-wide unique `id` (including hidden `display:none` siblings)
         if (rawId && rawId.length > 0 && idx.idCounts.get(rawId) === 1) {
-          return `${scopePrefix}id:${rawId}`;
-        }
-        // 2. Root-wide unique `data-testid` (including hidden `display:none` siblings)
-        if (rawTestId && rawTestId.length > 0 && idx.testIdCounts.get(rawTestId) === 1) {
-          return `${scopePrefix}test:${rawTestId}`;
+          domNodeId = `${scopePrefix}id:${rawId}`;
+        } else if (rawTestId && rawTestId.length > 0 && idx.testIdCounts.get(rawTestId) === 1) {
+          // 2. Root-wide unique `data-testid` (including hidden `display:none` siblings)
+          domNodeId = `${scopePrefix}test:${rawTestId}`;
         }
       }
     }
     // 3. Persistent live `WeakMap<Element, string>` fallback (O(1), also used when root exceeds walk cap)
-    return `el:${getWeakElementId(el, activeStore)}`;
+    if (!domNodeId) {
+      domNodeId = `el:${getWeakElementId(el, activeStore)}`;
+    }
+    activeStore.byDomNodeId.set(domNodeId, new WeakRef(el));
+    return domNodeId;
   };
 }
 

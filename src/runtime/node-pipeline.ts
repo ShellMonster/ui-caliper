@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { buildCrossViewTypographyObservations } from '../core/advisories/consistency-typography.js';
 import { planFindingCrops, type CropPlanOptions, type PlannedFindingCrop } from '../core/crops.js';
@@ -83,6 +84,32 @@ export function attachCropPathsToAnalysis(
     return cropPath ? { ...finding, cropScreenshotPath: cropPath } : finding;
   });
   return { ...analysis, findings: enrichedFindings };
+}
+
+function resolveNativeAppKey(snapshot: CaptureSnapshot): string {
+  const explicitAppId = snapshot.appId?.trim();
+  if (explicitAppId) return explicitAppId;
+  const pkg = snapshot.deviceInfo?.packageName?.trim();
+  if (pkg) return pkg;
+  const bundleId = snapshot.deviceInfo?.bundleId?.trim();
+  if (bundleId) return bundleId;
+  const appName = snapshot.deviceInfo?.appName?.trim();
+  if (appName) return appName;
+  const macosWin = (
+    snapshot as CaptureSnapshot & {
+      readonly macos?: {
+        readonly window?: { readonly bundleId?: string | null; readonly appName?: string | null };
+      };
+    }
+  ).macos?.window;
+  const macId = macosWin?.bundleId?.trim() || macosWin?.appName?.trim();
+  if (macId) return macId;
+  const devId = snapshot.deviceInfo?.id?.trim();
+  if (devId) return devId;
+  const devName = snapshot.deviceInfo?.name?.trim();
+  if (devName) return devName;
+  // Never collapse distinct unidentified native dumps into a shared `android://dump` or `ios://dump` bucket.
+  return `unidentified:${snapshot.platform}:${snapshot.target}#${randomUUID()}`;
 }
 
 /**
@@ -200,13 +227,13 @@ export async function analyzeCaptureSnapshot(
           pageKey: snapshot.target,
           surfaceKey: snapshot.layer?.id ?? 'base',
           templateKey: `${snapshot.target}#${snapshot.layer?.id ?? 'base'}`,
-          appKey: snapshot.deviceInfo?.id ?? snapshot.deviceInfo?.name,
+          appKey: resolveNativeAppKey(snapshot),
           platform: snapshot.platform,
           unit: snapshot.unit,
           viewportWidth: snapshot.viewport.width,
-          containerWidth: snapshot.viewport.width,
           layerKind: snapshot.layer?.kind ?? 'base',
           typographySamples: snapshot.typographySamples,
+          atoms: snapshot.atoms,
           complete: !snapshot.typographyTruncated,
         })
       : undefined;

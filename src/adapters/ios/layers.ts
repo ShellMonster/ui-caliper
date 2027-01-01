@@ -37,6 +37,7 @@ export function parseIosLayersWithRelations(
     scaleFactor,
     normalizedMeasurements,
     roots,
+    bundleId,
     layoutMargins,
     parsePrunedSubtrees,
     parseTruncated,
@@ -166,6 +167,7 @@ export function parseIosLayersWithRelations(
   const results: IosLayerParseResult[] = [
     {
       viewport: { width: round2(vw), height: round2(vh) },
+      ...(bundleId ? { bundleId } : {}),
       atoms: matchedLayerAtoms[0],
       ...(baseExtracted.typographySamples.length > 0 ? { typographySamples: baseExtracted.typographySamples } : {}),
       ...(baseExtracted.typographyTruncated ? { typographyTruncated: true } : {}),
@@ -214,6 +216,7 @@ export function parseIosLayersWithRelations(
     const ovParsePruned = Math.max(0, (ov.node.prunedDescendants ?? 0) - childOvPruned);
     results.push({
       viewport: { width: round2(vw), height: round2(vh) },
+      ...(bundleId ? { bundleId } : {}),
       atoms: matchedLayerAtoms[layerIndex],
       ...(ovExtracted.typographySamples.length > 0 ? { typographySamples: ovExtracted.typographySamples } : {}),
       ...(ovExtracted.typographyTruncated ? { typographyTruncated: true } : {}),

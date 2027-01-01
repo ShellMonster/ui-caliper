@@ -41,6 +41,9 @@ export interface ViewportPreset {
 export interface DeviceInfo {
   readonly id?: string;
   readonly name?: string;
+  readonly packageName?: string;
+  readonly bundleId?: string;
+  readonly appName?: string;
   readonly osVersion?: string;
   readonly driver?: string;
   readonly screenshotError?: string;

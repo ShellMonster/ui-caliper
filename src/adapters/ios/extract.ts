@@ -430,6 +430,7 @@ export interface PreparedIosParseContext {
   readonly scaleFactor: number;
   readonly normalizedMeasurements: ReturnType<typeof normalizeNativeCaptureMeasurements>;
   readonly roots: readonly NormalizedIosNode[];
+  readonly bundleId: string | undefined;
   readonly layoutMargins: ReturnType<typeof normalizeIosInput>['layoutMargins'];
   readonly parsePrunedSubtrees: number;
   readonly parseTruncated: boolean;
@@ -481,6 +482,19 @@ export function prepareIosParseContext(
   if (vw <= 0) vw = 393;
   if (vh <= 0) vh = 852;
 
+  const bundleId = (() => {
+    const walkFind = (nodes: readonly NormalizedIosNode[], depth: number): string | undefined => {
+      if (depth > 4) return undefined;
+      for (const n of nodes) {
+        if (n.bundleId) return n.bundleId;
+        const found = walkFind(n.children, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    return walkFind(roots, 0);
+  })();
+
   return {
     start,
     maxRowsPerList,
@@ -488,6 +502,7 @@ export function prepareIosParseContext(
     scaleFactor,
     normalizedMeasurements,
     roots,
+    bundleId,
     layoutMargins,
     parsePrunedSubtrees,
     parseTruncated,
@@ -510,6 +525,7 @@ export function parseIosAccessibilityTree(
     scaleFactor,
     normalizedMeasurements,
     roots,
+    bundleId,
     layoutMargins,
     parsePrunedSubtrees,
     parseTruncated,
@@ -534,6 +550,7 @@ export function parseIosAccessibilityTree(
     extracted.separatorRects.length > 0 ? { separatorRects: extracted.separatorRects } : undefined;
   return {
     viewport: { width: round2(vw), height: round2(vh) },
+    ...(bundleId ? { bundleId } : {}),
     atoms,
     ...(extracted.typographySamples.length > 0 ? { typographySamples: extracted.typographySamples } : {}),
     ...(extracted.typographyTruncated ? { typographyTruncated: true } : {}),

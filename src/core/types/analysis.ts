@@ -39,6 +39,8 @@ export interface CaptureSnapshot {
   readonly rawScreenshotPng?: Buffer;
   readonly stats?: Partial<PerfStats>;
   readonly deviceInfo?: DeviceInfo;
+  /** Native application identifier (Android package, iOS bundleId, macOS bundleId/appName). */
+  readonly appId?: string;
   /** Sidecar typography samples collected in the same bounded traversal (never inflates VisualAtom[]). */
   readonly typographySamples?: readonly TypographySample[];
   /** True when typography sampling exceeded MAX_TYPOGRAPHY_SAMPLES or traversal budget. */

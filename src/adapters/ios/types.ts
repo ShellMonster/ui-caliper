@@ -40,6 +40,7 @@ export interface IosParseOptions {
 export interface IosParseResult {
   readonly layoutMargins?: LayoutMargins;
   readonly viewport: { readonly width: number; readonly height: number };
+  readonly bundleId?: string;
   readonly atoms: VisualAtom[];
   readonly typographySamples?: readonly TypographySample[];
   readonly typographyTruncated?: boolean;
@@ -88,6 +89,7 @@ export interface NormalizedIosNode {
   readonly name: string;
   readonly label: string;
   readonly value: string;
+  readonly bundleId?: string;
   readonly visible: boolean;
   readonly enabled: boolean;
   readonly selected?: boolean;

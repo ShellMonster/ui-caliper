@@ -50,7 +50,7 @@ import {
   type AndroidParseResult,
   type AndroidXmlNode,
 } from './types.js';
-import { extractAndroidSafeAreaFromRoots, findMainAndroidRoot } from './window.js';
+import { extractAndroidPackageName, extractAndroidSafeAreaFromRoots, findMainAndroidRoot } from './window.js';
 
 export function extractAndroidSubtreeAtoms(
   roots: readonly AndroidXmlNode[],
@@ -662,6 +662,7 @@ export interface PreparedAndroidParseContext {
   readonly rawRoots: readonly AndroidXmlNode[];
   readonly roots: readonly AndroidXmlNode[];
   readonly mainRoot: AndroidXmlNode | undefined;
+  readonly packageName: string | undefined;
   readonly screenW: number;
   readonly screenH: number;
   readonly vw: number;
@@ -708,6 +709,7 @@ export function prepareAndroidParseContext(
       )
     : rawRoots;
   const mainRoot = findMainAndroidRoot(roots, optScreenW, optScreenH);
+  const packageName = extractAndroidPackageName(mainRoot, roots);
   let screenW = optScreenW ?? 0;
   let screenH = optScreenH ?? 0;
   if (screenW <= 0 || screenH <= 0) {
@@ -730,12 +732,7 @@ export function prepareAndroidParseContext(
     maxAtoms,
     normalizedMeasurements,
     rawRoots,
-    roots,
-    mainRoot,
-    screenW,
-    screenH,
-    vw,
-    vh,
+    roots, mainRoot, packageName, screenW, screenH, vw, vh,
   };
 }
 
@@ -746,18 +743,7 @@ export function parseAndroidUiAutomatorXml(
   xml: string,
   options: AndroidParseOptions = {},
 ): AndroidParseResult {
-  const {
-    start,
-    density,
-    maxRowsPerList,
-    maxAtoms,
-    normalizedMeasurements,
-    roots,
-    screenW,
-    screenH,
-    vw,
-    vh,
-  } = prepareAndroidParseContext(xml, options, false);
+  const { start, density, maxRowsPerList, maxAtoms, normalizedMeasurements, roots, packageName, screenW, screenH, vw, vh } = prepareAndroidParseContext(xml, options, false);
 
   const extracted = extractAndroidSubtreeAtoms(roots, {
     density,
@@ -781,6 +767,7 @@ export function parseAndroidUiAutomatorXml(
     viewport: { width: vw, height: vh },
     screenSizePx: { width: screenW, height: screenH },
     density,
+    ...(packageName ? { packageName } : {}),
     atoms,
     ...(extracted.typographySamples.length > 0 ? { typographySamples: extracted.typographySamples } : {}),
     ...(extracted.typographyTruncated ? { typographyTruncated: true } : {}),

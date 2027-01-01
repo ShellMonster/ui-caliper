@@ -69,8 +69,14 @@ export interface ResponsiveSweepRunResult {
 }
 
 interface SweepOverflowProbeInput {
+  readonly domNodeId?: string;
   readonly selector: string;
   readonly isRtl: boolean;
+}
+
+interface SweepOverflowProbePayload {
+  readonly sessionId: string;
+  readonly targets: readonly SweepOverflowProbeInput[];
 }
 
 interface SweepOverflowProbeEntry {
@@ -168,25 +174,45 @@ function collectCollisionPairs(
 }
 
 /**
- * Self-contained read-only browser probe measuring real Range ellipsis overflow and hard
- * right/left-edge clipping for at most 128 sweep elements (zero DOM mutation, zero extra shots).
+ * Self-contained read-only browser probe measuring real Range ellipsis overflow and composed-tree
+ * hard right/left-edge clipping for at most 128 sweep elements (zero DOM mutation, Shadow DOM aware,
+ * zero nested named functions so `tsx` / esbuild `keepNames` never injects `__name`).
  */
 function probeSweepElementOverflowsInBrowser(
-  targets: readonly SweepOverflowProbeInput[],
+  payload: SweepOverflowProbePayload,
 ): SweepOverflowProbeResult {
   const actualLayoutWidth =
     Math.round(document.documentElement?.clientWidth || window.innerWidth || 0);
   const vw = actualLayoutWidth || window.innerWidth || 0;
   const entries: SweepOverflowProbeEntry[] = [];
+  const store = (
+    globalThis as Record<
+      symbol,
+      | {
+          readonly sessionId?: string;
+          readonly byDomNodeId?: Map<string, WeakRef<Element>>;
+        }
+      | undefined
+    >
+  )[Symbol.for('ui-caliper.sweepIdentity')];
+  const liveMap = store && store.sessionId === payload.sessionId ? store.byDomNodeId : undefined;
 
+  const targets = payload.targets;
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];
     let el: Element | null = null;
-    try {
-      const matches = document.querySelectorAll(t.selector);
-      if (matches.length === 1) el = matches[0];
-    } catch {
-      el = null;
+    if (liveMap && t.domNodeId) {
+      const ref = liveMap.get(t.domNodeId);
+      const live = ref ? ref.deref() : undefined;
+      if (live && live.isConnected) el = live;
+    }
+    if (!el) {
+      try {
+        const matches = document.querySelectorAll(t.selector);
+        if (matches.length === 1) el = matches[0];
+      } catch {
+        el = null;
+      }
     }
     if (!el) {
       entries.push({
@@ -201,18 +227,17 @@ function probeSweepElementOverflowsInBrowser(
     let isEllipsisTruncated = false;
     let ellipsisOverflowPx = 0;
     let hasHorizontalScrollAncestor = false;
-    let minClipRight = vw;
-    let maxClipLeft = 0;
 
-    // Inspect self and up to 8 descendant spans for real nowrap+ellipsis Range overflow.
+    // 1. Inspect self and up to 8 descendant text-bearing boxes for real nowrap+ellipsis Range edge overflow.
     const checkEllipsisCandidates: Element[] = [el];
     if (el.children.length > 0) {
-      const spans = el.querySelectorAll('span');
-      for (let si = 0; si < Math.min(spans.length, 8); si++) {
-        checkEllipsisCandidates.push(spans[si]);
+      const desc = el.querySelectorAll('span, div, p, a, strong, em, label');
+      for (let si = 0; si < Math.min(desc.length, 8); si++) {
+        checkEllipsisCandidates.push(desc[si]);
       }
     }
-    for (const cand of checkEllipsisCandidates) {
+    for (let ci = 0; ci < checkEllipsisCandidates.length; ci++) {
+      const cand = checkEllipsisCandidates[ci];
       const cs = getComputedStyle(cand);
       const clipsX = cs.overflowX === 'hidden' || cs.overflowX === 'clip';
       if (
@@ -221,32 +246,62 @@ function probeSweepElementOverflowsInBrowser(
         clipsX &&
         cand.scrollWidth > cand.clientWidth + 1
       ) {
+        const candRtl = cs.direction === 'rtl' || t.isRtl;
         const padL = Number.parseFloat(cs.paddingLeft) || 0;
         const padR = Number.parseFloat(cs.paddingRight) || 0;
         const bL = Number.parseFloat(cs.borderLeftWidth) || 0;
         const bR = Number.parseFloat(cs.borderRightWidth) || 0;
         const cr = cand.getBoundingClientRect();
-        const contentW = Math.max(0, cr.width - padL - padR - bL - bR);
-        let textW = 0;
+        const contentRight = cr.right - bR - padR;
+        const contentLeft = cr.left + bL + padL;
+        let rangeOver = 0;
         try {
-          const tw = document.createTreeWalker(cand, NodeFilter.SHOW_TEXT);
-          const rng = document.createRange();
+          const ownerDoc = cand.ownerDocument ?? document;
+          const tw = ownerDoc.createTreeWalker(cand, NodeFilter.SHOW_TEXT);
+          const rng = ownerDoc.createRange();
           let node = tw.nextNode();
           let count = 0;
-          while (node && count < 12) {
+          while (node && count < 32) {
             const val = node.nodeValue ?? '';
             if (val.trim().length > 0) {
-              count++;
-              rng.selectNodeContents(node);
-              textW += rng.getBoundingClientRect().width;
+              const parentEl = node.parentElement;
+              let visible = true;
+              if (parentEl && parentEl !== cand) {
+                const ps = getComputedStyle(parentEl);
+                if (
+                  ps.display === 'none' ||
+                  ps.visibility === 'hidden' ||
+                  Number.parseFloat(ps.opacity) < 0.05
+                ) {
+                  visible = false;
+                }
+              }
+              if (visible) {
+                count++;
+                rng.selectNodeContents(node);
+                const rects = rng.getClientRects();
+                if (rects.length > 0) {
+                  for (let ri = 0; ri < rects.length; ri++) {
+                    const rr = rects[ri];
+                    if (rr.width <= 0 || rr.height <= 0) continue;
+                    const over = candRtl ? contentLeft - rr.left : rr.right - contentRight;
+                    if (over > rangeOver) rangeOver = over;
+                  }
+                } else {
+                  const rr = rng.getBoundingClientRect();
+                  if (rr.width > 0 && rr.height > 0) {
+                    const over = candRtl ? contentLeft - rr.left : rr.right - contentRight;
+                    if (over > rangeOver) rangeOver = over;
+                  }
+                }
+              }
             }
             node = tw.nextNode();
           }
         } catch {
-          textW = 0;
+          rangeOver = 0;
         }
-        const rangeOver = textW - contentW;
-        if (rangeOver > 0.5) {
+        if (rangeOver > 1) {
           isEllipsisTruncated = true;
           ellipsisOverflowPx = Math.max(ellipsisOverflowPx, Math.round(rangeOver * 100) / 100);
           break;
@@ -254,69 +309,118 @@ function probeSweepElementOverflowsInBrowser(
       }
     }
 
-    // Walk ancestors for scrollable horizontal containers vs hard clipping bounds.
-    let anc: Element | null = el.parentElement;
-    let depth = 0;
-    while (anc && anc !== document.documentElement && depth < 16) {
-      depth++;
-      const as = getComputedStyle(anc);
-      if (
-        (as.overflowX === 'auto' || as.overflowX === 'scroll') &&
-        anc.scrollWidth > anc.clientWidth + 1
-      ) {
-        hasHorizontalScrollAncestor = true;
-        break;
-      }
-      if (as.overflowX === 'hidden' || as.overflowX === 'clip') {
-        const ar = anc.getBoundingClientRect();
-        if (ar.width > 0) {
-          minClipRight = Math.min(minClipRight, ar.right);
-          maxClipLeft = Math.max(maxClipLeft, ar.left);
-        }
-      }
-      anc = anc.parentElement;
-    }
-
+    // 2. Walk composed ancestor chain (piercing ShadowRoot host) for real unrecoverable hard clipping.
+    //    An inner non-scrollable overflow-clip (> 2.5px) is NEVER masked by an outer scrollable ancestor!
     let rightClipOverflowPx = 0;
-    if (!hasHorizontalScrollAncestor && !isEllipsisTruncated) {
+    if (!isEllipsisTruncated) {
       const er = el.getBoundingClientRect();
       const es = getComputedStyle(el);
+      const elRtl = es.direction === 'rtl' || t.isRtl;
       const selfClipsX = es.overflowX === 'hidden' || es.overflowX === 'clip';
-      if (t.isRtl) {
-        const boxOver = maxClipLeft - er.left;
-        if (boxOver > rightClipOverflowPx) rightClipOverflowPx = boxOver;
-      } else {
-        const boxOver = er.right - minClipRight;
-        if (boxOver > rightClipOverflowPx) rightClipOverflowPx = boxOver;
-      }
+      let hardClipOverflowPx = 0;
+
       if (selfClipsX && es.textOverflow !== 'ellipsis' && el.scrollWidth > el.clientWidth + 1) {
         const padL = Number.parseFloat(es.paddingLeft) || 0;
         const padR = Number.parseFloat(es.paddingRight) || 0;
         const bL = Number.parseFloat(es.borderLeftWidth) || 0;
         const bR = Number.parseFloat(es.borderRightWidth) || 0;
-        const contentW = Math.max(0, er.width - padL - padR - bL - bR);
-        let textW = 0;
+        const contentRight = er.right - bR - padR;
+        const contentLeft = er.left + bL + padL;
+        let selfTextOver = 0;
         try {
-          const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-          const rng = document.createRange();
+          const ownerDoc = el.ownerDocument ?? document;
+          const tw = ownerDoc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const rng = ownerDoc.createRange();
           let node = tw.nextNode();
           let count = 0;
-          while (node && count < 12) {
+          while (node && count < 32) {
             const val = node.nodeValue ?? '';
             if (val.trim().length > 0) {
-              count++;
-              rng.selectNodeContents(node);
-              textW += rng.getBoundingClientRect().width;
+              const parentEl = node.parentElement;
+              let visible = true;
+              if (parentEl && parentEl !== el) {
+                const ps = getComputedStyle(parentEl);
+                if (
+                  ps.display === 'none' ||
+                  ps.visibility === 'hidden' ||
+                  Number.parseFloat(ps.opacity) < 0.05
+                ) {
+                  visible = false;
+                }
+              }
+              if (visible) {
+                count++;
+                rng.selectNodeContents(node);
+                const rects = rng.getClientRects();
+                if (rects.length > 0) {
+                  for (let ri = 0; ri < rects.length; ri++) {
+                    const rr = rects[ri];
+                    if (rr.width <= 0 || rr.height <= 0) continue;
+                    const over = elRtl ? contentLeft - rr.left : rr.right - contentRight;
+                    if (over > selfTextOver) selfTextOver = over;
+                  }
+                } else {
+                  const rr = rng.getBoundingClientRect();
+                  if (rr.width > 0 && rr.height > 0) {
+                    const over = elRtl ? contentLeft - rr.left : rr.right - contentRight;
+                    if (over > selfTextOver) selfTextOver = over;
+                  }
+                }
+              }
             }
             node = tw.nextNode();
           }
         } catch {
-          textW = 0;
+          selfTextOver = 0;
         }
-        const textOver = Math.max(el.scrollWidth - el.clientWidth, textW - contentW);
-        if (textOver > rightClipOverflowPx) rightClipOverflowPx = textOver;
+        const selfOver = Math.max(el.scrollWidth - el.clientWidth, selfTextOver);
+        if (selfOver > 2.5) hardClipOverflowPx = Math.max(hardClipOverflowPx, selfOver);
       }
-      rightClipOverflowPx = Math.max(0, Math.round(rightClipOverflowPx * 100) / 100);
+
+      let anc: Element | null =
+        el.parentElement ??
+        (el.parentNode && el.parentNode.nodeType === 11 && 'host' in el.parentNode
+          ? (el.parentNode as ShadowRoot).host
+          : null);
+      let depth = 0;
+      while (anc && anc !== document.documentElement && depth < 32) {
+        depth++;
+        const as = getComputedStyle(anc);
+        const isScrollableX =
+          (as.overflowX === 'auto' || as.overflowX === 'scroll') &&
+          anc.scrollWidth > anc.clientWidth + 1;
+        if (isScrollableX) {
+          if (hardClipOverflowPx <= 2.5) {
+            hasHorizontalScrollAncestor = true;
+          }
+          break;
+        }
+        if (as.overflowX === 'hidden' || as.overflowX === 'clip') {
+          const ar = anc.getBoundingClientRect();
+          if (ar.width > 0) {
+            const abL = Number.parseFloat(as.borderLeftWidth) || 0;
+            const abR = Number.parseFloat(as.borderRightWidth) || 0;
+            const ancOver = elRtl ? ar.left + abL - er.left : er.right - (ar.right - abR);
+            if (ancOver > 2.5) {
+              hardClipOverflowPx = Math.max(hardClipOverflowPx, ancOver);
+            }
+          }
+        }
+        anc =
+          anc.parentElement ??
+          (anc.parentNode && anc.parentNode.nodeType === 11 && 'host' in anc.parentNode
+            ? (anc.parentNode as ShadowRoot).host
+            : null);
+      }
+
+      if (!hasHorizontalScrollAncestor) {
+        const vpOver = elRtl ? 0 - er.left : er.right - vw;
+        if (vpOver > 2.5) hardClipOverflowPx = Math.max(hardClipOverflowPx, vpOver);
+      }
+
+      if (hardClipOverflowPx > 2.5) {
+        rightClipOverflowPx = Math.round(hardClipOverflowPx * 100) / 100;
+      }
     }
 
     entries.push({
@@ -488,10 +592,14 @@ export async function runResponsiveSweep(
       if (collisionRes.truncated) widthTruncated = true;
 
       const probeInputs: SweepOverflowProbeInput[] = retainedEntries.map((e) => ({
+        ...(e.atom.domNodeId ? { domNodeId: e.atom.domNodeId } : {}),
         selector: e.atom.selector,
         isRtl: e.atom.isRtl === true,
       }));
-      const probeRes = await page.evaluate(probeSweepElementOverflowsInBrowser, probeInputs);
+      const probeRes = await page.evaluate(probeSweepElementOverflowsInBrowser, {
+        sessionId: sweepSessionId,
+        targets: probeInputs,
+      });
 
       const atomSummaries: SweepAtomSummary[] = retainedEntries.map((entry, idx) => {
         const a = entry.atom;
@@ -575,6 +683,13 @@ export async function runResponsiveSweep(
       }
     }
   } finally {
+    await page
+      .evaluate((sid: string) => {
+        const sym = Symbol.for('ui-caliper.sweepIdentity');
+        const host = globalThis as Record<symbol, { sessionId?: string } | undefined>;
+        if (host[sym]?.sessionId === sid) delete host[sym];
+      }, sweepSessionId)
+      .catch(() => {});
     await page.setViewportSize(originalViewport).catch(() => {});
     await page.evaluate(waitAnimationFramesInBrowser, { frames: 1 }).catch(() => {});
   }

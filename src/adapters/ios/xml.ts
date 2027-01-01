@@ -32,11 +32,13 @@ function mapXmlNodeToIos(xmlNode: BoundedXmlNode): NormalizedIosNode {
       ? { x, y, width: w, height: h }
       : null;
 
+  const bundleId = (attrs.bundleId ?? attrs.bundleID ?? attrs.bundle_id ?? '').trim() || undefined;
   return {
     type: attrs.type ?? xmlNode.tag,
     name: (attrs.name ?? attrs.identifier ?? '').trim(),
     label: (attrs.label ?? '').trim(),
     value: (attrs.value ?? '').trim(),
+    ...(bundleId ? { bundleId } : {}),
     visible:
       parseXmlBooleanAttr(attrs.visible, true) && parseXmlBooleanAttr(attrs.isVisible, true),
     enabled:

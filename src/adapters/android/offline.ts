@@ -102,7 +102,11 @@ export async function loadAndroidDumpSnapshots(options: {
         ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
         rawScreenshotPng,
         stats: parsed.stats,
-        deviceInfo: { driver: 'uiautomator-dump' },
+        ...(parsed.packageName ? { appId: parsed.packageName } : {}),
+        deviceInfo: {
+          driver: 'uiautomator-dump',
+          ...(parsed.packageName ? { packageName: parsed.packageName } : {}),
+        },
       },
     ];
   }
@@ -139,7 +143,11 @@ export async function loadAndroidDumpSnapshots(options: {
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
       rawScreenshotPng,
       stats: parsed.stats,
-      deviceInfo: { driver: 'uiautomator-dump' },
+      ...(parsed.packageName ? { appId: parsed.packageName } : {}),
+      deviceInfo: {
+        driver: 'uiautomator-dump',
+        ...(parsed.packageName ? { packageName: parsed.packageName } : {}),
+      },
     };
   });
 }

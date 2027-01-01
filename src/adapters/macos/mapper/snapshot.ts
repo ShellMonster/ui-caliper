@@ -106,6 +106,8 @@ export function buildMacOSSnapshot(
   const deviceInfo: DeviceInfo = {
     id: `${window.pid}:${window.windowId}`,
     name: window.appName ?? window.bundleId ?? undefined,
+    ...(window.bundleId ? { bundleId: window.bundleId } : {}),
+    ...(window.appName ? { appName: window.appName } : {}),
     driver: 'macos-ax-screencapturekit',
     ...(screenshotError ? { screenshotError } : {}),
   };
@@ -151,6 +153,9 @@ export function buildMacOSSnapshot(
       : {}),
     ...(validatedPng ? { rawScreenshotPng: options.screenshotPng } : {}),
     stats: perfStats,
+    ...(window.bundleId?.trim() || window.appName?.trim()
+      ? { appId: window.bundleId?.trim() || window.appName?.trim() }
+      : {}),
     deviceInfo,
     macos: {
       schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,

@@ -3,6 +3,7 @@ import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanUrls } from '../src/adapters/web/browser.js';
 import { runResponsiveSweep } from '../src/adapters/web/dynamic/sweep.js';
+import { analyzeCrossViewConsistency } from '../src/core/advisories/consistency.js';
 
 describe('PR 3 Chromium Integration: responsive sweep degradations, typography scaling, and 11D consistencyObservations', () => {
   let browser: Browser;
@@ -142,5 +143,186 @@ describe('PR 3 Chromium Integration: responsive sweep degradations, typography s
     );
     expect(typoObs.length).toBeGreaterThanOrEqual(1);
     expect(typoObs[0].observationKind === 'typography' && typoObs[0].viewportBucket).toBe('xl');
+  }, 30_000);
+
+  it('#1a/#1b Chromium: collapses /products/0..11 into one /products/:id template (0 FP) and records 250px container width as xs', async () => {
+    const urls: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const path = `/products/${i}`;
+      urls.push(`${baseUrl}${path}`);
+      routes.set(
+        path,
+        `<!doctype html><html><body style="margin:0;padding:16px;font-family:Arial,sans-serif">
+          <div style="width:250px;border:1px solid #cbd5e1;padding:8px;box-sizing:border-box">
+            <button style="font-size:${i < 11 ? 14 : 16}px;padding:8px 12px;border:1px solid #94a3b8;background:#fff">Buy now</button>
+          </div>
+        </body></html>`,
+      );
+    }
+    const scan = await scanUrls({
+      urls,
+      viewports: [{ id: 'desktop', label: 'Desktop', width: 1280, height: 800 }],
+      captureScreenshots: 'never',
+    });
+    const allObs = scan.results.flatMap((r) => r.consistencyObservations ?? []);
+    const btnObs = allObs.filter(
+      (o) => o.observationKind === 'typography' && o.role === 'button-solid',
+    );
+    expect(btnObs).toHaveLength(12);
+    // All 12 /products/0..11 collapse to ONE normalized templateKey while retaining full pageKey
+    expect(new Set(btnObs.map((o) => o.templateKey)).size).toBe(1);
+    expect(btnObs[0].templateKey).toBe(`${baseUrl}/products/:id#base`);
+    expect(new Set(btnObs.map((o) => o.pageKey)).size).toBe(12);
+    // 250px container recorded as 250 (xs), NOT viewport 1280 (xl)!
+    expect(
+      btnObs.every(
+        (o) => o.observationKind === 'typography' && o.containerWidth === 250 && o.containerWidthBucket === 'xs',
+      ),
+    ).toBe(true);
+    // One template cannot trigger 11/12 cross-view outlier!
+    const consistency = analyzeCrossViewConsistency(allObs, { lang: 'en' });
+    expect(consistency.typographyAdvisories ?? []).toHaveLength(0);
+  }, 60_000);
+
+  it('#8a/#8b Chromium: catches real ellipsis with 80px icon and has 0 FP on two 190px block texts + 365px empty child', async () => {
+    const html = `<!doctype html><html><head><style>
+      body { margin: 0; padding: 0; font-family: Arial, sans-serif; box-sizing: border-box; }
+      #icon-ellip {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        height: 40px;
+        line-height: 40px;
+        font-size: 14px;
+        padding: 0 8px;
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-align: left;
+        box-sizing: border-box;
+      }
+      #icon-ellip .icon-box {
+        display: inline-block;
+        width: 80px;
+        height: 16px;
+        background: #334155;
+        vertical-align: middle;
+        margin-right: 8px;
+      }
+      #two-block-fp {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        font-size: 14px;
+        padding: 8px;
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-align: left;
+        box-sizing: border-box;
+      }
+      #two-block-fp .line { display: block; width: 190px; }
+      #two-block-fp .spacer { display: block; width: 365px; height: 1px; }
+    </style></head><body>
+      <button id="icon-ellip"><span class="icon-box"></span>Workspace security and billing alerts</button>
+      <button id="two-block-fp" style="margin-top:12px">
+        <div class="line">Short first block line</div>
+        <div class="line">Short second block line</div>
+        <div class="spacer"></div>
+      </button>
+    </body></html>`;
+
+    const page = await browser.newPage({ viewport: { width: 640, height: 600 } });
+    try {
+      await page.setContent(html);
+      const res = await runResponsiveSweep(page, {
+        baseWidths: [640, 320],
+        maxWidths: 2,
+        settleMs: 30,
+        lang: 'en',
+      });
+      const degs = res.analysis.degradations ?? [];
+      expect(
+        degs.some((d) => d.kind === 'breakpoint-new-truncation' && d.selector.includes('#icon-ellip')),
+      ).toBe(true);
+      expect(
+        degs.some((d) => d.kind === 'breakpoint-new-truncation' && d.selector.includes('#two-block-fp')),
+      ).toBe(false);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it('#9a/#9b Chromium: catches inner 40px hard clip inside outer scrollable container and catches Shadow DOM truncation/hard clip', async () => {
+    const html = `<!doctype html><html><head><style>
+      body { margin: 0; padding: 12px; font-family: Arial, sans-serif; box-sizing: border-box; }
+      .outer-scroll { width: 100%; overflow-x: auto; box-sizing: border-box; border: 1px solid #cbd5e1; }
+      .scroll-inner { width: 520px; padding: 4px; box-sizing: border-box; }
+      .inner-clip { width: 300px; overflow: hidden; box-sizing: border-box; border: 1px solid #94a3b8; }
+      #nested-clip-btn { width: 280px; height: 36px; display: block; font-size: 14px; border: 1px solid #64748b; background: #fff; box-sizing: border-box; }
+      @media (max-width: 360px) {
+        .inner-clip { width: 240px; }
+      }
+    </style></head><body>
+      <div class="outer-scroll">
+        <div class="scroll-inner">
+          <div class="inner-clip">
+            <button id="nested-clip-btn">Nested hard clip</button>
+          </div>
+        </div>
+      </div>
+      <div id="shadow-host" style="margin-top:12px;width:100%"></div>
+      <script>
+        const host = document.getElementById('shadow-host');
+        const root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = \`
+          <style>
+            .sh-wrap { width: 100%; overflow: hidden; box-sizing: border-box; }
+            #sh-ellip { display: block; width: 100%; max-width: 100%; height: 36px; line-height: 36px; padding: 0 8px; font-size: 14px; border: 1px solid #cbd5e1; background: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; text-align: left; }
+            #sh-clip { display: block; width: 340px; height: 36px; margin-top: 8px; font-size: 14px; border: 1px solid #cbd5e1; background: #fff; box-sizing: border-box; }
+          </style>
+          <div class="sh-wrap">
+            <button id="sh-ellip">Shadow DOM workspace notification preferences text</button>
+            <button id="sh-clip">Shadow DOM hard clipped button</button>
+          </div>
+        \`;
+      </script>
+    </body></html>`;
+
+    const page = await browser.newPage({ viewport: { width: 640, height: 600 } });
+    try {
+      await page.setContent(html);
+      const res = await runResponsiveSweep(page, {
+        baseWidths: [640, 320],
+        maxWidths: 2,
+        settleMs: 30,
+        lang: 'en',
+      });
+      const degs = res.analysis.degradations ?? [];
+      expect(
+        degs.some(
+          (d) =>
+            d.kind === 'breakpoint-right-edge-clip' &&
+            d.selector.includes('#nested-clip-btn') &&
+            d.overflowPx >= 35,
+        ),
+      ).toBe(true);
+      expect(
+        degs.some(
+          (d) => d.kind === 'breakpoint-new-truncation' && d.selector.includes('#sh-ellip'),
+        ),
+      ).toBe(true);
+      expect(
+        degs.some(
+          (d) => d.kind === 'breakpoint-right-edge-clip' && d.selector.includes('#sh-clip'),
+        ),
+      ).toBe(true);
+    } finally {
+      await page.close();
+    }
   }, 30_000);
 });

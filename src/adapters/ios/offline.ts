@@ -139,7 +139,11 @@ export async function loadIosDumpSnapshots(options: {
         rawScreenshotPng,
         ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
         stats: parsed.stats,
-        deviceInfo: { driver: 'ios-dump' },
+        ...(parsed.bundleId ? { appId: parsed.bundleId } : {}),
+        deviceInfo: {
+          driver: 'ios-dump',
+          ...(parsed.bundleId ? { bundleId: parsed.bundleId } : {}),
+        },
       },
     ];
   }
@@ -202,7 +206,11 @@ export async function loadIosDumpSnapshots(options: {
       rawScreenshotPng,
       ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
       stats: parsed.stats,
-      deviceInfo: { driver: 'ios-dump' },
+      ...(parsed.bundleId ? { appId: parsed.bundleId } : {}),
+      deviceInfo: {
+        driver: 'ios-dump',
+        ...(parsed.bundleId ? { bundleId: parsed.bundleId } : {}),
+      },
     };
   });
 }

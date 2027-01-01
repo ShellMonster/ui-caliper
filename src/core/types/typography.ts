@@ -48,6 +48,7 @@ export interface TypographySample {
   readonly regionId?: string;
   readonly fixedOverlayGroupId?: string;
   readonly groupContainerId?: string;
+  readonly containerWidth?: number;
   readonly role: TypographySemanticRole;
   readonly slotIndex?: number;
   readonly script: TextScriptKind;

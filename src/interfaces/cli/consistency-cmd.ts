@@ -179,7 +179,10 @@ export async function runConsistencySubcommand(rest: readonly string[]): Promise
   for (const rawPath of inputPaths) {
     const loaded = await readProtectedReportJson(rawPath);
     protectedInputs.push(loaded.protectedInput);
-    observations.push(...extractObservationsFromReport(loaded.parsed, rawPath));
+    const extracted = extractObservationsFromReport(loaded.parsed, rawPath);
+    for (let j = 0; j < extracted.length; j++) {
+      observations.push(extracted[j]);
+    }
   }
 
   const options: CrossViewConsistencyOptions = {
@@ -228,8 +231,9 @@ export async function runConsistencySubcommand(rest: readonly string[]): Promise
       ),
     );
   } else {
+    const totalBuckets = result.buckets.length + (result.typographyBuckets?.length ?? 0);
     console.log(
-      `[caliper consistency] observations=${result.totals.rawObservations} | templates=${result.totals.dedupedTemplates} | buckets=${result.buckets.length} | advisories=${result.totals.advisoriesEmitted} | conflicts=${result.totals.conflicts}`,
+      `[caliper consistency] observations=${result.totals.rawObservations} | templates=${result.totals.dedupedTemplates} | buckets=${totalBuckets} | advisories=${result.totals.advisoriesEmitted} | conflicts=${result.totals.conflicts}`,
     );
     for (const adv of result.advisories) {
       console.log(`  - [ADVISORY] ${adv.bucketKey}: ${adv.message}`);

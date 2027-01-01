@@ -21,7 +21,7 @@ export function projectConsistencySummary(
     affectsGate: false,
     totals: result.totals,
     thresholdsUsed: result.thresholdsUsed,
-    advisoryCount: result.advisories.length,
+    advisoryCount: result.advisories.length + (result.typographyAdvisories?.length ?? 0),
     conflictCount: result.conflicts.length,
   };
 }

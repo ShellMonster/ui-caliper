@@ -152,6 +152,12 @@ function pairKey(idA: string, idB: string): string {
   return compareCanonicalStrings(idA, idB) <= 0 ? `${idA}\0${idB}` : `${idB}\0${idA}`;
 }
 
+function rectsCollideInSweep(a: BoxRect, b: BoxRect): boolean {
+  const ovW = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const ovH = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return ovW > 1 && ovH > 1;
+}
+
 /**
  * Pure object-identity-based degradation comparator for an adjacent `(wider, narrower)` pair.
  * Covers the narrowest breakpoint (e.g. `320px`) without subtracting page-wide counts.
@@ -238,7 +244,8 @@ export function detectSweepNarrowDegradations(
     }
   }
 
-  // 2. Per-pair set difference for inline collisions (never subtracts total page collision counts!)
+  // 2. Per-pair set difference for inline collisions (directly verifies wide-frame rect disjointness so
+  //    a truncated 64-pair wide-frame list can NEVER misclassify a pre-existing collision as new!)
   const widerPairSet = new Set<string>();
   for (const p of wSum.collisionPairs ?? []) {
     widerPairSet.add(pairKey(p.idA, p.idB));
@@ -252,7 +259,10 @@ export function detectSweepNarrowDegradations(
     ) {
       continue;
     }
-    if (!wIdx.unique.has(p.idA) || !wIdx.unique.has(p.idB)) continue;
+    const wAtomA = wIdx.unique.get(p.idA);
+    const wAtomB = wIdx.unique.get(p.idB);
+    if (!wAtomA || !wAtomB) continue;
+    if (rectsCollideInSweep(wAtomA.rect, wAtomB.rect)) continue;
     const pk = pairKey(p.idA, p.idB);
     if (widerPairSet.has(pk)) continue;
     const seenKey = `coll:${pk}@${nSum.width}`;
@@ -484,7 +494,7 @@ export function detectSweepTypographyScaling(
         ) {
           continue;
         }
-        if (tFs >= pFs * TABLET_OVERSCALE_RATIO - 1e-6 && tFs > dFs + 0.5) {
+        if (tFs / pFs >= TABLET_OVERSCALE_RATIO - 1e-6 && tFs > dFs + 1e-6) {
           const key = `tablet:${tAtom.identity}@${tabletTrack.width}`;
           if (seen.has(key)) continue;
           seen.add(key);

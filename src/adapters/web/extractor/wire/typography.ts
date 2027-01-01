@@ -108,6 +108,14 @@ export const typographySampleCheck = record(
     regionId: nonEmptyTypographyString(128),
     fixedOverlayGroupId: nonEmptyTypographyString(128),
     groupContainerId: nonEmptyTypographyString(256),
+    containerWidth: (value, path) => {
+      if (!finite(value, path)) return false;
+      const n = value as number;
+      if (n <= 0 || n > 16_384) {
+        throw new RangeError(`${path} must be in (0, 16384]`);
+      }
+      return true;
+    },
     slotIndex: boundedInt(0, 64),
     hasDistinctSurface: boolean,
     isSelected: boolean,

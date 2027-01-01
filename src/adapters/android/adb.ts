@@ -173,9 +173,11 @@ export async function captureAndroidDeviceSnapshots(
         ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
         rawScreenshotPng,
         stats: parsed.stats,
+        ...(parsed.packageName ? { appId: parsed.packageName } : {}),
         deviceInfo: {
           id: serial,
           name: model,
+          ...(parsed.packageName ? { packageName: parsed.packageName } : {}),
           osVersion: osVersion ? `Android ${osVersion}` : undefined,
           driver: 'adb-uiautomator',
           screenshotError,
@@ -215,9 +217,11 @@ export async function captureAndroidDeviceSnapshots(
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
       rawScreenshotPng,
       stats: parsed.stats,
+      ...(parsed.packageName ? { appId: parsed.packageName } : {}),
       deviceInfo: {
         id: serial,
         name: model,
+        ...(parsed.packageName ? { packageName: parsed.packageName } : {}),
         osVersion: osVersion ? `Android ${osVersion}` : undefined,
         driver: 'adb-uiautomator',
         screenshotError,

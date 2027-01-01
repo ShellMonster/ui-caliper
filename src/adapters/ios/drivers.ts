@@ -299,7 +299,8 @@ export async function captureIosDeviceSnapshots(
         rawScreenshotPng,
         ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
         stats: parsed.stats,
-        deviceInfo,
+        ...(parsed.bundleId ? { appId: parsed.bundleId } : {}),
+        deviceInfo: parsed.bundleId ? { ...deviceInfo, bundleId: parsed.bundleId } : deviceInfo,
       },
     ];
   }
@@ -357,7 +358,8 @@ export async function captureIosDeviceSnapshots(
       rawScreenshotPng,
       ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
       stats: parsed.stats,
-      deviceInfo,
+      ...(parsed.bundleId ? { appId: parsed.bundleId } : {}),
+      deviceInfo: parsed.bundleId ? { ...deviceInfo, bundleId: parsed.bundleId } : deviceInfo,
     };
   });
 }

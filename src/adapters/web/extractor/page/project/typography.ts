@@ -130,6 +130,38 @@ export function collectTypographySamples(
     return getComposedParent(el);
   };
 
+  const resolveSampleContainerWidth = (el: Element, elRect: BoxRect): number | undefined => {
+    let cur = getComposedParent(el);
+    let hops = 0;
+    while (cur && hops < 16) {
+      hops++;
+      const tag = cur.tagName;
+      if (tag === 'BODY' || tag === 'HTML') return undefined;
+      const cs = getStyle(cur);
+      if (cs.display === 'inline' || cs.display === 'contents') {
+        cur = getComposedParent(cur);
+        continue;
+      }
+      const cr = getRect(cur);
+      const cw = round2(cr.width);
+      if (cw <= 0) {
+        cur = getComposedParent(cur);
+        continue;
+      }
+      // Skip single-child tight list-item / label wrappers (e.g. `<li><a>Nav</a></li>`) so nav items inherit their container width.
+      if (
+        (tag === 'LI' || tag === 'LABEL') &&
+        cur.children.length <= 1 &&
+        cw <= elRect.width + 24
+      ) {
+        cur = getComposedParent(cur);
+        continue;
+      }
+      return cw;
+    }
+    return undefined;
+  };
+
   const pushSample = (s: TypographySample): boolean => {
     if (typographySamples.length >= MAX_TYPOGRAPHY_SAMPLES) {
       typographyTruncated = true;
@@ -303,6 +335,7 @@ export function collectTypographySamples(
       (lineBoxes.lineCount ?? 1) === 1 &&
       (isUpperAscii(labelText) || atom.isPillCandidate === true);
 
+    const containerWidth = resolveSampleContainerWidth(cand.el, rect);
     pushSample({
       sampleId: `TS-${typographySamples.length + 1}`,
       atomId: atom.id,
@@ -329,6 +362,7 @@ export function collectTypographySamples(
       regionId: headingLevel !== undefined ? resolveRegion(cand.el) : atom.regionId,
       ...(atom.fixedOverlayGroupId ? { fixedOverlayGroupId: atom.fixedOverlayGroupId } : {}),
       ...(groupContainerId ? { groupContainerId: truncate(groupContainerId, 256) } : {}),
+      ...(containerWidth !== undefined ? { containerWidth } : {}),
       role,
       script: classifyScript(labelText),
       ...(hasSurface || atom.hasDistinctSurface !== undefined ? { hasDistinctSurface: hasSurface } : {}),
@@ -444,6 +478,7 @@ export function collectTypographySamples(
       (lineBoxes.lineCount ?? 1) === 1 &&
       isUpperAscii(labelText);
 
+    const containerWidth = resolveSampleContainerWidth(el, rect);
     pushSample({
       sampleId: `TS-${typographySamples.length + 1}`,
       source: 'css-computed',
@@ -468,6 +503,7 @@ export function collectTypographySamples(
       regionId: resolveRegion(el),
       ...(overlayEl ? { fixedOverlayGroupId: visibility.getFixedOverlayGroupId(overlayEl) } : {}),
       ...(groupContainerId ? { groupContainerId } : {}),
+      ...(containerWidth !== undefined ? { containerWidth } : {}),
       role,
       ...(listInfo.slotIndex !== undefined ? { slotIndex: listInfo.slotIndex } : {}),
       script: classifyScript(labelText),
