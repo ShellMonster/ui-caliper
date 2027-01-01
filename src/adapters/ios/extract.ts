@@ -14,7 +14,7 @@ import {
   type ClipBounds,
 } from '../native-bounds-evidence.js';
 import {
-  isOccludedByLaterOpaqueSibling,
+  findOccludedSiblingIndices,
   isThinNativeSeparator,
   MAX_NATIVE_SEPARATOR_RECTS,
   NativeTypographyCollector,
@@ -272,6 +272,7 @@ export function extractIosSubtreeAtoms(
           ? `${shortType}[label="${displayText.slice(0, 32)}"]`
           : path;
       const visibleRectForTypo = computeClippedVisibleRect(rect, clipBounds);
+      const directParentId = path.slice(0, Math.max(0, path.lastIndexOf('/'))) || 'root';
       if (kind) {
         if (isFullyClippedByBounds(rect, clipBounds)) {
           prunedSubtrees++;
@@ -291,13 +292,14 @@ export function extractIosSubtreeAtoms(
             selector: selectorForNode,
             testId: node.name || undefined,
             regionId,
+            directParentId,
             ancestorAtomIds: [...ancestorAtomIds],
             ...(inScrollWrapper && kind === 'control' ? { insideScrollWrapper: true } : {}),
             ...(node.focused ? { isActiveElement: true } : {}),
             ...(isGraphicControl ? { isGraphicControl: true } : {}),
             ...(isCircularControl ? { isCircularControl: true } : {}),
             ...(hasLeadingIcon ? { hasLeadingIcon: true } : {}),
-            ...(node.visualFrame || node.isOpaque || kind === 'card' || subKind === 'field' || subKind === 'segmented'
+            ...(node.isOpaque || kind === 'card' || subKind === 'field' || subKind === 'segmented'
               ? { hasDistinctSurface: true }
               : {}),
             ...(node.typography ? { fontSizePx: node.typography.fontSize } : {}),
@@ -357,26 +359,22 @@ export function extractIosSubtreeAtoms(
       nodeRect && isIosClipContainer(shortType) && clipBounds
         ? intersectClipBounds(clipBounds, nodeRect)
         : clipBounds;
-    const occludedChildren = new Set<NormalizedIosNode>();
-    const laterOpaqueRects: BoxRect[] = [];
-    for (let i = node.children.length - 1; i >= 0; i--) {
-      const child = node.children[i];
-      const childRect = child.frame ? toBoxRect(child.frame) : undefined;
-      if (childRect && laterOpaqueRects.length > 0 && isOccludedByLaterOpaqueSibling(childRect, laterOpaqueRects)) {
-        occludedChildren.add(child);
-        prunedSubtrees++;
-        continue;
-      }
-      if (childRect && child.isOpaque) laterOpaqueRects.push(childRect);
-    }
+    const occludedIndices = findOccludedSiblingIndices(
+      node.children.map((child) => ({
+        rect: child.frame ? toBoxRect(child.frame) : undefined,
+        visible: child.visible,
+        opaque: child.isOpaque === true,
+      })),
+    );
+    prunedSubtrees += occludedIndices.size;
     let scrollCellIndex = 0;
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) {
         samplingTruncated = true;
         break;
       }
+      if (occludedIndices.has(i)) continue;
       const child = node.children[i];
-      if (occludedChildren.has(child)) continue;
       const childIsScrollCell = thisIsScrollView && /^Cell$/i.test(shortIosType(child.type));
       const childParentIsList = thisIsList || childIsScrollCell;
       const childListIndex = thisIsList ? i : childIsScrollCell ? scrollCellIndex++ : 0;

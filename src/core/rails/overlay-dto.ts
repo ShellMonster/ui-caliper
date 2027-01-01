@@ -1,4 +1,5 @@
 import { resolveFindingRect } from '../evidence/bounds.js';
+import { resolveEffectiveVisualHeight } from '../control-visual-metrics.js';
 import { formatConfidenceScoreLabel } from '../evidence/confidence.js';
 import type { CoordUnit } from '../types/base.js';
 import type { LayoutFinding } from '../types/l0/finding.js';
@@ -123,7 +124,9 @@ export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): st
       return `${f.id} edge-flush:${sm.measuredPx ?? 0}${smUnit}`;
     }
     if (f.rule === 'column-control-height-inconsistent') {
-      return `${f.id} H:${sm.measuredPx ?? 0}${smUnit} vs ${sm.expectedPx ?? 0}${smUnit} (${sign}${smUnit})`;
+      const anchorH = resolveEffectiveVisualHeight(f.anchor);
+      const subjectH = resolveEffectiveVisualHeight(f.subject);
+      return `${f.id} H:${anchorH}${smUnit} vs ${subjectH}${smUnit} (${sign}${smUnit})`;
     }
     if (sm.kind === 'overlap') {
       return `${f.id} overlap (${sign}${smUnit})`;
@@ -138,6 +141,11 @@ export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): st
   }
   if (f.rule === 'popover-anchor-misalign') {
     return `${f.id} popover-align (${sign}${unit})`;
+  }
+  if (f.rule === 'column-control-height-inconsistent') {
+    const anchorH = resolveEffectiveVisualHeight(f.anchor);
+    const subjectH = resolveEffectiveVisualHeight(f.subject);
+    return `${f.id} H:${anchorH}${unit} vs ${subjectH}${unit} (${sign}${unit})`;
   }
   if (f.axis === 'size') {
     return `${f.id} H:${Math.round(f.anchor.rect.height)}${unit} vs ${Math.round(f.subject.rect.height)}${unit} (${sign}${unit})`;

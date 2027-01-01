@@ -34,6 +34,15 @@ export function getPlatformCompactHeightMax(platform: PlatformKind): number {
   return PLATFORM_COMPACT_CONTROL_HEIGHT_MAX[platform];
 }
 
+/**
+ * SSOT visual height reader used by L0, L1, L2, L3, overlay badges, and standards metrics.
+ */
+export function resolveEffectiveVisualHeight(
+  atom: Pick<VisualAtom, 'rect' | 'visualRect' | 'visibleRect' | 'boundsEvidence'>,
+): number {
+  return round2(resolveVisualRect(atom as VisualAtom).rect.height);
+}
+
 export function isFullWidthPrimaryCtaAtom(
   atom: Pick<VisualAtom, 'kind' | 'subKind' | 'controlTag' | 'rect' | 'visualRect' | 'visibleRect' | 'boundsEvidence' | 'lineCount' | 'wrappedLineCount' | 'inNavContainer'>,
   containerWidth: number,

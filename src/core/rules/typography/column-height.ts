@@ -18,6 +18,7 @@ const MIN_HEIGHT_RATIO = 1.12;
 const MAX_WIDTH_RATIO = 3.0;
 const MAX_VERTICAL_GAP = 160;
 const SUBPIXEL_HEIGHT_EPS = 0.5;
+const MAX_ACTIVE_TRACKS = 32;
 
 function controlRoleBucket(atom: VisualAtom): string | null {
   if (atom.role === 'combobox' || atom.controlTag === 'select') return 'select';
@@ -28,9 +29,14 @@ function controlRoleBucket(atom: VisualAtom): string | null {
   return null;
 }
 
+function resolveExplicitGroupKey(atom: VisualAtom): string {
+  return atom.formId ?? atom.controlGroupId ?? atom.siblingContainerId ?? atom.directParentId ?? '';
+}
+
 function pushAtomVerdict(
   out: ProbeVerdict[] | undefined,
   atom: VisualAtom,
+  containerKey: string,
   scopeId: string,
   state: ProbeVerdict['state'],
   reason?: string,
@@ -40,7 +46,7 @@ function pushAtomVerdict(
     subject: {
       id: atom.id,
       scope: scopeId,
-      container: `${atom.regionId ?? 'main'}|${atom.fixedOverlayGroupId ?? ''}|${atom.formId ?? atom.directParentId ?? ''}`,
+      container: containerKey,
       selector: atom.selector,
       rect: atom.rect,
       atomId: atom.id,
@@ -64,11 +70,16 @@ function pushAtomVerdict(
   }
 }
 
+interface ColumnCandidate {
+  readonly atom: VisualAtom;
+  readonly visualHeight: number;
+  readonly visualRect: VisualAtom['rect'];
+}
+
 /**
  * Evaluates L0 `column-control-height-inconsistent` (`axis: 'size'`):
- * Within the same container/form/overlay, detects vertically stacked single-line controls
- * of the same role aligned along the same vertical track (left or right edge <= 8u) whose
- * visual heights drift significantly from strong consensus (N === 3 & C === 2, or N >= 4 & C/N >= 0.75).
+ * Strictly requires explicit container/form ownership (never falls back to `regionId` across
+ * separate layouts) and uses O(N log N) X-track clustering instead of O(N^2) scanning.
  */
 export function evaluateColumnControlHeightInconsistent(params: {
   readonly retainedAtoms: readonly VisualAtom[];
@@ -80,54 +91,72 @@ export function evaluateColumnControlHeightInconsistent(params: {
 }): LayoutFinding[] {
   const { retainedAtoms, containerWidth, unit, lang, scopeId, probeVerdictsOut } = params;
   const findings: LayoutFinding[] = [];
-  const buckets = new Map<string, Array<{ atom: VisualAtom; visualHeight: number; visualRect: VisualAtom['rect'] }>>();
+  const buckets = new Map<string, { containerKey: string; members: ColumnCandidate[] }>();
 
   for (const atom of retainedAtoms) {
     if (!isCompactInlineControlCandidate(atom, containerWidth)) continue;
     const role = controlRoleBucket(atom);
     if (!role) continue;
-    const groupKey = atom.formId ?? atom.controlGroupId ?? atom.siblingContainerId ?? atom.directParentId ?? '';
-    if (!groupKey && !atom.regionId) continue;
+    const groupKey = resolveExplicitGroupKey(atom);
+    // Strict container/form isolation: never fall back to regionId when parent/form is missing.
+    if (!groupKey) continue;
     const m = resolveControlHeightMetrics(atom, containerWidth);
-    const key = `${atom.regionId ?? 'main'}|${atom.fixedOverlayGroupId ?? ''}|${groupKey}|${role}`;
-    const entry = { atom, visualHeight: m.visualHeight, visualRect: m.visualRect };
-    const list = buckets.get(key);
-    if (list) list.push(entry);
-    else buckets.set(key, [entry]);
+    const containerKey = `${atom.regionId ?? 'main'}|${atom.fixedOverlayGroupId ?? ''}|${groupKey}`;
+    const key = `${containerKey}|${role}`;
+    const entry: ColumnCandidate = { atom, visualHeight: m.visualHeight, visualRect: m.visualRect };
+    const existing = buckets.get(key);
+    if (existing) existing.members.push(entry);
+    else buckets.set(key, { containerKey, members: [entry] });
   }
 
   let seq = 0;
   const processedIds = new Set<string>();
 
   for (const key of [...buckets.keys()].sort()) {
-    const members = buckets
-      .get(key)!
-      .sort((a, b) => a.visualRect.top - b.visualRect.top || a.visualRect.left - b.visualRect.left);
+    const { containerKey, members } = buckets.get(key)!;
     if (members.length < 3) continue;
+    members.sort((a, b) => a.visualRect.top - b.visualRect.top || a.visualRect.left - b.visualRect.left);
 
-    // Partition into vertically stacked track-aligned clusters (left edge <= 8u OR right edge <= 8u).
-    const visited = new Array<boolean>(members.length).fill(false);
+    // O(N log N) single-pass active X-track clustering: each item checks at most active tracks' tails.
+    const clusters: ColumnCandidate[][] = [];
+    const activeTrackIndices: number[] = [];
+
     for (let i = 0; i < members.length; i++) {
-      if (visited[i]) continue;
-      const cluster = [members[i]];
-      visited[i] = true;
-      for (let j = i + 1; j < members.length; j++) {
-        if (visited[j]) continue;
-        const prev = cluster[cluster.length - 1];
-        const cur = members[j];
+      const cur = members[i];
+      let matchedClusterIdx = -1;
+      for (let ai = activeTrackIndices.length - 1; ai >= 0; ai--) {
+        const ci = activeTrackIndices[ai];
+        const prev = clusters[ci][clusters[ci].length - 1];
         const vGap = cur.visualRect.top - prev.visualRect.bottom;
+        if (vGap > MAX_VERTICAL_GAP) {
+          activeTrackIndices.splice(ai, 1);
+          continue;
+        }
         if (vGap < -2) continue;
-        if (vGap > MAX_VERTICAL_GAP) break;
-        const leftAligned = Math.abs(cur.visualRect.left - prev.visualRect.left) <= COLUMN_ALIGN_TOLERANCE;
-        const rightAligned = Math.abs(cur.visualRect.right - prev.visualRect.right) <= COLUMN_ALIGN_TOLERANCE;
+        const leftAligned =
+          Math.abs(cur.visualRect.left - prev.visualRect.left) <= COLUMN_ALIGN_TOLERANCE;
+        const rightAligned =
+          Math.abs(cur.visualRect.right - prev.visualRect.right) <= COLUMN_ALIGN_TOLERANCE;
         if (!leftAligned && !rightAligned) continue;
         const minW = Math.min(prev.visualRect.width, cur.visualRect.width);
         const maxW = Math.max(prev.visualRect.width, cur.visualRect.width);
         if (minW <= 0 || maxW / minW > MAX_WIDTH_RATIO) continue;
-        visited[j] = true;
-        cluster.push(cur);
+        matchedClusterIdx = ci;
+        break;
       }
+      if (matchedClusterIdx >= 0) {
+        clusters[matchedClusterIdx].push(cur);
+      } else {
+        const newIdx = clusters.length;
+        clusters.push([cur]);
+        activeTrackIndices.push(newIdx);
+        if (activeTrackIndices.length > MAX_ACTIVE_TRACKS) {
+          activeTrackIndices.shift();
+        }
+      }
+    }
 
+    for (const cluster of clusters) {
       const n = cluster.length;
       if (n < 3) continue;
 
@@ -144,7 +173,7 @@ export function evaluateColumnControlHeightInconsistent(params: {
         for (const item of cluster) {
           if (!processedIds.has(item.atom.id)) {
             processedIds.add(item.atom.id);
-            pushAtomVerdict(probeVerdictsOut, item.atom, scopeId, 'passed', 'column-height-consensus');
+            pushAtomVerdict(probeVerdictsOut, item.atom, containerKey, scopeId, 'passed', 'column-height-consensus');
           }
         }
         continue;
@@ -157,7 +186,7 @@ export function evaluateColumnControlHeightInconsistent(params: {
         if (absDelta <= SUBPIXEL_HEIGHT_EPS) {
           if (!processedIds.has(item.atom.id)) {
             processedIds.add(item.atom.id);
-            pushAtomVerdict(probeVerdictsOut, item.atom, scopeId, 'passed', 'column-height-consensus');
+            pushAtomVerdict(probeVerdictsOut, item.atom, containerKey, scopeId, 'passed', 'column-height-consensus');
           }
           continue;
         }
@@ -168,7 +197,7 @@ export function evaluateColumnControlHeightInconsistent(params: {
         ) {
           if (!processedIds.has(item.atom.id)) {
             processedIds.add(item.atom.id);
-            pushAtomVerdict(probeVerdictsOut, item.atom, scopeId, 'passed', 'column-height-within-tolerance');
+            pushAtomVerdict(probeVerdictsOut, item.atom, containerKey, scopeId, 'passed', 'column-height-within-tolerance');
           }
           continue;
         }
@@ -192,7 +221,7 @@ export function evaluateColumnControlHeightInconsistent(params: {
           evidence: { measurement: 'geometry', limitations: [] },
         });
         processedIds.add(item.atom.id);
-        pushAtomVerdict(probeVerdictsOut, item.atom, scopeId, 'failed', 'column-height-drift');
+        pushAtomVerdict(probeVerdictsOut, item.atom, containerKey, scopeId, 'failed', 'column-height-drift');
       }
     }
   }

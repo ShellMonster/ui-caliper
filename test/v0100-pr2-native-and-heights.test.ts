@@ -463,7 +463,12 @@ describe('PR 2 — Module D: generic root-cause fixes for the 11 Lanyou native f
 
   it('exempts uniform zero-gap >= 3-item bottom nav from element-crowded while keeping 2-button crowded warn (FP-2)', () => {
     const nav3 = [0, 1, 2].map((i) =>
-      makeAtom(`tab${i}`, { directParentId: 'nav', hasDistinctSurface: true, rect: makeBoxRect(i * 100, 760, (i + 1) * 100, 816) }),
+      makeAtom(`tab${i}`, {
+        directParentId: 'nav',
+        hasDistinctSurface: true,
+        isFlushTabSegment: true,
+        rect: makeBoxRect(i * 100, 760, (i + 1) * 100, 816),
+      }),
     );
     const r3 = analyzeAtomsAndOptical({
       platform: 'android',

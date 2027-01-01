@@ -12,6 +12,18 @@ export function parseBounds(
   const top = Number(m[2]);
   const right = Number(m[3]);
   const bottom = Number(m[4]);
+  if (
+    !Number.isFinite(left) ||
+    !Number.isFinite(top) ||
+    !Number.isFinite(right) ||
+    !Number.isFinite(bottom) ||
+    Math.abs(left) > 1_000_000 ||
+    Math.abs(top) > 1_000_000 ||
+    Math.abs(right) > 1_000_000 ||
+    Math.abs(bottom) > 1_000_000
+  ) {
+    return null;
+  }
   if (right <= left || bottom <= top) return null;
   return { left, top, right, bottom };
 }

@@ -1,3 +1,4 @@
+import { resolveEffectiveVisualHeight } from '../control-visual-metrics.js';
 import { analyzeLayoutStandards } from '../guidelines.js';
 import { evaluateTokensV2 } from '../tokens/v2/evaluate.js';
 import type {
@@ -184,16 +185,19 @@ function collectRealTokenSamples(
         truncated = true;
       }
     }
-    if (atom.kind === 'control' && Number.isFinite(atom.rect.height) && atom.rect.height > 0) {
-      if (samples.length < MAX_SAMPLES) {
-        samples.push({
-          metric: 'controlHeight',
-          value: atom.rect.height,
-          atomId: atom.id,
-          scopeTokens,
-        });
-      } else {
-        truncated = true;
+    if (atom.kind === 'control') {
+      const vh = resolveEffectiveVisualHeight(atom);
+      if (Number.isFinite(vh) && vh > 0) {
+        if (samples.length < MAX_SAMPLES) {
+          samples.push({
+            metric: 'controlHeight',
+            value: vh,
+            atomId: atom.id,
+            scopeTokens,
+          });
+        } else {
+          truncated = true;
+        }
       }
     }
     if (atom.rect.width > 0 && atom.rect.height > 0) {

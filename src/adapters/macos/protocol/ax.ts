@@ -2,6 +2,7 @@ import type { BoxRect } from '../../../core/types/bounds.js';
 import {
   parseNativeTypographyObject,
   parseNativeVisualBoundsObject,
+  readOwnDataProp,
 } from '../../native-typography.js';
 import {
   MacOSCaptureAdapterError,
@@ -248,15 +249,17 @@ export function readAXNode(
     (clippedLocalPt.width < frameLocalPt.width - 0.5 ||
       clippedLocalPt.height < frameLocalPt.height - 0.5);
 
+  const rawVfProp = readOwnDataProp(obj, 'visualFrameLocalPt');
   const rawVisualFrame =
-    obj.visualFrameLocalPt !== undefined && obj.visualFrameLocalPt !== null
-      ? parseNativeVisualBoundsObject(obj.visualFrameLocalPt, 1)
+    rawVfProp !== undefined && rawVfProp !== null
+      ? parseNativeVisualBoundsObject(rawVfProp, 1)
       : undefined;
+  const rawTypoProp = readOwnDataProp(obj, 'typography');
   const rawTypography =
-    !redactNode && obj.typography !== undefined && obj.typography !== null
-      ? parseNativeTypographyObject(obj.typography, 1)
+    !redactNode && rawTypoProp !== undefined && rawTypoProp !== null
+      ? parseNativeTypographyObject(rawTypoProp, 1)
       : undefined;
-  const rawIsOpaque = readOptionalBoolean(obj.isOpaque, `${path}.isOpaque`);
+  const rawIsOpaque = readOptionalBoolean(readOwnDataProp(obj, 'isOpaque'), `${path}.isOpaque`);
 
   return {
     id,

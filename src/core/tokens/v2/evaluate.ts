@@ -728,10 +728,31 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
     }
   }
 
+  // Cross-rule invariant: if ANY matching rule reports a violation for an atom on `fontSize`
+  // or `controlHeight`, revoke ALL `PassedSpecProof` candidates for that atom on that fact.
+  const violatedFontSizeAtoms = new Set<string>();
+  const violatedControlHeightAtoms = new Set<string>();
+  for (const v of violations) {
+    if (v.metric === 'fontSize') {
+      for (const id of v.atomIds) violatedFontSizeAtoms.add(id);
+    } else if (v.metric === 'controlHeight') {
+      for (const id of v.atomIds) violatedControlHeightAtoms.add(id);
+    }
+  }
+  const cleanProofCandidates = proofCandidates.filter((p) => {
+    if (p.fact === 'fontSize' && p.atomIds.some((id) => violatedFontSizeAtoms.has(id))) {
+      return false;
+    }
+    if (p.fact === 'controlHeight' && p.atomIds.some((id) => violatedControlHeightAtoms.has(id))) {
+      return false;
+    }
+    return true;
+  });
+
   return {
     violations,
     specSkips,
-    passedProofs: buildPassedSpecProofs(proofCandidates),
+    passedProofs: buildPassedSpecProofs(cleanProofCandidates),
     coveredConventions,
     evaluatedSampleCount,
   };

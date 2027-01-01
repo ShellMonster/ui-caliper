@@ -383,7 +383,7 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
     lang,
     viewportWidth: input.viewport.width,
     scopeId: input.scopeId ?? input.extendedContext?.scopes[0]?.id ?? 'doc:0',
-    ...(input.typographySamples !== undefined ? { probeVerdictsOut: input.probeVerdictsOut } : {}),
+    probeVerdictsOut: input.probeVerdictsOut,
   });
   totalAnalysisMs = Math.round((totalAnalysisMs + (performance.now() - typoStart)) * 100) / 100;
   if (typoRes.findings.length > 0) {

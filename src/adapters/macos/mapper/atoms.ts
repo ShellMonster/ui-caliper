@@ -5,7 +5,7 @@ import type { BoxRect } from '../../../core/types/bounds.js';
 import type { ContainerOverflowSignal, PageDomMeta } from '../../../core/types/signals.js';
 import type { TypographySample } from '../../../core/types/typography.js';
 import {
-  isOccludedByLaterOpaqueSibling,
+  findOccludedSiblingIndices,
   isThinNativeSeparator,
   MAX_NATIVE_SEPARATOR_RECTS,
   NativeTypographyCollector,
@@ -238,18 +238,10 @@ function classifyAtomMapping(
         controlTag: 'segmented',
         hasDistinctSurface: true,
       };
-    case 'text': {
-      const hasText = Boolean(
-        node.title?.trim() || node.label?.trim() || (!node.valueRedacted && node.value?.trim()),
-      );
-      if (!hasText) return null;
-      return {
-        kind: 'control',
-        subKind: 'label',
-        controlTag: 'text',
-        isLeftAlignedContent: true,
-      };
-    }
+    case 'text':
+      // Plain non-interactive AXStaticText belongs strictly in the typographySamples sidecar,
+      // never polluting VisualAtom[] rails or triggering atom truncation.
+      return null;
     case 'container': {
       if (
         node.role === 'AXRow' &&
@@ -482,6 +474,9 @@ export function extractMacOSAtoms(
       if (atoms.length < maxAtoms) {
         const atomId = `macos-${node.id}`;
         emittedAtomId = atomId;
+        const isClippedRect =
+          node.clippedLocalPt.width < node.frameLocalPt.width - 0.5 ||
+          node.clippedLocalPt.height < node.frameLocalPt.height - 0.5;
         const atom: VisualAtom = {
           id: atomId,
           kind: mapping.kind,
@@ -502,9 +497,7 @@ export function extractMacOSAtoms(
           ...(mapping.controlTag ? { controlTag: mapping.controlTag } : {}),
           ...(mapping.hasDistinctSurface !== undefined
             ? { hasDistinctSurface: mapping.hasDistinctSurface }
-            : visualRect
-              ? { hasDistinctSurface: true }
-              : {}),
+            : {}),
           ...(mapping.isLeftAlignedContent ? { isLeftAlignedContent: true } : {}),
           ...(mapping.kind === 'control' && !node.enabled ? { isDisabled: true } : {}),
           ...(typo ? { fontSizePx: typo.fontSize } : {}),
@@ -512,13 +505,17 @@ export function extractMacOSAtoms(
           ...(typo?.lineHeight !== undefined ? { lineHeightPx: typo.lineHeight } : {}),
           ...(typo?.lineCount !== undefined ? { lineCount: typo.lineCount } : {}),
           rect,
+          ...(isClippedRect ? { hitRect: node.frameLocalPt } : {}),
           ...(visualRect ? { visualRect } : {}),
-          ...(node.clippedLocalPt.width < node.frameLocalPt.width - 0.5 ||
-          node.clippedLocalPt.height < node.frameLocalPt.height - 0.5
-            ? { visibleRect: node.clippedLocalPt }
-            : {}),
-          ...(visualRect
-            ? { boundsEvidence: { layout: 'accessibility-tree', visual: 'accessibility-tree' } }
+          ...(isClippedRect ? { visibleRect: node.clippedLocalPt } : {}),
+          ...(visualRect || isClippedRect
+            ? {
+                boundsEvidence: {
+                  layout: 'accessibility-tree',
+                  ...(isClippedRect ? { hit: 'accessibility-tree', visible: 'accessibility-tree' } : {}),
+                  ...(visualRect ? { visual: 'accessibility-tree' } : {}),
+                },
+              }
             : {}),
         };
         atoms.push(atom);
@@ -578,19 +575,16 @@ export function extractMacOSAtoms(
     };
 
     let sampledRows = 0;
-    const occludedChildren = new Set<MacOSAXNodeSnapshot>();
-    const laterOpaqueRects: BoxRect[] = [];
-    for (let i = node.children.length - 1; i >= 0; i--) {
+    const occludedIndices = findOccludedSiblingIndices(
+      node.children.map((child) => ({
+        rect: geometryRectMode === 'unclipped' ? child.frameLocalPt : child.clippedLocalPt,
+        visible: true,
+        opaque: child.isOpaque === true,
+      })),
+    );
+    for (let i = 0; i < node.children.length; i++) {
+      if (occludedIndices.has(i)) continue;
       const child = node.children[i];
-      const cr = geometryRectMode === 'unclipped' ? child.frameLocalPt : child.clippedLocalPt;
-      if (cr.width > 0 && cr.height > 0 && laterOpaqueRects.length > 0 && isOccludedByLaterOpaqueSibling(cr, laterOpaqueRects)) {
-        occludedChildren.add(child);
-        continue;
-      }
-      if (child.isOpaque && cr.width > 0 && cr.height > 0) laterOpaqueRects.push(cr);
-    }
-    for (const child of node.children) {
-      if (occludedChildren.has(child)) continue;
       if (isListNode && (child.role === 'AXRow' || child.role === 'AXCell')) {
         if (sampledRows >= maxRowsPerList) {
           rowsTruncated = true;

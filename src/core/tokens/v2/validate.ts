@@ -482,6 +482,16 @@ function validateTypographyRoleConvention(
   }
 }
 
+const VALID_CONTROL_HEIGHT_ROLES: ReadonlySet<string> = new Set([
+  'select',
+  'button-solid',
+  'button-ghost',
+  'segmented-tab',
+  'field-value',
+  'field',
+  'pill',
+]);
+
 function validateControlHeightConvention(
   raw: unknown,
   path: string,
@@ -502,8 +512,10 @@ function validateControlHeightConvention(
   if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
   if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
   if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
-  if (typeof raw.role !== 'string' || raw.role.trim().length === 0 || raw.role.length > 64) {
-    throw new RangeError(`${path}.role must be a non-empty control role string`);
+  if (typeof raw.role !== 'string' || !VALID_CONTROL_HEIGHT_ROLES.has(raw.role)) {
+    throw new RangeError(
+      `${path}.role must be one of ${[...VALID_CONTROL_HEIGHT_ROLES].join(', ')}`,
+    );
   }
   let hasExpectation = false;
   if (raw.allowedVisualHeights !== undefined) {

@@ -1,8 +1,10 @@
 import { validateLayoutMargins } from '../../core/guidelines.js';
 import type { LayoutMargins } from '../../core/types/bounds.js';
 import {
+  isExplicitlyOpaqueNativeColor,
   parseNativeTypographyObject,
   parseNativeVisualBoundsObject,
+  readOwnDataProp,
 } from '../native-typography.js';
 import {
   MAX_IOS_TREE_BYTES,
@@ -59,12 +61,15 @@ function normalizeJsonNode(
   state.count++;
 
   const obj = raw as Record<string, unknown>;
-  const rawType = String(obj.type ?? obj.role ?? obj.className ?? 'Other');
-  const rawChildren = Array.isArray(obj.children)
-    ? obj.children
-    : Array.isArray(obj.elements)
-      ? obj.elements
-      : [];
+  const rawType = String(
+    readOwnDataProp(obj, 'type') ??
+      readOwnDataProp(obj, 'role') ??
+      readOwnDataProp(obj, 'className') ??
+      'Other',
+  );
+  const c1 = readOwnDataProp(obj, 'children');
+  const c2 = readOwnDataProp(obj, 'elements');
+  const rawChildren = Array.isArray(c1) ? c1 : Array.isArray(c2) ? c2 : [];
   const children: NormalizedIosNode[] = [];
   const prunedBeforeChildren = state.prunedSubtrees;
   for (let i = 0; i < rawChildren.length; i++) {
@@ -78,37 +83,55 @@ function normalizeJsonNode(
   }
   const prunedDescendants = state.prunedSubtrees - prunedBeforeChildren;
 
-  const visVal = obj.isVisible ?? obj.visible;
+  const visVal = readOwnDataProp(obj, 'isVisible') ?? readOwnDataProp(obj, 'visible');
   const visible =
     visVal === undefined
       ? true
       : visVal === true || visVal === 1 || visVal === '1' || visVal === 'true';
 
-  const enabledVal = obj.isEnabled ?? obj.enabled;
+  const enabledVal = readOwnDataProp(obj, 'isEnabled') ?? readOwnDataProp(obj, 'enabled');
   const enabled =
     enabledVal === undefined
       ? true
       : enabledVal === true || enabledVal === 1 || enabledVal === '1' || enabledVal === 'true';
 
-  const selectedVal = obj.isSelected ?? obj.selected;
+  const selectedVal = readOwnDataProp(obj, 'isSelected') ?? readOwnDataProp(obj, 'selected');
   const selected =
     selectedVal === undefined
       ? undefined
       : selectedVal === true || selectedVal === 1 || selectedVal === '1' || selectedVal === 'true';
-  const focusedVal = obj.hasFocus ?? obj.focused;
+  const focusedVal = readOwnDataProp(obj, 'hasFocus') ?? readOwnDataProp(obj, 'focused');
   const focused =
     focusedVal === undefined
       ? undefined
       : focusedVal === true || focusedVal === 1 || focusedVal === '1' || focusedVal === 'true';
-  const isOpaque = obj.isOpaque === true || obj.opaque === true ? true : undefined;
-  const typography = parseNativeTypographyObject(obj.typography, 1);
+  const bgColor = readOwnDataProp(obj, 'backgroundColor');
+  const isOpaque =
+    readOwnDataProp(obj, 'isOpaque') === true ||
+    readOwnDataProp(obj, 'opaque') === true ||
+    isExplicitlyOpaqueNativeColor(bgColor)
+      ? true
+      : undefined;
+  const typography = parseNativeTypographyObject(readOwnDataProp(obj, 'typography'), 1);
   const visualFrame =
-    parseNativeVisualBoundsObject(obj.visualFrame, 1) ??
-    parseNativeVisualBoundsObject(obj.visualBounds, 1);
+    parseNativeVisualBoundsObject(readOwnDataProp(obj, 'visualFrame'), 1) ??
+    parseNativeVisualBoundsObject(readOwnDataProp(obj, 'visualBounds'), 1);
 
-  const name = String(obj.AXUniqueId ?? obj.identifier ?? obj.name ?? '').trim();
-  const label = String(obj.AXLabel ?? obj.label ?? obj.title ?? '').trim();
-  const value = String(obj.AXValue ?? obj.value ?? '').trim();
+  const name = String(
+    readOwnDataProp(obj, 'AXUniqueId') ??
+      readOwnDataProp(obj, 'identifier') ??
+      readOwnDataProp(obj, 'name') ??
+      '',
+  ).trim();
+  const label = String(
+    readOwnDataProp(obj, 'AXLabel') ??
+      readOwnDataProp(obj, 'label') ??
+      readOwnDataProp(obj, 'title') ??
+      '',
+  ).trim();
+  const value = String(
+    readOwnDataProp(obj, 'AXValue') ?? readOwnDataProp(obj, 'value') ?? '',
+  ).trim();
 
   return {
     type: rawType,

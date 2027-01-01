@@ -181,7 +181,11 @@ function assertObjectWithinMaxBytes(value: unknown, maxBytes: number): void {
         addBytes(2);
         let first = true;
         for (const key of Object.keys(obj)) {
-          const propVal = (obj as Record<string, unknown>)[key];
+          const desc = Object.getOwnPropertyDescriptor(obj, key);
+          if (!desc || !('value' in desc)) {
+            continue;
+          }
+          const propVal = desc.value;
           if (
             propVal === undefined ||
             typeof propVal === 'function' ||

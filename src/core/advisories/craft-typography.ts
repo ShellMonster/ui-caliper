@@ -218,7 +218,11 @@ export function evaluateTypographyCraftAdvisories(params: {
         viewportWidth,
       );
       const isMulti = isMultiLineControlAtom({
-        tag: s.role === 'field-value' ? 'input' : 'button',
+        tag: /(?:^|[\s>+~#.])textarea\b|axtextarea|edittext.*multiline/i.test(s.selector)
+          ? 'textarea'
+          : s.role === 'field-value'
+            ? 'input'
+            : 'button',
         lineCount: s.lineCount,
       });
       const evalRes = evaluateInlineControlBloat({
@@ -232,8 +236,9 @@ export function evaluateTypographyCraftAdvisories(params: {
       if (evalRes.bloated) {
         bloatedControls.push(id);
         if (bloatDetails.length < 3) {
+          const heightUnit = effectivePlatform === 'android' ? 'dp' : s.unit;
           bloatDetails.push(
-            `${visRect.height}${s.unit} (hit ${hitRect.height}${s.unit}) / ${s.fontSize}${s.unit} = ${evalRes.ratio}x`,
+            `${visRect.height}${heightUnit} (hit ${hitRect.height}${heightUnit}) / ${s.fontSize}${s.unit} = ${evalRes.ratio}x`,
           );
         }
       }

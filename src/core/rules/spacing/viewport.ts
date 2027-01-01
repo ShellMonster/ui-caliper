@@ -162,7 +162,7 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
   // Surfaceless transparent hit wrappers (e.g. 48x48dp icon buttons whose painted icon sits at 16dp)
   // align visually via `resolveVisualRect`, keeping `hitRect` strictly for touch-target rules.
   const marginRect = (a: VisualAtom) =>
-    a.hasDistinctSurface === false && a.visualRect ? resolveVisualRect(a).rect : a.rect;
+    a.hasDistinctSurface !== true && a.visualRect ? resolveVisualRect(a).rect : a.rect;
   const isViewportMarginCandidate = (a: VisualAtom): boolean => {
     const r = marginRect(a);
     if (r.left < 0 || r.right > viewport.width + 0.5 || r.width < 20) return false;

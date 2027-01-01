@@ -1,4 +1,4 @@
-import { resolveVisualRect } from '../../evidence/bounds.js';
+import { resolveEffectiveVisualHeight } from '../../control-visual-metrics.js';
 import { round2 } from '../../geometry.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { LayoutScope } from '../../types/l2/spec.js';
@@ -14,7 +14,7 @@ import type {
 
 function matchesControlRole(sampleRole: string, ruleRole: string): boolean {
   if (sampleRole === ruleRole) return true;
-  if (ruleRole === 'select' && (sampleRole === 'field-value' || sampleRole === 'button-solid')) {
+  if ((ruleRole === 'field' || ruleRole === 'field-value') && (sampleRole === 'field' || sampleRole === 'field-value')) {
     return true;
   }
   return false;
@@ -78,12 +78,13 @@ export function evaluateControlHeightsRule(
 
     for (const s of samples) {
       if (s.isDisabled) continue;
-      if (!matchesControlRole(s.role, rule.role)) continue;
       const id = s.atomId ?? s.sampleId;
       const matchedAtom = s.atomId ? atomById.get(s.atomId) : undefined;
-      const visRect = matchedAtom
-        ? resolveVisualRect(matchedAtom).rect
-        : resolveVisualRect({ rect: s.rect, visualRect: s.visualRect, visibleRect: s.visibleRect } as VisualAtom).rect;
+      const effectiveRole = matchedAtom ? atomRoleForControlHeight(matchedAtom) : s.role;
+      if (!matchesControlRole(effectiveRole, rule.role)) continue;
+      const vh = matchedAtom
+        ? resolveEffectiveVisualHeight(matchedAtom)
+        : resolveEffectiveVisualHeight({ rect: s.rect, visualRect: s.visualRect, visibleRect: s.visibleRect });
       const scopeTokens = [
         id,
         `selector:${s.selector}`,
@@ -92,7 +93,7 @@ export function evaluateControlHeightsRule(
       ];
       if (!matchesScope(rule.scope, scopeTokens, input.scopeId)) continue;
       seenIds.add(id);
-      candidates.push({ id, visualHeight: round2(visRect.height), scopeTokens });
+      candidates.push({ id, visualHeight: vh, scopeTokens });
     }
 
     for (const atom of retainedAtoms) {
@@ -109,7 +110,7 @@ export function evaluateControlHeightsRule(
       seenIds.add(atom.id);
       candidates.push({
         id: atom.id,
-        visualHeight: round2(resolveVisualRect(atom).rect.height),
+        visualHeight: resolveEffectiveVisualHeight(atom),
         scopeTokens,
       });
     }

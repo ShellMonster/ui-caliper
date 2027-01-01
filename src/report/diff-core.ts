@@ -700,6 +700,13 @@ export function diffSlotFindings(params: {
           unverifiedReason = 'missing-typography-telemetry';
         } else {
           const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
+          const sameColumnGroupOk =
+            f.rule !== 'column-control-height-inconsistent' ||
+            Boolean(
+              beforeVerdict?.container &&
+                afterVerdict?.container &&
+                beforeVerdict.container === afterVerdict.container,
+            );
           const pairAnchorProofOk =
             f.rule !== 'heading-size-inversion' ||
             anchorKey === subjectKey ||
@@ -715,13 +722,16 @@ export function diffSlotFindings(params: {
             beforeVerdict?.state === 'failed' &&
             afterVerdict?.state === 'passed' &&
             labelMatches &&
+            sameColumnGroupOk &&
             pairAnchorProofOk;
           if (!verified) {
             unverifiedReason = !labelMatches
               ? 'target-label-mismatch'
-              : !pairAnchorProofOk
-                ? 'missing-pair-anchor-proof'
-                : 'missing-same-scope-pass-verdict';
+              : !sameColumnGroupOk
+                ? 'target-group-mismatch'
+                : !pairAnchorProofOk
+                  ? 'missing-pair-anchor-proof'
+                  : 'missing-same-scope-pass-verdict';
           }
         }
       } else if (old.length === 0 && next.length > 0) {

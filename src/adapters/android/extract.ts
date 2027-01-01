@@ -14,12 +14,12 @@ import {
   type ClipBounds,
 } from '../native-bounds-evidence.js';
 import {
-  isOccludedByLaterOpaqueSibling,
+  findOccludedSiblingIndices,
+  isExplicitlyOpaqueNativeColor,
   isThinNativeSeparator,
   MAX_NATIVE_SEPARATOR_RECTS,
   NativeTypographyCollector,
   parseAndroidTypographyAttrs,
-  parseNativeColorRgb,
 } from '../native-typography.js';
 import {
   bottomNavDestinations,
@@ -426,6 +426,7 @@ export function extractAndroidSubtreeAtoms(
     const visualRect = parsedVisualRaw ? toDpBoxRect(parsedVisualRaw, density) : undefined;
     const parsedTypo = parseAndroidTypographyAttrs(attrs, density);
     const visibleRectForTypo = computeClippedVisibleRect(rect, clipBounds);
+    const directParentId = path.slice(0, Math.max(0, path.lastIndexOf('/'))) || 'root';
     const selectorForNode = resId
       ? `${cls}#${resId.split('/').pop() ?? resId}`
       : resolvedText
@@ -434,8 +435,7 @@ export function extractAndroidSubtreeAtoms(
     const hasBgSurface =
       attrs.opaque === 'true' ||
       attrs['is-opaque'] === 'true' ||
-      parseNativeColorRgb(attrs['background-color']) !== undefined ||
-      visualRect !== undefined;
+      isExplicitlyOpaqueNativeColor(attrs['background-color']);
 
     let emittedAtomId: string | undefined;
     let nextAncestors = ancestorAtomIds;
@@ -461,6 +461,7 @@ export function extractAndroidSubtreeAtoms(
           selector,
           testId: resId || undefined,
           regionId,
+          directParentId,
           ancestorAtomIds: [...ancestorAtomIds],
           ...(horizontalScroll ? { horizontalScroll: true } : {}),
           ...(inScrollContainer && kind === 'control' ? { insideScrollWrapper: true } : {}),
@@ -555,34 +556,28 @@ export function extractAndroidSubtreeAtoms(
       isNavNode && !isHeaderNode && !inOverlayLayer
         ? bottomNavDestinations(node.children, density, screenW, screenH)
         : undefined;
-    // Generic draw-order opaque sibling occlusion pruning (never hardcodes component names)
-    const occludedChildren = new Set<AndroidXmlNode>();
-    const laterOpaqueRects: BoxRect[] = [];
-    for (let i = node.children.length - 1; i >= 0; i--) {
-      const child = node.children[i];
-      const cb = parseBounds(child.attrs.bounds);
-      const childRect = cb ? toDpBoxRect(cb, density) : undefined;
-      if (childRect && laterOpaqueRects.length > 0 && isOccludedByLaterOpaqueSibling(childRect, laterOpaqueRects)) {
-        occludedChildren.add(child);
-        prunedSubtrees++;
-        continue;
-      }
-      if (
-        childRect &&
-        (child.attrs.opaque === 'true' ||
-          child.attrs['is-opaque'] === 'true' ||
-          parseNativeColorRgb(child.attrs['background-color']) !== undefined)
-      ) {
-        laterOpaqueRects.push(childRect);
-      }
-    }
+    // Generic O(N log N) draw-order opaque sibling occlusion pruning (alpha === 1, >= 99% coverage)
+    const occludedIndices = findOccludedSiblingIndices(
+      node.children.map((child) => {
+        const cb = parseBounds(child.attrs.bounds);
+        return {
+          rect: cb ? toDpBoxRect(cb, density) : undefined,
+          visible: child.attrs['visible-to-user'] !== 'false',
+          opaque:
+            child.attrs.opaque === 'true' ||
+            child.attrs['is-opaque'] === 'true' ||
+            isExplicitlyOpaqueNativeColor(child.attrs['background-color']),
+        };
+      }),
+    );
+    prunedSubtrees += occludedIndices.size;
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) {
         samplingTruncated = true;
         break;
       }
+      if (occludedIndices.has(i)) continue;
       const child = node.children[i];
-      if (occludedChildren.has(child)) continue;
       walk(
         child,
         `${path}/${cls}[${i}]`,

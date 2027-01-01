@@ -18,7 +18,7 @@ function isCrowdedCandidatePair(
   a: VisualAtom,
   b: VisualAtom,
   atomById: ReadonlyMap<string, VisualAtom>,
-  flushGridParents: ReadonlySet<string>,
+  flushGridAtomIds: ReadonlySet<string>,
 ): boolean {
   if (a.subKind === 'segmented' || b.subKind === 'segmented') return false;
   const inNavOrHeader = (atom: VisualAtom) =>
@@ -62,7 +62,8 @@ function isCrowdedCandidatePair(
     b.kind === 'control' &&
     a.directParentId !== undefined &&
     a.directParentId === b.directParentId &&
-    flushGridParents.has(a.directParentId) &&
+    flushGridAtomIds.has(a.id) &&
+    flushGridAtomIds.has(b.id) &&
     Math.abs(a.rect.height - b.rect.height) <= 2 &&
     Math.abs(a.rect.width - b.rect.width) <= 4
   ) {
@@ -117,24 +118,75 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
   }
 
   if (collisionCandidates.length < 2 || !sharedAtomIndex) return;
-  // Identify containers with >= 3 uniform zero-gap sibling controls (bottom nav / 2D calendar grid).
-  const flushGridCounts = new Map<string, { w: number; h: number; count: number; uniform: boolean }>();
+  // Identify uniform equal-step zero-gap rows/columns (bottom nav / 2D calendar grid).
+  // Strictly requires ALL siblings in the row/column to touch with zero gap ([-0.5, 1]) and uniform step,
+  // rejecting unequal-gap crowded groups such as x = 16 / 116 / 258.
+  const byParent = new Map<string, VisualAtom[]>();
   for (let i = 0; i < collisionCandidates.length; i++) {
     const a = collisionCandidates[i].atom;
     if (a.kind !== 'control' || !a.directParentId) continue;
-    const prev = flushGridCounts.get(a.directParentId);
-    if (!prev) {
-      flushGridCounts.set(a.directParentId, { w: a.rect.width, h: a.rect.height, count: 1, uniform: true });
-    } else {
-      prev.count++;
-      if (Math.abs(a.rect.width - prev.w) > 4 || Math.abs(a.rect.height - prev.h) > 2) {
-        prev.uniform = false;
+    const list = byParent.get(a.directParentId);
+    if (list) list.push(a);
+    else byParent.set(a.directParentId, [a]);
+  }
+  const flushGridAtomIds = new Set<string>();
+  const isUniformZeroGapSeq = (
+    items: readonly VisualAtom[],
+    primary: (a: VisualAtom) => number,
+    end: (a: VisualAtom) => number,
+    size: (a: VisualAtom) => number,
+    crossSize: (a: VisualAtom) => number,
+  ): boolean => {
+    if (items.length < 3) return false;
+    const refW = size(items[0]);
+    const refH = crossSize(items[0]);
+    const step0 = primary(items[1]) - primary(items[0]);
+    for (let i = 0; i < items.length; i++) {
+      if (Math.abs(size(items[i]) - refW) > 4 || Math.abs(crossSize(items[i]) - refH) > 2) {
+        return false;
+      }
+      if (i > 0) {
+        const gap = primary(items[i]) - end(items[i - 1]);
+        const step = primary(items[i]) - primary(items[i - 1]);
+        if (gap < -0.5 || gap > 1 || Math.abs(step - step0) > 2) return false;
       }
     }
-  }
-  const flushGridParents = new Set<string>();
-  for (const [pid, info] of flushGridCounts) {
-    if (info.uniform && info.count >= 3) flushGridParents.add(pid);
+    return true;
+  };
+  for (const members of byParent.values()) {
+    if (members.length < 3) continue;
+    const rows = new Map<number, VisualAtom[]>();
+    const cols = new Map<number, VisualAtom[]>();
+    for (const m of members) {
+      const rk = Math.round(m.rect.top / 2);
+      const ck = Math.round(m.rect.left / 2);
+      const rl = rows.get(rk);
+      if (rl) rl.push(m);
+      else rows.set(rk, [m]);
+      const cl = cols.get(ck);
+      if (cl) cl.push(m);
+      else cols.set(ck, [m]);
+    }
+    const flushRows: VisualAtom[][] = [];
+    const flushCols: VisualAtom[][] = [];
+    for (const row of rows.values()) {
+      row.sort((a, b) => a.rect.left - b.rect.left);
+      if (isUniformZeroGapSeq(row, (a) => a.rect.left, (a) => a.rect.right, (a) => a.rect.width, (a) => a.rect.height)) {
+        flushRows.push(row);
+      }
+    }
+    for (const col of cols.values()) {
+      col.sort((a, b) => a.rect.top - b.rect.top);
+      if (isUniformZeroGapSeq(col, (a) => a.rect.top, (a) => a.rect.bottom, (a) => a.rect.height, (a) => a.rect.width)) {
+        flushCols.push(col);
+      }
+    }
+    // Only exempt 2D equal-step zero-gap grids (>= 2 rows AND >= 2 columns, e.g. 7x6 calendar).
+    // 1D abutting bottom-nav tabs rely on explicit `isFlushTabSegment` so weak nav evidence still flags crowding.
+    if (flushRows.length >= 2 && flushCols.length >= 2) {
+      for (const row of flushRows) for (const a of row) flushGridAtomIds.add(a.id);
+      for (const col of flushCols) for (const a of col) flushGridAtomIds.add(a.id);
+    }
   }
   const isCollisionEntry = (entry: FrameAtomIndexEntry): boolean => entry.isCollision;
   // Cache compoundExemptIds Sets by array reference and unique atom.id with a bounded
@@ -370,7 +422,7 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
         continue;
       }
 
-      if (!isFloatingPairCollision && isCrowdedCandidatePair(cur, peer, atomById, flushGridParents)) {
+      if (!isFloatingPairCollision && isCrowdedCandidatePair(cur, peer, atomById, flushGridAtomIds)) {
         const curVis = resolveVisualRect(cur);
         const peerVis = resolveVisualRect(peer);
         const hasExplicitVisual = curVis.isExplicit || peerVis.isExplicit;

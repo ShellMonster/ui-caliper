@@ -477,6 +477,9 @@ function evaluateInlineControlVisualHeight(ctx: Context): RuleResult {
   let truncated = 0;
   for (const atom of ctx.atoms) {
     if (!isCompactInlineControlCandidate(atom, ctx.viewport.width)) continue;
+    const fs = atom.fontSizePx ?? sampleByAtomId.get(atom.id)?.fontSize;
+    // Require measured font-size evidence before flagging inline control height bloat.
+    if (fs === undefined || !Number.isFinite(fs) || fs <= 0) continue;
     eligible++;
     const m = resolveControlHeightMetrics(atom, ctx.viewport.width);
     if (m.visualHeight > maxCompact + 1e-6) {
@@ -484,7 +487,6 @@ function evaluateInlineControlVisualHeight(ctx: Context): RuleResult {
         truncated++;
         continue;
       }
-      const fs = atom.fontSizePx ?? sampleByAtomId.get(atom.id)?.fontSize;
       items.push({
         ...meta,
         unit: ctx.unit,
@@ -493,7 +495,8 @@ function evaluateInlineControlVisualHeight(ctx: Context): RuleResult {
         measured: {
           visualHeight: m.visualHeight,
           hitHeight: m.hitHeight,
-          ...(fs !== undefined && fs > 0 ? { fontSize: fs, ratio: round2(m.visualHeight / fs) } : {}),
+          fontSize: fs,
+          ratio: round2(m.visualHeight / fs),
         },
         atomIds: [atom.id],
         selectors: [atom.selector],

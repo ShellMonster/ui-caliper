@@ -19,6 +19,10 @@ export const MAX_NATIVE_TYPOGRAPHY_LINE_HEIGHT = 1024;
 export const MAX_NATIVE_TYPOGRAPHY_LINE_COUNT = 2000;
 export const MAX_NATIVE_SEPARATOR_RECTS = 64;
 export const MAX_NATIVE_LABEL_LEN = 128;
+export const MAX_NATIVE_COORD = 1_000_000;
+
+const STRICT_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const STRICT_INT_RE = /^[+-]?\d+$/;
 
 export interface ParsedNativeTypography {
   readonly fontSize: number;
@@ -31,42 +35,71 @@ export interface ParsedNativeTypography {
   readonly dynamicScaleLocked?: boolean;
 }
 
-function readOwnProp(obj: Record<string, unknown>, key: string): unknown {
+/**
+ * Strictly reads an own data property (rejects inherited prototype properties and getters).
+ */
+export function readOwnDataProp(obj: Record<string, unknown>, key: string): unknown {
   if (!Object.hasOwn(obj, key)) return undefined;
   const desc = Object.getOwnPropertyDescriptor(obj, key);
   if (!desc || !('value' in desc)) return undefined;
   return desc.value;
 }
 
-function parseFiniteInRange(raw: unknown, minExclusive: number, maxInclusive: number): number | undefined {
+function parseStrictFinite(raw: unknown): number | undefined {
   let n: number;
-  if (typeof raw === 'number') n = raw;
-  else if (typeof raw === 'string' && raw.trim().length > 0) n = Number.parseFloat(raw);
-  else return undefined;
-  if (!Number.isFinite(n)) return undefined;
+  if (typeof raw === 'number') {
+    n = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed || !STRICT_NUMBER_RE.test(trimmed)) return undefined;
+    n = Number(trimmed);
+  } else {
+    return undefined;
+  }
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function parseFiniteInRange(
+  raw: unknown,
+  minExclusive: number,
+  maxInclusive: number,
+): number | undefined {
+  const n = parseStrictFinite(raw);
+  if (n === undefined) return undefined;
   const r = round2(n);
-  if (r <= minExclusive || r > maxInclusive) return undefined;
+  if (!Number.isFinite(r) || r <= minExclusive || r > maxInclusive) return undefined;
   return r;
 }
 
-function parseIntInRange(raw: unknown, minInclusive: number, maxInclusive: number): number | undefined {
+function parseIntInRange(
+  raw: unknown,
+  minInclusive: number,
+  maxInclusive: number,
+): number | undefined {
   let n: number;
-  if (typeof raw === 'number') n = raw;
-  else if (typeof raw === 'string' && raw.trim().length > 0) n = Number.parseInt(raw, 10);
-  else return undefined;
+  if (typeof raw === 'number') {
+    n = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed || !STRICT_INT_RE.test(trimmed)) return undefined;
+    n = Number(trimmed);
+  } else {
+    return undefined;
+  }
   if (!Number.isFinite(n) || !Number.isInteger(n) || n < minInclusive || n > maxInclusive) {
     return undefined;
   }
   return n;
 }
 
-/** Parses `#RGB`, `#RRGGBB`, `#AARRGGBB`, or `[r,g,b]` into opaque RGB tuple (skips transparent alpha === 0). */
+/** Parses `#RGB`, `#RRGGBB`, `#AARRGGBB`, or `[r,g,b]` into RGB tuple (skips transparent alpha <= 2). */
 export function parseNativeColorRgb(raw: unknown): readonly [number, number, number] | undefined {
   if (Array.isArray(raw) && raw.length >= 3) {
-    const r = Number(raw[0]);
-    const g = Number(raw[1]);
-    const b = Number(raw[2]);
+    const r = raw[0];
+    const g = raw[1];
+    const b = raw[2];
     if (
+      typeof r === 'number' && typeof g === 'number' && typeof b === 'number' &&
       Number.isInteger(r) && Number.isInteger(g) && Number.isInteger(b) &&
       r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255
     ) {
@@ -84,7 +117,6 @@ export function parseNativeColorRgb(raw: unknown): readonly [number, number, num
     ];
   }
   if (/^#[0-9a-fA-F]{8}$/.test(t)) {
-    // Android `#AARRGGBB`
     const a = Number.parseInt(t.slice(1, 3), 16);
     if (a <= 2) return undefined;
     return [
@@ -104,6 +136,20 @@ export function parseNativeColorRgb(raw: unknown): readonly [number, number, num
 }
 
 /**
+ * Returns `true` ONLY when a color string explicitly encodes alpha === 1 (`#RGB`, `#RRGGBB`, or `#FFxxxxxx`).
+ * Rejects translucent colors such as `#80222222` so partially transparent overlays never prune hidden siblings.
+ */
+export function isExplicitlyOpaqueNativeColor(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const t = raw.trim();
+  if (/^#[0-9a-fA-F]{3}$/.test(t) || /^#[0-9a-fA-F]{6}$/.test(t)) return true;
+  if (/^#[0-9a-fA-F]{8}$/.test(t)) {
+    return Number.parseInt(t.slice(1, 3), 16) === 255;
+  }
+  return false;
+}
+
+/**
  * Prototype-safe parser for optional JSON `typography` objects shared by iOS and macOS adapters.
  * Never fabricates font-size from box height; returns `undefined` when missing or invalid.
  */
@@ -118,34 +164,51 @@ export function parseNativeTypographyObject(
   const scale = Number.isFinite(divisor) && divisor > 0 ? divisor : 1;
 
   const rawFs = parseFiniteInRange(
-    readOwnProp(obj, 'fontSize') ?? readOwnProp(obj, 'fontSizePt') ?? readOwnProp(obj, 'fontSizeDp'),
+    readOwnDataProp(obj, 'fontSize') ??
+      readOwnDataProp(obj, 'fontSizePt') ??
+      readOwnDataProp(obj, 'fontSizeDp'),
     0,
     MAX_NATIVE_TYPOGRAPHY_FONT_SIZE * scale,
   );
   if (rawFs === undefined) return undefined;
   const fontSize = round2(rawFs / scale);
-  if (fontSize < 0.5 || fontSize > MAX_NATIVE_TYPOGRAPHY_FONT_SIZE) return undefined;
+  if (!Number.isFinite(fontSize) || fontSize < 0.5 || fontSize > MAX_NATIVE_TYPOGRAPHY_FONT_SIZE) {
+    return undefined;
+  }
 
-  const fontWeight = parseIntInRange(readOwnProp(obj, 'fontWeight'), 100, 1000);
+  const fontWeight = parseIntInRange(readOwnDataProp(obj, 'fontWeight'), 100, 1000);
   const rawLh = parseFiniteInRange(
-    readOwnProp(obj, 'lineHeight') ?? readOwnProp(obj, 'lineHeightPt') ?? readOwnProp(obj, 'lineHeightDp'),
+    readOwnDataProp(obj, 'lineHeight') ??
+      readOwnDataProp(obj, 'lineHeightPt') ??
+      readOwnDataProp(obj, 'lineHeightDp'),
     0,
     MAX_NATIVE_TYPOGRAPHY_LINE_HEIGHT * scale,
   );
+  const scaledLh = rawLh !== undefined ? round2(rawLh / scale) : undefined;
   const lineHeight =
-    rawLh !== undefined && rawLh / scale > 0 && rawLh / scale <= MAX_NATIVE_TYPOGRAPHY_LINE_HEIGHT
-      ? round2(rawLh / scale)
+    scaledLh !== undefined &&
+    Number.isFinite(scaledLh) &&
+    scaledLh > 0 &&
+    scaledLh <= MAX_NATIVE_TYPOGRAPHY_LINE_HEIGHT
+      ? scaledLh
       : undefined;
   const textColorRgb =
-    parseNativeColorRgb(readOwnProp(obj, 'textColorRgb')) ??
-    parseNativeColorRgb(readOwnProp(obj, 'textColorHex')) ??
-    parseNativeColorRgb(readOwnProp(obj, 'textColor'));
-  const lineCount = parseIntInRange(readOwnProp(obj, 'lineCount'), 1, MAX_NATIVE_TYPOGRAPHY_LINE_COUNT);
-  const rawBase = readOwnProp(obj, 'firstLineBaseline');
+    parseNativeColorRgb(readOwnDataProp(obj, 'textColorRgb')) ??
+    parseNativeColorRgb(readOwnDataProp(obj, 'textColorHex')) ??
+    parseNativeColorRgb(readOwnDataProp(obj, 'textColor'));
+  const lineCount = parseIntInRange(
+    readOwnDataProp(obj, 'lineCount'),
+    1,
+    MAX_NATIVE_TYPOGRAPHY_LINE_COUNT,
+  );
+  const rawBase = parseStrictFinite(readOwnDataProp(obj, 'firstLineBaseline'));
+  const scaledBase = rawBase !== undefined ? round2(rawBase / scale) : undefined;
   const firstLineBaseline =
-    typeof rawBase === 'number' && Number.isFinite(rawBase) ? round2(rawBase / scale) : undefined;
-  const fontScale = parseFiniteInRange(readOwnProp(obj, 'fontScale'), 0, 10);
-  const rawLocked = readOwnProp(obj, 'dynamicScaleLocked');
+    scaledBase !== undefined && Number.isFinite(scaledBase) && Math.abs(scaledBase) <= MAX_NATIVE_COORD
+      ? scaledBase
+      : undefined;
+  const fontScale = parseFiniteInRange(readOwnDataProp(obj, 'fontScale'), 0, 10);
+  const rawLocked = readOwnDataProp(obj, 'dynamicScaleLocked');
   const dynamicScaleLocked = typeof rawLocked === 'boolean' ? rawLocked : undefined;
 
   return {
@@ -169,26 +232,60 @@ export function parseAndroidTypographyAttrs(
   density: number,
 ): ParsedNativeTypography | undefined {
   const safeDensity = Number.isFinite(density) && density > 0 ? density : 1;
-  const logicalFs = parseFiniteInRange(attrs['font-size'], 0, MAX_NATIVE_TYPOGRAPHY_FONT_SIZE);
-  const pxFs = parseFiniteInRange(attrs['text-size-px'], 0, MAX_NATIVE_TYPOGRAPHY_FONT_SIZE * safeDensity);
-  const fontSize = logicalFs ?? (pxFs !== undefined ? round2(pxFs / safeDensity) : undefined);
-  if (fontSize === undefined || fontSize < 0.5 || fontSize > MAX_NATIVE_TYPOGRAPHY_FONT_SIZE) {
+  const logicalFs = parseFiniteInRange(
+    readOwnDataProp(attrs as Record<string, unknown>, 'font-size'),
+    0,
+    MAX_NATIVE_TYPOGRAPHY_FONT_SIZE,
+  );
+  const pxFs = parseFiniteInRange(
+    readOwnDataProp(attrs as Record<string, unknown>, 'text-size-px'),
+    0,
+    MAX_NATIVE_TYPOGRAPHY_FONT_SIZE * safeDensity,
+  );
+  const fontSize =
+    logicalFs ?? (pxFs !== undefined ? round2(pxFs / safeDensity) : undefined);
+  if (
+    fontSize === undefined ||
+    !Number.isFinite(fontSize) ||
+    fontSize < 0.5 ||
+    fontSize > MAX_NATIVE_TYPOGRAPHY_FONT_SIZE
+  ) {
     return undefined;
   }
 
-  const fontWeight = parseIntInRange(attrs['font-weight'], 100, 1000);
-  const lineHeight = parseFiniteInRange(attrs['line-height'], 0, MAX_NATIVE_TYPOGRAPHY_LINE_HEIGHT);
-  const textColorRgb = parseNativeColorRgb(attrs['text-color']);
-  const lineCount = parseIntInRange(attrs['line-count'], 1, MAX_NATIVE_TYPOGRAPHY_LINE_COUNT);
-  const rawBase = attrs['first-line-baseline'] !== undefined ? Number.parseFloat(attrs['first-line-baseline']) : NaN;
-  const firstLineBaseline = Number.isFinite(rawBase) ? round2(rawBase) : undefined;
-  const fontScale = parseFiniteInRange(attrs['font-scale'], 0, 10);
+  const fontWeight = parseIntInRange(
+    readOwnDataProp(attrs as Record<string, unknown>, 'font-weight'),
+    100,
+    1000,
+  );
+  const lineHeight = parseFiniteInRange(
+    readOwnDataProp(attrs as Record<string, unknown>, 'line-height'),
+    0,
+    MAX_NATIVE_TYPOGRAPHY_LINE_HEIGHT,
+  );
+  const textColorRgb = parseNativeColorRgb(
+    readOwnDataProp(attrs as Record<string, unknown>, 'text-color'),
+  );
+  const lineCount = parseIntInRange(
+    readOwnDataProp(attrs as Record<string, unknown>, 'line-count'),
+    1,
+    MAX_NATIVE_TYPOGRAPHY_LINE_COUNT,
+  );
+  const rawBase = parseStrictFinite(
+    readOwnDataProp(attrs as Record<string, unknown>, 'first-line-baseline'),
+  );
+  const firstLineBaseline =
+    rawBase !== undefined && Number.isFinite(round2(rawBase)) && Math.abs(rawBase) <= MAX_NATIVE_COORD
+      ? round2(rawBase)
+      : undefined;
+  const fontScale = parseFiniteInRange(
+    readOwnDataProp(attrs as Record<string, unknown>, 'font-scale'),
+    0,
+    10,
+  );
+  const lockedRaw = readOwnDataProp(attrs as Record<string, unknown>, 'dynamic-scale-locked');
   const dynamicScaleLocked =
-    attrs['dynamic-scale-locked'] === 'true'
-      ? true
-      : attrs['dynamic-scale-locked'] === 'false'
-        ? false
-        : undefined;
+    lockedRaw === 'true' ? true : lockedRaw === 'false' ? false : undefined;
 
   return {
     fontSize,
@@ -204,6 +301,7 @@ export function parseAndroidTypographyAttrs(
 
 /**
  * Prototype-safe parser for optional native visual bounds objects (`{left,top,right,bottom}` or `{x,y,width,height}`).
+ * Rejects getters, inherited properties, non-numeric strings, and `Infinity`/overflow values.
  */
 export function parseNativeVisualBoundsObject(raw: unknown, divisor = 1): BoxRect | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -212,21 +310,45 @@ export function parseNativeVisualBoundsObject(raw: unknown, divisor = 1): BoxRec
   const obj = raw as Record<string, unknown>;
   const scale = Number.isFinite(divisor) && divisor > 0 ? divisor : 1;
 
-  const rawL = readOwnProp(obj, 'left') ?? readOwnProp(obj, 'x');
-  const rawT = readOwnProp(obj, 'top') ?? readOwnProp(obj, 'y');
-  const rawR = readOwnProp(obj, 'right');
-  const rawB = readOwnProp(obj, 'bottom');
-  const rawW = readOwnProp(obj, 'width');
-  const rawH = readOwnProp(obj, 'height');
-  const l = typeof rawL === 'number' ? rawL : NaN;
-  const t = typeof rawT === 'number' ? rawT : NaN;
-  const r = typeof rawR === 'number' ? rawR : typeof rawW === 'number' ? l + rawW : NaN;
-  const b = typeof rawB === 'number' ? rawB : typeof rawH === 'number' ? t + rawH : NaN;
-  if (!Number.isFinite(l) || !Number.isFinite(t) || !Number.isFinite(r) || !Number.isFinite(b)) {
+  const l = parseStrictFinite(readOwnDataProp(obj, 'left') ?? readOwnDataProp(obj, 'x'));
+  const t = parseStrictFinite(readOwnDataProp(obj, 'top') ?? readOwnDataProp(obj, 'y'));
+  if (l === undefined || t === undefined) return undefined;
+  const rawR = parseStrictFinite(readOwnDataProp(obj, 'right'));
+  const rawB = parseStrictFinite(readOwnDataProp(obj, 'bottom'));
+  const rawW = parseStrictFinite(readOwnDataProp(obj, 'width'));
+  const rawH = parseStrictFinite(readOwnDataProp(obj, 'height'));
+  const r = rawR ?? (rawW !== undefined ? l + rawW : undefined);
+  const b = rawB ?? (rawH !== undefined ? t + rawH : undefined);
+  if (r === undefined || b === undefined || !Number.isFinite(r) || !Number.isFinite(b)) {
+    return undefined;
+  }
+  if (
+    Math.abs(l) > MAX_NATIVE_COORD ||
+    Math.abs(t) > MAX_NATIVE_COORD ||
+    Math.abs(r) > MAX_NATIVE_COORD ||
+    Math.abs(b) > MAX_NATIVE_COORD
+  ) {
     return undefined;
   }
   if (r <= l || b <= t) return undefined;
-  return makeLogicalBoxRect(l / scale, t / scale, r / scale, b / scale);
+  const sl = l / scale;
+  const st = t / scale;
+  const sr = r / scale;
+  const sb = b / scale;
+  const box = makeLogicalBoxRect(sl, st, sr, sb);
+  if (
+    !Number.isFinite(box.left) ||
+    !Number.isFinite(box.top) ||
+    !Number.isFinite(box.right) ||
+    !Number.isFinite(box.bottom) ||
+    !Number.isFinite(box.width) ||
+    !Number.isFinite(box.height) ||
+    box.width <= 0 ||
+    box.height <= 0
+  ) {
+    return undefined;
+  }
+  return box;
 }
 
 export class NativeTypographyCollector {
@@ -328,18 +450,19 @@ export class NativeTypographyCollector {
 }
 
 /**
- * Returns `true` when `rect` is a thin visible divider/separator line (width <= 3u vertical or height <= 3u horizontal).
+ * Returns `true` when `rect` is a thin visible divider/separator line (`> 0 && <= 3.5u`,
+ * supporting `1px` physical hairlines at 3x density = `0.33dp`).
  */
 export function isThinNativeSeparator(rect: BoxRect, hasText: boolean): boolean {
   if (hasText) return false;
-  const isVertical = rect.width >= 0.5 && rect.width <= 3.5 && rect.height >= 8;
-  const isHorizontal = rect.height >= 0.5 && rect.height <= 3.5 && rect.width >= 16;
+  const isVertical = rect.width > 0 && rect.width <= 3.5 && rect.height >= 8;
+  const isHorizontal = rect.height > 0 && rect.height <= 3.5 && rect.width >= 16;
   return isVertical || isHorizontal;
 }
 
 /**
- * Returns `true` when `target` is >= 95% covered by ANY later-drawn opaque sibling rect.
- * Generic draw-order occlusion pruning (zero component/class-name hardcoding).
+ * Returns `true` when `target` is fully covered (>= 99% area / four-edge contained) by ANY
+ * explicitly opaque later-drawn sibling rect. Rejects 96% partial overlap.
  */
 export function isOccludedByLaterOpaqueSibling(
   target: BoxRect,
@@ -349,11 +472,85 @@ export function isOccludedByLaterOpaqueSibling(
   if (area <= 0) return true;
   for (let i = 0; i < laterOpaqueSiblingRects.length; i++) {
     const s = laterOpaqueSiblingRects[i];
+    if (
+      s.left <= target.left + 0.5 &&
+      s.top <= target.top + 0.5 &&
+      s.right >= target.right - 0.5 &&
+      s.bottom >= target.bottom - 0.5
+    ) {
+      return true;
+    }
     const ox = Math.min(target.right, s.right) - Math.max(target.left, s.left);
     const oy = Math.min(target.bottom, s.bottom) - Math.max(target.top, s.top);
-    if (ox > 0 && oy > 0 && (ox * oy) / area >= 0.95) {
+    if (ox > 0 && oy > 0 && (ox * oy) / area >= 0.99) {
       return true;
     }
   }
   return false;
+}
+
+const MAX_OCCLUSION_CHECKS_PER_CHILD = 32;
+
+/**
+ * O(N log N) sweep-window occlusion check across siblings in a single container.
+ * A sibling `occluder` can prune `target` ONLY when:
+ * - `occluder` is explicitly visible AND fully opaque (`alpha === 1`),
+ * - `occluder` has strictly HIGHER draw order (`occluder.index > target.index`),
+ * - `occluder` covers >= 99% of `target` (never prunes partial 96% overlap).
+ */
+export function findOccludedSiblingIndices(
+  siblings: readonly { readonly rect: BoxRect | undefined; readonly opaque: boolean; readonly visible: boolean }[],
+): Set<number> {
+  const occluded = new Set<number>();
+  const opaqueList: Array<{ readonly idx: number; readonly rect: BoxRect }> = [];
+  for (let i = 0; i < siblings.length; i++) {
+    const s = siblings[i];
+    if (s.visible && s.opaque && s.rect && s.rect.width > 0 && s.rect.height > 0) {
+      opaqueList.push({ idx: i, rect: s.rect });
+    }
+  }
+  if (opaqueList.length === 0) return occluded;
+
+  const targets: Array<{ readonly idx: number; readonly rect: BoxRect }> = [];
+  for (let i = 0; i < siblings.length; i++) {
+    const s = siblings[i];
+    if (s.visible && s.rect && s.rect.width > 0 && s.rect.height > 0) {
+      targets.push({ idx: i, rect: s.rect });
+    }
+  }
+  opaqueList.sort((a, b) => a.rect.top - b.rect.top || b.idx - a.idx);
+  targets.sort((a, b) => a.rect.top - b.rect.top || a.idx - b.idx);
+
+  let activeStart = 0;
+  for (let ti = 0; ti < targets.length; ti++) {
+    const target = targets[ti];
+    const tRect = target.rect;
+    while (activeStart < opaqueList.length && opaqueList[activeStart].rect.bottom < tRect.top - 0.5) {
+      activeStart++;
+    }
+    const area = tRect.width * tRect.height;
+    let checked = 0;
+    for (let oi = activeStart; oi < opaqueList.length; oi++) {
+      const occ = opaqueList[oi];
+      if (occ.rect.top > tRect.bottom + 0.5) break;
+      if (occ.idx <= target.idx) continue;
+      checked++;
+      const s = occ.rect;
+      if (
+        (s.left <= tRect.left + 0.5 &&
+          s.top <= tRect.top + 0.5 &&
+          s.right >= tRect.right - 0.5 &&
+          s.bottom >= tRect.bottom - 0.5) ||
+        (Math.max(0, Math.min(tRect.right, s.right) - Math.max(tRect.left, s.left)) *
+          Math.max(0, Math.min(tRect.bottom, s.bottom) - Math.max(tRect.top, s.top))) /
+          area >=
+          0.99
+      ) {
+        occluded.add(target.idx);
+        break;
+      }
+      if (checked >= MAX_OCCLUSION_CHECKS_PER_CHILD) break;
+    }
+  }
+  return occluded;
 }
