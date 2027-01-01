@@ -325,4 +325,160 @@ describe('PR 3 Chromium Integration: responsive sweep degradations, typography s
       await page.close();
     }
   }, 30_000);
+
+  it('#1 R2 Chromium: clamps 20,000px horizontal scroll rail containerWidth without dropping T0 findings', async () => {
+    routes.set(
+      '/wide-rail',
+      `<!doctype html><html><body style="margin:0;padding:16px;font-family:Arial,sans-serif">
+        <div style="width:100%;overflow-x:auto">
+          <div style="width:20000px;padding:8px;box-sizing:border-box">
+            <button id="rail-btn" style="font-size:14px;padding:8px 12px;border:1px solid #cbd5e1;background:#fff">Rail Action</button>
+          </div>
+        </div>
+        <div style="position:relative;height:60px;margin-top:16px">
+          <button id="ov-a" style="position:absolute;left:0;top:0;width:140px;height:36px;border:1px solid #94a3b8;background:#fff">Overlap A</button>
+          <button id="ov-b" style="position:absolute;left:80px;top:0;width:140px;height:36px;border:1px solid #94a3b8;background:#fff">Overlap B</button>
+        </div>
+      </body></html>`,
+    );
+    const scan = await scanUrls({
+      urls: [`${baseUrl}/wide-rail`],
+      viewports: [{ id: 'desktop', label: 'Desktop', width: 1280, height: 800 }],
+      captureScreenshots: 'never',
+    });
+    const view = scan.results[0];
+    // Whole-page decode succeeds and T0 overlap finding is preserved!
+    expect(view.analysis.findings.some((f) => f.rule === 'element-overlap')).toBe(true);
+    const typoObs = (view.consistencyObservations ?? []).filter(
+      (o) => o.observationKind === 'typography',
+    );
+    expect(typoObs.length).toBeGreaterThanOrEqual(1);
+    expect(
+      typoObs.every((o) => o.observationKind === 'typography' && (o.containerWidth ?? 0) <= 16_384),
+    ).toBe(true);
+  }, 30_000);
+
+  it('#2/#3/#4 R2 Chromium: catches RTL-parent LTR-span ellipsis, ignores opacity:0 ancestor em, and catches Shadow DOM assignedSlot 280->240px clip', async () => {
+    const html = `<!doctype html><html><head><style>
+      body { margin: 0; padding: 12px; font-family: Arial, sans-serif; box-sizing: border-box; }
+      #rtl-parent {
+        direction: rtl;
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        padding: 4px;
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        box-sizing: border-box;
+      }
+      #ltr-inner {
+        direction: ltr;
+        display: block;
+        width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 14px;
+        text-align: left;
+      }
+      #opacity-zero-btn {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        height: 36px;
+        line-height: 36px;
+        padding: 0 8px;
+        margin-top: 12px;
+        font-size: 14px;
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        text-align: left;
+        box-sizing: border-box;
+      }
+      #opacity-zero-clip-btn {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        height: 36px;
+        line-height: 36px;
+        padding: 0 8px;
+        margin-top: 12px;
+        font-size: 14px;
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-align: left;
+        box-sizing: border-box;
+      }
+      #slotted-btn {
+        display: block;
+        width: 280px;
+        height: 36px;
+        font-size: 14px;
+        border: 1px solid #64748b;
+        background: #fff;
+        box-sizing: border-box;
+      }
+    </style></head><body>
+      <button id="rtl-parent">
+        <span id="ltr-inner" dir="ltr">Workspace notification settings and billing alerts long text</span>
+      </button>
+      <button id="opacity-zero-btn">
+        OK<span style="opacity:0;display:inline-block;width:420px"><em>Hidden forty-two-em ghost text extending 420px</em></span>
+      </button>
+      <button id="opacity-zero-clip-btn">
+        OK<span style="opacity:0;display:inline-block;width:420px"><em>Hidden forty-two-em ghost text extending 420px</em></span>
+      </button>
+      <div id="slot-host" style="margin-top:12px">
+        <button id="slotted-btn">Slotted 280px button</button>
+      </div>
+      <script>
+        const host = document.getElementById('slot-host');
+        const root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = \`
+          <style>
+            .narrow-frame { width: 320px; overflow: hidden; box-sizing: border-box; border: 1px solid #94a3b8; }
+            @media (max-width: 360px) {
+              .narrow-frame { width: 240px; }
+            }
+          </style>
+          <div class="narrow-frame"><slot></slot></div>
+        \`;
+      </script>
+    </body></html>`;
+
+    const page = await browser.newPage({ viewport: { width: 640, height: 600 } });
+    try {
+      await page.setContent(html);
+      const res = await runResponsiveSweep(page, {
+        baseWidths: [640, 320],
+        maxWidths: 2,
+        settleMs: 30,
+        lang: 'en',
+      });
+      const degs = res.analysis.degradations ?? [];
+      // #2: RTL parent with explicit LTR inner span MUST detect real ellipsis truncation!
+      expect(
+        degs.some((d) => d.kind === 'breakpoint-new-truncation' && d.selector.includes('#rtl-parent')),
+      ).toBe(true);
+      // #3: opacity:0 ancestor containing <em> MUST produce 0 FP for both ellipsis and clip!
+      expect(degs.some((d) => 'selector' in d && d.selector.includes('#opacity-zero-btn'))).toBe(false);
+      expect(degs.some((d) => 'selector' in d && d.selector.includes('#opacity-zero-clip-btn'))).toBe(false);
+      // #4: Shadow DOM assignedSlot projecting 280px button into 240px narrow shadow frame MUST catch ~40px clip!
+      expect(
+        degs.some(
+          (d) =>
+            d.kind === 'breakpoint-right-edge-clip' &&
+            d.selector.includes('#slotted-btn') &&
+            d.overflowPx >= 35,
+        ),
+      ).toBe(true);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
 });

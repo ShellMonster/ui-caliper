@@ -11,6 +11,7 @@ import type {
 import { VALID_TYPOGRAPHY_ROLES } from '../typography-roles.js';
 import {
   isPlainDataObject,
+  readOwnArrayItem,
   readOwnDataPropStrict,
   resolveConsistencyAppKey,
   resolveConsistencyColorScheme,
@@ -224,13 +225,17 @@ export interface BuildTypographyObservationsInput {
 
 function buildAtomContainerWidthMap(atoms: readonly VisualAtom[] | undefined): Map<string, number> {
   const out = new Map<string, number>();
-  if (!atoms || atoms.length === 0) return out;
+  if (!Array.isArray(atoms) || atoms.length === 0) return out;
   const byId = new Map<string, VisualAtom>();
   for (let i = 0; i < atoms.length; i++) {
-    byId.set(atoms[i].id, atoms[i]);
+    const item = readOwnArrayItem(atoms, i);
+    if (!item.ok || !item.value) continue;
+    byId.set(item.value.id, item.value);
   }
   for (let i = 0; i < atoms.length; i++) {
-    const a = atoms[i];
+    const item = readOwnArrayItem(atoms, i);
+    if (!item.ok || !item.value) continue;
+    const a = item.value;
     if (!a.ancestorAtomIds || a.ancestorAtomIds.length === 0) continue;
     let bestWidth = Number.POSITIVE_INFINITY;
     for (let j = 0; j < a.ancestorAtomIds.length; j++) {
@@ -286,7 +291,9 @@ export function buildCrossViewTypographyObservations(
 
   const groups = new Map<string, GroupBucket>();
   for (let i = 0; i < input.typographySamples.length; i++) {
-    const raw = input.typographySamples[i];
+    const item = readOwnArrayItem(input.typographySamples, i);
+    if (!item.ok) continue;
+    const raw = item.value;
     if (!isPlainDataObject(raw)) continue;
 
     const roleRead = readOwnDataPropStrict(raw, 'role');
@@ -381,7 +388,15 @@ export function buildCrossViewTypographyObservations(
           : fallbackContainerWidth;
     const sampleCwBucket = classifyTypographyViewportBucket(sampleCw);
 
-    const key = `${sampleUnit}|${sampleCwBucket}|${fontScaleBucket}|${script}|${role}|${slot}|${state}`;
+    const key = JSON.stringify([
+      sampleUnit,
+      sampleCwBucket,
+      fontScaleBucket,
+      script,
+      role,
+      slot,
+      state,
+    ]);
     let grp = groups.get(key);
     if (!grp) {
       grp = {

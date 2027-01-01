@@ -40,6 +40,16 @@ export function readOwnDataPropStrict(obj: object, key: string): OwnPropReadResu
   return { ok: true, present: true, value: desc.value };
 }
 
+/** Reads `arr[index]` strictly via own data property descriptor (rejects index getters & holes). */
+export function readOwnArrayItem<T>(
+  arr: readonly T[],
+  index: number,
+): { readonly ok: boolean; readonly value?: T } {
+  const desc = Object.getOwnPropertyDescriptor(arr, String(index));
+  if (!desc || !('value' in desc)) return { ok: false };
+  return { ok: true, value: desc.value as T };
+}
+
 export function isPlainDataObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
@@ -340,16 +350,25 @@ export function applyBenjaminiHochberg(
   alpha: number,
   applyMultipleTestingGuard = true,
 ): BhTestBucketResult[] {
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha > 1) {
+    throw new RangeError('alpha must be a finite number in (0, 1]');
+  }
   const m = buckets.length;
   if (m === 0) return [];
 
-  const ranked = buckets
-    .map((rec, originalIndex) => ({ rec, originalIndex }))
-    .sort(
-      (a, b) =>
-        a.rec.pValue - b.rec.pValue ||
-        compareCanonicalStrings(a.rec.bucketKey, b.rec.bucketKey),
-    );
+  const ranked: { readonly rec: BhTestBucketInput; readonly originalIndex: number }[] = [];
+  for (let i = 0; i < m; i++) {
+    const item = readOwnArrayItem(buckets, i);
+    if (!item.ok || !item.value) {
+      throw new TypeError(`buckets[${i}] must be an own data property`);
+    }
+    ranked.push({ rec: item.value, originalIndex: i });
+  }
+  ranked.sort(
+    (a, b) =>
+      a.rec.pValue - b.rec.pValue ||
+      compareCanonicalStrings(a.rec.bucketKey, b.rec.bucketKey),
+  );
 
   const results = new Array<BhTestBucketResult>(m);
   let runningMin = 1;

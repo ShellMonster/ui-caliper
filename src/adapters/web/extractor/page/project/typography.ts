@@ -7,6 +7,7 @@ import {
 } from '../../../page-shared/composed.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import {
+  MAX_TYPOGRAPHY_CONTAINER_WIDTH,
   MAX_TYPOGRAPHY_LABEL_LEN,
   MAX_TYPOGRAPHY_LINE_HEIGHT,
   MAX_TYPOGRAPHY_LINE_RECTS,
@@ -144,7 +145,7 @@ export function collectTypographySamples(
       }
       const cr = getRect(cur);
       const cw = round2(cr.width);
-      if (cw <= 0) {
+      if (!Number.isFinite(cw) || cw <= 0) {
         cur = getComposedParent(cur);
         continue;
       }
@@ -157,7 +158,7 @@ export function collectTypographySamples(
         cur = getComposedParent(cur);
         continue;
       }
-      return cw;
+      return Math.min(cw, MAX_TYPOGRAPHY_CONTAINER_WIDTH);
     }
     return undefined;
   };

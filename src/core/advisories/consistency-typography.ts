@@ -5,6 +5,7 @@ import {
   applyBenjaminiHochberg,
   boundConsistencyObservations,
   evaluateStratifiedConsensus,
+  readOwnArrayItem,
   type BhTestBucketResult,
 } from './bh-consensus.js';
 import {
@@ -32,9 +33,71 @@ export {
   parseCrossViewObservation,
 };
 
+export const DEFAULT_MIN_TEMPLATES = 10;
+export const DEFAULT_MIN_CONSENSUS_RATIO = 0.9;
+export const DEFAULT_ALPHA = 0.05;
+export const DEFAULT_MAX_OUTLIER_CLUSTER = 2;
 export const DEFAULT_TYPOGRAPHY_MIN_TEMPLATES = 12;
 export const DEFAULT_TYPOGRAPHY_MIN_DISTINCT_PAGES = 5;
 export const DEFAULT_TYPOGRAPHY_MIN_DELTA = 0.75;
+
+/**
+ * Shared strict numeric option validator used by BOTH `analyzeCrossViewConsistency` and
+ * standalone `analyzeCrossViewTypographyConsistency` (rejects `NaN`, `Infinity`, and out-of-range values).
+ */
+export function resolveConsistencyThresholds(options: CrossViewConsistencyOptions | undefined) {
+  const minTemplates = options?.minTemplates ?? DEFAULT_MIN_TEMPLATES;
+  const minConsensusRatio = options?.minConsensusRatio ?? DEFAULT_MIN_CONSENSUS_RATIO;
+  const alpha = options?.alpha ?? DEFAULT_ALPHA;
+  const applyMultipleTestingGuard = options?.applyMultipleTestingGuard ?? true;
+  const maxOutlierClusterCount = options?.maxOutlierClusterCount ?? DEFAULT_MAX_OUTLIER_CLUSTER;
+  const minDistinctPages = options?.minDistinctPages ?? 1;
+  const typographyMinTemplates = options?.typographyMinTemplates ?? DEFAULT_TYPOGRAPHY_MIN_TEMPLATES;
+  const typographyMinDistinctPages =
+    options?.typographyMinDistinctPages ?? DEFAULT_TYPOGRAPHY_MIN_DISTINCT_PAGES;
+  const minTypographyDelta = options?.minTypographyDelta ?? DEFAULT_TYPOGRAPHY_MIN_DELTA;
+
+  if (!Number.isInteger(minTemplates) || minTemplates < 2 || minTemplates > 1000) {
+    throw new RangeError('minTemplates must be an integer in [2, 1000]');
+  }
+  if (!Number.isFinite(minConsensusRatio) || minConsensusRatio <= 0.5 || minConsensusRatio >= 1) {
+    throw new RangeError('minConsensusRatio must be a finite number in (0.5, 1)');
+  }
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha > 1) {
+    throw new RangeError('alpha must be a finite number in (0, 1]');
+  }
+  if (!Number.isInteger(maxOutlierClusterCount) || maxOutlierClusterCount < 1) {
+    throw new RangeError('maxOutlierClusterCount must be a positive integer');
+  }
+  if (!Number.isInteger(minDistinctPages) || minDistinctPages < 1) {
+    throw new RangeError('minDistinctPages must be a positive integer');
+  }
+  if (
+    !Number.isInteger(typographyMinTemplates) ||
+    typographyMinTemplates < 2 ||
+    typographyMinTemplates > 1000
+  ) {
+    throw new RangeError('typographyMinTemplates must be an integer in [2, 1000]');
+  }
+  if (!Number.isInteger(typographyMinDistinctPages) || typographyMinDistinctPages < 1) {
+    throw new RangeError('typographyMinDistinctPages must be a positive integer');
+  }
+  if (!Number.isFinite(minTypographyDelta) || minTypographyDelta <= 0) {
+    throw new RangeError('minTypographyDelta must be a positive finite number');
+  }
+
+  return {
+    minTemplates,
+    minConsensusRatio,
+    alpha,
+    applyMultipleTestingGuard,
+    maxOutlierClusterCount,
+    minDistinctPages,
+    typographyMinTemplates,
+    typographyMinDistinctPages,
+    minTypographyDelta,
+  };
+}
 
 export interface TypographyConflictRecord {
   readonly canonicalKey: string;
@@ -83,32 +146,33 @@ export interface TypographyConsistencyEvaluation {
 }
 
 function makeTypographyBucketKey(obs: CrossViewTypographyObservation): string {
-  return [
+  return JSON.stringify([
     obs.appKey,
     obs.platform,
     obs.unit,
     obs.viewportBucket,
-    `cw:${obs.containerWidthBucket}`,
+    obs.containerWidthBucket,
     obs.colorScheme,
-    `fs:${obs.fontScaleBucket}`,
+    obs.fontScaleBucket,
     obs.script,
     obs.layer,
     obs.role,
-    `slot:${obs.slot}`,
+    obs.slot,
     obs.state,
-  ].join('|');
+  ]);
 }
 
 export function evaluateCrossViewTypographyBuckets(
   observations: readonly CrossViewTypographyObservation[],
   options: CrossViewConsistencyOptions | undefined,
 ): TypographyConsistencyEvaluation {
-  const minTemplates = options?.typographyMinTemplates ?? DEFAULT_TYPOGRAPHY_MIN_TEMPLATES;
-  const minDistinctPages = options?.typographyMinDistinctPages ?? DEFAULT_TYPOGRAPHY_MIN_DISTINCT_PAGES;
-  const minConsensusRatio = options?.minConsensusRatio ?? 0.9;
+  const thresholds = resolveConsistencyThresholds(options);
+  const minTemplates = thresholds.typographyMinTemplates;
+  const minDistinctPages = thresholds.typographyMinDistinctPages;
+  const minConsensusRatio = thresholds.minConsensusRatio;
   const explicitMaxOutlier = options?.maxOutlierClusterCount !== undefined;
-  const maxOutlierClusterCount = options?.maxOutlierClusterCount ?? 2;
-  const minDelta = options?.minTypographyDelta ?? DEFAULT_TYPOGRAPHY_MIN_DELTA;
+  const maxOutlierClusterCount = thresholds.maxOutlierClusterCount;
+  const minDelta = thresholds.minTypographyDelta;
 
   const stratified = evaluateStratifiedConsensus<
     CrossViewTypographyObservation,
@@ -378,17 +442,20 @@ export function analyzeCrossViewTypographyConsistency(
   observations: readonly CrossViewTypographyObservation[],
   options?: CrossViewConsistencyOptions,
 ) {
+  const thresholds = resolveConsistencyThresholds(options);
   const bounded = boundConsistencyObservations(observations);
   const sanitized: CrossViewTypographyObservation[] = [];
   for (let i = 0; i < bounded.items.length; i++) {
-    const parsed = parseCrossViewObservation(bounded.items[i]);
+    const item = readOwnArrayItem(bounded.items, i);
+    if (!item.ok) continue;
+    const parsed = parseCrossViewObservation(item.value);
     if (parsed && parsed.observationKind === 'typography') sanitized.push(parsed);
   }
   const evalRes = evaluateCrossViewTypographyBuckets(sanitized, options);
   const bh = applyBenjaminiHochberg(
     evalRes.tested,
-    options?.alpha ?? 0.05,
-    options?.applyMultipleTestingGuard ?? true,
+    thresholds.alpha,
+    thresholds.applyMultipleTestingGuard,
   );
   const advisories = finalizeTypographyAdvisories(evalRes, bh, 0, options?.lang ?? 'en');
   return {

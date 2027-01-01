@@ -285,38 +285,57 @@ export function inferWindowOverlayKind(
   return { kind: 'popover', label };
 }
 
+function validAppPackageAttr(node: AndroidXmlNode): string | undefined {
+  if (node.attrs['visible-to-user'] === 'false' || isSystemNoiseNode(node.attrs)) return undefined;
+  const rawPkg = (node.attrs.package ?? '').trim();
+  if (!rawPkg || rawPkg === 'com.android.systemui' || rawPkg === 'android') return undefined;
+  return rawPkg;
+}
+
+function findShallowestAppPackage(startNodes: readonly AndroidXmlNode[]): string | undefined {
+  let frontier: AndroidXmlNode[] = [...startNodes];
+  for (let depth = 0; depth <= 4 && frontier.length > 0; depth++) {
+    let bestPkg: string | undefined;
+    let bestArea = -1;
+    const nextFrontier: AndroidXmlNode[] = [];
+    for (let i = 0; i < frontier.length && i < 256; i++) {
+      const node = frontier[i];
+      if (node.attrs['visible-to-user'] === 'false' || isSystemNoiseNode(node.attrs)) continue;
+      const pkg = validAppPackageAttr(node);
+      if (pkg) {
+        const b = parseBounds(node.attrs.bounds);
+        const area = b ? Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top) : 0;
+        if (area > bestArea || (area === bestArea && bestPkg !== undefined && pkg < bestPkg)) {
+          bestPkg = pkg;
+          bestArea = area;
+        }
+      }
+      if (nextFrontier.length < 256) {
+        for (let c = 0; c < node.children.length && nextFrontier.length < 256; c++) {
+          nextFrontier.push(node.children[c]);
+        }
+      }
+    }
+    if (bestPkg) return bestPkg;
+    frontier = nextFrontier;
+  }
+  return undefined;
+}
+
 /**
- * Extracts the dominant non-system Android `package` attribute from parsed UIAutomator roots.
+ * Extracts the hosting Android application `package` from the window root / top-level activity
+ * container first (shallowest BFS fallback if the root omits `package`), preventing embedded
+ * shared-package child components from hijacking the app identity.
  */
 export function extractAndroidPackageName(
   mainRoot: AndroidXmlNode | undefined,
   roots: readonly AndroidXmlNode[],
 ): string | undefined {
-  const counts = new Map<string, number>();
-  const scan = (node: AndroidXmlNode, budget: { left: number }) => {
-    if (budget.left <= 0) return;
-    budget.left--;
-    if (node.attrs['visible-to-user'] === 'false' || isSystemNoiseNode(node.attrs)) return;
-    const rawPkg = (node.attrs.package ?? '').trim();
-    if (rawPkg && rawPkg !== 'com.android.systemui' && rawPkg !== 'android') {
-      counts.set(rawPkg, (counts.get(rawPkg) ?? 0) + 1);
-    }
-    for (let i = 0; i < node.children.length && budget.left > 0; i++) {
-      scan(node.children[i], budget);
-    }
-  };
-  const budget = { left: 2048 };
-  if (mainRoot) scan(mainRoot, budget);
-  if (counts.size === 0) {
-    for (const r of roots) scan(r, budget);
+  if (mainRoot) {
+    const rootPkg = validAppPackageAttr(mainRoot);
+    if (rootPkg) return rootPkg;
+    const shallowMain = findShallowestAppPackage(mainRoot.children);
+    if (shallowMain) return shallowMain;
   }
-  let bestPkg: string | undefined;
-  let bestCount = 0;
-  for (const [pkg, cnt] of counts) {
-    if (cnt > bestCount || (cnt === bestCount && bestPkg !== undefined && pkg < bestPkg)) {
-      bestPkg = pkg;
-      bestCount = cnt;
-    }
-  }
-  return bestPkg;
+  return findShallowestAppPackage(roots);
 }

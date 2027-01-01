@@ -3,15 +3,31 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runCleanCommand, runStrictSdkConsumerTypecheck } from './lib/pack-env.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const distEntry = join(repoRoot, 'dist/index.js');
 const distCli = join(repoRoot, 'dist/interfaces/cli.js');
+const distCatalog = join(repoRoot, 'dist/core/rule-catalog.js');
 assert(
-  existsSync(distEntry) && existsSync(distCli),
+  existsSync(distEntry) && existsSync(distCli) && existsSync(distCatalog),
   'dist/ must be built before running smoke-pack.mjs',
+);
+
+const catalogSsot = await import(pathToFileURL(distCatalog).href);
+const expectedFindingRulesCount = catalogSsot.FINDING_RULES.length;
+const expectedCoreRulesCount = catalogSsot.CORE_FINDING_RULES.length;
+const expectedExtendedRulesCount = catalogSsot.EXTENDED_ONLY_FINDING_RULES.length;
+assert.equal(
+  expectedFindingRulesCount,
+  expectedCoreRulesCount + expectedExtendedRulesCount,
+  'rule-catalog SSOT total mismatch',
+);
+assert.equal(
+  Object.keys(catalogSsot.RULE_CATALOG).length,
+  expectedFindingRulesCount,
+  'RULE_CATALOG entry count mismatch',
 );
 
 const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
@@ -121,9 +137,10 @@ import * as sdk from 'ui-caliper';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(new URL('./node_modules/ui-caliper/dist/index.js', import.meta.url))('playwright');
-assert.equal(sdk.FINDING_RULES.length, 46);
-assert.equal(sdk.CORE_FINDING_RULES.length, 42);
-assert.equal(sdk.EXTENDED_ONLY_FINDING_RULES.length, 4);
+assert.equal(sdk.FINDING_RULES.length, ${expectedFindingRulesCount});
+assert.equal(sdk.CORE_FINDING_RULES.length, ${expectedCoreRulesCount});
+assert.equal(sdk.EXTENDED_ONLY_FINDING_RULES.length, ${expectedExtendedRulesCount});
+assert.equal(Object.keys(sdk.RULE_CATALOG).length, ${expectedFindingRulesCount});
 
 const rpc = async (method, params = {}) => sdk.handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method, params });
 const init = await rpc('initialize', {

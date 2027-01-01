@@ -1,4 +1,5 @@
 import {
+  MAX_TYPOGRAPHY_CONTAINER_WIDTH,
   MAX_TYPOGRAPHY_FONT_SIZE,
   MAX_TYPOGRAPHY_LABEL_LEN,
   MAX_TYPOGRAPHY_LINE_COUNT,
@@ -111,8 +112,8 @@ export const typographySampleCheck = record(
     containerWidth: (value, path) => {
       if (!finite(value, path)) return false;
       const n = value as number;
-      if (n <= 0 || n > 16_384) {
-        throw new RangeError(`${path} must be in (0, 16384]`);
+      if (n <= 0 || n > MAX_TYPOGRAPHY_CONTAINER_WIDTH) {
+        throw new RangeError(`${path} must be in (0, ${MAX_TYPOGRAPHY_CONTAINER_WIDTH}]`);
       }
       return true;
     },

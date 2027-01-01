@@ -7,16 +7,19 @@ import {
   evaluateStratifiedConsensus,
   exactTwoTailedBinomialPValue,
   exactUpperTailConsensusPValue,
+  readOwnArrayItem,
   resolveConsistencyAppKey,
   resolveConsistencyColorScheme,
 } from './bh-consensus.js';
 import {
-  DEFAULT_TYPOGRAPHY_MIN_DELTA,
-  DEFAULT_TYPOGRAPHY_MIN_DISTINCT_PAGES,
-  DEFAULT_TYPOGRAPHY_MIN_TEMPLATES,
+  DEFAULT_ALPHA,
+  DEFAULT_MAX_OUTLIER_CLUSTER,
+  DEFAULT_MIN_CONSENSUS_RATIO,
+  DEFAULT_MIN_TEMPLATES,
   evaluateCrossViewTypographyBuckets,
   finalizeTypographyAdvisories,
   parseCrossViewObservation,
+  resolveConsistencyThresholds,
 } from './consistency-typography.js';
 import type {
   BreakpointTier,
@@ -33,12 +36,14 @@ import type {
   StandardsWorkspaceFacts,
 } from './types.js';
 
-export { exactTwoTailedBinomialPValue, exactUpperTailConsensusPValue };
-
-export const DEFAULT_MIN_TEMPLATES = 10;
-export const DEFAULT_MIN_CONSENSUS_RATIO = 0.9;
-export const DEFAULT_ALPHA = 0.05;
-export const DEFAULT_MAX_OUTLIER_CLUSTER = 2;
+export {
+  DEFAULT_ALPHA,
+  DEFAULT_MAX_OUTLIER_CLUSTER,
+  DEFAULT_MIN_CONSENSUS_RATIO,
+  DEFAULT_MIN_TEMPLATES,
+  exactTwoTailedBinomialPValue,
+  exactUpperTailConsensusPValue,
+};
 
 const NON_VOTABLE_ARCHETYPES: ReadonlySet<ContainerArchetype> = new Set([
   'detail-drawer',
@@ -92,79 +97,21 @@ interface ActionBarStratumMeta {
   readonly direction: LayoutDirection;
 }
 
-function resolveThresholds(options: CrossViewConsistencyOptions | undefined) {
-  const minTemplates = options?.minTemplates ?? DEFAULT_MIN_TEMPLATES;
-  const minConsensusRatio = options?.minConsensusRatio ?? DEFAULT_MIN_CONSENSUS_RATIO;
-  const alpha = options?.alpha ?? DEFAULT_ALPHA;
-  const applyMultipleTestingGuard = options?.applyMultipleTestingGuard ?? true;
-  const maxOutlierClusterCount = options?.maxOutlierClusterCount ?? DEFAULT_MAX_OUTLIER_CLUSTER;
-  const minDistinctPages = options?.minDistinctPages ?? 1;
-  const typographyMinTemplates = options?.typographyMinTemplates ?? DEFAULT_TYPOGRAPHY_MIN_TEMPLATES;
-  const typographyMinDistinctPages =
-    options?.typographyMinDistinctPages ?? DEFAULT_TYPOGRAPHY_MIN_DISTINCT_PAGES;
-  const minTypographyDelta = options?.minTypographyDelta ?? DEFAULT_TYPOGRAPHY_MIN_DELTA;
-
-  if (!Number.isInteger(minTemplates) || minTemplates < 2 || minTemplates > 1000) {
-    throw new RangeError('minTemplates must be an integer in [2, 1000]');
-  }
-  if (!Number.isFinite(minConsensusRatio) || minConsensusRatio <= 0.5 || minConsensusRatio >= 1) {
-    throw new RangeError('minConsensusRatio must be a finite number in (0.5, 1)');
-  }
-  if (!Number.isFinite(alpha) || alpha <= 0 || alpha > 1) {
-    throw new RangeError('alpha must be a finite number in (0, 1]');
-  }
-  if (!Number.isInteger(maxOutlierClusterCount) || maxOutlierClusterCount < 1) {
-    throw new RangeError('maxOutlierClusterCount must be a positive integer');
-  }
-  if (!Number.isInteger(minDistinctPages) || minDistinctPages < 1) {
-    throw new RangeError('minDistinctPages must be a positive integer');
-  }
-  if (!Number.isInteger(typographyMinTemplates) || typographyMinTemplates < 2 || typographyMinTemplates > 1000) {
-    throw new RangeError('typographyMinTemplates must be an integer in [2, 1000]');
-  }
-  if (!Number.isInteger(typographyMinDistinctPages) || typographyMinDistinctPages < 1) {
-    throw new RangeError('typographyMinDistinctPages must be a positive integer');
-  }
-  if (!Number.isFinite(minTypographyDelta) || minTypographyDelta <= 0) {
-    throw new RangeError('minTypographyDelta must be a positive finite number');
-  }
-
-  return {
-    minTemplates,
-    minConsensusRatio,
-    alpha,
-    applyMultipleTestingGuard,
-    maxOutlierClusterCount,
-    minDistinctPages,
-    typographyMinTemplates,
-    typographyMinDistinctPages,
-    minTypographyDelta,
-  };
-}
-
-/**
- * Offline Multi-View Cross-Page / Cross-Drawer Consistency Engine (L3 Advisory).
- *
- * - Action bars stratify strictly by `(appKey, platform, breakpointTier, archetype, direction, colorScheme)`
- *   so different sites/apps or light/dark schemes are NEVER pooled together.
- * - Typography observations delegate to `consistency-typography.ts` with 11-dimensional stratification.
- * - Both share `bh-consensus.ts` (`evaluateStratifiedConsensus` + `applyBenjaminiHochberg`) as the
- *   sole authoritative SSOT for template deduplication, uncertainty denominators, consensus gating,
- *   and joint Benjamini-Hochberg (BH) FDR adjustment across ALL tested buckets.
- */
 export function analyzeCrossViewConsistency(
   observations: readonly CrossViewObservation[],
   options?: CrossViewConsistencyOptions,
 ): CrossViewConsistencyResult {
   const explicitMaxOutlierCluster = options?.maxOutlierClusterCount !== undefined;
-  const thresholds = resolveThresholds(options);
+  const thresholds = resolveConsistencyThresholds(options);
   const lang: ReportLang = options?.lang ?? 'en';
 
   const bounded = boundConsistencyObservations(observations);
   const actionBarObs: CrossViewActionBarObservation[] = [];
   const typographyObs: CrossViewTypographyObservation[] = [];
   for (let i = 0; i < bounded.items.length; i++) {
-    const parsed = parseCrossViewObservation(bounded.items[i]);
+    const item = readOwnArrayItem(bounded.items, i);
+    if (!item.ok) continue;
+    const parsed = parseCrossViewObservation(item.value);
     if (!parsed) continue;
     if (parsed.observationKind === 'typography') typographyObs.push(parsed);
     else if (!NON_VOTABLE_ARCHETYPES.has(parsed.archetype)) actionBarObs.push(parsed);
@@ -181,7 +128,14 @@ export function analyzeCrossViewConsistency(
       const colorScheme = resolveConsistencyColorScheme(obs.colorScheme, obs.scheme);
       const breakpointTier = classifyBreakpointTier(obs.viewportWidth);
       return {
-        key: `${appKey}|${obs.platform}|${breakpointTier}|${obs.archetype}|${obs.direction}|${colorScheme}`,
+        key: JSON.stringify([
+          appKey,
+          obs.platform,
+          breakpointTier,
+          obs.archetype,
+          obs.direction,
+          colorScheme,
+        ]),
         meta: {
           platform: obs.platform,
           breakpointTier,
@@ -197,7 +151,7 @@ export function analyzeCrossViewConsistency(
     isIncomplete: (obs) => obs.complete === false,
     traits: ['slot', 'primarySide'] as const,
     primaryTemplateCountTrait: 'slot',
-    getTraitBucketKey: (stratumKey, trait) => `${stratumKey}|${trait}`,
+    getTraitBucketKey: (stratumKey, trait) => JSON.stringify([stratumKey, trait]),
     getConflictTrait: (trait) => trait,
     extractTraitValue: (obs, trait) =>
       trait === 'slot'

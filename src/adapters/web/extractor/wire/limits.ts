@@ -44,6 +44,7 @@ export const MAX_TYPOGRAPHY_LINE_RECTS = 12;
 export const MAX_TYPOGRAPHY_FONT_SIZE = 512;
 export const MAX_TYPOGRAPHY_LINE_HEIGHT = 1024;
 export const MAX_TYPOGRAPHY_LINE_COUNT = 2000;
+export const MAX_TYPOGRAPHY_CONTAINER_WIDTH = 16_384;
 
 export const STOP_REASONS = [
   'complete',
