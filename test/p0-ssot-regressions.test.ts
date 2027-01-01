@@ -115,8 +115,8 @@ describe('P0 SSOT regressions (P0-1 through P0-5)', () => {
     expect(painted.width).toBe(400);
   });
 
-  it('P0-2: RULE_CATALOG covers all 49 FINDING_RULES, formats overlap area unit, and removes --lang en Chinese leaks', async () => {
-    expect(FINDING_RULES).toHaveLength(49);
+  it('P0-2: RULE_CATALOG covers all 50 FINDING_RULES, formats overlap area unit, and removes --lang en Chinese leaks', async () => {
+    expect(FINDING_RULES).toHaveLength(50);
     for (const rule of FINDING_RULES) {
       expect(RULE_CATALOG[rule]).toBeDefined();
       expect(RULE_CATALOG[rule].rule).toBe(rule);

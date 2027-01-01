@@ -123,7 +123,7 @@ async function main(): Promise<void> {
     }
     if (parsed.explicitWebCliFlagsUsed || parsed.explicitWebOnlyExtendedFlagsUsed) {
       throw new RangeError(
-        'Web-only flags (--viewports, --ready-selector, --wait-for-fonts, --allow-http-error-status, --shared-session, --mobile-emulation, --concurrency, --wait, --explore-layers, --max-layers, --extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper macos',
+        'Web-only flags (--viewports, --ready-selector, --wait-for-fonts, --allow-http-error-status, --shared-session, --mobile-emulation, --concurrency, --wait, --explore-layers, --max-layers, --extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause) are not supported by caliper macos',
       );
     }
     const { parseBoundedNumber } = await import('./request-schema.js');
@@ -210,7 +210,7 @@ async function main(): Promise<void> {
     }
     if (parsed.explicitWebCliFlagsUsed || parsed.explicitWebOnlyExtendedFlagsUsed) {
       throw new RangeError(
-        'Web-only flags (--viewports, --ready-selector, --wait-for-fonts, --allow-http-error-status, --shared-session, --mobile-emulation, --concurrency, --wait, --explore-layers, --max-layers, --extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause, --advisories, --surface) are not supported by caliper mobile',
+        'Web-only flags (--viewports, --ready-selector, --wait-for-fonts, --allow-http-error-status, --shared-session, --mobile-emulation, --concurrency, --wait, --explore-layers, --max-layers, --extended-checks, --coverage-mode, --folds, --full-page, --color-scheme, --consent-mode, --allow-service-workers, --storage-state, --cdp-url, --max-observations, --budget-ms, --optical-v2, --focus-probe, --responsive-sweep, --root-cause) are not supported by caliper mobile',
       );
     }
     if (!parsed.mobilePlatform) {

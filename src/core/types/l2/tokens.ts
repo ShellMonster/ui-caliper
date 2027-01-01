@@ -106,11 +106,25 @@ export interface TypographyRoleConventionRule {
   readonly unit?: CoordUnit;
 }
 
+export interface ControlHeightConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope?: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly role: string;
+  readonly allowedVisualHeights?: readonly number[];
+  readonly minVisualHeight?: number;
+  readonly maxVisualHeight?: number;
+  readonly tolerance?: number;
+  readonly unit?: CoordUnit;
+}
+
 export interface SiteConventionsSpec {
   readonly drawerActions?: ActionBarConventionRule;
   readonly modalActions?: ActionBarConventionRule;
   readonly formLabels?: FormLabelsConventionRule;
   readonly typographyRoles?: readonly TypographyRoleConventionRule[];
+  readonly controlHeights?: readonly ControlHeightConventionRule[];
 }
 
 export type TokenViolation = Readonly<{
@@ -141,7 +155,7 @@ export interface PassedSpecProof {
   readonly ruleId: string;
   readonly atomIds: readonly string[];
   readonly state: 'passed';
-  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius' | 'fontSize';
+  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius' | 'fontSize' | 'controlHeight';
   readonly value: number | string;
 }
 

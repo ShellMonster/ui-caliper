@@ -18,6 +18,7 @@ function isCrowdedCandidatePair(
   a: VisualAtom,
   b: VisualAtom,
   atomById: ReadonlyMap<string, VisualAtom>,
+  flushGridParents: ReadonlySet<string>,
 ): boolean {
   if (a.subKind === 'segmented' || b.subKind === 'segmented') return false;
   const inNavOrHeader = (atom: VisualAtom) =>
@@ -55,6 +56,24 @@ function isCrowdedCandidatePair(
     Math.abs(a.rect.height - b.rect.height) <= 4
   ) {
     return false;
+  }
+  if (
+    a.kind === 'control' &&
+    b.kind === 'control' &&
+    a.directParentId !== undefined &&
+    a.directParentId === b.directParentId &&
+    flushGridParents.has(a.directParentId) &&
+    Math.abs(a.rect.height - b.rect.height) <= 2 &&
+    Math.abs(a.rect.width - b.rect.width) <= 4
+  ) {
+    const hGap = Math.max(b.rect.left - a.rect.right, a.rect.left - b.rect.right);
+    const vGap = Math.max(b.rect.top - a.rect.bottom, a.rect.top - b.rect.bottom);
+    if (
+      (Math.abs(a.rect.top - b.rect.top) <= 2 && hGap >= -0.5 && hGap <= 1) ||
+      (Math.abs(a.rect.left - b.rect.left) <= 2 && vGap >= -0.5 && vGap <= 1)
+    ) {
+      return false;
+    }
   }
   if (
     a.kind === 'control' &&
@@ -98,6 +117,25 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
   }
 
   if (collisionCandidates.length < 2 || !sharedAtomIndex) return;
+  // Identify containers with >= 3 uniform zero-gap sibling controls (bottom nav / 2D calendar grid).
+  const flushGridCounts = new Map<string, { w: number; h: number; count: number; uniform: boolean }>();
+  for (let i = 0; i < collisionCandidates.length; i++) {
+    const a = collisionCandidates[i].atom;
+    if (a.kind !== 'control' || !a.directParentId) continue;
+    const prev = flushGridCounts.get(a.directParentId);
+    if (!prev) {
+      flushGridCounts.set(a.directParentId, { w: a.rect.width, h: a.rect.height, count: 1, uniform: true });
+    } else {
+      prev.count++;
+      if (Math.abs(a.rect.width - prev.w) > 4 || Math.abs(a.rect.height - prev.h) > 2) {
+        prev.uniform = false;
+      }
+    }
+  }
+  const flushGridParents = new Set<string>();
+  for (const [pid, info] of flushGridCounts) {
+    if (info.uniform && info.count >= 3) flushGridParents.add(pid);
+  }
   const isCollisionEntry = (entry: FrameAtomIndexEntry): boolean => entry.isCollision;
   // Cache compoundExemptIds Sets by array reference and unique atom.id with a bounded
   // frame-level construction budget so cloned 1,024-element arrays never spend 500k+ steps.
@@ -332,7 +370,7 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
         continue;
       }
 
-      if (!isFloatingPairCollision && isCrowdedCandidatePair(cur, peer, atomById)) {
+      if (!isFloatingPairCollision && isCrowdedCandidatePair(cur, peer, atomById, flushGridParents)) {
         const curVis = resolveVisualRect(cur);
         const peerVis = resolveVisualRect(peer);
         const hasExplicitVisual = curVis.isExplicit || peerVis.isExplicit;

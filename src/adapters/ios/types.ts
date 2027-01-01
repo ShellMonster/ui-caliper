@@ -3,8 +3,11 @@ import type { PixelImage } from '../../core/png-codec.js';
 import type { VisualAtom } from '../../core/types/atom.js';
 import type { ReportLang } from '../../core/types/base.js';
 import type { BoxRect, LayoutMargins, SnapshotSafeArea } from '../../core/types/bounds.js';
+import type { PageDomMeta } from '../../core/types/signals.js';
+import type { TypographySample } from '../../core/types/typography.js';
 import type { LayerMeta } from '../../core/types/scope.js';
 import type { NativeCaptureMeasurements } from '../native-bounds-evidence.js';
+import type { ParsedNativeTypography } from '../native-typography.js';
 import {
   DEFAULT_MAX_NATIVE_TREE_BYTES,
   DEFAULT_MAX_NATIVE_TREE_DEPTH,
@@ -38,6 +41,9 @@ export interface IosParseResult {
   readonly layoutMargins?: LayoutMargins;
   readonly viewport: { readonly width: number; readonly height: number };
   readonly atoms: VisualAtom[];
+  readonly typographySamples?: readonly TypographySample[];
+  readonly typographyTruncated?: boolean;
+  readonly pageMeta?: PageDomMeta;
   readonly safeArea?: SnapshotSafeArea;
   readonly stats: {
     readonly domNodesVisited: number;
@@ -84,6 +90,11 @@ export interface NormalizedIosNode {
   readonly value: string;
   readonly visible: boolean;
   readonly enabled: boolean;
+  readonly selected?: boolean;
+  readonly focused?: boolean;
+  readonly isOpaque?: boolean;
+  readonly typography?: ParsedNativeTypography;
+  readonly visualFrame?: BoxRect;
   readonly frame: {
     readonly x: number;
     readonly y: number;

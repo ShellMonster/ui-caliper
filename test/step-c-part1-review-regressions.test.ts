@@ -623,10 +623,10 @@ describe('Step C-Part1 Blind-Review P1 Regressions (Node)', () => {
     }
   });
 
-  it('[#10] populates complete bilingual label & remediation for all 49 rules in RULE_CATALOG', () => {
-    expect(CORE_FINDING_RULES).toHaveLength(45);
-    expect(FINDING_RULES).toHaveLength(49);
-    expect(Object.keys(RULE_CATALOG)).toHaveLength(49);
+  it('[#10] populates complete bilingual label & remediation for all 50 rules in RULE_CATALOG', () => {
+    expect(CORE_FINDING_RULES).toHaveLength(46);
+    expect(FINDING_RULES).toHaveLength(50);
+    expect(Object.keys(RULE_CATALOG)).toHaveLength(50);
 
     for (const rule of FINDING_RULES) {
       const desc = RULE_CATALOG[rule];

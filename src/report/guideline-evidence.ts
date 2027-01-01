@@ -46,6 +46,16 @@ export function formatGuidelineEvidence(
       parts.push(`${en ? 'Ratio' : '行高比'} ${m.lineHeightRatio}x`);
     }
     parts.push(`${en ? 'Reference' : '参考值'} ${referenceValue}${m.lineHeightRatio !== undefined ? 'x' : unit}`);
+  } else if (item.reference === 'controlHeight') {
+    const m = item.measured;
+    parts.push(
+      item.selectors.join(' / '),
+      `${en ? 'Visual' : '视觉高'} ${m.visualHeight}${unit}`,
+      `${en ? 'Hit' : '热区高'} ${m.hitHeight}${unit}`,
+    );
+    if (m.fontSize !== undefined) parts.push(`${en ? 'Font' : '字号'} ${m.fontSize}${unit}`);
+    if (m.ratio !== undefined) parts.push(`${m.ratio}x`);
+    parts.push(`${en ? 'Reference' : '参考上限'} <=${referenceValue}${unit}`);
   } else if ('selectors' in item && Array.isArray(item.selectors)) {
     const m = item.measured;
     const bounds = m.bounds === 'layout' ? (en ? 'Layout fallback' : '布局框回退')

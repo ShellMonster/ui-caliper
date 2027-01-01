@@ -1,6 +1,10 @@
 import { validateLayoutMargins } from '../../core/guidelines.js';
 import type { LayoutMargins } from '../../core/types/bounds.js';
 import {
+  parseNativeTypographyObject,
+  parseNativeVisualBoundsObject,
+} from '../native-typography.js';
+import {
   MAX_IOS_TREE_BYTES,
   MAX_TREE_DEPTH,
   MAX_TREE_NODES,
@@ -86,6 +90,22 @@ function normalizeJsonNode(
       ? true
       : enabledVal === true || enabledVal === 1 || enabledVal === '1' || enabledVal === 'true';
 
+  const selectedVal = obj.isSelected ?? obj.selected;
+  const selected =
+    selectedVal === undefined
+      ? undefined
+      : selectedVal === true || selectedVal === 1 || selectedVal === '1' || selectedVal === 'true';
+  const focusedVal = obj.hasFocus ?? obj.focused;
+  const focused =
+    focusedVal === undefined
+      ? undefined
+      : focusedVal === true || focusedVal === 1 || focusedVal === '1' || focusedVal === 'true';
+  const isOpaque = obj.isOpaque === true || obj.opaque === true ? true : undefined;
+  const typography = parseNativeTypographyObject(obj.typography, 1);
+  const visualFrame =
+    parseNativeVisualBoundsObject(obj.visualFrame, 1) ??
+    parseNativeVisualBoundsObject(obj.visualBounds, 1);
+
   const name = String(obj.AXUniqueId ?? obj.identifier ?? obj.name ?? '').trim();
   const label = String(obj.AXLabel ?? obj.label ?? obj.title ?? '').trim();
   const value = String(obj.AXValue ?? obj.value ?? '').trim();
@@ -97,6 +117,11 @@ function normalizeJsonNode(
     value,
     visible,
     enabled,
+    ...(selected !== undefined ? { selected } : {}),
+    ...(focused !== undefined ? { focused } : {}),
+    ...(isOpaque ? { isOpaque: true } : {}),
+    ...(typography ? { typography } : {}),
+    ...(visualFrame ? { visualFrame } : {}),
     frame: extractFrameFromJson(obj),
     children,
     ...(prunedDescendants > 0 ? { prunedDescendants } : {}),

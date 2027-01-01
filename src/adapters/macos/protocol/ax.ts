@@ -1,5 +1,9 @@
 import type { BoxRect } from '../../../core/types/bounds.js';
 import {
+  parseNativeTypographyObject,
+  parseNativeVisualBoundsObject,
+} from '../../native-typography.js';
+import {
   MacOSCaptureAdapterError,
   type MacOSAXNodeSnapshot,
   type MacOSAXRoleCategory,
@@ -123,6 +127,7 @@ export function redactMacOSAXNodeTree(
         label: null,
         value: null,
         valueRedacted: true,
+        typography: null,
         children: [],
       },
       adapterRedactedCount,
@@ -243,6 +248,16 @@ export function readAXNode(
     (clippedLocalPt.width < frameLocalPt.width - 0.5 ||
       clippedLocalPt.height < frameLocalPt.height - 0.5);
 
+  const rawVisualFrame =
+    obj.visualFrameLocalPt !== undefined && obj.visualFrameLocalPt !== null
+      ? parseNativeVisualBoundsObject(obj.visualFrameLocalPt, 1)
+      : undefined;
+  const rawTypography =
+    !redactNode && obj.typography !== undefined && obj.typography !== null
+      ? parseNativeTypographyObject(obj.typography, 1)
+      : undefined;
+  const rawIsOpaque = readOptionalBoolean(obj.isOpaque, `${path}.isOpaque`);
+
   return {
     id,
     parentId: readOptionalString(obj.parentId, `${path}.parentId`),
@@ -261,6 +276,9 @@ export function readAXNode(
     frameGlobalPt,
     frameLocalPt,
     clippedLocalPt,
+    ...(rawVisualFrame ? { visualFrameLocalPt: rawVisualFrame } : {}),
+    ...(rawTypography ? { typography: rawTypography } : {}),
+    ...(rawIsOpaque ? { isOpaque: true } : {}),
     isClippedByWindow: rawIsClippedByWindow || geometricallyClippedByWindow,
     inTitlebar: readBoolean(obj.inTitlebar, `${path}.inTitlebar`),
     inToolbar: readBoolean(obj.inToolbar, `${path}.inToolbar`),

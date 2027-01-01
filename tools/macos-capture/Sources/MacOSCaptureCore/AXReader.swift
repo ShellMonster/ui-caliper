@@ -315,6 +315,10 @@ public final class LiveAXNode: AXNodeSource {
         AXAttributeHelper.frameGlobalPt(element)
     }
 
+    public var typography: AXTypographySnapshot? {
+        AXAttributeHelper.typographySnapshot(element)
+    }
+
     private func resolveChildrenAttribute() -> (attribute: String, count: Int)? {
         if let cached = cachedChildrenAttribute {
             if let count = AXAttributeHelper.attributeValueCount(element, cached) {
@@ -392,6 +396,46 @@ public enum AXAttributeHelper {
             return num.stringValue
         }
         return nil
+    }
+
+    public static func typographySnapshot(_ element: AXUIElement) -> AXTypographySnapshot? {
+        var range = CFRange(location: 0, length: 1)
+        guard let rangeVal = AXValueCreate(.cfRange, &range) else { return nil }
+        var attrRef: CFTypeRef?
+        let err = AXUIElementCopyParameterizedAttributeValue(
+            element,
+            kAXAttributedStringForRangeParameterizedAttribute as CFString,
+            rangeVal,
+            &attrRef
+        )
+        guard err == .success, let attrStr = attrRef as? NSAttributedString, attrStr.length > 0 else {
+            return nil
+        }
+        // Read only numeric font metrics; never copy or return attributed string characters.
+        let attrs = attrStr.attributes(at: 0, effectiveRange: nil)
+        guard let fontDict = attrs[NSAttributedString.Key(rawValue: "AXFont")] as? [String: Any] else {
+            return nil
+        }
+        let rawSize: Double?
+        if let n = fontDict["AXFontSize"] as? NSNumber {
+            rawSize = n.doubleValue
+        } else {
+            rawSize = nil
+        }
+        guard let size = rawSize, size.isFinite, size >= 0.5, size <= 512.0 else {
+            return nil
+        }
+        var weight: Int? = nil
+        if let fontName = fontDict["AXFontName"] as? String {
+            let lower = fontName.lowercased()
+            if lower.contains("black") || lower.contains("heavy") { weight = 800 }
+            else if lower.contains("bold") && lower.contains("semi") { weight = 600 }
+            else if lower.contains("bold") { weight = 700 }
+            else if lower.contains("medium") { weight = 500 }
+            else if lower.contains("light") { weight = 300 }
+            else if lower.contains("regular") { weight = 400 }
+        }
+        return AXTypographySnapshot(fontSize: (size * 100).rounded() / 100, fontWeight: weight, lineHeight: nil)
     }
 
     public static func attributeValueCount(_ element: AXUIElement, _ name: String) -> Int? {

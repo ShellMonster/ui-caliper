@@ -537,6 +537,8 @@ export function runExtensionsStage(
           }
         : {}),
       surface,
+      platform: ctx.platform,
+      viewportWidth: input.viewport.width,
       lang,
     });
   }

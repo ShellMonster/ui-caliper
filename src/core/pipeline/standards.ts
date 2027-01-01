@@ -410,6 +410,7 @@ export function runStandardsStage(
     formLabels,
     typographySamples: l0.typographySamples,
     typographyTruncated: l0.typographyCoverage.truncated,
+    retainedAtoms: l0.retainedAtoms,
     tokenTruncated:
       baseTruncated || input.styleFacts?.truncated === true || tokenSamplesTruncated,
     conventionsTruncated: baseTruncated || input.workspaceFacts?.truncated === true,

@@ -110,16 +110,16 @@ function makeMinimalExtendedPayload(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Step C1 — Extended Rule Catalog, Wire v2, PixelDemand, Dedup & Diff', () => {
-  it('unifies FINDING_RULES / RULE_CATALOG to 49 rules (45 core + 4 opt-in extended) with full bilingual copy', () => {
-    expect(CORE_FINDING_RULES).toHaveLength(45);
+  it('unifies FINDING_RULES / RULE_CATALOG to 50 rules (46 core + 4 opt-in extended) with full bilingual copy', () => {
+    expect(CORE_FINDING_RULES).toHaveLength(46);
     expect(EXTENDED_ONLY_FINDING_RULES).toEqual([
       'sibling-text-occluded',
       'empty-chart-canvas',
       'token-mid-break',
       'sticky-column-mid-clip',
     ]);
-    expect(FINDING_RULES).toHaveLength(49);
-    expect(Object.keys(RULE_CATALOG)).toHaveLength(49);
+    expect(FINDING_RULES).toHaveLength(50);
+    expect(Object.keys(RULE_CATALOG)).toHaveLength(50);
 
     for (const rule of CORE_FINDING_RULES) {
       expect(RULE_CATALOG[rule].tier).toBe('core');

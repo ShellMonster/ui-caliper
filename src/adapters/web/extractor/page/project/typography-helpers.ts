@@ -108,10 +108,21 @@ export function parseRgb(st: CSSStyleDeclaration): readonly [number, number, num
   return [rgba[0], rgba[1], rgba[2]];
 }
 
-export function collectDirectTextNodes(el: Element): { readonly rawText: string; readonly nodes: readonly Text[] } {
+const MAX_DIRECT_SIBLING_STEPS = 64;
+
+export function collectDirectTextNodes(
+  el: Element,
+): { readonly rawText: string; readonly nodes: readonly Text[]; readonly truncated: boolean } {
   const nodes: Text[] = [];
   let raw = '';
+  let steps = 0;
+  let truncated = false;
   for (let node = el.firstChild; node; node = node.nextSibling) {
+    if (steps >= MAX_DIRECT_SIBLING_STEPS) {
+      truncated = true;
+      break;
+    }
+    steps++;
     if (node.nodeType === 3) {
       const val = node.nodeValue ?? '';
       if (val.trim().length > 0) {
@@ -120,11 +131,14 @@ export function collectDirectTextNodes(el: Element): { readonly rawText: string;
       }
     }
   }
-  return { rawText: raw.replace(/\s+/g, ' ').trim(), nodes };
+  return { rawText: raw.replace(/\s+/g, ' ').trim(), nodes, truncated };
 }
 
 export function hasNonWhitespaceDirectText(el: Element): boolean {
+  let steps = 0;
   for (let node = el.firstChild; node; node = node.nextSibling) {
+    if (steps >= MAX_DIRECT_SIBLING_STEPS) return false;
+    steps++;
     if (node.nodeType === 3 && (node.nodeValue ?? '').trim().length > 0) {
       return true;
     }

@@ -1,3 +1,8 @@
+import {
+  getPlatformCompactHeightMax,
+  isCompactInlineControlCandidate,
+  resolveControlHeightMetrics,
+} from './control-visual-metrics.js';
 import { validateAtomBoundsEvidence } from './evidence/bounds.js';
 import { defaultUnitForPlatform } from './evidence/confidence.js';
 import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
@@ -409,6 +414,98 @@ function evaluateProseLineHeight(ctx: Context): RuleResult {
   return { items, ...(truncated > 0 ? { truncated } : {}) };
 }
 
+function evaluateNativeMinFontSize(
+  ctx: Context,
+  ruleId: 'ios-hig-typography-minimum' | 'material3-typography-minimum' | 'macos-hig-typography-minimum',
+): RuleResult {
+  const samples = ctx.typographySamples;
+  if (!samples || samples.length === 0) return { skipReason: 'missing-typography-telemetry' };
+  const rule = GUIDELINE_CATALOG[ruleId];
+  const { platform: _p, profile: _pr, message, exceptions, ...meta } = rule;
+  const items: GuidelineItem[] = [];
+  let truncated = ctx.typographyTruncated ? 1 : 0;
+  let eligible = 0;
+
+  for (const s of samples) {
+    if (
+      s.role === 'excluded-decorative' ||
+      s.isFootnote ||
+      s.isDisabled ||
+      s.ambiguousMixedStyle ||
+      !Number.isFinite(s.fontSize) ||
+      s.fontSize <= 0
+    ) {
+      continue;
+    }
+    eligible++;
+    const isCjkLike = s.script === 'cjk' || s.script === 'mixed';
+    const minFs = ruleId === 'macos-hig-typography-minimum' ? (isCjkLike ? 11 : 10) : 11;
+    if (s.fontSize < minFs - 1e-6) {
+      if (items.length >= MAX_GUIDELINE_ITEMS) {
+        truncated++;
+        continue;
+      }
+      items.push({
+        ...meta,
+        unit: ctx.unit,
+        scope: s.regionId ?? 'main',
+        referenceValue: minFs,
+        measured: { fontSize: s.fontSize, script: s.script },
+        atomIds: [s.atomId ?? s.sampleId],
+        selectors: [s.selector],
+        message: message[ctx.lang],
+        exceptions: exceptions[ctx.lang],
+      });
+    }
+  }
+  if (eligible === 0) return { skipReason: 'no-readable-text-samples' };
+  return { items, ...(truncated > 0 ? { truncated } : {}) };
+}
+
+function evaluateInlineControlVisualHeight(ctx: Context): RuleResult {
+  const rule = GUIDELINE_CATALOG['inline-control-visual-height-range'];
+  const { platform: _p, profile: _pr, message, exceptions, ...meta } = rule;
+  const maxCompact = getPlatformCompactHeightMax(ctx.platform);
+  const items: GuidelineItem[] = [];
+  const sampleByAtomId = new Map<string, TypographySample>();
+  if (ctx.typographySamples) {
+    for (const s of ctx.typographySamples) {
+      if (s.atomId && !sampleByAtomId.has(s.atomId)) sampleByAtomId.set(s.atomId, s);
+    }
+  }
+  let eligible = 0;
+  let truncated = 0;
+  for (const atom of ctx.atoms) {
+    if (!isCompactInlineControlCandidate(atom, ctx.viewport.width)) continue;
+    eligible++;
+    const m = resolveControlHeightMetrics(atom, ctx.viewport.width);
+    if (m.visualHeight > maxCompact + 1e-6) {
+      if (items.length >= MAX_GUIDELINE_ITEMS) {
+        truncated++;
+        continue;
+      }
+      const fs = atom.fontSizePx ?? sampleByAtomId.get(atom.id)?.fontSize;
+      items.push({
+        ...meta,
+        unit: ctx.unit,
+        scope: atom.regionId ?? 'main',
+        referenceValue: maxCompact,
+        measured: {
+          visualHeight: m.visualHeight,
+          hitHeight: m.hitHeight,
+          ...(fs !== undefined && fs > 0 ? { fontSize: fs, ratio: round2(m.visualHeight / fs) } : {}),
+        },
+        atomIds: [atom.id],
+        selectors: [atom.selector],
+        message: message[ctx.lang],
+        exceptions: exceptions[ctx.lang],
+      });
+    }
+  }
+  if (eligible === 0) return { skipReason: 'no-inline-surface-controls' };
+  return { items, ...(truncated > 0 ? { truncated } : {}) };
+}
+
 function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, 'off'>,
   main: () => Body, viewport: BoxRect, pane: BoxRect, covered: CoveredEdges): GuidelineAnalysis {
   const actual = PLATFORM_PROFILES[ctx.platform];
@@ -480,6 +577,16 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
       add('web-minimum-readable-font-size', evaluateWebReadableFontSize(ctx));
       add('prose-line-height-and-measure', evaluateProseLineHeight(ctx));
     }
+  }
+  if (ctx.platform === 'ios' && ctx.typographySamples !== undefined) {
+    add('ios-hig-typography-minimum', ctx.typographyTruncated ? { skipReason: 'candidates-truncated' } : evaluateNativeMinFontSize(ctx, 'ios-hig-typography-minimum'));
+  } else if (ctx.platform === 'android' && ctx.typographySamples !== undefined) {
+    add('material3-typography-minimum', ctx.typographyTruncated ? { skipReason: 'candidates-truncated' } : evaluateNativeMinFontSize(ctx, 'material3-typography-minimum'));
+  } else if (ctx.platform === 'macos' && ctx.typographySamples !== undefined) {
+    add('macos-hig-typography-minimum', ctx.typographyTruncated ? { skipReason: 'candidates-truncated' } : evaluateNativeMinFontSize(ctx, 'macos-hig-typography-minimum'));
+  }
+  if (ctx.atoms.some((a) => isCompactInlineControlCandidate(a, ctx.viewport.width))) {
+    add('inline-control-visual-height-range', evaluateInlineControlVisualHeight(ctx));
   }
   const reason = ruleSkips.find(s => s.skipReason === 'missing-measured-hit-rect') ?? ruleSkips[0];
   return {

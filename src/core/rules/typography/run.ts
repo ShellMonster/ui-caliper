@@ -9,6 +9,7 @@ import type {
   TypographySemanticRole,
   TypographyUnit,
 } from '../../types/typography.js';
+import { evaluateColumnControlHeightInconsistent } from './column-height.js';
 import { evaluateHeadingSizeInversion } from './heading-inversion.js';
 import { evaluateTextLineBoxCramped } from './line-box.js';
 import { evaluatePeerFontSizeDrift } from './peer-drift.js';
@@ -20,6 +21,7 @@ export interface AnalyzeTypographyInput {
   readonly platform: PlatformKind;
   readonly unit: TypographyUnit;
   readonly lang: ReportLang;
+  readonly viewportWidth?: number;
   readonly scopeId?: string;
   readonly probeVerdictsOut?: ProbeVerdict[];
 }
@@ -43,6 +45,7 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
     platform,
     unit,
     lang,
+    viewportWidth,
     scopeId = 'doc:0',
     probeVerdictsOut,
   } = input;
@@ -68,9 +71,24 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
   }
 
   if (rawSamples.length === 0) {
+    const columnHeightVerdicts = probeVerdictsOut ? [] : undefined;
+    const columnFindings =
+      viewportWidth !== undefined && viewportWidth > 0
+        ? evaluateColumnControlHeightInconsistent({
+            retainedAtoms,
+            containerWidth: viewportWidth,
+            unit,
+            lang,
+            scopeId,
+            probeVerdictsOut: columnHeightVerdicts,
+          })
+        : [];
+    if (probeVerdictsOut && columnHeightVerdicts?.length) {
+      probeVerdictsOut.push(...columnHeightVerdicts);
+    }
     return {
       samples: [],
-      findings: [],
+      findings: columnFindings,
       coverage: {
         state: 'not-run',
         disabledReason: explicitlyProvided ? 'no-visible-text' : 'missing-typography-telemetry',
@@ -101,6 +119,7 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
   const peerVerdicts = probeVerdictsOut ? [] : undefined;
   const inversionVerdicts = probeVerdictsOut ? [] : undefined;
   const crampedVerdicts = probeVerdictsOut ? [] : undefined;
+  const columnHeightVerdicts = probeVerdictsOut ? [] : undefined;
 
   const peerFindings = evaluatePeerFontSizeDrift({
     samples,
@@ -126,16 +145,28 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
     scopeId,
     probeVerdictsOut: crampedVerdicts,
   });
+  const columnFindings =
+    viewportWidth !== undefined && viewportWidth > 0
+      ? evaluateColumnControlHeightInconsistent({
+          retainedAtoms,
+          containerWidth: viewportWidth,
+          unit,
+          lang,
+          scopeId,
+          probeVerdictsOut: columnHeightVerdicts,
+        })
+      : [];
 
   if (probeVerdictsOut) {
     if (peerVerdicts?.length) probeVerdictsOut.push(...peerVerdicts);
     if (inversionVerdicts?.length) probeVerdictsOut.push(...inversionVerdicts);
     if (crampedVerdicts?.length) probeVerdictsOut.push(...crampedVerdicts);
+    if (columnHeightVerdicts?.length) probeVerdictsOut.push(...columnHeightVerdicts);
   }
 
   return {
     samples,
-    findings: [...peerFindings, ...inversionFindings, ...crampedFindings],
+    findings: [...peerFindings, ...inversionFindings, ...crampedFindings, ...columnFindings],
     coverage: {
       state: 'measured',
       samplesCollected,

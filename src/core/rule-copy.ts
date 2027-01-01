@@ -314,7 +314,7 @@ export const CORE_RULE_COPY = {
     },
   },
 
-  // 6. Typography Consistency & Line-Box Integrity (3 rules)
+  // 6. Typography Consistency & Line-Box Integrity (4 rules)
   'peer-font-size-drift': {
     label: { zh: '同类元素字号不一致', en: 'Peer Font Size Drift' },
     remediation: {
@@ -334,6 +334,13 @@ export const CORE_RULE_COPY = {
     remediation: {
       zh: '增大单行控件绘制高度（至少 1.15× 字号）或多行文本行高（至少 1.05× 字号），避免字形被挤压裁切。',
       en: 'Increase single-line control height (>= 1.15x font size) or multi-line line-height (>= 1.05x font size).',
+    },
+  },
+  'column-control-height-inconsistent': {
+    label: { zh: '同列控件视觉高度不一致', en: 'Inconsistent Column Control Height' },
+    remediation: {
+      zh: '统一同一容器内纵向同列同类控件的可见高度；触控热区可通过透明外扩边距补足 44pt/48dp。',
+      en: 'Unify painted heights of same-role controls stacked in a column; preserve 44pt/48dp touch areas via transparent hit padding.',
     },
   },
 } as const satisfies Record<string, RuleBilingualCopy>;

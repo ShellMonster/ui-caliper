@@ -267,10 +267,8 @@ export async function parseCliScanArgs(
     } else if (arg === '--no-root-cause') {
       rootCause = setCliBool('root-cause', false, true);
     } else if (arg === '--advisories') {
-      explicitWebOnlyExtendedFlagsUsed = true;
       advisories = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--surface') {
-      explicitWebOnlyExtendedFlagsUsed = true;
       surface = consumeFlagValue(arg).toLowerCase();
     } else if (arg === '--explore-layers') {
       explicitWebCliFlagsUsed = true;

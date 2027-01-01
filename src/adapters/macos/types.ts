@@ -5,6 +5,7 @@ import type { PerfStats } from '../../core/types/l0/metrics.js';
 import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import type { LayerMeta } from '../../core/types/scope.js';
 import type { PageDomMeta } from '../../core/types/signals.js';
+import type { ParsedNativeTypography } from '../native-typography.js';
 
 export const MACOS_CAPTURE_SCHEMA_VERSION = '1.0.0' as const;
 export const MACOS_PLATFORM = 'macos' as const;
@@ -159,6 +160,9 @@ export interface MacOSAXNodeSnapshot {
   readonly frameGlobalPt: BoxRect;
   readonly frameLocalPt: BoxRect;
   readonly clippedLocalPt: BoxRect;
+  readonly visualFrameLocalPt?: BoxRect | null;
+  readonly typography?: ParsedNativeTypography | null;
+  readonly isOpaque?: boolean;
   readonly isClippedByWindow: boolean;
   readonly inTitlebar: boolean;
   readonly inToolbar: boolean;

@@ -31,7 +31,7 @@ export interface SpecExemptionProof {
   readonly ruleId: string;
   readonly atomIds: readonly string[];
   readonly state: 'passed';
-  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius' | 'fontSize';
+  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius' | 'fontSize' | 'controlHeight';
   readonly value: number | string;
   /** Explicit scope kind; defaults to `'element'`. Only `'frame-backdrop'` may exempt raw frame pixels. */
   readonly scopeKind?: 'element' | 'frame-backdrop';
@@ -234,6 +234,8 @@ export interface StandardsWorkspaceFacts {
 export interface AnalyzeAdvisoriesInput {
   readonly mode: AdvisoryProfile;
   readonly surface?: SurfaceKind;
+  readonly platform?: PlatformKind;
+  readonly viewportWidth?: number;
   readonly lang?: ReportLang;
   readonly styles?: StandardsStyleFacts;
   readonly workspace?: StandardsWorkspaceFacts;

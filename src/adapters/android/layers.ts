@@ -203,6 +203,9 @@ export function parseAndroidLayersWithRelations(
       screenSizePx,
       density,
       atoms: matchedLayerAtoms[0],
+      ...(baseExtracted.typographySamples.length > 0 ? { typographySamples: baseExtracted.typographySamples } : {}),
+      ...(baseExtracted.typographyTruncated ? { typographyTruncated: true } : {}),
+      ...(baseExtracted.separatorRects.length > 0 ? { pageMeta: { separatorRects: baseExtracted.separatorRects } } : {}),
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: baseExtracted.domNodesVisited,
@@ -241,6 +244,9 @@ export function parseAndroidLayersWithRelations(
       screenSizePx,
       density,
       atoms: matchedLayerAtoms[layerIndex],
+      ...(ovExtracted.typographySamples.length > 0 ? { typographySamples: ovExtracted.typographySamples } : {}),
+      ...(ovExtracted.typographyTruncated ? { typographyTruncated: true } : {}),
+      ...(ovExtracted.separatorRects.length > 0 ? { pageMeta: { separatorRects: ovExtracted.separatorRects } } : {}),
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: ovExtracted.domNodesVisited,

@@ -142,7 +142,11 @@ export function buildMacOSSnapshot(
       height: viewportHeight,
     },
     atoms: extracted.atoms,
-    ...(extracted.pageMeta.hasDockedSidebar || extracted.pageMeta.containerOverflows
+    ...(extracted.typographySamples.length > 0 ? { typographySamples: extracted.typographySamples } : {}),
+    ...(extracted.typographyTruncated ? { typographyTruncated: true } : {}),
+    ...(extracted.pageMeta.hasDockedSidebar ||
+    extracted.pageMeta.containerOverflows ||
+    extracted.pageMeta.separatorRects
       ? { pageMeta: extracted.pageMeta }
       : {}),
     ...(validatedPng ? { rawScreenshotPng: options.screenshotPng } : {}),

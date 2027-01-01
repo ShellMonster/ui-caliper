@@ -5,6 +5,7 @@ import {
   type ActionBarConventionRule,
   type ActionBarPrimarySide,
   type ActionBarSlot,
+  type ControlHeightConventionRule,
   type DesignTokenSet,
   type FormLabelColonPolicy,
   type FormLabelLayoutKind,
@@ -15,6 +16,7 @@ import {
   type TokenViolation,
   type TypographyRoleConventionRule,
 } from '../../types/l2/tokens.js';
+import type { VisualAtom } from '../../types/atom.js';
 import type { TypographySample } from '../../types/typography.js';
 
 export { ACTION_BAR_SLOTS };
@@ -22,6 +24,7 @@ export type {
   ActionBarConventionRule,
   ActionBarPrimarySide,
   ActionBarSlot,
+  ControlHeightConventionRule,
   DesignTokenSet,
   FormLabelColonPolicy,
   FormLabelLayoutKind,
@@ -49,7 +52,7 @@ export const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set([
   'prototype',
 ]);
 
-export type ConventionKind = 'drawerActions' | 'modalActions' | 'formLabels' | 'typographyRoles';
+export type ConventionKind = 'drawerActions' | 'modalActions' | 'formLabels' | 'typographyRoles' | 'controlHeights';
 
 export type ConventionMetric =
   | 'slot'
@@ -60,7 +63,8 @@ export type ConventionMetric =
   | 'labelColon'
   | 'fontSize'
   | 'fontWeight'
-  | 'lineHeightRatio';
+  | 'lineHeightRatio'
+  | 'controlHeight';
 
 export interface ConventionViolation {
   readonly basis: 'project-convention-spec';
@@ -152,6 +156,7 @@ export interface EvaluateTokensV2Input {
   readonly formLabels?: readonly FormLabelObservation[];
   readonly typographySamples?: readonly TypographySample[];
   readonly typographyTruncated?: boolean;
+  readonly retainedAtoms?: readonly VisualAtom[];
   readonly truncated?: boolean;
   /** Optional channel-scoped truncation override for `designTokens` rules. */
   readonly tokenTruncated?: boolean;

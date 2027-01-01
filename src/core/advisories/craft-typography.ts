@@ -1,6 +1,15 @@
+import {
+  evaluateInlineControlBloat,
+  EXTREME_BLOAT_FONT_RATIO,
+  INLINE_BLOAT_FONT_RATIO,
+  isFullWidthPrimaryCtaAtom,
+  isMultiLineControlAtom,
+} from '../control-visual-metrics.js';
+import { resolveVisualRect } from '../evidence/bounds.js';
 import { median, round2 } from '../geometry.js';
 import { compareCanonicalStrings } from '../order.js';
-import type { ReportLang } from '../types/base.js';
+import type { VisualAtom } from '../types/atom.js';
+import type { PlatformKind, ReportLang } from '../types/base.js';
 import type { CraftAdvisoryId, SurfaceKind } from '../types/l3/advisory.js';
 import type { TypographySample } from '../types/typography.js';
 import type { CraftAdvisoryItem, CraftEvalResult } from './craft.js';
@@ -15,25 +24,33 @@ const MIN_CLASH_PAIRS = 2;
 const WORKSPACE_SCALE_MIN_RATIO = 1.12;
 const WORKSPACE_SCALE_MAX_RATIO = 2.8;
 
-const SOLID_CONTROL_HEIGHT_RATIO_MAX = 3.6;
 const ICON_TEXT_RATIO_MIN = 0.65;
 const ICON_TEXT_RATIO_MAX = 2.4;
+
+function unitToPlatform(unit: TypographySample['unit']): PlatformKind {
+  if (unit === 'dp' || unit === 'sp') return 'android';
+  if (unit === 'px') return 'web';
+  return 'ios';
+}
 
 /**
  * Evaluates the 3 typography craft L3 advisories (`affectsScore: false, affectsGate: false`):
  * 1. `type-scale-sprawl`: too many 0.5u-clustered font sizes with >= 2 narrow clash pairs
  *    (or extreme >= 12 steps), respecting L2 `PassedSpecProof(fact: 'fontSize')` exemptions.
  * 2. `workspace-heading-body-scale-imbalance`: app-workspace headline/body ratio < 1.12 or > 2.8.
- * 3. `control-font-proportion-imbalance`: bloated solid control boxes (H_vis / F >= 3.6) or
- *    disproportionate leading icons (H_icon / F outside (0.65, 2.4)).
+ * 3. `control-font-proportion-imbalance`: bloated solid/inline controls (SSOT `evaluateInlineControlBloat`:
+ *    H_vis / F >= 3.0 & H_vis > platformCompactMax, or H_vis / F >= 3.6) or disproportionate leading icons,
+ *    respecting L2 `PassedSpecProof(fact: 'controlHeight')` exemptions.
  */
 export function evaluateTypographyCraftAdvisories(params: {
   readonly samples: readonly TypographySample[] | undefined;
   readonly surface?: SurfaceKind;
+  readonly platform?: PlatformKind;
+  readonly viewportWidth?: number;
   readonly passedProofs?: readonly SpecExemptionProof[];
   readonly lang?: ReportLang;
 }): CraftEvalResult {
-  const { samples, surface, passedProofs, lang = 'en' } = params;
+  const { samples, surface, platform, viewportWidth = 1280, passedProofs, lang = 'en' } = params;
   const items: CraftAdvisoryItem[] = [];
   const skips: { id: CraftAdvisoryId; reason: string }[] = [];
   let evaluatedCount = 0;
@@ -59,14 +76,20 @@ export function evaluateTypographyCraftAdvisories(params: {
       s.fontSize > 0,
   );
 
-  // Build L2 fontSize exemption lookup
+  // Build L2 fontSize & controlHeight exemption lookups
   const exemptFontSizeByAtom = new Map<string, number>();
+  const exemptControlHeightIds = new Set<string>();
   if (passedProofs) {
     for (const p of passedProofs) {
-      if (p.state !== 'passed' || p.fact !== 'fontSize') continue;
-      if (typeof p.value !== 'number' || !Number.isFinite(p.value)) continue;
-      for (const id of p.atomIds) {
-        exemptFontSizeByAtom.set(id, p.value);
+      if (p.state !== 'passed') continue;
+      if (p.fact === 'fontSize' && typeof p.value === 'number' && Number.isFinite(p.value)) {
+        for (const id of p.atomIds) {
+          exemptFontSizeByAtom.set(id, p.value);
+        }
+      } else if (p.fact === 'controlHeight') {
+        for (const id of p.atomIds) {
+          exemptControlHeightIds.add(id);
+        }
       }
     }
   }
@@ -168,17 +191,57 @@ export function evaluateTypographyCraftAdvisories(params: {
   // 3. control-font-proportion-imbalance
   evaluatedCount++;
   const bloatedControls: string[] = [];
+  const bloatDetails: string[] = [];
   const iconImbalanced: string[] = [];
   for (const s of usable) {
-    const isSolidControl = s.role === 'button-solid' || (s.hasDistinctSurface === true && s.role === 'segmented-tab');
-    const visRect = s.visualRect ?? s.rect;
-    if (isSolidControl && visRect.height > 0 && visRect.height / s.fontSize >= SOLID_CONTROL_HEIGHT_RATIO_MAX - 1e-6) {
-      bloatedControls.push(s.atomId ?? s.sampleId);
+    const id = s.atomId ?? s.sampleId;
+    const isSolidControl =
+      s.role === 'button-solid' ||
+      (s.hasDistinctSurface === true &&
+        (s.role === 'segmented-tab' || s.role === 'field-value' || s.role === 'button-ghost'));
+    const visRect = resolveVisualRect({
+      rect: s.rect,
+      visualRect: s.visualRect,
+      visibleRect: s.visibleRect,
+    } as VisualAtom).rect;
+    const hitRect = s.rect;
+    if (isSolidControl && !exemptControlHeightIds.has(id)) {
+      const effectivePlatform = platform ?? unitToPlatform(s.unit);
+      const isFullWidth = isFullWidthPrimaryCtaAtom(
+        {
+          kind: 'control',
+          subKind: s.role === 'segmented-tab' ? 'segmented' : s.role === 'field-value' ? 'field' : 'button',
+          rect: hitRect,
+          visualRect: visRect,
+          lineCount: s.lineCount,
+        },
+        viewportWidth,
+      );
+      const isMulti = isMultiLineControlAtom({
+        tag: s.role === 'field-value' ? 'input' : 'button',
+        lineCount: s.lineCount,
+      });
+      const evalRes = evaluateInlineControlBloat({
+        platform: effectivePlatform,
+        visualHeight: visRect.height,
+        fontSize: s.fontSize,
+        isFullWidthPrimaryCta: isFullWidth,
+        isMultiLine: isMulti,
+        hasDistinctSurface: s.role === 'button-solid' || s.hasDistinctSurface === true,
+      });
+      if (evalRes.bloated) {
+        bloatedControls.push(id);
+        if (bloatDetails.length < 3) {
+          bloatDetails.push(
+            `${visRect.height}${s.unit} (hit ${hitRect.height}${s.unit}) / ${s.fontSize}${s.unit} = ${evalRes.ratio}x`,
+          );
+        }
+      }
     }
     if (typeof s.leadingIconHeight === 'number' && s.leadingIconHeight > 0) {
       const iconRatio = s.leadingIconHeight / s.fontSize;
       if (iconRatio <= ICON_TEXT_RATIO_MIN || iconRatio >= ICON_TEXT_RATIO_MAX) {
-        iconImbalanced.push(s.atomId ?? s.sampleId);
+        iconImbalanced.push(id);
       }
     }
   }
@@ -189,8 +252,10 @@ export function evaluateTypographyCraftAdvisories(params: {
     const partsZh: string[] = [];
     const partsEn: string[] = [];
     if (bloatedControls.length > 0) {
-      partsZh.push(`${bloatedControls.length} 个实心控件视觉高度与字号比 ≥ ${SOLID_CONTROL_HEIGHT_RATIO_MAX}`);
-      partsEn.push(`${bloatedControls.length} solid control(s) with visual height/font-size >= ${SOLID_CONTROL_HEIGHT_RATIO_MAX}`);
+      const sampleStr = bloatDetails.length > 0 ? `（如 ${bloatDetails.join(', ')}）` : '';
+      const sampleEn = bloatDetails.length > 0 ? ` (e.g. ${bloatDetails.join(', ')})` : '';
+      partsZh.push(`${bloatedControls.length} 个实心/描边控件视觉高度与字号比例虚胖${sampleStr}（行内 ≥ ${INLINE_BLOAT_FONT_RATIO}x 且超平台紧凑上限，或 ≥ ${EXTREME_BLOAT_FONT_RATIO}x）`);
+      partsEn.push(`${bloatedControls.length} solid/bordered inline control(s) with bloated visual height/font-size${sampleEn} (>= ${INLINE_BLOAT_FONT_RATIO}x above compact ceiling or >= ${EXTREME_BLOAT_FONT_RATIO}x)`);
     }
     if (iconImbalanced.length > 0) {
       partsZh.push(`${iconImbalanced.length} 个控件前导图标与字号比超出 (${ICON_TEXT_RATIO_MIN}, ${ICON_TEXT_RATIO_MAX})`);

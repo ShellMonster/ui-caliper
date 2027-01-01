@@ -2,6 +2,8 @@ import { round2 } from '../../core/geometry.js';
 import type { VisualAtom } from '../../core/types/atom.js';
 import type { AtomKind } from '../../core/types/base.js';
 import type { BoxRect } from '../../core/types/bounds.js';
+import type { PageDomMeta } from '../../core/types/signals.js';
+import type { TypographySample } from '../../core/types/typography.js';
 import {
   applyNativeElementBounds,
   computeClippedVisibleRect,
@@ -11,6 +13,12 @@ import {
   resolveNativeSafeArea,
   type ClipBounds,
 } from '../native-bounds-evidence.js';
+import {
+  isOccludedByLaterOpaqueSibling,
+  isThinNativeSeparator,
+  MAX_NATIVE_SEPARATOR_RECTS,
+  NativeTypographyCollector,
+} from '../native-typography.js';
 import { normalizeIosInput } from './json.js';
 import {
   toBoxRect,
@@ -45,6 +53,9 @@ export function extractIosSubtreeAtoms(
   },
 ): {
   readonly atoms: VisualAtom[];
+  readonly typographySamples: readonly TypographySample[];
+  readonly typographyTruncated: boolean;
+  readonly separatorRects: readonly BoxRect[];
   readonly domNodesVisited: number;
   readonly prunedSubtrees: number;
   readonly virtualItemsSampled: number;
@@ -59,6 +70,8 @@ export function extractIosSubtreeAtoms(
   let nextRegionId = 1;
   let nextAtomId = 1;
   const atoms: VisualAtom[] = [];
+  const typography = new NativeTypographyCollector();
+  const separatorRects: BoxRect[] = [];
 
   const walk = (
     node: NormalizedIosNode,
@@ -71,6 +84,7 @@ export function extractIosSubtreeAtoms(
     parentIsList: boolean,
     listChildIndex: number,
     clipBounds: ClipBounds | null,
+    inScrollWrapper = false,
   ) => {
     if (atoms.length >= maxAtoms) {
       samplingTruncated = true;
@@ -102,6 +116,19 @@ export function extractIosSubtreeAtoms(
         frame.width < 2 ||
         frame.height < 2
       ) {
+        if (
+          frame.x + frame.width > 0 &&
+          frame.y + frame.height > 0 &&
+          frame.x < vw &&
+          frame.y < vh &&
+          frame.width > 0 &&
+          frame.height > 0
+        ) {
+          const r = toBoxRect(frame);
+          if (isThinNativeSeparator(r, Boolean(node.label || node.value || node.name)) && separatorRects.length < MAX_NATIVE_SEPARATOR_RECTS) {
+            separatorRects.push(r);
+          }
+        }
         prunedSubtrees++;
         return;
       }
@@ -128,17 +155,34 @@ export function extractIosSubtreeAtoms(
 
     let kind: AtomKind | null = null;
     let subKind: VisualAtom['subKind'];
+    let controlTag: VisualAtom['controlTag'];
     let isPillCandidate = false;
     let isWrappedActionLink = false;
+    let isGraphicControl = false;
+    let isCircularControl = false;
+    let hasLeadingIcon = false;
+    let emittedAtomId: string | undefined;
 
     let displayText = node.label || node.value || node.name;
     let nodeRect: BoxRect | undefined;
+    const isToggleType = /^(Switch|Toggle|CheckBox|RadioButton)$/i.test(shortType);
     if (frame) {
       const rect = toBoxRect(frame);
       nodeRect = rect;
+      if (isThinNativeSeparator(rect, Boolean(displayText))) {
+        if (separatorRects.length < MAX_NATIVE_SEPARATOR_RECTS) separatorRects.push(rect);
+        prunedSubtrees++;
+        return;
+      }
       const isSafeAreaSliver = rect.height <= 8 && (rect.top < 20 || rect.bottom > vh - 20);
       if (!isSafeAreaSliver) {
-        if (/^SegmentedControl$/i.test(shortType) && rect.height >= 24 && rect.height <= 56) {
+        if (isToggleType && rect.width >= 12 && rect.height >= 12 && rect.height <= 72) {
+          kind = 'control';
+          subKind = 'button';
+          controlTag = /CheckBox/i.test(shortType) ? 'checkbox' : /RadioButton/i.test(shortType) ? 'radio' : 'switch';
+          isGraphicControl = true;
+          isCircularControl = true;
+        } else if (/^SegmentedControl$/i.test(shortType) && rect.height >= 24 && rect.height <= 56) {
           kind = 'control';
           subKind = 'segmented';
         } else if (
@@ -162,10 +206,21 @@ export function extractIosSubtreeAtoms(
         } else if (/^Button$/i.test(shortType)) {
           if (rect.height >= 16 && rect.height <= 68 && rect.width >= 24) {
             const hasExplicitNewline = /[\r\n]/.test(displayText);
+            const hasChildImg = node.children.some((c) => /^Image$/i.test(shortIosType(c.type)));
+            const hasChildTxt = node.children.some((c) => /^StaticText$/i.test(shortIosType(c.type)));
+            if (hasChildImg && hasChildTxt) hasLeadingIcon = true;
+            const textlessIcon = !node.label && !node.value && hasChildImg;
             kind = 'control';
-            subKind = rect.height <= 36 && !hasExplicitNewline ? 'pill' : 'button';
-            isPillCandidate = Boolean(displayText) && rect.height <= 56 && !hasExplicitNewline;
-            isWrappedActionLink = hasExplicitNewline;
+            if (textlessIcon) {
+              subKind = 'button';
+              controlTag = 'icon-button';
+              isGraphicControl = true;
+              isCircularControl = Math.abs(rect.width - rect.height) <= 4;
+            } else {
+              subKind = rect.height <= 36 && !hasExplicitNewline ? 'pill' : 'button';
+              isPillCandidate = Boolean(displayText) && rect.height <= 56 && !hasExplicitNewline;
+              isWrappedActionLink = hasExplicitNewline;
+            }
           } else {
             const wrappedText = resolveWrappedDynamicTypeButtonText(node, rect, vw, vh);
             if (wrappedText !== null) {
@@ -211,54 +266,109 @@ export function extractIosSubtreeAtoms(
         }
       }
 
+      const selectorForNode = node.name
+        ? `${shortType}#${node.name}`
+        : displayText
+          ? `${shortType}[label="${displayText.slice(0, 32)}"]`
+          : path;
+      const visibleRectForTypo = computeClippedVisibleRect(rect, clipBounds);
       if (kind) {
         if (isFullyClippedByBounds(rect, clipBounds)) {
           prunedSubtrees++;
         } else {
           const atomId = `A-${nextAtomId++}`;
-          const selector = node.name
-            ? `${shortType}#${node.name}`
-            : displayText
-              ? `${shortType}[label="${displayText.slice(0, 32)}"]`
-              : path;
+          emittedAtomId = atomId;
           const label = displayText ? `${shortType} "${displayText.slice(0, 28)}"` : shortType;
-          const visibleRect = computeClippedVisibleRect(rect, clipBounds);
 
           atoms.push({
             id: atomId,
             kind,
             subKind,
+            controlTag,
             tag: shortType,
             label,
             text: displayText || undefined,
-            selector,
+            selector: selectorForNode,
             testId: node.name || undefined,
             regionId,
             ancestorAtomIds: [...ancestorAtomIds],
+            ...(inScrollWrapper && kind === 'control' ? { insideScrollWrapper: true } : {}),
+            ...(node.focused ? { isActiveElement: true } : {}),
+            ...(isGraphicControl ? { isGraphicControl: true } : {}),
+            ...(isCircularControl ? { isCircularControl: true } : {}),
+            ...(hasLeadingIcon ? { hasLeadingIcon: true } : {}),
+            ...(node.visualFrame || node.isOpaque || kind === 'card' || subKind === 'field' || subKind === 'segmented'
+              ? { hasDistinctSurface: true }
+              : {}),
+            ...(node.typography ? { fontSizePx: node.typography.fontSize } : {}),
+            ...(node.typography?.fontWeight !== undefined ? { fontWeight: node.typography.fontWeight } : {}),
+            ...(node.typography?.lineHeight !== undefined ? { lineHeightPx: node.typography.lineHeight } : {}),
+            ...(node.typography?.lineCount !== undefined ? { lineCount: node.typography.lineCount } : {}),
             inCardHeader: isHeaderNode,
             inNavContainer: isNavNode || undefined,
-            isPillCandidate: isPillCandidate || undefined,
+            isPillCandidate: isPillCandidate && !isGraphicControl ? true : undefined,
             isWrappedActionLink: isWrappedActionLink || undefined,
             ...(kind === 'control' && !node.enabled ? { isDisabled: true } : {}),
             rect,
-            ...(visibleRect ? { visibleRect } : {}),
+            ...(node.visualFrame ? { visualRect: node.visualFrame } : {}),
+            ...(visibleRectForTypo ? { visibleRect: visibleRectForTypo } : {}),
             boundsEvidence: {
               layout: 'accessibility-tree',
-              ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
+              ...(node.visualFrame ? { visual: 'accessibility-tree' } : {}),
+              ...(visibleRectForTypo ? { visible: 'accessibility-tree' } : {}),
             },
           });
           ancestorAtomIds = [...ancestorAtomIds, atomId];
         }
       }
+      if (node.typography && !isFullyClippedByBounds(rect, clipBounds) && (displayText || subKind === 'field')) {
+        typography.push({
+          typography: node.typography,
+          source: 'native-bridge',
+          unit: 'pt',
+          atomId: emittedAtomId,
+          rect,
+          visualRect: node.visualFrame,
+          visibleRect: visibleRectForTypo,
+          selector: selectorForNode,
+          label: displayText || shortType,
+          tag: shortType,
+          regionId,
+          groupContainerId: path.slice(0, Math.max(0, path.lastIndexOf('/'))) || 'root',
+          subKind,
+          controlTag,
+          inNavContainer: isNavNode,
+          inOverlay: inOverlayLayer,
+          inCard: ancestorAtomIds.length > 0,
+          inCardHeader: isHeaderNode,
+          hasDistinctSurface: node.visualFrame || node.isOpaque ? true : undefined,
+          isSelected: node.selected,
+          isDisabled: !node.enabled,
+          isGraphicControl,
+        });
+      }
     }
 
     const thisIsList = isIosListContainer(shortType);
     const thisIsScrollView = /^ScrollView$/i.test(shortType);
+    const nextInScrollWrapper = inScrollWrapper || thisIsList || thisIsScrollView;
     const nextInControl = inControl || kind === 'control' || isIosControlNode(shortType);
     const childClipBounds =
       nodeRect && isIosClipContainer(shortType) && clipBounds
         ? intersectClipBounds(clipBounds, nodeRect)
         : clipBounds;
+    const occludedChildren = new Set<NormalizedIosNode>();
+    const laterOpaqueRects: BoxRect[] = [];
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i];
+      const childRect = child.frame ? toBoxRect(child.frame) : undefined;
+      if (childRect && laterOpaqueRects.length > 0 && isOccludedByLaterOpaqueSibling(childRect, laterOpaqueRects)) {
+        occludedChildren.add(child);
+        prunedSubtrees++;
+        continue;
+      }
+      if (childRect && child.isOpaque) laterOpaqueRects.push(childRect);
+    }
     let scrollCellIndex = 0;
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) {
@@ -266,6 +376,7 @@ export function extractIosSubtreeAtoms(
         break;
       }
       const child = node.children[i];
+      if (occludedChildren.has(child)) continue;
       const childIsScrollCell = thisIsScrollView && /^Cell$/i.test(shortIosType(child.type));
       const childParentIsList = thisIsList || childIsScrollCell;
       const childListIndex = thisIsList ? i : childIsScrollCell ? scrollCellIndex++ : 0;
@@ -280,6 +391,7 @@ export function extractIosSubtreeAtoms(
         childParentIsList,
         childListIndex,
         childClipBounds,
+        nextInScrollWrapper,
       );
     }
   };
@@ -289,7 +401,16 @@ export function extractIosSubtreeAtoms(
     walk(roots[i], `/${i}`, 'reg-root', [], false, false, false, false, 0, viewportClip);
   }
 
-  return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated };
+  return {
+    atoms,
+    typographySamples: typography.samples,
+    typographyTruncated: typography.truncated,
+    separatorRects,
+    domNodesVisited,
+    prunedSubtrees,
+    virtualItemsSampled,
+    samplingTruncated,
+  };
 }
 
 export interface PreparedIosParseContext {
@@ -399,9 +520,14 @@ export function parseIosAccessibilityTree(
     extractIosSafeAreaFromRoots(roots, vw, vh),
   );
 
+  const pageMeta: PageDomMeta | undefined =
+    extracted.separatorRects.length > 0 ? { separatorRects: extracted.separatorRects } : undefined;
   return {
     viewport: { width: round2(vw), height: round2(vh) },
     atoms,
+    ...(extracted.typographySamples.length > 0 ? { typographySamples: extracted.typographySamples } : {}),
+    ...(extracted.typographyTruncated ? { typographyTruncated: true } : {}),
+    ...(pageMeta ? { pageMeta } : {}),
     ...(layoutMargins && { layoutMargins }),
     ...(safeArea ? { safeArea } : {}),
     stats: {

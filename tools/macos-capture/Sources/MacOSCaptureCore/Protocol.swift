@@ -311,6 +311,18 @@ public struct ScreenshotInfo: Codable, Equatable, Sendable {
     }
 }
 
+public struct AXTypographySnapshot: Codable, Equatable, Sendable {
+    public let fontSize: Double
+    public let fontWeight: Int?
+    public let lineHeight: Double?
+
+    public init(fontSize: Double, fontWeight: Int? = nil, lineHeight: Double? = nil) {
+        self.fontSize = fontSize
+        self.fontWeight = fontWeight
+        self.lineHeight = lineHeight
+    }
+}
+
 public struct AXNodeSnapshot: Codable, Equatable, Sendable {
     public let id: String
     public let parentId: String?
@@ -329,6 +341,8 @@ public struct AXNodeSnapshot: Codable, Equatable, Sendable {
     public let frameGlobalPt: RectPt
     public let frameLocalPt: RectPt
     public let clippedLocalPt: RectPt
+    public let visualFrameLocalPt: RectPt?
+    public let typography: AXTypographySnapshot?
     public let isClippedByWindow: Bool
     public let inTitlebar: Bool
     public let inToolbar: Bool
@@ -353,6 +367,8 @@ public struct AXNodeSnapshot: Codable, Equatable, Sendable {
         frameGlobalPt: RectPt,
         frameLocalPt: RectPt,
         clippedLocalPt: RectPt,
+        visualFrameLocalPt: RectPt? = nil,
+        typography: AXTypographySnapshot? = nil,
         isClippedByWindow: Bool,
         inTitlebar: Bool,
         inToolbar: Bool,
@@ -376,6 +392,8 @@ public struct AXNodeSnapshot: Codable, Equatable, Sendable {
         self.frameGlobalPt = frameGlobalPt
         self.frameLocalPt = frameLocalPt
         self.clippedLocalPt = clippedLocalPt
+        self.visualFrameLocalPt = visualFrameLocalPt
+        self.typography = typography
         self.isClippedByWindow = isClippedByWindow
         self.inTitlebar = inTitlebar
         self.inToolbar = inToolbar

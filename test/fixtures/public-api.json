@@ -361,7 +361,8 @@
     "popover-viewport-overflow",
     "peer-font-size-drift",
     "heading-size-inversion",
-    "text-line-box-cramped"
+    "text-line-box-cramped",
+    "column-control-height-inconsistent"
   ],
   "extendedOnlyRules": [
     "sibling-text-occluded",
@@ -415,6 +416,7 @@
     "peer-font-size-drift",
     "heading-size-inversion",
     "text-line-box-cramped",
+    "column-control-height-inconsistent",
     "sibling-text-occluded",
     "empty-chart-canvas",
     "token-mid-break",
@@ -423,8 +425,12 @@
   "guidelineKeys": [
     "android-touch-target-spacing",
     "compact-body-margin",
+    "inline-control-visual-height-range",
+    "ios-hig-typography-minimum",
     "ios-layout-margins",
+    "macos-hig-typography-minimum",
     "macos-pointer-target-size",
+    "material3-typography-minimum",
     "prose-line-height-and-measure",
     "version",
     "web-minimum-readable-font-size",

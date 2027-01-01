@@ -51,6 +51,17 @@ export type GuidelineItem = GuidelineBase & ({
     readonly script: 'cjk' | 'latin' | 'mixed' | 'other';
   };
   readonly selectors: readonly string[];
+} | {
+  readonly reference: 'controlHeight';
+  readonly referenceValue: number;
+  readonly reviewSides?: never;
+  readonly measured: {
+    readonly visualHeight: number;
+    readonly hitHeight: number;
+    readonly fontSize?: number;
+    readonly ratio?: number;
+  };
+  readonly selectors: readonly string[];
 });
 
 export interface GuidelineAnalysis {

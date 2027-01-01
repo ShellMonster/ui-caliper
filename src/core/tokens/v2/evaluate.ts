@@ -9,6 +9,7 @@ import {
   prepareSortedScale,
   roundPreservingNonZero,
 } from './nearest.js';
+import { evaluateControlHeightsRule } from './evaluate-control-heights.js';
 import { buildPassedSpecProofs, type PassedProofCandidate } from './proofs.js';
 import {
   physicalToLogicalActionBarSlot,
@@ -701,6 +702,18 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
         violations,
         specSkips,
         coveredConventions,
+      );
+    }
+    if (conventions.controlHeights && conventions.controlHeights.length > 0) {
+      evaluateControlHeightsRule(
+        conventions.controlHeights,
+        input.typographySamples ?? [],
+        input,
+        violations,
+        specSkips,
+        proofCandidates,
+        matchesWidth,
+        matchesScope,
       );
     }
     if (conventions.typographyRoles && conventions.typographyRoles.length > 0) {

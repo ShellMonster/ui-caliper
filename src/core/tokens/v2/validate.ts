@@ -19,6 +19,7 @@ import {
   TOKEN_METRICS,
   type ActionBarConventionRule,
   type ActionBarSlot,
+  type ControlHeightConventionRule,
   type FormLabelsConventionRule,
   type SiteConventionsSpec,
   type TypographyRoleConventionRule,
@@ -481,12 +482,114 @@ function validateTypographyRoleConvention(
   }
 }
 
+function validateControlHeightConvention(
+  raw: unknown,
+  path: string,
+): asserts raw is ControlHeightConventionRule {
+  assertRecordKeys(raw, path, [
+    'id',
+    'platform',
+    'scope',
+    'width',
+    'role',
+    'allowedVisualHeights',
+    'minVisualHeight',
+    'maxVisualHeight',
+    'tolerance',
+    'unit',
+  ]);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  if (typeof raw.role !== 'string' || raw.role.trim().length === 0 || raw.role.length > 64) {
+    throw new RangeError(`${path}.role must be a non-empty control role string`);
+  }
+  let hasExpectation = false;
+  if (raw.allowedVisualHeights !== undefined) {
+    if (
+      !Array.isArray(raw.allowedVisualHeights) ||
+      raw.allowedVisualHeights.length === 0 ||
+      raw.allowedVisualHeights.length > 64
+    ) {
+      throw new RangeError(
+        `${path}.allowedVisualHeights must be a non-empty array of at most 64 numbers`,
+      );
+    }
+    for (let i = 0; i < raw.allowedVisualHeights.length; i++) {
+      const v = raw.allowedVisualHeights[i];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 512) {
+        throw new RangeError(
+          `${path}.allowedVisualHeights[${i}] must be a finite number in (0, 512]`,
+        );
+      }
+    }
+    hasExpectation = true;
+  }
+  if (raw.minVisualHeight !== undefined) {
+    if (
+      typeof raw.minVisualHeight !== 'number' ||
+      !Number.isFinite(raw.minVisualHeight) ||
+      raw.minVisualHeight <= 0 ||
+      raw.minVisualHeight > 512
+    ) {
+      throw new RangeError(`${path}.minVisualHeight must be a finite number in (0, 512]`);
+    }
+    hasExpectation = true;
+  }
+  if (raw.maxVisualHeight !== undefined) {
+    if (
+      typeof raw.maxVisualHeight !== 'number' ||
+      !Number.isFinite(raw.maxVisualHeight) ||
+      raw.maxVisualHeight <= 0 ||
+      raw.maxVisualHeight > 512
+    ) {
+      throw new RangeError(`${path}.maxVisualHeight must be a finite number in (0, 512]`);
+    }
+    hasExpectation = true;
+  }
+  if (
+    raw.minVisualHeight !== undefined &&
+    raw.maxVisualHeight !== undefined &&
+    (raw.minVisualHeight as number) > (raw.maxVisualHeight as number)
+  ) {
+    throw new RangeError(`${path}.minVisualHeight must not exceed maxVisualHeight`);
+  }
+  if (raw.tolerance !== undefined) {
+    assertNonNegativeFinite(raw.tolerance, `${path}.tolerance`);
+  }
+  if (raw.unit !== undefined) {
+    if (typeof raw.unit !== 'string' || !UNITS.has(raw.unit)) {
+      throw new RangeError(`${path}.unit must be px, dp or pt`);
+    }
+    if (raw.platform === undefined) {
+      throw new RangeError(`${path}.unit requires an explicit ${path}.platform`);
+    }
+    const expectedUnit = defaultUnitForPlatform(raw.platform as PlatformKind);
+    if (raw.unit !== expectedUnit) {
+      throw new RangeError(`${path}.unit must be ${expectedUnit} for ${raw.platform}`);
+    }
+  }
+  if (!hasExpectation) {
+    throw new RangeError(
+      `${path} must specify at least one of allowedVisualHeights, minVisualHeight or maxVisualHeight`,
+    );
+  }
+}
+
 function parseConventions(raw: unknown, path: string): SiteConventionsSpec | undefined {
-  assertRecordKeys(raw, path, ['drawerActions', 'modalActions', 'formLabels', 'typographyRoles']);
+  assertRecordKeys(raw, path, [
+    'drawerActions',
+    'modalActions',
+    'formLabels',
+    'typographyRoles',
+    'controlHeights',
+  ]);
   let drawerActions: ActionBarConventionRule | undefined;
   let modalActions: ActionBarConventionRule | undefined;
   let formLabels: FormLabelsConventionRule | undefined;
   let typographyRoles: TypographyRoleConventionRule[] | undefined;
+  let controlHeights: ControlHeightConventionRule[] | undefined;
   if (raw.drawerActions !== undefined) {
     validateActionBarConvention(raw.drawerActions, `${path}.drawerActions`);
     drawerActions = raw.drawerActions;
@@ -512,11 +615,25 @@ function parseConventions(raw: unknown, path: string): SiteConventionsSpec | und
       }
     }
   }
+  if (raw.controlHeights !== undefined) {
+    if (!Array.isArray(raw.controlHeights) || raw.controlHeights.length > 128) {
+      throw new TypeError(`${path}.controlHeights must be an array of at most 128 rules`);
+    }
+    if (raw.controlHeights.length > 0) {
+      controlHeights = [];
+      for (let i = 0; i < raw.controlHeights.length; i++) {
+        const entry = raw.controlHeights[i];
+        validateControlHeightConvention(entry, `${path}.controlHeights[${i}]`);
+        controlHeights.push(entry);
+      }
+    }
+  }
   if (
     drawerActions === undefined &&
     modalActions === undefined &&
     formLabels === undefined &&
-    typographyRoles === undefined
+    typographyRoles === undefined &&
+    controlHeights === undefined
   ) {
     return undefined;
   }
@@ -525,6 +642,7 @@ function parseConventions(raw: unknown, path: string): SiteConventionsSpec | und
     ...(modalActions !== undefined ? { modalActions } : {}),
     ...(formLabels !== undefined ? { formLabels } : {}),
     ...(typographyRoles !== undefined ? { typographyRoles } : {}),
+    ...(controlHeights !== undefined ? { controlHeights } : {}),
   };
 }
 

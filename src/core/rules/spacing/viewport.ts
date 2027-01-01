@@ -1,3 +1,4 @@
+import { resolveVisualRect } from '../../evidence/bounds.js';
 import { makeBoxRect, round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
 import {
@@ -158,14 +159,20 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
   // =========================================================================
   // Rule 3: `viewport-margin-asymmetry`
   // =========================================================================
+  // Surfaceless transparent hit wrappers (e.g. 48x48dp icon buttons whose painted icon sits at 16dp)
+  // align visually via `resolveVisualRect`, keeping `hitRect` strictly for touch-target rules.
+  const marginRect = (a: VisualAtom) =>
+    a.hasDistinctSurface === false && a.visualRect ? resolveVisualRect(a).rect : a.rect;
   const isViewportMarginCandidate = (a: VisualAtom): boolean => {
-    if (a.rect.left < 0 || a.rect.right > viewport.width + 0.5 || a.rect.width < 20) return false;
+    const r = marginRect(a);
+    if (r.left < 0 || r.right > viewport.width + 0.5 || r.width < 20) return false;
     if (a.inAsideContainer === true) return false;
     if (a.fixedOverlayGroupId !== undefined) return false;
     if (a.subKind === 'label' || a.subKind === 'nav-link') return false;
     if (
       a.kind === 'control' &&
       a.hasDistinctSurface === false &&
+      !a.visualRect &&
       (a.controlTag === 'icon-button' || (a.rect.width <= 44 && a.rect.height <= 44))
     ) {
       return false;
@@ -184,9 +191,11 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
     let leftMost = pool[0];
     let rightMost = pool[0];
     for (const a of pool) {
-      if (a.rect.left < leftMost.rect.left) leftMost = a;
-      if (a.rect.right > rightMost.rect.right) rightMost = a;
+      if (marginRect(a).left < marginRect(leftMost).left) leftMost = a;
+      if (marginRect(a).right > marginRect(rightMost).right) rightMost = a;
     }
+    const leftMostRect = marginRect(leftMost);
+    const rightMostRect = marginRect(rightMost);
     const sameRow =
       verticalOverlap(leftMost, rightMost) >=
       Math.min(leftMost.rect.height, rightMost.rect.height) * 0.5;
@@ -199,7 +208,7 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
     }
     const edgeRepeats = (atom: VisualAtom, edge: 'left' | 'right') =>
       pool.some(
-        (a) => a.regionId !== atom.regionId && Math.abs(a.rect[edge] - atom.rect[edge]) <= 0.5,
+        (a) => a.regionId !== atom.regionId && Math.abs(marginRect(a)[edge] - marginRect(atom)[edge]) <= 0.5,
       );
     const sharedLayout =
       wideContainers.length > 0 ||
@@ -214,12 +223,12 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
           regions.set(a.regionId, { left: a, right: a });
           continue;
         }
-        if (a.rect.left < bounds.left.rect.left) bounds.left = a;
-        if (a.rect.right > bounds.right.rect.right) bounds.right = a;
+        if (marginRect(a).left < marginRect(bounds.left).left) bounds.left = a;
+        if (marginRect(a).right > marginRect(bounds.right).right) bounds.right = a;
       }
       let widest = 0;
       for (const { left, right } of regions.values()) {
-        const span = right.rect.right - left.rect.left;
+        const span = marginRect(right).right - marginRect(left).left;
         if (span > widest) {
           widest = span;
           leftMost = left;
@@ -230,9 +239,11 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
     if (Boolean(leftMost.inPageHeader) !== Boolean(rightMost.inPageHeader)) {
       return false;
     }
-    const contentSpan = rightMost.rect.right - leftMost.rect.left;
-    const leftMargin = round2(Math.max(0, leftMost.rect.left));
-    const rightMargin = round2(Math.max(0, viewport.width - rightMost.rect.right));
+    const effLeft = marginRect(leftMost);
+    const effRight = marginRect(rightMost);
+    const contentSpan = effRight.right - effLeft.left;
+    const leftMargin = round2(Math.max(0, effLeft.left));
+    const rightMargin = round2(Math.max(0, viewport.width - effRight.right));
     const marginDiff = round2(leftMargin - rightMargin);
     const absMarginDiff = Math.abs(marginDiff);
 
@@ -240,8 +251,8 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
       const leftKinds = new Set<string>();
       const rightKinds = new Set<string>();
       for (const a of pool) {
-        if (Math.abs(a.rect.left - leftMost.rect.left) <= 2) leftKinds.add(a.kind);
-        if (Math.abs(a.rect.right - rightMost.rect.right) <= 2) rightKinds.add(a.kind);
+        if (Math.abs(marginRect(a).left - leftMostRect.left) <= 2) leftKinds.add(a.kind);
+        if (Math.abs(marginRect(a).right - rightMostRect.right) <= 2) rightKinds.add(a.kind);
       }
       const sparseOrHeadingOnly =
         pool.length < 10 || (leftMost.kind === 'heading' && rightMost.kind === 'heading');
@@ -278,8 +289,8 @@ export function checkViewportMarginsAndFlush(session: SpacingEvalSession): void 
           direction: 'horizontal',
           measuredPx: rightMargin,
           expectedPx: leftMargin,
-          highlightRect: makeBoxRect(rightMost.rect.right, bandTop, viewport.width, bandBottom),
-          secondaryRect: makeBoxRect(0, bandTop, leftMost.rect.left, bandBottom),
+          highlightRect: makeBoxRect(effRight.right, bandTop, viewport.width, bandBottom),
+          secondaryRect: makeBoxRect(0, bandTop, effLeft.left, bandBottom),
           unit,
         },
         'viewport-lr',

@@ -116,4 +116,56 @@ export const GUIDELINE_CATALOG = Object.freeze({
       en: 'Applies only to multi-line body prose paragraphs, excluding headings, buttons, and table cells.',
     },
   } as const),
+  'ios-hig-typography-minimum': Object.freeze({
+    ...review, id: 'ios-hig-typography-minimum', platform: 'ios', profile: 'ios-hig',
+    unit: 'pt', reference: 'typography', referenceValue: 11,
+    source: 'https://developer.apple.com/design/human-interface-guidelines/typography',
+    message: {
+      zh: 'iOS 可读字号建议：文本宜 ≥ 11pt，请结合 Apple HIG 与 Dynamic Type 复核。',
+      en: 'Review readable font size on iOS: Apple HIG recommends >= 11pt.',
+    },
+    exceptions: {
+      zh: '不适用于装饰性文字、角标或无实测字号遥测的节点。',
+      en: 'Excludes decorative text, badges, and nodes without measured typography telemetry.',
+    },
+  } as const),
+  'material3-typography-minimum': Object.freeze({
+    ...review, id: 'material3-typography-minimum', platform: 'android', profile: 'material3',
+    unit: 'dp', reference: 'typography', referenceValue: 11,
+    source: 'https://m3.material.io/styles/typography/type-scale-tokens',
+    message: {
+      zh: 'Android Material 3 可读字号建议：文本宜 ≥ 11dp/sp，请结合缩放设置复核。',
+      en: 'Review readable font size on Android: Material 3 recommends >= 11dp/sp.',
+    },
+    exceptions: {
+      zh: '不适用于装饰性文字、角标或无实测字号遥测的节点。',
+      en: 'Excludes decorative text, badges, and nodes without measured typography telemetry.',
+    },
+  } as const),
+  'macos-hig-typography-minimum': Object.freeze({
+    ...review, id: 'macos-hig-typography-minimum', platform: 'macos', profile: 'macos-hig',
+    unit: 'pt', reference: 'typography', referenceValue: 10,
+    source: 'https://developer.apple.com/design/human-interface-guidelines/typography',
+    message: {
+      zh: 'macOS 可读字号建议：拉丁文字宜 ≥ 10pt，中文（CJK）宜 ≥ 11pt，请结合 Apple HIG 复核。',
+      en: 'Review readable font size on macOS: Apple HIG recommends >= 10pt for Latin and >= 11pt for CJK.',
+    },
+    exceptions: {
+      zh: '不适用于装饰性文字、角标或无实测字号遥测的节点。',
+      en: 'Excludes decorative text, badges, and nodes without measured typography telemetry.',
+    },
+  } as const),
+  'inline-control-visual-height-range': Object.freeze({
+    ...review, id: 'inline-control-visual-height-range', platform: 'all', profile: 'auto',
+    unit: 'px', reference: 'controlHeight', referenceValue: 44,
+    source: 'https://m3.material.io/foundations/layout/applying-layout/compact',
+    message: {
+      zh: '单行行内控件可见边框/底色高度超出平台紧凑建议区间；触控热区建议通过透明外扩保持 44pt/48dp，而非撑大可见边框。',
+      en: 'Single-line inline control painted height exceeds the platform compact reference; preserve 44pt/48dp touch area with transparent hit padding instead of inflating visible chrome.',
+    },
+    exceptions: {
+      zh: '不适用于全宽主 CTA、多行输入框/textarea、卡片、纯文本链接或无独立表面的透明按钮。',
+      en: 'Excludes full-width primary CTAs, multi-line inputs/textareas, cards, plain text links, and surfaceless ghost buttons.',
+    },
+  } as const),
 } as const);

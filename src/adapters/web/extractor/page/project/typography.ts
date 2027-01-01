@@ -362,7 +362,7 @@ export function collectTypographySamples(
     ) {
       continue;
     }
-    const { rawText, nodes: directTextNodes } = collectDirectTextNodes(el);
+    const { rawText, nodes: directTextNodes, truncated: directTruncated } = collectDirectTextNodes(el);
     if (!rawText) continue;
     // Skip if ancestor is a decorative tag
     if (getComposedClosest(el, 'code, kbd, pre, samp, svg, [aria-hidden="true"]')) continue;
@@ -374,7 +374,7 @@ export function collectTypographySamples(
     const visibleClip = isVisibleAndInViewport(el, rect, st);
     if (!visibleClip) continue;
 
-    const mixed = checkMixedFontSizes(el, getStyle);
+    const mixed = directTruncated || checkMixedFontSizes(el, getStyle);
     const lineBoxes = measureTextLineBoxes(el, visibleClip, directTextNodes);
     const rawLineHeight = parseLineHeightPx(st);
     const lineHeight =

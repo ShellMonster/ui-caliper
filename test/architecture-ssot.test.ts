@@ -266,7 +266,7 @@ describe('Architecture & SSOT Permanent Guards', () => {
   });
 
   it('guarantees RULE_CATALOG covers 100% of FINDING_RULES and --lang en core labels/descriptions have zero leaked Chinese', () => {
-    expect(FINDING_RULES.length).toBe(49);
+    expect(FINDING_RULES.length).toBe(50);
     const catalogKeys = Object.keys(RULE_CATALOG).sort();
     const expectedKeys = [...FINDING_RULES].sort();
     expect(catalogKeys).toEqual(expectedKeys);

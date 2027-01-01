@@ -73,7 +73,7 @@ describe('independent compact body measurements', () => {
     const result = scan({ guidelines: 'auto' });
     expect(result.guidelines).toMatchObject({
       version: 1, profile: 'material3', state: 'measured',
-      coverage: { eligible: 1, evaluated: 1, skipped: 0, truncated: 0 },
+      coverage: { eligible: 2, evaluated: 1, skipped: 1, truncated: 0 },
       items: [{ id: 'compact-body-margin', measured: { start: 8, end: 8 }, referenceValue: 16,
         basis: 'platform-recommendation', level: 'info', action: 'review', unit: 'dp',
         autoFix: false, affectsScore: false, affectsGate: false }],

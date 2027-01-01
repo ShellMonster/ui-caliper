@@ -3,6 +3,8 @@ import type { SnapshotSafeArea } from '../../core/types/bounds.js';
 import type { VisualAtom } from '../../core/types/atom.js';
 import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import type { LayerMeta } from '../../core/types/scope.js';
+import type { PageDomMeta } from '../../core/types/signals.js';
+import type { TypographySample } from '../../core/types/typography.js';
 import type { NativeCaptureMeasurements } from '../native-bounds-evidence.js';
 import {
   DEFAULT_MAX_NATIVE_TREE_BYTES,
@@ -38,6 +40,9 @@ export interface AndroidParseResult {
   readonly screenSizePx: NonNullable<CaptureSnapshot['screenSizePx']>;
   readonly density: number;
   readonly atoms: VisualAtom[];
+  readonly typographySamples?: readonly TypographySample[];
+  readonly typographyTruncated?: boolean;
+  readonly pageMeta?: PageDomMeta;
   readonly safeArea?: SnapshotSafeArea;
   readonly stats: {
     readonly domNodesVisited: number;

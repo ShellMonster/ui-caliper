@@ -161,6 +161,12 @@ export function resolveVisualRect(atom: VisualAtom): ResolvedAtomBound {
           isExplicit: true,
         };
       }
+      // Disjoint visualRect and visibleRect: fall back to visibleRect (never unclipped off-screen visualRect).
+      return {
+        rect: atom.visibleRect,
+        source: atom.boundsEvidence?.visible,
+        isExplicit: true,
+      };
     }
     return {
       rect: atom.visualRect,

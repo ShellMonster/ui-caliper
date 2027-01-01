@@ -68,7 +68,17 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
     const rect = web ? webTargetRect(hit.rect, viewport, atom.visibleRect) : hit.rect;
     if (!rect || !visible(rect)) continue;
     let skipSubject = false;
-    if (web) {
+    if (platform === 'macos') {
+      const vis = atom.visibleRect;
+      const clippedHalfHidden =
+        vis !== undefined &&
+        hit.rect.width > 0 &&
+        hit.rect.height > 0 &&
+        vis.height < hit.rect.height * 0.5;
+      if (atom.isEdgeHandle === true || atom.tag === 'Splitter' || atom.tag === 'AXSplitter' || clippedHalfHidden) {
+        skipSubject = true;
+      }
+    } else if (web) {
       // Do not evaluate a partially off-screen viewport/scroll sliver as an undersized subject when
       // the control's unclipped layout box is substantially larger (e.g. a 32px tree row showing 1px
       // at the viewport bottom edge or a 20px command row showing 2px at a scroll container edge).
@@ -106,7 +116,7 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
   };
   const small = (r: BoxRect) => Math.min(r.width, r.height) < limit - epsilon(r);
   if (platform === 'macos') {
-    for (const a of targets) if (small(a.rect)) emit(a);
+    for (const a of targets) if (!a.skipSubject && small(a.rect)) emit(a);
     return { items, truncated };
   }
 

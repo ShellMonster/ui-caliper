@@ -122,6 +122,9 @@ export function formatOverlayFindingBadge(f: LayoutFinding, unit: CoordUnit): st
     if (f.rule === 'viewport-edge-flush') {
       return `${f.id} edge-flush:${sm.measuredPx ?? 0}${smUnit}`;
     }
+    if (f.rule === 'column-control-height-inconsistent') {
+      return `${f.id} H:${sm.measuredPx ?? 0}${smUnit} vs ${sm.expectedPx ?? 0}${smUnit} (${sign}${smUnit})`;
+    }
     if (sm.kind === 'overlap') {
       return `${f.id} overlap (${sign}${smUnit})`;
     }

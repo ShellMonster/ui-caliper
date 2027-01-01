@@ -91,7 +91,8 @@ export function isHorizontalRecycler(node: AndroidXmlNode): boolean {
   return false;
 }
 
-export function isAndroidClipContainer(cls: string): boolean {
+export function isAndroidClipContainer(cls: string, scrollable?: string): boolean {
+  if (scrollable === 'true') return true;
   return /(ScrollView|HorizontalScrollView|NestedScrollView|RecyclerView|ListView|GridView|AbsListView|ViewPager|LazyColumn|LazyRow)/i.test(
     cls,
   );

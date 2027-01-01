@@ -1,7 +1,7 @@
 import { CORE_RULE_COPY, type RuleBilingualCopy } from './rule-copy.js';
 import type { FindingAxis, PlatformKind, ReportLang } from './types/base.js';
 
-/** Core L0 rules enabled by default (45 rules). */
+/** Core L0 rules enabled by default (46 rules). */
 export const CORE_FINDING_RULES = [
   // 1. Sparse Pixel Rails & Dimension Alignment (6 rules)
   'x-rail-left-drift',
@@ -50,10 +50,11 @@ export const CORE_FINDING_RULES = [
   'popover-anchor-misalign',
   'popover-anchor-gap',
   'popover-viewport-overflow',
-  // 6. Typography Consistency & Line-Box Integrity (3 rules)
+  // 6. Typography Consistency & Line-Box Integrity (4 rules)
   'peer-font-size-drift',
   'heading-size-inversion',
   'text-line-box-cramped',
+  'column-control-height-inconsistent',
 ] as const;
 
 export type CoreFindingRule = (typeof CORE_FINDING_RULES)[number];
@@ -68,7 +69,7 @@ export const EXTENDED_ONLY_FINDING_RULES = [
 
 export type ExtendedOnlyFindingRule = (typeof EXTENDED_ONLY_FINDING_RULES)[number];
 
-/** Complete canonical L0 rule list (45 core + 4 opt-in extended = 49 rules). */
+/** Complete canonical L0 rule list (46 core + 4 opt-in extended = 50 rules). */
 export const FINDING_RULES = [
   ...CORE_FINDING_RULES,
   ...EXTENDED_ONLY_FINDING_RULES,
@@ -499,7 +500,7 @@ export const RULE_CATALOG: Readonly<Record<FindingRule, RuleDescriptor>> = {
     defaultLimitations: [],
   }),
 
-  // 6. Typography Consistency & Line-Box Integrity (3 rules)
+  // 6. Typography Consistency & Line-Box Integrity (4 rules)
   'peer-font-size-drift': defineRule({
     rule: 'peer-font-size-drift',
     axis: 'size',
@@ -526,6 +527,14 @@ export const RULE_CATALOG: Readonly<Record<FindingRule, RuleDescriptor>> = {
     defaultMeasurement: 'geometry',
     defaultLimitations: [],
     hideSpacingNoteInHtml: true,
+  }),
+  'column-control-height-inconsistent': defineRule({
+    rule: 'column-control-height-inconsistent',
+    axis: 'size',
+    applicablePlatforms: ALL_PLATFORMS,
+    deltaKind: 'unit',
+    defaultMeasurement: 'geometry',
+    defaultLimitations: [],
   }),
 
   // 7. Opt-In Extended Web L0 Rules (--extended-checks)

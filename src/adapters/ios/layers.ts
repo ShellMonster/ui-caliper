@@ -167,6 +167,9 @@ export function parseIosLayersWithRelations(
     {
       viewport: { width: round2(vw), height: round2(vh) },
       atoms: matchedLayerAtoms[0],
+      ...(baseExtracted.typographySamples.length > 0 ? { typographySamples: baseExtracted.typographySamples } : {}),
+      ...(baseExtracted.typographyTruncated ? { typographyTruncated: true } : {}),
+      ...(baseExtracted.separatorRects.length > 0 ? { pageMeta: { separatorRects: baseExtracted.separatorRects } } : {}),
       ...(layoutMargins && { layoutMargins }),
       ...(safeArea ? { safeArea } : {}),
       stats: {
@@ -212,6 +215,9 @@ export function parseIosLayersWithRelations(
     results.push({
       viewport: { width: round2(vw), height: round2(vh) },
       atoms: matchedLayerAtoms[layerIndex],
+      ...(ovExtracted.typographySamples.length > 0 ? { typographySamples: ovExtracted.typographySamples } : {}),
+      ...(ovExtracted.typographyTruncated ? { typographyTruncated: true } : {}),
+      ...(ovExtracted.separatorRects.length > 0 ? { pageMeta: { separatorRects: ovExtracted.separatorRects } } : {}),
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: ovExtracted.domNodesVisited,

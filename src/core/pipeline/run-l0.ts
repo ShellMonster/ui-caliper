@@ -381,6 +381,7 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
     platform,
     unit: unit as TypographyUnit,
     lang,
+    viewportWidth: input.viewport.width,
     scopeId: input.scopeId ?? input.extendedContext?.scopes[0]?.id ?? 'doc:0',
     ...(input.typographySamples !== undefined ? { probeVerdictsOut: input.probeVerdictsOut } : {}),
   });

@@ -1,6 +1,9 @@
 import { round2 } from '../../core/geometry.js';
 import type { VisualAtom } from '../../core/types/atom.js';
 import type { AtomKind } from '../../core/types/base.js';
+import type { BoxRect } from '../../core/types/bounds.js';
+import type { PageDomMeta } from '../../core/types/signals.js';
+import type { TypographySample } from '../../core/types/typography.js';
 import {
   applyNativeElementBounds,
   computeClippedVisibleRect,
@@ -10,6 +13,14 @@ import {
   resolveNativeSafeArea,
   type ClipBounds,
 } from '../native-bounds-evidence.js';
+import {
+  isOccludedByLaterOpaqueSibling,
+  isThinNativeSeparator,
+  MAX_NATIVE_SEPARATOR_RECTS,
+  NativeTypographyCollector,
+  parseAndroidTypographyAttrs,
+  parseNativeColorRgb,
+} from '../native-typography.js';
 import {
   bottomNavDestinations,
   collectDescendantText,
@@ -42,36 +53,25 @@ import { extractAndroidSafeAreaFromRoots, findMainAndroidRoot } from './window.j
 export function extractAndroidSubtreeAtoms(
   roots: readonly AndroidXmlNode[],
   params: {
-    readonly density: number;
-    readonly screenW: number;
-    readonly screenH: number;
-    readonly vw: number;
-    readonly vh: number;
-    readonly maxRowsPerList: number;
-    readonly maxAtoms: number;
-    readonly inOverlayLayer: boolean;
-    readonly skipOverlayRoots?: ReadonlySet<AndroidXmlNode>;
-    readonly allowRootNode?: AndroidXmlNode;
+    readonly density: number; readonly screenW: number; readonly screenH: number;
+    readonly vw: number; readonly vh: number; readonly maxRowsPerList: number;
+    readonly maxAtoms: number; readonly inOverlayLayer: boolean;
+    readonly skipOverlayRoots?: ReadonlySet<AndroidXmlNode>; readonly allowRootNode?: AndroidXmlNode;
   },
 ): {
   readonly atoms: VisualAtom[];
-  readonly domNodesVisited: number;
-  readonly prunedSubtrees: number;
-  readonly virtualItemsSampled: number;
-  readonly samplingTruncated: boolean;
+  readonly typographySamples: readonly TypographySample[];
+  readonly typographyTruncated: boolean;
+  readonly separatorRects: readonly BoxRect[];
+  readonly domNodesVisited: number; readonly prunedSubtrees: number;
+  readonly virtualItemsSampled: number; readonly samplingTruncated: boolean;
 } {
-  const {
-    density,
-    screenW,
-    screenH,
-    vw,
-    vh,
-    maxRowsPerList,
-    maxAtoms,
-    inOverlayLayer,
-    skipOverlayRoots,
-    allowRootNode,
-  } = params;
+  interface InferredHeaderFrame {
+    hasQualifiedHeading: boolean;
+    readonly inferredHeaderAtomIndices: number[];
+    readonly inferredNavAtomIndices: number[];
+  }
+  const { density, screenW, screenH, vw, vh, maxRowsPerList, maxAtoms, inOverlayLayer, skipOverlayRoots, allowRootNode } = params;
   let domNodesVisited = 0;
   let prunedSubtrees = 0;
   let virtualItemsSampled = 0;
@@ -79,29 +79,13 @@ export function extractAndroidSubtreeAtoms(
   let nextRegionId = 1;
   let nextAtomId = 1;
   const atoms: VisualAtom[] = [];
-
-  interface InferredHeaderFrame {
-    hasQualifiedHeading: boolean;
-    readonly inferredHeaderAtomIndices: number[];
-    readonly inferredNavAtomIndices: number[];
-  }
-
+  const typography = new NativeTypographyCollector();
+  const separatorRects: BoxRect[] = [];
   const walk = (
-    node: AndroidXmlNode,
-    path: string,
-    currentRegionId: string,
-    ancestorAtomIds: readonly string[],
-    headerContext: AndroidHeaderContext,
-    inExplicitNav: boolean,
-    parentIsList: boolean,
-    listChildIndex: number,
-    clipBounds: ClipBounds | null,
-    isDestination = false,
-    inInteractiveControl = false,
-    inScrollContainer = false,
-    activeInferredHeaderFrame?: InferredHeaderFrame,
-    activeInferredNavFrame?: InferredHeaderFrame,
-    horizontalScroll = false,
+    node: AndroidXmlNode, path: string, currentRegionId: string, ancestorAtomIds: readonly string[],
+    headerContext: AndroidHeaderContext, inExplicitNav: boolean, parentIsList: boolean, listChildIndex: number,
+    clipBounds: ClipBounds | null, isDestination = false, inInteractiveControl = false, inScrollContainer = false,
+    activeInferredHeaderFrame?: InferredHeaderFrame, activeInferredNavFrame?: InferredHeaderFrame, horizontalScroll = false,
   ) => {
     if (atoms.length >= maxAtoms) {
       samplingTruncated = true;
@@ -150,6 +134,10 @@ export function extractAndroidSubtreeAtoms(
 
     const rect = toDpBoxRect(rawBounds, density);
     if (rect.width < 2 || rect.height < 2) {
+      const earlyText = Boolean((attrs.text ?? '').trim() || (attrs['content-desc'] ?? '').trim());
+      if (isThinNativeSeparator(rect, earlyText) && separatorRects.length < MAX_NATIVE_SEPARATOR_RECTS) {
+        separatorRects.push(rect);
+      }
       prunedSubtrees++;
       return;
     }
@@ -222,12 +210,17 @@ export function extractAndroidSubtreeAtoms(
     let controlTag: VisualAtom['controlTag'];
     let isPillCandidate = false;
     let isWrappedActionLink = false;
+    let isGraphicControl = false;
+    let isCircularControl = false;
+    let hasLeadingIcon = false;
+    let isLeftAlignedContent = false;
     let isolateChildRegion = false;
     let resolvedText = text || contentDesc;
 
     const isCardNode =
       /(CardView|MaterialCardView)/i.test(cls) ||
       (/card/i.test(resId) && node.children.length >= 2);
+    const isToggleWidget = /(Switch|CheckBox|RadioButton|ToggleButton|CompoundButton)$/i.test(cls);
     const isSegmentedNode =
       /(TabLayout|ChipGroup|MaterialButtonToggleGroup|Segmented)/i.test(cls) &&
       rect.height >= 24 &&
@@ -235,13 +228,27 @@ export function extractAndroidSubtreeAtoms(
     const isFieldNode = /(EditText|AutoCompleteTextView|SearchAutoComplete)/i.test(cls);
     const isChipNode = /(Chip)/i.test(cls) && !/(ChipGroup)/i.test(cls);
     const isImageButtonNode = /(ImageButton)/i.test(cls) && !isSegmentedNode;
-    const isButtonNode = /(Button|ImageButton)/i.test(cls) && !isSegmentedNode;
+    const isButtonNode = /(Button|ImageButton)/i.test(cls) && !isSegmentedNode && !isToggleWidget;
     const isImageIconNode = /(ImageView)/i.test(cls) && !isButtonNode;
     const isCheckedTextNode = /(CheckedTextView|MenuItemView|ActionMenuItemView)/i.test(cls);
     const isTextNode =
-      /(TextView)/i.test(cls) && !isButtonNode && !isFieldNode && !isChipNode && !isCheckedTextNode;
+      /(TextView)/i.test(cls) && !isButtonNode && !isFieldNode && !isChipNode && !isCheckedTextNode && !isToggleWidget;
 
-    if (isSegmentedNode) {
+    if (isThinNativeSeparator(rect, Boolean(resolvedText))) {
+      if (separatorRects.length < MAX_NATIVE_SEPARATOR_RECTS) {
+        separatorRects.push(rect);
+      }
+      prunedSubtrees++;
+      return;
+    }
+
+    if (isToggleWidget && rect.width >= 12 && rect.height >= 12 && rect.height <= 72) {
+      kind = 'control';
+      subKind = 'button';
+      controlTag = /CheckBox/i.test(cls) ? 'checkbox' : /RadioButton/i.test(cls) ? 'radio' : 'switch';
+      isGraphicControl = true;
+      isCircularControl = true;
+    } else if (isSegmentedNode) {
       kind = 'control';
       subKind = 'segmented';
     } else if (
@@ -287,8 +294,14 @@ export function extractAndroidSubtreeAtoms(
         kind = 'control';
         subKind = 'button';
         resolvedText = buttonText;
-        if (isSmallIconButton && !isStandardButton) {
+        const hasVisibleText = text.length > 0 || (node.children.length > 0 && Boolean(collectDescendantText(node).text));
+        if (isImageButtonNode && !hasVisibleText) {
+          isGraphicControl = true;
+          isCircularControl = Math.abs(rect.width - rect.height) <= 4;
+        } else if (isSmallIconButton && !isStandardButton) {
           controlTag = 'icon-button';
+          isGraphicControl = true;
+          isCircularControl = Math.abs(rect.width - rect.height) <= 4;
         } else if (isMultilineTextButton || /[\r\n]/.test(resolvedText)) {
           isWrappedActionLink = true;
         } else {
@@ -376,6 +389,12 @@ export function extractAndroidSubtreeAtoms(
           kind = 'control';
           isolateChildRegion = isHostWithStandaloneIcons;
           if (!isDestination) subKind = rect.height <= 40 ? 'pill' : 'button';
+          const hasChildImg = node.children.some((c) => /ImageView/i.test(shortClassName(c.attrs.class)));
+          const hasChildTxt = node.children.some((c) => /TextView/i.test(shortClassName(c.attrs.class)));
+          if (hasChildImg && hasChildTxt) {
+            hasLeadingIcon = true;
+            if (rect.width >= 100) isLeftAlignedContent = true;
+          }
           if (/[\r\n]/.test(resolvedText)) {
             isWrappedActionLink = true;
           } else {
@@ -403,19 +422,32 @@ export function extractAndroidSubtreeAtoms(
       subKind = 'heading';
     }
 
+    const parsedVisualRaw = parseBounds(attrs['visual-bounds']);
+    const visualRect = parsedVisualRaw ? toDpBoxRect(parsedVisualRaw, density) : undefined;
+    const parsedTypo = parseAndroidTypographyAttrs(attrs, density);
+    const visibleRectForTypo = computeClippedVisibleRect(rect, clipBounds);
+    const selectorForNode = resId
+      ? `${cls}#${resId.split('/').pop() ?? resId}`
+      : resolvedText
+        ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
+        : path;
+    const hasBgSurface =
+      attrs.opaque === 'true' ||
+      attrs['is-opaque'] === 'true' ||
+      parseNativeColorRgb(attrs['background-color']) !== undefined ||
+      visualRect !== undefined;
+
+    let emittedAtomId: string | undefined;
     let nextAncestors = ancestorAtomIds;
     if (kind) {
       if (isFullyClippedByBounds(rect, clipBounds)) {
         prunedSubtrees++;
       } else {
         const atomId = `A-${nextAtomId++}`;
-        const selector = resId
-          ? `${cls}#${resId.split('/').pop() ?? resId}`
-          : resolvedText
-            ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
-            : path;
+        emittedAtomId = atomId;
+        const selector = selectorForNode;
         const label = resolvedText ? `${cls} "${resolvedText.slice(0, 28)}"` : cls;
-        const visibleRect = computeClippedVisibleRect(rect, clipBounds);
+        const visibleRect = visibleRectForTypo;
 
         const atomIndex = atoms.length;
         atoms.push({
@@ -431,15 +463,32 @@ export function extractAndroidSubtreeAtoms(
           regionId,
           ancestorAtomIds: [...ancestorAtomIds],
           ...(horizontalScroll ? { horizontalScroll: true } : {}),
+          ...(inScrollContainer && kind === 'control' ? { insideScrollWrapper: true } : {}),
+          ...(attrs.focused === 'true' ? { isActiveElement: true } : {}),
+          ...(isGraphicControl ? { isGraphicControl: true } : {}),
+          ...(isCircularControl ? { isCircularControl: true } : {}),
+          ...(hasLeadingIcon ? { hasLeadingIcon: true } : {}),
+          ...(isLeftAlignedContent ? { isLeftAlignedContent: true } : {}),
+          ...(hasBgSurface || kind === 'card' || subKind === 'field' || subKind === 'segmented'
+            ? { hasDistinctSurface: true }
+            : attrs['has-distinct-surface'] === 'false'
+              ? { hasDistinctSurface: false }
+              : {}),
+          ...(parsedTypo ? { fontSizePx: parsedTypo.fontSize } : {}),
+          ...(parsedTypo?.fontWeight !== undefined ? { fontWeight: parsedTypo.fontWeight } : {}),
+          ...(parsedTypo?.lineHeight !== undefined ? { lineHeightPx: parsedTypo.lineHeight } : {}),
+          ...(parsedTypo?.lineCount !== undefined ? { lineCount: parsedTypo.lineCount } : {}),
           inCardHeader: isHeaderNode,
           inNavContainer: isNavNode || undefined,
-          isPillCandidate: isPillCandidate || undefined,
+          isPillCandidate: isPillCandidate && !isGraphicControl ? true : undefined,
           isWrappedActionLink: isWrappedActionLink || undefined,
           ...(kind === 'control' && !enabled ? { isDisabled: true } : {}),
           rect,
+          ...(visualRect ? { visualRect } : {}),
           ...(visibleRect ? { visibleRect } : {}),
           boundsEvidence: {
             layout: 'accessibility-tree',
+            ...(visualRect ? { visual: 'accessibility-tree' } : {}),
             ...(visibleRect ? { visible: 'accessibility-tree' } : {}),
           },
         });
@@ -456,15 +505,45 @@ export function extractAndroidSubtreeAtoms(
       }
     }
 
+    if (parsedTypo && !isFullyClippedByBounds(rect, clipBounds) && (resolvedText || subKind === 'field')) {
+      typography.push({
+        typography: parsedTypo,
+        source: 'native-bridge',
+        unit: 'dp',
+        atomId: emittedAtomId,
+        rect,
+        visualRect,
+        visibleRect: visibleRectForTypo,
+        selector: selectorForNode,
+        label: resolvedText || cls,
+        tag: cls,
+        regionId,
+        groupContainerId: path.slice(0, Math.max(0, path.lastIndexOf('/'))) || 'root',
+        subKind,
+        controlTag,
+        inNavContainer: isNavNode,
+        inOverlay: inOverlayLayer,
+        inCard: ancestorAtomIds.length > 0,
+        inCardHeader: isHeaderNode,
+        hasDistinctSurface: hasBgSurface ? true : attrs['has-distinct-surface'] === 'false' ? false : undefined,
+        isSelected: attrs.selected === 'true',
+        isDisabled: !enabled,
+        isGraphicControl,
+      });
+    }
+
     const thisIsList = isListContainerClass(cls);
     const childHorizontalScroll =
       horizontalScroll ||
       /HorizontalScrollView|ViewPager|LazyRow/i.test(cls) ||
       (/RecyclerView/i.test(cls) && isHorizontalRecycler(node));
     const childClipBounds =
-      isAndroidClipContainer(cls) && clipBounds ? intersectClipBounds(clipBounds, rect) : clipBounds;
+      isAndroidClipContainer(cls, attrs.scrollable) && clipBounds
+        ? intersectClipBounds(clipBounds, rect)
+        : clipBounds;
     const nextInScrollContainer =
       inScrollContainer ||
+      attrs.scrollable === 'true' ||
       thisIsList ||
       /(ScrollView|NestedScrollView|HorizontalScrollView)/i.test(cls);
     const childRegionId = isolateChildRegion ? `reg-${nextRegionId++}` : regionId;
@@ -476,13 +555,36 @@ export function extractAndroidSubtreeAtoms(
       isNavNode && !isHeaderNode && !inOverlayLayer
         ? bottomNavDestinations(node.children, density, screenW, screenH)
         : undefined;
+    // Generic draw-order opaque sibling occlusion pruning (never hardcodes component names)
+    const occludedChildren = new Set<AndroidXmlNode>();
+    const laterOpaqueRects: BoxRect[] = [];
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i];
+      const cb = parseBounds(child.attrs.bounds);
+      const childRect = cb ? toDpBoxRect(cb, density) : undefined;
+      if (childRect && laterOpaqueRects.length > 0 && isOccludedByLaterOpaqueSibling(childRect, laterOpaqueRects)) {
+        occludedChildren.add(child);
+        prunedSubtrees++;
+        continue;
+      }
+      if (
+        childRect &&
+        (child.attrs.opaque === 'true' ||
+          child.attrs['is-opaque'] === 'true' ||
+          parseNativeColorRgb(child.attrs['background-color']) !== undefined)
+      ) {
+        laterOpaqueRects.push(childRect);
+      }
+    }
     for (let i = 0; i < node.children.length; i++) {
       if (atoms.length >= maxAtoms) {
         samplingTruncated = true;
         break;
       }
+      const child = node.children[i];
+      if (occludedChildren.has(child)) continue;
       walk(
-        node.children[i],
+        child,
         `${path}/${cls}[${i}]`,
         childRegionId,
         nextAncestors,
@@ -491,7 +593,7 @@ export function extractAndroidSubtreeAtoms(
         thisIsList,
         i,
         childClipBounds,
-        destinations?.has(node.children[i]),
+        destinations?.has(child),
         nextInInteractiveControl,
         nextInScrollContainer,
         nextInferredHeaderFrame,
@@ -524,7 +626,16 @@ export function extractAndroidSubtreeAtoms(
     walk(roots[i], `/${i}`, 'reg-root', [], 'none', false, false, 0, viewportClip);
   }
 
-  return { atoms, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated };
+  return {
+    atoms,
+    typographySamples: typography.samples,
+    typographyTruncated: typography.truncated,
+    separatorRects,
+    domNodesVisited,
+    prunedSubtrees,
+    virtualItemsSampled,
+    samplingTruncated,
+  };
 }
 
 export interface PreparedAndroidParseContext {
@@ -649,11 +760,16 @@ export function parseAndroidUiAutomatorXml(
     extractAndroidSafeAreaFromRoots(roots, screenW, screenH, density),
   );
 
+  const pageMeta: PageDomMeta | undefined =
+    extracted.separatorRects.length > 0 ? { separatorRects: extracted.separatorRects } : undefined;
   return {
     viewport: { width: vw, height: vh },
     screenSizePx: { width: screenW, height: screenH },
     density,
     atoms,
+    ...(extracted.typographySamples.length > 0 ? { typographySamples: extracted.typographySamples } : {}),
+    ...(extracted.typographyTruncated ? { typographyTruncated: true } : {}),
+    ...(pageMeta ? { pageMeta } : {}),
     ...(safeArea ? { safeArea } : {}),
     stats: {
       domNodesVisited: extracted.domNodesVisited,

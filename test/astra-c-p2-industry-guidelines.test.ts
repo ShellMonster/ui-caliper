@@ -98,16 +98,19 @@ describe('measured Android hit bounds', () => {
   });
   it('records independent skips and combines both measured rules with a shared cap', () => {
     const unknown = [button('x', 20), { ...hit('b', 74), boundsEvidence: { hit: 'heuristic-default' as const } }];
-    expect(android(...unknown)).toMatchObject({ state: 'measured', items: [], coverage: { evaluated: 1, skipped: 1 },
-      ruleSkips: [{ ruleId: 'android-touch-target-spacing', skipReason: 'missing-measured-hit-rect' }] });
+    expect(android(...unknown)).toMatchObject({ state: 'measured', items: [], coverage: { evaluated: 1, skipped: 2 },
+      ruleSkips: [
+        { ruleId: 'android-touch-target-spacing', skipReason: 'missing-measured-hit-rect' },
+        { ruleId: 'material3-typography-minimum', skipReason: 'missing-typography-telemetry' },
+      ] });
     const pairs = Array.from({ length: 24 }, (_, i) => hit('t' + i, 20 + (i % 4) * 54, 50 + Math.floor(i / 4) * 54));
     const both = scan('android', [...cards(), ...pairs], { enableSpacingRules: false }).guidelines!;
-    expect(both.coverage).toMatchObject({ evaluated: 2, skipped: 0, truncated: 19 });
+    expect(both.coverage).toMatchObject({ evaluated: 2, skipped: 1, truncated: 19 });
     expect(both.items).toHaveLength(20);
     expect(both.items[0].id).toBe('compact-body-margin');
     expect(both.items[1].id).toBe('android-touch-target-spacing');
     const only = scan('android', pairs).guidelines!;
-    expect(only).toMatchObject({ state: 'measured', coverage: { evaluated: 1, skipped: 1 } });
+    expect(only).toMatchObject({ state: 'measured', coverage: { evaluated: 1, skipped: 2 } });
     expect(only.items[0].id).toBe('android-touch-target-spacing');
     expect(scan('android', pairs.map(({ hitRect, ...a }) => a)).guidelines)
       .toMatchObject({ state: 'skipped', items: [], skipReason: 'missing-measured-hit-rect' });
@@ -156,7 +159,7 @@ for (const platform of ['web', 'ios', 'android', 'macos'] as const) {
     const options = { layoutMargins, guidelines: ({ web: 'web-wcag', ios: 'ios-hig', android: 'material3', macos: 'macos-hig' } as const)[platform] };
     const off = scan(platform, atoms, { guidelines: 'off' }, { lang: 'en' });
     const on = scan(platform, atoms, options, { lang: 'en' });
-    expect(Object.keys(RULE_CATALOG)).toHaveLength(49);
+    expect(Object.keys(RULE_CATALOG)).toHaveLength(50);
     expect(off).not.toHaveProperty('guidelines');
     expect(on.findings).toStrictEqual(off.findings);
     expect(on.metrics).toEqual(off.metrics);

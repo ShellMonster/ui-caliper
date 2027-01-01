@@ -3,6 +3,13 @@ import type { VisualAtom } from '../../../core/types/atom.js';
 import type { AtomKind } from '../../../core/types/base.js';
 import type { BoxRect } from '../../../core/types/bounds.js';
 import type { ContainerOverflowSignal, PageDomMeta } from '../../../core/types/signals.js';
+import type { TypographySample } from '../../../core/types/typography.js';
+import {
+  isOccludedByLaterOpaqueSibling,
+  isThinNativeSeparator,
+  MAX_NATIVE_SEPARATOR_RECTS,
+  NativeTypographyCollector,
+} from '../../native-typography.js';
 import {
   getParserRedactedNodeCount,
   hasUnredactedMacOSNodeContent,
@@ -298,6 +305,8 @@ export function extractMacOSAtoms(
   options: Omit<MacOSAdaptOptions, 'screenshotPng' | 'target'> = {},
 ): {
   readonly atoms: VisualAtom[];
+  readonly typographySamples: readonly TypographySample[];
+  readonly typographyTruncated: boolean;
   readonly clippedNodes: MacOSClippedNodeEvidence[];
   readonly pageMeta: PageDomMeta;
   readonly adapterRedactedNodeCount: number;
@@ -324,6 +333,8 @@ export function extractMacOSAtoms(
 
   const window = response.window;
   const atoms: VisualAtom[] = [];
+  const typography = new NativeTypographyCollector();
+  const separatorRects: BoxRect[] = [];
   const clippedNodes: MacOSClippedNodeEvidence[] = [];
   const containerOverflows: ContainerOverflowSignal[] = [];
   const seenNodeIds = new Set<string>();
@@ -431,8 +442,14 @@ export function extractMacOSAtoms(
 
     const rect = geometryRectMode === 'unclipped' ? node.frameLocalPt : node.clippedLocalPt;
     const hasPositiveArea = rect.width > 0 && rect.height > 0;
+    const isSplitter = node.role === 'AXSplitter';
+    if (hasPositiveArea && (isSplitter || isThinNativeSeparator(rect, Boolean(safeText)))) {
+      if (separatorRects.length < MAX_NATIVE_SEPARATOR_RECTS) {
+        separatorRects.push(rect);
+      }
+    }
     const mapping =
-      hasPositiveArea && !(ctx.insideInteractiveOwner && node.roleCategory === 'text')
+      hasPositiveArea && !isSplitter && !(ctx.insideInteractiveOwner && node.roleCategory === 'text')
         ? classifyAtomMapping(
             node,
             ctx.inListContainer,
@@ -442,10 +459,29 @@ export function extractMacOSAtoms(
 
     let nextAncestors = ctx.ancestorAtomIds;
     let nextInsideInteractiveOwner = ctx.insideInteractiveOwner;
+    let emittedAtomId: string | undefined;
+    const visualRect = node.visualFrameLocalPt ?? undefined;
+    const typo = !shouldRedact && node.typography ? node.typography : undefined;
 
-    if (mapping) {
+    if (isSplitter && hasPositiveArea && atoms.length < maxAtoms) {
+      atoms.push({
+        id: `macos-${node.id}`,
+        kind: 'control',
+        subKind: 'button',
+        tag: shortRole(node.role),
+        label: displayLabel,
+        selector,
+        ...(node.identifier ? { testId: node.identifier } : {}),
+        regionId: nextRegionId,
+        ancestorAtomIds: ctx.ancestorAtomIds,
+        directParentId: ctx.directParentId,
+        isEdgeHandle: true,
+        rect,
+      });
+    } else if (mapping) {
       if (atoms.length < maxAtoms) {
         const atomId = `macos-${node.id}`;
+        emittedAtomId = atomId;
         const atom: VisualAtom = {
           id: atomId,
           kind: mapping.kind,
@@ -461,13 +497,29 @@ export function extractMacOSAtoms(
           ...(nextInPageHeader ? { inPageHeader: true } : {}),
           ...(nextInNavContainer ? { inNavContainer: true } : {}),
           ...(nextInAsideContainer ? { inAsideContainer: true } : {}),
+          ...(ctx.inListContainer && mapping.kind === 'control' ? { insideScrollWrapper: true } : {}),
+          ...(node.focused ? { isActiveElement: true } : {}),
           ...(mapping.controlTag ? { controlTag: mapping.controlTag } : {}),
           ...(mapping.hasDistinctSurface !== undefined
             ? { hasDistinctSurface: mapping.hasDistinctSurface }
-            : {}),
+            : visualRect
+              ? { hasDistinctSurface: true }
+              : {}),
           ...(mapping.isLeftAlignedContent ? { isLeftAlignedContent: true } : {}),
           ...(mapping.kind === 'control' && !node.enabled ? { isDisabled: true } : {}),
+          ...(typo ? { fontSizePx: typo.fontSize } : {}),
+          ...(typo?.fontWeight !== undefined ? { fontWeight: typo.fontWeight } : {}),
+          ...(typo?.lineHeight !== undefined ? { lineHeightPx: typo.lineHeight } : {}),
+          ...(typo?.lineCount !== undefined ? { lineCount: typo.lineCount } : {}),
           rect,
+          ...(visualRect ? { visualRect } : {}),
+          ...(node.clippedLocalPt.width < node.frameLocalPt.width - 0.5 ||
+          node.clippedLocalPt.height < node.frameLocalPt.height - 0.5
+            ? { visibleRect: node.clippedLocalPt }
+            : {}),
+          ...(visualRect
+            ? { boundsEvidence: { layout: 'accessibility-tree', visual: 'accessibility-tree' } }
+            : {}),
         };
         atoms.push(atom);
         nextAncestors = [...ctx.ancestorAtomIds, atomId];
@@ -477,6 +529,37 @@ export function extractMacOSAtoms(
       } else {
         adapterAtomsTruncated = true;
       }
+    }
+
+    if (typo && hasPositiveArea && (safeText || mapping?.subKind === 'field')) {
+      typography.push({
+        typography: typo,
+        source: 'ax-attributed',
+        unit: 'pt',
+        atomId: emittedAtomId,
+        rect,
+        visualRect,
+        visibleRect:
+          node.clippedLocalPt.width < node.frameLocalPt.width - 0.5 ||
+          node.clippedLocalPt.height < node.frameLocalPt.height - 0.5
+            ? node.clippedLocalPt
+            : undefined,
+        selector,
+        label: safeText ?? displayLabel,
+        tag: shortRole(node.role),
+        regionId: nextRegionId,
+        groupContainerId: ctx.directParentId,
+        subKind: mapping?.subKind,
+        controlTag: mapping?.controlTag,
+        inNavContainer: nextInNavContainer,
+        inAsideContainer: nextInAsideContainer,
+        inOverlay: node.roleCategory === 'overlay',
+        inCard: ctx.ancestorAtomIds.length > 0,
+        inCardHeader: nextInPageHeader,
+        hasDistinctSurface: mapping?.hasDistinctSurface ?? (visualRect ? true : undefined),
+        isSelected: node.selected === true,
+        isDisabled: !node.enabled,
+      });
     }
 
     if (shouldRedact) {
@@ -495,7 +578,19 @@ export function extractMacOSAtoms(
     };
 
     let sampledRows = 0;
+    const occludedChildren = new Set<MacOSAXNodeSnapshot>();
+    const laterOpaqueRects: BoxRect[] = [];
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i];
+      const cr = geometryRectMode === 'unclipped' ? child.frameLocalPt : child.clippedLocalPt;
+      if (cr.width > 0 && cr.height > 0 && laterOpaqueRects.length > 0 && isOccludedByLaterOpaqueSibling(cr, laterOpaqueRects)) {
+        occludedChildren.add(child);
+        continue;
+      }
+      if (child.isOpaque && cr.width > 0 && cr.height > 0) laterOpaqueRects.push(cr);
+    }
     for (const child of node.children) {
+      if (occludedChildren.has(child)) continue;
       if (isListNode && (child.role === 'AXRow' || child.role === 'AXCell')) {
         if (sampledRows >= maxRowsPerList) {
           rowsTruncated = true;
@@ -522,10 +617,13 @@ export function extractMacOSAtoms(
   const pageMeta: PageDomMeta = {
     ...(hasDockedSidebar ? { hasDockedSidebar: true } : {}),
     ...(containerOverflows.length > 0 ? { containerOverflows } : {}),
+    ...(separatorRects.length > 0 ? { separatorRects } : {}),
   };
 
   return {
     atoms,
+    typographySamples: typography.samples,
+    typographyTruncated: typography.truncated,
     clippedNodes,
     pageMeta,
     adapterRedactedNodeCount,

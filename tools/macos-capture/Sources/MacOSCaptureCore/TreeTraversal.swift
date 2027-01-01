@@ -61,10 +61,14 @@ public protocol AXNodeSource {
     func loadChildrenBatch(offset: Int, maxCount: Int) -> [any AXNodeSource]
     /// Applies remaining AX IPC messaging timeout to live accessibility elements before reads.
     func applyMessagingTimeout(seconds: Float)
+    /// Optional bounded typography probe (only invoked when node is NOT redacted; numbers only).
+    var typography: AXTypographySnapshot? { get }
 }
 
 public extension AXNodeSource {
     func childCount() -> Int? { nil }
+
+    var typography: AXTypographySnapshot? { nil }
 
     func loadChildrenBatch(offset: Int, maxCount: Int) -> [any AXNodeSource] {
         guard offset == 0, maxCount > 0 else { return [] }
@@ -372,18 +376,21 @@ public enum TreeTraverser {
             let emittedTitle: String?
             let emittedLabel: String?
             let emittedValue: String?
+            let emittedTypography: AXTypographySnapshot?
             let didRedact: Bool
             if redact {
-                // Prune leakable text attributes at read time without invoking AX value/title/label getters.
+                // Prune leakable text attributes at read time without invoking AX value/title/label/typography getters.
                 emittedTitle = nil
                 emittedLabel = nil
                 emittedValue = nil
+                emittedTypography = nil
                 didRedact = true
                 redactedValueCount += 1
             } else {
                 emittedTitle = node.title
                 emittedLabel = node.label
                 emittedValue = node.value
+                emittedTypography = node.typography
                 didRedact = false
             }
 
@@ -506,6 +513,8 @@ public enum TreeTraverser {
                 frameGlobalPt: globalFrame,
                 frameLocalPt: localFrame,
                 clippedLocalPt: clippedLocal,
+                visualFrameLocalPt: nil,
+                typography: emittedTypography,
                 isClippedByWindow: !isRoot && GeometryMath.isClipped(localFrame, by: windowLocalBounds),
                 inTitlebar: isTitlebarChrome,
                 inToolbar: isToolbarChrome,

@@ -126,6 +126,8 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
     const typoCraft = evaluateTypographyCraftAdvisories({
       samples: input.typographySamples,
       surface: surfaceInfo.surface,
+      platform: input.platform,
+      viewportWidth: input.viewportWidth,
       passedProofs: scopedProofs,
       lang,
     });

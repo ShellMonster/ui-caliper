@@ -91,7 +91,16 @@ export function checkMobileSafeAreaAndTouchTargets(session: SpacingEvalSession):
           'top',
         );
       }
-      if (bottomEdge && bottomInset > 0 && atom.rect.bottom > viewport.height - bottomInset + 1) {
+      if (
+        bottomEdge &&
+        bottomInset > 0 &&
+        atom.rect.bottom > viewport.height - bottomInset + 1 &&
+        !(
+          atom.insideScrollWrapper === true &&
+          atom.rect.top < viewport.height - bottomInset &&
+          Boolean(atom.visibleRect && atom.visibleRect.height < atom.rect.height - 1)
+        )
+      ) {
         const safeBottomY = round2(viewport.height - bottomInset);
         const intrusion = round2(atom.rect.bottom - safeBottomY);
         const bottomIsInferred = !bottomEdge.confirmed;
