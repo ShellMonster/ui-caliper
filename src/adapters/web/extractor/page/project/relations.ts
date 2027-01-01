@@ -242,7 +242,15 @@ export function createRelationResolvers(
     if (!form) return undefined;
     let fid = formIds.get(form);
     if (!fid) {
-      fid = `form-${nextFormNum++}`;
+      const idAttr = form.getAttribute('id')?.trim();
+      const nameAttr = form.getAttribute('name')?.trim();
+      const ariaLabel = form.getAttribute('aria-label')?.trim();
+      const testId = form.getAttribute('data-testid')?.trim();
+      if (idAttr) fid = `form#${idAttr.slice(0, 64)}`;
+      else if (nameAttr) fid = `form[name="${nameAttr.slice(0, 64)}"]`;
+      else if (ariaLabel) fid = `form[aria-label="${ariaLabel.slice(0, 64)}"]`;
+      else if (testId) fid = `form[data-testid="${testId.slice(0, 64)}"]`;
+      else fid = `form-${nextFormNum++}`;
       formIds.set(form, fid);
     }
     return fid;

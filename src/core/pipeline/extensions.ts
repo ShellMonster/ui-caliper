@@ -527,6 +527,7 @@ export function runExtensionsStage(
       mode: advisoryMode,
       workspace: input.workspaceFacts,
       typographySamples: l0.typographySamples,
+      retainedAtoms: l0.retainedAtoms,
       passedProofs,
       viewKey: input.viewKey ?? input.extendedContext?.key.effective,
       scopeId: input.scopeId ?? input.extendedContext?.scopes[0]?.id,

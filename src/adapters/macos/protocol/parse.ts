@@ -170,7 +170,8 @@ function assertObjectWithinMaxBytes(value: unknown, maxBytes: number): void {
         addBytes(2);
         for (let i = 0; i < obj.length; i++) {
           if (i > 0) addBytes(1);
-          const item = obj[i];
+          const desc = Object.getOwnPropertyDescriptor(obj, String(i));
+          const item = desc && 'value' in desc ? desc.value : undefined;
           if (item === undefined || typeof item === 'function' || typeof item === 'symbol') {
             addBytes(4);
           } else {

@@ -419,8 +419,7 @@ export async function measureView(
         }
       : undefined;
 
-  const probeVerdictsOut: ProbeVerdict[] | undefined =
-    extendedChecks || opticalV2 || Boolean(extracted.typographySamples?.length) ? [] : undefined;
+  const probeVerdictsOut: ProbeVerdict[] = [];
 
   const viewKey = `${safeEffectiveUrl}|${viewport.id}|${observationKey.scheme}|fold:${observationKey.fold}|${layer?.id ?? 'base'}`;
   const scopeId = extracted.scopes?.[0]?.id ?? 'doc:0';

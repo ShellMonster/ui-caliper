@@ -22,7 +22,14 @@ function matchesControlRole(sampleRole: string, ruleRole: string): boolean {
 
 function atomRoleForControlHeight(atom: VisualAtom): string {
   if (atom.subKind === 'segmented' || atom.controlTag === 'segmented') return 'segmented-tab';
-  if (atom.controlTag === 'select' || atom.role === 'combobox') return 'select';
+  if (
+    atom.controlTag === 'select' ||
+    atom.controlTag === 'combobox' ||
+    atom.role === 'combobox' ||
+    /^(select|spinner|axpopupbutton|axcombobox|popupbutton|picker|pickerwheel)$/i.test(atom.tag)
+  ) {
+    return 'select';
+  }
   if (atom.subKind === 'field') return 'field-value';
   if (atom.subKind === 'button' || atom.controlTag === 'button') {
     return atom.hasDistinctSurface === false ? 'button-ghost' : 'button-solid';

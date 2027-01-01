@@ -194,8 +194,17 @@ export function extractIosSubtreeAtoms(
           kind = 'control';
           subKind = 'field';
         } else if (
+          /^(PopUpButton|Picker|PickerWheel)$/i.test(shortType) &&
+          rect.height >= 20 &&
+          rect.height <= 68 &&
+          rect.width >= 24
+        ) {
+          kind = 'control';
+          subKind = 'button';
+          controlTag = 'select';
+        } else if (
           inOverlayLayer &&
-          /^(MenuItem|MenuButton|PopUpButton)$/i.test(shortType) &&
+          /^(MenuItem|MenuButton)$/i.test(shortType) &&
           rect.height >= 16 &&
           rect.height <= 68 &&
           rect.width >= 24
@@ -273,6 +282,11 @@ export function extractIosSubtreeAtoms(
           : path;
       const visibleRectForTypo = computeClippedVisibleRect(rect, clipBounds);
       const directParentId = path.slice(0, Math.max(0, path.lastIndexOf('/'))) || 'root';
+      // Single source of truth for atom & TypographySample surface evidence (prevents L0/L1/L3 contradiction).
+      const hasDistinctSurface: boolean | undefined =
+        node.isOpaque || kind === 'card' || subKind === 'field' || subKind === 'segmented'
+          ? true
+          : undefined;
       if (kind) {
         if (isFullyClippedByBounds(rect, clipBounds)) {
           prunedSubtrees++;
@@ -299,9 +313,7 @@ export function extractIosSubtreeAtoms(
             ...(isGraphicControl ? { isGraphicControl: true } : {}),
             ...(isCircularControl ? { isCircularControl: true } : {}),
             ...(hasLeadingIcon ? { hasLeadingIcon: true } : {}),
-            ...(node.isOpaque || kind === 'card' || subKind === 'field' || subKind === 'segmented'
-              ? { hasDistinctSurface: true }
-              : {}),
+            ...(hasDistinctSurface !== undefined ? { hasDistinctSurface } : {}),
             ...(node.typography ? { fontSizePx: node.typography.fontSize } : {}),
             ...(node.typography?.fontWeight !== undefined ? { fontWeight: node.typography.fontWeight } : {}),
             ...(node.typography?.lineHeight !== undefined ? { lineHeightPx: node.typography.lineHeight } : {}),
@@ -343,7 +355,7 @@ export function extractIosSubtreeAtoms(
           inOverlay: inOverlayLayer,
           inCard: ancestorAtomIds.length > 0,
           inCardHeader: isHeaderNode,
-          hasDistinctSurface: node.visualFrame || node.isOpaque ? true : undefined,
+          hasDistinctSurface,
           isSelected: node.selected,
           isDisabled: !node.enabled,
           isGraphicControl,

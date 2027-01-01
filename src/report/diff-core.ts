@@ -28,6 +28,7 @@ import {
   isTruncatedLabelSuffix,
   sameSyntheticAtom,
   verifyHeadingPairAnchorProof,
+  verifySameColumnGroupProof,
 } from './diff-helpers.js';
 
 export type DiffStatus = 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
@@ -702,11 +703,13 @@ export function diffSlotFindings(params: {
           const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
           const sameColumnGroupOk =
             f.rule !== 'column-control-height-inconsistent' ||
-            Boolean(
-              beforeVerdict?.container &&
-                afterVerdict?.container &&
-                beforeVerdict.container === afterVerdict.container,
-            );
+            verifySameColumnGroupProof({
+              beforeContainer: beforeVerdict?.container,
+              afterContainer: afterVerdict?.container,
+              afterAnchorContainer: targetScope
+                ? b.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.anchor.selector}`)?.container
+                : undefined,
+            });
           const pairAnchorProofOk =
             f.rule !== 'heading-size-inversion' ||
             anchorKey === subjectKey ||

@@ -44,13 +44,26 @@ function unitToPlatform(unit: TypographySample['unit']): PlatformKind {
  */
 export function evaluateTypographyCraftAdvisories(params: {
   readonly samples: readonly TypographySample[] | undefined;
+  readonly retainedAtoms?: readonly VisualAtom[];
   readonly surface?: SurfaceKind;
   readonly platform?: PlatformKind;
   readonly viewportWidth?: number;
   readonly passedProofs?: readonly SpecExemptionProof[];
   readonly lang?: ReportLang;
 }): CraftEvalResult {
-  const { samples, surface, platform, viewportWidth = 1280, passedProofs, lang = 'en' } = params;
+  const {
+    samples,
+    retainedAtoms,
+    surface,
+    platform,
+    viewportWidth = 1280,
+    passedProofs,
+    lang = 'en',
+  } = params;
+  const atomById = new Map<string, VisualAtom>();
+  if (retainedAtoms) {
+    for (const a of retainedAtoms) atomById.set(a.id, a);
+  }
   const items: CraftAdvisoryItem[] = [];
   const skips: { id: CraftAdvisoryId; reason: string }[] = [];
   let evaluatedCount = 0;
@@ -217,13 +230,13 @@ export function evaluateTypographyCraftAdvisories(params: {
         },
         viewportWidth,
       );
+      const matchedAtom = s.atomId ? atomById.get(s.atomId) : undefined;
       const isMulti = isMultiLineControlAtom({
-        tag: /(?:^|[\s>+~#.])textarea\b|axtextarea|edittext.*multiline/i.test(s.selector)
-          ? 'textarea'
-          : s.role === 'field-value'
-            ? 'input'
-            : 'button',
-        lineCount: s.lineCount,
+        tag: matchedAtom?.tag ?? '',
+        controlTag: matchedAtom?.controlTag,
+        role: matchedAtom?.role,
+        lineCount: s.lineCount ?? matchedAtom?.lineCount,
+        wrappedLineCount: matchedAtom?.wrappedLineCount,
       });
       const evalRes = evaluateInlineControlBloat({
         platform: effectivePlatform,

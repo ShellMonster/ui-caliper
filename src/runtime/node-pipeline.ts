@@ -9,6 +9,7 @@ import type { RailGridAnalysis } from '../core/types/analysis.js';
 import type { ReportLang } from '../core/types/base.js';
 import type { AnalyzerOptions } from '../core/types/config.js';
 import type { FindingCropArtifact, LayoutFinding } from '../core/types/l0/finding.js';
+import type { ProbeVerdict } from '../core/types/l0/extensions.js';
 import type { CaptureSnapshot } from '../core/types/analysis.js';
 import type { OpticalOcclusionOverflow } from '../core/types/paint.js';
 import type { PageScanResult } from '../core/types/scan.js';
@@ -96,6 +97,7 @@ export async function analyzeCaptureSnapshot(
   const png = snapshot.rawScreenshotPng;
   const decodedImage = png ? framePixels(options)?.get(png) ?? decodePng(png) : undefined;
   const resolvedLang = normalizeReportLang(options.lang ?? options.analyzerOptions?.lang);
+  const probeVerdictsOut: ProbeVerdict[] = [];
 
   let analysis = analyzeAtomsAndOptical({
     atoms: snapshot.atoms,
@@ -113,6 +115,7 @@ export async function analyzeCaptureSnapshot(
     stats: snapshot.stats,
     decodedScreenshot: decodedImage,
     analyzerOptions: options.analyzerOptions,
+    probeVerdictsOut,
     spacingOptions: options.spacingOptions,
     checkPillOptical: options.checkPillOptical ?? true,
     pillOpticalOptions: options.pillOpticalOptions,
@@ -199,6 +202,7 @@ export async function analyzeCaptureSnapshot(
     layer: snapshot.layer,
     viewport: snapshot.viewport,
     analysis,
+    ...(probeVerdictsOut.length > 0 ? { probeVerdicts: probeVerdictsOut } : {}),
     screenshotPath,
     crops,
     ...(reportWriteErrors.length ? { reportWriteErrors } : {}),

@@ -1,5 +1,6 @@
 import type { LayoutDirection, PlatformKind, ReportLang } from '../types/base.js';
 import type { PixelImage } from '../png-codec.js';
+import type { VisualAtom } from '../types/atom.js';
 import type { TypographySample } from '../types/typography.js';
 import type {
   AdvisoryItemBase,
@@ -240,6 +241,7 @@ export interface AnalyzeAdvisoriesInput {
   readonly styles?: StandardsStyleFacts;
   readonly workspace?: StandardsWorkspaceFacts;
   readonly typographySamples?: readonly TypographySample[];
+  readonly retainedAtoms?: readonly VisualAtom[];
   /** Already-decoded frame image (borrowed read-only; L3 never requests extra screenshots). */
   readonly pixels?: PixelImage;
   /** Verified passed L2 proofs used for narrow sample exemption before recomputing signals. */

@@ -1,4 +1,5 @@
 import { round2 } from '../core/geometry.js';
+import { buildSpatialIndex, querySpatialBounded } from '../core/spatial-index.js';
 import {
   classifyTextScript,
   classifyTypographyRole,
@@ -43,6 +44,19 @@ export function readOwnDataProp(obj: Record<string, unknown>, key: string): unkn
   const desc = Object.getOwnPropertyDescriptor(obj, key);
   if (!desc || !('value' in desc)) return undefined;
   return desc.value;
+}
+
+export function ownStringAttr(attrs: Readonly<Record<string, string>>, key: string): string | undefined {
+  const v = readOwnDataProp(attrs as Record<string, unknown>, key);
+  return typeof v === 'string' ? v : undefined;
+}
+
+export function parseNativeAlpha(raw: string | undefined): number {
+  if (raw === undefined) return 1;
+  const t = raw.trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t)) return 0;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 0;
 }
 
 function parseStrictFinite(raw: unknown): number | undefined {
@@ -95,9 +109,15 @@ function parseIntInRange(
 /** Parses `#RGB`, `#RRGGBB`, `#AARRGGBB`, or `[r,g,b]` into RGB tuple (skips transparent alpha <= 2). */
 export function parseNativeColorRgb(raw: unknown): readonly [number, number, number] | undefined {
   if (Array.isArray(raw) && raw.length >= 3) {
-    const r = raw[0];
-    const g = raw[1];
-    const b = raw[2];
+    const d0 = Object.getOwnPropertyDescriptor(raw, '0');
+    const d1 = Object.getOwnPropertyDescriptor(raw, '1');
+    const d2 = Object.getOwnPropertyDescriptor(raw, '2');
+    if (!d0 || !('value' in d0) || !d1 || !('value' in d1) || !d2 || !('value' in d2)) {
+      return undefined;
+    }
+    const r = d0.value;
+    const g = d1.value;
+    const b = d2.value;
     if (
       typeof r === 'number' && typeof g === 'number' && typeof b === 'number' &&
       Number.isInteger(r) && Number.isInteger(g) && Number.isInteger(b) &&
@@ -491,50 +511,70 @@ export function isOccludedByLaterOpaqueSibling(
 
 const MAX_OCCLUSION_CHECKS_PER_CHILD = 32;
 
+export interface SiblingOcclusionEntry {
+  readonly rect: BoxRect | undefined;
+  readonly opaque: boolean;
+  readonly visible: boolean;
+  /** Optional platform draw order (e.g. Android `drawing-order`); defaults to array index. */
+  readonly drawOrder?: number;
+}
+
 /**
- * O(N log N) sweep-window occlusion check across siblings in a single container.
+ * O(N log N) STR R-Tree spatial-indexed occlusion check across siblings in a single container.
  * A sibling `occluder` can prune `target` ONLY when:
- * - `occluder` is explicitly visible AND fully opaque (`alpha === 1`),
- * - `occluder` has strictly HIGHER draw order (`occluder.index > target.index`),
+ * - `occluder` is explicitly visible AND fully opaque (`alpha === 1`, no translucent bg),
+ * - `occluder` has strictly HIGHER draw order (`drawOrder > target.drawOrder`, or equal drawOrder with later index),
+ * - `occluder` intersects `target` on BOTH X and Y axes (remote-X opaque siblings never consume quota),
  * - `occluder` covers >= 99% of `target` (never prunes partial 96% overlap).
  */
-export function findOccludedSiblingIndices(
-  siblings: readonly { readonly rect: BoxRect | undefined; readonly opaque: boolean; readonly visible: boolean }[],
-): Set<number> {
+export function findOccludedSiblingIndices(siblings: readonly SiblingOcclusionEntry[]): Set<number> {
   const occluded = new Set<number>();
-  const opaqueList: Array<{ readonly idx: number; readonly rect: BoxRect }> = [];
+  interface IndexedSibling {
+    readonly idx: number;
+    readonly drawOrder: number;
+    readonly rect: BoxRect;
+  }
+  const opaqueList: IndexedSibling[] = [];
+  const targets: IndexedSibling[] = [];
   for (let i = 0; i < siblings.length; i++) {
     const s = siblings[i];
-    if (s.visible && s.opaque && s.rect && s.rect.width > 0 && s.rect.height > 0) {
-      opaqueList.push({ idx: i, rect: s.rect });
-    }
+    if (!s.visible || !s.rect || s.rect.width <= 0 || s.rect.height <= 0) continue;
+    const entry: IndexedSibling = { idx: i, drawOrder: s.drawOrder ?? i, rect: s.rect };
+    targets.push(entry);
+    if (s.opaque) opaqueList.push(entry);
   }
   if (opaqueList.length === 0) return occluded;
 
-  const targets: Array<{ readonly idx: number; readonly rect: BoxRect }> = [];
-  for (let i = 0; i < siblings.length; i++) {
-    const s = siblings[i];
-    if (s.visible && s.rect && s.rect.width > 0 && s.rect.height > 0) {
-      targets.push({ idx: i, rect: s.rect });
-    }
-  }
-  opaqueList.sort((a, b) => a.rect.top - b.rect.top || b.idx - a.idx);
-  targets.sort((a, b) => a.rect.top - b.rect.top || a.idx - b.idx);
+  const spatial = buildSpatialIndex(
+    opaqueList.map((o) => ({
+      minX: o.rect.left,
+      minY: o.rect.top,
+      maxX: o.rect.right,
+      maxY: o.rect.bottom,
+      orderKey: o.idx,
+      value: o,
+    })),
+  );
 
-  let activeStart = 0;
   for (let ti = 0; ti < targets.length; ti++) {
     const target = targets[ti];
     const tRect = target.rect;
-    while (activeStart < opaqueList.length && opaqueList[activeStart].rect.bottom < tRect.top - 0.5) {
-      activeStart++;
-    }
     const area = tRect.width * tRect.height;
-    let checked = 0;
-    for (let oi = activeStart; oi < opaqueList.length; oi++) {
-      const occ = opaqueList[oi];
-      if (occ.rect.top > tRect.bottom + 0.5) break;
-      if (occ.idx <= target.idx) continue;
-      checked++;
+    const q = querySpatialBounded(
+      spatial,
+      tRect.left - 0.5,
+      tRect.top - 0.5,
+      tRect.right + 0.5,
+      tRect.bottom + 0.5,
+      { maxResults: MAX_OCCLUSION_CHECKS_PER_CHILD },
+    );
+    for (let qi = 0; qi < q.items.length; qi++) {
+      const occ = q.items[qi];
+      if (occ.idx === target.idx) continue;
+      const higherOrder =
+        occ.drawOrder > target.drawOrder ||
+        (occ.drawOrder === target.drawOrder && occ.idx > target.idx);
+      if (!higherOrder) continue;
       const s = occ.rect;
       if (
         (s.left <= tRect.left + 0.5 &&
@@ -549,7 +589,6 @@ export function findOccludedSiblingIndices(
         occluded.add(target.idx);
         break;
       }
-      if (checked >= MAX_OCCLUSION_CHECKS_PER_CHILD) break;
     }
   }
   return occluded;

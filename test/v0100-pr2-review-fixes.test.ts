@@ -741,6 +741,7 @@ describe('PR 2 Blind-Review Fixes (15 Blockers)', () => {
     ];
     const res = evaluateTypographyCraftAdvisories({
       samples,
+      retainedAtoms: [makeAtom('ta1', { tag: 'textarea', subKind: 'field', rect: makeBoxRect(20, 200, 300, 320) })],
       platform: 'android',
       viewportWidth: 390,
       lang: 'en',

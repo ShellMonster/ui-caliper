@@ -54,6 +54,8 @@ export interface PageScanResult {
   readonly layer?: LayerMeta;
   readonly viewport: ViewportPreset;
   readonly analysis: RailGridAnalysis;
+  /** Per-target witness verdicts produced by extended checks and column-control-height rules (for diffScanFindings). */
+  readonly probeVerdicts?: readonly ProbeVerdict[];
   /** Geometry is available, but reliable pixel sampling was unavailable. */
   readonly opticalSkipReason?: 'backdrop' | 'layer-isolation-failed' | 'pixel-limit-exceeded' | 'screenshot-failed';
   readonly screenshotPath?: string;
@@ -94,8 +96,6 @@ export interface ScanView extends PageScanResult {
   readonly imageErrors?: readonly string[];
   /** Structured v2 configuration, slot, and session-partition provenance for comparability & diffing. */
   readonly provenance?: ViewProvenance;
-  /** Present only when extended checks produce per-target witness verdicts (for diffScanFindings). */
-  readonly probeVerdicts?: readonly ProbeVerdict[];
   /** Present only in enhanced coverage mode when a view is classified as unscorable. */
   readonly unscorableReason?: UnscorableReason;
   readonly foldIndex?: number;

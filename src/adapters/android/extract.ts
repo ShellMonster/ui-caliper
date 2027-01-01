@@ -19,7 +19,9 @@ import {
   isThinNativeSeparator,
   MAX_NATIVE_SEPARATOR_RECTS,
   NativeTypographyCollector,
+  ownStringAttr,
   parseAndroidTypographyAttrs,
+  parseNativeAlpha,
 } from '../native-typography.js';
 import {
   bottomNavDestinations,
@@ -225,6 +227,7 @@ export function extractAndroidSubtreeAtoms(
       /(TabLayout|ChipGroup|MaterialButtonToggleGroup|Segmented)/i.test(cls) &&
       rect.height >= 24 &&
       rect.height <= 60;
+    const isSpinnerWidget = /(?:Spinner)$/i.test(cls);
     const isFieldNode = /(EditText|AutoCompleteTextView|SearchAutoComplete)/i.test(cls);
     const isChipNode = /(Chip)/i.test(cls) && !/(ChipGroup)/i.test(cls);
     const isImageButtonNode = /(ImageButton)/i.test(cls) && !isSegmentedNode;
@@ -232,7 +235,7 @@ export function extractAndroidSubtreeAtoms(
     const isImageIconNode = /(ImageView)/i.test(cls) && !isButtonNode;
     const isCheckedTextNode = /(CheckedTextView|MenuItemView|ActionMenuItemView)/i.test(cls);
     const isTextNode =
-      /(TextView)/i.test(cls) && !isButtonNode && !isFieldNode && !isChipNode && !isCheckedTextNode && !isToggleWidget;
+      /(TextView)/i.test(cls) && !isButtonNode && !isFieldNode && !isChipNode && !isCheckedTextNode && !isToggleWidget && !isSpinnerWidget;
 
     if (isThinNativeSeparator(rect, Boolean(resolvedText))) {
       if (separatorRects.length < MAX_NATIVE_SEPARATOR_RECTS) {
@@ -242,7 +245,11 @@ export function extractAndroidSubtreeAtoms(
       return;
     }
 
-    if (isToggleWidget && rect.width >= 12 && rect.height >= 12 && rect.height <= 72) {
+    if (isSpinnerWidget && rect.width >= 24 && rect.height >= 20 && rect.height <= 72) {
+      kind = 'control';
+      subKind = 'button';
+      controlTag = 'select';
+    } else if (isToggleWidget && rect.width >= 12 && rect.height >= 12 && rect.height <= 72) {
       kind = 'control';
       subKind = 'button';
       controlTag = /CheckBox/i.test(cls) ? 'checkbox' : /RadioButton/i.test(cls) ? 'radio' : 'switch';
@@ -422,7 +429,7 @@ export function extractAndroidSubtreeAtoms(
       subKind = 'heading';
     }
 
-    const parsedVisualRaw = parseBounds(attrs['visual-bounds']);
+    const parsedVisualRaw = parseBounds(ownStringAttr(attrs, 'visual-bounds'));
     const visualRect = parsedVisualRaw ? toDpBoxRect(parsedVisualRaw, density) : undefined;
     const parsedTypo = parseAndroidTypographyAttrs(attrs, density);
     const visibleRectForTypo = computeClippedVisibleRect(rect, clipBounds);
@@ -432,10 +439,18 @@ export function extractAndroidSubtreeAtoms(
       : resolvedText
         ? `${cls}[text="${resolvedText.slice(0, 32)}"]`
         : path;
+    const nodeAlpha = parseNativeAlpha(ownStringAttr(attrs, 'alpha'));
     const hasBgSurface =
-      attrs.opaque === 'true' ||
-      attrs['is-opaque'] === 'true' ||
-      isExplicitlyOpaqueNativeColor(attrs['background-color']);
+      nodeAlpha >= 1 &&
+      (ownStringAttr(attrs, 'opaque') === 'true' ||
+        ownStringAttr(attrs, 'is-opaque') === 'true' ||
+        isExplicitlyOpaqueNativeColor(ownStringAttr(attrs, 'background-color')));
+    const explicitDistinctSurface =
+      hasBgSurface || kind === 'card' || subKind === 'field' || subKind === 'segmented'
+        ? true
+        : ownStringAttr(attrs, 'has-distinct-surface') === 'false'
+          ? false
+          : undefined;
 
     let emittedAtomId: string | undefined;
     let nextAncestors = ancestorAtomIds;
@@ -470,11 +485,7 @@ export function extractAndroidSubtreeAtoms(
           ...(isCircularControl ? { isCircularControl: true } : {}),
           ...(hasLeadingIcon ? { hasLeadingIcon: true } : {}),
           ...(isLeftAlignedContent ? { isLeftAlignedContent: true } : {}),
-          ...(hasBgSurface || kind === 'card' || subKind === 'field' || subKind === 'segmented'
-            ? { hasDistinctSurface: true }
-            : attrs['has-distinct-surface'] === 'false'
-              ? { hasDistinctSurface: false }
-              : {}),
+          ...(explicitDistinctSurface !== undefined ? { hasDistinctSurface: explicitDistinctSurface } : {}),
           ...(parsedTypo ? { fontSizePx: parsedTypo.fontSize } : {}),
           ...(parsedTypo?.fontWeight !== undefined ? { fontWeight: parsedTypo.fontWeight } : {}),
           ...(parsedTypo?.lineHeight !== undefined ? { lineHeightPx: parsedTypo.lineHeight } : {}),
@@ -526,7 +537,7 @@ export function extractAndroidSubtreeAtoms(
         inOverlay: inOverlayLayer,
         inCard: ancestorAtomIds.length > 0,
         inCardHeader: isHeaderNode,
-        hasDistinctSurface: hasBgSurface ? true : attrs['has-distinct-surface'] === 'false' ? false : undefined,
+        hasDistinctSurface: explicitDistinctSurface,
         isSelected: attrs.selected === 'true',
         isDisabled: !enabled,
         isGraphicControl,
@@ -556,17 +567,26 @@ export function extractAndroidSubtreeAtoms(
       isNavNode && !isHeaderNode && !inOverlayLayer
         ? bottomNavDestinations(node.children, density, screenW, screenH)
         : undefined;
-    // Generic O(N log N) draw-order opaque sibling occlusion pruning (alpha === 1, >= 99% coverage)
+    // Generic O(N log N) spatial-indexed occlusion pruning respecting Android `drawing-order` and `alpha === 1`
     const occludedIndices = findOccludedSiblingIndices(
-      node.children.map((child) => {
-        const cb = parseBounds(child.attrs.bounds);
+      node.children.map((child, idx) => {
+        const ca = child.attrs;
+        const cb = parseBounds(ownStringAttr(ca, 'bounds'));
+        const rawOrder = ownStringAttr(ca, 'drawing-order');
+        const drawOrder = rawOrder !== undefined && /^\d+$/.test(rawOrder.trim()) ? Number(rawOrder.trim()) : idx;
+        const childAlpha = parseNativeAlpha(ownStringAttr(ca, 'alpha'));
+        const bgColor = ownStringAttr(ca, 'background-color');
+        const bgBlocksOpaque = bgColor !== undefined && !isExplicitlyOpaqueNativeColor(bgColor);
         return {
           rect: cb ? toDpBoxRect(cb, density) : undefined,
-          visible: child.attrs['visible-to-user'] !== 'false',
+          visible: ownStringAttr(ca, 'visible-to-user') !== 'false',
+          drawOrder,
           opaque:
-            child.attrs.opaque === 'true' ||
-            child.attrs['is-opaque'] === 'true' ||
-            isExplicitlyOpaqueNativeColor(child.attrs['background-color']),
+            childAlpha >= 1 &&
+            !bgBlocksOpaque &&
+            (ownStringAttr(ca, 'opaque') === 'true' ||
+              ownStringAttr(ca, 'is-opaque') === 'true' ||
+              isExplicitlyOpaqueNativeColor(bgColor)),
         };
       }),
     );

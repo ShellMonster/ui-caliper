@@ -151,6 +151,18 @@ export function verifyHeadingPairAnchorProof(params: {
   return true;
 }
 
+export function verifySameColumnGroupProof(params: {
+  readonly beforeContainer?: string;
+  readonly afterContainer?: string;
+  readonly afterAnchorContainer?: string;
+}): boolean {
+  const { beforeContainer: bC, afterContainer: aC, afterAnchorContainer } = params;
+  if (!bC || !aC) return false;
+  const isEphemeral = /(?:^|\|)form-\d+$/.test(bC) || /(?:^|\|)form-\d+$/.test(aC);
+  if (!isEphemeral) return bC === aC;
+  return Boolean(afterAnchorContainer && afterAnchorContainer === aC);
+}
+
 export function extractChangeSlotMeta(sampleView: ScanView): {
   readonly colorScheme?: 'light' | 'dark';
   readonly foldIndex?: number;
