@@ -6,6 +6,7 @@ import {
   applyNativeElementBoundsAcrossLayers,
   resolveNativeSafeArea,
 } from '../native-bounds-evidence.js';
+import { collectNativeTransientChromeOcclusions } from '../native-chrome-occlusion.js';
 import type { NativeLayerOcclusionNode } from '../native-layer-occlusions.js';
 import { extractIosSubtreeAtoms, prepareIosParseContext } from './extract.js';
 import {
@@ -164,6 +165,29 @@ export function parseIosLayersWithRelations(
   );
   const baseParsePruned = Math.max(0, parsePrunedSubtrees - topLevelOverlayPruned);
 
+  const transientChromeOcclusions = collectNativeTransientChromeOcclusions({
+    baseAtoms: matchedLayerAtoms[0],
+    overlays: overlays
+      .filter((ov) => ov.surfaceRect !== undefined)
+      .map((ov, idx) => ({
+        kind: ov.kind,
+        label: ov.label,
+        selector: ov.node.name || ov.node.type || `overlay-${idx + 1}`,
+        rect: ov.surfaceRect!,
+        sameFrameVerified: true,
+      })),
+    viewport: { width: round2(vw), height: round2(vh) },
+  });
+  const basePageMeta =
+    baseExtracted.separatorRects.length > 0 || transientChromeOcclusions.length > 0
+      ? {
+          ...(baseExtracted.separatorRects.length > 0
+            ? { separatorRects: baseExtracted.separatorRects }
+            : {}),
+          ...(transientChromeOcclusions.length > 0 ? { transientChromeOcclusions } : {}),
+        }
+      : undefined;
+
   const results: IosLayerParseResult[] = [
     {
       viewport: { width: round2(vw), height: round2(vh) },
@@ -171,7 +195,7 @@ export function parseIosLayersWithRelations(
       atoms: matchedLayerAtoms[0],
       ...(baseExtracted.typographySamples.length > 0 ? { typographySamples: baseExtracted.typographySamples } : {}),
       ...(baseExtracted.typographyTruncated ? { typographyTruncated: true } : {}),
-      ...(baseExtracted.separatorRects.length > 0 ? { pageMeta: { separatorRects: baseExtracted.separatorRects } } : {}),
+      ...(basePageMeta ? { pageMeta: basePageMeta } : {}),
       ...(layoutMargins && { layoutMargins }),
       ...(safeArea ? { safeArea } : {}),
       stats: {

@@ -52,6 +52,34 @@ export interface OccludedControlSignal {
   readonly reason: 'sticky-header' | 'fixed-overlay' | 'stacking-context';
 }
 
+export interface TransientBannerSidecar {
+  readonly selector: string;
+  readonly label: string;
+  readonly rect: BoxRect;
+  readonly role?: string;
+  readonly pointerEventsNone?: boolean;
+}
+
+export interface TransientChromeOcclusion {
+  readonly bannerSelector: string;
+  readonly bannerLabel: string;
+  readonly bannerRect: BoxRect;
+  readonly chromeSelector: string;
+  readonly chromeLabel: string;
+  readonly chromeAtomId?: string;
+  readonly chromeKind: 'bottom-bar' | 'top-bar' | 'fab';
+  readonly chromeRect: BoxRect;
+  readonly overlapRect: BoxRect;
+  readonly overlapRatio: number;
+  readonly overlapDepthPx: number;
+  readonly visuallyOccluded: boolean;
+  readonly hitIntercepted: boolean;
+  readonly hitRaysTested?: number;
+  readonly hitRaysIntercepted?: number;
+  readonly sameFrameVerified: boolean;
+  readonly message?: string;
+}
+
 export interface PageDomMeta {
   readonly direction?: LayoutDirection;
   readonly contentPane?: BoxRect;
@@ -81,4 +109,8 @@ export interface PageDomMeta {
   readonly watermarksIsolated?: number;
   /** Visible visual separator/divider rects (`<hr>`, `[role="separator"]`, or thin 1-4px divider lines) used to split sibling gap groups. */
   readonly separatorRects?: readonly BoxRect[];
+  /** Bounded sidecar of pruned non-modal transient banners/toasts (never injected into `atoms[]`). */
+  readonly transientBanners?: readonly TransientBannerSidecar[];
+  /** Same-frame non-modal transient overlay occlusions over persistent bottom bar / top bar / FAB chrome. */
+  readonly transientChromeOcclusions?: readonly TransientChromeOcclusion[];
 }

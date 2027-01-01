@@ -119,12 +119,73 @@ export interface ControlHeightConventionRule {
   readonly unit?: CoordUnit;
 }
 
+export interface SiblingSpacingConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope?: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly axis?: 'horizontal' | 'vertical';
+  readonly allowedGaps?: readonly number[];
+  readonly minGap?: number;
+  readonly maxGap?: number;
+  readonly minSeparatorClearance?: number;
+  readonly tolerance?: number;
+  readonly unit?: CoordUnit;
+}
+
+export interface MaxTextLinesConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope?: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly role?: TypographySemanticRole | string;
+  readonly maxLines: number;
+}
+
+export type SafeAreaEdgeName = 'top' | 'bottom' | 'left' | 'right';
+
+export interface EdgeToEdgeSurfaceConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly edges: readonly SafeAreaEdgeName[];
+  readonly tolerance?: number;
+  readonly unit?: CoordUnit;
+}
+
+export interface DarkSurfaceSlotConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly forbidLightBackground?: true;
+  readonly maxLuminance?: number;
+  readonly maxWhitePatchRatio?: number;
+}
+
+export interface EqualWidthGroupConventionRule {
+  readonly id?: string;
+  readonly platform?: PlatformKind;
+  readonly scope?: LayoutScope;
+  readonly width?: LayoutWidthRange;
+  readonly role?: string;
+  readonly minGroupSize?: number;
+  readonly tolerance?: number;
+  readonly unit?: CoordUnit;
+}
+
 export interface SiteConventionsSpec {
   readonly drawerActions?: ActionBarConventionRule;
   readonly modalActions?: ActionBarConventionRule;
   readonly formLabels?: FormLabelsConventionRule;
   readonly typographyRoles?: readonly TypographyRoleConventionRule[];
   readonly controlHeights?: readonly ControlHeightConventionRule[];
+  readonly siblingSpacing?: readonly SiblingSpacingConventionRule[];
+  readonly maxTextLines?: readonly MaxTextLinesConventionRule[];
+  readonly edgeToEdgeSurfaces?: readonly EdgeToEdgeSurfaceConventionRule[];
+  readonly darkSurfaceSlots?: readonly DarkSurfaceSlotConventionRule[];
+  readonly equalWidthGroups?: readonly EqualWidthGroupConventionRule[];
 }
 
 export type TokenViolation = Readonly<{
@@ -155,7 +216,18 @@ export interface PassedSpecProof {
   readonly ruleId: string;
   readonly atomIds: readonly string[];
   readonly state: 'passed';
-  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius' | 'fontSize' | 'controlHeight';
+  readonly fact:
+    | 'start'
+    | 'end'
+    | 'brandColor'
+    | 'borderRadius'
+    | 'fontSize'
+    | 'controlHeight'
+    | 'siblingSpacing'
+    | 'maxTextLines'
+    | 'edgeToEdgeSurface'
+    | 'darkSurfaceSlot'
+    | 'equalWidth';
   readonly value: number | string;
 }
 

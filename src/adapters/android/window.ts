@@ -188,6 +188,9 @@ export function detectAndroidOverlayKind(
   ) {
     return { kind: 'dropdown', label: text || cls };
   }
+  if (/(SnackbarLayout|Snackbar|Toast)/i.test(fullCls)) {
+    return { kind: 'popover', label: text || 'Snackbar' };
+  }
   if (/(BottomSheet)/i.test(fullCls) || /(bottom_sheet|design_bottom_sheet)/i.test(resId)) {
     return { kind: 'sheet', label: text || 'BottomSheet' };
   }

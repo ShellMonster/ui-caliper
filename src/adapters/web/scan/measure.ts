@@ -8,6 +8,7 @@ import { mergeDynamicComparisonResults } from '../../../core/dynamic/compare.js'
 import type { FocusProbeEvaluation } from '../../../core/dynamic/focus.js';
 import type { LockShiftComparison } from '../../../core/dynamic/lock-shift.js';
 import type { ResponsiveSweepAnalysis } from '../../../core/dynamic/sweep.js';
+import type { ThemeSwitchComparison } from '../../../core/dynamic/theme-regression.js';
 import { normalizeReportLang } from '../../../core/i18n.js';
 import { validateAdvisoryProfileOption } from '../../../core/options-validation.js';
 import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
@@ -55,6 +56,7 @@ export interface PostBaselineDynamicResult {
   readonly focusEvaluations?: readonly FocusProbeEvaluation[];
   readonly focusReferences?: readonly FocusReadabilityReferenceItem[];
   readonly responsiveSweep?: ResponsiveSweepAnalysis;
+  readonly themeSwitch?: ThemeSwitchComparison;
 }
 
 export interface ExtractViewV2Flags {
@@ -92,8 +94,10 @@ export interface MeasureEnhancedMeta {
   readonly focusEvaluations?: readonly FocusProbeEvaluation[];
   readonly focusReferences?: readonly FocusReadabilityReferenceItem[];
   readonly responsiveSweep?: ResponsiveSweepAnalysis;
+  readonly themeSwitch?: ThemeSwitchComparison;
   readonly focusProbeEnabled?: boolean;
   readonly responsiveSweepEnabled?: boolean;
+  readonly themeSwitchProbeEnabled?: boolean;
   readonly lockShift?: LockShiftComparison;
   readonly enableComparisons?: boolean;
   readonly forceProvenance?: boolean;
@@ -197,6 +201,9 @@ export function buildViewProvenance(
     ...(enhanced?.focusProbeEnabled || enhanced?.focusEvaluations ? { focusProbe: true } : {}),
     ...(enhanced?.responsiveSweepEnabled || enhanced?.responsiveSweep
       ? { responsiveSweep: true }
+      : {}),
+    ...(enhanced?.themeSwitchProbeEnabled || enhanced?.themeSwitch
+      ? { themeSwitchProbe: true }
       : {}),
     ...(options.rootCause ? { rootCause: true } : {}),
     advisories: advisoriesMode,
@@ -458,6 +465,7 @@ export async function measureView(
       ...(enhanced?.focusEvaluations ? { focusEvaluations: enhanced.focusEvaluations } : {}),
       ...(enhanced?.focusReferences ? { focusReferences: enhanced.focusReferences } : {}),
       ...(enhanced?.responsiveSweep ? { responsiveSweep: enhanced.responsiveSweep } : {}),
+      ...(enhanced?.themeSwitch ? { themeSwitch: enhanced.themeSwitch } : {}),
       ...(enhanced?.enableComparisons ? { enableComparisons: true } : {}),
       ...(enhanced?.colorScheme ? { colorScheme: enhanced.colorScheme } : {}),
       ...(extracted.typographySamples !== undefined
@@ -572,10 +580,13 @@ export async function measureView(
     postDynamic = await enhanced.runAfterBaselineCapture();
     if (postDynamic) {
       const nextComparisons =
-        postDynamic.focusEvaluations !== undefined || postDynamic.responsiveSweep !== undefined
+        postDynamic.focusEvaluations !== undefined ||
+        postDynamic.responsiveSweep !== undefined ||
+        postDynamic.themeSwitch !== undefined
           ? mergeDynamicComparisonResults(analysis.comparisons, {
               focusEvaluations: postDynamic.focusEvaluations,
               responsiveSweep: postDynamic.responsiveSweep,
+              themeSwitch: postDynamic.themeSwitch,
               lockShift: enhanced.lockShift,
             })
           : analysis.comparisons;
@@ -599,6 +610,7 @@ export async function measureView(
         ...(postDynamic.focusEvaluations ? { focusEvaluations: postDynamic.focusEvaluations } : {}),
         ...(postDynamic.focusReferences ? { focusReferences: postDynamic.focusReferences } : {}),
         ...(postDynamic.responsiveSweep ? { responsiveSweep: postDynamic.responsiveSweep } : {}),
+        ...(postDynamic.themeSwitch ? { themeSwitch: postDynamic.themeSwitch } : {}),
       }
     : enhanced;
 
@@ -608,6 +620,7 @@ export async function measureView(
     rootCause ||
     effectiveEnhanced?.focusProbeEnabled === true ||
     effectiveEnhanced?.responsiveSweepEnabled === true ||
+    effectiveEnhanced?.themeSwitchProbeEnabled === true ||
     coverageMode === 'enhanced' ||
     advisoriesMode === 'craft' ||
     advisoriesMode === 'ai-slop' ||
@@ -618,6 +631,7 @@ export async function measureView(
     (effectiveEnhanced?.totalFolds !== undefined && effectiveEnhanced.totalFolds > 1) ||
     effectiveEnhanced?.focusEvaluations !== undefined ||
     effectiveEnhanced?.responsiveSweep !== undefined ||
+    effectiveEnhanced?.themeSwitch !== undefined ||
     effectiveEnhanced?.readOnlyCdp === true;
 
   const sessionFingerprint = isEnhancedOrExtended

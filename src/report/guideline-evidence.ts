@@ -56,6 +56,11 @@ export function formatGuidelineEvidence(
     if (m.fontSize !== undefined) parts.push(`${en ? 'Font' : '字号'} ${m.fontSize}${unit}`);
     if (m.ratio !== undefined) parts.push(`${m.ratio}x`);
     parts.push(`${en ? 'Reference' : '参考上限'} <=${referenceValue}${unit}`);
+  } else if (item.reference === 'accessibleName') {
+    parts.push(
+      item.selectors.join(' / '),
+      en ? 'Accessible name: empty' : '无障碍名称: 空',
+    );
   } else if ('selectors' in item && Array.isArray(item.selectors)) {
     const m = item.measured;
     const bounds = m.bounds === 'layout' ? (en ? 'Layout fallback' : '布局框回退')

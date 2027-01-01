@@ -1,0 +1,279 @@
+import { defaultUnitForPlatform } from '../../evidence/confidence.js';
+import {
+  assertNonNegativeFinite,
+  assertRecordKeys,
+  assertSpecName,
+  assertSpecPlatform,
+  assertSpecScope,
+  assertSpecWidthRange,
+} from '../../spec-validation.js';
+import type { PlatformKind } from '../../types/base.js';
+import type {
+  DarkSurfaceSlotConventionRule,
+  EdgeToEdgeSurfaceConventionRule,
+  EqualWidthGroupConventionRule,
+  MaxTextLinesConventionRule,
+  SafeAreaEdgeName,
+  SiblingSpacingConventionRule,
+} from './types.js';
+
+const UNITS: ReadonlySet<string> = new Set(['px', 'dp', 'pt']);
+const VALID_EDGES: ReadonlySet<string> = new Set(['top', 'bottom', 'left', 'right']);
+const VALID_EQUAL_WIDTH_ROLES: ReadonlySet<string> = new Set([
+  'field',
+  'field-value',
+  'select',
+  'combobox',
+  'button',
+  'button-solid',
+  'button-ghost',
+  'segmented-tab',
+]);
+
+function validateOptionalUnit(
+  raw: Record<string, unknown>,
+  path: string,
+): void {
+  if (raw.unit === undefined) return;
+  if (typeof raw.unit !== 'string' || !UNITS.has(raw.unit)) {
+    throw new RangeError(`${path}.unit must be px, dp or pt`);
+  }
+  if (raw.platform === undefined) {
+    throw new RangeError(`${path}.unit requires an explicit ${path}.platform`);
+  }
+  const expected = defaultUnitForPlatform(raw.platform as PlatformKind);
+  if (raw.unit !== expected) {
+    throw new RangeError(`${path}.unit must be ${expected} for ${raw.platform}`);
+  }
+}
+
+export function validateSiblingSpacingConvention(
+  raw: unknown,
+  path: string,
+): asserts raw is SiblingSpacingConventionRule {
+  assertRecordKeys(raw, path, [
+    'id',
+    'platform',
+    'scope',
+    'width',
+    'axis',
+    'allowedGaps',
+    'minGap',
+    'maxGap',
+    'minSeparatorClearance',
+    'tolerance',
+    'unit',
+  ]);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  if (raw.axis !== undefined && raw.axis !== 'horizontal' && raw.axis !== 'vertical') {
+    throw new RangeError(`${path}.axis must be "horizontal" or "vertical"`);
+  }
+
+  let hasExpectation = false;
+  if (raw.allowedGaps !== undefined) {
+    if (!Array.isArray(raw.allowedGaps) || raw.allowedGaps.length === 0 || raw.allowedGaps.length > 64) {
+      throw new RangeError(`${path}.allowedGaps must be a non-empty array of at most 64 numbers`);
+    }
+    for (let i = 0; i < raw.allowedGaps.length; i++) {
+      const v = raw.allowedGaps[i];
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 512) {
+        throw new RangeError(`${path}.allowedGaps[${i}] must be a finite number in [0, 512]`);
+      }
+    }
+    hasExpectation = true;
+  }
+  if (raw.minGap !== undefined) {
+    if (typeof raw.minGap !== 'number' || !Number.isFinite(raw.minGap) || raw.minGap < 0 || raw.minGap > 512) {
+      throw new RangeError(`${path}.minGap must be a finite number in [0, 512]`);
+    }
+    hasExpectation = true;
+  }
+  if (raw.maxGap !== undefined) {
+    if (typeof raw.maxGap !== 'number' || !Number.isFinite(raw.maxGap) || raw.maxGap < 0 || raw.maxGap > 512) {
+      throw new RangeError(`${path}.maxGap must be a finite number in [0, 512]`);
+    }
+    hasExpectation = true;
+  }
+  if (
+    raw.minGap !== undefined &&
+    raw.maxGap !== undefined &&
+    (raw.minGap as number) > (raw.maxGap as number)
+  ) {
+    throw new RangeError(`${path}.minGap must not exceed maxGap`);
+  }
+  if (raw.minSeparatorClearance !== undefined) {
+    if (
+      typeof raw.minSeparatorClearance !== 'number' ||
+      !Number.isFinite(raw.minSeparatorClearance) ||
+      raw.minSeparatorClearance < 0 ||
+      raw.minSeparatorClearance > 128
+    ) {
+      throw new RangeError(`${path}.minSeparatorClearance must be a finite number in [0, 128]`);
+    }
+    hasExpectation = true;
+  }
+  if (raw.tolerance !== undefined) {
+    assertNonNegativeFinite(raw.tolerance, `${path}.tolerance`);
+    if ((raw.tolerance as number) > 64) {
+      throw new RangeError(`${path}.tolerance must be in [0, 64]`);
+    }
+  }
+  validateOptionalUnit(raw, path);
+  if (!hasExpectation) {
+    throw new RangeError(
+      `${path} must specify at least one of allowedGaps, minGap, maxGap or minSeparatorClearance`,
+    );
+  }
+}
+
+export function validateMaxTextLinesConvention(
+  raw: unknown,
+  path: string,
+): asserts raw is MaxTextLinesConventionRule {
+  assertRecordKeys(raw, path, ['id', 'platform', 'scope', 'width', 'role', 'maxLines']);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  if (raw.role !== undefined && (typeof raw.role !== 'string' || !raw.role.trim())) {
+    throw new TypeError(`${path}.role must be a non-empty string`);
+  }
+  if (
+    typeof raw.maxLines !== 'number' ||
+    !Number.isInteger(raw.maxLines) ||
+    raw.maxLines < 1 ||
+    raw.maxLines > 20
+  ) {
+    throw new RangeError(`${path}.maxLines must be an integer in [1, 20]`);
+  }
+}
+
+export function validateEdgeToEdgeSurfaceConvention(
+  raw: unknown,
+  path: string,
+): asserts raw is EdgeToEdgeSurfaceConventionRule {
+  assertRecordKeys(raw, path, ['id', 'platform', 'scope', 'width', 'edges', 'tolerance', 'unit']);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  if (!Array.isArray(raw.edges) || raw.edges.length === 0 || raw.edges.length > 4) {
+    throw new RangeError(`${path}.edges must be a non-empty array of 1..4 edges`);
+  }
+  const seen = new Set<SafeAreaEdgeName>();
+  for (let i = 0; i < raw.edges.length; i++) {
+    const e = raw.edges[i];
+    if (typeof e !== 'string' || !VALID_EDGES.has(e)) {
+      throw new RangeError(`${path}.edges[${i}] must be top, bottom, left, or right`);
+    }
+    if (seen.has(e as SafeAreaEdgeName)) {
+      throw new RangeError(`${path}.edges contains duplicate edge "${e}"`);
+    }
+    seen.add(e as SafeAreaEdgeName);
+  }
+  if (raw.tolerance !== undefined) {
+    assertNonNegativeFinite(raw.tolerance, `${path}.tolerance`);
+    if ((raw.tolerance as number) > 32) {
+      throw new RangeError(`${path}.tolerance must be in [0, 32]`);
+    }
+  }
+  validateOptionalUnit(raw, path);
+}
+
+export function validateDarkSurfaceSlotConvention(
+  raw: unknown,
+  path: string,
+): asserts raw is DarkSurfaceSlotConventionRule {
+  assertRecordKeys(raw, path, [
+    'id',
+    'platform',
+    'scope',
+    'width',
+    'forbidLightBackground',
+    'maxLuminance',
+    'maxWhitePatchRatio',
+  ]);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  if (raw.forbidLightBackground !== undefined && raw.forbidLightBackground !== true) {
+    throw new RangeError(`${path}.forbidLightBackground must be true when provided`);
+  }
+  if (raw.maxLuminance !== undefined) {
+    if (
+      typeof raw.maxLuminance !== 'number' ||
+      !Number.isFinite(raw.maxLuminance) ||
+      raw.maxLuminance < 0.05 ||
+      raw.maxLuminance > 0.9
+    ) {
+      throw new RangeError(`${path}.maxLuminance must be a finite number in [0.05, 0.9]`);
+    }
+  }
+  if (raw.maxWhitePatchRatio !== undefined) {
+    if (
+      typeof raw.maxWhitePatchRatio !== 'number' ||
+      !Number.isFinite(raw.maxWhitePatchRatio) ||
+      raw.maxWhitePatchRatio <= 0 ||
+      raw.maxWhitePatchRatio > 1
+    ) {
+      throw new RangeError(`${path}.maxWhitePatchRatio must be a finite number in (0, 1]`);
+    }
+  }
+  if (
+    raw.forbidLightBackground === undefined &&
+    raw.maxLuminance === undefined &&
+    raw.maxWhitePatchRatio === undefined
+  ) {
+    throw new RangeError(
+      `${path} must specify forbidLightBackground: true, maxLuminance, or maxWhitePatchRatio`,
+    );
+  }
+}
+
+export function validateEqualWidthGroupConvention(
+  raw: unknown,
+  path: string,
+): asserts raw is EqualWidthGroupConventionRule {
+  assertRecordKeys(raw, path, [
+    'id',
+    'platform',
+    'scope',
+    'width',
+    'role',
+    'minGroupSize',
+    'tolerance',
+    'unit',
+  ]);
+  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
+  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
+  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
+  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  if (raw.role !== undefined) {
+    if (typeof raw.role !== 'string' || !VALID_EQUAL_WIDTH_ROLES.has(raw.role)) {
+      throw new RangeError(
+        `${path}.role must be one of ${[...VALID_EQUAL_WIDTH_ROLES].join(', ')}`,
+      );
+    }
+  }
+  if (raw.minGroupSize !== undefined) {
+    if (
+      typeof raw.minGroupSize !== 'number' ||
+      !Number.isInteger(raw.minGroupSize) ||
+      raw.minGroupSize < 2 ||
+      raw.minGroupSize > 32
+    ) {
+      throw new RangeError(`${path}.minGroupSize must be an integer in [2, 32]`);
+    }
+  }
+  if (raw.tolerance !== undefined) {
+    assertNonNegativeFinite(raw.tolerance, `${path}.tolerance`);
+    if ((raw.tolerance as number) > 32) {
+      throw new RangeError(`${path}.tolerance must be in [0, 32]`);
+    }
+  }
+  validateOptionalUnit(raw, path);
+}

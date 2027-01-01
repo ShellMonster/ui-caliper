@@ -161,6 +161,21 @@ export const CRAFT_ADVISORY_CATALOG: Readonly<Record<CraftAdvisoryId, CraftAdvis
     titleEn: 'Solid control box or leading icon height is disproportionate to text size',
     titleZh: '实心按钮视觉盒体膨胀或前导图标与字号比例失调',
   },
+  'vertical-rhythm-gap-outlier': {
+    id: 'vertical-rhythm-gap-outlier',
+    titleEn: 'Isolated vertical gap outlier inside an isomorphic stack',
+    titleZh: '同构纵向列表内出现孤立垂直间距突变',
+  },
+  'mobile-list-row-boxed-control-bloat': {
+    id: 'mobile-list-row-boxed-control-bloat',
+    titleEn: 'Mobile single-line settings list rows are overly tall due to boxed controls',
+    titleZh: '移动端纯单行设置列表因行内独立边框控件导致行高虚胖',
+  },
+  'dark-icon-glare-patch': {
+    id: 'dark-icon-glare-patch',
+    titleEn: 'Small icon/avatar slot shows a bright white sticker patch on dark canvas',
+    titleZh: '暗色画布下小型图标/头像槽出现白底贴纸亮块',
+  },
 };
 
 export const CRAFT_ADVISORY_IDS: readonly CraftAdvisoryId[] = [
@@ -170,6 +185,9 @@ export const CRAFT_ADVISORY_IDS: readonly CraftAdvisoryId[] = [
   'type-scale-sprawl',
   'workspace-heading-body-scale-imbalance',
   'control-font-proportion-imbalance',
+  'vertical-rhythm-gap-outlier',
+  'mobile-list-row-boxed-control-bloat',
+  'dark-icon-glare-patch',
 ];
 
 export const CONSISTENCY_ADVISORY_CATALOG: Readonly<{

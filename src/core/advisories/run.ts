@@ -2,6 +2,7 @@ import type { AdvisoryResult, AiSlopSignalId, CraftAdvisoryId } from '../types/l
 import { AI_SLOP_SIGNAL_IDS, CRAFT_ADVISORY_IDS } from './catalog.js';
 import { evaluateColorSignals } from './color.js';
 import { evaluateCraftAdvisories } from './craft.js';
+import { evaluateLayoutCraftAdvisories } from './craft-layout.js';
 import { evaluateTypographyCraftAdvisories } from './craft-typography.js';
 import { applyCoOccurrenceGate } from './gate.js';
 import { classifySurfaceProfile } from './profile.js';
@@ -77,7 +78,9 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
   if (mode === 'craft') {
     const eligible = CRAFT_ADVISORY_IDS.length;
     const hasTypography = Boolean(input.typographySamples && input.typographySamples.length > 0);
-    if (!input.workspace && !hasTypography) {
+    const hasAtoms = Boolean(input.retainedAtoms && input.retainedAtoms.length > 0);
+    const hasGlare = input.darkSurfaceGlare !== undefined;
+    if (!input.workspace && !hasTypography && !hasAtoms && !hasGlare) {
       return {
         version: 1,
         state: 'skipped',
@@ -89,7 +92,7 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
         items: [],
       };
     }
-    if (input.workspace?.truncated && !hasTypography) {
+    if (input.workspace?.truncated && !hasTypography && !hasAtoms && !hasGlare) {
       return {
         version: 1,
         state: 'skipped',
@@ -123,6 +126,18 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
       if (input.scopeId && proof.scopeId !== input.scopeId) return false;
       return true;
     });
+    const layoutCraft = evaluateLayoutCraftAdvisories({
+      retainedAtoms: input.retainedAtoms,
+      typographySamples: input.typographySamples,
+      separatorRects: input.separatorRects,
+      l0SiblingGapPairKeys: input.l0SiblingGapPairKeys,
+      atomsTruncated: input.atomsTruncated,
+      darkSurfaceGlare: input.darkSurfaceGlare,
+      platform: input.platform,
+      viewportWidth: input.viewportWidth,
+      passedProofs: scopedProofs,
+      lang,
+    });
     const typoCraft = evaluateTypographyCraftAdvisories({
       samples: input.typographySamples,
       retainedAtoms: input.retainedAtoms,
@@ -130,11 +145,12 @@ export function analyzeAdvisories(input: AnalyzeAdvisoriesInput): AdvisoryResult
       platform: input.platform,
       viewportWidth: input.viewportWidth,
       passedProofs: scopedProofs,
+      excludeControlHeightAtomIds: layoutCraft.boxedRowControlIds,
       lang,
     });
-    const items = [...wsCraft.items, ...typoCraft.items];
-    const skips = [...wsCraft.skips, ...typoCraft.skips];
-    const evaluated = wsCraft.evaluatedCount + typoCraft.evaluatedCount;
+    const items = [...wsCraft.items, ...typoCraft.items, ...layoutCraft.items];
+    const skips = [...wsCraft.skips, ...typoCraft.skips, ...layoutCraft.skips];
+    const evaluated = wsCraft.evaluatedCount + typoCraft.evaluatedCount + layoutCraft.evaluatedCount;
 
     return {
       version: 1,

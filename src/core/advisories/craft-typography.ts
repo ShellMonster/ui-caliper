@@ -49,6 +49,7 @@ export function evaluateTypographyCraftAdvisories(params: {
   readonly platform?: PlatformKind;
   readonly viewportWidth?: number;
   readonly passedProofs?: readonly SpecExemptionProof[];
+  readonly excludeControlHeightAtomIds?: ReadonlySet<string>;
   readonly lang?: ReportLang;
 }): CraftEvalResult {
   const {
@@ -58,6 +59,7 @@ export function evaluateTypographyCraftAdvisories(params: {
     platform,
     viewportWidth = 1280,
     passedProofs,
+    excludeControlHeightAtomIds,
     lang = 'en',
   } = params;
   const atomById = new Map<string, VisualAtom>();
@@ -218,7 +220,7 @@ export function evaluateTypographyCraftAdvisories(params: {
       visibleRect: s.visibleRect,
     } as VisualAtom).rect;
     const hitRect = s.rect;
-    if (isSolidControl && !exemptControlHeightIds.has(id)) {
+    if (isSolidControl && !exemptControlHeightIds.has(id) && !excludeControlHeightAtomIds?.has(id)) {
       const effectivePlatform = platform ?? unitToPlatform(s.unit);
       const isFullWidth = isFullWidthPrimaryCtaAtom(
         {

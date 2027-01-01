@@ -193,6 +193,11 @@ export const MCP_TOOLS = [
           description:
             'Run single-page responsive sweep (1440..320 + @media +/-1 up to 12 widths; mutually exclusive with folds>1 or exploreLayers).',
         },
+        themeSwitchProbe: {
+          type: 'boolean',
+          description:
+            'Run same-page live light-to-dark theme-switch regression probe (A -> B -> A\' with restoration verification; mutually exclusive with cdpUrl).',
+        },
         rootCause: {
           type: 'boolean',
           description: 'Attach deterministic CSS root-cause hints (9 patterns, autoFix: false).',

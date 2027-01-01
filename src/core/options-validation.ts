@@ -166,6 +166,7 @@ export interface ReadOnlyCdpConflictInput {
   readonly exploreLayers?: unknown;
   readonly focusProbe?: unknown;
   readonly responsiveSweep?: unknown;
+  readonly themeSwitchProbe?: unknown;
   readonly beforeScan?: unknown;
   readonly allowServiceWorkers?: unknown;
   readonly localStorageInit?: Readonly<Record<string, string>>;
@@ -192,6 +193,7 @@ export function validateReadOnlyCdpConflicts(input: ReadOnlyCdpConflictInput): v
   if (input.exploreLayers === true) conflicts.push('exploreLayers');
   if (input.focusProbe === true) conflicts.push('focusProbe');
   if (input.responsiveSweep === true) conflicts.push('responsiveSweep');
+  if (input.themeSwitchProbe === true) conflicts.push('themeSwitchProbe');
   if (input.beforeScan) conflicts.push('beforeScan');
   if (input.localStorageInit && Object.keys(input.localStorageInit).length > 0) {
     conflicts.push('localStorageInit');
@@ -245,6 +247,7 @@ export interface ExtendedWebRequestOptionInput {
   readonly opticalV2?: unknown;
   readonly focusProbe?: unknown;
   readonly responsiveSweep?: unknown;
+  readonly themeSwitchProbe?: unknown;
   readonly rootCause?: unknown;
   readonly extendedChecks?: unknown;
   readonly isolateWatermarks?: unknown;
@@ -278,6 +281,7 @@ export function validateExtendedWebRequestOptions(input: ExtendedWebRequestOptio
     'opticalV2',
     'focusProbe',
     'responsiveSweep',
+    'themeSwitchProbe',
     'rootCause',
     'extendedChecks',
     'isolateWatermarks',
@@ -331,6 +335,9 @@ export function validateExtendedWebRequestOptions(input: ExtendedWebRequestOptio
     allowServiceWorkers: input.allowServiceWorkers,
     localStorageInit: input.localStorageInit,
     layerInteractions: input.layerInteractions,
+    focusProbe: input.focusProbe,
+    responsiveSweep: input.responsiveSweep,
+    themeSwitchProbe: input.themeSwitchProbe,
   });
 }
 
@@ -338,6 +345,7 @@ export interface DynamicProbeConflictInput {
   readonly cdpUrl?: unknown;
   readonly focusProbe?: boolean;
   readonly responsiveSweep?: boolean;
+  readonly themeSwitchProbe?: boolean;
   readonly lockShift?: boolean;
   readonly folds?: unknown;
   readonly exploreLayers?: unknown;
@@ -348,9 +356,12 @@ export interface DynamicProbeConflictInput {
  */
 export function validateDynamicProbeConflicts(input: DynamicProbeConflictInput): void {
   const hasCdpUrl = typeof input.cdpUrl === 'string' && input.cdpUrl.trim().length > 0;
-  if (hasCdpUrl && (input.focusProbe || input.responsiveSweep || input.lockShift)) {
+  if (
+    hasCdpUrl &&
+    (input.focusProbe || input.responsiveSweep || input.themeSwitchProbe || input.lockShift)
+  ) {
     throw new RangeError(
-      'Dynamic probes (focusProbe, responsiveSweep, lockShift) cannot be combined with cdpUrl',
+      'Dynamic probes (focusProbe, responsiveSweep, themeSwitchProbe, lockShift) cannot be combined with cdpUrl',
     );
   }
   if (input.responsiveSweep) {

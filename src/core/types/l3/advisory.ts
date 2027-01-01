@@ -17,7 +17,10 @@ export type CraftAdvisoryId =
   | 'desktop-primary-nav-ellipsis'
   | 'type-scale-sprawl'
   | 'workspace-heading-body-scale-imbalance'
-  | 'control-font-proportion-imbalance';
+  | 'control-font-proportion-imbalance'
+  | 'vertical-rhythm-gap-outlier'
+  | 'mobile-list-row-boxed-control-bloat'
+  | 'dark-icon-glare-patch';
 
 export interface AiSlopSignal {
   readonly id: AiSlopSignalId;

@@ -159,6 +159,7 @@ export function extractIosSubtreeAtoms(
     let isPillCandidate = false;
     let isWrappedActionLink = false;
     let isGraphicControl = false;
+    let accessibleNameState: 'present' | 'empty' | 'unknown' | undefined;
     let isCircularControl = false;
     let hasLeadingIcon = false;
     let emittedAtomId: string | undefined;
@@ -218,13 +219,24 @@ export function extractIosSubtreeAtoms(
             const hasChildImg = node.children.some((c) => /^Image$/i.test(shortIosType(c.type)));
             const hasChildTxt = node.children.some((c) => /^StaticText$/i.test(shortIosType(c.type)));
             if (hasChildImg && hasChildTxt) hasLeadingIcon = true;
-            const textlessIcon = !node.label && !node.value && hasChildImg;
+            const hasAnyAccessibleName = Boolean(
+              node.label.trim() || node.name.trim() || node.value.trim(),
+            );
+            const textlessIcon =
+              (hasChildImg && !hasChildTxt) ||
+              (!hasAnyAccessibleName && !hasChildTxt && rect.width <= 64 && rect.height <= 64);
             kind = 'control';
             if (textlessIcon) {
               subKind = 'button';
               controlTag = 'icon-button';
               isGraphicControl = true;
               isCircularControl = Math.abs(rect.width - rect.height) <= 4;
+              accessibleNameState =
+                !node.enabled || inControl
+                  ? 'unknown'
+                  : hasAnyAccessibleName
+                    ? 'present'
+                    : 'empty';
             } else {
               subKind = rect.height <= 36 && !hasExplicitNewline ? 'pill' : 'button';
               isPillCandidate = Boolean(displayText) && rect.height <= 56 && !hasExplicitNewline;
@@ -311,6 +323,7 @@ export function extractIosSubtreeAtoms(
             ...(inScrollWrapper && kind === 'control' ? { insideScrollWrapper: true } : {}),
             ...(node.focused ? { isActiveElement: true } : {}),
             ...(isGraphicControl ? { isGraphicControl: true } : {}),
+            ...(accessibleNameState !== undefined ? { accessibleNameState } : {}),
             ...(isCircularControl ? { isCircularControl: true } : {}),
             ...(hasLeadingIcon ? { hasLeadingIcon: true } : {}),
             ...(hasDistinctSurface !== undefined ? { hasDistinctSurface } : {}),

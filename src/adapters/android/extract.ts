@@ -213,6 +213,7 @@ export function extractAndroidSubtreeAtoms(
     let isPillCandidate = false;
     let isWrappedActionLink = false;
     let isGraphicControl = false;
+    let accessibleNameState: 'present' | 'empty' | 'unknown' | undefined;
     let isCircularControl = false;
     let hasLeadingIcon = false;
     let isLeftAlignedContent = false;
@@ -290,7 +291,8 @@ export function extractAndroidSubtreeAtoms(
       const isSmallIconButton =
         isImageButtonNode &&
         clickable &&
-        Boolean(buttonText) &&
+        enabled &&
+        (Boolean(buttonText) || (rect.width >= 16 && rect.height >= 16)) &&
         rect.width >= 12 &&
         rect.height >= 12 &&
         rect.width <= 64 &&
@@ -301,14 +303,19 @@ export function extractAndroidSubtreeAtoms(
         kind = 'control';
         subKind = 'button';
         resolvedText = buttonText;
-        const hasVisibleText = text.length > 0 || (node.children.length > 0 && Boolean(collectDescendantText(node).text));
-        if (isImageButtonNode && !hasVisibleText) {
+        const hasVisibleText =
+          text.length > 0 || (node.children.length > 0 && Boolean(collectDescendantText(node).text));
+        if ((isImageButtonNode && !hasVisibleText) || (isSmallIconButton && !isStandardButton)) {
+          if ((isSmallIconButton && !isStandardButton) || buttonText.trim().length === 0) {
+            controlTag = 'icon-button';
+          }
           isGraphicControl = true;
           isCircularControl = Math.abs(rect.width - rect.height) <= 4;
-        } else if (isSmallIconButton && !isStandardButton) {
-          controlTag = 'icon-button';
-          isGraphicControl = true;
-          isCircularControl = Math.abs(rect.width - rect.height) <= 4;
+          accessibleNameState = !enabled
+            ? 'unknown'
+            : buttonText.trim().length > 0
+              ? 'present'
+              : 'empty';
         } else if (isMultilineTextButton || /[\r\n]/.test(resolvedText)) {
           isWrappedActionLink = true;
         } else {
@@ -319,7 +326,8 @@ export function extractAndroidSubtreeAtoms(
       isImageIconNode &&
       clickable &&
       enabled &&
-      resolvedText.length > 0 &&
+      (resolvedText.length > 0 ||
+        (!inInteractiveControl && rect.width >= 16 && rect.height >= 16 && node.children.length === 0)) &&
       rect.width >= 12 &&
       rect.height >= 12 &&
       rect.width <= 64 &&
@@ -329,6 +337,11 @@ export function extractAndroidSubtreeAtoms(
       kind = 'control';
       subKind = 'button';
       controlTag = 'icon-button';
+      if (resolvedText.length === 0) {
+        isGraphicControl = true;
+        isCircularControl = Math.abs(rect.width - rect.height) <= 4;
+      }
+      accessibleNameState = resolvedText.trim().length > 0 ? 'present' : 'empty';
     } else if (
       inOverlayLayer &&
       isCheckedTextNode &&
@@ -482,6 +495,7 @@ export function extractAndroidSubtreeAtoms(
           ...(inScrollContainer && kind === 'control' ? { insideScrollWrapper: true } : {}),
           ...(attrs.focused === 'true' ? { isActiveElement: true } : {}),
           ...(isGraphicControl ? { isGraphicControl: true } : {}),
+          ...(accessibleNameState !== undefined ? { accessibleNameState } : {}),
           ...(isCircularControl ? { isCircularControl: true } : {}),
           ...(hasLeadingIcon ? { hasLeadingIcon: true } : {}),
           ...(isLeftAlignedContent ? { isLeftAlignedContent: true } : {}),

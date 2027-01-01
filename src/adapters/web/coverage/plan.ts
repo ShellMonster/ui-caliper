@@ -38,6 +38,7 @@ export interface PlanCoverageInput {
   readonly maxLayersPerPage?: number;
   readonly focusProbe?: boolean;
   readonly responsiveSweep?: boolean;
+  readonly themeSwitchProbe?: boolean;
   readonly maxObservations?: number;
 }
 
@@ -208,6 +209,7 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
     exploreLayers: input.exploreLayers,
     focusProbe: input.focusProbe,
     responsiveSweep: input.responsiveSweep,
+    themeSwitchProbe: input.themeSwitchProbe,
   });
 
   const maxObservations = input.maxObservations ?? MAX_OBSERVATIONS_PER_TARGET;

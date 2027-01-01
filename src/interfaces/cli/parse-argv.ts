@@ -105,6 +105,7 @@ export async function parseCliScanArgs(
   let opticalV2 = fileCfg.opticalV2;
   let focusProbe = fileCfg.focusProbe;
   let responsiveSweep = fileCfg.responsiveSweep;
+  let themeSwitchProbe = fileCfg.themeSwitchProbe;
   let rootCause = fileCfg.rootCause;
   let advisories: unknown = fileCfg.advisories;
   let surface: unknown = fileCfg.surface;
@@ -262,6 +263,10 @@ export async function parseCliScanArgs(
       responsiveSweep = setCliBool('responsive-sweep', true, true);
     } else if (arg === '--no-responsive-sweep') {
       responsiveSweep = setCliBool('responsive-sweep', false, true);
+    } else if (arg === '--theme-switch-probe') {
+      themeSwitchProbe = setCliBool('theme-switch-probe', true, true);
+    } else if (arg === '--no-theme-switch-probe') {
+      themeSwitchProbe = setCliBool('theme-switch-probe', false, true);
     } else if (arg === '--root-cause') {
       rootCause = setCliBool('root-cause', true, true);
     } else if (arg === '--no-root-cause') {
@@ -471,6 +476,7 @@ export async function parseCliScanArgs(
     opticalV2,
     focusProbe,
     responsiveSweep,
+    themeSwitchProbe,
     rootCause,
   };
   const parsedRequest = parseScanRequest({
@@ -515,6 +521,7 @@ export async function parseCliScanArgs(
     opticalV2: parsedRequest.opticalV2,
     focusProbe: parsedRequest.focusProbe,
     responsiveSweep: parsedRequest.responsiveSweep,
+    themeSwitchProbe: parsedRequest.themeSwitchProbe,
     rootCause: parsedRequest.rootCause,
   };
   const validatedPort = parseBoundedNumber(port, 'port', 1024, 65_535, true);

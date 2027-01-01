@@ -44,6 +44,7 @@ export interface WebRequestOptions {
   readonly opticalV2?: boolean;
   readonly focusProbe?: boolean;
   readonly responsiveSweep?: boolean;
+  readonly themeSwitchProbe?: boolean;
   readonly rootCause?: boolean;
 }
 
@@ -150,6 +151,7 @@ function parseWebOptions(
         exploreLayers: raw.exploreLayers,
         focusProbe: raw.focusProbe,
         responsiveSweep: raw.responsiveSweep,
+        themeSwitchProbe: raw.themeSwitchProbe,
         maxObservations: raw.maxObservations,
         explicitViewports:
           raw.explicitViewports ?? (raw.viewports !== undefined && raw.cdpUrl !== undefined),
@@ -160,6 +162,7 @@ function parseWebOptions(
     raw.opticalV2 !== undefined ||
     raw.focusProbe !== undefined ||
     raw.responsiveSweep !== undefined ||
+    raw.themeSwitchProbe !== undefined ||
     raw.rootCause !== undefined;
 
   const parsedDyn = hasDynamicFields
@@ -167,6 +170,7 @@ function parseWebOptions(
         opticalV2: raw.opticalV2,
         focusProbe: raw.focusProbe,
         responsiveSweep: raw.responsiveSweep,
+        themeSwitchProbe: raw.themeSwitchProbe,
         rootCause: raw.rootCause,
         folds: parsedCov?.folds ?? raw.folds,
         exploreLayers: raw.exploreLayers,
@@ -209,6 +213,9 @@ function parseWebOptions(
           ...(raw.opticalV2 !== undefined ? { opticalV2: parsedDyn.opticalV2 } : {}),
           ...(raw.focusProbe !== undefined ? { focusProbe: parsedDyn.focusProbe } : {}),
           ...(raw.responsiveSweep !== undefined ? { responsiveSweep: parsedDyn.responsiveSweep } : {}),
+          ...(raw.themeSwitchProbe !== undefined
+            ? { themeSwitchProbe: parsedDyn.themeSwitchProbe }
+            : {}),
           ...(raw.rootCause !== undefined ? { rootCause: parsedDyn.rootCause } : {}),
         }
       : {}),
@@ -230,6 +237,7 @@ const CONFIG_KEYS = new Set([
   'opticalV2',
   'focusProbe',
   'responsiveSweep',
+  'themeSwitchProbe',
   'rootCause',
   'viewports',
   'outDir',

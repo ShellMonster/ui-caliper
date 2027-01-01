@@ -60,6 +60,7 @@ export function parseMcpSafeWebScanInput(
         opticalV2: rawArgs.opticalV2,
         focusProbe: rawArgs.focusProbe,
         responsiveSweep: rawArgs.responsiveSweep,
+        themeSwitchProbe: rawArgs.themeSwitchProbe,
         rootCause: rawArgs.rootCause,
         advisories: rawArgs.advisories,
         surface: rawArgs.surface,
@@ -113,6 +114,9 @@ export function buildMcpWebScanUrlsRequest(
     ...(parsed.opticalV2 !== undefined ? { opticalV2: parsed.opticalV2 } : {}),
     ...(parsed.focusProbe !== undefined ? { focusProbe: parsed.focusProbe } : {}),
     ...(parsed.responsiveSweep !== undefined ? { responsiveSweep: parsed.responsiveSweep } : {}),
+    ...(parsed.themeSwitchProbe !== undefined
+      ? { themeSwitchProbe: parsed.themeSwitchProbe }
+      : {}),
     ...(parsed.rootCause !== undefined ? { rootCause: parsed.rootCause } : {}),
     exploreLayers: parsed.exploreLayers,
     maxLayersPerPage: parsed.maxLayersPerPage,

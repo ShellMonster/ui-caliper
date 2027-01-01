@@ -95,6 +95,7 @@ export const atomCheck = record(
     isRatingBadge: boolean,
     isTranslucentOverMedia: boolean,
     isGraphicControl: boolean,
+    accessibleNameState: oneOf('present', 'empty', 'unknown'),
     isBrandLogo: boolean,
     isActiveElement: boolean,
     hasFlushTopMedia: boolean,

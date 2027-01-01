@@ -33,6 +33,7 @@ export interface ViewProvenance {
     readonly opticalV2?: boolean;
     readonly focusProbe?: boolean;
     readonly responsiveSweep?: boolean;
+    readonly themeSwitchProbe?: boolean;
     readonly rootCause?: boolean;
     readonly advisories: AdvisoryProfile;
     readonly surface?: SurfaceOption;

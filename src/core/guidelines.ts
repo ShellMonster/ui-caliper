@@ -8,7 +8,7 @@ import { defaultUnitForPlatform } from './evidence/confidence.js';
 import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
 import { SCOPE_KEYS, validateDirection } from './spec-validation.js';
-import { evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
+import { evaluateIconAccessibleNames, evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
 import { round2 } from './geometry.js';
 import type { TypographySample } from './types/typography.js';
 import type { RailGridAnalysis } from './types/analysis.js';
@@ -590,6 +590,18 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
   }
   if (ctx.atoms.some((a) => isCompactInlineControlCandidate(a, ctx.viewport.width))) {
     add('inline-control-visual-height-range', evaluateInlineControlVisualHeight(ctx));
+  }
+  if (
+    ctx.atoms.some(
+      (a) =>
+        (a.isGraphicControl === true || a.controlTag === 'icon-button') &&
+        a.accessibleNameState !== undefined,
+    )
+  ) {
+    add(
+      'icon-control-accessible-name',
+      evaluateIconAccessibleNames(ctx.atoms, viewport, ctx.unit, ctx.lang),
+    );
   }
   const reason = ruleSkips.find(s => s.skipReason === 'missing-measured-hit-rect') ?? ruleSkips[0];
   return {

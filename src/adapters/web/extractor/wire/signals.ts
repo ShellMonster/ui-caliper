@@ -5,6 +5,8 @@ import {
   MAX_OCCLUDED_CONTROLS,
   MAX_SEPARATOR_RECTS,
   MAX_TABLE_DRIFTS,
+  MAX_TRANSIENT_BANNERS,
+  MAX_TRANSIENT_CHROME_OCCLUSIONS,
 } from './limits.js';
 import { array, boolean, box, count, finite, oneOf, record, side, string } from './record.js';
 
@@ -81,6 +83,46 @@ export const pageSignalsCheck = record(
         reason: oneOf('sticky-header', 'fixed-overlay', 'stacking-context'),
       }),
       MAX_OCCLUDED_CONTROLS,
+    ),
+    transientBanners: array(
+      record(
+        {
+          selector: string,
+          label: string,
+          rect: box,
+        },
+        {
+          role: string,
+          pointerEventsNone: boolean,
+        },
+      ),
+      MAX_TRANSIENT_BANNERS,
+    ),
+    transientChromeOcclusions: array(
+      record(
+        {
+          bannerSelector: string,
+          bannerLabel: string,
+          bannerRect: box,
+          chromeSelector: string,
+          chromeLabel: string,
+          chromeKind: oneOf('bottom-bar', 'top-bar', 'fab'),
+          chromeRect: box,
+          overlapRect: box,
+          overlapRatio: finite,
+          overlapDepthPx: finite,
+          visuallyOccluded: boolean,
+          hitIntercepted: boolean,
+          sameFrameVerified: boolean,
+        },
+        {
+          chromeAtomId: string,
+          hitRaysTested: count,
+          hitRaysIntercepted: count,
+          message: string,
+        },
+      ),
+      MAX_TRANSIENT_CHROME_OCCLUSIONS,
     ),
   },
 );

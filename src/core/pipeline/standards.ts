@@ -398,12 +398,18 @@ export function runStandardsStage(
   );
 
   const baseTruncated = isSamplingTruncated || coverage.atoms.truncated > 0;
+  const xRailRightDriftAtomIds = new Set<string>();
+  for (const f of rawL0Findings) {
+    if (f.rule === 'x-rail-right-drift') xRailRightDriftAtomIds.add(f.subject.id);
+  }
   const v2Result = evaluateTokensV2({
     spec: parsedSpec,
     specAlreadyValidated: true,
     platform,
     unit,
     viewportWidth: input.viewport.width,
+    viewportHeight: input.viewport.height,
+    scaleFactor: ctx.scaleFactor,
     scheme: input.colorScheme,
     direction: options.direction ?? input.pageMeta?.direction,
     viewKey: input.viewKey ?? input.extendedContext?.key.effective ?? 'view:0',
@@ -415,6 +421,13 @@ export function runStandardsStage(
     typographySamples: l0.typographySamples,
     typographyTruncated: l0.typographyCoverage.truncated,
     retainedAtoms: l0.retainedAtoms,
+    separatorRects: input.pageMeta?.separatorRects,
+    resolvedSafeArea: l0.resolvedSafeArea,
+    decodedScreenshot:
+      (input.checkPillOptical ?? true) && !ctx.opticalOcclusionOverflow
+        ? input.decodedScreenshot
+        : undefined,
+    xRailRightDriftAtomIds,
     tokenTruncated:
       baseTruncated || input.styleFacts?.truncated === true || tokenSamplesTruncated,
     conventionsTruncated: baseTruncated || input.workspaceFacts?.truncated === true,

@@ -1,6 +1,10 @@
 import { scanUrls, type ScanTargetOptions } from '../../../adapters/web/browser.js';
 import type { ScanView } from '../../../core/types/scan.js';
 import {
+  compareCrossStateViews,
+  type CrossStateViewDiffResult,
+} from '../../../report/dynamic/cross-state-diff.js';
+import {
   diffExtendedScanViews,
   paginateDiffChanges,
   type PaginatedDiffResult,
@@ -61,8 +65,84 @@ export async function handleDiff(
   const baseline = withInvalidParams(() =>
     readBeforeReportFile(params.beforeReportJsonPath, deps.readOptions),
   );
+  if (params.mode === 'cross-state') {
+    let afterViews: readonly ScanView[];
+    let afterReportJsonPath: string | undefined;
+    let afterReportHtmlPath: string | undefined;
+    let writeErrors: readonly string[] = [];
+
+    if (params.afterReportJsonPath) {
+      const afterFile = withInvalidParams(() =>
+        readBeforeReportFile(params.afterReportJsonPath!, deps.readOptions),
+      );
+      afterViews = afterFile.views;
+      afterReportJsonPath = afterFile.realPath;
+    } else {
+      withInvalidParams(() =>
+        assertOutputDoesNotOverwriteBaseline(params.scan!.outDir, baseline, {
+          allowedRootDir: deps.readOptions?.allowedRootDir,
+        }),
+      );
+      const mergedStandards: McpStandardsParams = {
+        ...(deps.standards ?? {}),
+        ...params.standards,
+      };
+      const runner: DiffWebScanRunner = deps.runWebScan ?? ((opts) => scanUrls(opts));
+      const fresh = await runner(
+        buildMcpWebScanUrlsRequest(params.urls!, params.scan!, mergedStandards, {
+          protectedInputPaths: [
+            {
+              path: baseline.originalPath,
+              canonicalPath: baseline.realPath,
+              dev: baseline.dev,
+              ino: baseline.ino,
+            },
+          ],
+          lang: params.lang ?? params.scan!.lang,
+        }),
+      );
+      afterViews = fresh.results;
+      afterReportJsonPath = fresh.reportJsonPath;
+      afterReportHtmlPath = fresh.reportHtmlPath;
+      writeErrors = fresh.reportWriteErrors ?? [];
+    }
+
+    const crossState: CrossStateViewDiffResult = compareCrossStateViews(
+      baseline.views,
+      afterViews,
+      {
+        lang: params.lang ?? params.scan?.lang,
+        scenario: params.scenario,
+        direction: params.direction,
+        keyboardBefore: params.keyboardBefore,
+        keyboardAfter: params.keyboardAfter,
+        anchors: params.anchors,
+        landmarkKeys: params.landmarkKeys,
+      },
+    );
+
+    const payload = {
+      ...crossState,
+      reportPaths: {
+        beforeReportJsonPath: baseline.realPath,
+        ...(afterReportJsonPath ? { afterReportJsonPath } : {}),
+        ...(afterReportHtmlPath ? { afterReportHtmlPath } : {}),
+      },
+      ...(writeErrors.length > 0 ? { reportWriteErrors: writeErrors } : {}),
+    };
+
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        content: [{ type: 'text', text: JSON.stringify(payload) }],
+        isError: writeErrors.length > 0,
+      },
+    };
+  }
+
   withInvalidParams(() =>
-    assertOutputDoesNotOverwriteBaseline(params.scan.outDir, baseline, {
+    assertOutputDoesNotOverwriteBaseline(params.scan!.outDir, baseline, {
       allowedRootDir: deps.readOptions?.allowedRootDir,
     }),
   );
@@ -73,7 +153,7 @@ export async function handleDiff(
   };
   const runner: DiffWebScanRunner = deps.runWebScan ?? ((opts) => scanUrls(opts));
   const fresh = await runner(
-    buildMcpWebScanUrlsRequest(params.urls, params.scan, mergedStandards, {
+    buildMcpWebScanUrlsRequest(params.urls!, params.scan!, mergedStandards, {
       protectedInputPaths: [
         {
           path: baseline.originalPath,
@@ -82,7 +162,7 @@ export async function handleDiff(
           ino: baseline.ino,
         },
       ],
-      lang: params.lang ?? params.scan.lang,
+      lang: params.lang ?? params.scan!.lang,
     }),
   );
 

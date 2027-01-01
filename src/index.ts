@@ -66,8 +66,15 @@ export * from './core/types/l1/guideline.js';
 export type { FocusReadabilityReferenceItem } from './core/types/l1/focus.js';
 export * from './core/types/l2/spec.js';
 export type {
+  ControlHeightConventionRule,
+  DarkSurfaceSlotConventionRule,
   DesignTokenSet,
+  EdgeToEdgeSurfaceConventionRule,
+  EqualWidthGroupConventionRule,
+  MaxTextLinesConventionRule,
   PassedSpecProof,
+  SafeAreaEdgeName,
+  SiblingSpacingConventionRule,
   TokenMetric,
   TokenViolation,
 } from './core/types/l2/tokens.js';
@@ -99,6 +106,46 @@ export type {
   TypographyViewportBucket,
 } from './core/advisories/types.js';
 export type { StateComparisonResult } from './core/dynamic/compare.js';
+export {
+  MAX_THEME_SWITCH_TARGETS,
+  compareThemeSwitch,
+} from './core/dynamic/theme-regression.js';
+export type {
+  ThemeStateSnapshot,
+  ThemeStateTargetSummary,
+  ThemeSwitchClassification,
+  ThemeSwitchComparison,
+  ThemeSwitchRegressionInput,
+  ThemeSwitchTargetFinding,
+} from './core/dynamic/theme-regression.js';
+export {
+  MAX_ANCHOR_STABILITY_TARGETS,
+  compareAnchorStability,
+} from './core/dynamic/anchor-stability.js';
+export type {
+  AnchorDriftClassification,
+  AnchorDriftItem,
+  AnchorEdgeMode,
+  AnchorLandmark,
+  AnchorScenario,
+  AnchorStabilityComparison,
+  AnchorStateSnapshot,
+  AnchorTargetRole,
+  AnchorTargetSnapshot,
+  CompareAnchorStabilityInput,
+} from './core/dynamic/anchor-stability.js';
+export {
+  MAX_GLARE_ROIS,
+  MAX_GLARE_ROI_DIM_PX,
+  MAX_GLARE_TOTAL_PIXELS,
+  analyzeDarkSurfaceGlare,
+} from './core/optical/dark-surface-glare.js';
+export type { AnalyzeDarkSurfaceGlareInput } from './core/optical/dark-surface-glare.js';
+export type {
+  DarkSurfaceGlarePatch,
+  DarkSurfaceGlareResult,
+  DarkSurfaceGlareSkipReason,
+} from './core/types/glare.js';
 export {
   detectSweepNarrowDegradations,
   detectSweepTypographyScaling,
@@ -298,6 +345,12 @@ export {
   toReportFinding,
 } from './report/finding-evidence.js';
 export type { FindingEvidence, ReportFinding, FindingChange, ScanDiffOptions } from './report/finding-evidence.js';
+export { compareCrossStateViews } from './report/dynamic/cross-state-diff.js';
+export type {
+  CrossStateAnchorDeclaration,
+  CrossStateDiffOptions,
+  CrossStateViewDiffResult,
+} from './report/dynamic/cross-state-diff.js';
 export {
   coverageDisclaimer,
   formatEvidenceSource,
@@ -331,6 +384,14 @@ export type {
   LayerInteractionStep,
   ScanTargetOptions,
 } from './adapters/web/browser.js';
+export {
+  buildThemeStateSnapshotFromFrame,
+  runThemeSwitchProbe,
+} from './adapters/web/dynamic/theme-switch.js';
+export type {
+  RunThemeSwitchProbeOptions,
+  ThemeSwitchProbeRunResult,
+} from './adapters/web/dynamic/theme-switch.js';
 export { runDevAndScan } from './adapters/web/dev-runner.js';
 export type { DevScanOptions } from './adapters/web/dev-runner.js';
 

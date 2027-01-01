@@ -1,4 +1,6 @@
 import type { LayoutDirection, PlatformKind, ReportLang } from '../types/base.js';
+import type { BoxRect } from '../types/bounds.js';
+import type { DarkSurfaceGlareResult } from '../types/glare.js';
 import type { PixelImage } from '../png-codec.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { TextScriptKind, TypographySample, TypographySemanticRole, TypographyUnit } from '../types/typography.js';
@@ -32,7 +34,18 @@ export interface SpecExemptionProof {
   readonly ruleId: string;
   readonly atomIds: readonly string[];
   readonly state: 'passed';
-  readonly fact: 'start' | 'end' | 'brandColor' | 'borderRadius' | 'fontSize' | 'controlHeight';
+  readonly fact:
+    | 'start'
+    | 'end'
+    | 'brandColor'
+    | 'borderRadius'
+    | 'fontSize'
+    | 'controlHeight'
+    | 'siblingSpacing'
+    | 'maxTextLines'
+    | 'edgeToEdgeSurface'
+    | 'darkSurfaceSlot'
+    | 'equalWidth';
   readonly value: number | string;
   /** Explicit scope kind; defaults to `'element'`. Only `'frame-backdrop'` may exempt raw frame pixels. */
   readonly scopeKind?: 'element' | 'frame-backdrop';
@@ -242,6 +255,11 @@ export interface AnalyzeAdvisoriesInput {
   readonly workspace?: StandardsWorkspaceFacts;
   readonly typographySamples?: readonly TypographySample[];
   readonly retainedAtoms?: readonly VisualAtom[];
+  readonly separatorRects?: readonly BoxRect[];
+  readonly l0SiblingGapPairKeys?: ReadonlySet<string>;
+  readonly atomsTruncated?: boolean;
+  /** Pre-computed bounded local-ROI dark surface glare result from Tier-0 optical helper. */
+  readonly darkSurfaceGlare?: DarkSurfaceGlareResult;
   /** Already-decoded frame image (borrowed read-only; L3 never requests extra screenshots). */
   readonly pixels?: PixelImage;
   /** Verified passed L2 proofs used for narrow sample exemption before recomputing signals. */

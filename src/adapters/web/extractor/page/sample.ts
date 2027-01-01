@@ -6,7 +6,7 @@ import {
 import { isTransparentBg, parseCssRgba, resolveEffectiveOpaqueBg, rgbColorDist } from '../../page-shared/paint.js';
 import { toBoxRect } from '../../page-shared/realm.js';
 import { isClipPathCollapsed, isTransformScaleCollapsed } from '../../page-shared/state.js';
-import { MAX_SUPPLEMENTAL_NODES } from '../wire/limits.js';
+import { MAX_SUPPLEMENTAL_NODES, MAX_TRANSIENT_BANNERS } from '../wire/limits.js';
 import type { SamplingEvidence } from '../wire/types.js';
 import { classifyAndRecordElement } from './classify/control.js';
 import {
@@ -37,11 +37,18 @@ import {
 
 export type { CandidateElement };
 
+export interface SampledTransientBanner {
+  readonly el: HTMLElement;
+  readonly rect: BoxRect;
+  readonly style: CSSStyleDeclaration;
+}
+
 export interface SampleResult {
   readonly candidateElements: CandidateElement[];
   readonly navLists: Map<Element, HTMLElement[]>;
   readonly navItemSelector: string;
   readonly separatorRects: BoxRect[];
+  readonly transientBanners: readonly SampledTransientBanner[];
   readonly noticeContent: WeakMap<HTMLElement, NoticeScope>;
   readonly parentNoticeScope: (el: HTMLElement) => NoticeScope | undefined;
   readonly select: <T extends HTMLElement = HTMLElement>(
@@ -97,6 +104,18 @@ export function sampleDom(
   const candidateElements: CandidateElement[] = [];
   const seenAtomElements = new Set<HTMLElement>();
   const separatorRects: BoxRect[] = [];
+  const transientBanners: SampledTransientBanner[] = [];
+  const seenTransientBannerSet = new Set<HTMLElement>();
+  const maybeRecordTransientBanner = (
+    el: HTMLElement,
+    rect: DOMRect,
+    style: CSSStyleDeclaration,
+  ): void => {
+    if (transientBanners.length >= MAX_TRANSIENT_BANNERS) return;
+    if (seenTransientBannerSet.has(el)) return;
+    seenTransientBannerSet.add(el);
+    transientBanners.push({ el, rect: toBoxRect(rect), style });
+  };
   const maybeRecordSeparator = createSeparatorRecorder(ctx, separatorRects);
 
   const rootIsOuterPopupShell =
@@ -354,6 +373,7 @@ export function sampleDom(
         }
 
         if (isTransientFixedToast(ctx, el, rect, style)) {
+          maybeRecordTransientBanner(el, rect, style);
           prunedSubtrees++;
           return NodeFilter.FILTER_REJECT;
         }
@@ -464,17 +484,17 @@ export function sampleDom(
         }
         if (st.position === 'fixed') {
           const r = getRect(el);
-          if (
-            st.visibility !== 'hidden' &&
-            (r.width >= 2 || r.height >= 2) &&
-            !isTransientFixedToast(ctx, el, r, st)
-          ) {
-            traversable.add(el);
-            signalNodes.push(el);
-            if (v2Collector) v2Collector.recordElement(el);
-            if (targetNodes) indexTarget(el);
-            classifyAndRecordElement(classifyState, el);
-            if (ctx.pageNotices.size) trackNoticeContent(el);
+          if (st.visibility !== 'hidden' && (r.width >= 2 || r.height >= 2)) {
+            if (isTransientFixedToast(ctx, el, r, st)) {
+              maybeRecordTransientBanner(el, r, st);
+            } else {
+              traversable.add(el);
+              signalNodes.push(el);
+              if (v2Collector) v2Collector.recordElement(el);
+              if (targetNodes) indexTarget(el);
+              classifyAndRecordElement(classifyState, el);
+              if (ctx.pageNotices.size) trackNoticeContent(el);
+            }
           }
           // Hand `el`'s subtree to `walkRoot` and advance past `el` without descending into its children.
           if (el.firstElementChild && stopReason() === 'complete') walkRoot(el, shadowDepth);
@@ -539,6 +559,7 @@ export function sampleDom(
     navLists,
     navItemSelector,
     separatorRects,
+    transientBanners,
     noticeContent,
     parentNoticeScope,
     select,

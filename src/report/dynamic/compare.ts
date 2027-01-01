@@ -13,6 +13,8 @@ export interface ProjectedStateComparison {
   readonly sweepCrushCount: number;
   readonly lockShiftDetected: boolean;
   readonly focusClippedCount: number;
+  readonly themeSwitchRegressionCount: number;
+  readonly transientChromeOcclusionCount: number;
   readonly comparison: StateComparisonResult;
 }
 
@@ -30,6 +32,8 @@ export function projectStateComparison(
     lockShiftDetected: comparison.lockShift?.detected === true,
     focusClippedCount:
       comparison.focusProbes?.filter((f) => f.state === 'clipped').length ?? 0,
+    themeSwitchRegressionCount: comparison.themeSwitch?.regressions.length ?? 0,
+    transientChromeOcclusionCount: comparison.transientChromeOcclusions?.length ?? 0,
     comparison,
   };
 }
@@ -81,6 +85,25 @@ export function renderStateComparisonHtml(
           `<li class="cmp-item cmp-focus"><code>focus-ring-clipped</code> · ${escapeHtml(fp.clipFinding.message)}</li>`,
         );
       }
+    }
+  }
+  if (comparison.themeSwitch) {
+    for (const reg of comparison.themeSwitch.regressions) {
+      items.push(
+        `<li class="cmp-item cmp-theme"><code>${escapeHtml(reg.classification)}</code> · ${escapeHtml(reg.message)}</li>`,
+      );
+    }
+    for (const fs of comparison.themeSwitch.frozenSurfaces) {
+      items.push(
+        `<li class="cmp-item cmp-theme"><code>frozen-light-surface</code> · ${escapeHtml(fs.message)}</li>`,
+      );
+    }
+  }
+  if (comparison.transientChromeOcclusions) {
+    for (const occ of comparison.transientChromeOcclusions) {
+      items.push(
+        `<li class="cmp-item cmp-transient"><code>transient-chrome-occlusion</code> · ${escapeHtml(occ.message ?? `${occ.bannerSelector} overlaps ${occ.chromeSelector}`)}</li>`,
+      );
     }
   }
 

@@ -6,17 +6,26 @@ import {
   type ActionBarPrimarySide,
   type ActionBarSlot,
   type ControlHeightConventionRule,
+  type DarkSurfaceSlotConventionRule,
   type DesignTokenSet,
+  type EdgeToEdgeSurfaceConventionRule,
+  type EqualWidthGroupConventionRule,
   type FormLabelColonPolicy,
   type FormLabelLayoutKind,
   type FormLabelsConventionRule,
+  type MaxTextLinesConventionRule,
   type PassedSpecProof,
+  type SafeAreaEdgeName,
+  type SiblingSpacingConventionRule,
   type SiteConventionsSpec,
   type TokenMetric,
   type TokenViolation,
   type TypographyRoleConventionRule,
 } from '../../types/l2/tokens.js';
+import type { ResolvedSafeArea } from '../../evidence/safe-area.js';
+import type { PixelImage } from '../../png-codec.js';
 import type { VisualAtom } from '../../types/atom.js';
+import type { BoxRect } from '../../types/bounds.js';
 import type { TypographySample } from '../../types/typography.js';
 
 export { ACTION_BAR_SLOTS };
@@ -25,14 +34,20 @@ export type {
   ActionBarPrimarySide,
   ActionBarSlot,
   ControlHeightConventionRule,
+  DarkSurfaceSlotConventionRule,
   DesignTokenSet,
+  EdgeToEdgeSurfaceConventionRule,
+  EqualWidthGroupConventionRule,
   FormLabelColonPolicy,
   FormLabelLayoutKind,
   FormLabelsConventionRule,
   LayoutScope,
   LayoutSpec,
   LayoutSpecRule,
+  MaxTextLinesConventionRule,
   PassedSpecProof,
+  SafeAreaEdgeName,
+  SiblingSpacingConventionRule,
   SiteConventionsSpec,
   TokenMetric,
   TokenViolation,
@@ -52,7 +67,17 @@ export const FORBIDDEN_OBJECT_KEYS: ReadonlySet<string> = new Set([
   'prototype',
 ]);
 
-export type ConventionKind = 'drawerActions' | 'modalActions' | 'formLabels' | 'typographyRoles' | 'controlHeights';
+export type ConventionKind =
+  | 'drawerActions'
+  | 'modalActions'
+  | 'formLabels'
+  | 'typographyRoles'
+  | 'controlHeights'
+  | 'siblingSpacing'
+  | 'maxTextLines'
+  | 'edgeToEdgeSurfaces'
+  | 'darkSurfaceSlots'
+  | 'equalWidthGroups';
 
 export type ConventionMetric =
   | 'slot'
@@ -64,7 +89,13 @@ export type ConventionMetric =
   | 'fontSize'
   | 'fontWeight'
   | 'lineHeightRatio'
-  | 'controlHeight';
+  | 'controlHeight'
+  | 'siblingSpacing'
+  | 'separatorClearance'
+  | 'maxTextLines'
+  | 'safeAreaCoverage'
+  | 'darkSurfaceLuminance'
+  | 'equalWidth';
 
 export interface ConventionViolation {
   readonly basis: 'project-convention-spec';
@@ -157,6 +188,13 @@ export interface EvaluateTokensV2Input {
   readonly typographySamples?: readonly TypographySample[];
   readonly typographyTruncated?: boolean;
   readonly retainedAtoms?: readonly VisualAtom[];
+  readonly viewportHeight?: number;
+  readonly scaleFactor?: number;
+  readonly separatorRects?: readonly BoxRect[];
+  readonly resolvedSafeArea?: ResolvedSafeArea;
+  readonly decodedScreenshot?: PixelImage;
+  /** Atom IDs already flagged by L0 `x-rail-right-drift` to avoid duplicate equalWidthGroups alerts. */
+  readonly xRailRightDriftAtomIds?: ReadonlySet<string>;
   readonly truncated?: boolean;
   /** Optional channel-scoped truncation override for `designTokens` rules. */
   readonly tokenTruncated?: boolean;

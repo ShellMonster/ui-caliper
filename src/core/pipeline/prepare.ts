@@ -3,6 +3,7 @@ import type { StyleFactsIndex } from '../attribution/resolve.js';
 import type { FocusProbeEvaluation } from '../dynamic/focus.js';
 import type { LockShiftComparison } from '../dynamic/lock-shift.js';
 import type { ResponsiveSweepAnalysis } from '../dynamic/sweep.js';
+import type { ThemeSwitchComparison } from '../dynamic/theme-regression.js';
 import { validateAtomBoundsEvidence } from '../evidence/bounds.js';
 import { defaultUnitForPlatform, validatePlatformKind } from '../evidence/confidence.js';
 import {
@@ -92,6 +93,8 @@ export interface CoreAtomAnalysisInput {
   readonly focusReferences?: readonly FocusReadabilityReferenceItem[];
   /** Pre-collected responsive sweep analysis. */
   readonly responsiveSweep?: ResponsiveSweepAnalysis;
+  /** Pre-collected live light↔dark theme-switch regression comparison. */
+  readonly themeSwitch?: ThemeSwitchComparison;
   /** Active color scheme for L2 token set filtering (`light` | `dark` | `no-preference`). */
   readonly colorScheme?: 'light' | 'dark' | 'no-preference';
   /** View key and scope id used to scope L2 -> L3 `PassedSpecProof` exemptions. */

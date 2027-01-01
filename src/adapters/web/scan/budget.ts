@@ -96,6 +96,8 @@ export interface ScanTargetOptions {
   readonly focusProbe?: boolean;
   /** Enable single-page responsive width sweep (`1440..320` + `@media` ±1 up to 12 widths). Mutually exclusive with `folds > 1`, `exploreLayers`, `cdpUrl`. */
   readonly responsiveSweep?: boolean;
+  /** Enable live same-page light↔dark theme-switch regression probe (`A -> B -> A'`). Mutually exclusive with `cdpUrl`. */
+  readonly themeSwitchProbe?: boolean;
   /** Attach deterministic CSS root-cause attribution (9 patterns, zero auto-writes) after finding ID assignment. */
   readonly rootCause?: boolean;
   /** Temporarily isolate fullscreen `pointer-events: none` tiled watermark overlays during optical screenshot capture via non-mutating `<style>` injection. Default: true */

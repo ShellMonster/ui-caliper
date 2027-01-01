@@ -205,6 +205,7 @@ describe('Independent Structural Comparisons & Request Validation', () => {
       opticalV2: true,
       focusProbe: false,
       responsiveSweep: false,
+      themeSwitchProbe: false,
       rootCause: true,
     });
     expect(() => parseDynamicRequestOptions({ responsiveSweep: true, folds: 3 })).toThrow(RangeError);

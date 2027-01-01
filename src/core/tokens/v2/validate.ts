@@ -20,10 +20,22 @@ import {
   type ActionBarConventionRule,
   type ActionBarSlot,
   type ControlHeightConventionRule,
+  type DarkSurfaceSlotConventionRule,
+  type EdgeToEdgeSurfaceConventionRule,
+  type EqualWidthGroupConventionRule,
   type FormLabelsConventionRule,
+  type MaxTextLinesConventionRule,
+  type SiblingSpacingConventionRule,
   type SiteConventionsSpec,
   type TypographyRoleConventionRule,
 } from './types.js';
+import {
+  validateDarkSurfaceSlotConvention,
+  validateEdgeToEdgeSurfaceConvention,
+  validateEqualWidthGroupConvention,
+  validateMaxTextLinesConvention,
+  validateSiblingSpacingConvention,
+} from './validate-conventions.js';
 
 export { assertRecordKeys, isPlainObject, MAX_SPEC_RULES };
 export const MAX_TOKEN_SETS = 256;
@@ -596,12 +608,22 @@ function parseConventions(raw: unknown, path: string): SiteConventionsSpec | und
     'formLabels',
     'typographyRoles',
     'controlHeights',
+    'siblingSpacing',
+    'maxTextLines',
+    'edgeToEdgeSurfaces',
+    'darkSurfaceSlots',
+    'equalWidthGroups',
   ]);
   let drawerActions: ActionBarConventionRule | undefined;
   let modalActions: ActionBarConventionRule | undefined;
   let formLabels: FormLabelsConventionRule | undefined;
   let typographyRoles: TypographyRoleConventionRule[] | undefined;
   let controlHeights: ControlHeightConventionRule[] | undefined;
+  let siblingSpacing: SiblingSpacingConventionRule[] | undefined;
+  let maxTextLines: MaxTextLinesConventionRule[] | undefined;
+  let edgeToEdgeSurfaces: EdgeToEdgeSurfaceConventionRule[] | undefined;
+  let darkSurfaceSlots: DarkSurfaceSlotConventionRule[] | undefined;
+  let equalWidthGroups: EqualWidthGroupConventionRule[] | undefined;
   if (raw.drawerActions !== undefined) {
     validateActionBarConvention(raw.drawerActions, `${path}.drawerActions`);
     drawerActions = raw.drawerActions;
@@ -614,38 +636,43 @@ function parseConventions(raw: unknown, path: string): SiteConventionsSpec | und
     validateFormLabelsConvention(raw.formLabels, `${path}.formLabels`);
     formLabels = raw.formLabels;
   }
-  if (raw.typographyRoles !== undefined) {
-    if (!Array.isArray(raw.typographyRoles) || raw.typographyRoles.length > 128) {
-      throw new TypeError(`${path}.typographyRoles must be an array of at most 128 rules`);
+  const parseList = <T>(
+    field: unknown,
+    name: string,
+    max: number,
+    validator: (item: unknown, itemPath: string) => asserts item is T,
+  ): T[] | undefined => {
+    if (field === undefined) return undefined;
+    if (!Array.isArray(field) || field.length > max) {
+      throw new TypeError(`${path}.${name} must be an array of at most ${max} rules`);
     }
-    if (raw.typographyRoles.length > 0) {
-      typographyRoles = [];
-      for (let i = 0; i < raw.typographyRoles.length; i++) {
-        const entry = raw.typographyRoles[i];
-        validateTypographyRoleConvention(entry, `${path}.typographyRoles[${i}]`);
-        typographyRoles.push(entry);
-      }
+    if (field.length === 0) return undefined;
+    const out: T[] = [];
+    for (let i = 0; i < field.length; i++) {
+      const entry = field[i];
+      validator(entry, `${path}.${name}[${i}]`);
+      out.push(entry);
     }
-  }
-  if (raw.controlHeights !== undefined) {
-    if (!Array.isArray(raw.controlHeights) || raw.controlHeights.length > 128) {
-      throw new TypeError(`${path}.controlHeights must be an array of at most 128 rules`);
-    }
-    if (raw.controlHeights.length > 0) {
-      controlHeights = [];
-      for (let i = 0; i < raw.controlHeights.length; i++) {
-        const entry = raw.controlHeights[i];
-        validateControlHeightConvention(entry, `${path}.controlHeights[${i}]`);
-        controlHeights.push(entry);
-      }
-    }
-  }
+    return out;
+  };
+  typographyRoles = parseList(raw.typographyRoles, 'typographyRoles', 128, validateTypographyRoleConvention);
+  controlHeights = parseList(raw.controlHeights, 'controlHeights', 128, validateControlHeightConvention);
+  siblingSpacing = parseList(raw.siblingSpacing, 'siblingSpacing', 128, validateSiblingSpacingConvention);
+  maxTextLines = parseList(raw.maxTextLines, 'maxTextLines', 128, validateMaxTextLinesConvention);
+  edgeToEdgeSurfaces = parseList(raw.edgeToEdgeSurfaces, 'edgeToEdgeSurfaces', 64, validateEdgeToEdgeSurfaceConvention);
+  darkSurfaceSlots = parseList(raw.darkSurfaceSlots, 'darkSurfaceSlots', 64, validateDarkSurfaceSlotConvention);
+  equalWidthGroups = parseList(raw.equalWidthGroups, 'equalWidthGroups', 64, validateEqualWidthGroupConvention);
   if (
     drawerActions === undefined &&
     modalActions === undefined &&
     formLabels === undefined &&
     typographyRoles === undefined &&
-    controlHeights === undefined
+    controlHeights === undefined &&
+    siblingSpacing === undefined &&
+    maxTextLines === undefined &&
+    edgeToEdgeSurfaces === undefined &&
+    darkSurfaceSlots === undefined &&
+    equalWidthGroups === undefined
   ) {
     return undefined;
   }
@@ -655,6 +682,11 @@ function parseConventions(raw: unknown, path: string): SiteConventionsSpec | und
     ...(formLabels !== undefined ? { formLabels } : {}),
     ...(typographyRoles !== undefined ? { typographyRoles } : {}),
     ...(controlHeights !== undefined ? { controlHeights } : {}),
+    ...(siblingSpacing !== undefined ? { siblingSpacing } : {}),
+    ...(maxTextLines !== undefined ? { maxTextLines } : {}),
+    ...(edgeToEdgeSurfaces !== undefined ? { edgeToEdgeSurfaces } : {}),
+    ...(darkSurfaceSlots !== undefined ? { darkSurfaceSlots } : {}),
+    ...(equalWidthGroups !== undefined ? { equalWidthGroups } : {}),
   };
 }
 

@@ -6,6 +6,7 @@ import {
   applyNativeElementBoundsAcrossLayers,
   resolveNativeSafeArea,
 } from '../native-bounds-evidence.js';
+import { collectNativeTransientChromeOcclusions } from '../native-chrome-occlusion.js';
 import type { NativeLayerOcclusionNode } from '../native-layer-occlusions.js';
 import { extractAndroidSubtreeAtoms, prepareAndroidParseContext } from './extract.js';
 import { isSystemNoiseNode, parseBounds, toDpBoxRect } from './geometry.js';
@@ -198,6 +199,29 @@ export function parseAndroidLayersWithRelations(
     normalizedMeasurements?.elementBounds,
   );
 
+  const transientChromeOcclusions = collectNativeTransientChromeOcclusions({
+    baseAtoms: matchedLayerAtoms[0],
+    overlays: overlays
+      .filter((ov) => ov.surfaceRect !== undefined)
+      .map((ov, idx) => ({
+        kind: ov.kind,
+        label: ov.label,
+        selector: ov.node.attrs['resource-id'] || ov.node.attrs.class || `overlay-${idx + 1}`,
+        rect: ov.surfaceRect!,
+        sameFrameVerified: ov.role !== 'peer-window',
+      })),
+    viewport: { width: vw, height: vh },
+  });
+  const basePageMeta =
+    baseExtracted.separatorRects.length > 0 || transientChromeOcclusions.length > 0
+      ? {
+          ...(baseExtracted.separatorRects.length > 0
+            ? { separatorRects: baseExtracted.separatorRects }
+            : {}),
+          ...(transientChromeOcclusions.length > 0 ? { transientChromeOcclusions } : {}),
+        }
+      : undefined;
+
   const results: AndroidLayerParseResult[] = [
     {
       viewport: { width: vw, height: vh },
@@ -207,7 +231,7 @@ export function parseAndroidLayersWithRelations(
       atoms: matchedLayerAtoms[0],
       ...(baseExtracted.typographySamples.length > 0 ? { typographySamples: baseExtracted.typographySamples } : {}),
       ...(baseExtracted.typographyTruncated ? { typographyTruncated: true } : {}),
-      ...(baseExtracted.separatorRects.length > 0 ? { pageMeta: { separatorRects: baseExtracted.separatorRects } } : {}),
+      ...(basePageMeta ? { pageMeta: basePageMeta } : {}),
       ...(safeArea ? { safeArea } : {}),
       stats: {
         domNodesVisited: baseExtracted.domNodesVisited,

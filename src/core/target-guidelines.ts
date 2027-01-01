@@ -2,7 +2,7 @@ import { hitBoundsKind, resolveHitRect } from './evidence/bounds.js';
 import { GUIDELINE_CATALOG } from './guideline-catalog.js';
 import { buildBoundedSpatialIndex, type SpatialQueryBudget } from './spatial-index.js';
 import type { VisualAtom } from './types/atom.js';
-import type { ReportLang } from './types/base.js';
+import type { CoordUnit, ReportLang } from './types/base.js';
 import type { BoxRect } from './types/bounds.js';
 import type { GuidelineItem } from './types/l1/guideline.js';
 
@@ -181,6 +181,72 @@ export function evaluateTargets(rule: TargetRule, atoms: readonly VisualAtom[], 
         }
       }
     }
+  }
+  return { items, truncated };
+}
+
+/**
+ * Evaluates L1 `icon-control-accessible-name` across Web, Android, iOS, and macOS.
+ * Only flags independent, actionable, non-decorative, visible icon-only controls whose
+ * verified computed accessible name state is `'empty'` (`'unknown'` / redacted nodes skip cleanly).
+ * Never exports raw accessible name text.
+ */
+export function evaluateIconAccessibleNames(
+  atoms: readonly VisualAtom[],
+  viewport: BoxRect,
+  unit: CoordUnit,
+  lang: ReportLang,
+): { readonly skipReason: string } | { readonly items: GuidelineItem[]; readonly truncated: number } {
+  const rule = GUIDELINE_CATALOG['icon-control-accessible-name'];
+  const { platform: _p, profile: _pr, message, exceptions, ...meta } = rule;
+  const items: GuidelineItem[] = [];
+  let truncated = 0;
+  let evaluated = 0;
+  let unknownCount = 0;
+
+  for (const atom of atoms) {
+    if (atom.kind !== 'control') continue;
+    if (atom.isGraphicControl !== true && atom.controlTag !== 'icon-button') continue;
+    if (atom.isDisabled || atom.isUnpaintedOverlay || atom.isBrandLogo) continue;
+    const vis = atom.visibleRect ?? atom.rect;
+    if (
+      vis.width <= 0 ||
+      vis.height <= 0 ||
+      vis.right <= viewport.left ||
+      vis.left >= viewport.right ||
+      vis.bottom <= viewport.top ||
+      vis.top >= viewport.bottom
+    ) {
+      continue;
+    }
+    if (atom.accessibleNameState === undefined) continue;
+    if (atom.accessibleNameState === 'unknown') {
+      unknownCount++;
+      continue;
+    }
+    evaluated++;
+    if (atom.accessibleNameState === 'empty') {
+      if (items.length >= MAX_GUIDELINE_ITEMS) {
+        truncated++;
+        continue;
+      }
+      items.push({
+        ...meta,
+        unit,
+        scope: atom.regionId || 'main',
+        measured: { accessibleNameState: 'empty' },
+        atomIds: [atom.id],
+        selectors: [atom.selector],
+        message: message[lang],
+        exceptions: exceptions[lang],
+      });
+    }
+  }
+
+  if (evaluated === 0) {
+    return {
+      skipReason: unknownCount > 0 ? 'accessible-name-unknown' : 'no-icon-controls',
+    };
   }
   return { items, truncated };
 }

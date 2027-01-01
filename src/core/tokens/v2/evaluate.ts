@@ -10,6 +10,13 @@ import {
   roundPreservingNonZero,
 } from './nearest.js';
 import { evaluateControlHeightsRule } from './evaluate-control-heights.js';
+import {
+  evaluateDarkSurfaceSlotRules,
+  evaluateEdgeToEdgeSurfaceRules,
+  evaluateEqualWidthGroupRules,
+  evaluateMaxTextLinesRules,
+  evaluateSiblingSpacingRules,
+} from './evaluate-conventions.js';
 import { buildPassedSpecProofs, type PassedProofCandidate } from './proofs.js';
 import {
   physicalToLogicalActionBarSlot,
@@ -726,27 +733,48 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
         proofCandidates,
       );
     }
+    if (conventions.siblingSpacing?.length) {
+      evaluateSiblingSpacingRules(conventions.siblingSpacing, input, violations, specSkips, proofCandidates, matchesWidth, matchesScope);
+    }
+    if (conventions.maxTextLines?.length) {
+      evaluateMaxTextLinesRules(conventions.maxTextLines, input, violations, specSkips, proofCandidates, matchesWidth, matchesScope);
+    }
+    if (conventions.edgeToEdgeSurfaces?.length) {
+      evaluateEdgeToEdgeSurfaceRules(conventions.edgeToEdgeSurfaces, input, violations, specSkips, proofCandidates, matchesWidth, matchesScope);
+    }
+    if (conventions.darkSurfaceSlots?.length) {
+      evaluateDarkSurfaceSlotRules(conventions.darkSurfaceSlots, input, violations, specSkips, proofCandidates, matchesWidth, matchesScope);
+    }
+    if (conventions.equalWidthGroups?.length) {
+      evaluateEqualWidthGroupRules(conventions.equalWidthGroups, input, violations, specSkips, proofCandidates, matchesWidth, matchesScope);
+    }
   }
 
-  // Cross-rule invariant: if ANY matching rule reports a violation for an atom on `fontSize`
-  // or `controlHeight`, revoke ALL `PassedSpecProof` candidates for that atom on that fact.
-  const violatedFontSizeAtoms = new Set<string>();
-  const violatedControlHeightAtoms = new Set<string>();
-  for (const v of violations) {
-    if (v.metric === 'fontSize') {
-      for (const id of v.atomIds) violatedFontSizeAtoms.add(id);
-    } else if (v.metric === 'controlHeight') {
-      for (const id of v.atomIds) violatedControlHeightAtoms.add(id);
+  // Cross-rule invariant: if ANY matching rule reports a violation for an atom on a fact's metric,
+  // revoke ALL `PassedSpecProof` candidates for that atom on that fact.
+  const violatedByFact = new Map<string, Set<string>>();
+  const recordViolationFact = (fact: string, atomIds: readonly string[]) => {
+    let set = violatedByFact.get(fact);
+    if (!set) {
+      set = new Set<string>();
+      violatedByFact.set(fact, set);
     }
+    for (const id of atomIds) set.add(id);
+  };
+  for (const v of violations) {
+    if (v.metric === 'fontSize') recordViolationFact('fontSize', v.atomIds);
+    else if (v.metric === 'controlHeight') recordViolationFact('controlHeight', v.atomIds);
+    else if (v.metric === 'borderRadius') recordViolationFact('borderRadius', v.atomIds);
+    else if (v.metric === 'brandColor') recordViolationFact('brandColor', v.atomIds);
+    else if (v.metric === 'siblingSpacing' || v.metric === 'separatorClearance') recordViolationFact('siblingSpacing', v.atomIds);
+    else if (v.metric === 'maxTextLines') recordViolationFact('maxTextLines', v.atomIds);
+    else if (v.metric === 'safeAreaCoverage') recordViolationFact('edgeToEdgeSurface', v.atomIds);
+    else if (v.metric === 'darkSurfaceLuminance') recordViolationFact('darkSurfaceSlot', v.atomIds);
+    else if (v.metric === 'equalWidth') recordViolationFact('equalWidth', v.atomIds);
   }
   const cleanProofCandidates = proofCandidates.filter((p) => {
-    if (p.fact === 'fontSize' && p.atomIds.some((id) => violatedFontSizeAtoms.has(id))) {
-      return false;
-    }
-    if (p.fact === 'controlHeight' && p.atomIds.some((id) => violatedControlHeightAtoms.has(id))) {
-      return false;
-    }
-    return true;
+    const violated = violatedByFact.get(p.fact);
+    return !violated || !p.atomIds.some((id) => violated.has(id));
   });
 
   return {

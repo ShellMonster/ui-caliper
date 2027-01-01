@@ -33,6 +33,8 @@ export const MAX_DISTORTED_IMAGES = 40;
 export const MAX_HEALTHY_IMAGES = 40;
 export const MAX_CONTAINER_OVERFLOWS = 40;
 export const MAX_OCCLUDED_CONTROLS = 12;
+export const MAX_TRANSIENT_BANNERS = 16;
+export const MAX_TRANSIENT_CHROME_OCCLUSIONS = 16;
 export const MAX_FLOATING_BADGE_RECTS = 24;
 export const MAX_TEXT_LINE_RECTS = 12;
 

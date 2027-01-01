@@ -111,6 +111,8 @@ export interface VisualAtom {
   readonly textLineRects?: readonly BoxRect[];
   /** True when a button/submit control renders only an icon/background-image graphic with no visible text (3.0:1 UI graphics contrast floor). */
   readonly isGraphicControl?: boolean;
+  /** Tri-state computed accessible-name presence for icon controls (never exports raw accessible name text). */
+  readonly accessibleNameState?: 'present' | 'empty' | 'unknown';
   /** True when a top-bar `<header>`/`<nav>` link renders only a pure `<svg>` brand logo (exempt from WCAG 4.5:1 body text contrast per SC 1.4.3). */
   readonly isBrandLogo?: boolean;
   /** True when the element (or its inner `<input>`) is currently focused (`document.activeElement`, e.g. HTML `autofocus`). */

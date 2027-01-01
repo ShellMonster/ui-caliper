@@ -15,6 +15,7 @@ import { parseStrictAriaHeadingLevel } from '../classify/heading.js';
 import type { TextReader } from '../read/text.js';
 import type { CandidateElement, SampleResult } from '../sample.js';
 import type { VisibilityResult } from '../visibility/cull.js';
+import { hasRenderedIconGraphic, resolveAccessibleNameState } from './accname.js';
 import {
   measureCardContentBounds,
   resolveCornerDismissButton,
@@ -552,6 +553,17 @@ export function projectAtoms(
       isLeftAlignedContent = true;
     }
     const isBrandLogo = resolveBrandLogo(ctx, item, inNavContainer, inPageHeader);
+    const accessibleNameState =
+      item.kind === 'control' &&
+      (item.isGraphicControl || item.controlTag === 'icon-button') &&
+      !isBrandLogo &&
+      hasRenderedIconGraphic(
+        item.el,
+        Boolean(item.isGraphicControl || item.backgroundIcon),
+        getStyle,
+      )
+        ? resolveAccessibleNameState(item.el, rawText, Boolean(isDisabled))
+        : undefined;
 
     const isActiveElement =
       item.kind === 'control' &&
@@ -676,6 +688,7 @@ export function projectAtoms(
       isTranslucentOverMedia,
       textLineRects,
       isGraphicControl: item.isGraphicControl,
+      ...(accessibleNameState !== undefined ? { accessibleNameState } : {}),
       isBrandLogo,
       isActiveElement,
       opticalOccludedRatio,

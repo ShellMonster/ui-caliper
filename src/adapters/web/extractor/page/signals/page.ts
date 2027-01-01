@@ -11,6 +11,7 @@ import { collectImageSignals } from './media.js';
 import { collectOccludedControls } from './occlusion.js';
 import { collectProtrusionOverflows } from './overflow.js';
 import { collectTableColumnDrifts } from './table.js';
+import { collectTransientChromeOcclusions } from './transient-occlusion.js';
 
 export interface PageSignalsResult {
   readonly pageMeta: PageDomMeta | undefined;
@@ -88,6 +89,12 @@ export function collectPageSignals(
     }
 
     const occludedControls = collectOccludedControls(ctx, sample, visibility, atoms);
+    const { transientBanners, transientChromeOcclusions } = collectTransientChromeOcclusions(
+      ctx,
+      sample,
+      visibility,
+      atoms,
+    );
 
     if (
       horizontalOverflowPx !== undefined ||
@@ -96,7 +103,9 @@ export function collectPageSignals(
       distortedImages.length > 0 ||
       healthyImages.length > 0 ||
       imagesTruncated ||
-      occludedControls.length > 0
+      occludedControls.length > 0 ||
+      transientBanners.length > 0 ||
+      transientChromeOcclusions.length > 0
     ) {
       pageMeta = {
         horizontalOverflowPx,
@@ -109,6 +118,9 @@ export function collectPageSignals(
         healthyImages: healthyImages.length > 0 ? healthyImages : undefined,
         imagesTruncated: imagesTruncated || undefined,
         occludedControls: occludedControls.length > 0 ? occludedControls : undefined,
+        transientBanners: transientBanners.length > 0 ? transientBanners : undefined,
+        transientChromeOcclusions:
+          transientChromeOcclusions.length > 0 ? transientChromeOcclusions : undefined,
       };
     }
   }

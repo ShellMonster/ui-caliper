@@ -477,6 +477,29 @@ export function extractMacOSAtoms(
         const isClippedRect =
           node.clippedLocalPt.width < node.frameLocalPt.width - 0.5 ||
           node.clippedLocalPt.height < node.frameLocalPt.height - 0.5;
+        const isMacButtonLike =
+          node.role === 'AXButton' || node.role === 'AXPopUpButton';
+        const rawHelp =
+          typeof (node as { readonly help?: unknown }).help === 'string'
+            ? ((node as { readonly help?: string }).help ?? '').trim()
+            : '';
+        const hasMacAccessibleName = Boolean(
+          (node.title?.trim() ?? '') || (node.label?.trim() ?? '') || rawHelp,
+        );
+        const isMacIconButton =
+          isMacButtonLike &&
+          !hasMacAccessibleName &&
+          !(safeText && safeText.trim().length > 0);
+        const macAccessibleNameState: 'present' | 'empty' | 'unknown' | undefined =
+          isMacButtonLike
+            ? shouldRedact || node.valueRedacted || !node.enabled
+              ? 'unknown'
+              : hasMacAccessibleName
+                ? 'present'
+                : isMacIconButton
+                  ? 'empty'
+                  : 'present'
+            : undefined;
         const atom: VisualAtom = {
           id: atomId,
           kind: mapping.kind,
@@ -495,6 +518,10 @@ export function extractMacOSAtoms(
           ...(ctx.inListContainer && mapping.kind === 'control' ? { insideScrollWrapper: true } : {}),
           ...(node.focused ? { isActiveElement: true } : {}),
           ...(mapping.controlTag ? { controlTag: mapping.controlTag } : {}),
+          ...(isMacIconButton ? { isGraphicControl: true } : {}),
+          ...(macAccessibleNameState !== undefined
+            ? { accessibleNameState: macAccessibleNameState }
+            : {}),
           ...(mapping.hasDistinctSurface !== undefined
             ? { hasDistinctSurface: mapping.hasDistinctSurface }
             : {}),

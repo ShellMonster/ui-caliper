@@ -168,4 +168,22 @@ export const GUIDELINE_CATALOG = Object.freeze({
       en: 'Excludes full-width primary CTAs, multi-line inputs/textareas, cards, plain text links, and surfaceless ghost buttons.',
     },
   } as const),
+  'icon-control-accessible-name': Object.freeze({
+    ...review,
+    id: 'icon-control-accessible-name',
+    platform: 'all',
+    profile: 'auto',
+    unit: 'px',
+    reference: 'accessibleName',
+    referenceValue: 1,
+    source: 'https://www.w3.org/WAI/WCAG22/Understanding/name-role-value',
+    message: {
+      zh: '独立可操作的纯图标控件未检出可读无障碍名称，请按 WCAG 2.2 SC 4.1.2 / 平台无障碍规范复核。',
+      en: 'Review this standalone interactive icon-only control whose computed accessible name is empty under WCAG 2.2 SC 4.1.2 and platform accessibility guidelines.',
+    },
+    exceptions: {
+      zh: '仅复核独立可操作、非装饰、可见且实测计算名称为空的纯图标控件；已脱敏或状态未知的节点已跳过。',
+      en: 'Reviews only standalone interactive, non-decorative, visible icon controls with a verified empty computed accessible name; redacted or unknown-state controls are skipped.',
+    },
+  } as const),
 } as const);

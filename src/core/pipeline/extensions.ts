@@ -7,6 +7,7 @@ import {
 } from '../dynamic/compare.js';
 import { intersectBoxRects, round2 } from '../geometry.js';
 import { pickLang } from '../i18n.js';
+import { analyzeDarkSurfaceGlare } from '../optical/dark-surface-glare.js';
 import { runActionTextContrast } from '../optical/v2/action-text.js';
 import { runOpticalV2 } from '../optical/v2/run.js';
 import { mergeAdditionalFindings } from '../rails/score.js';
@@ -500,21 +501,40 @@ export function runExtensionsStage(
   }
 
   let comparisons: StateComparisonResult | undefined;
+  const transientChromeOcclusions =
+    input.pageMeta?.transientChromeOcclusions && input.pageMeta.transientChromeOcclusions.length > 0
+      ? input.pageMeta.transientChromeOcclusions.map((o) => ({
+          ...o,
+          message:
+            o.message ??
+            pickLang(
+              lang,
+              `非模态瞬态浮层 ${o.bannerSelector} 同帧遮挡常驻${o.chromeKind === 'fab' ? '悬浮按钮' : o.chromeKind === 'top-bar' ? '顶栏' : '底栏'} ${o.chromeSelector}（${o.visuallyOccluded ? '视觉被盖' : ''}${o.visuallyOccluded && o.hitIntercepted ? '、' : ''}${o.hitIntercepted ? '采样命中被截' : ''}，重叠深度 ${o.overlapDepthPx}${unit}）。`,
+              `Non-modal transient banner ${o.bannerSelector} overlaps persistent ${o.chromeKind} ${o.chromeSelector} in the same frame (${o.visuallyOccluded ? 'visually occluded' : ''}${o.visuallyOccluded && o.hitIntercepted ? ', ' : ''}${o.hitIntercepted ? 'hit-intercepted' : ''}, depth ${o.overlapDepthPx}${unit}).`,
+            ),
+        }))
+      : undefined;
   const runComparisons =
     input.enableComparisons === true ||
     input.focusEvaluations !== undefined ||
     input.responsiveSweep !== undefined ||
-    input.lockShift !== undefined;
+    input.lockShift !== undefined ||
+    input.themeSwitch !== undefined ||
+    transientChromeOcclusions !== undefined;
   if (runComparisons) {
     const baseCmp = compareStates({
       lang,
       atoms: l0.retainedAtoms,
       focusEvaluations: input.focusEvaluations,
+      themeSwitch: input.themeSwitch,
+      transientChromeOcclusions,
     });
     comparisons = mergeDynamicComparisonResults(baseCmp, {
       focusEvaluations: input.focusEvaluations,
       responsiveSweep: input.responsiveSweep,
       lockShift: input.lockShift,
+      themeSwitch: input.themeSwitch,
+      transientChromeOcclusions,
     });
   }
 
@@ -523,11 +543,37 @@ export function runExtensionsStage(
   if (advisoryMode === 'craft' || advisoryMode === 'ai-slop' || advisoryMode === 'all') {
     const rawSurface = input.analyzerOptions?.surface;
     const surface = rawSurface === 'auto' ? undefined : rawSurface;
+    const l0SiblingGapPairKeys = new Set<string>();
+    for (const f of analysis.findings) {
+      if (f.rule === 'sibling-gap-inconsistent') {
+        const a = f.subject.id;
+        const b = f.anchor.id;
+        l0SiblingGapPairKeys.add(a < b ? `${a}|${b}` : `${b}|${a}`);
+      }
+    }
+    const atomsTruncated =
+      Boolean(ctx.samplingTruncated) ||
+      Boolean(ctx.stats.budgetReached) ||
+      input.atoms.length > l0.retainedAtoms.length;
+    const darkSurfaceGlare =
+      (advisoryMode === 'craft' || advisoryMode === 'all') && pixels
+        ? analyzeDarkSurfaceGlare({
+            screenshot: pixels,
+            atoms: l0.retainedAtoms,
+            viewport: input.viewport,
+            scaleFactor,
+            occlusionIndex: ctx.occlusionIndex,
+          })
+        : undefined;
     advisories = analyzeAdvisories({
       mode: advisoryMode,
       workspace: input.workspaceFacts,
       typographySamples: l0.typographySamples,
       retainedAtoms: l0.retainedAtoms,
+      separatorRects: input.pageMeta?.separatorRects,
+      l0SiblingGapPairKeys,
+      atomsTruncated,
+      ...(darkSurfaceGlare ? { darkSurfaceGlare } : {}),
       passedProofs,
       viewKey: input.viewKey ?? input.extendedContext?.key.effective,
       scopeId: input.scopeId ?? input.extendedContext?.scopes[0]?.id,

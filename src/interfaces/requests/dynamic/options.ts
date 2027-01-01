@@ -4,6 +4,7 @@ export interface DynamicRequestInput {
   readonly opticalV2?: unknown;
   readonly focusProbe?: unknown;
   readonly responsiveSweep?: unknown;
+  readonly themeSwitchProbe?: unknown;
   readonly rootCause?: unknown;
   readonly folds?: unknown;
   readonly exploreLayers?: unknown;
@@ -14,6 +15,7 @@ export interface ParsedDynamicRequestOptions {
   readonly opticalV2: boolean;
   readonly focusProbe: boolean;
   readonly responsiveSweep: boolean;
+  readonly themeSwitchProbe: boolean;
   readonly rootCause: boolean;
 }
 
@@ -36,12 +38,14 @@ export function parseDynamicRequestOptions(
   const opticalV2 = parseOptionalBool(input.opticalV2, 'opticalV2') ?? false;
   const focusProbe = parseOptionalBool(input.focusProbe, 'focusProbe') ?? false;
   const responsiveSweep = parseOptionalBool(input.responsiveSweep, 'responsiveSweep') ?? false;
+  const themeSwitchProbe = parseOptionalBool(input.themeSwitchProbe, 'themeSwitchProbe') ?? false;
   const rootCause = parseOptionalBool(input.rootCause, 'rootCause') ?? false;
 
   validateDynamicProbeConflicts({
     cdpUrl: input.cdpUrl,
     focusProbe,
     responsiveSweep,
+    themeSwitchProbe,
     folds: input.folds,
     exploreLayers: input.exploreLayers,
   });
@@ -50,6 +54,7 @@ export function parseDynamicRequestOptions(
     opticalV2,
     focusProbe,
     responsiveSweep,
+    themeSwitchProbe,
     rootCause,
   };
 }

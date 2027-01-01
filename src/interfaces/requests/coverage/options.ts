@@ -42,6 +42,7 @@ export interface CoverageOptionsInput {
   readonly exploreLayers?: unknown;
   readonly focusProbe?: unknown;
   readonly responsiveSweep?: unknown;
+  readonly themeSwitchProbe?: unknown;
   readonly maxObservations?: unknown;
   /** True when the caller explicitly supplied viewport overrides (incompatible with read-only cdpUrl). */
   readonly explicitViewports?: boolean;
@@ -159,6 +160,7 @@ export function parseCoverageOptions(input: CoverageOptionsInput = {}): ParsedCo
     exploreLayers: input.exploreLayers,
     focusProbe: input.focusProbe,
     responsiveSweep: input.responsiveSweep,
+    themeSwitchProbe: input.themeSwitchProbe,
   });
 
   return {

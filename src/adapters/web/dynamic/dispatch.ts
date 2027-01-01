@@ -17,10 +17,16 @@ import {
   type ResponsiveSweepRunResult,
   type RunResponsiveSweepOptions,
 } from './sweep.js';
+import {
+  runThemeSwitchProbe,
+  type RunThemeSwitchProbeOptions,
+  type ThemeSwitchProbeRunResult,
+} from './theme-switch.js';
 
 export interface DynamicDispatchPlan {
   readonly focusProbe?: boolean;
   readonly responsiveSweep?: boolean;
+  readonly themeSwitchProbe?: boolean;
   readonly lockShift?: boolean;
   /** Guardrails from caller plan: responsiveSweep cannot combine with folds > 1 or exploreLayers. */
   readonly folds?: number;
@@ -29,6 +35,7 @@ export interface DynamicDispatchPlan {
   readonly lang?: ReportLang;
   readonly focusOptions?: Omit<RunFocusProbeOptions, 'lang'>;
   readonly sweepOptions?: Omit<RunResponsiveSweepOptions, 'lang' | 'collectDynamicFn'>;
+  readonly themeSwitchOptions?: Omit<RunThemeSwitchProbeOptions, 'lang'>;
   readonly lockShiftOptions?: Omit<RunLockShiftProbeOptions, 'lang' | 'collectDynamicFn'>;
   readonly collectDynamicFn?: (opts?: DynamicCollectOptions) => DynamicCollectResult;
 }
@@ -36,6 +43,7 @@ export interface DynamicDispatchPlan {
 export interface DynamicDispatchResult {
   readonly focus?: FocusProbeRunResult;
   readonly sweep?: ResponsiveSweepRunResult;
+  readonly themeSwitch?: ThemeSwitchProbeRunResult;
   readonly lockShift?: LockShiftProbeRunResult;
 }
 
@@ -48,6 +56,7 @@ export function validateDynamicDispatchPlan(plan: DynamicDispatchPlan): void {
     cdpUrl: plan.cdpUrl,
     focusProbe: plan.focusProbe,
     responsiveSweep: plan.responsiveSweep,
+    themeSwitchProbe: plan.themeSwitchProbe,
     lockShift: plan.lockShift,
     folds: plan.folds,
     exploreLayers: plan.exploreLayers,
@@ -67,6 +76,7 @@ export async function dispatchDynamicProbes(
 
   let focus: FocusProbeRunResult | undefined;
   let sweep: ResponsiveSweepRunResult | undefined;
+  let themeSwitch: ThemeSwitchProbeRunResult | undefined;
   let lockShift: LockShiftProbeRunResult | undefined;
 
   if (plan.focusProbe && plan.focusOptions) {
@@ -84,6 +94,13 @@ export async function dispatchDynamicProbes(
     });
   }
 
+  if (plan.themeSwitchProbe) {
+    themeSwitch = await runThemeSwitchProbe(page, {
+      ...plan.themeSwitchOptions,
+      lang,
+    });
+  }
+
   if (plan.responsiveSweep) {
     sweep = await runResponsiveSweep(page, {
       ...plan.sweepOptions,
@@ -95,6 +112,7 @@ export async function dispatchDynamicProbes(
   return {
     ...(focus ? { focus } : {}),
     ...(sweep ? { sweep } : {}),
+    ...(themeSwitch ? { themeSwitch } : {}),
     ...(lockShift ? { lockShift } : {}),
   };
 }

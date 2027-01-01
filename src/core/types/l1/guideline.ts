@@ -62,6 +62,14 @@ export type GuidelineItem = GuidelineBase & ({
     readonly ratio?: number;
   };
   readonly selectors: readonly string[];
+} | {
+  readonly reference: 'accessibleName';
+  readonly referenceValue: number;
+  readonly reviewSides?: never;
+  readonly measured: {
+    readonly accessibleNameState: 'empty';
+  };
+  readonly selectors: readonly string[];
 });
 
 export interface GuidelineAnalysis {

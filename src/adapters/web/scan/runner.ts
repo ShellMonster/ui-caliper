@@ -158,12 +158,14 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
     maxLayersPerPage: multiLayerEnabled ? Math.min(32, totalSlotsPerFold) : undefined,
     focusProbe: options.focusProbe,
     responsiveSweep: options.responsiveSweep,
+    themeSwitchProbe: options.themeSwitchProbe,
     maxObservations: options.maxObservations,
   });
 
   validateDynamicDispatchPlan({
     focusProbe: options.focusProbe,
     responsiveSweep: options.responsiveSweep,
+    themeSwitchProbe: options.themeSwitchProbe,
     folds: plan.folds,
     exploreLayers: options.exploreLayers,
     cdpUrl: options.cdpUrl,
@@ -338,7 +340,9 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
 
               const shouldRunDynamicProbes =
                 foldIndex === 0 &&
-                (options.focusProbe === true || options.responsiveSweep === true);
+                (options.focusProbe === true ||
+                  options.responsiveSweep === true ||
+                  (options.themeSwitchProbe === true && scheme !== 'dark'));
 
               const filePrefix =
                 options.colorScheme === undefined && plannedFolds === 1
@@ -377,9 +381,11 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                 enableComparisons:
                   runEnhancedHooks ||
                   options.focusProbe === true ||
-                  options.responsiveSweep === true,
+                  options.responsiveSweep === true ||
+                  options.themeSwitchProbe === true,
                 ...(options.focusProbe === true ? { focusProbeEnabled: true } : {}),
                 ...(options.responsiveSweep === true ? { responsiveSweepEnabled: true } : {}),
+                ...(options.themeSwitchProbe === true ? { themeSwitchProbeEnabled: true } : {}),
                 forceProvenance: true,
               };
               const base = await measureView(
@@ -406,6 +412,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                           const dynamicRes = await dispatchDynamicProbes(page, {
                             focusProbe: options.focusProbe === true,
                             responsiveSweep: options.responsiveSweep === true,
+                            themeSwitchProbe: options.themeSwitchProbe === true && scheme !== 'dark',
                             folds: plan.folds,
                             exploreLayers: options.exploreLayers,
                             cdpUrl: options.cdpUrl,
@@ -418,6 +425,15 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                                     viewport: extracted.viewport,
                                     scaleFactor: 2,
                                     occlusionMasks: extracted.opticalOcclusions,
+                                  },
+                                }
+                              : {}),
+                            ...(options.themeSwitchProbe === true && scheme !== 'dark'
+                              ? {
+                                  themeSwitchOptions: {
+                                    scaleFactor: 2,
+                                    initialScheme: scheme ?? 'light',
+                                    viewport: extracted.viewport,
                                   },
                                 }
                               : {}),
@@ -434,6 +450,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                             focusEvaluations: dynamicRes.focus?.evaluations,
                             focusReferences: dynamicRes.focus?.referenceItems,
                             responsiveSweep: dynamicRes.sweep?.analysis,
+                            themeSwitch: dynamicRes.themeSwitch?.comparison,
                           };
                         },
                       }
@@ -575,6 +592,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
             planned: totalPlannedObservations,
             ...(options.focusProbe === true ? { focusProbeEnabled: true } : {}),
             ...(options.responsiveSweep === true ? { responsiveSweepEnabled: true } : {}),
+            ...(options.themeSwitchProbe === true ? { themeSwitchProbeEnabled: true } : {}),
             complete: false,
           },
         );
