@@ -162,14 +162,19 @@ const RGBA_COLOR_RE =
 
 /**
  * Parses the alpha channel in `[0, 1]` from a native color string (`#RGB`, `#RRGGBB`,
- * `#AARRGGBB`, `rgb(r,g,b)`, or `rgba(r,g,b,a)`). Returns `undefined` when unparseable.
+ * 8-digit hex `#AARRGGBB` (Android `'argb'`) or `#RRGGBBAA` (CSS/iOS `'rgba'`),
+ * `rgb(r,g,b)`, or `rgba(r,g,b,a)`). Returns `undefined` when unparseable.
  */
-export function parseNativeColorAlpha(raw: unknown): number | undefined {
+export function parseNativeColorAlpha(
+  raw: unknown,
+  hex8Order: 'argb' | 'rgba' = 'argb',
+): number | undefined {
   if (typeof raw !== 'string') return undefined;
   const t = raw.trim();
   if (/^#[0-9a-fA-F]{3}$/.test(t) || /^#[0-9a-fA-F]{6}$/.test(t)) return 1;
   if (/^#[0-9a-fA-F]{8}$/.test(t)) {
-    return Number.parseInt(t.slice(1, 3), 16) / 255;
+    const alphaHex = hex8Order === 'rgba' ? t.slice(7, 9) : t.slice(1, 3);
+    return Number.parseInt(alphaHex, 16) / 255;
   }
   const rgbMatch = RGB_COLOR_RE.exec(t);
   if (rgbMatch) {
@@ -193,12 +198,15 @@ export function parseNativeColorAlpha(raw: unknown): number | undefined {
 
 /**
  * Returns `true` ONLY when a color string explicitly encodes alpha === 1 (`#RGB`, `#RRGGBB`,
- * `#FFxxxxxx`, `rgb(...)`, or `rgba(..., 1)`).
+ * opaque 8-digit hex, `rgb(...)`, or `rgba(..., 1)`).
  * Rejects translucent colors such as `#80222222` or `rgba(0,0,0,0.4)` so partially transparent
  * overlays never prune hidden siblings.
  */
-export function isExplicitlyOpaqueNativeColor(raw: unknown): boolean {
-  return parseNativeColorAlpha(raw) === 1;
+export function isExplicitlyOpaqueNativeColor(
+  raw: unknown,
+  hex8Order: 'argb' | 'rgba' = 'argb',
+): boolean {
+  return parseNativeColorAlpha(raw, hex8Order) === 1;
 }
 
 /**

@@ -96,6 +96,7 @@ export interface NormalizedIosNode {
   readonly focused?: boolean;
   readonly isOpaque?: boolean;
   readonly backgroundAlpha?: number;
+  readonly nodeAlpha?: number;
   readonly typography?: ParsedNativeTypography;
   readonly visualFrame?: BoxRect;
   readonly frame: {

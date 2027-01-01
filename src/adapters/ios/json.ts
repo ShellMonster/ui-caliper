@@ -18,21 +18,25 @@ import { parseWdaXml } from './xml.js';
 function extractFrameFromJson(
   obj: Record<string, unknown>,
 ): { x: number; y: number; width: number; height: number } | null {
-  const candidate = (obj.rect ?? obj.frame ?? obj.bounds) as Record<string, unknown> | undefined;
-  if (candidate && typeof candidate === 'object') {
-    const x = Number(candidate.x ?? candidate.left);
-    const y = Number(candidate.y ?? candidate.top);
+  const rawCand =
+    readOwnDataProp(obj, 'rect') ??
+    readOwnDataProp(obj, 'frame') ??
+    readOwnDataProp(obj, 'bounds');
+  if (rawCand && typeof rawCand === 'object' && !Array.isArray(rawCand)) {
+    const candidate = rawCand as Record<string, unknown>;
+    const x = Number(readOwnDataProp(candidate, 'x') ?? readOwnDataProp(candidate, 'left'));
+    const y = Number(readOwnDataProp(candidate, 'y') ?? readOwnDataProp(candidate, 'top'));
+    const rawW = readOwnDataProp(candidate, 'width');
+    const rawR = readOwnDataProp(candidate, 'right');
+    const rawL = readOwnDataProp(candidate, 'left');
+    const rawH = readOwnDataProp(candidate, 'height');
+    const rawB = readOwnDataProp(candidate, 'bottom');
+    const rawT = readOwnDataProp(candidate, 'top');
     const width = Number(
-      candidate.width ??
-        (candidate.right !== undefined && candidate.left !== undefined
-          ? Number(candidate.right) - Number(candidate.left)
-          : NaN),
+      rawW ?? (rawR !== undefined && rawL !== undefined ? Number(rawR) - Number(rawL) : NaN),
     );
     const height = Number(
-      candidate.height ??
-        (candidate.bottom !== undefined && candidate.top !== undefined
-          ? Number(candidate.bottom) - Number(candidate.top)
-          : NaN),
+      rawH ?? (rawB !== undefined && rawT !== undefined ? Number(rawB) - Number(rawT) : NaN),
     );
     if (
       Number.isFinite(x) &&
@@ -107,11 +111,26 @@ function normalizeJsonNode(
       ? undefined
       : focusedVal === true || focusedVal === 1 || focusedVal === '1' || focusedVal === 'true';
   const bgColor = readOwnDataProp(obj, 'backgroundColor');
-  const backgroundAlpha = parseNativeColorAlpha(bgColor);
+  const backgroundAlpha = parseNativeColorAlpha(bgColor, 'rgba');
+  const rawNodeAlpha = readOwnDataProp(obj, 'alpha') ?? readOwnDataProp(obj, 'opacity');
+  const parsedNodeAlpha =
+    typeof rawNodeAlpha === 'number'
+      ? rawNodeAlpha
+      : typeof rawNodeAlpha === 'string' && rawNodeAlpha.trim() !== ''
+        ? Number(rawNodeAlpha.trim())
+        : undefined;
+  const nodeAlpha =
+    parsedNodeAlpha !== undefined &&
+    Number.isFinite(parsedNodeAlpha) &&
+    parsedNodeAlpha >= 0 &&
+    parsedNodeAlpha <= 1
+      ? parsedNodeAlpha
+      : undefined;
   const isOpaque =
-    readOwnDataProp(obj, 'isOpaque') === true ||
-    readOwnDataProp(obj, 'opaque') === true ||
-    isExplicitlyOpaqueNativeColor(bgColor)
+    (readOwnDataProp(obj, 'isOpaque') === true ||
+      readOwnDataProp(obj, 'opaque') === true ||
+      isExplicitlyOpaqueNativeColor(bgColor, 'rgba')) &&
+    (nodeAlpha === undefined || nodeAlpha >= 1)
       ? true
       : undefined;
   const typography = parseNativeTypographyObject(readOwnDataProp(obj, 'typography'), 1);
@@ -154,6 +173,7 @@ function normalizeJsonNode(
     ...(focused !== undefined ? { focused } : {}),
     ...(isOpaque ? { isOpaque: true } : {}),
     ...(backgroundAlpha !== undefined ? { backgroundAlpha } : {}),
+    ...(nodeAlpha !== undefined ? { nodeAlpha } : {}),
     ...(typography ? { typography } : {}),
     ...(visualFrame ? { visualFrame } : {}),
     frame: extractFrameFromJson(obj),

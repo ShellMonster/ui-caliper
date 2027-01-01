@@ -261,14 +261,24 @@ function classifyAtomMapping(
   }
 }
 
-function inspectMacOSButtonGraphicContent(
-  node: MacOSAXNodeSnapshot,
-): { readonly hasImage: boolean; readonly hasVisibleTextChild: boolean } {
+const MAX_BUTTON_GRAPHIC_INSPECT_NODES = 128;
+
+function inspectMacOSButtonGraphicContent(node: MacOSAXNodeSnapshot): {
+  readonly hasImage: boolean;
+  readonly hasVisibleTextChild: boolean;
+  readonly truncated: boolean;
+} {
   let hasImage = false;
   let hasVisibleTextChild = false;
-  let remaining = 32;
+  let remaining = MAX_BUTTON_GRAPHIC_INSPECT_NODES;
+  let truncated = false;
   const visit = (children: readonly MacOSAXNodeSnapshot[]): void => {
-    for (let i = 0; i < children.length && remaining > 0; i++) {
+    for (let i = 0; i < children.length; i++) {
+      if (hasVisibleTextChild) return;
+      if (remaining <= 0) {
+        truncated = true;
+        return;
+      }
       remaining--;
       const child = children[i];
       if (
@@ -287,15 +297,16 @@ function inspectMacOSButtonGraphicContent(
           (child.value?.trim() ?? '');
         if (text.length > 0) {
           hasVisibleTextChild = true;
+          return;
         }
       }
-      if (child.children.length > 0 && !(hasImage && hasVisibleTextChild)) {
+      if (child.children.length > 0) {
         visit(child.children);
       }
     }
   };
   visit(node.children);
-  return { hasImage, hasVisibleTextChild };
+  return { hasImage, hasVisibleTextChild, truncated };
 }
 
 function hasDirectInteractiveChild(node: MacOSAXNodeSnapshot): boolean {
@@ -525,16 +536,22 @@ export function extractMacOSAtoms(
         const hasMacAccessibleName = Boolean(
           (node.title?.trim() ?? '') || (node.label?.trim() ?? '') || rawHelp,
         );
-        const buttonGraphic =
-          node.role === 'AXButton' ? inspectMacOSButtonGraphicContent(node) : undefined;
+        const buttonGraphic = isMacButtonLike
+          ? inspectMacOSButtonGraphicContent(node)
+          : undefined;
+        const hasSubtreeVisibleText = buttonGraphic?.hasVisibleTextChild === true;
+        const subtreeInspectionTruncated = buttonGraphic?.truncated === true;
         const isNamelessMacIcon =
           isMacButtonLike &&
           !hasMacAccessibleName &&
-          !(safeText && safeText.trim().length > 0);
+          !(safeText && safeText.trim().length > 0) &&
+          !hasSubtreeVisibleText &&
+          !subtreeInspectionTruncated;
         const isImageOnlyMacButton =
           node.role === 'AXButton' &&
           buttonGraphic?.hasImage === true &&
-          buttonGraphic.hasVisibleTextChild === false &&
+          !hasSubtreeVisibleText &&
+          !subtreeInspectionTruncated &&
           rect.width <= 64 &&
           rect.height <= 64 &&
           rect.width <= rect.height * 1.6;
@@ -551,7 +568,7 @@ export function extractMacOSAtoms(
           isMacButtonLike
             ? shouldRedact || node.valueRedacted || !node.enabled
               ? 'unknown'
-              : hasMacAccessibleName
+              : hasMacAccessibleName || hasSubtreeVisibleText
                 ? 'present'
                 : isMacIconButton
                   ? 'empty'

@@ -46,8 +46,14 @@ export interface NativeLayerOcclusionNode {
   readonly role: 'base' | 'embedded' | 'window' | 'peer-window';
   /** Overlay painted surface bounds in viewport logical coordinates (`dp` / `pt`), when known. */
   readonly surfaceRect?: BoxRect;
-  /** Painted modal dimming/scrim backdrop rects associated with this overlay (occludes parent layers only). */
+  /** Painted modal dimming/scrim backdrop rects associated with this overlay (occludes earlier/parent layers only). */
   readonly backdropRects?: readonly BoxRect[];
+  /**
+   * Optional container-local sibling draw order (`parentKey` + `childIndex`).
+   * Used strictly to propagate a later sibling modal's explicit `backdropRects` onto earlier
+   * sibling layers in the same parent container (never assumes z-order for backdrop-less siblings).
+   */
+  readonly siblingDrawOrder?: { readonly parentKey: string; readonly childIndex: number };
   /** Extracted atoms for this layer, used individually when `surfaceRect` is absent. */
   readonly atoms: readonly VisualAtom[];
 }
@@ -117,6 +123,19 @@ function clampRectToViewport(
 const SMALL_PRUNE_EXACT_LIMIT = 32;
 const TOP_CONTAINER_CACHE_LIMIT = 16;
 const MAX_SPATIAL_PROBES_PER_RECT = 64;
+const MAX_SIBLING_BACKDROP_RECTS = 32;
+
+function coversFullViewport(
+  rect: BoxRect,
+  viewport: { readonly width: number; readonly height: number },
+): boolean {
+  return (
+    rect.left <= 0.5 &&
+    rect.top <= 0.5 &&
+    rect.right >= viewport.width - 0.5 &&
+    rect.bottom >= viewport.height - 0.5
+  );
+}
 
 function containsRect(outer: BoxRect, inner: BoxRect): boolean {
   return (
@@ -278,21 +297,43 @@ export function computeSharedFrameOpticalOcclusions(
   }
 
   const nodeCount = nodes.length;
+  const fullViewportRect = clampRectToViewport(
+    {
+      left: 0,
+      top: 0,
+      right: viewport.width,
+      bottom: viewport.height,
+      width: viewport.width,
+      height: viewport.height,
+      midX: round2(viewport.width / 2),
+      midY: round2(viewport.height / 2),
+    },
+    viewport,
+  );
   const effectiveRects: ReadonlyArray<readonly BoxRect[]> = nodes.map((node, idx) => {
     if (idx === 0 || node.role === 'base') return [];
     const collected: BoxRect[] = [];
-    if (node.surfaceRect) {
-      const clamped = clampRectToViewport(node.surfaceRect, viewport);
-      if (clamped) collected.push(clamped);
-    } else {
-      for (const atom of node.atoms) {
-        const clamped = clampRectToViewport(atom.rect, viewport);
-        if (clamped) collected.push(clamped);
-      }
-    }
     if (node.backdropRects && node.backdropRects.length > 0) {
       for (const bRect of node.backdropRects) {
         const clamped = clampRectToViewport(bRect, viewport);
+        if (!clamped) continue;
+        if (fullViewportRect && coversFullViewport(clamped, viewport)) {
+          return [fullViewportRect];
+        }
+        collected.push(clamped);
+      }
+    }
+    if (node.surfaceRect) {
+      const clamped = clampRectToViewport(node.surfaceRect, viewport);
+      if (clamped) {
+        if (fullViewportRect && coversFullViewport(clamped, viewport)) {
+          return [fullViewportRect];
+        }
+        collected.push(clamped);
+      }
+    } else {
+      for (const atom of node.atoms) {
+        const clamped = clampRectToViewport(atom.rect, viewport);
         if (clamped) collected.push(clamped);
       }
     }
@@ -338,19 +379,33 @@ export function computeSharedFrameOpticalOcclusions(
     }
   }
 
-  // Propagate each occluding layer upward to its strict ancestors instead of scanning all sibling pairs.
+  // Propagate each occluding layer upward to its strict ancestors with O(1) full-viewport short-circuiting.
   const descendantOccluders: Array<BoxRect[] | undefined> = new Array(nodeCount);
+  const descendantCoveredFull = new Uint8Array(nodeCount);
   const descendantContributorCount = new Int32Array(nodeCount);
   const windowOverlayRects: BoxRect[] = [];
+  let windowCoveredFull = false;
   const windowOverlayNodeIndices: number[] = [];
 
   for (let candidateIdx = 1; candidateIdx < nodeCount; candidateIdx++) {
     const rects = effectiveRects[candidateIdx];
     if (rects.length === 0) continue;
+    const isCandidateFull =
+      fullViewportRect !== undefined &&
+      rects.length === 1 &&
+      coversFullViewport(rects[0], viewport);
 
     if (hasWindowRole[candidateIdx]) {
       windowOverlayNodeIndices.push(candidateIdx);
-      appendRects(windowOverlayRects, rects);
+      if (!windowCoveredFull) {
+        if (isCandidateFull && fullViewportRect) {
+          windowOverlayRects.length = 0;
+          windowOverlayRects.push(fullViewportRect);
+          windowCoveredFull = true;
+        } else {
+          appendRects(windowOverlayRects, rects);
+        }
+      }
     }
 
     epoch++;
@@ -358,44 +413,124 @@ export function computeSharedFrameOpticalOcclusions(
     let parent = nodes[candidateIdx].parentLayerIndex;
     while (parent !== null && parent >= 0 && parent < nodeCount && visitEpoch[parent] !== epoch) {
       visitEpoch[parent] = epoch;
-      let bucket = descendantOccluders[parent];
-      if (!bucket) {
-        bucket = [];
-        descendantOccluders[parent] = bucket;
+      if (descendantCoveredFull[parent] === 0) {
+        if (isCandidateFull && fullViewportRect) {
+          descendantOccluders[parent] = [fullViewportRect];
+          descendantCoveredFull[parent] = 1;
+          descendantContributorCount[parent] = 1;
+        } else {
+          let bucket = descendantOccluders[parent];
+          if (!bucket) {
+            bucket = [];
+            descendantOccluders[parent] = bucket;
+          }
+          appendRects(bucket, rects);
+          descendantContributorCount[parent]++;
+        }
       }
-      appendRects(bucket, rects);
-      descendantContributorCount[parent]++;
       parent = nodes[parent].parentLayerIndex;
+    }
+  }
+
+  // O(N) suffix propagation for same-parent sibling modal backdrops: when a later sibling
+  // overlay carries explicit backdropRects, propagate its occluding coverage onto earlier
+  // siblings in the same parent container (never onto itself or later siblings).
+  const siblingBackdropOccluders: Array<readonly BoxRect[] | undefined> = new Array(nodeCount);
+  const siblingsByParentKey = new Map<string, number[]>();
+  for (let idx = 1; idx < nodeCount; idx++) {
+    const order = nodes[idx].siblingDrawOrder;
+    if (!order) continue;
+    const list = siblingsByParentKey.get(order.parentKey);
+    if (list) list.push(idx);
+    else siblingsByParentKey.set(order.parentKey, [idx]);
+  }
+  for (const group of siblingsByParentKey.values()) {
+    if (group.length < 2) continue;
+    group.sort(
+      (a, b) =>
+        (nodes[a].siblingDrawOrder?.childIndex ?? 0) -
+        (nodes[b].siblingDrawOrder?.childIndex ?? 0),
+    );
+    let suffixRects: readonly BoxRect[] | undefined;
+    let suffixFull = false;
+    for (let gi = group.length - 1; gi >= 0; gi--) {
+      const idx = group[gi];
+      if (suffixRects && suffixRects.length > 0) {
+        siblingBackdropOccluders[idx] = suffixRects;
+      }
+      const node = nodes[idx];
+      if (!node.backdropRects || node.backdropRects.length === 0) continue;
+      if (suffixFull) continue;
+      const eff = effectiveRects[idx];
+      if (eff.length === 0) continue;
+      if (fullViewportRect && eff.length === 1 && coversFullViewport(eff[0], viewport)) {
+        suffixRects = [fullViewportRect];
+        suffixFull = true;
+      } else {
+        const merged: BoxRect[] = suffixRects ? [...suffixRects] : [];
+        appendRects(merged, eff);
+        const pruned = pruneSubsumedRects(merged);
+        if (pruned) {
+          suffixRects =
+            pruned.length > MAX_SIBLING_BACKDROP_RECTS
+              ? pruned.slice(0, MAX_SIBLING_BACKDROP_RECTS)
+              : pruned;
+        }
+      }
     }
   }
 
   const prunedWindowOccluders =
     windowOverlayNodeIndices.length === 0
       ? undefined
-      : windowOverlayNodeIndices.length === 1
-        ? effectiveRects[windowOverlayNodeIndices[0]]
-        : pruneSubsumedRects(windowOverlayRects);
+      : windowCoveredFull && fullViewportRect
+        ? [fullViewportRect]
+        : windowOverlayNodeIndices.length === 1
+          ? effectiveRects[windowOverlayNodeIndices[0]]
+          : pruneSubsumedRects(windowOverlayRects);
 
   return nodes.map((_, targetIdx) => {
     const desc = descendantOccluders[targetIdx];
     const hasDesc = desc !== undefined && desc.length > 0;
+    const sibBackdrop = siblingBackdropOccluders[targetIdx];
+    const hasSibBackdrop = sibBackdrop !== undefined && sibBackdrop.length > 0;
     const inheritsWindows = rootRoles[targetIdx] === 'base' && prunedWindowOccluders !== undefined;
 
+    if (
+      fullViewportRect &&
+      ((descendantCoveredFull[targetIdx] === 1) ||
+        (hasSibBackdrop && sibBackdrop.length === 1 && coversFullViewport(sibBackdrop[0], viewport)) ||
+        (inheritsWindows && !hasWindowRole[targetIdx] && windowCoveredFull))
+    ) {
+      return [fullViewportRect];
+    }
+
     if (!inheritsWindows) {
-      if (!hasDesc) return undefined;
-      return descendantContributorCount[targetIdx] === 1 ? desc : pruneSubsumedRects(desc);
+      if (!hasDesc && !hasSibBackdrop) return undefined;
+      if (hasDesc && !hasSibBackdrop) {
+        return descendantContributorCount[targetIdx] === 1 ? desc : pruneSubsumedRects(desc);
+      }
+      if (!hasDesc && hasSibBackdrop) {
+        return sibBackdrop;
+      }
+      const combined: BoxRect[] = [];
+      appendRects(combined, desc!);
+      appendRects(combined, sibBackdrop!);
+      return pruneSubsumedRects(combined);
     }
 
     if (!hasWindowRole[targetIdx]) {
-      if (!hasDesc) return prunedWindowOccluders;
+      if (!hasDesc && !hasSibBackdrop) return prunedWindowOccluders;
       const combined: BoxRect[] = [];
-      appendRects(combined, desc);
+      if (hasDesc) appendRects(combined, desc!);
+      if (hasSibBackdrop) appendRects(combined, sibBackdrop!);
       appendRects(combined, prunedWindowOccluders);
       return pruneSubsumedRects(combined);
     }
 
     const combined: BoxRect[] = [];
-    if (hasDesc) appendRects(combined, desc);
+    if (hasDesc) appendRects(combined, desc!);
+    if (hasSibBackdrop) appendRects(combined, sibBackdrop!);
     for (let i = 0; i < windowOverlayNodeIndices.length; i++) {
       const winIdx = windowOverlayNodeIndices[i];
       if (winIdx !== targetIdx) {

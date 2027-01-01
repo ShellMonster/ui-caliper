@@ -133,38 +133,37 @@ export function parseIosLayersWithRelations(
     return /^(Other|View|Window)$/i.test(st);
   };
 
-  const subtreeHasNonOverlayContent = (node: NormalizedIosNode, budget: { rem: number }): boolean => {
-    if (budget.rem <= 0) return true;
-    budget.rem--;
-    if (!node.visible || overlayNodeSet.has(node)) return false;
-    const st = shortIosType(node.type);
-    if (isIosNoiseType(st)) return false;
-    if (isIosControlNode(st) || /^(StaticText|Image|Cell|Group|Table|CollectionView|ScrollView)$/i.test(st)) {
-      return true;
-    }
-    for (let i = 0; i < node.children.length; i++) {
-      if (subtreeHasNonOverlayContent(node.children[i], budget)) return true;
-    }
-    return false;
-  };
-
-  const collectOverlayBackdropRects = (ov: FoundOverlay): BoxRect[] | undefined => {
-    const parent = ov.parentNode;
-    if (!parent) return undefined;
-    const viewportObj = { width: round2(vw), height: round2(vh) };
-    const isModal = isModalBackdropLayerKind(ov.kind);
-    const parentIsDedicatedOverlayHost = parent.children.every(
+  const parentDedicatedHostCache = new Map<NormalizedIosNode, boolean>();
+  const isDedicatedIosOverlayHost = (parent: NormalizedIosNode): boolean => {
+    const cached = parentDedicatedHostCache.get(parent);
+    if (cached !== undefined) return cached;
+    const result = parent.children.every(
       (child) =>
         overlayNodeSet.has(child) ||
         (isPlainIosBackdropContainer(child) && child.children.length === 0),
     );
+    parentDedicatedHostCache.set(parent, result);
+    return result;
+  };
+
+  const collectOverlayBackdropRects = (ov: FoundOverlay): BoxRect[] | undefined => {
+    // Only modal layer kinds (sheet/dialog/drawer) may claim backdrop/scrim rects.
+    if (!isModalBackdropLayerKind(ov.kind)) return undefined;
+    const parent = ov.parentNode;
+    if (!parent) return undefined;
+    const viewportObj = { width: round2(vw), height: round2(vh) };
+    const parentIsDedicatedOverlayHost = isDedicatedIosOverlayHost(parent);
     const rects: BoxRect[] = [];
 
+    const parentEffectiveAlpha =
+      parent.backgroundAlpha !== undefined
+        ? parent.backgroundAlpha * (parent.nodeAlpha ?? 1)
+        : undefined;
     if (
       parentIsDedicatedOverlayHost &&
       parent.frame &&
-      parent.backgroundAlpha !== undefined &&
-      parent.backgroundAlpha >= MIN_VISIBLE_BACKDROP_ALPHA
+      parentEffectiveAlpha !== undefined &&
+      parentEffectiveAlpha >= MIN_VISIBLE_BACKDROP_ALPHA
     ) {
       const pRect = toBoxRect(parent.frame);
       if (isNativeBackdropCoverageRect(pRect, viewportObj, true)) {
@@ -172,19 +171,33 @@ export function parseIosLayersWithRelations(
       }
     }
 
-    for (let i = 0; i < ov.childIndexInParent; i++) {
+    // Walk strictly backward from the modal's immediate predecessor, stopping at the first
+    // non-backdrop sibling (content, control, or earlier overlay). Guarantees O(1) amortized
+    // work per modal and prevents claiming page backgrounds behind base content.
+    for (let i = ov.childIndexInParent - 1; i >= 0; i--) {
       const sib = parent.children[i];
-      if (!sib.frame || !isPlainIosBackdropContainer(sib)) continue;
+      if (!sib.frame || !isPlainIosBackdropContainer(sib) || sib.children.length > 0) break;
+      const explicitlyTransparent =
+        (sib.nodeAlpha !== undefined && sib.nodeAlpha < MIN_VISIBLE_BACKDROP_ALPHA) ||
+        (sib.backgroundAlpha !== undefined && sib.backgroundAlpha < MIN_VISIBLE_BACKDROP_ALPHA);
+      if (explicitlyTransparent) continue;
+      const effectiveBgAlpha =
+        sib.backgroundAlpha !== undefined
+          ? sib.backgroundAlpha * (sib.nodeAlpha ?? 1)
+          : undefined;
       const hasExplicitFill =
-        sib.isOpaque === true ||
-        (sib.backgroundAlpha !== undefined && sib.backgroundAlpha >= MIN_VISIBLE_BACKDROP_ALPHA);
+        (sib.isOpaque === true && (sib.nodeAlpha === undefined || sib.nodeAlpha >= MIN_VISIBLE_BACKDROP_ALPHA)) ||
+        (effectiveBgAlpha !== undefined && effectiveBgAlpha >= MIN_VISIBLE_BACKDROP_ALPHA);
       if (hasExplicitFill) {
-        if (sib.children.length > 0 && subtreeHasNonOverlayContent(sib, { rem: 32 })) continue;
         const sRect = toBoxRect(sib.frame);
         if (isNativeBackdropCoverageRect(sRect, viewportObj, true)) {
           rects.push(sRect);
         }
-      } else if (isModal && parentIsDedicatedOverlayHost && sib.children.length === 0) {
+      } else if (
+        parentIsDedicatedOverlayHost &&
+        sib.backgroundAlpha === undefined &&
+        sib.nodeAlpha === undefined
+      ) {
         const sRect = toBoxRect(sib.frame);
         if (isNativeBackdropCoverageRect(sRect, viewportObj, false)) {
           rects.push(sRect);
@@ -310,6 +323,17 @@ export function parseIosLayersWithRelations(
     },
   ];
 
+  const parentNodeKeyMap = new Map<NormalizedIosNode, string>();
+  const getParentKey = (parent: NormalizedIosNode | null): string | undefined => {
+    if (!parent) return undefined;
+    let key = parentNodeKeyMap.get(parent);
+    if (!key) {
+      key = `ios-p-${parentNodeKeyMap.size + 1}`;
+      parentNodeKeyMap.set(parent, key);
+    }
+    return key;
+  };
+
   for (let i = 0; i < overlayExtractions.length; i++) {
     const { ov, extracted: ovExtracted, extractTimeMs } = overlayExtractions[i];
     const layerIndex = i + 1;
@@ -342,6 +366,7 @@ export function parseIosLayersWithRelations(
       },
     });
     const backdropRects = collectOverlayBackdropRects(ov);
+    const parentKey = getParentKey(ov.parentNode);
     occlusionNodes.push({
       parentLayerIndex: ov.parentOverlay
         ? (overlayNodeToLayerIndex.get(ov.parentOverlay) ?? 0)
@@ -349,6 +374,9 @@ export function parseIosLayersWithRelations(
       role: 'embedded',
       surfaceRect: ov.surfaceRect,
       ...(backdropRects ? { backdropRects } : {}),
+      ...(parentKey !== undefined
+        ? { siblingDrawOrder: { parentKey, childIndex: ov.childIndexInParent } }
+        : {}),
       atoms: matchedLayerAtoms[layerIndex],
     });
   }

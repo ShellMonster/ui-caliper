@@ -1,4 +1,5 @@
 import { horizontalRectOverlap, makeBoxRect, median, round2, verticalRectOverlap } from './geometry.js';
+import { compareCanonicalStrings } from './order.js';
 import type { VisualAtom } from './types/atom.js';
 import type { BoxRect } from './types/bounds.js';
 
@@ -37,6 +38,7 @@ interface VisualRow {
   readonly bottom: number;
   readonly height: number;
   readonly items: VisualAtom[];
+  readonly allItems: VisualAtom[];
 }
 
 interface AnchorRowSpec {
@@ -92,13 +94,31 @@ function resolveNearestCardId(
   return bestId;
 }
 
+function compareAtomsCanonical(a: VisualAtom, b: VisualAtom): number {
+  return (
+    a.rect.top - b.rect.top ||
+    a.rect.left - b.rect.left ||
+    a.rect.height - b.rect.height ||
+    a.rect.width - b.rect.width ||
+    compareCanonicalStrings(a.id, b.id)
+  );
+}
+
+function compareRowItemsCanonical(a: VisualAtom, b: VisualAtom): number {
+  return (
+    a.rect.left - b.rect.left ||
+    a.rect.top - b.rect.top ||
+    a.rect.width - b.rect.width ||
+    a.rect.height - b.rect.height ||
+    compareCanonicalStrings(a.id, b.id)
+  );
+}
+
 function buildVisualRows(
   items: readonly VisualAtom[],
   ancestorSets: ReadonlyMap<string, ReadonlySet<string>>,
 ): VisualRow[] {
-  const sorted = [...items].sort(
-    (a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left,
-  );
+  const sorted = [...items].sort(compareAtomsCanonical);
   const rawRows: VisualAtom[][] = [];
   for (let i = 0; i < sorted.length; i++) {
     const atom = sorted[i];
@@ -128,18 +148,32 @@ function buildVisualRows(
 
   const rows: VisualRow[] = [];
   for (let r = 0; r < rawRows.length; r++) {
-    const rowItems = rawRows[r];
-    rowItems.sort((a, b) => a.rect.left - b.rect.left || a.rect.top - b.rect.top);
-    // Keep non-overlapping left-to-right items only
-    const clean: VisualAtom[] = [rowItems[0]];
-    for (let i = 1; i < rowItems.length; i++) {
+    const allItems = [...rawRows[r]].sort(compareRowItemsCanonical);
+    // Select deterministic non-overlapping items, preferring widths matching the row's
+    // dominant width cluster when two controls are stacked at the same (left, top).
+    const widthClusterCount = (targetW: number): number => {
+      let cnt = 0;
+      for (let j = 0; j < allItems.length; j++) {
+        if (Math.abs(allItems[j].rect.width - targetW) <= WIDTH_TOL_PX) cnt++;
+      }
+      return cnt;
+    };
+    const clean: VisualAtom[] = [allItems[0]];
+    for (let i = 1; i < allItems.length; i++) {
       const prev = clean[clean.length - 1];
-      const cur = rowItems[i];
-      if (
-        !areAncestorRelated(prev, cur, ancestorSets) &&
-        cur.rect.left - prev.rect.right >= -0.5
-      ) {
+      const cur = allItems[i];
+      if (areAncestorRelated(prev, cur, ancestorSets)) continue;
+      if (cur.rect.left - prev.rect.right >= -0.5) {
         clean.push(cur);
+      } else if (Math.abs(cur.rect.left - prev.rect.left) <= SLOT_TOL_PX) {
+        const curScore = widthClusterCount(cur.rect.width);
+        const prevScore = widthClusterCount(prev.rect.width);
+        if (
+          curScore > prevScore ||
+          (curScore === prevScore && cur.rect.width < prev.rect.width)
+        ) {
+          clean[clean.length - 1] = cur;
+        }
       }
     }
     let minTop = Number.POSITIVE_INFINITY;
@@ -157,6 +191,7 @@ function buildVisualRows(
       bottom: maxBottom,
       height: round2(median(heights)),
       items: clean,
+      allItems,
     });
   }
   return rows;
@@ -219,13 +254,13 @@ function matchRowToTemplate(
   maxAllowedCols: number,
   claimedAtomIds: ReadonlySet<string>,
 ): Array<{ readonly atom: VisualAtom; readonly col: number }> | null {
-  if (row.items.length === 0) return null;
+  if (row.allItems.length === 0) return null;
   if (requireSameHeight && Math.abs(row.height - cellHeight) > HEIGHT_TOL_PX) return null;
   const matched: Array<{ readonly atom: VisualAtom; readonly col: number }> = [];
   const usedCols = new Set<number>();
-  let unmatchedCount = 0;
-  for (let i = 0; i < row.items.length; i++) {
-    const atom = row.items[i];
+  const unmatchedItems: VisualAtom[] = [];
+  for (let i = 0; i < row.allItems.length; i++) {
+    const atom = row.allItems[i];
     if (claimedAtomIds.has(atom.id)) return null;
     const wOk = Math.abs(atom.rect.width - cellWidth) <= WIDTH_TOL_PX;
     const hOk = !requireSameHeight || Math.abs(atom.rect.height - cellHeight) <= HEIGHT_TOL_PX;
@@ -242,13 +277,21 @@ function matchRowToTemplate(
       usedCols.add(col);
       matched.push({ atom, col });
     } else {
-      unmatchedCount++;
+      unmatchedItems.push(atom);
     }
   }
   if (matched.length === 0) return null;
-  // Allow at most 1 drifted cell in an otherwise >=3-cell aligned row so a single misaligned grid
-  // cell remains outside the grid (still flagged by x-rail drift) without shattering the grid.
-  if (unmatchedCount > 0 && !(unmatchedCount === 1 && matched.length >= 3)) {
+  // Ignore superimposed non-matching controls that overlap an already matched slot;
+  // only count independent non-overlapping unmatched items toward the single-outlier guard.
+  let independentUnmatched = 0;
+  for (let i = 0; i < unmatchedItems.length; i++) {
+    const u = unmatchedItems[i];
+    const overlapsMatched = matched.some(
+      (m) => horizontalRectOverlap(u.rect, m.atom.rect) > 1,
+    );
+    if (!overlapsMatched) independentUnmatched++;
+  }
+  if (independentUnmatched > 0 && !(independentUnmatched === 1 && matched.length >= 3)) {
     return null;
   }
   return matched;
@@ -303,12 +346,33 @@ export function detectRegularGrids(
     else shards.set(key, [atom]);
   }
 
-  const grids: RegularGridPartition[] = [];
-  const membershipByAtomId = new Map<string, RegularGridMembership>();
+  interface PendingGrid {
+    readonly bounds: BoxRect;
+    readonly bodyBounds: BoxRect;
+    readonly originX: number;
+    readonly stepX: number;
+    readonly colCount: number;
+    readonly cellWidth: number;
+    readonly cellHeight: number;
+    readonly horizontalGapPx: number;
+    readonly verticalGapPx: number;
+    readonly isFlushHorizontal: boolean;
+    readonly isFlushVertical: boolean;
+    readonly headerAtomIds: ReadonlySet<string>;
+    readonly bodyAtomIds: ReadonlySet<string>;
+    readonly members: Array<{
+      readonly atomId: string;
+      readonly role: 'header' | 'body';
+      readonly rowIndex: number;
+      readonly colIndex: number;
+    }>;
+  }
+  const pendingGrids: PendingGrid[] = [];
   const claimedAtomIds = new Set<string>();
-  let nextGridNum = 1;
+  const orderedShardKeys = Array.from(shards.keys()).sort(compareCanonicalStrings);
 
-  for (const shardAtoms of shards.values()) {
+  for (let si = 0; si < orderedShardKeys.length; si++) {
+    const shardAtoms = shards.get(orderedShardKeys[si])!;
     if (shardAtoms.length < 6) continue;
     const rows = buildVisualRows(shardAtoms, ancestorSets);
     if (rows.length < 2) continue;
@@ -569,8 +633,30 @@ export function detectRegularGrids(
 
         const bodyBounds = computeAtomsBounds(bodyAtoms);
         const bounds = computeAtomsBounds(allAtoms);
-        const partition: RegularGridPartition = {
-          id: `RG-${nextGridNum++}`,
+        const members: PendingGrid['members'] = [];
+        if (headerRowEntry) {
+          for (let ci = 0; ci < headerRowEntry.cells.length; ci++) {
+            const cell = headerRowEntry.cells[ci];
+            members.push({
+              atomId: cell.atom.id,
+              role: 'header',
+              rowIndex: -1,
+              colIndex: cell.col - minCol,
+            });
+          }
+        }
+        for (let ri = 0; ri < bodyRows.length; ri++) {
+          for (let ci = 0; ci < bodyRows[ri].cells.length; ci++) {
+            const cell = bodyRows[ri].cells[ci];
+            members.push({
+              atomId: cell.atom.id,
+              role: 'body',
+              rowIndex: ri,
+              colIndex: cell.col - minCol,
+            });
+          }
+        }
+        pendingGrids.push({
           bounds,
           bodyBounds,
           originX: round2(minLeft + minCol * cl.stepX),
@@ -584,32 +670,51 @@ export function detectRegularGrids(
           isFlushVertical: medRowGap >= -0.5 && medRowGap <= 1.5,
           headerAtomIds,
           bodyAtomIds,
-        };
-        grids.push(partition);
-
-        if (headerRowEntry) {
-          for (let ci = 0; ci < headerRowEntry.cells.length; ci++) {
-            const cell = headerRowEntry.cells[ci];
-            membershipByAtomId.set(cell.atom.id, {
-              grid: partition,
-              role: 'header',
-              rowIndex: -1,
-              colIndex: cell.col - minCol,
-            });
-          }
-        }
-        for (let ri = 0; ri < bodyRows.length; ri++) {
-          for (let ci = 0; ci < bodyRows[ri].cells.length; ci++) {
-            const cell = bodyRows[ri].cells[ci];
-            membershipByAtomId.set(cell.atom.id, {
-              grid: partition,
-              role: 'body',
-              rowIndex: ri,
-              colIndex: cell.col - minCol,
-            });
-          }
-        }
+          members,
+        });
       }
+    }
+  }
+
+  pendingGrids.sort(
+    (a, b) =>
+      a.bodyBounds.top - b.bodyBounds.top ||
+      a.bodyBounds.left - b.bodyBounds.left ||
+      a.bodyBounds.width - b.bodyBounds.width ||
+      a.bodyBounds.height - b.bodyBounds.height ||
+      a.bounds.top - b.bounds.top ||
+      a.bounds.left - b.bounds.left,
+  );
+
+  const grids: RegularGridPartition[] = [];
+  const membershipByAtomId = new Map<string, RegularGridMembership>();
+  for (let gi = 0; gi < pendingGrids.length; gi++) {
+    const p = pendingGrids[gi];
+    const partition: RegularGridPartition = {
+      id: `RG-${gi + 1}`,
+      bounds: p.bounds,
+      bodyBounds: p.bodyBounds,
+      originX: p.originX,
+      stepX: p.stepX,
+      colCount: p.colCount,
+      cellWidth: p.cellWidth,
+      cellHeight: p.cellHeight,
+      horizontalGapPx: p.horizontalGapPx,
+      verticalGapPx: p.verticalGapPx,
+      isFlushHorizontal: p.isFlushHorizontal,
+      isFlushVertical: p.isFlushVertical,
+      headerAtomIds: p.headerAtomIds,
+      bodyAtomIds: p.bodyAtomIds,
+    };
+    grids.push(partition);
+    for (let mi = 0; mi < p.members.length; mi++) {
+      const m = p.members[mi];
+      membershipByAtomId.set(m.atomId, {
+        grid: partition,
+        role: m.role,
+        rowIndex: m.rowIndex,
+        colIndex: m.colIndex,
+      });
     }
   }
 

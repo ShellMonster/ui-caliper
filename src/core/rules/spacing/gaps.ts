@@ -198,23 +198,27 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
         controls && (prev.wrapAxis === orientation || cur.wrapAxis === orientation);
       const prevGrid = gridMembership.get(prev.id);
       const curGrid = gridMembership.get(cur.id);
-      const isDriftedGridBodyOutlier = (
-        member: typeof prevGrid,
-        other: VisualAtom,
-      ): boolean => {
-        if (!member || member.role !== 'body') return false;
-        const b = member.grid.bodyBounds;
-        return (
-          other.rect.left >= b.left - 4 &&
-          other.rect.right <= b.right + 4 &&
-          other.rect.top >= b.top - 2 &&
-          other.rect.bottom <= b.bottom + 2
-        );
-      };
+      // Only split across heterogeneous 2D grid partition boundaries (explicit header<->body
+      // transition, or mismatched cell dimensions / misaligned column against a grid).
+      // Same-size column-aligned peers (e.g. a shifted block of grid rows or an adjacent
+      // same-width column list continuing below a grid) MUST stay in one run so real gap
+      // defects are never masked.
+      const isHeaderBodyTransition =
+        prevGrid !== undefined &&
+        curGrid !== undefined &&
+        prevGrid.grid.id === curGrid.grid.id &&
+        prevGrid.role !== curGrid.role;
+      const sameCellDimensions =
+        Math.abs(prev.rect.height - cur.rect.height) <= 2 &&
+        Math.abs(prev.rect.width - cur.rect.width) <= 4;
+      const alignedVerticalCol =
+        orientation === 'vertical' && Math.abs(prev.rect.left - cur.rect.left) <= 2;
       const gridPartitionBoundary =
+        (prevGrid !== undefined || curGrid !== undefined) &&
         (prevGrid?.grid.id !== curGrid?.grid.id || prevGrid?.role !== curGrid?.role) &&
-        !(prevGrid && !curGrid && isDriftedGridBodyOutlier(prevGrid, cur)) &&
-        !(!prevGrid && curGrid && isDriftedGridBodyOutlier(curGrid, prev));
+        (isHeaderBodyTransition ||
+          !sameCellDimensions ||
+          (orientation === 'vertical' && !alignedVerticalCol));
       const splitGroup =
         groupBoundary ||
         cardParentBoundary ||

@@ -13,7 +13,7 @@ import {
   MIN_VISIBLE_BACKDROP_ALPHA,
   type NativeLayerOcclusionNode,
 } from '../native-layer-occlusions.js';
-import { ownStringAttr, parseNativeColorAlpha } from '../native-typography.js';
+import { ownStringAttr, parseNativeAlpha, parseNativeColorAlpha } from '../native-typography.js';
 import { extractAndroidSubtreeAtoms, prepareAndroidParseContext } from './extract.js';
 import { isSystemNoiseNode, parseBounds, toDpBoxRect } from './geometry.js';
 import {
@@ -180,7 +180,12 @@ export function parseAndroidLayersWithRelations(
   const readAndroidBgAlpha = (node: AndroidXmlNode): number | undefined => {
     const rawBg =
       ownStringAttr(node.attrs, 'background-color') ?? ownStringAttr(node.attrs, 'backgroundColor');
-    return parseNativeColorAlpha(rawBg);
+    return parseNativeColorAlpha(rawBg, 'argb');
+  };
+
+  const readAndroidNodeAlpha = (node: AndroidXmlNode): number | undefined => {
+    const raw = ownStringAttr(node.attrs, 'alpha');
+    return raw !== undefined ? parseNativeAlpha(raw) : undefined;
   };
 
   const isPlainAndroidBackdropNode = (node: AndroidXmlNode): boolean => {
@@ -191,23 +196,36 @@ export function parseAndroidLayersWithRelations(
     return /(^|\.)(View|FrameLayout|ViewGroup|CoordinatorLayout)$/i.test(cls);
   };
 
-  const collectAndroidOverlayBackdropRects = (ov: FoundOverlay): BoxRect[] | undefined => {
-    const parent = ov.parentNode;
-    if (!parent) return undefined;
-    const viewportObj = { width: vw, height: vh };
-    const isModal = isModalBackdropLayerKind(ov.kind);
-    const parentIsDedicatedOverlayHost = parent.children.every(
+  const parentDedicatedHostCache = new Map<AndroidXmlNode, boolean>();
+  const isDedicatedAndroidOverlayHost = (parent: AndroidXmlNode): boolean => {
+    const cached = parentDedicatedHostCache.get(parent);
+    if (cached !== undefined) return cached;
+    const result = parent.children.every(
       (child) =>
         overlayNodeSet.has(child) ||
         (isPlainAndroidBackdropNode(child) && child.children.length === 0),
     );
+    parentDedicatedHostCache.set(parent, result);
+    return result;
+  };
+
+  const collectAndroidOverlayBackdropRects = (ov: FoundOverlay): BoxRect[] | undefined => {
+    // Only modal layer kinds (sheet/dialog/drawer) may claim backdrop/scrim rects.
+    if (!isModalBackdropLayerKind(ov.kind)) return undefined;
+    const parent = ov.parentNode;
+    if (!parent) return undefined;
+    const viewportObj = { width: vw, height: vh };
+    const parentIsDedicatedOverlayHost = isDedicatedAndroidOverlayHost(parent);
     const rects: BoxRect[] = [];
 
-    const parentAlpha = readAndroidBgAlpha(parent);
+    const parentBgAlpha = readAndroidBgAlpha(parent);
+    const parentNodeAlpha = readAndroidNodeAlpha(parent);
+    const parentEffectiveAlpha =
+      parentBgAlpha !== undefined ? parentBgAlpha * (parentNodeAlpha ?? 1) : undefined;
     if (
       parentIsDedicatedOverlayHost &&
-      parentAlpha !== undefined &&
-      parentAlpha >= MIN_VISIBLE_BACKDROP_ALPHA
+      parentEffectiveAlpha !== undefined &&
+      parentEffectiveAlpha >= MIN_VISIBLE_BACKDROP_ALPHA
     ) {
       const pb = parseBounds(parent.attrs.bounds);
       if (pb) {
@@ -218,20 +236,34 @@ export function parseAndroidLayersWithRelations(
       }
     }
 
-    for (let i = 0; i < ov.childIndexInParent; i++) {
+    // Walk strictly backward from the modal's immediate predecessor, stopping at the first
+    // non-backdrop sibling (content, control, or earlier overlay). Guarantees O(1) amortized
+    // work per modal and prevents claiming page backgrounds behind base content.
+    for (let i = ov.childIndexInParent - 1; i >= 0; i--) {
       const sib = parent.children[i];
-      if (!isPlainAndroidBackdropNode(sib) || sib.children.length > 0) continue;
+      if (!isPlainAndroidBackdropNode(sib) || sib.children.length > 0) break;
       const sb = parseBounds(sib.attrs.bounds);
-      if (!sb) continue;
+      if (!sb) break;
+      const sibBgAlpha = readAndroidBgAlpha(sib);
+      const sibNodeAlpha = readAndroidNodeAlpha(sib);
+      const explicitlyTransparent =
+        (sibNodeAlpha !== undefined && sibNodeAlpha < MIN_VISIBLE_BACKDROP_ALPHA) ||
+        (sibBgAlpha !== undefined && sibBgAlpha < MIN_VISIBLE_BACKDROP_ALPHA);
+      if (explicitlyTransparent) continue;
       const sRect = toDpBoxRect(sb, density);
-      const sibAlpha = readAndroidBgAlpha(sib);
+      const effectiveAlpha =
+        sibBgAlpha !== undefined ? sibBgAlpha * (sibNodeAlpha ?? 1) : undefined;
       const hasExplicitFill =
-        sibAlpha !== undefined && sibAlpha >= MIN_VISIBLE_BACKDROP_ALPHA;
+        effectiveAlpha !== undefined && effectiveAlpha >= MIN_VISIBLE_BACKDROP_ALPHA;
       if (hasExplicitFill) {
         if (isNativeBackdropCoverageRect(sRect, viewportObj, true)) {
           rects.push(sRect);
         }
-      } else if (isModal && parentIsDedicatedOverlayHost) {
+      } else if (
+        parentIsDedicatedOverlayHost &&
+        sibBgAlpha === undefined &&
+        sibNodeAlpha === undefined
+      ) {
         if (isNativeBackdropCoverageRect(sRect, viewportObj, false)) {
           rects.push(sRect);
         }
@@ -349,6 +381,17 @@ export function parseAndroidLayersWithRelations(
     },
   ];
 
+  const parentNodeKeyMap = new Map<AndroidXmlNode, string>();
+  const getParentKey = (parent: AndroidXmlNode | null): string | undefined => {
+    if (!parent) return undefined;
+    let key = parentNodeKeyMap.get(parent);
+    if (!key) {
+      key = `and-p-${parentNodeKeyMap.size + 1}`;
+      parentNodeKeyMap.set(parent, key);
+    }
+    return key;
+  };
+
   for (let i = 0; i < overlayExtractions.length; i++) {
     const { ov, extracted: ovExtracted, extractTimeMs } = overlayExtractions[i];
     const layerIndex = i + 1;
@@ -380,6 +423,7 @@ export function parseAndroidLayersWithRelations(
       },
     });
     const backdropRects = collectAndroidOverlayBackdropRects(ov);
+    const parentKey = getParentKey(ov.parentNode);
     occlusionNodes.push({
       parentLayerIndex:
         ov.parentOverlay !== null
@@ -390,6 +434,9 @@ export function parseAndroidLayersWithRelations(
       role: ov.role,
       surfaceRect: ov.surfaceRect,
       ...(backdropRects ? { backdropRects } : {}),
+      ...(parentKey !== undefined
+        ? { siblingDrawOrder: { parentKey, childIndex: ov.childIndexInParent } }
+        : {}),
       atoms: matchedLayerAtoms[layerIndex],
     });
   }

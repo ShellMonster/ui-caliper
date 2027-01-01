@@ -184,7 +184,7 @@ export function readAXNode(
   }
 
   const obj = readRecord(value, path);
-  const id = readString(obj.id, `${path}.id`);
+  const id = readString(readOwnDataProp(obj, 'id'), `${path}.id`);
   if (id.trim().length === 0) {
     invalid(`${path}.id`, 'AX node id must be non-empty');
   }
@@ -193,20 +193,20 @@ export function readAXNode(
   }
   limits.seenIds.add(id);
 
-  const rawChildren = obj.children;
+  const rawChildren = readOwnDataProp(obj, 'children');
   if (!Array.isArray(rawChildren)) {
     invalid(`${path}.children`, 'expected array');
   }
 
-  const role = readString(obj.role, `${path}.role`);
-  const subrole = readOptionalString(obj.subrole, `${path}.subrole`);
-  const title = readOptionalString(obj.title, `${path}.title`);
-  const label = readOptionalString(obj.label, `${path}.label`);
-  const valueStr = readOptionalString(obj.value, `${path}.value`);
-  const valueRedacted = readBoolean(obj.valueRedacted, `${path}.valueRedacted`);
-  const frameGlobalPt = readRectPt(obj.frameGlobalPt, `${path}.frameGlobalPt`);
-  const frameLocalPt = readRectPt(obj.frameLocalPt, `${path}.frameLocalPt`);
-  const clippedLocalPt = readRectPt(obj.clippedLocalPt, `${path}.clippedLocalPt`);
+  const role = readString(readOwnDataProp(obj, 'role'), `${path}.role`);
+  const subrole = readOptionalString(readOwnDataProp(obj, 'subrole'), `${path}.subrole`);
+  const title = readOptionalString(readOwnDataProp(obj, 'title'), `${path}.title`);
+  const label = readOptionalString(readOwnDataProp(obj, 'label'), `${path}.label`);
+  const valueStr = readOptionalString(readOwnDataProp(obj, 'value'), `${path}.value`);
+  const valueRedacted = readBoolean(readOwnDataProp(obj, 'valueRedacted'), `${path}.valueRedacted`);
+  const frameGlobalPt = readRectPt(readOwnDataProp(obj, 'frameGlobalPt'), `${path}.frameGlobalPt`);
+  const frameLocalPt = readRectPt(readOwnDataProp(obj, 'frameLocalPt'), `${path}.frameLocalPt`);
+  const clippedLocalPt = readRectPt(readOwnDataProp(obj, 'clippedLocalPt'), `${path}.clippedLocalPt`);
 
   if (limits.windowFrameLocalPt) {
     validateClippedLocalPtAgainstWindow(
@@ -219,7 +219,8 @@ export function readAXNode(
 
   const children: MacOSAXNodeSnapshot[] = [];
   for (let i = 0; i < rawChildren.length; i++) {
-    children.push(readAXNode(rawChildren[i], `${path}.children[${i}]`, currentDepth + 1, limits));
+    const childVal = readOwnDataProp(rawChildren as unknown as Record<string, unknown>, String(i));
+    children.push(readAXNode(childVal, `${path}.children[${i}]`, currentDepth + 1, limits));
   }
 
   const redactNode = shouldRedactMacOSNode(
@@ -239,7 +240,10 @@ export function readAXNode(
     limits.adapterRedactedCount += 1;
   }
 
-  const rawIsClippedByWindow = readBoolean(obj.isClippedByWindow, `${path}.isClippedByWindow`);
+  const rawIsClippedByWindow = readBoolean(
+    readOwnDataProp(obj, 'isClippedByWindow'),
+    `${path}.isClippedByWindow`,
+  );
   const geometricallyClippedByWindow =
     limits.windowFrameLocalPt !== null &&
     (frameLocalPt.left < limits.windowFrameLocalPt.left - 0.5 ||
@@ -263,19 +267,23 @@ export function readAXNode(
 
   return {
     id,
-    parentId: readOptionalString(obj.parentId, `${path}.parentId`),
-    depth: readNonNegativeInteger(obj.depth, `${path}.depth`),
+    parentId: readOptionalString(readOwnDataProp(obj, 'parentId'), `${path}.parentId`),
+    depth: readNonNegativeInteger(readOwnDataProp(obj, 'depth'), `${path}.depth`),
     role,
     subrole,
-    roleCategory: readEnum(obj.roleCategory, AX_ROLE_CATEGORIES, `${path}.roleCategory`),
+    roleCategory: readEnum(
+      readOwnDataProp(obj, 'roleCategory'),
+      AX_ROLE_CATEGORIES,
+      `${path}.roleCategory`,
+    ),
     title: redactNode ? null : title,
     label: redactNode ? null : label,
-    identifier: readOptionalString(obj.identifier, `${path}.identifier`),
+    identifier: readOptionalString(readOwnDataProp(obj, 'identifier'), `${path}.identifier`),
     value: redactNode ? null : valueStr,
     valueRedacted: redactNode ? true : valueRedacted,
-    enabled: readBoolean(obj.enabled, `${path}.enabled`),
-    focused: readBoolean(obj.focused, `${path}.focused`),
-    selected: readOptionalBoolean(obj.selected, `${path}.selected`),
+    enabled: readBoolean(readOwnDataProp(obj, 'enabled'), `${path}.enabled`),
+    focused: readBoolean(readOwnDataProp(obj, 'focused'), `${path}.focused`),
+    selected: readOptionalBoolean(readOwnDataProp(obj, 'selected'), `${path}.selected`),
     frameGlobalPt,
     frameLocalPt,
     clippedLocalPt,
@@ -283,9 +291,9 @@ export function readAXNode(
     ...(rawTypography ? { typography: rawTypography } : {}),
     ...(rawIsOpaque ? { isOpaque: true } : {}),
     isClippedByWindow: rawIsClippedByWindow || geometricallyClippedByWindow,
-    inTitlebar: readBoolean(obj.inTitlebar, `${path}.inTitlebar`),
-    inToolbar: readBoolean(obj.inToolbar, `${path}.inToolbar`),
-    inNavigation: readBoolean(obj.inNavigation, `${path}.inNavigation`),
+    inTitlebar: readBoolean(readOwnDataProp(obj, 'inTitlebar'), `${path}.inTitlebar`),
+    inToolbar: readBoolean(readOwnDataProp(obj, 'inToolbar'), `${path}.inToolbar`),
+    inNavigation: readBoolean(readOwnDataProp(obj, 'inNavigation'), `${path}.inNavigation`),
     children: redactNode ? [] : children,
   };
 }
